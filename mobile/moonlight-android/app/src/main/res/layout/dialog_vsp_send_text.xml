@@ -1,0 +1,111 @@
+<?xml version="1.0" encoding="utf-8"?>
+<ScrollView xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:app="http://schemas.android.com/apk/res-auto"
+    android:layout_width="match_parent"
+    android:layout_height="wrap_content"
+    android:background="@drawable/vibe_bg_card_static"
+    android:clipToPadding="false"
+    android:fillViewport="true">
+
+    <LinearLayout
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:orientation="vertical"
+        android:padding="16dp">
+
+        <LinearLayout
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:gravity="center_vertical"
+            android:orientation="horizontal">
+
+            <ImageView
+                android:layout_width="18dp"
+                android:layout_height="18dp"
+                android:layout_marginEnd="8dp"
+                android:layout_marginRight="8dp"
+                android:importantForAccessibility="no"
+                android:src="@drawable/ic_vibe_keyboard"
+                app:tint="@color/vibe_primary" />
+
+            <TextView
+                android:id="@+id/vspSendTextTitle"
+                android:layout_width="0dp"
+                android:layout_height="wrap_content"
+                android:layout_weight="1"
+                android:text="@string/vsp_ime_dialog_title"
+                android:textColor="@color/vibe_on_surface"
+                android:textSize="14.5sp"
+                android:textStyle="bold" />
+
+            <ImageButton
+                android:id="@+id/vspSendTextCloseBtn"
+                android:layout_width="34dp"
+                android:layout_height="34dp"
+                android:background="@drawable/vibe_bg_icon_ghost"
+                android:contentDescription="@android:string/cancel"
+                android:padding="8dp"
+                android:scaleType="fitCenter"
+                android:src="@drawable/ic_close"
+                android:stateListAnimator="@animator/vibe_press_scale"
+                app:tint="@color/vibe_on_surface_variant" />
+        </LinearLayout>
+
+        <EditText
+            android:id="@+id/vspSendTextInput"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="10dp"
+            android:background="@drawable/vibe_bg_input"
+            android:gravity="top|start"
+            android:hint="@string/vsp_ime_dialog_hint"
+            android:imeOptions="actionSend|flagNoExtractUi"
+            android:inputType="text|textMultiLine"
+            android:maxLines="5"
+            android:minLines="3"
+            android:padding="10dp"
+            android:textColor="@color/vibe_on_surface"
+            android:textColorHint="@color/vibe_on_surface_variant"
+            android:textSize="13sp" />
+
+        <LinearLayout
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="12dp"
+            android:gravity="end"
+            android:orientation="horizontal">
+
+            <androidx.appcompat.widget.AppCompatButton
+                android:id="@+id/vspSendTextCancelBtn"
+                android:layout_width="wrap_content"
+                android:layout_height="36dp"
+                android:background="@drawable/vibe_bg_icon_btn"
+                android:minWidth="72dp"
+                android:paddingLeft="14dp"
+                android:paddingRight="14dp"
+                android:stateListAnimator="@animator/vibe_press_scale"
+                android:text="@android:string/cancel"
+                android:textAllCaps="false"
+                android:textColor="@color/vibe_on_surface"
+                android:textSize="12sp" />
+
+            <androidx.appcompat.widget.AppCompatButton
+                android:id="@+id/vspSendTextConfirmBtn"
+                android:layout_width="wrap_content"
+                android:layout_height="36dp"
+                android:layout_marginStart="8dp"
+                android:layout_marginLeft="8dp"
+                android:background="@drawable/vibe_bg_primary_btn"
+                android:minWidth="88dp"
+                android:paddingLeft="14dp"
+                android:paddingRight="14dp"
+                android:stateListAnimator="@animator/vibe_press_scale"
+                android:text="@string/vsp_ime_dialog_send"
+                android:textAllCaps="false"
+                android:textColor="@color/vibe_on_primary"
+                android:textSize="12sp"
+                android:textStyle="bold" />
+        </LinearLayout>
+
+    </LinearLayout>
+</ScrollView>

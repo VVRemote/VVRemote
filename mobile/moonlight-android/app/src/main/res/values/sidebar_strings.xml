@@ -1,0 +1,87 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="sidebar_rail_controls">Controls</string>
+    <string name="sidebar_rail_shortcuts">Shortcuts</string>
+    <string name="sidebar_rail_keyboard">Keyboard</string>
+    <string name="sidebar_rail_desktop">Desktop</string>
+    <string name="sidebar_rail_windows">Windows</string>
+
+    <string name="sidebar_route_lan_direct">LAN Direct</string>
+    <string name="sidebar_route_easytier_p2p">P2P Direct</string>
+    <string name="sidebar_route_easytier_relay">Relay</string>
+    <string name="sidebar_route_with_rtt">%1$s · %2$dms</string>
+
+    <string name="sidebar_tile_exit">Disconnect</string>
+    <string name="sidebar_tile_exit_confirm">Confirm</string>
+    <string name="sidebar_back_disconnect_title">Disconnect</string>
+    <string name="sidebar_back_disconnect_msg">Disconnect from this remote session?</string>
+    <string name="sidebar_tile_rotate">Rotate</string>
+    <string name="sidebar_tile_scale_fit">Fit</string>
+    <string name="sidebar_tile_scale_fill">Fill</string>
+    <string name="sidebar_tile_scale_stretch">Stretch</string>
+    <string name="sidebar_tile_sound_on">Sound</string>
+    <string name="sidebar_tile_sound_muted">Muted</string>
+
+    <string name="sidebar_exit_disconnect_only">Disconnect</string>
+    <string name="sidebar_exit_quit_host_app">Quit Host App</string>
+
+    <string name="sidebar_section_controls">Controls</string>
+    <string name="sidebar_enable_key_mapping">Key Mapping</string>
+
+    <string name="sidebar_tab_screen_touch">Touchscreen</string>
+    <string name="sidebar_tab_mouse_pointer">Mouse Pointer</string>
+
+    <string name="sidebar_tablet_touch_title">Tablet Multi-Touch</string>
+    <string name="sidebar_tablet_touch_desc">Direct multi-touch for touch games and desktop</string>
+    <string name="sidebar_virtual_mouse_title">Virtual Trackpad</string>
+    <string name="sidebar_pan_zoom_title">Pinch to Zoom</string>
+    <string name="sidebar_pan_zoom_desc">Two-finger pinch and pan</string>
+    <string name="sidebar_touch_sensitivity_title">Touch Sensitivity</string>
+
+    <string name="sidebar_pointer_mode_trackpad">Virtual Trackpad</string>
+    <string name="sidebar_pointer_mode_gaming">FPS Relative Mouse</string>
+    <string name="sidebar_pointer_mode_direct">Direct Tap Mouse</string>
+    <string name="sidebar_pointer_mode_disabled">Disable Touch</string>
+    <string name="sidebar_local_cursor_title">Local Mouse Cursor</string>
+    <string name="sidebar_swap_mouse_buttons_title">Swap Left / Right Buttons</string>
+    <string name="sidebar_disable_touch_title">Disable Touch</string>
+    <string name="sidebar_disable_touch_desc">Use virtual mouse only and ignore direct screen taps</string>
+
+    <string name="sidebar_section_overlays_net">Display &amp; Network</string>
+    <string name="sidebar_virtual_gamepad">Virtual Gamepad</string>
+    <string name="sidebar_full_keyboard">Full Keyboard</string>
+    <string name="sidebar_perf_hud">Performance Stats</string>
+    <string name="sidebar_perf_hud_lite">Compact performance overlay</string>
+    <string name="sidebar_perf_hud_bottom">Show performance overlay at bottom</string>
+    <string name="sidebar_perf_hud_tap_menu">Tap performance overlay to open menu</string>
+    <string name="sidebar_keep_background">Keep Alive in Background</string>
+    <string name="sidebar_scale_unavailable_3d">Fixed aspect ratio in 3D mode</string>
+
+    <string name="sidebar_action_hide_ball">Hide Ball</string>
+    <string name="sidebar_action_show_ball">Show Ball</string>
+    <string name="sidebar_ball_hidden_hint">Hold Start or swipe in from the edge to reopen the menu</string>
+    <string name="sidebar_ball_shown_hint">Floating ball restored</string>
+    <string name="sidebar_ball_stealth_hint">Swipe in from the hidden edge handle to reopen the menu</string>
+
+    <string name="sidebar_shortcuts_keep_open">Keep panel open for multi-press</string>
+    <string name="sidebar_section_common_shortcuts">Common Shortcuts</string>
+    <string name="sidebar_section_custom_shortcuts">Custom Shortcuts</string>
+    <string name="sidebar_section_server_cmds">Host Commands</string>
+    <string name="sidebar_section_controller_opts">Controller</string>
+    <string name="sidebar_shortcut_win_tab">Task View (Win+Tab)</string>
+
+    <string name="title_keep_stream_in_background">Keep stream connected in background</string>
+    <string name="summary_keep_stream_in_background">Stay connected when switching apps or locking screen</string>
+    <string name="stream_keepalive_channel_name">Active Stream</string>
+    <string name="stream_keepalive_status_active">Stream connected · Tap to return</string>
+    <string name="stream_keepalive_status_muted">Stream connected (Muted) · Tap to return</string>
+    <string name="stream_keepalive_action_mute">Mute</string>
+    <string name="stream_keepalive_action_unmute">Unmute</string>
+    <string name="stream_keepalive_action_disconnect">Disconnect</string>
+    <string name="sidebar_server_cmd_item">&gt; %1$s</string>
+
+    <string name="perf_hud_lite_kv">%1$s: %2$s</string>
+    <string name="perf_hud_lite_fps_kv">FPS: %1$s</string>
+    <string name="debug_export_diagnostics">Export Diagnostic Report</string>
+    <string name="debug_diagnostics_copied">Diagnostic report copied to clipboard</string>
+</resources>

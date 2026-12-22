@@ -1,0 +1,99 @@
+/**
+ * @file desktop/stage-worker/src/host_screen_capture.h
+ * @brief Cross-platform desktop screen capturer for `vv-host-daemon`:
+ *        - Windows: DXGI Desktop Duplication (`IDXGIOutput1::DuplicateOutput`) with seamless GDI `BitBlt`
+ *          fallback for RDP / headless / hybrid-GPU transitions;
+ *        - Linux: X11 root window capture (`XGetImage`) with headless synthetic test-card fallback;
+ *        - Live downscaled 24-bit BMP `data:image/bmp;base64,...` preview encoder for Screen Wall inspection.
+ */
+#pragma once
+
+#include <cstdint>
+#include <memory>
+#include <span>
+#include <string>
+#include <vector>
+#include "host_session_display.h"
+#include "desktop_moves.h"
+#include "capture_policy.h"
+
+#if defined(_WIN32)
+struct ID3D11Texture2D;
+#endif
+
+namespace vibe::host_daemon {
+
+  struct CapturedDesktopFrame {
+    uint32_t width = 0;
+    uint32_t height = 0;
+    uint32_t stride_bytes = 0;
+    uint32_t capture_dur_us = 0;
+    bool is_duplicate_idle = false;
+    bool stretch_to_fit = false;
+    bool source_changed = false;
+    bool system_desktop = false;
+    uint32_t experiments_used = 0;
+    uint32_t experiments = 0;
+    float sdr_white = 1.0f;
+    uint64_t avoided_copy_bytes = 0;
+    bool repeated_redraw = false;
+    bool reduced_full_damage = false;
+    DirtyRegions regions;
+    DesktopMoves moves;
+    // Updated pixel coverage, in thousandths. Zero denotes a reusable frame.
+    uint32_t changed_permille = 1000;
+    DesktopRect changed_bounds {};
+    std::string backend_name;
+    std::vector<uint8_t> bgra_pixels;
+#if defined(_WIN32)
+    // Borrowed from the capturer until its next call. CPU storage is unused
+    // while this is non-null. No DXGI acquisition is held across calls.
+    // BGRA8, or scRGB FP16 while the fused SDR conversion is requested.
+    ID3D11Texture2D *gpu_bgra = nullptr;
+    std::span<const uint8_t> gdi_bgra;
+#endif
+    [[nodiscard]] std::span<const uint8_t> pixels() const noexcept {
+#if defined(_WIN32)
+      if (!gdi_bgra.empty()) return gdi_bgra;
+#endif
+      return bgra_pixels;
+    }
+  };
+
+  class HostScreenCapturer {
+  public:
+    HostScreenCapturer();
+    ~HostScreenCapturer();
+
+    HostScreenCapturer(const HostScreenCapturer &) = delete;
+    HostScreenCapturer &operator=(const HostScreenCapturer &) = delete;
+
+    bool capture_next_frame(uint32_t display_index, CapturedDesktopFrame &out_frame);
+    void set_stream_output(const HostSessionDisplay &display);
+    // Borrowed Windows frame-arrival event, null for polling backends.
+    [[nodiscard]] void *frame_ready_event() const noexcept;
+
+    bool capture_stream_frame(uint32_t display_index, CapturedDesktopFrame &out_frame,
+                              StreamCaptureOptions options);
+    void committed() noexcept;
+    void prepare_idle_scroll();
+    [[nodiscard]] bool owns_input(const CapturedDesktopFrame &frame) const noexcept;
+    [[nodiscard]] bool same_as_submitted(const CapturedDesktopFrame &frame);
+    [[nodiscard]] bool can_publish(const CapturedDesktopFrame &frame, bool allow_system) const;
+
+    [[nodiscard]] std::string active_backend_name() const;
+    [[nodiscard]] static std::pair<uint32_t, uint32_t> query_primary_screen_extent();
+
+    /// Encodes a downscaled 24-bit BMP `data:image/bmp;base64,...` URI from a captured BGRA8 frame.
+    [[nodiscard]] static std::string encode_preview_bmp_data_uri(
+      const CapturedDesktopFrame &frame,
+      uint32_t max_width = 320,
+      uint32_t max_height = 180
+    );
+
+  private:
+    struct Impl;
+    std::unique_ptr<Impl> impl_;
+  };
+
+}  // namespace vibe::host_daemon

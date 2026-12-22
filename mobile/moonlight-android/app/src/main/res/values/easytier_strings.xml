@@ -1,0 +1,105 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string-array name="easytier_protocol_names">
+        <item>UDP</item>
+        <item>TCP</item>
+        <item>WebSocket (WS)</item>
+        <item>WebSocket TLS (WSS)</item>
+    </string-array>
+
+    <string name="easytier_settings_title">EasyTier P2P Pipe</string>
+    <string name="easytier_pref_entry_title">EasyTier P2P Networking</string>
+    <string name="easytier_pref_summary_disabled">Off</string>
+    <string name="easytier_pref_summary_p2p_default">Prefer direct connections</string>
+    <string name="easytier_pref_summary_relay_once">On · Relay Next Session</string>
+
+    <string name="easytier_chip_p2p_default">P2P</string>
+    <string name="easytier_chip_relay_once">Relay Once</string>
+    <string name="easytier_toast_enable_first">Enable and configure EasyTier first</string>
+    <string name="easytier_toast_switched_relay_once">Using relay for next session; reverts to P2P after disconnect</string>
+    <string name="easytier_toast_switched_p2p_default">Switched back to P2P preferred</string>
+    <string name="easytier_toast_restarting">Reconnecting EasyTier…</string>
+
+    <string name="easytier_pc_menu_bind_vip">Bind Peer Endpoint</string>
+    <string name="easytier_bind_dialog_title">Bind Peer Endpoint · %1$s</string>
+    <string name="easytier_bind_dialog_message">Enter this PC\'s EasyTier peer IPv4 (e.g. 10.144.144.1). Direct LAN is used automatically on local networks.</string>
+    <string name="easytier_bind_dialog_hint">10.144.144.1 or 10.144.144.1:47989</string>
+    <string name="easytier_bind_invalid_ip">Invalid IPv4 address or port</string>
+    <string name="easytier_bind_self_vip_error">Cannot bind this device\'s own EasyTier peer IP</string>
+    <string name="easytier_bind_saved_toast">Bound peer IP: %1$s</string>
+    <string name="easytier_bind_clear">Clear</string>
+
+    <string name="easytier_cat_status">Connection &amp; Pipe Status</string>
+    <string name="easytier_enable_title">Enable EasyTier P2P Pipe</string>
+    <string name="easytier_enable_summary">In-process raw-frame P2P pipe (zero virtual NIC, no double encryption, RFC 8899 adaptive MTU)</string>
+    <string name="easytier_status_title">Status</string>
+    <string name="easytier_status_need_network_name">Enter a network name below to connect</string>
+    <string name="easytier_status_live_format">%1$s · Node %2$s · %3$d online</string>
+    <string name="easytier_state_running">Remote devices discovered</string>
+    <string name="easytier_state_stopped">Stopped</string>
+    <string name="easytier_relay_toggle_title">Use Relay Once</string>
+    <string name="easytier_relay_toggle_summary_off">P2P by default; forces relay for the next session only</string>
+    <string name="easytier_relay_toggle_summary_on">Next session will use relay, then revert to P2P</string>
+
+    <string name="easytier_cat_network">Local device and discovery</string>
+    <string name="easytier_network_name_title">Network Room Name</string>
+    <string name="easytier_network_secret_title">Network Secret</string>
+    <string name="easytier_secret_empty">Not set</string>
+    <string name="easytier_hostname_title">Device Name</string>
+    <string name="easytier_use_public_server_title">Use Public Bootstrap Node</string>
+    <string name="easytier_use_public_server_summary">Assist NAT discovery and hole-punching coordination via shared node</string>
+    <string name="easytier_public_server_url_title">Public Bootstrap URL</string>
+    <string name="easytier_peer_urls_title">Bootstrap Peer URLs</string>
+    <string name="easytier_peer_urls_summary">Comma or newline separated, e.g. tcp://203.0.113.10:11010</string>
+    <string name="easytier_auto_discover_title">Auto-Discover Host PCs</string>
+    <string name="easytier_auto_discover_summary">Automatically discover VV Remote hosts in the room</string>
+
+    <string name="easytier_cat_transport">NAT Traversal &amp; Path Policy</string>
+    <string name="easytier_enable_ipv6_title">Enable IPv6 Direct Transport</string>
+    <string name="easytier_enable_ipv6_summary">Allow direct end-to-end IPv6 UDP paths when available</string>
+    <string name="easytier_need_p2p_title">Active P2P Hole-Punching</string>
+    <string name="easytier_need_p2p_summary">Immediately initiate direct UDP hole-punching to paired hosts</string>
+    <string name="easytier_sym_hole_punching_title">Symmetric NAT Birthday Hole-Punching</string>
+    <string name="easytier_sym_hole_punching_summary">Multi-port birthday-paradox probing to traverse symmetric NATs</string>
+    <string name="easytier_latency_first_title">Latency First</string>
+    <string name="easytier_latency_first_summary">Prefer lowest-RTT route dynamically for real-time streaming</string>
+    <string name="easytier_strict_p2p_only_title">Strict P2P Only</string>
+    <string name="easytier_strict_p2p_only_summary">Refuse relay forwarding when direct P2P hole-punching fails</string>
+
+    <string name="easytier_cat_diagnostics">Diagnostics &amp; Maintenance</string>
+    <string name="easytier_action_peers_summary">View online peers, NAT type, P2P/Relay routes, and RTT</string>
+    <string name="easytier_action_logs_summary">View recent EasyTier and VSP/1 diagnostic events</string>
+    <string name="easytier_action_restart_summary">Reset peer cache and reconnect the EasyTier pipe</string>
+
+    <string name="easytier_menu_toggle_relay_once">Toggle Relay Once / P2P</string>
+    <string name="easytier_menu_view_peers">Peers &amp; Latency</string>
+    <string name="easytier_menu_restart_engine">Reconnect</string>
+    <string name="easytier_menu_view_logs">Diagnostic Logs</string>
+
+    <string name="easytier_diag_engine_header">EasyTier Raw-Frame Pipe</string>
+    <string name="easytier_diag_native_loaded">Native Core</string>
+    <string name="easytier_diag_instance_state">Status</string>
+    <string name="easytier_diag_current_mode">Transport Policy</string>
+    <string name="easytier_diag_data_plane_label">Data Plane</string>
+    <string name="easytier_diag_data_plane_value">In-Process Raw-Frame Pipe (Zero Virtual NIC · RFC 8899 MTU)</string>
+    <string name="easytier_diag_local_vip">Peer Node ID</string>
+    <string name="easytier_diag_nat_type">NAT Type</string>
+    <string name="easytier_diag_circuit_breaker">Startup Guard</string>
+    <string name="easytier_diag_circuit_tripped_format">Auto-paused (%1$s)</string>
+    <string name="easytier_diag_peers_header">Online Peers</string>
+    <string name="easytier_diag_no_peers">No connected peers</string>
+    <string name="easytier_diag_summary_template">%1$s: %2$s\n%3$s: %4$s\n%5$s: %6$s%7$s%8$s\n\n%9$s:\n%10$s</string>
+    <string name="easytier_diag_peer_line_template"> • %1$s [%2$s]  %3$s · %4$s</string>
+    <string name="easytier_diag_native_ok">Loaded (EasyTier v2.6.4 Route A+ JNI)</string>
+    <string name="easytier_diag_native_missing_format">Unavailable (%1$s)</string>
+    <string name="easytier_diag_error_label">Last Error</string>
+    <string name="easytier_diag_path_p2p">P2P</string>
+    <string name="easytier_diag_path_relay_format">Relay (%1$d)</string>
+    <string name="easytier_diag_rtt_ms_format">%1$.1f ms</string>
+    <string name="easytier_diag_rtt_na">N/A</string>
+    <string name="easytier_diag_logs_header">Recent Diagnostic Events</string>
+    <string name="easytier_circuit_tripped_toast">EasyTier auto-paused after repeated startup errors (%1$s). Check Diagnostic Logs.</string>
+    <string name="diag_report_menu_title">System &amp; Stream Diagnostics</string>
+    <string name="diag_clear_logs">Clear Logs</string>
+    <string name="diag_share_report">Share</string>
+</resources>

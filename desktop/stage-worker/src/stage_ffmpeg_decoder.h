@@ -1,0 +1,99 @@
+/**
+ * @file desktop/stage-worker/src/stage_ffmpeg_decoder.h
+ * @brief Low-latency FFmpeg hardware/software video decoder (`D3D11VA` / `DXVA2` / `VAAPI` + SW fallback)
+ *        and 48 kHz Opus downlink audio decoder for `vv-stage-worker`.
+ */
+#pragma once
+
+#include <cstdint>
+#include <memory>
+#include <string>
+#include <vector>
+
+#include "vsp_stream_transport.h"
+
+#if defined(_WIN32)
+struct ID3D11Device;
+struct ID3D11Texture2D;
+#endif
+
+namespace vibe::stage {
+
+  enum class DecodedSurfaceFormat : uint8_t {
+    None = 0,
+    Yuv420p = 1,
+    Nv12 = 2,
+    D3d11 = 3,
+  };
+
+  struct DecodedVideoSurface {
+    DecodedSurfaceFormat format = DecodedSurfaceFormat::None;
+#if defined(_WIN32)
+    // Retained by the decoder until the next decoded frame. Never CPU-map it.
+    ID3D11Texture2D *texture = nullptr;
+    uint32_t slice_index = 0;
+    bool bt709 = true;
+    bool full_range = false;
+#endif
+    uint32_t frame_id = 0;
+    uint32_t decode_us = 0;
+    uint8_t track_id = 0;
+    uint32_t width = 0;
+    uint32_t height = 0;
+    // Nonzero only for a negotiated spatial projection.
+    uint32_t logical_width = 0, logical_height = 0;
+    uint32_t y_stride = 0;
+    uint32_t u_stride = 0;
+    uint32_t v_stride = 0;
+    std::vector<uint8_t> y_plane;
+    std::vector<uint8_t> u_plane;  // UV interleaved plane when `format == Nv12`
+    std::vector<uint8_t> v_plane;
+  };
+
+  class StageFfmpegVideoDecoder {
+  public:
+    StageFfmpegVideoDecoder();
+    ~StageFfmpegVideoDecoder();
+
+    StageFfmpegVideoDecoder(const StageFfmpegVideoDecoder &) = delete;
+    StageFfmpegVideoDecoder &operator=(const StageFfmpegVideoDecoder &) = delete;
+
+#if defined(_WIN32)
+    // Set once, before submitting the first packet. The decoder retains a reference.
+    void set_render_device(ID3D11Device *device);
+    bool fallback_to_cpu_surfaces();
+#endif
+
+    /// 0 for an output frame matching this packet, 1 when pending, <0 on error.
+    int decode_annex_b_slice(const VibeCSliceView &slice);
+    void restart_stream();
+
+    [[nodiscard]] bool has_new_frame() const noexcept;
+    [[nodiscard]] const DecodedVideoSurface &consume_latest_surface() noexcept;
+    [[nodiscard]] uint32_t last_decode_dur_us() const noexcept;
+    [[nodiscard]] uint64_t frames_decoded() const noexcept;
+    [[nodiscard]] std::string active_decoder_label() const;
+
+  private:
+    struct Impl;
+    std::unique_ptr<Impl> impl_;
+  };
+
+  class StageFfmpegAudioDecoder {
+  public:
+    StageFfmpegAudioDecoder();
+    ~StageFfmpegAudioDecoder();
+
+    StageFfmpegAudioDecoder(const StageFfmpegAudioDecoder &) = delete;
+    StageFfmpegAudioDecoder &operator=(const StageFfmpegAudioDecoder &) = delete;
+
+    /// Decodes an Opus audio packet into interleaved 48 kHz stereo `float` PCM samples.
+    bool decode_opus_packet(const uint8_t *opus_data, std::size_t opus_len, std::vector<float> &out_stereo_f32);
+    void reset() noexcept;
+
+  private:
+    struct Impl;
+    std::unique_ptr<Impl> impl_;
+  };
+
+}  // namespace vibe::stage

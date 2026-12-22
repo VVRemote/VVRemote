@@ -1,0 +1,783 @@
+/**
+ * @file desktop/stage-worker/src/host_os_bridge.cpp
+ * @brief Cross-platform implementation of `HostOsBridge`.
+ */
+#include "host_os_bridge.h"
+#include "clipboard_platform.h"
+
+#include <algorithm>
+#include <cstdlib>
+#include <cstring>
+#include <fstream>
+
+#if defined(_WIN32)
+  #include <winsock2.h>
+  #include <ws2tcpip.h>
+  #include <windows.h>
+  #include <shellapi.h>
+  #include "src/platform/windows/win32_input_builder.h"
+#else
+  #include <arpa/inet.h>
+  #include <ifaddrs.h>
+  #include <net/if.h>
+  #include <netdb.h>
+  #include <netinet/in.h>
+  #include <sys/socket.h>
+  #include <unistd.h>
+  #if defined(VIBE_HAS_X11)
+    #include <X11/Xlib.h>
+    #include <X11/keysym.h>
+    #include <X11/extensions/XTest.h>
+  #endif
+#endif
+
+#if defined(VIBE_HAS_X11)
+void initialize_host_x11() { XInitThreads(); }
+#endif
+
+namespace vibe::host_daemon {
+
+  namespace {
+
+#if !defined(_WIN32) && defined(VIBE_HAS_X11)
+    KeySym vk_to_x11_keysym(uint16_t modcode) noexcept {
+      const auto vk = uint8_t(modcode);
+      if (vk >= 'A' && vk <= 'Z') return static_cast<KeySym>(XK_a + (vk - 'A'));
+      if (vk >= '0' && vk <= '9') return static_cast<KeySym>(XK_0 + (vk - '0'));
+      if (vk >= 0x70 && vk <= 0x7B) return static_cast<KeySym>(XK_F1 + (vk - 0x70));
+      if (vk >= 0x60 && vk <= 0x69) return static_cast<KeySym>(XK_KP_0 + (vk - 0x60));
+      switch (vk) {
+        case 0x08: return XK_BackSpace;
+        case 0x09: return XK_Tab;
+        case 0x0D: return modcode & 0x100 ? XK_KP_Enter : XK_Return;
+        case 0x13: return XK_Pause;
+        case 0x14: return XK_Caps_Lock;
+        case 0x10:
+        case 0xA0: return XK_Shift_L;
+        case 0xA1: return XK_Shift_R;
+        case 0x11:
+        case 0xA2: return XK_Control_L;
+        case 0xA3: return XK_Control_R;
+        case 0x12:
+        case 0xA4: return XK_Alt_L;
+        case 0xA5: return XK_Alt_R;
+        case 0x1B: return XK_Escape;
+        case 0x20: return XK_space;
+        case 0x21: return XK_Page_Up;
+        case 0x22: return XK_Page_Down;
+        case 0x23: return XK_End;
+        case 0x24: return XK_Home;
+        case 0x25: return XK_Left;
+        case 0x26: return XK_Up;
+        case 0x27: return XK_Right;
+        case 0x28: return XK_Down;
+        case 0x2C: return XK_Print;
+        case 0x2D: return XK_Insert;
+        case 0x2E: return XK_Delete;
+        case 0x5B: return XK_Super_L;
+        case 0x5C: return XK_Super_R;
+        case 0x5D: return XK_Menu;
+        case 0x6A: return XK_KP_Multiply;
+        case 0x6B: return XK_KP_Add;
+        case 0x6D: return XK_KP_Subtract;
+        case 0x6E: return XK_KP_Decimal;
+        case 0x6F: return XK_KP_Divide;
+        case 0x90: return XK_Num_Lock;
+        case 0x91: return XK_Scroll_Lock;
+        case 0xBA: return XK_semicolon;
+        case 0xBB: return XK_equal;
+        case 0xBC: return XK_comma;
+        case 0xBD: return XK_minus;
+        case 0xBE: return XK_period;
+        case 0xBF: return XK_slash;
+        case 0xC0: return XK_grave;
+        case 0xDB: return XK_bracketleft;
+        case 0xDC: return XK_backslash;
+        case 0xDD: return XK_bracketright;
+        case 0xDE: return XK_apostrophe;
+        default: return NoSymbol;
+      }
+    }
+#endif
+
+  }  // namespace
+
+  HostOsBridge::HostOsBridge() : download_dir_(default_downloads_dir()) {
+    std::error_code ec;
+    std::filesystem::create_directories(download_dir_, ec);
+#if !defined(_WIN32) && defined(VIBE_HAS_X11)
+    x_display_ = XOpenDisplay(nullptr);
+#endif
+  }
+
+  HostOsBridge::~HostOsBridge() {
+    cancel_touch();
+#if !defined(_WIN32) && defined(VIBE_HAS_X11)
+    if (x_display_ != nullptr) {
+      XCloseDisplay(static_cast<Display *>(x_display_));
+      x_display_ = nullptr;
+    }
+#endif
+  }
+
+  std::filesystem::path HostOsBridge::default_app_config_dir() {
+#if defined(_WIN32)
+    wchar_t buf[MAX_PATH] = {};
+    const DWORD n = GetEnvironmentVariableW(L"APPDATA", buf, MAX_PATH);
+    if (n > 0 && n < MAX_PATH) {
+      return std::filesystem::path(buf) / "VVRemote";
+    }
+#else
+    if (const char *xdg = std::getenv("XDG_CONFIG_HOME"); xdg != nullptr && xdg[0] != '\0') {
+      return std::filesystem::path(xdg) / "vvremote";
+    }
+    if (const char *home = std::getenv("HOME"); home != nullptr && home[0] != '\0') {
+      return std::filesystem::path(home) / ".config" / "vvremote";
+    }
+#endif
+    return std::filesystem::temp_directory_path() / "vvremote";
+  }
+
+  std::filesystem::path HostOsBridge::default_downloads_dir() {
+#if defined(_WIN32)
+    wchar_t buf[MAX_PATH] = {};
+    const DWORD n = GetEnvironmentVariableW(L"USERPROFILE", buf, MAX_PATH);
+    if (n > 0 && n < MAX_PATH) {
+      return std::filesystem::path(buf) / "Downloads" / "VVRemote";
+    }
+#else
+    if (const char *home = std::getenv("HOME"); home != nullptr && home[0] != '\0') {
+      return std::filesystem::path(home) / "Downloads" / "VVRemote";
+    }
+#endif
+    return std::filesystem::temp_directory_path() / "VVRemote-Downloads";
+  }
+
+  namespace {
+
+    int score_candidate_lan_ipv4(uint8_t a, uint8_t b, uint8_t /*c*/, uint8_t d) noexcept {
+      if (a == 0U || a == 127U || a >= 224U || d == 255U) return 0;
+      if (a == 169U && b == 254U) return 0;
+      // Clash / Mihomo / Sing-box Fake-IP TUN virtual adapter (`198.18.0.0/15`): lowest fallback only
+      if (a == 198U && (b == 18U || b == 19U)) return 5;
+      // EasyTier default virtual overlay (`10.144.0.0/16`) & Tailscale/CGNAT (`100.64.0.0/10`)
+      if (a == 10U && b == 144U) return 40;
+      if (a == 100U && b >= 64U && b <= 127U) return 45;
+      // Physical RFC1918 LAN ranges (192.168.x.x > 10.x.x.x > 172.16-31.x.x)
+      if (a == 192U && b == 168U) return 100;
+      if (a == 10U) return 90;
+      if (a == 172U && b >= 16U && b <= 31U) return 75;
+      return 60;
+    }
+
+  }  // namespace
+
+  std::string HostOsBridge::detect_local_lan_ipv4() {
+    std::string best_ip = "127.0.0.1";
+    int best_score = 0;
+
+    auto consider_sin = [&](const sockaddr_in &sin, int bonus) {
+      const uint32_t host_u32 = ntohl(sin.sin_addr.s_addr);
+      const auto a = static_cast<uint8_t>((host_u32 >> 24U) & 0xFFU);
+      const auto b = static_cast<uint8_t>((host_u32 >> 16U) & 0xFFU);
+      const auto c = static_cast<uint8_t>((host_u32 >> 8U) & 0xFFU);
+      const auto d = static_cast<uint8_t>(host_u32 & 0xFFU);
+      const int base = score_candidate_lan_ipv4(a, b, c, d);
+      if (base <= 0) return;
+      const int total = base + bonus;
+      if (total > best_score) {
+        char ip_buf[INET_ADDRSTRLEN] = {};
+        if (inet_ntop(AF_INET, &sin.sin_addr, ip_buf, sizeof(ip_buf)) != nullptr) {
+          best_score = total;
+          best_ip = ip_buf;
+        }
+      }
+    };
+
+#if defined(_WIN32)
+    WSADATA wsa {};
+    if (WSAStartup(MAKEWORD(2, 2), &wsa) != 0) {
+      return "127.0.0.1";
+    }
+    char host_buf[256] = {};
+    if (::gethostname(host_buf, sizeof(host_buf) - 1) == 0) {
+      addrinfo hints {};
+      hints.ai_family = AF_INET;
+      hints.ai_socktype = SOCK_DGRAM;
+      addrinfo *res = nullptr;
+      if (::getaddrinfo(host_buf, nullptr, &hints, &res) == 0 && res != nullptr) {
+        for (const addrinfo *p = res; p != nullptr; p = p->ai_next) {
+          if (p->ai_addr != nullptr && p->ai_family == AF_INET) {
+            consider_sin(*reinterpret_cast<const sockaddr_in *>(p->ai_addr), 10);
+          }
+        }
+        ::freeaddrinfo(res);
+      }
+    }
+    for (const char *probe_dst : {"192.168.1.1", "10.0.0.1", "223.5.5.5"}) {
+      SOCKET s = ::socket(AF_INET, SOCK_DGRAM, IPPROTO_UDP);
+      if (s == INVALID_SOCKET) continue;
+      sockaddr_in dst {};
+      dst.sin_family = AF_INET;
+      dst.sin_port = htons(53);
+      inet_pton(AF_INET, probe_dst, &dst.sin_addr);
+      if (::connect(s, reinterpret_cast<const sockaddr *>(&dst), sizeof(dst)) == 0) {
+        sockaddr_in local {};
+        int namelen = sizeof(local);
+        if (::getsockname(s, reinterpret_cast<sockaddr *>(&local), &namelen) == 0) {
+          consider_sin(local, 0);
+        }
+      }
+      closesocket(s);
+    }
+    return best_ip;
+#else
+    ifaddrs *ifa_list = nullptr;
+    if (::getifaddrs(&ifa_list) == 0 && ifa_list != nullptr) {
+      for (const ifaddrs *ifa = ifa_list; ifa != nullptr; ifa = ifa->ifa_next) {
+        if (ifa->ifa_addr == nullptr || ifa->ifa_addr->sa_family != AF_INET) continue;
+        if ((ifa->ifa_flags & IFF_UP) == 0 || (ifa->ifa_flags & IFF_LOOPBACK) != 0) continue;
+        const std::string ifname = ifa->ifa_name != nullptr ? ifa->ifa_name : "";
+        if (ifname.rfind("tun", 0) == 0 || ifname.rfind("utun", 0) == 0 ||
+            ifname.rfind("docker", 0) == 0 || ifname.rfind("veth", 0) == 0 ||
+            ifname.rfind("virbr", 0) == 0) {
+          consider_sin(*reinterpret_cast<const sockaddr_in *>(ifa->ifa_addr), -30);
+        } else {
+          consider_sin(*reinterpret_cast<const sockaddr_in *>(ifa->ifa_addr), 15);
+        }
+      }
+      ::freeifaddrs(ifa_list);
+    }
+    for (const char *probe_dst : {"192.168.1.1", "10.0.0.1", "223.5.5.5"}) {
+      const int s = ::socket(AF_INET, SOCK_DGRAM, 0);
+      if (s < 0) continue;
+      sockaddr_in dst {};
+      dst.sin_family = AF_INET;
+      dst.sin_port = htons(53);
+      inet_pton(AF_INET, probe_dst, &dst.sin_addr);
+      if (::connect(s, reinterpret_cast<const sockaddr *>(&dst), sizeof(dst)) == 0) {
+        sockaddr_in local {};
+        socklen_t namelen = sizeof(local);
+        if (::getsockname(s, reinterpret_cast<sockaddr *>(&local), &namelen) == 0) {
+          consider_sin(local, 0);
+        }
+      }
+      ::close(s);
+    }
+    return best_ip;
+#endif
+  }
+
+  void HostOsBridge::set_download_directory(const std::string &dir) {
+    if (dir.empty()) {
+      return;
+    }
+    std::lock_guard<std::mutex> lock(mtx_);
+    download_dir_ = std::filesystem::path(dir);
+    std::error_code ec;
+    std::filesystem::create_directories(download_dir_, ec);
+  }
+
+  std::string HostOsBridge::download_directory() const {
+    std::lock_guard<std::mutex> lock(mtx_);
+    return download_dir_.string();
+  }
+
+  vibe::bridge::VspHostInputSinks HostOsBridge::make_live_input_sinks(
+    std::function<void(const VibeCReconfigureEvent &)> on_reconfigure_cb
+  ) {
+    vibe::bridge::VspHostInputSinks sinks {};
+    sinks.on_relative_mouse = [this](uint8_t /*track*/, int32_t dx, int32_t dy) {
+      inject_relative_mouse(dx, dy);
+    };
+    sinks.on_absolute_mouse = [this](uint8_t /*track*/, int32_t x, int32_t y) {
+      inject_absolute_mouse(x, y);
+    };
+    sinks.on_mouse_button = [this](uint8_t /*track*/, int btn, bool rel) {
+      inject_mouse_button(btn, rel);
+    };
+    sinks.on_vertical_scroll = [this](uint8_t /*track*/, int32_t d120) {
+      inject_vertical_scroll(d120);
+    };
+    sinks.on_horizontal_scroll = [this](uint8_t /*track*/, int32_t d120) {
+      inject_horizontal_scroll(d120);
+    };
+    sinks.on_keyboard_key = [this](uint8_t /*track*/, uint16_t modcode, bool rel, uint8_t flags) {
+      inject_keyboard_key(modcode, rel, flags);
+    };
+    sinks.on_unicode_utf8 = [this](uint8_t /*track*/, std::string_view utf8) {
+      inject_unicode_utf8(utf8);
+    };
+    sinks.on_touch_frame = [this](const vibe::quic::TouchFramePacket &frame) {
+      std::lock_guard<std::mutex> lock(touch_mutex_);
+      if (is_input_paused() || frame.info.track_id != 0) return;
+      touch_.update(frame.contacts, [this](const auto &slots) { return emit_touch(slots); });
+    };
+    sinks.on_gamepad = [this](const VibeCServerGamepadEvent &event) {
+      std::lock_guard<std::mutex> guard(touch_mutex_);
+      if (!is_input_paused()) gamepads_.submit(event);
+    };
+    sinks.on_cancel_all_pointers = [this]() {
+      clear_held_inputs();
+      cancel_touch();
+      gamepads_.clear();
+    };
+    sinks.on_reconfigure = std::move(on_reconfigure_cb);
+    return sinks;
+  }
+
+  void HostOsBridge::set_stream_viewport(const StreamViewport &viewport) noexcept {
+    std::lock_guard<std::mutex> lock(touch_mutex_);
+    if (viewport_ == viewport) return;
+    touch_.cancel_all([this](const auto &slots) { return emit_touch(slots); });
+    std::lock_guard<std::mutex> viewport_lock(viewport_mutex_);
+    viewport_ = viewport;
+  }
+
+  void HostOsBridge::cancel_touch() noexcept {
+    std::lock_guard<std::mutex> lock(touch_mutex_);
+    touch_.cancel_all([this](const auto &slots) { return emit_touch(slots); });
+  }
+
+  void HostOsBridge::set_input_paused(bool paused) noexcept {
+    if (paused) {
+      clear_held_inputs();
+    }
+    std::lock_guard<std::mutex> lock(touch_mutex_);
+    if (paused) gamepads_.clear();
+    if (paused) touch_.cancel_all([this](const auto &slots) { return emit_touch(slots); });
+    input_paused_.store(paused, std::memory_order_release);
+  }
+
+  bool HostOsBridge::emit_touch(const HostTouchInput::Contacts &contacts) noexcept {
+#if defined(_WIN32)
+    static const bool ready = InitializeTouchInjection(VSP_MAX_TOUCH_CONTACTS_PER_FRAME, TOUCH_FEEDBACK_NONE) != FALSE;
+    if (ready) {
+      std::array<POINTER_TOUCH_INFO, VSP_MAX_TOUCH_CONTACTS_PER_FRAME> points {};
+      UINT32 count = 0;
+      if (viewport_.content_w <= 0 || viewport_.content_h <= 0) return false;
+      for (std::size_t i = 0; i < contacts.size(); ++i) {
+        const auto &s = contacts[i];
+        if (!s.phase) continue;
+        auto &p = points[count++];
+        p.pointerInfo.pointerType = PT_TOUCH;
+        p.pointerInfo.pointerId = static_cast<UINT32>(i + 1);
+        p.pointerInfo.ptPixelLocation.x = viewport_.pixel_x(s.x);
+        p.pointerInfo.ptPixelLocation.y = viewport_.pixel_y(s.y);
+        if (s.phase == VSP_TOUCH_PHASE_UP || s.phase == VSP_TOUCH_PHASE_CANCEL) {
+          p.pointerInfo.pointerFlags = POINTER_FLAG_UP;
+          if (s.phase == VSP_TOUCH_PHASE_CANCEL) p.pointerInfo.pointerFlags |= POINTER_FLAG_CANCELED;
+        } else {
+          p.pointerInfo.pointerFlags = POINTER_FLAG_INRANGE | POINTER_FLAG_INCONTACT |
+              (s.phase == VSP_TOUCH_PHASE_DOWN ? POINTER_FLAG_DOWN : POINTER_FLAG_UPDATE);
+          p.touchMask = TOUCH_MASK_PRESSURE;
+          p.pressure = static_cast<UINT32>(s.pressure > 0 ? std::lround(s.pressure * 1024.f) : 512);
+        }
+      }
+      if (InjectTouchInput(count, points.data())) return true;
+      if (GetLastError() != ERROR_NOT_READY) return false;
+      Sleep(1);
+      return InjectTouchInput(count, points.data()) != FALSE;
+    }
+#endif
+    // Single-contact fallback on X11 or when Windows touch is unavailable.
+    const auto &primary = contacts.front();
+    if (!primary.phase) return true;
+    inject_absolute_mouse(std::lround(primary.x * 65535.f), std::lround(primary.y * 65535.f));
+    if (primary.phase == VSP_TOUCH_PHASE_DOWN) inject_mouse_button(1, false);
+    if (primary.phase == VSP_TOUCH_PHASE_UP || primary.phase == VSP_TOUCH_PHASE_CANCEL) {
+      inject_mouse_button(1, true);
+    }
+    return true;
+  }
+
+  void HostOsBridge::inject_relative_mouse(int32_t dx, int32_t dy) noexcept {
+    if (is_input_paused() || (dx == 0 && dy == 0)) return;
+#if defined(_WIN32)
+    INPUT inp {};
+    inp.type = INPUT_MOUSE;
+    inp.mi.dx = dx;
+    inp.mi.dy = dy;
+    inp.mi.dwFlags = MOUSEEVENTF_MOVE;
+    (void) SendInput(1, &inp, sizeof(INPUT));
+#elif defined(VIBE_HAS_X11)
+    if (x_display_ != nullptr) {
+      auto *dpy = static_cast<Display *>(x_display_);
+      XTestFakeRelativeMotionEvent(dpy, dx, dy, CurrentTime);
+      XFlush(dpy);
+    }
+#else
+    (void) dx;
+    (void) dy;
+#endif
+  }
+
+  void HostOsBridge::inject_absolute_mouse(int32_t norm_x_65535, int32_t norm_y_65535) noexcept {
+    if (is_input_paused()) return;
+    const int32_t cx = std::clamp(norm_x_65535, 0, 65535);
+    const int32_t cy = std::clamp(norm_y_65535, 0, 65535);
+#if defined(_WIN32)
+    INPUT inp {};
+    inp.type = INPUT_MOUSE;
+    std::lock_guard<std::mutex> viewport_lock(viewport_mutex_);
+    if (viewport_.content_w <= 0 || viewport_.content_h <= 0) return;
+    const int px = viewport_.pixel_x(cx / 65535.f) - GetSystemMetrics(SM_XVIRTUALSCREEN);
+    const int py = viewport_.pixel_y(cy / 65535.f) - GetSystemMetrics(SM_YVIRTUALSCREEN);
+    inp.mi.dx = MulDiv(px, 65535, std::max(1, GetSystemMetrics(SM_CXVIRTUALSCREEN) - 1));
+    inp.mi.dy = MulDiv(py, 65535, std::max(1, GetSystemMetrics(SM_CYVIRTUALSCREEN) - 1));
+    inp.mi.dwFlags = MOUSEEVENTF_MOVE | MOUSEEVENTF_ABSOLUTE | MOUSEEVENTF_VIRTUALDESK;
+    (void) SendInput(1, &inp, sizeof(INPUT));
+#elif defined(VIBE_HAS_X11)
+    if (x_display_ != nullptr) {
+      auto *dpy = static_cast<Display *>(x_display_);
+      const int scr = DefaultScreen(dpy);
+      const auto view = stream_viewport();
+      const int px = view.content_w > 0 ? view.pixel_x(cx / 65535.f) :
+          (cx * std::max(1, DisplayWidth(dpy, scr) - 1)) / 65535;
+      const int py = view.content_h > 0 ? view.pixel_y(cy / 65535.f) :
+          (cy * std::max(1, DisplayHeight(dpy, scr) - 1)) / 65535;
+      XTestFakeMotionEvent(dpy, scr, px, py, CurrentTime);
+      XFlush(dpy);
+    }
+#else
+    (void) cx;
+    (void) cy;
+#endif
+  }
+
+  void HostOsBridge::inject_mouse_button(int button_number, bool release) noexcept {
+    if (is_input_paused()) return;
+#if defined(_WIN32)
+    INPUT inp {};
+    inp.type = INPUT_MOUSE;
+    switch (button_number) {
+      case 1: inp.mi.dwFlags = release ? MOUSEEVENTF_LEFTUP : MOUSEEVENTF_LEFTDOWN; break;
+      case 2: inp.mi.dwFlags = release ? MOUSEEVENTF_MIDDLEUP : MOUSEEVENTF_MIDDLEDOWN; break;
+      case 3: inp.mi.dwFlags = release ? MOUSEEVENTF_RIGHTUP : MOUSEEVENTF_RIGHTDOWN; break;
+      case 4:
+        inp.mi.dwFlags = release ? MOUSEEVENTF_XUP : MOUSEEVENTF_XDOWN;
+        inp.mi.mouseData = XBUTTON1;
+        break;
+      case 5:
+        inp.mi.dwFlags = release ? MOUSEEVENTF_XUP : MOUSEEVENTF_XDOWN;
+        inp.mi.mouseData = XBUTTON2;
+        break;
+      default: return;
+    }
+    (void) SendInput(1, &inp, sizeof(INPUT));
+#elif defined(VIBE_HAS_X11)
+    if (x_display_ != nullptr) {
+      auto *dpy = static_cast<Display *>(x_display_);
+      unsigned int xbtn = 1U;
+      if (button_number == 2) xbtn = 2U;
+      else if (button_number == 3) xbtn = 3U;
+      else if (button_number == 4) xbtn = 8U;
+      else if (button_number == 5) xbtn = 9U;
+      XTestFakeButtonEvent(dpy, xbtn, release ? False : True, CurrentTime);
+      XFlush(dpy);
+    }
+#else
+    (void) button_number;
+    (void) release;
+#endif
+  }
+
+  void HostOsBridge::inject_vertical_scroll(int32_t wheel_delta_120) noexcept {
+    if (is_input_paused() || wheel_delta_120 == 0) return;
+#if defined(_WIN32)
+    INPUT inp {};
+    inp.type = INPUT_MOUSE;
+    inp.mi.dwFlags = MOUSEEVENTF_WHEEL;
+    inp.mi.mouseData = static_cast<DWORD>(wheel_delta_120);
+    (void) SendInput(1, &inp, sizeof(INPUT));
+#elif defined(VIBE_HAS_X11)
+    if (x_display_ != nullptr) {
+      auto *dpy = static_cast<Display *>(x_display_);
+      wheel_y_ += std::clamp(wheel_delta_120,-1920,1920);
+      const unsigned int btn = (wheel_y_ > 0) ? 4U : 5U;
+      const int clicks = std::abs(wheel_y_) / 120;
+      wheel_y_ %= 120;
+      if (!clicks) return;
+      for (int i = 0; i < clicks; ++i) {
+        XTestFakeButtonEvent(dpy, btn, True, CurrentTime);
+        XTestFakeButtonEvent(dpy, btn, False, CurrentTime);
+      }
+      XFlush(dpy);
+    }
+#else
+    (void) wheel_delta_120;
+#endif
+  }
+
+  void HostOsBridge::inject_horizontal_scroll(int32_t hwheel_delta_120) noexcept {
+    if (is_input_paused() || hwheel_delta_120 == 0) return;
+#if defined(_WIN32)
+    INPUT inp {};
+    inp.type = INPUT_MOUSE;
+    inp.mi.dwFlags = MOUSEEVENTF_HWHEEL;
+    inp.mi.mouseData = static_cast<DWORD>(hwheel_delta_120);
+    (void) SendInput(1, &inp, sizeof(INPUT));
+#elif defined(VIBE_HAS_X11)
+    if (x_display_ != nullptr) {
+      auto *dpy = static_cast<Display *>(x_display_);
+      wheel_x_ += std::clamp(hwheel_delta_120,-1920,1920);
+      const unsigned int btn = (wheel_x_ > 0) ? 7U : 6U;
+      const int clicks = std::abs(wheel_x_) / 120;
+      wheel_x_ %= 120;
+      if (!clicks) return;
+      for (int i = 0; i < clicks; ++i) {
+        XTestFakeButtonEvent(dpy, btn, True, CurrentTime);
+        XTestFakeButtonEvent(dpy, btn, False, CurrentTime);
+      }
+      XFlush(dpy);
+    }
+#else
+    (void) hwheel_delta_120;
+#endif
+  }
+
+  namespace {
+    bool is_non_repeatable_vk(uint8_t vk) noexcept {
+      switch (vk) {
+        case 0x00:
+        case 0x10: case 0x11: case 0x12:  // VK_SHIFT, VK_CONTROL, VK_MENU
+        case 0x13: case 0x14:             // VK_PAUSE, VK_CAPITAL
+        case 0x2C:                        // VK_SNAPSHOT
+        case 0x5B: case 0x5C:             // VK_LWIN, VK_RWIN
+        case 0x90: case 0x91:             // VK_NUMLOCK, VK_SCROLL
+        case 0xA0: case 0xA1:             // VK_LSHIFT, VK_RSHIFT
+        case 0xA2: case 0xA3:             // VK_LCONTROL, VK_RCONTROL
+        case 0xA4: case 0xA5:             // VK_LMENU, VK_RMENU
+          return true;
+        default:
+          return false;
+      }
+    }
+
+    std::pair<std::chrono::milliseconds, std::chrono::milliseconds> query_os_typematic_timings() noexcept {
+      int delay_ms = 400;
+      int interval_ms = 33;
+#if defined(_WIN32)
+      DWORD delay_idx = 1;
+      if (SystemParametersInfoW(SPI_GETKEYBOARDDELAY, 0, &delay_idx, 0)) {
+        delay_ms = std::clamp(static_cast<int>(delay_idx + 1U) * 250, 250, 1000);
+      }
+      DWORD speed_idx = 31;
+      if (SystemParametersInfoW(SPI_GETKEYBOARDSPEED, 0, &speed_idx, 0)) {
+        const int clamped = std::clamp(static_cast<int>(speed_idx), 0, 31);
+        interval_ms = 33 + ((31 - clamped) * 367) / 31;
+      }
+#endif
+      return {std::chrono::milliseconds(delay_ms), std::chrono::milliseconds(interval_ms)};
+    }
+  }  // namespace
+
+  void HostOsBridge::emit_os_keyboard_key(uint16_t modcode, bool release, uint8_t flags) noexcept {
+#if defined(_WIN32)
+    INPUT inp = platf::win32_input::build_win32_keyboard_input(modcode, release, flags, true);
+    (void) SendInput(1, &inp, sizeof(INPUT));
+#elif defined(VIBE_HAS_X11)
+    (void) flags;
+    if (x_display_ != nullptr) {
+      auto *dpy = static_cast<Display *>(x_display_);
+      const KeySym ks = vk_to_x11_keysym(modcode);
+      if (ks != NoSymbol) {
+        const KeyCode kc = XKeysymToKeycode(dpy, ks);
+        if (kc != 0) {
+          XTestFakeKeyEvent(dpy, kc, release ? False : True, CurrentTime);
+          XFlush(dpy);
+        }
+      }
+    }
+#else
+    (void) modcode;
+    (void) release;
+    (void) flags;
+#endif
+  }
+
+  void HostOsBridge::inject_keyboard_key(uint16_t modcode, bool release, uint8_t flags) noexcept {
+    if (is_input_paused()) {
+      clear_held_inputs();
+      return;
+    }
+    const uint8_t base_vk = static_cast<uint8_t>(modcode & 0xFFU);
+    const auto now = std::chrono::steady_clock::now();
+    std::lock_guard<std::mutex> lock(repeat_mutex_);
+    if (is_input_paused() && !release) return;
+    emit_os_keyboard_key(modcode, release, flags);
+    if (release) {
+      if (repeat_modcode_ == modcode) {
+        repeat_modcode_ = 0;
+      }
+      return;
+    }
+    if (is_non_repeatable_vk(base_vk)) {
+      return;
+    }
+    if (repeat_modcode_ == modcode) {
+      next_repeat_tp_ = now + repeat_interval_;
+    } else {
+      const auto [initial_delay, interval] = query_os_typematic_timings();
+      repeat_modcode_ = modcode;
+      repeat_flags_ = flags;
+      repeat_interval_ = interval;
+      next_repeat_tp_ = now + initial_delay;
+    }
+  }
+
+  void HostOsBridge::clear_held_inputs() noexcept {
+    std::lock_guard<std::mutex> lock(repeat_mutex_);
+    repeat_modcode_ = 0;
+    repeat_flags_ = 0;
+  }
+
+  void HostOsBridge::tick_held_inputs() noexcept {
+    if (is_input_paused()) {
+      return;
+    }
+    const auto now = std::chrono::steady_clock::now();
+    {
+      std::lock_guard<std::mutex> lock(touch_mutex_);
+      if (!is_input_paused()) {
+        touch_.keep_alive(now, [this](const auto &slots) { return emit_touch(slots); });
+      }
+    }
+    // Decide and inject under the same lock as KEY_UP. Never emit a due
+    // repeat after another thread has already released its key.
+    std::lock_guard<std::mutex> lock(repeat_mutex_);
+    if (repeat_modcode_ != 0 && now >= next_repeat_tp_ && !is_input_paused()) {
+      next_repeat_tp_ = now + repeat_interval_;
+      emit_os_keyboard_key(repeat_modcode_, false, repeat_flags_);
+    }
+  }
+
+  void HostOsBridge::inject_unicode_utf8(std::string_view utf8_text) noexcept {
+    if (is_input_paused() || utf8_text.empty()) return;
+    clear_held_inputs();
+#if defined(_WIN32)
+    (void) platf::win32_input::emit_utf8_unicode_batches(
+      utf8_text.data(),
+      static_cast<int>(utf8_text.size()),
+      [](INPUT *records, uint32_t count) {
+        return SendInput(count, records, sizeof(INPUT)) == count;
+      }
+    );
+#else
+    (void) write_clipboard_utf8(std::string(utf8_text));
+#endif
+  }
+
+  std::string HostOsBridge::read_clipboard_utf8() {
+    return clipboard::read_text(false).value_or(std::string {});
+  }
+
+  bool HostOsBridge::write_clipboard_utf8(const std::string &utf8_text) {
+    return clipboard::write_text(utf8_text, false);
+  }
+
+  bool HostOsBridge::ingest_file_chunk(
+    uint64_t transfer_id,
+    uint32_t action,
+    const std::string &raw_file_name,
+    uint64_t total_bytes,
+    uint64_t chunk_offset,
+    const uint8_t *data,
+    std::size_t len
+  ) {
+    std::lock_guard<std::mutex> lock(mtx_);
+    if (action == 2U) {  // Cancel
+      active_transfers_.erase(transfer_id);
+      return false;
+    }
+    const auto as_u8_path = [](std::string_view s) {
+      return std::filesystem::path(
+        std::u8string_view(reinterpret_cast<const char8_t *>(s.data()), s.size())
+      );
+    };
+    const auto u8_name = as_u8_path(raw_file_name).filename().u8string();
+    std::string safe_name(reinterpret_cast<const char *>(u8_name.data()), u8_name.size());
+    if (safe_name.empty() || safe_name == "." || safe_name == "..") {
+      safe_name = "transfer_" + std::to_string(transfer_id) + ".bin";
+    }
+    std::error_code ec;
+    std::filesystem::create_directories(download_dir_, ec);
+    const std::filesystem::path target_path = download_dir_ / as_u8_path(safe_name);
+
+    auto &rec = active_transfers_[transfer_id];
+    if (rec.transfer_id == 0U) {
+      rec.transfer_id = transfer_id;
+      rec.file_name = safe_name;
+      const auto u8_target = target_path.u8string();
+      rec.saved_path.assign(reinterpret_cast<const char *>(u8_target.data()), u8_target.size());
+      rec.total_bytes = total_bytes;
+    }
+
+    const std::ios::openmode mode = (chunk_offset == 0U)
+      ? (std::ios::binary | std::ios::out | std::ios::trunc)
+      : (std::ios::binary | std::ios::in | std::ios::out);
+    std::fstream fs(target_path, mode);
+    if (!fs.is_open()) {
+      fs.open(target_path, std::ios::binary | std::ios::out | std::ios::app);
+    }
+    if (!fs.is_open()) {
+      return false;
+    }
+    fs.seekp(static_cast<std::streamoff>(chunk_offset));
+    if (len > 0U && data != nullptr) {
+      fs.write(reinterpret_cast<const char *>(data), static_cast<std::streamsize>(len));
+    }
+    fs.flush();
+
+    rec.received_bytes = std::max<uint64_t>(rec.received_bytes, chunk_offset + len);
+    if (total_bytes == 0U || rec.received_bytes >= total_bytes) {
+      rec.completed = true;
+      completed_transfers_.push_back(rec);
+      if (completed_transfers_.size() > 32U) {
+        completed_transfers_.erase(completed_transfers_.begin());
+      }
+      active_transfers_.erase(transfer_id);
+    }
+    return true;
+  }
+
+  std::vector<ReceivedFileRecord> HostOsBridge::recent_received_files() const {
+    std::lock_guard<std::mutex> lock(mtx_);
+    return completed_transfers_;
+  }
+
+  bool HostOsBridge::launch_app_command(const std::string &cmd, const std::string &working_dir) {
+    if (cmd.empty()) {
+      return true;
+    }
+#if defined(_WIN32)
+    const int wcmd_len = MultiByteToWideChar(CP_UTF8, 0, cmd.c_str(), -1, nullptr, 0);
+    if (wcmd_len <= 0) return false;
+    std::wstring wcmd(static_cast<std::size_t>(wcmd_len), L'\0');
+    MultiByteToWideChar(CP_UTF8, 0, cmd.c_str(), -1, wcmd.data(), wcmd_len);
+
+    std::wstring wdir;
+    if (!working_dir.empty()) {
+      const int wd_len = MultiByteToWideChar(CP_UTF8, 0, working_dir.c_str(), -1, nullptr, 0);
+      if (wd_len > 0) {
+        wdir.resize(static_cast<std::size_t>(wd_len));
+        MultiByteToWideChar(CP_UTF8, 0, working_dir.c_str(), -1, wdir.data(), wd_len);
+      }
+    }
+    HINSTANCE res = ShellExecuteW(
+      nullptr,
+      L"open",
+      wcmd.c_str(),
+      nullptr,
+      wdir.empty() ? nullptr : wdir.c_str(),
+      SW_SHOWNORMAL
+    );
+    return reinterpret_cast<intptr_t>(res) > 32;
+#else
+    (void) working_dir;
+    const std::string bg = cmd + " >/dev/null 2>&1 &";
+    return std::system(bg.c_str()) == 0;
+#endif
+  }
+
+}  // namespace vibe::host_daemon

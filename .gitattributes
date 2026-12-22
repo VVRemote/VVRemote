@@ -1,0 +1,17 @@
+# Keep Unix entry points and CI scripts usable after a Windows checkout.
+*.sh text eol=lf
+gradlew text eol=lf
+*.yml text eol=lf
+*.yaml text eol=lf
+*.bat text eol=crlf
+*.png binary
+*.webp binary
+*.ico binary
+*.icns binary
+*.jar binary
+*.dll binary
+*.exe binary
+*.cat binary
+*.so binary
+*.a binary
+*.cer binary

@@ -1,0 +1,313 @@
+name: Desktop platform
+
+on:
+  workflow_call:
+    inputs:
+      platform:
+        type: string
+        required: true
+      core_tree:
+        type: string
+        required: true
+      cpp_tree:
+        type: string
+        required: true
+      web_artifact:
+        type: string
+        required: true
+
+permissions:
+  contents: read
+  actions: read
+
+env:
+  FORCE_JAVASCRIPT_ACTIONS_TO_NODE24: 'true'
+  CARGO_TERM_COLOR: always
+  CARGO_INCREMENTAL: '0'
+  CARGO_PROFILE_RELEASE_LTO: 'false'
+  CARGO_PROFILE_RELEASE_CODEGEN_UNITS: '16'
+  CARGO_PROFILE_RELEASE_OPT_LEVEL: '1'
+  CARGO_PROFILE_RELEASE_DEBUG: '0'
+  CARGO_PROFILE_DEV_DEBUG: '0'
+  # Precompile dependencies only. Packaging always rebuilds the local shell
+  # with real workers and runs the complete desktop tests.
+  TAURI_DEPS: |
+    ~/.cargo/registry/cache
+    ~/.cargo/registry/index
+    ~/.cargo/git/db
+    desktop/src-tauri/target/release/.fingerprint
+    desktop/src-tauri/target/release/build
+    desktop/src-tauri/target/release/deps
+    !desktop/src-tauri/target/release/deps/*vibe_quic_core*
+    !desktop/src-tauri/target/release/.fingerprint/vibe-quic-core-*
+
+jobs:
+  core:
+    name: Protocol tests
+    runs-on: ${{ inputs.platform }}
+    timeout-minutes: 45
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          shared-key: desktop-core-tests-v3-${{ runner.os }}
+          workspaces: core/easytier-v2.6.4 -> target
+          cache-bin: 'false'
+          cache-workspace-crates: 'false'
+          save-if: ${{ github.ref == 'refs/heads/main' }}
+      - name: Test the complete transport crate
+        working-directory: core/easytier-v2.6.4
+        run: cargo test --locked --release -p vibe-quic-core -- --test-threads=2
+
+  native:
+    name: FFI and native media tests
+    runs-on: ${{ inputs.platform }}
+    timeout-minutes: 65
+    env:
+      SCCACHE_GHA_ENABLED: 'false'
+      SCCACHE_CACHE_SIZE: 512M
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@stable
+        id: rust
+      - name: Select the static library and cache directory
+        id: native
+        shell: bash
+        run: |
+          if [[ "$RUNNER_OS" == Windows ]]; then
+            lib=easytier_ffi.lib
+          else
+            lib=libeasytier_ffi.a
+          fi
+          echo "lib=core/easytier-v2.6.4/target/release/$lib" >> "$GITHUB_OUTPUT"
+          echo "SCCACHE_DIR=$RUNNER_TEMP/sccache-cpp" >> "$GITHUB_ENV"
+      - name: Restore exact FFI archive
+        id: ffi
+        uses: actions/cache/restore@v5
+        with:
+          path: ${{ steps.native.outputs.lib }}
+          key: desktop-ffi-v3-${{ runner.os }}-${{ runner.arch }}-${{ steps.rust.outputs.cachekey }}-o1-${{ inputs.core_tree }}
+      - name: Install Linux native SDKs
+        if: runner.os == 'Linux'
+        run: bash .github/ci/desktop_packages.sh native
+      - name: Install protoc on Windows
+        if: runner.os == 'Windows' && steps.ffi.outputs.cache-hit != 'true'
+        shell: pwsh
+        run: |
+          if (-not (Get-Command protoc -ErrorAction SilentlyContinue)) {
+            choco install protoc --no-progress -y
+          }
+      - name: Cache FFI dependencies
+        if: steps.ffi.outputs.cache-hit != 'true'
+        uses: Swatinem/rust-cache@v2
+        with:
+          shared-key: desktop-ffi-deps-v3-${{ runner.os }}
+          workspaces: core/easytier-v2.6.4 -> target
+          cache-bin: 'false'
+          cache-targets: 'true'
+          cache-workspace-crates: 'false'
+          save-if: ${{ github.ref == 'refs/heads/main' }}
+      - name: Build release FFI
+        if: steps.ffi.outputs.cache-hit != 'true'
+        working-directory: core/easytier-v2.6.4
+        run: cargo build --locked --release -p easytier-ffi
+      - name: Check archive before linking
+        shell: bash
+        env:
+          FFI_LIB: ${{ steps.native.outputs.lib }}
+        run: test -s "$FFI_LIB"
+      - name: Cache exact FFI archive
+        if: steps.ffi.outputs.cache-hit != 'true' && github.ref == 'refs/heads/main'
+        uses: actions/cache/save@v5
+        with:
+          path: ${{ steps.native.outputs.lib }}
+          key: ${{ steps.ffi.outputs.cache-primary-key }}
+      - name: Install C++ compiler cache
+        uses: taiki-e/install-action@v2
+        with:
+          tool: sccache
+      - name: Restore compiler objects
+        uses: actions/cache@v5
+        with:
+          path: ${{ runner.temp }}/sccache-cpp
+          key: sccache-cpp-v3-${{ runner.os }}-${{ inputs.cpp_tree }}
+          restore-keys: |
+            sccache-cpp-v3-${{ runner.os }}-
+            sccache-cpp-v2-${{ runner.os }}-
+      - name: Cache CMake sources only
+        uses: actions/cache@v5
+        with:
+          path: |
+            .cmake-fetchcontent-cache/*-src
+          key: cmake-sources-v4-${{ runner.os }}-${{ hashFiles('desktop/stage-worker/CMakeLists.txt') }}
+      - name: Cache Windows SDL2 and FFmpeg SDKs
+        if: runner.os == 'Windows'
+        uses: actions/cache@v5
+        with:
+          path: .win-native-sdk
+          key: win-sdl2-2.30.11-ffmpeg-8.1-v1
+      - name: Build and run CTest on Linux
+        if: runner.os == 'Linux'
+        run: bash .github/ci/desktop_linux.sh
+      - name: Build and run CTest on Windows
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: ./.github/ci/desktop_windows.ps1
+      - name: Record tested native file hashes
+        shell: bash
+        working-directory: _native
+        run: sha256sum -- * > SHA256SUMS.txt
+      - name: Hand off tested native programs
+        uses: actions/upload-artifact@v6
+        with:
+          name: internal-native-${{ github.run_id }}-${{ runner.os }}
+          path: _native/
+          retention-days: 1
+          compression-level: 1
+          overwrite: true
+          if-no-files-found: error
+
+  shell-deps:
+    name: Tauri dependencies
+    runs-on: ${{ inputs.platform }}
+    timeout-minutes: 55
+    outputs:
+      key: ${{ steps.check.outputs.cache-primary-key }}
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@stable
+        id: rust
+      - name: Check the dependency cache without downloading it
+        uses: actions/cache/restore@v5
+        id: check
+        with:
+          lookup-only: true
+          path: ${{ env.TAURI_DEPS }}
+          key: tauri-libs-v3-${{ runner.os }}-${{ runner.arch }}-${{ steps.rust.outputs.cachekey }}-o1-${{ hashFiles('desktop/src-tauri/Cargo.lock', 'desktop/src-tauri/Cargo.toml', 'core/easytier-v2.6.4/easytier-contrib/vibe-quic-core/Cargo.toml') }}
+      - name: Install Linux build dependencies
+        if: runner.os == 'Linux' && steps.check.outputs.cache-hit != 'true'
+        run: bash .github/ci/desktop_packages.sh shell
+      - name: Compile the dependency graph concurrently with native code
+        if: steps.check.outputs.cache-hit != 'true'
+        working-directory: desktop/src-tauri
+        run: cargo build --locked --release --lib -p tauri -p vibe-quic-core
+      - name: Cache the compiled dependencies
+        if: steps.check.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v5
+        with:
+          path: ${{ env.TAURI_DEPS }}
+          key: ${{ steps.check.outputs.cache-primary-key }}
+
+  package:
+    name: Workbench tests and installers
+    # Packaging uses the tested workers. Independent protocol tests gate
+    # publication below, so a warm native cache need not idle behind them.
+    needs: [native, shell-deps]
+    runs-on: ${{ inputs.platform }}
+    timeout-minutes: 60
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@stable
+      - name: Restore Tauri dependencies
+        uses: actions/cache/restore@v5
+        with:
+          path: ${{ env.TAURI_DEPS }}
+          key: ${{ needs.shell-deps.outputs.key }}
+      - name: Install Linux bundler dependencies
+        if: runner.os == 'Linux'
+        run: bash .github/ci/desktop_packages.sh bundle
+      - name: Download tested native files for this OS
+        uses: actions/download-artifact@v7
+        with:
+          name: internal-native-${{ github.run_id }}-${{ runner.os }}
+          path: _native
+      - name: Download this run's tested frontend
+        uses: actions/download-artifact@v7
+        with:
+          name: ${{ inputs.web_artifact }}
+          path: desktop/ui-workspace/dist
+      - name: Check hashes and stage native sidecars
+        shell: bash
+        run: bash .github/ci/desktop_stage.sh
+      - uses: actions/setup-node@v6
+        with:
+          node-version: '24'
+          package-manager-cache: false
+      - name: Install only the locked Tauri CLI
+        shell: bash
+        run: |
+          version="$(node -p 'require("./desktop/ui-workspace/package-lock.json").packages["node_modules/@tauri-apps/cli"].version')"
+          npm install --prefix "$RUNNER_TEMP/tauri-cli" --no-save --no-audit --no-fund "@tauri-apps/cli@$version"
+      - name: Test and bundle with real native programs
+        working-directory: desktop/src-tauri
+        shell: bash
+        env:
+          VIBE_REQUIRE_REAL_STAGE_WORKER: '1'
+        run: |
+          cargo test --locked --release
+          if [[ "$RUNNER_OS" == Windows ]]; then
+            bundles=nsis
+            config='{"build":{"beforeBuildCommand":""}}'
+          else
+            bundles=deb,rpm
+            config="$RUNNER_TEMP/desktop-linux.json"
+            LC_ALL=C python3 ../../.github/ci/desktop_linux_deps.py "$config"
+          fi
+          node "$RUNNER_TEMP/tauri-cli/node_modules/@tauri-apps/cli/tauri.js" build \
+            --ci --bundles "$bundles" --config "$config" -- --locked
+          if [[ "$RUNNER_OS" == Linux ]]; then
+            LC_ALL=C python3 ../../.github/ci/desktop_linux_deps.py "$config" --verify target/release/bundle
+          fi
+      - name: Check generated constants
+        shell: bash
+        run: git diff --exit-code desktop/ui-workspace/src/generated/vspConstants.ts
+      - name: Verify and package installers
+        id: pkg
+        shell: bash
+        run: bash .github/ci/desktop_package.sh
+      - name: Stage verified installers pending protocol tests
+        uses: actions/upload-artifact@v6
+        with:
+          name: internal-bundles-${{ github.run_id }}-${{ inputs.platform }}
+          path: ${{ steps.pkg.outputs.dir }}/*
+          retention-days: 1
+          compression-level: 0
+          overwrite: true
+          if-no-files-found: error
+
+  publish:
+    name: Release verified installers
+    needs: [core, package]
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    steps:
+      - name: Download only installers built by this run
+        uses: actions/download-artifact@v7
+        with:
+          name: internal-bundles-${{ github.run_id }}-${{ inputs.platform }}
+          path: verified
+      - name: Check the installer handoff
+        working-directory: verified
+        run: sha256sum --check --strict SHA256SUMS.txt
+      - name: Publish installers
+        uses: actions/upload-artifact@v6
+        with:
+          name: vv-remote-${{ inputs.platform }}-r${{ github.run_number }}
+          path: verified/*
+          retention-days: 30
+          compression-level: 0
+          overwrite: true
+          if-no-files-found: error

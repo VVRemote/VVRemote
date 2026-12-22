@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="vsp_hud_lite_timing">%1$s (抖動 %2$s)</string>
+    <string name="vsp_hud_timing">平均網路往返延遲 %1$s · 媒體抖動 %2$s</string>
+    <string name="vsp_hud_decoder_time">平均解碼時間 %1$s</string>
+    <string name="vsp_hud_video_fps">視訊繪製 %1$s FPS</string>
+    <string name="vsp_hud_updates">區域提交/接收 %1$s/%2$s 次/秒</string>
+    <string name="vsp_hud_no_network">網路延遲 —</string>
+    <string name="vsp_hud_delivery">資料報遺失 %1$s · 影片缺幀 %2$s</string>
+</resources>

@@ -1,0 +1,128 @@
+package com.limelight.vibe;
+
+import android.view.Surface;
+
+import com.limelight.LimeLog;
+import com.limelight.binding.video.MediaCodecDecoderRenderer;
+import com.limelight.binding.video.VspDecoderOptions;
+import com.limelight.binding.video.VspGpuPresenter;
+import com.limelight.binding.video.VspFixedCenter;
+
+/** The negotiated codec is fixed for the session. Touch always uses the logical desktop. */
+public final class VibeVideoPlan {
+    private volatile long packed;
+    private volatile long clientHandle;
+    private VspGpuPresenter presenter;
+    private VibeAnnexBFrameSplitter activeParser;
+    private MediaCodecDecoderRenderer activeRenderer;
+    private volatile boolean receivedVideo;
+
+    public boolean receivedVideo() { return receivedVideo; }
+
+    synchronized void bind(long handle, VibeStreamProfile profile) {
+        setPlan(VibeQuicNativeBridge.nativePerformancePlan(handle), profile);
+        if (clientHandle != handle) {
+            receivedVideo = false;
+            if (activeRenderer != null) activeRenderer.bindVspClient(handle);
+        }
+        clientHandle = handle;
+    }
+
+    void setPlan(long value, VibeStreamProfile profile) {
+        int width = (int) (value >>> 16) & 65535, height = (int) (value >>> 32) & 65535;
+        if (width == 0 || height == 0) {
+            value = (value & ~0x0000ffffffff0000L) | ((long) profile.width << 16) | ((long) profile.height << 32);
+        }
+        packed = value;
+    }
+
+    public long current() { return packed; }
+    int codec() { return Math.max(1, (int) (packed >>> 8) & 255); }
+    private int coded(int n) { return enabled(VspDecoderOptions.CENTER) ? VspFixedCenter.coded(n) : n; }
+    int width() { return coded((int) (packed >>> 16) & 65535); }
+    int height() { return coded((int) (packed >>> 32) & 65535); }
+    boolean enabled(int mask) { return (packed & mask) != 0; }
+
+    boolean canResize(VibeStreamProfile next) {
+        return !enabled(VspDecoderOptions.CODEC | VspDecoderOptions.CENTER)
+                || VspDecoderOptions.supports(codec(), coded(next.width), coded(next.height), next.fpsX100);
+    }
+
+    public synchronized int setup(
+            MediaCodecDecoderRenderer renderer, VibeStreamProfile profile, Surface output) {
+        if (codec() > 3 || width() <= 0 || height() <= 0) return -1;
+        if (enabled(VspDecoderOptions.CODEC | VspDecoderOptions.CENTER)
+                && !VspDecoderOptions.select(renderer, codec(), width(), height(), profile.fpsX100))
+            return -2;
+        if (codec() == VibeMediaCapCatalog.CODEC_AV1
+                || enabled(VspDecoderOptions.MOVES | VspDecoderOptions.CENTER)) {
+            presenter =
+                    VspGpuPresenter.create(renderer, output, width(), height(), profile.width, profile.height);
+            if (presenter == null) return -3;
+        }
+        renderer.bindVspClient(clientHandle);
+        activeRenderer = renderer;
+        LimeLog.info("VSP desktop codec " + codec() + ", visible video " + width() + "x" + height()
+                + ", logical " + profile.width + "x" + profile.height + ", options " + (packed & 255));
+        return renderer.setup(
+                VspDecoderOptions.format(codec()), width(), height(), Math.round(profile.fpsX100 / 100f));
+    }
+
+    public synchronized void resize(MediaCodecDecoderRenderer renderer, VibeStreamProfile profile) {
+        if (presenter != null) {
+            presenter.resize(width(), height(), profile.width, profile.height);
+        }
+        renderer.updateStreamFormat(width(), height(), Math.round(profile.fpsX100 / 100f));
+    }
+
+    /** Only apply host-acknowledged plans for this session. The logical display stays in place. */
+    public synchronized void updateExperiments(long plan) {
+        if (plan <= 0 || ((plan ^ packed) & 0x0000ffffffff0000L) != 0) return;
+        int next = (int) (plan >>> 8) & 255;
+        if (next < 1 || next > 3) return;
+        packed = plan;
+        if (activeParser != null) activeParser.updateReuse(enabled(VspDecoderOptions.REUSE));
+    }
+
+    public synchronized VibeVideoReceiveLoop.FrameSink sink(MediaCodecDecoderRenderer renderer) {
+        VibeAnnexBFrameSplitter parser = new VibeAnnexBFrameSplitter(codec(), enabled(VspDecoderOptions.REUSE));
+        activeParser = parser;
+        final VspGpuPresenter gl = presenter;
+        return new VibeVideoReceiveLoop.FrameSink() {
+            @Override
+            public int onVideoAccessUnit(int track, int id, int flags, int ltr, byte[] data, int length) {
+                if (track == 0 && length > 0) renderer.progress.received();
+                if (!receivedVideo && track == 0 && length > 0) receivedVideo = true;
+                return parser.submitAccessUnit(renderer, id, flags, data, length);
+            }
+
+            @Override
+            public void onDesktopSubmitted() { renderer.noteDesktopUpdate(true); }
+
+            @Override
+            public void onIdleStatsTick() { renderer.noteIdleStats(); }
+
+            @Override
+            public boolean onDesktopUpdate(long handle, int base, int serial, byte[] data, int length) {
+                renderer.progress.received();
+                renderer.noteDesktopUpdate(false);
+                if (gl == null) return false;
+                gl.offer(handle, base, serial, data, length);
+                return true;
+            }
+        };
+    }
+
+    /** Call after detaching the sink and stopping the old codec. Retains the live QUIC handle. */
+    public synchronized void detachPresenter() {
+        activeParser = null;
+        activeRenderer = null;
+        if (presenter != null) presenter.close();
+        presenter = null;
+    }
+
+    synchronized void close() {
+        clientHandle = 0;
+        detachPresenter();
+    }
+}

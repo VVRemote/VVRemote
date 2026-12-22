@@ -1,0 +1,338 @@
+/**
+ * @file desktop/stage-worker/tests/test_stage_worker_contracts.cpp
+ * @brief NDEBUG-safe contract & subprocess integration tests for `L3` `vv-stage-worker`.
+ */
+#include <array>
+#include <cmath>
+#include <cstdio>
+#include <cstdlib>
+#include <cstring>
+#include <fstream>
+#include <iostream>
+#include <string>
+#include <vector>
+
+#include <nlohmann/json.hpp>
+
+#include "imgui_stage_hud.h"
+#include "qt_free_compat.h"
+#include "vsp_stream_transport.h"
+#include "stage_preferences.h"
+#include "stage_peripheral_input.h"
+#include "stage_microphone.h"
+
+#define VIBE_STAGE_CHECK(cond)                                                                       \
+  do {                                                                                               \
+    if (!(cond)) {                                                                                   \
+      std::cerr << "[FAIL] " << __FILE__ << ":" << __LINE__ << " check failed: " << #cond << "\n";   \
+      std::abort();                                                                                  \
+    }                                                                                                \
+  } while (false)
+
+namespace {
+
+  std::string run_worker_with_stdin_json(const nlohmann::json &launch_block) {
+    const std::string tmp_in = "stage_pipe_in.tmp";
+    const std::string tmp_out = "stage_pipe_out.tmp";
+    {
+      std::ofstream ofs(tmp_in, std::ios::binary);
+      ofs << launch_block.dump();
+    }
+    // Note: Keep redirection targets unquoted (no spaces) so Windows `cmd.exe /c` never strips the
+    // leading executable quote when the command string ends with a quote character!
+    const std::string cmd =
+      std::string("\"") + VIBE_STAGE_WORKER_BIN_PATH + "\" --dry-run-handshake --frames 4 < " +
+      tmp_in + " > " + tmp_out;
+    const int sys_rc = std::system(cmd.c_str());
+    (void) sys_rc;
+
+    std::ifstream ifs(tmp_out, std::ios::binary);
+    std::string out((std::istreambuf_iterator<char>(ifs)), std::istreambuf_iterator<char>());
+    std::remove(tmp_in.c_str());
+    std::remove(tmp_out.c_str());
+    return out;
+  }
+
+}  // namespace
+
+int main() {
+  using namespace vibe::stage;
+
+  {
+    const auto off = StagePreferences::parse(nlohmann::json{{"directTouch",false},
+        {"gamepadInput",false},{"streamWarnings",false}});
+    VIBE_STAGE_CHECK(!off.direct_touch && !off.gamepad_input && !off.stream_warnings);
+    VIBE_STAGE_CHECK(StagePreferences{}.direct_touch && StagePreferences{}.gamepad_input);
+#if defined(VIBE_WITH_VSP_QUIC_FFI) && defined(VIBE_HAS_SDL2)
+    VIBE_STAGE_CHECK(StagePeripheralInput::trigger(32767)==255 && StagePeripheralInput::trigger(-1)==0);
+    VIBE_STAGE_CHECK(StagePeripheralInput::invert(INT16_MIN)==INT16_MAX);
+    StageMicrophone::Samples pcm {};
+    pcm[0] = 10000; pcm[1] = -10000;
+    const auto voice = StageMicrophone::encode(pcm);
+    uint16_t count = 0;
+    VIBE_STAGE_CHECK(vibe::audio::is_vm_mulaw_envelope(voice, &count) && count == 480);
+    VIBE_STAGE_CHECK(voice[6] == 255 && vibe::audio::mulaw_to_linear16(voice[4]) > 9000);
+    VIBE_STAGE_CHECK(vibe::audio::mulaw_to_linear16(voice[5]) < -9000);
+    StageMicrophone microphone;
+    VIBE_STAGE_CHECK(!microphone.open(0) && !microphone.active());
+    SDL_TouchFingerEvent f {};
+    VibeCTouchContact point {};
+    f.x = .5f; f.y = .5f;
+    VIBE_STAGE_CHECK(StagePeripheralInput::project(f,1000,800,{0,100,1000,600},true,point));
+    VIBE_STAGE_CHECK(point.norm_x==.5f && point.norm_y==.5f);
+    f.y = .01f;
+    VIBE_STAGE_CHECK(!StagePeripheralInput::project(f,1000,800,{0,100,1000,600},true,point));
+    VIBE_STAGE_CHECK(StagePeripheralInput::project(f,1000,800,{0,100,1000,600},false,point));
+    VIBE_STAGE_CHECK(point.norm_y==0.f);
+#endif
+  }
+
+  // Fresh sessions opt in. A saved per-device choice always takes precedence.
+  {
+    VIBE_STAGE_CHECK(StagePreferences{}.auto_clipboard);
+    VIBE_STAGE_CHECK(StagePreferences::parse(nlohmann::json::object()).auto_clipboard);
+    const nlohmann::json opt_out = {{"autoSyncClipboard", false}};
+    VIBE_STAGE_CHECK(!StagePreferences::parse(opt_out).auto_clipboard);
+    StagePreferences privacy;
+    nlohmann::json offer;
+    privacy.privacy_screen = true;
+    privacy.display = "physical";
+    privacy.apply(offer, false, false);
+    VIBE_STAGE_CHECK(offer.at("privacyScreen") == true && offer.at("virtualDisplayAsSecondary") == false);
+    VIBE_STAGE_CHECK(offer.at("adjustPhysicalDisplay") == true && offer.at("requestVirtualDisplay") == false);
+    privacy.secondary = true;
+    privacy.apply(offer, false, false);
+    VIBE_STAGE_CHECK(offer.at("virtualDisplayAsSecondary") == true && offer.at("adjustPhysicalDisplay") == false);
+  }
+
+  // 1. Secure memory zeroing contract
+  {
+    std::string secret = "deadbeefcafebabe0123456789abcdef";
+    secure_zero_memory(secret.data(), secret.size());
+    for (char c : secret) {
+      VIBE_STAGE_CHECK(c == '\0');
+    }
+  }
+
+  // 2. Zero-copy `VibeCSliceView` pointer identity & HDR10+ `VideoSidebandTlv` extraction (§5.3)
+  {
+    const std::array<uint8_t, 8> annex_b {0x00, 0x00, 0x00, 0x01, 0x65, 0x88, 0x84, 0x21};
+    const std::array<uint8_t, 5> hdr10plus_itu {0xB5, 0x00, 0x3C, 0x00, 0x01};
+    const auto wire_frame = build_frame_with_hdr_sideband_tlv(
+      annex_b,
+      SidebandHdrKind::Hdr10PlusItuT35,
+      1000U,
+      400U,
+      hdr10plus_itu
+    );
+
+    const uint8_t *captured_ptr = nullptr;
+    std::size_t captured_len = 0;
+    SidebandHdrKind captured_hdr_kind = SidebandHdrKind::None;
+    uint16_t captured_cll = 0;
+    std::size_t captured_dyn_len = 0;
+
+    VspStreamTransport transport;
+    transport.set_video_sinks(
+      [&](const VibeCSliceView &view) -> int {
+        captured_ptr = view.data;
+        captured_len = view.len;
+        return 0;
+      },
+      [&](const VideoSidebandMetadata &hdr) {
+        captured_hdr_kind = hdr.kind;
+        captured_cll = hdr.max_content_light_level_nits;
+        captured_dyn_len = hdr.dynamic_payload.size();
+      }
+    );
+
+    const int rc = transport.ingest_reassembled_frame_zero_copy(
+      0U,
+      42U,
+      VSP_VIDEO_FLAG_KEYFRAME | VSP_VIDEO_FLAG_HAS_SIDEBAND_EXT,
+      0,
+      wire_frame
+    );
+    VIBE_STAGE_CHECK(rc == 0);
+    VIBE_STAGE_CHECK(captured_ptr == wire_frame.data());
+    VIBE_STAGE_CHECK(captured_len == annex_b.size());
+    VIBE_STAGE_CHECK(captured_hdr_kind == SidebandHdrKind::Hdr10PlusItuT35);
+    VIBE_STAGE_CHECK(captured_cll == 1000U && captured_dyn_len == hdr10plus_itu.size());
+
+    const auto vui = VspStreamTransport::compute_zero_reorder_sps_vui(2U);
+    VIBE_STAGE_CHECK(vui.num_reorder_frames == 0U && vui.max_dec_frame_buffering >= 2U);
+
+    // Disconnected input guard & idle pump check
+    VIBE_STAGE_CHECK(
+      transport.send_pointer_key_wheel(0U, 1U, 10, -4, VSP_POINTER_MODE_CUMULATIVE_REL, 0, 0, 0U, false, false, 0U, 0U) ==
+      VIBE_ERR_EINVAL
+    );
+    VIBE_STAGE_CHECK(transport.pump_live_video_and_telemetry_once() == 0);
+  }
+
+  // 3. Anti-Downgrade (`-403`) & Self-Loopback (`-409`) Circuit Breakers (§3.2, §5.4)
+  {
+    const std::string host_fp(64U, 'b');
+    const std::string client_fp(64U, 'c');
+
+    VspStreamTransport t;
+    StageLaunchConfig self_cfg;
+    self_cfg.target_endpoint = "127.0.0.1:47999";
+    self_cfg.client_ed25519_pubkey_hex = host_fp;
+    self_cfg.pinned_server_ed25519_hex = host_fp;
+    const int self_rc = t.connect_preflight_and_start(self_cfg, false);
+    VIBE_STAGE_CHECK(self_rc == VSP_CONNECT_ERR_SELF_LOOPBACK);
+
+    StageLaunchConfig downgrade_cfg;
+    downgrade_cfg.target_endpoint = "192.168.1.20:47989";
+    downgrade_cfg.client_ed25519_pubkey_hex = client_fp;
+    downgrade_cfg.pinned_server_ed25519_hex = host_fp;
+    downgrade_cfg.target_supports_vsp1 = false;
+    const int down_rc = t.connect_preflight_and_start(downgrade_cfg, false);
+    VIBE_STAGE_CHECK(down_rc == VSP_CONNECT_ERR_SECURITY_PIN_REJECTED);
+
+    StageLaunchConfig ok_cfg;
+    ok_cfg.target_endpoint = "192.168.1.88:47999";
+    ok_cfg.client_ed25519_pubkey_hex = client_fp;
+    ok_cfg.pinned_server_ed25519_hex = host_fp;
+    VIBE_STAGE_CHECK(t.connect_preflight_and_start(ok_cfg, false) == 0);
+    VIBE_STAGE_CHECK(
+      t.send_pointer_key_wheel(0U, 1U, 12, -3, VSP_POINTER_MODE_CUMULATIVE_REL, 120, 0, 1U, true, true, 1U, 0x41U) == 0
+    );
+  }
+
+  // 4. `ImGuiStageHud` Dual-Theme (`imgui.md`), Multi-DPI Scaling & HDR 203-nit Calibration (§5.2)
+  {
+    ImGuiStageHud hud;
+    hud.configure_flags(0x03U | kForbiddenImGuiViewportsEnableFlag);
+    VIBE_STAGE_CHECK((hud.effective_config_flags() & kForbiddenImGuiViewportsEnableFlag) == 0U);
+
+    const auto &dark_p = ImGuiStageHud::palette_for_mode(HudThemeMode::Dark);
+    const auto &light_p = ImGuiStageHud::palette_for_mode(HudThemeMode::Light);
+    VIBE_STAGE_CHECK(std::fabs(dark_p.window_bg.r - 0.043f) < 1e-3f && std::fabs(dark_p.window_bg.a - 0.95f) < 1e-3f);
+    VIBE_STAGE_CHECK(std::fabs(dark_p.primary.r - 0.345f) < 1e-3f && std::fabs(dark_p.secondary.g - 0.816f) < 1e-3f);
+    VIBE_STAGE_CHECK(std::fabs(light_p.window_bg.r - 1.000f) < 1e-3f && std::fabs(light_p.primary.b - 0.773f) < 1e-3f);
+
+    VIBE_STAGE_CHECK(std::fabs(ImGuiStageHud::compute_recommended_dpi_scale(1920, 1080, 1.0f) - 1.0f) < 1e-2f);
+    VIBE_STAGE_CHECK(std::fabs(ImGuiStageHud::compute_recommended_dpi_scale(3840, 2160, 1.25f) - 2.0f) < 1e-2f);
+    hud.set_dpi_scale(ImGuiStageHud::compute_recommended_dpi_scale(3840, 2160, 1.5f));
+    const auto m4k = hud.scaled_style_metrics(3840);
+    VIBE_STAGE_CHECK(std::fabs(m4k.window_rounding - 24.0f) < 1e-2f);
+    VIBE_STAGE_CHECK(std::fabs(m4k.effective_pill_width - 1792.0f) < 1e-1f);
+    const auto mnarrow = hud.scaled_style_metrics(1024);
+    VIBE_STAGE_CHECK(mnarrow.effective_pill_width <= 1024.0f - 60.0f);
+
+    const auto idle_pass = hud.begin_and_record_same_swapchain_pass();
+    VIBE_STAGE_CHECK(!idle_pass.gpu_pass_recorded && idle_pass.draw_call_count == 0U && idle_pass.vertex_count == 0U);
+    VIBE_STAGE_CHECK(hud.zero_draw_fastpath_frames() == 1U);
+
+    hud.set_swapchain_color_space(SwapChainColorSpace::HdrScRgbFp16, 203.0f);
+    const auto scrgb = hud.transform_hud_color({1.0f, 1.0f, 1.0f, 1.0f});
+    VIBE_STAGE_CHECK(std::fabs(scrgb.r - 2.5375f) < 1e-3f);
+    // Pin the system palette for the absolute 203-nit reference values.
+    VIBE_STAGE_CHECK(hud.theme_mode() == HudThemeMode::System);
+    hud.set_system_palette(HudThemeMode::Dark);
+    const auto dark_hdr_scrgb = hud.calibrated_active_theme();
+    VIBE_STAGE_CHECK(dark_hdr_scrgb.window_bg.r > 0.007f && dark_hdr_scrgb.window_bg.r < 0.011f);
+    VIBE_STAGE_CHECK(std::fabs(dark_hdr_scrgb.window_bg.a - 0.95f) < 1e-3f);
+
+    hud.set_swapchain_color_space(SwapChainColorSpace::Hdr10Pq1010102, 203.0f);
+    const auto pq = hud.transform_hud_color({1.0f, 1.0f, 1.0f, 1.0f});
+    VIBE_STAGE_CHECK(pq.r > 0.575f && pq.r < 0.585f);
+    const auto dark_hdr_pq = hud.calibrated_active_theme();
+    VIBE_STAGE_CHECK(dark_hdr_pq.window_bg.r > 0.125f && dark_hdr_pq.window_bg.r < 0.155f);
+
+    hud.set_dpi_scale(1.5f);
+    const auto msplit = hud.scaled_style_metrics(800U);
+    VIBE_STAGE_CHECK(msplit.effective_pill_width <= 800.0f && msplit.action_grid_columns == 2U);
+    const auto mtiny = hud.scaled_style_metrics(240U);
+    VIBE_STAGE_CHECK(mtiny.effective_pill_width <= 240.0f);
+
+    hud.set_expanded(true, false);
+    hud.advance_animation(0.100f);
+    VIBE_STAGE_CHECK(hud.drawer_open_progress() > 0.80f && hud.drawer_open_progress() < 0.95f);
+    hud.set_expanded(false, false);
+    hud.advance_animation(0.200f);
+    VIBE_STAGE_CHECK(hud.drawer_open_progress() == 0.0f);
+
+    HudTelemetryModel alert_model {};
+    alert_model.alert = HudAlertLevel::HighJitterOrFecActive;
+    alert_model.active_fec_pct = 12U;
+    hud.update_telemetry(alert_model);
+    const auto alert_pass = hud.begin_and_record_same_swapchain_pass();
+    VIBE_STAGE_CHECK(alert_pass.gpu_pass_recorded && alert_pass.alert_badge_visible);
+    VIBE_STAGE_CHECK(alert_pass.alert_badge_text.find("FEC 12%") != std::string::npos);
+    VIBE_STAGE_CHECK(hud.dismiss_alert_badge() == HudUserActionKind::DismissNetworkAlert);
+    const auto dismissed_pass = hud.begin_and_record_same_swapchain_pass();
+    VIBE_STAGE_CHECK(!dismissed_pass.gpu_pass_recorded && dismissed_pass.draw_call_count == 0U);
+
+    alert_model.alert = HudAlertLevel::PrivilegeDesktopBlocked;
+    hud.update_telemetry(alert_model);
+    const auto uac_pass = hud.begin_and_record_same_swapchain_pass();
+    VIBE_STAGE_CHECK(uac_pass.alert_badge_text.find("UAC") != std::string::npos);
+
+    const auto act = hud.handle_hotkey(true, true, true, 'S');
+    VIBE_STAGE_CHECK(act == HudUserActionKind::ToggleDrawer && hud.is_expanded());
+    VIBE_STAGE_CHECK(hud.theme_mode() == HudThemeMode::System);
+    VIBE_STAGE_CHECK(parse_theme("future") == HudThemeMode::System);
+    for (auto mode : {HudThemeMode::System, HudThemeMode::Light, HudThemeMode::Dark}) {
+      VIBE_STAGE_CHECK(parse_theme(theme_id(mode)) == mode);
+    }
+    hud.set_system_palette(HudThemeMode::Dark);
+    VIBE_STAGE_CHECK(hud.resolved_theme() == HudThemeMode::Dark);
+    hud.set_system_palette(HudThemeMode::Light);
+    VIBE_STAGE_CHECK(hud.resolved_theme() == HudThemeMode::Light);
+    VIBE_STAGE_CHECK(hud.toggle_theme_mode() == HudUserActionKind::ToggleThemeMode);
+    hud.set_system_palette(HudThemeMode::Dark);
+    VIBE_STAGE_CHECK(hud.resolved_theme() == HudThemeMode::Light);
+    VIBE_STAGE_CHECK(hud.handle_hotkey(true, true, true, 'T') == HudUserActionKind::ToggleThemeMode);
+    VIBE_STAGE_CHECK(hud.theme_mode() == HudThemeMode::Dark);
+    VIBE_STAGE_CHECK(hud.toggle_theme_mode() == HudUserActionKind::ToggleThemeMode);
+    VIBE_STAGE_CHECK(hud.theme_mode() == HudThemeMode::System);
+    VIBE_STAGE_CHECK(hud.resolved_theme() == HudThemeMode::Dark);
+    hud.set_theme_mode(HudThemeMode::Light);
+    VIBE_STAGE_CHECK(hud.theme_mode() == HudThemeMode::Light);
+    VIBE_STAGE_CHECK(hud.select_resolution_preset(HudResolutionPreset::Uhd4k) == HudUserActionKind::ReconfigureBitrateOrFps);
+    VIBE_STAGE_CHECK(hud.select_fps_preset(HudFpsPreset::Hz240) == HudUserActionKind::ReconfigureBitrateOrFps);
+    VIBE_STAGE_CHECK(hud.select_bitrate_preset(HudBitratePreset::Adaptive) == HudUserActionKind::ReconfigureBitrateOrFps);
+    VIBE_STAGE_CHECK(hud.trigger_send_ctrl_alt_del() == HudUserActionKind::SendCtrlAltDel && hud.ctrl_alt_del_sent_count() == 1U);
+    VIBE_STAGE_CHECK(hud.trigger_open_file_clipboard() == HudUserActionKind::OpenFileClipboardPanel && hud.consume_file_clipboard_request());
+    VIBE_STAGE_CHECK(!hud.file_clipboard_panel_requested());
+
+    const auto active_pass = hud.begin_and_record_same_swapchain_pass();
+    VIBE_STAGE_CHECK(active_pass.gpu_pass_recorded && active_pass.draw_call_count == 1U);
+    VIBE_STAGE_CHECK(active_pass.status_summary.find("3840x2160 @ 240Hz") != std::string::npos);
+    VIBE_STAGE_CHECK(active_pass.status_summary.find(theme_label(HudThemeMode::Light)) != std::string::npos);
+  }
+
+  // 5. Subprocess One-Shot Pipe Handshake (`STAGE_READY` + `-409` Self-Loopback + `-403` Pin Reject)
+  {
+    const std::string out_ok = run_worker_with_stdin_json({
+      {"target_endpoint", "192.168.1.88:47999"},
+      {"client_ed25519_pubkey_hex", std::string(64U, '1')},
+      {"pinned_server_ed25519_hex", std::string(64U, '2')},
+      {"width", 3840},
+      {"height", 2160},
+      {"fps_x100", 24000},
+      {"enable_hdr10", true},
+    });
+    VIBE_STAGE_CHECK(out_ok.find("\"STAGE_READY\"") != std::string::npos);
+    VIBE_STAGE_CHECK(out_ok.find("\"zero_draw_fastpath_frames\":4") != std::string::npos);
+
+    const std::string out_loop = run_worker_with_stdin_json({
+      {"target_endpoint", "127.0.0.1:47999"},
+      {"client_ed25519_pubkey_hex", std::string(64U, '9')},
+      {"pinned_server_ed25519_hex", std::string(64U, '9')},
+    });
+    VIBE_STAGE_CHECK(out_loop.find("\"code\":-409") != std::string::npos);
+
+    const std::string out_pin = run_worker_with_stdin_json({
+      {"target_endpoint", "192.168.1.88:47999"},
+      {"pinned_server_ed25519_hex", "bad_short_hex"},
+    });
+    VIBE_STAGE_CHECK(out_pin.find("\"code\":-403") != std::string::npos);
+  }
+
+  std::cout << "[PASS] test_stage_worker_contracts: all L3 Qt-free stage invariants verified.\n";
+  return 0;
+}

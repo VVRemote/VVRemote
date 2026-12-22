@@ -1,0 +1,34 @@
+# VV远程 云端构建与验证
+
+## 选择产物
+
+| 用途 | 工作流 | 最终产物 |
+|---|---|---|
+| Windows 被控端、控制端和工作台 | [Desktop CI](../.github/workflows/ci.yml) | `vv-remote-windows-latest-r…` 中的 NSIS 安装包和 SHA-256 清单 |
+| Linux 桌面端 | [Desktop CI](../.github/workflows/ci.yml) | `vv-remote-ubuntu-latest-r…` 中的 deb、rpm 及 SHA-256 清单 |
+| Android 正式安装 | [Android APK](../.github/workflows/android-apk.yml) | `vv-remote-signed-v…` 中对应 ABI 的签名 APK |
+| 前端构建检查 | Desktop CI | `vvremote-web-r…`，单独的前端资源 |
+
+正式安装包见 [Releases](https://github.com/VVRemote/VVRemote/releases)。Android 正式应用包名为 `com.github.vvremote.app`，本地调试版为 `com.github.vvremote.app.debug`，分支流水线包为 `com.github.vvremote.app.ci`。Java 类命名空间保留上游约定。各应用的数据与配对独立。核对版本、ABI、签名证书和安装包的 SHA-256 后再安装。
+
+以 `internal-` 开头的文件在同次运行的不同任务间传递，保留一天。应等整个平台发布检查通过，再选择上表中的最终产物。主分支保留每个发布系列最近三批，单个手动平台构建只清理其所属系列。
+
+## 验证顺序
+
+1. [桌面入口](../.github/workflows/ci.yml)并行检查代码约束和构建前端。跨语言常量、HID 位序、显示倍率与实验位映射由 [verify_contracts.py](../.github/ci/verify_contracts.py) 读取源码比对。前端安装锁定依赖，构建本身包含类型检查，随后跑完整 Vitest。
+2. [平台工作流](../.github/workflows/desktop-platform.yml)在 Windows 和 Linux 各自并行运行协议测试、编译并测试原生媒体程序、预编译 Tauri 依赖。即使静态库命中缓存，原生程序仍会重新链接并执行 CTest。保留 FFmpeg、SDL、IPC、端到端、帧时限和平台相关测试。没有兼容设备时，按各测试原有约定报告跳过。
+3. 安装包任务取得同一次运行测试过的前端、主机和播放器，验证文件哈希并强制使用真实的配套程序。运行完整 Release 工作台测试，检查生成常量未漂移，分别核对 NSIS、deb 和 rpm 文件。独立协议测试与打包可以重叠。只有两者成功后，发布任务才会下载该平台安装包、再次核对 SHA-256 并上传正式产物。
+4. Android 根据手动 ABI 列表或默认的 `arm64-v8a` 创建矩阵。宿主运行完整 JNI 测试。若 Cargo 同时生成正常 Release 动态库，直接取其明确报告的非测试文件，否则补一次正式构建。每个 ABI 均逐项比对 Java 的原生声明和 ELF 导出。手动指定其他架构时依然保留 ARM64 ELF 校验。发布前执行完整 Release 单元测试、资源检查和签名、包名、版本、架构及 16 KiB 对齐校验。
+
+## 缓存与异常
+
+- 静态库按操作系统、架构、Rust 工具链、优化档和完整 Rust 源码树标识精确匹配。Android 额外区分目标 ABI、NDK 与对齐方式。编译依赖可复用，测试结果不缓存为通过。
+- 两个平台共用一次前端输出。Tauri 的依赖缓存排除本项目的协议库，当前工作台和协议代码从检出源码编译。原生构建缓存依赖下载、工具包和可复用对象。缓存失效时由正常构建重新生成文件。
+- 相同分支有更新时取消已过时的运行。不同平台出错互不取消，便于同时收集诊断。正常发布保留完整的测试门槛。
+- 如出现 `google/protobuf/duration.proto` 或 `timestamp.proto` 缺失，检查编译器和标准定义包是否同时安装。Android 资源检查报告旧翻译时，先核对对应默认资源是否已删除，避免屏蔽其他翻译错误。
+
+## 正式签名
+
+分支和拉取请求使用临时签名。只有本仓库发布标签触发的隔离作业能读取正式 Android 签名机密。签名作业在新的运行器上获取未签名、已对齐的 APK，核对包名、版本号、目标架构和签名证书，并再次检查 16 KiB 对齐。正式包的签名证书 SHA-256 指纹为 `A52B9E32D2A28239D39302E179B945E27E417CC513777F3539CA84A09965F5F3`。该指纹标识证书，安装包本身的文件校验值随版本变化。
+
+具体构建目标、缓存键、工具链版本及平台测试记录见 [GitHub Actions](https://github.com/VVRemote/VVRemote/actions)。查看单次构建时，需区分通过、跳过和仅复用编译依赖的任务。

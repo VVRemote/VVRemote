@@ -1,0 +1,324 @@
+import { DEFAULT_TARGET_MAX_BITRATE_KBPS } from '@/generated/vspConstants';
+import {
+  type ArmedPairingTicket,
+  type AutostartStatus,
+  type EasyTierUriValidationReport,
+  type FileTransferDispatchResult,
+  type FleetDeviceCard,
+  hasTauriInternals,
+  type HostAppEntry,
+  type HostAudioDriverInstallResult,
+  type HostAudioDriverStatus,
+  type HostDiagnosticsSnapshot,
+  type HostStatusSnapshot,
+  type MeshNodeProbeMetric,
+  type MeshProbeResponse,
+  type NatDiagnosticsReport,
+  type PairedClientRecord,
+  type PickedFileEntry,
+  type StageLaunchRequest,
+  type StageSupervisorStatus,
+  type WakeOnLanDispatchResult,
+} from '@/lib/tauriBridge';
+
+export type WorkbenchSection = 'controller' | 'host' | 'network' | 'settings';
+export type FleetViewMode = 'cards' | 'wall';
+export type UiScalePreset = 'auto' | '0.9' | '1.0' | '1.1' | '1.25';
+
+export interface CustomRemoteAppEntry {
+  appId: number;
+  title: string;
+  cmd: string;
+}
+
+export interface DeviceSubViewState {
+  mode: 'none' | 'apps' | 'transfer' | 'settings';
+  deviceId: string | null;
+}
+
+export interface StreamPresetState {
+  resolution: '3840x2160' | '2560x1440' | '1920x1080' | '1280x720' | 'native' | 'host';
+  fps: 0 | 30 | 60 | 90 | 120 | 144 | 165 | 240;
+  bitrateKbps: number;
+  codec: 'auto' | 'av1' | 'hevc' | 'h264';
+  displayMode: 'virtual' | 'physical' | 'mirror';
+  audioOutputMode: 'controller' | 'host' | 'both';
+  asSecondary: boolean;
+  stretchToFit: boolean;
+  renderCursor: boolean;
+  directTouch: boolean;
+  gamepadInput: boolean;
+  streamWarnings: boolean;
+  privacyCurtain: boolean;
+  privacyScreen: boolean;
+  showStats: boolean;
+  experimentRequests: number;
+  virtualScale: number;
+  physicalScale: number;
+  enableHdr10: boolean;
+  enableDuplexMic: boolean;
+  autoSyncClipboard: boolean;
+  dragDropTransfer: boolean;
+  downloadDir: string;
+}
+
+export type ThemeChoice = 'system' | 'dark' | 'light';
+
+export interface WorkbenchStore {
+  ready: boolean;
+  controllerReady: boolean;
+  prewarmEnabled: boolean;
+  refreshControllerNetwork: (prewarm?: boolean) => Promise<void>;
+  activeSection: WorkbenchSection;
+  fleetViewMode: FleetViewMode;
+  deviceSubView: DeviceSubViewState;
+  sidebarCollapsed: boolean;
+  theme: ThemeChoice;
+  uiScale: UiScalePreset;
+  ipcEndpoint: string;
+  hostStatus: HostStatusSnapshot | null;
+  hostDiagnostics: HostDiagnosticsSnapshot | null;
+  hostConfig: Record<string, unknown>;
+  dirtyConfigPatch: Record<string, unknown>;
+  pairedClients: PairedClientRecord[];
+  hostApps: HostAppEntry[];
+  telemetry: Record<string, number>;
+  fleet: FleetDeviceCard[];
+  runningAppIds: Record<string, number>;
+  wolMacs: Record<string, string>;
+  localPreviewDataUri: string | null;
+  nodeProbeMetrics: Record<string, MeshNodeProbeMetric>;
+  lastProbeLabel: string;
+  natDiagnostics: NatDiagnosticsReport | null;
+  stageStatus: StageSupervisorStatus | null;
+  autostartStatus: AutostartStatus | null;
+  hostAudioDriver: HostAudioDriverStatus | null;
+  pairingTicket: ArmedPairingTicket | null;
+  uriReport: EasyTierUriValidationReport;
+  streamPreset: StreamPresetState;
+  devicePresets: Record<string, StreamPresetState>;
+  deviceCapabilities: Record<string, number>;
+  settingsTarget: string | null;
+  settingsError: string | null;
+  editControllerSettings: (hostKey: string | null) => void;
+  shortcutPreview: string | null;
+  customAppsByHost: Record<string, CustomRemoteAppEntry[]>;
+
+  setActiveSection: (section: WorkbenchSection) => void;
+  setFleetViewMode: (mode: FleetViewMode) => void;
+  openDeviceSubView: (deviceId: string, mode: 'apps' | 'transfer') => void;
+  closeDeviceSubView: () => void;
+  setSidebarCollapsed: (collapsed: boolean) => void;
+  setTheme: (theme: ThemeChoice) => void;
+  setUiScale: (scale: UiScalePreset) => void;
+  hydratePreferences: () => void;
+  updateStreamPreset: (patch: Partial<StreamPresetState>) => void;
+  resetStreamPresetDefaults: () => void;
+  bootstrap: () => Promise<void>;
+  pollHostRuntimeState: () => Promise<void>;
+  ensureLocalHostDaemon: () => Promise<boolean>;
+  toggleAutostart: (enabled: boolean) => Promise<void>;
+  installHostVirtualAudioDriver: (confirmed: boolean) => Promise<HostAudioDriverInstallResult>;
+  captureLocalHostPreview: () => Promise<string | null>;
+  toggleHostMasterSwitch: (enabled: boolean) => Promise<void>;
+  stageConfigField: (key: string, value: unknown) => void;
+  resetDirtyConfig: () => void;
+  commitConfigPatch: () => Promise<void>;
+  commitScopedConfigPatch: (patch: Record<string, unknown>) => Promise<void>;
+  armCpacePairing: (highEntropyQr?: boolean) => Promise<void>;
+  submitControllerPin: (pin: string) => Promise<{ ok: boolean; error?: string }>;
+  updateClientPermissions: (ed25519Hex: string, mask: number) => Promise<void>;
+  revokePairedClient: (ed25519Hex: string) => Promise<void>;
+  kickActiveRemoteClient: (reason?: string) => Promise<void>;
+  togglePauseRemoteInput: (paused: boolean) => Promise<void>;
+  togglePrivacyCurtain: (enabled: boolean) => Promise<void>;
+  saveHostApp: (entry: HostAppEntry) => Promise<void>;
+  deleteHostApp: (id: string) => Promise<void>;
+  recoverVirtualDisplay: (mode?: string) => Promise<void>;
+  validateBootstrapUris: (rawUris: string) => Promise<EasyTierUriValidationReport>;
+  registerRemoteHost: (
+    displayName: string,
+    endpoint: string,
+    ed25519PubkeyHex: string,
+  ) => Promise<FleetDeviceCard>;
+  removeRemoteHost: (deviceId: string) => Promise<void>;
+  pairRemoteDevice: (
+    deviceId: string,
+    endpoint: string,
+    pinCode: string,
+  ) => Promise<{ ok: boolean; message: string }>;
+  probeMeshNodes: (deviceId?: string) => Promise<MeshProbeResponse>;
+  pickTransferDirectory: (
+    currentDir: string,
+  ) => Promise<{ ok: boolean; cancelled: boolean; path: string }>;
+  pickTransferFiles: () => Promise<PickedFileEntry[]>;
+  saveDeviceWolMac: (deviceId: string, macAddress: string) => Promise<void>;
+  sendRemoteUtf8Text: (endpoint: string, text: string, pinnedHex?: string) => Promise<boolean>;
+  queueRemoteFileTransfer: (
+    endpoint: string,
+    fileName: string,
+    sizeLabel: string,
+    sourcePath?: string,
+    pinnedHex?: string,
+  ) => Promise<FileTransferDispatchResult>;
+  pushRemoteClipboard: (
+    endpoint: string,
+    text: string,
+    pinnedHex?: string,
+  ) => Promise<{ ok: boolean; text: string; message?: string }>;
+  pullRemoteClipboard: (
+    endpoint: string,
+    pinnedHex?: string,
+  ) => Promise<{ ok: boolean; text: string; message?: string }>;
+  addCustomRemoteApp: (deviceId: string, endpoint: string, title: string, cmd: string) => Promise<void>;
+  connectToRemoteDevice: (device: FleetDeviceCard, appId?: number) => Promise<void>;
+  connectManualEndpoint: (endpoint: string, pinnedEd25519Hex: string) => Promise<void>;
+  buildShortcutCommand: (device: FleetDeviceCard, appId?: number) => Promise<void>;
+  sendWakeOnLan: (macAddress: string) => Promise<WakeOnLanDispatchResult>;
+  dismissSecurityBanner: () => Promise<void>;
+  minimizeWorkbenchWindow: () => Promise<void>;
+  releaseWebviewToZeroRamTray: () => Promise<void>;
+}
+
+export const DEFAULT_STREAM_PRESET: StreamPresetState = {
+  resolution: '3840x2160',
+  fps: 240,
+  bitrateKbps: DEFAULT_TARGET_MAX_BITRATE_KBPS,
+  codec: 'auto',
+  displayMode: 'virtual',
+  audioOutputMode: 'controller',
+  asSecondary: false,
+  stretchToFit: false,
+  renderCursor: true,
+  directTouch: true,
+  gamepadInput: true,
+  streamWarnings: true,
+  showStats: false,
+  privacyCurtain: false,
+  privacyScreen: false,
+  experimentRequests: 0,
+  virtualScale: 0,
+  physicalScale: 0,
+  enableHdr10: false,
+  enableDuplexMic: false,
+  autoSyncClipboard: true,
+  dragDropTransfer: true,
+  downloadDir: hasTauriInternals() ? '' : 'C:\\Users\\Studio\\Downloads\\VVRemote',
+};
+
+export function buildInitialProbeMap(
+  fleet: FleetDeviceCard[],
+): Record<string, MeshNodeProbeMetric> {
+  if (hasTauriInternals()) {
+    return {};
+  }
+  const map: Record<string, MeshNodeProbeMetric> = {};
+  for (const c of fleet) {
+    if (c.is_self_host) continue;
+    const isLan = c.route_badge === 'lan_direct';
+    const isP2p = c.route_badge === 'p2p_hole_punched';
+    map[c.device_id] = {
+      device_id: c.device_id,
+      display_name: c.display_name,
+      endpoint: c.endpoint,
+      rtt_ms: c.rtt_ms,
+      jitter_ms: isLan
+        ? 0.2
+        : isP2p
+          ? Math.round(Math.min(3.2, Math.max(0.4, c.rtt_ms * 0.08)) * 10) / 10
+          : Math.round(Math.min(6.5, Math.max(1.5, c.rtt_ms * 0.11)) * 10) / 10,
+      loss_pct: isLan || isP2p ? 0.0 : 0.1,
+    };
+  }
+  return map;
+}
+
+function detectNativePhysicalResolution(): string {
+  if (typeof window !== 'undefined' && window.screen?.width && window.screen?.height) {
+    const dpr = Number.isFinite(window.devicePixelRatio) && window.devicePixelRatio > 0
+      ? window.devicePixelRatio
+      : 1;
+    const rawW = Math.round(window.screen.width * dpr);
+    const rawH = Math.round(window.screen.height * dpr);
+    const evenW = Math.min(7680, Math.max(1280, rawW - (rawW % 2)));
+    const evenH = Math.min(4320, Math.max(720, rawH - (rawH % 2)));
+    return `${evenW}x${evenH}`;
+  }
+  return '1920x1080';
+}
+
+export function buildStageRequest(
+  preset: StreamPresetState,
+  endpoint: string,
+  pinnedHex: string,
+  appId: number,
+  hdrCapable = true,
+): StageLaunchRequest {
+  const resolvedRes =
+    ['native', 'host'].includes(preset.resolution) ? detectNativePhysicalResolution() : preset.resolution;
+  const [wStr, hStr] = resolvedRes.split('x');
+  return {
+    target_endpoint: endpoint.trim(),
+    client_ed25519_pubkey_hex: '',
+    pinned_server_ed25519_hex: pinnedHex.trim(),
+    app_id: appId,
+    width: Number(wStr),
+    height: Number(hStr),
+    fps_x100: (preset.fps || 60) * 100,
+    target_max_bitrate_kbps: preset.bitrateKbps,
+    display_index: 0,
+    enable_hdr10: preset.enableHdr10 && hdrCapable,
+    enable_duplex_mic: preset.enableDuplexMic,
+    target_supports_vsp1: true,
+  };
+}
+
+export function themeChoice(value: unknown): ThemeChoice {
+  return value === 'light' || value === 'dark' ? value : 'system';
+}
+
+export function paintTheme(choice: ThemeChoice, light = window.matchMedia?.('(prefers-color-scheme: light)').matches) {
+  const dark = choice === 'system' ? !light : choice === 'dark';
+  document.documentElement.classList.toggle('dark', dark);
+  document.documentElement.style.colorScheme = dark ? 'dark' : 'light';
+}
+
+export function applyThemeToDom(choice: ThemeChoice) {
+  paintTheme(choice);
+  try {
+    if (window.__VV_APPEARANCE__ !== undefined) {
+      // A webview reload replays its original initialization script. The
+      // current window may have changed the native preference since opening.
+      sessionStorage.setItem('vvremote-theme', choice);
+    } else {
+      localStorage.setItem('vvremote-theme', choice);
+    }
+  } catch {
+    // A locked-down webview can still use in-memory preferences.
+  }
+}
+
+declare global {
+  interface Window { __VV_APPEARANCE__?: ThemeChoice }
+}
+
+export function readThemeChoice(): ThemeChoice {
+  try {
+    return themeChoice(window.__VV_APPEARANCE__ !== undefined
+      ? sessionStorage.getItem('vvremote-theme') ?? window.__VV_APPEARANCE__
+      : localStorage.getItem('vvremote-theme'));
+  } catch {
+    return themeChoice(window.__VV_APPEARANCE__);
+  }
+}
+
+export function applyUiScaleToDom(scale: UiScalePreset) {
+  if (typeof document !== 'undefined') {
+    document.documentElement.style.setProperty('--vd-ui-scale', scale === 'auto' ? '1' : scale);
+  }
+  try {
+    localStorage.setItem('vvremote-ui-scale', scale);
+  } catch {
+    // ignore storage errors
+  }
+}

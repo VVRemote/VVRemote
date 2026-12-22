@@ -1,0 +1,74 @@
+<?xml version="1.0" encoding="utf-8"?>
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    android:layout_width="match_parent" android:layout_height="wrap_content"
+    android:orientation="vertical">
+    <LinearLayout
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:layout_marginTop="12dp"
+        android:gravity="center_vertical">
+        <TextView
+            android:layout_width="0dp"
+            android:layout_height="wrap_content"
+            android:layout_weight="1"
+            android:labelFor="@id/liveBitrateLabel"
+            android:text="@string/bitrate_short"
+            android:textColor="@color/vibe_on_surface" />
+        <EditText
+            android:id="@+id/liveBitrateLabel"
+            android:inputType="numberDecimal"
+            android:imeOptions="actionDone"
+            android:selectAllOnFocus="true"
+            android:gravity="end"
+            android:minWidth="92dp"
+            android:minHeight="48dp"
+            android:singleLine="true"
+            android:maxLength="9"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:textColor="@color/vibe_primary"
+            android:textSize="16sp"
+            android:textStyle="bold" />
+        <TextView
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:layout_marginStart="5dp"
+            android:text="Mbps"
+            android:textSize="14sp"
+            android:textColor="@color/vibe_on_surface_variant" />
+    </LinearLayout>
+
+    <LinearLayout
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:gravity="center_vertical">
+        <Button
+            android:id="@+id/liveBitrateDown"
+            style="?android:attr/borderlessButtonStyle"
+            android:layout_width="48dp"
+            android:layout_height="48dp"
+            android:contentDescription="@string/live_bitrate_down"
+            android:text="−"
+            android:textColor="@color/vibe_primary"
+            android:textSize="20sp" />
+        <SeekBar
+            android:id="@+id/liveBitrate"
+            android:layout_width="0dp"
+            android:layout_height="48dp"
+            android:layout_weight="1"
+            android:max="497" />
+        <Button
+            android:id="@+id/liveBitrateUp"
+            style="?android:attr/borderlessButtonStyle"
+            android:layout_width="48dp"
+            android:layout_height="48dp"
+            android:contentDescription="@string/live_bitrate_up"
+            android:text="+"
+            android:textColor="@color/vibe_primary"
+            android:textSize="20sp" />
+    </LinearLayout>
+    <TextView
+        android:layout_width="match_parent" android:layout_height="wrap_content"
+        android:layout_marginBottom="10dp" android:text="@string/bitrate_limits"
+        android:textColor="@color/vibe_on_surface_variant" android:textSize="12sp" />
+</LinearLayout>

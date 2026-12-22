@@ -1,0 +1,8 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <dimen name="stream_settings_title">16sp</dimen>
+    <dimen name="stream_settings_section">15sp</dimen>
+    <dimen name="stream_settings_option">14sp</dimen>
+    <dimen name="stream_settings_summary">12sp</dimen>
+    <dimen name="stream_settings_tab">11.5sp</dimen>
+</resources>

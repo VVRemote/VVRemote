@@ -1,0 +1,215 @@
+@import "tailwindcss" source("../");
+@source "../../index.html";
+
+@custom-variant dark (&:where(.dark, .dark *));
+
+:root {
+  color-scheme: light;
+  --vd-surface: #f7f8fa;
+  --vd-surface-dim: #e5e8ee;
+  --vd-lowest: #ffffff;
+  --vd-low: #ffffff;
+  --vd-container: #ffffff;
+  --vd-high: #f4f6f9;
+  --vd-highest: #eaecef;
+  --vd-fg: #14161a;
+  --vd-muted: #4e5664;
+  --vd-outline: #757e8d;
+  --vd-border: #e1e5ec;
+
+  --vd-primary: #005cc5;
+  --vd-on-primary: #ffffff;
+  --vd-primary-box: #dbeafe;
+  --vd-on-primary-box: #003e8a;
+
+  --vd-secondary: #046c42;
+  --vd-on-secondary: #ffffff;
+  --vd-secondary-box: #d1fae5;
+  --vd-on-secondary-box: #034f30;
+
+  --vd-tertiary: #8f5100;
+  --vd-on-tertiary: #ffffff;
+  --vd-tertiary-box: #fef3c7;
+  --vd-on-tertiary-box: #784300;
+
+  --vd-error: #ba1a1a;
+  --vd-on-error: #ffffff;
+  --vd-error-box: #ffdad6;
+  --vd-on-error-box: #93000a;
+
+  --vd-base-rem: 15.5px;
+  --vd-ui-scale: 1;
+}
+
+.dark {
+  color-scheme: dark;
+  --vd-surface: #111319;
+  --vd-surface-dim: #111319;
+  --vd-lowest: #0b0e13;
+  --vd-low: #191c21;
+  --vd-container: #1d2025;
+  --vd-high: #272a30;
+  --vd-highest: #32353a;
+  --vd-fg: #e1e2e9;
+  --vd-muted: #bdc8d1;
+  --vd-outline: #87929a;
+  --vd-border: #3e484f;
+
+  --vd-primary: #58a6ff;
+  --vd-on-primary: #002855;
+  --vd-primary-box: #1c4b82;
+  --vd-on-primary-box: #d8ebff;
+
+  --vd-secondary: #2fd08c;
+  --vd-on-secondary: #002b19;
+  --vd-secondary-box: #114d34;
+  --vd-on-secondary-box: #c2f7df;
+
+  --vd-tertiary: #ffc176;
+  --vd-on-tertiary: #472a00;
+  --vd-tertiary-box: #f1a02b;
+  --vd-on-tertiary-box: #613b00;
+
+  --vd-error: #ffb4ab;
+  --vd-on-error: #690005;
+  --vd-error-box: #93000a;
+  --vd-on-error-box: #ffdad6;
+}
+
+/* Automatic multi-resolution & high-DPI logical viewport density compensation:
+   - 1080p @ 150%/175% scaling yields 1097..1280 x 560..672 logical CSS px -> tighten base rem
+   - 2K/4K @ 100%/125%/200% high-DPR displays -> slightly enlarge base rem */
+@media (max-width: 1180px), (max-height: 680px) {
+  :root {
+    --vd-base-rem: 14.5px;
+  }
+}
+
+@media (max-width: 960px), (max-height: 580px) {
+  :root {
+    --vd-base-rem: 13.75px;
+  }
+}
+
+@media (min-width: 2100px) and (min-height: 1100px),
+       (min-width: 1700px) and (min-height: 960px) and (min-resolution: 1.75dppx) {
+  :root {
+    --vd-base-rem: 16.5px;
+  }
+}
+
+@theme {
+  --color-vd-surface: var(--vd-surface);
+  --color-vd-surface-dim: var(--vd-surface-dim);
+  --color-vd-lowest: var(--vd-lowest);
+  --color-vd-low: var(--vd-low);
+  --color-vd-container: var(--vd-container);
+  --color-vd-high: var(--vd-high);
+  --color-vd-highest: var(--vd-highest);
+  --color-vd-fg: var(--vd-fg);
+  --color-vd-muted: var(--vd-muted);
+  --color-vd-outline: var(--vd-outline);
+  --color-vd-border: var(--vd-border);
+
+  --color-vd-primary: var(--vd-primary);
+  --color-vd-on-primary: var(--vd-on-primary);
+  --color-vd-primary-box: var(--vd-primary-box);
+  --color-vd-on-primary-box: var(--vd-on-primary-box);
+
+  --color-vd-secondary: var(--vd-secondary);
+  --color-vd-on-secondary: var(--vd-on-secondary);
+  --color-vd-secondary-box: var(--vd-secondary-box);
+  --color-vd-on-secondary-box: var(--vd-on-secondary-box);
+
+  --color-vd-tertiary: var(--vd-tertiary);
+  --color-vd-on-tertiary: var(--vd-on-tertiary);
+  --color-vd-tertiary-box: var(--vd-tertiary-box);
+  --color-vd-on-tertiary-box: var(--vd-on-tertiary-box);
+
+  --color-vd-error: var(--vd-error);
+  --color-vd-on-error: var(--vd-on-error);
+  --color-vd-error-box: var(--vd-error-box);
+  --color-vd-on-error-box: var(--vd-on-error-box);
+
+  --font-display: "Red Hat Display", "PingFang SC", "Microsoft YaHei UI", system-ui, sans-serif;
+  --font-body: "Radio Canada Big", "PingFang SC", "Microsoft YaHei UI", system-ui, sans-serif;
+  --font-mono: "Spline Sans Mono", ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+}
+
+* {
+  box-sizing: border-box;
+}
+
+html {
+  font-size: calc(var(--vd-base-rem) * var(--vd-ui-scale));
+  accent-color: var(--vd-primary);
+}
+
+option { color: var(--vd-fg); background-color: var(--vd-low); }
+:focus-visible { outline: 2px solid var(--vd-primary); outline-offset: 2px; }
+
+html,
+body,
+#root {
+  height: 100%;
+  width: 100%;
+  margin: 0;
+  overflow: hidden;
+  background-color: var(--vd-surface);
+  color: var(--vd-fg);
+  font-family: var(--font-body);
+}
+
+@keyframes vd-backdrop-in {
+  from {
+    opacity: 0;
+  }
+  to {
+    opacity: 1;
+  }
+}
+
+@keyframes vd-modal-in {
+  from {
+    opacity: 0;
+    transform: translateY(6px) scale(0.985);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
+}
+
+.vd-animate-backdrop {
+  animation: vd-backdrop-in 140ms cubic-bezier(0.16, 1, 0.3, 1);
+}
+
+.vd-animate-modal {
+  animation: vd-modal-in 180ms cubic-bezier(0.16, 1, 0.3, 1);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+    scroll-behavior: auto !important;
+  }
+}
+
+.vd-scroll {
+  scrollbar-width: thin;
+  scrollbar-color: rgba(135, 146, 154, 0.35) transparent;
+}
+
+.vd-scroll::-webkit-scrollbar {
+  width: 6px;
+  height: 6px;
+}
+
+.vd-scroll::-webkit-scrollbar-thumb {
+  background: rgba(135, 146, 154, 0.35);
+  border-radius: 9999px;
+}

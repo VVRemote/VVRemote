@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="utf-8"?>
+<ripple xmlns:android="http://schemas.android.com/apk/res/android"
+    android:color="@color/vibe_secondary_tint">
+    <item>
+        <shape android:shape="oval">
+            <solid android:color="@color/vibe_secondary_container" />
+            <stroke android:color="@color/vibe_secondary" android:width="1.5dp" />
+            <size android:width="36dp" android:height="36dp" />
+        </shape>
+    </item>
+</ripple>

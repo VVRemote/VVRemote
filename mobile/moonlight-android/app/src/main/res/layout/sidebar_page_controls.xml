@@ -1,0 +1,669 @@
+<?xml version="1.0" encoding="utf-8"?>
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    android:layout_width="match_parent"
+    android:layout_height="wrap_content"
+    android:orientation="vertical">
+
+    <!-- Top 4-Grid Quick Tiles -->
+    <LinearLayout
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:layout_marginBottom="8dp"
+        android:orientation="horizontal">
+
+        <LinearLayout
+            android:id="@+id/tileExit"
+            android:layout_width="0dp"
+            android:layout_height="wrap_content"
+            android:layout_marginEnd="8dp"
+            android:layout_marginRight="8dp"
+            android:layout_weight="1"
+            android:background="@drawable/sidebar_bg_tile"
+            android:clickable="true"
+            android:focusable="true"
+            android:gravity="center"
+            android:orientation="vertical"
+            android:paddingLeft="4dp"
+            android:paddingTop="10dp"
+            android:paddingRight="4dp"
+            android:paddingBottom="10dp"
+            android:stateListAnimator="@animator/vibe_press_scale">
+
+            <ImageView
+                android:layout_width="21dp"
+                android:layout_height="21dp"
+                android:importantForAccessibility="no"
+                android:src="@drawable/ic_sidebar_exit" />
+
+            <TextView
+                android:id="@+id/tileExitLabel"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="5dp"
+                android:ellipsize="end"
+                android:gravity="center"
+                android:singleLine="true"
+                android:text="@string/sidebar_tile_exit"
+                android:textColor="@color/sidebar_text_primary"
+                android:textSize="10.5sp" />
+        </LinearLayout>
+
+        <LinearLayout
+            android:id="@+id/tileRotate"
+            android:layout_width="0dp"
+            android:layout_height="wrap_content"
+            android:layout_marginEnd="8dp"
+            android:layout_marginRight="8dp"
+            android:layout_weight="1"
+            android:background="@drawable/sidebar_bg_tile"
+            android:clickable="true"
+            android:focusable="true"
+            android:gravity="center"
+            android:orientation="vertical"
+            android:paddingLeft="4dp"
+            android:paddingTop="10dp"
+            android:paddingRight="4dp"
+            android:paddingBottom="10dp"
+            android:stateListAnimator="@animator/vibe_press_scale">
+
+            <ImageView
+                android:layout_width="21dp"
+                android:layout_height="21dp"
+                android:importantForAccessibility="no"
+                android:src="@drawable/ic_sidebar_rotate" />
+
+            <TextView
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="5dp"
+                android:ellipsize="end"
+                android:gravity="center"
+                android:singleLine="true"
+                android:text="@string/sidebar_tile_rotate"
+                android:textColor="@color/sidebar_text_primary"
+                android:textSize="10.5sp" />
+        </LinearLayout>
+
+        <LinearLayout
+            android:id="@+id/tileScale"
+            android:layout_width="0dp"
+            android:layout_height="wrap_content"
+            android:layout_marginEnd="8dp"
+            android:layout_marginRight="8dp"
+            android:layout_weight="1"
+            android:background="@drawable/sidebar_bg_tile"
+            android:clickable="true"
+            android:focusable="true"
+            android:gravity="center"
+            android:orientation="vertical"
+            android:paddingLeft="4dp"
+            android:paddingTop="10dp"
+            android:paddingRight="4dp"
+            android:paddingBottom="10dp"
+            android:stateListAnimator="@animator/vibe_press_scale">
+
+            <ImageView
+                android:layout_width="21dp"
+                android:layout_height="21dp"
+                android:importantForAccessibility="no"
+                android:src="@drawable/ic_sidebar_fullscreen" />
+
+            <TextView
+                android:id="@+id/tileScaleLabel"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="5dp"
+                android:ellipsize="end"
+                android:gravity="center"
+                android:singleLine="true"
+                android:text="@string/sidebar_tile_scale_fit"
+                android:textColor="@color/sidebar_text_primary"
+                android:textSize="10.5sp" />
+        </LinearLayout>
+
+        <LinearLayout
+            android:id="@+id/tileSound"
+            android:layout_width="0dp"
+            android:layout_height="wrap_content"
+            android:layout_weight="1"
+            android:background="@drawable/sidebar_bg_tile_active"
+            android:clickable="true"
+            android:focusable="true"
+            android:gravity="center"
+            android:orientation="vertical"
+            android:paddingLeft="4dp"
+            android:paddingTop="10dp"
+            android:paddingRight="4dp"
+            android:paddingBottom="10dp"
+            android:stateListAnimator="@animator/vibe_press_scale">
+
+            <ImageView
+                android:id="@+id/tileSoundIcon"
+                android:layout_width="21dp"
+                android:layout_height="21dp"
+                android:importantForAccessibility="no"
+                android:src="@drawable/ic_sidebar_sound_on" />
+
+            <TextView
+                android:id="@+id/tileSoundLabel"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="5dp"
+                android:ellipsize="end"
+                android:gravity="center"
+                android:singleLine="true"
+                android:text="@string/sidebar_tile_sound_on"
+                android:textColor="@color/sidebar_text_primary"
+                android:textSize="10.5sp" />
+        </LinearLayout>
+    </LinearLayout>
+
+    <!-- Inline Exit Confirmation Strip -->
+    <LinearLayout
+        android:id="@+id/exitConfirmBar"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:layout_marginBottom="10dp"
+        android:background="@drawable/sidebar_bg_card"
+        android:orientation="horizontal"
+        android:padding="8dp"
+        android:visibility="gone">
+
+        <TextView
+            android:id="@+id/btnExitDisconnect"
+            android:layout_width="0dp"
+            android:layout_height="wrap_content"
+            android:layout_marginEnd="6dp"
+            android:layout_marginRight="6dp"
+            android:layout_weight="1"
+            android:background="@drawable/sidebar_bg_tile"
+            android:clickable="true"
+            android:ellipsize="end"
+            android:focusable="true"
+            android:gravity="center"
+            android:padding="9dp"
+            android:singleLine="true"
+            android:stateListAnimator="@animator/vibe_press_scale"
+            android:text="@string/sidebar_exit_disconnect_only"
+            android:textColor="@color/sidebar_text_primary"
+            android:textSize="11.5sp" />
+
+        <TextView
+            android:id="@+id/btnExitQuitApp"
+            android:layout_width="0dp"
+            android:layout_height="wrap_content"
+            android:layout_weight="1"
+            android:background="@drawable/sidebar_bg_danger_btn"
+            android:clickable="true"
+            android:ellipsize="end"
+            android:focusable="true"
+            android:gravity="center"
+            android:padding="9dp"
+            android:singleLine="true"
+            android:stateListAnimator="@animator/vibe_press_scale"
+            android:text="@string/sidebar_exit_quit_host_app"
+            android:textColor="@color/sidebar_text_primary"
+            android:textSize="11.5sp" />
+    </LinearLayout>
+
+    <include layout="@layout/vsp_sidebar_display_card" />
+
+    <include layout="@layout/row_sidebar_display_scale" />
+
+    <include layout="@layout/vsp_sidebar_section" />
+
+    <TextView
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:layout_marginBottom="6dp"
+        android:text="@string/sidebar_section_controls"
+        android:textColor="@color/sidebar_text_secondary"
+        android:textSize="11.5sp" />
+
+    <!-- Segmented [Screen Touch | Mouse Pointer] Card -->
+    <LinearLayout
+        android:id="@+id/cardTouchMouse"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:layout_marginBottom="10dp"
+        android:background="@drawable/sidebar_bg_segmented_card"
+        android:orientation="vertical"
+        android:paddingLeft="6dp"
+        android:paddingTop="6dp"
+        android:paddingRight="6dp"
+        android:paddingBottom="8dp">
+
+        <LinearLayout
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:background="@drawable/sidebar_bg_segment_track"
+            android:orientation="horizontal"
+            android:padding="2dp">
+
+            <LinearLayout
+                android:id="@+id/segTabTouchWrap"
+                android:layout_width="0dp"
+                android:layout_height="wrap_content"
+                android:layout_weight="1"
+                android:background="@drawable/sidebar_bg_segment_tab"
+                android:clickable="true"
+                android:focusable="true"
+                android:gravity="center"
+                android:orientation="vertical"
+                android:paddingTop="7dp"
+                android:paddingBottom="5dp">
+
+                <TextView
+                    android:id="@+id/segTabTouchText"
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:gravity="center"
+                    android:text="@string/sidebar_tab_screen_touch"
+                    android:textColor="@color/sidebar_text_primary"
+                    android:textSize="12.5sp" />
+
+                <View
+                    android:id="@+id/segIndicatorTouch"
+                    android:layout_width="16dp"
+                    android:layout_height="2dp"
+                    android:layout_marginTop="3dp"
+                    android:background="@drawable/sidebar_bg_indicator" />
+            </LinearLayout>
+
+            <LinearLayout
+                android:id="@+id/segTabMouseWrap"
+                android:layout_width="0dp"
+                android:layout_height="wrap_content"
+                android:layout_weight="1"
+                android:background="@drawable/sidebar_bg_segment_tab"
+                android:clickable="true"
+                android:focusable="true"
+                android:gravity="center"
+                android:orientation="vertical"
+                android:paddingTop="7dp"
+                android:paddingBottom="5dp">
+
+                <TextView
+                    android:id="@+id/segTabMouseText"
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:gravity="center"
+                    android:text="@string/sidebar_tab_mouse_pointer"
+                    android:textColor="@color/sidebar_text_secondary"
+                    android:textSize="12.5sp" />
+
+                <View
+                    android:id="@+id/segIndicatorMouse"
+                    android:layout_width="16dp"
+                    android:layout_height="2dp"
+                    android:layout_marginTop="3dp"
+                    android:background="@drawable/sidebar_bg_indicator"
+                    android:visibility="invisible" />
+            </LinearLayout>
+        </LinearLayout>
+
+        <!-- Body A: Screen Touch -->
+        <LinearLayout
+            android:id="@+id/segTouchBody"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="4dp"
+            android:orientation="vertical">
+
+            <LinearLayout
+                android:id="@+id/rowTabletTouch"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:background="@drawable/sidebar_bg_row"
+                android:clickable="true"
+                android:focusable="true"
+                android:gravity="center_vertical"
+                android:orientation="horizontal"
+                android:padding="10dp">
+
+                <LinearLayout
+                    android:layout_width="0dp"
+                    android:layout_height="wrap_content"
+                    android:layout_marginEnd="10dp"
+                    android:layout_marginRight="10dp"
+                    android:layout_weight="1"
+                    android:orientation="vertical">
+
+                    <TextView
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:text="@string/live_touch_title"
+                        android:textColor="@color/sidebar_text_primary"
+                        android:textSize="13sp" />
+
+                    <TextView
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:layout_marginTop="2dp"
+                        android:text="@string/sidebar_tablet_touch_desc"
+                        android:textColor="@color/sidebar_text_secondary"
+                        android:textSize="10.5sp" />
+                </LinearLayout>
+
+                <com.limelight.ui.sidebar.PillSwitchView
+                    android:id="@+id/swTabletTouch"
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content" />
+            </LinearLayout>
+
+            <LinearLayout
+                android:id="@+id/rowTouchGestures"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:background="@drawable/sidebar_bg_row"
+                android:gravity="center_vertical"
+                android:minHeight="48dp"
+                android:orientation="horizontal"
+                android:padding="10dp">
+                <TextView
+                    android:layout_width="0dp"
+                    android:layout_height="wrap_content"
+                    android:layout_weight="1"
+                    android:text="@string/live_gestures_title"
+                    android:textColor="@color/sidebar_text_primary"
+                    android:textSize="13sp" />
+                <com.limelight.ui.sidebar.PillSwitchView
+                    android:id="@+id/swTouchGestures"
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content" />
+            </LinearLayout>
+
+            <LinearLayout
+                android:id="@+id/rowPanZoom"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:background="@drawable/sidebar_bg_row"
+                android:clickable="true"
+                android:focusable="true"
+                android:gravity="center_vertical"
+                android:orientation="horizontal"
+                android:padding="10dp">
+
+                <LinearLayout
+                    android:layout_width="0dp"
+                    android:layout_height="wrap_content"
+                    android:layout_marginEnd="10dp"
+                    android:layout_marginRight="10dp"
+                    android:layout_weight="1"
+                    android:orientation="vertical">
+
+                    <TextView
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:text="@string/sidebar_pan_zoom_title"
+                        android:textColor="@color/sidebar_text_primary"
+                        android:textSize="13sp" />
+
+                    <TextView
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:layout_marginTop="2dp"
+                        android:text="@string/sidebar_pan_zoom_desc"
+                        android:textColor="@color/sidebar_text_secondary"
+                        android:textSize="10.5sp" />
+                </LinearLayout>
+
+                <com.limelight.ui.sidebar.PillSwitchView
+                    android:id="@+id/swPanZoom"
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content" />
+            </LinearLayout>
+
+            <LinearLayout
+                android:id="@+id/rowTouchSensitivity"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:background="@drawable/sidebar_bg_row"
+                android:clickable="true"
+                android:focusable="true"
+                android:gravity="center_vertical"
+                android:orientation="horizontal"
+                android:padding="10dp">
+
+                <TextView
+                    android:layout_width="0dp"
+                    android:layout_height="wrap_content"
+                    android:layout_marginEnd="10dp"
+                    android:layout_marginRight="10dp"
+                    android:layout_weight="1"
+                    android:text="@string/sidebar_touch_sensitivity_title"
+                    android:textColor="@color/sidebar_text_primary"
+                    android:textSize="13sp" />
+
+                <com.limelight.ui.sidebar.PillSwitchView
+                    android:id="@+id/swTouchSensitivity"
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content" />
+            </LinearLayout>
+        </LinearLayout>
+
+        <!-- Mouse pointer controls -->
+        <LinearLayout
+            android:id="@+id/segMouseBody"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="8dp"
+            android:orientation="vertical"
+            android:visibility="gone">
+
+            <TextView
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:paddingHorizontal="10dp"
+                android:paddingTop="2dp"
+                android:paddingBottom="8dp"
+                android:text="@string/live_mouse_summary"
+                android:textColor="@color/sidebar_text_secondary"
+                android:textSize="12sp" />
+
+            <LinearLayout
+                android:id="@+id/rowDisableTouch"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:background="@drawable/sidebar_bg_row"
+                android:clickable="true"
+                android:focusable="true"
+                android:gravity="center_vertical"
+                android:orientation="horizontal"
+                android:padding="10dp">
+
+                <LinearLayout
+                    android:layout_width="0dp"
+                    android:layout_height="wrap_content"
+                    android:layout_marginEnd="10dp"
+                    android:layout_marginRight="10dp"
+                    android:layout_weight="1"
+                    android:orientation="vertical">
+
+                    <TextView
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:text="@string/sidebar_disable_touch_title"
+                        android:textColor="@color/sidebar_text_primary"
+                        android:textSize="13sp" />
+
+                    <TextView
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:layout_marginTop="2dp"
+                        android:text="@string/sidebar_disable_touch_desc"
+                        android:textColor="@color/sidebar_text_secondary"
+                        android:textSize="10.5sp" />
+                </LinearLayout>
+
+                <com.limelight.ui.sidebar.PillSwitchView
+                    android:id="@+id/swDisableTouch"
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content" />
+            </LinearLayout>
+
+            <LinearLayout
+                android:id="@+id/rowSwapMouseButtons"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:background="@drawable/sidebar_bg_row"
+                android:clickable="true"
+                android:focusable="true"
+                android:gravity="center_vertical"
+                android:orientation="horizontal"
+                android:padding="10dp">
+
+                <TextView
+                    android:layout_width="0dp"
+                    android:layout_height="wrap_content"
+                    android:layout_marginEnd="10dp"
+                    android:layout_marginRight="10dp"
+                    android:layout_weight="1"
+                    android:text="@string/sidebar_swap_mouse_buttons_title"
+                    android:textColor="@color/sidebar_text_primary"
+                    android:textSize="13sp" />
+
+                <com.limelight.ui.sidebar.PillSwitchView
+                    android:id="@+id/swSwapMouseButtons"
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content" />
+            </LinearLayout>
+        </LinearLayout>
+    </LinearLayout>
+
+    <!-- Input overlays -->
+    <TextView
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:layout_marginBottom="6dp"
+        android:text="@string/input_overlay_summary"
+        android:textColor="@color/sidebar_text_secondary"
+        android:textSize="11.5sp" />
+
+    <LinearLayout
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:layout_marginBottom="10dp"
+        android:background="@drawable/sidebar_bg_card"
+        android:orientation="vertical"
+        android:padding="4dp">
+
+        <LinearLayout
+            android:id="@+id/rowLocalCursor"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:background="@drawable/sidebar_bg_row"
+            android:clickable="true"
+            android:focusable="true"
+            android:gravity="center_vertical"
+            android:orientation="horizontal"
+            android:padding="10dp">
+
+            <TextView
+                android:layout_width="0dp"
+                android:layout_height="wrap_content"
+                android:layout_marginEnd="10dp"
+                android:layout_marginRight="10dp"
+                android:layout_weight="1"
+                android:id="@+id/cursorModeLabel"
+                android:text="@string/controller_cursor_title"
+                android:textColor="@color/sidebar_text_primary"
+                android:textSize="13sp" />
+
+            <com.limelight.ui.sidebar.PillSwitchView
+                android:id="@+id/swLocalCursor"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content" />
+        </LinearLayout>
+
+
+    </LinearLayout>
+
+
+    <LinearLayout
+        android:id="@+id/rowAutoClipboard"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:layout_marginBottom="8dp"
+        android:background="@drawable/sidebar_bg_card"
+        android:clickable="true"
+        android:focusable="true"
+        android:gravity="center_vertical"
+        android:minHeight="48dp"
+        android:orientation="horizontal"
+        android:paddingHorizontal="12dp">
+        <TextView
+            android:layout_width="0dp"
+            android:layout_height="wrap_content"
+            android:layout_weight="1"
+            android:text="@string/clip_auto"
+            android:textColor="@color/sidebar_text_primary"
+            android:textSize="13sp" />
+        <com.limelight.ui.sidebar.PillSwitchView
+            android:id="@+id/swAutoClipboard"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content" />
+    </LinearLayout>
+
+    <!-- Bottom Utility Strip -->
+    <LinearLayout
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:orientation="horizontal">
+
+        <TextView
+            android:id="@+id/btnSendFiles"
+            android:layout_width="0dp"
+            android:layout_height="wrap_content"
+            android:layout_marginEnd="6dp"
+            android:layout_marginRight="6dp"
+            android:layout_weight="1"
+            android:background="@drawable/sidebar_bg_tile"
+            android:clickable="true"
+            android:ellipsize="end"
+            android:focusable="true"
+            android:gravity="center"
+            android:padding="9dp"
+            android:singleLine="true"
+            android:stateListAnimator="@animator/vibe_press_scale"
+            android:text="@string/vsp_ft_send_file"
+            android:textColor="@color/sidebar_text_primary"
+            android:textSize="11.5sp" />
+
+        <TextView
+            android:id="@+id/btnFetchFiles"
+            android:layout_width="0dp"
+            android:layout_height="wrap_content"
+            android:layout_weight="1"
+            android:background="@drawable/sidebar_bg_tile"
+            android:clickable="true"
+            android:ellipsize="end"
+            android:focusable="true"
+            android:gravity="center"
+            android:padding="9dp"
+            android:singleLine="true"
+            android:stateListAnimator="@animator/vibe_press_scale"
+            android:text="@string/vsp_ft_fetch_file"
+            android:textColor="@color/sidebar_text_primary"
+            android:textSize="11.5sp" />
+
+        <TextView
+            android:id="@+id/btnHideBall"
+            android:layout_width="0dp"
+            android:layout_height="wrap_content"
+            android:layout_marginStart="6dp"
+            android:layout_marginLeft="6dp"
+            android:layout_weight="1"
+            android:background="@drawable/sidebar_bg_tile"
+            android:clickable="true"
+            android:ellipsize="end"
+            android:focusable="true"
+            android:gravity="center"
+            android:padding="9dp"
+            android:singleLine="true"
+            android:stateListAnimator="@animator/vibe_press_scale"
+            android:text="@string/sidebar_action_hide_ball"
+            android:textColor="@color/sidebar_text_primary"
+            android:textSize="11.5sp" />
+    </LinearLayout>
+</LinearLayout>

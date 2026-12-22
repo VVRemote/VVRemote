@@ -1,0 +1,633 @@
+use std::collections::VecDeque;
+use std::sync::atomic::{AtomicBool, AtomicU8, AtomicU32, AtomicU64, Ordering};
+use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant};
+
+use bytes::Bytes;
+use prost::Message;
+use quinn::Connection;
+
+use crate::audio_duplex::decode_audio_frame_with_spatial;
+use crate::channels::{
+    CHANNEL_CLIPBOARD, CHANNEL_CURSOR, ClipboardMessage, CursorShapeMessage, EXT_FRAME_CLIPBOARD,
+    EXT_FRAME_CURSOR, VCH_MAGIC, read_channel_open_header_after_magic, recv_extension_message_raw,
+};
+use crate::client::{ReassembledAuxPacket, SpatialAudioPacket};
+use crate::client_rx_vvf1::{AssembledUniVideoFrame, MAX_READERS, ReadBudget, handle_incoming_vvf1_stream};
+use crate::dgram_video::{VSP_UNI_VIDEO_MAGIC, VideoShardHeader};
+use crate::media_caps::{VideoAuxReassembler, VideoAuxShardHeader};
+use crate::observability::{E2eBottleneckAnalyzer, ObservabilityProbePacket};
+use crate::packetizer::{ReassembledVideoFrame, VideoFrameReassembler};
+use crate::protocol::{
+    AudioFrameHeader, DGRAM_AUDIO_FRAME, DGRAM_TIMING_PROBE, DGRAM_VIDEO_AUX_SHARD,
+    DGRAM_VIDEO_SHARD, DecodedVideoShard, FRAME_SESSION_CONTROL, NOTICE_HOST_FILE_OFFER,
+    NOTICE_PATH_MIGRATED, PathMigratedNoticePayload, SessionControlNotice, TransportFeedbackPacket,
+    VIDEO_FLAG_KEYFRAME, VIDEO_FLAG_LTR_REPAIR, read_control_frame_raw,
+};
+use crate::net_policy::VspMtuPolicy;
+use crate::transport::VibeHybridUdpSocket;
+use crate::tw_arrival_tracker::TwSeqArrivalTracker;
+
+pub(crate) const UNI_HEADER_READ_TIMEOUT: Duration = Duration::from_millis(500);
+
+#[derive(Debug, Clone, Copy)]
+pub(crate) struct FrameRecvSpan {
+    pub epoch: u8,
+    pub track_id: u8,
+    pub frame_id: u32,
+    pub first_recv_us: u64,
+    pub last_recv_us: u64,
+}
+
+pub(crate) struct ClientRxContext {
+    pub desktop_patches: Arc<crate::desktop_patch::PatchInbox>,
+    pub video_ready: Arc<crate::video_signal::VideoSignal>,
+    pub audio_ready: Arc<crate::video_signal::VideoSignal>,
+    pub connection: Connection,
+    pub hybrid_socket: Arc<VibeHybridUdpSocket>,
+    pub boot_mono: Instant,
+    pub enable_raw_shard_tap: Arc<AtomicBool>,
+    pub reassembler: Arc<Mutex<VideoFrameReassembler>>,
+    pub tw_arrival_tracker: Arc<Mutex<TwSeqArrivalTracker>>,
+    pub video_limits: Arc<crate::video_queue::QueueLimits>,
+    pub rx_wakeup_notify: Arc<tokio::sync::Notify>,
+    pub recent_frame_spans: Arc<Mutex<VecDeque<FrameRecvSpan>>>,
+    pub video_q: Arc<Mutex<VecDeque<(VideoShardHeader, Bytes)>>>,
+    pub decoded_video_q: Arc<Mutex<VecDeque<(DecodedVideoShard, u64)>>>,
+    pub reassembled_q: Arc<Mutex<VecDeque<ReassembledVideoFrame>>>,
+    pub timing_probe_q: Arc<Mutex<VecDeque<(ObservabilityProbePacket, u64)>>>,
+    pub video_aux_q: Arc<Mutex<VecDeque<(VideoAuxShardHeader, Bytes)>>>,
+    pub reassembled_aux_q: Arc<Mutex<VecDeque<ReassembledAuxPacket>>>,
+    pub audio_q: Arc<Mutex<VecDeque<(AudioFrameHeader, Bytes)>>>,
+    pub spatial_audio_q: Arc<Mutex<VecDeque<SpatialAudioPacket>>>,
+    pub cursor_q: Arc<Mutex<VecDeque<CursorShapeMessage>>>,
+    pub cursor_ready: Arc<tokio::sync::Notify>,
+    pub clipboard_q: Arc<Mutex<VecDeque<ClipboardMessage>>>,
+    pub notice_q: Arc<Mutex<VecDeque<SessionControlNotice>>>,
+    pub host_file_offers_q: Arc<Mutex<VecDeque<String>>>,
+    pub e2e_analyzer: Arc<Mutex<E2eBottleneckAnalyzer>>,
+    pub last_path_generation: Arc<AtomicU64>,
+    pub path_reset_count: Arc<AtomicU64>,
+    pub confirmed_tunnel_epoch: Arc<AtomicU8>,
+    pub feedback_seq_counter: Arc<AtomicU32>,
+}
+
+#[inline]
+pub(crate) fn record_frame_span(
+    spans_q: &Mutex<VecDeque<FrameRecvSpan>>,
+    track_id: u8,
+    frame_id: u32,
+    epoch: u8,
+    first_us: u64,
+    last_us: u64,
+) {
+    let mut sg = spans_q.lock().unwrap();
+    if let Some(existing) = sg
+        .iter_mut()
+        .rev()
+        .find(|s| s.frame_id == frame_id && s.track_id == track_id && s.epoch == epoch)
+    {
+        existing.first_recv_us = existing.first_recv_us.min(first_us);
+        existing.last_recv_us = existing.last_recv_us.max(last_us);
+    } else {
+        if sg.len() >= 64 {
+            sg.pop_front();
+        }
+        sg.push_back(FrameRecvSpan {
+            epoch,
+            track_id,
+            frame_id,
+            first_recv_us: first_us,
+            last_recv_us: last_us,
+        });
+    }
+}
+
+fn enqueue_ready_and_broadcast_anchor(
+    reasm: &mut VideoFrameReassembler,
+    ready_frames: Vec<ReassembledVideoFrame>,
+    limits: &crate::video_queue::QueueLimits,
+    rq: &Mutex<VecDeque<ReassembledVideoFrame>>,
+    signal: &crate::video_signal::VideoSignal,
+    anchor_tx: &tokio::sync::watch::Sender<Option<(u8, u8, u32)>>,
+) {
+    if ready_frames.is_empty() {
+        return;
+    }
+    let mut rg = rq.lock().unwrap();
+    let now = Instant::now();
+    limits.received.fetch_add(ready_frames.len() as u64, Ordering::Relaxed);
+    // Release a single repaired dependency run as a unit. Never grow
+    // the ordinary backlog, and always enforce the same age limit.
+    if ready_frames.len() > crate::client::DEFAULT_CLIENT_REASSEMBLED_QUEUE_CAP
+        && limits.cap.load(Ordering::Relaxed) == crate::client::DEFAULT_CLIENT_REASSEMBLED_QUEUE_CAP {
+        limits.burst.store(ready_frames.len().min(33), Ordering::Release);
+    }
+    for mut frame in ready_frames {
+        frame.queued_at = Some(now);
+        if (frame.flags & (VIDEO_FLAG_KEYFRAME | VIDEO_FLAG_LTR_REPAIR)) != 0 {
+            // Keep the last anchor even if no body reader is subscribed yet.
+            anchor_tx.send_replace(Some((
+                frame.track_id,
+                frame.media_epoch_low4,
+                frame.frame_id,
+            )));
+        }
+        reasm.notify_frame_enqueued(&frame);
+        rg.push_back(frame);
+    }
+    limits.enforce(&mut rg, reasm, now);
+    drop(rg);
+    signal.notify();
+}
+
+pub(crate) fn spawn_client_rx_tasks(ctx: ClientRxContext) {
+    let (anchor_tx_raw, _) = tokio::sync::watch::channel::<Option<(u8, u8, u32)>>(None);
+    let anchor_tx = Arc::new(anchor_tx_raw);
+    let (assembled_vvf1_tx, mut assembled_vvf1_rx) =
+        tokio::sync::mpsc::channel::<AssembledUniVideoFrame>(2);
+
+    let rx_conn = ctx.connection.clone();
+    let tap_flag = ctx.enable_raw_shard_tap;
+    let reasm_shared = ctx.reassembler.clone();
+    let tw_tracker_rx = ctx.tw_arrival_tracker.clone();
+    let tw_tracker_bi = ctx.tw_arrival_tracker;
+    let reasm_bi = ctx.reassembler.clone();
+    let fb_seq_bi = ctx.feedback_seq_counter.clone();
+    let limits = ctx.video_limits;
+    let wakeup_notify = ctx.rx_wakeup_notify;
+    let spans_q = ctx.recent_frame_spans.clone();
+    let vq = ctx.video_q;
+    let dvq = ctx.decoded_video_q;
+    let rq = ctx.reassembled_q.clone();
+    let tpq = ctx.timing_probe_q;
+    let vaq = ctx.video_aux_q;
+    let raq = ctx.reassembled_aux_q;
+    let aq = ctx.audio_q;
+    let saq = ctx.spatial_audio_q;
+    let fb_seq_rx = ctx.feedback_seq_counter.clone();
+    let rx_boot = ctx.boot_mono;
+    let anchor_tx_dgram = anchor_tx.clone();
+    let video_ready = ctx.video_ready.clone();
+    let vr_close = ctx.video_ready.clone();
+    let ar_close = ctx.audio_ready.clone();
+    let audio_ready = ctx.audio_ready;
+
+    tokio::spawn(async move {
+        let mut aux_reasm = VideoAuxReassembler::new();
+        loop {
+            let maybe_expiry = reasm_shared.lock().unwrap().next_hold_expiry();
+            let max_fb_dgram = rx_conn
+                .max_datagram_size()
+                .unwrap_or(TransportFeedbackPacket::MAX_SAFE_FEEDBACK_BYTES);
+            tokio::select! {
+                // Fair selection prevents a busy video datagram lane from starving IDRs.
+                dgram_res = rx_conn.read_datagram() => {
+                    let Ok(dgram) = dgram_res else {
+                        break;
+                    };
+                    if dgram.is_empty() {
+                        continue;
+                    }
+                    let recv_us = rx_boot.elapsed().as_micros() as u64;
+                    match dgram[0] {
+                        DGRAM_VIDEO_SHARD => {
+                            if let Some((tw_seq, send_us)) =
+                                VideoShardHeader::peek_tw_seq_and_send_ts(&dgram)
+                            {
+                                tw_tracker_rx.lock().unwrap().record_arrival(
+                                    tw_seq,
+                                    send_us,
+                                    recv_us,
+                                    dgram.len(),
+                                );
+                            }
+                            if let Some((tid, fid)) = VideoShardHeader::peek_track_and_frame(&dgram) {
+                                record_frame_span(&spans_q, tid, fid, dgram[2] >> 4, recv_us, recv_us);
+                            }
+                            let tap_copy = tap_flag.load(Ordering::Relaxed).then(|| dgram.clone());
+                            {
+                                let mut reasm = reasm_shared.lock().unwrap();
+                                let now = Instant::now();
+                                let ready_frames =
+                                    reasm.push_wire_datagram_ordered_at(dgram, now);
+                                enqueue_ready_and_broadcast_anchor(
+                                    &mut reasm,
+                                    ready_frames,
+                                    &limits,
+                                    &rq,
+                                    &video_ready,
+                                    &anchor_tx_dgram,
+                                );
+                                if let Some(mut fb) = reasm.take_repair_feedback_with_seq_at(
+                                    || fb_seq_rx.fetch_add(1, Ordering::AcqRel),
+                                    now,
+                                ) {
+                                    let sample_cap = VspMtuPolicy::compute_feedback_sample_cap(
+                                        1 + fb.extra_track_blocks.len(),
+                                        max_fb_dgram,
+                                    );
+                                    let (rcnt, lcnt, smps) =
+                                        tw_tracker_rx.lock().unwrap().drain_window_snapshot(sample_cap);
+                                    fb.received_packets_window = rcnt;
+                                    fb.lost_packets_window = lcnt;
+                                    fb.samples = smps;
+                                    let _ = rx_conn.send_datagram(fb.encode_bounded(max_fb_dgram));
+                                }
+                            }
+                            if let Some(raw_tap) = tap_copy
+                                && let Some(decoded) =
+                                    VideoShardHeader::decode_with_extensions(raw_tap)
+                            {
+                                {
+                                    let mut g = vq.lock().unwrap();
+                                    if g.len() >= 512 {
+                                        g.pop_front();
+                                    }
+                                    g.push_back((decoded.header, decoded.payload.clone()));
+                                }
+                                {
+                                    let mut dg = dvq.lock().unwrap();
+                                    if dg.len() >= 512 {
+                                        dg.pop_front();
+                                    }
+                                    dg.push_back((decoded, recv_us));
+                                }
+                            }
+                        }
+                        DGRAM_TIMING_PROBE => {
+                            if let Some(probe) = ObservabilityProbePacket::decode(dgram) {
+                                let mut g = tpq.lock().unwrap();
+                                if g.len() >= 256 {
+                                    g.pop_front();
+                                }
+                                g.push_back((probe, recv_us));
+                            }
+                        }
+                        DGRAM_VIDEO_AUX_SHARD => {
+                            if let Some((aux_hdr, aux_body)) =
+                                VideoAuxShardHeader::decode(DGRAM_VIDEO_AUX_SHARD, dgram)
+                            {
+                                {
+                                    let mut g = vaq.lock().unwrap();
+                                    if g.len() >= 256 {
+                                        g.pop_front();
+                                    }
+                                    g.push_back((aux_hdr, aux_body.clone()));
+                                }
+                                if let Some(full_aux) = aux_reasm.push_shard(aux_hdr, aux_body) {
+                                    let mut rg = raq.lock().unwrap();
+                                    if rg.len() >= 32 {
+                                        rg.pop_front();
+                                    }
+                                    rg.push_back((
+                                        aux_hdr.track_id,
+                                        aux_hdr.aux_kind,
+                                        aux_hdr.frame_id,
+                                        full_aux,
+                                    ));
+                                }
+                            }
+                        }
+                        DGRAM_AUDIO_FRAME => {
+                            let dgram_len = dgram.len();
+                            if let Some((hdr, bed, objs, opus)) =
+                                decode_audio_frame_with_spatial(dgram)
+                            {
+                                tw_tracker_rx.lock().unwrap().record_arrival(
+                                    hdr.tw_seq,
+                                    hdr.send_ts_us,
+                                    recv_us,
+                                    dgram_len,
+                                );
+                                {
+                                    let mut g = aq.lock().unwrap();
+                                    if g.len() >= 256 {
+                                        g.pop_front();
+                                    }
+                                    g.push_back((hdr, opus.clone()));
+                                }
+                                {
+                                    let mut sg = saq.lock().unwrap();
+                                    if sg.len() >= 256 {
+                                        sg.pop_front();
+                                    }
+                                    sg.push_back((hdr, bed, objs, opus));
+                                }
+                                audio_ready.notify();
+                            }
+                        }
+                        _ => {}
+                    }
+                }
+                Some(assembled) = assembled_vvf1_rx.recv() => {
+                    // A newer anchor may have finished while this reader was
+                    // blocked on the bounded handoff. Do not soft reset to an
+                    // older IDR from the same epoch.
+                    if crate::client_rx_vvf1::superseded(&assembled.hdr, *anchor_tx_dgram.borrow()) {
+                        reasm_shared.lock().unwrap().notify_stream_frame_aborted(
+                            assembled.hdr.track_id, assembled.hdr.frame_id,
+                        );
+                        continue;
+                    }
+                    let mut reasm = reasm_shared.lock().unwrap();
+                    let now = Instant::now();
+                    let ready_frames = reasm.ingest_assembled_stream_frame_at(
+                        assembled.hdr,
+                        assembled.sideband_tlvs,
+                        assembled.payload,
+                        now,
+                    );
+                    enqueue_ready_and_broadcast_anchor(
+                        &mut reasm,
+                        ready_frames,
+                        &limits,
+                        &rq,
+                        &video_ready,
+                        &anchor_tx_dgram,
+                    );
+                    if let Some(fb) = reasm.take_repair_feedback_with_seq_at(
+                        || fb_seq_rx.fetch_add(1, Ordering::AcqRel),
+                        now,
+                    ) {
+                        let _ = rx_conn.send_datagram(fb.encode_bounded(max_fb_dgram));
+                    }
+                }
+                _ = wakeup_notify.notified() => {}
+                _ = async {
+                    match maybe_expiry {
+                        Some(deadline) => {
+                            tokio::time::sleep_until(tokio::time::Instant::from_std(deadline)).await;
+                        }
+                        None => std::future::pending::<()>().await,
+                    }
+                } => {
+                    let now = Instant::now();
+                    let mut reasm = reasm_shared.lock().unwrap();
+                    reasm.flush_expired_holds_at(now);
+                    if let Some(fb) = reasm.take_repair_feedback_with_seq_at(
+                        || fb_seq_rx.fetch_add(1, Ordering::AcqRel),
+                        now,
+                    ) {
+                        let _ = rx_conn.send_datagram(fb.encode_bounded(max_fb_dgram));
+                    }
+                }
+            }
+        }
+    });
+
+    let uni_conn = ctx.connection.clone();
+    let patch_inbox = ctx.desktop_patches;
+    let patch_ready = ctx.video_ready;
+    let patch_slots = Arc::new(tokio::sync::Semaphore::new(2));
+    let cq = ctx.cursor_q;
+    let cursor_ready = ctx.cursor_ready;
+    let clip_q = ctx.clipboard_q;
+    let uni_reasm = ctx.reassembler;
+    let uni_spans = ctx.recent_frame_spans;
+    let uni_boot = ctx.boot_mono;
+
+    // Process ready streams in accept order. Spawning every stream at once
+    // lets a later IDR overtake a completely readable predecessor. If the
+    // current read actually stalls, keep polling that same future in the
+    // background; a missing prefix or body must not block a recovery IDR.
+    // Aggregate storage stays at 16 MiB. Concurrent short reads are cheap.
+    tokio::spawn(async move {
+        let budget = Arc::new(ReadBudget::default());
+        let mut readers = tokio::task::JoinSet::new();
+        let mut stalled = VecDeque::<(tokio::task::AbortHandle, Arc<AtomicBool>, Instant)>::new();
+        while let Ok(mut recv) = uni_conn.accept_uni().await {
+            while readers.try_join_next().is_some() {}
+            if readers.len() >= MAX_READERS {
+                stalled.retain(|(task,_,_)| !task.is_finished());
+                let i = stalled.iter().position(|(_, k, _)| !k.load(Ordering::Acquire)).unwrap_or(0);
+                if let Some((task, key, since)) = stalled.remove(i) {
+                    let grace = if key.load(Ordering::Acquire) {
+                        crate::reasm_order_gate::INFLIGHT_UNI_ANCHOR_HOLD_TIMEOUT
+                    } else {
+                        crate::reasm_order_gate::INFLIGHT_UNI_STREAM_HOLD_TIMEOUT
+                    };
+                    if tokio::time::timeout(grace.saturating_sub(since.elapsed()), readers.join_next()).await.is_err() {
+                        task.abort();
+                        readers.join_next().await;
+                    } else if !task.is_finished() {
+                        stalled.insert(i, (task, key, since));
+                    }
+                } else {
+                    readers.join_next().await;
+                }
+            }
+            let budget = budget.clone();
+            let priority = Arc::new(AtomicBool::new(false));
+            let key = priority.clone();
+            let reasm = uni_reasm.clone();
+            let spans = uni_spans.clone();
+            let anchor = anchor_tx.clone();
+            let assembled = assembled_vvf1_tx.clone();
+            let patch_slots = patch_slots.clone();
+            let inbox = patch_inbox.clone();
+            let signal = patch_ready.clone();
+            let cq_inner = cq.clone();
+            let cursor_ready = cursor_ready.clone();
+            let clip_inner = clip_q.clone();
+            let mut read = Box::pin(async move {
+                let mut magic = [0u8; 4];
+                let Ok(Ok(_)) = tokio::time::timeout(
+                    UNI_HEADER_READ_TIMEOUT, recv.read_exact(&mut magic)
+                ).await else { return };
+                if magic == crate::desktop_patch::MAGIC {
+                    if let Ok(slot) = patch_slots.try_acquire_owned() {
+                        tokio::spawn(async move {
+                            let _slot = slot;
+                            inbox.receive(recv).await;
+                            signal.notify();
+                        });
+                    }
+                } else if magic == VSP_UNI_VIDEO_MAGIC {
+                    handle_incoming_vvf1_stream(
+                        recv, uni_boot, reasm, spans, anchor, assembled, &key, &budget,
+                    ).await;
+                } else {
+                    tokio::spawn(async move {
+                        if &magic == VCH_MAGIC
+                            && let Ok((ch_name, _)) = read_channel_open_header_after_magic(&mut recv).await
+                        {
+                            if ch_name == CHANNEL_CURSOR {
+                                while let Ok((ft, raw)) = recv_extension_message_raw(&mut recv).await {
+                                    if ft == EXT_FRAME_CURSOR
+                                        && let Ok(msg) = CursorShapeMessage::decode(raw)
+                                    {
+                                        crate::ffi_cursor::enqueue(&cq_inner, &cursor_ready, msg);
+                                    }
+                                }
+                            } else if ch_name == CHANNEL_CLIPBOARD {
+                                while let Ok((ft, raw)) = recv_extension_message_raw(&mut recv).await {
+                                    if ft == EXT_FRAME_CLIPBOARD
+                                        && let Ok(msg) = ClipboardMessage::decode(raw)
+                                    {
+                                        let mut g = clip_inner.lock().unwrap();
+                                        if g.len() >= 32 {
+                                            g.pop_front();
+                                        }
+                                        g.push_back(msg);
+                                    }
+                                }
+                            }
+                        }
+                    });
+                }
+            });
+            // Keep ready frames in accept order, but don't let an incomplete
+            // prefix or body block accept_uni for an extra timer tick.
+            let pending = std::future::poll_fn(|cx| {
+                std::task::Poll::Ready(std::future::Future::poll(read.as_mut(), cx).is_pending())
+            }).await;
+            if pending {
+                stalled.retain(|(task,_,_)| !task.is_finished());
+                stalled.push_back((readers.spawn(read), priority, Instant::now()));
+            }
+        }
+    });
+
+    let bi_conn = ctx.connection;
+    let bi_sock = ctx.hybrid_socket;
+    let nq = ctx.notice_q;
+    let hfq = ctx.host_file_offers_q;
+    let e2e_ref = ctx.e2e_analyzer;
+    let gen_ref = ctx.last_path_generation;
+    let reset_cnt_ref = ctx.path_reset_count;
+    let confirmed_ep_ref = ctx.confirmed_tunnel_epoch;
+    tokio::spawn(async move {
+        while let Ok((_send, mut recv)) = bi_conn.accept_bi().await {
+            let (
+                nq_inner,
+                hfq_inner,
+                e2e_inner,
+                gen_inner,
+                cnt_inner,
+                c_for_rtt,
+                sock_ref,
+                ep_ref,
+                tw_bi_in,
+                reasm_bi_in,
+                fb_seq_in,
+            ) = (
+                nq.clone(),
+                hfq.clone(),
+                e2e_ref.clone(),
+                gen_ref.clone(),
+                reset_cnt_ref.clone(),
+                bi_conn.clone(),
+                bi_sock.clone(),
+                confirmed_ep_ref.clone(),
+                tw_tracker_bi.clone(),
+                reasm_bi.clone(),
+                fb_seq_bi.clone(),
+            );
+            tokio::spawn(async move {
+                if let Ok((ft, raw)) = read_control_frame_raw(&mut recv).await
+                    && ft == FRAME_SESSION_CONTROL
+                    && let Ok(notice) = SessionControlNotice::decode(raw)
+                {
+                    if notice.kind == NOTICE_HOST_FILE_OFFER {
+                        if let Ok(js) = String::from_utf8(notice.extra_payload) {
+                            let mut q = hfq_inner.lock().unwrap();
+                            if q.len() >= 16 {
+                                q.pop_front();
+                            }
+                            q.push_back(js);
+                        }
+                        return;
+                    }
+                    if notice.kind == NOTICE_PATH_MIGRATED
+                        && let Ok(pm) = serde_json::from_slice::<PathMigratedNoticePayload>(
+                            &notice.extra_payload,
+                        )
+                    {
+                        let mut advanced = false;
+                        loop {
+                            let prev = gen_inner.load(Ordering::Acquire);
+                            if pm.generation <= prev {
+                                break;
+                            }
+                            if gen_inner
+                                .compare_exchange(
+                                    prev,
+                                    pm.generation,
+                                    Ordering::AcqRel,
+                                    Ordering::Acquire,
+                                )
+                                .is_ok()
+                            {
+                                advanced = true;
+                                break;
+                            }
+                        }
+                        if advanced {
+                            ep_ref.store(sock_ref.current_tunnel_epoch(), Ordering::Release);
+                            let hint_us = if pm.rtt_hint_us > 0 {
+                                pm.rtt_hint_us
+                            } else {
+                                c_for_rtt.rtt().as_micros() as u32
+                            };
+                            e2e_inner.lock().unwrap().on_path_changed(hint_us);
+                            cnt_inner.fetch_add(1, Ordering::Relaxed);
+                            // [P1-2]: Passive watch-only stream immediate 0x04 post-migration confirmation!
+                            let max_fb = c_for_rtt
+                                .max_datagram_size()
+                                .unwrap_or(TransportFeedbackPacket::MAX_SAFE_FEEDBACK_BYTES);
+                            let maybe_fb = {
+                                let reasm = reasm_bi_in.lock().unwrap();
+                                let mut tw = tw_bi_in.lock().unwrap();
+                                tw.reset_media_stats();
+                                if tw.pending_received_count() > 0 {
+                                    let cap = VspMtuPolicy::compute_feedback_sample_cap(1, max_fb);
+                                    let (rcnt, lcnt, smps) = tw.drain_window_snapshot(cap);
+                                    let auth_ltr = reasm.confirmed_ltr_for_track(0);
+                                    let valid_low2 = reasm.valid_ltr_slots_mask_for_track(0) & 0x03;
+                                    let (has_ltr, rep_slot, rep_fid) = match auth_ltr {
+                                        Some((s, fid)) => (true, s, fid),
+                                        None => (false, 0, 0),
+                                    };
+                                    let (pending, decode_us) = reasm.pressure(Instant::now());
+                                    Some(TransportFeedbackPacket {
+                                        feedback_seq: fb_seq_in.fetch_add(1, Ordering::AcqRel),
+                                        received_packets_window: rcnt,
+                                        lost_packets_window: lcnt,
+                                        decoder_pending_frames: pending,
+                                        track_id: 0,
+                                        ltr_control_byte:
+                                            TransportFeedbackPacket::pack_ltr_control_v12_auth_with_mask(
+                                                reasm.needs_ltr_repair(0),
+                                                has_ltr,
+                                                has_ltr,
+                                                rep_slot,
+                                                valid_low2,
+                                            ),
+                                        avg_decode_time_us: decode_us,
+                                        last_acked_ltr_frame_id: rep_fid,
+                                        last_decoded_frame_id: rep_fid,
+                                        samples: smps,
+                                        extra_track_blocks: Vec::new(),
+                                    })
+                                } else {
+                                    None
+                                }
+                            };
+                            if let Some(fb) = maybe_fb {
+                                let _ = c_for_rtt.send_datagram(fb.encode_bounded(max_fb));
+                            }
+                        }
+                    }
+                    let mut g = nq_inner.lock().unwrap();
+                    if g.len() >= 16 {
+                        g.pop_front();
+                    }
+                    g.push_back(notice);
+                }
+            });
+        }
+        vr_close.notify();
+        ar_close.notify();
+    });
+}

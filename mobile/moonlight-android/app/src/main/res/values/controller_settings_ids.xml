@@ -1,0 +1,44 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <item name="vibeRowAutoClipboard" type="id" />
+    <item name="vibeSwitchAutoClipboard" type="id" />
+    <item name="vibeRowClipNotify" type="id" />
+    <item name="vibeSwitchClipNotify" type="id" />
+    <item name="vibeRowClipSensitive" type="id" />
+    <item name="vibeSwitchClipSensitive" type="id" />
+    <item name="vibeRowPerf" type="id" />
+    <item name="vibeSwitchPerf" type="id" />
+    <item name="vibeRowPerfLite" type="id" />
+    <item name="vibeSwitchPerfLite" type="id" />
+    <item name="vibeRowPerfTap" type="id" />
+    <item name="vibeSwitchPerfTap" type="id" />
+    <item name="vibeRowPerfBottom" type="id" />
+    <item name="vibeSwitchPerfBottom" type="id" />
+    <item name="vibeRowPerfLogs" type="id" />
+    <item name="vibeSwitchPerfLogs" type="id" />
+    <item name="vibeRowPerfShare" type="id" />
+    <item name="vibeRowCursor" type="id" />
+    <item name="vibeSwitchCursor" type="id" />
+    <item name="vibeExperiments" type="id" />
+    <item name="vibeEffectiveAudio" type="id" />
+    <item name="vibeSwitchEffectiveAudio" type="id" />
+    <item name="vibeHostAudio" type="id" />
+    <item name="vibeSwitchHostAudio" type="id" />
+    <item name="vibeAudioSegController" type="id" />
+    <item name="vibeAudioSegHost" type="id" />
+    <item name="vibeAudioSegBoth" type="id" />
+    <item name="vibeHostPrivacyScreen" type="id" />
+    <item name="vibeSwitchHostPrivacyScreen" type="id" />
+    <item name="vibeHostCurtain" type="id" />
+    <item name="vibeSwitchHostCurtain" type="id" />
+    <item name="vibeSwapVirtual" type="id" />
+    <item name="vibeSwitchSwapVirtual" type="id" />
+    <item name="vibeKeysVibration" type="id" />
+    <item name="vibeMetered" type="id" />
+    <item name="vibeEditFps" type="id" />
+    <item name="vibeEditResolution" type="id" />
+    <item name="vibeMoreInput" type="id" />
+    <item name="vibeMoreVideo" type="id" />
+    <item name="vibeMoreGamepad" type="id" />
+    <item name="vibeMoreKeys" type="id" />
+</resources>

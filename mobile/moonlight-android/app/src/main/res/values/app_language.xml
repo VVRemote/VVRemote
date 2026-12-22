@@ -1,0 +1,41 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="vv_full_desktop">Full desktop</string>
+    <string name="vv_language_system">Follow system</string>
+    <string name="vv_file">File</string>
+    <string name="vv_custom_keys_error">Could not load custom keys · %1$s</string>
+    <string name="vv_no_h264">Hardware H.264 decoding is unavailable on this device.</string>
+    <string name="vv_no_av1">No AV1 decoder available</string>
+    <string name="vv_no_hevc">No HEVC decoder available</string>
+    <string name="vv_no_hdr_decoder">The decoder does not support HDR10.</string>
+    <string name="vv_no_hdr_display">The display does not support HDR10.</string>
+    <string name="vv_hdr_minimum">HDR requires Android 7.0 or later.</string>
+    <string name="vv_probe_off">VSP/1 timing off · no probe traffic</string>
+    <string name="vv_probe_live">Capture → submit estimate %1$.1f ms · Queue %2$.1f · Decode %3$.1f · P95 %4$.1f · Expired %5$d</string>
+    <string name="vv_probe_summary">E2E %1$.1fms (estimate) [Capture %2$.1f | Encode %3$.1f | Network %4$.1f | Decode %5$.1f] → %6$s</string>
+    <string name="vv_probe_balanced">Balanced</string>
+    <string name="vv_manual_host">Add computer manually</string>
+    <string name="vv_discovery_service">Local device discovery</string>
+    <string name="vv_computer_service">Device management</string>
+    <string name="vv_usb_service">USB driver service</string>
+    <string name="vv_probe_capture">GPU capture</string>
+    <string name="vv_probe_encode">Video encoder</string>
+    <string name="vv_probe_jitter">Network jitter</string>
+    <string name="vv_probe_decode">Decoder queue</string>
+    <string name="vv_theme_system">System</string>
+    <string name="vv_theme_light">Light</string>
+    <string name="vv_theme_dark">Dark</string>
+    <string name="vv_theme_selected">Theme · %1$s</string>
+    <string name="vv_pair_again">Pair again</string>
+    <string name="vv_pair_again_explain">%1$s could not verify the previous pairing. The computer may have been reinstalled or access revoked. Confirm the computer’s identity before pairing again.</string>
+    <string name="vv_pair_scan_or_key">Scan or enter key</string>
+    <string name="vv_pair_local_error">Pairing is unavailable on this device. Reopen VV Remote and try again.</string>
+    <string name="vv_pair_invalid">This is not a complete pairing invitation. Generate a new code on the computer.</string>
+    <string name="vv_pair_identity">The computer’s identity could not be verified. Check that the code belongs to the intended computer.</string>
+    <string name="vv_pair_busy">Another pairing is in progress. Close the other pairing window and scan again.</string>
+    <string name="vv_pair_expired">This code has expired or was already used. Generate a new QR code on the computer.</string>
+    <string name="vv_pair_unreachable">Cannot reach the computer. Check the network and that the host is running.</string>
+    <string name="vv_pair_denied">The computer did not accept this invitation. Refresh the QR code and try again.</string>
+    <string name="vv_pair_failed">Pairing was interrupted. Check the computer and refresh the QR code.</string>
+    <string name="vv_pair_scan_again">Scan again</string>
+</resources>

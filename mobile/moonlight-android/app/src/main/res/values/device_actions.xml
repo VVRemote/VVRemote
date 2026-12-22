@@ -1,0 +1,39 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="apk_allow_title">Allow installation from this app?</string>
+    <string name="apk_allow_detail">To open this APK, allow this app to install unknown apps in system settings. Android will still ask you to confirm the installation. Only install files you trust.</string>
+    <string name="apk_allow_action">Open settings</string>
+    <string name="apk_access_denied">Installation is still disabled. Your download is saved.</string>
+    <string name="apk_open_failed">Could not open the installer. Open the APK from Downloads or check your device settings.</string>
+    <string name="file_shortcut_desktop">Desktop</string>
+    <string name="file_shortcut_downloads">Downloads</string>
+    <string name="file_shortcut_documents">Documents</string>
+    <string name="file_download_finished">Download complete · %1$s</string>
+    <string name="file_view_transfers">View transfers</string>
+    <string name="file_open_download">Open file</string>
+    <string name="mesh_server_role">Server</string>
+    <string name="mesh_server_configured">Configured bootstrap server</string>
+    <string name="mesh_server_active">Bootstrap connected</string>
+    <string name="mesh_group_count">%1$d servers · %2$d remote devices</string>
+    <string name="mesh_sync_pending">Server connected. Syncing device routes…</string>
+    <string name="mesh_route_wait">Waiting for route</string>
+    <string name="mesh_server_wait">Connecting to server</string>
+    <string name="mesh_direct_wait">Waiting for P2P</string>
+    <string name="mesh_direct_only">Relay disabled. Establishing a direct connection…</string>
+    <string name="mesh_relay_no_reply">Relay route found. Retrying host service…</string>
+    <string name="mesh_connection_channel">Background mesh</string>
+    <string name="mesh_connection_title">Mesh enabled</string>
+    <string name="mesh_connection_body">Maintaining device connections in the background. Tap to view routes.</string>
+    <string name="mesh_connection_stop">Turn off mesh</string>
+    <string name="vibe_ft_move_dialog">Drag file window</string>
+    <string name="mesh_connection_blocked">Background mesh unavailable. Connections can still run in the foreground.</string>
+    <string name="mesh_service_unavailable">Service unavailable</string>
+    <string name="mesh_no_remote_device">Mesh running. No remote devices found yet.</string>
+    <string name="mesh_server_latency">Server RTT %1$.1f ms</string>
+    <string name="mesh_relay_blocked">Only a relay is reachable. Enable Use relay and reconnect, or check the direct path.</string>
+    <string name="mesh_wait_route">The mesh path is still being established. Check the connection to this device and retry.</string>
+    <string name="mesh_route_unknown">Checking route</string>
+    <string name="relay_action">Use relay</string>
+    <string name="relay_action_desc">For the next mesh session only. Restores your previous policy on disconnect.</string>
+    <string name="relay_action_hint">Applies to the next mesh session</string>
+</resources>

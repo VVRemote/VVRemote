@@ -1,0 +1,18 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string-array name="host_display_values" translatable="false">
+        <item>virtual</item>
+        <item>physical</item>
+        <item>mirror</item>
+    </string-array>
+    <string-array name="host_display_names">
+        <item>@string/host_mode_virtual</item>
+        <item>@string/host_mode_physical</item>
+        <item>@string/host_mode_mirror</item>
+    </string-array>
+    <string-array name="host_display_details">
+        <item>@string/host_virtual_detail</item>
+        <item>@string/host_physical_detail</item>
+        <item>@string/host_mirror_detail</item>
+    </string-array>
+</resources>

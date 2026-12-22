@@ -1,0 +1,122 @@
+import { tr } from '@/i18n';
+import { useRef, useState } from 'react';
+import { ArrowUp, Download, File, Folder, FolderOpen, HardDrive, Home } from 'lucide-react';
+import { Button, ModalDialog } from '@/components/ui/Primitives';
+import { hasTauriInternals, invokeDesktopCommand, type FleetDeviceCard } from '@/lib/tauriBridge';
+
+type Place = { label: string; path: string };
+type Entry = { name: string; is_dir: boolean; size: number };
+interface Listing {
+  ok: boolean;
+  error?: string;
+  path?: string;
+  parent?: string;
+  quick_dirs?: Place[];
+  drives?: Place[];
+  entries?: Entry[];
+  default_receive_dir?: string;
+}
+
+export function remoteChild(parent: string, name: string) {
+  if (!parent || !name || /[\\/\0]/.test(name) || name === '.' || name === '..') return '';
+  const sep = parent.includes('\\') ? '\\' : '/';
+  return parent.replace(/[\\/]+$/, '') + sep + name;
+}
+
+export function formatBytesLabel(bytes: number): string {
+  if (!Number.isFinite(bytes) || bytes < 0) return '—';
+  if (bytes < 1024) return `${bytes} B`;
+  if (bytes >= 1024 * 1024) return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
+  return `${Math.round(bytes / 1024)} KB`;
+}
+
+export function RemoteFilePicker({ device }: { device: FleetDeviceCard }) {
+  const [open, setOpen] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const [pending, setPending] = useState('');
+  const [listing, setListing] = useState<Listing>();
+  const [message, setMessage] = useState('');
+  const [error, setError] = useState('');
+  const serial = useRef(0);
+
+  async function browse(path: string) {
+    const token = ++serial.current;
+    setOpen(true);
+    setBusy(true);
+    setError('');
+    try {
+      const data = await invokeDesktopCommand<Listing>('list_remote_files', { deviceId: device.device_id, path });
+      if (serial.current !== token) return;
+      if (!data.ok) throw new Error(data.error || tr('files.readFailed'));
+      setListing(data);
+    } catch (e) {
+      if (token === serial.current) setError(String(e));
+    } finally {
+      if (token === serial.current) setBusy(false);
+    }
+  }
+
+  async function receive(entry: Entry) {
+    const path = remoteChild(listing?.path ?? '', entry.name);
+    if (!path || pending) return;
+    setError('');
+    setMessage('');
+    setPending(entry.name);
+    try {
+      if (!hasTauriInternals()) throw new Error(tr('files.desktopRequired'));
+      const res = await invokeDesktopCommand<{ saved: string }>('download_remote_file', {
+        deviceId: device.device_id, path, directory: entry.is_dir,
+      });
+      setMessage(tr('files.savedTo', res.saved));
+    } catch (e) { setError(String(e)); }
+    finally { setPending(''); }
+  }
+
+  function close() { ++serial.current; setOpen(false); }
+  const atRoot = !listing?.path;
+  const done = pending ? tr('files.receivingFile', pending) : message;
+  return <>
+    <Button variant="secondary" size="sm" disabled={!device.paired} onClick={() => void browse('')}>
+      <Download className="h-3.5 w-3.5" />{pending ? tr('files.receiving') : tr('files.getFiles')}
+    </Button>
+    <ModalDialog open={open} title={tr('files.fromDevice', device.display_name)} onClose={close} maxWidthClass="max-w-xl">
+      <div className="space-y-3">
+        <div className="flex items-center gap-2">
+          <Button size="sm" aria-label={tr('files.quickAccess')} onClick={() => void browse('')}><Home className="size-4"/></Button>
+          <Button size="sm" aria-label={tr('files.up')} disabled={atRoot || busy} onClick={() => void browse(listing?.parent || '')}>
+            <ArrowUp className="size-4"/>
+          </Button>
+          <span className="min-w-0 truncate text-sm" title={listing?.path}>{listing?.path || tr('files.quickAccess')}</span>
+        </div>
+        {error && <p role="alert" className="break-all text-xs text-vd-error">{error}</p>}
+        <div className="max-h-[50vh] min-h-32 overflow-y-auto rounded-lg border border-vd-border bg-vd-surface">
+          {busy ? <p role="status" className="p-4 text-sm text-vd-muted">{tr('files.loading')}</p> : <>
+            {atRoot && [...(listing?.quick_dirs || []), ...(listing?.drives || [])].map((place, i) => (
+              <button type="button" key={place.path + i} className="flex w-full items-center gap-3 px-3 py-2 text-left text-sm hover:bg-vd-high"
+                onClick={() => void browse(place.path)}>
+                {i < (listing?.quick_dirs?.length || 0) ? <FolderOpen className="size-4 text-vd-primary"/> :
+                  <HardDrive className="size-4 text-vd-muted"/>}
+                {place.label}<span className="min-w-0 flex-1 truncate text-xs text-vd-muted">{place.path}</span>
+              </button>
+            ))}
+            {listing?.entries?.map((entry) => (
+              <div key={entry.name} className="flex items-center gap-2 px-3 py-1.5 hover:bg-vd-high">
+                {entry.is_dir ? <Folder className="size-4 text-vd-primary"/> : <File className="size-4 text-vd-muted"/>}
+                <button type="button" className="min-w-0 flex-1 truncate text-left text-sm" title={entry.name}
+                  disabled={!entry.is_dir && !!pending}
+                  onClick={() => entry.is_dir ? void browse(remoteChild(listing.path!, entry.name)) : void receive(entry)}>
+                  {entry.name}
+                </button>
+                {!entry.is_dir && <span className="text-xs text-vd-muted">{formatBytesLabel(entry.size)}</span>}
+                <Button size="sm" aria-label={tr('files.receiveItem', entry.name)} disabled={!!pending}
+                  onClick={() => void receive(entry)}><Download className="size-3.5" />{tr('files.receive')}</Button>
+              </div>
+            ))}
+            {!atRoot && !listing?.entries?.length && <p className="p-4 text-sm text-vd-muted">{tr('files.empty')}</p>}
+          </>}
+        </div>
+        <p className="break-all text-xs text-vd-muted" role="status">{done || tr('files.downloadHint')}</p>
+      </div>
+    </ModalDialog>
+  </>;
+}

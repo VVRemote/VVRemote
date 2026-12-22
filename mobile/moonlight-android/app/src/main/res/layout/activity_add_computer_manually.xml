@@ -1,0 +1,123 @@
+<?xml version="1.0" encoding="utf-8"?>
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:tools="http://schemas.android.com/tools"
+    android:layout_width="match_parent"
+    android:layout_height="match_parent"
+    android:background="@color/vibe_surface"
+    android:orientation="vertical"
+    tools:context=".preferences.AddComputerManually">
+
+    <LinearLayout
+        android:layout_width="match_parent"
+        android:layout_height="56dp"
+        android:background="@color/vibe_surface_lowest"
+        android:gravity="center_vertical"
+        android:orientation="horizontal"
+        android:paddingLeft="14dp"
+        android:paddingRight="14dp">
+
+        <ImageButton
+            android:id="@+id/vibeBackButton"
+            android:layout_width="36dp"
+            android:layout_height="36dp"
+            android:background="@drawable/vibe_bg_icon_ghost"
+            android:contentDescription="@string/vibe_action_back"
+            android:padding="8dp"
+            android:scaleType="fitCenter"
+            android:src="@drawable/ic_vibe_back"
+            android:stateListAnimator="@animator/vibe_press_scale" />
+
+        <TextView
+            android:id="@+id/manuallyAddPcText"
+            android:layout_width="0dp"
+            android:layout_height="wrap_content"
+            android:layout_marginStart="12dp"
+            android:layout_marginLeft="12dp"
+            android:layout_weight="1"
+            android:text="@string/vibe_add_host_modal_title"
+            android:textColor="@color/vibe_on_surface"
+            android:textSize="15sp"
+            android:textStyle="bold" />
+
+        <ImageButton
+            android:id="@+id/vibeThemeToggleButton"
+            android:layout_width="36dp"
+            android:layout_height="36dp"
+            android:background="@drawable/vibe_bg_icon_ghost"
+            android:contentDescription="@string/vibe_action_toggle_theme"
+            android:padding="8dp"
+            android:scaleType="fitCenter"
+            android:src="@drawable/ic_vibe_theme"
+            android:stateListAnimator="@animator/vibe_press_scale" />
+    </LinearLayout>
+
+    <View
+        android:layout_width="match_parent"
+        android:layout_height="1dp"
+        android:background="@color/vibe_outline_variant" />
+
+    <ScrollView
+        android:layout_width="match_parent"
+        android:layout_height="0dp"
+        android:layout_weight="1"
+        android:clipToPadding="false"
+        android:fillViewport="true">
+
+        <FrameLayout
+            android:id="@+id/vibeAddHostFormOuter"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:padding="18dp">
+
+            <LinearLayout
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_gravity="top|center_horizontal"
+                android:background="@drawable/vibe_bg_card_static"
+                android:orientation="vertical"
+                android:padding="16dp">
+
+                <TextView
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:text="@string/vibe_add_host_ip_label"
+                    android:textColor="@color/vibe_on_surface_variant"
+                    android:textSize="12sp" />
+
+                <EditText
+                    android:id="@+id/hostTextView"
+                    android:layout_width="match_parent"
+                    android:layout_height="42dp"
+                    android:layout_marginTop="5dp"
+                    android:background="@drawable/vibe_bg_input"
+                    android:ems="10"
+                    android:fontFamily="monospace"
+                    android:hint="@string/vibe_add_host_ip_hint"
+                    android:inputType="textUri|textNoSuggestions"
+                    android:paddingLeft="12dp"
+                    android:paddingRight="12dp"
+                    android:singleLine="true"
+                    android:textColor="@color/vibe_on_surface"
+                    android:textColorHint="@color/vibe_on_surface_variant"
+                    android:textSize="13sp">
+
+                    <requestFocus />
+                </EditText>
+
+                <androidx.appcompat.widget.AppCompatButton
+                    android:id="@+id/addPcButton"
+                    android:layout_width="match_parent"
+                    android:layout_height="40dp"
+                    android:layout_marginTop="16dp"
+                    android:background="@drawable/vibe_bg_primary_btn"
+                    android:stateListAnimator="@animator/vibe_press_scale"
+                    android:text="@string/vibe_add_host_confirm"
+                    android:textAllCaps="false"
+                    android:textColor="@color/vibe_on_primary"
+                    android:textSize="13sp"
+                    android:textStyle="bold" />
+            </LinearLayout>
+        </FrameLayout>
+    </ScrollView>
+
+</LinearLayout>

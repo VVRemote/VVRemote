@@ -1,0 +1,158 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="vibe_title_my_devices">我的设备</string>
+    <string name="vibe_subtitle_my_devices">局域网与异地组网在线设备</string>
+    <string name="vibe_online_count_format" formatted="true">%1$d 台在线</string>
+    <string name="vibe_nav_devices">设备</string>
+    <string name="vibe_nav_mesh">组网</string>
+    <string name="vibe_nav_settings">设置</string>
+    <string name="vibe_nav_help">帮助</string>
+    <string name="vibe_action_add_host">添加</string>
+    <string name="vibe_action_scan_qr">扫码</string>
+    <string name="vibe_action_toggle_theme">切换主题</string>
+    <string name="vibe_action_back">返回</string>
+    <string name="vibe_action_more">更多操作</string>
+
+    <string name="vibe_pc_btn_enter_desktop">进入桌面</string>
+    <string name="vibe_pc_btn_apps">应用</string>
+    <string name="vibe_pc_btn_pair">PIN 配对</string>
+    <string name="vibe_pc_btn_otp">扫码配对</string>
+    <string name="vibe_pc_btn_qr_only">扫码配对</string>
+    <string name="vibe_pc_btn_wake">唤醒</string>
+    <string name="vibe_pc_btn_connecting">连接中...</string>
+
+    <string name="vibe_add_host_modal_title">添加设备</string>
+    <string name="vibe_add_host_ip_label">设备地址或配对密钥</string>
+    <string name="vibe_add_host_ip_hint">输入地址或粘贴配对密钥</string>
+    <string name="vibe_add_host_port_label">端口</string>
+    <string name="vibe_add_host_port_hint">47999</string>
+    <string name="vibe_add_host_confirm">确定</string>
+
+    <string name="vibe_otp_modal_title">配对密钥</string>
+    <string name="vibe_otp_pin_label">配对密钥</string>
+    <string name="vibe_otp_pin_hint">粘贴配对密钥</string>
+    <string name="vibe_otp_pass_label">配对密钥</string>
+    <string name="vibe_qr_scanner_title">扫码配对</string>
+    <string name="vibe_qr_switch_camera">切换摄像头</string>
+    <string name="vibe_qr_scanner_hint">对准配对二维码，或选择图片</string>
+    <string name="vibe_qr_pick_image">选择图片</string>
+    <string name="vibe_qr_input_key">输入密钥</string>
+    <string name="vibe_qr_no_camera">相机不可用，请选择图片或输入密钥</string>
+    <string name="vibe_qr_decode_fail">未识别到配对二维码</string>
+    <string name="vibe_pair_success">配对成功</string>
+    <string name="vibe_pair_invalid_input">请输入 6 位 PIN 码或配对密钥</string>
+    <string name="vibe_pair_lan_only_err">非局域网设备请扫码或输入密钥</string>
+    <string name="vibe_pair_pin6_dialog_msg" formatted="true">在被控端输入此 PIN 码：\n\n%1$s\n\n等待确认…</string>
+    <string name="vibe_pair_rejected_fast">被控端拒绝了 PIN 请求，请更新电脑端 VV远程 并开启允许远程连接</string>
+    <string name="vibe_pair_pin_mismatch_or_timeout">PIN 码未确认或输入有误</string>
+
+    <string name="vibe_app_search_hint">搜索远程应用...</string>
+    <string name="vibe_app_full_desktop_sub">直接进入桌面</string>
+    <string name="vibe_app_running_sub">运行中 · 点击恢复画面</string>
+    <string name="vibe_app_ready_sub">点击启动远程应用</string>
+
+    <string name="vibe_mesh_center_title">组网中心</string>
+    <string name="vibe_mesh_card_title">EasyTier 虚拟组网</string>
+    <string name="vibe_mesh_status_connected_format" formatted="true">已连接 · %1$s</string>
+    <string name="vibe_mesh_status_connecting">正在连接组网引导节点...</string>
+    <string name="vibe_mesh_status_disabled">未开启虚拟组网</string>
+    <string name="vibe_mesh_status_need_room">点击「添加组网」配置房间</string>
+    <string name="vibe_mesh_field_network_name">网络名称</string>
+    <string name="vibe_mesh_field_nat_status">NAT 穿透</string>
+    <string name="vibe_mesh_field_not_configured">未配置</string>
+    <string name="vibe_mesh_nat_relay_only">强制服务器中转</string>
+    <string name="vibe_mesh_nat_standby">待命</string>
+    <string name="vibe_mesh_nodes_title">组网节点</string>
+    <string name="vibe_mesh_nodes_count_format" formatted="true">%1$d 个节点</string>
+    <string name="vibe_mesh_btn_add_mesh">添加组网</string>
+    <string name="vibe_mesh_nodes_empty">暂无在线节点。请检查连接或配置组网。</string>
+    <string name="vibe_mesh_edit">编辑组网</string>
+    <string name="vibe_mesh_save">保存</string>
+    <string name="vibe_mesh_saved">组网设置已保存</string>
+    <string name="vibe_mesh_remove_server">删除服务器</string>
+    <string name="vibe_mesh_policy_relay_once">仅下一次串流中转</string>
+    <string name="vibe_mesh_relay_disabled">所有服务器都已关闭中转，请先在编辑组网中允许中转。</string>
+    <string name="vibe_mesh_bootstrap_tag">引导节点</string>
+    <string name="vibe_mesh_routing_title">路由与诊断</string>
+    <string name="vibe_mesh_policy_label">传输策略</string>
+    <string name="vibe_mesh_policy_auto">自动 (P2P 优先)</string>
+    <string name="vibe_mesh_policy_strict_p2p">仅 P2P 直连</string>
+    <string name="vibe_mesh_policy_force_relay">强制服务器中转</string>
+    <string name="vibe_mesh_btn_reconnect">重连节点</string>
+    <string name="vibe_mesh_btn_speed_test">延迟测速</string>
+    <string name="vibe_mesh_btn_advanced">高级组网参数</string>
+    <string name="vibe_mesh_btn_logs">诊断日志</string>
+    <string name="vibe_mesh_probe_done_format" formatted="true">已刷新 %1$d 个组网节点延迟</string>
+
+    <string name="vibe_mesh_modal_title">添加或加入组网</string>
+    <string name="vibe_mesh_modal_name_label">网络名称 (Network Name)</string>
+    <string name="vibe_mesh_modal_name_hint">例如：my-studio-mesh</string>
+    <string name="vibe_mesh_modal_secret_label">网络密钥 (Secret)</string>
+    <string name="vibe_mesh_modal_secret_hint">输入共享密钥</string>
+    <string name="vibe_mesh_modal_servers_label">组网服务器</string>
+    <string name="vibe_mesh_modal_add_server">添加组网服务器</string>
+    <string name="vibe_mesh_modal_server_hint">tcp://public.easytier.cn:11010</string>
+    <string name="vibe_mesh_modal_allow_relay">允许中转</string>
+    <string name="vibe_mesh_modal_join">加入组网</string>
+    <string name="vibe_mesh_modal_err_name">请输入网络名称</string>
+    <string name="vibe_mesh_modal_err_uri">请至少填写一个合法的服务器地址 (tcp/udp/ws/wss/wg/quic)</string>
+    <string name="vibe_mesh_modal_joined_toast" formatted="true">已加入组网：%1$s</string>
+
+    <string name="vibe_title_stream_settings">串流与控制设置</string>
+    <string name="vibe_settings_sec_video">默认显示设置</string>
+    <string name="vibe_settings_sec_audio">音频与麦克风</string>
+    <string name="vibe_settings_sec_input">触控、鼠标与手柄</string>
+    <string name="vibe_settings_sec_network">串流与后台运行</string>
+    <string name="vibe_settings_more_all">全部专业串流参数</string>
+    <string name="vibe_settings_more_expand">展开全部</string>
+    <string name="vibe_settings_more_collapse">收起列表</string>
+    <string name="vibe_settings_res_label">分辨率</string>
+    <string name="vibe_settings_fps_label">帧率</string>
+    <string name="vibe_settings_bitrate_label">视频码率</string>
+    <string name="vibe_settings_pacing_label">帧步调策略</string>
+    <string name="vibe_settings_codec_label">视频编码器</string>
+    <string name="vibe_settings_hdr_title">启用 HDR 显示</string>
+    <string name="vibe_settings_hdr_sub">需被控端与当前设备屏幕同时支持</string>
+    <string name="vibe_settings_vdisplay_title">使用虚拟显示器</string>
+    <string name="vibe_settings_vdisplay_sub">自动匹配当前屏幕比例与分辨率</string>
+    <string name="vibe_settings_audio_ch_label">声道配置</string>
+    <string name="vibe_settings_mic_title">开启双向麦克风</string>
+    <string name="vibe_settings_mic_sub">将本机麦克风音频实时传输至远程电脑</string>
+    <string name="vibe_settings_host_audio_title">被控端同时播放声音</string>
+    <string name="vibe_settings_host_audio_sub">串流时不静音远程电脑本地扬声器</string>
+    <string name="vibe_settings_trackpad_title">触控板模式</string>
+    <string name="vibe_settings_trackpad_sub">用相对滑动代替直接点击屏幕坐标</string>
+    <string name="vibe_settings_panzoom_title">多点触控与双指缩放</string>
+    <string name="vibe_settings_panzoom_sub">支持双指捏合放大画面与平移拖拽</string>
+    <string name="vibe_settings_gamepad_title">手柄体感与多控制器</string>
+    <string name="vibe_settings_gamepad_sub">转发外接蓝牙手柄与陀螺仪输入</string>
+    <string name="vibe_settings_perf_title">显示性能统计浮窗</string>
+    <string name="vibe_settings_perf_sub">串流时在角落显示帧率与网络延迟</string>
+    <string name="vibe_settings_bg_title">后台保活服务</string>
+    <string name="vibe_settings_bg_sub">切换到其他应用时保持串流连接</string>
+    <string name="vibe_settings_quic_title">VSP/1 单端口 QUIC 传输</string>
+    <string name="vibe_settings_quic_sub">连接 VV远程 主机时启用单 UDP 端口多路复用</string>
+    <string name="vibe_settings_enabled_count_format" formatted="true">已启用 %1$d 项</string>
+    <string name="vibe_settings_audio_badge_format" formatted="true">%1$s · 麦%2$s</string>
+    <string name="vibe_state_on">开</string>
+    <string name="vibe_state_off">关</string>
+    <string name="vibe_sidebar_type_btn">去输入</string>
+
+    <string name="vibe_pc_status_online_paired">在线</string>
+    <string name="vibe_pc_status_needs_pair">需配对</string>
+    <string name="vibe_pc_status_offline">离线</string>
+    <string name="vibe_pc_status_probing">正在检测被控端…</string>
+    <string name="vibe_pc_status_p2p_no_reply">P2P 已连通 · 被控服务未响应，正在重试</string>
+    <string name="vibe_pc_subtitle_format" formatted="true">%1$s · %2$s</string>
+    <string name="vibe_route_easytier">P2P直连</string>
+    <string name="vibe_route_relay">中继</string>
+    <string name="vibe_route_lan">局域网</string>
+    <string name="vibe_route_wan">公网直连</string>
+    <string name="vibe_route_offline">离线</string>
+    <string name="vibe_route_probing">探测中</string>
+    <string name="vibe_route_self_node">本机</string>
+    <string name="vibe_sidebar_display_section">当前画面与码率</string>
+    <string name="vibe_sidebar_display_res">分辨率</string>
+    <string name="vibe_sidebar_display_fps">帧率</string>
+    <string name="vibe_sidebar_display_bitrate">目标码率</string>
+</resources>

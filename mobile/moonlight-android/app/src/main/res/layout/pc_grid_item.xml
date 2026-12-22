@@ -1,0 +1,207 @@
+<?xml version="1.0" encoding="utf-8"?>
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:app="http://schemas.android.com/apk/res-auto"
+    android:layout_width="match_parent"
+    android:layout_height="wrap_content"
+    android:background="@drawable/vibe_bg_card"
+    android:descendantFocusability="blocksDescendants"
+    android:orientation="vertical"
+    android:padding="15dp">
+
+    <!-- Row 1: Semantic OS Icon Well + Title/IP + Right Route Label -->
+    <LinearLayout
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:gravity="center_vertical"
+        android:orientation="horizontal">
+
+        <RelativeLayout
+            android:id="@+id/grid_image_layout"
+            android:layout_width="28dp"
+            android:layout_height="28dp"
+            android:background="@android:color/transparent">
+
+            <ImageView
+                android:id="@+id/grid_image"
+                android:layout_width="24dp"
+                android:layout_height="24dp"
+                android:layout_centerInParent="true"
+                android:src="@drawable/ic_computer"
+                app:tint="@color/vibe_secondary" />
+
+            <ImageView
+                android:id="@+id/grid_overlay"
+                android:layout_width="14dp"
+                android:layout_height="14dp"
+                android:layout_alignParentEnd="true"
+                android:layout_alignParentRight="true"
+                android:layout_alignParentBottom="true"
+                android:visibility="gone" />
+
+            <ProgressBar
+                android:id="@+id/grid_spinner"
+                android:layout_width="20dp"
+                android:layout_height="20dp"
+                android:layout_centerInParent="true"
+                android:indeterminate="true"
+                android:indeterminateTint="@color/vibe_primary"
+                android:visibility="invisible" />
+        </RelativeLayout>
+
+        <LinearLayout
+            android:layout_width="0dp"
+            android:layout_height="wrap_content"
+            android:layout_marginStart="12dp"
+            android:layout_marginLeft="12dp"
+            android:layout_weight="1"
+            android:orientation="vertical">
+
+            <TextView
+                android:id="@+id/grid_text"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:ellipsize="end"
+                android:singleLine="true"
+                android:textColor="@color/vibe_on_surface"
+                android:textSize="14sp"
+                android:textStyle="bold" />
+
+            <TextView
+                android:id="@+id/vibe_pc_subtitle"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="2dp"
+                android:ellipsize="end"
+                android:fontFamily="monospace"
+                android:fontFeatureSettings="tnum"
+                android:singleLine="true"
+                android:textColor="@color/vibe_on_surface_variant"
+                android:textSize="11.5sp" />
+        </LinearLayout>
+
+        <TextView
+            android:id="@+id/vibe_pc_route_tag"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:layout_marginStart="8dp"
+            android:layout_marginLeft="8dp"
+            android:gravity="end"
+            android:minWidth="52dp"
+            android:singleLine="true"
+            android:textColor="@color/vibe_secondary"
+            android:textSize="11.5sp"
+            android:textStyle="bold" />
+    </LinearLayout>
+
+    <!-- Row 2: Stitch Action Buttons (进入桌面 / 应用 / 配对 / 唤醒 / 更多) -->
+    <LinearLayout
+        android:id="@+id/vibe_pc_actions_row"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:layout_marginTop="12dp"
+        android:gravity="center_vertical"
+        android:orientation="horizontal">
+
+        <LinearLayout
+            android:id="@+id/vibe_pc_primary_btn"
+            android:layout_width="0dp"
+            android:layout_height="36dp"
+            android:layout_weight="1"
+            android:background="@drawable/vibe_bg_primary_btn"
+            android:clickable="true"
+            android:focusable="false"
+            android:gravity="center"
+            android:orientation="horizontal"
+            android:paddingLeft="12dp"
+            android:paddingRight="12dp"
+            android:stateListAnimator="@animator/vibe_press_scale">
+
+            <ImageView
+                android:id="@+id/vibe_pc_primary_icon"
+                android:layout_width="16dp"
+                android:layout_height="16dp"
+                android:importantForAccessibility="no"
+                android:src="@drawable/ic_vibe_play"
+                app:tint="@color/vibe_on_primary" />
+
+            <TextView
+                android:id="@+id/vibe_pc_primary_label"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:layout_marginStart="5dp"
+                android:layout_marginLeft="5dp"
+                android:singleLine="true"
+                android:text="@string/vibe_pc_btn_enter_desktop"
+                android:textColor="@color/vibe_on_primary"
+                android:textSize="12sp"
+                android:textStyle="bold" />
+        </LinearLayout>
+
+        <LinearLayout
+            android:id="@+id/vibe_pc_secondary_btn"
+            android:layout_width="wrap_content"
+            android:layout_height="36dp"
+            android:layout_marginStart="8dp"
+            android:layout_marginLeft="8dp"
+            android:background="@drawable/vibe_bg_icon_btn"
+            android:clickable="true"
+            android:focusable="false"
+            android:gravity="center"
+            android:orientation="horizontal"
+            android:paddingLeft="12dp"
+            android:paddingRight="12dp"
+            android:stateListAnimator="@animator/vibe_press_scale">
+
+            <ImageView
+                android:id="@+id/vibe_pc_secondary_icon"
+                android:layout_width="15dp"
+                android:layout_height="15dp"
+                android:importantForAccessibility="no"
+                android:src="@drawable/ic_vibe_apps"
+                app:tint="@color/vibe_on_surface" />
+
+            <TextView
+                android:id="@+id/vibe_pc_secondary_label"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:layout_marginStart="5dp"
+                android:layout_marginLeft="5dp"
+                android:singleLine="true"
+                android:text="@string/vibe_pc_btn_apps"
+                android:textColor="@color/vibe_on_surface"
+                android:textSize="12sp"
+                android:textStyle="bold" />
+        </LinearLayout>
+
+        <ImageButton
+            android:id="@+id/vibe_pc_files_btn"
+            android:layout_width="38dp"
+            android:layout_height="36dp"
+            android:layout_marginStart="6dp"
+            android:background="@drawable/vibe_bg_icon_btn"
+            android:contentDescription="@string/vsp_ft_title"
+            android:focusable="false"
+            android:padding="9dp"
+            android:scaleType="fitCenter"
+            android:src="@drawable/ic_vibe_folder"
+            android:stateListAnimator="@animator/vibe_press_scale"
+            android:visibility="gone"
+            app:tint="@color/vibe_on_surface" />
+
+        <ImageButton
+            android:id="@+id/vibe_pc_more_btn"
+            android:layout_width="36dp"
+            android:layout_height="36dp"
+            android:layout_marginStart="6dp"
+            android:layout_marginLeft="6dp"
+            android:background="@drawable/vibe_bg_icon_ghost"
+            android:contentDescription="@string/vibe_action_more"
+            android:focusable="false"
+            android:padding="8dp"
+            android:scaleType="fitCenter"
+            android:src="@drawable/ic_vibe_more"
+            android:stateListAnimator="@animator/vibe_press_scale"
+            app:tint="@color/vibe_on_surface_variant" />
+    </LinearLayout>
+
+</LinearLayout>

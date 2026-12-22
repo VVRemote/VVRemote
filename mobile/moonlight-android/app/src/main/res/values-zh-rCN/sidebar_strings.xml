@@ -1,0 +1,87 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="sidebar_rail_controls">操作</string>
+    <string name="sidebar_rail_shortcuts">快捷键</string>
+    <string name="sidebar_rail_keyboard">键盘</string>
+    <string name="sidebar_rail_desktop">显示桌面</string>
+    <string name="sidebar_rail_windows">多任务</string>
+
+    <string name="sidebar_route_lan_direct">局域网直连</string>
+    <string name="sidebar_route_easytier_p2p">P2P 直连</string>
+    <string name="sidebar_route_easytier_relay">中转连接</string>
+    <string name="sidebar_route_with_rtt">%1$s · %2$dms</string>
+
+    <string name="sidebar_tile_exit">断开连接</string>
+    <string name="sidebar_tile_exit_confirm">确认断开</string>
+    <string name="sidebar_back_disconnect_title">断开连接</string>
+    <string name="sidebar_back_disconnect_msg">确定断开当前远程连接？</string>
+    <string name="sidebar_tile_rotate">旋转屏幕</string>
+    <string name="sidebar_tile_scale_fit">适应画面</string>
+    <string name="sidebar_tile_scale_fill">铺满裁剪</string>
+    <string name="sidebar_tile_scale_stretch">全屏窗口</string>
+    <string name="sidebar_tile_sound_on">声音</string>
+    <string name="sidebar_tile_sound_muted">静音</string>
+
+    <string name="sidebar_exit_disconnect_only">断开连接</string>
+    <string name="sidebar_exit_quit_host_app">关闭远端应用</string>
+
+    <string name="sidebar_section_controls">操作</string>
+    <string name="sidebar_enable_key_mapping">启用按键映射</string>
+
+    <string name="sidebar_tab_screen_touch">屏幕触控</string>
+    <string name="sidebar_tab_mouse_pointer">鼠标指针</string>
+
+    <string name="sidebar_tablet_touch_title">平板触控模式</string>
+    <string name="sidebar_tablet_touch_desc">支持多点触控，适合触屏游戏与桌面直触</string>
+    <string name="sidebar_virtual_mouse_title">虚拟鼠标</string>
+    <string name="sidebar_pan_zoom_title">双指缩放画面</string>
+    <string name="sidebar_pan_zoom_desc">双指捏合缩放、拖拽画面</string>
+    <string name="sidebar_touch_sensitivity_title">触控灵敏度调节</string>
+
+    <string name="sidebar_pointer_mode_trackpad">虚拟触控板</string>
+    <string name="sidebar_pointer_mode_gaming">游戏相对鼠标</string>
+    <string name="sidebar_pointer_mode_direct">单点直触鼠标</string>
+    <string name="sidebar_pointer_mode_disabled">禁用触屏</string>
+    <string name="sidebar_local_cursor_title">显示本地光标</string>
+    <string name="sidebar_swap_mouse_buttons_title">鼠标左右键互换</string>
+    <string name="sidebar_disable_touch_title">关闭触控</string>
+    <string name="sidebar_disable_touch_desc">仅使用虚拟鼠标，屏蔽屏幕直接触控</string>
+
+    <string name="sidebar_section_overlays_net">显示与网络</string>
+    <string name="sidebar_virtual_gamepad">虚拟手柄</string>
+    <string name="sidebar_full_keyboard">虚拟全键盘</string>
+    <string name="sidebar_perf_hud">性能统计</string>
+    <string name="sidebar_perf_hud_lite">使用精简性能显示</string>
+    <string name="sidebar_perf_hud_bottom">底部显示性能浮窗</string>
+    <string name="sidebar_perf_hud_tap_menu">点击性能浮窗打开菜单</string>
+    <string name="sidebar_keep_background">后台保持连接</string>
+    <string name="sidebar_scale_unavailable_3d">3D 模式下比例固定</string>
+
+    <string name="sidebar_action_hide_ball">隐藏悬浮球</string>
+    <string name="sidebar_action_show_ball">显示悬浮球</string>
+    <string name="sidebar_ball_hidden_hint">长按手柄 Start 或从屏幕边缘向内拉可重新呼出菜单</string>
+    <string name="sidebar_ball_shown_hint">已恢复显示悬浮球</string>
+    <string name="sidebar_ball_stealth_hint">已隐藏悬浮球，从屏幕边缘向内拉可呼出菜单</string>
+
+    <string name="sidebar_shortcuts_keep_open">连发保持面板展开</string>
+    <string name="sidebar_section_common_shortcuts">常用快捷键</string>
+    <string name="sidebar_section_custom_shortcuts">自定义快捷键</string>
+    <string name="sidebar_section_server_cmds">主机命令</string>
+    <string name="sidebar_section_controller_opts">手柄选项</string>
+    <string name="sidebar_shortcut_win_tab">多任务视图 (Win+Tab)</string>
+
+    <string name="title_keep_stream_in_background">后台保持串流连接</string>
+    <string name="summary_keep_stream_in_background">切回桌面或锁屏时不断开，仅在手动退出时断开</string>
+    <string name="stream_keepalive_channel_name">串流后台运行</string>
+    <string name="stream_keepalive_status_active">串流保持连接中 · 点击返回画面</string>
+    <string name="stream_keepalive_status_muted">串流保持连接中（已静音） · 点击返回</string>
+    <string name="stream_keepalive_action_mute">静音</string>
+    <string name="stream_keepalive_action_unmute">取消静音</string>
+    <string name="stream_keepalive_action_disconnect">断开连接</string>
+    <string name="sidebar_server_cmd_item">&gt; %1$s</string>
+
+    <string name="perf_hud_lite_kv">%1$s：%2$s</string>
+    <string name="perf_hud_lite_fps_kv">FPS：%1$s</string>
+    <string name="debug_export_diagnostics">导出诊断日志报告</string>
+    <string name="debug_diagnostics_copied">诊断报告已复制到剪贴板</string>
+</resources>

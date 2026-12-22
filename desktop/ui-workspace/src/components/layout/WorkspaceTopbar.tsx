@@ -1,0 +1,80 @@
+import { tr } from '@/i18n';
+import { ThemeMenu } from './ThemeMenu';
+import {
+  ArrowLeft,
+  Monitor,
+  RefreshCw,
+} from 'lucide-react';
+import { Button } from '@/components/ui/Primitives';
+import { useWorkbenchStore, type WorkbenchSection } from '@/store/useWorkbenchStore';
+
+const SECTION_TITLES: Record<WorkbenchSection, string> = {
+  controller: tr('nav.remote'),
+  host: tr('nav.host'),
+  network: tr('nav.network'),
+  settings: tr('nav.settings'),
+};
+
+export function WorkspaceTopbar() {
+  const {
+    activeSection,
+    deviceSubView,
+    closeDeviceSubView,
+    fleet,
+    connectToRemoteDevice,
+    bootstrap,
+  } = useWorkbenchStore();
+
+  const activeDevice =
+    deviceSubView.mode !== 'none'
+      ? fleet.find((d) => d.device_id === deviceSubView.deviceId) ?? null
+      : null;
+
+  return (
+    <header className="flex h-14 shrink-0 items-center justify-between gap-3 border-b border-vd-border bg-vd-lowest/85 px-4 sm:px-6 backdrop-blur-sm">
+      {activeDevice && deviceSubView.mode !== 'none' ? (
+        <div className="flex min-w-0 items-center gap-3">
+          <Button variant="outline" size="sm" onClick={closeDeviceSubView}>
+            <ArrowLeft className="h-3.5 w-3.5" />{tr('nav.back')}</Button>
+          <div className="min-w-0">
+            <h1 className="truncate font-display text-base font-semibold text-vd-fg">
+              {{ apps: tr('nav.applications'), transfer: tr('nav.files'), settings: tr('nav.streamSettings') }[deviceSubView.mode]} ·{' '}
+              {activeDevice.display_name}
+            </h1>
+            <p className="truncate font-mono text-xs text-vd-muted tabular-nums">
+              {activeDevice.endpoint}
+            </p>
+          </div>
+        </div>
+      ) : (
+        <h1 className="truncate font-display text-base font-semibold text-vd-fg">
+          {SECTION_TITLES[activeSection]}
+        </h1>
+      )}
+
+      <div className="flex shrink-0 items-center gap-2">
+        <ThemeMenu />
+
+        {activeDevice && deviceSubView.mode !== 'none' ? (
+          <Button
+            variant="primary"
+            size="sm"
+            disabled={!activeDevice.connectable}
+            onClick={() => void connectToRemoteDevice(activeDevice, 1)}
+          >
+            <Monitor className="h-3.5 w-3.5" />{tr('nav.openDesktop')}</Button>
+        ) : (
+          <Button
+            variant="outline"
+            size="icon"
+            onClick={() => void bootstrap()}
+            aria-label={tr('nav.refreshStatus')}
+            title={tr('nav.refresh')}
+          >
+            <RefreshCw className="h-4 w-4" />
+          </Button>
+        )}
+      </div>
+    </header>
+  );
+}

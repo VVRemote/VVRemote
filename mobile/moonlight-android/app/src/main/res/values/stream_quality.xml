@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="vibe_privacy_unsupported">Not supported by this host</string>
+    <string name="vibe_privacy_unavailable">This host does not support privacy mode. To share its visible screen, turn off Privacy Screen and Privacy Curtain and reconnect.</string>
+    <string name="vibe_host_update_title">Host is updating</string>
+    <string name="vibe_host_updating">Waiting for the host to restart. Reconnecting automatically…</string>
+    <string name="vibe_host_update_timeout">The host has not returned yet. Try connecting again when its update finishes.</string>
+    <string name="vibe_swipe_intervals">Max swipe gap · Touch %1$s / Received %2$s / Submitted %3$s</string>
+    <string name="vibe_warn_network">Network fluctuations are interrupting video.\nTry lowering the bitrate or using 5 GHz Wi-Fi.</string>
+    <string name="vibe_warn_delivery">Video frames are missing repeatedly.\nTry lowering the bitrate. For hotspots, try 5 GHz.</string>
+    <string name="vibe_warn_decoder">Video decoding or display is falling behind.\nTry a lower frame rate or resolution.</string>
+</resources>

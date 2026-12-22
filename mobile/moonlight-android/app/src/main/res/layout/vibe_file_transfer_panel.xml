@@ -1,0 +1,456 @@
+<?xml version="1.0" encoding="utf-8"?>
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:app="http://schemas.android.com/apk/res-auto"
+    android:id="@+id/vibeFilePanelRoot"
+    android:layout_width="match_parent"
+    android:layout_height="match_parent"
+    android:background="@color/vibe_surface"
+    android:orientation="vertical">
+
+    <!-- Top Header: Back/Close + Target PC Switcher + Send File / Send Folder -->
+    <LinearLayout
+        android:id="@+id/vibeFtHeader"
+        android:layout_width="match_parent"
+        android:layout_height="54dp"
+        android:background="@color/vibe_surface_lowest"
+        android:gravity="center_vertical"
+        android:orientation="horizontal"
+        android:paddingLeft="12dp"
+        android:paddingRight="12dp">
+
+        <TextView
+            android:id="@+id/vibeFtCloseBtn"
+            android:layout_width="34dp"
+            android:layout_height="34dp"
+            android:background="@drawable/vibe_bg_icon_btn"
+            android:clickable="true"
+            android:focusable="true"
+            android:gravity="center"
+            android:text="←"
+            android:textColor="@color/vibe_on_surface"
+            android:textSize="15sp"
+            android:textStyle="bold" />
+
+        <ImageView
+            android:id="@+id/vibeFtDragHandle"
+            android:layout_width="28dp"
+            android:layout_height="match_parent"
+            android:contentDescription="@string/vibe_ft_move_dialog"
+            android:scaleType="center"
+            android:src="@drawable/ic_file_dialog_grip"
+            android:visibility="gone" />
+
+        <LinearLayout
+            android:id="@+id/vibeFtHostSwitcher"
+            android:layout_width="0dp"
+            android:layout_height="wrap_content"
+            android:layout_marginStart="10dp"
+            android:layout_marginLeft="10dp"
+            android:layout_marginEnd="8dp"
+            android:layout_marginRight="8dp"
+            android:layout_weight="1"
+            android:clickable="true"
+            android:focusable="true"
+            android:orientation="vertical">
+
+            <TextView
+                android:id="@+id/vibeFtHostTitle"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:ellipsize="end"
+                android:singleLine="true"
+                android:text="@string/vsp_ft_title"
+                android:textColor="@color/vibe_on_surface"
+                android:textSize="14.5sp"
+                android:textStyle="bold" />
+
+            <TextView
+                android:id="@+id/vibeFtSendTargetHint"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:ellipsize="end"
+                android:singleLine="true"
+                android:text="@string/vsp_ft_send_target_default"
+                android:textColor="@color/vibe_on_surface_variant"
+                android:textSize="10.5sp" />
+        </LinearLayout>
+
+        <TextView
+            android:id="@+id/vibeFtSendFolderBtn"
+            android:layout_width="wrap_content"
+            android:layout_height="32dp"
+            android:layout_marginEnd="6dp"
+            android:layout_marginRight="6dp"
+            android:background="@drawable/vibe_bg_icon_btn"
+            android:clickable="true"
+            android:focusable="true"
+            android:gravity="center"
+            android:paddingLeft="10dp"
+            android:paddingRight="10dp"
+            android:singleLine="true"
+            android:text="@string/vsp_ft_send_folder"
+            android:textColor="@color/vibe_on_surface"
+            android:textSize="11.5sp"
+            android:textStyle="bold" />
+
+        <TextView
+            android:id="@+id/vibeFtSendFileBtn"
+            android:layout_width="wrap_content"
+            android:layout_height="32dp"
+            android:background="@drawable/vibe_bg_primary_btn"
+            android:clickable="true"
+            android:focusable="true"
+            android:gravity="center"
+            android:paddingLeft="11dp"
+            android:paddingRight="11dp"
+            android:singleLine="true"
+            android:text="@string/vsp_ft_send_file"
+            android:textColor="@color/vibe_on_primary"
+            android:textSize="11.5sp"
+            android:textStyle="bold" />
+    </LinearLayout>
+
+    <View
+        android:layout_width="match_parent"
+        android:layout_height="1dp"
+        android:background="@color/vibe_outline_variant" />
+
+    <!-- Segmented Tabs: [ 电脑文件 | 传输列表 ] -->
+    <LinearLayout
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:background="@color/vibe_surface_lowest"
+        android:gravity="center_vertical"
+        android:orientation="horizontal"
+        android:paddingLeft="12dp"
+        android:paddingTop="8dp"
+        android:paddingRight="12dp"
+        android:paddingBottom="8dp">
+
+        <LinearLayout
+            android:layout_width="0dp"
+            android:layout_height="36dp"
+            android:layout_weight="1"
+            android:background="@drawable/sidebar_bg_segment_track"
+            android:orientation="horizontal"
+            android:padding="2dp">
+
+            <TextView
+                android:id="@+id/vibeFtTabFiles"
+                android:layout_width="0dp"
+                android:layout_height="match_parent"
+                android:layout_weight="1"
+                android:background="@drawable/sidebar_bg_segment_tab"
+                android:clickable="true"
+                android:focusable="true"
+                android:gravity="center"
+                android:singleLine="true"
+                android:text="@string/vsp_ft_tab_remote_files"
+                android:textColor="@color/vibe_on_surface"
+                android:textSize="12.5sp"
+                android:textStyle="bold" />
+
+            <TextView
+                android:id="@+id/vibeFtTabTransfers"
+                android:layout_width="0dp"
+                android:layout_height="match_parent"
+                android:layout_weight="1"
+                android:background="@drawable/sidebar_bg_segment_tab"
+                android:clickable="true"
+                android:focusable="true"
+                android:gravity="center"
+                android:singleLine="true"
+                android:text="@string/vsp_ft_tab_transfers"
+                android:textColor="@color/vibe_on_surface_variant"
+                android:textSize="12.5sp" />
+        </LinearLayout>
+    </LinearLayout>
+
+    <View
+        android:layout_width="match_parent"
+        android:layout_height="1dp"
+        android:background="@color/vibe_outline_variant" />
+
+    <!-- PAGE 1: Remote PC Browser -->
+    <LinearLayout
+        android:id="@+id/vibeFtPageFiles"
+        android:layout_width="match_parent"
+        android:layout_height="0dp"
+        android:layout_weight="1"
+        android:orientation="vertical">
+
+        <!-- Breadcrumb + Up + Refresh Strip -->
+        <LinearLayout
+            android:layout_width="match_parent"
+            android:layout_height="42dp"
+            android:gravity="center_vertical"
+            android:orientation="horizontal"
+            android:paddingLeft="12dp"
+            android:paddingRight="12dp">
+
+            <TextView
+                android:id="@+id/vibeFtUpBtn"
+                android:layout_width="wrap_content"
+                android:layout_height="28dp"
+                android:layout_marginEnd="8dp"
+                android:layout_marginRight="8dp"
+                android:background="@drawable/vibe_bg_icon_btn"
+                android:clickable="true"
+                android:focusable="true"
+                android:gravity="center"
+                android:paddingLeft="9dp"
+                android:paddingRight="9dp"
+                android:text="@string/vsp_ft_up_level"
+                android:textColor="@color/vibe_on_surface"
+                android:textSize="11.5sp"
+                android:visibility="gone" />
+
+            <HorizontalScrollView
+                android:id="@+id/vibeFtBreadcrumbScroll"
+                android:layout_width="0dp"
+                android:layout_height="wrap_content"
+                android:layout_weight="1"
+                android:scrollbars="none">
+
+                <LinearLayout
+                    android:id="@+id/vibeFtBreadcrumbContainer"
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:gravity="center_vertical"
+                    android:orientation="horizontal" />
+            </HorizontalScrollView>
+
+            <TextView
+                android:id="@+id/vibeFtRefreshBtn"
+                android:layout_width="wrap_content"
+                android:layout_height="28dp"
+                android:layout_marginStart="8dp"
+                android:layout_marginLeft="8dp"
+                android:background="@drawable/vibe_bg_icon_btn"
+                android:clickable="true"
+                android:focusable="true"
+                android:gravity="center"
+                android:paddingLeft="9dp"
+                android:paddingRight="9dp"
+                android:text="@string/vsp_ft_refresh"
+                android:textColor="@color/vibe_on_surface_variant"
+                android:textSize="11.5sp" />
+        </LinearLayout>
+
+        <!-- Search Filter Bar (visible inside directory view) -->
+        <LinearLayout
+            android:id="@+id/vibeFtFilterWrap"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:paddingLeft="12dp"
+            android:paddingRight="12dp"
+            android:paddingBottom="6dp"
+            android:visibility="gone">
+
+            <EditText
+                android:id="@+id/vibeFtFilterInput"
+                android:layout_width="match_parent"
+                android:layout_height="36dp"
+                android:background="@drawable/vibe_bg_card_static"
+                android:hint="@string/vsp_ft_filter_hint"
+                android:imeOptions="actionSearch|flagNoExtractUi"
+                android:inputType="text"
+                android:maxLines="1"
+                android:paddingLeft="12dp"
+                android:paddingRight="12dp"
+                android:textColor="@color/vibe_on_surface"
+                android:textColorHint="@color/vibe_on_surface_variant"
+                android:textSize="12.5sp" />
+        </LinearLayout>
+
+        <FrameLayout
+            android:layout_width="match_parent"
+            android:layout_height="0dp"
+            android:layout_weight="1">
+
+            <ListView
+                android:id="@+id/vibeFtFileList"
+                android:layout_width="match_parent"
+                android:layout_height="match_parent"
+                android:clipToPadding="false"
+                android:divider="@null"
+                android:dividerHeight="6dp"
+                android:paddingLeft="12dp"
+                android:paddingTop="4dp"
+                android:paddingRight="12dp"
+                android:paddingBottom="16dp" />
+
+            <LinearLayout
+                android:id="@+id/vibeFtBrowserStatusWrap"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:layout_gravity="center"
+                android:background="@drawable/vibe_bg_card_static"
+                android:gravity="center"
+                android:orientation="vertical"
+                android:paddingLeft="24dp"
+                android:paddingTop="16dp"
+                android:paddingRight="24dp"
+                android:paddingBottom="16dp"
+                android:visibility="gone">
+
+                <ProgressBar
+                    android:id="@+id/vibeFtBrowserSpinner"
+                    android:layout_width="26dp"
+                    android:layout_height="26dp"
+                    android:layout_marginBottom="8dp"
+                    android:indeterminate="true"
+                    android:indeterminateTint="@color/vibe_primary" />
+
+                <TextView
+                    android:id="@+id/vibeFtBrowserStatusText"
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:gravity="center"
+                    android:text="@string/vsp_ft_connecting"
+                    android:textColor="@color/vibe_on_surface"
+                    android:textSize="12.5sp" />
+            </LinearLayout>
+        </FrameLayout>
+
+        <!-- Multi-Select Batch Download Bar -->
+        <LinearLayout
+            android:id="@+id/vibeFtSelectionBar"
+            android:layout_width="match_parent"
+            android:layout_height="48dp"
+            android:background="@color/vibe_surface_lowest"
+            android:gravity="center_vertical"
+            android:orientation="horizontal"
+            android:paddingLeft="14dp"
+            android:paddingRight="14dp"
+            android:visibility="gone">
+
+            <TextView
+                android:id="@+id/vibeFtSelectedCountText"
+                android:layout_width="0dp"
+                android:layout_height="wrap_content"
+                android:layout_weight="1"
+                android:fontFeatureSettings="tnum"
+                android:textColor="@color/vibe_on_surface"
+                android:textSize="12.5sp"
+                android:textStyle="bold" />
+
+            <TextView
+                android:id="@+id/vibeFtSelectAllBtn"
+                android:layout_width="wrap_content"
+                android:layout_height="30dp"
+                android:layout_marginEnd="6dp"
+                android:layout_marginRight="6dp"
+                android:background="@drawable/vibe_bg_icon_btn"
+                android:clickable="true"
+                android:focusable="true"
+                android:gravity="center"
+                android:paddingLeft="10dp"
+                android:paddingRight="10dp"
+                android:text="@string/vsp_ft_select_all"
+                android:textColor="@color/vibe_on_surface"
+                android:textSize="11.5sp" />
+
+            <TextView
+                android:id="@+id/vibeFtClearSelectBtn"
+                android:layout_width="wrap_content"
+                android:layout_height="30dp"
+                android:layout_marginEnd="8dp"
+                android:layout_marginRight="8dp"
+                android:background="@drawable/vibe_bg_icon_btn"
+                android:clickable="true"
+                android:focusable="true"
+                android:gravity="center"
+                android:paddingLeft="10dp"
+                android:paddingRight="10dp"
+                android:text="@string/vsp_ft_clear_selection"
+                android:textColor="@color/vibe_on_surface_variant"
+                android:textSize="11.5sp" />
+
+            <TextView
+                android:id="@+id/vibeFtBatchFetchBtn"
+                android:layout_width="wrap_content"
+                android:layout_height="32dp"
+                android:background="@drawable/vibe_bg_primary_btn"
+                android:clickable="true"
+                android:focusable="true"
+                android:gravity="center"
+                android:paddingLeft="12dp"
+                android:paddingRight="12dp"
+                android:text="@string/vsp_ft_batch_fetch"
+                android:textColor="@color/vibe_on_primary"
+                android:textSize="12sp"
+                android:textStyle="bold" />
+        </LinearLayout>
+    </LinearLayout>
+
+    <!-- PAGE 2: Resumable Transfer / Download Manager -->
+    <LinearLayout
+        android:id="@+id/vibeFtPageTransfers"
+        android:layout_width="match_parent"
+        android:layout_height="0dp"
+        android:layout_weight="1"
+        android:orientation="vertical"
+        android:visibility="gone">
+
+        <LinearLayout
+            android:layout_width="match_parent"
+            android:layout_height="40dp"
+            android:gravity="center_vertical"
+            android:orientation="horizontal"
+            android:paddingLeft="14dp"
+            android:paddingRight="14dp">
+
+            <TextView
+                android:id="@+id/vibeFtTransferSummaryText"
+                android:layout_width="0dp"
+                android:layout_height="wrap_content"
+                android:layout_weight="1"
+                android:text="Download/VVRemote"
+                android:textColor="@color/vibe_on_surface_variant"
+                android:textSize="11.5sp" />
+
+            <TextView
+                android:id="@+id/vibeFtClearDoneBtn"
+                android:layout_width="wrap_content"
+                android:layout_height="28dp"
+                android:background="@drawable/vibe_bg_icon_btn"
+                android:clickable="true"
+                android:focusable="true"
+                android:gravity="center"
+                android:paddingLeft="10dp"
+                android:paddingRight="10dp"
+                android:text="@string/vsp_ft_clear_done"
+                android:textColor="@color/vibe_on_surface_variant"
+                android:textSize="11.5sp" />
+        </LinearLayout>
+
+        <FrameLayout
+            android:layout_width="match_parent"
+            android:layout_height="0dp"
+            android:layout_weight="1">
+
+            <ListView
+                android:id="@+id/vibeFtTransferList"
+                android:layout_width="match_parent"
+                android:layout_height="match_parent"
+                android:clipToPadding="false"
+                android:divider="@null"
+                android:dividerHeight="8dp"
+                android:paddingLeft="12dp"
+                android:paddingTop="4dp"
+                android:paddingRight="12dp"
+                android:paddingBottom="16dp" />
+
+            <TextView
+                android:id="@+id/vibeFtTransferEmptyText"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:layout_gravity="center"
+                android:text="@string/vsp_ft_empty_transfers"
+                android:textColor="@color/vibe_on_surface_variant"
+                android:textSize="13sp"
+                android:visibility="gone" />
+        </FrameLayout>
+    </LinearLayout>
+</LinearLayout>

@@ -1,0 +1,166 @@
+package com.limelight.computers;
+
+import android.content.Context;
+
+import androidx.test.core.app.ApplicationProvider;
+
+import com.easytier.jni.EasyTierJNI;
+import com.limelight.TestLogSuppressor;
+import com.limelight.easytier.EasyTierConfig;
+import com.limelight.easytier.EasyTierController;
+import com.limelight.nvstream.http.ComputerDetails;
+import com.limelight.nvstream.http.ComputerDetails.AddressTuple;
+import com.limelight.nvstream.http.PairingManager.PairState;
+import com.limelight.shadows.ShadowMoonBridge;
+import com.limelight.vibe.VibeEd25519IdentityManager;
+import com.limelight.vibe.VibeHostDiscoveryBridge;
+import com.limelight.vibe.VibeQuicNativeBridge;
+
+import org.junit.After;
+import org.junit.Before;
+import org.junit.Test;
+import org.junit.runner.RunWith;
+import org.robolectric.Robolectric;
+import org.robolectric.RobolectricTestRunner;
+import org.robolectric.annotation.Config;
+import org.robolectric.util.ReflectionHelpers;
+
+import java.util.concurrent.atomic.AtomicInteger;
+import java.util.concurrent.atomic.AtomicReference;
+
+import static org.junit.Assert.*;
+
+@RunWith(RobolectricTestRunner.class)
+@Config(sdk = 33, shadows = {ShadowMoonBridge.class})
+public class MeshHostDiscoveryTest {
+    private static final AddressTuple OLD = new AddressTuple("10.144.2.2", 47989);
+    private static final AddressTuple NOW = new AddressTuple("10.144.2.38", 47989);
+    private static final String KEY = "08bc55fa277a12fce1de92a616caa7ab" + "c29117b221311eda7223fc6f3a622101";
+    private Context app;
+    private EasyTierController previous;
+    private VibeEd25519IdentityManager identities;
+    private ComputerDetails card;
+
+    @Before public void setup() {
+        TestLogSuppressor.install();
+        app = ApplicationProvider.getApplicationContext();
+        previous = ReflectionHelpers.getStaticField(EasyTierController.class, "instance");
+        ReflectionHelpers.setStaticField(EasyTierController.class, "instance", null);
+        app.getSharedPreferences(EasyTierConfig.PREFS_NAME, Context.MODE_PRIVATE).edit().clear()
+                .putBoolean(EasyTierConfig.KEY_ENABLED, true)
+                .putString(EasyTierConfig.KEY_NETWORK_NAME, "local-fixture").apply();
+        EasyTierConfig.invalidateCache();
+        ReflectionHelpers.setField(EasyTierController.getInstance(app), "instanceRunning", true);
+        identities = new VibeEd25519IdentityManager(app);
+        identities.ensureIdentityPublicKeyHex();
+        card = new ComputerDetails();
+        card.uuid = VibeHostDiscoveryBridge.deriveUuidFromEd25519Hex(KEY);
+        card.name = "test";
+        card.easyTierAddress = OLD;
+        card.pairState = PairState.PAIRED;
+        identities.pinHostPublicKey(card.uuid, KEY, 1);
+    }
+
+    @After public void teardown() {
+        VibeQuicNativeBridge.setHostEndpointIdentityInterceptorForTest(null);
+        identities.releaseNativeHandle();
+        ReflectionHelpers.setStaticField(EasyTierController.class, "instance", previous);
+        EasyTierConfig.invalidateCache();
+    }
+
+    @Test public void discoveredPeerReplacesOldAddressWithoutLosingPairing() throws Exception {
+        AtomicInteger probes = new AtomicInteger();
+        VibeQuicNativeBridge.setHostEndpointIdentityInterceptorForTest((target, index, limit) -> {
+            probes.incrementAndGet();
+            return target.equals(NOW.address + ":47999") ? "7400|" + KEY : null;
+        });
+        ComputerDetails candidate = new ComputerDetails();
+        candidate.easyTierAddress = NOW;
+        ComputerDetails found = ParallelComputerPoller.parallelPollPc(app, null, candidate);
+        assertNotNull(found);
+        assertEquals(PairState.PAIRED, found.pairState);
+        assertTrue(ComputerManagerService.mergeDiscovery(card, found, false));
+        assertEquals(NOW, found.activeAddress);
+        assertEquals(NOW, found.easyTierAddress);
+        assertEquals(ComputerDetails.State.ONLINE, found.state);
+        assertEquals(1, probes.get());
+        card.update(found);
+        assertEquals(NOW, ParallelComputerPoller.parallelPollPc(app, null, card).activeAddress);
+    }
+
+    @Test public void failedMeshProbeSkipsHttpAndNextAttemptCanRecover() throws Exception {
+        AtomicInteger probes = new AtomicInteger();
+        VibeQuicNativeBridge.setHostEndpointIdentityInterceptorForTest((target, index, limit) ->
+                probes.incrementAndGet() == 1 ? null : "12000|" + KEY);
+        assertNull(ParallelComputerPoller.parallelPollPc(app, null, card));
+        assertEquals(1, probes.get());
+        assertEquals(ComputerDetails.State.ONLINE, ParallelComputerPoller.parallelPollPc(app, null, card).state);
+        assertEquals(2, probes.get());
+    }
+
+    @Test public void noReplyKeyAndSameUuidPrefixCannotReplacePairing() {
+        VibeQuicNativeBridge.setHostEndpointIdentityInterceptorForTest((a, b, t) -> "12000|");
+        assertNull(VibeHostDiscoveryBridge.tryPollVspHost(app, card, OLD));
+        String different = KEY.substring(0, 63) + "9";
+        VibeQuicNativeBridge.setHostEndpointIdentityInterceptorForTest((a, b, t) -> "12000|" + different);
+        assertNull(VibeHostDiscoveryBridge.tryPollVspHost(app, card, NOW));
+        assertEquals(KEY, identities.findPinnedHostForSession("", 47989, card.uuid).serverPubKeyHex);
+    }
+
+    @Test public void lanAndMeshStaySeparateWhenManualBindingWasCleared() {
+        ComputerDetails local = new ComputerDetails();
+        local.localAddress = local.activeAddress = new AddressTuple("192.168.1.22", 47989);
+        local.uuid = card.uuid;
+        local.state = ComputerDetails.State.ONLINE;
+        assertTrue(ComputerManagerService.mergeDiscovery(card, local, true));
+        assertNull(local.easyTierAddress);
+        assertEquals(local.localAddress, local.activeAddress);
+        assertEquals(PairState.PAIRED, local.pairState);
+    }
+
+    @Test public void thrownProbeAndMissingNativeDoNotHangOrDisableNextProbe() throws Exception {
+        VibeQuicNativeBridge.setHostEndpointIdentityInterceptorForTest((a, b, t) -> {
+            throw new IllegalStateException("simulated unavailable pipe");
+        });
+        assertNull(ParallelComputerPoller.parallelPollPc(app, null, card));
+        VibeQuicNativeBridge.setHostEndpointIdentityInterceptorForTest((a, b, t) -> "12000|" + KEY);
+        assertNotNull(ParallelComputerPoller.parallelPollPc(app, null, card));
+    }
+
+    @Test public void servicePublishesAndPersistsFreshAddressInOneNetworkRound() throws Exception {
+        EasyTierJNI.setForceNativeUnavailableForTest(true); // Only inject probes. Never join a real mesh.
+        var owner = Robolectric.buildService(ComputerManagerService.class).create();
+        try {
+            ComputerManagerService service = owner.get();
+            ComputerManagerService.ComputerManagerBinder binder =
+                    (ComputerManagerService.ComputerManagerBinder) service.onBind(null);
+            binder.upsertPairedVspComputer(card);
+            AtomicReference<ComputerDetails> published = new AtomicReference<>();
+            ReflectionHelpers.setField(service, "listener", (ComputerManagerListener) published::set);
+            AtomicInteger attempts = new AtomicInteger();
+            AtomicInteger stale = new AtomicInteger();
+            VibeQuicNativeBridge.setHostEndpointIdentityInterceptorForTest((endpoint, ifIndex, timeout) -> {
+                if (endpoint.startsWith(OLD.address + ":")) stale.incrementAndGet();
+                return attempts.incrementAndGet() == 1 && endpoint.startsWith(NOW.address + ":")
+                        ? "8600|" + KEY : null;
+            });
+            ComputerDetails peer = new ComputerDetails();
+            peer.easyTierAddress = NOW;
+            boolean online = service.addComputerBlocking(peer, true);
+            assertEquals("obsolete mesh address retried after confirmed identity", 0, stale.get());
+            assertTrue(online);
+            assertEquals(1, attempts.get());
+            assertEquals(NOW, binder.getComputer(card.uuid).easyTierAddress);
+            assertEquals(NOW, EasyTierController.getInstance(app).getBoundVirtualAddress(card.uuid));
+            assertEquals(NOW, published.get().activeAddress);
+            assertEquals(ComputerDetails.State.ONLINE, published.get().state);
+            assertEquals(PairState.PAIRED, published.get().pairState);
+            ComputerDatabaseManager db = ReflectionHelpers.getField(service, "dbManager");
+            assertEquals(1, db.getAllComputers().size());
+            assertEquals(NOW, db.getComputerByUUID(card.uuid).easyTierAddress);
+        } finally {
+            owner.destroy();
+            EasyTierJNI.setForceNativeUnavailableForTest(false);
+        }
+    }
+}

@@ -1,0 +1,39 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="apk_allow_title">允许从此应用安装 APK？</string>
+    <string name="apk_allow_detail">请在系统设置中开启“允许来自此来源的应用”。返回后会打开系统安装器，仍需你确认安装。请只安装可信来源的文件。</string>
+    <string name="apk_allow_action">前往设置</string>
+    <string name="apk_access_denied">尚未允许安装，文件已保留在下载目录中。</string>
+    <string name="apk_open_failed">无法打开安装器，请从下载目录打开 APK 或检查系统设置。</string>
+    <string name="file_shortcut_desktop">桌面</string>
+    <string name="file_shortcut_downloads">下载</string>
+    <string name="file_shortcut_documents">文档</string>
+    <string name="file_download_finished">下载完成 · %1$s</string>
+    <string name="file_view_transfers">查看传输列表</string>
+    <string name="file_open_download">打开文件</string>
+    <string name="mesh_server_role">服务器</string>
+    <string name="mesh_server_configured">已配置的引导服务器</string>
+    <string name="mesh_server_active">引导连接已建立</string>
+    <string name="mesh_group_count">%1$d 台服务器 · %2$d 台远端设备</string>
+    <string name="mesh_sync_pending">已连上服务器，正在同步设备路由</string>
+    <string name="mesh_route_wait">等待路由</string>
+    <string name="mesh_server_wait">连接服务器</string>
+    <string name="mesh_direct_wait">等待直连</string>
+    <string name="mesh_direct_only">当前不使用中继，正在尝试 P2P 直连</string>
+    <string name="mesh_relay_no_reply">已找到中继线路，正在重试被控服务</string>
+    <string name="mesh_connection_channel">后台组网</string>
+    <string name="mesh_connection_title">组网已开启</string>
+    <string name="mesh_connection_body">正在后台维护设备连接，点击查看线路</string>
+    <string name="mesh_connection_stop">关闭组网</string>
+    <string name="vibe_ft_move_dialog">拖动文件窗口</string>
+    <string name="mesh_connection_blocked">系统未允许后台组网，已保留前台连接</string>
+    <string name="mesh_service_unavailable">服务未响应</string>
+    <string name="mesh_no_remote_device">组网已启动，尚未发现远端设备</string>
+    <string name="mesh_server_latency">服务器往返 %1$.1f ms</string>
+    <string name="mesh_relay_blocked">当前只有中转线路可用。请开启“使用中转”后重新连接，或检查直连网络。</string>
+    <string name="mesh_wait_route">组网线路尚未就绪，请检查与目标设备的连接后重试。</string>
+    <string name="mesh_route_unknown">正在确认线路</string>
+    <string name="relay_action">使用中转</string>
+    <string name="relay_action_desc">仅下一次组网串流生效，断开后恢复原策略</string>
+    <string name="relay_action_hint">下次组网串流生效</string>
+</resources>

@@ -1,0 +1,144 @@
+//! Cursor metadata is independent of the video stream. No work waits on a video frame.
+use crate::channels::{CursorShapeMessage, CURSOR_KIND_CUSTOM_RGBA, CURSOR_KIND_HIDDEN};
+use crate::{ffi_block_on, ffi_catch, get_client, get_server};
+use std::collections::VecDeque;
+use std::sync::{atomic::Ordering, Mutex};
+use tokio::sync::Notify;
+
+pub const META: usize = 11;
+const MAX_SIDE: u32 = 256;
+
+#[unsafe(no_mangle)]
+pub extern "C" fn vibe_client_set_cursor_mode(client: u64, local: i32) -> i32 {
+    ffi_catch!(-1, || {
+        let Some(c) = get_client(client) else { return -1 };
+        ffi_block_on(c.set_cursor_mode(local != 0)).map_or(-1, |_| 0)
+    })
+}
+
+/// -1 = no such live session; 0 = host composites the pointer; 1 = client overlay.
+#[unsafe(no_mangle)]
+pub extern "C" fn vibe_server_cursor_mode(handle: u64, session: u64) -> i32 {
+    ffi_catch!(-1, || get_server(handle).and_then(|s| s.state.streaming_client())
+        .filter(|c| session != 0 && c.media_session_id.load(Ordering::Acquire) == session)
+        .map_or(-1, |c| i32::from(c.local_cursor.load(Ordering::Acquire))))
+}
+
+fn valid(m: &CursorShapeMessage) -> bool {
+    (1..=CURSOR_KIND_CUSTOM_RGBA).contains(&m.standard_kind)
+        && m.track_id <= 255 && m.width <= MAX_SIDE && m.height <= MAX_SIDE
+        && (m.pixels_rgba.is_empty() || m.pixels_rgba.len() == m.width as usize * m.height as usize * 4)
+}
+
+pub(crate) fn enqueue(q: &Mutex<VecDeque<CursorShapeMessage>>, ready: &Notify, m: CursorShapeMessage) {
+    if !valid(&m) { return; }
+    let mut queue = q.lock().unwrap();
+    // Replace a pending move, preserving the first packet carrying a new bitmap.
+    if m.position.is_some() && m.pixels_rgba.is_empty() && queue.back().is_some_and(|p|
+        p.position.is_some() && p.pixels_rgba.is_empty() && p.track_id == m.track_id &&
+        p.visible == m.visible && p.standard_kind == m.standard_kind && p.shape_hash == m.shape_hash) {
+        queue.pop_back();
+    }
+    if queue.len() >= 32 { queue.pop_front(); }
+    queue.push_back(m);
+    drop(queue);
+    ready.notify_one();
+}
+
+pub fn metadata(m: &CursorShapeMessage) -> [i32; META] {
+    [m.track_id as i32, m.standard_kind as i32, i32::from(m.visible),
+     m.hotspot_x, m.hotspot_y, m.width as i32, m.height as i32,
+     m.shape_hash as i32, (m.shape_hash >> 32) as i32,
+     m.position.map_or(-1, |p| (p & 0xffff) as i32),
+     m.position.map_or(-1, |p| (p >> 16) as i32)]
+}
+
+impl crate::VibeQuicClient {
+    pub async fn next_cursor(&self) -> Option<CursorShapeMessage> {
+        loop {
+            let notified = self.cursor_ready.notified();
+            if self.connection.close_reason().is_some() { return None; }
+            if let Some(m) = self.received_cursors.lock().ok()?.pop_front() { return Some(m); }
+            tokio::select! {
+                _ = self.connection.closed() => return None,
+                _ = notified => {}
+            }
+        }
+    }
+}
+
+/// # Safety
+/// `meta` points at 11 signed 32-bit values, `rgba` to exactly `len` bytes when not empty.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn vibe_server_cursor_event(handle: u64, session: u64,
+    meta: *const [i32; META], rgba: *const u8, len: usize) -> i32 {
+    ffi_catch!(-1, || {
+        let Some(a) = (unsafe { meta.as_ref() }) else { return -1; };
+        if session == 0 || len > MAX_SIDE as usize * MAX_SIDE as usize * 4
+            || (len != 0 && rgba.is_null()) { return -1; }
+        let Some(owner) = get_server(handle).and_then(|s| s.state.streaming_client())
+            .filter(|c| c.media_session_id.load(Ordering::Acquire) == session && c.local_cursor.load(Ordering::Acquire)) else { return -1; };
+        let shown = a[2] != 0 && a[1] != CURSOR_KIND_HIDDEN as i32;
+        let m = CursorShapeMessage {
+            track_id: a[0] as u32, standard_kind: a[1] as u32, visible: shown,
+            hotspot_x: a[3], hotspot_y: a[4], width: a[5] as u32, height: a[6] as u32,
+            shape_hash: (a[7] as u32 as u64) | ((a[8] as u32 as u64) << 32),
+            position: if shown { Some(u16::try_from(a[9]).unwrap_or(0) as u32 |
+                ((u16::try_from(a[10]).unwrap_or(0) as u32) << 16)) } else { None },
+            pixels_rgba: if len == 0 { vec![] } else { unsafe { std::slice::from_raw_parts(rgba, len) }.to_vec() },
+        };
+        if !valid(&m) { return -1; }
+        // The event source already emits bitmap bytes only on a shape transition.
+        // A receiver which disabled rendering must also be able to resume after an eviction.
+        if ffi_block_on(owner.cursor.send(&owner.conn, &m)).is_ok() { 0 } else { -1 }
+    })
+}
+
+/// # Safety
+/// `meta` has room for 11 integers and `rgba` is writable for `cap` bytes.
+/// Returns -1 if there is no update, 0 for a cached/standard shape or the new bitmap length.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn vibe_client_take_cursor(handle: u64, meta: *mut [i32; META],
+    rgba: *mut u8, cap: usize) -> isize {
+    ffi_catch!(-1, || {
+        let Some(c) = get_client(handle) else { return -1; };
+        if meta.is_null() { return -1; }
+        let Some(m) = c.received_cursors.lock().unwrap().pop_front() else { return -1; };
+        let size = m.pixels_rgba.len();
+        if size > cap || (size > 0 && rgba.is_null()) { return -1; }
+        unsafe {
+            *meta = metadata(&m);
+            if size > 0 { std::ptr::copy_nonoverlapping(m.pixels_rgba.as_ptr(), rgba, size); }
+        }
+        size as isize
+    })
+}
+
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn moves_keep_shape_and_latest_position_without_a_video_frame() {
+        let q = Mutex::new(VecDeque::new());
+        let notify = Notify::new();
+        let mut message = CursorShapeMessage {
+            standard_kind: CURSOR_KIND_CUSTOM_RGBA, visible:true, width: 2, height: 2,
+            shape_hash: 0xfedcba9898765432, pixels_rgba: vec![5; 16], position: Some(0),
+            ..Default::default()
+        };
+        enqueue(&q, &notify, message.clone());
+        message.pixels_rgba.clear();
+        for i in 1..=65535u32 {
+            message.position = Some(i | (i << 16));
+            enqueue(&q, &notify, message.clone());
+        }
+        let queue = q.lock().unwrap();
+        assert_eq!(queue.len(), 2);
+        assert_eq!(queue[0].pixels_rgba.len(), 16);
+        let meta = metadata(&queue[1]);
+        assert_eq!(&meta[9..], &[65535, 65535]);
+        assert_eq!(meta[7] as u32, 0x98765432);
+        assert_eq!(meta[8] as u32, 0xfedcba98);
+    }
+}

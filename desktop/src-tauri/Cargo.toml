@@ -1,0 +1,36 @@
+[package]
+name = "vv-remote"
+version = "1.0.0"
+description = "VV Remote desktop controller and host"
+authors = ["VVRemote contributors", "VibeStream Engineering"]
+license = "GPL-3.0-only"
+edition = "2024"
+
+[lib]
+name = "vibe_desktop_lib"
+crate-type = ["staticlib", "cdylib", "rlib"]
+
+[build-dependencies]
+tauri-build = { version = "2", features = [] }
+
+[dependencies]
+serde = { version = "1.0", features = ["derive"] }
+serde_json = "1.0"
+sha2 = "0.10"
+tokio = { version = "1", features = ["rt-multi-thread", "net", "io-util", "fs", "process", "sync", "time", "macros"] }
+url = "2.5"
+network-interface = "2.0.5"
+zeroize = { version = "1.8", features = ["derive"] }
+vibe-quic-core = { path = "../../core/easytier-v2.6.4/easytier-contrib/vibe-quic-core" }
+tauri = { version = "2", features = ["tray-icon", "image-png", "image-ico"], optional = true }
+
+[target.'cfg(unix)'.dependencies]
+libc = "0.2"
+
+[target.'cfg(windows)'.dependencies]
+windows-sys = { version = "0.59", features = ["Win32_System_RemoteDesktop", "Win32_System_Threading", "Win32_System_LibraryLoader", "Win32_UI_WindowsAndMessaging", "Win32_UI_HiDpi"] }
+
+[features]
+default = ["desktop-shell", "custom-protocol"]
+desktop-shell = ["tauri"]
+custom-protocol = ["desktop-shell", "tauri/custom-protocol"]

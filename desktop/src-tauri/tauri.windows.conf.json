@@ -1,0 +1,12 @@
+{
+  "productName": "VV远程",
+  "bundle": {
+    "resources": {
+      "win-deps/*.dll": "./",
+      "icons/icon.ico": "VVRemote.ico",
+      "../stage-worker/licenses/ViGEmClient.txt": "licenses/ViGEmClient.txt",
+      "../stage-worker/licenses/SudoVDA.txt": "licenses/SudoVDA.txt",
+      "../../server/Vibepollo/src_assets/windows/drivers/sudovda/*": "drivers/sudovda/"
+    }
+  }
+}

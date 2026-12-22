@@ -1,0 +1,30 @@
+# Sources and acknowledgements
+
+VV Remote integrates modified upstream projects. This distribution was assembled for the 1.0.0 release in December 2026. The changes cover the desktop application, display and input paths, streaming and routing code, Android client, packaging, tests and documentation. Each upstream copyright notice and license remains applicable to the files it covers. The root [GPLv3](LICENSE) applies to the combined application and VV Remote additions unless a component specifies a different license.
+
+## Source trees included in this repository
+
+| Project | How VV Remote uses it | Terms |
+| --- | --- | --- |
+| [Artemis / Moonlight Android](https://github.com/ClassicOldSong/moonlight-android) and [Moonlight Android](https://github.com/moonlight-stream/moonlight-android) | The Android client, decoder, input handling and device UI build on these projects. | [GPLv3](mobile/moonlight-android/LICENSE.txt) |
+| [Moonlight Common C](https://github.com/ClassicOldSong/moonlight-common-c) and [ENet](https://github.com/lsalzman/enet) | Native Android streaming and transport components | [GPLv3](mobile/moonlight-android/app/src/main/jni/moonlight-core/moonlight-common-c/LICENSE.txt) and [ENet license](mobile/moonlight-android/app/src/main/jni/moonlight-core/moonlight-common-c/enet/LICENSE) |
+| [Vibepollo](https://github.com/Nonary/Vibepollo), [Apollo](https://github.com/ClassicOldSong/Apollo) and [Sunshine](https://github.com/LizardByte/Sunshine) | Host code and the shared desktop session and IPC implementation | [GPLv3](server/Vibepollo/LICENSE) and [upstream notices](server/Vibepollo/NOTICE) |
+| [Moonlight Qt](https://github.com/moonlight-stream/moonlight-qt) | Selected native streaming and rendering sources under the desktop worker | [GPLv3](desktop/stage-worker/vendor/moonlight-qt/LICENSE) |
+| [EasyTier](https://github.com/EasyTier/EasyTier) | Embedded mesh connectivity, route selection and NAT traversal | [LGPLv3](core/easytier-v2.6.4/LICENSE) |
+| [VSP transport crate](core/easytier-v2.6.4/easytier-contrib/vibe-quic-core/Cargo.toml) | QUIC transport shared by desktop and Android | LGPLv3 as declared in the crate |
+| [Opus 1.5.2](https://github.com/xiph/opus/tree/v1.5.2) | Android audio codec, built for each supported ABI | [BSD terms](mobile/moonlight-android/app/src/main/assets/licenses/Opus-1.5.2.txt) |
+| [MiDaS](https://github.com/isl-org/MiDaS) | The optional Android stereo renderer uses a MiDaS v2 depth model | [MIT](mobile/moonlight-android/app/src/main/assets/licenses/MiDaS.txt) |
+
+## Runtime and build dependencies
+
+- [FFmpeg](https://ffmpeg.org/) provides video and audio processing. Windows uses GPL-enabled shared libraries. The exact Windows build selection is in [desktop_windows.ps1](.github/ci/desktop_windows.ps1) and the build scripts are distributed by [FFmpeg-Builds](https://github.com/FFmpeg-Builds/FFmpeg-Builds). Linux uses distribution packages.
+- [SDL](https://github.com/libsdl-org/SDL), [Dear ImGui](https://github.com/ocornut/imgui) and [JSON for Modern C++](https://github.com/nlohmann/json) provide windowing, on-screen controls and data interchange. See [SDL2](desktop/stage-worker/licenses/SDL2.txt), [Dear ImGui](desktop/stage-worker/licenses/Dear-ImGui.txt) and [nlohmann/json](desktop/stage-worker/licenses/nlohmann-json.txt).
+- [SudoVDA](https://github.com/SudoMaker/SudoVDA) and [Nefcon](https://github.com/nefarius/nefcon) support virtual displays on Windows. [ViGEmClient](https://github.com/nefarius/ViGEmClient) supports compatible virtual gamepad drivers. See the [display driver notices](desktop/stage-worker/licenses/SudoVDA.txt) and [ViGEmClient license](desktop/stage-worker/licenses/ViGEmClient.txt).
+- [Tauri](https://github.com/tauri-apps/tauri), [React](https://github.com/facebook/react), [Vite](https://github.com/vitejs/vite), [Tailwind CSS](https://github.com/tailwindlabs/tailwindcss), [Zustand](https://github.com/pmndrs/zustand) and [Lucide](https://github.com/lucide-icons/lucide) power the desktop workbench.
+- [Quinn](https://github.com/quinn-rs/quinn), [Tokio](https://github.com/tokio-rs/tokio) and [rustls](https://github.com/rustls/rustls) support the transport. Android also uses [Opus](https://opus-codec.org/), [Mbed TLS 3.6.8](https://github.com/Mbed-TLS/mbedtls/releases/tag/mbedtls-3.6.8) ([Apache 2.0 option](mobile/moonlight-android/app/src/main/jni/moonlight-core/mbedtls/LICENSE)), [OpenCV](https://opencv.org/), [LiteRT](https://github.com/google-ai-edge/LiteRT) and [ZXing](https://github.com/zxing/zxing).
+
+For dependency versions and build inputs, see the [desktop Cargo lockfile](desktop/src-tauri/Cargo.lock), [core Cargo lockfile](core/easytier-v2.6.4/Cargo.lock), [UI lockfile](desktop/ui-workspace/package-lock.json), [native build](desktop/stage-worker/CMakeLists.txt) and [Android build](mobile/moonlight-android/app/build.gradle). Third-party licenses remain in their source trees. Other projects' product names and marks belong to their respective owners.
+
+## Design references
+
+[KuKu Remote](https://github.com/KUkuvm/kuku-remote) was consulted for design ideas. This project is independent of KuKu Remote.

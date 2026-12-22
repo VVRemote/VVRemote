@@ -1,0 +1,14 @@
+VV Remote / VV远程
+Release 1.0.0, December 2026
+Official source and release builds: https://github.com/VVRemote/VVRemote
+Corresponding source: https://github.com/VVRemote/VVRemote/tree/v1.0.0
+
+This distribution includes modified software based on Artemis, Moonlight,
+Vibepollo, Apollo, Sunshine and EasyTier. Changes include VSP transport,
+input, rendering, routing, user interfaces, packaging and tests.
+
+The combined program is distributed under GNU GPL version 3, without
+warranty. The source tree contains the license texts, build instructions,
+dependency manifests and changes. Components retain their original terms
+and copyright notices. See LICENSE, THIRD_PARTY.md and TRADEMARKS.md.
+Trademarks of third parties belong to their owners.

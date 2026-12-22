@@ -1,0 +1,14 @@
+[Desktop Entry]
+Type=Application
+Version=1.0
+Name=VV Remote
+Name[zh_CN]=VV远程
+Name[zh_TW]=VV遠程
+Comment=Remote desktop control and low-latency streaming
+Comment[zh_CN]=远程桌面控制与低延迟串流
+TryExec=vv-remote
+Exec=vv-remote
+Icon=vv-remote
+Terminal=false
+Categories=Network;RemoteAccess;
+StartupNotify=true

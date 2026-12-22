@@ -1,0 +1,751 @@
+<?xml version="1.0" encoding="utf-8"?>
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:app="http://schemas.android.com/apk/res-auto"
+    android:id="@+id/vibeStreamSettingsContainer"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:orientation="vertical"
+            android:paddingLeft="@dimen/vibe_page_margin"
+            android:paddingTop="16dp"
+            android:paddingRight="@dimen/vibe_page_margin"
+            android:paddingBottom="28dp">
+
+            <LinearLayout
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:gravity="center_vertical"
+                android:layout_marginBottom="12dp"
+                android:orientation="horizontal">
+                <TextView
+                    android:id="@+id/streamSettingsScope"
+                    android:layout_width="0dp"
+                    android:layout_height="wrap_content"
+                    android:layout_weight="1"
+                    android:textColor="@color/vibe_on_surface_variant"
+                    android:textSize="13sp" />
+                <TextView
+                    android:id="@+id/copyStreamDefaults"
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:background="?attr/selectableItemBackground"
+                    android:gravity="center"
+                    android:minHeight="44dp"
+                    android:focusable="true"
+                    android:paddingHorizontal="10dp"
+                    android:text="@string/device_copy_defaults"
+                    android:textColor="@color/vibe_primary"
+                    android:textSize="13sp"
+                    android:visibility="gone" />
+            </LinearLayout>
+
+            <!-- 1. Default Display Settings Card -->
+            <LinearLayout
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:background="@drawable/vibe_bg_card_static"
+                android:orientation="vertical"
+                android:padding="16dp">
+
+                <LinearLayout
+                    android:id="@+id/vibeSecVideoHeader"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:clickable="true"
+                    android:focusable="true"
+                    android:gravity="center_vertical"
+                    android:orientation="horizontal">
+
+                    <TextView
+                        android:layout_width="0dp"
+                        android:layout_height="wrap_content"
+                        android:layout_weight="1"
+                        android:text="@string/settings_device_display"
+                        android:textColor="@color/vibe_on_surface"
+                        android:textSize="@dimen/stream_settings_section"
+                        android:textStyle="bold" />
+
+                    <TextView
+                        android:id="@+id/vibeSecVideoSummary"
+                        android:layout_width="wrap_content"
+                        android:layout_height="wrap_content"
+                        android:fontFamily="sans-serif"
+                        android:fontFeatureSettings="tnum"
+                        android:textColor="@color/vibe_on_surface_variant"
+                        android:textSize="@dimen/stream_settings_summary" />
+
+                    <ImageView
+                        android:id="@+id/vibeSecVideoChevron"
+                        android:layout_width="18dp"
+                        android:layout_height="18dp"
+                        android:layout_marginStart="6dp"
+                        android:layout_marginLeft="6dp"
+                        android:importantForAccessibility="no"
+                        android:src="@drawable/ic_vibe_chevron_up"
+                        app:tint="@color/vibe_on_surface_variant" />
+                </LinearLayout>
+
+                <LinearLayout
+                    android:id="@+id/vibeSecVideoBody"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:layout_marginTop="12dp"
+                    android:orientation="vertical">
+
+                    <LinearLayout
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:gravity="center_vertical"
+                        android:orientation="horizontal">
+                        <TextView
+                            android:layout_width="0dp"
+                            android:layout_height="wrap_content"
+                            android:layout_weight="1"
+                            android:text="@string/vibe_settings_res_label"
+                            android:textColor="@color/vibe_on_surface"
+                            android:textSize="@dimen/stream_settings_option" />
+                        <Spinner
+                            android:id="@+id/vibeSpinResolution"
+                            android:layout_width="wrap_content"
+                            android:layout_height="wrap_content" android:minHeight="40dp"
+                            android:background="@drawable/vibe_bg_spinner"
+                            android:minWidth="148dp"
+                            android:paddingLeft="10dp"
+                            android:paddingRight="10dp" />
+                    </LinearLayout>
+
+                    <LinearLayout
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:layout_marginTop="10dp"
+                        android:gravity="center_vertical"
+                        android:orientation="horizontal">
+                        <TextView
+                            android:layout_width="0dp"
+                            android:layout_height="wrap_content"
+                            android:layout_weight="1"
+                            android:text="@string/vibe_settings_fps_label"
+                            android:textColor="@color/vibe_on_surface"
+                            android:textSize="@dimen/stream_settings_option" />
+                        <Spinner
+                            android:id="@+id/vibeSpinFps"
+                            android:layout_width="wrap_content"
+                            android:layout_height="wrap_content" android:minHeight="40dp"
+                            android:background="@drawable/vibe_bg_spinner"
+                            android:minWidth="148dp"
+                            android:paddingLeft="10dp"
+                            android:paddingRight="10dp" />
+                    </LinearLayout>
+
+                    <LinearLayout
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:layout_marginTop="10dp"
+                        android:gravity="center_vertical"
+                        android:orientation="horizontal">
+                        <TextView
+                            android:layout_width="0dp"
+                            android:layout_height="wrap_content"
+                            android:layout_weight="1"
+                            android:text="@string/bitrate_target"
+                            android:textColor="@color/vibe_on_surface"
+                            android:textSize="@dimen/stream_settings_option" />
+                        <TextView
+                            android:id="@+id/vibeBitrateFine"
+                            android:layout_width="wrap_content"
+                            android:layout_height="wrap_content"
+                            android:minHeight="44dp"
+                            android:gravity="center"
+                            android:paddingHorizontal="9dp"
+                            android:clickable="true"
+                            android:focusable="true"
+                            android:text="@string/bitrate_edit"
+                            android:textColor="@color/vibe_primary"
+                            android:textSize="@dimen/stream_settings_summary" />
+                        <Spinner
+                            android:id="@+id/vibeSpinBitrate"
+                            android:layout_width="wrap_content"
+                            android:layout_height="wrap_content" android:minHeight="40dp"
+                            android:background="@drawable/vibe_bg_spinner"
+                            android:minWidth="148dp"
+                            android:paddingLeft="10dp"
+                            android:paddingRight="10dp" />
+                    </LinearLayout>
+                    <TextView
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:layout_marginTop="2dp"
+                        android:text="@string/bitrate_target_tip"
+                        android:textColor="@color/vibe_on_surface_variant"
+                        android:textSize="@dimen/stream_settings_summary" />
+
+                    <LinearLayout
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:layout_marginTop="10dp"
+                        android:gravity="center_vertical"
+                        android:orientation="horizontal">
+                        <TextView
+                            android:layout_width="0dp"
+                            android:layout_height="wrap_content"
+                            android:layout_weight="1"
+                            android:text="@string/vibe_settings_pacing_label"
+                            android:textColor="@color/vibe_on_surface"
+                            android:textSize="@dimen/stream_settings_option" />
+                        <Spinner
+                            android:id="@+id/vibeSpinPacing"
+                            android:layout_width="wrap_content"
+                            android:layout_height="wrap_content" android:minHeight="40dp"
+                            android:background="@drawable/vibe_bg_spinner"
+                            android:minWidth="148dp"
+                            android:paddingLeft="10dp"
+                            android:paddingRight="10dp" />
+                    </LinearLayout>
+
+                    <LinearLayout
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:layout_marginTop="10dp"
+                        android:gravity="center_vertical"
+                        android:orientation="horizontal">
+                        <TextView
+                            android:layout_width="0dp"
+                            android:layout_height="wrap_content"
+                            android:layout_weight="1"
+                            android:text="@string/vibe_settings_codec_label"
+                            android:textColor="@color/vibe_on_surface"
+                            android:textSize="@dimen/stream_settings_option" />
+                        <Spinner
+                            android:id="@+id/vibeSpinCodec"
+                            android:layout_width="wrap_content"
+                            android:layout_height="wrap_content" android:minHeight="40dp"
+                            android:background="@drawable/vibe_bg_spinner"
+                            android:minWidth="148dp"
+                            android:paddingLeft="10dp"
+                            android:paddingRight="10dp" />
+                    </LinearLayout>
+
+                    <LinearLayout
+                        android:id="@+id/vibeRowHdr"
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:layout_marginTop="12dp"
+                        android:clickable="true"
+                        android:focusable="true"
+                        android:gravity="center_vertical"
+                        android:orientation="horizontal">
+                        <LinearLayout
+                            android:layout_width="0dp"
+                            android:layout_height="wrap_content"
+                            android:layout_marginEnd="10dp"
+                            android:layout_marginRight="10dp"
+                            android:layout_weight="1"
+                            android:orientation="vertical">
+                            <TextView
+                                android:layout_width="match_parent"
+                                android:layout_height="wrap_content"
+                                android:text="@string/vibe_settings_hdr_title"
+                                android:textColor="@color/vibe_on_surface"
+                                android:textSize="@dimen/stream_settings_option" />
+                            <TextView
+                                android:layout_width="match_parent"
+                                android:layout_height="wrap_content"
+                                android:layout_marginTop="1dp"
+                                android:text="@string/vibe_settings_hdr_sub"
+                                android:textColor="@color/vibe_on_surface_variant"
+                                android:textSize="@dimen/stream_settings_summary" />
+                        </LinearLayout>
+                        <com.limelight.ui.sidebar.PillSwitchView
+                            android:id="@+id/vibeSwitchHdr"
+                            android:layout_width="wrap_content"
+                            android:layout_height="wrap_content" />
+                    </LinearLayout>
+
+                    <include layout="@layout/row_secondary_display" />
+                    <include layout="@layout/row_host_display_mode" />
+                    <include layout="@layout/row_stretch_compat" />
+                </LinearLayout>
+            </LinearLayout>
+
+            <!-- 2. Audio & Microphone Card (Collapsed by default matching Stitch!) -->
+            <LinearLayout
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="12dp"
+                android:background="@drawable/vibe_bg_card_static"
+                android:orientation="vertical"
+                android:padding="16dp">
+
+                <LinearLayout
+                    android:id="@+id/vibeSecAudioHeader"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:clickable="true"
+                    android:focusable="true"
+                    android:gravity="center_vertical"
+                    android:orientation="horizontal">
+
+                    <TextView
+                        android:layout_width="0dp"
+                        android:layout_height="wrap_content"
+                        android:layout_weight="1"
+                        android:text="@string/vibe_settings_sec_audio"
+                        android:textColor="@color/vibe_on_surface"
+                        android:textSize="@dimen/stream_settings_section"
+                        android:textStyle="bold" />
+
+                    <TextView
+                        android:id="@+id/vibeSecAudioSummary"
+                        android:layout_width="wrap_content"
+                        android:layout_height="wrap_content"
+                        android:fontFamily="sans-serif"
+                        android:fontFeatureSettings="tnum"
+                        android:textColor="@color/vibe_on_surface_variant"
+                        android:textSize="@dimen/stream_settings_summary" />
+
+                    <ImageView
+                        android:id="@+id/vibeSecAudioChevron"
+                        android:layout_width="18dp"
+                        android:layout_height="18dp"
+                        android:layout_marginStart="6dp"
+                        android:layout_marginLeft="6dp"
+                        android:importantForAccessibility="no"
+                        android:src="@drawable/ic_vibe_chevron_down"
+                        app:tint="@color/vibe_on_surface_variant" />
+                </LinearLayout>
+
+                <LinearLayout
+                    android:id="@+id/vibeSecAudioBody"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:layout_marginTop="12dp"
+                    android:orientation="vertical"
+                    android:visibility="gone">
+
+                    <LinearLayout
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:gravity="center_vertical"
+                        android:orientation="horizontal">
+                        <TextView
+                            android:layout_width="0dp"
+                            android:layout_height="wrap_content"
+                            android:layout_weight="1"
+                            android:text="@string/vibe_settings_audio_ch_label"
+                            android:textColor="@color/vibe_on_surface"
+                            android:textSize="@dimen/stream_settings_option" />
+                        <Spinner
+                            android:id="@+id/vibeSpinAudioCh"
+                            android:layout_width="wrap_content"
+                            android:layout_height="wrap_content" android:minHeight="40dp"
+                            android:background="@drawable/vibe_bg_spinner"
+                            android:minWidth="148dp"
+                            android:paddingLeft="10dp"
+                            android:paddingRight="10dp" />
+                    </LinearLayout>
+
+                    <LinearLayout
+                        android:id="@+id/vibeRowMic"
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:layout_marginTop="12dp"
+                        android:clickable="true"
+                        android:focusable="true"
+                        android:gravity="center_vertical"
+                        android:orientation="horizontal">
+                        <LinearLayout
+                            android:layout_width="0dp"
+                            android:layout_height="wrap_content"
+                            android:layout_marginEnd="10dp"
+                            android:layout_marginRight="10dp"
+                            android:layout_weight="1"
+                            android:orientation="vertical">
+                            <TextView
+                                android:layout_width="match_parent"
+                                android:layout_height="wrap_content"
+                                android:text="@string/vibe_settings_mic_title"
+                                android:textColor="@color/vibe_on_surface"
+                                android:textSize="@dimen/stream_settings_option" />
+                            <TextView
+                                android:layout_width="match_parent"
+                                android:layout_height="wrap_content"
+                                android:layout_marginTop="1dp"
+                                android:text="@string/vibe_settings_mic_sub"
+                                android:textColor="@color/vibe_on_surface_variant"
+                                android:textSize="@dimen/stream_settings_summary" />
+                        </LinearLayout>
+                        <com.limelight.ui.sidebar.PillSwitchView
+                            android:id="@+id/vibeSwitchMic"
+                            android:layout_width="wrap_content"
+                            android:layout_height="wrap_content" />
+                    </LinearLayout>
+                </LinearLayout>
+            </LinearLayout>
+
+            <!-- 3. Touch, Mouse & Gamepad Card (Expanded) -->
+            <LinearLayout
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="12dp"
+                android:background="@drawable/vibe_bg_card_static"
+                android:orientation="vertical"
+                android:padding="16dp">
+
+                <LinearLayout
+                    android:id="@+id/vibeSecInputHeader"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:clickable="true"
+                    android:focusable="true"
+                    android:gravity="center_vertical"
+                    android:orientation="horizontal">
+
+                    <TextView
+                        android:layout_width="0dp"
+                        android:layout_height="wrap_content"
+                        android:layout_weight="1"
+                        android:text="@string/vibe_settings_sec_input"
+                        android:textColor="@color/vibe_on_surface"
+                        android:textSize="@dimen/stream_settings_section"
+                        android:textStyle="bold" />
+
+                    <TextView
+                        android:id="@+id/vibeSecInputSummary"
+                        android:layout_width="wrap_content"
+                        android:layout_height="wrap_content"
+                        android:fontFamily="sans-serif"
+                        android:fontFeatureSettings="tnum"
+                        android:textColor="@color/vibe_secondary"
+                        android:textSize="@dimen/stream_settings_summary" />
+
+                    <ImageView
+                        android:id="@+id/vibeSecInputChevron"
+                        android:layout_width="18dp"
+                        android:layout_height="18dp"
+                        android:layout_marginStart="6dp"
+                        android:layout_marginLeft="6dp"
+                        android:importantForAccessibility="no"
+                        android:src="@drawable/ic_vibe_chevron_up"
+                        app:tint="@color/vibe_on_surface_variant" />
+                </LinearLayout>
+
+                <LinearLayout
+                    android:id="@+id/vibeSecInputBody"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:layout_marginTop="12dp"
+                    android:orientation="vertical">
+
+                    <LinearLayout
+                        android:id="@+id/vibeRowDirectTouch"
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:clickable="true"
+                        android:focusable="true"
+                        android:gravity="center_vertical"
+                        android:orientation="horizontal">
+                        <LinearLayout
+                            android:layout_width="0dp"
+                            android:layout_height="wrap_content"
+                            android:layout_marginEnd="10dp"
+                            android:layout_marginRight="10dp"
+                            android:layout_weight="1"
+                            android:orientation="vertical">
+                            <TextView
+                                android:layout_width="match_parent"
+                                android:layout_height="wrap_content"
+                                android:text="@string/live_touch_title"
+                                android:textColor="@color/vibe_on_surface"
+                                android:textSize="@dimen/stream_settings_option" />
+                            <TextView
+                                android:layout_width="match_parent"
+                                android:layout_height="wrap_content"
+                                android:layout_marginTop="1dp"
+                                android:text="@string/live_touch_summary"
+                                android:textColor="@color/vibe_on_surface_variant"
+                                android:textSize="@dimen/stream_settings_summary" />
+                        </LinearLayout>
+                        <com.limelight.ui.sidebar.PillSwitchView
+                        android:id="@+id/vibeSwitchDirectTouch"
+                            android:layout_width="wrap_content"
+                            android:layout_height="wrap_content" />
+                    </LinearLayout>
+
+                    <include layout="@layout/row_virtual_mouse" />
+                    <LinearLayout
+                        android:id="@+id/vibeCursorSlot"
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:layout_marginTop="8dp"
+                        android:orientation="vertical" />
+
+                    <LinearLayout
+                        android:id="@+id/vibeRowTouchGestures"
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:layout_marginTop="10dp"
+                        android:clickable="true"
+                        android:focusable="true"
+                        android:gravity="center_vertical"
+                        android:orientation="horizontal">
+                        <LinearLayout
+                            android:layout_width="0dp"
+                            android:layout_height="wrap_content"
+                            android:layout_marginEnd="10dp"
+                            android:layout_marginRight="10dp"
+                            android:layout_weight="1"
+                            android:orientation="vertical">
+                            <TextView
+                                android:layout_width="match_parent"
+                                android:layout_height="wrap_content"
+                                android:text="@string/live_gestures_title"
+                                android:textColor="@color/vibe_on_surface"
+                                android:textSize="@dimen/stream_settings_option" />
+                            <TextView
+                                android:layout_width="match_parent"
+                                android:layout_height="wrap_content"
+                                android:layout_marginTop="1dp"
+                                android:text="@string/live_gestures_summary"
+                                android:textColor="@color/vibe_on_surface_variant"
+                                android:textSize="@dimen/stream_settings_summary" />
+                        </LinearLayout>
+                        <com.limelight.ui.sidebar.PillSwitchView
+                        android:id="@+id/vibeSwitchTouchGestures"
+                            android:layout_width="wrap_content"
+                            android:layout_height="wrap_content" />
+                    </LinearLayout>
+
+                    <LinearLayout
+                        android:id="@+id/vibeRowGamepad"
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:layout_marginTop="10dp"
+                        android:clickable="true"
+                        android:focusable="true"
+                        android:gravity="center_vertical"
+                        android:orientation="horizontal">
+                        <LinearLayout
+                            android:layout_width="0dp"
+                            android:layout_height="wrap_content"
+                            android:layout_marginEnd="10dp"
+                            android:layout_marginRight="10dp"
+                            android:layout_weight="1"
+                            android:orientation="vertical">
+                            <TextView
+                                android:layout_width="match_parent"
+                                android:layout_height="wrap_content"
+                                android:text="@string/multi_gamepads_title"
+                                android:textColor="@color/vibe_on_surface"
+                                android:textSize="@dimen/stream_settings_option" />
+                            <TextView
+                                android:layout_width="match_parent"
+                                android:layout_height="wrap_content"
+                                android:layout_marginTop="1dp"
+                                android:text="@string/multi_gamepads_summary"
+                                android:textColor="@color/vibe_on_surface_variant"
+                                android:textSize="@dimen/stream_settings_summary" />
+                        </LinearLayout>
+                        <com.limelight.ui.sidebar.PillSwitchView
+                            android:id="@+id/vibeSwitchGamepad"
+                            android:layout_width="wrap_content"
+                            android:layout_height="wrap_content" />
+                    </LinearLayout>
+                </LinearLayout>
+            </LinearLayout>
+
+            <LinearLayout
+                android:id="@+id/vibeClipboardCard"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="12dp"
+                android:background="@drawable/vibe_bg_card_static"
+                android:orientation="vertical"
+                android:paddingHorizontal="16dp"
+                android:paddingVertical="8dp" />
+
+            <include layout="@layout/vibe_perf_card" />
+
+            <!-- Network & Advanced Card -->
+            <LinearLayout
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="12dp"
+                android:background="@drawable/vibe_bg_card_static"
+                android:orientation="vertical"
+                android:padding="16dp">
+
+                <LinearLayout
+                    android:id="@+id/vibeSecNetHeader"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:clickable="true"
+                    android:focusable="true"
+                    android:gravity="center_vertical"
+                    android:orientation="horizontal">
+
+                    <TextView
+                        android:layout_width="0dp"
+                        android:layout_height="wrap_content"
+                        android:layout_weight="1"
+                        android:text="@string/vibe_settings_sec_network"
+                        android:textColor="@color/vibe_on_surface"
+                        android:textSize="@dimen/stream_settings_section"
+                        android:textStyle="bold" />
+
+                    <TextView
+                        android:id="@+id/vibeSecNetSummary"
+                        android:layout_width="wrap_content"
+                        android:layout_height="wrap_content"
+                        android:fontFamily="sans-serif"
+                        android:fontFeatureSettings="tnum"
+                        android:textColor="@color/vibe_on_surface_variant"
+                        android:textSize="@dimen/stream_settings_summary" />
+
+                    <ImageView
+                        android:id="@+id/vibeSecNetChevron"
+                        android:layout_width="18dp"
+                        android:layout_height="18dp"
+                        android:layout_marginStart="6dp"
+                        android:layout_marginLeft="6dp"
+                        android:importantForAccessibility="no"
+                        android:src="@drawable/ic_vibe_chevron_down"
+                        app:tint="@color/vibe_on_surface_variant" />
+                </LinearLayout>
+
+                <LinearLayout
+                    android:id="@+id/vibeSecNetBody"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:layout_marginTop="12dp"
+                    android:orientation="vertical"
+                    android:visibility="gone">
+
+                    <LinearLayout
+                        android:id="@+id/vibeRowBgKeep"
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:layout_marginTop="10dp"
+                        android:clickable="true"
+                        android:focusable="true"
+                        android:gravity="center_vertical"
+                        android:orientation="horizontal">
+                        <LinearLayout
+                            android:layout_width="0dp"
+                            android:layout_height="wrap_content"
+                            android:layout_marginEnd="10dp"
+                            android:layout_marginRight="10dp"
+                            android:layout_weight="1"
+                            android:orientation="vertical">
+                            <TextView
+                                android:layout_width="match_parent"
+                                android:layout_height="wrap_content"
+                                android:text="@string/vibe_settings_bg_title"
+                                android:textColor="@color/vibe_on_surface"
+                                android:textSize="@dimen/stream_settings_option" />
+                            <TextView
+                                android:layout_width="match_parent"
+                                android:layout_height="wrap_content"
+                                android:layout_marginTop="1dp"
+                                android:text="@string/vibe_settings_bg_sub"
+                                android:textColor="@color/vibe_on_surface_variant"
+                                android:textSize="@dimen/stream_settings_summary" />
+                        </LinearLayout>
+                        <com.limelight.ui.sidebar.PillSwitchView
+                            android:id="@+id/vibeSwitchBgKeep"
+                            android:layout_width="wrap_content"
+                            android:layout_height="wrap_content" />
+                    </LinearLayout>
+
+                    <LinearLayout
+                        android:id="@+id/vibeRowQuic"
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:layout_marginTop="10dp"
+                        android:clickable="true"
+                        android:focusable="true"
+                        android:gravity="center_vertical"
+                        android:orientation="horizontal">
+                        <LinearLayout
+                            android:layout_width="0dp"
+                            android:layout_height="wrap_content"
+                            android:layout_marginEnd="10dp"
+                            android:layout_marginRight="10dp"
+                            android:layout_weight="1"
+                            android:orientation="vertical">
+                            <TextView
+                                android:layout_width="match_parent"
+                                android:layout_height="wrap_content"
+                                android:text="@string/vibe_settings_quic_title"
+                                android:textColor="@color/vibe_on_surface"
+                                android:textSize="@dimen/stream_settings_option" />
+                            <TextView
+                                android:layout_width="match_parent"
+                                android:layout_height="wrap_content"
+                                android:layout_marginTop="1dp"
+                                android:text="@string/vibe_settings_quic_sub"
+                                android:textColor="@color/vibe_on_surface_variant"
+                                android:textSize="@dimen/stream_settings_summary" />
+                        </LinearLayout>
+                        <com.limelight.ui.sidebar.PillSwitchView
+                            android:id="@+id/vibeSwitchQuic"
+                            android:layout_width="wrap_content"
+                            android:layout_height="wrap_content" />
+                    </LinearLayout>
+                </LinearLayout>
+            </LinearLayout>
+
+            <!-- 5. Expandable Full 142-Preference Professional Panel -->
+            <LinearLayout
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="12dp"
+                android:background="@drawable/vibe_bg_card_static"
+                android:orientation="vertical"
+                android:padding="16dp">
+
+                <LinearLayout
+                    android:id="@+id/vibeSecAllPrefsHeader"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:clickable="true"
+                    android:focusable="true"
+                    android:gravity="center_vertical"
+                    android:orientation="horizontal">
+
+                    <TextView
+                        android:layout_width="0dp"
+                        android:layout_height="wrap_content"
+                        android:layout_weight="1"
+                        android:text="@string/settings_interface"
+                        android:textColor="@color/vibe_on_surface"
+                        android:textSize="@dimen/stream_settings_section"
+                        android:textStyle="bold" />
+
+                    <TextView
+                        android:id="@+id/vibeSecAllPrefsToggleText"
+                        android:layout_width="wrap_content"
+                        android:layout_height="wrap_content"
+                        android:text="@string/settings_more_open"
+                        android:textColor="@color/vibe_primary"
+                        android:textSize="@dimen/stream_settings_summary"
+                        android:textStyle="bold" />
+
+                    <ImageView
+                        android:id="@+id/vibeSecAllPrefsChevron"
+                        android:layout_width="18dp"
+                        android:layout_height="18dp"
+                        android:layout_marginStart="4dp"
+                        android:layout_marginLeft="4dp"
+                        android:importantForAccessibility="no"
+                        android:src="@drawable/ic_vibe_chevron_down"
+                        app:tint="@color/vibe_primary" />
+                </LinearLayout>
+
+                <FrameLayout
+                    android:id="@+id/stream_settings"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:layout_marginTop="10dp"
+                    android:visibility="gone" />
+            </LinearLayout>
+
+        </LinearLayout>

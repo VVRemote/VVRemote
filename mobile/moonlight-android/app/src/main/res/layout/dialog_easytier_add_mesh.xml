@@ -1,0 +1,189 @@
+<?xml version="1.0" encoding="utf-8"?>
+<ScrollView xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:app="http://schemas.android.com/apk/res-auto"
+    android:layout_width="match_parent"
+    android:layout_height="wrap_content"
+    android:background="@drawable/vibe_bg_card_static"
+    android:clipToPadding="false"
+    android:fillViewport="true">
+
+    <LinearLayout
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:orientation="vertical"
+        android:padding="16dp">
+
+        <LinearLayout
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:gravity="center_vertical"
+            android:orientation="horizontal">
+
+            <TextView
+                android:layout_width="0dp"
+                android:layout_height="wrap_content"
+                android:layout_weight="1"
+                android:id="@+id/etModalTitle"
+                android:text="@string/vibe_mesh_modal_title"
+                android:textColor="@color/vibe_on_surface"
+                android:textSize="15sp"
+                android:textStyle="bold" />
+
+            <ImageButton
+                android:id="@+id/etModalCloseBtn"
+                android:layout_width="32dp"
+                android:layout_height="32dp"
+                android:background="@drawable/vibe_bg_icon_ghost"
+                android:contentDescription="@android:string/cancel"
+                android:padding="8dp"
+                android:scaleType="fitCenter"
+                android:src="@drawable/ic_close"
+                android:stateListAnimator="@animator/vibe_press_scale"
+                app:tint="@color/vibe_on_surface_variant" />
+        </LinearLayout>
+
+        <TextView
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="14dp"
+            android:text="@string/vibe_mesh_modal_name_label"
+            android:textColor="@color/vibe_on_surface_variant"
+            android:textSize="12sp" />
+
+        <EditText
+            android:id="@+id/etModalNetworkNameInput"
+            android:layout_width="match_parent"
+            android:layout_height="40dp"
+            android:layout_marginTop="5dp"
+            android:background="@drawable/vibe_bg_input"
+            android:fontFamily="monospace"
+            android:hint="@string/vibe_mesh_modal_name_hint"
+            android:imeOptions="actionNext|flagNoExtractUi"
+            android:importantForAutofill="no"
+            android:inputType="textNoSuggestions"
+            android:paddingLeft="12dp"
+            android:paddingRight="12dp"
+            android:singleLine="true"
+            android:textColor="@color/vibe_on_surface"
+            android:textColorHint="@color/vibe_on_surface_variant"
+            android:textSize="12.5sp" />
+
+        <TextView
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="10dp"
+            android:text="@string/vibe_mesh_modal_secret_label"
+            android:textColor="@color/vibe_on_surface_variant"
+            android:textSize="12sp" />
+
+        <EditText
+            android:id="@+id/etModalSecretInput"
+            android:layout_width="match_parent"
+            android:layout_height="40dp"
+            android:layout_marginTop="5dp"
+            android:background="@drawable/vibe_bg_input"
+            android:fontFamily="monospace"
+            android:hint="@string/vibe_mesh_modal_secret_hint"
+            android:imeOptions="actionNext|flagNoExtractUi"
+            android:importantForAutofill="no"
+            android:inputType="textPassword"
+            android:paddingLeft="12dp"
+            android:paddingRight="12dp"
+            android:singleLine="true"
+            android:textColor="@color/vibe_on_surface"
+            android:textColorHint="@color/vibe_on_surface_variant"
+            android:textSize="12.5sp" />
+
+        <LinearLayout
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="14dp"
+            android:gravity="center_vertical"
+            android:orientation="horizontal">
+
+            <TextView
+                android:layout_width="0dp"
+                android:layout_height="wrap_content"
+                android:layout_weight="1"
+                android:text="@string/vibe_mesh_modal_servers_label"
+                android:textColor="@color/vibe_on_surface_variant"
+                android:textSize="12sp" />
+
+            <LinearLayout
+                android:id="@+id/etModalAddServerBtn"
+                android:layout_width="wrap_content"
+                android:layout_height="30dp"
+                android:background="@drawable/vibe_bg_icon_btn"
+                android:clickable="true"
+                android:focusable="true"
+                android:gravity="center"
+                android:orientation="horizontal"
+                android:paddingLeft="9dp"
+                android:paddingRight="10dp">
+
+                <ImageView
+                    android:layout_width="13dp"
+                    android:layout_height="13dp"
+                    android:importantForAccessibility="no"
+                    android:src="@drawable/ic_vibe_plus"
+                    app:tint="@color/vibe_primary" />
+
+                <TextView
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:layout_marginStart="4dp"
+                    android:layout_marginLeft="4dp"
+                    android:text="@string/vibe_mesh_modal_add_server"
+                    android:textColor="@color/vibe_primary"
+                    android:textSize="11.5sp"
+                    android:textStyle="bold" />
+            </LinearLayout>
+        </LinearLayout>
+
+        <LinearLayout
+            android:id="@+id/etModalServerRowsContainer"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="8dp"
+            android:orientation="vertical" />
+
+        <LinearLayout
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="14dp"
+            android:gravity="end"
+            android:orientation="horizontal">
+
+            <androidx.appcompat.widget.AppCompatButton
+                android:id="@+id/etModalCancelBtn"
+                android:layout_width="wrap_content"
+                android:layout_height="38dp"
+                android:background="@drawable/vibe_bg_icon_btn"
+                android:minWidth="72dp"
+                android:paddingLeft="14dp"
+                android:paddingRight="14dp"
+                android:stateListAnimator="@animator/vibe_press_scale"
+                android:text="@android:string/cancel"
+                android:textAllCaps="false"
+                android:textColor="@color/vibe_on_surface"
+                android:textSize="12.5sp" />
+
+            <androidx.appcompat.widget.AppCompatButton
+                android:id="@+id/etModalJoinBtn"
+                android:layout_width="wrap_content"
+                android:layout_height="38dp"
+                android:layout_marginStart="8dp"
+                android:layout_marginLeft="8dp"
+                android:background="@drawable/vibe_bg_primary_btn"
+                android:minWidth="92dp"
+                android:paddingLeft="14dp"
+                android:paddingRight="14dp"
+                android:stateListAnimator="@animator/vibe_press_scale"
+                android:text="@string/vibe_mesh_modal_join"
+                android:textAllCaps="false"
+                android:textColor="@color/vibe_on_primary"
+                android:textSize="12.5sp"
+                android:textStyle="bold" />
+        </LinearLayout>
+    </LinearLayout>
+</ScrollView>

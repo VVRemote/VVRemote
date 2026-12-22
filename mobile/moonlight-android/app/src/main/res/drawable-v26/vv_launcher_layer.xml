@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Android exposes the middle 72 dp of a 108 dp adaptive foreground.
+     This inset keeps the V inside the safe area even on circular launchers. -->
+<inset xmlns:android="http://schemas.android.com/apk/res/android"
+    android:drawable="@drawable/ic_vv_mark"
+    android:inset="12.5%" />

@@ -1,0 +1,32 @@
+[package]
+name = "vibe-quic-core"
+version = "0.1.0"
+edition = "2024"
+description = "VSP/1 Single-UDP-Port QUIC Transport, PAKE Pairing, Adaptive Bitrate & RS-FEC Core for VV Remote"
+license = "LGPL-3.0"
+
+[dependencies]
+arc-swap = "1.7"
+bytes = "1"
+curve25519-dalek = "4.1"
+dashmap = "6.1"
+miniz_oxide = "0.8.9"
+once_cell = "1"
+prost = "0.13"
+quinn = { version = "0.11", default-features = false, features = ["runtime-tokio", "rustls-ring"] }
+quinn-proto = { version = "0.11", default-features = false, features = ["rustls-ring"] }
+rcgen = "0.12"
+ring = "0.17"
+rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12"] }
+rustls-pki-types = "1"
+serde = { version = "1.0", features = ["derive"] }
+serde_json = "1.0"
+sha2 = "0.10"
+tokio = { version = "1", features = ["rt", "rt-multi-thread", "net", "sync", "time", "macros", "io-util"] }
+url = "2.5"
+
+[target.'cfg(any(windows, target_os = "linux", target_os = "android"))'.dependencies]
+socket2 = "0.6"
+
+[dev-dependencies]
+tokio = { version = "1", features = ["full", "test-util"] }

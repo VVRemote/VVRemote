@@ -1,0 +1,812 @@
+//! Real VSP/1 Controller Network Operations (`controller_net.rs`, `< 500` lines):
+//! - Live UDP LAN Beacon Discovery (`vibe_quic_core::lan_discovery::discover_lan_hosts`) + Bootstrap Sync;
+//! - Clean-room Multi-STUN NAT Tier & Stride Prober (`nat_classify::classify_nat_samples`);
+//! - Real Multi-Sample Node RTT / Jitter / Loss Prober (`probe_stun_binding_sync_with_token`);
+//! - Live CPace PAKE & `vsp://pair` Enrollment Pairing (`VibeQuicClient::pair_with_*`);
+//! - Authenticated `VibeQuicClient` UTF-8 IME, Bidirectional Clipboard, and Chunked File Upload (`vsp.file.v1`);
+//! - Native OS Folder & Multi-File Picker Dialogs.
+
+use std::net::{IpAddr, SocketAddr, ToSocketAddrs, UdpSocket};
+use std::path::{Path, PathBuf};
+use std::process::Command;
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
+
+use serde::{Deserialize, Serialize};
+use serde_json::{Value, json};
+use sha2::Digest;
+use vibe_quic_core::channels::{
+    ImeTextMessage, VSP_IME_ACTION_COMMIT_UTF8,
+};
+use vibe_quic_core::controller_route::ControllerRoute;
+use vibe_quic_core::crypto_pair::{VibeIdentity, hex_decode_32, hex_encode};
+use vibe_quic_core::endpoint::VibeQuicClient;
+use vibe_quic_core::file_transfer::{StandaloneFileSession, upload_local_path_resumable};
+use vibe_quic_core::lan_discovery::DiscoveredLanHost;
+use vibe_quic_core::nat_classify::{NatMappingBehavior, NatStunSample, classify_nat_samples};
+use vibe_quic_core::net_policy::VspTraversalPolicy;
+use vibe_quic_core::phys_dns::resolve_first_endpoint_addr;
+use vibe_quic_core::stun_mux::{
+    PrflxProbePayload, current_vp01_time_slot, derive_prflx_punch_token,
+    encode_vsp_zero_amp_stun_request_stack, parse_stun_binding_response,
+    probe_stun_binding_sync_with_token,
+};
+
+use crate::fleet_discovery::{
+    FleetDeviceCard, FleetRouteBadge, NatDiagnosticsReport, RemoteAppTile, fold_self_host_in_fleet,
+};
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct PickedFileEntry {
+    pub path: String,
+    pub file_name: String,
+    pub size_bytes: u64,
+    pub size_label: String,
+}
+
+pub fn format_byte_size_label(bytes: u64) -> String {
+    if bytes >= 1024 * 1024 * 1024 {
+        format!("{:.2} GB", (bytes as f64) / (1024.0 * 1024.0 * 1024.0))
+    } else if bytes >= 1024 * 1024 {
+        format!("{:.1} MB", (bytes as f64) / (1024.0 * 1024.0))
+    } else if bytes >= 1024 {
+        format!("{:.1} KB", (bytes as f64) / 1024.0)
+    } else {
+        format!("{bytes} B")
+    }
+}
+
+/// Atomically verifies via the OS kernel whether `ip` belongs to ANY local interface on this machine
+/// (including loopback, Wi-Fi, Ethernet, WSL/Hyper-V, EasyTier, or Clash/Mihomo `198.18.0.1` TUN).
+pub fn is_ip_owned_by_local_machine(ip: IpAddr) -> bool {
+    if ip.is_loopback() || ip.is_unspecified() {
+        return true;
+    }
+    UdpSocket::bind((ip, 0)).is_ok()
+}
+
+pub fn is_endpoint_owned_by_local_machine(endpoint: &str, local_quic_port: u16) -> bool {
+    let trimmed = endpoint.trim();
+    if trimmed.is_empty() {
+        return false;
+    }
+    let Ok(addr) = resolve_first_endpoint_addr(trimmed) else {
+        return false;
+    };
+    let port_matches = if local_quic_port != 0 {
+        addr.port() == local_quic_port || addr.port() == 47999
+    } else {
+        addr.port() == 47999
+    };
+    port_matches && is_ip_owned_by_local_machine(addr.ip())
+}
+
+pub(crate) fn read_persisted_local_host_pubkey_fallback() -> String {
+    let candidates: Vec<PathBuf> = if cfg!(windows) {
+        let mut v = Vec::new();
+        if let Some(pd) = std::env::var_os("PROGRAMDATA") {
+            v.push(PathBuf::from(pd).join("VVRemote").join("host_daemon_state.json"));
+        } else {
+            v.push(PathBuf::from(r"C:\ProgramData\VVRemote\host_daemon_state.json"));
+        }
+        if let Some(ad) = std::env::var_os("APPDATA") {
+            v.push(PathBuf::from(ad).join("VVRemote").join("host_daemon_state.json"));
+        }
+        v
+    } else {
+        std::env::var_os("XDG_CONFIG_HOME")
+            .map(|p| PathBuf::from(p).join("vvremote").join("host_daemon_state.json"))
+            .or_else(|| {
+                std::env::var_os("HOME").map(|h| {
+                    PathBuf::from(h)
+                        .join(".config")
+                        .join("vvremote")
+                        .join("host_daemon_state.json")
+                })
+            })
+            .into_iter()
+            .collect()
+    };
+    for path in candidates {
+        let Ok(raw) = std::fs::read_to_string(&path) else { continue };
+        let Ok(val) = serde_json::from_str::<Value>(&raw) else { continue };
+        if let Some(fp) = val
+            .get("host_ed25519_pubkey_hex")
+            .and_then(Value::as_str)
+            .filter(|s| s.len() == 64 && s.chars().all(|c| c.is_ascii_hexdigit()))
+        {
+            return fp.to_ascii_lowercase();
+        }
+    }
+    String::new()
+}
+
+pub fn assemble_fleet(
+    local_host_ed25519_hex: &str,
+    local_quic_port: u16,
+    saved_hosts: &[FleetDeviceCard],
+    controller_identity: &VibeIdentity,
+    lan_found: Vec<DiscoveredLanHost>,
+) -> Vec<FleetDeviceCard> {
+    let effective_local_fp = if local_host_ed25519_hex.trim().len() == 64 {
+        local_host_ed25519_hex.trim().to_ascii_lowercase()
+    } else {
+        read_persisted_local_host_pubkey_fallback()
+    };
+    let ctrl_fp = hex_encode(&controller_identity.ed25519_pubkey);
+
+    let is_self_target = |fp: &str, endpoint: &str| -> bool {
+        (!effective_local_fp.is_empty() && fp.eq_ignore_ascii_case(&effective_local_fp))
+            || (!fp.is_empty() && fp.eq_ignore_ascii_case(&ctrl_fp))
+            || (endpoint.parse::<SocketAddr>().is_ok()
+                && is_endpoint_owned_by_local_machine(endpoint, local_quic_port))
+    };
+
+    let mut merged: Vec<FleetDeviceCard> = saved_hosts
+        .iter()
+        .filter(|c| !c.is_self_host && !is_self_target(&c.ed25519_pubkey_hex, &c.endpoint))
+        .cloned()
+        .collect();
+
+    for hit in lan_found {
+        let fp = hit.announcement.ed25519_pubkey_hex.to_ascii_lowercase();
+        // Never list this local machine itself inside the Remote Control device fleet.
+        if fp.len() != 64 || !fp.bytes().all(|c| c.is_ascii_hexdigit()) || is_self_target(&fp, &hit.endpoint) {
+            continue;
+        }
+        let existing_idx = merged.iter()
+            .position(|c| c.ed25519_pubkey_hex.eq_ignore_ascii_case(&fp))
+            .or_else(|| merged.iter().position(|c| c.ed25519_pubkey_hex.is_empty() && c.endpoint == hit.endpoint));
+        if let Some(idx) = existing_idx {
+            merged[idx].endpoint = hit.endpoint;
+            merged[idx].rtt_ms = hit.rtt_ms;
+            merged[idx].display_name = hit.announcement.host_name;
+            merged[idx].os_family = hit.announcement.os_family;
+            merged[idx].gpu_encoder = hit.announcement.gpu_encoder;
+            merged[idx].max_resolution = hit.announcement.max_resolution;
+            merged[idx].max_fps = hit.announcement.max_fps;
+            merged[idx].hdr10_capable = hit.announcement.hdr10_capable;
+            if merged[idx].ed25519_pubkey_hex.is_empty() {
+                merged[idx].ed25519_pubkey_hex = fp;
+            }
+            merged[idx].route_badge = FleetRouteBadge::LanDirect;
+        } else {
+            merged.push(FleetDeviceCard {
+                device_id: format!("lan-{}", &fp[..12]),
+                display_name: hit.announcement.host_name,
+                os_family: hit.announcement.os_family,
+                endpoint: hit.endpoint,
+                ed25519_pubkey_hex: fp,
+                route_badge: FleetRouteBadge::LanDirect,
+                rtt_ms: hit.rtt_ms,
+                gpu_encoder: hit.announcement.gpu_encoder,
+                max_resolution: hit.announcement.max_resolution,
+                max_fps: hit.announcement.max_fps,
+                hdr10_capable: hit.announcement.hdr10_capable,
+                paired: false,
+                is_self_host: false,
+                connectable: false,
+                apps: vec![RemoteAppTile {
+                    app_id: 1,
+                    title: crate::ui_language::full_desktop().into(),
+                    category: "desktop".into(),
+                    supports_hdr10: hit.announcement.hdr10_capable,
+                }],
+            });
+        }
+    }
+
+    let mut folded = fold_self_host_in_fleet(merged, &effective_local_fp);
+    folded.retain(|c| !c.is_self_host && !is_self_target(&c.ed25519_pubkey_hex, &c.endpoint));
+    use vibe_quic_core::controller_route::ControllerRoute;
+    if let Ok(proxy @ ControllerRoute::Socks5 { .. }) = ControllerRoute::current() {
+        for card in &mut folded {
+            // Preserve the LAN address even when a user explicitly sends it
+            // through the proxy. Never resolve hostnames on the UI path.
+            let effective = card.endpoint.parse().map_or(proxy, |addr| proxy.for_peer(addr));
+            if card.paired && matches!(effective, ControllerRoute::Socks5 { .. }) {
+                card.route_badge = FleetRouteBadge::Socks5;
+                card.rtt_ms = 0;
+            }
+        }
+    }
+    folded
+}
+
+fn detect_ipv6_global_connectivity() -> bool {
+    let Ok(sock) = UdpSocket::bind("[::]:0") else {
+        return false;
+    };
+    if sock.connect("[2606:4700:4700::1111]:53").is_err() {
+        return false;
+    }
+    sock.local_addr()
+        .map(|a| !a.ip().is_loopback() && !a.ip().is_unspecified())
+        .unwrap_or(false)
+}
+
+pub async fn probe_live_nat_diagnostics(mapped_wan_endpoint: &str) -> NatDiagnosticsReport {
+    let wan_copy = mapped_wan_endpoint.to_string();
+    tokio::task::spawn_blocking(move || {
+        let ipv6_ok = detect_ipv6_global_connectivity();
+        let stun_hosts = ["stun.cloudflare.com:3478", "stun.l.google.com:19302"];
+        let mut samples = Vec::new();
+        let mut observed_wan = String::new();
+
+        let bind_addr = vibe_quic_core::lan_discovery::detect_primary_lan_ipv4()
+            .map(|ip| SocketAddr::from((ip, 0)))
+            .unwrap_or_else(|| "0.0.0.0:0".parse().unwrap());
+        if let Ok(sock) = UdpSocket::bind(bind_addr) {
+            let _ = sock.set_read_timeout(Some(Duration::from_millis(280)));
+            let local_sa = sock
+                .local_addr()
+                .unwrap_or_else(|_| "0.0.0.0:0".parse().unwrap());
+            for (idx, host) in stun_hosts.iter().enumerate() {
+                let Some(server_sa) = host
+                    .to_socket_addrs()
+                    .ok()
+                    .and_then(|mut it| {
+                        it.find(|a| match a.ip() {
+                            IpAddr::V4(v4) => {
+                                let o = v4.octets();
+                                // Never send binary STUN UDP frames into Clash/Mihomo Fake-IP (`198.18.0.0/15`) or loopback!
+                                !v4.is_loopback()
+                                    && !v4.is_private()
+                                    && !(o[0] == 198 && (o[1] == 18 || o[1] == 19))
+                                    && !(o[0] == 100 && (64..=127).contains(&o[1]))
+                            }
+                            IpAddr::V6(_) => false,
+                        })
+                    })
+                else {
+                    continue;
+                };
+                let mut tx_id = [0u8; 12];
+                let nanos = SystemTime::now()
+                    .duration_since(UNIX_EPOCH)
+                    .unwrap_or_default()
+                    .as_nanos();
+                tx_id[..8].copy_from_slice(&(nanos as u64).to_le_bytes());
+                tx_id[8..12].copy_from_slice(&(idx as u32 + 1).to_le_bytes());
+
+                let mut req = [0u8; VspTraversalPolicy::STUN_MAX_PRFLX_RESPONSE_BYTES];
+                let req_len = encode_vsp_zero_amp_stun_request_stack(
+                    &tx_id,
+                    PrflxProbePayload {
+                        punch_token: 0,
+                        role: 0,
+                        flags: 1,
+                        wave_seq: idx as u16,
+                    },
+                    &mut req,
+                );
+                if sock.send_to(&req[..req_len], server_sa).is_ok() {
+                    let mut rbuf = [0u8; 256];
+                    if let Ok((n, from)) = sock.recv_from(&mut rbuf)
+                        && from.ip() == server_sa.ip()
+                        && let Some((mapped, _)) = parse_stun_binding_response(&rbuf[..n], &tx_id)
+                    {
+                        if observed_wan.is_empty() {
+                            observed_wan = mapped.to_string();
+                        }
+                        samples.push(NatStunSample {
+                            probe_idx: idx as u16,
+                            local_addr: local_sa,
+                            server_addr: server_sa,
+                            mapped_addr: mapped,
+                        });
+                    }
+                }
+            }
+        }
+
+        let behavior = classify_nat_samples(&samples);
+        let (tier_code, tier_label, stride, strategy) = match behavior {
+            NatMappingBehavior::OpenInternet => (
+                1,
+                crate::ui_language::open_nat().to_string(),
+                0i16,
+                crate::ui_language::open_direct().to_string(),
+            ),
+            NatMappingBehavior::EndpointIndependentCone => (
+                2,
+                crate::ui_language::cone_nat().to_string(),
+                0i16,
+                crate::ui_language::cone_direct().to_string(),
+            ),
+            NatMappingBehavior::SymmetricLinearInc { stride } => (
+                3,
+                crate::ui_language::increment_nat(&stride),
+                stride as i16,
+                crate::ui_language::increment_hint(&stride),
+            ),
+            NatMappingBehavior::SymmetricLinearDec { stride } => (
+                4,
+                crate::ui_language::decrement_nat(&stride),
+                -(stride as i16),
+                crate::ui_language::decrement_hint(&stride),
+            ),
+            NatMappingBehavior::SymmetricRandom => (
+                5,
+                crate::ui_language::random_nat().to_string(),
+                0i16,
+                crate::ui_language::random_hint().to_string(),
+            ),
+            NatMappingBehavior::UdpBlocked => (
+                6,
+                crate::ui_language::stun_timeout().to_string(),
+                0i16,
+                crate::ui_language::lan_available().to_string(),
+            ),
+        };
+
+        let upnp_pcp_status = if !wan_copy.is_empty() {
+            crate::ui_language::gateway_endpoint(&wan_copy)
+        } else if !observed_wan.is_empty() {
+            crate::ui_language::stun_endpoint(&observed_wan)
+        } else {
+            crate::ui_language::no_mapping().to_string()
+        };
+
+        NatDiagnosticsReport {
+            nat_tier_code: tier_code,
+            nat_tier_label: tier_label,
+            detected_port_stride: stride,
+            punch_strategy: strategy,
+            upnp_pcp_status,
+            ipv6_global_available: ipv6_ok,
+        }
+    })
+    .await
+    .unwrap_or_else(|_| NatDiagnosticsReport {
+        nat_tier_code: 6,
+        nat_tier_label: crate::ui_language::nat_failed().into(),
+        detected_port_stride: 0,
+        punch_strategy: crate::ui_language::lan().into(),
+        upnp_pcp_status: crate::ui_language::unknown().into(),
+        ipv6_global_available: false,
+    })
+}
+
+pub async fn probe_fleet_nodes_live(
+    targets: Vec<FleetDeviceCard>,
+    controller_identity: VibeIdentity,
+    interface_index: Option<u32>,
+) -> Vec<Value> {
+    tokio::task::spawn_blocking(move || {
+        let mut results = Vec::with_capacity(targets.len());
+        let slot = current_vp01_time_slot();
+
+        for card in targets {
+            let mut token = 0u64;
+            if let Ok(host_pk) = hex_decode_32(&card.ed25519_pubkey_hex)
+                && let Some(sec) = controller_identity.derive_static_pair_punch_secret(&host_pk)
+            {
+                token = derive_prflx_punch_token(&sec, slot);
+            }
+
+            let samples_total = 3usize;
+            let mut rtts_ms: Vec<f64> = Vec::with_capacity(samples_total);
+            for _ in 0..samples_total {
+                if let Ok(outcome) = probe_stun_binding_sync_with_token(
+                    &card.endpoint,
+                    interface_index,
+                    token,
+                    Duration::from_millis(240),
+                ) {
+                    rtts_ms.push((outcome.rtt_us as f64) / 1000.0);
+                }
+            }
+
+            let received = rtts_ms.len();
+            let loss_pct =
+                (((samples_total - received) as f64) / (samples_total as f64) * 100.0).round();
+            let (avg_rtt_ms, jitter_ms) = if received == 0 {
+                (0u32, 0.0f64)
+            } else {
+                let sum: f64 = rtts_ms.iter().sum();
+                let mean = sum / (received as f64);
+                let mut diff_sum = 0.0f64;
+                for w in rtts_ms.windows(2) {
+                    diff_sum += (w[1] - w[0]).abs();
+                }
+                let jit = if received > 1 {
+                    diff_sum / ((received - 1) as f64)
+                } else {
+                    0.0
+                };
+                (
+                    (mean.round() as u32).max(1),
+                    (jit * 10.0).round() / 10.0,
+                )
+            };
+
+            results.push(json!({
+                "device_id": card.device_id,
+                "display_name": card.display_name,
+                "endpoint": card.endpoint,
+                "reachable": received > 0,
+                "rtt_ms": avg_rtt_ms,
+                "jitter_ms": jitter_ms,
+                "loss_pct": loss_pct,
+            }));
+        }
+        results
+    })
+    .await
+    .unwrap_or_default()
+}
+
+pub async fn pair_with_remote_vsp_host(
+    endpoint_or_uri: &str,
+    pin_or_uri: &str,
+    controller_identity: &VibeIdentity,
+    device_uuid: &str,
+    device_name: &str,
+) -> Result<FleetDeviceCard, String> {
+    let ep_trim = endpoint_or_uri.trim();
+    let pin_trim = pin_or_uri.trim();
+
+    let (server_pk, resolved_endpoint) = if pin_trim.starts_with("vsp://") || ep_trim.starts_with("vsp://") {
+        let uri = if pin_trim.starts_with("vsp://") {
+            pin_trim
+        } else {
+            ep_trim
+        };
+        let parsed = vibe_quic_core::pake_pair::EnrollmentUri::parse(uri)?;
+        let pk = VibeQuicClient::pair_with_enrollment_uri(
+            uri,
+            controller_identity,
+            device_uuid,
+            device_name,
+        )
+        .await?;
+        (pk, parsed.host_addr)
+    } else {
+        let digits: String = pin_trim.chars().filter(|c| c.is_ascii_digit()).collect();
+        if digits.len() != 6 {
+            return Err(crate::ui_language::pin_or_key().into());
+        }
+        let addr = resolve_first_endpoint_addr(ep_trim)
+            .map_err(|e| crate::ui_language::bad_address(&e))?;
+        if !vibe_quic_core::pake_pair::is_strict_physical_lan_source(addr) {
+            return Err(crate::ui_language::remote_requires_key().into());
+        }
+        let wait_pin = format!("wait:{digits}");
+        let pk = VibeQuicClient::pair_with_server(
+            addr,
+            controller_identity,
+            device_uuid,
+            device_name,
+            &wait_pin,
+        )
+        .await?;
+        (pk, ep_trim.to_string())
+    };
+
+    let server_fp = hex_encode(&server_pk);
+    let addr = resolve_first_endpoint_addr(&resolved_endpoint)?;
+    let started = Instant::now();
+    let client = VibeQuicClient::connect_pinned(addr, controller_identity, server_pk).await?;
+    let rtt_ms = (started.elapsed().as_millis() as u32).max(1);
+    let boot = client.fetch_bootstrap("").await?;
+    let _ = client.send_graceful_teardown().await;
+
+    let apps: Vec<RemoteAppTile> = if boot.apps.is_empty() {
+        vec![RemoteAppTile {
+            app_id: 1,
+            title: crate::ui_language::full_desktop().into(),
+            category: "desktop".into(),
+            supports_hdr10: false,
+        }]
+    } else {
+        boot.apps
+            .into_iter()
+            .map(|a| RemoteAppTile {
+                app_id: a.app_id,
+                title: a.title,
+                category: if a.app_id == 1 {
+                    "desktop".into()
+                } else {
+                    "app".into()
+                },
+                supports_hdr10: a.hdr_supported,
+            })
+            .collect()
+    };
+
+    Ok(FleetDeviceCard {
+        device_id: format!("paired-{}", &server_fp[..12]),
+        display_name: if boot.host_name.trim().is_empty() {
+            format!("VSP Host ({resolved_endpoint})")
+        } else {
+            boot.host_name
+        },
+        os_family: "windows".into(),
+        endpoint: resolved_endpoint,
+        ed25519_pubkey_hex: server_fp,
+        route_badge: FleetRouteBadge::LanDirect,
+        rtt_ms,
+        gpu_encoder: crate::ui_language::hardware_encoder().into(),
+        max_resolution: "3840x2160".into(),
+        max_fps: 120,
+        hdr10_capable: apps.iter().any(|a| a.supports_hdr10),
+        paired: true,
+        is_self_host: false,
+        connectable: true,
+        apps,
+    })
+}
+
+async fn connect_authenticated_helper(
+    endpoint: &str,
+    pinned_ed25519_hex: &str,
+    controller_identity: &VibeIdentity,
+) -> Result<VibeQuicClient, String> {
+    let pk = hex_decode_32(pinned_ed25519_hex)
+        .map_err(|_| crate::ui_language::untrusted().to_string())?;
+    let addr: SocketAddr = resolve_first_endpoint_addr(endpoint)
+        .map_err(|e| crate::ui_language::resolve_failure(&endpoint, &e))?;
+    tokio::time::timeout(
+        Duration::from_millis(2500),
+        VibeQuicClient::connect_pinned(addr, controller_identity, pk),
+    )
+    .await
+    .map_err(|_| crate::ui_language::host_timeout(&endpoint))?
+}
+
+pub async fn send_ime_to_remote_host(
+    endpoint: &str,
+    pinned_ed25519_hex: &str,
+    text: &str,
+    controller_identity: &VibeIdentity,
+) -> Result<usize, String> {
+    if text.is_empty() {
+        return Err(crate::ui_language::empty_text().into());
+    }
+    let client = connect_authenticated_helper(endpoint, pinned_ed25519_hex, controller_identity).await?;
+    let msg = ImeTextMessage {
+        action: VSP_IME_ACTION_COMMIT_UTF8,
+        text_utf8: text.to_string(),
+        cursor_char_offset: text.chars().count() as i32,
+        delete_before_chars: 0,
+        track_id: 0,
+    };
+    client.send_ime_utf8(&msg).await?;
+    tokio::time::sleep(Duration::from_millis(40)).await;
+    let _ = client.send_graceful_teardown().await;
+    Ok(text.len())
+}
+
+async fn transfer_clipboard(
+    endpoint: &str, pinned: &str, identity: &VibeIdentity, text: Option<&str>,
+) -> Result<Option<String>, String> {
+    let peer = hex_decode_32(pinned).map_err(|_| crate::ui_language::pair_host())?;
+    let route = vibe_quic_core::controller_route::ControllerRoute::current()?;
+    let target = endpoint.to_string();
+    let addr = tokio::task::spawn_blocking(move || resolve_first_endpoint_addr(&target))
+        .await.map_err(|e| e.to_string())??;
+    tokio::time::timeout(Duration::from_secs(7),
+        VibeQuicClient::transfer_clipboard_once(addr, identity, peer, route, text))
+        .await.map_err(|_| crate::ui_language::clipboard_timeout())?
+        .map_err(|_| crate::ui_language::clipboard_invalid().to_string())
+}
+
+pub async fn push_clipboard_to_remote_host(
+    endpoint: &str, pinned_ed25519_hex: &str, text: &str, controller_identity: &VibeIdentity,
+) -> Result<(), String> {
+    transfer_clipboard(endpoint, pinned_ed25519_hex, controller_identity, Some(text)).await.map(drop)
+}
+
+pub async fn pull_clipboard_from_remote_host(
+    endpoint: &str, pinned_ed25519_hex: &str, controller_identity: &VibeIdentity,
+) -> Result<String, String> {
+    transfer_clipboard(endpoint, pinned_ed25519_hex, controller_identity, None).await?
+        .ok_or_else(|| crate::ui_language::clipboard_empty().into())
+}
+
+pub async fn upload_file_to_remote_host(
+    endpoint: &str,
+    pinned_ed25519_hex: &str,
+    source_path: &str,
+    controller_identity: &VibeIdentity,
+) -> Result<Value, String> {
+    let _ = sha2::Sha256::digest([]);
+    let path = Path::new(source_path);
+    let meta = tokio::fs::symlink_metadata(path)
+        .await
+        .map_err(|e| crate::ui_language::source_error(&source_path, &e))?;
+    if meta.file_type().is_symlink() {
+        return Err(crate::ui_language::symlink().into());
+    }
+    if !meta.is_file() && !meta.is_dir() {
+        return Err(crate::ui_language::not_file(&source_path));
+    }
+    let file_name = path
+        .file_name()
+        .and_then(|n| n.to_str())
+        .unwrap_or("upload")
+        .to_string();
+
+    let pk = hex_decode_32(pinned_ed25519_hex)
+        .map_err(|_| crate::ui_language::pair_first().to_string())?;
+    let addr: SocketAddr = resolve_first_endpoint_addr(endpoint)
+        .map_err(|e| crate::ui_language::resolve_failure(&endpoint, &e))?;
+    let route = ControllerRoute::current()?;
+    let session = tokio::time::timeout(
+        Duration::from_millis(3500),
+        StandaloneFileSession::connect(addr, controller_identity, pk, route),
+    )
+    .await
+    .map_err(|_| crate::ui_language::host_timeout(&endpoint))??;
+
+    let started = Instant::now();
+    let res = upload_local_path_resumable(
+        &session.connection,
+        session.pacing.clone(),
+        path,
+        "",
+    )
+    .await;
+    session.close();
+    let (total_bytes, file_count, _) = res?;
+
+    let elapsed_sec = started.elapsed().as_secs_f64().max(0.001);
+    let mbps = ((total_bytes as f64) / (1024.0 * 1024.0)) / elapsed_sec;
+    let size_label = if meta.is_dir() {
+        crate::ui_language::item_count(format_byte_size_label(total_bytes), &file_count)
+    } else {
+        format_byte_size_label(total_bytes)
+    };
+
+    Ok(json!({
+        "ok": true,
+        "transfer_id": SystemTime::now().duration_since(UNIX_EPOCH).unwrap_or_default().as_micros() as u64,
+        "file_name": file_name,
+        "bytes_sent": total_bytes,
+        "size_label": size_label,
+        "throughput_mb_s": (mbps * 10.0).round() / 10.0,
+    }))
+}
+
+pub async fn pick_native_folder_for_transfer() -> Option<PickedFileEntry> {
+    let dir = pick_native_directory_dialog(String::new()).await?;
+    let name = Path::new(&dir)
+        .file_name()
+        .and_then(|n| n.to_str())
+        .filter(|s| !s.is_empty())
+        .unwrap_or(&dir)
+        .to_string();
+    Some(PickedFileEntry {
+        path: dir,
+        file_name: name,
+        size_bytes: 0,
+        size_label: crate::ui_language::folder().into(),
+    })
+}
+
+pub async fn pick_native_directory_dialog(initial_dir: String) -> Option<String> {
+    tokio::task::spawn_blocking(move || {
+        #[cfg(windows)]
+        {
+            use std::os::windows::process::CommandExt;
+            const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+            let escaped = initial_dir.replace('\'', "''");
+            let script = format!(
+                "Add-Type -AssemblyName System.Windows.Forms; \
+                 $d = New-Object System.Windows.Forms.FolderBrowserDialog; \
+                 $d.Description = $env:VVREMOTE_DIALOG_TITLE; \
+                 if ('{escaped}' -ne '' -and (Test-Path '{escaped}')) {{ $d.SelectedPath = '{escaped}' }}; \
+                 if ($d.ShowDialog() -eq [System.Windows.Forms.DialogResult]::OK) {{ \
+                   [Console]::OutputEncoding = [System.Text.Encoding]::UTF8; \
+                   Write-Output $d.SelectedPath \
+                 }}"
+            );
+            let out = Command::new("powershell")
+                .env("VVREMOTE_DIALOG_TITLE", crate::ui_language::download_dialog())
+                .args(["-NoProfile", "-Sta", "-Command", &script])
+                .creation_flags(CREATE_NO_WINDOW)
+                .output()
+                .ok()?;
+            let s = String::from_utf8_lossy(&out.stdout).trim().to_string();
+            (!s.is_empty()).then_some(s)
+        }
+        #[cfg(not(windows))]
+        {
+            let mut cmd = Command::new("zenity");
+            cmd.args(["--file-selection", "--directory", "--title", crate::ui_language::download_dialog()]);
+            if !initial_dir.trim().is_empty() {
+                cmd.arg(format!("--filename={}/", initial_dir.trim()));
+            }
+            let out = cmd.output().ok()?;
+            if !out.status.success() {
+                return None;
+            }
+            let s = String::from_utf8_lossy(&out.stdout).trim().to_string();
+            (!s.is_empty()).then_some(s)
+        }
+    })
+    .await
+    .ok()
+    .flatten()
+}
+
+pub async fn pick_native_files_dialog() -> Vec<PickedFileEntry> {
+    tokio::task::spawn_blocking(move || {
+        let raw_paths: Vec<String> = {
+            #[cfg(windows)]
+            {
+                use std::os::windows::process::CommandExt;
+                const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+                let script = "Add-Type -AssemblyName System.Windows.Forms; \
+                    $d = New-Object System.Windows.Forms.OpenFileDialog; \
+                    $d.Multiselect = $true; \
+                    $d.Title = $env:VVREMOTE_DIALOG_TITLE; \
+                    if ($d.ShowDialog() -eq [System.Windows.Forms.DialogResult]::OK) { \
+                      [Console]::OutputEncoding = [System.Text.Encoding]::UTF8; \
+                      $d.FileNames | ForEach-Object { Write-Output $_ } \
+                    }";
+                Command::new("powershell")
+                    .env("VVREMOTE_DIALOG_TITLE", crate::ui_language::upload_dialog())
+                    .args(["-NoProfile", "-Sta", "-Command", script])
+                    .creation_flags(CREATE_NO_WINDOW)
+                    .output()
+                    .ok()
+                    .map(|o| {
+                        String::from_utf8_lossy(&o.stdout)
+                            .lines()
+                            .map(str::trim)
+                            .filter(|s| !s.is_empty())
+                            .map(str::to_owned)
+                            .collect()
+                    })
+                    .unwrap_or_default()
+            }
+            #[cfg(not(windows))]
+            {
+                Command::new("zenity")
+                    .args([
+                        "--file-selection",
+                        "--multiple",
+                        "--separator=\n",
+                        "--title", crate::ui_language::upload_dialog(),
+                    ])
+                    .output()
+                    .ok()
+                    .filter(|o| o.status.success())
+                    .map(|o| {
+                        String::from_utf8_lossy(&o.stdout)
+                            .lines()
+                            .map(str::trim)
+                            .filter(|s| !s.is_empty())
+                            .map(str::to_owned)
+                            .collect()
+                    })
+                    .unwrap_or_default()
+            }
+        };
+
+        raw_paths
+            .into_iter()
+            .filter_map(|p| {
+                let meta = std::fs::metadata(&p).ok()?;
+                if !meta.is_file() {
+                    return None;
+                }
+                let name = Path::new(&p)
+                    .file_name()
+                    .and_then(|n| n.to_str())
+                    .unwrap_or("file.bin")
+                    .to_string();
+                let sz = meta.len();
+                Some(PickedFileEntry {
+                    path: p,
+                    file_name: name,
+                    size_bytes: sz,
+                    size_label: format_byte_size_label(sz),
+                })
+            })
+            .collect()
+    })
+    .await
+    .unwrap_or_default()
+}

@@ -1,0 +1,2610 @@
+{
+  "ui": {
+    "app": {
+      "connecting": "正在连接宿主机…",
+      "skip_to_content": "跳转到主要内容"
+    },
+    "application": {
+      "actions": {
+        "addPrep": "添加准备命令",
+        "back": "返回应用库",
+        "returnToLibrary": "返回应用库",
+        "save": "保存应用",
+        "saving": "正在保存",
+        "tryAgain": "重试"
+      },
+      "advanced": {
+        "description": "可选的启动、显示器、自动化与兼容性控制项；未修改的既有配置将原样保留。",
+        "summary": "自定义启动、显示与兼容性策略"
+      },
+      "alerts": {
+        "correctFields": "请修正高亮标记的字段",
+        "expertDescription": "在此处移除属性会将其从已保存的应用配置中删除；上方可视化字段始终优先于同名键。",
+        "expertTitle": "专家级配置",
+        "prepAttention": "准备命令需要检查",
+        "saveFailed": "保存失败",
+        "unavailable": "应用不可用"
+      },
+      "compatibility": {
+        "title": "兼容性与状态钩子命令",
+        "description": "针对此应用单独覆盖启动行为与会话状态命令。",
+        "default": "使用宿主机默认值",
+        "addState": "添加状态命令",
+        "resume": "恢复会话时执行命令",
+        "pause": "暂停会话时执行命令"
+      },
+      "cover": {
+        "alt": "{name} 封面",
+        "unavailable": "配置的封面不可用",
+        "unavailableLabel": "{name} 封面不可用"
+      },
+      "coverPicker": {
+        "action": "查找封面",
+        "description": "从匹配的 IGDB 搜索结果中选择游戏封面。",
+        "empty": "未找到匹配的封面，请尝试调整应用名称后重新搜索。",
+        "errorTitle": "封面选择不可用",
+        "playniteTitle": "此操作将同步更新 Playnite 元数据",
+        "playniteUpdateError": "Vibepollo 已下载封面，但无法替换 Playnite 中该游戏的封面元数据。",
+        "playniteWarning": "在此处选择封面会直接替换 Playnite 中该游戏的封面图片。",
+        "pathDisclosure": "高级：自定义封面图片路径",
+        "providerHelp": "直接选择替换封面，无需暴露平台托管的内部文件路径。",
+        "searchAction": "搜索",
+        "searchError": "Vibepollo 无法搜索封面图。",
+        "searchLabel": "搜索游戏封面图",
+        "searchPlaceholder": "输入游戏名称搜索封面",
+        "select": "使用 {name} 的封面",
+        "title": "选择封面图",
+        "uploadError": "Vibepollo 无法下载并处理所选封面。"
+      },
+      "delete": {
+        "action": "删除应用",
+        "busy": "正在删除",
+        "dialogDescription": "此操作会将该应用从所有串流客户端列表中移除，但不会删除宿主机磁盘上的游戏文件。",
+        "dialogTitle": "确认删除 {name}？",
+        "errorTitle": "删除失败",
+        "fallbackName": "应用",
+        "sectionDescription": "从串流应用库中移除此条目，磁盘上的可执行文件与封面文件将保留。",
+        "sectionTitle": "删除应用"
+      },
+      "errors": {
+        "delete": "无法删除此应用。",
+        "load": "无法加载此应用。",
+        "missingUuid": "此应用缺少 UUID 唯一标识。",
+        "notFound": "请求的应用已不存在。",
+        "save": "无法保存此应用。"
+      },
+      "fields": {
+        "advanced": {
+          "help": "除非在此修改，服务端未知扩展字段将原样保留。",
+          "label": "附加服务端字段"
+        },
+        "autoDetach": {
+          "description": "启动后不将主命令生命周期绑定到当前串流会话。",
+          "label": "自动分离进程"
+        },
+        "command": {
+          "arrayHelp": "每行填写一个参数或命令项，保留服务端数组结构。",
+          "help": "可执行文件路径及可选启动参数。",
+          "placeholder": "C:/Games/Example/game.exe"
+        },
+        "configOverrides": {
+          "help": "请输入顶层为对象的合法 JSON。",
+          "label": "配置覆盖 JSON 对象"
+        },
+        "detached": {
+          "help": "每一非空行都会作为独立于主命令的后台进程启动。",
+          "placeholder": "每行一条后台命令"
+        },
+        "displayAction": {
+          "description": "控制 Vibepollo 应用目标显示器布局的策略强度。",
+          "label": "显示器准备动作"
+        },
+        "displayLayout": {
+          "description": "选择虚拟显示器接入物理桌面的拓扑方式。",
+          "label": "桌面拼接布局"
+        },
+        "displayMode": {
+          "description": "选择为每台客户端分配独立虚拟屏或共享同一虚拟屏。",
+          "label": "虚拟显示器模式"
+        },
+        "displayOutput": {
+          "label": "指定显示输出设备覆盖"
+        },
+        "elevated": {
+          "description": "以管理员提权身份启动此应用。",
+          "label": "以管理员权限运行"
+        },
+        "excludePrep": {
+          "description": "仅执行此应用专属的准备命令，跳过全局准备命令。",
+          "label": "排除全局准备命令"
+        },
+        "exitTimeout": {
+          "description": "强制结束进程前等待应用优雅退出的秒数。"
+        },
+        "frameMode": {
+          "label": "帧生成（插帧）模式"
+        },
+        "frameProvider": {
+          "label": "帧生成提供方"
+        },
+        "gen1Fix": {
+          "description": "启用第一代帧生成画面捕获兼容修复。",
+          "label": "第一代插帧捕获修复"
+        },
+        "gen2Fix": {
+          "description": "启用第二代帧生成画面捕获兼容修复。",
+          "label": "第二代插帧捕获修复"
+        },
+        "iconPath": {
+          "label": "客户端图标路径"
+        },
+        "imagePath": {
+          "help": "自定义封面需为不超过 16 MiB 的可读 PNG 图片（仅修改后缀名不会转换格式）。保存应用后刷新封面预览。",
+          "label": "封面图片路径",
+          "placeholder": "C:/path/to/cover.png"
+        },
+        "limiterFix": {
+          "description": "应用针对该游戏的帧率限制器兼容修正。",
+          "label": "插帧限帧器修正"
+        },
+        "losslessDelay": {
+          "help": "启动游戏后延迟多少秒再注入 Lossless Scaling。",
+          "label": "启动延迟（秒）"
+        },
+        "losslessEnabled": {
+          "description": "为此应用自动启动并托管 Lossless Scaling。",
+          "label": "启用 Lossless Scaling"
+        },
+        "losslessFramegen": {
+          "description": "启用 Lossless Scaling 帧生成通道。",
+          "label": "Lossless Scaling 帧生成"
+        },
+        "losslessRtss": {
+          "label": "RTSS 帧率上限"
+        },
+        "losslessTarget": {
+          "label": "目标输出帧率"
+        },
+        "name": {
+          "help": "输入自定义应用名称，或直接从已集成的游戏库中选择。",
+          "label": "应用或集成游戏名称"
+        },
+        "output": {
+          "label": "日志输出文件标识"
+        },
+        "uuid": {
+          "help": "服务端持久化唯一标识符，不可在此编辑。",
+          "label": "UUID"
+        },
+        "virtualScreen": {
+          "description": "启动此应用时请求创建专属虚拟显示器。",
+          "label": "使用虚拟屏幕"
+        },
+        "waitAll": {
+          "description": "保持会话活动直至所有已启动子进程全部退出。",
+          "label": "等待全部进程退出"
+        }
+      },
+      "framegenHealth": {
+        "appOutputNotFound": "未找到所配置的显示输出设备，自检不会误检其他显示器。",
+        "captureAutoUnknown": "捕获方式设为自动，当前表单无法静态判定最终显示路径。",
+        "captureConfigured": "已选择 {capture}；若该游戏依赖特定捕获后端，请在实际串流时核实。",
+        "configured": "已配置",
+        "displayTargetLabel": "显示目标",
+        "displayTargetUnknown": "当前宿主机配置未明确显示目标，建议串流前检查虚拟显示器模式。",
+        "gameProvidedVirtualCapture": "虚拟屏下的游戏原生帧生成会在串流启动时自动切换为 Windows Graphics Capture。",
+        "physicalCaptureDdx": "物理显示器已选择 Desktop Duplication，实际串流时将动态决定插帧节拍。",
+        "physicalCaptureDefault": "未显式指定捕获方式时，物理显示器帧生成默认采用 Desktop Duplication。",
+        "physicalDisplayConfigured": "该显示器最高上报 {hz} Hz；实际所需的插帧刷新率将在串流时根据客户端帧率自动协商。",
+        "physicalDisplayCapabilitiesOnly": "该显示器 EDID 上报了以下刷新率能力，最终目标仍取决于客户端请求帧率。",
+        "physicalDisplayLabel": "物理显示器配置",
+        "refreshCapabilitiesTitle": "已上报刷新率能力",
+        "refreshCapability": "{hz} Hz：{status}",
+        "rtssOptional": "当前帧生成模式下 RTSS 为可选项（游戏原生插帧或 NVIDIA 插帧无需依赖 RTSS）。",
+        "virtualCaptureDdx": "当前显式选择了 Desktop Duplication，但虚拟显示器在此插帧模式下需要 Windows Graphics Capture。",
+        "virtualDisplayConfigured": "此应用已配置请求虚拟显示器，其驱动实例与刷新率将在启动时动态创建。",
+        "virtualDisplayLabel": "虚拟显示器配置"
+      },
+      "loading": "正在加载应用…",
+      "options": {
+        "currentValue": "当前值：{value}",
+        "displayAction": {
+          "disabled": "不托管显示器",
+          "ensureActive": "确保目标显示器已激活",
+          "ensureOnly": "仅保留目标显示器输出",
+          "ensurePrimary": "确保目标显示器为主屏",
+          "verify": "仅校验显示状态"
+        },
+        "displayLayout": {
+          "exclusive": "仅虚拟显示器（独占）",
+          "extended": "扩展桌面",
+          "extendedIsolated": "扩展桌面并启用客户端光标隔离",
+          "extendedPrimary": "扩展桌面并将虚拟屏设为主屏",
+          "extendedPrimaryIsolated": "虚拟主屏并启用隔离"
+        },
+        "displayMode": {
+          "perClient": "每客户端独立虚拟屏",
+          "shared": "多客户端共享虚拟屏"
+        },
+        "frameMode": {
+          "game": "游戏内原生提供",
+          "lossless": "Lossless Scaling",
+          "nvidia": "NVIDIA Smooth Motion",
+          "off": "关闭"
+        },
+        "frameProvider": {
+          "game": "游戏内原生帧生成",
+          "lossless": "Lossless Scaling",
+          "nvidia": "NVIDIA Smooth Motion"
+        },
+        "hostDefault": "使用宿主机默认设置",
+        "profile": {
+          "custom": "自定义配置",
+          "recommended": "推荐配置"
+        }
+      },
+      "page": {
+        "addDescription": "向串流库添加新的可启动应用或桌面。",
+        "addTitle": "添加应用",
+        "editDescription": "配置此应用的启动命令、显示策略与串流参数。",
+        "fallbackTitle": "应用详情"
+      },
+      "rtxHdr": {
+        "calibration": {
+          "description": "单独微调此应用的 HDR 色调映射，而不沿用 NVIDIA 全局配置或宿主机默认值。",
+          "overrideDescription": "开启后对此应用使用下方专属校准参数；关闭则继承检测到的 NVIDIA 配置或宿主机默认值。",
+          "overrideLabel": "启用应用专属 HDR 校准",
+          "reset": "重置校准参数",
+          "title": "独立色彩与亮度校准"
+        },
+        "description": "控制此应用如何启用 RTX HDR 并独立调节色调映射，不影响其他游戏。",
+        "live": {
+          "applied": "已实时应用到当前串流",
+          "applying": "正在实时生效…",
+          "error": "实时更新失败",
+          "failureTitle": "实时校准更新失败",
+          "hint": "当此应用正在串流时，校准改动会在短暂防抖后实时生效；点击保存即可持久化到后续会话。",
+          "queued": "等待下发…"
+        },
+        "modeLabel": "此应用的 RTX HDR 策略",
+        "modes": {
+          "disabled": {
+            "description": "即使宿主机或客户端请求开启，也对此应用强制关闭 RTX HDR。",
+            "label": "对此应用禁用"
+          },
+          "enabled": {
+            "description": "将此应用的 SDR 画面实时转换为 HDR 输出，同时保持源显示器为 SDR。",
+            "label": "对此应用启用"
+          },
+          "inherit": {
+            "description": "跟随宿主机与客户端的运行时默认策略。",
+            "label": "使用宿主机默认策略"
+          }
+        },
+        "title": "RTX HDR 校准",
+        "liveHint": "当此应用正在串流时，校准改动会在短暂防抖后实时生效；点击保存即可持久化到后续会话。"
+      },
+      "playnite": {
+        "browse": "浏览 Playnite 游戏",
+        "empty": "没有匹配该名称的已安装 Playnite 游戏。",
+        "linkedHelp": "此条目将通过关联的 Playnite 游戏直接启动。",
+        "loadFailed": "无法加载 Playnite 游戏，请确认 Playnite 插件已安装并处于活动状态。",
+        "loading": "正在加载 Playnite 游戏库…",
+        "resultsLabel": "匹配的 Playnite 游戏",
+        "unavailable": "Playnite 游戏搜索不可用（插件未安装或未激活）。",
+        "useCustom": "改用自定义可执行程序"
+      },
+      "gamePicker": {
+        "browse": "浏览本地游戏库",
+        "resultsLabel": "来自本地游戏库的游戏",
+        "loading": "正在扫描游戏库…",
+        "empty": "游戏库中没有匹配项。",
+        "library": "启动平台"
+      },
+      "providers": {
+        "managed": "由 {provider} 托管"
+      },
+      "steam": {
+        "browse": "浏览 Steam 游戏",
+        "editNotice": "Vibepollo 根据 Steam 元数据自动维护此游戏的核心启动参数；仍可在“高级启动控制”中配置准备命令与后台命令。",
+        "empty": "没有匹配该名称的已安装 Steam 游戏。",
+        "loadFailed": "无法读取 Steam 游戏列表，请检查 Steam 安装目录与库文件权限。",
+        "loading": "正在加载 Steam 游戏…",
+        "linkedHelp": "此条目已关联至 Steam 游戏。",
+        "resultsLabel": "匹配的 Steam 游戏",
+        "unavailable": "未检测到 Steam 或无法读取其库目录，Steam 游戏搜索暂不可用。",
+        "useCustom": "改用自定义可执行程序"
+      },
+      "lutris": {
+        "browse": "浏览 Lutris 游戏",
+        "editNotice": "Vibepollo 根据 Lutris 元数据托管此游戏的启动命令，自动同步时将保持更新。",
+        "empty": "没有匹配该名称的已导入 Lutris 游戏。",
+        "loadFailed": "无法读取 Lutris 游戏列表，请确认 Lutris 已安装且数据库可读。",
+        "loading": "正在加载 Lutris 游戏…",
+        "linkedHelp": "此条目已关联至 Lutris 游戏。",
+        "resultsLabel": "匹配的 Lutris 游戏",
+        "unavailable": "未检测到 Lutris 或无法读取其库目录，搜索不可用。",
+        "useCustom": "改用自定义可执行程序"
+      },
+      "prep": {
+        "after": "退出后还原命令",
+        "before": "启动前执行命令",
+        "elevated": "以管理员权限执行该组命令",
+        "empty": "未配置应用专属准备命令。",
+        "legend": "准备命令 #{number}",
+        "remove": "移除命令 #{number}"
+      },
+      "saveBar": {
+        "addHint": "点击保存以将此应用加入串流库。",
+        "current": "应用配置已是最新",
+        "editHint": "修改将在保存后生效。",
+        "region": "应用保存栏",
+        "unsaved": "存在未保存的应用修改"
+      },
+      "sections": {
+        "advanced": {
+          "description": "尚无独立可视化控件的原始应用字段将安全保留于此。",
+          "title": "高级原始字段"
+        },
+        "commands": {
+          "advancedDescription": "为此托管游戏附加可选的启动前准备命令与后台伴随进程。",
+          "advancedTitle": "高级启动控制",
+          "description": "准备命令在游戏启动前运行，并可在会话结束后执行对应还原指令。",
+          "title": "准备命令与后台分离命令"
+        },
+        "display": {
+          "description": "仅在此应用运行期间覆盖宿主机的全局显示策略。",
+          "title": "虚拟显示器与桌面布局"
+        },
+        "execution": {
+          "description": "所有路径均按运行 Vibepollo 的宿主机本地文件系统解析。",
+          "title": "可执行程序、输出与封面"
+        },
+        "frameGeneration": {
+          "description": "应用级帧生成捕获修正与 Lossless Scaling 自动联动策略。",
+          "title": "帧生成与 Lossless Scaling"
+        },
+        "identity": {
+          "description": "客户端可见的应用名称以及用于安全编辑/删除的持久化 UUID。",
+          "title": "应用标识"
+        },
+        "launch": {
+          "description": "控制管理员提权、进程等待策略、准备钩子与退出超时。",
+          "title": "启动与生命周期行为"
+        },
+        "overrides": {
+          "description": "仅在此应用串流期间临时生效的宿主机参数覆盖项。",
+          "title": "会话级参数覆盖"
+        }
+      },
+      "status": {
+        "saved": "已保存",
+        "unsaved": "有未保存更改"
+      },
+      "validation": {
+        "integerMinimum": "{label} 必须是不小于 {minimum} 的整数。",
+        "invalidJson": "{label} 包含无效的 JSON 语法。",
+        "invalidJsonDetail": "{label} JSON 解析失败：{detail}",
+        "jsonObject": "{label} 顶层必须是 JSON 对象。",
+        "nameRequired": "请输入应用名称。",
+        "prepMissingCommand": "准备命令 #{number} 含有保留属性但未填写主命令，请补充命令或删除该行。",
+        "uuidInvalid": "应用 UUID 缺失或格式无效。"
+      }
+    },
+    "auth": {
+      "credentials_required": "请输入用户名和密码。",
+      "login_description": "登录以管理此 Vibepollo 串流宿主机。",
+      "security_note": "此页面由您的宿主机本地直出，凭据绝不会发送至任何外部服务器。",
+      "setup_description": "创建管理员账户，用于管理串流参数与已配对设备。"
+    },
+    "common": {
+      "confirm": "确认",
+      "working": "处理中…"
+    },
+    "devices": {
+      "action": {
+        "disconnect_named": "断开 {name}",
+        "pair": "配对新设备",
+        "pair_indefinite": "配对设备",
+        "refreshing": "刷新中",
+        "save": "保存设备设置",
+        "saving": "保存中",
+        "unpair": "解除配对",
+        "unpair_named": "解除 {name} 的配对",
+        "working": "执行中"
+      },
+      "alert": {
+        "action_failed": "设备操作失败",
+        "updated": "设备列表已更新"
+      },
+      "confirm": {
+        "disconnect_description": "将立即终止来自该设备的活动串流，设备配对信任关系仍会保留。",
+        "disconnect_label": "断开串流",
+        "disconnect_title": "确认断开 {name} 的串流？",
+        "generic_title": "确认设备操作",
+        "unpair_label": "解除配对"
+      },
+      "count": {
+        "blocked": "{count} 台已封禁",
+        "offline": "{count} 台离线",
+        "streaming": "{count} 台串流中"
+      },
+      "editor": {
+        "allow_stream": "允许此设备发起串流",
+        "blocking_help": "禁用串流权限可在保留配对记录的同时拒绝该设备的后续连接请求。",
+        "common_display_summary": "全局虚拟显示器模式：{mode}；布局：{layout}。",
+        "custom_settings": "设备专属覆盖参数",
+        "display_description": "沿用宿主机全局显示策略，或为此客户端单独指定显示器路由与画面呈现方式。",
+        "display_mode_invalid": "请使用“宽x高x帧率”格式，例如 1920x1080x60。",
+        "display_override": "为此客户端启用独立显示路由",
+        "hdr_description": "为此客户端单独配置 HDR 色彩校准与虚拟显示器亮度策略。",
+        "hdr_peak_description": "为此客户端的虚拟屏与 HDR 流指定峰值亮度（尼特），或保持自动协商。",
+        "hdr_profile_description": "Vibeshine 虚拟显示驱动会自动记忆 Windows HDR 校准配置；仅在使用物理屏或其他虚拟屏驱动时需在此指定覆盖文件。",
+        "name_helper": "建议使用能清晰区分使用者或终端屏幕的名称（例如“骁龙平板”或“客厅电视”）。",
+        "no_displays": "宿主机当前未上报任何显示器",
+        "no_hdr_profiles": "未检测到已安装的 HDR 色彩配置文件",
+        "physical_display_description": "选择此客户端要捕获的宿主机物理显示器（未激活的欺骗器同样可选）。",
+        "permissions_description": "精细控制此已配对 Artemis 客户端的操作权限。同时取消“查看画面”与“启动应用”可在保留配对的前提下封禁串流。",
+        "permissions_title": "客户端细粒度权限",
+        "prefer_10bit_description": "当此客户端请求 HDR 时改为下发 10-bit SDR 视频流（需 HEVC 或 AV1 Main10 支持）。",
+        "route_target": "将此客户端路由至",
+        "sections": {
+          "display": "显示路由",
+          "hdr": "HDR 与色彩呈现",
+          "identity": "设备身份与权限",
+          "commands": "客户端自动化钩子命令"
+        },
+        "title": "编辑已配对设备",
+        "use_common_value": "遵循全局设置：{value}",
+        "allow_sleep": "允许此设备将宿主机置入睡眠",
+        "allow_sleep_description": "面向兼容客户端与支持原生睡眠的 Windows 宿主机的独立权限；仅在所有应用与串流均已关闭时允许触发睡眠，默认关闭。",
+        "commands_description": "当此特定客户端连接或断开时触发的可选宿主机自动化命令。",
+        "commands_empty": "尚未配置客户端专属自动化命令。",
+        "remove_command": "移除命令 #{number}"
+      },
+      "common_settings_title": "全局宿主机设置暂不可用",
+      "common_settings_unavailable": "无法加载全局默认配置；此客户端既有的独立覆盖项仍会保留，但继承值展示可能不完整。",
+      "empty": {
+        "description": "在 Artemis 客户端发起配对（或在网络设置中写入客户端 Ed25519 公钥免 PIN 授权）即可连接。",
+        "filtered_description": "请尝试其他设备名称或 ID 关键词。",
+        "filtered_title": "未找到匹配设备",
+        "title": "暂无已配对设备"
+      },
+      "error": {
+        "action": "无法完成该设备操作。",
+        "conflict": "编辑期间设备状态已发生变更，请刷新后重新核对并保存。",
+        "list_rejected": "宿主机未能返回已配对设备列表。",
+        "load": "无法加载已配对设备。",
+        "name_required": "设备名称不能为空。",
+        "partial_update": "部分设备参数未能成功保存，请刷新后重试。",
+        "unpair_rejected": "宿主机未能解除该设备的配对。"
+      },
+      "filters": {
+        "aria_label": "设备筛选栏",
+        "result_count": "显示 {shown} / 共 {total} 台设备 | 显示 {shown} / 共 {total} 台设备",
+        "search_label": "搜索设备",
+        "search_placeholder": "输入设备名称或 ID",
+        "status_all": "全部设备"
+      },
+      "last_seen": {
+        "active_now": "当前在线",
+        "never": "从未连接"
+      },
+      "list": {
+        "aria_label": "已配对设备列表"
+      },
+      "loading": {
+        "aria_label": "正在加载已配对设备"
+      },
+      "notice": {
+        "disconnected": "已断开 {name}。",
+        "unpaired": "已解除 {name} 的配对。",
+        "updated": "已更新 {name}。"
+      },
+      "page": {
+        "description": "管理已授权的终端设备、Ed25519/证书信任关系及单客户端显示与输入策略。",
+        "title": "设备管理"
+      },
+      "status": {
+        "blocked": "已禁用",
+        "streaming": "串流中"
+      },
+      "unpair_all": {
+        "action": "解除全部设备配对",
+        "title": "确认解除所有设备的配对？",
+        "description": "所有已配对客户端都将立即失去访问权限，且当前运行的应用将停止。重新配对后方可连接。",
+        "success": "已解除全部设备的配对。"
+      },
+      "layout": {
+        "title": "排列客户端显示器拓扑",
+        "description": "设置扩展桌面串流与远程副屏（Remote Monitor）的屏幕相对方位。"
+      }
+    },
+    "integrations": {
+      "actions": {
+        "disable": "禁用",
+        "install": "安装",
+        "installDriver": "安装驱动",
+        "installExtension": "安装扩展插件",
+        "launchPlaynite": "启动 Playnite",
+        "launchingPlaynite": "正在启动 Playnite…",
+        "enable": "启用",
+        "purgeAutosync": "清理自动同步条目",
+        "refreshStatus": "刷新状态",
+        "registerLayer": "注册 Vulkan 层",
+        "removeExtension": "移除扩展插件",
+        "repair": "修复",
+        "repairDriver": "修复驱动",
+        "repairRegistration": "修复系统注册",
+        "rescan": "重新扫描",
+        "update": "更新",
+        "updateExtension": "更新扩展插件"
+      },
+      "applying": "正在应用…",
+      "checksFailed": "部分集成组件状态检查未通过",
+      "confirm": {
+        "defaultTitle": "确认集成操作",
+        "playniteInstallDescription": "Playnite 将关闭并重新打开以完成 Vibepollo 扩展插件的安装或升级。",
+        "playniteInstallTitle": "确认安装 Playnite 扩展插件？",
+        "playniteRemoveDescription": "Playnite 将关闭以卸载扩展插件；重新安装前游戏库自动同步将停止。",
+        "playniteRemoveTitle": "确认移除 Playnite 扩展插件？",
+        "playnitePurgeAutosyncDescriptionOne": "当前共有 {count} 个由 Playnite 自动同步的应用条目。确认后仅移除自动同步条目，手动添加的应用与其他平台条目将保留；显式远程副屏配置同样保留。",
+        "playnitePurgeAutosyncDescriptionOther": "当前共有 {count} 个由 Playnite 自动同步的应用条目。确认后仅移除自动同步条目，手动添加的应用与其他平台条目将保留；显式远程副屏配置同样保留。",
+        "playnitePurgeAutosyncTitle": "确认移除自动同步的 Playnite 游戏？",
+        "playniteUpdateTitle": "确认更新 Playnite 扩展插件？",
+        "vigemDescription": "内置提权安装程序将在此宿主机上安装或修复虚拟手柄总线驱动。",
+        "vigemInstallTitle": "确认安装 ViGEmBus 驱动？",
+        "vigemRepairTitle": "确认修复 ViGEmBus 驱动？",
+        "vulkanRegisterDescription": "Vibepollo 将修复其内置隐式 Vulkan HDR 层的系统注册表项。",
+        "vulkanRegisterTitle": "确认注册 Vulkan HDR 层？"
+      },
+      "description": "管理可选的宿主机游戏库同步、帧率步进驱动与 HDR 辅助组件。",
+      "details": {
+        "bundledVersion": "内置版本 {version}",
+        "installedVersion": "已安装版本 {version}"
+      },
+      "errors": {
+        "actionFailed": "集成操作执行失败。",
+        "actionIncomplete": "集成操作未能完成。",
+        "losslessStatus": "无法获取 Lossless Scaling 状态。",
+        "mangohudStatus": "无法获取 MangoHUD 状态。",
+        "mangohudUpdateFailed": "无法更新 MangoHUD 配置。",
+        "lutrisStatus": "无法获取 Lutris 状态。",
+        "lutrisGames": "无法读取 Lutris 游戏列表。",
+        "lutrisSyncFailed": "无法同步 Lutris 游戏库。",
+        "lutrisSyncRejected": "Lutris 拒绝了同步请求。",
+        "playniteStatus": "无法获取 Playnite 状态。",
+        "playniteApps": "无法加载应用库以执行安全清理。",
+        "playniteLaunchFailed": "无法启动 Playnite。",
+        "playniteLaunchRejected": "Playnite 未接受启动请求。",
+        "playnitePurgeFailed": "无法清理自动同步的 Playnite 应用。",
+        "playniteSyncFailed": "无法同步 Playnite 游戏库。",
+        "playniteSyncRejected": "Playnite 未接受同步请求。",
+        "providerUpdateFailed": "无法更新集成组件配置。",
+        "steamStatus": "无法获取 Steam 状态。",
+        "steamGames": "无法读取 Steam 游戏列表。",
+        "exclusionsUpdateFailed": "无法更新 Steam 游戏排除名单。",
+        "steamSyncFailed": "无法同步 Steam 游戏库。",
+        "steamSyncRejected": "Steam 未接受同步请求。",
+        "rtssStatus": "无法获取 RTSS 状态。",
+        "statusLoad": "无法加载组件运行状态。",
+        "vigemStatus": "无法获取 ViGEmBus 驱动状态。",
+        "vulkanStatus": "无法获取 Vulkan HDR 层状态。"
+      },
+      "failedCount": {
+        "one": "{count} 项集成正在显示上次缓存或不可用状态。",
+        "other": "{count} 项集成正在显示上次缓存或不可用状态。"
+      },
+      "installedIntegrations": "已集成的组件与平台",
+      "loadingStatus": "正在检测集成组件状态…",
+      "lossless": {
+        "description": "可选的游戏窗口超分缩放与帧生成（插帧）联动组件。",
+        "name": "Lossless Scaling",
+        "pathIsDirectory": "所填路径是文件夹而非可执行文件",
+        "pathNotFound": "未找到所配置的路径",
+        "shortDescription": "超分缩放与帧生成启动联动。"
+      },
+      "notices": {
+        "playniteAutosyncPurgedOne": "已移除 {count} 个 Playnite 自动同步应用条目。",
+        "playniteAutosyncPurgedOther": "已移除 {count} 个 Playnite 自动同步应用条目。",
+        "playniteInstalled": "Playnite 扩展插件安装完成。",
+        "playniteLaunched": "已发送 Playnite 启动请求。",
+        "playniteRemoved": "Playnite 扩展插件已移除。",
+        "playniteSynced": "Playnite 游戏库同步完成。",
+        "mangohudUpdated": "MangoHUD 配置已更新。",
+        "lutrisSynced": "Lutris 游戏库同步完成。",
+        "lutrisExclusionsUpdated": "Lutris 排除名单已更新。",
+        "providerUpdated": "集成设置已保存。",
+        "exclusionsUpdated": "Steam 排除名单已更新。",
+        "steamSynced": "Steam 游戏库同步完成。",
+        "vigemCompleted": "ViGEmBus 驱动安装程序执行完毕。",
+        "vulkanRefreshed": "Vulkan HDR 层注册信息已刷新。"
+      },
+      "playnite": {
+        "description": "通过 Vibepollo 扩展插件自动同步已安装游戏与封面元数据。",
+        "shortDescription": "游戏库自动同步与启动联动。",
+        "policies_title": "Playnite 游戏库与启动策略"
+      },
+      "mangohud": {
+        "alwaysShowGraph": "始终显示帧时间曲线图",
+        "alwaysShowGraphDescription": "在每次托管启动时保持 MangoHud 性能叠层可见并显示实时帧时间曲线。",
+        "alwaysLimit": "始终限制渲染帧率",
+        "alwaysLimitDescription": "对串流期间启动的所有游戏应用所选 Linux 限帧器；关闭时虚拟屏幕平滑步进仍可按需请求限帧。",
+        "description": "Linux 游戏帧率步进限制与可选的 MangoHUD 实时性能叠层。",
+        "fixedLimit": "固定帧率上限：{fps} FPS",
+        "fpsLimit": "帧率上限",
+        "fpsLimitDescription": "设为 0 自动跟随客户端请求帧率，也可输入最多三位小数的固定帧率上限。",
+        "limiterMethod": "MangoHUD 限帧时机",
+        "limiterMethodDescription": "仅在由 MangoHUD 接管限帧时生效：Early 在画面呈现前等待，帧间隔更均匀但延迟略增；Late 在呈现后等待，延迟最低但无法限制插帧输出；Proton 限帧器原生支持帧生成。",
+        "limiterMethodEarly": "Early — 节拍更平滑，延迟略高",
+        "limiterMethodLate": "Late — 延迟最低，不限制插帧输出",
+        "name": "MangoHUD",
+        "overlayMissing": "Proton 已就绪 · 未安装 MangoHUD 叠层",
+        "overlayPreset": "遥测指标与布局预设",
+        "overlayPresetDescription": "选择 MangoHud 标准指标布局，或沿用您本地配置文件中的自定义布局。",
+        "presetCustom": "沿用本地 MangoHud 配置文件",
+        "presetDetailed": "详细模式",
+        "presetExtended": "扩展模式",
+        "presetFpsOnly": "仅显示 FPS",
+        "presetHorizontal": "顶部横条模式",
+        "provider": "限帧器提供方",
+        "providerAuto": "自动 — Proton 内置限帧器 + MangoHUD 叠层",
+        "providerDescription": "“自动”采用 Proton 内置 DXVK / vkd3d-proton 限帧器并保持 MangoHUD 可见，支持帧生成游戏；若需切换 Early/Late 时机可手动选择 MangoHUD。",
+        "providerMangoHud": "MangoHUD",
+        "providerMangoHudProton": "MangoHUD + Proton",
+        "providerProton": "Proton DXVK/VKD3D",
+        "providerNone": "不启用限帧",
+        "settingsDescription": "选择 Linux 限帧后端、叠层可见性以及目标帧率计算策略。",
+        "settingsTitle": "帧率限制器设置",
+        "streamLimit": "帧率上限自动跟随客户端串流帧率"
+      },
+      "steam": {
+        "advancedSettings": "高级扫描与发现设置",
+        "appId": "Steam 应用 {id}",
+        "autoSync": "自动同步已安装的 Steam 游戏",
+        "autoSyncDescription": "将本地 Steam 库中已安装的游戏自动同步至串流应用列表。",
+        "syncAllInstalled": "同步全部已安装游戏",
+        "syncAllInstalledDescription": "关闭时仅同步最近游玩过的已安装游戏。",
+        "recentGames": "最近游玩游戏保留数量",
+        "recentGamesDescription": "按 Steam 最后游玩时间戳选取的最大已安装游戏数（设为 0 禁用最近同步）。",
+        "recentMaxAge": "最近游玩时间跨度上限",
+        "recentMaxAgeDescription": "忽略超过指定天数未游玩的游戏（设为 0 不限天数）。",
+        "gamesUnit": "款游戏",
+        "daysUnit": "天",
+        "description": "自动从本地 Steam 库文件夹发现并导入已安装游戏。",
+        "excludeGame": "从自动同步中排除 {name}",
+        "exclude": "排除",
+        "excluded": "已排除",
+        "excludedCount": "已排除 {count} 款",
+        "excludeResults": "排除当前筛选结果",
+        "exclusionsDescription": "被排除的游戏不会随自动同步导入，但仍可手动添加应用。",
+        "exclusionsTitle": "已排除的游戏",
+        "filteredTool": "已按应用类型过滤",
+        "filterGames": "筛选游戏",
+        "filters": {
+          "all": "全部游戏",
+          "excluded": "已排除",
+          "included": "已包含"
+        },
+        "forced": "已启用（Linux 必选策略）",
+        "gameCount": "已安装 {count} 款游戏",
+        "includeTools": "高级：包含工具与运行库",
+        "includeToolsDescription": "同时导入 Proton 运行时、运行库组件、DLC 等非游戏类 Steam 条目。",
+        "include": "包含",
+        "included": "已包含",
+        "includeResults": "包含当前筛选结果",
+        "importableCount": "已选定 {count} 款参与同步",
+        "loadingGames": "正在读取检测到的 Steam 游戏…",
+        "linuxForced": "Linux 平台默认启用 Steam 集成。",
+        "manageGames": "选择参与同步的游戏",
+        "name": "Steam",
+        "noGames": "未检测到已安装的 Steam 游戏。",
+        "noMatchingGames": "没有符合当前搜索与筛选条件的游戏。",
+        "policyDescription": "管理 Steam 自动同步策略与高级扫描规则。",
+        "policyTitle": "同步策略",
+        "removeUninstalled": "自动清理已卸载的游戏",
+        "removeUninstalledDescription": "当本地游戏卸载后自动从串流库移除对应的托管条目。",
+        "resultCount": "{count} 项结果",
+        "searchGames": "搜索游戏名称或 App ID…",
+        "selectionDescription": "将不需要串流的游戏从自动同步列表中排除（不影响您的本地 Steam 库）。",
+        "selectionTitle": "选择参与同步的 Steam 游戏",
+        "synchronizedCount": "已选定 {count} 款参与同步",
+        "unknownGame": "Steam 游戏 {id}"
+      },
+      "lutris": {
+        "advancedSettings": "高级跨平台去重策略",
+        "autoSync": "自动同步已安装的 Lutris 游戏",
+        "autoSyncDescription": "将本地 Lutris 库中已安装的游戏自动同步至串流应用列表。",
+        "description": "从本地 Lutris 游戏库发现非 Steam 游戏与模拟器启动器。",
+        "excludedCount": "已排除 {count} 款",
+        "exclusionsDescription": "被排除的游戏保留在 Lutris 中，但不会自动导入 Vibepollo。",
+        "exclusionsTitle": "已排除的游戏",
+        "filterGames": "筛选游戏",
+        "gameCount": "已安装 {count} 款游戏",
+        "gameMetadata": "Lutris 游戏 {id} · 运行器 {runner}",
+        "importableCount": "已选定 {count} 款参与同步",
+        "includeSteam": "包含基于 Steam 的 Lutris 条目",
+        "includeSteamDescription": "建议保持关闭：Steam 集成会直接导入原生条目；即便开启也会自动以原生 Steam 条目为准去重。",
+        "loadingGames": "正在读取检测到的 Lutris 游戏…",
+        "name": "Lutris",
+        "noGames": "未发现已安装的 Lutris 游戏。",
+        "noMatchingGames": "没有符合当前搜索与筛选条件的游戏。",
+        "policyDescription": "使用 Lutris 同步非 Steam 游戏，Steam 目录仍由原生 Steam 集成权威管理。",
+        "policyTitle": "同步策略",
+        "removeUninstalled": "自动清理已卸载的游戏",
+        "removeUninstalledDescription": "当游戏在本地卸载后自动移除对应的 Lutris 托管应用条目。",
+        "resultCount": "{count} 项结果",
+        "searchGames": "搜索游戏名、运行器或 Lutris ID…",
+        "steamGame": "默认由 Steam 原生集成接管",
+        "steamHandledBySteam": "{count} 款 Steam 游戏已交由 Steam 原生集成管理",
+        "unknownGame": "Lutris 游戏 {id}"
+      },
+      "refreshing": "刷新中…",
+      "rtss": {
+        "description": "提供高精度帧率步进控制，确保串流画面帧间隔均匀丝滑。",
+        "name": "RTSS",
+        "processRunning": "进程运行中",
+        "shortDescription": "高精度帧率限制与步进联动。"
+      },
+      "status": {
+        "detected": "已检测到",
+        "installationUnknown": "安装状态未知",
+        "notConfigured": "未配置",
+        "notDetected": "未检测到",
+        "notInstalled": "未安装",
+        "notRequired": "无需安装",
+        "ready": "已就绪",
+        "repairNeeded": "需要修复",
+        "unavailable": "不可用",
+        "updateAvailable": "有可用更新",
+        "updateRequired": "需要更新",
+        "windowsOnly": "仅限 Windows"
+      },
+      "syncing": "同步中…",
+      "saved": "所有更改均已保存",
+      "title": "平台与组件集成",
+      "unsavedChanges": "有未保存更改",
+      "updated": "集成状态已更新",
+      "vigem": {
+        "description": "为串流应用模拟虚拟 Xbox 与 DualShock 控制器总线。",
+        "name": "ViGEmBus",
+        "shortDescription": "传统虚拟手柄总线驱动支持。",
+        "supersededDescription": "当前无需使用：Vibepollo 新一代虚拟手柄驱动（VHF）已接管手柄模拟；仅在您需要旧版 Xbox 360 或 DS4 兼容模式时才需安装 ViGEmBus。"
+      },
+      "vulkan": {
+        "description": "注册虚拟显示器 HDR 工作流所需的隐式 Vulkan HDR 合成层。",
+        "disabledInConfiguration": "已在配置中禁用",
+        "enabledAndRegistered": "已启用并完成注册",
+        "enabledInConfiguration": "已在配置中启用",
+        "registeredDisabled": "已注册（配置中已禁用）",
+        "registrationMissing": "缺少系统注册项",
+        "shortDescription": "虚拟显示器路径 HDR 合成层支持。"
+      }
+    },
+    "library": {
+      "actions": {
+        "add": "添加应用",
+        "editLabel": "编辑 {name}",
+        "menuLabel": "{name} 的操作菜单",
+        "moreLabel": "{name} 的更多操作",
+        "removePlaynite": "移除 Playnite 条目",
+        "showMore": "加载更多",
+        "tryAgain": "重试",
+        "sources": "管理游戏库来源"
+      },
+      "alerts": {
+        "unavailable": "应用库暂不可用"
+      },
+      "collection": {
+        "label": "应用列表"
+      },
+      "command": {
+        "none": "未配置可执行启动命令"
+      },
+      "controls": {
+        "region": "应用库筛选与视图控制"
+      },
+      "cover": {
+        "alt": "{name} 封面",
+        "unavailable": "封面不可用",
+        "unavailableLabel": "{name} 封面不可用",
+        "fallbackLabel": "{name} 默认占位封面",
+        "application": "应用程序",
+        "desktop": "远程桌面"
+      },
+      "delete": {
+        "busy": "正在删除…",
+        "confirm": "删除应用",
+        "description": "将此应用从所有串流客户端列表中移除，不会删除宿主机磁盘上的程序文件。",
+        "errorTitle": "删除失败",
+        "fallbackName": "应用",
+        "title": "确认删除 {name}？"
+      },
+      "empty": {
+        "description": "添加应用或同步本地游戏库，即可在客户端发起串流。",
+        "noMatchDescription": "没有匹配“{search}”的应用，请尝试其他关键词或清空搜索。",
+        "noMatchTitle": "未找到匹配的应用",
+        "title": "应用库暂无内容"
+      },
+      "errors": {
+        "delete": "无法删除该应用。",
+        "load": "无法加载应用库。",
+        "missingUuid": "{name} 缺少 UUID 唯一标识，无法安全编辑。",
+        "missingUuidGeneric": "该应用缺少 UUID 唯一标识。"
+      },
+      "loading": "正在加载应用库…",
+      "page": {
+        "description": "您的全部游戏与桌面应用，随时就绪等待串流。",
+        "title": "应用库"
+      },
+      "purgePlaynite": {
+        "busy": "正在清理 Playnite 条目…",
+        "confirm": "移除 Playnite 条目",
+        "descriptionOne": "当前共有 {count} 个关联至 Playnite 的应用条目。确认后将移除所有 Playnite 条目（含手动关联项与全屏启动器），Steam、Lutris、自定义应用及显式远程副屏配置将完整保留。",
+        "descriptionOther": "当前共有 {count} 个关联至 Playnite 的应用条目。确认后将移除所有 Playnite 条目（含手动关联项与全屏启动器），Steam、Lutris、自定义应用及显式远程副屏配置将完整保留。",
+        "errorTitle": "移除 Playnite 条目失败",
+        "failed": "一个或多个 Playnite 条目未能移除。",
+        "title": "确认移除全部 Playnite 条目？"
+      },
+      "progress": {
+        "shown": "已显示 {visible} / 共 {total} 项"
+      },
+      "providers": {
+        "custom": "自定义",
+        "managed": "{provider} 托管"
+      },
+      "result": {
+        "many": "{count} 个应用",
+        "one": "{count} 个应用"
+      },
+      "search": {
+        "clear": "清空搜索",
+        "label": "搜索应用",
+        "placeholder": "输入应用或游戏名称…"
+      },
+      "selection": {
+        "clear": "取消选择",
+        "count": "已选 {count} 项",
+        "escapeHint": "按 Esc 键清空选择。",
+        "selected": "已选择"
+      },
+      "sort": {
+        "configured": "按配置顺序",
+        "label": "应用排序方式",
+        "nameAsc": "名称 A → Z",
+        "nameDesc": "名称 Z → A",
+        "provider": "按来源平台"
+      },
+      "unnamed": "未命名应用",
+      "view": {
+        "grid": "海报网格",
+        "label": "应用库视图切换",
+        "list": "紧凑列表"
+      }
+    },
+    "logs": {
+      "action": {
+        "clear_search": "清除搜索",
+        "copy_visible": "复制当前可见行",
+        "download_text": "下载日志文本",
+        "jump_to_latest": "跳至最新日志",
+        "new_lines": "新增 {count} 行 — 跳至最新 | 新增 {count} 行 — 跳至最新",
+        "next_match": "下一处匹配",
+        "pause": "暂停实时刷新",
+        "previous_match": "上一处匹配",
+        "refreshing": "刷新中…",
+        "resume": "恢复实时刷新"
+      },
+      "alert": {
+        "export_ready": "日志导出就绪",
+        "unavailable_description": "仍为您保留上次成功加载的日志内容。",
+        "unavailable_title": "实时日志暂不可用"
+      },
+      "count": {
+        "errors": "无错误 | {count} 条错误 | {count} 条错误",
+        "total_lines": "无日志 | 共 {count} 行 | 共 {count} 行",
+        "warnings": "无警告 | {count} 条警告 | {count} 条警告"
+      },
+      "empty": {
+        "description": "当前日志源尚未输出任何可读日志。",
+        "filtered_description": "可放宽日志级别或修改搜索关键词以查看更多记录。",
+        "filtered_title": "没有匹配的日志行",
+        "title": "暂无日志内容"
+      },
+      "error": {
+        "clipboard_unavailable": "当前浏览器环境不支持剪贴板写入。",
+        "copy": "无法复制当前可见日志。",
+        "load": "无法从宿主机读取日志。"
+      },
+      "filters": {
+        "follow_newest": "自动跟随最新日志",
+        "matching_count": "无匹配 | {count} 处匹配 | {count} 处匹配",
+        "search_label": "搜索日志正文",
+        "search_placeholder": "输入消息、模块名或状态码…",
+        "severity": "日志级别"
+      },
+      "notice": {
+        "copied": "未复制任何行。 | 已复制 {count} 行可见日志。 | 已复制 {count} 行可见日志。",
+        "downloaded": "未下载任何行。 | 已下载 {count} 行可见日志。 | 已下载 {count} 行可见日志。"
+      },
+      "page": {
+        "description": "按级别与关键词过滤宿主机实时诊断日志，支持暂停滚动与一键导出。"
+      },
+      "severity": {
+        "all": "全部级别",
+        "error": "错误",
+        "errors": "错误",
+        "other": "常规",
+        "trace": "追踪",
+        "warning": "警告",
+        "warnings": "警告"
+      },
+      "status": {
+        "following": "正在实时追踪最新日志",
+        "paused": "实时刷新已暂停"
+      },
+      "summary": {
+        "clear": "在 {count} 行日志中未检测到任何错误或警告。 | 在 {count} 行日志中未检测到任何错误或警告。",
+        "counts_aria_label": "各级别日志计数统计",
+        "empty": "{source} 当前尚无日志行。",
+        "errors": "有 {count} 行错误日志需要关注。 | 有 {count} 行错误日志需要关注。",
+        "title": "{source} 摘要",
+        "warnings_also": "无额外警告记录。 | 另有 {count} 行警告日志。 | 另有 {count} 行警告日志。",
+        "warnings_only": "未发现错误，共记录 {count} 行警告日志。 | 未发现错误，共记录 {count} 行警告日志。"
+      },
+      "viewer": {
+        "aria_label": "过滤后的日志输出",
+        "line_numbers_preserved": "行号对应当前已加载的日志窗口。",
+        "match_line": "第 {line} 行匹配",
+        "search_aria_label": "带上下文的日志搜索结果",
+        "search_context": "第 {current} / {total} 处匹配（含前后各 {count} 行上下文）",
+        "loading": "正在加载 {source} 日志…",
+        "title": "实时日志输出",
+        "truncated": "界面仅渲染最新的 {limit} 处匹配；下载导出将包含当前窗口内所有符合过滤条件的日志。"
+      }
+    },
+    "maintenance": {
+      "actionCompleted": "维护操作已完成",
+      "actionFailed": "维护操作失败",
+      "actions": {
+        "acknowledge": "确认已知悉",
+        "captureSnapshot": "采集黄金显示快照",
+        "deleteSnapshot": "删除恢复快照",
+        "replaceSnapshot": "覆盖更新快照",
+        "restartService": "重启服务",
+        "revokeSession": "吊销会话",
+        "terminateVirtualDisplay": "强制终止虚拟显示器"
+      },
+      "applying": "正在执行…",
+      "confirm": {
+        "captureSnapshotDescription": "将当前 Windows 物理显示器拓扑保存为已知良好的黄金恢复基线。",
+        "captureSnapshotTitle": "采集当前显示器布局作为恢复基线？",
+        "defaultTitle": "确认系统维护操作",
+        "deleteSnapshotDescription": "删除后自动桌面恢复将不再拥有这份黄金回退布局。",
+        "deleteSnapshotTitle": "确认删除黄金显示恢复快照？",
+        "replaceSnapshotTitle": "确认用当前桌面布局覆盖恢复快照？",
+        "restartDescription": "所有活动串流都将立即断开，服务重启期间管理网页会短暂离线。",
+        "restartTitle": "确认重启 Vibepollo 服务？",
+        "revokeSessionDescription": "该浏览器会话将被立即注销，下次访问管理端需重新登录。",
+        "revokeSessionTitle": "确认吊销 {browser} 的登录会话？",
+        "terminateVirtualDisplayDescription": "Vibepollo 将解除自动恢复锁定、尝试还原物理桌面布局、移除所有托管虚拟显示器并停止看门狗。正在使用虚拟屏的串流将中断视频。",
+        "terminateVirtualDisplayLinuxDescription": "Vibepollo 将取消待定恢复任务、尝试还原物理显示布局并断开所有托管虚拟屏。无物理显示器的无头主机屏幕可能会黑屏；后续新会话仍可重新创建虚拟屏。",
+        "terminateVirtualDisplayTitle": "确认终止全部托管虚拟显示器？"
+      },
+      "crash": {
+        "acknowledged": "崩溃提示已确认",
+        "detected": "检测到近期异常退出记录",
+        "noneFound": "最近 7 天内未发现任何崩溃转储记录。",
+        "noneRecent": "近期无崩溃记录",
+        "recentDump": "近期崩溃转储"
+      },
+      "credentials": {
+        "currentPassword": "当前密码",
+        "description": "更新用于登录此宿主机 Web 管理端的管理员账号或密码。",
+        "title": "修改 Web 管理凭据"
+      },
+      "dataUnavailable": "部分维护状态暂不可用",
+      "description": "查看构建版本、导出诊断支持包、管理显示器恢复快照与受信任登录会话。",
+      "errors": {
+        "actionFailed": "维护操作执行失败。",
+        "crashManifest": "无法加载崩溃诊断包清单，未启动下载。",
+        "crashPart": "无法下载该崩溃诊断分卷。",
+        "crashPartsFailed": "诊断分卷 {parts} 下载失败，请单独重试对应分卷。",
+        "crashDismiss": "无法关闭崩溃提示。",
+        "crashStatus": "无法获取崩溃转储状态。",
+        "metadata": "无法获取当前安装版本元数据。",
+        "passwordChange": "无法修改 Web 管理端密码。",
+        "passwordUnchanged": "密码未发生变更。",
+        "recoveryStatus": "无法获取显示器恢复基线状态。",
+        "sessions": "无法获取受信任浏览器会话列表。",
+        "snapshotCapture": "无法采集当前显示器快照。",
+        "snapshotNotDeleted": "未能删除显示器恢复快照。",
+        "virtualDisplayTermination": "一个或多个托管虚拟显示器未能成功卸载。"
+      },
+      "notices": {
+        "crashAcknowledged": "已确认崩溃记录通知。",
+        "crashBundleStarted": "崩溃诊断包已开始下载；若浏览器拦截了多文件下载，请点击下方分卷按钮逐个保存。",
+        "credentialsUpdated": "Web 管理端登录凭据已更新。",
+        "restartRequested": "已发送重启指令，待 Vibepollo 服务重新上线后页面将自动恢复连接。",
+        "sessionRevoked": "已吊销 {browser} 的登录会话。",
+        "snapshotCaptured": "已将当前物理显示器布局保存为黄金恢复基线。",
+        "snapshotDeleted": "黄金显示恢复快照已删除。",
+        "virtualDisplayTerminated": "已停止自动恢复守护并卸载全部托管虚拟显示器。",
+        "virtualDisplayTerminatedLinux": "已断开全部托管虚拟显示器。",
+        "virtualDisplayTerminatedLinuxWithoutRestore": "已断开托管虚拟显示器，但未能确认物理显示器布局恢复。"
+      },
+      "recovery": {
+        "available": "快照已就绪",
+        "availableDetail": "已保存一份已知良好的物理桌面布局用于兜底恢复。",
+        "lastFailure": "最近一次恢复失败",
+        "linuxTitle": "虚拟显示器应急恢复",
+        "linuxDescription": "断开所有托管虚拟显示器以修复异常显示状态，并优先尝试还原物理显示器布局。",
+        "noneRecorded": "无失败记录",
+        "notCaptured": "尚未采集",
+        "notCapturedDetail": "尚未保存已知良好的物理桌面黄金快照。",
+        "refreshRecommended": "建议重新采集",
+        "refreshRecommendedDetail": "已保存的快照版本较旧或曾出现多次还原失败，建议在物理桌面正常时更新快照。",
+        "snapshotSchema": "快照结构版本",
+        "statusUpdated": "状态更新时间",
+        "title": "黄金显示器恢复快照",
+        "unavailable": "无法读取恢复快照状态。",
+        "unresolvedRestores": "未解决的还原计数",
+        "windowsOnly": "黄金显示器恢复快照仅在 Windows 宿主机上可用。"
+      },
+      "refreshing": "刷新中…",
+      "restart": {
+        "description": "断开所有活动串流并重启宿主机后台服务。"
+      },
+      "saving": "保存中…",
+      "sessions": {
+        "activeCount": "{count} 个活跃会话",
+        "browser": "浏览器标识",
+        "current": "当前会话",
+        "description": "审查当前持有此宿主机管理权限的已登录浏览器。",
+        "emptyDescription": "若刚刚清理过会话列表，请重新登录。",
+        "emptyTitle": "暂无受信任浏览器会话",
+        "expires": "过期时间",
+        "lastSeen": "最近活动",
+        "now": "刚刚",
+        "rememberedDevice": "已记住登录设备",
+        "thisBrowser": "当前浏览器",
+        "title": "受信任的浏览器登录会话",
+        "trustedBrowser": "受信任浏览器"
+      },
+      "status": {
+        "unavailable": "不可用",
+        "windowsOnly": "仅限 Windows"
+      },
+      "support": {
+        "crashDownloadFailed": "崩溃诊断包下载失败",
+        "crashPart": "分卷 {index}",
+        "crashPartsDescription": "大型转储拆分为独立分卷逐个下载，避免占用过多浏览器内存。",
+        "crashPartsTitle": "崩溃诊断包分卷列表",
+        "description": "在重置显示状态或修改驱动集成前，可先打包下载本地诊断日志。",
+        "downloadAgain": "重新下载",
+        "downloadCrash": "下载崩溃诊断包",
+        "downloadPart": "下载此分卷",
+        "downloadingBundle": "正在下载诊断包…",
+        "downloadingPart": "下载中…",
+        "directPartLink": "直链下载",
+        "downloadLogs": "下载日志归档包",
+        "legacyHost": "旧版宿主机",
+        "multipleDownloadHint": "浏览器可能会拦截自动多文件下载；请允许此站点多文件下载，或点击下方分卷按钮逐一下载。",
+        "partStarted": "已开始下载",
+        "preparingCrash": "正在打包…",
+        "retryPart": "重试分卷",
+        "title": "技术支持与诊断归档包",
+        "windowsUnavailable": "当前系统平台不支持 Windows 专属崩溃转储接口。"
+      },
+      "title": "系统维护",
+      "updating": "更新中…",
+      "validation": {
+        "currentPassword": "请输入当前密码。",
+        "newPassword": "请输入新密码。",
+        "passwordMismatch": "两次输入的新密码不一致。",
+        "username": "请输入当前管理员用户名。"
+      },
+      "version": {
+        "branch": "构建分支",
+        "commit": "Git 提交哈希",
+        "description": "当前正在提供串流与管理服务的精确服务端构建信息。",
+        "metadataIncomplete": "元数据不完整",
+        "platform": "操作系统平台",
+        "releaseDate": "发布日期",
+        "title": "已安装服务端版本",
+        "unknown": "未知版本",
+        "version": "版本号"
+      },
+      "linux": {
+        "title": "Linux 串流环境自检",
+        "description": "排查串流问题前，请核查托管虚拟屏幕模块、活动桌面会话与硬件编码器状态。",
+        "logs": "查看与导出日志",
+        "display": "前往显示器设置"
+      },
+      "releases": {
+        "title": "版本更新与发行说明",
+        "check": "检查更新",
+        "available": "最新发布版本",
+        "current": "当前已装版本",
+        "unavailable": "暂无法获取版本发布信息，请稍后再试。",
+        "open": "阅读完整更新日志",
+        "empty": "暂无发行说明。",
+        "loading": "正在检查新版本…"
+      }
+    },
+    "updates": {
+      "available": "发现新版本 Vibepollo {version}"
+    },
+    "nav": {
+      "api_tokens": "API 令牌",
+      "browser_stream": "网页直连串流",
+      "devices": "设备管理",
+      "integrations": "平台集成",
+      "library": "应用库",
+      "logs": "实时日志",
+      "maintenance": "系统维护",
+      "overview": "总览面板",
+      "stats": "性能统计",
+      "settings": "系统设置"
+    },
+    "browser_stream": {
+      "capabilities": {
+        "available": "可用",
+        "hdr_ready": "HDR 就绪",
+        "sdr_only": "仅 SDR",
+        "title": "当前浏览器与宿主机编解码能力",
+        "unavailable": "不支持"
+      },
+      "cancel": "取消连接",
+      "codecs": {
+        "av1": "AV1",
+        "h264": "H.264",
+        "hevc": "HEVC"
+      },
+      "connecting_detail": "正在与宿主机协商低延迟 WebRTC 实时媒体流…",
+      "controls": {
+        "description": "点击画面区域即可捕获鼠标、键盘与滚轮输入；当窗口聚焦可见且输入转发开启时，已连接的手柄也会自动透传。",
+        "input": "转发浏览器键鼠与手柄输入",
+        "input_help": "点击串流画面后即可使用鼠标、键盘与滚轮远控。",
+        "performance_overlay_help": "串流时在画面角落显示实时网络延迟、解码器耗时与帧步进统计。",
+        "title": "网页端交互控制"
+      },
+      "desktop": "宿主机桌面",
+      "description": "无需安装客户端，直接在当前浏览器内发起并控制低延迟 WebRTC 串流。",
+      "disconnect": "断开串流",
+      "collapse": "最小化画面",
+      "expand": "展开画面",
+      "errors": {
+        "connect": "无法启动网页串流",
+        "connection_failed": "浏览器串流连接建立失败。",
+        "inspect_browser": "当前浏览器无法确认硬件视频解码能力。",
+        "load_apps": "无法加载应用库列表。",
+        "playback": "点击画面开始播放音视频",
+        "playback_detail": "串流已建立连接，当前浏览器需要一次点击交互方可播放远程音视频。",
+        "refresh": "部分网页串流就绪状态暂不可用",
+        "unavailable": "当前网页串流参数组合不可用。"
+      },
+      "exit_fullscreen": "退出全屏",
+      "exit_fullscreen_cancel_hint": "松开 Esc 取消退出",
+      "exit_fullscreen_swipe_hint": "向下滑动退出全屏",
+      "fullscreen": "全屏模式",
+      "host_not_ready": "网页直连串流尚未就绪",
+      "input_paused": "画面最小化期间已暂停输入转发",
+      "input_ready": "键鼠与手柄输入转发已就绪",
+      "input_unavailable": "输入转发不可用",
+      "install": {
+        "action": "优化 iPad 全屏体验",
+        "description": "若要彻底隐藏 Safari 顶部地址栏，请点击 Safari“分享 → 添加到主屏幕”并保持“以 Web 应用打开”，随后从主屏幕图标启动 Vibepollo。",
+        "done": "我知道了",
+        "title": "设置 iPad 原生全屏模式"
+      },
+      "picker": {
+        "cover_alt": "{name} 封面图",
+        "desktop_detail": "直接串流宿主机完整桌面"
+      },
+      "ready_to_start": "浏览器直连串流已就绪",
+      "ready_to_start_detail": "选择目标应用与画质参数，即可直接开始串流。",
+      "resume_playback": "恢复播放",
+      "reasons": {
+        "browser_codec_unavailable": "当前浏览器不支持接收 {codec} 格式的 WebRTC 视频。",
+        "browser_hdr_unavailable": "当前浏览器无法确认 {codec} HDR 解码及显示器 HDR 输出支持。",
+        "hdr_policy_disabled": "宿主机显示策略已全局禁用 HDR。",
+        "hdr_required": "宿主机显示策略强制要求 HDR，但当前编码格式或浏览器不支持。",
+        "host_codec_unavailable": "所选捕获显卡不支持 {codec} 硬件编码。",
+        "host_disabled": "当前宿主机编译版本未启用 WebRTC 模块。",
+        "host_hdr_unavailable": "所选捕获显卡不支持 HDR {codec} 编码。",
+        "host_unavailable": "宿主机未返回网页串流能力元数据。",
+        "host_unverified": "所选捕获显卡尚未完成编码器启动校验。",
+        "invalid_bitrate": "码率必须是 {min} 至 {max} Kbps 之间的整数。",
+        "invalid_dimensions": "画面宽高必须是 {min} 至 {max} 之间的偶数。",
+        "invalid_fps": "帧率必须是 {min} 至 {max} 之间的整数。",
+        "invalid_frame_age": "当前帧率下最大允许帧龄必须是 {min} 至 {max} 帧之间的整数。",
+        "invalid_pacing_mode": "请选择有效的浏览器渲染步进模式。",
+        "invalid_pacing_slack": "步进缓冲余量必须是 {min} 至 {max} 毫秒之间的整数。"
+      },
+      "refreshing": "正在刷新网页串流就绪状态…",
+      "settings": {
+        "application": "启动应用",
+        "application_help": "默认进入宿主机桌面；也可直接选择应用库中的某款游戏。",
+        "bitrate": "视频码率（Kbps；0 为使用宿主机默认值）",
+        "codec": "视频编码格式",
+        "description": "不受支持的编码或 HDR 组合会直接置灰，避免静默降级。",
+        "fps": "目标帧率",
+        "frame_age_help": "在 {fps} FPS 下，排队超过 {milliseconds} 毫秒的陈旧帧将在播放前直接丢弃以压低延迟。",
+        "hdr": "开启 HDR 高动态范围",
+        "hdr_forced_off": "已被宿主机显示策略强制关闭 HDR。",
+        "hdr_forced_on": "宿主机显示策略要求开启 HDR，请选择支持 HDR 的编码格式。",
+        "hdr_help": "仅当宿主机与当前浏览器均确认支持 HDR 编解码及显示输出时可开启。",
+        "height": "高度",
+        "mute_host_audio": "串流期间将宿主机本地扬声器静音",
+        "mute_host_audio_help": "仅在当前浏览器播放声音，不在电脑本地外放。",
+        "title": "串流画质与音频参数",
+        "video": "视频参数",
+        "width": "宽度"
+      },
+      "stage_description": "串流画面将在此区域展开；点击画面即可激活键鼠控制。",
+      "start": "启动网页串流",
+      "status": {
+        "connected": "已连接",
+        "connecting": "连接中",
+        "disconnected": "已断开",
+        "failed": "连接失败",
+        "ready": "已就绪"
+      },
+      "stream_surface": "网页串流画面舞台",
+      "title": "网页直连串流",
+      "unnamed_application": "未命名应用"
+    },
+    "not_found": {
+      "action": "返回总览面板",
+      "description": "您访问的 Vibepollo 管理页面不存在或路径已变更。",
+      "title": "未找到页面"
+    },
+    "overview": {
+      "actions": {
+        "addApplication": "添加应用",
+        "manage": "管理",
+        "manageDevices": "管理设备",
+        "checkUpdates": "检查更新",
+        "openLibrary": "打开应用库",
+        "openLogs": "查看日志",
+        "openStats": "查看性能统计",
+        "pairDevice": "配对新设备",
+        "reportBug": "反馈问题",
+        "startBrowserStream": "启动网页串流",
+        "useLegacyWebUi": "打开经典版界面",
+        "viewAll": "查看全部",
+        "reviewSetup": "检查环境配置",
+        "viewDetails": "查看详情"
+      },
+      "activeSessions": {
+        "one": "{count} 个活跃串流会话。",
+        "other": "{count} 个活跃串流会话。"
+      },
+      "additionalDataUnavailable": "部分附加状态暂不可用",
+      "attention": "需要关注",
+      "currentApplication": "当前运行中的应用",
+      "description": "宿主机运行健康度、组网状态、已配对终端与硬件负载总览。",
+      "devices": {
+        "allowed": {
+          "one": "已授权 {count} 台设备连接",
+          "other": "已授权 {count} 台设备连接"
+        },
+        "connected": {
+          "one": "{count} 台当前已连接",
+          "other": "{count} 台当前已连接"
+        },
+        "emptyDescription": "配对 Artemis 手机或电脑客户端即可开始低延迟串流。",
+        "emptyTitle": "暂无已配对设备",
+        "title": "已配对设备"
+      },
+      "errors": {
+        "hostInfo": "宿主机基础信息不可用。",
+        "hostMetrics": "宿主机实时硬件负载指标不可用。",
+        "library": "应用库暂不可用。",
+        "pairedDevices": "已配对设备列表不可用。",
+        "streamStatus": "串流会话状态不可用。"
+      },
+      "hardwareUnavailable": "宿主机硬件详情暂不可用",
+      "hostLoad": {
+        "description": "当前宿主机计算与显存占用（每 10 秒自动刷新）。",
+        "memoryInUse": "已用内存 {used} / {total}",
+        "title": "宿主机实时负载",
+        "unavailableDescription": "点击刷新以重新采样宿主机硬件状态。",
+        "unavailableTitle": "硬件负载指标暂不可用",
+        "staleDescription": "当前展示上次缓存样本，点击刷新重试。"
+      },
+      "library": {
+        "configured": {
+          "one": "已配置 {count} 个应用",
+          "other": "已配置 {count} 个应用"
+        },
+        "emptyDescription": "添加桌面或游戏条目后即可从客户端一键启动。",
+        "emptyTitle": "应用库为空",
+        "title": "应用库",
+        "unnamedApplication": "未命名应用"
+      },
+      "loadingReadiness": "正在检测宿主机就绪状态…",
+      "memory": "内存",
+      "notUpdated": "尚未刷新",
+      "reportBug": {
+        "description": "遇到异常问题？欢迎提交 Issue 并附上导出的诊断日志。",
+        "title": "反馈问题"
+      },
+      "readiness": {
+        "attention": "需要处理",
+        "ready": "串流服务已就绪",
+        "readyDetail": "可使用 Artemis 客户端跨网直连，或直接启动网页端串流。",
+        "remoteSessionActive": "当前存在活跃的远程串流会话。",
+        "streaming": "正在串流中",
+        "hostStatus": "宿主机状态"
+      },
+      "refreshing": "刷新中…",
+      "remoteStream": "远程串流",
+      "sessions": "会话列表",
+      "title": "总览面板",
+      "unavailable": "不可用",
+      "updated": "更新于 {time}",
+      "updates": {
+        "installed": "当前安装版本：{version}。升级前可先查阅发行说明。",
+        "title": "版本更新"
+      },
+      "warnings": {
+        "blockedDevices": {
+          "detail": "开始串流前请至少启用一台已配对设备的串流权限。",
+          "title": "所有已配对设备均处于禁用状态"
+        },
+        "hostLoad": {
+          "detail": "CPU 或 GPU 占用率已超过 {threshold}%，串流帧率稳定性可能受影响。",
+          "title": "宿主机硬件负载过高"
+        },
+        "encoderProbe": {
+          "detail": "最近一次硬件编码器能力自检未通过；连接可用显示器后仍可能自动恢复，建议查看日志核实。",
+          "title": "硬件编码器自检未通过"
+        },
+        "noDevices": {
+          "detail": "请先配对或授权客户端设备以发起远程串流。",
+          "title": "尚未配对任何客户端设备"
+        },
+        "partialData": {
+          "title": "部分宿主机状态数据暂不可用"
+        },
+        "paused": {
+          "detail": "{app} 当前仍在后台运行，等待客户端重连恢复。",
+          "title": "应用仍在后台运行"
+        }
+      },
+      "quickActions": {
+        "title": "快捷配置向导",
+        "library": "构建游戏与应用库",
+        "libraryDetail": "管理客户端可远程启动的游戏、应用与桌面。",
+        "devices": "连接与授权终端设备",
+        "devicesDetail": "配对 Artemis 客户端、配置 Ed25519 免 PIN 公钥与访问权限。",
+        "settings": "微调画质、组网与低延迟协议",
+        "settingsDetail": "配置虚拟显示器、EasyTier P2P 打孔加速、VSP/1 QUIC 与全双工音频。"
+      },
+      "hostDetails": "宿主机硬件规格",
+      "processor": "处理器",
+      "graphics": "图形显卡",
+      "installedVersion": "服务端版本",
+      "support": "帮助与版本更新"
+    },
+    "pair": {
+      "action": {
+        "approve": "批准并完成配对",
+        "approving": "正在验证配对…",
+        "back_to_devices": "返回设备管理",
+        "pair_another": "继续配对下一台",
+        "view_devices": "查看已配对设备"
+      },
+      "alert": {
+        "failed": "配对失败",
+        "paired": "设备配对成功"
+      },
+      "error": {
+        "name_required": "请为此设备输入易识别的名称。",
+        "pin_invalid": "请输入 Artemis 客户端屏幕上显示的 1 至 4 位数字 PIN 码。",
+        "pin_rejected": "当前没有等待该 PIN 码的配对请求，请在客户端重新点击主机发起配对后再试。",
+        "submit": "无法完成设备配对。"
+      },
+      "form": {
+        "description": "设备备注名称将显示在已配对设备与活跃会话列表中。",
+        "name_helper": "输入便于日后识别终端的备注名称。",
+        "name_placeholder": "例如：骁龙 8 Elite 手机 / 客厅电视",
+        "pin_helper": "输入最多 4 位数字 PIN 码。",
+        "pin_label": "Artemis 配对 PIN 码",
+        "pin_placeholder": "0000",
+        "pin_submit_as": "将按 {pin} 提交校验",
+        "title": "批准客户端配对请求"
+      },
+      "notice": {
+        "connected": "{name} 已获授权，现在可以连接此宿主机。"
+      },
+      "page": {
+        "description": "输入 Artemis 客户端展示的 PIN 码完成双向身份绑定（也可在网络设置中配置 Ed25519 authorized_keys 免 PIN 直连）。",
+        "local_approval": "本地安全授权",
+        "title": "配对新设备"
+      },
+      "privacy": "PIN 码仅通过当前已认证加密连接发送至本台 Vibepollo 宿主机。",
+      "steps": {
+        "approve_description": "不足 4 位的数字会自动补齐前导零提交验证。",
+        "approve_title": "在此输入并批准",
+        "number": "{number}",
+        "open_moonlight_description": "在待授权的 Artemis 客户端主机列表中点击本台 Vibepollo 主机。",
+        "open_moonlight_title": "打开 Artemis 客户端",
+        "start_pairing_description": "在完成批准前请保持客户端配对弹窗处于打开状态。",
+        "start_pairing_title": "发起配对请求",
+        "title": "输入 PIN 码前的操作步骤"
+      }
+    },
+    "sessions": {
+      "action": {
+        "delete_record": "删除历史记录",
+        "refreshing": "刷新中…",
+        "stop_stream": "停止串流",
+        "stop_stream_named": "停止 {client} 的 {protocol} 串流",
+        "working": "处理中…"
+      },
+      "active": {
+        "empty_description": "一旦 Artemis 或浏览器客户端接入，实时串流会话将立即在此展示。",
+        "list_aria_label": "活跃串流会话列表",
+        "refresh_description": "当前标签页可见时每 4 秒自动无感刷新。",
+        "title": "当前活跃会话"
+      },
+      "alert": {
+        "action_complete": "会话操作已完成",
+        "app_running_description": "{app} 当前没有活跃客户端连接，正保持在后台等待重连恢复。",
+        "app_running_title": "应用仍在后台保持运行",
+        "history_degraded_description": "实时串流不受影响，但新的历史诊断入库可能不完整。",
+        "history_degraded_title": "会话历史存储处于降级状态",
+        "partial_failure_description": "Vibepollo 重试期间仍保留展示既有列表项。",
+        "partial_failure_title": "部分会话遥测数据暂不可用"
+      },
+      "confirm": {
+        "delete_title": "确认删除此条历史会话记录？",
+        "generic_title": "确认会话操作",
+        "stop_rtsp_all_description": "关闭运行中的应用将同时结束此宿主机上的所有活跃串流会话。",
+        "stop_rtsp_description": "关闭运行中的应用将结束当前串流会话。",
+        "stop_rtsp_title": "确认停止当前串流？",
+        "stop_webrtc_description": "所选网页端 WebRTC 会话将立即断开。",
+        "stop_webrtc_title": "确认停止此网页串流？"
+      },
+      "count": {
+        "active": "{count} 个活跃会话 | {count} 个活跃会话",
+        "rtsp": "{count} 个客户端串流在线 | {count} 个客户端串流在线",
+        "webrtc": "{count} 个网页串流在线 | {count} 个网页串流在线"
+      },
+      "diagnostic": {
+        "ice_candidates": "网络传输候选路径",
+        "session_id": "会话 ID",
+        "title": "链路与编解码诊断"
+      },
+      "error": {
+        "action": "无法执行该会话操作。",
+        "source_detail": "{source}：{detail}",
+        "source_load": "无法加载 {source}。",
+        "stop_rtsp_rejected": "宿主机未能停止该串流会话。",
+        "webrtc_not_found": "未找到对应的网页串流会话。"
+      },
+      "history": {
+        "actions": "操作",
+        "client_and_game": "客户端与运行应用",
+        "description": "查阅此宿主机保存的历史已完成串流记录与性能曲线。",
+        "empty_description": "完成一次串流后，完整会话质量记录将自动显示于此。",
+        "empty_title": "暂无历史会话记录",
+        "next_page": "下一页",
+        "outcome": "结束状态",
+        "previous_page": "上一页",
+        "stream": "画面规格",
+        "table_caption": "近期已完成的串流会话"
+      },
+      "metric": {
+        "picture": "画面规格"
+      },
+      "notice": {
+        "history_deleted": "历史会话记录已删除。",
+        "stop_rtsp": "已请求停止运行中的应用及串流会话。",
+        "stop_webrtc": "已停止该网页串流会话。"
+      },
+      "page": {
+        "description": "实时监控活跃的 Artemis 与网页串流质量、分段延迟与历史会话统计。",
+        "title": "会话监控"
+      },
+      "protocol": {
+        "rtsp": "原生串流",
+        "webrtc": "WebRTC"
+      },
+      "source": {
+        "host_status": "宿主机运行时状态",
+        "rtsp": "客户端串流会话",
+        "webrtc": "WebRTC 网页会话"
+      },
+      "status": {
+        "awaiting_offer": "等待握手",
+        "error": "异常",
+        "negotiating": "能力协商中",
+        "no_active": "当前无活跃串流",
+        "paused": "已暂停",
+        "stopped": "已停止",
+        "stopping": "停止中",
+        "streaming": "串流中"
+      },
+      "value": {
+        "browser_session": "网页会话 {id}",
+        "browser_stream": "网页直连串流",
+        "desktop_stream": "桌面串流",
+        "fps": "{value} FPS",
+        "frame_count": "无帧 | {count} 帧 | {count} 帧",
+        "milliseconds": "{value} ms",
+        "milliseconds_ago": "{value} ms 前",
+        "moonlight_client": "Artemis 客户端",
+        "negotiating_codec": "正在协商编解码格式",
+        "not_reported": "未上报",
+        "streamed_application": "当前串流应用",
+        "unknown_client": "未知客户端",
+        "unknown_codec": "未知编码",
+        "unknown_time": "未知时间"
+      }
+    },
+    "stats": {
+      "close_detail": "关闭会话详情弹窗",
+      "host_cpu": "CPU",
+      "host_gpu": "GPU",
+      "host_ram": "内存",
+      "host_vitals_title": "宿主机核心资源脉搏",
+      "host_vram": "显存",
+      "maximum": "峰值 {value}",
+      "minimum": "最低 {value}",
+      "sample_count": "{count} 个采样点 | {count} 个采样点"
+    },
+    "settings": {
+      "all_settings": "全部设置",
+      "categories": {
+        "audio": {
+          "description": "宿主机音频捕获、全双工语音与虚拟声卡路由。",
+          "label": "音频与空间声"
+        },
+        "display": {
+          "description": "虚拟显示器驱动、物理显示器路由、分辨率、刷新率与 HDR。",
+          "label": "显示器与虚拟屏"
+        },
+        "everyday": {
+          "description": "快速配置虚拟屏幕、高刷帧平滑捕获、远程副屏与常用自动化；精细参数可切换左侧分类。",
+          "label": "常用快捷设置"
+        },
+        "files": {
+          "description": "配置文件、状态数据库与证书存储路径。",
+          "label": "文件与证书"
+        },
+        "host": {
+          "description": "主机名称、界面语言、会话历史保留策略与实时硬件指标。",
+          "label": "主机与诊断"
+        },
+        "input": {
+          "description": "键盘、鼠标、手柄、触控笔、原生多点触控与连发行为。",
+          "label": "输入与外设"
+        },
+        "network": {
+          "description": "内置 EasyTier P2P 打孔组网、VSP/1 单端口 QUIC 协议、监听端口与安全策略。",
+          "label": "网络、EasyTier 与协议"
+        },
+        "pacing": {
+          "description": "抓屏后端、高精度限帧器与平滑步进集成。",
+          "label": "高级捕获与帧步进"
+        },
+        "video": {
+          "description": "硬件编码器选择、编解码规格、动态码率预算与抗丢包。",
+          "label": "视频与编码画质"
+        }
+      },
+      "categories_label": "设置分类导航",
+      "game_libraries": "游戏库平台集成",
+      "dependency_inactive": "当前未激活：依赖项“{setting}”已关闭或处于其他模式。",
+      "description": "全方位定制您的高性能低延迟串流宿主机。",
+      "command_editor": {
+        "empty": "暂未配置任何命令，点击“添加”创建新行。",
+        "remove": "移除命令 #{number}"
+      },
+      "discard": "放弃更改",
+      "display_recovery": {
+        "action": "清除已保存显示器状态",
+        "description": "若自动桌面恢复反复切错屏幕，可在此清空持久化的显示器拓扑缓存。",
+        "title": "显示器状态重置"
+      },
+      "errors": {
+        "load": "无法加载宿主机配置。",
+        "reset_display": "无法重置显示器持久化状态。",
+        "save": "无法保存配置更改。",
+        "title": "设置加载异常"
+      },
+      "expert": {
+        "description": "配置文件中已存在、但尚无独立可视化控件的原始键值。",
+        "direct_title": "底层键值直编",
+        "empty": "没有匹配当前搜索词的专家配置项。",
+        "label": "专家项",
+        "title": "专家级底层配置",
+        "warning": "此类值将原样传递给 Vibepollo 核心，请保持其预期格式。",
+        "warning_title": "专家模式提示"
+      },
+      "fields": {
+        "audio_sink": {
+          "description": "留空以自动跟随宿主机当前音频输出设备。"
+        },
+        "bind_address": {
+          "description": "留空以监听本机所有可用网络接口。"
+        },
+        "csrf_allowed_origins": {
+          "description": "仅填写受信任的 HTTPS 源站地址，多项以英文逗号分隔。"
+        },
+        "dd_configuration_option": {
+          "description": "控制串流启动前 Vibepollo 准备目标显示器的方式。"
+        },
+        "dd_config_revert_on_disconnect": {
+          "description": "客户端一断开即立刻还原物理桌面，而不保留游戏与虚拟屏供快速重连。",
+          "label": "客户端断开后立即恢复物理桌面"
+        },
+        "dd_hdr_option": {
+          "description": "当目标显示器支持 HDR 时自动跟随客户端的 HDR 请求。"
+        },
+        "dd_hdr_request_override": {
+          "description": "默认跟随客户端请求，也可针对上报不准的客户端或游戏强制开启/关闭 HDR。",
+          "label": "客户端 HDR 请求策略"
+        },
+        "dd_manual_refresh_rate": {
+          "description": "输入整数或小数刷新率（Hz）。新启动应用时配置优先级依次为：客户端 > 应用 > 全局；客户端显示模式覆盖项优先于手动刷新率。"
+        },
+        "dd_config_revert_delay": {
+          "description": "最后一路串流或应用结束后延迟多少毫秒再还原原先的显示器布局。",
+          "label": "显示器布局恢复延迟（毫秒）"
+        },
+        "dd_manual_resolution": {
+          "description": "使用“宽x高”格式（如 2560x1440）。新启动应用时配置优先级依次为：客户端 > 应用 > 全局；客户端显示覆盖与启动缩放比例优先级更高。"
+        },
+        "dd_mode_remapping": {
+          "description": "当客户端请求特定分辨率时，在串流显示器上自动映射为另一分辨率或刷新率。",
+          "label": "分辨率与刷新率映射替换"
+        },
+        "dd_paused_virtual_display_timeout_secs": {
+          "description": "当连接断开但游戏仍在后台运行时，虚拟显示器最长保留多久后再自动移除。",
+          "label": "断开连接后保留虚拟屏幕时长",
+          "warning": "到期后即使游戏仍在运行也会卸载虚拟显示器（部分老游戏可能会因显示器消失而崩溃）；如需稳妥可选择“直至游戏关闭”。"
+        },
+        "dd_refresh_rate_option": {
+          "label": "屏幕刷新率策略",
+          "description": "自动匹配客户端请求的串流帧率、保留宿主机当前刷新率，或指定固定刷新率。"
+        },
+        "dd_resolution_option": {
+          "label": "屏幕分辨率策略",
+          "description": "自动匹配客户端请求分辨率（含手机异形屏旋转无缝匹配）、保留宿主机分辨率，或指定固定值。"
+        },
+        "dd_virtual_display_permanent_count": {
+          "description": "在未串流时常驻保留最多 4 块虚拟显示器；设为 0 则仅在串流时按需创建。",
+          "label": "常驻虚拟显示器数量"
+        },
+        "dd_virtual_display_scale": {
+          "description": "@:config.virtual_display_scale_desc",
+          "label": "@:config.virtual_display_scale_label"
+        },
+        "virtual_display_outputs": {
+          "description": "可选的逗号分隔 DRM 连接器名（专供私有流保留），留空使用托管连接池。Linux 6.16+ 下内置 vibeshine_drm 支持 GPU 直连 HDR10 与 10-bit 输出。",
+          "label": "Linux 私有虚拟显示连接器"
+        },
+        "virtual_display_max_clients": {
+          "label": "虚拟显示器并发客户端上限",
+          "description": "允许 1 至 8 台已配对设备同时持有虚拟显示器（默认 4 台），常规串流与远程副屏共享此配额。"
+        },
+        "remote_monitor_mute_audio": {
+          "description": "仅向远程副屏传输画面与输入，不向其播放游戏或桌面声音。",
+          "label": "远程副屏默认静音"
+        },
+        "remote_monitor_disconnect_on_stream_end": {
+          "description": "远程副屏串流正常结束时立即移除扩展屏幕；关闭则保留以便快速恢复。",
+          "label": "副屏串流结束时自动移除虚拟屏"
+        },
+        "remote_monitor_disconnect_on_client_disconnect": {
+          "description": "一旦客户端网络断开或点击断开连接即立刻移除扩展副屏。",
+          "label": "客户端断开时立即移除虚拟副屏"
+        },
+        "remote_monitor_terminate_on_first_request": {
+          "description": "允许额外接入的已配对客户端在首次点击终止时直接关闭运行中的游戏。",
+          "label": "首次请求即允许终止活动游戏"
+        },
+        "remote_monitor_confirm_app_replacement": {
+          "description": "首次收到切换应用请求时先拒绝并在 60 秒内提示可恢复，以便客户端弹出关闭确认框；关闭后则直接切换。",
+          "label": "替换运行中应用前二次确认"
+        },
+        "capture": {
+          "description": "Linux 托管虚拟屏幕在“自动”模式下默认采用 KMS 直通捕获以获得最低延迟；物理屏与虚拟屏均尊重显式选择。",
+          "label": "画面捕获后端"
+        },
+        "encoder": {
+          "description": "“自动”跟随所选显示显卡或显存最大的独立 GPU，并在开流前自动验证硬件编码能力。",
+          "label": "视频硬件编码器"
+        },
+        "fec_percentage": {
+          "description": "传统模式静态冗余比例；在启用 VSP/1 零带宽税动态 FEC 后，无丢包链路将自动降为 0% 冗余。",
+          "label": "传统模式前向纠错冗余（FEC）"
+        },
+        "dd_use_sunshine_virtual_display_driver": {
+          "description": "强烈推荐：使用 Vibepollo 内置虚拟显示驱动创建独立或共享虚拟屏；仅在需回退至 SudoVDA 时关闭。",
+          "label": "使用 Vibepollo 原生虚拟显示驱动"
+        },
+        "frame_limiter_disable_vsync": {
+          "description": "控制手动限帧时的垂直同步策略；自动虚拟屏平滑步进激活期间会自动临时关闭 VSYNC。"
+        },
+        "frame_limiter_enable": {
+          "description": "对每路串流应用所配置的限帧器（开启自动虚拟屏平滑步进时已自动匹配限帧）。",
+          "label": "始终限制渲染帧率"
+        },
+        "frame_limiter_auto_virtual_framegen": {
+          "description": "通过提高虚拟屏内部刷新率（VRR 下恒定 1000 Hz 即 1ms 内捕获，否则 4× 倍频）让每帧渲染完成后立即被抓取，消除帧排队抖动，同时游戏帧率与网络带宽仍严格保持目标串流帧率不变。",
+          "description_linux": "“自动”将虚拟屏幕保持在目标串流帧率的 4 倍，并通过所选 Linux 限帧器将游戏帧率锁定在目标帧率；“兼容模式”采用固定 2 倍频。",
+          "label": "捕获时序倍频（虚拟屏高刷低延迟采样）"
+        },
+        "frame_limiter_provider": {
+          "description": "Windows 下“自动”优先选择 RTSS，其次 NVIDIA 控制面板；Linux 下“自动”采用支持帧生成的 Proton 限帧器并联动 MangoHUD。"
+        },
+        "frame_limiter_fps_limit": {
+          "description": "设为 0 自动跟随客户端请求帧率；非零值将覆盖虚拟屏自动计算的帧率上限。"
+        },
+        "lossless_scaling_legacy_auto_detect": {
+          "description": "仅在标准快捷键注入路径不可用时启用旧版定时器检测方式。",
+          "label": "使用旧版 Lossless Scaling 检测方式"
+        },
+        "lossless_scaling_path": {
+          "description": "留空自动检测 LosslessScaling.exe，也可手动选择或填入完整路径固定版本。",
+          "label": "Lossless Scaling 可执行文件路径"
+        },
+        "output_name": {
+          "description": "留空交由 Vibepollo 自动选择显示器，或指定精确的显示器设备标识。"
+        },
+        "port": {
+          "description": "设置传统端口族与 Web 管理端的基础端口（VSP/1 QUIC 独立监听在可配置的单 UDP 端口，默认 47999）。"
+        },
+        "rtss_frame_limit_type": {
+          "description": "作用于物理显示器串流；虚拟显示器默认强制采用 NVIDIA Reflex（除非开启下方非 Reflex 覆盖开关）。",
+          "label": "RTSS 同步限帧模式"
+        },
+        "rtss_allow_virtual_display_override": {
+          "description": "虚拟显示器默认强制使用 NVIDIA Reflex 以防止 DLSS 帧生成带来显著输入延迟；仅在明确需要应用其他 RTSS 模式时开启。",
+          "label": "允许在虚拟屏上使用非 Reflex 的 RTSS 模式",
+          "warning": "警告：在开启 DLSS 帧生成的游戏中，Async、前沿同步或后沿同步等非 NVIDIA Reflex 模式可能引入严重输入延迟。"
+        },
+        "rtss_install_path": {
+          "description": "选择 Program Files 下的 RTSS 安装目录，或留空自动检测。",
+          "label": "RTSS 安装目录"
+        },
+        "virtual_display_layout": {
+          "description": "选择串流期间宿主机本地物理显示器是保持熄屏独占还是与虚拟屏扩展拼接。",
+          "label": "虚拟屏幕接入桌面的方式"
+        },
+        "wayland_hdr_compatibility": {
+          "description": "在 KDE Plasma Wayland HDR 会话中向启动的游戏自动注入 HDR 检测环境变量，帮助 Proton/DXVK/Vulkan 游戏免参数开启 HDR。",
+          "label": "启用 KDE Wayland HDR 游戏兼容支持"
+        },
+        "virtual_display_mode": {
+          "description": "选择直接捕获物理显示器，还是为客户端动态创建自动匹配分辨率与高刷的虚拟屏幕。",
+          "label": "串流显示屏幕类型"
+        },
+        "wgc_direct_encoder_input": {
+          "description": "硬件编码器零拷贝直读 Windows 捕获帧，省去一次显存复制以进一步压低编码延迟。",
+          "label": "Windows 捕获零拷贝直通编码"
+        },
+        "wgc_pacing_smoothing": {
+          "description": "在启用 Windows Graphics Capture 时平滑帧到达节拍波动。",
+          "label": "Windows 捕获节拍平滑"
+        }
+      },
+      "integrations": {
+        "automatic_path_hint": "此路径由宿主机自动检测到，在您点击“保存检测到的路径”前不会写死到配置文件，继续保持自动检测能力。",
+        "browse_computer": "此电脑",
+        "browse_description": "从宿主机本地文件系统选择目标程序，选定后记得保存设置。",
+        "browse_empty": "该目录下没有可选的可执行文件或子文件夹。",
+        "browse_entries": "宿主机目录内容",
+        "browse_executable": "可执行文件",
+        "browse_failed": "无法读取该宿主机目录。",
+        "browse_folder": "文件夹",
+        "browse_host": "浏览宿主机目录",
+        "browse_host_hint": "请从宿主机文件系统选择 LosslessScaling.exe（不使用浏览器客户端本地文件）。",
+        "browse_loading": "正在读取宿主机目录…",
+        "browse_parent": "返回上级目录",
+        "browse_path": "宿主机当前路径",
+        "browse_selected": "已选程序：{path}",
+        "browse_title": "选择 Lossless Scaling 可执行文件",
+        "browse_detected": "查看已检测到的路径",
+        "checking": "检测中…",
+        "checking_description": "正在检查宿主机上的可用安装实例。",
+        "choose_detected": "选择检测到的安装路径",
+        "detected_installations": "已检测到的安装位置",
+        "explicit_path_hint": "当前保存为固定路径覆盖；清空输入即可恢复自动检测。",
+        "hide_detected": "收起检测列表",
+        "needs_attention": "需要检查",
+        "not_detected": "未检测到",
+        "not_found": "路径不存在",
+        "ready": "就绪可用",
+        "rescan": "重新检测",
+        "status_unavailable": "状态不可用",
+        "status_unavailable_description": "宿主机暂未返回安装检测结果，您仍可手动填写路径。",
+        "use_detected": "保存检测到的路径",
+        "use_selected": "使用所选路径",
+        "playnite": {
+          "directory_label": "Playnite 安装目录",
+          "directory_hint": "若自动检测失败，请选择包含 Playnite.DesktopApp.exe 的宿主机目录，保存设置后再安装扩展插件。",
+          "browse_title": "选择 Playnite 安装目录",
+          "browse_selected": "已选文件夹：{path}",
+          "browse_empty": "当前目录没有子文件夹，可直接选定当前目录。"
+        },
+        "lossless": {
+          "not_detected": "未检测到 Lossless Scaling，可从 Steam 安装或手动填入 LosslessScaling.exe 完整路径。",
+          "path_is_directory": "所选路径是文件夹，请直接选择 LosslessScaling.exe 可执行文件。",
+          "path_missing": "配置的 Lossless Scaling 程序不存在，请重新选择或清空路径以恢复自动检测。",
+          "ready": "已找到 Lossless Scaling，帧生成联动已就绪。"
+        },
+        "rtss": {
+          "active": "RTSS 当前正在为活跃串流提供帧率步进控制。",
+          "auto": "RTSS 已安装就绪，“自动”模式将优先调用其进行帧步进。",
+          "disabled": "RTSS 已安装就绪，但当前未启用帧率限制开关。",
+          "hooks_missing": "检测到 RTSS 目录但缺少钩子 DLL，请重新安装 RTSS。",
+          "not_detected": "未检测到 RTSS；“自动”模式将回退至其他可用限帧器。",
+          "path_missing": "配置的 RTSS 目录不存在，请更换路径或清空以恢复自动检测。",
+          "ready": "RTSS 及其签名钩子已就绪，高精度帧步进随时可用。",
+          "selected": "已选定 RTSS，将在下次串流启动时生效。",
+          "saved_status_hint": "RTSS 状态检查针对已保存路径；修改路径后请先保存再点击重新检测。"
+        },
+        "saved_ready": "已保存安装路径就绪"
+      },
+      "groups": {
+        "app_focus": {
+          "title": "托管应用前台自动置顶",
+          "description": "游戏从托管游戏库启动后自动将其窗口切至前台焦点。"
+        },
+        "audio_routing": {
+          "title": "音频捕获与虚拟声卡路由"
+        },
+        "display_driver": {
+          "description": "除非排查虚拟屏启动故障，建议保持推荐默认项。",
+          "title": "虚拟显示器驱动引擎"
+        },
+        "display_recovery": {
+          "title": "断开后桌面恢复行为"
+        },
+        "display_target": {
+          "title": "物理显示器目标与自动化准备"
+        },
+        "display_virtual": {
+          "description": "核心虚拟屏幕模式、多屏布局与 DPI 缩放设置。",
+          "title": "虚拟显示器"
+        },
+        "display_remote_monitor": {
+          "description": "将已配对终端用作电脑无线扩展副屏，可独立控制音频静音与断开清理时机。",
+          "title": "远程无线副屏（Remote Monitor）"
+        },
+        "everyday_access": {
+          "title": "管理入口与网络连接范围"
+        },
+        "everyday_automation": {
+          "description": "面向进阶用户的全局启动前/结束后脚本与服务端快捷命令。",
+          "title": "自动化脚本与钩子命令"
+        },
+        "everyday_capture": {
+          "title": "画面捕获、硬件编码、声音与手柄"
+        },
+        "everyday_display": {
+          "title": "串流屏幕与分辨率匹配",
+          "description": "选择虚拟屏幕或物理显示器，自动适配客户端分辨率、高刷新率与 HDR。"
+        },
+        "everyday_integrations": {
+          "title": "串流帧步进与超分集成",
+          "description": "将帧率限制器与 Lossless Scaling 接入您的串流管线。",
+          "description_linux": "配置 Proton 或 MangoHUD 限帧器及实时性能叠层。",
+          "description_windows": "配置帧率限制器、RTSS 与 Lossless Scaling。"
+        },
+        "everyday_pyrowave": {
+          "title": "PyroWave 极低延迟小波编码",
+          "description": "Vibepollo 面向高速有线局域网的亚毫秒级 GPU 小波编解码方案。"
+        },
+        "everyday_encoding": {
+          "description": "自动选用高性能独立显卡，按需调整编码预设与抗丢包冗余开销。",
+          "title": "硬件编码与弱网恢复"
+        },
+        "everyday_host": {
+          "description": "设置主机显示名称、管理界面语言、活动日志与更新提醒。",
+          "title": "主机身份、语言与诊断"
+        },
+        "everyday_pacing": {
+          "description": "使游戏渲染帧率严格对齐串流目标帧率，消除微卡顿与无效 GPU 功耗。",
+          "title": "画面丝滑度与帧率步进"
+        },
+        "everyday_resolution": {
+          "description": "针对常用终端尺寸设置分辨率等比替换规则，不影响其他设备的自动匹配。",
+          "title": "分辨率替换规则"
+        },
+        "everyday_recovery": {
+          "description": "设定断流后的虚拟屏保留时长，并维护一份黄金桌面快照以便随时还原。",
+          "title": "显示器生命周期与应急恢复"
+        },
+        "everyday_remote_monitor": {
+          "description": "将已配对平板或手机用作电脑扩展副屏，独立控制声音与释放策略。",
+          "title": "远程无线副屏（Remote Monitor）"
+        },
+        "everyday_smoothness": {
+          "description": "启用虚拟屏幕高频捕获采样（1000 Hz / 4× 倍频）与自动游戏帧步进。",
+          "description_linux": "启用虚拟屏自动倍频步进或兼容模式；下方可配置 Proton 与 MangoHUD。",
+          "title": "高刷丝滑捕获优化"
+        },
+        "everyday_virtual_display": {
+          "description": "自定义虚拟屏幕拼接拓扑、DPI 缩放与会话结束清理策略。",
+          "title": "高级虚拟屏幕选项"
+        },
+        "file_paths": {
+          "title": "配置文件与证书路径"
+        },
+        "host_history": {
+          "title": "会话历史与实时遥测采样"
+        },
+        "host_identity": {
+          "title": "主机标识、语言与本地托盘行为"
+        },
+        "input_devices": {
+          "title": "客户端输入设备与虚拟驱动"
+        },
+        "input_repeat": {
+          "title": "键盘按键连发参数"
+        },
+        "network_access": {
+          "title": "网络监听与访问控制"
+        },
+        "network_security": {
+          "title": "串流加密与浏览器会话安全"
+        },
+        "pacing_capture": {
+          "title": "画面捕获后端"
+        },
+        "pacing_integrations": {
+          "description": "RTSS 与 Lossless Scaling 的安装路径及联动策略。",
+          "title": "帧步进与插帧外部集成"
+        },
+        "pacing_limiter": {
+          "title": "全局帧率限制器"
+        },
+        "video_codecs": {
+          "title": "视频编解码与色彩规格支持"
+        },
+        "video_encoder": {
+          "title": "硬件编码器与捕获显卡选择"
+        },
+        "video_quality": {
+          "title": "码率预算、量化与弱网传输"
+        },
+        "everyday_appearance": {
+          "title": "分辨率、刷新率与缩放外观",
+          "description": "自动匹配客户端请求的分辨率与帧率，或调整虚拟屏文字与界面缩放比例。"
+        },
+        "everyday_audio": {
+          "title": "音频传输",
+          "description": "将宿主机低延迟多声道/空间音频传输至客户端。"
+        },
+        "everyday_input": {
+          "title": "输入远控",
+          "description": "启用手柄、键盘、鼠标与原生多点触控透传。"
+        },
+        "video_rtx_hdr": {
+          "title": "NVIDIA RTX HDR 实时转换",
+          "description": "将 SDR 游戏画面通过 GPU 实时映射为高动态范围 HDR10 流。"
+        },
+        "encoder_nvenc": {
+          "title": "NVIDIA NVENC 硬件编码细节",
+          "description": "面向 NVIDIA 独显编码器的低延迟预设、前瞻与帧分割调优。"
+        },
+        "encoder_qsv": {
+          "title": "Intel QuickSync 硬件编码细节",
+          "description": "面向 Intel 核显/独显媒体引擎的高级编码参数。"
+        },
+        "encoder_amd": {
+          "title": "AMD AMF 硬件编码细节",
+          "description": "面向 AMD Radeon 媒体引擎的超低延迟、LTR 参考帧与画质增强调优。"
+        },
+        "encoder_vt": {
+          "title": "Apple VideoToolbox 硬件编码细节",
+          "description": "面向 macOS Apple Silicon / 媒体引擎的实时硬件编码选项。"
+        },
+        "encoder_vaapi": {
+          "title": "Linux VA-API 硬件编码细节",
+          "description": "面向 Linux VA-API 硬件编码管线的码率缓冲区与调优选项。"
+        },
+        "encoder_vk": {
+          "title": "Vulkan Video 硬件编码细节",
+          "description": "面向跨平台 Vulkan Video 硬件编码管线的高级参数。"
+        },
+        "encoder_sw": {
+          "title": "CPU 软件编码回退参数",
+          "description": "仅在无可用 GPU 硬件编码器或调试时使用的 x264 软件编码参数。"
+        },
+        "everyday_compatibility": {
+          "title": "显示与捕获兼容排障",
+          "description": "在遇到特定游戏兼容性问题时覆盖 HDR 请求或抓屏后端。"
+        },
+        "network_easytier_p2p": {
+          "title": "内置 EasyTier P2P 裸帧直通管道",
+          "description": "进程内裸帧直通管道（零虚拟网卡 / 免二次加密 / RFC 8899 自适应 MTU），默认开启 need_p2p 积极直连打洞与路由器 UPnP 全锥形映射加速。"
+        },
+        "network_vsp1_protocol": {
+          "title": "VSP/1 新一代多路复用 QUIC 协议栈",
+          "description": "单 UDP 端口 TLS 1.3 QUIC 传输、Ed25519 免 PIN 公钥信任链、零带宽税动态 FEC、LTR 定向 P 帧修复、全双工麦克风 AEC/空间音频与零通信损耗可开关分段时间戳。"
+        }
+      },
+      "loading": "正在加载系统设置…",
+      "metadata_unavailable": {
+        "description": "在宿主机返回完整平台与显卡探测信息前，部分平台专属选项可能暂时隐藏。",
+        "title": "部分宿主机硬件元数据暂不可用"
+      },
+      "no_results": "没有找到匹配“{query}”的设置项。",
+      "network": {
+        "listener_hint": "基础端口决定下方派生 TCP/UDP 监听端口；VSP/1 QUIC 则通过单一 UDP 端口（默认 47999）完成全栈多路复用。",
+        "table_caption": "Vibepollo 网络监听端口映射表"
+      },
+      "notices": {
+        "display_state_cleared": "已清除持久化的显示器设备状态。",
+        "restarting": "Vibepollo 正在重启，服务就绪后本页面将自动重连。",
+        "saved": "配置已保存并实时生效。",
+        "saved_deferred": "配置已保存，将在当前活跃串流结束后自动生效。",
+        "saved_restart": "配置已保存，请重启 Vibepollo 服务使更改生效。",
+        "title": "配置已更新"
+      },
+      "options": {
+        "address_family": {
+          "both": "IPv4 与 IPv6 双栈",
+          "ipv4": "仅 IPv4"
+        },
+        "capture": {
+          "auto_ddx": "自动 · Desktop Duplication",
+          "auto_wgc": "自动 · Windows Graphics Capture（可变帧率）",
+          "ddx": "Desktop Duplication · 兼容模式",
+          "kms": "DRM / KMS 直通捕获",
+          "kwin": "KDE / KWin 屏幕捕获",
+          "gamescope": "SteamOS / Gamescope",
+          "nvfbc": "NVIDIA NvFBC",
+          "portal": "XDG Desktop Portal",
+          "wgc": "Windows Graphics Capture · 可变帧率",
+          "wgcc": "Windows Graphics Capture · 恒定帧率",
+          "wlr": "wlroots screencopy",
+          "x11": "X11 (XCB)"
+        },
+        "codec": {
+          "eight_bit": "已启用（仅 8-bit SDR）",
+          "hdr_ten_bit": "已启用（8-bit 与 10-bit HDR）"
+        },
+        "current": "{value} · 当前已配置值",
+        "display_engine": {
+          "current": "新一代显示辅助引擎",
+          "legacy": "旧版兼容引擎"
+        },
+        "display_preparation": {
+          "ensure_active": "自动激活该显示器",
+          "ensure_only": "仅使用该显示器（关闭其他屏）",
+          "ensure_primary": "激活并设为主显示器",
+          "verify_only": "仅校验其处于激活状态"
+        },
+        "encoder": {
+          "amdvce_ffmpeg": "AMD AMF（旧版 FFmpeg）",
+          "amdvce_experimental": "AMD AMF（原生超低延迟）",
+          "auto": "自动选择 · 推荐",
+          "auto_selected": "自动 · {encoder}",
+          "mediafoundation": "Windows Media Foundation",
+          "nvenc": "NVIDIA NVENC（原生超低延迟）",
+          "nvenc_ffmpeg": "NVIDIA NVENC（旧版 FFmpeg）",
+          "nvenc_experimental": "NVIDIA NVENC（原生超低延迟）",
+          "nvenc_legacy": "NVIDIA NVENC（旧版 FFmpeg）",
+          "quicksync": "Intel Quick Sync",
+          "software": "CPU 软件编码",
+          "vaapi": "VA-API",
+          "videotoolbox": "Apple VideoToolbox",
+          "vulkan": "Vulkan Video"
+        },
+        "encryption": {
+          "optional": "客户端支持时启用",
+          "required": "强制要求加密"
+        },
+        "frame_generation": {
+          "automatic": "自动 — VRR 客户端使用 1000 Hz，常规使用 4× 倍频采样（推荐）",
+          "automatic_linux": "自动 — 4× 虚拟屏刷新率并将游戏锁定至串流帧率（推荐）",
+          "compatibility": "兼容模式 — 2× 串流帧率倍频",
+          "compatibility_linux": "兼容模式 — 2× 虚拟屏刷新率并将游戏锁定至串流帧率",
+          "off": "关闭 — 与串流帧率一致，不自动限帧",
+          "off_linux": "关闭 — 不自动倍频虚拟屏或限制游戏帧率",
+          "vrr": "VRR 极速模式 — 恒定 1000 Hz 虚拟屏，1 毫秒内即时捕获"
+        },
+        "frame_limiter_provider": {
+          "autoLinux": "自动 — Proton 限帧器 + MangoHUD 叠层",
+          "mangohud": "MangoHUD",
+          "mangohudProton": "MangoHUD + Proton",
+          "proton": "Proton DXVK/VKD3D",
+          "none": "不启用",
+          "nvidia": "NVIDIA 控制面板",
+          "rtss": "RivaTuner Statistics Server (RTSS)"
+        },
+        "gpu": {
+          "auto": "自动选择 · 推荐",
+          "current": "{name} · 当前已配置"
+        },
+        "hdr": {
+          "auto": "自动匹配客户端请求",
+          "preserve": "保持宿主机当前 HDR 状态不变"
+        },
+        "hdr_request": {
+          "auto": "跟随客户端请求",
+          "force_off": "始终强制关闭 HDR",
+          "force_on": "始终强制开启 HDR"
+        },
+        "log_level": {
+          "debug": "调试（Debug）",
+          "error": "错误（Error）",
+          "fatal": "仅致命错误（Fatal）",
+          "info": "常规信息（Info）",
+          "none": "关闭日志（None）",
+          "verbose": "详细追踪（Verbose）",
+          "warning": "警告（Warning）"
+        },
+        "nvenc_preset": {
+          "p1": "P1（极速最低延迟 · 默认）",
+          "p2": "P2",
+          "p3": "P3",
+          "p4": "P4（画质与速度均衡）",
+          "p5": "P5",
+          "p6": "P6",
+          "p7": "P7（最高压缩质量，较慢）"
+        },
+        "qsv_preset": {
+          "fast": "快速（Fast）",
+          "faster": "更快（Faster）",
+          "medium": "均衡（Medium · 默认）",
+          "slow": "慢速高画质（Slow）",
+          "slower": "更慢更高画质（Slower）",
+          "veryfast": "极快（Very fast）",
+          "veryslow": "最慢最高画质（Very slow）"
+        },
+        "amd_quality": {
+          "auto": "自动 · 遵循驱动默认",
+          "balanced": "均衡（Balanced · 默认）",
+          "quality": "画质优先（Quality）",
+          "speed": "极速低延迟（Speed）"
+        },
+        "origin": {
+          "lan": "局域网与虚拟组网网段",
+          "pc": "仅本机（localhost）",
+          "wan": "允许任意网络访问"
+        },
+        "paused_display_timeout": {
+          "four_hours": "4 小时",
+          "one_hour": "1 小时",
+          "thirty_minutes": "30 分钟",
+          "two_hours": "2 小时 · 推荐",
+          "until_game_closes": "一直保留直至游戏退出"
+        },
+        "refresh": {
+          "auto": "自动匹配客户端帧率",
+          "highest": "优先选用显示器最高可用刷新率",
+          "manual": "指定手动固定刷新率",
+          "preserve": "保留当前显示器刷新率"
+        },
+        "resolution": {
+          "auto": "自动匹配客户端分辨率",
+          "manual": "指定手动固定分辨率",
+          "preserve": "保留当前显示器分辨率"
+        },
+        "rtss_type": {
+          "async": "异步（Async）",
+          "back_edge": "后沿同步（Back-edge sync）",
+          "front_edge": "前沿同步（Front-edge sync）",
+          "reflex": "NVIDIA Reflex 低延迟"
+        },
+        "virtual_display_layout": {
+          "exclusive": "仅虚拟显示器（物理屏自动息屏）",
+          "extended": "作为扩展副屏接入桌面",
+          "extended_isolated": "扩展接入并隔离虚拟屏光标边界",
+          "extended_primary": "扩展接入并将虚拟屏设为主显示器",
+          "extended_primary_isolated": "设为主显示器并隔离光标边界"
+        },
+        "virtual_display_mode": {
+          "disabled": "直接捕获物理显示器",
+          "physical": "直接捕获物理显示器",
+          "per_client": "为每台客户端创建专属虚拟显示器",
+          "shared": "所有客户端共享一块虚拟显示器"
+        },
+        "virtual_scale": {
+          "percent": "{value}%",
+          "preserve": "@:config.virtual_display_scale_auto",
+          "recommended": "@:config.virtual_display_scale_recommended"
+        },
+        "unsupported_saved": "不受支持的已存值（{value}）"
+      },
+      "placeholders": {
+        "follow_client": "0 · 自动跟随客户端",
+        "host_name": "默认使用本机计算机名",
+        "refresh_rate": "120",
+        "resolution": "2560x1440"
+      },
+      "overrides": {
+        "add": "添加分辨率替换规则",
+        "empty_description": "例如：当手机请求 2560x1440 时，在宿主机虚拟屏上以 3840x2160 超采渲染。",
+        "empty_title": "尚未配置分辨率替换规则",
+        "final_refresh": "宿主机实际采用刷新率",
+        "final_required": "请填写宿主机实际要应用的分辨率或刷新率。",
+        "final_resolution": "宿主机串流屏幕实际采用分辨率",
+        "hint": "当客户端请求特定尺寸时自动映射为另一宿主分辨率，规则自上而下依次匹配。",
+        "inactive_description": "当分辨率与刷新率均设为固定或保留原值时，自动映射替换规则不会触发。",
+        "inactive_title": "替换规则当前未激活",
+        "invalid_saved_description": "配置文件中的既有值不符合三列表标准结构，系统已原样保护以免误覆盖，请先在配置文件中修正。",
+        "invalid_saved_title": "无法解析已保存的分辨率替换规则",
+        "manual_description": "手动固定分辨率或刷新率优先于同维度的映射替换规则；设为“自动匹配客户端”的维度仍正常执行替换。",
+        "manual_title": "当前启用了手动固定显示模式",
+        "policy_conflict_description": "自动刷新率与固定刷新率规则表对同一分辨率存在不同定义，请在高级显示设置中维护或统一后再使用简易编辑器。",
+        "policy_conflict_title": "存在区分刷新率策略的高级分辨率规则",
+        "policy_unsynced_action": "将此组替换规则统一应用到所有刷新率策略",
+        "policy_unsynced_description": "既有规则在自动与固定刷新率之间存在差异，您可在高级设置中分别管理，或一键同步。",
+        "policy_unsynced_title": "既有替换规则按刷新率策略独立配置",
+        "refresh_error": "请输入大于 0 且不超过 1000 的刷新率数值。",
+        "requested_fps_error": "请输入 1 至 1000 之间的整数帧率。",
+        "refresh_optional": "同时匹配或替换刷新率",
+        "remove": "删除规则",
+        "remove_rule": "删除分辨率替换规则 #{number}",
+        "requested_fps": "当客户端请求此帧率时",
+        "requested_required": "请填写要匹配的客户端请求分辨率。",
+        "requested_resolution": "当客户端请求分辨率为",
+        "resolution_error": "请使用“宽x高”格式，例如 1920x1080。",
+        "rule": "替换规则 #{number}",
+        "shadowed_description": "排在前面的高级规则可能会优先命中，如未生效可在高级显示设置中检查顺序。",
+        "shadowed_title": "前序高级规则可能优先匹配",
+        "simple_hint": "将客户端请求的分辨率无缝替换为另一宿主渲染分辨率，兼容自动与固定刷新率模式。"
+      },
+      "recovery": {
+        "checking": "检查中…",
+        "checking_detail": "正在读取已保存的显示器恢复基线状态。",
+        "clear_hotkey": "清除快捷键",
+        "create_confirm": "确认将当前 Windows 物理显示器布局保存为黄金恢复快照？",
+        "create_snapshot": "创建黄金快照",
+        "golden_title": "黄金桌面恢复快照",
+        "hotkey_configured": "已配置",
+        "hotkey_detail": "在 Windows 桌面会话下按下此组合键即可一键卸载虚拟显示器并还原物理桌面。",
+        "hotkey_invalid": "请使用 F1–F24、字母或数字作为主键。",
+        "hotkey_modifier_required": "必须包含 Ctrl、Alt、Shift 或 Win 修饰键以防日常打字误触。",
+        "hotkey_listening": "正在监听按键 — 请按下您要绑定的组合键。",
+        "hotkey_not_configured": "未配置",
+        "hotkey_placeholder": "点击此处后按下组合快捷键",
+        "hotkey_title": "虚拟显示器应急恢复快捷键",
+        "hotkey_unsafe": "缺少修饰键",
+        "hotkey_unsafe_detail": "缺少修饰键的快捷键可能在正常输入时误触，请补充 Ctrl/Alt/Shift/Win 或采用推荐组合。",
+        "not_created": "未创建",
+        "not_created_detail": "保存一份已知正常的物理多屏布局，以便在会话快照失效时兜底还原桌面。",
+        "prefer_golden_detail": "每次结束串流恢复桌面时优先采用这份黄金快照，失败时再回退至会话前临时快照。",
+        "prefer_golden_title": "默认优先还原黄金桌面快照",
+        "prefer_golden_unavailable": "请先创建黄金恢复快照后再启用此选项（默认会话还原仍正常可用）。",
+        "ready": "快照就绪",
+        "ready_detail": "已知良好的物理显示器拓扑快照随时可用于兜底还原。",
+        "refresh_recommended": "建议更新快照",
+        "refresh_recommended_detail": "已存快照较旧或曾出现还原异常，建议在当前物理屏幕正常时点击更新。",
+        "replace_confirm": "确认用当前 Windows 显示器排列覆盖更新黄金恢复快照？",
+        "retry_status": "重新检查",
+        "saving_snapshot": "正在请求快照…",
+        "snapshot_error": "无法保存黄金桌面恢复快照。",
+        "snapshot_requested": "已发起快照采集请求，显示辅助进程完成后将自动刷新状态。",
+        "status_error": "无法加载黄金恢复快照状态。",
+        "unavailable": "不可用",
+        "unavailable_detail": "Vibepollo 无法读取黄金恢复快照状态。",
+        "update_snapshot": "更新黄金快照",
+        "use_recommended_hotkey": "使用推荐组合 Ctrl + Alt + Shift + F12"
+      },
+      "recommended": "推荐",
+      "reload": "重新加载",
+      "restart": "重启服务",
+      "restart_now": "立即重启",
+      "restart_required": "需重启生效",
+      "restart_required_description": "当前包含一项或多项需要重启 Vibepollo 服务后才能生效的修改。",
+      "save": "保存更改",
+      "save_hint": "保存后即刻应用生效。",
+      "save_restart_hint": "保存后需重启服务生效。",
+      "saving": "正在保存…",
+      "search": "全局搜索设置项（支持中英文与配置键名）…",
+      "search_description": "跨全部分类检索到的匹配设置项及其所属分组。",
+      "search_results": "搜索结果",
+      "selected_category": "当前分类",
+      "summary": {
+        "display": "串流显示屏幕",
+        "automatic_pacing": "自动 · VRR 客户端 1000 Hz，常规 4× 倍频采样 / 游戏帧率对齐串流",
+        "automatic_pacing_linux": "自动 · 4× 虚拟屏倍频 / 游戏帧率对齐串流",
+        "automatic_pacing_limiter_off": "自动 · VRR 1000 Hz / 常规 4× 倍频 · 限帧器关闭",
+        "automatic_pacing_limiter_off_linux": "自动 · 4× 虚拟屏倍频 · 限帧器关闭",
+        "compatibility_pacing": "兼容模式 · 固定 2× 显示与捕获倍频",
+        "compatibility_pacing_linux": "兼容模式 · 2× 虚拟屏倍频 / 游戏帧率对齐串流",
+        "compatibility_pacing_limiter_off": "兼容模式 · 固定 2× 倍频 · 限帧器关闭",
+        "compatibility_pacing_limiter_off_linux": "兼容模式 · 2× 虚拟屏倍频 · 限帧器关闭",
+        "capture": "抓屏后端",
+        "fixed_resolution": "固定为 {resolution}",
+        "game_smoothness": "画面平滑步进",
+        "host_default": "宿主机默认",
+        "manual_refresh_pacing": "手动固定刷新率 · 自动倍频已关闭",
+        "matches_client": "自动匹配客户端",
+        "overrides_need_attention": "替换规则需检查",
+        "pacing_off": "自动平滑步进已关闭",
+        "physical_pacing": "物理显示器原生节拍",
+        "preserves_host_resolution": "保持宿主机当前分辨率",
+        "resolution": "分辨率策略",
+        "substitutions": "{count} 条替换规则 | {count} 条替换规则",
+        "label": "当前快捷设置概览"
+      },
+      "title": "系统设置",
+      "unsaved_many": "{count} 项未保存更改",
+      "unsaved_one": "1 项未保存更改",
+      "unsaved_region": "未保存更改操作栏",
+      "unsaved_short": "{count} 项未保存",
+      "virtual_display_unavailable": {
+        "description": "请在串流前改选物理显示器，或先完成 Linux 虚拟显示内核模块安装。",
+        "title": "当前宿主机虚拟显示器尚未就绪"
+      },
+      "windows_display": {
+        "title": "Windows 虚拟显示器驱动状态",
+        "description": "展示宿主机最近一次运行时自检观测到的虚拟屏驱动状态。",
+        "error_title": "无法刷新驱动状态",
+        "error_body": "宿主机未能刷新虚拟显示驱动状态，当前仍展示上次观测记录。",
+        "drivers": {
+          "unknown": "未知驱动"
+        },
+        "states": {
+          "failed": "不可用",
+          "uninitialized": "尚无运行时探测结果"
+        },
+        "messages": {
+          "ready": {
+            "title": "驱动响应正常",
+            "description": "{driver} 已通过最新运行时健康检查，可正常创建虚拟显示器。"
+          },
+          "failed": {
+            "title": "驱动不可用",
+            "description": "{driver} 未响应最新运行时自检，使用虚拟屏前请修复或重装对应驱动。"
+          },
+          "uninitialized": {
+            "title": "尚未触发驱动连接",
+            "description": "Vibepollo 仅在需要时按需打开虚拟显示驱动句柄，此状态本身并不代表故障。"
+          },
+          "version_incompatible": {
+            "title": "驱动协议版本不匹配",
+            "description": "{driver} 上报的协议版本与当前 Vibepollo 构建不兼容，请更新或修复驱动。"
+          },
+          "watchdog_failed": {
+            "title": "驱动看门狗超时",
+            "description": "{driver} 停止响应看门狗心跳，请在发起新虚拟屏串流前修复驱动。"
+          },
+          "unknown": {
+            "title": "驱动状态未知",
+            "description": "宿主机尚未上报有效的虚拟显示驱动状态，请检查服务后重试。"
+          }
+        },
+        "configured": "当前配置驱动：{driver}",
+        "observed": "宿主机实测驱动：{driver}",
+        "observed_unknown": "宿主机实测驱动：暂无探测记录",
+        "configured_mismatch": "当前设置选择了 {configured}，但最近一次运行时观测为 {observed}；请保存并重启 Vibepollo 以对齐状态。",
+        "status_code": "运行时状态码：{code}",
+        "refresh": "刷新驱动状态",
+        "refreshing": "刷新中…",
+        "dummy_plug_title": "显卡欺骗器 HDR 兼容模式已强制开启“禁用垂直同步”",
+        "dummy_plug_description": "启用物理欺骗器 HDR 兼容开关期间，Vibepollo 会自动强制开启并锁定“禁用 VSYNC”；关闭兼容开关后将自动还原您原先保存的 VSYNC 设置。",
+        "vsync_forced": "受物理欺骗器 HDR 兼容模式约束，当前已锁定启用“禁用 VSYNC”。",
+        "next_step": "在显示器设置中选定驱动并保存，发起一次串流即可生成最新运行时自检结果。"
+      },
+      "linux": {
+        "title": "Linux 显示与虚拟屏就绪度",
+        "recommendation": "托管虚拟屏幕可自动无感匹配客户端分辨率与刷新率。",
+        "explanation": "在托管虚拟屏幕上配合 KMS 直通捕获可实现最低延迟与最稳帧步进；自动分辨率与刷新率协商确保远端画面与您的终端屏幕严丝合缝。",
+        "per_client": "每台终端独立虚拟屏幕",
+        "shared": "多台终端共享虚拟屏幕",
+        "states": {
+          "active": "KMS 直通捕获已验证就绪",
+          "configured": "已配置直通捕获",
+          "unavailable": "环境需要检查",
+          "physical": "已选择物理显示器",
+          "unknown": "尚未验证"
+        },
+        "reasons": {
+          "driver_or_outputs_unavailable": "虚拟屏内核驱动或托管连接器不可用，选择虚拟屏幕前请先检查 Linux 安装配置。",
+          "session_or_output_unavailable": "桌面图形会话或虚拟输出尚未就绪，请检查会话与显示配置。",
+          "unknown": "宿主机暂无法验证虚拟屏幕状态，请检查 Linux 环境后重试。"
+        },
+        "greeter": "登录前锁屏界面使用共享虚拟屏；登录桌面后旧流将自动断开，重连即可进入您的个人桌面。",
+        "repair": "打开 Linux 环境自检与故障排查",
+        "audio": "Linux 默认自动使用托管虚拟音频接收器，仅在需要绑定特定物理声卡时才需调整音频路由。",
+        "unverified": "宿主机网络可达，但串流环境就绪度尚未完成验证。",
+        "check_setup": "请在设置中核查显示器与编码器状态，或打开实时日志定位报错原因。",
+        "fields": {
+          "virtual_display_mode": "强烈推荐使用虚拟屏幕以获得最低捕获延迟与最丝滑的帧率步进；支持按设备独立分配、共享或捕获物理显示器。",
+          "virtual_display_layout": "选择串流期间本地物理显示器的行为：选择仅虚拟屏会在串流期间关闭本地屏幕直至恢复。",
+          "capture": "Linux 服务模式默认使用 KMS 直通捕获虚拟屏幕；其他后端仅作兼容覆盖。",
+          "adapter_name": "留空自动选择 GPU；如需指定渲染节点请填写 Linux 设备路径（如 /dev/dri/renderD128）。",
+          "dd_virtual_display_scale": "@:config.virtual_display_scale_desc",
+          "virtual_display_outputs": "留空以自动使用托管虚拟屏连接池；显式填写 DRM 连接器名为高级覆盖项。"
+        }
+      },
+      "leave_warning": "您有未保存的设置更改，确定离开此页面并放弃修改吗？",
+      "reset_warning": "此操作将恢复物理桌面并清除已保存的显示器拓扑状态，可能会中断当前串流。",
+      "more_options": "更多高级设置",
+      "audio_summary": "默认使用自动音频路由；如需指定特定声卡可前往“音频与空间声”分类。",
+      "validation": {
+        "number": "请输入允许范围内的有效数值。",
+        "port_required": "请输入基础端口号。",
+        "port_integer": "基础端口号必须为整数。",
+        "port_dependent_low": "该基础端口会导致派生端口（基础端口 − 5）低于 1024，请设置不小于 1029 的基础端口。",
+        "port_dependent_high": "该基础端口会导致派生端口（基础端口 + 21）超出 65535，请设置不超过 65514 的基础端口。",
+        "port_range": "请选择 1029 至 65514 之间的基础端口以确保所有派生监听端口均合法。",
+        "resolution": "请输入形如 2560x1440 的分辨率。",
+        "array": "请输入合法的 JSON 数组，或留空以使用默认值。"
+      },
+      "everyday_help": {
+        "pyrowave": "配合兼容客户端启用 Vibepollo 超低延迟 GPU 小波编解码器（需支持 Vulkan 的显卡与高速有线网络）。",
+        "frame_limiter_auto_virtual_framegen": "“自动”与“兼容”采用更高倍频的虚拟屏内部采样率以消除捕获等待延迟，实际下发串流帧率保持不变。",
+        "dd_virtual_display_scale": "调整虚拟屏幕上的文字与控件 DPI 缩放大小。",
+        "wayland_hdr_compatibility": "在托管 Wayland 虚拟显示器上为 HDR 游戏启用自动兼容环境变量。"
+      },
+      "links": {
+        "displays": "查看全部显示器设置 →",
+        "pacing": "查看捕获与帧步进设置 →",
+        "pyrowave": "查看 PyroWave 编码设置 →",
+        "integrations": "管理平台与驱动集成 →",
+        "remote_monitor": "查看全部远程副屏设置 →",
+        "video": "查看全部视频与画质设置 →",
+        "recovery": "查看全部显示器恢复设置 →",
+        "automation": "查看主机自动化脚本设置 →"
+      },
+      "game_library_links": "本地游戏库集成",
+      "legacy_fec_zero": "传统模式下已保存的 0 值会被忽略；在 VSP/1 模式下已原生支持 0% 零带宽税动态 FEC。",
+      "easytier_card": {
+        "title": "内置 EasyTier P2P 管道与 VSP/1 协议运行状态",
+        "description": "实时展示路线 A⁺ 进程内裸帧直通管道（零虚拟网卡 / 免二次加密 / RFC 8899 自适应 MTU）与 VSP/1 v1.2 单端口 QUIC 状态。",
+        "p2p_running": "EasyTier P2P 运行中",
+        "p2p_disabled": "EasyTier 未启用",
+        "p2p_standby": "EasyTier 待命",
+        "raw_pipe_badge": "进程内裸帧直通管道（零虚拟网卡 / 免二次加密 / RFC 8899 自适应 MTU）",
+        "need_p2p_badge": "need_p2p 积极直连打洞已开启",
+        "upnp_badge": "路由器 UPnP 全锥形映射已开启",
+        "vsp_badge": "VSP/1 单端口 QUIC UDP {port}",
+        "obs_on": "全链路分段时间戳：已开启（32B 独立尾探针）",
+        "obs_off": "全链路分段时间戳：已关闭（0 字节快路径）",
+        "refresh_routes": "重探测 P2P 路由",
+        "refreshing": "探测中…",
+        "curtain_active": "物理防窥幕布：生效中（宿主机按 Ctrl+Alt+Shift+P 立解）",
+        "curtain_hotkey_off": "物理防窥幕布：已由本地热键紧急解除",
+        "curtain_off": "物理防窥幕布：已关闭",
+        "turn_off_curtain": "一键关闭防窥幕布",
+        "turning_off_curtain": "正在关闭…",
+        "wan_mapped_badge": "公网 WAN 映射：{endpoint}",
+        "wan_unmapped_badge": "网关端口映射待命 / CGNAT 双层 NAT 已过滤"
+      }
+    },
+    "api_tokens": {
+      "active": {
+        "active": "生效中",
+        "created": "创建于 {date}",
+        "description": "审查当前获准调用此宿主机管理 API 的所有精细权限令牌。",
+        "empty_description": "需要对接自动化脚本或外部工具时，可在上方按最小权限生成 API 令牌。",
+        "empty_title": "暂无生效中的 API 令牌",
+        "eyebrow": "访问凭据清单",
+        "filtered_empty_description": "请尝试其他令牌哈希前缀或 API 路由关键词。",
+        "filtered_empty_title": "未找到匹配的令牌",
+        "result_count": "显示 {shown} / 共 {total} 个令牌",
+        "search_label": "查找令牌",
+        "search_placeholder": "按哈希前缀或 /api/ 路由搜索…",
+        "title": "生效中的 API 令牌",
+        "token_label": "令牌 {hash}"
+      },
+      "active_count": "{count} 个活跃令牌",
+      "actions": {
+        "add_scope": "添加权限范围",
+        "copied": "已复制",
+        "copy": "复制令牌明文",
+        "generate": "生成 API 令牌",
+        "generating": "生成中…",
+        "refresh_tokens": "刷新列表",
+        "refreshing": "刷新中…",
+        "remove_scope": "移除范围",
+        "remove_scope_named": "移除 {path} 权限范围",
+        "revoke": "吊销",
+        "revoke_named": "吊销令牌 {hash}",
+        "revoking": "正在吊销…"
+      },
+      "alert": {
+        "action_failed": "令牌操作失败",
+        "create_failed": "令牌创建失败",
+        "no_routes_description": "宿主机未返回可授权给 API 令牌的接口路由目录。",
+        "no_routes_title": "API 路由目录不可用",
+        "routes_unavailable": "无法加载 API 路由列表",
+        "success_title": "令牌访问权限已更新",
+        "tokens_unavailable": "无法加载活跃令牌列表"
+      },
+      "builder": {
+        "description": "遵循最小权限原则，创建仅能调用指定路由与 HTTP 方法的受限令牌。",
+        "empty_description": "请在上方选择一条 API 路由及允许的方法以添加首个权限范围。",
+        "empty_title": "尚未添加任何权限范围",
+        "eyebrow": "签发新凭据",
+        "generate_hint": "完整令牌明文仅在签发时展示一次，关闭弹窗前请务必妥善保存。",
+        "least_privilege": "最小权限隔离",
+        "methods_available": "{count} 种方法可选",
+        "methods_description": "仅勾选您的自动化脚本实际需要的 HTTP 方法。",
+        "methods_label": "允许的 HTTP 方法",
+        "no_methods": "该路由不支持签发令牌权限。",
+        "route_count": "{count} 条匹配路由",
+        "route_description": "检索目标 API 路由，再勾选允许的方法。",
+        "route_label": "API 路由路径",
+        "route_placeholder": "请选择一条 API 路由",
+        "route_title": "选择 API 路由",
+        "search_label": "筛选 API 路由",
+        "search_placeholder": "搜索 /api/…",
+        "summary_description": "签发前核对此令牌将获准执行的全部操作。",
+        "summary_methods": "项允许方法",
+        "summary_routes": "条授权路由",
+        "summary_title": "权限核对摘要",
+        "title": "构建精细作用域 API 令牌"
+      },
+      "description": "为外部自动化脚本、智能家居联动与可信工具签发精细作用域 API 访问令牌。",
+      "errors": {
+        "create": "无法生成 API 令牌",
+        "revoke": "无法吊销该 API 令牌",
+        "routes_load": "无法加载 API 路由目录",
+        "scope_required": "生成令牌前请至少添加一条路由与请求方法。",
+        "token_missing": "宿主机未返回生成的令牌内容。",
+        "tokens_load": "无法加载活跃 API 令牌列表"
+      },
+      "notices": {
+        "created": "令牌已创建，请立即复制保存（关闭后无法再次查看明文）。",
+        "revoked": "该 API 令牌已被永久吊销。"
+      },
+      "reveal": {
+        "description": "此完整凭据仅在创建成功时展示一次。",
+        "title": "您的 API 令牌已就绪",
+        "warning": "请立即复制保存！Vibepollo 服务端仅存储单向哈希，关闭后绝无法再次显示明文。",
+        "warning_title": "请安全保存令牌"
+      },
+      "revoke": {
+        "description": "确认吊销令牌 {hash}？所有使用该令牌的脚本或集成将立即失效。",
+        "title": "确认吊销 API 令牌？"
+      },
+      "scope_count": "已选 {count} 项作用域",
+      "title": "API 令牌管理",
+      "unknown_date": "创建时间未知"
+    },
+    "shell": {
+      "appearance": "界面主题",
+      "brand_overview": "Vibepollo 总览",
+      "change_theme": "当前主题：{theme}，点击切换",
+      "close_navigation": "关闭导航菜单",
+      "collapse_navigation": "收起侧边导航栏",
+      "expand_navigation": "展开侧边导航栏",
+      "host_status": "宿主机状态",
+      "open_navigation": "打开导航菜单",
+      "primary_navigation": "主导航菜单",
+      "refresh_host_status": "立即刷新宿主机健康状态",
+      "theme": "主题：{theme}",
+      "theme_auto": "跟随系统",
+      "theme_dark": "深色模式",
+      "theme_light": "浅色模式",
+      "workspace": "串流工作台",
+      "monitor": "监控与诊断",
+      "manage": "系统与安全",
+      "host_console": "新一代串流控台",
+      "classic_interface": "切换经典版页面",
+      "language": "界面语言",
+      "language_zh": "简体中文",
+      "language_zh_tw": "繁體中文",
+      "language_en": "English"
+    },
+    "status": {
+      "needs_attention": "需要关注",
+      "ready": "服务就绪",
+      "streaming": "正在串流"
+    },
+    "system": {
+      "host_status_unavailable": "宿主机实时状态暂时不可用。",
+      "unreachable": "无法连接至 Vibepollo 服务端。"
+    }
+  },
+  "sessions": {
+    "history_performance_title": "会话历史性能曲线"
+  }
+}

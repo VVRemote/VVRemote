@@ -1,0 +1,207 @@
+apply plugin: 'com.android.application'
+
+def ciRunNumber = (project.findProperty("autoVersionOffset")
+        ?: System.getenv("GITHUB_RUN_NUMBER")
+        ?: "0").toString().trim().toInteger()
+def shortGitSha = (project.findProperty("gitShortSha")
+        ?: System.getenv("GITHUB_SHA_SHORT")
+        ?: "").toString().trim()
+def computedVersionCode = ciRunNumber > 0 ? (1000 + ciRunNumber) : 10000
+def computedVersionName = ciRunNumber > 0
+        ? (shortGitSha ? "1.0.0-ci.${ciRunNumber}-${shortGitSha}" : "1.0.0-ci.${ciRunNumber}")
+        : "1.0.0"
+def requestedAbis = (project.findProperty("abiFilter") ?: "x86,x86_64,armeabi-v7a,arm64-v8a")
+        .toString()
+        .split(",")
+        .collect { it.trim() }
+        .findAll { !it.isEmpty() } as String[]
+def ndkCcacheBin = (System.getenv("NDK_CCACHE") ?: "").toString().trim()
+
+// Include source and license notices in offline installations.
+def projectRoot = rootProject.file("../..")
+def legalFiles = tasks.register("stageLegalNotices", Sync) {
+    from(projectRoot) { include "LICENSE", "NOTICE", "THIRD_PARTY.md", "TRADEMARKS.md" }
+    from(projectRoot.toPath().resolve("core/easytier-v2.6.4/LICENSE")) { rename { "EasyTier-LGPL-3.0.txt" } }
+    from("src/main/jni/moonlight-core/mbedtls/LICENSE") { rename { "Mbed-TLS.txt" } }
+    from("src/main/jni/moonlight-core/moonlight-common-c/enet/LICENSE") { rename { "ENet.txt" } }
+    into(layout.buildDirectory.dir("generated/vvLegal/licenses"))
+}
+
+android {
+    sourceSets.main.assets.srcDir(layout.buildDirectory.dir("generated/vvLegal"))
+    ndkVersion "27.0.12077973"
+
+    compileSdk = 36
+
+    namespace 'com.limelight'
+
+    defaultConfig {
+        minSdk 21
+        targetSdk 34
+
+        versionName computedVersionName
+        versionCode = computedVersionCode
+
+        // Generate native debug symbols to allow Google Play to symbolicate our native crashes
+        ndk.debugSymbolLevel = 'FULL'
+    }
+
+    flavorDimensions.add("root")
+
+    buildFeatures {
+        buildConfig = true
+    }
+
+    productFlavors {
+        root {
+            maxSdk 25
+
+            externalNativeBuild {
+                ndkBuild {
+                    if (ndkCcacheBin) {
+                        arguments "PRODUCT_FLAVOR=root", "NDK_CCACHE=${ndkCcacheBin}"
+                    } else {
+                        arguments "PRODUCT_FLAVOR=root"
+                    }
+                }
+            }
+
+            resValue "string",
+                    "obtainium_app_url",
+                    "data:text/html;base64,PGgxPlJvb3QgYnVpbGQgaXMgbm90IGF2YWlsYWJsZTwvaDE+"
+
+            applicationId "com.github.vvremote.app.root"
+            dimension "root"
+            buildConfigField "boolean", "ROOT_BUILD", "true"
+        }
+
+        nonRoot_game {
+            externalNativeBuild {
+                ndkBuild {
+                    if (ndkCcacheBin) {
+                        arguments "PRODUCT_FLAVOR=nonRoot", "NDK_CCACHE=${ndkCcacheBin}"
+                    } else {
+                        arguments "PRODUCT_FLAVOR=nonRoot"
+                    }
+                }
+            }
+
+            resValue "string",
+                    "obtainium_app_url",
+                    "https://apps.obtainium.imranr.dev/redirect?r=obtainium://app/%7B%22id%22%3A%22com.github.vvremote.app%22%2C%22url%22%3A%22https%3A%2F%2Fgithub.com%2FVVRemote%2FVVRemote%22%2C%22author%22%3A%22VVRemote%22%2C%22name%22%3A%22VV%20Remote%22%2C%22additionalSettings%22%3A%22%7B%5C%22apkFilterRegEx%5C%22%3A%5C%22VVRemote-.%2A%5C%5C%5C%5C.apk%24%5C%22%2C%5C%22versionExtractionRegEx%5C%22%3A%5C%22v%28.%2B%29%5C%22%7D%22%7D"
+
+            applicationId "com.github.vvremote.app"
+            dimension "root"
+            buildConfigField "boolean", "ROOT_BUILD", "false"
+        }
+    }
+
+    compileOptions {
+        encoding "UTF-8"
+        sourceCompatibility JavaVersion.VERSION_11
+        targetCompatibility JavaVersion.VERSION_11
+    }
+
+    lint {
+        disable 'MissingTranslation'
+        lintConfig file('lint.xml')
+    }
+
+    bundle {
+        language {
+            enableSplit = false
+        }
+        density {
+            enableSplit = false
+        }
+    }
+
+    packaging {
+        resources {
+            pickFirsts.add('META-INF/versions/9/OSGI-INF/MANIFEST.MF')
+        }
+    }
+
+    buildTypes {
+        debug {
+            applicationIdSuffix ".debug"
+
+            minifyEnabled true
+            proguardFiles getDefaultProguardFile('proguard-android.txt'), 'proguard-rules.pro'
+        }
+        release {
+            if (ciRunNumber > 0) applicationIdSuffix ".ci"
+            minifyEnabled true
+            proguardFiles getDefaultProguardFile('proguard-android.txt'), 'proguard-rules.pro'
+        }
+    }
+
+    externalNativeBuild {
+        ndkBuild {
+            path "src/main/jni/Android.mk"
+        }
+    }
+
+    splits {
+        abi {
+            enable true
+            reset()
+            include requestedAbis
+        }
+    }
+
+    testOptions {
+        unitTests.includeAndroidResources = true
+        unitTests.all { testTask ->
+            def resolveHostJniSo = {
+                def candidates = []
+                def envPath = System.getenv("VIBE_HOST_JNI_PATH")
+                if (envPath != null && !envPath.trim().isEmpty()) {
+                    candidates.add(file(envPath.trim()))
+                }
+                candidates.add(file("build/host-jni/libeasytier_android_jni.so"))
+                return candidates.find { it.isFile() && it.exists() }
+            }
+            def initialHostSo = resolveHostJniSo()
+            if (initialHostSo != null) {
+                testTask.systemProperty "vibe.host.jni.path", initialHostSo.absolutePath
+            }
+            testTask.doFirst {
+                def hostSo = resolveHostJniSo()
+                if (hostSo != null) {
+                    testTask.systemProperty "vibe.host.jni.path", hostSo.absolutePath
+                }
+            }
+        }
+    }
+}
+
+dependencies {
+    implementation 'org.bouncycastle:bcprov-jdk18on:1.81'
+    implementation 'org.bouncycastle:bcpkix-jdk18on:1.81'
+    implementation 'org.jcodec:jcodec:0.2.5'
+    implementation 'com.squareup.okhttp3:okhttp:4.12.0'
+    implementation 'org.jmdns:jmdns:3.6.2'
+    implementation 'com.github.cgutman:ShieldControllerExtensions:1.0.1'
+    implementation 'com.google.code.gson:gson:2.13.1'
+    implementation 'androidx.annotation:annotation:1.9.1'
+    implementation 'androidx.cardview:cardview:1.0.0'
+    implementation 'androidx.appcompat:appcompat:1.7.1'
+    implementation 'androidx.preference:preference:1.2.1'
+    implementation 'androidx.recyclerview:recyclerview:1.4.0'
+    implementation 'com.google.android.material:material:1.13.0'
+    implementation 'com.github.ByteHamster:SearchPreference:v2.5.1'
+    implementation 'com.github.PhilJay:MPAndroidChart:v3.1.0'
+    implementation 'com.google.ai.edge.litert:litert:1.4.0'
+    implementation 'com.google.ai.edge.litert:litert-gpu:1.4.0'
+    implementation 'org.opencv:opencv:4.12.0'
+    implementation 'com.google.zxing:core:3.5.3'
+
+    // Unit test dependencies
+    testImplementation 'junit:junit:4.13.2'
+    testImplementation 'androidx.test:core:1.7.0'
+    testImplementation 'org.robolectric:robolectric:4.16'
+    testImplementation 'org.mockito:mockito-core:5.19.0'
+}
+
+tasks.named("preBuild").configure { dependsOn legalFiles }

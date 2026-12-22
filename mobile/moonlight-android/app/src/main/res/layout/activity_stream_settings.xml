@@ -1,0 +1,171 @@
+<?xml version="1.0" encoding="utf-8"?>
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:app="http://schemas.android.com/apk/res-auto"
+    xmlns:tools="http://schemas.android.com/tools"
+    android:layout_width="match_parent"
+    android:layout_height="match_parent"
+    android:background="@color/vibe_surface"
+    android:orientation="vertical"
+    tools:context=".preferences.StreamSettings">
+
+    <!-- Stitch Top Header -->
+    <LinearLayout
+        android:layout_width="match_parent"
+        android:layout_height="56dp"
+        android:background="@color/vibe_surface_lowest"
+        android:gravity="center_vertical"
+        android:orientation="horizontal"
+        android:paddingLeft="14dp"
+        android:paddingRight="14dp">
+
+        <ImageButton
+            android:id="@+id/vibeBackButton"
+            android:layout_width="36dp"
+            android:layout_height="36dp"
+            android:background="@drawable/vibe_bg_icon_ghost"
+            android:contentDescription="@string/vibe_action_back"
+            android:padding="8dp"
+            android:scaleType="fitCenter"
+            android:src="@drawable/ic_vibe_back"
+            android:stateListAnimator="@animator/vibe_press_scale" />
+
+        <TextView
+            android:layout_width="0dp"
+            android:layout_height="wrap_content"
+            android:layout_marginStart="12dp"
+            android:layout_marginLeft="12dp"
+            android:layout_weight="1"
+            android:id="@+id/streamSettingsHeading"
+            android:maxLines="2"
+            android:text="@string/controller_defaults"
+            android:textColor="@color/vibe_on_surface"
+            android:textSize="@dimen/stream_settings_title"
+            android:textStyle="bold" />
+
+        <ImageButton
+            android:id="@+id/vibeThemeToggleButton"
+            android:layout_width="36dp"
+            android:layout_height="36dp"
+            android:background="@drawable/vibe_bg_icon_ghost"
+            android:contentDescription="@string/vibe_action_toggle_theme"
+            android:padding="8dp"
+            android:scaleType="fitCenter"
+            android:src="@drawable/ic_vibe_theme"
+            android:stateListAnimator="@animator/vibe_press_scale" />
+    </LinearLayout>
+
+    <View
+        android:layout_width="match_parent"
+        android:layout_height="1dp"
+        android:background="@color/vibe_outline_variant" />
+
+    <androidx.core.widget.NestedScrollView
+        android:layout_width="match_parent"
+        android:layout_height="0dp"
+        android:layout_weight="1"
+        android:clipToPadding="false"
+        android:fillViewport="true">
+
+        <include layout="@layout/vibe_stream_settings_content" />
+    </androidx.core.widget.NestedScrollView>
+
+    <View
+        android:id="@+id/settingsBottomDivider"
+        android:layout_width="match_parent"
+        android:layout_height="1dp"
+        android:background="@color/vibe_outline_variant" />
+
+    <!-- Stitch Bottom Navigation Bar (设备 / 组网 / 设置 [Active]) -->
+    <LinearLayout
+        android:id="@+id/vibeBottomNavBar"
+        android:layout_width="match_parent"
+        android:layout_height="62dp"
+        android:background="@color/vibe_surface_lowest"
+        android:gravity="center_vertical"
+        android:orientation="horizontal"
+        android:weightSum="3">
+
+        <LinearLayout
+            android:id="@+id/vibeNavTabDevices"
+            android:layout_width="0dp"
+            android:layout_height="match_parent"
+            android:layout_weight="1"
+            android:background="@drawable/vibe_bg_nav_tab_ripple"
+            android:clickable="true"
+            android:focusable="true"
+            android:gravity="center"
+            android:orientation="vertical"
+            android:stateListAnimator="@animator/vibe_nav_tab_scale">
+
+            <ImageView
+                android:layout_width="20dp"
+                android:layout_height="20dp"
+                android:importantForAccessibility="no"
+                android:src="@drawable/ic_vibe_devices"
+                app:tint="@color/vibe_on_surface_variant" />
+
+            <TextView
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="3dp"
+                android:text="@string/vibe_nav_devices"
+                android:textColor="@color/vibe_on_surface_variant"
+                android:textSize="@dimen/stream_settings_tab" />
+        </LinearLayout>
+
+        <LinearLayout
+            android:id="@+id/vibeNavTabMesh"
+            android:layout_width="0dp"
+            android:layout_height="match_parent"
+            android:layout_weight="1"
+            android:background="@drawable/vibe_bg_nav_tab_ripple"
+            android:clickable="true"
+            android:focusable="true"
+            android:gravity="center"
+            android:orientation="vertical"
+            android:stateListAnimator="@animator/vibe_nav_tab_scale">
+
+            <ImageView
+                android:layout_width="20dp"
+                android:layout_height="20dp"
+                android:importantForAccessibility="no"
+                android:src="@drawable/ic_vibe_mesh"
+                app:tint="@color/vibe_on_surface_variant" />
+
+            <TextView
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="3dp"
+                android:text="@string/vibe_nav_mesh"
+                android:textColor="@color/vibe_on_surface_variant"
+                android:textSize="@dimen/stream_settings_tab" />
+        </LinearLayout>
+
+        <LinearLayout
+            android:id="@+id/vibeNavTabSettings"
+            android:layout_width="0dp"
+            android:layout_height="match_parent"
+            android:layout_weight="1"
+            android:gravity="center"
+            android:orientation="vertical"
+            android:stateListAnimator="@animator/vibe_nav_tab_scale">
+
+            <ImageView
+                android:layout_width="20dp"
+                android:layout_height="20dp"
+                android:importantForAccessibility="no"
+                android:src="@drawable/ic_vibe_tune"
+                app:tint="@color/vibe_primary" />
+
+            <TextView
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="3dp"
+                android:text="@string/vibe_nav_settings"
+                android:textColor="@color/vibe_primary"
+                android:textSize="@dimen/stream_settings_tab"
+                android:textStyle="bold" />
+        </LinearLayout>
+    </LinearLayout>
+
+</LinearLayout>

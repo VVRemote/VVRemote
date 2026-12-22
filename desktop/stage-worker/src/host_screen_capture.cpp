@@ -1,0 +1,908 @@
+/**
+ * @file desktop/stage-worker/src/host_screen_capture.cpp
+ * @brief Implementation of `HostScreenCapturer` (DXGI Desktop Duplication + Win32 GDI + Linux X11 + BMP preview).
+ */
+#include "host_screen_capture.h"
+#include "performance_features.h"
+#include "host_gdi_surface.h"
+#include "d3d11_damage.h"
+#include "dda_cursor.h"
+#include "frame_reuse.h"
+#include "d3d11_sdr.h"
+#include "wgc_capture.h"
+
+#include <algorithm>
+#include <array>
+#include <chrono>
+#include <cstring>
+#include <utility>
+
+#if defined(_WIN32)
+  #include <windows.h>
+  #include <d3d11.h>
+  #include <dxgi1_6.h>
+  #include <wrl/client.h>
+#elif defined(VIBE_HAS_X11)
+  #include <X11/Xlib.h>
+  #include <X11/Xutil.h>
+  #include <X11/extensions/Xfixes.h>
+#endif
+
+namespace vibe::host_daemon {
+
+  namespace {
+
+    uint64_t now_steady_us() noexcept {
+      using namespace std::chrono;
+      return static_cast<uint64_t>(
+        duration_cast<microseconds>(steady_clock::now().time_since_epoch()).count()
+      );
+    }
+
+    std::string base64_encode(const uint8_t *data, std::size_t len) {
+      static constexpr char kTable[] =
+        "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+      std::string out;
+      out.reserve(((len + 2U) / 3U) * 4U);
+      for (std::size_t i = 0; i < len; i += 3U) {
+        const uint32_t b0 = data[i];
+        const uint32_t b1 = (i + 1U < len) ? data[i + 1U] : 0U;
+        const uint32_t b2 = (i + 2U < len) ? data[i + 2U] : 0U;
+        const uint32_t triple = (b0 << 16U) | (b1 << 8U) | b2;
+        out.push_back(kTable[(triple >> 18U) & 0x3FU]);
+        out.push_back(kTable[(triple >> 12U) & 0x3FU]);
+        out.push_back((i + 1U < len) ? kTable[(triple >> 6U) & 0x3FU] : '=');
+        out.push_back((i + 2U < len) ? kTable[triple & 0x3FU] : '=');
+      }
+      return out;
+    }
+
+    void render_synthetic_fallback_bgra(uint32_t tick, CapturedDesktopFrame &out_frame) {
+      const uint32_t w = 1280U;
+      const uint32_t h = 720U;
+      out_frame.width = w;
+      out_frame.height = h;
+      out_frame.stride_bytes = w * 4U;
+      out_frame.is_duplicate_idle = false;
+      out_frame.backend_name = "headless-synthetic";
+      out_frame.bgra_pixels.resize(static_cast<std::size_t>(w) * h * 4U);
+      for (uint32_t y = 0; y < h; ++y) {
+        uint8_t *row = out_frame.bgra_pixels.data() + static_cast<std::size_t>(y) * out_frame.stride_bytes;
+        for (uint32_t x = 0; x < w; ++x) {
+          row[x * 4U + 0U] = static_cast<uint8_t>((x + tick * 4U) & 0xFFU);
+          row[x * 4U + 1U] = static_cast<uint8_t>((y + tick * 2U) & 0xFFU);
+          row[x * 4U + 2U] = static_cast<uint8_t>(((x ^ y) + tick) & 0x7FU);
+          row[x * 4U + 3U] = 0xFFU;
+        }
+      }
+    }
+
+  }  // namespace
+
+  struct HostScreenCapturer::Impl {
+    StreamViewport viewport {};
+    std::wstring device_name;
+    uint32_t synthetic_tick = 0;
+    std::string backend_label = "initializing";
+
+
+#if defined(_WIN32)
+    Microsoft::WRL::ComPtr<ID3D11Device> d3d_dev;
+    Microsoft::WRL::ComPtr<ID3D11DeviceContext> d3d_ctx;
+    Microsoft::WRL::ComPtr<IDXGIOutputDuplication> dupl;
+    Microsoft::WRL::ComPtr<ID3D11Texture2D> staging_tex;
+    Microsoft::WRL::ComPtr<ID3D11Texture2D> gpu_cache;
+    uint32_t dupl_display_index = 0xFFFFFFFFU;
+    uint32_t dupl_w = 0;
+    uint32_t dupl_h = 0;
+    bool dxgi_unavailable = false;
+    bool have_snapshot = false;
+    std::array<GdiSurface, 2> gdi;
+    unsigned next_gdi = 0;
+    D3D11Damage damage;
+    DdaCursor cursor;
+    FrameReuse reuse;
+    WgcCapture wgc;
+    bool duplicate_wake = false;
+    MonitorColor color {};
+    ScRgbToSdr sdr;
+    CapturePolicy policy;
+    CaptureSource selected = CaptureSource::Blocked;
+    DesktopState desktop = DesktopState::Inaccessible;
+    StreamCaptureOptions previous {};
+    bool pending_reset = true;
+
+    static DesktopState current_desktop() noexcept {
+      HDESK desk = OpenInputDesktop(0, FALSE, DESKTOP_READOBJECTS);
+      if (!desk) return DesktopState::Inaccessible;
+      wchar_t name[128] {};
+      DWORD used = 0;
+      const bool ok = GetUserObjectInformationW(desk, UOI_NAME, name, sizeof(name), &used) != FALSE;
+      CloseDesktop(desk);
+      if (!ok) return DesktopState::Inaccessible;
+      if (!_wcsicmp(name, L"Default")) return DesktopState::Ordinary;
+      if (!_wcsicmp(name, L"Winlogon") || !_wcsicmp(name, L"SAD")) return DesktopState::System;
+      return DesktopState::Inaccessible;
+    }
+    std::chrono::steady_clock::time_point waiting_since {};
+
+    void reset_dxgi() noexcept {
+      wgc.close();
+      cursor = {};
+      duplicate_wake = false;
+      color = {};
+      sdr = {};
+      pending_reset = true;
+      have_snapshot = false;
+      waiting_since = {};
+      damage = {};
+      reuse = {};
+      gpu_cache.Reset();
+      staging_tex.Reset();
+      dupl.Reset();
+      d3d_ctx.Reset();
+      d3d_dev.Reset();
+      dupl_w = 0;
+      dupl_h = 0;
+    }
+
+    bool create_device() {
+      return SUCCEEDED(D3D11CreateDevice(
+        nullptr, D3D_DRIVER_TYPE_HARDWARE, nullptr,
+        D3D11_CREATE_DEVICE_BGRA_SUPPORT | D3D11_CREATE_DEVICE_VIDEO_SUPPORT, nullptr, 0,
+        D3D11_SDK_VERSION, &d3d_dev, nullptr, &d3d_ctx)) && d3d_dev;
+    }
+
+    bool ensure_dxgi_duplicator(uint32_t display_index) {
+      if (dxgi_unavailable) {
+        return false;
+      }
+      if (dupl && dupl_display_index == display_index) {
+        return true;
+      }
+      reset_dxgi();
+
+      if (!create_device()) {
+        dxgi_unavailable = true;
+        return false;
+      }
+      Microsoft::WRL::ComPtr<IDXGIDevice> dxgi_dev;
+      if (FAILED(d3d_dev.As(&dxgi_dev))) {
+        dxgi_unavailable = true;
+        return false;
+      }
+      Microsoft::WRL::ComPtr<IDXGIAdapter> adapter;
+      if (FAILED(dxgi_dev->GetAdapter(&adapter)) || !adapter) {
+        dxgi_unavailable = true;
+        return false;
+      }
+      Microsoft::WRL::ComPtr<IDXGIOutput> output;
+      if (!device_name.empty()) {
+        // DXGI output indices can change when an indirect display is attached.
+        // Never fall through to another desktop if the requested one is absent.
+        for (UINT i = 0; SUCCEEDED(adapter->EnumOutputs(i, output.ReleaseAndGetAddressOf())); ++i) {
+          DXGI_OUTPUT_DESC candidate {};
+          if (SUCCEEDED(output->GetDesc(&candidate)) && candidate.AttachedToDesktop &&
+              device_name == candidate.DeviceName) break;
+          output.Reset();
+        }
+        if (!output) {
+          dxgi_unavailable = true;
+          return false;
+        }
+      } else if (FAILED(adapter->EnumOutputs(display_index, &output))) {
+        if (display_index != 0U && SUCCEEDED(adapter->EnumOutputs(0U, &output))) {
+          display_index = 0U;
+        } else {
+          dxgi_unavailable = true;
+          return false;
+        }
+      }
+      Microsoft::WRL::ComPtr<IDXGIOutput1> output1;
+      if (FAILED(output.As(&output1)) || !output1) {
+        dxgi_unavailable = true;
+        return false;
+      }
+      DXGI_OUTPUT_DESC output_desc {};
+      if (SUCCEEDED(output->GetDesc(&output_desc))) color = monitor_color(output_desc.Monitor);
+      HRESULT hr = E_FAIL;
+      Microsoft::WRL::ComPtr<IDXGIOutput5> modern;
+      if (color.hdr && SUCCEEDED(output.As(&modern))) {
+        constexpr DXGI_FORMAT formats[] = {DXGI_FORMAT_R16G16B16A16_FLOAT, DXGI_FORMAT_B8G8R8A8_UNORM};
+        hr = modern->DuplicateOutput1(d3d_dev.Get(), 0, 2, formats, &dupl);
+      }
+      if (FAILED(hr)) hr = output1->DuplicateOutput(d3d_dev.Get(), dupl.ReleaseAndGetAddressOf());
+      if (FAILED(hr) || !dupl) {
+        dxgi_unavailable = true;
+        reset_dxgi();
+        return false;
+      }
+
+      DXGI_OUTDUPL_DESC dup_desc {};
+      dupl->GetDesc(&dup_desc);
+      dupl_w = dup_desc.ModeDesc.Width;
+      dupl_h = dup_desc.ModeDesc.Height;
+      dupl_display_index = display_index;
+      return true;
+    }
+
+    // Lazy CPU path for previews, GDI fallback and video drivers that don't
+    // support D3D11 encoder surfaces. No CPU allocation on the GPU path.
+    bool readback(ID3D11Texture2D *texture, CapturedDesktopFrame &frame) {
+      if (!staging_tex) {
+        D3D11_TEXTURE2D_DESC desc {};
+        texture->GetDesc(&desc);
+        desc.BindFlags = 0;
+        desc.MiscFlags = 0;
+        desc.Usage = D3D11_USAGE_STAGING;
+        desc.CPUAccessFlags = D3D11_CPU_ACCESS_READ;
+        if (FAILED(d3d_dev->CreateTexture2D(&desc, nullptr, &staging_tex))) return false;
+      }
+      const auto bytes = static_cast<std::size_t>(dupl_w) * 4U;
+      frame.bgra_pixels.resize(bytes * dupl_h);
+      d3d_ctx->CopyResource(staging_tex.Get(), texture);
+      D3D11_MAPPED_SUBRESOURCE mapped {};
+      if (FAILED(d3d_ctx->Map(staging_tex.Get(), 0, D3D11_MAP_READ, 0, &mapped))) return false;
+      auto *dst = frame.bgra_pixels.data();
+      const auto *src = static_cast<const uint8_t *>(mapped.pData);
+      if (mapped.RowPitch == bytes) {
+        std::memcpy(dst, src, frame.bgra_pixels.size());
+      } else {
+        for (uint32_t y = 0; y < dupl_h; ++y) {
+          std::memcpy(dst + bytes * y, src + static_cast<std::size_t>(mapped.RowPitch) * y, bytes);
+        }
+      }
+      d3d_ctx->Unmap(staging_tex.Get(), 0);
+      frame.gpu_bgra = nullptr;
+      return true;
+    }
+
+    // DXGI dirty and move rectangles are a conservative upper bound. Merge
+    // with saturation; no heap growth for a fragmented desktop.
+    uint32_t update_coverage(const DXGI_OUTDUPL_FRAME_INFO &fi, CapturedDesktopFrame &frame) const {
+      auto &bounds = frame.changed_bounds;
+      auto &parts = frame.regions;
+      parts.clear();
+      if (!have_snapshot || !fi.TotalMetadataBufferSize) return 1000;
+      const auto fallback = [&]() { parts.fail(); return 1000U; };
+      const uint64_t area = uint64_t(dupl_w) * dupl_h;
+      uint64_t changed = 0;
+      const auto add = [&](const RECT &r) {
+        if (r.right > r.left && r.bottom > r.top) {
+          changed += uint64_t(r.right - r.left) * (r.bottom - r.top);
+          if (r.left < 0 || r.top < 0 || uint32_t(r.right) > dupl_w || uint32_t(r.bottom) > dupl_h) {
+            parts.fail();
+            bounds = {0, 0, dupl_w, dupl_h};
+            changed = area;
+            return;
+          }
+          const DesktopRect rect {uint32_t(r.left), uint32_t(r.top), uint32_t(r.right), uint32_t(r.bottom)};
+          bounds.include(rect);
+          parts.add(rect);
+        }
+      };
+      std::array<RECT, 128> dirty;
+      std::array<DXGI_OUTDUPL_MOVE_RECT, 32> moves;
+      UINT bytes = 0;
+      if (FAILED(dupl->GetFrameDirtyRects(sizeof(dirty), dirty.data(), &bytes))) return fallback();
+      for (UINT i = 0; i < bytes / sizeof(RECT); ++i) add(dirty[i]);
+      if (FAILED(dupl->GetFrameMoveRects(sizeof(moves), moves.data(), &bytes))) return fallback();
+      const unsigned move_count = bytes / sizeof(moves[0]);
+      const bool can_move = desktop == DesktopState::Ordinary && fi.AccumulatedFrames == 1 &&
+        (previous.experiments & video::experiment::move_rect) && !fi.ProtectedContentMaskedOut &&
+        parts.complete && move_count && move_count <= frame.moves.items.size();
+      if (can_move) frame.moves.pixels = parts;
+      for (unsigned i = 0; i < move_count; ++i) {
+        const auto &d = moves[i].DestinationRect;
+        const auto &s = moves[i].SourcePoint;
+        add(d);
+        if (!can_move || !frame.moves.pixels.complete) continue;
+        const DesktopRect dest {uint32_t(d.left),uint32_t(d.top),uint32_t(d.right),uint32_t(d.bottom)};
+        const DesktopRect canvas {0,0,dupl_w,dupl_h};
+        if (s.x < 0 || s.y < 0 || !canvas.contains(dest) ||
+            uint32_t(s.x) > dupl_w-dest.width() || uint32_t(s.y) > dupl_h-dest.height() ||
+            !frame.moves.add({uint32_t(s.x),uint32_t(s.y),uint32_t(s.x)+dest.width(),
+                              uint32_t(s.y)+dest.height()},dest,canvas)) frame.moves.fail();
+      }
+      if (!changed || changed >= area) return fallback();
+      return static_cast<uint32_t>((changed * 1000 + area - 1) / area);
+    }
+
+    bool capture_dxgi(uint32_t display_index, CapturedDesktopFrame &out_frame, bool gpu, uint32_t wait_ms) {
+      if (!ensure_dxgi_duplicator(display_index)) return false;
+      DXGI_OUTDUPL_FRAME_INFO fi {};
+      Microsoft::WRL::ComPtr<IDXGIResource> res;
+      const HRESULT hr = dupl->AcquireNextFrame(wait_ms, &fi, &res);
+      if (hr == DXGI_ERROR_WAIT_TIMEOUT) {
+        // No desktop update. A timeout is not a reason to invoke BitBlt.
+        out_frame.is_duplicate_idle = true;
+        if (!have_snapshot) {
+          // Some virtual outputs do not present until the first redraw.
+          // Prime a static stream with a GDI snapshot, then keep polling DXGI.
+          const auto now = std::chrono::steady_clock::now();
+          if (waiting_since == std::chrono::steady_clock::time_point {}) waiting_since = now;
+          if (!out_frame.gdi_bgra.empty()) return true;
+          if (now - waiting_since >= std::chrono::milliseconds(40)) out_frame.is_duplicate_idle = false;
+          return false;
+        }
+        if (!gpu && gpu_cache && out_frame.gpu_bgra) {
+          if (!readback(gpu_cache.Get(), out_frame)) return false;
+          out_frame.backend_name = backend_label = "dxgi-dd";
+          out_frame.is_duplicate_idle = false;
+        }
+        return out_frame.gpu_bgra || !out_frame.bgra_pixels.empty();
+      }
+      if (FAILED(hr)) {
+        reset_dxgi();
+        return false;
+      }
+      struct Release {
+        IDXGIOutputDuplication *dup;
+        ~Release() { dup->ReleaseFrame(); }
+      } release {dupl.Get()};
+      const bool pointer_only = fi.LastPresentTime.QuadPart == 0 && have_snapshot;
+      if (pointer_only && !previous.composite_cursor && (gpu_cache || !out_frame.bgra_pixels.empty()) &&
+          gpu == (out_frame.gpu_bgra != nullptr)) {
+        out_frame.is_duplicate_idle = true;
+        return true;
+      }
+
+      Microsoft::WRL::ComPtr<ID3D11Texture2D> texture;
+      if (!res || FAILED(res.As(&texture))) return false;
+      D3D11_TEXTURE2D_DESC desc {};
+      texture->GetDesc(&desc);
+      if (desc.Width != dupl_w || desc.Height != dupl_h) {
+        return false;
+      }
+      out_frame.changed_permille = update_coverage(fi, out_frame);
+      if (out_frame.changed_permille == 1000) out_frame.changed_bounds = {0, 0, dupl_w, dupl_h};
+      return consume(texture.Get(), desc, out_frame, gpu, false, pointer_only, fi.ProtectedContentMaskedOut != FALSE);
+    }
+
+    bool consume(ID3D11Texture2D *texture, D3D11_TEXTURE2D_DESC desc,
+                 CapturedDesktopFrame &out_frame, bool gpu, bool from_wgc, bool pointer_only = false,
+                 bool masked = false) {
+      const bool hdr = desc.Format == DXGI_FORMAT_R16G16B16A16_FLOAT;
+      const bool bake = previous.composite_cursor && !from_wgc;
+      const bool keep_fp16 = hdr && !bake && gpu && (previous.experiments & video::experiment::fused_color) &&
+                             !(previous.experiments & video::experiment::fixed_center);
+      if (hdr && !keep_fp16) {
+        texture = sdr.convert(d3d_dev.Get(), d3d_ctx.Get(), texture, color.sdr_white, out_frame.changed_bounds);
+        if (!texture) return false;
+        texture->GetDesc(&desc);
+      }
+      if (desc.Format != DXGI_FORMAT_B8G8R8A8_UNORM && !keep_fp16) return false;
+      out_frame.sdr_white = keep_fp16 ? color.sdr_white : 1.f;
+      if (bake) {
+        // WGC includes its own pointer. DDA supplies a separate pointer plane,
+        // including cursor-only updates with LastPresentTime == 0.
+        texture = cursor.composite(d3d_dev.Get(), d3d_ctx.Get(), texture, desc, viewport.x, viewport.y,
+                                   out_frame.changed_bounds, out_frame.regions, pointer_only);
+        if (!texture) return false;
+        if (pointer_only && out_frame.changed_bounds.empty()) {
+          out_frame.is_duplicate_idle = true;
+          return true;
+        }
+        out_frame.moves.clear();
+        const uint64_t area = uint64_t(desc.Width) * desc.Height;
+        if (area) out_frame.changed_permille = static_cast<uint32_t>(
+            (out_frame.changed_bounds.area()*1000 + area - 1) / area);
+      }
+      if (gpu_cache) {
+        D3D11_TEXTURE2D_DESC old {};
+        gpu_cache->GetDesc(&old);
+        if (old.Format != desc.Format || old.Width != desc.Width || old.Height != desc.Height) {
+          damage = {};
+          reuse = {};
+          gpu_cache.Reset();
+          out_frame.gpu_bgra = nullptr;
+          have_snapshot = false;
+          pending_reset = true;
+          out_frame.changed_permille = 1000;
+          out_frame.changed_bounds = {0, 0, desc.Width, desc.Height};
+        }
+      }
+      if (gpu && have_snapshot && gpu_cache && out_frame.gpu_bgra == gpu_cache.Get()) {
+        const auto metadata = out_frame.changed_permille;
+        const bool search = previous.find_scroll && damage.scroll_ready() &&
+                            (previous.experiments & video::experiment::move_rect) &&
+                            desktop == DesktopState::Ordinary && !pending_reset && !masked &&
+                            !pointer_only && !out_frame.moves.count;
+        out_frame.changed_permille = damage.classify(
+          d3d_dev.Get(), d3d_ctx.Get(), texture, gpu_cache.Get(), out_frame.changed_permille,
+          &out_frame.changed_bounds, (previous.experiments & video::experiment::parallel_damage) != 0,
+          nullptr, 0, 0, (previous.experiments & video::experiment::multi_rect) ? &out_frame.regions : nullptr,
+          (previous.experiments & video::experiment::frame_reuse) != 0,
+          search ? &out_frame.moves : nullptr);
+        if (damage.parallel_active()) out_frame.experiments_used |= video::experiment::parallel_damage;
+        out_frame.reduced_full_damage = metadata == 1000 && out_frame.changed_permille < 1000;
+        if (previous.experiments & video::experiment::frame_reuse)
+          out_frame.experiments_used |= video::experiment::frame_reuse;
+        if (!out_frame.changed_permille) {
+          out_frame.repeated_redraw = metadata != 0;
+          out_frame.is_duplicate_idle = true;
+          return true;
+        }
+      }
+      if (gpu && !gpu_cache) {
+        desc.Usage = D3D11_USAGE_DEFAULT;
+        desc.BindFlags = D3D11_BIND_SHADER_RESOURCE | D3D11_BIND_RENDER_TARGET;
+        desc.MiscFlags = 0;
+        desc.CPUAccessFlags = 0;
+        if (FAILED(d3d_dev->CreateTexture2D(&desc, nullptr, &gpu_cache))) {
+          if (keep_fp16) {
+            texture = sdr.convert(d3d_dev.Get(), d3d_ctx.Get(), texture, color.sdr_white, {});
+            if (!texture) return false;
+            out_frame.sdr_white = 1.f;
+          }
+          gpu = false;
+        }
+      }
+      if (gpu) {
+        // Return ownership to DXGI immediately. Only one reusable device-local
+        // snapshot is needed on this ordered D3D11 immediate context.
+        const auto &r = out_frame.changed_bounds;
+        const uint64_t full = uint64_t(dupl_w) * dupl_h;
+        const bool use_reuse = have_snapshot && desktop == DesktopState::Ordinary &&
+                               (previous.experiments & video::experiment::frame_reuse);
+        if (use_reuse) {
+          reuse.before_write(d3d_dev.Get(), d3d_ctx.Get(), gpu_cache.Get(), r, dupl_w, dupl_h,
+                             previous.may_coalesce);
+          out_frame.experiments_used |= video::experiment::frame_reuse;
+        }
+        const auto copy = [&](DesktopRect box) {
+          const D3D11_BOX region {box.left, box.top, 0, box.right, box.bottom, 1};
+          d3d_ctx->CopySubresourceRegion(gpu_cache.Get(), 0, box.left, box.top, 0, texture, 0, &region);
+        };
+        auto &parts = out_frame.regions;
+        const bool bounded = have_snapshot && !r.empty() && r.right <= dupl_w && r.bottom <= dupl_h;
+        if (!bounded || !parts.complete || !parts.count || !r.contains(parts.bounds())) {
+          parts.clear();
+          if (bounded) parts.add(r);
+        }
+        const bool partial = bounded && r.area() < full/2;
+        const auto original_pixels = partial ? r.area() : full;
+        if (use_reuse && bounded && parts.count && parts.area() < original_pixels &&
+            (parts.area() < full/2 || parts.count == 1)) {
+          for (uint32_t i = 0; i < parts.count; ++i) copy(parts.rects[i]);
+          out_frame.avoided_copy_bytes = (keep_fp16 ? 8u : 4u) * (original_pixels - parts.area());
+        } else if (partial) {
+          copy(r);
+        } else {
+          d3d_ctx->CopyResource(gpu_cache.Get(), texture);
+        }
+        out_frame.gpu_bgra = gpu_cache.Get();
+      } else if (!readback(texture, out_frame)) {
+        return false;
+      }
+      have_snapshot = true;
+      out_frame.gdi_bgra = {};
+      out_frame.width = dupl_w;
+      out_frame.height = dupl_h;
+      out_frame.stride_bytes = dupl_w * 4U;
+      out_frame.is_duplicate_idle = false;
+      backend_label = from_wgc ? (gpu ? "wgc-d3d11" : "wgc-cpu") : (gpu ? "dxgi-d3d11" : "dxgi-dd");
+      if (hdr) backend_label += "-sdr";
+      out_frame.backend_name = backend_label;
+      return true;
+    }
+
+    bool capture_wgc(CapturedDesktopFrame &out, StreamCaptureOptions options) {
+      if (!wgc.active()) {
+        const POINT center {viewport.x + viewport.width / 2, viewport.y + viewport.height / 2};
+        const auto monitor = MonitorFromPoint(center, MONITOR_DEFAULTTONULL);
+        MONITORINFOEXW mi {};
+        mi.cbSize = sizeof(mi);
+        if (!monitor || !GetMonitorInfoW(monitor, &mi) ||
+            (!device_name.empty() && device_name != mi.szDevice)) return false;
+        color = monitor_color(monitor);
+        if (!create_device() || !wgc.open(d3d_dev.Get(), monitor, options.fps, color.hdr, options.composite_cursor)) return false;
+      }
+      ID3D11Texture2D *tex = nullptr;
+      const auto result = wgc.acquire(tex, out.changed_bounds, 0, &out.regions);
+      if (result == WgcCapture::Result::Lost) return false;
+      duplicate_wake = false;
+      if (result == WgcCapture::Result::Idle) {
+        out.is_duplicate_idle = true;
+        if (have_snapshot && !options.allow_gpu && out.gpu_bgra) {
+          if (!readback(gpu_cache.Get(), out)) return false;
+          out.backend_name = backend_label = "wgc-cpu";
+          out.is_duplicate_idle = false;
+        }
+        return true;
+      }
+      struct Release { WgcCapture &source; ~Release() { source.release(); } } release {wgc};
+      D3D11_TEXTURE2D_DESC desc {};
+      tex->GetDesc(&desc);
+      if (have_snapshot && (dupl_w != desc.Width || dupl_h != desc.Height)) return false;
+      dupl_w = desc.Width;
+      dupl_h = desc.Height;
+      const auto &r = out.changed_bounds;
+      const auto area = uint64_t(dupl_w) * dupl_h;
+      if (area == 0) return false;
+      out.changed_permille = r.empty() || !have_snapshot ? 1000 :
+        static_cast<uint32_t>((uint64_t(r.width()) * r.height() * 1000 + area - 1) / area);
+      const bool ok = consume(tex, desc, out, options.allow_gpu, true);
+      // A producer invalidating identical pixels on every vsync must not
+      // defeat the idle cap. Re-enable event wake once the producer quiets.
+      duplicate_wake = ok && out.is_duplicate_idle;
+      return ok;
+    }
+
+    void transition(CaptureSource next, DesktopState state, CapturedDesktopFrame &out) {
+      reset_dxgi();
+      dxgi_unavailable = false;
+      selected = next;
+      desktop = state;
+      out = {};
+      backend_label = next == CaptureSource::Blocked ? "suspended" : "initializing";
+    }
+
+    bool capture_win32_gdi(CapturedDesktopFrame &out_frame, bool borrow = false) {
+      const int w = (viewport.width ? viewport.width : GetSystemMetrics(SM_CXSCREEN)) & ~1;
+      const int h = (viewport.height ? viewport.height : GetSystemMetrics(SM_CYSCREEN)) & ~1;
+      if (w <= 0 || h <= 0) return false;
+      const auto *pixels = gdi[next_gdi].capture(viewport.x, viewport.y, w, h, previous.composite_cursor);
+      if (!pixels) return false;
+      const auto bytes = static_cast<std::size_t>(w) * h * 4U;
+      out_frame.changed_permille = 1000;
+      if (borrow && out_frame.gdi_bgra.size() == bytes && out_frame.gdi_bgra.data() != pixels) {
+        // Bound scan cost for high motion and never skip a one-pixel update.
+        const auto *old = out_frame.gdi_bgra.data();
+        const auto stride = static_cast<size_t>(w) * 4;
+        size_t changed = 0;
+        for (size_t off = 0; off < bytes && changed < bytes / 3; off += 16 * stride) {
+          const auto n = std::min(16 * stride, bytes - off);
+          if (std::memcmp(old + off, pixels + off, n) != 0) changed += n;
+        }
+        out_frame.changed_permille = static_cast<uint32_t>((changed * 1000 + bytes - 1) / bytes);
+      }
+      next_gdi ^= 1;
+      out_frame.width = w;
+      out_frame.height = h;
+      out_frame.stride_bytes = w * 4U;
+      out_frame.is_duplicate_idle = out_frame.changed_permille == 0;
+      out_frame.backend_name = backend_label = "win32-gdi";
+      out_frame.gpu_bgra = nullptr;
+      if (borrow) {
+        out_frame.gdi_bgra = {pixels, bytes};
+      } else {
+        out_frame.gdi_bgra = {};
+        out_frame.bgra_pixels.assign(pixels, pixels + bytes);
+      }
+      return true;
+    }
+#elif defined(VIBE_HAS_X11)
+    Display *x_dpy = nullptr;
+    std::chrono::steady_clock::time_point next_open {};
+    bool pending_change = true;
+
+    ~Impl() {
+      if (x_dpy != nullptr) {
+        XCloseDisplay(x_dpy);
+        x_dpy = nullptr;
+      }
+    }
+
+    bool capture_x11(CapturedDesktopFrame &out_frame, bool composite_cursor = false) {
+      if (!x_dpy && std::chrono::steady_clock::now() >= next_open) {
+        next_open = std::chrono::steady_clock::now() + std::chrono::seconds(1);
+        x_dpy = XOpenDisplay(nullptr);
+      }
+      if (x_dpy == nullptr) {
+        return false;
+      }
+      const int screen = DefaultScreen(x_dpy);
+      const Window root = RootWindow(x_dpy, screen);
+      XWindowAttributes attrs {};
+      if (!XGetWindowAttributes(x_dpy, root, &attrs) || attrs.width <= 0 || attrs.height <= 0) {
+        return false;
+      }
+      const uint32_t w = static_cast<uint32_t>(attrs.width & ~1);
+      const uint32_t h = static_cast<uint32_t>(attrs.height & ~1);
+      XImage *img = XGetImage(x_dpy, root, 0, 0, w, h, AllPlanes, ZPixmap);
+      if (img == nullptr) {
+        return false;
+      }
+      const bool resized = w != out_frame.width || h != out_frame.height;
+      out_frame.source_changed = resized;
+      out_frame.width = w;
+      out_frame.height = h;
+      out_frame.stride_bytes = w * 4U;
+      out_frame.is_duplicate_idle = false;
+      out_frame.backend_name = "x11-root";
+      out_frame.bgra_pixels.resize(static_cast<std::size_t>(w) * h * 4U);
+
+      if (composite_cursor && img->bits_per_pixel == 32) {
+        int event, error;
+        auto *cursor = XFixesQueryExtension(x_dpy, &event, &error) ? XFixesGetCursorImage(x_dpy) : nullptr;
+        if (cursor) {
+          for (int j=0; j<cursor->height; ++j) for (int i=0; i<cursor->width; ++i) {
+            const int x=cursor->x-cursor->xhot+i, y=cursor->y-cursor->yhot+j;
+            if (x<0 || y<0 || x>=int(w) || y>=int(h)) continue;
+            const uint32_t pixel = uint32_t(cursor->pixels[j*cursor->width+i]);
+            auto *dst = reinterpret_cast<unsigned char *>(img->data + y*img->bytes_per_line + x*4);
+            for (int k=0; k<3; ++k) {
+              const auto color = ((pixel >> (k*8)) & 255u) + dst[k]*(255u-(pixel>>24))/255u;
+              dst[k]=static_cast<unsigned char>(std::min(255u,color));
+            }
+          }
+          XFree(cursor);
+        }
+      }
+      // A budget miss or a deferred frame did not update the client. Retain
+      // the change until an actual submission, even if X11 stops repainting.
+      bool changed = resized || pending_change;
+      if (img->bits_per_pixel == 32 && img->data != nullptr) {
+        for (uint32_t y = 0; y < h; ++y) {
+          auto *row = out_frame.bgra_pixels.data() + size_t(y) * out_frame.stride_bytes;
+          const auto *incoming = img->data + size_t(y) * size_t(img->bytes_per_line);
+          if (resized || std::memcmp(row,incoming,out_frame.stride_bytes) != 0) {
+            std::memcpy(row,incoming,out_frame.stride_bytes);
+            changed = true;
+          }
+        }
+      } else {
+        changed = true;
+        for (uint32_t y = 0; y < h; ++y) {
+          uint8_t *dst = out_frame.bgra_pixels.data() + static_cast<std::size_t>(y) * out_frame.stride_bytes;
+          for (uint32_t x = 0; x < w; ++x) {
+            const unsigned long px = XGetPixel(img, static_cast<int>(x), static_cast<int>(y));
+            dst[x * 4U + 0U] = static_cast<uint8_t>(px & 0xFFUL);
+            dst[x * 4U + 1U] = static_cast<uint8_t>((px >> 8U) & 0xFFUL);
+            dst[x * 4U + 2U] = static_cast<uint8_t>((px >> 16U) & 0xFFUL);
+            dst[x * 4U + 3U] = 0xFFU;
+          }
+        }
+      }
+      XDestroyImage(img);
+      pending_change = changed;
+      out_frame.changed_permille = changed ? 1000 : 0;
+      out_frame.is_duplicate_idle = !changed;
+      out_frame.changed_bounds = changed ? DesktopRect{0,0,w,h} : DesktopRect{};
+      backend_label = "x11-root";
+      return true;
+    }
+#endif
+  };
+
+  HostScreenCapturer::HostScreenCapturer() : impl_(std::make_unique<Impl>()) {}
+  HostScreenCapturer::~HostScreenCapturer() = default;
+
+  std::string HostScreenCapturer::active_backend_name() const {
+    return impl_->backend_label;
+  }
+
+  std::pair<uint32_t, uint32_t> HostScreenCapturer::query_primary_screen_extent() {
+#if defined(_WIN32)
+    const int w = GetSystemMetrics(SM_CXSCREEN);
+    const int h = GetSystemMetrics(SM_CYSCREEN);
+    if (w > 0 && h > 0) {
+      return {static_cast<uint32_t>(w), static_cast<uint32_t>(h)};
+    }
+#elif defined(VIBE_HAS_X11)
+    if (Display *dpy = XOpenDisplay(nullptr); dpy != nullptr) {
+      const int scr = DefaultScreen(dpy);
+      const uint32_t w = static_cast<uint32_t>(std::max(640, DisplayWidth(dpy, scr)));
+      const uint32_t h = static_cast<uint32_t>(std::max(480, DisplayHeight(dpy, scr)));
+      XCloseDisplay(dpy);
+      return {w, h};
+    }
+#endif
+    return {1920U, 1080U};
+  }
+
+  bool HostScreenCapturer::capture_next_frame(uint32_t display_index, CapturedDesktopFrame &out_frame) {
+    const uint64_t t0 = now_steady_us();
+    bool ok = false;
+#if defined(_WIN32)
+    out_frame.gpu_bgra = nullptr;
+    out_frame.gdi_bgra = {};
+    ok = impl_->capture_dxgi(display_index, out_frame, false, 16);
+    if (!ok) {
+      ok = impl_->capture_win32_gdi(out_frame);
+    }
+#elif defined(VIBE_HAS_X11)
+    (void) display_index;
+    ok = impl_->capture_x11(out_frame);
+#else
+    (void) display_index;
+#endif
+    if (!ok) {
+      render_synthetic_fallback_bgra(++impl_->synthetic_tick, out_frame);
+      impl_->backend_label = out_frame.backend_name;
+    }
+    out_frame.capture_dur_us = static_cast<uint32_t>(std::max<uint64_t>(1U, now_steady_us() - t0));
+    return true;
+  }
+
+  void HostScreenCapturer::set_stream_output(const HostSessionDisplay &display) {
+    impl_ = std::make_unique<Impl>();
+    impl_->viewport = display.viewport();
+    impl_->device_name = display.device();
+  }
+
+  void *HostScreenCapturer::frame_ready_event() const noexcept {
+#if defined(_WIN32)
+    if (!impl_->duplicate_wake) return impl_->wgc.ready_event();
+#endif
+    return nullptr;
+  }
+
+  void HostScreenCapturer::prepare_idle_scroll() {
+#if defined(_WIN32)
+    auto &c = *impl_;
+    if (c.have_snapshot && c.desktop == DesktopState::Ordinary && c.gpu_cache &&
+        (c.previous.experiments & video::experiment::move_rect))
+      c.damage.prepare_scroll(c.d3d_dev.Get(), c.d3d_ctx.Get(), c.gpu_cache.Get());
+#endif
+  }
+
+  void HostScreenCapturer::committed() noexcept {
+#if defined(_WIN32)
+    if (impl_->gpu_cache && impl_->desktop == DesktopState::Ordinary) impl_->reuse.committed();
+    else impl_->reuse.forget();
+#elif defined(VIBE_HAS_X11)
+    impl_->pending_change = false;
+#endif
+  }
+
+  bool HostScreenCapturer::same_as_submitted(const CapturedDesktopFrame &frame) {
+#if defined(_WIN32)
+    auto &c = *impl_;
+    return !frame.system_desktop && !frame.source_changed && frame.gpu_bgra &&
+           frame.gpu_bgra == c.gpu_cache.Get() && c.reuse.same(c.damage, c.d3d_dev.Get(),
+             c.d3d_ctx.Get(), c.gpu_cache.Get(), (c.previous.experiments & video::experiment::parallel_damage) != 0);
+#else
+    (void)frame;
+    return false;
+#endif
+  }
+
+  bool HostScreenCapturer::owns_input(const CapturedDesktopFrame &frame) const noexcept {
+#if defined(_WIN32)
+    return impl_->have_snapshot && frame.gpu_bgra && impl_->gpu_cache.Get() == frame.gpu_bgra &&
+           impl_->desktop == DesktopState::Ordinary;
+#else
+    (void)frame;
+    return false;
+#endif
+  }
+
+  bool HostScreenCapturer::capture_stream_frame(
+    uint32_t display_index, CapturedDesktopFrame &out, StreamCaptureOptions options
+  ) {
+#if defined(_WIN32)
+    auto &c = *impl_;
+    const auto start = now_steady_us();
+    const auto state = Impl::current_desktop();
+    const bool reconfigure = options.preference != c.previous.preference ||
+      options.composite_cursor != c.previous.composite_cursor ||
+      options.allow_gpu != c.previous.allow_gpu || options.fps != c.previous.fps;
+    // Keep ownership of the live output and D3D11 device across an option
+    // change. A source/format transition below still resets stale surfaces.
+    if (options.experiments != c.previous.experiments) {
+      c.damage = {};
+      c.reuse = {};
+    }
+    if (options.preference != c.previous.preference) c.policy = {};
+    c.previous = options;
+    const auto source = c.policy.select(state, options, std::chrono::steady_clock::now());
+    if (reconfigure || source != c.selected || state != c.desktop) c.transition(source, state, out);
+    if (source == CaptureSource::Blocked) return false;
+    out.experiments_used = 0;
+    out.experiments = options.experiments;
+    out.regions.clear();
+    out.moves.clear();
+    out.avoided_copy_bytes = 0;
+    out.repeated_redraw = out.reduced_full_damage = false;
+    out.is_duplicate_idle = false;
+    out.changed_permille = 1000;
+    out.changed_bounds = {};
+    bool ok = false;
+    if (source == CaptureSource::Wgc) {
+      if (c.capture_wgc(out, options)) {
+        if (!c.have_snapshot) return false;
+        ok = true;
+      } else {
+        c.policy.wgc_failed();
+        c.transition(CaptureSource::Dda, state, out);
+      }
+    }
+    if (!ok) ok = c.capture_dxgi(display_index, out, options.allow_gpu, 0);
+    if (!ok && c.dxgi_unavailable && options.preference == CapturePreference::Auto &&
+        state == DesktopState::Ordinary) {
+      c.policy.dda_failed();
+      if (c.policy.select(state, options, std::chrono::steady_clock::now()) == CaptureSource::Wgc) return false;
+    }
+    // No GDI readback, previous frame, or synthetic substitute on an
+    // inaccessible/system desktop. DDA must have succeeded independently.
+    if (!ok && !out.is_duplicate_idle && state == DesktopState::Ordinary) {
+      out.gpu_bgra = nullptr;
+      out.regions.fail();
+      out.moves.clear();
+      c.reuse.forget();
+      ok = c.capture_win32_gdi(out, true);
+    }
+    if (!ok) return false;
+    if (out.is_duplicate_idle) out.changed_permille = 0;
+    out.experiments = options.experiments;
+    out.system_desktop = state == DesktopState::System;
+    out.source_changed = std::exchange(c.pending_reset, false);
+    out.capture_dur_us = static_cast<uint32_t>(now_steady_us() - start);
+    return true;
+#elif defined(VIBE_HAS_X11)
+    (void)display_index;
+    const auto start = now_steady_us();
+    if (!impl_->capture_x11(out, options.composite_cursor)) return false;
+    out.experiments = options.experiments;
+    out.capture_dur_us = static_cast<uint32_t>(now_steady_us() - start);
+    return true;
+#else
+    (void)display_index; (void)out; (void)options;
+    return false;
+#endif
+  }
+
+  bool HostScreenCapturer::can_publish(const CapturedDesktopFrame &frame, bool allow_system) const {
+#if defined(_WIN32)
+    const auto state = Impl::current_desktop();
+    return frame.system_desktop ? (allow_system && state == DesktopState::System)
+                                : state == DesktopState::Ordinary;
+#else
+    (void)frame;
+    (void)allow_system;
+    return true;
+#endif
+  }
+
+  std::string HostScreenCapturer::encode_preview_bmp_data_uri(
+    const CapturedDesktopFrame &frame,
+    uint32_t max_width,
+    uint32_t max_height
+  ) {
+    if (frame.width == 0U || frame.height == 0U || frame.bgra_pixels.empty()) {
+      return {};
+    }
+    const uint32_t dst_w = std::max(16U, std::min(frame.width, max_width));
+    const uint32_t dst_h = std::max(16U, std::min(frame.height, max_height));
+    const uint32_t row_raw = dst_w * 3U;
+    const uint32_t row_padded = (row_raw + 3U) & ~3U;
+    const uint32_t pixel_bytes = row_padded * dst_h;
+    const uint32_t total_bytes = 54U + pixel_bytes;
+
+    std::vector<uint8_t> bmp(total_bytes, 0U);
+    bmp[0] = 'B';
+    bmp[1] = 'M';
+    auto put_u32 = [&bmp](std::size_t off, uint32_t v) {
+      bmp[off + 0U] = static_cast<uint8_t>(v & 0xFFU);
+      bmp[off + 1U] = static_cast<uint8_t>((v >> 8U) & 0xFFU);
+      bmp[off + 2U] = static_cast<uint8_t>((v >> 16U) & 0xFFU);
+      bmp[off + 3U] = static_cast<uint8_t>((v >> 24U) & 0xFFU);
+    };
+    put_u32(2U, total_bytes);
+    put_u32(10U, 54U);
+    put_u32(14U, 40U);
+    put_u32(18U, dst_w);
+    put_u32(22U, dst_h);  // bottom-up 24-bit BGR
+    bmp[26] = 1U;
+    bmp[28] = 24U;
+    put_u32(34U, pixel_bytes);
+
+    for (uint32_t y = 0; y < dst_h; ++y) {
+      const uint32_t src_y = ( (dst_h - 1U - y) * frame.height ) / dst_h;
+      const uint8_t *src_row =
+        frame.bgra_pixels.data() + static_cast<std::size_t>(src_y) * frame.stride_bytes;
+      uint8_t *dst_row = bmp.data() + 54U + static_cast<std::size_t>(y) * row_padded;
+      for (uint32_t x = 0; x < dst_w; ++x) {
+        const uint32_t src_x = (x * frame.width) / dst_w;
+        dst_row[x * 3U + 0U] = src_row[src_x * 4U + 0U];
+        dst_row[x * 3U + 1U] = src_row[src_x * 4U + 1U];
+        dst_row[x * 3U + 2U] = src_row[src_x * 4U + 2U];
+      }
+    }
+
+    return "data:image/bmp;base64," + base64_encode(bmp.data(), bmp.size());
+  }
+
+}  // namespace vibe::host_daemon

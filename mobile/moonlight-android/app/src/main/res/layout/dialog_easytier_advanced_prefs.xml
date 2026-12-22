@@ -1,0 +1,48 @@
+<?xml version="1.0" encoding="utf-8"?>
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:app="http://schemas.android.com/apk/res-auto"
+    android:layout_width="match_parent"
+    android:layout_height="match_parent"
+    android:background="@drawable/vibe_bg_card_static"
+    android:orientation="vertical">
+
+    <LinearLayout
+        android:layout_width="match_parent"
+        android:layout_height="52dp"
+        android:gravity="center_vertical"
+        android:orientation="horizontal"
+        android:paddingLeft="16dp"
+        android:paddingRight="14dp">
+
+        <TextView
+            android:layout_width="0dp"
+            android:layout_height="wrap_content"
+            android:layout_weight="1"
+            android:text="@string/vibe_mesh_btn_advanced"
+            android:textColor="@color/vibe_on_surface"
+            android:textSize="15sp"
+            android:textStyle="bold" />
+
+        <ImageButton
+            android:id="@+id/etAdvCloseBtn"
+            android:layout_width="32dp"
+            android:layout_height="32dp"
+            android:background="@drawable/vibe_bg_icon_ghost"
+            android:contentDescription="@android:string/cancel"
+            android:padding="8dp"
+            android:scaleType="fitCenter"
+            android:src="@drawable/ic_close"
+            android:stateListAnimator="@animator/vibe_press_scale"
+            app:tint="@color/vibe_on_surface_variant" />
+    </LinearLayout>
+
+    <View
+        android:layout_width="match_parent"
+        android:layout_height="1dp"
+        android:background="@color/vibe_outline_variant" />
+
+    <FrameLayout
+        android:id="@+id/etAdvancedPrefsContainer"
+        android:layout_width="match_parent"
+        android:layout_height="440dp" />
+</LinearLayout>

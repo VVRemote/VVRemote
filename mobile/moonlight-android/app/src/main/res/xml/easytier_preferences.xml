@@ -1,0 +1,68 @@
+<?xml version="1.0" encoding="utf-8"?>
+<PreferenceScreen xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:app="http://schemas.android.com/apk/res-auto"
+    app:iconSpaceReserved="false">
+
+    <PreferenceCategory
+        android:title="@string/easytier_cat_network"
+        app:iconSpaceReserved="false">
+
+        <EditTextPreference
+            android:key="et_hostname"
+            android:title="@string/easytier_hostname_title"
+            app:iconSpaceReserved="false"
+            app:useSimpleSummaryProvider="true" />
+
+        <SwitchPreferenceCompat
+            android:defaultValue="true"
+            android:key="et_auto_discover_peers"
+            android:summary="@string/easytier_auto_discover_summary"
+            android:title="@string/easytier_auto_discover_title"
+            app:iconSpaceReserved="false" />
+    </PreferenceCategory>
+
+    <PreferenceCategory
+        android:title="@string/easytier_cat_transport"
+        app:iconSpaceReserved="false">
+
+        <SwitchPreferenceCompat
+            android:defaultValue="true"
+            android:key="et_enable_ipv6"
+            android:summary="@string/easytier_enable_ipv6_summary"
+            android:title="@string/easytier_enable_ipv6_title"
+            app:iconSpaceReserved="false" />
+
+        <SwitchPreferenceCompat
+            android:defaultValue="true"
+            android:key="et_need_p2p"
+            android:summary="@string/easytier_need_p2p_summary"
+            android:title="@string/easytier_need_p2p_title"
+            app:iconSpaceReserved="false" />
+
+        <SwitchPreferenceCompat
+            android:defaultValue="true"
+            android:key="et_sym_hole_punching"
+            android:summary="@string/easytier_sym_hole_punching_summary"
+            android:title="@string/easytier_sym_hole_punching_title"
+            app:iconSpaceReserved="false" />
+
+        <SwitchPreferenceCompat
+            android:defaultValue="true"
+            android:key="et_latency_first"
+            android:summary="@string/easytier_latency_first_summary"
+            android:title="@string/easytier_latency_first_title"
+            app:iconSpaceReserved="false" />
+    </PreferenceCategory>
+
+    <PreferenceCategory
+        android:title="@string/easytier_cat_diagnostics"
+        app:iconSpaceReserved="false">
+
+        <Preference
+            android:key="et_action_view_peers"
+            android:summary="@string/easytier_action_peers_summary"
+            android:title="@string/easytier_menu_view_peers"
+            app:iconSpaceReserved="false" />
+    </PreferenceCategory>
+
+</PreferenceScreen>

@@ -1,0 +1,36 @@
+<?xml version="1.0" encoding="utf-8"?>
+<selector xmlns:android="http://schemas.android.com/apk/res/android">
+    <item android:state_selected="true" android:state_focused="true">
+        <shape android:shape="rectangle">
+            <solid android:color="@color/sidebar_accent_tint_bg" />
+            <corners android:radius="8dp" />
+            <stroke android:width="2dp" android:color="@color/sidebar_focus_stroke" />
+        </shape>
+    </item>
+    <item android:state_selected="true">
+        <shape android:shape="rectangle">
+            <solid android:color="@color/sidebar_accent_tint_bg" />
+            <corners android:radius="8dp" />
+            <stroke android:width="1.2dp" android:color="@color/sidebar_accent_tint_stroke" />
+        </shape>
+    </item>
+    <item android:state_focused="true">
+        <shape android:shape="rectangle">
+            <solid android:color="@color/sidebar_card_pressed" />
+            <corners android:radius="8dp" />
+            <stroke android:width="2dp" android:color="@color/sidebar_focus_stroke" />
+        </shape>
+    </item>
+    <item android:state_pressed="true">
+        <shape android:shape="rectangle">
+            <solid android:color="@color/sidebar_card_pressed" />
+            <corners android:radius="8dp" />
+        </shape>
+    </item>
+    <item>
+        <shape android:shape="rectangle">
+            <solid android:color="@color/sidebar_card_inner" />
+            <corners android:radius="8dp" />
+        </shape>
+    </item>
+</selector>

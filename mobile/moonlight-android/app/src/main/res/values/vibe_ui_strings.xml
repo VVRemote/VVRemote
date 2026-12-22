@@ -1,0 +1,158 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="vibe_title_my_devices">My Devices</string>
+    <string name="vibe_subtitle_my_devices">LAN &amp; EasyTier Mesh Hosts</string>
+    <string name="vibe_online_count_format" formatted="true">%1$d Online</string>
+    <string name="vibe_nav_devices">Devices</string>
+    <string name="vibe_nav_mesh">Mesh</string>
+    <string name="vibe_nav_settings">Settings</string>
+    <string name="vibe_nav_help">Guide</string>
+    <string name="vibe_action_add_host">Add</string>
+    <string name="vibe_action_scan_qr">Scan</string>
+    <string name="vibe_action_toggle_theme">Choose theme</string>
+    <string name="vibe_action_back">Back</string>
+    <string name="vibe_action_more">More Actions</string>
+
+    <string name="vibe_pc_btn_enter_desktop">Enter Desktop</string>
+    <string name="vibe_pc_btn_apps">Apps</string>
+    <string name="vibe_pc_btn_pair">PIN Pair</string>
+    <string name="vibe_pc_btn_otp">Scan QR</string>
+    <string name="vibe_pc_btn_qr_only">Scan QR</string>
+    <string name="vibe_pc_btn_wake">Wake</string>
+    <string name="vibe_pc_btn_connecting">Connecting...</string>
+
+    <string name="vibe_add_host_modal_title">Add Device</string>
+    <string name="vibe_add_host_ip_label">Address or Pairing Key</string>
+    <string name="vibe_add_host_ip_hint">Enter address or paste pairing key</string>
+    <string name="vibe_add_host_port_label">Port</string>
+    <string name="vibe_add_host_port_hint">47999</string>
+    <string name="vibe_add_host_confirm">OK</string>
+
+    <string name="vibe_otp_modal_title">Pairing Key</string>
+    <string name="vibe_otp_pin_label">Pairing Key</string>
+    <string name="vibe_otp_pin_hint">Paste pairing key</string>
+    <string name="vibe_otp_pass_label">Pairing Key</string>
+    <string name="vibe_qr_scanner_title">Scan QR</string>
+    <string name="vibe_qr_switch_camera">Switch Camera</string>
+    <string name="vibe_qr_scanner_hint">Align QR code or pick an image</string>
+    <string name="vibe_qr_pick_image">Pick Image</string>
+    <string name="vibe_qr_input_key">Enter Key</string>
+    <string name="vibe_qr_no_camera">Camera unavailable. Pick an image or enter key below.</string>
+    <string name="vibe_qr_decode_fail">No valid pairing QR code found</string>
+    <string name="vibe_pair_success">Paired</string>
+    <string name="vibe_pair_invalid_input">Enter 6-digit PIN or pairing key</string>
+    <string name="vibe_pair_lan_only_err">Non-LAN device requires QR scan or pairing key</string>
+    <string name="vibe_pair_pin6_dialog_msg" formatted="true">Enter this PIN on the target PC:\n\n%1$s\n\nWaiting…</string>
+    <string name="vibe_pair_rejected_fast">Target PC rejected PIN request. Please update VV Remote on PC and enable remote access.</string>
+    <string name="vibe_pair_pin_mismatch_or_timeout">PIN was not confirmed or did not match</string>
+
+    <string name="vibe_app_search_hint">Search remote apps...</string>
+    <string name="vibe_app_full_desktop_sub">Enter Desktop Directly</string>
+    <string name="vibe_app_running_sub">Running · Tap to Resume</string>
+    <string name="vibe_app_ready_sub">Tap to Launch Stream</string>
+
+    <string name="vibe_mesh_center_title">Mesh Center</string>
+    <string name="vibe_mesh_card_title">EasyTier Virtual Mesh</string>
+    <string name="vibe_mesh_status_connected_format" formatted="true">Connected · %1$s</string>
+    <string name="vibe_mesh_status_connecting">Connecting to bootstrap peers...</string>
+    <string name="vibe_mesh_status_disabled">Mesh Disabled</string>
+    <string name="vibe_mesh_status_need_room">Tap Add Mesh to configure room</string>
+    <string name="vibe_mesh_field_network_name">Network Name</string>
+    <string name="vibe_mesh_field_nat_status">NAT Traversal</string>
+    <string name="vibe_mesh_field_not_configured">Not configured</string>
+    <string name="vibe_mesh_nat_relay_only">Forced Server Relay</string>
+    <string name="vibe_mesh_nat_standby">Standby</string>
+    <string name="vibe_mesh_nodes_title">Mesh Nodes</string>
+    <string name="vibe_mesh_nodes_count_format" formatted="true">%1$d Nodes</string>
+    <string name="vibe_mesh_btn_add_mesh">Add Mesh</string>
+    <string name="vibe_mesh_nodes_empty">No online nodes. Check the connection or configure the mesh.</string>
+    <string name="vibe_mesh_edit">Edit mesh</string>
+    <string name="vibe_mesh_save">Save</string>
+    <string name="vibe_mesh_saved">Mesh settings saved</string>
+    <string name="vibe_mesh_remove_server">Remove server</string>
+    <string name="vibe_mesh_policy_relay_once">Relay for the next stream only</string>
+    <string name="vibe_mesh_relay_disabled">Allow relaying on a server in Edit mesh first.</string>
+    <string name="vibe_mesh_bootstrap_tag">Bootstrap</string>
+    <string name="vibe_mesh_routing_title">Routing &amp; Diagnostics</string>
+    <string name="vibe_mesh_policy_label">Transport Policy</string>
+    <string name="vibe_mesh_policy_auto">Auto (P2P Preferred)</string>
+    <string name="vibe_mesh_policy_strict_p2p">P2P Direct Only</string>
+    <string name="vibe_mesh_policy_force_relay">Force Server Relay</string>
+    <string name="vibe_mesh_btn_reconnect">Reconnect</string>
+    <string name="vibe_mesh_btn_speed_test">Latency Probe</string>
+    <string name="vibe_mesh_btn_advanced">Advanced Route A+ Options</string>
+    <string name="vibe_mesh_btn_logs">Diagnostic Logs</string>
+    <string name="vibe_mesh_probe_done_format" formatted="true">Probed %1$d mesh node(s)</string>
+
+    <string name="vibe_mesh_modal_title">Add or Join Mesh</string>
+    <string name="vibe_mesh_modal_name_label">Network Name</string>
+    <string name="vibe_mesh_modal_name_hint">e.g. vv-remote</string>
+    <string name="vibe_mesh_modal_secret_label">Network Secret</string>
+    <string name="vibe_mesh_modal_secret_hint">Enter shared secret</string>
+    <string name="vibe_mesh_modal_servers_label">Mesh Servers</string>
+    <string name="vibe_mesh_modal_add_server">Add Server</string>
+    <string name="vibe_mesh_modal_server_hint">tcp://public.easytier.cn:11010</string>
+    <string name="vibe_mesh_modal_allow_relay">Allow Relay</string>
+    <string name="vibe_mesh_modal_join">Join Mesh</string>
+    <string name="vibe_mesh_modal_err_name">Please enter a network name</string>
+    <string name="vibe_mesh_modal_err_uri">Please enter at least one valid server URI (tcp/udp/ws/wss/wg/quic)</string>
+    <string name="vibe_mesh_modal_joined_toast" formatted="true">Joined mesh: %1$s</string>
+
+    <string name="vibe_title_stream_settings">Stream &amp; Control Settings</string>
+    <string name="vibe_settings_sec_video">Default Display Settings</string>
+    <string name="vibe_settings_sec_audio">Audio &amp; Microphone</string>
+    <string name="vibe_settings_sec_input">Touch, Mouse &amp; Gamepad</string>
+    <string name="vibe_settings_sec_network">Streaming and background activity</string>
+    <string name="vibe_settings_more_all">All Advanced Parameters</string>
+    <string name="vibe_settings_more_expand">Expand All</string>
+    <string name="vibe_settings_more_collapse">Collapse</string>
+    <string name="vibe_settings_res_label">Resolution</string>
+    <string name="vibe_settings_fps_label">Frame Rate</string>
+    <string name="vibe_settings_bitrate_label">Video Bitrate</string>
+    <string name="vibe_settings_pacing_label">Frame Pacing</string>
+    <string name="vibe_settings_codec_label">Video Codec</string>
+    <string name="vibe_settings_hdr_title">Enable HDR Display</string>
+    <string name="vibe_settings_hdr_sub">Requires HDR10 support on both host and device</string>
+    <string name="vibe_settings_vdisplay_title">Use Virtual Display</string>
+    <string name="vibe_settings_vdisplay_sub">Match client screen aspect ratio and resolution</string>
+    <string name="vibe_settings_audio_ch_label">Audio Channels</string>
+    <string name="vibe_settings_mic_title">Two-Way Microphone</string>
+    <string name="vibe_settings_mic_sub">Stream local microphone voice to remote PC</string>
+    <string name="vibe_settings_host_audio_title">Play Audio on Host</string>
+    <string name="vibe_settings_host_audio_sub">Keep host speakers unmuted while streaming</string>
+    <string name="vibe_settings_trackpad_title">Trackpad Mode</string>
+    <string name="vibe_settings_trackpad_sub">Relative swipe pointer instead of direct tap</string>
+    <string name="vibe_settings_panzoom_title">Multi-Touch Pinch &amp; Pan</string>
+    <string name="vibe_settings_panzoom_sub">Two-finger pinch to zoom and drag viewport</string>
+    <string name="vibe_settings_gamepad_title">Multi-Controller &amp; Motion</string>
+    <string name="vibe_settings_gamepad_sub">Forward Bluetooth gamepads and gyro sensors</string>
+    <string name="vibe_settings_perf_title">Performance Stats Overlay</string>
+    <string name="vibe_settings_perf_sub">Show real-time FPS, decode, and RTT in corner</string>
+    <string name="vibe_settings_bg_title">Background Keep-Alive</string>
+    <string name="vibe_settings_bg_sub">Keep streaming when switching apps</string>
+    <string name="vibe_settings_quic_title">VSP/1 Multiplexed QUIC</string>
+    <string name="vibe_settings_quic_sub">Single-port TLS 1.3 QUIC transport on VV Remote hosts</string>
+    <string name="vibe_settings_enabled_count_format" formatted="true">%1$d Enabled</string>
+    <string name="vibe_settings_audio_badge_format" formatted="true">%1$s · Mic %2$s</string>
+    <string name="vibe_state_on">On</string>
+    <string name="vibe_state_off">Off</string>
+    <string name="vibe_sidebar_type_btn">Type</string>
+
+    <string name="vibe_pc_status_online_paired">Online</string>
+    <string name="vibe_pc_status_needs_pair">Needs Pairing</string>
+    <string name="vibe_pc_status_offline">Offline</string>
+    <string name="vibe_pc_status_probing">Checking host availability…</string>
+    <string name="vibe_pc_status_p2p_no_reply">P2P connected · Host service not responding. Retrying…</string>
+    <string name="vibe_pc_subtitle_format" formatted="true">%1$s · %2$s</string>
+    <string name="vibe_route_easytier">P2P Direct</string>
+    <string name="vibe_route_relay">Relay</string>
+    <string name="vibe_route_lan">LAN</string>
+    <string name="vibe_route_wan">WAN</string>
+    <string name="vibe_route_offline">Offline</string>
+    <string name="vibe_route_probing">Probing</string>
+    <string name="vibe_route_self_node">This Device</string>
+    <string name="vibe_sidebar_display_section">Stream Display &amp; Bitrate</string>
+    <string name="vibe_sidebar_display_res">Resolution</string>
+    <string name="vibe_sidebar_display_fps">Frame Rate</string>
+    <string name="vibe_sidebar_display_bitrate">Bitrate</string>
+</resources>

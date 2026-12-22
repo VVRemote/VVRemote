@@ -1,0 +1,35 @@
+<?xml version="1.0" encoding="utf-8"?>
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    android:id="@+id/vibeRowCompat"
+    android:layout_width="match_parent"
+    android:layout_height="wrap_content"
+    android:layout_marginTop="10dp"
+    android:gravity="center_vertical"
+    android:orientation="horizontal">
+    <LinearLayout
+        android:layout_width="0dp"
+        android:layout_height="wrap_content"
+        android:layout_marginEnd="10dp"
+        android:layout_weight="1"
+        android:orientation="vertical">
+        <TextView
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:text="@string/settings_scaling"
+            android:textColor="@color/vibe_on_surface"
+            android:textSize="@dimen/stream_settings_option" />
+        <TextView
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:text="@string/compat_stretch_summary"
+            android:textColor="@color/vibe_on_surface_variant"
+            android:textSize="@dimen/stream_settings_summary" />
+    </LinearLayout>
+    <Spinner
+        android:id="@+id/vibeVideoFit"
+        android:layout_width="wrap_content" android:layout_height="wrap_content"
+        android:minHeight="44dp" android:minWidth="148dp"
+        android:contentDescription="@string/settings_scaling"
+        android:background="@drawable/vibe_bg_spinner"
+        android:paddingStart="10dp" android:paddingEnd="10dp" />
+</LinearLayout>

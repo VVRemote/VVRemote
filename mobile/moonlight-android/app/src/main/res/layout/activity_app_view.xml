@@ -1,0 +1,132 @@
+<?xml version="1.0" encoding="utf-8"?>
+<RelativeLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:tools="http://schemas.android.com/tools"
+    xmlns:app="http://schemas.android.com/apk/res-auto"
+    android:layout_width="match_parent"
+    android:layout_height="match_parent"
+    android:background="@color/vibe_surface"
+    tools:context=".AppView">
+
+    <LinearLayout
+        android:id="@+id/vibeAppTopBar"
+        android:layout_width="match_parent"
+        android:layout_height="56dp"
+        android:layout_alignParentTop="true"
+        android:background="@color/vibe_surface_lowest"
+        android:gravity="center_vertical"
+        android:orientation="horizontal"
+        android:paddingLeft="14dp"
+        android:paddingRight="14dp">
+
+        <ImageButton
+            android:id="@+id/vibeBackButton"
+            android:layout_width="36dp"
+            android:layout_height="36dp"
+            android:background="@drawable/vibe_bg_icon_ghost"
+            android:contentDescription="@string/vibe_action_back"
+            android:padding="8dp"
+            android:scaleType="fitCenter"
+            android:src="@drawable/ic_vibe_back"
+            android:stateListAnimator="@animator/vibe_press_scale" />
+
+        <LinearLayout
+            android:layout_width="0dp"
+            android:layout_height="wrap_content"
+            android:layout_marginStart="12dp"
+            android:layout_marginLeft="12dp"
+            android:layout_marginEnd="12dp"
+            android:layout_marginRight="12dp"
+            android:layout_weight="1"
+            android:orientation="vertical">
+
+            <TextView
+                android:id="@+id/appListText"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:ellipsize="end"
+                android:singleLine="true"
+                android:textColor="@color/vibe_on_surface"
+                android:textSize="14.5sp"
+                android:textStyle="bold" />
+
+            <TextView
+                android:id="@+id/vibeAppHostSubtitle"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:ellipsize="end"
+                android:fontFamily="monospace"
+                android:fontFeatureSettings="tnum"
+                android:singleLine="true"
+                android:textColor="@color/vibe_secondary"
+                android:textSize="11.5sp" />
+        </LinearLayout>
+
+        <ImageButton
+            android:id="@+id/vibeThemeToggleButton"
+            android:layout_width="36dp"
+            android:layout_height="36dp"
+            android:background="@drawable/vibe_bg_icon_ghost"
+            android:contentDescription="@string/vibe_action_toggle_theme"
+            android:padding="8dp"
+            android:scaleType="fitCenter"
+            android:src="@drawable/ic_vibe_theme"
+            android:stateListAnimator="@animator/vibe_press_scale" />
+    </LinearLayout>
+
+    <View
+        android:id="@+id/vibeAppTopDivider"
+        android:layout_width="match_parent"
+        android:layout_height="1dp"
+        android:layout_below="@id/vibeAppTopBar"
+        android:background="@color/vibe_outline_variant" />
+
+    <!-- Stitch Search Input Bar -->
+    <LinearLayout
+        android:id="@+id/vibeAppSearchBox"
+        android:layout_width="match_parent"
+        android:layout_height="40dp"
+        android:layout_below="@id/vibeAppTopDivider"
+        android:layout_marginLeft="@dimen/vibe_page_margin"
+        android:layout_marginTop="12dp"
+        android:layout_marginRight="@dimen/vibe_page_margin"
+        android:layout_marginBottom="4dp"
+        android:background="@drawable/vibe_bg_input"
+        android:gravity="center_vertical"
+        android:orientation="horizontal"
+        android:paddingLeft="12dp"
+        android:paddingRight="12dp">
+
+        <ImageView
+            android:layout_width="17dp"
+            android:layout_height="17dp"
+            android:importantForAccessibility="no"
+            android:src="@drawable/ic_vibe_search"
+            app:tint="@color/vibe_on_surface_variant" />
+
+        <EditText
+            android:id="@+id/vibeAppSearchInput"
+            android:layout_width="0dp"
+            android:layout_height="match_parent"
+            android:layout_marginStart="8dp"
+            android:layout_marginLeft="8dp"
+            android:layout_weight="1"
+            android:background="@android:color/transparent"
+            android:hint="@string/vibe_app_search_hint"
+            android:imeOptions="actionSearch|flagNoExtractUi"
+            android:importantForAutofill="no"
+            android:inputType="text"
+            android:singleLine="true"
+            android:textColor="@color/vibe_on_surface"
+            android:textColorHint="@color/vibe_on_surface_variant"
+            android:textSize="13sp" />
+    </LinearLayout>
+
+    <FrameLayout
+        android:id="@+id/appFragmentContainer"
+        android:layout_width="match_parent"
+        android:layout_height="match_parent"
+        android:layout_below="@id/vibeAppSearchBox"
+        android:layout_alignParentBottom="true" />
+
+
+</RelativeLayout>

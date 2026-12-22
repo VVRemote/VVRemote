@@ -1,0 +1,13 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="vibe_creating_virtual_display">正在建立虛擬螢幕…</string>
+    <string name="vibe_status_first_frame">正在等候第一個影格…</string>
+    <string name="vibe_status_retry_video">正在重新取得畫面…</string>
+    <string name="vibe_status_resuming">恢復連線</string>
+    <string name="vibe_status_switch_display">切換顯示器</string>
+    <string name="vibe_host_ended_session">被控端已主動中斷連線</string>
+    <string name="vibe_launch_timeout">工作階段啟動逾時，可立即重試。</string>
+    <string name="vibe_decoder_start_timeout">視訊解碼器啟動逾時，請重新連線。</string>
+    <string name="vibe_first_video_timeout">已建立連線，但未收到完整影格。請檢查被控端顯示與擷取狀態後重試。</string>
+    <string name="vibe_display_timeout">已收到視訊資料，但未顯示第一個影格。請重新連線或改用其他編碼格式。</string>
+</resources>

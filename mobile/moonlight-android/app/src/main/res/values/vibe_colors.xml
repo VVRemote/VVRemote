@@ -1,0 +1,45 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <color name="vibe_surface">#F7F8FA</color>
+    <color name="vibe_surface_dim">#E5E8EE</color>
+    <color name="vibe_surface_lowest">#FFFFFF</color>
+    <color name="vibe_surface_low">#FFFFFF</color>
+    <color name="vibe_surface_container">#FFFFFF</color>
+    <color name="vibe_surface_high">#F4F6F9</color>
+    <color name="vibe_surface_highest">#EAECEF</color>
+    <color name="vibe_surface_variant">#EAEEF4</color>
+    <color name="vibe_on_surface">#14161A</color>
+    <color name="vibe_on_surface_variant">#4E5664</color>
+    <color name="vibe_outline">#757E8D</color>
+    <color name="vibe_outline_variant">#E1E5EC</color>
+
+    <color name="vibe_primary">#005CC5</color>
+    <color name="vibe_on_primary">#FFFFFF</color>
+    <color name="vibe_primary_container">#DBEAFE</color>
+    <color name="vibe_on_primary_container">#003E8A</color>
+    <color name="vibe_primary_tint">#24005CC5</color>
+    <color name="vibe_primary_soft">#1A005CC5</color>
+    <color name="vibe_primary_stroke">#66005CC5</color>
+
+    <color name="vibe_secondary">#046C42</color>
+    <color name="vibe_on_secondary">#FFFFFF</color>
+    <color name="vibe_secondary_container">#D1FAE5</color>
+    <color name="vibe_on_secondary_container">#034F30</color>
+    <color name="vibe_secondary_tint">#24046C42</color>
+    <color name="vibe_secondary_stroke">#66046C42</color>
+
+    <color name="vibe_tertiary">#8F5100</color>
+    <color name="vibe_on_tertiary">#FFFFFF</color>
+    <color name="vibe_tertiary_container">#FEF3C7</color>
+    <color name="vibe_on_tertiary_container">#784300</color>
+    <color name="vibe_tertiary_tint">#268F5100</color>
+    <color name="vibe_tertiary_stroke">#668F5100</color>
+
+    <color name="vibe_error">#BA1A1A</color>
+    <color name="vibe_on_error">#FFFFFF</color>
+    <color name="vibe_error_container">#FFDAD6</color>
+    <color name="vibe_on_error_container">#93000A</color>
+    <color name="vibe_error_tint">#1FBA1A1A</color>
+    <color name="vibe_error_stroke">#66BA1A1A</color>
+    <color name="vibe_on_primary_ripple">#33FFFFFF</color>
+</resources>

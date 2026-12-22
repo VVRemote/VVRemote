@@ -1,0 +1,86 @@
+<?xml version="1.0" encoding="utf-8"?>
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    android:layout_width="match_parent"
+    android:layout_height="wrap_content"
+    android:background="@drawable/vibe_bg_card_static"
+    android:orientation="vertical"
+    android:padding="16dp">
+
+    <TextView
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:layout_marginBottom="12dp"
+        android:text="@string/vsp_ft_sheet_title"
+        android:textColor="@color/sidebar_text_primary"
+        android:textSize="15sp"
+        android:textStyle="bold" />
+
+    <LinearLayout
+        android:id="@+id/vibeSheetPickFilesBtn"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:layout_marginBottom="8dp"
+        android:background="@drawable/sidebar_bg_tile"
+        android:clickable="true"
+        android:focusable="true"
+        android:orientation="vertical"
+        android:padding="12dp">
+
+        <TextView
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:text="@string/vsp_ft_sheet_pick_files"
+            android:textColor="@color/sidebar_text_primary"
+            android:textSize="13.5sp"
+            android:textStyle="bold" />
+
+        <TextView
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="2dp"
+            android:text="@string/vsp_ft_sheet_pick_files_desc"
+            android:textColor="@color/sidebar_text_secondary"
+            android:textSize="11sp" />
+    </LinearLayout>
+
+    <LinearLayout
+        android:id="@+id/vibeSheetPickFolderBtn"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:layout_marginBottom="8dp"
+        android:background="@drawable/sidebar_bg_tile"
+        android:clickable="true"
+        android:focusable="true"
+        android:orientation="vertical"
+        android:padding="12dp">
+
+        <TextView
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:text="@string/vsp_ft_sheet_pick_folder"
+            android:textColor="@color/sidebar_text_primary"
+            android:textSize="13.5sp"
+            android:textStyle="bold" />
+
+        <TextView
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="2dp"
+            android:text="@string/vsp_ft_sheet_pick_folder_desc"
+            android:textColor="@color/sidebar_text_secondary"
+            android:textSize="11sp" />
+    </LinearLayout>
+
+    <TextView
+        android:id="@+id/vibeSheetOpenManagerBtn"
+        android:layout_width="match_parent"
+        android:layout_height="38dp"
+        android:background="@drawable/sidebar_bg_row"
+        android:clickable="true"
+        android:focusable="true"
+        android:gravity="center"
+        android:text="@string/vsp_ft_sheet_open_manager"
+        android:textColor="@color/sidebar_accent_blue"
+        android:textSize="12.5sp"
+        android:textStyle="bold" />
+</LinearLayout>

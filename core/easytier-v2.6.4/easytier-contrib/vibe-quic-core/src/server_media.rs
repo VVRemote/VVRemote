@@ -1,0 +1,375 @@
+//! Server Media Emission (`0x01` Dual-Track Video, `0x02` Post-Pacer Unified-`tw_seq` Spatial Audio,
+//! `0x06` Bounded Video Aux Shards, & Per-Track LTR Slot Allocation, `< 390` lines).
+
+use std::sync::atomic::Ordering;
+
+use crate::audio_duplex::{
+    AlignedUplinkMicPacket, SpatialAudioObject, encode_audio_frame_with_spatial,
+};
+use crate::gcc::LossRecoveryAction;
+use crate::media_caps::{MAX_VIDEO_AUX_UNCOMPRESSED_BYTES, VideoAuxShardHeader, VideoSidebandTlv};
+use crate::observability::VideoE2eTimingExt;
+use crate::packetizer::{PacketizeFrameInput, PacketizeFrameStats, VideoPacketizer};
+use crate::protocol::{
+    AudioFrameHeader, DGRAM_VIDEO_AUX_SHARD, FRAME_SESSION_CONTROL, NOTICE_RELAY_CIRCUIT_TRIPPED,
+    SessionControlNotice, VIDEO_FLAG_KEYFRAME, VIDEO_FLAG_LTR_MARK, VIDEO_FLAG_LTR_REPAIR,
+    write_control_frame,
+};
+use crate::relay_gate::{MediaGateVerdict, legacy_hops_indicator};
+use crate::server::VibeQuicServer;
+use crate::server_uni_video::ServerQuicVideoChannel;
+
+impl VibeQuicServer {
+    #[inline]
+    pub fn is_wire_observability_enabled(&self) -> bool {
+        self.state.wire_observability_enabled.load(Ordering::Relaxed)
+    }
+
+    #[inline]
+    pub fn wire_observability_stride(&self) -> u32 {
+        if self.is_wire_observability_enabled() {
+            self.state
+                .observability_sample_interval
+                .load(Ordering::Relaxed)
+                .max(1)
+        } else {
+            0
+        }
+    }
+
+    #[inline]
+    pub fn uni_video_preempt_reset_count(&self) -> u32 {
+        self.state.uni_video_preempt_resets.load(Ordering::Relaxed)
+    }
+
+    pub fn set_observability_config(
+        &self,
+        enable_wire_timestamps: bool,
+        sample_interval_frames: u32,
+    ) {
+        let interval = sample_interval_frames.max(1);
+        self.state
+            .observability_sample_interval
+            .store(interval, Ordering::Release);
+        self.state
+            .wire_observability_enabled
+            .store(enable_wire_timestamps, Ordering::Release);
+    }
+
+    fn check_media_gate_or_trip(
+        &self,
+        conn: &quinn::Connection,
+        frame_id: u32,
+    ) -> Result<(), String> {
+        match self.state.relay_breaker.evaluate_media_send() {
+            MediaGateVerdict::AllowedDirectOrP2p => Ok(()),
+            MediaGateVerdict::AllowedRelayCapped { max_bitrate_kbps } => {
+                self.state
+                    .gcc
+                    .lock()
+                    .unwrap()
+                    .set_relay_bitrate_cap(Some(max_bitrate_kbps));
+                Ok(())
+            }
+            MediaGateVerdict::BlockedRelayCircuitTripped { emit_client_notice } => {
+                let hops = legacy_hops_indicator(self.state.relay_breaker.link_class());
+                if emit_client_notice {
+                    let c_notice = conn.clone();
+                    let fut = async move {
+                        if let Ok((mut send, _recv)) = c_notice.open_bi().await {
+                            let notice = SessionControlNotice {
+                                kind: NOTICE_RELAY_CIRCUIT_TRIPPED,
+                                target_max_bitrate_kbps: 0,
+                                ltr_slot_id: hops,
+                                corrupted_frame_id: frame_id,
+                                extra_payload: Vec::new(),
+                            };
+                            let _ =
+                                write_control_frame(&mut send, FRAME_SESSION_CONTROL, &notice)
+                                    .await;
+                            let _ = send.finish();
+                        }
+                    };
+                    if let Ok(h) = tokio::runtime::Handle::try_current() {
+                        h.spawn(fut);
+                    } else {
+                        crate::vibe_runtime().spawn(fut);
+                    }
+                }
+                Err("relay_circuit_breaker_tripped: video blocked on unauthorized MeteredRelay".into())
+            }
+        }
+    }
+
+    fn allocate_track_ltr_slots(
+        &self,
+        track_id: u8,
+        frame_id: u32,
+        base_flags: &mut u8,
+        mark_as_ltr: bool,
+        explicit_ref_slot: Option<u8>,
+        auto_create_track_state: bool,
+    ) -> (u8, u8) {
+        let want_ltr = mark_as_ltr || (*base_flags & VIDEO_FLAG_LTR_MARK) != 0;
+        let is_repair_or_idr =
+            (*base_flags & (VIDEO_FLAG_KEYFRAME | VIDEO_FLAG_LTR_REPAIR)) != 0;
+
+        if track_id == 0
+            || (!auto_create_track_state && !self.state.track_states.contains_key(&track_id))
+        {
+            let mut gcc = self.state.gcc.lock().unwrap();
+            let r_slot = explicit_ref_slot
+                .or_else(|| gcc.ltr_tracker.acked_slot().map(|(s, _)| s))
+                .unwrap_or(0);
+            let m_slot = if want_ltr && gcc.ltr_tracker.active_slots() > 0 {
+                *base_flags |= VIDEO_FLAG_LTR_MARK;
+                gcc.ltr_tracker.record_server_ltr_emitted(frame_id)
+            } else {
+                0
+            };
+            let next_writable = gcc.ltr_tracker.choose_next_writable_slot();
+            drop(gcc);
+            if track_id == 0
+                && let Ok(mut abr) = self.state.latest_abr.write()
+            {
+                abr.next_ltr_mark_slot = next_writable;
+            }
+            return (m_slot, r_slot);
+        }
+
+        let active_slots = self.state.gcc.lock().unwrap().ltr_tracker.active_slots();
+        let entry = self.state.track_states.entry(track_id).or_insert_with(|| {
+            std::sync::Mutex::new(crate::server::TrackDecoderSyncState::new(active_slots))
+        });
+        let mut ts = entry.lock().unwrap();
+        ts.ltr_tracker.set_active_slots(active_slots);
+        let r_slot = explicit_ref_slot
+            .or_else(|| ts.ltr_tracker.acked_slot().map(|(s, _)| s))
+            .unwrap_or(0);
+        let m_slot = if want_ltr && active_slots > 0 {
+            *base_flags |= VIDEO_FLAG_LTR_MARK;
+            ts.ltr_tracker.record_server_ltr_emitted(frame_id)
+        } else {
+            0
+        };
+        if is_repair_or_idr {
+            ts.pending_repair_requested = false;
+            ts.latest_recovery_action = LossRecoveryAction::None;
+        }
+        (m_slot, r_slot)
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    pub fn send_video_frame_packetized(
+        &self,
+        track_id: u8,
+        frame_id: u32,
+        base_flags: u8,
+        mark_as_ltr: bool,
+        explicit_ref_slot: Option<u8>,
+        min_parity_shards: usize,
+        host_timing: Option<VideoE2eTimingExt>,
+        sideband_tlvs: &[VideoSidebandTlv],
+        raw_slices: &[&[u8]],
+    ) -> Result<(u8, PacketizeFrameStats), String> {
+        self.send_video_frame_packetized_with_fec(
+            track_id,
+            frame_id,
+            base_flags,
+            mark_as_ltr,
+            explicit_ref_slot,
+            None,
+            min_parity_shards,
+            host_timing,
+            sideband_tlvs,
+            raw_slices,
+        )
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    pub fn send_video_frame_packetized_with_fec(
+        &self,
+        track_id: u8,
+        frame_id: u32,
+        mut base_flags: u8,
+        mark_as_ltr: bool,
+        explicit_ref_slot: Option<u8>,
+        fec_pct_override: Option<u8>,
+        min_parity_shards: usize,
+        host_timing: Option<VideoE2eTimingExt>,
+        sideband_tlvs: &[VideoSidebandTlv],
+        raw_slices: &[&[u8]],
+    ) -> Result<(u8, PacketizeFrameStats), String> {
+        let client = self.state.streaming_client().ok_or("no authorized media session")?;
+        let _ = self.state.sync_migration_path_validation(&client.conn);
+        self.check_media_gate_or_trip(&client.conn, frame_id)?;
+
+        let (mark_slot, ref_slot) = self.allocate_track_ltr_slots(
+            track_id,
+            frame_id,
+            &mut base_flags,
+            mark_as_ltr,
+            explicit_ref_slot,
+            true,
+        );
+
+        let fec_pct = fec_pct_override
+            .unwrap_or_else(|| self.state.latest_abr.read().unwrap().recommended_fec_pct);
+        // Sparse-loss protection uses one shard. Do not double small
+        // cursor-sized payloads. Explicit parity minima are still honored.
+        let fec_pct = if fec_pct == 1 && min_parity_shards == 0
+            && raw_slices.iter().map(|s| s.len()).sum::<usize>() < 16 * 1024 {
+            0
+        } else { fec_pct };
+        let epoch = self.state.media_epoch.load(Ordering::Relaxed);
+        let probe_opt = if self.is_wire_observability_enabled() {
+            let interval = self
+                .state
+                .observability_sample_interval
+                .load(Ordering::Relaxed)
+                .max(1);
+            if (frame_id % interval) == 0 {
+                host_timing
+            } else {
+                None
+            }
+        } else {
+            None
+        };
+
+        let boot = self.state.boot_mono;
+        let input = probe_opt.map_or_else(Default::default, |timing| {
+            let captured = (boot.elapsed().as_micros() as u64).saturating_sub(timing.total_host_us());
+            client.input_timing.before_capture(track_id, captured)
+        });
+        let transport = ServerQuicVideoChannel {
+            input,
+            client: &client,
+            state: &self.state,
+        };
+        let stats = VideoPacketizer::send_frame(
+            &transport,
+            &client.media_sequence,
+            || boot.elapsed().as_micros() as u64,
+            &PacketizeFrameInput {
+                track_id,
+                media_epoch: epoch,
+                frame_id,
+                base_flags,
+                mark_slot,
+                ref_slot,
+                fec_pct,
+                min_parity_shards,
+                sideband_tlvs,
+                raw_slices,
+                host_timing_probe: probe_opt,
+            },
+        )?;
+        if track_id == 0 && stats.total_wire_bytes != 0
+            && base_flags & (VIDEO_FLAG_KEYFRAME | VIDEO_FLAG_LTR_REPAIR) != 0
+        {
+            self.state.primary_anchor_admitted(&client, frame_id);
+        }
+        if !stats.used_uni_stream {
+            if stats.total_wire_bytes > 16 * 1024 {
+                self.state
+                    .pacing_handle
+                    .arm_video_uni_serialization_lease(stats.total_wire_bytes);
+            }
+            self.state
+                .pacing_handle
+                .record_video_bytes_sent(stats.total_wire_bytes);
+        }
+        Ok((mark_slot, stats))
+    }
+
+    pub fn send_video_aux_shard(
+        &self,
+        aux_kind: u8,
+        frame_id: u32,
+        aux_idx: u16,
+        aux_total: u16,
+        uncompressed_len: u32,
+        payload: &[u8],
+    ) -> Result<(), String> {
+        let client = self.state.streaming_client().ok_or("no authorized media session")?;
+        let epoch_low = (self.state.media_epoch.load(Ordering::Relaxed) & 0x00FF) as u8;
+        let hdr = VideoAuxShardHeader {
+            aux_kind,
+            track_id: 0,
+            epoch_low8: epoch_low,
+            frame_id,
+            aux_idx,
+            aux_total,
+            uncompressed_len,
+        };
+        if !hdr.is_valid_bounds() || payload.len() > MAX_VIDEO_AUX_UNCOMPRESSED_BYTES as usize {
+            return Err("invalid VideoAuxShardHeader bounds (aux_idx/aux_total/uncompressed_len)".into());
+        }
+        client.conn.send_datagram(hdr.encode(DGRAM_VIDEO_AUX_SHARD, payload))
+            .map_err(|e| format!("send_video_aux_shard failed: {}", e))
+    }
+
+    pub fn send_audio_frame(&self, channels_mask: u16, opus_bytes: &[u8]) -> Result<(), String> {
+        self.send_audio_frame_spatial(channels_mask, 1024, 5_000, 1, &[], opus_bytes)
+            .map(|_| ())
+    }
+
+    pub fn send_audio_frame_spatial(
+        &self,
+        channels_mask: u16,
+        rms_energy_q15: u16,
+        frame_duration_us: u32,
+        bed_layout_id: u8,
+        spatial_objects: &[SpatialAudioObject],
+        opus_bytes: &[u8],
+    ) -> Result<u32, String> {
+        let client = self.state.streaming_client().ok_or("no authorized media session")?;
+        if client.audio_mode.load(Ordering::Acquire) == crate::protocol::AUDIO_OUTPUT_HOST {
+            return Ok(0);
+        }
+        let seq = self.state.downlink_audio_seq.fetch_add(1, Ordering::Relaxed);
+        let hdr = AudioFrameHeader { flags: 0, channels_mask, tw_seq: 0, send_ts_us: 0 };
+        let mut wire = encode_audio_frame_with_spatial(hdr, bed_layout_id, spatial_objects, opus_bytes)
+            .try_into_mut().map_err(|_| "shared audio datagram")?;
+        let (tw_seq, send_ts_us) = client.media_sequence.enqueue(|tw_seq| {
+            let send_ts_us = self.state.boot_mono.elapsed().as_micros() as u64;
+            wire[4..8].copy_from_slice(&tw_seq.to_le_bytes());
+            wire[8..16].copy_from_slice(&send_ts_us.to_le_bytes());
+            client.conn.send_datagram(wire.freeze()).map(|()| (tw_seq, send_ts_us))
+        }).map_err(|e| format!("send_audio_frame_spatial failed: {e}"))?;
+        self.state.aec_aligner.lock().unwrap().record_downlink_frame_with_tw_seq(
+            seq, tw_seq, send_ts_us, rms_energy_q15, frame_duration_us,
+        );
+        Ok(seq)
+    }
+
+    pub fn pop_latest_uplink_mic(&self) -> Option<AlignedUplinkMicPacket> {
+        self.state.recent_uplink_mic.lock().unwrap().pop_front()
+    }
+
+    pub fn track_decoder_sync_snapshot(
+        &self,
+        track_id: u8,
+    ) -> Option<(Option<(u8, u32)>, bool, u32)> {
+        if track_id == 0 {
+            let acked = self.state.gcc.lock().unwrap().ltr_tracker.acked_slot();
+            let has_dec = self.state.client_has_decoded_frame.load(Ordering::Acquire);
+            let last_dec = self
+                .state
+                .client_last_decoded_frame_id
+                .load(Ordering::Acquire);
+            if !has_dec && acked.is_none() {
+                return None;
+            }
+            return Some((acked, has_dec, last_dec));
+        }
+        let entry = self.state.track_states.get(&track_id)?;
+        let ts = entry.lock().unwrap();
+        Some((
+            ts.ltr_tracker.acked_slot(),
+            ts.has_decoded_frame,
+            ts.last_decoded_frame_id,
+        ))
+    }
+}

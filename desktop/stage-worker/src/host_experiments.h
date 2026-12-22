@@ -1,0 +1,53 @@
+#pragma once
+
+#include "host_video_encoder.h"
+#include "performance_features.h"
+#include <string_view>
+#include <nlohmann/json.hpp>
+#include <optional>
+
+namespace vibe::host_daemon {
+  // Host policy contains only capabilities. Ignore retired per-host switches
+  // when loading configuration or processing a generic settings patch.
+  class HostExperiments {
+    std::optional<HostVideoEncoder::HardwareSupport> hardware_;
+
+  public:
+    static constexpr bool retired(std::string_view key) noexcept {
+      for (const auto name : video::experiment::keys) if (key == name) return true;
+      return false;
+    }
+
+    template <class Probe>
+    uint32_t offer(const nlohmann::json &config, bool automatic, bool direct, Probe probe) {
+      namespace xp = video::experiment;
+      uint32_t options = xp::all, mask = 1;
+#if !defined(_WIN32) || !defined(VIBE_HAS_FFMPEG)
+      // CPU-only capturers cannot promise the GPU projection or damage map.
+      options = 0;
+      (void)direct;
+#else
+      if (!direct)
+        options &=
+            ~(xp::parallel_damage | xp::frame_reuse | xp::fused_color | xp::fixed_center | xp::codec_auto);
+#endif
+      if (!automatic) options &= ~(xp::codec_auto | xp::multi_rect | xp::move_rect | xp::detail_refine);
+      if (options & (xp::parallel_damage | xp::fused_color | xp::codec_auto)) {
+        if (!hardware_) hardware_ = probe();
+        constexpr uint32_t transforms = xp::parallel_damage | xp::frame_reuse | xp::fused_color | xp::fixed_center;
+        options &= ~transforms | (hardware_->transforms & transforms);
+        if (!(hardware_->codecs & 7U)) options &= ~(transforms | xp::codec_auto);
+      }
+      if (options & xp::codec_auto) {
+        mask = hardware_->codecs & 7;
+        if (config.value("hevc_mode", std::string("0")) == "1") mask &= ~2u;
+        if (config.value("av1_mode", std::string("0")) == "1") mask &= ~4u;
+        if (!mask) {
+          options &= ~xp::codec_auto;
+          mask = 1;
+        }
+      }
+      return options | (mask << 16);
+    }
+  };
+} // namespace vibe::host_daemon

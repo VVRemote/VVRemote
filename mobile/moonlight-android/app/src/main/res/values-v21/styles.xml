@@ -1,0 +1,23 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <style name="AppBaseTheme" parent="Theme.MaterialComponents.DayNight.NoActionBar">
+        <item name="colorPrimary">@color/vibe_primary</item>
+        <item name="colorPrimaryVariant">@color/vibe_primary_container</item>
+        <item name="colorOnPrimary">@color/vibe_on_primary</item>
+        <item name="colorSecondary">@color/vibe_secondary</item>
+        <item name="colorSecondaryVariant">@color/vibe_secondary_container</item>
+        <item name="colorOnSecondary">@color/vibe_on_secondary</item>
+        <item name="colorError">@color/vibe_error</item>
+        <item name="colorOnError">@color/vibe_on_error</item>
+        <item name="colorSurface">@color/vibe_surface_low</item>
+        <item name="colorOnSurface">@color/vibe_on_surface</item>
+        <item name="colorAccent">@color/vibe_primary</item>
+        <item name="colorControlActivated">@color/vibe_primary</item>
+        <item name="colorControlNormal">@color/vibe_outline</item>
+        <item name="android:textColorPrimary">@color/vibe_on_surface</item>
+        <item name="android:textColorSecondary">@color/vibe_on_surface_variant</item>
+        <item name="switchStyle">@style/VibeSwitchStyle</item>
+        <item name="alertDialogTheme">@style/VibeAlertDialogTheme</item>
+        <item name="materialAlertDialogTheme">@style/VibeAlertDialogTheme</item>
+    </style>
+</resources>

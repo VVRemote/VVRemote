@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="vibe_privacy_unsupported">此被控端不支持</string>
+    <string name="vibe_privacy_unavailable">此被控端不支持隐私模式，已停止连接。如允许本地显示画面，请关闭隐私屏和隐私幕布后重试。</string>
+    <string name="vibe_host_update_title">被控端正在更新</string>
+    <string name="vibe_host_updating">更新完成后将自动重连</string>
+    <string name="vibe_host_update_timeout">被控端尚未恢复，请在更新完成后重新连接</string>
+    <string name="vibe_swipe_intervals">滑动最大间隔 · 触摸 %1$s / 收帧 %2$s / 提交 %3$s</string>
+    <string name="vibe_warn_network">网络波动较大，画面持续缺帧\n试试降低码率或切换到 5 GHz Wi-Fi</string>
+    <string name="vibe_warn_delivery">画面持续缺帧，可尝试降低码率\n使用热点时，建议选择 5 GHz 频段</string>
+    <string name="vibe_warn_decoder">解码或显示跟不上当前画面\n试试降低帧率或分辨率</string>
+</resources>

@@ -1,0 +1,326 @@
+<?xml version="1.0" encoding="utf-8"?>
+<com.limelight.ui.sidebar.SidebarOverlayRootView xmlns:android="http://schemas.android.com/apk/res/android"
+    android:id="@+id/sidebarOverlayRoot"
+    android:layout_width="match_parent"
+    android:layout_height="match_parent"
+    android:clickable="true"
+    android:focusable="true"
+    android:focusableInTouchMode="true">
+
+    <View
+        android:id="@+id/sidebarScrim"
+        android:layout_width="match_parent"
+        android:layout_height="match_parent"
+        android:alpha="0"
+        android:background="@color/sidebar_scrim" />
+
+    <LinearLayout
+        android:id="@+id/sidebarSheet"
+        android:layout_width="wrap_content"
+        android:layout_height="match_parent"
+        android:layout_gravity="right"
+        android:clickable="true"
+        android:orientation="horizontal">
+
+        <LinearLayout
+            android:id="@+id/sidebarMainColumn"
+            android:layout_width="312dp"
+            android:layout_height="match_parent"
+            android:background="@drawable/sidebar_bg_panel"
+            android:orientation="vertical">
+
+            <LinearLayout
+                android:id="@+id/sidebarHeaderBar"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:gravity="center_vertical"
+                android:orientation="horizontal"
+                android:paddingLeft="14dp"
+                android:paddingTop="10dp"
+                android:paddingRight="14dp"
+                android:paddingBottom="6dp">
+
+                <TextView
+                    android:id="@+id/sidebarHostTitle"
+                    android:layout_width="0dp"
+                    android:layout_height="wrap_content"
+                    android:layout_marginEnd="8dp"
+                    android:layout_marginRight="8dp"
+                    android:layout_weight="1"
+                    android:ellipsize="end"
+                    android:singleLine="true"
+                    android:textColor="@color/sidebar_text_primary"
+                    android:textSize="13sp"
+                    android:textStyle="bold" />
+
+                <TextView
+                    android:id="@+id/sidebarRouteBadge"
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:background="@drawable/sidebar_bg_badge_lan"
+                    android:fontFeatureSettings="tnum"
+                    android:paddingLeft="8dp"
+                    android:paddingTop="3dp"
+                    android:paddingRight="8dp"
+                    android:paddingBottom="3dp"
+                    android:singleLine="true"
+                    android:text="@string/sidebar_route_lan_direct"
+                    android:textColor="@color/sidebar_badge_lan_fg"
+                    android:textSize="10.5sp" />
+            </LinearLayout>
+
+            <ScrollView
+                android:id="@+id/sidebarContentScroll"
+                android:layout_width="match_parent"
+                android:layout_height="0dp"
+                android:layout_weight="1"
+                android:clipToPadding="false"
+                android:fadeScrollbars="true"
+                android:fillViewport="true"
+                android:paddingLeft="14dp"
+                android:paddingTop="4dp"
+                android:paddingRight="14dp"
+                android:paddingBottom="18dp"
+                android:scrollbars="vertical">
+
+                <FrameLayout
+                    android:id="@+id/sidebarPageContainer"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content" />
+            </ScrollView>
+        </LinearLayout>
+
+        <ScrollView
+            android:id="@+id/sidebarOuterRailScroll"
+            android:layout_width="64dp"
+            android:layout_height="match_parent"
+            android:background="@color/sidebar_rail_bg"
+            android:clipToPadding="false"
+            android:fillViewport="true"
+            android:scrollbars="none">
+
+            <LinearLayout
+                android:id="@+id/sidebarOuterRail"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:gravity="center_horizontal"
+                android:orientation="vertical"
+                android:paddingLeft="4dp"
+                android:paddingTop="12dp"
+                android:paddingRight="4dp"
+                android:paddingBottom="12dp">
+
+                <LinearLayout
+                    android:id="@+id/railBtnControls"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:layout_marginBottom="4dp"
+                    android:background="@drawable/sidebar_bg_rail_item"
+                    android:clickable="true"
+                    android:focusable="true"
+                    android:gravity="center"
+                    android:orientation="vertical"
+                    android:paddingTop="7dp"
+                    android:paddingBottom="7dp"
+                    android:stateListAnimator="@animator/vibe_nav_tab_scale">
+
+                    <ImageView
+                        android:id="@+id/railIconControls"
+                        android:layout_width="22dp"
+                        android:layout_height="22dp"
+                        android:importantForAccessibility="no"
+                        android:src="@drawable/ic_sidebar_controls" />
+
+                    <TextView
+                        android:id="@+id/railTextControls"
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:layout_marginTop="3dp"
+                        android:gravity="center"
+                        android:maxLines="1"
+                        android:text="@string/sidebar_rail_controls"
+                        android:textColor="@color/sidebar_text_primary"
+                        android:textSize="10sp" />
+                </LinearLayout>
+
+                <LinearLayout
+                    android:id="@+id/railBtnNetwork"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:layout_marginBottom="4dp"
+                    android:background="@drawable/sidebar_bg_rail_item"
+                    android:clickable="true"
+                    android:focusable="true"
+                    android:gravity="center"
+                    android:orientation="vertical"
+                    android:paddingTop="7dp"
+                    android:paddingBottom="7dp"
+                    android:stateListAnimator="@animator/vibe_nav_tab_scale">
+
+                    <ImageView
+                        android:id="@+id/railIconNetwork"
+                        android:layout_width="22dp"
+                        android:layout_height="22dp"
+                        android:importantForAccessibility="no"
+                        android:src="@drawable/ic_sidebar_network" />
+
+                    <TextView
+                        android:id="@+id/railTextNetwork"
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:layout_marginTop="3dp"
+                        android:gravity="center"
+                        android:maxLines="1"
+                        android:text="@string/network_tab"
+                        android:textColor="@color/sidebar_text_secondary"
+                        android:textSize="10sp" />
+                </LinearLayout>
+
+                <LinearLayout
+                    android:id="@+id/railBtnShortcuts"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:layout_marginBottom="4dp"
+                    android:background="@drawable/sidebar_bg_rail_item"
+                    android:clickable="true"
+                    android:focusable="true"
+                    android:gravity="center"
+                    android:orientation="vertical"
+                    android:paddingTop="7dp"
+                    android:paddingBottom="7dp"
+                    android:stateListAnimator="@animator/vibe_nav_tab_scale">
+
+                    <ImageView
+                        android:id="@+id/railIconShortcuts"
+                        android:layout_width="22dp"
+                        android:layout_height="22dp"
+                        android:importantForAccessibility="no"
+                        android:src="@drawable/ic_sidebar_shortcuts" />
+
+                    <TextView
+                        android:id="@+id/railTextShortcuts"
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:layout_marginTop="3dp"
+                        android:gravity="center"
+                        android:maxLines="1"
+                        android:text="@string/sidebar_rail_shortcuts"
+                        android:textColor="@color/sidebar_text_secondary"
+                        android:textSize="10sp" />
+                </LinearLayout>
+
+                <View
+                    android:layout_width="1dp"
+                    android:layout_height="0dp"
+                    android:layout_weight="1" />
+
+                <LinearLayout
+                    android:id="@+id/railBtnKeyboard"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:layout_marginBottom="4dp"
+                    android:background="@drawable/sidebar_bg_rail_item"
+                    android:clickable="true"
+                    android:focusable="true"
+                    android:gravity="center"
+                    android:orientation="vertical"
+                    android:paddingTop="7dp"
+                    android:paddingBottom="7dp"
+                    android:stateListAnimator="@animator/vibe_nav_tab_scale">
+
+                    <ImageView
+                        android:layout_width="22dp"
+                        android:layout_height="22dp"
+                        android:alpha="0.84"
+                        android:importantForAccessibility="no"
+                        android:src="@drawable/ic_sidebar_keyboard" />
+
+                    <TextView
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:layout_marginTop="3dp"
+                        android:gravity="center"
+                        android:maxLines="1"
+                        android:text="@string/sidebar_rail_keyboard"
+                        android:textColor="@color/sidebar_text_secondary"
+                        android:textSize="10sp" />
+                </LinearLayout>
+
+                <LinearLayout
+                    android:id="@+id/railBtnDesktop"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:layout_marginBottom="4dp"
+                    android:background="@drawable/sidebar_bg_rail_item"
+                    android:clickable="true"
+                    android:focusable="true"
+                    android:gravity="center"
+                    android:orientation="vertical"
+                    android:paddingTop="7dp"
+                    android:paddingBottom="7dp"
+                    android:stateListAnimator="@animator/vibe_nav_tab_scale">
+
+                    <ImageView
+                        android:layout_width="22dp"
+                        android:layout_height="22dp"
+                        android:alpha="0.84"
+                        android:importantForAccessibility="no"
+                        android:src="@drawable/ic_sidebar_desktop" />
+
+                    <TextView
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:layout_marginTop="3dp"
+                        android:gravity="center"
+                        android:maxLines="1"
+                        android:text="@string/sidebar_rail_desktop"
+                        android:textColor="@color/sidebar_text_secondary"
+                        android:textSize="10sp" />
+                </LinearLayout>
+
+                <LinearLayout
+                    android:id="@+id/railBtnWindows"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:background="@drawable/sidebar_bg_rail_item"
+                    android:clickable="true"
+                    android:focusable="true"
+                    android:gravity="center"
+                    android:orientation="vertical"
+                    android:paddingTop="7dp"
+                    android:paddingBottom="7dp"
+                    android:stateListAnimator="@animator/vibe_nav_tab_scale">
+
+                    <ImageView
+                        android:layout_width="22dp"
+                        android:layout_height="22dp"
+                        android:alpha="0.84"
+                        android:importantForAccessibility="no"
+                        android:src="@drawable/ic_sidebar_windows" />
+
+                    <TextView
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:layout_marginTop="3dp"
+                        android:gravity="center"
+                        android:maxLines="1"
+                        android:text="@string/sidebar_rail_windows"
+                        android:textColor="@color/sidebar_text_secondary"
+                        android:textSize="10sp" />
+                </LinearLayout>
+
+                <ImageButton
+                    android:id="@+id/railBtnThemeToggle"
+                    android:layout_width="36dp"
+                    android:layout_height="34dp"
+                    android:layout_marginTop="6dp"
+                    android:background="@drawable/sidebar_bg_rail_item"
+                    android:contentDescription="@string/vibe_action_toggle_theme"
+                    android:padding="7dp"
+                    android:scaleType="fitCenter"
+                    android:src="@drawable/ic_vibe_theme"
+                    android:stateListAnimator="@animator/vibe_nav_tab_scale" />
+            </LinearLayout>
+        </ScrollView>
+    </LinearLayout>
+</com.limelight.ui.sidebar.SidebarOverlayRootView>

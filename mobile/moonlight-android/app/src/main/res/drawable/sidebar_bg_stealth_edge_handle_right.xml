@@ -1,0 +1,14 @@
+<?xml version="1.0" encoding="utf-8"?>
+<inset xmlns:android="http://schemas.android.com/apk/res/android"
+    android:insetLeft="42dp"
+    android:insetTop="14dp"
+    android:insetRight="10dp"
+    android:insetBottom="14dp">
+    <shape android:shape="rectangle">
+        <corners android:radius="3dp" />
+        <solid android:color="@color/sidebar_stealth_handle_fill" />
+        <stroke
+            android:width="0.8dp"
+            android:color="@color/sidebar_stealth_handle_stroke" />
+    </shape>
+</inset>

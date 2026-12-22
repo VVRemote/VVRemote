@@ -1,0 +1,48 @@
+<?xml version="1.0" encoding="utf-8"?>
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:app="http://schemas.android.com/apk/res-auto"
+    android:layout_width="match_parent"
+    android:layout_height="wrap_content"
+    android:layout_marginTop="12dp"
+    android:padding="16dp"
+    android:orientation="vertical"
+    android:background="@drawable/vibe_bg_card_static">
+    <LinearLayout
+        android:id="@+id/vibeSecPerfHeader"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:gravity="center_vertical"
+        android:clickable="true"
+        android:focusable="true"
+        android:orientation="horizontal">
+        <TextView
+            android:layout_width="0dp"
+            android:layout_height="wrap_content"
+            android:layout_weight="1"
+            android:text="@string/perf_group_title"
+            android:textColor="@color/vibe_on_surface"
+            android:textSize="@dimen/stream_settings_section"
+            android:textStyle="bold" />
+        <TextView
+            android:id="@+id/vibeSecPerfSummary"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:textSize="@dimen/stream_settings_summary"
+            android:textColor="@color/vibe_on_surface_variant" />
+        <ImageView
+            android:id="@+id/vibeSecPerfChevron"
+            android:layout_width="18dp"
+            android:layout_height="18dp"
+            android:layout_marginStart="6dp"
+            android:importantForAccessibility="no"
+            android:src="@drawable/ic_vibe_chevron_down"
+            app:tint="@color/vibe_on_surface_variant" />
+    </LinearLayout>
+    <LinearLayout
+        android:id="@+id/vibeSecPerfBody"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:layout_marginTop="8dp"
+        android:orientation="vertical"
+        android:visibility="gone" />
+</LinearLayout>

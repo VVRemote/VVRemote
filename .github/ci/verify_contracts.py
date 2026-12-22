@@ -1,0 +1,123 @@
+"""Shared source contracts. Run before dependency installation on a clean checkout."""
+from pathlib import Path
+import re
+
+root = Path(__file__).resolve().parents[2]
+
+for p in sorted((root / "desktop/ui-workspace/src").rglob("*")):
+    if p.is_file() and p.suffix in {".ts", ".tsx"}:
+        n = len(p.read_text(encoding="utf-8").splitlines())
+        assert n < 400, f"{p}: {n} lines (>= 400)"
+
+for rel in [
+    "desktop/stage-worker/src/vsp_stream_transport.cpp",
+    "desktop/stage-worker/src/imgui_stage_hud.cpp",
+    "desktop/stage-worker/src/stage_ipc_main.cpp",
+    "desktop/stage-worker/src/vsp_stream_transport.h",
+    "desktop/stage-worker/src/imgui_stage_hud.h",
+    "desktop/stage-worker/src/qt_free_compat.h",
+    "desktop/stage-worker/tests/test_stage_worker_contracts.cpp",
+]:
+    n = len((root / rel).read_text(encoding="utf-8").splitlines())
+    assert n < 600, f"{rel}: {n} lines (>= 600)"
+
+for p in (
+    list((root / "desktop/src-tauri/src").rglob("*.rs"))
+    + list((root / "desktop/src-tauri/tests").rglob("*.rs"))
+    + list((root / "desktop/stage-worker/src").glob("*.cpp"))
+    + list((root / "desktop/stage-worker/src").glob("*.h"))
+    + [
+        root / "desktop/src-tauri/build.rs",
+        root / "server/Vibepollo/src/main.cpp",
+        root / "server/Vibepollo/src/vsp_local_ipc_protocol.h",
+        root / "server/Vibepollo/src/vsp_local_ipc_server.h",
+        root / "server/Vibepollo/src/vsp_local_ipc_server.cpp",
+        root / "server/Vibepollo/tests/unit/test_vsp_local_ipc_server.cpp",
+    ]
+):
+    n = len(p.read_text(encoding="utf-8").splitlines())
+    assert n < 1000, f"{p}: {n} lines (>= 1000)"
+
+pat_re = re.compile(r"github_pat_[A-Za-z0-9_]{20,}|ghp_[A-Za-z0-9]{20,}")
+for folder in ["desktop", ".github"]:
+    for p in (root / folder).rglob("*"):
+        if p.is_file() and p.suffix in {".rs", ".ts", ".tsx", ".cpp", ".h", ".yml", ".json", ".toml"}:
+            assert not pat_re.search(p.read_text(encoding="utf-8", errors="ignore")), f"token in {p}"
+
+ts = (root / "desktop/ui-workspace/src/generated/vspConstants.ts").read_text(encoding="utf-8")
+cpp_ffi = (root / "server/Vibepollo/src/vibe_quic/vibe_quic_ffi.h").read_text(encoding="utf-8")
+cpp_pol = (root / "server/Vibepollo/src/vsp_network_policy.h").read_text(encoding="utf-8")
+assert "DEFAULT_VSP_QUIC_PORT = 47999" in ts and "47999U" in cpp_pol
+assert "WEAK_NET_MIGRATION_PROBE_BYTES = 376" in ts and "376U" in cpp_pol
+assert "VSP_CONNECT_ERR_SECURITY_PIN_REJECTED = -403" in ts and "-403" in cpp_ffi
+assert "VSP_CONNECT_ERR_SELF_LOOPBACK = -409" in ts and "-409" in cpp_ffi
+assert "VSP_PERM_ALL_DEFAULT = 0xBF" in ts
+
+# Check the shared Android/PC media contract even on mobile-only changes.
+rust_dir = root / "core/easytier-v2.6.4/easytier-contrib/vibe-quic-core/src"
+java_dir = root / "mobile/moonlight-android/app/src/main/java/com/limelight/vibe"
+wire = (rust_dir / "protocol.rs").read_text(encoding="utf-8")
+android = (java_dir / "VibeProtocolConstants.java").read_text(encoding="utf-8")
+def wire_bits(src, prefix):
+    pairs = re.findall(r"\b" + prefix + r"((?:VIDEO_FLAG|PERM)_[A-Z_]+)(?:: u\d+)?\s*=\s*(0x[0-9A-Fa-f]+|1 << \d+)", src)
+    return {k: 1 << int(v[5:]) if v.startswith("1 << ") else int(v, 16) for k, v in pairs}
+expected = wire_bits(wire, "")
+assert len(expected) >= 16 and expected == wire_bits(cpp_ffi, "VSP_") == wire_bits(android, ""), "VSP video flags or permission bits differ"
+def formats(src):
+    return dict(re.findall(r"\b((?:CODEC|CHROMA)_[A-Z0-9_]+)(?:: u32)?\s*=\s*(\d+);", src))
+codecs = formats((rust_dir / "media_caps.rs").read_text(encoding="utf-8"))
+android_codecs = formats((java_dir / "VibeMediaCapCatalog.java").read_text(encoding="utf-8"))
+assert len(android_codecs) >= 7 and android_codecs.items() <= codecs.items(), "Android codec or chroma IDs differ from Rust"
+
+# HID button bits, legacy mouse packet indices and Win32 button IDs use different orders.
+native = root / "desktop/stage-worker/src"
+bridge = (root / "server/Vibepollo/src/vsp_session_bridge.h").read_text(encoding="utf-8")
+mouse = (java_dir / "VibeMouseButtons.java").read_text(encoding="utf-8")
+packet = (java_dir.parent / "nvstream/input/MouseButtonPacket.java").read_text(encoding="utf-8")
+stage = (native / "stage_live_window.cpp").read_text(encoding="utf-8")
+def integer_array(src, label):
+    match = re.search(label + r"\s*=?\s*\{([\d,\s]+)\}", src)
+    assert match, f"{label} not found"
+    return [int(v) for v in re.findall(r"\d+", match[1])]
+host_ids = integer_array(bridge, "kHidBitToHostMouseButton")
+packet_ids = {k:int(v,0) for k,v in re.findall(r"BUTTON_(\w+)\s*=\s*(0x[0-9a-fA-F]+|\d+)", packet)}
+android_masks = {k:int(v) for k,v in re.findall(r"public static final int (\w+)\s*=\s*(\d+)", mouse)}
+mapped = dict(re.findall(r"case MouseButtonPacket\.BUTTON_(\w+):\s*return (\w+);", mouse))
+sdl = {k:int(v) for k,v in re.findall(r"case SDL_BUTTON_(\w+):\s*return \(1U << (\d+)U\);", stage)}
+for bit, button in enumerate(["LEFT", "RIGHT", "MIDDLE", "X1", "X2"]):
+    assert host_ids[bit] == packet_ids[button] and sdl[button] == bit
+    assert android_masks[mapped[button]] == 1 << bit, f"Incorrect HID bit for {button}"
+
+windows_scale = (native / "host_display_scale.h").read_text(encoding="utf-8")
+android_scale = (java_dir / "HostScaleState.java").read_text(encoding="utf-8")
+assert integer_array(windows_scale, "steps") == integer_array(android_scale, "STEPS"), "Windows scale options differ"
+
+catalog = (root / "desktop/ui-workspace/src/features/host/performanceExperiments.ts").read_text(encoding="utf-8")
+policy = (native / "performance_features.h").read_text(encoding="utf-8")
+switches = re.findall(r"key:\s*'(vsp_perf_\w+)',\s*bit:\s*(\d+)", catalog)
+assert [int(bit) for _, bit in switches] == [1 << i for i in range(8)]
+assert [key for key, _ in switches] == re.findall(r'"(vsp_perf_\w+)"', policy)
+assert len({key for key, _ in switches}) == 8
+for path in (java_dir.parent).rglob("*.java"):
+    assert len(path.read_text(encoding="utf-8").splitlines()) < 760, f"Too many lines in {path}"
+
+# Verify bundled MIT SudoVDA virtual display driver completeness & zero bundled Valve proprietary binaries.
+sudovda_dir = root / "server/Vibepollo/src_assets/windows/drivers/sudovda"
+for fname in ["SudoVDA.inf", "SudoVDA.dll", "SudoVDA.cat", "SudoVDA.cer", "nefconc.exe", "install.ps1"]:
+    fpath = sudovda_dir / fname
+    assert fpath.is_file() and fpath.stat().st_size > 0, f"Missing SudoVDA bundle file: {fpath}"
+sudovda_license = root / "desktop/stage-worker/licenses/SudoVDA.txt"
+assert sudovda_license.is_file() and "MIT License" in sudovda_license.read_text(encoding="utf-8")
+win_tauri_cfg = (root / "desktop/src-tauri/tauri.windows.conf.json").read_text(encoding="utf-8")
+assert "drivers/sudovda/" in win_tauri_cfg and "licenses/SudoVDA.txt" in win_tauri_cfg
+for folder in ["desktop", "server", "mobile"]:
+    for p in (root / folder).rglob("*"):
+        if p.is_file():
+            low = p.name.lower()
+            assert low not in {
+                "steamstreamingspeakers.sys",
+                "steamstreamingspeakers.cat",
+                "steamstreamingmicrophone.sys",
+                "steamstreamingmicrophone.cat",
+            }, f"Proprietary Valve binary must never be bundled in repository: {p}"
+print("Layout, shared protocol, HID, display scale, SudoVDA bundle and compliance gates verified")

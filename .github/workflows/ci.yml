@@ -1,0 +1,167 @@
+name: Desktop CI
+
+on:
+  push:
+    branches: ["main"]
+    paths:
+      - "desktop/**"
+      - "server/Vibepollo/**"
+      - "core/easytier-v2.6.4/**"
+      - ".github/workflows/ci.yml"
+      - ".github/workflows/desktop-platform.yml"
+      - ".github/ci/desktop*"
+      - ".github/ci/verify_contracts.py"
+      - ".github/ci/prune.cjs"
+      - ".github/ci/verify_localization.py"
+      - "LICENSE"
+      - "NOTICE"
+      - "TRADEMARKS.md"
+      - "THIRD_PARTY.md"
+  pull_request:
+    branches: ["main"]
+    paths:
+      - "desktop/**"
+      - "server/Vibepollo/**"
+      - "core/easytier-v2.6.4/**"
+      - ".github/workflows/ci.yml"
+      - ".github/workflows/desktop-platform.yml"
+      - ".github/ci/desktop*"
+      - ".github/ci/verify_contracts.py"
+      - ".github/ci/prune.cjs"
+      - ".github/ci/verify_localization.py"
+      - "LICENSE"
+      - "NOTICE"
+      - "TRADEMARKS.md"
+      - "THIRD_PARTY.md"
+  workflow_dispatch:
+    inputs:
+      target_os:
+        description: Target OS
+        type: choice
+        default: all
+        options: [all, windows, linux]
+
+permissions:
+  contents: read
+  actions: read
+
+concurrency:
+  group: desktop-ci-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  FORCE_JAVASCRIPT_ACTIONS_TO_NODE24: 'true'
+
+jobs:
+  changes:
+    name: Detect changes
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    outputs:
+      os_matrix: ${{ steps.detect.outputs.os_matrix }}
+      core_tree: ${{ steps.detect.outputs.core_tree }}
+      cpp_tree: ${{ steps.detect.outputs.cpp_tree }}
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - name: Validate layout and cross-platform contracts
+        run: |
+          python3 .github/ci/verify_contracts.py
+          python3 .github/ci/verify_localization.py
+          python3 -B desktop/stage-worker/tests/test_benchmark_report.py
+      - name: Select platforms and fingerprint inputs
+        id: detect
+        env:
+          TARGET_OS: ${{ inputs.target_os || 'all' }}
+        run: |
+          case "$TARGET_OS" in
+            windows) list='["windows-latest"]' ;;
+            linux) list='["ubuntu-latest"]' ;;
+            all) list='["ubuntu-latest","windows-latest"]' ;;
+            *) exit 2 ;;
+          esac
+          {
+            echo "os_matrix=$list"
+            echo "core_tree=$(git rev-parse HEAD:core/easytier-v2.6.4)"
+            echo "cpp_tree=$(git rev-parse HEAD:desktop/stage-worker)-$(git rev-parse HEAD:server/Vibepollo)"
+          } >> "$GITHUB_OUTPUT"
+
+  web:
+    name: Web UI
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v6
+        with:
+          node-version: '24'
+          cache: npm
+          cache-dependency-path: desktop/ui-workspace/package-lock.json
+      - name: Install pinned dependencies
+        working-directory: desktop/ui-workspace
+        run: npm ci --prefer-offline --no-audit --no-fund
+      - name: Typecheck and build
+        working-directory: desktop/ui-workspace
+        # The build script already runs tsc --noEmit before Vite.
+        run: npm run build
+      - name: Test the workbench
+        working-directory: desktop/ui-workspace
+        run: npm test
+      - name: Publish the exact UI for both installers
+        uses: actions/upload-artifact@v6
+        with:
+          name: vvremote-web-r${{ github.run_number }}
+          path: desktop/ui-workspace/dist
+          overwrite: true
+          retention-days: 30
+          if-no-files-found: error
+
+  desktop:
+    name: Desktop (${{ matrix.os }})
+    needs: [changes, web]
+    strategy:
+      fail-fast: false
+      matrix:
+        os: ${{ fromJSON(needs.changes.outputs.os_matrix) }}
+    uses: ./.github/workflows/desktop-platform.yml
+    with:
+      platform: ${{ matrix.os }}
+      core_tree: ${{ needs.changes.outputs.core_tree }}
+      cpp_tree: ${{ needs.changes.outputs.cpp_tree }}
+      web_artifact: vvremote-web-r${{ github.run_number }}
+
+  cleanup:
+    name: Retain three builds per artifact family
+    needs: [changes, web, desktop]
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      actions: write
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: actions/github-script@v9
+        env:
+          KEEP_COUNT: '3'
+          PLATFORMS: ${{ needs.changes.outputs.os_matrix }}
+        with:
+          script: |
+            const prune = require('./.github/ci/prune.cjs');
+            process.env.ARTIFACT_PREFIXES = 'vvremote-web-,vvremote-web-dist,vvremote-l1-web-dist,vvremote-ui-dist';
+            await prune({github, context, core});
+            for (const os of JSON.parse(process.env.PLATFORMS)) {
+              process.env.ARTIFACT_PREFIXES = [
+                'vv-remote-' + os + '-', 'vv-remote-' + os,
+                'vv-stage-worker-' + os + '-', 'vvremote-l2-daemon-' + os,
+                'vvremote-l3-stage-worker-' + os
+              ].join(',');
+              await prune({github, context, core});
+            }

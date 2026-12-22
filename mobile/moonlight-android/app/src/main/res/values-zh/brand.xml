@@ -1,0 +1,5 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_label">VV远程</string>
+    <string name="vv_diagnostic_subject">VV远程诊断报告</string>
+</resources>

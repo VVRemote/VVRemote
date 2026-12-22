@@ -1,0 +1,154 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources xmlns:app="http://schemas.android.com/apk/res-auto">
+
+    <style name="VibeSwitchStyle" parent="Widget.AppCompat.CompoundButton.Switch">
+        <item name="trackTint">@color/vibe_switch_track_tint</item>
+        <item name="thumbTint">@color/vibe_switch_thumb_tint</item>
+    </style>
+
+    <style name="VibeDialogWindowAnimation" parent="android:Animation.Dialog">
+        <item name="android:windowEnterAnimation">@anim/vibe_dialog_enter</item>
+        <item name="android:windowExitAnimation">@anim/vibe_dialog_exit</item>
+    </style>
+
+    <style name="VibeActivityWindowAnimation" parent="android:Animation.Activity">
+        <item name="android:activityOpenEnterAnimation">@anim/vibe_page_open_enter</item>
+        <item name="android:activityOpenExitAnimation">@anim/vibe_page_open_exit</item>
+        <item name="android:activityCloseEnterAnimation">@anim/vibe_page_close_enter</item>
+        <item name="android:activityCloseExitAnimation">@anim/vibe_page_close_exit</item>
+    </style>
+
+    <style name="VibeAlertDialogTheme" parent="ThemeOverlay.MaterialComponents.Dialog.Alert">
+        <item name="colorPrimary">@color/vibe_primary</item>
+        <item name="colorSecondary">@color/vibe_primary</item>
+        <item name="colorAccent">@color/vibe_primary</item>
+        <item name="colorSurface">@color/vibe_surface_low</item>
+        <item name="colorOnSurface">@color/vibe_on_surface</item>
+        <item name="shapeAppearanceOverlay">@style/VibeDialogShape</item>
+        <item name="materialAlertDialogTitleTextStyle">@style/VibeDialogTitle</item>
+        <item name="materialAlertDialogBodyTextStyle">@style/VibeDialogBody</item>
+        <item name="buttonBarPositiveButtonStyle">@style/VibeDialogAction</item>
+        <item name="buttonBarNegativeButtonStyle">@style/VibeDialogSecondary</item>
+        <item name="buttonBarNeutralButtonStyle">@style/VibeDialogSecondary</item>
+        <item name="android:textColorHint">@color/vibe_on_surface_variant</item>
+        <item name="android:backgroundDimAmount">0.42</item>
+        <item name="android:windowBackground">@drawable/vibe_dialog_inset</item>
+        <item name="android:textColorPrimary">@color/vibe_on_surface</item>
+        <item name="android:textColorSecondary">@color/vibe_on_surface_variant</item>
+        <item name="android:windowAnimationStyle">@style/VibeDialogWindowAnimation</item>
+    </style>
+
+    <style name="VibeProgressDialogTheme" parent="VibeAlertDialogTheme">
+        <item name="android:background">@null</item>
+        <item name="android:windowIsFloating">true</item>
+        <item name="android:windowNoTitle">true</item>
+        <item name="android:windowBackground">@android:color/transparent</item>
+        <item name="android:windowMinWidthMajor">0dp</item>
+        <item name="android:windowMinWidthMinor">0dp</item>
+        <item name="android:backgroundDimEnabled">true</item>
+    </style>
+
+    <style name="VibeDialogShape" parent="">
+        <item name="cornerFamily">rounded</item>
+        <item name="cornerSize">20dp</item>
+    </style>
+    <style name="VibeDialogTitle" parent="MaterialAlertDialog.MaterialComponents.Title.Text">
+        <item name="android:textSize">18sp</item>
+        <item name="android:textStyle">bold</item>
+        <item name="android:textColor">@color/vibe_on_surface</item>
+    </style>
+    <style name="VibeDialogBody" parent="MaterialAlertDialog.MaterialComponents.Body.Text">
+        <item name="android:textSize">14sp</item>
+        <item name="android:lineSpacingExtra">3dp</item>
+        <item name="android:textColor">@color/vibe_on_surface_variant</item>
+    </style>
+    <style name="VibeDialogAction" parent="Widget.MaterialComponents.Button.TextButton.Dialog">
+        <item name="android:minHeight">46dp</item>
+        <item name="android:textSize">14sp</item>
+        <item name="android:textAllCaps">false</item>
+        <item name="android:textColor">@color/vibe_primary</item>
+        <item name="android:textStyle">bold</item>
+        <item name="cornerRadius">12dp</item>
+    </style>
+    <style name="VibeDialogSecondary" parent="VibeDialogAction">
+        <item name="android:textStyle">normal</item>
+        <item name="android:textColor">@color/vibe_on_surface_variant</item>
+    </style>
+
+    <style name="AppBaseTheme" parent="Theme.MaterialComponents.DayNight.NoActionBar">
+        <item name="colorPrimary">@color/vibe_primary</item>
+        <item name="colorPrimaryVariant">@color/vibe_primary_container</item>
+        <item name="colorOnPrimary">@color/vibe_on_primary</item>
+        <item name="colorSecondary">@color/vibe_secondary</item>
+        <item name="colorSecondaryVariant">@color/vibe_secondary_container</item>
+        <item name="colorOnSecondary">@color/vibe_on_secondary</item>
+        <item name="colorError">@color/vibe_error</item>
+        <item name="colorOnError">@color/vibe_on_error</item>
+        <item name="colorSurface">@color/vibe_surface_low</item>
+        <item name="colorOnSurface">@color/vibe_on_surface</item>
+        <item name="colorAccent">@color/vibe_primary</item>
+        <item name="colorControlActivated">@color/vibe_primary</item>
+        <item name="colorControlNormal">@color/vibe_outline</item>
+        <item name="android:textColorPrimary">@color/vibe_on_surface</item>
+        <item name="android:textColorSecondary">@color/vibe_on_surface_variant</item>
+        <item name="switchStyle">@style/VibeSwitchStyle</item>
+        <item name="alertDialogTheme">@style/VibeAlertDialogTheme</item>
+        <item name="materialAlertDialogTheme">@style/VibeAlertDialogTheme</item>
+    </style>
+
+    <style name="DownloadActionTheme" parent="AppTheme">
+        <item name="android:windowIsTranslucent">true</item>
+        <item name="android:windowBackground">@android:color/transparent</item>
+        <item name="android:windowContentOverlay">@null</item>
+        <item name="android:backgroundDimEnabled">false</item>
+    </style>
+
+    <style name="AppTheme" parent="AppBaseTheme">
+        <item name="android:windowActionBar">false</item>
+        <item name="android:windowNoTitle">true</item>
+        <item name="android:statusBarColor">@color/vibe_surface_lowest</item>
+        <item name="android:navigationBarColor">@color/vibe_surface_lowest</item>
+        <item name="android:colorBackground">@color/vibe_surface</item>
+        <item name="android:windowBackground">@color/vibe_surface</item>
+        <item name="android:windowAnimationStyle">@style/VibeActivityWindowAnimation</item>
+    </style>
+
+    <style name="StreamBaseTheme" parent="AppBaseTheme">
+        <item name="android:windowBackground">@android:color/transparent</item>
+    </style>
+
+    <style name="StreamTheme" parent="StreamBaseTheme">
+        <item name="android:windowActionBar">false</item>
+        <item name="android:windowNoTitle">true</item>
+        <item name="android:colorControlNormal">@android:color/white</item>
+        <item name="android:colorControlHighlight">@android:color/white</item>
+        <item name="android:colorAccent">@color/vibe_primary</item>
+        <item name="android:colorControlActivated">@color/vibe_primary</item>
+        <item name="android:colorButtonNormal">@android:color/white</item>
+        <item name="colorControlNormal">@android:color/white</item>
+        <item name="colorControlHighlight">@android:color/white</item>
+        <item name="colorAccent">@color/vibe_primary</item>
+        <item name="colorControlActivated">@color/vibe_primary</item>
+        <item name="colorButtonNormal">@android:color/white</item>
+    </style>
+
+    <style name="SettingsTheme" parent="AppTheme">
+    </style>
+
+    <style name="ExternalDisplayControllerTheme" parent="AppTheme">
+        <item name="android:statusBarColor">@android:color/black</item>
+        <item name="android:navigationBarColor">@android:color/black</item>
+        <item name="android:colorBackground">@android:color/black</item>
+        <item name="android:windowBackground">@android:color/black</item>
+    </style>
+
+    <declare-styleable name="ApertureViewGroup">
+        <attr name="aperture_color1" format="color" />
+        <attr name="aperture_color2" format="color" />
+        <attr name="aperture_border_width" format="dimension" />
+        <attr name="aperture_border_angle" format="dimension" />
+        <attr name="aperture_duration" format="integer" />
+        <attr name="aperture_middle_color" format="color" />
+    </declare-styleable>
+
+</resources>

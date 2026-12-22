@@ -1,0 +1,66 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <color name="sidebar_scrim">#40000000</color>
+    <color name="sidebar_panel_bg">#F2FFFFFF</color>
+    <color name="sidebar_panel_grad_top">#F7FFFFFF</color>
+    <color name="sidebar_panel_grad_bottom">#F2FFFFFF</color>
+    <color name="sidebar_rail_bg">#F5FFFFFF</color>
+
+    <color name="sidebar_card_bg">#FFFFFFFF</color>
+    <color name="sidebar_card_pressed">#FFEAECEF</color>
+    <color name="sidebar_card_inner">#FFF4F6F9</color>
+    <color name="sidebar_switch_off_track">#FFEAECEF</color>
+    <color name="sidebar_switch_off_stroke">#FFE1E5EC</color>
+    <color name="sidebar_switch_off_thumb">#FF4E5664</color>
+    <color name="sidebar_switch_on_track">#FF046C42</color>
+    <color name="sidebar_switch_on_stroke">#80046C42</color>
+    <color name="sidebar_switch_on_thumb">#FFFFFFFF</color>
+
+    <color name="sidebar_border_subtle">#FFE1E5EC</color>
+    <color name="sidebar_border_strong">#FFD0D7E2</color>
+    <color name="sidebar_focus_stroke">#FF005CC5</color>
+
+    <color name="sidebar_accent_blue">#FF005CC5</color>
+    <color name="sidebar_accent_blue_pressed">#FF003E8A</color>
+    <color name="sidebar_accent_blue_stroke">#66005CC5</color>
+    <color name="sidebar_accent_tint_bg">#24005CC5</color>
+    <color name="sidebar_accent_tint_stroke">#66005CC5</color>
+    <color name="sidebar_accent_indicator">#FF005CC5</color>
+
+    <color name="sidebar_danger">#1FBA1A1A</color>
+    <color name="sidebar_danger_pressed">#33BA1A1A</color>
+    <color name="sidebar_danger_stroke">#66BA1A1A</color>
+
+    <color name="sidebar_text_primary">#FF14161A</color>
+    <color name="sidebar_text_secondary">#FF4E5664</color>
+    <color name="sidebar_text_on_accent">#FFFFFFFF</color>
+
+    <color name="sidebar_rail_selected_bg">#24005CC5</color>
+    <color name="sidebar_rail_selected_focus_bg">#33005CC5</color>
+
+    <color name="sidebar_ball_outer_ring">#E004060A</color>
+    <color name="sidebar_ball_core_top">#DA141B26</color>
+    <color name="sidebar_ball_core_bottom">#D10B0F17</color>
+    <color name="sidebar_ball_inner_ring">#99E2EEFF</color>
+    <color name="sidebar_ball_pressed_fill">#E6005CC5</color>
+    <color name="sidebar_ball_pressed_inner_ring">#EEBAE6FD</color>
+    <color name="sidebar_ball_icon_primary">#FFF8FAFC</color>
+    <color name="sidebar_ball_icon_accent">#FF58A6FF</color>
+
+    <color name="sidebar_badge_lan_bg">#24046C42</color>
+    <color name="sidebar_badge_lan_stroke">#66046C42</color>
+    <color name="sidebar_badge_lan_fg">#FF046C42</color>
+    <color name="sidebar_badge_p2p_bg">#24005CC5</color>
+    <color name="sidebar_badge_p2p_stroke">#66005CC5</color>
+    <color name="sidebar_badge_p2p_fg">#FF005CC5</color>
+    <color name="sidebar_badge_relay_bg">#268F5100</color>
+    <color name="sidebar_badge_relay_stroke">#668F5100</color>
+    <color name="sidebar_badge_relay_fg">#FF8F5100</color>
+
+    <color name="easytier_chip_p2p_bg">#24005CC5</color>
+    <color name="easytier_chip_p2p_stroke">#66005CC5</color>
+    <color name="easytier_chip_relay_bg">#268F5100</color>
+    <color name="easytier_chip_relay_stroke">#668F5100</color>
+    <color name="sidebar_stealth_handle_fill">#BF14161A</color>
+    <color name="sidebar_stealth_handle_stroke">#66FFFFFF</color>
+</resources>

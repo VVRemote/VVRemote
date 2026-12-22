@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="vsp_hud_lite_timing">%1$s (J %2$s)</string>
+    <string name="vsp_hud_timing">QUIC RTT %1$s · Media jitter %2$s</string>
+    <string name="vsp_hud_decoder_time">Mean decode time %1$s</string>
+    <string name="vsp_hud_video_fps">Video %1$s FPS</string>
+    <string name="vsp_hud_updates">Patches submitted/received %1$s/%2$s/s</string>
+    <string name="vsp_hud_no_network">Network delay —</string>
+    <string name="vsp_hud_delivery">Datagram loss %1$s · Frame gaps %2$s</string>
+</resources>

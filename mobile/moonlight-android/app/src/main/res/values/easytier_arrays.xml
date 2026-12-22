@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string-array name="easytier_protocol_values" translatable="false">
+        <item>udp</item>
+        <item>tcp</item>
+        <item>ws</item>
+        <item>wss</item>
+    </string-array>
+</resources>

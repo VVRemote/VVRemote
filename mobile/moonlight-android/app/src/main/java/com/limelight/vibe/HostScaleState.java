@@ -1,0 +1,47 @@
+package com.limelight.vibe;
+
+import androidx.annotation.Nullable;
+
+import java.util.Arrays;
+
+/** Read-back from Windows. The output id changes when the active monitor is replaced. */
+public final class HostScaleState {
+    public static final int QUERY = 0;
+    public static final int FOLLOW = -1;
+    private static final int[] STEPS = {100, 125, 150, 175, 200, 225, 250, 300, 350, 400, 450, 500};
+
+    public final int current, original, maximum, output;
+    public final boolean virtual, applied;
+
+    private HostScaleState(long packed) {
+        current = (int) (packed & 1023);
+        original = (int) ((packed >>> 10) & 1023);
+        maximum = (int) ((packed >>> 20) & 1023);
+        virtual = (packed & (1L << 30)) != 0;
+        applied = (packed & (1L << 31)) != 0;
+        output = (int) (packed >>> 32);
+    }
+
+    @Nullable public static HostScaleState unpack(long packed) {
+        HostScaleState result = new HostScaleState(packed);
+        return result.output != 0 && result.supports(result.current) && result.supports(result.original)
+                && result.supports(result.maximum) ? result : null;
+    }
+
+    public int[] options() {
+        return Arrays.copyOf(STEPS, Arrays.binarySearch(STEPS, maximum) + 1);
+    }
+
+    public boolean supports(int percent) {
+        return percent <= maximum && Arrays.binarySearch(STEPS, percent) >= 0;
+    }
+
+    public int adjacent(int step) {
+        int index = Arrays.binarySearch(STEPS, current) + step;
+        return index < 0 || index >= STEPS.length || STEPS[index] > maximum ? current : STEPS[index];
+    }
+
+    public boolean confirms(int wanted, int expectedOutput) {
+        return applied && output == expectedOutput && (wanted == FOLLOW ? current == original : current == wanted);
+    }
+}

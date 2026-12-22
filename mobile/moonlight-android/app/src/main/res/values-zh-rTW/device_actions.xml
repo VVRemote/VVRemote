@@ -1,0 +1,24 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="apk_allow_title">允許從這個應用程式安裝 APK？</string>
+    <string name="apk_allow_detail">請在系統設定中開啟「允許來自這個來源的應用程式」。返回後會開啟系統安裝程式，仍需你確認安裝。請只安裝來源可信的檔案。</string>
+    <string name="apk_allow_action">前往設定</string>
+    <string name="apk_access_denied">尚未允許安裝，檔案已保留在下載資料夾中。</string>
+    <string name="apk_open_failed">無法開啟安裝程式，請從下載資料夾開啟 APK 或檢查系統設定。</string>
+    <string name="file_shortcut_desktop">桌面</string>
+    <string name="file_shortcut_downloads">下載</string>
+    <string name="file_shortcut_documents">文件</string>
+    <string name="file_download_finished">下載完成 · %1$s</string>
+    <string name="file_view_transfers">查看傳輸清單</string>
+    <string name="file_open_download">開啟檔案</string>
+    <string name="mesh_server_role">伺服器</string>
+    <string name="mesh_server_configured">已設定的引導伺服器</string>
+    <string name="mesh_server_active">已建立引導連線</string>
+    <string name="mesh_group_count">%1$d 台伺服器 · %2$d 台裝置</string>
+    <string name="mesh_relay_blocked">目前只能透過中繼連線。請開啟「使用中繼」後重新連線，或檢查直連網路。</string>
+    <string name="mesh_wait_route">組網路徑尚未就緒，請檢查與目標裝置的連線後重試。</string>
+    <string name="mesh_route_unknown">正在確認路徑</string>
+    <string name="relay_action">使用中繼</string>
+    <string name="relay_action_desc">僅下一次組網串流生效，中斷後恢復原設定</string>
+    <string name="relay_action_hint">下次組網串流生效</string>
+</resources>

@@ -1,0 +1,23 @@
+#!/usr/bin/env bash
+set -euo pipefail
+FFI_LIB="${GITHUB_WORKSPACE}/core/easytier-v2.6.4/target/release/libeasytier_ffi.a"
+test -f "${FFI_LIB}"
+
+cmake -S desktop/stage-worker -B desktop/stage-worker/build -G Ninja \
+  -DCMAKE_BUILD_TYPE=Release \
+  -DCMAKE_C_COMPILER_LAUNCHER=sccache \
+  -DCMAKE_CXX_COMPILER_LAUNCHER=sccache \
+  -DFETCHCONTENT_BASE_DIR="${GITHUB_WORKSPACE}/.cmake-fetchcontent-cache" \
+  -DEASYTIER_FFI_STATIC_LIB="${FFI_LIB}" \
+  -DVIBE_STAGE_BUILD_TESTS=ON \
+  -DVIBE_BUILD_HOST_DAEMON=ON \
+  -DVIBE_BUILD_VIBEPOLLO_IPC_AND_E2E_TESTS=ON
+cmake --build desktop/stage-worker/build --parallel
+sccache -s || true
+sccache --stop-server 2>/dev/null || true
+ctest --test-dir desktop/stage-worker/build --output-on-failure --verbose --no-tests=error
+mkdir -p _native
+for BIN_NAME in vv-stage-worker vv-host-daemon; do
+  test -s "desktop/stage-worker/build/${BIN_NAME}"
+  cp -f "desktop/stage-worker/build/${BIN_NAME}" _native/
+done

@@ -1,0 +1,130 @@
+<?xml version="1.0" encoding="utf-8"?>
+<RelativeLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:app="http://schemas.android.com/apk/res-auto"
+    android:layout_width="match_parent"
+    android:layout_height="match_parent"
+    android:background="@color/vibe_surface">
+
+    <LinearLayout
+        android:id="@+id/vibeQrTopBar"
+        android:layout_width="match_parent"
+        android:layout_height="56dp"
+        android:layout_alignParentTop="true"
+        android:background="@color/vibe_surface_lowest"
+        android:gravity="center_vertical"
+        android:orientation="horizontal"
+        android:paddingLeft="12dp"
+        android:paddingRight="16dp">
+
+        <ImageButton
+            android:id="@+id/vibeQrBackBtn"
+            android:layout_width="36dp"
+            android:layout_height="36dp"
+            android:background="@drawable/vibe_bg_icon_ghost"
+            android:contentDescription="@string/vibe_action_back"
+            android:padding="8dp"
+            android:scaleType="fitCenter"
+            android:src="@drawable/ic_close"
+            app:tint="@color/vibe_on_surface" />
+
+        <TextView
+            android:layout_width="0dp"
+            android:layout_height="wrap_content"
+            android:layout_marginStart="8dp"
+            android:layout_marginLeft="8dp"
+            android:layout_weight="1"
+            android:text="@string/vibe_qr_scanner_title"
+            android:textColor="@color/vibe_on_surface"
+            android:textSize="16sp"
+            android:textStyle="bold" />
+    </LinearLayout>
+
+    <FrameLayout
+        android:id="@+id/vibeQrCameraContainer"
+        android:layout_width="match_parent"
+        android:layout_height="match_parent"
+        android:layout_above="@+id/vibeQrBottomActions"
+        android:layout_below="@id/vibeQrTopBar"
+        android:background="#000000">
+
+        <TextureView
+            android:id="@+id/vibeQrPreviewTexture"
+            android:layout_width="match_parent"
+            android:layout_height="match_parent" />
+
+        <ImageButton
+            android:id="@+id/vibeQrSwitchCameraBtn"
+            android:layout_width="40dp"
+            android:layout_height="40dp"
+            android:layout_gravity="top|start"
+            android:layout_margin="14dp"
+            android:background="@drawable/vibe_bg_icon_btn"
+            android:contentDescription="@string/vibe_qr_switch_camera"
+            android:padding="9dp"
+            android:scaleType="fitCenter"
+            android:src="@drawable/ic_vibe_switch_camera"
+            android:stateListAnimator="@animator/vibe_press_scale"
+            app:tint="@color/vibe_on_surface" />
+
+        <FrameLayout
+            android:layout_width="240dp"
+            android:layout_height="240dp"
+            android:layout_gravity="center"
+            android:background="@drawable/vibe_bg_card_primary"
+            android:alpha="0.32" />
+
+        <TextView
+            android:id="@+id/vibeQrStatusHint"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:layout_gravity="bottom|center_horizontal"
+            android:layout_margin="20dp"
+            android:background="@drawable/vibe_bg_card_static"
+            android:gravity="center"
+            android:paddingLeft="16dp"
+            android:paddingTop="8dp"
+            android:paddingRight="16dp"
+            android:paddingBottom="8dp"
+            android:text="@string/vibe_qr_scanner_hint"
+            android:textColor="@color/vibe_on_surface"
+            android:textSize="12.5sp" />
+    </FrameLayout>
+
+    <LinearLayout
+        android:id="@+id/vibeQrBottomActions"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:layout_alignParentBottom="true"
+        android:background="@color/vibe_surface_lowest"
+        android:gravity="center"
+        android:orientation="horizontal"
+        android:padding="16dp">
+
+        <androidx.appcompat.widget.AppCompatButton
+            android:id="@+id/vibeQrPickImageBtn"
+            android:layout_width="0dp"
+            android:layout_height="42dp"
+            android:layout_weight="1"
+            android:background="@drawable/vibe_bg_primary_btn"
+            android:stateListAnimator="@animator/vibe_press_scale"
+            android:text="@string/vibe_qr_pick_image"
+            android:textAllCaps="false"
+            android:textColor="@color/vibe_on_primary"
+            android:textSize="13sp"
+            android:textStyle="bold" />
+
+        <androidx.appcompat.widget.AppCompatButton
+            android:id="@+id/vibeQrInputKeyBtn"
+            android:layout_width="0dp"
+            android:layout_height="42dp"
+            android:layout_marginStart="12dp"
+            android:layout_marginLeft="12dp"
+            android:layout_weight="1"
+            android:background="@drawable/vibe_bg_icon_btn"
+            android:stateListAnimator="@animator/vibe_press_scale"
+            android:text="@string/vibe_qr_input_key"
+            android:textAllCaps="false"
+            android:textColor="@color/vibe_on_surface"
+            android:textSize="13sp" />
+    </LinearLayout>
+</RelativeLayout>

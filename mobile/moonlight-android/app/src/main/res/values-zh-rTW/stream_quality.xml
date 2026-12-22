@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="vibe_privacy_unsupported">此被控端不支援</string>
+    <string name="vibe_privacy_unavailable">此被控端不支援隱私模式，已停止連線。如允許本機顯示畫面，請關閉隱私螢幕與隱私幕布後重試。</string>
+    <string name="vibe_host_update_title">被控端正在更新</string>
+    <string name="vibe_host_updating">更新完成後將自動重新連線</string>
+    <string name="vibe_host_update_timeout">被控端尚未恢復，請在更新完成後重新連線</string>
+    <string name="vibe_swipe_intervals">滑動最大間隔 · 觸控 %1$s / 收幀 %2$s / 提交 %3$s</string>
+    <string name="vibe_warn_network">網路波動較大，畫面持續掉幀\n試試降低位元率或切換至 5 GHz Wi-Fi</string>
+    <string name="vibe_warn_delivery">畫面持續掉幀，可嘗試降低位元率\n使用熱點時，建議選擇 5 GHz 頻段</string>
+    <string name="vibe_warn_decoder">解碼或顯示跟不上目前的畫面\n試試降低幀率或解析度</string>
+</resources>

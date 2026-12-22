@@ -1,0 +1,4 @@
+<resources>
+    <!-- Android 7.1 supports shortcuts but does not mask their icons. -->
+    <item type="mipmap" name="ic_pc_scut">@mipmap/ic_launcher</item>
+</resources>

@@ -1,0 +1,480 @@
+name: Android APK
+
+on:
+  push:
+    branches: ["main"]
+    tags: ["v*"]
+    paths:
+      - "mobile/moonlight-android/**"
+      - "core/easytier-v2.6.4/**"
+      - ".github/workflows/android-apk.yml"
+      - ".github/ci/android*"
+      - ".github/ci/prune.cjs"
+      - ".github/ci/verify_localization.py"
+      - "LICENSE"
+      - "NOTICE"
+      - "TRADEMARKS.md"
+      - "THIRD_PARTY.md"
+  pull_request:
+    branches: ["main"]
+    paths:
+      - "mobile/moonlight-android/**"
+      - "core/easytier-v2.6.4/**"
+      - ".github/workflows/android-apk.yml"
+      - ".github/ci/android*"
+      - ".github/ci/prune.cjs"
+      - ".github/ci/verify_localization.py"
+      - "LICENSE"
+      - "NOTICE"
+      - "TRADEMARKS.md"
+      - "THIRD_PARTY.md"
+  workflow_dispatch:
+    inputs:
+      abi_filter:
+        description: "ABIs (arm64-v8a or x86,x86_64,armeabi-v7a,arm64-v8a)"
+        required: false
+        default: "arm64-v8a"
+
+permissions:
+  contents: read
+  actions: read
+
+concurrency:
+  group: android-apk-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  FORCE_JAVASCRIPT_ACTIONS_TO_NODE24: "true"
+  CARGO_TERM_COLOR: always
+  CARGO_INCREMENTAL: "0"
+  CARGO_PROFILE_RELEASE_LTO: "false"
+  CARGO_PROFILE_RELEASE_CODEGEN_UNITS: "16"
+  CARGO_PROFILE_RELEASE_OPT_LEVEL: "2"
+  CARGO_PROFILE_RELEASE_DEBUG: "0"
+
+
+jobs:
+  plan:
+    name: APK variants
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      matrix: ${{ steps.meta.outputs.matrix }}
+      abi_list: ${{ steps.meta.outputs.abi_list }}
+      abi_key: ${{ steps.meta.outputs.abi_key }}
+      tree_sha: ${{ steps.meta.outputs.tree_sha }}
+      jni_c_sha: ${{ steps.meta.outputs.jni_c_sha }}
+      version_code: ${{ steps.meta.outputs.version_code }}
+      version_name: ${{ steps.meta.outputs.version_name }}
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - name: Validate ABI selection and compute version
+        id: meta
+        env:
+          ABI_FILTER: ${{ inputs.abi_filter || 'arm64-v8a' }}
+        run: |
+          python3 .github/ci/verify_localization.py
+          python3 .github/ci/android_plan.py
+
+  jni:
+    name: JNI (${{ matrix.abi }})
+    needs: plan
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix: ${{ fromJSON(needs.plan.outputs.matrix) }}
+    env:
+      ABI: ${{ matrix.abi }}
+      TARGET: ${{ matrix.target }}
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - name: Setup Rust
+        id: rust
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Restore exact JNI output
+        if: matrix.abi != 'host'
+        id: jni
+        uses: actions/cache/restore@v5
+        with:
+          path: _jni
+          key: jni-v3-${{ runner.os }}-${{ runner.arch }}-${{ steps.rust.outputs.cachekey }}-o2-ndk27-16k-${{ matrix.abi }}-${{ needs.plan.outputs.tree_sha }}-${{ hashFiles('.github/ci/android_sdk.sh') }}
+
+      - name: Setup Android NDK
+        if: steps.jni.outputs.cache-hit != 'true' && matrix.abi != 'host'
+        run: bash .github/ci/android_sdk.sh ndk
+
+      - name: Install cargo-ndk
+        if: steps.jni.outputs.cache-hit != 'true' && matrix.abi != 'host'
+        uses: taiki-e/install-action@v2
+        with:
+          tool: cargo-ndk
+
+      - name: Install protoc
+        if: steps.jni.outputs.cache-hit != 'true' || matrix.abi == 'host'
+        run: |
+          if ! command -v protoc >/dev/null || [[ ! -s /usr/include/google/protobuf/duration.proto ]]; then
+            sudo apt-get update
+            sudo apt-get install -y --no-install-recommends protobuf-compiler libprotobuf-dev
+          fi
+          test -s /usr/include/google/protobuf/duration.proto
+          test -s /usr/include/google/protobuf/timestamp.proto
+          echo 'PROTOC_INCLUDE=/usr/include' >> "$GITHUB_ENV"
+
+      - name: Cache compiled Rust dependencies by target
+        if: steps.jni.outputs.cache-hit != 'true' || matrix.abi == 'host'
+        uses: Swatinem/rust-cache@v2
+        with:
+          shared-key: android-jni-v3-${{ matrix.target }}
+          cache-bin: 'false'
+          cache-targets: 'true'
+          cache-workspace-crates: 'false'
+          save-if: ${{ github.ref == 'refs/heads/main' }}
+          workspaces: core/easytier-v2.6.4 -> target
+
+      - name: Run all JNI tests and stage Cargo's release library
+        if: matrix.abi == 'host'
+        working-directory: core/easytier-v2.6.4
+        run: python3 ../../.github/ci/android_host.py
+
+      - name: Build the selected ABI
+        if: matrix.abi != 'host' && steps.jni.outputs.cache-hit != 'true'
+        working-directory: core/easytier-v2.6.4
+        shell: bash
+        run: |
+          rustup target add "$TARGET"
+          RUSTFLAGS="-C link-arg=-Wl,-z,max-page-size=16384" \
+            cargo ndk -t "$ABI" --platform 21 build --release --locked -p easytier-android-jni
+          install -Dm644 "target/$TARGET/release/libeasytier_android_jni.so" \
+            "$GITHUB_WORKSPACE/_jni/jniLibs/$ABI/libeasytier_android_jni.so"
+
+      - name: Verify native exports
+        shell: bash
+        run: |
+          if [[ "$ABI" == host ]]; then
+            so=_jni/host-jni/libeasytier_android_jni.so
+          else
+            so="_jni/jniLibs/$ABI/libeasytier_android_jni.so"
+          fi
+          test -s "$so"
+          readelf --dyn-syms --wide "$so" > "$RUNNER_TEMP/jni-exports"
+          python3 .github/ci/android_exports.py "$RUNNER_TEMP/jni-exports"
+
+      - name: Save exact JNI output
+        if: matrix.abi != 'host' && steps.jni.outputs.cache-hit != 'true' && github.ref == 'refs/heads/main'
+        uses: actions/cache/save@v5
+        with:
+          path: _jni
+          key: ${{ steps.jni.outputs.cache-primary-key }}
+
+      - name: Hand off this build's native library
+        uses: actions/upload-artifact@v6
+        with:
+          name: internal-jni-${{ github.run_id }}-${{ matrix.abi }}
+          path: _jni/
+          retention-days: 1
+          overwrite: true
+          if-no-files-found: error
+
+  apk:
+    name: Release APK
+    needs: [plan, jni]
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    permissions:
+      contents: read
+      actions: read
+    env:
+      SCCACHE_GHA_ENABLED: 'false'
+      SCCACHE_CACHE_SIZE: '256M'
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - name: Setup JDK
+        uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - name: Setup Android SDK and NDK
+        run: |
+          echo "SCCACHE_DIR=$RUNNER_TEMP/sccache-ndk-c" >> "$GITHUB_ENV"
+          bash .github/ci/android_sdk.sh app
+
+      - name: Install sccache for NDK C/C++
+        uses: taiki-e/install-action@v2
+        with:
+          tool: sccache
+
+      - name: Cache native C/C++ objects
+        uses: actions/cache@v5
+        with:
+          path: ${{ runner.temp }}/sccache-ndk-c
+          key: sccache-ndk-c-v2-${{ runner.os }}-${{ needs.plan.outputs.jni_c_sha }}-${{ needs.plan.outputs.abi_key }}
+          restore-keys: |
+            sccache-ndk-c-v2-${{ runner.os }}-
+
+      - name: Collect the exact JNI artifacts for this run
+        uses: actions/download-artifact@v7
+        with:
+          pattern: internal-jni-${{ github.run_id }}-*
+          path: _jni
+          merge-multiple: true
+
+      - name: Check all requested inputs and stage the libraries
+        working-directory: mobile/moonlight-android
+        shell: bash
+        env:
+          ABI_LIST: ${{ needs.plan.outputs.abi_list }}
+        run: |
+          libs="$GITHUB_WORKSPACE/_jni"
+          test -s "$libs/host-jni/libeasytier_android_jni.so"
+          test -s "$libs/jniLibs/arm64-v8a/libeasytier_android_jni.so"
+          IFS=',' read -ra abis <<< "$ABI_LIST"
+          for abi in "${abis[@]}"; do
+            test -s "$libs/jniLibs/$abi/libeasytier_android_jni.so"
+          done
+          mkdir -p app/build/host-jni app/src/main/jniLibs
+          cp -a "$libs/host-jni/." app/build/host-jni/
+          cp -a "$libs/jniLibs/." app/src/main/jniLibs/
+
+      - name: Setup Gradle
+        uses: gradle/actions/setup-gradle@v5
+
+      - name: Test the full release suite and package all requested APKs
+        working-directory: mobile/moonlight-android
+        shell: bash
+        env:
+          ANDROID_HOME: ${{ env.ANDROID_SDK_PATH }}
+          NDK_CCACHE: sccache
+          VIBE_HOST_JNI_PATH: ${{ github.workspace }}/mobile/moonlight-android/app/build/host-jni/libeasytier_android_jni.so
+          ABI_LIST: ${{ needs.plan.outputs.abi_list }}
+        run: |
+          chmod +x ./gradlew
+          offset=$GITHUB_RUN_NUMBER
+          if [[ "$GITHUB_REF_TYPE" == tag ]]; then offset=0; fi
+          ./gradlew --no-daemon --build-cache --parallel \
+            -PautoVersionOffset="$offset" \
+            -PgitShortSha="${GITHUB_SHA:0:8}" \
+            -PabiFilter="$ABI_LIST" \
+            :app:testNonRoot_gameReleaseUnitTest \
+            :app:packageNonRoot_gameRelease
+          sccache -s || true
+
+      - name: Stop sccache
+        if: always()
+        shell: bash
+        run: sccache --stop-server 2>/dev/null || true
+
+      - name: Verify alignment and sign CI APK with an ephemeral test key
+        id: sign
+        env:
+          ABI_LIST: ${{ needs.plan.outputs.abi_list }}
+          VERSION_CODE: ${{ needs.plan.outputs.version_code }}
+          VERSION_NAME: ${{ needs.plan.outputs.version_name }}
+        run: |
+          app_id=com.github.vvremote.app.ci
+          if [[ "$GITHUB_REF_TYPE" == tag ]]; then app_id=com.github.vvremote.app; fi
+          OUT_DIR="${RUNNER_TEMP}/signed-apks"
+          KS_FILE="${RUNNER_TEMP}/signing-key.jks"
+          mkdir -p "$OUT_DIR"
+          trap 'rm -f "$KS_FILE"' EXIT
+          # Validate alignment and signing with a throwaway certificate on every runner.
+          # The official key is used only by the isolated tag signing job below.
+          export KS_PASS="$(openssl rand -hex 32)"
+          export KEY_PASS="$KS_PASS"
+          export KEY_ALIAS=vvremote-ci
+          keytool -genkeypair -keystore "$KS_FILE" -storetype PKCS12 -storepass:env KS_PASS \
+            -alias "$KEY_ALIAS" -keyalg RSA -keysize 3072 -validity 30 -dname "CN=VV Remote CI"
+          chmod 600 "$KS_FILE"
+
+          READELF="${ANDROID_NDK_PATH}/toolchains/llvm/prebuilt/linux-x86_64/bin/llvm-readelf"
+          ZIPALIGN="${ANDROID_BUILD_TOOLS}/zipalign"
+          APKSIGNER="${ANDROID_BUILD_TOOLS}/apksigner"
+          AAPT2="${ANDROID_BUILD_TOOLS}/aapt2"
+
+          REL_DIR="mobile/moonlight-android/app/build/outputs/apk/nonRoot_game/release"
+          shopt -s nullglob
+          UNSIGNED_APKS=("${REL_DIR}"/*-release-unsigned.apk)
+          if [ "${#UNSIGNED_APKS[@]}" -eq 0 ]; then
+            echo "No unsigned APKs in ${REL_DIR}" >&2
+            exit 1
+          fi
+
+          IFS=',' read -ra expected <<< "$ABI_LIST"
+          if (( ${#expected[@]} != ${#UNSIGNED_APKS[@]} )); then
+            echo 'Not all requested ABI splits were packaged' >&2
+            exit 1
+          fi
+          for target in "${expected[@]}"; do
+            test -s "$REL_DIR/app-nonRoot_game-${target}-release-unsigned.apk"
+          done
+          for unsigned in "${UNSIGNED_APKS[@]}"; do
+            base="$(basename "${unsigned}" -release-unsigned.apk)"
+            abi="${base#app-nonRoot_game-}"
+
+            if [ "${abi}" = "arm64-v8a" ] || [ "${abi}" = "x86_64" ]; then
+              TMP_SO="${RUNNER_TEMP}/check_${abi}.so"
+              unzip -p "${unsigned}" "lib/${abi}/libeasytier_android_jni.so" > "${TMP_SO}"
+              "${READELF}" -lW "${TMP_SO}" | awk '$1=="LOAD"{count++; if($NF!="0x4000")bad=1} END{exit !count || bad}'
+              rm -f "${TMP_SO}"
+            fi
+
+            aligned="${RUNNER_TEMP}/aligned-${abi}.apk"
+            signed="${OUT_DIR}/vv-remote-v${VERSION_NAME}-vc${VERSION_CODE}-${abi}.apk"
+
+            "${ZIPALIGN}" -f -P 16 4 "${unsigned}" "${aligned}"
+            "${APKSIGNER}" sign \
+              --ks "${KS_FILE}" \
+              --ks-pass "env:KS_PASS" \
+              --key-pass "env:KEY_PASS" \
+              --ks-key-alias "${KEY_ALIAS}" \
+              --v1-signing-enabled true \
+              --v2-signing-enabled true \
+              --v3-signing-enabled true \
+              --out "${signed}" \
+              "${aligned}"
+
+            "${ZIPALIGN}" -c -P 16 4 "${signed}"
+            "${APKSIGNER}" verify --verbose "${signed}" > "$RUNNER_TEMP/verified-$abi.txt"
+            grep -Fx "Verified using v3 scheme (APK Signature Scheme v3): true" "$RUNNER_TEMP/verified-$abi.txt"
+            "${AAPT2}" dump badging "${signed}" > "$RUNNER_TEMP/badging"
+            grep -F "package: name='$app_id' versionCode='$VERSION_CODE' versionName='$VERSION_NAME'" "$RUNNER_TEMP/badging"
+            grep -F "native-code: '$abi'" "$RUNNER_TEMP/badging"
+            (cd "${OUT_DIR}" && sha256sum "$(basename "${signed}")" >> SHA256SUMS.txt)
+          done
+
+          {
+            echo "\`${VERSION_NAME}\` (\`versionCode=${VERSION_CODE}\`)"
+            echo '```'
+            cat "${OUT_DIR}/SHA256SUMS.txt"
+            echo '```'
+          } >> "${GITHUB_STEP_SUMMARY}"
+          echo "dir=${OUT_DIR}" >> "${GITHUB_OUTPUT}"
+
+      - name: Upload CI APKs (temporary certificate)
+        if: github.ref_type != 'tag'
+        uses: actions/upload-artifact@v6
+        with:
+          overwrite: true
+          name: vv-remote-apk-vc${{ needs.plan.outputs.version_code }}
+          path: ${{ steps.sign.outputs.dir }}/*
+          retention-days: 30
+          if-no-files-found: error
+
+      - name: Hand off aligned release APKs
+        if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')
+        uses: actions/upload-artifact@v6
+        with:
+          name: unsigned-android-${{ github.run_id }}
+          path: ${{ runner.temp }}/aligned-*.apk
+          compression-level: 0
+          retention-days: 1
+          overwrite: true
+          if-no-files-found: error
+
+  sign-release:
+    name: Sign Android release
+    if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v') && github.repository == 'VVRemote/VVRemote'
+    needs: [plan, apk]
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    permissions:
+      contents: read
+      actions: read
+    steps:
+      # No source checkout, Gradle, build cache or project script on this runner.
+      - uses: actions/download-artifact@v7
+        with:
+          name: unsigned-android-${{ github.run_id }}
+          path: input
+      - name: Check package, ABI, version and alignment
+        env:
+          ABI_LIST: ${{ needs.plan.outputs.abi_list }}
+          VERSION_NAME: ${{ needs.plan.outputs.version_name }}
+          VERSION_CODE: ${{ needs.plan.outputs.version_code }}
+        run: |
+          set -euo pipefail
+          test "$GITHUB_REF_NAME" = "v$VERSION_NAME"
+          sdk="$ANDROID_HOME/build-tools/36.0.0"
+          if ! test -x "$sdk/apksigner"; then
+            "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" 'build-tools;36.0.0'
+          fi
+          echo "SIGN_TOOLS=$sdk" >> "$GITHUB_ENV"
+          IFS=',' read -r -a abis <<< "$ABI_LIST"
+          for abi in "${abis[@]}"; do
+            f="input/aligned-$abi.apk"
+            test -f "$f" && test ! -L "$f"
+            "$sdk/zipalign" -c -P 16 4 "$f"
+            "$sdk/aapt2" dump badging "$f" > "$RUNNER_TEMP/badging"
+            grep -F "package: name='com.github.vvremote.app' versionCode='$VERSION_CODE' versionName='$VERSION_NAME'" "$RUNNER_TEMP/badging"
+            grep -F "native-code: '$abi'" "$RUNNER_TEMP/badging"
+          done
+      - name: Apply and verify the official certificate
+        env:
+          ABI_LIST: ${{ needs.plan.outputs.abi_list }}
+          KS_B64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          KS_PASS: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          KEY_PASS: ${{ secrets.ANDROID_KEY_PASSWORD }}
+          CERT_SHA256: a52b9e32d2a28239d39302e179b945e27e417cc513777f3539ca84a09965f5f3
+        run: |
+          set -euo pipefail
+          umask 077
+          test -n "$KS_B64" && test -n "$KS_PASS" && test -n "$KEY_ALIAS" && test -n "$KEY_PASS"
+          keystore=$(mktemp "$RUNNER_TEMP/keystore.XXXXXXXX")
+          trap 'rm -f "$keystore"' EXIT
+          printf '%s' "$KS_B64" | base64 --decode > "$keystore"
+          unset KS_B64
+          mkdir signed
+          IFS=',' read -r -a abis <<< "$ABI_LIST"
+          for abi in "${abis[@]}"; do
+            apk="signed/VVRemote-$GITHUB_REF_NAME-android-$abi.apk"
+            "$SIGN_TOOLS/apksigner" sign --ks "$keystore" --ks-type PKCS12 \
+              --ks-pass env:KS_PASS --key-pass env:KEY_PASS --ks-key-alias "$KEY_ALIAS" \
+              --v1-signing-enabled true --v2-signing-enabled true --v3-signing-enabled true \
+              --v4-signing-enabled false --out "$apk" "input/aligned-$abi.apk"
+            "$SIGN_TOOLS/zipalign" -c -P 16 4 "$apk"
+            "$SIGN_TOOLS/apksigner" verify --verbose --print-certs "$apk" > "$RUNNER_TEMP/signature"
+            grep -Fx "Signer #1 certificate SHA-256 digest: $CERT_SHA256" "$RUNNER_TEMP/signature"
+            grep -Fx "Verified using v3 scheme (APK Signature Scheme v3): true" "$RUNNER_TEMP/signature"
+          done
+          cd signed
+          sha256sum -- *.apk > SHA256SUMS.txt
+      - name: Upload verified release APKs
+        uses: actions/upload-artifact@v6
+        with:
+          name: vv-remote-signed-${{ github.ref_name }}
+          path: signed/*
+          overwrite: true
+          if-no-files-found: error
+          compression-level: 0
+
+  cleanup:
+    name: Retain the latest three APK releases
+    if: github.ref == 'refs/heads/main'
+    needs: apk
+    runs-on: ubuntu-latest
+    permissions:
+      actions: write
+      contents: read
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: actions/github-script@v9
+        env:
+          ARTIFACT_PREFIXES: "vv-remote-apk-"
+          KEEP_COUNT: "3"
+        with:
+          script: await require('./.github/ci/prune.cjs')({github, context, core})
