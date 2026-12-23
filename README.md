@@ -54,6 +54,10 @@ Open **Files & clipboard** on a paired device. Choose files to send, or select *
 
 Both apps follow the system by default. Change the language in **Settings → Language** on desktop or **Settings → Appearance and app settings → Language** on Android. The theme menu offers **Follow system**, **Light** and **Dark**.
 
+## Community links
+
+- **[LINUX DO](https://linux.do/)**
+
 ## Credits and license
 
 We thank the authors, maintainers and contributors of the following projects for their work and for making it available to the community.
