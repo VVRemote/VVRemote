@@ -14,9 +14,9 @@
 
 | 系统 | 安装包 | 用途 |
 | --- | --- | --- |
-| Windows x64 | [安装程序（EXE）](https://github.com/VVRemote/VVRemote/releases/download/v1.0.0/VVRemote-v1.0.0-windows-x64-setup.exe) | 控制其他电脑，或允许其他设备连接本机 |
-| Linux x86-64 | [Debian（DEB）](https://github.com/VVRemote/VVRemote/releases/download/v1.0.0/VVRemote-v1.0.0-linux-amd64.deb) · [RPM](https://github.com/VVRemote/VVRemote/releases/download/v1.0.0/VVRemote-v1.0.0-linux-x86_64.rpm) | 控制其他电脑或共享本机的 X11 桌面。系统需提供兼容的 FFmpeg 8 和 WebKitGTK 4.1 软件包。 |
-| Android ARM64 | [已签名 APK](https://github.com/VVRemote/VVRemote/releases/download/v1.0.0/VVRemote-v1.0.0-android-arm64-v8a.apk) | 在手机或平板上控制电脑 |
+| Windows x64 | [安装程序（EXE）](https://github.com/VVRemote/VVRemote/releases/download/v1.0.2/VVRemote-v1.0.2-windows-x64-setup.exe) | 控制其他电脑，或允许其他设备连接本机 |
+| Linux x86-64 | [Debian（DEB）](https://github.com/VVRemote/VVRemote/releases/download/v1.0.2/VVRemote-v1.0.2-linux-amd64.deb) · [RPM](https://github.com/VVRemote/VVRemote/releases/download/v1.0.2/VVRemote-v1.0.2-linux-x86_64.rpm) | 控制其他电脑或共享本机的 X11 桌面。安装包已包含 FFmpeg，系统需支持 WebKitGTK 4.1。 |
+| Android ARM64 | [已签名 APK](https://github.com/VVRemote/VVRemote/releases/download/v1.0.2/VVRemote-v1.0.2-android-arm64-v8a.apk) | 在手机或平板上控制电脑 |
 
 [更新说明与 SHA-256 校验值](https://github.com/VVRemote/VVRemote/releases/latest)
 

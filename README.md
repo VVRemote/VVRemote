@@ -14,9 +14,9 @@ Control a Windows or Linux computer from your phone, tablet or another computer.
 
 | Platform | Package | Use it to |
 | --- | --- | --- |
-| Windows x64 | [Setup (.exe)](https://github.com/VVRemote/VVRemote/releases/download/v1.0.0/VVRemote-v1.0.0-windows-x64-setup.exe) | Control other devices or host a desktop |
-| Linux x86-64 | [Debian (.deb)](https://github.com/VVRemote/VVRemote/releases/download/v1.0.0/VVRemote-v1.0.0-linux-amd64.deb) · [RPM](https://github.com/VVRemote/VVRemote/releases/download/v1.0.0/VVRemote-v1.0.0-linux-x86_64.rpm) | Control other devices or host an X11 desktop. Requires compatible FFmpeg 8 and WebKitGTK 4.1 packages. |
-| Android ARM64 | [Signed APK](https://github.com/VVRemote/VVRemote/releases/download/v1.0.0/VVRemote-v1.0.0-android-arm64-v8a.apk) | Control a computer from a phone or tablet |
+| Windows x64 | [Setup (.exe)](https://github.com/VVRemote/VVRemote/releases/download/v1.0.2/VVRemote-v1.0.2-windows-x64-setup.exe) | Control other devices or host a desktop |
+| Linux x86-64 | [Debian (.deb)](https://github.com/VVRemote/VVRemote/releases/download/v1.0.2/VVRemote-v1.0.2-linux-amd64.deb) · [RPM](https://github.com/VVRemote/VVRemote/releases/download/v1.0.2/VVRemote-v1.0.2-linux-x86_64.rpm) | Control other devices or share an X11 desktop. FFmpeg is included. WebKitGTK 4.1 is required. |
+| Android ARM64 | [Signed APK](https://github.com/VVRemote/VVRemote/releases/download/v1.0.2/VVRemote-v1.0.2-android-arm64-v8a.apk) | Control a computer from a phone or tablet |
 
 [Release notes and SHA-256 checksums](https://github.com/VVRemote/VVRemote/releases/latest)
 
