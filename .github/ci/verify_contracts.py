@@ -113,6 +113,22 @@ assert ["vsp_perf_" + name for name in stage_names] == [key for key, _ in switch
 for path in (java_dir.parent).rglob("*.java"):
     assert len(path.read_text(encoding="utf-8").splitlines()) < 760, f"Too many lines in {path}"
 
+# Double-click upgrades must opt into Tauri's in-place path before PageReinstall.
+# The installer also supports /S, where the MUI callbacks are not invoked.
+tauri = root / "desktop/src-tauri"
+assert '"installerHooks": "./nsis-hooks.nsh"' in (tauri / "tauri.conf.json").read_text(encoding="utf-8")
+hooks = (tauri / "nsis-hooks.nsh").read_text(encoding="utf-8")
+assert "!define MUI_CUSTOMFUNCTION_GUIINIT VVDetectUpdate" in hooks
+assert "!define MUI_PAGE_CUSTOMFUNCTION_LEAVE VVContinueUpdate" in hooks
+detect = hooks.split("Function VVDetectUpdate", 1)[1].split("FunctionEnd", 1)[0]
+assert '"Publisher"' in detect and '"UninstallString"' in detect and '"DisplayVersion"' in detect
+assert detect.index("nsis_tauri_utils::SemverCompare") < detect.index("StrCpy $UpdateMode 1")
+confirm = hooks.split("Function VVContinueUpdate", 1)[1].split("FunctionEnd", 1)[0]
+assert confirm.index("$VVInPlace == 1") < confirm.index("StrCpy $PassiveMode 1")
+pre = hooks.split("!macro NSIS_HOOK_PREINSTALL", 1)[1].split("!macroend", 1)[0]
+assert "Call VVDetectUpdate" in pre and "StrCpy $PassiveMode 0" in pre
+assert not re.search(r"(?i)uninstall\.exe|sc\.exe\s+delete|DeleteRegKey", pre)
+
 # Verify bundled MIT SudoVDA virtual display driver completeness & zero bundled Valve proprietary binaries.
 sudovda_dir = root / "server/Vibepollo/src_assets/windows/drivers/sudovda"
 for fname in ["SudoVDA.inf", "SudoVDA.dll", "SudoVDA.cat", "SudoVDA.cer", "nefconc.exe", "install.ps1"]:

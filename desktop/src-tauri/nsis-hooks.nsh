@@ -1,3 +1,57 @@
+; Tauri includes this file before declaring its installer variables. Register
+; the MUI callbacks here and emit their bodies at the first hook after the
+; welcome page, once the variables and installation scope are available.
+!define MUI_CUSTOMFUNCTION_GUIINIT VVDetectUpdate
+!define MUI_PAGE_CUSTOMFUNCTION_SHOW VVShowUpdate
+!define MUI_PAGE_CUSTOMFUNCTION_LEAVE VVContinueUpdate
+Var VVInPlace
+Var VVInteractiveUpdate
+
+!macro NSIS_HOOK_PREFINISHPAGE
+  LangString VVUpdateTitle 2052 "更新 VV远程"
+  LangString VVUpdateTitle 1033 "Update VV Remote"
+  LangString VVUpdateBody 2052 "将在原安装目录中更新 VV远程，保留已配对的设备和设置。$\r$\n$\r$\n更新时会关闭应用并中断当前串流。$\r$\n$\r$\n安装位置：$INSTDIR"
+  LangString VVUpdateBody 1033 "VV Remote will update in its current folder. Your paired devices and settings will be kept.$\r$\n$\r$\nThe app will close and any active streams will end.$\r$\n$\r$\nLocation: $INSTDIR"
+  LangString VVUpdateButton 2052 "更新(&U)"
+  LangString VVUpdateButton 1033 "&Update"
+
+  Function VVDetectUpdate
+    Push $0
+    ReadRegStr $0 SHCTX "${UNINSTKEY}" "Publisher"
+    ${If} $0 == "${MANUFACTURER}"
+      ReadRegStr $0 SHCTX "${UNINSTKEY}" "UninstallString"
+      ${If} $0 == '"$INSTDIR\uninstall.exe"'
+        ReadRegStr $0 SHCTX "${UNINSTKEY}" "DisplayVersion"
+        nsis_tauri_utils::SemverCompare "${VERSION}" $0
+        Pop $0
+        ${If} $0 == 0
+        ${OrIf} $0 == 1
+          StrCpy $VVInPlace 1
+          StrCpy $UpdateMode 1
+        ${EndIf}
+      ${EndIf}
+    ${EndIf}
+    Pop $0
+  FunctionEnd
+
+  Function VVShowUpdate
+    ${If} $VVInPlace == 1
+      ${NSD_SetText} $mui.WelcomePage.Title "$(VVUpdateTitle)"
+      ${NSD_SetText} $mui.WelcomePage.Text "$(VVUpdateBody)"
+      ${NSD_SetText} $mui.Button.Next "$(VVUpdateButton)"
+    ${EndIf}
+  FunctionEnd
+
+  Function VVContinueUpdate
+    ${If} $VVInPlace == 1
+      ; Skip scope, maintenance and directory selection after confirmation.
+      ; UpdateMode also suppresses the previous uninstaller on passive runs.
+      StrCpy $VVInteractiveUpdate 1
+      StrCpy $PassiveMode 1
+    ${EndIf}
+  FunctionEnd
+!macroend
+
 ; Notify the existing host before the service stop. Never start an outgoing
 ; user installation as an elevated process to deliver an update message.
 !macro VIBE_NOTIFY_UPGRADE
@@ -15,6 +69,12 @@
 !macroend
 
 !macro NSIS_HOOK_PREINSTALL
+  ${If} ${Silent}
+    Call VVDetectUpdate
+  ${ElseIf} $VVInteractiveUpdate == 1
+    ; Restore the normal progress and finish pages for a double-click.
+    StrCpy $PassiveMode 0
+  ${EndIf}
   !insertmacro VIBE_NOTIFY_UPGRADE
   Push $0
   nsExec::ExecToLog 'sc.exe stop VVRemoteHostService'
