@@ -233,9 +233,8 @@ public final class EasyTierTomlBuilder {
     /**
      * Compiles {@code config} into a {@link CompiledPlan}, stripping loopback, non-unicast, VSP/1
      * synthetic, unsupported-scheme, unbracketed {@code ws/wss/http/https} IPv6, and self-listen
-     * bootstrap peers against active local NIC addresses plus {@code extraKnownLocalIps}. When
-     * {@code relayOnlyOnce == true}, forces {@code need_p2p = false},
-     * {@code sym_hole_punching = false}, and {@code strict_p2p_only = false}.
+     * bootstrap peers against active local NIC addresses plus {@code extraKnownLocalIps}.
+     * A one-session relay grant permits fallback while keeping direct discovery enabled.
      */
     @NonNull
     public static CompiledPlan compile(
@@ -289,8 +288,8 @@ public final class EasyTierTomlBuilder {
         }
 
         boolean canRelay = config.hasRelayServer();
-        boolean forceRelay = canRelay && (relayOnlyOnce || config.transportPolicy == EasyTierConfig.POLICY_FORCE_RELAY);
-        if (forceRelay && !config.serverRelayRules.isEmpty() && sanitizedPeers.size() > 1) {
+        boolean forceRelay = canRelay && !relayOnlyOnce && config.transportPolicy == EasyTierConfig.POLICY_FORCE_RELAY;
+        if ((forceRelay || (canRelay && relayOnlyOnce)) && !config.serverRelayRules.isEmpty() && sanitizedPeers.size() > 1) {
             Set<String> relayCapable = new LinkedHashSet<>();
             for (String candidate : sanitizedPeers) {
                 if (config.isRelayAllowedForServer(candidate)) {

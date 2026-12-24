@@ -186,8 +186,6 @@
 	<string name="summary_fps_list">提高可讓影片串流更流暢。降低則可在低階裝置上獲得更佳效能。</string>
 	<string name="title_seekbar_bitrate">影片位元率</string>
 	<string name="summary_seekbar_bitrate">提高以獲得更佳的影像品質。降低則可在較慢的連線上改善效能。</string>
-	<string name="title_seekbar_metered_bitrate">計量網路下的影片位元率</string>
-	<string name="summary_seekbar_metered_bitrate">設為 0 時沿用影片位元速率上限。其他數值僅在按流量計費的網路下生效。</string>
 	<string name="suffix_seekbar_bitrate_mbps">Mbps</string>
 	<string name="title_resolution_scale_factor">解析度縮放係數</string>
 	<string name="summary_resolution_scale_factor" formatted="false">伺服器端請求的虛擬螢幕解析度將乘以此係數。串流解析度不受影響。\n例如：120% 會將 2000x1000 變為 2400x1200。\n設定較高的縮放係數可改善部分遊戲的影像品質。\n需要 Apollo 才能生效。</string>

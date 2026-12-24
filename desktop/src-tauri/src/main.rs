@@ -1,6 +1,10 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 fn main() {
+    if std::env::args_os().nth(1).as_deref() == Some(std::ffi::OsStr::new("--version")) {
+        println!("VV Remote {}", env!("CARGO_PKG_VERSION"));
+        return;
+    }
     if std::env::args_os().nth(1).as_deref() == Some(std::ffi::OsStr::new("--prepare-host-update")) {
         let ok = tokio::runtime::Builder::new_current_thread().enable_all().build()
             .map(|rt| rt.block_on(async {

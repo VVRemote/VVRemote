@@ -198,6 +198,8 @@ namespace vibe::stage {
     void teardown_abrupt() noexcept;
 
     [[nodiscard]] uint64_t performance_plan() const noexcept { return plan_; }
+    void set_relay_grant(bool granted) noexcept { relay_granted_ = granted; }
+    bool relay_granted() const noexcept { return relay_granted_; }
     [[nodiscard]] uint64_t raw_client_handle() const noexcept {
       return client_handle_;
     }
@@ -253,6 +255,7 @@ namespace vibe::stage {
     uint32_t active_fps_x100_ = 0;
     uint32_t active_bitrate_kbps_ = 0;
     bool active_hdr10_ = false;
+    bool relay_granted_ = false;
     bool remote_privacy_curtain_enabled_ = false;
     bool remote_privacy_screen_enabled_ = false;
     AVBufferPool *video_pool_ = nullptr;

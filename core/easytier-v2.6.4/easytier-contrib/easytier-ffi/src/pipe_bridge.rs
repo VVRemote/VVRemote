@@ -38,6 +38,12 @@ impl EasyTierRawPipeBridge {
 }
 
 impl InProcessTunnelEndpoint for EasyTierRawPipeBridge {
+    fn allows_physical_breakout(&self) -> bool {
+        self.pipe.allows_physical_breakout()
+    }
+
+    fn overlay_cost(&self, peer: u32) -> Option<u32> { self.pipe.overlay_cost(peer) }
+
     fn local_peer_id(&self) -> u32 {
         self.pipe.my_peer_id()
     }

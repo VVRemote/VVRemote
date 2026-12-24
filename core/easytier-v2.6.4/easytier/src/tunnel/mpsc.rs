@@ -43,7 +43,15 @@ pub struct MpscTunnel<T> {
 
 impl<T: Tunnel> MpscTunnel<T> {
     pub fn new(tunnel: T, send_timeout: Option<Duration>) -> Self {
-        let (tx, mut rx) = channel(32);
+        let cap = if tunnel
+            .info()
+            .is_some_and(|i| matches!(i.tunnel_type.as_str(), "tcp" | "ws" | "wss"))
+        {
+            64
+        } else {
+            512
+        };
+        let (tx, mut rx) = channel(cap);
         let (stream, mut sink) = tunnel.split();
 
         let task = tokio::spawn(async move {

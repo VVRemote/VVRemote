@@ -129,6 +129,7 @@ impl VibeQuicClient {
         hint_is_cellular: bool,
     ) {
         if let Some(sa) = new_server_addr {
+            let was_overlay = self.is_currently_overlay_routed();
             // The underlay may have been rebuilt after losing Wi-Fi. The
             // socket created on the previous network still owns the old pipe.
             if let Some(pipe) = crate::transport_ula::default_client_tunnel()
@@ -142,16 +143,45 @@ impl VibeQuicClient {
                     .and_then(|t| t.resolve_virtual_ip(sa.ip().to_canonical())));
             if let Some(id) = peer {
                 self.tunnel_server_peer_id.store(id, Ordering::Release);
+            } else if was_overlay && self.can_advance_unconfirmed_epoch() {
+                let cur_pid = self.tunnel_server_peer_id.load(Ordering::Acquire);
+                if cur_pid != 0 {
+                    let _ = self.hybrid_socket.bump_tunnel_epoch(cur_pid);
+                }
             }
             // Switching from a physical launch to a tunnel must install the
             // tunnel destination too. Clearing the override restores the old LAN IP.
             let override_opt = (sa != self.logical_server_addr).then_some(sa);
             self.hybrid_socket
                 .set_peer_route_override(self.logical_server_addr, override_opt);
-        } else if hint_is_cellular && decode_stateless_tunnel_ula(self.logical_server_addr).is_some()
-        {
-            self.hybrid_socket
-                .set_peer_route_override(self.logical_server_addr, None);
+        } else if hint_is_cellular {
+            if decode_stateless_tunnel_ula(self.logical_server_addr).is_some()
+                || crate::transport_ula::is_easytier_virtual_ipv4(self.logical_server_addr.ip())
+            {
+                self.hybrid_socket
+                    .set_peer_route_override(self.logical_server_addr, None);
+            } else {
+                let peer_id = self.tunnel_server_peer_id.load(Ordering::Acquire);
+                if peer_id != 0 {
+                    if let Some(pipe) = crate::transport_ula::default_client_tunnel()
+                        && pipe.reachable_peers().contains(&peer_id)
+                        && !self
+                            .hybrid_socket
+                            .tunnel_endpoint()
+                            .is_some_and(|t| std::sync::Arc::ptr_eq(&pipe, &t))
+                    {
+                        self.hybrid_socket.attach_tunnel(Some(pipe));
+                    }
+                    if self.hybrid_socket.tunnel_endpoint().is_some() {
+                        let ula = encode_stateless_tunnel_ula(
+                            peer_id,
+                            self.hybrid_socket.current_tunnel_epoch(),
+                        );
+                        self.hybrid_socket
+                            .set_peer_route_override(self.logical_server_addr, Some(ula));
+                    }
+                }
+            }
         }
     }
 
@@ -241,20 +271,30 @@ impl VibeQuicClient {
         } else {
             None
         };
-        self.last_network_hint
-            .store(network_generation_hint, Ordering::Release);
+        let _transition = self.hybrid_socket.route_change.lock().unwrap();
+        let effective_hint = if network_generation_hint != 0 {
+            self.last_network_hint
+                .store(network_generation_hint, Ordering::Release);
+            crate::phys_net::set_android_active_network_handle(
+                network_generation_hint & !Self::NETWORK_HINT_CELLULAR_OR_METERED,
+            );
+            network_generation_hint
+        } else {
+            self.last_network_hint.load(Ordering::Acquire)
+        };
         if handover_epoch != 0 {
             self.last_handover_epoch
                 .store(handover_epoch, Ordering::Release);
         }
-        let hint_is_cellular =
-            (network_generation_hint & Self::NETWORK_HINT_CELLULAR_OR_METERED) != 0;
+        let hint_is_cellular = (effective_hint & Self::NETWORK_HINT_CELLULAR_OR_METERED) != 0;
         self.apply_route_override_target(new_server_addr, hint_is_cellular);
 
         let peer_id = self.tunnel_server_peer_id.load(Ordering::Acquire);
         if self.can_advance_unconfirmed_epoch() && self.try_acquire_source_rotation_slot() {
             let _ = self.execute_source_and_epoch_rotation(peer_id, true, true)?;
         } else {
+            // Coalescing socket rotations must still invalidate stale background probes.
+            self.handover_gen.fetch_add(1, Ordering::AcqRel);
             let plan = self.select_migration_probe_plan(peer_id);
             let probe = build_migration_probe_datagram(
                 plan.probe_payload_bytes,
@@ -262,11 +302,20 @@ impl VibeQuicClient {
             );
             let _ = self.connection.send_datagram(probe);
         }
+        self.reassembler
+            .lock()
+            .unwrap()
+            .arm_cross_path_reorder_window(Instant::now());
+        self.rx_wakeup_notify.notify_one();
         self.tw_arrival_tracker.lock().unwrap().reset_media_stats();
         let rtt_us = self.connection.rtt().as_micros() as u32;
         if let Ok(mut analyzer) = self.e2e_analyzer.try_lock() {
             analyzer.on_path_changed(rtt_us);
         }
+        if network_generation_hint != 0 || new_server_addr.is_some() {
+            self.dual_path_race.reset_anti_flap_for_network_change();
+        }
+        self.spawn_overlay_physical_breakout_if_needed();
         Ok(self.hybrid_socket.current_tunnel_epoch())
     }
 
@@ -276,10 +325,12 @@ impl VibeQuicClient {
         } else {
             None
         };
+        let _transition = self.hybrid_socket.route_change.lock().unwrap();
         self.execute_source_and_epoch_rotation(server_peer_id, false, true)
     }
 
-    pub async fn migrate_to_addr(&self, new_server_addr: SocketAddr) -> Result<(), String> {
+    fn apply_address_change(&self, new_server_addr: SocketAddr) -> Result<(), String> {
+        let _transition = self.hybrid_socket.route_change.lock().unwrap();
         let hint_is_cellular = (self.last_network_hint.load(Ordering::Acquire)
             & Self::NETWORK_HINT_CELLULAR_OR_METERED)
             != 0;
@@ -300,12 +351,22 @@ impl VibeQuicClient {
             self.dispatch_migration_probe_train(active_gen, plan);
         }
 
+        self.reassembler
+            .lock()
+            .unwrap()
+            .arm_cross_path_reorder_window(Instant::now());
+        self.rx_wakeup_notify.notify_one();
         self.tw_arrival_tracker.lock().unwrap().reset_media_stats();
         let rtt_us = self.connection.rtt().as_micros() as u32;
         if let Ok(mut analyzer) = self.e2e_analyzer.lock() {
             analyzer.on_path_changed(rtt_us);
         }
 
+        Ok(())
+    }
+
+    pub async fn migrate_to_addr(&self, new_server_addr: SocketAddr) -> Result<(), String> {
+        self.apply_address_change(new_server_addr)?;
         let notice = SessionControlNotice {
             kind: NOTICE_PATH_MIGRATED,
             target_max_bitrate_kbps: 0,
@@ -321,4 +382,155 @@ impl VibeQuicClient {
         .map_err(|_| "migrate_to_addr control notice timed out".to_string())??;
         Ok(())
     }
+
+    /// Atomically adopts a pre-punched physical `std::net::UdpSocket` (preserving its exact local
+    /// NAT pinhole port without rebinding to a fresh `0.0.0.0:0` port!) and migrates the live QUIC
+    /// connection onto `new_server_addr` with Packet-#1 RFC 9000 `3x` anti-amplification probing.
+    pub async fn migrate_with_adopted_socket(
+        &self,
+        punched_socket: std::net::UdpSocket,
+        new_server_addr: SocketAddr,
+    ) -> Result<(), String> {
+        migrate_handles_with_adopted_socket(
+            &self.endpoint,
+            &self.hybrid_socket,
+            self.logical_server_addr,
+            &self.connection,
+            &self.pacing_handle,
+            Some(&self.reassembler),
+            Some(&self.rx_wakeup_notify),
+            &self.tw_arrival_tracker,
+            &self.e2e_analyzer,
+            &self.last_path_generation,
+            &self.handover_gen,
+            self.tunnel_server_peer_id.load(Ordering::Acquire),
+            self.last_network_hint.load(Ordering::Acquire),
+            Some(punched_socket),
+            new_server_addr,
+            None,
+        )
+        .await
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
+pub(crate) async fn migrate_handles_with_adopted_socket(
+    endpoint: &quinn::Endpoint,
+    hybrid_socket: &std::sync::Arc<crate::transport::VibeHybridUdpSocket>,
+    logical_server_addr: SocketAddr,
+    connection: &quinn::Connection,
+    pacing_handle: &std::sync::Arc<crate::congestion::SharedGccPacingHandle>,
+    reassembler: Option<&std::sync::Arc<std::sync::Mutex<crate::reassembler::VideoFrameReassembler>>>,
+    rx_wakeup_notify: Option<&std::sync::Arc<tokio::sync::Notify>>,
+    tw_arrival_tracker: &std::sync::Arc<std::sync::Mutex<crate::tw_arrival_tracker::TwSeqArrivalTracker>>,
+    e2e_analyzer: &std::sync::Arc<std::sync::Mutex<crate::observability::E2eBottleneckAnalyzer>>,
+    last_path_generation: &std::sync::Arc<std::sync::atomic::AtomicU64>,
+    handover_gen: &std::sync::Arc<std::sync::atomic::AtomicU64>,
+    tunnel_server_peer_id: u32,
+    last_network_hint: u64,
+    punched_socket: Option<std::net::UdpSocket>,
+    new_server_addr: SocketAddr,
+    expected_generation: Option<u64>,
+) -> Result<(), String> {
+    let transition = hybrid_socket.route_change.lock().unwrap();
+    if expected_generation.is_some_and(|g| handover_gen.load(Ordering::Acquire)!=g
+        || hybrid_socket.active_client_physical_peer().is_some()
+        || !hybrid_socket.tunnel_endpoint().is_some_and(|p|p.allows_physical_breakout()))
+        || connection.close_reason().is_some() {
+        return Err("obsolete network transition".into());
+    }
+    let replace_socket = punched_socket.is_some();
+    if let Some(socket) = punched_socket {
+        hybrid_socket.adopt_physical_socket(socket)
+            .map_err(|e| format!("adopt_physical_socket failed: {}", e))?;
+    }
+    if tunnel_server_peer_id != 0
+        && hybrid_socket.active_client_physical_peer().is_none()
+        && decode_stateless_tunnel_ula(new_server_addr).is_none()
+    {
+        let _ = hybrid_socket.bump_tunnel_epoch(tunnel_server_peer_id);
+    }
+    let override_opt = (new_server_addr != logical_server_addr).then_some(new_server_addr);
+    hybrid_socket.set_peer_route_override(logical_server_addr, override_opt);
+    if let Some(reasm) = reassembler {
+        reasm
+            .lock()
+            .unwrap()
+            .arm_cross_path_reorder_window(Instant::now());
+    }
+    if let Some(notify) = rx_wakeup_notify {
+        notify.notify_one();
+    }
+
+    let active_gen = handover_gen.fetch_add(1, Ordering::AcqRel) + 1;
+    let is_cellular_hint =
+        (last_network_hint & VspMigrationPolicy::NETWORK_HINT_CELLULAR_OR_METERED) != 0;
+    let is_metered_link = hybrid_socket
+        .tunnel_endpoint()
+        .and_then(|t| t.classify_peer_link(tunnel_server_peer_id))
+        .is_some_and(|(lc, _)| matches!(lc, TransportLinkClass::MeteredRelay { .. }));
+    let plan = ProbePlan::select_with_max_dgram(
+        pacing_handle.recommended_kbps(),
+        is_cellular_hint,
+        is_metered_link,
+        connection.rtt(),
+        connection.max_datagram_size(),
+    );
+
+    let pre_path_gen = last_path_generation.load(Ordering::Acquire);
+    let probe_bytes =
+        build_migration_probe_datagram(plan.probe_payload_bytes, hybrid_socket.current_tunnel_epoch());
+    // Queue Packet #1 (`>= 376 B` `0x09` probe) BEFORE `rebind_abstract` per `[R6-D9]`!
+    let _ = connection.send_datagram(probe_bytes.clone());
+    if replace_socket {
+        endpoint.rebind_abstract(hybrid_socket.clone())
+            .map_err(|e| format!("rebind_abstract adopted socket failed: {}", e))?;
+    }
+
+    if !plan.follow_up_delays_ms.is_empty() {
+        let conn_bg = connection.clone();
+        let gen_bg = handover_gen.clone();
+        let srv_path_gen = last_path_generation.clone();
+        let delays = plan.follow_up_delays_ms;
+        let train_fut = async move {
+            for delay_ms in delays {
+                tokio::time::sleep(Duration::from_millis(delay_ms)).await;
+                if gen_bg.load(Ordering::Acquire) != active_gen
+                    || srv_path_gen.load(Ordering::Acquire) > pre_path_gen
+                {
+                    break;
+                }
+                if conn_bg.send_datagram(probe_bytes.clone()).is_err() {
+                    break;
+                }
+            }
+        };
+        if let Ok(h) = tokio::runtime::Handle::try_current() {
+            h.spawn(train_fut);
+        } else {
+            crate::vibe_runtime().spawn(train_fut);
+        }
+    }
+
+    tw_arrival_tracker.lock().unwrap().reset_media_stats();
+    let rtt_us = connection.rtt().as_micros() as u32;
+    if let Ok(mut analyzer) = e2e_analyzer.lock() {
+        analyzer.on_path_changed(rtt_us);
+    }
+
+    drop(transition);
+    let notice = SessionControlNotice {
+        kind: NOTICE_PATH_MIGRATED,
+        target_max_bitrate_kbps: 0,
+        ltr_slot_id: 0,
+        corrupted_frame_id: 0,
+        extra_payload: Vec::new(),
+    };
+    if let Ok(Ok((mut send, _recv))) =
+        tokio::time::timeout(MIGRATE_CONTROL_NOTICE_TIMEOUT, connection.open_bi()).await
+    {
+        let _ = crate::protocol::write_control_frame(&mut send, FRAME_SESSION_CONTROL, &notice).await;
+        let _ = send.finish();
+    }
+    Ok(())
 }

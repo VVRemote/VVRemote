@@ -403,7 +403,7 @@ public class EasyTierSettingsActivity extends AppCompatActivity
             if (!config.enabled) {
                 natValue.setText(R.string.vibe_mesh_nat_standby);
                 natValue.setTextColor(ContextCompat.getColor(this, R.color.vibe_on_surface_variant));
-            } else if (config.hasRelayServer() && (config.transportPolicy == EasyTierConfig.POLICY_FORCE_RELAY || controller.isRelayOnlyOnce())) {
+            } else if (config.hasRelayServer() && (config.transportPolicy == EasyTierConfig.POLICY_FORCE_RELAY && !controller.isRelayOnlyOnce())) {
                 natValue.setText(R.string.vibe_mesh_nat_relay_only);
                 natValue.setTextColor(ContextCompat.getColor(this, R.color.vibe_tertiary));
             } else if (snap != null && !snap.stunNatType.isEmpty()) {

@@ -60,6 +60,9 @@ pub struct PathProfileChanged {
 /// Single-envelope capability handle decoupling `vibe-quic-core` from concrete user-space tunnel engines.
 /// Carries `wire_path_epoch (1..=253)` directly in the 4-byte wire header `[0x56, 0x53, 0x01, epoch]`.
 pub trait InProcessTunnelEndpoint: Send + Sync + 'static {
+    /// An overlay must opt in to physical discovery. Relay-only transports stay opaque.
+    fn allows_physical_breakout(&self) -> bool { false }
+    fn overlay_cost(&self, _peer: u32) -> Option<u32> { None }
     fn local_peer_id(&self) -> u32;
     fn try_send_datagram(
         &self,
@@ -312,6 +315,8 @@ impl InMemoryTunnelPair {
 }
 
 impl InProcessTunnelEndpoint for InMemoryTunnelPair {
+    fn allows_physical_breakout(&self) -> bool { true }
+
     fn local_peer_id(&self) -> u32 {
         self.local_peer
     }
@@ -400,14 +405,31 @@ pub fn is_inproc_overlay_addr(addr: SocketAddr) -> bool {
     VspSyntheticFirewallPolicy::is_os_forbidden_synthetic_ip(addr.ip())
 }
 
+#[inline]
+pub fn is_easytier_virtual_ipv4(ip: IpAddr) -> bool {
+    match VspSyntheticFirewallPolicy::canonicalize_embedded_ip(ip) {
+        IpAddr::V4(v4) => {
+            let o = v4.octets();
+            o[0] == 10 && (o[1] == 144 || o[1] == 126)
+        }
+        IpAddr::V6(_) => false,
+    }
+}
+
 pub fn classify_path_mtu(peer_addr: SocketAddr) -> PathMtuClass {
     if is_inproc_overlay_addr(peer_addr) {
         return PathMtuClass::OverlayTunnel;
     }
-    match VspSyntheticFirewallPolicy::canonicalize_embedded_ip(peer_addr.ip()) {
+    let canon = VspSyntheticFirewallPolicy::canonicalize_embedded_ip(peer_addr.ip());
+    if is_easytier_virtual_ipv4(canon)
+        || default_client_tunnel().is_some_and(|t| t.resolve_virtual_ip(canon).is_some())
+    {
+        return PathMtuClass::OverlayTunnel;
+    }
+    match canon {
         IpAddr::V4(v4) => {
             let o = v4.octets();
-            if (o[0] == 10 && o[1] == 144) || (o[0] == 100 && (o[1] & 0xC0) == 64) {
+            if o[0] == 100 && (o[1] & 0xC0) == 64 {
                 PathMtuClass::OverlayTunnel
             } else {
                 PathMtuClass::DirectLan

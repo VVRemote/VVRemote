@@ -178,7 +178,7 @@ public final class VibeHostDiscoveryBridge {
         try {
             int a = Integer.parseInt(parts[0]);
             int b = Integer.parseInt(parts[1]);
-            if (a == 10 && b == 144) {
+            if (a == 10 && (b == 144 || b == 126)) {
                 return false;
             }
             return (a == 192 && b == 168)

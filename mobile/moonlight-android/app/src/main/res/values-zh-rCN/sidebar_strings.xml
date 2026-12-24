@@ -84,4 +84,9 @@
     <string name="perf_hud_lite_fps_kv">FPS：%1$s</string>
     <string name="debug_export_diagnostics">导出诊断日志报告</string>
     <string name="debug_diagnostics_copied">诊断报告已复制到剪贴板</string>
+    <string name="sidebar_bitrate_p2p">P2P 码率</string>
+    <string name="sidebar_bitrate_relay">中转码率</string>
+    <string name="sidebar_bitrate_follow_lan">码率 · 同局域网</string>
+    <string name="sidebar_route_save_tier_hint">仅保存到 %1$s 配置，不影响局域网设置。</string>
+    <string name="sidebar_follow_lan_bitrate_chip">跟随局域网码率 (%1$s Mbps)</string>
 </resources>

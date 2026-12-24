@@ -19,12 +19,30 @@
         android:orientation="horizontal">
 
         <TextView
-            android:layout_width="0dp"
+            android:layout_width="wrap_content"
             android:layout_height="wrap_content"
-            android:layout_weight="1"
             android:text="@string/vibe_sidebar_display_section"
             android:textColor="@color/sidebar_text_secondary"
             android:textSize="11sp" />
+
+        <TextView
+            android:id="@+id/sidebarStreamRouteBadge"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:layout_marginStart="8dp"
+            android:background="@drawable/sidebar_bg_badge_lan"
+            android:paddingHorizontal="7dp"
+            android:paddingVertical="2dp"
+            android:singleLine="true"
+            android:text="@string/route_tier_lan"
+            android:textColor="@color/sidebar_badge_lan_fg"
+            android:textSize="10.5sp"
+            android:textStyle="bold" />
+
+        <View
+            android:layout_width="0dp"
+            android:layout_height="1dp"
+            android:layout_weight="1" />
 
         <TextView
             android:id="@+id/sidebarEditStream"
@@ -107,8 +125,10 @@
             android:orientation="vertical">
 
             <TextView
+                android:id="@+id/sidebarStreamBitrateTitle"
                 android:layout_width="wrap_content"
                 android:layout_height="wrap_content"
+                android:singleLine="true"
                 android:text="@string/bitrate_short"
                 android:textColor="@color/sidebar_text_secondary"
                 android:textSize="10.5sp" />

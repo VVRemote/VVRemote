@@ -1,3 +1,4 @@
+import { NetworkReportCard } from './NetworkReportCard';
 import { tr } from '@/i18n';
 import { useState } from 'react';
 import { StreamPerformanceMetrics } from './StreamPerformanceMetrics';
@@ -227,6 +228,10 @@ export function NetworkDiagnosticsView() {
                 remoteNodes.map((node) => {
                   const isLan = node.route_badge === 'lan_direct';
                   const isP2p = node.route_badge === 'p2p_hole_punched';
+                  const meshPeer = !isLan
+                    ? meshPeers.find((mp) => mp.virtual_ipv4 && node.endpoint.startsWith(`${mp.virtual_ipv4}:`))
+                    : undefined;
+                  const protoSuffix = meshPeer?.tunnel_proto ? ` · ${meshPeer.tunnel_proto.toUpperCase()}` : '';
                   const metric = nodeProbeMetrics[node.device_id];
                   const rttText = metric
                     ? metric.reachable === false
@@ -253,7 +258,7 @@ export function NetworkDiagnosticsView() {
                                 : 'text-vd-tertiary',
                           )}
                         >
-                          {isLan ? tr('devices.lan') : isP2p ? tr('devices.p2p') : node.route_badge === 'socks5' ? tr('devices.proxy') : node.route_badge === 'mesh_pending' ? tr('devices.checking') : tr('diagnostics.relay')}
+                          {isLan ? tr('devices.lan') : isP2p ? tr('devices.p2p') : node.route_badge === 'socks5' ? tr('devices.proxy') : node.route_badge === 'mesh_pending' ? tr('devices.checking') : tr('diagnostics.relay')}{protoSuffix}
                         </span>
                       </td>
                       <td className="px-4 py-3 font-mono text-xs text-vd-muted tabular-nums">
@@ -302,6 +307,8 @@ export function NetworkDiagnosticsView() {
           </table>
         </div>
       </Card>
+
+      <NetworkReportCard />
 
       <Card className="p-4 flex flex-col gap-3">
         <div className="flex flex-wrap items-center justify-between gap-2">

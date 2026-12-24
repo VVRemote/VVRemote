@@ -18,10 +18,12 @@ import com.limelight.diagnostics.DiagnosticDialogHelper;
 import com.limelight.profiles.ProfilesManager;
 import com.limelight.profiles.DeviceStreamSettings;
 import com.limelight.ui.sidebar.PillSwitchView;
+import com.limelight.update.AppUpdatePromptHelper;
 import com.limelight.utils.PerformanceDataTracker;
 
 import java.util.ArrayList;
 import java.util.List;
+import java.util.function.IntSupplier;
 
 import static com.limelight.preferences.StreamPrefContract.*;
 
@@ -36,7 +38,7 @@ final class UnifiedControllerSettings {
             KEY_ENABLE_PERF_OVERLAY, KEY_ENABLE_PERF_OVERLAY_LITE, KEY_ENABLE_PERF_OVERLAY_DIALOG,
             KEY_ENABLE_PERF_OVERLAY_BOTTOM, KEY_ENABLE_PERF_LOGGING, KEY_SHARE_PERF_LOGS,
             KEY_SMART_CLIPBOARD_SYNC, KEY_SMART_CLIPBOARD_TOAST, KEY_HIDE_CLIPBOARD_CONTENT,
-            KEY_MOUSE_LOCAL_CURSOR, KEY_VSP_LOCAL_HW_CURSOR, KEY_METERED_BITRATE_KBPS,
+            KEY_MOUSE_LOCAL_CURSOR, KEY_VSP_LOCAL_HW_CURSOR,
             KEY_VIDEO_SCALE_MODE, KEY_CUSTOM_RESOLUTION, KEY_CUSTOM_REFRESH_RATE,
             KEY_HOST_AUDIO, KEY_AUDIO_OUTPUT_MODE, KEY_ENABLE_AUDIO_FX,
             KEY_VSP_HOST_PRIVACY_SCREEN, KEY_VSP_HOST_PRIVACY_CURTAIN,
@@ -73,7 +75,7 @@ final class UnifiedControllerSettings {
     private SharedPreferences prefs;
 
     UnifiedControllerSettings(Activity activity, VibeStreamSettingsCardsHelper.FragmentProvider provider,
-                              Runnable refreshAll) {
+                              IntSupplier tierSupplier, Runnable refreshAll) {
         this.activity = activity;
         this.provider = provider;
         this.refreshAll = refreshAll;
@@ -96,22 +98,15 @@ final class UnifiedControllerSettings {
         audioOutputSelector(audio);
         toggle(audio, R.id.vibeEffectiveAudio, R.id.vibeSwitchEffectiveAudio, R.string.title_checkbox_enable_audiofx,
                 R.string.summary_checkbox_enable_audiofx, KEY_ENABLE_AUDIO_FX, false);
-        LinearLayout net = activity.findViewById(R.id.vibeSecNetBody);
-        action(net, R.id.vibeMetered, R.string.settings_metered, () -> {
-            StreamSettingsFragment fragment = provider.get();
-            if (fragment == null || !fragment.isAdded()) return;
-            SeekBarPreference field = fragment.findPreference(KEY_METERED_BITRATE_KBPS);
-            if (field != null) field.showDialog();
-        });
         toggle(activity.findViewById(R.id.vibeCursorSlot), R.id.vibeSwapVirtual,
                 R.id.vibeSwitchSwapVirtual, R.string.settings_swap_mouse, 0, KEY_SWAP_VIRTUAL_BUTTONS, false);
         android.os.Vibrator motor = (android.os.Vibrator)activity.getSystemService(android.content.Context.VIBRATOR_SERVICE);
         if (motor != null && motor.hasVibrator()) action(activity.findViewById(R.id.vibeSecInputBody),
                 R.id.vibeKeysVibration, R.string.settings_keys_vibration, this::vibration);
         StreamValueEditor.attach(activity, R.id.vibeSpinResolution, R.id.vibeEditResolution,
-                true, provider, refreshAll);
+                true, provider, tierSupplier, refreshAll);
         StreamValueEditor.attach(activity, R.id.vibeSpinFps, R.id.vibeEditFps,
-                false, provider, refreshAll);
+                false, provider, tierSupplier, refreshAll);
 
         LinearLayout perf = activity.findViewById(R.id.vibeSecPerfBody);
         toggle(perf, R.id.vibeRowPerf, R.id.vibeSwitchPerf, R.string.perf_master,
@@ -128,11 +123,23 @@ final class UnifiedControllerSettings {
                 () -> com.limelight.StreamExperimentDialog.open(activity));
         action(perf, R.id.vibeRowPerfShare, R.string.perf_share,
                 () -> DiagnosticDialogHelper.shareDiagnosticReportAsync(activity, activity));
-        activity.findViewById(R.id.vibeBitrateFine).setOnClickListener(v ->
-                StreamBitrate.show(activity, PreferenceConfiguration.readPreferences(activity).bitrate, kbps -> {
-                    ProfilesManager.getInstance().writeScopedInt(activity, KEY_BITRATE_KBPS, kbps);
-                    refreshAll.run();
-                }));
+        LinearLayout net = activity.findViewById(R.id.vibeSecNetBody);
+        if (net != null) {
+            toggle(net, R.id.vibeAutoUpdate, R.id.vibeSwitchAutoUpdate, R.string.update_auto_check,
+                    R.string.update_auto_check_hint, KEY_AUTO_CHECK_UPDATES, true);
+            action(net, R.id.vibeCheckUpdateNow, R.string.update_check_now,
+                    () -> AppUpdatePromptHelper.checkManually(activity));
+        }
+        activity.findViewById(R.id.vibeBitrateFine).setOnClickListener(v -> {
+            int tier = tierSupplier.getAsInt();
+            PreferenceConfiguration pc = PreferenceConfiguration.readPreferences(activity);
+            int cur = pc.routeProfile != null ? pc.routeProfile.effectiveBitrateKbps(tier) : pc.bitrate;
+            StreamBitrate.show(activity, cur, kbps -> {
+                ProfilesManager.getInstance().writeScopedInt(
+                        activity, StreamRouteProfile.bitrateKeyForTier(tier), kbps);
+                refreshAll.run();
+            });
+        });
     }
 
     private void vibration() {
@@ -316,6 +323,10 @@ final class UnifiedControllerSettings {
         boolean shared = DeviceStreamSettings.deviceId(activity) == null;
         boolean logs = shared && prefs.getBoolean(KEY_ENABLE_PERF_LOGGING, false);
         activity.findViewById(R.id.vibeRowPerfLogs).setVisibility(shared ? View.VISIBLE : View.GONE);
+        View rowAutoUpdate = activity.findViewById(R.id.vibeAutoUpdate);
+        if (rowAutoUpdate != null) rowAutoUpdate.setVisibility(shared ? View.VISIBLE : View.GONE);
+        View rowCheckUpdate = activity.findViewById(R.id.vibeCheckUpdateNow);
+        if (rowCheckUpdate != null) rowCheckUpdate.setVisibility(shared ? View.VISIBLE : View.GONE);
         boolean auto = prefs.getBoolean(KEY_SMART_CLIPBOARD_SYNC, true);
         activity.findViewById(R.id.vibeSwapVirtual).setVisibility(
                 prefs.getBoolean(KEY_VIRTUAL_MOUSE, false) ? View.VISIBLE : View.GONE);

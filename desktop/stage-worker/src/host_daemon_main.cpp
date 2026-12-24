@@ -297,6 +297,13 @@ namespace {
           std::chrono::duration_cast<std::chrono::microseconds>(Clock::now().time_since_epoch()).count()));
       }
       auto &s = *stream;
+      // Keep the control session and any existing display while the user chooses.
+      // Never encode a sequence of rejected keyframes while authorization is pending.
+      if (vibe_server_waiting_for_relay_consent(srv) == 1) {
+        s.need_anchor = true;
+        std::this_thread::sleep_for(std::chrono::milliseconds(25));
+        continue;
+      }
       {
         const int mode = vibe_server_display_mode(srv, session);
         // A detached handle also reports mirror mode. Do not tear down a
@@ -778,7 +785,7 @@ int main(int argc, char **argv) {
   for (int i = 1; i < argc; ++i) {
     const std::string_view arg(argv[i]);
     if (arg == "--version") {
-      std::cout << "vv-host-daemon 1.0.0\n";
+      std::cout << "vv-host-daemon " VV_PRODUCT_VERSION "\n";
       return 0;
     }
     if (arg == "--service") {

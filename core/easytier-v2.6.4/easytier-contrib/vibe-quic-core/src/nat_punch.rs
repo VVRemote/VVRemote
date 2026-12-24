@@ -20,14 +20,13 @@ use std::sync::Mutex;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
 
-use dashmap::DashMap;
-use once_cell::sync::Lazy;
 
 use crate::nat_candidates::{CandidateKind, DirectCandidate};
 use crate::net_policy::{VspSyntheticFirewallPolicy, VspTraversalPolicy};
 use crate::phys_net::bind_physical_udp_socket;
 use crate::stun_mux::{
-    PrflxProbePayload, encode_stun_binding_request_stack, parse_stun_binding_response,
+    PrflxProbePayload, encode_stun_binding_response_stack, encode_vsp_zero_amp_stun_request_stack,
+    parse_stun_binding_request, parse_stun_binding_response,
 };
 
 #[inline]
@@ -149,62 +148,87 @@ pub struct CachedDirectEntry {
     pub verified_at_ms: u64,
 }
 
-static GLOBAL_DIRECT_ROUTE_CACHE: Lazy<DashMap<[u8; 32], CachedDirectEntry>> =
-    Lazy::new(DashMap::new);
+/// Process-local hints. Each match needs fresh validation on this session's socket.
+const ROUTE_HINT_TTL: Duration = Duration::from_secs(45);
+const ROUTE_HINT_CAPACITY: usize = 64;
 
-/// Persistent direct-only winning-route cache (`CachedDirectRouteHint`).
-/// **Strictly refuses** to store `MeteredRelayFallback`, `route_cost >= 2`, or synthetic addresses!
 #[derive(Debug, Default)]
 pub struct CachedDirectRouteHint {
-    local_entries: Mutex<HashMap<[u8; 32], CachedDirectEntry>>,
+    entries: Mutex<HashMap<[u8; 32], (Instant, u64, CachedDirectEntry)>>,
 }
 
 impl CachedDirectRouteHint {
-    pub fn new() -> Self {
-        Self::default()
+    pub fn new() -> Self { Self::default() }
+
+    pub fn record_direct_winner(
+        &self, peer: [u8; 32], candidate: DirectCandidate, rtt_us: u64, now_ms: u64,
+    ) -> bool {
+        self.remember(peer, candidate, rtt_us, now_ms, 0)
     }
 
-    /// Records a verified direct/P2P winner (`returns false` and refuses storage if relay or synthetic).
-    pub fn record_direct_winner(
-        &self,
-        peer_ed25519: [u8; 32],
-        candidate: DirectCandidate,
-        rtt_us: u64,
-        now_ms: u64,
+    pub(crate) fn remember(
+        &self, peer: [u8; 32], candidate: DirectCandidate, rtt_us: u64, now_ms: u64, network: u64,
     ) -> bool {
-        if !candidate.is_zero_relay()
-            || VspSyntheticFirewallPolicy::is_os_forbidden_synthetic_ip(candidate.addr.ip())
-        {
+        if !candidate.is_zero_relay() || candidate.addr.port() == 0
+            || VspSyntheticFirewallPolicy::is_os_forbidden_synthetic_ip(candidate.addr.ip()) {
             return false;
         }
-        let entry = CachedDirectEntry {
+        let Ok(mut map) = self.entries.lock() else { return false };
+        let now = Instant::now();
+        map.retain(|_, (at, _, _)| now.saturating_duration_since(*at) < ROUTE_HINT_TTL);
+        if map.len() >= ROUTE_HINT_CAPACITY && !map.contains_key(&peer)
+            && let Some(old) = map.iter().min_by_key(|(_, (at, _, _))| *at).map(|(id, _)| *id) {
+            map.remove(&old);
+        }
+        map.insert(peer, (now, network, CachedDirectEntry {
             winning_addr: candidate.addr,
             kind: candidate.kind,
             rtt_us: rtt_us.max(1),
             verified_at_ms: now_ms,
-        };
-        if let Ok(mut g) = self.local_entries.lock() {
-            g.insert(peer_ed25519, entry);
-        }
-        GLOBAL_DIRECT_ROUTE_CACHE.insert(peer_ed25519, entry);
+        }));
         true
     }
 
-    pub fn lookup(&self, peer_ed25519: &[u8; 32]) -> Option<CachedDirectEntry> {
-        if let Ok(g) = self.local_entries.lock()
-            && let Some(&e) = g.get(peer_ed25519)
-        {
-            return Some(e);
-        }
-        GLOBAL_DIRECT_ROUTE_CACHE.get(peer_ed25519).map(|r| *r.value())
+    pub fn lookup(&self, peer: &[u8; 32]) -> Option<CachedDirectEntry> {
+        self.on_network(peer, 0)
     }
 
-    pub fn invalidate(&self, peer_ed25519: &[u8; 32]) {
-        if let Ok(mut g) = self.local_entries.lock() {
-            g.remove(peer_ed25519);
+    pub(crate) fn on_network(&self, peer: &[u8; 32], network: u64) -> Option<CachedDirectEntry> {
+        let mut map = self.entries.lock().ok()?;
+        let &(at, scope, entry) = map.get(peer)?;
+        if at.elapsed() >= ROUTE_HINT_TTL {
+            map.remove(peer);
+            return None;
         }
-        GLOBAL_DIRECT_ROUTE_CACHE.remove(peer_ed25519);
+        (scope == network).then_some(entry)
     }
+
+    pub(crate) fn touch_active_route(&self, peer: &[u8; 32], addr: SocketAddr) {
+        if let Ok(mut map) = self.entries.lock()
+            && let Some((at, _, entry)) = map.get_mut(peer)
+            && entry.winning_addr == addr && at.elapsed() < ROUTE_HINT_TTL {
+            *at = Instant::now();
+        }
+    }
+
+    pub fn invalidate(&self, peer: &[u8; 32]) {
+        if let Ok(mut g) = self.entries.lock() { g.remove(peer); }
+    }
+}
+
+#[test]
+fn direct_route_hints_are_short_lived_and_network_scoped() {
+    let cache = CachedDirectRouteHint::new();
+    let candidate = DirectCandidate {
+        addr: "192.168.1.72:47999".parse().unwrap(),
+        kind: CandidateKind::LanDirect, route_cost: 0, probe_budget_ms: 80,
+    };
+    assert!(cache.remember([1; 32], candidate, 5_000, 1, 7));
+    assert!(cache.on_network(&[1; 32], 8).is_none());
+    assert!(cache.on_network(&[2; 32], 7).is_none());
+    assert_eq!(cache.on_network(&[1; 32], 7).unwrap().winning_addr, candidate.addr);
+    cache.entries.lock().unwrap().get_mut(&[1; 32]).unwrap().0 -= ROUTE_HINT_TTL;
+    assert!(cache.on_network(&[1; 32], 7).is_none());
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -336,6 +360,20 @@ impl DirectRaceCoordinator {
         target_ports: &[u16],
         cfg: PunchWaveConfig,
     ) -> Result<PunchedSocketWinner, DirectRaceError> {
+        self.execute_paced_hole_punch_with_sockets_sync(remote_ip, target_ports, cfg, Vec::new())
+    }
+
+    /// Variant of [`Self::execute_paced_hole_punch_sync`] seeding `pool` with pre-probed physical
+    /// sockets (e.g. `S_0` whose STUN-mapped external port was advertised to the host during
+    /// `FRAME_P2P_RENDEZVOUS_REQUEST`) and handling both `0x0101` responses and simultaneous-open
+    /// inbound `0x0001` `VP01` requests (including dynamically allocated Symmetric-Host ports).
+    pub fn execute_paced_hole_punch_with_sockets_sync(
+        &self,
+        remote_ip: IpAddr,
+        target_ports: &[u16],
+        cfg: PunchWaveConfig,
+        prebound_sockets: Vec<UdpSocket>,
+    ) -> Result<PunchedSocketWinner, DirectRaceError> {
         struct SingleFlightGuard<'a>(&'a AtomicBool);
         impl Drop for SingleFlightGuard<'_> {
             fn drop(&mut self) {
@@ -361,31 +399,53 @@ impl DirectRaceCoordinator {
         let sock_cap = cfg.max_socket_pool().max(1);
         let is_v6 = remote_ip.is_ipv6();
         let mut pool: Vec<UdpSocket> = Vec::with_capacity(sock_cap);
-        for _ in 0..sock_cap {
-            if let Ok(s) = bind_physical_udp_socket(is_v6, cfg.physical_if_index) {
+        for s in prebound_sockets {
+            if pool.len() >= sock_cap {
+                break;
+            }
+            if let Ok(la) = s.local_addr()
+                && la.is_ipv6() == is_v6
+            {
                 let _ = s.set_nonblocking(true);
                 pool.push(s);
+            }
+        }
+        while pool.len() < sock_cap {
+            match bind_physical_udp_socket(is_v6, cfg.physical_if_index) {
+                Ok(s) => {
+                    let _ = s.set_nonblocking(true);
+                    pool.push(s);
+                }
+                Err(_) => break,
             }
         }
         if pool.is_empty() {
             return Err(DirectRaceError::AllDirectAndP2pCandidatesFailed);
         }
 
+        let expected_remote_ip = VspSyntheticFirewallPolicy::canonicalize_embedded_ip(remote_ip);
         let per_wave = cfg.probes_per_wave.clamp(1, 128);
-        let waves = target_ports
+        let wave_chunks: Vec<&[u16]> = target_ports
             .chunks(per_wave)
-            .take(cfg.max_waves.max(1));
+            .take(cfg.max_waves.max(1))
+            .collect();
+        let total_waves = wave_chunks.len();
         let mut sent_tx_ids: HashMap<(usize, SocketAddr), ([u8; 12], Instant, u16)> =
             HashMap::new();
         let mut rbuf = [0u8; 256];
 
-        for (w_idx, port_chunk) in waves.enumerate() {
+        for (w_idx, port_chunk) in wave_chunks.into_iter().enumerate() {
             let wave_u16 = w_idx as u16;
             for (p_idx, &port) in port_chunk.iter().enumerate() {
                 if port == 0 {
                     continue;
                 }
-                let sock_idx = (w_idx * per_wave + p_idx) % pool.len();
+                // Always prioritize `pool[0]` (the STUN-advertised socket) on probe #0 of every wave!
+                let sock_idx = if p_idx == 0 {
+                    0
+                } else {
+                    (w_idx * per_wave + p_idx) % pool.len()
+                };
                 let dst = SocketAddr::new(remote_ip, port);
                 let mut tx_id = [0u8; 12];
                 let tag = cfg
@@ -401,14 +461,19 @@ impl DirectRaceCoordinator {
                     flags: 1,
                     wave_seq: wave_u16,
                 };
-                let mut req = [0u8; 48];
-                let req_len = encode_stun_binding_request_stack(&tx_id, Some(prflx), &mut req);
+                let mut req = [0u8; VspTraversalPolicy::STUN_MAX_PRFLX_RESPONSE_BYTES];
+                let req_len = encode_vsp_zero_amp_stun_request_stack(&tx_id, prflx, &mut req);
                 if pool[sock_idx].send_to(&req[..req_len], dst).is_ok() {
                     sent_tx_ids.insert((sock_idx, dst), (tx_id, Instant::now(), wave_u16));
                 }
             }
 
-            let wait_until = Instant::now() + Duration::from_millis(cfg.wave_spacing_ms.max(5));
+            let wait_ms = if w_idx + 1 == total_waves {
+                cfg.wave_spacing_ms.max(90)
+            } else {
+                cfg.wave_spacing_ms.max(5)
+            };
+            let wait_until = Instant::now() + Duration::from_millis(wait_ms);
             while Instant::now() < wait_until {
                 for s_idx in 0..pool.len() {
                     while let Ok((n, from)) = pool[s_idx].recv_from(&mut rbuf) {
@@ -417,9 +482,12 @@ impl DirectRaceCoordinator {
                                 parse_stun_binding_response(&rbuf[..n], expected_tx)
                         {
                             let token_ok = cfg.punch_token == 0
-                                || echo_opt.is_some_and(|e| e.punch_token == cfg.punch_token);
+                                || echo_opt.is_some_and(|e| {
+                                    e.punch_token == cfg.punch_token
+                                        && e.role == 1
+                                        && (e.flags & 0x80) != 0
+                                });
                             if token_ok {
-                                // Extract winning socket and immediately drop all losing `pool` sockets!
                                 let rtt_us = (t0.elapsed().as_micros() as u64).max(1);
                                 let wave_won = *w_seq;
                                 let winner_sock = pool.swap_remove(s_idx);
@@ -430,6 +498,54 @@ impl DirectRaceCoordinator {
                                     rtt_us,
                                     wave_idx: wave_won,
                                 });
+                            }
+                        } else if cfg.punch_token != 0
+                            && VspSyntheticFirewallPolicy::canonicalize_embedded_ip(from.ip())
+                                == expected_remote_ip
+                            && let Some((peer_tx, Some(peer_prflx))) =
+                                parse_stun_binding_request(&rbuf[..n])
+                            && peer_prflx.punch_token == cfg.punch_token
+                            && peer_prflx.role == 1
+                        {
+                            // Simultaneous-open or Symmetric-Host hit: echo `0x0101` AND probe `from`
+                            // directly so round-trip `0x0101` confirms full bidirectional NAT open!
+                            let mut resp =
+                                [0u8; VspTraversalPolicy::STUN_MAX_PRFLX_RESPONSE_BYTES];
+                            let echo = PrflxProbePayload {
+                                punch_token: cfg.punch_token,
+                                role: 0,
+                                flags: peer_prflx.flags | 0x80,
+                                wave_seq: peer_prflx.wave_seq,
+                            };
+                            let resp_len = encode_stun_binding_response_stack(
+                                &peer_tx,
+                                from,
+                                Some(echo),
+                                &mut resp,
+                            );
+                            let _ = pool[s_idx].send_to(&resp[..resp_len], from);
+                            if !sent_tx_ids.contains_key(&(s_idx, from)) {
+                                let mut confirm_tx = [0u8; 12];
+                                confirm_tx[0..8]
+                                    .copy_from_slice(&(cfg.punch_token ^ 0xA5A5_5A5A).to_be_bytes());
+                                confirm_tx[8..10].copy_from_slice(&from.port().to_be_bytes());
+                                confirm_tx[10..12].copy_from_slice(&(s_idx as u16).to_be_bytes());
+                                let mut creq =
+                                    [0u8; VspTraversalPolicy::STUN_MAX_PRFLX_RESPONSE_BYTES];
+                                let clen = encode_vsp_zero_amp_stun_request_stack(
+                                    &confirm_tx,
+                                    PrflxProbePayload {
+                                        punch_token: cfg.punch_token,
+                                        role: 0,
+                                        flags: 1,
+                                        wave_seq: wave_u16,
+                                    },
+                                    &mut creq,
+                                );
+                                if pool[s_idx].send_to(&creq[..clen], from).is_ok() {
+                                    sent_tx_ids
+                                        .insert((s_idx, from), (confirm_tx, Instant::now(), wave_u16));
+                                }
                             }
                         }
                     }

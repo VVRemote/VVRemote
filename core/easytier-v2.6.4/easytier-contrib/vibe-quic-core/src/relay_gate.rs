@@ -92,6 +92,11 @@ impl RelayCircuitBreaker {
     }
 
     #[inline]
+    pub fn waiting_for_consent(&self) -> bool {
+        !self.is_single_session_relay_allowed() && self.is_metered_relay()
+    }
+
+    #[inline]
     pub fn is_metered_relay(&self) -> bool {
         matches!(self.link_class(), TransportLinkClass::MeteredRelay { .. })
     }
@@ -101,7 +106,7 @@ impl RelayCircuitBreaker {
         let clamped_cap = if max_relay_kbps == 0 {
             DEFAULT_RELAY_MAX_BITRATE_KBPS
         } else {
-            max_relay_kbps.clamp(1_500, 50_000)
+            max_relay_kbps.clamp(1_500, 250_000)
         };
         self.relay_max_bitrate_kbps
             .store(clamped_cap, Ordering::Release);

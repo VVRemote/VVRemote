@@ -323,6 +323,47 @@ pub fn is_connect_error_security_rejection(err: &str) -> bool {
         || lower.contains("status 403")
 }
 
+#[derive(Clone, Copy, Default)]
+struct RouteTierOverride {
+    has_override: bool,
+    width: u32,
+    height: u32,
+    follow_size: bool,
+    has_size: bool,
+    fps_x100: u32,
+    follow_rate: bool,
+    has_rate: bool,
+    bitrate_kbps: u32,
+}
+
+impl RouteTierOverride {
+    fn parse(v: &serde_json::Value) -> Self {
+        let Some(obj) = v.as_object() else {
+            return Self::default();
+        };
+        let follow_size = obj.get("followHostResolution").and_then(|x| x.as_bool()).unwrap_or(false);
+        let width = obj.get("width").and_then(|x| x.as_u64()).unwrap_or(0) as u32;
+        let height = obj.get("height").and_then(|x| x.as_u64()).unwrap_or(0) as u32;
+        let has_size = follow_size || (width >= 320 && height >= 240);
+        let follow_rate = obj.get("followHostFrameRate").and_then(|x| x.as_bool()).unwrap_or(false);
+        let fps_x100 = obj.get("fpsX100").and_then(|x| x.as_u64()).unwrap_or(0) as u32;
+        let has_rate = follow_rate || (1500..=24_000).contains(&fps_x100);
+        let bitrate_kbps = obj.get("bitrateKbps").and_then(|x| x.as_u64()).unwrap_or(0) as u32;
+        let has_bitrate = (1_500..=250_000).contains(&bitrate_kbps);
+        Self {
+            has_override: has_size || has_rate || has_bitrate,
+            width,
+            height,
+            follow_size,
+            has_size,
+            fps_x100,
+            follow_rate,
+            has_rate,
+            bitrate_kbps: if has_bitrate { bitrate_kbps } else { 0 },
+        }
+    }
+}
+
 #[unsafe(no_mangle)]
 #[allow(clippy::too_many_arguments)]
 pub unsafe extern "C" fn vibe_client_connect_and_launch_with_catalog(
@@ -368,6 +409,8 @@ pub unsafe extern "C" fn vibe_client_connect_and_launch_with_catalog(
         let mut local_cursor = true;
         let mut want_hdr = true;
         let mut allow_single_session_relay = false;
+        let mut p2p_tier = RouteTierOverride::default();
+        let mut relay_tier = RouteTierOverride::default();
         let mut preferred = 0;
         let mut catalog = match cstr_to_string(catalog_json) {
             Some(raw) if !raw.trim().is_empty() => {
@@ -376,6 +419,8 @@ pub unsafe extern "C" fn vibe_client_connect_and_launch_with_catalog(
                     want_mic = options["requestMicUplink"].as_bool().unwrap_or(true);
                     want_hdr = options["requestHdr10"].as_bool().unwrap_or(true);
                     allow_single_session_relay = options["allowSingleSessionRelay"].as_bool().unwrap_or(false);
+                    p2p_tier = RouteTierOverride::parse(&options["p2pProfile"]);
+                    relay_tier = RouteTierOverride::parse(&options["relayProfile"]);
                     preferred = match options["preferredCodec"].as_str() {
                         Some("av1") => crate::media_caps::CODEC_AV1,
                         Some("hevc") => CODEC_HEVC,
@@ -433,6 +478,12 @@ pub unsafe extern "C" fn vibe_client_connect_and_launch_with_catalog(
             critical: false,
             payload: vec![audio_output_mode],
         });
+        if app_id != 0 {
+            catalog.extensions.push(crate::media_caps::CapabilityExtension {
+                namespace_uri: crate::network_debug::URI.into(),
+                version: 1, critical: false, payload: Vec::new(),
+            });
+        }
         // An AVC-only sink must never fall back to HEVC when the desktop
         // dimensions or refresh rate exceed the advertised profile limits.
         let avc_only = !catalog.video_profiles.is_empty()
@@ -465,13 +516,53 @@ pub unsafe extern "C" fn vibe_client_connect_and_launch_with_catalog(
             track_id: 0,
             host_dpi_scale_percent: 0,
             allow_single_session_relay,
-            relay_max_bitrate_kbps: VspMigrationPolicy::DEFAULT_RELAY_CEILING_KBPS,
+            relay_max_bitrate_kbps: if relay_tier.bitrate_kbps > 0 {
+                relay_tier.bitrate_kbps
+            } else if allow_single_session_relay {
+                target_max_bitrate_kbps
+            } else {
+                VspMigrationPolicy::DEFAULT_RELAY_CEILING_KBPS
+            },
         };
         let (client, init_kbps) = match ffi_block_on(async {
             let mut client = crate::p2p_prewarm::connect_controller(&target, &cid, ed_pub).await?;
             let boot = client.fetch_bootstrap("").await?;
             let (w, h, rate) = (boot.desktop_width, boot.desktop_height, boot.desktop_fps_x100);
             client.host_display_mode = [w, h, rate];
+            let active_tier = crate::ffi_vsp_ext::live_path(&client)
+                .map_or(0, |(cost, ep)| crate::ffi_vsp_ext::classify_live_route_tier(cost, ep));
+            let tier_override = if active_tier >= 2 {
+                Some(relay_tier)
+            } else if active_tier == 1 || active_tier < 0 {
+                Some(p2p_tier)
+            } else {
+                None
+            };
+            if let Some(ov) = tier_override.filter(|o| o.has_override) {
+                if ov.has_size {
+                    follow_size = ov.follow_size;
+                    if !ov.follow_size {
+                        req.width = ov.width & !1;
+                        req.height = ov.height & !1;
+                    }
+                }
+                if ov.has_rate {
+                    follow_rate = ov.follow_rate;
+                    if !ov.follow_rate {
+                        req.fps_x100 = ov.fps_x100;
+                    }
+                }
+                if ov.bitrate_kbps > 0 {
+                    req.target_max_bitrate_kbps = ov.bitrate_kbps;
+                    req.min_floor_bitrate_kbps = (ov.bitrate_kbps / 12).max(1_500);
+                    if active_tier >= 2 {
+                        req.relay_max_bitrate_kbps = ov.bitrate_kbps;
+                    }
+                }
+            }
+            if active_tier >= 2 && allow_single_session_relay && relay_tier.bitrate_kbps == 0 {
+                req.relay_max_bitrate_kbps = req.target_max_bitrate_kbps;
+            }
             if follow_size && (320..=4096).contains(&w) && (240..=4096).contains(&h) {
                 req.width = w & !1;
                 req.height = h & !1;
@@ -513,7 +604,9 @@ pub unsafe extern "C" fn vibe_client_connect_and_launch_with_catalog(
             }
         }
         let h = NEXT_HANDLE_ID.fetch_add(1, Ordering::Relaxed);
-        CLIENTS.insert(h, Arc::new(client));
+        let client = Arc::new(client);
+        let _ = client.network_debug.owner.set(Arc::downgrade(&client));
+        CLIENTS.insert(h, client);
         h
     })
 }

@@ -158,6 +158,15 @@ text!(driver_digest, "Valve 官方清单中的 SHA-256 摘要无效", "Invalid S
 text!(driver_consent, "请先阅读版权与来源说明并手动确认后再开始下载安装", "Read and accept the copyright and source notice before installing.");
 text!(driver_platform, "仅 Windows 系统支持安装 Steam Streaming Speakers 虚拟声卡驱动", "Steam Streaming Speakers can only be installed on Windows.");
 text!(driver_detected(device), "本机已检测到可用虚拟声卡：{device}", "Virtual audio device detected · {device}");
+text!(update_busy, "串流进行中，请断开后再检查或安装更新", "Disconnect the active stream before updating.");
+text!(update_offline, "无法连接 GitHub Releases，请检查网络", "Could not reach GitHub Releases. Check your network.");
+text!(update_bad_url, "更新下载地址不在官方发布域名白名单内", "Update URL is outside the official GitHub Releases allowlist.");
+text!(update_bad_name, "安装包文件名校验未通过", "Invalid installer package filename.");
+text!(update_missing_sha256, "未找到该安装包对应的 SHA-256 校验值，已中止安装", "Missing official SHA-256 checksum for this package. Update aborted.");
+text!(update_sha256_mismatch, "安装包 SHA-256 校验未通过，已删除临时文件并中止安装", "SHA-256 checksum mismatch. Temporary package deleted and update aborted.");
+text!(update_download_failed, "下载更新安装包失败", "Failed to download the update package.");
+text!(update_launch_failed(e), "启动安装程序失败：{e}", "Could not launch the installer · {e}");
+text!(update_launched(name), "SHA-256 校验通过，已启动安装程序：{name}", "SHA-256 verified. Launched installer · {name}");
 text!(driver_stopped(e), "后台安装任务异常终止: {e}", "Background installation stopped · {e}");
 text!(driver_pending, "驱动文件已完成校验与注册，但系统尚未识别到虚拟声卡节点，请重启音频服务或电脑后重试", "The driver is registered. Restart the audio service or computer to detect the audio device.");
 text!(driver_workdir(e), "创建临时工作目录失败: {e}", "Could not create a temporary directory · {e}");

@@ -8,6 +8,7 @@
 
 use std::net::{IpAddr, SocketAddr, ToSocketAddrs, UdpSocket};
 use std::path::{Path, PathBuf};
+#[cfg(not(target_os = "linux"))]
 use std::process::Command;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
@@ -668,6 +669,35 @@ pub async fn upload_file_to_remote_host(
     }))
 }
 
+#[cfg(target_os = "linux")]
+fn choose_linux_paths(folder: bool, initial_dir: String) -> Vec<String> {
+    use gtk::prelude::*;
+    use gtk::{FileChooserAction, FileChooserNative, ResponseType};
+    let (send, recv) = std::sync::mpsc::sync_channel(1);
+    // Tauri owns GTK's main loop. Wait only on the existing blocking worker.
+    gtk::glib::idle_add_once(move || {
+        let (title, action) = if folder {
+            (crate::ui_language::download_dialog(), FileChooserAction::SelectFolder)
+        } else {
+            (crate::ui_language::upload_dialog(), FileChooserAction::Open)
+        };
+        let dialog = FileChooserNative::new(Some(title), None::<&gtk::Window>, action, None, None);
+        dialog.set_modal(true);
+        dialog.set_select_multiple(!folder);
+        if !initial_dir.is_empty() {
+            dialog.set_current_folder(&initial_dir);
+        }
+        let files = if dialog.run() == ResponseType::Accept {
+            dialog.filenames().into_iter().filter_map(|p| p.into_os_string().into_string().ok()).collect()
+        } else {
+            Vec::new()
+        };
+        dialog.destroy();
+        let _ = send.send(files);
+    });
+    recv.recv().unwrap_or_default()
+}
+
 pub async fn pick_native_folder_for_transfer() -> Option<PickedFileEntry> {
     let dir = pick_native_directory_dialog(String::new()).await?;
     let name = Path::new(&dir)
@@ -710,7 +740,9 @@ pub async fn pick_native_directory_dialog(initial_dir: String) -> Option<String>
             let s = String::from_utf8_lossy(&out.stdout).trim().to_string();
             (!s.is_empty()).then_some(s)
         }
-        #[cfg(not(windows))]
+        #[cfg(target_os = "linux")]
+        { choose_linux_paths(true, initial_dir).into_iter().next() }
+        #[cfg(not(any(windows, target_os = "linux")))]
         {
             let mut cmd = Command::new("zenity");
             cmd.args(["--file-selection", "--directory", "--title", crate::ui_language::download_dialog()]);
@@ -761,7 +793,9 @@ pub async fn pick_native_files_dialog() -> Vec<PickedFileEntry> {
                     })
                     .unwrap_or_default()
             }
-            #[cfg(not(windows))]
+            #[cfg(target_os = "linux")]
+            { choose_linux_paths(false, String::new()) }
+            #[cfg(not(any(windows, target_os = "linux")))]
             {
                 Command::new("zenity")
                     .args([

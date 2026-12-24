@@ -14,6 +14,8 @@ final class EasyTierNetworkRecovery {
         return initial ? 0 : ++generation;
     }
 
+    synchronized boolean pending() { return generation != recovered; }
+
     synchronized boolean claim(long expected) {
         if (generation == recovered || (expected != 0 && expected != generation)) return false;
         recovered = generation;

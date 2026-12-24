@@ -86,7 +86,11 @@ pub struct RawPeerPathSnapshot {
     pub route_kind: PeerRoute,
     #[serde(default)]
     pub cost: u8,
+    #[serde(default)]
+    pub overlay_cost: Option<u32>,
     pub rtt_us: Option<u64>,
+    #[serde(default)]
+    pub tunnel_proto: String,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -150,7 +154,8 @@ fn direct_wake_is_edge_triggered_and_does_not_follow_rtt_noise() {
     let table = |kind: PeerRoute, latency: u64| {
         let peer = RawPeerPathSnapshot {
             peer_id: 24, hostname: String::new(), virtual_ipv4: String::new(), ula_endpoint: String::new(),
-            route_kind: kind, link_kind: RawPeerLinkKind::MeteredRelay, cost: 2, rtt_us: Some(latency),
+            route_kind: kind, link_kind: RawPeerLinkKind::MeteredRelay, cost: 2, overlay_cost: Some(2), rtt_us: Some(latency),
+            tunnel_proto: String::new(),
         };
         TopologyCache {
             by_peer: HashMap::from([(24, peer.clone())]), ordered: vec![peer],
@@ -332,6 +337,7 @@ pub(crate) async fn build_topology_snapshot(
     );
     let routes = peer_manager.list_routes().await;
     let peer_map = peer_manager.get_peer_map();
+    let foreign_peer_map = peer_manager.get_foreign_network_client().get_peer_map();
     let direct_peers = peer_map.list_peers();
     let foreign_public: HashSet<u32> = peer_manager
         .get_foreign_network_client()
@@ -342,6 +348,15 @@ pub(crate) async fn build_topology_snapshot(
 
     let mut connected_server_count = foreign_public.len();
     let mut bootstrap_rtt_us = None::<u64>;
+    for &fpid in &foreign_public {
+        if let Some(fconns) = foreign_peer_map.list_peer_conns(fpid).await {
+            for fc in fconns.into_iter().filter(|c| !c.is_closed) {
+                if let Some(us) = fc.stats.as_ref().map(|s| s.latency_us).filter(|&u| u > 0) {
+                    bootstrap_rtt_us = Some(bootstrap_rtt_us.map_or(us, |cur| cur.min(us)));
+                }
+            }
+        }
+    }
     let mut pending_bootstrap = false;
     let mut synchronized_bootstrap = false;
     let mut pending_websocket = None;
@@ -394,15 +409,22 @@ pub(crate) async fn build_topology_snapshot(
         let mut seed_link = false;
         let mut websocket_seed = false;
         let mut has_active_direct_udp = false;
+        let mut best_non_udp_proto = String::new();
         let (mut best_udp_rtt_us, mut best_any_rtt_us) = (None::<u64>, None::<u64>);
         if let Some(conns) = peer_map.list_peer_conns(peer_id).await {
             for conn in conns.into_iter().filter(|c| !c.is_closed) {
                 connected = true;
                 let rtt = conn.stats.as_ref().map(|s| s.latency_us).filter(|&u| u > 0);
+                let Some(tunnel) = conn.tunnel.as_ref() else {
+                    if let Some(us) = rtt {
+                        best_any_rtt_us = Some(best_any_rtt_us.map_or(us, |cur| cur.min(us)));
+                    }
+                    continue;
+                };
+                let is_better_any = rtt.is_some_and(|us| best_any_rtt_us.is_none_or(|cur| us < cur));
                 if let Some(us) = rtt {
                     best_any_rtt_us = Some(best_any_rtt_us.map_or(us, |cur| cur.min(us)));
                 }
-                let Some(tunnel) = conn.tunnel.as_ref() else { continue };
                 let remote = tunnel.remote_addr.as_ref().map(|u| u.url.as_str());
                 if conn.is_client && configured.iter().any(|p| Some(p.uri.as_str()) == remote) {
                     seed_link = true;
@@ -421,6 +443,10 @@ pub(crate) async fn build_topology_snapshot(
                     if let Some(us) = rtt {
                         best_udp_rtt_us = Some(best_udp_rtt_us.map_or(us, |cur| cur.min(us)));
                     }
+                } else if !tunnel.tunnel_type.is_empty()
+                    && (best_non_udp_proto.is_empty() || is_better_any)
+                {
+                    best_non_udp_proto = tunnel.tunnel_type.to_ascii_lowercase();
                 }
             }
         }
@@ -429,9 +455,9 @@ pub(crate) async fn build_topology_snapshot(
             pending_bootstrap |= route_opt.is_none();
             synchronized_bootstrap |= route_opt.is_some();
         }
-        // A connected WSS seed can answer transport pings for minutes without
-        // ever advertising a route. Do not mint a computer address from that link.
-        if websocket_seed || (!has_active_direct_udp && (seed_link || route_opt.is_none())) {
+        // A connected WSS seed is a bootstrap/relay server rather than a desktop host,
+        // and any non-UDP peer without a synchronized route must not mint a computer address yet.
+        if (!has_active_direct_udp && route_opt.is_none()) || websocket_seed {
             continue;
         }
         let hostname = route_opt
@@ -472,14 +498,44 @@ pub(crate) async fn build_topology_snapshot(
 
         let route_is_multihop = route_opt.is_some_and(|r| r.cost >= 2
             || (r.next_hop_peer_id != 0 && r.next_hop_peer_id != peer_id));
-        let direct_hop = connected && route_opt.is_some_and(|r| r.cost == 1 && r.next_hop_peer_id == peer_id);
-        // A verified single-hop connection can also use a non-UDP tunnel.
-        // Merely knowing a peer's address is not evidence of a direct path.
-        let link_kind = if (has_active_direct_udp || direct_hop) && !route_is_multihop {
+        // Only verified single-hop UDP tunnels qualify for unmetered PunchedP2p video.
+        // Non-UDP tunnels (e.g. TCP/WS/WSS) suffer head-of-line blocking under QUIC.
+        let link_kind = if has_active_direct_udp && !route_is_multihop {
             RawPeerLinkKind::PunchedP2p
         } else {
             RawPeerLinkKind::MeteredRelay
         };
+        let mut tunnel_proto = if has_active_direct_udp && !route_is_multihop {
+            "udp".to_string()
+        } else if !best_non_udp_proto.is_empty() && !route_is_multihop {
+            best_non_udp_proto
+        } else if has_active_direct_udp {
+            "udp".to_string()
+        } else {
+            best_non_udp_proto
+        };
+        if tunnel_proto.is_empty()
+            && let Some(nh) = route_opt
+                .map(|r| r.next_hop_peer_id)
+                .filter(|&id| id != 0 && id != peer_id)
+        {
+            let nh_conns = match peer_map.list_peer_conns(nh).await {
+                Some(c) if !c.is_empty() => Some(c),
+                _ => foreign_peer_map.list_peer_conns(nh).await,
+            };
+            if let Some(nh_conns) = nh_conns {
+                for c in nh_conns.into_iter().filter(|c| !c.is_closed) {
+                    if let Some(t) = c.tunnel.as_ref().filter(|t| !t.tunnel_type.is_empty()) {
+                        let proto = t.tunnel_type.to_ascii_lowercase();
+                        let is_udp = proto == "udp";
+                        tunnel_proto = proto;
+                        if is_udp {
+                            break;
+                        }
+                    }
+                }
+            }
+        }
         let cost = match link_kind {
             RawPeerLinkKind::PunchedP2p => 1,
             RawPeerLinkKind::MeteredRelay => 2,
@@ -497,9 +553,11 @@ pub(crate) async fn build_topology_snapshot(
             ula_endpoint: ula_sa.to_string(),
             link_kind,
             route_kind: display_route(connected, if route_is_multihop { Some(2) }
-                else if has_active_direct_udp { Some(1) } else { route_opt.map(|r| r.cost) }),
+                else if has_active_direct_udp { Some(1) } else { Some(2) }),
             cost,
+            overlay_cost: route_opt.and_then(|r| u32::try_from(r.cost).ok()).filter(|&n| n > 0),
             rtt_us,
+            tunnel_proto,
         };
         by_peer.insert(peer_id, snap.clone());
         ordered.push(snap);

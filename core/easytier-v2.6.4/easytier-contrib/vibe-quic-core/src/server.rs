@@ -139,6 +139,7 @@ pub(crate) struct ServerClient {
     pub pubkey: [u8; 32],
     pub grant: DeviceGrant,
     pub media_session_id: AtomicU64,
+    pub last_rendezvous: Mutex<Option<Instant>>,
     pub primary_anchor: Mutex<Option<(u64, u32, Instant)>>,
     pub base_display_mode: AtomicU32,
     pub display_mode: AtomicU32,
@@ -166,6 +167,7 @@ impl ServerClient {
             pubkey,
             grant,
             media_session_id: AtomicU64::new(0),
+            last_rendezvous: Mutex::new(None),
             primary_anchor: Mutex::new(None),
             base_display_mode: AtomicU32::new(0),
             display_mode: AtomicU32::new(0),
@@ -235,6 +237,7 @@ pub struct VibeServerState {
     pub patch_enabled: AtomicBool,
     pub performance_options: AtomicU32,
     pub wire_observability_enabled: AtomicBool,
+    pub(crate) network_debug: crate::network_debug::HostDebug,
     pub observability_sample_interval: AtomicU32,
     pub client_has_decoded_frame: AtomicBool,
     pub client_last_decoded_frame_id: AtomicU32,
@@ -376,6 +379,7 @@ impl VibeServerState {
 
     pub fn check_and_handle_remote_addr_migration(&self, conn: &Connection) {
         let cur_remote = conn.remote_address();
+        let mut retired_ula_on_physical_breakout: Option<(u32, u8)> = None;
         let migrated = {
             let mut last_g = self.last_observed_remote_addr.write().unwrap();
             match *last_g {
@@ -395,6 +399,11 @@ impl VibeServerState {
                             true
                         }
                     } else {
+                        if let Some((prev_peer, prev_ep)) = decode_stateless_tunnel_ula(prev)
+                            && decode_stateless_tunnel_ula(cur_remote).is_none()
+                        {
+                            retired_ula_on_physical_breakout = Some((prev_peer, prev_ep));
+                        }
                         *last_g = Some(cur_remote);
                         true
                     }
@@ -408,6 +417,14 @@ impl VibeServerState {
         };
         if migrated {
             self.commit_remote_ula_epoch(cur_remote, true);
+            if let Some((prev_peer, prev_ep)) = retired_ula_on_physical_breakout {
+                let fenced_ep = VspEpochRingPolicy::next_tunnel_epoch(prev_ep);
+                self.hybrid_socket
+                    .commit_authenticated_peer_epoch(prev_peer, fenced_ep, true);
+            }
+            if let Some(next_link_class) = self.infer_migrated_link_class(cur_remote) {
+                let _ = self.relay_breaker.update_link_class(next_link_class);
+            }
             let new_gen = self.path_generation.fetch_add(1, Ordering::AcqRel) + 1;
             self.migration_baseline_path_responses
                 .store(conn.stats().frame_rx.path_response, Ordering::Release);
@@ -438,6 +455,33 @@ impl VibeServerState {
         } else {
             let _ = self.sync_migration_path_validation(conn);
         }
+    }
+
+    pub(crate) fn infer_migrated_link_class(
+        &self,
+        cur_remote: SocketAddr,
+    ) -> Option<crate::transport::TransportLinkClass> {
+        use crate::transport::TransportLinkClass;
+        let canon_ip = cur_remote.ip().to_canonical();
+        let tun_opt = self.hybrid_socket.tunnel_endpoint();
+        if let Some(peer_id) = decode_stateless_tunnel_ula(cur_remote)
+            .map(|(p, _)| p)
+            .or_else(|| tun_opt.as_ref().and_then(|t| t.resolve_virtual_ip(canon_ip)))
+        {
+            return tun_opt
+                .and_then(|t| t.classify_peer_link(peer_id))
+                .map(|(lc, _)| lc);
+        }
+        if crate::transport_ula::is_inproc_overlay_addr(
+            crate::transport_ula::unmap_v4_socket_addr(cur_remote),
+        ) {
+            return None;
+        }
+        Some(if crate::ffi_vsp_ext::is_physical_lan_peer(cur_remote) {
+            TransportLinkClass::DirectPhysical
+        } else {
+            TransportLinkClass::PunchedP2p
+        })
     }
 }
 
@@ -503,6 +547,7 @@ impl VibeQuicServer {
 
         let hybrid_socket = VibeHybridUdpSocket::bind_with_tunnel(bind_addr, 1, tunnel)
             .map_err(|e| format!("VibeHybridUdpSocket bind failed on {}: {}", bind_addr, e))?;
+        hybrid_socket.attach_pacing_handle(pacing_handle.clone());
         hybrid_socket.arm_prflx_host_identity(identity.ed25519_pubkey, 1, false);
         let local_addr = hybrid_socket.os_local_addr();
         let runtime =
@@ -561,6 +606,7 @@ impl VibeQuicServer {
             patch_enabled: AtomicBool::new(false),
             performance_options: AtomicU32::new(0),
             wire_observability_enabled: AtomicBool::new(false),
+            network_debug: Default::default(),
             observability_sample_interval: AtomicU32::new(1),
             client_has_decoded_frame: AtomicBool::new(false),
             client_last_decoded_frame_id: AtomicU32::new(0),

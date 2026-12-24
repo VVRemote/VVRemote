@@ -46,8 +46,14 @@ public final class StreamPrefContract {
     public static final String KEY_RESOLUTION = "list_resolution";
     public static final String KEY_FPS = "list_fps";
     public static final String FOLLOW_HOST = "host";
+    public static final String FOLLOW_LAN = "lan";
     public static final String KEY_BITRATE_KBPS = "seekbar_bitrate_kbps";
-    public static final String KEY_METERED_BITRATE_KBPS = "seekbar_metered_bitrate_kbps";
+    public static final String KEY_P2P_RESOLUTION = "vsp_p2p_resolution";
+    public static final String KEY_P2P_FPS = "vsp_p2p_fps";
+    public static final String KEY_P2P_BITRATE_KBPS = "vsp_p2p_bitrate_kbps";
+    public static final String KEY_RELAY_RESOLUTION = "vsp_relay_resolution";
+    public static final String KEY_RELAY_FPS = "vsp_relay_fps";
+    public static final String KEY_RELAY_BITRATE_KBPS = "vsp_relay_bitrate_kbps";
     public static final String KEY_FRAME_PACING = "frame_pacing";
     public static final String KEY_LOW_LATENCY_FRAME_BALANCE = "pref_low_latency_frame_balance";
     public static final String KEY_ULTRA_LOW_LATENCY = "checkbox_ultra_low_latency";
@@ -189,6 +195,9 @@ public final class StreamPrefContract {
     public static final String KEY_DEBUG_INFO = "pref_debug_info";
     public static final String KEY_SOFTWARE_RELEASE = "option_software_release";
     public static final String KEY_FOLLOW_UPDATE = "option_follow_update";
+    public static final String KEY_AUTO_CHECK_UPDATES = "checkbox_auto_check_updates";
+    public static final String KEY_IGNORED_UPDATE_VERSION = "ignored_update_version";
+    public static final String KEY_LAST_UPDATE_CHECK_MS = "last_update_check_epoch_ms";
 
     // Stored runtime state is separate from the values copied to a new device.
     public static final String KEY_ZOOM_SCALE = "number_zoom_scale";
@@ -204,6 +213,7 @@ public final class StreamPrefContract {
     public static final String KEY_TOMBSTONE_LAST_NOTIFIED = "LastNotifiedCrashCount";
 
     // Legacy migration keys
+    public static final String LEGACY_KEY_METERED_BITRATE = "seekbar_metered_bitrate_kbps";
     public static final String LEGACY_KEY_BITRATE = "seekbar_bitrate";
     public static final String LEGACY_KEY_RES_FPS = "list_resolution_fps";
     public static final String LEGACY_KEY_51_SURROUND = "checkbox_51_surround";
@@ -219,7 +229,12 @@ public final class StreamPrefContract {
         reg(m, KEY_RESOLUTION, ValType.STRING, PrefScope.PROFILEABLE, "1280x720");
         reg(m, KEY_FPS, ValType.STRING, PrefScope.PROFILEABLE, "60");
         reg(m, KEY_BITRATE_KBPS, ValType.INT, PrefScope.PROFILEABLE, 0);
-        reg(m, KEY_METERED_BITRATE_KBPS, ValType.INT, PrefScope.PROFILEABLE, 0);
+        reg(m, KEY_P2P_RESOLUTION, ValType.STRING, PrefScope.PROFILEABLE, FOLLOW_LAN);
+        reg(m, KEY_P2P_FPS, ValType.STRING, PrefScope.PROFILEABLE, FOLLOW_LAN);
+        reg(m, KEY_P2P_BITRATE_KBPS, ValType.INT, PrefScope.PROFILEABLE, 0);
+        reg(m, KEY_RELAY_RESOLUTION, ValType.STRING, PrefScope.PROFILEABLE, FOLLOW_LAN);
+        reg(m, KEY_RELAY_FPS, ValType.STRING, PrefScope.PROFILEABLE, FOLLOW_LAN);
+        reg(m, KEY_RELAY_BITRATE_KBPS, ValType.INT, PrefScope.PROFILEABLE, 0);
         reg(m, KEY_FRAME_PACING, ValType.STRING, PrefScope.PROFILEABLE, "latency");
         reg(m, KEY_LOW_LATENCY_FRAME_BALANCE, ValType.BOOLEAN, PrefScope.PROFILEABLE, false);
         reg(m, KEY_ULTRA_LOW_LATENCY, ValType.BOOLEAN, PrefScope.PROFILEABLE, false);
@@ -372,6 +387,7 @@ public final class StreamPrefContract {
         reg(m, KEY_DEBUG_INFO, ValType.ACTION_ONLY, PrefScope.GLOBAL_SETTING, null);
         reg(m, KEY_SOFTWARE_RELEASE, ValType.ACTION_ONLY, PrefScope.GLOBAL_SETTING, null);
         reg(m, KEY_FOLLOW_UPDATE, ValType.ACTION_ONLY, PrefScope.GLOBAL_SETTING, null);
+        reg(m, KEY_AUTO_CHECK_UPDATES, ValType.BOOLEAN, PrefScope.GLOBAL_SETTING, true);
 
         // Per-device zoom and pan state and global notification runtime key
         reg(m, KEY_ZOOM_SCALE, ValType.FLOAT, PrefScope.PROFILEABLE, 1.0f);
@@ -383,6 +399,8 @@ public final class StreamPrefContract {
         reg(m, KEY_VIBE_NIGHT_MODE, ValType.INT, PrefScope.RUNTIME_STATE, -1);
         reg(m, KEY_TOMBSTONE_CRASH_COUNT, ValType.INT, PrefScope.RUNTIME_STATE, 0);
         reg(m, KEY_TOMBSTONE_LAST_NOTIFIED, ValType.INT, PrefScope.RUNTIME_STATE, 0);
+        reg(m, KEY_IGNORED_UPDATE_VERSION, ValType.STRING, PrefScope.RUNTIME_STATE, "");
+        reg(m, KEY_LAST_UPDATE_CHECK_MS, ValType.LONG, PrefScope.RUNTIME_STATE, 0L);
 
         REGISTRY = Collections.unmodifiableMap(m);
     }

@@ -18,15 +18,16 @@ use crate::gcc::LossRecoveryAction;
 use crate::observability::{SetObservabilityConfig, SetObservabilityResponse};
 use crate::protocol::{
     FRAME_BOOTSTRAP_REQUEST, FRAME_BOOTSTRAP_RESPONSE, FRAME_INPUT_KEY_SYNC,
-    FRAME_PRESENCE_PUSH_EVENT, FRAME_RECONFIGURE_SESSION_REQUEST,
-    FRAME_RECONFIGURE_SESSION_RESPONSE, FRAME_SESSION_CONTROL, FRAME_SET_OBSERVABILITY_CONFIG,
-    FRAME_SET_OBSERVABILITY_RESPONSE, FRAME_SET_RELAY_POLICY, FRAME_SET_RELAY_POLICY_RESPONSE,
-    FRAME_START_SESSION_REQUEST, FRAME_START_SESSION_RESPONSE, GetHostBootstrapRequest,
-    GetHostBootstrapResponse, HostPresencePushEvent, KeyStateSyncMessage, NOTICE_CLIENT_TEARDOWN,
-    NOTICE_DESKTOP_IDLE_STATE, NOTICE_PATH_MIGRATED, NOTICE_SET_PRIVACY_CURTAIN,
-    NOTICE_UPDATE_MAX_BITRATE, PERM_CLIPBOARD, PERM_FILE, PERM_IME, PERM_INPUT, PERM_LAUNCH,
-    PERM_PRESENCE, ReconfigureSessionRequest, ReconfigureSessionResponse, SessionControlNotice, SetRelayPolicyMessage,
-    SetRelayPolicyResponse, StartSessionRequest, StartSessionResponse, read_control_frame_after_head,
+    FRAME_P2P_RENDEZVOUS_REQUEST, FRAME_P2P_RENDEZVOUS_RESPONSE, FRAME_PRESENCE_PUSH_EVENT,
+    FRAME_RECONFIGURE_SESSION_REQUEST, FRAME_RECONFIGURE_SESSION_RESPONSE, FRAME_SESSION_CONTROL,
+    FRAME_SET_OBSERVABILITY_CONFIG, FRAME_SET_OBSERVABILITY_RESPONSE, FRAME_SET_RELAY_POLICY,
+    FRAME_SET_RELAY_POLICY_RESPONSE, FRAME_START_SESSION_REQUEST, FRAME_START_SESSION_RESPONSE,
+    GetHostBootstrapRequest, GetHostBootstrapResponse, HostPresencePushEvent, KeyStateSyncMessage,
+    NOTICE_CLIENT_TEARDOWN, NOTICE_DESKTOP_IDLE_STATE, NOTICE_PATH_MIGRATED,
+    NOTICE_SET_PRIVACY_CURTAIN, NOTICE_UPDATE_MAX_BITRATE, P2pRendezvousRequest, PERM_CLIPBOARD,
+    PERM_FILE, PERM_IME, PERM_INPUT, PERM_LAUNCH, PERM_PRESENCE, ReconfigureSessionRequest,
+    ReconfigureSessionResponse, SessionControlNotice, SetRelayPolicyMessage, SetRelayPolicyResponse,
+    StartSessionRequest, StartSessionResponse, read_control_frame_after_head,
     read_control_frame_raw, write_control_frame,
 };
 use crate::relay_gate::legacy_hops_indicator;
@@ -238,6 +239,8 @@ impl VibeQuicServer {
                     let req = StartSessionRequest::decode(raw).map_err(|e| e.to_string())?;
                     // App 0 is the NV sidecar. Only a real launch may start desktop capture.
                     let launch_video = req.app_id != 0;
+                    let duplex_debug = req.client_media_catalog.as_ref().is_some_and(|catalog|
+                        catalog.extensions.iter().any(|e| e.namespace_uri == crate::network_debug::URI && e.version == 1));
                     let requested_size = (req.width,req.height);
                     let offer = crate::experiment_control::Offer::from_request(&req);
                     let display_controls = state.bootstrap.read().unwrap().capabilities.virtual_display_capable;
@@ -357,6 +360,8 @@ impl VibeQuicServer {
                             client.experiments.begin(offer, &resp);
                             client.patches.start(if resp.desktop_patches { resp.session_id } else { 0 });
                             client.media_session_id.store(resp.session_id, Ordering::Release);
+                            crate::network_debug::HostDebug::begin(&state, conn, resp.session_id,
+                                duplex_debug, resp.wire_observability_active);
                         } else {
                             return Err("session superseded or permission revoked".into());
                         }
@@ -480,19 +485,13 @@ impl VibeQuicServer {
                 }
                 FRAME_SET_OBSERVABILITY_CONFIG => {
                     let cfg = SetObservabilityConfig::decode(raw).map_err(|e| e.to_string())?;
-                    if !state.streaming_client().is_some_and(|c| c.conn.stable_id() == conn.stable_id()) {
-                        let off = SetObservabilityResponse { wire_timestamps_active: false,
-                            effective_sample_interval_frames: 0 };
+                    let interval = cfg.sample_interval_frames.max(1);
+                    if !crate::network_debug::set_if_current(&state, Some(conn.stable_id()), None,
+                            cfg.enable_wire_timestamps, interval) {
+                        let off = SetObservabilityResponse { wire_timestamps_active: false, effective_sample_interval_frames: 0 };
                         write_control_frame(send, FRAME_SET_OBSERVABILITY_RESPONSE, &off).await?;
                         continue;
                     }
-                    let interval = cfg.sample_interval_frames.max(1);
-                    state
-                        .observability_sample_interval
-                        .store(interval, Ordering::Release);
-                    state
-                        .wire_observability_enabled
-                        .store(cfg.enable_wire_timestamps, Ordering::Release);
                     let resp = SetObservabilityResponse {
                         wire_timestamps_active: cfg.enable_wire_timestamps,
                         effective_sample_interval_frames: interval,
@@ -517,9 +516,17 @@ impl VibeQuicServer {
                 }
                 FRAME_SET_RELAY_POLICY => {
                     let pol = SetRelayPolicyMessage::decode(raw).map_err(|e| e.to_string())?;
-                    state
-                        .relay_breaker
-                        .set_relay_policy(pol.allow_single_session_relay, pol.relay_max_bitrate_kbps);
+                    // A status query or a stale handle must not authorize another controller's media.
+                    {
+                        let owners = state.active_connection.read().unwrap();
+                        let Some(_) = owners.as_ref().filter(|owner|
+                            owner.conn.stable_id() == conn.stable_id()
+                            && owner.media_session_id.load(Ordering::Acquire) != 0
+                            && owner.permissions(&state) & PERM_LAUNCH != 0)
+                        else { return Err("no active video session".into()); };
+                        state.relay_breaker.set_relay_policy(
+                            pol.allow_single_session_relay, pol.relay_max_bitrate_kbps);
+                    }
                     let cap = state.relay_breaker.effective_bitrate_cap_kbps();
                     let decision = {
                         let mut gcc = state.gcc.lock().unwrap();
@@ -542,12 +549,30 @@ impl VibeQuicServer {
                     };
                     write_control_frame(send, FRAME_SET_RELAY_POLICY_RESPONSE, &resp).await?;
                 }
+                FRAME_P2P_RENDEZVOUS_REQUEST if (grant.permissions_mask & PERM_LAUNCH) != 0 => {
+                    let req = P2pRendezvousRequest::decode(raw).map_err(|e| e.to_string())?;
+                    let resp =
+                        crate::nat_rendezvous::handle_server_p2p_rendezvous(&state, conn, req)
+                            .await;
+                    write_control_frame(send, FRAME_P2P_RENDEZVOUS_RESPONSE, &resp).await?;
+                }
                 FRAME_SESSION_CONTROL => {
                     let notice = SessionControlNotice::decode(raw).map_err(|e| e.to_string())?;
                     match notice.kind {
                         NOTICE_UPDATE_MAX_BITRATE if notice.target_max_bitrate_kbps > 0 => {
+                            if state.relay_breaker.is_single_session_relay_allowed()
+                                && state.relay_breaker.is_metered_relay()
+                            {
+                                state
+                                    .relay_breaker
+                                    .set_relay_policy(true, notice.target_max_bitrate_kbps);
+                            }
+                            let relay_cap = state.relay_breaker.effective_bitrate_cap_kbps();
                             let decision = {
                                 let mut gcc = state.gcc.lock().unwrap();
+                                if state.relay_breaker.is_metered_relay() {
+                                    gcc.set_relay_bitrate_cap(relay_cap);
+                                }
                                 gcc.set_target_max_bitrate_kbps(notice.target_max_bitrate_kbps);
                                 gcc.current_decision(LossRecoveryAction::None)
                             };
@@ -564,6 +589,7 @@ impl VibeQuicServer {
                             state.gcc.lock().unwrap().notify_desktop_idle(is_idle);
                         }
                         NOTICE_PATH_MIGRATED => {
+                            state.check_and_handle_remote_addr_migration(conn);
                             let cap = state.relay_breaker.effective_bitrate_cap_kbps();
                             let rtt_us = conn.rtt().as_micros() as u64;
                             state

@@ -167,8 +167,6 @@
     <string name="summary_fps_list">Augmentez pour un flux vidéo plus fluide. Diminuez pour de meilleures performances sur les appareils bas de gamme.</string>
     <string name="title_seekbar_bitrate">Débit vidéo</string>
     <string name="summary_seekbar_bitrate">Augmentez-le pour une meilleure qualité d\'image. Diminuez-le pour améliorer les performances sur les connexions plus lentes.</string>
-    <string name="title_seekbar_metered_bitrate">Débit vidéo sur les réseaux limités</string>
-    <string name="summary_seekbar_metered_bitrate">La valeur 0 reprend le débit vidéo normal. Les autres valeurs concernent uniquement les réseaux facturés au volume.</string>
     <string name="suffix_seekbar_bitrate_mbps">Mbps</string>
     <string name="title_resolution_scale_factor">Facteur d\'échelle de la résolution</string>
     <string name="summary_resolution_scale_factor" formatted="false">La résolution de l\'écran virtuel demandée côté serveur sera multipliée par ce facteur. Le streaming résolution ne sera pas affecté.\nPar exemple, 120 % transformera 2000x1000 en 2400x1200.\nL\'utilisation d\'un facteur d\'échelle plus élevé améliorera la qualité de l\'image pour certains jeux.\nNécessite Apollo pour prendre effet.</string>

@@ -37,16 +37,16 @@ final class VibeDirectPathBootstrapper {
     private EasyTierController tunnel;
     private EasyTierController.StreamSessionHandle tunnelSession;
     private volatile boolean allowRelay;
+    void rememberGrant(boolean allowed) { allowRelay = allowed; }
+    boolean relayGranted() { return allowRelay; }
     private boolean closed;
 
     String prepareLaunch(Context context, String endpoint, String catalog) {
         String host = VibeNetworkPolicy.extractBareHostFromEndpoint(endpoint);
         EasyTierController et = EasyTierController.getInstance(context);
-        if (!et.isActiveManagedTunnelHost(host) && !host.startsWith("10.144.")) return catalog;
+        if (!et.isActiveManagedTunnelHost(host) && !host.startsWith("10.144.") && !host.startsWith("10.126.")) return catalog;
         if (tunnelSession == null) {
-            com.limelight.easytier.EasyTierConfig cfg = et.getConfig();
-            boolean requested = cfg.enabled && cfg.hasRelayServer() && (et.isRelayOnlyOnce()
-                    || cfg.transportPolicy == com.limelight.easytier.EasyTierConfig.POLICY_FORCE_RELAY);
+            boolean requested = et.getConfig().hasRelayServer() && (et.isRelayOnlyOnce() || useRelayTunnel(context, endpoint));
             EasyTierController.StreamSessionHandle token = et.onTunnelStreamStarted(host);
             synchronized (this) {
                 if (closed || tunnelSession != null) {
@@ -55,10 +55,10 @@ final class VibeDirectPathBootstrapper {
                 }
                 tunnel = et;
                 tunnelSession = token;
-                allowRelay = requested;
+                allowRelay |= requested;
             }
         }
-        if (!allowRelay) return catalog;
+        if (!allowRelay || !et.getConfig().hasRelayServer()) return catalog;
         com.google.gson.JsonObject options = com.google.gson.JsonParser.parseString(catalog).getAsJsonObject();
         options.addProperty("allowSingleSessionRelay", true);
         return options.toString();
@@ -120,6 +120,7 @@ final class VibeDirectPathBootstrapper {
         this.pinnedServerPubKeyHex = serverEd25519Hex;
         String mesh = meshEndpoint;
         this.baselineFallbackEndpoint = mesh.isEmpty() ? initialEndpoint : mesh;
+        if (useRelayTunnel(context, baselineFallbackEndpoint)) return baselineFallbackEndpoint;
 
         List<String> lanHints = this.lanOrPublicIpv6Hints;
         List<String> wanHints = this.gatewayMappedWanHints;
@@ -157,9 +158,37 @@ final class VibeDirectPathBootstrapper {
             @NonNull VibeDirectRaceCoordinator racer,
             @NonNull String currentEndpoint
     ) {
+        return resolveHandoverEndpoint(context, racer, currentEndpoint, 0L);
+    }
+
+    @NonNull
+    String resolveHandoverEndpoint(
+            @NonNull Context context,
+            @NonNull VibeDirectRaceCoordinator racer,
+            @NonNull String currentEndpoint,
+            long activeVspClientHandle
+    ) {
+        if (useRelayTunnel(context, baselineFallbackEndpoint)) return baselineFallbackEndpoint;
         String serverHex = this.pinnedServerPubKeyHex;
         List<String> lanHints = this.lanOrPublicIpv6Hints;
         List<String> wanHints = this.gatewayMappedWanHints;
+        if (activeVspClientHandle > 0L) {
+            VspStreamRoute live = VspStreamRoute.read(activeVspClientHandle);
+            if (live != null && live.kind == VspStreamRoute.DIRECT
+                    && !isTunnelOrLoopbackEndpoint(context, live.endpoint)) {
+                if (VibeHostDiscoveryBridge.isStrictPhysicalLanHost(live.endpoint)) {
+                    List<String> mergedLan = new ArrayList<>(lanHints.size() + 1);
+                    mergedLan.add(live.endpoint);
+                    mergedLan.addAll(lanHints);
+                    lanHints = mergedLan;
+                } else {
+                    List<String> mergedWan = new ArrayList<>(wanHints.size() + 1);
+                    mergedWan.add(live.endpoint);
+                    mergedWan.addAll(wanHints);
+                    wanHints = mergedWan;
+                }
+            }
+        }
         if (serverHex.isEmpty()) return currentEndpoint;
         String fallback = this.baselineFallbackEndpoint;
         String portRef = !fallback.isEmpty() ? fallback : currentEndpoint;
@@ -202,12 +231,24 @@ final class VibeDirectPathBootstrapper {
         return "";
     }
 
+    private static boolean useRelayTunnel(@Nullable Context context, String endpoint) {
+        if (context == null || endpoint.isEmpty()) return false;
+        String host = VibeNetworkPolicy.extractBareHostFromEndpoint(endpoint);
+        EasyTierController et = EasyTierController.getInstance(context);
+        if (!et.isActiveManagedTunnelHost(host) && !host.startsWith("10.144.") && !host.startsWith("10.126.")) {
+            return false;
+        }
+        com.limelight.easytier.EasyTierConfig cfg = et.getConfig();
+        return cfg.enabled && cfg.hasRelayServer() && !et.isRelayOnlyOnce()
+                && cfg.transportPolicy == com.limelight.easytier.EasyTierConfig.POLICY_FORCE_RELAY;
+    }
+
     private static boolean isTunnelOrLoopbackEndpoint(
             @Nullable Context context,
             @NonNull String endpoint
     ) {
         String bare = VibeNetworkPolicy.extractBareHostFromEndpoint(endpoint);
-        if (bare.startsWith("10.144.") || bare.isEmpty()
+        if (bare.startsWith("10.144.") || bare.startsWith("10.126.") || bare.isEmpty()
                 || NetHelper.isLoopbackOrUnspecifiedOrMulticastHost(bare)
                 || VibeNetworkPolicy.isOsForbiddenSyntheticEndpoint(bare)
                 || VibeNetworkPolicy.isClashFakeIpTunCompatIpv4(bare)) {

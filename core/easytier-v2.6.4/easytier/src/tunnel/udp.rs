@@ -7,6 +7,7 @@
 mod connector;
 mod socket_df;
 mod socket_io;
+pub(crate) use socket_df::configure_udp_socket_df;
 #[cfg(test)]
 mod tests;
 
@@ -45,7 +46,6 @@ use crate::{
 };
 
 pub use connector::UdpTunnelConnector;
-pub use socket_df::configure_udp_socket_df;
 pub use socket_io::{
     MAX_TRANSIENT_NIC_RECV_RETRIES, UDP_TRANSIENT_NIC_BACKOFF, is_transient_nic_udp_recv_error,
     is_transient_udp_recv_error, new_hole_punch_packet, new_v4_hole_punch_packet,
@@ -58,6 +58,24 @@ use socket_io::{
 };
 
 pub const UDP_DATA_MTU: usize = 2000;
+const UDP_SOCKET_RECV_BUF_CANDIDATES: [usize; 3] = [2 * 1024 * 1024, 1024 * 1024, 512 * 1024];
+const UDP_SOCKET_SEND_BUF_CANDIDATES: [usize; 2] = [1024 * 1024, 512 * 1024];
+
+/// Expands kernel `SO_RCVBUF` (`2 MiB`) and `SO_SNDBUF` (`1 MiB`) on EasyTier UDP tunnel sockets
+/// so multi-shard VSP/1 video bursts do not overflow the OS default `64 KiB` socket queue.
+pub fn configure_udp_socket_buffers(socket: &UdpSocket) {
+    let sock_ref = socket2::SockRef::from(socket);
+    for &target in &UDP_SOCKET_RECV_BUF_CANDIDATES {
+        if sock_ref.set_recv_buffer_size(target).is_ok() {
+            break;
+        }
+    }
+    for &target in &UDP_SOCKET_SEND_BUF_CANDIDATES {
+        if sock_ref.set_send_buffer_size(target).is_ok() {
+            break;
+        }
+    }
+}
 
 pub(super) type UdpCloseEventSender = UnboundedSender<(SocketAddr, Option<TunnelError>)>;
 type UdpCloseEventReceiver = UnboundedReceiver<(SocketAddr, Option<TunnelError>)>;
@@ -166,8 +184,8 @@ impl UdpTunnelListenerData {
             return;
         }
 
-        let ring_for_send_udp = Arc::new(RingTunnel::new(128));
-        let ring_for_recv_udp = Arc::new(RingTunnel::new(128));
+        let ring_for_send_udp = Arc::new(RingTunnel::new(1024));
+        let ring_for_recv_udp = Arc::new(RingTunnel::new(1024));
         tracing::debug!(
             ?ring_for_send_udp,
             ?ring_for_recv_udp,

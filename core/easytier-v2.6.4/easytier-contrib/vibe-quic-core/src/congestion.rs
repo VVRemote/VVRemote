@@ -16,6 +16,7 @@ use crate::net_policy::{VspMigrationPolicy, VspMtuPolicy, VspScreamPacingPolicy}
 
 pub const QUIC_MIN_SAFE_MTU: u16 = VspMtuPolicy::QUIC_MIN_SAFE_MTU;
 pub const QUIC_MAX_DPLPMTUD_UPPER_BOUND: u16 = VspMtuPolicy::QUIC_MAX_DPLPMTUD_UPPER_BOUND;
+pub const QUIC_OVERLAY_DPLPMTUD_UPPER_BOUND: u16 = VspMtuPolicy::QUIC_OVERLAY_DPLPMTUD_UPPER_BOUND;
 pub const VSP_QUIC_CID_LEN: usize = VspMtuPolicy::VSP_QUIC_CID_LEN;
 pub const MAX_CONCURRENT_UNI_STREAMS: u32 = 256;
 pub const MIN_CWND_BYTES: u64 = 64 * 1024;
@@ -536,10 +537,14 @@ impl ControllerFactory for VibePacedCeilingFactory {
 }
 
 pub fn build_vsp_transport_config(
-    _mtu_hint: PathMtuClass,
+    mtu_hint: PathMtuClass,
     keep_alive: KeepAliveTier,
     pacing: Arc<SharedGccPacingHandle>,
 ) -> Arc<TransportConfig> {
+    let pmtud_upper = match mtu_hint {
+        PathMtuClass::DirectLan => QUIC_MAX_DPLPMTUD_UPPER_BOUND,
+        PathMtuClass::OverlayTunnel => QUIC_OVERLAY_DPLPMTUD_UPPER_BOUND,
+    };
     let mut tc = TransportConfig::default();
     tc.max_concurrent_bidi_streams(VarInt::from_u32(64));
     tc.max_concurrent_uni_streams(VarInt::from_u32(MAX_CONCURRENT_UNI_STREAMS));
@@ -552,7 +557,7 @@ pub fn build_vsp_transport_config(
     tc.initial_mtu(QUIC_MIN_SAFE_MTU);
     tc.min_mtu(QUIC_MIN_SAFE_MTU);
     let mut pmtud = MtuDiscoveryConfig::default();
-    pmtud.upper_bound(QUIC_MAX_DPLPMTUD_UPPER_BOUND);
+    pmtud.upper_bound(pmtud_upper);
     tc.mtu_discovery_config(Some(pmtud));
 
     let (ping_secs, idle_secs) = match keep_alive {
@@ -572,9 +577,13 @@ pub fn build_vsp_transport_config(
     Arc::new(tc)
 }
 
-pub fn build_vsp_endpoint_config(_mtu_hint: PathMtuClass) -> EndpointConfig {
+pub fn build_vsp_endpoint_config(mtu_hint: PathMtuClass) -> EndpointConfig {
+    let pmtud_upper = match mtu_hint {
+        PathMtuClass::DirectLan => QUIC_MAX_DPLPMTUD_UPPER_BOUND,
+        PathMtuClass::OverlayTunnel => QUIC_OVERLAY_DPLPMTUD_UPPER_BOUND,
+    };
     let mut cfg = EndpointConfig::default();
-    let _ = cfg.max_udp_payload_size(QUIC_MAX_DPLPMTUD_UPPER_BOUND);
+    let _ = cfg.max_udp_payload_size(pmtud_upper);
     cfg.cid_generator(|| Box::new(quinn_proto::RandomConnectionIdGenerator::new(VSP_QUIC_CID_LEN)));
     cfg
 }

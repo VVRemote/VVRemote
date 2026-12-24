@@ -84,4 +84,9 @@
     <string name="perf_hud_lite_fps_kv">FPS: %1$s</string>
     <string name="debug_export_diagnostics">Export Diagnostic Report</string>
     <string name="debug_diagnostics_copied">Diagnostic report copied to clipboard</string>
+    <string name="sidebar_bitrate_p2p">P2P Bitrate</string>
+    <string name="sidebar_bitrate_relay">Relay Bitrate</string>
+    <string name="sidebar_bitrate_follow_lan">Bitrate · LAN</string>
+    <string name="sidebar_route_save_tier_hint">Saved only to %1$s settings. LAN settings remain unchanged.</string>
+    <string name="sidebar_follow_lan_bitrate_chip">Follow LAN bitrate (%1$s Mbps)</string>
 </resources>

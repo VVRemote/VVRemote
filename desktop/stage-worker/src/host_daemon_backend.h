@@ -29,6 +29,7 @@
 #include "host_video_encoder.h"
 #include "host_experiments.h"
 #include "host_easytier_rpc.h"
+#include "host_network_debug.h"
 #include "host_interaction.h"
 #include "src/easytier/easytier_runtime.h"
 #include "src/vibe_quic/vibe_quic_ffi.h"
@@ -493,6 +494,7 @@ namespace vibe::host_daemon {
     }
 
     std::optional<nlohmann::json> dispatch_custom_rpc(const std::string &method, const nlohmann::json &params) override {
+      if (method == "host.network_debug") return network_debug_rpc(params);
       if (method == "host.get_diagnostics") {
         std::string cap_backend, enc_name;
         {

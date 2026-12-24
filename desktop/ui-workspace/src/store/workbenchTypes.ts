@@ -36,10 +36,26 @@ export interface DeviceSubViewState {
   deviceId: string | null;
 }
 
+export type TierResolutionChoice =
+  | 'lan'
+  | '3840x2160'
+  | '2560x1440'
+  | '1920x1080'
+  | '1280x720'
+  | 'native'
+  | 'host';
+export type TierFpsChoice = -1 | 0 | 30 | 60 | 90 | 120 | 144 | 165 | 240;
+
 export interface StreamPresetState {
   resolution: '3840x2160' | '2560x1440' | '1920x1080' | '1280x720' | 'native' | 'host';
   fps: 0 | 30 | 60 | 90 | 120 | 144 | 165 | 240;
   bitrateKbps: number;
+  p2pResolution: TierResolutionChoice;
+  p2pFps: TierFpsChoice;
+  p2pBitrateKbps: number;
+  relayResolution: TierResolutionChoice;
+  relayFps: TierFpsChoice;
+  relayBitrateKbps: number;
   codec: 'auto' | 'av1' | 'hevc' | 'h264';
   displayMode: 'virtual' | 'physical' | 'mirror';
   audioOutputMode: 'controller' | 'host' | 'both';
@@ -184,6 +200,12 @@ export const DEFAULT_STREAM_PRESET: StreamPresetState = {
   resolution: '3840x2160',
   fps: 240,
   bitrateKbps: DEFAULT_TARGET_MAX_BITRATE_KBPS,
+  p2pResolution: 'lan',
+  p2pFps: -1,
+  p2pBitrateKbps: 0,
+  relayResolution: 'lan',
+  relayFps: -1,
+  relayBitrateKbps: 0,
   codec: 'auto',
   displayMode: 'virtual',
   audioOutputMode: 'controller',
@@ -253,19 +275,44 @@ export function buildStageRequest(
   pinnedHex: string,
   appId: number,
   hdrCapable = true,
+  routeBadge?: string,
 ): StageLaunchRequest {
+  const ep = endpoint.trim();
+  const isRelay =
+    routeBadge === 'relay_fallback' ||
+    routeBadge === 'relay_pending_auth' ||
+    routeBadge === 'socks5';
+  const isP2p =
+    !isRelay &&
+    (routeBadge === 'p2p_hole_punched' ||
+      ep.startsWith('10.144.') ||
+      ep.startsWith('[fd56:5350:0100:'));
+  const rawRes = isRelay
+    ? preset.relayResolution
+    : isP2p
+      ? preset.p2pResolution
+      : preset.resolution;
+  const effRes = !rawRes || rawRes === 'lan' ? preset.resolution : rawRes;
+  const rawFps = isRelay ? preset.relayFps : isP2p ? preset.p2pFps : preset.fps;
+  const effFps = rawFps === undefined || rawFps < 0 ? preset.fps : rawFps;
+  const rawBr = isRelay
+    ? preset.relayBitrateKbps
+    : isP2p
+      ? preset.p2pBitrateKbps
+      : preset.bitrateKbps;
+  const effBr = rawBr && rawBr > 0 ? rawBr : preset.bitrateKbps;
   const resolvedRes =
-    ['native', 'host'].includes(preset.resolution) ? detectNativePhysicalResolution() : preset.resolution;
+    ['native', 'host'].includes(effRes) ? detectNativePhysicalResolution() : effRes;
   const [wStr, hStr] = resolvedRes.split('x');
   return {
-    target_endpoint: endpoint.trim(),
+    target_endpoint: ep,
     client_ed25519_pubkey_hex: '',
     pinned_server_ed25519_hex: pinnedHex.trim(),
     app_id: appId,
     width: Number(wStr),
     height: Number(hStr),
-    fps_x100: (preset.fps || 60) * 100,
-    target_max_bitrate_kbps: preset.bitrateKbps,
+    fps_x100: (effFps || 60) * 100,
+    target_max_bitrate_kbps: effBr,
     display_index: 0,
     enable_hdr10: preset.enableHdr10 && hdrCapable,
     enable_duplex_mic: preset.enableDuplexMic,

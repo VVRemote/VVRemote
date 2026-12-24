@@ -30,6 +30,9 @@ struct History {
     worst_gap_us: u32,
     expected: u64,
     missed: u64,
+    last_input: Option<(u8,u32)>,
+    received_input:u64,
+    missing_input:u64,
     unmatched: u32,
 }
 
@@ -79,6 +82,25 @@ impl From<E2eFrameDiagnostic> for VibeCE2eDiagnostic {
 }
 
 impl FrameDiagnostics {
+    pub(crate) fn on_pull(&self, epoch:u8, id:u32) {
+        if !self.active.load(Acquire) {return}
+        let mut h=self.history.lock().unwrap();
+        if let Some((last_epoch,prev))=h.last_input && last_epoch==epoch {
+            if !seq_gt_u32(id,prev){return}
+            h.missing_input+=u64::from(id.wrapping_sub(prev)-1);
+        }
+        h.last_input=Some((epoch,id));
+        h.received_input+=1;
+    }
+    pub(crate) fn pulled_sequence(&self)->(u64,u64) {
+        let h=self.history.lock().unwrap();
+        (h.received_input,h.missing_input)
+    }
+    pub(crate) fn observed_sequence(&self) -> (u64,u64) {
+        let history = self.history.lock().unwrap();
+        (history.expected.saturating_sub(history.missed), history.missed)
+    }
+
     pub fn enable(&self, on: bool) {
         self.active.store(false, Release);
         self.inputs.clear();
@@ -263,4 +285,16 @@ pub unsafe extern "C" fn vibe_client_live_delivery(
         }
         1
     })
+}
+
+#[test]
+fn decoder_input_gaps_ignore_reorders_and_epoch_changes() {
+    let d=FrameDiagnostics::default();
+    d.on_pull(1,1234);
+    assert_eq!(d.pulled_sequence(),(0,0));
+    d.enable(true);
+    for (epoch,id) in [(1,4),(1,7),(1,6),(2,55),(2,56)] {d.on_pull(epoch,id)}
+    assert_eq!(d.pulled_sequence(),(4,2));
+    d.enable(false);
+    assert_eq!(d.pulled_sequence(),(0,0));
 }

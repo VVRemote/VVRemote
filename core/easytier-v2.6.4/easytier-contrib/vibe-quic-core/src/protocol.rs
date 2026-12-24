@@ -131,6 +131,10 @@ pub const FRAME_PRIVACY_SCREEN_MODE: u8 = 0x23;
 pub const FRAME_PRIVACY_SCREEN_MODE_RESPONSE: u8 = 0x24;
 pub const FRAME_AUDIO_OUTPUT_MODE: u8 = 0x25;
 pub const FRAME_AUDIO_OUTPUT_MODE_RESPONSE: u8 = 0x26;
+pub const FRAME_P2P_RENDEZVOUS_REQUEST: u8 = 0x27;
+pub const FRAME_P2P_RENDEZVOUS_RESPONSE: u8 = 0x28;
+pub const FRAME_NETWORK_SAMPLE: u8 = 0x29;
+pub const FRAME_NETWORK_SAMPLE_REPLY: u8 = 0x2A;
 
 pub const DISPLAY_MODE_STRETCH_BIT: u32 = 0x100;
 pub const DISPLAY_MODE_PRIVACY_SCREEN_BIT: u32 = 0x200;
@@ -449,6 +453,10 @@ pub struct StartSessionResponse {
     #[prost(bool, tag = "16")]
     #[serde(default)]
     pub privacy_screen_active: bool,
+    /// Permission to negotiate physical UDP on this stream. Older hosts omit it.
+    #[prost(bool, tag = "17")]
+    #[serde(default)]
+    pub p2p_rendezvous: bool,
 }
 
 #[derive(Clone, PartialEq, Message, Serialize, Deserialize)]
@@ -575,6 +583,45 @@ pub struct SessionControlNotice {
     pub corrupted_frame_id: u32,
     #[prost(bytes = "vec", tag = "5")]
     pub extra_payload: Vec<u8>,
+}
+
+/// Out-of-band physical-NIC STUN & direct-candidate rendezvous request exchanged over an
+/// already-authenticated `vibe-stream/1` QUIC control stream to coordinate simultaneous `VP01`
+/// hole-punching and zero-downtime overlay-to-native-UDP breakout.
+#[derive(Clone, PartialEq, Message)]
+pub struct P2pRendezvousRequest {
+    #[prost(uint64, tag = "1")]
+    pub punch_token: u64,
+    #[prost(string, tag = "2")]
+    pub client_wan_endpoint: String,
+    #[prost(uint32, repeated, tag = "3")]
+    pub client_extra_ports: Vec<u32>,
+    #[prost(uint32, tag = "4")]
+    pub client_nat_behavior: u32,
+    #[prost(int32, tag = "5")]
+    pub client_port_stride: i32,
+    #[prost(string, repeated, tag = "6")]
+    pub client_direct_endpoints: Vec<String>,
+    #[prost(bool, tag = "7")]
+    pub client_is_mobile: bool,
+}
+
+#[derive(Clone, PartialEq, Message)]
+pub struct P2pRendezvousResponse {
+    #[prost(bool, tag = "1")]
+    pub accepted: bool,
+    #[prost(uint64, tag = "2")]
+    pub punch_token: u64,
+    #[prost(string, tag = "3")]
+    pub host_wan_endpoint: String,
+    #[prost(string, tag = "4")]
+    pub host_mapped_wan_endpoint: String,
+    #[prost(string, repeated, tag = "5")]
+    pub host_direct_endpoints: Vec<String>,
+    #[prost(uint32, tag = "6")]
+    pub host_nat_behavior: u32,
+    #[prost(int32, tag = "7")]
+    pub host_port_stride: i32,
 }
 
 pub async fn write_control_frame<W, M>(

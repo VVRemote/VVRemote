@@ -173,6 +173,7 @@ impl VibeQuicClient {
         }
         experiments.begin(req, &resp);
         if resp.accepted { self.configure_video_queue(req.fps_x100); }
+        self.network_debug.begin(if resp.accepted && req.app_id != 0 { resp.session_id } else { 0 });
         self.timing.enable(resp.accepted && req.enable_wire_observability);
         self.performance_plan.store(if resp.accepted {
             let plan = crate::performance_options::plan(resp.performance_flags, resp.negotiated_codec,
@@ -197,6 +198,13 @@ impl VibeQuicClient {
         if resp.accepted && resp.negotiated_initial_bitrate_kbps > 0 {
             self.pacing_handle
                 .update_recommended_kbps(resp.negotiated_initial_bitrate_kbps);
+        }
+        self.relay_consent_pending.store(
+            resp.accepted && req.app_id != 0 && !req.allow_single_session_relay, Ordering::Release,
+        );
+        self.dual_path_race.configure_stream(resp.accepted && req.app_id != 0 && resp.p2p_rendezvous);
+        if resp.accepted && req.app_id != 0 && resp.p2p_rendezvous {
+            self.spawn_overlay_physical_breakout_if_needed();
         }
         Ok(resp)
     }
@@ -321,8 +329,12 @@ impl VibeQuicClient {
             allow_single_session_relay,
             relay_max_bitrate_kbps,
         };
-        self.send_control_rpc(FRAME_SET_RELAY_POLICY, FRAME_SET_RELAY_POLICY_RESPONSE, &req)
-            .await
+        let reply: SetRelayPolicyResponse = tokio::time::timeout(
+            std::time::Duration::from_secs(3),
+            self.send_control_rpc(FRAME_SET_RELAY_POLICY, FRAME_SET_RELAY_POLICY_RESPONSE, &req),
+        ).await.map_err(|_| "relay policy acknowledgment timed out".to_string())??;
+        self.relay_consent_pending.store(!reply.relay_allowed, Ordering::Release);
+        Ok(reply)
     }
 
     /// Toggles Windows host `WDA_EXCLUDEFROMCAPTURE` privacy curtain live mid-session (`NOTICE_SET_PRIVACY_CURTAIN = 7`).

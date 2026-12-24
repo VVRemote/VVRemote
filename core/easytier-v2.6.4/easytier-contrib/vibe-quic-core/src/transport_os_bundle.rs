@@ -9,7 +9,7 @@ use std::future::Future;
 use std::io::{self, IoSliceMut};
 use std::net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr};
 use std::pin::Pin;
-use std::sync::atomic::{AtomicBool, AtomicU8, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU8, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 use std::task::{Context, Poll};
 use std::time::{Duration, Instant};
@@ -20,9 +20,12 @@ use quinn::{AsyncUdpSocket, Runtime as QuinnRuntime, default_runtime};
 
 use crate::net_policy::VspTraversalPolicy;
 use crate::media_receive_window::ReceiveWindow;
+use crate::hop_sampler::HopSampler;
 use crate::phys_net::suppress_windows_udp_connreset;
-use crate::stun_mux::{PrflxProbeFilter, StunRateLimiter, try_handle_inbound_stun_packet};
-use crate::transport_overlay::filter_and_normalize_os_recv_batch;
+use crate::stun_mux::{PrflxProbeFilter, StunRateLimiter, try_handle_inbound_stun_packet_ex};
+use crate::transport_overlay::{
+    ClientOsRxGate, filter_and_normalize_os_recv_batch_ex, filter_mono_ns,
+};
 pub(crate) use crate::transport_poller::{DualBundlePoller, IoPollerWakers};
 use crate::transport_ula::{ensure_v6_socket_addr, is_os_forbidden_synthetic_ip, unmap_v4_socket_addr};
 
@@ -50,15 +53,63 @@ pub(crate) fn is_transient_udp_recv_error(err: &io::Error) -> bool {
 }
 
 #[inline]
+fn configure_server_udp_buffers(std_sock: &std::net::UdpSocket) {
+    #[cfg(any(windows, target_os = "linux", target_os = "android"))]
+    {
+        let sr = socket2::SockRef::from(std_sock);
+        for target in [1024 * 1024usize, 512 * 1024] {
+            if sr.send_buffer_size().unwrap_or(0) < target && sr.set_send_buffer_size(target).is_ok()
+            {
+                break;
+            }
+        }
+        for target in [1024 * 1024usize, 512 * 1024] {
+            if sr.recv_buffer_size().unwrap_or(0) < target && sr.set_recv_buffer_size(target).is_ok()
+            {
+                break;
+            }
+        }
+    }
+    #[cfg(not(any(windows, target_os = "linux", target_os = "android")))]
+    let _ = std_sock;
+}
+
+fn bind_only_v6_udp_socket(port: u16) -> io::Result<std::net::UdpSocket> {
+    #[cfg(any(windows, target_os = "linux", target_os = "android"))]
+    {
+        let sock = socket2::Socket::new(
+            socket2::Domain::IPV6,
+            socket2::Type::DGRAM,
+            Some(socket2::Protocol::UDP),
+        )?;
+        let _ = sock.set_only_v6(true);
+        let addr = SocketAddr::new(IpAddr::V6(Ipv6Addr::UNSPECIFIED), port);
+        sock.bind(&addr.into())?;
+        return Ok(sock.into());
+    }
+    #[cfg(not(any(windows, target_os = "linux", target_os = "android")))]
+    {
+        std::net::UdpSocket::bind(SocketAddr::new(IpAddr::V6(Ipv6Addr::UNSPECIFIED), port))
+    }
+}
+
+#[inline]
 fn wrap_std_udp_socket(
     runtime: &dyn QuinnRuntime,
     std_sock: std::net::UdpSocket,
     window: Option<&ReceiveWindow>,
+    hops: &mut HopSampler,
 ) -> io::Result<(Arc<dyn AsyncUdpSocket>, SocketAddr)> {
     suppress_windows_udp_connreset(&std_sock);
+    crate::phys_net::bind_socket_to_android_active_network(&std_sock);
     std_sock.set_nonblocking(true)?;
     let addr = std_sock.local_addr()?;
-    if let Some(window)=window { window.attach(&std_sock); }
+    if let Some(window) = window {
+        window.attach(&std_sock);
+    } else {
+        configure_server_udp_buffers(&std_sock);
+    }
+    hops.attach(&std_sock,addr);
     Ok((runtime.wrap_udp_socket(std_sock)?, addr))
 }
 
@@ -97,6 +148,7 @@ fn refresh_active_err_backoff_waker(
 }
 
 pub(crate) struct DualOsUdpBundle {
+    pub hops: Arc<HopSampler>,
     pub v4_sock: Option<(Arc<dyn AsyncUdpSocket>, SocketAddr)>,
     pub v6_sock: Option<(Arc<dyn AsyncUdpSocket>, SocketAddr)>,
     pub primary_local_addr: SocketAddr,
@@ -116,8 +168,10 @@ impl DualOsUdpBundle {
         v6_sock: Option<(Arc<dyn AsyncUdpSocket>, SocketAddr)>,
         primary_local_addr: SocketAddr,
         created_at: Instant,
+        hops: HopSampler,
     ) -> Arc<Self> {
         Arc::new(Self {
+            hops: Arc::new(hops),
             v4_sock,
             v6_sock,
             primary_local_addr,
@@ -144,39 +198,54 @@ impl DualOsUdpBundle {
         window: Option<&ReceiveWindow>,
     ) -> io::Result<Arc<Self>> {
         let _rt_enter = io_runtime.enter();
+        let mut hops = HopSampler::default();
         let runtime = default_runtime()
             .ok_or_else(|| io::Error::other("no active tokio runtime for quinn"))?;
         let now = Instant::now();
 
-        if bind_addr.ip().is_unspecified() && bind_addr.port() == 0 {
-            let v4_res =
-                std::net::UdpSocket::bind(SocketAddr::new(IpAddr::V4(Ipv4Addr::UNSPECIFIED), 0))
-                    .and_then(|s| wrap_std_udp_socket(runtime.as_ref(), s, window));
-            let v6_res =
-                std::net::UdpSocket::bind(SocketAddr::new(IpAddr::V6(Ipv6Addr::UNSPECIFIED), 0))
-                    .and_then(|s| wrap_std_udp_socket(runtime.as_ref(), s, window));
+        if bind_addr.ip().is_unspecified() {
+            let req_port = bind_addr.port();
+            let v4_res = std::net::UdpSocket::bind(SocketAddr::new(
+                IpAddr::V4(Ipv4Addr::UNSPECIFIED),
+                req_port,
+            ))
+            .and_then(|s| wrap_std_udp_socket(runtime.as_ref(), s, window, &mut hops));
+            let preferred_v6_port = match (&v4_res, req_port) {
+                (Ok((_, a4)), 0) => a4.port(),
+                _ => req_port,
+            };
+            let v6_res = bind_only_v6_udp_socket(preferred_v6_port)
+                .or_else(|e| {
+                    if req_port == 0 && preferred_v6_port != 0 {
+                        bind_only_v6_udp_socket(0)
+                    } else {
+                        Err(e)
+                    }
+                })
+                .and_then(|s| wrap_std_udp_socket(runtime.as_ref(), s, window, &mut hops));
             let (v4_sock, v6_sock) = match (v4_res, v6_res) {
                 (Ok(v4), Ok(v6)) => (Some(v4), Some(v6)),
-                (Ok(v4), Err(_)) => (Some(v4), None),
-                (Err(_), Ok(v6)) => (None, Some(v6)),
-                (Err(e), Err(_)) => return Err(e),
+                (Ok(v4), Err(_)) if !bind_addr.is_ipv6() => (Some(v4), None),
+                (Err(_), Ok(v6)) if bind_addr.is_ipv6() => (None, Some(v6)),
+                (Err(e), _) => return Err(e),
+                (_, Err(e)) => return Err(e),
             };
             let primary = if bind_addr.is_ipv6() {
                 v6_sock.as_ref().or(v4_sock.as_ref()).unwrap().1
             } else {
                 v4_sock.as_ref().or(v6_sock.as_ref()).unwrap().1
             };
-            return Ok(Self::new_bundle(v4_sock, v6_sock, primary, now));
+            return Ok(Self::new_bundle(v4_sock, v6_sock, primary, now, hops));
         }
 
         let (wrapped, os_local_addr) =
-            wrap_std_udp_socket(runtime.as_ref(), std::net::UdpSocket::bind(bind_addr)?, window)?;
+            wrap_std_udp_socket(runtime.as_ref(), std::net::UdpSocket::bind(bind_addr)?, window, &mut hops)?;
         let (v4_sock, v6_sock) = if os_local_addr.is_ipv4() {
             (Some((wrapped, os_local_addr)), None)
         } else {
             (None, Some((wrapped, os_local_addr)))
         };
-        Ok(Self::new_bundle(v4_sock, v6_sock, os_local_addr, now))
+        Ok(Self::new_bundle(v4_sock, v6_sock, os_local_addr, now, hops))
     }
 
     /// Adopts a pre-punched physical `std::net::UdpSocket` onto `io_runtime` (preserving its exact
@@ -187,22 +256,22 @@ impl DualOsUdpBundle {
         window: Option<&ReceiveWindow>,
     ) -> io::Result<Arc<Self>> {
         let _rt_enter = io_runtime.enter();
+        let mut hops = HopSampler::default();
         let runtime = default_runtime()
             .ok_or_else(|| io::Error::other("no active tokio runtime for quinn"))?;
-        let (wrapped, adopted_addr) = wrap_std_udp_socket(runtime.as_ref(), std_sock, window)?;
+        let (wrapped, adopted_addr) = wrap_std_udp_socket(runtime.as_ref(), std_sock, window, &mut hops)?;
         let now = Instant::now();
         if adopted_addr.is_ipv4() {
-            let sibling_v6 =
-                std::net::UdpSocket::bind(SocketAddr::new(IpAddr::V6(Ipv6Addr::UNSPECIFIED), 0))
-                    .and_then(|s| wrap_std_udp_socket(runtime.as_ref(), s, window))
-                    .ok();
-            Ok(Self::new_bundle(Some((wrapped, adopted_addr)), sibling_v6, adopted_addr, now))
+            let sibling_v6 = bind_only_v6_udp_socket(0)
+                .and_then(|s| wrap_std_udp_socket(runtime.as_ref(), s, window, &mut hops))
+                .ok();
+            Ok(Self::new_bundle(Some((wrapped, adopted_addr)), sibling_v6, adopted_addr, now, hops))
         } else {
             let sibling_v4 =
                 std::net::UdpSocket::bind(SocketAddr::new(IpAddr::V4(Ipv4Addr::UNSPECIFIED), 0))
-                    .and_then(|s| wrap_std_udp_socket(runtime.as_ref(), s, window))
+                    .and_then(|s| wrap_std_udp_socket(runtime.as_ref(), s, window, &mut hops))
                     .ok();
-            Ok(Self::new_bundle(sibling_v4, Some((wrapped, adopted_addr)), adopted_addr, now))
+            Ok(Self::new_bundle(sibling_v4, Some((wrapped, adopted_addr)), adopted_addr, now, hops))
         }
     }
 
@@ -213,7 +282,7 @@ impl DualOsUdpBundle {
         primary_local_addr: SocketAddr,
         created_at: Instant,
     ) -> Arc<Self> {
-        Self::new_bundle(v4_sock, v6_sock, primary_local_addr, created_at)
+        Self::new_bundle(v4_sock, v6_sock, primary_local_addr, created_at, HopSampler::default())
     }
 
     #[inline]
@@ -261,7 +330,13 @@ impl DualOsUdpBundle {
                 .and_then(|ip| match (is_v4_sock, ip) {
                     (true, IpAddr::V4(v4)) => Some(IpAddr::V4(v4)),
                     (true, IpAddr::V6(v6)) => v6.to_ipv4_mapped().map(IpAddr::V4),
-                    (false, IpAddr::V6(v6)) if v6.to_ipv4_mapped().is_none() => Some(IpAddr::V6(v6)),
+                    (false, IpAddr::V6(v6))
+                        if v6.to_ipv4_mapped().is_none()
+                            && !v6.is_loopback()
+                            && !v6.is_unicast_link_local() =>
+                    {
+                        Some(IpAddr::V6(v6))
+                    }
                     (false, _) => None,
                 })
         };
@@ -385,6 +460,7 @@ impl DualOsUdpBundle {
                 return Poll::Pending;
             }
         }
+        if !is_historical { self.hops.before_receive(); }
         if let Some((ref s4, _)) = self.v4_sock
             && (!is_historical || !self.v4_dead.load(Ordering::Acquire))
             && let Poll::Ready(Ok(n)) = Self::poll_sub_socket(
@@ -422,7 +498,9 @@ impl OsBundleSnapshot {
         fresh: Arc<DualOsUdpBundle>,
         now: Instant,
     ) -> Self {
+        prev_active.hops.cancel();
         let retired = Arc::new(DualOsUdpBundle {
+            hops: prev_active.hops.clone(),
             v4_sock: prev_active.v4_sock.clone(),
             v6_sock: prev_active.v6_sock.clone(),
             primary_local_addr: prev_active.primary_local_addr,
@@ -475,12 +553,15 @@ impl OsBundleSnapshot {
 
 /// Intercepts RFC 5389 STUN packets (`(pkt[0] & 0xC0) == 0x00`) in-place on physical OS receive batches,
 /// responding with zero-alloc stack `0x0101` packets (`<= 200 pps`) and compacting out STUN frames before QUIC.
+#[allow(clippy::too_many_arguments)]
 fn process_os_recv_batch(
     tx_bundle: &DualOsUdpBundle,
     stun_limiter: &StunRateLimiter,
     prflx_filter: &PrflxProbeFilter,
     canonical: Option<SocketAddr>,
     override_pair: Option<(SocketAddr, SocketAddr)>,
+    client_gate: Option<ClientOsRxGate>,
+    last_physical_rx_ns: &AtomicU64,
     bufs: &mut [IoSliceMut<'_>],
     meta: &mut [RecvMeta],
     n: usize,
@@ -490,16 +571,28 @@ fn process_os_recv_batch(
     for read_idx in 0..n {
         let pkt_len = meta[read_idx].len.min(bufs[read_idx].len());
         let peer_unmapped = unmap_v4_socket_addr(meta[read_idx].addr);
+        let mut matched_outbound_stun = false;
         if pkt_len >= VspTraversalPolicy::STUN_HEADER_BYTES
             && (bufs[read_idx][0] & 0xC0) == 0x00
-            && let Some(resp_opt) = try_handle_inbound_stun_packet(
+            && let Some(resp_opt) = try_handle_inbound_stun_packet_ex(
                 &bufs[read_idx][..pkt_len],
                 peer_unmapped,
                 stun_limiter,
                 prflx_filter,
                 &mut stun_resp,
+                &mut matched_outbound_stun,
             )
         {
+            if matched_outbound_stun {
+                let peer_v6 = ensure_v6_socket_addr(peer_unmapped);
+                let matches_active_host = match client_gate {
+                    Some(g) => g.active_phys_v6 == Some(peer_v6),
+                    None => true,
+                };
+                if matches_active_host {
+                    last_physical_rx_ns.store(filter_mono_ns(), Ordering::Release);
+                }
+            }
             if let Some(resp_len) = resp_opt {
                 let dst_v6 = ensure_v6_socket_addr(peer_unmapped);
                 let _ = tx_bundle.try_send_os(
@@ -528,16 +621,27 @@ fn process_os_recv_batch(
     if write_idx == 0 {
         0
     } else {
-        filter_and_normalize_os_recv_batch(bufs, meta, write_idx, canonical, override_pair)
+        filter_and_normalize_os_recv_batch_ex(
+            bufs,
+            meta,
+            write_idx,
+            canonical,
+            override_pair,
+            client_gate,
+            Some(last_physical_rx_ns),
+        )
     }
 }
 
+#[allow(clippy::too_many_arguments)]
 pub(crate) fn poll_recv_os_bundles(
     os_bundles: &ArcSwap<OsBundleSnapshot>,
     stun_limiter: &StunRateLimiter,
     prflx_filter: &PrflxProbeFilter,
     canonical: Option<SocketAddr>,
     override_pair: Option<(SocketAddr, SocketAddr)>,
+    client_gate: Option<ClientOsRxGate>,
+    last_physical_rx_ns: &AtomicU64,
     cx: &mut Context,
     bufs: &mut [IoSliceMut<'_>],
     meta: &mut [RecvMeta],
@@ -549,7 +653,16 @@ pub(crate) fn poll_recv_os_bundles(
         match snap.active.poll_recv_ex(cx, bufs, meta, false, now) {
             Poll::Ready(Ok(n)) if n > 0 => {
                 let kept = process_os_recv_batch(
-                    &snap.active, stun_limiter, prflx_filter, canonical, override_pair, bufs, meta, n,
+                    &snap.active,
+                    stun_limiter,
+                    prflx_filter,
+                    canonical,
+                    override_pair,
+                    client_gate,
+                    last_physical_rx_ns,
+                    bufs,
+                    meta,
+                    n,
                 );
                 if kept > 0 {
                     return Poll::Ready(Ok(kept));
@@ -570,7 +683,16 @@ pub(crate) fn poll_recv_os_bundles(
                 break;
             }
             let kept = process_os_recv_batch(
-                prev, stun_limiter, prflx_filter, canonical, override_pair, bufs, meta, n,
+                prev,
+                stun_limiter,
+                prflx_filter,
+                canonical,
+                override_pair,
+                client_gate,
+                last_physical_rx_ns,
+                bufs,
+                meta,
+                n,
             );
             if kept > 0 {
                 return Poll::Ready(Ok(kept));

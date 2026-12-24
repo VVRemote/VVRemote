@@ -1,6 +1,7 @@
 """Generate package dependencies from the two tested Linux sidecars."""
 import argparse
 import json
+import os
 from pathlib import Path
 import re
 import subprocess
@@ -15,7 +16,10 @@ def required_sonames(binaries):
     for binary in binaries:
         dynamic = subprocess.check_output(["readelf", "-dW", binary], text=True)
         names.update(re.findall(r"\(NEEDED\)\s+Shared library: \[([^\]]+)\]", dynamic))
-    for prefix in ("libavcodec.so.", "libavutil.so.", "libswscale.so.", "libSDL2-2.0.so.",
+    if any(re.match(r"lib(avcodec|avutil|swscale|swresample|x264|x265|dav1d|SvtAv1Enc|opus)\.so", n)
+           for n in names):
+        raise RuntimeError(f"Unexpected dynamic media dependency: {sorted(names)}")
+    for prefix in ("libSDL2-2.0.so.",
                    "libX11.so.", "libXtst.so.", "libpulse.so.", "libpng"):
         if not any(name.startswith(prefix) for name in names):
             raise RuntimeError(f"Linux release missing runtime dependency {prefix}")
@@ -24,7 +28,7 @@ def required_sonames(binaries):
 
 def debian_dependencies(binaries):
     # Ask dpkg for the package names and minimum symbol versions of this build.
-    # Hardcoding FFmpeg SONAMEs would break when the runner's distribution changes.
+    # Never reintroduce the distro's versioned FFmpeg packages.
     with TemporaryDirectory() as folder:
         control = Path(folder) / "debian/control"
         control.parent.mkdir()
@@ -36,33 +40,62 @@ def debian_dependencies(binaries):
     dependencies = next(line.removeprefix("shlibs:Depends=") for line in result.splitlines()
                         if line.startswith("shlibs:Depends="))
     parsed = [name.strip() for name in dependencies.split(",") if name.strip()]
-    for family in ("libavcodec", "libavutil", "libswscale", "libsdl2", "libpulse", "libpng"):
+    for family in ("libsdl2", "libpulse", "libpng"):
         if not any(name.startswith(family) for name in parsed):
             raise RuntimeError(f"dpkg cannot resolve {family}")
     return parsed
 
 
 def build_config(binaries):
-    # The native file dialogs invoke zenity. Tauri appends its own tray and
+    # File selection uses the same GTK runtime as the workbench. Tauri appends tray and
     # WebKit dependencies when merging this configuration.
     rpm = sorted(f"{name}()(64bit)" for name in required_sonames(binaries))
     deb = debian_dependencies(binaries)
     return {
         "build": {"beforeBuildCommand": ""},
-        "bundle": {"linux": {"deb": {"depends": [*deb, "zenity"]},
-                             "rpm": {"depends": [*rpm, "zenity"]}}},
+        "bundle": {
+            "resources": {"../../_native/FFmpeg-licenses.txt": "licenses/FFmpeg-licenses.txt"},
+            "linux": {
+                "deb": {"depends": [*deb, "xdg-utils"]},
+                "rpm": {"depends": [*rpm, "xdg-utils"], "release": os.environ.get("VV_BUILD_NUMBER", "1")},
+            },
+        },
     }
 
 
 def verify(config, bundle):
     deb, = (bundle / "deb").glob("*.deb")
     rpm, = (bundle / "rpm").glob("*.rpm")
+    version = os.environ.get("VV_PRODUCT_VERSION")
+    stamp = os.environ.get("VV_BUILD_NUMBER")
+    if version and stamp:
+        expected = f"{version}-{stamp}"
+        built = subprocess.check_output(["dpkg-deb", "-f", deb, "Version"], text=True).strip()
+        if built == version:
+            with TemporaryDirectory() as folder:
+                root = Path(folder) / "deb"
+                subprocess.run(["dpkg-deb", "--raw-extract", deb, root], check=True)
+                control = root / "DEBIAN/control"
+                text = control.read_text(encoding="utf8")
+                text, replaced = re.subn(r"^Version: .*", f"Version: {expected}", text, flags=re.MULTILINE)
+                if replaced != 1:
+                    raise RuntimeError("Debian version field missing or ambiguous")
+                control.write_text(text, encoding="utf8")
+                subprocess.run(["dpkg-deb", "--root-owner-group", "-Zxz", "-z4",
+                                "--build", root, deb], check=True)
+        for check in (["dpkg-deb", "-f", deb, "Version"], ["rpm", "-qp", "--qf", "%{VERSION}-%{RELEASE}", rpm]):
+            value = subprocess.check_output(check, text=True).strip()
+            if value != expected:
+                raise RuntimeError(f"Package version mismatch {value} vs {expected}")
+        print(f"Both Linux packages use version {expected}")
     actual_deb = subprocess.check_output(["dpkg-deb", "-f", deb, "Depends"], text=True)
     actual_rpm = subprocess.check_output(["rpm", "-qp", "--requires", rpm], text=True)
     linux = config["bundle"]["linux"]
     for fmt, actual in (("deb", actual_deb), ("rpm", actual_rpm)):
         declared = actual.replace(", ", "\n").splitlines()
         missing = sorted(set(linux[fmt]["depends"]).difference(declared))
+        if re.search(r"lib(avcodec|avutil|swscale|swresample|x264|x265|dav1d)", actual):
+            raise RuntimeError(f"Unexpected {fmt} codec dependency: {actual}")
         if missing or "webkit2gtk" not in actual:
             raise RuntimeError(f"Incomplete {fmt} dependencies {missing}")
         print(f"Verified {len(declared)} {fmt} runtime dependencies")

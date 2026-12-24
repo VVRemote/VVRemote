@@ -208,11 +208,6 @@ public final class DeviceStreamSettings {
      * even if the host happens to use exactly the same dimensions or refresh rate today. */
     public static void saveVideo(Context context, String pc, VibeStreamProfile before, VibeStreamProfile next,
                                  boolean autoInvert) {
-        saveVideo(context, pc, before, next, autoInvert, false);
-    }
-
-    public static void saveVideo(Context context, String pc, VibeStreamProfile before, VibeStreamProfile next,
-                                 boolean autoInvert, boolean metered) {
         SharedPreferences local = storage(context, pc);
         if (local == null || !next.canApply()) return;
         SharedPreferences.Editor edit = local.edit();
@@ -226,7 +221,7 @@ public final class DeviceStreamSettings {
                     BigDecimal.valueOf(next.fpsX100, 2).stripTrailingZeros().toPlainString());
         }
         if (before.bitrateKbps != next.bitrateKbps)
-            edit.putInt(metered ? KEY_METERED_BITRATE_KBPS : KEY_BITRATE_KBPS, next.bitrateKbps);
+            edit.putInt(KEY_BITRATE_KBPS, next.bitrateKbps);
         edit.apply();
     }
 

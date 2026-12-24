@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="relay_choice_title">Only a relay is available</string>
+    <string name="relay_choice_body">Wait for P2P or start over the relay. The stream will switch automatically when a direct path is ready.</string>
+    <string name="relay_choice_once">Use relay once</string>
+    <string name="relay_choice_wait">Wait for P2P</string>
+    <string name="relay_choice_waiting">Waiting for P2P. You can still use the relay for this session.</string>
+    <string name="relay_choice_failed">The relay request was not confirmed. Retry or keep waiting for P2P.</string>
+</resources>

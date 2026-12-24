@@ -40,6 +40,7 @@ pub(crate) struct FrameRecvSpan {
 }
 
 pub(crate) struct ClientRxContext {
+    pub network_debug: Arc<crate::network_debug::ClientDebug>,
     pub desktop_patches: Arc<crate::desktop_patch::PatchInbox>,
     pub video_ready: Arc<crate::video_signal::VideoSignal>,
     pub audio_ready: Arc<crate::video_signal::VideoSignal>,
@@ -498,7 +499,8 @@ pub(crate) fn spawn_client_rx_tasks(ctx: ClientRxContext) {
     let reset_cnt_ref = ctx.path_reset_count;
     let confirmed_ep_ref = ctx.confirmed_tunnel_epoch;
     tokio::spawn(async move {
-        while let Ok((_send, mut recv)) = bi_conn.accept_bi().await {
+        while let Ok((send, mut recv)) = bi_conn.accept_bi().await {
+            let debug = ctx.network_debug.clone();
             let (
                 nq_inner,
                 hfq_inner,
@@ -525,8 +527,12 @@ pub(crate) fn spawn_client_rx_tasks(ctx: ClientRxContext) {
                 fb_seq_bi.clone(),
             );
             tokio::spawn(async move {
-                if let Ok((ft, raw)) = read_control_frame_raw(&mut recv).await
-                    && ft == FRAME_SESSION_CONTROL
+                let Ok((ft, raw)) = read_control_frame_raw(&mut recv).await else { return };
+                if ft == crate::protocol::FRAME_NETWORK_SAMPLE {
+                    debug.answer(&raw, send).await;
+                    return;
+                }
+                if ft == FRAME_SESSION_CONTROL
                     && let Ok(notice) = SessionControlNotice::decode(raw)
                 {
                     if notice.kind == NOTICE_HOST_FILE_OFFER {

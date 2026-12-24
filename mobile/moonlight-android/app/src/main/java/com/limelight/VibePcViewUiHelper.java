@@ -49,6 +49,7 @@ import com.limelight.utils.ServerHelper;
 import com.limelight.utils.VibeProgressDialog;
 import com.limelight.utils.UiHelper;
 import com.limelight.utils.VibeMotionHelper;
+import com.limelight.update.AppUpdatePromptHelper;
 import com.limelight.vibe.VibeHostDiscoveryBridge;
 import com.limelight.vibe.VibeQrScannerActivity;
 import com.limelight.vibe.files.VibeFileTransferActivity;
@@ -117,6 +118,14 @@ public final class VibePcViewUiHelper {
         if (scanQrButton != null) {
             scanQrButton.setOnClickListener(v ->
                     activity.startActivity(new Intent(activity, VibeQrScannerActivity.class)));
+        }
+        AppUpdatePromptHelper.maybeAutoCheckOnHome(activity);
+        if (activity.getWindow() != null) {
+            activity.getWindow().getDecorView().getViewTreeObserver().addOnWindowFocusChangeListener(hasFocus -> {
+                if (hasFocus) {
+                    AppUpdatePromptHelper.maybeAutoCheckOnHome(activity);
+                }
+            });
         }
         if (addComputerButton != null) {
             addComputerButton.setOnClickListener(v -> showAddHostModal(activity, binderSupplier));

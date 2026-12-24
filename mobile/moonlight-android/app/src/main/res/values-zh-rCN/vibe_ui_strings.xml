@@ -70,7 +70,7 @@
     <string name="vibe_mesh_save">保存</string>
     <string name="vibe_mesh_saved">组网设置已保存</string>
     <string name="vibe_mesh_remove_server">删除服务器</string>
-    <string name="vibe_mesh_policy_relay_once">仅下一次串流中转</string>
+    <string name="vibe_mesh_policy_relay_once">下一次串流允许中转</string>
     <string name="vibe_mesh_relay_disabled">所有服务器都已关闭中转，请先在编辑组网中允许中转。</string>
     <string name="vibe_mesh_bootstrap_tag">引导节点</string>
     <string name="vibe_mesh_routing_title">路由与诊断</string>

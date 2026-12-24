@@ -151,6 +151,14 @@ impl PeerMap {
         peer_id == self.my_peer_id || self.peer_map.contains_key(&peer_id)
     }
 
+    pub fn has_live_peer(&self, peer_id: PeerId) -> bool {
+        peer_id == self.my_peer_id
+            || self
+                .peer_map
+                .get(&peer_id)
+                .is_some_and(|p| p.has_live_conns() || p.has_inflight_adding_conns())
+    }
+
     pub async fn send_msg_directly(&self, msg: ZCPacket, dst_peer_id: PeerId) -> Result<(), Error> {
         if dst_peer_id == self.my_peer_id {
             let packet_send = self.packet_send.clone();

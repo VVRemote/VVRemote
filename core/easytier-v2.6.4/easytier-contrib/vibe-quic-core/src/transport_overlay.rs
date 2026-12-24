@@ -59,7 +59,7 @@ pub(crate) static EXTERNAL_SINK_ACTIVE: AtomicBool = AtomicBool::new(false);
 static FILTER_BOOT_MONO: Lazy<Instant> = Lazy::new(Instant::now);
 
 #[inline]
-fn filter_mono_ns() -> u64 {
+pub(crate) fn filter_mono_ns() -> u64 {
     (FILTER_BOOT_MONO.elapsed().as_nanos() as u64).max(1)
 }
 
@@ -90,6 +90,14 @@ pub fn inject_overlay_datagram(src: SocketAddr, dst: SocketAddr, payload: Bytes)
     true
 }
 
+#[derive(Debug, Clone, Copy)]
+pub(crate) struct ClientOsRxGate {
+    pub canon_is_tunnel: bool,
+    pub active_phys_v6: Option<SocketAddr>,
+    pub grace_phys_v6: Option<SocketAddr>,
+}
+
+#[cfg(test)]
 #[inline]
 pub(crate) fn filter_and_normalize_os_recv_batch(
     bufs: &mut [IoSliceMut<'_>],
@@ -98,11 +106,43 @@ pub(crate) fn filter_and_normalize_os_recv_batch(
     canonical: Option<SocketAddr>,
     override_pair: Option<(SocketAddr, SocketAddr)>,
 ) -> usize {
-    let tunnel_only_client = canonical.is_some_and(|c| decode_stateless_tunnel_ula(c).is_some())
-        && override_pair.is_none();
-    if tunnel_only_client {
+    filter_and_normalize_os_recv_batch_ex(bufs, meta_slice, n, canonical, override_pair, None, None)
+}
+
+#[inline]
+pub(crate) fn filter_and_normalize_os_recv_batch_ex(
+    bufs: &mut [IoSliceMut<'_>],
+    meta_slice: &mut [RecvMeta],
+    n: usize,
+    canonical: Option<SocketAddr>,
+    override_pair: Option<(SocketAddr, SocketAddr)>,
+    client_gate: Option<ClientOsRxGate>,
+    last_physical_rx_ns: Option<&AtomicU64>,
+) -> usize {
+    let resolved_gate = canonical.map(|canon| {
+        client_gate.unwrap_or_else(|| {
+            let canon_unmapped = unmap_v4_socket_addr(canon);
+            let canon_is_tunnel = decode_stateless_tunnel_ula(canon).is_some()
+                || crate::transport_ula::is_easytier_virtual_ipv4(canon_unmapped.ip());
+            let eff = override_pair.map(|(_, t)| t).unwrap_or(canon);
+            let eff_unmapped = unmap_v4_socket_addr(eff);
+            let eff_is_tunnel = decode_stateless_tunnel_ula(eff).is_some()
+                || crate::transport_ula::is_easytier_virtual_ipv4(eff_unmapped.ip());
+            ClientOsRxGate {
+                canon_is_tunnel,
+                active_phys_v6: (!eff_is_tunnel).then_some(eff),
+                grace_phys_v6: None,
+            }
+        })
+    });
+    if let Some(gate) = resolved_gate
+        && gate.active_phys_v6.is_none()
+        && gate.grace_phys_v6.is_none()
+    {
         return 0;
     }
+    let now_ns = filter_mono_ns();
+    let mut stamped_active_phys = false;
     let mut write_idx = 0usize;
     for read_idx in 0..n {
         let raw_addr = meta_slice[read_idx].addr;
@@ -111,17 +151,25 @@ pub(crate) fn filter_and_normalize_os_recv_batch(
         }
         let mut addr_v6 = ensure_v6_socket_addr(raw_addr);
         if let Some(canon) = canonical {
-            if decode_stateless_tunnel_ula(canon).is_some()
-                && let Some((_, physical)) = override_pair
-                && addr_v6 != physical
-            {
+            let gate = resolved_gate.unwrap();
+            if !gate.canon_is_tunnel && override_pair.is_none() {
+                stamped_active_phys = true;
+                addr_v6 = canon;
+            } else if Some(addr_v6) == gate.active_phys_v6 {
+                stamped_active_phys = true;
+                addr_v6 = canon;
+            } else if Some(addr_v6) == gate.grace_phys_v6 {
+                addr_v6 = canon;
+            } else {
                 continue;
             }
-            addr_v6 = canon;
         } else if let Some((logical, physical)) = override_pair
             && addr_v6 == physical
         {
+            stamped_active_phys = true;
             addr_v6 = logical;
+        } else {
+            stamped_active_phys = true;
         }
         let mut m = meta_slice[read_idx];
         m.addr = addr_v6;
@@ -137,6 +185,11 @@ pub(crate) fn filter_and_normalize_os_recv_batch(
         meta_slice[write_idx] = m;
         write_idx += 1;
     }
+    if stamped_active_phys
+        && let Some(ts) = last_physical_rx_ns
+    {
+        ts.store(now_ns, Ordering::Release);
+    }
     write_idx
 }
 
@@ -145,14 +198,16 @@ pub(crate) fn drain_tunnel_batch(
     tun: &dyn InProcessTunnelEndpoint,
     client_sub_id: u64,
     epoch_filter: &AtomicPeerEpochFilter,
+    prflx_filter: &crate::stun_mux::PrflxProbeFilter,
+    last_tunnel_rx_ns: &AtomicU64,
     canonical: Option<SocketAddr>,
-    host_ed25519: Option<[u8; 32]>,
     cx: &mut Context,
     bufs: &mut [IoSliceMut<'_>],
     meta: &mut [RecvMeta],
     max_batch: usize,
 ) -> usize {
     let mut count = 0usize;
+    let host_ed25519 = prflx_filter.host_identity_key();
     while count < max_batch {
         let polled = if client_sub_id != 0 {
             tun.poll_recv_client_datagram(client_sub_id, cx)
@@ -161,6 +216,7 @@ pub(crate) fn drain_tunnel_batch(
         };
         match polled {
             Poll::Ready(Some((src_peer_id, sender_epoch, payload))) => {
+                last_tunnel_rx_ns.store(filter_mono_ns(), Ordering::Release);
                 if is_tunnel_control_sentinel_epoch(sender_epoch) {
                     epoch_filter
                         .intercepted_sentinels
@@ -169,33 +225,35 @@ pub(crate) fn drain_tunnel_batch(
                 }
                 let norm_epoch = normalize_tunnel_epoch(sender_epoch);
                 let synth_src = encode_stateless_tunnel_ula(src_peer_id, norm_epoch);
-                if client_sub_id == 0
-                    && canonical.is_none()
-                    && crate::stun_mux::is_rfc5389_stun_packet(&payload)
-                {
-                    if let Some((tx_id, req_prflx)) =
-                        crate::stun_mux::parse_stun_binding_request(&payload)
-                    {
-                        let echo = req_prflx.map(|mut p| {
-                            p.role = 1;
-                            p.flags |= 0x80;
-                            p
-                        });
-                        let mut resp_buf =
-                            [0u8; crate::net_policy::VspTraversalPolicy::STUN_MAX_TUNNEL_RESPONSE_BYTES];
-                        let resp_len = crate::stun_mux::encode_tunnel_stun_binding_response_stack(
-                            &tx_id,
-                            synth_src,
-                            echo,
-                            host_ed25519,
-                            &mut resp_buf,
-                        );
-                        let _ = tun.try_send_datagram(
-                            src_peer_id,
-                            norm_epoch,
-                            crate::transport_ula::TunnelTrafficClass::RealtimeControlOrAudio,
-                            Bytes::copy_from_slice(&resp_buf[..resp_len]),
-                        );
+                if crate::stun_mux::is_rfc5389_stun_packet(&payload) {
+                    if client_sub_id == 0 && canonical.is_none() {
+                        if let Some((tx_id, req_prflx)) =
+                            crate::stun_mux::parse_stun_binding_request(&payload)
+                        {
+                            let echo = req_prflx.map(|mut p| {
+                                p.role = 1;
+                                p.flags |= 0x80;
+                                p
+                            });
+                            let mut resp_buf = [0u8;
+                                crate::net_policy::VspTraversalPolicy::STUN_MAX_TUNNEL_RESPONSE_BYTES];
+                            let resp_len =
+                                crate::stun_mux::encode_tunnel_stun_binding_response_stack(
+                                    &tx_id,
+                                    synth_src,
+                                    echo,
+                                    host_ed25519,
+                                    &mut resp_buf,
+                                );
+                            let _ = tun.try_send_datagram(
+                                src_peer_id,
+                                norm_epoch,
+                                crate::transport_ula::TunnelTrafficClass::RealtimeControlOrAudio,
+                                Bytes::copy_from_slice(&resp_buf[..resp_len]),
+                            );
+                        }
+                    } else {
+                        let _ = prflx_filter.try_complete_outbound_stun_response(&payload);
                     }
                     continue;
                 }

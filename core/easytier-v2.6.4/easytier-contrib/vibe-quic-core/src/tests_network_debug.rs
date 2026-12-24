@@ -1,0 +1,172 @@
+use super::*;
+use crate::crypto_pair::VibeIdentity;
+use crate::endpoint::VibeQuicServer;
+use crate::media_caps::{CODEC_H264, CapabilityExtension, MediaCapabilityCatalog};
+use crate::protocol::{PERM_ALL_DEFAULT, StartSessionRequest};
+
+#[test]
+fn next_launch_arm_is_explicit_cancelable_and_expires() {
+    let log = HostDebug::default();
+    let armed = || serde_json::from_str::<Value>(&log.report(false)).unwrap()["armed"] == true;
+    assert!(!armed());
+    assert!(log.arm_next(true) && armed());
+    assert!(log.arm_next(false) && !armed());
+    log.control.lock().unwrap().arm_until = Some(Instant::now() - Duration::from_secs(1));
+    assert!(!armed());
+}
+
+#[test]
+fn estimates_are_directional_and_missing_is_not_zero() {
+    let mut a = Metrics {
+        ip_version: Some(4),
+        initial_ttl: Some(128),
+        remaining_ttl: Some(55),
+        ..Default::default()
+    };
+    let mut b = Metrics {
+        ip_version: Some(4),
+        initial_ttl: Some(64),
+        remaining_ttl: Some(111),
+        ..Default::default()
+    };
+    assert_eq!(hop_count(&a, &b), Some(17));
+    assert_eq!(hop_count(&b, &a), Some(9));
+    let mut j = Journal {
+        session: 9,
+        ..Default::default()
+    };
+    let req = |seq, a: Metrics| Envelope {
+        enabled: true,
+        session: 9,
+        seq,
+        metrics: Some(a),
+        utc_ms: 0,
+    };
+    j.append(&req(1, a.clone()), Some(&b));
+    b.remaining_ttl = Some(109);
+    j.append(&req(2, a.clone()), Some(&b));
+    assert_eq!(j.latest().unwrap()["down_change"], 2);
+    j.append(&req(2, a.clone()), None);
+    assert_eq!(j.rows.len(), 2);
+    b.remaining_ttl = Some(129);
+    assert_eq!(hop_count(&a, &b), None);
+    a.ip_version = None;
+    assert_eq!(hop_count(&b, &a), None);
+    for i in 3..300 {
+        j.append(&req(i, a.clone()), None);
+    }
+    assert!(j.export().len() <= HISTORY_BYTES && j.rows.len() <= HISTORY_ROWS);
+    assert!(j.latest().unwrap()["controller"].is_null());
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn host_and_controller_get_independent_bounded_numeric_logs() {
+    let server_id = VibeIdentity::generate("private-host-test").unwrap();
+    let client_id = VibeIdentity::generate("private-client-test").unwrap();
+    let server = VibeQuicServer::bind(
+        "127.0.0.1:0".parse().unwrap(),
+        server_id.clone(),
+        crate::tests::build_test_bootstrap(),
+    )
+    .unwrap();
+    server.authorize_ed25519_pubkey(client_id.ed25519_pubkey, PERM_ALL_DEFAULT);
+    let client = Arc::new(
+        VibeQuicClient::connect_pinned(server.local_addr(), &client_id, server_id.ed25519_pubkey)
+            .await
+            .unwrap(),
+    );
+    let _ = client.network_debug.owner.set(Arc::downgrade(&client));
+    let mut caps = MediaCapabilityCatalog::default_desktop_host_catalog();
+    caps.extensions.push(CapabilityExtension {
+        namespace_uri: URI.into(),
+        version: 1,
+        critical: false,
+        payload: Vec::new(),
+    });
+    let req = StartSessionRequest {
+        app_id: 1,
+        codec: CODEC_H264,
+        width: 1920,
+        height: 1080,
+        fps_x100: 6000,
+        target_max_bitrate_kbps: 50_000,
+        audio_channels: 2,
+        client_media_catalog: Some(caps),
+        ..Default::default()
+    };
+    let accepted = client.start_session(&req).await.unwrap();
+    assert!(accepted.accepted);
+    let output =
+        || serde_json::from_str::<Value>(&server.state.network_debug.report(true)).unwrap();
+    assert_eq!(output()["available"], true);
+    assert_eq!(output()["count"], 0);
+    assert!(client.network_debug.output(false).is_none());
+    server.set_observability_config(true, 1);
+    let mut paired = false;
+    for _ in 0..100 {
+        let host = output();
+        if host["count"].as_u64().unwrap() >= 3 && host["latest"]["controller"].is_object() {
+            let log = client.network_debug.output(true).unwrap();
+            assert!(
+                log.lines()
+                    .any(|line| serde_json::from_str::<Value>(line).unwrap() == host["latest"])
+            );
+            assert!(!log.contains("127.0.0.1") && !log.contains("private-client-test"));
+            let sample = &host["latest"];
+            println!(
+                "paired seq {} hops down {} up {}",
+                sample["sample"], sample["down_hops"], sample["up_hops"]
+            );
+            paired = true;
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(30)).await;
+    }
+    assert!(paired);
+    assert!(
+        !server
+            .state
+            .network_debug
+            .set(accepted.session_id.wrapping_add(1), true)
+    );
+    assert!(
+        !client
+            .set_observability_config(false, 0, false)
+            .await
+            .unwrap()
+            .wire_timestamps_active
+    );
+    for _ in 0..60 {
+        if client.network_debug.output(false).is_none() {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(25)).await;
+    }
+    assert!(client.network_debug.output(false).is_none());
+    let old = output()["count"].as_u64().unwrap();
+    assert!(
+        client
+            .set_observability_config(true, 1, false)
+            .await
+            .unwrap()
+            .wire_timestamps_active
+    );
+    for _ in 0..60 {
+        if output()["count"].as_u64().unwrap() > old {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(25)).await;
+    }
+    assert!(output()["count"].as_u64().unwrap() > old);
+    server.set_observability_config(false, 0);
+    client.close();
+    for _ in 0..60 {
+        if output()["available"] == false {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(25)).await;
+    }
+    assert_eq!(output()["available"], false);
+    assert!(output()["jsonl"].as_str().unwrap().lines().count() >= 3);
+    server.shutdown();
+}

@@ -187,10 +187,6 @@ public final class EasyTierController {
         return relayOnlyOnce.get();
     }
 
-    public boolean isCurrentRunningInstanceP2pEnabled() {
-        return !instanceRunning || !lastAppliedRelayOnly;
-    }
-
     /**
      * Returns {@code true} when {@code host} is an active EasyTier tunnel target (either a
      * {@code 127.26.x.y} loopback alias or a registered Route A+ peer virtual IPv4).
@@ -267,7 +263,7 @@ public final class EasyTierController {
             if (!activeTunnelSessions.isEmpty()) {
                 deferredReloadAfterStream = true;
             } else {
-                syncAsync(true);
+                syncAsync(false);
             }
         }
     }
@@ -284,13 +280,14 @@ public final class EasyTierController {
             loopbackRegistry.promoteActiveHost(binding.virtualIp);
         }
         boolean desiredRelay = relayOnlyOnce.get();
-        if (deferredReloadAfterStream || (instanceRunning && lastAppliedRelayOnly != desiredRelay)) {
+        if (deferredReloadAfterStream || networkRecovery.pending()
+                || (instanceRunning && lastAppliedRelayOnly != desiredRelay)) {
             deferredReloadAfterStream = false;
             if (Thread.currentThread() == workerThread) {
-                reconcileInternal(true);
+                reconcileInternal(activeTunnelSessions.isEmpty() && networkRecovery.claim(0));
             } else {
                 try {
-                    worker.submit(() -> reconcileInternal(true))
+                    worker.submit(() -> reconcileInternal(activeTunnelSessions.isEmpty() && networkRecovery.claim(0)))
                             .get(EasyTierConfig.PRE_STREAM_RELOAD_TIMEOUT_MS, TimeUnit.MILLISECONDS);
                 } catch (Exception e) {
                     if (e instanceof InterruptedException) {
@@ -323,12 +320,12 @@ public final class EasyTierController {
         if (reverted) {
             notifyListeners();
         }
-        if (reverted || deferredReloadAfterStream || networkRecovery.claim(0)) {
+        if (reverted || deferredReloadAfterStream || networkRecovery.pending()) {
             deferredReloadAfterStream = false;
             cancelPendingPostStreamReload();
             pendingPostStreamReload = worker.schedule(() -> {
                 if (activeTunnelSessions.isEmpty()) {
-                    reconcileInternal(true);
+                    reconcileInternal(networkRecovery.claim(0));
                 }
             }, EasyTierConfig.STREAM_END_RELOAD_GRACE_MS, TimeUnit.MILLISECONDS);
         }
@@ -671,6 +668,7 @@ public final class EasyTierController {
         }
 
         if (!forceRestart && instanceRunning && plan.configDigest.equals(lastAppliedConfigDigest)) {
+            lastAppliedRelayOnly = desiredRelay;
             EasyTierLogBridge.drainNativeEvents();
             return;
         }

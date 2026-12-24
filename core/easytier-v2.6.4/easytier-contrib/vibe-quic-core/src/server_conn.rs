@@ -59,6 +59,10 @@ impl SessionTeardownTracker {
             .last_disconnect_was_graceful
             .store(was_graceful, Ordering::Release);
         state.relay_breaker.reset_session_authorization();
+        state.network_debug.detach();
+        state.wire_observability_enabled.store(false, Ordering::Release);
+        state.hybrid_socket.sample_hops(None);
+        state.hybrid_socket.debug_burst.stop();
         if let Some((pid, _)) = decode_stateless_tunnel_ula(self.init_remote) {
             state.hybrid_socket.release_peer_lock(pid);
         }
@@ -243,6 +247,10 @@ impl VibeQuicServer {
         state.recent_gamepads.lock().unwrap().clear();
         state.recent_reconfigures.lock().unwrap().clear();
         state.relay_breaker.reset_session_authorization();
+        state.network_debug.detach();
+        state.wire_observability_enabled.store(false, Ordering::Release);
+        state.hybrid_socket.sample_hops(None);
+        state.hybrid_socket.debug_burst.stop();
 
         let _teardown_guard = SessionTeardownGuard {
             conn: conn.clone(),
@@ -267,6 +275,9 @@ impl VibeQuicServer {
             });
         }
         state.commit_remote_ula_epoch(init_remote, true);
+        if let Some(init_link_class) = state.infer_migrated_link_class(init_remote) {
+            let _ = state.relay_breaker.update_link_class(init_link_class);
+        }
         *state.last_observed_remote_addr.write().unwrap() = Some(init_remote);
 
         let dgram_conn = conn.clone();

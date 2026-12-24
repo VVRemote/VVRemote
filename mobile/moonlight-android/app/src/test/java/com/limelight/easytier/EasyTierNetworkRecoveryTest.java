@@ -12,8 +12,11 @@ public class EasyTierNetworkRecoveryTest {
         assertFalse(recovery.claim(0));
         long cellular = recovery.observe(13);
         long hotspot = recovery.observe(14);
+        assertTrue(recovery.pending());
         assertFalse(recovery.claim(cellular));
+        assertTrue(recovery.pending());
         assertTrue(recovery.claim(hotspot));
+        assertFalse(recovery.pending());
         assertFalse(recovery.claim(hotspot));
         assertEquals(0, recovery.observe(0));
         long wifi = recovery.observe(12);

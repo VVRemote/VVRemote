@@ -1044,6 +1044,7 @@ impl Instance {
             .await?;
         self.listener_manager.lock().await.run().await?;
         self.peer_manager.run().await?;
+        self.udp_hole_puncher.lock().await.run().await?;
         run_public_ipv6_provider_reconcile_task(&self.global_ctx);
 
         #[cfg(feature = "tun")]
@@ -1100,7 +1101,6 @@ impl Instance {
             self.run_ip_proxy().await?;
         }
 
-        self.udp_hole_puncher.lock().await.run().await?;
         self.tcp_hole_puncher.lock().await.run().await?;
 
         self.peer_center.init().await;

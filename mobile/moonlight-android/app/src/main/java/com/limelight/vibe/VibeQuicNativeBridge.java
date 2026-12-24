@@ -502,6 +502,7 @@ public final class VibeQuicNativeBridge {
             int appId, int width, int height, int fpsX100, int targetMaxBitrateKbps,
             @NonNull String clientCatalogJson);
 
+    @Nullable public static native String nativeNetworkDebugJson(long clientHandle, boolean full);
     @Nullable public static native String nativeActiveRoute(long clientHandle);
     @Nullable public static native String nativeQueryApps(
             @NonNull String endpoint, long identityHandle, @NonNull String pinnedServerHex);

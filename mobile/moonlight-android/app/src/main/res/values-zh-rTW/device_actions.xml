@@ -18,7 +18,7 @@
     <string name="mesh_relay_blocked">目前只能透過中繼連線。請開啟「使用中繼」後重新連線，或檢查直連網路。</string>
     <string name="mesh_wait_route">組網路徑尚未就緒，請檢查與目標裝置的連線後重試。</string>
     <string name="mesh_route_unknown">正在確認路徑</string>
-    <string name="relay_action">使用中繼</string>
-    <string name="relay_action_desc">僅下一次組網串流生效，中斷後恢復原設定</string>
+    <string name="relay_action">本次允許中繼</string>
+    <string name="relay_action_desc">只在無法直連時使用中繼，P2P 恢復後自動切回。</string>
     <string name="relay_action_hint">下次組網串流生效</string>
 </resources>

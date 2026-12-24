@@ -20,6 +20,7 @@ import java.util.Locale;
 /** Reuses the drawer's visible-only route refresh. No background timer. */
 final class SidebarNetworkPanel {
     private final Game game;
+    private boolean changingRelay;
     final View root;
 
     SidebarNetworkPanel(Context context, Game game, ViewGroup parent, Runnable routeRefresh) {
@@ -51,14 +52,30 @@ final class SidebarNetworkPanel {
             game.refreshPerfOverlayConfig();
         });
         bind(R.id.rowKeepBackground, game::toggleKeepStreamInBackground);
+        bind(R.id.rowNetworkDebugCopy, game::copyNetworkDebugLog);
         bind(R.id.rowVspWireObs, () -> game.toggleVspWireObservability(() -> refresh(true)));
         bind(R.id.rowAdvancedVideo, game::showAdvancedStreaming);
         bind(R.id.rowEasyTierRelay, () -> {
             EasyTierController et = EasyTierController.getInstance(game);
-            et.toggleRelayOnlyOnce();
-            routeRefresh.run();
-            if (et.isActiveManagedTunnelHost(game.getStreamHost()))
-                Toast.makeText(context, R.string.relay_action_hint, Toast.LENGTH_SHORT).show();
+            VibeSessionCoordinator session = game.getVibeSessionCoordinator();
+            if (session == null || changingRelay || session.isClosed() || !et.getConfig().hasRelayServer()) return;
+            final long handle = session.getActiveVspClientHandle();
+            if (handle <= 0) return;
+            boolean enable = !session.isSingleSessionRelayAllowed();
+            PreferenceConfiguration prefs = game.getPrefConfig();
+            int kbps = prefs.routeProfile == null ? prefs.bitrate : prefs.routeProfile.effectiveBitrateKbps(
+                    com.limelight.preferences.StreamRouteProfile.TIER_RELAY);
+            changingRelay = true;
+            new Thread(() -> {
+                int result = session.setSingleSessionRelayAllowed(enable, kbps);
+                game.runOnUiThread(() -> {
+                    changingRelay = false;
+                    if (session != game.getVibeSessionCoordinator() || handle != session.getActiveVspClientHandle()) return;
+                    if (result < 0) Toast.makeText(context, R.string.relay_choice_failed, Toast.LENGTH_SHORT).show();
+                    refresh(false);
+                    routeRefresh.run();
+                });
+            }, "VV-RelayPreference").start();
         });
     }
 
@@ -101,7 +118,10 @@ final class SidebarNetworkPanel {
         root.findViewById(R.id.rowPerfHudLite).setVisibility(hudOn ? View.VISIBLE : View.GONE);
         root.findViewById(R.id.rowPerfHudBottom).setVisibility(hudOn && liteOn ? View.VISIBLE : View.GONE);
         root.findViewById(R.id.rowPerfHudTapMenu).setVisibility(hudOn && liteOn ? View.VISIBLE : View.GONE);
-        root.findViewById(R.id.rowVspWireObs).setVisibility(live && hudOn ? View.VISIBLE : View.GONE);
+        root.findViewById(R.id.rowVspWireObs).setVisibility(
+                live && (hudOn || game.isVspWireObservabilityEnabled()) ? View.VISIBLE : View.GONE);
+        root.findViewById(R.id.rowNetworkDebugCopy).setVisibility(
+                game.hasNetworkDebugLog() ? View.VISIBLE : View.GONE);
         root.findViewById(R.id.rowAdvancedVideo).setVisibility(live ? View.VISIBLE : View.GONE);
         check(R.id.swPerfHud, hudOn, animate);
         check(R.id.swPerfHudLite, liteOn, animate);
@@ -110,8 +130,11 @@ final class SidebarNetworkPanel {
         check(R.id.swVspWireObs, game.isVspWireObservabilityEnabled(), animate);
         check(R.id.swKeepBackground, game.isKeepStreamInBackground(), animate);
         EasyTierController et = EasyTierController.getInstance(game);
-        root.findViewById(R.id.rowEasyTierRelay).setVisibility(et.getConfig().enabled
-                && et.getConfig().hasRelayServer() ? View.VISIBLE : View.GONE);
-        check(R.id.swEasyTierRelay, et.isRelayOnlyOnce(), animate);
+        com.limelight.easytier.EasyTierConfig cfg = et.getConfig();
+        boolean offered = live && cfg.enabled && cfg.hasRelayServer()
+                && !com.limelight.easytier.MeshProbePolicy.directOnly(cfg, et.isRelayOnlyOnce())
+                && cfg.transportPolicy != com.limelight.easytier.EasyTierConfig.POLICY_FORCE_RELAY;
+        root.findViewById(R.id.rowEasyTierRelay).setVisibility(offered ? View.VISIBLE : View.GONE);
+        check(R.id.swEasyTierRelay, live && session.isSingleSessionRelayAllowed(), animate);
     }
 }

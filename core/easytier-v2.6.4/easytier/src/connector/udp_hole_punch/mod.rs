@@ -188,7 +188,7 @@ impl BackOff {
         let delay = self.next_backoff();
         let delay = if eager { delay.min(120) } else { delay };
         tokio::time::sleep(Duration::from_millis(delay)).await;
-        manager.get_peer_map().has_peer(peer)
+        manager.get_peer_map().has_live_peer(peer)
     }
 }
 
@@ -201,7 +201,13 @@ pub fn handle_rpc_result<T>(
         Ok(ret) => Ok(ret),
         Err(e) => {
             if matches!(e, rpc_types::error::Error::InvalidServiceKey(_, _)) {
-                blacklist.insert(dst_peer_id, (), Duration::from_secs(BLACKLIST_TIMEOUT_SEC));
+                // Keep transient startup/version service-key misses bounded (8s instead of 1h)
+                // so a peer whose hole-punch RPC service is still initializing is not locked out.
+                blacklist.insert(
+                    dst_peer_id,
+                    (),
+                    Duration::from_secs(BLACKLIST_TIMEOUT_SEC.min(8)),
+                );
             }
             Err(e)
         }
@@ -272,7 +278,7 @@ impl UdpHoePunchConnectorData {
             }
             Err(e) => {
                 tracing::info!("hole punching failed, err: {}", e);
-                op(true);
+                op(false);
                 false
             }
         }

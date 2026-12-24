@@ -80,6 +80,9 @@ impl DatagramChannel for ServerQuicVideoChannel<'_> {
         probe: Option<ObservabilityProbePacket>,
     ) -> Result<bool, String> {
         let new_is_keyframe = (meta.flags & VIDEO_FLAG_KEYFRAME) != 0;
+        if self.state.wire_observability_enabled.load(Ordering::Relaxed) {
+            self.state.network_debug.note_frame(vvf1_frame.len(), new_is_keyframe);
+        }
         let now_inst = Instant::now();
         let disp = self
             .client
@@ -106,6 +109,7 @@ impl DatagramChannel for ServerQuicVideoChannel<'_> {
                         || active_guard.as_ref().is_some_and(|a| a.2)
                         || disp.keyframe_tails.pending())
                 {
+                    self.state.network_debug.rejected.fetch_add(1, Ordering::Relaxed);
                     return Ok(false);
                 }
                 let mut count = 0;
@@ -117,6 +121,7 @@ impl DatagramChannel for ServerQuicVideoChannel<'_> {
                 if count >= MAX_QUEUED_DELTAS
                     || (count > 0 && bytes + vvf1_frame.len() > DELTA_BURST_BYTES)
                 {
+                    self.state.network_debug.rejected.fetch_add(1, Ordering::Relaxed);
                     return Ok(false);
                 }
             }
@@ -243,6 +248,7 @@ impl DatagramChannel for ServerQuicVideoChannel<'_> {
                             None
                         }
                         _ = tokio::time::sleep_until(deadline_at) => {
+                            st_for_gcc.network_debug.expired.fetch_add(1, Ordering::Relaxed);
                             pacing.clear_video_uni_serialization_lease();
                             if !job.is_keyframe {
                                 st_for_gcc.mark_local_uni_non_idr_drop_recovery(worker_track_id);
@@ -291,6 +297,7 @@ impl DatagramChannel for ServerQuicVideoChannel<'_> {
                                 // Superseded by a new anchor or epoch. Do not arm a second IDR.
                             }
                             _ = tokio::time::sleep_until(deadline_at) => {
+                            st_for_gcc.network_debug.expired.fetch_add(1, Ordering::Relaxed);
                                 pacing.clear_video_uni_serialization_lease();
                                 let _ = send.reset(VarInt::from_u32(ERR_VIDEO_STREAM_DEADLINE_EXPIRED));
                                 if !job.is_keyframe {

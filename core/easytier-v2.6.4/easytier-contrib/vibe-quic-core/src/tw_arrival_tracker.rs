@@ -23,6 +23,11 @@ pub struct TwSeqArrivalTracker {
     pub(crate) jitter: crate::media_timing::MediaJitter,
     pub(crate) loss: crate::media_loss::MediaLoss,
     max_tw_seq: Option<u32>,
+    pub(crate) unique_datagrams: u64,
+    pub(crate) reordered: u64,
+    pub(crate) duplicates: u64,
+    pub(crate) beyond_window: u64,
+    pub(crate) max_back: u32,
     /// Bit `0` = `max_tw_seq`, bit `k` = `max_tw_seq.wrapping_sub(k)` (`0 <= k < 128`).
     seen_bitmap_128: u128,
     /// Highest bit index (`>= REORDER_HORIZON_PACKETS`) already accounted into `pending_lost`
@@ -47,6 +52,11 @@ impl TwSeqArrivalTracker {
             jitter: crate::media_timing::MediaJitter::new(),
             loss: crate::media_loss::MediaLoss::new(),
             max_tw_seq: None,
+            unique_datagrams: 0,
+            reordered: 0,
+            duplicates: 0,
+            beyond_window: 0,
+            max_back: 0,
             seen_bitmap_128: 0,
             counted_frontier_seq: None,
             pending_received: 0,
@@ -70,6 +80,11 @@ impl TwSeqArrivalTracker {
     pub(crate) fn reset_media_stats(&mut self) {
         self.jitter = Default::default();
         self.loss = Default::default();
+        self.unique_datagrams = 0;
+        self.reordered = 0;
+        self.duplicates = 0;
+        self.beyond_window = 0;
+        self.max_back = 0;
     }
 
     /// Records an inbound `0x01` video shard or `0x02` audio frame in `O(1)` (`~4 ns`, 0 heap allocs).
@@ -114,15 +129,20 @@ impl TwSeqArrivalTracker {
                     let mask = 1u128 << back;
                     if (self.seen_bitmap_128 & mask) == 0 {
                         self.seen_bitmap_128 |= mask;
+                        self.reordered = self.reordered.saturating_add(1);
+                        self.max_back = self.max_back.max(back);
                         // Late arrival beyond the 8-packet reorder horizon heals 1 previously matured loss.
                         if back > REORDER_HORIZON_PACKETS && self.pending_lost > 0 {
                             self.pending_lost -= 1;
                         }
                         true
                     } else {
+                        self.duplicates = self.duplicates.saturating_add(1);
                         false
                     }
                 } else {
+                    // No history at this distance: do not claim an exact duplicate.
+                    self.beyond_window = self.beyond_window.saturating_add(1);
                     false
                 }
             }
@@ -131,6 +151,7 @@ impl TwSeqArrivalTracker {
         if !is_new_packet {
             return;
         }
+        self.unique_datagrams = self.unique_datagrams.saturating_add(1);
         self.jitter.observe(tw_seq, send_ts_us, recv_ts_us);
         self.loss.arrival(tw_seq, recv_ts_us);
         self.pending_received = self.pending_received.saturating_add(1);
@@ -187,4 +208,15 @@ impl TwSeqArrivalTracker {
         self.ring_len = 0;
         (recv, lost, out)
     }
+}
+
+#[test]
+fn observe_order_separately_from_gaps_and_handle_wraparound() {
+    let mut t = TwSeqArrivalTracker::new();
+    for (i, seq) in [u32::MAX-1, 1, u32::MAX, 0, 0, 2, 3u32.wrapping_sub(200)].into_iter().enumerate() {
+        t.record_arrival(seq, 10 + i as u64, 20 + i as u64, 64);
+    }
+    assert_eq!((t.reordered, t.duplicates, t.beyond_window, t.max_back), (2, 1, 1, 2));
+    t.reset_media_stats();
+    assert_eq!((t.reordered, t.duplicates, t.beyond_window, t.max_back), (0, 0, 0, 0));
 }

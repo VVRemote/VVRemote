@@ -1,0 +1,113 @@
+import { version as appVersion } from '../../package.json';
+import { describe, expect, it } from 'vitest';
+import { buildStageRequest, DEFAULT_STREAM_PRESET } from '@/store/workbenchTypes';
+import { useAppUpdaterStore } from '@/features/update/useAppUpdater';
+
+const SAMPLE_PUBKEY = '7f4e9c12a8b03561d4e72890ab12cd34ef560123456789abcdef0123456789ab';
+
+describe('Three-tier route stream profiles and desktop updater store', () => {
+  it('inherits LAN bitrate/resolution/FPS on P2P and Relay when set to follow LAN', () => {
+    const preset = {
+      ...DEFAULT_STREAM_PRESET,
+      resolution: '2560x1440' as const,
+      fps: 120 as const,
+      bitrateKbps: 65000,
+      p2pResolution: 'lan' as const,
+      p2pFps: -1 as const,
+      p2pBitrateKbps: 0,
+      relayResolution: 'lan' as const,
+      relayFps: -1 as const,
+      relayBitrateKbps: 0,
+    };
+
+    const p2pReq = buildStageRequest(
+      preset,
+      '10.144.0.9:47999',
+      SAMPLE_PUBKEY,
+      1,
+      true,
+      'p2p_hole_punched',
+    );
+    expect(p2pReq.width).toBe(2560);
+    expect(p2pReq.height).toBe(1440);
+    expect(p2pReq.fps_x100).toBe(12000);
+    expect(p2pReq.target_max_bitrate_kbps).toBe(65000);
+
+    const relayReq = buildStageRequest(
+      preset,
+      '10.144.0.9:47999',
+      SAMPLE_PUBKEY,
+      1,
+      true,
+      'relay_pending_auth',
+    );
+    expect(relayReq.target_max_bitrate_kbps).toBe(65000);
+  });
+
+  it('applies independent P2P and Relay profiles without altering LAN parameters', () => {
+    const preset = {
+      ...DEFAULT_STREAM_PRESET,
+      resolution: '3840x2160' as const,
+      fps: 144 as const,
+      bitrateKbps: 90000,
+      p2pResolution: '2560x1440' as const,
+      p2pFps: 120 as const,
+      p2pBitrateKbps: 35000,
+      relayResolution: '1920x1080' as const,
+      relayFps: 60 as const,
+      relayBitrateKbps: 12000,
+    };
+
+    const lanReq = buildStageRequest(
+      preset,
+      '192.168.1.20:47999',
+      SAMPLE_PUBKEY,
+      1,
+      true,
+      'lan_direct',
+    );
+    expect(lanReq.width).toBe(3840);
+    expect(lanReq.fps_x100).toBe(14400);
+    expect(lanReq.target_max_bitrate_kbps).toBe(90000);
+
+    const p2pReq = buildStageRequest(
+      preset,
+      '10.144.0.9:47999',
+      SAMPLE_PUBKEY,
+      1,
+      true,
+      'p2p_hole_punched',
+    );
+    expect(p2pReq.width).toBe(2560);
+    expect(p2pReq.fps_x100).toBe(12000);
+    expect(p2pReq.target_max_bitrate_kbps).toBe(35000);
+
+    const relayReq = buildStageRequest(
+      preset,
+      '10.144.0.9:47999',
+      SAMPLE_PUBKEY,
+      1,
+      true,
+      'relay_pending_auth',
+    );
+    expect(relayReq.width).toBe(1920);
+    expect(relayReq.fps_x100).toBe(6000);
+    expect(relayReq.target_max_bitrate_kbps).toBe(12000);
+  });
+
+  it('persists updater auto-check toggle, skipped version, and manual check state', async () => {
+    const store = useAppUpdaterStore.getState();
+    store.setAutoCheck(false);
+    expect(useAppUpdaterStore.getState().autoCheck).toBe(false);
+    store.setAutoCheck(true);
+    expect(useAppUpdaterStore.getState().autoCheck).toBe(true);
+
+    store.ignoreVersion('1.2.0');
+    expect(useAppUpdaterStore.getState().ignoredVersion).toBe('1.2.0');
+
+    await useAppUpdaterStore.getState().checkForUpdates(true);
+    expect(useAppUpdaterStore.getState().checking).toBe(false);
+    expect(useAppUpdaterStore.getState().report?.current_version).toBe(appVersion);
+    expect(useAppUpdaterStore.getState().feedback?.isError).toBe(false);
+  });
+});

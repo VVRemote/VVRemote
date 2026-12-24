@@ -77,6 +77,8 @@ jobs:
           persist-credentials: false
       - uses: dtolnay/rust-toolchain@stable
         id: rust
+      - name: Assign desktop build number
+        run: python .github/ci/build_version.py
       - name: Select the static library and cache directory
         id: native
         shell: bash
@@ -153,6 +155,12 @@ jobs:
         with:
           path: .win-native-sdk
           key: win-sdl2-2.30.11-ffmpeg-8.1-v1
+      - name: Cache the checksummed Linux codec SDK archive
+        if: runner.os == 'Linux'
+        uses: actions/cache@v5
+        with:
+          path: ${{ runner.temp }}/vv-sdk-cache
+          key: linux-ffmpeg-x64-${{ hashFiles('.github/ci/desktop_linux_ffmpeg.sh') }}
       - name: Build and run CTest on Linux
         if: runner.os == 'Linux'
         run: bash .github/ci/desktop_linux.sh
@@ -221,6 +229,8 @@ jobs:
         with:
           persist-credentials: false
       - uses: dtolnay/rust-toolchain@stable
+      - name: Assign desktop build number
+        run: python .github/ci/build_version.py
       - name: Restore Tauri dependencies
         uses: actions/cache/restore@v5
         with:
@@ -260,7 +270,7 @@ jobs:
           cargo test --locked --release
           if [[ "$RUNNER_OS" == Windows ]]; then
             bundles=nsis
-            config='{"build":{"beforeBuildCommand":""}}'
+            config="$(node -p 'JSON.stringify({version:process.env.VV_PRODUCT_VERSION+"+"+process.env.VV_BUILD_NUMBER, build:{beforeBuildCommand:""}})')"
           else
             bundles=deb,rpm
             config="$RUNNER_TEMP/desktop-linux.json"
@@ -270,7 +280,18 @@ jobs:
             --ci --bundles "$bundles" --config "$config" -- --locked
           if [[ "$RUNNER_OS" == Linux ]]; then
             LC_ALL=C python3 ../../.github/ci/desktop_linux_deps.py "$config" --verify target/release/bundle
+            bash ../../.github/ci/desktop_linux_smoke.sh target/release/bundle
           fi
+      - name: Verify all Windows file versions
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          $expected = "$env:VV_PRODUCT_VERSION.$env:VV_BUILD_NUMBER"
+          foreach ($exe in 'desktop/src-tauri/target/release/vv-remote.exe', '_native/vv-host-daemon.exe', '_native/vv-stage-worker.exe') {
+            $v = (Get-Item -LiteralPath $exe).VersionInfo
+            $version = "$($v.FileMajorPart).$($v.FileMinorPart).$($v.FileBuildPart).$($v.FilePrivatePart)"
+            if ($version -ne $expected) { throw "$exe file version $version vs $expected" }
+          }
       - name: Check generated constants
         shell: bash
         run: git diff --exit-code desktop/ui-workspace/src/generated/vspConstants.ts

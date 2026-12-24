@@ -34,11 +34,17 @@
     <item name="vibeSwapVirtual" type="id" />
     <item name="vibeSwitchSwapVirtual" type="id" />
     <item name="vibeKeysVibration" type="id" />
-    <item name="vibeMetered" type="id" />
+    <item name="vibeRouteSegTrack" type="id" />
+    <item name="vibeRouteSegLan" type="id" />
+    <item name="vibeRouteSegP2p" type="id" />
+    <item name="vibeRouteSegRelay" type="id" />
     <item name="vibeEditFps" type="id" />
     <item name="vibeEditResolution" type="id" />
     <item name="vibeMoreInput" type="id" />
     <item name="vibeMoreVideo" type="id" />
     <item name="vibeMoreGamepad" type="id" />
     <item name="vibeMoreKeys" type="id" />
+    <item name="vibeAutoUpdate" type="id" />
+    <item name="vibeSwitchAutoUpdate" type="id" />
+    <item name="vibeCheckUpdateNow" type="id" />
 </resources>

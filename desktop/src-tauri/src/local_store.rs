@@ -229,6 +229,10 @@ impl LocalDesktopStore {
         &self.identity_rec
     }
 
+    pub fn recent_network_log(&self) -> String {
+        crate::network_report::recent_controller_log(&self.config_dir)
+    }
+
     pub fn append_network_sample(&self, sample: &serde_json::Value) {
         use std::io::Write;
         use std::time::{SystemTime, UNIX_EPOCH};
@@ -237,6 +241,10 @@ impl LocalDesktopStore {
         });
         for key in ["frame","rttUs","jitterUs","decodeUs","captureUs","encodeUs","flightUs","totalUs"] {
             if let Some(n) = sample[key].as_i64() { row[key] = n.into(); }
+        }
+        if let Some(raw) = sample.get("duplex") {
+            let Some(checked) = crate::network_report::checked_pair(raw) else { return };
+            row=checked;
         }
         let log = self.config_dir.join("network-debug.jsonl");
         if fs::metadata(&log).is_ok_and(|m| m.len() > 512 * 1024) {

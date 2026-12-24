@@ -262,7 +262,9 @@ fn test_r5_d8_atomic_peer_link_cache_concurrent_refresh_never_false_misses() {
                 link_kind: RawPeerLinkKind::PunchedP2p,
                 route_kind: crate::pipe_topology::PeerRoute::Direct,
                 cost: 1,
+                overlay_cost: Some(1),
                 rtt_us: Some(2_500),
+                tunnel_proto: "udp".into(),
             };
             by_peer.insert(pid, snap.clone());
             ordered.push(snap);

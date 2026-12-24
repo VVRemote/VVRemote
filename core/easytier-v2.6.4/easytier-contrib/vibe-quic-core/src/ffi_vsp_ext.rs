@@ -56,7 +56,7 @@ pub extern "C" fn vibe_server_update_route_cost(server_handle: u64, route_cost: 
 
 // Only the active QUIC peer determines the media policy. Other mesh devices
 // may have unrelated costs, including while this connection uses a LAN IP.
-fn route_cost(socket: &crate::transport::VibeHybridUdpSocket, addr: std::net::SocketAddr) -> i32 {
+pub(crate) fn route_cost(socket: &crate::transport::VibeHybridUdpSocket, addr: std::net::SocketAddr) -> i32 {
     let tunnel = socket.tunnel_endpoint();
     let ip = addr.ip().to_canonical();
     let peer = crate::transport::decode_stateless_tunnel_ula(addr).map(|(peer, _)| peer)
@@ -67,33 +67,74 @@ fn route_cost(socket: &crate::transport::VibeHybridUdpSocket, addr: std::net::So
 }
 
 #[unsafe(no_mangle)]
+pub extern "C" fn vibe_server_waiting_for_relay_consent(server_handle: u64) -> c_int {
+    ffi_catch!(-1, || {
+        let Some(server) = get_server(server_handle) else { return -1; };
+        i32::from(server.state.relay_breaker.waiting_for_consent())
+    })
+}
+
+#[unsafe(no_mangle)]
 pub extern "C" fn vibe_server_active_route_cost(server_handle: u64) -> c_int {
     ffi_catch!(-1, || {
         let Some(server) = get_server(server_handle) else { return -1; };
         let Some(peer) = server.state.streaming_client() else { return -1; };
-        route_cost(server.hybrid_socket(), peer.conn.remote_address())
+        let remote = peer.conn.remote_address();
+        let raw_cost = route_cost(server.hybrid_socket(), remote);
+        classify_live_route_tier(raw_cost, remote)
     })
 }
 
-fn live_path(client: &crate::client::VibeQuicClient) -> Option<(i32, std::net::SocketAddr)> {
+pub(crate) fn live_path(client: &crate::client::VibeQuicClient) -> Option<(i32, std::net::SocketAddr)> {
     if client.connection.close_reason().is_some() { return None; }
     let remote = client.effective_server_addr();
     let mut cost = route_cost(client.hybrid_socket(), remote);
-    if cost == 2 && client.received_control_notices.lock().ok()?.iter().rev()
-        .find(|n| matches!(n.kind, crate::protocol::NOTICE_RELAY_CIRCUIT_TRIPPED | crate::protocol::NOTICE_PATH_MIGRATED))
-        .is_some_and(|n| n.kind == crate::protocol::NOTICE_RELAY_CIRCUIT_TRIPPED)
-    {
+    // The active session owns consent. A trip notice from an old path must
+    // not keep reporting "blocked" after the host has acknowledged this grant.
+    if cost == 2 && client.relay_consent_pending.load(std::sync::atomic::Ordering::Acquire) {
         cost = 3;
     }
     let endpoint = std::net::SocketAddr::new(remote.ip().to_canonical(), remote.port());
     Some((cost, endpoint))
 }
 
+pub(crate) fn is_physical_lan_peer(addr: std::net::SocketAddr) -> bool {
+    if crate::transport_ula::is_easytier_virtual_ipv4(addr.ip()) {
+        return false;
+    }
+    if crate::pake_pair::is_strict_physical_lan_source(addr) {
+        return true;
+    }
+    if let std::net::IpAddr::V6(v6) = addr.ip().to_canonical() {
+        let seg = v6.segments();
+        // Allow local ULA (`fc00::/7`) except synthetic tunnel namespace (`fd56:5350::/32`).
+        if (seg[0] & 0xfe00) == 0xfc00 && !(seg[0] == 0xfd56 && seg[1] == 0x5350) {
+            return true;
+        }
+    }
+    false
+}
+
+/// Maps live `(route_cost, remote_socket_addr)` to `0 = LAN`, `1 = P2P`, `2 = Relay`, `3 = RelayBlocked`.
+pub(crate) fn classify_live_route_tier(cost: i32, endpoint: std::net::SocketAddr) -> i32 {
+    if cost >= 2 {
+        cost
+    } else if cost == 1 {
+        1
+    } else if cost == 0 {
+        if is_physical_lan_peer(endpoint) { 0 } else { 1 }
+    } else {
+        cost
+    }
+}
+
 /// Desktop only needs the live path class. Avoid formatting or allocating a string.
 #[unsafe(no_mangle)]
 pub extern "C" fn vibe_client_active_route_cost(handle: u64) -> c_int {
     ffi_catch!(-1, || {
-        get_client(handle).and_then(|client| live_path(&client)).map_or(-1, |v| v.0)
+        get_client(handle)
+            .and_then(|client| live_path(&client))
+            .map_or(-1, |(cost, ep)| classify_live_route_tier(cost, ep))
     })
 }
 
@@ -280,6 +321,7 @@ pub unsafe extern "C" fn vibe_client_set_relay_policy(
             c.set_relay_policy(allow_single_session_relay != 0, relay_max_bitrate_kbps),
         ) {
             Ok(resp) => {
+                if resp.relay_allowed != (allow_single_session_relay != 0) { return -1; }
                 if !out_effective_cap_kbps.is_null() {
                     unsafe {
                         *out_effective_cap_kbps = resp.effective_cap_kbps;

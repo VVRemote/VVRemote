@@ -520,7 +520,8 @@ pub mod tauri_commands {
                     "need_p2p": host_cfg.get("easytier_need_p2p").and_then(Value::as_bool).unwrap_or(true),
                     "sym_hole_punching": host_cfg.get("easytier_sym_hole_punching").and_then(Value::as_bool).unwrap_or(true),
                     "latency_first": host_cfg.get("easytier_latency_first").and_then(Value::as_bool).unwrap_or(true),
-                    "strict_p2p_only": host_cfg.get("easytier_p2p_only").and_then(Value::as_bool).unwrap_or(false),
+                    "strict_p2p_only": host_cfg.get("easytier_p2p_only").and_then(Value::as_bool).unwrap_or(false)
+                        || host_cfg.get("easytier_enable_relay").and_then(Value::as_bool) == Some(false),
                 }).to_string();
             }
         }

@@ -134,6 +134,7 @@ final class GameConnectionLifecycleHelper {
                             if (game.conn == null && handle > 0L) {
                                 com.limelight.vibe.VibeQuicNativeBridge.nativeRequestVideoRepair(handle);
                                 game.runOnUiThread(() -> {
+                                    game.bootstrapHelper.syncActiveRouteProfileIfNeeded();
                                     if (game.gameMenuCallbacks != null) game.gameMenuCallbacks.refreshStateIfOpen();
                                 });
                             } else if (game.conn != null) MoonBridge.requestIdrFrame();
@@ -142,9 +143,26 @@ final class GameConnectionLifecycleHelper {
                     }
                 });
         networkHandoverCoordinator.start();
+        if (game.conn == null && game.timerHandler != null) game.timerHandler.postDelayed(routeSync, 900L);
     }
 
+    // Native P2P can change after startup without an Android network callback.
+    // Reading the local route sends no traffic. Only streams with overrides need it.
+    private final Runnable routeSync = new Runnable() {
+        @Override public void run() {
+            if (networkHandoverCoordinator == null || game.timerHandler == null || game.sessionTornDown
+                    || game.isFinishing() || game.conn != null) return;
+            if (game.connected && !game.streamBackgrounded && game.vibeSessionCoordinator != null) {
+                game.overlaySidebarHelper.networkDebug.poll(game.vibeSessionCoordinator);
+                if (!game.relayConsent.poll(game.vibeSessionCoordinator.getActiveVspClientHandle()))
+                    game.bootstrapHelper.syncActiveRouteProfileIfNeeded();
+            }
+            game.timerHandler.postDelayed(this, 1000L);
+        }
+    };
+
     void stopNetworkHandoverCoordinator() {
+        if (game.timerHandler != null) game.timerHandler.removeCallbacks(routeSync);
         if (networkHandoverCoordinator != null) {
             networkHandoverCoordinator.stop();
             networkHandoverCoordinator = null;
@@ -172,6 +190,7 @@ final class GameConnectionLifecycleHelper {
     }
 
     void stopConnectionAsync() {
+        game.relayConsent.reset();
         stopKeepAliveServiceIfNeeded();
         if (game.connecting || game.connected) {
             game.connecting = false;

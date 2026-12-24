@@ -101,8 +101,7 @@ public class PreferenceConfiguration implements Cloneable {
     public boolean enableUltraLowLatency;
     public String customResolution;
     public String customRefreshRate;
-    public int meteredBitrate;
-    public boolean meteredBitrateOverride;
+    public StreamRouteProfile routeProfile;
     public FormatOption videoFormat;
     public int deadzonePercentage;
     public int oscOpacity;
@@ -403,6 +402,13 @@ public class PreferenceConfiguration implements Cloneable {
         prefs.edit()
                 .remove(BITRATE_PREF_STRING)
                 .remove(StreamPrefContract.LEGACY_KEY_BITRATE)
+                .remove(StreamPrefContract.LEGACY_KEY_METERED_BITRATE)
+                .remove(StreamPrefContract.KEY_P2P_RESOLUTION)
+                .remove(StreamPrefContract.KEY_P2P_FPS)
+                .remove(StreamPrefContract.KEY_P2P_BITRATE_KBPS)
+                .remove(StreamPrefContract.KEY_RELAY_RESOLUTION)
+                .remove(StreamPrefContract.KEY_RELAY_FPS)
+                .remove(StreamPrefContract.KEY_RELAY_BITRATE_KBPS)
                 .remove(StreamPrefContract.LEGACY_KEY_RES_FPS)
                 .remove(RESOLUTION_PREF_STRING)
                 .remove(FPS_PREF_STRING)
@@ -445,10 +451,13 @@ public class PreferenceConfiguration implements Cloneable {
     private static void migrateBasePreferencesOnce(@NonNull Context context, @NonNull SharedPreferences basePrefs) {
         SharedPreferences.Editor editor = null;
 
+        if (basePrefs.contains(StreamPrefContract.LEGACY_KEY_METERED_BITRATE)) {
+            editor = basePrefs.edit().remove(StreamPrefContract.LEGACY_KEY_METERED_BITRATE);
+        }
         if (basePrefs.contains(StreamPrefContract.LEGACY_KEY_DISABLE_FRAME_DROP)) {
             boolean legacyNeverDrop = basePrefs.getBoolean(StreamPrefContract.LEGACY_KEY_DISABLE_FRAME_DROP, false);
-            editor = basePrefs.edit()
-                    .remove(StreamPrefContract.LEGACY_KEY_DISABLE_FRAME_DROP)
+            if (editor == null) editor = basePrefs.edit();
+            editor.remove(StreamPrefContract.LEGACY_KEY_DISABLE_FRAME_DROP)
                     .putString(StreamPrefContract.KEY_FRAME_PACING, legacyNeverDrop ? "balanced" : "latency");
         }
         if (basePrefs.contains(StreamPrefContract.LEGACY_KEY_51_SURROUND)) {
@@ -568,11 +577,7 @@ public class PreferenceConfiguration implements Cloneable {
         if (config.bitrate == 0) {
             config.bitrate = getDefaultBitrate(prefs);
         }
-
-        config.meteredBitrate = prefs.getInt(StreamPrefContract.KEY_METERED_BITRATE_KBPS, 0);
-        config.meteredBitrateOverride = config.meteredBitrate > 0;
-        config.meteredBitrate = config.meteredBitrateOverride
-                ? StreamBitrate.clamp(config.meteredBitrate) : config.bitrate;
+        config.routeProfile = StreamRouteProfile.read(prefs, config.bitrate);
 
         String audioConfig = prefs.getString(AUDIO_CONFIG_PREF_STRING, "2");
         if ("71".equals(audioConfig)) {

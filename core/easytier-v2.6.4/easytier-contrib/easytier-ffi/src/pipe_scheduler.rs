@@ -15,7 +15,7 @@
 //! 3. **Zero-HOL-Blocking CoDel Outbound Scheduling (`DualPriorityCoDelQueue`)**:
 //!    `RealtimeControlOrAudio` frames dequeue strictly ahead of `LossyVideoBulk`, while stale
 //!    video ring heads exceeding `RELAY_MAX_SOJOURN (25 ms)` on metered TCP/WSS relays or
-//!    `P2P_MAX_SOJOURN (90 ms)` on direct UDP P2P links are head-dropped before socket write.
+//!    `P2P_MAX_SOJOURN (250 ms)` on direct UDP P2P links are head-dropped before socket write.
 
 use std::collections::VecDeque;
 use std::future::poll_fn;
@@ -35,11 +35,11 @@ const AEAD_TAG_TAIL_HEADROOM_BYTES: usize = 32;
 
 const INBOUND_QUEUE_CAPACITY: usize = 2048;
 const CLIENT_SUB_QUEUE_CAPACITY: usize = 1024;
-pub const HIGH_PRIO_QUEUE_CAP: usize = 512;
+pub const HIGH_PRIO_QUEUE_CAP: usize = 2048;
 pub const RELAY_VIDEO_RING_CAP: usize = 32;
-pub const P2P_VIDEO_RING_CAP: usize = 384;
+pub const P2P_VIDEO_RING_CAP: usize = 1024;
 pub const RELAY_MAX_SOJOURN: Duration = Duration::from_millis(25);
-pub const P2P_MAX_SOJOURN: Duration = Duration::from_millis(90);
+pub const P2P_MAX_SOJOURN: Duration = Duration::from_millis(250);
 
 struct InboundQueueInner {
     queue: VecDeque<(u32, u8, Bytes)>,
@@ -173,8 +173,10 @@ impl InboundVspQueue {
         if VspEpochRingPolicy::is_control_sentinel(sender_epoch) {
             return;
         }
+        let has_stun_cookie =
+            payload.len() >= 20 && payload[4..8] == [0x21, 0x12, 0xA4, 0x42];
         if self.active_stun_waiters.load(Ordering::Acquire) > 0
-            && payload.len() >= 20
+            && has_stun_cookie
             && payload[0] == 0x01
             && payload[1] == 0x01
         {
@@ -188,23 +190,39 @@ impl InboundVspQueue {
                 return;
             }
         }
-        let is_stun_req = payload.len() >= 20 && payload[0] == 0x00 && payload[1] == 0x01;
+        let is_stun_req = has_stun_cookie && payload[0] == 0x00 && payload[1] == 0x01;
         if !is_stun_req && self.active_client_subs.load(Ordering::Acquire) > 0 {
             let mut g = self.client_subs.lock().unwrap_or_else(|p| p.into_inner());
-            if let Some(sub) = g
-                .iter_mut()
-                .rev()
-                .find(|s| !s.closed && s.peer_id == src_peer_id)
-            {
-                if sub.queue.len() >= CLIENT_SUB_QUEUE_CAPACITY {
-                    let _ = sub.queue.pop_front();
-                    self.rx_dropped.fetch_add(1, Ordering::Relaxed);
+            let matching_count = g
+                .iter()
+                .filter(|s| !s.closed && s.peer_id == src_peer_id)
+                .count();
+            if matching_count > 0 {
+                let mut wakers = Vec::with_capacity(matching_count);
+                let mut remaining = matching_count;
+                let mut payload_opt = Some(payload);
+                for sub in g
+                    .iter_mut()
+                    .filter(|s| !s.closed && s.peer_id == src_peer_id)
+                {
+                    if sub.queue.len() >= CLIENT_SUB_QUEUE_CAPACITY {
+                        let _ = sub.queue.pop_front();
+                        self.rx_dropped.fetch_add(1, Ordering::Relaxed);
+                    }
+                    remaining -= 1;
+                    let pkt = if remaining == 0 {
+                        payload_opt.take().unwrap()
+                    } else {
+                        payload_opt.as_ref().unwrap().clone()
+                    };
+                    sub.queue.push_back((src_peer_id, sender_epoch, pkt));
+                    if let Some(w) = sub.waker.take() {
+                        wakers.push(w);
+                    }
                 }
-                sub.queue.push_back((src_peer_id, sender_epoch, payload));
                 self.rx_frames.fetch_add(1, Ordering::Relaxed);
-                let waker = sub.waker.take();
                 drop(g);
-                if let Some(w) = waker {
+                for w in wakers {
                     w.wake();
                 }
                 return;
@@ -388,21 +406,16 @@ impl DualPriorityCoDelQueue {
 
     #[inline]
     fn evict_stale_video_heads(state: &mut SchedulerState, now: Instant) -> u64 {
-        let mut evicted = 0u64;
-        while let Some(front) = state.video_ring.front() {
-            let max_sojourn = if front.is_metered_relay {
+        let before = state.video_ring.len();
+        state.video_ring.retain(|entry| {
+            let max_sojourn = if entry.is_metered_relay {
                 RELAY_MAX_SOJOURN
             } else {
                 P2P_MAX_SOJOURN
             };
-            if now.saturating_duration_since(front.enqueued_at) > max_sojourn {
-                let _ = state.video_ring.pop_front();
-                evicted += 1;
-            } else {
-                break;
-            }
-        }
-        evicted
+            now.saturating_duration_since(entry.enqueued_at) <= max_sojourn
+        });
+        (before - state.video_ring.len()) as u64
     }
 
     pub fn push_at(
@@ -428,12 +441,27 @@ impl DualPriorityCoDelQueue {
                 guard.high_prio.push_back((dst_peer_id, pkt));
             }
             TunnelTrafficClass::LossyVideoBulk => {
-                let cap = if is_metered_relay {
-                    RELAY_VIDEO_RING_CAP
-                } else {
-                    P2P_VIDEO_RING_CAP
-                };
-                while guard.video_ring.len() >= cap {
+                if is_metered_relay {
+                    let mut relay_cnt = guard
+                        .video_ring
+                        .iter()
+                        .filter(|e| e.is_metered_relay && e.dst_peer_id == dst_peer_id)
+                        .count();
+                    while relay_cnt >= RELAY_VIDEO_RING_CAP {
+                        if let Some(pos) = guard
+                            .video_ring
+                            .iter()
+                            .position(|e| e.is_metered_relay && e.dst_peer_id == dst_peer_id)
+                        {
+                            let _ = guard.video_ring.remove(pos);
+                            relay_cnt -= 1;
+                            dropped += 1;
+                        } else {
+                            break;
+                        }
+                    }
+                }
+                while guard.video_ring.len() >= P2P_VIDEO_RING_CAP {
                     let _ = guard.video_ring.pop_front();
                     dropped += 1;
                 }

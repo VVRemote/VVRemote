@@ -71,7 +71,7 @@ final class GameSessionBootstrapHelper {
 
     private final Game game;
     boolean changingProfile;
-    private boolean metered;
+    private final RouteProfileSync routeSync = new RouteProfileSync();
     java.util.function.Supplier<MediaCodecDecoderRenderer> decoderFactory;
 
     GameSessionBootstrapHelper(Game game) {
@@ -117,7 +117,6 @@ final class GameSessionBootstrapHelper {
         ConnectivityManager connMgr =
                 (ConnectivityManager) game.getSystemService(Context.CONNECTIVITY_SERVICE);
         boolean isMetered = connMgr != null && connMgr.isActiveNetworkMetered();
-        metered = isMetered && prefConfig.meteredBitrateOverride;
         if (isMetered) {
             game.displayTransientMessage(game.getResources().getString(R.string.conn_metered));
         }
@@ -361,7 +360,7 @@ final class GameSessionBootstrapHelper {
                 .setResolutionScaleFactor(prefConfig.resolutionScaleFactor)
                 .setApp(game.app)
                 .setEnableUltraLowLatency(prefConfig.enableUltraLowLatency)
-                .setBitrate(isMetered ? prefConfig.meteredBitrate : prefConfig.bitrate)
+                .setBitrate(prefConfig.bitrate)
                 .setEnableSops(prefConfig.enableSops)
                 .enableLocalAudioPlayback(prefConfig.playHostAudio)
                 .setMaxPacketSize(StreamPortProfile.LAN_IPV4_MAX_PACKET_SIZE)
@@ -380,7 +379,6 @@ final class GameSessionBootstrapHelper {
                 && new VibeEd25519IdentityManager(game)
                 .findPinnedHostForSession(game.host, game.port, game.pcUuid) != null;
         if (pureVspStandalone) {
-            if (metered) prefConfig.bitrate = prefConfig.meteredBitrate;
             game.conn = null;
         } else {
             game.conn = new NvConnection(
@@ -422,13 +420,7 @@ final class GameSessionBootstrapHelper {
         }
     }
 
-    /**
-     * Initializes {@link VibeSessionCoordinator}, registers fail-closed {@code -403L} mTLS pin-rejection
-     * and {@code -409L} self-loopback session teardown plus {@code OrderedKeyTextQueue} post-drain
-     * {@code KEY_SYNC} hooks, configures Direct-First zero-relay candidate hints, seeds the
-     * IPv6-bracketed VSP/1 single-port QUIC endpoint ({@code 47999 + portDelta}), and kicks off
-     * asynchronous QUIC sidecar ({@code appId = 0}) or standalone bootstrap.
-     */
+    /** Initializes {@link VibeSessionCoordinator}, fail-closed security hooks, and async VSP/1 bootstrap. */
     private void configureMenusAndVspOverlay(Display currentDisplay) {
         PreferenceConfiguration prefConfig = game.prefConfig;
         game.gameMenuCallbacks = new GameMenu(game);
@@ -547,11 +539,15 @@ final class GameSessionBootstrapHelper {
 
     private boolean startStandaloneDecoder(VibeSessionCoordinator coord) {
         if (game.sessionTornDown || game.isFinishing() || coord.isClosed()) return false;
+        routeSync.onDecoderReady();
         VibeStreamProfile actual = coord.getStreamProfile();
         game.displayTransition.prepare(coord);
         game.displayWidth = actual.width;
         game.displayHeight = actual.height;
         game.prefConfig.fps = actual.fpsX100 / 100f;
+        game.prefConfig.bitrate = actual.bitrateKbps;
+        game.prefConfig.followHostResolution = actual.followResolution;
+        game.prefConfig.followHostFrameRate = actual.followFrameRate;
         game.displayModeHelper.refreshDisplayRequest();
         configureSurfaceFixedGeometry();
         game.controlFacade.applyVideoScaleMode(game.prefConfig.videoScaleMode);
@@ -574,6 +570,7 @@ final class GameSessionBootstrapHelper {
                 VibeSessionCoordinator coord = game.vibeSessionCoordinator;
                 if (coord == null || coord.isClosed()) return;
                 long handle = coord.getActiveVspClientHandle();
+                if (game.relayConsent.poll(handle)) watch.holdForRelay(android.os.SystemClock.uptimeMillis());
                 boolean attached = coord.currentSink() != null;
                 VspFirstFrameWatch.Action action = watch.poll(android.os.SystemClock.uptimeMillis(),
                         handle, attached, game.decoderRenderer.hasRenderedFrame(), coord.isReconnecting());
@@ -625,7 +622,7 @@ final class GameSessionBootstrapHelper {
         waiter.start();
     }
 
-    void applyLiveStreamProfile(VibeStreamProfile next, boolean persist, Consumer<Boolean> onComplete) {
+    void applyLiveStreamProfile(VibeStreamProfile next, boolean persist, Runnable customPersist, Consumer<Boolean> onComplete) {
         VibeSessionCoordinator coord = game.vibeSessionCoordinator;
         if (changingProfile || !game.connected || game.sessionTornDown || coord == null || coord.isClosed()
                 || coord.getLastSessionAttachMode() != VibeSessionCoordinator.SessionAttachMode.VSP_PRIMARY_STANDALONE
@@ -637,7 +634,8 @@ final class GameSessionBootstrapHelper {
         boolean resize = !next.sameSize(previous);
         boolean rateChanged = next.fpsX100 != previous.fpsX100;
         if (!resize && !rateChanged && next.bitrateKbps == previous.bitrateKbps) {
-            if (persist) saveStreamProfile(previous, next);
+            if (customPersist != null) customPersist.run();
+            else if (persist) saveStreamProfile(previous, next);
             onComplete.accept(true);
             return;
         }
@@ -652,7 +650,8 @@ final class GameSessionBootstrapHelper {
                 if (game.sessionTornDown || game.isFinishing() || coord.isClosed()
                         || coord != game.vibeSessionCoordinator) return;
                 if (applied) {
-                    if (persist) saveStreamProfile(previous, next);
+                    if (customPersist != null) customPersist.run();
+                    else if (persist) saveStreamProfile(previous, next);
                     game.prefConfig.bitrate = next.bitrateKbps;
                     game.prefConfig.fps = next.fpsX100 / 100f;
                     if (resize) {
@@ -673,45 +672,38 @@ final class GameSessionBootstrapHelper {
         }, "Vsp-ChangeProfile").start();
     }
 
+    void syncActiveRouteProfileIfNeeded() {
+        if (!changingProfile) routeSync.refresh(game);
+    }
+
     private void saveStreamProfile(VibeStreamProfile previous, VibeStreamProfile next) {
-        VibeStreamProfile selected = new VibeStreamProfile(previous.width, previous.height,
-                previous.fpsX100, previous.bitrateKbps, game.prefConfig.followHostResolution,
-                game.prefConfig.followHostFrameRate);
-        com.limelight.profiles.DeviceStreamSettings.saveVideo(game, game.pcUuid, selected, next,
-                game.prefConfig.autoInvertVideoResolution, metered);
-        game.prefConfig.followHostResolution = next.followResolution;
-        game.prefConfig.followHostFrameRate = next.followFrameRate;
+        long handle = game.vibeSessionCoordinator != null ? game.vibeSessionCoordinator.getActiveVspClientHandle() : 0L;
+        int activeRouteTier = com.limelight.preferences.StreamRouteProfile.classifyTier(game, handle, game.host);
+        routeSync.applied(activeRouteTier);
+        com.limelight.preferences.StreamRouteProfile.saveConnectedSessionEdit(
+                game, game.pcUuid, activeRouteTier, game.prefConfig, previous, next);
     }
 
     private void configureSurfaceFixedGeometry() {
-        if (!game.streamContainer.is3DMode()) {
-            SurfaceView streamSurfaceView = game.streamContainer.getSurfaceView();
-            if (streamSurfaceView != null) {
-                try {
-                    streamSurfaceView.getHolder().setFixedSize(game.displayWidth, game.displayHeight);
-                    streamSurfaceView.setZOrderOnTop(false);
-                    streamSurfaceView.setZOrderMediaOverlay(false);
-                } catch (Throwable ignored) {
-                }
-            }
-        }
+        if (game.streamContainer.is3DMode()) return;
+        SurfaceView streamSurfaceView = game.streamContainer.getSurfaceView();
+        if (streamSurfaceView == null) return;
+        try {
+            streamSurfaceView.getHolder().setFixedSize(game.displayWidth, game.displayHeight);
+            streamSurfaceView.setZOrderOnTop(false);
+            streamSurfaceView.setZOrderMediaOverlay(false);
+        } catch (Throwable ignored) { }
     }
 
     @SuppressWarnings("deprecation")
     private boolean resolveDisplayHdrSupport(Display currentDisplay) {
-        if (!game.prefConfig.enableHdr) {
-            return false;
-        }
-        if (game.onExternelDisplay) {
-            return true;
-        }
+        if (!game.prefConfig.enableHdr) return false;
+        if (game.onExternelDisplay) return true;
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N) {
             Display.HdrCapabilities hdrCaps = currentDisplay.getHdrCapabilities();
             if (hdrCaps != null) {
                 for (int hdrType : hdrCaps.getSupportedHdrTypes()) {
-                    if (hdrType == Display.HdrCapabilities.HDR_TYPE_HDR10) {
-                        return true;
-                    }
+                    if (hdrType == Display.HdrCapabilities.HDR_TYPE_HDR10) return true;
                 }
             }
             Toast.makeText(game, game.getString(R.string.vv_no_hdr_display), Toast.LENGTH_LONG).show();

@@ -11,9 +11,13 @@ pub mod controller_route;
 pub mod p2p_prewarm;
 mod socks5_udp;
 mod client_handover;
+mod dual_path_race;
 mod client_pair;
 mod client_rpc;
 mod client_rx;
+mod hop_sampler;
+mod debug_burst;
+pub mod network_debug;
 mod client_rx_vvf1;
 pub mod congestion;
 pub mod crypto_pair;
@@ -61,6 +65,7 @@ pub mod messages;
 pub mod nat_candidates;
 pub mod nat_classify;
 pub mod nat_punch;
+pub mod nat_rendezvous;
 pub mod net_policy;
 pub mod net_traversal_policy;
 pub mod observability;
@@ -165,6 +170,8 @@ mod tests_sans_io_sim;
 mod tests_v12;
 #[cfg(test)]
 mod tests_v12_audit;
+#[cfg(test)]
+mod tests_p2p_breakout;
 
 #[macro_export]
 macro_rules! ffi_catch {

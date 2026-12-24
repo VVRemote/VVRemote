@@ -191,6 +191,8 @@ impl VibeQuicServer {
             performance_flags,
             experiment_capabilities: crate::performance_options::capabilities(host),
             privacy_screen_active,
+            p2p_rendezvous: req.app_id != 0 && state.hybrid_socket.tunnel_endpoint()
+                .is_some_and(|pipe| pipe.allows_physical_breakout()),
         }
     }
 
@@ -297,8 +299,20 @@ impl VibeQuicServer {
         } else {
             state.media_epoch.load(Ordering::Acquire)
         };
+        if req.target_max_bitrate_kbps > 0
+            && state.relay_breaker.is_single_session_relay_allowed()
+            && state.relay_breaker.is_metered_relay()
+        {
+            state
+                .relay_breaker
+                .set_relay_policy(true, req.target_max_bitrate_kbps);
+        }
+        let relay_cap = state.relay_breaker.effective_bitrate_cap_kbps();
         let decision = {
             let mut gcc = state.gcc.lock().unwrap();
+            if state.relay_breaker.is_metered_relay() {
+                gcc.set_relay_bitrate_cap(relay_cap);
+            }
             gcc.reconfigure_live(
                 new_fps,
                 req.target_max_bitrate_kbps,

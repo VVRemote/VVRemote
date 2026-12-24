@@ -11,6 +11,7 @@ import { HostCenterView } from '@/features/host/HostCenterView';
 import { HostSettingsCenterView } from '@/features/host/HostSettingsCenterView';
 import { useDesktopFileDropRouter } from '@/features/host/useDesktopFileDropRouter';
 import { NetworkDiagnosticsView } from '@/features/network/NetworkDiagnosticsView';
+import { AppUpdateBanner } from '@/features/update/AppUpdateBanner';
 import { useWorkbenchStore } from '@/store/useWorkbenchStore';
 import { paintTheme } from '@/store/workbenchTypes';
 
@@ -122,6 +123,7 @@ export function App() {
       <WorkspaceSidebar />
       <div className="flex min-w-0 flex-1 flex-col">
         <WorkspaceTopbar />
+        <AppUpdateBanner />
         <main className="vd-scroll flex-1 overflow-y-auto p-4 pb-20 sm:p-6 md:pb-6">
           <div className="mx-auto max-w-6xl">
             {!ready && !(controllerReady && activeSection === 'controller') ? (

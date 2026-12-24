@@ -32,3 +32,11 @@
 分支和拉取请求使用临时签名。只有本仓库发布标签触发的隔离作业能读取正式 Android 签名机密。签名作业在新的运行器上获取未签名、已对齐的 APK，核对包名、版本号、目标架构和签名证书，并再次检查 16 KiB 对齐。正式包的签名证书 SHA-256 指纹为 `A52B9E32D2A28239D39302E179B945E27E417CC513777F3539CA84A09965F5F3`。该指纹标识证书，安装包本身的文件校验值随版本变化。
 
 具体构建目标、缓存键、工具链版本及平台测试记录见 [GitHub Actions](https://github.com/VVRemote/VVRemote/actions)。查看单次构建时，需区分通过、跳过和仅复用编译依赖的任务。
+
+## Linux 媒体与运行时
+
+Linux x86-64 默认静态链接 FFmpeg。构建时运行 [SDK 校验脚本](../.github/ci/desktop_linux_ffmpeg.sh)，也可通过 CMake 的 `FFMPEG_ROOT` 指定同一 SDK 的解压目录。编译机通过 [依赖脚本](../.github/ci/desktop_packages.sh) 准备系统开发包。显卡驱动与系统显示服务由本机提供。CTest 验证 H.264、HEVC、AV1 和 Opus 组件，打包时检查 ELF 未直接依赖系统 FFmpeg。DEB 和 RPM 自动声明运行库。在 Linux CI 的 Xvfb 会话中实际安装 DEB，检查三个程序均可运行且工作台能够显示窗口。开发者可显式选择 `-DVV_STATIC_FFMPEG=OFF` 做系统库对照，正式构建禁止回退。
+
+## 构建号
+
+产品版本由发布标签与项目清单共同确认。安卓和桌面两条工作流分别取 `10000 + GITHUB_RUN_NUMBER`，重跑同一工作流保留编号。安卓写入 `versionCode`，Windows 写入三个程序的文件版本第四段，DEB 和 RPM 分别写入修订号和发行号。跨工作流按提交 SHA 和产品版本核对源码。若重建工作流，需要在首次运行前调整基数，保证内部编号递增。

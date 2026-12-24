@@ -10701,6 +10701,7 @@ dependencies = [
  "bytes",
  "curve25519-dalek",
  "dashmap",
+ "libc",
  "miniz_oxide",
  "once_cell",
  "prost",
@@ -10716,6 +10717,7 @@ dependencies = [
  "socket2 0.6.3",
  "tokio",
  "url",
+ "windows-sys 0.59.0",
 ]
 
 [[package]]

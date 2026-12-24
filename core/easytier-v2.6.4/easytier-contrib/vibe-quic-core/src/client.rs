@@ -23,6 +23,7 @@ use crate::congestion::{
 use crate::crypto_pair::{
     PinnedServerCertVerifier, VibeIdentity, constant_time_eq_32, ring_crypto_provider,
 };
+use crate::dual_path_race::DualPathRaceController;
 use crate::ffi_types::CachePadded;
 use crate::media_caps::VideoAuxShardHeader;
 use crate::observability::{E2eBottleneckAnalyzer, ObservabilityProbePacket};
@@ -62,6 +63,7 @@ pub struct VibeQuicClient {
     pub host_privacy_screen_active: AtomicBool,
     pub host_virtual_display_capable: AtomicBool,
     pub mic_uplink_active: AtomicBool,
+    pub(crate) relay_consent_pending: AtomicBool,
     pub performance_plan: AtomicU64,
     pub(crate) experiments: tokio::sync::Mutex<crate::experiment_client::ClientExperiments>,
     pub desktop_patches: Arc<crate::desktop_patch::PatchInbox>,
@@ -94,10 +96,10 @@ pub struct VibeQuicClient {
     pub last_path_generation: Arc<AtomicU64>,
     pub path_reset_count: Arc<AtomicU64>,
     pub handover_gen: Arc<AtomicU64>,
-    pub last_network_hint: AtomicU64,
+    pub last_network_hint: Arc<AtomicU64>,
     pub last_handover_epoch: AtomicU32,
     pub(crate) confirmed_tunnel_epoch: Arc<AtomicU8>,
-    pub(crate) tunnel_server_peer_id: AtomicU32,
+    pub(crate) tunnel_server_peer_id: Arc<AtomicU32>,
     pub(crate) uplink_tw_seq: CachePadded<AtomicU32>,
     pub(crate) feedback_seq_counter: Arc<AtomicU32>,
     pub(crate) key_edge_rings: CachePadded<Mutex<HashMap<u8, RollingKeyEdgeRing>>>,
@@ -109,8 +111,11 @@ pub struct VibeQuicClient {
     pub(crate) persistent_touch_uni: PersistentUniChannel,
     pub(crate) file_transfer_pool: [PersistentUniChannel; Self::FILE_TRANSFER_POOL_LANES],
     pub(crate) timing: crate::frame_diagnostics::FrameDiagnostics,
+    pub(crate) network_debug: Arc<crate::network_debug::ClientDebug>,
     pub(crate) liveness: PeerLivenessTracker,
     pub(crate) last_source_rotation: Mutex<Option<(Instant, u64)>>,
+    pub(crate) breakout_in_flight: Arc<AtomicBool>,
+    pub(crate) dual_path_race: Arc<DualPathRaceController>,
     pub(crate) boot_mono: Instant,
 }
 
@@ -435,13 +440,20 @@ impl VibeQuicClient {
         let last_path_generation = Arc::new(AtomicU64::new(0));
         let path_reset_count = Arc::new(AtomicU64::new(0));
         let handover_gen = Arc::new(AtomicU64::new(0));
+        let last_network_hint = Arc::new(AtomicU64::new(0));
         let confirmed_tunnel_epoch = Arc::new(AtomicU8::new(init_ep));
+        let tunnel_server_peer_id = Arc::new(AtomicU32::new(init_tunnel_peer_id));
+        let breakout_in_flight = Arc::new(AtomicBool::new(false));
         let feedback_seq_counter = Arc::new(AtomicU32::new(1));
+        let pair_punch_secret =
+            client_identity.derive_static_pair_punch_secret(&pinned_server_ed25519);
 
         let desktop_patches = Arc::new(crate::desktop_patch::PatchInbox::default());
         let video_ready = Arc::new(crate::video_signal::VideoSignal::default());
         let audio_ready = Arc::new(crate::video_signal::VideoSignal::default());
+        let network_debug = Arc::new(crate::network_debug::ClientDebug::default());
         spawn_client_rx_tasks(ClientRxContext {
+            network_debug: network_debug.clone(),
             desktop_patches: desktop_patches.clone(),
             video_ready: video_ready.clone(),
             audio_ready: audio_ready.clone(),
@@ -500,6 +512,27 @@ impl VibeQuicClient {
             None
         };
 
+        let dual_path_race = DualPathRaceController::new(
+            endpoint.clone(),
+            hybrid_socket.clone(),
+            server_addr,
+            connection.clone(),
+            via_socks5,
+            pinned_server_ed25519,
+            pair_punch_secret,
+            pacing.clone(),
+            reassembler.clone(),
+            rx_wakeup_notify.clone(),
+            tw_arrival_tracker.clone(),
+            e2e_analyzer.clone(),
+            last_path_generation.clone(),
+            handover_gen.clone(),
+            confirmed_tunnel_epoch.clone(),
+            tunnel_server_peer_id.clone(),
+            last_network_hint.clone(),
+            breakout_in_flight.clone(),
+        );
+
         Ok(Self {
             endpoint,
             hybrid_socket,
@@ -514,6 +547,7 @@ impl VibeQuicClient {
             // bootstrap capability before exposing any live controls.
             host_virtual_display_capable: AtomicBool::new(true),
             mic_uplink_active: AtomicBool::new(false),
+            relay_consent_pending: AtomicBool::new(false),
             performance_plan: AtomicU64::new(0),
             experiments: Default::default(),
             via_socks5,
@@ -546,10 +580,10 @@ impl VibeQuicClient {
             last_path_generation,
             path_reset_count,
             handover_gen,
-            last_network_hint: AtomicU64::new(0),
+            last_network_hint,
             last_handover_epoch: AtomicU32::new(0),
             confirmed_tunnel_epoch,
-            tunnel_server_peer_id: AtomicU32::new(init_tunnel_peer_id),
+            tunnel_server_peer_id,
             uplink_tw_seq: CachePadded::new(AtomicU32::new(1)),
             feedback_seq_counter,
             key_edge_rings: CachePadded::new(Mutex::new(HashMap::new())),
@@ -573,8 +607,11 @@ impl VibeQuicClient {
                 )
             }),
             timing: Default::default(),
+            network_debug,
             liveness: PeerLivenessTracker::default(),
             last_source_rotation: Mutex::new(None),
+            breakout_in_flight,
+            dual_path_race,
             boot_mono,
         })
     }
@@ -674,6 +711,10 @@ impl VibeQuicClient {
         self.tunnel_server_peer_id.load(Ordering::Acquire)
     }
 
+    pub fn dual_race_cutovers(&self) -> u64 {
+        self.dual_path_race.cutovers_executed()
+    }
+
     pub fn effective_server_addr(&self) -> SocketAddr {
         self.hybrid_socket
             .current_peer_override_target()
@@ -723,6 +764,7 @@ impl VibeQuicClient {
         if let Some(code) = self.terminal_close_code() {
             return code;
         }
+        self.dual_path_race.step_tick();
         let now_ms = (self.boot_mono.elapsed().as_millis() as u64).max(1);
         let rx_dgrams = self.connection.stats().udp_rx.datagrams;
         let prev_dgrams = self.liveness.last_rx_datagrams.swap(rx_dgrams, Ordering::AcqRel);

@@ -5,7 +5,66 @@
 
 use std::io;
 use std::net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr, TcpStream, UdpSocket};
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::Duration;
+
+static ANDROID_ACTIVE_NET_HANDLE: AtomicU64 = AtomicU64::new(0);
+
+/// Records Android's active physical `Network.getNetworkHandle()` (`net_handle_t`, bit 63 stripped)
+/// so Rust sockets bind directly to Android `netd`'s physical network `fwmark` (`android_setsocknetwork`),
+/// bypassing `tun0` VPN default-route hijacking without requiring root or `CAP_NET_RAW`.
+#[inline]
+pub fn set_android_active_network_handle(raw_net_handle: u64) {
+    if raw_net_handle != 0 {
+        ANDROID_ACTIVE_NET_HANDLE.store(raw_net_handle, Ordering::Release);
+    }
+}
+
+#[cfg(target_os = "android")]
+fn bind_raw_fd_to_android_net_handle(fd: i32) {
+    let net_handle = ANDROID_ACTIVE_NET_HANDLE.load(Ordering::Acquire);
+    if net_handle == 0 || fd < 0 {
+        return;
+    }
+    unsafe {
+        unsafe extern "C" {
+            fn dlsym(
+                handle: *mut std::ffi::c_void,
+                symbol: *const std::ffi::c_char,
+            ) -> *mut std::ffi::c_void;
+        }
+        static FN_PTR: AtomicU64 = AtomicU64::new(1);
+        let mut raw_fn = FN_PTR.load(Ordering::Acquire);
+        if raw_fn == 1 {
+            // `RTLD_DEFAULT` is `0` on Bionic LP64 and `-1isize` (`usize::MAX`) on Bionic ILP32.
+            #[cfg(target_pointer_width = "64")]
+            let rtld_default = std::ptr::null_mut();
+            #[cfg(target_pointer_width = "32")]
+            let rtld_default = usize::MAX as *mut std::ffi::c_void;
+            let sym = dlsym(rtld_default, c"android_setsocknetwork".as_ptr());
+            raw_fn = sym as usize as u64;
+            FN_PTR.store(raw_fn, Ordering::Release);
+        }
+        if raw_fn != 0 {
+            type SetsocknetworkFn = unsafe extern "C" fn(u64, i32) -> i32;
+            let func: SetsocknetworkFn = std::mem::transmute(raw_fn as usize);
+            let _ = func(net_handle, fd);
+        }
+    }
+}
+
+#[inline]
+pub fn bind_socket_to_android_active_network(sock: &UdpSocket) {
+    #[cfg(target_os = "android")]
+    {
+        use std::os::fd::AsRawFd;
+        bind_raw_fd_to_android_net_handle(sock.as_raw_fd());
+    }
+    #[cfg(not(target_os = "android"))]
+    {
+        let _ = sock;
+    }
+}
 
 use crate::net_policy::VspSyntheticFirewallPolicy;
 #[cfg(test)]
@@ -280,6 +339,7 @@ pub fn bind_physical_udp_socket(
     };
     let sock = UdpSocket::bind(bind_addr)?;
     suppress_windows_udp_connreset(&sock);
+    bind_socket_to_android_active_network(&sock);
     if let Some(if_idx) = physical_if_index.filter(|&i| i > 0)
         && let Err(e) = bind_socket_to_physical_if(&sock, if_idx, for_ipv6)
         && e.kind() == io::ErrorKind::InvalidInput
@@ -314,6 +374,8 @@ pub fn connect_physical_tcp_stream(
             } else {
                 tokio::net::TcpSocket::new_v4()?
             };
+            #[cfg(target_os = "android")]
+            bind_raw_fd_to_android_net_handle(tsock.as_raw_fd());
             if let Err(e) = bind_raw_fd_to_physical_if_linux(tsock.as_raw_fd(), if_idx, target.is_ipv6())
                 && e.kind() == io::ErrorKind::InvalidInput
                 && e.raw_os_error().is_none()

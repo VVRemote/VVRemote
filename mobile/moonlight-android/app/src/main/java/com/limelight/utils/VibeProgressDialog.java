@@ -22,7 +22,18 @@ public final class VibeProgressDialog {
 
     public static VibeProgressDialog show(Activity owner, String title, String message, boolean finishOnCancel) {
         VibeProgressDialog progress = new VibeProgressDialog(owner);
-        owner.runOnUiThread(() -> progress.open(title, message, finishOnCancel));
+        owner.runOnUiThread(() -> progress.open(title, message, finishOnCancel, null));
+        return progress;
+    }
+
+    public static VibeProgressDialog showCancelable(
+            Activity owner,
+            String title,
+            String message,
+            Runnable onCancel
+    ) {
+        VibeProgressDialog progress = new VibeProgressDialog(owner);
+        owner.runOnUiThread(() -> progress.open(title, message, false, onCancel));
         return progress;
     }
 
@@ -33,21 +44,26 @@ public final class VibeProgressDialog {
         });
     }
 
-    private void open(String title, String message, boolean finishOnCancel) {
+    private void open(String title, String message, boolean finishOnCancel, Runnable onCancel) {
         if (dismissed || owner.isFinishing() || owner.isDestroyed()) return;
         dismissFor(owner);
         View decor = owner.getWindow().getDecorView();
         dialog = new android.app.Dialog(owner, R.style.VibeProgressDialogTheme);
         status = VibeConnectionStatus.create(owner, title, message, false);
         dialog.setContentView(status);
-        dialog.setCancelable(finishOnCancel);
+        boolean allowCancel = finishOnCancel || onCancel != null;
+        dialog.setCancelable(allowCancel);
         dialog.setCanceledOnTouchOutside(false);
-        if (finishOnCancel) {
+        if (allowCancel) {
             View cancel = status.findViewById(R.id.vibeConnectionCancel);
             cancel.setVisibility(View.VISIBLE);
             cancel.setOnClickListener(v -> dialog.cancel());
             dialog.setOnCancelListener(d -> {
-                if (!dismissed && !owner.isFinishing() && !owner.isDestroyed()) owner.finish();
+                if (onCancel != null) {
+                    onCancel.run();
+                } else if (!dismissed && !owner.isFinishing() && !owner.isDestroyed()) {
+                    owner.finish();
+                }
             });
         }
         dialog.setOnDismissListener(d -> {

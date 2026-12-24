@@ -1521,6 +1521,24 @@ impl PeerConn {
         self.close_event_notifier.clone()
     }
 
+    #[inline]
+    pub fn tunnel_type_str(&self) -> &str {
+        self.tunnel_info
+            .as_ref()
+            .map(|t| t.tunnel_type.as_str())
+            .unwrap_or("")
+    }
+
+    #[inline]
+    pub fn is_udp_tunnel(&self) -> bool {
+        self.tunnel_type_str().eq_ignore_ascii_case("udp")
+    }
+
+    #[inline]
+    pub fn loss_rate_percent(&self) -> u32 {
+        self.loss_rate_stats.load(Ordering::Relaxed)
+    }
+
     pub fn get_stats(&self) -> PeerConnStats {
         PeerConnStats {
             latency_us: self.latency_stats.get_latency_us(),

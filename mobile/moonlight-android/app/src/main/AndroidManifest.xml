@@ -79,6 +79,7 @@
             android:exported="true">
         </provider>
         <receiver android:name=".StartExternalDisplayControlReceiver" />
+        <receiver android:name=".update.AppUpdateCancelReceiver" android:exported="false" />
         <!-- Samsung multi-window support -->
         <uses-library
             android:name="com.sec.android.app.multiwindow"

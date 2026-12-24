@@ -55,9 +55,10 @@ impl VideoFrameReassembler {
 
     /// Computes the earliest `Instant` at which any track's reorder hold timer or repair retry timer expires.
     pub fn next_hold_expiry(&self) -> Option<Instant> {
+        let base_hold = self.active_hold_timeout(Instant::now());
         let mut earliest: Option<Instant> = None;
         for gate in self.track_gates.values() {
-            if let Some(exp) = gate.earliest_expiry(self.hold_timeout) {
+            if let Some(exp) = gate.earliest_expiry(base_hold) {
                 earliest = Some(earliest.map_or(exp, |cur| cur.min(exp)));
             }
         }

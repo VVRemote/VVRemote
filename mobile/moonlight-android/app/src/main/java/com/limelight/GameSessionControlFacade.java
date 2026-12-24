@@ -121,16 +121,16 @@ final class GameSessionControlFacade {
                 && game.prefConfig != null
                 && game.prefConfig.autoInvertVideoResolution && !game.prefConfig.followHostResolution) {
             boolean wantPortrait = newConfig.orientation == Configuration.ORIENTATION_PORTRAIT;
-            int hi = Math.max(game.prefConfig.width, game.prefConfig.height);
-            int lo = Math.min(game.prefConfig.width, game.prefConfig.height);
+            com.limelight.vibe.VibeStreamProfile cur = game.vibeSessionCoordinator.getStreamProfile();
+            int hi = Math.max(cur.width, cur.height);
+            int lo = Math.min(cur.width, cur.height);
             if (game.conn == null) {
                 game.bootstrapHelper.applyLiveStreamProfile(new com.limelight.vibe.VibeStreamProfile(
-                        wantPortrait ? lo : hi, wantPortrait ? hi : lo, Math.round(game.prefConfig.fps * 100f),
-                        game.vibeSessionCoordinator.getStreamProfile().bitrateKbps), false, ignored -> {});
+                        wantPortrait ? lo : hi, wantPortrait ? hi : lo, cur.fpsX100,
+                        cur.bitrateKbps), false, null, ignored -> {});
             } else {
                 game.vibeSessionCoordinator.onDisplayGeometryOrRateChanged(
-                        false, wantPortrait ? lo : hi, wantPortrait ? hi : lo,
-                        Math.round(game.prefConfig.fps * 100f));
+                        false, wantPortrait ? lo : hi, wantPortrait ? hi : lo, cur.fpsX100);
             }
         }
         game.overlaySidebarHelper.clampOverlayToggleButtonToBounds();

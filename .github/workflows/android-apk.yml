@@ -9,6 +9,7 @@ on:
       - "core/easytier-v2.6.4/**"
       - ".github/workflows/android-apk.yml"
       - ".github/ci/android*"
+      - ".github/ci/build_version.py"
       - ".github/ci/prune.cjs"
       - ".github/ci/verify_localization.py"
       - "LICENSE"
@@ -22,6 +23,7 @@ on:
       - "core/easytier-v2.6.4/**"
       - ".github/workflows/android-apk.yml"
       - ".github/ci/android*"
+      - ".github/ci/build_version.py"
       - ".github/ci/prune.cjs"
       - ".github/ci/verify_localization.py"
       - "LICENSE"
@@ -256,6 +258,7 @@ jobs:
         env:
           ANDROID_HOME: ${{ env.ANDROID_SDK_PATH }}
           NDK_CCACHE: sccache
+          VV_BUILD_NUMBER: ${{ needs.plan.outputs.version_code }}
           VIBE_HOST_JNI_PATH: ${{ github.workspace }}/mobile/moonlight-android/app/build/host-jni/libeasytier_android_jni.so
           ABI_LIST: ${{ needs.plan.outputs.abi_list }}
         run: |
@@ -264,6 +267,7 @@ jobs:
           if [[ "$GITHUB_REF_TYPE" == tag ]]; then offset=0; fi
           ./gradlew --no-daemon --build-cache --parallel \
             -PautoVersionOffset="$offset" \
+            -PvvBuildNumber="$VV_BUILD_NUMBER" \
             -PgitShortSha="${GITHUB_SHA:0:8}" \
             -PabiFilter="$ABI_LIST" \
             :app:testNonRoot_gameReleaseUnitTest \

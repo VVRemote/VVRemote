@@ -9,6 +9,7 @@
 #include "stage_microphone.h"
 #include "stage_display_transition.h"
 #include "stage_remote_files.h"
+#include "stage_debug_log.h"
 #include "stage_preferences.h"
 #include "imgui_stage_hud.h"
 #include "vsp_stream_transport.h"
@@ -23,6 +24,7 @@ namespace vibe::stage {
     StageClipboard clipboard_;
     StageFileBridge files_;
     StageRemoteFiles remote_files_;
+    StageDebugLog debug_log_;
     bool probe_started_ = false, started_ = false, debug_ = false, debug_pending_ = false, clipboard_pending_ = false;
     std::future<bool> debugging_;
     std::future<uint64_t> scaling_;
@@ -36,6 +38,8 @@ namespace vibe::stage {
     char stats_[256] {};
     int quality_ = 0;
     int route_ = -1;
+    bool pending_route_profile_sync_ = false;
+    unsigned route_retries_ = 0;
     bool microphone_requested_ = false;
     bool microphone_allowed_ = false;
     char timing_[256] {};
@@ -55,7 +59,7 @@ namespace vibe::stage {
     StageControls(VspStreamTransport &transport, const StageLaunchConfig &launch);
     bool debug() const { return debug_; }
     bool stats() const { return prefs_.stats; }
-    bool has_quality_hint() const { return quality_ != 0; }
+    bool has_quality_hint() const { return quality_ != 0 || debug_log_.active(); }
     bool stretch() const { return prefs_.stretch; }
     bool privacy_screen() const { return prefs_.privacy_screen; }
     bool display_controls_available() const { return (host_mode_ & (1ULL << 49)) == 0; }
@@ -86,9 +90,11 @@ namespace vibe::stage {
     void suspend_for_reconnect();
     void rebind_client(uint64_t next_client);
     void send_dropped_path(const char *utf8_path);
+    void draw_route_header() const;
     void show_controls(bool ready);
     void draw_summary(int w, int h, bool allow_hint);
     bool tick(uint64_t frames, uint32_t decode_us, VibeCE2eDiagnostic &diag);
+    bool sync_route_tier_profile(HudTelemetryModel &tm, uint32_t mon_w, uint32_t mon_h);
     void video_controls(HudTelemetryModel &tm, uint32_t w, uint32_t h, const std::function<void()> &applied);
     void output_changed();
   };

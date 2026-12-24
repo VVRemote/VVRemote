@@ -45,6 +45,10 @@ impl VspMtuPolicy {
     /// binary-searches losslessly back to the highest validated path MTU (`>= 1,200 B`).
     pub const QUIC_MAX_DPLPMTUD_UPPER_BOUND: u16 = 1_452;
 
+    /// Safe inner QUIC DPLPMTUD ceiling over EasyTier raw-pipe overlay (`36 B` framing + `28..48 B`
+    /// outer UDP/IP = `1,444..1,464 B` physical wire), avoiding PPPoE/5G `DF=1` blackholes.
+    pub const QUIC_OVERLAY_DPLPMTUD_UPPER_BOUND: u16 = 1_380;
+
     /// Fixed 8-byte QUIC Connection ID length used by both `VibeQuicClient` and `VibeQuicServer`
     /// (`RandomConnectionIdGenerator::new(8)`), bounding short-header CID overhead to 8 bytes.
     pub const VSP_QUIC_CID_LEN: usize = 8;

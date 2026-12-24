@@ -93,7 +93,6 @@ public final class VibeSessionCoordinator {
     public final VibeVideoPlan videoPlan = new VibeVideoPlan();
     private boolean lastHdrEnabled;
     private int lastChromaSubsampling = VibeMediaCapCatalog.CHROMA_420;
-    private boolean singleSessionRelayAllowed = false;
 
     public VibeSessionCoordinator(@NonNull Activity activity, @NonNull PreferenceConfiguration prefConfig,
             int initialWidth, int initialHeight) {
@@ -157,7 +156,7 @@ public final class VibeSessionCoordinator {
     public void setMeshEndpoint(@Nullable String ep) { directPathBootstrapper.setMeshEndpoint(ep); }
     @NonNull public String resolveEndpointForHandover() {
         if (isClosed()) return "";
-        String resolved = directPathBootstrapper.resolveHandoverEndpoint(activity, directRaceCoordinator, activeServerEndpoint);
+        String resolved = directPathBootstrapper.resolveHandoverEndpoint(activity, directRaceCoordinator, activeServerEndpoint, getActiveVspClientHandle());
         if (isClosed()) return "";
         if (!resolved.isEmpty()) this.activeServerEndpoint = resolved;
         return this.activeServerEndpoint;
@@ -291,7 +290,8 @@ public final class VibeSessionCoordinator {
             long identityHandle = (testLauncher != null) ? Math.max(1L, identityManager.getActiveNativeIdentityHandle())
                     : identityManager.getActiveNativeIdentityHandle();
             if (identityHandle <= 0L) return 0L;
-            VibeStreamProfile initial = profile;
+            VibeStreamProfile initial = (testLauncher == null && prefConfig.routeProfile != null)
+                    ? prefConfig.routeProfile.forLaunch(activity, canonicalAddr, profile) : profile;
             long handle = (testLauncher != null)
                     ? testLauncher.launch(canonicalAddr, identityHandle, pinnedServerEd25519Hex, appId,
                             initial.width, initial.height, initial.fpsX100, initial.bitrateKbps, catalogJson)
@@ -302,7 +302,9 @@ public final class VibeSessionCoordinator {
             if (handle > 0L) {
                 if (testLauncher == null) {
                     long hostMode = VibeQuicNativeBridge.nativeHostDisplayMode(handle);
-                    profile = profile.resolveHostMode(hostMode, prefConfig.followHostResolution, prefConfig.followHostFrameRate);
+                    profile = prefConfig.routeProfile != null
+                            ? prefConfig.routeProfile.resolveConnected(activity, handle, hostMode, initial)
+                            : initial.resolveHostMode(hostMode, prefConfig.followHostResolution, prefConfig.followHostFrameRate);
                     videoPlan.bind(handle, profile);
                     syncHostPrivacyScreenFromPackedMode(hostMode);
                 }
@@ -330,14 +332,10 @@ public final class VibeSessionCoordinator {
 
     @NonNull
     public VibeDirectRaceCoordinator.DirectRaceResult raceAndApplyDirectPath(
-            @NonNull String serverEd25519Hex,
-            @Nullable List<String> lanOrPublicIpv6Hosts,
-            @Nullable List<String> gatewayMappedWanHosts,
-            int vspQuicPort
-    ) {
+            @NonNull String serverEd25519Hex, @Nullable List<String> lanOrPublicIpv6Hosts,
+            @Nullable List<String> gatewayMappedWanHosts, int vspQuicPort) {
         if (isClosed()) return VibeDirectRaceCoordinator.DirectRaceResult.allDirectFailed(0L);
-        VibeDirectRaceCoordinator.PhysicalNicSnapshot nic =
-                directRaceCoordinator.discoverActivePhysicalNonVpnNetwork();
+        VibeDirectRaceCoordinator.PhysicalNicSnapshot nic = directRaceCoordinator.discoverActivePhysicalNonVpnNetwork();
         VibeDirectRaceCoordinator.DirectRaceResult res = directRaceCoordinator.raceDirectCandidates(
                 serverEd25519Hex, nic, lanOrPublicIpv6Hosts, gatewayMappedWanHosts,
                 vspQuicPort, VibeProtocolConstants.DIRECT_RACE_DEFAULT_PROBE_TIMEOUT_MS);
@@ -348,11 +346,8 @@ public final class VibeSessionCoordinator {
                 this.activeServerEndpoint = res.winningEndpoint;
                 handle = activeVspClientHandle;
             }
-            if (handle > 0L) {
-                VibeQuicNativeBridge.notifyPathHandover(
-                        handle, res.hintedPhysicalNetworkHandle,
-                        directRaceHandoverEpoch.incrementAndGet(), res.winningEndpoint);
-            }
+            if (handle > 0L) VibeQuicNativeBridge.notifyPathHandover(
+                    handle, res.hintedPhysicalNetworkHandle, directRaceHandoverEpoch.incrementAndGet(), res.winningEndpoint);
         }
         return res;
     }
@@ -548,7 +543,7 @@ public final class VibeSessionCoordinator {
     @Nullable public VibeLocalCursorOverlayView getLocalCursorOverlay() { return localCursorOverlay; }
     public int getLastChromaSubsampling() { return lastChromaSubsampling; }
     public VibeStreamProfile getStreamProfile() { return profile; }
-    public boolean isSingleSessionRelayAllowed() { return singleSessionRelayAllowed; }
+    public boolean isSingleSessionRelayAllowed() { return directPathBootstrapper.relayGranted(); }
 
     public boolean onDisplayGeometryOrRateChanged(boolean inPictureInPictureMode, int newWidth, int newHeight, int newFpsX100) {
         if (inPictureInPictureMode || newWidth <= 0 || newHeight <= 0) return false;
@@ -597,11 +592,12 @@ public final class VibeSessionCoordinator {
     }
     public int setSingleSessionRelayAllowed(boolean allowRelay, int maxRelayBitrateKbps, boolean anyDirectOrEasyTierP2pAlive) {
         boolean permitted = VibeNetworkPolicy.isRelayPathPermitted(anyDirectOrEasyTierP2pAlive, allowRelay, VibeProtocolConstants.ROUTE_COST_RELAY_MIN);
-        this.singleSessionRelayAllowed = permitted;
         int cap = maxRelayBitrateKbps > 0 ? maxRelayBitrateKbps : DEFAULT_RELAY_MAX_BITRATE_KBPS;
         long handle = activeVspClientHandle;
-        return (handle > 0L && VibeQuicNativeBridge.isNativeLoaded())
+        int accepted = (handle > 0L && VibeQuicNativeBridge.isNativeLoaded())
                 ? VibeQuicNativeBridge.nativeSetRelayPolicy(handle, permitted, cap) : (permitted ? cap : 0);
+        if (accepted >= 0 && handle == activeVspClientHandle && !isClosed()) directPathBootstrapper.rememberGrant(permitted);
+        return accepted;
     }
 
     public boolean canDispatchNativeTouchFrames() { return activeVspClientHandle > 0L && VibeQuicNativeBridge.isTouchFrameDispatchAvailable(); }
@@ -720,7 +716,7 @@ public final class VibeSessionCoordinator {
         final Thread bootstrapToInterrupt;
         synchronized (lifecycleLock) {
             sessionClosed = true;
-            singleSessionRelayAllowed = false;
+            directPathBootstrapper.rememberGrant(false);
             bootstrapToInterrupt = activeBootstrapThread;
             activeBootstrapThread = null;
             handle = activeVspClientHandle;

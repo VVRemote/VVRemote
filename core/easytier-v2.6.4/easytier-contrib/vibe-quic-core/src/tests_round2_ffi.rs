@@ -75,6 +75,11 @@ fn test_ula_tunnel_peer_id_auto_extract_and_all_ssot_c_abi_exports() {
         assert_eq!(cli.tunnel_server_peer_id(), 0xCAFE_1234);
         assert_eq!(cli.hybrid_socket().current_tunnel_epoch(), 5);
         assert_eq!(cli.notify_path_handover(77).unwrap(), 6);
+        let previous = cli.handover_gen.load(std::sync::atomic::Ordering::Acquire);
+        // A second OS notification may reuse the socket, but old discovery
+        // results must no longer be able to commit their chosen path.
+        cli.notify_path_handover(78).unwrap();
+        assert!(cli.handover_gen.load(std::sync::atomic::Ordering::Acquire) > previous);
         cli.close();
         srv.shutdown();
     });

@@ -12,6 +12,7 @@ use tokio::net::UdpSocket;
 
 /// Configures `DF=1` / `PMTUDISC_PROBE` (and Windows `SIO_UDP_CONNRESET` suppression) on `socket`.
 pub fn configure_udp_socket_df(socket: &UdpSocket) {
+    super::configure_udp_socket_buffers(socket);
     let Ok(local_addr) = socket.local_addr() else {
         return;
     };

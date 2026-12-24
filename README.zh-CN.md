@@ -14,11 +14,21 @@
 
 | 系统 | 安装包 | 用途 |
 | --- | --- | --- |
-| Windows x64 | [安装程序（EXE）](https://github.com/VVRemote/VVRemote/releases/download/v1.0.0/VVRemote-v1.0.0-windows-x64-setup.exe) | 控制其他电脑，或允许其他设备连接本机 |
-| Linux x86-64 | [Debian（DEB）](https://github.com/VVRemote/VVRemote/releases/download/v1.0.0/VVRemote-v1.0.0-linux-amd64.deb) · [RPM](https://github.com/VVRemote/VVRemote/releases/download/v1.0.0/VVRemote-v1.0.0-linux-x86_64.rpm) | 控制其他电脑或共享本机的 X11 桌面。系统需提供兼容的 FFmpeg 8 和 WebKitGTK 4.1 软件包。 |
-| Android ARM64 | [已签名 APK](https://github.com/VVRemote/VVRemote/releases/download/v1.0.0/VVRemote-v1.0.0-android-arm64-v8a.apk) | 在手机或平板上控制电脑 |
+| Windows x64 | [安装程序（EXE）](https://github.com/VVRemote/VVRemote/releases/download/v1.0.1/VVRemote-v1.0.1-windows-x64-setup.exe) | 控制其他电脑，或允许其他设备连接本机 |
+| Linux x86-64 | [Debian（DEB）](https://github.com/VVRemote/VVRemote/releases/download/v1.0.1/VVRemote-v1.0.1-linux-amd64.deb) · [RPM](https://github.com/VVRemote/VVRemote/releases/download/v1.0.1/VVRemote-v1.0.1-linux-x86_64.rpm) | 控制其他电脑或共享本机的 X11 桌面。已内置 FFmpeg，系统包管理器会处理桌面运行库。 |
+| Android ARM64 | [已签名 APK](https://github.com/VVRemote/VVRemote/releases/download/v1.0.1/VVRemote-v1.0.1-android-arm64-v8a.apk) | 在手机或平板上控制电脑 |
 
 [更新说明与 SHA-256 校验值](https://github.com/VVRemote/VVRemote/releases/latest)
+
+**从 1.0.0 升级**　请直接覆盖安装对应平台的版本，保留配对和设置。从 1.0.1 起可在应用内检查更新，下载和安装前会征求确认。
+
+### 跨网串流
+
+可分别设置局域网、P2P 和中转的分辨率、帧率和码率。只有中转线路可用且服务器允许中转时，可以选择 **等待 P2P** 或 **本次使用中转**。自动选路会在直连恢复后切回 P2P，断开后本次授权失效。
+
+### 排查串流卡顿
+
+在被控电脑的网络诊断页选择 **开启本次调试** 或 **调试下次连接**。也可以在控制端串流菜单开启性能显示，再打开 **网络调试**。双方都可以复制双端日志。默认不记录，断开后停止。[指标说明](docs/INPUT_DISPLAY_NETWORK.md#network-debug)。
 
 ## 与 Apollo 的对比
 

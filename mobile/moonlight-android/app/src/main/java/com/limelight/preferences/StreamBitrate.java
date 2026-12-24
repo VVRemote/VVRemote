@@ -25,6 +25,7 @@ public final class StreamBitrate {
     private final EditText input;
     private final SeekBar slider;
     private boolean moving;
+    private Runnable onUserChanged;
 
     public static int clamp(int value) { return Math.min(MAX, Math.max(MIN, value)); }
 
@@ -64,12 +65,16 @@ public final class StreamBitrate {
                     moving = true;
                     slider.setProgress(Math.round((kbps - MIN) / (float)STEP));
                     moving = false;
+                    if (onUserChanged != null) onUserChanged.run();
                 }
             }
         });
         slider.setOnSeekBarChangeListener(new SeekBar.OnSeekBarChangeListener() {
             @Override public void onProgressChanged(SeekBar v, int progress, boolean fromUser) {
-                if (!moving) set(MIN + progress * STEP);
+                if (!moving) {
+                    set(MIN + progress * STEP);
+                    if (fromUser && onUserChanged != null) onUserChanged.run();
+                }
             }
             @Override public void onStartTrackingTouch(SeekBar v) {}
             @Override public void onStopTrackingTouch(SeekBar v) {}
@@ -82,6 +87,15 @@ public final class StreamBitrate {
     private void offset(int delta) {
         int kbps = parse(input.getText().toString());
         set((kbps > 0 ? kbps : MIN + slider.getProgress() * STEP) + delta);
+        if (onUserChanged != null) onUserChanged.run();
+    }
+
+    public void setOnUserChangedListener(Runnable listener) {
+        this.onUserChanged = listener;
+    }
+
+    public void setValue(int value) {
+        set(value);
     }
 
     private void set(int value) {

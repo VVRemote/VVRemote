@@ -30,10 +30,10 @@
     <string name="mesh_service_unavailable">服务未响应</string>
     <string name="mesh_no_remote_device">组网已启动，尚未发现远端设备</string>
     <string name="mesh_server_latency">服务器往返 %1$.1f ms</string>
-    <string name="mesh_relay_blocked">当前只有中转线路可用。请开启“使用中转”后重新连接，或检查直连网络。</string>
+    <string name="mesh_relay_blocked">当前仅有中转线路，请检查此网络的中转权限。</string>
     <string name="mesh_wait_route">组网线路尚未就绪，请检查与目标设备的连接后重试。</string>
     <string name="mesh_route_unknown">正在确认线路</string>
-    <string name="relay_action">使用中转</string>
-    <string name="relay_action_desc">仅下一次组网串流生效，断开后恢复原策略</string>
+    <string name="relay_action">本次允许中转</string>
+    <string name="relay_action_desc">仅在直连不可用时使用中转，P2P 恢复后自动切回。</string>
     <string name="relay_action_hint">下次组网串流生效</string>
 </resources>

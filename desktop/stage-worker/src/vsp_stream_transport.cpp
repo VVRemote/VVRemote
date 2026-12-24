@@ -167,13 +167,14 @@ namespace vibe::stage {
         const int64_t ph = easytier_pipe_start_json(cfg.easytier_pipe_json.c_str());
         if (ph > 0) {
           stage_easytier_pipe_handle_ = static_cast<uint64_t>(ph);
-          if (cfg.target_endpoint.starts_with("10.144.") || cfg.target_endpoint.starts_with("[fd56:5350:0100:")) {
+          if (cfg.target_endpoint.starts_with("10.144.") || cfg.target_endpoint.starts_with("10.126.") ||
+              cfg.target_endpoint.starts_with("[fd56:5350:0100:")) {
             const auto target_ip = std::string_view(cfg.target_endpoint).substr(0, cfg.target_endpoint.find(':'));
             for (int w = 0; w < 60; ++w) {
               const char *st_json = nullptr;
               const bool ready = easytier_pipe_status_json(stage_easytier_pipe_handle_, &st_json) == 0 &&
                                  st_json != nullptr && vibe_parse_easytier_min_route_cost(st_json) > 0 &&
-                                 (!cfg.target_endpoint.starts_with("10.144.") ||
+                                 (!(cfg.target_endpoint.starts_with("10.144.") || cfg.target_endpoint.starts_with("10.126.")) ||
                                   std::string_view(st_json).find(target_ip) != std::string_view::npos);
               if (st_json != nullptr) free_string(st_json);
               if (ready) break;
@@ -187,7 +188,9 @@ namespace vibe::stage {
       uint32_t initial_kbps = cfg.target_max_bitrate_kbps;
       // Offer the optional LAN rectangle format only to an SDR session.
       auto catalog = nlohmann::json::parse(desktop_media_catalog(cfg.width, cfg.height, cfg.enable_hdr10));
-      cfg.preferences.apply(catalog, cfg.enable_hdr10, cfg.enable_duplex_mic);
+      cfg.preferences.apply(catalog, cfg.enable_hdr10, cfg.enable_duplex_mic, cfg.width, cfg.height);
+      // Relay eligibility is not a session grant. Ask on the live path only.
+      relay_granted_ = false;
       const auto caps = catalog.dump();
       client_handle_ = vibe_client_connect_and_launch_with_catalog(
         cfg.target_endpoint.c_str(), identity_handle_, cfg.pinned_server_ed25519_hex.c_str(),
@@ -218,13 +221,9 @@ namespace vibe::stage {
     active_fps_x100_ = cfg.fps_x100;
 #if defined(VIBE_WITH_VSP_QUIC_FFI)
     const uint64_t host_mode = client_handle_ ? vibe_client_host_display_mode(client_handle_) : 0ULL;
-    if (client_handle_ && (cfg.preferences.resolution == "host" || cfg.preferences.follow_rate)) {
-      const uint32_t w = (host_mode >> 32) & 65535, h = (host_mode >> 16) & 65535, rate = host_mode & 65535;
-      if (cfg.preferences.resolution == "host" && w >= 320 && w <= 4096 && h >= 240 && h <= 4096) {
-        active_width_ = w & ~1U;
-        active_height_ = h & ~1U;
-      }
-      if (cfg.preferences.follow_rate && rate >= 1500 && rate <= 24000) active_fps_x100_ = rate;
+    if (client_handle_) {
+      cfg.preferences.resolve_post_connect_mode(vibe_client_active_route_cost(client_handle_), host_mode,
+        cfg.width, cfg.height, active_width_, active_height_, active_fps_x100_);
     }
     const bool host_pscreen = (host_mode & (1ULL << 48U)) != 0ULL;
 #else
@@ -443,6 +442,8 @@ namespace vibe::stage {
     const uint32_t app_id = base_cfg.app_id;
     const std::string target_ep = base_cfg.target_endpoint;
     const std::string pinned_hex = base_cfg.pinned_server_ed25519_hex;
+    const bool allow_relay = relay_granted_ && !base_cfg.easytier_pipe_json.empty() &&
+      base_cfg.easytier_pipe_json.find("\"strict_p2p_only\":true") == std::string::npos;
 
     return std::async(std::launch::async, [=]() -> ReconnectAttemptOutcome {
       ReconnectAttemptOutcome out {0U, 0U, req_kbps, req_w, req_h, req_fps, VIBE_ERR_EINVAL};
@@ -450,7 +451,8 @@ namespace vibe::stage {
       if (id_handle == 0U || target_ep.empty() || pinned_hex.empty()) return out;
       uint32_t initial_kbps = req_kbps;
       auto catalog = nlohmann::json::parse(desktop_media_catalog(req_w, req_h, req_hdr));
-      live_prefs.apply(catalog, req_hdr, req_mic);
+      live_prefs.apply(catalog, req_hdr, req_mic, req_w, req_h);
+      if (allow_relay) catalog["allowSingleSessionRelay"] = true;
       const auto caps = catalog.dump();
       const uint64_t h = vibe_client_connect_and_launch_with_catalog(
         target_ep.c_str(), id_handle, pinned_hex.c_str(),

@@ -133,7 +133,12 @@ impl Peer {
             loop {
                 tokio::time::sleep(std::time::Duration::from_secs(5)).await;
                 if conns_copy.len() > 1 {
-                    default_conn_id_copy.store(PeerConnId::default());
+                    let cur_id = default_conn_id_copy.load();
+                    if let Some((next_id, _)) = Self::pick_best_conn_hysteretic(&conns_copy, cur_id)
+                        && next_id != cur_id
+                    {
+                        default_conn_id_copy.store(next_id);
+                    }
                 }
             }
         }));
@@ -250,11 +255,20 @@ impl Peer {
             if peer_pubkey.is_none() {
                 *peer_pubkey = Some(conn_pubkey);
             }
+            let is_new_udp = conn.is_udp_tunnel();
             self.conns.insert(conn_id, Arc::new(conn));
-        }
-
-        if self.conns.len() == 1 {
-            self.default_conn_id.store(conn_id);
+            if self.conns.len() == 1 {
+                self.default_conn_id.store(conn_id);
+            } else if is_new_udp {
+                let cur_id = self.default_conn_id.load();
+                let cur_non_udp = self
+                    .conns
+                    .get(&cur_id)
+                    .is_none_or(|c| c.is_closed() || !c.is_udp_tunnel());
+                if cur_non_udp {
+                    self.default_conn_id.store(conn_id);
+                }
+            }
         }
         self.inflight_ready_notify.notify_waiters();
 
@@ -274,24 +288,66 @@ impl Peer {
         Ok(())
     }
 
+    fn conn_rank_and_latency(conn: &PeerConn) -> ((bool, bool), u64) {
+        let severe_loss = conn.loss_rate_percent() >= 25;
+        let non_udp_rank = !conn.is_udp_tunnel();
+        let raw_lat = conn.get_stats().latency_us;
+        let latency = if raw_lat == 0 { u64::MAX - 1 } else { raw_lat };
+        ((severe_loss, non_udp_rank), latency)
+    }
+
+    fn pick_best_conn_hysteretic(
+        conns: &DashMap<PeerConnId, ArcPeerConn>,
+        current_id: PeerConnId,
+    ) -> Option<(PeerConnId, ArcPeerConn)> {
+        let current = conns
+            .get(&current_id)
+            .filter(|c| !c.is_closed())
+            .map(|c| {
+                let (tier, lat) = Self::conn_rank_and_latency(c.value());
+                (tier, lat, c.value().clone())
+            });
+
+        let mut best: Option<(((bool, bool), u64), PeerConnId, ArcPeerConn)> = None;
+        for entry in conns.iter() {
+            if entry.value().is_closed() {
+                continue;
+            }
+            let (tier, lat) = Self::conn_rank_and_latency(entry.value());
+            let key = (tier, lat);
+            if best.as_ref().is_none_or(|(min_k, _, _)| key < *min_k) {
+                best = Some((key, entry.get_conn_id(), entry.value().clone()));
+            }
+        }
+        let ((best_tier, best_lat), best_id, best_conn) = best?;
+        if let Some((cur_tier, cur_lat, cur_conn)) = current {
+            if best_id == current_id || cur_tier < best_tier {
+                return Some((current_id, cur_conn));
+            }
+            if best_tier == cur_tier {
+                // Require >= 2 ms AND >= 15% lower RTT to switch within the same tier,
+                // preventing 5-second dual-stack IPv4/IPv6 UDP oscillation.
+                let beats_hysteresis = best_lat.saturating_add(2_000) < cur_lat
+                    && best_lat.saturating_mul(100) < cur_lat.saturating_mul(85);
+                if !beats_hysteresis {
+                    return Some((current_id, cur_conn));
+                }
+            }
+        }
+        Some((best_id, best_conn))
+    }
+
     fn try_pick_best_conn(&self) -> Option<ArcPeerConn> {
         let default_conn_id = self.default_conn_id.load();
         if let Some(conn) = self.conns.get(&default_conn_id)
             && !conn.is_closed()
+            && conn.loss_rate_percent() < 25
         {
             return Some(conn.clone());
         }
-        let mut best: Option<(u64, PeerConnId, ArcPeerConn)> = None;
-        for entry in self.conns.iter() {
-            if entry.value().is_closed() {
-                continue;
-            }
-            let latency = entry.value().get_stats().latency_us;
-            if best.as_ref().is_none_or(|(min_l, _, _)| latency < *min_l) {
-                best = Some((latency, entry.get_conn_id(), entry.value().clone()));
-            }
-        }
-        if let Some((_, best_id, best_conn)) = best {
+        if let Some((best_id, best_conn)) =
+            Self::pick_best_conn_hysteretic(&self.conns, default_conn_id)
+        {
             self.default_conn_id.store(best_id);
             return Some(best_conn);
         }

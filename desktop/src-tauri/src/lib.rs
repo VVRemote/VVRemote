@@ -1,6 +1,8 @@
 #![recursion_limit = "512"]
 //! `vv-remote` (`L2` Unified Controller + Host Desktop Daemon, `< 8 MB` steady-state Rust 2024).
 
+pub mod app_updater;
+mod network_report;
 pub mod autostart;
 pub mod commands;
 pub mod controller_net;
@@ -253,6 +255,10 @@ pub fn run_desktop_daemon() {
             set_autostart_enabled,
             get_host_audio_driver_status,
             install_host_virtual_audio_driver,
+            network_report::stream_network_report,
+            app_updater::commands::check_app_update,
+            app_updater::commands::download_and_install_app_update,
+            app_updater::commands::open_release_download_page,
         ])
         .build(tauri::generate_context!())
         .expect("Failed to initialize VV Remote");

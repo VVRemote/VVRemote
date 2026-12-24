@@ -223,6 +223,11 @@ public final class VibeMediaCapCatalog {
 
         @NonNull
         public String forLaunch(com.limelight.preferences.PreferenceConfiguration prefs, boolean patches) {
+            return forLaunch(prefs, patches, false);
+        }
+
+        public String forLaunch(com.limelight.preferences.PreferenceConfiguration prefs,
+                                boolean patches, boolean portrait) {
             com.google.gson.JsonObject json = GSON.toJsonTree(this).getAsJsonObject();
             json.addProperty("supportsDesktopPatches", patches);
             json.addProperty("desktopOptions", patches ? 8 : 0);
@@ -241,6 +246,9 @@ public final class VibeMediaCapCatalog {
             json.addProperty("stretchToFit", prefs.stretchToFit);
             json.addProperty("followHostResolution", prefs.followHostResolution);
             json.addProperty("followHostFrameRate", prefs.followHostFrameRate);
+            if (prefs.routeProfile != null) {
+                prefs.routeProfile.appendCatalogJson(json, portrait);
+            }
             return GSON.toJson(json);
         }
 

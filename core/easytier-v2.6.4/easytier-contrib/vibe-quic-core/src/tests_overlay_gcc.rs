@@ -92,7 +92,11 @@ async fn test_hybrid_inproc_overlay_zero_syscall_stream_path_migration_and_relay
             .any(|n| n.kind == NOTICE_RELAY_CIRCUIT_TRIPPED)
     );
 
+    assert!(server.state.relay_breaker.waiting_for_consent());
+    assert!(client.relay_consent_pending.load(std::sync::atomic::Ordering::Acquire));
     let pol_resp = client.set_relay_policy(true, 10_000).await.unwrap();
+    assert!(!client.relay_consent_pending.load(std::sync::atomic::Ordering::Acquire));
+    assert!(!server.state.relay_breaker.waiting_for_consent());
     assert!(pol_resp.relay_allowed && pol_resp.effective_cap_kbps == 10_000);
     assert!(server.poll_abr_decision().recommended_encoder_bitrate_kbps <= 10_000);
     assert!(

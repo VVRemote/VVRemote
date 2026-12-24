@@ -18,10 +18,10 @@ use crate::{
     },
     peers::peer_manager::PeerManager,
     proto::common::NatType,
-    tunnel::{
+        tunnel::{
         Tunnel, TunnelConnCounter, TunnelListener as _,
         packet_def::{UDP_TUNNEL_HEADER_SIZE, UDPTunnelHeader, UdpPacketType},
-        udp::{UdpTunnelConnector, UdpTunnelListener, new_hole_punch_packet},
+        udp::{UdpTunnelConnector, UdpTunnelListener, configure_udp_socket_df, new_hole_punch_packet},
     },
 };
 
@@ -229,6 +229,7 @@ impl UdpSocketArray {
     }
 
     pub async fn add_new_socket(&self, socket: Arc<UdpSocket>) -> Result<(), anyhow::Error> {
+        configure_udp_socket_df(&socket);
         let socket_map = self.sockets.clone();
         let local_addr = socket.local_addr()?;
         let intreast_tids = self.intreast_tids.clone();
@@ -240,8 +241,19 @@ impl UdpSocketArray {
                 let mut buf = [0u8; UDP_TUNNEL_HEADER_SIZE + HOLE_PUNCH_PACKET_BODY_LEN as usize];
                 tracing::trace!(?local_addr, "udp socket added");
                 loop {
-                    let Ok((len, addr)) = socket.recv_from(&mut buf).await else {
-                        break;
+                    let (len, addr) = match socket.recv_from(&mut buf).await {
+                        Ok(pair) => pair,
+                        Err(e)
+                            if matches!(
+                                e.kind(),
+                                std::io::ErrorKind::ConnectionReset
+                                    | std::io::ErrorKind::ConnectionRefused
+                                    | std::io::ErrorKind::Interrupted
+                            ) || matches!(e.raw_os_error(), Some(10054 | 10052 | 10061)) =>
+                        {
+                            continue;
+                        }
+                        Err(_) => break,
                     };
 
                     tracing::debug!(?len, ?addr, "got raw packet");

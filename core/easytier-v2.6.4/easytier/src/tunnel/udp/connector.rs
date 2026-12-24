@@ -105,8 +105,8 @@ impl UdpTunnelConnector {
         dst_addr: SocketAddr,
         conn_id: u32,
     ) -> Result<Box<dyn Tunnel>, TunnelError> {
-        let ring_for_send_udp = Arc::new(RingTunnel::new(128));
-        let ring_for_recv_udp = Arc::new(RingTunnel::new(128));
+        let ring_for_send_udp = Arc::new(RingTunnel::new(1024));
+        let ring_for_recv_udp = Arc::new(RingTunnel::new(1024));
         tracing::debug!(
             ?ring_for_send_udp,
             ?ring_for_recv_udp,

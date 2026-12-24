@@ -1,3 +1,4 @@
+import { version as appVersion } from '../../package.json';
 import { tr } from '@/i18n';
 import {
   EASYTIER_LISTENER_PORT_MAX,
@@ -383,6 +384,9 @@ export function invokeMockDesktopCommand<T>(
       } as T;
     }
     default:
+      if (cmd === 'check_app_update') return { current_version: appVersion, latest_version: appVersion, has_update: false, release_notes: '', published_at: '', release_url: 'https://github.com/VVRemote/VVRemote/releases/latest', asset_name: '', asset_url: '', asset_size_bytes: 0, sha256_url: '', expected_sha256: '', can_in_app_install: false } as T;
+      if (cmd === 'download_and_install_app_update') return { ok: true, verified_sha256: '0'.repeat(64), installer_path: '', message: '' } as T;
+      if (cmd === 'open_release_download_page') return true as T;
       throw new Error(`Unregistered desktop command in mock bridge: ${cmd}`);
   }
 }

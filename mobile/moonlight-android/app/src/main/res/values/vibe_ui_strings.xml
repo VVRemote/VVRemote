@@ -70,7 +70,7 @@
     <string name="vibe_mesh_save">Save</string>
     <string name="vibe_mesh_saved">Mesh settings saved</string>
     <string name="vibe_mesh_remove_server">Remove server</string>
-    <string name="vibe_mesh_policy_relay_once">Relay for the next stream only</string>
+    <string name="vibe_mesh_policy_relay_once">Allow relay for the next stream</string>
     <string name="vibe_mesh_relay_disabled">Allow relaying on a server in Edit mesh first.</string>
     <string name="vibe_mesh_bootstrap_tag">Bootstrap</string>
     <string name="vibe_mesh_routing_title">Routing &amp; Diagnostics</string>

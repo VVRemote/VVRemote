@@ -10,6 +10,7 @@ import com.limelight.computers.ComputerDatabaseManager;
 import com.limelight.nvstream.http.ComputerDetails;
 import com.limelight.nvstream.http.PairingManager;
 import com.limelight.preferences.PreferenceConfiguration;
+import com.limelight.preferences.StreamRouteProfile;
 import com.limelight.profiles.DeviceStreamSettings;
 import com.limelight.profiles.ProfilesManager;
 import com.limelight.shadows.ShadowMoonBridge;
@@ -104,12 +105,29 @@ public class DeviceStreamSettingsTest {
         defaults.edit().putString(KEY_KEYBOARD_SCHEME, "two").putBoolean(KEY_ENABLE_PERF_OVERLAY, false).apply();
         assertEquals("two", DeviceStreamSettings.effective(game, "alpha").getString(KEY_KEYBOARD_SCHEME, ""));
         assertTrue(PreferenceConfiguration.readPreferences(game).followHostResolution);
-        assertEquals(64000, PreferenceConfiguration.readPreferences(game).meteredBitrate);
-        assertFalse(PreferenceConfiguration.readPreferences(game).meteredBitrateOverride);
-        DeviceStreamSettings.saveVideo(game, "alpha", next, start, true, true);
-        assertTrue(PreferenceConfiguration.readPreferences(game).meteredBitrateOverride);
-        assertEquals(24000, PreferenceConfiguration.readPreferences(game).meteredBitrate);
-        assertEquals(64000, PreferenceConfiguration.readPreferences(game).bitrate);
+        PreferenceConfiguration afterLanEdit = PreferenceConfiguration.readPreferences(game);
+        assertEquals(64000, afterLanEdit.bitrate);
+        assertTrue(afterLanEdit.routeProfile.followsLanBitrate(StreamRouteProfile.TIER_P2P));
+        assertTrue(afterLanEdit.routeProfile.followsLanBitrate(StreamRouteProfile.TIER_RELAY));
+        assertEquals(64000, afterLanEdit.routeProfile.effectiveBitrateKbps(StreamRouteProfile.TIER_P2P));
+        assertEquals(64000, afterLanEdit.routeProfile.effectiveBitrateKbps(StreamRouteProfile.TIER_RELAY));
+        VibeStreamProfile p2pOverride = new VibeStreamProfile(2560, 1440, 6000, 28000, false, false);
+        VibeStreamProfile relayOverride = new VibeStreamProfile(1920, 1080, 6000, 12000, false, false);
+        StreamRouteProfile.saveExplicitLiveEdit(
+                game, "alpha", StreamRouteProfile.TIER_P2P, afterLanEdit, next, p2pOverride,
+                false, false, false);
+        StreamRouteProfile.saveExplicitLiveEdit(
+                game, "alpha", StreamRouteProfile.TIER_RELAY, afterLanEdit, next, relayOverride,
+                true, true, false);
+        PreferenceConfiguration tiered = PreferenceConfiguration.readPreferences(game);
+        assertEquals(64000, tiered.bitrate);
+        assertEquals(64000, tiered.routeProfile.effectiveBitrateKbps(StreamRouteProfile.TIER_LAN));
+        assertEquals(28000, tiered.routeProfile.effectiveBitrateKbps(StreamRouteProfile.TIER_P2P));
+        assertEquals("2560x1440", tiered.routeProfile.effectiveResolutionChoice(StreamRouteProfile.TIER_P2P));
+        assertEquals("60", tiered.routeProfile.effectiveFpsChoice(StreamRouteProfile.TIER_P2P));
+        assertEquals(12000, tiered.routeProfile.effectiveBitrateKbps(StreamRouteProfile.TIER_RELAY));
+        assertTrue(tiered.routeProfile.followsLanResolution(StreamRouteProfile.TIER_RELAY));
+        assertTrue(tiered.routeProfile.followsLanFps(StreamRouteProfile.TIER_RELAY));
         assertEquals(24000, PreferenceConfiguration.readPreferences(app).bitrate);
         assertEquals(24000, DeviceStreamSettings.read(app, "beta").bitrate);
         DeviceStreamSettings.saveHud(game, true);

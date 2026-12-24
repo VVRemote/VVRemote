@@ -231,6 +231,7 @@ export const createControllerActionsSlice: StateCreator<
       device.paired ? device.ed25519_pubkey_hex : '',
       appId,
       device.hdr10_capable,
+      device.route_badge,
     );
     const stageStatus = await invokeDesktopCommand<StageSupervisorStatus>('launch_controller_stage', { request });
     set(state => stageResult(stageStatus, state.fleet));

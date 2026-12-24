@@ -16,7 +16,7 @@
     <string name="easytier_chip_p2p_default">P2P</string>
     <string name="easytier_chip_relay_once">Relay Once</string>
     <string name="easytier_toast_enable_first">Enable and configure EasyTier first</string>
-    <string name="easytier_toast_switched_relay_once">Using relay for next session; reverts to P2P after disconnect</string>
+    <string name="easytier_toast_switched_relay_once">Relay allowed for the next stream. Direct P2P remains preferred.</string>
     <string name="easytier_toast_switched_p2p_default">Switched back to P2P preferred</string>
     <string name="easytier_toast_restarting">Reconnecting EasyTier…</string>
 
@@ -38,8 +38,8 @@
     <string name="easytier_state_running">Remote devices discovered</string>
     <string name="easytier_state_stopped">Stopped</string>
     <string name="easytier_relay_toggle_title">Use Relay Once</string>
-    <string name="easytier_relay_toggle_summary_off">P2P by default; forces relay for the next session only</string>
-    <string name="easytier_relay_toggle_summary_on">Next session will use relay, then revert to P2P</string>
+    <string name="easytier_relay_toggle_summary_off">Allow relay fallback for one session</string>
+    <string name="easytier_relay_toggle_summary_on">P2P remains preferred. Relay permission expires after the next stream.</string>
 
     <string name="easytier_cat_network">Local device and discovery</string>
     <string name="easytier_network_name_title">Network Room Name</string>

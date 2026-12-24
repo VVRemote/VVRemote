@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="relay_choice_title">当前只有中转可用</string>
+    <string name="relay_choice_body">可以等待 P2P 直连，也可以先使用中转。直连成功后会自动切换。</string>
+    <string name="relay_choice_once">本次使用中转</string>
+    <string name="relay_choice_wait">等待 P2P</string>
+    <string name="relay_choice_waiting">正在等待 P2P 直连。仍可随时选择本次使用中转。</string>
+    <string name="relay_choice_failed">中转请求未确认。可以重试或继续等待直连。</string>
+</resources>

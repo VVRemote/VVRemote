@@ -535,6 +535,13 @@ final class GameOverlaySidebarHelper {
         game.runOnUiThread(() -> {
             if (game.vibeSessionCoordinator == null || game.conn != null || handle <= 0
                     || handle != game.vibeSessionCoordinator.getActiveVspClientHandle()) return;
+            if (game.connected && !game.sessionTornDown && !game.streamBackgrounded
+                    && !game.isFinishing() && !game.vibeSessionCoordinator.isReconnecting()) {
+                game.bootstrapHelper.syncActiveRouteProfileIfNeeded();
+                if (game.isSidebarMenuOpen() && game.gameMenuCallbacks != null) {
+                    game.gameMenuCallbacks.refreshStateIfOpen();
+                }
+            }
             hideQualityHint();
             if (warning == 0 || game.notificationOverlayView == null || game.prefConfig == null
                     || game.prefConfig.disableWarnings || game.sessionTornDown || !game.connected

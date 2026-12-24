@@ -398,6 +398,16 @@ pub extern "system" fn Java_com_limelight_vibe_VibeQuicNativeBridge_nativePerfor
 }
 
 #[unsafe(no_mangle)]
+pub extern "system" fn Java_com_limelight_vibe_VibeQuicNativeBridge_nativeNetworkDebugJson(
+    env: JNIEnv, _class: JClass, handle: jlong, full: jboolean,
+) -> jstring {
+    catch_unwind(AssertUnwindSafe(|| {
+        let report = vibe_quic_core::network_debug::client_report(handle as u64, full != 0)?;
+        env.new_string(report).ok().map(|s| s.into_raw())
+    })).ok().flatten().unwrap_or(ptr::null_mut())
+}
+
+#[unsafe(no_mangle)]
 pub extern "system" fn Java_com_limelight_vibe_VibeQuicNativeBridge_nativeActiveRoute(
     env: JNIEnv, _class: JClass, handle: jlong,
 ) -> jstring {

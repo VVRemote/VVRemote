@@ -309,6 +309,8 @@ extern "C" {
   int vibe_server_arm_enrollment_uri(uint64_t server_handle, const char *host_override_str, char **out_uri_str);
   int vibe_server_update_route_cost(uint64_t server_handle, uint8_t route_cost);
   int vibe_server_active_route_cost(uint64_t server_handle);
+  /* 1 while control remains active but relayed video and audio are not authorized. */
+  int vibe_server_waiting_for_relay_consent(uint64_t server_handle);
   // Same path classes as the Android in-stream menu, -1 for a closed handle.
   int vibe_client_active_route_cost(uint64_t client_handle);
   int vibe_client_mic_uplink_active(uint64_t client_handle);
@@ -346,6 +348,10 @@ extern "C" {
                                const uint8_t *rgba, size_t length);
   ptrdiff_t vibe_client_take_cursor(uint64_t client, int32_t *metadata, uint8_t *rgba, size_t capacity);
   int64_t vibe_client_network_timing(uint64_t client);
+  // Release returned strings with vibe_free_string. Full exports are bounded JSONL.
+  char *vibe_client_network_debug_json(uint64_t client, uint8_t full);
+  char *vibe_server_network_debug_json(uint64_t server, uint8_t full);
+  int32_t vibe_server_control_network_debug(uint64_t server, uint64_t session, uint8_t enabled);
   // 0 healthy/suppressed, 1 network, 2 frame gaps, 3 decoder backlog.
   int vibe_client_stream_quality(uint64_t client);
   uint64_t vibe_client_host_display_mode(uint64_t client);

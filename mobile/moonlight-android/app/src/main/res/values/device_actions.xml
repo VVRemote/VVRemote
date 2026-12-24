@@ -30,10 +30,10 @@
     <string name="mesh_service_unavailable">Service unavailable</string>
     <string name="mesh_no_remote_device">Mesh running. No remote devices found yet.</string>
     <string name="mesh_server_latency">Server RTT %1$.1f ms</string>
-    <string name="mesh_relay_blocked">Only a relay is reachable. Enable Use relay and reconnect, or check the direct path.</string>
+    <string name="mesh_relay_blocked">Only a relay is available. Check the relay permissions for this network.</string>
     <string name="mesh_wait_route">The mesh path is still being established. Check the connection to this device and retry.</string>
     <string name="mesh_route_unknown">Checking route</string>
-    <string name="relay_action">Use relay</string>
-    <string name="relay_action_desc">For the next mesh session only. Restores your previous policy on disconnect.</string>
+    <string name="relay_action">Allow relay for this session</string>
+    <string name="relay_action_desc">Use a relay only while P2P is unavailable. Switch back automatically.</string>
     <string name="relay_action_hint">Applies to the next mesh session</string>
 </resources>

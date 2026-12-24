@@ -16,7 +16,7 @@
     <string name="easytier_chip_p2p_default">P2P</string>
     <string name="easytier_chip_relay_once">单次中转</string>
     <string name="easytier_toast_enable_first">请先开启并配置 EasyTier</string>
-    <string name="easytier_toast_switched_relay_once">本次连接使用中转，断开后恢复 P2P</string>
+    <string name="easytier_toast_switched_relay_once">下一次串流可用中转，优先 P2P 直连</string>
     <string name="easytier_toast_switched_p2p_default">已切回 P2P 优先</string>
     <string name="easytier_toast_restarting">正在重连组网管道…</string>
 
@@ -38,8 +38,8 @@
     <string name="easytier_state_running">已发现远端设备</string>
     <string name="easytier_state_stopped">未运行</string>
     <string name="easytier_relay_toggle_title">单次使用中转</string>
-    <string name="easytier_relay_toggle_summary_off">默认 P2P 直连，开启后仅下次串流走中转</string>
-    <string name="easytier_relay_toggle_summary_on">下次串流强制走中转，断开后自动恢复 P2P</string>
+    <string name="easytier_relay_toggle_summary_off">允许下一次串流在直连不可用时使用中转</string>
+    <string name="easytier_relay_toggle_summary_on">下一次串流优先直连，断开后自动取消中转授权</string>
 
     <string name="easytier_cat_network">本机与设备发现</string>
     <string name="easytier_network_name_title">组网房间名</string>

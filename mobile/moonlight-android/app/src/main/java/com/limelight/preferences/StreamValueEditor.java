@@ -11,13 +11,16 @@ import android.widget.TextView;
 import androidx.appcompat.app.AlertDialog;
 import androidx.core.content.ContextCompat;
 import com.limelight.R;
+import com.limelight.profiles.DeviceStreamSettings;
 import com.limelight.profiles.ProfilesManager;
 import com.limelight.utils.VibeDialogs;
+import java.util.function.IntSupplier;
 import static com.limelight.preferences.StreamPrefContract.*;
 
 final class StreamValueEditor {
     static void attach(Activity activity, int spinnerId, int action, boolean size,
-                       VibeStreamSettingsCardsHelper.FragmentProvider provider, Runnable refresh) {
+                       VibeStreamSettingsCardsHelper.FragmentProvider provider,
+                       IntSupplier tierSupplier, Runnable refresh) {
         View spinner = activity.findViewById(spinnerId);
         LinearLayout row = (LinearLayout) spinner.getParent();
         TextView button = new TextView(activity);
@@ -36,7 +39,17 @@ final class StreamValueEditor {
         button.setOnClickListener(v -> {
             StreamSettingsFragment fragment = provider.get();
             if (fragment == null || !fragment.isAdded()) return;
+            int tier = tierSupplier.getAsInt();
             PreferenceConfiguration before = PreferenceConfiguration.readPreferences(activity);
+            StreamRouteProfile rp = before.routeProfile != null
+                    ? before.routeProfile
+                    : StreamRouteProfile.read(DeviceStreamSettings.effective(
+                            activity, DeviceStreamSettings.deviceId(activity)), before.bitrate);
+            String effRes = rp.effectiveResolutionChoice(tier);
+            String effFps = rp.effectiveFpsChoice(tier);
+            String initRes = effRes.contains("x") ? effRes : (before.width + "x" + before.height);
+            String initFps = FOLLOW_HOST.equals(effFps)
+                    ? StreamSettingsFragment.formatFpsValue(before.fps) : effFps;
             AlertDialog.Builder builder = VibeDialogs.builder(activity);
             int hint = size ? R.string.settings_resolution_hint : R.string.settings_rate_hint;
             EditText field = new EditText(builder.getContext());
@@ -44,7 +57,7 @@ final class StreamValueEditor {
             field.setInputType(size ? InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS
                     : InputType.TYPE_CLASS_NUMBER | InputType.TYPE_NUMBER_FLAG_DECIMAL);
             field.setFilters(new InputFilter[]{new InputFilter.LengthFilter(15)});
-            field.setText(size ? before.width + "x" + before.height : StreamSettingsFragment.formatFpsValue(before.fps));
+            field.setText(size ? initRes : initFps);
             field.setSelectAllOnFocus(true);
             LinearLayout input = new LinearLayout(builder.getContext());
             int inset = Math.round(22*dp);
@@ -75,7 +88,10 @@ final class StreamValueEditor {
                     }
                     ProfilesManager manager = ProfilesManager.getInstance();
                     manager.writeScopedString(activity, size ? KEY_CUSTOM_RESOLUTION : KEY_CUSTOM_REFRESH_RATE, canonical);
-                    manager.writeScopedString(activity, size ? KEY_RESOLUTION : KEY_FPS, canonical);
+                    String targetKey = size
+                            ? StreamRouteProfile.resolutionKeyForTier(tier)
+                            : StreamRouteProfile.fpsKeyForTier(tier);
+                    manager.writeScopedString(activity, targetKey, canonical);
                     refresh.run();
                     dialog.dismiss();
                 } catch (IllegalArgumentException bad) {

@@ -143,7 +143,9 @@ impl PunchConeHoleClient {
 
         let local_socket = {
             let _g = self.peer_mgr.get_global_ctx().net_ns.guard();
-            Arc::new(UdpSocket::bind("0.0.0.0:0").await?)
+            let sock = UdpSocket::bind("0.0.0.0:0").await?;
+            crate::tunnel::udp::configure_udp_socket_df(&sock);
+            Arc::new(sock)
         };
         let local_addr = local_socket
             .local_addr()

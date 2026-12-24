@@ -1,6 +1,7 @@
 package com.limelight.vibe.files;
 
 import android.content.ActivityNotFoundException;
+import android.content.ClipData;
 import android.content.Intent;
 import android.net.Uri;
 import android.os.Build;
@@ -20,11 +21,13 @@ public final class OpenApkActivity extends AppCompatActivity {
     static final String MIME = "application/vnd.android.package-archive";
     private static final String WAITING = "waitingForSourceSettings";
     private boolean waiting;
+    private boolean launchedSettingsInThisProcess;
     private final ActivityResultLauncher<Intent> permissionSettings = registerForActivityResult(
             new ActivityResultContracts.StartActivityForResult(), ignored -> {
                 // Settings may return RESULT_CANCELED even after the switch was enabled.
                 if (waiting && !isFinishing()) {
                     waiting = false;
+                    launchedSettingsInThisProcess = false;
                     open(true);
                 }
             });
@@ -33,6 +36,17 @@ public final class OpenApkActivity extends AppCompatActivity {
         super.onCreate(state);
         waiting = state != null && state.getBoolean(WAITING);
         if (!waiting) open(false);
+    }
+
+    @Override protected void onResume() {
+        super.onResume();
+        // Android 11+ and OEM ROMs (MIUI/HyperOS/ColorOS/OneUI) often kill & recreate the app
+        // process when OP_REQUEST_INSTALL_PACKAGES is toggled in System Settings. In the fresh
+        // process ActivityResultCallback will not fire, so resume installation here.
+        if (waiting && !launchedSettingsInThisProcess && !isFinishing()) {
+            waiting = false;
+            open(true);
+        }
     }
 
     @Override protected void onSaveInstanceState(Bundle out) {
@@ -60,17 +74,37 @@ public final class OpenApkActivity extends AppCompatActivity {
                 }
                 return;
             }
-            startActivity(new Intent(Intent.ACTION_VIEW).setDataAndType(file, MIME)
-                    .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION));
+            launchSystemPackageInstaller(file);
             finish();
         } catch (ActivityNotFoundException | SecurityException unavailable) {
             fail(R.string.apk_open_failed);
         }
     }
 
+    @SuppressWarnings("deprecation")
+    private void launchSystemPackageInstaller(Uri file) {
+        ClipData clip = ClipData.newRawUri("apk", file);
+        Intent viewIntent = new Intent(Intent.ACTION_VIEW)
+                .setDataAndType(file, MIME)
+                .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
+        viewIntent.setClipData(clip);
+        try {
+            startActivity(viewIntent);
+        } catch (ActivityNotFoundException noViewHandler) {
+            // Android TV / Leanback ROMs without an ACTION_VIEW archive receiver handle ACTION_INSTALL_PACKAGE.
+            Intent installIntent = new Intent(Intent.ACTION_INSTALL_PACKAGE)
+                    .setData(file)
+                    .putExtra(Intent.EXTRA_NOT_UNKNOWN_SOURCE, true)
+                    .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
+            installIntent.setClipData(clip);
+            startActivity(installIntent);
+        }
+    }
+
     @androidx.annotation.RequiresApi(Build.VERSION_CODES.O)
     private void allowSource() {
         waiting = true;
+        launchedSettingsInThisProcess = true;
         try {
             permissionSettings.launch(new Intent(Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES,
                     Uri.fromParts("package", getPackageName(), null)));
@@ -79,6 +113,7 @@ public final class OpenApkActivity extends AppCompatActivity {
                 permissionSettings.launch(new Intent(Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES));
             } catch (ActivityNotFoundException | SecurityException blocked) {
                 waiting = false;
+                launchedSettingsInThisProcess = false;
                 fail(R.string.apk_open_failed);
             }
         }

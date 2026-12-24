@@ -144,7 +144,7 @@ int main(int argc, char **argv) {
     if (arg == "--dry-run-handshake") {
       live_network = false;
     } else if (arg == "--version") {
-      std::cout << "vv-stage-worker 1.0.0 (VSP/1 Qt-Free Native Media Stage)\n";
+      std::cout << "vv-stage-worker " VV_PRODUCT_VERSION " (VSP/1 Qt-Free Native Media Stage)\n";
       return 0;
     } else if (arg == "--frames" && i + 1 < argc) {
       simulated_frames = static_cast<uint32_t>(std::strtoul(argv[++i], nullptr, 10));

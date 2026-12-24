@@ -1,6 +1,7 @@
 #pragma once
 
 #include "stage_appearance.h"
+#include "stage_route_profile.h"
 #include <cstdint>
 #include <string>
 #include <nlohmann/json.hpp>
@@ -9,6 +10,14 @@ namespace vibe::stage {
   struct StagePreferences {
     HudThemeMode theme = HudThemeMode::System;
     std::string resolution;
+    int lan_fps = 60;
+    int lan_bitrate_kbps = 80000;
+    std::string p2p_resolution = "lan";
+    int p2p_fps = -1;
+    int p2p_bitrate_kbps = 0;
+    std::string relay_resolution = "lan";
+    int relay_fps = -1;
+    int relay_bitrate_kbps = 0;
     std::string codec = "auto";
     std::string display = "mirror";
     std::string audio_output = "controller";
@@ -46,13 +55,21 @@ namespace vibe::stage {
       StagePreferences p;
       if (!j.is_object()) return p;
       p.resolution = j.value("resolution", "");
+      p.lan_fps = j.value("fps", 60);
+      p.lan_bitrate_kbps = std::clamp(j.value("bitrateKbps", 80000), 1500, 250000);
+      p.p2p_resolution = j.value("p2pResolution", std::string("lan"));
+      p.p2p_fps = j.value("p2pFps", -1);
+      p.p2p_bitrate_kbps = j.value("p2pBitrateKbps", 0);
+      p.relay_resolution = j.value("relayResolution", std::string("lan"));
+      p.relay_fps = j.value("relayFps", -1);
+      p.relay_bitrate_kbps = j.value("relayBitrateKbps", 0);
       p.codec = j.value("codec", "auto");
       p.display = j.value("displayMode", "mirror");
       p.audio_output = j.value("audioOutputMode", "controller");
       if (p.audio_output != "controller" && p.audio_output != "host" && p.audio_output != "both") {
         p.audio_output = "controller";
       }
-      p.follow_rate = j.value("fps", 60) == 0;
+      p.follow_rate = p.lan_fps == 0;
       p.secondary = j.value("asSecondary", false);
       p.stretch = j.value("stretchToFit", false);
       p.auto_clipboard = j.value("autoSyncClipboard", p.auto_clipboard);
@@ -71,7 +88,55 @@ namespace vibe::stage {
       return p;
     }
 
-    void apply(nlohmann::json &j, bool hdr, bool mic) const {
+    [[nodiscard]] const std::string &raw_resolution_for_tier(int tier) const noexcept {
+      return tier == kRouteTierRelay ? relay_resolution : (tier == kRouteTierP2p ? p2p_resolution : resolution);
+    }
+
+    [[nodiscard]] int raw_fps_for_tier(int tier) const noexcept {
+      return tier == kRouteTierRelay ? relay_fps : (tier == kRouteTierP2p ? p2p_fps : lan_fps);
+    }
+
+    [[nodiscard]] int raw_bitrate_for_tier(int tier) const noexcept {
+      return tier == kRouteTierRelay ? relay_bitrate_kbps
+        : (tier == kRouteTierP2p ? p2p_bitrate_kbps : lan_bitrate_kbps);
+    }
+
+    [[nodiscard]] const std::string &effective_resolution_for_tier(int tier) const noexcept {
+      const auto &raw = raw_resolution_for_tier(tier);
+      return (tier != kRouteTierLan && (raw.empty() || raw == "lan")) ? resolution : raw;
+    }
+
+    [[nodiscard]] int effective_fps_for_tier(int tier) const noexcept {
+      const int raw = raw_fps_for_tier(tier);
+      return (tier != kRouteTierLan && raw < 0) ? lan_fps : raw;
+    }
+
+    [[nodiscard]] int effective_bitrate_for_tier(int tier) const noexcept {
+      const int raw = raw_bitrate_for_tier(tier);
+      return (tier != kRouteTierLan && raw >= 1500) ? std::clamp(raw, 1500, 250000) : lan_bitrate_kbps;
+    }
+
+    void resolve_post_connect_mode(
+      int route_cost, uint64_t host_mode, uint32_t mon_w, uint32_t mon_h,
+      uint32_t &active_w, uint32_t &active_h, uint32_t &active_fps_x100
+    ) const noexcept {
+      const int tier = route_cost_to_tier(route_cost);
+      const std::string &eff_res = effective_resolution_for_tier(tier);
+      const int eff_fps = effective_fps_for_tier(tier);
+      const uint32_t hw = (host_mode >> 32) & 65535U, hh = (host_mode >> 16) & 65535U, rate = host_mode & 65535U;
+      if (eff_res == "host" && hw >= 320U && hw <= 4096U && hh >= 240U && hh <= 4096U) {
+        active_w = hw & ~1U; active_h = hh & ~1U;
+      } else if (eff_res == "native" && mon_w >= 320U && mon_h >= 240U) {
+        active_w = mon_w & ~1U; active_h = mon_h & ~1U;
+      } else {
+        uint32_t pw = 0, ph = 0;
+        if (parse_w_x_h(eff_res, pw, ph)) { active_w = pw; active_h = ph; }
+      }
+      if (eff_fps == 0 && rate >= 1500U && rate <= 24000U) active_fps_x100 = rate;
+      else if (eff_fps > 0) active_fps_x100 = static_cast<uint32_t>(std::clamp(eff_fps * 100, 1500, 24000));
+    }
+
+    void apply(nlohmann::json &j, bool hdr, bool mic, uint32_t monitor_w = 0, uint32_t monitor_h = 0) const {
       j["preferLocalCursorChannel"] = render_cursor;
       j["preferredCodec"] = codec;
       j["requestHdr10"] = hdr;
@@ -88,6 +153,16 @@ namespace vibe::stage {
       j["stretchToFit"] = stretch;
       j["followHostResolution"] = resolution == "host";
       j["followHostFrameRate"] = follow_rate;
+      const bool any_tier_custom = (!p2p_resolution.empty() && p2p_resolution != "lan") || p2p_fps >= 0 || p2p_bitrate_kbps >= 1500
+        || (!relay_resolution.empty() && relay_resolution != "lan") || relay_fps >= 0 || relay_bitrate_kbps >= 1500;
+      if (any_tier_custom) {
+        j["p2pProfile"] = build_route_tier_catalog_json(
+          effective_resolution_for_tier(kRouteTierP2p), effective_fps_for_tier(kRouteTierP2p),
+          effective_bitrate_for_tier(kRouteTierP2p), monitor_w, monitor_h);
+        j["relayProfile"] = build_route_tier_catalog_json(
+          effective_resolution_for_tier(kRouteTierRelay), effective_fps_for_tier(kRouteTierRelay),
+          effective_bitrate_for_tier(kRouteTierRelay), monitor_w, monitor_h);
+      }
       const int request = experiments < 0 ? default_experiments : experiments;
       j["experimentRequests"] = request >= 0 && request <= 255 ? request : 0;
       if (hdr) {

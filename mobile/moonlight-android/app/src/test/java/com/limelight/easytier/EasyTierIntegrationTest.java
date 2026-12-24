@@ -117,8 +117,8 @@ public class EasyTierIntegrationTest {
 
         EasyTierTomlBuilder.CompiledPlan relayPlan = EasyTierTomlBuilder.compile(base, true);
         JsonObject relayJson = JsonParser.parseString(relayPlan.pipeConfigJson).getAsJsonObject();
-        assertFalse("One-shot relay mode must disable need_p2p", relayJson.get("need_p2p").getAsBoolean());
-        assertFalse("One-shot relay mode must disable sym_hole_punching",
+        assertTrue("One-shot relay permission must keep P2P discovery", relayJson.get("need_p2p").getAsBoolean());
+        assertTrue("One-shot relay permission must keep direct recovery",
                 relayJson.get("sym_hole_punching").getAsBoolean());
         assertFalse("One-shot relay mode must disable strict_p2p_only",
                 relayJson.get("strict_p2p_only").getAsBoolean());

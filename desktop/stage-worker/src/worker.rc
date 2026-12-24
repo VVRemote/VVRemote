@@ -1,5 +1,8 @@
 #pragma code_page(65001)
 #include <winver.h>
+#define VV_STR_IMPL(v) #v
+#define VV_STR(v) VV_STR_IMPL(v)
+#define VV_FILE_VERSION VV_PRODUCT_VERSION "." VV_STR(VV_BUILD_NUMBER)
 
 #ifdef VIBE_HOST_RESOURCE
 #define WORKER_NAME "vv-host-daemon"
@@ -14,8 +17,8 @@
 102 ICON "../../src-tauri/icons/interface.ico"
 #endif
 1 VERSIONINFO
-FILEVERSION 1,0,0,0
-PRODUCTVERSION 1,0,0,0
+FILEVERSION VV_MAJOR,VV_MINOR,VV_PATCH,VV_BUILD_NUMBER
+PRODUCTVERSION VV_MAJOR,VV_MINOR,VV_PATCH,VV_BUILD_NUMBER
 FILEOS VOS_NT_WINDOWS32
 FILETYPE VFT_APP
 BEGIN
@@ -28,8 +31,8 @@ BEGIN
             VALUE "InternalName", WORKER_NAME
             VALUE "OriginalFilename", WORKER_NAME ".exe"
             VALUE "ProductName", "VV远程"
-            VALUE "FileVersion", "1.0.0"
-            VALUE "ProductVersion", "1.0.0"
+            VALUE "FileVersion", VV_FILE_VERSION
+            VALUE "ProductVersion", VV_FILE_VERSION
         END
     END
     BLOCK "VarFileInfo"

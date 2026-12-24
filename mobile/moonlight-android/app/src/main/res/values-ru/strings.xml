@@ -200,7 +200,6 @@
     <string name="scut_invalid_uuid">Указанный ПК недействителен</string>
     <string name="scut_invalid_app_id">Указанное приложение недействительно</string>
     <string name="suffix_osc_opacity">%</string>
-    <string name="summary_seekbar_metered_bitrate">При значении 0 используется обычный лимит битрейта. Другие значения применяются только в лимитных сетях.</string>
     <string name="suffix_seekbar_bitrate_mbps">Мбит/с</string>
     <string name="applist_menu_hide_app">Скрыть приложение</string>
     <string name="pcview_menu_test_network">Тестовое подключение к сети</string>
@@ -321,7 +320,6 @@
     <string name="applist_menu_start_vdisplay">Запустить в виртуальном дисплее</string>
     <string name="applist_menu_quit_and_start_vdisplay">Завершить игру и запустить в виртуальном дисплее</string>
     <string name="category_general_settings">Общие настройки</string>
-    <string name="title_seekbar_metered_bitrate">Битрейт в тарифицируемых сетях</string>
     <string name="title_resolution_scale_factor">Коэффициент масштабирования разрешения</string>
     <string name="title_checkbox_auto_invert_video_resolution">Авто-инверсия разрешения</string>
     <string name="summary_checkbox_auto_invert_video_resolution">Автоматически менять местами ширину и высоту видеопотока в портретном режиме.\nНапример: 1920×1080 станет 1080×1920.</string>

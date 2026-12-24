@@ -47,6 +47,9 @@ impl VibeQuicServer {
         enable_wire_timestamps: bool,
         sample_interval_frames: u32,
     ) {
+        if let Some(client) = self.state.streaming_client() {
+            self.state.network_debug.set(client.media_session_id.load(Ordering::Acquire), enable_wire_timestamps);
+        }
         let interval = sample_interval_frames.max(1);
         self.state
             .observability_sample_interval
@@ -237,6 +240,9 @@ impl VibeQuicServer {
             None
         };
 
+        if let Some(timing)=probe_opt && track_id==0 {
+            self.state.network_debug.note_timing(frame_id,timing);
+        }
         let boot = self.state.boot_mono;
         let input = probe_opt.map_or_else(Default::default, |timing| {
             let captured = (boot.elapsed().as_micros() as u64).saturating_sub(timing.total_host_us());
@@ -271,6 +277,9 @@ impl VibeQuicServer {
             self.state.primary_anchor_admitted(&client, frame_id);
         }
         if !stats.used_uni_stream {
+            if track_id == 0 && stats.total_wire_bytes > 0 && self.is_wire_observability_enabled() {
+                self.state.network_debug.note_datagram();
+            }
             if stats.total_wire_bytes > 16 * 1024 {
                 self.state
                     .pacing_handle
@@ -325,7 +334,8 @@ impl VibeQuicServer {
         opus_bytes: &[u8],
     ) -> Result<u32, String> {
         let client = self.state.streaming_client().ok_or("no authorized media session")?;
-        if client.audio_mode.load(Ordering::Acquire) == crate::protocol::AUDIO_OUTPUT_HOST {
+        if self.state.relay_breaker.waiting_for_consent()
+            || client.audio_mode.load(Ordering::Acquire) == crate::protocol::AUDIO_OUTPUT_HOST {
             return Ok(0);
         }
         let seq = self.state.downlink_audio_seq.fetch_add(1, Ordering::Relaxed);

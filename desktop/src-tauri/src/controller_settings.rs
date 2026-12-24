@@ -11,6 +11,12 @@ pub struct ControllerSettings {
     pub resolution: String,
     pub fps: u32,
     pub bitrate_kbps: u32,
+    pub p2p_resolution: String,
+    pub p2p_fps: i32,
+    pub p2p_bitrate_kbps: u32,
+    pub relay_resolution: String,
+    pub relay_fps: i32,
+    pub relay_bitrate_kbps: u32,
     pub codec: String,
     pub enable_hdr10: bool,
     pub enable_duplex_mic: bool,
@@ -36,6 +42,8 @@ impl Default for ControllerSettings {
     fn default() -> Self {
         Self {
             resolution: "3840x2160".into(), fps: 240, bitrate_kbps: 80000,
+            p2p_resolution: "lan".into(), p2p_fps: -1, p2p_bitrate_kbps: 0,
+            relay_resolution: "lan".into(), relay_fps: -1, relay_bitrate_kbps: 0,
             codec: "auto".into(), enable_hdr10: false, enable_duplex_mic: false,
             auto_sync_clipboard: true, drag_drop_transfer: true,
             render_cursor: true, show_stats: false, display_mode: "virtual".into(),
@@ -50,8 +58,19 @@ impl Default for ControllerSettings {
 
 impl ControllerSettings {
     fn validate(&self) -> Result<(), String> {
+        let valid_tier_res = |s: &str| {
+            matches!(s, "lan"|"3840x2160"|"2560x1440"|"1920x1080"|"1280x720"|"native"|"host")
+        };
+        let valid_tier_fps = |f: i32| matches!(f, -1|0|30|60|90|120|144|165|240);
+        let valid_tier_br = |b: u32| b == 0 || (1500..=250000).contains(&b);
         if !matches!(self.resolution.as_str(), "3840x2160"|"2560x1440"|"1920x1080"|"1280x720"|"native"|"host")
             || !matches!(self.fps, 0|30|60|90|120|144|165|240)
+            || !valid_tier_res(self.p2p_resolution.as_str())
+            || !valid_tier_res(self.relay_resolution.as_str())
+            || !valid_tier_fps(self.p2p_fps)
+            || !valid_tier_fps(self.relay_fps)
+            || !valid_tier_br(self.p2p_bitrate_kbps)
+            || !valid_tier_br(self.relay_bitrate_kbps)
             || !(-1..=255).contains(&self.experiment_requests)
             || !(1500..=250000).contains(&self.bitrate_kbps)
             || !matches!(self.codec.as_str(), "auto"|"h264"|"hevc"|"av1")
@@ -66,14 +85,62 @@ impl ControllerSettings {
     }
 
     pub fn apply(&self, req: &mut StageLaunchRequest) {
-        if let Some((w,h)) = self.resolution.split_once('x') {
+        let ep = req.target_endpoint.trim();
+        let is_off_lan = ep.starts_with("10.144.")
+            || ep.starts_with("[fd56:5350:0100:")
+            || !is_strict_lan_endpoint(ep);
+        let eff_res = if is_off_lan && self.p2p_resolution != "lan" {
+            self.p2p_resolution.as_str()
+        } else {
+            self.resolution.as_str()
+        };
+        let eff_fps = if is_off_lan && self.p2p_fps >= 0 {
+            self.p2p_fps as u32
+        } else {
+            self.fps
+        };
+        let eff_br = if is_off_lan && self.p2p_bitrate_kbps > 0 {
+            self.p2p_bitrate_kbps
+        } else {
+            self.bitrate_kbps
+        };
+        if let Some((w,h)) = eff_res.split_once('x') {
             req.width = w.parse().unwrap_or(req.width);
             req.height = h.parse().unwrap_or(req.height);
         }
-        if self.fps != 0 { req.fps_x100 = self.fps * 100; }
-        req.target_max_bitrate_kbps = self.bitrate_kbps;
+        if eff_fps != 0 { req.fps_x100 = eff_fps * 100; }
+        req.target_max_bitrate_kbps = eff_br;
         req.enable_duplex_mic = self.enable_duplex_mic;
         req.enable_hdr10 = self.enable_hdr10 && self.codec != "h264";
+    }
+}
+
+fn is_strict_lan_endpoint(endpoint: &str) -> bool {
+    let host = endpoint
+        .strip_prefix('[')
+        .and_then(|s| s.split_once(']').map(|(h, _)| h))
+        .or_else(|| endpoint.rsplit_once(':').map(|(h, _)| h))
+        .unwrap_or(endpoint)
+        .trim();
+    match host.parse::<std::net::IpAddr>() {
+        Ok(std::net::IpAddr::V4(v4)) => {
+            let o = v4.octets();
+            if (o[0] == 10 && o[1] == 144) || (o[0] == 198 && (o[1] == 18 || o[1] == 19)) {
+                return false;
+            }
+            v4.is_private() || v4.is_loopback() || v4.is_link_local()
+        }
+        Ok(std::net::IpAddr::V6(v6)) => {
+            if let Some(v4) = v6.to_ipv4_mapped() {
+                let o = v4.octets();
+                if (o[0] == 10 && o[1] == 144) || (o[0] == 198 && (o[1] == 18 || o[1] == 19)) {
+                    return false;
+                }
+                return v4.is_private() || v4.is_loopback() || v4.is_link_local();
+            }
+            v6.is_loopback() || v6.is_unicast_link_local()
+        }
+        Err(_) => host.eq_ignore_ascii_case("localhost") || host.ends_with(".local"),
     }
 }
 
@@ -157,7 +224,10 @@ impl ControllerProfiles {
         let cur = self.get(key).ok_or(crate::ui_language::no_profile())?;
         let mut merged = serde_json::to_value(cur).map_err(|e| e.to_string())?;
         for (field, value) in patch.as_object().ok_or(crate::ui_language::invalid_settings())? {
-            if !matches!(field.as_str(), "resolution"|"fps"|"bitrateKbps"|"autoSyncClipboard"
+            if !matches!(field.as_str(), "resolution"|"fps"|"bitrateKbps"
+                |"p2pResolution"|"p2pFps"|"p2pBitrateKbps"
+                |"relayResolution"|"relayFps"|"relayBitrateKbps"
+                |"autoSyncClipboard"
                 |"renderCursor"|"showStats"|"privacyCurtain"|"privacyScreen"|"audioOutputMode"
                 |"physicalScale"|"virtualScale"|"experimentRequests"
                 |"directTouch"|"gamepadInput"|"streamWarnings"|"dragDropTransfer"|"stretchToFit") {
@@ -230,6 +300,74 @@ mod tests {
         inherited.experiment_requests = -1;
         assert_eq!(profiles.get(&a).unwrap(), &inherited);
         assert!(profiles.get(&b).is_none());
+    }
+
+    #[test]
+    fn three_tier_route_profiles_inherit_lan_by_default_and_persist_independently() {
+        let id = "ef".repeat(32);
+        let mut profiles = ControllerProfiles::default();
+        profiles.reconcile(&[device(&id, true)]);
+
+        let base_req = |ep: &str| StageLaunchRequest {
+            target_endpoint: ep.into(),
+            client_ed25519_pubkey_hex: String::new(),
+            client_pkcs8_hex: String::new(),
+            pinned_server_ed25519_hex: id.clone(),
+            app_id: 1,
+            width: 1920,
+            height: 1080,
+            fps_x100: 6000,
+            target_max_bitrate_kbps: 20000,
+            display_index: 0,
+            enable_hdr10: false,
+            enable_duplex_mic: false,
+            target_supports_vsp1: true,
+            easytier_pipe_json: String::new(),
+        };
+
+        // Default P2P/Relay settings inherit LAN (`3840x2160`, `240`, `80000 kbps`).
+        let mut off_lan_inherited = base_req("10.144.0.8:47999");
+        profiles.get(&id).unwrap().apply(&mut off_lan_inherited);
+        assert_eq!(off_lan_inherited.width, 3840);
+        assert_eq!(off_lan_inherited.fps_x100, 24000);
+        assert_eq!(off_lan_inherited.target_max_bitrate_kbps, 80000);
+
+        // Live-editing P2P and Relay saves independently without mutating LAN.
+        profiles
+            .apply_live(
+                &id,
+                &json!({
+                    "p2pResolution": "2560x1440",
+                    "p2pFps": 120,
+                    "p2pBitrateKbps": 32000,
+                    "relayBitrateKbps": 12000
+                }),
+            )
+            .unwrap();
+        let saved = profiles.get(&id).unwrap();
+        assert_eq!(saved.resolution, "3840x2160");
+        assert_eq!(saved.fps, 240);
+        assert_eq!(saved.bitrate_kbps, 80000);
+        assert_eq!(saved.p2p_bitrate_kbps, 32000);
+        assert_eq!(saved.relay_bitrate_kbps, 12000);
+        assert_eq!(saved.relay_resolution, "lan");
+        assert_eq!(saved.relay_fps, -1);
+
+        let mut lan_req = base_req("192.168.1.20:47999");
+        saved.apply(&mut lan_req);
+        assert_eq!(lan_req.width, 3840);
+        assert_eq!(lan_req.target_max_bitrate_kbps, 80000);
+
+        let mut p2p_req = base_req("10.144.0.8:47999");
+        saved.apply(&mut p2p_req);
+        assert_eq!(p2p_req.width, 2560);
+        assert_eq!(p2p_req.height, 1440);
+        assert_eq!(p2p_req.fps_x100, 12000);
+        assert_eq!(p2p_req.target_max_bitrate_kbps, 32000);
+
+        // Out-of-range P2P/Relay bitrates (neither 0 nor 1500..=250000) are rejected.
+        assert!(profiles.apply_live(&id, &json!({"p2pBitrateKbps": 500})).is_err());
+        assert!(profiles.apply_live(&id, &json!({"relayBitrateKbps": 300000})).is_err());
     }
 }
 

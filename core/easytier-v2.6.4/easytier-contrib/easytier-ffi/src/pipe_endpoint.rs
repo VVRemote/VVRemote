@@ -9,7 +9,7 @@
 
 use std::collections::HashSet;
 use std::future::poll_fn;
-use std::net::IpAddr;
+use std::net::{IpAddr, SocketAddr};
 use std::sync::atomic::{AtomicBool, AtomicU16, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, RwLock};
 use std::task::{Context, Poll};
@@ -85,6 +85,9 @@ pub struct EasyTierRawPipe {
 impl EasyTierRawPipe {
     pub fn handle(&self) -> u64 {
         self.handle
+    }
+    pub(crate) fn allows_physical_breakout(&self) -> bool {
+        self.cfg.need_p2p && self.is_running()
     }
     pub fn my_peer_id(&self) -> u32 {
         self.my_peer_id
@@ -185,7 +188,16 @@ impl EasyTierRawPipe {
             .topology_cache
             .read()
             .unwrap_or_else(|p| p.into_inner());
-        guard.ip_to_peer.get(&canon).copied()
+        if let Some(&pid) = guard.ip_to_peer.get(&canon) {
+            return Some(pid);
+        }
+        if let Some((pid, _)) =
+            vibe_quic_core::transport::decode_stateless_tunnel_ula(SocketAddr::new(canon, 47999))
+            && guard.by_peer.contains_key(&pid)
+        {
+            return Some(pid);
+        }
+        None
     }
 
     pub fn probe_stun_roundtrip(
@@ -270,6 +282,10 @@ impl EasyTierRawPipe {
     #[inline]
     pub fn classify_peer_path(&self, peer_id: u32) -> Option<RawPeerLinkKind> {
         self.classify_peer_path_with_rtt(peer_id).map(|(k, _)| k)
+    }
+
+    pub(crate) fn overlay_cost(&self, peer_id: u32) -> Option<u32> {
+        self.topology_cache.read().ok()?.by_peer.get(&peer_id)?.overlay_cost
     }
 
     pub fn reachable_peer_ids(&self) -> Vec<u32> {
@@ -382,7 +398,14 @@ fn collect_in_process_sibling_peers(raw_cfg: &PeerPipeConfig) -> Vec<Url> {
     raw_cfg
         .bootstrap_peers
         .iter()
-        .filter_map(|raw| Url::parse(raw.trim()).ok())
+        .filter_map(|raw| {
+            let t = raw.trim();
+            Url::parse(t).ok().or_else(|| {
+                (!t.contains("://"))
+                    .then(|| Url::parse(&format!("udp://{t}")).ok())
+                    .flatten()
+            })
+        })
         .filter(|url| {
             url.scheme().eq_ignore_ascii_case("udp")
                 && url.port().is_some_and(|p| sibling_ports.contains(&p))
@@ -404,7 +427,13 @@ pub fn start_raw_pipe(mut cfg: PeerPipeConfig) -> Result<(u64, Arc<EasyTierRawPi
         let toml = cfg.build_toml_config_with_extra_peers(&sibling_loopback_peers)?;
         let old = PIPE_NAME_TO_HANDLE
             .remove(&cfg.instance_name)
-            .and_then(|(_, old_h)| PIPE_REGISTRY.remove(&old_h).map(|(_, p)| p));
+            .and_then(|(_, old_h)| {
+                if DEFAULT_PIPE_HANDLE.load(Ordering::Acquire) == old_h {
+                    DEFAULT_PIPE_HANDLE.store(0, Ordering::Release);
+                    vibe_quic_core::transport_ula::register_default_client_tunnel(None);
+                }
+                PIPE_REGISTRY.remove(&old_h).map(|(_, p)| p)
+            });
         (stripped, toml, old)
     };
     if let Some(old_pipe) = evicted_old_pipe {

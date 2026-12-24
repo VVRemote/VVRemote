@@ -12,7 +12,7 @@ use crate::channels::{
 use crate::ffi_types::{VibeCReconfigureEvent, VibeCServerGamepadEvent};
 use crate::gcc::{LossRecoveryAction, VibeAbrDecision};
 use crate::protocol::{HostPresencePushEvent, InputSnapshotPacket, KeyStateSyncMessage};
-use crate::relay_gate::link_class_from_legacy_hops;
+use crate::relay_gate::{legacy_hops_indicator, link_class_from_legacy_hops};
 use crate::server::VibeQuicServer;
 use crate::server_input::VibeCServerInputEvent;
 use crate::transport::{PathProfileChanged, TransportLinkClass, VibeHybridUdpSocket};
@@ -119,7 +119,9 @@ impl VibeQuicServer {
 
     pub fn update_peer_route_cost(&self, route_cost: u8) {
         let link_class = link_class_from_legacy_hops(route_cost);
-        if self.state.relay_breaker.link_class() != link_class {
+        // The coarse hop indicator has no bandwidth field. Repeating cost 2 must
+        // preserve the actual server ceiling supplied by the live overlay.
+        if legacy_hops_indicator(self.state.relay_breaker.link_class()) != legacy_hops_indicator(link_class) {
             let next_gen = self.state.path_generation.load(Ordering::Acquire) + 1;
             if let Some(nz) = NonZeroU64::new(next_gen) {
                 let _ = self.notify_path_profile(PathProfileChanged {

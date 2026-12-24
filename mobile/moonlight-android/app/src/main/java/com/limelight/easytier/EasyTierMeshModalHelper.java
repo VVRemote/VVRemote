@@ -112,11 +112,16 @@ public final class EasyTierMeshModalHelper {
                         : ctx.getString(R.string.easytier_diag_rtt_na);
                 ipRttTv.setText(peer.virtualIpv4 + " · " + rttPart);
 
+                String protoTag = (!peer.tunnelProto.isEmpty()
+                        && !"p2p".equalsIgnoreCase(peer.tunnelProto)
+                        && !"relay".equalsIgnoreCase(peer.tunnelProto))
+                        ? (" · " + peer.tunnelProto.toUpperCase(Locale.US))
+                        : "";
                 if (peer.directP2p) {
-                    routeTv.setText(R.string.vibe_route_easytier);
+                    routeTv.setText(ctx.getString(R.string.vibe_route_easytier) + protoTag);
                     routeTv.setTextColor(ContextCompat.getColor(ctx, R.color.vibe_primary));
                 } else if (peer.cost > 1) {
-                    routeTv.setText(R.string.vibe_route_relay);
+                    routeTv.setText(ctx.getString(R.string.vibe_route_relay) + protoTag);
                     routeTv.setTextColor(ContextCompat.getColor(ctx, R.color.vibe_tertiary));
                 } else {
                     routeTv.setText(R.string.vibe_route_probing);

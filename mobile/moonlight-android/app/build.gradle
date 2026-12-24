@@ -6,10 +6,19 @@ def ciRunNumber = (project.findProperty("autoVersionOffset")
 def shortGitSha = (project.findProperty("gitShortSha")
         ?: System.getenv("GITHUB_SHA_SHORT")
         ?: "").toString().trim()
-def computedVersionCode = ciRunNumber > 0 ? (1000 + ciRunNumber) : 10000
+def releaseSemver = "1.0.1"
+def releaseSemverParts = releaseSemver.split("\\.").collect { it.toInteger() }
+def releaseVersionCode = releaseSemverParts[0] * 10000 + releaseSemverParts[1] * 100 + releaseSemverParts[2]
+// Release tags keep their normal package and versionName. CI assigns the
+// monotonically increasing code independently of the build flavor.
+def computedVersionCode = (project.findProperty("vvBuildNumber")
+        ?: (ciRunNumber > 0 ? 10000 + ciRunNumber : releaseVersionCode)).toString().toInteger()
+if (computedVersionCode < 1 || computedVersionCode > 2100000000) {
+    throw new GradleException("Invalid Android versionCode")
+}
 def computedVersionName = ciRunNumber > 0
-        ? (shortGitSha ? "1.0.0-ci.${ciRunNumber}-${shortGitSha}" : "1.0.0-ci.${ciRunNumber}")
-        : "1.0.0"
+        ? (shortGitSha ? "${releaseSemver}-ci.${ciRunNumber}-${shortGitSha}" : "${releaseSemver}-ci.${ciRunNumber}")
+        : releaseSemver
 def requestedAbis = (project.findProperty("abiFilter") ?: "x86,x86_64,armeabi-v7a,arm64-v8a")
         .toString()
         .split(",")

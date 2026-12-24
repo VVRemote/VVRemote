@@ -3,8 +3,10 @@ import { useState } from 'react';
 import { ControllerExperiments } from './ControllerExperiments';
 import { Badge, Button, Card, Input, ModalDialog, SelectField, Switch } from '@/components/ui/Primitives';
 import { useWorkbenchStore, type StreamPresetState } from '@/store/useWorkbenchStore';
+import type { TierFpsChoice, TierResolutionChoice } from '@/store/workbenchTypes';
 
 type Flag = { [K in keyof StreamPresetState]: StreamPresetState[K] extends boolean ? K : never }[keyof StreamPresetState];
+type RouteTierTab = 'lan' | 'p2p' | 'relay';
 
 export function ControllerSettingsCard() {
   const {
@@ -12,12 +14,78 @@ export function ControllerSettingsCard() {
     editControllerSettings, updateStreamPreset, resetStreamPresetDefaults,
   } = useWorkbenchStore();
   const [confirm, setConfirm] = useState(false);
+  const [routeTab, setRouteTab] = useState<RouteTierTab>('lan');
   const hosts = fleet.filter((pc) => !pc.is_self_host && pc.paired && devicePresets[pc.ed25519_pubkey_hex.toLowerCase()]);
   const current = settingsTarget ? devicePresets[settingsTarget] : streamPreset;
   if (!current) return null;
   const selected = hosts.find((pc) => pc.ed25519_pubkey_hex.toLowerCase() === settingsTarget);
   const limited = selected?.os_family?.toLowerCase() === 'linux';
   const resetText = settingsTarget ? tr('stream.applyDefaults') : tr('stream.resetDefaults');
+
+  const deviceLiveTier: RouteTierTab | null = !selected
+    ? null
+    : selected.route_badge === 'relay_pending_auth' || selected.route_badge === 'socks5'
+      ? 'relay'
+      : selected.route_badge === 'p2p_hole_punched'
+        ? 'p2p'
+        : 'lan';
+
+  const lanResLabel = current.resolution === 'host'
+    ? tr('stream.followHost')
+    : current.resolution === 'native'
+      ? tr('stream.localDisplay')
+      : current.resolution.replace('x', ' × ');
+  const lanFpsLabel = current.fps ? `${current.fps} Hz` : tr('stream.followHost');
+  const lanMbps = current.bitrateKbps / 1000;
+
+  const p2pCustom = (current.p2pResolution && current.p2pResolution !== 'lan')
+    || (current.p2pFps !== undefined && current.p2pFps >= 0)
+    || (current.p2pBitrateKbps ?? 0) > 0;
+  const relayCustom = (current.relayResolution && current.relayResolution !== 'lan')
+    || (current.relayFps !== undefined && current.relayFps >= 0)
+    || (current.relayBitrateKbps ?? 0) > 0;
+
+  const activeRes = routeTab === 'lan'
+    ? current.resolution
+    : routeTab === 'p2p'
+      ? (current.p2pResolution ?? 'lan')
+      : (current.relayResolution ?? 'lan');
+  const activeFps = routeTab === 'lan'
+    ? current.fps
+    : routeTab === 'p2p'
+      ? (current.p2pFps ?? -1)
+      : (current.relayFps ?? -1);
+  const rawTierBitrate = routeTab === 'lan'
+    ? current.bitrateKbps
+    : routeTab === 'p2p'
+      ? (current.p2pBitrateKbps ?? 0)
+      : (current.relayBitrateKbps ?? 0);
+  const followsLanBitrate = routeTab !== 'lan' && rawTierBitrate <= 0;
+  const displayBitrateKbps = followsLanBitrate ? current.bitrateKbps : rawTierBitrate;
+
+  const baseResOptions = [
+    { value: 'host', label: tr('stream.followHost') },
+    { value: 'native', label: tr('stream.localDisplay') },
+    ...['3840x2160', '2560x1440', '1920x1080', '1280x720'].map((v) => ({ value: v, label: v.replace('x', ' × ') })),
+  ];
+  const resOptions = routeTab === 'lan'
+    ? baseResOptions
+    : [{ value: 'lan', label: tr('stream.followLan', lanResLabel) }, ...baseResOptions];
+
+  const baseFpsOptions = [0, 30, 60, 90, 120, 144, 165, 240].map((v) => ({
+    value: String(v),
+    label: v ? `${v} Hz` : tr('stream.followHost'),
+  }));
+  const fpsOptions = routeTab === 'lan'
+    ? baseFpsOptions
+    : [{ value: '-1', label: tr('stream.followLan', lanFpsLabel) }, ...baseFpsOptions];
+
+  function saveTierBitrate(kbps: number) {
+    if (routeTab === 'lan') updateStreamPreset({ bitrateKbps: kbps });
+    else if (routeTab === 'p2p') updateStreamPreset({ p2pBitrateKbps: kbps });
+    else updateStreamPreset({ relayBitrateKbps: kbps });
+  }
+
   function toggle(field: Flag, label: string, detail: string, disabled = false, forcedChecked?: boolean) {
     const checked = forcedChecked ?? Boolean(current?.[field]);
     return (
@@ -31,6 +99,13 @@ export function ControllerSettingsCard() {
       </div>
     );
   }
+
+  const tierTabs: Array<{ id: RouteTierTab; label: string; custom: boolean; activeCls: string }> = [
+    { id: 'lan', label: tr('stream.routeLan'), custom: false, activeCls: 'border-vd-secondary/50 bg-vd-secondary/15 text-vd-secondary font-semibold' },
+    { id: 'p2p', label: tr('stream.routeP2p'), custom: Boolean(p2pCustom), activeCls: 'border-vd-primary/50 bg-vd-primary/15 text-vd-primary font-semibold' },
+    { id: 'relay', label: tr('stream.routeRelay'), custom: Boolean(relayCustom), activeCls: 'border-vd-tertiary/50 bg-vd-tertiary/15 text-vd-tertiary font-semibold' },
+  ];
+
   return (
     <Card className="flex flex-col gap-4 p-4">
       <div className="flex flex-wrap items-center justify-between gap-3">
@@ -49,32 +124,85 @@ export function ControllerSettingsCard() {
         </div>
       </div>
       {settingsError && <p role="alert" className="text-xs text-vd-error">{tr('stream.saveFailure', settingsError)}</p>}
+
+      <div role="tablist" className="inline-flex flex-wrap items-center gap-1.5 rounded-lg border border-vd-border bg-vd-surface p-1 self-start">
+        {tierTabs.map((t) => {
+          const isSelected = routeTab === t.id;
+          const isDeviceRoute = deviceLiveTier === t.id;
+          return (
+            <button key={t.id} type="button" role="tab" aria-selected={isSelected}
+              onClick={() => setRouteTab(t.id)}
+              className={`inline-flex items-center gap-1.5 rounded-md border px-3 py-1 text-xs transition ${
+                isSelected ? t.activeCls : 'border-transparent text-vd-muted opacity-75 hover:bg-vd-high hover:text-vd-fg'
+              }`}>
+              <span>{t.label}{t.custom ? ' •' : ''}</span>
+              {isDeviceRoute && (
+                <span className="rounded bg-vd-high px-1.5 py-0.5 text-[10px] font-medium text-vd-fg">
+                  {tr('stream.activeRoute')}
+                </span>
+              )}
+            </button>
+          );
+        })}
+      </div>
+
       <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-4">
-        <label className="flex flex-col gap-1 text-xs text-vd-muted">{tr('stream.resolution')}<SelectField ariaLabel={tr('stream.resolution')} value={current.resolution}
-            onChange={(v) => updateStreamPreset({ resolution: v as StreamPresetState['resolution'] })}
-            options={[
-              { value: 'host', label: tr('stream.followHost') }, { value: 'native', label: tr('stream.localDisplay') },
-              ...['3840x2160', '2560x1440', '1920x1080', '1280x720'].map((v) => ({ value: v, label: v.replace('x', ' × ') })),
-            ]} />
+        <label className="flex flex-col gap-1 text-xs text-vd-muted">{tr('stream.resolution')}
+          <SelectField ariaLabel={tr('stream.resolution')} value={activeRes}
+            onChange={(v) => {
+              if (routeTab === 'lan') updateStreamPreset({ resolution: v as StreamPresetState['resolution'] });
+              else if (routeTab === 'p2p') updateStreamPreset({ p2pResolution: v as TierResolutionChoice });
+              else updateStreamPreset({ relayResolution: v as TierResolutionChoice });
+            }}
+            options={resOptions} />
         </label>
-        <label className="flex flex-col gap-1 text-xs text-vd-muted">{tr('stream.fpsLimit')}<SelectField ariaLabel={tr('stream.fpsLimit')} value={String(current.fps)}
-            onChange={(v) => updateStreamPreset({ fps: Number(v) as StreamPresetState['fps'] })}
-            options={[0, 30, 60, 90, 120, 144, 165, 240].map((v) => ({
-              value: String(v), label: v ? v + ' Hz' : tr('stream.followHost'),
-            }))} />
+        <label className="flex flex-col gap-1 text-xs text-vd-muted">{tr('stream.fpsLimit')}
+          <SelectField ariaLabel={tr('stream.fpsLimit')} value={String(activeFps)}
+            onChange={(v) => {
+              const num = Number(v);
+              if (routeTab === 'lan') updateStreamPreset({ fps: num as StreamPresetState['fps'] });
+              else if (routeTab === 'p2p') updateStreamPreset({ p2pFps: num as TierFpsChoice });
+              else updateStreamPreset({ relayFps: num as TierFpsChoice });
+            }}
+            options={fpsOptions} />
         </label>
-        <label className="flex flex-col gap-1 text-xs text-vd-muted">{tr('stream.bitrateRange')}<Input key={String(settingsTarget) + current.bitrateKbps} type="number" min={1.5} max={250}
-            step={0.5} aria-label={tr('stream.bitrate')} defaultValue={current.bitrateKbps / 1000}
+        <div className="flex flex-col gap-1 text-xs text-vd-muted">
+          <div className="flex items-center justify-between gap-1">
+            <span>{tr('stream.bitrateRange')}</span>
+            {routeTab !== 'lan' && (
+              <button type="button"
+                onClick={() => saveTierBitrate(followsLanBitrate ? current.bitrateKbps : 0)}
+                className={`rounded px-1.5 py-0.5 text-[11px] font-medium transition ${
+                  followsLanBitrate
+                    ? 'bg-vd-high text-vd-muted'
+                    : routeTab === 'p2p'
+                      ? 'bg-vd-primary/15 text-vd-primary'
+                      : 'bg-vd-tertiary/15 text-vd-tertiary'
+                }`}>
+                {followsLanBitrate ? `${tr('stream.followLanBitrate')} (${lanMbps}M)` : tr('stream.independentBitrate')}
+              </button>
+            )}
+          </div>
+          <Input
+            key={`${String(settingsTarget)}-${routeTab}-${rawTierBitrate}-${current.bitrateKbps}`}
+            type="number" min={1.5} max={250} step={0.5} aria-label={tr('stream.bitrate')}
+            className={followsLanBitrate ? 'opacity-70' : ''}
+            defaultValue={displayBitrateKbps / 1000}
             onKeyDown={(e) => { if (e.key === 'Enter') e.currentTarget.blur(); }}
             onBlur={(e) => {
               const value = Number(e.currentTarget.value);
               const kbps = Number.isFinite(value) && value > 0
-                ? Math.min(250000, Math.max(1500, Math.round(value * 1000))) : current.bitrateKbps;
+                ? Math.min(250000, Math.max(1500, Math.round(value * 1000))) : displayBitrateKbps;
               e.currentTarget.value = String(kbps / 1000);
-              if (kbps !== current.bitrateKbps) updateStreamPreset({ bitrateKbps: kbps });
+              if (routeTab === 'lan') {
+                if (kbps !== current.bitrateKbps) saveTierBitrate(kbps);
+              } else if (!followsLanBitrate ? kbps !== rawTierBitrate : kbps !== current.bitrateKbps) {
+                saveTierBitrate(kbps);
+              }
             }} />
-        </label>
-        <label className="flex flex-col gap-1 text-xs text-vd-muted">{tr('stream.codec')}<SelectField ariaLabel={tr('stream.codec')} value={current.codec}
+        </div>
+        <label className="flex flex-col gap-1 text-xs text-vd-muted">{tr('stream.codec')}
+          <SelectField ariaLabel={tr('stream.codec')} value={current.codec}
             onChange={(v) => updateStreamPreset({ codec: v as StreamPresetState['codec'] })}
             options={[
               { value: 'auto', label: tr('stream.automatic') }, { value: 'av1', label: 'AV1' },

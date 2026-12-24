@@ -161,6 +161,7 @@ impl VibeQuicClient {
         let now = Instant::now();
         self.video_limits.depth.store(q.len(), Release);
         drop(q);
+        if frame.track_id==0 { self.timing.on_pull(frame.media_epoch_low4,frame.frame_id); }
         if let Some(start) = frame.queued_at {
             self.video_limits
                 .max_age_us

@@ -527,16 +527,19 @@ namespace vibe::quic {
     if (prev_sync == 0 || stamp < prev_sync ||
         (stamp - prev_sync) >= policy::kEasyTierSnapshotSyncIntervalUs) {
       if (last_easytier_sync_us_.compare_exchange_strong(prev_sync, stamp, std::memory_order_relaxed)) {
-        const auto et_snap = vibe::easytier::EasyTierHostRuntime::instance().snapshot();
+        const uint64_t pipe_h = vibe::easytier::EasyTierHostRuntime::instance().active_pipe_handle();
       #ifdef VIBE_WITH_EASYTIER_FFI
-        const uint64_t prev_pipe = bound_pipe_handle_.exchange(et_snap.pipe_handle, std::memory_order_acq_rel);
-        if (et_snap.pipe_handle != prev_pipe) {
-          easytier_pipe_bind_vsp_server(srv, et_snap.pipe_handle);
+        const uint64_t prev_pipe = bound_pipe_handle_.exchange(pipe_h, std::memory_order_acq_rel);
+        if (pipe_h != prev_pipe) {
+          easytier_pipe_bind_vsp_server(srv, pipe_h);
         }
       #endif
         const int route = vibe_server_active_route_cost(srv);
-        // A pending tunnel classification retains the relay admission guard.
-        vibe_server_update_route_cost(srv, static_cast<uint8_t>(route == -2 ? 2 : std::max(0, route)));
+        // Only update when an active streaming session exists (`route >= 0`) or tunnel classification
+        // is pending (`route == -2 -> 2`). Never overwrite `relay_breaker` to `0` while idle (`-1`).
+        if (route == -2 || route >= 0) {
+          vibe_server_update_route_cost(srv, static_cast<uint8_t>(route == -2 ? 2 : route));
+        }
       }
     }
 

@@ -342,13 +342,15 @@ public final class EasyTierPeerInspector {
             int cost = isDirect ? 1 : relayed ? Math.max(2, rawCost) : 0;
             double rttUs = JsonNullSafe.optNonNegativeDouble(peer, "rtt_us", -1.0);
             double latencyMs = rttUs > 0.0 ? (rttUs / 1000.0) : -1.0;
+            String rawProto = JsonNullSafe.optCleanString(peer, "tunnel_proto", "");
+            String proto = !rawProto.isEmpty() ? rawProto : (isDirect ? "p2p" : relayed ? "relay" : "");
             list.add(new PeerSnapshot(
                     hostname,
                     ipv4,
                     isDirect,
                     latencyMs,
                     cost,
-                    isDirect ? "p2p" : relayed ? "relay" : "",
+                    proto,
                     0.0));
         }
         return list;

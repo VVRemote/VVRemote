@@ -29,6 +29,8 @@ use crate::seq_arith::{epoch4_is_newer, seq_gt_u32};
 
 pub const MAX_REORDER_HOLD_FRAMES: usize = 32;
 pub const DEFAULT_REORDER_HOLD_TIMEOUT: Duration = Duration::from_millis(4);
+pub const CROSS_PATH_REORDER_HOLD_TIMEOUT: Duration = Duration::from_millis(120);
+pub const CROSS_PATH_REORDER_WINDOW: Duration = Duration::from_millis(600);
 pub const REPAIR_FEEDBACK_RETRY_INTERVAL: Duration = Duration::from_millis(20);
 pub const MAX_REPAIR_FEEDBACK_RETRIES: u8 = 8;
 pub const EARLY_SOFT_RESET_KEYFRAME_MIN_BACK: u32 = 8;
@@ -53,9 +55,13 @@ pub struct VideoFrameReassembler {
     pub(crate) track_gates: HashMap<u8, TrackDecodeOrderGate>,
     pub(crate) ready_outbox: VecDeque<ReassembledVideoFrame>,
     pub(crate) hold_timeout: Duration,
+    pub(crate) cross_path_hold_until: Option<Instant>,
     pub(crate) auto_confirm_ltr: bool,
     pub(crate) defer_auto_confirm_to_queue: bool,
     pub(crate) latest_decode_time_us: u16,
+    pub(crate) frames_held: u64,
+    pub(crate) reorder_timeouts: u64,
+    pub(crate) reorder_overflows: u64,
     pub(crate) limits: Option<std::sync::Arc<crate::video_queue::QueueLimits>>,
 }
 
@@ -72,9 +78,13 @@ impl VideoFrameReassembler {
             track_gates: HashMap::new(),
             ready_outbox: VecDeque::with_capacity(8),
             hold_timeout: DEFAULT_REORDER_HOLD_TIMEOUT,
+            cross_path_hold_until: None,
             auto_confirm_ltr: true,
             defer_auto_confirm_to_queue: false,
             latest_decode_time_us: 0,
+            frames_held: 0,
+            reorder_timeouts: 0,
+            reorder_overflows: 0,
             limits: None,
         }
     }
@@ -98,6 +108,23 @@ impl VideoFrameReassembler {
 
     pub fn set_reorder_hold_timeout(&mut self, timeout: Duration) {
         self.hold_timeout = timeout;
+    }
+
+    /// Temporarily widens the causal P-frame reorder hold window to `120 ms` for `600 ms` across
+    /// an active `Overlay <-> Physical` path transition so faster-path frames arriving ahead of
+    /// in-flight slower-path frames reorder losslessly instead of tripping the `4 ms` loss timer.
+    #[inline]
+    pub fn arm_cross_path_reorder_window(&mut self, now: Instant) {
+        self.cross_path_hold_until = Some(now + CROSS_PATH_REORDER_WINDOW);
+    }
+
+    #[inline]
+    pub(crate) fn active_hold_timeout(&self, now: Instant) -> Duration {
+        if self.cross_path_hold_until.is_some_and(|until| now < until) {
+            self.hold_timeout.max(CROSS_PATH_REORDER_HOLD_TIMEOUT)
+        } else {
+            self.hold_timeout
+        }
     }
 
     pub fn set_auto_confirm_ltr(&mut self, enabled: bool) {
@@ -314,9 +341,10 @@ impl VideoFrameReassembler {
     }
 
     fn expire_track_holds_if_needed(&mut self, track_id: u8, now: Instant, force_overflow: bool) {
+        let base_hold = self.active_hold_timeout(now);
         let mut evict_before: Option<u32> = None;
         if let Some(gate) = self.track_gates.get_mut(&track_id) {
-            let eff_timeout = gate.effective_hold_timeout(self.hold_timeout, now);
+            let eff_timeout = gate.effective_hold_timeout(base_hold, now);
             let timed_out = gate.hold_slots[..gate.hold_len]
                 .iter()
                 .flatten()
@@ -332,6 +360,7 @@ impl VideoFrameReassembler {
                 return;
             }
             if timed_out || (force_overflow && gate.hold_len >= MAX_REORDER_HOLD_FRAMES) {
+                if timed_out { self.reorder_timeouts += 1; } else { self.reorder_overflows += 1; }
                 evict_before = gate.earliest_fid();
                 gate.clear_holds();
                 if !gate.needs_ltr_repair {
@@ -443,7 +472,9 @@ impl VideoFrameReassembler {
                     }
                     Some(exp) if seq_gt_u32(exp, frame.frame_id) => {}
                     _ => {
+                        self.frames_held += 1;
                         if gate.hold_len >= MAX_REORDER_HOLD_FRAMES {
+                            self.reorder_overflows += 1;
                             if gate.needs_ltr_repair {
                                 gate.drop_oldest_hold_slot();
                                 gate.insert_sorted(now, frame);

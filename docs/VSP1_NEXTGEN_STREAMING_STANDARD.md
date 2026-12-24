@@ -167,6 +167,7 @@ VSP/1 在同一 UDP 端口上传送控制消息、音视频、输入和桌面更
    - **跟随被控端**。主机在认证后的 `GetHostBootstrapResponse` 中报告实体显示器宽、高和刷新率（字段 9、10、11，刷新率单位为 0.01 Hz）。客户端分别解析分辨率和帧率，再发送 `StartSessionRequest`。保存的“跟随”选项在每次连接时重新解析。
    - **显示模式**。`StartSessionRequest.virtual_display_as_secondary`（字段 21）默认关闭，开启时单独串流扩展副屏。关闭时，字段 10 的 `request_virtual_display` 在分辨率不一致时请求独占虚拟屏，字段 22 的 `adjust_physical_display` 请求临时调整实体屏分辨率，两者都关闭时保留原桌面。断开后恢复原布局。不可用的显示模式回退到实体屏。默认按比例显示，只有字段 23 的 `stretch_to_fit` 启用时才允许拉伸。触摸和绝对指针按同一可视区域映射。隐私幕布独立控制。
    - **启流条件**。配对、查询主机信息和订阅在线状态均不启动桌面采集。只有当前 `vibe-stream/1` 连接仍具备 `PERM_LAUNCH`，且服务器已成功写出同一连接的 `StartSessionResponse.accepted = true` 后，才能发送媒体。`app_id = 0` 用于旁路控制，不开启视频。每次重新启动串流都要重置桌面缓存和编码器，新连接不能复用旧连接的发送队列。
+   - **会话内直连协商**。被控端在已授权的视频会话用 `StartSessionResponse.p2p_rendezvous`（字段 17）通告支持。缺失或关闭时不启动探测。双方线路策略允许时，控制端通过当前已认证双向流发送 `0x27` 请求，被控端回复 `0x28`。消息定义见 [protocol.rs](../core/easytier-v2.6.4/easytier-contrib/vibe-quic-core/src/protocol.rs)。切网后丢弃上一网络的探测结果。媒体仍通过当前 QUIC 会话传送，不能凭缓存地址跳过身份验证。
    - **安卓独立串流**。拿到有效句柄和协商计划后再创建解码器。默认 H.264，启用相应实验且双方硬件支持时可协商 HEVC 或 AV1。AVC 启动和恢复使用带 SPS、PPS 的完整 IDR，HEVC 还需要 VPS，AV1 使用包含序列头的独立关键帧。Rust 重组器在交给 JNI 前拆出可选的侧带信息，`nativePopVideoFrame` 返回完整视频访问单元长度，四个元数据依次为轨道号、帧号、标志位和 LTR 槽位。协商启用 VDP1 后，JNI 元数据的轨道号为 -1 时按 §5.1.1 的区域像素处理，禁止交给视频解码器。
    - **Track A**（`VVF1` 单向流）承载 `KEYFRAME` 以及超出 Track B `64` 分片包络的大帧（旧帧被新关键帧取代或超时时以 `0x5653_0101..0104` `RESET_STREAM` 抢占中止，预测帧的排队和写入共用两倍平滑 RTT 的期限，取值为 40–160 ms）；**Track B**（`0x01` Datagram）承载 `1 <= k <= 64`、`0 <= m <= 16` 系统码 `GF(2⁸)` RS-FEC 低延迟 P 帧，RS 编码前依次写入可选的 `4 B` 对齐 `VideoSidebandTlv` 块、`u32_le exact_raw_len` 和 NALU/OBU 数据。`exact_raw_len` 仅包含视频数据字节数，接收端在 RS 恢复后据此去除末分片填充。
    - 同轨大预测帧保持发送顺序，最多排队 3 张，累计最多 1 MiB。单张超过 1 MiB 的预测帧可独占待发预测队列，仍受单帧上限约束。超限时同步拒绝最新输入，主机在后续时间片补关键帧。旧参考槽的修复不能抢占尚未确认的关键帧。接收端最多并发读取 4 条单向流的前缀或视频内容，以轨道、媒体代和帧号确认新旧，按参考关系交付。解码器丢失参考时通过现有 `0x04` 请求修复。重复请求沿用退避，若反馈已表明上一个关键帧到达，新的断链无需再等 180 ms。
@@ -309,3 +310,11 @@ Windows 的物理 UDP 接收队列需要覆盖一组视频分片和并发到达�
 | **指针模式与键边沿标志位（`10` 项）** | `POINTER_MODE_CUMULATIVE_REL = 0x00`, `POINTER_MODE_ABSOLUTE = 0x01`, `POINTER_HAS_WHEEL_RX_RY = 0x02`; `KEY_EDGE_VK_MASK = 0x00FF`, `KEY_EDGE_EXTENDED_E0 = 0x0100`, `KEY_EDGE_PAUSE_E1 = 0x0200`, `LEGACY_MOONLIGHT_KEY_PREFIX = 0x8000`, `KEY_EDGE_CLEAN_HIGH_MASK = 0x8300`, `KEY_EDGE_PS2_EXTENDED_E0 = 0xE000`, `KEY_EDGE_PS2_PAUSE_E1 = 0xE100` |
 | **IME 动作、触控工具与 8 态相位（`16` 项）** | `IME_ACTION_PREEDIT_COMPOSITION = 1`, `COMMIT_UTF8 = 2`, `DELETE_SURROUNDING = 3`, `CLEAR_COMPOSITION = 4`; `TOUCH_TOOL_FINGER = 1`, `PEN_STYLUS = 2`, `PEN_ERASER = 3`, `MAX_TOUCH_CONTACTS_PER_FRAME = 32`; `TOUCH_PHASE_DOWN = 1`, `MOVE = 2`, `UP = 3`, `HOVER = 4`, `CANCEL = 5`, `BUTTON_ONLY = 6`, `HOVER_LEAVE = 7`, `CANCEL_ALL = 8` |
 | **控制流通知与硬件光标形状（`18` 项）** | `NOTICE_UPDATE_MAX_BITRATE = 1`, `DESKTOP_IDLE_STATE = 2`, `RELAY_CIRCUIT_TRIPPED = 3`, `PATH_MIGRATED = 4`, `CLIENT_TEARDOWN = 5`, `PRIVILEGE_DESKTOP_BLOCKED = 6`, **`SET_PRIVACY_CURTAIN = 7`**; `CURSOR_KIND_ARROW = 1`, `IBEAM = 2`, `HAND = 3`, `CROSSHAIR = 4`, `RESIZE_EW = 5`, `RESIZE_NS = 6`, `RESIZE_NWSE = 7`, `RESIZE_NESW = 8`, `WAIT = 9`, `HIDDEN = 10`, `CUSTOM_RGBA = 11` |
+
+## 双端网络采样扩展
+
+控制端在 `MediaCapabilityCatalog.extensions` 中声明可选的 `vsp.network-metrics.v1`。双方使用当前已认证、已获串流权限的连接。状态查询、文件连接和旧端不启动交换。默认关闭。启用后由被控端发起低优先级双向流，`0x29` 发送数值样本，`0x2A` 在同一流返回控制端数值样本。报文须匹配媒体会话和采样序号。再次连接不沿用前一会话的调试授权。具体字段见 [network_debug.rs](../core/easytier-v2.6.4/easytier-contrib/vibe-quic-core/src/network_debug.rs)。
+
+每次只保留一个采样请求，等待上限 900 毫秒。正常每秒采样，初始与流量重新升高时短时改为 250 毫秒。任一端本地内存至多保留 120 行、128 KiB。桌面控制端的本地文件沿用已有的轮换策略。用 [数据口径](INPUT_DISPLAY_NETWORK.md#network-debug) 判断每项统计的时间窗口。采样序号对齐两端的观察区间，同帧探针仍按视频轨、媒体代次和帧号匹配，终点为画面提交。
+
+直连读发送套接字的当前 TTL 或单播 Hop Limit，接收端只在调试采样窗口通过 [Linux 辅助数据](https://man7.org/linux/man-pages/man2/IP_RECVTTL.2const.html) 或 [Windows WSARecvMsg](https://learn.microsoft.com/en-us/windows/win32/api/mswsock/nc-mswsock-lpfn_wsarecvmsg) 尝试读取对端报文的剩余值。窥读不消耗原包，不修改默认 TTL。地址族不一致或剩余值超出范围时不给出估计。网络设备可以改写这些字段，结果只作诊断参考。

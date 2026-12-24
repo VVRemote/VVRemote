@@ -1,9 +1,11 @@
+import { version as appVersion } from '../../../package.json';
 import { tr, changeLanguage, language, normalizeLanguage } from '@/i18n';
 import { useRef, useState } from 'react';
 import { ExitButton } from '@/components/layout/ExitConfirmation';
 import { ControllerSettingsCard } from '@/features/controller/ControllerSettingsCard';
 import { Badge, Button, Card, Input, SelectField, Switch } from '@/components/ui/Primitives';
 import { HostAdvancedCatalogPanel } from '@/features/host/HostAdvancedCatalogPanel';
+import { useAppUpdaterStore } from '@/features/update/useAppUpdater';
 import { hasTauriInternals } from '@/lib/tauriBridge';
 import {
   useWorkbenchStore,
@@ -23,6 +25,17 @@ export function HostSettingsCenterView() {
   } = useWorkbenchStore();
   const [dirFeedback, setDirFeedback] = useState<string | null>(null);
   const dirInputRef = useRef<HTMLInputElement | null>(null);
+  const {
+    autoCheck,
+    setAutoCheck,
+    checking: checkingUpdate,
+    installing: installingUpdate,
+    report: updateReport,
+    feedback: updateFeedback,
+    checkForUpdates,
+    installUpdate,
+    openReleasePage,
+  } = useAppUpdaterStore();
 
   return (
     <div className="flex flex-col gap-6">
@@ -115,6 +128,18 @@ export function HostSettingsCenterView() {
             }}
           />
         </div>
+        <div className="flex items-center justify-between gap-3 rounded-[6px] border border-vd-border/80 bg-vd-container p-3">
+          <div className="min-w-0">
+            <span className="block text-[0.8125rem] font-medium text-vd-fg">{tr('update.autoCheck')}</span>
+            <span className="text-xs text-vd-muted">{tr('update.autoCheckHint')}</span>
+          </div>
+          <Switch
+            tone="primary"
+            ariaLabel={tr('update.autoCheck')}
+            checked={autoCheck}
+            onCheckedChange={setAutoCheck}
+          />
+        </div>
         <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-4">
           <label className="rounded-[6px] border border-vd-border/80 bg-vd-container p-3 flex flex-col gap-1.5">
             <span className="text-xs text-vd-muted">{tr('settings.interfaceScale')}</span>
@@ -143,13 +168,48 @@ export function HostSettingsCenterView() {
             <span className="text-xs font-medium text-vd-secondary">{tr('settings.minimizeToTray')}</span>
           </div>
 
-          <div className="rounded-[6px] border border-vd-border/80 bg-vd-container p-3 flex flex-col justify-between gap-1">
-            <span className="text-xs text-vd-muted">{tr('settings.version')}</span>
-            <span className="font-mono text-xs font-medium text-vd-primary tabular-nums">
-              v1.0.0
-            </span>
+          <div className="rounded-[6px] border border-vd-border/80 bg-vd-container p-3 flex flex-col justify-between gap-1.5">
+            <div className="flex items-center justify-between gap-2">
+              <span className="text-xs text-vd-muted">{tr('settings.version')}</span>
+              <span className="font-mono text-xs font-medium text-vd-primary tabular-nums">
+                v{updateReport?.current_version ?? appVersion}
+              </span>
+            </div>
+            <div className="flex flex-wrap items-center gap-1.5">
+              {updateReport?.has_update && updateReport.can_in_app_install ? (
+                <Button
+                  variant="primary"
+                  size="sm"
+                  disabled={installingUpdate}
+                  onClick={() => void installUpdate()}
+                >
+                  {installingUpdate ? tr('update.downloading') : tr('update.downloadInstall')}
+                </Button>
+              ) : updateReport?.has_update ? (
+                <Button
+                  variant="secondary"
+                  size="sm"
+                  onClick={() => void openReleasePage(updateReport.release_url)}
+                >
+                  {tr('update.openGithub')}
+                </Button>
+              ) : null}
+              <Button
+                variant="secondary"
+                size="sm"
+                disabled={checkingUpdate || installingUpdate}
+                onClick={() => void checkForUpdates(true)}
+              >
+                {checkingUpdate ? tr('update.checking') : tr('update.checkNow')}
+              </Button>
+            </div>
           </div>
         </div>
+        {updateFeedback && (
+          <p className={`text-xs ${updateFeedback.isError ? 'text-vd-error' : 'text-vd-secondary'}`}>
+            {updateFeedback.text}
+          </p>
+        )}
       </Card>
 
       <HostAdvancedCatalogPanel />

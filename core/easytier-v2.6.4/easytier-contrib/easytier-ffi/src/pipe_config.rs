@@ -389,16 +389,12 @@ impl PeerPipeConfig {
             self.network_secret.clone(),
         ));
 
-        let mut listeners = Vec::with_capacity(2);
+        // Note: EasyTier `ListenerManager::prepare_listeners()` automatically adds an optional
+        // (`must_succ = false`) `udp://[::]:<port>` listener whenever `flags.enable_ipv6 == true`.
+        // Do not push a second mandatory `udp://[::]:<port>` listener here.
         let mut v4_listen = Url::parse("udp://0.0.0.0:0").map_err(|e| e.to_string())?;
         let _ = v4_listen.set_port(Some(self.listen_port));
-        listeners.push(v4_listen);
-        if self.enable_ipv6 {
-            let mut v6_listen = Url::parse("udp://[::]:0").map_err(|e| e.to_string())?;
-            let _ = v6_listen.set_port(Some(self.listen_port));
-            listeners.push(v6_listen);
-        }
-        loader.set_listeners(listeners);
+        loader.set_listeners(vec![v4_listen]);
 
         let mut peers = Vec::with_capacity(self.bootstrap_peers.len() + extra_peers.len());
         for peer_str in &self.bootstrap_peers {
@@ -448,12 +444,13 @@ impl PeerPipeConfig {
         (flags.enable_exit_node, flags.accept_dns, flags.multi_thread) = (false, false, true);
         (flags.enable_ipv6, flags.disable_upnp, flags.latency_first) =
             (self.enable_ipv6, !self.enable_upnp, self.latency_first);
-        (flags.need_p2p, flags.disable_p2p) = (self.need_p2p, false);
+        (flags.need_p2p, flags.disable_p2p) = (self.need_p2p, !self.need_p2p);
         (flags.p2p_only, flags.disable_relay_data) = (self.strict_p2p_only, self.strict_p2p_only);
         (
             flags.disable_sym_hole_punching,
             flags.disable_udp_hole_punching,
-        ) = (!self.sym_hole_punching, false);
+            flags.disable_tcp_hole_punching,
+        ) = (!self.need_p2p || !self.sym_hole_punching, !self.need_p2p, true);
         (flags.relay_all_peer_rpc, flags.enable_udp_broadcast_relay) = (false, false);
         flags.relay_network_whitelist = String::new();
         loader.set_flags(flags);

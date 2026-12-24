@@ -56,6 +56,7 @@ export interface EasyTierMeshPeerInfo {
   link_kind: string;
   cost?: number;
   rtt_us?: number;
+  tunnel_proto?: string;
 }
 
 export interface HostDiagnosticsSnapshot {
@@ -213,6 +214,28 @@ export interface HostAudioDriverStatus {
 export interface HostAudioDriverInstallResult {
   ok: boolean;
   status: HostAudioDriverStatus;
+  message: string;
+}
+
+export interface AppUpdateCheckReport {
+  current_version: string;
+  latest_version: string;
+  has_update: boolean;
+  release_notes: string;
+  published_at: string;
+  release_url: string;
+  asset_name: string;
+  asset_url: string;
+  asset_size_bytes: number;
+  sha256_url: string;
+  expected_sha256: string;
+  can_in_app_install: boolean;
+}
+
+export interface AppUpdateInstallResult {
+  ok: boolean;
+  verified_sha256: string;
+  installer_path: string;
   message: string;
 }
 

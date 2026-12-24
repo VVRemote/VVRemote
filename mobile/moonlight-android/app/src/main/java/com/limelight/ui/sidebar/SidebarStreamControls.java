@@ -1,23 +1,27 @@
 package com.limelight.ui.sidebar;
 
+import android.graphics.Typeface;
 import android.util.Size;
 import android.view.LayoutInflater;
 import android.view.View;
 import android.widget.ArrayAdapter;
-import android.widget.SeekBar;
 import android.widget.Spinner;
 import android.widget.TextView;
 import android.widget.Toast;
 
 import androidx.appcompat.app.AlertDialog;
+import androidx.core.content.ContextCompat;
 
 import com.limelight.Game;
 import com.limelight.R;
 import com.limelight.preferences.LocalDisplayOptions;
 import com.limelight.preferences.PreferenceConfiguration;
 import com.limelight.preferences.StreamBitrate;
-import com.limelight.vibe.VibeSessionCoordinator;
+import com.limelight.preferences.StreamPrefContract;
+import com.limelight.preferences.StreamRouteProfile;
+import com.limelight.profiles.DeviceStreamSettings;
 import com.limelight.vibe.VibeQuicNativeBridge;
+import com.limelight.vibe.VibeSessionCoordinator;
 import com.limelight.vibe.VibeStreamProfile;
 
 import java.math.BigDecimal;
@@ -26,23 +30,51 @@ import java.util.Arrays;
 import java.util.Collections;
 import java.util.List;
 
-/** The card shows the live target. Only acknowledged edits update the active profile. */
+/** The card shows the live target and route profile. Only acknowledged edits update the active tier. */
 final class SidebarStreamControls {
     private final Game game;
     private final View card;
-    private final TextView edit, resolution, frameRate, bitrate;
-    private final TextView resolutionTitle, frameRateTitle;
+    private final TextView edit, routeBadge, resolution, frameRate, bitrate;
+    private final TextView resolutionTitle, frameRateTitle, bitrateTitle;
 
     SidebarStreamControls(Game game, View root) {
         this.game = game;
         card = root.findViewById(R.id.sidebarStreamDisplayCard);
         edit = card.findViewById(R.id.sidebarEditStream);
+        routeBadge = card.findViewById(R.id.sidebarStreamRouteBadge);
         resolution = card.findViewById(R.id.sidebarStreamResValue);
         frameRate = card.findViewById(R.id.sidebarStreamFpsValue);
         bitrate = card.findViewById(R.id.sidebarStreamBitrateValue);
         resolutionTitle = card.findViewById(R.id.sidebarStreamResTitle);
         frameRateTitle = card.findViewById(R.id.sidebarStreamFpsTitle);
+        bitrateTitle = card.findViewById(R.id.sidebarStreamBitrateTitle);
         card.setOnClickListener(v -> open());
+    }
+
+    private int currentRouteTier() {
+        VibeSessionCoordinator coord = game.getVibeSessionCoordinator();
+        long handle = coord != null && !coord.isClosed() ? coord.getActiveVspClientHandle() : 0L;
+        String ep = coord != null && !coord.getActiveServerEndpoint().isEmpty()
+                ? coord.getActiveServerEndpoint() : game.getStreamHost();
+        return StreamRouteProfile.classifyTier(game, handle, ep);
+    }
+
+    static int tierBadgeBg(int tier) {
+        return tier == StreamRouteProfile.TIER_RELAY ? R.drawable.sidebar_bg_badge_relay
+                : (tier == StreamRouteProfile.TIER_P2P ? R.drawable.sidebar_bg_badge_p2p
+                : R.drawable.sidebar_bg_badge_lan);
+    }
+
+    static int tierBadgeFg(int tier) {
+        return tier == StreamRouteProfile.TIER_RELAY ? R.color.sidebar_badge_relay_fg
+                : (tier == StreamRouteProfile.TIER_P2P ? R.color.sidebar_badge_p2p_fg
+                : R.color.sidebar_badge_lan_fg);
+    }
+
+    static int tierNameRes(int tier) {
+        return tier == StreamRouteProfile.TIER_RELAY ? R.string.route_tier_relay
+                : (tier == StreamRouteProfile.TIER_P2P ? R.string.route_tier_p2p
+                : R.string.route_tier_lan);
     }
 
     void refresh() {
@@ -56,6 +88,14 @@ final class SidebarStreamControls {
         card.setFocusable(editable);
         PreferenceConfiguration prefs = game.getPrefConfig();
         if (prefs == null) return;
+
+        int tier = currentRouteTier();
+        if (routeBadge != null) {
+            routeBadge.setText(tierNameRes(tier));
+            routeBadge.setBackgroundResource(tierBadgeBg(tier));
+            routeBadge.setTextColor(ContextCompat.getColor(game, tierBadgeFg(tier)));
+        }
+
         VibeStreamProfile profile = standalone ? coord.getStreamProfile()
                 : new VibeStreamProfile(prefs.width, prefs.height, Math.round(prefs.fps * 100), prefs.bitrate);
         LocalDisplayOptions display = new LocalDisplayOptions(game);
@@ -66,6 +106,29 @@ final class SidebarStreamControls {
         resolution.setText(new Size(profile.width, profile.height).toString());
         frameRate.setText(fpsLabel(profile.fpsX100));
         bitrate.setText(bitrateLabel(profile.bitrateKbps));
+
+        StreamRouteProfile rp = prefs.routeProfile;
+        int secColor = ContextCompat.getColor(game, R.color.sidebar_text_secondary);
+        int priColor = ContextCompat.getColor(game, R.color.sidebar_text_primary);
+        if (tier == StreamRouteProfile.TIER_LAN) {
+            if (bitrateTitle != null) {
+                bitrateTitle.setText(R.string.bitrate_short);
+                bitrateTitle.setTextColor(secColor);
+            }
+            bitrate.setTextColor(priColor);
+        } else {
+            boolean customBr = rp != null && (rp.hasIndependentBitrate(tier)
+                    || profile.bitrateKbps != rp.lanBitrateKbps);
+            int accent = ContextCompat.getColor(game, tierBadgeFg(tier));
+            if (bitrateTitle != null) {
+                bitrateTitle.setText(customBr
+                        ? (tier == StreamRouteProfile.TIER_RELAY
+                                ? R.string.sidebar_bitrate_relay : R.string.sidebar_bitrate_p2p)
+                        : R.string.sidebar_bitrate_follow_lan);
+                bitrateTitle.setTextColor(customBr ? accent : secColor);
+            }
+            bitrate.setTextColor(customBr ? accent : secColor);
+        }
     }
 
     static String fpsLabel(int value) {
@@ -92,31 +155,78 @@ final class SidebarStreamControls {
                 R.layout.vibe_spinner_item, options);
         adapter.setDropDownViewResource(R.layout.vibe_spinner_dropdown_item);
         spinner.setAdapter(adapter);
-        spinner.setSelection(options.indexOf(current));
+        int idx = options.indexOf(current);
+        spinner.setSelection(Math.max(0, idx));
+    }
+
+    private void bindRouteChips(View body, int activeTier) {
+        int[] chipIds = {R.id.liveRouteChipLan, R.id.liveRouteChipP2p, R.id.liveRouteChipRelay};
+        int mutedFg = ContextCompat.getColor(game, R.color.sidebar_text_secondary);
+        for (int i = 0; i < 3; i++) {
+            TextView chip = body.findViewById(chipIds[i]);
+            if (chip == null) continue;
+            boolean active = (i == activeTier);
+            chip.setBackgroundResource(active ? tierBadgeBg(i) : R.drawable.sidebar_bg_segment_track);
+            chip.setTextColor(active ? ContextCompat.getColor(game, tierBadgeFg(i)) : mutedFg);
+            chip.setTypeface(active ? Typeface.DEFAULT_BOLD : Typeface.DEFAULT);
+            chip.setAlpha(active ? 1.0f : 0.48f);
+        }
+        TextView hint = body.findViewById(R.id.liveRouteHint);
+        if (hint != null) {
+            hint.setText(activeTier == StreamRouteProfile.TIER_LAN
+                    ? game.getString(R.string.device_stream_hint)
+                    : game.getString(R.string.sidebar_route_save_tier_hint,
+                            game.getString(tierNameRes(activeTier))));
+        }
     }
 
     private void open() {
         VibeSessionCoordinator coord = game.getVibeSessionCoordinator();
         if (coord == null || coord.isClosed() || !game.connected || !card.isClickable()) return;
         VibeStreamProfile current = coord.getStreamProfile();
+        PreferenceConfiguration prefs = game.getPrefConfig();
+        int activeTier = currentRouteTier();
+        StreamRouteProfile rp = (prefs != null && prefs.routeProfile != null)
+                ? prefs.routeProfile
+                : StreamRouteProfile.read(
+                        DeviceStreamSettings.effective(game, game.getStreamPcUuid()),
+                        current.bitrateKbps);
+        boolean portrait = current.height > current.width;
+        long hostMode = VibeQuicNativeBridge.nativeHostDisplayMode(coord.getActiveVspClientHandle());
+        VibeStreamProfile lanResolved = rp.resolveProfileForTier(StreamRouteProfile.TIER_LAN, portrait)
+                .resolveHostMode(hostMode,
+                        StreamPrefContract.FOLLOW_HOST.equals(rp.lanResolution),
+                        StreamPrefContract.FOLLOW_HOST.equals(rp.lanFps));
+
         AlertDialog.Builder builder = com.limelight.utils.VibeDialogs.builder(game);
         View body = LayoutInflater.from(builder.getContext()).inflate(R.layout.dialog_live_stream, null);
+        bindRouteChips(body, activeTier);
+
         Spinner size = body.findViewById(R.id.liveResolution);
         Spinner fps = body.findViewById(R.id.liveFrameRate);
         Size initialSize = new Size(current.width, current.height);
         LocalDisplayOptions display = new LocalDisplayOptions(game);
-        Size nativeSize = display.orientedSize(current.height > current.width);
+        Size nativeSize = display.orientedSize(portrait);
         List<Size> sizes = resolutions(initialSize);
         if (!sizes.contains(nativeSize) && nativeSize.getWidth() <= 4096 && nativeSize.getHeight() <= 4096) {
             sizes.add(0, nativeSize);
         }
+        String followHost = game.getString(R.string.live_follow_host);
+        String followLanResLabel = activeTier == StreamRouteProfile.TIER_LAN ? null
+                : game.getString(R.string.route_follow_lan_fmt,
+                        StreamPrefContract.FOLLOW_HOST.equals(rp.lanResolution)
+                                ? followHost : (lanResolved.width + "x" + lanResolved.height));
         List<String> sizeLabels = new ArrayList<>();
+        if (followLanResLabel != null) sizeLabels.add(followLanResLabel);
         for (Size s : sizes) sizeLabels.add(display.label(game, s.toString(), s.equals(nativeSize)));
-        String follow = game.getString(R.string.live_follow_host);
-        long hostMode = VibeQuicNativeBridge.nativeHostDisplayMode(coord.getActiveVspClientHandle());
-        if (hostMode != 0) sizeLabels.add(follow);
-        bind(size, sizeLabels, hostMode != 0 && game.getPrefConfig().followHostResolution
-                ? follow : sizeLabels.get(sizes.indexOf(initialSize)));
+        if (hostMode != 0) sizeLabels.add(followHost);
+        int sizeOffset = followLanResLabel != null ? 1 : 0;
+        String initialSizeChoice = (followLanResLabel != null && rp.followsLanResolution(activeTier))
+                ? followLanResLabel
+                : (hostMode != 0 && prefs != null && prefs.followHostResolution
+                        ? followHost : sizeLabels.get(sizeOffset + sizes.indexOf(initialSize)));
+        bind(size, sizeLabels, initialSizeChoice);
+
         List<Integer> rates = new ArrayList<>(Arrays.asList(
                 1500, 2400, 3000, 4500, 6000, 9000, 12000, 14400, 16500, 24000));
         if (display.fpsX100 >= 1500 && display.fpsX100 <= 24000 && !rates.contains(display.fpsX100)) {
@@ -124,33 +234,98 @@ final class SidebarStreamControls {
         }
         if (!rates.contains(current.fpsX100)) rates.add(current.fpsX100);
         Collections.sort(rates);
-        List<String> labels = new ArrayList<>();
-        for (int rate : rates) labels.add(display.label(game, fpsLabel(rate), rate == display.fpsX100));
-        if (hostMode != 0) labels.add(follow);
-        bind(fps, labels, hostMode != 0 && game.getPrefConfig().followHostFrameRate
-                ? follow : labels.get(rates.indexOf(current.fpsX100)));
+        String followLanFpsLabel = activeTier == StreamRouteProfile.TIER_LAN ? null
+                : game.getString(R.string.route_follow_lan_fmt,
+                        StreamPrefContract.FOLLOW_HOST.equals(rp.lanFps)
+                                ? followHost : fpsLabel(lanResolved.fpsX100));
+        List<String> rateLabels = new ArrayList<>();
+        if (followLanFpsLabel != null) rateLabels.add(followLanFpsLabel);
+        for (int rate : rates) rateLabels.add(display.label(game, fpsLabel(rate), rate == display.fpsX100));
+        if (hostMode != 0) rateLabels.add(followHost);
+        int rateOffset = followLanFpsLabel != null ? 1 : 0;
+        String initialRateChoice = (followLanFpsLabel != null && rp.followsLanFps(activeTier))
+                ? followLanFpsLabel
+                : (hostMode != 0 && prefs != null && prefs.followHostFrameRate
+                        ? followHost : rateLabels.get(rateOffset + rates.indexOf(current.fpsX100)));
+        bind(fps, rateLabels, initialRateChoice);
 
-        StreamBitrate bitrate = new StreamBitrate(body, current.bitrateKbps);
+        StreamBitrate bitrateEditor = new StreamBitrate(body, current.bitrateKbps);
+        boolean[] followLanBr = {activeTier != StreamRouteProfile.TIER_LAN && rp.followsLanBitrate(activeTier)};
+        TextView followChip = body.findViewById(R.id.liveFollowLanBitrate);
+        if (followChip != null && activeTier != StreamRouteProfile.TIER_LAN) {
+            followChip.setVisibility(View.VISIBLE);
+            followChip.setText(game.getString(
+                    R.string.sidebar_follow_lan_bitrate_chip, StreamBitrate.mbps(rp.lanBitrateKbps)));
+            Runnable syncChip = () -> {
+                followChip.setBackgroundResource(followLanBr[0]
+                        ? tierBadgeBg(activeTier) : R.drawable.sidebar_bg_segment_track);
+                followChip.setTextColor(ContextCompat.getColor(game, followLanBr[0]
+                        ? tierBadgeFg(activeTier) : R.color.sidebar_text_secondary));
+                followChip.setTypeface(followLanBr[0] ? Typeface.DEFAULT_BOLD : Typeface.DEFAULT);
+            };
+            syncChip.run();
+            followChip.setOnClickListener(v -> {
+                followLanBr[0] = !followLanBr[0];
+                if (followLanBr[0]) bitrateEditor.setValue(rp.lanBitrateKbps);
+                syncChip.run();
+            });
+            bitrateEditor.setOnUserChangedListener(() -> {
+                if (followLanBr[0]) {
+                    followLanBr[0] = false;
+                    syncChip.run();
+                }
+            });
+        }
+
         AlertDialog dialog = builder.setTitle(R.string.live_stream_title).setView(body)
                 .setNegativeButton(android.R.string.cancel, null)
                 .setPositiveButton(R.string.live_stream_apply, null).show();
         dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener(v -> {
-                    int kbps = bitrate.validated();
-                    if (kbps <= 0) return;
-                    dialog.dismiss();
-                    boolean useSize = size.getSelectedItemPosition() == sizes.size();
-                    boolean useRate = fps.getSelectedItemPosition() == rates.size();
-                    Size selected = useSize ? initialSize : sizes.get(size.getSelectedItemPosition());
-                    VibeStreamProfile next = new VibeStreamProfile(selected.getWidth(), selected.getHeight(),
-                            useRate ? current.fpsX100 : rates.get(fps.getSelectedItemPosition()), kbps)
-                            .resolveHostMode(hostMode, useSize, useRate);
-                    card.setClickable(false);
-                    edit.setText(R.string.live_stream_applying);
-                    game.applyLiveStreamProfile(next, success -> {
-                        edit.setText(R.string.live_stream_edit);
-                        refresh();
-                        if (!success) Toast.makeText(game, R.string.live_stream_failed, Toast.LENGTH_LONG).show();
-                    });
+            int enteredKbps = bitrateEditor.validated();
+            if (enteredKbps <= 0) return;
+            dialog.dismiss();
+
+            int sizePos = size.getSelectedItemPosition();
+            int fpsPos = fps.getSelectedItemPosition();
+            boolean useLanRes = activeTier != StreamRouteProfile.TIER_LAN && sizePos == 0;
+            boolean useLanFps = activeTier != StreamRouteProfile.TIER_LAN && fpsPos == 0;
+            boolean useLanBr = activeTier != StreamRouteProfile.TIER_LAN && followLanBr[0];
+
+            boolean useHostRes = useLanRes
+                    ? StreamPrefContract.FOLLOW_HOST.equals(rp.lanResolution)
+                    : (hostMode != 0 && (sizePos - sizeOffset) == sizes.size());
+            boolean useHostFps = useLanFps
+                    ? StreamPrefContract.FOLLOW_HOST.equals(rp.lanFps)
+                    : (hostMode != 0 && (fpsPos - rateOffset) == rates.size());
+
+            int targetW, targetH;
+            if (useLanRes) {
+                targetW = lanResolved.width;
+                targetH = lanResolved.height;
+            } else if (useHostRes) {
+                targetW = initialSize.getWidth();
+                targetH = initialSize.getHeight();
+            } else {
+                Size sel = sizes.get(Math.max(0, Math.min(sizes.size() - 1, sizePos - sizeOffset)));
+                targetW = sel.getWidth();
+                targetH = sel.getHeight();
+            }
+            int targetFpsX100 = useLanFps ? lanResolved.fpsX100
+                    : (useHostFps ? current.fpsX100
+                    : rates.get(Math.max(0, Math.min(rates.size() - 1, fpsPos - rateOffset))));
+            int targetKbps = useLanBr ? rp.lanBitrateKbps : enteredKbps;
+
+            VibeStreamProfile next = new VibeStreamProfile(targetW, targetH, targetFpsX100, targetKbps)
+                    .resolveHostMode(hostMode, useHostRes, useHostFps);
+            card.setClickable(false);
+            edit.setText(R.string.live_stream_applying);
+            game.applyLiveStreamProfile(next, () -> StreamRouteProfile.saveExplicitLiveEdit(
+                    game, game.getStreamPcUuid(), activeTier, game.getPrefConfig(),
+                    current, next, useLanRes, useLanFps, useLanBr), success -> {
+                edit.setText(R.string.live_stream_edit);
+                refresh();
+                if (!success) Toast.makeText(game, R.string.live_stream_failed, Toast.LENGTH_LONG).show();
+            });
         });
     }
 }

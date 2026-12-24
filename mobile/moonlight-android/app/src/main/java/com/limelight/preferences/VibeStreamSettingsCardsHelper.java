@@ -49,6 +49,7 @@ public final class VibeStreamSettingsCardsHelper {
     private final SharedPreferences.OnSharedPreferenceChangeListener prefListener;
     private boolean syncingUi = false;
     private UnifiedControllerSettings extras;
+    private RouteTierSettingsBar routeBar;
 
     public VibeStreamSettingsCardsHelper(
             @NonNull Activity activity,
@@ -68,7 +69,9 @@ public final class VibeStreamSettingsCardsHelper {
     }
 
     public void attach() {
-        extras = new UnifiedControllerSettings(activity, fragmentProvider, this::syncAllControlsFromPrefs);
+        routeBar = new RouteTierSettingsBar(activity, this::syncAllControlsFromPrefs);
+        extras = new UnifiedControllerSettings(
+                activity, fragmentProvider, this::selectedTier, this::syncAllControlsFromPrefs);
         wireCollapsibleSection(R.id.vibeSecPerfHeader, R.id.vibeSecPerfBody, R.id.vibeSecPerfChevron);
         wireLandscapeNavigationRail();
         wireCollapsibleSection(R.id.vibeSecVideoHeader, R.id.vibeSecVideoBody, R.id.vibeSecVideoChevron);
@@ -218,7 +221,9 @@ public final class VibeStreamSettingsCardsHelper {
                     return;
                 }
                 SharedPreferences currentPrefs = activePrefs();
-                String current = currentPrefs.getString(prefKey, fallbackVal);
+                String activeKey = resolveSpinnerPrefKey(spinnerId, prefKey);
+                String activeFallback = resolveSpinnerFallback(spinnerId, fallbackVal);
+                String current = currentPrefs.getString(activeKey, activeFallback);
                 if (spinnerId == R.id.vibeVideoFit && currentPrefs.getBoolean(StreamPrefContract.KEY_STRETCH_COMPAT,false))
                     current = "stretch";
                 if (spinnerId == R.id.vibeHostDisplayMode) {
@@ -227,7 +232,7 @@ public final class VibeStreamSettingsCardsHelper {
                 }
                 if (!activeVals[position].equals(current)) {
                     syncingUi = true;
-                    ProfilesManager.getInstance().writeScopedString(activity, prefKey, activeVals[position]);
+                    ProfilesManager.getInstance().writeScopedString(activity, activeKey, activeVals[position]);
                     if (spinnerId == R.id.vibeVideoFit)
                         ProfilesManager.getInstance().writeScopedBoolean(activity, StreamPrefContract.KEY_STRETCH_COMPAT,
                                 "stretch".equals(activeVals[position]));
@@ -254,12 +259,33 @@ public final class VibeStreamSettingsCardsHelper {
         spinner.setAdapter(adapter);
     }
 
+    private int selectedTier() {
+        return routeBar != null ? routeBar.getSelectedTier() : StreamRouteProfile.TIER_LAN;
+    }
+
+    @NonNull
+    private String resolveSpinnerPrefKey(int spinnerId, @NonNull String baseKey) {
+        int tier = selectedTier();
+        if (spinnerId == R.id.vibeSpinResolution) return StreamRouteProfile.resolutionKeyForTier(tier);
+        if (spinnerId == R.id.vibeSpinFps) return StreamRouteProfile.fpsKeyForTier(tier);
+        return baseKey;
+    }
+
+    @NonNull
+    private String resolveSpinnerFallback(int spinnerId, @NonNull String baseFallback) {
+        if ((spinnerId == R.id.vibeSpinResolution || spinnerId == R.id.vibeSpinFps)
+                && selectedTier() != StreamRouteProfile.TIER_LAN) {
+            return StreamPrefContract.FOLLOW_LAN;
+        }
+        return baseFallback;
+    }
+
     private void bindBitrateSpinner() {
         Spinner spinner = activity.findViewById(R.id.vibeSpinBitrate);
         if (spinner == null) {
             return;
         }
-        selectBitratePreset(resolveEffectiveBitrateKbps());
+        selectBitratePreset(currentRouteProfile());
         spinner.setOnItemSelectedListener(new AdapterView.OnItemSelectedListener() {
             @Override
             public void onItemSelected(AdapterView<?> parent, View view, int position, long id) {
@@ -270,12 +296,16 @@ public final class VibeStreamSettingsCardsHelper {
                 if (position < 0 || position >= activePresets.length) {
                     return;
                 }
+                int tier = selectedTier();
                 int targetKbps = activePresets[position];
-                int currentKbps = resolveEffectiveBitrateKbps();
-                if (currentKbps != targetKbps) {
+                StreamRouteProfile rp = currentRouteProfile();
+                int currentStored = tier == StreamRouteProfile.TIER_LAN ? rp.lanBitrateKbps : rp.rawBitrateKbps(tier);
+                if (currentStored != targetKbps) {
                     syncingUi = true;
-                    ProfilesManager.getInstance().writeScopedInt(activity, StreamPrefContract.KEY_BITRATE_KBPS, targetKbps);
+                    ProfilesManager.getInstance().writeScopedInt(
+                            activity, StreamRouteProfile.bitrateKeyForTier(tier), targetKbps);
                     syncingUi = false;
+                    if (routeBar != null) routeBar.refresh(currentRouteProfile());
                     syncSummaryBadges();
                     onQuickPrefMutated.run();
                 }
@@ -329,21 +359,26 @@ public final class VibeStreamSettingsCardsHelper {
         syncingUi = true;
         try {
             SharedPreferences prefs = activePrefs();
+            StreamRouteProfile rp = currentRouteProfile();
+            int tier = selectedTier();
+            if (routeBar != null) routeBar.refresh(rp);
             syncDynamicListSpinner(
                     R.id.vibeSpinResolution,
                     StreamPrefContract.KEY_RESOLUTION,
                     R.array.resolution_names,
                     R.array.resolution_values,
-                    prefs.getString(StreamPrefContract.KEY_RESOLUTION, PreferenceConfiguration.DEFAULT_RESOLUTION)
+                    rp.rawResolutionChoice(tier),
+                    tier == StreamRouteProfile.TIER_LAN ? null : formatLanResSummary(rp.lanResolution)
             );
             syncDynamicListSpinner(
                     R.id.vibeSpinFps,
                     StreamPrefContract.KEY_FPS,
                     R.array.fps_names,
                     R.array.fps_values,
-                    prefs.getString(StreamPrefContract.KEY_FPS, PreferenceConfiguration.DEFAULT_FPS)
+                    rp.rawFpsChoice(tier),
+                    tier == StreamRouteProfile.TIER_LAN ? null : formatLanFpsSummary(rp.lanFps)
             );
-            selectBitratePreset(resolveEffectiveBitrateKbps());
+            selectBitratePreset(rp);
             selectSpinnerValue(R.id.vibeSpinPacing, PreferenceConfiguration.framePacingChoice(prefs));
             selectSpinnerValue(R.id.vibeSpinCodec, prefs.getString(StreamPrefContract.KEY_VIDEO_FORMAT, "auto"));
             selectSpinnerValue(R.id.vibeSpinAudioCh, prefs.getString(StreamPrefContract.KEY_AUDIO_CONFIG, "2"));
@@ -391,7 +426,8 @@ public final class VibeStreamSettingsCardsHelper {
             @NonNull String prefKey,
             int baseNamesRes,
             int baseValuesRes,
-            @Nullable String targetVal
+            @Nullable String targetVal,
+            @Nullable String followLanTargetDesc
     ) {
         Spinner spinner = activity.findViewById(spinnerId);
         if (spinner == null) {
@@ -435,6 +471,16 @@ public final class VibeStreamSettingsCardsHelper {
             values[values.length - 1] = StreamPrefContract.FOLLOW_HOST;
             names[names.length - 1] = activity.getString(R.string.live_follow_host);
         }
+        if (followLanTargetDesc != null) {
+            String[] extNames = new String[names.length + 1];
+            String[] extVals = new String[values.length + 1];
+            extNames[0] = activity.getString(R.string.route_follow_lan_fmt, followLanTargetDesc);
+            extVals[0] = StreamPrefContract.FOLLOW_LAN;
+            System.arraycopy(names, 0, extNames, 1, names.length);
+            System.arraycopy(values, 0, extVals, 1, values.length);
+            names = extNames;
+            values = extVals;
+        }
         if (targetVal != null && !targetVal.isEmpty() && !Arrays.asList(values).contains(targetVal)) {
             List<String> extNames = new ArrayList<>(Arrays.asList(names));
             List<String> extVals = new ArrayList<>(Arrays.asList(values));
@@ -459,17 +505,57 @@ public final class VibeStreamSettingsCardsHelper {
         }
     }
 
-    private void selectBitratePreset(int kbps) {
+    private void selectBitratePreset(@NonNull StreamRouteProfile rp) {
         Spinner spinner = activity.findViewById(R.id.vibeSpinBitrate);
         if (spinner == null) {
             return;
         }
-        int[] values = StreamBitrate.choices(kbps);
-        String[] labels = new String[values.length];
-        for (int i = 0; i < values.length; i++) labels[i] = StreamBitrate.mbps(values[i]) + " Mbps";
+        int tier = selectedTier();
+        int effKbps = rp.effectiveBitrateKbps(tier);
+        int[] baseValues = StreamBitrate.choices(effKbps);
+        int[] values;
+        String[] labels;
+        int selected;
+        if (tier == StreamRouteProfile.TIER_LAN) {
+            values = baseValues;
+            labels = new String[values.length];
+            for (int i = 0; i < values.length; i++) labels[i] = StreamBitrate.mbps(values[i]) + " Mbps";
+            selected = Math.max(0, Arrays.binarySearch(values, StreamBitrate.clamp(effKbps)));
+        } else {
+            values = new int[baseValues.length + 1];
+            labels = new String[baseValues.length + 1];
+            values[0] = 0;
+            labels[0] = activity.getString(R.string.route_follow_lan_bitrate_fmt, StreamBitrate.mbps(rp.lanBitrateKbps));
+            for (int i = 0; i < baseValues.length; i++) {
+                values[i + 1] = baseValues[i];
+                labels[i + 1] = StreamBitrate.mbps(baseValues[i]) + " Mbps";
+            }
+            selected = rp.followsLanBitrate(tier)
+                    ? 0
+                    : Math.max(1, Arrays.binarySearch(baseValues, StreamBitrate.clamp(effKbps)) + 1);
+        }
         applyBitrateEntries(spinner, labels, values);
-        int selected = Arrays.binarySearch(values, StreamBitrate.clamp(kbps));
         if (spinner.getSelectedItemPosition() != selected) spinner.setSelection(selected, false);
+    }
+
+    @NonNull
+    private StreamRouteProfile currentRouteProfile() {
+        return StreamRouteProfile.read(activePrefs(), resolveEffectiveBitrateKbps());
+    }
+
+    @NonNull
+    private String formatLanResSummary(@NonNull String lanRes) {
+        return StreamPrefContract.FOLLOW_HOST.equals(lanRes)
+                ? activity.getString(R.string.live_follow_host) : lanRes;
+    }
+
+    @NonNull
+    private String formatLanFpsSummary(@NonNull String lanFps) {
+        if (StreamPrefContract.FOLLOW_HOST.equals(lanFps)) {
+            return activity.getString(R.string.live_follow_host);
+        }
+        String clean = lanFps.endsWith(".0") ? lanFps.substring(0, lanFps.length() - 2) : lanFps;
+        return clean + " FPS";
     }
 
     private void setSwitch(int switchId, boolean checked) {
@@ -491,12 +577,10 @@ public final class VibeStreamSettingsCardsHelper {
         SharedPreferences prefs = activePrefs();
         TextView videoSum = activity.findViewById(R.id.vibeSecVideoSummary);
         if (videoSum != null) {
-            String rawFps = prefs.getString(StreamPrefContract.KEY_FPS, PreferenceConfiguration.DEFAULT_FPS);
-            String fps = rawFps.endsWith(".0") ? rawFps.substring(0, rawFps.length() - 2) : rawFps;
-            int kbps = resolveEffectiveBitrateKbps();
-            String brPart = StreamBitrate.mbps(kbps) + "M";
-            String rate = StreamPrefContract.FOLLOW_HOST.equals(rawFps)
-                    ? activity.getString(R.string.live_follow_host) : fps + " FPS";
+            StreamRouteProfile rp = currentRouteProfile();
+            int tier = selectedTier();
+            String rate = formatLanFpsSummary(rp.effectiveFpsChoice(tier));
+            String brPart = StreamBitrate.mbps(rp.effectiveBitrateKbps(tier)) + "M";
             videoSum.setText(String.format(Locale.US, "%s · %s", rate, brPart));
         }
 

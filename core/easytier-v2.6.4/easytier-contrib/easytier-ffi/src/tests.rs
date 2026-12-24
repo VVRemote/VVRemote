@@ -108,6 +108,12 @@ fn test_peer_pipe_config_self_loop_sanitization_and_headless_builder() {
     let toml_cfg = cfg.build_toml_config().expect("build_toml_config must succeed");
     let flags = toml_cfg.get_flags();
     assert!(flags.no_tun);
+    assert!(flags.need_p2p && !flags.disable_p2p && !flags.disable_udp_hole_punching);
+    let forced_relay = PeerPipeConfig { need_p2p: false, ..cfg.clone() };
+    let relay = forced_relay.build_toml_config().unwrap().get_flags();
+    assert!(!relay.need_p2p && relay.disable_p2p);
+    assert!(relay.disable_udp_hole_punching && relay.disable_tcp_hole_punching);
+    assert!(relay.disable_sym_hole_punching && !relay.disable_relay_data);
     assert!(!flags.use_smoltcp);
     assert!(!toml_cfg.get_dhcp());
     assert!(toml_cfg.get_ipv4().is_none());
@@ -691,4 +697,46 @@ fn test_r14_d1_txt_srv_trailing_slashes_opaque_host_case_dedup_and_bracketed_non
             "txt://peers.example.com.".to_string(),
         ]
     );
+}
+
+#[test]
+fn test_concurrent_client_subscribers_do_not_hijack_or_preempt_active_stream() {
+    use crate::pipe_scheduler::InboundVspQueue;
+    use std::task::{Context, Poll, RawWaker, RawWakerVTable, Waker};
+
+    fn noop_waker() -> Waker {
+        unsafe fn clone(_: *const ()) -> RawWaker {
+            RawWaker::new(std::ptr::null(), &VTABLE)
+        }
+        unsafe fn noop(_: *const ()) {}
+        static VTABLE: RawWakerVTable = RawWakerVTable::new(clone, noop, noop, noop);
+        unsafe { Waker::from_raw(RawWaker::new(std::ptr::null(), &VTABLE)) }
+    }
+
+    let q = InboundVspQueue::new();
+    let host_peer_id = 0xABCD_1234;
+    let stream_sub = q.open_client_sub();
+    q.bind_client_sub_peer(stream_sub, host_peer_id);
+
+    // Auxiliary status / file / clipboard session opens a second subscriber to the same host peer.
+    let aux_sub = q.open_client_sub();
+    q.bind_client_sub_peer(aux_sub, host_peer_id);
+
+    let payload = Bytes::from_static(&[0x45, 1, 2, 3, 4, 5, 6, 7]);
+    q.push(host_peer_id, 2, payload.clone());
+
+    let waker = noop_waker();
+    let mut cx = Context::from_waker(&waker);
+    assert_eq!(
+        q.poll_pop_client_sub(stream_sub, &mut cx),
+        Poll::Ready(Some((host_peer_id, 2, payload.clone()))),
+        "Active video stream subscriber must NEVER be starved by a newer status/file subscriber"
+    );
+    assert_eq!(
+        q.poll_pop_client_sub(aux_sub, &mut cx),
+        Poll::Ready(Some((host_peer_id, 2, payload))),
+        "Auxiliary status/file subscriber must also receive the frame"
+    );
+    q.close_client_sub(aux_sub);
+    q.close_client_sub(stream_sub);
 }

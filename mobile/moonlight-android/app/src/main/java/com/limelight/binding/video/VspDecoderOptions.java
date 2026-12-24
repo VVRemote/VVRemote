@@ -55,7 +55,7 @@ public final class VspDecoderOptions {
             VibeStreamProfile requested, boolean regularSurface) {
         final Gson gson = new Gson();
         JsonObject json =
-                gson.fromJson(caps.forStandaloneAvc().forLaunch(prefs, regularSurface), JsonObject.class);
+                gson.fromJson(caps.forStandaloneAvc().forLaunch(prefs, regularSurface, requested.height > requested.width), JsonObject.class);
         int options = regularSurface ? REGIONS | DETAIL : 0;
         if (regularSurface && Build.VERSION.SDK_INT >= 23) options |= MOVES;
         List<VibeMediaCapCatalog.VideoProfileEntry> formats = new ArrayList<>();

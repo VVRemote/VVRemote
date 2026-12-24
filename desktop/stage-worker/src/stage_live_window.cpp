@@ -6,6 +6,7 @@
 #include "stage_live_window.h"
 #include "stage_video_output.h"
 #include "stage_controls.h"
+#include "stage_relay_consent.h"
 #include "stage_drawer_layout.h"
 #include "stage_display_transition.h"
 
@@ -233,6 +234,7 @@ namespace vibe::stage {
     Clock::time_point reconnect_deadline {};
     Clock::time_point next_reconnect_attempt_at {};
     std::future<VspStreamTransport::ReconnectAttemptOutcome> reconnect_dial;
+    StageRelayConsent relay_choice(launch_cfg.easytier_pipe_json);
     unsigned first_frame_retries = 0;
     auto retry_at = Clock::now() + std::chrono::milliseconds(900);
     bool redraw = true;
@@ -318,6 +320,19 @@ namespace vibe::stage {
       const auto now_tp = Clock::now();
       if (max_live_ticks && ticks >= max_live_ticks) break;
       ++ticks;
+      const bool had_choice = relay_choice.visible();
+      redraw |= relay_choice.tick(transport, now_tp, reconnecting);
+      if (relay_choice.visible() || had_choice) {
+        relay_choice.defer_timeout(now_tp, connect_deadline, retry_at, first_frame_retries);
+        if (!had_choice) {
+          mouse_buttons = 0;
+          (void)transport.send_key_all_up(key_sync_seq++);
+#if defined(VIBE_WITH_VSP_QUIC_FFI)
+          controls.input.cancel(transport);
+#endif
+          relay_choice.release_cursor(relative_mouse_locked);
+        } else if (!relay_choice.visible()) relay_choice.restore_cursor(relative_mouse_locked);
+      }
       if (awaiting_picture && !reconnecting && now_tp > connect_deadline) {
         result = VSP_ERR_CONNECTION_TIMED_OUT;
         break;
@@ -345,6 +360,7 @@ namespace vibe::stage {
         const bool imgui_captures_kbd = false;
 #endif
         if (ev.type == SDL_WINDOWEVENT) redraw = true;
+        if (relay_choice.consume(ev, quit_loop)) { redraw = true; continue; }
 #if defined(VIBE_WITH_VSP_QUIC_FFI)
         if (ready && !awaiting_picture && (ev.type == SDL_MOUSEBUTTONDOWN || ev.type == SDL_KEYDOWN ||
             ev.type == SDL_FINGERDOWN || ev.type == SDL_CONTROLLERBUTTONDOWN)) controls.display_transition.cancel();
@@ -621,9 +637,14 @@ namespace vibe::stage {
           redraw = true;
         }
         switching_video = controls.pause_video();
-        redraw |= controls.cursor.update(transport.raw_client_handle(), output, top_hover || hud.is_expanded(),
+        redraw |= controls.cursor.update(transport.raw_client_handle(), output, relay_choice.visible() || top_hover || hud.is_expanded(),
                                          relative_mouse_locked, window, dst_rect);
         redraw |= controls.tick(video_decoder.frames_decoded(), video_decoder.last_decode_dur_us(), hud_model.latest_e2e);
+        if (controls.sync_route_tier_profile(hud_model, monitor_w, monitor_h)) {
+          frame_budget.reset(hud_model.fps_x100 / 100U);
+          hud.update_telemetry(hud_model);
+          redraw = true;
+        }
         local_overlay |= controls.stats() || controls.has_quality_hint() || controls.cursor.visible() || controls.microphone.active();
         if (!controls.debug()) hud_model.latest_e2e = {};
         else if (redraw) hud.update_telemetry(hud_model);
@@ -719,7 +740,7 @@ namespace vibe::stage {
 #endif
       redraw |= display_phase != last_display_phase;
       last_display_phase = display_phase;
-      const bool show_connection = display_phase != StageDisplayTransition::Off ||
+      const bool show_connection = relay_choice.visible() || display_phase != StageDisplayTransition::Off ||
           (!fresh && (awaiting_picture || reconnecting || link_stalled));
       if (reconnecting) {
         const auto ms = std::chrono::duration_cast<std::chrono::milliseconds>(reconnect_deadline - now_tp);
@@ -785,12 +806,15 @@ namespace vibe::stage {
         }
 #endif
 
-        if (show_connection) {
+        if (relay_choice.visible()) {
+          if (relay_choice.draw(win_w, win_h, hud.dpi_scale(),
+              launch_cfg.preferences.effective_bitrate_for_tier(kRouteTierRelay))) (void)hud.handle_hotkey(true, true, true, 'Q');
+        } else if (show_connection) {
           draw_connection_status(hud, win_w, win_h, retry_seconds, link_stalled,
                                  ready && awaiting_picture, first_frame_retries > 0, host_updating, display_phase);
         }
 
-        if (!hud.is_expanded() && (top_hover || pass.alert_badge_visible)) {
+        if (!relay_choice.visible() && !hud.is_expanded() && (top_hover || pass.alert_badge_visible)) {
             ImGui::SetNextWindowPos(ImVec2(static_cast<float>(win_w) * 0.5f, 8.0f), ImGuiCond_Always, ImVec2(0.5f, 0.0f));
             if (ImGui::Begin("##vibe_top_pill", nullptr,
                              ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_AlwaysAutoResize)) {
@@ -802,7 +826,7 @@ namespace vibe::stage {
               }
             }
           ImGui::End();
-        } else if (hud.is_expanded()) {
+        } else if (!relay_choice.visible() && hud.is_expanded()) {
           ImGui::SetNextWindowPos(
             ImVec2(static_cast<float>(win_w) * 0.5f, pass.metrics.top_pill_offset_y),
             ImGuiCond_Always, ImVec2(0.5f, 0.0f)
@@ -819,13 +843,14 @@ namespace vibe::stage {
                         hud_model.fps_x100 / 100.0, hud_model.bitrate_kbps / 1000.0);
 #if defined(VIBE_WITH_VSP_QUIC_FFI)
             const bool can_protect = controls.display_controls_available();
-            if (!reconnecting) ImGui::TextDisabled("%s", controls.route_label());
+            if (!reconnecting) controls.draw_route_header();
             ImGui::Separator();
             if (ready && !reconnecting) {
               controls.video_controls(hud_model, monitor_w, monitor_h, [&] {
                 frame_budget.reset(hud_model.fps_x100/100U);
                 hud.update_telemetry(hud_model);
               });
+              relay_choice.draw_setting(transport, controls.preferences().effective_bitrate_for_tier(kRouteTierRelay));
               controls.show_controls(true);
             }
 #else

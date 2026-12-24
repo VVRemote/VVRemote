@@ -106,6 +106,7 @@ namespace vibe::host_daemon {
           {"ula_endpoint", p.value("ula_endpoint", std::string {})},
           {"link_kind", link_kind},
           {"route_kind", p.value("route_kind", std::string("Unknown"))},
+          {"tunnel_proto", p.value("tunnel_proto", std::string {})},
           {"rtt_ms", rtt_ms},
           {"vsp_reachable", stun_rtt_us > 0 && host_ed25519_hex.size() == 64},
         });

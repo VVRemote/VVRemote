@@ -185,6 +185,7 @@ public class Game extends AppCompatActivity implements SurfaceHolder.Callback,
     final GameKeyboardInputController keyboardInputController = new GameKeyboardInputController(this);
     final GameTouchPointerController touchPointerController = new GameTouchPointerController(this);
     final GameOverlaySidebarHelper overlaySidebarHelper = new GameOverlaySidebarHelper(this);
+    final GameRelayConsent relayConsent = new GameRelayConsent(this);
     final GameConnectionLifecycleHelper lifecycleHelper = new GameConnectionLifecycleHelper(this);
     final GameSessionBootstrapHelper bootstrapHelper = new GameSessionBootstrapHelper(this);
     final GameSessionControlFacade controlFacade = new GameSessionControlFacade(this);
@@ -678,9 +679,11 @@ public class Game extends AppCompatActivity implements SurfaceHolder.Callback,
         return vibeSessionCoordinator != null && vibeSessionCoordinator.toggleDuplexMic(!isOnExternalDisplay());
     }
     public boolean isVspWireObservabilityEnabled() {
-        return isHudEnabled() && vibeSessionCoordinator != null
-                && (overlaySidebarHelper.networkDebug.enabled() || vibeSessionCoordinator.isWireObservabilityEnabled());
+        return overlaySidebarHelper.networkDebug.shared() || (isHudEnabled() && vibeSessionCoordinator != null
+                && (overlaySidebarHelper.networkDebug.enabled() || vibeSessionCoordinator.isWireObservabilityEnabled()));
     }
+    public boolean hasNetworkDebugLog() { return overlaySidebarHelper.networkDebug.hasRecord(); }
+    public void copyNetworkDebugLog() { overlaySidebarHelper.networkDebug.copy(); }
     public void toggleVspWireObservability(Runnable refresh) { overlaySidebarHelper.networkDebug.toggle(refresh); }
 
     public boolean isVideoScaleAdjustable() { return prefConfig != null && prefConfig.renderMode == 0; }
@@ -716,10 +719,16 @@ public class Game extends AppCompatActivity implements SurfaceHolder.Callback,
     public boolean isHudEnabled() { return prefConfig != null && prefConfig.enablePerfOverlay; }
     public boolean isTouchSensitivityEnabled() { return prefConfig != null && prefConfig.enableTouchSensitivity; }
     public String getStreamHost() { return host; }
+    @Nullable public String getStreamPcUuid() { return pcUuid; }
     @Nullable public VibeSessionCoordinator getVibeSessionCoordinator() { return vibeSessionCoordinator; }
     public void applyLiveStreamProfile(com.limelight.vibe.VibeStreamProfile next,
                                        java.util.function.Consumer<Boolean> onComplete) {
-        bootstrapHelper.applyLiveStreamProfile(next, true, onComplete);
+        bootstrapHelper.applyLiveStreamProfile(next, true, null, onComplete);
+    }
+    public void applyLiveStreamProfile(com.limelight.vibe.VibeStreamProfile next,
+                                       @Nullable Runnable customPersist,
+                                       java.util.function.Consumer<Boolean> onComplete) {
+        bootstrapHelper.applyLiveStreamProfile(next, false, customPersist, onComplete);
     }
     public String getStreamDisplayTitle() { return controlFacade.formatStreamDisplayTitle(); }
 

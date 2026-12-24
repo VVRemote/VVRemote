@@ -13,7 +13,7 @@
 //!   exclusively inside `transport_overlay.rs` memory queues.
 
 use std::net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr};
-use std::sync::RwLock;
+use std::sync::{Mutex, RwLock};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
@@ -200,6 +200,13 @@ impl StunRateLimiter {
     }
 }
 
+#[derive(Debug)]
+struct ProbeWaiter {
+    id: [u8; 12],
+    peer: Option<(SocketAddr, u64)>,
+    tx: tokio::sync::oneshot::Sender<SocketAddr>,
+}
+
 /// Filter authenticating `VP01` peer-reflexive hole-punch attributes (`punch_token`, `role`, `wave_seq`)
 /// and enforcing bare-`20 B` STUN scan suppression + `<= 1.00x` zero-amplification on `47999/udp`.
 #[derive(Debug)]
@@ -210,6 +217,8 @@ pub struct PrflxProbeFilter {
     pairing_window_open: AtomicBool,
     host_identity_key: RwLock<Option<[u8; 32]>>,
     paired_secrets: RwLock<Vec<([u8; 32], [u8; 32])>>,
+    has_pending_outbound: AtomicBool,
+    pending_outbound: Mutex<Vec<ProbeWaiter>>,
 }
 
 impl Default for PrflxProbeFilter {
@@ -227,7 +236,76 @@ impl PrflxProbeFilter {
             pairing_window_open: AtomicBool::new(false),
             host_identity_key: RwLock::new(None),
             paired_secrets: RwLock::new(Vec::new()),
+            has_pending_outbound: AtomicBool::new(false),
+            pending_outbound: Mutex::new(Vec::new()),
         }
+    }
+
+    pub fn register_outbound_stun_waiter(
+        &self,
+        tx_id: [u8; 12],
+    ) -> tokio::sync::oneshot::Receiver<SocketAddr> {
+        self.register_probe(tx_id, None)
+    }
+
+    pub(crate) fn register_probe(
+        &self, tx_id: [u8; 12], peer: Option<(SocketAddr, u64)>,
+    ) -> tokio::sync::oneshot::Receiver<SocketAddr> {
+        let (tx, rx) = tokio::sync::oneshot::channel();
+        if let Ok(mut guard) = self.pending_outbound.lock() {
+            if guard.len() >= 16 {
+                guard.remove(0);
+            }
+            guard.push(ProbeWaiter { id: tx_id, peer, tx });
+            self.has_pending_outbound.store(true, Ordering::Release);
+        }
+        rx
+    }
+
+    pub fn cancel_outbound_stun_waiter(&self, tx_id: &[u8; 12]) {
+        if let Ok(mut guard) = self.pending_outbound.lock() {
+            guard.retain(|wait| &wait.id != tx_id);
+            self.has_pending_outbound
+                .store(!guard.is_empty(), Ordering::Release);
+        }
+    }
+
+    #[inline]
+    pub fn try_complete_outbound_stun_response(&self, pkt: &[u8]) -> bool {
+        self.complete_probe(pkt, None)
+    }
+
+    fn complete_probe(&self, pkt: &[u8], from: Option<SocketAddr>) -> bool {
+        if !self.has_pending_outbound.load(Ordering::Acquire)
+            || pkt.len() < VspTraversalPolicy::STUN_HEADER_BYTES
+        {
+            return false;
+        }
+        let msg_type = u16::from_be_bytes([pkt[0], pkt[1]]);
+        if msg_type != VspTraversalPolicy::STUN_BINDING_SUCCESS_RESPONSE {
+            return false;
+        }
+        let mut tx_id = [0u8; 12];
+        tx_id.copy_from_slice(&pkt[8..20]);
+        let Some((mapped_addr, echo, _)) = parse_stun_binding_response_full(pkt, &tx_id) else {
+            return false;
+        };
+        if let Ok(mut guard) = self.pending_outbound.lock()
+            && let Some(pos) = guard.iter().position(|wait| wait.id == tx_id)
+        {
+            if let Some((peer, token)) = guard[pos].peer {
+                let matches = from.is_some_and(|src| src.port() == peer.port()
+                    && src.ip().to_canonical() == peer.ip().to_canonical())
+                    && echo.is_some_and(|e| e.punch_token == token && e.flags & 0x80 != 0);
+                if !matches { return false; }
+            }
+            let tx = guard.swap_remove(pos).tx;
+            self.has_pending_outbound
+                .store(!guard.is_empty(), Ordering::Release);
+            let _ = tx.send(mapped_addr);
+            return true;
+        }
+        false
     }
 
     /// Toggles temporary acceptance of public `PK_host`-derived `VP01` tokens during an armed pairing window.
@@ -265,6 +343,11 @@ impl PrflxProbeFilter {
         self.expected_token.store(punch_token, Ordering::Release);
         self.strict_token_required
             .store(punch_token != 0, Ordering::Release);
+    }
+
+    #[inline]
+    pub fn armed_token(&self) -> u64 {
+        self.expected_token.load(Ordering::Acquire)
     }
 
     /// Binds the server's `32 B` Ed25519 public key so paired clients can authenticate `VP01`
@@ -366,10 +449,7 @@ impl PrflxProbeFilter {
         if exp != 0 {
             return None;
         }
-        if req.punch_token != 0
-            && self.host_identity_key.read().ok().is_some_and(|g| g.is_some())
-            && !self.matches_host_pk_rolling_hmac(req.punch_token, slots)
-        {
+        if req.punch_token != 0 && !self.matches_host_pk_rolling_hmac(req.punch_token, slots) {
             return None;
         }
         Some(self.build_echo_payload(req))
@@ -719,10 +799,32 @@ pub fn try_handle_inbound_stun_packet(
     prflx_filter: &PrflxProbeFilter,
     out_resp: &mut [u8; VspTraversalPolicy::STUN_MAX_PRFLX_RESPONSE_BYTES],
 ) -> Option<Option<usize>> {
+    let mut matched_outbound = false;
+    try_handle_inbound_stun_packet_ex(
+        pkt,
+        peer_addr,
+        limiter,
+        prflx_filter,
+        out_resp,
+        &mut matched_outbound,
+    )
+}
+
+#[inline]
+pub fn try_handle_inbound_stun_packet_ex(
+    pkt: &[u8],
+    peer_addr: SocketAddr,
+    limiter: &StunRateLimiter,
+    prflx_filter: &PrflxProbeFilter,
+    out_resp: &mut [u8; VspTraversalPolicy::STUN_MAX_PRFLX_RESPONSE_BYTES],
+    out_matched_outbound_response: &mut bool,
+) -> Option<Option<usize>> {
+    *out_matched_outbound_response = false;
     if (pkt.first().copied()? & 0xC0) != 0x00 || !is_rfc5389_stun_packet(pkt) {
         return None;
     }
     let Some((tx_id, req_prflx)) = parse_stun_binding_request(pkt) else {
+        *out_matched_outbound_response = prflx_filter.complete_probe(pkt, Some(peer_addr));
         return Some(None);
     };
     // Reject bare 20-byte generic STUN requests lacking VSP `VP01` (`0.0x` amplification to scanners).

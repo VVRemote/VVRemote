@@ -18,7 +18,7 @@ import java.util.Locale;
 import java.util.concurrent.Executor;
 import java.util.concurrent.Executors;
 
-/** One stream only. Reuse the HUD's sample windows, never start a timer or save a preference. */
+/** One session only. Reuse the HUD and route ticks without a new timer or saved preference. */
 final class SessionNetworkDebug {
     interface Probe { boolean set(long handle, boolean enabled); }
     private static final Executor RPC = Executors.newSingleThreadExecutor(r -> new Thread(r, "Vibe-Probe"));
@@ -41,6 +41,96 @@ final class SessionNetworkDebug {
         this.executor = executor;
     }
 
+    private volatile long sharedHandle;
+    private volatile String lastPair;
+    private volatile boolean reading;
+    private String lastId = "";
+
+    boolean shared() {
+        VibeSessionCoordinator s = game.getVibeSessionCoordinator();
+        return sharedHandle > 0 && s != null && sharedHandle == s.getActiveVspClientHandle();
+    }
+
+    boolean hasRecord() { return lastPair != null; }
+
+    /** Uses the existing one-second active-session tick. Native returns null when disabled. */
+    void poll(VibeSessionCoordinator session) {
+        long handle = session.getActiveVspClientHandle();
+        if (handle <= 0 || reading || !VibeQuicNativeBridge.isNativeLoaded()) return;
+        reading = true;
+        executor.execute(() -> {
+            String row = VibeQuicNativeBridge.nativeNetworkDebugJson(handle, false);
+            game.runOnUiThread(() -> {
+                reading = false;
+                if (game.sessionTornDown || session != game.getVibeSessionCoordinator()
+                        || session.getActiveVspClientHandle() != handle) return;
+                if (row == null || row.isEmpty()) {
+                    if (sharedHandle == handle) {
+                        sharedHandle = 0;
+                        requested = 0;
+                        generation++;
+                        session.getObservabilityController().confirmSessionProbe(handle, false);
+                        refreshMenu();
+                    }
+                    return;
+                }
+                if (sharedHandle != handle) {
+                    if (requested != handle) {
+                        Toast.makeText(game, R.string.session_debug_remote, Toast.LENGTH_SHORT).show();
+                    }
+                    sharedHandle = handle;
+                    session.getObservabilityController().confirmSessionProbe(handle, true);
+                }
+                if (row.equals(lastPair)) return;
+                lastPair = row;
+                try {
+                    org.json.JSONObject obj = new org.json.JSONObject(row);
+                    String id = obj.getString("session") + "/" + obj.getLong("sample");
+                    if (!id.equals(lastId)) {
+                        lastId = id;
+                        log(row);
+                    }
+                } catch (org.json.JSONException ignored) {
+                    return;
+                }
+                refreshMenu();
+            });
+        });
+    }
+
+    private void refreshMenu() {
+        if (game.isSidebarMenuOpen() && game.gameMenuCallbacks != null)
+            game.gameMenuCallbacks.refreshStateIfOpen();
+    }
+
+    void copy() {
+        VibeSessionCoordinator session = game.getVibeSessionCoordinator();
+        if (session == null) return;
+        long handle = session.getActiveVspClientHandle();
+        executor.execute(() -> {
+            String text = handle > 0 && VibeQuicNativeBridge.isNativeLoaded()
+                    ? VibeQuicNativeBridge.nativeNetworkDebugJson(handle, true) : null;
+            String logs = text == null || text.isEmpty() ? lastPair : text;
+            game.runOnUiThread(() -> {
+                if (game.isFinishing() || game.sessionTornDown) return;
+                int message = R.string.session_debug_empty;
+                if (logs != null && !logs.isEmpty()) {
+                    try {
+                        android.content.ClipboardManager cm = (android.content.ClipboardManager)
+                                game.getSystemService(android.content.Context.CLIPBOARD_SERVICE);
+                        if (cm != null) {
+                            cm.setPrimaryClip(android.content.ClipData.newPlainText("VV Remote network", logs));
+                            message = R.string.session_debug_copied;
+                        }
+                    } catch (RuntimeException ignored) {
+                        message = R.string.session_debug_copy_failed;
+                    }
+                }
+                Toast.makeText(game, message, Toast.LENGTH_SHORT).show();
+            });
+        });
+    }
+
     boolean enabled() {
         VibeSessionCoordinator session = game.getVibeSessionCoordinator();
         return game.isHudEnabled() && requested > 0 && session != null
@@ -48,7 +138,7 @@ final class SessionNetworkDebug {
     }
 
     void toggle(Runnable refresh) {
-        if (enabled()) {
+        if (enabled() || shared()) {
             stop();
             refresh.run();
             return;
@@ -78,8 +168,9 @@ final class SessionNetworkDebug {
     }
 
     void stop() {
-        long handle = requested;
+        long handle = requested > 0 ? requested : sharedHandle;
         if (handle <= 0) return;
+        sharedHandle = 0;
         requested = 0L;
         generation++;
         VibeSessionCoordinator session = game.getVibeSessionCoordinator();

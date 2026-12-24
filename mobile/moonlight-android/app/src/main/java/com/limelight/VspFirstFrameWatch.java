@@ -13,6 +13,12 @@ final class VspFirstFrameWatch {
 
     VspFirstFrameWatch(long now) { deadline = now + TIMEOUT_MS; }
 
+    void holdForRelay(long now) {
+        deadline = now + TIMEOUT_MS;
+        attachedAt = now;
+        repairs = 0;
+    }
+
     Action poll(long now, long current, boolean attached, boolean rendered, boolean reconnecting) {
         if (current <= 0) {
             // Reconnect has its own bounded timeout and terminal callback.
