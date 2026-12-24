@@ -207,7 +207,11 @@ final class GameVirtualMouse extends FrameLayout {
     private void bindPointer() {
         VibeLocalCursorOverlayView live = game.conn == null && game.vibeSessionCoordinator != null
                 ? game.vibeSessionCoordinator.getLocalCursorOverlay() : null;
-        if (pointer != null && (live == pointer || (live == null && !sharedPointer))) return;
+        if (live != null && live == pointer) return;
+        if (pointer != null && live == null && !sharedPointer) {
+            pointer.setUserEnabled(allowFallback());
+            return;
+        }
         if (pointer != null) {
             pointer.releaseVirtualPointer();
             pointer.setUserEnabled(false);
@@ -218,12 +222,18 @@ final class GameVirtualMouse extends FrameLayout {
             pointer = live;
         } else {
             pointer = new VibeLocalCursorOverlayView(getContext());
-            pointer.setUserEnabled(!usingHardware);
+            pointer.setUserEnabled(allowFallback());
             addView(pointer, 0);
         }
         if (getVisibility() == VISIBLE && initialized && !usingHardware) {
             pointer.placeVirtualPointer(x, y, bounds.right, bounds.bottom);
         }
+    }
+
+    // In host-composited mode the video already contains the pointer.
+    private boolean allowFallback() {
+        return !usingHardware && (game.conn != null || game.vibeSessionCoordinator == null
+                || (game.prefConfig != null && game.prefConfig.enableVspLocalHwCursor));
     }
 
     void useHardwarePointer() {
@@ -239,13 +249,13 @@ final class GameVirtualMouse extends FrameLayout {
     private void resumeVirtualControl() {
         if (!sharedPointer) bindPointer();
         if (!usingHardware) return;
-        if (!sharedPointer) pointer.setUserEnabled(true);
         if (pointer.readRemotePosition(norm)) {
             x = norm[0];
             y = norm[1];
             initialized = true;
         }
         usingHardware = false;
+        if (!sharedPointer) pointer.setUserEnabled(allowFallback());
         position();
     }
 
@@ -271,7 +281,7 @@ final class GameVirtualMouse extends FrameLayout {
         if (show) {
             setVisibility(VISIBLE);
             usingHardware = sharedPointer && pointer.readRemotePosition(norm);
-            if (!sharedPointer) pointer.setUserEnabled(true);
+            if (!sharedPointer) pointer.setUserEnabled(allowFallback());
             position();
             ViewCompat.requestApplyInsets(this);
         } else {

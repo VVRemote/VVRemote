@@ -46,6 +46,29 @@ const BREAKOUT_STABLE_RESET_NS: u64 = 15_000 * 1_000_000;
 const REBREAKOUT_BASE_BACKOFF_MS: u64 = 350;
 const REBREAKOUT_MAX_BACKOFF_MS: u64 = 15_000;
 
+// QUIC retransmits and ACK-only traffic can keep arriving on a broken
+// uplink. Only ACK progress or a matched reply proves both directions.
+#[derive(Default)]
+struct RoundTripProgress {
+    acks: u64,
+    sampled_ns: u64,
+    confirmed_ns: u64,
+}
+
+impl RoundTripProgress {
+    fn observe(&mut self, now: u64, acks: u64, probe_reply: bool) {
+        if self.sampled_ns == 0 || acks != self.acks || probe_reply {
+            self.confirmed_ns = now;
+        }
+        self.sampled_ns = now;
+        self.acks = acks;
+    }
+
+    fn unanswered_ms(&self, now: u64) -> u64 {
+        now.saturating_sub(self.confirmed_ns) / 1_000_000
+    }
+}
+
 #[derive(Default)]
 struct DualPathRaceInner {
     probed_phys_addr: Option<SocketAddr>,
@@ -56,14 +79,43 @@ struct DualPathRaceInner {
     waves_sent: u8,
     wave_seq: u16,
     pending_tx_ids: Vec<[u8; 12]>,
+    physical_replies: Vec<tokio::sync::oneshot::Receiver<SocketAddr>>,
+    round_trip: RoundTripProgress,
     consecutive_fallbacks: u32,
     missed_attempts: u8,
     next_breakout_allowed_ns: u64,
-    observed_direct_overlay: bool,
+    relay_seen: bool,
     cutovers_executed: u64,
 }
 
 impl DualPathRaceInner {
+    // The initial stream response may precede the first topology snapshot.
+    // Arm on the first usable relay observation as well as a P2P downgrade.
+    // Missing samples never cancel a retry already subject to backoff.
+    fn observe_overlay(&mut self, link: Option<TransportLinkClass>, now: u64, busy: bool) -> bool {
+        match link {
+            Some(TransportLinkClass::PunchedP2p | TransportLinkClass::DirectPhysical) => {
+                self.relay_seen = false;
+                self.missed_attempts = 0;
+                self.next_breakout_allowed_ns = 0;
+                false
+            }
+            Some(TransportLinkClass::MeteredRelay { .. }) => {
+                if !self.relay_seen && !busy && self.next_breakout_allowed_ns == 0 {
+                    self.next_breakout_allowed_ns = now.saturating_add(REBREAKOUT_BASE_BACKOFF_MS * 1_000_000);
+                }
+                if !busy {
+                    self.relay_seen = true;
+                }
+                !busy && self.next_breakout_allowed_ns != 0 && now >= self.next_breakout_allowed_ns
+            }
+            None => {
+                self.relay_seen = false;
+                false
+            }
+        }
+    }
+
     fn note_miss(&mut self, now: u64) {
         let delay = (1_000u64 << self.missed_attempts.min(4)).min(REBREAKOUT_MAX_BACKOFF_MS);
         self.next_breakout_allowed_ns = now.saturating_add(delay * 1_000_000);
@@ -186,6 +238,11 @@ impl DualPathRaceController {
     /// can break out to native UDP immediately without waiting for a prior link's backoff timer.
     pub fn reset_anti_flap_for_network_change(&self) {
         let mut g = self.inner.lock().unwrap();
+        self.cancel_pending_probes(&mut g);
+        g.probed_phys_addr = None;
+        g.waves_sent = 0;
+        g.race_started_ns = 0;
+        g.relay_seen = false;
         g.consecutive_fallbacks = 0;
         g.missed_attempts = 0;
         g.next_breakout_allowed_ns = 0;
@@ -197,6 +254,7 @@ impl DualPathRaceController {
     }
 
     fn cancel_pending_probes(&self, inner: &mut DualPathRaceInner) {
+        inner.physical_replies.clear();
         for tx_id in inner.pending_tx_ids.drain(..) {
             self.hybrid_socket.cancel_oob_stun_probe(&tx_id);
         }
@@ -257,11 +315,12 @@ impl DualPathRaceController {
         inner.wave_seq = inner.wave_seq.wrapping_add(1);
         let seq = inner.wave_seq;
         let tok = self.resolve_probe_punch_token();
-        if let Some(tx_phys) = self
+        if let Some((tx_phys, response)) = self
             .hybrid_socket
             .fire_oob_physical_stun_probe(phys_dst, tok, seq)
         {
             inner.pending_tx_ids.push(tx_phys);
+            inner.physical_replies.push(response);
         }
         if let Some(tx_tun) = self
             .hybrid_socket
@@ -278,11 +337,16 @@ impl DualPathRaceController {
             let won = matches!(handle.run_breakout_inner(false, false).await, Ok(Some(_)));
             if let Some(race) = weak.upgrade() {
                 let mut inner = race.inner.lock().unwrap();
-                if won {
+                let generation = race.handover_gen.load(Ordering::Acquire);
+                // A successful adoption increments the generation itself.
+                // An older attempt finishing on a replacement link cannot
+                // reset its retry deadline or count as a failure there.
+                if won && generation == handle.initial_generation.wrapping_add(1) {
                     inner.missed_attempts = 0;
                     inner.next_breakout_allowed_ns = 0;
-                } else if race.connection.close_reason().is_none() {
-                    // A failed race must not leave the session permanently on relay.
+                } else if !won && generation == handle.initial_generation
+                    && race.connection.close_reason().is_none() && race.allows_breakout()
+                {
                     inner.note_miss(VibeHybridUdpSocket::now_mono_ns());
                 }
             }
@@ -309,21 +373,8 @@ impl DualPathRaceController {
             g.probed_phys_addr = None;
             g.waves_sent = 0;
             g.race_started_ns = 0;
-            match link {
-                Some((TransportLinkClass::PunchedP2p | TransportLinkClass::DirectPhysical, _)) => {
-                    g.observed_direct_overlay = true;
-                    g.missed_attempts = 0;
-                    g.next_breakout_allowed_ns = 0;
-                    return;
-                }
-                Some((TransportLinkClass::MeteredRelay { .. }, _)) => {
-                    if std::mem::take(&mut g.observed_direct_overlay) {
-                        g.next_breakout_allowed_ns = now_ns + REBREAKOUT_BASE_BACKOFF_MS * 1_000_000;
-                    }
-                }
-                None => return,
-            }
-            if g.next_breakout_allowed_ns == 0 || now_ns < g.next_breakout_allowed_ns {
+            if !g.observe_overlay(link.map(|(class, _)| class), now_ns,
+                    self.breakout_in_flight.load(Ordering::Acquire)) {
                 return;
             }
             if self.breakout_in_flight.compare_exchange(false, true, Ordering::AcqRel, Ordering::Acquire).is_err() {
@@ -384,13 +435,21 @@ impl DualPathRaceController {
                 self.cancel_pending_probes(&mut g);
                 g.probed_phys_addr = Some(active_phys);
                 g.physical_entered_ns = now_ns;
+                g.round_trip = RoundTripProgress::default();
                 g.hint_refreshed_ns = now_ns;
                 g.race_started_ns = 0;
                 g.last_wave_sent_ns = 0;
                 g.waves_sent = 0;
             }
+            let replied = g.physical_replies.iter_mut().any(|rx| rx.try_recv().is_ok());
+            if replied || g.waves_sent > 0 || g.round_trip.sampled_ns == 0
+                || now_ns.saturating_sub(g.round_trip.sampled_ns) >= DUAL_RACE_MONITOR_TICK.as_nanos() as u64
+            {
+                g.round_trip.observe(now_ns, self.connection.stats().frame_rx.acks, replied);
+            }
             let last_phys_ns = self.hybrid_socket.last_physical_rx_ns();
-            let silent_ms = now_ns.saturating_sub(last_phys_ns) / 1_000_000;
+            let rx_silence_ms = now_ns.saturating_sub(last_phys_ns) / 1_000_000;
+            let silent_ms = rx_silence_ms.max(g.round_trip.unanswered_ms(now_ns));
             if now_ns.saturating_sub(g.physical_entered_ns) >= BREAKOUT_STABLE_RESET_NS
                 && silent_ms < timing.first_ms
             {
@@ -413,6 +472,11 @@ impl DualPathRaceController {
             if g.waves_sent == 0 {
                 g.race_started_ns = now_ns;
                 g.waves_sent = 1;
+                // Also ask QUIC for an ACK if only the uplink is suspect.
+                // A path that filters out-of-band probes may still carry QUIC.
+                if rx_silence_ms < timing.first_ms {
+                    let _ = self.connection.send_datagram(bytes::Bytes::new());
+                }
                 self.fire_simultaneous_dual_probes(&mut g, active_phys, peer_id, now_ns);
                 return;
             }
@@ -561,6 +625,25 @@ impl DualPathRaceController {
 }
 
 #[test]
+fn arriving_downlink_tail_does_not_confirm_a_broken_uplink() {
+    let mut progress = RoundTripProgress::default();
+    let ms = 1_000_000;
+    progress.observe(50 * ms, 83, false);
+    progress.observe(82 * ms, 84, false);
+    // Retransmissions arrive every tick, but the host cannot hear the client.
+    for now in (114..=306).step_by(32) {
+        progress.observe(now * ms, 84, false);
+    }
+    let timing = ProbeTiming::for_rtt(Duration::from_millis(8));
+    assert!(progress.unanswered_ms(306 * ms) >= timing.cutover_ms);
+    progress.observe(307 * ms, 84, true);
+    assert_eq!(progress.unanswered_ms(307 * ms), 0);
+    progress.observe(400 * ms, 85, false);
+    assert_eq!(progress.unanswered_ms(445 * ms), 45);
+    assert!(progress.unanswered_ms(445 * ms) < timing.first_ms);
+}
+
+#[test]
 fn low_latency_cutover_is_quick_but_slow_links_get_two_round_trips() {
     let fast = ProbeTiming::for_rtt(Duration::from_millis(12));
     let slow = ProbeTiming::for_rtt(Duration::from_millis(150));
@@ -571,4 +654,28 @@ fn low_latency_cutover_is_quick_but_slow_links_get_two_round_trips() {
         inner.note_miss(15);
         assert_eq!(inner.next_breakout_allowed_ns, 15 + wait * 1_000_000);
     }
+}
+
+#[test]
+fn delayed_relay_discovery_arms_once_and_never_replaces_a_punched_path() {
+    let mut state = DualPathRaceInner::default();
+    let relay = Some(TransportLinkClass::MeteredRelay { ceiling_kbps: None });
+    let udp = Some(TransportLinkClass::PunchedP2p);
+    assert!(!state.observe_overlay(None, 0, false));
+    assert!(!state.observe_overlay(relay, 10, false));
+    assert!(!state.observe_overlay(relay, 300_000_010, false));
+    assert!(state.observe_overlay(relay, 350_000_010, false));
+    state.note_miss(350_000_010);
+    assert!(!state.observe_overlay(None, 500_000_010, false));
+    assert!(!state.observe_overlay(relay, 950_000_010, false));
+    assert!(state.observe_overlay(relay, 1_350_000_010, false));
+    assert!(!state.observe_overlay(udp, 1_360_000_010, false));
+    assert!(!state.observe_overlay(udp, 2_360_000_010, false));
+    assert!(!state.observe_overlay(relay, 3_000_000_010, false));
+    assert!(state.observe_overlay(relay, 3_350_000_010, false));
+    assert!(!state.observe_overlay(relay, 4_000_000_010, true));
+    let mut replacement = DualPathRaceInner::default();
+    assert!(!replacement.observe_overlay(relay, 0, true));
+    assert!(!replacement.observe_overlay(relay, 10, false));
+    assert!(replacement.observe_overlay(relay, 350_000_010, false));
 }

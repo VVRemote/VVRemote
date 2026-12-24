@@ -51,6 +51,7 @@ public final class EasyTierDiagnosticContributor {
                         (loadErr != null && !loadErr.isEmpty()) ? loadErr : "JNI");
         String runState = context.getString(!snapshot.running ? R.string.easytier_state_stopped
                 : !snapshot.peers.isEmpty() ? R.string.easytier_state_running
+                : snapshot.routeSyncStalled ? R.string.mesh_sync_stalled
                 : snapshot.routeSyncPending ? R.string.mesh_sync_pending
                 : snapshot.bootstrapConnected ? R.string.mesh_no_remote_device : R.string.vibe_mesh_status_connecting);
         String modeState = context.getString(controller.isRelayOnlyOnce()

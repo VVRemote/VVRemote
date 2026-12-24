@@ -15,14 +15,16 @@ import java.util.function.Supplier;
 /** Last resort for a connected bootstrap that still hasn't advertised any
  * route after the native connector has had time for its own socket retry. */
 final class MeshRouteRecovery {
-    private static final long[] WAITS_MS = {45_000L, 120_000L};
+    private static final long[] WAITS_MS = {45_000L, 120_000L, 300_000L};
     private static final long MAX_SAMPLE_GAP_MS = 15_000L;
     private long since = -1, last = -1;
     private int attempts;
     private String localIp = "";
 
     boolean due(long now, EasyTierPeerInspector.NetworkSnapshot snap, boolean busy) {
-        if (busy || snap == null || !snap.running || !snap.peers.isEmpty()
+        // Native recovery repairs the affected seed without changing the
+        // node ID. Never run the whole-instance fallback on top of it.
+        if (busy || snap == null || snap.routeRetryManaged || !snap.running || !snap.peers.isEmpty()
                 || (snap.bootstrapConnected && !snap.routeSyncPending)) {
             since = last = -1;
             if (snap != null && (!snap.peers.isEmpty() || (snap.running && snap.bootstrapConnected
@@ -31,14 +33,15 @@ final class MeshRouteRecovery {
         }
         // A brief transport reconnect may straddle a sample. Do not count
         // time spent asleep, or carry an old join's deadline into a new one.
-        if (!snap.routeSyncPending || attempts == WAITS_MS.length) return false;
+        if (!snap.routeSyncPending) return false;
         if (last < 0 || now < last || now - last > MAX_SAMPLE_GAP_MS || !localIp.equals(snap.localVirtualIpv4)) {
             since = now;
             localIp = snap.localVirtualIpv4;
         }
         last = now;
         if (now - since < WAITS_MS[attempts]) return false;
-        attempts++;
+        // A fallback-only transport may recover after a prolonged outage.
+        attempts = Math.min(attempts + 1, WAITS_MS.length - 1);
         since = last = -1;
         return true;
     }

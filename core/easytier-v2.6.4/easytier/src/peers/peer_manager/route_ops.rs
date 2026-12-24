@@ -210,7 +210,7 @@ impl PeerManager {
     }
 
     pub(super) fn check_p2p_only_before_send(&self, dst_peer_id: PeerId) -> Result<(), Error> {
-        if self.global_ctx.p2p_only() && !self.peers.has_peer(dst_peer_id) {
+        if self.global_ctx.p2p_only() && !self.peers.has_live_peer(dst_peer_id) {
             return Err(Error::RouteError(None));
         }
         Ok(())

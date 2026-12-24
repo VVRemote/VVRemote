@@ -11,6 +11,18 @@ public class MeshRouteRecoveryTest {
                 + (device ? "{\"route_kind\":\"Relay\",\"virtual_ipv4\":\"10.144.8.2\"}" : "") + "]}}","fixture");
     }
 
+    @Test public void nativeRetriesNeverCompeteWithTheWholeInstanceRejoin() {
+        var managed = EasyTierPeerInspector.parse("{\"fixture\":{\"running\":true,"
+                + "\"bootstrap_connected\":true,\"route_sync_pending\":true,\"route_sync_stalled\":true,"
+                + "\"route_retry_managed\":true,\"reachable_peers\":[]}}", "fixture");
+        assertTrue(managed.routeSyncStalled);
+        assertTrue(managed.routeRetryManaged);
+        for (long t = 0; t <= 600_000; t += 5000) {
+            var current = t % 65_000 == 0 ? snapshot(false, false, false) : managed;
+            assertFalse(state.due(t, current, false));
+        }
+    }
+
     @Test public void establishedServerWithNoRouteEventuallyRejoinsButNotContinuously() {
         var pending = snapshot(true,true,false);
         var reconnect = snapshot(false,false,false);
@@ -19,10 +31,13 @@ public class MeshRouteRecoveryTest {
         assertTrue(state.due(45000,pending,false));
         for (long t=50000; t<170000; t+=5000) assertFalse(state.due(t,pending,false));
         assertTrue(state.due(170000,pending,false));
-        for (long t=175000; t<=600000; t+=5000) assertFalse(state.due(t,pending,false));
-        assertFalse(state.due(605000,snapshot(true,false,true),false));
-        for (long t=610000; t<655000; t+=5000) assertFalse(state.due(t,pending,false));
-        assertTrue(state.due(655000,pending,false));
+        for (long t=175000; t<475000; t+=5000) assertFalse(state.due(t,pending,false));
+        assertTrue(state.due(475000,pending,false));
+        for (long t=480000; t<780000; t+=5000) assertFalse(state.due(t,pending,false));
+        assertTrue(state.due(780000,pending,false));
+        assertFalse(state.due(785000,snapshot(true,false,true),false));
+        for (long t=790000; t<835000; t+=5000) assertFalse(state.due(t,pending,false));
+        assertTrue(state.due(835000,pending,false));
     }
 
     @Test public void activeStreamsAndSuspendedProcessesNeverUseAStaleDeadline() {

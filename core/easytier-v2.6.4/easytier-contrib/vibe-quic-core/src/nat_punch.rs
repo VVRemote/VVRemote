@@ -152,9 +152,16 @@ pub struct CachedDirectEntry {
 const ROUTE_HINT_TTL: Duration = Duration::from_secs(45);
 const ROUTE_HINT_CAPACITY: usize = 64;
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct RouteSnapshot {
+    refreshed: Instant,
+    network: u64,
+    pub entry: CachedDirectEntry,
+}
+
 #[derive(Debug, Default)]
 pub struct CachedDirectRouteHint {
-    entries: Mutex<HashMap<[u8; 32], (Instant, u64, CachedDirectEntry)>>,
+    entries: Mutex<HashMap<[u8; 32], RouteSnapshot>>,
 }
 
 impl CachedDirectRouteHint {
@@ -175,17 +182,18 @@ impl CachedDirectRouteHint {
         }
         let Ok(mut map) = self.entries.lock() else { return false };
         let now = Instant::now();
-        map.retain(|_, (at, _, _)| now.saturating_duration_since(*at) < ROUTE_HINT_TTL);
+        map.retain(|_, route| now.saturating_duration_since(route.refreshed) < ROUTE_HINT_TTL);
         if map.len() >= ROUTE_HINT_CAPACITY && !map.contains_key(&peer)
-            && let Some(old) = map.iter().min_by_key(|(_, (at, _, _))| *at).map(|(id, _)| *id) {
+            && let Some(old) = map.iter().min_by_key(|(_, route)| route.refreshed).map(|(id, _)| *id) {
             map.remove(&old);
         }
-        map.insert(peer, (now, network, CachedDirectEntry {
+        let entry = CachedDirectEntry {
             winning_addr: candidate.addr,
             kind: candidate.kind,
             rtt_us: rtt_us.max(1),
             verified_at_ms: now_ms,
-        }));
+        };
+        map.insert(peer, RouteSnapshot { refreshed: now, network, entry });
         true
     }
 
@@ -194,20 +202,32 @@ impl CachedDirectRouteHint {
     }
 
     pub(crate) fn on_network(&self, peer: &[u8; 32], network: u64) -> Option<CachedDirectEntry> {
+        self.probe_snapshot(peer, network).map(|route| route.entry)
+    }
+
+    pub(crate) fn probe_snapshot(&self, peer: &[u8; 32], network: u64) -> Option<RouteSnapshot> {
         let mut map = self.entries.lock().ok()?;
-        let &(at, scope, entry) = map.get(peer)?;
-        if at.elapsed() >= ROUTE_HINT_TTL {
+        let route = *map.get(peer)?;
+        if route.refreshed.elapsed() >= ROUTE_HINT_TTL {
             map.remove(peer);
             return None;
         }
-        (scope == network).then_some(entry)
+        (route.network == network).then_some(route)
+    }
+
+    // A failed probe may outlive its session. Only discard the exact route
+    // it tested, including its freshness, under the same lock as the check.
+    pub(crate) fn discard_failed_probe(&self, peer: &[u8; 32], probed: RouteSnapshot) {
+        if let Ok(mut map) = self.entries.lock() && map.get(peer) == Some(&probed) {
+            map.remove(peer);
+        }
     }
 
     pub(crate) fn touch_active_route(&self, peer: &[u8; 32], addr: SocketAddr) {
         if let Ok(mut map) = self.entries.lock()
-            && let Some((at, _, entry)) = map.get_mut(peer)
-            && entry.winning_addr == addr && at.elapsed() < ROUTE_HINT_TTL {
-            *at = Instant::now();
+            && let Some(route) = map.get_mut(peer)
+            && route.entry.winning_addr == addr && route.refreshed.elapsed() < ROUTE_HINT_TTL {
+            route.refreshed = Instant::now();
         }
     }
 
@@ -227,8 +247,29 @@ fn direct_route_hints_are_short_lived_and_network_scoped() {
     assert!(cache.on_network(&[1; 32], 8).is_none());
     assert!(cache.on_network(&[2; 32], 7).is_none());
     assert_eq!(cache.on_network(&[1; 32], 7).unwrap().winning_addr, candidate.addr);
-    cache.entries.lock().unwrap().get_mut(&[1; 32]).unwrap().0 -= ROUTE_HINT_TTL;
+    cache.entries.lock().unwrap().get_mut(&[1; 32]).unwrap().refreshed -= ROUTE_HINT_TTL;
     assert!(cache.on_network(&[1; 32], 7).is_none());
+}
+
+#[test]
+fn timed_out_probe_only_retires_the_route_it_actually_checked() {
+    let cache = CachedDirectRouteHint::new();
+    let peer = [7; 32];
+    let cand = DirectCandidate {
+        addr: "192.168.1.72:47999".parse().unwrap(),
+        kind: CandidateKind::LanDirect, route_cost: 0, probe_budget_ms: 80,
+    };
+    assert!(cache.remember(peer, cand, 900, 1, 7));
+    let old = cache.probe_snapshot(&peer, 7).unwrap();
+    assert!(cache.remember(peer, cand, 900, 1, 8));
+    cache.discard_failed_probe(&peer, old);
+    let current = cache.probe_snapshot(&peer, 8).unwrap();
+    assert!(cache.remember(peer, cand, 500, 2, 8));
+    cache.discard_failed_probe(&peer, current);
+    let refreshed = cache.probe_snapshot(&peer, 8).unwrap();
+    assert_eq!(refreshed.entry.rtt_us, 500);
+    cache.discard_failed_probe(&peer, refreshed);
+    assert!(cache.on_network(&peer, 8).is_none());
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

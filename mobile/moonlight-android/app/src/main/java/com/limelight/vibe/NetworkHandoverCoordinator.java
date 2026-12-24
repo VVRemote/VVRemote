@@ -77,12 +77,14 @@ public final class NetworkHandoverCoordinator {
 
     private final Object stateLock = new Object();
     private final AtomicInteger handoverEpoch = new AtomicInteger(0);
+    @Nullable private SessionHandover sessionUpdates;
 
     private boolean active = false;
     private boolean baselineSeeded = false;
     private long committedNetworkHandle = 0L;
     private boolean committedCellularOrMetered = false;
     private long pendingCandidateHandle = 0L;
+    private long pendingSession;
     private boolean pendingCandidateCellular = false;
     @Nullable
     private String[] pendingDnsServers = null;
@@ -90,6 +92,14 @@ public final class NetworkHandoverCoordinator {
     private ScheduledFuture<?> pendingDebounceTask = null;
     @Nullable
     private ConnectivityManager.NetworkCallback registeredCallback = null;
+
+    public NetworkHandoverCoordinator(
+            @NonNull Context context, @NonNull LongSupplier client, @NonNull Supplier<String> endpoint,
+            @Nullable Runnable onComplete, @Nullable VibeSessionCoordinator session
+    ) {
+        this(context, client, endpoint, onComplete);
+        sessionUpdates = session == null ? null : session.handovers;
+    }
 
     public NetworkHandoverCoordinator(
             @NonNull Context context,
@@ -410,16 +420,18 @@ public final class NetworkHandoverCoordinator {
                 pendingDnsServers = null;
                 return;
             }
-            if (pendingDebounceTask != null) {
-                pendingDebounceTask.cancel(false);
-                pendingDebounceTask = null;
-            }
+            long observedHandle = vspClientHandleSupplier.getAsLong();
+            boolean sameCandidate = pendingCandidateHandle == canonical && pendingSession == observedHandle;
+            if (!sameCandidate) pendingDnsServers = null;
+            if (dnsServers != null && dnsServers.length > 0) pendingDnsServers = dnsServers.clone();
+            // NetworkCapabilities and LinkProperties can repeat faster than
+            // the debounce period. Keep the first deadline and latest DNS.
+            if (sameCandidate && pendingCandidateCellular == effectiveCellular && pendingDebounceTask != null)
+                return;
+            if (pendingDebounceTask != null) pendingDebounceTask.cancel(false);
+            pendingSession = observedHandle;
             pendingCandidateHandle = canonical;
             pendingCandidateCellular = effectiveCellular;
-            if (dnsServers != null && dnsServers.length > 0) {
-                pendingDnsServers = dnsServers;
-            }
-            long observedHandle = vspClientHandleSupplier.getAsLong();
             VspStreamRoute prior = observedHandle > 0 ? backend.snapshot(observedHandle) : null;
             pendingDebounceTask = worker.schedule(
                     () -> executeDebouncedHandover(canonical, observedHandle, prior),
@@ -435,6 +447,7 @@ public final class NetworkHandoverCoordinator {
         synchronized (stateLock) {
             if (!active
                     || pendingCandidateHandle != expectedCanonicalHandle
+                    || pendingSession != observedHandle
                     || expectedCanonicalHandle == 0L
                     || (expectedCanonicalHandle == committedNetworkHandle
                             && pendingCandidateCellular == committedCellularOrMetered)) {
@@ -460,7 +473,7 @@ public final class NetworkHandoverCoordinator {
         }
         // Changing the tablet's cellular/Wi-Fi uplink does not invalidate
         // a functioning hotspot downlink. Preserve the socket, epoch and IDR.
-        if (observedHandle > 0 && vspClientHandleSupplier.getAsLong() != observedHandle) return;
+        if (vspClientHandleSupplier.getAsLong() != observedHandle) return;
         if (prior != null) {
             VspStreamRoute current = backend.snapshot(observedHandle);
             if (VspStreamRoute.stillReceivingOnLan(prior, current)) return;
@@ -472,6 +485,8 @@ public final class NetworkHandoverCoordinator {
 
         // Step 2: Resolve direct/fallback endpoint, then re-verify active + live VSP handle so a
         // session closed mid-probe never receives a stale notifyVspPathHandover call!
+        SessionHandover updates = sessionUpdates;
+        int ticket = updates == null ? 0 : updates.begin();
         String endpoint = serverEndpointSupplier.get();
         synchronized (stateLock) {
             if (!active || committedNetworkHandle != expectedCanonicalHandle || pendingCandidateHandle != 0L) {
@@ -479,8 +494,8 @@ public final class NetworkHandoverCoordinator {
             }
         }
         long vspHandle = vspClientHandleSupplier.getAsLong();
-        if (observedHandle > 0L && vspHandle != observedHandle) return;
-        epoch = handoverEpoch.incrementAndGet();
+        if (vspHandle != observedHandle || (updates != null && !updates.current(vspHandle, ticket))) return;
+        epoch = updates == null ? handoverEpoch.incrementAndGet() : ticket;
         long hintedHandle = VibeNetworkPolicy.encodeHintedNetworkHandle(
                 expectedCanonicalHandle, isCellularSnapshot);
         int result = backend.notifyVspPathHandover(
@@ -499,6 +514,11 @@ public final class NetworkHandoverCoordinator {
                 committedNetworkHandle = 0L;
                 return;
             }
+        }
+        if (vspClientHandleSupplier.getAsLong() != vspHandle) return;
+        if (updates != null) {
+            if (!updates.accepted(vspHandle, ticket, endpoint)) return;
+            handoverEpoch.set(ticket);
         }
         backend.onHandoverCompleted(expectedCanonicalHandle, epoch);
     }

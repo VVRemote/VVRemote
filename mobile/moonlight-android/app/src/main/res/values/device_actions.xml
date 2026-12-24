@@ -16,6 +16,8 @@
     <string name="mesh_server_active">Bootstrap connected</string>
     <string name="mesh_group_count">%1$d servers · %2$d remote devices</string>
     <string name="mesh_sync_pending">Server connected. Syncing device routes…</string>
+    <string name="mesh_route_timeout">Route timeout</string>
+    <string name="mesh_sync_stalled">Server connected, but routes have not synced. Retrying automatically.</string>
     <string name="mesh_route_wait">Waiting for route</string>
     <string name="mesh_server_wait">Connecting to server</string>
     <string name="mesh_direct_wait">Waiting for P2P</string>

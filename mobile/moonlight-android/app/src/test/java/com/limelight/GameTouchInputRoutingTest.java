@@ -606,6 +606,18 @@ public class GameTouchInputRoutingTest {
         assertEquals(7, live.getCurrentCursorKind());
     }
 
+    @Test public void hostCompositedVideoNeverGetsASecondPointerWhileWaitingForOverlay() {
+        game.prefConfig.enableVspLocalHwCursor = false;
+        var row = showMouse(false);
+        View fallback = ((ViewGroup) row.getParent()).getChildAt(0);
+        assertEquals(View.GONE, fallback.getVisibility());
+        padMotion(InputDevice.SOURCE_TOUCHPAD, MotionEvent.ACTION_HOVER_MOVE, MotionEvent.TOOL_TYPE_MOUSE, 3, 4, 0);
+        key(row.getChildAt(0), MotionEvent.ACTION_DOWN, 10, 10);
+        key(row.getChildAt(0), MotionEvent.ACTION_UP, 10, 10);
+        assertEquals(View.GONE, fallback.getVisibility());
+        assertEquals(View.VISIBLE, row.getVisibility());
+    }
+
     @Test public void touchpadDoesNotLeaveAnIndependentArrowAboveTheSession() {
         var row = showMouse(false);
         View fallback = ((ViewGroup) row.getParent()).getChildAt(0);

@@ -70,7 +70,11 @@ pub(crate) struct InboundVspQueue {
 
 impl InboundVspQueue {
     pub(crate) fn has_client(&self) -> bool {
-        self.active_client_subs.load(Ordering::Acquire) != 0
+        // A physical LAN status query opens a subscriber before resolving
+        // its destination. Only a subscriber bound to an overlay peer uses it.
+        self.active_client_subs.load(Ordering::Acquire) != 0 &&
+            self.client_subs.lock().unwrap_or_else(|p| p.into_inner())
+                .iter().any(|sub| !sub.closed && sub.peer_id != 0)
     }
 
     pub fn new() -> Self {
@@ -619,6 +623,19 @@ mod scheduler_tests {
 
     fn insert(q: &mut VideoQueues, dst: u32, relay: bool, now: Instant, seq: u8) -> u64 {
         q.push(dst, relay, now, build_vsp_zc_packet(1, dst, 1, &[seq]))
+    }
+
+    #[test]
+    fn unbound_status_subscriber_does_not_suppress_seed_recovery() {
+        let queue = InboundVspQueue::new();
+        let idle = queue.open_client_sub();
+        assert!(!queue.has_client());
+        let active = queue.open_client_sub();
+        queue.bind_client_sub_peer(active, 27);
+        assert!(queue.has_client());
+        queue.close_client_sub(active);
+        assert!(!queue.has_client());
+        queue.close_client_sub(idle);
     }
 
     #[test]

@@ -387,7 +387,8 @@ public class EasyTierSettingsActivity extends AppCompatActivity
                 statusSubtitle.setText(getString(R.string.vibe_mesh_status_connected_format, vip));
                 statusSubtitle.setTextColor(ContextCompat.getColor(this, R.color.vibe_secondary));
             } else if (snap != null && snap.running && snap.bootstrapConnected) {
-                statusSubtitle.setText(snap.routeSyncPending ? R.string.mesh_sync_pending
+                statusSubtitle.setText(snap.routeSyncStalled ? R.string.mesh_sync_stalled
+                        : snap.routeSyncPending ? R.string.mesh_sync_pending
                         : R.string.mesh_no_remote_device);
                 statusSubtitle.setTextColor(ContextCompat.getColor(this, R.color.vibe_tertiary));
             } else if (snap != null && !snap.errorMsg.isEmpty()) {
@@ -419,7 +420,8 @@ public class EasyTierSettingsActivity extends AppCompatActivity
         if (showProbeToast && snap != null) {
             Toast.makeText(
                     this,
-                    snap.routeSyncPending && snap.peers.isEmpty() ? getString(R.string.mesh_sync_pending)
+                    snap.routeSyncStalled ? getString(R.string.mesh_sync_stalled)
+                            : snap.routeSyncPending ? getString(R.string.mesh_sync_pending)
                             : getString(R.string.vibe_mesh_probe_done_format, snap.peers.size()),
                     Toast.LENGTH_SHORT
             ).show();

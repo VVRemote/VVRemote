@@ -62,6 +62,12 @@ public class ComputerMeshRoutesTest {
         assertEquals(R.string.mesh_server_wait,PcGridAdapter.resolveRouteDisplaySpec(d)[0]);
         assertTrue(ComputerMeshRoutes.apply(d,routing,0,false,true));
         assertEquals(R.string.mesh_route_wait,PcGridAdapter.resolveRouteDisplaySpec(d)[0]);
+        var stalled = EasyTierPeerInspector.parse("{\"fixture\":{\"running\":true,\"bootstrap_connected\":true,"
+                + "\"route_sync_pending\":true,\"route_sync_stalled\":true,\"reachable_peers\":[]}}","fixture");
+        assertTrue(ComputerMeshRoutes.apply(d,stalled,0,false,true));
+        assertEquals(R.string.mesh_route_timeout,PcGridAdapter.resolveRouteDisplaySpec(d)[0]);
+        assertFalse(ComputerMeshRoutes.apply(d,stalled,0,false,true));
+        assertEquals(ComputerDetails.State.OFFLINE,d.state);
         assertTrue(ComputerMeshRoutes.apply(d,live(),2,false,false));
         assertEquals(R.string.vibe_route_relay,PcGridAdapter.resolveRouteDisplaySpec(d)[0]);
         assertEquals(ComputerDetails.State.OFFLINE,d.state);

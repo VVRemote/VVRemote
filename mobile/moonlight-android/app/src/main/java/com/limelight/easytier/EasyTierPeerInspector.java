@@ -77,6 +77,8 @@ public final class EasyTierPeerInspector {
         public final boolean running;
         public final boolean bootstrapConnected;
         public final boolean routeSyncPending;
+        public final boolean routeSyncStalled;
+        public final boolean routeRetryManaged;
         public final double bootstrapRttMs;
         public final InstancePresence presence;
         public final String localVirtualIpv4;
@@ -136,16 +138,20 @@ public final class EasyTierPeerInspector {
                 @Nullable String stunNatType
         ) {
             this(running, bootstrapConnected, presence, localVirtualIpv4, peers, errorMsg, stunNatType,
-                    false, -1.0);
+                    false, false, false, -1.0);
         }
 
         private NetworkSnapshot(boolean running, boolean bootstrapConnected,
                                 @NonNull InstancePresence presence, String localVirtualIpv4,
                                 List<PeerSnapshot> peers, @Nullable String errorMsg, @Nullable String stunNatType,
-                                boolean routeSyncPending, double bootstrapRttMs) {
+                                boolean routeSyncPending, boolean routeSyncStalled,
+                                boolean routeRetryManaged, double bootstrapRttMs) {
             this.running = running;
             this.bootstrapConnected = bootstrapConnected;
-            this.routeSyncPending = running && bootstrapConnected && routeSyncPending;
+            this.routeSyncPending = running && bootstrapConnected && routeSyncPending
+                    && (peers == null || peers.isEmpty());
+            this.routeSyncStalled = this.routeSyncPending && routeSyncStalled;
+            this.routeRetryManaged = this.routeSyncPending && routeRetryManaged;
             this.bootstrapRttMs = running && bootstrapConnected && bootstrapRttMs > 0 ? bootstrapRttMs : -1.0;
             this.presence = presence;
             this.localVirtualIpv4 = localVirtualIpv4 == null ? "" : localVirtualIpv4;
@@ -231,6 +237,8 @@ public final class EasyTierPeerInspector {
                 return new NetworkSnapshot(
                         running, bootstrapConnected, presence, localIp, rawPipePeers, errorMsg, natType,
                         JsonNullSafe.optBoolean(instanceObj, "route_sync_pending", false),
+                        JsonNullSafe.optBoolean(instanceObj, "route_sync_stalled", false),
+                        JsonNullSafe.optBoolean(instanceObj, "route_retry_managed", false),
                         JsonNullSafe.optNonNegativeDouble(instanceObj, "bootstrap_rtt_us", 0.0) / 1000.0);
             }
 

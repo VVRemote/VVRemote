@@ -16,6 +16,8 @@
     <string name="mesh_server_active">引导连接已建立</string>
     <string name="mesh_group_count">%1$d 台服务器 · %2$d 台远端设备</string>
     <string name="mesh_sync_pending">已连上服务器，正在同步设备路由</string>
+    <string name="mesh_route_timeout">路由超时</string>
+    <string name="mesh_sync_stalled">已连上服务器，未收到设备路由，正在自动重试</string>
     <string name="mesh_route_wait">等待路由</string>
     <string name="mesh_server_wait">连接服务器</string>
     <string name="mesh_direct_wait">等待直连</string>

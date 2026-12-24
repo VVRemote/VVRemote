@@ -7,7 +7,7 @@
 mod connector;
 mod socket_df;
 mod socket_io;
-pub(crate) use socket_df::configure_udp_socket_df;
+pub use socket_df::configure_udp_socket_df;
 #[cfg(test)]
 mod tests;
 

@@ -71,7 +71,7 @@ public class ComputerDetails {
     public X509Certificate serverCert;
 
     // Transient attributes
-    public enum MeshStage { NONE, SERVER, ROUTES, DIRECT, VERIFYING }
+    public enum MeshStage { NONE, SERVER, ROUTES, DIRECT, VERIFYING, ROUTE_TIMEOUT }
     public MeshStage meshStage = MeshStage.NONE;
     public int meshRouteCost;
     public State state;

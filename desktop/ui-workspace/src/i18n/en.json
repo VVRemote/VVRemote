@@ -254,6 +254,7 @@
   "diagnostics.servers": "· Servers",
   "diagnostics.stopped": "Host disabled",
   "diagnostics.summary": "Local {0}:{1} · {2} · Mesh {3}",
+  "diagnostics.routeTimeout": "The server is connected but device routes have not synced. Retrying automatically.",
   "diagnostics.syncing": "Connected to server. Syncing routes…",
   "diagnostics.systemChecks": "System checks",
   "diagnostics.test": "Test",

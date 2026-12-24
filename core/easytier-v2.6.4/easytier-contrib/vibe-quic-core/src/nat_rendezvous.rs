@@ -565,8 +565,8 @@ impl VibeQuicClient {
             .is_some()
     }
 
-    /// Spawns a non-blocking background physical-NIC `VP01` breakout task whenever this session
-    /// is running over the global `default_client_tunnel()` (EasyTier Relay or EasyTier P2P).
+    /// Attempt native UDP only while the negotiated stream is using a relay.
+    /// A working EasyTier direct route is already a successful path.
     pub fn spawn_overlay_physical_breakout_if_needed(&self) {
         if !self.dual_path_race.allows_breakout()
             || !crate::transport_ula::default_client_tunnel().is_some_and(|pipe| pipe.allows_physical_breakout())
@@ -642,8 +642,17 @@ pub(crate) struct ClientBreakoutHandle {
     pub breakout_in_flight: Arc<AtomicBool>,
 }
 
+pub(crate) fn route_hint_scope(physical_if_index: Option<u32>, hint: u64) -> u64 {
+    use std::hash::{Hash, Hasher};
+    let mut ips = enumerate_local_lan_ipv4s();
+    ips.sort_unstable();
+    let mut scope = std::hash::DefaultHasher::new();
+    (physical_if_index, hint, ips).hash(&mut scope);
+    scope.finish().max(1)
+}
+
 impl ClientBreakoutHandle {
-    fn from_client(c: &VibeQuicClient) -> Self {
+    pub(crate) fn from_client(c: &VibeQuicClient) -> Self {
         Self {
             endpoint: c.endpoint.clone(),
             hybrid_socket: c.hybrid_socket.clone(),
@@ -711,14 +720,8 @@ impl ClientBreakoutHandle {
                 & crate::net_policy::VspMigrationPolicy::NETWORK_HINT_CELLULAR_OR_METERED)
                 != 0;
         let hint = self.last_network_hint;
-        let network = tokio::task::spawn_blocking(move || {
-            use std::hash::{Hash, Hasher};
-            let mut ips = enumerate_local_lan_ipv4s();
-            ips.sort_unstable();
-            let mut scope = std::hash::DefaultHasher::new();
-            (physical_if_index, hint, ips).hash(&mut scope);
-            scope.finish().max(1)
-        }).await.map_err(|e| e.to_string())?;
+        let network = tokio::task::spawn_blocking(move || route_hint_scope(physical_if_index, hint))
+            .await.map_err(|e| e.to_string())?;
         if !self.path_is_current() { return Ok(None); }
 
         // A short interruption often leaves the old NAT mapping intact. Prove
@@ -726,9 +729,10 @@ impl ClientBreakoutHandle {
         let cache = &GLOBAL_BREAKOUT_COORDINATOR.route_cache;
         if !force_wave_punch
             && let Some(token) = self.warm_token
-            && let Some(h) = cache.on_network(&self.pinned_server_ed25519, network)
-            && (allow_loopback_direct || !h.winning_addr.ip().is_loopback())
+            && let Some(probed) = cache.probe_snapshot(&self.pinned_server_ed25519, network)
+            && (allow_loopback_direct || !probed.entry.winning_addr.ip().is_loopback())
         {
+            let h = probed.entry;
             let budget = Duration::from_micros(h.rtt_us.saturating_mul(3).clamp(40_000, 140_000));
             let started = Instant::now();
             if self.hybrid_socket.verify_recent_peer(h.winning_addr, token, budget).await {
@@ -740,7 +744,7 @@ impl ClientBreakoutHandle {
                 }, started.elapsed().as_micros() as u64, network);
                 return Ok(Some(h.winning_addr));
             }
-            cache.invalidate(&self.pinned_server_ed25519);
+            cache.discard_failed_probe(&self.pinned_server_ed25519, probed);
         }
         if !self.path_is_current() { return Ok(None); }
         let Some(punch_token) = generate_nonzero_punch_token() else { return Ok(None) };
@@ -899,7 +903,18 @@ impl ClientBreakoutHandle {
         Ok(Some(winner.remote_addr))
     }
 
-    fn cache_path(&self, candidate: DirectCandidate, rtt: u64, network: u64) {
+    pub(crate) fn cache_path(&self, candidate: DirectCandidate, rtt: u64, network: u64) {
+        // The control-stream notice is asynchronous. Recheck ownership after
+        // it completes, while serialized with all other route transitions.
+        let _transition = self.hybrid_socket.route_change.lock().unwrap();
+        if self.handover_gen.load(Ordering::Acquire) != self.initial_generation.wrapping_add(1)
+            || self.connection.close_reason().is_some()
+            || self.hybrid_socket.active_client_physical_peer().is_none_or(|active|
+                active.ip().to_canonical() != candidate.addr.ip().to_canonical()
+                    || active.port() != candidate.addr.port())
+        {
+            return;
+        }
         let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH)
             .map_or(1, |d| d.as_millis() as u64);
         GLOBAL_BREAKOUT_COORDINATOR.route_cache.remember(

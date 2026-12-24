@@ -231,7 +231,15 @@ fn test_sec_r3_01_peer_r4_01_single_owned_guard_select_conn_and_sync_drop_event(
             .unwrap();
         easytier::tokio::time::sleep(Duration::from_millis(20)).await;
 
+        // Closing a socket precedes the three-second map cleanup. In that
+        // interval the disconnected entry must not claim a direct route.
+        use easytier::peers::route_trait::NextHopPolicy;
+        assert!(peer_map.has_peer(30_003));
+        assert!(!peer_map.has_live_peer(30_003));
+        assert_eq!(peer_map.get_gateway_peer_id(30_003, NextHopPolicy::LeastHop).await, None);
         let hold_inflight = tracked.begin_inflight_conn_add();
+        assert!(peer_map.has_live_peer(30_003));
+        assert_eq!(peer_map.get_gateway_peer_id(30_003, NextHopPolicy::LeastHop).await, Some(30_003));
         peer_map.clean_peer_without_conn().await;
         assert!(peer_map.has_peer(30_003));
         drop(hold_inflight);

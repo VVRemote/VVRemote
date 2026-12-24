@@ -141,7 +141,7 @@ final class GameConnectionLifecycleHelper {
                         } catch (Throwable ignored) {
                         }
                     }
-                });
+                }, game.vibeSessionCoordinator);
         networkHandoverCoordinator.start();
         if (game.conn == null && game.timerHandler != null) game.timerHandler.postDelayed(routeSync, 900L);
     }

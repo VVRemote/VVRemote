@@ -13,11 +13,9 @@ import java.net.InetSocketAddress;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.HashSet;
-import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Locale;
-import java.util.Map;
 import java.util.Set;
 import java.util.concurrent.CompletionService;
 import java.util.concurrent.ExecutorCompletionService;
@@ -35,7 +33,6 @@ import java.util.concurrent.TimeUnit;
  */
 public final class VibeDirectRaceCoordinator {
 
-    private static final int MAX_ROUTE_CACHE_ENTRIES = 32;
 
     public enum CandidateTier {
         TIER_0_CACHED_DIRECT,
@@ -131,16 +128,9 @@ public final class VibeDirectRaceCoordinator {
     }
 
     @Nullable private final Context appContext;
-    private final Object cacheLock = new Object();
+    private final DirectRouteCache routes = new DirectRouteCache();
     private final Set<ExecutorService> activeRacePools = Collections.synchronizedSet(new HashSet<>(4));
     private volatile boolean cancelled = false;
-    private final Map<String, CachedDirectRouteHint> routeHintCache =
-            new LinkedHashMap<String, CachedDirectRouteHint>(MAX_ROUTE_CACHE_ENTRIES + 4, 0.75f, true) {
-                @Override
-                protected boolean removeEldestEntry(Map.Entry<String, CachedDirectRouteHint> eldest) {
-                    return size() > MAX_ROUTE_CACHE_ENTRIES;
-                }
-            };
     @NonNull private volatile DirectCandidateProber candidateProber = VibePhysicalNicStunProber.DEFAULT_PROBER;
 
     public VibeDirectRaceCoordinator(@Nullable Context context) {
@@ -242,9 +232,13 @@ public final class VibeDirectRaceCoordinator {
         long hintedHandle = nicSnapshot != null ? nicSnapshot.hintedNetworkHandle : 0L;
         if (cancelled || Thread.currentThread().isInterrupted()) return DirectRaceResult.allDirectFailed(hintedHandle);
         String netSig = nicSnapshot != null ? nicSnapshot.networkSignature : "default";
+        final DirectRouteCache.Attempt writer = routes.begin(serverEd25519Hex, netSig);
         List<DirectCandidate> candidates = buildOrderedDirectCandidates(
                 serverEd25519Hex, netSig, lanOrPublicIpv6Hosts, gatewayMappedWanHosts, vspQuicPort);
-        if (candidates.isEmpty()) return DirectRaceResult.allDirectFailed(hintedHandle);
+        if (candidates.isEmpty()) {
+            routes.finish(writer, false);
+            return DirectRaceResult.allDirectFailed(hintedHandle);
+        }
 
         final int timeoutMs = VibeProtocolConstants.clampStunProbeTimeoutMs(perProbeTimeoutMs);
         final DirectCandidateProber prober = this.candidateProber;
@@ -272,8 +266,8 @@ public final class VibeDirectRaceCoordinator {
                 if (done == null) break;
                 DirectRaceResult res = done.get();
                 if (!cancelled && res != null && res.directWon) {
-                    recordWinningDirectHint(serverEd25519Hex, netSig, res.winningEndpoint, res.winningTier, res.winningRttUs);
-                    return res;
+                    return routes.win(writer, serverEd25519Hex, res)
+                            ? res : DirectRaceResult.allDirectFailed(hintedHandle);
                 }
             }
         } catch (InterruptedException ie) {
@@ -283,31 +277,22 @@ public final class VibeDirectRaceCoordinator {
             for (Future<DirectRaceResult> f : futures) f.cancel(true);
             activeRacePools.remove(pool);
             pool.shutdownNow();
+            routes.finish(writer, !cancelled && !Thread.currentThread().isInterrupted());
         }
-        if (!cancelled) invalidateCachedDirectHint(serverEd25519Hex, netSig);
         return DirectRaceResult.allDirectFailed(hintedHandle);
     }
 
     @Nullable
     public CachedDirectRouteHint lookupCachedDirectHint(@NonNull String serverEd25519Hex, @NonNull String netSig) {
-        synchronized (cacheLock) { return routeHintCache.get(cacheKey(serverEd25519Hex, netSig)); }
+        return routes.get(serverEd25519Hex, netSig);
     }
 
     public void recordWinningDirectHint(@NonNull String serverEd25519Hex, @NonNull String netSig,
             @NonNull String endpoint, @NonNull CandidateTier tier, long rttUs) {
-        if (endpoint.isEmpty() || !VibeEd25519IdentityManager.isValidHex64(serverEd25519Hex.trim())) return;
-        synchronized (cacheLock) {
-            routeHintCache.put(cacheKey(serverEd25519Hex, netSig),
-                    new CachedDirectRouteHint(endpoint, tier, rttUs, System.currentTimeMillis()));
-        }
+        routes.put(serverEd25519Hex, netSig, endpoint, tier, rttUs);
     }
 
     public void invalidateCachedDirectHint(@NonNull String serverEd25519Hex, @NonNull String netSig) {
-        synchronized (cacheLock) { routeHintCache.remove(cacheKey(serverEd25519Hex, netSig)); }
-    }
-
-    @NonNull
-    private static String cacheKey(@NonNull String serverEd25519Hex, @NonNull String netSig) {
-        return serverEd25519Hex.trim().toLowerCase(Locale.ROOT) + "|" + netSig.trim().toLowerCase(Locale.ROOT);
+        routes.invalidate(serverEd25519Hex, netSig);
     }
 }

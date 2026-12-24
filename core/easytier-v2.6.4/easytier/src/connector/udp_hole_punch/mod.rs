@@ -500,7 +500,9 @@ impl PeerTaskLauncher for UdpHolePunchPeerTaskLauncher {
                 continue;
             }
 
-            if data.peer_mgr.get_peer_map().has_peer(peer_id) {
+            // Disconnected entries remain until the next GC. A relay
+            // notification during this interval is the first chance to retry.
+            if data.peer_mgr.get_peer_map().has_live_peer(peer_id) {
                 continue;
             }
 

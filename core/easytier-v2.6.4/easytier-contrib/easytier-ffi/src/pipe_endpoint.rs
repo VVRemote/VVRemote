@@ -333,6 +333,8 @@ impl EasyTierRawPipe {
             connected_server_count: topo.connected_server_count,
             bootstrap_rtt_us: topo.bootstrap_rtt_us,
             route_sync_pending: topo.route_sync_pending,
+            route_sync_stalled: topo.route_sync_stalled,
+            route_retry_managed: !topo.pending_seeds.is_empty(),
             local_virtual_ipv4: local_vip,
             stun_nat_type: topo.stun_nat_type.clone(),
             error_msg: if bootstrap_connected { String::new() } else { err },

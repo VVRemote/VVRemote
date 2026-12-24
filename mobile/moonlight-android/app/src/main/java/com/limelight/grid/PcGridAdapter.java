@@ -128,6 +128,8 @@ public class PcGridAdapter extends GenericGridAdapter<PcView.ComputerObject> {
             return new int[]{R.string.mesh_server_wait, R.color.vibe_tertiary, R.drawable.vibe_bg_icon_well_tertiary};
         if (!isOnline && details.meshStage == MeshStage.DIRECT)
             return new int[]{R.string.mesh_direct_wait, R.color.vibe_tertiary, R.drawable.vibe_bg_icon_well_tertiary};
+        if (!isOnline && details.meshStage == MeshStage.ROUTE_TIMEOUT)
+            return new int[]{R.string.mesh_route_timeout, R.color.vibe_tertiary, R.drawable.vibe_bg_icon_well_tertiary};
         if (!isOnline && details.meshStage == MeshStage.ROUTES)
             return new int[]{R.string.mesh_route_wait, R.color.vibe_tertiary, R.drawable.vibe_bg_icon_well_tertiary};
         boolean checking = isUnknown || details.meshStage == MeshStage.VERIFYING;
@@ -170,8 +172,9 @@ public class PcGridAdapter extends GenericGridAdapter<PcView.ComputerObject> {
     ) {
         final ComputerDetails details = obj.details;
         final boolean isOnline = (details.state == ComputerDetails.State.ONLINE);
-        final boolean isUnknown = details.state == ComputerDetails.State.UNKNOWN
-                || (!isOnline && details.meshStage != MeshStage.NONE);
+        final boolean stalled = !isOnline && details.meshStage == MeshStage.ROUTE_TIMEOUT;
+        final boolean isUnknown = !stalled && (details.state == ComputerDetails.State.UNKNOWN
+                || (!isOnline && details.meshStage != MeshStage.NONE));
         final boolean isPaired = details.pairState == PairingManager.PairState.PAIRED
                 && !com.limelight.vibe.VibeEd25519IdentityManager.requiresPairing(context, details.uuid);
         final int[] routeSpec = resolveRouteDisplaySpec(details);
@@ -208,6 +211,8 @@ public class PcGridAdapter extends GenericGridAdapter<PcView.ComputerObject> {
                 statusStrId = R.string.vibe_mesh_status_connecting;
             else if (!isOnline && details.meshStage == MeshStage.DIRECT)
                 statusStrId = R.string.mesh_direct_only;
+            else if (stalled)
+                statusStrId = R.string.mesh_sync_stalled;
             else if (!isOnline && details.meshStage == MeshStage.ROUTES)
                 statusStrId = R.string.mesh_sync_pending;
             else if (noReply)
@@ -215,7 +220,7 @@ public class PcGridAdapter extends GenericGridAdapter<PcView.ComputerObject> {
                         : R.string.mesh_relay_no_reply;
             String statusText = context.getString(statusStrId);
             String hostAddr = resolvePrimaryHostAddress(details);
-            String subtitleText = isUnknown || noReply
+            String subtitleText = isUnknown || noReply || stalled
                     ? statusText
                     : (TextUtils.isEmpty(hostAddr)
                     ? statusText

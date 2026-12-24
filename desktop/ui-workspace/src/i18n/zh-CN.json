@@ -254,6 +254,7 @@
   "diagnostics.servers": "· 服务器",
   "diagnostics.stopped": "被控监听未开启",
   "diagnostics.summary": "本机 {0}:{1} · {2} · 组网 {3}",
+  "diagnostics.routeTimeout": "已连上服务器，未收到设备路由，正在自动重试",
   "diagnostics.syncing": "已连上服务器，正在同步设备路由",
   "diagnostics.systemChecks": "本机环境检查",
   "diagnostics.test": "测速",

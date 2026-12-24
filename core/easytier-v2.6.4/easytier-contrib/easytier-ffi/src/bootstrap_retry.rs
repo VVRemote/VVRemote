@@ -1,20 +1,42 @@
-//! Bound retries to a single idle WebSocket whose transport connected but
-//! whose peer never became routable. Keep the instance, UDP listener and ID.
+//! Recover one stalled seed connection at a time while the mesh is idle.
+//! Keep the instance, UDP listener and local peer identity alive.
 use std::time::{Duration, Instant};
 
 pub(crate) type SeedConn = (u32, uuid::Uuid);
 // One route RPC can take three seconds. Give it a full attempt plus a
 // scheduling margin. Only an idle seed with no routing evidence qualifies.
-const RETRY_SECONDS: [u64; 3] = [4, 9, 20];
+const RETRY_SECONDS: [u64; 4] = [4, 9, 20, 60];
+const REPORT_STALL_AFTER: Duration = Duration::from_secs(8);
 
 #[derive(Default)]
 pub(crate) struct BootstrapRetry {
     waiting: Option<(SeedConn, Instant)>,
     traffic: (u64, u64),
     attempts: usize,
+    last_target: Option<SeedConn>,
+    pending_since: Option<Instant>,
 }
 
 impl BootstrapRetry {
+    // Socket churn must neither hide a long wait nor carry a previous
+    // socket's close deadline onto a newly connected transport.
+    pub(crate) fn stalled(&mut self, now: Instant, pending: bool, ready: bool) -> bool {
+        if ready {
+            self.pending_since = None;
+        }
+        pending && !ready && now.saturating_duration_since(*self.pending_since.get_or_insert(now))
+            >= REPORT_STALL_AFTER
+    }
+
+    pub(crate) fn candidate(&self, seeds: &[SeedConn]) -> Option<SeedConn> {
+        if let Some((id, _)) = self.waiting && seeds.contains(&id) {
+            return Some(id);
+        }
+        let last = self.last_target;
+        seeds.iter().copied().filter(|s| Some(*s) > last).min()
+            .or_else(|| seeds.iter().copied().min())
+    }
+
     pub(crate) fn observe(
         &mut self,
         now: Instant,
@@ -28,25 +50,29 @@ impl BootstrapRetry {
         if has_route || busy {
             self.waiting = None;
             self.attempts = 0;
+            self.last_target = None;
             return None;
         }
         let Some(conn) = stalled else {
             // Transport reconnecting. A replacement socket starts its own
-            // grace period but does not reset the cumulative retry budget.
+            // grace period but does not reset the backoff.
             self.waiting = None;
             return None;
         };
-        let delay = RETRY_SECONDS.get(self.attempts)?;
+        // Keep the slow cadence after the initial retries. A server can
+        // become usable much later without dropping its WebSocket.
+        let delay = RETRY_SECONDS[self.attempts.min(RETRY_SECONDS.len() - 1)];
         let (id, since) = self.waiting.get_or_insert((conn, now));
         if *id != conn {
             self.waiting = Some((conn, now));
             return None;
         }
-        if now.saturating_duration_since(*since) < Duration::from_secs(*delay) {
+        if now.saturating_duration_since(*since) < Duration::from_secs(delay) {
             return None;
         }
         self.waiting = None;
-        self.attempts += 1;
+        self.attempts = self.attempts.saturating_add(1);
+        self.last_target = Some(conn);
         Some(conn)
     }
 }
@@ -56,7 +82,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn stalled_reconnects_are_bounded_and_never_recycle_a_new_socket() {
+    fn retries_back_off_without_exhausting_and_never_recycle_a_new_socket() {
         let mut state = BootstrapRetry::default();
         let start = Instant::now();
         let mut tick = |t: u64, id| {
@@ -77,7 +103,31 @@ mod tests {
         assert_eq!(tick(39, b), None);
         assert_eq!(tick(40, b), b);
         assert_eq!(tick(41, b), None);
-        assert_eq!(tick(6000, b), None);
+        assert_eq!(tick(100, b), None);
+        assert_eq!(tick(101, b), b);
+        assert_eq!(tick(102, a), None);
+        assert_eq!(tick(161, a), None);
+        assert_eq!(tick(162, a), a);
+        assert_eq!(tick(163, b), None);
+        assert_eq!(tick(6000, b), b);
+        assert_eq!(tick(6001, b), None);
+    }
+
+    #[test]
+    fn stalled_seed_status_survives_socket_rotation_but_clears_on_real_sync() {
+        let mut guard = BootstrapRetry::default();
+        let start = Instant::now();
+        let a = (12, uuid::Uuid::new_v4());
+        let b = (42, uuid::Uuid::new_v4());
+        assert_eq!(guard.candidate(&[b,a]), Some(a));
+        assert!(!guard.stalled(start, true, false));
+        assert_eq!(guard.observe(start, Some(a), false, false, (0,0)), None);
+        assert_eq!(guard.observe(start+Duration::from_secs(4), Some(a), false, false, (0,0)), Some(a));
+        assert_eq!(guard.candidate(&[b,a]), Some(b));
+        assert!(!guard.stalled(start+Duration::from_secs(6), false, false));
+        assert!(guard.stalled(start+Duration::from_secs(8), true, false));
+        assert!(!guard.stalled(start+Duration::from_secs(9), false, true));
+        assert!(!guard.stalled(start+Duration::from_secs(10), true, false));
     }
 
     #[test]

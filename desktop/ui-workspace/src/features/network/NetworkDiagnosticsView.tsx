@@ -65,7 +65,8 @@ export function NetworkDiagnosticsView() {
   const meshPeers = hostDiagnostics?.easytier_peers ?? [];
   const meshActive = meshRunning && meshPeers.length > 0;
   const meshWaiting = hostDiagnostics?.easytier_route_sync_pending
-    ? tr('diagnostics.syncing') : tr('diagnostics.waiting');
+    ? tr(hostDiagnostics.easytier_route_sync_stalled ? 'diagnostics.routeTimeout' : 'diagnostics.syncing')
+    : tr('diagnostics.waiting');
   const serverRtt = hostDiagnostics?.easytier_bootstrap_rtt_us ?? 0;
   const lanIpDisplay = hostDiagnostics?.lan_ip || (isLiveTauri ? '127.0.0.1' : '100.64.0.11');
   const udpOk = Boolean(hostDiagnostics?.udp_quic_listening ?? hostStatus?.quic_running);

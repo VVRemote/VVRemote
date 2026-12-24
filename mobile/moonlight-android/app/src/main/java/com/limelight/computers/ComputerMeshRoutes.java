@@ -95,7 +95,7 @@ final class ComputerMeshRoutes {
             } else if (snapshot != null && snapshot.running && !snapshot.bootstrapConnected) {
                 stage = MeshStage.SERVER;
             } else if (snapshot != null && snapshot.routeSyncPending) {
-                stage = MeshStage.ROUTES;
+                stage = snapshot.routeSyncStalled ? MeshStage.ROUTE_TIMEOUT : MeshStage.ROUTES;
             } else if (discovering) {
                 stage = MeshStage.VERIFYING;
             }

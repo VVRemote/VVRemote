@@ -272,6 +272,14 @@ impl VibeQuicClient {
             None
         };
         let _transition = self.hybrid_socket.route_change.lock().unwrap();
+        // Check before changing the platform binding, address, socket or
+        // probe generation. Zero is reserved for an unnumbered notification.
+        let previous = self.last_handover_epoch.load(Ordering::Acquire);
+        if handover_epoch != 0 && previous != 0
+            && !crate::seq_arith::seq_gt_u32(handover_epoch, previous)
+        {
+            return Err("stale handover epoch".into());
+        }
         let effective_hint = if network_generation_hint != 0 {
             self.last_network_hint
                 .store(network_generation_hint, Ordering::Release);

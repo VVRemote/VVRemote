@@ -56,6 +56,7 @@ namespace vibe::host_daemon {
     if (err.empty()) err = report.value("error_msg", std::string {});
     diag["easytier_connected"] = boot_ok;
     diag["easytier_route_sync_pending"] = boot_ok && report.value("route_sync_pending", false);
+    diag["easytier_route_sync_stalled"] = boot_ok && report.value("route_sync_stalled", false);
     diag["easytier_bootstrap_rtt_us"] = boot_ok ? report.value("bootstrap_rtt_us", 0ULL) : 0ULL;
     diag["easytier_local_ipv4"] = report.value("local_virtual_ipv4", std::string {});
     diag["easytier_nat_type"] = report.value("stun_nat_type", std::string {});

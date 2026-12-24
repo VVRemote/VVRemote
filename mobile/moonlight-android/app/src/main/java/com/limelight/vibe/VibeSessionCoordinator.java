@@ -19,7 +19,6 @@ import com.limelight.profiles.ProfilesManager;
 
 import java.util.List;
 import java.util.concurrent.atomic.AtomicBoolean;
-import java.util.concurrent.atomic.AtomicInteger;
 import java.util.function.Consumer;
 
 /** Owns a pinned VSP session. Only standalone sessions drive the decoder. */
@@ -60,7 +59,7 @@ public final class VibeSessionCoordinator {
 
     private final Object lifecycleLock = new Object();
     private final AtomicBoolean autoBootstrapStarted = new AtomicBoolean(false);
-    private final AtomicInteger directRaceHandoverEpoch = new AtomicInteger(100);
+    final SessionHandover handovers = new SessionHandover(this, lifecycleLock);
 
     private VibeLocalCursorOverlayView localCursorOverlay;
     @Nullable private volatile AndroidAudioRenderer attachedAudioRenderer;
@@ -114,7 +113,7 @@ public final class VibeSessionCoordinator {
         this.reconnectController = new VibeSessionReconnectController(activity);
         this.videoReceiveLoop = new VibeVideoReceiveLoop();
         this.videoReceiveLoop.setTransportEventsListener(reconnectController.events(this, directPathBootstrapper,
-                directRaceHandoverEpoch, () -> connectLauncherOverrideForTest != null));
+                () -> connectLauncherOverrideForTest != null));
         this.lastHdrEnabled = prefConfig.enableHdr;
         this.hostPrivacyCurtainEnabled = prefConfig.enableHostPrivacyCurtain;
         this.hostPrivacyScreenEnabled = prefConfig.enableHostPrivacyScreen;
@@ -158,8 +157,7 @@ public final class VibeSessionCoordinator {
         if (isClosed()) return "";
         String resolved = directPathBootstrapper.resolveHandoverEndpoint(activity, directRaceCoordinator, activeServerEndpoint, getActiveVspClientHandle());
         if (isClosed()) return "";
-        if (!resolved.isEmpty()) this.activeServerEndpoint = resolved;
-        return this.activeServerEndpoint;
+        return resolved.isEmpty() ? activeServerEndpoint : resolved;
     }
 
     public void setConnectHooksForTest(@Nullable NativeConnectLauncher connectLauncherOverride,
@@ -334,22 +332,7 @@ public final class VibeSessionCoordinator {
     public VibeDirectRaceCoordinator.DirectRaceResult raceAndApplyDirectPath(
             @NonNull String serverEd25519Hex, @Nullable List<String> lanOrPublicIpv6Hosts,
             @Nullable List<String> gatewayMappedWanHosts, int vspQuicPort) {
-        if (isClosed()) return VibeDirectRaceCoordinator.DirectRaceResult.allDirectFailed(0L);
-        VibeDirectRaceCoordinator.PhysicalNicSnapshot nic = directRaceCoordinator.discoverActivePhysicalNonVpnNetwork();
-        VibeDirectRaceCoordinator.DirectRaceResult res = directRaceCoordinator.raceDirectCandidates(
-                serverEd25519Hex, nic, lanOrPublicIpv6Hosts, gatewayMappedWanHosts,
-                vspQuicPort, VibeProtocolConstants.DIRECT_RACE_DEFAULT_PROBE_TIMEOUT_MS);
-        if (res.directWon && !isClosed()) {
-            long handle;
-            synchronized (lifecycleLock) {
-                if (sessionClosed || destroyed) return res;
-                this.activeServerEndpoint = res.winningEndpoint;
-                handle = activeVspClientHandle;
-            }
-            if (handle > 0L) VibeQuicNativeBridge.notifyPathHandover(
-                    handle, res.hintedPhysicalNetworkHandle, directRaceHandoverEpoch.incrementAndGet(), res.winningEndpoint);
-        }
-        return res;
+        return handovers.race(serverEd25519Hex, lanOrPublicIpv6Hosts, gatewayMappedWanHosts, vspQuicPort);
     }
 
     private void releaseNativeIdentitySafely() {

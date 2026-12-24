@@ -69,6 +69,7 @@ export interface HostDiagnosticsSnapshot {
   easytier_running: boolean;
   easytier_connected?: boolean;
   easytier_route_sync_pending?: boolean;
+  easytier_route_sync_stalled?: boolean;
   easytier_bootstrap_rtt_us?: number;
   easytier_local_ipv4?: string;
   easytier_nat_type?: string;

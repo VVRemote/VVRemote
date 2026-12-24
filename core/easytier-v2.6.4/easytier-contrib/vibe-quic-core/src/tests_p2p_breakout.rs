@@ -1015,5 +1015,73 @@ async fn direct_overlay_does_not_start_a_second_punch_but_relay_can_upgrade() {
     cli_tun.set_link_profile(TransportLinkClass::PunchedP2p, Some(Duration::from_millis(17)));
     assert!(!client.dual_path_race.allows_breakout());
     assert_eq!(client.dual_race_cutovers(), 0);
+
+    check_superseded_probe(&client, &cli_tun, server_id.ed25519_pubkey).await;
+
+    // A result generated on the old network can finish after the new
+    // network has already reset its backoff. It must not consume a retry.
+    cli_tun.set_link_profile(TransportLinkClass::MeteredRelay { ceiling_kbps: None }, None);
+    let stale = crate::nat_rendezvous::ClientBreakoutHandle::from_client(&client);
+    client.breakout_in_flight.store(true, Ordering::Release);
+    client.notify_path_handover_with_addr(101, 1, None).unwrap();
+    client.dual_path_race.start_attempt(stale);
+    tokio::time::timeout(Duration::from_millis(500), async {
+        while client.breakout_in_flight.load(Ordering::Acquire) {
+            tokio::task::yield_now().await;
+        }
+    }).await.expect("obsolete attempt did not exit");
+    assert!(client.dual_path_race.allow_background_breakout_now(),
+        "obsolete probe imposed its backoff on the replacement network");
+
+    // The migration control stream can finish after another handover.
+    // A late completion must not replace the newer network's cache entry.
+    let retired = crate::nat_rendezvous::ClientBreakoutHandle::from_client(&client);
+    client.notify_path_handover_with_addr(102, 2, None).unwrap();
+    client.notify_path_handover_with_addr(103, 3, None).unwrap();
+    let cache = &crate::nat_rendezvous::GLOBAL_BREAKOUT_COORDINATOR.route_cache;
+    let addr = |port| crate::nat_candidates::DirectCandidate {
+        addr: SocketAddr::from(([192,168,1,50], port)),
+        kind: crate::nat_candidates::CandidateKind::LanDirect, route_cost: 0, probe_budget_ms: 80,
+    };
+    assert!(cache.remember(server_id.ed25519_pubkey, addr(47999), 900, 1, 103));
+    retired.cache_path(addr(48000), 800, 101);
+    assert!(cache.on_network(&server_id.ed25519_pubkey,103).is_some(),
+        "late migration completion evicted the newer route");
+    cache.invalidate(&server_id.ed25519_pubkey);
     server.shutdown();
+}
+
+async fn check_superseded_probe(
+    client: &VibeQuicClient,
+    cli_tun: &InMemoryTunnelPair,
+    peer: [u8; 32],
+) {
+    // Let a fresh session publish a verified route while the previous
+    // session's cached endpoint is still waiting for a probe response.
+    client.dual_path_race.configure_stream(false);
+    cli_tun.set_link_profile(TransportLinkClass::MeteredRelay { ceiling_kbps: None }, None);
+    let prior = crate::nat_rendezvous::ClientBreakoutHandle::from_client(client);
+    let hints = &crate::nat_rendezvous::GLOBAL_BREAKOUT_COORDINATOR.route_cache;
+    let silent = tokio::net::UdpSocket::bind("127.0.0.1:0").await.unwrap();
+    let cand = crate::nat_candidates::DirectCandidate {
+        addr: silent.local_addr().unwrap(),
+        kind: crate::nat_candidates::CandidateKind::LanDirect, route_cost: 0, probe_budget_ms: 80,
+    };
+    let network = crate::nat_rendezvous::route_hint_scope(None, prior.last_network_hint);
+    assert!(hints.remember(peer, cand, 60_000, 1, network));
+    let (failed, ()) = tokio::join!(
+        prior.run_breakout_inner(true, false),
+        async {
+            let mut msg = [0; 128];
+            tokio::time::timeout(Duration::from_secs(2), silent.recv_from(&mut msg))
+                .await.expect("warm route was never probed").unwrap();
+            assert!(hints.remember(peer, cand, 500, 2, network.wrapping_add(1)));
+            cli_tun.set_link_profile(TransportLinkClass::PunchedP2p, None);
+        }
+    );
+    assert!(failed.unwrap().is_none());
+    assert!(hints.on_network(&peer, network.wrapping_add(1)).is_some(),
+        "late probe timeout evicted the replacement network's verified route");
+    hints.invalidate(&peer);
+    client.dual_path_race.configure_stream(true);
 }

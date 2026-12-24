@@ -111,6 +111,10 @@ pub struct RawPipeStatusReport {
     #[serde(default)]
     pub route_sync_pending: bool,
     #[serde(default)]
+    pub route_sync_stalled: bool,
+    #[serde(default)]
+    pub route_retry_managed: bool,
+    #[serde(default)]
     pub local_virtual_ipv4: String,
     #[serde(default)]
     pub stun_nat_type: String,
@@ -126,7 +130,8 @@ pub struct RawPipeStatusReport {
 
 #[derive(Default)]
 pub(crate) struct TopologyCache {
-    pub pending_websocket: Option<SeedConn>,
+    pub pending_seeds: Vec<SeedConn>,
+    pub route_sync_stalled: bool,
     pub by_peer: HashMap<u32, RawPeerPathSnapshot>,
     pub ip_to_peer: HashMap<IpAddr, u32>,
     pub ordered: Vec<RawPeerPathSnapshot>,
@@ -359,7 +364,7 @@ pub(crate) async fn build_topology_snapshot(
     }
     let mut pending_bootstrap = false;
     let mut synchronized_bootstrap = false;
-    let mut pending_websocket = None;
+    let mut pending_seeds = Vec::new();
     let configured = global_ctx.config.get_peers();
 
     let mut route_map = HashMap::with_capacity(routes.len());
@@ -428,11 +433,12 @@ pub(crate) async fn build_topology_snapshot(
                 let remote = tunnel.remote_addr.as_ref().map(|u| u.url.as_str());
                 if conn.is_client && configured.iter().any(|p| Some(p.uri.as_str()) == remote) {
                     seed_link = true;
-                    if matches!(tunnel.tunnel_type.as_str(), "ws" | "wss") {
-                        websocket_seed = true;
-                        if route_opt.is_none() && let Ok(id) = conn.conn_id.parse::<uuid::Uuid>() {
-                            pending_websocket = Some((peer_id, id));
-                        }
+                    websocket_seed |= matches!(tunnel.tunnel_type.as_str(), "ws" | "wss");
+                    if route_opt.is_none()
+                        && !is_direct_udp_tunnel(&tunnel.tunnel_type, remote)
+                        && let Ok(id) = conn.conn_id.parse::<uuid::Uuid>()
+                    {
+                        pending_seeds.push((peer_id, id));
                     }
                     if let Some(us) = rtt {
                         bootstrap_rtt_us = Some(bootstrap_rtt_us.map_or(us, |cur| cur.min(us)));
@@ -565,8 +571,12 @@ pub(crate) async fn build_topology_snapshot(
 
     let route_sync_pending = pending_bootstrap && !synchronized_bootstrap
         && foreign_public.is_empty() && ordered.is_empty() && excluded_public.is_empty();
+    if !route_sync_pending {
+        pending_seeds.clear();
+    }
     TopologyCache {
-        pending_websocket: pending_websocket.filter(|_| route_sync_pending && connected_server_count == 1),
+        pending_seeds,
+        route_sync_stalled: false,
         by_peer,
         ip_to_peer,
         ordered,
@@ -662,14 +672,15 @@ pub(crate) async fn run_topology_and_event_loop(mut args: TopologyLoopArgs) {
             }
         }
         if should_refresh {
-            let next = Arc::new(
-                build_topology_snapshot(
-                    &args.peer_manager,
-                    &args.global_ctx,
-                    args.has_bootstrap_peers,
-                )
-                .await,
-            );
+            let mut snapshot = build_topology_snapshot(
+                &args.peer_manager, &args.global_ctx, args.has_bootstrap_peers,
+            ).await;
+            let now = Instant::now();
+            let ready = !snapshot.ordered.is_empty()
+                || (snapshot.bootstrap_connected && !snapshot.route_sync_pending);
+            snapshot.route_sync_stalled = retry.stalled(now, snapshot.route_sync_pending, ready);
+            let candidate = retry.candidate(&snapshot.pending_seeds);
+            let next = Arc::new(snapshot);
             if next.bootstrap_connected {
                 let mut eg = args.last_conn_error.write().unwrap_or_else(|p| p.into_inner());
                 if !eg.is_empty() {
@@ -688,9 +699,7 @@ pub(crate) async fn run_topology_and_event_loop(mut args: TopologyLoopArgs) {
             let traffic = || (args.inbound.rx_frames.load(Ordering::Relaxed), args.outbound.tx_frames());
             let counts = traffic();
             if let Some((peer_id, conn_id)) = retry.observe(
-                Instant::now(), next.pending_websocket,
-                !next.ordered.is_empty() || (next.bootstrap_connected && !next.route_sync_pending),
-                args.inbound.has_client(), counts,
+                now, candidate, ready, args.inbound.has_client(), counts,
             ) {
                 // Target exactly the stalled socket. Never stop the entire pipe,
                 // reset the UDP listener, or close a session while repairing a seed.

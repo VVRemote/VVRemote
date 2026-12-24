@@ -29,6 +29,7 @@ final class VibeSessionReconnectController {
     private final Activity activity;
     private final Object lock = new Object();
     private volatile boolean reconnecting = false;
+    private final AtomicInteger stallProbe = new AtomicInteger();
     private volatile boolean hostUpdating;
     private static final long UPDATE_BUDGET_MS = 90_000;
     @Nullable private Thread activeReconnectThread;
@@ -47,10 +48,10 @@ final class VibeSessionReconnectController {
     boolean isHostUpdating() { return hostUpdating; }
 
     VibeVideoReceiveLoop.TransportEventsListener events(VibeSessionCoordinator coord,
-            VibeDirectPathBootstrapper bootstrap, AtomicInteger epoch, java.util.function.BooleanSupplier test) {
+            VibeDirectPathBootstrapper bootstrap, java.util.function.BooleanSupplier test) {
         return new VibeVideoReceiveLoop.TransportEventsListener() {
             @Override public void onTransportStalled(long h) {
-                VibeSessionReconnectController.this.onTransportStalled(coord, epoch, h);
+                VibeSessionReconnectController.this.onTransportStalled(coord, h);
             }
             @Override public void onTransportRecovered(long h) { onRecovered(coord, h); }
             @Override public void onHostDisconnected(long h) {
@@ -82,8 +83,9 @@ final class VibeSessionReconnectController {
 
     void onRecovered(@NonNull VibeSessionCoordinator coord, long handle) {
         Runnable listener = onRecoveredListener;
-        if (listener != null && handle > 0 && handle == coord.getActiveVspClientHandle() && !coord.isClosed()) {
-            listener.run();
+        if (handle > 0 && handle == coord.getActiveVspClientHandle() && !coord.isClosed()) {
+            stallProbe.set(0);
+            if (listener != null) listener.run();
         }
     }
 
@@ -104,6 +106,7 @@ final class VibeSessionReconnectController {
     }
 
     void cancel() {
+        stallProbe.set(0);
         final Thread toInterrupt;
         synchronized (lock) {
             reconnecting = false;
@@ -123,19 +126,19 @@ final class VibeSessionReconnectController {
 
     void onTransportStalled(
             @NonNull VibeSessionCoordinator coord,
-            @NonNull AtomicInteger handoverEpoch,
             long stalledHandle
     ) {
         if (coord.isClosed() || stalledHandle <= 0L || stalledHandle != coord.getActiveVspClientHandle()) {
             return;
         }
+        int ticket = coord.handovers.begin();
+        stallProbe.set(ticket);
         showReconnecting();
         Thread probe = new Thread(() -> {
-            if (coord.isClosed() || stalledHandle != coord.getActiveVspClientHandle()) return;
+            if (stallProbe.get() != ticket || !coord.handovers.current(stalledHandle, ticket)) return;
             String ep = coord.resolveEndpointForHandover();
-            if (!ep.isEmpty() && !coord.isClosed() && stalledHandle == coord.getActiveVspClientHandle()) {
-                VibeQuicNativeBridge.notifyPathHandover(
-                        stalledHandle, 0L, handoverEpoch.incrementAndGet(), ep);
+            if (stallProbe.compareAndSet(ticket, 0)) {
+                coord.handovers.apply(stalledHandle, ticket, 0L, ep);
             }
         }, "Vsp-StallHandover");
         probe.setDaemon(true);

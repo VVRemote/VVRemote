@@ -308,6 +308,15 @@ fn test_ula_tunnel_peer_id_auto_extract_and_all_ssot_c_abi_exports() {
         0
     );
 
+    // A delayed probe from a previous Android network must not point this
+    // connection back at the old address, even during rebind coalescing.
+    let generation = cli_arc.handover_gen.load(std::sync::atomic::Ordering::Acquire);
+    for epoch in [3, 4] {
+        let _ = unsafe { vibe_client_notify_path_handover_ex(cli_h, 888, epoch, alt_c.as_ptr()) };
+        assert_eq!(cli_arc.effective_server_addr(), override_sa, "stale endpoint epoch {epoch}");
+        assert_eq!(cli_arc.last_network_hint.load(std::sync::atomic::Ordering::Acquire), 889);
+        assert_eq!(cli_arc.handover_gen.load(std::sync::atomic::Ordering::Acquire), generation);
+    }
     std::thread::sleep(Duration::from_millis(40));
 
     let (mut v_tid, mut v_fid, mut v_flags, mut v_ltr) = (9u8, 0u32, 0u8, -2i8);

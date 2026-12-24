@@ -386,14 +386,14 @@ impl VibeHybridUdpSocket {
     }
 
     /// Emits a non-blocking `76 B` zero-amplification `VP01` STUN probe directly out of the active
-    /// physical OS socket (`47999/udp` / adopted pinhole) below `quinn`, returning its `tx_id`
-    /// registered in `PrflxProbeFilter` (response completion updates `last_physical_rx_ns`).
-    pub fn fire_oob_physical_stun_probe(
+    /// physical OS socket. Keep the reply bound to this address and token so
+    /// ordinary downlink packets cannot validate a failed uplink.
+    pub(crate) fn fire_oob_physical_stun_probe(
         &self,
         dst: SocketAddr,
         punch_token: u64,
         wave_seq: u16,
-    ) -> Option<[u8; 12]> {
+    ) -> Option<([u8; 12], tokio::sync::oneshot::Receiver<SocketAddr>)> {
         use ring::rand::{SecureRandom, SystemRandom};
         let mut tx_id = [0u8; 12];
         SystemRandom::new().fill(&mut tx_id).ok()?;
@@ -409,7 +409,7 @@ impl VibeHybridUdpSocket {
             },
             &mut req_buf,
         );
-        let _rx = self.prflx_filter.register_outbound_stun_waiter(tx_id);
+        let reply = self.prflx_filter.register_probe(tx_id, Some((dst, punch_token)));
         if self
             .send_raw_physical_datagram(dst, &req_buf[..req_len])
             .is_err()
@@ -418,7 +418,7 @@ impl VibeHybridUdpSocket {
             return None;
         }
         self.io_wakers.wake_all();
-        Some(tx_id)
+        Some((tx_id, reply))
     }
 
     /// Emits a non-blocking `76 B` STUN Binding Request through the attached `InProcessTunnelEndpoint`
