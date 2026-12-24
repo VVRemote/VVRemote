@@ -52,6 +52,41 @@ public class MeshSettingsNavigationTest {
 
     private void idle() { Shadows.shadowOf(Looper.getMainLooper()).idle(); }
 
+    @Test public void networkSecretRevealsOnlyOnDemandAndNeverSavesDraftOnCancel() {
+        prefs.edit().putString(KEY_NETWORK_NAME, "example").putString(KEY_NETWORK_SECRET, "sample+phrase").apply();
+        EasyTierConfig.invalidateCache();
+        try (var host = Robolectric.buildActivity(EasyTierSettingsActivity.class).setup()) {
+            AlertDialog dialog = EasyTierMeshModalHelper.showAddOrJoinMeshModal(host.get(), null);
+            assertNotNull(dialog);
+            EditText field = dialog.findViewById(R.id.etModalSecretInput);
+            android.view.View toggle = dialog.findViewById(R.id.etModalToggleSecret);
+            assertNotNull(field.getTransformationMethod());
+            assertFalse(field.isSaveEnabled());
+            assertEquals("sample+phrase", field.getText().toString());
+            field.setSelection(2, 6);
+            toggle.performClick();
+            assertNull(field.getTransformationMethod());
+            assertEquals(host.get().getString(R.string.mesh_secret_hide), toggle.getContentDescription());
+            assertEquals(2, field.getSelectionStart());
+            assertEquals(6, field.getSelectionEnd());
+            field.setText("changed");
+            toggle.performClick();
+            assertNotNull(field.getTransformationMethod());
+            assertEquals("changed", field.getText().toString());
+            assertEquals(host.get().getString(R.string.mesh_secret_show), toggle.getContentDescription());
+            toggle.performClick();
+            field.dispatchWindowFocusChanged(false);
+            field.dispatchWindowFocusChanged(true);
+            assertNull(field.getTransformationMethod());
+            dialog.findViewById(R.id.etModalCancelBtn).performClick();
+            idle();
+            assertEquals("sample+phrase", EasyTierConfig.read(app).networkSecret);
+            AlertDialog reopened = EasyTierMeshModalHelper.showAddOrJoinMeshModal(host.get(), null);
+            assertNotNull(((EditText) reopened.findViewById(R.id.etModalSecretInput)).getTransformationMethod());
+            reopened.dismiss();
+        }
+    }
+
     @Test public void roomFormOnlyEditsRoomAndKeepsDisabledAndPrivateState() {
         prefs.edit().putString(KEY_NETWORK_NAME, "old").putBoolean(KEY_USE_PUBLIC_SERVER, false)
             .putString(KEY_PEER_URLS, PEER).putBoolean(KEY_STRICT_P2P_ONLY,true)

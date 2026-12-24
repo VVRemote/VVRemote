@@ -10,13 +10,15 @@ namespace vibe::stage {
   class StageCursor {
     std::array<int32_t, 11> m_ {};
     std::vector<uint8_t> pixels_ = std::vector<uint8_t>(256 * 256 * 4);
+    int resize_kind_ = 0, resize_pixels_ = 0;
+    std::vector<uint8_t> resize_image_;
     bool custom_ = false;
     bool in_view_ = true;
     bool hide_system_ = false;
   public:
     bool display = true;
     bool visible() const { return display && in_view_ && m_[2] && m_[1] != 10; }
-    void reset() { custom_ = false; m_ = {}; }
+    void reset() { custom_ = false; resize_kind_ = 0; m_ = {}; }
     void release() {
       if (hide_system_) SDL_ShowCursor(SDL_ENABLE);
       hide_system_ = false;
@@ -35,6 +37,7 @@ namespace vibe::stage {
         if (!same) {
           custom_ = bytes > 0 && meta[1] == 11 && bytes == meta[5] * meta[6] * 4 &&
               output.upload_cursor(meta[5],meta[6],pixels_.data());
+          if (custom_) resize_kind_ = 0;
         }
         if (meta[9] < 0 || meta[10] < 0) { meta[9] = m_[9]; meta[10] = m_[10]; }
         m_ = meta;
@@ -56,56 +59,86 @@ namespace vibe::stage {
       return changed && display;
     }
 
-    void draw(StageVideoOutput &output, const SDL_Rect &r, float scale, unsigned image_w, unsigned image_h) const {
+    void draw(StageVideoOutput &output, const SDL_Rect &r, float scale, unsigned image_w, unsigned image_h) {
       if (!visible()) return;
       auto list = ImGui::GetBackgroundDrawList();
       list->PushClipRect(ImVec2(float(r.x),float(r.y)),ImVec2(float(r.x+r.w),float(r.y+r.h)),true);
-      const float x = std::round(r.x + (r.w-1) * (m_[9]/65535.f));
-      const float y = std::round(r.y + (r.h-1) * (m_[10]/65535.f));
-      const auto p = [&](float dx,float dy){ return ImVec2(x+dx*scale,y+dy*scale); };
-      if (custom_) {
-        const float video_scale = image_w && image_h ?
-          std::min(float(r.w)/image_w,float(r.h)/image_h) : 1.f;
-        if (output.draw_cursor(x-m_[3]*video_scale, y-m_[4]*video_scale, video_scale)) {
-          list->PopClipRect();
-          return;
-        }
+      const auto fb = ImGui::GetIO().DisplayFramebufferScale;
+      const float px = fb.x > 0 ? fb.x : 1.f, py = fb.y > 0 ? fb.y : 1.f;
+      const float x = std::round((r.x + (r.w-1) * (m_[9]/65535.f)) * px) / px;
+      const float y = std::round((r.y + (r.h-1) * (m_[10]/65535.f)) * py) / py;
+      const float zoom = image_w && image_h ? std::min(float(r.w)/image_w,float(r.h)/image_h) : 1.f;
+      if (custom_ && output.draw_cursor(x-m_[3]*zoom, y-m_[4]*zoom, zoom)) {
+        list->PopClipRect();
+        return;
       }
+      if (m_[5] > 0 && m_[1] >= 2 && m_[1] <= 9)
+        scale = std::max(20.f/px, m_[5]*zoom) / 32.f;
+      const auto p = [&](float dx,float dy){ return ImVec2(x+dx*scale,y+dy*scale); };
       {
         constexpr auto ink = IM_COL32(12,23,34,255);
         constexpr auto white = IM_COL32(255,255,255,255);
-        const auto line = [&](float a,float b,float c,float d) {
-          list->AddLine(p(a,b),p(c,d),ink,4.0f*scale);
-          list->AddLine(p(a,b),p(c,d),white,1.7f*scale);
-        };
         switch (m_[1]) {
-          case 2:
-            line(0,-9,0,9); line(-4,-9,4,-9); line(-4,9,4,9); break;
-          case 3:
-            list->AddRectFilled(p(-4,6),p(10,20),ink,4*scale);
-            list->AddRectFilled(p(-3,7),p(9,19),white,4*scale);
-            line(0,0,0,13); line(-7,9,-3,16); break;
-          case 4: line(-10,0,10,0); line(0,-10,0,10); break;
-          case 5: case 6: case 7: case 8: {
-            const float zoom = image_w && image_h ?
-              std::min(float(r.w)/image_w,float(r.h)/image_h) : 1.f;
-            const int pixels = int(std::round(m_[5] > 0 ? m_[5]*zoom : 32*scale));
-            const cursor::ResizeArrow arrow(std::clamp(pixels,20,512),m_[1] >= 7);
-            const auto axis = cursor::ResizeArrow::direction(m_[1]);
-            const auto fill = [&](const auto &shape, ImU32 color) {
-              ImVec2 points[10];
-              int i = 0;
-              for (auto q : shape.polygon())
-                points[i++] = ImVec2(x + axis.x*q.x - axis.y*q.y, y + axis.y*q.x + axis.x*q.y);
-              list->AddConcavePolyFilled(points,10,color);
+          case 2: case 4: {
+            const int stem = std::max(1,int(std::round(scale*px)));
+            const int span = int(std::round((m_[1]==2 ? 10 : 11)*scale*px));
+            const int cap = int(std::round(4*scale*px));
+            const int lo = -stem/2, hi = lo+stem;
+            const auto bars = [&](int pad, ImU32 color) {
+              const auto rect = [&](int l,int t,int r,int b) {
+                list->AddRectFilled({x+(l-pad)/px,y+(t-pad)/py},{x+(r+pad)/px,y+(b+pad)/py},color);
+              };
+              rect(lo,-span,hi,span);
+              if (m_[1]==2) {
+                rect(-cap,-span,cap,-span+stem);
+                rect(-cap,span-stem,cap,span);
+              } else rect(-span,lo,span,hi);
             };
-            fill(arrow.outer,IM_COL32(16,16,16,255));
-            fill(arrow.inner,white);
+            bars(std::max(1,int(std::round(scale*px*.57f))),white);
+            bars(0,ink);
+            break;
+          }
+          case 3: {
+            const auto outline = [&]() {
+              list->PathLineTo(p(-2,11)); list->PathLineTo(p(-2,2));
+              list->PathBezierCubicCurveTo(p(-2,-.6f),p(2,-.6f),p(2,2));
+              list->PathLineTo(p(2,7));
+              list->PathBezierCubicCurveTo(p(2.8f,5.6f),p(5.4f,5.8f),p(5.7f,7.8f));
+              list->PathBezierCubicCurveTo(p(7.2f,6.5f),p(9.2f,7.4f),p(9.4f,9));
+              list->PathBezierCubicCurveTo(p(11.6f,8),p(13,9.5f),p(13,11.3f));
+              list->PathLineTo(p(13,14));
+              list->PathBezierCubicCurveTo(p(13,17.5f),p(11,19),p(10.7f,22));
+              list->PathLineTo(p(-.2f,22));
+              list->PathBezierCubicCurveTo(p(-.7f,19.7f),p(-5.5f,15),p(-6.9f,12.3f));
+              list->PathBezierCubicCurveTo(p(-8.5f,9.4f),p(-5.8f,8.2f),p(-3.8f,10.4f));
+              list->PathLineTo(p(-2,12.2f));
+            };
+            outline(); list->PathFillConcave(white);
+            outline(); list->PathStroke(ink,ImDrawFlags_Closed,1.35f*scale);
+            list->AddLine(p(2,7),p(2,11.6f),ink,scale);
+            list->AddLine(p(5.7f,7.8f),p(5.7f,12),ink,scale);
+            list->AddLine(p(9.4f,9),p(9.4f,13),ink,scale);
+            break;
+          }
+          case 5: case 6: case 7: case 8: {
+            // Match the Android coverage mask at the final framebuffer size.
+            const int side = std::clamp(int(std::round(32*scale*px)),20,256);
+            if (resize_kind_ != m_[1] || resize_pixels_ != side) {
+              cursor::draw_resize_rgba(m_[1],side,resize_image_);
+              if (output.upload_cursor(side,side,resize_image_.data())) {
+                resize_kind_ = m_[1];
+                resize_pixels_ = side;
+              }
+            }
+            output.draw_cursor(x-float(side/2)/px, y-float(side/2)/py, 1.f/px);
             break;
           }
           case 9:
-            list->AddCircle(p(0,0),8*scale,ink,20,5*scale);
-            list->AddCircle(p(0,0),8*scale,white,20,2*scale); line(0,0,0,-5); line(0,0,4,1); break;
+            list->AddCircle({x,y},8*scale,white,0,5*scale);
+            list->AddCircle({x,y},8*scale,IM_COL32(17,90,175,255),0,3*scale);
+            list->PathArcTo({x,y},8*scale,-2.618f,-.942f);
+            list->PathStroke(IM_COL32(82,203,255,255),0,3*scale);
+            break;
           default: {
             // A continuous outline keeps the anti-aliased shaft and tip joined.
             const ImVec2 outer[] {p(0,0),p(16.1f,13),p(9.7f,13),p(12.9f,20.3f),

@@ -9,8 +9,7 @@ def shortGitSha = (project.findProperty("gitShortSha")
 def releaseSemver = "1.0.1"
 def releaseSemverParts = releaseSemver.split("\\.").collect { it.toInteger() }
 def releaseVersionCode = releaseSemverParts[0] * 10000 + releaseSemverParts[1] * 100 + releaseSemverParts[2]
-// Release tags keep their normal package and versionName. CI assigns the
-// monotonically increasing code independently of the build flavor.
+// Main and tags share one application ID. The build number orders updates across both.
 def computedVersionCode = (project.findProperty("vvBuildNumber")
         ?: (ciRunNumber > 0 ? 10000 + ciRunNumber : releaseVersionCode)).toString().toInteger()
 if (computedVersionCode < 1 || computedVersionCode > 2100000000) {
@@ -139,7 +138,6 @@ android {
             proguardFiles getDefaultProguardFile('proguard-android.txt'), 'proguard-rules.pro'
         }
         release {
-            if (ciRunNumber > 0) applicationIdSuffix ".ci"
             minifyEnabled true
             proguardFiles getDefaultProguardFile('proguard-android.txt'), 'proguard-rules.pro'
         }

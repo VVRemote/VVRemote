@@ -486,6 +486,8 @@
   "join.port": "本地监听端口 (",
   "join.relay": "允许中转",
   "join.remove": "移除服务器",
+  "join.showSecret": "显示组网密码",
+  "join.hideSecret": "隐藏组网密码",
   "join.secret": "组网密码（选填）",
   "join.servers": "组网服务器",
   "join.symmetric": "对称型 NAT 端口预测打洞",

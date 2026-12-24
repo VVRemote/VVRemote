@@ -39,7 +39,9 @@ public final class VibeLocalCursorOverlayView extends View {
 
     public static final int MAX_CURSOR_CACHE_BYTES = 4 * 1024 * 1024; // 4 MiB exact RGBA ceiling
 
-    private static final int CANVAS_BOX_DP = 36;
+    // A single transparent view can hold the largest wire shape at 1:1.
+    // Moving the view does not allocate a backing bitmap or trigger layout.
+    private static final int CURSOR_BOX_PX = 256;
 
     public static final class CachedCursor {
         @NonNull public final Bitmap bitmap;
@@ -63,7 +65,7 @@ public final class VibeLocalCursorOverlayView extends View {
         int cursorKind = CURSOR_KIND_ARROW;
         float hotspotX = -1f;
         float hotspotY = -1f;
-        int resizeExtent;
+        int glyphExtent;
         long customShapeHash = 0L;
         @Nullable Bitmap activeCustomBitmap = null;
     }
@@ -73,9 +75,9 @@ public final class VibeLocalCursorOverlayView extends View {
     private final Paint bitmapPaint = new Paint(Paint.FILTER_BITMAP_FLAG | Paint.ANTI_ALIAS_FLAG);
     private final android.graphics.RectF bitmapBounds = new android.graphics.RectF();
     private final Path arrowPath = new Path();
-    private final Path handPath = new Path();
+    private final PointerGlyph glyph = new PointerGlyph();
     private final ResizeCursor resizeCursor = new ResizeCursor();
-    private int resizeExtent;
+    private int glyphExtent;
     private final LruCache<Long, CachedCursor> shapeLruCache =
             new LruCache<Long, CachedCursor>(MAX_CURSOR_CACHE_BYTES) {
                 @Override
@@ -111,7 +113,7 @@ public final class VibeLocalCursorOverlayView extends View {
     public VibeLocalCursorOverlayView(@NonNull Context context) {
         super(context);
         this.density = context.getResources().getDisplayMetrics().density;
-        this.boxPx = Math.max(24, Math.round(CANVAS_BOX_DP * density));
+        this.boxPx = CURSOR_BOX_PX;
 
         setClickable(false);
         setFocusable(false);
@@ -131,7 +133,7 @@ public final class VibeLocalCursorOverlayView extends View {
         strokePaint.setStrokeCap(Paint.Cap.ROUND);
         strokePaint.setColor(0xDD10141C);
 
-        precomputeVectorPaths();
+        precomputeArrow();
         setDefaultHotspotForKind(CURSOR_KIND_ARROW);
         TrackCursorState primary = getOrCreateTrackState(0);
         primary.hotspotX = this.hotspotX;
@@ -201,7 +203,7 @@ public final class VibeLocalCursorOverlayView extends View {
         return state;
     }
 
-    private void precomputeVectorPaths() {
+    private void precomputeArrow() {
         float s = density;
         arrowPath.reset();
         arrowPath.moveTo(2f * s, 2f * s);
@@ -212,18 +214,6 @@ public final class VibeLocalCursorOverlayView extends View {
         arrowPath.lineTo(10.1f * s, 13.4f * s);
         arrowPath.lineTo(16.6f * s, 13.4f * s);
         arrowPath.close();
-
-        handPath.reset();
-        handPath.moveTo(8f * s, 3f * s);
-        handPath.lineTo(10.5f * s, 3f * s);
-        handPath.lineTo(10.5f * s, 11f * s);
-        handPath.lineTo(17.5f * s, 11f * s);
-        handPath.lineTo(17.5f * s, 21f * s);
-        handPath.lineTo(6.5f * s, 21f * s);
-        handPath.lineTo(4f * s, 15f * s);
-        handPath.lineTo(6.5f * s, 13.5f * s);
-        handPath.lineTo(8f * s, 15.5f * s);
-        handPath.close();
     }
 
     public void setActiveTrackId(int trackId) {
@@ -259,6 +249,7 @@ public final class VibeLocalCursorOverlayView extends View {
         shapeLruCache.evictAll();
         perTrackStates.clear();
         activeCustomBitmap = null;
+        glyphExtent = 0;
         currentCursorKind = CURSOR_KIND_ARROW;
         setDefaultHotspotForKind(currentCursorKind);
         applyScale();
@@ -291,12 +282,12 @@ public final class VibeLocalCursorOverlayView extends View {
         float scale = currentCursorKind == CURSOR_KIND_CUSTOM_RGBA && activeCustomBitmap != null
                 ? videoScale * Math.max(1f, (float)Math.max(activeCustomBitmap.getWidth(),
                         activeCustomBitmap.getHeight()) / boxPx) : 1f;
-        if (ResizeCursor.supports(currentCursorKind)) {
-            int physical = Math.round(resizeExtent > 0 ? resizeExtent * videoScale : 32f * density);
-            // Most cursors fit at native pixel size. For extreme zoom retain
-            // the full vector in the existing overlay without requesting layout.
-            int fit = Math.min(physical, Math.max(20, (boxPx - 2) * 100 / 72));
-            if (resizeCursor.resize(fit, currentCursorKind)) invalidate();
+        if (ResizeCursor.supports(currentCursorKind) || PointerGlyph.supports(currentCursorKind)) {
+            int physical = Math.max(20, Math.round(glyphExtent > 0 ? glyphExtent * videoScale : 32f * density));
+            int fit = Math.min(physical, boxPx);
+            boolean rebuilt = ResizeCursor.supports(currentCursorKind)
+                    ? resizeCursor.resize(fit, currentCursorKind) : glyph.resize(fit);
+            if (rebuilt) invalidate();
             if (physical > fit) scale = (float) physical / fit;
         }
         // Keep a corner-anchored virtual arrow visible at the far edges.
@@ -403,11 +394,12 @@ public final class VibeLocalCursorOverlayView extends View {
                     trackId, CURSOR_KIND_CUSTOM_RGBA, Math.max(0, hotspotX), Math.max(0, hotspotY), shapeHash, decoded);
             return;
         }
-        if (ResizeCursor.supports(kind) && width > 0 && width <= 256 && width == height) {
-            // The remote overlay uses a centered tip-to-tip shape, independent
-            // of padding around the original Windows cursor resource.
+        if ((ResizeCursor.supports(kind) || PointerGlyph.supports(kind)) &&
+                width > 0 && width <= CURSOR_BOX_PX && width == height) {
+            // Keep the click point fixed when a DPI/zoom change rebuilds the path.
             float center = boxPx / 2;
-            applyServerCursorShape(trackId, kind, center, center, shapeHash, null, width);
+            float anchorY = kind == CURSOR_KIND_HAND ? boxPx / 8 : center;
+            applyServerCursorShape(trackId, kind, center, anchorY, shapeHash, null, width);
             return;
         }
         boolean hasExplicitHotspot = (width > 0 && height > 0 && hotspotX >= 0 && hotspotY >= 0)
@@ -448,7 +440,7 @@ public final class VibeLocalCursorOverlayView extends View {
     private void applyServerCursorShape(int trackId, int cursorKind, float hotX, float hotY,
                                         long shapeHash, @Nullable Bitmap customBitmap, int extent) {
         TrackCursorState trackState = getOrCreateTrackState(trackId);
-        trackState.resizeExtent = extent;
+        trackState.glyphExtent = extent;
         if (customBitmap != null) {
             CachedCursor entry = new CachedCursor(customBitmap);
             if (entry.rawRgbaByteCount <= MAX_CURSOR_CACHE_BYTES) {
@@ -498,7 +490,7 @@ public final class VibeLocalCursorOverlayView extends View {
     }
 
     private void applyTrackStateToActiveRender(@NonNull TrackCursorState trackState) {
-        resizeExtent = trackState.resizeExtent;
+        glyphExtent = trackState.glyphExtent;
         if (trackState.cursorKind == CURSOR_KIND_CUSTOM_RGBA) {
             CachedCursor cached = trackState.customShapeHash != 0L
                     ? shapeLruCache.get(trackState.customShapeHash)
@@ -588,46 +580,13 @@ public final class VibeLocalCursorOverlayView extends View {
             canvas.drawBitmap(activeCustomBitmap, null, bitmapBounds, bitmapPaint);
             return;
         }
-        float s = density;
-        switch (currentCursorKind) {
-            case CURSOR_KIND_IBEAM: {
-                float cx = 12f * s;
-                canvas.drawLine(cx, 3f * s, cx, 21f * s, strokePaint);
-                canvas.drawLine(8.5f * s, 3f * s, 15.5f * s, 3f * s, strokePaint);
-                canvas.drawLine(8.5f * s, 21f * s, 15.5f * s, 21f * s, strokePaint);
-                break;
-            }
-            case CURSOR_KIND_CROSSHAIR: {
-                float c = 12f * s;
-                canvas.drawLine(c, 3f * s, c, 21f * s, strokePaint);
-                canvas.drawLine(3f * s, c, 21f * s, c, strokePaint);
-                canvas.drawCircle(c, c, 2.2f * s, fillPaint);
-                canvas.drawCircle(c, c, 2.2f * s, strokePaint);
-                break;
-            }
-            case CURSOR_KIND_RESIZE_EW:
-            case CURSOR_KIND_RESIZE_NS:
-            case CURSOR_KIND_RESIZE_NWSE:
-            case CURSOR_KIND_RESIZE_NESW:
-                resizeCursor.draw(canvas, currentCursorKind, hotspotX, hotspotY);
-                break;
-            case CURSOR_KIND_WAIT: {
-                float c = 12f * s;
-                canvas.drawCircle(c, c, 8f * s, fillPaint);
-                canvas.drawCircle(c, c, 8f * s, strokePaint);
-                canvas.drawLine(c, c, c, 7f * s, strokePaint);
-                canvas.drawLine(c, c, 16f * s, c, strokePaint);
-                break;
-            }
-            case CURSOR_KIND_HAND:
-                canvas.drawPath(handPath, fillPaint);
-                canvas.drawPath(handPath, strokePaint);
-                break;
-            case CURSOR_KIND_ARROW:
-            default:
-                canvas.drawPath(arrowPath, fillPaint);
-                canvas.drawPath(arrowPath, strokePaint);
-                break;
+        if (ResizeCursor.supports(currentCursorKind)) {
+            resizeCursor.draw(canvas, currentCursorKind, hotspotX, hotspotY);
+        } else if (PointerGlyph.supports(currentCursorKind)) {
+            glyph.draw(canvas, currentCursorKind, hotspotX, hotspotY);
+        } else {
+            canvas.drawPath(arrowPath, fillPaint);
+            canvas.drawPath(arrowPath, strokePaint);
         }
     }
 }

@@ -8,6 +8,7 @@
 #include <vector>
 #include <cstdint>
 #include <string>
+#include <cwchar>
 namespace vibe::host_daemon {
     inline unsigned cursor_dpi(POINT pos) {
       using DpiQuery = HRESULT(WINAPI *)(HMONITOR, int, UINT *, UINT *);
@@ -40,11 +41,16 @@ namespace vibe::host_daemon {
       int w = 0, h = 0;
       int hot_x = 0, hot_y = 0;
       std::vector<uint8_t> rgba;
+      bool system_resource = false;
     };
 
     inline bool read_cursor_pixels(HCURSOR cursor, CursorRaster &raster) {
-      ICONINFO icon {};
-      if (!GetIconInfo(cursor, &icon)) return false;
+      ICONINFOEXW icon {};
+      icon.cbSize = sizeof(icon);
+      if (!GetIconInfoExW(cursor, &icon)) return false;
+      const auto *module = std::wcsrchr(icon.szModName, L'\\');
+      const auto *name = module ? module + 1 : icon.szModName;
+      raster.system_resource = _wcsicmp(name,L"user32.dll") == 0 || _wcsicmp(name,L"user32") == 0;
       BITMAP dims {};
       const bool color = icon.hbmColor != nullptr;
       GetObjectW(color ? icon.hbmColor : icon.hbmMask, sizeof(dims), &dims);
@@ -118,9 +124,6 @@ namespace vibe::host_daemon {
       return ok;
     }
 
-    // The shared arrow can be a 32/64 px bitmap even on a high-DPI monitor.
-    // Only select another resolution if the installed system asset exactly
-    // matches the live pixels and hotspot. Never substitute a custom theme.
     inline bool load_system_cursor_at(const wchar_t *name, int size, CursorRaster &raster) {
       wchar_t directory[MAX_PATH] {};
       const UINT n = GetSystemWindowsDirectoryW(directory, MAX_PATH);
@@ -134,31 +137,14 @@ namespace vibe::host_daemon {
       return ok && raster.w == size && raster.h == size;
     }
 
-    struct SystemArrow {
+    // Match the pixels and hotspot, not just the handle. Shared Windows
+    // handles can represent user themes and accessibility cursors.
+    struct SystemCursor {
       CursorRaster reference, large;
       int checked_width = 0;
       bool valid = false;
-      bool matches(const CursorRaster &live) {
-        if (live.w != checked_width) {
-          checked_width = live.w;
-          valid = load_system_cursor_at(L"aero_arrow.cur",live.w,reference)
-               && load_system_cursor_at(L"aero_arrow.cur",128,large)
-               && large.hot_x == 0 && large.hot_y == 0;
-        }
-        return valid && live.w == live.h && live.hot_x == reference.hot_x &&
-               live.hot_y == reference.hot_y && live.hot_x == 0 && live.hot_y == 0 &&
-               reference.rgba == live.rgba;
-      }
-    };
-
-    // A shared IDC_SIZEWE / IDC_SIZENS handle can also hold a user theme.
-    // Only replace a pixel-exact stock cursor, including its original hotspot.
-    struct SystemResize {
-      CursorRaster reference;
-      int checked_width = 0;
-      bool valid = false;
       bool matches(const CursorRaster &live, const wchar_t *name) {
-        if (live.w != live.h || live.w <= 0) return false;
+        if (live.w != live.h || live.w <= 0 || !name) return false;
         if (live.w != checked_width) {
           checked_width = live.w;
           valid = load_system_cursor_at(name,live.w,reference);
@@ -166,57 +152,89 @@ namespace vibe::host_daemon {
         return valid && live.hot_x == reference.hot_x && live.hot_y == reference.hot_y &&
                reference.rgba == live.rgba;
       }
+
+      const CursorRaster &source(const CursorRaster &live, const wchar_t *name, int target) {
+        if (target <= live.w || live.w >= 128 || !name) return live;
+        if (large.w == 0 && !load_system_cursor_at(name,128,large)) large.w = -1;
+        return large.w == 128 ? large : live;
+      }
     };
 
     inline int stock_resize_kind(const CursorRaster &live) {
       if (live.hot_x <= 0 || live.hot_y <= 0 || live.w != live.h) return 0;
-      thread_local SystemResize cache[4];
-      if (live.hot_x > live.hot_y && cache[0].matches(live,L"aero_ew.cur")) return 5;
-      if (live.hot_y > live.hot_x && cache[1].matches(live,L"aero_ns.cur")) return 6;
+      thread_local SystemCursor cache[4];
+      if (cache[0].matches(live,L"aero_ew.cur")) return 5;
+      if (cache[1].matches(live,L"aero_ns.cur")) return 6;
       if (cache[2].matches(live,L"aero_nwse.cur")) return 7;
       if (cache[3].matches(live,L"aero_nesw.cur")) return 8;
       return 0;
     }
 
     enum class CursorTarget { Bitmap, Overlay };
+    struct StockCursor {
+      unsigned win_id;
+      int vector_kind;
+      const wchar_t *file;
+      HCURSOR shared;
+      SystemCursor pixels;
+      StockCursor(unsigned id, int kind, const wchar_t *name):
+        win_id(id), vector_kind(kind), file(name), shared(LoadCursorW(nullptr,MAKEINTRESOURCEW(id))) {}
+    };
+
+    inline StockCursor *stock_cursor(HCURSOR handle, const CursorRaster &live) {
+      // The regular arrow retains its native appearance. For the I-beam and
+      // crosshair, check both the system handle and the USER32 resource.
+      thread_local StockCursor stock[] = {
+        {32512,0,L"aero_arrow.cur"}, {32513,2,nullptr}, {32649,3,L"aero_link.cur"},
+        {32515,4,nullptr}, {32514,9,L"aero_busy.ani"}, {32646,0,L"aero_move.cur"},
+        {32648,0,L"aero_unavail.cur"}, {32650,0,L"aero_working.ani"}, {32651,0,L"aero_helpsel.cur"},
+        {32516,0,L"aero_up.cur"}, {32671,0,L"aero_pin.cur"}, {32672,0,L"aero_person.cur"}
+      };
+      for (auto &s : stock) {
+        if (s.shared != handle) continue;
+        if (s.file ? s.pixels.matches(live,s.file) : live.system_resource) return &s;
+        return nullptr;
+      }
+      // Some applications copy the system hand into a private handle.
+      if (stock[2].pixels.matches(live,stock[2].file)) return &stock[2];
+      return nullptr;
+    }
 
     inline bool custom_cursor(HCURSOR handle, std::array<int32_t,11> &out, std::vector<uint8_t> &rgba,
                               unsigned dpi = 0, CursorTarget target = CursorTarget::Bitmap) {
       thread_local CursorRaster live;
       if (!read_cursor_pixels(handle,live)) return false;
       const int axis = stock_resize_kind(live);
-      const int w = axis && dpi ? MulDiv(32,dpi,96) : cursor_extent(live.w,dpi);
+      auto *stock = axis ? nullptr : stock_cursor(handle,live);
+      const int kind = stock ? stock->vector_kind : axis;
+      const bool move = stock && stock->win_id == 32646;
+      const int w = (axis || move) && dpi ? MulDiv(32,dpi,96) : cursor_extent(live.w,dpi);
       const int h = std::max(1,MulDiv(live.h,w,live.w));
       if (w < 1 || w > cursor::max_side || h > cursor::max_side) return false;
       out[1] = 11;
-      if (axis && target == CursorTarget::Overlay) {
-        // Carry only the kind and DPI extent. The viewer knows its final
-        // output scale and can draw both tips directly on the pixel grid.
+      if (kind && target == CursorTarget::Overlay) {
         rgba.clear();
-        out[1] = axis;
-        out[3] = out[4] = w / 2;
+        out[1] = kind;
+        out[3] = kind == 3 ? w/4 : w/2;
+        out[4] = kind == 3 ? 0 : w/2;
         out[5] = out[6] = w;
-        out[7] = (w << 8) | axis;
+        out[7] = (w << 8) | kind;
         out[8] = 0;
         return true;
       }
-      if (axis) {
-        cursor::draw_resize_rgba(axis, w, rgba);
+      if (axis || move) {
+        cursor::draw_resize_rgba(move ? cursor::move_all : axis, w, rgba);
       } else if (live.w == w) {
         rgba.swap(live.rgba);
       } else {
-        const auto *source = &live;
-        if (w > live.w && live.w < 128 && handle == LoadCursorW(nullptr,MAKEINTRESOURCEW(32512))) {
-          thread_local SystemArrow stock;
-          if (stock.matches(live)) source = &stock.large;
-        }
-        if (!cursor::resize(source->rgba,source->w,source->h,w,h,rgba)) return false;
+        const auto &source = stock ? stock->pixels.source(live,stock->file,w) : live;
+        if (!cursor::resize(source.rgba,source.w,source.h,w,h,rgba)) return false;
       }
       uint64_t hash = 14695981039346656037ULL;
       for (const auto b : rgba) hash = (hash ^ b) * 1099511628211ULL;
       hash ^= uint64_t(w) << 48 | uint64_t(h) << 32;
-      out[3] = axis ? w/2 : std::clamp(MulDiv(live.hot_x,w,live.w),0,w-1);
-      out[4] = axis ? h/2 : std::clamp(MulDiv(live.hot_y,h,live.h),0,h-1);
+      out[3] = (axis || move) ? w/2 : std::clamp(MulDiv(live.hot_x,w,live.w),0,w-1);
+      out[4] = (axis || move) ? h/2 : std::clamp(MulDiv(live.hot_y,h,live.h),0,h-1);
       out[5] = w;
       out[6] = h;
       out[7] = static_cast<int32_t>(hash);

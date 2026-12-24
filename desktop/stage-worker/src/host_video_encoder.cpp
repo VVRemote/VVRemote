@@ -3,6 +3,7 @@
  * @brief Implementation of `HostVideoEncoder` using `libavcodec` + `libswscale`.
  */
 #include "host_video_encoder.h"
+#include "desktop_sdr.h"
 #include "encoder_bitrate.h"
 #include "performance_features.h"
 #include "d3d11_encoder_input.h"
@@ -86,6 +87,7 @@ namespace vibe::host_daemon {
     AVFrame *yuv_frame = nullptr;
     AVPacket *pkt = nullptr;
     SwsContext *sws_ctx = nullptr;
+    std::array<int,5> sws_layout {};
 
     void close() noexcept {
       if (sws_ctx != nullptr) {
@@ -141,6 +143,7 @@ namespace vibe::host_daemon {
       ctx->time_base = AVRational {1, safe_fps};
       ctx->framerate = AVRational {safe_fps, 1};
       ctx->pix_fmt = AV_PIX_FMT_YUV420P;
+      set_desktop_sdr(*ctx);
       const AVPixelFormat *supported_fmts = nullptr;
 #if LIBAVCODEC_VERSION_INT >= AV_VERSION_INT(61, 13, 100)
       int num_fmts = 0;
@@ -256,6 +259,7 @@ namespace vibe::host_daemon {
         avcodec_free_context(&ctx);
         return false;
       }
+      set_desktop_sdr(*frm);
       frm->format = ctx->pix_fmt;
       frm->width = ctx->width;
       frm->height = ctx->height;
@@ -470,21 +474,18 @@ namespace vibe::host_daemon {
 
       StreamViewport area {0, 0, int(src.width), int(src.height)};
       area.fit(impl_->codec_ctx->width, impl_->codec_ctx->height, src.stretch_to_fit);
-      impl_->sws_ctx = sws_getCachedContext(
-        impl_->sws_ctx,
-        static_cast<int>(src.width),
-        static_cast<int>(src.height),
-        AV_PIX_FMT_BGRA,
-        area.content_w,
-        area.content_h,
-        impl_->codec_ctx->pix_fmt,
-        SWS_FAST_BILINEAR,
-        nullptr,
-        nullptr,
-        nullptr
-      );
-      if (impl_->sws_ctx == nullptr) {
-        return false;
+      const std::array<int,5> layout {int(src.width), int(src.height), area.content_w,
+                                      area.content_h, int(impl_->codec_ctx->pix_fmt)};
+      if (!impl_->sws_ctx || layout != impl_->sws_layout) {
+        impl_->sws_ctx = sws_getCachedContext(
+          impl_->sws_ctx, layout[0], layout[1], AV_PIX_FMT_BGRA, area.content_w, area.content_h,
+          impl_->codec_ctx->pix_fmt, SWS_FAST_BILINEAR, nullptr, nullptr, nullptr);
+        if (!set_desktop_matrix(impl_->sws_ctx)) {
+          sws_freeContext(impl_->sws_ctx);
+          impl_->sws_ctx = nullptr;
+          return false;
+        }
+        impl_->sws_layout = layout;
       }
 
       const uint8_t *in_slices[4] = {pixels.data(), nullptr, nullptr, nullptr};

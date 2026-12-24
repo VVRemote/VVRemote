@@ -166,7 +166,7 @@ public final class EasyTierMeshModalHelper {
         final LayoutInflater inflater = LayoutInflater.from(activity);
         final View root = inflater.inflate(R.layout.dialog_easytier_add_mesh, null, false);
         final EditText nameInput = root.findViewById(R.id.etModalNetworkNameInput);
-        final EditText secretInput = root.findViewById(R.id.etModalSecretInput);
+        final MeshSecretInput secretInput = root.findViewById(R.id.etModalSecretInput);
         final LinearLayout rowsContainer = root.findViewById(R.id.etModalServerRowsContainer);
         final View addServerBtn = root.findViewById(R.id.etModalAddServerBtn);
 
@@ -180,6 +180,7 @@ public final class EasyTierMeshModalHelper {
             nameInput.setSelection(config.networkName.length());
         }
         secretInput.setText(config.networkSecret);
+        secretInput.bind(root.findViewById(R.id.etModalToggleSecret));
 
         List<String> initialServers = config.resolvedPeerUrls();
         if (initialServers.isEmpty()) {

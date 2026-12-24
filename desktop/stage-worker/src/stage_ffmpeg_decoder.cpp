@@ -188,6 +188,11 @@ namespace vibe::stage {
     }
 
     bool output_frame() {
+      // Save the color description before a hardware transfer can discard it.
+      surface.bt709 = dec_frame->colorspace == AVCOL_SPC_BT709 ||
+                      (dec_frame->colorspace == AVCOL_SPC_UNSPECIFIED && dec_frame->height >= 720);
+      surface.full_range = dec_frame->color_range == AVCOL_RANGE_JPEG ||
+                           dec_frame->format == AV_PIX_FMT_YUVJ420P;
 #if defined(_WIN32)
       if (render_device && dec_frame->format == AV_PIX_FMT_D3D11 && dec_frame->data[0]) {
         auto *texture = reinterpret_cast<ID3D11Texture2D *>(dec_frame->data[0]);
@@ -203,9 +208,6 @@ namespace vibe::stage {
           surface.slice_index = static_cast<uint32_t>(reinterpret_cast<uintptr_t>(retained->data[1]));
           surface.width = static_cast<uint32_t>(retained->width);
           surface.height = static_cast<uint32_t>(retained->height);
-          surface.bt709 = retained->colorspace == AVCOL_SPC_BT709 ||
-                         (retained->colorspace == AVCOL_SPC_UNSPECIFIED && retained->height >= 720);
-          surface.full_range = retained->color_range == AVCOL_RANGE_JPEG;
           return true;
         }
       }

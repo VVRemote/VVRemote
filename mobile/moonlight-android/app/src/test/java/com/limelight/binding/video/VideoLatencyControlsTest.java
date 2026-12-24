@@ -4,6 +4,7 @@ import android.app.Activity;
 import android.media.MediaCodec;
 import android.media.MediaFormat;
 
+import com.limelight.nvstream.jni.MoonBridge;
 import com.limelight.preferences.PreferenceConfiguration;
 import com.limelight.shadows.ShadowMoonBridge;
 import com.limelight.vibe.VibeVsyncFramePacer;
@@ -22,6 +23,29 @@ import static org.mockito.Mockito.*;
 @Config(sdk = 33, shadows = ShadowMoonBridge.class)
 public class VideoLatencyControlsTest {
     private static final long PERIOD = 6_944_444L;
+
+    @Test public void desktopSdrUsesTheHostRangeWithoutChangingOtherSessionPreferences() {
+        try (var context = Robolectric.buildActivity(Activity.class).setup()) {
+            Activity activity = context.get();
+            MediaCodecHelper.initialize(activity, "Adreno");
+            PreferenceConfiguration prefs = PreferenceConfiguration.readPreferences(activity);
+            prefs.fullRange = true;
+            MediaCodecDecoderRenderer renderer = new MediaCodecDecoderRenderer(
+                    activity, prefs, e -> {}, 0, false, false, false, "Adreno", text -> {});
+            assertEquals(MoonBridge.COLOR_RANGE_FULL, renderer.getPreferredColorRange());
+            renderer.bindVspClient(1);
+            MediaFormat format = new MediaFormat();
+            MediaCodecDecoderSelector.applyColorAspectsToFormat(format, false, null,
+                    renderer.getPreferredColorRange(), renderer.getPreferredColorSpace());
+            assertEquals(MediaFormat.COLOR_RANGE_LIMITED, format.getInteger(MediaFormat.KEY_COLOR_RANGE));
+            assertEquals(MediaFormat.COLOR_STANDARD_BT709, format.getInteger(MediaFormat.KEY_COLOR_STANDARD));
+            assertEquals(MediaFormat.COLOR_TRANSFER_SDR_VIDEO, format.getInteger(MediaFormat.KEY_COLOR_TRANSFER));
+            renderer.bindVspClient(0);
+            assertTrue(prefs.fullRange);
+            assertEquals(MoonBridge.COLOR_RANGE_FULL, renderer.getPreferredColorRange());
+            renderer.cleanup();
+        }
+    }
 
     @Test public void replacementRendererUsesTheSameDeviceSettings() {
         try (var context = Robolectric.buildActivity(Activity.class).setup()) {

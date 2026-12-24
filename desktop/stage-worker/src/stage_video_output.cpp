@@ -229,7 +229,11 @@ namespace vibe::stage {
   bool StageVideoOutput::upload(const DecodedVideoSurface &s) {
     const bool nv12 = s.format == DecodedSurfaceFormat::Nv12;
     if (!nv12 && s.format != DecodedSurfaceFormat::Yuv420p) return false;
-    if (!texture_ || s.width != width_ || s.height != height_ || s.format != format_) {
+    const auto matrix = s.full_range ? SDL_YUV_CONVERSION_JPEG :
+                        s.bt709 ? SDL_YUV_CONVERSION_BT709 : SDL_YUV_CONVERSION_BT601;
+    if (!texture_ || s.width != width_ || s.height != height_ || s.format != format_ ||
+        SDL_GetYUVConversionMode() != matrix) {
+      SDL_SetYUVConversionMode(matrix);
       if (texture_) SDL_DestroyTexture(texture_);
       width_ = s.width;
       height_ = s.height;

@@ -439,14 +439,15 @@ public class MediaCodecDecoderRenderer extends VideoDecoderRenderer implements C
     }
 
     public int getPreferredColorSpace() {
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O || hevcDecoder != null || av1Decoder != null) {
-            return MoonBridge.COLORSPACE_REC_709;
-        }
-        return MoonBridge.COLORSPACE_REC_601;
+        boolean rec709 = vspClientHandle > 0 || Build.VERSION.SDK_INT >= Build.VERSION_CODES.O ||
+                hevcDecoder != null || av1Decoder != null;
+        return rec709 ? MoonBridge.COLORSPACE_REC_709 : MoonBridge.COLORSPACE_REC_601;
     }
 
     public int getPreferredColorRange() {
-        return (prefs != null && prefs.fullRange) ? MoonBridge.COLOR_RANGE_FULL : MoonBridge.COLOR_RANGE_LIMITED;
+        // Only the legacy transport negotiates a full-range SDR stream.
+        return vspClientHandle <= 0 && prefs != null && prefs.fullRange
+                ? MoonBridge.COLOR_RANGE_FULL : MoonBridge.COLOR_RANGE_LIMITED;
     }
 
     public void notifyVideoForeground() {

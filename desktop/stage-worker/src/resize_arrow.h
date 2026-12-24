@@ -1,44 +1,38 @@
 #pragma once
 
 #include <algorithm>
-#include <array>
 #include <cmath>
 #include <cstdint>
 #include <vector>
 
 namespace vibe::cursor {
+  inline constexpr int move_all = 0; // Local four-way shape, never a wire ID.
+
   // The host and both viewers use a common 32-pixel nominal cursor box.
   // Straight boundaries fall on pixel edges. Only the 45° tips need AA.
   struct ResizeArrow {
-    struct Point { float x, y; };
-    static constexpr Point direction(int kind) {
-      constexpr float diagonal = .70710678118f;
-      switch (kind) {
-        case 6: return {0.f, 1.f};
-        case 7: return {diagonal, diagonal};
-        case 8: return {diagonal, -diagonal};
-        default: return {1.f, 0.f};
-      }
-    }
     struct Shape {
       float tip, shoulder, shaft;
-      [[nodiscard]] std::array<Point, 10> polygon() const {
-        const float h = tip - shoulder;
-        return {{{-tip,0}, {-shoulder,-h}, {-shoulder,-shaft}, {shoulder,-shaft},
-                 {shoulder,-h}, {tip,0}, {shoulder,h}, {shoulder,shaft},
-                 {-shoulder,shaft}, {-shoulder,h}}};
+      // Pixel coverage along a 45-degree edge. The narrow tent smooths
+      // staircase contrast without softening horizontal or vertical stems.
+      static float edge(float distance) {
+        if (distance >= 1.5f) return 1.f;
+        if (distance <= -1.5f) return 0.f;
+        const float t = 1.f - std::abs(distance) / 1.5f;
+        return distance < 0 ? .5f*t*t : 1.f-.5f*t*t;
       }
       [[nodiscard]] float coverage(float x, float y) const {
-        if (x < shoulder) return y < shaft ? 1.f : 0.f;
-        // Exact coverage of a unit pixel cut by x + y = tip.
-        const float d = tip - x - y;
-        if (d >= 1.f) return 1.f;
-        if (d <= -1.f) return 0.f;
-        const float t = 1.f - std::abs(d);
-        return d < 0 ? .5f*t*t : 1.f-.5f*t*t;
+        return x < shoulder ? (y < shaft ? 1.f : 0.f) : edge(tip - x - y);
       }
-      [[nodiscard]] bool contains(float x, float y) const {
-        return x < shoulder ? y < shaft : x + y <= tip;
+      // In screen coordinates the outside of a diagonal arrowhead is
+      // axis-aligned. Snap it once and integrate the two sloping edges.
+      [[nodiscard]] Shape diagonal() const {
+        return {std::round(tip * .70710678f),std::round(shoulder * 1.41421356f),
+                std::max(2.5f, std::round(shaft * 1.41421356f))};
+      }
+      [[nodiscard]] float angled(float u, float v, float corner) const {
+        if (corner >= tip) return 0.f;
+        return edge(std::max(u - shoulder, shaft - v));
       }
     };
     Shape outer, inner;
@@ -53,29 +47,31 @@ namespace vibe::cursor {
     }
   };
 
-  // Baked DDA cursors are rasterized only when their shape or DPI changes.
+  // Both desktop display paths rasterize only when the shape or size changes.
   inline void draw_resize_rgba(int kind, int pixels, std::vector<uint8_t> &rgba) {
     if (pixels < 1 || pixels > 256) { rgba.clear(); return; }
     const ResizeArrow arrow(pixels,kind >= 7);
-    const auto axis = ResizeArrow::direction(kind);
+    const auto outline = arrow.outer.diagonal(), core = arrow.inner.diagonal();
     const int center = pixels / 2;
     rgba.resize(size_t(pixels) * pixels * 4);
     for (int y = 0; y < pixels; ++y) for (int x = 0; x < pixels; ++x) {
       const float dx = float(x - center) + .5f, dy = float(y - center) + .5f;
       float a = 0, fill = 0;
       if (kind <= 6) {
-        const float u = std::abs(kind == 5 ? dx : dy);
-        const float v = std::abs(kind == 5 ? dy : dx);
+        const float u = std::abs(kind == 6 ? dy : dx);
+        const float v = std::abs(kind == 6 ? dx : dy);
         a = arrow.outer.coverage(u,v);
         fill = arrow.inner.coverage(u,v);
-      } else {
-        // Supersample the diagonal shape once, never a scaled cursor bitmap.
-        for (int sy = 0; sy < 4; ++sy) for (int sx = 0; sx < 4; ++sx) {
-          const float x0 = dx + (sx-1.5f)*.25f, y0 = dy + (sy-1.5f)*.25f;
-          const float u = std::abs(axis.x*x0 + axis.y*y0), v = std::abs(axis.x*y0 - axis.y*x0);
-          a += arrow.outer.contains(u,v) ? .0625f : 0.f;
-          fill += arrow.inner.contains(u,v) ? .0625f : 0.f;
+        if (kind == move_all) {
+          a = std::max(a,arrow.outer.coverage(v,u));
+          fill = std::max(fill,arrow.inner.coverage(v,u));
         }
+      } else {
+        const float along = std::abs(kind == 7 ? dx+dy : dx-dy);
+        const float across = std::abs(kind == 7 ? dx-dy : dx+dy);
+        const float corner = std::max(std::abs(dx),std::abs(dy));
+        a = outline.angled(along,across,corner);
+        fill = core.angled(along,across,corner);
       }
       auto *p = rgba.data() + (y*pixels + x)*4;
       p[0] = p[1] = p[2] = a > 0 ? uint8_t(16.f + 239.f*std::min(1.f,fill/a) + .5f) : 0;

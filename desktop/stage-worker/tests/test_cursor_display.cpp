@@ -63,6 +63,15 @@ int main() {
       }
     }
     CHECK(images[2] != images[3]);
+    for (auto &image : images) {
+      int partial = 0;
+      for (size_t p=3; p<image.size(); p+=4) partial += image[p] > 0 && image[p] < 255;
+      CHECK(partial >= side/2);
+    }
+    std::vector<uint8_t> move;
+    cursor::draw_resize_rgba(cursor::move_all,side,move);
+    for (size_t p = 3; p < move.size(); p += 4)
+      CHECK(move[p] == std::max(images[0][p],images[1][p]));
     // The narrow shaft has an opaque white core and solid dark edges.
     int transitions = 0;
     for (int y=0;y<side;++y) {
@@ -93,7 +102,7 @@ int main() {
   synthetic.w = synthetic.h = 32;
   synthetic.rgba.resize(32*32*4,0);
   synthetic.hot_x = 10;
-  CHECK(!host_daemon::SystemArrow{}.matches(synthetic));
+  CHECK(!host_daemon::SystemCursor{}.matches(synthetic,L"aero_arrow.cur"));
   const wchar_t *names[] = {L"aero_ew.cur",L"aero_ns.cur",L"aero_nwse.cur",L"aero_nesw.cur"};
   for (int i=0;i<4;++i) {
     host_daemon::CursorRaster ref;
@@ -112,9 +121,19 @@ int main() {
     host_daemon::CursorRaster ref;
     if (!live || !host_daemon::read_cursor_pixels(live,ref)) continue;
     const int axis = host_daemon::stock_resize_kind(ref);
+    auto *stock = axis ? nullptr : host_daemon::stock_cursor(live,ref);
+    const int kind = axis ? axis : stock ? stock->vector_kind : 0;
+    if (stock && stock->file) {
+      auto altered = ref;
+      altered.rgba[0] ^= 1;
+      CHECK(!host_daemon::stock_cursor(live,altered));
+      altered = ref;
+      ++altered.hot_x;
+      CHECK(!host_daemon::stock_cursor(live,altered));
+    }
     for (unsigned dpi : {96,120,144,192,216,240,288,384,480}) {
       if (!host_daemon::custom_cursor(live,a,actual,dpi,host_daemon::CursorTarget::Overlay)) {
-        CHECK(!axis);
+        CHECK(!kind);
         continue;
       }
       CHECK(a[3] >= 0 && a[3] < a[5] && a[4] >= 0 && a[4] < a[6]);
@@ -123,6 +142,10 @@ int main() {
         CHECK(a[3] == a[5]/2 && a[4] == a[6]/2);
         CHECK(host_daemon::custom_cursor(live,b,duplicate,dpi));
         CHECK(duplicate.size() == size_t(a[5]*a[6]*4) && b[3] == a[3] && b[4] == a[4]);
+      } else if (kind) {
+        CHECK(a[1] == kind && actual.empty() && a[7] == ((a[5]<<8) | kind));
+        CHECK(host_daemon::custom_cursor(live,b,duplicate,dpi));
+        CHECK(duplicate.size() == size_t(b[5]*b[6]*4));
       } else {
         CHECK(a[1] == 11 && actual.size() == size_t(a[5]*a[6]*4));
       }

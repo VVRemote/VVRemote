@@ -6,6 +6,8 @@
 #include <d3d11.h>
 #include <wrl/client.h>
 #include <iostream>
+#include <algorithm>
+#include <cmath>
 #include <vector>
 extern "C" {
 #include <libavcodec/avcodec.h>
@@ -13,26 +15,33 @@ extern "C" {
 using Microsoft::WRL::ComPtr;
 using namespace vibe;
 
-static int center_luma(ID3D11Device *dev, ID3D11DeviceContext *ctx, const stage::DecodedVideoSurface &s) {
+struct Sample { int y = -1, cb = -1, cr = -1; };
+static Sample center_color(ID3D11Device *dev, ID3D11DeviceContext *ctx, const stage::DecodedVideoSurface &s) {
   if (s.format != stage::DecodedSurfaceFormat::D3d11) {
-    return s.y_plane.empty() ? -1 : s.y_plane[s.y_stride * (s.height / 2) + s.width / 2];
+    const bool nv = s.format == stage::DecodedSurfaceFormat::Nv12;
+    if (s.y_plane.empty() || s.u_plane.empty() || (!nv && s.v_plane.empty())) return {};
+    const auto uv = s.u_stride * (s.height / 4) + (s.width / 4) * (nv ? 2u : 1u);
+    return {s.y_plane[s.y_stride * (s.height / 2) + s.width / 2], s.u_plane[uv],
+            nv ? s.u_plane[uv+1] : s.v_plane[s.v_stride * (s.height / 4) + s.width / 4]};
   }
   D3D11_TEXTURE2D_DESC d {};
   s.texture->GetDesc(&d);
-  if (d.Format != DXGI_FORMAT_NV12) return -1;
+  if (d.Format != DXGI_FORMAT_NV12) return {};
   d.Width = d.Height = 16;
   d.MipLevels = d.ArraySize = 1;
   d.Usage = D3D11_USAGE_STAGING;
   d.BindFlags = d.MiscFlags = 0;
   d.CPUAccessFlags = D3D11_CPU_ACCESS_READ;
   ComPtr<ID3D11Texture2D> stage;
-  if (FAILED(dev->CreateTexture2D(&d, nullptr, &stage))) return -1;
+  if (FAILED(dev->CreateTexture2D(&d, nullptr, &stage))) return {};
   const unsigned x = (s.width / 2 - 8) & ~1u, y = (s.height / 2 - 8) & ~1u;
   const D3D11_BOX box {x, y, 0, x + 16, y + 16, 1};
   ctx->CopySubresourceRegion(stage.Get(), 0, 0, 0, 0, s.texture, s.slice_index, &box);
   D3D11_MAPPED_SUBRESOURCE read {};
-  if (FAILED(ctx->Map(stage.Get(), 0, D3D11_MAP_READ, 0, &read))) return -1;
-  const int sample = static_cast<uint8_t *>(read.pData)[8 * read.RowPitch + 8];
+  if (FAILED(ctx->Map(stage.Get(), 0, D3D11_MAP_READ, 0, &read))) return {};
+  const auto *data = static_cast<const uint8_t *>(read.pData);
+  const auto uv = (d.Height + 4) * read.RowPitch + 8;
+  const Sample sample {data[8 * read.RowPitch + 8],data[uv],data[uv+1]};
   ctx->Unmap(stage.Get(), 0);
   return sample;
 }
@@ -78,11 +87,15 @@ int main() {
       stage::StageFfmpegVideoDecoder dec;
       dec.set_render_device(dev.Get());
       host_daemon::EncodedAccessUnit au;
-      for (unsigned i = 0; i < 8; i++) {
+      constexpr uint32_t colors[] {0xff101112,0xff22252a,0xff767d86,0xffdbdee1,0xfff6f7f8,
+                                   0xff00b597,0xff3971bd,0xffdf6f47};
+      int worst = 0;
+      for (unsigned i = 0; i < 8 + std::size(colors); i++) {
         // A valid decoded size alone cannot detect a stale GPU input view.
         const D3D11_BOX box {w / 2 - 64, h / 2 - 48, 0, w / 2 + 64, h / 2 + 48, 1};
         std::array<uint32_t, 128 * 96> area {};
-        area.fill(i % 2 ? 0xffffffffU : 0xff000000U);
+        const auto color = i < 8 ? (i % 2 ? 0xffffffffU : 0xff000000U) : colors[i-8];
+        area.fill(color);
         ctx->UpdateSubresource(tex.Get(), 0, &box, area.data(), 128 * 4, 0);
         if (i == 4) enc.request_idr();
         if (!enc.encode_bgra_frame(input, au)) return 4;
@@ -107,15 +120,23 @@ int main() {
         if (s.frame_id != i + 1 || s.width != cw || s.height != ch || s.logical_width != (center ? w : 0) ||
             s.logical_height != (center ? h : 0))
           return 7;
-        const int y = center_luma(dev.Get(), ctx.Get(), s);
-        if (y < 0 || std::abs(y - (i % 2 ? 235 : 16)) > 25) {
+        const Sample sample = center_color(dev.Get(), ctx.Get(), s);
+        const int r = (color>>16)&255, g = (color>>8)&255, b = color&255;
+        const double luma = .2126*r + .7152*g + .0722*b;
+        const int error = std::max({
+            std::abs(sample.y - int(std::lround(16+219*luma/255))),
+            std::abs(sample.cb - int(std::lround(128+224*(b-luma)/(1.8556*255)))),
+            std::abs(sample.cr - int(std::lround(128+224*(r-luma)/(1.5748*255))))});
+        worst = std::max(worst,error);
+        if (!s.bt709 || s.full_range || error > (i < 8 ? 25 : 10)) {
           std::cerr << "Decoded center mismatch, codec=" << codec << " flags=" << flags << " frame=" << i
-                    << " luma=" << y << "\n";
+                    << " YUV=" << sample.y << "," << sample.cb << "," << sample.cr << " error=" << error
+                    << " bt709=" << s.bt709 << " full=" << s.full_range << "\n";
           return 10;
         }
       }
       std::cout << enc.active_encoder_name() << " -> " << dec.active_decoder_label() << " visible " << cw
-                << "x" << ch << " used=" << au.experiments_used << " decoded " << dec.frames_decoded()
+                << "x" << ch << " used=" << au.experiments_used << " decoded " << dec.frames_decoded() << " max YUV error " << worst
                 << "\n";
     }
   }

@@ -1,6 +1,6 @@
 import { tr } from '@/i18n';
-import { useEffect, useMemo, useState } from 'react';
-import { ChevronDown, ChevronUp, Plus, ShieldAlert, Trash2 } from 'lucide-react';
+import { useMemo, useState } from 'react';
+import { ChevronDown, ChevronUp, Eye, EyeOff, Plus, ShieldAlert, Trash2 } from 'lucide-react';
 import { Badge, Button, Input, ModalDialog, Switch } from '@/components/ui/Primitives';
 import { validateEasyTierUrisLocal } from '@/lib/tauriBridge';
 import {
@@ -39,22 +39,26 @@ function parsePeerRows(
     : [{ id: 'srv-0', uri: 'tcp://public.easytier.top:11010', allowRelay: true }];
 }
 
-export function JoinMeshNetworkModal({
-  open,
-  onClose,
-  initialMeshName,
-  initialPeers,
-}: {
-  open: boolean;
+interface MeshFormProps {
   onClose: () => void;
   initialMeshName: string;
   initialPeers: string;
-}) {
+}
+
+export function JoinMeshNetworkModal({ open, ...form }: MeshFormProps & { open: boolean }) {
+  return open ? <MeshForm {...form} /> : null;
+}
+
+function MeshForm({ onClose, initialMeshName, initialPeers }: MeshFormProps) {
   const { hostConfig, commitScopedConfigPatch, validateBootstrapUris } =
     useWorkbenchStore();
 
   const [meshNameDraft, setMeshNameDraft] = useState(initialMeshName);
-  const [meshSecretDraft, setMeshSecretDraft] = useState('');
+  const [meshSecretDraft, setMeshSecretDraft] = useState(
+    () => String(hostConfig.easytier_network_secret ?? ''),
+  );
+  const [secretVisible, setSecretVisible] = useState(false);
+  const toggleLabel = secretVisible ? tr('join.hideSecret') : tr('join.showSecret');
   const [secretTouched, setSecretTouched] = useState(false);
   const [servers, setServers] = useState<MeshServerRow[]>(() =>
     parsePeerRows(
@@ -76,29 +80,6 @@ export function JoinMeshNetworkModal({
     hostConfig.easytier_latency_first !== false,
   );
   const [submitError, setSubmitError] = useState<string | null>(null);
-
-  useEffect(() => {
-    if (!open) return;
-    setMeshNameDraft(initialMeshName);
-    setMeshSecretDraft(String(hostConfig.easytier_network_secret ?? ''));
-    setSecretTouched(false);
-    setServers(
-      parsePeerRows(
-        initialPeers,
-        hostConfig.easytier_server_relay_rules,
-        hostConfig.easytier_enable_relay !== false,
-      ),
-    );
-    setListenPortDraft(
-      String(hostConfig.easytier_listener_port ?? DEFAULT_EASYTIER_LISTENER_PORT),
-    );
-    setNeedP2pDraft(hostConfig.easytier_need_p2p !== false);
-    setSymHolePunchDraft(hostConfig.easytier_sym_hole_punching !== false);
-    setEnableIpv6Draft(hostConfig.easytier_enable_ipv6 !== false);
-    setLatencyFirstDraft(hostConfig.easytier_latency_first !== false);
-    setAdvancedOpen(false);
-    setSubmitError(null);
-  }, [open, initialMeshName, initialPeers, hostConfig]);
 
   const joinedDraftUris = useMemo(
     () =>
@@ -165,7 +146,7 @@ export function JoinMeshNetworkModal({
 
   return (
     <ModalDialog
-      open={open}
+      open
       title={tr('join.title')}
       onClose={onClose}
       footer={
@@ -189,19 +170,35 @@ export function JoinMeshNetworkModal({
           className="bg-vd-container font-mono text-xs"
         />
       </label>
-      <label className="flex flex-col gap-1">
-        <span className="text-xs text-vd-muted">{tr('join.secret')}</span>
-        <Input
-          type="password"
-          value={meshSecretDraft}
-          onChange={(e) => {
-            setMeshSecretDraft(e.target.value);
-            setSecretTouched(true);
-          }}
-          placeholder={tr('join.optionalSecret')}
-          className="bg-vd-container font-mono text-xs"
-        />
-      </label>
+      <div className="flex flex-col gap-1">
+        <label htmlFor="mesh-secret" className="text-xs text-vd-muted">{tr('join.secret')}</label>
+        <div className="relative">
+          <Input
+            id="mesh-secret"
+            type={secretVisible ? 'text' : 'password'}
+            autoComplete="off"
+            spellCheck={false}
+            value={meshSecretDraft}
+            onChange={(e) => {
+              setMeshSecretDraft(e.target.value);
+              setSecretTouched(true);
+            }}
+            placeholder={tr('join.optionalSecret')}
+            className="bg-vd-container pr-11 font-mono text-xs [&::-ms-reveal]:hidden"
+          />
+          <button
+            type="button"
+            aria-controls="mesh-secret"
+            aria-label={toggleLabel}
+            title={toggleLabel}
+            onMouseDown={(event) => event.preventDefault()}
+            onClick={() => setSecretVisible((visible) => !visible)}
+            className="absolute inset-y-0 right-0 inline-flex w-10 items-center justify-center rounded-[6px] text-vd-muted hover:text-vd-primary focus-visible:ring-1 focus-visible:ring-vd-primary cursor-pointer"
+          >
+            {secretVisible ? <EyeOff size={16} aria-hidden /> : <Eye size={16} aria-hidden />}
+          </button>
+        </div>
+      </div>
 
       <div className="flex flex-col gap-2 pt-1">
         <div className="flex items-center justify-between gap-2">

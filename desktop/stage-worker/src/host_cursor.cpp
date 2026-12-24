@@ -144,8 +144,8 @@ namespace vibe::host_daemon {
         } else {
           next[1] = standard_cursor(c.hCursor);
           next[2] = 1;
-          // Stock resize shapes use native geometry. Other shapes, including
-          // custom themes, retain the real Windows bitmap and hotspot.
+          // Confirm stock images before requesting a controller-side vector.
+          // The shared handle is only a fallback when pixel extraction fails.
           if (!custom_cursor(c.hCursor, next, rgba, dpi, CursorTarget::Overlay)) {
             rgba.clear();
             std::fill(next.begin()+3, next.begin()+9, 0);

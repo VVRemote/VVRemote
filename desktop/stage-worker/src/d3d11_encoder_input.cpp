@@ -1,4 +1,5 @@
 #include "d3d11_encoder_input.h"
+#include "desktop_sdr.h"
 #include "host_session_display.h"
 
 #if defined(_WIN32) && defined(VIBE_HAS_FFMPEG)
@@ -45,10 +46,7 @@ namespace vibe::host_daemon {
     if (fused_.available()) d3d->BindFlags |= D3D11_BIND_UNORDERED_ACCESS;
     if (av_hwframe_ctx_init(ctx.hw_frames_ctx) < 0) return false;
     ctx.pix_fmt = AV_PIX_FMT_D3D11;
-    ctx.colorspace = AVCOL_SPC_BT709;
-    ctx.color_range = AVCOL_RANGE_MPEG;
-    ctx.color_primaries = AVCOL_PRI_BT709;
-    ctx.color_trc = AVCOL_TRC_BT709;
+    set_desktop_sdr(ctx);
     return true;
   }
 

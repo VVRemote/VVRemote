@@ -51,6 +51,58 @@ public class ResizeCursorTest {
         }
     }
 
+    @Test public void slopingEdgesRetainSubpixelCoverageAndOppositeTipsAreSymmetric() {
+        ResizeCursor cursor = new ResizeCursor();
+        for (int side : new int[] {24, 32, 48, 72, 90, 128, 160, 256}) {
+            int center = side / 2;
+            for (int kind = 5; kind <= 8; kind++) {
+                cursor.resize(side, kind);
+                Bitmap bitmap = Bitmap.createBitmap(side, side, Bitmap.Config.ARGB_8888);
+                cursor.draw(new Canvas(bitmap), kind, center, center);
+                int partial = 0;
+                for (int y = 0; y < side; y++) for (int x = 0; x < side; x++) {
+                    int color = bitmap.getPixel(x, y);
+                    assertEquals(color, bitmap.getPixel(side - x - 1, side - y - 1));
+                    int alpha = Color.alpha(color);
+                    if (alpha > 0 && alpha < 255) partial++;
+                    if (x == 0 || y == 0 || x == side - 1 || y == side - 1) assertEquals(0, alpha);
+                }
+                assertTrue("missing antialiasing at " + side + "px, kind " + kind, partial >= side / 2);
+                bitmap.recycle();
+            }
+        }
+    }
+
+    @Test public void stockGlyphsStayAnchoredAtFractionalZoomAndKeepAHighContrastEdge() {
+        Context context = ApplicationProvider.getApplicationContext();
+        VibeLocalCursorOverlayView view = new VibeLocalCursorOverlayView(context);
+        view.layout(0, 0, 256, 256);
+        view.setUserEnabled(true);
+        view.updatePointerPosition(215.3f, 189.7f);
+        for (int kind : new int[] {2,3,4,9}) {
+            view.applyWireCursorShapeMessage(0,kind,true,kind,72,72,36,36,null);
+            for (float scale : new float[] {.5f, .75f, 1f, 1.25f, 2f}) {
+                view.setVideoScale(scale);
+                assertEquals(215.3f, view.getX()+view.getHotspotX(), .51f);
+                assertEquals(189.7f, view.getY()+view.getHotspotY(), .51f);
+                assertEquals(1f, view.getScaleX(), 0);
+                assertEquals(0, view.getCachedCursorBytes());
+                Bitmap bitmap = Bitmap.createBitmap(256, 256, Bitmap.Config.ARGB_8888);
+                view.draw(new Canvas(bitmap));
+                int[] colors = new int[256 * 256];
+                bitmap.getPixels(colors, 0, 256, 0, 0, 256, 256);
+                int light = 0, dark = 0;
+                for (int p : colors) {
+                    if (Color.alpha(p) < 240) continue;
+                    if (Color.red(p) > 220) light++;
+                    if (Color.red(p) < 64) dark++;
+                }
+                assertTrue("no contrast for " + kind + " at " + scale, light > 3 && dark > 3);
+                bitmap.recycle();
+            }
+        }
+    }
+
     @Test public void wireSizeAndZoomKeepAllFourPointersCentered() {
         Context context = ApplicationProvider.getApplicationContext();
         VibeLocalCursorOverlayView pointer = new VibeLocalCursorOverlayView(context);

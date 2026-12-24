@@ -50,7 +50,7 @@ public class AppUpdateCheckerTest {
                 AppUpdateChecker.ApkCompatibility.SIGNATURE_OR_DOWNGRADE_CONFLICT;
         assertEquals(AppUpdateChecker.ApkCompatibility.COMPATIBLE,
                 AppUpdateStorageHelper.comparePackages(installed, next));
-        next.packageName += ".ci";
+        next.packageName += ".other";
         assertEquals(reject, AppUpdateStorageHelper.comparePackages(installed, next));
         next.packageName = installed.packageName;
         next.versionCode = 10000;

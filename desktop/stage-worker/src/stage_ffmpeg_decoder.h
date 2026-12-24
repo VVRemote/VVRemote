@@ -32,9 +32,9 @@ namespace vibe::stage {
     // Retained by the decoder until the next decoded frame. Never CPU-map it.
     ID3D11Texture2D *texture = nullptr;
     uint32_t slice_index = 0;
+#endif
     bool bt709 = true;
     bool full_range = false;
-#endif
     uint32_t frame_id = 0;
     uint32_t decode_us = 0;
     uint8_t track_id = 0;

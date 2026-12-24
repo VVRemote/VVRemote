@@ -486,6 +486,8 @@
   "join.port": "Local port (",
   "join.relay": "Allow relay",
   "join.remove": "Remove server",
+  "join.showSecret": "Show network secret",
+  "join.hideSecret": "Hide network secret",
   "join.secret": "Network secret (optional)",
   "join.servers": "Mesh servers",
   "join.symmetric": "Predict ports for symmetric NAT",

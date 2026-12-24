@@ -76,23 +76,41 @@
             android:textColor="@color/vibe_on_surface_variant"
             android:textSize="12sp" />
 
-        <EditText
-            android:id="@+id/etModalSecretInput"
+        <LinearLayout
             android:layout_width="match_parent"
-            android:layout_height="40dp"
+            android:layout_height="48dp"
             android:layout_marginTop="5dp"
             android:background="@drawable/vibe_bg_input"
-            android:fontFamily="monospace"
-            android:hint="@string/vibe_mesh_modal_secret_hint"
-            android:imeOptions="actionNext|flagNoExtractUi"
-            android:importantForAutofill="no"
-            android:inputType="textPassword"
-            android:paddingLeft="12dp"
-            android:paddingRight="12dp"
-            android:singleLine="true"
-            android:textColor="@color/vibe_on_surface"
-            android:textColorHint="@color/vibe_on_surface_variant"
-            android:textSize="12.5sp" />
+            android:gravity="center_vertical"
+            android:orientation="horizontal">
+
+            <com.limelight.easytier.MeshSecretInput
+                android:id="@+id/etModalSecretInput"
+                android:layout_width="0dp"
+                android:layout_height="match_parent"
+                android:layout_weight="1"
+                android:background="@null"
+                android:fontFamily="monospace"
+                android:hint="@string/vibe_mesh_modal_secret_hint"
+                android:imeOptions="actionNext|flagNoExtractUi|flagNoPersonalizedLearning"
+                android:importantForAutofill="no"
+                android:inputType="textPassword"
+                android:paddingStart="12dp"
+                android:paddingEnd="4dp"
+                android:saveEnabled="false"
+                android:singleLine="true"
+                android:textColor="@color/vibe_on_surface"
+                android:textColorHint="@color/vibe_on_surface_variant"
+                android:textSize="12.5sp" />
+
+            <ImageButton
+                android:id="@+id/etModalToggleSecret"
+                android:layout_width="48dp"
+                android:layout_height="match_parent"
+                android:background="?attr/selectableItemBackgroundBorderless"
+                android:contentDescription="@string/mesh_secret_show"
+                android:src="@drawable/vv_secret_eye" />
+        </LinearLayout>
 
         <LinearLayout
             android:layout_width="match_parent"

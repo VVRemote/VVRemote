@@ -67,12 +67,19 @@ namespace vibe::clipboard {
       return false;
     }
 
+    // A screenshot or file copy needs no clipboard lock for text sync.
+    // Recheck after acquiring the lock in case the owner has just changed.
+    bool has_sync_text() {
+      return IsClipboardFormatAvailable(CF_UNICODETEXT) && !IsClipboardFormatAvailable(CF_HDROP);
+    }
+
     std::atomic<DWORD> last_remote_sequence {0};
   }
 
   std::optional<std::string> read_text(bool automatic) {
+    if (!has_sync_text()) return {};
     ClipboardLock guard;
-    if (!guard.valid || !IsClipboardFormatAvailable(CF_UNICODETEXT) || IsClipboardFormatAvailable(CF_HDROP)) return {};
+    if (!guard.valid || !has_sync_text()) return {};
     if (copy_protected()) return {};
     if (automatic && (IsClipboardFormatAvailable(origin_format()) ||
         (GetClipboardSequenceNumber() != 0 && GetClipboardSequenceNumber() == last_remote_sequence.load()))) return {};
@@ -140,6 +147,7 @@ namespace vibe::clipboard {
             const DWORD seq = GetClipboardSequenceNumber();
             if (observed != seq || seq == 0) {
               observed = seq;
+              if (!has_sync_text()) continue;
               try { fn(); } catch (...) { /* Wait for the next change. */ }
             }
             continue;

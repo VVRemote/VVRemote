@@ -279,21 +279,19 @@ jobs:
         shell: bash
         run: sccache --stop-server 2>/dev/null || true
 
-      - name: Verify alignment and sign CI APK with an ephemeral test key
-        id: sign
+      - name: Verify alignment, package identity and signing on a disposable copy
         env:
           ABI_LIST: ${{ needs.plan.outputs.abi_list }}
           VERSION_CODE: ${{ needs.plan.outputs.version_code }}
           VERSION_NAME: ${{ needs.plan.outputs.version_name }}
         run: |
-          app_id=com.github.vvremote.app.ci
-          if [[ "$GITHUB_REF_TYPE" == tag ]]; then app_id=com.github.vvremote.app; fi
+          set -euo pipefail
+          app_id=com.github.vvremote.app
           OUT_DIR="${RUNNER_TEMP}/signed-apks"
           KS_FILE="${RUNNER_TEMP}/signing-key.jks"
           mkdir -p "$OUT_DIR"
           trap 'rm -f "$KS_FILE"' EXIT
-          # Validate alignment and signing with a throwaway certificate on every runner.
-          # The official key is used only by the isolated tag signing job below.
+          # Exercise signing even on pull requests. This copy never leaves the runner.
           export KS_PASS="$(openssl rand -hex 32)"
           export KEY_PASS="$KS_PASS"
           export KEY_ALIAS=vvremote-ci
@@ -354,29 +352,13 @@ jobs:
             "${AAPT2}" dump badging "${signed}" > "$RUNNER_TEMP/badging"
             grep -F "package: name='$app_id' versionCode='$VERSION_CODE' versionName='$VERSION_NAME'" "$RUNNER_TEMP/badging"
             grep -F "native-code: '$abi'" "$RUNNER_TEMP/badging"
-            (cd "${OUT_DIR}" && sha256sum "$(basename "${signed}")" >> SHA256SUMS.txt)
           done
 
-          {
-            echo "\`${VERSION_NAME}\` (\`versionCode=${VERSION_CODE}\`)"
-            echo '```'
-            cat "${OUT_DIR}/SHA256SUMS.txt"
-            echo '```'
-          } >> "${GITHUB_STEP_SUMMARY}"
-          echo "dir=${OUT_DIR}" >> "${GITHUB_OUTPUT}"
-
-      - name: Upload CI APKs (temporary certificate)
-        if: github.ref_type != 'tag'
-        uses: actions/upload-artifact@v6
-        with:
-          overwrite: true
-          name: vv-remote-apk-vc${{ needs.plan.outputs.version_code }}
-          path: ${{ steps.sign.outputs.dir }}/*
-          retention-days: 30
-          if-no-files-found: error
-
-      - name: Hand off aligned release APKs
-        if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')
+      - name: Hand off aligned APKs to the signing runner
+        if: >-
+          github.repository == 'VVRemote/VVRemote' &&
+          ((github.ref == 'refs/heads/main' && (github.event_name == 'push' || github.event_name == 'workflow_dispatch')) ||
+           (github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')))
         uses: actions/upload-artifact@v6
         with:
           name: unsigned-android-${{ github.run_id }}
@@ -387,8 +369,11 @@ jobs:
           if-no-files-found: error
 
   sign-release:
-    name: Sign Android release
-    if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v') && github.repository == 'VVRemote/VVRemote'
+    name: Sign main and release APKs
+    if: >-
+      github.repository == 'VVRemote/VVRemote' &&
+      ((github.ref == 'refs/heads/main' && (github.event_name == 'push' || github.event_name == 'workflow_dispatch')) ||
+       (github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')))
     needs: [plan, apk]
     runs-on: ubuntu-latest
     timeout-minutes: 12
@@ -408,7 +393,13 @@ jobs:
           VERSION_CODE: ${{ needs.plan.outputs.version_code }}
         run: |
           set -euo pipefail
-          test "$GITHUB_REF_NAME" = "v$VERSION_NAME"
+          test "$VERSION_CODE" = "$((10000 + GITHUB_RUN_NUMBER))"
+          if [[ "$GITHUB_REF_TYPE" == tag ]]; then
+            test "$GITHUB_REF_NAME" = "v$VERSION_NAME"
+          else
+            test "$GITHUB_REF" = refs/heads/main
+            [[ "$VERSION_NAME" == *"-ci.$GITHUB_RUN_NUMBER-${GITHUB_SHA:0:8}" ]]
+          fi
           sdk="$ANDROID_HOME/build-tools/36.0.0"
           if ! test -x "$sdk/apksigner"; then
             "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" 'build-tools;36.0.0'
@@ -426,6 +417,7 @@ jobs:
       - name: Apply and verify the official certificate
         env:
           ABI_LIST: ${{ needs.plan.outputs.abi_list }}
+          VERSION_NAME: ${{ needs.plan.outputs.version_name }}
           KS_B64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
           KS_PASS: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
           KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
@@ -442,7 +434,7 @@ jobs:
           mkdir signed
           IFS=',' read -r -a abis <<< "$ABI_LIST"
           for abi in "${abis[@]}"; do
-            apk="signed/VVRemote-$GITHUB_REF_NAME-android-$abi.apk"
+            apk="signed/VVRemote-v${VERSION_NAME}-android-$abi.apk"
             "$SIGN_TOOLS/apksigner" sign --ks "$keystore" --ks-type PKCS12 \
               --ks-pass env:KS_PASS --key-pass env:KEY_PASS --ks-key-alias "$KEY_ALIAS" \
               --v1-signing-enabled true --v2-signing-enabled true --v3-signing-enabled true \
@@ -454,10 +446,11 @@ jobs:
           done
           cd signed
           sha256sum -- *.apk > SHA256SUMS.txt
-      - name: Upload verified release APKs
+          cat SHA256SUMS.txt >> "$GITHUB_STEP_SUMMARY"
+      - name: Upload verified APKs
         uses: actions/upload-artifact@v6
         with:
-          name: vv-remote-signed-${{ github.ref_name }}
+          name: ${{ github.ref_type == 'tag' && format('vv-remote-signed-{0}', github.ref_name) || format('vv-remote-apk-vc{0}', needs.plan.outputs.version_code) }}
           path: signed/*
           overwrite: true
           if-no-files-found: error
@@ -466,7 +459,7 @@ jobs:
   cleanup:
     name: Retain the latest three APK releases
     if: github.ref == 'refs/heads/main'
-    needs: apk
+    needs: sign-release
     runs-on: ubuntu-latest
     permissions:
       actions: write

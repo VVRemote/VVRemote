@@ -9,7 +9,7 @@
 | Android 正式安装 | [Android APK](../.github/workflows/android-apk.yml) | `vv-remote-signed-v…` 中对应 ABI 的签名 APK |
 | 前端构建检查 | Desktop CI | `vvremote-web-r…`，单独的前端资源 |
 
-正式安装包见 [Releases](https://github.com/VVRemote/VVRemote/releases)。Android 正式应用包名为 `com.github.vvremote.app`，本地调试版为 `com.github.vvremote.app.debug`，分支流水线包为 `com.github.vvremote.app.ci`。Java 类命名空间保留上游约定。各应用的数据与配对独立。核对版本、ABI、签名证书和安装包的 SHA-256 后再安装。
+正式安装包见 [Releases](https://github.com/VVRemote/VVRemote/releases)。Android 主线构建和正式版使用 `com.github.vvremote.app` 和同一签名，按递增的 versionCode 覆盖更新。只有本地调试版使用独立的 `com.github.vvremote.app.debug`。Java 类命名空间保留上游约定。核对版本、ABI、签名证书和安装包的 SHA-256 后再安装。
 
 以 `internal-` 开头的文件在同次运行的不同任务间传递，保留一天。应等整个平台发布检查通过，再选择上表中的最终产物。主分支保留每个发布系列最近三批，单个手动平台构建只清理其所属系列。
 
@@ -29,7 +29,7 @@
 
 ## 正式签名
 
-分支和拉取请求使用临时签名。只有本仓库发布标签触发的隔离作业能读取正式 Android 签名机密。签名作业在新的运行器上获取未签名、已对齐的 APK，核对包名、版本号、目标架构和签名证书，并再次检查 16 KiB 对齐。正式包的签名证书 SHA-256 指纹为 `A52B9E32D2A28239D39302E179B945E27E417CC513777F3539CA84A09965F5F3`。该指纹标识证书，安装包本身的文件校验值随版本变化。
+只有 VVRemote/VVRemote 的主线推送、主线手动构建和发布标签推送能触发 Android 正式签名。拉取请求、其他分支和其他仓库只做构建与临时验签，不分发临时证书签名的 APK。签名作业在新的运行器上获取未签名、已对齐的 APK，核对包名、版本号、目标架构和签名证书，并再次检查 16 KiB 对齐。正式包的签名证书 SHA-256 指纹为 `A52B9E32D2A28239D39302E179B945E27E417CC513777F3539CA84A09965F5F3`。该指纹标识证书，安装包本身的文件校验值随版本变化。
 
 具体构建目标、缓存键、工具链版本及平台测试记录见 [GitHub Actions](https://github.com/VVRemote/VVRemote/actions)。查看单次构建时，需区分通过、跳过和仅复用编译依赖的任务。
 
