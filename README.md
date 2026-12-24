@@ -14,21 +14,11 @@ Control a Windows or Linux computer from your phone, tablet or another computer.
 
 | Platform | Package | Use it to |
 | --- | --- | --- |
-| Windows x64 | [Setup (.exe)](https://github.com/VVRemote/VVRemote/releases/download/v1.0.1/VVRemote-v1.0.1-windows-x64-setup.exe) | Control other devices or host a desktop |
-| Linux x86-64 | [Debian (.deb)](https://github.com/VVRemote/VVRemote/releases/download/v1.0.1/VVRemote-v1.0.1-linux-amd64.deb) · [RPM](https://github.com/VVRemote/VVRemote/releases/download/v1.0.1/VVRemote-v1.0.1-linux-x86_64.rpm) | Control other devices or host an X11 desktop. The package manager resolves desktop libraries. FFmpeg is included. |
-| Android ARM64 | [Signed APK](https://github.com/VVRemote/VVRemote/releases/download/v1.0.1/VVRemote-v1.0.1-android-arm64-v8a.apk) | Control a computer from a phone or tablet |
+| Windows x64 | [Setup (.exe)](https://github.com/VVRemote/VVRemote/releases/download/v1.0.0/VVRemote-v1.0.0-windows-x64-setup.exe) | Control other devices or host a desktop |
+| Linux x86-64 | [Debian (.deb)](https://github.com/VVRemote/VVRemote/releases/download/v1.0.0/VVRemote-v1.0.0-linux-amd64.deb) · [RPM](https://github.com/VVRemote/VVRemote/releases/download/v1.0.0/VVRemote-v1.0.0-linux-x86_64.rpm) | Control other devices or host an X11 desktop. Requires compatible FFmpeg 8 and WebKitGTK 4.1 packages. |
+| Android ARM64 | [Signed APK](https://github.com/VVRemote/VVRemote/releases/download/v1.0.0/VVRemote-v1.0.0-android-arm64-v8a.apk) | Control a computer from a phone or tablet |
 
 [Release notes and SHA-256 checksums](https://github.com/VVRemote/VVRemote/releases/latest)
-
-**Upgrading from 1.0.0.** Install the matching package over your current copy to keep pairings and preferences. From 1.0.1 onward, the app can check for updates. Downloads and installation require your confirmation.
-
-### Using a relay
-
-Set resolution, frame rate and bitrate separately for LAN, P2P and relay connections. If only an allowed relay is available, choose **Wait for P2P** or **Use relay once**. With automatic routing, streaming switches to a direct connection when available. The relay grant ends with the session.
-
-### Diagnose a stream
-
-On the host, open **Network diagnostics** and choose **Record this session** or **Record next connection**. On a controller, enable the performance overlay and then **Network debug** in the streaming menu. Both devices can copy the paired network log. Recording is off by default and stops on disconnect. [Reading the counters](docs/INPUT_DISPLAY_NETWORK.md#network-debug).
 
 ## How it compares with Apollo
 
