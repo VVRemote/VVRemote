@@ -77,23 +77,16 @@ impl PingIntervalController {
         self.logic_time += 1;
     }
 
-    fn tx_increase(&self) -> bool {
-        self.throughput.tx_packets() > self.last_throughput.tx_packets()
-    }
-
-    fn rx_increase(&self) -> bool {
-        self.throughput.rx_packets() > self.last_throughput.rx_packets()
-    }
-
     fn should_send_ping(&mut self) -> bool {
-        if self.loss_counter.load(Ordering::Relaxed) > 0 {
-            self.backoff_idx = 0;
-        } else if self.tx_increase() && !self.rx_increase() {
-            // if tx increase but rx not increase, we should do pingpong more frequently
+        // Advance the baseline to the sample we evaluated. A later arrival
+        // must remain visible to the next tick.
+        let current = (*self.throughput).clone();
+        let tx_only = current.tx_packets() > self.last_throughput.tx_packets()
+            && current.rx_packets() == self.last_throughput.rx_packets();
+        if self.loss_counter.load(Ordering::Relaxed) > 0 || tx_only {
             self.backoff_idx = 0;
         }
-
-        self.last_throughput = (*self.throughput).clone();
+        self.last_throughput = current;
 
         if (self.logic_time - self.last_send_logic_time) < (1 << self.backoff_idx) {
             return false;
@@ -349,7 +342,7 @@ impl PeerConnPinger {
                 break;
             }
 
-            last_rx_packets = throughput.rx_packets();
+            last_rx_packets = current_rx_packets;
             self.loss_rate_stats
                 .store((loss_rate_1 * 100.0) as u32, Ordering::Relaxed);
         }

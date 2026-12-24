@@ -526,8 +526,6 @@ impl DualPathRaceController {
                 && self.hybrid_socket.active_client_physical_peer() == Some(active_phys)
                 && self.hybrid_socket.last_physical_rx_ns() <= now_ns {
                 self.execute_atomic_tunnel_cutover(peer_id);
-                let mut g = self.inner.lock().unwrap();
-                g.cutovers_executed = g.cutovers_executed.saturating_add(1);
             }
         }
     }
@@ -548,26 +546,25 @@ impl DualPathRaceController {
                 .and_then(|t| t.resolve_virtual_ip(self.logical_server_addr.ip().to_canonical()))
                 .is_some();
 
-        let switched = if logical_is_tunnel {
-            self.hybrid_socket
-                .set_peer_route_override(self.logical_server_addr, None);
-            true
+        let target = if logical_is_tunnel {
+            None
         } else if self.hybrid_socket.tunnel_endpoint().is_some() {
-            let ula = encode_stateless_tunnel_ula(peer_id, self.hybrid_socket.current_tunnel_epoch());
-            self.hybrid_socket
-                .set_peer_route_override(self.logical_server_addr, Some(ula));
-            true
+            Some(encode_stateless_tunnel_ula(peer_id, self.hybrid_socket.current_tunnel_epoch()))
         } else {
-            false
-        };
-        if !switched {
             return;
-        }
+        };
 
         self.reassembler
             .lock()
             .unwrap()
             .arm_cross_path_reorder_window(Instant::now());
+        {
+            // Observers that see the new route must see its matching count
+            // even if telemetry or the follow-up probe train is delayed.
+            let mut state = self.inner.lock().unwrap();
+            self.hybrid_socket.set_peer_route_override(self.logical_server_addr, target);
+            state.cutovers_executed = state.cutovers_executed.saturating_add(1);
+        }
         self.rx_wakeup_notify.notify_one();
         self.tw_arrival_tracker.lock().unwrap().reset_media_stats();
         let rtt_us = self.connection.rtt().as_micros() as u32;

@@ -1,7 +1,5 @@
-use std::{
-    cell::UnsafeCell,
-    sync::atomic::{AtomicU32, Ordering::Relaxed},
-};
+use atomic_shim::AtomicU64;
+use std::sync::atomic::{AtomicU32, Ordering::Relaxed};
 
 pub struct WindowLatency {
     latency_us_window: Vec<AtomicU32>,
@@ -61,36 +59,23 @@ impl WindowLatency {
     }
 }
 
-#[derive(Debug)]
+// The tunnel filter updates these counters while the ping task and the
+// topology reader sample them. Each metric is independent of packet contents.
+#[derive(Debug, Default)]
 pub struct Throughput {
-    tx_bytes: UnsafeCell<u64>,
-    rx_bytes: UnsafeCell<u64>,
-    tx_packets: UnsafeCell<u64>,
-    rx_packets: UnsafeCell<u64>,
+    tx_bytes: AtomicU64,
+    rx_bytes: AtomicU64,
+    tx_packets: AtomicU64,
+    rx_packets: AtomicU64,
 }
 
 impl Clone for Throughput {
     fn clone(&self) -> Self {
         Self {
-            tx_bytes: UnsafeCell::new(unsafe { *self.tx_bytes.get() }),
-            rx_bytes: UnsafeCell::new(unsafe { *self.rx_bytes.get() }),
-            tx_packets: UnsafeCell::new(unsafe { *self.tx_packets.get() }),
-            rx_packets: UnsafeCell::new(unsafe { *self.rx_packets.get() }),
-        }
-    }
-}
-
-// add sync::Send and sync::Sync traits to Throughput
-unsafe impl Send for Throughput {}
-unsafe impl Sync for Throughput {}
-
-impl Default for Throughput {
-    fn default() -> Self {
-        Self {
-            tx_bytes: UnsafeCell::new(0),
-            rx_bytes: UnsafeCell::new(0),
-            tx_packets: UnsafeCell::new(0),
-            rx_packets: UnsafeCell::new(0),
+            tx_bytes: AtomicU64::new(self.tx_bytes()),
+            rx_bytes: AtomicU64::new(self.rx_bytes()),
+            tx_packets: AtomicU64::new(self.tx_packets()),
+            rx_packets: AtomicU64::new(self.rx_packets()),
         }
     }
 }
@@ -101,32 +86,55 @@ impl Throughput {
     }
 
     pub fn tx_bytes(&self) -> u64 {
-        unsafe { *self.tx_bytes.get() }
+        self.tx_bytes.load(Relaxed)
     }
 
     pub fn rx_bytes(&self) -> u64 {
-        unsafe { *self.rx_bytes.get() }
+        self.rx_bytes.load(Relaxed)
     }
 
     pub fn tx_packets(&self) -> u64 {
-        unsafe { *self.tx_packets.get() }
+        self.tx_packets.load(Relaxed)
     }
 
     pub fn rx_packets(&self) -> u64 {
-        unsafe { *self.rx_packets.get() }
+        self.rx_packets.load(Relaxed)
     }
 
     pub fn record_tx_bytes(&self, bytes: u64) {
-        unsafe {
-            *self.tx_bytes.get() += bytes;
-            *self.tx_packets.get() += 1;
-        }
+        self.tx_bytes.fetch_add(bytes, Relaxed);
+        self.tx_packets.fetch_add(1, Relaxed);
     }
 
     pub fn record_rx_bytes(&self, bytes: u64) {
-        unsafe {
-            *self.rx_bytes.get() += bytes;
-            *self.rx_packets.get() += 1;
-        }
+        self.rx_bytes.fetch_add(bytes, Relaxed);
+        self.rx_packets.fetch_add(1, Relaxed);
     }
+}
+
+#[test]
+fn concurrent_tunnel_counters_keep_every_update_and_clone_a_snapshot() {
+    use std::sync::Barrier;
+    let traffic = Throughput::new();
+    let ready = Barrier::new(4);
+    std::thread::scope(|tasks| {
+        for _ in 0..4 {
+            tasks.spawn(|| {
+                ready.wait();
+                for _ in 0..50_000 {
+                    std::hint::black_box(&traffic).record_tx_bytes(1200);
+                    std::hint::black_box(&traffic).record_rx_bytes(64);
+                }
+            });
+        }
+    });
+    let snapshot = traffic.clone();
+    traffic.record_tx_bytes(10);
+    traffic.record_rx_bytes(5);
+    assert_eq!(snapshot.tx_packets(), 200_000);
+    assert_eq!(snapshot.rx_packets(), 200_000);
+    assert_eq!(snapshot.tx_bytes(), 200_000 * 1200);
+    assert_eq!(snapshot.rx_bytes(), 200_000 * 64);
+    assert_eq!(traffic.tx_packets(), 200_001);
+    assert_eq!(traffic.rx_packets(), 200_001);
 }

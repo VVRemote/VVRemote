@@ -128,6 +128,11 @@ impl VibeQuicClient {
         new_server_addr: Option<SocketAddr>,
         hint_is_cellular: bool,
     ) {
+        // The first packet on the replacement path may arrive immediately.
+        self.reassembler
+            .lock()
+            .unwrap()
+            .arm_cross_path_reorder_window(Instant::now());
         if let Some(sa) = new_server_addr {
             let was_overlay = self.is_currently_overlay_routed();
             // The underlay may have been rebuilt after losing Wi-Fi. The
@@ -310,10 +315,6 @@ impl VibeQuicClient {
             );
             let _ = self.connection.send_datagram(probe);
         }
-        self.reassembler
-            .lock()
-            .unwrap()
-            .arm_cross_path_reorder_window(Instant::now());
         self.rx_wakeup_notify.notify_one();
         self.tw_arrival_tracker.lock().unwrap().reset_media_stats();
         let rtt_us = self.connection.rtt().as_micros() as u32;
@@ -359,10 +360,6 @@ impl VibeQuicClient {
             self.dispatch_migration_probe_train(active_gen, plan);
         }
 
-        self.reassembler
-            .lock()
-            .unwrap()
-            .arm_cross_path_reorder_window(Instant::now());
         self.rx_wakeup_notify.notify_one();
         self.tw_arrival_tracker.lock().unwrap().reset_media_stats();
         let rtt_us = self.connection.rtt().as_micros() as u32;
@@ -459,13 +456,13 @@ pub(crate) async fn migrate_handles_with_adopted_socket(
         let _ = hybrid_socket.bump_tunnel_epoch(tunnel_server_peer_id);
     }
     let override_opt = (new_server_addr != logical_server_addr).then_some(new_server_addr);
-    hybrid_socket.set_peer_route_override(logical_server_addr, override_opt);
     if let Some(reasm) = reassembler {
         reasm
             .lock()
             .unwrap()
             .arm_cross_path_reorder_window(Instant::now());
     }
+    hybrid_socket.set_peer_route_override(logical_server_addr, override_opt);
     if let Some(notify) = rx_wakeup_notify {
         notify.notify_one();
     }

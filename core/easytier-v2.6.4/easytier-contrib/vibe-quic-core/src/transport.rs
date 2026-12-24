@@ -844,22 +844,15 @@ impl VibeHybridUdpSocket {
             g.and_then(|(l, t)| (l == canon).then_some(t))
                 .unwrap_or(canon)
         });
-        match physical_target.map(ensure_v6_socket_addr) {
-            Some(target_v6) if target_v6 != logical_v6 => {
-                *g = Some((logical_v6, target_v6));
-                self.has_peer_override.store(true, Ordering::Release);
-            }
-            _ => {
-                *g = None;
-                self.has_peer_override.store(false, Ordering::Release);
-            }
-        }
+        let next = physical_target.map(ensure_v6_socket_addr)
+            .filter(|&target| target != logical_v6)
+            .map(|target| (logical_v6, target));
         let next_eff_v6 = canonical.map(|canon| {
-            g.and_then(|(l, t)| (l == canon).then_some(t))
-                .unwrap_or(canon)
+            next.and_then(|(l, t)| (l == canon).then_some(t)).unwrap_or(canon)
         });
-        drop(g);
 
+        // A reader can skip the override lock when the flag is false.
+        // Publish the old RX grace address before enabling that fast path.
         if let Some(prev_v6) = prev_eff_v6
             && Some(prev_v6) != next_eff_v6
             && !self.is_tunnel_or_virtual_v6(prev_v6)
@@ -875,6 +868,9 @@ impl VibeHybridUdpSocket {
             self.last_physical_rx_ns
                 .store(filter_mono_ns(), Ordering::Release);
         }
+        *g = next;
+        self.has_peer_override.store(next.is_some(), Ordering::Release);
+        drop(g);
         self.io_wakers.wake_all();
     }
 
