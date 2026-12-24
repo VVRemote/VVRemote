@@ -332,7 +332,7 @@
 	<string name="audioconf_51surround">5.1 環繞音效</string>
 	<string name="audioconf_71surround">7.1 環繞音效</string>
 
-	<string name="videoformat_auto">自動（建議）</string>
+	<string name="videoformat_auto">自動（雙端協商）</string>
 	<string name="videoformat_av1always">優先使用 AV1（實驗性）</string>
 	<string name="videoformat_hevcalways">優先使用 HEVC</string>
 	<string name="videoformat_h264always">優先使用 H.264</string>

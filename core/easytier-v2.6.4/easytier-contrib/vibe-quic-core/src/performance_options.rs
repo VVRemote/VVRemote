@@ -36,8 +36,14 @@ pub(crate) fn valid_change(mask: u32) -> bool {
     mask <= 0x1ff
 }
 
-/// The peer's ability to decode an option is distinct from the user's choice.
-/// The controller resolves per-device and global settings. No request means all off.
+/// Codec selection belongs to the controller's format dropdown. Bit 4 is
+/// still the wire capability for decoder selection, never a saved opt-out.
+/// Preserve the other seven bits and the in-session restart flag verbatim.
+pub(crate) fn controller_requests(saved: u32, available: u32) -> u32 {
+    (saved & !CODEC) | (available & CODEC)
+}
+
+/// The controller resolves per-device and global settings before sending them.
 pub(crate) fn requests(mask: u8) -> CapabilityExtension {
     CapabilityExtension {
         namespace_uri: REQUESTS.into(),

@@ -96,15 +96,28 @@ int main(int argc, char **argv) {
   if (!(mask & 1) || !s.picture.create(false)) return 77;
   const unsigned preferred = mask & 4 ? 3 : mask & 2 ? 2 : 1;
   if (!s.link.open(255, preferred, true, kbps)) return 1;
-  if (!s.picture.encoder.configure(width, height, requested, kbps, false, &s.picture.frame, 1)) return 2;
+  s.features = xp::codec_auto;
+  s.codec = preferred;
+  s.picture.frame.experiments = s.features;
+  if (!s.picture.encoder.configure(width, height, requested, kbps, false, &s.picture.frame, s.codec)) return 2;
   if (!s.decode_fresh_idr()) return 3;
   for (unsigned i = 0; i < rounds; ++i) {
     if (!s.change(0x1ff, false) || !s.decode_fresh_idr()) return 4;
-    if (!s.change(0xff) || s.features != 0x4f || s.codec != 1 || !s.decode_fresh_idr()) return 5;
-    if ((vibe_client_performance_plan(s.link.cli) & 255) != 0x4f) return 6;
+    if (!s.change(0xff) || s.features != (0x4f | xp::codec_auto) || s.codec != preferred || !s.decode_fresh_idr()) return 5;
+    if ((vibe_client_performance_plan(s.link.cli) & 255) != (0x4f | xp::codec_auto)) return 6;
     if (!s.change(0x1ff) || s.features != 0x97 || s.codec != preferred || !s.decode_fresh_idr()) return 7;
     if (!s.change(0x17f) || s.features != 0x7f || s.codec != preferred || !s.decode_fresh_idr()) return 8;
-    if (!s.change(0x100) || s.features != 0 || s.codec != 1 || !s.decode_fresh_idr()) return 9;
+    if (!s.change(0x100) || s.features != xp::codec_auto || s.codec != preferred || !s.decode_fresh_idr())
+      return 9;
+    // Cover a real format change even though disabling experiments no
+    // longer changes the codec. Withdraw and restore the preferred format.
+    if (preferred != 1) {
+      if (vibe_server_set_performance_options(s.link.srv, 0x100ff) < 0 ||
+          !s.change(0x100) || s.codec != 1 || s.features != 0 || !s.decode_fresh_idr()) return 11;
+      const unsigned formats = 1u | (1u << (preferred - 1));
+      if (vibe_server_set_performance_options(s.link.srv, (formats << 16) | 255u) < 0 ||
+          !s.change(0x100) || s.codec != preferred || s.features != xp::codec_auto || !s.decode_fresh_idr()) return 12;
+    }
   }
   const auto &result = s.budget.metrics();
   auto &times = s.delivery_us;
@@ -114,5 +127,5 @@ int main(int argc, char **argv) {
   std::cout << "Restart rounds=" << rounds << " preferred=" << preferred
             << " decoded=" << s.link.serial << " admitted=" << result.admitted
             << " retries=" << result.missed << " peak_permille=" << result.peak_accepted_permille << '\n';
-  return result.peak_accepted_permille <= 800 && s.link.serial == 1 + 5 * rounds ? 0 : 10;
+  return result.peak_accepted_permille <= 800 && s.link.serial == 1 + (preferred == 1 ? 5 : 7) * rounds ? 0 : 10;
 }

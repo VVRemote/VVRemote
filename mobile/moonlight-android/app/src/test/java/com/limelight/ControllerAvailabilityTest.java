@@ -71,14 +71,14 @@ public class ControllerAvailabilityTest {
             activity.setTheme(R.style.AppTheme);
             owner.setup();
             Rows unknown = inspect(activity);
-            assertEquals(9, unknown.switches.size());
-            assertEquals(8, unknown.unknown);
+            assertEquals(8, unknown.switches.size());
+            assertEquals(7, unknown.unknown);
             assertEquals(0, unknown.unavailable);
             DeviceStreamSettings.capabilities(app, key, 1L << 56);
             Rows none = inspect(activity);
-            assertEquals(8, none.unavailable);
+            assertEquals(7, none.unavailable);
             assertEquals(0, none.unknown);
-            for (int i = 1; i <= 8; i++) {
+            for (int i = 1; i <= 7; i++) {
                 PillSwitchView toggle = none.switches.get(i);
                 assertFalse(toggle.isEnabled());
                 assertFalse(toggle.isChecked());
@@ -90,15 +90,18 @@ public class ControllerAvailabilityTest {
             DeviceStreamSettings.capabilities(app, key, (1L << 56) | (127L << 48));
             Rows supported = inspect(activity);
             assertEquals(1, supported.unavailable);
-            for (int i = 1; i <= 7; ++i) {
+            for (int i = 1; i <= 6; ++i) {
                 assertTrue(supported.switches.get(i).isEnabled());
                 assertTrue(supported.switches.get(i).isChecked());
             }
-            assertFalse(supported.switches.get(8).isEnabled());
-            assertEquals(127, DeviceStreamSettings.read(app, key).experimentRequests);
+            assertFalse(supported.switches.get(7).isEnabled());
+            assertEquals(111, DeviceStreamSettings.read(app, key).experimentRequests);
+            assertEquals(127, DeviceStreamSettings.storage(app, key).getInt(StreamPrefContract.KEY_EXPERIMENT_REQUESTS, 0));
+            assertEquals("5, 6, 7", StreamExperimentDialog.numbers(activity, 16 | 32 | 64 | 128));
+            assertEquals(activity.getString(R.string.experiment_none), StreamExperimentDialog.numbers(activity, 16));
             activity.setIntent(new Intent(app, Activity.class));
             Rows global = inspect(activity);
-            assertEquals(8, global.switches.size());
+            assertEquals(7, global.switches.size());
             assertEquals(0, global.unavailable);
             assertEquals(0, global.unknown);
             for (PillSwitchView toggle : global.switches) assertTrue(toggle.isEnabled());

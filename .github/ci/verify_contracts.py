@@ -95,9 +95,21 @@ assert integer_array(windows_scale, "steps") == integer_array(android_scale, "ST
 catalog = (root / "desktop/ui-workspace/src/features/host/performanceExperiments.ts").read_text(encoding="utf-8")
 policy = (native / "performance_features.h").read_text(encoding="utf-8")
 switches = re.findall(r"key:\s*'(vsp_perf_\w+)',\s*bit:\s*(\d+)", catalog)
-assert [int(bit) for _, bit in switches] == [1 << i for i in range(8)]
-assert [key for key, _ in switches] == re.findall(r'"(vsp_perf_\w+)"', policy)
-assert len({key for key, _ in switches}) == 8
+# Wire bit 4 belongs to the regular codec dropdown. Seven user switches
+# keep their old bit values, including in the live Android and SDL editors.
+features = re.findall(r'"(vsp_perf_\w+)"', policy)
+assert len(set(features)) == len(features) == 8 and features[4] == "vsp_perf_codec_auto"
+indices = (0, 1, 2, 3, 5, 6, 7)
+bits = [1 << i for i in indices]
+assert [int(bit) for _, bit in switches] == bits
+assert [key for key, _ in switches] == [features[i] for i in indices]
+dialog = (java_dir.parent / "StreamExperimentDialog.java").read_text(encoding="utf-8")
+assert integer_array(dialog, "BITS") == bits
+stage_editor = (native / "stage_controls.cpp").read_text(encoding="utf-8")
+stage_bits = re.search(r"constexpr int bits\[\]\s*=\s*\{([^}]+)\}", stage_editor)
+assert stage_bits
+stage_names = re.findall(r"xp::(\w+)", stage_bits[1])
+assert ["vsp_perf_" + name for name in stage_names] == [key for key, _ in switches]
 for path in (java_dir.parent).rglob("*.java"):
     assert len(path.read_text(encoding="utf-8").splitlines()) < 760, f"Too many lines in {path}"
 

@@ -138,17 +138,26 @@ impl VibeQuicClient {
     ) -> Result<StartSessionResponse, String> {
         let mut experiments = self.experiments.lock().await;
         // The proxy exit can look like a direct LAN endpoint to the host.
-        // Never negotiate LAN-only patches for this route.
+        // Never negotiate direct desktop updates for this route.
         let prepare = !self.via_socks5 && req.app_id != 0 && self.is_currently_overlay_routed()
             && self.hybrid_socket.needs_physical_upgrade(self.tunnel_server_peer_id());
+        use crate::performance_options as opt;
+        let catalog = req.client_media_catalog.as_ref();
+        let saved = opt::requested(catalog);
+        let formats = if req.app_id != 0 && !req.enable_hdr10 { opt::offered(catalog) } else { 0 };
+        let request = opt::controller_requests(saved, formats);
         let mut adjusted;
-        let req = if self.via_socks5 || prepare || req.client_media_catalog.as_ref().is_some_and(|c|
+        let req = if self.via_socks5 || prepare || request != saved || catalog.is_some_and(|c|
             c.extensions.iter().any(|e| e.namespace_uri == crate::nat_rendezvous::warm::URI))
         {
             adjusted = req.clone();
             if let Some(catalog) = adjusted.client_media_catalog.as_mut() {
                 catalog.extensions.retain(|e| e.namespace_uri != crate::nat_rendezvous::warm::URI
                     && (!self.via_socks5 || e.namespace_uri != crate::desktop_patch::URI));
+                if request != saved {
+                    catalog.extensions.retain(|e| e.namespace_uri != opt::REQUESTS);
+                    catalog.extensions.push(opt::requests(request as u8));
+                }
                 if prepare { catalog.extensions.push(crate::nat_rendezvous::warm::hint()); }
             }
             &adjusted

@@ -73,6 +73,7 @@ impl VibeQuicClient {
         if live.session == 0 {
             return Err("no active desktop".into());
         }
+        let requests = opt::controller_requests(requests, live.allowed);
         let current = self.performance_plan.load(Ordering::Acquire);
         live.serial = live
             .serial

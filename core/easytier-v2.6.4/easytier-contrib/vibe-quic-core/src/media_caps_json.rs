@@ -108,6 +108,17 @@ fn default_slices_1() -> u32 {
     1
 }
 
+/// The desktop sends a named preference, Android sends a numeric codec ID.
+/// Keep "auto" distinct from an explicit HEVC request.
+pub(crate) fn preferred_codec(options: &serde_json::Value) -> u32 {
+    match options["preferredCodec"].as_str() {
+        Some("av1") => CODEC_AV1,
+        Some("hevc") => CODEC_HEVC,
+        Some("h264") => CODEC_H264,
+        _ => 0,
+    }
+}
+
 fn parse_flexible_codec(v: &FlexibleStrOrU32) -> u32 {
     match v {
         FlexibleStrOrU32::Num(n) => *n,
@@ -199,6 +210,7 @@ impl MediaCapabilityCatalog {
             return Ok(catalog);
         }
 
+        let named_codec = preferred_codec(&val);
         let snap: AndroidCatalogSnapshotJson = serde_json::from_value(val)
             .map_err(|e| format!("Android camelCase VibeMediaCapCatalog parse error: {}", e))?;
 
@@ -272,7 +284,8 @@ impl MediaCapabilityCatalog {
         let mut extensions = Vec::new();
         extensions.extend(requested);
         if snap.desktop_options != 0 {
-            extensions.push(crate::performance_options::offer(snap.desktop_options, snap.preferred_desktop_codec));
+            let preferred = if named_codec == 0 { snap.preferred_desktop_codec } else { named_codec as u8 };
+            extensions.push(crate::performance_options::offer(snap.desktop_options, preferred));
         }
         if snap.supports_desktop_patches {
             extensions.push(crate::desktop_patch::capability());

@@ -11,7 +11,7 @@ export function StreamPerformanceMetrics({ data }: Props) {
   const video = (data.video_fps_x100 ?? 0) / 100;
   const patches = (data.patch_fps_x100 ?? 0) / 100;
   const mode = data.desktop_idle ? tr('metrics.idle') : data.large_motion ? tr('metrics.motion')
-    : patches > 0 ? tr('metrics.lan') : tr('metrics.region');
+    : patches > 0 ? tr('metrics.regionUpdates') : tr('metrics.region');
   const load = engine == null || engine < 0 ? tr('metrics.noSamples') : `${(engine / 10).toFixed(1)}%`;
   const info = [
     [tr('metrics.engine'), load, tr('metrics.encoder', mode)],

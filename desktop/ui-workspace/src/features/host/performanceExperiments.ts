@@ -8,8 +8,6 @@ export const performanceExperiments = [
     description: tr('features.fusedColorHint') },
   { key: 'vsp_perf_multi_rect', bit: 8, name: tr('features.multiRegion'),
     description: tr('features.multiRegionHint') },
-  { key: 'vsp_perf_codec_auto', bit: 16, name: tr('features.automaticCodec'),
-    description: tr('features.automaticCodecHint') },
   { key: 'vsp_perf_move_rect', bit: 32, name: tr('features.moves'),
     description: tr('features.movesHint') },
   { key: 'vsp_perf_detail_refine', bit: 64, name: tr('features.refine'),

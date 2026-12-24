@@ -1,5 +1,6 @@
 #pragma once
 #include "synthetic_desktop.h"
+#include "performance_features.h"
 #include "src/vibe_quic/vibe_quic_ffi.h"
 #include <cstring>
 
@@ -42,8 +43,9 @@ namespace {
           vibe_client_connect_and_launch_with_catalog(endpoint.c_str(), viewer, host_key, 1, width, height,
                                                       requested * 100, kbps, caps.c_str(), &initial);
       const auto plan = vibe_client_performance_plan(cli);
-      if (!cli || (plan & options) != (custom ? 0 : options) ||
-          ((plan >> 8) & 255) != (custom ? 1 : codec)) return false;
+      // A zero saved experiment mask still negotiates the selected codec.
+      const auto requested = custom ? (options & video::experiment::codec_auto) : options;
+      if (!cli || (plan & options) != requested || ((plan >> 8) & 255) != codec) return false;
       session = vibe_server_active_media_session_id(srv);
       for (int i = 0; i < 100 && !vibe_server_desktop_patch_limit(srv, session); ++i) {
         std::this_thread::sleep_for(20ms);

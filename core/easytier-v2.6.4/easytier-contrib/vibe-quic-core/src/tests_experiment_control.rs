@@ -19,6 +19,11 @@ fn explicit_controller_requests_are_limited_by_availability_only() {
         let c = MediaCapabilityCatalog::from_client_json_flexible(&json).unwrap();
         assert_eq!(opt::requested(Some(&c)), mask);
         assert_eq!(opt::offered(Some(&c)), 248);
+        // Discard the retired preference, preserving every other bit.
+        for saved in [mask, mask | opt::RESTART] {
+            assert_eq!(opt::controller_requests(saved, 248), saved | opt::CODEC);
+            assert_eq!(opt::controller_requests(saved, 0), saved & !opt::CODEC);
+        }
         for host in 0..256 {
             // There is no host default: 256 controller masks x 256 capabilities.
             assert_eq!(opt::requested_policy(0x70000 | host, 0), 0x70000);
@@ -85,8 +90,9 @@ pub(super) async fn connect() -> (VibeQuicServer, VibeQuicClient, StartSessionRe
     };
     let first = client.start_session(&req).await.unwrap();
     assert!(first.accepted && first.desktop_patches);
-    assert_eq!(first.performance_flags, 0);
-    assert_eq!(first.negotiated_codec, CODEC_H264);
+    // A legacy explicit zero disables every experiment, not the codec preference.
+    assert_eq!(first.performance_flags, opt::CODEC);
+    assert_eq!(first.negotiated_codec, CODEC_AV1);
     (server, client, req, first.session_id)
 }
 
@@ -125,7 +131,7 @@ async fn live_switch_restart_and_rollback_keep_the_connection_and_display() {
     assert_eq!(same, old);
     assert_eq!(server.state.media_epoch.load(Acquire), original);
     let live = change(&server, &client, id, 255, true).await.unwrap();
-    assert_eq!(live & 255, u64::from(opt::LIVE));
+    assert_eq!(live & 255, u64::from(opt::CODEC | opt::LIVE));
     assert_eq!(live >> 8, old >> 8);
     let center = change(&server, &client, id, 0x1ff, true).await.unwrap();
     assert_eq!(
@@ -157,13 +163,13 @@ async fn live_switch_restart_and_rollback_keep_the_connection_and_display() {
     assert!(change(&server, &client, id, 0x200, true).await.is_err());
     assert!(change(&server, &client, id, 0x300, true).await.is_err());
     let individual = change(&server, &client, id, 0x107, true).await.unwrap();
-    assert_eq!(individual & 255, 7);
+    assert_eq!(individual & 255, 7 | u64::from(opt::CODEC));
     assert_eq!(individual >> 48, 0x1ff);
     let global = change(&server, &client, id, 0x142, true).await.unwrap();
-    assert_eq!(global & 255, 0x42);
+    assert_eq!(global & 255, 0x42 | u64::from(opt::CODEC));
     assert_eq!(global >> 48, 0x1ff);
     let off = change(&server, &client, id, 0, true).await.unwrap();
-    assert_eq!(off & 255, 0);
+    assert_eq!(off & 255, u64::from(opt::CODEC));
     assert_eq!(off >> 48, 0x1ff);
     assert_eq!(server.state.performance_options.load(Acquire), 0x700ff);
     // Hardware or administrative restrictions still limit unsupported options.
@@ -207,10 +213,10 @@ async fn explicit_device_settings_take_precedence_on_launch() {
     assert_eq!(server.state.performance_options.load(Acquire), 0x700ff);
     req.client_media_catalog.as_mut().unwrap().extensions.pop();
     let absent = client.start_session(&req).await.unwrap();
-    assert_eq!(absent.performance_flags, 0);
+    assert_eq!(absent.performance_flags, opt::CODEC);
     assert_eq!(absent.experiment_capabilities, Some(255));
     assert_eq!(client.performance_plan.load(Acquire) >> 48, 0x1ff);
-    assert_eq!(absent.negotiated_codec, CODEC_H264);
+    assert_eq!(absent.negotiated_codec, CODEC_AV1);
 }
 
 #[tokio::test]
@@ -232,16 +238,16 @@ async fn switching_controllers_never_carries_preferences_across() {
     let json = serde_json::to_value(&boot).unwrap();
     assert!(json.get("experimentRequests").is_none() && json.get("performance_flags").is_none());
     // A new controller without a preference gets no experiments, even when
-    // the previous controller had all seven compatible modes active.
+    // the previous controller had all six compatible experiments active.
     req.client_media_catalog.as_mut().unwrap().extensions.pop();
     let started = second.start_session(&req).await.unwrap();
     assert!(started.accepted && started.session_id != id);
-    assert_eq!(started.performance_flags, 0);
+    assert_eq!(started.performance_flags, opt::CODEC);
     assert_eq!(second.performance_plan.load(Acquire) >> 48, 0x1ff);
     let limited = change(&server, &second, started.session_id, 3, true)
         .await
         .unwrap();
-    assert_eq!(limited & 255, 3);
+    assert_eq!(limited & 255, 3 | u64::from(opt::CODEC));
     assert_eq!(first.performance_plan.load(Acquire) & 255, 127);
     assert_eq!(server.state.performance_options.load(Acquire), 0x700ff);
 }
@@ -271,7 +277,7 @@ async fn late_requests_and_revoked_grants_cannot_change_a_fresh_session() {
         }=>unreachable!()
     };
     assert!(result.is_err());
-    assert_eq!(original.performance_plan.load(Acquire) & 255, 0);
+    assert_eq!(original.performance_plan.load(Acquire) & 255, u64::from(opt::CODEC));
     assert_eq!(server.state.media_epoch.load(Acquire), 1);
 }
 
@@ -349,5 +355,37 @@ async fn switching_rejects_queued_pictures_and_admits_new_epoch_idrs_through_wra
             .unwrap();
         assert_eq!(plan & 7, u64::from(i & 7));
         assert!(client.pop_reassembled_video_frame().is_none());
+    }
+}
+
+#[test]
+fn desktop_codec_selection_honours_the_format_dropdown() {
+    let profiles: Vec<_> = (1..=3)
+        .map(|id| {
+            serde_json::json!({
+                "codec": id, "bitDepth": 8, "maxWidth": 3840, "maxHeight": 2160, "maxFps": 144
+            })
+        })
+        .collect();
+    for (format, expected) in [
+        ("auto", CODEC_AV1),
+        ("h264", CODEC_H264),
+        ("hevc", crate::media_caps::CODEC_HEVC),
+        ("av1", CODEC_AV1),
+    ] {
+        let json = serde_json::json!({"videoProfiles":profiles, "desktopOptions":16,
+            "maxWidth":3840, "maxHeight":2160, "maxFps":144,
+            "preferredCodec":format, "experimentRequests":0});
+        let catalog = MediaCapabilityCatalog::from_client_json_flexible(&json.to_string()).unwrap();
+        let req = StartSessionRequest {
+            app_id: 1,
+            width: 3200,
+            height: 2136,
+            fps_x100: 14400,
+            target_max_bitrate_kbps: 100000,
+            client_media_catalog: Some(catalog),
+            ..Default::default()
+        };
+        assert_eq!(opt::choose_codec(0x70010, &req), Some(expected), "{format}");
     }
 }

@@ -421,12 +421,7 @@ pub unsafe extern "C" fn vibe_client_connect_and_launch_with_catalog(
                     allow_single_session_relay = options["allowSingleSessionRelay"].as_bool().unwrap_or(false);
                     p2p_tier = RouteTierOverride::parse(&options["p2pProfile"]);
                     relay_tier = RouteTierOverride::parse(&options["relayProfile"]);
-                    preferred = match options["preferredCodec"].as_str() {
-                        Some("av1") => crate::media_caps::CODEC_AV1,
-                        Some("hevc") => CODEC_HEVC,
-                        Some("h264") => CODEC_H264,
-                        _ => 0,
-                    };
+                    preferred = crate::media_caps_json::preferred_codec(&options);
                     follow_size = options["followHostResolution"].as_bool().unwrap_or(false);
                     follow_rate = options["followHostFrameRate"].as_bool().unwrap_or(false);
                     request_virtual_display = options["requestVirtualDisplay"].as_bool().unwrap_or(false);

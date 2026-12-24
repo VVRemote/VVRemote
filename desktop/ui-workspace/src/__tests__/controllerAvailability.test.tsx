@@ -9,7 +9,7 @@ describe('controller-owned experiment availability', () => {
     const save = vi.fn();
     const ui = render(<ControllerExperiments current={current} global={0} capabilities={0} save={save} />);
     fireEvent.click(screen.getByText(/高级设置 · 性能实验/));
-    expect(screen.getAllByText('不支持')).toHaveLength(8);
+    expect(screen.getAllByText('不支持')).toHaveLength(7);
     for (const item of screen.getAllByRole('switch')) {
       expect(item).toBeDisabled();
       fireEvent.click(item);
@@ -17,9 +17,9 @@ describe('controller-owned experiment availability', () => {
     expect(save).not.toHaveBeenCalled();
     ui.rerender(<ControllerExperiments current={current} global={0} capabilities={255} save={save} />);
     expect(screen.queryByText('不支持')).toBeNull();
-    expect(screen.getAllByRole('switch', {checked: true})).toHaveLength(7);
+    expect(screen.getAllByRole('switch', {checked: true})).toHaveLength(6);
     fireEvent.click(screen.getByRole('switch', {name: '请求窗口移动与滚动复用'}));
-    expect(save).toHaveBeenCalledWith(95);
+    expect(save).toHaveBeenCalledWith(79);
     expect(current.experimentRequests).toBe(127);
   });
 

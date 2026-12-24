@@ -5,6 +5,7 @@ import android.media.MediaCodecList;
 import android.os.Build;
 import com.limelight.nvstream.jni.MoonBridge;
 import com.limelight.preferences.PreferenceConfiguration;
+import com.limelight.preferences.StreamPrefContract;
 import com.limelight.vibe.VibeMediaCapCatalog;
 import com.limelight.vibe.VibeStreamProfile;
 import com.google.gson.Gson;
@@ -14,7 +15,7 @@ import java.util.List;
 
 /** Check actual decoder size/rate pairs instead of combining unrelated maxima. */
 public final class VspDecoderOptions {
-    public static final int REUSE = 2, REGIONS = 8, CODEC = 16, MOVES = 32, DETAIL = 64, CENTER = 128;
+    public static final int REUSE = 2, REGIONS = 8, CODEC = StreamPrefContract.CODEC_NEGOTIATION_BIT, MOVES = 32, DETAIL = 64, CENTER = 128;
     private static final String[] MIME = {"", "video/avc", "video/hevc", "video/av01"};
 
     private VspDecoderOptions() {}

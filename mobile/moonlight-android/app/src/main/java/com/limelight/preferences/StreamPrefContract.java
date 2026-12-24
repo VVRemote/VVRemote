@@ -183,6 +183,8 @@ public final class StreamPrefContract {
     public static final String KEY_REDUCE_REFRESH_RATE = "checkbox_reduce_refresh_rate";
     public static final String KEY_FULL_RANGE = "checkbox_full_range";
     public static final String KEY_VSP_QUIC_TRANSPORT = "checkbox_vsp_quic_transport";
+    // Reserved for negotiated decoder selection, no longer an experimental preference.
+    public static final int CODEC_NEGOTIATION_BIT = 1 << 4;
     public static final String KEY_EXPERIMENT_REQUESTS = "vsp_experiment_requests";
     public static final String KEY_VSP_LOCAL_HW_CURSOR = "checkbox_vsp_local_hw_cursor";
     public static final String KEY_VSP_DUPLEX_MIC = "checkbox_vsp_duplex_mic";

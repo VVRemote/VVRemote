@@ -19,19 +19,22 @@ import com.limelight.ui.sidebar.PillSwitchView;
 /** A single editor for controller defaults, a paired PC and the live drawer. */
 public final class StreamExperimentDialog {
     private static final int[] TITLES = {R.string.experiment_parallel, R.string.experiment_reuse,
-            R.string.experiment_fused, R.string.experiment_patch, R.string.experiment_codec,
+            R.string.experiment_fused, R.string.experiment_patch,
             R.string.experiment_move, R.string.experiment_detail, R.string.experiment_center};
     private static final int[] TIPS = {R.string.experiment_tip_1, R.string.experiment_tip_2,
-            R.string.experiment_tip_3, R.string.experiment_tip_4, R.string.experiment_tip_5,
+            R.string.experiment_tip_3, R.string.experiment_tip_4,
             R.string.experiment_tip_6, R.string.experiment_tip_7, R.string.experiment_tip_8};
-    static final int RECONNECT = 16 | 32 | 128;
+    // 0x10 belongs to the regular codec selector. The other wire bits never move.
+    private static final int[] BITS = {1, 2, 4, 8, 32, 64, 128};
+    private static final int INHERIT = BITS.length;
+    static final int RECONNECT = 32 | 128;
     private static final int PATCHES = 8 | 32 | 64;
     private final Activity activity;
     private final Game live;
     private final int fallback, active, capabilities;
     private final LinearLayout content;
-    private final PillSwitchView[] toggles = new PillSwitchView[9];
-    private final TextView[] detail = new TextView[8];
+    private final PillSwitchView[] toggles = new PillSwitchView[BITS.length + 1];
+    private final TextView[] detail = new TextView[BITS.length];
     private final TextView status;
     private final boolean device;
     private int choice;
@@ -53,7 +56,7 @@ public final class StreamExperimentDialog {
 
     static String numbers(Activity context, int mask) {
         StringBuilder s = new StringBuilder();
-        for (int i = 0; i < 8; i++) if ((mask & 1 << i) != 0) {
+        for (int i = 0; i < BITS.length; i++) if ((mask & BITS[i]) != 0) {
             if (s.length() != 0) s.append(", ");
             s.append(i + 1);
         }
@@ -68,6 +71,7 @@ public final class StreamExperimentDialog {
         SharedPreferences prefs = DeviceStreamSettings.effective(activity, pc);
         choice = prefs.getInt(StreamPrefContract.KEY_EXPERIMENT_REQUESTS, -1);
         if (choice < 0 || choice > 255) choice = device ? -1 : 0;
+        if (choice >= 0) choice &= ~StreamPrefContract.CODEC_NEGOTIATION_BIT;
         long plan = live == null ? 0L : live.vibeSessionCoordinator.videoPlan.current();
         active = (int)plan & 255;
         capabilities = device ? DeviceStreamSettings.capabilities(activity,pc,plan) : -1;
@@ -83,8 +87,8 @@ public final class StreamExperimentDialog {
         status = addText(content, "", 13, true);
         status.setTextColor(ContextCompat.getColor(activity,R.color.vibe_primary));
         status.setVisibility(live != null ? View.VISIBLE : View.GONE);
-        if (device) addRow(8, activity.getString(R.string.experiment_follows));
-        for (int i = 0; i < 8; i++) addRow(i, (i+1) + ". " + activity.getString(TITLES[i]) + " · bate");
+        if (device) addRow(INHERIT, activity.getString(R.string.experiment_follows));
+        for (int i = 0; i < BITS.length; i++) addRow(i, (i+1) + ". " + activity.getString(TITLES[i]) + " · bate");
         refresh();
         builder.setTitle(R.string.advanced_video_experiments).setView(scroll)
                 .setNegativeButton(android.R.string.cancel,null)
@@ -114,18 +118,18 @@ public final class StreamExperimentDialog {
         labels.setOrientation(LinearLayout.VERTICAL);
         row.addView(labels,new LinearLayout.LayoutParams(0,-2,1));
         addText(labels,title,14,true);
-        if (i < 8) {
+        if (i < BITS.length) {
             addText(labels, activity.getString(TIPS[i]), 12, false);
             detail[i] = addText(labels,"",12,false);
         }
         PillSwitchView sw = toggles[i] = new PillSwitchView(row.getContext());
         sw.setContentDescription(title);
         row.addView(sw,new LinearLayout.LayoutParams(-2,-2));
-        boolean supported = i == 8 || capabilities < 0 || (capabilities & (1 << i)) != 0;
+        boolean supported = i == INHERIT || capabilities < 0 || (capabilities & BITS[i]) != 0;
         row.setOnClickListener(v -> {
-            if (i == 8) choice = choice < 0 ? fallback : -1;
+            if (i == INHERIT) choice = choice < 0 ? fallback : -1;
             else {
-                int bit = 1 << i, old = desired();
+                int bit = BITS[i], old = desired();
                 choice = updated(old, bit, (old & bit) == 0);
             }
             refresh();
@@ -140,12 +144,12 @@ public final class StreamExperimentDialog {
     }
     private int desired() { return choice >= 0 ? choice : fallback; }
     private void refresh() {
-        if (device) toggles[8].setChecked(choice < 0, false);
+        if (device) toggles[INHERIT].setChecked(choice < 0, false);
         int wanted = desired();
         if (live != null) status.setText(activity.getString(R.string.experiment_status,
                 numbers(activity, wanted), numbers(activity, active)));
-        for (int i = 0; i < 8; ++i) {
-            int bit = 1 << i;
+        for (int i = 0; i < BITS.length; ++i) {
+            int bit = BITS[i];
             toggles[i].setChecked(toggles[i].isEnabled() && (wanted & bit) != 0, false);
             boolean excluded = ((active & 128) != 0 && (bit & PATCHES) != 0)
                     || ((active & PATCHES) != 0 && bit == 128);

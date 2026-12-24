@@ -140,6 +140,22 @@ public class DeviceStreamSettingsTest {
         assertFalse(PreferenceConfiguration.readPreferences(game).enablePerfOverlay);
     }
 
+    @Test public void oldExperimentOptOutCannotChangeTheRegularFormatPreference() {
+        defaults.edit().putInt(KEY_EXPERIMENT_REQUESTS, 0).remove(KEY_VIDEO_FORMAT).apply();
+        DeviceStreamSettings.onPaired(app, "alpha");
+        assertEquals(PreferenceConfiguration.FormatOption.AUTO, DeviceStreamSettings.read(app,"alpha").videoFormat);
+        assertEquals("auto", app.getResources().getStringArray(R.array.video_format_values)[0]);
+        assertEquals(app.getString(R.string.videoformat_auto),
+                app.getResources().getStringArray(R.array.video_format_names)[0]);
+        SharedPreferences device = DeviceStreamSettings.storage(app, "alpha");
+        device.edit().putInt(KEY_EXPERIMENT_REQUESTS, 16 | 32).putString(KEY_VIDEO_FORMAT, "forceh265").apply();
+        assertEquals(32, DeviceStreamSettings.read(app, "alpha").experimentRequests);
+        assertEquals(PreferenceConfiguration.FormatOption.FORCE_HEVC, DeviceStreamSettings.read(app, "alpha").videoFormat);
+        device.edit().putInt(KEY_EXPERIMENT_REQUESTS, 0).apply();
+        assertEquals(PreferenceConfiguration.FormatOption.FORCE_HEVC, DeviceStreamSettings.read(app, "alpha").videoFormat);
+        DeviceStreamSettings.forget(app, "alpha");
+    }
+
     @Test public void hostCapabilitiesNeverSetRequestsOrLeakAcrossPairings() {
         DeviceStreamSettings.onPaired(app,"alpha");
         DeviceStreamSettings.onPaired(app,"beta");
@@ -150,10 +166,10 @@ public class DeviceStreamSettingsTest {
         assertEquals(127, DeviceStreamSettings.capabilities(app,"alpha",0));
         assertEquals(0, DeviceStreamSettings.read(app,"alpha").experimentRequests);
         defaults.edit().putInt(KEY_EXPERIMENT_REQUESTS,127).apply();
-        assertEquals(127,DeviceStreamSettings.read(app,"alpha").experimentRequests);
+        assertEquals(111,DeviceStreamSettings.read(app,"alpha").experimentRequests);
         ProfilesManager.getInstance().writeScopedInt(game,KEY_EXPERIMENT_REQUESTS,0);
         assertEquals(0,DeviceStreamSettings.read(app,"alpha").experimentRequests);
-        assertEquals(127,DeviceStreamSettings.read(app,"beta").experimentRequests);
+        assertEquals(111,DeviceStreamSettings.read(app,"beta").experimentRequests);
         assertEquals(0x17f,GameExperimentSwitch.wire(127,true));
         assertEquals(0x100,GameExperimentSwitch.wire(0,true));
         DeviceStreamSettings.forget(app,"alpha");

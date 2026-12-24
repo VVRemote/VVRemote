@@ -106,7 +106,7 @@ impl Offer {
         let center = opt::center_allowed(policy, peer, &req);
         let patches = !center
             && !req.enable_hdr10
-            && crate::server_patch::negotiate(state, &client.conn, catalog);
+            && crate::server_patch::negotiate(state, &client.conn, catalog, policy & peer);
         let mut flags = opt::negotiate(policy, peer, patches);
         if center {
             flags |= opt::CENTER;

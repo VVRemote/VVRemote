@@ -229,10 +229,11 @@ async fn lan_patch_offer_accept_relay_fallback_and_restart() {
     let owner = state.streaming_client().unwrap();
     let epoch = state.media_epoch.load(Ordering::Acquire);
     let deadline = Instant::now() + Duration::from_secs(1);
-    assert!(state.can_finish_patch(&owner, id, epoch, deadline));
-    assert!(!state.can_finish_patch(&owner, id, epoch, Instant::now()));
-    assert!(!state.can_finish_patch(&owner, id, epoch.wrapping_sub(1), deadline));
-    assert!(!state.can_finish_patch(&owner, id.wrapping_add(1), epoch, deadline));
+    assert!(state.can_finish_patch(&owner, id, epoch, deadline, 128));
+    assert!(!state.can_finish_patch(&owner, id, epoch, deadline, MAX_WIRE + 1));
+    assert!(!state.can_finish_patch(&owner, id, epoch, Instant::now(), 128));
+    assert!(!state.can_finish_patch(&owner, id, epoch.wrapping_sub(1), deadline, 128));
+    assert!(!state.can_finish_patch(&owner, id.wrapping_add(1), epoch, deadline, 128));
     let sent = state.send_patch(
         id,
         3,
@@ -316,7 +317,7 @@ async fn lan_patch_offer_accept_relay_fallback_and_restart() {
         .relay_breaker
         .update_link_class(TransportLinkClass::PunchedP2p);
     assert_eq!(state.patch_limit(id), 0);
-    assert!(!state.can_finish_patch(&owner, id, epoch, Instant::now() + Duration::from_secs(1)));
+    assert!(!state.can_finish_patch(&owner, id, epoch, Instant::now() + Duration::from_secs(1), 128));
     state
         .relay_breaker
         .update_link_class(TransportLinkClass::MeteredRelay { ceiling_kbps: None });
@@ -410,5 +411,126 @@ async fn lan_patch_offer_accept_relay_fallback_and_restart() {
         capabilities | opt::plan(opt::CENTER, 1, 3200, 2136)
     );
     client.close();
+    server.shutdown();
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn p2p_updates_wait_for_quality_and_stop_when_the_overlay_relays() {
+    use crate::congestion::KeepAliveTier;
+    use crate::performance_options as opt;
+    use crate::transport::{InMemoryTunnelPair, VibeHybridUdpSocket, encode_stateless_tunnel_ula};
+    let host = VibeIdentity::generate("patch-host").unwrap();
+    let viewer = VibeIdentity::generate("patch-client").unwrap();
+    let (a, b) = InMemoryTunnelPair::new_pair(0x111, 0x222, TransportLinkClass::PunchedP2p);
+    let server = VibeQuicServer::bind_with_tunnel(
+        "127.0.0.1:0".parse().unwrap(),
+        host.clone(),
+        build_test_bootstrap(),
+        Some(a.clone()),
+    )
+    .unwrap();
+    server.authorize_ed25519_pubkey(viewer.ed25519_pubkey, PERM_ALL_DEFAULT);
+    let state = &server.state;
+    state.patch_enabled.store(true, Ordering::Release);
+    state
+        .performance_options
+        .store(opt::PATCH_MODES, Ordering::Release);
+    let socket =
+        VibeHybridUdpSocket::bind_with_tunnel("127.0.0.1:0".parse().unwrap(), 2, Some(b)).unwrap();
+    let client = VibeQuicClient::connect_with_hybrid_socket(
+        socket,
+        encode_stateless_tunnel_ula(0x111, 1),
+        &viewer,
+        host.ed25519_pubkey,
+        KeepAliveTier::ActiveStream,
+    )
+    .await
+    .unwrap();
+    let mut catalog = MediaCapabilityCatalog::default_desktop_host_catalog();
+    catalog.video_profiles.retain(|v| v.codec == CODEC_H264);
+    catalog.extensions = vec![
+        desktop_patch::capability(),
+        opt::capability(opt::PATCH_MODES),
+    ];
+    let mut req = StartSessionRequest {
+        app_id: 1,
+        width: 1920,
+        height: 1080,
+        fps_x100: 6000,
+        codec: CODEC_H264,
+        target_max_bitrate_kbps: 50000,
+        min_floor_bitrate_kbps: 5000,
+        client_media_catalog: Some(catalog),
+        ..Default::default()
+    };
+    let no_request = client.start_session(&req).await.unwrap();
+    assert!(no_request.accepted && !no_request.desktop_patches);
+    req.client_media_catalog
+        .as_mut()
+        .unwrap()
+        .extensions
+        .push(opt::requests(opt::PATCH_MODES as u8));
+    let response = client.start_session(&req).await.unwrap();
+    assert!(response.accepted && response.desktop_patches);
+    assert_eq!(response.performance_flags, opt::PATCH_MODES);
+    let id = response.session_id;
+    assert_eq!(state.patch_limit(id), 0);
+    tokio::time::timeout(Duration::from_secs(3), async {
+        while state.patch_limit(id) == 0 {
+            tokio::time::sleep(Duration::from_millis(25)).await;
+        }
+    })
+    .await
+    .expect("clean P2P link never admitted a patch");
+    let data = vec![93; 32 * 16 * 4];
+    let rect = [32, 16, 0, 0, 512, 256];
+    let deadline = || Instant::now() + Duration::from_millis(100);
+    assert!(state.send_patch(id, 4, &rect, &data, deadline()) > 0);
+    let update = tokio::time::timeout(Duration::from_secs(1), async {
+        loop {
+            if let Some(p) = client.desktop_patches.take_for(4) {
+                break p;
+            }
+            tokio::time::sleep(Duration::from_millis(2)).await;
+        }
+    })
+    .await
+    .unwrap();
+    assert_eq!(&update[RECT_HEADER..], data);
+    let owner = state.streaming_client().unwrap();
+    let epoch = state.media_epoch.load(Ordering::Acquire);
+    assert!(state.can_finish_patch(&owner, id, epoch, deadline(), data.len()));
+    // Route can change before the periodic coarse route-cost poll.
+    a.set_link_profile(
+        TransportLinkClass::MeteredRelay { ceiling_kbps: None },
+        None,
+    );
+    // Keeping the format negotiated for a future upgrade is not permission
+    // to send or finish an in-flight update over this relay.
+    assert!(crate::server_patch::negotiate(
+        state, &owner.conn, req.client_media_catalog.as_ref(), opt::PATCH_MODES
+    ));
+    assert!(!state.can_finish_patch(&owner, id, epoch, deadline(), data.len()));
+    assert_eq!(state.patch_limit(id), 0);
+    assert_eq!(state.send_patch(id, 4, &rect, &data, deadline()), 0);
+    a.set_link_profile(TransportLinkClass::PunchedP2p, None);
+    assert_eq!(state.patch_limit(id), 0);
+    tokio::time::timeout(Duration::from_secs(3), async {
+        while state.patch_limit(id) == 0 {
+            tokio::time::sleep(Duration::from_millis(25)).await;
+        }
+    })
+    .await
+    .expect("P2P did not recover after leaving the relay");
+    assert_eq!(
+        state
+            .streaming_client()
+            .unwrap()
+            .media_session_id
+            .load(Ordering::Acquire),
+        id
+    );
+    state.path_generation.fetch_add(1, Ordering::AcqRel);
+    assert_eq!(state.patch_limit(id), 0);
     server.shutdown();
 }

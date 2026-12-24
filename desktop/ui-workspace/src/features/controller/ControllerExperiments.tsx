@@ -17,7 +17,8 @@ export function ControllerExperiments({ current, global, capabilities, save }: {
   save: (bits: number) => void;
 }) {
   const requested = current.experimentRequests;
-  const effective = Math.max(0, requested >= 0 ? requested : global ?? 0);
+  // 0x10 is negotiated by the codec dropdown even when every experiment is off.
+  const effective = Math.max(0, requested >= 0 ? requested : global ?? 0) & ~0x10;
   const status = requested < 0 && global !== undefined ? tr('experiments.inherit') :
     tr('experiments.selectedCount', performanceExperiments.filter((item) => (effective & item.bit) !== 0).length);
   return (
@@ -29,7 +30,7 @@ export function ControllerExperiments({ current, global, capabilities, save }: {
         <div className="flex gap-2">
           {global !== undefined && <Button variant="outline" size="xs" disabled={requested < 0}
             onClick={() => save(-1)}>{tr('experiments.restoreDefaults')}</Button>}
-          <Button variant="outline" size="xs" disabled={requested === 0} onClick={() => save(0)}>{tr('experiments.disableAll')}</Button>
+          <Button variant="outline" size="xs" disabled={requested >= 0 && effective === 0} onClick={() => save(0)}>{tr('experiments.disableAll')}</Button>
         </div>
       </div>
       <div className="grid gap-x-6 md:grid-cols-2">

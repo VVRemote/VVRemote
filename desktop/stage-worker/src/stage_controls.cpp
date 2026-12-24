@@ -1,5 +1,6 @@
 #include "ui_messages.h"
 #include "stage_controls.h"
+#include "performance_features.h"
 #include "stage_drawer_layout.h"
 #if defined(VIBE_WITH_VSP_QUIC_FFI) && defined(VIBE_HAS_SDL2)
 #include <cstdio>
@@ -405,27 +406,31 @@ namespace vibe::stage {
     if (!ImGui::BeginPopup(::vv::ui::experiments())) return;
     ImGui::BeginDisabled(experiments_busy());
     const int active = int(transport_.plan() & 255);
-    const int global = std::clamp(prefs_.default_experiments, 0, 255);
+    namespace xp = video::experiment;
+    const int global = std::clamp(prefs_.default_experiments, 0, 255) & ~int(xp::codec_auto);
+    if (proposed_experiments_ >= 0) proposed_experiments_ &= ~int(xp::codec_auto);
     bool inherit = proposed_experiments_ < 0;
     if (ImGui::Checkbox(::vv::ui::inherit_settings(), &inherit))
       proposed_experiments_ = inherit ? -1 : global;
     ImGui::TextDisabled(::vv::ui::feature_limits());
     ImGui::TextDisabled(::vv::ui::feature_conflict());
     ImGui::Separator();
+    constexpr int bits[] = {xp::parallel_damage, xp::frame_reuse, xp::fused_color, xp::multi_rect,
+                            xp::move_rect, xp::detail_refine, xp::fixed_center};
     const char *labels[] = {::vv::ui::parallel_damage(), ::vv::ui::skip_duplicates(), ::vv::ui::fused_scaling(),
-      ::vv::ui::lossless_regions(), ::vv::ui::auto_codec(), ::vv::ui::scroll_reuse(), ::vv::ui::refine_text(), ::vv::ui::center_compression()};
+      ::vv::ui::lossless_regions(), ::vv::ui::scroll_reuse(), ::vv::ui::refine_text(), ::vv::ui::center_compression()};
     const char *tips[] = {
         ::vv::ui::parallel_hint(),
         ::vv::ui::duplicates_hint(),
         ::vv::ui::fused_hint(),
         ::vv::ui::regions_hint(),
-        ::vv::ui::codec_hint(),
         ::vv::ui::scroll_hint(),
         ::vv::ui::refine_hint(),
         ::vv::ui::center_hint()
     };
-    for (int i = 0; i < 8; ++i) {
-      const int bit = 1 << i;
+    static_assert(std::size(bits) == std::size(labels) && std::size(bits) == std::size(tips));
+    for (size_t i = 0; i < std::size(bits); ++i) {
+      const int bit = bits[i];
       const int desired = proposed_experiments_ < 0 ? global : proposed_experiments_;
       const bool known = (transport_.plan() & (1ULL << 56)) != 0;
       const bool supported = !known || ((transport_.plan() >> 48) & bit);

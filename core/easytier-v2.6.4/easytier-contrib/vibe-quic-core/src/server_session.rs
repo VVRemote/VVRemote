@@ -162,7 +162,7 @@ impl VibeQuicServer {
         let peer = crate::performance_options::offered(req.client_media_catalog.as_ref());
         let center = crate::performance_options::center_allowed(policy,peer,&req);
         let desktop_patches = !center && req.app_id != 0 && !req.enable_hdr10 &&
-            crate::server_patch::negotiate(state, conn, req.client_media_catalog.as_ref());
+            crate::server_patch::negotiate(state, conn, req.client_media_catalog.as_ref(), policy & peer);
         let mut performance_flags = crate::performance_options::negotiate(policy, peer, desktop_patches);
         if chosen.is_some() { performance_flags |= crate::performance_options::CODEC; }
         if center { performance_flags |= crate::performance_options::CENTER; }

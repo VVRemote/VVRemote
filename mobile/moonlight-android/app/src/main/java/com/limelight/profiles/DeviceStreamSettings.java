@@ -157,7 +157,7 @@ public final class DeviceStreamSettings {
 
     public static int experiments(Context context, SharedPreferences selected) {
         int choice = selected.getInt(KEY_EXPERIMENT_REQUESTS, -1);
-        return choice >= 0 && choice <= 255 ? choice : globalExperiments(context);
+        return choice >= 0 && choice <= 255 ? choice & ~CODEC_NEGOTIATION_BIT : globalExperiments(context);
     }
 
     public static int capabilities(Context context, String pc, long plan) {
@@ -174,7 +174,7 @@ public final class DeviceStreamSettings {
     public static int globalExperiments(Context context) {
         SharedPreferences root = PreferenceManager.getDefaultSharedPreferences(context.getApplicationContext());
         int mask = root.getInt(KEY_EXPERIMENT_REQUESTS, -1);
-        return mask >= 0 && mask <= 255 ? mask : 0;
+        return mask >= 0 && mask <= 255 ? mask & ~CODEC_NEGOTIATION_BIT : 0;
     }
 
     // Never fall back to a global write for an unpaired/removed PC.

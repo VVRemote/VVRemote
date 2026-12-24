@@ -49,12 +49,14 @@ describe('independent controller settings', () => {
     await waitFor(() => expect(store().settingsError).toBeNull());
   });
 
-  it('supports all eight options, inheritance and mutually exclusive modes', async () => {
+  it('keeps codec negotiation separate from the seven experiments', async () => {
     render(<App />);
     await screen.findByText('RTX-4090 渲染工作站');
     fireEvent.click(screen.getByRole('button', { name: /默认 ·/ }));
     fireEvent.click(await screen.findByText(/高级设置 · 性能实验/));
-    expect(screen.getAllByRole('switch', { name: /^请求/ })).toHaveLength(8);
+    expect(screen.getAllByRole('switch', { name: /^请求/ })).toHaveLength(7);
+    expect(screen.queryByRole('switch', { name: /协商编码/ })).toBeNull();
+    expect(screen.getByText('自动（双端协商）')).toBeVisible();
     fireEvent.click(screen.getByRole('switch', { name: /请求多矩形/ }));
     expect(useWorkbenchStore.getState().streamPreset.experimentRequests).toBe(8);
     fireEvent.click(screen.getByRole('switch', { name: /请求固定中心/ }));
@@ -64,6 +66,7 @@ describe('independent controller settings', () => {
     fireEvent.click(screen.getByRole('button', {name: '全部关闭'}));
     await act(async () => { await pendingPreferences(); });
     expect(useWorkbenchStore.getState().streamPreset.experimentRequests).toBe(0);
+    expect(useWorkbenchStore.getState().streamPreset.codec).toBe('auto');
   });
 
   it('uses finite fallback dimensions when waiting for host display info', () => {
