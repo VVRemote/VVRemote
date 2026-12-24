@@ -744,7 +744,7 @@ namespace {
       }
       if (session != streaming_session) backend.os_bridge().bind_gamepad_session(session);
       cursor.attach(srv, session && vibe_server_cursor_mode(srv, session) == 1 ? session : 0,
-                    backend.os_bridge().stream_viewport());
+                    backend.os_bridge().stream_viewport(), backend.os_bridge().take_pointer_update());
       if (!session) {
         if (streaming_session != 0) {
           backend.os_bridge().clear_held_inputs();

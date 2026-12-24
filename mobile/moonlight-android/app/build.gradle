@@ -6,7 +6,7 @@ def ciRunNumber = (project.findProperty("autoVersionOffset")
 def shortGitSha = (project.findProperty("gitShortSha")
         ?: System.getenv("GITHUB_SHA_SHORT")
         ?: "").toString().trim()
-def releaseSemver = "1.0.1"
+def releaseSemver = "1.0.2"
 def releaseSemverParts = releaseSemver.split("\\.").collect { it.toInteger() }
 def releaseVersionCode = releaseSemverParts[0] * 10000 + releaseSemverParts[1] * 100 + releaseSemverParts[2]
 // Main and tags share one application ID. The build number orders updates across both.

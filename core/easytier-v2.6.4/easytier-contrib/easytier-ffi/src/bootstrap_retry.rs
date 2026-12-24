@@ -3,7 +3,9 @@
 use std::time::{Duration, Instant};
 
 pub(crate) type SeedConn = (u32, uuid::Uuid);
-const RETRY_SECONDS: [u64; 3] = [25, 60, 180];
+// One route RPC can take three seconds. Give it a full attempt plus a
+// scheduling margin. Only an idle seed with no routing evidence qualifies.
+const RETRY_SECONDS: [u64; 3] = [4, 9, 20];
 
 #[derive(Default)]
 pub(crate) struct BootstrapRetry {
@@ -63,16 +65,18 @@ mod tests {
         let a = Some((7, uuid::Uuid::new_v4()));
         let b = Some((7, uuid::Uuid::new_v4()));
         assert_eq!(tick(0, a), None);
-        assert_eq!(tick(24, a), None);
-        assert_eq!(tick(25, b), None);
-        assert_eq!(tick(50, b), b);
-        assert_eq!(tick(51, None), None);
-        assert_eq!(tick(52, a), None);
-        assert_eq!(tick(111, a), None);
-        assert_eq!(tick(112, a), a);
-        assert_eq!(tick(115, b), None);
-        assert_eq!(tick(295, b), b);
-        assert_eq!(tick(296, b), None);
+        assert_eq!(tick(3, a), None);
+        assert_eq!(tick(4, b), None);
+        assert_eq!(tick(7, b), None);
+        assert_eq!(tick(8, b), b);
+        assert_eq!(tick(9, None), None);
+        assert_eq!(tick(10, a), None);
+        assert_eq!(tick(18, a), None);
+        assert_eq!(tick(19, a), a);
+        assert_eq!(tick(20, b), None);
+        assert_eq!(tick(39, b), None);
+        assert_eq!(tick(40, b), b);
+        assert_eq!(tick(41, b), None);
         assert_eq!(tick(6000, b), None);
     }
 
@@ -182,7 +186,9 @@ mod tests {
                     tokio::time::sleep(Duration::from_millis(100)).await;
                 }
             };
-            let res = tokio::time::timeout(Duration::from_secs(43), scenario).await;
+            // Keep the regression test far below the old 25 s first retry,
+            // including the real WebSocket reopen and routing exchange.
+            let res = tokio::time::timeout(Duration::from_secs(14), scenario).await;
             let _ = stop_tx.send(true);
             watch.await.unwrap();
             client.clear_resources().await;

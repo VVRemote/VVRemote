@@ -93,7 +93,7 @@ pub struct VibeHybridUdpSocket {
     has_grace_physical: AtomicBool,
     grace_physical_peer: Mutex<Option<(SocketAddr, Instant)>>,
     last_physical_rx_ns: AtomicU64,
-    last_tunnel_rx_ns: AtomicU64,
+    last_tunnel_probe_reply_ns: AtomicU64,
     peer_epoch_filter: AtomicPeerEpochFilter,
     stun_limiter: StunRateLimiter,
     prflx_filter: PrflxProbeFilter,
@@ -200,7 +200,7 @@ impl VibeHybridUdpSocket {
             has_grace_physical: AtomicBool::new(false),
             grace_physical_peer: Mutex::new(None),
             last_physical_rx_ns: AtomicU64::new(filter_mono_ns()),
-            last_tunnel_rx_ns: AtomicU64::new(filter_mono_ns()),
+            last_tunnel_probe_reply_ns: AtomicU64::new(0),
             peer_epoch_filter: AtomicPeerEpochFilter::new(),
             stun_limiter: StunRateLimiter::default(),
             prflx_filter: PrflxProbeFilter::new(),
@@ -235,8 +235,8 @@ impl VibeHybridUdpSocket {
     }
 
     #[inline]
-    pub fn last_tunnel_rx_ns(&self) -> u64 {
-        self.last_tunnel_rx_ns.load(Ordering::Acquire)
+    pub fn last_tunnel_probe_reply_ns(&self) -> u64 {
+        self.last_tunnel_probe_reply_ns.load(Ordering::Acquire)
     }
 
     #[inline]
@@ -760,6 +760,17 @@ impl VibeHybridUdpSocket {
         (!self.is_tunnel_or_virtual_v6(eff_v6)).then(|| unmap_v4_socket_addr(eff_v6))
     }
 
+    /// EasyTier may finish its own UDP punch during a rendezvous. Replacing
+    /// that working path changes the socket, MTU and congestion state for no
+    /// reduction in hop count. Keep looking only while a relay carries data.
+    pub(crate) fn needs_physical_upgrade(&self, peer_id: u32) -> bool {
+        peer_id != 0 && self.tunnel_endpoint().is_some_and(|pipe| {
+            pipe.allows_physical_breakout()
+                && matches!(pipe.classify_peer_link(peer_id),
+                    Some((TransportLinkClass::MeteredRelay { .. }, _)))
+        })
+    }
+
     #[inline]
     pub fn active_grace_physical_peer(&self) -> Option<SocketAddr> {
         self.load_grace_physical_v6().map(unmap_v4_socket_addr)
@@ -1032,7 +1043,7 @@ impl AsyncUdpSocket for VibeHybridUdpSocket {
                 self.client_tunnel_sub_id.load(Ordering::Acquire),
                 &self.peer_epoch_filter,
                 &self.prflx_filter,
-                &self.last_tunnel_rx_ns,
+                &self.last_tunnel_probe_reply_ns,
                 canonical,
                 cx,
                 bufs,

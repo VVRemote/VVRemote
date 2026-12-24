@@ -670,7 +670,7 @@ impl ClientBreakoutHandle {
     fn path_is_current(&self) -> bool {
         self.connection.close_reason().is_none()
             && self.handover_gen.load(Ordering::Acquire) == self.initial_generation
-            && self.hybrid_socket.tunnel_endpoint().is_some_and(|p| p.allows_physical_breakout())
+            && self.hybrid_socket.needs_physical_upgrade(self.tunnel_server_peer_id)
             && self.hybrid_socket.active_client_physical_peer().is_none()
     }
 

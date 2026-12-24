@@ -435,7 +435,7 @@ pub(crate) async fn migrate_handles_with_adopted_socket(
     let transition = hybrid_socket.route_change.lock().unwrap();
     if expected_generation.is_some_and(|g| handover_gen.load(Ordering::Acquire)!=g
         || hybrid_socket.active_client_physical_peer().is_some()
-        || !hybrid_socket.tunnel_endpoint().is_some_and(|p|p.allows_physical_breakout()))
+        || !hybrid_socket.needs_physical_upgrade(tunnel_server_peer_id))
         || connection.close_reason().is_some() {
         return Err("obsolete network transition".into());
     }

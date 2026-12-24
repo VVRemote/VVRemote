@@ -859,6 +859,21 @@ async fn dual_channel_simultaneous_arrival_fences_stale_relay_tail_and_delivers_
         );
     }
 
+    // If both paths go quiet, an expired timer alone must not move the
+    // connection onto the unavailable backup. It may recover on either one.
+    srv_tun.set_simulated_path_mtu(Some(1));
+    block_uplink.store(true, Ordering::Release);
+    tokio::time::sleep(Duration::from_millis(900)).await;
+    let stayed_on_primary = !client.is_currently_overlay_routed();
+    let premature_switches = client.dual_race_cutovers();
+    srv_tun.set_simulated_path_mtu(None);
+    if !stayed_on_primary || premature_switches != 0 {
+        stop_proxy.store(true, Ordering::Release);
+        let _ = join_proxy.join();
+        server.shutdown();
+        panic!("unresponsive backup displaced the physical route");
+    }
+
     // Hazard #3 Check: Cut Client -> Server physical uplink (`block_uplink = true`), wait for
     // `DualPathRaceController` to cut Client TX over to Tunnel (~360 ms), and BEFORE Server finishes
     // migrating its remote_address() off `proxy_addr` (or simultaneously across both channels), verify
@@ -953,4 +968,52 @@ fn older_start_response_does_not_opt_in_to_rendezvous() {
     let old = crate::protocol::StartSessionResponse::decode(&[0x08u8, 1, 0x10, 5][..]).unwrap();
     assert!(old.accepted);
     assert!(!old.p2p_rendezvous);
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn direct_overlay_does_not_start_a_second_punch_but_relay_can_upgrade() {
+    let _stun_guard = MockStunGuard::acquire();
+    let server_id = VibeIdentity::generate("host-stable-overlay").unwrap();
+    let client_id = VibeIdentity::generate("ctrl-stable-overlay").unwrap();
+
+    let (srv_tun, cli_tun) = InMemoryTunnelPair::new_pair(
+        0x7707,
+        0x7808,
+        TransportLinkClass::PunchedP2p,
+    );
+    let server = VibeQuicServer::bind_with_tunnel(
+        "127.0.0.1:0".parse().unwrap(),
+        server_id.clone(),
+        build_test_bootstrap(),
+        Some(srv_tun),
+    )
+    .unwrap();
+    server.authorize_ed25519_pubkey(client_id.ed25519_pubkey, PERM_ALL_DEFAULT);
+
+    set_test_stun_servers(Some(vec![]));
+    let cli_hybrid =
+        VibeHybridUdpSocket::bind_with_tunnel("127.0.0.1:0".parse().unwrap(), 2, Some(cli_tun.clone()))
+            .unwrap();
+    let client = VibeQuicClient::connect_with_hybrid_socket(
+        cli_hybrid,
+        encode_stateless_tunnel_ula(0x7707, 1),
+        &client_id,
+        server_id.ed25519_pubkey,
+        KeepAliveTier::ActiveStream,
+    )
+    .await
+    .unwrap();
+    let _ = client
+        .start_session(&default_relay_session_request())
+        .await
+        .unwrap();
+
+    assert!(client.is_currently_overlay_routed());
+    assert!(!client.dual_path_race.allows_breakout(), "a live P2P route already exists");
+    cli_tun.set_link_profile(TransportLinkClass::MeteredRelay { ceiling_kbps: None }, None);
+    assert!(client.dual_path_race.allows_breakout());
+    cli_tun.set_link_profile(TransportLinkClass::PunchedP2p, Some(Duration::from_millis(17)));
+    assert!(!client.dual_path_race.allows_breakout());
+    assert_eq!(client.dual_race_cutovers(), 0);
+    server.shutdown();
 }

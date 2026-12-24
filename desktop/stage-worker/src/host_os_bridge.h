@@ -40,6 +40,9 @@ namespace vibe::host_daemon {
     HostOsBridge &operator=(const HostOsBridge &) = delete;
 
     void set_input_paused(bool paused) noexcept;
+    bool take_pointer_update() noexcept {
+      return pointer_update_.exchange(false, std::memory_order_relaxed);
+    }
     void bind_gamepad_session(uint64_t id) { gamepads_.bind(id); }
     void set_stream_viewport(const StreamViewport &viewport) noexcept;
     StreamViewport stream_viewport() {
@@ -108,6 +111,7 @@ namespace vibe::host_daemon {
     std::chrono::steady_clock::time_point next_repeat_tp_ {};
     std::chrono::milliseconds repeat_interval_ {33};
     std::atomic<bool> input_paused_ {false};
+    std::atomic<bool> pointer_update_ {false};
     mutable std::mutex mtx_;
     std::filesystem::path download_dir_;
     std::unordered_map<uint64_t, ReceivedFileRecord> active_transfers_;

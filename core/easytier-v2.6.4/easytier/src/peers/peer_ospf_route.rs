@@ -3296,8 +3296,10 @@ impl RouteSessionManager {
     async fn maintain_sessions(&self, service_impl: Arc<PeerRouteServiceImpl>) -> bool {
         let mut cur_dst_peer_id_to_initiate = None;
         let mut next_sleep_ms = 0;
+        // Subscribe once so a connection change during a table rebuild
+        // cannot disappear between two one-second maintenance passes.
+        let mut recv = self.sync_now_broadcast.subscribe();
         loop {
-            let mut recv = self.sync_now_broadcast.subscribe();
             select! {
                 _ = tokio::time::sleep(Duration::from_millis(next_sleep_ms)) => {}
                 _ = recv.recv() => {}
@@ -3361,7 +3363,12 @@ impl RouteSessionManager {
                 new_initiator_dst = Some(*initiator_candidates.first().unwrap());
             }
 
-            if new_initiator_dst != cur_dst_peer_id_to_initiate {
+            // A fast reconnect may retain the same peer ID but lose the
+            // previous session or its task before the next maintenance pass.
+            let needs_session = new_initiator_dst.is_some_and(|id| {
+                service_impl.get_session(id).is_none_or(|s| !s.task.is_running())
+            });
+            if new_initiator_dst != cur_dst_peer_id_to_initiate || needs_session {
                 tracing::warn!(
                     "new_initiator: {:?}, prev: {:?}, my_id: {:?}",
                     new_initiator_dst,
@@ -3375,12 +3382,13 @@ impl RouteSessionManager {
                     session.update_initiator_flag(false);
                 }
 
-                cur_dst_peer_id_to_initiate = new_initiator_dst;
-                // update initiator flag for new session
                 let Ok(session) = self.get_or_start_session(new_initiator_dst.unwrap()) else {
                     tracing::warn!("get_or_start_session failed");
+                    cur_dst_peer_id_to_initiate = None;
+                    next_sleep_ms = 250;
                     continue;
                 };
+                cur_dst_peer_id_to_initiate = new_initiator_dst;
                 session.update_initiator_flag(true);
                 self.sync_now("update_initiator_flag");
             }

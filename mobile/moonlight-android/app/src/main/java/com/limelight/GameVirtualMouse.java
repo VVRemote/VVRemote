@@ -24,8 +24,8 @@ final class GameVirtualMouse extends FrameLayout {
     private final Game game;
     private final GameStylusAndTouchPacketSender mapper;
     private final LinearLayout controls;
-    private final VibeLocalCursorOverlayView pointer;
-    private final boolean sharedPointer;
+    private VibeLocalCursorOverlayView pointer;
+    private boolean sharedPointer;
     private boolean usingHardware;
     private final VirtualMouseWheel wheelView;
     private final float[] norm = new float[2];
@@ -51,16 +51,7 @@ final class GameVirtualMouse extends FrameLayout {
         setVisibility(GONE);
         setLayoutDirection(LAYOUT_DIRECTION_LTR);
         setMotionEventSplittingEnabled(false);
-        VibeLocalCursorOverlayView live = game.conn == null && game.vibeSessionCoordinator != null
-                ? game.vibeSessionCoordinator.getLocalCursorOverlay() : null;
-        sharedPointer = live != null;
-        if (sharedPointer) {
-            pointer = live;
-        } else {
-            pointer = new VibeLocalCursorOverlayView(root.getContext());
-            pointer.setUserEnabled(true);
-            addView(pointer);
-        }
+        bindPointer();
         controls = new LinearLayout(getContext());
         controls.setGravity(Gravity.CENTER);
         controls.setMotionEventSplittingEnabled(false);
@@ -211,15 +202,44 @@ final class GameVirtualMouse extends FrameLayout {
         return !GameTrackpadInput.isExternalPointer(event) && super.dispatchGenericMotionEvent(event);
     }
 
+    // A surface, session or QUIC handle can be replaced without recreating
+    // the three-button controls. Keep only one owner of the visible glyph.
+    private void bindPointer() {
+        VibeLocalCursorOverlayView live = game.conn == null && game.vibeSessionCoordinator != null
+                ? game.vibeSessionCoordinator.getLocalCursorOverlay() : null;
+        if (pointer != null && (live == pointer || (live == null && !sharedPointer))) return;
+        if (pointer != null) {
+            pointer.releaseVirtualPointer();
+            pointer.setUserEnabled(false);
+            if (!sharedPointer) removeView(pointer);
+        }
+        sharedPointer = live != null;
+        if (sharedPointer) {
+            pointer = live;
+        } else {
+            pointer = new VibeLocalCursorOverlayView(getContext());
+            pointer.setUserEnabled(!usingHardware);
+            addView(pointer, 0);
+        }
+        if (getVisibility() == VISIBLE && initialized && !usingHardware) {
+            pointer.placeVirtualPointer(x, y, bounds.right, bounds.bottom);
+        }
+    }
+
     void useHardwarePointer() {
-        if (!sharedPointer || usingHardware || getVisibility() != VISIBLE) return;
+        if (getVisibility() != VISIBLE) return;
+        if (!sharedPointer) bindPointer();
+        if (usingHardware) return;
         cancel(true);
         usingHardware = true;
         pointer.releaseVirtualPointer();
+        if (!sharedPointer) pointer.setUserEnabled(false);
     }
 
     private void resumeVirtualControl() {
+        if (!sharedPointer) bindPointer();
         if (!usingHardware) return;
+        if (!sharedPointer) pointer.setUserEnabled(true);
         if (pointer.readRemotePosition(norm)) {
             x = norm[0];
             y = norm[1];
@@ -246,10 +266,12 @@ final class GameVirtualMouse extends FrameLayout {
     }
 
     void setShown(boolean show) {
+        if (show) bindPointer();
         if (show == (getVisibility() == VISIBLE)) return;
         if (show) {
             setVisibility(VISIBLE);
             usingHardware = sharedPointer && pointer.readRemotePosition(norm);
+            if (!sharedPointer) pointer.setUserEnabled(true);
             position();
             ViewCompat.requestApplyInsets(this);
         } else {

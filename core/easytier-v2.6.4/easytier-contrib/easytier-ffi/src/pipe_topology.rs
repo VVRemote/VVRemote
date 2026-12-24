@@ -632,6 +632,9 @@ pub(crate) async fn run_topology_and_event_loop(mut args: TopologyLoopArgs) {
                     }
                     false
                 }
+                // A connection can be replaced without the peer leaving the
+                // table. Refresh its socket ID before making a retry decision.
+                Ok(GlobalCtxEvent::PeerConnAdded(_) | GlobalCtxEvent::PeerConnRemoved(_)) => true,
                 Ok(GlobalCtxEvent::PeerAdded(pid)) => {
                     push_pipe_diag(DIAG_LEVEL_INFO, "INFO", 2201, "ET_PIPE_PEER_ADDED", "EasyTierRawPipe", &args.inst_name, &format!("peer_id={}", pid));
                     true

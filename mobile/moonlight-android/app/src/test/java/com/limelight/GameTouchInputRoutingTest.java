@@ -569,4 +569,72 @@ public class GameTouchInputRoutingTest {
         game.overlaySidebarHelper.hideQualityHint();
         assertEquals(View.GONE, game.requestedNotificationOverlayVisibility);
     }
+
+    @Test public void lateHostCursorReplacesTheFallbackAndStaysLiveAcrossTouchpadTakeover() {
+        game.prefConfig.enableVspLocalHwCursor = true;
+        LinearLayout keys = showMouse(false);
+        GameVirtualMouse mouse = (GameVirtualMouse) root.getChildAt(1);
+        View fallback = mouse.getChildAt(0);
+        assertEquals(View.VISIBLE, fallback.getVisibility());
+        game.vibeSessionCoordinator.attachOverlayToRoot(root);
+        var live = game.vibeSessionCoordinator.getLocalCursorOverlay();
+        assertNotNull(live);
+        game.touchPointerController.refreshVirtualMouse();
+        assertNull("fallback must no longer render", fallback.getParent());
+        assertSame(keys, mouse.getChildAt(0));
+        float x = live.getX() + live.getHotspotX();
+        live.updatePointerPosition(240,190);
+        for (int kind : new int[] {2, 3, 5, 6, 7, 8, 9}) {
+            game.vibeSessionCoordinator.applyWireCursorShape(0,kind,true,kind,72,72,36,36,null);
+            assertEquals(kind, live.getCurrentCursorKind());
+            assertEquals(x, live.getX() + live.getHotspotX(), .51f);
+        }
+        padMotion(InputDevice.SOURCE_TOUCHPAD, MotionEvent.ACTION_HOVER_MOVE, MotionEvent.TOOL_TYPE_MOUSE, 3, 4, 0);
+        assertEquals(240, live.getX() + live.getHotspotX(), .51f);
+        game.vibeSessionCoordinator.applyWireCursorShape(0,7,true,7,72,72,36,36,null);
+        assertEquals(7, live.getCurrentCursorKind());
+        key(keys.getChildAt(0), MotionEvent.ACTION_DOWN, 10, 10);
+        key(keys.getChildAt(0), MotionEvent.ACTION_MOVE, 110, 10);
+        key(keys.getChildAt(0), MotionEvent.ACTION_UP, 110, 10);
+        assertEquals(340, live.getX() + live.getHotspotX(), .51f);
+        game.vibeSessionCoordinator.setLocalCursorOverlayEnabled(false);
+        game.touchPointerController.refreshVirtualMouse();
+        assertEquals(View.GONE, live.getVisibility());
+        assertNull(fallback.getParent());
+        game.vibeSessionCoordinator.setLocalCursorOverlayEnabled(true);
+        assertEquals(View.VISIBLE, live.getVisibility());
+        assertEquals(7, live.getCurrentCursorKind());
+    }
+
+    @Test public void touchpadDoesNotLeaveAnIndependentArrowAboveTheSession() {
+        var row = showMouse(false);
+        View fallback = ((ViewGroup) row.getParent()).getChildAt(0);
+        padMotion(InputDevice.SOURCE_TOUCHPAD, MotionEvent.ACTION_HOVER_MOVE, MotionEvent.TOOL_TYPE_MOUSE, 3, 4, 0);
+        assertEquals(View.GONE, fallback.getVisibility());
+        key(row.getChildAt(0), MotionEvent.ACTION_DOWN, 10, 10);
+        key(row.getChildAt(0), MotionEvent.ACTION_UP, 10, 10);
+        assertEquals(View.VISIBLE, fallback.getVisibility());
+    }
+
+    @Test public void retiredTransportNeverOverwritesTheReplacementCursor() throws Exception {
+        var renderer = game.cursorRenderer;
+        game.prefConfig.enableVspLocalHwCursor = true;
+        game.vibeSessionCoordinator.attachOverlayToRoot(root);
+        var live = game.vibeSessionCoordinator.getLocalCursorOverlay();
+        live.applyWireCursorShapeMessage(0,6,true,6,72,72,36,36,null);
+        org.robolectric.util.ReflectionHelpers.setField(renderer, "handle", 3020L);
+        org.robolectric.util.ReflectionHelpers.setField(renderer, "overlay", live);
+        org.robolectric.util.ReflectionHelpers.setField(renderer, "scheduled", true);
+        java.util.ArrayDeque<Object> queue = org.robolectric.util.ReflectionHelpers.getField(renderer, "updates");
+        var constructor = Class.forName("com.limelight.GameCursorRenderer$Update")
+                .getDeclaredConstructor(int[].class, byte[].class);
+        constructor.setAccessible(true);
+        queue.add(constructor.newInstance(new int[]{0,1,1,0,0,32,32,1,0,1,1},new byte[0]));
+        game.vibeSessionCoordinator.bindActiveTransportHandle(3021L, null);
+        org.robolectric.util.ReflectionHelpers.callInstanceMethod(renderer, "drain");
+        assertEquals(6, live.getCurrentCursorKind());
+        assertTrue(queue.isEmpty());
+        assertFalse((Boolean) org.robolectric.util.ReflectionHelpers.getField(renderer, "scheduled"));
+        renderer.close();
+    }
 }

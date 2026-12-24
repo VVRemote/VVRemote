@@ -59,6 +59,7 @@ struct DualPathRaceInner {
     consecutive_fallbacks: u32,
     missed_attempts: u8,
     next_breakout_allowed_ns: u64,
+    observed_direct_overlay: bool,
     cutovers_executed: u64,
 }
 
@@ -152,7 +153,7 @@ impl DualPathRaceController {
 
     pub fn allows_breakout(&self) -> bool {
         self.rendezvous_enabled.load(Ordering::Acquire)
-            && self.hybrid_socket.tunnel_endpoint().is_some_and(|pipe| pipe.allows_physical_breakout())
+            && self.hybrid_socket.needs_physical_upgrade(self.tunnel_server_peer_id.load(Ordering::Acquire))
     }
 
     fn spawn_monitor_task(weak: Weak<Self>, conn: Connection) {
@@ -292,18 +293,36 @@ impl DualPathRaceController {
     }
 
     fn maybe_spawn_scheduled_rebreakout(self: &Arc<Self>, now_ns: u64) {
-        if !self.allows_breakout() || !default_client_tunnel().is_some_and(|p| p.allows_physical_breakout())
+        if !default_client_tunnel().is_some_and(|p| p.allows_physical_breakout())
             || self.via_socks5
             || self.connection.close_reason().is_some()
         {
             return;
         }
+        let peer = self.tunnel_server_peer_id.load(Ordering::Acquire);
+        let link = self.hybrid_socket.tunnel_endpoint()
+            .filter(|pipe| pipe.allows_physical_breakout())
+            .and_then(|pipe| pipe.classify_peer_link(peer));
         {
             let mut g = self.inner.lock().unwrap();
             self.cancel_pending_probes(&mut g);
             g.probed_phys_addr = None;
             g.waves_sent = 0;
             g.race_started_ns = 0;
+            match link {
+                Some((TransportLinkClass::PunchedP2p | TransportLinkClass::DirectPhysical, _)) => {
+                    g.observed_direct_overlay = true;
+                    g.missed_attempts = 0;
+                    g.next_breakout_allowed_ns = 0;
+                    return;
+                }
+                Some((TransportLinkClass::MeteredRelay { .. }, _)) => {
+                    if std::mem::take(&mut g.observed_direct_overlay) {
+                        g.next_breakout_allowed_ns = now_ns + REBREAKOUT_BASE_BACKOFF_MS * 1_000_000;
+                    }
+                }
+                None => return,
+            }
             if g.next_breakout_allowed_ns == 0 || now_ns < g.next_breakout_allowed_ns {
                 return;
             }
@@ -407,12 +426,18 @@ impl DualPathRaceController {
             }
             let wave2_settled =
                 g.waves_sent >= 2 && now_ns.saturating_sub(g.last_wave_sent_ns) >= timing.spacing_ms * 1_000_000;
-            let tunnel_proven_alive = self.hybrid_socket.last_tunnel_rx_ns() >= g.race_started_ns;
-            let fast_ready = wave2_settled
-                && silent_ms >= timing.cutover_ms
-                && tunnel_proven_alive;
-            let hard_ready = wave2_settled && silent_ms >= timing.hard_ms;
-            if !(fast_ready || hard_ready)
+            let tunnel_proven_alive = self.hybrid_socket.last_tunnel_probe_reply_ns() >= g.race_started_ns;
+            if !tunnel_proven_alive && wave2_settled
+                && now_ns.saturating_sub(g.race_started_ns) >= timing.hard_ms * 1_000_000
+            {
+                // A silent primary and an unresponsive backup are not a
+                // usable migration. Retry both without changing the epoch.
+                self.cancel_pending_probes(&mut g);
+                g.waves_sent = 0;
+                g.race_started_ns = 0;
+                return;
+            }
+            if !wave2_settled || silent_ms < timing.cutover_ms || !tunnel_proven_alive
                 || self.breakout_in_flight.load(Ordering::Acquire)
                 || self.hybrid_socket.active_client_physical_peer() != Some(active_phys)
             {

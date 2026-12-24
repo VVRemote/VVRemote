@@ -289,18 +289,23 @@ namespace vibe::host_daemon {
     vibe::bridge::VspHostInputSinks sinks {};
     sinks.on_relative_mouse = [this](uint8_t /*track*/, int32_t dx, int32_t dy) {
       inject_relative_mouse(dx, dy);
+      pointer_update_.store(true, std::memory_order_relaxed);
     };
     sinks.on_absolute_mouse = [this](uint8_t /*track*/, int32_t x, int32_t y) {
       inject_absolute_mouse(x, y);
+      pointer_update_.store(true, std::memory_order_relaxed);
     };
     sinks.on_mouse_button = [this](uint8_t /*track*/, int btn, bool rel) {
       inject_mouse_button(btn, rel);
+      pointer_update_.store(true, std::memory_order_relaxed);
     };
     sinks.on_vertical_scroll = [this](uint8_t /*track*/, int32_t d120) {
       inject_vertical_scroll(d120);
+      pointer_update_.store(true, std::memory_order_relaxed);
     };
     sinks.on_horizontal_scroll = [this](uint8_t /*track*/, int32_t d120) {
       inject_horizontal_scroll(d120);
+      pointer_update_.store(true, std::memory_order_relaxed);
     };
     sinks.on_keyboard_key = [this](uint8_t /*track*/, uint16_t modcode, bool rel, uint8_t flags) {
       inject_keyboard_key(modcode, rel, flags);

@@ -199,7 +199,7 @@ pub(crate) fn drain_tunnel_batch(
     client_sub_id: u64,
     epoch_filter: &AtomicPeerEpochFilter,
     prflx_filter: &crate::stun_mux::PrflxProbeFilter,
-    last_tunnel_rx_ns: &AtomicU64,
+    last_tunnel_probe_reply_ns: &AtomicU64,
     canonical: Option<SocketAddr>,
     cx: &mut Context,
     bufs: &mut [IoSliceMut<'_>],
@@ -216,7 +216,6 @@ pub(crate) fn drain_tunnel_batch(
         };
         match polled {
             Poll::Ready(Some((src_peer_id, sender_epoch, payload))) => {
-                last_tunnel_rx_ns.store(filter_mono_ns(), Ordering::Release);
                 if is_tunnel_control_sentinel_epoch(sender_epoch) {
                     epoch_filter
                         .intercepted_sentinels
@@ -252,8 +251,10 @@ pub(crate) fn drain_tunnel_batch(
                                 Bytes::copy_from_slice(&resp_buf[..resp_len]),
                             );
                         }
-                    } else {
-                        let _ = prflx_filter.try_complete_outbound_stun_response(&payload);
+                    } else if prflx_filter.try_complete_outbound_stun_response(&payload) {
+                        // Only a response for a live request proves a round trip.
+                        // A queued media tail or an epoch sentinel proves nothing.
+                        last_tunnel_probe_reply_ns.store(filter_mono_ns(), Ordering::Release);
                     }
                     continue;
                 }

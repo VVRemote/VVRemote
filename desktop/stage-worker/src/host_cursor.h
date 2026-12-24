@@ -21,7 +21,7 @@ namespace vibe::host_daemon {
   public:
     HostCursor();
     ~HostCursor();
-    void attach(uint64_t handle, uint64_t session, const StreamViewport &v);
+    void attach(uint64_t handle, uint64_t session, const StreamViewport &v, bool input_changed);
   private:
     struct Impl;
     std::unique_ptr<Impl> impl_;

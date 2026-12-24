@@ -86,6 +86,7 @@ final class GameCursorRenderer {
         if (game.grabbedInput && game.inputCaptureProvider != null) game.inputCaptureProvider.hideCursor();
         overlay.setUserEnabled(game.prefConfig.enableVspLocalHwCursor);
         overlay.setSuppressed(false);
+        game.touchPointerController.refreshVirtualMouse();
         surface.addOnLayoutChangeListener(layout);
         game.streamContainer.addOnLayoutChangeListener(layout);
         Thread worker = new Thread(() -> receive(current), "Vibe-Cursor");
@@ -130,7 +131,11 @@ final class GameCursorRenderer {
     }
 
     private void drain() {
-        if (handle == 0 || overlay == null || !available()) return;
+        if (handle == 0 || overlay == null || !available()
+                || game.vibeSessionCoordinator.getActiveVspClientHandle() != handle) {
+            synchronized (updates) { updates.clear(); scheduled = false; }
+            return;
+        }
         Update next;
         while (true) {
             synchronized (updates) {

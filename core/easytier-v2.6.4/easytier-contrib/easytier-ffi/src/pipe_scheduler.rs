@@ -15,9 +15,9 @@
 //! 3. **Zero-HOL-Blocking CoDel Outbound Scheduling (`DualPriorityCoDelQueue`)**:
 //!    `RealtimeControlOrAudio` frames dequeue strictly ahead of `LossyVideoBulk`, while stale
 //!    video ring heads exceeding `RELAY_MAX_SOJOURN (25 ms)` on metered TCP/WSS relays or
-//!    `P2P_MAX_SOJOURN (250 ms)` on direct UDP P2P links are head-dropped before socket write.
+//!    `P2P_MAX_SOJOURN (90 ms)` on direct UDP P2P links are head-dropped before socket write.
 
-use std::collections::VecDeque;
+use std::collections::{HashMap, VecDeque};
 use std::future::poll_fn;
 use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
 use std::sync::{Mutex, mpsc};
@@ -39,7 +39,7 @@ pub const HIGH_PRIO_QUEUE_CAP: usize = 2048;
 pub const RELAY_VIDEO_RING_CAP: usize = 32;
 pub const P2P_VIDEO_RING_CAP: usize = 1024;
 pub const RELAY_MAX_SOJOURN: Duration = Duration::from_millis(25);
-pub const P2P_MAX_SOJOURN: Duration = Duration::from_millis(250);
+pub const P2P_MAX_SOJOURN: Duration = Duration::from_millis(90);
 
 struct InboundQueueInner {
     queue: VecDeque<(u32, u8, Bytes)>,
@@ -364,14 +364,85 @@ pub fn extract_inbound_vsp_packet(zc_packet: ZCPacket) -> Result<(u32, u8, Bytes
 
 struct VideoRingEntry {
     dst_peer_id: u32,
-    is_metered_relay: bool,
+    serial: u64,
     enqueued_at: Instant,
     pkt: ZCPacket,
 }
 
+// Two deadlines, one FIFO send order. A relay packet can expire behind an
+// earlier P2P packet that still has time left. Inspecting the two heads avoids scanning every
+// buffered video packet on every enqueue, including control and audio.
+#[derive(Default)]
+struct VideoQueues {
+    direct: VecDeque<VideoRingEntry>,
+    relay: VecDeque<VideoRingEntry>,
+    relay_counts: HashMap<u32, usize>,
+    serial: u64,
+}
+
+impl VideoQueues {
+    fn pop_relay(&mut self, index: usize) -> Option<VideoRingEntry> {
+        let entry = self.relay.remove(index)?;
+        let count = self.relay_counts.get_mut(&entry.dst_peer_id).unwrap();
+        *count -= 1;
+        if *count == 0 {
+            self.relay_counts.remove(&entry.dst_peer_id);
+        }
+        Some(entry)
+    }
+
+    fn pop_front(&mut self) -> Option<VideoRingEntry> {
+        match (self.direct.front(), self.relay.front()) {
+            (None, _) => self.pop_relay(0),
+            (Some(d), Some(r)) if (r.serial.wrapping_sub(d.serial) as i64) < 0 => self.pop_relay(0),
+            _ => self.direct.pop_front(),
+        }
+    }
+
+    fn expire(&mut self, now: Instant) -> u64 {
+        let mut dropped = 0;
+        while self.direct.front().is_some_and(|e| now.saturating_duration_since(e.enqueued_at) > P2P_MAX_SOJOURN) {
+            self.direct.pop_front();
+            dropped += 1;
+        }
+        while self.relay.front().is_some_and(|e| now.saturating_duration_since(e.enqueued_at) > RELAY_MAX_SOJOURN) {
+            self.pop_relay(0);
+            dropped += 1;
+        }
+        dropped
+    }
+
+    fn push(&mut self, dst_peer_id: u32, metered: bool, now: Instant, pkt: ZCPacket) -> u64 {
+        let mut dropped = 0;
+        if metered && self.relay_counts.get(&dst_peer_id).copied().unwrap_or(0) >= RELAY_VIDEO_RING_CAP {
+            // Only an overflowing relay can displace another packet of
+            // that same relay peer. Never scan or drain the direct queue.
+            if let Some(pos) = self.relay.iter().position(|e| e.dst_peer_id == dst_peer_id) {
+                self.pop_relay(pos);
+                dropped += 1;
+            }
+        }
+        if self.direct.len() + self.relay.len() >= P2P_VIDEO_RING_CAP {
+            self.pop_front();
+            dropped += 1;
+        }
+        self.serial = self.serial.wrapping_add(1);
+        let ring = if metered {
+            *self.relay_counts.entry(dst_peer_id).or_default() += 1;
+            &mut self.relay
+        } else {
+            &mut self.direct
+        };
+        // Concurrent producers may sample the clock before acquiring the lock.
+        let enqueued_at = ring.back().map_or(now, |tail| now.max(tail.enqueued_at));
+        ring.push_back(VideoRingEntry { dst_peer_id, serial: self.serial, enqueued_at, pkt });
+        dropped
+    }
+}
+
 struct SchedulerState {
     high_prio: VecDeque<(u32, ZCPacket)>,
-    video_ring: VecDeque<VideoRingEntry>,
+    video: VideoQueues,
     waker: Option<Waker>,
     closed: bool,
 }
@@ -394,7 +465,7 @@ impl DualPriorityCoDelQueue {
         Self {
             inner: Mutex::new(SchedulerState {
                 high_prio: VecDeque::with_capacity(64),
-                video_ring: VecDeque::with_capacity(128),
+                video: VideoQueues::default(),
                 waker: None,
                 closed: false,
             }),
@@ -402,20 +473,6 @@ impl DualPriorityCoDelQueue {
             tx_dropped: AtomicU64::new(0),
             codel_head_dropped: AtomicU64::new(0),
         }
-    }
-
-    #[inline]
-    fn evict_stale_video_heads(state: &mut SchedulerState, now: Instant) -> u64 {
-        let before = state.video_ring.len();
-        state.video_ring.retain(|entry| {
-            let max_sojourn = if entry.is_metered_relay {
-                RELAY_MAX_SOJOURN
-            } else {
-                P2P_MAX_SOJOURN
-            };
-            now.saturating_duration_since(entry.enqueued_at) <= max_sojourn
-        });
-        (before - state.video_ring.len()) as u64
     }
 
     pub fn push_at(
@@ -430,7 +487,7 @@ impl DualPriorityCoDelQueue {
         if guard.closed {
             return Err(());
         }
-        let mut dropped = Self::evict_stale_video_heads(&mut guard, now);
+        let mut dropped = guard.video.expire(now);
 
         match traffic_class {
             TunnelTrafficClass::RealtimeControlOrAudio => {
@@ -441,36 +498,7 @@ impl DualPriorityCoDelQueue {
                 guard.high_prio.push_back((dst_peer_id, pkt));
             }
             TunnelTrafficClass::LossyVideoBulk => {
-                if is_metered_relay {
-                    let mut relay_cnt = guard
-                        .video_ring
-                        .iter()
-                        .filter(|e| e.is_metered_relay && e.dst_peer_id == dst_peer_id)
-                        .count();
-                    while relay_cnt >= RELAY_VIDEO_RING_CAP {
-                        if let Some(pos) = guard
-                            .video_ring
-                            .iter()
-                            .position(|e| e.is_metered_relay && e.dst_peer_id == dst_peer_id)
-                        {
-                            let _ = guard.video_ring.remove(pos);
-                            relay_cnt -= 1;
-                            dropped += 1;
-                        } else {
-                            break;
-                        }
-                    }
-                }
-                while guard.video_ring.len() >= P2P_VIDEO_RING_CAP {
-                    let _ = guard.video_ring.pop_front();
-                    dropped += 1;
-                }
-                guard.video_ring.push_back(VideoRingEntry {
-                    dst_peer_id,
-                    is_metered_relay,
-                    enqueued_at: now,
-                    pkt,
-                });
+                dropped += guard.video.push(dst_peer_id, is_metered_relay, now, pkt);
             }
         }
 
@@ -492,12 +520,12 @@ impl DualPriorityCoDelQueue {
         if let Some(hp) = guard.high_prio.pop_front() {
             return Poll::Ready(Some(hp));
         }
-        let dropped = Self::evict_stale_video_heads(&mut guard, now);
+        let dropped = guard.video.expire(now);
         if dropped > 0 {
             self.codel_head_dropped.fetch_add(dropped, Ordering::Relaxed);
             self.tx_dropped.fetch_add(dropped, Ordering::Relaxed);
         }
-        if let Some(vp) = guard.video_ring.pop_front() {
+        if let Some(vp) = guard.video.pop_front() {
             return Poll::Ready(Some((vp.dst_peer_id, vp.pkt)));
         }
         if guard.closed {
@@ -526,13 +554,13 @@ impl DualPriorityCoDelQueue {
                 break;
             }
         }
-        let dropped = Self::evict_stale_video_heads(&mut guard, now);
+        let dropped = guard.video.expire(now);
         if dropped > 0 {
             self.codel_head_dropped.fetch_add(dropped, Ordering::Relaxed);
             self.tx_dropped.fetch_add(dropped, Ordering::Relaxed);
         }
         while out_batch.len() < limit {
-            if let Some(vp) = guard.video_ring.pop_front() {
+            if let Some(vp) = guard.video.pop_front() {
                 out_batch.push((vp.dst_peer_id, vp.pkt));
             } else {
                 break;
@@ -582,5 +610,53 @@ impl DualPriorityCoDelQueue {
 
     pub fn codel_head_dropped(&self) -> u64 {
         self.codel_head_dropped.load(Ordering::Relaxed)
+    }
+}
+
+#[cfg(test)]
+mod scheduler_tests {
+    use super::*;
+
+    fn insert(q: &mut VideoQueues, dst: u32, relay: bool, now: Instant, seq: u8) -> u64 {
+        q.push(dst, relay, now, build_vsp_zc_packet(1, dst, 1, &[seq]))
+    }
+
+    #[test]
+    fn expiring_a_relay_behind_a_live_direct_frame_preserves_send_order() {
+        let mut q = VideoQueues { serial: u64::MAX - 2, ..Default::default() };
+        let t = Instant::now();
+        insert(&mut q, 7, false, t, 1);
+        insert(&mut q, 9, true, t, 2);
+        insert(&mut q, 7, false, t, 3);
+        insert(&mut q, 9, true, t + Duration::from_millis(10), 4);
+        insert(&mut q, 7, false, t + Duration::from_millis(10), 5);
+        assert_eq!(q.expire(t + RELAY_MAX_SOJOURN), 0);
+        assert_eq!(q.expire(t + RELAY_MAX_SOJOURN + Duration::from_millis(1)), 1);
+        for n in [1, 3, 4, 5] {
+            assert_eq!(q.pop_front().unwrap().pkt.payload()[4], n);
+        }
+        assert!(q.pop_front().is_none() && q.relay_counts.is_empty());
+    }
+
+    #[test]
+    fn relay_overflow_is_per_peer_and_direct_backlog_expires_before_100ms() {
+        let mut q = VideoQueues::default();
+        let t = Instant::now();
+        assert_eq!(insert(&mut q, 7, false, t, 0), 0);
+        assert_eq!(insert(&mut q, 8, true, t, 1), 0);
+        for i in 0..RELAY_VIDEO_RING_CAP {
+            assert_eq!(insert(&mut q, 9, true, t, i as u8), 0);
+        }
+        assert_eq!(insert(&mut q, 9, true, t, 255), 1);
+        assert_eq!(q.relay_counts.get(&9), Some(&RELAY_VIDEO_RING_CAP));
+        assert_eq!(q.pop_front().unwrap().dst_peer_id, 7);
+        assert_eq!(q.pop_front().unwrap().dst_peer_id, 8);
+        assert_eq!(q.pop_front().unwrap().pkt.payload()[4], 1);
+        for i in 0..P2P_VIDEO_RING_CAP {
+            insert(&mut q, 7, false, t, i as u8);
+        }
+        assert!(q.relay_counts.is_empty());
+        assert_eq!(q.expire(t + Duration::from_millis(100)), P2P_VIDEO_RING_CAP as u64);
+        assert!(q.pop_front().is_none());
     }
 }

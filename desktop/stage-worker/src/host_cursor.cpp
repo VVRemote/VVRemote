@@ -22,6 +22,7 @@ namespace vibe::host_daemon {
   namespace {
     constexpr UINT refresh_cursor = WM_APP + 52;
     constexpr UINT bind_cursor = WM_APP + 53;
+    constexpr UINT injected_cursor = WM_APP + 54;
     using Meta = std::array<int32_t, 11>;
 
     // Coalesce raw mouse wakes and accessibility changes. Never consume or
@@ -60,6 +61,8 @@ namespace vibe::host_daemon {
     HCURSOR shape = nullptr;
     unsigned dpi = 0;
     ULONGLONG next_dpi_check = 0;
+    std::atomic<ULONGLONG> sampled_at {0};
+    std::atomic<bool> input_queued {false};
     std::vector<uint8_t> rgba;
 
     Impl() {
@@ -102,6 +105,8 @@ namespace vibe::host_daemon {
             if (current.session && !pending)
               pending = PostThreadMessageW(GetCurrentThreadId(), refresh_cursor, 0, 0) != 0;
             continue;
+          } else if (msg.message == injected_cursor) {
+            input_queued.store(false, std::memory_order_release);
           } else if (msg.message == refresh_cursor) {
             pending = false;
           } else {
@@ -121,6 +126,7 @@ namespace vibe::host_daemon {
       thread.join();
     }
     void sample(const Target &t) {
+      sampled_at.store(GetTickCount64(), std::memory_order_relaxed);
       CURSORINFO c {};
       c.cbSize = sizeof(c);
       Meta next {};
@@ -226,19 +232,33 @@ namespace vibe::host_daemon {
 
   HostCursor::HostCursor(): impl_(std::make_unique<Impl>()) {}
   HostCursor::~HostCursor() = default;
-  void HostCursor::attach(uint64_t handle, uint64_t session, const StreamViewport &v) {
+  void HostCursor::attach(uint64_t handle, uint64_t session, const StreamViewport &v, bool input_changed) {
 #if defined(_WIN32)
     std::lock_guard guard(impl_->lock);
     auto &t = impl_->target;
-    if (t.server == handle && t.session == session && t.viewport == v) return;
+    if (t.server == handle && t.session == session && t.viewport == v) {
+      // SendInput is not a physical HID source. Sample after an injected
+      // change too, and catch a late WM_SETCURSOR even if the app missed
+      // the accessibility event. Unchanged samples send no cursor packet.
+      if (!session || v.content_w <= 0) return;
+      const auto last = impl_->sampled_at.load(std::memory_order_relaxed);
+      if ((input_changed || GetTickCount64() - last >= 120) &&
+          !impl_->input_queued.exchange(true, std::memory_order_acq_rel) &&
+          !PostThreadMessageW(impl_->id, injected_cursor, 0, 0)) {
+        impl_->input_queued.store(false, std::memory_order_release);
+      }
+      return;
+    }
     t = {handle, session, v};
     PostThreadMessageW(impl_->id, bind_cursor, 0, 0);
 #elif defined(VIBE_HAS_X11)
+    (void)input_changed;
     impl_->sample(handle, session, v);
 #else
     (void)handle;
     (void)session;
     (void)v;
+    (void)input_changed;
 #endif
   }
 }
