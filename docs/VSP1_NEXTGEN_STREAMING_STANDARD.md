@@ -105,11 +105,12 @@ VSP/1 在同一 UDP 端口上传送控制消息、音视频、输入和桌面更
 | 3 | `SymmetricLinearInc { stride }` | 归一化有符号步幅恒正且 `1 ≤ δ ≤ 64`（无符号幅值 `stride` `∈ [1, 64]`，允许相邻样点 `±1` 抖动） | 围绕 `last_port + k * stride`（`k ∈ [1, 8]`）叠加 `[0, -1, +1]` 邻域微抖动优先精确狙击 |
 | 4 | `SymmetricLinearDec { stride }` | 归一化有符号步幅恒负且 `-64 ≤ δ ≤ -1`（无符号幅值 `stride` `= -δ ∈ [1, 64]`，允许相邻样点 `±1` 抖动） | 围绕 `last_port - k * stride`（`k ∈ [1, 8]`，等价于有符号负步幅累加）叠加 `[0, +1, -1]` 邻域反向递减精确狙击 |
 | 5 | `SymmetricRandom` | 多样点端口跳变超出线性有界步幅或多出口 CGNAT IP 漂移 | 启动单轮上限 `<= 96` 枚 `VP01` 的生日悖论波次：**`70%` 预算投向 `[32768, 65535]` Linux/Android 临时端口带** + `30%` `[1024, 32767]` 全域采样 |
-| 6 | `UdpBlocked` | 物理网口全部 STUN 探针在预算窗口内 `0` 响应（防火墙阻断 UDP） | 立即放弃盲目 UDP 端口扫描，转入同网段 TCP/WebSocket P2P 候选或触发中继熔断询问 |
+| 6 | `UdpBlocked` | 在本轮预算内未收到 STUN 回复 | 仍可验证已知直连候选。查询超时不能证明运营商封锁了 UDP。 |
 
-#### 零 `0 ms` 中继秒开分级竞速与单次会话中继熔断
+#### 直连竞速与单次会话中继授权
 
-   - Tier 0/1（`0 ms`）并发竞速 `CachedDirectRouteHint`、同子网 `LAN IPv4/IPv6`、`Public IPv6` 与同公网出口跨 VLAN 私网直通（Same-WAN Hairpin）；Tier 2（`+60..80 ms`，Tier 1 命中则 `0 B` 取消）竞速宿主机单一 Rust `PCP v2 -> NAT-PMP -> UPnP-IGD` 网关映射端口（自动剔除 `100.64.0.0/10` CGNAT 假 WAN 映射，`upnp.cpp` 在 VSP FFI 激活时自动让出 `47999/udp`）+ 上述 6 档 `VP01` 打洞 + EasyTier `cost == 1` 纯 P2P 路由。
+   - 已有稳定的组网直连时保留现有路径。仍在中继时，先在当前网络复核最近的直连地址。需要新映射时，控制端用同一 IPv4 端口并行查询最多两个 STUN 服务，按发送次序解释回包。
+   - IPv4 与 IPv6 候选并行，单个地址族按 25 ms 步长错开发送。只考虑经过筛选的直连地址，总数最多 8 个。首个通过来源地址、端口、事务 ID 和会话令牌验证的响应获胜，取消未发出的探测。失败时保留 IPv4 套接字供后续协商使用。
    - 仅当全部 `cost < 2` 直连/P2P 路径不可达时才检查 `RelayCircuitBreaker`：默认熔断拒载并下发 `NOTICE_RELAY_CIRCUIT_TRIPPED (3)`；仅在用户显式授予**单次会话级许可**后放行中继并钳制于 `relay_max_bitrate_kbps`，会话结束即自动清零。
 
 <a name="session"></a>
@@ -168,8 +169,10 @@ VSP/1 在同一 UDP 端口上传送控制消息、音视频、输入和桌面更
    - **显示模式**。`StartSessionRequest.virtual_display_as_secondary`（字段 21）默认关闭，开启时单独串流扩展副屏。关闭时，字段 10 的 `request_virtual_display` 在分辨率不一致时请求独占虚拟屏，字段 22 的 `adjust_physical_display` 请求临时调整实体屏分辨率，两者都关闭时保留原桌面。断开后恢复原布局。不可用的显示模式回退到实体屏。默认按比例显示，只有字段 23 的 `stretch_to_fit` 启用时才允许拉伸。触摸和绝对指针按同一可视区域映射。隐私幕布独立控制。
    - **启流条件**。配对、查询主机信息和订阅在线状态均不启动桌面采集。只有当前 `vibe-stream/1` 连接仍具备 `PERM_LAUNCH`，且服务器已成功写出同一连接的 `StartSessionResponse.accepted = true` 后，才能发送媒体。`app_id = 0` 用于旁路控制，不开启视频。每次重新启动串流都要重置桌面缓存和编码器，新连接不能复用旧连接的发送队列。
    - **会话内直连协商**。被控端在已授权的视频会话用 `StartSessionResponse.p2p_rendezvous`（字段 17）通告支持。缺失或关闭时不启动探测。双方线路策略允许时，控制端通过当前已认证双向流发送 `0x27` 请求，被控端回复 `0x28`。消息定义见 [protocol.rs](../core/easytier-v2.6.4/easytier-contrib/vibe-quic-core/src/protocol.rs)。切网后丢弃上一网络的探测结果。媒体仍通过当前 QUIC 会话传送，不能凭缓存地址跳过身份验证。
+   - **并行准备**。控制端仅在允许直连、当前视频请求经过组网中继且未使用 SOCKS5 时，随媒体目录发送可选扩展 `vsp.p2p.prepare.v1`（版本 1，非必需，空载荷）。被控端写出成功响应后，核对会话归属和实际线路，再与控制端并行采集本地映射。首个 `0x27` 可在 1.5 秒内复用同一会话正在进行的采样。扩展本身不携带地址、不发起对端连接，也不授予中继权限。缺少扩展时仍按原请求采集。
+   - **乱序恢复**。缺少前置帧时先等一个帧周期，限制为 4–12 ms。已知大帧在途时可放宽到 80 ms，关键帧在途时可放宽到 240 ms。换路后的 600 ms 内，重排窗口至少为 120 ms，最多暂存 32 帧。旧物理地址在 2 秒内仍可接收在途数据，媒体代和帧号检查继续生效。完整参考链立即交付。
    - **安卓独立串流**。拿到有效句柄和协商计划后再创建解码器。默认 H.264，启用相应实验且双方硬件支持时可协商 HEVC 或 AV1。AVC 启动和恢复使用带 SPS、PPS 的完整 IDR，HEVC 还需要 VPS，AV1 使用包含序列头的独立关键帧。Rust 重组器在交给 JNI 前拆出可选的侧带信息，`nativePopVideoFrame` 返回完整视频访问单元长度，四个元数据依次为轨道号、帧号、标志位和 LTR 槽位。协商启用 VDP1 后，JNI 元数据的轨道号为 -1 时按 §5.1.1 的区域像素处理，禁止交给视频解码器。
-   - **Track A**（`VVF1` 单向流）承载 `KEYFRAME` 以及超出 Track B `64` 分片包络的大帧（旧帧被新关键帧取代或超时时以 `0x5653_0101..0104` `RESET_STREAM` 抢占中止，预测帧的排队和写入共用两倍平滑 RTT 的期限，取值为 40–160 ms）；**Track B**（`0x01` Datagram）承载 `1 <= k <= 64`、`0 <= m <= 16` 系统码 `GF(2⁸)` RS-FEC 低延迟 P 帧，RS 编码前依次写入可选的 `4 B` 对齐 `VideoSidebandTlv` 块、`u32_le exact_raw_len` 和 NALU/OBU 数据。`exact_raw_len` 仅包含视频数据字节数，接收端在 RS 恢复后据此去除末分片填充。
+   - **Track A**（`VVF1` 单向流）承载 `KEYFRAME` 以及超出 Track B `64` 分片包络的大帧（旧帧被新关键帧取代或超时时以 `0x5653_0101..0104` `RESET_STREAM` 抢占中止，排队和写入共用期限。预测帧取三倍平滑 RTT，限制为 85–200 ms，关键帧取四倍平滑 RTT，限制为 120–500 ms）；**Track B**（`0x01` Datagram）承载 `1 <= k <= 64`、`0 <= m <= 16` 系统码 `GF(2⁸)` RS-FEC 低延迟 P 帧，RS 编码前依次写入可选的 `4 B` 对齐 `VideoSidebandTlv` 块、`u32_le exact_raw_len` 和 NALU/OBU 数据。`exact_raw_len` 仅包含视频数据字节数，接收端在 RS 恢复后据此去除末分片填充。
    - 同轨大预测帧保持发送顺序，最多排队 3 张，累计最多 1 MiB。单张超过 1 MiB 的预测帧可独占待发预测队列，仍受单帧上限约束。超限时同步拒绝最新输入，主机在后续时间片补关键帧。旧参考槽的修复不能抢占尚未确认的关键帧。接收端最多并发读取 4 条单向流的前缀或视频内容，以轨道、媒体代和帧号确认新旧，按参考关系交付。解码器丢失参考时通过现有 `0x04` 请求修复。重复请求沿用退避，若反馈已表明上一个关键帧到达，新的断链无需再等 180 ms。
    - **三编码器零重排（Zero-Reorder Decode）**：（a） **H.264 / HEVC**：宿主机 `cbs_sps_policy.h` 与客户端 `H264SpsBitstreamPatcher.java` 无论是否启用双槽硬件 LTR（`max_dec_frame_buffering = max(max_num_ref_frames, 2..3)`），均强制写入 VUI `bitstream_restriction_flag = 1` 且 **`max_num_reorder_frames = 0`**（HEVC `sps_max_num_reorder_pics[i] = 0`）；（b） **AV1**：编码器强制 Low-Delay 单向参考模式（禁用双向复合预测与前向 `ARF/BWDREF/ALTREF2`，`enable_order_hint = 0` 或零显示重排偏置，`buffer_removal_time` 满足 `decoder_buffer_delay == 0` 即收即显），彻底根除移动硬件解码器预留 `2..4` 帧（`33..66 ms`）重排缓冲。
 2. **媒体序号和反馈**

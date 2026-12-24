@@ -139,13 +139,19 @@ impl VibeQuicClient {
         let mut experiments = self.experiments.lock().await;
         // The proxy exit can look like a direct LAN endpoint to the host.
         // Never negotiate LAN-only patches for this route.
-        let mut proxied;
-        let req = if self.via_socks5 {
-            proxied = req.clone();
-            if let Some(catalog) = proxied.client_media_catalog.as_mut() {
-                catalog.extensions.retain(|ext| ext.namespace_uri != crate::desktop_patch::URI);
+        let prepare = !self.via_socks5 && req.app_id != 0 && self.is_currently_overlay_routed()
+            && self.hybrid_socket.needs_physical_upgrade(self.tunnel_server_peer_id());
+        let mut adjusted;
+        let req = if self.via_socks5 || prepare || req.client_media_catalog.as_ref().is_some_and(|c|
+            c.extensions.iter().any(|e| e.namespace_uri == crate::nat_rendezvous::warm::URI))
+        {
+            adjusted = req.clone();
+            if let Some(catalog) = adjusted.client_media_catalog.as_mut() {
+                catalog.extensions.retain(|e| e.namespace_uri != crate::nat_rendezvous::warm::URI
+                    && (!self.via_socks5 || e.namespace_uri != crate::desktop_patch::URI));
+                if prepare { catalog.extensions.push(crate::nat_rendezvous::warm::hint()); }
             }
-            &proxied
+            &adjusted
         } else { req };
         if req.target_max_bitrate_kbps > 0 {
             self.pacing_handle

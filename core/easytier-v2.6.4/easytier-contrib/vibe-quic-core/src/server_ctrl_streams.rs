@@ -239,6 +239,9 @@ impl VibeQuicServer {
                     let req = StartSessionRequest::decode(raw).map_err(|e| e.to_string())?;
                     // App 0 is the NV sidecar. Only a real launch may start desktop capture.
                     let launch_video = req.app_id != 0;
+                    let prepare_p2p = launch_video && req.client_media_catalog.as_ref().is_some_and(|cat|
+                        cat.extensions.iter().any(|ext| ext.namespace_uri == crate::nat_rendezvous::warm::URI
+                            && ext.version == 1 && !ext.critical && ext.payload.is_empty()));
                     let duplex_debug = req.client_media_catalog.as_ref().is_some_and(|catalog|
                         catalog.extensions.iter().any(|e| e.namespace_uri == crate::network_debug::URI && e.version == 1));
                     let requested_size = (req.width,req.height);
@@ -379,6 +382,9 @@ impl VibeQuicServer {
                             conn.close(VarInt::from_u32(0), b"session response unavailable");
                         }
                         return Err(error);
+                    }
+                    if prepare_p2p && resp.accepted && resp.p2p_rendezvous {
+                        crate::nat_rendezvous::warm::prepare(&state, conn, resp.session_id);
                     }
                 }
                 FRAME_RECONFIGURE_SESSION_REQUEST => {

@@ -2,6 +2,9 @@
 //! Simultaneous Bidirectional `76 B` `VP01` Hole-Punching (`47999/udp` <-> Adopted Client Socket),
 //! and Zero-Downtime Overlay-to-Native-UDP QUIC Path Breakout ("脱壳直连").
 
+mod probes;
+pub(crate) mod warm;
+
 use std::collections::HashSet;
 use std::net::{IpAddr, Ipv4Addr, SocketAddr, UdpSocket};
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -33,7 +36,7 @@ use crate::protocol::{
 };
 use crate::server::VibeServerState;
 use crate::stun_mux::{
-    PrflxProbePayload, encode_vsp_zero_amp_stun_request_stack, probe_stun_on_bound_socket,
+    PrflxProbePayload, encode_vsp_zero_amp_stun_request_stack,
 };
 use crate::transport::{VibeHybridUdpSocket, decode_stateless_tunnel_ula};
 
@@ -182,68 +185,52 @@ struct ClientPhysicalObservation {
     direct_endpoints: Vec<String>,
 }
 
-fn observe_client_physical_nat_sync(
+async fn observe_client_physical_nat(
     physical_if_index: Option<u32>,
     is_mobile: bool,
-) -> ClientPhysicalObservation {
-    let stun_targets = resolve_public_stun_targets(physical_if_index);
-    let primary_socket = bind_physical_udp_socket(false, physical_if_index).ok();
-    let local_port = primary_socket
-        .as_ref()
-        .and_then(|s| s.local_addr().ok())
-        .map_or(0, |a| a.port());
-    let direct_endpoints = gather_local_direct_endpoints(local_port, physical_if_index)
-        .into_iter()
-        .map(|sa| sa.to_string())
-        .collect();
-
-    let mut samples = Vec::with_capacity(2);
-    if let Some(ref sock) = primary_socket
-        && let Ok(local_addr) = sock.local_addr()
-    {
-        for (idx, &stun_sa) in stun_targets.iter().take(2).enumerate() {
-            if let Ok(res) = probe_stun_on_bound_socket(sock, stun_sa, 0, STUN_SAMPLE_TIMEOUT) {
-                samples.push(NatStunSample {
-                    probe_idx: idx as u16,
-                    local_addr,
-                    server_addr: stun_sa,
-                    mapped_addr: res.mapped_addr,
-                });
-            }
-        }
-    }
+) -> Result<ClientPhysicalObservation, String> {
+    // Binding may entail interface discovery. DNS and local enumeration
+    // stay off the two QUIC workers, while packet waits use the reactor.
+    let (stun_targets, socket, direct_endpoints) = tokio::task::spawn_blocking(move || {
+        let targets = resolve_public_stun_targets(physical_if_index);
+        let socket = bind_physical_udp_socket(false, physical_if_index).ok();
+        let port = socket.as_ref().and_then(|s| s.local_addr().ok()).map_or(0, |a| a.port());
+        let local = gather_local_direct_endpoints(port, physical_if_index)
+            .into_iter().map(|sa| sa.to_string()).collect();
+        (targets, socket, local)
+    }).await.map_err(|e| e.to_string())?;
+    let (primary_socket, samples) = probes::observe(socket, &stun_targets, STUN_SAMPLE_TIMEOUT).await;
     let behavior = classify_nat_samples(&samples);
     let wan_addr = samples.last().map(|s| s.mapped_addr);
-
     let mut aux_sockets = Vec::new();
     let mut extra_ports = Vec::new();
     if wan_addr.is_some() && !behavior.is_cone_or_open()
-        && let Some(&first_stun) = stun_targets.first()
+        && let Some(&first) = stun_targets.first()
     {
-        let aux_count = if is_mobile { 2 } else { 3 };
-        for _ in 0..aux_count {
-            if let Ok(aux) = bind_physical_udp_socket(false, physical_if_index) {
-                if let Ok(res) =
-                    probe_stun_on_bound_socket(&aux, first_stun, 0, Duration::from_millis(120))
-                {
-                    let p = u32::from(res.mapped_addr.port());
-                    if p >= 1024 && !extra_ports.contains(&p) {
-                        extra_ports.push(p);
-                    }
+        let extra = |slot: u64| async move {
+            if is_mobile && slot >= 2 { return (None, Vec::new()); }
+            if slot != 0 {
+                tokio::time::sleep(Duration::from_millis(
+                    slot * VspTraversalPolicy::HAPPY_EYEBALLS_STAGGER_MS,
+                )).await;
+            }
+            let aux = bind_physical_udp_socket(false, physical_if_index).ok();
+            probes::observe(aux, &[first], Duration::from_millis(120)).await
+        };
+        let (a, b, c) = tokio::join!(biased; extra(0), extra(1), extra(2));
+        for (socket, observed) in [a,b,c] {
+            if let Some(socket) = socket {
+                if let Some(sample) = observed.first() {
+                    let port = u32::from(sample.mapped_addr.port());
+                    if port >= 1024 && !extra_ports.contains(&port) { extra_ports.push(port); }
                 }
-                aux_sockets.push(aux);
+                aux_sockets.push(socket);
             }
         }
     }
-
-    ClientPhysicalObservation {
-        primary_socket,
-        aux_sockets,
-        wan_addr,
-        extra_ports,
-        behavior,
-        direct_endpoints,
-    }
+    Ok(ClientPhysicalObservation {
+        primary_socket, aux_sockets, wan_addr, extra_ports, behavior, direct_endpoints,
+    })
 }
 
 async fn observe_host_47999_stun(
@@ -429,13 +416,7 @@ pub(crate) async fn handle_server_p2p_rendezvous(
         return denied();
     }
     let session = active.media_session_id.load(Ordering::Acquire);
-    {
-        let mut last = active.last_rendezvous.lock().unwrap();
-        if last.is_some_and(|at| at.elapsed() < Duration::from_secs(1)) {
-            return denied();
-        }
-        *last = Some(Instant::now());
-    }
+    let Some(observation) = active.preparation.lock().unwrap().claim(session) else { return denied() };
 
     let punch_token = req.punch_token;
 
@@ -447,7 +428,8 @@ pub(crate) async fn handle_server_p2p_rendezvous(
     }
 
     let mapped_wan = query_global_mapped_wan_endpoint();
-    let (host_wan_opt, host_beh, host_stride) = observe_host_47999_stun(&state.hybrid_socket).await;
+    let (host_wan_opt, host_beh, host_stride) = *observation
+        .get_or_init(|| observe_host_47999_stun(&state.hybrid_socket)).await;
     if !state.streaming_client().is_some_and(|c| Arc::ptr_eq(&c, &active)
         && c.media_session_id.load(Ordering::Acquire) == session)
         || !state.hybrid_socket.tunnel_endpoint().is_some_and(|p| p.allows_physical_breakout())
@@ -503,49 +485,6 @@ pub(crate) async fn handle_server_p2p_rendezvous(
         host_nat_behavior: effective_code,
         host_port_stride: if host_wan_opt.is_some() { host_stride } else { 0 },
     }
-}
-
-fn race_direct_candidates_sync(
-    race_plan: &[DirectCandidate],
-    mut reusable_v4_sock: Option<UdpSocket>,
-    physical_if_index: Option<u32>,
-    punch_token: u64,
-) -> (Option<(PunchedSocketWinner, DirectCandidate)>, Option<UdpSocket>) {
-    for &cand in race_plan {
-        let timeout = Duration::from_millis(cand.probe_budget_ms.clamp(35, 240));
-        let sock_opt = if cand.addr.is_ipv4() {
-            reusable_v4_sock
-                .take()
-                .or_else(|| bind_physical_udp_socket(false, physical_if_index).ok())
-        } else {
-            bind_physical_udp_socket(true, physical_if_index).ok()
-        };
-        let Some(sock) = sock_opt else {
-            continue;
-        };
-        if let Ok(outcome) = probe_stun_on_bound_socket(&sock, cand.addr, punch_token, timeout)
-            && outcome
-                .prflx_echo
-                .is_some_and(|e| e.punch_token == punch_token)
-        {
-            return (
-                Some((
-                    PunchedSocketWinner {
-                        socket: sock,
-                        remote_addr: cand.addr,
-                        rtt_us: outcome.rtt_us,
-                        wave_idx: 0,
-                    },
-                    cand,
-                )),
-                reusable_v4_sock,
-            );
-        }
-        if cand.addr.is_ipv4() && reusable_v4_sock.is_none() {
-            reusable_v4_sock = Some(sock);
-        }
-    }
-    (None, reusable_v4_sock)
 }
 
 impl VibeQuicClient {
@@ -749,11 +688,7 @@ impl ClientBreakoutHandle {
         if !self.path_is_current() { return Ok(None); }
         let Some(punch_token) = generate_nonzero_punch_token() else { return Ok(None) };
 
-        let obs = tokio::task::spawn_blocking(move || {
-            observe_client_physical_nat_sync(physical_if_index, is_mobile)
-        })
-        .await
-        .map_err(|e| e.to_string())?;
+        let obs = observe_client_physical_nat(physical_if_index, is_mobile).await?;
 
         let (cli_beh_code, cli_stride) = encode_nat_behavior(obs.behavior);
         let req = P2pRendezvousRequest {
@@ -785,6 +720,7 @@ impl ClientBreakoutHandle {
         let mut raw_direct: Vec<SocketAddr> = resp
             .host_direct_endpoints
             .iter()
+            .take(6)
             .filter_map(|s| s.trim().parse::<SocketAddr>().ok())
             .collect();
         if let Some(mapped) = host_mapped_wan
@@ -833,13 +769,10 @@ impl ClientBreakoutHandle {
         let mut winner_opt: Option<(PunchedSocketWinner, DirectCandidate)> = None;
 
         if !force_wave_punch && !race_plan.is_empty() {
-            let plan_clone = race_plan;
-            let s0 = primary_sock.take();
-            let (direct_hit, returned_s0) = tokio::task::spawn_blocking(move || {
-                race_direct_candidates_sync(&plan_clone, s0, physical_if_index, active_token)
-            })
-            .await
-            .map_err(|e| e.to_string())?;
+            let (direct_hit, returned_s0) = probes::direct(
+                &race_plan, primary_sock.take(), physical_if_index, active_token,
+            ).await;
+            if !self.path_is_current() { return Ok(None); }
             primary_sock = returned_s0;
             winner_opt = direct_hit;
         }

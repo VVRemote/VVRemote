@@ -852,7 +852,7 @@ pub fn try_handle_inbound_stun_packet_ex(
 }
 
 #[inline]
-fn ensure_physical_stun_target_allowed(target: SocketAddr) -> Result<(), String> {
+pub(crate) fn ensure_physical_stun_target_allowed(target: SocketAddr) -> Result<(), String> {
     if target.port() == 0 || VspSyntheticFirewallPolicy::is_forbidden_physical_stun_ip(target.ip()) {
         return Err(format!(
             "synthetic, unspecified, or multicast STUN target rejected: {}",
