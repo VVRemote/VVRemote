@@ -1,4 +1,5 @@
 import AVFoundation
+import Darwin
 
 /// The host sends raw stereo Opus packets at 48 kHz, normally 480 samples/channel.
 /// The FFmpeg fallback can change packet duration. Read it from the RFC 6716 TOC.
@@ -7,6 +8,7 @@ final class VVOpusDecoder {
     let frames: UInt32
     private let converter: AVAudioConverter
     private let packet: AVAudioCompressedBuffer
+    private var firstPacket = true
     private static let maxPacketBytes = 4096
 
     static func samples(_ bytes: UnsafeRawBufferPointer) -> UInt32? {
@@ -39,9 +41,6 @@ final class VVOpusDecoder {
         guard let source = AVAudioFormat(streamDescription: &asbd),
               let pcm = AVAudioFormat(standardFormatWithSampleRate: 48_000, channels: 2),
               let converter = AVAudioConverter(from: source, to: pcm) else { return nil }
-        // Live Opus has no file pre-roll or end padding. Preserve packet
-        // duration from the first scheduled buffer, including on reconnect.
-        converter.primeMethod = .none
         self.frames = frames
         self.pcm = pcm
         self.converter = converter
@@ -69,11 +68,33 @@ final class VVOpusDecoder {
             state.pointee = .haveData
             return packet
         }
-        guard status != .error, buffer.frameLength > 0 else {
+        guard status != .error, supplied, buffer.frameLength > 0 else {
             converter.reset()
+            firstPacket = true
             return false
         }
+        if firstPacket {
+            firstPacket = false
+            Self.restoreOpusLeadIn(buffer)
+        }
         return true
+    }
+
+    // Apple's Opus decoder can trim the low-delay encoder's 2.5 ms lookahead
+    // even with primeMethod = .none. Keep the first packet on its 48 kHz
+    // timeline without delaying playback to wait for a second UDP packet.
+    static func restoreOpusLeadIn(_ buffer: AVAudioPCMBuffer) {
+        let lead = 120
+        let count = Int(buffer.frameLength)
+        guard count > 0, count + lead == Int(buffer.frameCapacity),
+              buffer.format.sampleRate == 48_000, !buffer.format.isInterleaved,
+              buffer.format.channelCount == 2, let planes = buffer.floatChannelData else { return }
+        for channel in 0..<2 {
+            let pcm = planes[channel]
+            memmove(pcm + lead, pcm, count * MemoryLayout<Float>.stride)
+            memset(pcm, 0, lead * MemoryLayout<Float>.stride)
+        }
+        buffer.frameLength = buffer.frameCapacity
     }
 }
 

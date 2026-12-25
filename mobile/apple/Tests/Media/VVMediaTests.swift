@@ -93,6 +93,26 @@ final class VVMediaTests: XCTestCase {
         XCTAssertNil(samples([UInt8](repeating: 0x80, count: 4097)))
     }
 
+    func testOpusLeadInPreservesEveryDecodedSample() throws {
+        let format = try XCTUnwrap(AVAudioFormat(standardFormatWithSampleRate: 48000, channels: 2))
+        let pcm = try XCTUnwrap(AVAudioPCMBuffer(pcmFormat: format, frameCapacity: 480))
+        let data = try XCTUnwrap(pcm.floatChannelData)
+        for channel in 0..<2 {
+            for i in 0..<480 { data[channel][i] = Float(channel * 500 + i + 1) }
+        }
+        pcm.frameLength = 359
+        VVOpusDecoder.restoreOpusLeadIn(pcm)
+        XCTAssertEqual(pcm.frameLength, 359)
+        pcm.frameLength = 360
+        VVOpusDecoder.restoreOpusLeadIn(pcm)
+        VVOpusDecoder.restoreOpusLeadIn(pcm)
+        XCTAssertEqual(pcm.frameLength, 480)
+        for channel in 0..<2 {
+            for i in 0..<120 { XCTAssertEqual(data[channel][i], 0) }
+            for i in 0..<360 { XCTAssertEqual(data[channel][i + 120], Float(channel * 500 + i + 1)) }
+        }
+    }
+
     func testRawStereoOpusToPCM() throws {
         for frames: UInt32 in [480, 960, 480] {
             let decoder = try XCTUnwrap(VVOpusDecoder(frames: frames))
