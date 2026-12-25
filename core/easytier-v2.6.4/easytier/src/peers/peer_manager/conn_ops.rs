@@ -296,7 +296,6 @@ impl PeerManager {
         my_peer_id: PeerId,
         peer_map: &PeerMap,
         foreign_network_mgr: &ForeignNetworkManager,
-        disable_relay_data: bool,
     ) -> Result<(), ZCPacket> {
         let pm_header = packet.peer_manager_header().unwrap();
         if pm_header.packet_type != PacketType::ForeignNetworkPacket as u8 {
@@ -306,17 +305,9 @@ impl PeerManager {
         let from_peer_id = pm_header.from_peer_id.get();
         let to_peer_id = pm_header.to_peer_id.get();
 
-        if disable_relay_data && Self::is_relay_data_zc_packet(&packet) {
-            tracing::debug!(
-                ?from_peer_id,
-                ?to_peer_id,
-                inner_packet_type = ?packet.foreign_network_inner_packet_type(),
-                "drop foreign network relay data while relay data is disabled"
-            );
+        let Some(foreign_hdr) = packet.foreign_network_hdr() else {
             return Ok(());
-        }
-
-        let foreign_hdr = packet.foreign_network_hdr().unwrap();
+        };
         let foreign_network_name = foreign_hdr.get_network_name(packet.payload());
         let foreign_peer_id = foreign_hdr.get_dst_peer_id();
 
@@ -403,6 +394,19 @@ impl PeerManager {
             );
             Err(packet)
         }
+    }
+
+    pub(super) fn should_drop_relay_data(
+        packet: &ZCPacket,
+        my_peer_id: PeerId,
+        disabled: impl FnOnce() -> bool,
+    ) -> bool {
+        packet.peer_manager_header().is_some_and(|hdr| {
+            (hdr.to_peer_id.get() != my_peer_id
+                || hdr.packet_type == PacketType::ForeignNetworkPacket as u8)
+                && disabled()
+                && Self::is_relay_data_zc_packet(packet)
+        })
     }
 
     pub(super) fn is_relay_data_packet(packet_type: u8) -> bool {

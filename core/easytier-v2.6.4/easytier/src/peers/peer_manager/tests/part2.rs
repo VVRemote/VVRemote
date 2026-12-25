@@ -471,9 +471,11 @@ use super::*;
 
         // 1. SEC-R2-01 & SEC-R2-02: Same-mesh direct or 2-hop peer forging `is_public_server` MUST NEVER
         //    pass `is_verified_public_server_peer` / `is_verified_foreign_public_rpc`:
-        let pm_a = create_mock_peer_manager_with_mock_stun(NatType::Unknown).await;
-        let pm_b = create_mock_peer_manager_with_mock_stun(NatType::Unknown).await;
-        let pm_c = create_mock_peer_manager_with_mock_stun(NatType::Unknown).await;
+        // PeerManager snapshots secure mode at construction.
+        let node = || crate::peers::tests::create_mock_peer_manager_secure(
+            "sec-r2-net".into(), "sec-r2-secret".into(),
+        );
+        let (pm_a, pm_b, pm_c) = tokio::join!(node(), node(), node());
         connect_peer_manager(pm_a.clone(), pm_b.clone()).await;
         connect_peer_manager(pm_b.clone(), pm_c.clone()).await;
         wait_route_appear(pm_a.clone(), pm_c.clone()).await.unwrap();
@@ -512,7 +514,6 @@ use super::*;
 
         // 2. SEC-R2-03: Under `secure_mode`, an unencrypted relayed non-VSP packet (or Zstd bomb with
         //    `is_compressed = true` & `is_encrypted = false`) MUST be dropped Fail-Closed before decompress!
-        set_secure_mode_cfg(&pm_c.get_global_ctx(), "sec-r2-net", "sec-r2-secret", true);
         let delivered = Arc::new(AtomicUsize::new(0));
         pm_c.add_packet_process_pipeline(Box::new(CountDataFilter(delivered.clone())))
             .await;

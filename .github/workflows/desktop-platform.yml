@@ -120,6 +120,14 @@ jobs:
         if: steps.ffi.outputs.cache-hit != 'true'
         working-directory: core/easytier-v2.6.4
         run: cargo build --locked --release -p easytier-ffi
+      - name: Test EasyTier UDP, relay policy and reconnection on Linux
+        if: runner.os == 'Linux' && steps.ffi.outputs.cache-hit != 'true'
+        working-directory: core/easytier-v2.6.4
+        run: |
+          cargo test --locked --release -p easytier --lib --no-default-features --features websocket,aes-gcm -- \
+            udp_reuses_tail busy_producer_wakes relay_policy_skips_local disable_relay_data_ \
+            peers::peer_conn::reconnect_tests:: peer_conn_revoked_credential_rejected \
+            test_sec_r2_01_02_03 clear_expired_peer_recomputes_trust --test-threads=2
       - name: Check archive before linking
         shell: bash
         env:

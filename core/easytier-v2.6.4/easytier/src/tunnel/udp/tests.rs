@@ -55,6 +55,49 @@ fn test_transient_nic_udp_recv_error_classification_enetdown_enonet_eaddrnotavai
 }
 
 #[tokio::test]
+async fn udp_reuses_tail_and_drops_truncated_or_oversized_session_packets() {
+    use crate::tunnel::packet_def::UDP_TUNNEL_HEADER_SIZE;
+    const MAX: usize = 8 * 1024;
+    let rx = UdpSocket::bind("127.0.0.1:0").await.unwrap();
+    let tx = UdpSocket::bind("127.0.0.1:0").await.unwrap();
+    let addr = rx.local_addr().unwrap();
+    let mut buf = BytesMut::new();
+    let packet =
+        |size| new_hole_punch_packet(1, (size - UDP_TUNNEL_HEADER_SIZE) as u16).into_bytes();
+    async fn receive(rx: &UdpSocket, buf: &mut BytesMut) -> bytes::Bytes {
+        timeout(
+            Duration::from_secs(2),
+            udp_recv_from_socket_forward_task(rx, buf, false),
+        )
+        .await
+        .unwrap()
+        .unwrap()
+        .0
+        .into_bytes()
+    }
+    let small = packet(48);
+    tx.send_to(&small, addr).await.unwrap();
+    let first = receive(&rx, &mut buf).await;
+    assert_eq!(first.as_ptr().wrapping_add(first.len()), buf.as_ptr());
+
+    let full = packet(MAX);
+    // Even an oversized datagram with a valid prefix must be discarded.
+    let mut oversized = full.to_vec();
+    oversized.extend_from_slice(&[1, 2]);
+    tx.send_to(&oversized, addr).await.unwrap();
+    tx.send_to(&packet(MAX + 1), addr).await.unwrap();
+    tx.send_to(&small, addr).await.unwrap();
+    let next = receive(&rx, &mut buf).await;
+    assert_eq!(next, small);
+    for _ in 0..3 {
+        tx.send_to(&full, addr).await.unwrap();
+        assert_eq!(receive(&rx, &mut buf).await, full);
+    }
+    assert_eq!(first, small);
+    assert_eq!(next, small);
+}
+
+#[tokio::test]
 async fn udp_pingpong() {
     let listener = UdpTunnelListener::new("udp://0.0.0.0:5556".parse().unwrap());
     let connector = UdpTunnelConnector::new("udp://127.0.0.1:5556".parse().unwrap());

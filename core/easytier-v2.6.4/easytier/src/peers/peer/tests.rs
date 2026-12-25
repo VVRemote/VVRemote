@@ -6,16 +6,24 @@ use crate::{
         new_peer_id,
     },
     peers::{
-        create_packet_recv_chan, peer::Peer, peer_conn::PeerConn, peer_session::PeerSessionStore,
-        tests::connect_peer_manager,
+        create_packet_recv_chan, peer::Peer, peer_conn::PeerConn,
+        peer_conn::tests::set_secure_mode_cfg, peer_session::PeerSessionStore,
+        tests::create_mock_peer_manager,
     },
-    rpc_service::InstanceRpcService,
     tunnel::{common::tests::wait_for_condition, ring::create_ring_tunnel_pair},
 };
 
 #[tokio::test]
 async fn peer_drop_close() {
-    let (p1, p2) = connect_peer_manager().await;
+    let p1 = create_mock_peer_manager().await;
+    let p2 = create_mock_peer_manager().await;
+    let (local, remote) = create_ring_tunnel_pair();
+    let (client, server) = tokio::join!(
+        p1.add_client_tunnel(local, false),
+        p2.add_tunnel_as_server(remote, true)
+    );
+    client.unwrap();
+    server.unwrap();
     assert_eq!(p1.get_peer_map().list_peers().len(), 1);
     assert_eq!(p1.my_peer_id(), p2.get_peer_map().list_peers()[0]);
     assert_eq!(p2.my_peer_id(), p1.get_peer_map().list_peers()[0]);
@@ -33,7 +41,6 @@ async fn peer_drop_close() {
     assert_eq!(conns1.len(), 1);
     assert_eq!(conns2.len(), 1);
 
-    let close_p1_service = InstanceRpcService::new(p1.clone());
     p1.get_peer_map()
         .close_peer_conn(p2.my_peer_id(), &conns1[0].conn_id.parse().unwrap())
         .await
@@ -41,26 +48,16 @@ async fn peer_drop_close() {
 
     wait_for_condition(
         || async {
-            let peers = close_p1_service.list_peers().await;
+            let peers = p1.get_peer_map().list_peers_with_conn().await;
             let peer_conns2 = p2.get_peer_map().list_peer_conns(p1.my_peer_id()).await;
             let peer_conns1 = p1.get_peer_map().list_peer_conns(p2.my_peer_id()).await;
             peers.is_empty()
-                && peer_conns1.as_ref().unwrap().is_empty()
-                && peer_conns2.as_ref().unwrap().is_empty()
+                && peer_conns1.as_ref().is_none_or(Vec::is_empty)
+                && peer_conns2.as_ref().is_none_or(Vec::is_empty)
         },
         std::time::Duration::from_secs(5),
     )
     .await;
-}
-
-fn set_secure_mode_cfg(
-    ctx: &Arc<crate::common::global_ctx::GlobalCtx>,
-    accept_unauthenticated: bool,
-) {
-    let mut flags = ctx.get_flags();
-    flags.enable_encryption = true;
-    flags.accept_unauthenticated = accept_unauthenticated;
-    ctx.set_flags(flags);
 }
 
 #[tokio::test]

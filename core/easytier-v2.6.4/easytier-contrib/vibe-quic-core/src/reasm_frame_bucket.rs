@@ -91,7 +91,8 @@ impl DatagramFrameBucket {
             self.data_slots[idx] = Some(stripe);
         } else {
             let p_idx = idx - k;
-            if !is_parity_flagged || p_idx >= (self.m as usize) || p_idx >= MAX_DGRAM_PARITY_SHARDS {
+            if !is_parity_flagged || p_idx >= (self.m as usize) || p_idx >= MAX_DGRAM_PARITY_SHARDS
+            {
                 return None;
             }
             let bit = 1u16 << p_idx;
@@ -103,11 +104,6 @@ impl DatagramFrameBucket {
         }
 
         let full_k_mask = u64::MAX >> (64 - k);
-        let total_arrived = (self.data_mask.count_ones() + self.parity_mask.count_ones()) as usize;
-        if total_arrived < k {
-            return None;
-        }
-
         let mut cursor = if self.data_mask == full_k_mask {
             if k == 1 {
                 self.data_slots[0].take()?
@@ -119,6 +115,13 @@ impl DatagramFrameBucket {
                 full.freeze()
             }
         } else {
+            // A plain frame only needs the data mask. No recovery work is
+            // possible until at least one valid parity shard has arrived.
+            if self.parity_mask == 0
+                || self.parity_mask.count_ones() < (full_k_mask ^ self.data_mask).count_ones()
+            {
+                return None;
+            }
             let eff_m = self.m as usize;
             let total_n = k + eff_m;
             let mut combined: Vec<Option<Bytes>> = Vec::with_capacity(total_n);
@@ -191,8 +194,7 @@ impl FrameBucketTable {
     pub fn purge_track_except_epoch(&mut self, track_id: u8, active_ep: u8) {
         self.frames
             .retain(|&(tid, _), fb| tid != track_id || fb.media_epoch_low4 == active_ep);
-        self.insertion_order
-            .retain(|k| self.frames.contains_key(k));
+        self.insertion_order.retain(|k| self.frames.contains_key(k));
     }
 
     pub fn purge_all_for_track(&mut self, track_id: u8) {
@@ -281,5 +283,51 @@ impl FrameBucketTable {
             sideband_tlvs,
             payload,
         })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn plain_frame_waits_for_all_data_even_with_duplicates_and_reordering() {
+        let mut header = VideoShardHeader {
+            flags: 0,
+            epoch_and_ltr: 0,
+            track_id: 0,
+            tw_seq: 1,
+            send_ts_us: 0,
+            frame_id: 1,
+            shard_idx: 1,
+            data_shards: 2,
+            parity_shards: 0,
+            reserved: 0,
+        };
+        let mut frame = DatagramFrameBucket::new(&header, 4);
+        let data = Bytes::from_static(b"test");
+        assert!(
+            frame
+                .insert_and_try_recover(&header, data.clone())
+                .is_none()
+        );
+        assert!(
+            frame
+                .insert_and_try_recover(&header, data.clone())
+                .is_none()
+        );
+        header.shard_idx = 2;
+        header.flags = VIDEO_FLAG_PARITY_SHARD;
+        assert!(
+            frame
+                .insert_and_try_recover(&header, data.clone())
+                .is_none()
+        );
+        header.shard_idx = 0;
+        header.flags = 0;
+        let (_, payload) = frame
+            .insert_and_try_recover(&header, Bytes::from_static(&[4, 0, 0, 0]))
+            .unwrap();
+        assert_eq!(payload, data);
     }
 }

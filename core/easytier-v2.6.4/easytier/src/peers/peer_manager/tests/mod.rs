@@ -259,6 +259,20 @@ mod part3;
             Some(PacketType::Data as u8)
         );
         assert!(PeerManager::is_relay_data_zc_packet(&foreign_data_packet));
+        assert!(PeerManager::should_drop_relay_data(&foreign_data_packet, 20, || true));
+        assert!(!PeerManager::should_drop_relay_data(&foreign_rpc_packet, 20, || true));
+    }
+
+    #[test]
+    fn relay_policy_skips_local_traffic_and_observes_changes() {
+        let mut packet = ZCPacket::new_with_payload(b"data");
+        packet.fill_peer_manager_hdr(1, 2, PacketType::Data as u8);
+        assert!(!PeerManager::should_drop_relay_data(&packet, 2, || {
+            panic!("local delivery must not read relay policy")
+        }));
+        for disabled in [true, false, true] {
+            assert_eq!(PeerManager::should_drop_relay_data(&packet, 3, || disabled), disabled);
+        }
     }
 
     #[tokio::test]

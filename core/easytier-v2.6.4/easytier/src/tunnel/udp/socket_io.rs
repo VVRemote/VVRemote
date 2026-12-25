@@ -16,14 +16,14 @@ use std::{
 };
 
 use anyhow::Context;
-use bytes::BytesMut;
+use bytes::{BufMut, BytesMut};
 use futures::StreamExt;
 use rand::{Rng, SeedableRng};
 use tokio::net::UdpSocket;
 use tracing::instrument;
 use zerocopy::{AsBytes, FromBytes};
 
-use super::{UDP_DATA_MTU, configure_udp_socket_df};
+use super::configure_udp_socket_df;
 use crate::tunnel::{
     TunnelError,
     common::reserve_buf,
@@ -319,12 +319,16 @@ pub(super) async fn udp_recv_from_socket_forward_task(
 ) -> Result<(ZCPacket, SocketAddr), TunnelError> {
     let mut consecutive_nic_errs = 0usize;
     loop {
-        reserve_buf(buf, UDP_DATA_MTU, UDP_DATA_MTU * 4);
-        let (dg_size, addr) = match socket.recv_buf_from(buf).await {
-            Ok(v) => {
-                consecutive_nic_errs = 0;
-                v
+        // EasyTier #3049. One reader owns the tail. The extra byte exposes
+        // truncation even on platforms that silently truncate a datagram.
+        const LIMIT: usize = 8 * 1024;
+        reserve_buf(buf, LIMIT + 1, 2 * (LIMIT + 1));
+        let (dg_size, addr) = match socket.recv_buf_from(&mut buf.limit(LIMIT + 1)).await {
+            Ok((size, _)) if size > LIMIT => {
+                buf.clear();
+                continue;
             }
+            Ok(v) => v,
             Err(e) if is_transient_udp_recv_error(&e) => {
                 tracing::trace!(?e, "ignoring transient ICMP/datagram error on UDP recv loop");
                 buf.clear();
@@ -354,12 +358,8 @@ pub(super) async fn udp_recv_from_socket_forward_task(
                 return Err(e.into());
             }
         };
-        tracing::trace!(
-            "udp recv packet: {:?}, buf: {:?}, size: {}",
-            addr,
-            buf,
-            dg_size
-        );
+        consecutive_nic_errs = 0;
+        tracing::trace!(?addr, dg_size, "udp recv packet");
 
         let zc_packet = match get_zcpacket_from_buf(buf.split(), allow_stun) {
             Ok(v) => v,

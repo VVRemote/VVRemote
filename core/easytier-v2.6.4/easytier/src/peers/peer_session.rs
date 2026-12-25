@@ -1,9 +1,12 @@
 use std::sync::{
-    Arc, RwLock,
+    Arc, RwLock, Weak,
     atomic::{AtomicBool, Ordering},
 };
 
-use anyhow::anyhow;
+use std::time::{Duration, Instant};
+
+use anyhow::{anyhow, ensure};
+use atomic_shim::AtomicU64;
 use dashmap::DashMap;
 
 use super::secure_datagram::{SecureDatagramDirection, SecureDatagramSession};
@@ -42,17 +45,53 @@ impl SessionKey {
     }
 }
 
-#[derive(Clone)]
+#[derive(Clone, Default)]
 pub struct PeerSessionStore {
-    sessions: Arc<DashMap<SessionKey, Arc<PeerSession>>>,
+    sessions: Arc<DashMap<SessionKey, SessionEntry>>,
+    revision: Arc<AtomicU64>,
 }
 
-impl Default for PeerSessionStore {
-    fn default() -> Self {
-        Self {
-            sessions: Arc::new(DashMap::new()),
+// A private session can share counters across live connections to the same
+// peer, but cannot be selected by a relay or advertised in a JOIN hint.
+#[derive(Default)]
+struct SessionEntry {
+    shared: Option<Arc<PeerSession>>,
+    private: Weak<PeerSession>,
+    revision: u64,
+    retired: Option<Instant>,
+}
+
+const ADMISSION_TIMEOUT: Duration = Duration::from_secs(15);
+
+impl SessionEntry {
+    // Keep the revision across eviction until all older handshakes time out.
+    fn retire(&mut self, revision: u64) {
+        if let Some(session) = self.shared.take() {
+            session.invalidate();
         }
+        if let Some(session) = self.private.upgrade() {
+            session.invalidate();
+        }
+        self.private = Weak::new();
+        self.revision = revision;
+        self.retired = Some(Instant::now());
     }
+
+    fn shared(&self) -> Option<Arc<PeerSession>> {
+        self.shared.as_ref().filter(|s| s.is_valid()).cloned()
+    }
+}
+
+#[derive(Clone, Copy)]
+pub(crate) struct SessionAttempt {
+    revision: u64,
+    started: Instant,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Admission {
+    Verified,
+    ConnectionOnly,
 }
 
 impl PeerSessionStore {
@@ -60,27 +99,59 @@ impl PeerSessionStore {
         Self::default()
     }
 
-    pub fn get(&self, key: &SessionKey) -> Option<Arc<PeerSession>> {
-        let session = self.sessions.get(key)?.clone();
-        if session.is_valid() {
-            Some(session)
-        } else {
-            self.sessions.remove(key);
-            None
+    // A handshake may not know the remote ID until the second message.
+    // Fence only changes to its eventual (network, peer) entry.
+    pub(crate) fn begin(&self) -> SessionAttempt {
+        SessionAttempt {
+            revision: self.revision.load(Ordering::Acquire),
+            started: Instant::now(),
         }
     }
 
+    fn next_revision(&self) -> u64 {
+        self.revision.fetch_add(1, Ordering::AcqRel) + 1
+    }
+
+    pub fn get(&self, key: &SessionKey) -> Option<Arc<PeerSession>> {
+        self.sessions.get(key)?.shared()
+    }
+
     pub fn remove(&self, key: &SessionKey) {
-        self.sessions.remove(key);
+        if let Some(mut entry) = self.sessions.get_mut(key) {
+            entry.retire(self.next_revision());
+        }
     }
 
     pub fn insert_session(&self, key: SessionKey, session: Arc<PeerSession>) {
-        self.sessions.insert(key, session);
+        self.sessions.insert(
+            key,
+            SessionEntry {
+                shared: Some(session),
+                revision: self.next_revision(),
+                ..Default::default()
+            },
+        );
     }
 
     pub fn evict_unused_sessions(&self) {
-        self.sessions
-            .retain(|_key, session| Arc::strong_count(session) > 1);
+        self.sessions.retain(|_, entry| {
+            if let Some(retired) = entry.retired {
+                return retired.elapsed() < ADMISSION_TIMEOUT;
+            }
+            if entry
+                .shared
+                .as_ref()
+                .is_some_and(|s| s.is_valid() && Arc::strong_count(s) > 1)
+                || entry.private.strong_count() > 0
+            {
+                return true;
+            }
+            if entry.revision == 0 {
+                return false;
+            }
+            entry.retire(self.next_revision());
+            true
+        });
         shrink_dashmap(&self.sessions, None);
     }
 
@@ -94,12 +165,8 @@ impl PeerSessionStore {
         peer_static_pubkey: Option<[u8; 32]>,
     ) -> Result<UpsertResponderSessionReturn, anyhow::Error> {
         tracing::event!(tracing::Level::INFO, "upsert_responder_session {:?}", key);
-        let existing = self
-            .sessions
-            .get(key)
-            .map(|v| v.clone())
-            .filter(|s| s.is_valid());
-        match existing {
+        let mut slot = self.sessions.entry(key.clone()).or_default();
+        match slot.shared() {
             None => {
                 let root_key = PeerSession::new_root_key();
                 let session_generation = 1u32;
@@ -113,7 +180,9 @@ impl PeerSessionStore {
                     recv_algorithm,
                     peer_static_pubkey,
                 ));
-                self.sessions.insert(key.clone(), session.clone());
+                slot.shared = Some(session.clone());
+                slot.retired = None;
+                slot.revision = self.next_revision();
                 Ok(UpsertResponderSessionReturn {
                     session,
                     action: PeerSessionAction::Create,
@@ -150,65 +219,97 @@ impl PeerSessionStore {
     }
 
     #[allow(clippy::too_many_arguments)]
-    #[tracing::instrument(skip(self))]
-    pub fn apply_initiator_action(
+    pub(crate) fn apply_initiator_action(
         &self,
+        attempt: SessionAttempt,
+        admission: Admission,
         key: &SessionKey,
         action: PeerSessionAction,
-        b_session_generation: u32,
-        root_key_32: Option<[u8; 32]>,
+        generation: u32,
+        root: Option<[u8; 32]>,
         initial_epoch: u32,
         send_algorithm: String,
         recv_algorithm: String,
         peer_static_pubkey: Option<[u8; 32]>,
-    ) -> Result<Arc<PeerSession>, anyhow::Error> {
-        tracing::event!(tracing::Level::INFO, "apply_initiator_action {:?}", key);
-        match action {
-            PeerSessionAction::Join => {
-                let Some(session) = self.get(key) else {
-                    return Err(anyhow!("no local session for JOIN"));
-                };
-                session.check_encrypt_algo_same(&send_algorithm, &recv_algorithm)?;
-                session.check_or_set_peer_static_pubkey(peer_static_pubkey)?;
-                if session.session_generation() != b_session_generation {
-                    return Err(anyhow!("JOIN generation mismatch"));
-                }
-                Ok(session)
+    ) -> anyhow::Result<Arc<PeerSession>> {
+        let pubkey = peer_static_pubkey.ok_or_else(|| anyhow!("missing peer static key"))?;
+        ensure!(
+            (action == PeerSessionAction::Join) == root.is_none(),
+            "invalid root for session action"
+        );
+        let mut slot = self.sessions.entry(key.clone()).or_default();
+        ensure!(
+            attempt.started.elapsed() < ADMISSION_TIMEOUT,
+            "expired session attempt"
+        );
+        ensure!(slot.revision <= attempt.revision, "stale session attempt");
+        let shared = slot.shared();
+        let private = slot.private.upgrade().filter(|s| s.is_valid());
+
+        // EasyTier #3060. A stale or unverified result must never bind an
+        // empty peer key, replace a different key, or reset live counters.
+        for session in shared.iter().chain(private.iter()) {
+            ensure!(
+                *session.peer_static_pubkey.read().unwrap() == Some(pubkey),
+                "peer static pubkey mismatch"
+            );
+            session.check_encrypt_algo_same(&send_algorithm, &recv_algorithm)?;
+        }
+        let Some(root) = root else {
+            let session = shared.ok_or_else(|| anyhow!("no local session for JOIN"))?;
+            ensure!(
+                session.session_generation() == generation,
+                "JOIN generation mismatch"
+            );
+            return Ok(session);
+        };
+        if let Some(session) = shared.as_ref().filter(|s| s.root_key() == root) {
+            ensure!(
+                action == PeerSessionAction::Sync && session.session_generation() == generation,
+                "unexpected root reuse"
+            );
+            return Ok(session.clone());
+        }
+        let session = if let Some(existing) = private.as_ref().filter(|s| s.root_key() == root) {
+            ensure!(
+                action == PeerSessionAction::Sync && existing.session_generation() == generation,
+                "unexpected private root reuse"
+            );
+            if admission == Admission::ConnectionOnly {
+                return Ok(existing.clone());
             }
-            PeerSessionAction::Sync | PeerSessionAction::Create => {
-                let root_key = root_key_32.ok_or_else(|| anyhow!("missing root_key"))?;
-                if let Some(existing) = self.sessions.get(key)
-                    && !existing.is_valid()
-                {
-                    drop(existing);
-                    self.sessions.remove(key);
-                }
-                let session = self
-                    .sessions
-                    .entry(key.clone())
-                    .or_insert_with(|| {
-                        Arc::new(PeerSession::new(
-                            key.peer_id,
-                            root_key,
-                            b_session_generation,
-                            initial_epoch,
-                            send_algorithm.clone(),
-                            recv_algorithm.clone(),
-                            peer_static_pubkey,
-                        ))
-                    })
-                    .clone();
-                session.check_encrypt_algo_same(&send_algorithm, &recv_algorithm)?;
-                session.check_or_set_peer_static_pubkey(peer_static_pubkey)?;
-                session.sync_root_key(
-                    root_key,
-                    b_session_generation,
-                    initial_epoch,
-                    matches!(action, PeerSessionAction::Sync),
-                );
-                Ok(session)
+            existing.clone()
+        } else {
+            Arc::new(PeerSession::new(
+                key.peer_id,
+                root,
+                generation,
+                initial_epoch,
+                send_algorithm,
+                recv_algorithm,
+                Some(pubkey),
+            ))
+        };
+        // Validate everything before retiring the old root under the same
+        // entry lock. A connection-only replacement never becomes shared.
+        for old in shared.iter().chain(private.iter()) {
+            if !Arc::ptr_eq(old, &session) {
+                old.invalidate();
             }
         }
+        slot.revision = self.next_revision();
+        slot.retired = None;
+        match admission {
+            Admission::Verified => {
+                slot.shared = Some(session.clone());
+                slot.private = Weak::new();
+            }
+            Admission::ConnectionOnly => {
+                slot.shared = None;
+                slot.private = Arc::downgrade(&session);
+            }
+        }
+        Ok(session)
     }
 }
 

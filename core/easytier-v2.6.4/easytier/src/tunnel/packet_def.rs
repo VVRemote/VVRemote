@@ -453,6 +453,8 @@ impl ZCPacketType {
 pub struct ZCPacket {
     inner: BytesMut,
     packet_type: ZCPacketType,
+    // Local receive metadata only. Never encoded or inferred from wire headers.
+    pub(crate) direct_session_verified: bool,
 }
 
 impl ZCPacket {
@@ -468,6 +470,7 @@ impl ZCPacket {
         Self {
             inner: BytesMut::new(),
             packet_type: ZCPacketType::NIC,
+            direct_session_verified: false,
         }
     }
 
@@ -475,6 +478,7 @@ impl ZCPacket {
         Self {
             inner: buf,
             packet_type,
+            direct_session_verified: false,
         }
     }
 

@@ -24,6 +24,27 @@ impl MpscTunnelSender {
         Ok(())
     }
 
+    pub(crate) async fn send_peer(&self, item: ZCPacket) -> Result<(), TunnelError> {
+        self.send(item).await?;
+        // EasyTier #3047. Give the writer a turn at half and full burst
+        // without deferring a busy producer until the next I/O driver poll.
+        // The packet is already queued. Do not retry it or change capacity.
+        let queued = self.0.max_capacity() - self.0.capacity();
+        if matches!(queued, 16 | 32) {
+            let mut yielded = false;
+            std::future::poll_fn(|cx| {
+                if yielded {
+                    return std::task::Poll::Ready(());
+                }
+                yielded = true;
+                cx.waker().wake_by_ref();
+                std::task::Poll::Pending
+            })
+            .await;
+        }
+        Ok(())
+    }
+
     pub fn try_send(&self, item: ZCPacket) -> Result<(), TunnelError> {
         self.0.try_send(item).map_err(|e| match e {
             TrySendError::Full(_) => TunnelError::BufferFull,
@@ -156,6 +177,46 @@ mod tests {
     };
 
     use super::*;
+    #[tokio::test]
+    async fn busy_producer_wakes_itself_without_waiting_for_io() {
+        use std::sync::{
+            Arc,
+            atomic::{AtomicBool, Ordering},
+        };
+        use std::task::{Context, Wake, Waker};
+
+        struct Producer(AtomicBool);
+        impl Wake for Producer {
+            fn wake(self: Arc<Self>) {
+                self.0.store(true, Ordering::Relaxed);
+            }
+        }
+
+        let producer = Arc::new(Producer(AtomicBool::new(false)));
+        let waker = Waker::from(producer.clone());
+        let mut cx = Context::from_waker(&waker);
+        for capacity in [64, 512] {
+            let (tx, mut rx) = channel(capacity);
+            let sender = MpscTunnelSender(tx);
+            for i in 1..=33u8 {
+                let mut send = std::pin::pin!(sender.send_peer(ZCPacket::new_with_payload(&[i])));
+                if i == 16 || i == 32 {
+                    producer.0.store(false, Ordering::Relaxed);
+                    assert!(send.as_mut().poll(&mut cx).is_pending());
+                    assert!(producer.0.load(Ordering::Relaxed));
+                }
+                assert!(matches!(
+                    send.as_mut().poll(&mut cx),
+                    std::task::Poll::Ready(Ok(()))
+                ));
+            }
+            for i in 1..=33u8 {
+                assert_eq!(rx.try_recv().unwrap().payload(), &[i]);
+            }
+            assert!(rx.is_empty());
+        }
+    }
+
     // test slow send lock in framed tunnel
     #[tokio::test]
     async fn mpsc_slow_receiver() {

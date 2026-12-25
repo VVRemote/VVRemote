@@ -30,7 +30,7 @@ use snow::{HandshakeState, params::NoiseParams};
 use super::{
     PacketRecvChan,
     peer_conn_ping::PeerConnPinger,
-    peer_session::{PeerSession, PeerSessionAction},
+    peer_session::{Admission, PeerSession, PeerSessionAction},
     traffic_metrics::AggregateTrafficMetrics,
 };
 use crate::utils::BoxExt;
@@ -228,6 +228,7 @@ impl TunnelFilter for PeerSessionTunnelFilter {
             return Some(Ok(data));
         }
 
+        let was_encrypted = hdr.is_encrypted();
         if let Err(e) = session.decrypt_payload(from_peer_id, my_peer_id, &mut data) {
             if !session.is_valid() {
                 // Session auto-invalidated after too many consecutive failures.
@@ -241,6 +242,7 @@ impl TunnelFilter for PeerSessionTunnelFilter {
             return None;
         }
 
+        data.direct_session_verified = was_encrypted;
         Some(Ok(data))
     }
 
@@ -293,7 +295,7 @@ pub struct PeerConn {
     session_filter: PeerSessionTunnelFilter,
     noise_handshake_result: Option<NoiseHandshakeResult>,
 
-    tunnel: Arc<Mutex<Box<dyn Any + Send + 'static>>>,
+    tunnel: Mutex<Option<Box<dyn Any + Send + 'static>>>,
     sink: MpscTunnelSender,
     recv: Mutex<Option<Pin<Box<dyn ZCPacketStream>>>>,
     tunnel_info: Option<TunnelInfo>,
@@ -380,7 +382,7 @@ impl PeerConn {
             session_filter,
             noise_handshake_result: None,
 
-            tunnel: Arc::new(Mutex::new(
+            tunnel: Mutex::new(Some(
                 guard!([mut mpsc_tunnel] mpsc_tunnel.close()).boxed(),
             )),
             sink,
@@ -689,7 +691,7 @@ impl PeerConn {
     /// | Client role | Server role | Typical credential condition | Client auth level | Server auth level | Client sees server type | Server sees client type |
     /// | --- | --- | --- | --- | --- | --- | --- |
     /// | Admin | Admin | same network_secret, proof verified | NetworkSecretConfirmed | NetworkSecretConfirmed | Admin | Admin |
-    /// | Credential | Admin | client pubkey is trusted by admin | EncryptedUnauthenticated | PeerVerified | Admin | Credential |
+    /// | Credential | Admin | only the client key is verified | EncryptedUnauthenticated | PeerVerified | SharedNode | Credential |
     /// | Credential | Admin | client pubkey is unknown | handshake may fail | handshake reject | unknown | unknown |
     /// | Admin | SharedNode | pinned key match | PeerVerified | EncryptedUnauthenticated | SharedNode | Admin |
     /// | Admin | SharedNode | local has no pinned key requirement | EncryptedUnauthenticated | EncryptedUnauthenticated | SharedNode | Admin |
@@ -769,6 +771,9 @@ impl PeerConn {
         remote_sent_secret_proof: bool,
         is_client: bool,
     ) -> PeerIdentityType {
+        if is_client && secure_auth_level == SecureAuthLevel::EncryptedUnauthenticated {
+            return PeerIdentityType::SharedNode;
+        }
         if !remote_role_hint_is_same_network
             || remote_network_name != self.global_ctx.get_network_name()
         {
@@ -806,6 +811,7 @@ impl PeerConn {
         let (local_private_key, local_static_pubkey) = self.get_keypair()?;
 
         let network = self.global_ctx.get_network_identity();
+        let attempt = self.get_peer_session_store().begin();
         let a_session_generation = self
             .peer_id_hint
             .and_then(|peer_id| {
@@ -953,7 +959,14 @@ impl PeerConn {
             PeerConnSessionActionPb::Sync => PeerSessionAction::Sync,
             PeerConnSessionActionPb::Create => PeerSessionAction::Create,
         };
+        let admission = if secure_auth_level == SecureAuthLevel::EncryptedUnauthenticated {
+            Admission::ConnectionOnly
+        } else {
+            Admission::Verified
+        };
         let session = self.get_peer_session_store().apply_initiator_action(
+            attempt,
+            admission,
             &SessionKey::new(network.network_name.clone(), remote_peer_id),
             session_action,
             msg2_pb.b_session_generation,
@@ -1167,7 +1180,6 @@ impl PeerConn {
         } else {
             None
         };
-        session.check_or_set_peer_static_pubkey(remote_static_key)?;
 
         // Verify client authentication using unified logic
         // Note: Server doesn't use pinned_pubkey since it's the responder
@@ -1187,6 +1199,7 @@ impl PeerConn {
         } else {
             SecureAuthLevel::EncryptedUnauthenticated
         };
+        session.check_or_set_peer_static_pubkey(remote_static_key)?;
         let peer_identity_type = self.classify_remote_identity(
             &remote_network_name,
             secure_auth_level,
@@ -1342,7 +1355,10 @@ impl PeerConn {
     }
 
     pub async fn start_recv_loop(&mut self, packet_recv_chan: PacketRecvChan) {
-        let mut stream = self.recv.lock().await.take().unwrap();
+        let mut stream = self.recv.get_mut().take().unwrap();
+        // EasyTier #3046. This branch always uses the plain tunnel writer.
+        // Close it on reader exit/cancellation even if PeerConn is still held.
+        let tunnel = self.tunnel.get_mut().take().unwrap();
         let sink = self.sink.clone();
         let sender = packet_recv_chan.clone();
         let close_event_notifier = self.close_event_notifier.clone();
@@ -1382,6 +1398,7 @@ impl PeerConn {
 
         self.tasks.spawn(
             async move {
+                let _close_writer_on_exit = tunnel;
                 tracing::info!("start recving peer conn packet");
                 let mut task_ret = Ok(());
                 while let Some(ret) = stream.next().await {
@@ -1462,7 +1479,7 @@ impl PeerConn {
     }
 
     pub async fn send_msg(&self, msg: ZCPacket) -> Result<(), Error> {
-        Ok(self.sink.send(msg).await?)
+        Ok(self.sink.send_peer(msg).await?)
     }
 
     pub fn get_peer_id(&self) -> PeerId {
@@ -1613,6 +1630,9 @@ impl Drop for PeerConn {
         self.close_event_notifier.notify_close();
     }
 }
+
+#[cfg(test)]
+mod reconnect_tests;
 
 #[cfg(test)]
 pub mod tests {
@@ -2017,6 +2037,9 @@ pub mod tests {
         .unwrap();
 
         assert_eq!(got.payload(), payload);
+        assert!(got.direct_session_verified);
+        let wire_copy = ZCPacket::new_from_buf(got.clone().inner(), got.packet_type());
+        assert!(!wire_copy.direct_session_verified);
         assert_eq!(
             got.peer_manager_header().unwrap().packet_type,
             PacketType::Data as u8
@@ -2399,7 +2422,7 @@ pub mod tests {
         );
         assert_eq!(
             c_peer.get_conn_info().peer_identity_type,
-            PeerIdentityType::Admin as i32,
+            PeerIdentityType::SharedNode as i32,
         );
 
         // Verify credential ID matches

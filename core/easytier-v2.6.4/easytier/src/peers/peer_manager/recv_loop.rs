@@ -54,22 +54,28 @@ impl PeerManager {
 
         self.tasks.lock().await.spawn(async move {
             tracing::trace!("start_peer_recv");
-            while let Ok(ret) = recv_packet_from_chan(&mut recv).await {
-                let disable_relay_data = global_ctx.flags_arc().disable_relay_data;
-                let Err(mut ret) = Self::try_handle_foreign_network_packet(
-                    ret,
-                    my_peer_id,
-                    &peers,
-                    &foreign_mgr,
-                    disable_relay_data,
-                )
-                .await
-                else {
+            while let Ok(mut ret) = recv_packet_from_chan(&mut recv).await {
+                let Some(header) = ret.peer_manager_header() else {
+                    tracing::warn!(?ret, "missing peer header");
                     continue;
                 };
+                let foreign = header.packet_type == PacketType::ForeignNetworkPacket as u8;
+                // Foreign envelopes can carry transit data even when addressed to us.
+                // Plain local traffic needs neither a policy lookup nor an async dispatch.
+                if Self::should_drop_relay_data(&ret, my_peer_id, || {
+                    global_ctx.flags_arc().disable_relay_data
+                }) {
+                    tracing::debug!(?header, "drop disabled relay data");
+                    continue;
+                }
+                if foreign {
+                    match Self::try_handle_foreign_network_packet(ret, my_peer_id, &peers, &foreign_mgr).await {
+                        Ok(()) => continue,
+                        Err(packet) => ret = packet,
+                    }
+                }
 
                 let buf_len = ret.buf_len();
-                let is_relay_data_packet = Self::is_relay_data_zc_packet(&ret);
                 let Some(hdr) = ret.mut_peer_manager_header() else {
                     tracing::warn!(?ret, "invalid packet, skip");
                     continue;
@@ -82,16 +88,6 @@ impl PeerManager {
                 let is_encrypted = hdr.is_encrypted();
                 let forward_counter = hdr.forward_counter;
                 if to_peer_id != my_peer_id {
-                    if disable_relay_data && is_relay_data_packet {
-                        tracing::debug!(
-                            ?from_peer_id,
-                            ?to_peer_id,
-                            packet_type,
-                            "drop forwarded relay data while relay data is disabled"
-                        );
-                        continue;
-                    }
-
                     if hdr.forward_counter > 7 {
                         tracing::warn!(?hdr, "forward counter exceed, drop packet");
                         continue;
@@ -175,12 +171,10 @@ impl PeerManager {
                     // SEC-R2-02/03: Outermost pre-decompression Fail-Closed gate placed BEFORE
                     // `if !secure_mode_enabled`, intercepting non-VSP plaintext packets & Zstd
                     // decompression bombs under BOTH AES-GCM mesh mode and Noise `secure_mode`!
+                    // A direct RPC also passes through the sender's local forwarder.
+                    // Only the receive filter can attest to successful decryption.
                     let already_decrypted_by_direct_noise = secure_mode_enabled
-                        && (from_peer_id == my_peer_id
-                            || (forward_counter <= 1
-                                && peers
-                                    .get_peer_public_key(from_peer_id)
-                                    .is_some_and(|pk| !pk.is_empty())));
+                        && (from_peer_id == my_peer_id || ret.direct_session_verified);
                     if !is_encrypted
                         && !already_decrypted_by_direct_noise
                         && (secure_mode_enabled || global_ctx.get_flags().enable_encryption)

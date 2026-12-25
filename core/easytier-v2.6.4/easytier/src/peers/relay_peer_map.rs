@@ -337,6 +337,7 @@ impl RelayPeerMap {
             .build_initiator()
             .map_err(|e| Error::RouteError(Some(format!("build initiator failed: {e:?}"))))?;
 
+        let attempt = self.peer_session_store.begin();
         let a_session_generation = self
             .peer_session_store
             .get(&session_key)
@@ -423,6 +424,8 @@ impl RelayPeerMap {
         let session = self
             .peer_session_store
             .apply_initiator_action(
+                attempt,
+                super::peer_session::Admission::Verified,
                 &session_key,
                 session_action,
                 msg2_pb.b_session_generation,
