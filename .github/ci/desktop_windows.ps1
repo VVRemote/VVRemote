@@ -1,5 +1,5 @@
 $ErrorActionPreference = "Stop"
-$FfiLib = "$env:GITHUB_WORKSPACE/core/easytier-v2.6.4/target/release/easytier_ffi.lib"
+$FfiLib = "$env:GITHUB_WORKSPACE/core/easytier-v2.7.2/target/release/easytier_ffi.lib"
 if (-not (Test-Path $FfiLib)) { throw "Missing $FfiLib" }
 
 $SdkCache = "$env:GITHUB_WORKSPACE/.win-native-sdk"

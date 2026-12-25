@@ -4,6 +4,7 @@ import json
 import os
 from pathlib import Path
 import re
+import shutil
 import subprocess
 from tempfile import TemporaryDirectory
 
@@ -35,12 +36,26 @@ def debian_dependencies(binaries):
         control.write_text(
             "Source: vv-remote\n\nPackage: vv-remote\nArchitecture: any\n"
             "Description: VV Remote desktop host and player\n", encoding="utf8")
+        # Analyze the tested files inside a Debian package build tree. Keep
+        # the originals intact for Tauri and verify package metadata below.
+        tree = Path("debian/vv-remote")
+        (Path(folder) / tree / "DEBIAN").mkdir(parents=True)
+        bindir = tree / "usr/bin"
+        (Path(folder) / bindir).mkdir(parents=True)
+        staged = []
+        for binary in binaries:
+            target = bindir / binary.name
+            try:
+                os.link(binary, Path(folder) / target)
+            except OSError:
+                shutil.copy2(binary, Path(folder) / target)
+            staged.append(str(target))
         result = subprocess.check_output(
-            ["dpkg-shlibdeps", "-O", *map(str, binaries)], cwd=folder, text=True)
+            ["dpkg-shlibdeps", "-O", *staged], cwd=folder, text=True)
     dependencies = next(line.removeprefix("shlibs:Depends=") for line in result.splitlines()
                         if line.startswith("shlibs:Depends="))
     parsed = [name.strip() for name in dependencies.split(",") if name.strip()]
-    for family in ("libsdl2", "libpulse", "libpng"):
+    for family in ("libc6 ", "libsdl2", "libpulse", "libpng"):
         if not any(name.startswith(family) for name in parsed):
             raise RuntimeError(f"dpkg cannot resolve {family}")
     return parsed

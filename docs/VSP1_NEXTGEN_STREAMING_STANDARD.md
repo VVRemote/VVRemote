@@ -168,7 +168,7 @@ VSP/1 在同一 UDP 端口上传送控制消息、音视频、输入和桌面更
    - **跟随被控端**。主机在认证后的 `GetHostBootstrapResponse` 中报告实体显示器宽、高和刷新率（字段 9、10、11，刷新率单位为 0.01 Hz）。客户端分别解析分辨率和帧率，再发送 `StartSessionRequest`。保存的“跟随”选项在每次连接时重新解析。
    - **显示模式**。`StartSessionRequest.virtual_display_as_secondary`（字段 21）默认关闭，开启时单独串流扩展副屏。关闭时，字段 10 的 `request_virtual_display` 在分辨率不一致时请求独占虚拟屏，字段 22 的 `adjust_physical_display` 请求临时调整实体屏分辨率，两者都关闭时保留原桌面。断开后恢复原布局。不可用的显示模式回退到实体屏。默认按比例显示，只有字段 23 的 `stretch_to_fit` 启用时才允许拉伸。触摸和绝对指针按同一可视区域映射。隐私幕布独立控制。
    - **启流条件**。配对、查询主机信息和订阅在线状态均不启动桌面采集。只有当前 `vibe-stream/1` 连接仍具备 `PERM_LAUNCH`，且服务器已成功写出同一连接的 `StartSessionResponse.accepted = true` 后，才能发送媒体。`app_id = 0` 用于旁路控制，不开启视频。每次重新启动串流都要重置桌面缓存和编码器，新连接不能复用旧连接的发送队列。
-   - **会话内直连协商**。被控端在已授权的视频会话用 `StartSessionResponse.p2p_rendezvous`（字段 17）通告支持。缺失或关闭时不启动探测。双方线路策略允许时，控制端通过当前已认证双向流发送 `0x27` 请求，被控端回复 `0x28`。消息定义见 [protocol.rs](../core/easytier-v2.6.4/easytier-contrib/vibe-quic-core/src/protocol.rs)。切网后丢弃上一网络的探测结果。媒体仍通过当前 QUIC 会话传送，不能凭缓存地址跳过身份验证。
+   - **会话内直连协商**。被控端在已授权的视频会话用 `StartSessionResponse.p2p_rendezvous`（字段 17）通告支持。缺失或关闭时不启动探测。双方线路策略允许时，控制端通过当前已认证双向流发送 `0x27` 请求，被控端回复 `0x28`。消息定义见 [protocol.rs](../core/easytier-v2.7.2/easytier-contrib/vibe-quic-core/src/protocol.rs)。切网后丢弃上一网络的探测结果。媒体仍通过当前 QUIC 会话传送，不能凭缓存地址跳过身份验证。
    - **并行准备**。控制端仅在允许直连、当前视频请求经过组网中继且未使用 SOCKS5 时，随媒体目录发送可选扩展 `vsp.p2p.prepare.v1`（版本 1，非必需，空载荷）。被控端写出成功响应后，核对会话归属和实际线路，再与控制端并行采集本地映射。首个 `0x27` 可在 1.5 秒内复用同一会话正在进行的采样。扩展本身不携带地址、不发起对端连接，也不授予中继权限。缺少扩展时仍按原请求采集。
    - **乱序恢复**。缺少前置帧时先等一个帧周期，限制为 4–12 ms。已知大帧在途时可放宽到 80 ms，关键帧在途时可放宽到 240 ms。换路后的 600 ms 内，重排窗口至少为 120 ms，最多暂存 32 帧。旧物理地址在 2 秒内仍可接收在途数据，媒体代和帧号检查继续生效。完整参考链立即交付。
    - **安卓独立串流**。拿到有效句柄和协商计划后再创建解码器。默认 H.264，启用相应实验且双方硬件支持时可协商 HEVC 或 AV1。AVC 启动和恢复使用带 SPS、PPS 的完整 IDR，HEVC 还需要 VPS，AV1 使用包含序列头的独立关键帧。Rust 重组器在交给 JNI 前拆出可选的侧带信息，`nativePopVideoFrame` 返回完整视频访问单元长度，四个元数据依次为轨道号、帧号、标志位和 LTR 槽位。协商启用 VDP1 后，JNI 元数据的轨道号为 -1 时按 §5.1.1 的区域像素处理，禁止交给视频解码器。
@@ -316,7 +316,7 @@ Windows 的物理 UDP 接收队列需要覆盖一组视频分片和并发到达�
 
 ## 双端网络采样扩展
 
-控制端在 `MediaCapabilityCatalog.extensions` 中声明可选的 `vsp.network-metrics.v1`。双方使用当前已认证、已获串流权限的连接。状态查询、文件连接和旧端不启动交换。默认关闭。启用后由被控端发起低优先级双向流，`0x29` 发送数值样本，`0x2A` 在同一流返回控制端数值样本。报文须匹配媒体会话和采样序号。再次连接不沿用前一会话的调试授权。具体字段见 [network_debug.rs](../core/easytier-v2.6.4/easytier-contrib/vibe-quic-core/src/network_debug.rs)。
+控制端在 `MediaCapabilityCatalog.extensions` 中声明可选的 `vsp.network-metrics.v1`。双方使用当前已认证、已获串流权限的连接。状态查询、文件连接和旧端不启动交换。默认关闭。启用后由被控端发起低优先级双向流，`0x29` 发送数值样本，`0x2A` 在同一流返回控制端数值样本。报文须匹配媒体会话和采样序号。再次连接不沿用前一会话的调试授权。具体字段见 [network_debug.rs](../core/easytier-v2.7.2/easytier-contrib/vibe-quic-core/src/network_debug.rs)。
 
 每次只保留一个采样请求，等待上限 900 毫秒。正常每秒采样，初始与流量重新升高时短时改为 250 毫秒。任一端本地内存至多保留 120 行、128 KiB。桌面控制端的本地文件沿用已有的轮换策略。用 [数据口径](INPUT_DISPLAY_NETWORK.md#network-debug) 判断每项统计的时间窗口。采样序号对齐两端的观察区间，同帧探针仍按视频轨、媒体代次和帧号匹配，终点为画面提交。
 

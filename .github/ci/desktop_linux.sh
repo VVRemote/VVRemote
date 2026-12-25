@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 set -euo pipefail
-FFI_LIB="${GITHUB_WORKSPACE}/core/easytier-v2.6.4/target/release/libeasytier_ffi.a"
+FFI_LIB="${GITHUB_WORKSPACE}/core/easytier-v2.7.2/target/release/libeasytier_ffi.a"
 test -f "$FFI_LIB"
 sdk="$RUNNER_TEMP/vv-static-media"
 bash .github/ci/desktop_linux_ffmpeg.sh "$RUNNER_TEMP/vv-sdk-cache" "$sdk"

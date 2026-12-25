@@ -54,7 +54,7 @@ assert "VSP_CONNECT_ERR_SELF_LOOPBACK = -409" in ts and "-409" in cpp_ffi
 assert "VSP_PERM_ALL_DEFAULT = 0xBF" in ts
 
 # Check the shared Android/PC media contract even on mobile-only changes.
-rust_dir = root / "core/easytier-v2.6.4/easytier-contrib/vibe-quic-core/src"
+rust_dir = root / "core/easytier-v2.7.2/easytier-contrib/vibe-quic-core/src"
 java_dir = root / "mobile/moonlight-android/app/src/main/java/com/limelight/vibe"
 wire = (rust_dir / "protocol.rs").read_text(encoding="utf-8")
 android = (java_dir / "VibeProtocolConstants.java").read_text(encoding="utf-8")

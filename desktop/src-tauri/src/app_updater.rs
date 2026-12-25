@@ -408,10 +408,6 @@ fn trusted_download_host(url: &url::Url) -> bool {
 
 fn update_client() -> Result<reqwest::blocking::Client, String> {
     use reqwest::redirect::Policy;
-    // QUIC and the updater share the existing ring provider.
-    if rustls::crypto::CryptoProvider::get_default().is_none() {
-        let _ = rustls::crypto::ring::default_provider().install_default();
-    }
     reqwest::blocking::Client::builder()
         .https_only(true)
         .user_agent(concat!("VVRemote-Desktop-Updater/", env!("CARGO_PKG_VERSION")))
@@ -698,6 +694,13 @@ pub mod commands {
 mod tests {
     use super::*;
     use serde_json::json;
+
+    #[test]
+    fn updater_builds_an_https_client_without_manual_provider_installation() {
+        let client = update_client().expect("HTTPS client");
+        let error = client.get("http://127.0.0.1/").send().unwrap_err();
+        assert!(error.is_builder());
+    }
 
     #[test]
     fn semver_comparison_rejects_prereleases_and_upgrades_ci_builds() {

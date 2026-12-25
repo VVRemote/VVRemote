@@ -23,7 +23,7 @@
 | **桌面常驻守护与 IPC 枢纽** | **Rust 2024（Tauri Core 主进程 + 原生系统托盘 `tray-icon`）** | **托盘常驻，内存目标待分平台验证**：负责局域网/EasyTier 在线状态订阅、拉起主控舞台进程、转发本机 `Vibepollo` 被控端控制指令及被控连接实时通知 |
 | **主控媒体进程** | C++23、SDL2、FFmpeg、Dear ImGui、Windows D3D11 | Windows 首选 D3D11VA 表面直接绘制。兼容路径使用 SDL 纹理。无新帧、无交互时暂停重绘。 |
 | **本机被控引擎** | C++23、Vibepollo、DDA、WGC、D3D11、硬件编码 | 独立服务与会话进程。主体切换时清空捕获缓存。受保护桌面必须同时具备本机授权、会话权限和系统访问能力。 |
-| **跨端协议与穿透内核（SSOT）** | **Rust `vibe-quic-core` + EasyTier v2.6.4 Route A+** | 由主控端与被控端共享同一套 C-ABI / Rust crate（单端口 `47999/udp` `VP01` 零放大打洞、双轨视频、VDP1、拥塞反馈） |
+| **跨端协议与穿透内核（SSOT）** | **Rust `vibe-quic-core` + EasyTier v2.7.2 Route A+** | 由主控端与被控端共享同一套 C-ABI / Rust crate（单端口 `47999/udp` `VP01` 零放大打洞、双轨视频、VDP1、拥塞反馈） |
 
 ## 3. 四层融合架构与三进程协作拓扑
 

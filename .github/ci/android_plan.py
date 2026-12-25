@@ -43,7 +43,7 @@ if __name__ == "__main__":
         "matrix": jobs,
         "version_code": build_number(run),
         "version_name": release_name if tag else f"{release_name}-ci.{run}-{sha}",
-        "tree_sha": tree("core/easytier-v2.6.4"),
+        "tree_sha": tree("core/easytier-v2.7.2"),
         "jni_c_sha": tree("mobile/moonlight-android/app/src/main/jni")[:16],
     }
     with Path(os.environ["GITHUB_OUTPUT"]).open("a", encoding="utf-8") as stream:

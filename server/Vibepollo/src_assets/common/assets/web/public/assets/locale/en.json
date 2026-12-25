@@ -1183,7 +1183,7 @@
     "pacing_max_bitrate_kbps": "Pacing maximum bitrate (Kbps)",
     "packetsize": "Network packet size",
     "easytier_enabled": "Enable Embedded EasyTier P2P Mesh",
-    "easytier_enabled_desc": "Run the EasyTier v2.6.4 in-process raw-frame P2P pipe inside Vibepollo (zero virtual NIC, no double encryption, RFC 8899 adaptive MTU) to connect paired Artemis clients across NATs.",
+    "easytier_enabled_desc": "Run the EasyTier v2.7.2 in-process raw-frame P2P pipe inside Vibepollo (zero virtual NIC, no double encryption, RFC 8899 adaptive MTU) to connect paired Artemis clients across NATs.",
     "easytier_network_name": "EasyTier Network Name",
     "easytier_network_name_desc": "Virtual mesh network identifier shared with your Artemis Android / desktop clients.",
     "easytier_network_secret": "EasyTier Network Secret",

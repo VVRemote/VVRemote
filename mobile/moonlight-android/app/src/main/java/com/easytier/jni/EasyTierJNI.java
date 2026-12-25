@@ -12,7 +12,7 @@ import java.nio.file.Files;
 import java.nio.file.StandardCopyOption;
 
 /**
- * JNI bridge for the embedded EasyTier v2.6.4 Route A+ zero-TUN capability-pipe engine packaged
+ * JNI bridge for the embedded EasyTier v2.7.2 Route A+ zero-TUN capability-pipe engine packaged
  * inside {@code libeasytier_android_jni.so} (16 KiB ELF {@code PT_LOAD}-aligned, compiled with
  * {@code panic=unwind} + Rust {@code catch_unwind} across every FFI boundary).
  *

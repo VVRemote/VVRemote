@@ -1,7 +1,7 @@
 /**
  * @file src/vsp_network_policy.h
  * @brief Single Source of Truth (SSOT) compile-time constants, bounds, and zero-allocation
- *        helpers for VSP/1 v1.2 single-port QUIC, EasyTier v2.6.4 Route A+ in-process raw-frame
+ *        helpers for VSP/1 v1.2 single-port QUIC, EasyTier v2.7.2 Route A+ in-process raw-frame
  *        capability pipes, clean-room RFC 6887/6886/UPnP gateway port mapping, Target-Max ABR /
  *        single-frame VBV / RS-FEC, observability probes, Windows Session-0 secure-desktop policy,
  *        physical privacy curtain, and `SudoVDA` per-client virtual-display lifecycle (< 260 lines).

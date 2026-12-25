@@ -1,6 +1,6 @@
 /**
  * @file src/easytier/easytier_runtime.cpp
- * @brief Thread-safe EasyTier v2.6.4 Route A+ Raw-Frame Capability Pipe runtime implementation (< 225 lines).
+ * @brief Thread-safe EasyTier v2.7.2 Route A+ Raw-Frame Capability Pipe runtime implementation (< 225 lines).
  *
  * Concurrency & Ownership Invariants:
  *  - All mutations of `pipe_handle_`, `active_pipe_json_`, and `active_digest_` serialize under `mutex_`.

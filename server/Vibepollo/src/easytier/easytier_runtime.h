@@ -1,6 +1,6 @@
 /**
  * @file src/easytier/easytier_runtime.h
- * @brief Thread-safe in-process EasyTier v2.6.4 Route A+ Raw-Frame Capability Pipe runtime manager (< 105 lines).
+ * @brief Thread-safe in-process EasyTier v2.7.2 Route A+ Raw-Frame Capability Pipe runtime manager (< 105 lines).
  *
  * Lifecycle, Hot-Reload & Relay Circuit-Breaker Integration:
  *  - Manages a single in-process `PeerPacketPipe` handle (`pipe_handle_`) created via

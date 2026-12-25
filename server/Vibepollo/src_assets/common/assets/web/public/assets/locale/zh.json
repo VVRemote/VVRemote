@@ -1183,7 +1183,7 @@
     "pacing_max_bitrate_kbps": "发包步进最大峰值码率（Kbps）",
     "packetsize": "网络数据包负载大小（字节）",
     "easytier_enabled": "启用内置 EasyTier P2P 异地组网引擎",
-    "easytier_enabled_desc": "在 Vibepollo 进程内启用 EasyTier v2.6.4 裸帧直通管道（零虚拟网卡 / 免二次加密 / RFC 8899 自适应 MTU），无需公网 IP 或外部组网软件即可与 Artemis 客户端跨网直连。",
+    "easytier_enabled_desc": "在 Vibepollo 进程内启用 EasyTier v2.7.2 裸帧直通管道（零虚拟网卡 / 免二次加密 / RFC 8899 自适应 MTU），无需公网 IP 或外部组网软件即可与 Artemis 客户端跨网直连。",
     "easytier_network_name": "EasyTier 网络名称",
     "easytier_network_name_desc": "与手机端 / 客户端一致的虚拟组网网络名称（Network Name）。",
     "easytier_network_secret": "EasyTier 网络密钥",

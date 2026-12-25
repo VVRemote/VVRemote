@@ -23,7 +23,7 @@ import java.util.concurrent.atomic.AtomicLong;
 
 /**
  * Strongly typed Single Source of Truth (SSOT) configuration and operational timing policy for the
- * embedded EasyTier v2.6.4 Route A+ zero-TUN capability pipe.
+ * embedded EasyTier v2.7.2 Route A+ zero-TUN capability pipe.
  *
  * <h3>Zero-TUN Capability Pipe &amp; Clash/Mihomo Fake-IP Coexistence</h3>
  * <ul>

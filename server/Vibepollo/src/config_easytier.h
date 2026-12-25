@@ -24,7 +24,7 @@
 namespace config {
 
   struct easytier_vsp_t {
-    // Embedded EasyTier v2.6.4 In-Process Raw-Frame P2P Pipe Settings (Route A+)
+    // Embedded EasyTier v2.7.2 In-Process Raw-Frame P2P Pipe Settings (Route A+)
     bool easytier_enabled = vibe::policy::kDefaultEasyTierEnabled;
     std::string easytier_instance_name {vibe::policy::kDefaultEasyTierInstanceName};
     std::string easytier_network_name;

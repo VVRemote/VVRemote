@@ -90,7 +90,7 @@
     <string name="easytier_diag_no_peers">No connected peers</string>
     <string name="easytier_diag_summary_template">%1$s: %2$s\n%3$s: %4$s\n%5$s: %6$s%7$s%8$s\n\n%9$s:\n%10$s</string>
     <string name="easytier_diag_peer_line_template"> • %1$s [%2$s]  %3$s · %4$s</string>
-    <string name="easytier_diag_native_ok">Loaded (EasyTier v2.6.4 Route A+ JNI)</string>
+    <string name="easytier_diag_native_ok">Loaded (EasyTier v2.7.2 Route A+ JNI)</string>
     <string name="easytier_diag_native_missing_format">Unavailable (%1$s)</string>
     <string name="easytier_diag_error_label">Last Error</string>
     <string name="easytier_diag_path_p2p">P2P</string>

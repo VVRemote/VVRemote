@@ -4,7 +4,7 @@ set -euo pipefail
 
 APP_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 ROOT="$(cd "$APP_ROOT/../.." && pwd)"
-CORE="$ROOT/core/easytier-v2.6.4"
+CORE="$ROOT/core/easytier-v2.7.2"
 DEST="$APP_ROOT/app/src/main/jniLibs"
 ABIS="${ABIS:-arm64-v8a}"
 cd "$CORE"

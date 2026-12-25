@@ -152,7 +152,7 @@ if(UNIX AND NOT APPLE AND PkgConfig_FOUND)
 endif()
 
 set(VIBEPOLLO_ROOT "${CMAKE_CURRENT_SOURCE_DIR}/../../server/Vibepollo")
-set(EASYTIER_WIN_PACKET_LIB "${CMAKE_CURRENT_SOURCE_DIR}/../../core/easytier-v2.6.4/easytier/third_party/x86_64/Packet.lib")
+set(EASYTIER_WIN_PACKET_LIB "${CMAKE_CURRENT_SOURCE_DIR}/../../core/easytier-v2.7.2/easytier/third_party/x86_64/Packet.lib")
 
 add_library(vibe_video STATIC src/d3d11_video.cpp src/d3d11_spatial.cpp)
 target_include_directories(vibe_video PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}/src")

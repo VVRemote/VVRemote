@@ -6,7 +6,7 @@ on:
     paths:
       - "desktop/**"
       - "server/Vibepollo/**"
-      - "core/easytier-v2.6.4/**"
+      - "core/easytier-v2.7.2/**"
       - ".github/workflows/ci.yml"
       - ".github/workflows/desktop-platform.yml"
       - ".github/ci/desktop*"
@@ -23,7 +23,7 @@ on:
     paths:
       - "desktop/**"
       - "server/Vibepollo/**"
-      - "core/easytier-v2.6.4/**"
+      - "core/easytier-v2.7.2/**"
       - ".github/workflows/ci.yml"
       - ".github/workflows/desktop-platform.yml"
       - ".github/ci/desktop*"
@@ -86,7 +86,7 @@ jobs:
           esac
           {
             echo "os_matrix=$list"
-            echo "core_tree=$(git rev-parse HEAD:core/easytier-v2.6.4)"
+            echo "core_tree=$(git rev-parse HEAD:core/easytier-v2.7.2)"
             echo "cpp_tree=$(git rev-parse HEAD:desktop/stage-worker)-$(git rev-parse HEAD:server/Vibepollo)"
           } >> "$GITHUB_OUTPUT"
 
@@ -115,7 +115,7 @@ jobs:
         working-directory: desktop/ui-workspace
         run: npm test
       - name: Publish the exact UI for both installers
-        uses: actions/upload-artifact@v6
+        uses: actions/upload-artifact@v7.0.2
         with:
           name: vvremote-web-r${{ github.run_number }}
           path: desktop/ui-workspace/dist

@@ -55,12 +55,12 @@ jobs:
       - uses: Swatinem/rust-cache@v2
         with:
           shared-key: desktop-core-tests-v3-${{ runner.os }}
-          workspaces: core/easytier-v2.6.4 -> target
+          workspaces: core/easytier-v2.7.2 -> target
           cache-bin: 'false'
           cache-workspace-crates: 'false'
           save-if: ${{ github.ref == 'refs/heads/main' }}
       - name: Test the complete transport crate
-        working-directory: core/easytier-v2.6.4
+        working-directory: core/easytier-v2.7.2
         run: cargo test --locked --release -p vibe-quic-core -- --test-threads=2
 
   native:
@@ -88,7 +88,7 @@ jobs:
           else
             lib=libeasytier_ffi.a
           fi
-          echo "lib=core/easytier-v2.6.4/target/release/$lib" >> "$GITHUB_OUTPUT"
+          echo "lib=core/easytier-v2.7.2/target/release/$lib" >> "$GITHUB_OUTPUT"
           echo "SCCACHE_DIR=$RUNNER_TEMP/sccache-cpp" >> "$GITHUB_ENV"
       - name: Restore exact FFI archive
         id: ffi
@@ -111,30 +111,35 @@ jobs:
         uses: Swatinem/rust-cache@v2
         with:
           shared-key: desktop-ffi-deps-v3-${{ runner.os }}
-          workspaces: core/easytier-v2.6.4 -> target
+          workspaces: core/easytier-v2.7.2 -> target
           cache-bin: 'false'
           cache-targets: 'true'
           cache-workspace-crates: 'false'
           save-if: ${{ github.ref == 'refs/heads/main' }}
       - name: Build release FFI
         if: steps.ffi.outputs.cache-hit != 'true'
-        working-directory: core/easytier-v2.6.4
+        working-directory: core/easytier-v2.7.2
         run: cargo build --locked --release -p easytier-ffi
       - name: Test EasyTier UDP, relay policy and reconnection on Linux
         if: runner.os == 'Linux' && steps.ffi.outputs.cache-hit != 'true'
-        working-directory: core/easytier-v2.6.4
+        working-directory: core/easytier-v2.7.2
         shell: bash
         run: |
-          # The product uses userspace sockets. Only the three-node test needs
-          # a TUN device, network namespaces and an isolated virtual bridge.
-          suite=(test --locked --release -p easytier --lib --no-default-features --features websocket,aes-gcm)
-          cargo "${suite[@]}" -- \
-            udp_reuses_tail busy_producer_wakes relay_policy_skips_local disable_relay_data_ \
-            peers::peer_conn::reconnect_tests:: peer_conn_revoked_credential_rejected \
-            test_sec_r2_01_02_03 clear_expired_peer_recomputes_trust --skip tests::three_node:: --test-threads=2
+          # Run the real VV Remote pipe on the same features as the installed client.
+          cargo test --locked --release -p easytier-ffi --lib -- --test-threads=2
+          cargo test --locked --release -p easytier-core --lib -- \
+            busy_producer_requeues relay_policy_skips_unneeded disabled_writer_interrupts \
+            credential_client_reconnects unverified_reconnect_ disable_relay_data_ \
+            streaming_only_shortens concurrent_tunnel_counters empty_peer_uses_relay \
+            cleanup_preserves_pending concurrent_dials_emit_once noise_commit_after_admission \
+            peers::conn::fec::tests:: peers::conn::peer_session:: --test-threads=2
+          # Only the upstream three-node fixture creates TUN interfaces and bridges.
+          suite=(test --locked --release -p easytier --lib --no-default-features
+            --features websocket,aes-gcm,management,tcp-hole-punch,endpoint-discovery,upnp,wireguard,socks5,tun,extended-services,linux-netlink)
+          cargo "${suite[@]}" -- socket::udp::tests::runtime_udp_socket_ --test-threads=2
           test -c /dev/net/tun || sudo -n modprobe tun
           CARGO_TARGET_X86_64_UNKNOWN_LINUX_GNU_RUNNER="sudo -n unshare --net --mount --pid --fork --mount-proc" \
-            cargo "${suite[@]}" --features tun -- --exact tests::three_node::config_patch_disable_relay_data_test
+            cargo "${suite[@]}" -- --exact tests::three_node::config_patch_disable_relay_data_test
       - name: Check archive before linking
         shell: bash
         env:
@@ -188,7 +193,7 @@ jobs:
         working-directory: _native
         run: sha256sum -- * > SHA256SUMS.txt
       - name: Hand off tested native programs
-        uses: actions/upload-artifact@v6
+        uses: actions/upload-artifact@v7.0.2
         with:
           name: internal-native-${{ github.run_id }}-${{ runner.os }}
           path: _native/
@@ -216,7 +221,7 @@ jobs:
         with:
           lookup-only: true
           path: ${{ env.TAURI_DEPS }}
-          key: tauri-libs-v3-${{ runner.os }}-${{ runner.arch }}-${{ steps.rust.outputs.cachekey }}-o1-${{ hashFiles('desktop/src-tauri/Cargo.lock', 'desktop/src-tauri/Cargo.toml', 'core/easytier-v2.6.4/easytier-contrib/vibe-quic-core/Cargo.toml') }}
+          key: tauri-libs-v3-${{ runner.os }}-${{ runner.arch }}-${{ steps.rust.outputs.cachekey }}-o1-${{ hashFiles('desktop/src-tauri/Cargo.lock', 'desktop/src-tauri/Cargo.toml', 'core/easytier-v2.7.2/easytier-contrib/vibe-quic-core/Cargo.toml') }}
       - name: Install Linux build dependencies
         if: runner.os == 'Linux' && steps.check.outputs.cache-hit != 'true'
         run: bash .github/ci/desktop_packages.sh shell
@@ -255,18 +260,23 @@ jobs:
         if: runner.os == 'Linux'
         run: bash .github/ci/desktop_packages.sh bundle
       - name: Download tested native files for this OS
-        uses: actions/download-artifact@v7
+        uses: actions/download-artifact@v8.0.2
         with:
           name: internal-native-${{ github.run_id }}-${{ runner.os }}
-          path: _native
+          path: _zip/native
+          skip-decompress: true
       - name: Download this run's tested frontend
-        uses: actions/download-artifact@v7
+        uses: actions/download-artifact@v8.0.2
         with:
           name: ${{ inputs.web_artifact }}
-          path: desktop/ui-workspace/dist
+          path: _zip/web
+          skip-decompress: true
       - name: Check hashes and stage native sidecars
         shell: bash
-        run: bash .github/ci/desktop_stage.sh
+        run: |
+          python -I -m zipfile -e _zip/native/* _native
+          python -I -m zipfile -e _zip/web/* desktop/ui-workspace/dist
+          bash .github/ci/desktop_stage.sh
       - uses: actions/setup-node@v6
         with:
           node-version: '24'
@@ -315,7 +325,7 @@ jobs:
         shell: bash
         run: bash .github/ci/desktop_package.sh
       - name: Stage verified installers pending protocol tests
-        uses: actions/upload-artifact@v6
+        uses: actions/upload-artifact@v7.0.2
         with:
           name: internal-bundles-${{ github.run_id }}-${{ inputs.platform }}
           path: ${{ steps.pkg.outputs.dir }}/*
@@ -331,15 +341,18 @@ jobs:
     timeout-minutes: 8
     steps:
       - name: Download only installers built by this run
-        uses: actions/download-artifact@v7
+        uses: actions/download-artifact@v8.0.2
         with:
           name: internal-bundles-${{ github.run_id }}-${{ inputs.platform }}
-          path: verified
+          path: _zip/installer
+          skip-decompress: true
       - name: Check the installer handoff
-        working-directory: verified
-        run: sha256sum --check --strict SHA256SUMS.txt
+        run: |
+          python3 -I -m zipfile -e _zip/installer/* verified
+          cd verified
+          sha256sum --check --strict SHA256SUMS.txt
       - name: Publish installers
-        uses: actions/upload-artifact@v6
+        uses: actions/upload-artifact@v7.0.2
         with:
           name: vv-remote-${{ inputs.platform }}-r${{ github.run_number }}
           path: verified/*

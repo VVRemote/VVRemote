@@ -31,7 +31,7 @@ import java.util.concurrent.atomic.AtomicLong;
 
 /**
  * Process-wide lifecycle, peer-discovery, one-shot relay policy, and underlay route/DNS controller
- * for the embedded EasyTier v2.6.4 Route A+ zero-TUN capability pipe.
+ * for the embedded EasyTier v2.7.2 Route A+ zero-TUN capability pipe.
  *
  * <h3>Unified Networking Architecture</h3>
  * <ul>

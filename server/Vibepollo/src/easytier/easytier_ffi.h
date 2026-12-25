@@ -1,6 +1,6 @@
 /**
  * @file src/easytier/easytier_ffi.h
- * @brief Minimal C-ABI FFI declarations for EasyTier v2.6.4 Route A+ Zero-NIC Raw-Frame
+ * @brief Minimal C-ABI FFI declarations for EasyTier v2.7.2 Route A+ Zero-NIC Raw-Frame
  *        Capability Pipe (`easytier-ffi`) (< 70 lines).
  *
  * Security & Data-Plane Contract:

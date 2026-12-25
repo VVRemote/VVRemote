@@ -17,13 +17,12 @@ tauri-build = { version = "2", features = [] }
 serde = { version = "1.0", features = ["derive"] }
 serde_json = "1.0"
 sha2 = "0.10"
-reqwest = { version = "0.13", default-features = false, features = ["blocking", "rustls-no-provider", "system-proxy"] }
-rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12"] }
+reqwest = { version = "0.13", default-features = false, features = ["blocking", "rustls", "system-proxy"] }
 tokio = { version = "1", features = ["rt-multi-thread", "net", "io-util", "fs", "process", "sync", "time", "macros"] }
 url = "2.5"
 network-interface = "2.0.5"
 zeroize = { version = "1.8", features = ["derive"] }
-vibe-quic-core = { path = "../../core/easytier-v2.6.4/easytier-contrib/vibe-quic-core" }
+vibe-quic-core = { path = "../../core/easytier-v2.7.2/easytier-contrib/vibe-quic-core" }
 tauri = { version = "2", features = ["tray-icon", "image-png", "image-ico"], optional = true }
 
 [target.'cfg(target_os = "linux")'.dependencies]

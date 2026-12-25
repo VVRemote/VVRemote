@@ -28,7 +28,7 @@ import java.util.Set;
  * Round-9 Full-Codebase 100% Zero-Sampling Final Zero-Defect Convergence Gate Test Suite.
  *
  * <p>Locks cross-repo parity across Android ({@code moonlight-android}), Rust
- * ({@code easytier-v2.6.4/easytier-contrib/{vibe-quic-core,easytier-ffi}}), and C++23
+ * ({@code easytier-v2.7.2/easytier-contrib/{vibe-quic-core,easytier-ffi}}), and C++23
  * ({@code Vibepollo/src/{vsp_host_input_mapping.h,easytier/pipe_spec_compiler.cpp}}).</p>
  */
 public class Round9ZeroDefectGateTest {

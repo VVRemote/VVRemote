@@ -1,7 +1,7 @@
 /**
  * @file src/vibe_quic/vibe_quic_ffi.h
  * @brief Single-Source-of-Truth C-ABI FFI contract between Vibepollo C++23 Server and `vibe-quic-core`
- *        (`easytier-v2.6.4/easytier-contrib/vibe-quic-core/src/{ffi.rs, ffi_types.rs, ffi_phase2_ext.rs}`) (< 515 lines).
+ *        (`easytier-v2.7.2/easytier-contrib/vibe-quic-core/src/{ffi.rs, ffi_types.rs, ffi_phase2_ext.rs}`) (< 515 lines).
  *
  * Wire & FFI Parity Invariants:
  *  - **Single-Port `47999/udp` (`ALPN = "vibe-pair/1"` / `"vibe-stream/1"`)**: Multiplexes mTLS Ed25519

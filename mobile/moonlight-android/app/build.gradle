@@ -29,7 +29,7 @@ def ndkCcacheBin = (System.getenv("NDK_CCACHE") ?: "").toString().trim()
 def projectRoot = rootProject.file("../..")
 def legalFiles = tasks.register("stageLegalNotices", Sync) {
     from(projectRoot) { include "LICENSE", "NOTICE", "THIRD_PARTY.md", "TRADEMARKS.md" }
-    from(projectRoot.toPath().resolve("core/easytier-v2.6.4/LICENSE")) { rename { "EasyTier-LGPL-3.0.txt" } }
+    from(projectRoot.toPath().resolve("core/easytier-v2.7.2/LICENSE")) { rename { "EasyTier-LGPL-3.0.txt" } }
     from("src/main/jni/moonlight-core/mbedtls/LICENSE") { rename { "Mbed-TLS.txt" } }
     from("src/main/jni/moonlight-core/moonlight-common-c/enet/LICENSE") { rename { "ENet.txt" } }
     into(layout.buildDirectory.dir("generated/vvLegal/licenses"))

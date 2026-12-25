@@ -6,7 +6,7 @@ on:
     tags: ["v*"]
     paths:
       - "mobile/moonlight-android/**"
-      - "core/easytier-v2.6.4/**"
+      - "core/easytier-v2.7.2/**"
       - ".github/workflows/android-apk.yml"
       - ".github/ci/android*"
       - ".github/ci/build_version.py"
@@ -20,7 +20,7 @@ on:
     branches: ["main"]
     paths:
       - "mobile/moonlight-android/**"
-      - "core/easytier-v2.6.4/**"
+      - "core/easytier-v2.7.2/**"
       - ".github/workflows/android-apk.yml"
       - ".github/ci/android*"
       - ".github/ci/build_version.py"
@@ -139,16 +139,16 @@ jobs:
           cache-targets: 'true'
           cache-workspace-crates: 'false'
           save-if: ${{ github.ref == 'refs/heads/main' }}
-          workspaces: core/easytier-v2.6.4 -> target
+          workspaces: core/easytier-v2.7.2 -> target
 
       - name: Run all JNI tests and stage Cargo's release library
         if: matrix.abi == 'host'
-        working-directory: core/easytier-v2.6.4
+        working-directory: core/easytier-v2.7.2
         run: python3 ../../.github/ci/android_host.py
 
       - name: Build the selected ABI
         if: matrix.abi != 'host' && steps.jni.outputs.cache-hit != 'true'
-        working-directory: core/easytier-v2.6.4
+        working-directory: core/easytier-v2.7.2
         shell: bash
         run: |
           rustup target add "$TARGET"
@@ -177,7 +177,7 @@ jobs:
           key: ${{ steps.jni.outputs.cache-primary-key }}
 
       - name: Hand off this build's native library
-        uses: actions/upload-artifact@v6
+        uses: actions/upload-artifact@v7.0.2
         with:
           name: internal-jni-${{ github.run_id }}-${{ matrix.abi }}
           path: _jni/
@@ -226,11 +226,16 @@ jobs:
             sccache-ndk-c-v2-${{ runner.os }}-
 
       - name: Collect the exact JNI artifacts for this run
-        uses: actions/download-artifact@v7
+        uses: actions/download-artifact@v8.0.2
         with:
           pattern: internal-jni-${{ github.run_id }}-*
-          path: _jni
-          merge-multiple: true
+          path: _archives/jni
+          skip-decompress: true
+      - name: Extract each verified JNI archive
+        run: |
+          find _archives/jni -type f -print0 | while IFS= read -r -d '' archive; do
+            python3 -I -m zipfile -e "$archive" _jni
+          done
 
       - name: Check all requested inputs and stage the libraries
         working-directory: mobile/moonlight-android
@@ -359,7 +364,7 @@ jobs:
           github.repository == 'VVRemote/VVRemote' &&
           ((github.ref == 'refs/heads/main' && (github.event_name == 'push' || github.event_name == 'workflow_dispatch')) ||
            (github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')))
-        uses: actions/upload-artifact@v6
+        uses: actions/upload-artifact@v7.0.2
         with:
           name: unsigned-android-${{ github.run_id }}
           path: ${{ runner.temp }}/aligned-*.apk
@@ -382,10 +387,13 @@ jobs:
       actions: read
     steps:
       # No source checkout, Gradle, build cache or project script on this runner.
-      - uses: actions/download-artifact@v7
+      - uses: actions/download-artifact@v8.0.2
         with:
           name: unsigned-android-${{ github.run_id }}
-          path: input
+          path: _archives/unsigned
+          skip-decompress: true
+      - name: Extract the verified signing input
+        run: python3 -I -m zipfile -e _archives/unsigned/* input
       - name: Check package, ABI, version and alignment
         env:
           ABI_LIST: ${{ needs.plan.outputs.abi_list }}
@@ -448,7 +456,7 @@ jobs:
           sha256sum -- *.apk > SHA256SUMS.txt
           cat SHA256SUMS.txt >> "$GITHUB_STEP_SUMMARY"
       - name: Upload verified APKs
-        uses: actions/upload-artifact@v6
+        uses: actions/upload-artifact@v7.0.2
         with:
           name: ${{ github.ref_type == 'tag' && format('vv-remote-signed-{0}', github.ref_name) || format('vv-remote-apk-vc{0}', needs.plan.outputs.version_code) }}
           path: signed/*
