@@ -3,7 +3,7 @@
   "bundle": {
     "targets": ["app", "dmg"],
     "macOS": {
-      "minimumSystemVersion": "14.0",
+      "minimumSystemVersion": "15.0",
       "files": {
         "Resources/en.lproj/InfoPlist.strings": "macos/en.lproj/InfoPlist.strings",
         "Resources/zh-Hans.lproj/InfoPlist.strings": "macos/zh-Hans.lproj/InfoPlist.strings"

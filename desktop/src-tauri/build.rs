@@ -61,7 +61,7 @@ fn main() {
             .file("macos/workbench.m")
             .flag("-fobjc-arc")
             .flag("-fblocks")
-            .flag("-mmacosx-version-min=14.0")
+            .flag("-mmacosx-version-min=15.0")
             .compile("vv_macos_workbench");
         println!("cargo:rustc-link-lib=objc");
         for framework in ["AppKit", "CoreGraphics", "Foundation", "ServiceManagement"] {

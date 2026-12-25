@@ -6,7 +6,7 @@
 |---|---|---|
 | Windows 被控端、控制端和工作台 | [Desktop CI](../.github/workflows/ci.yml) | `vv-remote-windows-latest-r…` 中的 NSIS 安装包和 SHA-256 清单 |
 | Linux 桌面端 | [Desktop CI](../.github/workflows/ci.yml) | `vv-remote-ubuntu-latest-r…` 中的 deb、rpm 及 SHA-256 清单 |
-| macOS 14 及以上的 Apple 芯片 Mac | [Apple platforms](../.github/workflows/apple.yml) | `VVRemote-macOS-arm64.zip`，内含使用本地签名的测试应用 |
+| macOS 15 及以上的 Apple 芯片 Mac | [Apple platforms](../.github/workflows/apple.yml) | `VVRemote-macOS-arm64.zip`，内含使用本地签名的测试应用 |
 | iPadOS 17 及以上的控制端 | [Apple platforms](../.github/workflows/apple.yml) | `VVRemote-iPadOS-unsigned.zip`，真机需要用 Xcode 签名 |
 | Android 正式安装 | [Android APK](../.github/workflows/android-apk.yml) | `vv-remote-signed-v…` 中对应 ABI 的签名 APK |
 | 前端构建检查 | Desktop CI | `vvremote-web-r…`，单独的前端资源 |

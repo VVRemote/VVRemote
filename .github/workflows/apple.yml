@@ -30,8 +30,6 @@ jobs:
     env:
       CARGO_PROFILE_RELEASE_OPT_LEVEL: '2'
       CARGO_INCREMENTAL: '0'
-      MACOSX_DEPLOYMENT_TARGET: '14.0'
-      IPHONEOS_DEPLOYMENT_TARGET: '17.0'
       HOMEBREW_NO_AUTO_UPDATE: '1'
     steps:
       - uses: actions/checkout@v4
@@ -79,11 +77,15 @@ jobs:
           cache-on-failure: true
       - name: Mac host, player and workbench
         if: matrix.platform == 'macos'
+        env:
+          MACOSX_DEPLOYMENT_TARGET: '15.0'
         run: |
           command -v ninja || brew install ninja
           bash .github/ci/apple_desktop.sh
       - name: iPad device build and simulator tests
         if: matrix.platform == 'ipad'
+        env:
+          IPHONEOS_DEPLOYMENT_TARGET: '17.0'
         run: |
           command -v xcodegen || brew install xcodegen
           bash .github/ci/apple_tablet.sh

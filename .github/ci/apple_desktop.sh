@@ -3,7 +3,9 @@
 set -euo pipefail
 cd "$(dirname "$0")/../.."
 root="$PWD"
-export MACOSX_DEPLOYMENT_TARGET=14.0 VIBE_REQUIRE_REAL_STAGE_WORKER=1
+# The static FFmpeg SDK and its codec archives all target macOS 15.
+unset IPHONEOS_DEPLOYMENT_TARGET
+export MACOSX_DEPLOYMENT_TARGET=15.0 VIBE_REQUIRE_REAL_STAGE_WORKER=1
 export CARGO_PROFILE_RELEASE_LTO=false CARGO_PROFILE_RELEASE_CODEGEN_UNITS=16
 lib="$root/core/easytier-v2.7.2/target/aarch64-apple-darwin/release/libeasytier_ffi.a"
 [[ -s "$lib" ]] || bash .github/ci/apple_core.sh macos
@@ -21,15 +23,17 @@ fi
 check
 tar -xzf "$build/$file" -C "$sdk" --strip-components=1 ffmpeg/include ffmpeg/lib ffmpeg/share/licenses
 cmake -S desktop/stage-worker -B "$build/native" -G Ninja -DCMAKE_BUILD_TYPE=Release \
-    -DFFMPEG_ROOT="$sdk" -DEASYTIER_FFI_STATIC_LIB="$lib" -DCMAKE_OSX_DEPLOYMENT_TARGET=14.0 \
+    -DFFMPEG_ROOT="$sdk" -DEASYTIER_FFI_STATIC_LIB="$lib" -DCMAKE_OSX_DEPLOYMENT_TARGET="$MACOSX_DEPLOYMENT_TARGET" \
     -DVIBE_STAGE_BUILD_TESTS=ON -DVIBE_BUILD_HOST_DAEMON=ON -DVIBE_BUILD_VIBEPOLLO_IPC_AND_E2E_TESTS=ON
 cmake --build "$build/native" --parallel 4 -- -k 0
 # Exercise the tablet adapter against an actual VSP server with no pairing or screen access to a user device.
-clang++ -std=c++20 mobile/apple/Bridge/VVBridge.cpp mobile/apple/Tests/Session/loopback.cc "$lib" \
+xcrun --sdk macosx clang++ -target "arm64-apple-macos$MACOSX_DEPLOYMENT_TARGET" -std=c++20 \
+    mobile/apple/Bridge/VVBridge.cpp mobile/apple/Tests/Session/loopback.cc "$lib" \
     -framework CoreFoundation -framework SystemConfiguration -framework Security -framework Foundation \
     -framework Network -framework IOKit -lresolv -o "$build/tablet-loopback"
-"$build/tablet-loopback"
-ctest --test-dir "$build/native" --output-on-failure --timeout 90 --no-tests=error
+test_status=0
+"$build/tablet-loopback" || test_status=1
+ctest --test-dir "$build/native" --output-on-failure --timeout 90 --no-tests=error || test_status=1
 for bin in vv-host-daemon vv-stage-worker; do
   install -m 755 "$build/native/$bin" "desktop/src-tauri/binaries/$bin-aarch64-apple-darwin"
 done
@@ -37,6 +41,7 @@ done
 (
   cd desktop/src-tauri
   cargo test --locked --release
+  if ((test_status)); then echo "Native tests failed, skipping the app bundle." >&2; exit 1; fi
   node ../ui-workspace/node_modules/@tauri-apps/cli/tauri.js build --ci --bundles app \
     --config '{"build":{"beforeBuildCommand":""}}' -- --locked
 )
