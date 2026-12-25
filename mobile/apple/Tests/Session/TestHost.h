@@ -1,6 +1,6 @@
-#pragma once
-#include <stdint.h>
-#include <stddef.h>
+#ifndef VVREMOTE_IPAD_TEST_HOST_H
+#define VVREMOTE_IPAD_TEST_HOST_H
+#include "../../Bridge/VVBridge.h"
 
 #ifdef __cplusplus
 extern "C" {
@@ -17,4 +17,5 @@ int vv_test_disconnect(VVTestHost host);
 void vv_test_stop(VVTestHost host);
 #ifdef __cplusplus
 }
+#endif
 #endif

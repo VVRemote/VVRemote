@@ -1,5 +1,6 @@
 // Swift imports this C subset. VVBridge.cpp calls the same C++ ABI header as Stage.
-#pragma once
+#ifndef VVREMOTE_IPAD_BRIDGE_H
+#define VVREMOTE_IPAD_BRIDGE_H
 
 #include <stddef.h>
 #include <stdint.h>
@@ -50,4 +51,5 @@ void vv_touch(uint64_t client, uint32_t seq, uint32_t id, uint32_t phase, float 
 
 #ifdef __cplusplus
 }
+#endif
 #endif

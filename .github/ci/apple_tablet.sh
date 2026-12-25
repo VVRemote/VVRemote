@@ -14,6 +14,13 @@ xcodebuild "${args[@]}" -configuration Release -destination 'generic/platform=iO
     CODE_SIGNING_ALLOWED=NO "${version_args[@]}" build
 app="$PWD/Build/Derived/Build/Products/Release-iphoneos/VVRemote.app"
 test -x "$app/VVRemote"
+python3 - "$app/Info.plist" <<'PY'
+import plistlib, sys
+with open(sys.argv[1], "rb") as f:
+    info = plistlib.load(f)
+if info.get("UIDeviceFamily") != [2] or info["MinimumOSVersion"] != "17.0":
+    raise SystemExit("Check the VVRemote iPad deployment settings")
+PY
 for locale in en zh-Hans; do
   for name in Localizable InfoPlist Session; do
     plutil -lint "$app/$locale.lproj/$name.strings"
