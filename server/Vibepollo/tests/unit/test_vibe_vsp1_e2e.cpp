@@ -915,6 +915,11 @@ int main() {
   vibe_client_close(client_session);
   vibe_identity_destroy(client_id);
   server.stop();
+  // Part 8 starts the real host pipe. Match the daemon shutdown order
+  // while Rust's thread-local runtime is still available to its FFI.
+  auto &mesh = vibe::easytier::EasyTierHostRuntime::instance();
+  mesh.stop();
+  assert(mesh.active_pipe_handle() == 0 && !mesh.snapshot().running);
 
   std::cout << "[PASS] Vibepollo C++23 VSP/1 v1.2 Phase-2 Full-Stack Test: [P0-1] Anti-Same-UID SDDL + "
                "VSP_PERM_ADMIN Gate, [P1-2] Explicit VSP_MIC_FLAG_CODEC_G711_VM (0x10) vs 164B Opus Collision, "
