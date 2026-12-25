@@ -18,9 +18,9 @@ permissions:
 jobs:
   apple:
     name: ${{ matrix.platform }} (Apple Silicon)
-    runs-on: macos-15
+    runs-on: macos-26
     concurrency:
-      group: apple-${{ github.ref }}-${{ matrix.platform }}
+      group: apple-${{ github.ref }}-macos26-${{ matrix.platform }}
       cancel-in-progress: false
     timeout-minutes: 45
     strategy:

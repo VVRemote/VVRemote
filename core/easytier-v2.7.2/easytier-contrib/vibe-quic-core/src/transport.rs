@@ -1009,6 +1009,20 @@ impl VibeHybridUdpSocket {
 }
 
 impl AsyncUdpSocket for VibeHybridUdpSocket {
+    fn max_receive_segments(&self) -> usize {
+        // Quinn sizes each receive slot once, before polling. A physical
+        // socket with UDP GRO may return many datagrams in one RecvMeta.
+        // Forward its limit so the kernel does not truncate the batch.
+        let snapshot = self.os_bundles.load();
+        std::iter::once(&snapshot.active)
+            .chain(snapshot.history.iter().flatten())
+            .flat_map(|bundle| bundle.v4_sock.iter().chain(&bundle.v6_sock))
+            .map(|(socket, _)| socket.max_receive_segments())
+            .max()
+            .unwrap_or(1)
+            .max(1)
+    }
+
     fn create_io_poller(self: Arc<Self>) -> Pin<Box<dyn UdpPoller>> {
         DualBundlePoller::new(self.os_bundles.clone(), self.io_wakers.clone())
     }

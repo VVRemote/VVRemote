@@ -153,6 +153,8 @@ mod tests_round3_audit;
 #[cfg(test)]
 mod tests_round3_net_ltr;
 #[cfg(test)]
+mod tests_rx_gro;
+#[cfg(test)]
 mod tests_round4_audit;
 #[cfg(test)]
 mod tests_round4_fec_inp;
