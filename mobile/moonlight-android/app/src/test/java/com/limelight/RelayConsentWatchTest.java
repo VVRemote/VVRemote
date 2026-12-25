@@ -8,7 +8,7 @@ public class RelayConsentWatchTest {
         VspFirstFrameWatch watch = new VspFirstFrameWatch(0);
         assertEquals(VspFirstFrameWatch.Action.START_DECODER, watch.poll(5, 7, false, false, false));
         for (long t = 100; t <= 30_000; t += 100) {
-            watch.holdForRelay(t);
+            watch.holdForDecision(t);
             assertEquals(VspFirstFrameWatch.Action.WAIT, watch.poll(t, 7, true, false, false));
         }
         assertEquals(VspFirstFrameWatch.Action.REPAIR, watch.poll(31_000, 7, true, false, false));

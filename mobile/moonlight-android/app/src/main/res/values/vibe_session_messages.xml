@@ -2,11 +2,18 @@
 <resources>
     <string name="vibe_creating_virtual_display">Creating a virtual display…</string>
     <string name="vibe_status_first_frame">Waiting for the first frame…</string>
+    <string name="vibe_privacy_recovery_action">Turn off Privacy Screen and Curtain…</string>
+    <string name="vibe_privacy_recovery_title">Turn off Privacy Screen and Privacy Curtain?</string>
+    <string name="vibe_privacy_recovery_warning">Anyone near the computer may see its screen. Both settings will be turned off for this device. The stream will try to resume.</string>
+    <string name="vibe_privacy_recovery_confirm">Turn off both</string>
+    <string name="vibe_privacy_recovery_progress">Turning off Privacy Screen and Privacy Curtain…</string>
+    <string name="vibe_privacy_recovery_error">The computer did not confirm the change. Try again.</string>
     <string name="vibe_status_retry_video">Requesting a fresh picture…</string>
     <string name="vibe_status_resuming">Restoring the session</string>
     <string name="vibe_status_switch_display">Switching displays</string>
     <string name="vibe_host_ended_session">The host ended this session.</string>
     <string name="vibe_launch_timeout">The host did not start the session in time. You can reconnect now.</string>
+    <string name="vibe_launch_failed">Couldn’t start a streaming session. Check that the computer is online and try again.</string>
     <string name="vibe_decoder_start_timeout">The video decoder did not start in time. Try connecting again.</string>
     <string name="vibe_first_video_timeout">Connected, but no complete video frame arrived. Check the host display and capture status, then reconnect.</string>
     <string name="vibe_display_timeout">Video arrived but no picture was displayed. Try reconnecting or choosing another codec.</string>

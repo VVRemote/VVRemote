@@ -11,7 +11,9 @@ import android.content.Intent;
 import android.content.pm.PackageManager;
 import android.content.pm.ServiceInfo;
 import android.os.Build;
+import android.os.Handler;
 import android.os.IBinder;
+import android.os.Looper;
 import android.os.PowerManager;
 
 import com.limelight.diagnostics.LogSubsystem;
@@ -37,6 +39,8 @@ public class StreamKeepAliveService extends Service {
     private static final AtomicReference<StreamKeepAliveService> sActiveInstance = new AtomicReference<>(null);
 
     private PowerManager.WakeLock wakeLock;
+    // Only accessed on the service's main looper, after foreground promotion.
+    private int deliveredStartId;
     private String currentTitle;
     private boolean currentMuted = false;
 
@@ -84,16 +88,27 @@ public class StreamKeepAliveService extends Service {
     }
 
     public static void stop(Context context) {
-        sDesiredRunning.set(false);
-        if (context == null) {
+        Game active = Game.getActiveSession();
+        if (context instanceof Game && active != null && context != active && Game.hasLiveStreamSession()) {
             return;
         }
-        try {
-            context.getApplicationContext().stopService(
-                    new Intent(context.getApplicationContext(), StreamKeepAliveService.class));
-        } catch (Throwable t) {
-            LimeLog.warnRateLimited(LogSubsystem.KEEPALIVE, "FGS_STOP_ERR",
-                    "StreamKeepAliveService stopService failed", t);
+        sDesiredRunning.set(false);
+        // A failed connection can arrive before Android even creates the
+        // service. Let onStartCommand fulfil startForegroundService first.
+        StreamKeepAliveService service = sActiveInstance.get();
+        if (service == null) return;
+        new Handler(Looper.getMainLooper()).post(() -> {
+            if (sActiveInstance.get() == service && !sDesiredRunning.get() && service.deliveredStartId != 0) {
+                service.finishStart(service.deliveredStartId);
+            }
+        });
+    }
+
+    private void finishStart(int startId) {
+        // A new start can already be queued for this instance.
+        if (stopSelfResult(startId)) {
+            deliveredStartId = 0;
+            stopForegroundCompat();
         }
     }
 
@@ -103,7 +118,6 @@ public class StreamKeepAliveService extends Service {
         currentTitle = getString(R.string.app_label);
         sActiveInstance.set(this);
         ensureNotificationChannel();
-        acquireWakeLock();
     }
 
     @Override
@@ -120,26 +134,25 @@ public class StreamKeepAliveService extends Service {
 
         // Unconditionally satisfy startForeground() on Android 8.0+ BEFORE any early stopSelf() branch
         boolean fgPromoted = promoteToForeground(buildNotification(currentTitle, currentMuted));
+        deliveredStartId = startId;
 
         if (ACTION_DISCONNECT.equals(action)) {
             sDesiredRunning.set(false);
             Game.disconnectFromNotification();
-            stopForegroundCompat();
-            stopSelf();
+            finishStart(startId);
             return START_NOT_STICKY;
         }
 
         if (!fgPromoted || !sDesiredRunning.get() || !Game.hasLiveStreamSession()) {
-            stopForegroundCompat();
-            stopSelf();
+            finishStart(startId);
             return START_NOT_STICKY;
         }
 
+        if (wakeLock == null) acquireWakeLock();
         if (ACTION_TOGGLE_MUTE.equals(action)) {
             Boolean toggled = Game.toggleAudioMutedFromNotification();
             if (toggled == null) {
-                stopForegroundCompat();
-                stopSelf();
+                finishStart(startId);
                 return START_NOT_STICKY;
             }
             if (currentMuted != toggled) {
@@ -152,10 +165,8 @@ public class StreamKeepAliveService extends Service {
 
     @Override
     public void onTaskRemoved(Intent rootIntent) {
-        sDesiredRunning.set(false);
+        stop(this);
         Game.disconnectFromNotification();
-        stopForegroundCompat();
-        stopSelf();
         super.onTaskRemoved(rootIntent);
     }
 

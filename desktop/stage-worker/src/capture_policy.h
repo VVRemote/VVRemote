@@ -1,5 +1,6 @@
 #pragma once
 #include "performance_features.h"
+#include <algorithm>
 #include <chrono>
 #include <cstdint>
 #include <string_view>
@@ -24,11 +25,33 @@ namespace vibe::host_daemon {
     bool may_coalesce = false;
     bool find_scroll = false;
     bool composite_cursor = false;
+    bool recheck_idle_source = false;
+  };
+
+  // A temporary GDI picture can be taken while Windows is still switching
+  // monitors. Only a desktop present from DDA ends this startup period.
+  class DdaStartup {
+    using Time = std::chrono::steady_clock::time_point;
+    using Ms = std::chrono::milliseconds;
+    Time next_ {};
+    Ms interval_ {100};
+
+  public:
+    enum class Action { Wait, Reuse, Sample };
+
+    Action pending(Time now, bool has_sample) noexcept {
+      if (next_ == Time {}) next_ = now + Ms{40};
+      if (now < next_) return has_sample ? Action::Reuse : Action::Wait;
+      next_ = now + interval_;
+      interval_ = std::min(interval_ * 2, Ms{500});
+      return Action::Sample;
+    }
   };
 
   class CapturePolicy {
     using Time = std::chrono::steady_clock::time_point;
     Time hold_until_ {};
+    Time next_recheck_ {};
     bool wgc_failed_ = false;
     bool dda_failed_ = false;
     bool normal_ = true;
@@ -36,6 +59,16 @@ namespace vibe::host_daemon {
   public:
     void wgc_failed() noexcept { wgc_failed_ = true; }
     void dda_failed() noexcept { dda_failed_ = true; }
+
+    // A repair received on a silent desktop may otherwise just encode the
+    // same stale texture. Never recycle on normal idle ticks or fresh frames.
+    bool recheck_idle(const StreamCaptureOptions &options, bool duplicate,
+                      bool masked, Time now) noexcept {
+      if (!options.recheck_idle_source || !duplicate || !normal_ || masked || now < next_recheck_)
+        return false;
+      next_recheck_ = now + std::chrono::seconds(5);
+      return true;
+    }
 
     // A switch changes sources even if the selected API itself stays DDA.
     // The owner invalidates all old frame storage on a desktop change.

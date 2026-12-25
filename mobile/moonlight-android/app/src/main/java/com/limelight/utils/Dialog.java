@@ -50,12 +50,17 @@ public class Dialog implements Runnable {
         }
     }
 
-    public static void closeDialogs() {
+    // Android can stop the device list after the stream has shown its
+    // failure dialog. Only dismiss windows owned by the departing Activity.
+    public static void closeDialogs(Activity owner) {
         synchronized (rundownDialogs) {
-            for (Dialog d : rundownDialogs) {
-                safeDismiss(d.alert);
+            for (int i = rundownDialogs.size() - 1; i >= 0; --i) {
+                Dialog d = rundownDialogs.get(i);
+                if (d.activity == owner) {
+                    rundownDialogs.remove(i);
+                    safeDismiss(d.alert);
+                }
             }
-            rundownDialogs.clear();
         }
     }
 

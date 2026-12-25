@@ -61,8 +61,7 @@ namespace vibe::host_daemon {
       return true;
     }
 
-    bool apply_virtual_display_mode(const wchar_t *name, uint32_t w, uint32_t h,
-                                    uint32_t target_hz, bool persist_registry) {
+    bool apply_virtual_display_mode(const wchar_t *name, uint32_t w, uint32_t h, uint32_t target_hz) {
       if (name == nullptr || name[0] == L'\0') return false;
       std::vector<uint32_t> freqs;
       for (DWORD idx = 0; idx < 256U; ++idx) {
@@ -74,18 +73,18 @@ namespace vibe::host_daemon {
         }
       }
       const uint32_t chosen_hz = select_best_virtual_mode_frequency(target_hz, freqs.data(), freqs.size());
-      const DWORD flags = persist_registry ? CDS_UPDATEREGISTRY : 0U;
+      // A session mode must not persist in Windows' saved display configuration.
       DEVMODEW desired {};
       desired.dmSize = sizeof(desired);
       desired.dmFields = DM_PELSWIDTH | DM_PELSHEIGHT | DM_DISPLAYFREQUENCY;
       desired.dmPelsWidth = w;
       desired.dmPelsHeight = h;
       desired.dmDisplayFrequency = chosen_hz;
-      if (ChangeDisplaySettingsExW(name, &desired, nullptr, flags, nullptr) == DISP_CHANGE_SUCCESSFUL) {
+      if (ChangeDisplaySettingsExW(name, &desired, nullptr, 0, nullptr) == DISP_CHANGE_SUCCESSFUL) {
         return true;
       }
       desired.dmFields = DM_PELSWIDTH | DM_PELSHEIGHT;
-      return ChangeDisplaySettingsExW(name, &desired, nullptr, flags, nullptr) == DISP_CHANGE_SUCCESSFUL;
+      return ChangeDisplaySettingsExW(name, &desired, nullptr, 0, nullptr) == DISP_CHANGE_SUCCESSFUL;
     }
 
     bool matches(const DISPLAYCONFIG_PATH_INFO &route, const Target &target) {
@@ -143,12 +142,28 @@ namespace vibe::host_daemon {
       }
     };
 
-    std::wstring display_name(const Target &target, bool *absent = nullptr) {
+    std::wstring display_name(const Target &target, bool *absent = nullptr, bool *sole = nullptr,
+                              bool *cloned = nullptr) {
       if (absent) *absent = false;
+      if (sole) *sole = false;
+      if (cloned) *cloned = false;
       Topology current;
       if (!current.snapshot()) return {};
       for (const auto &route : current.paths) {
         if (!matches(route, target)) continue;
+        // Clones can share a GDI source while driving multiple physical targets.
+        if (sole) *sole = current.paths.size() == 1;
+        if (cloned) {
+          const auto &src = route.sourceInfo;
+          for (const auto &other : current.paths) {
+            const auto &peer = other.sourceInfo;
+            if (&other != &route && src.id == peer.id && src.adapterId.HighPart == peer.adapterId.HighPart &&
+                src.adapterId.LowPart == peer.adapterId.LowPart) {
+              *cloned = true;
+              break;
+            }
+          }
+        }
         DISPLAYCONFIG_SOURCE_DEVICE_NAME name {};
         name.header.type = DISPLAYCONFIG_DEVICE_INFO_GET_SOURCE_NAME;
         name.header.size = sizeof(name);
@@ -209,7 +224,7 @@ namespace vibe::host_daemon {
         SetDisplayConfig(0, nullptr, 0, nullptr, SDC_APPLY | SDC_USE_DATABASE_CURRENT);
       }
     }
-    bool create(uint32_t w, uint32_t h, uint32_t fps, bool exclusive,
+    bool create(uint32_t w, uint32_t h, uint32_t fps, bool exclusive, bool require_private,
                 std::wstring &name, StreamViewport &area, const std::function<bool()> &still_active,
                 const std::array<uint8_t, 16> *preferred_guid) {
       if (exclusive && !original.snapshot()) return false;
@@ -254,7 +269,18 @@ namespace vibe::host_daemon {
       for (int i = 0; i < 40; ++i) {
         if (still_active && !still_active()) return false;
         if (i % 8 == 0) control(0x888);
-        name = display_name(target);
+        bool sole = false, cloned = false;
+        name = display_name(target, nullptr, &sole, &cloned);
+        // A cloned physical display shares this GDI source. Split the paths
+        // before touching its mode, then resolve the new source name again.
+        if (cloned) {
+          if (exclusive && !isolated) {
+            if (!original.isolate(target)) return false;
+            isolated = true;
+          }
+          std::this_thread::sleep_for(std::chrono::milliseconds(50));
+          continue;
+        }
         uint32_t cur_hz = 0U;
         bool have_mode = !name.empty() && display_mode(name.c_str(), area, &cur_hz);
         if (have_mode) {
@@ -266,7 +292,7 @@ namespace vibe::host_daemon {
           // reconnects or switches resolution/refresh rate; explicitly apply the new mode.
           if ((!size_ok || (!rate_ok && attempts == 0)) && attempts < 3) {
             ++attempts;
-            (void) apply_virtual_display_mode(name.c_str(), w, h, target_hz, !isolated);
+            (void) apply_virtual_display_mode(name.c_str(), w, h, target_hz);
             have_mode = display_mode(name.c_str(), area, &cur_hz);
           }
         }
@@ -276,7 +302,8 @@ namespace vibe::host_daemon {
             isolated = true;
             continue; // Re-read the GDI name and origin after the switch.
           }
-          if (isolated && (area.x || area.y || GetSystemMetrics(SM_CMONITORS) != 1)) {
+          if (isolated && (area.x || area.y || GetSystemMetrics(SM_CMONITORS) != 1 ||
+                           (require_private && !sole))) {
             std::this_thread::sleep_for(std::chrono::milliseconds(50));
             continue;
           }
@@ -347,7 +374,8 @@ namespace vibe::host_daemon {
 
   bool HostSessionDisplay::capture_ready() const {
 #if defined(_WIN32)
-    return !driver_ || !driver_->guard.suspended();
+    return driver_ ? !driver_->guard.suspended() && (!force_virtual_ || driver_->isolated)
+                   : !force_virtual_;
 #else
     return true;
 #endif
@@ -355,19 +383,37 @@ namespace vibe::host_daemon {
 
   bool HostSessionDisplay::is_exclusive() const {
 #if defined(_WIN32)
-    return driver_ && driver_->isolated;
+    return driver_ && driver_->isolated && (!force_virtual_ || !driver_->guard.suspended());
 #else
     return false;
 #endif
   }
 
+  void HostSessionDisplay::revalidate_after_resume() noexcept {
+#if defined(_WIN32)
+    if (!driver_) return;
+    driver_->next_check = {};
+    // Windows can reuse the same GDI name for a different target after wake.
+    if (force_virtual_) driver_->guard.revalidate(std::chrono::steady_clock::now());
+#endif
+  }
+
   void HostSessionDisplay::keep_alive() noexcept {
 #if defined(_WIN32)
-    if (driver_ && std::chrono::steady_clock::now() >= driver_->next_check) {
-      driver_->next_check = std::chrono::steady_clock::now() + std::chrono::milliseconds(500);
+    const auto now = std::chrono::steady_clock::now();
+    if (driver_ && now >= driver_->next_check) {
+      driver_->next_check = now + std::chrono::milliseconds(500);
       (void) driver_->control(0x888);
-      if (force_virtual_ && driver_->isolated && GetSystemMetrics(SM_CMONITORS) > 1) {
-        (void) driver_->original.isolate(driver_->target);
+      if (force_virtual_ && driver_->isolated) {
+        // A lone physical monitor can replace a sleeping virtual target. Make
+        // the held-display loop run configure() again until it proves recovery.
+        bool absent = false, sole = false;
+        const auto name = display_name(driver_->target, &absent, &sole);
+        if (name != device_ || !sole || GetSystemMetrics(SM_CMONITORS) != 1) {
+          using O = VirtualDisplayGuard::Observation;
+          if (!name.empty() && !sole) (void)driver_->original.isolate(driver_->target);
+          driver_->guard.observe(absent ? O::Absent : O::Reconfiguring, now);
+        }
       }
     }
 #endif
@@ -402,16 +448,32 @@ namespace vibe::host_daemon {
       force_virtual_ = force_virtual;
     }
 #endif
-    const bool same_output = w == requested_w_ && h == requested_h_ && requested_mode_ == requested &&
-                             force_virtual_ == force_virtual;
+    bool same_output = w == requested_w_ && h == requested_h_ && requested_mode_ == requested &&
+                       force_virtual_ == force_virtual;
+    bool defer_rate_change = false;
 #if defined(_WIN32)
+    if (same_output && force_virtual && !driver_) {
+      if (fps == requested_fps_ && std::chrono::steady_clock::now() < retry_private_after_) return false;
+      same_output = false;
+    }
     if (same_output && driver_ && fps != requested_fps_ && fps >= 15 && fps <= 240 &&
-        (!still_active || still_active()) && display_name(driver_->target) == device_) {
+        (!still_active || still_active())) {
+      // A rate change arriving during resume must not bypass the missing-target
+      // grace period, or apply a mode to a newly restored physical monitor.
+      defer_rate_change = force_virtual && driver_->guard.suspended();
+      bool sole = false, cloned = false;
+      const bool attached = !defer_rate_change && display_name(driver_->target, nullptr, &sole, &cloned) == device_
+                            && !cloned;
+      if (force_virtual && !defer_rate_change && (!attached || !sole || GetSystemMetrics(SM_CMONITORS) != 1)) {
+        revalidate_after_resume();
+        defer_rate_change = true;
+      }
       const auto mhz = limit_virtual_display_millihertz(fps, h, windows_build_number());
       const auto hz = std::max(15U, (mhz+500U)/1000U);
       StreamViewport current {};
       uint32_t active_hz = 0;
-      if (display_mode(device_.c_str(),current,&active_hz) && current.width == int(w) && current.height == int(h)) {
+      if (attached && !defer_rate_change && display_mode(device_.c_str(),current,&active_hz) &&
+          current.width == int(w) && current.height == int(h)) {
         // Rounding 143.98 to 144 or a driver cap must not unplug the monitor.
         if (active_hz+1U >= hz && active_hz <= hz+1U) {
           requested_fps_ = fps;
@@ -435,7 +497,7 @@ namespace vibe::host_daemon {
       }
     }
 #endif
-    if (same_output && (!driver_ || fps == requested_fps_)) {
+    if (same_output && (!driver_ || fps == requested_fps_ || defer_rate_change)) {
       // Aspect fitting is a capture/input operation, not a monitor change.
       const bool refit = stretch_ != stretch;
       stretch_ = stretch;
@@ -445,16 +507,19 @@ namespace vibe::host_daemon {
       if (driver_ && now >= driver_->next_check) {
         driver_->next_check = now + std::chrono::milliseconds(500);
         driver_->control(0x888);
-        bool absent = false;
-        auto name = display_name(driver_->target, &absent);
+        bool absent = false, sole = false;
+        auto name = display_name(driver_->target, &absent, &sole);
         using Observation = VirtualDisplayGuard::Observation;
         using Action = VirtualDisplayGuard::Action;
-        auto state = absent ? Observation::Absent : Observation::Unavailable;
+        auto state = absent ? Observation::Absent :
+                     force_virtual ? Observation::Reconfiguring : Observation::Unavailable;
         auto area = area_;
         if (!name.empty()) {
-          if (driver_->isolated && GetSystemMetrics(SM_CMONITORS) != 1) {
+          const int monitors = driver_->isolated ? GetSystemMetrics(SM_CMONITORS) : 1;
+          if (driver_->isolated && (monitors != 1 || (force_virtual && !sole))) {
             (void)driver_->original.isolate(driver_->target);
-            state = Observation::Reconfiguring;
+            state = force_virtual && (!sole || monitors > 1)
+                      ? Observation::IsolationFailed : Observation::Reconfiguring;
           } else if (name == device_ && !driver_->guard.suspended()) {
             state = Observation::Present;
           } else if (display_mode(name.c_str(),area) &&
@@ -515,11 +580,19 @@ namespace vibe::host_daemon {
         requested, area_.width, area_.height, int(w), int(h)) == DisplayMode::Exclusive;
       StreamViewport virtual_area {};
       std::wstring name;
-      if (driver->create(w, h, fps, mode == DisplayMode::Exclusive, name, virtual_area, still_active, preferred_guid)) {
+      if (driver->create(w, h, fps, mode == DisplayMode::Exclusive, force_virtual,
+                         name, virtual_area, still_active, preferred_guid)) {
         device_ = name;
         area_ = virtual_area;
         driver_ = std::move(driver);
       }
+    }
+    if (force_virtual && !driver_) {
+      // A failed private target must never become a cached physical mirror.
+      // Retry without sleeping so unlock and cancellation remain immediate.
+      area_ = {};
+      retry_private_after_ = std::chrono::steady_clock::now() + std::chrono::seconds(2);
+      return false;
     }
     area_.fit(int(w), int(h), stretch);
     scale_ = std::make_unique<HostDisplayScale>(device_, is_virtual());

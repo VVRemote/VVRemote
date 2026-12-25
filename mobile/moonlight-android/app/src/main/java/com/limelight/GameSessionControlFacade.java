@@ -347,7 +347,7 @@ final class GameSessionControlFacade {
         }
 
         VibeProgressDialog.dismissFor(game);
-        Dialog.closeDialogs();
+        Dialog.closeDialogs(game);
         teardownStreamSession(true);
     }
 

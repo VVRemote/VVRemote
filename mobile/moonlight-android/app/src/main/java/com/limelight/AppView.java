@@ -370,7 +370,7 @@ public class AppView extends AppCompatActivity implements AdapterFragmentCallbac
         super.onDestroy();
 
         VibeProgressDialog.dismissFor(this);
-        Dialog.closeDialogs();
+        Dialog.closeDialogs(this);
 
         serviceBinder.unbind(this);
         managerBinder = null;

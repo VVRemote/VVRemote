@@ -123,6 +123,7 @@ namespace vibe::coordinator {
     }
 
     void unlock_privacy_screen_from_host() noexcept;
+    void restore_default_display_from_host() noexcept;
 
     [[nodiscard]] bool is_privacy_screen_locked() const noexcept {
       return privacy_curtain_.is_privacy_screen_locked();
@@ -223,6 +224,7 @@ namespace vibe::coordinator {
     ~VspHostCoordinator();
 
     void stop_under_lifecycle_lock() noexcept;
+    void clear_privacy_lock_locked() noexcept;
     void sync_win32_secure_desktop_broker_gate() noexcept;
     void sync_gateway_port_mapper_for_port(uint16_t udp_port) noexcept;
     void reconcile_client_identity_and_curtain_locked(uint32_t &inout_live_perms, uint64_t now_us) noexcept;

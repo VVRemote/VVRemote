@@ -84,6 +84,7 @@ public final class VibeSessionCoordinator {
     private volatile boolean selfLoopbackAborted = false;
     private volatile boolean hostPrivacyCurtainEnabled;
     private volatile boolean hostPrivacyScreenEnabled;
+    private volatile long confirmedPrivacyLock;
     private volatile int hostAudioOutputMode;
 
     private volatile String activeServerEndpoint = "";
@@ -304,7 +305,7 @@ public final class VibeSessionCoordinator {
                             ? prefConfig.routeProfile.resolveConnected(activity, handle, hostMode, initial)
                             : initial.resolveHostMode(hostMode, prefConfig.followHostResolution, prefConfig.followHostFrameRate);
                     videoPlan.bind(handle, profile);
-                    syncHostPrivacyScreenFromPackedMode(hostMode);
+                    syncHostPrivacyScreenFromPackedMode(hostMode, handle);
                 }
                 long staleHandleToClose = 0L;
                 synchronized (lifecycleLock) {
@@ -454,8 +455,28 @@ public final class VibeSessionCoordinator {
     }
 
     public void syncHostPrivacyScreenFromPackedMode(long hostMode) {
+        syncHostPrivacyScreenFromPackedMode(hostMode, activeVspClientHandle);
+    }
+    private void syncHostPrivacyScreenFromPackedMode(long hostMode, long handle) {
         privacyAvailable = (hostMode & (1L << 49)) == 0L;
         this.hostPrivacyScreenEnabled = (hostMode & (1L << 48)) != 0L;
+        confirmedPrivacyLock = hostPrivacyScreenEnabled && privacyAvailable ? handle : 0;
+    }
+
+    public boolean canReleaseStartupPrivacy(long handle) {
+        return handle > 0 && handle == confirmedPrivacyLock && handle == activeVspClientHandle
+                && hostPrivacyScreenEnabled && privacyAvailable && !isClosed() && !isReconnecting();
+    }
+
+    public boolean releaseStartupPrivacy(long handle) {
+        if (!canReleaseStartupPrivacy(handle) || VibeQuicNativeBridge.setHostPrivacyScreen(handle, false, false) != 0) return false;
+        synchronized (lifecycleLock) {
+            if (!canReleaseStartupPrivacy(handle)) return false;
+            confirmedPrivacyLock = 0L;
+            prefConfig.enableHostPrivacyScreen = hostPrivacyScreenEnabled = false;
+            prefConfig.enableHostPrivacyCurtain = hostPrivacyCurtainEnabled = false;
+            return true;
+        }
     }
     public boolean isPrivacyAvailable() { return privacyAvailable; }
     public boolean isHostPrivacyScreenEnabled() { return hostPrivacyScreenEnabled; }

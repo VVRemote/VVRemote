@@ -1,29 +1,8 @@
 /**
  * @file src/platform/windows/win32_privacy_curtain.h
- * @brief Clean-room C++23 Host Physical Privacy Curtain (`WDA_EXCLUDEFROMCAPTURE = 0x00000011`)
- *        with 4 Independent Instant Off-Switches & Multi-Layer Self-Loopback Anti-Avalanche Guard (< 440 lines).
- *
- * Architectural & Safety Design ("防窥幕布快捷关闭" + Anti-Avalanche Interlock):
- *  - **Physical Blackout Without Capture Blackout**: On Windows 10 2004+, a click-through topmost
- *    popup (`WS_POPUP`, `WS_EX_TOPMOST | WS_EX_LAYERED | WS_EX_TRANSPARENT | WS_EX_TOOLWINDOW |
- *    WS_EX_NOACTIVATE`) with `SetWindowDisplayAffinity(hwnd, WDA_EXCLUDEFROMCAPTURE)` renders an
- *    opaque black curtain on physical monitors while DWM omits the curtain from DXGI Desktop
- *    Duplication and Windows.Graphics.Capture frames. If `SetWindowDisplayAffinity` fails on an
- *    older OS build, the window is NEVER shown so the remote stream can never be blacked out.
- *  - **4 Independent Instant Off-Switches**:
- *    1. **Client Quick-Sidebar Toggle (`VSP_NOTICE_SET_PRIVACY_CURTAIN = 7`)**: `< 1 RTT` live toggle
- *       via `apply_client_quick_toggle(enabled)`.
- *    2. **Host Local Emergency Hotkey (`Ctrl + Alt + Shift + P`)**: Registered via `RegisterHotKey`
- *       (`MOD_CONTROL | MOD_ALT | MOD_SHIFT | MOD_NOREPEAT`, `'P'`); `WM_HOTKEY` immediately hides
- *       the curtain and latches `local_hotkey_override_off_` until explicitly re-armed.
- *    3. **Host Config & Web UI Live Quick-Off (`POST /api/vsp/easytier/privacy-curtain`)**: Instant
- *       out-of-band toggle via `apply_host_ui_toggle(enabled)`.
- *    4. **Fail-Safe Auto-Dismiss**: Unconditionally tears down the curtain on graceful `CLIENT_TEARDOWN`,
- *       unexpected cellular/tunnel drop (`on_session_ended()`), `VspHostCoordinator::stop()`, or destructor.
- *  - **Multi-Layer Self-Loopback Anti-Avalanche Guard**:
- *    Rejects sessions and refuses curtain activation whenever `client_ed25519_pubkey == host_ed25519_pubkey`
- *    or `client_tag == host_uuid` / `loopback-self`, preventing infinite mirror-in-mirror encode storms
- *    and local self-blackout lockouts.
+ * @brief Privacy curtain policy. Only the window thread can report a successful show.
+ *        An explicit privacy lock survives a disconnect until the host or an authorized
+ *        controller releases it. Ordinary curtains follow the session's grace period.
  */
 #pragma once
 
@@ -108,6 +87,13 @@ namespace platf::privacy_curtain {
   inline constexpr uint32_t kEmergencyHotkeyModNoRepeat = 0x4000U;
   inline constexpr uint32_t kEmergencyHotkeyVkP = 0x50U;  // 'P' -> Ctrl + Alt + Shift + P
 
+}  // namespace platf::privacy_curtain
+
+#ifdef _WIN32
+  #include "win32_curtain_overlay.h"
+#endif
+
+namespace platf::privacy_curtain {
   enum class CurtainTransitionSource : uint8_t {
     InitialConfig = 0,
     ClientQuickSidebar = 1,
@@ -271,18 +257,18 @@ namespace platf::privacy_curtain {
       std::function<void()> cb;
       {
         std::lock_guard<std::mutex> lk(mutex_);
-        local_hotkey_latched_off_.store(true, std::memory_order_release);
-        privacy_screen_locked_.store(false, std::memory_order_release);
-        grace_hold_active_.store(false, std::memory_order_release);
-        has_client_override_ = true;
-        client_requested_override_ = false;
         ++emergency_hotkey_dismiss_count_;
-        reconcile_locked(CurtainTransitionSource::HostEmergencyHotkey);
+        latch_off_locked(CurtainTransitionSource::HostEmergencyHotkey);
         cb = on_emergency_hotkey_cb_;
       }
       if (cb) {
         cb();
       }
+    }
+
+    void restore_from_host() noexcept {
+      std::lock_guard<std::mutex> lk(mutex_);
+      latch_off_locked(CurtainTransitionSource::HostWebUiOrConfig);
     }
 
     /// Off-Switch 3: Web UI Quick-Off button (`POST /api/vsp/easytier/privacy-curtain`).
@@ -316,6 +302,10 @@ namespace platf::privacy_curtain {
       return configured_enabled_.load(std::memory_order_acquire);
     }
 
+    [[nodiscard]] bool is_curtain_requested() const noexcept {
+      return curtain_requested_.load(std::memory_order_acquire);
+    }
+
     [[nodiscard]] bool is_curtain_visible() const noexcept {
       return curtain_visible_.load(std::memory_order_acquire);
     }
@@ -338,6 +328,15 @@ namespace platf::privacy_curtain {
     }
 
   private:
+    void latch_off_locked(CurtainTransitionSource src) noexcept {
+      local_hotkey_latched_off_.store(true, std::memory_order_release);
+      privacy_screen_locked_.store(false, std::memory_order_release);
+      grace_hold_active_.store(false, std::memory_order_release);
+      has_client_override_ = true;
+      client_requested_override_ = false;
+      reconcile_locked(src);
+    }
+
     void reconcile_locked(CurtainTransitionSource src) noexcept {
       last_source_.store(src, std::memory_order_release);
       const bool locked = privacy_screen_locked_.load(std::memory_order_relaxed);
@@ -354,24 +353,18 @@ namespace platf::privacy_curtain {
         !local_hotkey_latched_off_.load(std::memory_order_relaxed) &&
         desired_by_policy;
 
-      const bool prev = curtain_visible_.exchange(should_show, std::memory_order_acq_rel);
+      const bool prev = curtain_requested_.exchange(should_show, std::memory_order_acq_rel);
       if (prev != should_show) {
         sync_os_overlay_window_locked(should_show);
       }
     }
 
     void sync_os_overlay_window_locked(bool show) noexcept {
-#ifdef _WIN32
-      if (show) {
-        ensure_win32_worker_locked();
-        if (worker_tid_ != 0) {
-          PostThreadMessageW(worker_tid_, WM_APP + 1, 1, 0);
-        }
-      } else if (worker_tid_ != 0) {
-        PostThreadMessageW(worker_tid_, WM_APP + 1, 0, 0);
-      }
+#if defined(_WIN32) && !defined(VIBE_TEST_CURTAIN_POLICY_ONLY)
+      if (show) ensure_win32_worker_locked();
+      if (worker_tid_) PostThreadMessageW(worker_tid_, CurtainOverlay::kApply, 0, 0);
 #else
-      (void) show;
+      curtain_visible_.store(show, std::memory_order_release);
 #endif
     }
 
@@ -394,28 +387,6 @@ namespace platf::privacy_curtain {
     }
 
 #ifdef _WIN32
-    static LRESULT CALLBACK curtain_wnd_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) noexcept {
-      if (msg == WM_DISPLAYCHANGE) {
-        SetWindowPos(
-          hwnd,
-          HWND_TOPMOST,
-          GetSystemMetrics(SM_XVIRTUALSCREEN),
-          GetSystemMetrics(SM_YVIRTUALSCREEN),
-          GetSystemMetrics(SM_CXVIRTUALSCREEN),
-          GetSystemMetrics(SM_CYVIRTUALSCREEN),
-          SWP_NOACTIVATE
-        );
-        return 0;
-      }
-      if (msg == WM_ERASEBKGND) {
-        RECT rc {};
-        GetClientRect(hwnd, &rc);
-        FillRect(reinterpret_cast<HDC>(wp), &rc, static_cast<HBRUSH>(GetStockObject(BLACK_BRUSH)));
-        return 1;
-      }
-      return DefWindowProcW(hwnd, msg, wp, lp);
-    }
-
     void ensure_win32_worker_locked() noexcept {
       if (worker_thread_.joinable()) {
         return;
@@ -429,95 +400,8 @@ namespace platf::privacy_curtain {
         PeekMessageW(&init_msg, nullptr, WM_USER, WM_USER, PM_NOREMOVE);
         ready.set_value(GetCurrentThreadId());
 
-        static constexpr wchar_t kClassName[] = L"VibepolloPrivacyCurtainV1";
-        WNDCLASSEXW wc {};
-        wc.cbSize = sizeof(wc);
-        wc.lpfnWndProc = &HostPrivacyCurtainController::curtain_wnd_proc;
-        wc.hInstance = GetModuleHandleW(nullptr);
-        wc.hbrBackground = static_cast<HBRUSH>(GetStockObject(BLACK_BRUSH));
-        wc.lpszClassName = kClassName;
-        (void) RegisterClassExW(&wc);
-
-        constexpr int kHotkeyId = 0x5650;
-        const bool hotkey_ok = RegisterHotKey(
-          nullptr,
-          kHotkeyId,
-          kEmergencyHotkeyModifiers | kEmergencyHotkeyModNoRepeat,
-          kEmergencyHotkeyVkP
-        ) != FALSE;
-
-        HWND hwnd = nullptr;
-        auto destroy_curtain_hwnd = [&]() noexcept {
-          if (hwnd != nullptr) {
-            ShowWindow(hwnd, SW_HIDE);
-            DestroyWindow(hwnd);
-            hwnd = nullptr;
-          }
-        };
-
-        MSG msg {};
-        while (GetMessageW(&msg, nullptr, 0, 0) > 0) {
-          if (msg.message == WM_HOTKEY && msg.wParam == static_cast<WPARAM>(kHotkeyId)) {
-            destroy_curtain_hwnd();
-            trigger_local_emergency_hotkey_dismiss();
-            continue;
-          }
-          if (msg.message == WM_APP + 1) {
-            if (msg.wParam != 0) {
-              if (!query_nt_wda_exclude_from_capture_supported()) {
-                destroy_curtain_hwnd();
-                curtain_visible_.store(false, std::memory_order_release);
-                continue;
-              }
-              if (hwnd == nullptr) {
-                hwnd = CreateWindowExW(
-                  WS_EX_TOPMOST | WS_EX_LAYERED | WS_EX_TRANSPARENT | WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE,
-                  kClassName,
-                  L"",
-                  WS_POPUP,
-                  GetSystemMetrics(SM_XVIRTUALSCREEN),
-                  GetSystemMetrics(SM_YVIRTUALSCREEN),
-                  GetSystemMetrics(SM_CXVIRTUALSCREEN),
-                  GetSystemMetrics(SM_CYVIRTUALSCREEN),
-                  nullptr,
-                  nullptr,
-                  GetModuleHandleW(nullptr),
-                  nullptr
-                );
-                if (hwnd != nullptr) {
-                  SetLayeredWindowAttributes(hwnd, 0, 255, LWA_ALPHA);
-                  // Fail-safe: NEVER display the black popup unless `WDA_EXCLUDEFROMCAPTURE` succeeds!
-                  if (!SetWindowDisplayAffinity(hwnd, kWdaExcludeFromCapture)) {
-                    DestroyWindow(hwnd);
-                    hwnd = nullptr;
-                    curtain_visible_.store(false, std::memory_order_release);
-                  }
-                }
-              }
-              if (hwnd != nullptr) {
-                SetWindowPos(
-                  hwnd,
-                  HWND_TOPMOST,
-                  GetSystemMetrics(SM_XVIRTUALSCREEN),
-                  GetSystemMetrics(SM_YVIRTUALSCREEN),
-                  GetSystemMetrics(SM_CXVIRTUALSCREEN),
-                  GetSystemMetrics(SM_CYVIRTUALSCREEN),
-                  SWP_NOACTIVATE | SWP_SHOWWINDOW
-                );
-              }
-            } else {
-              destroy_curtain_hwnd();
-            }
-            continue;
-          }
-          TranslateMessage(&msg);
-          DispatchMessageW(&msg);
-        }
-
-        if (hotkey_ok) {
-          UnregisterHotKey(nullptr, kHotkeyId);
-        }
-        destroy_curtain_hwnd();
+        CurtainOverlay overlay(curtain_requested_, curtain_visible_);
+        overlay.run([this] { trigger_local_emergency_hotkey_dismiss(); });
       });
       worker_tid_ = thread_id.get();
     }
@@ -531,6 +415,7 @@ namespace platf::privacy_curtain {
     std::atomic<bool> session_active_ {false};
     std::atomic<bool> grace_hold_active_ {false};
     std::atomic<bool> privacy_screen_locked_ {false};
+    std::atomic<bool> curtain_requested_ {false};
     std::atomic<bool> curtain_visible_ {false};
     std::atomic<bool> self_loopback_blocked_ {false};
     std::atomic<bool> local_hotkey_latched_off_ {false};

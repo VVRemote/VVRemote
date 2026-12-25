@@ -489,7 +489,7 @@ namespace vibe::host_daemon {
     }
 
     nlohmann::json recover_virtual_display(const std::string &mode) override {
-      vibe::coordinator::VspHostCoordinator::instance().vdd_lifecycle().force_teardown_all();
+      vibe::coordinator::VspHostCoordinator::instance().restore_default_display_from_host();
       return {{"recovered", true}, {"mode", mode}, {"timestamp_sec", unix_now_sec()}};
     }
 

@@ -97,6 +97,7 @@ namespace vibe::host_daemon {
     uint32_t dupl_h = 0;
     bool dxgi_unavailable = false;
     bool have_snapshot = false;
+    bool masked_content = false;
     std::array<GdiSurface, 2> gdi;
     unsigned next_gdi = 0;
     D3D11Damage damage;
@@ -124,7 +125,7 @@ namespace vibe::host_daemon {
       if (!_wcsicmp(name, L"Winlogon") || !_wcsicmp(name, L"SAD")) return DesktopState::System;
       return DesktopState::Inaccessible;
     }
-    std::chrono::steady_clock::time_point waiting_since {};
+    DdaStartup startup;
 
     void reset_dxgi() noexcept {
       wgc.close();
@@ -134,7 +135,8 @@ namespace vibe::host_daemon {
       sdr = {};
       pending_reset = true;
       have_snapshot = false;
-      waiting_since = {};
+      masked_content = false;
+      startup = {};
       damage = {};
       reuse = {};
       gpu_cache.Reset();
@@ -308,23 +310,22 @@ namespace vibe::host_daemon {
       return static_cast<uint32_t>((changed * 1000 + area - 1) / area);
     }
 
+    bool wait_for_desktop(CapturedDesktopFrame &out) {
+      const auto action = startup.pending(std::chrono::steady_clock::now(), !out.gdi_bgra.empty());
+      // A due sample falls through to the ordinary-desktop-only GDI path.
+      out.is_duplicate_idle = action != DdaStartup::Action::Sample;
+      return action == DdaStartup::Action::Reuse;
+    }
+
     bool capture_dxgi(uint32_t display_index, CapturedDesktopFrame &out_frame, bool gpu, uint32_t wait_ms) {
       if (!ensure_dxgi_duplicator(display_index)) return false;
       DXGI_OUTDUPL_FRAME_INFO fi {};
       Microsoft::WRL::ComPtr<IDXGIResource> res;
       const HRESULT hr = dupl->AcquireNextFrame(wait_ms, &fi, &res);
       if (hr == DXGI_ERROR_WAIT_TIMEOUT) {
-        // No desktop update. A timeout is not a reason to invoke BitBlt.
+        if (!have_snapshot) return wait_for_desktop(out_frame);
+        // After a real present, silence is normal. Never sample a static GPU frame.
         out_frame.is_duplicate_idle = true;
-        if (!have_snapshot) {
-          // Some virtual outputs do not present until the first redraw.
-          // Prime a static stream with a GDI snapshot, then keep polling DXGI.
-          const auto now = std::chrono::steady_clock::now();
-          if (waiting_since == std::chrono::steady_clock::time_point {}) waiting_since = now;
-          if (!out_frame.gdi_bgra.empty()) return true;
-          if (now - waiting_since >= std::chrono::milliseconds(40)) out_frame.is_duplicate_idle = false;
-          return false;
-        }
         if (!gpu && gpu_cache && out_frame.gpu_bgra) {
           if (!readback(gpu_cache.Get(), out_frame)) return false;
           out_frame.backend_name = backend_label = "dxgi-dd";
@@ -340,7 +341,10 @@ namespace vibe::host_daemon {
         IDXGIOutputDuplication *dup;
         ~Release() { dup->ReleaseFrame(); }
       } release {dupl.Get()};
-      const bool pointer_only = fi.LastPresentTime.QuadPart == 0 && have_snapshot;
+      const bool pointer_only = fi.LastPresentTime.QuadPart == 0;
+      if (!pointer_only || fi.ProtectedContentMaskedOut) masked_content = fi.ProtectedContentMaskedOut != FALSE;
+      // Cursor-only notifications do not certify the initial desktop contents.
+      if (pointer_only && !have_snapshot) return wait_for_desktop(out_frame);
       if (pointer_only && !previous.composite_cursor && (gpu_cache || !out_frame.bgra_pixels.empty()) &&
           gpu == (out_frame.gpu_bgra != nullptr)) {
         out_frame.is_duplicate_idle = true;
@@ -475,6 +479,9 @@ namespace vibe::host_daemon {
       } else if (!readback(texture, out_frame)) {
         return false;
       }
+      // Rebuild the client's entire base when leaving the provisional image,
+      // even if both sources use the same CPU encoder and dimensions.
+      if (!out_frame.gdi_bgra.empty()) pending_reset = true;
       have_snapshot = true;
       out_frame.gdi_bgra = {};
       out_frame.width = dupl_w;
@@ -542,6 +549,19 @@ namespace vibe::host_daemon {
       const int w = (viewport.width ? viewport.width : GetSystemMetrics(SM_CXSCREEN)) & ~1;
       const int h = (viewport.height ? viewport.height : GetSystemMetrics(SM_CYSCREEN)) & ~1;
       if (w <= 0 || h <= 0) return false;
+      if (borrow && !device_name.empty()) {
+        // BitBlt uses global desktop coordinates. A stale virtual rectangle
+        // may now point to a gap or a different monitor after a display switch.
+        MONITORINFOEXW mi {};
+        mi.cbSize = sizeof(mi);
+        const auto monitor = MonitorFromPoint({viewport.x, viewport.y}, MONITOR_DEFAULTTONULL);
+        if (!monitor || !GetMonitorInfoW(monitor, &mi) || device_name != mi.szDevice ||
+            mi.rcMonitor.left != viewport.x || mi.rcMonitor.top != viewport.y ||
+            mi.rcMonitor.right - viewport.x < w || mi.rcMonitor.bottom - viewport.y < h) {
+          out_frame.gdi_bgra = {};
+          return false;
+        }
+      }
       const auto *pixels = gdi[next_gdi].capture(viewport.x, viewport.y, w, h, previous.composite_cursor);
       if (!pixels) return false;
       const auto bytes = static_cast<std::size_t>(w) * h * 4U;
@@ -565,6 +585,8 @@ namespace vibe::host_daemon {
       out_frame.backend_name = backend_label = "win32-gdi";
       out_frame.gpu_bgra = nullptr;
       if (borrow) {
+        if (have_snapshot) pending_reset = true;
+        have_snapshot = false;
         out_frame.gdi_bgra = {pixels, bytes};
       } else {
         out_frame.gdi_bgra = {};
@@ -787,7 +809,8 @@ namespace vibe::host_daemon {
     }
     if (options.preference != c.previous.preference) c.policy = {};
     c.previous = options;
-    const auto source = c.policy.select(state, options, std::chrono::steady_clock::now());
+    const auto now = std::chrono::steady_clock::now();
+    const auto source = c.policy.select(state, options, now);
     if (reconfigure || source != c.selected || state != c.desktop) c.transition(source, state, out);
     if (source == CaptureSource::Blocked) return false;
     out.experiments_used = 0;
@@ -817,7 +840,7 @@ namespace vibe::host_daemon {
     }
     // No GDI readback, previous frame, or synthetic substitute on an
     // inaccessible/system desktop. DDA must have succeeded independently.
-    if (!ok && !out.is_duplicate_idle && state == DesktopState::Ordinary) {
+    if (!ok && !out.is_duplicate_idle && !c.masked_content && state == DesktopState::Ordinary) {
       out.gpu_bgra = nullptr;
       out.regions.fail();
       out.moves.clear();
@@ -825,6 +848,12 @@ namespace vibe::host_daemon {
       ok = c.capture_win32_gdi(out, true);
     }
     if (!ok) return false;
+    if (c.policy.recheck_idle(options, out.is_duplicate_idle, c.masked_content, now)) {
+      // Leave the IDR armed. Reopen on the next paced slot, retaining the
+      // selected output, permission checks and transport sequence numbers.
+      c.transition(c.selected, state, out);
+      return false;
+    }
     if (out.is_duplicate_idle) out.changed_permille = 0;
     out.experiments = options.experiments;
     out.system_desktop = state == DesktopState::System;

@@ -175,6 +175,24 @@ int main() {
   for (int i=0;i<3;++i) CHECK(guard.observe(O::Absent,start+i*500ms) == A::Wait);
   CHECK(guard.observe(O::Absent,start+1500ms) == A::Recreate);
 
+  // A failed attempt to isolate a private display after wake suspends capture
+  // immediately. Do not churn monitors on temporary CCD errors or a short switch.
+  Guard privacy;
+  privacy.created(start);
+  CHECK(privacy.observe(O::IsolationFailed,start+500ms) == A::Wait);
+  CHECK(privacy.suspended());
+  for (int i=2;i<12;++i) CHECK(privacy.observe(O::Unavailable,start+i*500ms) == A::Wait);
+  CHECK(privacy.observe(O::Reconfiguring,start+6s) == A::Wait);
+  CHECK(privacy.observe(O::Present,start+6500ms) == A::Rebind);
+  CHECK(!privacy.suspended());
+  for (int i=0;i<3;++i) CHECK(privacy.observe(O::IsolationFailed,start+7s+i*500ms) == A::Wait);
+  CHECK(privacy.observe(O::IsolationFailed,start+8500ms) == A::Recreate);
+  privacy.revalidate(start+10s);
+  CHECK(privacy.suspended());
+  for (int i=0;i<6;++i) CHECK(privacy.observe(O::Absent,start+10s+i*500ms) == A::Wait);
+  CHECK(privacy.observe(O::Present,start+13s) == A::Rebind);
+  CHECK(!privacy.suspended());
+
   using Stage = stage::StageDisplayTransition;
   Stage status;
   stage::StagePreferences prefs;

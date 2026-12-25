@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <array>
+#include <chrono>
 #include <cmath>
 #include <cstdint>
 #include <functional>
@@ -108,6 +109,7 @@ namespace vibe::host_daemon {
                    const std::function<bool()> &still_active = {}, bool force_virtual = false,
                    const std::array<uint8_t, 16> *preferred_guid = nullptr);
     void keep_alive() noexcept;
+    void revalidate_after_resume() noexcept;
     void release() noexcept;
     const StreamViewport &viewport() const { return area_; }
     const std::wstring &device() const { return device_; }
@@ -129,6 +131,9 @@ namespace vibe::host_daemon {
     DisplayMode requested_mode_ = DisplayMode::Mirror;
     bool stretch_ = false;
     bool force_virtual_ = false;
+#if defined(_WIN32)
+    std::chrono::steady_clock::time_point retry_private_after_ {};
+#endif
     // Must be restored before removing a virtual target or resetting its mode.
     std::unique_ptr<HostDisplayScale> scale_;
   };

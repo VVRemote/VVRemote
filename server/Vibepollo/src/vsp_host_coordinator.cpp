@@ -47,7 +47,7 @@ namespace vibe::coordinator {
     };
     vdd_lifecycle_.set_driver_hooks(std::move(hooks));
     privacy_curtain_.set_on_emergency_hotkey_callback([this]() noexcept {
-      unlock_privacy_screen_from_host();
+      restore_default_display_from_host();
     });
   }
 
@@ -193,13 +193,6 @@ namespace vibe::coordinator {
     worker_stop_.store(true, std::memory_order_release);
     gateway_port_mapper_active_.store(false, std::memory_order_release);
     runtime_snapshot_.store(nullptr, std::memory_order_release);
-    client_connected_.store(false, std::memory_order_release);
-    active_client_perms_.store(0U, std::memory_order_release);
-    sync_win32_secure_desktop_broker_gate();
-    vibe::abr::set_session_dynamic_fec_active(false, 0);
-    privacy_curtain_.fail_safe_dismiss_all();
-    vdd_lifecycle_.force_teardown_all();
-
     std::thread worker_to_join;
     std::unique_ptr<vibe::bridge::VspSessionBridge> bridge_to_destroy;
     std::shared_ptr<vibe::quic::VspServerRuntime> runtime_to_stop;
@@ -212,6 +205,14 @@ namespace vibe::coordinator {
       tracked_client_ed25519_hex_.clear();
       had_connected_client_ = false;
     }
+    // A step already inside step_mutex_ can still publish the old client's
+    // lock and permissions. Only tear down after detaching that runtime.
+    client_connected_.store(false, std::memory_order_release);
+    active_client_perms_.store(0U, std::memory_order_release);
+    sync_win32_secure_desktop_broker_gate();
+    vibe::abr::set_session_dynamic_fec_active(false, 0);
+    privacy_curtain_.fail_safe_dismiss_all();
+    vdd_lifecycle_.force_teardown_all();
     if (worker_to_join.joinable()) worker_to_join.join();
     bridge_to_destroy.reset();
     if (runtime_to_stop) {
@@ -415,8 +416,25 @@ namespace vibe::coordinator {
   }
 
   void VspHostCoordinator::unlock_privacy_screen_from_host() noexcept {
+    std::lock_guard<std::mutex> lock(step_mutex_);
+    clear_privacy_lock_locked();
+  }
+
+  void VspHostCoordinator::restore_default_display_from_host() noexcept {
+    std::lock_guard<std::mutex> lock(step_mutex_);
+    clear_privacy_lock_locked();
+    if (!client_connected_.load(std::memory_order_acquire)) {
+      vdd_lifecycle_.force_teardown_all();
+    }
+    // During a live session the user's base mode may itself be exclusive.
+    // Mirror locally until the next launch, without changing saved preferences.
+    privacy_curtain_.restore_from_host();
+  }
+
+  void VspHostCoordinator::clear_privacy_lock_locked() noexcept {
     if (const auto rt = runtime_snapshot_.load(std::memory_order_acquire); rt != nullptr) {
       rt->clear_privacy_screen_lock();
+      while (rt->pop_privacy_curtain_event().has_value()) {}
     }
     privacy_curtain_.set_privacy_screen_locked(false);
     vdd_lifecycle_.set_privacy_screen_locked(false);

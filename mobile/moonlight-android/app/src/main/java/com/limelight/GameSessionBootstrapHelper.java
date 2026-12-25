@@ -565,61 +565,69 @@ final class GameSessionBootstrapHelper {
 
     private void awaitStandaloneVspConnectionAsync() {
         Thread waiter = new Thread(() -> {
-            VspFirstFrameWatch watch = new VspFirstFrameWatch(android.os.SystemClock.uptimeMillis());
-            while (!game.explicitExitRequested && !game.sessionTornDown && !game.isFinishing()) {
-                VibeSessionCoordinator coord = game.vibeSessionCoordinator;
-                if (coord == null || coord.isClosed()) return;
-                long handle = coord.getActiveVspClientHandle();
-                if (game.relayConsent.poll(handle)) watch.holdForRelay(android.os.SystemClock.uptimeMillis());
-                boolean attached = coord.currentSink() != null;
-                VspFirstFrameWatch.Action action = watch.poll(android.os.SystemClock.uptimeMillis(),
-                        handle, attached, game.decoderRenderer.hasRenderedFrame(), coord.isReconnecting());
-                if (coord.isClosed()) return;
-                if (action != VspFirstFrameWatch.Action.START_DECODER && handle != coord.getActiveVspClientHandle()) continue;
-                switch (action) {
-                    case START_DECODER:
-                        game.runOnUiThread(() -> startStandaloneDecoder(coord));
-                        break;
-                    case REPAIR:
-                        if (!game.decoderRenderer.hasRenderedFrame()) {
-                            game.runOnUiThread(() -> {
-                                if (game.connectionProgress != null && !coord.isClosed() && !game.displayTransition.creating())
-                                    game.connectionProgress.setMessage(game.getString(R.string.vibe_status_retry_video));
-                            });
-                            VibeQuicNativeBridge.nativeRequestVideoRepair(handle);
-                        }
-                        break;
-                    case READY:
-                        game.connectionStarted();
-                        return;
-                    case CONNECT_TIMEOUT:
-                    case FIRST_FRAME_TIMEOUT:
-                        if (game.connected || game.explicitExitRequested || game.sessionTornDown || game.isFinishing()) return;
-                        if (game.decoderRenderer.hasRenderedFrame() && handle > 0) continue;
-                        // A failed launch is terminal. Release the host before showing a dialog.
-                        VspStreamRoute route = VspStreamRoute.read(handle);
-                        int message = handle <= 0 ? R.string.vibe_launch_timeout
-                                : !attached ? R.string.vibe_decoder_start_timeout
-                                : coord.videoPlan.receivedVideo() ? R.string.vibe_display_timeout
-                                : route != null && route.kind == VspStreamRoute.RELAY_BLOCKED ? R.string.mesh_relay_blocked
-                                : route != null && route.kind == VspStreamRoute.UNKNOWN ? R.string.mesh_wait_route
-                                : R.string.vibe_first_video_timeout;
-                        coord.close();
-                        game.lifecycleHelper.handleStandaloneStartFailure(message);
-                        return;
-                    default:
-                        break;
-                }
-                try {
-                    Thread.sleep(35L);
-                } catch (InterruptedException e) {
-                    Thread.currentThread().interrupt();
-                    return;
-                }
-            }
+            GamePrivacyRecovery privacy = new GamePrivacyRecovery(game);
+            try { waitForFirstFrame(privacy); } finally { privacy.finish(); }
         }, "Vsp-StandaloneConnWait");
         waiter.setDaemon(true);
         waiter.start();
+    }
+
+    private void waitForFirstFrame(GamePrivacyRecovery privacy) {
+        VspFirstFrameWatch watch = new VspFirstFrameWatch(android.os.SystemClock.uptimeMillis());
+        while (!game.explicitExitRequested && !game.sessionTornDown && !game.isFinishing()) {
+            VibeSessionCoordinator coord = game.vibeSessionCoordinator;
+            if (coord == null || coord.isClosed()) return;
+            long handle = coord.getActiveVspClientHandle();
+            boolean relay = game.relayConsent.poll(handle);
+            boolean rendered = game.decoderRenderer.hasRenderedFrame();
+            if (privacy.poll(coord, handle, rendered, relay) || relay)
+                watch.holdForDecision(android.os.SystemClock.uptimeMillis());
+            boolean attached = coord.currentSink() != null;
+            VspFirstFrameWatch.Action action = watch.poll(android.os.SystemClock.uptimeMillis(),
+                    handle, attached, rendered, coord.isReconnecting());
+            if (coord.isClosed()) return;
+            if (action != VspFirstFrameWatch.Action.START_DECODER && handle != coord.getActiveVspClientHandle()) continue;
+            switch (action) {
+                case START_DECODER:
+                    game.runOnUiThread(() -> startStandaloneDecoder(coord));
+                    break;
+                case REPAIR:
+                    if (!game.decoderRenderer.hasRenderedFrame()) {
+                        game.runOnUiThread(() -> {
+                            if (game.connectionProgress != null && !coord.isClosed() && !game.displayTransition.creating())
+                                game.connectionProgress.setMessage(game.getString(R.string.vibe_status_retry_video));
+                        });
+                        VibeQuicNativeBridge.nativeRequestVideoRepair(handle);
+                    }
+                    break;
+                case READY:
+                    game.connectionStarted();
+                    return;
+                case CONNECT_TIMEOUT:
+                case FIRST_FRAME_TIMEOUT:
+                    if (game.connected || game.explicitExitRequested || game.sessionTornDown || game.isFinishing()) return;
+                    if (game.decoderRenderer.hasRenderedFrame() && handle > 0) continue;
+                    // A failed launch is terminal. Release the host before showing a dialog.
+                    VspStreamRoute route = VspStreamRoute.read(handle);
+                    int message = handle <= 0 ? R.string.vibe_launch_timeout
+                            : !attached ? R.string.vibe_decoder_start_timeout
+                            : coord.videoPlan.receivedVideo() ? R.string.vibe_display_timeout
+                            : route != null && route.kind == VspStreamRoute.RELAY_BLOCKED ? R.string.mesh_relay_blocked
+                            : route != null && route.kind == VspStreamRoute.UNKNOWN ? R.string.mesh_wait_route
+                            : R.string.vibe_first_video_timeout;
+                    coord.close();
+                    game.lifecycleHelper.handleStandaloneStartFailure(message);
+                    return;
+                default:
+                    break;
+            }
+            try {
+                Thread.sleep(35L);
+            } catch (InterruptedException e) {
+                Thread.currentThread().interrupt();
+                return;
+            }
+        }
     }
 
     void applyLiveStreamProfile(VibeStreamProfile next, boolean persist, Runnable customPersist, Consumer<Boolean> onComplete) {

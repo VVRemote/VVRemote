@@ -304,7 +304,13 @@ final class GameConnectionLifecycleHelper {
     }
 
     void handleConnectionTerminated(final int errorCode) {
-        handleConnectionTerminated(errorCode, 0);
+        // A failed VSP launch also reports NO_VIDEO_TRAFFIC. No decoder was
+        // started in that case, so do not diagnose it as a video timeout.
+        boolean launchFailed = errorCode == MoonBridge.ML_ERROR_NO_VIDEO_TRAFFIC
+                && game.conn == null && game.connecting && !game.connected
+                && game.vibeSessionCoordinator != null
+                && game.vibeSessionCoordinator.getActiveVspClientHandle() == 0L;
+        handleConnectionTerminated(errorCode, launchFailed ? R.string.vibe_launch_failed : 0);
     }
 
     void handleStandaloneStartFailure(int message) {
@@ -383,8 +389,9 @@ final class GameConnectionLifecycleHelper {
                         Toast.makeText(game, message, Toast.LENGTH_LONG).show();
                         game.finish();
                     } else {
-                        Dialog.displayDialog(
-                                game, game.getResources().getString(R.string.conn_terminated_title), message, true);
+                        int title = startupMessage == R.string.vibe_launch_failed
+                                ? R.string.conn_error_title : R.string.conn_terminated_title;
+                        Dialog.displayDialog(game, game.getString(title), message, true);
                     }
                 } else {
                     game.finish();

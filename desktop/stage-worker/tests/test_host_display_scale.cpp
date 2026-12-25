@@ -31,6 +31,17 @@ int main() {
   if (unavailable.request(0, 0, state) || state.output != 0) return 2;
 #if defined(_WIN32)
   // Safe even on a developer desktop. Never issue a real change from CTest.
+  // Below the driver's minimum size: exercise a failed private output without
+  // creating a virtual display, changing a mode or touching the active scale.
+  HostSessionDisplay display;
+  for (bool stretch : {false, true}) {
+    display.configure(DisplayMode::Exclusive, 160, 90, 60, stretch, {}, true);
+    if (display.capture_ready() || display.is_exclusive() || display.is_virtual()) return 91;
+    if (display.viewport().width || display.viewport().height) return 92;
+    if (display.display_scale(0, 0, state)) return 93;
+  }
+  if (!display.configure(DisplayMode::Mirror, 160, 90, 60) || !display.capture_ready()) return 94;
+  display.release();
   HostDisplayScale primary({}, false);
   if (primary.request(0, 0, state)) {
     const auto original = state.current;

@@ -73,7 +73,7 @@ int main() {
   input.gpu_bgra = tex.Get();
   for (uint32_t codec : {1U, 2U, 3U}) {
     if (!(supported & (1u << (codec - 1)))) continue;
-    for (unsigned flags : {0u, video::experiment::fixed_center,
+    for (unsigned flags : {0u, video::experiment::fused_color, video::experiment::fixed_center,
                            video::experiment::fixed_center | video::experiment::fused_color}) {
       input.experiments = flags;
       const bool center = flags & video::experiment::fixed_center;
@@ -91,6 +91,12 @@ int main() {
                                    0xff00b597,0xff3971bd,0xffdf6f47};
       int worst = 0;
       for (unsigned i = 0; i < 8 + std::size(colors); i++) {
+        // A real black first picture during a monitor change must not pin
+        // the decoder to black when the desktop becomes available.
+        if (i < 2) {
+          std::fill(pixels.begin(), pixels.end(), i == 0 ? 0xff000000U : 0xff00b597U);
+          ctx->UpdateSubresource(tex.Get(), 0, nullptr, pixels.data(), w * 4, 0);
+        }
         // A valid decoded size alone cannot detect a stale GPU input view.
         const D3D11_BOX box {w / 2 - 64, h / 2 - 48, 0, w / 2 + 64, h / 2 + 48, 1};
         std::array<uint32_t, 128 * 96> area {};

@@ -355,6 +355,12 @@ if(VIBE_STAGE_BUILD_TESTS)
     target_include_directories(test_cursor_display PRIVATE src)
     target_link_libraries(test_cursor_display PRIVATE nlohmann_json::nlohmann_json)
     if(WIN32)
+        add_executable(test_host_privacy_curtain tests/test_host_privacy_curtain.cpp)
+        target_include_directories(test_host_privacy_curtain PRIVATE "${VIBEPOLLO_ROOT}")
+        target_compile_definitions(test_host_privacy_curtain PRIVATE NOMINMAX WIN32_LEAN_AND_MEAN)
+        target_link_libraries(test_host_privacy_curtain PRIVATE user32 gdi32 wtsapi32)
+        add_test(NAME test_host_privacy_curtain COMMAND test_host_privacy_curtain)
+        set_tests_properties(test_host_privacy_curtain PROPERTIES SKIP_RETURN_CODE 77 TIMEOUT 20)
         target_link_libraries(test_cursor_display PRIVATE user32 gdi32)
         target_compile_definitions(test_cursor_display PRIVATE NOMINMAX WIN32_LEAN_AND_MEAN)
     endif()
@@ -554,6 +560,7 @@ if(VIBE_BUILD_VIBEPOLLO_IPC_AND_E2E_TESTS AND DEFINED EASYTIER_FFI_STATIC_LIB AN
     )
     target_include_directories(test_vibe_vsp1_e2e PRIVATE "${VIBEPOLLO_ROOT}")
     target_compile_definitions(test_vibe_vsp1_e2e PRIVATE
+        VIBE_TEST_CURTAIN_POLICY_ONLY=1
         VIBE_WITH_EASYTIER_FFI=1
         VIBE_WITH_VSP_QUIC_FFI=1
         VIBE_VSP_COORDINATOR_STANDALONE_TEST=1

@@ -832,7 +832,35 @@ int main() {
     assert(host_coord.privacy_curtain().is_curtain_visible() &&
            "R7-2: Live QUIC connect-tick NOTICE_SET_PRIVACY_CURTAIN(1) MUST survive on_session_started!");
 
+    // The host recovery button must also clear the live server lock. Otherwise
+    // the next coordinator tick recreates the curtain before a frame arrives.
+    assert(vibe_client_set_privacy_screen(r5_sess_rebind, true, false) == 0);
+    host_coord.step_once(16'000'000ULL);
+    assert(host_coord.is_privacy_screen_locked());
+    host_coord.restore_default_display_from_host();
+    host_coord.step_once(16'100'000ULL);
+    assert(!host_coord.is_privacy_screen_locked());
+    assert(!host_coord.privacy_curtain().is_curtain_visible());
+    assert(host_coord.privacy_curtain().is_local_hotkey_latched_off());
+    assert(host_coord.is_client_connected());
+    assert(!host_coord.current_runtime()->is_privacy_screen_locked());
+
+    // The local emergency shortcut must still work if a locked controller
+    // disconnected and there is no remaining remote UI to unlock it.
+    assert(vibe_client_set_privacy_screen(r5_sess_rebind, true, false) == 0);
+    host_coord.step_once(16'200'000ULL);
+    assert(host_coord.is_privacy_screen_locked());
+
     vibe_client_close(r5_sess_rebind);
+    for (int i = 0; i < 60 && host_coord.is_client_connected(); ++i) {
+      std::this_thread::sleep_for(5ms);
+      host_coord.step_once(17'000'000ULL + static_cast<uint64_t>(i) * 5000ULL);
+    }
+    assert(!host_coord.is_client_connected() && host_coord.should_retain_session_display());
+    host_coord.privacy_curtain().trigger_local_emergency_hotkey_dismiss();
+    host_coord.step_once(18'000'000ULL);
+    assert(!host_coord.is_privacy_screen_locked() && !host_coord.should_retain_session_display());
+    assert(!host_coord.privacy_curtain().is_curtain_visible());
     vibe_identity_destroy(r5_cli_id);
     host_coord.vdd_lifecycle().set_driver_hooks({});
     host_coord.configure_gateway_port_mapper(false);

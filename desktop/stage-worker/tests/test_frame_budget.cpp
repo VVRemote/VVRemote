@@ -13,6 +13,34 @@ using namespace vibe::video;
 int main() {
   const auto t = FrameDeadline::Time {};
   {
+    using vibe::host_daemon::DdaStartup;
+    using Step = DdaStartup::Action;
+    DdaStartup startup;
+    CHECK(startup.pending(t, false) == Step::Wait);
+    CHECK(startup.pending(t + 39ms, false) == Step::Wait);
+    CHECK(startup.pending(t + 40ms, false) == Step::Sample);
+    CHECK(startup.pending(t + 41ms, true) == Step::Reuse);
+    CHECK(startup.pending(t + 42ms, false) == Step::Wait); // failed read, no cached picture
+    CHECK(startup.pending(t + 140ms, true) == Step::Sample);
+    // No DDA desktop presents while Windows brings up the virtual monitor.
+    // A provisional black image must not survive a later desktop redraw.
+    for (const auto fps : {30, 60, 100, 120, 144, 240}) {
+      DdaStartup delayed;
+      int samples = 0;
+      auto first_fresh = 0us;
+      for (int i = 0; i <= 5 * fps; ++i) {
+        auto elapsed = std::chrono::microseconds(1'000'000LL * i / fps);
+        const auto step = delayed.pending(t + elapsed, samples != 0);
+        if (step == Step::Sample) {
+          ++samples;
+          if (!first_fresh.count() && elapsed >= 2205ms) first_fresh = elapsed;
+        } else CHECK(step == (samples ? Step::Reuse : Step::Wait));
+      }
+      CHECK(first_fresh >= 2205ms && first_fresh <= 2740ms);
+      CHECK(samples <= 13);
+    }
+  }
+  {
     using namespace vibe::host_daemon;
     CapturePolicy policy;
     StreamCaptureOptions options {};
@@ -41,6 +69,23 @@ int main() {
     CHECK(policy.select(DesktopState::Ordinary, options, t + 3s) == CaptureSource::Dda);
     options.preference = parse_capture_preference("ddx");
     CHECK(CapturePolicy().select(DesktopState::Ordinary, options, t) == CaptureSource::Dda);
+  }
+  {
+    using namespace vibe::host_daemon;
+    CapturePolicy policy;
+    StreamCaptureOptions options {};
+    // A still desktop and even a real black picture incur no periodic restarts.
+    CHECK(!policy.recheck_idle(options, true, false, t + 60s));
+    options.recheck_idle_source = true;
+    CHECK(!policy.recheck_idle(options, false, false, t + 60s)); // a new frame won the race
+    CHECK(!policy.recheck_idle(options, true, true, t + 60s));  // protected content
+    CHECK(policy.recheck_idle(options, true, false, t + 60s));
+    CHECK(!policy.recheck_idle(options, true, false, t + 64s));
+    options.allow_system = true;
+    CHECK(policy.select(DesktopState::System, options, t + 65s) == CaptureSource::Dda);
+    CHECK(!policy.recheck_idle(options, true, false, t + 65s));
+    CHECK(policy.select(DesktopState::Ordinary, options, t + 66s) == CaptureSource::Dda);
+    CHECK(policy.recheck_idle(options, true, false, t + 66s));
   }
   {
     using vibe::host_daemon::EncoderBitrate;

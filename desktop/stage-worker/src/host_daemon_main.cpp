@@ -17,6 +17,7 @@
 
 #include "host_audio_streamer.h"
 #include "host_daemon_backend.h"
+#include "host_desktop_events.h"
 #include "host_linux_update.h"
 #include "host_experiment_switch.h"
 #include "host_clipboard.h"
@@ -50,6 +51,7 @@ namespace {
   }
 
 #if defined(_WIN32)
+  std::atomic<bool> g_refresh_display {false};
   SERVICE_STATUS_HANDLE g_svc_status_handle = nullptr;
   HANDLE g_svc_stop_event = nullptr;
 
@@ -59,16 +61,20 @@ namespace {
     SERVICE_STATUS st {};
     st.dwServiceType = SERVICE_WIN32_OWN_PROCESS;
     st.dwCurrentState = current_state;
-    st.dwControlsAccepted = (current_state == SERVICE_START_PENDING)
-      ? 0
-      : (SERVICE_ACCEPT_STOP | SERVICE_ACCEPT_SHUTDOWN);
+    st.dwControlsAccepted = current_state == SERVICE_RUNNING
+      ? (SERVICE_ACCEPT_STOP | SERVICE_ACCEPT_SHUTDOWN | SERVICE_ACCEPT_SESSIONCHANGE) : 0;
     st.dwWin32ExitCode = win32_exit_code;
     st.dwWaitHint = wait_hint_ms;
     st.dwCheckPoint = (current_state == SERVICE_RUNNING || current_state == SERVICE_STOPPED) ? 0 : check_point++;
     SetServiceStatus(g_svc_status_handle, &st);
   }
 
-  DWORD WINAPI win_service_ctrl_handler(DWORD ctrl, DWORD /*ev_type*/, LPVOID /*ev_data*/, LPVOID /*ctx*/) {
+  DWORD WINAPI win_service_ctrl_handler(DWORD ctrl, DWORD ev_type, LPVOID ev_data, LPVOID /*ctx*/) {
+    if (ctrl == SERVICE_CONTROL_SESSIONCHANGE && ev_type == WTS_SESSION_LOGOFF && ev_data) {
+      const auto sid = static_cast<WTSSESSION_NOTIFICATION *>(ev_data)->dwSessionId;
+      if (sid && sid != 0xFFFFFFFFU) (void) vibe::host_daemon::win_session::signal_session_stop_event(sid);
+      return NO_ERROR;
+    }
     if (ctrl == SERVICE_CONTROL_STOP || ctrl == SERVICE_CONTROL_SHUTDOWN) {
       report_win_service_status(SERVICE_STOP_PENDING, NO_ERROR, 3000);
       g_daemon_stop.store(true, std::memory_order_release);
@@ -147,9 +153,8 @@ namespace {
         child_session = 0xFFFFFFFFU;
       }
       const DWORD active_sid = vibe::host_daemon::win_session::resolve_active_interactive_session_id();
-      if (active_sid != 0xFFFFFFFFU && active_sid != 0U) {
-        if (last_active_sid != 0xFFFFFFFFU && last_active_sid != active_sid &&
-            vibe::host_daemon::win_session::session_has_logged_in_user(active_sid)) {
+      if (vibe::host_daemon::win_session::session_has_logged_in_user(active_sid)) {
+        if (last_active_sid != 0xFFFFFFFFU && last_active_sid != active_sid) {
           stop_session_child(child_proc, child_proc != nullptr ? child_session : last_active_sid);
           child_session = 0xFFFFFFFFU;
         }
@@ -246,6 +251,19 @@ namespace {
     auto &coord = vibe::coordinator::VspHostCoordinator::instance();
     uint64_t streaming_session = 0, last_server = 0;
     while (!g_daemon_stop.load(std::memory_order_acquire)) {
+#if defined(_WIN32)
+      if (g_refresh_display.load(std::memory_order_acquire) &&
+          g_refresh_display.exchange(false, std::memory_order_acq_rel)) {
+        persistent_display.revalidate_after_resume();
+        if (stream) {
+          // The monitor name can survive a lost D3D device. Reopen both sides
+          // of the texture pipeline without recycling frame IDs or the session.
+          stream->display_bound = false;
+          vibe::host_daemon::HostVideoEncoder fresh;
+          stream->encoder.swap(fresh);
+        }
+      }
+#endif
       const auto runtime = coord.current_runtime();
       const uint64_t srv = runtime ? runtime->raw_server_handle() : 0U;
       const uint64_t session = srv && backend.is_session_network_owner() && coord.is_client_connected()
@@ -313,6 +331,9 @@ namespace {
         s.display_mode = s.force_virtual
           ? vibe::host_daemon::DisplayMode::Exclusive
           : static_cast<vibe::host_daemon::DisplayMode>(mode & 0xff);
+        if (!s.force_virtual && coord.privacy_curtain().is_local_hotkey_latched_off()) {
+          s.display_mode = vibe::host_daemon::DisplayMode::Mirror;
+        }
         s.stretch = (mode & VSP_DISPLAY_MODE_STRETCH_BIT) != 0;
       }
       if (auto reconf = coord.consume_pending_session_reconfigure()) {
@@ -320,6 +341,7 @@ namespace {
         s.need_anchor = true;
         if (s.budget.metrics().requested_fps != backend.target_fps()) s.budget.reset(backend.target_fps());
       }
+      bool recheck_idle_source = false;
       if (auto dir = coord.consume_pending_encoder_directive()) {
         if (dir->update_bitrate && dir->new_bitrate_kbps >= 1500U) {
           s.encoder.update_bitrate_kbps(std::min(dir->new_bitrate_kbps, backend.target_bitrate_kbps()));
@@ -327,9 +349,13 @@ namespace {
         // Suppress duplicates only while the previous IDR is unconfirmed.
         // A gap after a received IDR would otherwise freeze up to 26 frames
         // at 144 Hz. This requests the next slot, never a late admission.
+        const auto anchor_age = Clock::now() - s.last_idr;
         if (!s.need_anchor && dir->recovery_kind != vibe::abr::RecoveryDirectiveKind::None &&
-            (Clock::now() - s.last_idr >= std::chrono::milliseconds(180) ||
-             vibe_server_peer_received_anchor(srv, session, s.last_idr_frame))) s.need_anchor = true;
+            (anchor_age >= std::chrono::milliseconds(180) ||
+             vibe_server_peer_received_anchor(srv, session, s.last_idr_frame))) {
+          s.need_anchor = true;
+          recheck_idle_source = s.idle && anchor_age >= std::chrono::seconds(1);
+        }
       }
 
       const auto fps = backend.target_fps();
@@ -342,14 +368,16 @@ namespace {
       }
       const bool display_changed = persistent_display.configure(
         s.display_mode, width, height, fps, s.stretch,
-        [srv, session, &coord] {
+        [srv, session, privacy = s.force_virtual, &coord] {
           return !g_daemon_stop.load(std::memory_order_acquire) &&
+                 (!privacy || vibe_server_is_privacy_screen_locked(srv) == 1) &&
                  (vibe_server_active_media_session_id(srv) == session || coord.is_privacy_screen_locked());
         },
         s.force_virtual,
         guid_ptr
       );
-      if (!persistent_display.capture_ready()) {
+      if (!persistent_display.capture_ready() || (s.force_virtual && !persistent_display.is_exclusive())) {
+        s.display_bound = false;
         std::this_thread::sleep_for(std::chrono::milliseconds(35));
         continue;
       }
@@ -419,6 +447,7 @@ namespace {
       if (vibe_server_active_media_session_id(srv) != session) continue;
       auto deadline = s.budget.begin(Clock::now(), s.need_anchor);
       auto capture = backend.capture_options(s.gpu, coord.can_inject_winlogon_secure_desktop(), s.features);
+      capture.recheck_idle_source = recheck_idle_source;
       capture.composite_cursor = vibe_server_cursor_mode(srv, session) == 0;
       const bool interacting = !backend.os_bridge().is_input_paused() && backend.interaction.recent(deadline.start);
       const bool fast_pan = !backend.os_bridge().is_input_paused() && backend.interaction.rapid_pan(deadline.start);
@@ -831,10 +860,14 @@ int main(int argc, char **argv) {
     update_ev = vibe::host_daemon::win_session::create_session_update_event(
         vibe::host_daemon::win_session::current_session_id());
     stop_watcher = std::thread([session_stop_ev, update_ev, backend]() noexcept {
+      vibe::host_daemon::win_session::DesktopEvents desktop(g_daemon_stop, g_refresh_display);
       const HANDLE events[] {session_stop_ev, update_ev};
+      const DWORD count = update_ev ? 2 : 1;
       while (!g_daemon_stop.load(std::memory_order_acquire)) {
-        const auto rc = WaitForMultipleObjects(update_ev ? 2 : 1, events, FALSE, 250);
-        if (rc == WAIT_OBJECT_0 + 1) {
+        const auto rc = MsgWaitForMultipleObjectsEx(count, events, 250, QS_ALLINPUT, MWMO_INPUTAVAILABLE);
+        if (rc == WAIT_OBJECT_0 + count) {
+          desktop.dispatch();
+        } else if (update_ev && rc == WAIT_OBJECT_0 + 1) {
           (void)backend->prepare_update();
         } else if (rc == WAIT_OBJECT_0) {
           g_daemon_stop.store(true, std::memory_order_release);

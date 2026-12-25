@@ -331,7 +331,7 @@ public class PcView extends AppCompatActivity implements AdapterFragmentCallback
     @Override
     protected void onStop() {
         super.onStop();
-        Dialog.closeDialogs();
+        Dialog.closeDialogs(this);
     }
 
     @Override

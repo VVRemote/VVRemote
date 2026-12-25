@@ -47,6 +47,20 @@
             android:accessibilityLiveRegion="polite"
             android:textColor="@color/vibe_on_surface_variant"
             android:textSize="13sp" />
+        <Button
+            android:id="@+id/vibePrivacyRecovery"
+            style="?android:attr/borderlessButtonStyle"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:minHeight="48dp"
+            android:gravity="start|center_vertical"
+            android:paddingStart="0dp"
+            android:paddingEnd="4dp"
+            android:text="@string/vibe_privacy_recovery_action"
+            android:textAllCaps="false"
+            android:textColor="@color/vibe_primary"
+            android:textSize="14sp"
+            android:visibility="gone" />
     </LinearLayout>
 
     <ImageButton

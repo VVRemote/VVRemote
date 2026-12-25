@@ -95,6 +95,17 @@ public final class VibeProgressDialog {
         });
     }
 
+    public boolean isShowing() {
+        return !dismissed && dialog != null && dialog.isShowing();
+    }
+
+    public void setPrivacyRecovery(Runnable action) {
+        if (!isShowing()) return;
+        View button = status.findViewById(R.id.vibePrivacyRecovery);
+        button.setVisibility(action == null ? View.GONE : View.VISIBLE);
+        button.setOnClickListener(action == null ? null : v -> action.run());
+    }
+
     /** The connecting dialog has a separate window, including its own inset controls. */
     public void useImmersiveWindow(Runnable onReturn) {
         if (dismissed || dialog == null || dialog.getWindow() == null) return;

@@ -13,7 +13,7 @@ final class VspFirstFrameWatch {
 
     VspFirstFrameWatch(long now) { deadline = now + TIMEOUT_MS; }
 
-    void holdForRelay(long now) {
+    void holdForDecision(long now) {
         deadline = now + TIMEOUT_MS;
         attachedAt = now;
         repairs = 0;
