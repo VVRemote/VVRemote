@@ -94,14 +94,17 @@ final class VVMediaTests: XCTestCase {
     }
 
     func testRawStereoOpusToPCM() throws {
-        let decoder = try XCTUnwrap(VVOpusDecoder(frames: 480))
-        let output = try XCTUnwrap(AVAudioPCMBuffer(pcmFormat: decoder.pcm, frameCapacity: 480))
-        let silent = Data([0xf4, 0xff, 0xfe])
-        for _ in 0..<4 {
-            XCTAssertTrue(silent.withUnsafeBytes { decoder.decode($0, into: output) })
-            XCTAssertEqual(output.frameLength, 480)
-            XCTAssertEqual(output.format.channelCount, 2)
-            XCTAssertEqual(output.format.sampleRate, 48_000)
+        for frames: UInt32 in [480, 960, 480] {
+            let decoder = try XCTUnwrap(VVOpusDecoder(frames: frames))
+            let output = try XCTUnwrap(AVAudioPCMBuffer(pcmFormat: decoder.pcm, frameCapacity: frames))
+            let silent = Data([frames == 480 ? 0xf4 : 0xfc, 0xff, 0xfe])
+            for index in 0..<4 {
+                XCTAssertEqual(silent.withUnsafeBytes(VVOpusDecoder.samples), frames)
+                XCTAssertTrue(silent.withUnsafeBytes { decoder.decode($0, into: output) })
+                XCTAssertEqual(output.frameLength, frames, "packet \(index) of \(frames) samples")
+                XCTAssertEqual(output.format.channelCount, 2)
+                XCTAssertEqual(output.format.sampleRate, 48_000)
+            }
         }
     }
 }

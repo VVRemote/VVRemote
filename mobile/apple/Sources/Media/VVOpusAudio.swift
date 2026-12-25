@@ -39,6 +39,9 @@ final class VVOpusDecoder {
         guard let source = AVAudioFormat(streamDescription: &asbd),
               let pcm = AVAudioFormat(standardFormatWithSampleRate: 48_000, channels: 2),
               let converter = AVAudioConverter(from: source, to: pcm) else { return nil }
+        // Live Opus has no file pre-roll or end padding. Preserve packet
+        // duration from the first scheduled buffer, including on reconnect.
+        converter.primeMethod = .none
         self.frames = frames
         self.pcm = pcm
         self.converter = converter

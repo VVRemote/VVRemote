@@ -1,7 +1,9 @@
 import Foundation
 
 /// One sheet owns one session. Rust's blocking FFI waits always run away from the main thread.
-final class VVSession {
+// The only mutable slots (operation token, identity and playback handle) are
+// accessed under state. Lifecycle and Keychain work is serialized by worker.
+final class VVSession: @unchecked Sendable {
     private let worker = DispatchQueue(label: "vv.ipad.connection", qos: .userInitiated)
     private let state = NSLock()
     private var current: UUID?
