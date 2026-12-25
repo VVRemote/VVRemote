@@ -123,11 +123,18 @@ jobs:
       - name: Test EasyTier UDP, relay policy and reconnection on Linux
         if: runner.os == 'Linux' && steps.ffi.outputs.cache-hit != 'true'
         working-directory: core/easytier-v2.6.4
+        shell: bash
         run: |
-          cargo test --locked --release -p easytier --lib --no-default-features --features websocket,aes-gcm -- \
+          # The product uses userspace sockets. Only the three-node test needs
+          # a TUN device, network namespaces and an isolated virtual bridge.
+          suite=(test --locked --release -p easytier --lib --no-default-features --features websocket,aes-gcm)
+          cargo "${suite[@]}" -- \
             udp_reuses_tail busy_producer_wakes relay_policy_skips_local disable_relay_data_ \
             peers::peer_conn::reconnect_tests:: peer_conn_revoked_credential_rejected \
-            test_sec_r2_01_02_03 clear_expired_peer_recomputes_trust --test-threads=2
+            test_sec_r2_01_02_03 clear_expired_peer_recomputes_trust --skip tests::three_node:: --test-threads=2
+          test -c /dev/net/tun || sudo -n modprobe tun
+          CARGO_TARGET_X86_64_UNKNOWN_LINUX_GNU_RUNNER="sudo -n unshare --net --mount --pid --fork --mount-proc" \
+            cargo "${suite[@]}" --features tun -- --exact tests::three_node::config_patch_disable_relay_data_test
       - name: Check archive before linking
         shell: bash
         env:

@@ -3,6 +3,7 @@ set -euo pipefail
 # Keep installation scoped to each runner's role.
 case "$1" in
   native) packages=(cmake ninja-build nlohmann-json3-dev libva-dev libnuma-dev
+                    bridge-utils iproute2 iputils-ping
                     libsdl2-dev libx11-dev libxtst-dev libxfixes-dev libxrandr-dev libxcb-xfixes0-dev libpulse-dev libpng-dev
                     xvfb xauth xclip pkg-config build-essential protobuf-compiler libprotobuf-dev) ;;
   shell) packages=(libwebkit2gtk-4.1-dev libappindicator3-dev librsvg2-dev pkg-config build-essential) ;;
