@@ -78,6 +78,18 @@ impl PeerCache {
         }
     }
 
+    // Discovery is a UI hint only. Never adopt the endpoint, authorization,
+    // or public key of an unverified beacon during enrollment.
+    pub fn apply_discovered_platform(&self, card: &mut FleetDeviceCard) {
+        if !card.paired || card.ed25519_pubkey_hex.len() != 64 { return; }
+        if let Some(host) = self.cached_lan().into_iter().map(|peer| peer.announcement)
+            .find(|h| h.ed25519_pubkey_hex.eq_ignore_ascii_case(&card.ed25519_pubkey_hex))
+            && matches!(host.os_family.as_str(), "macos" | "windows" | "linux")
+        {
+            card.os_family = host.os_family;
+        }
+    }
+
     pub fn invalidate(&self) {
         let mut cache = self.cache.lock().unwrap();
         cache.generation = cache.generation.wrapping_add(1);
@@ -448,7 +460,7 @@ pub(crate) fn merge_easytier_probed_peers(
             cards.push(FleetDeviceCard {
                 device_id: dev_id,
                 display_name: hostname.to_string(),
-                os_family: "windows".into(),
+                os_family: "unknown".into(),
                 endpoint: ep.to_string(),
                 ed25519_pubkey_hex: if valid_fp { fp } else { String::new() },
                 route_badge: et_badge,
@@ -717,6 +729,21 @@ mod tests {
             connectable: true,
             apps: vec![],
         };
+
+        let cache = PeerCache::default();
+        let mut mac_beacon = lan_hit.clone();
+        mac_beacon.announcement.os_family = "macos".into();
+        mac_beacon.endpoint = "192.168.1.99:47999".into();
+        cache.cache.lock().unwrap().lan = vec![mac_beacon];
+        cache.cache.lock().unwrap().scanned_at = Some(Instant::now());
+        let mut enrollment = saved_paired.clone();
+        cache.apply_discovered_platform(&mut enrollment);
+        assert_eq!(enrollment.os_family, "macos");
+        assert_eq!(enrollment.endpoint, saved_paired.endpoint);
+        enrollment.ed25519_pubkey_hex = "f".repeat(64);
+        enrollment.os_family = "unknown".into();
+        cache.apply_discovered_platform(&mut enrollment);
+        assert_eq!(enrollment.os_family, "unknown");
 
         let et_probe = json!({
             "ok": true,

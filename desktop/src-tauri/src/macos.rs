@@ -100,3 +100,91 @@ pub async fn macos_host_permissions(request: Option<Permission>) -> Result<serde
         serde_json::json!({ "screen": flags & 1 != 0, "input": flags & 2 != 0 })
     }).await.map_err(|error| error.to_string())
 }
+
+#[test]
+fn resolves_real_bundled_sidecars_only() {
+    use std::fs::{self, Permissions};
+    use std::os::unix::fs::{PermissionsExt, symlink};
+    let base = test_home("sidecar");
+    let bin = base.join("VV Remote.app/Contents/MacOS");
+    fs::create_dir_all(&bin).unwrap();
+    let exe = bin.join("vv-remote");
+    let name = "vv-stage-worker";
+    let worker = bin.join(name);
+    assert!(sidecar(&exe, name).is_none());
+    fs::write(&worker, b"STAGE_STUB").unwrap();
+    fs::set_permissions(&worker, Permissions::from_mode(0o755)).unwrap();
+    assert!(sidecar(&exe, name).is_none());
+    fs::write(&worker, [0; 2048]).unwrap();
+    assert_eq!(sidecar(&exe, name), Some(worker.clone()));
+    symlink(&worker, bin.join("vv-host-daemon")).unwrap();
+    assert!(sidecar(&exe, "vv-host-daemon").is_none());
+    fs::set_permissions(&worker, Permissions::from_mode(0o644)).unwrap();
+    assert!(sidecar(&exe, name).is_none());
+    fs::remove_dir_all(&base).unwrap();
+}
+
+#[cfg(test)]
+fn test_home(label: &str) -> PathBuf {
+    use std::os::unix::fs::DirBuilderExt;
+    let nonce = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_nanos();
+    let home = PathBuf::from(format!("/tmp/vv-{label}-{}-{nonce}", std::process::id()));
+    std::fs::DirBuilder::new().mode(0o700).create(&home).unwrap();
+    home
+}
+
+// The packaged-build job stages the actual C++ binaries before running cargo
+// test. Exercise the same IPC and process paths without using any paired host.
+#[cfg(all(test, vv_mac_real_sidecars, feature = "desktop-shell"))]
+#[tokio::test]
+async fn staged_mac_processes_accept_workbench_protocols() {
+    use crate::host_ipc_client::HostIpcClient;
+    use crate::stage_supervisor::{StageLaunchRequest, StageLifecyclePhase, StageSupervisor};
+    use serde_json::json;
+    use std::fs;
+    use tokio::time::{Duration, sleep, timeout};
+    let current = std::env::current_exe().unwrap();
+    let exe = current.parent().unwrap().parent().unwrap().join("vv-remote");
+    let worker = sidecar(&exe, "vv-stage-worker").expect("stage worker must ship beside the app");
+    let supervisor = StageSupervisor::new(Some(worker));
+    let mut ready = 0;
+    let launch = supervisor.launch_stage_session(StageLaunchRequest {
+        target_endpoint: "127.0.0.1:47999".into(), client_ed25519_pubkey_hex: "a".repeat(64),
+        pinned_server_ed25519_hex: "b".repeat(64), app_id: 1, width: 1280, height: 720,
+        fps_x100: 6000, target_max_bitrate_kbps: 8000, display_index: 0, enable_hdr10: false,
+        enable_duplex_mic: false, target_supports_vsp1: true, client_pkcs8_hex: String::new(),
+        easytier_pipe_json: String::new(),
+    }, "", true, || ready += 1);
+    let status = timeout(Duration::from_secs(10), launch).await.unwrap();
+    assert_eq!(status.phase, StageLifecyclePhase::ExitedCleanly);
+    assert_eq!(ready, 1);
+
+    let daemon = sidecar(&exe, "vv-host-daemon").expect("daemon must ship beside the app");
+    let home = test_home("host");
+    let store = home.join("Library/Application Support/VVRemote");
+    fs::create_dir_all(&store).unwrap();
+    fs::write(store.join("host_daemon_state.json"), json!({
+        "host_enabled":false, "config":{"sunshine_name":"Mac IPC test", "enable_discovery":false,
+            "easytier_enabled":false, "upnp":false}
+    }).to_string()).unwrap();
+    let socket = home.join("ipc/ctrl.sock");
+    let ipc = HostIpcClient::new(socket.to_str().unwrap());
+    let mut child = tokio::process::Command::new(daemon)
+        .env("HOME", &home).arg("--ipc-endpoint").arg(&socket)
+        .kill_on_drop(true).spawn().unwrap();
+    timeout(Duration::from_secs(15), async {
+        loop {
+            assert!(child.try_wait().unwrap().is_none(), "Mac daemon exited at startup");
+            if ipc.call_raw_ipc("host.ping", json!({})).await.is_ok() { break; }
+            sleep(Duration::from_millis(25)).await;
+        }
+        let status = ipc.call_raw_ipc("host.get_status", json!({})).await.unwrap();
+        assert_eq!(status["host_name"], "Mac IPC test");
+        assert_eq!(status["os_family"], "macos");
+        assert_eq!(status["quic_running"], false);
+        let result = ipc.call_raw_ipc("host.shutdown", json!({})).await.unwrap();
+        assert_eq!(result["shutting_down"], true);
+        assert!(child.wait().await.unwrap().success());
+    }).await.expect("Mac daemon startup/IPC/shutdown timed out");
+    fs::remove_dir_all(home).unwrap();
+}

@@ -564,7 +564,8 @@ pub mod tauri_commands {
         )
         .await
         {
-            Ok(card) => {
+            Ok(mut card) => {
+                state.stage_sup.peers.apply_discovered_platform(&mut card);
                 let msg = crate::ui_language::paired(&card.ed25519_pubkey_hex[..12]);
                 state.store.save_verified_host(card.clone());
                 state.stage_sup.clear_security_banner();
@@ -620,10 +621,10 @@ pub mod tauri_commands {
                             .filter(|s| !s.is_empty())
                             .map(str::to_string)
                             .unwrap_or_else(|| ep.clone());
-                        let card = FleetDeviceCard {
+                        let mut card = FleetDeviceCard {
                             device_id: format!("paired-{}", &fp[..12]),
                             display_name: name,
-                            os_family: "windows".into(),
+                            os_family: "unknown".into(),
                             endpoint: ep.clone(),
                             ed25519_pubkey_hex: fp.clone(),
                             route_badge: FleetRouteBadge::P2pHolePunched,
@@ -642,6 +643,7 @@ pub mod tauri_commands {
                                 supports_hdr10: false,
                             }],
                         };
+                        state.stage_sup.peers.apply_discovered_platform(&mut card);
                         state.store.save_verified_host(card.clone());
                         state.stage_sup.clear_security_banner();
                         state.stage_sup.peers.invalidate();

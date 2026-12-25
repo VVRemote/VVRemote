@@ -50,7 +50,11 @@ fn main() {
     println!("cargo:rerun-if-env-changed=VIBE_REQUIRE_REAL_STAGE_WORKER");
     let require_real = env::var("VIBE_REQUIRE_REAL_STAGE_WORKER").as_deref() == Ok("1");
     let target = env::var("TARGET").unwrap_or_default();
+    println!("cargo:rustc-check-cfg=cfg(vv_mac_real_sidecars)");
     if target.ends_with("-apple-darwin") {
+        if require_real {
+            println!("cargo:rustc-cfg=vv_mac_real_sidecars");
+        }
         println!("cargo:rerun-if-changed=Info.plist");
         println!("cargo:rerun-if-changed=macos");
         cc::Build::new()
@@ -59,6 +63,7 @@ fn main() {
             .flag("-fblocks")
             .flag("-mmacosx-version-min=14.0")
             .compile("vv_macos_workbench");
+        println!("cargo:rustc-link-lib=objc");
         for framework in ["AppKit", "CoreGraphics", "Foundation", "ServiceManagement"] {
             println!("cargo:rustc-link-lib=framework={framework}");
         }

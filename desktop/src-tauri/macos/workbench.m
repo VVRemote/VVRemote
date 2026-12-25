@@ -1,6 +1,7 @@
 #import <AppKit/AppKit.h>
 #import <CoreGraphics/CoreGraphics.h>
 #import <ServiceManagement/ServiceManagement.h>
+#include <stdbool.h>
 #include <string.h>
 
 // Tauri invokes some commands on a Tokio thread. Only present system UI on the

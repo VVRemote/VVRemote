@@ -1,4 +1,4 @@
-import { fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { HostAdvancedCatalogPanel } from '@/features/host/HostAdvancedCatalogPanel';
 import { HostCenterView } from '@/features/host/HostCenterView';
@@ -8,6 +8,7 @@ import { useWorkbenchStore } from '@/store/useWorkbenchStore';
 
 const initial = useWorkbenchStore.getState();
 afterEach(() => {
+  cleanup();
   vi.restoreAllMocks();
   useWorkbenchStore.setState(initial);
 });

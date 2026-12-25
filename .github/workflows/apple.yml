@@ -13,15 +13,15 @@ on:
       - 'desktop/src-tauri/macos/**'
       - '.github/ci/apple_*.sh'
       - '.github/workflows/apple.yml'
-concurrency:
-  group: apple-${{ github.ref }}
-  cancel-in-progress: true
 permissions:
   contents: read
 jobs:
   apple:
     name: ${{ matrix.platform }} (Apple Silicon)
     runs-on: macos-15
+    concurrency:
+      group: apple-${{ github.ref }}-${{ matrix.platform }}
+      cancel-in-progress: false
     timeout-minutes: 45
     strategy:
       fail-fast: false

@@ -24,7 +24,7 @@ file(READ "${vt_shader}" vt_source)
 file(CONFIGURE OUTPUT "${CMAKE_CURRENT_BINARY_DIR}/stage_metal_library.inc" CONTENT [=[R"shader(@vt_source@)shader"]=] @ONLY)
 target_include_directories(vibe_stage_core PRIVATE "${CMAKE_CURRENT_BINARY_DIR}")
 target_sources(vibe_stage_core PRIVATE src/stage_metal_presenter.mm src/clipboard_macos.mm)
-target_link_libraries(vibe_stage_core PUBLIC "-framework Metal" "-framework QuartzCore" "-framework CoreVideo" "-framework CoreGraphics"
+target_link_libraries(vibe_stage_core PUBLIC "-framework Metal" "-framework QuartzCore" "-framework CoreVideo" "-framework CoreGraphics" "-framework CoreText"
     "-framework VideoToolbox" "-framework CoreMedia" "-framework AppKit")
 if(TARGET vv-host-daemon)
     target_sources(vv-host-daemon PRIVATE src/host_input_macos.cpp src/host_cursor_macos.mm

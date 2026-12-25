@@ -3,6 +3,7 @@
 #include "stage_video_output.h"
 #include <imgui.h>
 #include <cstdio>
+#include <string_view>
 #import <Metal/Metal.h>
 
 #define CHECK(cond) do { if (!(cond)) { std::fprintf(stderr, "FAIL: %s\n", #cond); return 1; } } while(false)
@@ -73,12 +74,44 @@ int main() {
       return 0;
     }
     SDL_SetMainReady();
-    CHECK(SDL_Init(SDL_INIT_VIDEO)==0);
-    auto *window = SDL_CreateWindow("VV test",0,0,320,240,SDL_WINDOW_HIDDEN | SDL_WINDOW_ALLOW_HIGHDPI);
+    if (SDL_Init(SDL_INIT_VIDEO)!=0 || !SDL_GetCurrentVideoDriver() ||
+        std::string_view(SDL_GetCurrentVideoDriver())!="cocoa") {
+      std::puts("No Cocoa session. Hardware rendering not exercised.");
+      SDL_Quit();
+      return 0;
+    }
+    auto *window = SDL_CreateWindow("VV test",0,0,320,240,SDL_WINDOW_SHOWN | SDL_WINDOW_ALLOW_HIGHDPI);
     CHECK(window);
     ImGui::CreateContext();
     StageVideoOutput output;
     CHECK(output.open(window,decoder,320,240) && output.native());
+    decoder.restart_stream();
+    CHECK(decoder.decode_annex_b_slice(unit)==0);
+    const auto &frame = decoder.consume_latest_surface();
+    if (frame.format==DecodedSurfaceFormat::VideoToolbox) {
+      using Deadline = vibe::video::FrameDeadline;
+      using Result = StageVideoOutput::Result;
+      const SDL_Rect rect {0,0,320,240};
+      const Deadline expired {Deadline::Clock::now()-std::chrono::seconds(1),60};
+      Deadline::Time admission {};
+      // A rejected submission must release both its drawable and its GPU slot.
+      for (int i=0; i<3; ++i) {
+        CHECK(output.draw(decoder,&frame,true,rect)==Result::Ready && output.native());
+        CHECK(output.present(&expired,admission)==Result::Busy);
+      }
+      CHECK(output.draw(decoder,&frame,true,rect)==Result::Ready && output.native());
+      output.new_hud_frame();
+      ImGui::NewFrame();
+      constexpr uint8_t cursor[] = {255,255,255,255};
+      CHECK(output.upload_cursor(1,1,cursor));
+      CHECK(output.draw_cursor(40,40,1.f));
+      ImGui::Render();
+      output.draw_hud();
+      CHECK(output.present(nullptr,admission)==Result::Ready);
+      std::puts("Submitted VideoToolbox frame and cursor to Metal.");
+    } else {
+      std::puts("No VideoToolbox output. Metal pipeline initialized, GPU draw not exercised.");
+    }
     output.close();
     ImGui::DestroyContext();
     SDL_DestroyWindow(window);

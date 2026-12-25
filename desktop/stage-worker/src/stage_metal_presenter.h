@@ -9,6 +9,7 @@
 namespace vibe::stage {
   void mac_display_pixels(uint32_t display_index, uint32_t &w, uint32_t &h);
   bool mac_dark_appearance();
+  std::string mac_cjk_font();
 
   // SDL handles events and window lifetime. Video, overlays and the ImGui
   // controls share a single drawable and a single Metal command buffer.

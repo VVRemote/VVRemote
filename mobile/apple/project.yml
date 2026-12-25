@@ -47,8 +47,13 @@ targets:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: com.github.vvremote.app.tests
         GENERATE_INFOPLIST_FILE: YES
+        SWIFT_OBJC_BRIDGING_HEADER: Tests/Session/TestHost.h
     dependencies:
       - target: VVRemote
+      - framework: Build/VVCore.xcframework
+        embed: false
+      - sdk: Security.framework
+      - sdk: SystemConfiguration.framework
 schemes:
   VVRemote:
     build:

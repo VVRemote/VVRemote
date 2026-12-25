@@ -524,7 +524,9 @@ pub async fn pair_with_remote_vsp_host(
         } else {
             boot.host_name
         },
-        os_family: "windows".into(),
+        // The authenticated bootstrap identifies the host but does not carry
+        // an OS. The workbench can fill this display hint from discovery.
+        os_family: "unknown".into(),
         endpoint: resolved_endpoint,
         ed25519_pubkey_hex: server_fp,
         route_badge: FleetRouteBadge::LanDirect,

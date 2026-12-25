@@ -47,6 +47,10 @@ describe('controller parity', () => {
       devicePresets:{...devicePresets,[key]:{...devicePresets[key],privacyScreen:true,privacyCurtain:false}},
     }));
     expect(await screen.findByText(caption)).toBeVisible();
+    if (os === 'macos') {
+      expect(screen.getByRole('switch',{name:'HDR 高动态范围'})).toBeDisabled();
+      expect(screen.getByRole('switch',{name:'手柄输入'})).toBeDisabled();
+    }
     expect(screen.getByRole('switch',{name:'隐私屏'})).toBeEnabled();
     expect(screen.getByRole('switch',{name:'作为副屏'})).toBeDisabled();
     fireEvent.click(screen.getByRole('switch',{name:'隐私屏'}));

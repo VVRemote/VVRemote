@@ -4,9 +4,11 @@ import VideoToolbox
 import XCTest
 @testable import VVRemote
 
+// One internally generated 64x64 black picture per codec, no encoder SEI.
+let avcFixture = "AAAAAWdCwArZBCbARAAAAwAEAAADAeA8SJkgAAAAAWjLg8sgAAAAAWWIhB/JigACa/JycnXXXXXXXXXXXXg="
+
 final class VVMediaTests: XCTestCase {
-    // One internally generated 64x64 black picture per codec, no encoder SEI.
-    private let avc = "AAAAAWdCwArZBCbARAAAAwAEAAADAeA8SJkgAAAAAWjLg8sgAAAAAWWIhB/JigACa/JycnXXXXXXXXXXXXg="
+    private let avc = avcFixture
     private let hevc = "AAAAAUABDAH//wFgAAADAJAAAAMAAAMAHpWYCQAAAAFCAQEBYAAAAwCQAAADAAADAB6gIIEFllZpJMrwFoCAAAADAIAAAB4EAAAAAUQBwXK0IkAAAAABKAGvCmD5ccf/25+4bMA="
 
     func testHostParameterSetsMakeRealCoreMediaFormats() throws {

@@ -249,7 +249,23 @@ namespace vibe::coordinator {
     std::string tracked_client_ed25519_hex_;
     bool had_connected_client_ = false;
     std::shared_ptr<vibe::quic::VspServerRuntime> runtime_;
+#if defined(__cpp_lib_atomic_shared_ptr)
     std::atomic<std::shared_ptr<vibe::quic::VspServerRuntime>> runtime_snapshot_ {};
+#else
+    // Xcode 16 libc++ lacks the atomic<shared_ptr<T>> specialization even
+    // in C++23 mode. Keep the same lifetime and publication semantics.
+    class RuntimeSnapshot {
+      using Handle = std::shared_ptr<vibe::quic::VspServerRuntime>;
+      Handle value_;
+    public:
+      Handle load(std::memory_order order) const noexcept {
+        return std::atomic_load_explicit(&value_, order);
+      }
+      void store(Handle next, std::memory_order order) noexcept {
+        std::atomic_store_explicit(&value_, std::move(next), order);
+      }
+    } runtime_snapshot_;
+#endif
     std::unique_ptr<vibe::bridge::VspSessionBridge> bridge_;
     std::thread pump_thread_;
 

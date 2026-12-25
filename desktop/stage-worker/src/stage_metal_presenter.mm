@@ -3,10 +3,13 @@
 #include "stage_metal_presenter.h"
 #include "stage_metal_math.h"
 #include "stage_video_projection.h"
+#include <atomic>
+#include <string_view>
 #include <SDL_metal.h>
 #include <backends/imgui_impl_sdl2.h>
 #include <backends/imgui_impl_metal.h>
 #import <AppKit/AppKit.h>
+#import <CoreText/CoreText.h>
 #import <CoreVideo/CoreVideo.h>
 #import <Metal/Metal.h>
 #import <QuartzCore/CAMetalLayer.h>
@@ -85,10 +88,23 @@ namespace vibe::stage {
 
   bool mac_dark_appearance() {
     @autoreleasepool {
-      NSAppearance *appearance = NSApp.effectiveAppearance ?: NSAppearance.currentDrawingAppearance;
+      NSAppearance *appearance = NSApp.effectiveAppearance;
+      if (!appearance) appearance = NSAppearance.currentDrawingAppearance;
       NSString *name = [appearance bestMatchFromAppearancesWithNames:
         @[NSAppearanceNameAqua, NSAppearanceNameDarkAqua]];
       return [name isEqualToString:NSAppearanceNameDarkAqua];
+    }
+  }
+
+  std::string mac_cjk_font() {
+    // On newer macOS versions system fonts may reside in an asset store.
+    @autoreleasepool {
+      auto font = CTFontCreateWithName(CFSTR("PingFangSC-Regular"),15,nullptr);
+      if (!font) return {};
+      NSURL *url = CFBridgingRelease(CTFontCopyAttribute(font,kCTFontURLAttribute));
+      CFRelease(font);
+      if (url.isFileURL && url.fileSystemRepresentation) return url.fileSystemRepresentation;
+      return {};
     }
   }
 
@@ -101,6 +117,7 @@ namespace vibe::stage {
     id<MTLRenderPipelineState> pipeline = nil;
     CVMetalTextureCacheRef cache = nullptr;
     bool hud_ready = false, platform_ready = false, acquired = false;
+    std::shared_ptr<std::atomic<bool>> failed = std::make_shared<std::atomic<bool>>(false);
     dispatch_semaphore_t slots = dispatch_semaphore_create(2);
     id<CAMetalDrawable> drawable = nil;
     MTLRenderPassDescriptor *pass = nil;
@@ -131,6 +148,8 @@ namespace vibe::stage {
     }
 
     bool open(SDL_Window *target) {
+      const auto *driver = SDL_GetCurrentVideoDriver();
+      if (!driver || std::string_view(driver) != "cocoa") return false;
       device = MTLCreateSystemDefaultDevice();
       if (!device || CVMetalTextureCacheCreate(nullptr, nullptr, device, nullptr, &cache) != kCVReturnSuccess)
         return false;
@@ -138,7 +157,7 @@ namespace vibe::stage {
       NSError *error = nil;
       auto library = [device newLibraryWithSource:[NSString stringWithUTF8String:shader] options:nil error:&error];
       if (!library || !queue) {
-        SDL_LogError(SDL_LOG_CATEGORY_RENDER,"Metal init: %s", error.localizedDescription.UTF8String ?: "queue");
+        SDL_LogError(SDL_LOG_CATEGORY_RENDER,"Metal init: %s", error ? error.localizedDescription.UTF8String : "queue");
         return false;
       }
       auto descriptor = [MTLRenderPipelineDescriptor new];
@@ -224,6 +243,7 @@ namespace vibe::stage {
     }
 
     Result draw(const DecodedVideoSurface *surface, const SDL_Rect &dst, std::span<const video::PatchMove> moves) {
+      if (failed->load(std::memory_order_relaxed)) return Result::Failed;
       if (surface && surface->format != DecodedSurfaceFormat::VideoToolbox) return Result::Failed;
       int w=0, h=0, pw=0, ph=0;
       SDL_GetWindowSize(window,&w,&h);
@@ -298,7 +318,7 @@ namespace vibe::stage {
       id<MTLTexture> texture = [impl_->device newTextureWithDescriptor:desc];
       if (!texture) return false;
       [texture replaceRegion:MTLRegionMake2D(0,0,w,h) mipmapLevel:0 withBytes:bgra bytesPerRow:w*4];
-      out.reset((__bridge_retained void *)texture, [](void *ptr) { CFRelease(ptr); });
+      out.reset((__bridge_retained void *)texture, [](void *ptr) { (void)(__bridge_transfer id)ptr; });
       return true;
     }
   }
@@ -310,9 +330,11 @@ namespace vibe::stage {
       [state.encoder endEncoding];
       state.encoder = nil;
       auto slots = state.slots;
+      auto failed = state.failed;
       const auto retained = state.planes;
-      [state.command addCompletedHandler:^(id<MTLCommandBuffer>) {
+      [state.command addCompletedHandler:^(id<MTLCommandBuffer> completed) {
         (void)retained;
+        if (completed.status == MTLCommandBufferStatusError) failed->store(true,std::memory_order_relaxed);
         dispatch_semaphore_signal(slots);
       }];
       admission = video::FrameDeadline::Clock::now();

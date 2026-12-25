@@ -10,7 +10,7 @@ type RouteTierTab = 'lan' | 'p2p' | 'relay';
 
 export function ControllerSettingsCard() {
   const {
-    fleet, streamPreset, devicePresets, deviceCapabilities, settingsTarget, settingsError,
+    fleet, hostStatus, streamPreset, devicePresets, deviceCapabilities, settingsTarget, settingsError,
     editControllerSettings, updateStreamPreset, resetStreamPresetDefaults,
   } = useWorkbenchStore();
   const [confirm, setConfirm] = useState(false);
@@ -20,6 +20,7 @@ export function ControllerSettingsCard() {
   if (!current) return null;
   const selected = hosts.find((pc) => pc.ed25519_pubkey_hex.toLowerCase() === settingsTarget);
   const mac = selected?.os_family?.toLowerCase() === 'macos';
+  const macSdr = mac || hostStatus?.os_family === 'macos';
   const limited = mac || selected?.os_family?.toLowerCase() === 'linux';
   const resetText = settingsTarget ? tr('stream.applyDefaults') : tr('stream.resetDefaults');
 
@@ -267,11 +268,13 @@ export function ControllerSettingsCard() {
         {toggle('stretchToFit', tr('stream.stretch'), tr('stream.stretchDescription'))}
         {toggle('renderCursor', tr('stream.localCursor'), tr('stream.localCursorDescription'))}
         {toggle('directTouch', tr('stream.touch'), tr('stream.touchDescription'))}
-        {toggle('gamepadInput', tr('stream.gamepad'), tr('stream.gamepadDescription'))}
+        {toggle('gamepadInput', tr('stream.gamepad'), mac ? tr('stream.notSupported') : tr('stream.gamepadDescription'),
+          mac, mac ? false : undefined)}
         {toggle('showStats', tr('stream.stats'), tr('stream.statsDescription'))}
         {toggle('streamWarnings', tr('stream.warnings'), tr('stream.warningsDescription'))}
         {toggle('autoSyncClipboard', tr('stream.clipboard'), tr('stream.clipboardDescription'))}
-        {toggle('enableHdr10', tr('stream.hdr'), tr('stream.hdrDescription'), current.codec === 'h264')}
+        {toggle('enableHdr10', tr('stream.hdr'), macSdr ? tr('stream.notSupported') : tr('stream.hdrDescription'),
+          macSdr || current.codec === 'h264', macSdr ? false : undefined)}
         {toggle('enableDuplexMic', tr('stream.microphone'), tr('stream.microphoneDescription'))}
         {toggle('dragDropTransfer', tr('stream.dragFiles'), tr('stream.dragFilesDescription'))}
       </div>
