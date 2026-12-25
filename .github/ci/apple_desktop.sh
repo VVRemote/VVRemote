@@ -52,7 +52,8 @@ cp -R "$sdk/share/licenses/." "$resources/licenses/"
 printf '%s\n%s\n' "$base/$file" "https://github.com/LizardByte/build-deps/tree/$version" >"$resources/licenses/FFmpeg-source.txt"
 for bin in vv-stage-worker vv-host-daemon vv-remote; do
   tool="$app/Contents/MacOS/$bin"
-  test -x "$tool"
+  test -x "$tool" && test ! -L "$tool" || { echo "Missing bundled executable: $bin" >&2; exit 1; }
+  if [[ "$bin" != vv-remote ]]; then "$tool" --version; fi
   otool -L "$tool"
   if otool -L "$tool" | grep -E '(/opt/homebrew|/usr/local|/Users/runner)'; then
     echo "Unexpected external library in $bin" >&2

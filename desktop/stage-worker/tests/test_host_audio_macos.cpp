@@ -88,7 +88,7 @@ namespace {
 #if defined(__APPLE__)
   // Exercise CoreMedia's actual AudioBufferList layout without triggering a
   // screen recording permission prompt or changing the runner's audio route.
-  void native_sample(bool planar, int rate) {
+  void native_sample(bool planar, int rate, bool split = false) {
     AudioStreamBasicDescription fmt{};
     fmt.mSampleRate = rate;
     fmt.mFormatID = kAudioFormatLinearPCM;
@@ -108,9 +108,13 @@ namespace {
       input[planar ? Queue::frames + i : 2 * i + 1] = -0.75f;
     }
     CMBlockBufferRef data = nullptr;
-    check(CMBlockBufferCreateWithMemoryBlock(nullptr, input.data(), sizeof(input), kCFAllocatorNull, nullptr,
-                                             0, sizeof(input), 0, &data) == noErr,
+    const std::size_t bytes = split ? sizeof(input) / 2 : sizeof(input);
+    check(CMBlockBufferCreateWithMemoryBlock(nullptr, input.data(), bytes, kCFAllocatorNull, nullptr,
+                                             0, bytes, 0, &data) == noErr,
           "CMBlockBufferCreateWithMemoryBlock");
+    if (split)
+      check(CMBlockBufferAppendMemoryBlock(data, input.data() + Queue::frames, bytes, kCFAllocatorNull,
+                                            nullptr, 0, bytes, 0) == noErr, "CMBlockBufferAppendMemoryBlock");
     CMSampleBufferRef sample = nullptr;
     const CMSampleTimingInfo timing{CMTimeMake(1, rate), kCMTimeZero, kCMTimeInvalid};
     const std::size_t size = fmt.mBytesPerFrame;
@@ -120,9 +124,20 @@ namespace {
     Queue q;
     q.route(Route::ActiveBoth, 1);
     q.attach(&q);
-    vibe::host_daemon::mac_audio::with_stereo_pcm(sample, [&](const float *l, const float *r, std::size_t n) {
+    using namespace vibe::host_daemon::mac_audio;
+    unsigned calls = 0;
+    const auto result = with_stereo_pcm(sample, [&](const float *l, const float *r, std::size_t n) {
+      ++calls;
+      check(n == Queue::frames && (r != nullptr) == planar, "unexpected channel count or frame size");
       q.push(&q, l, r, n);
     });
+    const auto expected = rate == 48000 ? PcmRead::Ok : PcmRead::WrongRate;
+    if (result != expected || calls != (rate == 48000 ? 1U : 0U)) {
+      std::fprintf(stderr, "CoreMedia: planar=%d split=%d rate=%d result=%d calls=%u bytes=%zu frames=%lld\n",
+                   planar, split, rate, static_cast<int>(result), calls, CMBlockBufferGetDataLength(data),
+                   static_cast<long long>(CMSampleBufferGetNumSamples(sample)));
+      check(false, "CoreMedia read rejected valid stereo PCM or accepted an invalid format");
+    }
     CFRelease(sample);
     CFRelease(data);
     CFRelease(format);
@@ -142,6 +157,7 @@ int main() {
 #if defined(__APPLE__)
   native_sample(true, 48000);
   native_sample(false, 48000);
+  native_sample(true, 48000, true);
   native_sample(true, 44100);
 #endif
   std::puts("test_host_audio_macos: OK");

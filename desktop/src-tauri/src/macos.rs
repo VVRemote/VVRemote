@@ -143,8 +143,20 @@ async fn staged_mac_processes_accept_workbench_protocols() {
     use serde_json::json;
     use std::fs;
     use tokio::time::{Duration, sleep, timeout};
-    let current = std::env::current_exe().unwrap();
-    let exe = current.parent().unwrap().parent().unwrap().join("vv-remote");
+    // cargo test runs before bundling. A test harness's executable path is not
+    // the app's path, and the Cargo cache may not contain Tauri's loose copies.
+    // Use the same externalBin inputs and suffix removal as the app bundler.
+    let home = test_home("host");
+    let bin = home.join("VV Remote.app/Contents/MacOS");
+    fs::create_dir_all(&bin).unwrap();
+    let inputs = Path::new(env!("CARGO_MANIFEST_DIR")).join("binaries");
+    let target = env!("TAURI_ENV_TARGET_TRIPLE");
+    for name in ["vv-host-daemon", "vv-stage-worker"] {
+        let source = inputs.join(format!("{name}-{target}"));
+        fs::copy(&source, bin.join(name))
+            .unwrap_or_else(|e| panic!("Could not stage {}: {e}", source.display()));
+    }
+    let exe = bin.join("vv-remote");
     let worker = sidecar(&exe, "vv-stage-worker").expect("stage worker must ship beside the app");
     let supervisor = StageSupervisor::new(Some(worker));
     let mut ready = 0;
@@ -160,7 +172,6 @@ async fn staged_mac_processes_accept_workbench_protocols() {
     assert_eq!(ready, 1);
 
     let daemon = sidecar(&exe, "vv-host-daemon").expect("daemon must ship beside the app");
-    let home = test_home("host");
     let store = home.join("Library/Application Support/VVRemote");
     fs::create_dir_all(&store).unwrap();
     fs::write(store.join("host_daemon_state.json"), json!({
