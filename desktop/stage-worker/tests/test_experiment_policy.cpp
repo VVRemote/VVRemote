@@ -34,6 +34,11 @@ int main() {
     CHECK((policy.offer(saved, false, true, hardware) & 255) == (7u | xp::fixed_center));
     CHECK((policy.offer(saved, true, false, hardware) & 255) ==
           (xp::move_rect | xp::detail_refine | xp::multi_rect));
+#elif defined(__APPLE__) && defined(VIBE_HAS_FFMPEG)
+    CHECK((value & 255) == xp::codec_auto && value >> 16 == 7u);
+    CHECK((policy.offer(saved, false, true, hardware) & 255) == 0u);
+    CHECK((policy.offer(saved, true, false, hardware) & 255) == 0u);
+    CHECK(probes == 1);
 #else
     CHECK(!(value & 255));
 #endif

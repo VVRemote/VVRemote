@@ -2,6 +2,7 @@
 #if defined(VIBE_HAS_SDL2)
 
 #include "d3d11_presenter.h"
+#include "stage_metal_presenter.h"
 #include "desktop_update.h"
 #include "frame_budget.h"
 #include <array>
@@ -17,6 +18,8 @@ namespace vibe::stage {
     DecodedSurfaceFormat format_ = DecodedSurfaceFormat::None;
 #if defined(_WIN32) && defined(VIBE_HAS_FFMPEG)
     std::unique_ptr<D3D11Presenter> native_;
+#elif defined(__APPLE__) && defined(VIBE_HAS_FFMPEG)
+    std::unique_ptr<MetalPresenter> native_;
 #endif
     bool open_sdl();
     bool upload(const DecodedVideoSurface &surface);
@@ -33,6 +36,8 @@ namespace vibe::stage {
 #if defined(_WIN32) && defined(VIBE_HAS_FFMPEG)
       Microsoft::WRL::ComPtr<ID3D11Texture2D> gpu;
       Microsoft::WRL::ComPtr<ID3D11ShaderResourceView> srv;
+#elif defined(__APPLE__) && defined(VIBE_HAS_FFMPEG)
+      std::shared_ptr<void> metal;
 #endif
     };
     PatchTexture cursor_ {};

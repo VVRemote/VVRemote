@@ -122,6 +122,7 @@ pub fn is_safe_installer_asset_name(name: &str, os_family: &str) -> bool {
     match os_family {
         "windows" => lower.ends_with(".exe") || lower.ends_with(".msi"),
         "linux" => lower.ends_with(".deb") || lower.ends_with(".rpm"),
+        "macos" => lower.ends_with(".dmg"),
         _ => false,
     }
 }
@@ -233,6 +234,17 @@ pub fn select_platform_release_asset(
                     100 + os_bonus
                 } else {
                     70 + os_bonus
+                }
+            }
+            "macos" => {
+                if lower.contains("universal") {
+                    80
+                } else if (arch == "aarch64" && (lower.contains("arm64") || lower.contains("aarch64")))
+                    || (arch == "x86_64" && (lower.contains("x64") || lower.contains("x86_64")))
+                {
+                    100
+                } else {
+                    continue;
                 }
             }
             _ => continue,
@@ -377,13 +389,7 @@ fn compute_file_sha256_hex(path: &Path) -> Result<String, String> {
 }
 
 fn current_os_family() -> &'static str {
-    if cfg!(target_os = "windows") {
-        "windows"
-    } else if cfg!(target_os = "linux") {
-        "linux"
-    } else {
-        "other"
-    }
+    std::env::consts::OS
 }
 
 fn linux_prefers_rpm() -> bool {
@@ -569,7 +575,16 @@ fn launch_verified_installer(installer_path: &Path) -> Result<(), String> {
             .map_err(|e| crate::ui_language::update_launch_failed(&e))?;
         Ok(())
     }
-    #[cfg(not(any(target_os = "windows", target_os = "linux")))]
+    #[cfg(target_os = "macos")]
+    {
+        // Ask Finder to open the verified disk image. Installation still
+        // requires the user to replace the app through the standard Mac UI.
+        let status = std::process::Command::new("/usr/bin/open").arg(installer_path)
+            .status().map_err(|e| crate::ui_language::update_launch_failed(&e))?;
+        if !status.success() { return Err(crate::ui_language::update_launch_failed(status)); }
+        Ok(())
+    }
+    #[cfg(not(any(target_os = "windows", target_os = "linux", target_os = "macos")))]
     {
         let _ = installer_path;
         Err(crate::ui_language::update_launch_failed("unsupported OS"))
@@ -600,7 +615,7 @@ fn open_https_url_in_browser(url: &str) -> Result<(), String> {
     }
     #[cfg(target_os = "macos")]
     {
-        std::process::Command::new("open")
+        std::process::Command::new("/usr/bin/open")
             .arg(url)
             .spawn()
             .map_err(|e| e.to_string())?;
@@ -845,10 +860,25 @@ e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855  VVRemote-v1.1.
     }
 
     #[test]
+    fn macos_disc_images_match_the_machine_and_prefer_native_over_universal() {
+        let assets = ["VVRemote-x64.dmg", "VVRemote-arm64.pkg", "VVRemote-universal.dmg", "VVRemote-aarch64.dmg"]
+            .map(|name| json!({"name": name, "browser_download_url": format!("{OFFICIAL_DOWNLOAD_PREFIX}v1.0.1/{name}")}));
+        let select = |count, arch| select_platform_release_asset(&assets[..count], "macos", arch, false)
+            .map(|entry| entry.0);
+        assert_eq!(select(2, "aarch64"), None);
+        assert_eq!(select(3, "aarch64").as_deref(), Some("VVRemote-universal.dmg"));
+        assert_eq!(select(4, "aarch64").as_deref(), Some("VVRemote-aarch64.dmg"));
+        assert_eq!(select(4, "x86_64").as_deref(), Some("VVRemote-x64.dmg"));
+    }
+
+    #[test]
     fn only_the_current_release_can_supply_the_download_and_digest() {
-        let name = if cfg!(windows) { "VVRemote-v1.0.1-windows-x64-setup.exe" }
-            else { "VVRemote-v1.0.1-linux-amd64.deb" };
-        let platform = if cfg!(windows) { "windows" } else { "linux" };
+        let platform = current_os_family();
+        let name = match platform {
+            "windows" => "VVRemote-v1.0.1-windows-x64-setup.exe",
+            "macos" => "VVRemote-v1.0.1-macos-universal.dmg",
+            _ => "VVRemote-v1.0.1-linux-amd64.deb",
+        };
         let hash = "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad";
         let path = format!("{OFFICIAL_DOWNLOAD_PREFIX}v1.0.1/");
         let mut r = parse_github_release_json("1.0.0", &json!({

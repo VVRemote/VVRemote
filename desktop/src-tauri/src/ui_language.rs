@@ -20,7 +20,9 @@ pub fn system_language() -> Language {
         // SAFETY: this call takes no inputs and has no ownership requirements.
         (unsafe { GetUserDefaultUILanguage() } & 0x03ff) == 4
     };
-    #[cfg(not(windows))]
+    #[cfg(target_os = "macos")]
+    let zh = crate::macos::prefers_chinese();
+    #[cfg(not(any(windows, target_os = "macos")))]
     let zh = ["LC_ALL", "LC_MESSAGES", "LANGUAGE", "LANG"].iter()
         .filter_map(|key| std::env::var(key).ok())
         .find(|value| !value.is_empty())

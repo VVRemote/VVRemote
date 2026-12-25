@@ -10,6 +10,7 @@ fn main() {
     println!("cargo:rerun-if-changed=src/ssot_constants.rs");
     println!("cargo:rerun-if-changed=tauri.conf.json");
     println!("cargo:rerun-if-changed=tauri.windows.conf.json");
+    println!("cargo:rerun-if-changed=tauri.macos.conf.json");
     println!("cargo:rerun-if-changed=icons/icon.ico");
     println!("cargo:rerun-if-changed=icons/icon.png");
     println!("cargo:rerun-if-changed=icons/interface.png");
@@ -49,6 +50,19 @@ fn main() {
     println!("cargo:rerun-if-env-changed=VIBE_REQUIRE_REAL_STAGE_WORKER");
     let require_real = env::var("VIBE_REQUIRE_REAL_STAGE_WORKER").as_deref() == Ok("1");
     let target = env::var("TARGET").unwrap_or_default();
+    if target.ends_with("-apple-darwin") {
+        println!("cargo:rerun-if-changed=Info.plist");
+        println!("cargo:rerun-if-changed=macos");
+        cc::Build::new()
+            .file("macos/workbench.m")
+            .flag("-fobjc-arc")
+            .flag("-fblocks")
+            .flag("-mmacosx-version-min=14.0")
+            .compile("vv_macos_workbench");
+        for framework in ["AppKit", "CoreGraphics", "Foundation", "ServiceManagement"] {
+            println!("cargo:rustc-link-lib=framework={framework}");
+        }
+    }
     if !target.is_empty() {
         let ext = if target.contains("windows") { ".exe" } else { "" };
         let binaries_dir = manifest_dir.join("binaries");

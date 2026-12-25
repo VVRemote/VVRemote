@@ -16,6 +16,10 @@ pub mod host_ipc_client;
 pub mod local_store;
 #[cfg(target_os = "linux")]
 mod linux_instance;
+#[cfg(target_os = "macos")]
+mod macos;
+#[cfg(all(target_os = "macos", feature = "desktop-shell"))]
+mod macos_instance;
 pub mod network_settings;
 pub mod peer_cache;
 pub mod quit;
@@ -112,6 +116,8 @@ async fn set_desktop_language(
     *state.cached_nat.lock().map_err(|e| e.to_string())? = None;
     window.set_title(ui_language::app_name()).map_err(|e| e.to_string())?;
     tray::tauri_tray::refresh_labels(window.app_handle())?;
+    #[cfg(target_os = "macos")]
+    macos::install_app_menu(window.app_handle()).map_err(|e| e.to_string())?;
     sync_host_language(&state).await;
     Ok(())
 }
@@ -155,6 +161,8 @@ pub fn run_desktop_daemon() {
                 spawn_session_wake_listener_handle(wake, handle.clone());
             }
             install_system_tray(&handle)?;
+            #[cfg(target_os = "macos")]
+            macos::install_app_menu(&handle)?;
 
             // Auto-start bundled `vv-host-daemon` (`L4`) in background so local Named Pipe / UDS is live.
             let handle_for_host = handle.clone();
@@ -248,6 +256,8 @@ pub fn run_desktop_daemon() {
             hide_workbench_to_zero_ram_tray,
             set_desktop_theme,
             set_desktop_language,
+            #[cfg(target_os = "macos")]
+            macos::macos_host_permissions,
             quit::commands::request_desktop_exit,
             quit::commands::pending_desktop_exit,
             quit::commands::answer_desktop_exit,
@@ -264,6 +274,16 @@ pub fn run_desktop_daemon() {
         .expect("Failed to initialize VV Remote");
 
     app.run(|app_handle, event| {
+        #[cfg(target_os = "macos")]
+        if matches!(&event, RunEvent::Reopen { has_visible_windows: false, .. }) {
+            // The Dock can reopen the workbench even after the last webview was destroyed.
+            let _ = open_or_focus_lobby_webview(app_handle);
+        }
+        #[cfg(target_os = "macos")]
+        if matches!(&event, RunEvent::Exit) {
+            use tauri::Manager;
+            app_handle.state::<AppDaemonState>().host_daemon_sup.shutdown_owned_daemon();
+        }
         if let RunEvent::ExitRequested { api, .. } = event {
             use tauri::Manager;
             let state = app_handle.state::<AppDaemonState>();

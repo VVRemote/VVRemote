@@ -19,10 +19,14 @@ export function HostSettingsCenterView() {
     uiScale,
     setUiScale,
     autostartStatus,
+    hostStatus,
     toggleAutostart,
     commitScopedConfigPatch,
     pickTransferDirectory,
   } = useWorkbenchStore();
+  const mac = hostStatus?.os_family === 'macos';
+  const linux = hostStatus?.os_family === 'linux';
+  const startup = linux || mac ? tr('host.loginStartup') : tr('settings.startup');
   const [dirFeedback, setDirFeedback] = useState<string | null>(null);
   const dirInputRef = useRef<HTMLInputElement | null>(null);
   const {
@@ -111,20 +115,22 @@ export function HostSettingsCenterView() {
         <div className="flex items-center justify-between gap-3 rounded-[6px] border border-vd-border/80 bg-vd-container p-3">
           <div className="min-w-0">
             <div className="flex flex-wrap items-center gap-2">
-              <span className="text-[0.8125rem] font-medium text-vd-fg">{tr('settings.startup')}</span>
+              <span className="text-[0.8125rem] font-medium text-vd-fg">{startup}</span>
               {autostartStatus?.service_registered && (
                 <Badge tone="emerald">{tr('settings.serviceRegistered')}</Badge>
               )}
             </div>
-            <span className="text-xs text-vd-muted">{tr('settings.startupHint')}</span>
+            <span className="text-xs text-vd-muted">
+              {mac ? tr('host.macLoginHint') : linux ? tr('host.loginStartupHint') : tr('settings.startupHint')}
+            </span>
           </div>
           <Switch
             tone="primary"
-            ariaLabel={tr('settings.startup')}
+            ariaLabel={startup}
             checked={Boolean(autostartStatus?.enabled)}
             onCheckedChange={(next) => {
               void toggleAutostart(next);
-              void commitScopedConfigPatch({ vsp_allow_winlogon_secure_desktop: next });
+              if (!mac && !linux) void commitScopedConfigPatch({ vsp_allow_winlogon_secure_desktop: next });
             }}
           />
         </div>
@@ -165,7 +171,7 @@ export function HostSettingsCenterView() {
 
           <div className="rounded-[6px] border border-vd-border/80 bg-vd-container p-3 flex flex-col justify-between gap-1">
             <span className="text-xs text-vd-muted">{tr('settings.closeBehavior')}</span>
-            <span className="text-xs font-medium text-vd-secondary">{tr('settings.minimizeToTray')}</span>
+            <span className="text-xs font-medium text-vd-secondary">{mac ? tr('settings.macMenuBar') : tr('settings.minimizeToTray')}</span>
           </div>
 
           <div className="rounded-[6px] border border-vd-border/80 bg-vd-container p-3 flex flex-col justify-between gap-1.5">

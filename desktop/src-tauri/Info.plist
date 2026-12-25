@@ -1,0 +1,20 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+  <key>CFBundleDevelopmentRegion</key>
+  <string>en</string>
+  <key>CFBundleLocalizations</key>
+  <array><string>en</string><string>zh-Hans</string></array>
+  <key>NSLocalNetworkUsageDescription</key>
+  <string>VV Remote discovers, pairs with and streams to devices on your local network.</string>
+  <key>NSScreenCaptureUsageDescription</key>
+  <string>Share this Mac’s screen with a paired controller during a remote session.</string>
+  <key>NSAudioCaptureUsageDescription</key>
+  <string>Share system audio with a paired controller when streaming audio is enabled.</string>
+  <key>NSMicrophoneUsageDescription</key>
+  <string>Send your voice to a paired computer when microphone forwarding is enabled.</string>
+  <key>NSHighResolutionCapable</key>
+  <true/>
+</dict>
+</plist>

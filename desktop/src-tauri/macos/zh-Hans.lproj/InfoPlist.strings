@@ -1,0 +1,5 @@
+"CFBundleDisplayName" = "VV远程";
+"NSLocalNetworkUsageDescription" = "用于发现局域网中的设备、配对和串流。";
+"NSScreenCaptureUsageDescription" = "远程连接时，与已配对的控制端共享这台 Mac 的屏幕。";
+"NSAudioCaptureUsageDescription" = "开启声音串流后，与已配对的控制端共享系统声音。";
+"NSMicrophoneUsageDescription" = "开启麦克风转发后，将你的语音发送到已配对的电脑。";

@@ -19,7 +19,8 @@ export function ControllerSettingsCard() {
   const current = settingsTarget ? devicePresets[settingsTarget] : streamPreset;
   if (!current) return null;
   const selected = hosts.find((pc) => pc.ed25519_pubkey_hex.toLowerCase() === settingsTarget);
-  const limited = selected?.os_family?.toLowerCase() === 'linux';
+  const mac = selected?.os_family?.toLowerCase() === 'macos';
+  const limited = mac || selected?.os_family?.toLowerCase() === 'linux';
   const resetText = settingsTarget ? tr('stream.applyDefaults') : tr('stream.resetDefaults');
 
   const deviceLiveTier: RouteTierTab | null = !selected
@@ -212,7 +213,7 @@ export function ControllerSettingsCard() {
       </div>
       <div className="flex flex-wrap items-center justify-between gap-2">
         <span className="text-[0.8125rem] text-vd-fg">{tr('stream.displayMode')}</span>
-        {limited ? <Badge tone="sky">{tr('stream.keepLinux')}</Badge> :
+        {limited ? <Badge tone="sky">{mac ? tr('stream.keepMac') : tr('stream.keepLinux')}</Badge> :
         current.privacyScreen ? <Badge tone="sky">{tr('stream.exclusivePrivacy')}</Badge> : current.asSecondary ? <Badge tone="sky">{tr('stream.secondScreen')}</Badge> : (
           <SelectField ariaLabel={tr('stream.displayMode')} value={current.displayMode}
             onChange={(v) => updateStreamPreset({ displayMode: v as StreamPresetState['displayMode'] })}

@@ -83,8 +83,18 @@ pub mod commands {
             Action::RestoreTray => destroy_lobby_webview_to_zero_ram(&app),
             Action::Quit => {
                 state.win_gate.request_explicit_quit();
-                state.host_daemon_sup.shutdown_all_daemons();
-                app.exit(0);
+                #[cfg(target_os = "macos")]
+                tauri::async_runtime::spawn(async move {
+                    let state = app.state::<AppDaemonState>();
+                    state.host_daemon_sup.stop_macos_host(&state.host_ipc).await;
+                    state.host_daemon_sup.shutdown_all_daemons();
+                    app.exit(0);
+                });
+                #[cfg(not(target_os = "macos"))]
+                {
+                    state.host_daemon_sup.shutdown_all_daemons();
+                    app.exit(0);
+                }
             }
         }
     }

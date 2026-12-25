@@ -1,6 +1,6 @@
 /**
  * @file desktop/stage-worker/src/stage_ffmpeg_decoder.h
- * @brief Low-latency FFmpeg hardware/software video decoder (`D3D11VA` / `DXVA2` / `VAAPI` + SW fallback)
+ * @brief Low-latency FFmpeg hardware/software video decoder (D3D11VA, DXVA2, VAAPI, VideoToolbox)
  *        and 48 kHz Opus downlink audio decoder for `vv-stage-worker`.
  */
 #pragma once
@@ -24,6 +24,7 @@ namespace vibe::stage {
     Yuv420p = 1,
     Nv12 = 2,
     D3d11 = 3,
+    VideoToolbox = 4,
   };
 
   struct DecodedVideoSurface {
@@ -32,6 +33,10 @@ namespace vibe::stage {
     // Retained by the decoder until the next decoded frame. Never CPU-map it.
     ID3D11Texture2D *texture = nullptr;
     uint32_t slice_index = 0;
+#elif defined(__APPLE__)
+    // Borrowed CVPixelBufferRef, backed by a retained AVFrame. The Metal
+    // presenter takes a separate reference for each submitted GPU command.
+    void *pixel_buffer = nullptr;
 #endif
     bool bt709 = true;
     bool full_range = false;
@@ -61,6 +66,10 @@ namespace vibe::stage {
 #if defined(_WIN32)
     // Set once, before submitting the first packet. The decoder retains a reference.
     void set_render_device(ID3D11Device *device);
+#elif defined(__APPLE__)
+    void set_metal_output(bool enabled) noexcept;
+#endif
+#if defined(_WIN32) || defined(__APPLE__)
     bool fallback_to_cpu_surfaces();
 #endif
 

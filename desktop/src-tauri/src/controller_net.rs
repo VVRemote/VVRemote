@@ -8,7 +8,7 @@
 
 use std::net::{IpAddr, SocketAddr, ToSocketAddrs, UdpSocket};
 use std::path::{Path, PathBuf};
-#[cfg(not(target_os = "linux"))]
+#[cfg(not(any(target_os = "linux", target_os = "macos")))]
 use std::process::Command;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
@@ -93,6 +93,8 @@ pub(crate) fn read_persisted_local_host_pubkey_fallback() -> String {
             v.push(PathBuf::from(ad).join("VVRemote").join("host_daemon_state.json"));
         }
         v
+    } else if cfg!(target_os = "macos") {
+        vec![crate::local_store::default_os_app_config_dir().join("host_daemon_state.json")]
     } else {
         std::env::var_os("XDG_CONFIG_HOME")
             .map(|p| PathBuf::from(p).join("vvremote").join("host_daemon_state.json"))
@@ -742,7 +744,9 @@ pub async fn pick_native_directory_dialog(initial_dir: String) -> Option<String>
         }
         #[cfg(target_os = "linux")]
         { choose_linux_paths(true, initial_dir).into_iter().next() }
-        #[cfg(not(any(windows, target_os = "linux")))]
+        #[cfg(target_os = "macos")]
+        { crate::macos::pick_paths(true, &initial_dir).into_iter().next() }
+        #[cfg(not(any(windows, target_os = "linux", target_os = "macos")))]
         {
             let mut cmd = Command::new("zenity");
             cmd.args(["--file-selection", "--directory", "--title", crate::ui_language::download_dialog()]);
@@ -795,7 +799,9 @@ pub async fn pick_native_files_dialog() -> Vec<PickedFileEntry> {
             }
             #[cfg(target_os = "linux")]
             { choose_linux_paths(false, String::new()) }
-            #[cfg(not(any(windows, target_os = "linux")))]
+            #[cfg(target_os = "macos")]
+            { crate::macos::pick_paths(false, "") }
+            #[cfg(not(any(windows, target_os = "linux", target_os = "macos")))]
             {
                 Command::new("zenity")
                     .args([

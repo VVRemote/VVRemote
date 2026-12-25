@@ -121,7 +121,7 @@ namespace vibe::host_daemon {
     HostAudioStreamer(const HostAudioStreamer &) = delete;
     HostAudioStreamer &operator=(const HostAudioStreamer &) = delete;
 
-    void set_target(HostAudioRoutingTarget target) noexcept;
+    void set_target(HostAudioRoutingTarget target, uint64_t session = 0) noexcept;
     [[nodiscard]] HostAudioRoutingTarget current_target() const noexcept;
     void stop_and_restore() noexcept;
 

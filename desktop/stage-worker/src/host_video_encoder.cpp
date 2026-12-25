@@ -10,6 +10,9 @@
 #include "d3d11_fused_color.h"
 #include "frame_reuse.h"
 #include "host_spatial_input.h"
+#if defined(__APPLE__)
+#include "host_apple_encoder.h"
+#endif
 
 #include <algorithm>
 #include <array>
@@ -82,6 +85,8 @@ namespace vibe::host_daemon {
 #if defined(VIBE_HAS_FFMPEG)
 #if defined(_WIN32)
     std::unique_ptr<D3D11EncoderInput> gpu;
+#elif defined(__APPLE__)
+    std::unique_ptr<AppleVideoEncoder> apple;
 #endif
     AVCodecContext *codec_ctx = nullptr;
     AVFrame *yuv_frame = nullptr;
@@ -105,6 +110,8 @@ namespace vibe::host_daemon {
       }
 #if defined(_WIN32)
       gpu.reset();
+#elif defined(__APPLE__)
+      apple.reset();
 #endif
     }
 
@@ -296,6 +303,8 @@ namespace vibe::host_daemon {
   bool HostVideoEncoder::uses_gpu_input() const noexcept {
 #if defined(VIBE_HAS_FFMPEG) && defined(_WIN32)
     return impl_->gpu != nullptr;
+#elif defined(VIBE_HAS_FFMPEG) && defined(__APPLE__)
+    return impl_->apple != nullptr;
 #else
     return false;
 #endif
@@ -303,6 +312,9 @@ namespace vibe::host_daemon {
 
   bool HostVideoEncoder::is_open() const noexcept {
 #if defined(VIBE_HAS_FFMPEG)
+#if defined(__APPLE__)
+    if (impl_->apple) return true;
+#endif
     return impl_->codec_ctx != nullptr;
 #else
     return false;
@@ -338,6 +350,9 @@ namespace vibe::host_daemon {
   void HostVideoEncoder::update_bitrate_kbps(uint32_t bitrate_kbps) noexcept {
     impl_->rate.recommend(bitrate_kbps);
 #if defined(VIBE_HAS_FFMPEG)
+#if defined(__APPLE__)
+    if (impl_->apple) impl_->apple->set_bitrate(impl_->rate.current());
+#endif
     if (impl_->codec_ctx != nullptr) {
       const int64_t bps = Impl::rate_bits(impl_->rate.current(), impl_->conversion_flags);
       impl_->codec_ctx->bit_rate = bps;
@@ -370,6 +385,30 @@ namespace vibe::host_daemon {
 #if defined(_WIN32)
     auto *texture = source ? source->gpu_bgra : nullptr;
     matching_source = impl_->gpu ? impl_->gpu->matches(texture) : !texture;
+#elif defined(__APPLE__)
+    if (source && source->apple_pixel) {
+      if (center || negotiated_codec == 3 || source->width != even_w || source->height != even_h) return false;
+      const uint32_t safe_fps = std::clamp(fps, 15U, 240U);
+      if (impl_->apple && impl_->width == even_w && impl_->height == even_h &&
+          impl_->fps == safe_fps && impl_->rate.matches(bitrate_kbps) &&
+          impl_->prefer_hevc == prefer_hevc && impl_->negotiated_codec == negotiated_codec)
+        return impl_->apple->set_bitrate(impl_->rate.current());
+      auto encoder = std::make_unique<AppleVideoEncoder>();
+      const bool hevc = negotiated_codec == 2 || (prefer_hevc && !negotiated_codec);
+      if (!encoder->open(even_w, even_h, safe_fps, impl_->rate.for_limit(bitrate_kbps), hevc)) return false;
+      impl_->close();
+      impl_->apple = std::move(encoder);
+      impl_->width = impl_->logical_width = even_w;
+      impl_->height = impl_->logical_height = even_h;
+      impl_->fps = safe_fps;
+      impl_->rate.opened(bitrate_kbps);
+      impl_->prefer_hevc = prefer_hevc;
+      impl_->negotiated_codec = negotiated_codec;
+      impl_->encoder_name = hevc ? "hevc_videotoolbox" : "h264_videotoolbox";
+      impl_->force_next_idr = true;
+      impl_->next_pts = 0;
+      return true;
+    }
 #endif
     // AMF and several other backends only read rate control and time_base
     // at open. Keep the user's requested cap separate from transient ABR.
@@ -398,6 +437,9 @@ namespace vibe::host_daemon {
       return true;
     };
     if (negotiated_codec >= 2) {
+#if defined(__APPLE__)
+      if (negotiated_codec == 2) return open("libx265");
+#endif
       // Never put AVC bytes on an agreed HEVC or AV1 track. In particular,
       // OBU payloads must not go through an Annex-B packet scanner.
       const auto names = negotiated_codec == 3 ?
@@ -440,12 +482,21 @@ namespace vibe::host_daemon {
       return false;
     }
 #if defined(VIBE_HAS_FFMPEG)
-    if (impl_->codec_ctx == nullptr) {
+    if (!is_open()) {
       if (!configure(raw.width, raw.height, impl_->fps, impl_->rate.current(), impl_->prefer_hevc, &raw)) {
         return false;
       }
     }
     const uint64_t t0 = now_steady_us();
+#if defined(__APPLE__)
+    if (impl_->apple) {
+      const bool ok = raw.width == impl_->width && raw.height == impl_->height &&
+        impl_->apple->encode(raw, out_au, impl_->next_pts++, impl_->force_next_idr);
+      impl_->force_next_idr = !ok;
+      out_au.encode_dur_us = uint32_t(std::max<uint64_t>(1, now_steady_us() - t0));
+      return ok;
+    }
+#endif
     const bool center = (impl_->conversion_flags & video::experiment::fixed_center) != 0;
     if (center) out_au.experiments_used |= video::experiment::fixed_center;
     AVFrame *input = impl_->yuv_frame;
@@ -619,12 +670,28 @@ namespace vibe::host_daemon {
       SpatialInput projection;
       if (projection.map(frame, 320, 240)) support.transforms |= xp::fixed_center;
     }
+#elif defined(__APPLE__) && defined(VIBE_HAS_FFMPEG)
+    const auto frame = AppleVideoEncoder::probe_frame();
+    if (!frame.apple_pixel) return support;
+    for (const auto codec : {1u, 2u}) {
+      HostVideoEncoder probe;
+      EncodedAccessUnit au;
+      if (!probe.configure(frame.width, frame.height, 60, 10000, false, &frame, codec) ||
+          !probe.encode_bgra_frame(frame, au) || !au.is_keyframe || !probe.encode_bgra_frame(frame, au)) continue;
+      probe.request_idr();
+      if (probe.encode_bgra_frame(frame, au) && au.is_keyframe) support.codecs |= 1u << (codec - 1);
+    }
 #endif
     return support;
   }
 
   std::string HostVideoEncoder::probe_working_encoder_label(bool prefer_hevc) {
     HostVideoEncoder probe;
+#if defined(__APPLE__) && defined(VIBE_HAS_FFMPEG)
+    const auto frame = AppleVideoEncoder::probe_frame();
+    if (frame.apple_pixel && probe.configure(frame.width, frame.height, 60, 10000, prefer_hevc, &frame))
+      return probe.active_encoder_name();
+#endif
     if (probe.configure(640U, 360U, 60U, 10000U, prefer_hevc)) {
       return probe.active_encoder_name();
     }

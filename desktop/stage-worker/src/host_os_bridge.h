@@ -1,6 +1,6 @@
 /**
  * @file desktop/stage-worker/src/host_os_bridge.h
- * @brief OS-level input injection (`SendInput` / `XTest`), clipboard sync, incoming file chunk assembler,
+ * @brief OS-level input injection (`SendInput` / `XTest` / Quartz), clipboard sync, incoming file chunk assembler,
  *        app launcher, and user data/downloads path helpers for `vv-host-daemon`.
  */
 #pragma once
@@ -19,6 +19,9 @@
 #include "host_touch_input.h"
 #include "host_gamepad.h"
 #include "host_session_display.h"
+#if defined(__APPLE__)
+  #include "host_input_macos.h"
+#endif
 
 namespace vibe::host_daemon {
 
@@ -116,7 +119,9 @@ namespace vibe::host_daemon {
     std::filesystem::path download_dir_;
     std::unordered_map<uint64_t, ReceivedFileRecord> active_transfers_;
     std::vector<ReceivedFileRecord> completed_transfers_;
-#if !defined(_WIN32) && defined(VIBE_HAS_X11)
+#if defined(__APPLE__)
+    mac::Input mac_input_;
+#elif !defined(_WIN32) && defined(VIBE_HAS_X11)
     void *x_display_ = nullptr;
     int wheel_x_ = 0, wheel_y_ = 0;
 #endif

@@ -195,6 +195,16 @@ impl StageSupervisor {
         {
             return Some(p.clone());
         }
+        #[cfg(target_os = "macos")]
+        {
+            crate::macos::sidecar(&std::env::current_exe().ok()?, "vv-stage-worker")
+        }
+        #[cfg(not(target_os = "macos"))]
+        Self::resolve_player_for_platform(is_real_bin)
+    }
+
+    #[cfg(not(target_os = "macos"))]
+    fn resolve_player_for_platform(is_real_bin: impl Fn(&Path) -> bool) -> Option<PathBuf> {
         let bin_name = if cfg!(windows) {
             "vv-stage-worker.exe"
         } else {

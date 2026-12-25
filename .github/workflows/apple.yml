@@ -1,0 +1,97 @@
+name: Apple platforms
+on:
+  workflow_dispatch:
+  push:
+    branches: [codex/apple-platforms]
+  pull_request:
+    paths:
+      - 'mobile/apple/**'
+      - 'desktop/stage-worker/cmake/Apple*.cmake'
+      - 'desktop/stage-worker/src/*apple*'
+      - 'desktop/stage-worker/src/*macos*'
+      - 'desktop/stage-worker/src/*metal*'
+      - 'desktop/src-tauri/macos/**'
+      - '.github/ci/apple_*.sh'
+      - '.github/workflows/apple.yml'
+concurrency:
+  group: apple-${{ github.ref }}
+  cancel-in-progress: true
+permissions:
+  contents: read
+jobs:
+  apple:
+    name: ${{ matrix.platform }} (Apple Silicon)
+    runs-on: macos-15
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        platform: [macos, ipad]
+    env:
+      CARGO_PROFILE_RELEASE_OPT_LEVEL: '2'
+      CARGO_INCREMENTAL: '0'
+      MACOSX_DEPLOYMENT_TARGET: '14.0'
+      IPHONEOS_DEPLOYMENT_TARGET: '17.0'
+      HOMEBREW_NO_AUTO_UPDATE: '1'
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@stable
+        id: rust
+        with:
+          targets: aarch64-apple-ios,aarch64-apple-ios-sim
+      - name: Apple SDK
+        run: |
+          uname -m
+          xcodebuild -version
+          python3 .github/ci/build_version.py
+          echo "RUSTUP_TOOLCHAIN=stable" >> "$GITHUB_ENV"
+      - name: Restore VSP
+        uses: actions/cache/restore@v4
+        id: core
+        with:
+          key: apple-v1-${{ matrix.platform }}-${{ steps.rust.outputs.cachekey }}-${{ hashFiles('core/easytier-v2.7.2/**', '.github/ci/apple_core.sh') }}
+          path: |
+            core/easytier-v2.7.2/target/aarch64-apple-darwin/release/libeasytier_ffi.a
+            mobile/apple/Build/VVCore.xcframework
+      - if: steps.core.outputs.cache-hit != 'true' && matrix.platform == 'macos'
+        run: command -v protoc || brew install protobuf
+      - if: steps.core.outputs.cache-hit != 'true'
+        run: bash .github/ci/apple_core.sh ${{ matrix.platform }}
+      - name: Save VSP
+        if: steps.core.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v4
+        with:
+          key: ${{ steps.core.outputs.cache-primary-key }}
+          path: |
+            core/easytier-v2.7.2/target/aarch64-apple-darwin/release/libeasytier_ffi.a
+            mobile/apple/Build/VVCore.xcframework
+      - uses: actions/setup-node@v6
+        if: matrix.platform == 'macos'
+        with:
+          node-version: '24'
+          package-manager-cache: false
+      - uses: Swatinem/rust-cache@v2
+        if: matrix.platform == 'macos'
+        with:
+          workspaces: desktop/src-tauri -> target
+          cache-on-failure: true
+      - name: Mac host, player and workbench
+        if: matrix.platform == 'macos'
+        run: |
+          command -v ninja || brew install ninja
+          bash .github/ci/apple_desktop.sh
+      - name: iPad device build and simulator tests
+        if: matrix.platform == 'ipad'
+        run: |
+          command -v xcodegen || brew install xcodegen
+          bash .github/ci/apple_tablet.sh
+      - uses: actions/upload-artifact@v4
+        with:
+          name: VVRemote-${{ matrix.platform }}-${{ github.run_number }}
+          path: |
+            build/apple/VVRemote-macOS-arm64.zip
+            mobile/apple/Build/VVRemote-iPadOS-unsigned.zip
+          if-no-files-found: error
+          retention-days: 7

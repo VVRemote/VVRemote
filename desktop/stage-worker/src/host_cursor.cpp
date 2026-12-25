@@ -17,6 +17,7 @@
   #include <vector>
 #endif
 
+#if !defined(__APPLE__)  // AppKit implementation in host_cursor_macos.mm
 namespace vibe::host_daemon {
 #if defined(_WIN32)
   namespace {
@@ -262,3 +263,4 @@ namespace vibe::host_daemon {
 #endif
   }
 }
+#endif

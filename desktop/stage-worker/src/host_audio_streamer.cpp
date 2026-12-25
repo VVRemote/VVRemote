@@ -5,6 +5,9 @@
 #include "host_audio_streamer.h"
 #include "host_win_audio_router.h"
 #include "host_pulse_audio.h"
+#if defined(__APPLE__)
+  #include "host_audio_macos.h"
+#endif
 
 #include <algorithm>
 #include <chrono>
@@ -240,6 +243,9 @@ namespace vibe::host_daemon {
 
     void shutdown() noexcept {
       stop.store(true, std::memory_order_release);
+#if defined(__APPLE__)
+      if (worker.joinable()) mac_audio::stop();
+#endif
       if (worker.joinable()) worker.join();
     }
 
@@ -374,6 +380,8 @@ namespace vibe::host_daemon {
         router.restore_all(true);
       }
       if (com_init) CoUninitialize();
+#elif defined(__APPLE__)
+      mac_audio::run(stop, send_cb);
 #elif defined(VIBE_HAS_PULSE)
       PulseMonitor monitor(send_cb);
       monitor.run(stop, target_raw);
@@ -390,8 +398,11 @@ namespace vibe::host_daemon {
 
   HostAudioStreamer::~HostAudioStreamer() = default;
 
-  void HostAudioStreamer::set_target(HostAudioRoutingTarget target) noexcept {
+  void HostAudioStreamer::set_target(HostAudioRoutingTarget target, [[maybe_unused]] uint64_t session) noexcept {
     impl_->target_raw.store(static_cast<uint8_t>(target), std::memory_order_release);
+#if defined(__APPLE__)
+    mac_audio::set_target(target, session);
+#endif
   }
 
   HostAudioRoutingTarget HostAudioStreamer::current_target() const noexcept {

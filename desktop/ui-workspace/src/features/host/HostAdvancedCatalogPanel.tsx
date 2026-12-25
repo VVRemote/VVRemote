@@ -10,11 +10,29 @@ import {
 import { cn } from '@/lib/utils';
 import { useWorkbenchStore } from '@/store/useWorkbenchStore';
 
+// Filter the source of both the category list and search results to settings
+// that the Mac host actually consumes.
+const macHostKeys = new Set([
+  'max_bitrate', 'stream_audio', 'vsp_quic_port', 'vsp_zero_tax_dynamic_fec', 'vsp_ltr_frame_repair',
+  'easytier_enabled', 'easytier_network_name', 'easytier_listener_port', 'easytier_peers', 'sunshine_name',
+]);
+const macCatalog = VIBEPOLLO_DESKTOP_SETTINGS_CATALOG.map((category) => ({
+  ...category,
+  groups: category.groups.map((group) => ({
+    ...group,
+    fields: group.fields.filter((field) => macHostKeys.has(field.key))
+      .map(field => field.key === 'max_bitrate' ? { ...field, max: 250000 } : field),
+  })).filter(group => group.fields.length),
+})).filter(category => category.groups.length);
+
 export function HostAdvancedCatalogPanel() {
-  const { hostConfig, dirtyConfigPatch, stageConfigField, resetDirtyConfig, commitConfigPatch } =
+  const { hostStatus, hostConfig, dirtyConfigPatch, stageConfigField, resetDirtyConfig, commitConfigPatch } =
     useWorkbenchStore();
 
-  const [activeCatId, setActiveCatId] = useState<DesktopSettingCategory['id']>('display');
+  const mac = hostStatus?.os_family === 'macos';
+  const catalog = mac ? macCatalog : VIBEPOLLO_DESKTOP_SETTINGS_CATALOG;
+  const [selectedCategory, setActiveCatId] = useState<DesktopSettingCategory['id']>('display');
+  const activeCatId = catalog.some(c => c.id === selectedCategory) ? selectedCategory : catalog[0].id;
   const [searchQuery, setSearchQuery] = useState('');
   const [numberDrafts, setNumberDrafts] = useState<Record<string, string>>({});
   const [rangeErrors, setRangeErrors] = useState<Record<string, string>>({});
@@ -28,10 +46,10 @@ export function HostAdvancedCatalogPanel() {
   const visibleGroups = useMemo(() => {
     const q = searchQuery.trim().toLowerCase();
     if (!q) {
-      const cat = VIBEPOLLO_DESKTOP_SETTINGS_CATALOG.find((c) => c.id === activeCatId);
+      const cat = catalog.find((c) => c.id === activeCatId);
       return cat ? cat.groups : [];
     }
-    return VIBEPOLLO_DESKTOP_SETTINGS_CATALOG.flatMap((cat) =>
+    return catalog.flatMap((cat) =>
       cat.groups
         .map((grp) => ({
           ...grp,
@@ -45,7 +63,7 @@ export function HostAdvancedCatalogPanel() {
         }))
         .filter((grp) => grp.fields.length > 0),
     );
-  }, [activeCatId, searchQuery]);
+  }, [catalog, activeCatId, searchQuery]);
 
   const handleNumberChange = (field: DesktopSettingField, raw: string) => {
     setNumberDrafts((prev) => ({ ...prev, [field.key]: raw }));
@@ -172,7 +190,7 @@ export function HostAdvancedCatalogPanel() {
 
       {!searchQuery.trim() && (
         <div className="flex flex-wrap gap-1.5">
-          {VIBEPOLLO_DESKTOP_SETTINGS_CATALOG.map((cat) => (
+          {catalog.map((cat) => (
             <button
               key={cat.id}
               type="button"
@@ -198,7 +216,8 @@ export function HostAdvancedCatalogPanel() {
           >
             <div className="border-b border-vd-border/70 pb-2">
               <h3 className="text-xs font-semibold text-vd-fg">{group.title}</h3>
-              <p className="text-xs text-vd-muted">{group.subtitle}</p>
+              {(!mac || group.id === 'sec-net-easytier') &&
+                <p className="text-xs text-vd-muted">{group.subtitle}</p>}
             </div>
             <div className="divide-y divide-vd-border/50">
               {group.fields.map((field) => {

@@ -54,7 +54,7 @@ pub(crate) fn is_transient_udp_recv_error(err: &io::Error) -> bool {
 
 #[inline]
 fn configure_server_udp_buffers(std_sock: &std::net::UdpSocket) {
-    #[cfg(any(windows, target_os = "linux", target_os = "android"))]
+    #[cfg(any(windows, target_os = "linux", target_os = "android", target_vendor = "apple"))]
     {
         let sr = socket2::SockRef::from(std_sock);
         for target in [1024 * 1024usize, 512 * 1024] {
@@ -70,12 +70,12 @@ fn configure_server_udp_buffers(std_sock: &std::net::UdpSocket) {
             }
         }
     }
-    #[cfg(not(any(windows, target_os = "linux", target_os = "android")))]
+    #[cfg(not(any(windows, target_os = "linux", target_os = "android", target_vendor = "apple")))]
     let _ = std_sock;
 }
 
 fn bind_only_v6_udp_socket(port: u16) -> io::Result<std::net::UdpSocket> {
-    #[cfg(any(windows, target_os = "linux", target_os = "android"))]
+    #[cfg(any(windows, target_os = "linux", target_os = "android", target_vendor = "apple"))]
     {
         let sock = socket2::Socket::new(
             socket2::Domain::IPV6,
@@ -87,7 +87,7 @@ fn bind_only_v6_udp_socket(port: u16) -> io::Result<std::net::UdpSocket> {
         sock.bind(&addr.into())?;
         return Ok(sock.into());
     }
-    #[cfg(not(any(windows, target_os = "linux", target_os = "android")))]
+    #[cfg(not(any(windows, target_os = "linux", target_os = "android", target_vendor = "apple")))]
     {
         std::net::UdpSocket::bind(SocketAddr::new(IpAddr::V6(Ipv6Addr::UNSPECIFIED), port))
     }

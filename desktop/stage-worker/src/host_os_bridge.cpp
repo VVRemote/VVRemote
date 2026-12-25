@@ -103,8 +103,12 @@ namespace vibe::host_daemon {
   }  // namespace
 
   HostOsBridge::HostOsBridge() : download_dir_(default_downloads_dir()) {
+#if !defined(__APPLE__)
+    // On macOS the receiver creates the target at first transfer. Touching
+    // Downloads here would trigger a Files and Folders prompt on startup.
     std::error_code ec;
     std::filesystem::create_directories(download_dir_, ec);
+#endif
 #if !defined(_WIN32) && defined(VIBE_HAS_X11)
     x_display_ = XOpenDisplay(nullptr);
 #endif
@@ -126,6 +130,10 @@ namespace vibe::host_daemon {
     const DWORD n = GetEnvironmentVariableW(L"APPDATA", buf, MAX_PATH);
     if (n > 0 && n < MAX_PATH) {
       return std::filesystem::path(buf) / "VVRemote";
+    }
+#elif defined(__APPLE__)
+    if (const char *home = std::getenv("HOME"); home != nullptr && home[0] != '\0') {
+      return std::filesystem::path(home) / "Library" / "Application Support" / "VVRemote";
     }
 #else
     if (const char *xdg = std::getenv("XDG_CONFIG_HOME"); xdg != nullptr && xdg[0] != '\0') {
@@ -274,8 +282,10 @@ namespace vibe::host_daemon {
     }
     std::lock_guard<std::mutex> lock(mtx_);
     download_dir_ = std::filesystem::path(dir);
+#if !defined(__APPLE__)
     std::error_code ec;
     std::filesystem::create_directories(download_dir_, ec);
+#endif
   }
 
   std::string HostOsBridge::download_directory() const {
@@ -326,6 +336,9 @@ namespace vibe::host_daemon {
       clear_held_inputs();
       cancel_touch();
       gamepads_.clear();
+#if defined(__APPLE__)
+      mac_input_.release_all();
+#endif
     };
     sinks.on_reconfigure = std::move(on_reconfigure_cb);
     return sinks;
@@ -351,6 +364,9 @@ namespace vibe::host_daemon {
     std::lock_guard<std::mutex> lock(touch_mutex_);
     if (paused) gamepads_.clear();
     if (paused) touch_.cancel_all([this](const auto &slots) { return emit_touch(slots); });
+#if defined(__APPLE__)
+    mac_input_.pause(paused);
+#endif
     input_paused_.store(paused, std::memory_order_release);
   }
 
@@ -385,7 +401,7 @@ namespace vibe::host_daemon {
       return InjectTouchInput(count, points.data()) != FALSE;
     }
 #endif
-    // Single-contact fallback on X11 or when Windows touch is unavailable.
+    // Single-contact mouse fallback when native touch injection is unavailable.
     const auto &primary = contacts.front();
     if (!primary.phase) return true;
     inject_absolute_mouse(std::lround(primary.x * 65535.f), std::lround(primary.y * 65535.f));
@@ -405,6 +421,8 @@ namespace vibe::host_daemon {
     inp.mi.dy = dy;
     inp.mi.dwFlags = MOUSEEVENTF_MOVE;
     (void) SendInput(1, &inp, sizeof(INPUT));
+#elif defined(__APPLE__)
+    mac_input_.move(dx, dy, nullptr);
 #elif defined(VIBE_HAS_X11)
     if (x_display_ != nullptr) {
       auto *dpy = static_cast<Display *>(x_display_);
@@ -432,6 +450,9 @@ namespace vibe::host_daemon {
     inp.mi.dy = MulDiv(py, 65535, std::max(1, GetSystemMetrics(SM_CYVIRTUALSCREEN) - 1));
     inp.mi.dwFlags = MOUSEEVENTF_MOVE | MOUSEEVENTF_ABSOLUTE | MOUSEEVENTF_VIRTUALDESK;
     (void) SendInput(1, &inp, sizeof(INPUT));
+#elif defined(__APPLE__)
+    const auto view = stream_viewport();
+    mac_input_.move(cx, cy, &view);
 #elif defined(VIBE_HAS_X11)
     if (x_display_ != nullptr) {
       auto *dpy = static_cast<Display *>(x_display_);
@@ -470,6 +491,8 @@ namespace vibe::host_daemon {
       default: return;
     }
     (void) SendInput(1, &inp, sizeof(INPUT));
+#elif defined(__APPLE__)
+    mac_input_.button(button_number, release);
 #elif defined(VIBE_HAS_X11)
     if (x_display_ != nullptr) {
       auto *dpy = static_cast<Display *>(x_display_);
@@ -495,6 +518,8 @@ namespace vibe::host_daemon {
     inp.mi.dwFlags = MOUSEEVENTF_WHEEL;
     inp.mi.mouseData = static_cast<DWORD>(wheel_delta_120);
     (void) SendInput(1, &inp, sizeof(INPUT));
+#elif defined(__APPLE__)
+    mac_input_.scroll(wheel_delta_120, 0);
 #elif defined(VIBE_HAS_X11)
     if (x_display_ != nullptr) {
       auto *dpy = static_cast<Display *>(x_display_);
@@ -522,6 +547,8 @@ namespace vibe::host_daemon {
     inp.mi.dwFlags = MOUSEEVENTF_HWHEEL;
     inp.mi.mouseData = static_cast<DWORD>(hwheel_delta_120);
     (void) SendInput(1, &inp, sizeof(INPUT));
+#elif defined(__APPLE__)
+    mac_input_.scroll(0, hwheel_delta_120);
 #elif defined(VIBE_HAS_X11)
     if (x_display_ != nullptr) {
       auto *dpy = static_cast<Display *>(x_display_);
@@ -581,6 +608,9 @@ namespace vibe::host_daemon {
 #if defined(_WIN32)
     INPUT inp = platf::win32_input::build_win32_keyboard_input(modcode, release, flags, true);
     (void) SendInput(1, &inp, sizeof(INPUT));
+#elif defined(__APPLE__)
+    (void) flags;  // E0 is already encoded in modcode.
+    mac_input_.key(modcode, release, !release && repeat_modcode_ == modcode);
 #elif defined(VIBE_HAS_X11)
     (void) flags;
     if (x_display_ != nullptr) {
@@ -642,12 +672,14 @@ namespace vibe::host_daemon {
       return;
     }
     const auto now = std::chrono::steady_clock::now();
+#if !defined(__APPLE__)
     {
       std::lock_guard<std::mutex> lock(touch_mutex_);
       if (!is_input_paused()) {
         touch_.keep_alive(now, [this](const auto &slots) { return emit_touch(slots); });
       }
     }
+#endif
     // Decide and inject under the same lock as KEY_UP. Never emit a due
     // repeat after another thread has already released its key.
     std::lock_guard<std::mutex> lock(repeat_mutex_);
@@ -668,6 +700,8 @@ namespace vibe::host_daemon {
         return SendInput(count, records, sizeof(INPUT)) == count;
       }
     );
+#elif defined(__APPLE__)
+    mac_input_.text(utf8_text);
 #else
     (void) write_clipboard_utf8(std::string(utf8_text));
 #endif

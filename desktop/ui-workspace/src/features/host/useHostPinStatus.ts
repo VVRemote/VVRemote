@@ -26,8 +26,10 @@ export function useHostPinStatus() {
       pending.current = false;
       setPinNotice({ text: connected ? tr('pair.connected') : tr('pair.paired'), isError: false });
     }
-    if (hasTauriInternals() && hostStatus?.ipc_connected) void captureLocalHostPreview();
-  }, [connected, pairedClients, hostStatus?.ipc_connected, captureLocalHostPreview]);
+    if (hasTauriInternals() && hostStatus?.ipc_connected && hostStatus.os_family !== 'macos') {
+      void captureLocalHostPreview();
+    }
+  }, [connected, pairedClients, hostStatus?.ipc_connected, hostStatus?.os_family, captureLocalHostPreview]);
 
   useEffect(() => {
     if (!pinNotice) return;

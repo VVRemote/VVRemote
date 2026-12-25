@@ -1,0 +1,5 @@
+"CFBundleDisplayName" = "VV Remote";
+"NSLocalNetworkUsageDescription" = "VV Remote discovers, pairs with and streams to devices on your local network.";
+"NSScreenCaptureUsageDescription" = "Share this Mac’s screen with a paired controller during a remote session.";
+"NSAudioCaptureUsageDescription" = "Share system audio with a paired controller when streaming audio is enabled.";
+"NSMicrophoneUsageDescription" = "Send your voice to a paired computer when microphone forwarding is enabled.";

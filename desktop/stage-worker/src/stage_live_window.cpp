@@ -27,6 +27,7 @@
   #endif
   #include <SDL.h>
   #include "stage_window_icon.h"
+  #include "stage_keymap.h"
 #endif
 
 #if defined(VIBE_HAS_SDL2) && defined(VIBE_HAS_DEAR_IMGUI)
@@ -42,63 +43,6 @@ namespace vibe::stage {
   namespace {
 
 #if defined(VIBE_HAS_SDL2)
-    uint16_t sdl_scancode_to_vsp_vk(SDL_Scancode sc) noexcept {
-      if (sc >= SDL_SCANCODE_A && sc <= SDL_SCANCODE_Z) {
-        return static_cast<uint16_t>('A' + (sc - SDL_SCANCODE_A));
-      }
-      if (sc >= SDL_SCANCODE_1 && sc <= SDL_SCANCODE_9) {
-        return static_cast<uint16_t>('1' + (sc - SDL_SCANCODE_1));
-      }
-      if (sc == SDL_SCANCODE_0) return '0';
-      if (sc >= SDL_SCANCODE_F1 && sc <= SDL_SCANCODE_F12) {
-        return static_cast<uint16_t>(0x70U + (sc - SDL_SCANCODE_F1));
-      }
-      switch (sc) {
-        case SDL_SCANCODE_RETURN: return 0x0DU;
-        case SDL_SCANCODE_ESCAPE: return 0x1BU;
-        case SDL_SCANCODE_BACKSPACE: return 0x08U;
-        case SDL_SCANCODE_TAB: return 0x09U;
-        case SDL_SCANCODE_SPACE: return 0x20U;
-        case SDL_SCANCODE_MINUS: return 0xBDU;
-        case SDL_SCANCODE_EQUALS: return 0xBBU;
-        case SDL_SCANCODE_LEFTBRACKET: return 0xDBU;
-        case SDL_SCANCODE_RIGHTBRACKET: return 0xDDU;
-        case SDL_SCANCODE_BACKSLASH: return 0xDCU;
-        case SDL_SCANCODE_SEMICOLON: return 0xBAU;
-        case SDL_SCANCODE_APOSTROPHE: return 0xDEU;
-        case SDL_SCANCODE_GRAVE: return 0xC0U;
-        case SDL_SCANCODE_COMMA: return 0xBCU;
-        case SDL_SCANCODE_PERIOD: return 0xBEU;
-        case SDL_SCANCODE_SLASH: return 0xBFU;
-        case SDL_SCANCODE_CAPSLOCK: return 0x14U;
-        case SDL_SCANCODE_LSHIFT: return 0xA0U;
-        case SDL_SCANCODE_RSHIFT: return 0xA1U;  // PS/2 0x36 (never 0xE0)
-        case SDL_SCANCODE_LCTRL: return 0xA2U;
-        case SDL_SCANCODE_RCTRL: return 0x0100U | 0xA3U;
-        case SDL_SCANCODE_LALT: return 0xA4U;
-        case SDL_SCANCODE_RALT: return 0x0100U | 0xA5U;
-        case SDL_SCANCODE_LGUI: return 0x0100U | 0x5BU;
-        case SDL_SCANCODE_RGUI: return 0x0100U | 0x5CU;
-        case SDL_SCANCODE_INSERT: return 0x0100U | 0x2DU;
-        case SDL_SCANCODE_HOME: return 0x0100U | 0x24U;
-        case SDL_SCANCODE_PAGEUP: return 0x0100U | 0x21U;
-        case SDL_SCANCODE_DELETE: return 0x0100U | 0x2EU;
-        case SDL_SCANCODE_END: return 0x0100U | 0x23U;
-        case SDL_SCANCODE_PAGEDOWN: return 0x0100U | 0x22U;
-        case SDL_SCANCODE_RIGHT: return 0x0100U | 0x27U;
-        case SDL_SCANCODE_LEFT: return 0x0100U | 0x25U;
-        case SDL_SCANCODE_DOWN: return 0x0100U | 0x28U;
-        case SDL_SCANCODE_UP: return 0x0100U | 0x26U;
-        case SDL_SCANCODE_PAUSE: return 0x0200U | 0x13U;
-        case SDL_SCANCODE_KP_DIVIDE: return 0x0100U | 0x6FU;
-        case SDL_SCANCODE_KP_MULTIPLY: return 0x6AU;
-        case SDL_SCANCODE_KP_MINUS: return 0x6DU;
-        case SDL_SCANCODE_KP_PLUS: return 0x6BU;
-        case SDL_SCANCODE_KP_ENTER: return 0x0100U | 0x0DU;
-        default: return 0U;
-      }
-    }
-
     uint32_t sdl_mouse_button_bit(uint8_t sdl_btn) noexcept {
       switch (sdl_btn) {
         case SDL_BUTTON_LEFT: return (1U << 0U);
@@ -146,6 +90,11 @@ namespace vibe::stage {
     return VIBE_ERR_EINVAL;
 #else
     SDL_SetMainReady();
+#if defined(__APPLE__)
+    // Forward Control-click to the remote desktop without generating a
+    // second, locally synthesized right-button click.
+    SDL_SetHint(SDL_HINT_MAC_CTRL_CLICK_EMULATE_RIGHT_CLICK, "0");
+#endif
     if (SDL_Init(SDL_INIT_VIDEO | SDL_INIT_GAMECONTROLLER) != 0) {
       return VIBE_ERR_EINVAL;
     }
@@ -176,6 +125,9 @@ namespace vibe::stage {
       init_win_w = std::min(init_win_w, static_cast<int>(dm.w * 88 / 100));
       init_win_h = std::min(init_win_h, static_cast<int>(dm.h * 86 / 100));
     }
+#if defined(__APPLE__)
+    mac_display_pixels(launch_cfg.display_index, monitor_w, monitor_h);
+#endif
 
     const std::string title = ::vv::ui::stage_title() + launch_cfg.target_endpoint + ::vv::ui::stage_shortcut();
     SDL_Window *window = SDL_CreateWindow(
@@ -210,6 +162,12 @@ namespace vibe::stage {
       static_cast<uint32_t>(out_rw), static_cast<uint32_t>(out_rh), os_scale
     ));
     load_system_cjk_font_if_present(io, std::round(15.0f * hud.dpi_scale()));
+#if defined(__APPLE__)
+    // The atlas is rasterized at the backing resolution. ImGui positions
+    // controls in Cocoa points and the renderer applies the scale only once.
+    io.FontGlobalScale = 1.f / std::max(1.f, os_scale);
+    hud.set_dpi_scale(hud.dpi_scale() * io.FontGlobalScale);
+#endif
 #endif
 
     StageVideoOutput output;
@@ -368,8 +326,12 @@ namespace vibe::stage {
                                     ready && !reconnecting && !hud.is_expanded() && !imgui_captures_mouse)) continue;
 #endif
 #if SDL_VERSION_ATLEAST(2, 0, 18)
-        if (ev.type == SDL_WINDOWEVENT && ev.window.event == SDL_WINDOWEVENT_DISPLAY_CHANGED)
+        if (ev.type == SDL_WINDOWEVENT && ev.window.event == SDL_WINDOWEVENT_DISPLAY_CHANGED) {
           apply_stage_icon(window);
+#if defined(__APPLE__)
+          mac_display_pixels(static_cast<uint32_t>(ev.window.data1), monitor_w, monitor_h);
+#endif
+        }
 #endif
         if (ev.type == SDL_QUIT) {
           quit_loop = true;
@@ -475,6 +437,13 @@ namespace vibe::stage {
         if ((ev.type == SDL_MOUSEBUTTONDOWN || ev.type == SDL_MOUSEBUTTONUP) && !imgui_captures_mouse) {
           const uint32_t bit = sdl_mouse_button_bit(ev.button.button);
           if (bit != 0U) {
+#if defined(__APPLE__)
+            // A click that activates the window may have no prior motion event.
+            if (!relative_mouse_locked && dst_rect.w>0 && dst_rect.h>0) {
+              last_abs_x = std::clamp(ev.button.x-dst_rect.x,0,dst_rect.w)*65535/dst_rect.w;
+              last_abs_y = std::clamp(ev.button.y-dst_rect.y,0,dst_rect.h)*65535/dst_rect.h;
+            }
+#endif
             if (ev.type == SDL_MOUSEBUTTONDOWN) mouse_buttons |= bit;
             else mouse_buttons &= ~bit;
             const uint8_t pflags = relative_mouse_locked ? 0x00U : 0x01U;
@@ -488,7 +457,7 @@ namespace vibe::stage {
           continue;
         }
         if (ev.type == SDL_MOUSEWHEEL && !imgui_captures_mouse) {
-          const float step = ev.wheel.direction == SDL_MOUSEWHEEL_FLIPPED ? -120.f : 120.f;
+          const float step = wheel_unit(ev.wheel.direction);
 #if SDL_VERSION_ATLEAST(2,0,18)
           wheel_x += (ev.wheel.preciseX ? ev.wheel.preciseX : float(ev.wheel.x)) * step;
           wheel_y += (ev.wheel.preciseY ? ev.wheel.preciseY : float(ev.wheel.y)) * step;

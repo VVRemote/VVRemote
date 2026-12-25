@@ -23,6 +23,19 @@ $tile.SetAttribute('fill','#ffffff')
 $null = $svg.svg.InsertBefore($tile, $svg.svg.g)
 $svg.Save($launcher)
 
+function Write-TabletAssets {
+    # iPadOS applies the mask itself. Supply an opaque, square launcher tile.
+    $assets = Join-Path $root 'mobile/apple/Assets.xcassets'
+    $tablet = Join-Path $cache 'ipad'
+    $canvas = $svg.Clone()
+    $canvas.svg.rect.RemoveAttribute('rx')
+    $canvas.Save("$cache/ipad.svg")
+    & node.exe $cli icon "$cache/ipad.svg" -o $tablet -p 1024
+    if ($LASTEXITCODE) { throw 'Unable to compile the iPad launcher' }
+    Copy-Item -LiteralPath "$tablet/1024x1024.png" -Destination "$assets/AppIcon.appiconset/AppIcon.png" -Force
+    Copy-Item -LiteralPath "$PSScriptRoot/interface.png" -Destination "$assets/VVMark.imageset/VVMark.png" -Force
+}
+
 function Write-WindowsIcon([string]$folder, [string]$filename, [int[]]$sizes) {
     $icon = [IO.MemoryStream]::new()
     $writer = [IO.BinaryWriter]::new($icon)
@@ -69,6 +82,7 @@ if (!$AndroidOnly) {
     if ($LASTEXITCODE) { throw 'Unable to compile transparent interface icons' }
     Write-WindowsIcon "$cache/interface" "interface.ico" $sizes
     Copy-Item -LiteralPath "$cache/interface/128x128.png" -Destination "$PSScriptRoot/interface.png" -Force
+    Write-TabletAssets
 }
 
 # One source for the Android launcher, channel badge, TV banner and legacy bitmaps.

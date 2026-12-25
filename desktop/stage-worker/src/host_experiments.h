@@ -22,7 +22,11 @@ namespace vibe::host_daemon {
     uint32_t offer(const nlohmann::json &config, bool automatic, bool direct, Probe probe) {
       namespace xp = video::experiment;
       uint32_t options = xp::all, mask = 1;
-#if !defined(_WIN32) || !defined(VIBE_HAS_FFMPEG)
+#if defined(__APPLE__) && defined(VIBE_HAS_FFMPEG)
+      // ScreenCaptureKit provides native 420v surfaces. None of the D3D11
+      // damage, projection or incremental patch paths apply to this source.
+      options = direct ? xp::codec_auto : 0;
+#elif !defined(_WIN32) || !defined(VIBE_HAS_FFMPEG)
       // CPU-only capturers cannot promise the GPU projection or damage map.
       options = 0;
       (void)direct;

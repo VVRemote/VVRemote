@@ -30,6 +30,7 @@
 #include "qt_free_compat.h"
 #include "stage_ffmpeg_decoder.h"
 #include "stage_live_window.h"
+#include "stage_metal_presenter.h"
 #include "vsp_stream_transport.h"
 
 #if defined(_WIN32)
@@ -79,6 +80,11 @@ namespace {
       out_cfg.target_max_bitrate_kbps = j.value("target_max_bitrate_kbps", 80000U);
       out_cfg.display_index = j.value("display_index", 0U);
       out_cfg.enable_hdr10 = j.value("enable_hdr10", false);
+#if defined(__APPLE__)
+      // This presenter handles 8-bit SDR only. Keep the catalog, reconnect
+      // request, sideband processing and HDR telemetry in agreement.
+      out_cfg.enable_hdr10 = false;
+#endif
       out_cfg.enable_duplex_mic = j.value("enable_duplex_mic", false);
       out_cfg.target_supports_vsp1 = j.value("target_supports_vsp1", true);
       out_cfg.easytier_pipe_json = j.value("easytier_pipe_json", std::string {});
@@ -98,6 +104,7 @@ namespace {
         }
       }
 #elif defined(VIBE_HAS_SDL2)
+      SDL_SetMainReady();
       if (out_cfg.preferences.resolution == "native" && SDL_InitSubSystem(SDL_INIT_VIDEO) == 0) {
         SDL_DisplayMode mode {};
         if (SDL_GetCurrentDisplayMode(static_cast<int>(out_cfg.display_index), &mode) == 0 &&
@@ -105,6 +112,9 @@ namespace {
           out_cfg.width = static_cast<uint32_t>(mode.w) & ~1U;
           out_cfg.height = static_cast<uint32_t>(mode.h) & ~1U;
         }
+#if defined(__APPLE__) && defined(VIBE_HAS_FFMPEG)
+        vibe::stage::mac_display_pixels(out_cfg.display_index, out_cfg.width, out_cfg.height);
+#endif
         SDL_QuitSubSystem(SDL_INIT_VIDEO);
       }
 #endif

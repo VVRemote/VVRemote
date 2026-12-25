@@ -1,0 +1,77 @@
+//! LaunchServices delivers Dock opens to an existing app. This socket also
+//! covers terminal launches and a restart while the old workbench is exiting.
+use std::fs::{self, File, OpenOptions, TryLockError};
+use std::io;
+use std::os::fd::AsRawFd;
+use std::os::unix::{
+    fs::{DirBuilderExt, FileTypeExt, MetadataExt, OpenOptionsExt},
+    net::{UnixListener, UnixStream},
+};
+use std::path::Path;
+
+pub(super) fn is_local_user(peer: &UnixStream) -> bool {
+    let (mut uid, mut gid) = (0, 0);
+    // SAFETY: the stream remains open and both output slots live for the call.
+    unsafe { libc::getpeereid(peer.as_raw_fd(), &mut uid, &mut gid) == 0 && uid == libc::geteuid() }
+}
+
+fn bind(dir: &Path, wake: bool) -> io::Result<(File, UnixListener)> {
+    match fs::DirBuilder::new().mode(0o700).create(dir) {
+        Err(error) if error.kind() == io::ErrorKind::AlreadyExists => {}
+        result => result?,
+    }
+    let metadata = dir.symlink_metadata()?;
+    let uid = unsafe { libc::geteuid() };
+    if !metadata.is_dir() || metadata.uid() != uid || metadata.mode() & 0o077 != 0 {
+        return Err(io::ErrorKind::PermissionDenied.into());
+    }
+    let address = dir.join("wake.sock");
+    let guard = OpenOptions::new().create(true).write(true).truncate(false)
+        .custom_flags(libc::O_NOFOLLOW).mode(0o600).open(dir.join("owner.lock"))?;
+    match guard.try_lock() {
+        Err(TryLockError::WouldBlock) => {
+            if wake { let _ = UnixStream::connect(&address); }
+            return Err(io::ErrorKind::AddrInUse.into());
+        }
+        Err(TryLockError::Error(e)) => return Err(e),
+        Ok(()) => {}
+    }
+    // Only the lock owner can remove an orphan from a previous launch.
+    if let Ok(old) = address.symlink_metadata() {
+        if !old.file_type().is_socket() || old.uid() != uid {
+            return Err(io::ErrorKind::PermissionDenied.into());
+        }
+        fs::remove_file(&address)?;
+    }
+    Ok((guard, UnixListener::bind(address)?))
+}
+
+pub(super) fn acquire(wake: bool) -> Option<(File, UnixListener)> {
+    let uid = unsafe { libc::geteuid() };
+    let dir = format!("/tmp/vvremote-lobby-{uid}");
+    match bind(Path::new(&dir), wake) {
+        Ok(owner) => Some(owner),
+        Err(e) => {
+            if e.kind() != io::ErrorKind::AddrInUse {
+                eprintln!("Could not open the workbench session socket: {e}");
+            }
+            None
+        }
+    }
+}
+
+#[test]
+fn restart_does_not_wake_old_lobby_and_orphan_does_not_block_relaunch() {
+    let dir = std::path::PathBuf::from(format!("/tmp/vvremote-lobby-test-{}", std::process::id()));
+    let owner = bind(&dir, false).unwrap();
+    owner.1.set_nonblocking(true).unwrap();
+    assert!(bind(&dir, false).is_err());
+    assert_eq!(owner.1.accept().unwrap_err().kind(), io::ErrorKind::WouldBlock);
+    assert!(bind(&dir, true).is_err());
+    assert!(is_local_user(&owner.1.accept().unwrap().0));
+    drop(owner);
+    drop(bind(&dir, false).unwrap());
+    fs::remove_file(dir.join("wake.sock")).unwrap();
+    fs::remove_file(dir.join("owner.lock")).unwrap();
+    fs::remove_dir(dir).unwrap();
+}

@@ -4,6 +4,7 @@
  *        - Windows: DXGI Desktop Duplication (`IDXGIOutput1::DuplicateOutput`) with seamless GDI `BitBlt`
  *          fallback for RDP / headless / hybrid-GPU transitions;
  *        - Linux: X11 root window capture (`XGetImage`) with headless synthetic test-card fallback;
+ *        - macOS: ScreenCaptureKit with retained VideoToolbox surfaces;
  *        - Live downscaled 24-bit BMP `data:image/bmp;base64,...` preview encoder for Screen Wall inspection.
  */
 #pragma once
@@ -51,6 +52,9 @@ namespace vibe::host_daemon {
     // BGRA8, or scRGB FP16 while the fused SDR conversion is requested.
     ID3D11Texture2D *gpu_bgra = nullptr;
     std::span<const uint8_t> gdi_bgra;
+#elif defined(__APPLE__)
+    // An owned CVPixelBufferRef, in 420v format at the negotiated size.
+    std::shared_ptr<void> apple_pixel;
 #endif
     [[nodiscard]] std::span<const uint8_t> pixels() const noexcept {
 #if defined(_WIN32)
@@ -69,8 +73,12 @@ namespace vibe::host_daemon {
     HostScreenCapturer &operator=(const HostScreenCapturer &) = delete;
 
     bool capture_next_frame(uint32_t display_index, CapturedDesktopFrame &out_frame);
+#if defined(__APPLE__)
+    [[nodiscard]] bool capture_stopped_by_user() const noexcept;
+    static bool self_test_frame(CapturedDesktopFrame &out);
+#endif
     void set_stream_output(const HostSessionDisplay &display);
-    // Borrowed Windows frame-arrival event, null for polling backends.
+    // Borrowed frame-arrival event for FramePacer, null for polling backends.
     [[nodiscard]] void *frame_ready_event() const noexcept;
 
     bool capture_stream_frame(uint32_t display_index, CapturedDesktopFrame &out_frame,

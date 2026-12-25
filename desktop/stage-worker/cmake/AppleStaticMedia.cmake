@@ -1,0 +1,15 @@
+# Link the static Darwin SDK archives, not a developer's local package manager.
+add_library(vv_apple_media INTERFACE)
+target_include_directories(vv_apple_media SYSTEM INTERFACE "${FFMPEG_ROOT}/include")
+foreach(name avcodec swscale swresample avutil dav1d opus SvtAv1Enc x264 x265)
+    set(archive "${FFMPEG_ROOT}/lib/lib${name}.a")
+    if(NOT EXISTS "${archive}")
+        message(FATAL_ERROR "Missing Apple media library ${archive}")
+    endif()
+    target_link_libraries(vv_apple_media INTERFACE "${archive}")
+endforeach()
+target_link_libraries(vv_apple_media INTERFACE "-framework VideoToolbox" "-framework CoreFoundation"
+    "-framework CoreMedia" "-framework CoreVideo" "-framework CoreServices" pthread m dl)
+set(VIBE_FFMPEG_LIBS vv_apple_media)
+set(VIBE_FFMPEG_INCLUDE_DIRS "${FFMPEG_ROOT}/include")
+set(VIBE_FFMPEG_FOUND TRUE)

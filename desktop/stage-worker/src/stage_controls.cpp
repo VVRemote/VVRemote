@@ -562,7 +562,7 @@ namespace vibe::stage {
     }
     debug_log_.copy_button(notice_);
     bool active = clipboard_.enabled();
-#if defined(_WIN32) || defined(VIBE_HAS_XCB_CLIPBOARD)
+#if defined(_WIN32) || defined(__APPLE__) || defined(VIBE_HAS_XCB_CLIPBOARD)
     if (ImGui::Checkbox(::vv::ui::clipboard(),&active)) {
       clipboard_pending_ = active;
       clipboard_.enable(active);

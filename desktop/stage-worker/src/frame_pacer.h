@@ -5,6 +5,8 @@
 #include <thread>
 #if defined(_WIN32)
   #include <windows.h>
+#elif defined(__APPLE__)
+  #include "host_apple_wake.h"
 #endif
 
 namespace vibe::video {
@@ -40,7 +42,7 @@ namespace vibe::video {
       auto target = previous_ + frame_interval(rate);
       if (now < target) {
         if (wait_until(target, rate < fps ? frame_ready : nullptr, rate < fps ? interaction : nullptr)) {
-          // A signalled WGC frame shortens idle polling, never the configured
+          // A signalled frame shortens idle polling, never the configured
           // minimum interval. The event remains set until acquire drains it.
           target = std::max(Clock::now(), previous_ + frame_interval(fps));
           wait_until(target, nullptr);
@@ -67,6 +69,9 @@ namespace vibe::video {
           if (rc > WAIT_OBJECT_0 && rc < WAIT_OBJECT_0 + count) return true;
         if (rc == WAIT_OBJECT_0) return false;
       }
+#elif defined(__APPLE__)
+      (void)interaction;
+      if (signal) return static_cast<AppleFrameWake *>(signal)->wait_until(target);
 #else
       (void)signal;
       (void)interaction;

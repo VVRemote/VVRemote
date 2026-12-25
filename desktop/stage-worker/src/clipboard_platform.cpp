@@ -166,7 +166,7 @@ namespace vibe::clipboard {
   Listener::Listener(std::function<void()> callback) : impl_(std::make_unique<Impl>(std::move(callback))) {}
   Listener::~Listener() = default;
   bool Listener::ready() const noexcept { return impl_->window != nullptr; }
-#elif !defined(VIBE_HAS_XCB_CLIPBOARD)
+#elif !defined(VIBE_HAS_XCB_CLIPBOARD) && !defined(__APPLE__)
   struct Listener::Impl {};
   Listener::Listener(std::function<void()>) {}
   Listener::~Listener() = default;

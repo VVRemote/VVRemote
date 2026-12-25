@@ -3,6 +3,7 @@
 //! encoder probing and Named Pipe / UDS readiness (`<= 3.5 s`), transparently replaces outdated
 //! daemon processes lacking `pair_wait_v2`, and terminates owned daemons cleanly on explicit quit.
 
+#[cfg(not(target_os = "macos"))]
 use std::fs;
 use std::path::PathBuf;
 use std::process::{Child, Command, Stdio};
@@ -37,6 +38,16 @@ impl HostDaemonSupervisor {
     }
 
     pub fn resolve_daemon_binary() -> Option<PathBuf> {
+        #[cfg(target_os = "macos")]
+        {
+            crate::macos::sidecar(&std::env::current_exe().ok()?, "vv-host-daemon")
+        }
+        #[cfg(not(target_os = "macos"))]
+        Self::resolve_daemon_for_platform()
+    }
+
+    #[cfg(not(target_os = "macos"))]
+    fn resolve_daemon_for_platform() -> Option<PathBuf> {
         let bin_name = if cfg!(windows) {
             "vv-host-daemon.exe"
         } else {
@@ -189,6 +200,20 @@ impl HostDaemonSupervisor {
 
     pub fn shutdown_all_daemons(&self) {
         self.shutdown_owned_daemon();
+    }
+
+    #[cfg(all(target_os = "macos", feature = "desktop-shell"))]
+    pub async fn stop_macos_host(&self, ipc: &HostIpcClient) {
+        // A workbench restart inherits an already running host via IPC, with
+        // no Child handle. Only a confirmed quit should end that session.
+        if self.is_owned_child_alive() || std::env::args().nth(1).as_deref() == Some("--relaunch-workbench") {
+            let _ = tokio::time::timeout(Duration::from_secs(1),
+                ipc.call_raw_ipc("host.shutdown", json!({}))).await;
+            for _ in 0..40 {
+                if !self.is_owned_child_alive() { break; }
+                tokio::time::sleep(Duration::from_millis(25)).await;
+            }
+        }
     }
 
     /// A tray relaunch must leave the paired host and its active media session alive.

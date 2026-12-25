@@ -2,6 +2,7 @@
 
 #include <string>
 #include "performance_features.h"
+#include "stage_videotoolbox.h"
 
 #if defined(_WIN32) && defined(VIBE_HAS_FFMPEG)
 #include <d3d11.h>
@@ -42,6 +43,17 @@ namespace vibe::stage {
       if (avc) offer |= video::experiment::codec_auto;
       if (device->GetFeatureLevel() >= D3D_FEATURE_LEVEL_11_0) offer |= video::experiment::fixed_center;
     }
+#elif defined(__APPLE__) && defined(VIBE_HAS_FFMPEG)
+    // This swapchain is SDR. Do not advertise Main10 solely because
+    // VideoToolbox can decode it.
+    (void)width; (void)height; (void)hdr;
+    if (videotoolbox_supported(avcodec_find_decoder(AV_CODEC_ID_H264)))
+      offer |= video::experiment::codec_auto;
+    if (videotoolbox_supported(avcodec_find_decoder(AV_CODEC_ID_HEVC)))
+      profiles += R"(,{"codec":2,"bitDepth":8})";
+    if (videotoolbox_supported(avcodec_find_decoder_by_name("av1")))
+      profiles += R"(,{"codec":3,"bitDepth":8})";
+    offer |= video::experiment::fixed_center;
 #else
     (void)width;
     (void)height;
