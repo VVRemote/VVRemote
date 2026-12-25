@@ -148,18 +148,21 @@ pub struct E2eFrameDiagnostic {
     pub bottleneck: BottleneckOrigin,
 }
 
-/// Sliding-envelope + RLS clock-offset/skew calibrator converting unsynchronized `(server_send_ts_us, client_recv_ts_us)`
-/// pairs into microsecond-accurate `calibrated_net_flight_us` without NTP/PTP synchronization.
+/// A lower envelope of the difference between two monotonic clocks.
+/// Advance the floor only over the *next* interval. Refitting the slope
+/// must never move the start of a stream that may be hours old.
+#[derive(Debug, Clone)]
+struct ClockFloor {
+    last_send_us: u64,
+    floor_us: f64,
+    slope_anchor: (u64, f64),
+}
+
 #[derive(Debug, Clone)]
 pub struct E2eBottleneckAnalyzer {
-    initialized: bool,
-    first_server_ts_us: u64,
-    min_raw_offset_us: i64,
+    clock: Option<ClockFloor>,
     baseline_min_rtt_half_us: u32,
-    skew_ppm_est: f64,
-    rls_p: f64,
-    prev_srv_us: u64,
-    prev_cli_us: u64,
+    skew: f64,
 }
 
 impl Default for E2eBottleneckAnalyzer {
@@ -171,14 +174,9 @@ impl Default for E2eBottleneckAnalyzer {
 impl E2eBottleneckAnalyzer {
     pub fn new() -> Self {
         Self {
-            initialized: false,
-            first_server_ts_us: 0,
-            min_raw_offset_us: 0,
+            clock: None,
             baseline_min_rtt_half_us: 1_500,
-            skew_ppm_est: 0.0,
-            rls_p: 100.0,
-            prev_srv_us: 0,
-            prev_cli_us: 0,
+            skew: 0.0,
         }
     }
 
@@ -186,15 +184,10 @@ impl E2eBottleneckAnalyzer {
         *self = Self::new();
     }
 
-    /// Invoked on QUIC Connection Migration (`Direct LAN <-> EasyTier P2P <-> Relay`) so a path
-    /// RTT step-change (`8 ms -> 45 ms`) re-anchors `min_raw_offset_us` immediately while keeping
-    /// the already-converged crystal oscillator `skew_ppm_est`!
+    /// A new path has a new latency floor. The device clocks are unchanged.
     pub fn on_path_changed(&mut self, new_rtt_hint_us: u32) {
-        let preserved_skew = self.skew_ppm_est;
-        let preserved_p = self.rls_p;
-        *self = Self::new();
-        self.skew_ppm_est = preserved_skew;
-        self.rls_p = preserved_p;
+        self.clock = None;
+        self.baseline_min_rtt_half_us = 1_500;
         if new_rtt_hint_us > 0 {
             self.baseline_min_rtt_half_us = (new_rtt_hint_us / 2).max(200);
         }
@@ -203,12 +196,51 @@ impl E2eBottleneckAnalyzer {
     pub fn update_rtt_hint_us(&mut self, rtt_us: u32) {
         if rtt_us > 0 {
             let half = (rtt_us / 2).max(200);
-            self.baseline_min_rtt_half_us = if self.initialized {
+            self.baseline_min_rtt_half_us = if self.clock.is_some() {
                 self.baseline_min_rtt_half_us.min(half).max(200)
             } else {
                 half
             };
         }
+    }
+
+    fn excess_delay_us(&mut self, sent: u64, received: u64) -> u32 {
+        const MAX_SKEW: f64 = 250e-6;
+        const FLOOR_RISE: f64 = 20e-6;
+        let offset = (i128::from(received) - i128::from(sent)) as f64;
+        let clock = self.clock.get_or_insert(ClockFloor {
+            last_send_us: sent,
+            floor_us: offset,
+            slope_anchor: (sent, offset),
+        });
+        if sent > clock.last_send_us {
+            let step = sent - clock.last_send_us;
+            clock.last_send_us = sent;
+            // Retain fractional microseconds. Use time instead of frame count
+            // so idle gaps and a change in FPS do not change the calibration.
+            let drift = if step > 5_000_000 {
+                MAX_SKEW
+            } else {
+                self.skew + FLOOR_RISE
+            };
+            clock.floor_us = offset.min(clock.floor_us + step as f64 * drift);
+
+            // Single-frame jitter is orders of magnitude larger than clock
+            // drift. Only estimate a slope over a long, near-floor span.
+            let (anchor, before) = clock.slope_anchor;
+            let span = sent - anchor;
+            if span >= 1_000_000 {
+                let delta = offset - before;
+                if span <= 5_000_000 && delta.abs() < 4_000.0 && offset - clock.floor_us < 2_000.0 {
+                    let slope = (delta / span as f64).clamp(-MAX_SKEW, MAX_SKEW);
+                    self.skew += (slope - self.skew) * 0.25;
+                }
+                // Re-anchor even after long gaps so calibration always resumes.
+                clock.slope_anchor = (sent, offset);
+            }
+        }
+        // Late probes may be measured but cannot move the clock backwards.
+        (offset - clock.floor_us).max(0.0).round() as u32
     }
 
     #[allow(clippy::too_many_arguments)]
@@ -225,48 +257,13 @@ impl E2eBottleneckAnalyzer {
     ) -> E2eFrameDiagnostic {
         // Anchor the network estimator at the first media byte; the full
         // first-to-ready interval is separately attributed to reassembly.
-        let raw_offset = (client_first_shard_recv_us as i64) - (server_send_ts_us as i64);
-        if !self.initialized {
-            self.initialized = true;
-            self.first_server_ts_us = server_send_ts_us;
-            self.min_raw_offset_us = raw_offset;
-            self.prev_srv_us = server_send_ts_us;
-            self.prev_cli_us = client_first_shard_recv_us;
-        } else {
-            let ds = (server_send_ts_us.saturating_sub(self.prev_srv_us)) as f64;
-            let dc = (client_first_shard_recv_us as i64 - self.prev_cli_us as i64) as f64;
-            if (2_000.0..=250_000.0).contains(&ds) {
-                let err = (dc - ds) - self.skew_ppm_est * ds;
-                if err.abs() < 4_000.0 {
-                    let lambda = 0.999;
-                    let denom = lambda + ds * self.rls_p * ds;
-                    let k = (self.rls_p * ds) / denom;
-                    self.skew_ppm_est = (self.skew_ppm_est + k * err).clamp(-2.5e-4, 2.5e-4);
-                    self.rls_p = ((self.rls_p - k * ds * self.rls_p) / lambda).clamp(1e-8, 1e4);
-                }
-                self.prev_srv_us = server_send_ts_us;
-                self.prev_cli_us = client_first_shard_recv_us;
-            }
-        }
-
-        let elapsed_srv = server_send_ts_us.saturating_sub(self.first_server_ts_us) as f64;
-        let drift_corr_us = (elapsed_srv * self.skew_ppm_est).round() as i64;
-        let skew_adjusted_offset = raw_offset - drift_corr_us;
-        if skew_adjusted_offset < self.min_raw_offset_us {
-            self.min_raw_offset_us = skew_adjusted_offset;
-        } else {
-            self.min_raw_offset_us = self
-                .min_raw_offset_us
-                .saturating_add(1)
-                .min(skew_adjusted_offset);
-        }
-
-        let jitter_above_min_us = (skew_adjusted_offset - self.min_raw_offset_us).max(0) as u32;
+        let jitter_above_min_us =
+            self.excess_delay_us(server_send_ts_us, client_first_shard_recv_us);
         let calibrated_net_flight_us = self
             .baseline_min_rtt_half_us
             .saturating_add(jitter_above_min_us);
-        let client_reassembly_us = client_last_shard_recv_us
-            .saturating_sub(client_first_shard_recv_us) as u32;
+        let client_reassembly_us =
+            client_last_shard_recv_us.saturating_sub(client_first_shard_recv_us) as u32;
 
         let total_us = (host_timing.total_host_us() as u32)
             .saturating_add(calibrated_net_flight_us)
@@ -320,5 +317,81 @@ impl E2eBottleneckAnalyzer {
             total_glass_to_glass_us: total_us,
             bottleneck,
         }
+    }
+}
+
+#[cfg(test)]
+mod clock_tests {
+    use super::*;
+
+    fn observe(a: &mut E2eBottleneckAnalyzer, id: u32, sent: u64, extra_us: u64) -> u32 {
+        let received = 1_000_000 + sent + extra_us;
+        a.analyze_frame(
+            id,
+            sent,
+            received,
+            received + 250,
+            VideoE2eTimingExt::default(),
+            100,
+            500,
+            6_944,
+        )
+        .net_jitter_above_min_us
+    }
+
+    #[test]
+    fn stable_link_does_not_accrue_session_age_as_latency() {
+        for period in [6_944, 16_667, 41_667] {
+            let mut a = E2eBottleneckAnalyzer::new();
+            let mut peak = 0;
+            for i in 0..(600_000_000 / period) {
+                let jitter = [0, 80, 40, 120, 20, 60, 100][i as usize % 7];
+                peak = peak.max(observe(&mut a, i as u32, i * period, jitter));
+            }
+            assert!(
+                peak < 1_000,
+                "period={period}us, peak={peak}us for 120us of jitter"
+            );
+        }
+    }
+
+    #[test]
+    fn long_clock_skew_and_a_late_probe_do_not_hide_a_real_queue() {
+        for ppm in [-200_i64, 200] {
+            let mut a = E2eBottleneckAnalyzer::new();
+            let mut sent = 0_u64;
+            let mut peak = 0;
+            let offset = |ts: u64| (200_000 + ts as i64 * ppm / 1_000_000) as u64;
+            for id in 0..15_000 {
+                sent += 40_000;
+                peak = peak.max(observe(&mut a, id, sent, offset(sent)));
+            }
+            assert!(peak < 1_000, "{ppm} ppm, peak {peak}us");
+            let mut reference = a.clone();
+            observe(&mut a, 15_001, sent - 500_000, 0);
+            for id in 15_002..15_252 {
+                sent += 40_000;
+                let delay = offset(sent) + 35_000;
+                let actual = observe(&mut a, id, sent, delay);
+                assert_eq!(actual, observe(&mut reference, id, sent, delay));
+                assert!((34_000..=36_000).contains(&actual), "queue {actual}us");
+            }
+        }
+    }
+
+    #[test]
+    fn idle_gaps_do_not_freeze_skew_and_backlog_remains_visible() {
+        let mut a = E2eBottleneckAnalyzer::new();
+        observe(&mut a, 1, 1, 100);
+        observe(&mut a, 2, 41_668, 0);
+        let mut last = 0;
+        for i in 0..600 {
+            last = observe(&mut a, i + 3, 1_000_000 * (i as u64 + 1), 0);
+        }
+        assert!(last < 1_000, "idle drift={last}us");
+        let queued = observe(&mut a, 604, 600_041_667, 35_000);
+        assert!((34_000..=36_000).contains(&queued), "queue={queued}us");
+        a.on_path_changed(42_000);
+        assert_eq!(observe(&mut a, 605, 600_083_334, 50_000), 0);
     }
 }
