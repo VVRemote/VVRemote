@@ -136,7 +136,6 @@ namespace vibe::local_ipc {
           {"vsp_npu_mv_assist", config::easytier_vsp.vsp_npu_mv_assist},
           {"vsp_duplex_mic_aec", config::easytier_vsp.vsp_duplex_mic_aec},
           {"vsp_spatial_audio_objects", config::easytier_vsp.vsp_spatial_audio_objects},
-          {"vsp_allow_winlogon_secure_desktop", config::easytier_vsp.vsp_allow_winlogon_secure_desktop},
           {"vsp_privacy_curtain_enabled", config::easytier_vsp.vsp_privacy_curtain_enabled},
           {"vsp_vdd_disconnect_grace_sec", config::easytier_vsp.vsp_vdd_disconnect_grace_sec},
           {"vsp_wire_e2e_timestamps", config::easytier_vsp.vsp_wire_e2e_timestamps},
@@ -165,7 +164,6 @@ namespace vibe::local_ipc {
           {"client_connected", snap.client_connected},
           {"active_client_permissions", snap.active_client_permissions},
           {"input_paused", input_paused_},
-          {"winlogon_secure_desktop_authorized", snap.winlogon_secure_desktop_authorized},
           {"privacy_curtain_configured", snap.privacy_curtain_configured},
           {"privacy_curtain_active", snap.privacy_curtain_active},
           {"vdd_disconnect_grace_sec", snap.vdd_disconnect_grace_sec},
@@ -199,7 +197,7 @@ namespace vibe::local_ipc {
           return config_store_;
         }
         for (auto it = patch.begin(); it != patch.end(); ++it) {
-          config_store_[it.key()] = it.value();
+          if (it.key() != "vsp_allow_winlogon_secure_desktop") config_store_[it.key()] = it.value();
         }
         if (config_store_.contains("vsp_quic_port") && config_store_["vsp_quic_port"].is_number_integer()) {
           const int clamped = policy::clamp_vsp_quic_port(config_store_["vsp_quic_port"].get<int>());
@@ -225,8 +223,7 @@ namespace vibe::local_ipc {
           config_store_.value("vsp_zero_tax_dynamic_fec", true),
           config_store_.value("vsp_ltr_frame_repair", true),
           config_store_.value("vsp_duplex_mic_aec", true),
-          config_store_.value("vsp_spatial_audio_objects", true),
-          config_store_.value("vsp_allow_winlogon_secure_desktop", false)
+          config_store_.value("vsp_spatial_audio_objects", true)
         );
         coord.configure_privacy_and_vdd_policy(
           config_store_.value("vsp_privacy_curtain_enabled", false),
@@ -268,7 +265,7 @@ namespace vibe::local_ipc {
         if (ed25519_hex.size() != 64U) {
           return false;
         }
-        const uint32_t sanitized_mask = permissions_mask & 0xFFU;
+        const uint32_t sanitized_mask = permissions_mask & VSP_PERM_ALL_DEFAULT;
         for (auto &c : clients_) {
           if (c.ed25519_pubkey_hex == ed25519_hex) {
             c.permissions_mask = sanitized_mask;
@@ -629,11 +626,11 @@ namespace vibe::local_ipc {
       }
       if (method == kMethodUpdateClientPermissions) {
         const std::string hex = params.value("ed25519_pubkey_hex", std::string {});
-        const uint32_t mask = params.value("permissions_mask", static_cast<uint32_t>(VSP_PERM_ALL_DEFAULT));
+        const uint32_t mask = params.value("permissions_mask", static_cast<uint32_t>(VSP_PERM_ALL_DEFAULT)) & VSP_PERM_ALL_DEFAULT;
         if (!backend_->update_client_permissions(hex, mask)) {
           return make_err(kRpcErrInvalidParams, "ed25519_pubkey_hex must be 64 hex chars");
         }
-        return make_ok({{"updated", true}, {"permissions_mask", mask & 0xFFU}});
+        return make_ok({{"updated", true}, {"permissions_mask", mask & VSP_PERM_ALL_DEFAULT}});
       }
       if (method == kMethodRevokeClient) {
         const std::string hex = params.value("ed25519_pubkey_hex", std::string {});

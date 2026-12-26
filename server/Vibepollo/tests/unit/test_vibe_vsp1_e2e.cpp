@@ -48,30 +48,24 @@ int main() {
     config::reset_easytier_vsp_defaults();
     static_assert(vibe::policy::kDefaultVspQuicUdpPort == 47999U);
     static_assert(vibe::policy::kDefaultEasyTierListenerPort == 11010U);
-    static_assert(!vibe::policy::kDefaultVspAllowWinlogonSecureDesktop);
     static_assert(!vibe::policy::kDefaultVspWireE2eTimestamps);
     assert(config::easytier_vsp.vsp_quic_port == static_cast<int>(vibe::policy::kDefaultVspQuicUdpPort));
     assert(config::easytier_vsp.easytier_listener_port == static_cast<int>(vibe::policy::kDefaultEasyTierListenerPort));
-    assert(!config::easytier_vsp.vsp_allow_winlogon_secure_desktop &&
-           "vsp_allow_winlogon_secure_desktop MUST default to false!");
     std::unordered_map<std::string, std::string> vars = {
       {"easytier_enabled", "false"},
       {"easytier_network_name", "artemis-vibe-mesh-\"quoted\""},
       {"easytier_network_secret", "s3cr3t\\key\nline2"},
       {"easytier_peers", "tcp://public.easytier.top:11010, tcp://127.0.0.1:11010, udp://[::ffff:127.0.0.1]:11010, udp://[64:ff9b::7f00:1]:11010"},
       {"vsp_quic_port", "47999"},
-      {"vsp_allow_winlogon_secure_desktop", "true"},
       {"easytier_mode", "driverless"},
       {"easytier_ipv4", "10.144.144.1/24"},
       {"easytier_restrict_ports", "true"},
       {"easytier_enable_kcp_proxy", "true"},
     };
     config::apply_easytier_vsp_vars(vars, "Studio-RX7900XT", 47989);
-    assert(vars.empty() && config::easytier_vsp.vsp_allow_winlogon_secure_desktop);
-    std::unordered_map<std::string, std::string> reset_wl = {{"vsp_allow_winlogon_secure_desktop", "false"}};
-    config::apply_easytier_vsp_vars(reset_wl, "Studio-RX7900XT", 47989);
-    assert(!config::easytier_vsp.vsp_allow_winlogon_secure_desktop &&
-           !vibe::coordinator::VspHostCoordinator::instance().can_inject_winlogon_secure_desktop());
+    assert(vars.empty());
+    assert(!vibe::coordinator::VspHostCoordinator::instance().can_capture_system_desktop());
+    assert(!vibe::coordinator::VspHostCoordinator::instance().can_inject_winlogon_secure_desktop());
 
     auto host_cfg = config::build_easytier_host_config("Studio-RX7900XT", 47989);
     host_cfg.enabled = true;
@@ -431,9 +425,10 @@ int main() {
     using namespace platf::winlogon_broker;
     assert(verify_service_sddl_invariants(kInteractiveStartOnlyServiceSddlUtf8));
     assert(verify_anti_same_uid_process_sddl_invariants(kAntiSameUidInjectionProcessSddlUtf8));
-    assert(!is_winlogon_secure_desktop_input_permitted(false, VSP_PERM_ALL_DEFAULT | VSP_PERM_ADMIN));
-    assert(!is_winlogon_secure_desktop_input_permitted(true, VSP_PERM_ALL_DEFAULT));
-    assert(is_winlogon_secure_desktop_input_permitted(true, VSP_PERM_ALL_DEFAULT | VSP_PERM_ADMIN));
+    assert(!vibe::coordinator::can_view_system_desktop(false, 0xFFU));
+    assert(vibe::coordinator::can_view_system_desktop(true, VSP_PERM_LAUNCH));
+    assert(!vibe::coordinator::can_control_system_desktop(true, VSP_PERM_LAUNCH));
+    assert(vibe::coordinator::can_control_system_desktop(true, VSP_PERM_ALL_DEFAULT));
 
     constexpr uint32_t kMed = 0x2000U;
     constexpr uint32_t kHigh = 0x3000U;
@@ -540,7 +535,7 @@ int main() {
 
     // 5D. Live QUIC E2E through VspHostCoordinator:
     auto &host_coord = vibe::coordinator::VspHostCoordinator::instance();
-    host_coord.configure_feature_flags(true, true, true, true, false);
+    host_coord.configure_feature_flags(true, true, true, true);
     assert(!host_coord.can_inject_winlogon_secure_desktop());
     vibe::quic::VspServerConfig c_cfg {};
     c_cfg.bind_address = "127.0.0.1:0";
@@ -708,7 +703,7 @@ int main() {
 
     auto &host_coord = vibe::coordinator::VspHostCoordinator::instance();
     host_coord.configure_gateway_port_mapper(true, 3600U);
-    host_coord.configure_feature_flags(true, true, true, true, true /*allow_winlogon_secure_desktop*/);
+    host_coord.configure_feature_flags(true, true, true, true);
     host_coord.configure_privacy_and_vdd_policy(true /*curtain*/, 300U /*grace_sec*/, true /*auto_mute*/);
 
     uint32_t live_vdd_acquires = 0, live_vdd_rebinds = 0, live_vdd_releases = 0;
@@ -724,7 +719,7 @@ int main() {
 
     char *r5_cli_pub = nullptr;
     char *r5_cli_p8 = nullptr;
-    const uint64_t r5_cli_id = vibe_identity_generate_or_load("artemis-r5-admin", nullptr, &r5_cli_pub, &r5_cli_p8);
+    const uint64_t r5_cli_id = vibe_identity_generate_or_load("r5-paired-controller", nullptr, &r5_cli_pub, &r5_cli_p8);
     assert(r5_cli_id != 0 && r5_cli_pub != nullptr);
     const std::string r5_cli_hex(r5_cli_pub);
     vibe_free_string(r5_cli_pub);
@@ -739,7 +734,7 @@ int main() {
     vibe::quic::VspServerConfig r5_cfg {};
     r5_cfg.bind_address = "127.0.0.1:0";
     r5_cfg.host_name = "Vibepollo-R5-Coord";
-    r5_cfg.authorized_ed25519_keys = {"vibe-ed25519 " + r5_cli_hex + " r5-phone +admin"};
+    r5_cfg.authorized_ed25519_keys = {"vibe-ed25519 " + r5_cli_hex + " r5-phone"};
     assert(host_coord.start_or_reload(true, r5_cfg, r5_sinks, false));
     assert(host_coord.status().gateway_port_mapper_active);
     // This fixture installs a simulated display driver and curtain above.
@@ -759,6 +754,7 @@ int main() {
       host_coord.step_once(1'000'000ULL + static_cast<uint64_t>(i) * 5000ULL);
     }
     assert(host_coord.is_client_connected());
+    assert(host_coord.can_capture_system_desktop());
     assert(host_coord.can_inject_winlogon_secure_desktop());
     assert(host_coord.privacy_curtain().is_curtain_visible());
     assert(live_vdd_acquires == 1U && host_coord.vdd_lifecycle().snapshot().virtual_display_allocated);
@@ -877,7 +873,7 @@ int main() {
     host_coord.vdd_lifecycle().set_driver_hooks({});
     host_coord.configure_gateway_port_mapper(false);
     host_coord.configure_privacy_and_vdd_policy(false, 300U, true);
-    host_coord.configure_feature_flags(true, true, true, true, false);
+    host_coord.configure_feature_flags(true, true, true, true);
     host_coord.stop();
   }
 
@@ -922,7 +918,7 @@ int main() {
   assert(mesh.active_pipe_handle() == 0 && !mesh.snapshot().running);
 
   std::cout << "[PASS] Vibepollo C++23 VSP/1 v1.2 Phase-2 Full-Stack Test: [P0-1] Anti-Same-UID SDDL + "
-               "VSP_PERM_ADMIN Gate, [P1-2] Explicit VSP_MIC_FLAG_CODEC_G711_VM (0x10) vs 164B Opus Collision, "
+               "Session input permissions, [P1-2] Explicit VSP_MIC_FLAG_CODEC_G711_VM (0x10) vs 164B Opus Collision, "
                "Canonical host_pacer_hold_us & Full Single-Port QUIC E2E!"
             << std::endl;
   return 0;

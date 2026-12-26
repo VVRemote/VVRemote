@@ -113,6 +113,7 @@ namespace vibe::host_daemon {
     MonitorColor color {};
     ScRgbToSdr sdr;
     CapturePolicy policy;
+    SystemCaptureRetry system_retry;
     CaptureSource selected = CaptureSource::Blocked;
     DesktopState desktop = DesktopState::Inaccessible;
     StreamCaptureOptions previous {};
@@ -545,6 +546,7 @@ namespace vibe::host_daemon {
       reset_dxgi();
       dxgi_unavailable = false;
       selected = next;
+      system_retry = {};
       desktop = state;
       out = {};
       backend_label = next == CaptureSource::Blocked ? "suspended" : "initializing";
@@ -844,6 +846,10 @@ namespace vibe::host_daemon {
     const auto source = c.policy.select(state, options, now);
     if (reconfigure || source != c.selected || state != c.desktop) c.transition(source, state, out);
     if (source == CaptureSource::Blocked) return false;
+    if (state == DesktopState::System) {
+      if (!c.system_retry.ready(now)) return false;
+      c.dxgi_unavailable = false;
+    }
     out.experiments_used = 0;
     out.experiments = options.experiments;
     out.regions.clear();
@@ -864,6 +870,16 @@ namespace vibe::host_daemon {
       }
     }
     if (!ok) ok = c.capture_dxgi(display_index, out, options.allow_gpu, 0);
+    if (state == DesktopState::System) {
+      if (!ok) {
+        if (c.system_retry.failed(std::chrono::steady_clock::now(), !c.dupl)) {
+          c.reset_dxgi();
+          out = {};
+        }
+        return false;
+      }
+      c.system_retry = {};
+    }
     if (!ok && c.dxgi_unavailable && options.preference == CapturePreference::Auto &&
         state == DesktopState::Ordinary) {
       c.policy.dda_failed();

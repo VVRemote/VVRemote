@@ -3,7 +3,6 @@
  * @brief Privilege-separated Windows Service (`sunshinesvc`) + Winlogon/UIPI Dual-Pipe Agent
  *        wire protocol (v3 compact 56B header + variable-length records: 80B single event),
  *        per-session pipe names, SYSTEM-only stop-event SDDL, `FILE_FLAG_FIRST_PIPE_INSTANCE` enforcement,
- *        `VSP_PERM_ADMIN (0x40)` + `vsp_allow_winlogon_secure_desktop` dual gate, and `auth_secret`-keyed
  *        `compute_request_auth_tag` (< 550 lines).
  */
 #pragma once
@@ -63,19 +62,8 @@ namespace platf::winlogon_broker {
   static_assert((build_first_instance_pipe_open_mode(false) & kBrokerFirstPipeInstanceFlag) != 0U);
 
   /// Authenticated request flag (stored in `BrokerRequestPacket::output_index` on input ops, covered by `auth_tag`)
-  /// authorizing `Winlogon / SAD` secure-desktop injection ONLY when host config & `VSP_PERM_ADMIN (0x40)` both pass!
+  /// carrying the current authenticated session’s input authorization.
   inline constexpr uint32_t kBrokerReqFlagAllowWinlogonDesktop = 0x01U;
-  inline constexpr uint32_t kVspPermAdminMask = 0x40U;
-
-  [[nodiscard]] constexpr bool is_winlogon_secure_desktop_input_permitted(
-    bool host_allow_winlogon_secure_desktop,
-    uint32_t active_client_permissions_mask
-  ) noexcept {
-    return host_allow_winlogon_secure_desktop && ((active_client_permissions_mask & kVspPermAdminMask) != 0U);
-  }
-  static_assert(!is_winlogon_secure_desktop_input_permitted(false, 0xFFU));
-  static_assert(!is_winlogon_secure_desktop_input_permitted(true, 0xBFU));
-  static_assert(is_winlogon_secure_desktop_input_permitted(true, 0xFFU));
 
   inline constexpr std::array<const wchar_t *, 9> kStrippedHostPrivilegesW = {
     L"SeDebugPrivilege",

@@ -67,6 +67,8 @@ def wire_bits(src, prefix):
     pairs = re.findall(r"\b" + prefix + r"((?:VIDEO_FLAG|PERM)_[A-Z_]+)(?:: u\d+)?\s*=\s*(0x[0-9A-Fa-f]+|1 << \d+)", src)
     return {k: 1 << int(v[5:]) if v.startswith("1 << ") else int(v, 16) for k, v in pairs}
 expected = wire_bits(wire, "")
+assert expected["PERM_RESERVED"] == 0x40 and "VSP_PERM_RESERVED = 0x40" in ts
+assert all(v != 0x40 for k, v in expected.items() if k.startswith("PERM_") and k != "PERM_RESERVED")
 assert len(expected) >= 16 and expected == wire_bits(cpp_ffi, "VSP_") == wire_bits(android, ""), "VSP video flags or permission bits differ"
 def formats(src):
     return dict(re.findall(r"\b((?:CODEC|CHROMA)_[A-Z0-9_]+)(?:: u32)?\s*=\s*(\d+);", src))

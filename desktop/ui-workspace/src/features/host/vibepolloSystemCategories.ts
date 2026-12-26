@@ -174,14 +174,6 @@ export const VIBEPOLLO_SYSTEM_AND_IO_CATEGORIES: DesktopSettingCategory[] = [
             kind: 'boolean',
             keywords: tr('security.repairKeywords'),
           },
-          {
-            key: 'vsp_allow_winlogon_secure_desktop',
-            label: tr('security.elevated'),
-            description: tr('security.elevatedHint'),
-            kind: 'boolean',
-            highRisk: true,
-            keywords: tr('security.elevatedKeywords'),
-          },
         ],
       },
       {

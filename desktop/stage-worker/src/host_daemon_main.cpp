@@ -452,7 +452,7 @@ namespace {
                         idle_wait ? backend.interaction.wake_event() : nullptr);
       if (vibe_server_active_media_session_id(srv) != session) continue;
       auto deadline = s.budget.begin(Clock::now(), s.need_anchor);
-      auto capture = backend.capture_options(s.gpu, coord.can_inject_winlogon_secure_desktop(), s.features);
+      auto capture = backend.capture_options(s.gpu, coord.can_capture_system_desktop(), s.features);
       capture.recheck_idle_source = recheck_idle_source;
       capture.composite_cursor = vibe_server_cursor_mode(srv, session) == 0;
       const bool interacting = !backend.os_bridge().is_input_paused() && backend.interaction.recent(deadline.start);
@@ -627,7 +627,7 @@ namespace {
       }
       s.encode_failures = 0;
       if (vibe_server_active_media_session_id(srv) != session || coord.current_runtime() != runtime) continue;
-      if (!s.capturer.can_publish(s.captured, coord.can_inject_winlogon_secure_desktop())) {
+      if (!s.capturer.can_publish(s.captured, coord.can_capture_system_desktop())) {
         s.need_anchor = true;
         s.patch.invalidate();
         continue;

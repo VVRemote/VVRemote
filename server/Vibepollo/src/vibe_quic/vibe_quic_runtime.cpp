@@ -122,7 +122,7 @@ namespace vibe::quic {
 
     for (const auto &line : cfg_.authorized_ed25519_keys) {
       if (!line.empty() && line[0] != '#') {
-        (void) vibe_server_authorize_ed25519(srv, line.c_str(), parse_authorized_key_permissions(line));
+        (void) vibe_server_authorize_ed25519(srv, line.c_str(), VSP_PERM_ALL_DEFAULT);
       }
     }
     return true;

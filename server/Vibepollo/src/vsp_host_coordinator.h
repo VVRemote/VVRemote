@@ -6,11 +6,8 @@
  *        into Vibepollo (`main.cpp`, `config.cpp`, `video.cpp`, `audio.cpp`, `stream.cpp`) (< 275 lines).
  *
  * Security, Concurrency & Media Hot-Path Invariants:
- *  - **Dual-Gate Windows `Winlogon / SAD` Secure-Desktop Protection**:
- *    `can_inject_winlogon_secure_desktop()` returns `true` ONLY when BOTH
- *    (1) host config `vsp_allow_winlogon_secure_desktop == true` (default `false`!) AND
- *    (2) live connected client permissions carry `VSP_PERM_ADMIN (0x40)` (`+admin` in `vsp_authorized_keys`),
- *    immediately cleared to `0` on the exact tick `vibe_server_active_client_ed25519_hex` transitions to `0`.
+ *  - Authenticated media sessions use the ordinary launch and input permissions
+ *    across desktop changes. Both are cleared when the controller disconnects.
  *  - **Single-Implementation Rust Gateway Port-Mapper (`100.64.0.0/10` CGNAT Filter)**:
  *    Delegates `47999/udp` WAN mapping (`3600 s` lease) exclusively to Rust `vibe-quic-core` and exposes
  *    `mapped_wan_endpoint` in `status()` -> `/api/vsp/easytier/status`.
@@ -48,7 +45,6 @@ namespace vibe::coordinator {
     std::string mapped_wan_endpoint;
     bool client_connected = false;
     uint32_t active_client_permissions = 0;
-    bool winlogon_secure_desktop_authorized = false;
     bool privacy_curtain_configured = false;
     bool privacy_curtain_active = false;
     bool privacy_screen_locked = false;
@@ -105,8 +101,7 @@ namespace vibe::coordinator {
       bool zero_tax_dynamic_fec,
       bool ltr_frame_repair,
       bool duplex_mic_aec,
-      bool spatial_audio_objects,
-      bool allow_winlogon_secure_desktop = policy::kDefaultVspAllowWinlogonSecureDesktop
+      bool spatial_audio_objects
     ) noexcept;
 
     void configure_privacy_and_vdd_policy(
@@ -149,10 +144,6 @@ namespace vibe::coordinator {
       return vdd_lifecycle_;
     }
 
-    [[nodiscard]] bool allow_winlogon_secure_desktop() const noexcept {
-      return allow_winlogon_secure_desktop_.load(std::memory_order_acquire);
-    }
-
     [[nodiscard]] bool is_client_connected() const noexcept {
       return client_connected_.load(std::memory_order_acquire);
     }
@@ -161,11 +152,12 @@ namespace vibe::coordinator {
       return active_client_perms_.load(std::memory_order_acquire);
     }
 
+    [[nodiscard]] bool can_capture_system_desktop() const noexcept {
+      return can_view_system_desktop(is_client_connected(), active_client_permissions());
+    }
+
     [[nodiscard]] bool can_inject_winlogon_secure_desktop() const noexcept {
-      return evaluate_winlogon_secure_desktop_permission(
-        allow_winlogon_secure_desktop_.load(std::memory_order_acquire),
-        active_client_perms_.load(std::memory_order_acquire)
-      );
+      return can_control_system_desktop(is_client_connected(), active_client_permissions());
     }
 
     void notify_desktop_idle_state(bool is_sleeping) noexcept;
@@ -240,7 +232,6 @@ namespace vibe::coordinator {
     std::atomic<bool> ltr_frame_repair_enabled_ {policy::kDefaultVspLtrFrameRepair};
     std::atomic<bool> duplex_mic_aec_enabled_ {policy::kDefaultVspDuplexMicAec};
     std::atomic<bool> spatial_audio_enabled_ {policy::kDefaultVspSpatialAudioObjects};
-    std::atomic<bool> allow_winlogon_secure_desktop_ {policy::kDefaultVspAllowWinlogonSecureDesktop};
     std::atomic<bool> client_connected_ {false};
     std::atomic<uint32_t> active_client_perms_ {0U};
     std::atomic<bool> desktop_idle_sleeping_ {false};

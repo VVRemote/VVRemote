@@ -2,8 +2,8 @@
  * @file src/platform/windows/winlogon_broker_client.h
  * @brief Client IPC bridge from unprivileged (`asInvoker`) Vibepollo host to session-scoped Dual-Pipe
  *        (`input_v3_s<sid>` & `vram_v3_s<sid>`) `vibepollo_winlogon_agent.exe`, with local-first `< 2 µs`
- *        1000Hz fast path, one-time inherited anonymous-pipe `auth_secret` verification, and dual-gated
- *        `vsp_allow_winlogon_secure_desktop && VSP_PERM_ADMIN (0x40)` secure-desktop protection (< 175 lines).
+ *        1000Hz fast path, one-time inherited anonymous-pipe authentication,
+ *        and session-scoped input authorization.
  */
 #pragma once
 
@@ -46,7 +46,7 @@ namespace platf::winlogon_broker {
     bool try_wake_installed_broker_service_unprivileged() noexcept;
 
     /// Sets whether the active streaming session is authorized to inject input into `Winlogon / SAD`
-    /// (`vsp_allow_winlogon_secure_desktop == true && (client_perms & VSP_PERM_ADMIN) != 0`). Default `false`!
+    /// Only a connected controller with launch and input permissions is eligible.
     void set_winlogon_desktop_input_authorized(bool authorized) noexcept {
       winlogon_desktop_input_authorized_.store(authorized, std::memory_order_release);
     }

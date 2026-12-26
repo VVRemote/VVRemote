@@ -27,7 +27,7 @@ namespace vibe::local_ipc {
   struct PairedClientRecord {
     std::string ed25519_pubkey_hex;
     std::string display_name;
-    uint32_t permissions_mask = 0xBFU;  // VSP_PERM_ALL_DEFAULT (excludes VSP_PERM_ADMIN 0x40)
+    uint32_t permissions_mask = 0xBFU;  // VSP_PERM_ALL_DEFAULT (0x40 is reserved)
     bool currently_connected = false;
     uint64_t last_seen_unix_sec = 0;
   };

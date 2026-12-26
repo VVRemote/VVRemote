@@ -487,13 +487,13 @@ int main() {
     coord.configure_feature_flags(true, true, true, true);
     coord.stop();
   }
-  // === 6. Phase-2 Synchronized C-ABI: Gamepad, 3-Tier Reconfigure, `VSP_PERM_ADMIN` Gate & Cursor Shape ===
+  // === 6. Phase-2 Synchronized C-ABI: Gamepad, 3-Tier Reconfigure, `input rights` Gate & Cursor Shape ===
   {
     static_assert(sizeof(VibeCServerGamepadEvent) == 20);
     static_assert(sizeof(VibeCReconfigureEvent) == 40);
     static_assert(sizeof(VibeCUplinkMicInfo) == 20);
     static_assert(VSP_MIC_FLAG_CODEC_G711_VM == 0x10U);
-    static_assert(VSP_PERM_ADMIN == 0x40U && (VSP_PERM_ALL_DEFAULT & VSP_PERM_ADMIN) == 0U);
+    static_assert((VSP_PERM_ALL_DEFAULT & 0x40U) == 0U);
     static_assert(VSP_CURSOR_KIND_ARROW == 1U && VSP_CURSOR_KIND_CUSTOM_RGBA == 11U);
 
     // 6A. `vibe_server_pop_gamepad_event` -> `VspSessionBridge` -> `sinks.on_gamepad` + neutral release on teardown:
@@ -521,7 +521,7 @@ int main() {
            got_gamepads[1].button_flags == 0U && got_gamepads[1].lx == 0 && got_gamepads[1].lt == 0);
     gp_rt.stop();
 
-    // 6B. `+admin` authorized_keys parsing, `vibe_server_active_client_permissions` & 4-combination Winlogon dual gate:
+    // 6B. A live paired stream can cross desktop changes with its ordinary grants.
     auto &coord = vibe::coordinator::VspHostCoordinator::instance();
     vibe::quic::VspServerConfig p2_cfg {};
     p2_cfg.bind_address = "127.0.0.1:48002";
@@ -532,29 +532,24 @@ int main() {
     g_mock_abr_request_idr = false;
     g_mock_force_client_disconnected = false;
     g_mock_active_client_ed25519_hex = "fedcba9876543210fedcba9876543210fedcba9876543210fedcba9876543210";
-    g_mock_active_client_perms = VSP_PERM_ALL_DEFAULT;  // WITHOUT `VSP_PERM_ADMIN`
-    coord.configure_feature_flags(true, true, true, true, false /*allow_winlogon_secure_desktop*/);
+    g_mock_active_client_perms = VSP_PERM_ALL_DEFAULT;
+    coord.configure_feature_flags(true, true, true, true);
     assert(coord.start_or_reload(true, p2_cfg, {}, false));
     assert(g_authorized_key_perms_mock.size() == 2);
     assert(g_authorized_key_perms_mock[0] == VSP_PERM_ALL_DEFAULT);
-    assert(g_authorized_key_perms_mock[1] == (VSP_PERM_ALL_DEFAULT | VSP_PERM_ADMIN));
+    assert(g_authorized_key_perms_mock[1] == VSP_PERM_ALL_DEFAULT);
 
-    // Case 1: config=false, perms=default -> DENIED
     coord.step_once(100000ULL);
-    assert(!coord.can_inject_winlogon_secure_desktop());
-    // Case 2: config=true, perms=default (no VSP_PERM_ADMIN) -> DENIED
-    coord.configure_feature_flags(true, true, true, true, true);
+    assert(coord.can_capture_system_desktop() && coord.can_inject_winlogon_secure_desktop());
+    g_mock_active_client_perms = VSP_PERM_LAUNCH;
     coord.step_once(110000ULL);
-    assert(!coord.can_inject_winlogon_secure_desktop());
-    // Case 3: config=false, perms=VSP_PERM_ADMIN -> DENIED
-    g_mock_active_client_perms = VSP_PERM_ALL_DEFAULT | VSP_PERM_ADMIN;
-    coord.configure_feature_flags(true, true, true, true, false);
+    assert(coord.can_capture_system_desktop() && !coord.can_inject_winlogon_secure_desktop());
+    g_mock_active_client_perms = VSP_PERM_INPUT | 0x40U;
     coord.step_once(120000ULL);
-    assert(!coord.can_inject_winlogon_secure_desktop());
-    // Case 4: config=true AND perms=VSP_PERM_ADMIN -> PERMITTED!
-    coord.configure_feature_flags(true, true, true, true, true);
+    assert(!coord.can_capture_system_desktop() && !coord.can_inject_winlogon_secure_desktop());
+    g_mock_active_client_perms = VSP_PERM_ALL_DEFAULT;
     coord.step_once(130000ULL);
-    assert(coord.can_inject_winlogon_secure_desktop());
+    assert(coord.can_capture_system_desktop() && coord.can_inject_winlogon_secure_desktop());
 
     // 6C. `vibe_server_pop_reconfigure_event` -> `VspHostCoordinator::consume_pending_session_reconfigure()` + Tier-2 IDR:
     (void) coord.consume_pending_encoder_directive();
@@ -599,7 +594,7 @@ int main() {
            g_pushed_cursors_mock[2].standard_kind == VSP_CURSOR_KIND_HIDDEN && !g_pushed_cursors_mock[2].visible);
 
     // 6E. Zero-Tax Dynamic FEC propagation & legacy RTP isolation across `VspHostCoordinator::step_once`:
-    coord.configure_feature_flags(true, true, true, true, false);
+    coord.configure_feature_flags(true, true, true, true);
     g_mock_active_client_ed25519_hex.clear();
     g_mock_active_client_perms = 0U;
     coord.step_once(150000ULL);
@@ -714,7 +709,7 @@ int main() {
     assert(host_hex.size() == 64U);
 
     // Anti-Avalanche Self-Loopback Check: client Ed25519 == server Ed25519 MUST reject session, curtain & VDD!
-    g_mock_active_client_perms = VSP_PERM_ALL_DEFAULT | VSP_PERM_ADMIN;
+    g_mock_active_client_perms = VSP_PERM_ALL_DEFAULT;
     g_mock_active_client_ed25519_hex = host_hex;
     coord.step_once(1'000'000ULL);
     assert(coord.privacy_curtain().is_self_loopback_blocked());
@@ -875,7 +870,7 @@ int main() {
     g_mock_gateway_start_calls = 0;
     g_mock_mapped_wan_endpoint = "203.0.113.88:47999";
     coord.configure_gateway_port_mapper(true, 3600U);
-    coord.configure_feature_flags(true, true, true, true, true /*allow_winlogon_secure_desktop*/);
+    coord.configure_feature_flags(true, true, true, true);
 
     std::vector<std::pair<uint16_t, bool>> key_edges;
     std::vector<std::pair<uint8_t, bool>> mouse_btn_edges;
@@ -891,11 +886,11 @@ int main() {
     g_mock_mapped_wan_endpoint.clear();  // CGNAT 100.64.0.0/10 rejected -> empty string
     assert(coord.status().mapped_wan_endpoint.empty());
 
-    // Connect +admin client and hold down VK_W (0x57) + Left Mouse Button (0x01):
+    // Connect a controller and hold down VK_W (0x57) + Left Mouse Button (0x01):
     const std::string admin_hex = "99887766554433221100ffeeddccbbaa99887766554433221100ffeeddccbbaa";
     g_mock_force_client_disconnected = false;
     g_mock_active_client_ed25519_hex = admin_hex;
-    g_mock_active_client_perms = VSP_PERM_ALL_DEFAULT | VSP_PERM_ADMIN;
+    g_mock_active_client_perms = VSP_PERM_ALL_DEFAULT;
     VibeCServerInputEvent hold_ev {};
     hold_ev.button_flags = 0x01U;  // LMB down
     hold_ev.has_key_edge = 1U;
@@ -911,11 +906,11 @@ int main() {
     // `last_client_ed25519_hex == admin_hex` retained!) BEFORE `active_client_permissions` clears on tokio:
     g_mock_force_client_disconnected = true;
     g_mock_last_disconnect_graceful = true;
-    // Intentionally leave `g_mock_active_client_perms` stale with `VSP_PERM_ADMIN`!
+    // Intentionally leave `g_mock_active_client_perms` stale with `input rights`!
     coord.step_once(705'000'000ULL);
     assert(!coord.is_client_connected());
     assert(coord.active_client_permissions() == 0U && !coord.can_inject_winlogon_secure_desktop() &&
-           "Disconnect edge MUST zero stale active_client_perms (including VSP_PERM_ADMIN) immediately!");
+           "Disconnect edge MUST zero stale active_client_perms (including input rights) immediately!");
     assert(vibe::abr::resolve_effective_stream_fec_percentage(20, 10) == 20 &&
            "Disconnect edge MUST immediately restore legacy RTP/ENet FEC!");
     assert(key_edges.size() == 2 && key_edges[1].first == 0x57U && key_edges[1].second &&
@@ -939,7 +934,7 @@ int main() {
 
     g_mock_force_client_disconnected = false;
     g_mock_active_client_ed25519_hex = admin_hex;
-    g_mock_active_client_perms = VSP_PERM_ALL_DEFAULT | VSP_PERM_ADMIN;
+    g_mock_active_client_perms = VSP_PERM_ALL_DEFAULT;
     g_mock_privacy_curtain_q.push_back(1U); // Android sends `setHostPrivacyCurtainCompat(true)` on connect tick!
     key_edges.clear();
     VibeCServerInputEvent hold_ev2 {};
@@ -965,7 +960,7 @@ int main() {
     g_mock_last_client_ed25519_hex.clear();
     g_mock_active_client_perms = 0U;
     coord.configure_gateway_port_mapper(false);
-    coord.configure_feature_flags(true, true, true, true, false);
+    coord.configure_feature_flags(true, true, true, true);
     coord.stop();
   }
   std::cout << "[PASS] Round-4 & Round-5 Full Suite: Gateway Port-Mapper FFI, rc==0 Ed25519 Retention, Disconnect Race & Held-Input Auto-Release Verified!\n";

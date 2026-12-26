@@ -179,7 +179,6 @@ namespace config {
     consume_bool(vars, "vsp_npu_mv_assist", easytier_vsp.vsp_npu_mv_assist);
     consume_bool(vars, "vsp_duplex_mic_aec", easytier_vsp.vsp_duplex_mic_aec);
     consume_bool(vars, "vsp_spatial_audio_objects", easytier_vsp.vsp_spatial_audio_objects);
-    consume_bool(vars, "vsp_allow_winlogon_secure_desktop", easytier_vsp.vsp_allow_winlogon_secure_desktop);
     consume_bool(vars, "vsp_privacy_curtain_enabled", easytier_vsp.vsp_privacy_curtain_enabled);
     consume_int(
       vars,
@@ -206,8 +205,7 @@ namespace config {
       easytier_vsp.vsp_zero_tax_dynamic_fec,
       easytier_vsp.vsp_ltr_frame_repair,
       easytier_vsp.vsp_duplex_mic_aec,
-      easytier_vsp.vsp_spatial_audio_objects,
-      easytier_vsp.vsp_allow_winlogon_secure_desktop
+      easytier_vsp.vsp_spatial_audio_objects
     );
     coord.configure_privacy_and_vdd_policy(
       easytier_vsp.vsp_privacy_curtain_enabled,

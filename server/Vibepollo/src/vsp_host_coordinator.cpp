@@ -9,7 +9,7 @@
  *     (`100.64.0.0/10` CGNAT filter) on `bound_port()` whenever router port mapping is enabled.
  *  2. **Race-Free Disconnect Transition (`vibe_server_active_client_ed25519_hex`)**:
  *     - On `rc == 0` (`!ed.connected`), unconditionally zeros `inout_live_perms = 0U` on the exact
- *       tick `active_connection` clears (preventing stale `VSP_PERM_ADMIN` or dynamic FEC before
+ *       tick `active_connection` clears (preventing stale input grants or dynamic FEC before
  *       async `SessionTeardownGuard::drop` runs on tokio).
  *     - Calls `bridge_->release_all_held_inputs()` on disconnect so keys, mouse buttons, gamepads,
  *       and multi-touch contacts never remain stuck DOWN after abrupt drop or graceful teardown.
@@ -116,7 +116,6 @@ namespace vibe::coordinator {
     }
     snap.client_connected = client_connected_.load(std::memory_order_acquire);
     snap.active_client_permissions = active_client_perms_.load(std::memory_order_acquire);
-    snap.winlogon_secure_desktop_authorized = can_inject_winlogon_secure_desktop();
     snap.privacy_curtain_configured = privacy_curtain_.is_configured_enabled();
     snap.privacy_curtain_active = privacy_curtain_.is_curtain_visible();
     snap.privacy_screen_locked = privacy_curtain_.is_privacy_screen_locked();
@@ -131,15 +130,12 @@ namespace vibe::coordinator {
     bool zero_tax_dynamic_fec,
     bool ltr_frame_repair,
     bool duplex_mic_aec,
-    bool spatial_audio_objects,
-    bool allow_winlogon_secure_desktop
+    bool spatial_audio_objects
   ) noexcept {
     dynamic_fec_enabled_.store(zero_tax_dynamic_fec, std::memory_order_release);
     ltr_frame_repair_enabled_.store(ltr_frame_repair, std::memory_order_release);
     duplex_mic_aec_enabled_.store(duplex_mic_aec, std::memory_order_release);
     spatial_audio_enabled_.store(spatial_audio_objects, std::memory_order_release);
-    allow_winlogon_secure_desktop_.store(allow_winlogon_secure_desktop, std::memory_order_release);
-    sync_win32_secure_desktop_broker_gate();
     if (!zero_tax_dynamic_fec) vibe::abr::set_session_dynamic_fec_active(false, 0);
     if (!ltr_frame_repair) pending_repair_ltr_slot_.store(0xFFU, std::memory_order_release);
   }
@@ -276,7 +272,7 @@ namespace vibe::coordinator {
         (void) runtime_->clear_authorized_ed25519_keys();
         for (const auto &key : cfg.authorized_ed25519_keys) {
           if (!key.empty() && key[0] != '#') {
-            runtime_->authorize_ed25519_key(key, vibe::quic::parse_authorized_key_permissions(key));
+            runtime_->authorize_ed25519_key(key, VSP_PERM_ALL_DEFAULT);
           }
         }
         sync_gateway_port_mapper_for_port(runtime_->bound_port());
@@ -327,8 +323,7 @@ namespace vibe::coordinator {
       config::easytier_vsp.vsp_zero_tax_dynamic_fec,
       config::easytier_vsp.vsp_ltr_frame_repair,
       config::easytier_vsp.vsp_duplex_mic_aec,
-      config::easytier_vsp.vsp_spatial_audio_objects,
-      config::easytier_vsp.vsp_allow_winlogon_secure_desktop
+      config::easytier_vsp.vsp_spatial_audio_objects
     );
     configure_privacy_and_vdd_policy(
       config::easytier_vsp.vsp_privacy_curtain_enabled,

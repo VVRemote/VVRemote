@@ -14,8 +14,7 @@
  *  - **`#[repr(C)]` Byte-Exact Struct Layouts**: Every `VibeC*` struct is verified at compile time via
  *    `static_assert(sizeof(...) == N)` (`44 B`, `48 B`, `20 B`, `24 B`, `20 B`, `40 B`, `16 B`, `20 B`,
  *    `40 B`, `24 B`, `16 B`, `16 B`, `8 B`) against Rust's `#[repr(C)]` types.
- *  - **Capability Bitmasks**: `VSP_PERM_ALL_DEFAULT` intentionally excludes `VSP_PERM_ADMIN (0x40)` so
- *    Windows `Winlogon / SAD` secure-desktop injection requires explicit `+admin` key authorization.
+ *  - Permission bit 0x40 is reserved. Existing grant values retain their positions.
  */
 #pragma once
 
@@ -45,7 +44,7 @@ inline constexpr uint32_t VSP_PERM_INPUT = 0x04U;
 inline constexpr uint32_t VSP_PERM_IME = 0x08U;
 inline constexpr uint32_t VSP_PERM_CLIPBOARD = 0x10U;
 inline constexpr uint32_t VSP_PERM_FILE = 0x20U;
-inline constexpr uint32_t VSP_PERM_ADMIN = 0x40U;
+inline constexpr uint32_t VSP_PERM_RESERVED = 0x40U;
 inline constexpr uint32_t VSP_PERM_MIC_UPLINK = 0x80U;
 inline constexpr uint32_t VSP_PERM_ALL_DEFAULT =
   VSP_PERM_PRESENCE | VSP_PERM_LAUNCH | VSP_PERM_INPUT | VSP_PERM_IME |

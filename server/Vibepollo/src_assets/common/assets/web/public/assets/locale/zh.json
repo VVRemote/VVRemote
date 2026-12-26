@@ -1222,8 +1222,6 @@
     "vsp_duplex_mic_aec_desc": "支持双向 Opus 低延迟语音回传，自动识别手机硬件回声消除（HW AEC）并以 O(1) 序列号对齐宿主机软件 AEC 参考信号。",
     "vsp_spatial_audio_objects": "基于对象的 3D 空间音频元数据透传",
     "vsp_spatial_audio_objects_desc": "随下行 Opus 音频流附带三维方位角、仰角与距离对象边带，驱动客户端 Android Spatializer 空间音频渲染。",
-    "vsp_allow_winlogon_secure_desktop": "允许 VSP/1 在 Windows 安全桌面（Winlogon 锁屏 / UAC 弹窗）注入操控",
-    "vsp_allow_winlogon_secure_desktop_desc": "默认关闭以阻断 UAC 提权越界操控；开启后，仍仅允许在 authorized_keys 中显式授予 +admin（VSP_PERM_ADMIN 0x40）权限的受信任客户端在锁屏与 UAC 安全桌面注入键鼠触控。",
     "vsp_wire_e2e_timestamps": "端到端全链路精密分段时间戳（零损耗通信开关）",
     "vsp_wire_e2e_timestamps_desc": "默认关闭（协议线上严格 0 字节开销，且宿主机跳过分段计时系统调用）；开启后实时贯通抓屏、编码、网络飞行与解码四段微秒级归因。",
     "vsp_observability_interval": "全链路时间戳帧采样间隔",

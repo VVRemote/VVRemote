@@ -1,6 +1,7 @@
 import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { HostAdvancedCatalogPanel } from '@/features/host/HostAdvancedCatalogPanel';
+import { HostClientsAndAppsPanel } from '@/features/host/HostClientsAndAppsPanel';
 import { HostCenterView } from '@/features/host/HostCenterView';
 import { initialMockBootstrap } from '@/lib/tauriMockFixture';
 import * as bridge from '@/lib/tauriBridge';
@@ -57,4 +58,31 @@ describe('Mac host', () => {
     fireEvent.change(search, {target:{value:'easytier_listener_port'}});
     expect(screen.getByText('easytier_listener_port')).toBeVisible();
   });
+});
+
+it('keeps Windows startup independent of stream permissions and removes the retired controls', () => {
+  const toggleAutostart = vi.fn().mockResolvedValue(undefined);
+  const save = vi.fn().mockResolvedValue(undefined);
+  useWorkbenchStore.setState({
+    hostStatus: {...initialMockBootstrap.host_status, os_family: 'windows'},
+    hostConfig: {vsp_allow_winlogon_secure_desktop: true},
+    pairedClients: [{ed25519_pubkey_hex:'ac'.repeat(32),display_name:'Tablet',
+      permissions_mask:0xff,currently_connected:true,last_seen_unix_sec:1}],
+    autostartStatus: null, toggleAutostart, commitScopedConfigPatch:save,
+  });
+  const {unmount}=render(<HostCenterView/>);
+  const startup=screen.getByRole('switch',{name:'开机自启动'});
+  expect(startup).not.toBeChecked();
+  fireEvent.click(startup);
+  expect(toggleAutostart).toHaveBeenCalledWith(true);
+  expect(save).not.toHaveBeenCalled();
+  unmount();
+  const devices=render(<HostClientsAndAppsPanel/>);
+  expect(screen.getByText('Tablet')).toBeVisible();
+  expect(screen.queryByText('管理员权限')).toBeNull();
+  devices.unmount();
+  render(<HostAdvancedCatalogPanel/>);
+  fireEvent.change(screen.getByRole('textbox'),{target:{value:'winlogon'}});
+  expect(screen.queryByText('vsp_allow_winlogon_secure_desktop')).toBeNull();
+  expect(screen.queryByText(/允许操作 UAC/)).toBeNull();
 });

@@ -89,7 +89,8 @@ pub const PERM_INPUT: u32 = 1 << 2;
 pub const PERM_IME: u32 = 1 << 3;
 pub const PERM_CLIPBOARD: u32 = 1 << 4;
 pub const PERM_FILE: u32 = 1 << 5;
-pub const PERM_ADMIN: u32 = 1 << 6;
+/// Retired permission bit. Never grant capabilities through it or reuse its wire value.
+pub const PERM_RESERVED: u32 = 1 << 6;
 pub const PERM_MIC_UPLINK: u32 = 1 << 7;
 pub const PERM_ALL_DEFAULT: u32 = PERM_PRESENCE
     | PERM_LAUNCH

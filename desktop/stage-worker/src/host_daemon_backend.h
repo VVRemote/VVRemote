@@ -232,7 +232,6 @@ namespace vibe::host_daemon {
         {"active_client_bitrate_kbps", stream_bitrate_kbps_.load(std::memory_order_relaxed)},
         {"active_client_permissions", snap.active_client_permissions},
         {"input_paused", os_bridge_.is_input_paused()},
-        {"winlogon_secure_desktop_authorized", snap.winlogon_secure_desktop_authorized},
         {"privacy_curtain_active", snap.privacy_curtain_active},
         {"privacy_screen_locked", snap.privacy_screen_locked},
         {"vdd_disconnect_grace_sec", snap.vdd_disconnect_grace_sec},
@@ -275,7 +274,7 @@ namespace vibe::host_daemon {
 
       if (patch.is_object()) {
         for (auto it = patch.begin(); it != patch.end(); ++it) {
-          if (!HostExperiments::retired(it.key())) config_store_[it.key()] = it.value();
+          if (it.key() != "vsp_allow_winlogon_secure_desktop" && !HostExperiments::retired(it.key())) config_store_[it.key()] = it.value();
         }
       }
       config_store_["vsp_quic_port"] = std::clamp(config_store_.value("vsp_quic_port", 47999), 1024, 65534);
@@ -350,7 +349,7 @@ namespace vibe::host_daemon {
       if (!is_hex64(ed25519_hex)) return false;
       std::lock_guard<std::mutex> lock(mtx_);
       const std::string norm = to_lower_ascii(ed25519_hex);
-      const uint32_t clean_mask = permissions_mask & 0xFFU;
+      const uint32_t clean_mask = permissions_mask & VSP_PERM_ALL_DEFAULT;
       bool found = false;
       for (auto &c : clients_) {
         if (to_lower_ascii(c.ed25519_pubkey_hex) == norm) {
@@ -625,7 +624,6 @@ namespace vibe::host_daemon {
         {"vsp_dynamic_hdr_sideband", true},
         {"vsp_duplex_mic_aec", true},
         {"vsp_spatial_audio_objects", true},
-        {"vsp_allow_winlogon_secure_desktop", false},
         {"vsp_privacy_curtain_enabled", false},
         {"vsp_vdd_disconnect_grace_sec", 300},
         {"vsp_wire_e2e_timestamps", true},
@@ -652,7 +650,7 @@ namespace vibe::host_daemon {
         if (root.contains("config") && root["config"].is_object()) {
           migrate_mesh_defaults(root["config"]);
           for (auto it = root["config"].begin(); it != root["config"].end(); ++it) {
-            if (!HostExperiments::retired(it.key())) config_store_[it.key()] = it.value();
+            if (it.key() != "vsp_allow_winlogon_secure_desktop" && !HostExperiments::retired(it.key())) config_store_[it.key()] = it.value();
           }
         }
         const char *dl_key = (config_store_.contains("vsp_file_transfer_dir") && config_store_["vsp_file_transfer_dir"].is_string()) ? "vsp_file_transfer_dir" : "download_dir";
@@ -667,7 +665,7 @@ namespace vibe::host_daemon {
               clients_.push_back(vibe::local_ipc::PairedClientRecord {
                 .ed25519_pubkey_hex = fp,
                 .display_name = item.value("display_name", ::vv::ui::authorized_device() + fp.substr(0, 8) + ")"),
-                .permissions_mask = item.value("permissions_mask", 0xBFU) & 0xFFU,
+                .permissions_mask = item.value("permissions_mask", VSP_PERM_ALL_DEFAULT) & VSP_PERM_ALL_DEFAULT,
                 .currently_connected = false,
                 .last_seen_unix_sec = item.value("last_seen_unix_sec", unix_now_sec()),
               });
@@ -773,7 +771,7 @@ namespace vibe::host_daemon {
           if (arr.is_array()) {
             for (const auto &entry : arr) {
               const std::string fp = to_lower_ascii(entry.value("ed25519_pubkey_hex", std::string {}));
-              const uint32_t mask = entry.value("permissions_mask", 0xBFU) & 0xFFU;
+              const uint32_t mask = entry.value("permissions_mask", VSP_PERM_ALL_DEFAULT) & VSP_PERM_ALL_DEFAULT;
               if (!is_hex64(fp)) continue;
               auto it = std::find_if(clients_.begin(), clients_.end(), [&](const auto &c) {
                 return to_lower_ascii(c.ed25519_pubkey_hex) == fp;
@@ -869,8 +867,7 @@ namespace vibe::host_daemon {
         config_store_.value("vsp_zero_tax_dynamic_fec", true),
         config_store_.value("vsp_ltr_frame_repair", true),
         config_store_.value("vsp_duplex_mic_aec", true),
-        config_store_.value("vsp_spatial_audio_objects", true),
-        config_store_.value("vsp_allow_winlogon_secure_desktop", false)
+        config_store_.value("vsp_spatial_audio_objects", true)
       );
       coord.configure_privacy_and_vdd_policy(
         supports_privacy_curtain && config_store_.value("vsp_privacy_curtain_enabled", false),

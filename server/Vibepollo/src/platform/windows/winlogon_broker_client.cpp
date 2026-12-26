@@ -2,8 +2,8 @@
  * @file src/platform/windows/winlogon_broker_client.cpp
  * @brief Session-scoped Dual-Pipe (`input_v3_s<sid>` & `vram_v3_s<sid>`) `WinlogonBrokerClient` (< 610 lines):
  *        - Consumes one-time inherited anonymous-pipe `64-bit auth_secret` (`SecureZeroMemory`-scrubbed)!
- *        - Dual-gated `Winlogon / SAD` secure-desktop defense: refuses secure-desktop injection unless
- *          `is_winlogon_desktop_input_authorized()` (`vsp_allow_winlogon_secure_desktop && VSP_PERM_ADMIN`) is true!
+ *        - Session-scoped `Winlogon / SAD` authorization: refuses secure-desktop injection unless
+ *          `is_winlogon_desktop_input_authorized()` (the active stream input grant) is true!
  *        - Two-phase `Winlogon -> winsta0\Default` pending-release commit + surrogate/BMP boundary alignment!
  */
 #include "winlogon_broker_client.h"

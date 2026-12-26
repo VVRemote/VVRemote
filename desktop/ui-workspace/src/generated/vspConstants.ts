@@ -36,7 +36,7 @@ export const VSP_PERM_INPUT = 0x04 as const;
 export const VSP_PERM_IME = 0x08 as const;
 export const VSP_PERM_CLIPBOARD = 0x10 as const;
 export const VSP_PERM_FILE = 0x20 as const;
-export const VSP_PERM_ADMIN = 0x40 as const;
+export const VSP_PERM_RESERVED = 0x40 as const;
 export const VSP_PERM_MIC_UPLINK = 0x80 as const;
 export const VSP_PERM_ALL_DEFAULT = 0xBF as const;
 

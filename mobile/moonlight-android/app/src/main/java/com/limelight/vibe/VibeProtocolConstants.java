@@ -140,9 +140,9 @@ public final class VibeProtocolConstants {
     public static final int PERM_IME = 0x08;
     public static final int PERM_CLIPBOARD = 0x10;
     public static final int PERM_FILE = 0x20;
-    public static final int PERM_ADMIN = 0x40;
+    public static final int PERM_RESERVED = 0x40;
     public static final int PERM_MIC_UPLINK = 0x80;
-    /** Default paired-client permission mask (intentionally excludes {@link #PERM_ADMIN} {@code 0x40}). */
+    /** Default paired-client permission mask ({@code 0x40} remains reserved). */
     public static final int PERM_ALL_DEFAULT =
             PERM_PRESENCE | PERM_LAUNCH | PERM_INPUT | PERM_IME
                     | PERM_CLIPBOARD | PERM_FILE | PERM_MIC_UPLINK;

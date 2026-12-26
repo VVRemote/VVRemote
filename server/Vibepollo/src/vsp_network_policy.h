@@ -22,7 +22,6 @@
  *    endpoints (`fd56:5350:0100::/48`) statelessly to 32-bit `PeerId` routes while blocking synthetic
  *    prefixes (`fd56:5350:0100::/48`, `198.19.254.0/24`) from leaking onto physical OS sockets.
  *  - **Fail-Closed Defaults**:
- *    - `kDefaultVspAllowWinlogonSecureDesktop = false` (blocks Winlogon/UAC input unless host + `0x40`);
  *    - `kDefaultVspPrivacyCurtainEnabled = false` (`WDA_EXCLUDEFROMCAPTURE` curtain off by default,
  *      with 4 independent `< 1 RTT` / local hotkey / Web UI / auto-teardown off-switches);
  *    - `kDefaultVddDisconnectGraceSec = 300` (`5 min` unexpected-drop layout hold vs `0 ms` graceful);
@@ -131,7 +130,6 @@ namespace vibe::policy {
   inline constexpr bool kDefaultVspNpuMvAssist = false;
   inline constexpr bool kDefaultVspDuplexMicAec = true;
   inline constexpr bool kDefaultVspSpatialAudioObjects = true;
-  inline constexpr bool kDefaultVspAllowWinlogonSecureDesktop = false;
 
   /// Host Physical Privacy Curtain (`WDA_EXCLUDEFROMCAPTURE`): default OFF, instant-dismissable via
   /// Android Quick-Sidebar (`VSP_NOTICE_SET_PRIVACY_CURTAIN = 7`), `Ctrl+Alt+Shift+P`, Web UI, or disconnect.

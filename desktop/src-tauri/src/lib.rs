@@ -319,7 +319,7 @@ mod tests {
         assert_eq!(WEAK_NET_MIGRATION_PROBE_BYTES, 376);
         assert!(3 * (WEAK_NET_MIGRATION_PROBE_BYTES + MIN_QUIC_1RTT_PROBE_OVERHEAD_BYTES) >= 1200);
         assert_eq!(VSP_PERM_ALL_DEFAULT, 0xBF);
-        assert_eq!(VSP_PERM_ALL_DEFAULT & VSP_PERM_ADMIN, 0);
+        assert_eq!(VSP_PERM_ALL_DEFAULT & VSP_PERM_RESERVED, 0);
         assert_eq!(VSP_CONNECT_ERR_SECURITY_PIN_REJECTED, -403);
         assert_eq!(VSP_CONNECT_ERR_SELF_LOOPBACK, -409);
 

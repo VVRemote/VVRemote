@@ -152,17 +152,17 @@ public class Round11ZeroDefectGateTest {
         assertEquals(-403L, VibeProtocolConstants.CONNECT_ERR_SECURITY_PIN_REJECTED);
         assertEquals(-409L, VibeProtocolConstants.CONNECT_ERR_SELF_LOOPBACK);
 
-        // Capability permission bitmask (9 — PERM_ALL_DEFAULT excludes PERM_ADMIN = 0x40)
+        // Capability permission bitmask (0x40 remains reserved)
         assertEquals(0x01, VibeProtocolConstants.PERM_PRESENCE);
         assertEquals(0x02, VibeProtocolConstants.PERM_LAUNCH);
         assertEquals(0x04, VibeProtocolConstants.PERM_INPUT);
         assertEquals(0x08, VibeProtocolConstants.PERM_IME);
         assertEquals(0x10, VibeProtocolConstants.PERM_CLIPBOARD);
         assertEquals(0x20, VibeProtocolConstants.PERM_FILE);
-        assertEquals(0x40, VibeProtocolConstants.PERM_ADMIN);
         assertEquals(0x80, VibeProtocolConstants.PERM_MIC_UPLINK);
         assertEquals(0xBF, VibeProtocolConstants.PERM_ALL_DEFAULT);
-        assertEquals(0, VibeProtocolConstants.PERM_ALL_DEFAULT & VibeProtocolConstants.PERM_ADMIN);
+        assertEquals(0x40, VibeProtocolConstants.PERM_RESERVED);
+        assertEquals(0, VibeProtocolConstants.PERM_ALL_DEFAULT & VibeProtocolConstants.PERM_RESERVED);
 
         // Video flags (8)
         assertEquals(0x01, VibeProtocolConstants.VIDEO_FLAG_KEYFRAME);

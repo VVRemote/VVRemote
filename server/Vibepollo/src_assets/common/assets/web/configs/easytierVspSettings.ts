@@ -125,10 +125,6 @@ export const vspProtocolGroup: SettingsGroup = {
     boolField('vsp_spatial_audio_objects', {
       visibleWhen: { key: 'vsp_quic_enabled', equals: true },
     }),
-    boolField('vsp_allow_winlogon_secure_desktop', {
-      platform: 'windows',
-      visibleWhen: { key: 'vsp_quic_enabled', equals: true },
-    }),
     boolField('vsp_privacy_curtain_enabled', {
       platform: 'windows',
       visibleWhen: { key: 'vsp_quic_enabled', equals: true },
@@ -176,7 +172,6 @@ export const easytierVspDefaults: Record<string, unknown> = {
   vsp_npu_mv_assist: false,
   vsp_duplex_mic_aec: true,
   vsp_spatial_audio_objects: true,
-  vsp_allow_winlogon_secure_desktop: false,
   vsp_privacy_curtain_enabled: false,
   vsp_vdd_disconnect_grace_sec: DEFAULT_VSP_VDD_DISCONNECT_GRACE_SEC,
   vsp_wire_e2e_timestamps: false,

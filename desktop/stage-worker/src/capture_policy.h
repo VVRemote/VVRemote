@@ -48,6 +48,30 @@ namespace vibe::host_daemon {
     }
   };
 
+  // A desktop handoff can briefly leave DDA without an output. Retry only
+  // that output and never replace it with a previous desktop or a GDI frame.
+  class SystemCaptureRetry {
+    using Time = std::chrono::steady_clock::time_point;
+    using Ms = std::chrono::milliseconds;
+    Time retry_at_ {};
+    Time first_frame_deadline_ {};
+    Ms backoff_ {50};
+
+  public:
+    bool ready(Time now) const noexcept { return now >= retry_at_; }
+
+    bool failed(Time now, bool lost) noexcept {
+      if (!lost) {
+        if (first_frame_deadline_ == Time {}) first_frame_deadline_ = now + Ms{750};
+        if (now < first_frame_deadline_) return false;
+      }
+      first_frame_deadline_ = {};
+      retry_at_ = now + backoff_;
+      backoff_ = std::min(backoff_ * 2, Ms{500});
+      return true;
+    }
+  };
+
   class CapturePolicy {
     using Time = std::chrono::steady_clock::time_point;
     Time hold_until_ {};

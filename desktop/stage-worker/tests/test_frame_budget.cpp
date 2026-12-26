@@ -13,6 +13,27 @@ using namespace vibe::video;
 int main() {
   const auto t = FrameDeadline::Time {};
   {
+    using vibe::host_daemon::SystemCaptureRetry;
+    SystemCaptureRetry retry;
+    CHECK(retry.ready(t));
+    CHECK(retry.failed(t, true));
+    CHECK(!retry.ready(t + 49ms));
+    CHECK(retry.ready(t + 50ms));
+    CHECK(retry.failed(t + 50ms, true));
+    CHECK(!retry.ready(t + 149ms));
+    CHECK(retry.ready(t + 150ms));
+    for (const auto tick : {150ms, 350ms, 750ms, 1250ms}) {
+      CHECK(retry.ready(t + tick));
+      CHECK(retry.failed(t + tick, true));
+    }
+    CHECK(retry.ready(t + 1750ms));
+    retry = {};
+    CHECK(!retry.failed(t, false));
+    CHECK(!retry.failed(t + 749ms, false));
+    CHECK(retry.failed(t + 750ms, false));
+    CHECK(retry.ready(t + 800ms));
+  }
+  {
     using vibe::host_daemon::DdaStartup;
     using Step = DdaStartup::Action;
     DdaStartup startup;

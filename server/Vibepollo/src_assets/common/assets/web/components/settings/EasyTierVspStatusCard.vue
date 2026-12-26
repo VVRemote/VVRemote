@@ -43,8 +43,6 @@ interface EasyTierVspStatusPayload {
     npu_mv_assist?: boolean;
     duplex_mic_aec?: boolean;
     spatial_audio_objects?: boolean;
-    allow_winlogon_secure_desktop?: boolean;
-    winlogon_secure_desktop_authorized?: boolean;
     privacy_curtain_enabled?: boolean;
     privacy_curtain_active?: boolean;
     privacy_curtain_hotkey_latched_off?: boolean;

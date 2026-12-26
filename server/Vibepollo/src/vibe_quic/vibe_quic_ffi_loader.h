@@ -1,6 +1,6 @@
 /**
  * @file src/vibe_quic/vibe_quic_ffi_loader.h
- * @brief Decoupled Ed25519 PKCS#8 atomic persistence, `authorized_keys` permission parser (`+admin` -> `VSP_PERM_ADMIN`),
+ * @brief Decoupled Ed25519 PKCS#8 atomic persistence, paired client authorization,
  *        and cross-platform static/weak/dynamic C-ABI symbol loader for Phase-2/Round-4/Round-5 `vibe_server_*` exports (< 260 lines).
  */
 #pragma once
@@ -49,55 +49,6 @@ extern "C" {
 #endif
 
 namespace vibe::quic {
-
-  /// Parses optional trailing permission modifiers on an `authorized_keys` line
-  /// (`vibe-ed25519 <64-hex-pubkey> [comment] [+admin|role=admin]`), defaulting strictly to `VSP_PERM_ALL_DEFAULT`
-  /// (which EXCLUDES `VSP_PERM_ADMIN (0x40)` unless `+admin` or `role=admin` is explicitly granted!).
-  [[nodiscard]] constexpr uint32_t parse_authorized_key_permissions(std::string_view raw_line) noexcept {
-    auto ascii_ieq = [](std::string_view a, std::string_view b) constexpr noexcept {
-      if (a.size() != b.size()) return false;
-      for (std::size_t i = 0; i < a.size(); ++i) {
-        char ca = (a[i] >= 'A' && a[i] <= 'Z') ? static_cast<char>(a[i] + ('a' - 'A')) : a[i];
-        char cb = (b[i] >= 'A' && b[i] <= 'Z') ? static_cast<char>(b[i] + ('a' - 'A')) : b[i];
-        if (ca != cb) return false;
-      }
-      return true;
-    };
-
-    uint32_t mask = VSP_PERM_ALL_DEFAULT;
-    std::size_t idx = 0;
-    uint32_t tok_idx = 0;
-    bool has_prefix = false;
-    while (idx < raw_line.size()) {
-      while (idx < raw_line.size() && (raw_line[idx] == ' ' || raw_line[idx] == '\t' || raw_line[idx] == '\r')) {
-        ++idx;
-      }
-      if (idx >= raw_line.size()) break;
-      const std::size_t start = idx;
-      while (idx < raw_line.size() && raw_line[idx] != ' ' && raw_line[idx] != '\t' && raw_line[idx] != '\r') {
-        ++idx;
-      }
-      const std::string_view tok = raw_line.substr(start, idx - start);
-      if (tok_idx == 0 && (ascii_ieq(tok, "vibe-ed25519") || ascii_ieq(tok, "vsp-ed25519"))) {
-        has_prefix = true;
-      } else if (tok_idx > (has_prefix ? 1U : 0U)) {
-        if (ascii_ieq(tok, "+admin") || ascii_ieq(tok, "role=admin") || ascii_ieq(tok, "perm=admin")) {
-          mask |= VSP_PERM_ADMIN;
-        }
-      }
-      ++tok_idx;
-    }
-    return mask;
-  }
-
-  static_assert(
-    (parse_authorized_key_permissions("vibe-ed25519 0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef phone") &
-     VSP_PERM_ADMIN) == 0U
-  );
-  static_assert(
-    (parse_authorized_key_permissions("vibe-ed25519 0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef phone +admin") &
-     VSP_PERM_ADMIN) == VSP_PERM_ADMIN
-  );
 
   namespace detail {
 

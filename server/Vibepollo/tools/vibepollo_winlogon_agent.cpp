@@ -5,7 +5,7 @@
  *        - Fail-closed `FILE_FLAG_FIRST_PIPE_INSTANCE (0x00080000)` enforcement on BOTH `input_v3` and `vram_v3`
  *          pipes (aborting immediately on `ERROR_ACCESS_DENIED` pre-squat)!
  *        - Consumes one-time inherited anonymous-pipe `64-bit auth_secret` (`SecureZeroMemory`-scrubbed) and
- *          enforces `kBrokerReqFlagAllowWinlogonDesktop` (`vsp_allow_winlogon_secure_desktop && VSP_PERM_ADMIN`)
+ *          enforces `kBrokerReqFlagAllowWinlogonDesktop` (the active stream input grant)
  *          before injecting ANY mouse/keyboard/touch/pen event onto `Winlogon / SAD` (< 480 lines).
  */
 #define WIN32_LEAN_AND_MEAN

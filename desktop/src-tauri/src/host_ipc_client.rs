@@ -35,7 +35,6 @@ pub struct HostStatusSnapshot {
     pub active_client_bitrate_kbps: u32,
     pub active_client_permissions: u32,
     pub input_paused: bool,
-    pub winlogon_secure_desktop_authorized: bool,
     pub privacy_curtain_active: bool,
     pub vdd_disconnect_grace_sec: u32,
     pub vdd_phase: u32,
@@ -168,7 +167,6 @@ impl Default for OfflineHostShadowState {
                 "vsp_npu_mv_assist": false,
                 "vsp_duplex_mic_aec": true,
                 "vsp_spatial_audio_objects": true,
-                "vsp_allow_winlogon_secure_desktop": false,
                 "vsp_privacy_curtain_enabled": false,
                 "vsp_vdd_disconnect_grace_sec": DEFAULT_VDD_DISCONNECT_GRACE_SEC,
                 "vsp_wire_e2e_timestamps": true,
@@ -325,7 +323,6 @@ impl HostIpcClient {
                 "client_connected": false,
                 "active_client_permissions": 0,
                 "input_paused": st.input_paused,
-                "winlogon_secure_desktop_authorized": false,
                 "os_family": std::env::consts::OS,
                 "privacy_curtain_active": st.privacy_curtain_active,
                 "vdd_disconnect_grace_sec": st.config.get("vsp_vdd_disconnect_grace_sec").and_then(Value::as_u64).unwrap_or(300),
@@ -373,7 +370,7 @@ impl HostIpcClient {
             "host.list_clients" => json!({ "clients": st.clients }),
             "host.update_client_permissions" => {
                 let fp = params.get("ed25519_pubkey_hex").and_then(Value::as_str).unwrap_or("");
-                let mask = (params.get("permissions_mask").and_then(Value::as_u64).unwrap_or(0xBF) as u32) & 0xFF;
+                let mask = (params.get("permissions_mask").and_then(Value::as_u64).unwrap_or(0xBF) as u32) & 0xBF;
                 let mut found = false;
                 for c in &mut st.clients {
                     if c.get("ed25519_pubkey_hex").and_then(Value::as_str) == Some(fp) {

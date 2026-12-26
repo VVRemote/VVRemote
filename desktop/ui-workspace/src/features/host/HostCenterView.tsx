@@ -26,8 +26,8 @@ function summarizeActivePermissions(mask: number): string {
 
 export function HostCenterView() {
   const {
-    hostStatus, hostDiagnostics, hostConfig, dirtyConfigPatch, autostartStatus,
-    commitScopedConfigPatch, pairingTicket, localPreviewDataUri, ensureLocalHostDaemon,
+    hostStatus, hostDiagnostics, hostConfig, autostartStatus,
+    pairingTicket, localPreviewDataUri, ensureLocalHostDaemon,
     toggleAutostart, captureLocalHostPreview, toggleHostMasterSwitch, armCpacePairing,
     kickActiveRemoteClient, togglePauseRemoteInput, togglePrivacyCurtain,
     recoverVirtualDisplay,
@@ -91,14 +91,6 @@ export function HostCenterView() {
   }, [invitation]);
   useEffect(() => { if (!mesh) setShareMesh(false); }, [!!mesh]);
   useEffect(() => { setCopiedKey(false); }, [invitation]);
-
-  const secureDesktopEnabled = Boolean(
-    autostartStatus !== null
-      ? autostartStatus.enabled
-      : 'vsp_allow_winlogon_secure_desktop' in dirtyConfigPatch
-        ? dirtyConfigPatch.vsp_allow_winlogon_secure_desktop
-        : hostConfig.vsp_allow_winlogon_secure_desktop ?? false,
-  );
 
   const port = hostStatus?.quic_bound_port ?? 47999;
   const lanIp = hostDiagnostics?.lan_ip && hostDiagnostics.lan_ip !== '127.0.0.1'
@@ -331,19 +323,16 @@ export function HostCenterView() {
             <div className="flex items-center justify-between gap-3 rounded-[6px] border border-vd-border bg-vd-container p-3">
               <div className="min-w-0">
                 <span className="block text-[0.8125rem] font-medium text-vd-fg">
-                  {loginOnly ? tr('host.loginStartup') : tr('host.startupWithLockScreen')}
+                  {loginOnly ? tr('host.loginStartup') : tr('settings.startup')}
                 </span>
                 <span className="text-xs text-vd-muted">
-                  {mac ? tr('host.macLoginHint') : linux ? tr('host.loginStartupHint') : tr('host.lockHint')}
+                  {mac ? tr('host.macLoginHint') : linux ? tr('host.loginStartupHint') : tr('settings.startupHint')}
                 </span>
               </div>
               <Switch
-                ariaLabel={loginOnly ? tr('host.loginStartup') : tr('host.startupWithLockScreen')}
-                checked={secureDesktopEnabled}
-                onCheckedChange={(next) => {
-                  void toggleAutostart(next);
-                  if (!loginOnly) void commitScopedConfigPatch({ vsp_allow_winlogon_secure_desktop: next });
-                }}
+                ariaLabel={loginOnly ? tr('host.loginStartup') : tr('settings.startup')}
+                checked={Boolean(autostartStatus?.enabled)}
+                onCheckedChange={(next) => void toggleAutostart(next)}
               />
             </div>
 

@@ -2,7 +2,7 @@
  * @file src/vsp_host_input_mapping.h
  * @brief Pure `constexpr` / zero-allocation viewport, touch-phase, canonical VSP/1 `0x0200` (`VK_PAUSE`
  *        `E1 1D 45`), `0x0100` (`0xE0` extended), `0xE100`/`0xE000` PS/2 & `0x8300` Moonlight keyboard
- *        modifier unpacker, dual-gate Windows `Winlogon / SAD` secure-desktop permission helpers, and
+ *        modifier unpacker, Windows desktop session permission helpers, and
  *        high-resolution waitable pump timer (< 235 lines).
  */
 #pragma once
@@ -219,15 +219,19 @@ namespace vibe::coordinator {
     return {1920, 1080};
   }
 
-  [[nodiscard]] constexpr bool evaluate_winlogon_secure_desktop_permission(
-    bool host_cfg_allow_winlogon,
-    uint32_t client_perms_mask
-  ) noexcept {
-    return host_cfg_allow_winlogon && ((client_perms_mask & VSP_PERM_ADMIN) != 0U);
+  // The currently authorized media session owns the display. Keyboard,
+  // mouse and touch separately require the normal input grant.
+  [[nodiscard]] constexpr bool can_view_system_desktop(bool connected, uint32_t permissions) noexcept {
+    return connected && (permissions & VSP_PERM_LAUNCH) != 0U;
   }
 
-  static_assert(!evaluate_winlogon_secure_desktop_permission(false, VSP_PERM_ALL_DEFAULT | VSP_PERM_ADMIN));
-  static_assert(!evaluate_winlogon_secure_desktop_permission(true, VSP_PERM_ALL_DEFAULT));
-  static_assert(evaluate_winlogon_secure_desktop_permission(true, VSP_PERM_ALL_DEFAULT | VSP_PERM_ADMIN));
+  [[nodiscard]] constexpr bool can_control_system_desktop(bool connected, uint32_t permissions) noexcept {
+    return can_view_system_desktop(connected, permissions) && (permissions & VSP_PERM_INPUT) != 0U;
+  }
+
+  static_assert(can_control_system_desktop(true, VSP_PERM_ALL_DEFAULT));
+  static_assert(!can_control_system_desktop(true, VSP_PERM_LAUNCH));
+  static_assert(!can_view_system_desktop(false, VSP_PERM_ALL_DEFAULT));
+  static_assert(!can_view_system_desktop(true, VSP_PERM_INPUT));
 
 }  // namespace vibe::coordinator

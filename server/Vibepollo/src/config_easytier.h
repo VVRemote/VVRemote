@@ -7,7 +7,7 @@
  *  - Every field initializer in `config::easytier_vsp_t` binds directly to `vibe::policy::*`
  *    (`src/vsp_network_policy.h`) and mirrors `easytierVspDefaults` in
  *    `src_assets/common/assets/web/configs/easytierVspSettings.ts` 1:1.
- *  - `vsp_allow_winlogon_secure_desktop` and `vsp_privacy_curtain_enabled` both default strictly
+ *  - `vsp_privacy_curtain_enabled` defaults
  *    to `false` (fail-closed), while `vsp_vdd_disconnect_grace_sec` defaults to `300` (`5 min`).
  */
 #pragma once
@@ -48,7 +48,6 @@ namespace config {
     bool vsp_npu_mv_assist = vibe::policy::kDefaultVspNpuMvAssist;
     bool vsp_duplex_mic_aec = vibe::policy::kDefaultVspDuplexMicAec;
     bool vsp_spatial_audio_objects = vibe::policy::kDefaultVspSpatialAudioObjects;
-    bool vsp_allow_winlogon_secure_desktop = vibe::policy::kDefaultVspAllowWinlogonSecureDesktop;
     bool vsp_privacy_curtain_enabled = vibe::policy::kDefaultVspPrivacyCurtainEnabled;
     int vsp_vdd_disconnect_grace_sec = vibe::policy::kDefaultVddDisconnectGraceSec;
     bool vsp_wire_e2e_timestamps = vibe::policy::kDefaultVspWireE2eTimestamps;

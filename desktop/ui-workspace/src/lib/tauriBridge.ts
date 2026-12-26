@@ -129,7 +129,6 @@ export interface HostStatusSnapshot {
   active_client_bitrate_kbps?: number;
   active_client_permissions: number;
   input_paused: boolean;
-  winlogon_secure_desktop_authorized: boolean;
   privacy_curtain_active: boolean;
   vdd_disconnect_grace_sec: number;
   vdd_phase: number;

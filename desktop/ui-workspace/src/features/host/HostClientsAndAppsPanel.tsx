@@ -3,7 +3,6 @@ import { useState } from 'react';
 import { Plus, Trash2 } from 'lucide-react';
 import { Button, Card, Input } from '@/components/ui/Primitives';
 import {
-  VSP_PERM_ADMIN,
   VSP_PERM_CLIPBOARD,
   VSP_PERM_FILE,
   VSP_PERM_INPUT,
@@ -12,12 +11,11 @@ import {
 import { cn, formatEd25519Fingerprint } from '@/lib/utils';
 import { useWorkbenchStore } from '@/store/useWorkbenchStore';
 
-const PERM_PILLS: Array<{ bit: number; label: string; adminRisk?: boolean }> = [
+const PERM_PILLS: Array<{ bit: number; label: string }> = [
   { bit: VSP_PERM_INPUT, label: tr('access.input') },
   { bit: VSP_PERM_CLIPBOARD, label: tr('access.clipboard') },
   { bit: VSP_PERM_FILE, label: tr('transfer.heading') },
   { bit: VSP_PERM_MIC_UPLINK, label: tr('access.voice') },
-  { bit: VSP_PERM_ADMIN, label: tr('access.admin'), adminRisk: true },
 ];
 
 export function HostClientsAndAppsPanel() {
@@ -72,7 +70,7 @@ export function HostClientsAndAppsPanel() {
               </div>
 
               <div className="flex flex-wrap items-center gap-1.5">
-                {PERM_PILLS.map(({ bit, label, adminRisk }) => {
+                {PERM_PILLS.map(({ bit, label }) => {
                   const enabled = (client.permissions_mask & bit) !== 0;
                   return (
                     <button
@@ -86,13 +84,9 @@ export function HostClientsAndAppsPanel() {
                       }}
                       className={cn(
                         'inline-flex items-center rounded-full border px-2.5 py-0.5 text-xs font-medium cursor-pointer transition-colors',
-                        adminRisk
-                          ? enabled
-                            ? 'border-vd-error/55 bg-vd-error text-vd-on-error'
-                            : 'border-vd-border bg-vd-high text-vd-muted'
-                          : enabled
-                            ? 'border-vd-primary/40 bg-vd-primary/15 text-vd-primary'
-                            : 'border-vd-border bg-vd-high text-vd-muted',
+                        enabled
+                          ? 'border-vd-primary/40 bg-vd-primary/15 text-vd-primary'
+                          : 'border-vd-border bg-vd-high text-vd-muted',
                       )}
                     >
                       {label}

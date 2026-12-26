@@ -66,8 +66,6 @@ namespace confighttp {
       {"npu_mv_assist", config::easytier_vsp.vsp_npu_mv_assist},
       {"duplex_mic_aec", config::easytier_vsp.vsp_duplex_mic_aec},
       {"spatial_audio_objects", config::easytier_vsp.vsp_spatial_audio_objects},
-      {"allow_winlogon_secure_desktop", config::easytier_vsp.vsp_allow_winlogon_secure_desktop},
-      {"winlogon_secure_desktop_authorized", coord_status.winlogon_secure_desktop_authorized},
       {"privacy_curtain_enabled", coord_status.privacy_curtain_configured},
       {"privacy_curtain_active", coord_status.privacy_curtain_active},
       {"privacy_curtain_hotkey_latched_off", coord_status.privacy_curtain_hotkey_latched_off},

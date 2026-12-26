@@ -128,10 +128,7 @@ export function HostSettingsCenterView() {
             tone="primary"
             ariaLabel={startup}
             checked={Boolean(autostartStatus?.enabled)}
-            onCheckedChange={(next) => {
-              void toggleAutostart(next);
-              if (!mac && !linux) void commitScopedConfigPatch({ vsp_allow_winlogon_secure_desktop: next });
-            }}
+            onCheckedChange={(next) => void toggleAutostart(next)}
           />
         </div>
         <div className="flex items-center justify-between gap-3 rounded-[6px] border border-vd-border/80 bg-vd-container p-3">

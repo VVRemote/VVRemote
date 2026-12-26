@@ -3,7 +3,7 @@
 - Anti-Same-UID-Injection Process DACL (`D:P(A;;GA;;;SY)(A;;GA;;;BA)(A;;0x1000;;;IU)`) + Process Mitigations
 - One-Time Inherited Anonymous-Pipe `64-bit auth_secret` (`SecureZeroMemory` + PEB erasure + mismatch refusal)
 - Mandatory `FILE_FLAG_FIRST_PIPE_INSTANCE (0x00080000)` Fail-Closed Pre-Squat Refusal on `input_v3` & `vram_v3`
-- Dual-Gate `Winlogon / SAD` Secure-Desktop Input Protection (`vsp_allow_winlogon_secure_desktop` + `VSP_PERM_ADMIN`)
+- Session-scoped secure desktop input protection
 - Session-0 Cross-Session Host Detection, `< 5ms` `OVERLAPPED` `CancelIoEx`, NTFS Junction LPE Check & Two-Phase Release
 on Linux `g++ -std=c++23 -O2 -Wall -Wextra -Werror` (< 460 lines).
 """
@@ -103,7 +103,7 @@ int main() {
   assert(g_mock.get_window_tid_calls.load() == tid_seeded && "16ms HWND L1 cache + fg==hit reuse must eliminate GetWindowThreadProcessId!");
 
   // Authorize Winlogon secure desktop explicitly for cross-desktop transition state-reconciliation tests (Section 5..8);
-  // Section 9 below explicitly tests default fail-closed refusal (`authorized == false`) & `VSP_PERM_ADMIN (0x40)`!
+  // Section 9 below explicitly tests default fail-closed refusal (`authorized == false`)!
   WinlogonBrokerClient::instance().set_winlogon_desktop_input_authorized(true);
 
   // 5. Cross-Desktop `local_held <-> broker_held` Reconciliation & 8ms `tl_desk` Cache Bypass While `has_pending_local_releases()` Is True:
@@ -360,10 +360,8 @@ int main() {
       assert(g_mock.create_named_pipe_calls == 1 && g_agent_stop_flag.load());
     }
 
-    // 9D. Dual-Gate `Winlogon / SAD` Secure-Desktop Protection (`vsp_allow_winlogon_secure_desktop` + `VSP_PERM_ADMIN`):
-    static_assert(!is_winlogon_secure_desktop_input_permitted(false, 0x3FU | 0x40U));
-    static_assert(!is_winlogon_secure_desktop_input_permitted(true, 0x3FU));
-    static_assert(is_winlogon_secure_desktop_input_permitted(true, 0x3FU | 0x40U));
+    // The request flag is separate from the broker authentication fields.
+    static_assert(kBrokerReqFlagAllowWinlogonDesktop == 1U);
 
     // Client-side gate: default / unauthorized (`set_winlogon_desktop_input_authorized(false)`) MUST refuse Winlogon
     // injection without touching the broker pipe, while still tracking local held-key release safely:
@@ -445,7 +443,7 @@ int main() {
     g_agent_auth_secret.store(0ULL);
   }
 
-  std::cout << "[PASS] Phase-2 [P0-1] Anti-Same-UID Process DACL, One-Time Anonymous Auth Pipe, FILE_FLAG_FIRST_PIPE_INSTANCE & VSP_PERM_ADMIN Winlogon Gate Verified!\n";
+  std::cout << "[PASS] Phase-2 [P0-1] Anti-Same-UID Process DACL, One-Time Anonymous Auth Pipe, FILE_FLAG_FIRST_PIPE_INSTANCE & Session Input Grant Verified!\n";
   return 0;
 }
 '''

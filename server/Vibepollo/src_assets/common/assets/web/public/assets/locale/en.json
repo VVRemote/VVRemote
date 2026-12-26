@@ -1222,8 +1222,6 @@
     "vsp_duplex_mic_aec_desc": "Accept bidirectional Opus voice uplink with automatic client hardware-AEC detection and O(1) downlink-reference software AEC alignment.",
     "vsp_spatial_audio_objects": "Object-Based 3D Spatial Audio Sideband",
     "vsp_spatial_audio_objects_desc": "Transmit 3D azimuth/elevation/distance spatial audio object metadata for client-side Android Spatializer rendering.",
-    "vsp_allow_winlogon_secure_desktop": "Allow VSP/1 Input on Windows Secure Desktop (Winlogon / UAC)",
-    "vsp_allow_winlogon_secure_desktop_desc": "Disabled by default to prevent elevation-of-privilege input on UAC/lock screens. When enabled, only pre-authorized Ed25519 clients explicitly tagged +admin (VSP_PERM_ADMIN) may control Winlogon or UAC prompts.",
     "vsp_wire_e2e_timestamps": "End-to-End Pipeline Wire Timestamps (Diagnostic Toggle)",
     "vsp_wire_e2e_timestamps_desc": "Disabled by default (strictly 0 wire bytes and 0 host timing probes). Enable on demand to inspect capture, encode, network flight, and decode stage timings.",
     "vsp_observability_interval": "Wire Timestamp Frame Sampling Interval",
