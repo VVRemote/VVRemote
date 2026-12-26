@@ -12,6 +12,7 @@ import android.widget.FrameLayout;
 import androidx.test.core.app.ApplicationProvider;
 
 import com.limelight.easytier.EasyTierConfig;
+import com.limelight.easytier.EasyTierController;
 import com.limelight.easytier.EasyTierTomlBuilder;
 import com.limelight.nvstream.StreamPortProfile;
 import com.limelight.preferences.PreferenceConfiguration;
@@ -33,8 +34,10 @@ import org.robolectric.RobolectricTestRunner;
 import org.robolectric.annotation.Config;
 import org.robolectric.shadows.MediaCodecInfoBuilder;
 import org.robolectric.shadows.ShadowMediaCodecList;
+import org.robolectric.util.ReflectionHelpers;
 
 import java.lang.reflect.Method;
+import java.util.Collections;
 import java.util.Map;
 import java.util.concurrent.atomic.AtomicReference;
 
@@ -273,9 +276,9 @@ public class Vsp1NextGenProtocolTest {
         assertEquals(75, coord.getCumulativeMouseX());
         assertEquals(-35, coord.getCumulativeMouseY());
 
-        // Single-session RelayCircuitBreaker toggle & session teardown auto-reset:
-        assertEquals(12_000, coord.setSingleSessionRelayAllowed(true, 0));
-        assertTrue(coord.isSingleSessionRelayAllowed());
+        // The official node cannot grant a session relay, even on an explicit request.
+        assertEquals(0, coord.setSingleSessionRelayAllowed(true, 0));
+        assertFalse(coord.isSingleSessionRelayAllowed());
 
         AtomicReference<String> committed = new AtomicReference<>();
         assertTrue(coord.commitUtf8Text("你好，VSP/1 v1.2 原生中文输入法无损直通！", committed::set));
@@ -295,8 +298,44 @@ public class Vsp1NextGenProtocolTest {
 
         coord.onWindowFocusLostOrBackground();
         coord.destroy();
-        assertFalse("Single-session relay authorization must reset on session destroy",
-                coord.isSingleSessionRelayAllowed());
+    }
+
+    @Test
+    public void sessionRelayRequiresCustomServerPermissionAndResetsOnDestroy() {
+        Activity activity = Robolectric.buildActivity(Activity.class).create().get();
+        EasyTierController previous = ReflectionHelpers.getStaticField(EasyTierController.class, "instance");
+        ReflectionHelpers.setStaticField(EasyTierController.class, "instance", null);
+        var prefs = activity.getSharedPreferences(EasyTierConfig.PREFS_NAME, Context.MODE_PRIVATE);
+        String server = "udp://192.0.2.21:11010";
+        try {
+            prefs.edit().clear()
+                    .putBoolean(EasyTierConfig.KEY_ENABLED, true)
+                    .putBoolean(EasyTierConfig.KEY_USE_PUBLIC_SERVER, false)
+                    .putString(EasyTierConfig.KEY_PEER_URLS, server)
+                    .putString(EasyTierConfig.KEY_SERVER_RELAY_RULES, EasyTierConfig.serializeServerRelayRules(
+                            Collections.singletonMap(server, false))).apply();
+            EasyTierConfig.invalidateCache();
+            VibeSessionCoordinator coord = new VibeSessionCoordinator(
+                    activity, PreferenceConfiguration.readPreferences(activity), 2400, 1080);
+            try {
+                assertEquals(0, coord.setSingleSessionRelayAllowed(true, 0));
+                assertFalse(coord.isSingleSessionRelayAllowed());
+                prefs.edit().putString(EasyTierConfig.KEY_SERVER_RELAY_RULES,
+                        EasyTierConfig.serializeServerRelayRules(Collections.singletonMap(server, true))).apply();
+                EasyTierConfig.invalidateCache();
+                assertEquals(0, coord.setSingleSessionRelayAllowed(true, 0, true));
+                assertEquals(12_000, coord.setSingleSessionRelayAllowed(true, 0));
+                assertTrue(coord.isSingleSessionRelayAllowed());
+            } finally {
+                coord.destroy();
+            }
+            assertFalse("Single-session relay authorization must reset on session destroy",
+                    coord.isSingleSessionRelayAllowed());
+        } finally {
+            ReflectionHelpers.setStaticField(EasyTierController.class, "instance", previous);
+            prefs.edit().clear().apply();
+            EasyTierConfig.invalidateCache();
+        }
     }
 
     @Test
