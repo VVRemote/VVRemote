@@ -59,8 +59,9 @@ try { sccache --stop-server 2>$null } catch {}
 ctest --test-dir desktop/stage-worker/build --output-on-failure --verbose --no-tests=error
 if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
+& ./desktop/stage-worker/tests/test_update_guard.ps1 -Guard ./desktop/stage-worker/build/vv-update-guard.exe
 New-Item -ItemType Directory -Force -Path "_native" | Out-Null
-foreach ($BinName in @("vv-stage-worker.exe", "vv-host-daemon.exe")) {
+foreach ($BinName in @("vv-stage-worker.exe", "vv-host-daemon.exe", "vv-update-guard.exe")) {
   $BinPath = "desktop/stage-worker/build/$BinName"
   if (-not (Test-Path $BinPath) -or (Get-Item $BinPath).Length -le 1024) { throw "Missing $BinPath" }
   Copy-Item $BinPath -Destination "_native/" -Force

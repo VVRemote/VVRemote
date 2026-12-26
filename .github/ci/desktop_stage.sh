@@ -9,6 +9,8 @@ if [ "${RUNNER_OS}" = "Windows" ]; then
     test -s "${SRC}"
     cp -f "${SRC}" "${DST}"
   done
+  test -s _native/vv-update-guard.exe
+  cp -f _native/vv-update-guard.exe desktop/src-tauri/binaries/
   mkdir -p desktop/src-tauri/win-deps
   cp -f _native/*.dll desktop/src-tauri/win-deps/
   test -s desktop/src-tauri/win-deps/SDL2.dll

@@ -127,6 +127,10 @@ confirm = hooks.split("Function VVContinueUpdate", 1)[1].split("FunctionEnd", 1)
 assert confirm.index("$VVInPlace == 1") < confirm.index("StrCpy $PassiveMode 1")
 pre = hooks.split("!macro NSIS_HOOK_PREINSTALL", 1)[1].split("!macroend", 1)[0]
 assert "Call VVDetectUpdate" in pre and "StrCpy $PassiveMode 0" in pre
+assert pre.index('begin $VVUpdatePid') < pre.index('!insertmacro VIBE_NOTIFY_UPGRADE') < pre.index('sc.exe stop')
+assert 'MB_DEFBUTTON2' in pre and '/SD IDNO' in pre and 'begin-open $VVUpdatePid' in pre
+post = hooks.split("!macro NSIS_HOOK_POSTINSTALL", 1)[1].split("!macroend", 1)[0]
+assert post.index("sc.exe start") < post.index("finish $VVUpdatePid")
 assert not re.search(r"(?i)uninstall\.exe|sc\.exe\s+delete|DeleteRegKey", pre)
 
 # Verify bundled MIT SudoVDA virtual display driver completeness & zero bundled Valve proprietary binaries.

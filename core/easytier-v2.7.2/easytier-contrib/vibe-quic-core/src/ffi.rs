@@ -109,6 +109,22 @@ pub extern "C" fn vibe_server_is_privacy_screen_locked(server_handle: u64) -> c_
     })
 }
 
+/// Restore the outgoing host's privacy lock before the new capture loop starts.
+/// A controller that has already launched owns its own settings.
+#[unsafe(no_mangle)]
+pub extern "C" fn vibe_server_restore_update_privacy(server_handle: u64) -> c_int {
+    ffi_catch!(0, || {
+        use std::sync::atomic::Ordering;
+        let Some(srv) = get_server(server_handle) else { return 0 };
+        let Ok(active) = srv.state.active_connection.write() else { return 0 };
+        if active.as_ref().is_some_and(|c| c.media_session_id.load(Ordering::Acquire) != 0) {
+            return i32::from(srv.state.privacy_screen_locked.load(Ordering::Acquire));
+        }
+        srv.state.privacy_screen_locked.store(true, Ordering::Release);
+        1
+    })
+}
+
 /// Clears persistent Privacy Screen lock locally on the host (e.g., `Ctrl+Alt+Shift+P` or host UI override)
 /// and restores any active session's `display_mode` back to its `base_display_mode`.
 #[unsafe(no_mangle)]

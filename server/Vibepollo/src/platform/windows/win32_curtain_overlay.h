@@ -10,8 +10,9 @@ namespace platf::privacy_curtain {
   public:
     static constexpr UINT kApply = WM_APP + 1;
 
-    CurtainOverlay(const std::atomic<bool> &requested, std::atomic<bool> &visible) noexcept :
-        requested_(requested), visible_(visible) {}
+    CurtainOverlay(const std::atomic<bool> &requested, std::atomic<bool> &visible,
+                   const std::atomic<bool> &locked) noexcept :
+        requested_(requested), visible_(visible), locked_(locked) {}
 
     template<class Dismiss>
     void run(Dismiss dismiss) noexcept {
@@ -51,6 +52,7 @@ namespace platf::privacy_curtain {
 
     const std::atomic<bool> &requested_;
     std::atomic<bool> &visible_;
+    const std::atomic<bool> &locked_;
     HWND hwnd_ = nullptr;
     UINT_PTR timer_ = 0;
     bool registered_ = false;
@@ -133,6 +135,7 @@ namespace platf::privacy_curtain {
           // Only an explicit local override or a session transition can dismiss the curtain.
           return 0;
         case WM_NCDESTROY:
+          RemovePropW(window, L"VVRemote.CurtainMode");
           self->unwatch();
           self->hwnd_ = nullptr;
           self->visible_.store(false, std::memory_order_release);
@@ -172,7 +175,12 @@ namespace platf::privacy_curtain {
       auto w = GetWindow(hwnd_, GW_HWNDPREV);
       // Bound traversal even if unrelated windows are being reordered concurrently.
       for (int i = 0; w && w != hwnd_ && !covered && i < 128; ++i, w = GetWindow(w, GW_HWNDPREV)) {
-        covered = IsWindowVisible(w) && (GetWindowLongPtrW(w, GWL_EXSTYLE) & WS_EX_TOPMOST);
+        if (IsWindowVisible(w) && (GetWindowLongPtrW(w, GWL_EXSTYLE) & WS_EX_TOPMOST)) {
+          wchar_t cls[64] {};
+          // The two verified curtains overlap briefly while the host restarts.
+          covered = !GetClassNameW(w, cls, 64) || lstrcmpW(cls, kClass) != 0
+              || !GetPropW(w, L"VVRemote.CurtainMode");
+        }
       }
       if (covered) SetWindowPos(hwnd_, HWND_TOPMOST, 0, 0, 0, 0, kRaise | SWP_NOMOVE | SWP_NOSIZE);
     }
@@ -200,6 +208,7 @@ namespace platf::privacy_curtain {
           return;
         }
       }
+      SetPropW(hwnd_, L"VVRemote.CurtainMode", reinterpret_cast<HANDLE>(static_cast<UINT_PTR>(locked_.load() ? 2 : 1)));
       watch();
       DWORD affinity = 0;
       if (!GetWindowDisplayAffinity(hwnd_, &affinity) || affinity != kWdaExcludeFromCapture) {

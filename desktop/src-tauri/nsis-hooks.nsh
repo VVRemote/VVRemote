@@ -4,6 +4,8 @@
 !define MUI_CUSTOMFUNCTION_GUIINIT VVDetectUpdate
 !define MUI_PAGE_CUSTOMFUNCTION_SHOW VVShowUpdate
 !define MUI_PAGE_CUSTOMFUNCTION_LEAVE VVContinueUpdate
+!define VVSourceDirectory "${__FILEDIR__}"
+Var VVUpdatePid
 Var VVInPlace
 Var VVInteractiveUpdate
 
@@ -14,6 +16,12 @@ Var VVInteractiveUpdate
   LangString VVUpdateBody 1033 "VV Remote will update in its current folder. Your paired devices and settings will be kept.$\r$\n$\r$\nThe app will close and any active streams will end.$\r$\n$\r$\nLocation: $INSTDIR"
   LangString VVUpdateButton 2052 "更新(&U)"
   LangString VVUpdateButton 1033 "&Update"
+  LangString VVGuardRetry 2052 "无法在更新期间保持黑屏。是否临时关闭隐私保护并重试？$\r$\n$\r$\n选择“是”后，电脑旁的人可能看到桌面。选择“否”将取消更新并保持当前保护。"
+  LangString VVGuardRetry 1033 "The screen cannot stay hidden during this update. Temporarily disable privacy protection and retry?$\r$\n$\r$\nAnyone near this computer may see your desktop. Choose No to cancel the update and keep the current protection."
+  LangString VVGuardFailed 2052 "无法准备安全更新。已取消安装，现有程序将继续运行。"
+  LangString VVGuardFailed 1033 "The update could not be prepared safely. Setup was canceled and the current version is still running."
+  LangString VVHostFailed 2052 "无法确认被控服务已恢复。请在电脑上检查 VV远程 和隐私设置，再重新连接。"
+  LangString VVHostFailed 1033 "Setup could not confirm that the host is ready. Check VV Remote and its privacy settings on the computer before reconnecting."
 
   Function VVDetectUpdate
     Push $0
@@ -75,6 +83,35 @@ Var VVInteractiveUpdate
     ; Restore the normal progress and finish pages for a double-click.
     StrCpy $PassiveMode 0
   ${EndIf}
+  ; Do not notify or stop the host until a separate process has taken over.
+  StrCpy $VVUpdatePid ""
+  IfFileExists "$INSTDIR\vv-host-daemon.exe" 0 vv_prepared
+  IfFileExists "$INSTDIR\vv-remote.exe" 0 vv_prepared
+  InitPluginsDir
+  File "/oname=$PLUGINSDIR\vv-update-guard.exe" "${VVSourceDirectory}\binaries\vv-update-guard.exe"
+  Push $0
+  System::Call 'kernel32::GetCurrentProcessId() i.r0'
+  StrCpy $VVUpdatePid $0
+  ClearErrors
+  ExecWait '"$PLUGINSDIR\vv-update-guard.exe" begin $VVUpdatePid' $0
+  IfErrors vv_prepare_failed
+  StrCmp $0 0 vv_prepare_ok
+  StrCmp $0 2 0 vv_prepare_failed
+  MessageBox MB_YESNO|MB_ICONEXCLAMATION|MB_DEFBUTTON2 "$(VVGuardRetry)" /SD IDNO IDYES vv_retry_open
+  SetErrorLevel 1
+  Quit
+vv_retry_open:
+  ClearErrors
+  ExecWait '"$PLUGINSDIR\vv-update-guard.exe" begin-open $VVUpdatePid' $0
+  IfErrors vv_prepare_failed
+  StrCmp $0 0 vv_prepare_ok
+vv_prepare_failed:
+  MessageBox MB_OK|MB_ICONSTOP "$(VVGuardFailed)" /SD IDOK
+  SetErrorLevel 1
+  Quit
+vv_prepare_ok:
+  Pop $0
+vv_prepared:
   !insertmacro VIBE_NOTIFY_UPGRADE
   Push $0
   nsExec::ExecToLog 'sc.exe stop VVRemoteHostService'
@@ -83,9 +120,9 @@ Var VVInteractiveUpdate
   Pop $0
   nsExec::ExecToLog 'taskkill /F /IM vv-stage-worker.exe /T'
   Pop $0
-  nsExec::ExecToLog 'taskkill /F /IM vv-remote.exe /T'
+  nsExec::ExecToLog 'taskkill /F /IM vv-remote.exe'
   Pop $0
-  nsExec::ExecToLog 'taskkill /F /IM VVRemote.exe /T'
+  nsExec::ExecToLog 'taskkill /F /IM VVRemote.exe'
   Pop $0
   Sleep 300
   Pop $0
@@ -172,6 +209,15 @@ _vd_skip_sudovda:
   nsExec::ExecToLog 'sc.exe start VVRemoteHostService'
   Pop $0
 _vd_skip_svc:
+  StrCmp $VVUpdatePid "" vv_post_done
+  ClearErrors
+  ExecWait '"$PLUGINSDIR\vv-update-guard.exe" finish $VVUpdatePid' $0
+  IfErrors vv_restore_failed
+  StrCmp $0 0 vv_post_done
+vv_restore_failed:
+  MessageBox MB_OK|MB_ICONEXCLAMATION "$(VVHostFailed)" /SD IDOK
+  SetErrorLevel 1
+vv_post_done:
   Pop $2
   Pop $1
   Pop $0

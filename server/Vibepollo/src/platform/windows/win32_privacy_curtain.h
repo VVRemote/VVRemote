@@ -194,6 +194,17 @@ namespace platf::privacy_curtain {
       reconcile_locked(CurtainTransitionSource::InitialConfig);
     }
 
+    // Keep a temporary curtain until a controller returns or a local user releases it.
+    // Do not turn this into a saved preference or a persistent virtual display.
+    void hold_for_update() noexcept {
+      std::lock_guard<std::mutex> lk(mutex_);
+      if (local_hotkey_latched_off_.load() || session_active_.load()) return;
+      has_client_override_ = true;
+      client_requested_override_ = true;
+      grace_hold_active_.store(true, std::memory_order_release);
+      reconcile_locked(CurtainTransitionSource::InitialConfig);
+    }
+
     /// Updates baseline host preference (`vsp_privacy_curtain_enabled`) from `sunshine.conf`.
     void set_configured_preference(bool enabled) noexcept {
       std::lock_guard<std::mutex> lk(mutex_);
@@ -400,7 +411,7 @@ namespace platf::privacy_curtain {
         PeekMessageW(&init_msg, nullptr, WM_USER, WM_USER, PM_NOREMOVE);
         ready.set_value(GetCurrentThreadId());
 
-        CurtainOverlay overlay(curtain_requested_, curtain_visible_);
+        CurtainOverlay overlay(curtain_requested_, curtain_visible_, privacy_screen_locked_);
         overlay.run([this] { trigger_local_emergency_hotkey_dismiss(); });
       });
       worker_tid_ = thread_id.get();

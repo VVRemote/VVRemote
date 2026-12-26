@@ -439,6 +439,7 @@ extern "C" {
   int vibe_take_last_connect_security_rejected();
   int vibe_server_is_privacy_screen_locked(uint64_t server_handle);
   int vibe_server_clear_privacy_screen_lock(uint64_t server_handle);
+  int vibe_server_restore_update_privacy(uint64_t server_handle);
   int vibe_client_notify_path_handover(uint64_t client_handle, uint64_t network_generation_hint);
   int vibe_client_notify_path_handover_ex(
     uint64_t client_handle, uint64_t network_generation_hint, uint32_t handover_epoch, const char *new_server_addr_str

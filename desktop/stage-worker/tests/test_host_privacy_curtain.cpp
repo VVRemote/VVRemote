@@ -1,6 +1,7 @@
 // Tests execute on a separate, non-input desktop. Never show a curtain over the test runner.
 #include "src/platform/windows/win32_privacy_curtain.h"
 #include "../src/host_desktop_events.h"
+#include "../src/host_update_handoff.h"
 #include <cstdio>
 #include <string>
 
@@ -39,6 +40,24 @@ namespace {
     if (stop || !refresh.exchange(false)) return 23;
     SendMessageW(agent, WM_WTSSESSION_CHANGE, WTS_SESSION_UNLOCK, 0);
     if (stop || !refresh.exchange(false)) return 24;
+    const auto marker = L"Local\\VVRemoteTest." + std::to_wstring(GetCurrentProcessId());
+    HANDLE ticket = vv::update::create_event(marker.c_str(), true);
+    if (!ticket || vv::update::create_event(marker.c_str()) || !vv::update::take(marker.c_str())
+        || vv::update::take(marker.c_str())) return 30;
+    CloseHandle(ticket);
+    {
+      HostPrivacyCurtainController old, next;
+      old.set_privacy_screen_locked(true);
+      if (!wait_for([&] { return old.is_curtain_visible(); })) return 31;
+      next.hold_for_update();
+      if (!wait_for([&] { return next.is_curtain_visible(); })) return 32;
+      old.fail_safe_dismiss_all();
+      if (!wait_for([&] { return !old.is_curtain_visible(); }) || !next.is_curtain_visible()
+          || next.is_privacy_screen_locked() || next.is_configured_enabled()) return 33;
+      next.trigger_local_emergency_hotkey_dismiss();
+      next.hold_for_update();
+      if (!wait_for([&] { return !next.is_curtain_visible(); }) || next.is_curtain_requested()) return 34;
+    }
     HostPrivacyCurtainController curtain;
     curtain.set_configured_preference(true);
     if (!curtain.on_session_started(std::string(64, 'a'), std::string(64, 'b')) ||

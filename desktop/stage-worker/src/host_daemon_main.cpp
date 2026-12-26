@@ -19,6 +19,7 @@
 #include "host_daemon_backend.h"
 #include "host_desktop_events.h"
 #include "host_linux_update.h"
+#include "host_update_handoff.h"
 #include "host_experiment_switch.h"
 #include "host_clipboard.h"
 #include "host_cursor.h"
@@ -939,6 +940,19 @@ int main(int argc, char **argv) {
     return 0;
   }
 
+#if defined(_WIN32)
+  if (backend->is_session_network_owner()) {
+    auto &coordinator = vibe::coordinator::VspHostCoordinator::instance();
+    if (auto runtime = coordinator.current_runtime()) {
+      const auto mode = vv::update::take_protection();
+      if (mode == vv::update::Mode::lock) {
+        (void)vibe_server_restore_update_privacy(runtime->raw_server_handle());
+      } else if (mode == vv::update::Mode::cover) {
+        coordinator.privacy_curtain().hold_for_update();
+      }
+    }
+  }
+#endif
   std::thread media_worker([&backend]() {
     run_media_loop(*backend);
   });

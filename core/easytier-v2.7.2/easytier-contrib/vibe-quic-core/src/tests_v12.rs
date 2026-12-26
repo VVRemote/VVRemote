@@ -534,6 +534,10 @@ fn test_ffi_privacy_screen_lock_unlock_and_abrupt_drop_grace() {
         let mut init_kbps = 0u32;
 
         simulate_virtual_display(srv_h);
+        assert_eq!(crate::ffi::vibe_server_restore_update_privacy(0), 0);
+        assert_eq!(crate::ffi::vibe_server_restore_update_privacy(srv_h), 1);
+        assert_eq!(crate::ffi::vibe_server_is_privacy_screen_locked(srv_h), 1);
+        assert_eq!(crate::ffi::vibe_server_clear_privacy_screen_lock(srv_h), 0);
         // 1. Connect in secondary/extend mode (display_mode = 1) with curtain initially false.
         let cat = CString::new(r#"{"virtualDisplayAsSecondary":true,"videoProfiles":[{"codec":1}]}"#).unwrap();
         let cli_h = vibe_client_connect_and_launch_with_catalog(
@@ -547,6 +551,9 @@ fn test_ffi_privacy_screen_lock_unlock_and_abrupt_drop_grace() {
         assert_eq!(crate::ffi::vibe_server_pop_privacy_curtain_event(srv_h, &mut curtain_ev), 0);
         assert_eq!(crate::ffi::vibe_server_is_privacy_screen_locked(srv_h), 0);
 
+        // A late installer notification must not override a live session.
+        assert_eq!(crate::ffi::vibe_server_restore_update_privacy(srv_h), 0);
+        assert_eq!(crate::ffi::vibe_server_is_privacy_screen_locked(srv_h), 0);
         // 2. Enable Privacy Screen live: forces exclusive virtual display + DISPLAY_MODE_PRIVACY_SCREEN_BIT (0x202)
         //    and locks privacy curtain ON (rejecting NOTICE_SET_PRIVACY_CURTAIN(false)).
         assert_eq!(crate::ffi::vibe_client_set_privacy_screen(cli_h, true, false), 0);
