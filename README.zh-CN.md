@@ -6,7 +6,7 @@
 
 [English](README.md) · **简体中文** · [下载正式版](https://github.com/VVRemote/VVRemote/releases/latest)
 
-用手机、平板或另一台电脑远程操作 Windows 和 Linux 电脑。可以进入完整桌面、打开共享应用，也可以直接浏览和传输文件，无需先进入串流。
+用手机、平板或另一台电脑远程操作 Windows、Linux 或 Mac 电脑。可以进入完整桌面、打开共享应用，也可以直接浏览和传输文件，无需先进入串流。
 
 [![我的设备显示局域网、P2P 和中转线路](docs/images/light-devices.png)](docs/images/light-devices.png)
 
@@ -14,9 +14,15 @@
 
 | 系统 | 安装包 | 用途 |
 | --- | --- | --- |
-| Windows x64 | [安装程序（EXE）](https://github.com/VVRemote/VVRemote/releases/download/v1.0.2/VVRemote-v1.0.2-windows-x64-setup.exe) | 控制其他电脑，或允许其他设备连接本机 |
-| Linux x86-64 | [Debian（DEB）](https://github.com/VVRemote/VVRemote/releases/download/v1.0.2/VVRemote-v1.0.2-linux-amd64.deb) · [RPM](https://github.com/VVRemote/VVRemote/releases/download/v1.0.2/VVRemote-v1.0.2-linux-x86_64.rpm) | 控制其他电脑或共享本机的 X11 桌面。安装包已包含 FFmpeg，系统需支持 WebKitGTK 4.1。 |
-| Android ARM64 | [已签名 APK](https://github.com/VVRemote/VVRemote/releases/download/v1.0.2/VVRemote-v1.0.2-android-arm64-v8a.apk) | 在手机或平板上控制电脑 |
+| Windows x64 | [安装程序（EXE）](https://github.com/VVRemote/VVRemote/releases/download/v1.0.3/VVRemote-v1.0.3-windows-x64-setup.exe) | 控制其他电脑，或允许其他设备连接本机 |
+| Linux x86-64 | [Debian（DEB）](https://github.com/VVRemote/VVRemote/releases/download/v1.0.3/VVRemote-v1.0.3-linux-amd64.deb) · [RPM](https://github.com/VVRemote/VVRemote/releases/download/v1.0.3/VVRemote-v1.0.3-linux-x86_64.rpm) | 控制其他电脑或共享本机的 X11 桌面。安装包已包含 FFmpeg，系统需支持 WebKitGTK 4.1。 |
+| Android ARM64 | [已签名 APK](https://github.com/VVRemote/VVRemote/releases/download/v1.0.3/VVRemote-v1.0.3-android-arm64-v8a.apk) | 在手机或平板上控制电脑 |
+| macOS 15 及以上 · Apple 芯片 · 预览版 | [磁盘映像（DMG）](https://github.com/VVRemote/VVRemote/releases/download/v1.0.3/VVRemote-v1.0.3-macos-arm64.dmg) | 控制其他电脑，或共享 Mac 的主屏幕。 |
+| iPadOS 17 及以上 · 预览版 | [iPad 应用（IPA）](https://github.com/VVRemote/VVRemote/releases/download/v1.0.3/VVRemote-v1.0.3-ipados-resign-required.ipa) | 通过 PIN 码或扫码，与可直接连接的电脑配对。 |
+
+两款 Apple 预览包均采用本地临时签名。Mac 版尚未公证，iPad 版安装前需自行重新签名。
+
+安卓和桌面端按当前平台的构建号检查更新。如需体验预览版，在设置中开启 **接收预览版更新**。
 
 [更新说明与 SHA-256 校验值](https://github.com/VVRemote/VVRemote/releases/latest)
 
@@ -34,7 +40,7 @@
 ## 第一次连接
 
 1. 在需要被控制的电脑上打开 **被控设置**，开启 **允许远程连接本机**。
-2. 在控制端选择电脑。同一局域网内，可将控制端显示的六位 PIN 输入被控电脑。跨网时，扫描被控电脑的配对二维码或使用配对密钥。
+2. 在控制端选择电脑。同一局域网内，可将控制端显示的六位 PIN 输入被控电脑。跨网时，可在被控电脑的配对区开启 **同时分享组网信息**，用安卓扫码或在控制端粘贴链接。链接包含组网密码，请只分享给信任的人。
 3. 选择 **桌面直连** 或打开共享应用。安卓端点悬浮按钮展开控制侧栏，桌面播放器按 **Ctrl + Alt + M** 打开控制菜单。
 
 如果电脑重装过或授权已撤销，请先核实设备身份，再重新配对。
@@ -48,9 +54,9 @@
 
 Windows、Linux 和安卓端内置 [EasyTier](https://github.com/EasyTier/EasyTier)，无需另装组网软件。在电脑上打开 **网络与诊断 → 加入/新建组网**，在安卓端打开 **组网 → 添加组网**。两端填写相同的组网名称和密码，并使用同一组 EasyTier 服务器地址。
 
-默认的 **VV远程官方服务器** 只协助设备互相发现和建立 P2P 直连，不中转画面、声音或文件。设备显示在线后，仍需建立直连才能串流。官方节点只能开启或关闭，地址固定。
+带认证徽标的官方服务器标为 **默认（不支持中转）**，用于发现设备和建立直连，可以手动关闭。升级会保留自建服务器和组网总开关的原有设置。
 
-自建服务器可单独启停。在「编辑」里可以设置名称、修改地址和管理中转权限。停用后会保留配置，配对链接只分享启用的服务器。
+在「编辑」里可以给自建服务器命名、修改地址或允许中转。列表显示每台已启用服务器的实测延迟。停用的服务器只保留在编辑窗口，配对链接也会排除这些服务器。桌面端点击远端节点数即可查看在线节点。加入组网不会自动配对。
 
 也可以选择其他公共节点或[自建 EasyTier 共享节点](https://easytier.cn/guide/network/host-public-server.html)。更换服务器时，请填写节点的连接地址，例如 `udp://node.example.com:11010`，不要填写管理网页地址。
 
@@ -62,7 +68,7 @@ Windows、Linux 和安卓端内置 [EasyTier](https://github.com/EasyTier/EasyTi
 
 ## 语言与主题
 
-两端默认跟随系统。桌面端进入 **系统设置 → 界面语言**，安卓端进入 **设置 → 界面与应用设置 → 语言**。点击主题图标可选择 **跟随系统、浅色、深色**。
+桌面端和安卓端默认跟随系统。桌面端进入 **系统设置 → 界面语言**，安卓端进入 **设置 → 界面与应用设置 → 语言**。点击主题图标可选择 **跟随系统、浅色、深色**。
 
 ## 社区友链
 

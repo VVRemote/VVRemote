@@ -6,7 +6,7 @@
 
 **English** · [简体中文](README.zh-CN.md) · [Download](https://github.com/VVRemote/VVRemote/releases/latest)
 
-Control a Windows or Linux computer from your phone, tablet or another computer. Stream the full desktop, open a shared app or browse files without starting a video stream.
+Control a Windows PC, a Linux desktop or a Mac from your phone, tablet or another computer. Stream the full desktop, open a shared app or browse files without starting a video stream.
 
 [![VV Remote showing three computers connected over LAN, P2P and a relay](docs/images/en/light-devices.png)](docs/images/en/light-devices.png)
 
@@ -14,9 +14,15 @@ Control a Windows or Linux computer from your phone, tablet or another computer.
 
 | Platform | Package | Use it to |
 | --- | --- | --- |
-| Windows x64 | [Setup (.exe)](https://github.com/VVRemote/VVRemote/releases/download/v1.0.2/VVRemote-v1.0.2-windows-x64-setup.exe) | Control other devices or host a desktop |
-| Linux x86-64 | [Debian (.deb)](https://github.com/VVRemote/VVRemote/releases/download/v1.0.2/VVRemote-v1.0.2-linux-amd64.deb) · [RPM](https://github.com/VVRemote/VVRemote/releases/download/v1.0.2/VVRemote-v1.0.2-linux-x86_64.rpm) | Control other devices or share an X11 desktop. FFmpeg is included. WebKitGTK 4.1 is required. |
-| Android ARM64 | [Signed APK](https://github.com/VVRemote/VVRemote/releases/download/v1.0.2/VVRemote-v1.0.2-android-arm64-v8a.apk) | Control a computer from a phone or tablet |
+| Windows x64 | [Setup (.exe)](https://github.com/VVRemote/VVRemote/releases/download/v1.0.3/VVRemote-v1.0.3-windows-x64-setup.exe) | Control other devices or host a desktop |
+| Linux x86-64 | [Debian (.deb)](https://github.com/VVRemote/VVRemote/releases/download/v1.0.3/VVRemote-v1.0.3-linux-amd64.deb) · [RPM](https://github.com/VVRemote/VVRemote/releases/download/v1.0.3/VVRemote-v1.0.3-linux-x86_64.rpm) | Control other devices or share an X11 desktop. FFmpeg is included. WebKitGTK 4.1 is required. |
+| Android ARM64 | [Signed APK](https://github.com/VVRemote/VVRemote/releases/download/v1.0.3/VVRemote-v1.0.3-android-arm64-v8a.apk) | Control a computer from a phone or tablet |
+| macOS 15+ · Apple silicon · Preview | [Disk image (.dmg)](https://github.com/VVRemote/VVRemote/releases/download/v1.0.3/VVRemote-v1.0.3-macos-arm64.dmg) | Control another computer or share your Mac’s main display. |
+| iPadOS 17+ · Preview | [iPad app (.ipa)](https://github.com/VVRemote/VVRemote/releases/download/v1.0.3/VVRemote-v1.0.3-ipados-resign-required.ipa) | Pair by PIN or QR code with a computer you can reach directly. |
+
+Both Apple previews are ad hoc signed. The Mac app is not notarized. You’ll need to re-sign the iPad app before installing it.
+
+Android and desktop apps check the build number for your platform. To try preview builds, turn on **Include preview updates** in Settings.
 
 [Release notes and SHA-256 checksums](https://github.com/VVRemote/VVRemote/releases/latest)
 
@@ -34,7 +40,7 @@ Control a Windows or Linux computer from your phone, tablet or another computer.
 ## Connect for the first time
 
 1. Open **Host settings** on the computer you want to control. Turn on **Allow remote connections**.
-2. On the controller, choose the computer from the device list. On a LAN, enter the controller's six-digit PIN on the host. Across networks, scan the host's QR code or use its pairing key.
+2. On the controller, choose the computer from the device list. On a LAN, enter the controller's six-digit PIN on the host. To pair across networks, enable **Include network settings** on the host. Scan the code on Android or paste the link on the controller. The link contains the network password. Share it only with people you trust.
 3. Choose **Connect** or open a shared app. On Android, tap the floating button to access the controls. In the desktop player, press **Ctrl + Alt + M**.
 
 If a computer was reinstalled or access was revoked, verify its identity before pairing again.
@@ -48,9 +54,9 @@ If a computer was reinstalled or access was revoked, verify its identity before 
 
 VV Remote includes [EasyTier](https://github.com/EasyTier/EasyTier) on Windows, Linux and Android. Open **Network → Join or create mesh** on desktop or **Mesh → Add Mesh** on Android. Use the same network name, password and EasyTier server addresses on both devices.
 
-The default **VV Remote server** helps devices discover each other and establish a direct P2P connection. It does not relay video, audio or files. A device may appear online before the direct connection is ready for streaming. You can turn this server on or off. Its address is fixed.
+The **Default (no relay)** server has a verification badge. It helps devices find each other and connect directly. You can switch it off. Upgrading keeps your custom servers and your mesh network’s on/off setting.
 
-You can turn each custom server on or off. Select **Edit** to name it, change its address or allow relaying. Disabled servers stay in your list and are left out of pairing links.
+Select **Edit** to name a custom server, change its address or allow relaying. The list shows the measured latency of each enabled server. Disabled servers remain in the editor and are left out of pairing links. On desktop, select the remote node count to see which nodes are online. Joining a mesh does not pair a device.
 
 You can also use another public node or [host your own EasyTier node](https://doc.easytier.cn/en/guide/network/host-public-server.html). When changing servers, enter the node’s connection address, such as `udp://node.example.com:11010`. The web dashboard URL won’t work here.
 
@@ -62,7 +68,7 @@ Open **Files & clipboard** on a paired device. Choose files to send, or select *
 
 ## Language and theme
 
-Both apps follow the system by default. Change the language in **Settings → Language** on desktop or **Settings → Appearance and app settings → Language** on Android. The theme menu offers **Follow system**, **Light** and **Dark**.
+The desktop and Android apps follow the system by default. Change the language in **Settings → Language** on desktop or **Settings → Appearance and app settings → Language** on Android. The theme menu offers **Follow system**, **Light** and **Dark**.
 
 ## Community links
 
