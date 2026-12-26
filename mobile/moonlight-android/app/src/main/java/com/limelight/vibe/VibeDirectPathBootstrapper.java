@@ -5,6 +5,7 @@ import android.content.Context;
 import androidx.annotation.NonNull;
 import androidx.annotation.Nullable;
 
+import com.limelight.LimeLog;
 import com.limelight.easytier.EasyTierController;
 import com.limelight.utils.NetHelper;
 
@@ -91,14 +92,26 @@ final class VibeDirectPathBootstrapper {
 
     long launch(VibeSessionCoordinator coord, String selected, String pin, int appId) {
         String fallback = baselineFallbackEndpoint;
-        long h = coord.reconnectWithPinnedIdentity(selected, pin, appId);
+        long h = tryEndpoint(coord, selected, pin, appId, false);
         // Only a transport failure may switch routes. Never retry an identity
         // rejection, a host disconnect, or a superseded launch.
         if (h == 0 && !fallback.isEmpty() && !fallback.equalsIgnoreCase(selected)
                 && !coord.isClosed() && !Thread.currentThread().isInterrupted()) {
-            h = coord.reconnectWithPinnedIdentity(fallback, pin, appId);
+            h = tryEndpoint(coord, fallback, pin, appId, true);
         }
         return h;
+    }
+
+    private long tryEndpoint(VibeSessionCoordinator coord, String endpoint, String pin, int appId, boolean fallback) {
+        long start = android.os.SystemClock.elapsedRealtime();
+        long handle = coord.reconnectWithPinnedIdentity(endpoint, pin, appId);
+        if (handle == 0 && !coord.isClosed()) {
+            String path = endpoint.equalsIgnoreCase(meshEndpoint) || isTunnelOrLoopbackEndpoint(null, endpoint)
+                    ? "mesh" : VibeHostDiscoveryBridge.isStrictPhysicalLanHost(endpoint) ? "lan" : "direct";
+            LimeLog.warning("VSP launch failed before session bind, path=" + path + ", fallback=" + fallback
+                    + ", elapsedMs=" + (android.os.SystemClock.elapsedRealtime() - start));
+        }
+        return handle;
     }
 
     void setDirectCandidateHints(

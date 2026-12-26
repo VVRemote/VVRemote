@@ -482,11 +482,8 @@ final class VibePhysicalNicStunProber {
                 && nic.vpnActiveOnSystem;
 
         if (!requireAndroidFwmarkVpnBypass) {
-            String nativeTarget = (!hasTestInterceptor && hasValidHex)
-                    ? (canonicalEndpoint + "#ed25519=" + normHex)
-                    : canonicalEndpoint;
             int nativeRttUs = VibeQuicNativeBridge.probeDirectStunEndpoint(
-                    nativeTarget, ifIdx, clampedTimeoutMs);
+                    canonicalEndpoint, ifIdx, clampedTimeoutMs, hasValidHex ? normHex : null);
             if (nativeRttUs >= 0) {
                 return nativeRttUs;
             }

@@ -26,6 +26,17 @@ public final class VspStreamRoute {
         return sameLanPeer(before, after) && after.received > before.received;
     }
 
+    static String describe(@Nullable VspStreamRoute route) {
+        if (route == null) return "unknown";
+        switch (route.kind) {
+            case DIRECT: return VibeHostDiscoveryBridge.isStrictPhysicalLanHost(route.endpoint) ? "lan" : "direct";
+            case P2P: return "p2p";
+            case RELAY: return "relay";
+            case RELAY_BLOCKED: return "relay-blocked";
+            default: return "unknown";
+        }
+    }
+
     @Nullable public static VspStreamRoute read(long handle) {
         if (handle <= 0 || !VibeQuicNativeBridge.isNativeLoaded()) return null;
         return parse(VibeQuicNativeBridge.nativeActiveRoute(handle));

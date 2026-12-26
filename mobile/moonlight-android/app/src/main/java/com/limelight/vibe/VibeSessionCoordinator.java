@@ -221,7 +221,8 @@ public final class VibeSessionCoordinator {
                         activity, directRaceCoordinator, endpoint, pinned.serverPubKeyHex, vspPort);
                 if (isClosed() || Thread.currentThread().isInterrupted()) return;
                 long handle = directPathBootstrapper.launch(this, launchEndpoint, pinned.serverPubKeyHex, effectiveAppId);
-                if (handle > 0L) LimeLog.info("VSP/1.2 session bound (mode=" + mode + ", endpoint=" + activeServerEndpoint + ")");
+                if (handle > 0L) LimeLog.info("VSP/1.2 session bound (mode=" + mode + ", route="
+                        + VspStreamRoute.describe(VspStreamRoute.read(handle)) + ")");
                 else if (handle < 0L || securityPinMismatchAborted || selfLoopbackAborted) return;
                 else if (!skipDuplicateAppLaunch && !isClosed()) reconnectController.notifyDisconnected(this);
                 else if (!isClosed()) LimeLog.info("VSP/1.2 sidecar QUIC attach unavailable for " + launchEndpoint);

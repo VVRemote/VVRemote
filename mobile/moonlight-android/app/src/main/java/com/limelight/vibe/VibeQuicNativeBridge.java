@@ -291,13 +291,25 @@ public final class VibeQuicNativeBridge {
     public static int probeDirectStunEndpoint(
             @NonNull String targetEndpoint, int physicalIfIndex, int timeoutMs
     ) {
-        if (VibeNetworkPolicy.isForbiddenPhysicalStunTarget(targetEndpoint)) {
+        return probeDirectStunEndpoint(targetEndpoint, physicalIfIndex, timeoutMs, null);
+    }
+
+    static int probeDirectStunEndpoint(
+            @NonNull String targetEndpoint, int physicalIfIndex, int timeoutMs, @Nullable String serverKey
+    ) {
+        if (targetEndpoint.indexOf('#') >= 0 || VibeNetworkPolicy.isForbiddenPhysicalStunTarget(targetEndpoint)) {
             return -1;
         }
         String normalized = VibeNetworkPolicy.normalizeSocketEndpoint(
                 targetEndpoint, VibeProtocolConstants.DEFAULT_VSP_QUIC_UDP_PORT);
         if (normalized.isEmpty()) {
             return -1;
+        }
+        // Rust splits the pairing hint off before resolving the address. Append it
+        // only after Java has validated the endpoint and its numeric port.
+        if (serverKey != null) {
+            if (!VibeEd25519IdentityManager.isValidHex64(serverKey)) return -1;
+            normalized += "#ed25519=" + serverKey;
         }
         int clampedTimeout = VibeProtocolConstants.clampStunProbeTimeoutMs(timeoutMs);
         DirectStunProbeInterceptor interceptor = sDirectStunProbeInterceptorForTest;
