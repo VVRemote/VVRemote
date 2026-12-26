@@ -1,4 +1,5 @@
 import type { StateCreator } from 'zustand';
+import { hasMeshInvite, pairMeshInvitation } from '@/lib/meshInvitation';
 import { pendingPreferences } from './controllerPreferences';
 import {
   type EasyTierUriValidationReport,
@@ -92,13 +93,14 @@ export const createControllerActionsSlice: StateCreator<
 
   pairRemoteDevice: async (deviceId, endpoint, pinCode) => {
     await pendingPreferences();
-    const res = await invokeDesktopCommand<{ ok: boolean; message: string }>('pair_remote_host', {
-      deviceId,
-      device_id: deviceId,
-      endpoint,
-      pinCode,
-      pin_code: pinCode,
-    });
+    const pair = (address: string, key: string, meshOnly = false) =>
+      invokeDesktopCommand<{ ok: boolean; message: string }>('pair_remote_host', {
+        deviceId, device_id: deviceId, endpoint: address, pinCode: key, pin_code: key, meshOnly,
+      });
+    const invite = hasMeshInvite(pinCode) ? pinCode : endpoint;
+    const res = hasMeshInvite(invite)
+      ? await pairMeshInvitation(get, invite, clean => pair(clean, clean, true))
+      : await pair(endpoint, pinCode);
     if (res.ok) await get().bootstrap();
     return res;
   },

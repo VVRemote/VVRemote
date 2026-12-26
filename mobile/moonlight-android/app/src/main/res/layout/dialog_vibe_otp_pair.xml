@@ -53,7 +53,7 @@
             android:imeOptions="actionDone|flagNoExtractUi"
             android:importantForAutofill="no"
             android:inputType="textUri|textNoSuggestions"
-            android:maxLength="320"
+            android:maxLength="8192"
             android:paddingLeft="12dp"
             android:paddingRight="12dp"
             android:singleLine="true"

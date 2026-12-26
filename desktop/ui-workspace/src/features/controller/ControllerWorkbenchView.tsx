@@ -1,4 +1,5 @@
 import { tr } from '@/i18n';
+import { hasMeshInvite } from '@/lib/meshInvitation';
 import { useState } from 'react';
 import { VSP_ERR_CONNECTION_TIMED_OUT } from '@/generated/vspConstants';
 import {
@@ -124,6 +125,7 @@ export function ControllerWorkbenchView() {
             const target = normalizeQuickTarget(quickInput);
             if (!target) return;
             if (target.startsWith('vsp://')) {
+              if (hasMeshInvite(target)) setManualSaveNotice({ text: tr('connection.meshJoining'), isError: false });
               const res = await pairRemoteDevice('', target, target);
               setManualSaveNotice({ text: res.message, isError: !res.ok });
               if (res.ok) setQuickInput('');
@@ -149,6 +151,8 @@ export function ControllerWorkbenchView() {
           <Input
             aria-label={tr('connection.addressOrKey')}
             value={quickInput}
+            type={hasMeshInvite(quickInput) ? 'password' : 'text'}
+            autoComplete="off"
             onChange={(e) => setQuickInput(e.target.value)}
             placeholder={tr('connection.addressHint')}
             className="font-mono text-xs flex-1 min-w-[240px]"
@@ -156,6 +160,7 @@ export function ControllerWorkbenchView() {
           <Button type="submit" variant="primary" disabled={!quickInput.trim()}>
             <Play className="h-4 w-4" />{tr('connection.connect')}</Button>
         </form>
+        {hasMeshInvite(quickInput) && <p className="text-xs text-vd-muted">{tr('connection.meshNotice')}</p>}
         {manualSaveNotice && (
           <p className={`text-xs ${manualSaveNotice.isError ? 'text-vd-error' : 'text-vd-secondary'}`}>
             {manualSaveNotice.text}
@@ -284,6 +289,7 @@ export function ControllerWorkbenchView() {
               disabled={!pairingKeyInput.trim().startsWith('vsp://')}
               onClick={() => {
                 if (!keyPairTarget) return;
+                if (hasMeshInvite(pairingKeyInput)) setPairStatusMsg(tr('connection.meshJoining'));
                 void pairRemoteDevice(
                   keyPairTarget.device_id,
                   keyPairTarget.endpoint,
@@ -299,12 +305,15 @@ export function ControllerWorkbenchView() {
       >
         <Input
           aria-label={tr('connection.key')}
-          maxLength={260}
+          maxLength={8192}
+          type="password"
+          autoComplete="off"
           value={pairingKeyInput}
           onChange={(e) => setPairingKeyInput(e.target.value.trim())}
           placeholder={tr('connection.pasteKey')}
           className="font-mono text-xs"
         />
+        {hasMeshInvite(pairingKeyInput) && <p className="text-xs text-vd-muted">{tr('connection.meshNotice')}</p>}
         {pairStatusMsg && <p className="text-xs text-vd-secondary">{pairStatusMsg}</p>}
       </ModalDialog>
     </div>

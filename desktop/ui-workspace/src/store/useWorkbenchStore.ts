@@ -321,7 +321,7 @@ export const useWorkbenchStore = create<WorkbenchStore>((set, get, api) => ({
       hostHint,
       host_hint: hostHint,
     });
-    set({ pairingTicket: ticket });
+    set({ pairingTicket: { ...ticket, expiresAt: Date.now() + ticket.ttl_seconds * 1000 } });
   },
 
   submitControllerPin: async (pin) => {

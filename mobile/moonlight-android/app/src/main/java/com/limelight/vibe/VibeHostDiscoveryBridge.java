@@ -655,12 +655,8 @@ public final class VibeHostDiscoveryBridge {
             @NonNull String rawEnrollmentUri
     ) {
         VibeEd25519IdentityManager idMgr = new VibeEd25519IdentityManager(context);
-        VibeEd25519IdentityManager.ParsedEnrollmentUri parsed;
-        try {
-            parsed = idMgr.enrollWithUri(rawEnrollmentUri.trim(), VibeProtocolConstants.PERM_ALL_DEFAULT);
-        } finally {
-            idMgr.releaseNativeHandle();
-        }
+        VibeEd25519IdentityManager.ParsedEnrollmentUri parsed =
+                MeshInvitation.enroll(context, rawEnrollmentUri, idMgr);
         String uuid = deriveUuidFromEd25519Hex(parsed.pinnedServerPubKeyHex);
         String bareHost = VibeNetworkPolicy.extractBareHostFromEndpoint(parsed.hostAddress);
         int quicPort = VibePhysicalNicStunProber.parseExplicitPortOrDefault(

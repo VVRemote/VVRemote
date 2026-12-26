@@ -10,6 +10,7 @@ import { HostFilePushCard } from '@/features/host/HostFilePushCard';
 import { HostVirtualAudioDriverCard } from '@/features/host/HostVirtualAudioDriverCard';
 import { MacHostPermissions } from './MacHostPermissions';
 import { VSP_PERM_CLIPBOARD, VSP_PERM_FILE, VSP_PERM_INPUT } from '@/generated/vspConstants';
+import { currentMesh, withMesh } from '@/lib/meshInvitation';
 import { buildPairingQrCells } from '@/lib/qrMatrixSvg';
 import { hasTauriInternals } from '@/lib/tauriBridge';
 import { formatBitrateMbps, formatEd25519Fingerprint } from '@/lib/utils';
@@ -34,6 +35,7 @@ export function HostCenterView() {
 
   const [remainingTtl, setRemainingTtl] = useState<number>(() => pairingTicket?.ttl_seconds ?? 0);
   const [copiedKey, setCopiedKey] = useState(false);
+  const [shareMesh, setShareMesh] = useState(false);
   const { controllerPin, setControllerPin, pinNotice, submit, submitting } = useHostPinStatus();
   const [autoStartingDaemon, setAutoStartingDaemon] = useState(false);
   const mac = hostStatus?.os_family === 'macos';
@@ -65,8 +67,8 @@ export function HostCenterView() {
       setRemainingTtl(0);
       return;
     }
-    const deadlineMs = Date.now() + pairingTicket.ttl_seconds * 1000;
-    setRemainingTtl(pairingTicket.ttl_seconds);
+    const deadlineMs = pairingTicket.expiresAt ?? Date.now() + pairingTicket.ttl_seconds * 1000;
+    setRemainingTtl(Math.max(0, Math.ceil((deadlineMs - Date.now()) / 1000)));
     const timer = window.setInterval(() => {
       const next = Math.max(0, Math.ceil((deadlineMs - Date.now()) / 1000));
       setRemainingTtl(next);
@@ -77,10 +79,18 @@ export function HostCenterView() {
     return () => window.clearInterval(timer);
   }, [pairingTicket]);
 
-  const qrMatrix = useMemo(
-    () => (pairingTicket ? buildPairingQrCells(pairingTicket.enrollment_uri) : null),
-    [pairingTicket],
-  );
+  const mesh = currentMesh(hostConfig, hostDiagnostics);
+  const invitation = pairingTicket && remainingTtl > 0
+    ? withMesh(pairingTicket.enrollment_uri, shareMesh ? mesh : null) : '';
+  const qrMatrix = useMemo(() => {
+    const matrix = buildPairingQrCells(invitation);
+    if (!matrix) return null;
+    const path = matrix.cells.map((row, y) =>
+      row.map((filled, x) => filled ? 'M' + x + ' ' + y + 'h1v1h-1z' : '').join('')).join('');
+    return { size: matrix.size, path };
+  }, [invitation]);
+  useEffect(() => { if (!mesh) setShareMesh(false); }, [!!mesh]);
+  useEffect(() => { setCopiedKey(false); }, [invitation]);
 
   const secureDesktopEnabled = Boolean(
     autostartStatus !== null
@@ -191,11 +201,20 @@ export function HostCenterView() {
                 <QrCode className="h-3.5 w-3.5" />{tr('host.refreshQR')}</Button>
             </div>
 
+            {mesh && (
+              <div className="space-y-1">
+                <div className="flex items-center justify-between gap-2">
+                  <span className="text-xs text-vd-fg">{tr('host.includeRoom')}</span>
+                  <Switch checked={shareMesh} ariaLabel={tr('host.includeRoom')} onCheckedChange={setShareMesh} />
+                </div>
+                {shareMesh && <p className="text-xs text-vd-muted">{tr('host.shareRoomWarning')}</p>}
+              </div>
+            )}
             {pairingTicket && pairingTicket.enrollment_uri ? (
               <div className="rounded-[6px] border border-vd-border bg-vd-lowest p-3.5 flex flex-wrap items-center gap-4">
                 {qrMatrix && (
                   <div
-                    className={`h-40 w-40 shrink-0 rounded-[6px] border border-vd-border bg-white p-1 flex items-center justify-center transition-opacity duration-150 ${remainingTtl <= 0 ? 'opacity-35' : ''}`}
+                    className={`${shareMesh ? "h-60 w-60" : "h-40 w-40"} shrink-0 rounded-[6px] border border-vd-border bg-white p-1 flex items-center justify-center transition-opacity duration-150 ${remainingTtl <= 0 ? 'opacity-35' : ''}`}
                   >
                     <svg
                       shapeRendering="crispEdges"
@@ -203,13 +222,7 @@ export function HostCenterView() {
                       className="h-full w-full"
                       aria-label={tr('host.qrCode')}
                     >
-                      {qrMatrix.cells.map((row, y) =>
-                        row.map((filled, x) =>
-                          filled ? (
-                            <rect key={`${x}-${y}`} x={x} y={y} width={1} height={1} fill="#111319" />
-                          ) : null,
-                        ),
-                      )}
+                      <path d={qrMatrix.path} fill="#111319" />
                     </svg>
                   </div>
                 )}
@@ -221,12 +234,15 @@ export function HostCenterView() {
                     </Badge>
                   </div>
                   <div>
+                    {remainingTtl > 0 && !qrMatrix && <p className="mb-2 text-xs text-vd-muted">{tr('host.copyInstead')}</p>}
                     <Button
                       variant="secondary"
                       size="sm"
-                      disabled={remainingTtl <= 0}
-                      onClick={() => {
-                        void navigator.clipboard?.writeText(pairingTicket.enrollment_uri);
+                      disabled={!invitation}
+                      onClick={async () => {
+                        if (!navigator.clipboard) return;
+                        try { await navigator.clipboard.writeText(invitation); }
+                        catch { return; }
                         setCopiedKey(true);
                         window.setTimeout(() => setCopiedKey(false), 1800);
                       }}

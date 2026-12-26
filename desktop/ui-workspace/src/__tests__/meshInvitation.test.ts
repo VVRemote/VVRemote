@@ -1,0 +1,59 @@
+import { describe, expect, it, vi } from 'vitest';
+import { currentMesh, parseMeshInvite, withMesh, pairMeshInvitation } from '@/lib/meshInvitation';
+import { buildPairingQrCells } from '@/lib/qrMatrixSvg';
+import { type HostDiagnosticsSnapshot } from '@/lib/tauriBridge';
+import type { WorkbenchStore } from '@/store/workbenchTypes';
+
+const rpc = vi.hoisted(() => vi.fn());
+vi.mock('@/lib/tauriBridge', async (get) => ({
+  ...(await get<typeof import('@/lib/tauriBridge')>()), invokeDesktopCommand: rpc,
+}));
+
+const plain = 'vsp://pair?host=192.168.1.2%3A48019&fp=' + 'a2'.repeat(32) + '&token=' + '3c'.repeat(16);
+const host = {
+  easytier_enabled: true, easytier_network_name: '家 office', easytier_network_secret: 'A+B &#=',
+  easytier_peers: 'wss://test.invalid:4443, udp://mesh.invalid:11010',
+};
+const diagnostics = { easytier_running: true, easytier_local_ipv4: '10.144.8.5/24' } as HostDiagnosticsSnapshot;
+const full = withMesh(plain, currentMesh(host, diagnostics));
+describe('QR network invitations', () => {
+  it('keeps ordinary codes unchanged and encodes invitations longer than the old 230 byte limit', () => {
+    expect(withMesh(plain, null)).toBe(plain);
+    expect(parseMeshInvite(plain)).toBeNull();
+    expect(currentMesh(host, null)).toBeNull();
+    expect(currentMesh({ ...host, easytier_enabled: false }, diagnostics)).toBeNull();
+    expect(full.length).toBeGreaterThan(230);
+    expect(buildPairingQrCells(full)!.size).toBeGreaterThan(53);
+    expect(buildPairingQrCells('a'.repeat(2500))).toBeNull();
+  });
+
+  it('preserves Unicode and symbols but strips the room settings from the handshake', () => {
+    const result = parseMeshInvite(full)!;
+    expect(result.room).toBe(host.easytier_network_name);
+    expect(result.secret).toBe(host.easytier_network_secret);
+    expect(result.peers).toBe(host.easytier_peers);
+    const query = new URL(result.request).searchParams;
+    expect(Array.from(query.keys())).toEqual(['host', 'fp', 'token']);
+    expect(query.get('host')).toBe('10.144.8.5:48019');
+    expect(query.get('fp')).toBe('a2'.repeat(32));
+  });
+
+  it('rejects duplicated identities, partial imports and non-mesh destinations', () => {
+    for (const bad of [full + '&fp=bad', full + '&room=other', plain + '&secret=x',
+         full.replace('10.144.8.5','127.0.0.1'), full.replace('test.invalid','localhost')]) {
+      expect(() => parseMeshInvite(bad)).toThrow();
+    }
+  });
+
+  it.each([true, false])('only commits settings on verified pairing, ok=%s', async ok => {
+    const previous = { ...host, easytier_network_name: 'old' };
+    const state = { hostConfig: { ...previous }, dirtyConfigPatch: {},
+      commitScopedConfigPatch: async (patch: object) => { Object.assign(state.hostConfig, patch); },
+    } as unknown as WorkbenchStore;
+    rpc.mockResolvedValueOnce({host_diagnostics: {easytier_peers: [{virtual_ipv4: '10.144.8.5'}]}});
+    const connect = vi.fn().mockResolvedValue({ok, message: ''});
+    expect((await pairMeshInvitation(() => state, full, connect)).ok).toBe(ok);
+    expect(connect).toHaveBeenCalledWith(parseMeshInvite(full)!.request);
+    expect(state.hostConfig).toEqual(ok ? host : previous);
+  });
+});

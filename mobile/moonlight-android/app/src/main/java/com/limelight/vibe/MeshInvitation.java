@@ -1,0 +1,178 @@
+package com.limelight.vibe;
+
+import android.app.Activity;
+import android.content.Context;
+import android.content.SharedPreferences;
+import android.net.Uri;
+import android.os.Looper;
+import android.os.SystemClock;
+import android.widget.Toast;
+
+import com.limelight.R;
+import com.limelight.easytier.EasyTierConfig;
+import com.limelight.easytier.EasyTierController;
+import com.limelight.easytier.EasyTierInputNormalizer;
+import com.limelight.utils.VibeDialogs;
+
+import java.util.ArrayList;
+import java.util.List;
+import java.util.Map;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicBoolean;
+
+import static com.limelight.easytier.EasyTierConfig.*;
+
+/** Parsed only by an explicit scan/paste action. Never pass room credentials to the pairing RPC. */
+final class MeshInvitation {
+    private static final AtomicBoolean JOINING = new AtomicBoolean();
+    private static final String[] SETTINGS = { KEY_ENABLED, KEY_NETWORK_NAME, KEY_NETWORK_SECRET,
+            KEY_USE_PUBLIC_SERVER, KEY_PEER_URLS };
+    final String ip, room, secret, request;
+    final List<String> servers;
+
+    private MeshInvitation(String ip, String room, String secret, List<String> servers, String request) {
+        this.ip = ip;
+        this.room = room;
+        this.secret = secret;
+        this.servers = servers;
+        this.request = request;
+    }
+
+    private static String field(Uri uri, String name, int limit) {
+        List<String> values = uri.getQueryParameters(name);
+        if (values.size() != 1) throw new IllegalArgumentException();
+        // Use getQueryParameter for application/x-www-form-urlencoded '+' handling.
+        String s = uri.getQueryParameter(name);
+        if (s == null || s.length() > limit || s.matches("(?s).*\\p{Cntrl}.*")) throw new IllegalArgumentException();
+        return s;
+    }
+
+    static MeshInvitation parse(String raw) {
+        if (raw.length() > 8192) throw new IllegalArgumentException();
+        Uri uri = Uri.parse(raw.trim());
+        if (!uri.isHierarchical()) throw new IllegalArgumentException();
+        if (!uri.getQueryParameterNames().contains("mesh") && !uri.getQueryParameterNames().contains("room")
+                && !uri.getQueryParameterNames().contains("secret") && !uri.getQueryParameterNames().contains("peers")) return null;
+        if (!"vsp".equals(uri.getScheme()) || !"pair".equals(uri.getAuthority()) || uri.getFragment() != null)
+            throw new IllegalArgumentException();
+        String host = field(uri, "host", 300);
+        int port = VibeNetworkPolicy.parseExplicitPort(host);
+        String fp = field(uri, "fp", 64), token = field(uri, "token", 32);
+        String ip = field(uri, "mesh", 15);
+        String room = field(uri, "room", 128).trim(), secret = field(uri, "secret", 512);
+        if (port < 1 || !VibeEd25519IdentityManager.isValidHex64(fp) || !token.matches("[a-fA-F0-9]{32}")
+                || room.isEmpty() || !ip.equals(EasyTierInputNormalizer.normalizeUnicastIpv4(ip))
+                || !(ip.startsWith("10.144.") || ip.startsWith("10.126."))) throw new IllegalArgumentException();
+        String[] entries = field(uri, "peers", 1400).split(",", -1);
+        if (entries.length > 8) throw new IllegalArgumentException();
+        List<String> servers = new ArrayList<>();
+        for (String entry : entries) {
+            String value = entry.trim();
+            if (value.isEmpty() || !value.contains("://") || value.matches(".*[\\s@#?\\\\].*"))
+                throw new IllegalArgumentException();
+            String server = EasyTierInputNormalizer.normalizeSinglePeerUri(value, DEFAULT_PROTOCOL);
+            if (server == null || server.isEmpty()) throw new IllegalArgumentException();
+            servers.add(server);
+        }
+        String request = new Uri.Builder().scheme("vsp").authority("pair")
+                .appendQueryParameter("host", ip + ":" + port)
+                .appendQueryParameter("fp", fp).appendQueryParameter("token", token).build().toString();
+        return new MeshInvitation(ip, room, secret, servers, request);
+    }
+
+    boolean matches(EasyTierConfig old) {
+        return old.enabled && old.networkName.equals(room) && old.networkSecret.equals(secret)
+                && old.resolvedPeerUrls().equals(servers);
+    }
+
+    void write(SharedPreferences prefs) {
+        prefs.edit().putBoolean(KEY_ENABLED, true).putString(KEY_NETWORK_NAME, room)
+                .putString(KEY_NETWORK_SECRET, secret).putBoolean(KEY_USE_PUBLIC_SERVER, false)
+                .putString(KEY_PEER_URLS, android.text.TextUtils.join("\n", servers)).apply();
+        EasyTierConfig.invalidateCache();
+    }
+
+    boolean restore(SharedPreferences prefs, Map<String, ?> old) {
+        if (!prefs.getBoolean(KEY_ENABLED, false) || !room.equals(prefs.getString(KEY_NETWORK_NAME, ""))
+                || !secret.equals(prefs.getString(KEY_NETWORK_SECRET, ""))
+                || prefs.getBoolean(KEY_USE_PUBLIC_SERVER, false)
+                || !android.text.TextUtils.join("\n", servers).equals(prefs.getString(KEY_PEER_URLS, ""))) return false;
+        SharedPreferences.Editor editor = prefs.edit();
+        for (String key : SETTINGS) {
+            Object v = old.get(key);
+            if (v instanceof String) editor.putString(key, (String) v);
+            else if (v instanceof Boolean) editor.putBoolean(key, (Boolean) v);
+            else editor.remove(key);
+        }
+        editor.apply();
+        EasyTierConfig.invalidateCache();
+        return true;
+    }
+
+    private boolean accept(Activity activity) {
+        CountDownLatch done = new CountDownLatch(1);
+        AtomicBoolean consent = new AtomicBoolean();
+        activity.runOnUiThread(() -> {
+            if (activity.isFinishing() || activity.isDestroyed()) { done.countDown(); return; }
+            VibeDialogs.builder(activity).setTitle(R.string.vv_join_and_pair)
+                    .setMessage(activity.getString(R.string.vv_join_invite, room))
+                    .setPositiveButton(R.string.vv_join_and_pair, (dlg, which) -> consent.set(true))
+                    .setNegativeButton(android.R.string.cancel, null)
+                    .setOnDismissListener(dlg -> done.countDown()).show();
+        });
+        try { return done.await(60, TimeUnit.SECONDS) && consent.get(); }
+        catch (InterruptedException e) { Thread.currentThread().interrupt(); return false; }
+    }
+
+    static VibeEd25519IdentityManager.ParsedEnrollmentUri enroll(
+            Context context, String raw, VibeEd25519IdentityManager id) {
+        try {
+            MeshInvitation invite = parse(raw);
+            return invite == null ? id.enrollWithUri(raw.trim(), VibeProtocolConstants.PERM_ALL_DEFAULT)
+                    : invite.pair(context, id);
+        } finally {
+            id.releaseNativeHandle();
+        }
+    }
+
+    private VibeEd25519IdentityManager.ParsedEnrollmentUri pair(Context context, VibeEd25519IdentityManager id) {
+        if (!(context instanceof Activity) || Looper.myLooper() == Looper.getMainLooper()
+                || !JOINING.compareAndSet(false, true)) throw new EnrollmentFailure(R.string.vv_pair_busy);
+        Activity activity = (Activity) context;
+        try {
+            EasyTierController controller = EasyTierController.getInstance(context);
+            SharedPreferences prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE);
+            Map<String, ?> previous = prefs.getAll();
+            boolean change = !matches(controller.getConfig());
+            if (change && !accept(activity)) throw new EnrollmentFailure(android.R.string.cancel);
+            boolean success = false;
+            try {
+                if (change) {
+                    write(prefs);
+                    controller.resetDiscoveredPeerCache();
+                }
+                activity.runOnUiThread(() -> Toast.makeText(activity, R.string.vv_joining_network, Toast.LENGTH_SHORT).show());
+                controller.reconcileBlocking(change);
+                long end = SystemClock.elapsedRealtime() + 20000;
+                while (!Thread.currentThread().isInterrupted() && !activity.isFinishing() && !activity.isDestroyed()
+                        && SystemClock.elapsedRealtime() < end) {
+                    if (controller.queryNetworkSnapshotForDiagnostics().routeCost(ip) > 0
+                            && !controller.isLocalEasyTierVirtualIp(ip)) {
+                        VibeEd25519IdentityManager.ParsedEnrollmentUri verified =
+                                id.enrollWithUri(request, VibeProtocolConstants.PERM_ALL_DEFAULT);
+                        success = true;
+                        return verified;
+                    }
+                    SystemClock.sleep(300);
+                }
+                throw new EnrollmentFailure(R.string.vv_pair_unreachable);
+            } finally {
+                if (!success && change && restore(prefs, previous)) {
+                    controller.resetDiscoveredPeerCache();
+                    controller.syncAsync(true);
+                }
+            }
+        } finally { JOINING.set(false); }
+    }
+}

@@ -38,4 +38,7 @@
     <string name="vv_pair_denied">The computer did not accept this invitation. Refresh the QR code and try again.</string>
     <string name="vv_pair_failed">Pairing was interrupted. Check the computer and refresh the QR code.</string>
     <string name="vv_pair_scan_again">Scan again</string>
+    <string name="vv_join_and_pair">Join and pair</string>
+    <string name="vv_join_invite">Join “%1$s” using the network settings in this link? Continue only if you trust the sender.</string>
+    <string name="vv_joining_network">Joining the network and pairing…</string>
 </resources>

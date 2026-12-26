@@ -349,7 +349,7 @@ public final class VibePcViewUiHelper {
                         binder.upsertPairedVspComputer(paired);
                     }
                 } catch (Exception e) {
-                    enrollErr = e.getMessage() != null ? e.getMessage() : activity.getString(R.string.pair_fail);
+                    enrollErr = activity.getString(com.limelight.vibe.EnrollmentFailure.messageFor(e));
                 } finally {
                     spinner.dismiss();
                 }

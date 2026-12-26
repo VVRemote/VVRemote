@@ -117,6 +117,7 @@ text!(no_mapping, "未检测到公网映射（当前仅局域网 / 内网可达�
 text!(nat_failed, "NAT 探测任务异常中断", "NAT check interrupted");
 text!(lan, "局域网直连", "LAN");
 text!(unknown, "未知", "Unknown");
+text!(mesh_pair_unavailable, "组网配对未完成，请检查设备连接或重新生成配对码。", "Network pairing failed. Check the connection or generate a new code.");
 text!(pin_or_key, "请输入 6 位 PIN 码或配对密钥", "Enter a six-digit PIN or pairing key.");
 text!(bad_address(e), "地址无效: {e}", "Invalid address · {e}");
 text!(remote_requires_key, "非局域网设备请使用配对密钥", "Use a pairing key outside the LAN.");

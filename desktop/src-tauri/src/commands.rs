@@ -551,20 +551,22 @@ pub mod tauri_commands {
         device_id: String,
         endpoint: String,
         pin_code: String,
+        mesh_only: Option<bool>,
         state: State<'_, AppDaemonState>,
     ) -> Result<Value, String> {
         let _ = device_id;
         let rec = state.store.controller_record().clone();
-        match pair_with_remote_vsp_host(
-            &endpoint,
-            &pin_code,
-            state.store.controller_identity(),
-            &rec.device_uuid,
-            &rec.display_name,
-        )
-        .await
-        {
-            Ok(mut card) => {
+        // The embedded network lives in the host daemon. A mesh invitation
+        // must not send the pairing request to a same-numbered physical IP.
+        let direct = if mesh_only.unwrap_or(false) {
+            None
+        } else {
+            Some(pair_with_remote_vsp_host(
+                &endpoint, &pin_code, state.store.controller_identity(), &rec.device_uuid, &rec.display_name,
+            ).await)
+        };
+        match direct {
+            Some(Ok(mut card)) => {
                 state.stage_sup.peers.apply_discovered_platform(&mut card);
                 let msg = crate::ui_language::paired(&card.ed25519_pubkey_hex[..12]);
                 state.store.save_verified_host(card.clone());
@@ -578,7 +580,7 @@ pub mod tauri_commands {
                     "message": msg,
                 }))
             }
-            Err(err) => {
+            failed => {
                 let maybe_uri = if pin_code.trim().starts_with("vsp://") {
                     Some(pin_code.trim().to_string())
                 } else if endpoint.trim().starts_with("vsp://") {
@@ -587,6 +589,9 @@ pub mod tauri_commands {
                     None
                 };
                 if let Some(uri) = maybe_uri
+                    && let Ok(parsed) = vibe_quic_core::pake_pair::EnrollmentUri::parse(&uri)
+                    && (!mesh_only.unwrap_or(false) || parsed.host_addr.parse::<std::net::SocketAddr>()
+                        .is_ok_and(|ep| vibe_quic_core::transport_ula::is_easytier_virtual_ipv4(ep.ip())))
                     && let Ok(et_res) = state
                         .host_ipc
                         .call_raw_ipc(
@@ -605,10 +610,8 @@ pub mod tauri_commands {
                         .and_then(Value::as_str)
                         .unwrap_or("")
                         .to_ascii_lowercase();
-                    if fp.len() == 64 {
-                        let parsed_ep = vibe_quic_core::pake_pair::EnrollmentUri::parse(&uri)
-                            .map(|p| p.host_addr)
-                            .unwrap_or_else(|_| endpoint.clone());
+                    if fp == vibe_quic_core::crypto_pair::hex_encode(&parsed.pinned_server_ed25519) {
+                        let parsed_ep = parsed.host_addr;
                         let ep = et_res
                             .get("endpoint")
                             .and_then(Value::as_str)
@@ -658,8 +661,10 @@ pub mod tauri_commands {
                 }
                 Ok(json!({
                     "ok": false,
-                    "endpoint": endpoint,
-                    "message": crate::ui_language::pair_error(&err),
+                    "message": match failed {
+                        Some(Err(err)) => crate::ui_language::pair_error(&err),
+                        _ => crate::ui_language::mesh_pair_unavailable().to_string(),
+                    },
                 }))
             }
         }

@@ -91,7 +91,7 @@ public class AddComputerManually extends AppCompatActivity {
             } catch (Exception e) {
                 dialog.dismiss();
                 Dialog.displayDialog(this, getString(R.string.conn_error_title),
-                        e.getMessage() != null ? e.getMessage() : getString(R.string.pair_fail), false);
+                        getString(com.limelight.vibe.EnrollmentFailure.messageFor(e)), false);
             }
             return;
         }

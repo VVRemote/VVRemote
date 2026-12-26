@@ -154,6 +154,7 @@ export interface HostAppEntry {
 }
 
 export interface ArmedPairingTicket {
+  expiresAt?: number;
   short_pin: string;
   enrollment_uri: string;
   host_ed25519_pubkey_hex: string;

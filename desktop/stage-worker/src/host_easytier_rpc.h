@@ -150,7 +150,6 @@ namespace vibe::host_daemon {
       }
       std::string matched_ep;
       std::string matched_name;
-      bool matched_vsp = false;
       const auto et_snap = vibe::easytier::EasyTierHostRuntime::instance().snapshot();
       const auto report = parse_easytier_pipe_report(et_snap.raw_network_info_json);
       if (report.contains("reachable_peers") && report["reachable_peers"].is_array() && !report["reachable_peers"].empty()) {
@@ -161,11 +160,10 @@ namespace vibe::host_daemon {
             char ed_buf[65] = {};
             const bool vsp_ok = vibe_probe_stun_endpoint_identity(cand.c_str(), 0, 900U, ed_buf) > 0;
             const bool exact_fp = vsp_ok && ed_buf[0] != '\0' && equals_hex_ci(ed_buf, srv_fp);
-            if (exact_fp || (vsp_ok && !matched_vsp) || (!matched_vsp && matched_ep.empty())) {
+            if (exact_fp) {
               matched_ep = cand;
               matched_name = p.value("hostname", std::string {});
-              if (vsp_ok) matched_vsp = true;
-              if (exact_fp) break;
+              break;
             }
           }
         }

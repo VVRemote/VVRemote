@@ -55,4 +55,7 @@
     <string name="vv_pair_denied">电脑未接受这份配对邀请，请刷新二维码后再试。</string>
     <string name="vv_pair_failed">配对中断，请检查被控电脑并刷新二维码。</string>
     <string name="vv_pair_scan_again">重新扫码</string>
+    <string name="vv_join_and_pair">加入并配对</string>
+    <string name="vv_join_invite">使用链接中的组网信息加入“%1$s”？请确认链接来自你信任的人。</string>
+    <string name="vv_joining_network">正在加入组网并配对…</string>
 </resources>

@@ -6,7 +6,7 @@ import com.limelight.R;
 
 /** Native enrollment returns a verified fingerprint or one fixed status.
  * Never display peer-supplied text, host addresses or invitation tokens. */
-final class EnrollmentFailure extends IllegalStateException {
+public final class EnrollmentFailure extends IllegalStateException {
     @StringRes final int message;
 
     EnrollmentFailure(@StringRes int message) {
@@ -30,7 +30,7 @@ final class EnrollmentFailure extends IllegalStateException {
         }
     }
 
-    static int messageFor(Exception error) {
+    public static int messageFor(Exception error) {
         if (error instanceof EnrollmentFailure) return ((EnrollmentFailure) error).message;
         if (error instanceof IllegalArgumentException) return R.string.vv_pair_invalid;
         return R.string.vv_pair_failed;
