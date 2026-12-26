@@ -66,14 +66,35 @@ public class AppUpdateCheckerTest {
         assertEquals(reject, AppUpdateStorageHelper.comparePackages(installed, next));
     }
 
-    @Test
-    public void semverComparisonUpgradesStableReleasesAndSkipsPrereleases() {
-        assertTrue(AppUpdateChecker.isNewerVersion("1.0.0", "1.0.1"));
-        assertTrue(AppUpdateChecker.isNewerVersion("v1.0.0", "v1.2.0"));
-        assertTrue(AppUpdateChecker.isNewerVersion("1.0.0-ci.88-deadbeef", "1.0.0"));
-        assertFalse(AppUpdateChecker.isNewerVersion("1.0.0", "1.0.0"));
-        assertFalse(AppUpdateChecker.isNewerVersion("1.1.0", "1.0.9"));
-        assertFalse(AppUpdateChecker.isNewerVersion("1.0.0", "1.0.1-rc.1"));
+    private static String release(String tag, int build, boolean preview, boolean draft) {
+        String file = "VVRemote-android-arm64-v8a.apk";
+        com.google.gson.JsonObject asset = new com.google.gson.JsonObject();
+        asset.addProperty("name", file);
+        asset.addProperty("label", file + " (build " + build + ")");
+        asset.addProperty("browser_download_url", "https://github.com/VVRemote/VVRemote/releases/download/" + tag + "/" + file);
+        asset.addProperty("digest", "sha256:" + new String(new char[64]).replace((char)0, 'a'));
+        com.google.gson.JsonArray assets = new com.google.gson.JsonArray();
+        assets.add(asset);
+        com.google.gson.JsonObject out = new com.google.gson.JsonObject();
+        out.addProperty("tag_name", tag);
+        out.addProperty("draft", draft);
+        out.addProperty("prerelease", preview);
+        out.add("assets", assets);
+        return out.toString();
+    }
+
+    @Test public void onlyBuildNumbersDecideUpdatesWithinTheSelectedChannel() throws Exception {
+        String json = "[" + release("v1.0.4-rc.1",10029,true,false) + ","
+                + release("v9.0.0",9900,false,false) + "," + release("v1.0.3",10026,false,false)
+                + "," + release("v2.0.0",11000,false,true) + "]";
+        String[] abi = {"arm64-v8a"};
+        assertEquals(10026,AppUpdateChecker.selectUpdate("1.0.3",10023,json,abi,false,false).latestBuild);
+        assertEquals(10029,AppUpdateChecker.selectUpdate("1.0.3",10023,json,abi,false,true).latestBuild);
+        assertFalse(AppUpdateChecker.selectUpdate("1.0.3",10026,json,abi,false,false).hasUpdate);
+        assertFalse(AppUpdateChecker.selectUpdate("1.0.4-rc.1",10029,json,abi,false,false).hasUpdate);
+        assertFalse(AppUpdateChecker.selectUpdate("1.0.4-rc.1",10029,json,abi,false,true).hasUpdate);
+        assertFalse(AppUpdateChecker.selectUpdate("1.0",1,"["+release("v9.0",123,false,false).replace("build 123","build ?")+"]",abi,false,false).hasUpdate);
+        assertEquals(0,AppUpdateChecker.buildNumber("tablet.apk","unrelated.apk (build 10030)"));
     }
 
     @Test
@@ -91,28 +112,30 @@ public class AppUpdateCheckerTest {
                 + "    },\n"
                 + "    {\n"
                 + "      \"name\": \"VVRemote-v1.2.0-android-x86_64.apk\",\n"
+                + "      \"label\": \"VVRemote-v1.2.0-android-x86_64.apk (build 10020)\",\n"
                 + "      \"browser_download_url\": \"https://github.com/VVRemote/VVRemote/releases/download/v1.2.0/VVRemote-v1.2.0-android-x86_64.apk\",\n"
                 + "      \"size\": 21000000\n"
                 + "    },\n"
                 + "    {\n"
                 + "      \"name\": \"VVRemote-v1.2.0-android-arm64-v8a.apk\",\n"
+                + "      \"label\": \"VVRemote-v1.2.0-android-arm64-v8a.apk (build 10020)\",\n"
                 + "      \"browser_download_url\": \"https://github.com/VVRemote/VVRemote/releases/download/v1.2.0/VVRemote-v1.2.0-android-arm64-v8a.apk\",\n"
                 + "      \"size\": 19500000\n"
                 + "    }\n"
                 + "  ]\n"
                 + "}";
 
-        AppUpdateChecker.ReleaseReport armReport = AppUpdateChecker.parseReleaseJson(
-                "1.0.0", releaseJson, new String[]{"arm64-v8a", "armeabi-v7a"});
+        AppUpdateChecker.ReleaseReport armReport = AppUpdateChecker.selectUpdate(
+                "1.0.0", 10000, "["+releaseJson+"]", new String[]{"arm64-v8a", "armeabi-v7a"}, false, false);
         assertTrue(armReport.hasUpdate);
         assertTrue(armReport.canInAppInstall);
         assertEquals("1.2.0", armReport.latestVersion);
         assertEquals("VVRemote-v1.2.0-android-arm64-v8a.apk", armReport.assetName);
         assertTrue(armReport.sha256Url.endsWith("/SHA256SUMS.txt"));
 
-        AppUpdateChecker.ReleaseReport x86OnlyDevice = AppUpdateChecker.parseReleaseJson(
-                "1.0.0", releaseJson, new String[]{"x86"});
-        assertTrue(x86OnlyDevice.hasUpdate);
+        AppUpdateChecker.ReleaseReport x86OnlyDevice = AppUpdateChecker.selectUpdate(
+                "1.0.0", 10000, "["+releaseJson+"]", new String[]{"x86"}, false, false);
+        assertFalse(x86OnlyDevice.hasUpdate);
         assertFalse(x86OnlyDevice.canInAppInstall);
         assertEquals("", x86OnlyDevice.assetName);
     }
@@ -230,21 +253,24 @@ public class AppUpdateCheckerTest {
                 + "    },\n"
                 + "    {\n"
                 + "      \"name\": \"VVRemote-v1.3.0-android-root-arm64-v8a.apk\",\n"
+                + "      \"label\": \"VVRemote-v1.3.0-android-root-arm64-v8a.apk (build 10020)\",\n"
                 + "      \"browser_download_url\": \"https://github.com/VVRemote/VVRemote/releases/download/v1.3.0/VVRemote-v1.3.0-android-root-arm64-v8a.apk\"\n"
                 + "    },\n"
                 + "    {\n"
                 + "      \"name\": \"VVRemote-v1.3.0-android-arm64-v8a-unsigned.apk\",\n"
+                + "      \"label\": \"VVRemote-v1.3.0-android-arm64-v8a-unsigned.apk (build 10020)\",\n"
                 + "      \"browser_download_url\": \"https://github.com/VVRemote/VVRemote/releases/download/v1.3.0/VVRemote-v1.3.0-android-arm64-v8a-unsigned.apk\"\n"
                 + "    },\n"
                 + "    {\n"
                 + "      \"name\": \"VVRemote-v1.3.0-android-arm64-v8a.apk\",\n"
+                + "      \"label\": \"VVRemote-v1.3.0-android-arm64-v8a.apk (build 10020)\",\n"
                 + "      \"browser_download_url\": \"https://github.com/VVRemote/VVRemote/releases/download/v1.3.0/VVRemote-v1.3.0-android-arm64-v8a.apk\"\n"
                 + "    }\n"
                 + "  ]\n"
                 + "}";
 
-        AppUpdateChecker.ReleaseReport nonRoot = AppUpdateChecker.parseReleaseJson(
-                "1.0.0", releaseJson, new String[]{"arm64-v8a"}, false);
+        AppUpdateChecker.ReleaseReport nonRoot = AppUpdateChecker.selectUpdate(
+                "1.0.0", 10000, "["+releaseJson+"]", new String[]{"arm64-v8a"}, false, false);
         assertEquals("VVRemote-v1.3.0-android-arm64-v8a.apk", nonRoot.assetName);
         assertTrue(nonRoot.sha256Url.endsWith("/SHA256SUMS-android.txt"));
         assertEquals(2, nonRoot.sha256Urls.size());

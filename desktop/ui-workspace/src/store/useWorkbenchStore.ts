@@ -1,5 +1,6 @@
 import { tr, openLanguageSettings } from '@/i18n';
 import { create } from 'zustand';
+import { VSP_PERM_ALL_DEFAULT } from '@/generated/vspConstants';
 import { createProfileActions, pendingPreferences, restoreProfiles } from './controllerPreferences';
 import {
   type ArmedPairingTicket,
@@ -337,7 +338,8 @@ export const useWorkbenchStore = create<WorkbenchStore>((set, get, api) => ({
     return res;
   },
 
-  updateClientPermissions: async (ed25519Hex, mask) => {
+  updateClientPermissions: async (ed25519Hex, rawMask) => {
+    const mask = rawMask & VSP_PERM_ALL_DEFAULT;
     await invokeDesktopCommand('host_update_client_permissions', {
       ed25519PubkeyHex: ed25519Hex,
       ed25519_pubkey_hex: ed25519Hex,
@@ -346,7 +348,7 @@ export const useWorkbenchStore = create<WorkbenchStore>((set, get, api) => ({
     });
     set((s) => ({
       pairedClients: s.pairedClients.map((c) =>
-        c.ed25519_pubkey_hex === ed25519Hex ? { ...c, permissions_mask: mask & 0xff } : c,
+        c.ed25519_pubkey_hex === ed25519Hex ? { ...c, permissions_mask: mask } : c,
       ),
     }));
   },

@@ -18,6 +18,13 @@ if (computedVersionCode < 1 || computedVersionCode > 2100000000) {
 def computedVersionName = ciRunNumber > 0
         ? (shortGitSha ? "${releaseSemver}-ci.${ciRunNumber}-${shortGitSha}" : "${releaseSemver}-ci.${ciRunNumber}")
         : releaseSemver
+if (System.getenv("GITHUB_REF_TYPE") == "tag") {
+    def tag = System.getenv("GITHUB_REF_NAME") ?: ""
+    def prefix = "v${releaseSemver}-preview."
+    if (tag.startsWith(prefix) && (tag.substring(prefix.length()) ==~ /[1-9][0-9]*/)) {
+        computedVersionName = tag.substring(1)
+    }
+}
 def requestedAbis = (project.findProperty("abiFilter") ?: "x86,x86_64,armeabi-v7a,arm64-v8a")
         .toString()
         .split(",")

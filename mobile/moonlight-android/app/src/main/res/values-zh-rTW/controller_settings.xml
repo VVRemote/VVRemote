@@ -156,7 +156,10 @@
     <string name="route_follow_lan_fmt">跟隨區域網路 (%1$s)</string>
     <string name="route_follow_lan_bitrate_fmt">跟隨區域網路 (%1$s Mbps)</string>
     <string name="update_auto_check">自動檢查更新</string>
-    <string name="update_auto_check_hint">啟動時於背景檢查 GitHub 正式版，串流進行中不打擾</string>
+    <string name="update_auto_check_hint">在首頁背景檢查更新，不打擾串流。</string>
+    <string name="update_preview">接收預覽版更新</string>
+    <string name="update_preview_hint">開啟後也會檢查預覽版。預覽版可能不穩定，關閉後不會自動降級。</string>
+    <string name="update_preview_label">%1$s · 預覽版</string>
     <string name="update_check_now">檢查更新</string>
     <string name="update_checking">正在檢查更新…</string>
     <string name="update_available_title">發現新版本 v%1$s</string>

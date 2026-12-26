@@ -102,8 +102,14 @@ describe('Three-tier route stream profiles and desktop updater store', () => {
     store.setAutoCheck(true);
     expect(useAppUpdaterStore.getState().autoCheck).toBe(true);
 
-    store.ignoreVersion('1.2.0');
-    expect(useAppUpdaterStore.getState().ignoredVersion).toBe('1.2.0');
+    expect(useAppUpdaterStore.getState().previews).toBe(false);
+    store.setPreviews(true);
+    expect(localStorage.getItem('vv.updater.previews')).toBe('1');
+    expect(localStorage.getItem('vv.updater.lastAutoCheckMs')).toBe('0');
+    store.setPreviews(false);
+    expect(useAppUpdaterStore.getState().report).toBeNull();
+    store.ignoreVersion('10030');
+    expect(useAppUpdaterStore.getState().ignoredVersion).toBe('10030');
 
     await useAppUpdaterStore.getState().checkForUpdates(true);
     expect(useAppUpdaterStore.getState().checking).toBe(false);

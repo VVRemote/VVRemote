@@ -156,7 +156,10 @@
     <string name="route_follow_lan_fmt">Follow LAN (%1$s)</string>
     <string name="route_follow_lan_bitrate_fmt">Follow LAN (%1$s Mbps)</string>
     <string name="update_auto_check">Check for updates automatically</string>
-    <string name="update_auto_check_hint">Check GitHub releases on startup without interrupting active streams.</string>
+    <string name="update_auto_check_hint">Check for updates from the home screen without interrupting active streams.</string>
+    <string name="update_preview">Include preview updates</string>
+    <string name="update_preview_hint">Preview builds may be less stable. Turning this off won’t roll back an installed update.</string>
+    <string name="update_preview_label">%1$s · Preview</string>
     <string name="update_check_now">Check for updates</string>
     <string name="update_checking">Checking for updates…</string>
     <string name="update_available_title">Update v%1$s available</string>

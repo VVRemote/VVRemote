@@ -31,13 +31,20 @@ def product_version():
     return version
 
 
+def release_version(version, tag):
+    """Allow a stable or numbered preview tag for the checked-in product."""
+    if not re.fullmatch(rf"v{re.escape(version)}(?:-preview[.][1-9][0-9]*)?", tag):
+        raise ValueError(f"Release tag must be v{version} or v{version}-preview.N")
+    return tag[1:]
+
+
 if __name__ == "__main__":
     stamp = build_number(int(os.environ["GITHUB_RUN_NUMBER"]))
     if stamp > 65535:
         raise ValueError("Windows build field would overflow")
     version = product_version()
-    if os.environ.get("GITHUB_REF_TYPE") == "tag" and os.environ.get("GITHUB_REF_NAME") != f"v{version}":
-        raise ValueError(f"Release tag must be v{version}")
+    if os.environ.get("GITHUB_REF_TYPE") == "tag":
+        release_version(version, os.environ.get("GITHUB_REF_NAME", ""))
     print(f"VV Remote {version} (build {stamp}, {os.environ['GITHUB_SHA'][:8]})")
     with open(os.environ["GITHUB_ENV"], "a", encoding="utf8") as env:
         print(f"VV_BUILD_NUMBER={stamp}", file=env)

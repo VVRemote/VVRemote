@@ -14,7 +14,7 @@ use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use crate::ssot_constants::{
     DEFAULT_EASYTIER_BOOTSTRAP_PEER, DEFAULT_EASYTIER_LISTENER_PORT, DEFAULT_VDD_DISCONNECT_GRACE_SEC,
     DEFAULT_VSP_QUIC_PORT, EASYTIER_LISTENER_PORT_MAX, LOCAL_IPC_MAX_FRAME_BYTES, VDD_GRACE_MAX_SEC,
-    VSP_PORT_MIN, VSP_QUIC_PORT_MAX,
+    VSP_PERM_ALL_DEFAULT, VSP_PORT_MIN, VSP_QUIC_PORT_MAX,
 };
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -370,7 +370,8 @@ impl HostIpcClient {
             "host.list_clients" => json!({ "clients": st.clients }),
             "host.update_client_permissions" => {
                 let fp = params.get("ed25519_pubkey_hex").and_then(Value::as_str).unwrap_or("");
-                let mask = (params.get("permissions_mask").and_then(Value::as_u64).unwrap_or(0xBF) as u32) & 0xBF;
+                let mask = params.get("permissions_mask").and_then(Value::as_u64)
+                    .map_or(VSP_PERM_ALL_DEFAULT, |raw| raw as u32 & VSP_PERM_ALL_DEFAULT);
                 let mut found = false;
                 for c in &mut st.clients {
                     if c.get("ed25519_pubkey_hex").and_then(Value::as_str) == Some(fp) {

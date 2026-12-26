@@ -3,7 +3,7 @@ import json
 import os
 import subprocess
 from pathlib import Path
-from build_version import build_number, product_version
+from build_version import build_number, product_version, release_version
 
 TARGETS = {
     "arm64-v8a": "aarch64-linux-android",
@@ -35,8 +35,8 @@ if __name__ == "__main__":
     sha = os.environ["GITHUB_SHA"][:8]
     tag = os.environ.get("GITHUB_REF_NAME", "") if os.environ.get("GITHUB_REF_TYPE") == "tag" else ""
     release_name = product_version()
-    if tag and tag != f"v{release_name}":
-        raise SystemExit("Use the matching stable vMAJOR.MINOR.PATCH tag")
+    if tag:
+        release_name = release_version(release_name, tag)
     values = {
         "abi_list": abis,
         "abi_key": abis.replace(",", "-"),

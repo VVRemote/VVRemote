@@ -40,8 +40,8 @@ import javax.net.ssl.HttpsURLConnection;
  */
 public final class AppUpdateChecker {
 
-    public static final String OFFICIAL_LATEST_RELEASE_API =
-            "https://api.github.com/repos/VVRemote/VVRemote/releases/latest";
+    public static final String OFFICIAL_RELEASE_LIST_API =
+            "https://api.github.com/repos/VVRemote/VVRemote/releases?per_page=30";
     public static final String OFFICIAL_RELEASES_HTML_URL =
             "https://github.com/VVRemote/VVRemote/releases/latest";
     private static final String OFFICIAL_RELEASE_PAGE_PREFIX =
@@ -72,6 +72,8 @@ public final class AppUpdateChecker {
         public final String currentVersion;
         public final String latestVersion;
         public final boolean hasUpdate;
+        public final int latestBuild;
+        public final boolean preview;
         public final String releaseNotes;
         public final String releaseUrl;
         public final String assetName;
@@ -82,26 +84,8 @@ public final class AppUpdateChecker {
         public final String expectedSha256;
         public final boolean canInAppInstall;
 
-        public ReleaseReport(
-                @NonNull String currentVersion,
-                @NonNull String latestVersion,
-                boolean hasUpdate,
-                @NonNull String releaseNotes,
-                @NonNull String releaseUrl,
-                @NonNull String assetName,
-                @NonNull String assetUrl,
-                long assetSizeBytes,
-                @NonNull String sha256Url,
-                @NonNull String expectedSha256,
-                boolean canInAppInstall
-        ) {
-            this(currentVersion, latestVersion, hasUpdate, releaseNotes, releaseUrl,
-                    assetName, assetUrl, assetSizeBytes, sha256Url,
-                    sha256Url.isEmpty() ? Collections.emptyList() : Collections.singletonList(sha256Url),
-                    expectedSha256, canInAppInstall);
-        }
-
-        public ReleaseReport(
+        private ReleaseReport(
+                int latestBuild, boolean preview,
                 @NonNull String currentVersion,
                 @NonNull String latestVersion,
                 boolean hasUpdate,
@@ -115,6 +99,8 @@ public final class AppUpdateChecker {
                 @NonNull String expectedSha256,
                 boolean canInAppInstall
         ) {
+            this.latestBuild = latestBuild;
+            this.preview = preview;
             this.currentVersion = currentVersion;
             this.latestVersion = latestVersion;
             this.hasUpdate = hasUpdate;
@@ -133,47 +119,14 @@ public final class AppUpdateChecker {
     private AppUpdateChecker() {
     }
 
-    public static boolean isNewerVersion(@Nullable String currentRaw, @Nullable String candidateRaw) {
-        int[] cur = parseSemverCore(currentRaw);
-        int[] cand = parseSemverCore(candidateRaw);
-        if (cur == null || cand == null) {
-            return false;
-        }
-        // Never prompt normal users to upgrade onto a pre-release tag.
-        if (cand[3] != 0) {
-            return false;
-        }
-        for (int i = 0; i < 3; i++) {
-            if (cand[i] > cur[i]) return true;
-            if (cand[i] < cur[i]) return false;
-        }
-        return cur[3] != 0;
-    }
-
-    @Nullable
-    private static int[] parseSemverCore(@Nullable String raw) {
-        if (raw == null) return null;
-        String s = stripLeadingV(raw.trim());
-        if (s.isEmpty()) return null;
-        int plusIdx = s.indexOf('+');
-        if (plusIdx >= 0) s = s.substring(0, plusIdx);
-        boolean hasPre = false;
-        int dashIdx = s.indexOf('-');
-        if (dashIdx >= 0) {
-            hasPre = dashIdx + 1 < s.length();
-            s = s.substring(0, dashIdx);
-        }
-        String[] parts = s.split("\\.");
-        if (parts.length < 1 || parts.length > 3) return null;
-        try {
-            int major = Integer.parseInt(parts[0]);
-            int minor = parts.length >= 2 ? Integer.parseInt(parts[1]) : 0;
-            int patch = parts.length >= 3 ? Integer.parseInt(parts[2]) : 0;
-            if (major < 0 || minor < 0 || patch < 0) return null;
-            return new int[]{major, minor, patch, hasPre ? 1 : 0};
-        } catch (NumberFormatException e) {
-            return null;
-        }
+    // Build numbers belong to the selected asset, never to a different ABI or platform.
+    static int buildNumber(String name, String label) {
+        String prefix = name + " (build ";
+        if (!label.startsWith(prefix) || !label.endsWith(")")) return 0;
+        String digits = label.substring(prefix.length(), label.length() - 1);
+        if (!digits.matches("[1-9][0-9]{0,9}")) return 0;
+        long build = Long.parseLong(digits);
+        return build <= 2_100_000_000L ? (int) build : 0;
     }
 
     @NonNull
@@ -252,32 +205,39 @@ public final class AppUpdateChecker {
     }
 
     @NonNull
-    public static ReleaseReport parseReleaseJson(
-            @NonNull String currentVersion,
-            @NonNull String jsonText,
-            @NonNull String[] supportedAbis
-    ) throws IOException {
-        return parseReleaseJson(currentVersion, jsonText, supportedAbis, BuildConfig.ROOT_BUILD);
+    static ReleaseReport selectUpdate(String currentVersion, int installed, String json,
+            String[] supportedAbis, boolean rootFlavor, boolean previews) throws IOException {
+        JsonArray entries;
+        try {
+            entries = JsonParser.parseString(json).getAsJsonArray();
+        } catch (RuntimeException malformed) {
+            throw new IOException("Malformed GitHub release list", malformed);
+        }
+        ReleaseReport best = null;
+        for (JsonElement entry : entries) {
+            if (!entry.isJsonObject()) continue;
+            JsonObject item = entry.getAsJsonObject();
+            if (!booleanField(item,"draft") || !booleanField(item,"prerelease") || optBool(item,"draft")) continue;
+            ReleaseReport report = parseRelease(currentVersion,installed,item,supportedAbis,rootFlavor);
+            if ((!previews && report.preview) || !report.canInAppInstall) continue;
+            if (best == null || report.latestBuild > best.latestBuild ||
+                    (report.latestBuild == best.latestBuild && best.preview && !report.preview)) best = report;
+        }
+        return best != null ? best :
+                parseRelease(currentVersion,installed,new JsonObject(),supportedAbis,rootFlavor);
     }
 
-    @NonNull
-    public static ReleaseReport parseReleaseJson(
-            @NonNull String currentVersion,
-            @NonNull String jsonText,
-            @NonNull String[] supportedAbis,
-            boolean isRootFlavor
-    ) throws IOException {
-        final JsonObject root;
-        try {
-            root = JsonParser.parseString(jsonText).getAsJsonObject();
-        } catch (RuntimeException badJson) {
-            throw new IOException("Malformed GitHub release JSON", badJson);
-        }
-        boolean draft = optBool(root, "draft");
-        boolean prerelease = optBool(root, "prerelease");
+    private static boolean booleanField(JsonObject item, String key) {
+        JsonElement field = item.get(key);
+        return field != null && field.isJsonPrimitive() && field.getAsJsonPrimitive().isBoolean();
+    }
+
+    private static ReleaseReport parseRelease(String currentVersion, int installed, JsonObject root,
+            String[] supportedAbis, boolean isRootFlavor) {
         String latestClean = stripLeadingV(optStr(root, "tag_name"));
         String curClean = stripLeadingV(currentVersion);
-        boolean hasUpdate = !draft && !prerelease && isNewerVersion(curClean, latestClean);
+        boolean preview = optBool(root,"prerelease") || latestClean.contains("-");
+        int build = 0;
 
         String rawHtml = optStr(root, "html_url").trim();
         String releaseUrl = isAllowedReleasePageUrl(rawHtml) ? rawHtml : OFFICIAL_RELEASES_HTML_URL;
@@ -299,14 +259,17 @@ public final class AppUpdateChecker {
                 JsonObject a = el.getAsJsonObject();
                 String name = optStr(a, "name").trim();
                 String url = optStr(a, "browser_download_url").trim();
-                if (!isAllowedAssetDownloadUrl(url)) continue;
+                if (!isAllowedAssetDownloadUrl(url)
+                        || !url.equals(OFFICIAL_DOWNLOAD_PREFIX + "v" + latestClean + "/" + name)) continue;
                 if (isChecksumAssetName(name)) {
                     rawChecksumAssets.add(new String[]{name, url});
                     continue;
                 }
                 if (!isSafeApkAssetName(name)) continue;
                 int score = scoreAndroidApkForAbis(name, supportedAbis, isRootFlavor);
-                if (score > bestScore) {
+                int candidate = buildNumber(name, optStr(a, "label"));
+                if (candidate > 0 && score > bestScore) {
+                    build = candidate;
                     bestScore = score;
                     bestName = name;
                     bestUrl = url;
@@ -318,10 +281,11 @@ public final class AppUpdateChecker {
 
         List<String> sha256Urls = rankChecksumAssetUrls(rawChecksumAssets, bestName);
         String sha256Url = sha256Urls.isEmpty() ? "" : sha256Urls.get(0);
+        boolean hasUpdate = installed > 0 && build > installed && !latestClean.isEmpty();
         boolean canInstall = hasUpdate && !bestName.isEmpty() && !bestUrl.isEmpty()
                 && (!sha256Urls.isEmpty() || !bestDigest.isEmpty());
         return new ReleaseReport(
-                curClean,
+                build, preview, curClean,
                 latestClean.isEmpty() ? curClean : latestClean,
                 hasUpdate,
                 notes,
@@ -456,12 +420,12 @@ public final class AppUpdateChecker {
     }
 
     @NonNull
-    public static ReleaseReport fetchLatestReleaseBlocking() throws IOException {
-        String json = fetchHttpsTextBlocking(OFFICIAL_LATEST_RELEASE_API, true);
+    public static ReleaseReport fetchLatestReleaseBlocking(boolean previews) throws IOException {
+        String json = fetchHttpsTextBlocking(OFFICIAL_RELEASE_LIST_API, true);
         String[] abis = Build.SUPPORTED_ABIS != null && Build.SUPPORTED_ABIS.length > 0
                 ? Build.SUPPORTED_ABIS
                 : new String[]{"arm64-v8a"};
-        return parseReleaseJson(BuildConfig.VERSION_NAME, json, abis);
+        return selectUpdate(BuildConfig.VERSION_NAME, BuildConfig.VERSION_CODE, json, abis, BuildConfig.ROOT_BUILD, previews);
     }
 
     @NonNull

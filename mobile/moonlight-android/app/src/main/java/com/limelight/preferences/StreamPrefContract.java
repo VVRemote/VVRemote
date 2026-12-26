@@ -198,7 +198,8 @@ public final class StreamPrefContract {
     public static final String KEY_SOFTWARE_RELEASE = "option_software_release";
     public static final String KEY_FOLLOW_UPDATE = "option_follow_update";
     public static final String KEY_AUTO_CHECK_UPDATES = "checkbox_auto_check_updates";
-    public static final String KEY_IGNORED_UPDATE_VERSION = "ignored_update_version";
+    public static final String KEY_UPDATE_PREVIEWS = "include_preview_updates";
+    public static final String KEY_IGNORED_UPDATE_VERSION = "ignored_update_build";
     public static final String KEY_LAST_UPDATE_CHECK_MS = "last_update_check_epoch_ms";
 
     // Stored runtime state is separate from the values copied to a new device.
@@ -390,6 +391,7 @@ public final class StreamPrefContract {
         reg(m, KEY_SOFTWARE_RELEASE, ValType.ACTION_ONLY, PrefScope.GLOBAL_SETTING, null);
         reg(m, KEY_FOLLOW_UPDATE, ValType.ACTION_ONLY, PrefScope.GLOBAL_SETTING, null);
         reg(m, KEY_AUTO_CHECK_UPDATES, ValType.BOOLEAN, PrefScope.GLOBAL_SETTING, true);
+        reg(m, KEY_UPDATE_PREVIEWS, ValType.BOOLEAN, PrefScope.GLOBAL_SETTING, false);
 
         // Per-device zoom and pan state and global notification runtime key
         reg(m, KEY_ZOOM_SCALE, ValType.FLOAT, PrefScope.PROFILEABLE, 1.0f);

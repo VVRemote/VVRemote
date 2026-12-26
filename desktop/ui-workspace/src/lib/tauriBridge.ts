@@ -220,6 +220,9 @@ export interface HostAudioDriverInstallResult {
 }
 
 export interface AppUpdateCheckReport {
+  current_build: number;
+  latest_build: number;
+  preview: boolean;
   current_version: string;
   latest_version: string;
   has_update: boolean;

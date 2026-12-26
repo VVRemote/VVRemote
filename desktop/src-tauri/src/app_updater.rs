@@ -9,8 +9,8 @@ use serde_json::Value;
 use sha2::{Digest, Sha256};
 
 pub const CURRENT_APP_VERSION: &str = env!("CARGO_PKG_VERSION");
-pub const OFFICIAL_LATEST_RELEASE_API: &str =
-    "https://api.github.com/repos/VVRemote/VVRemote/releases/latest";
+pub const OFFICIAL_RELEASE_LIST_API: &str =
+    "https://api.github.com/repos/VVRemote/VVRemote/releases?per_page=30";
 pub const OFFICIAL_RELEASES_HTML_URL: &str =
     "https://github.com/VVRemote/VVRemote/releases/latest";
 const OFFICIAL_RELEASE_PAGE_PREFIX: &str = "https://github.com/VVRemote/VVRemote/releases";
@@ -20,6 +20,9 @@ const OFFICIAL_DOWNLOAD_PREFIX: &str =
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct AppUpdateCheckReport {
     pub current_version: String,
+    pub current_build: u32,
+    pub latest_build: u32,
+    pub preview: bool,
     pub latest_version: String,
     pub has_update: bool,
     pub release_notes: String,
@@ -41,55 +44,8 @@ pub struct AppUpdateInstallResult {
     pub message: String,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
-struct ParsedSemver {
-    major: u32,
-    minor: u32,
-    patch: u32,
-    prerelease: Option<String>,
-}
-
-fn parse_semver(raw: &str) -> Option<ParsedSemver> {
-    let trimmed = raw.trim().trim_start_matches(['v', 'V']);
-    if trimmed.is_empty() {
-        return None;
-    }
-    let without_build = trimmed.split('+').next().unwrap_or(trimmed);
-    let (core, pre) = match without_build.split_once('-') {
-        Some((c, p)) => (c, (!p.is_empty()).then(|| p.to_string())),
-        None => (without_build, None),
-    };
-    let mut parts = core.split('.');
-    let major = parts.next()?.parse::<u32>().ok()?;
-    let minor = parts.next().unwrap_or("0").parse::<u32>().ok()?;
-    let patch = parts.next().unwrap_or("0").parse::<u32>().ok()?;
-    if parts.next().is_some() {
-        return None;
-    }
-    Some(ParsedSemver {
-        major,
-        minor,
-        patch,
-        prerelease: pre,
-    })
-}
-
-pub fn is_newer_version(current: &str, candidate: &str) -> bool {
-    let Some(cur) = parse_semver(current) else {
-        return false;
-    };
-    let Some(cand) = parse_semver(candidate) else {
-        return false;
-    };
-    if cand.prerelease.is_some() {
-        return false;
-    }
-    match (cand.major, cand.minor, cand.patch).cmp(&(cur.major, cur.minor, cur.patch)) {
-        std::cmp::Ordering::Greater => true,
-        std::cmp::Ordering::Less => false,
-        std::cmp::Ordering::Equal => cur.prerelease.is_some(),
-    }
-}
+#[path = "update_builds.rs"]
+mod builds;
 
 pub fn is_allowed_release_page_url(url: &str) -> bool {
     let u = url.trim();
@@ -294,8 +250,10 @@ fn find_best_sha256sums_url(assets: &[Value], os_family: &str, selected_asset_na
     best.map(|(_, u)| u).unwrap_or_default()
 }
 
-pub fn parse_github_release_json(
+fn parse_github_release_json(
     current_version: &str,
+    current_build: u32,
+    previews: bool,
     release: &Value,
     os_family: &str,
     arch: &str,
@@ -312,7 +270,7 @@ pub fn parse_github_release_json(
         .unwrap_or("")
         .trim();
     let latest_clean = raw_tag.trim_start_matches(['v', 'V']);
-    let has_update = !draft && !prerelease && is_newer_version(current_version, latest_clean);
+    let preview = prerelease || latest_clean.contains('-');
 
     let html_url = release
         .get("html_url")
@@ -341,12 +299,21 @@ pub fn parse_github_release_json(
     let (asset_name, asset_url, asset_size_bytes, expected_sha256) =
         select_platform_release_asset(assets, os_family, arch, prefer_rpm).unwrap_or_default();
     let sha256_url = find_best_sha256sums_url(assets, os_family, &asset_name);
+    let latest_build = assets.iter().find(|asset| {
+        asset.get("name").and_then(Value::as_str) == Some(asset_name.as_str())
+            && asset.get("browser_download_url").and_then(Value::as_str) == Some(asset_url.as_str())
+    }).and_then(builds::number).unwrap_or(0);
+    let has_update = !draft && (!preview || previews) && current_build != 0 && latest_build > current_build
+        && !latest_clean.is_empty() && asset_url == format!("{OFFICIAL_DOWNLOAD_PREFIX}v{latest_clean}/{asset_name}");
     let can_in_app_install = has_update
         && !asset_name.is_empty()
         && !asset_url.is_empty()
         && (!sha256_url.is_empty() || !expected_sha256.is_empty());
 
     AppUpdateCheckReport {
+        current_build,
+        latest_build,
+        preview,
         current_version: current_version.trim_start_matches(['v', 'V']).to_string(),
         latest_version: if latest_clean.is_empty() {
             current_version.trim_start_matches(['v', 'V']).to_string()
@@ -430,7 +397,7 @@ fn update_client() -> Result<reqwest::blocking::Client, String> {
 }
 
 fn fetch_metadata(client: &reqwest::blocking::Client, url: &str) -> Result<String, String> {
-    if url != OFFICIAL_LATEST_RELEASE_API && !is_allowed_asset_download_url(url) {
+    if url != OFFICIAL_RELEASE_LIST_API && !is_allowed_asset_download_url(url) {
         return Err(crate::ui_language::update_bad_url().into());
     }
     const MAX_TEXT: u64 = 2 * 1024 * 1024;
@@ -443,11 +410,11 @@ fn fetch_metadata(client: &reqwest::blocking::Client, url: &str) -> Result<Strin
     Ok(text)
 }
 
-fn latest_report(client: &reqwest::blocking::Client) -> Result<AppUpdateCheckReport, String> {
-    let body = fetch_metadata(client, OFFICIAL_LATEST_RELEASE_API)?;
-    let parsed = serde_json::from_str(&body)
+fn latest_report(client: &reqwest::blocking::Client, previews: bool) -> Result<AppUpdateCheckReport, String> {
+    let body = fetch_metadata(client, OFFICIAL_RELEASE_LIST_API)?;
+    let releases: Vec<Value> = serde_json::from_str(&body)
         .map_err(|_| crate::ui_language::update_offline().to_string())?;
-    Ok(parse_github_release_json(CURRENT_APP_VERSION, &parsed, current_os_family(),
+    Ok(builds::select(&releases, builds::current(), previews, current_os_family(),
         std::env::consts::ARCH, linux_prefers_rpm()))
 }
 
@@ -537,10 +504,13 @@ fn stage_installer(
     result
 }
 
-fn fetch_installer(cache: &Path, version: &str, name: &str) -> Result<(PathBuf, String), String> {
+fn fetch_installer(cache: &Path, version: &str, name: &str, build: u32, previews: bool) -> Result<(PathBuf, String), String> {
     // WebView input identifies the selection only. Resolve all URLs and checksums again in Rust.
     let client = update_client()?;
-    let report = latest_report(&client)?;
+    let report = latest_report(&client, previews)?;
+    if report.latest_build != build {
+        return Err(crate::ui_language::update_bad_name().into());
+    }
     validate_selection(&report, version, name)?;
     let sums = if report.sha256_url.is_empty() { None }
         else { Some(fetch_metadata(&client, &report.sha256_url)?) };
@@ -632,6 +602,7 @@ pub mod commands {
     #[tauri::command]
     pub async fn check_app_update(
         manual: Option<bool>,
+        previews: Option<bool>,
         state: State<'_, AppDaemonState>,
     ) -> Result<AppUpdateCheckReport, String> {
         let is_manual = manual.unwrap_or(false);
@@ -640,6 +611,9 @@ pub mod commands {
                 return Err(crate::ui_language::update_busy().into());
             }
             return Ok(AppUpdateCheckReport {
+                current_build: builds::current(),
+                latest_build: 0,
+                preview: false,
                 current_version: CURRENT_APP_VERSION.to_string(),
                 latest_version: CURRENT_APP_VERSION.to_string(),
                 has_update: false,
@@ -654,7 +628,7 @@ pub mod commands {
                 can_in_app_install: false,
             });
         }
-        tokio::task::spawn_blocking(|| latest_report(&update_client()?))
+        tokio::task::spawn_blocking(move || latest_report(&update_client()?, previews.unwrap_or(false)))
             .await
             .map_err(|e| e.to_string())?
     }
@@ -666,6 +640,8 @@ pub mod commands {
         app: tauri::AppHandle,
         asset_name: String,
         version: String,
+        build: u32,
+        previews: bool,
         state: State<'_, AppDaemonState>,
     ) -> Result<AppUpdateInstallResult, String> {
         use tauri::Manager;
@@ -677,7 +653,7 @@ pub mod commands {
         let root = app.path().app_cache_dir()
             .map_err(|_| crate::ui_language::update_download_failed().to_string())?;
         let name = asset_name.clone();
-        let (path, digest) = tokio::task::spawn_blocking(move || fetch_installer(&root, &version, &name))
+        let (path, digest) = tokio::task::spawn_blocking(move || fetch_installer(&root, &version, &name, build, previews))
             .await.map_err(|e| e.to_string())??;
         if state.stage_sup.status().active_worker_pid.is_some() {
             return Err(crate::ui_language::update_busy().into());
@@ -715,16 +691,6 @@ mod tests {
         let client = update_client().expect("HTTPS client");
         let error = client.get("http://127.0.0.1/").send().unwrap_err();
         assert!(error.is_builder());
-    }
-
-    #[test]
-    fn semver_comparison_rejects_prereleases_and_upgrades_ci_builds() {
-        assert!(is_newer_version("1.0.0", "1.0.1"));
-        assert!(is_newer_version("v1.0.0", "v1.1.0"));
-        assert!(is_newer_version("1.0.0-ci.42-abc123", "1.0.0"));
-        assert!(!is_newer_version("1.0.0", "1.0.0"));
-        assert!(!is_newer_version("1.0.1", "1.0.0"));
-        assert!(!is_newer_version("1.0.0", "1.0.1-rc.1"));
     }
 
     #[test]
@@ -789,26 +755,26 @@ e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855  VVRemote-v1.1.
                     "size": 256
                 },
                 {
-                    "name": "VVRemote-v1.2.0-windows-x64-setup.exe",
+                    "name": "VVRemote-v1.2.0-windows-x64-setup.exe", "label": "VVRemote-v1.2.0-windows-x64-setup.exe (build 10002)",
                     "browser_download_url": "https://github.com/VVRemote/VVRemote/releases/download/v1.2.0/VVRemote-v1.2.0-windows-x64-setup.exe",
                     "size": 24000000,
                     "digest": "sha256:e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
                 },
                 {
-                    "name": "VVRemote-v1.2.0-linux-amd64.deb",
+                    "name": "VVRemote-v1.2.0-linux-amd64.deb", "label": "VVRemote-v1.2.0-linux-amd64.deb (build 10002)",
                     "browser_download_url": "https://github.com/VVRemote/VVRemote/releases/download/v1.2.0/VVRemote-v1.2.0-linux-amd64.deb",
                     "size": 18000000
                 }
             ]
         });
-        let win = parse_github_release_json("1.0.0", &rel, "windows", "x86_64", false);
+        let win = parse_github_release_json("1.0.0", 10001, false, &rel, "windows", "x86_64", false);
         assert!(win.has_update);
         assert!(win.can_in_app_install);
         assert_eq!(win.latest_version, "1.2.0");
         assert_eq!(win.asset_name, "VVRemote-v1.2.0-windows-x64-setup.exe");
         assert!(!win.sha256_url.is_empty());
 
-        let deb = parse_github_release_json("1.0.0", &rel, "linux", "x86_64", false);
+        let deb = parse_github_release_json("1.0.0", 10001, false, &rel, "linux", "x86_64", false);
         assert!(deb.has_update);
         assert_eq!(deb.asset_name, "VVRemote-v1.2.0-linux-amd64.deb");
 
@@ -831,9 +797,9 @@ e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855  VVRemote-v1.1.
                 }
             ]
         });
-        let win_tauri = parse_github_release_json("1.0.0", &tauri_bundle_rel, "windows", "x86_64", false);
+        let win_tauri = parse_github_release_json("1.0.0", 10001, false, &tauri_bundle_rel, "windows", "x86_64", false);
         assert_eq!(win_tauri.asset_name, "VV-Remote_1.2.1_x64-setup.exe");
-        let rpm_tauri = parse_github_release_json("1.0.0", &tauri_bundle_rel, "linux", "x86_64", true);
+        let rpm_tauri = parse_github_release_json("1.0.0", 10001, false, &tauri_bundle_rel, "linux", "x86_64", true);
         assert_eq!(rpm_tauri.asset_name, "vv-remote-1.2.1-1.x86_64.rpm");
 
         let split_sums_rel = json!({
@@ -855,7 +821,7 @@ e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855  VVRemote-v1.1.
                 }
             ]
         });
-        let win_split = parse_github_release_json("1.0.0", &split_sums_rel, "windows", "x86_64", false);
+        let win_split = parse_github_release_json("1.0.0", 10001, false, &split_sums_rel, "windows", "x86_64", false);
         assert!(win_split.sha256_url.ends_with("/SHA256SUMS-windows.txt"));
     }
 
@@ -881,9 +847,9 @@ e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855  VVRemote-v1.1.
         };
         let hash = "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad";
         let path = format!("{OFFICIAL_DOWNLOAD_PREFIX}v1.0.1/");
-        let mut r = parse_github_release_json("1.0.0", &json!({
+        let mut r = parse_github_release_json("1.0.0", 10001, false, &json!({
             "tag_name":"v1.0.1", "assets":[
-                {"name":name, "browser_download_url":format!("{path}{name}"),
+                {"name":name, "label":format!("{name} (build 10002)"), "browser_download_url":format!("{path}{name}"),
                     "size":3,"digest":format!("sha256:{hash}")},
                 {"name":"SHA256SUMS.txt", "browser_download_url":format!("{path}SHA256SUMS.txt")}
             ]

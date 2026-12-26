@@ -62,6 +62,15 @@ public final class AppUpdatePromptHelper {
         AppUpdateNotificationHelper.cancel(context.getApplicationContext());
     }
 
+    private static boolean previews(SharedPreferences prefs) {
+        return prefs.getBoolean(StreamPrefContract.KEY_UPDATE_PREVIEWS, false);
+    }
+
+    private static String displayVersion(Context ctx, AppUpdateChecker.ReleaseReport report) {
+        String label = report.latestVersion + " (" + report.latestBuild + ")";
+        return report.preview ? ctx.getString(R.string.update_preview_label, label) : label;
+    }
+
     public static void maybeAutoCheckOnHome(@NonNull final Activity activity) {
         if (activity instanceof Game || activity.isFinishing() || activity.isDestroyed()) {
             return;
@@ -101,7 +110,9 @@ public final class AppUpdatePromptHelper {
             }
             new Thread(() -> {
                 try {
-                    AppUpdateChecker.ReleaseReport report = AppUpdateChecker.fetchLatestReleaseBlocking();
+                    boolean requestedPreviews = previews(prefs);
+                    AppUpdateChecker.ReleaseReport report = AppUpdateChecker.fetchLatestReleaseBlocking(requestedPreviews);
+                    if (requestedPreviews != previews(prefs)) return;
                     if (!report.hasUpdate) {
                         prefs.edit()
                                 .putLong(StreamPrefContract.KEY_LAST_UPDATE_CHECK_MS, System.currentTimeMillis())
@@ -109,15 +120,15 @@ public final class AppUpdatePromptHelper {
                         return;
                     }
                     String ignored = prefs.getString(StreamPrefContract.KEY_IGNORED_UPDATE_VERSION, "");
-                    if (report.latestVersion.equals(ignored)
-                            || report.latestVersion.equals(dismissedSessionVersion)) {
+                    if (Integer.toString(report.latestBuild).equals(ignored)
+                            || Integer.toString(report.latestBuild).equals(dismissedSessionVersion)) {
                         prefs.edit()
                                 .putLong(StreamPrefContract.KEY_LAST_UPDATE_CHECK_MS, System.currentTimeMillis())
                                 .apply();
                         return;
                     }
                     activity.runOnUiThread(() -> {
-                        if (!activity.isFinishing() && !activity.isDestroyed() && activity.hasWindowFocus()) {
+                        if (requestedPreviews == previews(prefs) && !activity.isFinishing() && !activity.isDestroyed() && activity.hasWindowFocus()) {
                             // Only stamp the 6h cooldown once the update prompt is actually shown!
                             prefs.edit()
                                     .putLong(StreamPrefContract.KEY_LAST_UPDATE_CHECK_MS, System.currentTimeMillis())
@@ -161,20 +172,22 @@ public final class AppUpdatePromptHelper {
         );
         new Thread(() -> {
             try {
-                AppUpdateChecker.ReleaseReport report = AppUpdateChecker.fetchLatestReleaseBlocking();
+                boolean requestedPreviews = previews(prefs);
+                AppUpdateChecker.ReleaseReport report = AppUpdateChecker.fetchLatestReleaseBlocking(requestedPreviews);
                 prefs.edit()
                         .putLong(StreamPrefContract.KEY_LAST_UPDATE_CHECK_MS, System.currentTimeMillis())
                         .apply();
                 activity.runOnUiThread(() -> {
                     progress.dismiss();
                     if (activity.isFinishing() || activity.isDestroyed()) return;
+                    if (requestedPreviews != previews(prefs)) return;
                     if (report.hasUpdate) {
                         dismissedSessionVersion = "";
                         showUpdateAvailableDialog(activity, prefs, report);
                     } else {
                         Toast.makeText(
                                 activity,
-                                activity.getString(R.string.update_up_to_date, report.currentVersion),
+                                activity.getString(R.string.update_up_to_date, report.currentVersion + " (" + com.limelight.BuildConfig.VERSION_CODE + ")"),
                                 Toast.LENGTH_SHORT
                         ).show();
                     }
@@ -204,13 +217,13 @@ public final class AppUpdatePromptHelper {
             message = message.substring(0, 1200) + "…";
         }
         AlertDialog.Builder builder = VibeDialogs.builder(activity)
-                .setTitle(activity.getString(R.string.update_available_title, report.latestVersion))
+                .setTitle(activity.getString(R.string.update_available_title, displayVersion(activity, report)))
                 .setMessage(message)
-                .setOnCancelListener(d -> dismissedSessionVersion = report.latestVersion)
+                .setOnCancelListener(d -> dismissedSessionVersion = Integer.toString(report.latestBuild))
                 .setNegativeButton(R.string.update_ignore_version, (d, w) -> {
-                    dismissedSessionVersion = report.latestVersion;
+                    dismissedSessionVersion = Integer.toString(report.latestBuild);
                     prefs.edit()
-                            .putString(StreamPrefContract.KEY_IGNORED_UPDATE_VERSION, report.latestVersion)
+                            .putString(StreamPrefContract.KEY_IGNORED_UPDATE_VERSION, Integer.toString(report.latestBuild))
                             .apply();
                 });
 
@@ -247,7 +260,7 @@ public final class AppUpdatePromptHelper {
         ACTIVE_CANCEL_FLAG.set(cancelled);
         activeDownloadAsset = report.assetName;
         activeDownloadPercent = 0;
-        dismissedSessionVersion = report.latestVersion;
+        dismissedSessionVersion = Integer.toString(report.latestBuild);
 
         Toast.makeText(appContext, R.string.update_bg_started, Toast.LENGTH_SHORT).show();
         AppUpdateNotificationHelper.showProgress(appContext, report.assetName, 0);
@@ -268,7 +281,7 @@ public final class AppUpdatePromptHelper {
                     throw new AppUpdateChecker.DownloadCancelledException();
                 }
                 AppUpdateChecker.ApkCompatibility compat =
-                        AppUpdateStorageHelper.inspectVerifiedApk(appContext, verifiedApk);
+                        AppUpdateStorageHelper.inspectVerifiedApk(appContext, verifiedApk, report.latestBuild);
                 if (compat == AppUpdateChecker.ApkCompatibility.CORRUPT_ARCHIVE) {
                     //noinspection ResultOfMethodCallIgnored
                     verifiedApk.delete();
@@ -282,7 +295,7 @@ public final class AppUpdatePromptHelper {
                     new Handler(Looper.getMainLooper()).post(() -> {
                         if (!activity.isFinishing() && !activity.isDestroyed() && activity.hasWindowFocus()) {
                             VibeDialogs.builder(activity)
-                                    .setTitle(activity.getString(R.string.update_available_title, report.latestVersion))
+                                    .setTitle(activity.getString(R.string.update_available_title, displayVersion(activity, report)))
                                     .setMessage(R.string.update_signature_conflict)
                                     .setNegativeButton(android.R.string.cancel, null)
                                     .setPositiveButton(R.string.update_open_github,

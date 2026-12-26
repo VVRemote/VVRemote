@@ -5,7 +5,7 @@ import { ExitButton } from '@/components/layout/ExitConfirmation';
 import { ControllerSettingsCard } from '@/features/controller/ControllerSettingsCard';
 import { Badge, Button, Card, Input, SelectField, Switch } from '@/components/ui/Primitives';
 import { HostAdvancedCatalogPanel } from '@/features/host/HostAdvancedCatalogPanel';
-import { useAppUpdaterStore } from '@/features/update/useAppUpdater';
+import { releaseLabel, useAppUpdaterStore } from '@/features/update/useAppUpdater';
 import { hasTauriInternals } from '@/lib/tauriBridge';
 import {
   useWorkbenchStore,
@@ -31,7 +31,7 @@ export function HostSettingsCenterView() {
   const dirInputRef = useRef<HTMLInputElement | null>(null);
   const {
     autoCheck,
-    setAutoCheck,
+    setAutoCheck, previews, setPreviews,
     checking: checkingUpdate,
     installing: installingUpdate,
     report: updateReport,
@@ -143,6 +143,14 @@ export function HostSettingsCenterView() {
             onCheckedChange={setAutoCheck}
           />
         </div>
+        <div className="flex items-center justify-between gap-3 rounded-[6px] border border-vd-border/80 bg-vd-container p-3">
+          <div className="min-w-0">
+            <span className="block text-[0.8125rem] font-medium text-vd-fg">{tr('update.previews')}</span>
+            <span className="text-xs text-vd-muted">{tr('update.previewsHint')}</span>
+          </div>
+          <Switch ariaLabel={tr('update.previews')} checked={previews}
+            disabled={checkingUpdate || installingUpdate} onCheckedChange={setPreviews} />
+        </div>
         <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-4">
           <label className="rounded-[6px] border border-vd-border/80 bg-vd-container p-3 flex flex-col gap-1.5">
             <span className="text-xs text-vd-muted">{tr('settings.interfaceScale')}</span>
@@ -175,7 +183,7 @@ export function HostSettingsCenterView() {
             <div className="flex items-center justify-between gap-2">
               <span className="text-xs text-vd-muted">{tr('settings.version')}</span>
               <span className="font-mono text-xs font-medium text-vd-primary tabular-nums">
-                v{updateReport?.current_version ?? appVersion}
+                v{updateReport ? releaseLabel(updateReport, true) : appVersion}
               </span>
             </div>
             <div className="flex flex-wrap items-center gap-1.5">

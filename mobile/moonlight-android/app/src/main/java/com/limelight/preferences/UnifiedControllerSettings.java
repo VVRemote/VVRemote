@@ -127,6 +127,8 @@ final class UnifiedControllerSettings {
         if (net != null) {
             toggle(net, R.id.vibeAutoUpdate, R.id.vibeSwitchAutoUpdate, R.string.update_auto_check,
                     R.string.update_auto_check_hint, KEY_AUTO_CHECK_UPDATES, true);
+            toggle(net, R.id.vibePreviewUpdate, R.id.vibeSwitchPreviewUpdate, R.string.update_preview,
+                    R.string.update_preview_hint, KEY_UPDATE_PREVIEWS, false);
             action(net, R.id.vibeCheckUpdateNow, R.string.update_check_now,
                     () -> AppUpdatePromptHelper.checkManually(activity));
         }
@@ -183,6 +185,7 @@ final class UnifiedControllerSettings {
             if (!sw.isEnabled()) return;
             boolean next = !sw.isChecked();
             ProfilesManager.getInstance().writeScopedBoolean(activity, key, next);
+            if (key.equals(KEY_UPDATE_PREVIEWS)) prefs.edit().remove(KEY_LAST_UPDATE_CHECK_MS).apply();
             if (key.equals(KEY_ENABLE_PERF_LOGGING) && !next) new PerformanceDataTracker().clearLogs(activity);
             sw.setChecked(next, true);
             refreshAll.run();

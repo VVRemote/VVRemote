@@ -45,6 +45,8 @@
     <item name="vibeMoreGamepad" type="id" />
     <item name="vibeMoreKeys" type="id" />
     <item name="vibeAutoUpdate" type="id" />
+    <item name="vibePreviewUpdate" type="id" />
+    <item name="vibeSwitchPreviewUpdate" type="id" />
     <item name="vibeSwitchAutoUpdate" type="id" />
     <item name="vibeCheckUpdateNow" type="id" />
 </resources>

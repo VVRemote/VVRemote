@@ -58,8 +58,7 @@ public final class AppUpdateStorageHelper {
                 try {
                     PackageInfo info = context.getPackageManager()
                             .getPackageArchiveInfo(f.getAbsolutePath(), 0);
-                    if (info == null || info.versionName == null
-                            || !AppUpdateChecker.isNewerVersion(BuildConfig.VERSION_NAME, info.versionName)) {
+                    if (info == null || versionCode(info) <= BuildConfig.VERSION_CODE) {
                         //noinspection ResultOfMethodCallIgnored
                         f.delete();
                     }
@@ -119,7 +118,7 @@ public final class AppUpdateStorageHelper {
     @SuppressWarnings("deprecation")
     public static AppUpdateChecker.ApkCompatibility inspectVerifiedApk(
             @NonNull Context context,
-            @NonNull File verifiedApk
+            @NonNull File verifiedApk, int expectedBuild
     ) {
         PackageManager pm = context.getPackageManager();
         int archiveFlags = Build.VERSION.SDK_INT >= Build.VERSION_CODES.P
@@ -130,6 +129,7 @@ public final class AppUpdateStorageHelper {
             if (archive == null || archive.packageName == null || archive.packageName.isEmpty()) {
                 return AppUpdateChecker.ApkCompatibility.CORRUPT_ARCHIVE;
             }
+            if (versionCode(archive) != expectedBuild) return AppUpdateChecker.ApkCompatibility.CORRUPT_ARCHIVE;
             return comparePackages(pm.getPackageInfo(context.getPackageName(), archiveFlags), archive);
         } catch (PackageManager.NameNotFoundException | RuntimeException unavailable) {
             return AppUpdateChecker.ApkCompatibility.CORRUPT_ARCHIVE;
@@ -137,11 +137,13 @@ public final class AppUpdateStorageHelper {
     }
 
     @SuppressWarnings("deprecation")
+    private static long versionCode(PackageInfo info) {
+        return Build.VERSION.SDK_INT >= Build.VERSION_CODES.P ? info.getLongVersionCode() : info.versionCode;
+    }
+
     static AppUpdateChecker.ApkCompatibility comparePackages(PackageInfo installed, PackageInfo archive) {
-        long installedCode = Build.VERSION.SDK_INT >= Build.VERSION_CODES.P
-                ? installed.getLongVersionCode() : installed.versionCode;
-        long archiveCode = Build.VERSION.SDK_INT >= Build.VERSION_CODES.P
-                ? archive.getLongVersionCode() : archive.versionCode;
+        long installedCode = versionCode(installed);
+        long archiveCode = versionCode(archive);
         if (installed.packageName == null || !installed.packageName.equals(archive.packageName)
                 || archiveCode <= installedCode) {
             return AppUpdateChecker.ApkCompatibility.SIGNATURE_OR_DOWNGRADE_CONFLICT;

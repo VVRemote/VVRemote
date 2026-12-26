@@ -3,13 +3,13 @@ import { tr } from '@/i18n';
 import { Button } from '@/components/ui/Primitives';
 import { hasTauriInternals } from '@/lib/tauriBridge';
 import { useWorkbenchStore } from '@/store/useWorkbenchStore';
-import { useAppUpdaterStore } from '@/features/update/useAppUpdater';
+import { releaseLabel, useAppUpdaterStore } from '@/features/update/useAppUpdater';
 
 export function AppUpdateBanner() {
   const ready = useWorkbenchStore((s) => s.ready);
   const activeWorkerPid = useWorkbenchStore((s) => s.stageStatus?.active_worker_pid ?? null);
   const {
-    autoCheck,
+    autoCheck, previews,
     ignoredVersion,
     dismissedSessionVersion,
     installing,
@@ -29,12 +29,12 @@ export function AppUpdateBanner() {
       }
     }, 1800);
     return () => window.clearTimeout(timer);
-  }, [ready, autoCheck, activeWorkerPid, checkForUpdates]);
+  }, [ready, autoCheck, previews, activeWorkerPid, checkForUpdates]);
 
   const showReleasePrompt =
     Boolean(report?.has_update) &&
-    report!.latest_version !== ignoredVersion &&
-    report!.latest_version !== dismissedSessionVersion;
+    String(report!.latest_build) !== ignoredVersion &&
+    String(report!.latest_build) !== dismissedSessionVersion;
 
   if (!showReleasePrompt || !report) return null;
 
@@ -48,7 +48,7 @@ export function AppUpdateBanner() {
       <div className="mx-auto flex max-w-6xl flex-wrap items-center justify-between gap-2">
         <div className="flex min-w-0 flex-1 flex-wrap items-center gap-2">
           <span className="font-medium text-vd-primary">
-            {tr('update.available', report.latest_version)}
+            {tr('update.available', releaseLabel(report))}
           </span>
           {firstNoteLine && (
             <span className="truncate text-vd-muted max-w-[420px]">{firstNoteLine}</span>
@@ -77,7 +77,7 @@ export function AppUpdateBanner() {
             variant="ghost"
             size="sm"
             disabled={installing}
-            onClick={() => ignoreVersion(report.latest_version)}
+            onClick={() => ignoreVersion(String(report.latest_build))}
           >
             {tr('update.ignore')}
           </Button>

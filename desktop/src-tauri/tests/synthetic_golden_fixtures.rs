@@ -6,6 +6,7 @@ use vibe_desktop_lib::fleet_discovery::{
     validate_easytier_bootstrap_uris, FleetDeviceCard, FleetRouteBadge,
 };
 use vibe_desktop_lib::host_ipc_client::HostIpcClient;
+use vibe_desktop_lib::ssot_constants::{VSP_PERM_ALL_DEFAULT, VSP_PERM_RESERVED};
 use vibe_desktop_lib::stage_supervisor::{
     StageLaunchRequest, StageLifecyclePhase, StageSupervisor,
 };
@@ -148,7 +149,12 @@ async fn ipc_range_clamping_and_loopback_guard() {
             }),
         )
         .await;
-    assert_eq!(perms["permissions_mask"], 0xFF);
+    assert_eq!(perms["permissions_mask"], VSP_PERM_ALL_DEFAULT);
+    let retired_only = ipc.call_or_shadow(
+        "host.update_client_permissions",
+        json!({"ed25519_pubkey_hex": "33".repeat(32), "permissions_mask": VSP_PERM_RESERVED}),
+    ).await;
+    assert_eq!(retired_only["permissions_mask"], 0);
 
     let sup = StageSupervisor::default();
     let st = sup

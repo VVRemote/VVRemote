@@ -8,7 +8,8 @@ import {
 } from '@/lib/tauriBridge';
 
 const STORAGE_AUTO_CHECK = 'vv.updater.autoCheck';
-const STORAGE_IGNORED_VERSION = 'vv.updater.ignoredVersion';
+const STORAGE_IGNORED_VERSION = 'vv.updater.ignoredBuild';
+const STORAGE_PREVIEWS = 'vv.updater.previews';
 const STORAGE_LAST_CHECK_MS = 'vv.updater.lastAutoCheckMs';
 const AUTO_CHECK_COOLDOWN_MS = 6 * 60 * 60 * 1000;
 const OFFICIAL_RELEASES_URL = 'https://github.com/VVRemote/VVRemote/releases/latest';
@@ -40,6 +41,13 @@ function writeStorage(key: string, value: string): void {
   }
 }
 
+export function releaseLabel(r: AppUpdateCheckReport, current = false) {
+  const version = current ? r.current_version : r.latest_version;
+  const n = current ? r.current_build : r.latest_build;
+  const label = n ? version + ' (' + n + ')' : version;
+  return !current && r.preview ? tr('update.previewLabel', label) : label;
+}
+
 export interface UpdaterFeedback {
   text: string;
   isError: boolean;
@@ -47,6 +55,8 @@ export interface UpdaterFeedback {
 
 interface AppUpdaterState {
   autoCheck: boolean;
+  previews: boolean;
+  setPreviews: (enabled: boolean) => void;
   ignoredVersion: string;
   dismissedSessionVersion: string;
   checking: boolean;
@@ -63,12 +73,20 @@ interface AppUpdaterState {
 
 export const useAppUpdaterStore = create<AppUpdaterState>((set, get) => ({
   autoCheck: typeof window !== 'undefined' ? readBoolStorage(STORAGE_AUTO_CHECK, true) : true,
+  previews: typeof window !== 'undefined' && readBoolStorage(STORAGE_PREVIEWS, false),
   ignoredVersion: typeof window !== 'undefined' ? readStringStorage(STORAGE_IGNORED_VERSION) : '',
   dismissedSessionVersion: '',
   checking: false,
   installing: false,
   report: null,
   feedback: null,
+
+  setPreviews: (enabled) => {
+    if (get().installing || get().checking || get().previews === enabled) return;
+    writeStorage(STORAGE_PREVIEWS, enabled ? '1' : '0');
+    writeStorage(STORAGE_LAST_CHECK_MS, '0');
+    set({ previews: enabled, report: null, feedback: null, dismissedSessionVersion: '' });
+  },
 
   setAutoCheck: (enabled) => {
     writeStorage(STORAGE_AUTO_CHECK, enabled ? '1' : '0');
@@ -82,7 +100,7 @@ export const useAppUpdaterStore = create<AppUpdaterState>((set, get) => ({
   },
 
   dismissBanner: () => {
-    const ver = get().report?.latest_version ?? '';
+    const ver = String(get().report?.latest_build ?? '');
     set({ dismissedSessionVersion: ver });
   },
 
@@ -98,7 +116,7 @@ export const useAppUpdaterStore = create<AppUpdaterState>((set, get) => ({
     set({ checking: true, feedback: manual ? null : get().feedback });
     try {
       const report = await invokeDesktopCommand<AppUpdateCheckReport>('check_app_update', {
-        manual,
+        manual, previews: get().previews,
       });
       if (manual || report.published_at || report.has_update) {
         writeStorage(STORAGE_LAST_CHECK_MS, String(Date.now()));
@@ -110,8 +128,8 @@ export const useAppUpdaterStore = create<AppUpdaterState>((set, get) => ({
         feedback: manual
           ? {
               text: report.has_update
-                ? tr('update.available', report.latest_version)
-                : tr('update.upToDate', report.current_version),
+                ? tr('update.available', releaseLabel(report))
+                : tr('update.upToDate', releaseLabel(report, true)),
               isError: false,
             }
           : get().feedback,
@@ -135,12 +153,14 @@ export const useAppUpdaterStore = create<AppUpdaterState>((set, get) => ({
         {
           assetName: report.asset_name,
           version: report.latest_version,
+          build: report.latest_build,
+          previews: get().previews,
         },
       );
       set({
         installing: false,
-        dismissedSessionVersion: report.latest_version,
-        feedback: { text: res.message || tr('update.available', report.latest_version), isError: false },
+        dismissedSessionVersion: String(report.latest_build),
+        feedback: { text: res.message || tr('update.available', releaseLabel(report)), isError: false },
       });
     } catch (err) {
       const msg = err instanceof Error ? err.message : String(err);
