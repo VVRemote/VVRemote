@@ -167,3 +167,36 @@ it('uses individual, live server latencies and does not restart the mesh when on
   await waitFor(()=>expect(commit).toHaveBeenCalledTimes(1));
   expect(Object.keys(commit.mock.calls[0][0])).toEqual(['easytier_saved_servers']);
 });
+
+it.each([false, true])('edits a disabled server’s saved relay setting from %s without activating it', async initial => {
+  const uri = 'udp://backup.example:11010';
+  const saved = {id:'backup', name:'备用', uri, enabled:false, allowRelay:initial};
+  const config = {easytier_peers:seed, easytier_saved_servers:[saved], easytier_server_relay_rules:{[seed]:false}};
+  const commit = vi.fn(async (_patch: Record<string,unknown>)=>{});
+  useWorkbenchStore.setState({
+    hostConfig:config, commitScopedConfigPatch:commit,
+    validateBootstrapUris:async raw=>validateEasyTierUrisLocal(raw),
+  });
+  const form = render(<JoinMeshNetworkModal open {...props} initialPeers={seed}/>);
+  fireEvent.click(screen.getByRole('button',{name:'编辑 备用'}));
+  const relay = screen.getByRole('switch',{name:'允许该服务器中转'});
+  expect(relay).toBeEnabled();
+  expect(relay).toHaveAttribute('aria-checked', String(initial));
+  fireEvent.click(relay);
+  fireEvent.click(screen.getByRole('button',{name:'保存'}));
+  expect(screen.getByRole('switch',{name:'启用 备用'})).not.toBeChecked();
+  fireEvent.click(screen.getByRole('button',{name:'加入组网'}));
+  await waitFor(()=>expect(commit).toHaveBeenCalledTimes(1));
+  const patch = commit.mock.calls[0][0];
+  expect(patch).toEqual({easytier_saved_servers:[{...saved,allowRelay:!initial}]});
+  form.unmount();
+  useWorkbenchStore.setState({hostConfig:{...config,...patch}});
+  render(<JoinMeshNetworkModal open {...props} initialPeers={seed}/>);
+  fireEvent.click(screen.getByRole('switch',{name:'启用 备用'}));
+  fireEvent.click(screen.getByRole('button',{name:'加入组网'}));
+  await waitFor(()=>expect(commit).toHaveBeenCalledTimes(2));
+  expect(commit.mock.calls[1][0]).toMatchObject({
+    easytier_peers:seed+', '+uri, easytier_enable_relay:!initial, easytier_p2p_only:initial,
+    easytier_server_relay_rules:{[seed]:false,[uri]:!initial},
+  });
+});

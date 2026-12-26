@@ -175,7 +175,7 @@ export function MeshServerEditor({initial, servers, done}: {
     {error && row.uri.trim() && <span role="alert" className="text-xs text-vd-error">{error}</span>}
     {!error && <div className="flex items-center justify-between gap-3 text-xs">
       <span>{tr('join.relay')}</span><Switch ariaLabel={tr('join.allowRelay')} checked={row.allowRelay}
-        disabled={!row.enabled} onCheckedChange={allowRelay=>set({...row,allowRelay})}/>
+        onCheckedChange={allowRelay=>set({...row,allowRelay})}/>
     </div>}
   </ModalDialog>;
 }

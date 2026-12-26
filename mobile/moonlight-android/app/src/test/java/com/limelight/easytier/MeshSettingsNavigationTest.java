@@ -351,4 +351,36 @@ public class MeshSettingsNavigationTest {
             d.dismiss();
         }
     }
+
+    @Test public void editRelayPreferenceWhileDisabledOnlyChangesTheSavedServer() {
+        prefs.edit().putString(KEY_NETWORK_NAME, "fixture")
+                .putString(MeshServerRows.KEY, "[{\"id\":\"spare\",\"name\":\"backup\",\"uri\":\"" + PEER
+                        + "\",\"enabled\":false,\"allowRelay\":false}]").apply();
+        EasyTierConfig.invalidateCache();
+        try (var host = Robolectric.buildActivity(EasyTierSettingsActivity.class).setup()) {
+            for (boolean desired : new boolean[] {true, false}) {
+                AlertDialog form = EasyTierMeshModalHelper.showAddOrJoinMeshModal(host.get(), null);
+                form.findViewById(R.id.meshServerEdit).performClick();
+                AlertDialog edit = (AlertDialog) org.robolectric.shadows.ShadowDialog.getLatestDialog();
+                PillSwitchView relay = edit.findViewById(R.id.etServerAllowRelaySwitch);
+                assertTrue(relay.isEnabled());
+                assertEquals(!desired, relay.isChecked());
+                edit.findViewById(R.id.etServerRelayRow).performClick();
+                assertEquals(desired, relay.isChecked());
+                edit.getButton(AlertDialog.BUTTON_POSITIVE).performClick();
+                idle();
+                assertFalse(((PillSwitchView) form.findViewById(R.id.meshServerEnabled)).isChecked());
+                form.findViewById(R.id.etModalJoinBtn).performClick();
+                idle();
+                var saved = EasyTierConfig.read(app);
+                assertFalse(saved.enabled);
+                assertFalse(saved.hasRelayServer());
+                assertFalse(saved.serverRelayRules.containsKey(PEER));
+                assertEquals(desired, MeshServerRows.load(app, saved).get(0).allowRelay);
+                var plan = EasyTierTomlBuilder.compile(saved, true).payload;
+                assertTrue(plan.strictP2pOnly && plan.relayPeers.isEmpty());
+                assertFalse(plan.bootstrapPeers.contains(PEER));
+            }
+        }
+    }
 }

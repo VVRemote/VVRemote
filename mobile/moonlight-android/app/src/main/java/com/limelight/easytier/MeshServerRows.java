@@ -196,9 +196,7 @@ final class MeshServerRows {
         Row row = old==null ? new Row() : old;
         name.setText(row.name);
         toggle.setChecked(row.allowRelay,false);
-        toggle.setEnabled(row.enabled);
-        relayRow.setEnabled(row.enabled);
-        relayRow.setOnClickListener(v->{if(row.enabled) toggle.setChecked(!toggle.isChecked(),true);});
+        relayRow.setOnClickListener(v -> toggle.setChecked(!toggle.isChecked(), true));
         input.addTextChangedListener(new TextWatcher() {
             public void beforeTextChanged(CharSequence s,int start,int count,int after) {}
             public void onTextChanged(CharSequence s,int start,int before,int count) {}
