@@ -2,22 +2,27 @@
 #include "ui_messages.h"
 #include "imgui_stage_hud.h"
 #include "stage_display_transition.h"
+#include "stage_metal_presenter.h"
 #include <imgui.h>
 #include <array>
 #include <filesystem>
 namespace vibe::stage {
 
     inline void load_system_cjk_font_if_present(ImGuiIO &io, float pixel_size) {
-      static constexpr std::array<const char *, 8> kFontCandidates {
+#if defined(__APPLE__) && defined(VIBE_HAS_FFMPEG) && defined(VIBE_HAS_SDL2)
+      const auto apple_font = mac_cjk_font();
+      const std::array<const char *, 2> kFontCandidates {apple_font.c_str(), "/System/Library/Fonts/PingFang.ttc"};
+#else
+      static constexpr std::array<const char *, 7> kFontCandidates {
         "C:\\Windows\\Fonts\\msyh.ttc",
         "C:\\Windows\\Fonts\\msyh.ttf",
         "C:\\Windows\\Fonts\\simhei.ttf",
         "/usr/share/fonts/opentype/noto/NotoSansCJK-Regular.ttc",
         "/usr/share/fonts/truetype/noto/NotoSansCJK-Regular.ttc",
         "/usr/share/fonts/truetype/wqy/wqy-microhei.ttc",
-        "/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf",
-        "/System/Library/Fonts/PingFang.ttc"
+        "/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf"
       };
+#endif
       for (const char *path : kFontCandidates) {
         std::error_code ec;
         if (std::filesystem::exists(path, ec)) {

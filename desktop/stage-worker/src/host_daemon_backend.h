@@ -531,6 +531,10 @@ namespace vibe::host_daemon {
         const uint32_t max_h = std::clamp(params.value("max_height", 180U), 48U, 540U);
         HostScreenCapturer preview_cap;
         CapturedDesktopFrame frm {};
+#if defined(__APPLE__)
+        if (is_self_test()) return nlohmann::json {{"ok", HostScreenCapturer::self_test_frame(frm) &&
+            !HostScreenCapturer::encode_preview_bmp_data_uri(frm, max_w, max_h).empty()}};
+#endif
         if (!preview_cap.capture_next_frame(0U, frm)) return nlohmann::json {{"ok", false}};
         return nlohmann::json {
           {"ok", true}, {"width", frm.width}, {"height", frm.height}, {"backend", frm.backend_name},

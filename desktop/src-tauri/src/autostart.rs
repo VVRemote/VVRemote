@@ -4,14 +4,16 @@
 //!   (`--autostart` silent tray daemon) so autostart works with or without Administrator elevation.
 //! - Linux: Manages `~/.config/autostart/vvremote.desktop` and `~/.config/systemd/user/vv-host-daemon.service`.
 
-#[cfg(not(windows))]
+#[cfg(not(any(windows, target_os = "macos")))]
 use std::fs;
-#[cfg(not(windows))]
+#[cfg(not(any(windows, target_os = "macos")))]
 use std::path::PathBuf;
+#[cfg(not(target_os = "macos"))]
 use std::process::{Command, Stdio};
 
 use serde::{Deserialize, Serialize};
 
+#[cfg(not(target_os = "macos"))]
 use crate::host_daemon_supervisor::HostDaemonSupervisor;
 
 pub const WIN_SERVICE_NAME: &str = "VVRemoteHostService";
@@ -88,7 +90,9 @@ pub fn query_autostart_status() -> AutostartStatus {
             user_logon_registered,
         }
     }
-    #[cfg(not(windows))]
+    #[cfg(target_os = "macos")]
+    { crate::macos::login_status() }
+    #[cfg(not(any(windows, target_os = "macos")))]
     {
         let desktop_file = linux_xdg_autostart_path();
         let systemd_unit = linux_systemd_user_unit_path();
@@ -144,7 +148,9 @@ pub fn apply_autostart_enabled(enabled: bool) -> AutostartStatus {
         }
         query_autostart_status()
     }
-    #[cfg(not(windows))]
+    #[cfg(target_os = "macos")]
+    { crate::macos::set_login(enabled) }
+    #[cfg(not(any(windows, target_os = "macos")))]
     {
         if enabled {
             if let (Ok(exe), Some(desktop_path)) =
@@ -202,7 +208,7 @@ pub fn apply_autostart_enabled(enabled: bool) -> AutostartStatus {
     }
 }
 
-#[cfg(not(windows))]
+#[cfg(not(any(windows, target_os = "macos")))]
 fn linux_config_base() -> Option<PathBuf> {
     if let Ok(xdg) = std::env::var("XDG_CONFIG_HOME")
         && !xdg.trim().is_empty()
@@ -215,12 +221,12 @@ fn linux_config_base() -> Option<PathBuf> {
         .map(|h| PathBuf::from(h).join(".config"))
 }
 
-#[cfg(not(windows))]
+#[cfg(not(any(windows, target_os = "macos")))]
 fn linux_xdg_autostart_path() -> Option<PathBuf> {
     Some(linux_config_base()?.join("autostart/vvremote.desktop"))
 }
 
-#[cfg(not(windows))]
+#[cfg(not(any(windows, target_os = "macos")))]
 fn linux_systemd_user_unit_path() -> Option<PathBuf> {
     Some(linux_config_base()?.join("systemd/user/vv-host-daemon.service"))
 }

@@ -115,6 +115,11 @@ namespace vibe::stage {
       if (event.type != SDL_FINGERDOWN && event.type != SDL_FINGERUP && event.type != SDL_FINGERMOTION) return false;
       const auto &f = event.tfinger;
       if (!prefs.direct_touch || f.touchId == SDL_MOUSE_TOUCHID) return true;
+#if defined(__APPLE__)
+      // Cocoa may also report a Magic Trackpad as raw, indirect touches.
+      // They use pad-local coordinates and duplicate the pointer/wheel path.
+      if (SDL_GetTouchDeviceType(f.touchId) != SDL_TOUCH_DEVICE_DIRECT) return true;
+#endif
       bool down = event.type == SDL_FINGERDOWN, up = event.type == SDL_FINGERUP;
       auto it = std::find_if(fingers_.begin(),fingers_.end(),[&](const auto &item) {
         return item.held && item.touch == f.touchId && item.id == f.fingerId;

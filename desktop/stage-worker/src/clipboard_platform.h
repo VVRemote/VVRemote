@@ -13,7 +13,7 @@ namespace vibe::clipboard {
   std::optional<std::string> read_text(bool automatic);
   bool write_text(std::string_view text, bool remote);
 
-  // Owns a Windows message-only window. The callback runs off the media loop.
+  // Platform-owned change listener. The callback runs off the media loop.
   class Listener {
   public:
     explicit Listener(std::function<void()> changed);

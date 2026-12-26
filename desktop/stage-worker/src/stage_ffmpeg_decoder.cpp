@@ -3,6 +3,7 @@
  * @brief Implementation of `StageFfmpegVideoDecoder` and `StageFfmpegAudioDecoder`.
  */
 #include "stage_ffmpeg_decoder.h"
+#include "stage_videotoolbox.h"
 #include "d3d11_video.h"
 #include "fixed_center.h"
 #include "performance_features.h"
@@ -84,6 +85,10 @@ namespace vibe::stage {
     bool using_hw = false;
 #if defined(_WIN32)
     Microsoft::WRL::ComPtr<ID3D11Device> render_device;
+#elif defined(__APPLE__)
+    bool metal_output = false;
+#endif
+#if defined(_WIN32) || defined(__APPLE__)
     AVFrame *retained = nullptr;
 #endif
 
@@ -96,6 +101,10 @@ namespace vibe::stage {
       surface.format = DecodedSurfaceFormat::None;
 #if defined(_WIN32)
       surface.texture = nullptr;
+#elif defined(__APPLE__)
+      surface.pixel_buffer = nullptr;
+#endif
+#if defined(_WIN32) || defined(__APPLE__)
       av_frame_free(&retained);
 #endif
       if (pkt != nullptr) av_packet_free(&pkt);
@@ -117,6 +126,9 @@ namespace vibe::stage {
         ? avcodec_find_decoder_by_name(allow_hw ? "av1" : "libdav1d")
         : avcodec_find_decoder(codec_id);
       if (!codec) codec = avcodec_find_decoder(codec_id);
+#if defined(__APPLE__)
+      if (allow_hw && !videotoolbox_supported(codec)) return open_decoder(codec_id, false);
+#endif
       if (codec == nullptr) {
         return false;
       }
@@ -133,6 +145,8 @@ namespace vibe::stage {
         static constexpr std::array<AVHWDeviceType, 2> kHwTypes {
           AV_HWDEVICE_TYPE_D3D11VA, AV_HWDEVICE_TYPE_DXVA2
         };
+#elif defined(__APPLE__)
+        static constexpr std::array<AVHWDeviceType, 1> kHwTypes {AV_HWDEVICE_TYPE_VIDEOTOOLBOX};
 #else
         static constexpr std::array<AVHWDeviceType, 2> kHwTypes {
           AV_HWDEVICE_TYPE_VAAPI, AV_HWDEVICE_TYPE_DRM
@@ -161,6 +175,13 @@ namespace vibe::stage {
         ctx->thread_count = 4;
         ctx->thread_type = FF_THREAD_SLICE;
       }
+#if defined(__APPLE__)
+      else {
+        // No frame-thread queue in front of VideoToolbox. FFmpeg's default
+        // format selector uses the hw_device_ctx and retries in software.
+        ctx->thread_count = 1;
+      }
+#endif
 
       if (avcodec_open2(ctx, codec, nullptr) < 0) {
         avcodec_free_context(&ctx);
@@ -210,6 +231,22 @@ namespace vibe::stage {
           surface.height = static_cast<uint32_t>(retained->height);
           return true;
         }
+      }
+#elif defined(__APPLE__)
+      if (metal_output && dec_frame->format == AV_PIX_FMT_VIDEOTOOLBOX && dec_frame->data[3]) {
+        if (!retained) retained = av_frame_alloc();
+        if (!retained) return false;
+        av_frame_unref(retained);
+        av_frame_move_ref(retained, dec_frame);
+        surface.format = DecodedSurfaceFormat::VideoToolbox;
+        surface.pixel_buffer = retained->data[3];
+        surface.width = static_cast<uint32_t>(retained->width);
+        surface.height = static_cast<uint32_t>(retained->height);
+        return true;
+      }
+      if (using_hw && dec_frame->format != AV_PIX_FMT_VIDEOTOOLBOX) {
+        using_hw = false;
+        label = std::string(codec_ctx->codec->name) + " (sw)";
       }
 #endif
       if (dec_frame->hw_frames_ctx) {
@@ -337,6 +374,8 @@ namespace vibe::stage {
     auto replacement = std::make_unique<Impl>();
 #if defined(_WIN32) && defined(VIBE_HAS_FFMPEG)
     replacement->render_device = impl_->render_device;
+#elif defined(__APPLE__) && defined(VIBE_HAS_FFMPEG)
+    replacement->metal_output = impl_->metal_output;
 #endif
     impl_.swap(replacement);
   }
@@ -349,18 +388,37 @@ namespace vibe::stage {
     (void)device;
 #endif
   }
+#elif defined(__APPLE__)
+  void StageFfmpegVideoDecoder::set_metal_output(bool enabled) noexcept {
+#if defined(VIBE_HAS_FFMPEG)
+    impl_->metal_output = enabled;
+#else
+    (void)enabled;
+#endif
+  }
+#endif
 
+#if defined(_WIN32) || defined(__APPLE__)
   bool StageFfmpegVideoDecoder::fallback_to_cpu_surfaces() {
 #if defined(VIBE_HAS_FFMPEG)
+#if defined(_WIN32)
     impl_->render_device.Reset();
     if (impl_->surface.format != DecodedSurfaceFormat::D3d11) return true;
+#else
+    impl_->metal_output = false;
+    if (impl_->surface.format != DecodedSurfaceFormat::VideoToolbox) return true;
+#endif
     av_frame_unref(impl_->sw_frame);
     const auto w=impl_->surface.width, h=impl_->surface.height;
     const bool copied = impl_->retained &&
       av_hwframe_transfer_data(impl_->sw_frame, impl_->retained, 0) >= 0 &&
       impl_->copy_avframe_to_surface(impl_->sw_frame);
     av_frame_free(&impl_->retained);
+#if defined(_WIN32)
     impl_->surface.texture = nullptr;
+#else
+    impl_->surface.pixel_buffer = nullptr;
+#endif
     if (copied && w<=impl_->surface.width && h<=impl_->surface.height) {
       impl_->surface.width=w;
       impl_->surface.height=h;

@@ -28,6 +28,11 @@
 #include "desktop_patch.h"
 #include "video_engine_meter.h"
 
+#if defined(__APPLE__)
+#include <sys/stat.h>
+void run_mac_host_events(const std::atomic<bool> &stop);
+#endif
+
 #if defined(_WIN32)
   #ifndef NOMINMAX
     #define NOMINMAX
@@ -455,7 +460,16 @@ namespace {
                             (interacting || s.cadence.motion());
       capture.may_coalesce = !s.need_anchor && !interacting && !s.cadence.motion() &&
                              s.cadence.may_coalesce(deadline.start);
-      if (!s.capturer.capture_stream_frame(0, s.captured, capture)) continue;
+      if (!s.capturer.capture_stream_frame(0, s.captured, capture)) {
+#if defined(__APPLE__)
+        // Stop Sharing in macOS revokes the current session, including
+        // remote input. Do not reopen ScreenCaptureKit behind that control.
+        if (s.capturer.capture_stopped_by_user() && coord.current_runtime() == runtime &&
+            vibe_server_active_media_session_id(srv) == session)
+          (void) vibe_server_kick_active_client(srv);
+#endif
+        continue;
+      }
       s.copy_bytes_saved += s.captured.avoided_copy_bytes;
       s.reduced_full_damage += s.captured.reduced_full_damage;
       if (s.captured.source_changed) {
@@ -709,7 +723,7 @@ namespace {
         coord.should_retain_session_display(),
         session ? vibe_server_audio_output_mode(srv, session) : 0,
         srv ? vibe_server_retained_audio_output_mode(srv) : 1
-      ));
+      ), session);
       clipboard.attach(srv);
       if (srv != 0U) {
         const std::string cur_dl_dir = backend.os_bridge().download_directory();
@@ -796,6 +810,9 @@ namespace {
 }  // namespace
 
 int main(int argc, char **argv) {
+#if defined(__APPLE__)
+  ::umask(0077);
+#endif
 #if defined(VIBE_HAS_X11)
   extern void initialize_host_x11();
   initialize_host_x11();
@@ -926,7 +943,13 @@ int main(int argc, char **argv) {
     run_media_loop(*backend);
   });
 
+#if defined(__APPLE__)
+  std::thread channels([&] { run_sidechannels(*backend); });
+  run_mac_host_events(g_daemon_stop);
+  channels.join();
+#else
   run_sidechannels(*backend);
+#endif
 
   g_daemon_stop.store(true, std::memory_order_release);
 #if defined(_WIN32)

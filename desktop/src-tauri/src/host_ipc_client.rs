@@ -241,6 +241,10 @@ impl HostIpcClient {
             let mut stream = tokio::net::UnixStream::connect(&self.endpoint_path)
                 .await
                 .map_err(|e| format!("Unix IPC connect failed: {e}"))?;
+            #[cfg(target_os = "macos")]
+            if stream.peer_cred().map_err(|e| e.to_string())?.uid() != my_uid {
+                return Err("IPC peer UID mismatch — refusing connection".to_string());
+            }
             stream.write_all(&out_frame).await.map_err(|e| e.to_string())?;
             let mut hdr = [0u8; 4];
             stream.read_exact(&mut hdr).await.map_err(|e| e.to_string())?;

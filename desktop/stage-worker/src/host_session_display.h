@@ -116,6 +116,9 @@ namespace vibe::host_daemon {
     bool is_virtual() const;
     bool is_exclusive() const;
     bool capture_ready() const;
+#if defined(__APPLE__)
+    uint32_t mac_display_id() const noexcept { return mac_display_id_; }
+#endif
     bool display_scale(int percent, uint32_t output, DisplayScaleSnapshot &state) noexcept {
       return scale_ && scale_->request(percent, output, state);
     }
@@ -133,6 +136,9 @@ namespace vibe::host_daemon {
     bool force_virtual_ = false;
 #if defined(_WIN32)
     std::chrono::steady_clock::time_point retry_private_after_ {};
+#elif defined(__APPLE__)
+    std::chrono::steady_clock::time_point display_refresh_at_ {};
+    uint32_t mac_display_id_ = 0;
 #endif
     // Must be restored before removing a virtual target or resetting its mode.
     std::unique_ptr<HostDisplayScale> scale_;

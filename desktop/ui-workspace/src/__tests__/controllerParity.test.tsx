@@ -33,17 +33,24 @@ describe('controller parity', () => {
     fireEvent.click(screen.getByRole('button',{name:'上一级'}));
     expect(await screen.findByRole('button',{name:/^文档 /})).toBeInTheDocument();
   });
-  it('does not offer Windows display modes on Linux or silently disable an existing privacy request', async () => {
+  it.each([
+    ['linux', '保持 Linux 桌面不变'],
+    ['macos', '共享 Mac 主显示器'],
+  ])('does not offer Windows display modes on %s or silently disable an existing privacy request', async (os, caption) => {
     useWorkbenchStore.setState({activeSection:'controller',deviceSubView:{mode:'none',deviceId:null},settingsTarget:null});
     render(<App />);
     fireEvent.click(await screen.findByRole('button',{name:'设备串流设置 RTX-4090 渲染工作站'}));
     const {fleet,settingsTarget:key,devicePresets} = useWorkbenchStore.getState();
     if (!key) throw new Error('No selected device');
     act(() => useWorkbenchStore.setState({
-      fleet:fleet.map(d=>({...d,os_family:'linux'})),
+      fleet:fleet.map(d=>({...d,os_family:os})),
       devicePresets:{...devicePresets,[key]:{...devicePresets[key],privacyScreen:true,privacyCurtain:false}},
     }));
-    expect(await screen.findByText('保持 Linux 桌面不变')).toBeVisible();
+    expect(await screen.findByText(caption)).toBeVisible();
+    if (os === 'macos') {
+      expect(screen.getByRole('switch',{name:'HDR 高动态范围'})).toBeDisabled();
+      expect(screen.getByRole('switch',{name:'手柄输入'})).toBeDisabled();
+    }
     expect(screen.getByRole('switch',{name:'隐私屏'})).toBeEnabled();
     expect(screen.getByRole('switch',{name:'作为副屏'})).toBeDisabled();
     fireEvent.click(screen.getByRole('switch',{name:'隐私屏'}));

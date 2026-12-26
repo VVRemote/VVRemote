@@ -235,7 +235,9 @@ pub mod tauri_shell {
         _mutex_handle: isize,
         #[cfg(windows)]
         show_event_handle: isize,
-        #[cfg(target_os = "linux")]
+        #[cfg(target_os = "macos")]
+        _owner: std::fs::File,
+        #[cfg(any(target_os = "linux", target_os = "macos"))]
         listener: std::os::unix::net::UnixListener,
     }
 
@@ -295,16 +297,21 @@ pub mod tauri_shell {
         {
             crate::linux_instance::acquire(wake_existing_ui).map(|listener| SessionInstanceGuard { listener })
         }
-        #[cfg(not(any(windows, target_os = "linux")))]
+        #[cfg(target_os = "macos")]
+        {
+            crate::macos_instance::acquire(wake_existing_ui)
+                .map(|(_owner, listener)| SessionInstanceGuard { _owner, listener })
+        }
+        #[cfg(not(any(windows, target_os = "linux", target_os = "macos")))]
         {
             let _ = wake_existing_ui;
             Some(SessionInstanceGuard {})
         }
     }
 
-    #[cfg(target_os = "linux")]
+    #[cfg(any(target_os = "linux", target_os = "macos"))]
     pub type SessionWakeHandle = std::os::unix::net::UnixListener;
-    #[cfg(not(target_os = "linux"))]
+    #[cfg(not(any(target_os = "linux", target_os = "macos")))]
     pub type SessionWakeHandle = isize;
 
     pub fn session_wake_handle(guard: &SessionInstanceGuard) -> Option<SessionWakeHandle> {
@@ -312,11 +319,11 @@ pub mod tauri_shell {
         {
             (guard.show_event_handle != 0).then_some(guard.show_event_handle)
         }
-        #[cfg(target_os = "linux")]
+        #[cfg(any(target_os = "linux", target_os = "macos"))]
         {
             guard.listener.try_clone().ok()
         }
-        #[cfg(not(any(windows, target_os = "linux")))]
+        #[cfg(not(any(windows, target_os = "linux", target_os = "macos")))]
         {
             let _ = guard;
             None
@@ -343,17 +350,21 @@ pub mod tauri_shell {
                 }
             });
         }
-        #[cfg(target_os = "linux")]
+        #[cfg(any(target_os = "linux", target_os = "macos"))]
         std::thread::spawn(move || {
+            #[cfg(target_os = "linux")]
+            use crate::linux_instance::is_local_user;
+            #[cfg(target_os = "macos")]
+            use crate::macos_instance::is_local_user;
             while let Ok((peer, _)) = evt.accept() {
-                if !crate::linux_instance::is_local_user(&peer) { continue; }
+                if !is_local_user(&peer) { continue; }
                 let handle = app.clone();
                 let _ = app.run_on_main_thread(move || {
                     let _ = open_or_focus_lobby_webview(&handle);
                 });
             }
         });
-        #[cfg(not(any(windows, target_os = "linux")))]
+        #[cfg(not(any(windows, target_os = "linux", target_os = "macos")))]
         {
             let _ = (evt, app);
         }

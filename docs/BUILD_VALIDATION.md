@@ -6,12 +6,32 @@
 |---|---|---|
 | Windows 被控端、控制端和工作台 | [Desktop CI](../.github/workflows/ci.yml) | `vv-remote-windows-latest-r…` 中的 NSIS 安装包和 SHA-256 清单 |
 | Linux 桌面端 | [Desktop CI](../.github/workflows/ci.yml) | `vv-remote-ubuntu-latest-r…` 中的 deb、rpm 及 SHA-256 清单 |
+| macOS 15 及以上的 Apple 芯片 Mac | [Apple platforms](../.github/workflows/apple.yml) | `VVRemote-macOS-arm64.zip`，内含使用本地签名的测试应用 |
+| iPadOS 17 及以上的控制端 | [Apple platforms](../.github/workflows/apple.yml) | `VVRemote-iPadOS-unsigned.zip`，真机需要用 Xcode 签名 |
 | Android 正式安装 | [Android APK](../.github/workflows/android-apk.yml) | `vv-remote-signed-v…` 中对应 ABI 的签名 APK |
 | 前端构建检查 | Desktop CI | `vvremote-web-r…`，单独的前端资源 |
 
 正式安装包见 [Releases](https://github.com/VVRemote/VVRemote/releases)。Android 主线构建和正式版使用 `com.github.vvremote.app` 和同一签名，按递增的 versionCode 覆盖更新。只有本地调试版使用独立的 `com.github.vvremote.app.debug`。Java 类命名空间保留上游约定。核对版本、ABI、签名证书和安装包的 SHA-256 后再安装。
 
 以 `internal-` 开头的文件在同次运行的不同任务间传递，保留一天。应等整个平台发布检查通过，再选择上表中的最终产物。主分支保留每个发布系列最近三批，单个手动平台构建只清理其所属系列。
+
+## Apple 平台构建与验证
+
+在 Apple 芯片 Mac 上安装 Xcode、Rust stable、Node.js 24、CMake、Ninja、Protobuf 和 XcodeGen。选中带 iOS SDK 的 Xcode，并在 Xcode 中安装 iOS 模拟器运行时。以下命令在仓库根目录执行。
+
+```sh
+export RUSTUP_TOOLCHAIN=stable
+rustup target add aarch64-apple-ios aarch64-apple-ios-sim
+bash .github/ci/apple_core.sh macos
+bash .github/ci/apple_desktop.sh
+bash .github/ci/apple_core.sh ipad
+bash .github/ci/apple_tablet.sh
+```
+
+- Mac 的工作台、播放器和被控进程一起打包到 `build/apple/VVRemote-macOS-arm64.zip`。开发构建未经过 Developer ID 公证。被控端在当前登录用户下运行。首次使用在被控设置中允许屏幕录制与辅助功能，按系统提示重新打开应用。先用预览确认授权，再连接主显示器。
+- iPad 工程由 [project.yml](../mobile/apple/project.yml) 生成。仅构建真机版时，运行 `apple_core.sh ipad` 后在 `mobile/apple` 下执行 `xcodegen generate`，打开 `VVRemote.xcodeproj`，选择 VVRemote 目标、自己的开发团队与可用的 Bundle ID，选中 iPad 运行。设备版和模拟器链接同一源码的不同静态库。变更 Rust 传输层后重新生成对应平台的库。
+- iPad 使用电脑地址加 PIN 或扫描工作台生成的二维码，支持直接可达的 VSP 主机。已配对主机按公钥识别。测试配对取消、重试、重启后读取钥匙串、被控端手动断开和后台释放按键。跨网测试单独记录，目前 iPad 没有内置 EasyTier 组网管理。
+- 实机互测至少覆盖 Mac 控制 Windows、Windows 或 Android 控制 Mac、iPad 控制 Mac 三组。检查 Retina 黑边与四角、音频和静音恢复、键盘、滚轮、拖放及 macOS 菜单栏停止共享。Mac 被控端仅共享主实体屏。模拟器和无图形设备的构建机不能代替真机检查硬件编解码、权限、色彩和持续帧率。按[性能验收](STREAMING_PERFORMANCE.md)记录数据。
 
 ## 验证顺序
 

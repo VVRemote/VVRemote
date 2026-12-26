@@ -8,6 +8,7 @@ import { Badge, Button, Card, Input, Switch } from '@/components/ui/Primitives';
 import { HostClientsAndAppsPanel } from '@/features/host/HostClientsAndAppsPanel';
 import { HostFilePushCard } from '@/features/host/HostFilePushCard';
 import { HostVirtualAudioDriverCard } from '@/features/host/HostVirtualAudioDriverCard';
+import { MacHostPermissions } from './MacHostPermissions';
 import { VSP_PERM_CLIPBOARD, VSP_PERM_FILE, VSP_PERM_INPUT } from '@/generated/vspConstants';
 import { buildPairingQrCells } from '@/lib/qrMatrixSvg';
 import { hasTauriInternals } from '@/lib/tauriBridge';
@@ -35,6 +36,9 @@ export function HostCenterView() {
   const [copiedKey, setCopiedKey] = useState(false);
   const { controllerPin, setControllerPin, pinNotice, submit, submitting } = useHostPinStatus();
   const [autoStartingDaemon, setAutoStartingDaemon] = useState(false);
+  const mac = hostStatus?.os_family === 'macos';
+  const linux = hostStatus?.os_family === 'linux';
+  const loginOnly = linux || mac;
 
   useEffect(() => {
     if (!hasTauriInternals() || hostStatus?.ipc_connected !== false || !hostStatus?.host_enabled) {
@@ -51,10 +55,10 @@ export function HostCenterView() {
   }, [hostStatus?.ipc_connected, hostStatus?.host_enabled, ensureLocalHostDaemon]);
 
   useEffect(() => {
-    if (hasTauriInternals() && hostStatus?.ipc_connected) {
+    if (hasTauriInternals() && hostStatus?.ipc_connected && !mac) {
       void captureLocalHostPreview();
     }
-  }, [hostStatus?.ipc_connected, captureLocalHostPreview]);
+  }, [hostStatus?.ipc_connected, mac, captureLocalHostPreview]);
 
   useEffect(() => {
     if (!pairingTicket) {
@@ -78,7 +82,6 @@ export function HostCenterView() {
     [pairingTicket],
   );
 
-  const linux = hostStatus?.os_family === 'linux';
   const secureDesktopEnabled = Boolean(
     autostartStatus !== null
       ? autostartStatus.enabled
@@ -279,7 +282,7 @@ export function HostCenterView() {
               <EyeOff className="h-4 w-4 text-vd-muted" />
               <h3 className="font-display text-sm font-semibold text-vd-fg">{tr('host.security')}</h3>
             </div>
-            {hasTauriInternals() && (
+            {hasTauriInternals() && !mac && (
               <Button variant="outline" size="xs" onClick={() => void captureLocalHostPreview()}>
                 <Camera className="h-3 w-3" />{tr('host.refreshPreview')}</Button>
             )}
@@ -296,7 +299,7 @@ export function HostCenterView() {
           )}
 
           <div className="flex flex-col gap-2.5">
-            <div className="flex items-center justify-between gap-3 rounded-[6px] border border-vd-border bg-vd-container p-3">
+            {mac ? <MacHostPermissions /> : <div className="flex items-center justify-between gap-3 rounded-[6px] border border-vd-border bg-vd-container p-3">
               <div className="min-w-0">
                 <span className="block text-[0.8125rem] font-medium text-vd-fg">{tr('host.blank')}</span>
                 <span className="text-xs text-vd-muted">{linux ? tr('host.linuxBlankUnavailable') : tr('host.blankHint')}</span>
@@ -307,26 +310,29 @@ export function HostCenterView() {
                 checked={Boolean(hostStatus?.privacy_curtain_active)}
                 onCheckedChange={(en) => void togglePrivacyCurtain(en)}
               />
-            </div>
+            </div>}
 
             <div className="flex items-center justify-between gap-3 rounded-[6px] border border-vd-border bg-vd-container p-3">
               <div className="min-w-0">
                 <span className="block text-[0.8125rem] font-medium text-vd-fg">
-                  {linux ? tr('host.loginStartup') : tr('host.startupWithLockScreen')}
+                  {loginOnly ? tr('host.loginStartup') : tr('host.startupWithLockScreen')}
                 </span>
-                <span className="text-xs text-vd-muted">{linux ? tr('host.loginStartupHint') : tr('host.lockHint')}</span>
+                <span className="text-xs text-vd-muted">
+                  {mac ? tr('host.macLoginHint') : linux ? tr('host.loginStartupHint') : tr('host.lockHint')}
+                </span>
               </div>
               <Switch
-                ariaLabel={linux ? tr('host.loginStartup') : tr('host.startupWithLockScreen')}
+                ariaLabel={loginOnly ? tr('host.loginStartup') : tr('host.startupWithLockScreen')}
                 checked={secureDesktopEnabled}
                 onCheckedChange={(next) => {
                   void toggleAutostart(next);
-                  if (!linux) void commitScopedConfigPatch({ vsp_allow_winlogon_secure_desktop: next });
+                  if (!loginOnly) void commitScopedConfigPatch({ vsp_allow_winlogon_secure_desktop: next });
                 }}
               />
             </div>
 
-            {linux ? <p className="rounded-md border border-vd-border bg-vd-container p-3 text-xs text-vd-muted">{tr('host.linuxAudio')}</p> : <>
+            {loginOnly ? <p className="rounded-md border border-vd-border bg-vd-container p-3 text-xs text-vd-muted">
+              {mac ? tr('host.macDisplayHint') : tr('host.linuxAudio')}</p> : <>
             <div className="flex flex-wrap items-center justify-between gap-2 rounded-[6px] border border-vd-border bg-vd-container p-3">
               <div className="min-w-0">
                 <span className="block text-[0.8125rem] font-medium text-vd-fg">{tr('host.virtualDisplay')}</span>

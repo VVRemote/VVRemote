@@ -43,6 +43,9 @@ namespace vibe::host_daemon {
 #if defined(_WIN32)
       input.gpu_bgra = source.gpu_bgra;
       if (!input.gpu_bgra) return false;
+#elif defined(__APPLE__)
+      input.apple_pixel = source.apple_pixel;
+      if (!input.apple_pixel) return false;
 #endif
       candidate = std::make_unique<HostVideoEncoder>();
       if (recommendation) candidate->update_bitrate_kbps(recommendation);

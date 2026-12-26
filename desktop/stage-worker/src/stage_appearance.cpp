@@ -1,4 +1,5 @@
 #include "stage_appearance.h"
+#include "stage_metal_presenter.h"
 #include "ui_messages.h"
 
 #if defined(VV_WITH_DESKTOP_SETTINGS)
@@ -20,6 +21,8 @@ namespace vibe::stage {
           L"AppsUseLightTheme", RRF_RT_REG_DWORD, nullptr, &value, &size) == ERROR_SUCCESS) {
       return value ? HudThemeMode::Light : HudThemeMode::Dark;
     }
+#elif defined(__APPLE__) && defined(VIBE_HAS_SDL2) && defined(VIBE_HAS_FFMPEG)
+    return mac_dark_appearance() ? HudThemeMode::Dark : HudThemeMode::Light;
 #elif defined(VV_WITH_DESKTOP_SETTINGS)
     // Respect an explicit GTK override. Minimal X11 sessions may not have
     // the desktop interface schema installed, so look it up before use.

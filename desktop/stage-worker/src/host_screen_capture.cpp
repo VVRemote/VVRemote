@@ -22,6 +22,8 @@
   #include <d3d11.h>
   #include <dxgi1_6.h>
   #include <wrl/client.h>
+#elif defined(__APPLE__)
+  #include "host_apple_capture.h"
 #elif defined(VIBE_HAS_X11)
   #include <X11/Xlib.h>
   #include <X11/Xutil.h>
@@ -84,7 +86,10 @@ namespace vibe::host_daemon {
     std::wstring device_name;
     uint32_t synthetic_tick = 0;
     std::string backend_label = "initializing";
-
+#if defined(__APPLE__)
+    AppleScreenCapture apple;
+    uint32_t display_id = 0;
+#endif
 
 #if defined(_WIN32)
     Microsoft::WRL::ComPtr<ID3D11Device> d3d_dev;
@@ -691,6 +696,17 @@ namespace vibe::host_daemon {
   HostScreenCapturer::HostScreenCapturer() : impl_(std::make_unique<Impl>()) {}
   HostScreenCapturer::~HostScreenCapturer() = default;
 
+#if defined(__APPLE__)
+  bool HostScreenCapturer::capture_stopped_by_user() const noexcept {
+    return impl_->apple.user_stopped();
+  }
+
+  bool HostScreenCapturer::self_test_frame(CapturedDesktopFrame &out) {
+    render_synthetic_fallback_bgra(0, out);
+    return true;
+  }
+#endif
+
   std::string HostScreenCapturer::active_backend_name() const {
     return impl_->backend_label;
   }
@@ -702,6 +718,8 @@ namespace vibe::host_daemon {
     if (w > 0 && h > 0) {
       return {static_cast<uint32_t>(w), static_cast<uint32_t>(h)};
     }
+#elif defined(__APPLE__)
+    return AppleScreenCapture::extent();
 #elif defined(VIBE_HAS_X11)
     if (Display *dpy = XOpenDisplay(nullptr); dpy != nullptr) {
       const int scr = DefaultScreen(dpy);
@@ -724,6 +742,10 @@ namespace vibe::host_daemon {
     if (!ok) {
       ok = impl_->capture_win32_gdi(out_frame);
     }
+#elif defined(__APPLE__)
+    ok = !display_index && AppleScreenCapture::preview(out_frame);
+    if (!ok) return false;
+    impl_->backend_label = out_frame.backend_name;
 #elif defined(VIBE_HAS_X11)
     (void) display_index;
     ok = impl_->capture_x11(out_frame);
@@ -742,11 +764,16 @@ namespace vibe::host_daemon {
     impl_ = std::make_unique<Impl>();
     impl_->viewport = display.viewport();
     impl_->device_name = display.device();
+#if defined(__APPLE__)
+    impl_->display_id = display.mac_display_id();
+#endif
   }
 
   void *HostScreenCapturer::frame_ready_event() const noexcept {
 #if defined(_WIN32)
     if (!impl_->duplicate_wake) return impl_->wgc.ready_event();
+#elif defined(__APPLE__)
+    return impl_->apple.frame_ready_event();
 #endif
     return nullptr;
   }
@@ -764,6 +791,8 @@ namespace vibe::host_daemon {
 #if defined(_WIN32)
     if (impl_->gpu_cache && impl_->desktop == DesktopState::Ordinary) impl_->reuse.committed();
     else impl_->reuse.forget();
+#elif defined(__APPLE__)
+    impl_->apple.committed();
 #elif defined(VIBE_HAS_X11)
     impl_->pending_change = false;
 #endif
@@ -785,6 +814,8 @@ namespace vibe::host_daemon {
 #if defined(_WIN32)
     return impl_->have_snapshot && frame.gpu_bgra && impl_->gpu_cache.Get() == frame.gpu_bgra &&
            impl_->desktop == DesktopState::Ordinary;
+#elif defined(__APPLE__)
+    return frame.apple_pixel && impl_->apple.can_publish();
 #else
     (void)frame;
     return false;
@@ -860,6 +891,12 @@ namespace vibe::host_daemon {
     out.source_changed = std::exchange(c.pending_reset, false);
     out.capture_dur_us = static_cast<uint32_t>(now_steady_us() - start);
     return true;
+#elif defined(__APPLE__)
+    const auto start = now_steady_us();
+    if (display_index || !impl_->apple.capture(impl_->display_id, impl_->viewport, options, out)) return false;
+    impl_->backend_label = out.backend_name;
+    out.capture_dur_us = static_cast<uint32_t>(now_steady_us() - start);
+    return true;
 #elif defined(VIBE_HAS_X11)
     (void)display_index;
     const auto start = now_steady_us();
@@ -878,6 +915,9 @@ namespace vibe::host_daemon {
     const auto state = Impl::current_desktop();
     return frame.system_desktop ? (allow_system && state == DesktopState::System)
                                 : state == DesktopState::Ordinary;
+#elif defined(__APPLE__)
+    (void)frame; (void)allow_system;
+    return impl_->apple.can_publish();
 #else
     (void)frame;
     (void)allow_system;

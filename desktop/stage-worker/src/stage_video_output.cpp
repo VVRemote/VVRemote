@@ -1,6 +1,6 @@
 #include "stage_video_output.h"
 #include "cursor_resample.h"
-#include "fixed_center.h"
+#include "stage_video_projection.h"
 #include <cmath>
 
 #if defined(VIBE_HAS_SDL2)
@@ -14,7 +14,7 @@
 
 namespace vibe::stage {
   bool StageVideoOutput::native() const noexcept {
-#if defined(_WIN32) && defined(VIBE_HAS_FFMPEG)
+#if (defined(_WIN32) || defined(__APPLE__)) && defined(VIBE_HAS_FFMPEG)
     return native_ != nullptr;
 #else
     return false;
@@ -52,6 +52,16 @@ namespace vibe::stage {
       }
       native_.reset();
     }
+#elif defined(__APPLE__) && defined(VIBE_HAS_FFMPEG)
+    (void)video_width; (void)video_height;
+    native_ = std::make_unique<MetalPresenter>();
+    if (native_->open(window)) {
+      decoder.set_metal_output(true);
+      hud_ready_ = true;
+      return true;
+    }
+    native_.reset();
+    decoder.set_metal_output(false);
 #else
     (void)decoder;
     (void)video_width;
@@ -61,6 +71,13 @@ namespace vibe::stage {
   }
 
   void StageVideoOutput::close() {
+#if defined(__APPLE__) && defined(VIBE_HAS_FFMPEG)
+    // The native presenter owns both ImGui backends on macOS.
+    if (native_) {
+      native_.reset();
+      hud_ready_ = false;
+    }
+#endif
     if (hud_ready_) {
 #if defined(_WIN32) && defined(VIBE_HAS_FFMPEG)
       if (native_) ImGui_ImplDX11_Shutdown();
@@ -88,6 +105,9 @@ namespace vibe::stage {
   }
 
   void StageVideoOutput::new_hud_frame() {
+#if defined(__APPLE__) && defined(VIBE_HAS_FFMPEG)
+    if (native_) return native_->new_hud_frame();
+#endif
 #if defined(_WIN32) && defined(VIBE_HAS_FFMPEG)
     if (native_) ImGui_ImplDX11_NewFrame();
     else
@@ -97,6 +117,9 @@ namespace vibe::stage {
   }
 
   void StageVideoOutput::draw_hud() {
+#if defined(__APPLE__) && defined(VIBE_HAS_FFMPEG)
+    if (native_) return native_->draw_hud();
+#endif
 #if defined(_WIN32) && defined(VIBE_HAS_FFMPEG)
     if (native_) ImGui_ImplDX11_RenderDrawData(ImGui::GetDrawData());
     else
@@ -154,6 +177,8 @@ namespace vibe::stage {
       native_->context()->UpdateSubresource(slot.gpu.Get(), 0, nullptr, pixels, w*4U, 0);
       return true;
     }
+#elif defined(__APPLE__) && defined(VIBE_HAS_FFMPEG)
+    if (native_) return native_->upload_overlay(slot.metal, pixels, w, h);
 #endif
     if (!slot.texture || resized) {
       if (slot.texture) SDL_DestroyTexture(slot.texture);
@@ -201,6 +226,8 @@ namespace vibe::stage {
     auto id = reinterpret_cast<uintptr_t>(cursor_.texture);
 #if defined(_WIN32) && defined(VIBE_HAS_FFMPEG)
     if (native_) id = reinterpret_cast<uintptr_t>(cursor_.srv.Get());
+#elif defined(__APPLE__) && defined(VIBE_HAS_FFMPEG)
+    if (native_) id = reinterpret_cast<uintptr_t>(cursor_.metal.get());
 #endif
     if (!id) return false;
     x = std::round(x*sx)/sx;
@@ -216,6 +243,8 @@ namespace vibe::stage {
       auto id = reinterpret_cast<uintptr_t>(slot.texture);
 #if defined(_WIN32) && defined(VIBE_HAS_FFMPEG)
       if (native_) id = reinterpret_cast<uintptr_t>(slot.srv.Get());
+#elif defined(__APPLE__) && defined(VIBE_HAS_FFMPEG)
+      if (native_) id = reinterpret_cast<uintptr_t>(slot.metal.get());
 #endif
       if (!id) continue;
       const auto pos = [&](size_t idx) {
@@ -254,29 +283,10 @@ namespace vibe::stage {
     // The SDL fallback uses a cached, piecewise-linear inverse. The full
     // central rectangle is one cell, with uniform 1:1 texture coordinates.
     if (mesh_w_ != s.logical_width || mesh_h_ != s.logical_height || !SDL_RectEquals(&mesh_dst_,&dst)) {
-      constexpr int segments=64, n=2*segments+2;
-      mesh_.resize(n*n);
-      indices_.clear();
-      indices_.reserve(6*(n-1)*(n-1));
-      const auto build_axis=[](unsigned size,int offset,int extent) {
-        std::array<SDL_FPoint,n> line {};
-        const video::FixedAxis axis {size};
-        for (int i=0; i<n; ++i) {
-          const double z=double(std::min(i,n-1-i))*axis.margin()/(2*segments);
-          const double t=i<=segments ? z : axis.coded()-z;
-          line[i]={float(offset+extent*axis.expand(t)/size),float(t/axis.coded())};
-        }
-        return line;
-      };
-      const auto cols=build_axis(s.logical_width,dst.x,dst.w);
-      const auto rows=build_axis(s.logical_height,dst.y,dst.h);
-      for (int j=0; j<n; ++j) {
-        for (int i=0; i<n; ++i) {
-          int k=j*n+i;
-          mesh_[k]={{cols[i].x,rows[j].x},{255,255,255,255},{cols[i].y,rows[j].y}};
-          if (i+1<n && j+1<n) indices_.insert(indices_.end(),{k,k+1,k+n,k+n,k+1,k+n+1});
-        }
-      }
+      build_inverse_grid(s.logical_width,s.logical_height,mesh_,indices_,[&](InversePoint x, InversePoint y) {
+        return SDL_Vertex{{dst.x + dst.w*x.position, dst.y + dst.h*y.position},
+                          {255,255,255,255},{x.texel,y.texel}};
+      });
       mesh_w_=s.logical_width;
       mesh_h_=s.logical_height;
       mesh_dst_=dst;
@@ -286,11 +296,15 @@ namespace vibe::stage {
 
   StageVideoOutput::Result StageVideoOutput::draw(StageFfmpegVideoDecoder &decoder,
       const DecodedVideoSurface *surface, bool fresh, const SDL_Rect &dst) {
-#if defined(_WIN32) && defined(VIBE_HAS_FFMPEG)
+#if (defined(_WIN32) || defined(__APPLE__)) && defined(VIBE_HAS_FFMPEG)
     if (native_) {
+#if defined(__APPLE__)
+      const auto result = native_->draw(surface,dst,{moves_.data(),move_count_});
+#else
       const auto result = native_->draw(surface,{moves_.data(),move_count_});
-      if (result == D3D11Presenter::Result::Ready) return Result::Ready;
-      if (result == D3D11Presenter::Result::Busy) return Result::Busy;
+#endif
+      if (result == decltype(result)::Ready) return Result::Ready;
+      if (result == decltype(result)::Busy) return Result::Busy;
       // A software decoder, unsupported output format or driver reset may
       // require CPU surfaces. Unbind the first swap chain before SDL takes over.
       close();
@@ -299,6 +313,15 @@ namespace vibe::stage {
     }
 #else
     (void)decoder;
+#endif
+#if defined(__APPLE__)
+    // SDL video and ImGui geometry both use points, even when the software
+    // fallback renderer backs them with twice as many pixels.
+    int w=0, h=0, pw=0, ph=0;
+    SDL_GetWindowSize(window_, &w, &h);
+    if (w<=0 || h<=0 || SDL_GetRendererOutputSize(renderer_,&pw,&ph) != 0 || pw<=0 || ph<=0)
+      return Result::Busy;
+    SDL_RenderSetScale(renderer_,float(pw)/w,float(ph)/h);
 #endif
     if (surface && fresh && !upload(*surface)) return Result::Failed;
     SDL_SetRenderDrawColor(renderer_, 11, 14, 19, 255);
@@ -334,11 +357,12 @@ namespace vibe::stage {
   StageVideoOutput::Result StageVideoOutput::present(
     const video::FrameDeadline *deadline, video::FrameDeadline::Time &admission
   ) {
-#if defined(_WIN32) && defined(VIBE_HAS_FFMPEG)
+#if (defined(_WIN32) || defined(__APPLE__)) && defined(VIBE_HAS_FFMPEG)
     if (native_) {
-      switch (native_->present(deadline, admission)) {
-        case D3D11Presenter::Result::Ready: confirm_patch(); return Result::Ready;
-        case D3D11Presenter::Result::Failed: return Result::Failed;
+      const auto result = native_->present(deadline, admission);
+      switch (result) {
+        case decltype(result)::Ready: confirm_patch(); return Result::Ready;
+        case decltype(result)::Failed: return Result::Failed;
         default: return Result::Busy;
       }
     }

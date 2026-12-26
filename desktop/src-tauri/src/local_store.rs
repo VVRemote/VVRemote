@@ -89,7 +89,11 @@ pub fn default_os_app_config_dir() -> PathBuf {
             return PathBuf::from(appdata).join("VVRemote");
         }
     }
-    #[cfg(not(windows))]
+    #[cfg(target_os = "macos")]
+    if let Some(home) = std::env::var_os("HOME").filter(|path| Path::new(path).is_absolute()) {
+        return PathBuf::from(home).join("Library/Application Support/VVRemote");
+    }
+    #[cfg(not(any(windows, target_os = "macos")))]
     {
         if let Ok(xdg) = std::env::var("XDG_CONFIG_HOME")
             && !xdg.trim().is_empty()
@@ -169,6 +173,9 @@ impl LocalDesktopStore {
         let id_path = config_dir.join("controller_identity.json");
         let fleet_path = config_dir.join("saved_fleet.json");
         let default_dl = default_os_downloads_dir();
+        // On Mac the transfer itself creates this directory. Avoid triggering
+        // Files and Folders consent merely by opening the workbench.
+        #[cfg(not(target_os = "macos"))]
         let _ = fs::create_dir_all(&default_dl);
 
         let display_name = detect_controller_hostname();

@@ -10,7 +10,7 @@ type RouteTierTab = 'lan' | 'p2p' | 'relay';
 
 export function ControllerSettingsCard() {
   const {
-    fleet, streamPreset, devicePresets, deviceCapabilities, settingsTarget, settingsError,
+    fleet, hostStatus, streamPreset, devicePresets, deviceCapabilities, settingsTarget, settingsError,
     editControllerSettings, updateStreamPreset, resetStreamPresetDefaults,
   } = useWorkbenchStore();
   const [confirm, setConfirm] = useState(false);
@@ -19,7 +19,9 @@ export function ControllerSettingsCard() {
   const current = settingsTarget ? devicePresets[settingsTarget] : streamPreset;
   if (!current) return null;
   const selected = hosts.find((pc) => pc.ed25519_pubkey_hex.toLowerCase() === settingsTarget);
-  const limited = selected?.os_family?.toLowerCase() === 'linux';
+  const mac = selected?.os_family?.toLowerCase() === 'macos';
+  const macSdr = mac || hostStatus?.os_family === 'macos';
+  const limited = mac || selected?.os_family?.toLowerCase() === 'linux';
   const resetText = settingsTarget ? tr('stream.applyDefaults') : tr('stream.resetDefaults');
 
   const deviceLiveTier: RouteTierTab | null = !selected
@@ -212,7 +214,7 @@ export function ControllerSettingsCard() {
       </div>
       <div className="flex flex-wrap items-center justify-between gap-2">
         <span className="text-[0.8125rem] text-vd-fg">{tr('stream.displayMode')}</span>
-        {limited ? <Badge tone="sky">{tr('stream.keepLinux')}</Badge> :
+        {limited ? <Badge tone="sky">{mac ? tr('stream.keepMac') : tr('stream.keepLinux')}</Badge> :
         current.privacyScreen ? <Badge tone="sky">{tr('stream.exclusivePrivacy')}</Badge> : current.asSecondary ? <Badge tone="sky">{tr('stream.secondScreen')}</Badge> : (
           <SelectField ariaLabel={tr('stream.displayMode')} value={current.displayMode}
             onChange={(v) => updateStreamPreset({ displayMode: v as StreamPresetState['displayMode'] })}
@@ -266,11 +268,13 @@ export function ControllerSettingsCard() {
         {toggle('stretchToFit', tr('stream.stretch'), tr('stream.stretchDescription'))}
         {toggle('renderCursor', tr('stream.localCursor'), tr('stream.localCursorDescription'))}
         {toggle('directTouch', tr('stream.touch'), tr('stream.touchDescription'))}
-        {toggle('gamepadInput', tr('stream.gamepad'), tr('stream.gamepadDescription'))}
+        {toggle('gamepadInput', tr('stream.gamepad'), mac ? tr('stream.notSupported') : tr('stream.gamepadDescription'),
+          mac, mac ? false : undefined)}
         {toggle('showStats', tr('stream.stats'), tr('stream.statsDescription'))}
         {toggle('streamWarnings', tr('stream.warnings'), tr('stream.warningsDescription'))}
         {toggle('autoSyncClipboard', tr('stream.clipboard'), tr('stream.clipboardDescription'))}
-        {toggle('enableHdr10', tr('stream.hdr'), tr('stream.hdrDescription'), current.codec === 'h264')}
+        {toggle('enableHdr10', tr('stream.hdr'), macSdr ? tr('stream.notSupported') : tr('stream.hdrDescription'),
+          macSdr || current.codec === 'h264', macSdr ? false : undefined)}
         {toggle('enableDuplexMic', tr('stream.microphone'), tr('stream.microphoneDescription'))}
         {toggle('dragDropTransfer', tr('stream.dragFiles'), tr('stream.dragFilesDescription'))}
       </div>

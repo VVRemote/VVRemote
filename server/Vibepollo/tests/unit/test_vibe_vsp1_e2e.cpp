@@ -310,9 +310,21 @@ int main() {
     int8_t rx_ltr = -1;
     std::vector<uint8_t> rx_buf(8192);
     std::ptrdiff_t got = 0;
-    for (int i = 0; i < 40 && rx_fid != 101; ++i) {
+    // Use the same event as the player. At 120 Hz a decoder-ready frame
+    // expires after 25 ms, so coarse scheduler sleeps can miss it entirely.
+    const auto deadline = std::chrono::steady_clock::now() + 200ms;
+    do {
       got = vibe_client_pop_video_frame(client_session, &rx_track, &rx_fid, &rx_flags, &rx_ltr, rx_buf.data(), rx_buf.size());
-      if (got <= 0) std::this_thread::sleep_for(5ms);
+      if (got < 0 || (got > 0 && rx_fid == 101)) break;
+      if (!got && vibe_client_wait_video(client_session, 5) < 0) break;
+    } while (std::chrono::steady_clock::now() < deadline);
+    if (got != static_cast<std::ptrdiff_t>(big_frame.size()) || rx_fid != 101) {
+      VibeDeliveryMetrics delivery {};
+      VibeCE2eDiagnostic timing {};
+      (void) vibe_client_live_delivery(client_session, &timing, &delivery);
+      std::cerr << "Video delivery failed, bytes=" << got << " last=" << rx_fid
+                << " drops=" << delivery.receive_drops << " repairs=" << delivery.stale_repairs
+                << " max_queue_us=" << delivery.max_queue_us << '\n';
     }
     assert(got == static_cast<std::ptrdiff_t>(big_frame.size()));
     assert(rx_track == 0 && rx_fid == 101 && rx_ltr >= 0 && std::memcmp(rx_buf.data(), big_frame.data(), big_frame.size()) == 0);
@@ -615,7 +627,7 @@ int main() {
     std::ptrdiff_t wake_len = 0;
     for (int iter = 0; iter < 40 && wake_len <= 0; ++iter) {
       wake_len = vibe_client_pop_video_frame(sess2, &wake_tid, &wake_fid, &wake_flags, &wake_ltr, wake_buf, sizeof(wake_buf));
-      if (wake_len <= 0) std::this_thread::sleep_for(5ms);
+      if (wake_len < 0 || (wake_len == 0 && vibe_client_wait_video(sess2, 5) < 0)) break;
     }
     assert(wake_len == static_cast<std::ptrdiff_t>(sizeof(sample_nal)));
     assert((wake_flags & VSP_VIDEO_FLAG_DESKTOP_IDLE_WAKE) != 0U);
@@ -903,6 +915,11 @@ int main() {
   vibe_client_close(client_session);
   vibe_identity_destroy(client_id);
   server.stop();
+  // Part 8 starts the real host pipe. Match the daemon shutdown order
+  // while Rust's thread-local runtime is still available to its FFI.
+  auto &mesh = vibe::easytier::EasyTierHostRuntime::instance();
+  mesh.stop();
+  assert(mesh.active_pipe_handle() == 0 && !mesh.snapshot().running);
 
   std::cout << "[PASS] Vibepollo C++23 VSP/1 v1.2 Phase-2 Full-Stack Test: [P0-1] Anti-Same-UID SDDL + "
                "VSP_PERM_ADMIN Gate, [P1-2] Explicit VSP_MIC_FLAG_CODEC_G711_VM (0x10) vs 164B Opus Collision, "
