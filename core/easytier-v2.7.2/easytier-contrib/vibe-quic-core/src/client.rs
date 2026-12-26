@@ -103,6 +103,7 @@ pub struct VibeQuicClient {
     pub(crate) uplink_tw_seq: CachePadded<AtomicU32>,
     pub(crate) feedback_seq_counter: Arc<AtomicU32>,
     pub(crate) key_edge_rings: CachePadded<Mutex<HashMap<u8, RollingKeyEdgeRing>>>,
+    pub(crate) input_dispatch: crate::input_dispatch::InputDispatch,
     pub(crate) keyboard: crate::keyboard_stream::KeyboardSender,
     pub(crate) persistent_ctrl_bi:
         Arc<tokio::sync::Mutex<Option<(quinn::SendStream, quinn::RecvStream)>>>,
@@ -131,7 +132,17 @@ impl VibeQuicClient {
         if constant_time_eq_32(&client_identity.ed25519_pubkey, &pinned_server_ed25519) {
             return Err(VibeError::SelfLoopbackForbidden.to_string());
         }
-        let (outbound, via_socks5) = route.socket(hybrid_socket, server_addr, false).await?;
+        route.validate()?;
+        let target = crate::peer_rendezvous::before_connect(
+            &hybrid_socket, server_addr, client_identity, pinned_server_ed25519, route, alpn,
+        ).await?;
+        // A Direct route would bind a fresh socket here and lose the verified NAT mapping.
+        let socket_route = if target != server_addr {
+            crate::controller_route::ControllerRoute::System
+        } else { route };
+        let server_addr = target;
+        let started=std::time::Instant::now();
+        let (outbound, via_socks5) = socket_route.socket(hybrid_socket.clone(), server_addr, false).await?;
 
         let verifier = Arc::new(
             PinnedServerCertVerifier::new_pinned_ed25519(pinned_server_ed25519)
@@ -193,6 +204,7 @@ impl VibeQuicClient {
                 }
             })?;
 
+        hybrid_socket.startup.connected(started);
         Ok((endpoint, connection, pacing, via_socks5))
     }
 
@@ -359,7 +371,7 @@ impl VibeQuicClient {
         let (endpoint, connection, pacing, via_socks5) = match primary_res {
             Ok(tuple) => tuple,
             Err(primary_err)
-                if !tun_candidates.is_empty() && !primary_err.contains("(-409)") =>
+                if !tun_candidates.is_empty() && !primary_err.contains("(-409)") && !primary_err.contains("(-403)") =>
             {
                 let mut fallback_ok = None;
                 for peer_id in tun_candidates {
@@ -400,6 +412,8 @@ impl VibeQuicClient {
             Err(e) => return Err(e),
         };
 
+        // Peer RPC can establish a native route before the first QUIC packet.
+        // Keep the overlay peer as a future handover target but report the actual path.
         let (init_tunnel_peer_id, init_ep) =
             if let Some((ula_peer, ula_ep)) = decode_stateless_tunnel_ula(server_addr) {
                 hybrid_socket.set_tunnel_epoch(ula_ep);
@@ -413,6 +427,9 @@ impl VibeQuicClient {
                 (0, 1)
             };
 
+        if init_tunnel_peer_id != 0 && let Some(actual) = hybrid_socket.active_client_physical_peer() {
+            server_addr = actual;
+        }
         let boot_mono = Instant::now();
         let enable_raw_shard_tap = Arc::new(AtomicBool::new(false));
         let reassembler = Arc::new(Mutex::new(VideoFrameReassembler::new_for_client_queue()));
@@ -537,6 +554,7 @@ impl VibeQuicClient {
             endpoint,
             hybrid_socket,
             logical_server_addr: server_addr,
+            input_dispatch: Default::default(),
             keyboard: crate::keyboard_stream::KeyboardSender::new(connection.clone()),
             connection,
             pacing_handle: pacing,

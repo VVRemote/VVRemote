@@ -15,9 +15,9 @@ static ANDROID_ACTIVE_NET_HANDLE: AtomicU64 = AtomicU64::new(0);
 /// bypassing `tun0` VPN default-route hijacking without requiring root or `CAP_NET_RAW`.
 #[inline]
 pub fn set_android_active_network_handle(raw_net_handle: u64) {
-    if raw_net_handle != 0 {
-        ANDROID_ACTIVE_NET_HANDLE.store(raw_net_handle, Ordering::Release);
-    }
+    // A route refresh clears a detached Android network until the session
+    // handover publishes the new handle. Existing sockets remain untouched.
+    ANDROID_ACTIVE_NET_HANDLE.store(raw_net_handle, Ordering::Release);
 }
 
 #[cfg(target_os = "android")]

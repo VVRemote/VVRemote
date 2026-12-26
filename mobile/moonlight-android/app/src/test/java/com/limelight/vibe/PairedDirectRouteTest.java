@@ -1,6 +1,10 @@
 package com.limelight.vibe;
 
+import android.content.Context;
+import androidx.test.core.app.ApplicationProvider;
 import com.limelight.TestLogSuppressor;
+import com.limelight.easytier.EasyTierConfig;
+import com.limelight.easytier.EasyTierController;
 import com.limelight.shadows.ShadowMoonBridge;
 
 import org.junit.After;
@@ -9,6 +13,7 @@ import org.junit.Test;
 import org.junit.runner.RunWith;
 import org.robolectric.RobolectricTestRunner;
 import org.robolectric.annotation.Config;
+import org.robolectric.util.ReflectionHelpers;
 
 import java.util.Collections;
 import java.util.concurrent.atomic.AtomicReference;
@@ -40,6 +45,32 @@ public class PairedDirectRouteTest {
         assertEquals(LOCAL + "#ed25519=" + KEY, probe.get());
         assertEquals(LOCAL, selected);
         assertEquals(LOCAL, paths.resolveHandoverEndpoint(null, racer, MESH));
+    }
+
+    @Test public void directOnlyReconnectRevokesPreviousSessionGrant() {
+        Context app = ApplicationProvider.getApplicationContext();
+        // Each Robolectric application has its own preferences but can inherit the previous singleton.
+        EasyTierController previous = ReflectionHelpers.getStaticField(EasyTierController.class, "instance");
+        ReflectionHelpers.setStaticField(EasyTierController.class, "instance", null);
+        var prefs = app.getSharedPreferences(EasyTierConfig.PREFS_NAME, Context.MODE_PRIVATE);
+        prefs.edit().clear().putBoolean(EasyTierConfig.KEY_ENABLED, true)
+                .putString(EasyTierConfig.KEY_NETWORK_NAME, "local-fixture")
+                .putBoolean(EasyTierConfig.KEY_STRICT_P2P_ONLY, true).apply();
+        EasyTierConfig.invalidateCache();
+        var paths = new VibeDirectPathBootstrapper();
+        try {
+            assertTrue(EasyTierController.getInstance(app).getConfig().strictP2pOnly);
+            paths.rememberGrant(true);
+            assertFalse(VibeDirectPathBootstrapper.relayEligible(app));
+            assertEquals("{}", paths.prepareLaunch(app, MESH, "{}"));
+            assertEquals("{}", paths.prepareLaunch(app, MESH, "{\"allowSingleSessionRelay\":true}"));
+            assertFalse(paths.relayGranted());
+        } finally {
+            paths.close();
+            ReflectionHelpers.setStaticField(EasyTierController.class, "instance", previous);
+            prefs.edit().clear().apply();
+            EasyTierConfig.invalidateCache();
+        }
     }
 
     @Test public void pairedProbePreservesExplicitIpv6Port() {

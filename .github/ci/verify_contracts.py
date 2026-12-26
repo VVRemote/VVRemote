@@ -47,6 +47,11 @@ for folder in ["desktop", ".github"]:
 ts = (root / "desktop/ui-workspace/src/generated/vspConstants.ts").read_text(encoding="utf-8")
 cpp_ffi = (root / "server/Vibepollo/src/vibe_quic/vibe_quic_ffi.h").read_text(encoding="utf-8")
 cpp_pol = (root / "server/Vibepollo/src/vsp_network_policy.h").read_text(encoding="utf-8")
+# The official shared node is a single public endpoint, never a room/credential.
+seed = (root / "core/easytier-v2.7.2/easytier-contrib/vv_mesh_seed.inc").read_text(encoding="utf-8").strip()
+assert re.fullmatch(r'"udp://[a-z0-9.-]+:11010"', seed), "Invalid VV Remote mesh seed"
+assert f"DEFAULT_EASYTIER_BOOTSTRAP_PEER = '{seed[1:-1]}' as const" in ts
+assert "vv_mesh_seed.inc" in cpp_pol and "vv_mesh_seed.inc" in (root / "mobile/moonlight-android/app/build.gradle").read_text(encoding="utf-8")
 assert "DEFAULT_VSP_QUIC_PORT = 47999" in ts and "47999U" in cpp_pol
 assert "WEAK_NET_MIGRATION_PROBE_BYTES = 376" in ts and "376U" in cpp_pol
 assert "VSP_CONNECT_ERR_SECURITY_PIN_REJECTED = -403" in ts and "-403" in cpp_ffi

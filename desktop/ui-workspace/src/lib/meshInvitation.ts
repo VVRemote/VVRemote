@@ -81,8 +81,19 @@ export async function pairMeshInvitation(get: () => WorkbenchStore, raw: string,
   const patch: Record<string, unknown> = {
     easytier_enabled: true, easytier_network_name: room, easytier_network_secret: secret, easytier_peers: peers,
   };
+  // An invitation only shares access to the mesh. It cannot grant relay
+  // rights, even if a previous room used one of the same server addresses.
+  const existing = get().hostConfig;
+  if (existing.easytier_peers !== peers || existing.easytier_network_name !== room ||
+      existing.easytier_network_secret !== secret) {
+    if (existing.easytier_server_relay_rules != null) patch.easytier_server_relay_rules = {};
+    if (existing.easytier_enable_relay != null) patch.easytier_enable_relay = false;
+    if (existing.easytier_p2p_only != null) patch.easytier_p2p_only = true;
+  }
   const keys = Object.keys(patch);
-  const matches = () => keys.every(k => get().hostConfig[k] === patch[k]);
+  const matches = () => keys.every(k => k === 'easytier_server_relay_rules'
+    ? get().hostConfig[k] != null && Object.keys(get().hostConfig[k] as object).length === 0
+    : get().hostConfig[k] === patch[k]);
   const previous = Object.fromEntries(keys.map(k => [k, get().hostConfig[k] ?? (k === 'easytier_enabled' ? false : '')]));
   if (keys.some(k => k in get().dirtyConfigPatch)) return failed();
   const change = !matches();

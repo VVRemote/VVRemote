@@ -449,6 +449,31 @@ fn test_ula_tunnel_peer_id_auto_extract_and_all_ssot_c_abi_exports() {
     assert_eq!(wheel_events.iter().map(|(w, _)| *w as i32).sum::<i32>(), 120);
     assert!(SERVERS.get(&srv_h).is_some());
 
+    // Reproduce a route change holding the control-stream lock while an
+    // Android FocusEvent requests input release. UI delivery cannot wait for it.
+    let stalled = cli_arc.persistent_ctrl_bi.blocking_lock();
+    let (done, result) = std::sync::mpsc::channel();
+    let worker = std::thread::spawn(move || {
+        let cancel=VibeCTouchContact { tool_type: 1, phase: 8, ..Default::default() };
+        let touch = VibeCTouchFrameInfo {track_id:2,frame_seq:902,contact_count:1,..Default::default()};
+        assert_eq!(unsafe{vibe_client_send_touch_frame(cli_h,&touch,&cancel,1)},0);
+        let status=crate::ffi_vsp_ext::vibe_client_send_key_all_up_sync(cli_h, 1, 56);
+        let _=done.send(status);
+    });
+    let ui_returned = result.recv_timeout(Duration::from_millis(200));
+    drop(stalled);
+    worker.join().unwrap();
+    assert_eq!(ui_returned,Ok(0),"focus loss waited for the stalled control stream");
+    let deadline=std::time::Instant::now()+Duration::from_secs(2);
+    let host=crate::get_server(srv_h).unwrap();
+    let (mut up,mut cancel)=(false,false);
+    while !(up && cancel) && std::time::Instant::now()<deadline {
+        up |= host.pop_latest_key_sync().is_some_and(|m|m.all_keys_up && m.sync_seq==56);
+        cancel |= host.pop_latest_touch_frame().is_some_and(|f|f.frame_seq==902 && f.contacts[0].phase==8);
+        std::thread::sleep(Duration::from_millis(2));
+    }
+    assert!(up && cancel);
+
     vibe_client_close(cli_h);
     vibe_server_stop(srv_h);
     vibe_identity_destroy(cli_id_h);

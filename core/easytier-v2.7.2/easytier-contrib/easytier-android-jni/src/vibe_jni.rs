@@ -418,6 +418,19 @@ pub extern "system" fn Java_com_limelight_vibe_VibeQuicNativeBridge_nativeActive
 }
 
 #[unsafe(no_mangle)]
+pub extern "system" fn Java_com_limelight_vibe_VibeQuicNativeBridge_nativePrewarmMesh(
+    mut env: JNIEnv, _class: JClass, endpoint: JString, pinned: JString,
+) -> jint {
+    catch_unwind(AssertUnwindSafe(|| {
+        let address = read_jstr(&mut env, &endpoint)?;
+        let key = read_jstr(&mut env, &pinned)?;
+        Some(i32::from(vibe_quic_core::peer_rendezvous::prewarm_paired_mesh(
+            address.to_str().ok()?, key.to_str().ok()?,
+        )))
+    })).ok().flatten().unwrap_or(0)
+}
+
+#[unsafe(no_mangle)]
 pub extern "system" fn Java_com_limelight_vibe_VibeQuicNativeBridge_nativeQueryApps(
     mut env: JNIEnv, _class: JClass, endpoint: JString, identity: jlong, pinned: JString,
 ) -> jstring {

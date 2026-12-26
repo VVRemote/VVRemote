@@ -128,7 +128,7 @@ jobs:
           # Run the real VV Remote pipe on the same features as the installed client.
           cargo test --locked --release -p easytier-ffi --lib -- --test-threads=2
           cargo test --locked --release -p easytier-core --lib -- \
-            busy_producer_requeues relay_policy_skips_unneeded disabled_writer_interrupts \
+            peers::relay_permissions:: busy_producer_requeues relay_policy_skips_unneeded disabled_writer_interrupts \
             credential_client_reconnects unverified_reconnect_ disable_relay_data_ \
             streaming_only_shortens concurrent_tunnel_counters empty_peer_uses_relay \
             cleanup_preserves_pending concurrent_dials_emit_once noise_commit_after_admission \

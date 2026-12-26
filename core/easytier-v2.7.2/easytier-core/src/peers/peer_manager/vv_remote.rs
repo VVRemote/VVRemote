@@ -176,3 +176,10 @@ impl PeerPacketRouter {
         true
     }
 }
+
+impl PeerManagerCore {
+    /// Install before starting connectors. Changes also reach existing links.
+    pub fn set_vv_relay_permissions(&self, entries: &[(String, bool)]) {
+        self.peer_connection_admission.relay_permissions.get_or_init(super::super::relay_permissions::Permissions::default).set(entries);
+    }
+}

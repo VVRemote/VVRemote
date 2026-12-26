@@ -490,7 +490,7 @@ pub extern "C" fn vibe_client_send_key_all_up_sync(
             modifiers_mask: 0,
             pressed_vk_codes: Vec::new(),
         };
-        if ffi_block_on(c.send_key_state_sync(&msg)).is_ok() {
+        if c.enqueue_release(msg) {
             0
         } else {
             -1

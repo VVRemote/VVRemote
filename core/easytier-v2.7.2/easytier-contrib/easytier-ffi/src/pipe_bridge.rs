@@ -16,6 +16,7 @@ use std::time::Duration;
 use bytes::Bytes;
 use vibe_quic_core::ffi_abr::attach_tunnel_to_server_handle;
 use vibe_quic_core::net_policy::VspMigrationPolicy;
+use vibe_quic_core::peer_rendezvous::{PeerRendezvousHandler, RpcFuture};
 use vibe_quic_core::transport::{
     InProcessTunnelEndpoint, TransportLinkClass, TunnelTrafficClass,
 };
@@ -38,6 +39,27 @@ impl EasyTierRawPipeBridge {
 }
 
 impl InProcessTunnelEndpoint for EasyTierRawPipeBridge {
+    fn install_peer_rendezvous(&self, handler: Arc<dyn PeerRendezvousHandler>) -> bool {
+        crate::pipe_peer_rpc::install(&self.pipe, handler)
+    }
+
+    fn peer_rendezvous(&self, peer: u32, request: Vec<u8>) -> RpcFuture {
+        crate::pipe_peer_rpc::exchange(self.pipe.clone(), peer, request)
+    }
+
+    fn supports_peer_rendezvous(&self) -> bool { true }
+
+    fn record_rendezvous(&self, result:vibe_quic_core::peer_rendezvous::Startup) {
+        *self.pipe.last_rendezvous.lock().unwrap_or_else(|e| e.into_inner())=Some(result);
+    }
+
+    fn traversal_scope(&self) -> (u64, bool) { self.pipe.updates.scope() }
+
+    #[cfg(test)]
+    fn loopback_mesh(&self) -> bool { self.pipe.isolated_mesh() }
+
+    fn direct_only(&self) -> bool { self.pipe.strict_p2p_only() }
+
     fn allows_physical_breakout(&self) -> bool {
         self.pipe.allows_physical_breakout()
     }

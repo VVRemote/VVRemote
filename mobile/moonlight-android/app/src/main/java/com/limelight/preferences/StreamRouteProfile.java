@@ -9,6 +9,7 @@ import androidx.annotation.Nullable;
 import com.google.gson.JsonObject;
 import com.limelight.easytier.EasyTierConfig;
 import com.limelight.easytier.EasyTierController;
+import com.limelight.easytier.MeshProbePolicy;
 import com.limelight.profiles.DeviceStreamSettings;
 import com.limelight.vibe.VibeHostDiscoveryBridge;
 import com.limelight.vibe.VibeNetworkPolicy;
@@ -226,8 +227,9 @@ public final class StreamRouteProfile {
                 if (et.isActiveManagedTunnelHost(bare) || bare.startsWith("10.144.") || bare.startsWith("10.126.")) {
                     int cost = et.peerRouteCost(bare);
                     EasyTierConfig cfg = et.getConfig();
-                    boolean forceRelay = et.isRelayOnlyOnce()
-                            || cfg.transportPolicy == EasyTierConfig.POLICY_FORCE_RELAY;
+                    boolean oneShot = et.isRelayOnlyOnce();
+                    if (MeshProbePolicy.directOnly(cfg, oneShot)) return TIER_P2P;
+                    boolean forceRelay = oneShot || cfg.transportPolicy == EasyTierConfig.POLICY_FORCE_RELAY;
                     return (cost >= 2 || (cost <= 0 && forceRelay)) ? TIER_RELAY : TIER_P2P;
                 }
             } catch (Throwable ignored) {

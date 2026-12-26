@@ -203,7 +203,7 @@ impl StunRateLimiter {
 #[derive(Debug)]
 struct ProbeWaiter {
     id: [u8; 12],
-    peer: Option<(SocketAddr, u64)>,
+    peer: Option<(SocketAddr, Option<u64>)>,
     tx: tokio::sync::oneshot::Sender<SocketAddr>,
 }
 
@@ -251,6 +251,12 @@ impl PrflxProbeFilter {
     pub(crate) fn register_probe(
         &self, tx_id: [u8; 12], peer: Option<(SocketAddr, u64)>,
     ) -> tokio::sync::oneshot::Receiver<SocketAddr> {
+        self.register_waiter(tx_id,peer.map(|(addr,token)|(addr,Some(token))))
+    }
+
+    pub(crate) fn register_waiter(
+        &self, tx_id: [u8; 12], peer: Option<(SocketAddr, Option<u64>)>,
+    ) -> tokio::sync::oneshot::Receiver<SocketAddr> {
         let (tx, rx) = tokio::sync::oneshot::channel();
         if let Ok(mut guard) = self.pending_outbound.lock() {
             if guard.len() >= 16 {
@@ -296,7 +302,7 @@ impl PrflxProbeFilter {
             if let Some((peer, token)) = guard[pos].peer {
                 let matches = from.is_some_and(|src| src.port() == peer.port()
                     && src.ip().to_canonical() == peer.ip().to_canonical())
-                    && echo.is_some_and(|e| e.punch_token == token && e.flags & 0x80 != 0);
+                    && token.is_none_or(|t| echo.is_some_and(|e| e.punch_token == t && e.flags & 0x80 != 0));
                 if !matches { return false; }
             }
             let tx = guard.swap_remove(pos).tx;

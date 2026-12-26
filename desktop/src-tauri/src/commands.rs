@@ -503,27 +503,7 @@ pub mod tauri_commands {
         }
         if request.easytier_pipe_json.is_empty() {
             let host_cfg = state.host_ipc.call_or_shadow("host.get_config", json!({})).await;
-            let et_on = host_cfg.get("easytier_enabled").and_then(Value::as_bool).unwrap_or(false);
-            let et_net = host_cfg.get("easytier_network_name").and_then(Value::as_str).unwrap_or("").trim();
-            if et_on && !et_net.is_empty() {
-                let peers_raw = host_cfg.get("easytier_peers").and_then(Value::as_str).unwrap_or("");
-                let uri_rep = validate_easytier_bootstrap_uris(peers_raw);
-                request.easytier_pipe_json = json!({
-                    "instance_name": "vibe-stage-client",
-                    "hostname": format!("{}-stage", rec.display_name),
-                    "network_name": et_net,
-                    "network_secret": host_cfg.get("easytier_network_secret").and_then(Value::as_str).unwrap_or(""),
-                    "bootstrap_peers": uri_rep.valid_uris,
-                    "listen_port": 0,
-                    "enable_ipv6": host_cfg.get("easytier_enable_ipv6").and_then(Value::as_bool).unwrap_or(true),
-                    "enable_upnp": host_cfg.get("easytier_enable_upnp").and_then(Value::as_bool).unwrap_or(true),
-                    "need_p2p": host_cfg.get("easytier_need_p2p").and_then(Value::as_bool).unwrap_or(true),
-                    "sym_hole_punching": host_cfg.get("easytier_sym_hole_punching").and_then(Value::as_bool).unwrap_or(true),
-                    "latency_first": host_cfg.get("easytier_latency_first").and_then(Value::as_bool).unwrap_or(true),
-                    "strict_p2p_only": host_cfg.get("easytier_p2p_only").and_then(Value::as_bool).unwrap_or(false)
-                        || host_cfg.get("easytier_enable_relay").and_then(Value::as_bool) == Some(false),
-                }).to_string();
-            }
+            request.easytier_pipe_json = crate::mesh_launch::stage_mesh(&host_cfg, &rec.display_name);
         }
 
         let app_for_close = app.clone();

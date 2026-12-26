@@ -1,3 +1,5 @@
+import { JoinMeshNetworkModal } from '@/features/network/JoinMeshNetworkModal';
+import { DEFAULT_EASYTIER_BOOTSTRAP_PEER } from '@/generated/vspConstants';
 import { tr } from '@/i18n';
 import { useMemo, useState } from 'react';
 import { RotateCcw, Save, Search, ShieldAlert } from 'lucide-react';
@@ -33,6 +35,7 @@ export function HostAdvancedCatalogPanel() {
   const catalog = mac ? macCatalog : VIBEPOLLO_DESKTOP_SETTINGS_CATALOG;
   const [selectedCategory, setActiveCatId] = useState<DesktopSettingCategory['id']>('display');
   const activeCatId = catalog.some(c => c.id === selectedCategory) ? selectedCategory : catalog[0].id;
+  const [meshOpen, setMeshOpen] = useState(false);
   const [searchQuery, setSearchQuery] = useState('');
   const [numberDrafts, setNumberDrafts] = useState<Record<string, string>>({});
   const [rangeErrors, setRangeErrors] = useState<Record<string, string>>({});
@@ -91,6 +94,9 @@ export function HostAdvancedCatalogPanel() {
 
   const renderControl = (field: DesktopSettingField) => {
     const val = effectiveValue(field.key);
+    if (field.key === 'easytier_peers') {
+      return <Button variant="outline" size="sm" onClick={() => setMeshOpen(true)}>{tr('join.manageServers')}</Button>;
+    }
     switch (field.kind) {
       case 'boolean':
         return (
@@ -250,6 +256,12 @@ export function HostAdvancedCatalogPanel() {
           <p className="p-4 text-center text-xs text-vd-muted">{tr('advanced.noResults')}</p>
         )}
       </div>
+      <JoinMeshNetworkModal
+        open={meshOpen}
+        onClose={() => setMeshOpen(false)}
+        initialMeshName={String(effectiveValue('easytier_network_name') ?? '')}
+        initialPeers={String(effectiveValue('easytier_peers') ?? DEFAULT_EASYTIER_BOOTSTRAP_PEER)}
+      />
     </Card>
   );
 }

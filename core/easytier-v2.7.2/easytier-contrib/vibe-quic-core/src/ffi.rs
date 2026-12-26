@@ -368,11 +368,19 @@ pub unsafe extern "C" fn vibe_probe_stun_endpoint_identity(
         let timeout = Duration::from_millis(u64::from(
             VspTraversalPolicy::clamp_stun_probe_timeout_ms(timeout_ms),
         ));
-        let Ok(outcome) = probe_stun_binding_sync(&target, if_idx, timeout) else {
-            return -1;
+        let (host_key, rtt_us) = match crate::peer_rendezvous::probe_identity(&target, timeout) {
+            Some(Ok((key, rtt))) => (Some(key), rtt),
+            Some(Err(_)) => return -1,
+            None => {
+                // Ordinary physical and established EasyTier direct paths.
+                let Ok(outcome) = probe_stun_binding_sync(&target, if_idx, timeout) else {
+                    return -1;
+                };
+                (outcome.host_ed25519, outcome.rtt_us)
+            }
         };
         if !out_ed25519_hex65.is_null()
-            && let Some(pk) = outcome.host_ed25519
+            && let Some(pk) = host_key
         {
             let hex = crate::crypto_pair::hex_encode(&pk);
             if hex.len() == 64 {
@@ -382,6 +390,21 @@ pub unsafe extern "C" fn vibe_probe_stun_endpoint_identity(
                 }
             }
         }
-        outcome.rtt_us.clamp(1, i32::MAX as u64) as c_int
+        rtt_us.clamp(1, i32::MAX as u64) as c_int
+    })
+}
+
+
+/// Queue a bounded STUN warm-up. No identity or session is established.
+/// # Safety
+/// Both strings must remain valid NUL-terminated UTF-8 for this call.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn vibe_client_prewarm_mesh(
+    endpoint: *const c_char, pinned_key:*const c_char,
+) -> c_int {
+    ffi_catch!(0, || {
+        let Some(target) = cstr_to_string(endpoint) else { return 0; };
+        let Some(key) = cstr_to_string(pinned_key) else { return 0; };
+        i32::from(crate::peer_rendezvous::prewarm_paired_mesh(&target,&key))
     })
 }

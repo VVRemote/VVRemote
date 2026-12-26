@@ -38,6 +38,27 @@ bash .github/ci/apple_tablet.sh
 
 打包 NSIS 时，将 Windows 原生构建生成的 `vv-update-guard.exe` 放入 `desktop/src-tauri/binaries/`。安装器从自身解包并启动它。先运行 `test_host_privacy_curtain` 和 [更新中断测试](../desktop/stage-worker/tests/test_update_guard.ps1)，再分别验证全新安装、原位更新和隐私保护接管失败时取消安装。静默安装遇到交接失败必须退出。中断测试使用临时目录，检查程序、运行库和无关文件。它没有覆盖系统断电、驱动或注册表回滚。
 
+## 关闭组网数据中转的直连验证
+
+在 `core/easytier-v2.7.2` 下执行。测试创建本机 EasyTier 共享节点和两个终端，使用内存隧道与 UDP 回环，不依赖公网服务器。
+
+```sh
+cargo test --locked -p easytier-ffi --lib pipe_peer_rpc_tests -- --test-threads=1
+cargo test --locked -p vibe-quic-core --lib peer_rendezvous
+```
+
+先确认允许中转时双向测试负载可达，再切到仅转发 Peer RPC 的共享节点，确认负载两向都被拦截且 RPC 仍可用。两端打开仅直连后，分别验证原生 UDP 先成功、EasyTier UDP 先成功和两路均失败。检查未授权及撤销授权后的拒绝、配对身份、串流会话、帧号、帧内容和实际收帧路径。
+
+部署后的公网测试需指定有权测试的共享节点。设置环境变量 `VV_TEST_MESH_SEED` 为该节点的连接地址，执行下列命令。依次把 `VV_TEST_MESH_MODE` 设为 `deny`（两端允许转发，检查服务器是否拦截）、`native`（仅允许 VV远程原生 UDP 直连）和 `auto`（两种直连并行）。在 `native` 模式下还可以设置 `VV_TEST_MESH_HOLD=1` 进行 40 秒长驻复核。测试自动生成临时房间和身份，普通单元测试不会连接公网节点。
+
+```sh
+cargo test --locked -p easytier-ffi --lib pipe_peer_rpc_tests::deployed::deployed_peer_rpc -- --exact --ignored --nocapture --test-threads=1
+```
+
+异地验收需另用不同出口的两台设备，关闭共享节点的数据转发并开启两端仅直连。分别记录获取路由、候选交换、直连验证、会话建立和首帧耗时。核实共享节点只转发控制消息，传输视频时业务转发字节数不增加。阻断直连时应明确失败，不应建立中转会话。回环测试无法衡量运营商 NAT 的打洞成功率。
+
+跨网对照使用同一对设备和随机临时房间。交替运行原生 UDP 与双路并行，每种分别检查冷启动和预热。官方节点从共享入口配置读取域名，STUN 使用同一域名的 UDP 3478。检查 `controller.p2p_startup`、双端路由和实际收帧。保持协调节点相同，关闭官方 STUN 的对照应单独统计。第三方共享节点无法返回路由时，记作发现失败，不能当作打洞失败。预热提前量与用户触发后的等待分开计算，注入路由刷新与真实换网分开记录。
+
 ## 验证顺序
 
 1. [桌面入口](../.github/workflows/ci.yml)并行检查代码约束和构建前端。跨语言常量、HID 位序、显示倍率与实验位映射由 [verify_contracts.py](../.github/ci/verify_contracts.py) 读取源码比对。前端安装锁定依赖，构建本身包含类型检查，随后跑完整 Vitest。

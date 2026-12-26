@@ -457,8 +457,7 @@ public final class VibeHostDiscoveryBridge {
             String vspEp = VibeNetworkPolicy.formatSocketEndpoint(bareHost, quicPort);
             int timeout = 300;
             if (isEasyTierTarget) {
-                if (etCtrl.peerRouteCost(bareHost) > 1
-                        && MeshProbePolicy.directOnly(etCtrl.getConfig(), etCtrl.isRelayOnlyOnce())) return null;
+                // A signed Peer RPC reply can establish identity before either direct path is ready.
                 timeout = MeshProbePolicy.timeoutMs(etCtrl.currentRoutes(), bareHost);
             }
             String probeRes = VibeQuicNativeBridge.probeHostEndpointIdentity(vspEp, 0, timeout);
@@ -546,6 +545,10 @@ public final class VibeHostDiscoveryBridge {
         if (isEasyTierTarget) {
             out.easyTierAddress = canonicalTuple;
             out.meshRouteCost = etCtrl.peerRouteCost(bareHost);
+            if (out.meshRouteCost > 1 && keyMatchesPin && liveAnnFp != null && VibeQuicNativeBridge.isNativeLoaded())
+                VibeQuicNativeBridge.nativePrewarmMesh(VibeNetworkPolicy.formatSocketEndpoint(bareHost, quicPort), liveAnnFp);
+            if (out.meshRouteCost > 1 && MeshProbePolicy.directOnly(etCtrl.getConfig(), etCtrl.isRelayOnlyOnce()))
+                out.meshStage = ComputerDetails.MeshStage.DIRECT;
         } else if (isStrictPhysicalLanHost(bareHost)) {
             out.localAddress = canonicalTuple;
         } else {

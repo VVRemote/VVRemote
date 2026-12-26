@@ -251,7 +251,7 @@ public class Phase9ModernizationTest {
                 9, plan.strippedLoopbackPeerCount);
         assertEquals(
                 Arrays.asList(
-                        "tcp://public.easytier.cn:11010",
+                        EasyTierConfig.DEFAULT_PUBLIC_SERVER,
                         "udp://192.168.50.88:22020",
                         "udp://203.0.113.10:11010"
                 ),

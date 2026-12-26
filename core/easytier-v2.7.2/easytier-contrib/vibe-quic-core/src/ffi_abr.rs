@@ -614,5 +614,9 @@ pub fn attach_tunnel_to_server_handle(
         return false;
     };
     srv.hybrid_socket().attach_tunnel(tunnel);
+    if srv.hybrid_socket().mesh_requires_direct() {
+        srv.state.relay_breaker.reset_session_authorization();
+    }
+    crate::peer_rendezvous::install(&srv.state);
     true
 }

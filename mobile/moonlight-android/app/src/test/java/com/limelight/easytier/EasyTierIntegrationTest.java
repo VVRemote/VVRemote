@@ -112,7 +112,7 @@ public class EasyTierIntegrationTest {
 
         JsonArray peers = p2pJson.getAsJsonArray("bootstrap_peers");
         assertEquals(2, peers.size());
-        assertEquals("tcp://public.easytier.cn:11010", peers.get(0).getAsString());
+        assertEquals(EasyTierConfig.DEFAULT_PUBLIC_SERVER, peers.get(0).getAsString());
         assertEquals("udp://203.0.113.10:11010", peers.get(1).getAsString());
 
         EasyTierTomlBuilder.CompiledPlan relayPlan = EasyTierTomlBuilder.compile(base, true);

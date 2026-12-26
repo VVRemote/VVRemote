@@ -99,8 +99,10 @@ pub fn refresh_network_routes_internal() -> c_int {
         }
         let pipes = list_active_raw_pipes();
         for pipe in &pipes {
+            pipe.updates.network_changed();
             pipe.refresh_topology();
         }
+        vibe_quic_core::peer_rendezvous::network_changed();
         DIAGNOSTIC_RING.push(
             DIAG_LEVEL_INFO,
             "INFO",

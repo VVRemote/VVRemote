@@ -44,6 +44,16 @@
 | [![设备配对和显示管理](docs/images/dark-host.png)](docs/images/dark-host.png) | [![按设备设置分辨率、帧率、音频和光标](docs/images/dark-settings.png)](docs/images/dark-settings.png) |
 | 为每个控制端分别设置输入、剪贴板和文件传输权限。 | 为不同电脑单独设置分辨率、帧率、码率、音频和光标显示方式。 |
 
+## 异地组网
+
+Windows、Linux 和安卓端内置 [EasyTier](https://github.com/EasyTier/EasyTier)，无需另装组网软件。在电脑上打开 **网络与诊断 → 加入/新建组网**，在安卓端打开 **组网 → 添加组网**。两端填写相同的组网名称和密码，并使用同一组 EasyTier 服务器地址。
+
+默认的 **VV远程官方服务器** 只协助设备互相发现和建立 P2P 直连，不中转画面、声音或文件。设备显示在线后，仍需建立直连才能串流。官方节点只能开启或关闭，地址固定。
+
+自建服务器可单独启停。在「编辑」里可以设置名称、修改地址和管理中转权限。停用后会保留配置，配对链接只分享启用的服务器。
+
+也可以选择其他公共节点或[自建 EasyTier 共享节点](https://easytier.cn/guide/network/host-public-server.html)。更换服务器时，请填写节点的连接地址，例如 `udp://node.example.com:11010`，不要填写管理网页地址。
+
 ## 文件与文件夹
 
 打开已配对设备的 **文件与剪贴板**，选择本地文件发送，或点 **获取文件** 浏览被控电脑的桌面、下载和文档目录。

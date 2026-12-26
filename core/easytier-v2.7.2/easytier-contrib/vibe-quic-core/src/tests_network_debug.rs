@@ -170,3 +170,46 @@ async fn host_and_controller_get_independent_bounded_numeric_logs() {
     assert!(output()["jsonl"].as_str().unwrap().lines().count() >= 3);
     server.shutdown();
 }
+
+#[test]
+fn p2p_startup_timings_survive_wire_and_do_not_replace_live_route_metrics() {
+    let timing = crate::peer_rendezvous::Startup {
+        outcome: 1,
+        race_us: 118_000,
+        prepare_us: None,
+        stun_us: Some(23),
+        mapped_rpc_us: Some(55_000),
+        remote_candidates: Some(1),
+        mapping_source: Some(1),
+        handshake_us: Some(62_000),
+        warmed: true,
+        network_retry: false,
+    };
+    let metrics = Metrics {route: 2, p2p_startup: Some(timing), ..Default::default()};
+    let decoded = Metrics::decode(metrics.encode_to_vec().as_slice()).unwrap();
+    assert_eq!(decoded.p2p_startup, Some(timing));
+    let value = serde_json::to_value(decoded).unwrap();
+    assert_eq!(value["route"], 2);
+    assert_eq!(value["p2p_startup"]["handshake_us"], 62_000);
+    assert!(value["p2p_startup"]["prepare_us"].is_null());
+    assert!(serde_json::to_value(Metrics::default()).unwrap().get("p2p_startup").is_none());
+}
+
+#[tokio::test]
+async fn binding_waiter_requires_response_from_the_expected_server() {
+    use crate::stun_mux::{PrflxProbeFilter,StunRateLimiter,encode_stun_binding_response_stack,try_handle_inbound_stun_packet};
+    use crate::net_policy::VspTraversalPolicy;
+    let filter=PrflxProbeFilter::new();
+    let limiter=StunRateLimiter::new(10);
+    let id=[8;12];
+    let endpoint="127.0.0.1:3478".parse().unwrap();
+    let mut rx=filter.register_waiter(id,Some((endpoint,None)));
+    let mut data=[0;VspTraversalPolicy::STUN_MAX_PRFLX_RESPONSE_BYTES];
+    let mut reply=data;
+    let mapped="127.0.0.1:52435".parse().unwrap();
+    let n=encode_stun_binding_response_stack(&id,mapped,None,&mut data);
+    let _=try_handle_inbound_stun_packet(&data[..n],"127.0.0.1:3479".parse().unwrap(),&limiter,&filter,&mut reply);
+    assert!(rx.try_recv().is_err());
+    let _=try_handle_inbound_stun_packet(&data[..n],endpoint,&limiter,&filter,&mut reply);
+    assert_eq!(rx.try_recv().unwrap(),mapped);
+}

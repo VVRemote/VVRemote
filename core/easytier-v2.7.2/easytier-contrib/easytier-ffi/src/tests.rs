@@ -72,6 +72,7 @@ fn test_peer_pipe_config_self_loop_sanitization_and_headless_builder() {
         network_name: "vsp-home-mesh".to_string(),
         network_secret: "PipeSecret#2026".to_string(),
         listen_port: 22020,
+        relay_peers: None,
         bootstrap_peers: vec![
             "udp://127.0.0.1:22020".to_string(),
             "udp://127.99.88.77:11010".to_string(),
@@ -108,10 +109,14 @@ fn test_peer_pipe_config_self_loop_sanitization_and_headless_builder() {
     let flags = toml_cfg.get_flags();
     assert!(flags.no_tun);
     assert!(flags.need_p2p && !flags.disable_p2p && !flags.disable_udp_hole_punching);
-    let forced_relay = PeerPipeConfig {
+    assert!(flags.p2p_only && flags.disable_relay_data);
+    let mut forced_relay = PeerPipeConfig {
         need_p2p: false,
+        strict_p2p_only: false,
+        relay_peers: Some(vec!["udp://203.0.113.45:11010".into()]),
         ..cfg.clone()
     };
+    forced_relay.validate_and_sanitize().unwrap();
     let relay = forced_relay.build_toml_config().unwrap().get_flags();
     assert!(!relay.need_p2p && relay.disable_p2p);
     assert!(relay.disable_udp_hole_punching && relay.disable_tcp_hole_punching);
@@ -195,6 +200,7 @@ fn test_udp_socket_df_options_and_dual_raw_pipe_1350b_vsp_and_emsgsize() {
         hostname: "vibepollo-host".to_string(),
         network_name: "vsp-lan-test".to_string(),
         network_secret: "SharedMeshToken#A1".to_string(),
+        relay_peers: None,
         bootstrap_peers: Vec::new(),
         listen_port: 0,
         enable_ipv6: false,
@@ -217,6 +223,7 @@ fn test_udp_socket_df_options_and_dual_raw_pipe_1350b_vsp_and_emsgsize() {
         hostname: "vvremote-client".to_string(),
         network_name: "vsp-lan-test".to_string(),
         network_secret: "SharedMeshToken#A1".to_string(),
+        relay_peers: None,
         bootstrap_peers: vec![peer_url.to_string()],
         listen_port: 0,
         enable_ipv6: false,

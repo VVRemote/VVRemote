@@ -9,11 +9,29 @@ use std::{
     ptr,
 };
 
-struct Addresses(*mut libc::ifaddrs);
+// Android exposes both functions starting at API 24. Resolve them as a
+// pair so the JNI library can still load on our supported API 21–23.
+type Get = unsafe extern "C" fn(*mut *mut libc::ifaddrs) -> libc::c_int;
+type Free = unsafe extern "C" fn(*mut libc::ifaddrs);
+static IFADDRS: std::sync::LazyLock<Option<(Get, Free)>> = std::sync::LazyLock::new(|| {
+    // SAFETY: both symbols are resolved from the process libc and match
+    // the signatures in the Android NDK's ifaddrs.h.
+    unsafe {
+        let get = libc::dlsym(libc::RTLD_DEFAULT, c"getifaddrs".as_ptr());
+        let free = libc::dlsym(libc::RTLD_DEFAULT, c"freeifaddrs".as_ptr());
+        if get.is_null() || free.is_null() {
+            return None;
+        }
+        Some((std::mem::transmute::<*mut libc::c_void, Get>(get),
+              std::mem::transmute::<*mut libc::c_void, Free>(free)))
+    }
+});
+
+struct Addresses(*mut libc::ifaddrs, Free);
 impl Drop for Addresses {
     fn drop(&mut self) {
         // The list is owned by the successful getifaddrs call below.
-        unsafe { libc::freeifaddrs(self.0) };
+        unsafe { (self.1)(self.0) };
     }
 }
 
@@ -36,11 +54,14 @@ unsafe fn address(ptr: *const libc::sockaddr) -> Option<IpAddr> {
 }
 
 pub(crate) fn interfaces() -> Vec<NetworkInterface> {
+    let Some((get, free)) = *IFADDRS else {
+        return Vec::new();
+    };
     let mut head = ptr::null_mut();
-    if unsafe { libc::getifaddrs(&mut head) } != 0 || head.is_null() {
+    if unsafe { get(&mut head) } != 0 || head.is_null() {
         return Vec::new();
     }
-    let _owner = Addresses(head);
+    let _owner = Addresses(head, free);
     let mut result = BTreeMap::new();
     // The list and all pointers stay live until _owner is dropped.
     while let Some(row) = unsafe { head.as_ref() } {

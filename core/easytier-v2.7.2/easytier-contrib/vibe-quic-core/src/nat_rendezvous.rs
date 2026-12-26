@@ -2,7 +2,7 @@
 //! Simultaneous Bidirectional `76 B` `VP01` Hole-Punching (`47999/udp` <-> Adopted Client Socket),
 //! and Zero-Downtime Overlay-to-Native-UDP QUIC Path Breakout ("脱壳直连").
 
-mod probes;
+pub(crate) mod probes;
 pub(crate) mod warm;
 
 use std::collections::HashSet;
@@ -54,10 +54,11 @@ const SERVER_PROBES_PER_WAVE: usize = 48;
 
 pub(crate) static GLOBAL_BREAKOUT_COORDINATOR: Lazy<DirectRaceCoordinator> =
     Lazy::new(DirectRaceCoordinator::new);
-static CACHED_STUN_TARGETS: Lazy<Mutex<Option<(Instant, Vec<SocketAddr>)>>> =
+static NETWORK_GENERATION:std::sync::atomic::AtomicU64=std::sync::atomic::AtomicU64::new(0);
+static CACHED_STUN_TARGETS: Lazy<Mutex<Option<(u64,Option<u32>,Instant, Vec<SocketAddr>)>>> =
     Lazy::new(|| Mutex::new(None));
 static CACHED_HOST_STUN_OBS: Lazy<
-    Mutex<Option<(SocketAddr, Instant, SocketAddr, NatMappingBehavior, i32)>>,
+    Mutex<Option<(u64,SocketAddr, Instant, SocketAddr, NatMappingBehavior, i32)>>,
 > = Lazy::new(|| Mutex::new(None));
 
 #[cfg(test)]
@@ -110,15 +111,23 @@ fn generate_nonzero_punch_token() -> Option<u64> {
     None
 }
 
-fn resolve_public_stun_targets(physical_if_index: Option<u32>) -> Vec<SocketAddr> {
+pub(crate) fn invalidate_observations(){
+    NETWORK_GENERATION.fetch_add(1,Ordering::AcqRel);
+    if let Ok(mut g)=CACHED_STUN_TARGETS.lock(){*g=None}
+    if let Ok(mut g)=CACHED_HOST_STUN_OBS.lock(){*g=None}
+}
+
+pub(crate) fn resolve_public_stun_targets(physical_if_index: Option<u32>) -> Vec<SocketAddr> {
     #[cfg(test)]
     if let Ok(g) = TEST_STUN_SERVERS.lock()
         && let Some(ref list) = *g
     {
         return list.clone();
     }
+    let epoch=NETWORK_GENERATION.load(Ordering::Acquire);
     if let Ok(g) = CACHED_STUN_TARGETS.lock()
-        && let Some((at, ref list)) = *g
+        && let Some((scope,iface,at, ref list)) = *g
+        && (scope,iface)==(epoch,physical_if_index)
         && at.elapsed() < STUN_DNS_CACHE_TTL
         && !list.is_empty()
     {
@@ -139,7 +148,7 @@ fn resolve_public_stun_targets(physical_if_index: Option<u32>) -> Vec<SocketAddr
     if !out.is_empty()
         && let Ok(mut g) = CACHED_STUN_TARGETS.lock()
     {
-        *g = Some((Instant::now(), out.clone()));
+        *g = Some((epoch,physical_if_index,Instant::now(), out.clone()));
     }
     out
 }
@@ -162,7 +171,7 @@ fn detect_local_global_ipv6(port: u16, physical_if_index: Option<u32>) -> Option
     Some(SocketAddr::new(IpAddr::V6(v6), port))
 }
 
-fn gather_local_direct_endpoints(port: u16, physical_if_index: Option<u32>) -> Vec<SocketAddr> {
+pub(crate) fn gather_local_direct_endpoints(port: u16, physical_if_index: Option<u32>) -> Vec<SocketAddr> {
     let mut out = Vec::with_capacity(4);
     if port == 0 {
         return out;
@@ -237,8 +246,10 @@ async fn observe_host_47999_stun(
     hybrid_socket: &Arc<VibeHybridUdpSocket>,
 ) -> (Option<SocketAddr>, NatMappingBehavior, i32) {
     let os_local = hybrid_socket.os_local_addr();
+    let epoch=NETWORK_GENERATION.load(Ordering::Acquire);
     if let Ok(g) = CACHED_HOST_STUN_OBS.lock()
-        && let Some((cached_local, at, mapped, beh, stride)) = *g
+        && let Some((scope,cached_local, at, mapped, beh, stride)) = *g
+        && scope==epoch
         && cached_local == os_local
         && beh.is_cone_or_open()
         && at.elapsed() < HOST_CONE_STUN_CACHE_TTL
@@ -246,6 +257,20 @@ async fn observe_host_47999_stun(
         return (Some(mapped), beh, stride);
     }
 
+    let (latest_mapped, behavior, signed_stride) = sample_host_mapping(hybrid_socket).await;
+    if let Some(mapped) = latest_mapped
+        && behavior.is_cone_or_open()
+        && let Ok(mut g) = CACHED_HOST_STUN_OBS.lock()
+    {
+        *g = Some((epoch,os_local, Instant::now(), mapped, behavior, signed_stride));
+    }
+    (latest_mapped, behavior, signed_stride)
+}
+
+pub(crate) async fn sample_host_mapping(
+    hybrid_socket: &Arc<VibeHybridUdpSocket>,
+) -> (Option<SocketAddr>, NatMappingBehavior, i32) {
+    let os_local = hybrid_socket.os_local_addr();
     let stun_targets = tokio::task::spawn_blocking(|| resolve_public_stun_targets(None))
         .await
         .unwrap_or_default();
@@ -265,14 +290,7 @@ async fn observe_host_47999_stun(
     samples.extend([first, second].into_iter().flatten());
     let behavior = classify_nat_samples(&samples);
     let (_, signed_stride) = encode_nat_behavior(behavior);
-    let latest_mapped = samples.last().map(|s| s.mapped_addr);
-    if let Some(mapped) = latest_mapped
-        && behavior.is_cone_or_open()
-        && let Ok(mut g) = CACHED_HOST_STUN_OBS.lock()
-    {
-        *g = Some((os_local, Instant::now(), mapped, behavior, signed_stride));
-    }
-    (latest_mapped, behavior, signed_stride)
+    (samples.last().map(|s| s.mapped_addr), behavior, signed_stride)
 }
 
 fn push_unique_capped(ports: &mut Vec<u16>, seen: &mut HashSet<u16>, p: u16, total_cap: usize) {

@@ -80,6 +80,7 @@ public final class EasyTierPeerInspector {
         public final boolean routeSyncStalled;
         public final boolean routeRetryManaged;
         public final double bootstrapRttMs;
+        public final Map<String,Long> serverRttUs;
         public final InstancePresence presence;
         public final String localVirtualIpv4;
         public final List<PeerSnapshot> peers;
@@ -138,14 +139,20 @@ public final class EasyTierPeerInspector {
                 @Nullable String stunNatType
         ) {
             this(running, bootstrapConnected, presence, localVirtualIpv4, peers, errorMsg, stunNatType,
-                    false, false, false, -1.0);
+                    false, false, false, -1.0, null);
         }
 
         private NetworkSnapshot(boolean running, boolean bootstrapConnected,
                                 @NonNull InstancePresence presence, String localVirtualIpv4,
                                 List<PeerSnapshot> peers, @Nullable String errorMsg, @Nullable String stunNatType,
                                 boolean routeSyncPending, boolean routeSyncStalled,
-                                boolean routeRetryManaged, double bootstrapRttMs) {
+                                boolean routeRetryManaged, double bootstrapRttMs, JsonObject links) {
+            Map<String,Long> status = new HashMap<>();
+            if (links != null) for (Map.Entry<String,JsonElement> item : links.entrySet()) {
+                if (item.getValue().isJsonPrimitive() && item.getValue().getAsJsonPrimitive().isNumber())
+                    status.put(item.getKey(),item.getValue().getAsLong());
+            }
+            serverRttUs = Collections.unmodifiableMap(status);
             this.running = running;
             this.bootstrapConnected = bootstrapConnected;
             this.routeSyncPending = running && bootstrapConnected && routeSyncPending
@@ -239,7 +246,9 @@ public final class EasyTierPeerInspector {
                         JsonNullSafe.optBoolean(instanceObj, "route_sync_pending", false),
                         JsonNullSafe.optBoolean(instanceObj, "route_sync_stalled", false),
                         JsonNullSafe.optBoolean(instanceObj, "route_retry_managed", false),
-                        JsonNullSafe.optNonNegativeDouble(instanceObj, "bootstrap_rtt_us", 0.0) / 1000.0);
+                        JsonNullSafe.optNonNegativeDouble(instanceObj, "bootstrap_rtt_us", 0.0) / 1000.0,
+                        instanceObj.has("server_rtt_us") && instanceObj.get("server_rtt_us").isJsonObject()
+                                ? instanceObj.getAsJsonObject("server_rtt_us") : null);
             }
 
             JsonArray peersArr = JsonNullSafe.optArray(instanceObj, "peers");

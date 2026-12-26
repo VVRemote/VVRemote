@@ -159,6 +159,52 @@
         </LinearLayout>
 
         <LinearLayout
+            android:id="@+id/etOfficialServerRow"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="8dp"
+            android:background="@drawable/vibe_bg_subbox"
+            android:gravity="center_vertical"
+            android:orientation="horizontal"
+            android:padding="10dp">
+            <LinearLayout
+                android:layout_width="0dp"
+                android:layout_height="wrap_content"
+                android:layout_weight="1"
+                android:layout_marginEnd="10dp"
+                android:orientation="vertical">
+                <TextView
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:text="@string/mesh_official_direct"
+                    android:textColor="@color/vibe_on_surface"
+                    android:textSize="12sp" />
+                <TextView
+                    android:id="@+id/etOfficialServerAddress"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:layout_marginTop="4dp"
+                    android:fontFamily="monospace"
+                    android:textColor="@color/vibe_on_surface_variant"
+                    android:textSize="12sp" />
+            </LinearLayout>
+            <com.limelight.ui.sidebar.PillSwitchView
+                android:id="@+id/etOfficialServerToggle"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:contentDescription="@string/mesh_official_toggle" />
+        </LinearLayout>
+
+        <TextView
+            android:id="@+id/etServerRemovalWarning"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="6dp"
+            android:text="@string/mesh_server_remove_warning"
+            android:textColor="@color/vibe_tertiary"
+            android:textSize="12sp"
+            android:visibility="gone" />
+        <LinearLayout
             android:id="@+id/etModalServerRowsContainer"
             android:layout_width="match_parent"
             android:layout_height="wrap_content"

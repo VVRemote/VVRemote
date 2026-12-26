@@ -47,8 +47,10 @@ public final class EasyTierConfig {
     public static final int DEFAULT_PEER_PORT_QUIC = 11012;
     public static final int DEFAULT_PEER_PORT_WS_HTTP = 80;
     public static final int DEFAULT_PEER_PORT_WSS_HTTPS = 443;
-    public static final String DEFAULT_PUBLIC_SERVER =
-            "tcp://public.easytier.cn:" + DEFAULT_PEER_PORT_TCP_UDP;
+    public static final String DEFAULT_PUBLIC_SERVER = com.limelight.BuildConfig.VV_MESH_SEED;
+    private static final String DEFAULT_TCP_SERVER = "tcp://" + DEFAULT_PUBLIC_SERVER.substring(6);
+    private static final String OLD_PUBLIC_SERVER = "tcp://public.easytier.cn:11010";
+    static final String KEY_SEED_VERSION = "et_vv_seed_version";
     public static final String DEFAULT_PROTOCOL = "udp";
 
     // ---- Centralized EasyTier Lifecycle, Reconcile & Discovery Timing Policy ----
@@ -231,8 +233,13 @@ public final class EasyTierConfig {
     }
 
     // Per-server eligibility is independent of the currently selected transport policy.
+    public static boolean isOfficialServer(@Nullable String uri) {
+        if (uri == null) return false;
+        String address = uri.replace(".:11010", ":11010");
+        return DEFAULT_PUBLIC_SERVER.equalsIgnoreCase(address) || DEFAULT_TCP_SERVER.equalsIgnoreCase(address);
+    }
+
     public boolean hasRelayServer() {
-        if (serverRelayRules.isEmpty()) return true;
         for (String server : resolvedPeerUrls()) {
             if (isRelayAllowedForServer(server)) return true;
         }
@@ -241,20 +248,18 @@ public final class EasyTierConfig {
 
     public boolean isRelayAllowedForServer(@Nullable String serverUri) {
         if (serverUri == null || serverUri.isEmpty()) {
-            return true;
+            return false;
         }
-        Boolean explicit = serverRelayRules.get(serverUri);
-        if (explicit != null) {
-            return explicit;
-        }
+        if (isOfficialServer(serverUri)) return false;
         List<String> norm = EasyTierInputNormalizer.normalizePeerUriList(serverUri, DEFAULT_PROTOCOL);
         if (!norm.isEmpty()) {
+            if (isOfficialServer(norm.get(0))) return false;
+            Boolean explicit = serverRelayRules.get(serverUri);
+            if (explicit != null) return explicit;
             Boolean normExplicit = serverRelayRules.get(norm.get(0));
-            if (normExplicit != null) {
-                return normExplicit;
-            }
+            if (normExplicit != null) return normExplicit;
         }
-        return true;
+        return serverRelayRules.isEmpty() && resolvedPeerUrls().contains(serverUri);
     }
 
     @NonNull
@@ -392,6 +397,20 @@ public final class EasyTierConfig {
         List<String> normalizedPeers = EasyTierInputNormalizer.normalizePeerUriList(
                 prefs.getString(KEY_PEER_URLS, ""), DEFAULT_PROTOCOL);
 
+        boolean usePublic = prefs.getBoolean(KEY_USE_PUBLIC_SERVER, true);
+        String publicServer = prefs.getString(KEY_PUBLIC_SERVER_URL, DEFAULT_PUBLIC_SERVER);
+        if (!prefs.contains(KEY_SEED_VERSION)) {
+            SharedPreferences.Editor migrate = prefs.edit().putInt(KEY_SEED_VERSION, 1);
+            if (usePublic && normalizedPeers.isEmpty() && OLD_PUBLIC_SERVER.equals(publicServer)) {
+                publicServer = DEFAULT_PUBLIC_SERVER;
+                migrate.putString(KEY_PUBLIC_SERVER_URL, publicServer);
+            } else if (usePublic && !normalizedPeers.isEmpty() && !prefs.contains(KEY_PUBLIC_SERVER_URL)) {
+                // Keep the previous peer set for users with additional servers.
+                publicServer = OLD_PUBLIC_SERVER;
+                migrate.putString(KEY_PUBLIC_SERVER_URL, publicServer);
+            }
+            migrate.apply();
+        }
         boolean strictP2p = prefs.getBoolean(KEY_STRICT_P2P_ONLY, false);
         int defaultPolicy = strictP2p ? POLICY_STRICT_P2P : POLICY_AUTO;
         int savedPolicy = prefs.getInt(KEY_TRANSPORT_POLICY, defaultPolicy);
@@ -406,8 +425,8 @@ public final class EasyTierConfig {
                 prefs.getString(KEY_NETWORK_NAME, ""),
                 prefs.getString(KEY_NETWORK_SECRET, ""),
                 nonEmptyOrDefault(prefs.getString(KEY_HOSTNAME, ""), defaultDeviceHostname()),
-                prefs.getBoolean(KEY_USE_PUBLIC_SERVER, true),
-                prefs.getString(KEY_PUBLIC_SERVER_URL, DEFAULT_PUBLIC_SERVER),
+                usePublic,
+                publicServer,
                 normalizedPeers,
                 prefs.getInt(KEY_LISTEN_PORT, 0),
                 prefs.getBoolean(KEY_ENABLE_IPV6, true),

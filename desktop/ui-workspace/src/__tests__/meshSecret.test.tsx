@@ -2,6 +2,7 @@ import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-libra
 import { afterEach, expect, it, vi } from 'vitest';
 import { JoinMeshNetworkModal } from '@/features/network/JoinMeshNetworkModal';
 import { validateEasyTierUrisLocal } from '@/lib/tauriBridge';
+import { DEFAULT_EASYTIER_BOOTSTRAP_PEER as seed } from '@/generated/vspConstants';
 import { useWorkbenchStore } from '@/store/useWorkbenchStore';
 
 const before = useWorkbenchStore.getState();
@@ -43,4 +44,124 @@ it('does not include an untouched secret in the config patch after revealing it'
   fireEvent.click(screen.getByRole('button', { name: '加入组网' }));
   await waitFor(() => expect(commit).toHaveBeenCalledTimes(1));
   expect(commit.mock.calls[0][0]).not.toHaveProperty('easytier_network_secret');
+});
+
+it('starts with the official direct-only server and prevents stale relay grants', async () => {
+  const commit = vi.fn(async (_patch: Record<string, unknown>) => {});
+  useWorkbenchStore.setState({
+    hostConfig: { easytier_need_p2p: false, easytier_server_relay_rules: { [seed]: true } },
+    validateBootstrapUris: async (raw) => validateEasyTierUrisLocal(raw),
+    commitScopedConfigPatch: commit,
+  });
+  render(<JoinMeshNetworkModal open {...props} initialPeers="" />);
+  expect(screen.queryByLabelText('EasyTier 服务器地址')).not.toBeInTheDocument();
+  expect(screen.queryByRole('button', {name: '移除服务器'})).not.toBeInTheDocument();
+  expect(screen.getByText(seed)).toBeInTheDocument();
+  expect(screen.getByRole('switch', {name: '使用 VV远程官方服务器'})).toBeChecked();
+  expect(screen.queryByLabelText('允许该服务器中转')).not.toBeInTheDocument();
+  fireEvent.click(screen.getByRole('button', { name: '加入组网' }));
+  await waitFor(() => expect(commit).toHaveBeenCalledTimes(1));
+  expect(commit.mock.calls[0][0]).toMatchObject({
+    easytier_peers: seed, easytier_need_p2p: true, easytier_p2p_only: true,
+    easytier_enable_relay: false, easytier_server_relay_rules: { [seed]: false },
+  });
+});
+
+it('keeps the built-in node switched off and does not silently rejoin on reopen', async () => {
+  const commit = vi.fn(async (_patch: Record<string, unknown>) => {});
+  useWorkbenchStore.setState({hostConfig: {easytier_peers: seed}, commitScopedConfigPatch: commit});
+  const {rerender} = render(<JoinMeshNetworkModal open {...props} initialPeers={seed} />);
+  const switchLabel = '使用 VV远程官方服务器';
+  fireEvent.click(screen.getByRole('switch', {name: switchLabel}));
+  expect(screen.getByRole('switch', {name: switchLabel})).not.toBeChecked();
+  expect(screen.queryByLabelText('允许该服务器中转')).not.toBeInTheDocument();
+  fireEvent.click(screen.getByRole('button', {name: '保存并关闭组网'}));
+  await waitFor(() => expect(commit).toHaveBeenCalledTimes(1));
+  const patch = commit.mock.calls[0][0];
+  expect(patch).toMatchObject({easytier_enabled: false, easytier_peers: '', easytier_enable_relay: false});
+  expect(patch).not.toHaveProperty('easytier_network_secret');
+  rerender(<JoinMeshNetworkModal open={false} {...props} initialPeers="" />);
+  act(() => useWorkbenchStore.setState({hostConfig: patch}));
+  rerender(<JoinMeshNetworkModal open {...props} initialPeers="" />);
+  expect(screen.getByRole('switch', {name: switchLabel})).not.toBeChecked();
+});
+
+it('rejects an official alias in a custom row and preserves independent relay rules', async () => {
+  const custom = 'udp://other.example:11010';
+  const commit = vi.fn(async (_patch: Record<string, unknown>) => {});
+  useWorkbenchStore.setState({
+    hostConfig: {easytier_peers: seed},
+    validateBootstrapUris: async (raw) => validateEasyTierUrisLocal(raw),
+    commitScopedConfigPatch: commit,
+  });
+  render(<JoinMeshNetworkModal open {...props} initialPeers={seed} />);
+  fireEvent.click(screen.getByRole('button', { name: '添加服务器' }));
+  const input = screen.getByLabelText('EasyTier 服务器地址');
+  fireEvent.change(input, {target:{value: seed.replace('udp://','tcp://').toUpperCase()}});
+  expect(screen.queryByLabelText('允许该服务器中转')).not.toBeInTheDocument();
+  expect(screen.getByRole('button', { name: '保存' })).toBeDisabled();
+  fireEvent.change(input, {target:{value: custom}});
+  expect(screen.getByLabelText('允许该服务器中转')).not.toBeChecked();
+  fireEvent.click(screen.getByLabelText('允许该服务器中转'));
+  fireEvent.click(screen.getByRole('button', {name:'保存'}));
+  expect(screen.queryByLabelText('允许该服务器中转')).not.toBeInTheDocument();
+  fireEvent.click(screen.getByRole('button', { name: '加入组网' }));
+  await waitFor(() => expect(commit).toHaveBeenCalledTimes(1));
+  expect(commit.mock.calls[0][0]).toMatchObject({
+    easytier_peers: seed + ', ' + custom,
+    easytier_server_relay_rules: { [seed]: false, [custom]: true },
+  });
+});
+
+it('keeps a disabled server in the catalog and excludes its relay grant and invite address', async () => {
+  const custom = 'udp://edge.example:11010';
+  const commit = vi.fn(async (_patch: Record<string,unknown>)=>{});
+  useWorkbenchStore.setState({
+    hostConfig: {easytier_peers: seed+', '+custom, easytier_server_relay_rules: {[custom]:true}},
+    validateBootstrapUris: async raw=>validateEasyTierUrisLocal(raw),
+    commitScopedConfigPatch: commit,
+  });
+  const form = render(<JoinMeshNetworkModal open {...props} initialPeers={seed+', '+custom}/>);
+  fireEvent.click(screen.getByRole('button',{name:'编辑 '+custom}));
+  fireEvent.change(screen.getByLabelText('服务器名称（选填）'),{target:{value:'备用节点'}});
+  fireEvent.click(screen.getByRole('button',{name:'保存'}));
+  fireEvent.click(screen.getByRole('switch',{name:'启用 备用节点'}));
+  fireEvent.click(screen.getByRole('button',{name:'加入组网'}));
+  await waitFor(()=>expect(commit).toHaveBeenCalledTimes(1));
+  const patch = commit.mock.calls[0][0];
+  expect(patch).toMatchObject({easytier_enabled:true, easytier_peers:seed, easytier_p2p_only:true,
+    easytier_enable_relay:false, easytier_server_relay_rules:{[seed]:false},
+    easytier_saved_servers:[{uri:custom,enabled:false,name:'备用节点',allowRelay:true}]});
+  expect(patch.easytier_server_relay_rules).not.toHaveProperty(custom);
+  form.unmount();
+  useWorkbenchStore.setState({hostConfig:patch});
+  render(<JoinMeshNetworkModal open {...props} initialPeers={seed}/>);
+  expect(screen.getByRole('switch',{name:'启用 备用节点'})).not.toBeChecked();
+  fireEvent.click(screen.getByRole('switch',{name:'启用 备用节点'}));
+  fireEvent.click(screen.getByRole('button',{name:'加入组网'}));
+  await waitFor(()=>expect(commit).toHaveBeenCalledTimes(2));
+  expect(commit.mock.calls[1][0]).toMatchObject({easytier_peers:seed+', '+custom, easytier_server_relay_rules:{[custom]:true}});
+});
+
+it('uses individual, live server latencies and does not restart the mesh when only renaming a node', async () => {
+  const a = 'udp://a.example:11010';
+  const b = 'tcp://b.example:11010';
+  const peers = a + ', ' + b;
+  const commit = vi.fn(async (_: Record<string,unknown>) => {});
+  useWorkbenchStore.setState({
+    hostConfig:{easytier_peers: peers, easytier_enabled: false},
+    hostDiagnostics: {udp_quic_listening:true, quic_bound_port:47999, lan_ip:'', mapped_wan_endpoint:'',
+      hw_encoder:'', capture_backend:'', download_dir:'', received_files:[],
+      easytier_running:true, easytier_server_rtt_us:{[a]:6310,[b]:20790}},
+    commitScopedConfigPatch:commit,
+  });
+  render(<JoinMeshNetworkModal open {...props} initialPeers={peers}/>);
+  expect(screen.getByText('已连接 · 6.3 ms')).toBeInTheDocument();
+  expect(screen.getByText('已连接 · 20.8 ms')).toBeInTheDocument();
+  fireEvent.click(screen.getByRole('button',{name:'编辑 '+a}));
+  fireEvent.change(screen.getByLabelText('服务器名称（选填）'),{target:{value:'server A'}});
+  fireEvent.click(screen.getByRole('button',{name:'保存'}));
+  fireEvent.click(screen.getByRole('button',{name:'加入组网'}));
+  await waitFor(()=>expect(commit).toHaveBeenCalledTimes(1));
+  expect(Object.keys(commit.mock.calls[0][0])).toEqual(['easytier_saved_servers']);
 });

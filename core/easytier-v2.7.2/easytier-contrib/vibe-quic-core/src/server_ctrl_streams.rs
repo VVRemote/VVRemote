@@ -531,7 +531,9 @@ impl VibeQuicServer {
                             && owner.permissions(&state) & PERM_LAUNCH != 0)
                         else { return Err("no active video session".into()); };
                         state.relay_breaker.set_relay_policy(
-                            pol.allow_single_session_relay, pol.relay_max_bitrate_kbps);
+                            pol.allow_single_session_relay && !state.hybrid_socket.mesh_requires_direct(),
+                            pol.relay_max_bitrate_kbps,
+                        );
                     }
                     let cap = state.relay_breaker.effective_bitrate_cap_kbps();
                     let decision = {

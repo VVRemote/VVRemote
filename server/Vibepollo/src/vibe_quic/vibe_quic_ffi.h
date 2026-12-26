@@ -335,6 +335,9 @@ extern "C" {
     char *out_mapped_buf,
     std::size_t mapped_buf_cap
   );
+  // Paired devices only. Schedules a socket warm-up without opening a session.
+  int vibe_client_prewarm_mesh(const char *endpoint, const char *pinned_key);
+
   int vibe_probe_stun_endpoint_identity(
     const char *target_endpoint,
     int physical_if_index,
@@ -444,6 +447,7 @@ extern "C" {
   int vibe_client_notify_path_handover_ex(
     uint64_t client_handle, uint64_t network_generation_hint, uint32_t handover_epoch, const char *new_server_addr_str
   );
+  // Returns 0 on local queue admission. Never waits for the network on an input thread.
   int vibe_client_send_touch_frame(
     uint64_t client_handle, const VibeCTouchFrameInfo *info_ptr,
     const VibeCTouchContact *contacts_ptr, std::size_t contacts_len
@@ -495,6 +499,7 @@ extern "C" {
     uint8_t pointer_mode_flags, int16_t wheel_v_120, int16_t wheel_h_120, uint32_t button_flags,
     uint8_t has_edge, uint8_t edge_is_down, uint8_t edge_gen, uint16_t edge_vk_code
   );
+  // Returns 0 when the all-up request is queued, independent of outstanding control RPCs.
   int vibe_client_send_key_all_up_sync(uint64_t client_handle, uint32_t track_id, uint32_t sync_seq);
   void vibe_client_close(uint64_t client_handle);
 

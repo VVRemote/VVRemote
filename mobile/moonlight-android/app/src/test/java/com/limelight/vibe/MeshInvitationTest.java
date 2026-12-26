@@ -42,6 +42,27 @@ public class MeshInvitationTest {
         assertEquals("a2".repeat(32), key.pinnedServerPubKeyHex);
     }
 
+    @Test public void officialInviteKeepsThePinnedEndpointAndCannotEnableAnOldRelayGrant() {
+        String official = EasyTierConfig.DEFAULT_PUBLIC_SERVER;
+        MeshInvitation invitation = MeshInvitation.parse(ordinary()
+                + "&room=fixture&secret=sample&mesh=10.144.8.5&peers=" + Uri.encode(official));
+        assertEquals(java.util.Collections.singletonList(official), invitation.servers);
+        assertFalse(invitation.request.contains("peers"));
+        var app = RuntimeEnvironment.getApplication();
+        var prefs = app.getSharedPreferences(EasyTierConfig.PREFS_NAME, Context.MODE_PRIVATE);
+        prefs.edit().clear().putInt(EasyTierConfig.KEY_TRANSPORT_POLICY,EasyTierConfig.POLICY_FORCE_RELAY).apply();
+        try {
+            invitation.write(prefs);
+            var cfg = EasyTierConfig.read(app);
+            assertEquals(invitation.servers, cfg.resolvedPeerUrls());
+            assertFalse(cfg.hasRelayServer());
+            assertTrue(com.limelight.easytier.EasyTierTomlBuilder.compile(cfg,true).payload.strictP2pOnly);
+        } finally {
+            prefs.edit().clear().apply();
+            EasyTierConfig.invalidateCache();
+        }
+    }
+
     @Test public void rejectsPartialOrAmbiguousInvitationsBeforeChangingSettings() {
         for (String invalid : new String[] {ordinary() + "&mesh=10.144.8.5", full() + "&room=wrong",
                 full() + "&fp=" + "b".repeat(64), full().replace("10.144.8.5", "127.0.0.1"),

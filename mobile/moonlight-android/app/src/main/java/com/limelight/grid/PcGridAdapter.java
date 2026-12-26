@@ -126,7 +126,7 @@ public class PcGridAdapter extends GenericGridAdapter<PcView.ComputerObject> {
         boolean isUnknown = (details.state == ComputerDetails.State.UNKNOWN);
         if (!isOnline && details.meshStage == MeshStage.SERVER)
             return new int[]{R.string.mesh_server_wait, R.color.vibe_tertiary, R.drawable.vibe_bg_icon_well_tertiary};
-        if (!isOnline && details.meshStage == MeshStage.DIRECT)
+        if (details.meshStage == MeshStage.DIRECT)
             return new int[]{R.string.mesh_direct_wait, R.color.vibe_tertiary, R.drawable.vibe_bg_icon_well_tertiary};
         if (!isOnline && details.meshStage == MeshStage.ROUTE_TIMEOUT)
             return new int[]{R.string.mesh_route_timeout, R.color.vibe_tertiary, R.drawable.vibe_bg_icon_well_tertiary};

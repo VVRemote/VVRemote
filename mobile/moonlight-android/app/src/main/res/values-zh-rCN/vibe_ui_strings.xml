@@ -89,9 +89,9 @@
     <string name="vibe_mesh_modal_name_hint">例如：my-studio-mesh</string>
     <string name="vibe_mesh_modal_secret_label">网络密钥 (Secret)</string>
     <string name="vibe_mesh_modal_secret_hint">输入共享密钥</string>
-    <string name="vibe_mesh_modal_servers_label">组网服务器</string>
-    <string name="vibe_mesh_modal_add_server">添加组网服务器</string>
-    <string name="vibe_mesh_modal_server_hint">tcp://public.easytier.cn:11010</string>
+    <string name="vibe_mesh_modal_servers_label">EasyTier 组网服务器</string>
+    <string name="vibe_mesh_modal_add_server">添加服务器</string>
+    <string name="vibe_mesh_modal_server_hint">tcp://node.example.com:11010</string>
     <string name="vibe_mesh_modal_allow_relay">允许中转</string>
     <string name="vibe_mesh_modal_join">加入组网</string>
     <string name="vibe_mesh_modal_err_name">请输入网络名称</string>

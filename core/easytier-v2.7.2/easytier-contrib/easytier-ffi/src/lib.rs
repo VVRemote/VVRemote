@@ -1,5 +1,9 @@
 #![deny(warnings)]
 pub mod pipe_bridge;
+mod pipe_peer_rpc;
+mod pipe_servers;
+#[cfg(test)]
+mod pipe_peer_rpc_tests;
 pub use pipe_bridge::{EasyTierRawPipeBridge, easytier_pipe_bind_vsp_server};
 pub use vibe_quic_core::ffi::*;
 pub use vibe_quic_core::*;

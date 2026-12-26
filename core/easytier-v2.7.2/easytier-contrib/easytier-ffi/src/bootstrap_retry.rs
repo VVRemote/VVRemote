@@ -231,7 +231,7 @@ mod tests {
                 has_bootstrap_peers: true,
                 peer_manager: client.peer_manager().clone(),
                 instance: client.clone(),
-                seeds,
+                seeds: Arc::new(arc_swap::ArcSwap::from_pointee(seeds)),
                 event_rx,
                 topology_cache: cache.clone(),
                 stop_rx,

@@ -169,6 +169,8 @@ namespace vibe::stage {
           stage_easytier_pipe_handle_ = static_cast<uint64_t>(ph);
           if (cfg.target_endpoint.starts_with("10.144.") || cfg.target_endpoint.starts_with("10.126.") ||
               cfg.target_endpoint.starts_with("[fd56:5350:0100:")) {
+            // Run STUN concurrently with mesh discovery. This call never waits for a reply.
+            (void)vibe_client_prewarm_mesh(cfg.target_endpoint.c_str(), cfg.pinned_server_ed25519_hex.c_str());
             const auto target_ip = std::string_view(cfg.target_endpoint).substr(0, cfg.target_endpoint.find(':'));
             for (int w = 0; w < 60; ++w) {
               const char *st_json = nullptr;

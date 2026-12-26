@@ -11,6 +11,7 @@ import androidx.appcompat.app.AlertDialog;
 import androidx.test.core.app.ApplicationProvider;
 
 import com.limelight.R;
+import com.limelight.ui.sidebar.PillSwitchView;
 import com.limelight.shadows.ShadowMoonBridge;
 import com.limelight.shadows.ShadowGameManager;
 import org.junit.After;
@@ -148,6 +149,101 @@ public class MeshSettingsNavigationTest {
         }
     }
 
+    @Test public void officialNodeIsDirectOnlyEvenWithStaleRelayPermissions() {
+        prefs.edit().putInt(KEY_TRANSPORT_POLICY,POLICY_FORCE_RELAY)
+                .putBoolean(KEY_NEED_P2P,false)
+                .putString(KEY_SERVER_RELAY_RULES,serializeServerRelayRules(Collections.singletonMap(DEFAULT_PUBLIC_SERVER,true))).apply();
+        EasyTierConfig.invalidateCache();
+        EasyTierConfig cfg = EasyTierConfig.read(app);
+        assertFalse(cfg.enabled);
+        assertTrue(cfg.networkName.isEmpty());
+        assertEquals(Collections.singletonList(DEFAULT_PUBLIC_SERVER), cfg.resolvedPeerUrls());
+        assertFalse(cfg.hasRelayServer());
+        assertFalse(cfg.isRelayAllowedForServer(DEFAULT_PUBLIC_SERVER.replace("udp://","tcp://")));
+        var plan = EasyTierTomlBuilder.compile(cfg,true);
+        assertTrue(plan.payload.needP2p);
+        assertTrue(plan.payload.strictP2pOnly);
+        try (var host = Robolectric.buildActivity(EasyTierSettingsActivity.class).setup()) {
+            var screen = host.get();
+            assertFalse(screen.findViewById(R.id.etPolicySpinner).isEnabled());
+            AlertDialog dialog = EasyTierMeshModalHelper.showAddOrJoinMeshModal(screen,null);
+            TextView address = dialog.findViewById(R.id.etOfficialServerAddress);
+            assertEquals(DEFAULT_PUBLIC_SERVER, address.getText().toString());
+            assertFalse(address instanceof EditText);
+            assertTrue(((PillSwitchView) dialog.findViewById(R.id.etOfficialServerToggle)).isChecked());
+            assertNull(dialog.findViewById(R.id.etServerUriInput));
+            assertNull(dialog.findViewById(R.id.etServerAllowRelaySwitch));
+            assertNull(dialog.findViewById(R.id.meshServerEdit));
+            EasyTierController controller = EasyTierController.getInstance(app);
+            controller.setRelayOnlyOnce(true);
+            assertFalse(controller.isRelayOnlyOnce());
+            assertFalse(controller.toggleRelayOnlyOnce());
+            dialog.findViewById(R.id.etModalAddServerBtn).performClick();
+            AlertDialog editor = (AlertDialog)org.robolectric.shadows.ShadowDialog.getLatestDialog();
+            EditText input = editor.findViewById(R.id.etServerUriInput);
+            input.setText(DEFAULT_PUBLIC_SERVER.replace("udp://", "tcp://"));
+            assertEquals(android.view.View.GONE, editor.findViewById(R.id.etServerRelayRow).getVisibility());
+            input.setText(PEER);
+            assertEquals(android.view.View.VISIBLE, editor.findViewById(R.id.etServerRelayRow).getVisibility());
+            assertFalse(((PillSwitchView)editor.findViewById(R.id.etServerAllowRelaySwitch)).isChecked());
+            editor.dismiss();
+            assertNull(dialog.findViewById(R.id.etServerAllowRelaySwitch));
+            dialog.dismiss();
+        }
+    }
+
+    @Test @Config(qualifiers="en-rUS-w400dp-h820dp-port")
+    public void disablingOfficialServerPersistsWithoutErasingRoomOrAddingACustomNode() {
+        prefs.edit().putString(KEY_NETWORK_NAME, "existing-room").putString(KEY_NETWORK_SECRET,"test-value").apply();
+        EasyTierConfig.invalidateCache();
+        try (var host = Robolectric.buildActivity(EasyTierSettingsActivity.class).setup()) {
+            var screen = host.get();
+            AlertDialog dialog = EasyTierMeshModalHelper.showAddOrJoinMeshModal(screen, null);
+            dialog.findViewById(R.id.etOfficialServerToggle).performClick();
+            dialog.findViewById(R.id.etModalJoinBtn).performClick();
+            idle();
+            assertFalse(dialog.isShowing());
+            var cfg = EasyTierConfig.read(app);
+            assertFalse(cfg.enabled);
+            assertFalse(cfg.hasRelayServer());
+            assertTrue(cfg.resolvedPeerUrls().isEmpty());
+            assertEquals("existing-room", cfg.networkName);
+            assertEquals("test-value", cfg.networkSecret);
+            AlertDialog reopened = EasyTierMeshModalHelper.showAddOrJoinMeshModal(screen, null);
+            assertFalse(((PillSwitchView)reopened.findViewById(R.id.etOfficialServerToggle)).isChecked());
+            assertNull(reopened.findViewById(R.id.etServerAllowRelaySwitch));
+            reopened.findViewById(R.id.etOfficialServerRow).performClick();
+            reopened.findViewById(R.id.etModalJoinBtn).performClick();
+            idle();
+            assertEquals(Collections.singletonList(DEFAULT_PUBLIC_SERVER),EasyTierConfig.read(app).resolvedPeerUrls());
+            assertFalse(EasyTierConfig.read(app).enabled);
+        }
+    }
+
+    @Test public void oldBuiltInServerMovesOnceAndDoesNotAlterCustomServersOrInvitations() {
+        String old = "tcp://public.easytier.cn:11010";
+        // Simulate an existing install before its first config read, including on app startup.
+        prefs.edit().clear().putString(KEY_PUBLIC_SERVER_URL,old).putBoolean(KEY_USE_PUBLIC_SERVER,true)
+                .putString(KEY_NETWORK_NAME,"my network").apply();
+        EasyTierConfig.invalidateCache();
+        var migrated = EasyTierConfig.read(app);
+        assertEquals(DEFAULT_PUBLIC_SERVER,migrated.publicServerUrl);
+        assertEquals("my network",migrated.networkName);
+        prefs.edit().putString(KEY_PUBLIC_SERVER_URL,old).apply();
+        EasyTierConfig.invalidateCache();
+        assertEquals(old,EasyTierConfig.read(app).publicServerUrl);
+        prefs.edit().clear().putString(KEY_PUBLIC_SERVER_URL,PEER).apply();
+        EasyTierConfig.invalidateCache();
+        assertEquals(Collections.singletonList(PEER),EasyTierConfig.read(app).resolvedPeerUrls());
+        prefs.edit().clear().putBoolean(KEY_USE_PUBLIC_SERVER,false).putString(KEY_PEER_URLS,DEFAULT_PUBLIC_SERVER).apply();
+        EasyTierConfig.invalidateCache();
+        assertFalse(EasyTierConfig.read(app).hasRelayServer());
+        prefs.edit().putString(KEY_PEER_URLS,PEER).apply();
+        EasyTierConfig.invalidateCache();
+        assertTrue(EasyTierConfig.read(app).hasRelayServer());
+        assertEquals(Collections.singletonList(PEER),EasyTierConfig.read(app).resolvedPeerUrls());
+    }
+
     @Test public void disabledRelayServersDoNotRewriteStoredTransportPolicy() {
         prefs.edit().putInt(KEY_TRANSPORT_POLICY,POLICY_FORCE_RELAY)
                 .putString(KEY_PUBLIC_SERVER_URL, PEER).putBoolean(KEY_USE_PUBLIC_SERVER,true)
@@ -164,5 +260,50 @@ public class MeshSettingsNavigationTest {
             assertEquals(POLICY_FORCE_RELAY,prefs.getInt(KEY_TRANSPORT_POLICY,-1));
             assertFalse(EasyTierController.getInstance(app).isRelayOnlyOnce());
         }
+    }
+
+    @Test public void savedCustomNodeDoesNotRunOrGrantRelayWhenDisabled() {
+        prefs.edit().putString(KEY_NETWORK_NAME,"fixture").apply();
+        EasyTierConfig.invalidateCache();
+        try (var host=Robolectric.buildActivity(EasyTierSettingsActivity.class).setup()) {
+            var screen=host.get();
+            AlertDialog d=EasyTierMeshModalHelper.showAddOrJoinMeshModal(screen,null);
+            d.findViewById(R.id.etModalAddServerBtn).performClick();
+            AlertDialog edit=(AlertDialog)org.robolectric.shadows.ShadowDialog.getLatestDialog();
+            ((EditText) edit.findViewById(R.id.etServerNameInput)).setText("backup");
+            ((EditText) edit.findViewById(R.id.etServerUriInput)).setText(PEER);
+            edit.findViewById(R.id.etServerRelayRow).performClick();
+            edit.getButton(AlertDialog.BUTTON_POSITIVE).performClick();
+            idle();
+            d.findViewById(R.id.meshServerEnabled).performClick();
+            d.findViewById(R.id.etModalJoinBtn).performClick();
+            idle();
+            var saved=EasyTierConfig.read(app);
+            assertEquals(Collections.singletonList(DEFAULT_PUBLIC_SERVER),saved.resolvedPeerUrls());
+            assertFalse(saved.hasRelayServer());
+            assertFalse(saved.serverRelayRules.containsKey(PEER));
+            var plan=EasyTierTomlBuilder.compile(saved,true).payload;
+            assertTrue(plan.strictP2pOnly && plan.relayPeers.isEmpty());
+            assertFalse(plan.bootstrapPeers.contains(PEER));
+            d=EasyTierMeshModalHelper.showAddOrJoinMeshModal(screen,null);
+            assertEquals("backup",((TextView)d.findViewById(R.id.meshServerTitle)).getText().toString());
+            assertFalse(((PillSwitchView)d.findViewById(R.id.meshServerEnabled)).isChecked());
+            d.findViewById(R.id.meshServerEnabled).performClick();
+            d.findViewById(R.id.etModalJoinBtn).performClick();
+            idle();
+            var enabled=EasyTierConfig.read(app);
+            assertTrue(enabled.hasRelayServer());
+            assertEquals(Collections.singletonList(PEER),EasyTierTomlBuilder.compile(enabled,false).payload.relayPeers);
+            assertFalse(enabled.isRelayAllowedForServer(DEFAULT_PUBLIC_SERVER));
+        }
+    }
+
+    @Test public void twoConnectedServersUseSeparateLatencySamples() {
+        var snapshot = EasyTierPeerInspector.parse("{\"running\":true,\"bootstrap_connected\":true,"
+                + "\"reachable_peers\":[],\"server_rtt_us\":{\"udp://a.example:11010\":12500,"
+                + "\"tcp://b.example:11010\":47200}}", "fixture");
+        assertEquals("服务器往返 12.5 ms",MeshServerRows.status(app,snapshot,"udp://a.example:11010",true));
+        assertEquals("服务器往返 47.2 ms",MeshServerRows.status(app,snapshot,"tcp://b.example:11010",true));
+        assertEquals("已停用",MeshServerRows.status(app,snapshot,"tcp://b.example:11010",false));
     }
 }

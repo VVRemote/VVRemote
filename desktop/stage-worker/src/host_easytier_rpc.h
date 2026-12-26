@@ -57,6 +57,7 @@ namespace vibe::host_daemon {
     diag["easytier_connected"] = boot_ok;
     diag["easytier_route_sync_pending"] = boot_ok && report.value("route_sync_pending", false);
     diag["easytier_route_sync_stalled"] = boot_ok && report.value("route_sync_stalled", false);
+    diag["easytier_server_rtt_us"] = boot_ok ? report.value("server_rtt_us", nlohmann::json::object()) : nlohmann::json::object();
     diag["easytier_bootstrap_rtt_us"] = boot_ok ? report.value("bootstrap_rtt_us", 0ULL) : 0ULL;
     diag["easytier_local_ipv4"] = report.value("local_virtual_ipv4", std::string {});
     diag["easytier_nat_type"] = report.value("stun_nat_type", std::string {});
@@ -106,7 +107,10 @@ namespace vibe::host_daemon {
           {"ed25519_pubkey_hex", host_ed25519_hex},
           {"ula_endpoint", p.value("ula_endpoint", std::string {})},
           {"link_kind", link_kind},
-          {"route_kind", p.value("route_kind", std::string("Unknown"))},
+          // A server may relay discovery RPCs only. Until a direct path
+          // exists, do not suggest a media relay or select its stream tier.
+          {"route_kind", report.value("strict_p2p_only", false) && link_kind == "MeteredRelay"
+                            ? std::string("Unknown") : p.value("route_kind", std::string("Unknown"))},
           {"tunnel_proto", p.value("tunnel_proto", std::string {})},
           {"rtt_ms", rtt_ms},
           {"vsp_reachable", stun_rtt_us > 0 && host_ed25519_hex.size() == 64},

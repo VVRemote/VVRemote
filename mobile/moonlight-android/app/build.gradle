@@ -44,6 +44,8 @@ android {
     namespace 'com.limelight'
 
     defaultConfig {
+        def meshSeed = new File(projectRoot, "core/easytier-v2.7.2/easytier-contrib/vv_mesh_seed.inc")
+        buildConfigField "String", "VV_MESH_SEED", meshSeed.getText("UTF-8").trim()
         minSdk 21
         targetSdk 34
 

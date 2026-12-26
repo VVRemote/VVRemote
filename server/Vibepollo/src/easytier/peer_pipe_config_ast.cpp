@@ -3,7 +3,7 @@
  * @brief Deterministic RFC 8259 JSON AST serializer for Route A+ `PeerPipeConfig` (< 155 lines).
  *
  * Serialization Contract:
- *  - Emits the exact 12-field `PeerPipeConfig` JSON schema consumed by Rust
+ *  - Emits the typed `PeerPipeConfig` JSON schema consumed by Rust
  *    `easytier_pipe_validate_json()` and `easytier_pipe_start_json()`.
  *  - Deterministic field ordering guarantees stable 64-bit FNV-1a digests in
  *    `EasyTierHostRuntime::apply_or_reload()`, preventing unnecessary P2P tunnel
@@ -119,6 +119,7 @@ namespace vibe::easytier {
       {"network_name", spec.network_name},
       {"network_secret", spec.network_secret},
       {"bootstrap_peers", spec.bootstrap_peers},
+      {"relay_peers", spec.relay_peers},
       {"listen_port", spec.listen_port},
       {"enable_ipv6", spec.enable_ipv6},
       {"enable_upnp", spec.enable_upnp},
@@ -135,6 +136,7 @@ namespace vibe::easytier {
     ast.set_string("network_name", spec.network_name);
     ast.set_string("network_secret", spec.network_secret);
     ast.set_string_array("bootstrap_peers", spec.bootstrap_peers);
+    ast.set_string_array("relay_peers", spec.relay_peers);
     ast.set_uint("listen_port", spec.listen_port);
     ast.set_bool("enable_ipv6", spec.enable_ipv6);
     ast.set_bool("enable_upnp", spec.enable_upnp);

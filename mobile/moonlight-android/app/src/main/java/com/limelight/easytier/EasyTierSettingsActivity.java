@@ -101,7 +101,7 @@ public class EasyTierSettingsActivity extends AppCompatActivity
         if (masterSwitch != null) {
             masterSwitch.setOnCheckedChangeListener((view, isChecked) -> {
                 EasyTierConfig current = EasyTierConfig.read(this);
-                if (isChecked && current.networkName.isEmpty()) {
+                if (isChecked && (current.networkName.isEmpty() || current.resolvedPeerUrls().isEmpty())) {
                     view.setChecked(false, true);
                     openAddOrJoinMeshModal();
                     return;
@@ -141,6 +141,7 @@ public class EasyTierSettingsActivity extends AppCompatActivity
                     this, R.layout.vibe_spinner_item, labels);
             adapter.setDropDownViewResource(R.layout.vibe_spinner_dropdown_item);
             policySpinner.setAdapter(adapter);
+            policySpinner.setEnabled(EasyTierController.getInstance(this).getConfig().hasRelayServer());
             policySpinner.setSelection(policyIndex(EasyTierController.getInstance(this)), false);
             policySpinner.setOnItemSelectedListener(new AdapterView.OnItemSelectedListener() {
                 @Override
@@ -320,6 +321,7 @@ public class EasyTierSettingsActivity extends AppCompatActivity
 
         Spinner policySpinner = findViewById(R.id.etPolicySpinner);
         if (policySpinner != null) {
+            policySpinner.setEnabled(config.hasRelayServer());
             int desiredPos = policyIndex(controller);
             if (policySpinner.getSelectedItemPosition() != desiredPos) {
                 suppressPolicySpinnerCallback = true;

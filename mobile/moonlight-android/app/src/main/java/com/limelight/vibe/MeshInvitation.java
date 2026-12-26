@@ -27,7 +27,7 @@ import static com.limelight.easytier.EasyTierConfig.*;
 final class MeshInvitation {
     private static final AtomicBoolean JOINING = new AtomicBoolean();
     private static final String[] SETTINGS = { KEY_ENABLED, KEY_NETWORK_NAME, KEY_NETWORK_SECRET,
-            KEY_USE_PUBLIC_SERVER, KEY_PEER_URLS };
+            KEY_USE_PUBLIC_SERVER, KEY_PEER_URLS, KEY_SERVER_RELAY_RULES };
     final String ip, room, secret, request;
     final List<String> servers;
 
@@ -86,9 +86,16 @@ final class MeshInvitation {
                 && old.resolvedPeerUrls().equals(servers);
     }
 
+    private String invitationRules() {
+        Map<String, Boolean> rules = new java.util.LinkedHashMap<>();
+        for (String server : servers) rules.put(server, false);
+        return serializeServerRelayRules(rules);
+    }
+
     void write(SharedPreferences prefs) {
         prefs.edit().putBoolean(KEY_ENABLED, true).putString(KEY_NETWORK_NAME, room)
                 .putString(KEY_NETWORK_SECRET, secret).putBoolean(KEY_USE_PUBLIC_SERVER, false)
+                .putString(KEY_SERVER_RELAY_RULES, invitationRules())
                 .putString(KEY_PEER_URLS, android.text.TextUtils.join("\n", servers)).apply();
         EasyTierConfig.invalidateCache();
     }
@@ -96,6 +103,7 @@ final class MeshInvitation {
     boolean restore(SharedPreferences prefs, Map<String, ?> old) {
         if (!prefs.getBoolean(KEY_ENABLED, false) || !room.equals(prefs.getString(KEY_NETWORK_NAME, ""))
                 || !secret.equals(prefs.getString(KEY_NETWORK_SECRET, ""))
+                || !invitationRules().equals(prefs.getString(KEY_SERVER_RELAY_RULES, ""))
                 || prefs.getBoolean(KEY_USE_PUBLIC_SERVER, false)
                 || !android.text.TextUtils.join("\n", servers).equals(prefs.getString(KEY_PEER_URLS, ""))) return false;
         SharedPreferences.Editor editor = prefs.edit();

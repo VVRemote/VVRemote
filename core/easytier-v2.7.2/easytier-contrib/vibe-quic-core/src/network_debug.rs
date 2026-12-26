@@ -258,6 +258,9 @@ struct Metrics {
     #[prost(uint32, optional, tag = "74")]
     #[serde(skip_serializing_if = "Option::is_none")]
     unique_datagrams: Option<u32>,
+    #[prost(message, optional, tag = "75")]
+    #[serde(skip_serializing_if = "Option::is_none")]
+    p2p_startup: Option<crate::peer_rendezvous::telemetry::Startup>,
 }
 
 #[derive(Default)]
@@ -418,6 +421,7 @@ impl Metrics {
             c.last_path_generation.load(Acquire),
             !c.via_socks5,
         );
+        m.p2p_startup = c.hybrid_socket.startup_report();
         let loss = c.media_loss_window();
         if loss >= 0 {
             m.dgram_missing = Some((loss >> 32) as u32);

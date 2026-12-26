@@ -95,6 +95,18 @@ public class ComputerMeshRoutesTest {
         assertEquals(R.string.vibe_route_offline, PcGridAdapter.resolveRouteDisplaySpec(d)[0]);
     }
 
+    @Test public void verifiedHostRemainsLaunchableWhileDirectOnlyWaitsForPunch() {
+        var d = new ComputerDetails();
+        d.activeAddress = d.easyTierAddress = new ComputerDetails.AddressTuple("10.144.1.4",47989);
+        d.state = ComputerDetails.State.ONLINE;
+        assertTrue(ComputerMeshRoutes.apply(d, live(), 2, false, false, true));
+        assertEquals(ComputerDetails.State.ONLINE, d.state);
+        assertEquals(R.string.mesh_direct_wait, PcGridAdapter.resolveRouteDisplaySpec(d)[0]);
+        assertFalse(ComputerMeshRoutes.apply(d, live(), 2, false, false, true));
+        assertTrue(ComputerMeshRoutes.apply(d, live(), 1, false, false, true));
+        assertEquals(R.string.vibe_route_easytier, PcGridAdapter.resolveRouteDisplaySpec(d)[0]);
+    }
+
     @Test public void policyBlockedRelayWaitsForDirectAndDoesNotBlameTheHost() {
         var d = new ComputerDetails();
         d.activeAddress = d.easyTierAddress = new ComputerDetails.AddressTuple("10.144.1.4",47989);

@@ -1,5 +1,6 @@
 import { NetworkReportCard } from './NetworkReportCard';
 import { tr } from '@/i18n';
+import { DEFAULT_EASYTIER_BOOTSTRAP_PEER } from '@/generated/vspConstants';
 import { useState } from 'react';
 import { StreamPerformanceMetrics } from './StreamPerformanceMetrics';
 import { AlertTriangle, CheckCircle2, Copy, Gauge, Network, Plus } from 'lucide-react';
@@ -29,7 +30,7 @@ export function NetworkDiagnosticsView() {
   const currentPeers = String(
     'easytier_peers' in dirtyConfigPatch
       ? dirtyConfigPatch.easytier_peers
-      : (hostConfig.easytier_peers ?? 'tcp://public.easytier.top:11010'),
+      : (hostConfig.easytier_peers ?? DEFAULT_EASYTIER_BOOTSTRAP_PEER),
   );
   const currentMeshName = String(
     'easytier_network_name' in dirtyConfigPatch
@@ -148,7 +149,8 @@ export function NetworkDiagnosticsView() {
             </span>
           </div>
           <p className="truncate font-mono text-xs text-vd-muted tabular-nums">{tr('diagnostics.name')} {currentMeshName}
-            {meshLocalVip ? tr('diagnostics.virtualIp', meshLocalVip) : ''} {tr('diagnostics.servers')} {uriReport.valid_uris.length} {tr('diagnostics.serverCount')}{uriReport.valid_uris[0] ?? 'tcp://public.easytier.top:11010'})
+            {meshLocalVip ? tr('diagnostics.virtualIp', meshLocalVip) : ''} {tr('diagnostics.servers')} {uriReport.valid_uris.length}
+            {uriReport.valid_uris.length > 0 && <>{tr('diagnostics.serverCount')}{uriReport.valid_uris[0]})</>}
             {serverRtt > 0 && uriReport.valid_uris.length === 1 && tr('diagnostics.serverRtt', (serverRtt / 1000).toFixed(1))}
           </p>
           {meshError && <p className="truncate text-xs text-vd-error">{meshError}</p>}

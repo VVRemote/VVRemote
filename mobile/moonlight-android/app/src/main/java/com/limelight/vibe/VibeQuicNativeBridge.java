@@ -516,6 +516,7 @@ public final class VibeQuicNativeBridge {
 
     @Nullable public static native String nativeNetworkDebugJson(long clientHandle, boolean full);
     @Nullable public static native String nativeActiveRoute(long clientHandle);
+    public static native int nativePrewarmMesh(@NonNull String endpoint, @NonNull String pinnedKey);
     @Nullable public static native String nativeQueryApps(
             @NonNull String endpoint, long identityHandle, @NonNull String pinnedServerHex);
 

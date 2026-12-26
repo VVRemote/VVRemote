@@ -11,7 +11,7 @@ export const VSP_QUIC_PORT_MAX = 65535 as const;
 export const DEFAULT_EASYTIER_LISTENER_PORT = 11010 as const;
 export const DEFAULT_VSP_QUIC_PORT = 47999 as const;
 export const DEFAULT_BASE_STREAM_PORT = 47989 as const;
-export const DEFAULT_EASYTIER_BOOTSTRAP_PEER = 'tcp://public.easytier.top:11010' as const;
+export const DEFAULT_EASYTIER_BOOTSTRAP_PEER = 'udp://mesh.goallout.cc:11010' as const;
 
 export const WEAK_NET_MIGRATION_PROBE_BYTES = 376 as const;
 export const MIN_QUIC_1RTT_PROBE_OVERHEAD_BYTES = 27 as const;

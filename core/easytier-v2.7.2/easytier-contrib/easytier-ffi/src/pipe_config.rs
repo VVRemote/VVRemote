@@ -31,6 +31,22 @@ use vibe_quic_core::net_policy::VspSyntheticFirewallPolicy;
 /// Default Route A+ bootstrap scheme (`"udp"`) promoted onto schemeless `host[:port]` entries,
 /// matching `vsp_network_policy.h::kDefaultEasyTierPeerScheme` and `EasyTierConfig.DEFAULT_PROTOCOL`.
 pub const DEFAULT_PEER_SCHEME: &str = "udp";
+
+const VV_SEED: &str = include!("../../vv_mesh_seed.inc");
+
+pub(crate) fn status_key(uri: &str) -> String {
+    if official_seed(uri) { VV_SEED.to_owned() } else { uri.trim_end_matches('/').to_owned() }
+}
+
+pub(crate) fn official_seed(uri: &str) -> bool {
+    uri.trim_end_matches('/').split_once("://").is_some_and(|(scheme, target)| {
+        let Some((name, port)) = target.rsplit_once(':') else { return false };
+        let (domain, service) = VV_SEED.trim_start_matches("udp://").rsplit_once(':').unwrap();
+        matches!(scheme, "udp" | "tcp") && port == service
+            && name.strip_suffix('.').unwrap_or(name).eq_ignore_ascii_case(domain)
+    })
+}
+
 /// Default EasyTier `tcp://` & `udp://` peer port (`11010`), matching `EasyTierConfig.DEFAULT_PEER_PORT_TCP_UDP`.
 pub const DEFAULT_PEER_PORT_TCP_UDP: u16 = 11_010;
 
@@ -52,6 +68,9 @@ pub struct PeerPipeConfig {
     pub network_secret: String,
     #[serde(default)]
     pub bootstrap_peers: Vec<String>,
+    /// Only active, explicitly authorized server URLs. Missing on older callers.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub relay_peers: Option<Vec<String>>,
     #[serde(default)]
     pub listen_port: u16,
     #[serde(default = "default_true")]
@@ -76,6 +95,7 @@ impl Default for PeerPipeConfig {
             network_name: String::new(),
             network_secret: String::new(),
             bootstrap_peers: Vec::new(),
+            relay_peers: None,
             listen_port: 0,
             enable_ipv6: true,
             enable_upnp: true,
@@ -363,8 +383,39 @@ impl PeerPipeConfig {
                 sanitized.push(normalized);
             }
         }
+        // The official node only coordinates connections. Keep the user's
+        // saved peers unchanged; give the native connector a second transport.
+        if let Some(pos) = sanitized.iter().position(|s| official_seed(s)) {
+            sanitized.retain(|s| !official_seed(s));
+            sanitized.insert(pos,VV_SEED.to_owned());
+            sanitized.push(VV_SEED.replacen("udp://", "tcp://", 1));
+        }
+        if let Some(grants)=&mut self.relay_peers {
+            let requested: std::collections::HashSet<_> = grants.iter().filter_map(|s| {
+                let raw = prepare_bootstrap_peer_uri(s.trim())?;
+                let mut u = Url::parse(&raw).ok()?;
+                if matches!(u.scheme(), "udp"|"tcp") && u.port().is_none() {
+                    u.set_port(Some(DEFAULT_PEER_PORT_TCP_UDP)).ok()?;
+                }
+                Some(u.to_string())
+            }).collect();
+            *grants = sanitized.iter().filter(|s| !official_seed(s) && requested.contains(*s)).cloned().collect();
+        }
+        if (!sanitized.is_empty() && self.relay_peers.is_none())
+            || self.relay_peers.as_ref().is_some_and(Vec::is_empty) {
+            self.strict_p2p_only = true;
+            self.need_p2p = true;
+        }
         self.bootstrap_peers = sanitized;
         Ok(stripped)
+    }
+
+    pub(crate) fn relay_rules(&self) -> Vec<(String, bool)> {
+        self.bootstrap_peers.iter().map(|s| {
+            let allowed = !self.strict_p2p_only && !official_seed(s)
+                && self.relay_peers.as_ref().is_some_and(|peers| peers.contains(s));
+            (s.clone(), allowed)
+        }).collect()
     }
 
     pub fn build_toml_config(&self) -> Result<TomlConfigLoader, String> {
@@ -455,5 +506,48 @@ impl PeerPipeConfig {
         flags.relay_network_whitelist = String::new();
         loader.set_flags(flags);
         Ok(loader)
+    }
+}
+
+#[cfg(test)]
+mod official_bootstrap_tests {
+    use super::*;
+
+    #[test]
+    fn built_in_seed_is_direct_only_with_two_transports() {
+        let mut cfg = PeerPipeConfig {
+            instance_name: "fixture".into(), network_name: "fixture".into(),
+            bootstrap_peers: vec![VV_SEED.into()], need_p2p: false, ..Default::default()
+        };
+        cfg.validate_and_sanitize().unwrap();
+        cfg.validate_and_sanitize().unwrap();
+        let expected = [VV_SEED.to_owned(), VV_SEED.replacen("udp://", "tcp://", 1)];
+        assert_eq!(cfg.bootstrap_peers, expected);
+        cfg.bootstrap_peers = vec![expected[1].replace(":11010", ".:11010").to_ascii_uppercase()];
+        cfg.strict_p2p_only = false;
+        cfg.validate_and_sanitize().unwrap();
+        assert_eq!(cfg.bootstrap_peers, expected);
+        let flags = cfg.build_toml_config().unwrap().get_flags();
+        assert!(flags.p2p_only && flags.need_p2p && flags.disable_relay_data);
+    }
+
+    #[test]
+    fn custom_nodes_are_neither_rewritten_nor_granted_any_extra_permissions() {
+        for peers in [vec!["udp://custom.example:11010"],vec![VV_SEED,"tcp://custom.example:11010"]] {
+            let mut cfg = PeerPipeConfig {
+                instance_name: "custom".into(), network_name: "custom".into(),
+                bootstrap_peers: peers.iter().map(|s|s.to_string()).collect(),
+                relay_peers:Some(vec!["udp://custom.example:11010".into(),"tcp://custom.example:11010".into(),
+                    VV_SEED.into(), "udp://disabled.invalid:11010".into()]),
+                strict_p2p_only:false, ..Default::default()
+            };
+            cfg.validate_and_sanitize().unwrap();
+            assert!(peers.iter().all(|s| cfg.bootstrap_peers.iter().any(|c| c == s)));
+            assert_eq!(cfg.relay_rules().iter().filter(|(_,allowed)| *allowed).count(), 1);
+            assert_eq!(cfg.relay_peers.as_ref().unwrap().len(), 1);
+            cfg.relay_peers = None;
+            assert!(!cfg.relay_rules().iter().any(|(_,allowed)| *allowed));
+            assert!(!cfg.strict_p2p_only);
+        }
     }
 }

@@ -121,7 +121,9 @@ public final class EasyTierMeshModalHelper {
                     routeTv.setText(ctx.getString(R.string.vibe_route_easytier) + protoTag);
                     routeTv.setTextColor(ContextCompat.getColor(ctx, R.color.vibe_primary));
                 } else if (peer.cost > 1) {
-                    routeTv.setText(ctx.getString(R.string.vibe_route_relay) + protoTag);
+                    routeTv.setText(config.hasRelayServer()
+                            ? ctx.getString(R.string.vibe_route_relay) + protoTag
+                            : ctx.getString(R.string.mesh_direct_wait));
                     routeTv.setTextColor(ContextCompat.getColor(ctx, R.color.vibe_tertiary));
                 } else {
                     routeTv.setText(R.string.vibe_route_probing);
@@ -131,21 +133,30 @@ public final class EasyTierMeshModalHelper {
                 container.addView(row);
             }
         }
+        List<MeshServerRows.Row> saved = MeshServerRows.load(ctx, config);
         for (String serverUri : configuredServers) {
+            if (EasyTierConfig.isOfficialServer(serverUri)) {
+                MeshServerRows.Row r=new MeshServerRows.Row();
+                r.uri=serverUri;
+                saved.add(0,r);
+                break;
+            }
+        }
+        for (MeshServerRows.Row server : saved) {
+            String serverUri=server.uri;
             View row = inflater.inflate(R.layout.item_easytier_peer_node, container, false);
             TextView hostTv = row.findViewById(R.id.etPeerHostname);
             TextView ipRttTv = row.findViewById(R.id.etPeerIpAndRtt);
             TextView routeTv = row.findViewById(R.id.etPeerRouteLabel);
-
-            hostTv.setText(EasyTierTextSanitizer.redactUriUserInfo(serverUri));
-            boolean singleConnected = engineRunning && snap.bootstrapConnected && configuredServers.size() == 1;
-            if (singleConnected && snap.bootstrapRttMs > 0) {
+            hostTv.setText(server.display());
+            if (server.enabled && engineRunning && configuredServers.size() == 1
+                    && snap.bootstrapConnected && snap.serverRttUs.isEmpty() && snap.bootstrapRttMs > 0) {
                 ipRttTv.setText(ctx.getString(R.string.mesh_server_latency, snap.bootstrapRttMs));
             } else {
-                ipRttTv.setText(!config.enabled ? R.string.vibe_mesh_status_disabled
-                        : singleConnected ? R.string.mesh_server_active : R.string.mesh_server_configured);
+                ipRttTv.setText(MeshServerRows.status(ctx, config.enabled ? snap : null, serverUri, server.enabled));
             }
-            routeTv.setText(R.string.mesh_server_role);
+            routeTv.setText(EasyTierConfig.isOfficialServer(serverUri)
+                    ? R.string.mesh_official_server : R.string.mesh_server_role);
             routeTv.setTextColor(ContextCompat.getColor(ctx, R.color.vibe_on_surface_variant));
             row.setOnClickListener(v -> onOpenAddModal.run());
             container.addView(row);
@@ -173,7 +184,6 @@ public final class EasyTierMeshModalHelper {
         boolean editing = !config.networkName.isEmpty();
         if (editing) {
             ((TextView) root.findViewById(R.id.etModalTitle)).setText(R.string.vibe_mesh_edit);
-            ((TextView) root.findViewById(R.id.etModalJoinBtn)).setText(R.string.vibe_mesh_save);
         }
         nameInput.setText(config.networkName);
         if (!config.networkName.isEmpty()) {
@@ -182,23 +192,35 @@ public final class EasyTierMeshModalHelper {
         secretInput.setText(config.networkSecret);
         secretInput.bind(root.findViewById(R.id.etModalToggleSecret));
 
-        List<String> initialServers = config.resolvedPeerUrls();
-        if (initialServers.isEmpty()) {
-            initialServers.add(config.usePublicServer ? EasyTierConfig.DEFAULT_PUBLIC_SERVER : "");
+        final PillSwitchView official = root.findViewById(R.id.etOfficialServerToggle);
+        ((TextView) root.findViewById(R.id.etOfficialServerAddress)).setText(EasyTierConfig.DEFAULT_PUBLIC_SERVER);
+        for (String uri : config.resolvedPeerUrls()) {
+            if (EasyTierConfig.isOfficialServer(uri)) official.setChecked(true, false);
         }
-
-        for (int i = 0; i < initialServers.size(); i++) {
-            String srvUri = initialServers.get(i);
-            appendServerRow(inflater, rowsContainer, srvUri, config.isRelayAllowedForServer(srvUri));
-        }
-
-        addServerBtn.setOnClickListener(v -> {
-            View added = appendServerRow(inflater, rowsContainer, "", true);
-            EditText uriField = added.findViewById(R.id.etServerUriInput);
-            if (uriField != null) {
-                uriField.requestFocus();
+        TextView join = root.findViewById(R.id.etModalJoinBtn);
+        java.util.function.Consumer<MeshServerRows> updateAction = draft -> {
+            boolean noServers = !official.isChecked() && !draft.anyEnabled();
+            join.setText(noServers ? R.string.mesh_disable_saved :
+                    editing ? R.string.vibe_mesh_save : R.string.vibe_mesh_modal_join);
+            join.setEnabled(editing || !noServers || !draft.rows.isEmpty());
+            boolean warning = false;
+            if (controller.hasActiveMeshSession()) {
+                for (String active : config.resolvedPeerUrls()) {
+                    if (!config.isRelayAllowedForServer(active)) continue;
+                    boolean retained = false;
+                    for (MeshServerRows.Row r : draft.rows) {
+                        if (r.enabled && r.allowRelay && r.uri.equals(active)) retained = true;
+                    }
+                    if (!retained) warning = true;
+                }
             }
-        });
+            root.findViewById(R.id.etServerRemovalWarning).setVisibility(warning ? View.VISIBLE : View.GONE);
+        };
+        MeshServerRows servers = new MeshServerRows(rowsContainer,config,updateAction);
+        official.setOnCheckedChangeListener((view,checked)->updateAction.accept(servers));
+        root.findViewById(R.id.etOfficialServerRow).setOnClickListener(v->official.performClick());
+        addServerBtn.setOnClickListener(v->servers.edit(null));
+        updateAction.accept(servers);
 
         final AlertDialog dialog = new AlertDialog.Builder(activity, R.style.VibeAlertDialogTheme)
                 .setView(root)
@@ -220,59 +242,42 @@ public final class EasyTierMeshModalHelper {
             Set<String> validUris = new LinkedHashSet<>();
             Map<String, Boolean> perServerRelayRules = new LinkedHashMap<>();
 
-            for (int i = 0; i < rowsContainer.getChildCount(); i++) {
-                View row = rowsContainer.getChildAt(i);
-                EditText uriInput = row.findViewById(R.id.etServerUriInput);
-                PillSwitchView relaySwitch = row.findViewById(R.id.etServerAllowRelaySwitch);
-                String rawUri = uriInput != null && uriInput.getText() != null
-                        ? uriInput.getText().toString().trim()
-                        : "";
-                if (rawUri.isEmpty()) {
-                    continue;
-                }
-                List<String> normalized = EasyTierInputNormalizer.normalizePeerUriList(
-                        rawUri, EasyTierConfig.DEFAULT_PROTOCOL);
-                if (normalized.isEmpty()) {
-                    Toast.makeText(activity, R.string.vibe_mesh_modal_err_uri, Toast.LENGTH_SHORT).show();
-                    if (uriInput != null) {
-                        uriInput.requestFocus();
-                    }
-                    return;
-                }
-                boolean rowRelay = relaySwitch != null && relaySwitch.isChecked();
-                for (String normUri : normalized) {
-                    validUris.add(normUri);
-                    perServerRelayRules.put(normUri, rowRelay);
-                }
+            for (MeshServerRows.Row row : servers.rows) {
+                if (!row.enabled) continue;
+                validUris.add(row.uri);
+                perServerRelayRules.put(row.uri, row.allowRelay);
             }
+            boolean noServers = !official.isChecked() && validUris.isEmpty();
+            if (official.isChecked()) perServerRelayRules.put(EasyTierConfig.DEFAULT_PUBLIC_SERVER, false);
 
-            if (validUris.isEmpty()) {
-                Toast.makeText(activity, R.string.vibe_mesh_modal_err_uri, Toast.LENGTH_SHORT).show();
-                return;
-            }
-
-            List<String> orderedUris = new ArrayList<>(validUris);
             SharedPreferences prefs = activity.getSharedPreferences(
                     EasyTierConfig.PREFS_NAME, Context.MODE_PRIVATE);
             SharedPreferences.Editor changes = prefs.edit()
                     .putString(EasyTierConfig.KEY_NETWORK_NAME, cleanName)
                     .putString(EasyTierConfig.KEY_NETWORK_SECRET, rawSecret.trim())
+                    .putBoolean(EasyTierConfig.KEY_USE_PUBLIC_SERVER, official.isChecked())
+                    .putString(EasyTierConfig.KEY_PUBLIC_SERVER_URL, EasyTierConfig.DEFAULT_PUBLIC_SERVER)
+                    .putString(EasyTierConfig.KEY_PEER_URLS, joinWithNewlines(new ArrayList<>(validUris)))
                     .putString(EasyTierConfig.KEY_SERVER_RELAY_RULES,
                             EasyTierConfig.serializeServerRelayRules(perServerRelayRules));
-            if (!editing) changes.putBoolean(EasyTierConfig.KEY_ENABLED, true);
-            // Keep a previously disabled public server disabled, including when editing private peers.
-            if (config.usePublicServer) {
-                changes.putString(EasyTierConfig.KEY_PUBLIC_SERVER_URL, orderedUris.remove(0));
-            }
-            changes.putString(EasyTierConfig.KEY_PEER_URLS, joinWithNewlines(orderedUris)).apply();
+            if (noServers || !editing) changes.putBoolean(EasyTierConfig.KEY_ENABLED, !noServers);
+            servers.save(changes);
+            changes.apply();
             EasyTierConfig.invalidateCache();
             boolean enabled = prefs.getBoolean(EasyTierConfig.KEY_ENABLED, false);
             if (enabled) StartupCircuitBreaker.clearTrippedFlag(activity);
-            controller.resetDiscoveredPeerCache();
-            if (!perServerRelayRules.containsValue(true) && controller.isRelayOnlyOnce()) {
-                controller.setRelayOnlyOnce(false);
-            } else if (enabled) {
-                controller.syncAsync(true);
+            EasyTierConfig next = EasyTierConfig.read(activity);
+            if (!perServerRelayRules.containsValue(true)) controller.setRelayOnlyOnce(false);
+            if (config.enabled != enabled || !config.networkName.equals(next.networkName)
+                    || !config.networkSecret.equals(next.networkSecret)
+                    || !config.resolvedPeerUrls().equals(next.resolvedPeerUrls())
+                    || !config.serverRelayRules.equals(next.serverRelayRules)) {
+                controller.resetDiscoveredPeerCache();
+                if (enabled || config.enabled) {
+                    boolean serverChange = !config.resolvedPeerUrls().equals(next.resolvedPeerUrls())
+                            || !config.serverRelayRules.equals(next.serverRelayRules);
+                    controller.syncAsync(serverChange && controller.hasActiveMeshSession());
+                }
             }
             Toast.makeText(activity, editing ? activity.getString(R.string.vibe_mesh_saved)
                     : activity.getString(R.string.vibe_mesh_modal_joined_toast, cleanName),
@@ -283,35 +288,10 @@ public final class EasyTierMeshModalHelper {
             }
         });
 
+        dialog.setOnDismissListener(d -> servers.dismiss());
         dialog.show();
         styleStitchModalWindow(dialog, activity, 420);
         return dialog;
-    }
-
-    private static View appendServerRow(
-            @NonNull LayoutInflater inflater,
-            @NonNull final LinearLayout parent,
-            @NonNull String initialUri,
-            boolean allowRelay
-    ) {
-        final View row = inflater.inflate(R.layout.item_easytier_server_row, parent, false);
-        EditText uriInput = row.findViewById(R.id.etServerUriInput);
-        View deleteBtn = row.findViewById(R.id.etServerDeleteBtn);
-        View relayRow = row.findViewById(R.id.etServerRelayRow);
-        final PillSwitchView relaySwitch = row.findViewById(R.id.etServerAllowRelaySwitch);
-
-        uriInput.setText(initialUri);
-        relaySwitch.setChecked(allowRelay, false);
-        relayRow.setOnClickListener(v -> relaySwitch.setChecked(!relaySwitch.isChecked(), true));
-        deleteBtn.setOnClickListener(v -> {
-            if (parent.getChildCount() > 1) {
-                parent.removeView(row);
-            } else {
-                uriInput.setText("");
-            }
-        });
-        parent.addView(row);
-        return row;
     }
 
     private static String joinWithNewlines(@NonNull List<String> items) {

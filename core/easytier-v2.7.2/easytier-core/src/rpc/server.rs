@@ -42,6 +42,7 @@ use super::{
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 struct PacketMergerKey {
     from_peer_id: crate::config::PeerId,
+    peer_route: Option<(u32, u32)>,
     transaction_id: i64,
 }
 
@@ -154,6 +155,9 @@ impl Server {
                     }
                     Ok(packet) => packet,
                 };
+                let peer_route = packet
+                    .peer_manager_header()
+                    .map(|header| (header.from_peer_id.get(), header.to_peer_id.get()));
                 let packet = match common::RpcPacket::decode(packet.payload()) {
                     Err(err) => {
                         tracing::error!(?err, "Failed to decode packet");
@@ -169,6 +173,10 @@ impl Server {
 
                 let key = PacketMergerKey {
                     from_peer_id: packet.from_peer,
+                    // Never combine fragments from different transport routes.
+                    // Do not infer a sender from the RPC payload alone.
+                    peer_route: peer_route
+                        .filter(|&route| route == (packet.from_peer, packet.to_peer)),
                     transaction_id: packet.transaction_id,
                 };
 
@@ -191,7 +199,11 @@ impl Server {
                             mpsc.get_sink(),
                             packet,
                             reg.clone(),
-                            tunnel_info.clone(),
+                            super::RpcController {
+                                tunnel_info: tunnel_info.clone(),
+                                peer_route: key.peer_route,
+                                ..Default::default()
+                            },
                             metrics.clone(),
                         ));
                     }
@@ -218,7 +230,7 @@ impl Server {
         packet: RpcPacket,
         descriptor: common::RpcDescriptor,
         reg: Arc<ServiceRegistry>,
-        tunnel_info: Option<TunnelInfo>,
+        controller: super::RpcController,
     ) -> Result<Bytes> {
         let body = if let Some(compression_info) = packet.compression_info {
             decompress_packet(
@@ -230,14 +242,14 @@ impl Server {
             packet.body
         };
         let rpc_request = RpcRequest::decode(Bytes::from(body))?;
-        dispatch_request(reg.as_ref(), descriptor, rpc_request, tunnel_info).await
+        dispatch_request(reg.as_ref(), descriptor, rpc_request, controller).await
     }
 
     async fn handle_rpc(
         sender: MpscTunnelSender,
         packet: RpcPacket,
         reg: Arc<ServiceRegistry>,
-        tunnel_info: Option<TunnelInfo>,
+        controller: super::RpcController,
         metrics: Option<ArcRpcMetrics>,
     ) {
         let from_peer = packet.from_peer;
@@ -265,7 +277,7 @@ impl Server {
         let now = std::time::Instant::now();
 
         let compression_info = packet.compression_info;
-        let resp_bytes = Self::handle_rpc_request(packet, desc.clone(), reg, tunnel_info).await;
+        let resp_bytes = Self::handle_rpc_request(packet, desc.clone(), reg, controller).await;
 
         match &resp_bytes {
             Ok(r) => {

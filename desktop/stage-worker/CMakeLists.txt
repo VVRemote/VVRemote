@@ -390,6 +390,12 @@ if(VIBE_STAGE_BUILD_TESTS)
     add_executable(test_frame_budget tests/test_frame_budget.cpp)
     target_include_directories(test_frame_budget PRIVATE src)
     add_test(NAME test_frame_budget COMMAND test_frame_budget)
+    add_executable(test_host_mesh_settings tests/test_host_mesh_settings.cpp
+        "${VIBEPOLLO_ROOT}/src/easytier/pipe_spec_compiler.cpp"
+        "${VIBEPOLLO_ROOT}/src/easytier/peer_pipe_config_ast.cpp")
+    target_include_directories(test_host_mesh_settings PRIVATE src "${VIBEPOLLO_ROOT}")
+    target_link_libraries(test_host_mesh_settings PRIVATE nlohmann_json::nlohmann_json)
+    add_test(NAME test_host_mesh_settings COMMAND test_host_mesh_settings)
     add_executable(test_cursor_display tests/test_cursor_display.cpp)
     target_include_directories(test_cursor_display PRIVATE src)
     target_link_libraries(test_cursor_display PRIVATE nlohmann_json::nlohmann_json)

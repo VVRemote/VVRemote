@@ -12,6 +12,7 @@ pub mod peer_manager;
 pub(crate) mod peer_rpc;
 pub mod public_ipv6;
 pub(crate) mod relay_peer_map;
+mod relay_permissions;
 pub(crate) mod route;
 pub(crate) mod traffic_metrics;
 mod util;

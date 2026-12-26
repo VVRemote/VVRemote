@@ -5,6 +5,8 @@ pub mod app_updater;
 mod network_report;
 pub mod autostart;
 pub mod commands;
+#[cfg(any(test, feature = "desktop-shell"))]
+mod mesh_launch;
 pub mod controller_net;
 #[cfg(feature = "desktop-shell")]
 pub mod controller_files;

@@ -62,6 +62,19 @@ pub struct PathProfileChanged {
 pub trait InProcessTunnelEndpoint: Send + Sync + 'static {
     /// An overlay must opt in to physical discovery. Relay-only transports stay opaque.
     fn allows_physical_breakout(&self) -> bool { false }
+    /// Only real Peer RPC adapters opt in. A failed RPC must never grant relay.
+    fn supports_peer_rendezvous(&self) -> bool { false }
+    fn record_rendezvous(&self, _result:crate::peer_rendezvous::Startup) {}
+    /// Generation and official STUN opt-in are read as one routing snapshot.
+    fn traversal_scope(&self) -> (u64, bool) { (0, false) }
+    /// For isolated in-process meshes: suppress external discovery and only
+    /// exchange loopback candidates when both VSP sockets bind to loopback.
+    fn loopback_mesh(&self) -> bool { false }
+    fn direct_only(&self) -> bool { false }
+    fn install_peer_rendezvous(&self, _handler: Arc<dyn crate::peer_rendezvous::PeerRendezvousHandler>) -> bool { false }
+    fn peer_rendezvous(&self, _peer: u32, _request: Vec<u8>) -> crate::peer_rendezvous::RpcFuture {
+        Box::pin(async { Err("peer rendezvous unavailable".into()) })
+    }
     fn overlay_cost(&self, _peer: u32) -> Option<u32> { None }
     fn local_peer_id(&self) -> u32;
     fn try_send_datagram(

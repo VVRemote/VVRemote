@@ -35,6 +35,7 @@ namespace vibe::easytier {
     std::string network_secret;
     uint16_t listener_port = policy::kDefaultEasyTierListenerPort;
     std::vector<std::string> peers;
+    std::vector<std::string> relay_peers;
     std::vector<std::string> known_local_ips;
 
     bool need_p2p = policy::kDefaultEasyTierNeedP2p;
@@ -58,6 +59,7 @@ namespace vibe::easytier {
     std::string network_name;
     std::string network_secret;
     std::vector<std::string> bootstrap_peers;
+    std::vector<std::string> relay_peers;
     uint16_t listen_port = policy::kDefaultEasyTierListenerPort;
     bool enable_ipv6 = policy::kDefaultEasyTierEnableIpv6;
     bool enable_upnp = policy::kDefaultEasyTierEnableUpnp;

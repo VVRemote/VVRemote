@@ -1,5 +1,6 @@
 import { describe, expect, it, vi } from 'vitest';
 import { currentMesh, parseMeshInvite, withMesh, pairMeshInvitation } from '@/lib/meshInvitation';
+import { DEFAULT_EASYTIER_BOOTSTRAP_PEER as seed } from '@/generated/vspConstants';
 import { buildPairingQrCells } from '@/lib/qrMatrixSvg';
 import { type HostDiagnosticsSnapshot } from '@/lib/tauriBridge';
 import type { WorkbenchStore } from '@/store/workbenchTypes';
@@ -17,6 +18,13 @@ const host = {
 const diagnostics = { easytier_running: true, easytier_local_ipv4: '10.144.8.5/24' } as HostDiagnosticsSnapshot;
 const full = withMesh(plain, currentMesh(host, diagnostics));
 describe('QR network invitations', () => {
+  it('shares just the official entry and omits it when explicitly disabled', () => {
+    const peers = currentMesh({ ...host, easytier_peers: seed }, diagnostics);
+    const raw = withMesh(plain, peers);
+    expect(buildPairingQrCells(raw)).not.toBeNull();
+    expect(parseMeshInvite(raw)?.peers).toEqual(seed);
+    expect(currentMesh({ ...host, easytier_peers: '' }, diagnostics)).toBeNull();
+  });
   it('keeps ordinary codes unchanged and encodes invitations longer than the old 230 byte limit', () => {
     expect(withMesh(plain, null)).toBe(plain);
     expect(parseMeshInvite(plain)).toBeNull();
@@ -56,4 +64,19 @@ describe('QR network invitations', () => {
     expect(connect).toHaveBeenCalledWith(parseMeshInvite(full)!.request);
     expect(state.hostConfig).toEqual(ok ? host : previous);
   });
+});
+
+it('imports only active addresses and never inherits a grant from a different room', async()=>{
+  const cfg = {...host,easytier_network_name:'old',easytier_enable_relay:true,easytier_p2p_only:false,
+    easytier_server_relay_rules:{'udp://mesh.invalid:11010':true},
+    easytier_saved_servers:[{uri:'udp://paused.invalid:11010',enabled:false,name:'inactive'}]};
+  expect(withMesh(plain,currentMesh(cfg,diagnostics))).not.toContain('paused.invalid');
+  const state = {hostConfig: cfg,dirtyConfigPatch:{},commitScopedConfigPatch: async (patch:object)=>{
+    Object.assign(cfg,patch);
+  }} as unknown as WorkbenchStore;
+  rpc.mockResolvedValueOnce({host_diagnostics:{easytier_peers:[{virtual_ipv4:'10.144.8.5'}]}});
+  expect((await pairMeshInvitation(()=>state,full,async()=>({ok:true,message:''}))).ok).toBe(true);
+  expect(cfg.easytier_server_relay_rules).toEqual({});
+  expect(cfg.easytier_p2p_only).toBe(true);
+  expect(cfg.easytier_enable_relay).toBe(false);
 });

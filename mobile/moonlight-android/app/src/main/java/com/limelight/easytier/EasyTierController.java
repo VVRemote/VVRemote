@@ -183,8 +183,9 @@ public final class EasyTierController {
         return loopbackRegistry;
     }
 
+    boolean hasActiveMeshSession() { return !activeTunnelSessions.isEmpty(); }
     public boolean isRelayOnlyOnce() {
-        return relayOnlyOnce.get();
+        return relayOnlyOnce.get() && getConfig().hasRelayServer();
     }
 
     /**
@@ -244,12 +245,12 @@ public final class EasyTierController {
     }
 
     public boolean toggleRelayOnlyOnce() {
-        boolean next = !relayOnlyOnce.get();
-        setRelayOnlyOnce(next);
-        return next;
+        setRelayOnlyOnce(!isRelayOnlyOnce());
+        return isRelayOnlyOnce();
     }
 
     public void setRelayOnlyOnce(boolean enableRelayOnly) {
+        if (enableRelayOnly && !getConfig().hasRelayServer()) enableRelayOnly = false;
         if (enableRelayOnly) {
             relayArmedGeneration.incrementAndGet();
         }
@@ -279,7 +280,7 @@ public final class EasyTierController {
         if (binding != null) {
             loopbackRegistry.promoteActiveHost(binding.virtualIp);
         }
-        boolean desiredRelay = relayOnlyOnce.get();
+        boolean desiredRelay = isRelayOnlyOnce();
         if (deferredReloadAfterStream || networkRecovery.pending()
                 || (instanceRunning && lastAppliedRelayOnly != desiredRelay)) {
             deferredReloadAfterStream = false;
@@ -644,6 +645,7 @@ public final class EasyTierController {
     private void reconcileInternal(boolean forceRestart) {
         ensureHostBindingsPreloaded();
         EasyTierConfig config = getConfig();
+        if (!config.hasRelayServer()) relayOnlyOnce.set(false);
         if (!config.isReadyToStart()) {
             stopInstanceInternal();
             return;
@@ -658,7 +660,7 @@ public final class EasyTierController {
 
         underlayTracker.flushQueuedOrActiveDnsServers();
 
-        boolean desiredRelay = relayOnlyOnce.get();
+        boolean desiredRelay = isRelayOnlyOnce();
         EasyTierTomlBuilder.CompiledPlan plan = EasyTierTomlBuilder.compile(config, desiredRelay);
 
         if (plan.strippedLoopbackPeerCount > 0) {

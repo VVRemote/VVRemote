@@ -85,8 +85,8 @@ final class ComputerMeshRoutes {
         }
         MeshStage stage = MeshStage.NONE;
         if (cost > 1 && directOnly) {
+            // The peer can answer identity RPCs while media is still waiting for a direct path.
             stage = MeshStage.DIRECT;
-            if (d.state == ComputerDetails.State.ONLINE) d.state = ComputerDetails.State.UNKNOWN;
         } else if (d.state != ComputerDetails.State.ONLINE) {
             if (cost > 0) {
                 if (discovering || (!failedProbe && (d.meshRouteCost != cost

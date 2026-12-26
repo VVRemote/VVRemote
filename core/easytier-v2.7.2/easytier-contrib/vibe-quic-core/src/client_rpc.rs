@@ -147,10 +147,12 @@ impl VibeQuicClient {
         let formats = if req.app_id != 0 && !req.enable_hdr10 { opt::offered(catalog) } else { 0 };
         let request = opt::controller_requests(saved, formats);
         let mut adjusted;
-        let req = if self.via_socks5 || prepare || request != saved || catalog.is_some_and(|c|
+        let clear_relay = req.allow_single_session_relay && self.hybrid_socket.mesh_requires_direct();
+        let req = if clear_relay || self.via_socks5 || prepare || request != saved || catalog.is_some_and(|c|
             c.extensions.iter().any(|e| e.namespace_uri == crate::nat_rendezvous::warm::URI))
         {
             adjusted = req.clone();
+            if clear_relay { adjusted.allow_single_session_relay = false; }
             if let Some(catalog) = adjusted.client_media_catalog.as_mut() {
                 catalog.extensions.retain(|e| e.namespace_uri != crate::nat_rendezvous::warm::URI
                     && (!self.via_socks5 || e.namespace_uri != crate::desktop_patch::URI));
@@ -340,6 +342,9 @@ impl VibeQuicClient {
         allow_single_session_relay: bool,
         relay_max_bitrate_kbps: u32,
     ) -> Result<SetRelayPolicyResponse, String> {
+        if allow_single_session_relay && self.hybrid_socket.mesh_requires_direct() {
+            return Err("mesh requires a direct connection".into());
+        }
         let req = SetRelayPolicyMessage {
             allow_single_session_relay,
             relay_max_bitrate_kbps,

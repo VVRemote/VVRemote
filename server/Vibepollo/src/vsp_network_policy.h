@@ -97,7 +97,9 @@ namespace vibe::policy {
     "udp", "tcp", "ws", "wss", "http", "https", "txt", "srv"
   };
 
-  inline constexpr std::string_view kDefaultEasyTierBootstrapPeer = "tcp://public.easytier.top:11010";
+  inline constexpr std::string_view kDefaultEasyTierBootstrapPeer =
+#include "../../../core/easytier-v2.7.2/easytier-contrib/vv_mesh_seed.inc"
+  ;
   inline constexpr std::string_view kDefaultEasyTierInstanceName = "vibepollo-host";
   inline constexpr std::string_view kDefaultEasyTierHostname = "Vibepollo-PC";
   inline constexpr std::string_view kDefaultEasyTierDataPlaneMode = "inproc-raw-pipe";

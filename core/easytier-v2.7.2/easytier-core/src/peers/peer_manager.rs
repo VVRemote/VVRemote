@@ -1990,6 +1990,7 @@ pub(crate) async fn close_peer_conn(
 }
 
 pub(crate) struct PeerConnectionAdmission {
+    relay_permissions: std::sync::OnceLock<super::relay_permissions::Permissions>,
     my_peer_id: PeerId,
     context: ArcPeerContext,
     peers: Arc<PeerMap>,
@@ -2034,6 +2035,7 @@ impl PeerConnectionAdmission {
             foreign_network_manager,
             peer_session_store,
             recent_traffic,
+            relay_permissions: Default::default(),
             reserved_my_peer_id_map: DashMap::new(),
         }
     }
@@ -2071,6 +2073,9 @@ impl PeerConnectionAdmission {
         let local_identity = self.context.network_identity();
         let is_local_network =
             peer.get_network_identity().network_name == local_identity.network_name;
+        if let Some(policy) = self.relay_permissions.get() {
+            peer.apply_vv_policy(policy, !is_local_network, true);
+        }
         if origin == PeerConnectionOrigin::Attached && !is_local_network {
             return Err(Error::SecretKeyError(
                 "attached ring peer must belong to the local network".to_string(),
@@ -2160,6 +2165,9 @@ impl PeerConnectionAdmission {
         let peer_network_name = peer_identity.network_name.clone();
         let local_identity = self.context.network_identity();
         let is_local_network = peer_network_name == local_identity.network_name;
+        if let Some(policy) = self.relay_permissions.get() {
+            conn.apply_vv_policy(policy, !is_local_network, false);
+        }
         if origin == PeerConnectionOrigin::Attached && !is_local_network {
             return Err(Error::SecretKeyError(
                 "attached ring peer must belong to the local network".to_string(),

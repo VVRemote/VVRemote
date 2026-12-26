@@ -12,7 +12,20 @@ pub const VSP_QUIC_PORT_MAX: u16 = 65535;
 pub const DEFAULT_EASYTIER_LISTENER_PORT: u16 = 11010;
 pub const DEFAULT_VSP_QUIC_PORT: u16 = 47999;
 pub const DEFAULT_BASE_STREAM_PORT: u16 = 47989;
-pub const DEFAULT_EASYTIER_BOOTSTRAP_PEER: &str = "tcp://public.easytier.top:11010";
+pub const DEFAULT_EASYTIER_BOOTSTRAP_PEER: &str =
+    include!("../../../core/easytier-v2.7.2/easytier-contrib/vv_mesh_seed.inc");
+
+pub fn official_mesh_only(peers: &[String]) -> bool {
+    let authority = DEFAULT_EASYTIER_BOOTSTRAP_PEER.trim_start_matches("udp://");
+    !peers.is_empty() && peers.iter().all(|peer| {
+        peer.trim_end_matches('/').split_once("://").is_some_and(|(scheme, target)| {
+            let Some((name, port)) = target.rsplit_once(':') else { return false };
+            let (domain, service) = authority.rsplit_once(':').unwrap();
+            matches!(scheme, "tcp" | "udp") && port == service
+                && name.strip_suffix('.').unwrap_or(name).eq_ignore_ascii_case(domain)
+        })
+    })
+}
 
 pub const WEAK_NET_MIGRATION_PROBE_BYTES: u32 = 376;
 pub const MIN_QUIC_1RTT_PROBE_OVERHEAD_BYTES: u32 = 27;
@@ -148,4 +161,19 @@ pub fn render_typescript_ssot_module() -> String {
          export const HDR_HUD_SDR_WHITE_NITS = {HDR_HUD_SDR_WHITE_NITS} as const;\n\
          export const LOCAL_IPC_MAX_FRAME_BYTES = {LOCAL_IPC_MAX_FRAME_BYTES} as const;\n"
     )
+}
+
+#[cfg(test)]
+mod mesh_tests {
+    use super::*;
+
+    #[test]
+    fn official_addresses_require_a_matching_authority_and_protocol() {
+        let tcp = DEFAULT_EASYTIER_BOOTSTRAP_PEER.replacen("udp://", "tcp://", 1);
+        assert!(official_mesh_only(&[DEFAULT_EASYTIER_BOOTSTRAP_PEER.into(),tcp.clone()]));
+        assert!(!official_mesh_only(&[tcp.clone(), "udp://private.example:11010".into()]));
+        assert!(official_mesh_only(&[tcp.replace(":11010", ".:11010")]));
+        assert!(!official_mesh_only(&[format!("{tcp}1")]));
+        assert!(!official_mesh_only(&[]));
+    }
 }

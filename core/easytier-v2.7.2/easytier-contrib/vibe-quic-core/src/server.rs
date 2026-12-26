@@ -196,6 +196,7 @@ impl ServerClient {
 }
 
 pub struct VibeServerState {
+    pub(crate) peer_rendezvous: crate::peer_rendezvous::Host,
     pub identity: VibeIdentity,
     pub authorized_ed25519: Arc<DashMap<[u8; 32], DeviceGrant>>,
     pub active_pin: RwLock<Option<String>>,
@@ -565,6 +566,7 @@ impl VibeQuicServer {
         let (presence_tx, _) = broadcast::channel(64);
 
         let state = Arc::new(VibeServerState {
+            peer_rendezvous: Default::default(),
             identity,
             authorized_ed25519,
             active_pin: RwLock::new(None),
@@ -630,6 +632,7 @@ impl VibeQuicServer {
             downlink_audio_seq: CachePadded::new(AtomicU32::new(1)),
         });
 
+        crate::peer_rendezvous::install(&state);
         let accept_ep = endpoint.clone();
         let accept_state = state.clone();
         tokio::spawn(async move {
@@ -652,6 +655,7 @@ impl VibeQuicServer {
     }
 
     pub fn shutdown(&self) {
+        self.hybrid_socket.attach_tunnel(None);
         self.endpoint.close(VarInt::from_u32(0), b"server-shutdown");
     }
 }

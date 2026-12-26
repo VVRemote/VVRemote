@@ -71,9 +71,10 @@ impl VibeQuicServer {
         state
             .wire_observability_enabled
             .store(req.enable_wire_observability, Ordering::Release);
-        state
-            .relay_breaker
-            .set_relay_policy(req.allow_single_session_relay, req.relay_max_bitrate_kbps);
+        state.relay_breaker.set_relay_policy(
+            req.allow_single_session_relay && !state.hybrid_socket.mesh_requires_direct(),
+            req.relay_max_bitrate_kbps,
+        );
 
         let mic_allowed = req.request_mic_uplink && (grant.permissions_mask & PERM_MIC_UPLINK) != 0;
         let (neg_video, neg_audio) = negotiate_media_capabilities(

@@ -46,6 +46,9 @@ pub struct BaseController {
     pub trace_id: i32,
     pub raw_data: Arc<Mutex<BaseControllerRawData>>,
     pub tunnel_info: Option<TunnelInfo>,
+    /// Source and destination on the received peer envelope. This is routing
+    /// metadata only. Services must authenticate their own callers.
+    pub peer_route: Option<(u32, u32)>,
 }
 
 impl Controller for BaseController {
@@ -100,6 +103,7 @@ impl Default for BaseController {
                 raw_output: None,
             })),
             tunnel_info: None,
+            peer_route: None,
         }
     }
 }

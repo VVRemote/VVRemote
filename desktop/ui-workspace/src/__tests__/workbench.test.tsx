@@ -164,12 +164,18 @@ describe('VV Remote theme and multi-DPI workbench', () => {
     fireEvent.click(screen.getByRole('button', { name: /加入\/新建组网/ }));
     expect(screen.getByRole('dialog', { name: '添加或加入组网' })).toBeInTheDocument();
 
-    const peerInputs = screen.getAllByLabelText('组网服务器地址');
+    expect(screen.getByText('EasyTier 组网服务器')).toBeInTheDocument();
+    expect(screen.getByRole('switch', { name: '使用 VV远程官方服务器' })).toBeChecked();
+    fireEvent.click(screen.getByRole('button', { name: '添加服务器' }));
+    const peerInputs = screen.getAllByLabelText('EasyTier 服务器地址');
     fireEvent.change(peerInputs[0], { target: { value: 'tcp://temp.draft.host:11010' } });
     // Global store must remain clean while editing draft inside modal
     expect(Object.keys(useWorkbenchStore.getState().dirtyConfigPatch)).toHaveLength(0);
 
-    // Dismiss via Escape key without polluting global store
+    // Escape cancels just the server draft, then dismisses the mesh editor.
+    fireEvent.keyDown(window, { key: 'Escape' });
+    await screen.findByRole('dialog', { name: '添加或加入组网' });
+    expect(screen.queryByText('tcp://temp.draft.host:11010')).not.toBeInTheDocument();
     fireEvent.keyDown(window, { key: 'Escape' });
     await waitFor(() => {
       expect(screen.queryByRole('dialog', { name: '添加或加入组网' })).not.toBeInTheDocument();

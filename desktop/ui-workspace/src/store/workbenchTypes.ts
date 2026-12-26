@@ -286,6 +286,7 @@ export function buildStageRequest(
     !isRelay &&
     (routeBadge === 'p2p_hole_punched' ||
       ep.startsWith('10.144.') ||
+      ep.startsWith('10.126.') ||
       ep.startsWith('[fd56:5350:0100:'));
   const rawRes = isRelay
     ? preset.relayResolution

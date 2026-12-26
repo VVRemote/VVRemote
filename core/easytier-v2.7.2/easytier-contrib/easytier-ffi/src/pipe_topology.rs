@@ -98,6 +98,8 @@ pub struct RawPeerPathSnapshot {
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct RawPipeStatusReport {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub last_rendezvous: Option<vibe_quic_core::peer_rendezvous::Startup>,
     pub handle: u64,
     pub instance_name: String,
     pub hostname: String,
@@ -111,6 +113,8 @@ pub struct RawPipeStatusReport {
     pub connected_server_count: usize,
     #[serde(default)]
     pub bootstrap_rtt_us: u64,
+    #[serde(default)]
+    pub server_rtt_us: HashMap<String, u64>,
     #[serde(default)]
     pub route_sync_pending: bool,
     #[serde(default)]
@@ -143,6 +147,7 @@ pub(crate) struct TopologyCache {
     pub bootstrap_connected: bool,
     pub connected_server_count: usize,
     pub bootstrap_rtt_us: u64,
+    pub server_rtt_us: HashMap<String, u64>,
     pub route_sync_pending: bool,
 }
 
@@ -360,11 +365,26 @@ pub(crate) async fn build_topology_snapshot(
         .into_iter()
         .collect();
 
+    let mut server_rtt_us = HashMap::new();
+    let mut record_seed = |uri: Option<&str>, sample: Option<u64>| {
+        let Some(url) = uri.and_then(|s|configured.iter().find(|p|p.uri.as_str()==s).map(|p|&p.uri)) else{return};
+        // Status is visible via local IPC. Never echo credentials or query strings.
+        if !url.username().is_empty() || url.password().is_some() || url.query().is_some() || url.fragment().is_some() {return;}
+        let key=crate::pipe_config::status_key(url.as_str());
+        let us=sample.unwrap_or(0);
+        server_rtt_us.entry(key).and_modify(|prev: &mut u64| {
+            if *prev==0 || (us!=0 && us<*prev) {*prev=us;}
+        }).or_insert(us);
+    };
     let mut connected_server_count = foreign_public.len();
     let mut bootstrap_rtt_us = None::<u64>;
     for &fpid in &foreign_public {
         if let Some(fconns) = foreign_peer_map.list_peer_conns(fpid).await {
             for fc in fconns.into_iter().filter(|c| !c.is_closed) {
+                if fc.is_client {
+                    record_seed(fc.tunnel.as_ref().and_then(|t|t.remote_addr.as_ref()).map(|a|a.url.as_str()),
+                        fc.stats.as_ref().map(|s|s.latency_us));
+                }
                 if let Some(us) = fc.stats.as_ref().map(|s| s.latency_us).filter(|&u| u > 0) {
                     bootstrap_rtt_us = Some(bootstrap_rtt_us.map_or(us, |cur| cur.min(us)));
                 }
@@ -442,6 +462,7 @@ pub(crate) async fn build_topology_snapshot(
                 let remote = tunnel.remote_addr.as_ref().map(|u| u.url.as_str());
                 if conn.is_client && configured.iter().any(|p| Some(p.uri.as_str()) == remote) {
                     seed_link = true;
+                    record_seed(remote, rtt);
                     websocket_seed |= matches!(tunnel.tunnel_type.as_str(), "ws" | "wss");
                     if route_opt.is_none()
                         && !is_direct_udp_tunnel(&tunnel.tunnel_type, remote)
@@ -599,6 +620,7 @@ pub(crate) async fn build_topology_snapshot(
     }
     TopologyCache {
         pending_seeds,
+        server_rtt_us,
         route_sync_stalled: false,
         by_peer,
         ip_to_peer,
@@ -632,7 +654,7 @@ pub(crate) struct TopologyLoopArgs {
     pub has_bootstrap_peers: bool,
     pub peer_manager: Arc<PeerManager>,
     pub instance: Arc<NativeCoreInstance>,
-    pub seeds: Vec<PeerConfig>,
+    pub seeds: crate::pipe_servers::Seeds,
     pub bound_udp_port: Arc<AtomicU16>,
     pub event_rx: EventBusSubscriber,
     pub topology_cache: Arc<RwLock<Arc<TopologyCache>>>,
@@ -696,9 +718,11 @@ pub(crate) async fn run_topology_and_event_loop(mut args: TopologyLoopArgs) {
             }
         }
         if should_refresh {
+            let active = args.seeds.load_full();
             let mut snapshot =
-                build_topology_snapshot(&args.peer_manager, &args.seeds, args.has_bootstrap_peers)
+                build_topology_snapshot(&args.peer_manager, &active, args.has_bootstrap_peers)
                     .await;
+            if !Arc::ptr_eq(&active, &args.seeds.load_full()) { continue; }
             let now = Instant::now();
             let ready = !snapshot.ordered.is_empty()
                 || (snapshot.bootstrap_connected && !snapshot.route_sync_pending);

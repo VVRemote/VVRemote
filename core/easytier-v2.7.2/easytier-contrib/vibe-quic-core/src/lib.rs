@@ -66,6 +66,7 @@ pub mod nat_candidates;
 pub mod nat_classify;
 pub mod nat_punch;
 pub mod nat_rendezvous;
+pub mod peer_rendezvous;
 pub mod net_policy;
 pub mod net_traversal_policy;
 pub mod observability;
@@ -109,6 +110,7 @@ pub mod playback;
 pub mod frame_diagnostics;
 pub mod input_timing;
 mod keyboard_stream;
+mod input_dispatch;
 mod receiver_pressure;
 #[cfg(test)]
 mod tests_round18_external_audit;

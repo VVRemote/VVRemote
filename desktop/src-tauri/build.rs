@@ -8,6 +8,7 @@ mod ssot_constants;
 
 fn main() {
     println!("cargo:rerun-if-changed=src/ssot_constants.rs");
+    println!("cargo:rerun-if-changed=../../core/easytier-v2.7.2/easytier-contrib/vv_mesh_seed.inc");
     println!("cargo:rerun-if-changed=tauri.conf.json");
     println!("cargo:rerun-if-changed=tauri.windows.conf.json");
     println!("cargo:rerun-if-changed=tauri.macos.conf.json");

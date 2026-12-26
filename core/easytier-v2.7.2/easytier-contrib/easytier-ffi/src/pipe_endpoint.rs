@@ -69,6 +69,8 @@ impl PeerPacketFilter for VspRawPacketFilter {
 pub struct EasyTierRawPipe {
     handle: u64,
     cfg: PeerPipeConfig,
+    pub(crate) updates: crate::pipe_servers::Updates,
+    pub(crate) last_rendezvous: Mutex<Option<vibe_quic_core::peer_rendezvous::Startup>>,
     my_peer_id: u32,
     bound_udp_port: Arc<AtomicU16>,
     peer_manager: Arc<PeerManager>,
@@ -87,6 +89,9 @@ impl EasyTierRawPipe {
     pub fn handle(&self) -> u64 {
         self.handle
     }
+    #[cfg(test)]
+    pub(crate) fn isolated_mesh(&self) -> bool { self.cfg.bootstrap_peers.is_empty() }
+    pub(crate) fn strict_p2p_only(&self) -> bool { self.cfg.strict_p2p_only }
     pub(crate) fn allows_physical_breakout(&self) -> bool {
         self.cfg.need_p2p && self.is_running()
     }
@@ -331,6 +336,7 @@ impl EasyTierRawPipe {
         };
         let bootstrap_connected = topo.bootstrap_connected || self.cfg.bootstrap_peers.is_empty();
         RawPipeStatusReport {
+            last_rendezvous:*self.last_rendezvous.lock().unwrap_or_else(|e| e.into_inner()),
             handle: self.handle,
             instance_name: self.cfg.instance_name.clone(),
             hostname: self.cfg.hostname.clone(),
@@ -341,6 +347,7 @@ impl EasyTierRawPipe {
             bootstrap_connected,
             connected_server_count: topo.connected_server_count,
             bootstrap_rtt_us: topo.bootstrap_rtt_us,
+            server_rtt_us: topo.server_rtt_us.clone(),
             route_sync_pending: topo.route_sync_pending,
             route_sync_stalled: topo.route_sync_stalled,
             route_retry_managed: !topo.pending_seeds.is_empty(),
@@ -434,12 +441,28 @@ fn collect_in_process_sibling_peers(raw_cfg: &PeerPipeConfig) -> Vec<Url> {
         .collect()
 }
 
-pub fn start_raw_pipe(mut cfg: PeerPipeConfig) -> Result<(u64, Arc<EasyTierRawPipe>), String> {
+pub fn start_raw_pipe(cfg: PeerPipeConfig) -> Result<(u64, Arc<EasyTierRawPipe>), String> {
+    start_raw_pipe_with(cfg, |_| {})
+}
+
+pub(crate) fn start_raw_pipe_with(
+    mut cfg: PeerPipeConfig,
+    configure: impl FnOnce(&easytier::common::config::TomlConfigLoader),
+) -> Result<(u64, Arc<EasyTierRawPipe>), String> {
     let (stripped_peers, toml_cfg, evicted_old_pipe) = {
         let _guard = PIPE_START_LOCK.lock().unwrap_or_else(|p| p.into_inner());
         let sibling_loopback_peers = collect_in_process_sibling_peers(&cfg);
         let stripped = cfg.validate_and_sanitize()?;
         let toml = cfg.build_toml_config_with_extra_peers(&sibling_loopback_peers)?;
+        configure(&toml);
+        if let Some(handle) = PIPE_NAME_TO_HANDLE.get(&cfg.instance_name).map(|h| *h)
+            && let Some(pipe)=get_raw_pipe(handle)
+            && pipe.is_running()
+            && pipe.updates.try_apply(&pipe.cfg,&cfg,
+                easytier::common::config::ConfigLoader::get_peers(&toml)) {
+            pipe.refresh_topology();
+            return Ok((handle,pipe));
+        }
         let old = PIPE_NAME_TO_HANDLE
             .remove(&cfg.instance_name)
             .and_then(|(_, old_h)| {
@@ -476,6 +499,8 @@ pub fn start_raw_pipe(mut cfg: PeerPipeConfig) -> Result<(u64, Arc<EasyTierRawPi
         refresh_notify.clone(),
         closed.clone(),
     );
+    let (updates,mut change_rx)=crate::pipe_servers::Updates::new(&cfg);
+    let relay_rules = cfg.relay_rules();
     let has_bootstrap_peers = !cfg.bootstrap_peers.is_empty();
     let (inst_name_w, cfg_listen_port) = (cfg.instance_name.clone(), cfg.listen_port);
     let bound_port_shared = Arc::new(AtomicU16::new(cfg.listen_port));
@@ -499,7 +524,7 @@ pub fn start_raw_pipe(mut cfg: PeerPipeConfig) -> Result<(u64, Arc<EasyTierRawPi
 
             rt.block_on(async move {
                 use easytier::common::config::ConfigLoader;
-                let seeds = toml_cfg.get_peers();
+                let seeds = Arc::new(arc_swap::ArcSwap::from_pointee(toml_cfg.get_peers()));
                 let instance = match create_native_instance(toml_cfg) {
                     Ok(instance) => instance,
                     Err(err) => {
@@ -512,6 +537,9 @@ pub fn start_raw_pipe(mut cfg: PeerPipeConfig) -> Result<(u64, Arc<EasyTierRawPi
                     return;
                 };
                 let peer_manager = instance.peer_manager().clone();
+                if !relay_rules.is_empty() {
+                    peer_manager.set_vv_relay_permissions(&relay_rules);
+                }
                 peer_manager
                     .add_packet_process_pipeline(Box::new(VspRawPacketFilter {
                         inbound: inbound_w.clone(),
@@ -564,7 +592,7 @@ pub fn start_raw_pipe(mut cfg: PeerPipeConfig) -> Result<(u64, Arc<EasyTierRawPi
                     outbound: sched_w.clone(),
                     peer_manager: peer_manager.clone(),
                     instance: instance.clone(),
-                    seeds,
+                    seeds: seeds.clone(),
                     bound_udp_port: bound_port_w,
                     event_rx,
                     topology_cache: cache_w,
@@ -581,8 +609,13 @@ pub fn start_raw_pipe(mut cfg: PeerPipeConfig) -> Result<(u64, Arc<EasyTierRawPi
                     return;
                 }
                 while !*stop_rx.borrow() {
-                    if stop_rx.changed().await.is_err() {
-                        break;
+                    tokio::select! {
+                        biased;
+                        stopped=stop_rx.changed()=>if stopped.is_err(){break},
+                        change=change_rx.recv()=>match change {
+                            Some(delta) => delta.apply(&instance,&seeds).await,
+                            None => break,
+                        }
                     }
                 }
                 closed_w.store(true, Ordering::Release);
@@ -614,6 +647,8 @@ pub fn start_raw_pipe(mut cfg: PeerPipeConfig) -> Result<(u64, Arc<EasyTierRawPi
     let pipe = Arc::new(EasyTierRawPipe {
         handle,
         cfg: cfg.clone(),
+        updates,
+        last_rendezvous:Default::default(),
         my_peer_id,
         bound_udp_port: bound_port_shared,
         peer_manager,

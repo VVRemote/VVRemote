@@ -12,7 +12,7 @@ use crate::channels::{
 };
 use crate::ffi_server_io::{VIBE_ERR_EINVAL, VIBE_ERR_ENOSPC};
 use crate::protocol::VIDEO_FLAG_LTR_MARK;
-use crate::{ffi_block_on, cstr_to_string, ffi_catch, get_client, get_server};
+use crate::{cstr_to_string, ffi_catch, get_client, get_server};
 
 /// Cross-language 40-byte C-ABI multi-touch / active stylus contact descriptor (`vibe_quic_ffi.h:135-147`).
 #[repr(C)]
@@ -107,7 +107,7 @@ pub unsafe extern "C" fn vibe_client_send_touch_frame(
             client_ts_us: ts_us,
             contacts,
         };
-        if ffi_block_on(c.send_touch_pen_frame(&frame)).is_ok() {
+        if c.enqueue_touch(frame) {
             0
         } else {
             -1

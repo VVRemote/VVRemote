@@ -596,7 +596,8 @@ public final class VibeSessionCoordinator {
         return setSingleSessionRelayAllowed(allowRelay, maxRelayBitrateKbps, false);
     }
     public int setSingleSessionRelayAllowed(boolean allowRelay, int maxRelayBitrateKbps, boolean anyDirectOrEasyTierP2pAlive) {
-        boolean permitted = VibeNetworkPolicy.isRelayPathPermitted(anyDirectOrEasyTierP2pAlive, allowRelay, VibeProtocolConstants.ROUTE_COST_RELAY_MIN);
+        boolean permitted = VibeNetworkPolicy.isRelayPathPermitted(anyDirectOrEasyTierP2pAlive,
+                allowRelay, VibeProtocolConstants.ROUTE_COST_RELAY_MIN) && VibeDirectPathBootstrapper.relayEligible(activity);
         int cap = maxRelayBitrateKbps > 0 ? maxRelayBitrateKbps : DEFAULT_RELAY_MAX_BITRATE_KBPS;
         long handle = activeVspClientHandle;
         int accepted = (handle > 0L && VibeQuicNativeBridge.isNativeLoaded())
@@ -604,7 +605,6 @@ public final class VibeSessionCoordinator {
         if (accepted >= 0 && handle == activeVspClientHandle && !isClosed()) directPathBootstrapper.rememberGrant(permitted);
         return accepted;
     }
-
     public boolean canDispatchNativeTouchFrames() { return activeVspClientHandle > 0L && VibeQuicNativeBridge.isTouchFrameDispatchAvailable(); }
     public boolean dispatchTouchFrame(long clientTsUs, int contactCount, @NonNull byte[] packedBatch16Plus48N) {
         return inputBridge.dispatchTouchFrame(activeVspClientHandle, activeTrackId, clientTsUs, contactCount, packedBatch16Plus48N);

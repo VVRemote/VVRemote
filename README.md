@@ -44,6 +44,16 @@ If a computer was reinstalled or access was revoked, verify its identity before 
 | [![Pair a controller and manage displays](docs/images/en/dark-host.png)](docs/images/en/dark-host.png) | [![Set the frame rate, codec, sound and cursor per computer](docs/images/en/dark-settings.png)](docs/images/en/dark-settings.png) |
 | Choose who can control input, use the clipboard or transfer files. | Adjust resolution, frame rate, bitrate, audio and cursor rendering for each computer. |
 
+## Connect across networks
+
+VV Remote includes [EasyTier](https://github.com/EasyTier/EasyTier) on Windows, Linux and Android. Open **Network → Join or create mesh** on desktop or **Mesh → Add Mesh** on Android. Use the same network name, password and EasyTier server addresses on both devices.
+
+The default **VV Remote server** helps devices discover each other and establish a direct P2P connection. It does not relay video, audio or files. A device may appear online before the direct connection is ready for streaming. You can turn this server on or off. Its address is fixed.
+
+You can turn each custom server on or off. Select **Edit** to name it, change its address or allow relaying. Disabled servers stay in your list and are left out of pairing links.
+
+You can also use another public node or [host your own EasyTier node](https://doc.easytier.cn/en/guide/network/host-public-server.html). When changing servers, enter the node’s connection address, such as `udp://node.example.com:11010`. The web dashboard URL won’t work here.
+
 ## Files and folders
 
 Open **Files & clipboard** on a paired device. Choose files to send, or select **Get files** to browse the host's Desktop, Downloads and Documents folders.

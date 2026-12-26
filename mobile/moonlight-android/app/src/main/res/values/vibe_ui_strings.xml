@@ -89,9 +89,9 @@
     <string name="vibe_mesh_modal_name_hint">e.g. vv-remote</string>
     <string name="vibe_mesh_modal_secret_label">Network Secret</string>
     <string name="vibe_mesh_modal_secret_hint">Enter shared secret</string>
-    <string name="vibe_mesh_modal_servers_label">Mesh Servers</string>
-    <string name="vibe_mesh_modal_add_server">Add Server</string>
-    <string name="vibe_mesh_modal_server_hint">tcp://public.easytier.cn:11010</string>
+    <string name="vibe_mesh_modal_servers_label">EasyTier servers</string>
+    <string name="vibe_mesh_modal_add_server">Add server</string>
+    <string name="vibe_mesh_modal_server_hint">tcp://node.example.com:11010</string>
     <string name="vibe_mesh_modal_allow_relay">Allow Relay</string>
     <string name="vibe_mesh_modal_join">Join Mesh</string>
     <string name="vibe_mesh_modal_err_name">Please enter a network name</string>

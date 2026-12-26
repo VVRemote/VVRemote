@@ -7,6 +7,7 @@ import androidx.annotation.Nullable;
 
 import com.limelight.LimeLog;
 import com.limelight.easytier.EasyTierController;
+import com.limelight.easytier.MeshProbePolicy;
 import com.limelight.utils.NetHelper;
 
 import java.util.ArrayList;
@@ -42,6 +43,11 @@ final class VibeDirectPathBootstrapper {
     boolean relayGranted() { return allowRelay; }
     private boolean closed;
 
+    static boolean relayEligible(Context context) {
+        EasyTierController et = EasyTierController.getInstance(context);
+        return !MeshProbePolicy.directOnly(et.getConfig(), et.isRelayOnlyOnce());
+    }
+
     String prepareLaunch(Context context, String endpoint, String catalog) {
         String host = VibeNetworkPolicy.extractBareHostFromEndpoint(endpoint);
         EasyTierController et = EasyTierController.getInstance(context);
@@ -59,9 +65,12 @@ final class VibeDirectPathBootstrapper {
                 allowRelay |= requested;
             }
         }
-        if (!allowRelay || !et.getConfig().hasRelayServer()) return catalog;
+        // Reconnect may reuse a coordinator after the user has switched to direct-only.
+        if (!relayEligible(context)) allowRelay = false;
+        if (!allowRelay && !catalog.contains("allowSingleSessionRelay")) return catalog;
         com.google.gson.JsonObject options = com.google.gson.JsonParser.parseString(catalog).getAsJsonObject();
-        options.addProperty("allowSingleSessionRelay", true);
+        if (allowRelay) options.addProperty("allowSingleSessionRelay", true);
+        else options.remove("allowSingleSessionRelay");
         return options.toString();
     }
 

@@ -51,6 +51,7 @@ pub(crate) const DESCRIPTOR_CHECKS: &[(&str, &str)] = &[
     ("nativeHostDisplayMode", "(J)J"),
     ("nativeNetworkDebugJson", "(JZ)Ljava/lang/String;"),
     ("nativeActiveRoute", "(J)Ljava/lang/String;"),
+    ("nativePrewarmMesh", "(Ljava/lang/String;Ljava/lang/String;)I"),
     ("nativeQueryApps", "(Ljava/lang/String;JLjava/lang/String;)Ljava/lang/String;"),
     ("nativeDisplayScale", "(JII)J"),
     ("nativeNetworkTiming", "(J)J"),
@@ -165,6 +166,7 @@ fn test_static_jni_method_descriptor_table_exact_alignment() {
     assert_jni_desc!(verified, "nativeHostDisplayMode", Java_com_limelight_vibe_VibeQuicNativeBridge_nativeHostDisplayMode, (jlong) -> jlong, "(J)J");
     assert_jni_desc!(verified, "nativeNetworkDebugJson", Java_com_limelight_vibe_VibeQuicNativeBridge_nativeNetworkDebugJson, (jlong, jboolean) -> jstring, "(JZ)Ljava/lang/String;");
     assert_jni_desc!(verified, "nativeActiveRoute", Java_com_limelight_vibe_VibeQuicNativeBridge_nativeActiveRoute, (jlong) -> jstring, "(J)Ljava/lang/String;");
+    assert_jni_desc!(verified, "nativePrewarmMesh", Java_com_limelight_vibe_VibeQuicNativeBridge_nativePrewarmMesh, (JString<'static>, JString<'static>) -> jint, "(Ljava/lang/String;Ljava/lang/String;)I");
     assert_jni_desc!(verified, "nativeQueryApps", Java_com_limelight_vibe_VibeQuicNativeBridge_nativeQueryApps, (JString<'static>, jlong, JString<'static>) -> jstring, "(Ljava/lang/String;JLjava/lang/String;)Ljava/lang/String;");
     assert_jni_desc!(verified, "nativeDisplayScale", Java_com_limelight_vibe_VibeQuicNativeBridge_nativeDisplayScale, (jlong, jint, jint) -> jlong, "(JII)J");
     assert_jni_desc!(verified, "nativeNetworkTiming", Java_com_limelight_vibe_VibeQuicNativeBridge_nativeNetworkTiming, (jlong) -> jlong, "(J)J");
@@ -209,7 +211,7 @@ fn test_static_jni_method_descriptor_table_exact_alignment() {
     assert_jni_desc!(verified, "nativeFileTransferEnd", Java_com_limelight_vibe_VibeQuicNativeBridge_nativeFileTransferEnd, (jlong, jboolean, jboolean) -> jstring, "(JZZ)Ljava/lang/String;");
     assert_jni_desc!(verified, "nativePopHostFileOfferJson", Java_com_limelight_vibe_VibeQuicNativeBridge_nativePopHostFileOfferJson, (jlong) -> jstring, "(J)Ljava/lang/String;");
     assert_eq!(verified, DESCRIPTOR_CHECKS.len());
-    assert_eq!(DESCRIPTOR_CHECKS.len(), 53);
+    assert_eq!(DESCRIPTOR_CHECKS.len(), 54);
 }
 
 #[test]

@@ -66,6 +66,9 @@ public final class EasyTierTomlBuilder {
         @SerializedName("bootstrap_peers")
         public final List<String> bootstrapPeers;
 
+        @SerializedName("relay_peers")
+        public final List<String> relayPeers;
+
         @SerializedName("listen_port")
         public final int listenPort;
 
@@ -93,6 +96,7 @@ public final class EasyTierTomlBuilder {
                 @NonNull String networkName,
                 @NonNull String networkSecret,
                 @NonNull List<String> bootstrapPeers,
+                @NonNull List<String> relayPeers,
                 int listenPort,
                 boolean enableIpv6,
                 boolean enableUpnp,
@@ -106,6 +110,7 @@ public final class EasyTierTomlBuilder {
             this.networkName = networkName;
             this.networkSecret = networkSecret;
             this.bootstrapPeers = Collections.unmodifiableList(new ArrayList<>(bootstrapPeers));
+            this.relayPeers = Collections.unmodifiableList(new ArrayList<>(relayPeers));
             this.listenPort = listenPort;
             this.enableIpv6 = enableIpv6;
             this.enableUpnp = enableUpnp;
@@ -287,22 +292,16 @@ public final class EasyTierTomlBuilder {
             sanitizedPeers.add(formatCompiledPipePeerUri(trimmed, ep));
         }
 
-        boolean canRelay = config.hasRelayServer();
-        boolean forceRelay = canRelay && !relayOnlyOnce && config.transportPolicy == EasyTierConfig.POLICY_FORCE_RELAY;
-        if ((forceRelay || (canRelay && relayOnlyOnce)) && !config.serverRelayRules.isEmpty() && sanitizedPeers.size() > 1) {
-            Set<String> relayCapable = new LinkedHashSet<>();
-            for (String candidate : sanitizedPeers) {
-                if (config.isRelayAllowedForServer(candidate)) {
-                    relayCapable.add(candidate);
-                }
-            }
-            if (!relayCapable.isEmpty()) {
-                sanitizedPeers = relayCapable;
-            }
+        List<String> grants = new ArrayList<>();
+        for (String candidate : sanitizedPeers) {
+            if (config.isRelayAllowedForServer(candidate)) grants.add(candidate);
         }
-        boolean effectiveNeedP2p = !forceRelay && config.needP2p;
+        boolean canRelay = !grants.isEmpty();
+        boolean forceRelay = canRelay && !relayOnlyOnce && config.transportPolicy == EasyTierConfig.POLICY_FORCE_RELAY;
+        if (forceRelay || (canRelay && relayOnlyOnce)) sanitizedPeers.retainAll(grants);
+        boolean effectiveNeedP2p = !canRelay || (!forceRelay && config.needP2p);
         boolean effectiveSymHolePunch = !forceRelay && config.symHolePunching;
-        boolean effectiveStrictP2pOnly = MeshProbePolicy.directOnly(config, relayOnlyOnce);
+        boolean effectiveStrictP2pOnly = !canRelay || MeshProbePolicy.directOnly(config, relayOnlyOnce);
 
         PeerPipeConfigPayload payload = new PeerPipeConfigPayload(
                 instanceName,
@@ -310,6 +309,7 @@ public final class EasyTierTomlBuilder {
                 config.networkName,
                 config.networkSecret,
                 new ArrayList<>(sanitizedPeers),
+                effectiveStrictP2pOnly ? Collections.emptyList() : grants,
                 config.listenPort,
                 config.enableIpv6,
                 config.enableUpnp,
@@ -326,6 +326,7 @@ public final class EasyTierTomlBuilder {
                 payload.networkName,
                 payload.networkSecret.isEmpty() ? "" : "***",
                 payload.bootstrapPeers,
+                payload.relayPeers,
                 payload.listenPort,
                 payload.enableIpv6,
                 payload.enableUpnp,

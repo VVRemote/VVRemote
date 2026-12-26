@@ -63,6 +63,7 @@ pub const PHYSICAL_RX_GRACE_WINDOW: Duration = Duration::from_millis(2_000);
 pub type HybridDualStackUdpSocket = VibeHybridUdpSocket;
 
 pub struct VibeHybridUdpSocket {
+    pub(crate) startup: crate::peer_rendezvous::telemetry::Trace,
     pub(crate) debug_burst: crate::debug_burst::BurstMeter,
     // Only route changes take this lock. Packet I/O and STUN/QUIC waits do not.
     pub(crate) route_change: Mutex<()>,
@@ -123,6 +124,11 @@ impl Drop for VibeHybridUdpSocket {
 }
 
 impl VibeHybridUdpSocket {
+    /// Startup-only, numeric diagnostics. No endpoint or client identity is exported.
+    pub fn startup_report(&self) -> Option<crate::peer_rendezvous::Startup> {
+        self.startup.snapshot()
+    }
+
     pub fn bind_hybrid(bind_addr: SocketAddr, node_octet: u8) -> io::Result<Arc<Self>> {
         Self::bind_with_tunnel(bind_addr, node_octet, None)
     }
@@ -170,6 +176,7 @@ impl VibeHybridUdpSocket {
         };
         Ok(Arc::new(Self {
             debug_burst: Default::default(),
+            startup: Default::default(),
             route_change: Mutex::new(()),
             io_runtime,
             io_wakers: Arc::new(IoPollerWakers::default()),
@@ -356,33 +363,19 @@ impl VibeHybridUdpSocket {
         use ring::rand::{SecureRandom, SystemRandom};
         let mut tx_id = [0u8; 12];
         SystemRandom::new().fill(&mut tx_id).ok()?;
-        let mut req_buf = [0u8; crate::net_policy::VspTraversalPolicy::STUN_MAX_PRFLX_RESPONSE_BYTES];
-        let req_len = crate::stun_mux::encode_vsp_zero_amp_stun_request_stack(
-            &tx_id,
-            crate::stun_mux::PrflxProbePayload {
-                punch_token: 0,
-                role: if self.is_client_node { 0 } else { 1 },
-                flags: 1,
-                wave_seq: 0,
-            },
-            &mut req_buf,
-        );
-        let rx = self.prflx_filter.register_outbound_stun_waiter(tx_id);
-        if self
-            .send_raw_physical_datagram(stun_server, &req_buf[..req_len])
-            .is_err()
-        {
-            self.prflx_filter.cancel_outbound_stun_waiter(&tx_id);
-            return None;
+        crate::stun_mux::ensure_physical_stun_target_allowed(stun_server).ok()?;
+        let mut request = [0u8; 48];
+        let n = crate::stun_mux::encode_stun_binding_request_stack(&tx_id, None, &mut request);
+        let rx = self.prflx_filter.register_waiter(tx_id, Some((stun_server, None)));
+        // Dropping a losing candidate must free its slot even on cancellation.
+        struct Guard<'a>(&'a PrflxProbeFilter, [u8; 12]);
+        impl Drop for Guard<'_> {
+            fn drop(&mut self) { self.0.cancel_outbound_stun_waiter(&self.1); }
         }
+        let _guard = Guard(&self.prflx_filter, tx_id);
+        self.send_raw_physical_datagram(stun_server, &request[..n]).ok()?;
         self.io_wakers.wake_all();
-        match tokio::time::timeout(timeout, rx).await {
-            Ok(Ok(mapped)) => Some(mapped),
-            _ => {
-                self.prflx_filter.cancel_outbound_stun_waiter(&tx_id);
-                None
-            }
-        }
+        tokio::time::timeout(timeout, rx).await.ok()?.ok()
     }
 
     /// Emits a non-blocking `76 B` zero-amplification `VP01` STUN probe directly out of the active
@@ -574,6 +567,11 @@ impl VibeHybridUdpSocket {
     pub fn has_dual_stack_os_sockets(&self) -> bool {
         let snap = self.os_bundles.load();
         snap.active.v4_sock.is_some() && snap.active.v6_sock.is_some()
+    }
+
+    /// UI state and restored launch JSON cannot override the active mesh policy.
+    pub(crate) fn mesh_requires_direct(&self) -> bool {
+        self.tunnel_endpoint().is_some_and(|pipe| pipe.direct_only())
     }
 
     pub fn attach_tunnel(&self, tunnel: Option<Arc<dyn InProcessTunnelEndpoint>>) {

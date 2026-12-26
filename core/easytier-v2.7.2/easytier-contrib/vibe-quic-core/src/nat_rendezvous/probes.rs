@@ -41,7 +41,7 @@ struct Hit {
 
 // A discovery pass collects both samples. For a paired peer the first valid
 // echo wins. No task remains to send delayed candidates after a win.
-async fn exchange(sock: &AsyncUdp, plan: Vec<Target>, token: Option<u64>) -> Vec<Hit> {
+async fn exchange(sock: &AsyncUdp, plan: Vec<Target>, token: Option<u64>, first_only: bool) -> Vec<Hit> {
     let start = Instant::now();
     let mut pending = Vec::<Pending>::with_capacity(plan.len());
     let mut hits = Vec::with_capacity(plan.len());
@@ -61,16 +61,21 @@ async fn exchange(sock: &AsyncUdp, plan: Vec<Target>, token: Option<u64>) -> Vec
             if ensure_physical_stun_target_allowed(target.addr).is_err() || rng.fill(&mut id).is_err() {
                 continue;
             }
-            let n = encode_vsp_zero_amp_stun_request_stack(
+            let n = if let Some(punch_token) = token { encode_vsp_zero_amp_stun_request_stack(
                 &id,
                 PrflxProbePayload {
-                    punch_token: token.unwrap_or_default(),
+                    punch_token,
                     role: 0,
                     flags: 1,
                     wave_seq: 0,
                 },
                 &mut request,
-            );
+            ) } else {
+                let mut standard = [0;48];
+                let n=crate::stun_mux::encode_stun_binding_request_stack(&id,None,&mut standard);
+                request[..n].copy_from_slice(&standard[..n]);
+                n
+            };
             let started = Instant::now();
             if matches!(tokio::time::timeout(target.timeout, sock.send_to(&request[..n], target.addr)).await,
                 Ok(Ok(written)) if written == n)
@@ -130,7 +135,7 @@ async fn exchange(sock: &AsyncUdp, plan: Vec<Target>, token: Option<u64>) -> Vec
             mapped,
             rtt_us: p.started.elapsed().as_micros().max(1) as u64,
         });
-        if token.is_some() {
+        if first_only {
             break;
         }
         pending.swap_remove(i);
@@ -144,7 +149,7 @@ fn async_socket(sock: UdpSocket) -> Option<AsyncUdp> {
     AsyncUdp::from_std(sock).ok()
 }
 
-pub(super) async fn observe(
+pub(crate) async fn observe(
     socket: Option<UdpSocket>,
     targets: &[SocketAddr],
     timeout: Duration,
@@ -169,7 +174,7 @@ pub(super) async fn observe(
             timeout,
         })
         .collect();
-    let samples = exchange(&sock, plan, None)
+    let samples = exchange(&sock, plan, None, false)
         .await
         .into_iter()
         .map(|hit| NatStunSample {
@@ -180,6 +185,12 @@ pub(super) async fn observe(
         })
         .collect();
     (sock.into_std().ok(), samples)
+}
+
+/// Client signalling needs one live port, unlike NAT classification which needs two observations.
+pub(crate) async fn first_mapping(socket: &AsyncUdp, targets: &[SocketAddr], timeout: Duration) -> Option<SocketAddr> {
+    let plan=targets.iter().copied().take(2).enumerate().map(|(index,addr)|Target{index,addr,delay_ms:0,timeout}).collect();
+    exchange(socket,plan,None,true).await.first().map(|v|v.mapped)
 }
 
 type DirectResult = (Option<(PunchedSocketWinner, DirectCandidate)>, Option<UdpSocket>);
@@ -200,7 +211,8 @@ async fn race_family(
         .map(|(position, (index, c))| Target {
             index,
             addr: c.addr,
-            delay_ms: c.kind.stagger_delay_ms().max(STEP * position as u64),
+            // No faster sibling can win when this is the only candidate.
+            delay_ms: if candidates.len()==1 { 0 } else { c.kind.stagger_delay_ms().max(STEP * position as u64) },
             timeout: Duration::from_millis(c.probe_budget_ms.clamp(35, 240)),
         })
         .collect();
@@ -213,7 +225,7 @@ async fn race_family(
     else {
         return (None, None);
     };
-    let hit = exchange(&sock, plan, Some(token)).await.into_iter().next();
+    let hit = exchange(&sock, plan, Some(token), true).await.into_iter().next();
     let Some(socket) = sock.into_std().ok() else {
         return (None, None);
     };
@@ -235,7 +247,7 @@ async fn race_family(
     )
 }
 
-pub(super) async fn direct(
+pub(crate) async fn direct(
     candidates: &[DirectCandidate],
     primary: Option<UdpSocket>,
     interface: Option<u32>,
@@ -263,14 +275,14 @@ mod tests {
     use crate::nat_candidates::CandidateKind;
     use crate::stun_mux::{encode_stun_binding_response_stack, parse_stun_binding_request};
 
-    async fn receive(sock: &AsyncUdp) -> (SocketAddr, [u8; 12], PrflxProbePayload) {
+    async fn receive(sock: &AsyncUdp) -> (SocketAddr, [u8; 12], Option<PrflxProbePayload>) {
         let mut buf = [0; 256];
         let (n, from) = tokio::time::timeout(Duration::from_secs(2), sock.recv_from(&mut buf))
             .await
             .expect("no probe")
             .unwrap();
         let (id, payload) = parse_stun_binding_request(&buf[..n]).unwrap();
-        (from, id, payload.unwrap())
+        (from, id, payload)
     }
 
     async fn answer(
@@ -325,7 +337,8 @@ mod tests {
         });
         let token = 571;
         let ((winner, _), _) = tokio::join!(direct(&candidates, Some(primary), None, token), async {
-            let (p, first, mut echo) = receive(&a).await;
+            let (p, first, payload) = receive(&a).await;
+            let mut echo = payload.unwrap();
             echo.flags |= 0x80;
             echo.role = 1;
             // Correct transaction, wrong sender. Then a stale token
@@ -372,5 +385,36 @@ mod tests {
         assert!(hit.is_none());
         assert_eq!(restored.unwrap().local_addr().unwrap(), initial);
         assert_eq!(receive(&a).await.0, initial);
+    }
+
+    #[tokio::test]
+    async fn one_mapping_does_not_wait_for_silent_secondary() {
+        let primary=AsyncUdp::bind("127.0.0.1:0").await.unwrap();
+        let a=AsyncUdp::bind("127.0.0.1:0").await.unwrap();
+        let b=AsyncUdp::bind("127.0.0.1:0").await.unwrap();
+        let targets=[a.local_addr().unwrap(),b.local_addr().unwrap()];
+        let (mapped,_) = tokio::time::timeout(Duration::from_secs(1),async{
+            tokio::join!(first_mapping(&primary,&targets,Duration::from_secs(5)),async{
+                let (p,id,_)=receive(&b).await;
+                answer(&b,p,&id,p,None).await;
+            })
+        }).await.expect("single mapping waited for a silent secondary");
+        assert_eq!(mapped,primary.local_addr().ok());
+    }
+
+    #[tokio::test]
+    async fn external_stun_gets_standard_binding_not_a_peer_token() {
+        let primary = UdpSocket::bind("127.0.0.1:0").unwrap();
+        let target = AsyncUdp::bind("127.0.0.1:0").await.unwrap();
+        let addr = [target.local_addr().unwrap()];
+        let ((_, replies), _) = tokio::join!(observe(Some(primary), &addr, Duration::from_secs(1)), async {
+            let mut data = [0; 128];
+            let (n, from) = tokio::time::timeout(Duration::from_secs(1), target.recv_from(&mut data)).await.unwrap().unwrap();
+            assert_eq!(n, 20);
+            let (id, extra) = parse_stun_binding_request(&data[..n]).unwrap();
+            assert!(extra.is_none());
+            answer(&target,from,&id,from,None).await;
+        });
+        assert_eq!(replies.len(),1);
     }
 }

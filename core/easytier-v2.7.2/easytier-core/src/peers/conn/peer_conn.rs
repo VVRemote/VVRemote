@@ -367,6 +367,7 @@ impl PeerConnCloseNotify {
 }
 
 pub struct PeerConn {
+    relay_link: Option<crate::peers::relay_permissions::Link>,
     conn_id: PeerConnId,
     origin: PeerConnectionOrigin,
 
@@ -499,6 +500,7 @@ impl PeerConn {
             send_queue_full: None,
             recv: Mutex::new(Some(recv)),
             tunnel_info,
+            relay_link: None,
 
             tasks: JoinSet::new(),
 
@@ -1669,7 +1671,17 @@ impl PeerConn {
         self.context.record_control_rx(network_name, bytes);
     }
 
+    pub(in crate::peers) fn apply_vv_policy(
+        &mut self, policy: &crate::peers::relay_permissions::Permissions,
+        foreign: bool, outbound: bool,
+    ) {
+        let uri = self.tunnel_info.as_ref().and_then(|t| t.remote_addr.as_ref())
+            .filter(|_| outbound).map(|u| u.url.as_str());
+        self.relay_link = Some(policy.bind(uri, foreign, self.my_peer_id, self.get_peer_id()));
+    }
+
     pub async fn start_recv_loop(&mut self, packet_recv_chan: PacketRecvChan) {
+        let relay_link = self.relay_link.clone();
         let mut stream = self.recv.lock().await.take().unwrap();
         let sink = self.sink.clone();
         let sender = packet_recv_chan.clone();
@@ -1705,6 +1717,9 @@ impl PeerConn {
                     }
 
                     let mut zc_packet = ret.unwrap();
+                    if relay_link.as_ref().is_some_and(|rule| !rule.permits(&zc_packet, false)) {
+                        continue;
+                    }
                     let buf_len = zc_packet.buf_len() as u64;
                     if let Some(payload_len) = data_packet_payload_len(&zc_packet)
                         && let Some(limiter) = recv_limiter.as_ref()
@@ -1804,6 +1819,9 @@ impl PeerConn {
     }
 
     pub async fn send_msg(&self, msg: ZCPacket) -> Result<(), Error> {
+        if self.relay_link.as_ref().is_some_and(|rule| !rule.permits(&msg, true)) {
+            return Err(Error::RouteError(Some("data relay not granted on this link".into())));
+        }
         if self.session_retired() {
             self.close_event_notifier.notify_close();
             return Err(Error::SecretKeyError("retired peer session".into()));

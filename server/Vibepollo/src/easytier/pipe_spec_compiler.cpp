@@ -605,6 +605,9 @@ namespace vibe::easytier {
       }
       std::string normalized = format_compiled_pipe_peer_uri(uri, parsed);
       if (seen_peers.insert(normalized).second) {
+        if (!cfg.p2p_only && std::find(cfg.relay_peers.begin(), cfg.relay_peers.end(), peer_raw) != cfg.relay_peers.end()) {
+          res.spec.relay_peers.push_back(normalized);
+        }
         res.spec.bootstrap_peers.push_back(std::move(normalized));
       }
     }

@@ -5,9 +5,13 @@ import android.content.Context;
 import androidx.test.core.app.ApplicationProvider;
 
 import com.easytier.jni.EasyTierJNI;
+import com.limelight.R;
 import com.limelight.TestLogSuppressor;
 import com.limelight.easytier.EasyTierConfig;
 import com.limelight.easytier.EasyTierController;
+import com.limelight.easytier.EasyTierPeerInspector;
+import com.limelight.grid.PcGridAdapter;
+import com.limelight.preferences.StreamRouteProfile;
 import com.limelight.nvstream.http.ComputerDetails;
 import com.limelight.nvstream.http.ComputerDetails.AddressTuple;
 import com.limelight.nvstream.http.PairingManager.PairState;
@@ -86,6 +90,33 @@ public class MeshHostDiscoveryTest {
         assertEquals(1, probes.get());
         card.update(found);
         assertEquals(NOW, ParallelComputerPoller.parallelPollPc(app, null, card).activeAddress);
+    }
+
+    @Test public void directOnlyProbesIdentityBeforeMediaRouteAndStillChecksThePin() throws Exception {
+        app.getSharedPreferences(EasyTierConfig.PREFS_NAME, Context.MODE_PRIVATE).edit()
+                .putBoolean(EasyTierConfig.KEY_STRICT_P2P_ONLY, true).apply();
+        EasyTierConfig.invalidateCache();
+        var et = EasyTierController.getInstance(app);
+        var snapshot = EasyTierPeerInspector.parse("{\"e\":{\"running\":true,\"bootstrap_connected\":true,"
+                + "\"reachable_peers\":[{\"virtual_ipv4\":\"" + OLD.address + "\",\"cost\":2}]}}", "e");
+        var ctor = Class.forName(EasyTierController.class.getName() + "$CachedSnapshot")
+                .getDeclaredConstructor(long.class, EasyTierPeerInspector.NetworkSnapshot.class);
+        ctor.setAccessible(true);
+        ReflectionHelpers.setField(et, "recentSnapshot", ctor.newInstance(android.os.SystemClock.elapsedRealtime(), snapshot));
+        assertTrue(et.getConfig().strictP2pOnly);
+        assertEquals(2, et.peerRouteCost(OLD.address));
+        VibeQuicNativeBridge.setHostEndpointIdentityInterceptorForTest((ep, i, ms) -> "8500|" + KEY);
+        var found = VibeHostDiscoveryBridge.tryPollVspHost(app, card, OLD);
+        assertNotNull(found);
+        assertEquals(ComputerDetails.State.ONLINE, found.state);
+        assertEquals(PairState.PAIRED, found.pairState);
+        assertEquals(OLD, found.activeAddress);
+        assertEquals(R.string.mesh_direct_wait, PcGridAdapter.resolveRouteDisplaySpec(found)[0]);
+        assertFalse(et.isRelayOnlyOnce());
+        assertEquals(StreamRouteProfile.TIER_P2P, StreamRouteProfile.classifyTier(app, 0L, OLD.address + ":47999"));
+        VibeQuicNativeBridge.setHostEndpointIdentityInterceptorForTest((ep, i, ms) -> "8500|" + KEY.substring(0,63) + "7");
+        assertNull(VibeHostDiscoveryBridge.tryPollVspHost(app, card, OLD));
+        assertEquals(KEY, identities.findPinnedHostForSession("", 47989, card.uuid).serverPubKeyHex);
     }
 
     @Test public void failedMeshProbeSkipsHttpAndNextAttemptCanRecover() throws Exception {

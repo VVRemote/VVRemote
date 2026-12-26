@@ -29,6 +29,7 @@
 #include "host_video_encoder.h"
 #include "host_experiments.h"
 #include "host_easytier_rpc.h"
+#include "host_mesh_settings.h"
 #include "host_network_debug.h"
 #include "host_interaction.h"
 #include "src/easytier/easytier_runtime.h"
@@ -57,25 +58,6 @@ namespace vibe::host_daemon {
     std::random_device rd;
     std::uniform_int_distribution<uint32_t> dist(100000U, 999999U);
     return std::to_string(dist(rd));
-  }
-
-  inline std::vector<std::string> split_peer_uris(const std::string &raw) {
-    std::vector<std::string> out;
-    std::string cur;
-    for (char ch : raw) {
-      if (ch == ',' || ch == ';' || ch == '\n' || ch == '\r') {
-        if (!cur.empty()) {
-          out.push_back(cur);
-          cur.clear();
-        }
-      } else if (ch != ' ' && ch != '\t') {
-        cur.push_back(ch);
-      }
-    }
-    if (!cur.empty()) {
-      out.push_back(cur);
-    }
-    return out;
   }
 
   inline bool is_hex64(const std::string &s) noexcept {
@@ -625,9 +607,10 @@ namespace vibe::host_daemon {
         {"high_resolution_scrolling", true},
         {"native_pen_touch", true},
         {"easytier_enabled", false},
+        {"vv_mesh_defaults_version", 1},
         {"easytier_network_name", ""},
         {"easytier_network_secret", ""},
-        {"easytier_peers", "tcp://public.easytier.top:11010"},
+        {"easytier_peers", std::string(vibe::policy::kDefaultEasyTierBootstrapPeer)},
         {"easytier_listener_port", 11010},
         {"easytier_need_p2p", true},
         {"easytier_enable_upnp", true},
@@ -667,6 +650,7 @@ namespace vibe::host_daemon {
           if (is_hex64(saved_fp)) persisted_host_ed25519_hex_ = saved_fp;
         }
         if (root.contains("config") && root["config"].is_object()) {
+          migrate_mesh_defaults(root["config"]);
           for (auto it = root["config"].begin(); it != root["config"].end(); ++it) {
             if (!HostExperiments::retired(it.key())) config_store_[it.key()] = it.value();
           }
@@ -861,8 +845,9 @@ namespace vibe::host_daemon {
           et_cfg.network_secret = config_store_.value("easytier_network_secret", std::string {});
           et_cfg.listener_port = static_cast<uint16_t>(config_store_.value("easytier_listener_port", 11010));
           et_cfg.peers = split_peer_uris(config_store_.value("easytier_peers", std::string {}));
-          et_cfg.need_p2p = config_store_.value("easytier_need_p2p", true);
-          et_cfg.p2p_only = config_store_.value("easytier_p2p_only", false);
+          et_cfg.relay_peers = active_relay_peers(config_store_, et_cfg.peers);
+          et_cfg.p2p_only = et_cfg.relay_peers.empty();
+          et_cfg.need_p2p = et_cfg.p2p_only || config_store_.value("easytier_need_p2p", true);
           et_cfg.sym_hole_punching = config_store_.value("easytier_sym_hole_punching", true);
           et_cfg.enable_upnp = config_store_.value("easytier_enable_upnp", true);
           et_cfg.enable_ipv6 = config_store_.value("easytier_enable_ipv6", true);
