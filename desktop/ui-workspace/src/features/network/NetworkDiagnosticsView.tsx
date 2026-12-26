@@ -5,7 +5,7 @@ import { useState } from 'react';
 import { StreamPerformanceMetrics } from './StreamPerformanceMetrics';
 import { AlertTriangle, CheckCircle2, Copy, Gauge, Network, Plus } from 'lucide-react';
 import { Badge, Button, Card } from '@/components/ui/Primitives';
-import { MeshServerSummary } from './MeshServers';
+import { MeshPeerSummary, MeshServerSummary } from './MeshServers';
 import { JoinMeshNetworkModal } from '@/features/network/JoinMeshNetworkModal';
 import { ControllerNetworkCard } from '@/features/network/ControllerNetworkCard';
 import { hasTauriInternals, validateEasyTierUrisLocal } from '@/lib/tauriBridge';
@@ -137,15 +137,12 @@ export function NetworkDiagnosticsView() {
           <div className="flex flex-wrap items-center gap-2">
             <Network className="h-4 w-4 text-vd-primary shrink-0" />
             <h2 className="font-display text-sm font-semibold text-vd-fg">{tr('diagnostics.mesh')}</h2>
-            <span className={cn('text-xs font-medium', meshActive ? 'text-vd-secondary' : meshError ? 'text-vd-error' : meshRunning ? 'text-vd-tertiary' : 'text-vd-muted')}>
-              {meshActive
-                ? tr('diagnostics.found', meshPeers.length)
-                : meshConnected ? meshWaiting : meshError
-                  ? tr('diagnostics.connectionFailed')
-                  : meshRunning
-                    ? tr('diagnostics.inProgress')
-                    : tr('diagnostics.off')}
-            </span>
+            {meshActive ? <MeshPeerSummary peers={meshPeers} /> : (
+              <span className={cn('text-xs font-medium', meshError ? 'text-vd-error' : meshRunning ? 'text-vd-tertiary' : 'text-vd-muted')}>
+                {meshConnected ? meshWaiting : meshError ? tr('diagnostics.connectionFailed')
+                  : meshRunning ? tr('diagnostics.inProgress') : tr('diagnostics.off')}
+              </span>
+            )}
           </div>
           <p className="truncate font-mono text-xs text-vd-muted tabular-nums">{tr('diagnostics.name')} {currentMeshName}
             {meshLocalVip ? tr('diagnostics.virtualIp', meshLocalVip) : ''} {tr('diagnostics.servers')} {validateEasyTierUrisLocal(currentPeers).valid_uris.length}

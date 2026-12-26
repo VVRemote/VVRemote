@@ -58,7 +58,7 @@ impl Updates {
         );
         let _ = self
             .scope
-            .fetch_update(Ordering::AcqRel, Ordering::Acquire, |n| {
+            .try_update(Ordering::AcqRel, Ordering::Acquire, |n| {
                 Some((n & !1).wrapping_add(2) | official)
             });
     }

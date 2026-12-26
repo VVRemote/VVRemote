@@ -220,7 +220,7 @@
   "diagnostics.excludes": "不含传输和屏幕显示",
   "diagnostics.failed": "异地组网连接异常",
   "diagnostics.finished": "已完成 {0} 台设备延迟测速。",
-  "diagnostics.found": "已发现 {0} 台远端设备",
+  "diagnostics.remoteNodes": "已发现 {0} 个远端节点",
   "diagnostics.hostOff": "未开启被控监听",
   "diagnostics.hostProcess": "主机处理 {0}",
   "diagnostics.idle": "当前无连接",

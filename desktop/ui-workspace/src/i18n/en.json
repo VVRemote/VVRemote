@@ -220,7 +220,7 @@
   "diagnostics.excludes": "Excludes network and display time",
   "diagnostics.failed": "Mesh connection issue",
   "diagnostics.finished": "Devices tested for latency · {0}",
-  "diagnostics.found": "Remote devices found · {0}",
+  "diagnostics.remoteNodes": "Remote mesh nodes · {0}",
   "diagnostics.hostOff": "Host not listening",
   "diagnostics.hostProcess": "Host processing {0}",
   "diagnostics.idle": "No connection",

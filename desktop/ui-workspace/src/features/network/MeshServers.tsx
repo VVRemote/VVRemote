@@ -1,9 +1,9 @@
 import { useState } from 'react';
-import { BadgeCheck, Pencil, Plus, Trash2 } from 'lucide-react';
+import { BadgeCheck, ChevronDown, Pencil, Plus, Trash2 } from 'lucide-react';
 import { Button, Input, ModalDialog, Switch } from '@/components/ui/Primitives';
 import { tr } from '@/i18n';
 import { DEFAULT_EASYTIER_BOOTSTRAP_PEER as seed } from '@/generated/vspConstants';
-import { type HostDiagnosticsSnapshot, validateEasyTierUrisLocal } from '@/lib/tauriBridge';
+import { type EasyTierMeshPeerInfo, type HostDiagnosticsSnapshot, validateEasyTierUrisLocal } from '@/lib/tauriBridge';
 import { useWorkbenchStore } from '@/store/useWorkbenchStore';
 
 export type MeshServer = { id: string; name: string; uri: string; enabled: boolean; allowRelay: boolean };
@@ -73,6 +73,25 @@ function Status({uri,enabled}: {uri: string; enabled: boolean}) {
   const text = !enabled ? tr('join.off') : !diag?.easytier_running ? tr('join.inactive') :
     rtt ? tr('join.latency', rtt) : '—';
   return <span className={rtt ? 'tabular-nums text-vd-secondary' : 'text-vd-muted'}>{text}</span>;
+}
+
+// EasyTier peers include controllers and infrastructure. A peer name is
+// self-reported and must never be used to match or authorize a paired host.
+export function MeshPeerSummary({peers}: {peers: EasyTierMeshPeerInfo[]}) {
+  const [open, setOpen] = useState(false);
+  return <div className="min-w-0 text-xs">
+    <button type="button" aria-expanded={open} onClick={() => setOpen(!open)}
+      className="inline-flex items-center gap-1 font-medium text-vd-secondary">
+      {tr('diagnostics.remoteNodes', peers.length)}
+      <ChevronDown aria-hidden className={open ? 'h-3.5 w-3.5 rotate-180' : 'h-3.5 w-3.5'} />
+    </button>
+    {open && <ul className="mt-1 max-h-44 space-y-1 overflow-auto">
+      {peers.map(peer => <li key={peer.peer_id} className="flex flex-wrap items-center gap-x-2">
+        {peer.hostname && <bdi className="max-w-56 truncate text-vd-fg">{peer.hostname}</bdi>}
+        <span className="font-mono text-vd-muted">{peer.virtual_ipv4}</span>
+      </li>)}
+    </ul>}
+  </div>;
 }
 
 export function MeshServerSummary({peers}: {peers: string}) {
