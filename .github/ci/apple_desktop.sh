@@ -54,8 +54,11 @@ for bin in vv-stage-worker vv-host-daemon vv-remote; do
   tool="$app/Contents/MacOS/$bin"
   test -x "$tool" && test ! -L "$tool" || { echo "Missing bundled executable: $bin" >&2; exit 1; }
   if [[ "$bin" != vv-remote ]]; then "$tool" --version; fi
-  otool -L "$tool"
-  if otool -L "$tool" | grep -E '(/opt/homebrew|/usr/local|/Users/runner)'; then
+  # otool prints the inspected binary's absolute path before its indented
+  # install names. Only the latter describe runtime dependencies.
+  libraries="$(otool -L "$tool")"
+  printf '%s\n' "$libraries"
+  if grep -E '^[[:space:]]+/(opt/homebrew|usr/local|Users)/' <<<"$libraries"; then
     echo "Unexpected external library in $bin" >&2
     exit 1
   fi
