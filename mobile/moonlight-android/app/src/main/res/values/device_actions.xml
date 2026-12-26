@@ -11,7 +11,7 @@
     <string name="file_download_finished">Download complete · %1$s</string>
     <string name="file_view_transfers">View transfers</string>
     <string name="file_open_download">Open file</string>
-    <string name="mesh_official_server">Official</string>
+    <string name="mesh_official_server">Official server</string>
     <string name="mesh_server_remove_warning">Saving may disconnect a stream that uses this server as a relay.</string>
     <string name="mesh_server_name">Server name (optional)</string>
     <string name="mesh_server_edit">Edit</string>
@@ -24,7 +24,9 @@
     <string name="mesh_official_toggle">Use the VV Remote server</string>
     <string name="mesh_official_duplicate">Use the switch above to enable the VV Remote server.</string>
     <string name="mesh_disable_saved">Save and disable mesh</string>
-    <string name="mesh_official_direct">VV Remote server · Direct connections only</string>
+    <string name="mesh_server_rtt_submillisecond">&lt;0.1 ms</string>
+    <string name="mesh_server_rtt_short">%1$.1f ms</string>
+    <string name="mesh_official_direct">Default (no relay)</string>
     <string name="mesh_server_role">Server</string>
     <string name="mesh_server_configured">Configured bootstrap server</string>
     <string name="mesh_server_active">Bootstrap connected</string>

@@ -220,7 +220,7 @@ public class MeshSettingsNavigationTest {
         }
     }
 
-    @Test public void oldBuiltInServerMovesOnceAndDoesNotAlterCustomServersOrInvitations() {
+    @Test public void upgradeAddsDefaultOnceAndPreservesCustomServersAndExplicitOff() {
         String old = "tcp://public.easytier.cn:11010";
         // Simulate an existing install before its first config read, including on app startup.
         prefs.edit().clear().putString(KEY_PUBLIC_SERVER_URL,old).putBoolean(KEY_USE_PUBLIC_SERVER,true)
@@ -232,9 +232,22 @@ public class MeshSettingsNavigationTest {
         prefs.edit().putString(KEY_PUBLIC_SERVER_URL,old).apply();
         EasyTierConfig.invalidateCache();
         assertEquals(old,EasyTierConfig.read(app).publicServerUrl);
-        prefs.edit().clear().putString(KEY_PUBLIC_SERVER_URL,PEER).apply();
-        EasyTierConfig.invalidateCache();
-        assertEquals(Collections.singletonList(PEER),EasyTierConfig.read(app).resolvedPeerUrls());
+        for (int previous : new int[] {0, 1}) {
+            prefs.edit().clear().putInt(KEY_SEED_VERSION,previous)
+                    .putString(KEY_NETWORK_NAME,"fixture")
+                    .putString(KEY_PUBLIC_SERVER_URL,PEER)
+                    .putString(KEY_SERVER_RELAY_RULES,serializeServerRelayRules(Collections.singletonMap(PEER,true))).apply();
+            EasyTierConfig.invalidateCache();
+            var restored = EasyTierConfig.read(app);
+            assertEquals(java.util.Arrays.asList(DEFAULT_PUBLIC_SERVER,PEER),restored.resolvedPeerUrls());
+            assertEquals("fixture",restored.networkName);
+            assertFalse(restored.enabled);
+            assertTrue(restored.isRelayAllowedForServer(PEER));
+            assertFalse(restored.isRelayAllowedForServer(DEFAULT_PUBLIC_SERVER));
+            prefs.edit().putBoolean(KEY_USE_PUBLIC_SERVER,false).apply();
+            EasyTierConfig.invalidateCache();
+            assertEquals(Collections.singletonList(PEER),EasyTierConfig.read(app).resolvedPeerUrls());
+        }
         prefs.edit().clear().putBoolean(KEY_USE_PUBLIC_SERVER,false).putString(KEY_PEER_URLS,DEFAULT_PUBLIC_SERVER).apply();
         EasyTierConfig.invalidateCache();
         assertFalse(EasyTierConfig.read(app).hasRelayServer());
@@ -285,6 +298,11 @@ public class MeshSettingsNavigationTest {
             var plan=EasyTierTomlBuilder.compile(saved,true).payload;
             assertTrue(plan.strictP2pOnly && plan.relayPeers.isEmpty());
             assertFalse(plan.bootstrapPeers.contains(PEER));
+            var list = new android.widget.LinearLayout(screen);
+            EasyTierMeshModalHelper.populateMeshNodesList(screen,list,null,saved,null,()->{},()->{});
+            assertEquals(1,list.getChildCount());
+            assertEquals(screen.getString(R.string.mesh_official_direct),
+                    ((TextView)list.getChildAt(0).findViewById(R.id.etPeerHostname)).getText().toString());
             d=EasyTierMeshModalHelper.showAddOrJoinMeshModal(screen,null);
             assertEquals("backup",((TextView)d.findViewById(R.id.meshServerTitle)).getText().toString());
             assertFalse(((PillSwitchView)d.findViewById(R.id.meshServerEnabled)).isChecked());
@@ -305,5 +323,32 @@ public class MeshSettingsNavigationTest {
         assertEquals("服务器往返 12.5 ms",MeshServerRows.status(app,snapshot,"udp://a.example:11010",true));
         assertEquals("服务器往返 47.2 ms",MeshServerRows.status(app,snapshot,"tcp://b.example:11010",true));
         assertEquals("已停用",MeshServerRows.status(app,snapshot,"tcp://b.example:11010",false));
+    }
+
+    @Test public void editorUpdatesEachServerInPlaceAndNeverBorrowsAnotherRtt() {
+        prefs.edit().putString(KEY_NETWORK_NAME,"fixture").putString(KEY_PEER_URLS,PEER)
+                .putString(KEY_PUBLIC_SERVER_URL,DEFAULT_PUBLIC_SERVER).apply();
+        EasyTierConfig.invalidateCache();
+        try (var host = Robolectric.buildActivity(EasyTierSettingsActivity.class).setup()) {
+            AlertDialog d = EasyTierMeshModalHelper.showAddOrJoinMeshModal(host.get(),null);
+            TextView title = d.findViewById(R.id.etOfficialServerTitle);
+            TextView official = d.findViewById(R.id.etOfficialServerState);
+            TextView other = d.findViewById(R.id.meshServerState);
+            assertEquals("默认（不支持中转）",title.getText().toString());
+            assertEquals("—",official.getText().toString());
+            var snap = EasyTierPeerInspector.parse("{\"running\":true,\"bootstrap_connected\":true,"
+                    + "\"reachable_peers\":[],\"server_rtt_us\":{\""+DEFAULT_PUBLIC_SERVER+"\":18200,\""+PEER+"\":46300}}","fixture");
+            MeshServerRows.updateDialog(d,snap);
+            assertEquals("18.2 ms",official.getText().toString());
+            assertEquals("46.3 ms",other.getText().toString());
+            d.findViewById(R.id.etOfficialServerToggle).performClick();
+            MeshServerRows.updateDialog(d,EasyTierPeerInspector.parse("{\"running\":true,\"bootstrap_connected\":true,"
+                    + "\"bootstrap_rtt_us\":22100,\"reachable_peers\":[],\"server_rtt_us\":{\""+DEFAULT_PUBLIC_SERVER+"\":15000}}","fixture"));
+            assertEquals("已停用",official.getText().toString());
+            assertEquals("—",other.getText().toString());
+            d.findViewById(R.id.etOfficialServerToggle).performClick();
+            assertEquals("15.0 ms",official.getText().toString());
+            d.dismiss();
+        }
     }
 }

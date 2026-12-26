@@ -57,6 +57,8 @@ it('starts with the official direct-only server and prevents stale relay grants'
   expect(screen.queryByLabelText('EasyTier 服务器地址')).not.toBeInTheDocument();
   expect(screen.queryByRole('button', {name: '移除服务器'})).not.toBeInTheDocument();
   expect(screen.getByText(seed)).toBeInTheDocument();
+  expect(screen.getByText('默认（不支持中转）')).toBeInTheDocument();
+  expect(screen.getByRole('img', {name:'官方服务器'})).toBeInTheDocument();
   expect(screen.getByRole('switch', {name: '使用 VV远程官方服务器'})).toBeChecked();
   expect(screen.queryByLabelText('允许该服务器中转')).not.toBeInTheDocument();
   fireEvent.click(screen.getByRole('button', { name: '加入组网' }));

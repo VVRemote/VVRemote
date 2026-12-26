@@ -607,7 +607,7 @@ namespace vibe::host_daemon {
         {"high_resolution_scrolling", true},
         {"native_pen_touch", true},
         {"easytier_enabled", false},
-        {"vv_mesh_defaults_version", 1},
+        {"vv_mesh_defaults_version", mesh_defaults_version},
         {"easytier_network_name", ""},
         {"easytier_network_secret", ""},
         {"easytier_peers", std::string(vibe::policy::kDefaultEasyTierBootstrapPeer)},

@@ -173,12 +173,34 @@
                 android:layout_weight="1"
                 android:layout_marginEnd="10dp"
                 android:orientation="vertical">
-                <TextView
+                <LinearLayout
                     android:layout_width="match_parent"
                     android:layout_height="wrap_content"
-                    android:text="@string/mesh_official_direct"
-                    android:textColor="@color/vibe_on_surface"
-                    android:textSize="12sp" />
+                    android:gravity="center_vertical"
+                    android:orientation="horizontal">
+                    <ImageView
+                        android:layout_width="16dp"
+                        android:layout_height="16dp"
+                        android:layout_marginEnd="5dp"
+                        android:contentDescription="@string/mesh_official_server"
+                        android:src="@drawable/ic_mesh_official" />
+                    <TextView
+                        android:id="@+id/etOfficialServerTitle"
+                        android:layout_width="0dp"
+                        android:layout_height="wrap_content"
+                        android:layout_weight="1"
+                        android:text="@string/mesh_official_direct"
+                        android:textColor="@color/vibe_on_surface"
+                        android:textSize="13sp"
+                        android:textStyle="bold" />
+                    <TextView
+                        android:id="@+id/etOfficialServerState"
+                        android:layout_width="wrap_content"
+                        android:layout_height="wrap_content"
+                        android:layout_marginStart="4dp"
+                        android:textColor="@color/vibe_on_surface_variant"
+                        android:textSize="12sp" />
+                </LinearLayout>
                 <TextView
                     android:id="@+id/etOfficialServerAddress"
                     android:layout_width="match_parent"

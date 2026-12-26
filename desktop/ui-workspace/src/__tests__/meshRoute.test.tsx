@@ -1,5 +1,6 @@
 import { act, cleanup, render, screen } from '@testing-library/react';
 import { afterEach, expect, it } from 'vitest';
+import { DEFAULT_EASYTIER_BOOTSTRAP_PEER as seed } from '@/generated/vspConstants';
 import { NetworkDiagnosticsView } from '@/features/network/NetworkDiagnosticsView';
 import { type HostDiagnosticsSnapshot, validateEasyTierUrisLocal } from '@/lib/tauriBridge';
 import { initialMockBootstrap } from '@/lib/tauriMockFixture';
@@ -39,4 +40,33 @@ it('keeps bootstrap latency separate until an actual remote route arrives', asyn
   expect(screen.getByText('已发现 1 台远端设备')).toBeInTheDocument();
   expect(screen.queryByText(/未收到设备路由/)).not.toBeInTheDocument();
   expect(screen.queryByText(/正在同步设备路由/)).not.toBeInTheDocument();
+});
+
+
+it('renders each server RTT beside its own address and never assigns the fastest sample to a different node', async () => {
+  const custom = 'tcp://other.example:11010';
+  const peers = seed + ', ' + custom;
+  const diag: HostDiagnosticsSnapshot = {
+    lan_ip: '', mapped_wan_endpoint: '', capture_backend: '', hw_encoder: '', quic_bound_port: 47999,
+    udp_quic_listening: true, download_dir: '', received_files: [], easytier_running: true,
+    easytier_connected: true, easytier_bootstrap_rtt_us: 8100, easytier_server_rtt_us: {[seed]: 12400, [custom]: 37800},
+  };
+  useWorkbenchStore.setState({
+    hostStatus: {...initialMockBootstrap.host_status, easytier_enabled: true},
+    hostConfig: {easytier_peers: peers}, uriReport: validateEasyTierUrisLocal(peers), hostDiagnostics: diag,
+  });
+  render(<NetworkDiagnosticsView />);
+  await screen.findByText(/P2P 预热/);
+  expect(screen.getByText(seed).parentElement).toHaveTextContent('12.4 ms');
+  expect(screen.getByText(custom).parentElement).toHaveTextContent('37.8 ms');
+  act(() => useWorkbenchStore.setState({hostDiagnostics: {...diag, easytier_server_rtt_us: {[seed]: 0}}}));
+  expect(screen.getByText(seed).parentElement).toHaveTextContent('—');
+  expect(screen.getByText(custom).parentElement).toHaveTextContent('—');
+  act(() => useWorkbenchStore.setState({
+    hostConfig: {easytier_peers: seed, easytier_saved_servers: [{uri: custom, enabled: false}]},
+    uriReport: validateEasyTierUrisLocal(seed), hostDiagnostics: diag,
+  }));
+  expect(screen.queryByText(custom)).not.toBeInTheDocument();
+  expect(screen.queryByText(/37.8 ms/)).not.toBeInTheDocument();
+  expect(screen.queryByText(/服务器往返 8.1 ms/)).not.toBeInTheDocument();
 });

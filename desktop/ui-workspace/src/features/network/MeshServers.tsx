@@ -1,9 +1,9 @@
 import { useState } from 'react';
-import { Pencil, Plus, Trash2 } from 'lucide-react';
+import { BadgeCheck, Pencil, Plus, Trash2 } from 'lucide-react';
 import { Button, Input, ModalDialog, Switch } from '@/components/ui/Primitives';
 import { tr } from '@/i18n';
 import { DEFAULT_EASYTIER_BOOTSTRAP_PEER as seed } from '@/generated/vspConstants';
-import { validateEasyTierUrisLocal } from '@/lib/tauriBridge';
+import { type HostDiagnosticsSnapshot, validateEasyTierUrisLocal } from '@/lib/tauriBridge';
 import { useWorkbenchStore } from '@/store/useWorkbenchStore';
 
 export type MeshServer = { id: string; name: string; uri: string; enabled: boolean; allowRelay: boolean };
@@ -47,13 +47,47 @@ export function loadServers(config: Record<string, unknown>, raw: string): MeshS
   return [...result.values()];
 }
 
+function OfficialBadge() {
+  return <BadgeCheck role="img" aria-label={tr('join.officialBadge')}
+    className="h-4 w-4 shrink-0 text-vd-primary" />;
+}
+
+function key(uri: string) {
+  return isOfficial(uri) ? seed : normalized(uri);
+}
+
+function serverRtt(diag: HostDiagnosticsSnapshot | null, uri: string, single: boolean) {
+  if (!diag?.easytier_running || diag.easytier_connected === false) return undefined;
+  const samples = diag.easytier_server_rtt_us ?? {};
+  const us = samples[key(uri)] ?? (single && diag.easytier_connected && Object.keys(samples).length === 0
+    ? diag.easytier_bootstrap_rtt_us : undefined);
+  if (us == null || !Number.isFinite(us) || us <= 0) return undefined;
+  return us < 50 ? '<0.1' : (us / 1000).toFixed(1);
+}
+
 function Status({uri,enabled}: {uri: string; enabled: boolean}) {
   const diag = useWorkbenchStore(s => s.hostDiagnostics);
-  const sample = diag?.easytier_server_rtt_us?.[normalized(uri)];
-  const connected = enabled && diag?.easytier_running && sample != null;
+  const peers = useWorkbenchStore(s => String(s.hostConfig.easytier_peers ?? ''));
+  const active = validateEasyTierUrisLocal(peers).valid_uris;
+  const rtt = enabled && serverRtt(diag,uri,active.length === 1 && key(active[0]) === key(uri));
   const text = !enabled ? tr('join.off') : !diag?.easytier_running ? tr('join.inactive') :
-    !connected ? tr('join.notConnected') : sample > 0 ? tr('join.latency', (sample / 1000).toFixed(1)) : tr('join.connected');
-  return <span className={connected ? 'text-vd-secondary' : 'text-vd-muted'}>{text}</span>;
+    rtt ? tr('join.latency', rtt) : '—';
+  return <span className={rtt ? 'tabular-nums text-vd-secondary' : 'text-vd-muted'}>{text}</span>;
+}
+
+export function MeshServerSummary({peers}: {peers: string}) {
+  const diag = useWorkbenchStore(s => s.hostDiagnostics);
+  const servers = [...new Set(validateEasyTierUrisLocal(peers).valid_uris.map(key).filter(Boolean))];
+  return <div className="flex flex-col gap-1 text-xs text-vd-muted">
+    {servers.map(uri => {
+      const rtt = serverRtt(diag, uri, servers.length === 1);
+      return <div key={uri} className="flex flex-wrap items-center gap-x-1.5">
+        {uri === seed && <OfficialBadge />}
+        <span className="break-all font-mono">{uri}</span>
+        <span className="shrink-0 tabular-nums">{rtt ? tr('diagnostics.serverRtt', rtt) : '—'}</span>
+      </div>;
+    })}
+  </div>;
 }
 
 type Props = {
@@ -77,6 +111,7 @@ export function MeshServers({servers, official, toggleOfficial, change, edit}: P
         return <div key={row.id} className="flex items-center gap-3 rounded-[6px] border border-vd-border bg-vd-container p-2.5">
           <div className="min-w-0 flex-1 text-xs">
             <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
+              {builtIn && <OfficialBadge />}
               <span className="break-all font-medium text-vd-fg">{row.name || row.uri}</span>
               <Status uri={row.uri} enabled={row.enabled}/>
             </div>

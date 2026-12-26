@@ -5,9 +5,10 @@ import { useState } from 'react';
 import { StreamPerformanceMetrics } from './StreamPerformanceMetrics';
 import { AlertTriangle, CheckCircle2, Copy, Gauge, Network, Plus } from 'lucide-react';
 import { Badge, Button, Card } from '@/components/ui/Primitives';
+import { MeshServerSummary } from './MeshServers';
 import { JoinMeshNetworkModal } from '@/features/network/JoinMeshNetworkModal';
 import { ControllerNetworkCard } from '@/features/network/ControllerNetworkCard';
-import { hasTauriInternals } from '@/lib/tauriBridge';
+import { hasTauriInternals, validateEasyTierUrisLocal } from '@/lib/tauriBridge';
 import { cn, formatMicrosToMs } from '@/lib/utils';
 import { useWorkbenchStore } from '@/store/useWorkbenchStore';
 
@@ -17,7 +18,6 @@ export function NetworkDiagnosticsView() {
     hostDiagnostics,
     hostConfig,
     dirtyConfigPatch,
-    uriReport,
     natDiagnostics,
     telemetry,
     fleet,
@@ -68,7 +68,6 @@ export function NetworkDiagnosticsView() {
   const meshWaiting = hostDiagnostics?.easytier_route_sync_pending
     ? tr(hostDiagnostics.easytier_route_sync_stalled ? 'diagnostics.routeTimeout' : 'diagnostics.syncing')
     : tr('diagnostics.waiting');
-  const serverRtt = hostDiagnostics?.easytier_bootstrap_rtt_us ?? 0;
   const lanIpDisplay = hostDiagnostics?.lan_ip || (isLiveTauri ? '127.0.0.1' : '100.64.0.11');
   const udpOk = Boolean(hostDiagnostics?.udp_quic_listening ?? hostStatus?.quic_running);
   const encoderLabel = hostDiagnostics?.hw_encoder || (isLiveTauri ? tr('diagnostics.pending') : 'NVENC AV1 / HEVC');
@@ -149,10 +148,9 @@ export function NetworkDiagnosticsView() {
             </span>
           </div>
           <p className="truncate font-mono text-xs text-vd-muted tabular-nums">{tr('diagnostics.name')} {currentMeshName}
-            {meshLocalVip ? tr('diagnostics.virtualIp', meshLocalVip) : ''} {tr('diagnostics.servers')} {uriReport.valid_uris.length}
-            {uriReport.valid_uris.length > 0 && <>{tr('diagnostics.serverCount')}{uriReport.valid_uris[0]})</>}
-            {serverRtt > 0 && uriReport.valid_uris.length === 1 && tr('diagnostics.serverRtt', (serverRtt / 1000).toFixed(1))}
+            {meshLocalVip ? tr('diagnostics.virtualIp', meshLocalVip) : ''} {tr('diagnostics.servers')} {validateEasyTierUrisLocal(currentPeers).valid_uris.length}
           </p>
+          <MeshServerSummary peers={currentPeers} />
           {meshError && <p className="truncate text-xs text-vd-error">{meshError}</p>}
         </div>
 

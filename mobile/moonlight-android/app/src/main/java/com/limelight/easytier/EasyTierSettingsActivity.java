@@ -349,6 +349,7 @@ public class EasyTierSettingsActivity extends AppCompatActivity
             @Nullable EasyTierPeerInspector.NetworkSnapshot snap,
             boolean showProbeToast
     ) {
+        MeshServerRows.updateDialog(activeDialog, config.enabled ? snap : null);
         View masterCard = findViewById(R.id.etMasterCard);
         View iconWell = findViewById(R.id.etMasterIconWell);
         ImageView iconView = findViewById(R.id.etMasterIcon);

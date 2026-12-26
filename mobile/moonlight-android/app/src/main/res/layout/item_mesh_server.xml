@@ -12,26 +12,33 @@
         android:layout_height="wrap_content"
         android:layout_weight="1"
         android:orientation="vertical">
-        <TextView
-            android:id="@+id/meshServerTitle"
+        <LinearLayout
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
-            android:textColor="@color/vibe_on_surface"
-            android:textSize="13sp"
-            android:textStyle="bold"/>
+            android:gravity="center_vertical"
+            android:orientation="horizontal">
+            <TextView
+                android:id="@+id/meshServerTitle"
+                android:layout_width="0dp"
+                android:layout_weight="1"
+                android:layout_height="wrap_content"
+                android:textColor="@color/vibe_on_surface"
+                android:textSize="13sp"
+                android:textStyle="bold"/>
+            <TextView
+                android:id="@+id/meshServerState"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:layout_marginStart="4dp"
+                android:textColor="@color/vibe_on_surface_variant"
+                android:textSize="12sp"/>
+        </LinearLayout>
         <TextView
             android:id="@+id/meshServerAddress"
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
             android:layout_marginTop="3dp"
             android:fontFamily="monospace"
-            android:textColor="@color/vibe_on_surface_variant"
-            android:textSize="11sp"/>
-        <TextView
-            android:id="@+id/meshServerState"
-            android:layout_width="match_parent"
-            android:layout_height="wrap_content"
-            android:layout_marginTop="3dp"
             android:textColor="@color/vibe_on_surface_variant"
             android:textSize="11sp"/>
     </LinearLayout>

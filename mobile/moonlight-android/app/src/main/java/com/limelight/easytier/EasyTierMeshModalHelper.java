@@ -143,20 +143,27 @@ public final class EasyTierMeshModalHelper {
             }
         }
         for (MeshServerRows.Row server : saved) {
+            if (!server.enabled) continue;
             String serverUri=server.uri;
             View row = inflater.inflate(R.layout.item_easytier_peer_node, container, false);
             TextView hostTv = row.findViewById(R.id.etPeerHostname);
             TextView ipRttTv = row.findViewById(R.id.etPeerIpAndRtt);
             TextView routeTv = row.findViewById(R.id.etPeerRouteLabel);
-            hostTv.setText(server.display());
-            if (server.enabled && engineRunning && configuredServers.size() == 1
-                    && snap.bootstrapConnected && snap.serverRttUs.isEmpty() && snap.bootstrapRttMs > 0) {
-                ipRttTv.setText(ctx.getString(R.string.mesh_server_latency, snap.bootstrapRttMs));
+            boolean official = EasyTierConfig.isOfficialServer(serverUri);
+            String status = MeshServerRows.describe(ctx, config.enabled ? snap : null, serverUri,
+                    true, configuredServers.size() == 1, official);
+            if (official) {
+                hostTv.setText(R.string.mesh_official_direct);
+                hostTv.setCompoundDrawablesRelativeWithIntrinsicBounds(R.drawable.ic_mesh_official, 0, 0, 0);
+                hostTv.setCompoundDrawablePadding(Math.round(5 * ctx.getResources().getDisplayMetrics().density));
+                hostTv.setContentDescription(ctx.getString(R.string.mesh_official_server));
+                ipRttTv.setText(server.display());
+                routeTv.setText(status);
             } else {
-                ipRttTv.setText(MeshServerRows.status(ctx, config.enabled ? snap : null, serverUri, server.enabled));
+                hostTv.setText(server.display());
+                ipRttTv.setText(status);
+                routeTv.setText(R.string.mesh_server_role);
             }
-            routeTv.setText(EasyTierConfig.isOfficialServer(serverUri)
-                    ? R.string.mesh_official_server : R.string.mesh_server_role);
             routeTv.setTextColor(ContextCompat.getColor(ctx, R.color.vibe_on_surface_variant));
             row.setOnClickListener(v -> onOpenAddModal.run());
             container.addView(row);
@@ -178,7 +185,6 @@ public final class EasyTierMeshModalHelper {
         final View root = inflater.inflate(R.layout.dialog_easytier_add_mesh, null, false);
         final EditText nameInput = root.findViewById(R.id.etModalNetworkNameInput);
         final MeshSecretInput secretInput = root.findViewById(R.id.etModalSecretInput);
-        final LinearLayout rowsContainer = root.findViewById(R.id.etModalServerRowsContainer);
         final View addServerBtn = root.findViewById(R.id.etModalAddServerBtn);
 
         boolean editing = !config.networkName.isEmpty();
@@ -216,8 +222,7 @@ public final class EasyTierMeshModalHelper {
             }
             root.findViewById(R.id.etServerRemovalWarning).setVisibility(warning ? View.VISIBLE : View.GONE);
         };
-        MeshServerRows servers = new MeshServerRows(rowsContainer,config,updateAction);
-        official.setOnCheckedChangeListener((view,checked)->updateAction.accept(servers));
+        MeshServerRows servers = new MeshServerRows(root,config,updateAction);
         root.findViewById(R.id.etOfficialServerRow).setOnClickListener(v->official.performClick());
         addServerBtn.setOnClickListener(v->servers.edit(null));
         updateAction.accept(servers);

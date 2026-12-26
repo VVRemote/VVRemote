@@ -70,13 +70,36 @@ final class MeshServerRows {
         return new ArrayList<>(rows.values());
     }
 
+    private static String key(String uri) {
+        String value = uri.endsWith("/") ? uri.substring(0, uri.length()-1) : uri;
+        return isOfficialServer(value) ? DEFAULT_PUBLIC_SERVER : value;
+    }
+
     static String status(Context context, EasyTierPeerInspector.NetworkSnapshot snap, String uri, boolean enabled) {
+        return describe(context, snap, uri, enabled, false, false);
+    }
+
+    static String describe(Context context, EasyTierPeerInspector.NetworkSnapshot snap, String uri,
+                           boolean enabled, boolean single, boolean compact) {
         if (!enabled) return context.getString(R.string.mesh_server_off);
-        if (snap == null || !snap.running) return context.getString(R.string.vibe_mesh_status_disabled);
-        Long us = snap.serverRttUs.get(uri);
-        if (us == null) return context.getString(R.string.mesh_server_disconnected);
-        if (us <= 0) return context.getString(R.string.mesh_server_active);
-        return context.getString(R.string.mesh_server_latency,us / 1000.0);
+        if (snap == null || !snap.running)
+            return compact ? "—" : context.getString(R.string.vibe_mesh_status_disabled);
+        Long us = snap.serverRttUs.get(key(uri));
+        double ms = us != null ? us / 1000.0 :
+                single && snap.bootstrapConnected && snap.serverRttUs.isEmpty() ? snap.bootstrapRttMs : -1;
+        if (ms > 0 && ms < 0.05) return context.getString(R.string.mesh_server_rtt_submillisecond);
+        if (ms > 0) return context.getString(compact ? R.string.mesh_server_rtt_short :
+                R.string.mesh_server_latency, ms);
+        if (compact) return "—";
+        return context.getString(us == null ? R.string.mesh_server_disconnected : R.string.mesh_server_active);
+    }
+
+    static void updateDialog(AlertDialog dialog, EasyTierPeerInspector.NetworkSnapshot snap) {
+        if (dialog == null || !dialog.isShowing()) return;
+        View list = dialog.findViewById(R.id.etModalServerRowsContainer);
+        if (list != null && list.getTag() instanceof MeshServerRows) {
+            ((MeshServerRows) list.getTag()).refresh(snap);
+        }
     }
 
     final List<Row> rows;
@@ -84,13 +107,42 @@ final class MeshServerRows {
     private final LinearLayout parent;
     private final java.util.function.Consumer<MeshServerRows> onChange;
     private AlertDialog editor;
+    private final PillSwitchView official;
+    private final TextView officialState;
+    private final String singleActive;
+    private EasyTierPeerInspector.NetworkSnapshot current;
 
-    MeshServerRows(LinearLayout parent, EasyTierConfig config, java.util.function.Consumer<MeshServerRows> onChange) {
-        this.parent=parent;
+    private String compactStatus(String uri, boolean enabled) {
+        return describe(context, current, uri, enabled, key(uri).equals(singleActive), true);
+    }
+
+    void refresh(EasyTierPeerInspector.NetworkSnapshot snapshot) {
+        current = snapshot;
+        officialState.setText(compactStatus(DEFAULT_PUBLIC_SERVER, official.isChecked()));
+        for (int i=0; i<rows.size(); i++) {
+            Row row = rows.get(i);
+            TextView state = parent.getChildAt(i).findViewById(R.id.meshServerState);
+            state.setText(compactStatus(row.uri, row.enabled));
+        }
+    }
+
+
+    MeshServerRows(View root, EasyTierConfig config, java.util.function.Consumer<MeshServerRows> onChange) {
+        parent=root.findViewById(R.id.etModalServerRowsContainer);
+        parent.setTag(this);
         context=parent.getContext();
         this.onChange=onChange;
+        official=root.findViewById(R.id.etOfficialServerToggle);
+        officialState=root.findViewById(R.id.etOfficialServerState);
+        List<String> active=config.resolvedPeerUrls();
+        singleActive=active.size()==1 ? key(active.get(0)) : null;
         rows=load(context,config);
+        current=config.enabled ? EasyTierController.getInstance(context).currentRoutes() : null;
         render();
+        official.setOnCheckedChangeListener((view,on) -> {
+            officialState.setText(compactStatus(DEFAULT_PUBLIC_SERVER, on));
+            onChange.accept(this);
+        });
     }
 
     boolean anyEnabled() {
@@ -120,16 +172,14 @@ final class MeshServerRows {
             TextView url=v.findViewById(R.id.meshServerAddress);
             url.setText(EasyTierTextSanitizer.redactUriUserInfo(r.uri));
             url.setVisibility(r.name.isEmpty()? View.GONE:View.VISIBLE);
-            TextView state=v.findViewById(R.id.meshServerState);
-            Runnable refresh=()->state.setText(status(context,EasyTierController.getInstance(context).currentRoutes(),r.uri,r.enabled));
-            refresh.run();
             PillSwitchView toggle=v.findViewById(R.id.meshServerEnabled);
             toggle.setContentDescription(context.getString(R.string.mesh_server_toggle,r.display()));
             toggle.setChecked(r.enabled,false);
-            toggle.setOnCheckedChangeListener((view,on)->{ r.enabled=on; refresh.run(); onChange.accept(this); });
+            toggle.setOnCheckedChangeListener((view,on)->{ r.enabled=on; refresh(current); onChange.accept(this); });
             v.findViewById(R.id.meshServerEdit).setOnClickListener(btn->edit(r));
             parent.addView(v);
         }
+        refresh(current);
     }
 
     void dismiss() {

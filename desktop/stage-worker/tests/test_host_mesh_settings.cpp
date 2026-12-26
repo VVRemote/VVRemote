@@ -15,11 +15,26 @@ int main() {
   saved["easytier_peers"] = old;
   migrate_mesh_defaults(saved);
   if (saved.at("easytier_peers") != old) return 2;
-  for (const auto &peers : {std::string{}, custom, old + ", " + custom}) {
-    json user{{"easytier_peers", peers}, {"easytier_p2p_only", true}};
+  for (const auto &peers : {custom, old + ", " + custom}) {
+    json user{{"easytier_peers", peers}, {"easytier_p2p_only", true}, {"easytier_enabled", false}};
     migrate_mesh_defaults(user);
-    if (user.at("easytier_peers") != peers || user.at("easytier_p2p_only") != true) return 3;
+    migrate_mesh_defaults(user);
+    if (user.at("easytier_peers") != official + ", " + peers ||
+        user.at("easytier_p2p_only") != true || user.at("easytier_enabled") != false) return 3;
   }
+  json optedOut{{"vv_mesh_defaults_version", 1}, {"easytier_peers", custom}, {"easytier_saved_servers", json::array()}};
+  migrate_mesh_defaults(optedOut);
+  if (optedOut.at("easytier_peers") != custom) return 10;
+  json empty{{"easytier_peers", ""}};
+  migrate_mesh_defaults(empty);
+  if (empty.at("easytier_peers") != "") return 11;
+  json previous{{"vv_mesh_defaults_version",1}, {"easytier_peers",custom}, {"easytier_server_relay_rules",{{custom,true}}}};
+  migrate_mesh_defaults(previous);
+  if (previous.at("easytier_peers") != official + ", " + custom ||
+      active_relay_peers(previous, {official, custom}) != std::vector<std::string>{custom}) return 12;
+  json alias{{"easytier_peers", "tcp" + official.substr(3) + "/" + ", " + custom}};
+  migrate_mesh_defaults(alias);
+  if (alias.at("easytier_peers") != official + ", " + custom) return 13;
   if (split_peer_uris(official + ", " + custom) != std::vector<std::string>{official, custom}) return 4;
   const std::string other = "tcp://secondary.invalid:11010";
   json mixed{{"easytier_server_relay_rules", {{official, true}, {other, true}, {custom, false}}}};

@@ -399,15 +399,21 @@ public final class EasyTierConfig {
 
         boolean usePublic = prefs.getBoolean(KEY_USE_PUBLIC_SERVER, true);
         String publicServer = prefs.getString(KEY_PUBLIC_SERVER_URL, DEFAULT_PUBLIC_SERVER);
-        if (!prefs.contains(KEY_SEED_VERSION)) {
-            SharedPreferences.Editor migrate = prefs.edit().putInt(KEY_SEED_VERSION, 1);
-            if (usePublic && normalizedPeers.isEmpty() && OLD_PUBLIC_SERVER.equals(publicServer)) {
+        if (prefs.getInt(KEY_SEED_VERSION, 0) < 2) {
+            SharedPreferences.Editor migrate = prefs.edit().putInt(KEY_SEED_VERSION, 2);
+            // 1.0.2 put the first custom address in the public server slot.
+            // Keep it and its relay rule. Explicit opt-outs and invitations own their list.
+            if (usePublic) {
+                Set<String> custom = new LinkedHashSet<>();
+                String first = EasyTierInputNormalizer.normalizePublicServerUri(publicServer);
+                if (!isOfficialServer(first) && !(normalizedPeers.isEmpty() && OLD_PUBLIC_SERVER.equals(first))) {
+                    custom.add(first);
+                }
+                for (String url : normalizedPeers) if (!isOfficialServer(url)) custom.add(url);
+                normalizedPeers = new ArrayList<>(custom);
                 publicServer = DEFAULT_PUBLIC_SERVER;
-                migrate.putString(KEY_PUBLIC_SERVER_URL, publicServer);
-            } else if (usePublic && !normalizedPeers.isEmpty() && !prefs.contains(KEY_PUBLIC_SERVER_URL)) {
-                // Keep the previous peer set for users with additional servers.
-                publicServer = OLD_PUBLIC_SERVER;
-                migrate.putString(KEY_PUBLIC_SERVER_URL, publicServer);
+                migrate.putString(KEY_PUBLIC_SERVER_URL, publicServer)
+                        .putString(KEY_PEER_URLS, android.text.TextUtils.join("\n", normalizedPeers));
             }
             migrate.apply();
         }

@@ -11,7 +11,7 @@
     <string name="file_download_finished">下载完成 · %1$s</string>
     <string name="file_view_transfers">查看传输列表</string>
     <string name="file_open_download">打开文件</string>
-    <string name="mesh_official_server">官方</string>
+    <string name="mesh_official_server">官方服务器</string>
     <string name="mesh_server_remove_warning">如果当前串流正使用这台服务器中转，保存后可能断开。</string>
     <string name="mesh_server_name">服务器名称（选填）</string>
     <string name="mesh_server_edit">编辑</string>
@@ -24,7 +24,9 @@
     <string name="mesh_official_toggle">使用 VV远程官方服务器</string>
     <string name="mesh_official_duplicate">请用上方开关启用官方服务器。</string>
     <string name="mesh_disable_saved">保存并关闭组网</string>
-    <string name="mesh_official_direct">VV远程官方服务器 · 仅支持直连</string>
+    <string name="mesh_server_rtt_submillisecond">&lt;0.1 ms</string>
+    <string name="mesh_server_rtt_short">%1$.1f ms</string>
+    <string name="mesh_official_direct">默认（不支持中转）</string>
     <string name="mesh_server_role">服务器</string>
     <string name="mesh_server_configured">已配置的引导服务器</string>
     <string name="mesh_server_active">引导连接已建立</string>
