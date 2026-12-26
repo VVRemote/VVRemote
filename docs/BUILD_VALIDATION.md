@@ -28,10 +28,15 @@ bash .github/ci/apple_core.sh ipad
 bash .github/ci/apple_tablet.sh
 ```
 
-- Mac 的工作台、播放器和被控进程一起打包到 `build/apple/VVRemote-macOS-arm64.zip`。开发构建未经过 Developer ID 公证。被控端在当前登录用户下运行。首次使用在被控设置中允许屏幕录制与辅助功能，按系统提示重新打开应用。先用预览确认授权，再连接主显示器。
+- Mac 的工作台、播放器和被控进程一起打包到 `build/apple/VVRemote-macOS-arm64.zip`。推送版本标签时，工作流还会将同一个应用封装为 DMG 并校验镜像。预览版采用本地 Ad-hoc 签名，未使用 Developer ID 签名，也未经过公证。被控端在当前登录用户下运行。首次使用在被控设置中允许屏幕录制与辅助功能，按系统提示重新打开应用。先用预览确认授权，再连接主显示器。
 - iPad 工程由 [project.yml](../mobile/apple/project.yml) 生成。仅构建真机版时，运行 `apple_core.sh ipad` 后在 `mobile/apple` 下执行 `xcodegen generate`，打开 `VVRemote.xcodeproj`，选择 VVRemote 目标、自己的开发团队与可用的 Bundle ID，选中 iPad 运行。设备版和模拟器链接同一源码的不同静态库。变更 Rust 传输层后重新生成对应平台的库。
+- 常规构建生成未签名的 iPad 应用压缩包。推送版本标签时，工作流会校验版本号和设备类型，生成带本地 Ad-hoc 签名的 IPA。该包不包含设备描述文件，安装到真机前需使用自己的签名证书和匹配的描述文件重新签名。
 - iPad 使用电脑地址加 PIN 或扫描工作台生成的二维码，支持直接可达的 VSP 主机。已配对主机按公钥识别。测试配对取消、重试、重启后读取钥匙串、被控端手动断开和后台释放按键。跨网测试单独记录，目前 iPad 没有内置 EasyTier 组网管理。
 - 实机互测至少覆盖 Mac 控制 Windows、Windows 或 Android 控制 Mac、iPad 控制 Mac 三组。检查 Retina 黑边与四角、音频和静音恢复、键盘、滚轮、拖放及 macOS 菜单栏停止共享。Mac 被控端仅共享主实体屏。模拟器和无图形设备的构建机不能代替真机检查硬件编解码、权限、色彩和持续帧率。按[性能验收](STREAMING_PERFORMANCE.md)记录数据。
+
+## Windows 更新验证
+
+打包 NSIS 时，将 Windows 原生构建生成的 `vv-update-guard.exe` 放入 `desktop/src-tauri/binaries/`。安装器从自身解包并启动它。先运行 `test_host_privacy_curtain` 和 [更新中断测试](../desktop/stage-worker/tests/test_update_guard.ps1)，再分别验证全新安装、原位更新和隐私保护接管失败时取消安装。静默安装遇到交接失败必须退出。中断测试使用临时目录，检查程序、运行库和无关文件。它没有覆盖系统断电、驱动或注册表回滚。
 
 ## 验证顺序
 

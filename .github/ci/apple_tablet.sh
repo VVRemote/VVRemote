@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
-# Device compilation deliberately leaves signing to the user's Xcode team.
+# A release archive carries a local integrity signature. Installation on a
+# device still requires the user's own signing identity and provisioning.
 set -euo pipefail
 cd "$(dirname "$0")/../.."
 [[ -d mobile/apple/Build/VVCore.xcframework ]] || bash .github/ci/apple_core.sh ipad
@@ -15,9 +16,12 @@ xcodebuild "${args[@]}" -configuration Release -destination 'generic/platform=iO
 app="$PWD/Build/Derived/Build/Products/Release-iphoneos/VVRemote.app"
 test -x "$app/VVRemote"
 python3 - "$app/Info.plist" <<'PY'
-import plistlib, sys
+import os, plistlib, sys
 with open(sys.argv[1], "rb") as f:
     info = plistlib.load(f)
+for key, variable in (("CFBundleShortVersionString", "VV_PRODUCT_VERSION"), ("CFBundleVersion", "VV_BUILD_NUMBER")):
+    if os.environ.get(variable) and info.get(key) != os.environ[variable]:
+        raise SystemExit(f"Unexpected iPad {key} in the built app")
 if info.get("UIDeviceFamily") != [2] or info["MinimumOSVersion"] != "17.0":
     raise SystemExit("Check the VVRemote iPad deployment settings")
 PY
@@ -27,7 +31,20 @@ for locale in en zh-Hans; do
     test -s "$app/$locale.lproj/$name.strings"
   done
 done
-ditto -c -k --keepParent "$app" Build/VVRemote-iPadOS-unsigned.zip
+if [[ "${GITHUB_REF_TYPE:-}" == tag ]]; then
+  stage="$(mktemp -d "$RUNNER_TEMP/vv-ipad.XXXXXXXX")"
+  mkdir -p "$stage/Payload"
+  bundle="$stage/Payload/VVRemote.app"
+  ditto "$app" "$bundle"
+  test ! -e "$bundle/embedded.mobileprovision"
+  codesign --force --sign - --timestamp=none "$bundle"
+  codesign --verify --deep --strict "$bundle"
+  ipa="$PWD/Build/VVRemote-iPadOS-resign-required.ipa"
+  (cd "$stage" && /usr/bin/zip -q -r -y "$ipa" Payload)
+  unzip -tq "$ipa"
+else
+  ditto -c -k --keepParent "$app" Build/VVRemote-iPadOS-unsigned.zip
+fi
 device="$(xcrun simctl list devices available --json | python3 -c '
 import json, sys
 devices = json.load(sys.stdin)["devices"]

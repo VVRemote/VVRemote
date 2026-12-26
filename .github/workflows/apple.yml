@@ -3,6 +3,7 @@ on:
   workflow_dispatch:
   push:
     branches: [codex/apple-platforms]
+    tags: ['v*']
   pull_request:
     paths:
       - 'mobile/apple/**'
@@ -94,6 +95,8 @@ jobs:
           name: VVRemote-${{ matrix.platform }}-${{ github.run_number }}
           path: |
             build/apple/VVRemote-macOS-arm64.zip
+            build/apple/VVRemote-macOS-arm64.dmg
             mobile/apple/Build/VVRemote-iPadOS-unsigned.zip
+            mobile/apple/Build/VVRemote-iPadOS-resign-required.ipa
           if-no-files-found: error
           retention-days: 7

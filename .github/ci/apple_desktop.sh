@@ -69,4 +69,19 @@ if [[ -n "${VV_BUILD_NUMBER:-}" ]]; then
 fi
 codesign --force --sign - "$app"
 codesign --verify --deep --strict "$app"
+if [[ -n "${VV_PRODUCT_VERSION:-}" ]]; then
+  test "$(/usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' "$app/Contents/Info.plist")" = "$VV_PRODUCT_VERSION"
+  test "$(/usr/libexec/PlistBuddy -c 'Print :CFBundleVersion' "$app/Contents/Info.plist")" = "$VV_BUILD_NUMBER"
+fi
 ditto -c -k --keepParent "$app" "$build/VVRemote-macOS-arm64.zip"
+
+# The Mac updater accepts disk images. Package the same tested app on release tags.
+if [[ "${GITHUB_REF_TYPE:-}" == tag ]]; then
+  staging="$(mktemp -d "$RUNNER_TEMP/vv-dmg.XXXXXXXX")"
+  ditto "$app" "$staging/VV Remote.app"
+  codesign --verify --deep --strict "$staging/VV Remote.app"
+  ln -s /Applications "$staging/Applications"
+  image="$build/VVRemote-macOS-arm64.dmg"
+  hdiutil create -volname "VV Remote" -srcfolder "$staging" -format UDZO -fs HFS+ "$image"
+  hdiutil verify "$image"
+fi

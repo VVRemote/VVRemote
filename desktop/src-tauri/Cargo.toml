@@ -1,6 +1,6 @@
 [package]
 name = "vv-remote"
-version = "1.0.2"
+version = "1.0.3"
 description = "VV Remote desktop controller and host"
 authors = ["VVRemote contributors", "VibeStream Engineering"]
 license = "GPL-3.0-only"

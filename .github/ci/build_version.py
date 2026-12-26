@@ -24,6 +24,7 @@ def product_version():
         ("desktop/ui-workspace/package.json", f'"version": "{version}"'),
         ("desktop/stage-worker/CMakeLists.txt", f"project(VibeStageWorker VERSION {version} "),
         ("mobile/moonlight-android/app/build.gradle", f'releaseSemver = "{version}"'),
+        ("mobile/apple/project.yml", f"MARKETING_VERSION: {version}"),
     ]:
         if needle not in (ROOT / rel).read_text(encoding="utf8"):
             raise ValueError(f"Version must match {version}: {rel}")
@@ -35,6 +36,8 @@ if __name__ == "__main__":
     if stamp > 65535:
         raise ValueError("Windows build field would overflow")
     version = product_version()
+    if os.environ.get("GITHUB_REF_TYPE") == "tag" and os.environ.get("GITHUB_REF_NAME") != f"v{version}":
+        raise ValueError(f"Release tag must be v{version}")
     print(f"VV Remote {version} (build {stamp}, {os.environ['GITHUB_SHA'][:8]})")
     with open(os.environ["GITHUB_ENV"], "a", encoding="utf8") as env:
         print(f"VV_BUILD_NUMBER={stamp}", file=env)
