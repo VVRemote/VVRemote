@@ -97,3 +97,119 @@ fn timer_repair_drains_once_and_preserves_newest_samples_in_multitrack_mtu() {
         (0, 0, vec![])
     );
 }
+
+#[test]
+fn timer_expiry_and_stream_ingest_repair_paths_drain_loss_telemetry_within_mtu() {
+    use crate::dgram_video::VideoStreamFrameHeader;
+    use crate::protocol::{VIDEO_FLAG_END_OF_FRAME, VIDEO_FLAG_KEYFRAME};
+    use bytes::Bytes;
+    use std::time::Duration;
+
+    let stream_hdr = |frame_id: u32, flags: u8| VideoStreamFrameHeader {
+        track_id: 0,
+        frame_id,
+        flags,
+        epoch_and_ltr: 0,
+        payload_len: 4,
+        reserved: 0,
+        send_ts_us: 1_000,
+    };
+
+    // 1. Timer-driven repair path: reorder hold expiry (`flush_expired_holds_at`)
+    let mut reasm_timer = VideoFrameReassembler::new();
+    let tracker_timer = Mutex::new(TwSeqArrivalTracker::new());
+    let t0 = Instant::now();
+    assert_eq!(
+        reasm_timer
+            .ingest_assembled_stream_frame_at(
+                stream_hdr(0, VIDEO_FLAG_KEYFRAME | VIDEO_FLAG_END_OF_FRAME),
+                Vec::new(),
+                Bytes::from_static(b"idr0"),
+                t0,
+            )
+            .len(),
+        1
+    );
+    // Out-of-order P-frame (skipping frame_id=1) is held in the reorder gate.
+    assert!(
+        reasm_timer
+            .ingest_assembled_stream_frame_at(
+                stream_hdr(2, VIDEO_FLAG_END_OF_FRAME),
+                Vec::new(),
+                Bytes::from_static(b"pf02"),
+                t0,
+            )
+            .is_empty()
+    );
+    assert!(reasm_timer.next_hold_expiry().is_some());
+    // Record arrivals with a matured loss gap (missing seq 5 and 6).
+    feed(
+        &mut tracker_timer.lock().unwrap(),
+        (1..=40).filter(|&id| id != 5 && id != 6),
+    );
+    let t_exp = t0 + Duration::from_millis(20);
+    reasm_timer.flush_expired_holds_at(t_exp);
+    assert!(reasm_timer.needs_ltr_repair(0));
+
+    let single_mtu = TransportFeedbackPacket::MAX_SAFE_FEEDBACK_BYTES;
+    let timer_fb = reasm_timer
+        .take_repair_with_arrivals_at(|| 10, t_exp, &tracker_timer, single_mtu)
+        .expect("timer expiry must emit repair feedback");
+    let timer_wire = timer_fb.encode_bounded(single_mtu);
+    assert!(timer_wire.len() <= single_mtu);
+    let timer_dec = TransportFeedbackPacket::decode(timer_wire).unwrap();
+    assert!(timer_dec.requests_ltr_repair());
+    assert_eq!(timer_dec.received_packets_window, 38);
+    assert_eq!(timer_dec.lost_packets_window, 2);
+    assert_eq!(timer_dec.samples.len(), 38);
+
+    // 2. Stream-driven repair path: `ingest_assembled_stream_frame_at` overflowing reorder hold
+    let mut reasm_stream = VideoFrameReassembler::new();
+    let tracker_stream = Mutex::new(TwSeqArrivalTracker::new());
+    assert_eq!(
+        reasm_stream
+            .ingest_assembled_stream_frame_at(
+                stream_hdr(0, VIDEO_FLAG_KEYFRAME | VIDEO_FLAG_END_OF_FRAME),
+                Vec::new(),
+                Bytes::from_static(b"idr0"),
+                t0,
+            )
+            .len(),
+        1
+    );
+    feed(
+        &mut tracker_stream.lock().unwrap(),
+        (1..=35).filter(|&id| id != 4),
+    );
+    // Skipping frame_id=1 and pushing MAX_REORDER_HOLD_FRAMES + 1 consecutive P-frames
+    // overflows the hold ring and triggers repair directly on the stream ingestion path.
+    for fid in 2..=(crate::reassembler::MAX_REORDER_HOLD_FRAMES as u32 + 2) {
+        assert!(
+            reasm_stream
+                .ingest_assembled_stream_frame_at(
+                    stream_hdr(fid, VIDEO_FLAG_END_OF_FRAME),
+                    Vec::new(),
+                    Bytes::from_static(b"pfrm"),
+                    t0,
+                )
+                .is_empty()
+        );
+    }
+    assert!(reasm_stream.needs_ltr_repair(0));
+
+    let tight_mtu = 300;
+    let stream_fb = reasm_stream
+        .take_repair_with_arrivals_at(|| 11, t0, &tracker_stream, tight_mtu)
+        .expect("stream-driven overflow must emit repair feedback");
+    let stream_wire = stream_fb.encode_bounded(tight_mtu);
+    assert!(stream_wire.len() <= tight_mtu);
+    let stream_dec = TransportFeedbackPacket::decode(stream_wire).unwrap();
+    assert!(stream_dec.requests_ltr_repair());
+    assert_eq!(stream_dec.received_packets_window, 34);
+    assert_eq!(stream_dec.lost_packets_window, 1);
+    assert_eq!(
+        stream_dec.samples.len(),
+        VspMtuPolicy::compute_feedback_sample_cap(1, tight_mtu)
+    );
+}
+
