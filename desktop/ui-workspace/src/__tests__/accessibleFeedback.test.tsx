@@ -81,6 +81,40 @@ describe('workbench contrast and user scaling', () => {
       expect(css).toContain('min-' + axis + ': max(24px, 1.5rem)');
     }
   });
+
+  it('prevents flex compression on labeled buttons and avoids clipping advanced settings selects', () => {
+    const sizes = ['xs', 'sm', 'md', 'lg', 'icon'] as const;
+    const { unmount } = render(<>
+      {sizes.map(size => (
+        <Button key={size} size={size} aria-label={`btn-${size}`}>
+          {size}
+        </Button>
+      ))}
+      <Button size="md" className="shrink" aria-label="btn-override">override</Button>
+    </>);
+    for (const size of sizes) {
+      expect(screen.getByRole('button', { name: `btn-${size}` })).toHaveClass('shrink-0', 'whitespace-nowrap');
+    }
+    const overridden = screen.getByRole('button', { name: 'btn-override' });
+    expect(overridden).toHaveClass('shrink');
+    expect(overridden).not.toHaveClass('shrink-0');
+    unmount();
+
+    store.setState({ fleet: [fixture.fleet[0]] });
+    const transfer = render(<DeviceTransferView />);
+    const macInput = screen.getByLabelText(tr('transfer.targetMac'));
+    expect(macInput).toHaveClass('min-w-0', 'flex-1');
+    expect(screen.getByRole('button', { name: tr('transfer.wake') })).toHaveClass('shrink-0');
+    transfer.unmount();
+
+    render(<HostAdvancedCatalogPanel />);
+    const selects = screen.getAllByRole('combobox');
+    expect(selects.length).toBeGreaterThan(0);
+    for (const select of selects) {
+      expect(select).toHaveClass('w-full', 'sm:w-auto', 'sm:min-w-64', 'sm:max-w-sm');
+      expect(select).not.toHaveClass('sm:w-56');
+    }
+  });
 });
 
 describe('names, state changes and live feedback', () => {

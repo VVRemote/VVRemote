@@ -213,7 +213,7 @@ export function DeviceTransferView() {
               value={wolMac}
               onChange={(e) => { setWolMac(e.target.value); setWolNotice(null); }}
               placeholder="AA:BB:CC:11:22:33"
-              className="font-mono text-xs tabular-nums"
+              className="min-w-0 flex-1 font-mono text-xs tabular-nums"
             />
             <Button
               variant="secondary"

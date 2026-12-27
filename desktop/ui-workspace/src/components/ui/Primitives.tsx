@@ -41,13 +41,13 @@ export function Button({
     sm: 'h-8 px-3 text-xs rounded-[6px] gap-1.5',
     md: 'h-9 px-3.5 text-[0.8125rem] rounded-[6px] gap-1.5',
     lg: 'h-10 px-4 text-sm rounded-[8px] gap-2',
-    icon: 'h-9 w-9 rounded-[6px] shrink-0',
+    icon: 'h-9 w-9 rounded-[6px]',
   };
   return (
     <button
       type="button"
       className={cn(
-        'inline-flex items-center justify-center transition-all duration-120 ease-out cursor-pointer disabled:opacity-45 disabled:pointer-events-none select-none whitespace-nowrap',
+        'inline-flex items-center justify-center transition-all duration-120 ease-out cursor-pointer disabled:opacity-45 disabled:pointer-events-none select-none whitespace-nowrap shrink-0',
         variants[variant],
         sizes[size],
         className,

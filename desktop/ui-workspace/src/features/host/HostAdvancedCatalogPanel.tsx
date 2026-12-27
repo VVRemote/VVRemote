@@ -120,7 +120,7 @@ export function HostAdvancedCatalogPanel() {
           <SelectField
             ariaLabel={field.label}
             aria-describedby={hint}
-            className="w-full sm:w-56"
+            className="w-full sm:w-auto sm:min-w-64 sm:max-w-sm"
             value={String(val ?? field.options?.[0]?.value ?? '')}
             options={field.options ?? []}
             onChange={(next) => stageConfigField(field.key, next)}
