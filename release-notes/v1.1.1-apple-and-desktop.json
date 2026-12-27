@@ -1,0 +1,22 @@
+[
+  [
+    "iPad 默认匹配本机分辨率和刷新率。串流时可以调整画质、显示倍率和输入方式，也可以选择画中画观看。",
+    "iPad now matches the display resolution and refresh rate by default. Adjust video, display scale and input during a session, or enable Picture in Picture to keep watching."
+  ],
+  [
+    "iPad 和电脑可以为每台设备单独调整串流选项，未修改的项目跟随默认设置。",
+    "On iPad and desktop, customize individual streaming settings for each computer. Other options follow your defaults."
+  ],
+  [
+    "改进设备身份校验和 Windows 主机数据保护。安卓打开外部配对链接时会先显示目标电脑，确认后再配对。",
+    "Improved device identity checks and protection of host data on Windows. Android now asks you to confirm the computer before pairing through an external link."
+  ],
+  [
+    "改进工作台的键盘操作、弹窗焦点和文字对比度，减少启动与切换页面时的等待。",
+    "Improved keyboard navigation, dialog focus and contrast in the desktop app. Startup and page changes require less work."
+  ],
+  [
+    "减少电脑空闲时的后台活动，改善文件传输期间的响应和高频鼠标输入。",
+    "Reduced background work while the host is idle and improved responsiveness during file transfers and rapid pointer movement."
+  ]
+]

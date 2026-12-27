@@ -107,5 +107,6 @@ jobs:
             build/apple/SHA256SUMS-macos.txt
             mobile/apple/Build/VVRemote-iPadOS-unsigned.zip
             mobile/apple/Build/VVRemote-iPadOS-resign-required.ipa
+            mobile/apple/Build/SHA256SUMS-ipados.txt
           if-no-files-found: error
-          retention-days: 7
+          retention-days: ${{ github.ref_type == 'tag' && 30 || 7 }}

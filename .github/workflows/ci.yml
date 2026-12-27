@@ -14,6 +14,10 @@ on:
       - ".github/workflows/desktop-platform.yml"
       - ".github/ci/desktop*"
       - ".github/ci/build_version.py"
+      - ".github/ci/release.py"
+      - ".github/ci/test_release.py"
+      - ".github/workflows/publish.yml"
+      - "release-notes/**"
       - ".github/ci/verify_contracts.py"
       - ".github/ci/prune.cjs"
       - ".github/ci/verify_localization.py"
@@ -60,6 +64,8 @@ jobs:
         run: |
           python3 .github/ci/verify_contracts.py
           python3 .github/ci/verify_localization.py
+          python3 -B .github/ci/test_release.py
+          node --test .github/ci/preview_retention.test.cjs
           python3 -B desktop/stage-worker/tests/test_benchmark_report.py
       - name: Select platforms and fingerprint inputs
         id: detect

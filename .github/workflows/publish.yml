@@ -1,0 +1,117 @@
+name: Publish signed release
+run-name: Release · ${{ inputs.tag || github.event.workflow_run.head_branch }}
+on:
+  workflow_run:
+    workflows: [Desktop CI, Android APK, Apple platforms]
+    types: [completed]
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: Existing signed version tag
+        required: true
+        type: string
+      dry_run:
+        description: Verify only, without publishing
+        required: true
+        default: true
+        type: boolean
+
+# All executable workflow code comes from the default branch. Never check
+# out triggering code, execute artifacts or interpolate inputs into a shell.
+permissions:
+  contents: read
+  actions: read
+
+concurrency:
+  group: vv-publish-${{ inputs.tag || github.event.workflow_run.head_branch || github.run_id }}
+  cancel-in-progress: false
+
+env:
+  RELEASE_TAG: ${{ inputs.tag || github.event.workflow_run.head_branch }}
+  SOURCE_SHA: ${{ github.event.workflow_run.head_sha }}
+  GH_PROMPT_DISABLED: "1"
+  PYTHONDONTWRITEBYTECODE: "1"
+
+jobs:
+  plan:
+    if: >-
+      github.repository == 'VVRemote/VVRemote' && github.ref == 'refs/heads/main' &&
+      (github.event_name == 'workflow_dispatch' ||
+       (github.event.workflow_run.event == 'push' &&
+        github.event.workflow_run.conclusion == 'success' &&
+        github.event.workflow_run.head_repository.full_name == github.repository &&
+        startsWith(github.event.workflow_run.head_branch, 'v')))
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    outputs:
+      ready: ${{ steps.gate.outputs.ready }}
+      digest: ${{ steps.gate.outputs.digest }}
+      target: ${{ steps.gate.outputs.target }}
+      channel: ${{ steps.gate.outputs.channel }}
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+          sparse-checkout: .github/ci
+      - name: Test the publisher and preview retention
+        run: |
+          python3 .github/ci/test_release.py
+          node --test .github/ci/preview_retention.test.cjs
+      - name: Match the signed tag, three workflows and installer digests
+        id: gate
+        env:
+          GH_TOKEN: ${{ github.token }}
+          MODE: ${{ inputs.dry_run && 'verify' || 'plan' }}
+        run: python3 .github/ci/release.py "$MODE"
+
+  approve:
+    name: Approve stable release
+    needs: plan
+    if: needs.plan.outputs.ready == 'true' && needs.plan.outputs.channel == 'stable'
+    environment: stable-release
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions: {}
+    steps:
+      - name: Record the approved commit
+        env:
+          TARGET: ${{ needs.plan.outputs.target }}
+        run: echo "Approved $RELEASE_TAG at $TARGET" >> "$GITHUB_STEP_SUMMARY"
+
+  publish:
+    name: Verify packages and publish
+    needs: [plan, approve]
+    if: >-
+      !cancelled() && needs.plan.result == 'success' && needs.plan.outputs.ready == 'true' &&
+      ((needs.plan.outputs.channel == 'preview' && needs.approve.result == 'skipped') ||
+       (needs.plan.outputs.channel == 'stable' && needs.approve.result == 'success'))
+    runs-on: ubuntu-latest
+    timeout-minutes: 35
+    # Prevent two different tags publishing over each other's Latest state.
+    concurrency:
+      group: vv-release-write
+      cancel-in-progress: false
+    permissions:
+      contents: write
+      actions: read
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+          sparse-checkout: .github/ci
+      - name: Publish only the exact reviewed packages
+        env:
+          GH_TOKEN: ${{ github.token }}
+          SOURCE_SHA: ${{ needs.plan.outputs.target }}
+          PLAN_DIGEST: ${{ needs.plan.outputs.digest }}
+        run: python3 .github/ci/release.py publish
+      # Releases made with GITHUB_TOKEN do not trigger a second workflow.
+      - name: Keep the newest preview and archive the older ones
+        if: needs.plan.outputs.channel == 'preview'
+        uses: actions/github-script@v9
+        with:
+          script: |
+            const retain = require('./.github/ci/preview_retention.cjs');
+            await retain({ github, context, core });

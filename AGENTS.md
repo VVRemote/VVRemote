@@ -39,6 +39,8 @@
 
 ## 构建与交付检查
 
+- 版本标签沿用已验证的签名。新增功能在 `release-notes/vX.Y.Z-主题.json` 中追加面向用户的中英文条目，保留已发布的更新内容。检查 `.github/ci/test_release.py` 和 `.github/ci/preview_retention.test.cjs`。预览自动发布，正式版由 `stable-release` 的指定人员在 GitHub 手动批准。审计和试跑用 `dry_run`，不创建测试发布。
+
 - 保留已有工作树中的用户改动。提交前排查本机路径、配对材料、访问令牌、账户信息、测试网络参数、签名密钥和私有配置。安卓主线和正式版本使用同一包名与签名。仅允许 VVRemote/VVRemote 主线和发布标签的隔离任务读取签名机密。
 - 工作台使用 Node.js 24。在 `desktop/ui-workspace` 执行 `npm ci`、`npm test`、`npm run build`。在系统中英文、手动切换与深浅配色下检查主要页面。README 使用与语言匹配的截图及演示设备，避免暴露真实设备。
 - 验证原生程序和协议时，使用实际构建的库与配套程序。Windows 和 Linux 分别执行 CTest、Rust 测试与安装包核验。Linux 用 [desktop_linux_deps.py](.github/ci/desktop_linux_deps.py) 从实际二进制生成依赖清单，检查 DEB、RPM 与安装模拟结果。安卓执行 Debug、Release 单元测试、资源检查、ABI 和签名校验。首次安装要与保留数据的升级分开验证。

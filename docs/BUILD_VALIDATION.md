@@ -90,4 +90,15 @@ Linux x86-64 默认静态链接 FFmpeg。构建时运行 [SDK 校验脚本](../.
 
 Windows、Linux、macOS 和 Android 的更新器读取官方仓库最近 30 个 GitHub Releases，排除草稿，默认也排除预览版。每个安装包的 GitHub 资源标签（`label`）须为 `<完整文件名> (build <十进制构建号>)`，例如 `VVRemote-v1.0.3-windows-x64-setup.exe (build 10027)`。编号取自该包的构建工作流，发布前核对实际二进制。缺失、不匹配或无效的标签不触发更新。产品版本用于展示，匹配平台和架构后只比较构建号。安装包仍需通过完整性校验，安卓还要核对包名、签名和 APK 内的 versionCode。
 
-发布预览版时使用 `v主版本.次版本.修订号-preview.序号`，并在 GitHub 勾选 **Pre-release**。预览版使用独立递增的构建号，转正式版时重新构建，不要复用已经分发的编号。测试构建和草稿不会进入更新列表。
+## 预览与正式发布
+
+[发布工作流](../.github/workflows/publish.yml)使用已经合入主线的提交。三条平台构建都成功后，它核对已签名标签、提交、各自的构建号、归档摘要以及每个安装包的校验清单。
+
+| 标签格式 | 发布方式 |
+| --- | --- |
+| `vX.Y.Z-preview.N` | 自动发布预览版，不改变最新正式版。核对上传完成后，旧预览转回草稿，保留原有标签和文件。 |
+| `vX.Y.Z` | 重新构建。管理员在 GitHub Actions 的 **Publish signed release → Review deployments** 中确认版本、提交和更新说明，选择 **stable-release** 并批准后才会发布。 |
+
+主线和普通测试分支的构建不会发布。正式发布还会核对 GitHub 的人工批准记录。审批前后若标签或构建产物变化，将停止发布。确认需要的标签后，在 **Publish signed release → Run workflow** 输入原标签，默认仅校验。只有取消 `dry_run` 才会重新发起发布流程，正式版仍需人工批准。
+
+在 `release-notes/` 下按 `vX.Y.Z-简短英文主题.json` 维护中英文更新条目，文件名主题使用小写英文字母、数字和连字符。每项依次填写中文和英文，示例见 [1.1.1 更新条目](../release-notes/v1.1.1-apple-and-desktop.json)。同版本上一份公开预览的日志会附在本次更新之后。文案只描述用户可见的变化。

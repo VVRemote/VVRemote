@@ -8,6 +8,9 @@ cd mobile/apple
 xcodegen generate
 args=(-project VVRemote.xcodeproj -scheme VVRemote -derivedDataPath "$PWD/Build/Derived")
 version_args=("CURRENT_PROJECT_VERSION=${VV_BUILD_NUMBER:-1}")
+if [[ "${GITHUB_REF_TYPE:-}" == tag ]]; then
+  version_args+=("VV_RELEASE_TAG=$GITHUB_REF_NAME")
+fi
 if [[ -n "${VV_PRODUCT_VERSION:-}" ]]; then
   version_args+=("MARKETING_VERSION=$VV_PRODUCT_VERSION")
 fi
@@ -42,6 +45,7 @@ if [[ "${GITHUB_REF_TYPE:-}" == tag ]]; then
   ipa="$PWD/Build/VVRemote-iPadOS-resign-required.ipa"
   (cd "$stage" && /usr/bin/zip -q -r -y "$ipa" Payload)
   unzip -tq "$ipa"
+  (cd Build && shasum -a 256 "VVRemote-iPadOS-resign-required.ipa" > SHA256SUMS-ipados.txt && shasum -a 256 -c SHA256SUMS-ipados.txt)
 else
   ditto -c -k --keepParent "$app" Build/VVRemote-iPadOS-unsigned.zip
 fi

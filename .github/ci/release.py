@@ -1,0 +1,405 @@
+"""Release only a verified signed tag, with matching successful push builds from this repository."""
+import argparse
+import hashlib
+import json
+import os
+from pathlib import Path
+import re
+import subprocess
+import tempfile
+import zipfile
+
+from build_version import build_number
+
+REPO = "VVRemote/VVRemote"
+BASE = "repos/" + REPO
+TAG = re.compile(r"v(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)(?:-preview\.([1-9]\d*))?", re.ASCII)
+WORKFLOWS = {"desktop": "ci.yml", "android": "android-apk.yml", "apple": "apple.yml"}
+ASSETS = {
+    "windows": ("desktop", "windows-x64-setup.exe"),
+    "deb": ("desktop", "linux-amd64.deb"),
+    "rpm": ("desktop", "linux-x86_64.rpm"),
+    "android": ("android", "android-arm64-v8a.apk"),
+    "macos": ("apple", "macos-arm64.dmg"),
+    "ipad": ("apple", "ipados-resign-required.ipa"),
+}
+ENVIRONMENT = "stable-release"
+
+
+def require(condition, message):
+    if not condition:
+        raise ValueError(message)
+
+
+def parse_tag(tag):
+    match = TAG.fullmatch(tag)
+    require(match, "Expected vX.Y.Z or vX.Y.Z-preview.N")
+    a, b, c, n = match.groups()
+    return (int(a), int(b), int(c), int(n) if n else None)
+
+
+def gh(*args, body=None):
+    return subprocess.check_output(["gh", *args], input=body)
+
+
+def api(path, payload=None, method="GET"):
+    args = ["api", BASE + path, "--method", method]
+    if payload is not None:
+        args.extend(["--input", "-"])
+    output = gh(*args, body=json.dumps(payload).encode() if payload is not None else None)
+    return json.loads(output) if output else None
+
+
+def all_pages(path, key=None):
+    for page in range(1, 101):
+        result = api(path + ("&" if "?" in path else "?") + f"per_page=100&page={page}")
+        rows = result[key] if key else result
+        yield from rows
+        if len(rows) < 100:
+            return
+    raise ValueError("Too many result pages")
+
+
+def verified_target(tag):
+    parse_tag(tag)
+    ref = api("/git/ref/tags/" + tag)
+    require(ref["ref"] == "refs/tags/" + tag and ref["object"]["type"] == "tag", "Signed tag required")
+    annotated = api("/git/tags/" + ref["object"]["sha"])
+    require(annotated["verification"]["verified"] and annotated["tag"] == tag
+            and annotated["object"]["type"] == "commit", "Unverified tag or indirect target")
+    sha = annotated["object"]["sha"]
+    require(re.fullmatch(r"[a-f0-9]{40}", sha), "Bad tag target")
+    comparison = api(f"/compare/{sha}...main?per_page=1")
+    require(comparison["status"] in ("identical", "ahead") and
+            comparison["merge_base_commit"]["sha"] == sha, "Tag does not point into main history")
+    # A branch with the same name must never stand in for the release tag.
+    branches = api("/git/matching-refs/heads/" + tag)
+    require(not any(b["ref"] == "refs/heads/" + tag for b in branches), "Ambiguous tag/branch name")
+    return sha
+
+
+def build_set(runs, tag, sha):
+    found = {}
+    for platform, filename in WORKFLOWS.items():
+        matching = [r for r in runs if r["event"] == "push" and r["head_branch"] == tag
+                    and r["head_sha"] == sha and r["path"] == ".github/workflows/" + filename
+                    and r["head_repository"]["full_name"] == REPO
+                    and r["repository"]["full_name"] == REPO]
+        if not matching:
+            return None
+        run = max(matching, key=lambda r: r["id"])
+        if run["status"] != "completed" or run["conclusion"] != "success":
+            return None
+        found[platform] = {"run": run["id"], "number": run["run_number"], "attempt": run["run_attempt"]}
+    return found
+
+
+def expected_archives(builds, tag):
+    n = builds["desktop"]["number"]
+    a = builds["apple"]["number"]
+    return [
+        ("desktop", f"vv-remote-windows-latest-r{n}", ("windows",)),
+        ("desktop", f"vv-remote-ubuntu-latest-r{n}", ("deb", "rpm")),
+        ("android", f"vv-remote-signed-{tag}", ("android",)),
+        ("apple", f"VVRemote-macos-{a}", ("macos",)),
+        ("apple", f"VVRemote-ipad-{a}", ("ipad",)),
+    ]
+
+
+def archives(builds, tag, sha):
+    catalog = {source: list(all_pages(f"/actions/runs/{run['run']}/artifacts", "artifacts"))
+               for source, run in builds.items()}
+    selected = []
+    for source, name, outputs in expected_archives(builds, tag):
+        run = builds[source]["run"]
+        matches = [a for a in catalog[source] if a["name"] == name and not a["expired"]]
+        require(len(matches) == 1, f"Missing or ambiguous artifact: {name}")
+        art = matches[0]
+        require(art["workflow_run"]["id"] == run and art["workflow_run"]["head_sha"] == sha
+                and 0 < art["size_in_bytes"] <= 900_000_000 and
+                re.fullmatch("sha256:[0-9a-f]{64}", art.get("digest") or ""), f"Untrusted artifact: {name}")
+        selected.append({"id": art["id"], "digest": art["digest"], "size": art["size_in_bytes"],
+                         "outputs": outputs, "build": build_number(builds[source]["number"])})
+    return selected
+
+
+def file_hash(path):
+    state = hashlib.sha256()
+    with path.open("rb") as handle:
+        for chunk in iter(lambda: handle.read(1024 * 1024), b""):
+            state.update(chunk)
+    return state.hexdigest()
+
+
+def matches_package(key, name, tag, build):
+    version = tag[1:].split("-preview.")[0]
+    if key == "android":
+        return name == f"VVRemote-{tag}-android-arm64-v8a.apk"
+    if key == "windows":
+        return name.endswith("-setup.exe") and version + "+" + str(build) in name
+    if key == "macos":
+        return name == "VVRemote-macOS-arm64.dmg"
+    if key == "ipad":
+        return name == "VVRemote-iPadOS-resign-required.ipa"
+    return version in name and name.endswith("." + key)
+
+
+def unpack(package, arc, tag, out):
+    require(package.stat().st_size == arc["size"] and "sha256:" + file_hash(package) == arc["digest"],
+            "Archive digest mismatch")
+    with zipfile.ZipFile(package) as z:
+        entries = [e for e in z.infolist() if not e.is_dir()]
+        sums = {}
+        for item in entries:
+            if item.filename.rsplit("/", 1)[-1].startswith("SHA256SUMS"):
+                require(item.file_size < 64_000, "Unexpected checksum manifest size")
+                for row in z.read(item).decode("utf-8-sig").splitlines():
+                    digest, name = row.split(None, 1)
+                    name = name.lstrip("*")
+                    require(sums.setdefault(name, digest) == digest, "Inconsistent manifest")
+        for key in arc["outputs"]:
+            hits = [f for f in entries if matches_package(key, f.filename.rsplit("/", 1)[-1], tag, arc["build"])]
+            require(len(hits) == 1 and 0 < hits[0].file_size < 650_000_000, f"Expected one {key} installer")
+            item = hits[0]
+            name = item.filename.rsplit("/", 1)[-1]
+            # Never unpack executable paths or run a program from a build artifact.
+            dest = out / f"VVRemote-{tag}-{ASSETS[key][1]}"
+            with z.open(item) as src, dest.open("xb") as dst:
+                while block := src.read(1024 * 1024):
+                    dst.write(block)
+            require(dest.stat().st_size == item.file_size and sums.get(name) == file_hash(dest),
+                    f"Installer manifest mismatch: {key}")
+            yield dest.name, arc["build"]
+
+
+def download(plan, root):
+    files = {}
+    for item in plan["artifacts"]:
+        source = root / "build.zip"
+        with source.open("wb") as output:
+            subprocess.run(["gh", "api", BASE + f"/actions/artifacts/{item['id']}/zip"],
+                           stdout=output, check=True, timeout=360)
+        files.update(unpack(source, item, plan["tag"], root))
+        source.unlink()
+    require(len(files) == len(plan.get("published_packages", ASSETS)), "Missing platform downloads")
+    lines = [f"{file_hash(root / path)}  {path}\n" for path in sorted(files)]
+    (root/"SHA256SUMS.txt").write_text("".join(lines), encoding="ascii", newline="\n")
+    files["SHA256SUMS.txt"] = None
+    return files
+
+def notes_for(tag, sha, previous):
+    """Use human-written bilingual fragments in this version, with no internal commit messages."""
+    a, b, c, n = parse_tag(tag)
+    group = f"v{a}.{b}.{c}"
+    data = api(f"/contents/release-notes?ref={sha}")
+    changes = []
+    for meta in sorted(data, key=lambda m: m["name"]):
+        filename = meta["name"]
+        if not re.fullmatch(re.escape(group) + r"-[a-z0-9-]+\.json", filename):
+            continue
+        require(meta["type"] == "file" and 0 < meta["size"] <= 16_384, "Invalid note fragment")
+        import base64
+        item = api(f"/contents/release-notes/{filename}?ref={sha}")
+        pairs = json.loads(base64.b64decode(item["content"]))
+        require(isinstance(pairs, list), "Expected an array of release notes")
+        for pair in pairs:
+            require(isinstance(pair, list) and len(pair) == 2 and
+                    all(isinstance(s, str) and 0 < len(s.strip()) <= 350 and "\n" not in s for s in pair),
+                    "Each release note must have a Chinese and English sentence")
+            if pair not in changes:
+                changes.append(pair)
+    return format_notes(tag, changes, previous)
+
+
+def format_notes(tag, changes, previous):
+    a, b, c, n = parse_tag(tag)
+    name = f"{a}.{b}.{c}"
+    title = f"VV Remote {name}" + (f" Preview {n} · VV远程 {name} 预览版 {n}" if n else f" · VV远程 {name}")
+    old = (previous.get("body") or "").strip() if previous else ""
+    fresh = [(zh, en) for zh, en in changes if zh not in old or en not in old]
+    lines = ["## 简体中文", ""]
+    if not fresh:
+        lines.append("此版本包含此前预览版的更新。" if old else "本次更新详见下方的版本记录。")
+    lines.extend("- " + pair[0] for pair in fresh)
+    lines.extend(["", "## English", ""])
+    if not fresh:
+        lines.append("This build includes the previous preview updates." if old else "See the version history below for this update.")
+    lines.extend("- " + pair[1] for pair in fresh)
+    # The latest changes come first. Only one distribution notice is retained.
+    marker = "\n## 安装说明 · Installation\n"
+    if old:
+        history = old.split(marker, 1)[0].strip()
+        lines.extend(["", "### " + previous["tag_name"], "", history])
+    if not fresh and not old:
+        lines.extend(["", f"[查看版本内容 · View changes](https://github.com/{REPO}/commits/{tag}/)"])
+    lines.extend([marker, "Windows 和安卓可覆盖安装。macOS 包采用临时签名，未经公证。iPad 安装包需自行重新签名。",
+                  "", "Windows and Android support in-place updates. The Mac app is ad hoc signed and has not been notarized. The iPad package requires your own signing identity."])
+    result = "\n".join(lines).strip()
+    require(len(result.encode()) < 120_000 and len(result) <= 100_000, "Release notes too long")
+    return title, result
+
+
+def find_previous(tag, releases):
+    a, b, c, n = parse_tag(tag)
+    matches = []
+    for release in releases:
+        name = release.get("tag_name") or ""
+        if name == tag or release.get("draft") or not TAG.fullmatch(name):
+            continue
+        x, y, z, old = parse_tag(name)
+        if old is None:
+            require((x, y, z) < (a, b, c), "An equal or newer stable version is already public")
+        elif release.get("prerelease"):
+            if n:
+                require((x, y, z, old) < (a, b, c, n), "Cannot supersede a newer preview")
+            if (x, y, z) == (a, b, c):
+                matches.append((old, release))
+    return max(matches, key=lambda pair: pair[0])[1] if matches else None
+
+
+def existing_set(plan, live):
+    """Audit an already published subset, e.g. a Windows and Android preview.
+    Only the explicit read-only path may accept a partial platform list."""
+    tag = plan["tag"]
+    uploaded = {a["name"]: a for a in live["assets"] if a["name"] != "SHA256SUMS.txt"}
+    selected = []
+    for artifact in plan["artifacts"]:
+        keys = [k for k in artifact["outputs"] if f"VVRemote-{tag}-{ASSETS[k][1]}" in uploaded]
+        if keys:
+            selected.append(dict(artifact, outputs=keys))
+    require(selected and sum(len(a["outputs"]) for a in selected) == len(uploaded), "Unknown public package")
+    return dict(plan, artifacts=selected, published_packages=uploaded,
+                title=live["name"], body=live.get("body") or "")
+
+
+def generate_plan(tag, required_sha, dry_run=False):
+    version = parse_tag(tag)
+    sha = verified_target(tag)
+    if required_sha:
+        require(sha == required_sha, "Tag no longer points at the original build")
+    releases = list(all_pages("/releases"))
+    exists = next((r for r in releases if r["tag_name"] == tag), None)
+    if exists and not dry_run and not exists["draft"]:
+        print(f"{tag} is already published. Leaving it untouched.")
+        return None
+    runs = list(all_pages(f"/actions/runs?head_sha={sha}&event=push", "workflow_runs"))
+    builds = build_set(runs, tag, sha)
+    if not builds:
+        print(f"{tag} requires successful Desktop CI, Android APK and Apple platforms builds at {sha}.")
+        return None
+    plan = {"tag": tag, "sha": sha, "preview": bool(version[3]), "builds": builds,
+            "artifacts": archives(builds, tag, sha)}
+    if dry_run and exists and not exists["draft"]:
+        return existing_set(plan, exists)
+    prior = find_previous(tag, releases)
+    title, body = notes_for(tag, sha, prior)
+    return dict(plan, title=title, body=body)
+
+
+def approved(reviews):
+    return any(review.get("state", "").lower() == "approved" and
+               any(env.get("name") == ENVIRONMENT for env in review.get("environments", []))
+               for review in reviews)
+
+
+def fingerprint(plan):
+    return hashlib.sha256(json.dumps(plan, sort_keys=True).encode()).hexdigest()
+
+
+def verify_uploaded(entry, path, stamp):
+    require(entry["state"] == "uploaded" and entry["size"] == path.stat().st_size and
+            entry.get("digest") == "sha256:" + file_hash(path) and
+            (stamp is None or entry.get("label") == f"{path.name} (build {stamp})"),
+            f"Unexpected upload or updater label: {path.name}")
+
+
+def publish(plan, root, files):
+    tag = plan["tag"]
+    require("published_packages" not in plan and set(files) == {
+        *(f"VVRemote-{tag}-{suffix}" for _, suffix in ASSETS.values()), "SHA256SUMS.txt"
+    }, "Publishing requires a complete platform set")
+    entries = list(all_pages("/releases"))
+    find_previous(tag, entries)
+    release = next((r for r in entries if r["tag_name"] == tag), None)
+    if release is None:
+        release = api("/releases", {"tag_name": tag, "target_commitish": plan["sha"],
+                                    "name": plan["title"], "body": plan["body"],
+                                    "draft": True, "prerelease": plan["preview"]}, "POST")
+    path = "/releases/" + str(release["id"])
+
+    def read_draft():
+        live = api(path)
+        require(live["draft"] and live["tag_name"] == tag and live["target_commitish"] == plan["sha"]
+                and live["prerelease"] == plan["preview"] and live["name"] == plan["title"]
+                and live["body"].replace("\r", "") == plan["body"], "Refusing to modify an unrelated draft")
+        assets = {a["name"]: a for a in live["assets"]}
+        require(assets.keys() <= files.keys() and len(assets) == len(live["assets"]), "Unexpected files in draft")
+        for name, entry in assets.items():
+            verify_uploaded(entry, root/name, files[name])
+        return assets
+
+    present = read_draft()
+    for name, stamp in files.items():
+        if name not in present:
+            upload = str(root / name) + (f"#{name} (build {stamp})" if stamp else "")
+            gh("release", "upload", tag, upload, "--repo", REPO)
+    require(read_draft().keys() == files.keys(), "Incomplete draft")
+    require(verified_target(tag) == plan["sha"], "Tag moved before publishing")
+    result = api(path, {"draft": False, "prerelease": plan["preview"],
+                        "make_latest": "false" if plan["preview"] else "true"}, "PATCH")
+    require(not result["draft"] and result["prerelease"] == plan["preview"], "Unexpected release state")
+    print("Published", result["html_url"])
+
+
+def output(**values):
+    if os.getenv("GITHUB_OUTPUT"):
+        with open(os.environ["GITHUB_OUTPUT"], "a", encoding="utf-8") as handle:
+            for key, value in values.items():
+                print(f"{key}={value}", file=handle)
+
+
+def main():
+    parser = argparse.ArgumentParser()
+    parser.add_argument("action", choices=["plan", "verify", "publish"])
+    args = parser.parse_args()
+    require(os.environ.get("GITHUB_REPOSITORY") == REPO, "Unexpected repository")
+    tag = os.environ["RELEASE_TAG"]
+    plan = generate_plan(tag, os.environ.get("SOURCE_SHA"), args.action == "verify")
+    if not plan:
+        require(args.action == "plan" and os.environ.get("GITHUB_EVENT_NAME") == "workflow_run",
+                "No publishable tag build")
+        return
+    digest = fingerprint(plan)
+    print(tag, plan["sha"], digest)
+    if args.action == "plan":
+        output(ready="true", channel="preview" if plan["preview"] else "stable",
+               digest=digest, target=plan["sha"])
+        if os.getenv("GITHUB_STEP_SUMMARY"):
+            with open(os.environ["GITHUB_STEP_SUMMARY"], "a", encoding="utf8") as f:
+                print(f"## {tag} · {plan['sha']}\n", file=f)
+                for platform, run in plan["builds"].items():
+                    print(f"- [{platform} {build_number(run['number'])}](https://github.com/{REPO}/actions/runs/{run['run']})", file=f)
+                print("\n" + plan["body"], file=f)
+        return
+    if args.action == "publish":
+        require(os.environ["GITHUB_REF"] == "refs/heads/main", "Publisher must run on main")
+        require(digest == os.environ["PLAN_DIGEST"], "Build set changed. Review a new plan.")
+        if not plan["preview"]:
+            require(approved(api(f"/actions/runs/{int(os.environ['GITHUB_RUN_ID'])}/approvals")),
+                    "A human must approve the stable-release deployment")
+    with tempfile.TemporaryDirectory() as temp:
+        root = Path(temp)
+        files = download(plan, root)
+        if args.action == "publish":
+            # Re-check all build IDs and input digests after the possibly long approval wait.
+            require(fingerprint(generate_plan(tag, plan["sha"])) == digest, "Release inputs changed")
+            publish(plan, root, files)
+        else:
+            for name, entry in plan.get("published_packages", {}).items():
+                verify_uploaded(entry, root/name, files[name])
+            print("Dry run. No release was created.")
+            print((root/"SHA256SUMS.txt").read_text())
+
+
+if __name__ == "__main__":
+    main()
