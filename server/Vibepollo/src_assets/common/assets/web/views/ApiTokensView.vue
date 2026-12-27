@@ -1,10 +1,11 @@
 <script setup lang="ts">
-import { computed, nextTick, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue';
+import { computed, onBeforeUnmount, onMounted, reactive, ref } from 'vue';
 import { useI18n } from 'vue-i18n';
 
 import { ApiError, apiDelete, apiGet, apiPost } from '@/api/client';
 import {
   AppButton,
+  BaseDialog,
   ConfirmDialog,
   EmptyState,
   InlineAlert,
@@ -68,7 +69,8 @@ const notice = ref('');
 const createdToken = ref('');
 const copied = ref(false);
 const showTokenDialog = ref(false);
-const tokenDialog = ref<HTMLDialogElement | null>(null);
+const routeSearchInput = ref<HTMLInputElement | null>(null);
+let tokenDialogTrigger: HTMLElement | null = null;
 let copiedTimer: number | undefined;
 
 const pendingRevoke = ref<TokenRecord | null>(null);
@@ -288,6 +290,8 @@ async function createToken(): Promise<void> {
     return;
   }
 
+  tokenDialogTrigger =
+    document.activeElement instanceof HTMLElement ? document.activeElement : null;
   creating.value = true;
   try {
     const payload = await apiPost<TokenResponse>('/api/token', {
@@ -333,16 +337,24 @@ async function copyToken(): Promise<void> {
   }, 1800);
 }
 
-async function syncTokenDialog(open: boolean): Promise<void> {
-  await nextTick();
-  const element = tokenDialog.value;
-  if (!element) return;
-  if (open && !element.open) element.showModal();
-  if (!open && element.open) element.close();
+function resolveTokenDialogRestoreFocus(): HTMLElement | null {
+  const trigger = tokenDialogTrigger;
+  tokenDialogTrigger = null;
+  if (
+    trigger &&
+    trigger.isConnected &&
+    !('disabled' in trigger && Boolean((trigger as HTMLButtonElement).disabled))
+  ) {
+    return trigger;
+  }
+  return routeSearchInput.value;
 }
 
 function closeTokenDialog(): void {
   showTokenDialog.value = false;
+  createdToken.value = '';
+  copied.value = false;
+  if (copiedTimer !== undefined) window.clearTimeout(copiedTimer);
 }
 
 function requestRevoke(token: TokenRecord): void {
@@ -378,17 +390,12 @@ async function confirmRevoke(): Promise<void> {
   }
 }
 
-watch(showTokenDialog, (open) => {
-  void syncTokenDialog(open);
-});
-
 onMounted(() => {
   void refresh();
 });
 
 onBeforeUnmount(() => {
   if (copiedTimer !== undefined) window.clearTimeout(copiedTimer);
-  if (tokenDialog.value?.open) tokenDialog.value.close();
 });
 </script>
 
@@ -487,6 +494,7 @@ onBeforeUnmount(() => {
                 <UiIcon name="search" :size="16" aria-hidden="true" />
                 <input
                   id="api-token-route-search"
+                  ref="routeSearchInput"
                   v-model="routeSearch"
                   class="vs-input"
                   type="search"
@@ -751,40 +759,40 @@ onBeforeUnmount(() => {
       </section>
     </div>
 
-    <dialog
-      ref="tokenDialog"
-      class="api-token-dialog"
-      :aria-labelledby="'api-token-dialog-title'"
-      @cancel="closeTokenDialog"
-      @close="showTokenDialog = false"
+    <BaseDialog
+      :open="showTokenDialog"
+      :close-on-backdrop="false"
+      @update:open="closeTokenDialog"
+      ariaLabelledby="api-token-dialog-title"
+      dialog-class="api-token-dialog"
+      panel-class="api-token-dialog__panel"
+      :restore-focus="resolveTokenDialogRestoreFocus"
     >
-      <section class="api-token-dialog__panel">
-        <div class="api-token-dialog__heading">
-          <div class="api-token-dialog__icon" aria-hidden="true">
-            <UiIcon name="key" :size="22" />
-          </div>
-          <div>
-            <h2 id="api-token-dialog-title">{{ t('ui.api_tokens.reveal.title') }}</h2>
-            <p>{{ t('ui.api_tokens.reveal.description') }}</p>
-          </div>
+      <div class="api-token-dialog__heading">
+        <div class="api-token-dialog__icon" aria-hidden="true">
+          <UiIcon name="key" :size="22" />
         </div>
-        <InlineAlert tone="warning" :title="t('ui.api_tokens.reveal.warning_title')">
-          {{ t('ui.api_tokens.reveal.warning') }}
-        </InlineAlert>
-        <div class="api-token-dialog__value">
-          <code>{{ createdToken }}</code>
+        <div>
+          <h2 id="api-token-dialog-title">{{ t('ui.api_tokens.reveal.title') }}</h2>
+          <p>{{ t('ui.api_tokens.reveal.description') }}</p>
         </div>
-        <div class="api-token-dialog__actions">
-          <AppButton
-            :label="copied ? t('ui.api_tokens.actions.copied') : t('ui.api_tokens.actions.copy')"
-            :icon="copied ? 'check' : 'copy'"
-            variant="primary"
-            @click="copyToken"
-          />
-          <AppButton :label="t('_common.dismiss')" @click="closeTokenDialog" />
-        </div>
-      </section>
-    </dialog>
+      </div>
+      <InlineAlert tone="warning" :title="t('ui.api_tokens.reveal.warning_title')">
+        {{ t('ui.api_tokens.reveal.warning') }}
+      </InlineAlert>
+      <div class="api-token-dialog__value">
+        <code>{{ createdToken }}</code>
+      </div>
+      <div class="api-token-dialog__actions">
+        <AppButton
+          :label="copied ? t('ui.api_tokens.actions.copied') : t('ui.api_tokens.actions.copy')"
+          :icon="copied ? 'check' : 'copy'"
+          variant="primary"
+          @click="copyToken"
+        />
+        <AppButton :label="t('_common.dismiss')" @click="closeTokenDialog" />
+      </div>
+    </BaseDialog>
 
     <ConfirmDialog
       :open="revokeDialogOpen"
@@ -1153,7 +1161,7 @@ onBeforeUnmount(() => {
   gap: var(--vs-space-8) var(--vs-space-16);
 }
 
-.api-token-dialog {
+:global(.api-token-dialog) {
   inline-size: min(calc(100% - var(--vs-space-32)), 42rem);
   max-inline-size: calc(100% - var(--vs-space-32));
   padding: 0;
@@ -1164,14 +1172,23 @@ onBeforeUnmount(() => {
   box-shadow: var(--vs-shadow-overlay);
 }
 
-.api-token-dialog::backdrop {
+:global(.api-token-dialog::backdrop) {
   background: var(--vs-color-overlay-backdrop);
 }
 
-.api-token-dialog__panel {
+:global(.api-token-dialog__panel) {
   display: grid;
   gap: var(--vs-space-20);
   padding: var(--vs-space-24);
+}
+
+:global(.api-token-dialog__panel:focus:not(:focus-visible)) {
+  outline: none;
+}
+
+:global(.api-token-dialog__panel:focus-visible) {
+  outline: var(--vs-focus-width, 2px) solid var(--vs-color-focus);
+  outline-offset: calc(var(--vs-focus-width, 2px) * -1);
 }
 
 .api-token-dialog__heading {
@@ -1191,12 +1208,12 @@ onBeforeUnmount(() => {
   color: var(--vs-color-status-success);
 }
 
-.api-token-dialog h2,
-.api-token-dialog p {
+.api-token-dialog__heading h2,
+.api-token-dialog__heading p {
   margin: 0;
 }
 
-.api-token-dialog h2 {
+.api-token-dialog__heading h2 {
   font-size: var(--vs-type-size-panel);
   line-height: var(--vs-type-line-height-panel);
 }

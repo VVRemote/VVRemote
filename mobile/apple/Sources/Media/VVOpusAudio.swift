@@ -203,6 +203,7 @@ final class VVOpusAudio {
     private var micFirHistory = [Int16](repeating: 0, count: VVMicEncoder.firHistoryLen)
     private var micSeq: UInt16 = 0
     private var micCallback: ((UInt16, Bool, Bool, [UInt8]) -> Void)?
+    private var micReport: ((VVMicrophoneState) -> Void)?
 
     func play(_ bytes: UnsafeRawBufferPointer, channels: UInt16) {
         guard channels == 2, let frames = VVOpusDecoder.samples(bytes) else { return }
@@ -240,13 +241,15 @@ final class VVOpusAudio {
         }
     }
 
-    func setMicUplink(enabled: Bool, onFrame: ((UInt16, Bool, Bool, [UInt8]) -> Void)?) {
+    func setMicUplink(enabled: Bool, onFrame: ((UInt16, Bool, Bool, [UInt8]) -> Void)?,
+                      report: ((VVMicrophoneState) -> Void)?) {
         Self.queue.async { [weak self] in
             guard let self, !self.stopped else { return }
             self.permissionRequest &+= 1
             guard enabled, let onFrame else {
                 self.micWanted = false
                 self.micCallback = nil
+                self.micReport = nil
                 self.reconcileMicTap()
                 return
             }
@@ -256,7 +259,9 @@ final class VVOpusAudio {
                     guard let self, !self.stopped, self.permissionRequest == request else { return }
                     self.micWanted = granted
                     self.micCallback = granted ? onFrame : nil
+                    self.micReport = granted ? report : nil
                     self.reconcileMicTap()
+                    if !granted { report?(.denied) }
                 }
             }
         }
@@ -264,11 +269,22 @@ final class VVOpusAudio {
 
     private func reconcileMicTap() {
         let format = decoder?.pcm ?? AVAudioFormat(standardFormatWithSampleRate: 48_000, channels: 2)
-        guard let format else { return }
+        guard let format else { micFailed(); return }
         if micWanted != micInstalled {
             shutdown()
-            _ = start(format)
+            let startingMic = micWanted
+            guard startingMic || decoder != nil else { return }
+            if !start(format), startingMic, decoder != nil { _ = start(format) }
+        } else if micInstalled {
+            micReport?(.capturing)
         }
+    }
+
+    private func micFailed() {
+        micWanted = false
+        micCallback = nil
+        micReport?(.failed)
+        micReport = nil
     }
 
     private func start(_ format: AVAudioFormat) -> Bool {
@@ -307,6 +323,10 @@ final class VVOpusAudio {
                         self?.consumeMicBuffer(buf, targetFormat: targetMono, generation: generation, aec: aec)
                     }
                     micInstalled = true
+                } else {
+                    micFailed()
+                    try? audio.setActive(false, options: .notifyOthersOnDeactivation)
+                    return false
                 }
             }
 
@@ -314,11 +334,13 @@ final class VVOpusAudio {
             try engine.start()
             self.player = player
             self.engine = engine
+            if micInstalled { micReport?(.capturing) }
             return true
         } catch {
             micGeneration &+= 1
             micConverter = nil
             micInstalled = false
+            if micWanted { micFailed() }
             try? audio.setActive(false, options: .notifyOthersOnDeactivation)
             return false
         }
@@ -386,6 +408,7 @@ final class VVOpusAudio {
             retryAfter = 0
             micWanted = false
             micCallback = nil
+            micReport = nil
             shutdown()
             decoder = nil
             free.removeAll()

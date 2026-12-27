@@ -1,7 +1,6 @@
 package com.limelight;
 
 import android.content.Context;
-import android.view.View;
 
 import androidx.annotation.NonNull;
 import androidx.annotation.Nullable;
@@ -55,7 +54,6 @@ final class PcViewRenderSync {
     static void reconcileSnapshot(
             @NonNull PcView activity,
             @NonNull PcGridAdapter adapter,
-            @Nullable View noPcFoundLayout,
             @NonNull List<ComputerDetails> authoritative
     ) {
         Set<String> liveUuids = new HashSet<>(authoritative.size());
@@ -74,18 +72,15 @@ final class PcViewRenderSync {
             }
         }
         if (removedAny) {
-            if (noPcFoundLayout != null && adapter.getCount() == 0) {
-                noPcFoundLayout.setVisibility(View.VISIBLE);
-            }
             adapter.notifyDataSetChanged();
             VibePcViewUiHelper.updateOnlineCounter(activity, adapter);
         }
+        activity.syncEmptyLobbyState();
     }
 
     static void updateComputer(
             @NonNull PcView activity,
             @NonNull PcGridAdapter adapter,
-            @Nullable View noPcFoundLayout,
             @Nullable ComputerDetails details
     ) {
         if (details == null || details.uuid == null) {
@@ -137,9 +132,7 @@ final class PcViewRenderSync {
                     computeAddressHash(details)
             );
             adapter.addComputer(added);
-            if (noPcFoundLayout != null) {
-                noPcFoundLayout.setVisibility(View.INVISIBLE);
-            }
+            activity.syncEmptyLobbyState();
             adapter.notifyDataSetChanged();
             VibePcViewUiHelper.updateOnlineCounter(activity, adapter);
         }

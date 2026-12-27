@@ -4,7 +4,7 @@
 use std::fs::{self, File, OpenOptions};
 use std::io::{Seek, SeekFrom, Write};
 use std::path::{Path, PathBuf};
-use std::sync::Arc;
+use std::sync::{Arc, LazyLock, Mutex};
 
 use serde::{Deserialize, Serialize};
 use tokio::task::spawn_blocking;
@@ -18,7 +18,46 @@ struct StagingMeta {
     updated_ms: u64,
 }
 
+// Each resume path must have exactly one writer, even across concurrent
+// batches on different streams. Keep ownership until pending disk work ends.
+static ACTIVE_PARTS: LazyLock<Mutex<std::collections::HashSet<PathBuf>>> =
+    LazyLock::new(Mutex::default);
+
+pub(crate) struct PartLease(PathBuf);
+
+impl PartLease {
+    pub(crate) fn acquire(path: &Path) -> Result<Self, String> {
+        let mut paths = ACTIVE_PARTS.lock().map_err(|e| e.to_string())?;
+        if !paths.insert(path.to_owned()) {
+            return Err("file transfer already in progress".into());
+        }
+        Ok(Self(path.to_owned()))
+    }
+}
+
+impl Drop for PartLease {
+    fn drop(&mut self) {
+        if let Ok(mut paths) = ACTIVE_PARTS.lock() {
+            paths.remove(&self.0);
+        }
+    }
+}
+
+// Renaming several files into one Windows directory at the same instant can
+// stall all of those workers. Only serialize the short close/rename phase.
+// Fixed lanes bound memory and keep unrelated destinations independent.
+#[cfg(windows)]
+fn commit_lane(target: &Path) -> &'static tokio::sync::Mutex<()> {
+    use std::hash::{DefaultHasher, Hash, Hasher};
+    static LANES: [tokio::sync::Mutex<()>; 64] =
+        [const { tokio::sync::Mutex::const_new(()) }; 64];
+    let mut hash = DefaultHasher::new();
+    target.parent().hash(&mut hash);
+    &LANES[hash.finish() as usize % LANES.len()]
+}
+
 pub(crate) struct StagedFile {
+    _lease: PartLease,
     file: File,
     part_path: PathBuf,
     meta_path: PathBuf,
@@ -43,6 +82,7 @@ impl StagedFile {
             };
             fs::create_dir_all(&dir).map_err(|_| "cannot create target directory")?;
             let (part_path, meta_path) = staging_paths(&dir, &peer, &dir.join(rel));
+            let lease = PartLease::acquire(&part_path)?;
             let mut offset = 0;
             if size >= 0
                 && !fp_hex.is_empty()
@@ -76,6 +116,7 @@ impl StagedFile {
             }
             Ok((
                 Self {
+                    _lease: lease,
                     file,
                     part_path,
                     meta_path,
@@ -89,6 +130,7 @@ impl StagedFile {
     }
 
     pub(crate) async fn open_download(
+        lease: PartLease,
         part_path: PathBuf,
         meta_path: PathBuf,
         offset: u64,
@@ -113,6 +155,7 @@ impl StagedFile {
             }
             fs::write(&meta_path, format!("{size}|{fp_hex}")).map_err(|e| e.to_string())?;
             Ok(Self {
+                _lease: lease,
                 file,
                 part_path,
                 meta_path,
@@ -135,6 +178,7 @@ impl StagedFile {
 
     pub(crate) async fn discard(self) -> Result<(), String> {
         spawn_blocking(move || {
+            let _lease = self._lease;
             drop(self.file);
             let _ = fs::remove_file(self.part_path);
             let _ = fs::remove_file(self.meta_path);
@@ -144,8 +188,13 @@ impl StagedFile {
     }
 
     pub(crate) async fn commit(mut self, target: PathBuf) -> Result<PathBuf, String> {
+        #[cfg(windows)]
+        let permit = commit_lane(&target).lock().await;
         spawn_blocking(move || {
+            #[cfg(windows)]
+            let _permit = permit;
             self.file.flush().map_err(|e| e.to_string())?;
+            let _lease = self._lease;
             drop(self.file);
             let committed = commit_part_to_destination(&self.part_path, &target)?;
             let _ = fs::remove_file(self.meta_path);
@@ -206,6 +255,7 @@ mod tests {
             .block_on(async {
                 let (stage, _, offset) = must_defer(open()).await.unwrap();
                 assert_eq!(offset, 0);
+                assert!(must_defer(open()).await.is_err());
                 let stage = must_defer(stage.write(vec![1, 2])).await.unwrap();
                 drop(stage);
                 assert!(meta.exists() && part.exists() && !target.exists());

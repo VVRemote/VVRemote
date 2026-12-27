@@ -7,6 +7,7 @@ import android.view.ViewGroup;
 import com.limelight.preferences.StreamPrefContract;
 import com.limelight.profiles.ProfilesManager;
 import com.limelight.vibe.VibeLocalCursorOverlayView;
+import com.limelight.vibe.VibeProtocolConstants;
 import com.limelight.vibe.VibeQuicNativeBridge;
 import com.limelight.vibe.VibeSessionCoordinator;
 
@@ -144,7 +145,7 @@ final class GameCursorRenderer {
             }
             int[] m = next.meta;
             long hash = ((long)m[8] << 32) | (m[7] & 0xffffffffL);
-            int kind = m[2] == 0 ? VibeLocalCursorOverlayView.CURSOR_KIND_HIDDEN : m[1];
+            int kind = m[2] == 0 ? VibeProtocolConstants.CURSOR_KIND_HIDDEN : m[1];
             if (kind != lastKind || lastHash != hash || lastHotX != m[3] || lastHotY != m[4]
                     || next.pixels.length > 0) {
                 overlay.applyWireCursorShapeMessage(m[0], hash, m[2] != 0, m[1],

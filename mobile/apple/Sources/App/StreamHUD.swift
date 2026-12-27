@@ -1,23 +1,30 @@
 import SwiftUI
 
+@MainActor struct StreamStatsHUD: View {
+    @ObservedObject var metricsStore: StreamMetricsStore
+    let size: CGSize
+    let capturingMic: Bool
+
+    var body: some View {
+        VVStatsOverlay(metrics: metricsStore.metrics, size: size, capturingMic: capturingMic)
+    }
+}
+
 struct VVStatsOverlay: View {
     let metrics: VVStreamMetrics
     let size: CGSize
-
-    private var routeLabel: LocalizedStringKey {
-        switch metrics.routeTier {
-        case .lan: return "route.lan"
-        case .relayBlocked: return "route.blocked"
-        case .meshP2P: return "route.p2p"
-        case .meshRelay: return "route.relay"
-        case .unknown: return "route.unknown"
-        }
-    }
+    let capturingMic: Bool
 
     var body: some View {
         VStack(alignment: .leading, spacing: 4) {
             HStack(spacing: 6) {
                 Text(verbatim: metrics.codec.label).bold()
+                if capturingMic {
+                    Image(systemName: "mic.fill")
+                        .padding(3)
+                        .background(.red, in: Circle())
+                        .accessibilityLabel("live.micCapture")
+                }
                 if metrics.hdrActive {
                     Text(verbatim: "HDR10").font(.caption2.bold())
                         .padding(.horizontal, 5).padding(.vertical, 1)
@@ -25,14 +32,14 @@ struct VVStatsOverlay: View {
                 }
                 Text(verbatim: "\(Int(size.width))×\(Int(size.height))")
                 Text(verbatim: String(format: "%.0f/%d FPS", metrics.presentedFPS, metrics.targetFPS))
-                Text(routeLabel).foregroundStyle(.cyan)
+                Text(metrics.routeTier.label).foregroundStyle(.cyan)
             }
             HStack(spacing: 8) {
                 if let rtt = metrics.rttMs {
-                    Text(verbatim: String(format: "RTT %.1f ms", rtt))
+                    Text(verbatim: String(format: "RTT %.2f ms", rtt))
                 }
                 if let jitter = metrics.jitterMs {
-                    Text(verbatim: String(format: "Jit %.1f ms", jitter))
+                    Text(verbatim: String(format: "Jit %.2f ms", jitter))
                 }
                 if metrics.hasDelivery {
                     Text(verbatim: String(format: "Enc %.1f ms", metrics.hostEncodeMs))
@@ -42,11 +49,152 @@ struct VVStatsOverlay: View {
                         .foregroundStyle(metrics.withinFrameBudget ? Color.green : .orange)
                 }
             }
+            if let sample = metrics.networkSample {
+                HStack(spacing: 6) {
+                    Text("net.hostTx")
+                    Text(verbatim: VVNetworkText.mbps(sample.host.tx_kbps))
+                    Text("net.padRx")
+                    Text(verbatim: VVNetworkText.mbps(sample.controller?.rx_kbps))
+                }
+            }
         }
         .font(.caption.monospacedDigit())
         .foregroundStyle(.white)
         .padding(.horizontal, 12).padding(.vertical, 8)
         .background(.black.opacity(0.68), in: RoundedRectangle(cornerRadius: 12))
+    }
+}
+
+enum VVNetworkText {
+    static func ms(_ value: Double?) -> String {
+        value.map { String(format: "%.2f ms", $0) } ?? "—"
+    }
+    static func mbps(_ value: UInt32?) -> String {
+        value.map { String(format: "%.2f Mbps", Double($0) / 1000) } ?? "—"
+    }
+    static func count(_ value: UInt32?) -> String { value.map { String($0) } ?? "—" }
+}
+
+@MainActor struct VVNetworkControls: View {
+    let connection: StreamConnection
+    @ObservedObject var metricsStore: StreamMetricsStore
+    let showHUD: Bool
+    @State private var copiedLog: String?
+    @State private var copied: Bool?
+    @State private var copying = false
+
+    var body: some View {
+        let state = metricsStore.diagnostics
+        VStack(alignment: .leading, spacing: 8) {
+            if showHUD || state.isOn {
+                Toggle("net.diagnostics", isOn: Binding(
+                    get: { metricsStore.diagnostics.isOn },
+                    set: { connection.setNetworkDebug($0) }
+                )).disabled(state.busy)
+                Text("net.thisSession").font(.footnote).foregroundStyle(.secondary)
+            }
+            if state.failed { Text("net.failed").foregroundStyle(.red) }
+            if let sample = state.latest {
+                VVNetworkGrid(sample: sample)
+                VVVideoDiagnostics(metrics: metricsStore.metrics, startup: sample.controller?.p2p_startup)
+            } else if state.isOn {
+                Text("net.waiting").font(.footnote).foregroundStyle(.secondary)
+            }
+            if state.hasHistory {
+                Button("net.copy", systemImage: "doc.on.doc") {
+                    copying = true
+                    copiedLog = nil
+                    Task {
+                        copiedLog = await connection.copyNetworkHistory()
+                        copied = copiedLog != nil
+                        copying = false
+                        try? await Task.sleep(for: .seconds(2))
+                        copied = nil
+                    }
+                }.frame(minHeight: 44).disabled(copying)
+                if let copiedLog {
+                    ShareLink(item: copiedLog) {
+                        Label("net.shareCopied", systemImage: "square.and.arrow.up")
+                    }.frame(minHeight: 44)
+                }
+                if let copied {
+                    let message: LocalizedStringKey = copied ? "net.copied" : "net.copyFailed"
+                    Text(message).font(.footnote)
+                }
+            }
+        }
+    }
+}
+
+private struct VVVideoDiagnostics: View {
+    let metrics: VVStreamMetrics
+    let startup: VVNetworkSample.Startup?
+
+    var body: some View {
+        DisclosureGroup("net.details") {
+            VStack(spacing: 5) {
+                LabeledContent("settings.codec", value: metrics.codec.label)
+                if metrics.hasDelivery {
+                    LabeledContent("net.captureToSubmit", value: VVNetworkText.ms(metrics.totalG2GMs))
+                    LabeledContent("net.receiveDrops", value: String(metrics.receiveDrops))
+                }
+                LabeledContent("net.compositor", value: metrics.compositorLabel)
+                if let startup {
+                    Divider()
+                    LabeledContent("net.stunWait", value: VVNetworkText.ms(startup.mappingWaitMs))
+                    if let source = startup.mapping_source {
+                        LabeledContent("net.mappingSource") {
+                            switch source {
+                            case 1: Text("net.official")
+                            case 2: Text("net.public")
+                            case 0: Text("net.unmapped")
+                            default: Text(verbatim: "—")
+                            }
+                        }
+                    }
+                    if startup.warmed == true { Text("net.warmed").foregroundStyle(.secondary) }
+                }
+            }.font(.caption).monospacedDigit()
+        }
+    }
+}
+
+private struct VVNetworkGrid: View {
+    let sample: VVNetworkSample
+    private typealias Format = VVNetworkText
+
+    var body: some View {
+        let host = sample.host, pad = sample.controller
+        Grid(alignment: .trailing, horizontalSpacing: 8, verticalSpacing: 6) {
+            GridRow {
+                Text(verbatim: "#\(sample.sample)").gridColumnAlignment(.leading)
+                Text("net.host")
+                Text("net.pad")
+            }.fontWeight(.semibold)
+            GridRow {
+                Text("net.route")
+                Text(host.tier.label)
+                if let pad { Text(pad.tier.label) } else { Text(verbatim: "—") }
+            }
+            pair("net.rtt", Format.ms(host.rttMs), Format.ms(pad?.rttMs))
+            pair("net.jitter", Format.ms(host.jitterMs), Format.ms(pad?.jitterMs))
+            pair("net.tx", Format.mbps(host.tx_kbps), Format.mbps(pad?.tx_kbps))
+            pair("net.rx", Format.mbps(host.rx_kbps), Format.mbps(pad?.rx_kbps))
+            pair("net.lost", Format.count(host.lost_packets), Format.count(pad?.lost_packets))
+        }.monospacedDigit().font(.caption)
+        VStack(spacing: 4) {
+            LabeledContent("net.datagramGaps", value: pad?.datagramGaps ?? "—")
+            LabeledContent("net.frameGaps", value: Format.count(pad?.input_frame_gaps))
+            LabeledContent("net.drops", value: Format.count(pad?.presentation_drops))
+        }.monospacedDigit().font(.caption)
+    }
+
+    private func pair(_ label: LocalizedStringKey, _ host: String, _ pad: String) -> some View {
+        GridRow {
+            Text(label)
+            Text(verbatim: host)
+            Text(verbatim: pad)
+        }
     }
 }
 

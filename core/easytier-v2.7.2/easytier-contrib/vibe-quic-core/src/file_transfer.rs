@@ -308,7 +308,9 @@ async fn handle_download_stream(
         ACTION_DOWNLOAD_CHUNK,
         req.transfer_id,
         start_offset,
+        &|_| 0,
     ).await {
+        Err(SendFailure::Stopped { .. }) => return Err(TRANSFER_CANCELLED.into()),
         Err(SendFailure::Stream(message)) => return Err(message),
         Err(SendFailure::Source(code)) => {
             let detail = match code {

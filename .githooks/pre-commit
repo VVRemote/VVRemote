@@ -1,0 +1,7 @@
+#!/bin/sh
+set -eu
+
+if command -v python3 >/dev/null 2>&1; then
+    exec python3 -B .github/ci/quality.py --staged
+fi
+exec python -B .github/ci/quality.py --staged

@@ -6,13 +6,23 @@
 }
 
 html {
+  --vs-scroll-pad-top: 0px;
+  --vs-scroll-pad-bottom: 0px;
   min-block-size: 100%;
   color-scheme: dark;
   -webkit-print-color-adjust: exact;
   print-color-adjust: exact;
   background: var(--vs-color-bg-canvas);
   scrollbar-gutter: stable;
+  scroll-padding-block-start: var(--vs-scroll-pad-top);
+  scroll-padding-block-end: var(--vs-scroll-pad-bottom);
   text-size-adjust: 100%;
+}
+
+@media (max-width: 767px) {
+  html {
+    --vs-scroll-pad-top: 72px;
+  }
 }
 
 html[data-theme='light'] {
@@ -381,6 +391,10 @@ hr {
 .vs-table-wrap {
   max-inline-size: 100%;
   overflow: auto;
+  scroll-padding-block-start: max(
+    calc(var(--vs-table-row-height, var(--vs-size-row-standard)) + var(--vs-space-8)),
+    calc(2.5rem + var(--vs-space-24))
+  );
   border: var(--vs-border-width, 1px) solid var(--vs-color-border-subtle);
   border-radius: var(--vs-radius-card);
   background: var(--vs-color-bg-surface);
@@ -452,6 +466,10 @@ hr {
 @media (max-width: 47.999rem) {
   .vs-page {
     padding: var(--vs-page-padding-mobile, var(--vs-space-16));
+  }
+
+  .vs-table-wrap:has(.vs-table--responsive) {
+    scroll-padding-block-start: 0;
   }
 
   .vs-table--responsive thead {

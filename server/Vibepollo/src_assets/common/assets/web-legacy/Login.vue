@@ -10,7 +10,13 @@
         </n-space>
 
         <template v-if="!isLoggedIn">
-          <n-form :model="credentials" label-placement="top" size="large" class="w-full">
+          <n-form
+            :model="credentials"
+            label-placement="top"
+            size="large"
+            class="w-full"
+            @submit.prevent="login"
+          >
             <n-form-item :label="$t('_common.username')" path="username">
               <n-input
                 id="username"
@@ -28,14 +34,20 @@
                 type="password"
                 name="password"
                 autocomplete="current-password"
-                show-password-on="mousedown"
+                show-password-on="click"
                 placeholder="••••••••"
               />
             </n-form-item>
+            <n-button
+              type="primary"
+              attr-type="submit"
+              size="large"
+              block
+              :loading="loading"
+            >
+              {{ $t('auth.login_sign_in') }}
+            </n-button>
           </n-form>
-          <n-button type="primary" size="large" block :loading="loading" @click="login">
-            {{ $t('auth.login_sign_in') }}
-          </n-button>
           <n-alert v-if="error" type="error" closable @close="error = ''">
             {{ error }}
           </n-alert>

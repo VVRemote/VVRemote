@@ -45,6 +45,7 @@ namespace vibe::policy {
   inline constexpr int kMinUnprivilegedPort = 1024;
 
   inline constexpr uint16_t kDefaultVspQuicUdpPort = 47999U;
+  inline constexpr uint16_t kDefaultVspExternalWanPort = 0U;
   inline constexpr int kMaxVspQuicUdpPort = 65535;
   inline constexpr std::string_view kDefaultVspQuicBindAddress = "0.0.0.0:47999";
 
@@ -113,7 +114,7 @@ namespace vibe::policy {
   inline constexpr bool kDefaultEasyTierNeedP2p = true;
   inline constexpr bool kDefaultEasyTierStrictP2pOnly = false;
   inline constexpr bool kDefaultEasyTierSymHolePunching = true;
-  inline constexpr bool kDefaultEasyTierEnableUpnp = true;
+  inline constexpr bool kDefaultEasyTierEnableUpnp = false;
   inline constexpr bool kDefaultEasyTierEnableIpv6 = true;
   inline constexpr bool kDefaultEasyTierLatencyFirst = true;
 
@@ -167,6 +168,10 @@ namespace vibe::policy {
 
   inline constexpr uint8_t kInitialStartupFecPct = 10U;
   inline constexpr int kMaxDynamicFecPct = 35;
+
+  [[nodiscard]] constexpr uint8_t target_fec_pct(bool enabled, uint8_t recommendation, int limit) noexcept {
+    return enabled ? static_cast<uint8_t>(std::min<int>(recommendation, std::clamp(limit, 1, kMaxDynamicFecPct))) : 0;
+  }
   inline constexpr std::size_t kDefaultMaxFecBlocks = 4U;
   inline constexpr std::size_t kMaxRsShardsPerBlock = 255U;
 
@@ -211,6 +216,19 @@ namespace vibe::policy {
   [[nodiscard]] constexpr uint16_t clamp_vsp_quic_port(int raw_port) noexcept {
     return static_cast<uint16_t>(std::clamp(raw_port, kMinUnprivilegedPort, kMaxVspQuicUdpPort));
   }
+
+  [[nodiscard]] constexpr uint16_t clamp_vsp_external_wan_port(int raw_port) noexcept {
+    if (raw_port <= 0) {
+      return kDefaultVspExternalWanPort;
+    }
+    return static_cast<uint16_t>(std::clamp(raw_port, kMinUnprivilegedPort, kMaxVspQuicUdpPort));
+  }
+
+  static_assert(clamp_vsp_external_wan_port(0) == 0U);
+  static_assert(clamp_vsp_external_wan_port(-5) == 0U);
+  static_assert(clamp_vsp_external_wan_port(80) == 1024U);
+  static_assert(clamp_vsp_external_wan_port(48001) == 48001U);
+  static_assert(clamp_vsp_external_wan_port(70000) == 65535U);
 
   [[nodiscard]] constexpr uint16_t clamp_easytier_listener_port(int raw_port) noexcept {
     return static_cast<uint16_t>(std::clamp(raw_port, kMinUnprivilegedPort, kMaxEasyTierListenerPort));

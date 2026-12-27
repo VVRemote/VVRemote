@@ -28,6 +28,15 @@ int vv_test_touch_received(VVTestHost host) {
 }
 
 int vv_test_disconnect(VVTestHost host) { return vibe_server_kick_active_client(host.server); }
+int vv_test_privacy_support(VVTestHost host, uint8_t capable) {
+    if (vibe_server_set_desktop_mode(host.server, 1920, 1080, 6000) != 0) return -1;
+    return vibe_server_set_virtual_display_capable(host.server, capable);
+}
+int vv_test_privacy_lock(VVTestHost host) { return vibe_server_is_privacy_screen_locked(host.server); }
+int vv_test_report_curtain(VVTestHost host, uint8_t requested, uint8_t visible) {
+    const auto session = vibe_server_active_media_session_id(host.server);
+    return vibe_server_report_privacy_curtain(host.server, session, requested != 0, visible != 0);
+}
 void vv_test_stop(VVTestHost host) {
     if (host.server) vibe_server_stop(host.server);
     if (host.identity) vibe_identity_destroy(host.identity);

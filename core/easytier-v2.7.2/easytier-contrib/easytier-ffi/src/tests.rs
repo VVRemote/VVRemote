@@ -89,6 +89,7 @@ fn test_peer_pipe_config_self_loop_sanitization_and_headless_builder() {
         sym_hole_punching: true,
         latency_first: true,
         strict_p2p_only: false,
+        ..Default::default()
     };
 
     let stripped = cfg
@@ -210,6 +211,7 @@ fn test_udp_socket_df_options_and_dual_raw_pipe_1350b_vsp_and_emsgsize() {
         sym_hole_punching: true,
         latency_first: true,
         strict_p2p_only: false,
+        ..Default::default()
     };
 
     let (handle_a, pipe_a) = start_raw_pipe(cfg_a).expect("failed to start pipe_a");
@@ -233,6 +235,7 @@ fn test_udp_socket_df_options_and_dual_raw_pipe_1350b_vsp_and_emsgsize() {
         sym_hole_punching: true,
         latency_first: true,
         strict_p2p_only: false,
+        ..Default::default()
     };
 
     let cfg_b_json = CString::new(serde_json::to_string(&cfg_b).unwrap()).unwrap();

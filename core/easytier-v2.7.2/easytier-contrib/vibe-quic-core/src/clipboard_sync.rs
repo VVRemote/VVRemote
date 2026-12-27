@@ -609,6 +609,12 @@ impl Default for ClipboardFeed {
     }
 }
 
+/// A lost acknowledgement must not trigger a second write via a different route.
+pub(crate) enum ClipboardFailure {
+    Connect(String),
+    Request(String),
+}
+
 impl VibeQuicClient {
     pub async fn write_clipboard_payload(&self, payload: &ClipboardPayload) -> Result<()> {
         exchange_write_payload(&self.connection, payload).await
@@ -685,8 +691,22 @@ impl VibeQuicClient {
         route: ControllerRoute,
         write: Option<&ClipboardPayload>,
     ) -> Result<Option<ClipboardPayload>> {
+        Self::transfer_clipboard_payload_checked(address, id, peer, route, write)
+            .await
+            .map_err(|e| match e {
+                ClipboardFailure::Connect(s) | ClipboardFailure::Request(s) => s,
+            })
+    }
+
+    pub(crate) async fn transfer_clipboard_payload_checked(
+        address: SocketAddr,
+        id: &VibeIdentity,
+        peer: [u8; 32],
+        route: ControllerRoute,
+        write: Option<&ClipboardPayload>,
+    ) -> std::result::Result<Option<ClipboardPayload>, ClipboardFailure> {
         if let Some(payload) = write {
-            payload.validate()?;
+            payload.validate().map_err(ClipboardFailure::Request)?;
         }
         let bind = if address.is_ipv6() {
             "[::]:0"
@@ -694,7 +714,7 @@ impl VibeQuicClient {
             "0.0.0.0:0"
         };
         let socket = crate::transport::VibeHybridUdpSocket::bind_hybrid(bind.parse().unwrap(), 2)
-            .map_err(|e| e.to_string())?;
+            .map_err(|e| ClipboardFailure::Connect(e.to_string()))?;
         socket.set_client_canonical_remote(Some(address));
         let (_endpoint, conn, _, _) = Self::pinned_transport(
             socket,
@@ -705,13 +725,20 @@ impl VibeQuicClient {
             route,
             ALPN_VIBE_CLIPBOARD,
         )
-        .await?;
+        .await
+        .map_err(|e| {
+            if e.contains("(-403)") || e.contains("(-409)") {
+                ClipboardFailure::Request(e)
+            } else {
+                ClipboardFailure::Connect(e)
+            }
+        })?;
         let result = match write {
             Some(payload) => exchange_write_payload(&conn, payload).await.map(|()| None),
             None => exchange_read_payload(&conn).await.map(Some),
         };
         conn.close(VarInt::from_u32(0), b"clipboard-finished");
-        result
+        result.map_err(ClipboardFailure::Request)
     }
 
     pub async fn transfer_clipboard_once(
@@ -721,12 +748,33 @@ impl VibeQuicClient {
         route: ControllerRoute,
         write: Option<&str>,
     ) -> Result<Option<String>> {
+        Self::transfer_clipboard_checked(address, id, peer, route, write)
+            .await
+            .map_err(|e| match e {
+                ClipboardFailure::Connect(s) | ClipboardFailure::Request(s) => s,
+            })
+    }
+
+    pub(crate) async fn transfer_clipboard_checked(
+        address: SocketAddr,
+        id: &VibeIdentity,
+        peer: [u8; 32],
+        route: ControllerRoute,
+        write: Option<&str>,
+    ) -> std::result::Result<Option<String>, ClipboardFailure> {
         let payload = write.map(ClipboardPayload::text);
-        let reply =
-            Self::transfer_clipboard_payload_once(address, id, peer, route, payload.as_ref())
-                .await?;
+        let reply = Self::transfer_clipboard_payload_checked(
+            address,
+            id,
+            peer,
+            route,
+            payload.as_ref(),
+        )
+        .await?;
         match reply {
-            Some(p) => payload_into_text(p).map(Some),
+            Some(p) => payload_into_text(p)
+                .map(Some)
+                .map_err(ClipboardFailure::Request),
             None => Ok(None),
         }
     }

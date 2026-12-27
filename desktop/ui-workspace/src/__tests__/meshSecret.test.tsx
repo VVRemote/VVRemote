@@ -60,7 +60,7 @@ it('starts with the official direct-only server and prevents stale relay grants'
   expect(screen.getByText('默认（不支持中转）')).toBeInTheDocument();
   expect(screen.getByRole('img', {name:'官方服务器'})).toBeInTheDocument();
   expect(screen.getByRole('switch', {name: '使用 VV远程官方服务器'})).toBeChecked();
-  expect(screen.queryByLabelText('允许该服务器中转')).not.toBeInTheDocument();
+  expect(screen.queryByLabelText('允许中转')).not.toBeInTheDocument();
   fireEvent.click(screen.getByRole('button', { name: '加入组网' }));
   await waitFor(() => expect(commit).toHaveBeenCalledTimes(1));
   expect(commit.mock.calls[0][0]).toMatchObject({
@@ -76,7 +76,7 @@ it('keeps the built-in node switched off and does not silently rejoin on reopen'
   const switchLabel = '使用 VV远程官方服务器';
   fireEvent.click(screen.getByRole('switch', {name: switchLabel}));
   expect(screen.getByRole('switch', {name: switchLabel})).not.toBeChecked();
-  expect(screen.queryByLabelText('允许该服务器中转')).not.toBeInTheDocument();
+  expect(screen.queryByLabelText('允许中转')).not.toBeInTheDocument();
   fireEvent.click(screen.getByRole('button', {name: '保存并关闭组网'}));
   await waitFor(() => expect(commit).toHaveBeenCalledTimes(1));
   const patch = commit.mock.calls[0][0];
@@ -100,13 +100,13 @@ it('rejects an official alias in a custom row and preserves independent relay ru
   fireEvent.click(screen.getByRole('button', { name: '添加服务器' }));
   const input = screen.getByLabelText('EasyTier 服务器地址');
   fireEvent.change(input, {target:{value: seed.replace('udp://','tcp://').toUpperCase()}});
-  expect(screen.queryByLabelText('允许该服务器中转')).not.toBeInTheDocument();
+  expect(screen.queryByLabelText('允许中转')).not.toBeInTheDocument();
   expect(screen.getByRole('button', { name: '保存' })).toBeDisabled();
   fireEvent.change(input, {target:{value: custom}});
-  expect(screen.getByLabelText('允许该服务器中转')).not.toBeChecked();
-  fireEvent.click(screen.getByLabelText('允许该服务器中转'));
+  expect(screen.getByLabelText('允许中转')).not.toBeChecked();
+  fireEvent.click(screen.getByLabelText('允许中转'));
   fireEvent.click(screen.getByRole('button', {name:'保存'}));
-  expect(screen.queryByLabelText('允许该服务器中转')).not.toBeInTheDocument();
+  expect(screen.queryByLabelText('允许中转')).not.toBeInTheDocument();
   fireEvent.click(screen.getByRole('button', { name: '加入组网' }));
   await waitFor(() => expect(commit).toHaveBeenCalledTimes(1));
   expect(commit.mock.calls[0][0]).toMatchObject({
@@ -179,7 +179,7 @@ it.each([false, true])('edits a disabled server’s saved relay setting from %s 
   });
   const form = render(<JoinMeshNetworkModal open {...props} initialPeers={seed}/>);
   fireEvent.click(screen.getByRole('button',{name:'编辑 备用'}));
-  const relay = screen.getByRole('switch',{name:'允许该服务器中转'});
+  const relay = screen.getByRole('switch',{name:'允许中转'});
   expect(relay).toBeEnabled();
   expect(relay).toHaveAttribute('aria-checked', String(initial));
   fireEvent.click(relay);
@@ -221,14 +221,14 @@ it('matches default-port wss latency, mixed-case 1.0.2 relay rules, and wss/user
   render(<JoinMeshNetworkModal open {...props} initialPeers={seed + ', ' + wss}/>);
   expect(screen.getByText('已连接 · 12.4 ms')).toBeInTheDocument();
   fireEvent.click(screen.getByRole('button',{name:'编辑 '+wss}));
-  expect(screen.getByRole('switch',{name:'允许该服务器中转'})).toHaveAttribute('aria-checked', 'true');
+  expect(screen.getByRole('switch',{name:'允许中转'})).toHaveAttribute('aria-checked', 'true');
   fireEvent.click(screen.getByRole('button',{name:'取消'}));
   fireEvent.click(screen.getByRole('button',{name:'添加服务器'}));
   const input = screen.getByLabelText('EasyTier 服务器地址');
   const seedHost = seed.replace(/^\w+:\/\//, '');
   for (const alias of [`wss://${seedHost}`, `udp://user@${seedHost}`]) {
     fireEvent.change(input, {target:{value: alias}});
-    expect(screen.queryByLabelText('允许该服务器中转')).not.toBeInTheDocument();
+    expect(screen.queryByLabelText('允许中转')).not.toBeInTheDocument();
     expect(screen.getByRole('button',{name:'保存'})).toBeDisabled();
   }
   fireEvent.click(screen.getByRole('button',{name:'取消'}));
@@ -236,5 +236,46 @@ it('matches default-port wss latency, mixed-case 1.0.2 relay rules, and wss/user
   await waitFor(()=>expect(commit).toHaveBeenCalledTimes(1));
   expect(commit.mock.calls[0][0]).toMatchObject({
     easytier_server_relay_rules: { [seed]: false, [normWss]: true },
+  });
+});
+
+it('validates TCP/WSS relay availability before saving tcp_ws_only and saves Force-Relay', async () => {
+  const udpRelay = 'udp://udp-only.example:11010';
+  const wssRelay = 'wss://relay.example:443';
+  const commit = vi.fn(async (_patch: Record<string, unknown>) => {});
+  useWorkbenchStore.setState({
+    hostConfig: {
+      easytier_peers: udpRelay,
+      easytier_server_relay_rules: { [udpRelay]: true },
+    },
+    validateBootstrapUris: async raw => validateEasyTierUrisLocal(raw),
+    commitScopedConfigPatch: commit,
+  });
+  const form = render(<JoinMeshNetworkModal open {...props} initialPeers={udpRelay} />);
+  fireEvent.click(screen.getByRole('switch', { name: '仅使用 TCP / WSS' }));
+  expect(screen.getByRole('alert')).toHaveTextContent('tcp://、ws:// 或 wss://');
+  expect(screen.getByRole('button', { name: '加入组网' })).toBeDisabled();
+  form.unmount();
+
+  useWorkbenchStore.setState({
+    hostConfig: {
+      easytier_peers: wssRelay,
+      easytier_server_relay_rules: { [wssRelay]: true },
+    },
+    validateBootstrapUris: async raw => validateEasyTierUrisLocal(raw),
+    commitScopedConfigPatch: commit,
+  });
+  render(<JoinMeshNetworkModal open {...props} initialPeers={wssRelay} />);
+  fireEvent.change(screen.getByLabelText('传输策略'), { target: { value: 'force_relay' } });
+  fireEvent.click(screen.getByRole('switch', { name: '仅使用 TCP / WSS' }));
+  expect(screen.getByRole('button', { name: '加入组网' })).toBeEnabled();
+  fireEvent.click(screen.getByRole('button', { name: '加入组网' }));
+  await waitFor(() => expect(commit).toHaveBeenCalledTimes(1));
+  expect(commit.mock.calls[0][0]).toMatchObject({
+    easytier_transport_policy: 'force_relay',
+    easytier_relay_transport_mode: 'tcp_ws_only',
+    easytier_need_p2p: false,
+    easytier_sym_hole_punching: false,
+    easytier_p2p_only: false,
   });
 });

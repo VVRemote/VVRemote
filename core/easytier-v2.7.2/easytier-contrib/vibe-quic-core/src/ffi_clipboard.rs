@@ -4,8 +4,16 @@ use std::ffi::{CStr, CString, c_char};
 use std::ptr;
 use std::sync::Arc;
 
-use crate::clipboard_sync::{ClipboardIo, ClipboardPayload, MAX_IMAGE_PNG_BYTES, MAX_TEXT_BYTES};
-use crate::{ffi_block_on, ffi_catch, get_client, get_server, string_to_c_ptr};
+use crate::client::VibeQuicClient;
+use crate::clipboard_sync::{
+    ClipboardFailure, ClipboardIo, ClipboardPayload, MAX_IMAGE_PNG_BYTES, MAX_TEXT_BYTES,
+    valid_text,
+};
+use crate::controller_route::ControllerRoute;
+use crate::crypto_pair::hex_decode_32;
+use crate::ffi_types::cstr_to_string_strict_utf8;
+use crate::phys_dns::resolve_host_bypassing_fake_ip;
+use crate::{IDENTITIES, ffi_block_on, ffi_catch, get_client, get_server, string_to_c_ptr};
 
 type ReadClipboard = unsafe extern "C" fn(*mut u8, usize, i32) -> isize;
 type WriteClipboard = unsafe extern "C" fn(*const u8, usize) -> i32;
@@ -145,6 +153,62 @@ pub extern "C" fn vibe_client_clipboard_subscribe(handle: u64, enable: i32) -> i
             return 0;
         }
         ffi_block_on(client.start_clipboard_feed()).map_or(-1, |_| 0)
+    })
+}
+
+/// Explicit, pinned, non-evicting clipboard request. Only a failure before
+/// sending (-1) permits another route. Never retry an unacknowledged write.
+/// # Safety
+/// Inputs are NUL-terminated UTF-8. A null text requests a read. out_text
+/// must point to writable storage. Free a returned value with vibe_free_string.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn vibe_clipboard_transfer_once(
+    address: *const c_char,
+    client_identity_handle: u64,
+    pinned_server_ed25519_hex: *const c_char,
+    text: *const c_char,
+    out_text: *mut *mut c_char,
+) -> i32 {
+    ffi_catch!(-2, || {
+        if out_text.is_null() {
+            return -2;
+        }
+        unsafe { *out_text = ptr::null_mut() };
+        let Some(target) = cstr_to_string_strict_utf8(address) else {
+            return -2;
+        };
+        let Some(id) = IDENTITIES.get(&client_identity_handle).map(|v| v.clone()) else {
+            return -2;
+        };
+        let Some(peer) = cstr_to_string_strict_utf8(pinned_server_ed25519_hex)
+            .and_then(|s| hex_decode_32(&s).ok())
+        else {
+            return -2;
+        };
+        let write = cstr_to_string_strict_utf8(text);
+        if !text.is_null() && !write.as_deref().is_some_and(valid_text) {
+            return -2;
+        }
+        let Ok(addresses) = resolve_host_bypassing_fake_ip(&target, None) else {
+            return -1;
+        };
+        for addr in addresses {
+            let result = ffi_block_on(VibeQuicClient::transfer_clipboard_checked(
+                addr,
+                &id,
+                peer,
+                ControllerRoute::System,
+                write.as_deref(),
+            ));
+            match result {
+                Err(ClipboardFailure::Connect(_)) => continue,
+                Err(ClipboardFailure::Request(_)) => return -2,
+                Ok(Some(value)) => unsafe { *out_text = string_to_c_ptr(&value) },
+                Ok(None) => {}
+            }
+            return 0;
+        }
+        -1
     })
 }
 

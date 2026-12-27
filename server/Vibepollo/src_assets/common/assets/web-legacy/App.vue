@@ -6,6 +6,7 @@
           <n-message-provider>
             <div class="min-h-screen flex flex-col bg-light dark:bg-dark text-dark dark:text-light">
               <header
+                ref="appHeader"
                 class="sticky top-0 z-30 h-14 flex items-center gap-4 px-4 border-b border-dark/10 dark:border-light/10 bg-light/70 dark:bg-dark/60 backdrop-blur supports-[backdrop-filter]:bg-light/40 supports-[backdrop-filter]:dark:bg-dark/40"
               >
                 <div class="flex items-center gap-3 min-w-0">
@@ -66,6 +67,25 @@
                   <ThemeToggle compact />
                 </div>
               </header>
+
+              <div
+                role="region"
+                :aria-label="$t('navbar.classic_deprecation_label')"
+                class="border-b border-amber-500/30 bg-amber-500/10 px-4 py-2 text-xs text-dark dark:text-light"
+              >
+                <div class="mx-auto flex flex-wrap items-center justify-between gap-2 max-w-7xl">
+                  <p class="m-0 leading-snug">
+                    {{ $t('navbar.classic_deprecation_notice') }}
+                  </p>
+                  <a
+                    href="/"
+                    class="inline-flex items-center gap-1.5 rounded px-2.5 py-1 font-semibold text-primary underline underline-offset-2 hover:bg-primary/10 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary"
+                  >
+                    <i class="fas fa-arrow-left" aria-hidden="true" />
+                    <span>{{ $t('navbar.switch_to_default_ui') }}</span>
+                  </a>
+                </div>
+              </div>
 
               <!-- Content: single shared container around RouterView; width via route meta -->
               <main class="flex-1 overflow-auto">
@@ -151,10 +171,13 @@ import { useAuthStore } from './stores/auth';
 import { useConfigStore } from '@/stores/config';
 import { storeToRefs } from 'pinia';
 import { useConnectivityStore } from '@/stores/connectivity';
+import { useLegacyScrollPaddingOverlay } from '@/composables/useLegacyScrollPaddingOverlay';
 
 // Sync Naive theme to existing dark mode class and pick colors from CSS vars
 const isDark = useDarkModeClassRef();
 const naiveOverrides = useNaiveThemeOverrides();
+const appHeader = ref<HTMLElement | null>(null);
+useLegacyScrollPaddingOverlay(appHeader, { edge: 'top', stack: true });
 
 const route = useRoute();
 const router = useRouter();

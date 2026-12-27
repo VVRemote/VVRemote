@@ -870,8 +870,8 @@ pub(crate) fn ensure_physical_stun_target_allowed(target: SocketAddr) -> Result<
 
 type ClientPunchSecretEntry = (Option<SocketAddr>, [u8; 32], [u8; 32]);
 
-static CLIENT_PAIRED_PUNCH_SECRETS: once_cell::sync::Lazy<RwLock<Vec<ClientPunchSecretEntry>>> =
-    once_cell::sync::Lazy::new(|| RwLock::new(Vec::new()));
+static CLIENT_PAIRED_PUNCH_SECRETS: std::sync::LazyLock<RwLock<Vec<ClientPunchSecretEntry>>> =
+    std::sync::LazyLock::new(|| RwLock::new(Vec::new()));
 
 /// Records a client-side non-public `32 B` `pair_punch_secret` (exporter or Curve25519 static ECDH)
 /// associated with `host_ed25519` and optional `server_addr` so `probe_stun_binding_sync` authenticates

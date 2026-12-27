@@ -2,7 +2,7 @@
  * @file src/vsp_virtual_display_lifecycle.h
  * @brief Clean-room C++23 Per-Client Deterministic Ed25519 `SudoVDA` Display Identity,
  *        Host Speaker Auto-Mute, and Dual-Disconnect (`0 ms` Graceful vs `300 s` Unexpected-Drop
- *        Grace Hold) State Machine (< 390 lines).
+ *        Grace Hold) State Machine.
  *
  * Architectural Contract:
  *  1. **Deterministic Per-Client `SudoVDA` Identity (`SHA-256("vsp1-sudovda-ed25519-v1:" || pubkey_hex)`)**:
@@ -17,9 +17,8 @@
  *  3. **Dual Disconnect Policy**:
  *     - **Graceful `CLIENT_TEARDOWN`**: `0 ms` immediate virtual-display release + speaker unmute +
  *       privacy curtain dismissal.
- *     - **Unexpected Drop (cellular handoff / NAT tunnel loss)**: `0 ms` immediate privacy-curtain
- *       dismissal (never leaves the local monitor blacked out!) + speaker unmute, while **retaining the
- *       virtual display for `kDefaultVddDisconnectGraceSec = 300` (`5 min`)**. If the same Ed25519 client
+ *     - **Unexpected Drop (cellular handoff / NAT tunnel loss)**: a working virtual display and its curtain are held
+ *       for `kDefaultVddDisconnectGraceSec = 300` (`5 min`). If the same Ed25519 client
  *       reconnects within the grace window, the session seamlessly rebinds the retained display without
  *       triggering a Windows monitor unplug/replug storm or scattering open desktop windows.
  */
@@ -134,6 +133,15 @@ namespace vibe::vdd {
     UnexpectedDisconnectGraceHold = 2,
   };
 
+  // Passed by value between the control pump and the thread that owns CCD.
+  // An expired display must be detached even if the same key immediately
+  // starts a fresh session before the media thread sees the intermediate Idle.
+  struct DisplayLease {
+    SudoVdaGuid guid {};
+    uint64_t generation = 0;
+    bool operator==(const DisplayLease &) const = default;
+  };
+
   enum class VddConnectOutcome : uint8_t {
     InvalidEd25519Key = 0,
     RejectedSelfLoopback = 1,
@@ -201,10 +209,32 @@ namespace vibe::vdd {
     void configure_policy(uint32_t disconnect_grace_sec, bool auto_mute_host_speakers) noexcept {
       std::lock_guard<std::mutex> lk(mutex_);
       grace_sec_ = policy::clamp_vdd_disconnect_grace_sec(static_cast<int>(disconnect_grace_sec));
+      if (phase_ == VddSessionPhase::UnexpectedDisconnectGraceHold && !privacy_screen_locked_) {
+        grace_deadline_us_ = disconnected_at_us_ + static_cast<uint64_t>(grace_sec_) * 1'000'000ULL;
+        if (!grace_sec_) (void)expire_grace_if_due_locked(disconnected_at_us_);
+      }
       auto_mute_speakers_ = auto_mute_host_speakers;
       if (!auto_mute_speakers_ && speakers_muted_) {
         set_speakers_muted_locked(false);
       }
+    }
+
+    [[nodiscard]] std::optional<DisplayLease> display_lease() const noexcept {
+      std::lock_guard<std::mutex> lk(mutex_);
+      if (!current_id_) return std::nullopt;
+      return DisplayLease {current_id_->client_guid, generation_};
+    }
+
+    // The media thread reports actual driver attachment. A launch request,
+    // physical fallback or abandoned startup is not a reusable virtual desktop.
+    bool report_display(DisplayLease lease, bool attached, bool started) noexcept {
+      std::lock_guard<std::mutex> lk(mutex_);
+      if (!current_id_ || generation_ != lease.generation || current_id_->client_guid != lease.guid ||
+          phase_ != VddSessionPhase::ActiveStreaming) return false;
+      display_allocated_ = attached;
+      if (!attached) display_started_ = false;
+      else if (started) display_started_ = true;
+      return true;
     }
 
     /**
@@ -249,7 +279,7 @@ namespace vibe::vdd {
         current_id_.has_value() &&
         (current_id_->ed25519_pubkey_hex_lower == id_opt->ed25519_pubkey_hex_lower);
 
-      if (!same_held_client && display_allocated_ && current_id_.has_value()) {
+      if (!same_held_client && current_id_.has_value()) {
         release_display_locked(/*was_grace_expiry=*/false);
       }
 
@@ -263,7 +293,10 @@ namespace vibe::vdd {
           hooks_.on_acquire_or_rebind(*current_id_, /*is_seamless_rebind=*/true);
         }
       } else {
-        display_allocated_ = true;
+        ++generation_;
+        // Only synchronous test/embedded drivers own a display at this point.
+        // The desktop daemon reports the result of HostSessionDisplay::configure.
+        display_started_ = display_allocated_ = bool(hooks_.on_acquire_or_rebind);
         if (hooks_.on_acquire_or_rebind) {
           hooks_.on_acquire_or_rebind(*current_id_, /*is_seamless_rebind=*/false);
         }
@@ -290,7 +323,7 @@ namespace vibe::vdd {
       set_speakers_muted_locked(false);
 
       if (privacy_screen_locked_) {
-        if (display_allocated_) {
+        if (current_id_) {
           phase_ = VddSessionPhase::UnexpectedDisconnectGraceHold;
           grace_deadline_us_ = UINT64_MAX;
         }
@@ -304,22 +337,22 @@ namespace vibe::vdd {
         if (hooks_.on_force_dismiss_privacy_curtain) {
           hooks_.on_force_dismiss_privacy_curtain();
         }
-        phase_ = VddSessionPhase::Idle;
-        grace_deadline_us_ = 0ULL;
+        release_display_locked(false);
         return;
       }
 
-      if (graceful_teardown || grace_sec_ == 0U) {
+      if (graceful_teardown || grace_sec_ == 0U || !display_started_) {
         if (hooks_.on_force_dismiss_privacy_curtain) {
           hooks_.on_force_dismiss_privacy_curtain();
         }
-        ++graceful_instant_releases_;
+        if (graceful_teardown) ++graceful_instant_releases_;
         release_display_locked(/*was_grace_expiry=*/false);
         return;
       }
 
       if (phase_ == VddSessionPhase::ActiveStreaming) {
         phase_ = VddSessionPhase::UnexpectedDisconnectGraceHold;
+        disconnected_at_us_ = now_us;
         grace_deadline_us_ = now_us + static_cast<uint64_t>(grace_sec_) * 1'000'000ULL;
         ++grace_hold_entries_;
         if (hooks_.on_enter_grace_hold_privacy_curtain) {
@@ -384,8 +417,8 @@ namespace vibe::vdd {
     }
 
     void release_display_locked(bool was_grace_expiry) noexcept {
-      const auto released_id = current_id_;
-      display_allocated_ = false;
+      const auto released_id = display_allocated_ ? current_id_ : std::nullopt;
+      display_started_ = display_allocated_ = false;
       phase_ = VddSessionPhase::Idle;
       grace_deadline_us_ = 0ULL;
       current_id_.reset();
@@ -395,7 +428,9 @@ namespace vibe::vdd {
     }
 
     void set_speakers_muted_locked(bool muted) noexcept {
-      if (speakers_muted_ == muted) {
+      // Desktop audio is owned by HostAudioStreamer, with its own negotiated
+      // controller/host/both policy. Do not invent an endpoint mute here.
+      if (speakers_muted_ == muted || !hooks_.on_set_host_speakers_muted) {
         return;
       }
       speakers_muted_ = muted;
@@ -408,6 +443,9 @@ namespace vibe::vdd {
     VddDriverHooks hooks_ {};
     VddSessionPhase phase_ = VddSessionPhase::Idle;
     bool display_allocated_ = false;
+    bool display_started_ = false;
+    uint64_t generation_ = 0;
+    uint64_t disconnected_at_us_ = 0;
     bool privacy_screen_locked_ = false;
     bool speakers_muted_ = false;
     bool auto_mute_speakers_ = policy::kDefaultVspAutoMuteHostSpeakers;

@@ -17,4 +17,22 @@
     <string name="vibe_decoder_start_timeout">视频解码器启动超时，请重新连接。</string>
     <string name="vibe_first_video_timeout">会话已建立，但未收到完整视频帧。请检查被控端显示与采集状态后重试。</string>
     <string name="vibe_display_timeout">已收到视频数据，但首帧未能显示。请重新连接或换用其他编码格式。</string>
+    <string name="stream_recovery_reconnect">重新连接</string>
+    <string name="stream_recovery_close">关闭</string>
+    <string name="stream_recovery_technical_details">技术详情</string>
+    <string name="stream_recovery_copy_details">复制详情</string>
+    <string name="stream_recovery_details_copied">已复制诊断信息</string>
+    <string name="stream_recovery_stage_generic_summary">未能启动串流。请确认电脑已开机且网络可达，然后重试连接。</string>
+    <string name="stream_recovery_stage_timeout_summary">启动串流时连接超时。请确认电脑在线且网络畅通，然后重试连接。</string>
+    <string name="stream_recovery_stage_permission_summary">当前设备无权在被控端启动此会话。请检查被控端权限或重新配对。</string>
+    <string name="stream_recovery_stage_ports_summary">无法通过所需网络端口连接被控端。请检查防火墙或组网设置后重试。</string>
+    <string name="stream_recovery_stage_video_summary">当前设备未能初始化视频播放。请重试连接，或在设置中切换视频编码格式。</string>
+    <string name="stream_recovery_diag_stage_format" formatted="true">阶段：%1$s</string>
+    <string name="stream_recovery_diag_error_code_format" formatted="true">错误码：%1$s</string>
+    <string name="stream_recovery_diag_ports_format" formatted="true">端口：\n%1$s</string>
+    <string name="empty_lobby_timeout_title">暂未发现电脑</string>
+    <string name="empty_lobby_timeout_body">请确认电脑在同一网络中，且已运行 VV远程。也可以手动添加电脑、扫码配对或配置组网。</string>
+    <string name="empty_lobby_action_add_computer">添加电脑</string>
+    <string name="empty_lobby_action_mesh_setup">配置组网</string>
+    <string name="empty_lobby_action_search_again">重新搜索</string>
 </resources>

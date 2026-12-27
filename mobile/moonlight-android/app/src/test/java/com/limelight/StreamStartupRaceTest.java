@@ -120,7 +120,7 @@ public class StreamStartupRaceTest {
             assertEquals(stream.getString(R.string.vibe_launch_failed),
                     failure.<android.widget.TextView>findViewById(android.R.id.message).getText().toString());
             assertFalse(stream.connecting);
-            failure.<android.widget.Button>findViewById(android.R.id.button1).performClick();
+            failure.<android.widget.Button>findViewById(android.R.id.button2).performClick();
             ShadowLooper.idleMainLooper();
             assertTrue(stream.isFinishing());
         } finally {

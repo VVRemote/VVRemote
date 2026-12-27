@@ -3,11 +3,10 @@
 
 use std::ffi::{c_char, c_int};
 use std::ptr;
-use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::{Arc, LazyLock};
 
 use dashmap::DashMap;
-use once_cell::sync::Lazy;
 use quinn::Connection;
 use serde_json::json;
 
@@ -29,10 +28,14 @@ use crate::{
 };
 use prost::Message;
 
-static FILE_SESSIONS: Lazy<DashMap<u64, Arc<StandaloneFileSession>>> = Lazy::new(DashMap::new);
-static ACTIVE_FILE_STREAMS: Lazy<
+#[path = "connect_candidates.rs"]
+mod candidates;
+
+static FILE_SESSIONS: LazyLock<DashMap<u64, Arc<StandaloneFileSession>>> =
+    LazyLock::new(DashMap::new);
+static ACTIVE_FILE_STREAMS: LazyLock<
     DashMap<u64, (bool, tokio::sync::Mutex<ActiveClientFileStream>)>,
-> = Lazy::new(DashMap::new);
+> = LazyLock::new(DashMap::new);
 static NEXT_FILE_STREAM_ID: AtomicU64 = AtomicU64::new(1);
 
 pub const FFI_ERR_GENERIC: i64 = -1;
@@ -102,27 +105,6 @@ pub extern "C" fn vibe_server_pop_file_notice_json(server_handle: u64) -> *mut c
         serde_json::to_string(&notice)
             .ok()
             .map_or(ptr::null_mut(), |s| string_to_c_ptr(&s))
-    })
-}
-
-/// Emits a `HostFileNotice` into `server_handle` (e.g. from legacy desktop uni-stream chunks).
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn vibe_server_emit_file_notice_json(
-    server_handle: u64,
-    utf8_notice_json: *const c_char,
-) -> c_int {
-    ffi_catch!(-1, || {
-        let Some(srv) = get_server(server_handle) else {
-            return -1;
-        };
-        let Some(raw) = cstr_to_string(utf8_notice_json) else {
-            return -1;
-        };
-        let Ok(notice) = serde_json::from_str::<crate::file_transfer::HostFileNotice>(&raw) else {
-            return -1;
-        };
-        srv.state.file_hub.push_notice(notice);
-        0
     })
 }
 
@@ -214,11 +196,12 @@ pub unsafe extern "C" fn vibe_client_enqueue_upload_path(
         let Some(raw) = cstr_to_string(utf8_local_path) else {
             return -1;
         };
-        let trimmed = raw.trim();
-        if trimmed.is_empty() {
+        if raw.trim().is_empty() {
             return -1;
         }
-        let local_path = std::path::PathBuf::from(trimmed);
+        // A native picker can return a Unix filename ending in whitespace.
+        // Trimming it could select a different file than the user approved.
+        let local_path = std::path::PathBuf::from(raw);
         let conn = client.connection.clone();
         let pacing = client.pacing_handle.clone();
         vibe_runtime().spawn(async move {
@@ -264,7 +247,12 @@ pub unsafe extern "C" fn vibe_file_session_connect(
         else {
             return 0;
         };
-        let addrs = match resolve_host_bypassing_fake_ip(&target, None) {
+        let Ok(route) = ControllerRoute::current() else { return 0; };
+        let iface = match route {
+            ControllerRoute::Direct { interface_index } => Some(interface_index),
+            _ => None,
+        };
+        let addrs = match resolve_host_bypassing_fake_ip(&target, iface) {
             Ok(v) if !v.is_empty() => v,
             _ => match target.parse::<std::net::SocketAddr>() {
                 Ok(a) => vec![a],
@@ -274,8 +262,10 @@ pub unsafe extern "C" fn vibe_file_session_connect(
         let session = match ffi_block_on(async {
             let mut last_err = String::new();
             for addr in addrs {
-                match StandaloneFileSession::connect(addr, &cid, ed_pub, ControllerRoute::System).await {
+                match StandaloneFileSession::connect(addr, &cid, ed_pub, route).await {
                     Ok(s) => return Ok(s),
+                    Err(e) if crate::ffi_abr::is_connect_error_security_rejection(&e)
+                        || crate::ffi_abr::is_connect_error_self_loopback(&e) => return Err(e),
                     Err(e) => last_err = e,
                 }
             }
@@ -287,6 +277,24 @@ pub unsafe extern "C" fn vibe_file_session_connect(
         let h = NEXT_HANDLE_ID.fetch_add(1, Ordering::Relaxed);
         FILE_SESSIONS.insert(h, Arc::new(session));
         h
+    })
+}
+
+/// A healthy file connection is not permission to issue another request.
+/// Each stream still passes the host's current grant check.
+#[unsafe(no_mangle)]
+pub extern "C" fn vibe_file_session_state(handle: u64) -> i32 {
+    ffi_catch!(0, || {
+        let Some(s) = FILE_SESSIONS.get(&handle) else { return 0 };
+        match s.connection.close_reason() {
+            None => 1,
+            Some(quinn::ConnectionError::ApplicationClosed(close)) => match close.error_code.into_inner() {
+                401 | 403 => -403,
+                409 => -409,
+                _ => 0,
+            },
+            Some(_) => 0,
+        }
     })
 }
 
@@ -315,6 +323,44 @@ pub unsafe extern "C" fn vibe_client_download_item_json(
             Ok(path) => json!({"ok":true, "saved":path}),
             Err(e) => json!({"ok":false,"error":e}),
         };
+        string_to_c_ptr(&reply.to_string())
+    })
+}
+
+/// Synchronous worker-only transfer. The callback is borrowed for the
+/// duration of this call, including all asynchronous disk and stream waits.
+/// # Safety
+/// Paths are UTF-8 C strings. The callback must be thread safe and must not
+/// throw. Its context must remain valid until this function returns.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn vibe_client_transfer_item_json(
+    handle: u64, local: *const c_char, remote: *const c_char, upload: c_int, folder: c_int,
+    notify: Option<extern "C" fn(usize, u64, u64) -> i32>, context: usize,
+) -> *mut c_char {
+    ffi_catch!(ptr::null_mut(), || {
+        let Some(client) = get_client(handle) else { return ptr::null_mut() };
+        let (Some(local), Some(remote), Some(notify)) = (
+            crate::ffi_types::cstr_to_string_strict_utf8(local),
+            crate::ffi_types::cstr_to_string_strict_utf8(remote),
+            notify,
+        ) else { return ptr::null_mut() };
+        let local = std::path::PathBuf::from(local);
+        let report = |done, total| notify(context, done, total);
+        let result = if upload != 0 {
+            if !local.is_absolute() || remote.is_empty() || remote != remote.trim() {
+                return ptr::null_mut();
+            }
+            ffi_block_on(crate::file_transfer_batch::upload_with_progress(
+                &client.connection, client.pacing_handle.clone(), &local, &remote, &report,
+            )).map(|_| json!({"ok": true}))
+        } else {
+            ffi_block_on(crate::file_transfer_batch::download_with_progress(
+                &client.connection, client.pinned_server_ed25519, &remote, folder != 0, &local,
+                client.client_file_notices_q.clone(), &report,
+            )).map(|path| json!({"ok": true, "saved": path}))
+        };
+        let reply = result.unwrap_or_else(|error|
+            json!({"ok": false, "cancelled": error == crate::file_transfer::TRANSFER_CANCELLED}));
         string_to_c_ptr(&reply.to_string())
     })
 }

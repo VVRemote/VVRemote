@@ -48,13 +48,16 @@ namespace vibe::video {
   struct SpatialAxis {
     unsigned logical, extent, offset, content;
     bool reverse = false;
+    unsigned crop = 0; // output pixels skipped at the near edge during local zoom
+    bool linear = false; // presenter receives an ordinary, uncompressed image
     bool operator==(const SpatialAxis &) const noexcept = default;
 
     [[nodiscard]] unsigned size() const noexcept { return reverse ? extent : FixedAxis {logical}.coded(); }
     [[nodiscard]] bool valid() const noexcept {
-      const auto canvas = reverse ? extent : logical;
-      return logical >= 160 && logical <= 8192 && !(logical & 1) && extent && extent <= 16384 && content &&
-             content <= canvas && offset <= canvas - content;
+      if (logical < 160 || logical > 8192 || (logical & 1) || !extent || extent > 16384 || !content) return false;
+      if (!reverse) return !crop && !linear && content <= logical && offset <= logical - content;
+      if (content <= extent) return !crop && offset <= extent - content;
+      return !offset && content <= 16384 && crop <= content - extent;
     }
 
     // Two linearly filtered samples integrate up to four source pixels per
@@ -62,8 +65,9 @@ namespace vibe::video {
     [[nodiscard]] SpatialTap tap(unsigned i) const noexcept {
       const FixedAxis axis {logical};
       if (reverse) {
-        if (i < offset || i >= offset + content) return {};
-        const float u = float(axis.encode((i - offset + .5) * logical / content) / axis.coded());
+        if (i < offset || i + crop >= offset + content) return {};
+        const double t = (i + crop - offset + .5) / content;
+        const float u = float(linear ? t : axis.encode(t * logical) / axis.coded());
         return {u, u, 0, 1};
       }
       const double a = axis.expand(i), b = axis.expand(i + 1);

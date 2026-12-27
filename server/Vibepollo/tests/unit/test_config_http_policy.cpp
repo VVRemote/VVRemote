@@ -48,4 +48,64 @@ namespace confighttp::policy {
     EXPECT_EQ(make_web_ui_url("[2001:db8::154]", 47990, "/login"),
               "https://[2001:db8::154]:47990/login");
   }
+
+  TEST(ConfigHttpPolicyTest, ResolvesRootVueV2RoutesAndPreservesApiTokens) {
+    for (const auto path : {"/", "/settings", "/library", "/library/new", "/stats", "/stream", "/api-tokens"}) {
+      const auto decision = resolve_web_ui_route(path);
+      EXPECT_EQ(decision.action, WebUiRouteAction::ServeFile) << path;
+      EXPECT_EQ(decision.target, "index.html") << path;
+    }
+  }
+
+  TEST(ConfigHttpPolicyTest, RedirectsLegacyV2BookmarksToRootPaths) {
+    const auto root_no_slash = resolve_web_ui_route("/v2");
+    EXPECT_EQ(root_no_slash.action, WebUiRouteAction::RedirectFound);
+    EXPECT_EQ(root_no_slash.target, "/");
+
+    const auto root_slash = resolve_web_ui_route("/v2/");
+    EXPECT_EQ(root_slash.action, WebUiRouteAction::RedirectFound);
+    EXPECT_EQ(root_slash.target, "/");
+
+    const auto settings = resolve_web_ui_route("/v2/settings");
+    EXPECT_EQ(settings.action, WebUiRouteAction::RedirectFound);
+    EXPECT_EQ(settings.target, "/settings");
+
+    const auto settings_query = resolve_web_ui_route("/v2/settings", "category=display");
+    EXPECT_EQ(settings_query.action, WebUiRouteAction::RedirectFound);
+    EXPECT_EQ(settings_query.target, "/settings?category=display");
+
+    const auto v2_missing_asset = resolve_web_ui_route("/v2/assets/missing.js");
+    EXPECT_EQ(v2_missing_asset.action, WebUiRouteAction::NotFound);
+  }
+
+  TEST(ConfigHttpPolicyTest, RedirectsOnlyLocalBrowserBookmarks) {
+    for (const auto path : {"/v2//other", "/v2/\\other", "/v2/api/auth/status", "/v2/covers", "/v2/line\nbreak"}) {
+      EXPECT_EQ(resolve_web_ui_route(path).action, WebUiRouteAction::NotFound) << path;
+    }
+    EXPECT_EQ(resolve_web_ui_route("/v2/settings", "line\r\nbreak").action, WebUiRouteAction::NotFound);
+    EXPECT_EQ(resolve_web_ui_route("/v2/api-tokens").target, "/api-tokens");
+    EXPECT_EQ(resolve_web_ui_route("/clients", "sec=tokens").target, "/classic/clients?sec=tokens");
+    EXPECT_EQ(resolve_web_ui_route("/applications/").target, "/classic/applications/");
+    EXPECT_EQ(resolve_web_ui_route("/classic/api").action, WebUiRouteAction::NotFound);
+  }
+
+  TEST(ConfigHttpPolicyTest, ServesClassicFallbackRoutesAndRejectsMissingAssets) {
+    for (const auto path : {"/classic", "/classic/", "/classic/settings", "/classic/applications", "/classic/webrtc"}) {
+      const auto decision = resolve_web_ui_route(path);
+      EXPECT_EQ(decision.action, WebUiRouteAction::ServeFile) << path;
+      EXPECT_EQ(decision.target, "classic/index.html") << path;
+    }
+
+    for (const auto path : {"/classic/assets/missing.js", "/classic/images/missing.png", "/classic/file.txt"}) {
+      const auto decision = resolve_web_ui_route(path);
+      EXPECT_EQ(decision.action, WebUiRouteAction::NotFound) << path;
+    }
+  }
+
+  TEST(ConfigHttpPolicyTest, RejectsReservedNamespacesAndMissingExtensionedFiles) {
+    for (const auto path : {"/api", "/api/apps", "/assets", "/assets/missing.js", "/covers/1.png", "/images/missing.ico", "/missing.js"}) {
+      const auto decision = resolve_web_ui_route(path);
+      EXPECT_EQ(decision.action, WebUiRouteAction::NotFound) << path;
+    }
+  }
 }  // namespace confighttp::policy
