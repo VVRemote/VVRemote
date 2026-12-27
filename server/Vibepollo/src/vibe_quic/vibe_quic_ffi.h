@@ -358,6 +358,7 @@ extern "C" {
   int vibe_server_cursor_event(uint64_t server, uint64_t session, const int32_t *metadata,
                                const uint8_t *rgba, size_t length);
   ptrdiff_t vibe_client_take_cursor(uint64_t client, int32_t *metadata, uint8_t *rgba, size_t capacity);
+  int32_t vibe_client_wait_cursor(uint64_t client_handle, uint32_t timeout_ms);
   int64_t vibe_client_network_timing(uint64_t client);
   // Release returned strings with vibe_free_string. Full exports are bounded JSONL.
   char *vibe_client_network_debug_json(uint64_t client, uint8_t full);

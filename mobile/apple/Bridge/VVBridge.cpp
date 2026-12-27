@@ -155,6 +155,10 @@ int32_t vv_set_cursor_mode(uint64_t client, int32_t local) {
     return vibe_client_set_cursor_mode(client, local);
 }
 
+int32_t vv_wait_cursor(uint64_t client, uint32_t timeout_ms) {
+    return vibe_client_wait_cursor(client, timeout_ms);
+}
+
 ptrdiff_t vv_take_cursor(uint64_t client, VVCursorPacket *meta, uint8_t *rgba, size_t capacity) {
     if (!meta) return VIBE_ERR_EINVAL;
     int32_t raw[11]{};

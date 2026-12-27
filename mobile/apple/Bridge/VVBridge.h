@@ -87,6 +87,7 @@ typedef struct {
 } VVCursorPacket;
 
 int32_t vv_set_cursor_mode(uint64_t client, int32_t local);
+int32_t vv_wait_cursor(uint64_t client, uint32_t timeout_ms);
 ptrdiff_t vv_take_cursor(uint64_t client, VVCursorPacket *meta, uint8_t *rgba, size_t capacity);
 
 // Live E2E telemetry, route tier, stream quality, display scale, privacy, and experiments.

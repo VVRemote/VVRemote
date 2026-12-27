@@ -21,6 +21,7 @@ final class VVPlayback {
     private let feedback = DispatchQueue(label: "vv.ipad.feedback", qos: .userInitiated)
     private let sideband = DispatchQueue(label: "vv.ipad.sideband", qos: .utility)
     private let sidebandWake = DispatchSemaphore(value: 0)
+    private let cursorWake = DispatchSemaphore(value: 0)
     private let readers = DispatchGroup()
     private let clipboard = DispatchQueue(label: "vv.ipad.clipboard", qos: .utility)
     private let state = NSLock()
@@ -79,6 +80,9 @@ final class VVPlayback {
         DispatchQueue(label: "vv.ipad.audio", qos: .userInitiated).async(group: readers) { [self] in
             readAudio()
         }
+        DispatchQueue(label: "vv.ipad.cursor", qos: .userInteractive).async(group: readers) { [self] in
+            readCursor()
+        }
         sideband.async(group: readers) { [self] in pollSideband() }
         if clipboardSync {
             clipboard.async { [self] in
@@ -107,6 +111,7 @@ final class VVPlayback {
         }
         guard close else { completion?(); return }
         sidebandWake.signal()
+        cursorWake.signal()
         readers.notify(queue: feedback) { [self] in
             if micRequested { (sink as? VVMediaPlayer)?.setMicUplink(enabled: false, onFrame: nil) }
             if clipboardSync { _ = vv_clipboard_subscribe(client, 0) }
@@ -247,49 +252,58 @@ final class VVPlayback {
         }
     }
 
-    private func pollSideband() {
+    private func readCursor() {
         let rgbaCap = 256 * 256 * 4
         let rgba = UnsafeMutablePointer<UInt8>.allocate(capacity: rgbaCap)
         defer { rgba.deallocate() }
+        while active {
+            guard state.withLock({ settings.localCursor }) else {
+                cursorWake.wait()
+                continue
+            }
+            let drained = drainCursor(rgba: rgba, capacity: rgbaCap)
+            guard active else { break }
+            if drained && state.withLock({ settings.localCursor }) {
+                if vv_wait_cursor(client, 250) < 0 { return }
+            }
+        }
+    }
+
+    private func pollSideband() {
         let downloadsDir = Self.downloadsDirectoryPath()
-        var tick = 0
         var nextMetrics: UInt64 = 0
 
         while active {
-            let localCursor = state.withLock { settings.localCursor }
-            let intervalMs = localCursor ? 16 : 200
-            if localCursor {
-                drainCursor(rgba: rgba, capacity: rgbaCap)
-            }
-            guard active else { break }
             let now = DispatchTime.now().uptimeNanoseconds
             if now >= nextMetrics {
                 publishLiveMetrics()
                 nextMetrics = now + 1_000_000_000
             }
-            tick &+= 1
-            if !localCursor || tick % 15 == 0 {
-                while active, let ptr = vv_client_pop_file_notice_json(client) {
-                    let notice = String(cString: ptr)
-                    vv_free_string(ptr)
-                    if active { onFileNotice?(notice) }
-                }
-                if active, !downloadsDir.isEmpty {
-                    _ = vv_client_poll_host_offers(client, downloadsDir)
-                }
+            while active, let ptr = vv_client_pop_file_notice_json(client) {
+                let notice = String(cString: ptr)
+                vv_free_string(ptr)
+                if active { onFileNotice?(notice) }
             }
-            if sidebandWake.wait(timeout: .now() + .milliseconds(intervalMs)) == .success && !active {
+            if active, !downloadsDir.isEmpty {
+                _ = vv_client_poll_host_offers(client, downloadsDir)
+            }
+            if sidebandWake.wait(timeout: .now() + .milliseconds(250)) == .success && !active {
                 break
             }
         }
     }
 
-    private func drainCursor(rgba: UnsafeMutablePointer<UInt8>, capacity: Int) {
+    @discardableResult
+    private func drainCursor(rgba: UnsafeMutablePointer<UInt8>, capacity: Int) -> Bool {
         var meta = VVCursorPacket()
         var latestUpdate: VVCursorUpdate?
+        var drained = false
         for _ in 0..<32 where active {
             let bytes = vv_take_cursor(client, &meta, rgba, capacity)
-            if bytes < 0 { break }
+            if bytes < 0 {
+                drained = true
+                break
+            }
             if (0...65535).contains(meta.x16) { cursorX = CGFloat(meta.x16) / 65535 }
             if (0...65535).contains(meta.y16) { cursorY = CGFloat(meta.y16) / 65535 }
             let width = Int(meta.width), height = Int(meta.height)
@@ -312,13 +326,18 @@ final class VVPlayback {
             )
         }
         if active, let latestUpdate { onCursor?(latestUpdate) }
+        return drained
     }
 
     var currentSettings: VVStreamSettings { state.withLock { settings } }
 
     func setCursorEnabled(_ enabled: Bool) {
-        state.withLock { settings.localCursor = enabled }
-        sidebandWake.signal()
+        let shouldWake = state.withLock { () -> Bool in
+            let changed = settings.localCursor != enabled
+            settings.localCursor = enabled
+            return changed && enabled
+        }
+        if shouldWake { cursorWake.signal() }
     }
 
     func setAcceptedExperiments(_ mask: UInt32) {
