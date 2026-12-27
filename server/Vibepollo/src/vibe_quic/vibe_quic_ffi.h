@@ -670,6 +670,12 @@ extern "C" {
   int32_t vibe_client_clipboard_subscribe(uint64_t client_handle, int32_t enable);
   // wait=0 is a one-time read. wait=1 blocks for an event until unsubscribed.
   char *vibe_client_receive_clipboard(uint64_t client_handle, int32_t wait);
+  // Standalone one-shot clipboard transfer (ALPN_VIBE_CLIPBOARD).
+  // utf8_write_text != NULL pushes text; NULL pulls text into *out_read_utf8 (free via vibe_free_string).
+  int32_t vibe_clipboard_transfer_once(
+    const char *server_addr_str, uint64_t client_identity_handle,
+    const char *pinned_server_ed25519_hex, const char *utf8_write_text, char **out_read_utf8
+  );
   int vibe_client_send_gamepad_state(
     uint64_t client_handle, uint8_t controller_id, uint32_t seq, uint32_t button_flags,
     uint8_t lt, uint8_t rt, int16_t lx, int16_t ly, int16_t rx, int16_t ry

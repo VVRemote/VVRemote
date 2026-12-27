@@ -135,11 +135,22 @@ int32_t vv_clipboard_subscribe(uint64_t client, int32_t enable);
 int32_t vv_send_clipboard(uint64_t client, const char *utf8_text);
 // Blocks on the subscribed feed. Disabling the feed or closing the client wakes the worker.
 char *vv_poll_clipboard(uint64_t client);
+// Explicit one-time read of the current host clipboard (wait=0).
+char *vv_pull_clipboard(uint64_t client);
+// Standalone one-shot clipboard push/pull without an active stream.
+int32_t vv_clipboard_push_once(uint64_t identity, const char *address, const char *host_key, const char *utf8_text);
+char *vv_clipboard_pull_once(uint64_t identity, const char *address, const char *host_key);
 
 uint64_t vv_file_connect(uint64_t identity, const char *address, const char *host_key);
 void vv_file_close(uint64_t file_session);
 char *vv_file_list_json(uint64_t handle, int32_t is_stream_client, const char *utf8_path);
+char *vv_file_walk_dir_json(uint64_t handle, int32_t is_stream_client, const char *utf8_spec);
 int32_t vv_file_mkdir(uint64_t handle, int32_t is_stream_client, const char *base_dir, const char *rel_dir);
+int64_t vv_file_transfer_open(uint64_t handle, int32_t is_stream_client, int32_t is_upload,
+                              const char *utf8_spec_json, int64_t expected_bytes,
+                              const char *utf8_expected_fp_hex, char **out_meta_json);
+int64_t vv_file_transfer_io(uint64_t stream_handle, uint8_t *buf, size_t len);
+char *vv_file_transfer_end(uint64_t stream_handle, int32_t commit, int32_t delete_remote_part);
 char *vv_client_download_json(uint64_t client, const char *remote_path, int32_t is_folder, const char *save_dir);
 int32_t vv_client_upload_path(uint64_t client, const char *local_path);
 char *vv_client_pop_file_notice_json(uint64_t client);

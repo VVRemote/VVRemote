@@ -61,16 +61,13 @@ extension VVSession {
         }
     }
 
-    func listRemoteDirectory(path: String, fallbackDevice: VVDevice? = nil) async throws -> VVRemoteDirectoryListing {
-        guard !path.utf8.contains(0) else { throw VVSessionError.unavailable }
+    private func withFileHandle<T>(
+        fallbackDevice: VVDevice?,
+        _ operation: @escaping (UInt64, Int32) throws -> T
+    ) async throws -> T {
         let client = activeClient
         return try await performFile(for: client) {
-            func read(_ handle: UInt64, streaming: Int32) throws -> VVRemoteDirectoryListing {
-                guard let ptr = vv_file_list_json(handle, streaming, path) else { throw VVSessionError.disconnected }
-                defer { vv_free_string(ptr) }
-                return try Self.parseDirectoryJSON(String(cString: ptr), requestedPath: path)
-            }
-            if let client { return try read(client, streaming: 1) }
+            if let client { return try operation(client, 1) }
             guard let fallbackDevice else { throw VVSessionError.disconnected }
             // The sheet may still hold an old device after unpairing or revocation.
             guard let stored = try VVKeychain.devices().first(where: { $0.id == fallbackDevice.id }),
@@ -82,16 +79,26 @@ extension VVSession {
                 let fs = vv_file_connect(id.handle, endpoint, stored.id)
                 guard fs != 0 else { continue }
                 defer { vv_file_close(fs) }
-                return try read(fs, streaming: 0)
+                return try operation(fs, 0)
             }
             throw VVSessionError.unreachable
         }
     }
 
-    func createRemoteFolder(baseDir: String, name: String) async -> Bool {
-        guard let client = activeClient, !baseDir.isEmpty, !baseDir.utf8.contains(0),
-              Self.isFolderName(name) else { return false }
-        return (try? await performFile(for: client) { vv_file_mkdir(client, 1, baseDir, name) }) == 0
+    func listRemoteDirectory(path: String, fallbackDevice: VVDevice? = nil) async throws -> VVRemoteDirectoryListing {
+        guard !path.utf8.contains(0) else { throw VVSessionError.unavailable }
+        return try await withFileHandle(fallbackDevice: fallbackDevice) { handle, isStream in
+            guard let ptr = vv_file_list_json(handle, isStream, path) else { throw VVSessionError.disconnected }
+            defer { vv_free_string(ptr) }
+            return try Self.parseDirectoryJSON(String(cString: ptr), requestedPath: path)
+        }
+    }
+
+    func createRemoteFolder(baseDir: String, name: String, fallbackDevice: VVDevice? = nil) async -> Bool {
+        guard !baseDir.isEmpty, !baseDir.utf8.contains(0), Self.isFolderName(name) else { return false }
+        return (try? await withFileHandle(fallbackDevice: fallbackDevice) { handle, isStream in
+            vv_file_mkdir(handle, isStream, baseDir, name)
+        }) == 0
     }
 
     static func isFolderName(_ name: String) -> Bool {
@@ -100,28 +107,47 @@ extension VVSession {
         !name.contains(":") && !name.utf8.contains(where: { $0 < 32 })
     }
 
-    func downloadRemoteItem(path: String, isDirectory: Bool) async throws -> String {
-        guard let client = activeClient else { throw VVSessionError.disconnected }
+    func downloadRemoteItem(
+        path: String,
+        isDirectory: Bool,
+        fallbackDevice: VVDevice? = nil,
+        cancelToken: VVTransferCancelToken? = nil,
+        onProgress: ((VVTransferProgress) -> Void)? = nil
+    ) async throws -> String {
         guard !path.isEmpty, !path.utf8.contains(0) else { throw VVSessionError.unavailable }
-        return try await performFile(for: client) {
+        return try await withFileHandle(fallbackDevice: fallbackDevice) { handle, isStream in
             let saveDir = VVPlayback.downloadsDirectoryPath()
             guard !saveDir.isEmpty else { throw VVSessionError.unavailable }
-            guard let ptr = vv_client_download_json(client, path, isDirectory ? 1 : 0, saveDir) else {
-                throw VVSessionError.disconnected
-            }
-            defer { vv_free_string(ptr) }
-            let raw = Data(String(cString: ptr).utf8)
-            guard let obj = try? JSONSerialization.jsonObject(with: raw) as? [String: Any],
-                  (obj["ok"] as? Bool) == true, let saved = obj["saved"] as? String,
-                  !saved.isEmpty, !saved.utf8.contains(0) else { throw VVSessionError.unavailable }
-            return saved
+            return try VVFileTransfer.runChunkedDownload(
+                handle: handle,
+                isStream: isStream,
+                remotePath: path,
+                isDirectory: isDirectory,
+                saveDir: saveDir,
+                cancelToken: cancelToken,
+                onProgress: onProgress
+            )
         }
     }
 
-    func uploadLocalFile(path: String) async -> Bool {
-        guard let client = activeClient, !path.isEmpty, !path.utf8.contains(0) else { return false }
-        // A successful enqueue is not a completed transfer. The caller retains its staged copy.
-        return (try? await performFile(for: client) { vv_client_upload_path(client, path) }) == 0
+    func uploadLocalItems(
+        stagedURLs: [URL],
+        remoteBaseDir: String,
+        fallbackDevice: VVDevice? = nil,
+        cancelToken: VVTransferCancelToken? = nil,
+        onProgress: ((VVTransferProgress) -> Void)? = nil
+    ) async throws -> Int {
+        guard !stagedURLs.isEmpty, !remoteBaseDir.utf8.contains(0) else { throw VVSessionError.unavailable }
+        return try await withFileHandle(fallbackDevice: fallbackDevice) { handle, isStream in
+            try VVFileTransfer.runChunkedUpload(
+                handle: handle,
+                isStream: isStream,
+                stagedURLs: stagedURLs,
+                remoteBaseDir: remoteBaseDir,
+                cancelToken: cancelToken,
+                onProgress: onProgress
+            )
+        }
     }
 
     static func parseDirectoryJSON(_ raw: String, requestedPath: String) throws -> VVRemoteDirectoryListing {

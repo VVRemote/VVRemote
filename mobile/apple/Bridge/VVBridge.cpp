@@ -279,6 +279,24 @@ char *vv_poll_clipboard(uint64_t client) {
     return vibe_client_receive_clipboard(client, 1);
 }
 
+char *vv_pull_clipboard(uint64_t client) {
+    return vibe_client_receive_clipboard(client, 0);
+}
+
+int32_t vv_clipboard_push_once(uint64_t identity, const char *address, const char *host_key, const char *utf8_text) {
+    if (!utf8_text || !*utf8_text) return -1;
+    return vibe_clipboard_transfer_once(address, identity, host_key, utf8_text, nullptr);
+}
+
+char *vv_clipboard_pull_once(uint64_t identity, const char *address, const char *host_key) {
+    char *out = nullptr;
+    if (vibe_clipboard_transfer_once(address, identity, host_key, nullptr, &out) != 0) {
+        if (out) vibe_free_string(out);
+        return nullptr;
+    }
+    return out;
+}
+
 uint64_t vv_file_connect(uint64_t identity, const char *address, const char *host_key) {
     return vibe_file_session_connect(address, identity, host_key);
 }
@@ -289,8 +307,27 @@ char *vv_file_list_json(uint64_t handle, int32_t is_stream_client, const char *u
     return vibe_file_list_dir_json(handle, is_stream_client, utf8_path);
 }
 
+char *vv_file_walk_dir_json(uint64_t handle, int32_t is_stream_client, const char *utf8_spec) {
+    return vibe_file_walk_dir_json(handle, is_stream_client, utf8_spec);
+}
+
 int32_t vv_file_mkdir(uint64_t handle, int32_t is_stream_client, const char *base_dir, const char *rel_dir) {
     return vibe_file_mkdir(handle, is_stream_client, base_dir, rel_dir);
+}
+
+int64_t vv_file_transfer_open(uint64_t handle, int32_t is_stream_client, int32_t is_upload,
+                              const char *utf8_spec_json, int64_t expected_bytes,
+                              const char *utf8_expected_fp_hex, char **out_meta_json) {
+    return vibe_file_transfer_open(handle, is_stream_client, is_upload, utf8_spec_json,
+                                   expected_bytes, utf8_expected_fp_hex, out_meta_json);
+}
+
+int64_t vv_file_transfer_io(uint64_t stream_handle, uint8_t *buf, size_t len) {
+    return vibe_file_transfer_io(stream_handle, buf, len);
+}
+
+char *vv_file_transfer_end(uint64_t stream_handle, int32_t commit, int32_t delete_remote_part) {
+    return vibe_file_transfer_end(stream_handle, commit, delete_remote_part);
 }
 
 char *vv_client_download_json(uint64_t client, const char *remote_path, int32_t is_folder, const char *save_dir) {

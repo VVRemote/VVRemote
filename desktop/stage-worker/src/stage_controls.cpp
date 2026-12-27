@@ -149,7 +149,7 @@ namespace vibe::stage {
     route_retries_ = 0;
     awaiting_ = false;
     remote_files_.reset();
-#if defined(_WIN32)
+#if defined(_WIN32) || defined(__APPLE__) || defined(__linux__)
     picker_.reset();
 #endif
     recovering_ = false;
@@ -284,7 +284,7 @@ namespace vibe::stage {
       scale(0,0);
     }
     if (client_ != 0U) files_.poll(client_, prefs_.download_dir);
-#if defined(_WIN32)
+#if defined(_WIN32) || defined(__APPLE__) || defined(__linux__)
     if (picker_.busy() && client_) {
       for (const auto &path:picker_.take())
         notice_=files_.enqueue_upload(client_,path.c_str()) ? ::vv::ui::drop_sent() : ::vv::ui::send_failed();
@@ -605,7 +605,7 @@ namespace vibe::stage {
   }
 
   void StageControls::transfer_options() {
-#if defined(_WIN32)
+#if defined(_WIN32) || defined(__APPLE__) || defined(__linux__)
     const float width=(ImGui::GetContentRegionAvail().x-ImGui::GetStyle().ItemSpacing.x)*.5f;
     ImGui::BeginDisabled(picker_.busy());
     if (ImGui::Button(::vv::ui::send_files(),{width,0})) ImGui::OpenPopup("##pick_upload");

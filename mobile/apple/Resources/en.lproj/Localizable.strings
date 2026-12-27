@@ -203,3 +203,13 @@
 "keyboard.main" = "Main keys";
 "keyboard.numbers" = "Numpad and navigation";
 "keyboard.combo" = "Combine keys";
+"stream.pullClipboard" = "Get Clipboard from Computer";
+"devices.pushClipboard" = "Send Clipboard";
+"devices.pullClipboard" = "Get Clipboard";
+"clipboard.pushed" = "Clipboard sent to computer.";
+"clipboard.pulled" = "Copied text from computer.";
+"clipboard.failed" = "Clipboard transfer failed.";
+"files.uploadComplete" = "Upload complete.";
+"files.cancelled" = "Transfer cancelled.";
+"files.uploading" = "Uploading…";
+"files.downloading" = "Downloading…";

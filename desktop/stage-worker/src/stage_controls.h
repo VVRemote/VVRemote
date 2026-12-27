@@ -25,7 +25,7 @@ namespace vibe::stage {
     StagePreferences prefs_;
     StageClipboard clipboard_;
     StageFileBridge files_;
-#if defined(_WIN32)
+#if defined(_WIN32) || defined(__APPLE__) || defined(__linux__)
     StageFilePicker picker_;
 #endif
     StageRemoteFiles remote_files_;

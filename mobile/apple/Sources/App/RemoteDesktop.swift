@@ -279,8 +279,17 @@ struct RemoteDesktop: View {
         Divider()
         liveControls
         Toggle("stream.hud", isOn: options.binding(.hud, false))
+        Toggle("settings.clipboardSync", isOn: Binding(
+            get: { connection.liveClipboardSync },
+            set: { connection.setLiveClipboardSync($0, options: options) }
+        ))
         Button("stream.pushClipboard", systemImage: "doc.on.clipboard") { connection.pushLocalClipboard(); controls = false }
             .frame(minHeight: 44)
+        Button("stream.pullClipboard", systemImage: "arrow.down.doc") {
+            controls = false
+            Task { _ = await connection.pullRemoteClipboard() }
+        }
+        .frame(minHeight: 44)
     }
 
     private func tile(_ title: LocalizedStringKey, _ symbol: String, _ action: @escaping () -> Void) -> some View {

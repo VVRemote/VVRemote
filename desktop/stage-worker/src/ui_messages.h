@@ -314,6 +314,12 @@ VV_TRANSLATE(folder_progress, "正在接收文件夹…", "Receiving folder…")
 VV_TRANSLATE(open_this_folder, "打开此文件夹", "Open folder")
 VV_TRANSLATE(open_file, "打开文件", "Open file")
 VV_TRANSLATE(open_folder, "打开文件夹", "Show in folder")
+VV_TRANSLATE(new_folder, "新建文件夹", "New folder")
+VV_TRANSLATE(folder_name, "文件夹名称", "Folder name")
+VV_TRANSLATE(create, "创建", "Create")
+VV_TRANSLATE(creating_folder, "正在创建文件夹…", "Creating folder…")
+VV_TRANSLATE(transfer_cancelled, "传输已取消", "Transfer cancelled")
+VV_TRANSLATE(uploading, "正在发送文件…", "Uploading file…")
 #undef VV_TRANSLATE
 
 #if defined(_WIN32)

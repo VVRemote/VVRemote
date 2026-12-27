@@ -53,4 +53,64 @@ final class VVFileTests: XCTestCase {
             XCTAssertFalse(VVSession.isFolderName(name))
         }
     }
+
+    func testUploadSpecTargetsCurrentPathAndSanitizesRelativePaths() throws {
+        let json = try XCTUnwrap(VVFileTransfer.uploadSpecJSON(
+            baseDir: "D:\\Projects\\Demo",
+            relPath: "Folder/notes.txt",
+            batchId: 42,
+            batchIdx: 1,
+            batchTotal: 3,
+            batchDoneBytes: 512,
+            batchTotalBytes: 2048,
+            batchTitle: "Folder"
+        ))
+        let obj = try XCTUnwrap(JSONSerialization.jsonObject(with: Data(json.utf8)) as? [String: Any])
+        XCTAssertEqual(obj["base_dir"] as? String, "D:\\Projects\\Demo")
+        XCTAssertEqual(obj["rel_path"] as? String, "Folder/notes.txt")
+        XCTAssertEqual(obj["batch_total"] as? Int, 3)
+
+        XCTAssertEqual(VVFileTransfer.sanitizeRelativeComponents("Sub\\Leaf/file.txt"), ["Sub", "Leaf", "file.txt"])
+        XCTAssertNil(VVFileTransfer.sanitizeRelativeComponents("../escape.txt"))
+        XCTAssertNil(VVFileTransfer.sanitizeRelativeComponents("/abs/path"))
+        XCTAssertNil(VVFileTransfer.sanitizeRelativeComponents("C:/drive"))
+    }
+
+    func testTransferCancelTokenTransitionsCleanly() {
+        let token = VVTransferCancelToken()
+        XCTAssertFalse(token.isCancelled)
+        token.cancel()
+        XCTAssertTrue(token.isCancelled)
+    }
+
+    func testClipboardGuardSuppressesHostEchoAndBackgroundReads() {
+        var guardState = VVClipboardSyncGuard(initialChangeCount: 10)
+        // Host write updates changeCount to 11; same text must not echo back.
+        guardState.recordHostWrite("from-host", changeCountAfterWrite: 11)
+        XCTAssertNil(guardState.shouldPushLocalChange(
+            text: "from-host", changeCount: 11, isActive: true, liveSyncEnabled: true
+        ))
+        // Even if iOS bumps changeCount again with identical host text, suppress echo.
+        XCTAssertNil(guardState.shouldPushLocalChange(
+            text: "from-host", changeCount: 12, isActive: true, liveSyncEnabled: true
+        ))
+        // Backgrounded or live sync disabled must never push.
+        XCTAssertNil(guardState.shouldPushLocalChange(
+            text: "local-edit", changeCount: 13, isActive: false, liveSyncEnabled: true
+        ))
+        XCTAssertNil(guardState.shouldPushLocalChange(
+            text: "local-edit", changeCount: 13, isActive: true, liveSyncEnabled: false
+        ))
+        // Returning active with live sync enabled pushes the genuine local edit once.
+        XCTAssertEqual(
+            guardState.shouldPushLocalChange(
+                text: "local-edit", changeCount: 13, isActive: true, liveSyncEnabled: true
+            ),
+            "local-edit"
+        )
+        // Same changeCount does not re-send.
+        XCTAssertNil(guardState.shouldPushLocalChange(
+            text: "local-edit", changeCount: 13, isActive: true, liveSyncEnabled: true
+        ))
+    }
 }

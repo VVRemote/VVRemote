@@ -26,6 +26,9 @@ import UIKit
     private var ended = false
     private var idleDisabled: Bool?
     private var handoverToken: UUID?
+    private var clipboardObservers: [NSObjectProtocol] = []
+    private var clipboardGuard = VVClipboardSyncGuard()
+    @Published private(set) var liveClipboardSync = true
     let picture = VVPictureInPicture()
     @Published private(set) var observing = false
 
@@ -81,9 +84,16 @@ import UIKit
             self.metrics = m
         }
         session.onClipboard = { [weak self] text in
-            guard let self, !self.ended, clipboardSync, UIApplication.shared.applicationState == .active else { return }
+            guard let self, !self.ended, self.liveClipboardSync,
+                  UIApplication.shared.applicationState == .active else { return }
             UIPasteboard.general.string = text
+            self.clipboardGuard.recordHostWrite(text, changeCountAfterWrite: UIPasteboard.general.changeCount)
         }
+        liveClipboardSync = clipboardSync
+        if UIApplication.shared.applicationState == .active {
+            clipboardGuard.syncObservedChangeCount(UIPasteboard.general.changeCount)
+        }
+        installClipboardObservers()
         session.onFileNotice = { [weak self] raw in
             if let notice = try? JSONDecoder().decode(TransferResult.self, from: Data(raw.utf8)),
                notice.kind == 2 || notice.kind == 3 { self?.fileBanner = notice }
@@ -140,8 +150,66 @@ import UIKit
     }
 
     func pushLocalClipboard() {
-        guard ready, let text = UIPasteboard.general.string, !text.isEmpty else { return }
+        guard ready, UIApplication.shared.applicationState == .active,
+              let text = UIPasteboard.general.string, !text.isEmpty else { return }
+        clipboardGuard.syncObservedChangeCount(UIPasteboard.general.changeCount)
         session.sendClipboard(text)
+    }
+
+    func pullRemoteClipboard() async -> Bool {
+        guard ready, !ended, let text = await session.pullClipboard(), !ended else { return false }
+        guard UIApplication.shared.applicationState == .active else { return false }
+        UIPasteboard.general.string = text
+        clipboardGuard.recordHostWrite(text, changeCountAfterWrite: UIPasteboard.general.changeCount)
+        return true
+    }
+
+    func setLiveClipboardSync(_ enabled: Bool, options: VVDeviceOptions) {
+        guard !ended else { return }
+        liveClipboardSync = enabled
+        options.set(.clipboard, enabled)
+        if UIApplication.shared.applicationState == .active {
+            clipboardGuard.syncObservedChangeCount(UIPasteboard.general.changeCount)
+        }
+        session.setClipboardSync(enabled)
+    }
+
+    private func installClipboardObservers() {
+        removeClipboardObservers()
+        let center = NotificationCenter.default
+        let names: [Notification.Name] = [
+            UIPasteboard.changedNotification,
+            UIApplication.didBecomeActiveNotification,
+        ]
+        clipboardObservers = names.map { name in
+            center.addObserver(forName: name, object: nil, queue: .main) { [weak self] _ in
+                Task { @MainActor [weak self] in
+                    self?.syncLocalClipboardIfChanged()
+                }
+            }
+        }
+    }
+
+    private func removeClipboardObservers() {
+        let center = NotificationCenter.default
+        for token in clipboardObservers { center.removeObserver(token) }
+        clipboardObservers.removeAll()
+    }
+
+    private func syncLocalClipboardIfChanged() {
+        guard ready, !ended, liveClipboardSync,
+              UIApplication.shared.applicationState == .active else { return }
+        let changeCount = UIPasteboard.general.changeCount
+        guard changeCount != clipboardGuard.lastChangeCount else { return }
+        let text = UIPasteboard.general.string
+        if let payload = clipboardGuard.shouldPushLocalChange(
+            text: text,
+            changeCount: changeCount,
+            isActive: true,
+            liveSyncEnabled: liveClipboardSync
+        ) {
+            session.sendClipboard(payload)
+        }
     }
 
     private func restoreScale(options: VVDeviceOptions) async {
@@ -188,6 +256,7 @@ import UIKit
         fileBanner = nil
         if let handoverToken { VVNetworkLifecycle.shared.removeObserver(handoverToken) }
         handoverToken = nil
+        removeClipboardObservers()
         picture.stop()
         controllers.unbind()
         player.onRepair = nil

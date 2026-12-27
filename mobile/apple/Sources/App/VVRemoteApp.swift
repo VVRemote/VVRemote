@@ -43,6 +43,7 @@ private struct DeviceLobby: View {
     @State private var prefillName = ""
     @State private var showMesh = false
     @State private var wasInBackground = false
+    @State private var clipboardToast: String?
 
     private var unpairedLanHosts: [VVLanHost] {
         let pairedIDs = Set(store.devices.map { $0.id.lowercased() })
@@ -97,8 +98,22 @@ private struct DeviceLobby: View {
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
             .safeAreaInset(edge: .top, spacing: 0) {
-                if let candidate = opportunisticUpdate {
-                    updateBanner(candidate).padding(.horizontal, 24).padding(.top, 12)
+                VStack(spacing: 8) {
+                    if let candidate = opportunisticUpdate {
+                        updateBanner(candidate).padding(.horizontal, 24).padding(.top, 12)
+                    }
+                    if let toast = clipboardToast {
+                        HStack(spacing: 10) {
+                            Image(systemName: "doc.on.clipboard")
+                            Text(verbatim: toast).font(.footnote)
+                            Spacer()
+                            Button("action.close") { clipboardToast = nil }
+                                .buttonStyle(.bordered).controlSize(.small)
+                        }
+                        .padding(12)
+                        .background(Color(uiColor: .secondarySystemGroupedBackground), in: RoundedRectangle(cornerRadius: 14))
+                        .padding(.horizontal, 24)
+                    }
                 }
             }
             .background(Color(uiColor: .systemGroupedBackground))
@@ -260,6 +275,12 @@ private struct DeviceLobby: View {
                     }
                     Button("files.title", systemImage: "folder") { browsingFiles = device }
                         .disabled(device.requiresPairing)
+                    Button("devices.pushClipboard", systemImage: "doc.on.clipboard") {
+                        Task { await pushStandaloneClipboard(to: device) }
+                    }.disabled(device.requiresPairing)
+                    Button("devices.pullClipboard", systemImage: "arrow.down.doc") {
+                        Task { await pullStandaloneClipboard(from: device) }
+                    }.disabled(device.requiresPairing)
                     Button("devices.repair", systemImage: "link") {
                         repair = device
                         adding = true
@@ -323,5 +344,25 @@ private struct DeviceLobby: View {
         }
         .padding(20)
         .background(Color(uiColor: .secondarySystemGroupedBackground), in: RoundedRectangle(cornerRadius: 22))
+    }
+
+    @MainActor private func pushStandaloneClipboard(to device: VVDevice) async {
+        guard UIApplication.shared.applicationState == .active,
+              let text = UIPasteboard.general.string, !text.isEmpty else {
+            clipboardToast = VVAppLocale.string("clipboard.failed")
+            return
+        }
+        let ok = await store.session.pushClipboardStandalone(device: device, text: text)
+        clipboardToast = VVAppLocale.string(ok ? "clipboard.pushed" : "clipboard.failed")
+    }
+
+    @MainActor private func pullStandaloneClipboard(from device: VVDevice) async {
+        guard let text = await store.session.pullClipboardStandalone(device: device),
+              UIApplication.shared.applicationState == .active else {
+            clipboardToast = VVAppLocale.string("clipboard.failed")
+            return
+        }
+        UIPasteboard.general.string = text
+        clipboardToast = VVAppLocale.string("clipboard.pulled")
     }
 }

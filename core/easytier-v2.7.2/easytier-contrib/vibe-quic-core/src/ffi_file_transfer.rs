@@ -659,3 +659,135 @@ pub extern "C" fn vibe_file_transfer_end(
         result_str.map_or(ptr::null_mut(), |s| string_to_c_ptr(&s))
     })
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::ffi::{CStr, CString};
+    use std::fs;
+    use crate::crypto_pair::{VibeIdentity, hex_encode};
+    use crate::protocol::PERM_ALL_DEFAULT;
+    use crate::server::VibeQuicServer;
+    use crate::vibe_free_string;
+
+    #[test]
+    fn standalone_ffi_mkdir_targeted_upload_and_cancel_cleans_part() {
+        let tmp = std::env::temp_dir().join(format!(
+            "vsp_ffi_ft_test_{}",
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        let host_root = tmp.join("host_root");
+        fs::create_dir_all(&host_root).unwrap();
+
+        let server_id = VibeIdentity::generate("host-ft-ffi").unwrap();
+        let client_id = VibeIdentity::generate("ctrl-ft-ffi").unwrap();
+        let server_pub_hex = hex_encode(&server_id.ed25519_pubkey);
+
+        let (addr, _server) = ffi_block_on(async {
+            let srv = VibeQuicServer::bind(
+                "127.0.0.1:0".parse().unwrap(),
+                server_id,
+                crate::tests::build_test_bootstrap(),
+            )
+            .unwrap();
+            srv.authorize_ed25519_pubkey(client_id.ed25519_pubkey, PERM_ALL_DEFAULT);
+            srv.set_file_transfer_dir(Some(host_root.clone()));
+            let a = srv.local_addr();
+            (a, srv)
+        });
+
+        let id_handle = NEXT_HANDLE_ID.fetch_add(1, Ordering::Relaxed);
+        IDENTITIES.insert(id_handle, client_id);
+
+        let c_addr = CString::new(addr.to_string()).unwrap();
+        let c_key = CString::new(server_pub_hex).unwrap();
+        let fs_handle = unsafe {
+            vibe_file_session_connect(c_addr.as_ptr(), id_handle, c_key.as_ptr())
+        };
+        assert_ne!(fs_handle, 0);
+
+        // 1. Standalone mkdir into host_root
+        let c_base = CString::new(host_root.to_string_lossy().as_ref()).unwrap();
+        let c_sub = CString::new("TargetSub").unwrap();
+        assert_eq!(
+            unsafe { vibe_file_mkdir(fs_handle, 0, c_base.as_ptr(), c_sub.as_ptr()) },
+            0
+        );
+        let target_dir = host_root.join("TargetSub");
+        assert!(target_dir.is_dir());
+
+        // 2. Standalone chunked upload targeting currentPath (TargetSub)
+        let payload = b"chunked upload into target currentPath";
+        let upload_spec = json!({
+            "base_dir": target_dir.to_string_lossy(),
+            "rel_path": "hello.txt",
+        })
+        .to_string();
+        let c_spec = CString::new(upload_spec).unwrap();
+        let mut meta_ptr: *mut c_char = ptr::null_mut();
+        let sh = unsafe {
+            vibe_file_transfer_open(
+                fs_handle,
+                0,
+                1,
+                c_spec.as_ptr(),
+                payload.len() as i64,
+                ptr::null(),
+                &mut meta_ptr,
+            )
+        };
+        assert!(sh > 0);
+        if !meta_ptr.is_null() {
+            vibe_free_string(meta_ptr);
+        }
+        let mut buf = payload.to_vec();
+        let written = unsafe { vibe_file_transfer_io(sh as u64, buf.as_mut_ptr(), buf.len()) };
+        assert_eq!(written, payload.len() as i64);
+        let saved_ptr = vibe_file_transfer_end(sh as u64, 1, 0);
+        assert!(!saved_ptr.is_null());
+        let saved_path = unsafe { CStr::from_ptr(saved_ptr).to_str().unwrap().to_string() };
+        vibe_free_string(saved_ptr);
+        assert_eq!(fs::read(&saved_path).unwrap(), payload);
+        assert!(std::path::Path::new(&saved_path).starts_with(&target_dir));
+
+        // 3. User-initiated upload cancel with delete_remote_part = 1 cleans up .part file
+        let cancel_spec = json!({
+            "base_dir": target_dir.to_string_lossy(),
+            "rel_path": "aborted.bin",
+        })
+        .to_string();
+        let c_cancel_spec = CString::new(cancel_spec).unwrap();
+        let sh2 = unsafe {
+            vibe_file_transfer_open(
+                fs_handle,
+                0,
+                1,
+                c_cancel_spec.as_ptr(),
+                4096,
+                ptr::null(),
+                ptr::null_mut(),
+            )
+        };
+        assert!(sh2 > 0);
+        let mut partial = vec![0xABu8; 512];
+        assert_eq!(
+            unsafe { vibe_file_transfer_io(sh2 as u64, partial.as_mut_ptr(), partial.len()) },
+            512
+        );
+        let end_ptr = vibe_file_transfer_end(sh2 as u64, 0, 1);
+        assert!(end_ptr.is_null());
+        assert!(!target_dir.join("aborted.bin").exists());
+        let has_part = fs::read_dir(&target_dir)
+            .unwrap()
+            .filter_map(|e| e.ok())
+            .any(|e| e.file_name().to_string_lossy().contains(".part"));
+        assert!(!has_part, "Expected delete_remote_part=1 to remove .part staging file");
+
+        vibe_file_session_close(fs_handle);
+        IDENTITIES.remove(&id_handle);
+        let _ = fs::remove_dir_all(&tmp);
+    }
+}

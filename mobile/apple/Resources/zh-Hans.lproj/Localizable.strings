@@ -203,3 +203,13 @@
 "keyboard.main" = "主键区";
 "keyboard.numbers" = "数字区与导航键";
 "keyboard.combo" = "组合键";
+"stream.pullClipboard" = "获取电脑剪贴板";
+"devices.pushClipboard" = "发送剪贴板";
+"devices.pullClipboard" = "获取剪贴板";
+"clipboard.pushed" = "已发送剪贴板到电脑。";
+"clipboard.pulled" = "已复制电脑剪贴板文本。";
+"clipboard.failed" = "剪贴板传输失败。";
+"files.uploadComplete" = "上传完成。";
+"files.cancelled" = "传输已取消。";
+"files.uploading" = "正在上传…";
+"files.downloading" = "正在下载…";

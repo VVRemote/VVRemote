@@ -353,13 +353,13 @@ final class VVSession: @unchecked Sendable {
         }
     }
 
-    private func perform<T>(_ operation: @escaping () throws -> T) async throws -> T {
+    func perform<T>(_ operation: @escaping () throws -> T) async throws -> T {
         try await withCheckedThrowingContinuation { continuation in
             worker.async { continuation.resume(with: Result { try operation() }) }
         }
     }
 
-    private var stream: VVPlayback? { state.withLock { playback } }
+    var stream: VVPlayback? { state.withLock { playback } }
     var activeClient: UInt64? { state.withLock { playback?.client } }
 
     func setObservability(_ enabled: Bool) {

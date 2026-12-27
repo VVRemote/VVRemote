@@ -15,7 +15,8 @@ final class VVPlayback {
     private let address: String
     private var lastTier: VVRouteTier?
     private let profile = DispatchQueue(label: "vv.ipad.profile", qos: .userInitiated)
-    private let clipboardSync: Bool
+    private var clipboardSync: Bool
+    private var clipboardGeneration: UInt64 = 0
     private let micRequested: Bool
     private let sink: VVMediaSink
     private let feedback = DispatchQueue(label: "vv.ipad.feedback", qos: .userInitiated)
@@ -80,16 +81,8 @@ final class VVPlayback {
             readAudio()
         }
         sideband.async(group: readers) { [self] in pollSideband() }
-        if clipboardSync {
-            clipboard.async { [self] in
-                guard active, vv_clipboard_subscribe(client, 1) == 0 else { return }
-                // Wait for host events. This blocking read is interrupted by unsubscribe.
-                while active, let ptr = vv_poll_clipboard(client) {
-                    let text = String(cString: ptr)
-                    vv_free_string(ptr)
-                    if active && !text.isEmpty { onClipboard?(text) }
-                }
-            }
+        if state.withLock({ clipboardSync }) {
+            startClipboardLoop()
         }
         if micRequested, let player = sink as? VVMediaPlayer, vv_mic_active(client) == 1 {
             player.setMicUplink(enabled: true) { [weak self, weak input] seq, speech, aec, pkt in
@@ -99,17 +92,56 @@ final class VVPlayback {
         }
     }
 
+    func setClipboardSync(_ enabled: Bool) {
+        let shouldStart = state.withLock { () -> Bool in
+            guard running, clipboardSync != enabled else { return false }
+            clipboardSync = enabled
+            clipboardGeneration &+= 1
+            return enabled
+        }
+        if shouldStart {
+            startClipboardLoop()
+        } else {
+            _ = vv_clipboard_subscribe(client, 0)
+        }
+    }
+
+    private func startClipboardLoop() {
+        let gen = state.withLock { () -> UInt64? in
+            guard running, clipboardSync else { return nil }
+            clipboardGeneration &+= 1
+            return clipboardGeneration
+        }
+        guard let gen else { return }
+        clipboard.async { [self] in
+            guard state.withLock({ running && clipboardSync && clipboardGeneration == gen }),
+                  vv_clipboard_subscribe(client, 1) == 0 else { return }
+            // Wait for host events. This blocking read is interrupted by unsubscribe.
+            while state.withLock({ running && clipboardSync && clipboardGeneration == gen }),
+                  let ptr = vv_poll_clipboard(client) {
+                let text = String(cString: ptr)
+                vv_free_string(ptr)
+                if state.withLock({ running && clipboardSync && clipboardGeneration == gen }) && !text.isEmpty {
+                    onClipboard?(text)
+                }
+            }
+        }
+    }
+
     func stop(abrupt: Bool = false, completion: (() -> Void)? = nil) {
-        let close = state.withLock {
+        let (close, hadClipboard) = state.withLock { () -> (Bool, Bool) in
             let wasRunning = running
+            let clip = clipboardSync
             running = false
-            return wasRunning
+            clipboardSync = false
+            clipboardGeneration &+= 1
+            return (wasRunning, clip)
         }
         guard close else { completion?(); return }
         sidebandWake.signal()
         readers.notify(queue: feedback) { [self] in
             if micRequested { (sink as? VVMediaPlayer)?.setMicUplink(enabled: false, onFrame: nil) }
-            if clipboardSync { _ = vv_clipboard_subscribe(client, 0) }
+            if hadClipboard { _ = vv_clipboard_subscribe(client, 0) }
             input.finish(abrupt: abrupt, completion: completion)
         }
     }
