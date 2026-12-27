@@ -186,6 +186,9 @@ impl DatagramChannel for ServerQuicVideoChannel<'_> {
             }
             if new_is_keyframe {
                 disp.keyframe_tails.supersede_predictions();
+            } else {
+                disp.keyframe_tails
+                    .supersede_predictions_for_epoch(self.epoch);
             }
             if meta.track_id == 0 && (new_is_keyframe || is_repair) {
                 // Clear the previous repair before the worker can report a
@@ -314,12 +317,8 @@ impl Writer {
             // desktop. No LTR preceding this failed reset is safe to reuse.
             let repair = crate::gcc::LossRecoveryAction::ColdStartIdrFallback;
             if self.track == 0 {
-                let mut anchor = client.primary_anchor.lock().unwrap();
-                if anchor.is_some_and(|(s, f, _)| s == job.session_id && f != job.frame_id) {
-                    return;
-                }
-                *anchor = None;
-                self.state.latest_abr.write().unwrap().recovery_action = repair;
+                self.state
+                    .primary_anchor_failed(client, job.session_id, job.frame_id, repair);
             } else if let Some(entry) = self.state.track_states.get(&self.track) {
                 let mut state = entry.lock().unwrap();
                 state.pending_repair_requested = true;
@@ -425,7 +424,7 @@ impl Writer {
                     self.disp.keyframe_tails.track(&token);
                     token.notified_owned()
                 } else {
-                    self.disp.keyframe_tails.prediction()
+                    self.disp.keyframe_tails.prediction(job.media_epoch)
                 };
                 Ok(tail)
             } => res,

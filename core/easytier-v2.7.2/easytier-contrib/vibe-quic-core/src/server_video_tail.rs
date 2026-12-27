@@ -12,11 +12,12 @@ use crate::congestion::ActiveUniVideoTailAckGuard;
 use crate::dgram_video::ERR_VIDEO_STREAM_SUPERSEDED;
 
 pub(crate) const MAX_KEYFRAMES: usize = 2;
+const MAX_PREDICTION_TAILS: usize = 64;
 
 #[derive(Default)]
 pub(crate) struct KeyframeWindow {
     anchors: Mutex<VecDeque<Weak<Notify>>>,
-    predictions: Arc<Notify>,
+    predictions: Mutex<VecDeque<(u32, Weak<Notify>)>>,
 }
 
 impl KeyframeWindow {
@@ -40,13 +41,43 @@ impl KeyframeWindow {
     }
 
     pub(crate) fn supersede_predictions(&self) {
-        self.predictions.notify_waiters();
+        let mut pending = self.predictions.lock().unwrap();
+        for (_, weak) in pending.drain(..) {
+            if let Some(notify) = weak.upgrade() {
+                notify.notify_one();
+            }
+        }
+    }
+
+    pub(crate) fn supersede_predictions_for_epoch(&self, media_epoch: u32) {
+        let mut pending = self.predictions.lock().unwrap();
+        pending.retain(|(ep, weak)| {
+            let Some(notify) = weak.upgrade() else {
+                return false;
+            };
+            if *ep != media_epoch {
+                notify.notify_one();
+                return false;
+            }
+            true
+        });
     }
 
     // Called before spawning the ACK task, under the same lock as admission.
-    // notify_waiters also covers a future which has not been polled yet.
-    pub(crate) fn prediction(&self) -> OwnedNotified {
-        self.predictions.clone().notified_owned()
+    // A dedicated Notify stores a permit even if notified before first poll.
+    pub(crate) fn prediction(&self, media_epoch: u32) -> OwnedNotified {
+        let token = Arc::new(Notify::new());
+        let mut pending = self.predictions.lock().unwrap();
+        pending.retain(|(_, t)| t.strong_count() != 0);
+        while pending.len() >= MAX_PREDICTION_TAILS {
+            if let Some((_, old)) = pending.pop_front()
+                && let Some(notify) = old.upgrade()
+            {
+                notify.notify_one();
+            }
+        }
+        pending.push_back((media_epoch, Arc::downgrade(&token)));
+        token.notified_owned()
     }
 }
 
@@ -86,10 +117,10 @@ mod tests {
     #[tokio::test]
     async fn prediction_cancellation_covers_unpolled_tails_but_not_new_references() {
         let window = KeyframeWindow::default();
-        let first = window.prediction();
-        let second = window.prediction();
+        let first = window.prediction(1);
+        let second = window.prediction(1);
         window.supersede_predictions();
-        let next = window.prediction();
+        let next = window.prediction(1);
         tokio::time::timeout(Duration::from_millis(50), first)
             .await
             .unwrap();
@@ -98,6 +129,37 @@ mod tests {
             .unwrap();
         assert!(
             tokio::time::timeout(Duration::from_millis(1), next)
+                .await
+                .is_err()
+        );
+    }
+
+    #[tokio::test]
+    async fn newer_epoch_supersedes_only_older_epoch_predictions_and_bounds_tail_tracker() {
+        let window = KeyframeWindow::default();
+        let old_ep = window.prediction(1);
+        let cur_ep = window.prediction(2);
+        window.supersede_predictions_for_epoch(2);
+        tokio::time::timeout(Duration::from_millis(50), old_ep)
+            .await
+            .unwrap();
+        assert!(
+            tokio::time::timeout(Duration::from_millis(1), cur_ep)
+                .await
+                .is_err()
+        );
+
+        let mut tails = Vec::new();
+        for _ in 0..(MAX_PREDICTION_TAILS + 2) {
+            tails.push(window.prediction(3));
+        }
+        for evicted in tails.drain(..2) {
+            tokio::time::timeout(Duration::from_millis(50), evicted)
+                .await
+                .unwrap();
+        }
+        assert!(
+            tokio::time::timeout(Duration::from_millis(1), tails.pop().unwrap())
                 .await
                 .is_err()
         );
