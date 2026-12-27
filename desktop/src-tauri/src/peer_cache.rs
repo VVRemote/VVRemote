@@ -33,6 +33,7 @@ impl From<vibe_quic_core::protocol::GetHostBootstrapResponse> for Catalog {
                 title: app.title,
                 supports_hdr10: app.hdr_supported,
                 category: if app.app_id == 1 { "desktop" } else { "app" }.into(),
+                cmd: None,
             }).collect(),
         }
     }
@@ -507,6 +508,7 @@ pub(crate) fn merge_easytier_probed_peers(
                     title: crate::ui_language::full_desktop().into(),
                     category: "desktop".into(),
                     supports_hdr10: false,
+                    cmd: None,
                 }],
             });
         }

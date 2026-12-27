@@ -112,6 +112,9 @@ export interface WorkbenchStore {
   hostDiagnostics: HostDiagnosticsSnapshot | null;
   hostConfig: Record<string, unknown>;
   dirtyConfigPatch: Record<string, unknown>;
+  hostMutationPending: Record<string, boolean>;
+  hostMutationError: string | null;
+  clearHostMutationError: () => void;
   pairedClients: PairedClientRecord[];
   hostApps: HostAppEntry[];
   telemetry: Record<string, number>;

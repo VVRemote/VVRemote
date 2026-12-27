@@ -1,6 +1,6 @@
 import { version as appVersion } from '../../../package.json';
 import { changeLanguage, normalizeLanguage, renderUiText, tr, useI18n, type UiText } from '@/i18n';
-import { useRef, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { ExitButton } from '@/components/layout/ExitConfirmation';
 import { ControllerSettingsCard } from '@/features/controller/ControllerSettingsCard';
 import { Badge, Button, Card, Input, LiveNotice, SelectField, Switch } from '@/components/ui/Primitives';
@@ -11,6 +11,7 @@ import {
   useAppUpdaterStore,
 } from '@/features/update/useAppUpdater';
 import { hasTauriInternals } from '@/lib/tauriBridge';
+import { pendingPreferences } from '@/store/controllerPreferences';
 import {
   useWorkbenchStore,
   type UiScalePreset,
@@ -32,9 +33,43 @@ export function HostSettingsCenterView() {
   const mac = platform === 'macos';
   const linux = platform === 'linux';
   const startup = linux || mac ? tr('host.loginStartup') : tr('settings.startup');
+  const [dirDraft, setDirDraft] = useState(streamPreset.downloadDir ?? '');
   const [dirFeedback, setDirFeedback] = useState<UiText | null>(null);
+  const [dirFeedbackError, setDirFeedbackError] = useState(false);
   const [languageFailed, setLanguageFailed] = useState(false);
   const dirInputRef = useRef<HTMLInputElement | null>(null);
+
+  useEffect(() => {
+    setDirDraft(streamPreset.downloadDir ?? '');
+  }, [streamPreset.downloadDir]);
+
+  const persistDownloadDir = async (
+    rawValue: string,
+    feedbackId: 'settings.savedFolder' | 'settings.savedDefault' = 'settings.savedFolder',
+    force = false,
+  ) => {
+    const trimmed = rawValue.trim();
+    if (!force && trimmed === (streamPreset.downloadDir ?? '').trim()) return;
+    setDirDraft(trimmed);
+    setDirFeedbackError(false);
+    updateStreamPreset({ downloadDir: trimmed });
+    await pendingPreferences();
+    if (useWorkbenchStore.getState().settingsError) {
+      setDirFeedbackError(true);
+      setDirFeedback({ id: 'stream.saveFailure', args: [tr('errors.network')] });
+      return;
+    }
+    try {
+      await commitScopedConfigPatch({ vsp_file_transfer_dir: trimmed });
+      setDirFeedback({ id: feedbackId, args: [trimmed] });
+    } catch {
+      setDirFeedbackError(true);
+      setDirFeedback({
+        id: 'stream.saveFailure',
+        args: [useWorkbenchStore.getState().hostMutationError ?? tr('host.serviceStopped')],
+      });
+    }
+  };
   const autoCheck = useAppUpdaterStore(s => s.autoCheck);
   const previews = useAppUpdaterStore(s => s.previews);
   const checkingUpdate = useAppUpdaterStore(s => s.checking);
@@ -89,9 +124,7 @@ export function HostSettingsCenterView() {
               const base = streamPreset.downloadDir.includes('\\')
                 ? `C:\\Users\\Studio\\Downloads\\${folder}`
                 : `/Users/Studio/Downloads/${folder}`;
-              updateStreamPreset({ downloadDir: base });
-              void commitScopedConfigPatch({ vsp_file_transfer_dir: base });
-              setDirFeedback({ id: 'settings.savedFolder', args: [base] });
+              void persistDownloadDir(base, 'settings.savedFolder', true);
             }
             e.currentTarget.value = '';
           }}
@@ -100,9 +133,16 @@ export function HostSettingsCenterView() {
           <label className="flex-1 min-w-[220px] flex flex-col gap-1">
             <span className="text-xs font-medium text-vd-muted">{tr('settings.downloadFolder')}</span>
             <Input
-              value={streamPreset.downloadDir}
+              value={dirDraft}
               aria-describedby="download-hint"
-              onChange={(e) => updateStreamPreset({ downloadDir: e.target.value })}
+              onChange={(e) => setDirDraft(e.target.value)}
+              onBlur={() => void persistDownloadDir(dirDraft)}
+              onKeyDown={(e) => {
+                if (e.key === 'Enter') {
+                  e.preventDefault();
+                  void persistDownloadDir(dirDraft);
+                }
+              }}
               className="font-mono text-xs"
             />
           </label>
@@ -116,14 +156,12 @@ export function HostSettingsCenterView() {
               const picked = await pickTransferDirectory(streamPreset.downloadDir);
               if (picked.ok && !picked.cancelled && picked.path.trim()) {
                 const target = picked.path.trim();
-                updateStreamPreset({ downloadDir: target });
-                await commitScopedConfigPatch({ vsp_file_transfer_dir: target });
-                setDirFeedback({ id: 'settings.savedDefault', args: [target] });
+                await persistDownloadDir(target, 'settings.savedDefault', true);
               }
             }}
           >{tr('settings.changeFolder')}</Button>
         </div>
-        <LiveNotice>{renderUiText(dirFeedback)}</LiveNotice>
+        <LiveNotice isError={dirFeedbackError}>{renderUiText(dirFeedback)}</LiveNotice>
       </Card>
 
       <Card className="p-4 flex flex-col gap-3">

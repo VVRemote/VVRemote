@@ -1,7 +1,7 @@
 import { tr } from '@/i18n';
 import { useState } from 'react';
 import { Plus, Trash2 } from 'lucide-react';
-import { Button, Card, Input } from '@/components/ui/Primitives';
+import { Button, Card, Input, LiveNotice } from '@/components/ui/Primitives';
 import {
   VSP_PERM_CLIPBOARD,
   VSP_PERM_FILE,
@@ -23,6 +23,7 @@ export function HostClientsAndAppsPanel() {
   const pairedClients = useWorkbenchStore(s => s.pairedClients);
   const hostApps = useWorkbenchStore(s => s.hostApps);
   const linux = useWorkbenchStore(s => s.hostStatus?.os_family === 'linux');
+  const hostMutationPending = useWorkbenchStore(s => s.hostMutationPending);
   const {
     updateClientPermissions,
     revokePairedClient,
@@ -33,6 +34,8 @@ export function HostClientsAndAppsPanel() {
   const [newAppName, setNewAppName] = useState('');
   const [newAppCmd, setNewAppCmd] = useState('');
   const [showAppsLibrary, setShowAppsLibrary] = useState(false);
+  const [clientError, setClientError] = useState<string | null>(null);
+  const [appError, setAppError] = useState<string | null>(null);
 
   return (
     <>
@@ -79,16 +82,24 @@ export function HostClientsAndAppsPanel() {
                     <button
                       key={bit}
                       type="button"
+                      disabled={Boolean(hostMutationPending[`perm:${client.ed25519_pubkey_hex}`])}
                       aria-label={tr('access.permissionFor', label, client.display_name)}
                       aria-pressed={enabled}
-                      onClick={() => {
+                      onClick={async () => {
+                        setClientError(null);
                         const nextMask = enabled
                           ? client.permissions_mask & ~bit
                           : client.permissions_mask | bit;
-                        void updateClientPermissions(client.ed25519_pubkey_hex, nextMask);
+                        try {
+                          await updateClientPermissions(client.ed25519_pubkey_hex, nextMask);
+                        } catch {
+                          setClientError(
+                            useWorkbenchStore.getState().hostMutationError ?? tr('host.serviceStopped'),
+                          );
+                        }
                       }}
                       className={cn(
-                        'inline-flex items-center rounded-full border px-2.5 py-0.5 text-xs font-medium cursor-pointer transition-colors',
+                        'inline-flex items-center rounded-full border px-2.5 py-0.5 text-xs font-medium cursor-pointer transition-colors disabled:opacity-50 disabled:cursor-not-allowed',
                         enabled
                           ? 'border-vd-primary bg-vd-primary-box text-vd-on-primary-box'
                           : 'border-vd-outline bg-vd-high text-vd-muted',
@@ -101,10 +112,20 @@ export function HostClientsAndAppsPanel() {
                 })}
                 <button
                   type="button"
+                  disabled={Boolean(hostMutationPending[`revoke:${client.ed25519_pubkey_hex}`])}
                   aria-label={tr('access.revoke', client.display_name)}
                   title={tr('access.remove')}
-                  onClick={() => void revokePairedClient(client.ed25519_pubkey_hex)}
-                  className="inline-flex h-7 w-7 items-center justify-center rounded-[6px] text-vd-muted hover:bg-vd-error/15 hover:text-vd-error cursor-pointer"
+                  onClick={async () => {
+                    setClientError(null);
+                    try {
+                      await revokePairedClient(client.ed25519_pubkey_hex);
+                    } catch {
+                      setClientError(
+                        useWorkbenchStore.getState().hostMutationError ?? tr('host.serviceStopped'),
+                      );
+                    }
+                  }}
+                  className="inline-flex h-7 w-7 items-center justify-center rounded-[6px] text-vd-muted hover:bg-vd-error/15 hover:text-vd-error cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed"
                 >
                   <Trash2 className="h-3.5 w-3.5" />
                 </button>
@@ -112,6 +133,7 @@ export function HostClientsAndAppsPanel() {
             </div>
           ))}
         </div>
+        <LiveNotice isError>{clientError ?? undefined}</LiveNotice>
       </Card>
 
       <Card className="p-4 flex flex-col gap-3">
@@ -146,8 +168,23 @@ export function HostClientsAndAppsPanel() {
                     </p>
                   </div>
                   {app.id !== 'desktop-main' && (
-                    <Button variant="ghost" size="xs" aria-label={tr('access.removeApp', app.name)}
-                      title={tr('access.removeApp', app.name)} onClick={() => void deleteHostApp(app.id)}>
+                    <Button
+                      variant="ghost"
+                      size="xs"
+                      disabled={Boolean(hostMutationPending[`deleteApp:${app.id}`])}
+                      aria-label={tr('access.removeApp', app.name)}
+                      title={tr('access.removeApp', app.name)}
+                      onClick={async () => {
+                        setAppError(null);
+                        try {
+                          await deleteHostApp(app.id);
+                        } catch {
+                          setAppError(
+                            useWorkbenchStore.getState().hostMutationError ?? tr('host.serviceStopped'),
+                          );
+                        }
+                      }}
+                    >
                       <Trash2 aria-hidden className="h-3.5 w-3.5 text-vd-error" />
                     </Button>
                   )}
@@ -157,20 +194,27 @@ export function HostClientsAndAppsPanel() {
 
             <form
               className="flex flex-wrap gap-2 pt-1"
-              onSubmit={(e) => {
+              onSubmit={async (e) => {
                 e.preventDefault();
-                if (!newAppName.trim()) return;
-                void saveHostApp({
-                  id: `app-${Date.now()}`,
-                  name: newAppName.trim(),
-                  cmd: newAppCmd.trim(),
-                  working_dir: '',
-                  image_path: 'app',
-                  allow_virtual_display: !linux,
-                  force_hdr10: false,
-                });
-                setNewAppName('');
-                setNewAppCmd('');
+                if (!newAppName.trim() || hostMutationPending.saveApp) return;
+                setAppError(null);
+                try {
+                  await saveHostApp({
+                    id: `app-${Date.now()}`,
+                    name: newAppName.trim(),
+                    cmd: newAppCmd.trim(),
+                    working_dir: '',
+                    image_path: 'app',
+                    allow_virtual_display: !linux,
+                    force_hdr10: false,
+                  });
+                  setNewAppName('');
+                  setNewAppCmd('');
+                } catch {
+                  setAppError(
+                    useWorkbenchStore.getState().hostMutationError ?? tr('host.serviceStopped'),
+                  );
+                }
               }}
             >
               <Input
@@ -187,9 +231,17 @@ export function HostClientsAndAppsPanel() {
                 value={newAppCmd}
                 onChange={(e) => setNewAppCmd(e.target.value)}
               />
-              <Button type="submit" variant="primary" size="md" disabled={!newAppName.trim()}>
-                <Plus className="h-3.5 w-3.5" />{tr('access.add')}</Button>
+              <Button
+                type="submit"
+                variant="primary"
+                size="md"
+                disabled={!newAppName.trim() || Boolean(hostMutationPending.saveApp)}
+              >
+                <Plus className="h-3.5 w-3.5" />
+                {hostMutationPending.saveApp ? tr('network.saving') : tr('access.add')}
+              </Button>
             </form>
+            <LiveNotice isError>{appError ?? undefined}</LiveNotice>
           </>
         )}
       </Card>

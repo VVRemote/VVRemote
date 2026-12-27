@@ -28,6 +28,8 @@ pub struct RemoteAppTile {
     pub title: String,
     pub category: String,
     pub supports_hdr10: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub cmd: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]

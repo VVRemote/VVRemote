@@ -35,6 +35,8 @@ export function HostCenterView() {
   const pairingDeviceName = useWorkbenchStore(s => s.pairingDeviceName);
   const invitationResult = useWorkbenchStore(s => s.invitationResult);
   const issuingInvitation = useWorkbenchStore(s => s.issuingInvitation);
+  const hostMutationPending = useWorkbenchStore(s => s.hostMutationPending);
+  const hostMutationError = useWorkbenchStore(s => s.hostMutationError);
   const {
     ensureLocalHostDaemon,
     toggleAutostart, captureLocalHostPreview, toggleHostMasterSwitch, armCpacePairing,
@@ -122,11 +124,14 @@ export function HostCenterView() {
             <span className="text-[0.8125rem] font-medium text-vd-fg">{tr('host.allowRemote')}</span>
             <Switch
               ariaLabel={tr('host.allowRemote')}
+              disabled={Boolean(hostMutationPending.masterSwitch)}
               checked={Boolean(hostStatus?.host_enabled)}
-              onCheckedChange={(en) => void toggleHostMasterSwitch(en)}
+              onCheckedChange={(en) => void toggleHostMasterSwitch(en).catch(() => undefined)}
             />
           </div>
         </div>
+
+        <LiveNotice isError>{hostMutationError ?? undefined}</LiveNotice>
 
         {hostStatus?.client_connected && (
           <div className="rounded-[6px] border border-vd-secondary/40 bg-vd-secondary/10 px-4 py-3 flex flex-wrap items-center justify-between gap-3">
@@ -148,7 +153,8 @@ export function HostCenterView() {
               <Button
                 variant="secondary"
                 size="sm"
-                onClick={() => void togglePauseRemoteInput(!hostStatus.input_paused)}
+                disabled={Boolean(hostMutationPending.pauseInput)}
+                onClick={() => void togglePauseRemoteInput(!hostStatus.input_paused).catch(() => undefined)}
               >
                 <PauseCircle className="h-3.5 w-3.5 text-vd-tertiary" />
                 {hostStatus.input_paused ? tr('host.resumeInput') : tr('host.pauseInput')}
@@ -156,7 +162,8 @@ export function HostCenterView() {
               <Button
                 variant="danger"
                 size="sm"
-                onClick={() => void kickActiveRemoteClient()}
+                disabled={Boolean(hostMutationPending.kickSession)}
+                onClick={() => void kickActiveRemoteClient().catch(() => undefined)}
               >
                 <UserX className="h-3.5 w-3.5" />{tr('host.disconnect')}</Button>
             </div>
@@ -275,9 +282,9 @@ export function HostCenterView() {
               <Switch
                 ariaLabel={tr('host.blank')}
                 aria-describedby="blank-hint"
-                disabled={linux}
+                disabled={linux || Boolean(hostMutationPending.privacyCurtain)}
                 checked={Boolean(hostStatus?.privacy_curtain_active)}
-                onCheckedChange={(en) => void togglePrivacyCurtain(en)}
+                onCheckedChange={(en) => void togglePrivacyCurtain(en).catch(() => undefined)}
               />
             </div>}
 
@@ -308,7 +315,8 @@ export function HostCenterView() {
               <Button
                 variant="secondary"
                 size="xs"
-                onClick={() => void recoverVirtualDisplay('golden_snapshot')}
+                disabled={Boolean(hostMutationPending.recoverDisplay)}
+                onClick={() => void recoverVirtualDisplay('golden_snapshot').catch(() => undefined)}
               >{tr('host.restore')}</Button>
             </div>
             <HostVirtualAudioDriverCard />

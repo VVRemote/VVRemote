@@ -94,6 +94,8 @@ export const useWorkbenchStore = create<WorkbenchStore>((set, get, api) => ({
   hostDiagnostics: null,
   hostConfig: {},
   dirtyConfigPatch: {},
+  hostMutationPending: {},
+  hostMutationError: null,
   pairedClients: [],
   hostApps: [],
   telemetry: {},

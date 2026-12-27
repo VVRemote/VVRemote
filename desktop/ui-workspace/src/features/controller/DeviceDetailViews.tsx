@@ -1,17 +1,7 @@
 import { tr, useI18n } from '@/i18n';
 import { useEffect, useMemo, useState } from 'react';
-import {
-  Box,
-  Code2,
-  Film,
-  Gamepad2,
-  Monitor,
-  Play,
-  Plus,
-  Search,
-  Terminal,
-} from 'lucide-react';
-import { Button, Card, Input, ModalDialog } from '@/components/ui/Primitives';
+import { Box, Code2, Film, Gamepad2, Monitor, Play, Plus, Search, Terminal } from 'lucide-react';
+import { Button, Card, Input, LiveNotice, ModalDialog } from '@/components/ui/Primitives';
 import { hasTauriInternals, invokeDesktopCommand, type RemoteAppTile } from '@/lib/tauriBridge';
 import { useActiveVisibility } from '@/store/useRuntimeSync';
 import { useWorkbenchStore } from '@/store/useWorkbenchStore';
@@ -147,7 +137,7 @@ function mapTileToCard(
   return {
     appId: tile.app_id,
     title: tile.title,
-    subtitle: tr('applications.remoteApps'),
+    subtitle: tile.cmd?.trim() || tr('applications.remoteApps'),
     statusNote: isRunning ? tr('applications.running') : tr('applications.ready'),
     activeRunning: isRunning,
     kind,
@@ -219,6 +209,8 @@ export function DeviceAppListView() {
   const [customModalOpen, setCustomModalOpen] = useState(false);
   const [customName, setCustomName] = useState('');
   const [customDesc, setCustomDesc] = useState('');
+  const [customSubmitting, setCustomSubmitting] = useState(false);
+  const [customError, setCustomError] = useState<string | null>(null);
 
   const allApps = useMemo(() => {
     if (!device) return [];
@@ -273,7 +265,7 @@ export function DeviceAppListView() {
             className="pl-9"
           />
         </label>
-        <Button variant="secondary" size="md" onClick={() => setCustomModalOpen(true)}>
+        <Button variant="secondary" size="md" onClick={() => { setCustomError(null); setCustomModalOpen(true); }}>
           <Plus className="h-4 w-4" />{tr('applications.addCustom')}</Button>
       </div>
 
@@ -332,26 +324,30 @@ export function DeviceAppListView() {
       <ModalDialog
         open={customModalOpen}
         title={tr('applications.addRemote')}
-        onClose={() => setCustomModalOpen(false)}
+        onClose={() => { setCustomError(null); setCustomModalOpen(false); }}
         footer={
           <>
-            <Button variant="outline" size="sm" onClick={() => setCustomModalOpen(false)}>{tr('stream.cancel')}</Button>
+            <Button variant="outline" size="sm" disabled={customSubmitting} onClick={() => { setCustomError(null); setCustomModalOpen(false); }}>{tr('stream.cancel')}</Button>
             <Button
               variant="primary"
               size="sm"
-              disabled={!customName.trim()}
-              onClick={() => {
-                void addCustomRemoteApp(
-                  device.device_id,
-                  device.endpoint,
-                  customName.trim(),
-                  customDesc.trim(),
-                );
-                setCustomName('');
-                setCustomDesc('');
-                setCustomModalOpen(false);
+              disabled={!customName.trim() || customSubmitting}
+              onClick={async () => {
+                if (!customName.trim() || customSubmitting) return;
+                setCustomError(null);
+                setCustomSubmitting(true);
+                try {
+                  await addCustomRemoteApp(device.device_id, device.endpoint, customName.trim(), customDesc.trim());
+                  setCustomName('');
+                  setCustomDesc('');
+                  setCustomModalOpen(false);
+                } catch {
+                  setCustomError(tr('stream.saveFailure', tr('errors.network')));
+                } finally {
+                  setCustomSubmitting(false);
+                }
               }}
-            >{tr('applications.add')}</Button>
+            >{customSubmitting ? tr('network.saving') : tr('applications.add')}</Button>
           </>
         }
       >
@@ -373,6 +369,7 @@ export function DeviceAppListView() {
             className="font-mono text-xs"
           />
         </label>
+        <LiveNotice isError>{customError ?? undefined}</LiveNotice>
       </ModalDialog>
     </div>
   );

@@ -203,24 +203,43 @@ export const createControllerActionsSlice: StateCreator<
   },
 
   addCustomRemoteApp: async (deviceId, endpoint, title, cmd) => {
-    const existing = get().customAppsByHost[deviceId] ?? [];
-    const entry: CustomRemoteAppEntry = { appId: 100 + existing.length + 1, title, cmd };
-    const nextMap = { ...get().customAppsByHost, [deviceId]: [...existing, entry] };
-    try {
-      localStorage.setItem('vvremote-custom-remote-apps', JSON.stringify(nextMap));
-    } catch {
-      // ignore
-    }
+    const prevMap = get().customAppsByHost;
+    const existing = prevMap[deviceId] ?? [];
+    const nextAppId = existing.reduce((max, item) => Math.max(max, item.appId), 100) + 1;
+    const entry: CustomRemoteAppEntry = { appId: nextAppId, title, cmd };
+    const nextMap = { ...prevMap, [deviceId]: [...existing, entry] };
+    const persistLocal = (map: Record<string, CustomRemoteAppEntry[]>) => {
+      try {
+        localStorage.setItem('vvremote-custom-remote-apps', JSON.stringify(map));
+      } catch {
+        // ignore
+      }
+    };
+    persistLocal(nextMap);
     set({ customAppsByHost: nextMap });
-    await invokeDesktopCommand('register_remote_custom_app', {
-      deviceId,
-      device_id: deviceId,
-      endpoint,
-      appId: entry.appId,
-      app_id: entry.appId,
-      title,
-      cmd,
-    });
+    try {
+      await invokeDesktopCommand('register_remote_custom_app', {
+        deviceId,
+        device_id: deviceId,
+        endpoint,
+        appId: entry.appId,
+        app_id: entry.appId,
+        title,
+        cmd,
+      });
+    } catch (err) {
+      const currentMap = get().customAppsByHost;
+      const rolledBack = (currentMap[deviceId] ?? []).filter((item) => item.appId !== entry.appId);
+      const nextRolledBackMap = { ...currentMap };
+      if (rolledBack.length > 0) {
+        nextRolledBackMap[deviceId] = rolledBack;
+      } else {
+        delete nextRolledBackMap[deviceId];
+      }
+      persistLocal(nextRolledBackMap);
+      set({ customAppsByHost: nextRolledBackMap });
+      throw err;
+    }
   },
 
   connectToRemoteDevice: async (device, appId = 1) => {

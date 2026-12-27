@@ -61,6 +61,7 @@ function MeshForm({ onClose, initialMeshName, initialPeers }: MeshFormProps) {
     hostConfig.easytier_latency_first !== false,
   );
   const [submitError, setSubmitError] = useState<string | null>(null);
+  const [submitting, setSubmitting] = useState(false);
 
   const joinedDraftUris = useMemo(() => [
     ...(officialEnabled ? [DEFAULT_EASYTIER_BOOTSTRAP_PEER] : []),
@@ -90,69 +91,78 @@ function MeshForm({ onClose, initialMeshName, initialPeers }: MeshFormProps) {
 
   const handleConfirmJoin = async () => {
     setSubmitError(null);
-    if (!canSubmit) return;
-    const saved = servers.map(({id, name, uri, enabled, allowRelay}) => ({id, name, uri, enabled, allowRelay}));
-    const grants = (rows: MeshServer[]) => rows.filter(row => row.enabled && row.allowRelay)
-      .map(row => row.uri).sort().join('\n');
-    const metadataOnly = initialPeers === joinedDraftUris && grants(original) === grants(servers) &&
-      meshNameDraft === initialMeshName && !secretTouched && JSON.stringify(original) !== JSON.stringify(servers) &&
-      parsedPort === (hostConfig.easytier_listener_port ?? DEFAULT_EASYTIER_LISTENER_PORT) &&
-      needP2pDraft === (hostConfig.easytier_need_p2p !== false) &&
-      symHolePunchDraft === (hostConfig.easytier_sym_hole_punching !== false) &&
-      enableIpv6Draft === (hostConfig.easytier_enable_ipv6 !== false) &&
-      latencyFirstDraft === (hostConfig.easytier_latency_first !== false);
-    if (metadataOnly) {
-      await commitScopedConfigPatch({easytier_saved_servers: saved});
-      onClose();
-      return;
-    }
-    if (disabling) {
-      const patch: Record<string, unknown> = {
-        easytier_saved_servers: saved, easytier_enabled: false, easytier_peers: '', easytier_network_name: meshNameDraft.trim(),
-        easytier_server_relay_rules: {}, easytier_enable_relay: false, easytier_p2p_only: true,
-      };
-      if (secretTouched) patch.easytier_network_secret = meshSecretDraft.trim();
-      await commitScopedConfigPatch(patch);
-      onClose();
-      return;
-    }
-    const verified = await validateBootstrapUris(joinedDraftUris);
-    if (verified.rejected_entries.length > 0 || verified.valid_uris.length === 0) {
-      setSubmitError(tr('join.invalid'));
-      return;
-    }
-
-    const relayRules: Record<string, boolean> = {};
-    if (officialEnabled) relayRules[DEFAULT_EASYTIER_BOOTSTRAP_PEER] = false;
-    for (const row of servers) {
-      if (!row.enabled) continue;
-      const trimmed = row.uri.trim();
-      if (!trimmed) continue;
-      for (const norm of validateEasyTierUrisLocal(trimmed).valid_uris) {
-        relayRules[norm] = row.allowRelay && !isOfficial(norm);
+    if (!canSubmit || submitting) return;
+    setSubmitting(true);
+    try {
+      const saved = servers.map(({id, name, uri, enabled, allowRelay}) => ({id, name, uri, enabled, allowRelay}));
+      const grants = (rows: MeshServer[]) => rows.filter(row => row.enabled && row.allowRelay)
+        .map(row => row.uri).sort().join('\n');
+      const metadataOnly = initialPeers === joinedDraftUris && grants(original) === grants(servers) &&
+        meshNameDraft === initialMeshName && !secretTouched && JSON.stringify(original) !== JSON.stringify(servers) &&
+        parsedPort === (hostConfig.easytier_listener_port ?? DEFAULT_EASYTIER_LISTENER_PORT) &&
+        needP2pDraft === (hostConfig.easytier_need_p2p !== false) &&
+        symHolePunchDraft === (hostConfig.easytier_sym_hole_punching !== false) &&
+        enableIpv6Draft === (hostConfig.easytier_enable_ipv6 !== false) &&
+        latencyFirstDraft === (hostConfig.easytier_latency_first !== false);
+      if (metadataOnly) {
+        await commitScopedConfigPatch({easytier_saved_servers: saved});
+        onClose();
+        return;
       }
-    }
-    const anyRelayEnabled = Object.values(relayRules).some(Boolean);
+      if (disabling) {
+        const patch: Record<string, unknown> = {
+          easytier_saved_servers: saved, easytier_enabled: false, easytier_peers: '', easytier_network_name: meshNameDraft.trim(),
+          easytier_server_relay_rules: {}, easytier_enable_relay: false, easytier_p2p_only: true,
+        };
+        if (secretTouched) patch.easytier_network_secret = meshSecretDraft.trim();
+        await commitScopedConfigPatch(patch);
+        onClose();
+        return;
+      }
+      const verified = await validateBootstrapUris(joinedDraftUris);
+      if (verified.rejected_entries.length > 0 || verified.valid_uris.length === 0) {
+        setSubmitError(tr('join.invalid'));
+        return;
+      }
 
-    const meshPatch: Record<string, unknown> = {
-      easytier_saved_servers: saved,
-      easytier_enabled: true,
-      easytier_network_name: meshNameDraft.trim(),
-      easytier_peers: verified.valid_uris.join(', '),
-      easytier_server_relay_rules: relayRules,
-      easytier_enable_relay: anyRelayEnabled,
-      easytier_p2p_only: !anyRelayEnabled,
-      easytier_listener_port: parsedPort,
-      easytier_need_p2p: !anyRelayEnabled || needP2pDraft,
-      easytier_sym_hole_punching: symHolePunchDraft,
-      easytier_enable_ipv6: enableIpv6Draft,
-      easytier_latency_first: latencyFirstDraft,
-    };
-    if (secretTouched) {
-      meshPatch.easytier_network_secret = meshSecretDraft.trim();
+      const relayRules: Record<string, boolean> = {};
+      if (officialEnabled) relayRules[DEFAULT_EASYTIER_BOOTSTRAP_PEER] = false;
+      for (const row of servers) {
+        if (!row.enabled) continue;
+        const trimmed = row.uri.trim();
+        if (!trimmed) continue;
+        for (const norm of validateEasyTierUrisLocal(trimmed).valid_uris) {
+          relayRules[norm] = row.allowRelay && !isOfficial(norm);
+        }
+      }
+      const anyRelayEnabled = Object.values(relayRules).some(Boolean);
+
+      const meshPatch: Record<string, unknown> = {
+        easytier_saved_servers: saved,
+        easytier_enabled: true,
+        easytier_network_name: meshNameDraft.trim(),
+        easytier_peers: verified.valid_uris.join(', '),
+        easytier_server_relay_rules: relayRules,
+        easytier_enable_relay: anyRelayEnabled,
+        easytier_p2p_only: !anyRelayEnabled,
+        easytier_listener_port: parsedPort,
+        easytier_need_p2p: !anyRelayEnabled || needP2pDraft,
+        easytier_sym_hole_punching: symHolePunchDraft,
+        easytier_enable_ipv6: enableIpv6Draft,
+        easytier_latency_first: latencyFirstDraft,
+      };
+      if (secretTouched) {
+        meshPatch.easytier_network_secret = meshSecretDraft.trim();
+      }
+      await commitScopedConfigPatch(meshPatch);
+      onClose();
+    } catch {
+      setSubmitError(
+        useWorkbenchStore.getState().hostMutationError ?? tr('host.serviceStopped'),
+      );
+    } finally {
+      setSubmitting(false);
     }
-    await commitScopedConfigPatch(meshPatch);
-    onClose();
   };
 
   return (
@@ -166,9 +176,9 @@ function MeshForm({ onClose, initialMeshName, initialPeers }: MeshFormProps) {
           <Button
             variant="primary"
             size="sm"
-            disabled={!canSubmit}
+            disabled={!canSubmit || submitting}
             onClick={() => void handleConfirmJoin()}
-          >{tr(disabling ? 'join.disableMesh' : 'join.join')}</Button>
+          >{submitting ? tr('network.saving') : tr(disabling ? 'join.disableMesh' : 'join.join')}</Button>
         </>
       }
     >

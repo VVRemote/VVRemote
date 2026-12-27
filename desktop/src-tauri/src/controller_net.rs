@@ -191,6 +191,7 @@ pub fn assemble_fleet(
                     title: crate::ui_language::full_desktop().into(),
                     category: "desktop".into(),
                     supports_hdr10: hit.announcement.hdr10_capable,
+                    cmd: None,
                 }],
             });
         }
@@ -450,6 +451,7 @@ pub async fn pair_with_remote_vsp_host(
             title: crate::ui_language::full_desktop().into(),
             category: "desktop".into(),
             supports_hdr10: false,
+            cmd: None,
         }]
     } else {
         boot.apps
@@ -463,6 +465,7 @@ pub async fn pair_with_remote_vsp_host(
                     "app".into()
                 },
                 supports_hdr10: a.hdr_supported,
+                cmd: None,
             })
             .collect()
     };

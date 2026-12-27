@@ -67,8 +67,11 @@ export function invokeMockDesktopCommand<T>(
     case 'ensure_local_host_daemon':
       mockMemory.host_status.ipc_connected = true;
       return { online: true, host_status: structuredClone(mockMemory.host_status) } as T;
-    case 'save_controller_settings':
+    case 'save_controller_settings': {
+      const dir = (args.settings as Record<string, unknown> | undefined)?.downloadDir;
+      if (typeof dir === 'string') mockMemory.default_download_dir = dir.trim();
       return undefined as T;
+    }
     case 'get_workbench_bootstrap':
       return structuredClone(mockMemory) as T;
     case 'register_remote_host': {
@@ -299,8 +302,15 @@ export function invokeMockDesktopCommand<T>(
       const text = mockMemory.remote_clipboard ?? `vsp1://${ep}/clipboard/synced-snippet`;
       return { ok: true, text } as T;
     }
-    case 'register_remote_custom_app':
-      return { ok: true, app_id: Number(args.appId ?? args.app_id ?? 101) } as T;
+    case 'register_remote_custom_app': {
+      const appId = Number(args.appId ?? args.app_id ?? 101);
+      const target = mockMemory.fleet.find(f => f.device_id === String(args.deviceId ?? args.device_id ?? '') || f.endpoint === String(args.endpoint ?? ''));
+      const cmdText = String(args.cmd ?? '').trim();
+      if (target && !target.apps.some(a => a.app_id === appId)) {
+        target.apps.push({ app_id: appId, title: String(args.title ?? ''), category: 'custom', supports_hdr10: false, ...(cmdText ? { cmd: cmdText } : {}) });
+      }
+      return { ok: true, app_id: appId } as T;
+    }
     case 'send_remote_utf8_text': {
       const text = String(args.text ?? '');
       return {
@@ -348,46 +358,22 @@ export function invokeMockDesktopCommand<T>(
     case 'hide_workbench_to_zero_ram_tray':
       mockMemory.stage_status.webview_destroyed_for_zero_ram = true;
       return { ok: true } as T;
-    case 'get_autostart_status':
-      return {
-        enabled: Boolean(mockMemory.host_config.vsp_autostart_enabled ?? true),
-        service_registered: Boolean(mockMemory.host_config.vsp_autostart_enabled ?? true),
-        user_logon_registered: Boolean(mockMemory.host_config.vsp_autostart_enabled ?? true),
-      } as T;
+    case 'get_autostart_status': {
+      const en = Boolean(mockMemory.host_config.vsp_autostart_enabled ?? true);
+      return { enabled: en, service_registered: en, user_logon_registered: en } as T;
+    }
     case 'set_autostart_enabled': {
       const en = Boolean(args.enabled);
       mockMemory.host_config.vsp_autostart_enabled = en;
-      return {
-        enabled: en,
-        service_registered: en,
-        user_logon_registered: en,
-      } as T;
+      return { enabled: en, service_registered: en, user_logon_registered: en } as T;
     }
     case 'get_host_audio_driver_status':
-      return structuredClone(
-        mockMemory.host_audio_driver ?? {
-          supported_os: true,
-          physical_render_count: 1,
-          virtual_sink_installed: false,
-          virtual_sink_name: '',
-        },
-      ) as T;
+      return structuredClone(mockMemory.host_audio_driver ?? { supported_os: true, physical_render_count: 1, virtual_sink_installed: false, virtual_sink_name: '' }) as T;
     case 'install_host_virtual_audio_driver': {
-      if (!args.confirmed) {
-        throw new Error(tr('errors.consent'));
-      }
-      const next = {
-        supported_os: true,
-        physical_render_count: mockMemory.host_audio_driver?.physical_render_count ?? 1,
-        virtual_sink_installed: true,
-        virtual_sink_name: 'Steam Streaming Speakers',
-      };
+      if (!args.confirmed) throw new Error(tr('errors.consent'));
+      const next = { supported_os: true, physical_render_count: mockMemory.host_audio_driver?.physical_render_count ?? 1, virtual_sink_installed: true, virtual_sink_name: 'Steam Streaming Speakers' };
       mockMemory.host_audio_driver = next;
-      return {
-        ok: true,
-        status: structuredClone(next),
-        message: tr('errors.audioInstalled'),
-      } as T;
+      return { ok: true, status: structuredClone(next), message: tr('errors.audioInstalled') } as T;
     }
     default:
       if (cmd === 'check_app_update') return { current_build: 0, latest_build: 0, preview: false, current_version: appVersion, latest_version: appVersion, has_update: false, release_notes: '', published_at: '', release_url: 'https://github.com/VVRemote/VVRemote/releases/latest', asset_name: '', asset_url: '', asset_size_bytes: 0, sha256_url: '', expected_sha256: '', can_in_app_install: false } as T;

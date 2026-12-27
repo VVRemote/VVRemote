@@ -2,8 +2,8 @@ import { JoinMeshNetworkModal } from '@/features/network/JoinMeshNetworkModal';
 import { DEFAULT_EASYTIER_BOOTSTRAP_PEER } from '@/generated/vspConstants';
 import { renderUiText, tr, useI18n, type UiText } from '@/i18n';
 import { useId, useMemo, useState } from 'react';
-import { RotateCcw, Save, Search, ShieldAlert } from 'lucide-react';
-import { Badge, Button, Card, Input, SelectField, Switch } from '@/components/ui/Primitives';
+import { Power, RotateCcw, Save, Search, ShieldAlert } from 'lucide-react';
+import { Badge, Button, Card, Input, LiveNotice, SelectField, Switch } from '@/components/ui/Primitives';
 import {
   getVibepolloDesktopSettingsCatalog,
   type DesktopSettingCategory,
@@ -38,7 +38,9 @@ export function HostAdvancedCatalogPanel() {
   const hostConfig = useWorkbenchStore(s => s.hostConfig);
   const dirtyConfigPatch = useWorkbenchStore(s => s.dirtyConfigPatch);
   const mac = useWorkbenchStore(s => s.hostStatus?.os_family === 'macos');
-  const { stageConfigField, resetDirtyConfig, commitConfigPatch } = useWorkbenchStore.getState();
+  const ipcConnected = useWorkbenchStore(s => s.hostStatus?.ipc_connected);
+  const savingConfig = useWorkbenchStore(s => Boolean(s.hostMutationPending.saveConfig));
+  const { stageConfigField, resetDirtyConfig, commitConfigPatch, ensureLocalHostDaemon } = useWorkbenchStore.getState();
   const catalog = useMemo(() => buildSettingsCatalog(mac), [mac, locale]);
   const [selectedCategory, setActiveCatId] = useState<DesktopSettingCategory['id']>('display');
   const activeCatId = catalog.some(c => c.id === selectedCategory) ? selectedCategory : catalog[0].id;
@@ -46,6 +48,7 @@ export function HostAdvancedCatalogPanel() {
   const [searchQuery, setSearchQuery] = useState('');
   const [numberDrafts, setNumberDrafts] = useState<Record<string, string>>({});
   const [rangeErrors, setRangeErrors] = useState<Record<string, UiText>>({});
+  const [saveError, setSaveError] = useState<string | null>(null);
 
   const effectiveValue = (key: string): unknown =>
     key in dirtyConfigPatch ? dirtyConfigPatch[key] : hostConfig[key];
@@ -179,10 +182,11 @@ export function HostAdvancedCatalogPanel() {
           <Button
             variant="outline"
             size="sm"
-            disabled={dirtyCount === 0 && !hasRangeError}
+            disabled={(dirtyCount === 0 && !hasRangeError) || savingConfig}
             onClick={() => {
               setNumberDrafts({});
               setRangeErrors({});
+              setSaveError(null);
               resetDirtyConfig();
             }}
           >
@@ -190,15 +194,45 @@ export function HostAdvancedCatalogPanel() {
           <Button
             variant="primary"
             size="sm"
-            disabled={dirtyCount === 0 || hasRangeError}
-            onClick={() => {
-              setNumberDrafts({});
-              void commitConfigPatch();
+            disabled={dirtyCount === 0 || hasRangeError || savingConfig}
+            onClick={async () => {
+              setSaveError(null);
+              const submittedSnapshot = { ...useWorkbenchStore.getState().dirtyConfigPatch };
+              try {
+                await commitConfigPatch();
+                setNumberDrafts((prev) => {
+                  const next = { ...prev };
+                  const stillDirty = useWorkbenchStore.getState().dirtyConfigPatch;
+                  for (const k of Object.keys(submittedSnapshot)) {
+                    if (!(k in stillDirty)) delete next[k];
+                  }
+                  return next;
+                });
+              } catch {
+                setSaveError(
+                  useWorkbenchStore.getState().hostMutationError ?? tr('host.serviceStopped'),
+                );
+              }
             }}
           >
-            <Save className="h-3.5 w-3.5" />{tr('advanced.save')}</Button>
+            <Save className="h-3.5 w-3.5" />{savingConfig ? tr('network.saving') : tr('advanced.save')}</Button>
         </div>
       </div>
+
+      {saveError && (
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <LiveNotice isError>{saveError}</LiveNotice>
+          {ipcConnected === false && (
+            <Button
+              variant="amber"
+              size="xs"
+              onClick={() => void ensureLocalHostDaemon().then((online) => { if (online) setSaveError(null); })}
+            >
+              <Power className="h-3.5 w-3.5" />{tr('host.startService')}
+            </Button>
+          )}
+        </div>
+      )}
 
       <div className="relative">
         <Search className="pointer-events-none absolute top-1/2 left-3 h-4 w-4 -translate-y-1/2 text-vd-muted" />

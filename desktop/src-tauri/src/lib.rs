@@ -553,13 +553,20 @@ mod tests {
 
         assert!(encode_ipc_frame(b"{}").is_ok());
         let ipc = HostIpcClient::new("/nonexistent/test/ctrl.sock");
-        let saved = ipc
-            .call_or_shadow(
+        let before = ipc.call_or_shadow("host.get_config", json!({})).await;
+        let err = ipc
+            .call_live_mutation(
                 "host.save_config",
-                json!({ "vsp_quic_port": 90, "easytier_listener_port": 65535 }),
+                json!({ "config": { "vsp_quic_port": 90, "easytier_listener_port": 65535 } }),
             )
-            .await;
-        assert_eq!(saved["vsp_quic_port"], 1024);
-        assert_eq!(saved["easytier_listener_port"], 65534);
+            .await
+            .expect_err("offline host.save_config must fail instead of faking shadow success");
+        assert!(!err.is_empty());
+        let after = ipc.call_or_shadow("host.get_config", json!({})).await;
+        assert_eq!(after["vsp_quic_port"], before["vsp_quic_port"]);
+        assert_eq!(
+            after["easytier_listener_port"],
+            before["easytier_listener_port"]
+        );
     }
 }

@@ -233,6 +233,7 @@ pub mod tauri_commands {
                 title: crate::ui_language::full_desktop().into(),
                 category: "desktop".into(),
                 supports_hdr10: false,
+                cmd: None,
             }],
         };
         state.store.write(move |store| {
@@ -282,10 +283,10 @@ pub mod tauri_commands {
         } else {
             let _ = state.host_daemon_sup.ensure_running(&state.host_ipc).await;
         }
-        Ok(state
+        state
             .host_ipc
-            .call_or_shadow("host.set_enabled", json!({ "enabled": enabled }))
-            .await)
+            .call_live_mutation("host.set_enabled", json!({ "enabled": enabled }))
+            .await
     }
 
     #[tauri::command]
@@ -296,8 +297,8 @@ pub mod tauri_commands {
         let _ = state.host_daemon_sup.ensure_running(&state.host_ipc).await;
         let res = state
             .host_ipc
-            .call_or_shadow("host.save_config", json!({ "config": patch }))
-            .await;
+            .call_live_mutation("host.save_config", json!({ "config": patch }))
+            .await?;
         state.stage_sup.peers.invalidate();
         if let Ok(mut nat) = state.cached_nat.lock() { *nat = None; }
         Ok(res)
@@ -311,14 +312,14 @@ pub mod tauri_commands {
         state: State<'_, AppDaemonState>,
     ) -> Result<Value, String> {
         let _ = state.host_daemon_sup.ensure_running(&state.host_ipc).await;
-        Ok(state
+        state
             .host_ipc
-            .call_or_shadow(
+            .call_live_mutation(
                 "host.arm_pairing",
                 json!({ "high_entropy_qr": high_entropy_qr, "host_hint": host_hint,
                         "device_name": device_name.unwrap_or_default().trim() }),
             )
-            .await)
+            .await
     }
 
     #[tauri::command]
@@ -332,10 +333,10 @@ pub mod tauri_commands {
             return Err(crate::ui_language::enter_pin().into());
         }
         let _ = state.host_daemon_sup.ensure_running(&state.host_ipc).await;
-        Ok(state
+        state
             .host_ipc
-            .call_or_shadow("host.submit_controller_pin", json!({ "pin": cleaned, "device_name": device_name.unwrap_or_default().trim() }))
-            .await)
+            .call_live_mutation("host.submit_controller_pin", json!({ "pin": cleaned, "device_name": device_name.unwrap_or_default().trim() }))
+            .await
     }
 
     #[tauri::command]
@@ -354,16 +355,16 @@ pub mod tauri_commands {
         state: State<'_, AppDaemonState>,
     ) -> Result<Value, String> {
         let _ = state.host_daemon_sup.ensure_running(&state.host_ipc).await;
-        Ok(state
+        state
             .host_ipc
-            .call_or_shadow(
+            .call_live_mutation(
                 "host.update_client_permissions",
                 json!({
                     "ed25519_pubkey_hex": ed25519_pubkey_hex,
                     "permissions_mask": permissions_mask
                 }),
             )
-            .await)
+            .await
     }
 
     #[tauri::command]
@@ -372,23 +373,23 @@ pub mod tauri_commands {
         state: State<'_, AppDaemonState>,
     ) -> Result<Value, String> {
         let _ = state.host_daemon_sup.ensure_running(&state.host_ipc).await;
-        Ok(state
+        state
             .host_ipc
-            .call_or_shadow(
+            .call_live_mutation(
                 "host.revoke_client",
                 json!({ "ed25519_pubkey_hex": ed25519_pubkey_hex }),
             )
-            .await)
+            .await
     }
 
     #[tauri::command]
     pub async fn host_kick_active_session(
         state: State<'_, AppDaemonState>,
     ) -> Result<Value, String> {
-        Ok(state
+        state
             .host_ipc
-            .call_or_shadow("host.kick_session", json!({ "reason": "workbench_kick" }))
-            .await)
+            .call_live_mutation("host.kick_session", json!({ "reason": "workbench_kick" }))
+            .await
     }
 
     #[tauri::command]
@@ -396,10 +397,10 @@ pub mod tauri_commands {
         paused: bool,
         state: State<'_, AppDaemonState>,
     ) -> Result<Value, String> {
-        Ok(state
+        state
             .host_ipc
-            .call_or_shadow("host.set_pause_input", json!({ "paused": paused }))
-            .await)
+            .call_live_mutation("host.set_pause_input", json!({ "paused": paused }))
+            .await
     }
 
     #[tauri::command]
@@ -407,10 +408,10 @@ pub mod tauri_commands {
         enabled: bool,
         state: State<'_, AppDaemonState>,
     ) -> Result<Value, String> {
-        Ok(state
+        state
             .host_ipc
-            .call_or_shadow("host.set_privacy_curtain", json!({ "enabled": enabled }))
-            .await)
+            .call_live_mutation("host.set_privacy_curtain", json!({ "enabled": enabled }))
+            .await
     }
 
     #[tauri::command]
@@ -419,7 +420,7 @@ pub mod tauri_commands {
         state: State<'_, AppDaemonState>,
     ) -> Result<Value, String> {
         let _ = state.host_daemon_sup.ensure_running(&state.host_ipc).await;
-        Ok(state.host_ipc.call_or_shadow("host.save_app", app_entry).await)
+        state.host_ipc.call_live_mutation("host.save_app", app_entry).await
     }
 
     #[tauri::command]
@@ -428,10 +429,10 @@ pub mod tauri_commands {
         state: State<'_, AppDaemonState>,
     ) -> Result<Value, String> {
         let _ = state.host_daemon_sup.ensure_running(&state.host_ipc).await;
-        Ok(state
+        state
             .host_ipc
-            .call_or_shadow("host.delete_app", json!({ "id": id }))
-            .await)
+            .call_live_mutation("host.delete_app", json!({ "id": id }))
+            .await
     }
 
     #[tauri::command]
@@ -439,10 +440,10 @@ pub mod tauri_commands {
         mode: String,
         state: State<'_, AppDaemonState>,
     ) -> Result<Value, String> {
-        Ok(state
+        state
             .host_ipc
-            .call_or_shadow("host.recover_virtual_display", json!({ "mode": mode }))
-            .await)
+            .call_live_mutation("host.recover_virtual_display", json!({ "mode": mode }))
+            .await
     }
 
     #[tauri::command]
@@ -647,6 +648,7 @@ pub mod tauri_commands {
                                 title: crate::ui_language::full_desktop().into(),
                                 category: "desktop".into(),
                                 supports_hdr10: false,
+                                cmd: None,
                             }],
                         };
                         state.stage_sup.peers.apply_discovered_platform(&mut card);
@@ -779,20 +781,8 @@ pub mod tauri_commands {
         cmd: String,
         state: State<'_, AppDaemonState>,
     ) -> Result<Value, String> {
-        let _ = cmd;
         state.store.write(move |store| {
-            if let Some(mut card) = store.saved_hosts().into_iter()
-                .find(|c| c.device_id == device_id || c.endpoint == endpoint)
-                && !card.apps.iter().any(|a| a.app_id == app_id)
-            {
-                card.apps.push(RemoteAppTile {
-                    app_id,
-                    title,
-                    category: "custom".into(),
-                    supports_hdr10: false,
-                });
-                store.upsert_saved_host(card);
-            }
+            store.register_remote_custom_app(&device_id, &endpoint, app_id, title, cmd);
         }).await?;
         Ok(json!({ "ok": true, "app_id": app_id }))
     }

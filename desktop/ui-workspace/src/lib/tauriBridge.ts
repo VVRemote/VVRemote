@@ -16,6 +16,7 @@ export interface RemoteAppTile {
   title: string;
   category: string;
   supports_hdr10: boolean;
+  cmd?: string;
 }
 
 export interface FleetDeviceCard {
