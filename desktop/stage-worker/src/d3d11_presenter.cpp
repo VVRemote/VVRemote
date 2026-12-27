@@ -131,7 +131,7 @@ namespace vibe::stage {
   }
 
   D3D11Presenter::Result D3D11Presenter::draw(const DecodedVideoSurface *surface,
-                                               std::span<const video::PatchMove> moves) {
+                                               std::span<const video::PatchMove> moves, const RECT *viewport) {
     if (pending_) {
       if (WaitForSingleObject(completed_, 0) != WAIT_OBJECT_0) return Result::Busy;
       pending_ = false;
@@ -164,10 +164,17 @@ namespace vibe::stage {
       }
       const auto lw = center ? surface->logical_width : src_w_;
       const auto lh = center ? surface->logical_height : src_h_;
-      const auto rw = static_cast<LONG>(std::min<uint64_t>(width_, uint64_t(height_) * lw / lh));
-      const auto rh = static_cast<LONG>(std::min<uint64_t>(height_, uint64_t(width_) * lh / lw));
-      const LONG x = (static_cast<LONG>(width_) - rw) / 2;
-      const LONG y = (static_cast<LONG>(height_) - rh) / 2;
+      // The video, pointer and patches must share the same viewport, including
+      // stretch-to-fit. Independent aspect fitting here displaced overlays.
+      const bool mapped = viewport && viewport->left >= 0 && viewport->top >= 0 &&
+        viewport->right > viewport->left && viewport->bottom > viewport->top &&
+        viewport->right <= LONG(width_) && viewport->bottom <= LONG(height_);
+      const LONG rw = mapped ? viewport->right - viewport->left :
+        LONG(std::min<uint64_t>(width_, uint64_t(height_) * lw / lh));
+      const LONG rh = mapped ? viewport->bottom - viewport->top :
+        LONG(std::min<uint64_t>(height_, uint64_t(width_) * lh / lw));
+      const LONG x = mapped ? viewport->left : (static_cast<LONG>(width_) - rw) / 2;
+      const LONG y = mapped ? viewport->top : (static_cast<LONG>(height_) - rh) / 2;
       const RECT dst {x, y, x + rw, y + rh};
       context_->OMSetRenderTargets(0, nullptr, nullptr);
       if (center) {

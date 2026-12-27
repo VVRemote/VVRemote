@@ -1,5 +1,5 @@
 import { version as appVersion } from '../../package.json';
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { buildStageRequest, DEFAULT_STREAM_PRESET } from '@/store/workbenchTypes';
 import {
   AUTO_RECHECK_DEBOUNCE_MS,
@@ -10,6 +10,25 @@ import {
 const SAMPLE_PUBKEY = '7f4e9c12a8b03561d4e72890ab12cd34ef560123456789abcdef0123456789ab';
 
 describe('Three-tier route stream profiles and desktop updater store', () => {
+  it('matches the physical display on new profiles and keeps an explicit 4K choice', () => {
+    const request = (route: string) => buildStageRequest(
+      DEFAULT_STREAM_PRESET, '192.168.1.20:47999', SAMPLE_PUBKEY, 1, true, route,
+    );
+    try {
+      vi.stubGlobal('screen', { width: 2560, height: 1440 });
+      vi.stubGlobal('devicePixelRatio', 1);
+      for (const route of ['lan_direct', 'p2p_hole_punched', 'relay_pending_auth']) {
+        expect(request(route)).toMatchObject({ width: 2560, height: 1440 });
+      }
+      expect(buildStageRequest({ ...DEFAULT_STREAM_PRESET, resolution: '3840x2160' },
+        'local', SAMPLE_PUBKEY, 1)).toMatchObject({ width: 3840, height: 2160 });
+      vi.stubGlobal('devicePixelRatio', 1.5);
+      expect(request('lan_direct')).toMatchObject({ width: 3840, height: 2160 });
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+
   it('ignores delayed cancellation and progress notifications after a retry', () => {
     const snapshot = {
       revision: 3, active: true, phase: 'downloading', version: '1.0.3', build: 10027,

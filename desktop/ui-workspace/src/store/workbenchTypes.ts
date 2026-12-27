@@ -208,7 +208,7 @@ export interface WorkbenchStore {
 }
 
 export const DEFAULT_STREAM_PRESET: StreamPresetState = {
-  resolution: '3840x2160',
+  resolution: 'native',
   fps: 240,
   bitrateKbps: DEFAULT_TARGET_MAX_BITRATE_KBPS,
   p2pResolution: 'lan',

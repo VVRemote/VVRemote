@@ -45,7 +45,8 @@ namespace vibe::stage {
     [[nodiscard]] ID3D11Device *device() const noexcept { return device_.Get(); }
     [[nodiscard]] ID3D11DeviceContext *context() const noexcept { return context_.Get(); }
     enum class Result { Ready, Busy, Failed };
-    Result draw(const DecodedVideoSurface *surface, std::span<const video::PatchMove> moves = {});
+    Result draw(const DecodedVideoSurface *surface, std::span<const video::PatchMove> moves = {},
+                const RECT *viewport = nullptr);
     // Bound the wait for the GPU, then check the deadline at Present admission.
     Result present(const video::FrameDeadline *deadline, video::FrameDeadline::Time &admission);
   };

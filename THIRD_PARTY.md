@@ -26,6 +26,10 @@ VV Remote integrates modified upstream projects. This distribution was assembled
 
 For dependency versions and build inputs, see the [desktop Cargo lockfile](desktop/src-tauri/Cargo.lock), [core Cargo lockfile](core/easytier-v2.7.2/Cargo.lock), [UI lockfile](desktop/ui-workspace/package-lock.json), [native build](desktop/stage-worker/CMakeLists.txt) and [Android build](mobile/moonlight-android/app/build.gradle). Third-party licenses remain in their source trees. Other projects' product names and marks belong to their respective owners.
 
+## Desktop menu font
+
+[Noto Sans SC](https://github.com/google/fonts/tree/a85815a42757630ce188fdad368c2dfc444d4773/ofl/notosanssc) is distributed under the [SIL Open Font License 1.1](desktop/stage-worker/licenses/NotoSansSC.txt). The desktop player embeds a static subset named VV Remote UI for its English and Simplified Chinese controls. The [subset generator](desktop/stage-worker/tools/subset_ui_font.py) records the source revision and changes.
+
 ## Apple builds
 
 The macOS player uses Moonlight Qt's [Metal shader](desktop/stage-worker/vendor/moonlight-qt/shaders/vt_renderer.metal). The macOS build links SDL 2.32.10 and the [Darwin arm64 FFmpeg SDK](https://github.com/LizardByte/build-deps/releases/tag/v2026.1207.15500). The [build script](.github/ci/apple_desktop.sh) checks the archive digest and includes the SDK notices in the app's `Contents/Resources/licenses` directory. The [Dear ImGui Metal backend adjustment](desktop/stage-worker/cmake/AppleStage.cmake) keeps the existing Metal context alive through asynchronous buffer recycling.

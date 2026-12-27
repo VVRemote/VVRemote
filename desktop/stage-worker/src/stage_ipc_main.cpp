@@ -95,33 +95,18 @@ namespace {
       out_cfg.preferences.theme = vibe::stage::parse_theme(j.value("theme", std::string("system")));
       out_cfg.preferences.download_dir = j.value("download_dir", out_cfg.preferences.download_dir);
       out_cfg.preferences.default_experiments = j.value("default_experiments", 0);
-#if defined(_WIN32)
-      if (out_cfg.preferences.resolution == "native") {
-        DEVMODEW screen {};
-        screen.dmSize = sizeof(screen);
-        if (EnumDisplaySettingsW(nullptr, ENUM_CURRENT_SETTINGS, &screen)
-            && screen.dmPelsWidth >= 320 && screen.dmPelsHeight >= 240
-            && screen.dmPelsWidth <= 4096 && screen.dmPelsHeight <= 4096) {
-          out_cfg.width = screen.dmPelsWidth & ~1U;
-          out_cfg.height = screen.dmPelsHeight & ~1U;
-        }
-      }
-#elif defined(VIBE_HAS_SDL2)
+#if defined(VIBE_HAS_SDL2)
       SDL_SetMainReady();
+      vibe::stage::configure_stage_display();
       const bool native = out_cfg.preferences.resolution == "native";
-      bool probe_display = native;
+      bool probe_display = native || out_cfg.preferences.p2p_resolution == "native"
+          || out_cfg.preferences.relay_resolution == "native";
 #if defined(__APPLE__) && defined(VIBE_HAS_FFMPEG)
       probe_display |= request_hdr;
 #endif
       if (probe_display && SDL_InitSubSystem(SDL_INIT_VIDEO) == 0) {
-        SDL_DisplayMode mode {};
-        if (native && SDL_GetCurrentDisplayMode(static_cast<int>(out_cfg.display_index), &mode) == 0 &&
-            mode.w >= 320 && mode.h >= 240 && mode.w <= 4096 && mode.h <= 4096) {
-          out_cfg.width = static_cast<uint32_t>(mode.w) & ~1U;
-          out_cfg.height = static_cast<uint32_t>(mode.h) & ~1U;
-        }
+        out_cfg.set_monitor(vibe::stage::monitor_pixels(int(out_cfg.display_index)));
 #if defined(__APPLE__) && defined(VIBE_HAS_FFMPEG)
-        if (native) vibe::stage::mac_display_pixels(out_cfg.display_index, out_cfg.width, out_cfg.height);
         out_cfg.enable_hdr10 = request_hdr &&
           vibe::stage::mac_hdr10_supported(out_cfg.display_index, out_cfg.preferences.codec);
 #endif

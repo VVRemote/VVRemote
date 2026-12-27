@@ -22,24 +22,14 @@ namespace vibe::stage {
       }
     } else {
       const auto a = p(-.10f, -.43f), b = p(.43f, .10f);
-      draw.AddBezierCubic(a, p(-.75f, -.26f), p(.02f, .88f), b, color, stroke);
-      draw.AddBezierCubic(b, p(.04f, .18f), p(-.18f, -.08f), a, color, stroke);
+      draw.PathLineTo(a);
+      draw.PathBezierCubicCurveTo(p(-.75f, -.26f), p(.02f, .88f), b, 24);
+      draw.PathBezierCubicCurveTo(p(.04f, .18f), p(-.18f, -.08f), a, 16);
+      draw.PathStroke(color,0,stroke);
     }
   }
 
-  inline bool draw_theme_menu(ImGuiStageHud &hud) {
-    const float size = ImGui::GetFontSize();
-    const ImVec2 pad = ImGui::GetStyle().FramePadding;
-    const char *label = theme_label(hud.theme_mode());
-    const float icon_area = size + ImGui::GetStyle().ItemInnerSpacing.x;
-    next_control(label, icon_area);
-    const float height = ImGui::GetFrameHeight();
-    const ImVec2 origin = ImGui::GetCursorScreenPos();
-    const bool clicked = ImGui::Button("##theme", ImVec2(icon_area + ImGui::CalcTextSize(label).x + 2 * pad.x, height));
-    auto &draw = *ImGui::GetWindowDrawList();
-    const ImU32 tint = ImGui::GetColorU32(ImGuiCol_Text);
-    draw_theme_glyph(draw, hud.theme_mode(), {origin.x + pad.x + .5f*size, origin.y + .5f*height}, size, tint);
-    draw.AddText({origin.x + pad.x + icon_area, origin.y + pad.y}, tint, label);
+  inline bool draw_theme_menu(ImGuiStageHud &hud, bool clicked) {
     if (ImGui::IsItemHovered()) ImGui::SetTooltip("%s", ::vv::ui::toggle_theme());
     if (clicked) ImGui::OpenPopup("themePicker");
     bool changed = false;

@@ -190,7 +190,8 @@ namespace vibe::stage {
       uint32_t initial_kbps = cfg.target_max_bitrate_kbps;
       // Offer the optional LAN rectangle format only to an SDR session.
       auto catalog = nlohmann::json::parse(desktop_media_catalog(cfg.width, cfg.height, cfg.enable_hdr10));
-      cfg.preferences.apply(catalog, cfg.enable_hdr10, cfg.enable_duplex_mic, cfg.width, cfg.height);
+      const auto local = cfg.monitor.valid() ? cfg.monitor : DisplayPixels{cfg.width, cfg.height};
+      cfg.preferences.apply(catalog, cfg.enable_hdr10, cfg.enable_duplex_mic, local.width, local.height);
       // Relay eligibility is not a session grant. Ask on the live path only.
       relay_granted_ = false;
       const auto caps = catalog.dump();
@@ -224,8 +225,9 @@ namespace vibe::stage {
 #if defined(VIBE_WITH_VSP_QUIC_FFI)
     const uint64_t host_mode = client_handle_ ? vibe_client_host_display_mode(client_handle_) : 0ULL;
     if (client_handle_) {
+      const auto local = cfg.monitor.valid() ? cfg.monitor : DisplayPixels{cfg.width, cfg.height};
       cfg.preferences.resolve_post_connect_mode(vibe_client_active_route_cost(client_handle_), host_mode,
-        cfg.width, cfg.height, active_width_, active_height_, active_fps_x100_);
+        local.width, local.height, active_width_, active_height_, active_fps_x100_);
     }
     const bool host_pscreen = (host_mode & (1ULL << 48U)) != 0ULL;
 #else
@@ -432,11 +434,15 @@ namespace vibe::stage {
 
   std::future<VspStreamTransport::ReconnectAttemptOutcome> VspStreamTransport::start_async_reconnect(
     const StageLaunchConfig &base_cfg,
-    const StagePreferences &live_prefs
+    const StagePreferences &live_prefs,
+    DisplayPixels monitor
   ) const {
     const uint64_t id_handle = identity_handle_;
-    const uint32_t req_w = active_width_ ? active_width_ : base_cfg.width;
-    const uint32_t req_h = active_height_ ? active_height_ : base_cfg.height;
+    if (!monitor.valid()) monitor = base_cfg.monitor;
+    if (!monitor.valid()) monitor = {base_cfg.width, base_cfg.height};
+    const bool native = live_prefs.resolution == "native";
+    const uint32_t req_w = native ? monitor.width : (active_width_ ? active_width_ : base_cfg.width);
+    const uint32_t req_h = native ? monitor.height : (active_height_ ? active_height_ : base_cfg.height);
     const uint32_t req_fps = active_fps_x100_ ? active_fps_x100_ : base_cfg.fps_x100;
     const uint32_t req_kbps = active_bitrate_kbps_ ? active_bitrate_kbps_ : base_cfg.target_max_bitrate_kbps;
     const bool req_hdr = active_hdr10_;
@@ -453,7 +459,7 @@ namespace vibe::stage {
       if (id_handle == 0U || target_ep.empty() || pinned_hex.empty()) return out;
       uint32_t initial_kbps = req_kbps;
       auto catalog = nlohmann::json::parse(desktop_media_catalog(req_w, req_h, req_hdr));
-      live_prefs.apply(catalog, req_hdr, req_mic, req_w, req_h);
+      live_prefs.apply(catalog, req_hdr, req_mic, monitor.width, monitor.height);
       if (allow_relay) catalog["allowSingleSessionRelay"] = true;
       const auto caps = catalog.dump();
       const uint64_t h = vibe_client_connect_and_launch_with_catalog(
@@ -475,15 +481,8 @@ namespace vibe::stage {
       out.plan = vibe_client_performance_plan(h);
       out.initial_bitrate_kbps = initial_kbps;
       out.err_code = 0;
-      if (live_prefs.resolution == "host" || live_prefs.follow_rate) {
-        const uint64_t mode = vibe_client_host_display_mode(h);
-        const uint32_t w = (mode >> 32) & 65535U, hh = (mode >> 16) & 65535U, rate = mode & 65535U;
-        if (live_prefs.resolution == "host" && w >= 320U && w <= 4096U && hh >= 240U && hh <= 4096U) {
-          out.width = w & ~1U;
-          out.height = hh & ~1U;
-        }
-        if (live_prefs.follow_rate && rate >= 1500U && rate <= 24000U) out.fps_x100 = rate;
-      }
+      live_prefs.resolve_post_connect_mode(vibe_client_active_route_cost(h), vibe_client_host_display_mode(h),
+        monitor.width, monitor.height, out.width, out.height, out.fps_x100);
 #else
       (void) id_handle; (void) live_prefs; (void) req_hdr; (void) req_mic; (void) app_id;
 #endif

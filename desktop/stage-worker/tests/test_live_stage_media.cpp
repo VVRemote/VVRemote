@@ -1,6 +1,9 @@
 // Real QUIC, padded FFmpeg arena, decoder, VDP1 and hidden SDL/ImGui output.
 // This test uses synthetic frames and a private loopback socket only.
 #include "host_video_encoder.h"
+#include "host_session_display.h"
+#include "stage_display_pixels.h"
+#include "stage_hud_style.h"
 #include "desktop_patch.h"
 #include "performance_features.h"
 #include "fixed_center.h"
@@ -31,7 +34,7 @@ namespace {
       if (client_pkcs) vibe_free_string(client_pkcs);
     }
 
-    bool start(uint32_t capabilities=0) {
+    bool start(uint32_t capabilities=0, const char *resolution=nullptr) {
       uint16_t port = 0;
       host = vibe_identity_generate("loopback", &host_pub);
       id = vibe_identity_generate_or_load("test-viewer", nullptr, &client_pub, &client_pkcs);
@@ -53,6 +56,18 @@ namespace {
       cfg.height = capabilities ? height : 720;
       cfg.fps_x100 = capabilities ? requested*100 : 6000;
       cfg.target_max_bitrate_kbps = capabilities ? rate : 30000;
+      if (resolution) {
+        // A 4K host and a 1440p client. Only the loopback server metadata
+        // changes, never the user's Windows display configuration.
+        vibe_server_set_desktop_mode(server,3840,2160,12000);
+        vibe_server_set_virtual_display_capable(server,1);
+        cfg.preferences.display = "virtual";
+        cfg.preferences.resolution = resolution;
+        cfg.preferences.experiments = 0;
+        cfg.width = 3840;
+        cfg.height = 2160;
+        cfg.set_monitor({2560,1440});
+      }
       transport.set_video_sinks([this](const stage::VibeCSliceView &view) {
         if (!view.buffer) return -1;
         for (unsigned i = 0; i < 64; ++i) if (view.data[view.len + i]) return -1;
@@ -61,6 +76,26 @@ namespace {
       return transport.connect_preflight_and_start(cfg, true) == 0;
     }
   };
+
+  int check_display_negotiation() {
+    for (bool native : {false,true}) {
+      Session s;
+      if (!s.start(0,native ? "native" : "3840x2160")) return 60;
+      const auto id = vibe_server_active_media_session_id(s.server);
+      const auto mode = static_cast<host_daemon::DisplayMode>(vibe_server_display_mode(s.server,id) & 255);
+      for (int pass=0; pass<(native ? 1 : 2); ++pass) {
+        if (pass && s.transport.reconfigure_live_video(2560,1440,6000,30000,false)!=0) return 61;
+        VibeCReconfigureEvent event {};
+        if (vibe_server_pop_reconfigure_event(s.server,&event)<=0) return 62;
+        const auto display = host_daemon::choose_display_mode(mode,3840,2160,int(event.width),int(event.height));
+        if (s.transport.active_width()!=event.width || s.transport.active_height()!=event.height) return 63;
+        if (native || pass) {
+          if (event.width!=2560 || event.height!=1440 || display!=host_daemon::DisplayMode::Exclusive) return 64;
+        } else if (event.width!=3840 || event.height!=2160 || display!=host_daemon::DisplayMode::Mirror) return 65;
+      }
+    }
+    return 0;
+  }
 
   int projected_session(SDL_Window *window) {
     const auto mask=host_daemon::HostVideoEncoder::probe_hardware_codecs();
@@ -164,6 +199,12 @@ namespace {
     output.draw_hud();
     if (output.present(nullptr, now) == stage::StageVideoOutput::Result::Failed) return 11;
     output.clear_patch();
+#if defined(_WIN32)
+    // Exercise the between-frame DPI switch against a real renderer.
+    output.invalidate_hud_fonts();
+    ImGui::GetIO().Fonts->Clear();
+    stage::load_system_cjk_font_if_present(ImGui::GetIO(),27.f);
+#endif
     if (!(vibe_client_performance_plan(cli) & video::experiment::multi_rect) ||
         !(vibe_server_performance_plan(s.server,session) & video::experiment::multi_rect)) return 13;
     host_daemon::DesktopPatch batch;
@@ -185,6 +226,9 @@ namespace {
     if (!output.has_patch()) return 16;
     output.new_hud_frame();
     ImGui::NewFrame();
+#if defined(_WIN32)
+    if (ImGui::GetFontSize()!=27.f || !stage::stage_ui_font_complete(*ImGui::GetFont())) return 31;
+#endif
     output.draw_patch(dst);
     ImGui::Render();
     if (!ImGui::GetDrawData() || ImGui::GetDrawData()->TotalVtxCount < 8) return 17;
@@ -251,7 +295,9 @@ namespace {
 }
 
 int main(int argc,char **argv) {
+  if (argc>1 && std::string_view(argv[1])=="--display") return check_display_negotiation();
   SDL_SetMainReady();
+  stage::configure_stage_display();
   if (SDL_Init(SDL_INIT_VIDEO) < 0) return 77;
   auto *win = SDL_CreateWindow("media test", 0, 0, 1280, 720, SDL_WINDOW_HIDDEN);
   if (!win) { SDL_Quit(); return 77; }

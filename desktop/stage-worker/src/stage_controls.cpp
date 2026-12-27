@@ -101,18 +101,17 @@ namespace vibe::stage {
     const uint32_t eff = locked ? 0U : prefs_.audio_output_code();
     ImGui::AlignTextToFramePadding();
     ImGui::TextUnformatted(::vv::ui::play_audio());
-    ImGui::SameLine();
     const char *labels[3] = {::vv::ui::controller(), ::vv::ui::host(), ::vv::ui::both()};
     for (uint32_t m = 0U; m < 3U; ++m) {
-      if (m > 0U) ImGui::SameLine(0.0f, 4.0f);
+      next_control(labels[m]);
       const bool active = (eff == m);
       const bool disabled = locked && m != 0U;
       ImGui::BeginDisabled(disabled);
       if (active) {
-        ImGui::PushStyleColor(ImGuiCol_Button, ImVec4(0.21f, 0.45f, 0.78f, 0.92f));
-        ImGui::PushStyleColor(ImGuiCol_ButtonHovered, ImVec4(0.26f, 0.52f, 0.86f, 0.98f));
+        ImGui::PushStyleColor(ImGuiCol_Button, ImGui::GetStyleColorVec4(ImGuiCol_HeaderActive));
+        ImGui::PushStyleColor(ImGuiCol_ButtonHovered, ImGui::GetStyleColorVec4(ImGuiCol_HeaderHovered));
       }
-      if (ImGui::SmallButton(labels[m]) && !disabled) {
+      if (ImGui::Button(labels[m]) && !disabled) {
         save_audio_output_mode(m);
       }
       if (active) {
@@ -163,6 +162,9 @@ namespace vibe::stage {
   }
 
   void StageControls::rebind_client(uint64_t next_client) {
+    network_sample_ = -1;
+    presented_fps_ = -1.;
+    stats_[0] = timing_[0] = '\0';
     microphone.close();
     microphone_allowed_ = microphone_requested_ && next_client && vibe_client_mic_uplink_active(next_client) == 1;
     client_ = next_client;
@@ -217,7 +219,7 @@ namespace vibe::stage {
   void StageControls::scale_menu() {
     if (!display_controls_available()) return;
     if (!scale_) {
-      if (!scaling_.valid() && ImGui::SmallButton(::vv::ui::read_scale())) scale(0,0);
+      if (!scaling_.valid() && ImGui::Button(::vv::ui::read_scale())) scale(0,0);
       return;
     }
     const auto output = uint32_t(scale_ >> 32);
@@ -226,7 +228,7 @@ namespace vibe::stage {
     char label[80] {};
     int saved = scale_ & (1ULL << 30) ? prefs_.virtual_scale : prefs_.physical_scale;
     std::snprintf(label, sizeof(label), saved ? "%d%%" : ::vv::ui::host_scale(), current);
-    ImGui::SetNextItemWidth(180.f);
+    ImGui::SetNextItemWidth(std::min(12.f * ImGui::GetFontSize(), ImGui::GetContentRegionAvail().x * .51f));
     ImGui::BeginDisabled(scaling_.valid());
     if (ImGui::BeginCombo(::vv::ui::windows_scale(), label)) {
       if (ImGui::Selectable(::vv::ui::follow_host(), !saved)) scale(-1,output);
@@ -239,7 +241,7 @@ namespace vibe::stage {
     ImGui::EndDisabled();
   }
 
-  bool StageControls::tick(uint64_t frames, uint32_t decode_us, VibeCE2eDiagnostic &diag) {
+  bool StageControls::tick(uint64_t frames, uint32_t decode_us, VibeCE2eDiagnostic &diag, bool panel_visible) {
     auto now = Clock::now();
     if (!microphone.pump(transport_)) {
       notice_ = ::vv::ui::mic_stopped();
@@ -248,6 +250,7 @@ namespace vibe::stage {
     if (!started_) {
       started_ = true;
       sample_time_ = now;
+      frames_ = frames;
       if (prefs_.auto_clipboard) clipboard_.enable(true);
       scale(0,0);
     }
@@ -296,6 +299,7 @@ namespace vibe::stage {
     if (route_retries_ > 0 && route_ >= 0) pending_route_profile_sync_ = true;
     quality_ = client_ && prefs_.stream_warnings && !experiments_busy() ? vibe_client_stream_quality(client_) : 0;
     const double fps = frames >= frames_ ? (frames - frames_) / std::chrono::duration<double>(now-sample_time_).count() : 0.;
+    presented_fps_ = fps;
     sample_time_ = now;
     frames_ = frames;
     const bool debug_changed = debug_log_.sample(client_);
@@ -304,8 +308,9 @@ namespace vibe::stage {
       if (debug_) notice_ = ::vv::ui::shared_network_report();
       else { timing_[0] = 0; notice_.clear(); }
     }
+    if (panel_visible || prefs_.stats) network_sample_ = vibe_client_network_timing(client_);
     if (!prefs_.stats) return debug_changed || quality_ != before || previous_route != route_;
-    auto net = vibe_client_network_timing(client_);
+    const auto net = network_sample_;
     char rtt[32]="—", jitter[32]="—";
     if (net >= 0) {
       std::snprintf(rtt,sizeof(rtt),"%.2f ms", (uint64_t(net)>>32)/1000.);
@@ -403,7 +408,6 @@ namespace vibe::stage {
     ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(9,4));
     if (ImGui::Begin("##stream_stats", nullptr, ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_AlwaysAutoResize |
         ImGuiWindowFlags_NoInputs | ImGuiWindowFlags_NoFocusOnAppearing | ImGuiWindowFlags_NoNav)) {
-      ImGui::SetWindowFontScale(.83f);
       ImGui::TextUnformatted(stats_);
       if (debug_ && timing_[0]) ImGui::TextUnformatted(timing_);
     }
@@ -526,36 +530,18 @@ namespace vibe::stage {
     return restart_ && (recovering_ || ((previous ^ uint64_t(result)) & 0xffb0ULL) != 0);
   }
 
-  void StageControls::show_controls(bool ready) {
-    ImGui::BeginDisabled(!ready);
-    audio_menu();
-    scale_menu();
-    remote_files_.show(client_, prefs_.download_dir);
-    if (prefs_.file_drop) {
-      ImGui::SameLine();
-      ImGui::TextDisabled(::vv::ui::drop_hint());
+  void StageControls::input_options() {
+    if (ImGui::Checkbox(::vv::ui::direct_touch(), &prefs_.direct_touch)) {
+      if (!prefs_.direct_touch) input.cancel(transport_);
+      publish({{"directTouch", prefs_.direct_touch}});
     }
-    const std::string input_hdr = std::string(::vv::ui::input_display()) + "###input_display";
-    if (ImGui::CollapsingHeader(input_hdr.c_str())) {
-      if (ImGui::Checkbox(::vv::ui::direct_touch(), &prefs_.direct_touch)) {
-        if (!prefs_.direct_touch) input.cancel(transport_);
-        publish({{"directTouch", prefs_.direct_touch}});
-      }
-      next_checkbox(::vv::ui::gamepad());
-      if (ImGui::Checkbox(::vv::ui::gamepad(), &prefs_.gamepad_input)) {
-        if (!prefs_.gamepad_input) input.cancel(transport_);
-        publish({{"gamepadInput", prefs_.gamepad_input}});
-      }
-      if (ImGui::Checkbox(::vv::ui::warnings(), &prefs_.stream_warnings)) {
-        if (!prefs_.stream_warnings) quality_ = 0;
-        publish({{"streamWarnings", prefs_.stream_warnings}});
-      }
-      next_checkbox(::vv::ui::drag_drop());
-      if (ImGui::Checkbox(::vv::ui::drag_drop(), &prefs_.file_drop))
-        publish({{"dragDropTransfer", prefs_.file_drop}});
-      if (ImGui::Checkbox(::vv::ui::stretch(), &prefs_.stretch))
-        publish({{"stretchToFit", prefs_.stretch}});
+    next_checkbox(::vv::ui::gamepad());
+    if (ImGui::Checkbox(::vv::ui::gamepad(), &prefs_.gamepad_input)) {
+      if (!prefs_.gamepad_input) input.cancel(transport_);
+      publish({{"gamepadInput", prefs_.gamepad_input}});
     }
+    if (ImGui::Checkbox(::vv::ui::stretch(), &prefs_.stretch))
+      publish({{"stretchToFit", prefs_.stretch}});
     bool render = cursor.display;
     if (ImGui::Checkbox(::vv::ui::local_cursor(),&render)) {
       if (vibe_client_set_cursor_mode(client_, render) == 0) {
@@ -564,7 +550,13 @@ namespace vibe::stage {
       } else notice_ = ::vv::ui::cursor_rejected();
     }
     if (ImGui::IsItemHovered()) ImGui::SetTooltip(::vv::ui::cursor_hint());
-    next_checkbox(::vv::ui::show_stats());
+  }
+
+  void StageControls::network_options() {
+    if (ImGui::Checkbox(::vv::ui::warnings(), &prefs_.stream_warnings)) {
+      if (!prefs_.stream_warnings) quality_ = 0;
+      publish({{"streamWarnings", prefs_.stream_warnings}});
+    }
     if (ImGui::Checkbox(::vv::ui::show_stats(),&prefs_.stats)) {
       publish({{"showStats",prefs_.stats}});
       if (!prefs_.stats && (debug_ || debug_pending_)) toggle_probe(false);
@@ -579,6 +571,14 @@ namespace vibe::stage {
       if (ImGui::IsItemHovered()) ImGui::SetTooltip(::vv::ui::probe_hint());
     }
     debug_log_.copy_button(notice_);
+  }
+
+  void StageControls::transfer_options() {
+    remote_files_.show(client_, prefs_.download_dir);
+    next_checkbox(::vv::ui::drag_drop());
+    if (ImGui::Checkbox(::vv::ui::drag_drop(), &prefs_.file_drop))
+      publish({{"dragDropTransfer", prefs_.file_drop}});
+    if (prefs_.file_drop) ImGui::TextDisabled("%s", ::vv::ui::drop_hint());
     bool active = clipboard_.enabled();
 #if defined(_WIN32) || defined(__APPLE__) || defined(VIBE_HAS_XCB_CLIPBOARD)
     if (ImGui::Checkbox(::vv::ui::clipboard(),&active)) {
@@ -587,9 +587,9 @@ namespace vibe::stage {
       if (!active) publish({{"autoSyncClipboard",false}});
     }
     next_control(::vv::ui::send_text());
-    if (ImGui::SmallButton(::vv::ui::send_text())) clipboard_.transfer(true);
+    if (ImGui::Button(::vv::ui::send_text())) clipboard_.transfer(true);
     next_control(::vv::ui::get_text());
-    if (ImGui::SmallButton(::vv::ui::get_text())) clipboard_.transfer(false);
+    if (ImGui::Button(::vv::ui::get_text())) clipboard_.transfer(false);
     switch (clipboard_.result()) {
       case 1: ImGui::TextDisabled(::vv::ui::text_sent()); break;
       case 2: ImGui::TextDisabled(::vv::ui::text_copied()); break;
@@ -604,35 +604,10 @@ namespace vibe::stage {
       }
     }
 #endif
-    advanced();
-    if (!notice_.empty()) ImGui::TextWrapped("%s",notice_.c_str());
-    ImGui::EndDisabled();
   }
 
-  void StageControls::draw_route_header() const {
-    const int active_tier = route_cost_to_tier(route_);
-    const char *names[3] = {::vv::ui::route_lan(), ::vv::ui::p2p(), ::vv::ui::route_relay()};
-    const ImVec4 colors[3] = {
-      ImVec4(0.18f, 0.82f, 0.55f, 1.0f),
-      ImVec4(0.35f, 0.65f, 1.00f, 1.0f),
-      ImVec4(1.00f, 0.76f, 0.46f, 1.0f),
-    };
-    for (int t = 0; t < 3; ++t) {
-      if (t > 0) {
-        ImGui::SameLine(0.f, 8.f);
-        ImGui::TextDisabled("·");
-        ImGui::SameLine(0.f, 8.f);
-      }
-      if (route_ >= 0 && t == active_tier) {
-        ImGui::TextColored(colors[t], "[%s]", names[t]);
-      } else {
-        ImGui::TextDisabled("%s", names[t]);
-      }
-    }
-    if (route_ < 0) {
-      ImGui::SameLine(0.f, 10.f);
-      ImGui::TextDisabled("(%s)", ::vv::ui::checking_route());
-    }
+  void StageControls::draw_notice() const {
+    if (!notice_.empty()) ImGui::TextWrapped("%s",notice_.c_str());
   }
 
   void StageControls::video_controls(HudTelemetryModel &tm, uint32_t w, uint32_t h, const std::function<void()> &applied) {
@@ -678,14 +653,24 @@ namespace vibe::stage {
       : (cur_res_raw == "host" ? ::vv::ui::follow_host()
          : (cur_res_raw == "native" ? ::vv::ui::local()
             : std::to_string(tm.width) + "×" + std::to_string(tm.height)));
-    ImGui::SetNextItemWidth(152);
+    const auto field_w = std::min(ImGui::GetContentRegionAvail().x * .57f, 14.f * ImGui::GetFontSize());
+    auto set_res_choice = [&](const char *key, uint32_t width, uint32_t height) {
+      if (!change(width & ~1U, height & ~1U, tm.fps_x100, tm.bitrate_kbps, {{res_field, key}})) return;
+      if (tier == kRouteTierRelay) prefs_.relay_resolution = key;
+      else if (tier == kRouteTierP2p) prefs_.p2p_resolution = key;
+      else prefs_.resolution = key;
+    };
+    // Existing profiles may have an intentional fixed resolution. Let the user
+    // opt in for this device/route without rewriting the global preference.
+    if (w>=320 && h>=240 && w<=4096 && h<=4096 && (tm.width!=w || tm.height!=h)) {
+      char match[112];
+      std::snprintf(match,sizeof(match),"%s · %u × %u",::vv::ui::match_local(),w,h);
+      const auto label = ImGui::CalcTextSize(match).x + ImGui::GetStyle().FramePadding.x*2.f
+          <= ImGui::GetContentRegionAvail().x ? match : ::vv::ui::match_local();
+      if (ImGui::Button(label,{-1,0})) set_res_choice("native",w,h);
+    }
+    ImGui::SetNextItemWidth(field_w);
     if (ImGui::BeginCombo(::vv::ui::resolution(), res_preview.c_str())) {
-      auto set_res_choice = [&](const char *key, uint32_t width, uint32_t height) {
-        if (!change(width & ~1U, height & ~1U, tm.fps_x100, tm.bitrate_kbps, {{res_field, key}})) return;
-        if (tier == kRouteTierRelay) prefs_.relay_resolution = key;
-        else if (tier == kRouteTierP2p) prefs_.p2p_resolution = key;
-        else prefs_.resolution = key;
-      };
       if (tier != kRouteTierLan) {
         uint32_t lw = tm.width, lh = tm.height;
         const bool lan_ok = resolve_res_dims("lan", lw, lh);
@@ -706,8 +691,7 @@ namespace vibe::stage {
       ImGui::EndCombo();
     }
 
-    next_control(::vv::ui::fps(), 140.f);
-    ImGui::SetNextItemWidth(140);
+    ImGui::SetNextItemWidth(field_w);
     const int cur_fps_raw = prefs_.raw_fps_for_tier(tier);
     std::string fps_preview = (tier != kRouteTierLan && cur_fps_raw < 0)
       ? ::vv::ui::follow_lan()
@@ -743,19 +727,14 @@ namespace vibe::stage {
       : (has_tier_br
          ? (tier == kRouteTierRelay ? ::vv::ui::bitrate_relay() : ::vv::ui::bitrate_p2p())
          : ::vv::ui::bitrate_lan_shared());
-    if (has_tier_br) {
-      ImGui::PushStyleColor(ImGuiCol_Text, tier == kRouteTierRelay
-        ? ImVec4(1.00f, 0.76f, 0.46f, 1.0f) : ImVec4(0.35f, 0.65f, 1.00f, 1.0f));
-    }
-    ImGui::SetNextItemWidth(162);
+    ImGui::TextWrapped("%s", br_label);
+    ImGui::SetNextItemWidth(field_w);
     float mbps = bitrate_ / 1000.f;
-    const std::string br_input_id = std::string(br_label) + "###tier_bitrate";
-    ImGui::InputFloat(br_input_id.c_str(), &mbps, 1, 10, "%.3f");
-    if (has_tier_br) ImGui::PopStyleColor();
+    ImGui::InputFloat("##tier_bitrate", &mbps, 1, 10, "%.2f");
     bool enter = ImGui::IsItemFocused() && ImGui::IsKeyPressed(ImGuiKey_Enter);
     if (std::isfinite(mbps)) bitrate_ = int(std::lround(std::clamp(mbps, 1.5f, 250.f) * 1000.f));
     next_control(::vv::ui::apply_bitrate());
-    const bool should_apply_br = (ImGui::SmallButton(::vv::ui::apply_bitrate()) || enter)
+    const bool should_apply_br = (ImGui::Button(::vv::ui::apply_bitrate()) || enter)
       && (int(tm.bitrate_kbps) != bitrate_ || (tier != kRouteTierLan && !has_tier_br));
     if (should_apply_br && change(tm.width, tm.height, tm.fps_x100, uint32_t(bitrate_), {{br_field, bitrate_}})) {
       if (tier == kRouteTierRelay) prefs_.relay_bitrate_kbps = bitrate_;
@@ -767,7 +746,7 @@ namespace vibe::stage {
       std::snprintf(follow_btn, sizeof(follow_btn), ::vv::ui::follow_lan_bitrate(),
                     std::max(1, prefs_.lan_bitrate_kbps / 1000));
       next_control(follow_btn);
-      if (ImGui::SmallButton(follow_btn) &&
+      if (ImGui::Button(follow_btn) &&
           change(tm.width, tm.height, tm.fps_x100, uint32_t(prefs_.lan_bitrate_kbps), {{br_field, 0}})) {
         if (tier == kRouteTierRelay) prefs_.relay_bitrate_kbps = 0;
         else prefs_.p2p_bitrate_kbps = 0;

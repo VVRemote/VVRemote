@@ -36,6 +36,8 @@ namespace vibe::stage {
     bool retry_scale_ = false;
     std::chrono::steady_clock::time_point sample_time_ {}, scale_retry_at_ {};
     char stats_[256] {};
+    double presented_fps_ = -1.;
+    int64_t network_sample_ = -1;
     int quality_ = 0;
     int route_ = -1;
     bool pending_route_profile_sync_ = false;
@@ -48,9 +50,6 @@ namespace vibe::stage {
     bool local_muted_ = false;
     void toggle_probe(bool on);
     void scale(int value, uint32_t output);
-    void scale_menu();
-    void audio_menu();
-    void advanced();
   public:
     StagePeripheralInput input;
     StageMicrophone microphone;
@@ -63,6 +62,7 @@ namespace vibe::stage {
     bool stretch() const { return prefs_.stretch; }
     bool privacy_screen() const { return prefs_.privacy_screen; }
     bool display_controls_available() const { return (host_mode_ & (1ULL << 49)) == 0; }
+    bool route_known() const { return route_ >= 0 && route_ <= 3; }
     const char *route_label() const {
       switch (route_) {
         case 0: return ::vv::ui::direct();
@@ -90,11 +90,26 @@ namespace vibe::stage {
     void suspend_for_reconnect();
     void rebind_client(uint64_t next_client);
     void send_dropped_path(const char *utf8_path);
-    void draw_route_header() const;
-    void show_controls(bool ready);
+    void scale_menu();
+    void audio_menu();
+    void advanced();
+    void input_options();
+    void transfer_options();
+    void network_options();
+    void draw_notice() const;
+    bool muted() const { return local_muted_; }
+    void toggle_mute() { local_muted_ = !local_muted_; }
+    double presented_fps() const { return presented_fps_; }
+    int64_t network_sample() const { return network_sample_; }
     void draw_summary(int w, int h, bool allow_hint);
-    bool tick(uint64_t frames, uint32_t decode_us, VibeCE2eDiagnostic &diag);
+    bool tick(uint64_t frames, uint32_t decode_us, VibeCE2eDiagnostic &diag, bool panel_visible);
     bool sync_route_tier_profile(HudTelemetryModel &tm, uint32_t mon_w, uint32_t mon_h);
+    void monitor_changed() {
+      if (prefs_.effective_resolution_for_tier(route_cost_to_tier(route_)) == "native") {
+        route_retries_ = 3;
+        pending_route_profile_sync_ = true;
+      }
+    }
     void video_controls(HudTelemetryModel &tm, uint32_t w, uint32_t h, const std::function<void()> &applied);
     void output_changed();
   };

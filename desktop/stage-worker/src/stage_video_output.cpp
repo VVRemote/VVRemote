@@ -104,6 +104,19 @@ namespace vibe::stage {
     renderer_ = nullptr;
   }
 
+  void StageVideoOutput::invalidate_hud_fonts() {
+#if defined(_WIN32)
+    if (!hud_ready_) return;
+#if defined(VIBE_HAS_FFMPEG)
+    if (native_) {
+      ImGui_ImplDX11_InvalidateDeviceObjects();
+      return;
+    }
+#endif
+    ImGui_ImplSDLRenderer2_DestroyFontsTexture();
+#endif
+  }
+
   void StageVideoOutput::new_hud_frame() {
 #if defined(__APPLE__) && defined(VIBE_HAS_FFMPEG)
     if (native_) return native_->new_hud_frame();
@@ -183,6 +196,7 @@ namespace vibe::stage {
     if (!slot.texture || resized) {
       if (slot.texture) SDL_DestroyTexture(slot.texture);
       slot.texture = SDL_CreateTexture(renderer_, SDL_PIXELFORMAT_ARGB8888, SDL_TEXTUREACCESS_STREAMING, w, h);
+      if (slot.texture) SDL_SetTextureScaleMode(slot.texture, SDL_ScaleModeLinear);
     }
     return slot.texture && SDL_UpdateTexture(slot.texture, nullptr, pixels, w * 4) == 0;
   }
@@ -271,6 +285,7 @@ namespace vibe::stage {
       texture_ = SDL_CreateTexture(renderer_, nv12 ? SDL_PIXELFORMAT_NV12 : SDL_PIXELFORMAT_IYUV,
         SDL_TEXTUREACCESS_STREAMING, static_cast<int>(width_), static_cast<int>(height_));
       if (!texture_) return false;
+      SDL_SetTextureScaleMode(texture_, SDL_ScaleModeLinear);
     }
     if (nv12) {
       return SDL_UpdateNVTexture(texture_, nullptr, s.y_plane.data(), s.y_stride,
@@ -302,7 +317,8 @@ namespace vibe::stage {
 #if defined(__APPLE__)
       const auto result = native_->draw(surface,dst,{moves_.data(),move_count_});
 #else
-      const auto result = native_->draw(surface,{moves_.data(),move_count_});
+      const RECT viewport {dst.x, dst.y, dst.x + dst.w, dst.y + dst.h};
+      const auto result = native_->draw(surface,{moves_.data(),move_count_}, &viewport);
 #endif
       if (result == decltype(result)::Ready) return Result::Ready;
       if (result == decltype(result)::Busy) return Result::Busy;

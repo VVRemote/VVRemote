@@ -137,6 +137,11 @@ assert "Call VVDetectUpdate" in pre and "StrCpy $PassiveMode 0" in pre
 assert pre.index('begin $VVUpdatePid') < pre.index('!insertmacro VIBE_NOTIFY_UPGRADE') < pre.index('sc.exe stop')
 assert 'MB_DEFBUTTON2' in pre and '/SD IDNO' in pre and 'begin-open $VVUpdatePid' in pre
 post = hooks.split("!macro NSIS_HOOK_POSTINSTALL", 1)[1].split("!macroend", 1)[0]
+# NSIS is Unicode. Piping the path through cmd converts it to the OEM code page.
+assert 'DetailPrint "$(VVInstallFolder)"' in post
+assert 'StrStrIW' in post and not re.search(r"(?im)cmd\.exe[^\n]*\$INSTDIR", post)
+for lang in ("2052", "1033"):
+    assert re.search(rf'LangString VVInstallFolder {lang} "[^"\n]*\$INSTDIR"', hooks)
 assert post.index("sc.exe start") < post.index("finish $VVUpdatePid")
 assert not re.search(r"(?i)uninstall\.exe|sc\.exe\s+delete|DeleteRegKey", pre)
 
@@ -157,6 +162,11 @@ assert not re.search(r"(?im)^\s*(?:RMDir|DeleteRegKey|Delete)\s", post + migrate
 
 # Verify bundled MIT SudoVDA virtual display driver completeness & zero bundled Valve proprietary binaries.
 sudovda_dir = root / "server/Vibepollo/src_assets/windows/drivers/sudovda"
+driver_setup = (sudovda_dir / "install.ps1").read_text(encoding="utf-8-sig")
+assert "IsOutputRedirected" in driver_setup and "[System.Text.Encoding]::Unicode" in driver_setup
+menu_license = root / "desktop/stage-worker/licenses/NotoSansSC.txt"
+assert "SIL OPEN FONT LICENSE" in menu_license.read_text(encoding="utf-8")
+assert "licenses/NotoSansSC.txt" in (tauri / "tauri.conf.json").read_text(encoding="utf-8")
 for fname in ["SudoVDA.inf", "SudoVDA.dll", "SudoVDA.cat", "SudoVDA.cer", "nefconc.exe", "install.ps1"]:
     fpath = sudovda_dir / fname
     assert fpath.is_file() and fpath.stat().st_size > 0, f"Missing SudoVDA bundle file: {fpath}"

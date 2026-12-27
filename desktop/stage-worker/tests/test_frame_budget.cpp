@@ -11,6 +11,13 @@ using namespace vibe::video;
 #define CHECK(x) do { if (!(x)) { std::cerr << "budget check failed, line " << __LINE__ << '\n'; std::abort(); } } while (false)
 
 int main() {
+  using vibe::host_daemon::amf_desktop_detail;
+  CHECK(amf_desktop_detail(false, 3840, 2160, 240, 80'000'000));
+  CHECK(amf_desktop_detail(false, 1440, 2560, 90, 40'000'000));
+  CHECK(!amf_desktop_detail(true, 3840, 2160, 240, 80'000'000));
+  CHECK(!amf_desktop_detail(false, 3840, 2160, 240, 20'000'000));
+  CHECK(!amf_desktop_detail(false, 3840, 2160, 60, 80'000'000));
+  CHECK(!amf_desktop_detail(false, 1920, 1080, 120, 80'000'000));
   const auto t = FrameDeadline::Time {};
   {
     using vibe::host_daemon::SystemCaptureRetry;

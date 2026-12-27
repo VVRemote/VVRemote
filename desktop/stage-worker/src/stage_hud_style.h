@@ -8,7 +8,11 @@
 #include <filesystem>
 namespace vibe::stage {
 
+    ImFont *load_stage_ui_font(ImGuiIO &io, float pixel_size);
+    bool stage_ui_font_complete(ImFont &font);
+
     inline void load_system_cjk_font_if_present(ImGuiIO &io, float pixel_size) {
+      auto *menu = load_stage_ui_font(io, pixel_size);
 #if defined(__APPLE__) && defined(VIBE_HAS_FFMPEG) && defined(VIBE_HAS_SDL2)
       const auto apple_font = mac_cjk_font();
       const std::array<const char *, 2> kFontCandidates {apple_font.c_str(), "/System/Library/Fonts/PingFang.ttc"};
@@ -26,10 +30,12 @@ namespace vibe::stage {
       for (const char *path : kFontCandidates) {
         std::error_code ec;
         if (std::filesystem::exists(path, ec)) {
+          ImFontConfig merge;
+          merge.MergeMode = menu != nullptr;
           ImFont *f = io.Fonts->AddFontFromFileTTF(
             path,
             pixel_size,
-            nullptr,
+            &merge,
             io.Fonts->GetGlyphRangesChineseSimplifiedCommon()
           );
           if (f != nullptr) {
@@ -37,7 +43,7 @@ namespace vibe::stage {
           }
         }
       }
-      io.Fonts->AddFontDefault();
+      if (!menu) io.Fonts->AddFontDefault();
     }
 
 

@@ -3,6 +3,14 @@
 #include <cstdint>
 
 namespace vibe::host_daemon {
+  // At high pixel rates AMF's AVC/HEVC ultra-low-latency preset can
+  // quantize the first desktop image heavily. Permit a larger keyframe
+  // only with a suitable rate, retaining the same VBV and frame deadlines.
+  inline constexpr bool amf_desktop_detail(bool av1, uint32_t width, uint32_t height,
+                                           uint32_t fps, int64_t bps) noexcept {
+    return !av1 && uint64_t(width) * height >= 2560ULL * 1440 && fps >= 90 && bps >= 40'000'000;
+  }
+
   // The live congestion target belongs to the session, not the codec instance.
   // A caller changing the user limit also supplies a new ABR directive.
   class EncoderBitrate {

@@ -231,8 +231,11 @@ namespace vibe::host_daemon {
           (void) av_opt_set(ctx->priv_data, "delay", "0", 0);
           (void) av_opt_set(ctx->priv_data, "rc", "cbr", 0);
         } else if (sv.find("amf") != std::string_view::npos) {
-          (void) av_opt_set(ctx->priv_data, "usage", "ultralowlatency", 0);
           const bool av1 = codec->id == AV_CODEC_ID_AV1;
+          const bool detail = amf_desktop_detail(av1, w, h, safe_fps, bps);
+          if (!detail || av_opt_set(ctx->priv_data, "usage", "lowlatency", 0) < 0) {
+            (void) av_opt_set(ctx->priv_data, "usage", "ultralowlatency", 0);
+          }
           (void) av_opt_set(ctx->priv_data, "latency", av1 ? "lowest_latency" : "1", 0);
           (void) av_opt_set(ctx->priv_data, "quality", "speed", 0);
           (void) av_opt_set(ctx->priv_data, "async_depth", "1", 0);

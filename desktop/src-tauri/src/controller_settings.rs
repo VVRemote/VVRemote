@@ -41,7 +41,7 @@ pub struct ControllerSettings {
 impl Default for ControllerSettings {
     fn default() -> Self {
         Self {
-            resolution: "3840x2160".into(), fps: 240, bitrate_kbps: 80000,
+            resolution: "native".into(), fps: 240, bitrate_kbps: 80000,
             p2p_resolution: "lan".into(), p2p_fps: -1, p2p_bitrate_kbps: 0,
             relay_resolution: "lan".into(), relay_fps: -1, relay_bitrate_kbps: 0,
             codec: "auto".into(), enable_hdr10: false, enable_duplex_mic: false,
@@ -325,10 +325,18 @@ mod tests {
             easytier_pipe_json: String::new(),
         };
 
-        // Default P2P/Relay settings inherit LAN (`3840x2160`, `240`, `80000 kbps`).
+        // A new device follows the local display across routes. The worker
+        // probes the pixel size on launch and keeps explicit profiles intact.
+        assert_eq!(profiles.get(&id).unwrap().resolution, "native");
         let mut off_lan_inherited = base_req("10.144.0.8:47999");
+        off_lan_inherited.width = 2560;
+        off_lan_inherited.height = 1440;
+        profiles.get(&id).unwrap().apply(&mut off_lan_inherited);
+        assert_eq!((off_lan_inherited.width, off_lan_inherited.height), (2560, 1440));
+        profiles.apply_live(&id, &json!({"resolution":"3840x2160"})).unwrap();
         profiles.get(&id).unwrap().apply(&mut off_lan_inherited);
         assert_eq!(off_lan_inherited.width, 3840);
+        assert_eq!(profiles.defaults.resolution, "native");
         assert_eq!(off_lan_inherited.fps_x100, 24000);
         assert_eq!(off_lan_inherited.target_max_bitrate_kbps, 80000);
 

@@ -62,6 +62,7 @@ namespace vibe::stage {
     bool open(SDL_Window *window, StageFfmpegVideoDecoder &decoder,
               uint32_t video_width = 0, uint32_t video_height = 0);
     void close();
+    void invalidate_hud_fonts();
     void new_hud_frame();
     void draw_hud();
     bool poll_patch(uint64_t handle, uint32_t base);

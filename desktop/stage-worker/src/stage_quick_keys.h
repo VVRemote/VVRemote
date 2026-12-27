@@ -51,8 +51,8 @@ namespace vibe::stage {
     };
   public:
     template<class Send>
-    void draw(Send send) {
-      if (ImGui::Button(::vv::ui::keyboard())) {
+    void draw(Send send, bool open_keyboard) {
+      if (open_keyboard) {
         modifiers_.fill(false);
         ImGui::OpenPopup("###quick_keys");
       }

@@ -3,6 +3,11 @@ param(
     [switch]$InstallerBestEffort
 )
 
+# Unicode NSIS reads redirected console output. Avoid lossy conversion of
+# installation paths on systems whose OEM code page cannot represent them.
+if ($InstallerBestEffort -and [Console]::IsOutputRedirected) {
+    [Console]::OutputEncoding = [System.Text.Encoding]::Unicode
+}
 $ErrorActionPreference = 'Stop'
 $scriptDir = Split-Path -Parent $PSCommandPath
 $hardwarePrefix = 'ROOT\SUDOMAKER\SUDOVDA'

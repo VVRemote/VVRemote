@@ -8,6 +8,7 @@
  * Test-only borrowed slices are valid only for the synchronous callback.
  */
 #pragma once
+#include "stage_display_pixels.h"
 #include "stage_preferences.h"
 
 #include <cstddef>
@@ -64,11 +65,20 @@ namespace vibe::stage {
     uint32_t fps_x100 = 12000;
     uint32_t target_max_bitrate_kbps = 80000;
     uint32_t display_index = 0;
+    DisplayPixels monitor;
     bool enable_hdr10 = false;
     bool enable_duplex_mic = false;
     bool target_supports_vsp1 = true;
     std::string easytier_pipe_json;
     StagePreferences preferences;
+
+    void set_monitor(DisplayPixels pixels) {
+      monitor = pixels.stream_size();
+      if (preferences.resolution == "native" && monitor.valid()) {
+        width = monitor.width;
+        height = monitor.height;
+      }
+    }
   };
 
   enum class TransportProtocolMode : uint8_t {
@@ -174,7 +184,8 @@ namespace vibe::stage {
     /// Launches a non-blocking reconnect attempt using the retained client Ed25519 identity.
     [[nodiscard]] std::future<ReconnectAttemptOutcome> start_async_reconnect(
       const StageLaunchConfig &base_cfg,
-      const StagePreferences &live_prefs
+      const StagePreferences &live_prefs,
+      DisplayPixels monitor = {}
     ) const;
 
     /// Adopts a newly connected session handle returned by `start_async_reconnect`.

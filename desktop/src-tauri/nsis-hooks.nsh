@@ -1,4 +1,4 @@
-; Tauri includes this file before declaring its installer variables. Register
+﻿; Tauri includes this file before declaring its installer variables. Register
 ; the MUI callbacks here and emit their bodies at the first hook after the
 ; welcome page, once the variables and installation scope are available.
 !define MUI_CUSTOMFUNCTION_GUIINIT VVDetectUpdate
@@ -17,6 +17,8 @@ Var VVPreviousUserDir
   LangString VVUpdateBody 1033 "VV Remote will update in its current folder. Your paired devices and settings will be kept.$\r$\n$\r$\nThe app will close and any active streams will end.$\r$\n$\r$\nLocation: $INSTDIR"
   LangString VVUpdateButton 2052 "更新(&U)"
   LangString VVUpdateButton 1033 "&Update"
+  LangString VVInstallFolder 2052 "安装位置：$INSTDIR"
+  LangString VVInstallFolder 1033 "Installation folder: $INSTDIR"
   LangString VVGuardRetry 2052 "无法在更新期间保持黑屏。是否临时关闭隐私保护并重试？$\r$\n$\r$\n选择“是”后，电脑旁的人可能看到桌面。选择“否”将取消更新并保持当前保护。"
   LangString VVGuardRetry 1033 "The screen cannot stay hidden during this update. Temporarily disable privacy protection and retry?$\r$\n$\r$\nAnyone near this computer may see your desktop. Choose No to cancel the update and keep the current protection."
   LangString VVGuardFailed 2052 "无法准备安全更新。已取消安装，现有程序将继续运行。"
@@ -229,6 +231,7 @@ vv_prepared:
 !macroend
 
 !macro NSIS_HOOK_POSTINSTALL
+  DetailPrint "$(VVInstallFolder)"
   !insertmacro VV_REFRESH_SHORTCUT "$SMPROGRAMS\${PRODUCTNAME}.lnk"
   !insertmacro VV_REFRESH_SHORTCUT "$DESKTOP\${PRODUCTNAME}.lnk"
   WriteRegStr SHCTX "${UNINSTKEY}" "DisplayIcon" "$INSTDIR\VVRemote.ico"
@@ -277,9 +280,9 @@ _vd_skip_sudovda:
   Pop $0
 _vd_skip_fw:
   ; Only register the LocalSystem Session-0 service when installed outside a private per-user AppData folder.
-  nsExec::ExecToStack 'cmd.exe /C echo "$INSTDIR" | findstr /I "\\AppData\\" >nul && exit 1 || exit 0'
-  Pop $0
-  Pop $1
+  ; Keep directory names in UTF-16, including characters outside the OEM code page.
+  StrCpy $1 "$INSTDIR"
+  System::Call 'shlwapi::StrStrIW(w r1, w "\AppData\") p.r0'
   StrCmp $0 "0" 0 _vd_skip_svc
   nsExec::ExecToLog 'sc.exe create VVRemoteHostService binPath= "\"$INSTDIR\vv-host-daemon.exe\" --service" start= auto DisplayName= "VV远程 被控服务"'
   Pop $0

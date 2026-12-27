@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.20)
-project(VibeStageWorker VERSION 1.1.0 LANGUAGES CXX)
+project(VibeStageWorker VERSION 1.1.1 LANGUAGES CXX)
 
 set(CMAKE_CXX_STANDARD 23)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -285,6 +285,7 @@ add_library(vibe_stage_core STATIC
     src/stage_ffmpeg_decoder.cpp
     src/stage_live_window.cpp
     src/stage_controls.cpp
+    src/stage_ui_font.cpp
     src/clipboard_platform.cpp
     src/stage_video_output.cpp
     src/d3d11_presenter.cpp
@@ -333,6 +334,17 @@ if(NOT VIBE_FFMPEG_FOUND AND TARGET PkgConfig::AVCODEC)
 endif()
 
 if(VIBE_SDL2_FOUND)
+    # Build the atlas from the actual translations, including punctuation.
+    set(vv_menu_font "${CMAKE_CURRENT_SOURCE_DIR}/assets/VVRemoteUI.ttf")
+    set(vv_menu_messages "${CMAKE_CURRENT_SOURCE_DIR}/src/ui_messages.h")
+    set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${vv_menu_font}" "${vv_menu_messages}")
+    file(READ "${vv_menu_font}" vv_font_hex HEX)
+    string(REGEX REPLACE "(..)" "0x\\1," vv_font_data "${vv_font_hex}")
+    file(GENERATE OUTPUT "${CMAKE_CURRENT_BINARY_DIR}/vv_ui_font.inc" CONTENT "${vv_font_data}\n")
+    file(STRINGS "${vv_menu_messages}" vv_messages REGEX "^VV_TRANSLATE[(]" ENCODING UTF-8)
+    string(JOIN "\n" vv_message_list ${vv_messages})
+    file(GENERATE OUTPUT "${CMAKE_CURRENT_BINARY_DIR}/vv_menu_labels.inc" CONTENT "${vv_message_list}\n")
+    target_include_directories(vibe_stage_core PRIVATE "${CMAKE_CURRENT_BINARY_DIR}")
     target_compile_definitions(vibe_stage_core PUBLIC VIBE_HAS_SDL2=1 VIBE_HAS_DEAR_IMGUI=1 SDL_MAIN_HANDLED=1)
     target_link_libraries(vibe_stage_core PUBLIC vibe_dear_imgui ${VIBE_SDL2_LIBS})
 endif()
@@ -363,7 +375,7 @@ elseif(DEFINED VIBE_QUIC_CORE_STATIC_LIB AND EXISTS "${VIBE_QUIC_CORE_STATIC_LIB
 endif()
 
 if(MSVC)
-    target_compile_options(vibe_stage_core PRIVATE /W4 /utf-8)
+    target_compile_options(vibe_stage_core PRIVATE /W4 PUBLIC /utf-8)
 else()
     target_compile_options(vibe_stage_core PRIVATE -Wall -Wextra -Wpedantic)
 endif()
@@ -446,6 +458,11 @@ if(VIBE_STAGE_BUILD_TESTS)
         VIBE_STAGE_WORKER_BIN_PATH="$<TARGET_FILE:vv-stage-worker>"
     )
     add_test(NAME test_stage_worker_contracts COMMAND test_stage_worker_contracts)
+    if(VIBE_SDL2_FOUND)
+        add_executable(test_stage_panel tests/test_stage_panel.cpp)
+        target_link_libraries(test_stage_panel PRIVATE vibe_stage_core)
+        add_test(NAME test_stage_panel COMMAND test_stage_panel)
+    endif()
     add_executable(test_host_touch_input tests/test_host_touch_input.cpp)
     target_include_directories(test_host_touch_input PRIVATE src "${VIBEPOLLO_ROOT}")
     add_test(NAME test_host_touch_input COMMAND test_host_touch_input)
@@ -499,6 +516,7 @@ if(VIBE_STAGE_BUILD_TESTS)
                 add_executable(test_live_stage_media tests/test_live_stage_media.cpp)
                 target_link_libraries(test_live_stage_media PRIVATE vibe_stage_core vibe_host_video)
                 add_test(NAME test_live_stage_media COMMAND test_live_stage_media)
+                add_test(NAME test_display_negotiation COMMAND test_live_stage_media --display)
                 add_test(NAME test_projected_session COMMAND test_live_stage_media --center)
                 set_tests_properties(test_projected_session PROPERTIES SKIP_RETURN_CODE 77 TIMEOUT 30)
                 set_tests_properties(test_live_stage_media PROPERTIES SKIP_RETURN_CODE 77 TIMEOUT 30)
