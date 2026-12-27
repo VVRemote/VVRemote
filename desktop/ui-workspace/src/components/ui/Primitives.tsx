@@ -12,7 +12,7 @@ import { useModalFocus } from './useModalFocus';
 import { X } from 'lucide-react';
 import { cn } from '@/lib/utils';
 
-type ButtonVariant = 'primary' | 'secondary' | 'outline' | 'ghost' | 'danger' | 'amber';
+type ButtonVariant = 'primary' | 'secondary' | 'outline' | 'outlineDanger' | 'ghost' | 'danger' | 'amber';
 type ButtonSize = 'xs' | 'sm' | 'md' | 'lg' | 'icon';
 
 export function Button({
@@ -29,6 +29,8 @@ export function Button({
       'bg-vd-high text-vd-fg hover:bg-vd-highest border border-vd-outline font-medium',
     outline:
       'bg-vd-container text-vd-fg hover:bg-vd-high border border-vd-outline font-medium',
+    outlineDanger:
+      'bg-vd-container text-vd-error hover:bg-vd-high border border-vd-outline font-medium',
     ghost:
       'bg-transparent text-vd-muted hover:bg-vd-high hover:text-vd-fg border border-transparent',
     danger:
@@ -72,10 +74,12 @@ export type BadgeTone =
 
 export function Badge({
   tone = 'neutral',
+  size = 'default',
   className,
   children,
 }: {
   tone?: BadgeTone;
+  size?: 'default' | 'compact';
   className?: string;
   children: ReactNode;
 }) {
@@ -90,10 +94,12 @@ export function Badge({
     error: 'bg-vd-error-box text-vd-on-error-box border-vd-error/40',
     rose: 'bg-vd-error-box text-vd-on-error-box border-vd-error/40',
   };
+  const paddings = { default: 'px-2.5 py-0.5', compact: 'px-2 py-0' } as const;
   return (
     <span
       className={cn(
-        'inline-flex items-center gap-1 rounded-full border px-2.5 py-0.5 text-xs font-medium whitespace-nowrap tabular-nums',
+        'inline-flex items-center gap-1 rounded-full border text-xs font-medium whitespace-nowrap tabular-nums',
+        paddings[size],
         tones[tone],
         className,
       )}
@@ -103,11 +109,17 @@ export function Badge({
   );
 }
 
-export function Card({ className, children, ...props }: HTMLAttributes<HTMLDivElement>) {
+export function Card({
+  surfaceClass = 'border-vd-border bg-vd-low text-vd-fg',
+  className,
+  children,
+  ...props
+}: HTMLAttributes<HTMLDivElement> & { surfaceClass?: string }) {
   return (
     <div
       className={cn(
-        'rounded-[8px] border border-vd-border bg-vd-low text-vd-fg transition-colors duration-120',
+        'rounded-[8px] border transition-colors duration-120',
+        surfaceClass,
         className,
       )}
       {...props}
@@ -119,16 +131,22 @@ export function Card({ className, children, ...props }: HTMLAttributes<HTMLDivEl
 
 // A polite region must exist before a result arrives. Mount urgent failures
 // separately so the change is announced even when a modal stays open.
-export function LiveNotice({ id, isError, children, className }: {
+export function LiveNotice({ id, isError, tone = 'secondary', children, className }: {
   id?: string;
   isError?: boolean;
+  tone?: 'secondary' | 'muted' | 'primary';
   children?: string;
   className?: string;
 }) {
+  const tones = {
+    secondary: 'text-vd-secondary',
+    muted: 'text-vd-muted',
+    primary: 'text-vd-primary',
+  } as const;
   return (
     <>
       <p id={isError ? undefined : id} role="status"
-        className={cn('empty:sr-only break-words text-xs text-vd-secondary', className)}>
+        className={cn('empty:sr-only break-words text-xs', tones[tone], className)}>
         {!isError && children}
       </p>
       {isError && children && <p id={id} role="alert" className="break-words text-xs text-vd-error">{children}</p>}
@@ -136,11 +154,34 @@ export function LiveNotice({ id, isError, children, className }: {
   );
 }
 
-export function Input({ className, ...props }: InputHTMLAttributes<HTMLInputElement>) {
+export function Input({
+  size = 'md',
+  textSize,
+  surfaceClass = 'bg-vd-lowest text-vd-fg',
+  widthClass = 'w-full min-w-[24px]',
+  className,
+  ...props
+}: Omit<InputHTMLAttributes<HTMLInputElement>, 'size'> & {
+  size?: 'md' | 'sm';
+  textSize?: 'xs' | 'default' | 'sm';
+  surfaceClass?: string;
+  widthClass?: string;
+}) {
+  const heights = { md: 'h-9', sm: 'h-8' } as const;
+  const textSizes = { xs: 'text-xs', default: 'text-[0.8125rem]', sm: 'text-sm' } as const;
+  const resolvedTextSize = textSize ?? (size === 'sm' ? 'xs' : 'default');
+  const invalid = Boolean(props['aria-invalid']) && props['aria-invalid'] !== 'false';
   return (
     <input
       className={cn(
-        'h-9 w-full min-w-[24px] rounded-[6px] border border-vd-outline bg-vd-lowest px-3 text-[0.8125rem] text-vd-fg placeholder:text-vd-muted placeholder:opacity-100 transition-colors duration-120 focus:border-vd-primary focus:ring-1 focus:ring-vd-primary',
+        'rounded-[6px] border px-3 placeholder:text-vd-muted placeholder:opacity-100 transition-colors duration-120 focus:ring-1',
+        heights[size],
+        textSizes[resolvedTextSize],
+        widthClass,
+        surfaceClass,
+        invalid
+          ? 'border-vd-error focus:border-vd-error focus:ring-vd-error'
+          : 'border-vd-outline focus:border-vd-primary focus:ring-vd-primary',
         className,
       )}
       {...props}
@@ -209,6 +250,7 @@ export function SelectField({
   options,
   onChange,
   ariaLabel,
+  size = 'md',
   className,
   ...field
 }: {
@@ -216,8 +258,10 @@ export function SelectField({
   options: Array<{ value: string; label: string }>;
   onChange: (next: string) => void;
   ariaLabel: string;
+  size?: 'md' | 'sm';
   className?: string;
 } & Pick<HTMLAttributes<HTMLSelectElement>, 'id' | 'aria-describedby' | 'aria-invalid'>) {
+  const sizes = { md: 'h-9 text-[0.8125rem]', sm: 'h-8 text-xs' } as const;
   return (
     <select
       {...field}
@@ -225,7 +269,8 @@ export function SelectField({
       value={value}
       onChange={(e) => onChange(e.target.value)}
       className={cn(
-        'h-9 min-w-[24px] rounded-[6px] border border-vd-outline bg-vd-lowest px-3 text-[0.8125rem] text-vd-fg transition-colors duration-120 focus:border-vd-primary focus:ring-1 focus:ring-vd-primary cursor-pointer',
+        'min-w-[24px] rounded-[6px] border border-vd-outline bg-vd-lowest px-3 text-vd-fg transition-colors duration-120 focus:border-vd-primary focus:ring-1 focus:ring-vd-primary cursor-pointer',
+        sizes[size],
         className,
       )}
     >

@@ -43,7 +43,7 @@ export function AuthorizedDeviceName({ device }: { device: PairedClientRecord })
       if (ok) close();
       else setFailed(true);
     }}>
-      <Input autoFocus aria-label={tr('access.editName')} className="w-44 max-w-full text-sm" maxLength={64}
+      <Input autoFocus aria-label={tr('access.editName')} textSize="sm" widthClass="w-44 max-w-full" maxLength={64}
         aria-describedby={failed ? errorId : undefined} required
         disabled={busy} value={draft} onChange={e => { edit(e.target.value); setFailed(false); }}
         onKeyDown={e => { if (!busy && e.key === 'Escape' && !e.nativeEvent.isComposing) close(); }} />

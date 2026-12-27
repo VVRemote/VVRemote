@@ -184,7 +184,7 @@ export function MeshServerEditor({initial, servers, done}: {
   };
   return <ModalDialog open title={tr(editing ? 'join.editServer' : 'join.add')} onClose={() => done()}
     footer={<>
-      {editing && <Button variant="outline" size="sm" className="mr-auto text-vd-error" onClick={() =>
+      {editing && <Button variant="outlineDanger" size="sm" className="mr-auto" onClick={() =>
         done(servers.filter(s => s.id !== initial.id))}><Trash2 className="h-3.5 w-3.5"/>{tr('join.remove')}</Button>}
       <Button variant="outline" size="sm" onClick={() => done()}>{tr('stream.cancel')}</Button>
       <Button variant="primary" size="sm" disabled={!!error} onClick={accept}>{tr('network.save')}</Button>

@@ -180,7 +180,9 @@ function MeshForm({ onClose, initialMeshName, initialPeers }: MeshFormProps) {
           onBlur={() => setNameTouched(true)}
           onChange={(e) => { setNameTouched(true); setMeshNameDraft(e.target.value); }}
           placeholder={tr('join.example')}
-          className="bg-vd-container font-mono text-xs"
+          surfaceClass="bg-vd-container text-vd-fg"
+          textSize="xs"
+          className="font-mono"
         />
       </label>
       {nameInvalid && <p id={`${id}-name-error`} role="alert" className="text-xs text-vd-error">{tr('join.nameRequired')}</p>}
@@ -198,7 +200,9 @@ function MeshForm({ onClose, initialMeshName, initialPeers }: MeshFormProps) {
               setSecretTouched(true);
             }}
             placeholder={tr('join.optionalSecret')}
-            className="bg-vd-container pr-11 font-mono text-xs [&::-ms-reveal]:hidden"
+            surfaceClass="bg-vd-container text-vd-fg"
+            textSize="xs"
+            className="pr-11 font-mono [&::-ms-reveal]:hidden"
           />
           <button
             type="button"
@@ -264,7 +268,10 @@ function MeshForm({ onClose, initialMeshName, initialPeers }: MeshFormProps) {
                   max={EASYTIER_LISTENER_PORT_MAX}
                   value={listenPortDraft}
                   onChange={(e) => setListenPortDraft(e.target.value)}
-                  className="h-8 w-28 bg-vd-low font-mono text-right text-xs tabular-nums"
+                  size="sm"
+                  widthClass="w-28"
+                  surfaceClass="bg-vd-low text-vd-fg"
+                  className="font-mono text-right tabular-nums"
                 />
               </div>
               <div className="flex items-center justify-between gap-3">

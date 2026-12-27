@@ -297,7 +297,7 @@ export function FleetScreenWallGrid({
 }) {
   if (hosts.length === 0) {
     return (
-      <Card className="p-8 text-center text-xs text-vd-muted">{tr('devices.noneOnline')}</Card>
+      <Card surfaceClass="border-vd-border bg-vd-low text-vd-muted" className="p-8 text-center text-xs">{tr('devices.noneOnline')}</Card>
     );
   }
   const wallTag = hasTauriInternals() ? tr('devices.online') : tr('devices.previewRate');

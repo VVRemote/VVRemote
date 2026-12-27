@@ -103,7 +103,8 @@ export function HostSettingsCenterView() {
               value={streamPreset.downloadDir}
               aria-describedby="download-hint"
               onChange={(e) => updateStreamPreset({ downloadDir: e.target.value })}
-              className="font-mono text-xs"
+              textSize="xs"
+              className="font-mono"
             />
           </label>
           <Button
@@ -184,7 +185,7 @@ export function HostSettingsCenterView() {
                 { value: '1.1', label: '110%' },
                 { value: '1.25', label: '125%' },
               ]}
-              className="h-8 text-xs"
+              size="sm"
             />
           </label>
 

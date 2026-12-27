@@ -284,10 +284,15 @@ export function DeviceAppListView() {
         {allApps.map((app) => (
           <Card
             key={`${app.appId}-${app.title}`}
+            surfaceClass={
+              app.kind === 'desktop'
+                ? 'border-vd-primary/45 bg-vd-low text-vd-fg'
+                : 'border-vd-border bg-vd-low text-vd-fg'
+            }
             className={
               app.kind === 'desktop'
-                ? 'border-vd-primary/45 p-4 flex flex-col justify-between gap-4 hover:border-vd-primary transition-colors'
-                : 'p-4 flex flex-col justify-between gap-4 hover:border-vd-outline transition-colors'
+                ? 'p-4 flex flex-col justify-between gap-4 hover:border-vd-primary'
+                : 'p-4 flex flex-col justify-between gap-4 hover:border-vd-outline'
             }
           >
             <div className="flex items-start justify-between gap-3">
@@ -370,7 +375,8 @@ export function DeviceAppListView() {
             value={customDesc}
             onChange={(e) => setCustomDesc(e.target.value)}
             placeholder={cmdPlaceholder}
-            className="font-mono text-xs"
+            textSize="xs"
+            className="font-mono"
           />
         </label>
       </ModalDialog>

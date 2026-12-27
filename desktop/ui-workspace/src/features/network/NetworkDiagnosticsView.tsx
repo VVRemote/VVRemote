@@ -198,7 +198,7 @@ export function NetworkDiagnosticsView() {
       </Card>
 
       <div className={probeBanner ? 'rounded-lg border border-vd-border bg-vd-container px-4 py-2.5 text-xs' : 'sr-only'}>
-        <LiveNotice isError={probeBanner?.isError} className="text-vd-primary">{probeBanner?.text}</LiveNotice>
+        <LiveNotice isError={probeBanner?.isError} tone="primary">{probeBanner?.text}</LiveNotice>
         {probeBanner?.summary && <code className="block break-words select-all">{probeBanner.summary}</code>}
       </div>
 

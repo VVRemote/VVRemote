@@ -185,7 +185,7 @@ export function DeviceTransferView() {
         <Card className="p-4 flex flex-col gap-4">
           <h2 className="font-display text-sm font-semibold text-vd-fg">{tr('transfer.clipboard')}</h2>
           <div className="rounded-[6px] border border-vd-border bg-vd-lowest p-3 flex flex-col gap-2">
-            <LiveNotice isError={syncNotice.isError} className="text-vd-muted">
+            <LiveNotice isError={syncNotice.isError} tone="muted">
               {renderUiText(syncNotice.message)}
             </LiveNotice>
             <pre className="font-mono text-xs text-vd-fg whitespace-pre-wrap break-all m-0">
@@ -213,7 +213,8 @@ export function DeviceTransferView() {
               value={wolMac}
               onChange={(e) => { setWolMac(e.target.value); setWolNotice(null); }}
               placeholder="AA:BB:CC:11:22:33"
-              className="font-mono text-xs tabular-nums"
+              textSize="xs"
+              className="font-mono tabular-nums"
             />
             <Button
               variant="secondary"

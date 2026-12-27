@@ -87,7 +87,7 @@ export function HostCenterView() {
   return (
     <div className="flex flex-col gap-6">
       {hostStatus?.ipc_connected === false && !autoStartingDaemon && (
-        <Card className="border-vd-tertiary/45 bg-vd-tertiary/10 p-3.5 flex flex-wrap items-center justify-between gap-3">
+        <Card surfaceClass="border-vd-tertiary/45 bg-vd-tertiary/10 text-vd-fg" className="p-3.5 flex flex-wrap items-center justify-between gap-3">
           <p role="alert" className="text-xs text-vd-fg">{tr('host.serviceStopped')}</p>
           <Button variant="amber" size="xs" onClick={() => void ensureLocalHostDaemon()}>
             <Power className="h-3.5 w-3.5" />{tr('host.startService')}</Button>
@@ -182,7 +182,7 @@ export function HostCenterView() {
               <Input value={pairingDeviceName} maxLength={64} autoComplete="off" disabled={submitting || issuingInvitation}
                 aria-describedby={refreshForName ? 'refresh-name-hint' : undefined}
                 onChange={e => useWorkbenchStore.setState({ pairingDeviceName: e.target.value, invitationResult: null })}
-                className="flex-1 min-w-[150px] text-sm" placeholder={tr('access.nameOptional')} />
+                textSize="sm" widthClass="flex-1 min-w-[150px]" placeholder={tr('access.nameOptional')} />
             </label>
             {refreshForName &&
               <p role="status" id="refresh-name-hint" className="text-xs text-vd-muted">{tr('access.refreshForName')}</p>}
@@ -235,7 +235,9 @@ export function HostCenterView() {
                   value={controllerPin}
                   onChange={(e) => setControllerPin(e.target.value)}
                   placeholder={tr('host.pinPlaceholder')}
-                  className="font-mono text-xs tracking-wider tabular-nums flex-1 min-w-[160px]"
+                  textSize="xs"
+                  widthClass="flex-1 min-w-[160px]"
+                  className="font-mono tracking-wider tabular-nums"
                 />
                 <Button type="submit" variant="secondary" size="sm" disabled={submitting || controllerPin.length !== 6}>{tr('host.confirm')}</Button>
               </form>

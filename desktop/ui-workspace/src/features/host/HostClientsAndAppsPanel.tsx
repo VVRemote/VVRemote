@@ -183,7 +183,9 @@ export function HostClientsAndAppsPanel() {
               <Input
                 placeholder={tr('access.command')}
                 aria-label={tr('access.command')}
-                className="flex-1 min-w-[180px] font-mono text-xs"
+                textSize="xs"
+                widthClass="flex-1 min-w-[180px]"
+                className="font-mono"
                 value={newAppCmd}
                 onChange={(e) => setNewAppCmd(e.target.value)}
               />

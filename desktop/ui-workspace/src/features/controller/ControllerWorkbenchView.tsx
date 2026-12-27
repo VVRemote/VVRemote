@@ -104,7 +104,7 @@ export function ControllerWorkbenchView() {
   return (
     <div className="flex flex-col gap-6">
       {securityAlert && !target && (
-        <Card className="border-vd-error/45 bg-vd-error-box/40 p-4">
+        <Card surfaceClass="border-vd-error/45 bg-vd-error-box/40 text-vd-fg" className="p-4">
           <div className="flex flex-wrap items-start justify-between gap-3">
             <div className="flex items-start gap-2.5 min-w-0 flex-1">
               <ShieldAlert className="mt-0.5 h-5 w-5 shrink-0 text-vd-error" />
@@ -165,7 +165,9 @@ export function ControllerWorkbenchView() {
             autoComplete="off"
             onChange={(e) => { setQuickInput(e.target.value); setManualSaveNotice(null); }}
             placeholder={tr('connection.addressHint')}
-            className="font-mono text-xs flex-1 min-w-[240px]"
+            textSize="xs"
+            widthClass="flex-1 min-w-[240px]"
+            className="font-mono"
           />
           <Button type="submit" variant="primary" disabled={!quickInput.trim()}>
             <Play className="h-4 w-4" />{tr('connection.connect')}</Button>
@@ -175,7 +177,7 @@ export function ControllerWorkbenchView() {
       </Card>
 
       {shortcutPreview && (
-        <Card className="border-vd-primary/40 bg-vd-primary/8 p-3.5">
+        <Card surfaceClass="border-vd-primary/40 bg-vd-primary/8 text-vd-fg" className="p-3.5">
           <p role="status" className="text-xs font-medium text-vd-primary">{tr('connection.command')}</p>
           <code className="mt-1 block truncate font-mono text-xs text-vd-fg">{shortcutPreview}</code>
         </Card>
@@ -323,7 +325,8 @@ export function ControllerWorkbenchView() {
           value={pairingKeyInput}
           onChange={(e) => { setPairingKeyInput(e.target.value.trim()); setPairStatusMsg(null); }}
           placeholder={tr('connection.pasteKey')}
-          className="font-mono text-xs"
+          textSize="xs"
+          className="font-mono"
         />
         {hasMeshInvite(pairingKeyInput) && <p id="pair-room" className="text-xs text-vd-muted">{tr('connection.meshNotice')}</p>}
         <LiveNotice id="pair-result" isError={pairStatusMsg?.isError}>{pairStatusMsg?.text}</LiveNotice>

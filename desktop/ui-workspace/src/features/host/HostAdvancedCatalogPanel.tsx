@@ -141,10 +141,8 @@ export function HostAdvancedCatalogPanel() {
               min={field.min}
               max={field.max}
               step={field.step ?? 1}
-              className={cn(
-                'w-full sm:w-36 font-mono text-right tabular-nums',
-                err && 'border-vd-error focus:border-vd-error focus:ring-vd-error',
-              )}
+              widthClass="w-full sm:w-36"
+              className="font-mono text-right tabular-nums"
               value={displayVal}
               onChange={(e) => handleNumberChange(field, e.target.value)}
             />
@@ -157,7 +155,9 @@ export function HostAdvancedCatalogPanel() {
           <Input
             aria-label={field.label}
             aria-describedby={hint}
-            className={cn('w-full sm:w-64', field.monospace && 'font-mono text-xs')}
+            widthClass="w-full sm:w-64"
+            textSize={field.monospace ? 'xs' : undefined}
+            className={field.monospace ? 'font-mono' : undefined}
             value={String(val ?? '')}
             onChange={(e) => stageConfigField(field.key, e.target.value)}
           />
