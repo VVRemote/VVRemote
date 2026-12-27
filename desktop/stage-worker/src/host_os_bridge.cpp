@@ -16,7 +16,6 @@
   #include <windows.h>
   #include <iphlpapi.h>
   #include "host_lan_selection.h"
-  #include <shellapi.h>
   #include "host_win_session.h"
   #include "src/platform/windows/win32_input_builder.h"
   #include "src/platform/windows/winlogon_broker_client.h"
@@ -851,40 +850,6 @@ namespace vibe::host_daemon {
   std::vector<ReceivedFileRecord> HostOsBridge::recent_received_files() const {
     std::lock_guard<std::mutex> lock(mtx_);
     return completed_transfers_;
-  }
-
-  bool HostOsBridge::launch_app_command(const std::string &cmd, const std::string &working_dir) {
-    if (cmd.empty()) {
-      return true;
-    }
-#if defined(_WIN32)
-    const int wcmd_len = MultiByteToWideChar(CP_UTF8, 0, cmd.c_str(), -1, nullptr, 0);
-    if (wcmd_len <= 0) return false;
-    std::wstring wcmd(static_cast<std::size_t>(wcmd_len), L'\0');
-    MultiByteToWideChar(CP_UTF8, 0, cmd.c_str(), -1, wcmd.data(), wcmd_len);
-
-    std::wstring wdir;
-    if (!working_dir.empty()) {
-      const int wd_len = MultiByteToWideChar(CP_UTF8, 0, working_dir.c_str(), -1, nullptr, 0);
-      if (wd_len > 0) {
-        wdir.resize(static_cast<std::size_t>(wd_len));
-        MultiByteToWideChar(CP_UTF8, 0, working_dir.c_str(), -1, wdir.data(), wd_len);
-      }
-    }
-    HINSTANCE res = ShellExecuteW(
-      nullptr,
-      L"open",
-      wcmd.c_str(),
-      nullptr,
-      wdir.empty() ? nullptr : wdir.c_str(),
-      SW_SHOWNORMAL
-    );
-    return reinterpret_cast<intptr_t>(res) > 32;
-#else
-    (void) working_dir;
-    const std::string bg = cmd + " >/dev/null 2>&1 &";
-    return std::system(bg.c_str()) == 0;
-#endif
   }
 
 }  // namespace vibe::host_daemon

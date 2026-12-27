@@ -94,7 +94,6 @@ namespace vibe::host_daemon {
 
     [[nodiscard]] std::vector<ReceivedFileRecord> recent_received_files() const;
 
-    static bool launch_app_command(const std::string &cmd, const std::string &working_dir);
     [[nodiscard]] static std::filesystem::path default_app_config_dir();
     [[nodiscard]] static std::filesystem::path default_downloads_dir();
     [[nodiscard]] static std::string detect_local_lan_ipv4();

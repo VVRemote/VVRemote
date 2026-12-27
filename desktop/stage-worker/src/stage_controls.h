@@ -82,7 +82,6 @@ namespace vibe::stage {
         default: return ::vv::ui::checking_route();
       }
     }
-    bool base_curtain() const { return prefs_.curtain; }
     bool should_play_local_audio() const {
       if (local_muted_) return false;
       const uint32_t eff = prefs_.privacy_screen ? 0U : prefs_.audio_output_code();

@@ -82,7 +82,6 @@ namespace vibe::host_daemon {
     StreamViewport viewport {};
     std::wstring device_name;
     uint32_t synthetic_tick = 0;
-    std::string backend_label = "initializing";
 #if defined(__APPLE__)
     AppleScreenCapture apple;
     uint32_t display_id = 0;
@@ -322,7 +321,7 @@ namespace vibe::host_daemon {
         out_frame.is_duplicate_idle = true;
         if (!gpu && gpu_cache && out_frame.gpu_bgra) {
           if (!readback(gpu_cache.Get(), out_frame)) return false;
-          out_frame.backend_name = backend_label = "dxgi-dd";
+          out_frame.backend_name = "dxgi-dd";
           out_frame.is_duplicate_idle = false;
         }
         return out_frame.gpu_bgra || !out_frame.bgra_pixels.empty();
@@ -484,9 +483,8 @@ namespace vibe::host_daemon {
       out_frame.height = dupl_h;
       out_frame.stride_bytes = dupl_w * 4U;
       out_frame.is_duplicate_idle = false;
-      backend_label = from_wgc ? (gpu ? "wgc-d3d11" : "wgc-cpu") : (gpu ? "dxgi-d3d11" : "dxgi-dd");
-      if (hdr) backend_label += "-sdr";
-      out_frame.backend_name = backend_label;
+      out_frame.backend_name = from_wgc ? (gpu ? "wgc-d3d11" : "wgc-cpu") : (gpu ? "dxgi-d3d11" : "dxgi-dd");
+      if (hdr) out_frame.backend_name += "-sdr";
       return true;
     }
 
@@ -509,7 +507,7 @@ namespace vibe::host_daemon {
         out.is_duplicate_idle = true;
         if (have_snapshot && !options.allow_gpu && out.gpu_bgra) {
           if (!readback(gpu_cache.Get(), out)) return false;
-          out.backend_name = backend_label = "wgc-cpu";
+          out.backend_name = "wgc-cpu";
           out.is_duplicate_idle = false;
         }
         return true;
@@ -539,7 +537,6 @@ namespace vibe::host_daemon {
       system_retry = {};
       desktop = state;
       out = {};
-      backend_label = next == CaptureSource::Blocked ? "suspended" : "initializing";
     }
 
     bool capture_win32_gdi(CapturedDesktopFrame &out_frame, bool borrow = false) {
@@ -579,7 +576,7 @@ namespace vibe::host_daemon {
       out_frame.height = h;
       out_frame.stride_bytes = w * 4U;
       out_frame.is_duplicate_idle = out_frame.changed_permille == 0;
-      out_frame.backend_name = backend_label = "win32-gdi";
+      out_frame.backend_name = "win32-gdi";
       out_frame.gpu_bgra = nullptr;
       if (borrow) {
         if (have_snapshot) pending_reset = true;
@@ -679,7 +676,6 @@ namespace vibe::host_daemon {
       out_frame.changed_permille = changed ? 1000 : 0;
       out_frame.is_duplicate_idle = !changed;
       out_frame.changed_bounds = changed ? DesktopRect{0,0,w,h} : DesktopRect{};
-      backend_label = "x11-root";
       return true;
     }
 #endif
@@ -698,10 +694,6 @@ namespace vibe::host_daemon {
     return true;
   }
 #endif
-
-  std::string HostScreenCapturer::active_backend_name() const {
-    return impl_->backend_label;
-  }
 
   std::pair<uint32_t, uint32_t> HostScreenCapturer::query_primary_screen_extent() {
 #if defined(_WIN32)
@@ -737,7 +729,6 @@ namespace vibe::host_daemon {
 #elif defined(__APPLE__)
     ok = !display_index && AppleScreenCapture::preview(out_frame);
     if (!ok) return false;
-    impl_->backend_label = out_frame.backend_name;
 #elif defined(VIBE_HAS_X11)
     (void) display_index;
     ok = impl_->capture_x11(out_frame);
@@ -746,7 +737,6 @@ namespace vibe::host_daemon {
 #endif
     if (!ok) {
       render_synthetic_fallback_bgra(++impl_->synthetic_tick, out_frame);
-      impl_->backend_label = out_frame.backend_name;
     }
     out_frame.capture_dur_us = static_cast<uint32_t>(std::max<uint64_t>(1U, now_steady_us() - t0));
     return true;
@@ -929,7 +919,6 @@ namespace vibe::host_daemon {
 #elif defined(__APPLE__)
     const auto start = now_steady_us();
     if (display_index || !impl_->apple.capture(impl_->display_id, impl_->viewport, options, out)) return false;
-    impl_->backend_label = out.backend_name;
     out.capture_dur_us = static_cast<uint32_t>(now_steady_us() - start);
     return true;
 #elif defined(VIBE_HAS_X11)

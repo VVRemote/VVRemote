@@ -405,10 +405,6 @@ namespace vibe::host_daemon {
 #endif
   }
 
-  HostAudioRoutingTarget HostAudioStreamer::current_target() const noexcept {
-    return static_cast<HostAudioRoutingTarget>(impl_->target_raw.load(std::memory_order_acquire));
-  }
-
   void HostAudioStreamer::stop_and_restore() noexcept {
     impl_->target_raw.store(static_cast<uint8_t>(HostAudioRoutingTarget::StandbyRestore), std::memory_order_release);
     impl_->shutdown();

@@ -39,8 +39,5 @@ namespace vibe::stage {
                          + 2.0f * style.FramePadding.x + extra_width;
     if (ImGui::GetItemRectMax().x + required <= right) ImGui::SameLine();
   }
-  inline void next_checkbox(const char *text) {
-    next_control(text, ImGui::GetFrameHeight() + ImGui::GetStyle().ItemInnerSpacing.x);
-  }
 }
 #endif
