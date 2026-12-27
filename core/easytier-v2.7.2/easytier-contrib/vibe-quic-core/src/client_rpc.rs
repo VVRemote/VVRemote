@@ -581,8 +581,11 @@ impl VibeQuicClient {
         &self, track_id: u8, frame_id: u32,
         client_decode_queue_us: u32, client_decode_dur_us: u32, target_frame_budget_us: u32,
     ) -> Option<E2eFrameDiagnostic> {
-        let span = self.recent_frame_spans.lock().ok()?.iter().rev()
-            .find(|s| s.frame_id == frame_id && s.track_id == track_id).copied()?;
+        let span = self
+            .recent_frame_spans
+            .lock()
+            .ok()?
+            .find_latest_by_track_and_frame(track_id, frame_id)?;
         let (probe, _) = self.received_timing_probes.lock().ok()?.iter().rev()
             .find(|(p,_)| p.track_id == track_id && p.frame_id == frame_id && p.epoch() == span.epoch)
             .copied()?;

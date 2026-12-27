@@ -145,6 +145,7 @@ impl VibeQuicClient {
             .lock()
             .unwrap()
             .set_reorder_hold_timeout(Duration::from_micros(u64::from(us)));
+        self.rx_wakeup_notify.notify_one();
     }
 
     /// Leave a valid head in place on ENOSPC. No secondary packet copy.

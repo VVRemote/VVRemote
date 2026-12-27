@@ -338,6 +338,7 @@ impl DualPathRaceController {
                 .lock()
                 .unwrap()
                 .arm_cross_path_reorder_window(Instant::now());
+            self.rx_wakeup_notify.notify_one();
             let _ = self.handover_gen.fetch_add(1, Ordering::AcqRel);
             let probe = build_migration_probe_datagram(
                 VspMigrationPolicy::WEAK_NET_MIGRATION_PROBE_BYTES,
