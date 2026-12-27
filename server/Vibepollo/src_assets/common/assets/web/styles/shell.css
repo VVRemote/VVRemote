@@ -35,13 +35,13 @@
   display: block;
 }
 .brand__name {
-  font-size: 18px;
+  font-size: var(--vs-type-size-section);
   letter-spacing: -0.025em;
 }
 .brand__description {
   margin-top: var(--vs-space-2);
   color: var(--vs-color-text-muted);
-  font-size: 12px;
+  font-size: var(--vs-type-size-helper);
   font-weight: var(--vs-type-weight-regular);
 }
 .sidebar__close,
@@ -62,7 +62,7 @@
 .nav-group__label {
   padding: 0 var(--vs-space-12) var(--vs-space-8);
   color: var(--vs-color-text-muted);
-  font-size: 11px;
+  font-size: 0.6875rem;
   font-weight: var(--vs-type-weight-medium);
   letter-spacing: 0.08em;
   text-transform: uppercase;
@@ -136,31 +136,31 @@
 .host-health strong,
 .host-health small {
   display: block;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
+  overflow-wrap: anywhere;
+  white-space: normal;
 }
 .host-health strong {
   color: var(--vs-color-text-primary);
-  font-size: 13px;
-  line-height: 20px;
+  font-size: var(--vs-type-size-metadata);
+  line-height: 1.5385;
 }
 .host-health small {
   color: var(--vs-color-text-muted);
-  font-size: 11px;
-  line-height: 18px;
+  font-size: 0.6875rem;
+  line-height: 1.6364;
 }
 .host-health__refresh {
   margin-left: auto;
 }
 .theme-picker {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   justify-content: space-between;
   gap: var(--vs-space-8);
   padding: var(--vs-space-12) var(--vs-space-8);
   color: var(--vs-color-text-muted);
-  font-size: 12px;
+  font-size: var(--vs-type-size-helper);
 }
 .theme-picker__options {
   display: flex;
@@ -184,7 +184,7 @@
   border-radius: var(--vs-radius-control);
   background: transparent;
   color: var(--vs-color-text-muted);
-  font-size: 12px;
+  font-size: var(--vs-type-size-helper);
   text-decoration: none;
 }
 .sidebar__legacy:hover,
@@ -259,7 +259,7 @@
 .boot-screen span {
   margin-top: var(--vs-space-4);
   color: var(--vs-color-text-secondary);
-  font-size: 13px;
+  font-size: var(--vs-type-size-metadata);
 }
 @media (min-width: 768px) and (max-width: 1023px) {
   .sidebar__collapse {
@@ -297,7 +297,7 @@
   .mobile-status {
     padding-right: var(--vs-space-8);
     color: var(--vs-color-text-secondary);
-    font-size: 12px;
+    font-size: var(--vs-type-size-helper);
   }
   .mobile-status[data-state='warning'] {
     color: var(--vs-color-status-warning);

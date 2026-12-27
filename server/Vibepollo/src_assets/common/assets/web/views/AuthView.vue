@@ -159,7 +159,7 @@ async function submit(): Promise<void> {
   gap: var(--vs-space-12);
   margin-bottom: var(--vs-space-32);
   color: var(--vs-color-text-primary);
-  font-size: 18px;
+  font-size: var(--vs-type-size-section);
   font-weight: 650;
 }
 
@@ -180,8 +180,8 @@ async function submit(): Promise<void> {
 
 h1 {
   margin: 0;
-  font-size: 22px;
-  line-height: 28px;
+  font-size: var(--vs-type-size-panel);
+  line-height: var(--vs-type-line-height-panel);
 }
 
 .auth-heading p,
@@ -215,8 +215,8 @@ h1 {
 
 .auth-security-note {
   margin: var(--vs-space-24) 0 0;
-  font-size: 12px;
-  line-height: 16px;
+  font-size: var(--vs-type-size-helper);
+  line-height: var(--vs-type-line-height-helper);
   text-align: center;
 }
 

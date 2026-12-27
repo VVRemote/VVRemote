@@ -910,7 +910,7 @@ onBeforeUnmount(() => {
 }
 .metric-chart__event-label {
   fill: var(--vs-color-text-secondary);
-  font-size: 9px;
+  font-size: 0.5625rem;
   pointer-events: none;
 }
 .metric-chart__event-labels .metric-chart__event-label {
@@ -935,7 +935,7 @@ onBeforeUnmount(() => {
 }
 .metric-chart__axis {
   fill: var(--vs-color-text-muted);
-  font-size: 13px;
+  font-size: var(--vs-type-size-metadata);
 }
 .metric-chart__y-axis {
   position: absolute;

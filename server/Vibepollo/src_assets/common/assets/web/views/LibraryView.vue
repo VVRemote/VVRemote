@@ -1182,13 +1182,13 @@ function libraryRequest(
 }
 .library-item__monogram {
   color: color-mix(in srgb, var(--vs-color-accent-default) 70%, var(--vs-color-text-muted));
-  font-size: 56px;
+  font-size: 3.5rem;
   line-height: 1.2;
   font-weight: var(--vs-type-weight-medium);
   letter-spacing: -0.06em;
 }
 .library-collection--list .library-item__monogram {
-  font-size: 24px;
+  font-size: 1.5rem;
 }
 .library-collection--list .library-item__artwork-fallback > span:last-child {
   display: none;

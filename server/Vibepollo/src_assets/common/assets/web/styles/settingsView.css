@@ -65,7 +65,7 @@
   min-height: 40px;
   padding: var(--vs-space-8) var(--vs-space-12);
   font-size: var(--vs-type-size-metadata);
-  line-height: 20px;
+  line-height: 1.5385;
   border: 0;
   border-radius: var(--vs-radius-control);
   color: var(--vs-color-text-secondary);
@@ -96,7 +96,7 @@
 .settings-category-heading > span,
 .settings-section__heading > span {
   color: var(--vs-color-accent-default);
-  font-size: 11px;
+  font-size: 0.6875rem;
   font-weight: 700;
   letter-spacing: 0.08em;
   text-transform: uppercase;
@@ -131,8 +131,8 @@
 .settings-section__heading h3,
 .danger-zone h2 {
   margin: 0;
-  font-size: 16px;
-  line-height: 24px;
+  font-size: 1rem;
+  line-height: 1.5;
 }
 
 .settings-section__heading p,
@@ -192,8 +192,8 @@
   display: block;
   margin-top: var(--vs-space-8);
   color: var(--vs-color-status-warning);
-  font-size: 13px;
-  line-height: 18px;
+  font-size: var(--vs-type-size-metadata);
+  line-height: var(--vs-type-line-height-metadata);
 }
 
 :deep(.settings-physical-display) {
@@ -207,8 +207,8 @@
 :deep(.settings-physical-display__heading h4) {
   margin: 0;
   color: var(--vs-color-text-primary);
-  font-size: 16px;
-  line-height: 22px;
+  font-size: 1rem;
+  line-height: 1.375;
 }
 
 :deep(.settings-physical-display__heading p) {
@@ -232,8 +232,8 @@
 :deep(.settings-physical-display__error) {
   grid-column: 1 / -1;
   color: var(--vs-color-status-danger);
-  font-size: 13px;
-  line-height: 18px;
+  font-size: var(--vs-type-size-metadata);
+  line-height: var(--vs-type-line-height-metadata);
 }
 
 .settings-group--advanced {
@@ -287,7 +287,7 @@
 
 .save-bar span {
   color: var(--vs-color-text-secondary);
-  font-size: 12px;
+  font-size: var(--vs-type-size-helper);
 }
 
 .save-bar__actions {
@@ -322,7 +322,7 @@
 
   .settings-category-picker > span {
     color: var(--vs-color-text-secondary);
-    font-size: 13px;
+    font-size: var(--vs-type-size-metadata);
     font-weight: 600;
   }
 

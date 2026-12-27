@@ -684,7 +684,7 @@ function synchronizeSimplePolicies(): void {
   align-self: end;
   padding-bottom: 10px;
   color: var(--vs-color-text-muted);
-  font-size: 20px;
+  font-size: 1.25rem;
 }
 
 .display-override__refresh {

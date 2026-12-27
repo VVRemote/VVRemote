@@ -989,7 +989,7 @@ onBeforeUnmount(() => {
   border-left: 2px solid transparent;
   font-family: var(--vs-type-family-mono);
   font-size: var(--vs-type-size-metadata);
-  line-height: 24px;
+  line-height: 1.8462;
   white-space: pre;
 }
 
