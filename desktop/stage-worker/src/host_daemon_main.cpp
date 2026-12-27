@@ -16,7 +16,13 @@
 #include <vector>
 
 #include "host_audio_streamer.h"
+#include "host_display_owner.h"
+#include "host_uplink_mic.h"
 #include "host_daemon_backend.h"
+#include "host_unix_actions.h"
+#if !defined(_WIN32)
+  #include "host_unix_recovery.h"
+#endif
 #include "host_desktop_events.h"
 #include "host_win_service.h"
 #include "host_linux_update.h"
@@ -25,10 +31,7 @@
 #include "host_clipboard.h"
 #include "host_cursor.h"
 #include "win32_file_transfer_toast.h"
-#include "frame_pacer.h"
-#include "desktop_cadence.h"
-#include "desktop_patch.h"
-#include "video_engine_meter.h"
+#include "host_desktop_stream.h"
 
 #if defined(__APPLE__)
 #include <functional>
@@ -63,75 +66,23 @@ namespace {
   std::atomic<bool> g_refresh_display {false};
 #endif
 
-  struct DesktopStream {
-    vibe::host_daemon::DisplayMode display_mode = vibe::host_daemon::DisplayMode::Mirror;
-    bool stretch = false;
-    vibe::host_daemon::HostScreenCapturer capturer;
-    vibe::host_daemon::HostVideoEncoder encoder;
-    vibe::host_daemon::CapturedDesktopFrame captured {};
-    vibe::host_daemon::EncodedAccessUnit encoded {};
-    vibe::video::FrameBudget budget;
-    vibe::video::FramePacer pacer;
-    uint32_t features = 0;
-    uint32_t codec = 0;
-    uint64_t reduced_full_damage = 0;
-    uint64_t same_frame_skipped = 0, copy_bytes_saved = 0, multi_updates = 0, move_updates = 0;
-    uint32_t frame_id = 1U;
-    bool need_anchor = true;
-    std::chrono::steady_clock::time_point last_idr {};
-    uint32_t last_idr_frame = 0;
-    uint64_t idrs = 0, video_frames = 0;
-    bool gpu = true;
-    uint32_t encode_failures = 0;
-    vibe::video::DesktopCadence cadence;
-    vibe::host_daemon::DesktopPatch patch;
-    uint64_t patch_count = 0, refinements = 0, confirmed_patches = 0;
-    std::chrono::steady_clock::time_point detail_pending_until {};
-    bool waiting_patch = false, scroll_path = false;
-    uint64_t patch_bytes = 0;
-    vibe::video::VideoEngineMeter engine;
-    bool meter_bound = false;
-    bool idle = false;
-    std::chrono::steady_clock::time_point last_report {};
-    std::chrono::steady_clock::time_point next_scale_check {};
-    bool force_virtual = false;
-    bool display_bound = false;
-
-    vibe::video::BudgetMetrics metrics() const {
-      auto m = budget.metrics();
-      m.active_fps = budget.next_rate(need_anchor);
-      m.multi_updates = multi_updates;
-      m.move_updates = move_updates;
-      m.refinements = refinements;
-      m.confirmed_patches = confirmed_patches;
-      m.same_frame_skipped = same_frame_skipped;
-      m.reduced_full_damage = reduced_full_damage;
-      m.copy_bytes_saved = copy_bytes_saved;
-      m.video_codec = codec;
-      m.video_frames = video_frames;
-      m.coded_width = encoder.configured_width();
-      m.coded_height = encoder.configured_height();
-      m.coalesced = cadence.coalesced();
-      m.idrs = idrs;
-      m.patch_count = patch_count;
-      m.patch_bytes = patch_bytes;
-      m.engine_cost_us = cadence.cost_us();
-      m.video_fps_x100 = cadence.video_fps_x100();
-      m.patch_fps_x100 = cadence.patch_fps_x100();
-      if (const auto busy = cadence.busy_permille()) m.engine_busy_permille = static_cast<int>(*busy);
-      m.idle = cadence.idle();
-      m.motion = cadence.motion();
-      return m;
-    }
-  };
-
   void run_media_loop(vibe::host_daemon::LiveHostDaemonBackend &backend) {
     using Clock = std::chrono::steady_clock;
+#if !defined(_WIN32)
+    // Acquire only after the IPC endpoint and session ownership are confirmed.
+    std::optional<vibe::host_daemon::unix_display::Recovery> recovery;
+    if (backend.is_session_network_owner() && !backend.is_self_test())
+      (void)recovery.emplace(backend.config_dir()).start();
+#endif
     // Outlives transient reconnects so network drops and persistent Privacy Screen
     // retain the active virtual display without unplug/replug monitor storms.
-    vibe::host_daemon::HostSessionDisplay persistent_display;
-    std::optional<DesktopStream> stream;
     auto &coord = vibe::coordinator::VspHostCoordinator::instance();
+    vibe::host_daemon::HostDisplayOwner<vibe::host_daemon::HostSessionDisplay> displays(coord.vdd_lifecycle());
+    auto &persistent_display = displays.output;
+#if !defined(_WIN32)
+    vibe::host_daemon::HostUnixActions actions {backend, displays};
+#endif
+    std::optional<vibe::host_daemon::DesktopStream> stream;
     uint64_t streaming_session = 0, last_server = 0;
     while (!g_daemon_stop.load(std::memory_order_acquire)) {
 #if defined(_WIN32)
@@ -155,23 +106,38 @@ namespace {
 #endif
       const auto runtime = coord.current_runtime();
       const uint64_t srv = runtime ? runtime->raw_server_handle() : 0U;
+#if !defined(_WIN32)
+      // Apply an authorized launch or resize before acknowledging it. This
+      // runs on the display owner outside the capture/encode deadline.
+      if (actions.pump(srv)) {
+#if defined(VIBE_HAS_X11)
+        backend.os_bridge().set_stream_viewport({});
+#endif
+        if (stream) stream->display_bound = false;
+        std::this_thread::sleep_for(std::chrono::milliseconds(2));
+        continue;
+      }
+      if (actions.pending) {
+        actions.pending = false;
+        coord.step_once(static_cast<uint64_t>(
+          std::chrono::duration_cast<std::chrono::microseconds>(Clock::now().time_since_epoch()).count()));
+      }
+#endif
       const uint64_t session = srv && backend.is_session_network_owner() && coord.is_client_connected()
         ? vibe_server_active_media_session_id(srv) : 0U;
       if (!session) {
         if (stream) {
           stream.reset();
+#if defined(VIBE_HAS_X11)
+          backend.os_bridge().set_stream_viewport({});
+#endif
           backend.record_live_frame_metrics(0, 0, "standby", "standby", {}, false);
         }
         if (backend.is_session_network_owner() && coord.should_retain_session_display()) {
+          displays.sync();
           if (vibe::host_daemon::win_session::is_current_session_wts_active() &&
               coord.is_privacy_screen_locked() && !persistent_display.is_exclusive()) {
-            std::array<uint8_t, 16> guid_bytes {};
-            const std::array<uint8_t, 16> *guid_ptr = nullptr;
-            if (const auto cg = coord.active_or_held_display_guid(); cg.has_value()) {
-              std::memcpy(guid_bytes.data(), &(*cg), sizeof(guid_bytes));
-              guid_ptr = &guid_bytes;
-            }
-            (void) persistent_display.configure(
+            (void) displays.configure(
               vibe::host_daemon::DisplayMode::Exclusive,
               backend.target_width(),
               backend.target_height(),
@@ -180,15 +146,18 @@ namespace {
               [&coord] {
                 return !g_daemon_stop.load(std::memory_order_acquire) && coord.is_privacy_screen_locked();
               },
-              true,
-              guid_ptr
+              true
             );
           }
           if (!persistent_display.keep_alive()) {
             coord.restore_default_display_from_host();
           }
         } else {
+          displays.release();
+#if !defined(_WIN32)
+          // The controller may leave before the first capture is bound.
           persistent_display.release();
+#endif
         }
         streaming_session = 0;
         std::this_thread::sleep_for(std::chrono::milliseconds(35));
@@ -198,6 +167,11 @@ namespace {
         // Cached textures, references and delayed packets belong to one launch.
         coord.register_encoder_ltr_capability({false, 0U, false, 0U});
         stream.emplace();
+#if defined(VIBE_HAS_X11)
+        persistent_display.set_output_name(backend.output_name());
+        backend.os_bridge().set_stream_viewport({});
+#endif
+        stream->encoder_settings = *backend.encoder_settings();
         backend.interaction.clear();
         const auto plan = vibe_server_performance_plan(srv, session);
         stream->features = uint32_t(plan & 255u);
@@ -206,11 +180,13 @@ namespace {
         last_server = srv;
         coord.step_once(static_cast<uint64_t>(
           std::chrono::duration_cast<std::chrono::microseconds>(Clock::now().time_since_epoch()).count()));
+        displays.sync();
       }
       auto &s = *stream;
       // Keep the control session and any existing display while the user chooses.
       // Never encode a sequence of rejected keyframes while authorization is pending.
       if (vibe_server_waiting_for_relay_consent(srv) == 1) {
+        if (!persistent_display.keep_alive()) coord.restore_default_display_from_host();
         s.need_anchor = true;
         std::this_thread::sleep_for(std::chrono::milliseconds(25));
         continue;
@@ -258,33 +234,38 @@ namespace {
         if (!s.force_virtual) {
           if (persistent_display.is_virtual() || persistent_display.is_exclusive() ||
               !coord.should_retain_session_display()) {
-            persistent_display.release();
+            displays.release();
           }
         } else if (!persistent_display.keep_alive()) {
           coord.restore_default_display_from_host();
+        }
+        if (s.force_virtual && !persistent_display.is_exclusive()) {
+          s.display_bound = false;
+          std::this_thread::sleep_for(std::chrono::milliseconds(35));
+          continue;
         }
         if (!s.display_bound) {
           s.display_bound = true;
           s.need_anchor = true;
         }
       } else {
-        std::array<uint8_t, 16> guid_bytes {};
-        const std::array<uint8_t, 16> *guid_ptr = nullptr;
-        if (const auto cg = coord.active_or_held_display_guid(); cg.has_value()) {
-          std::memcpy(guid_bytes.data(), &(*cg), sizeof(guid_bytes));
-          guid_ptr = &guid_bytes;
-        }
-        display_changed = persistent_display.configure(
+        display_changed = displays.configure(
           s.display_mode, width, height, fps, s.stretch,
-          [srv, session, privacy = s.force_virtual, &coord] {
+          [srv, session, privacy = s.force_virtual] {
             return !g_daemon_stop.load(std::memory_order_acquire) &&
                    (!privacy || vibe_server_is_privacy_screen_locked(srv) == 1) &&
-                   (vibe_server_active_media_session_id(srv) == session || coord.is_privacy_screen_locked());
+                   vibe_server_active_media_session_id(srv) == session;
           },
-          s.force_virtual,
-          guid_ptr
+          s.force_virtual
         );
         if (!persistent_display.capture_ready() || (s.force_virtual && !persistent_display.is_exclusive())) {
+#if defined(VIBE_HAS_X11)
+          if (s.display_bound || s.captured.width) {
+            s.capturer.set_output_name({});
+            s.captured = {};
+            backend.os_bridge().set_stream_viewport({});
+          }
+#endif
           s.display_bound = false;
           std::this_thread::sleep_for(std::chrono::milliseconds(35));
           continue;
@@ -299,7 +280,12 @@ namespace {
           s.cadence = {};
           s.patch.invalidate();
           s.capturer.set_stream_output(persistent_display);
+#if defined(VIBE_HAS_X11)
+          // Publish input coordinates only after capture validates this output.
+          backend.os_bridge().set_stream_viewport({});
+#else
           backend.os_bridge().set_stream_viewport(persistent_display.viewport());
+#endif
           s.need_anchor = true;
         }
       }
@@ -322,8 +308,8 @@ namespace {
         if (applied > 0) s.need_anchor = true;
         vibe::host_daemon::VideoSwitch change {
           s.captured, s.features, s.codec, width, height, fps, backend.target_bitrate_kbps(),
-          backend.prefer_hevc(), s.capturer.owns_input(s.captured), false, nullptr,
-          s.encoder.bitrate_recommendation()};
+          s.codec == 0 && backend.prefer_hevc(), s.capturer.owns_input(s.captured), false, nullptr,
+          s.encoder.bitrate_recommendation(), s.encoder_settings};
         if (const auto plan = vibe_server_pump_experiments(
               srv, session, &change, vibe::host_daemon::VideoSwitch::prepare)) {
           if (change.refresh) {
@@ -371,6 +357,8 @@ namespace {
         if (s.capturer.capture_stopped_by_user() && coord.current_runtime() == runtime &&
             vibe_server_active_media_session_id(srv) == session)
           (void) vibe_server_kick_active_client(srv);
+#elif defined(VIBE_HAS_X11)
+        backend.os_bridge().set_stream_viewport({});
 #endif
         continue;
       }
@@ -385,11 +373,8 @@ namespace {
         active_vp.fit(int(width), int(height), s.stretch);
         backend.os_bridge().set_stream_viewport(active_vp);
 #elif defined(VIBE_HAS_X11)
-        // XRandR can change root geometry during a stream without changing
-        // the requested output. Align subsequent input and cursor updates.
-        vibe::host_daemon::StreamViewport current {0,0,int(s.captured.width),int(s.captured.height)};
-        current.fit(int(width),int(height),s.stretch);
-        backend.os_bridge().set_stream_viewport(current);
+        // The same physical-pixel origin drives capture, input and both cursor modes.
+        backend.os_bridge().set_stream_viewport(s.capturer.active_capture_viewport());
 #endif
         s.need_anchor = true;
         s.patch.invalidate();
@@ -504,7 +489,7 @@ namespace {
       }
 #endif
       s.captured.stretch_to_fit = s.stretch;
-      if (!s.encoder.configure(width,height,fps,kbps,backend.prefer_hevc(),&s.captured,s.codec)) {
+      if (!s.encoder.configure(width,height,fps,kbps,s.codec == 0 && backend.prefer_hevc(),&s.captured,s.codec,s.encoder_settings)) {
         s.gpu = false;
         s.need_anchor = true;
         std::this_thread::sleep_for(std::chrono::milliseconds(50));
@@ -538,6 +523,9 @@ namespace {
       s.encode_failures = 0;
       if (vibe_server_active_media_session_id(srv) != session || coord.current_runtime() != runtime) continue;
       if (!s.capturer.can_publish(s.captured, coord.can_capture_system_desktop())) {
+#if defined(VIBE_HAS_X11)
+        backend.os_bridge().set_stream_viewport({});
+#endif
         s.need_anchor = true;
         s.patch.invalidate();
         continue;
@@ -566,6 +554,7 @@ namespace {
       s.budget.observe_video(deadline, before_encode, finished, s.encoded.is_keyframe, sent, s.cadence.motion());
       s.need_anchor = !sent;
       if (sent) {
+        displays.submitted();
         ++s.video_frames;
         if (s.encoded.is_keyframe) {
           s.last_idr = finished;
@@ -601,7 +590,20 @@ namespace {
           vibe::host_daemon::win_session::current_session_id()
         );
     bool last_stream_signaled = false;
+    vibe::host_daemon::HostCurtainReporter curtain_report;
 #endif
+    vibe::host_daemon::HostUplinkMic microphone(
+      coord.uplink_mic_sink(),
+      [&backend, &coord]() -> uint64_t {
+        if (!backend.is_session_network_owner() || !coord.is_client_connected()) return 0;
+        auto rt = coord.current_runtime();
+        return rt ? vibe_server_mic_uplink_session(rt->raw_server_handle()) : 0;
+      },
+      [&coord](uint64_t id) {
+        auto rt = coord.current_runtime();
+        if (rt) (void) vibe_server_mic_device_lost(rt->raw_server_handle(), id);
+      }
+    );
     vibe::host_daemon::HostAudioStreamer audio_streamer(
       backend.config_dir(),
       [&coord](uint16_t ch_mask, uint16_t rms_q15, uint32_t dur_us, const uint8_t *opus, std::size_t len) {
@@ -634,6 +636,7 @@ namespace {
       const uint64_t session = srv && backend.is_session_network_owner() && coord.is_client_connected()
         ? vibe_server_active_media_session_id(srv) : 0U;
 #if defined(_WIN32)
+      if (!backend.is_self_test()) curtain_report.update(srv, session, coord.privacy_curtain());
       if (active_stream_ev != nullptr) {
         const bool should_signal = backend.is_session_network_owner() &&
                                    (coord.is_client_connected() || coord.should_retain_session_display());
@@ -644,15 +647,18 @@ namespace {
         }
       }
 #endif
+      const bool audio_owner = backend.is_session_network_owner() && !backend.is_self_test();
+      const bool waiting = session && vibe_server_waiting_for_relay_consent(srv) == 1;
+      const bool locked = coord.is_privacy_screen_locked() || (srv && vibe_server_is_privacy_screen_locked(srv) == 1);
       audio_streamer.set_target(vibe::host_daemon::resolve_host_audio_routing_target(
-        backend.is_session_network_owner(),
+        audio_owner,
         backend.stream_audio_enabled(),
-        session,
-        coord.is_privacy_screen_locked(),
-        coord.should_retain_session_display(),
+        waiting ? 0U : session,
+        locked,
+        locked || (!waiting && coord.should_retain_session_display()),
         session ? vibe_server_audio_output_mode(srv, session) : 0,
         srv ? vibe_server_retained_audio_output_mode(srv) : 1
-      ), session);
+      ), session, audio_owner);
       clipboard.attach(srv);
       if (srv != 0U) {
         const std::string cur_dl_dir = backend.os_bridge().download_directory();

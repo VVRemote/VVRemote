@@ -27,7 +27,37 @@ final class VVMediaPlayer: VVMediaSink {
 
     static var supportsHEVC: Bool { VTIsHardwareDecodeSupported(kCMVideoCodecType_HEVC) }
     static var supportsAV1: Bool { VTIsHardwareDecodeSupported(kCMVideoCodecType_AV1) }
-    @MainActor static var displaySupportsEDR: Bool { UIScreen.main.potentialEDRHeadroom > 1.0 }
+    // Run the probe on the session worker before the launch offer is built.
+    static func canComposite(_ sink: VVMediaSink) -> Bool {
+        (sink as? VVMediaPlayer)?.presenter.prepareDesktop() == true
+    }
+
+    @MainActor static var activeScreen: UIScreen? {
+        let scenes = UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }
+        let active = scenes.filter { $0.activationState == .foregroundActive }
+        let scene = active.first(where: { $0.keyWindow != nil })
+            ?? active.first
+            ?? scenes.first(where: { $0.activationState == .foregroundInactive && $0.keyWindow != nil })
+            ?? scenes.first(where: { $0.activationState == .foregroundInactive })
+            ?? scenes.first
+        return scene?.screen
+    }
+
+    @MainActor static func screen(for view: UIView?) -> UIScreen? {
+        view?.window?.windowScene?.screen ?? activeScreen
+    }
+
+    @MainActor static func displaySupportsEDR(on screen: UIScreen?) -> Bool {
+        (screen?.potentialEDRHeadroom ?? 1.0) > 1.0
+    }
+
+    @MainActor static var displaySupportsEDR: Bool {
+        displaySupportsEDR(on: activeScreen)
+    }
+
+    static func clampedDisplayFPS(targetFPS: Int, maxFPS: Int?) -> Float {
+        Float(min(max(targetFPS, 60), max(60, maxFPS ?? 60)))
+    }
 
     let displayLayer: AVSampleBufferDisplayLayer
     private let presenter: VVVideoPresenter
@@ -36,6 +66,9 @@ final class VVMediaPlayer: VVMediaSink {
     private let lifecycle = NSLock()
     private var stopped = false
     private var displayLink: CADisplayLink?
+    @MainActor var displayLinkFrameRateRange: CAFrameRateRange? {
+        lifecycle.withLock { displayLink?.preferredFrameRateRange }
+    }
 
     @MainActor init() {
         let surface = VVVideoSurface(frame: .zero)
@@ -98,10 +131,11 @@ final class VVMediaPlayer: VVMediaSink {
         }
         previousLink?.invalidate()
         guard active else { return }
+        let screen = Self.screen(for: view)
         displayLayer.videoGravity = stretch ? .resize : .resizeAspect
-        displayLayer.wantsExtendedDynamicRangeContent = preferEDR && Self.displaySupportsEDR
+        displayLayer.wantsExtendedDynamicRangeContent = preferEDR && Self.displaySupportsEDR(on: screen)
         if targetFPS > 60 {
-            let clamped = Float(min(max(targetFPS, 60), max(60, UIScreen.main.maximumFramesPerSecond)))
+            let clamped = Self.clampedDisplayFPS(targetFPS: targetFPS, maxFPS: screen?.maximumFramesPerSecond)
             let link = CADisplayLink(target: VVDisplayLinkProxy(), selector: #selector(VVDisplayLinkProxy.tick(_:)))
             link.preferredFrameRateRange = CAFrameRateRange(minimum: 30, maximum: clamped, preferred: clamped)
             let attach: Bool = lifecycle.withLock {
@@ -122,17 +156,32 @@ final class VVMediaPlayer: VVMediaSink {
         return (p.fps, decoder.lastDecodeMicroseconds, p.hdr)
     }
 
-    func setMicUplink(enabled: Bool, onFrame: ((UInt16, Bool, Bool, [UInt8]) -> Void)?) {
+    func setMicUplink(enabled: Bool, onFrame: ((UInt16, Bool, Bool, [UInt8]) -> Void)?,
+                      report: ((VVMicrophoneState) -> Void)? = nil) {
         guard active else { return }
-        sound.setMicUplink(enabled: enabled, onFrame: onFrame)
+        sound.setMicUplink(enabled: enabled, onFrame: onFrame, report: report)
     }
 
     func pausePresentation(_ paused: Bool) { presenter.setPaused(paused) }
 
+    var compositionUs: UInt32 { presenter.compositionUs }
+    func setCenterFailure(_ handler: @escaping () -> Void) { presenter.setCenterFailure(handler) }
+    func resetVideo() { decoder.resetForReconnect(keepImage: true) }
+
+    func desktopPatch(_ patch: VVDesktopPatch, confirm: @escaping () -> Void) {
+        guard active else { return }
+        decoder.match(patch, confirm: confirm)
+    }
+
     func video(_ bytes: UnsafeRawBufferPointer, codec: VVCodec, frameID: UInt32, keyframe: Bool) -> Bool {
+        video(bytes, codec: codec, frameID: frameID, keyframe: keyframe, layout: nil)
+    }
+
+    func video(_ bytes: UnsafeRawBufferPointer, codec: VVCodec, frameID: UInt32, keyframe: Bool,
+               layout: VVDesktopLayout?) -> Bool {
         guard active else { return true }
         return decoder.submit(bytes, codec: codec, frameID: frameID, keyframe: keyframe,
-                              stage: onStage ?? { _, _ in })
+                              layout: layout, stage: onStage ?? { _, _ in })
     }
 
     func audio(_ bytes: UnsafeRawBufferPointer, channels: UInt16) {

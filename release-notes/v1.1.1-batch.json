@@ -1,0 +1,18 @@
+[
+  [
+    "电脑端新增紧凑设备视图，连接时可取消，失败后可重试。删除设备和撤销授权前会再次确认。",
+    "The desktop app now offers a compact device view. Cancel a connection in progress, retry after an error, and review a confirmation before removing a device or revoking access."
+  ],
+  [
+    "安卓搜索不到电脑时，可以直接扫码、添加地址或配置组网。连接失败时会显示可用的恢复操作。",
+    "If Android cannot find a computer, scan a code, add an address or set up a network from the device list. Connection errors now show the available recovery options."
+  ],
+  [
+    "改进了切换网络后的画面恢复和多文件传输，连接进度与失败原因更清楚。",
+    "Improved video recovery after a network change and transfers involving multiple files. Connection progress and error messages are clearer."
+  ],
+  [
+    "改进了 iPad 的鼠标指针、串流菜单与性能统计显示。",
+    "Improved pointer updates, in-session menus and performance statistics on iPad."
+  ]
+]

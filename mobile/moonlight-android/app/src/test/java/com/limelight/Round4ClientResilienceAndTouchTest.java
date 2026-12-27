@@ -30,6 +30,7 @@ import com.limelight.ui.StreamContainer;
 import com.limelight.utils.KeyConfigHelper;
 import com.limelight.vibe.VibeDuplexMicController;
 import com.limelight.vibe.VibeEd25519IdentityManager;
+import com.limelight.vibe.VibeProtocolConstants;
 import com.limelight.vibe.VibeQuicNativeBridge;
 import com.limelight.vibe.VibeSessionCoordinator;
 import com.limelight.vibe.VibeTouchPacketEncoder;
@@ -580,8 +581,8 @@ public class Round4ClientResilienceAndTouchTest {
         assertEquals(64, c1);
         // Contact 0 (offset 16..63)
         assertEquals(2, VibeTouchPacketEncoder.readIntLe(wire112, c0));
-        assertEquals(VibeTouchPacketEncoder.TOOL_FINGER, VibeTouchPacketEncoder.readIntLe(wire112, c0 + 4));
-        assertEquals(VibeTouchPacketEncoder.PHASE_MOVE, VibeTouchPacketEncoder.readIntLe(wire112, c0 + 8));
+        assertEquals(VibeProtocolConstants.TOUCH_TOOL_FINGER, VibeTouchPacketEncoder.readIntLe(wire112, c0 + 4));
+        assertEquals(VibeProtocolConstants.TOUCH_PHASE_MOVE, VibeTouchPacketEncoder.readIntLe(wire112, c0 + 8));
         assertEquals(0.25f, VibeTouchPacketEncoder.readFloatLe(wire112, c0 + 12), 0.001f);
         assertEquals(0.25f, VibeTouchPacketEncoder.readFloatLe(wire112, c0 + 16), 0.001f);
         assertEquals(0.75f, VibeTouchPacketEncoder.readFloatLe(wire112, c0 + 20), 0.001f);

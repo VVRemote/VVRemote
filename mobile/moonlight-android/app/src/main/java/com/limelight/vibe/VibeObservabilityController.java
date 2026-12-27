@@ -23,8 +23,6 @@ import com.limelight.R;
 public final class VibeObservabilityController {
 
     public static final int DEFAULT_SAMPLE_INTERVAL_FRAMES = 1;
-    public static final int STANDALONE_PROBE_DATAGRAM_BYTES = VibeProtocolConstants.STANDALONE_TIMING_PROBE_BYTES;
-    public static final int MAX_U16_DECODE_TIME_US = VibeProtocolConstants.MAX_U16_DECODE_TIME_US;
 
     // Cross-repo parity with Rust `observability.rs::BottleneckOrigin` (`repr(u8)` 0..4)
     public static final int BOTTLENECK_ORIGIN_HEALTHY = 0;
@@ -140,10 +138,6 @@ public final class VibeObservabilityController {
         this.wireTimestampsEnabled = initialEnabled;
     }
 
-    public static int clampU16DecodeTimeUs(long decodeTimeUs) {
-        return VibeProtocolConstants.clampU16DecodeTimeUs(decodeTimeUs);
-    }
-
     public boolean isWireTimestampsEnabled() {
         return wireTimestampsEnabled;
     }
@@ -157,7 +151,7 @@ public final class VibeObservabilityController {
     }
 
     public int getExpectedWireTrailerBytesPerSampledFrame() {
-        return wireTimestampsEnabled ? STANDALONE_PROBE_DATAGRAM_BYTES : 0;
+        return wireTimestampsEnabled ? VibeProtocolConstants.STANDALONE_TIMING_PROBE_BYTES : 0;
     }
 
     public void attachSession(long clientHandle) {
@@ -202,8 +196,8 @@ public final class VibeObservabilityController {
         if (!wireTimestampsEnabled) {
             return null;
         }
-        int clampedQueueUs = clampU16DecodeTimeUs(clientDecodeQueueUs);
-        int clampedDurUs = clampU16DecodeTimeUs(clientDecodeDurUs);
+        int clampedQueueUs = VibeProtocolConstants.clampU16DecodeTimeUs(clientDecodeQueueUs);
+        int clampedDurUs = VibeProtocolConstants.clampU16DecodeTimeUs(clientDecodeDurUs);
         String testOverride = this.diagnosticJsonOverrideForTest;
         if (testOverride != null) {
             return parseDiagnosticJson(testOverride);

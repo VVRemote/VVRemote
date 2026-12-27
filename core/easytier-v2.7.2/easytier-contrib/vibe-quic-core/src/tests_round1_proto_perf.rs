@@ -548,3 +548,5 @@ fn test_fec01_large_sideband_fec02_too_large_fallback_fec03_overflow_and_rs_fec_
     let (hits_after, _) = fec_inv_cache_stats_current_thread();
     assert!(hits_after >= hits_before + 2);
 }
+
+mod video_rx;

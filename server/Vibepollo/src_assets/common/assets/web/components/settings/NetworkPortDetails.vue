@@ -166,8 +166,8 @@ function onInput(event: Event): void {
 .network-port-details__error,
 .network-port-details__warning {
   margin: 0;
-  font-size: 13px;
-  line-height: 18px;
+  font-size: var(--vs-type-size-metadata);
+  line-height: var(--vs-type-line-height-metadata);
 }
 
 .network-port-details__hint {
@@ -250,7 +250,7 @@ function onInput(event: Event): void {
     margin-right: var(--vs-space-8);
     color: var(--vs-color-text-secondary);
     content: attr(data-label);
-    font-size: 11px;
+    font-size: 0.6875rem;
     font-weight: var(--vs-type-weight-medium);
     letter-spacing: 0.04em;
     text-transform: uppercase;

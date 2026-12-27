@@ -918,7 +918,7 @@ function exportLogs() {
   try {
     if (typeof window === 'undefined') return;
     if (platform.value === 'windows') {
-      window.location.href = './api/logs/export';
+      window.location.href = '/api/logs/export';
       return;
     }
     const content = latestLogs.value || displayedLogs.value || '';

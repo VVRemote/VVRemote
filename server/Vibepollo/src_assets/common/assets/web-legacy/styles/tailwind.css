@@ -4,6 +4,13 @@
 
 /* Theme CSS variables (semantic tokens) */
 @layer base {
+  html {
+    --legacy-scroll-pad-top: 4rem;
+    --legacy-scroll-pad-bottom: 0px;
+    scroll-padding-block-start: var(--legacy-scroll-pad-top);
+    scroll-padding-block-end: var(--legacy-scroll-pad-bottom);
+  }
+
   body {
     @apply text-dark dark:text-light bg-light dark:bg-dark antialiased;
   }

@@ -25,6 +25,7 @@ use vibe_quic_core::{
     VIBE_ERR_EINVAL, VIBE_ERR_ENOSPC, VSP_TOUCH_PHASE_DOWN, VSP_TOUCH_PHASE_MOVE,
     VSP_TOUCH_TOOL_FINGER, VSP_TOUCH_TOOL_PEN_STYLUS, VibeCTouchContact, VibeCTouchFrameInfo,
     VibeCUplinkMicInfo, get_client, vibe_client_close, vibe_client_connect_and_launch,
+    vibe_client_connect_and_launch_with_catalog,
     vibe_free_string, vibe_identity_destroy, vibe_identity_generate, vibe_server_authorize_ed25519,
     vibe_server_pop_touch_frame, vibe_server_pop_uplink_mic,
     vibe_server_send_video_frame_packetized_ex, vibe_server_start, vibe_server_stop,
@@ -280,7 +281,7 @@ fn test_abi_r4_01_native_send_touch_frame_and_native_pop_video_frame_end_to_end(
     let srv_c = CString::new(srv_hex).unwrap();
     let mut init_kbps: u32 = 0;
     let cli_h = unsafe {
-        vibe_client_connect_and_launch(
+        vibe_client_connect_and_launch_with_catalog(
             addr_c.as_ptr(),
             cli_id,
             srv_c.as_ptr(),
@@ -289,6 +290,7 @@ fn test_abi_r4_01_native_send_touch_frame_and_native_pop_video_frame_end_to_end(
             1080,
             6_000,
             25_000,
+            cr#"{"requestMicUplink":true,"supportsDuplexMicVm":true,"videoProfiles":[{"codec":1}]}"#.as_ptr(),
             &mut init_kbps,
         )
     };
@@ -597,6 +599,10 @@ fn test_abi_r4_01_native_send_touch_frame_and_native_pop_video_frame_end_to_end(
         ),
         0
     );
+
+    let mic_active = crate::vibe_jni::Java_com_limelight_vibe_VibeQuicNativeBridge_nativeMicUplinkActive;
+    assert_eq!(mic_active(jni_harness.env(), JClass::default(), 0), JNI_FALSE);
+    assert_eq!(mic_active(jni_harness.env(), JClass::default(), cli_h as jlong), JNI_TRUE);
 
     let mut vm_164 = vec![0x55 as jbyte; 164];
     vm_164[0] = b'V' as jbyte;

@@ -49,8 +49,8 @@
 }
 
 .panel__heading h2 {
-  font-size: 18px;
-  line-height: 24px;
+  font-size: var(--vs-type-size-section);
+  line-height: var(--vs-type-line-height-section);
 }
 
 .panel__heading p {
