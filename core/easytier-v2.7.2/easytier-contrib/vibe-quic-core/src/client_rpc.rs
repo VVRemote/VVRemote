@@ -92,8 +92,7 @@ impl VibeQuicClient {
         let resp: GetHostBootstrapResponse = self
             .send_control_rpc(FRAME_BOOTSTRAP_REQUEST, FRAME_BOOTSTRAP_RESPONSE, &req)
             .await?;
-        self.host_privacy_screen_active
-            .store(resp.privacy_screen_active, Ordering::Release);
+        self.privacy.bootstrap(resp.privacy_screen_active);
         self.host_virtual_display_capable.store(
             resp.capabilities.as_ref().is_some_and(|c| c.virtual_display_capable), Ordering::Release,
         );
@@ -137,6 +136,7 @@ impl VibeQuicClient {
         req: &StartSessionRequest,
     ) -> Result<StartSessionResponse, String> {
         let mut experiments = self.experiments.lock().await;
+        self.microphone.begin(0);
         self.pointer.clear();
         // The proxy exit can look like a direct LAN endpoint to the host.
         // Never negotiate direct desktop updates for this route.
@@ -200,15 +200,9 @@ impl VibeQuicClient {
                                                          req.width, req.height);
             crate::performance_options::with_capabilities(plan, resp.experiment_capabilities)
         } else { 0 }, std::sync::atomic::Ordering::Release);
-        self.host_privacy_screen_active.store(
-            resp.accepted && resp.privacy_screen_active,
-            std::sync::atomic::Ordering::Release,
-        );
-        self.mic_uplink_active.store(
-            req.request_mic_uplink && resp.accepted &&
-                resp.negotiated_audio.as_ref().is_some_and(|a| a.uplink_mic_active),
-            Ordering::Release,
-        );
+        self.privacy.begin(session, resp.accepted && resp.privacy_screen_active);
+        self.microphone.begin(if req.request_mic_uplink &&
+            resp.negotiated_audio.as_ref().is_some_and(|a| a.uplink_mic_active) { session } else { 0 });
         self.tw_arrival_tracker.lock().unwrap().reset_media_stats();
         self.desktop_patches.start_with_flags(if resp.accepted && resp.desktop_patches &&
             req.client_media_catalog.as_ref().is_some_and(|catalog| catalog.extensions.iter()
@@ -266,21 +260,30 @@ impl VibeQuicClient {
         use crate::protocol::{
             FRAME_PRIVACY_SCREEN_MODE, FRAME_PRIVACY_SCREEN_MODE_RESPONSE, PrivacyScreenMode,
         };
+        let session = self.privacy.session();
+        if session == 0 || !self.host_virtual_display_capable.load(Ordering::Acquire) {
+            return Err("no active privacy-capable session".into());
+        }
         let op = PrivacyScreenMode {
             enabled,
             restore_curtain,
             applied: false,
+            session,
+            revision: 0,
         };
-        let reply: PrivacyScreenMode = self
-            .send_control_rpc(
-                FRAME_PRIVACY_SCREEN_MODE,
-                FRAME_PRIVACY_SCREEN_MODE_RESPONSE,
-                &op,
-            )
-            .await?;
-        if reply.applied && reply.enabled == enabled {
-            self.host_privacy_screen_active
-                .store(enabled, Ordering::Release);
+        // A stalled persistent RPC must not postpone a user's recovery action.
+        // Cancelling this one-shot stream cannot leave a stale reply for the next RPC.
+        let reply = tokio::time::timeout(std::time::Duration::from_millis(2500), async {
+            let (mut tx, mut rx) = self.connection.open_bi().await.map_err(|e| e.to_string())?;
+            write_control_frame(&mut tx, FRAME_PRIVACY_SCREEN_MODE, &op).await?;
+            let _ = tx.finish();
+            let (kind, raw) = read_control_frame_raw(&mut rx).await?;
+            if kind != FRAME_PRIVACY_SCREEN_MODE_RESPONSE { return Err("unexpected privacy reply".to_owned()); }
+            PrivacyScreenMode::decode(raw).map_err(|e| e.to_string())
+        }).await.map_err(|_| "privacy change timed out".to_owned())??;
+        if reply.applied && reply.enabled == enabled && reply.restore_curtain == restore_curtain
+            && (reply.session == session || reply.session == 0)
+            && self.privacy.acknowledge(session, reply.revision, enabled) {
             Ok(())
         } else {
             Err("no active video session".into())
@@ -539,6 +542,9 @@ impl VibeQuicClient {
         hdr: &AudioUplinkMicHeader,
         opus_payload: &[u8],
     ) -> Result<(), String> {
+        if !self.microphone.active() {
+            return Err("microphone uplink not negotiated".into());
+        }
         let mut wire_hdr = *hdr;
         if wire_hdr.tw_seq == 0 {
             wire_hdr.tw_seq = self.next_uplink_tw_seq();

@@ -79,7 +79,11 @@ final class VVSessionTests: XCTestCase {
 
     func testOnlyExplicitRejectionRequiresPairing() throws {
         XCTAssertEqual(VVSessionError.connection(-403), .authorizationDenied)
-        for code: Int64 in [0, -1, -408, -409, -410, -411, -412] {
+        XCTAssertEqual(VVSessionError.connection(-413), .appUnavailable)
+        XCTAssertEqual(VVSessionError.connection(-414), .displayUnavailable)
+        XCTAssertFalse(VVSessionError.connection(-413).shouldAutoReconnect)
+        XCTAssertFalse(VVSessionError.connection(-414).shouldAutoReconnect)
+        for code: Int64 in [0, -1, -408, -409, -410, -411, -412, -413, -414] {
             XCTAssertNotEqual(VVSessionError.connection(code), .authorizationDenied)
         }
         XCTAssertEqual(try VVCodec(negotiated: 1), .h264)
@@ -107,18 +111,27 @@ final class VVSessionTests: XCTestCase {
     func testFeaturesAreRequestsAndCannotAdvertiseUnsupportedDecoders() throws {
         var settings = VVStreamSettings()
         settings.experimentsMask = 255
-        func offer() throws -> [String: Any] {
-            let data = Data(try settings.catalog(supportsHEVC: true, supportsAV1: true).utf8)
+        func offer(_ renderer: Bool = false) throws -> [String: Any] {
+            let data = Data(try settings.catalog(supportsHEVC: true, supportsAV1: true, desktopRenderer: renderer).utf8)
             return try XCTUnwrap(JSONSerialization.jsonObject(with: data) as? [String: Any])
         }
         var response = try offer()
         XCTAssertEqual(response["desktopOptions"] as? Int, 16)
         XCTAssertEqual(response["experimentRequests"] as? Int, 7)
         XCTAssertNil(response["supportsDesktopPatches"])
+        response = try offer(true)
+        XCTAssertEqual(response["desktopOptions"] as? Int, 248)
+        XCTAssertEqual(response["experimentRequests"] as? Int, 239)
+        XCTAssertEqual(response["supportsDesktopPatches"] as? Bool, true)
+        settings.experimentsMask = 0
+        XCTAssertEqual(try offer(true)["experimentRequests"] as? Int, 0)
+        settings.experimentsMask = 255
         settings.hdr10 = true
-        response = try offer()
+        response = try offer(true)
         XCTAssertEqual(response["requestHdr10"] as? Bool, true)
         XCTAssertEqual(response["desktopOptions"] as? Int, 0)
+        XCTAssertEqual(response["experimentRequests"] as? Int, 7)
+        XCTAssertNil(response["supportsDesktopPatches"])
         settings.remoteBitrateKbps = -1
         XCTAssertThrowsError(try offer())
 
@@ -128,6 +141,8 @@ final class VVSessionTests: XCTestCase {
         XCTAssertEqual(metrics.supportedExperimentsMask, 0)
         metrics.performancePlan |= 0xFF << 48
         XCTAssertEqual(metrics.supportedExperimentsMask, VVStreamSettings.clientExperiments)
+        metrics.clientOptions = 7
+        XCTAssertEqual(metrics.supportedExperimentsMask, 7)
     }
 
     func testCandidatesRespectLanAndMeshHintsWithoutDuplicates() {

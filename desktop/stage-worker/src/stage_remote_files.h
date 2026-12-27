@@ -1,6 +1,7 @@
 #pragma once
 #if defined(VIBE_WITH_VSP_QUIC_FFI) && defined(VIBE_HAS_DEAR_IMGUI)
 #include "ui_messages.h"
+#include "file_picker_rules.h"
 #include "src/vibe_quic/vibe_quic_ffi.h"
 #include <imgui.h>
 #include <nlohmann/json.hpp>
@@ -14,8 +15,9 @@ namespace vibe::stage {
   // Directory enumeration and resumable downloads never run on the present thread.
   class StageRemoteFiles {
     using Json = nlohmann::json;
-    enum class StatusKind { None, Receiving, ReadDirectory, AccessDenied, SavedTo };
-    struct Job { std::mutex lock; Json reply; bool complete=false, download=false; };
+    enum class StatusKind { None, Receiving, ReadDirectory, AccessDenied, SavedTo, Creating, CreateFailed };
+    enum class Action { List, Download, Create };
+    struct Job { std::mutex lock; Json reply; bool complete=false; Action action=Action::List; };
     std::shared_ptr<Job> pending_;
     Json listing_;
     StatusKind status_kind_ = StatusKind::None;
@@ -24,6 +26,8 @@ namespace vibe::stage {
     std::string save_dir_, last_folder_;
     ImVec2 position_ {}, extent_ {};
     bool positioned_ = false, restore_folder_ = false;
+    bool editing_ = false, focus_name_ = false;
+    char folder_name_[1024] {};
 
     void reopen() {
       if (!pending_) {
@@ -44,17 +48,26 @@ namespace vibe::stage {
       ImGui::SetNextWindowPos(position_, ImGuiCond_Always);
     }
 
-    void request(std::string path, bool download=false, bool folder=false) {
+    void request(std::string path, Action action=Action::List, bool folder=false, std::string name={}) {
       if (pending_ || !client_) return;
+      if (action == Action::Create &&
+          (!file_ui::valid_remote_parent(path) || !file_ui::valid_folder_name(name))) return;
+      if (action != Action::Create) editing_ = false;
       pending_ = std::make_shared<Job>();
-      pending_->download = download;
-      status_kind_ = download ? StatusKind::Receiving : StatusKind::ReadDirectory;
+      pending_->action = action;
+      status_kind_ = action == Action::Create ? StatusKind::Creating :
+                     action == Action::Download ? StatusKind::Receiving : StatusKind::ReadDirectory;
       saved_path_.clear();
-      std::thread([job=pending_, client=client_, path=std::move(path), download, folder, dir=save_dir_] {
-        std::unique_ptr<char, decltype(&vibe_free_string)> raw(
-            download ? vibe_client_download_item_json(client,path.c_str(),folder,dir.c_str())
-                     : vibe_file_list_dir_json(client,1,path.c_str()), &vibe_free_string);
-        auto value = raw ? Json::parse(raw.get(),nullptr,false) : Json{};
+      std::thread([job=pending_, client=client_, path=std::move(path), name=std::move(name), folder, dir=save_dir_] {
+        Json value;
+        if (job->action == Action::Create) {
+          value["ok"] = vibe_file_mkdir(client, 1, path.c_str(), name.c_str()) == 0;
+        } else {
+          std::unique_ptr<char, decltype(&vibe_free_string)> raw(
+              job->action == Action::Download ? vibe_client_download_item_json(client,path.c_str(),folder,dir.c_str())
+                                              : vibe_file_list_dir_json(client,1,path.c_str()), &vibe_free_string);
+          if (raw) value = Json::parse(raw.get(),nullptr,false);
+        }
         std::lock_guard guard(job->lock);
         job->reply = std::move(value);
         job->complete = true;
@@ -71,15 +84,17 @@ namespace vibe::stage {
       const bool restore = restore_folder_;
       restore_folder_ = false;
       if (!r.is_object() || r.value("ok",false) != true) {
-        if (restore && !job->download) {
+        if (restore && job->action == Action::List) {
           last_folder_.clear();
           listing_.clear();
           request("");
           return;
         }
-        status_kind_ = StatusKind::AccessDenied;
+        status_kind_ = job->action == Action::Create ? StatusKind::CreateFailed : StatusKind::AccessDenied;
         saved_path_.clear();
-      } else if (job->download) {
+      } else if (job->action == Action::Create) {
+        request(last_folder_);
+      } else if (job->action == Action::Download) {
         status_kind_ = StatusKind::SavedTo;
         saved_path_ = r.value("saved",save_dir_);
       } else {
@@ -90,10 +105,48 @@ namespace vibe::stage {
       }
     }
 
+    void new_folder() {
+      if (!file_ui::valid_remote_parent(last_folder_)) return;
+      if (!editing_) {
+        ImGui::SameLine();
+        if (ImGui::SmallButton(vv::ui::new_folder())) {
+          editing_ = focus_name_ = true;
+          folder_name_[0] = 0;
+          status_kind_ = StatusKind::None;
+        }
+        return;
+      }
+      if (focus_name_) { ImGui::SetKeyboardFocusHere(); focus_name_ = false; }
+      ImGui::SetNextItemWidth(-1);
+      const bool enter = ImGui::InputTextWithHint("##new_folder", vv::ui::folder_name(), folder_name_,
+                                                  sizeof folder_name_, ImGuiInputTextFlags_EnterReturnsTrue);
+      const bool valid = file_ui::valid_folder_name(folder_name_);
+      bool duplicate = false;
+      if (valid && listing_.contains("entries")) {
+        for (const auto &entry : listing_["entries"]) {
+          if (entry.is_object() && entry.value("name", "") == folder_name_) { duplicate = true; break; }
+        }
+      }
+      ImGui::BeginDisabled(!valid || duplicate);
+      const bool submit = ImGui::Button(vv::ui::create_folder());
+      ImGui::EndDisabled();
+      ImGui::SameLine();
+      if (ImGui::Button(vv::ui::cancel())) {
+        editing_ = false;
+        status_kind_ = StatusKind::None;
+      } else if (valid && !duplicate && (enter || submit)) {
+        request(last_folder_, Action::Create, false, folder_name_);
+      } else if (folder_name_[0] && (!valid || duplicate)) {
+        ImGui::TextWrapped("%s", duplicate ? vv::ui::folder_exists() : vv::ui::folder_name_invalid());
+      }
+    }
+
     std::string render_status() const {
       switch (status_kind_) {
         case StatusKind::Receiving: return ::vv::ui::receiving();
         case StatusKind::ReadDirectory: return ::vv::ui::read_directory();
+        case StatusKind::Creating: return ::vv::ui::creating_folder();
+        case StatusKind::CreateFailed: return ::vv::ui::create_folder_failed();
         case StatusKind::AccessDenied: return ::vv::ui::access_denied();
         case StatusKind::SavedTo: return std::string(::vv::ui::saved_to()) + saved_path_;
         case StatusKind::None: default: return {};
@@ -103,6 +156,8 @@ namespace vibe::stage {
     void reset() {
       pending_.reset();
       restore_folder_ = false;
+      editing_ = focus_name_ = false;
+      last_folder_.clear();
       client_ = 0;
       listing_.clear();
       status_kind_ = StatusKind::None;
@@ -133,6 +188,7 @@ namespace vibe::stage {
       if (ImGui::SmallButton(::vv::ui::parent_folder())) request(listing_.is_object() ? listing_.value("parent","") : "");
       ImGui::SameLine();
       if (ImGui::SmallButton(::vv::ui::refresh())) reopen();
+      new_folder();
       ImGui::BeginChild("##entries",ImVec2(std::min(display.x*.72f,540.f),std::min(display.y*.50f,330.f)));
       if (listing_.is_object()) {
         auto current = listing_.value("path", "");
@@ -156,7 +212,7 @@ namespace vibe::stage {
             const bool folder = root || entry.value("is_dir",false);
             ImGui::PushID(id++);
             if (!root) {
-              if (ImGui::SmallButton(::vv::ui::receive())) request(path,true,folder);
+              if (ImGui::SmallButton(::vv::ui::receive())) request(path,Action::Download,folder);
               ImGui::SameLine();
             }
             if (folder) {
@@ -164,6 +220,11 @@ namespace vibe::stage {
               ImGui::SameLine();
             }
             ImGui::TextUnformatted(label.c_str());
+            if (root) {
+              const auto space = file_ui::capacity_label(entry.value("free_bytes", uint64_t{}),
+                                                         entry.value("total_bytes", uint64_t{}));
+              if (!space.empty()) { ImGui::SameLine(); ImGui::TextDisabled("%s", space.c_str()); }
+            }
             ImGui::PopID();
           }
         }
@@ -172,7 +233,7 @@ namespace vibe::stage {
       ImGui::EndDisabled();
       const std::string status_text = render_status();
       if (!status_text.empty()) ImGui::TextWrapped("%s",status_text.c_str());
-      ImGui::TextDisabled(::vv::ui::drop_files());
+      ImGui::TextDisabled("%s", ::vv::ui::drop_files());
       if (ImGui::Button(::vv::ui::close())) ImGui::CloseCurrentPopup();
       ImGui::EndPopup();
     }

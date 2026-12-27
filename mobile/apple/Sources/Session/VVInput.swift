@@ -118,13 +118,15 @@ final class VVInput {
         }
     }
 
-    func sendMicVm(seq: UInt16, speech: Bool, hwAec: Bool, packet: [UInt8]) {
+    func sendMicVm(seq: UInt16, speech: Bool, hwAec: Bool, packet: [UInt8],
+                   authorized: @escaping () -> Bool, revoked: @escaping () -> Void) {
         guard packet.count == 164 else { return }
         queue.async { [self] in
-            guard !closed else { return }
-            _ = packet.withUnsafeBufferPointer { buf in
+            guard !closed, authorized() else { return }
+            let result = packet.withUnsafeBufferPointer { buf in
                 vv_send_mic_vm(client, seq, speech ? 1 : 0, hwAec ? 1 : 0, buf.baseAddress, buf.count)
             }
+            if result != 0 && vv_mic_active(client) != 1 { revoked() }
         }
     }
 

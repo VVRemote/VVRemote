@@ -105,27 +105,6 @@ pub extern "C" fn vibe_server_pop_file_notice_json(server_handle: u64) -> *mut c
     })
 }
 
-/// Emits a `HostFileNotice` into `server_handle` (e.g. from legacy desktop uni-stream chunks).
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn vibe_server_emit_file_notice_json(
-    server_handle: u64,
-    utf8_notice_json: *const c_char,
-) -> c_int {
-    ffi_catch!(-1, || {
-        let Some(srv) = get_server(server_handle) else {
-            return -1;
-        };
-        let Some(raw) = cstr_to_string(utf8_notice_json) else {
-            return -1;
-        };
-        let Ok(notice) = serde_json::from_str::<crate::file_transfer::HostFileNotice>(&raw) else {
-            return -1;
-        };
-        srv.state.file_hub.push_notice(notice);
-        0
-    })
-}
-
 /// Pushes a JSON array of host file/folder paths `["D:\\a.zip", "D:\\Folder"]` from the controlled
 /// Host PC to the currently connected controller (`> 0` offer_id on success, `< 0` on error).
 #[unsafe(no_mangle)]
@@ -214,11 +193,12 @@ pub unsafe extern "C" fn vibe_client_enqueue_upload_path(
         let Some(raw) = cstr_to_string(utf8_local_path) else {
             return -1;
         };
-        let trimmed = raw.trim();
-        if trimmed.is_empty() {
+        if raw.trim().is_empty() {
             return -1;
         }
-        let local_path = std::path::PathBuf::from(trimmed);
+        // A native picker can return a Unix filename ending in whitespace.
+        // Trimming it could select a different file than the user approved.
+        let local_path = std::path::PathBuf::from(raw);
         let conn = client.connection.clone();
         let pacing = client.pacing_handle.clone();
         vibe_runtime().spawn(async move {

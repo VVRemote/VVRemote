@@ -116,7 +116,7 @@ public class Round5CrossBoundaryAdversarialAuditTest {
     @Test
     public void testAllNativeJniMethodDescriptorsAndWireConstantsMatchLiveRustAndCpp() {
         Map<String, String> vspNatives = collectNativeSignatures(VibeQuicNativeBridge.class);
-        assertEquals("VibeQuicNativeBridge must declare exactly 54 native exports", 54, vspNatives.size());
+        assertEquals("VibeQuicNativeBridge must declare exactly 55 native exports", 55, vspNatives.size());
 
         Map<String, String> expectedVsp = new HashMap<>();
         expectedVsp.put("nativeLoadOrGenerateEd25519Identity", "(String,String)->String");
@@ -124,6 +124,7 @@ public class Round5CrossBoundaryAdversarialAuditTest {
         expectedVsp.put("nativePairWithServer", "(String,long,String,String,long)->String");
         expectedVsp.put("nativePairWithEnrollmentUri", "(String,long,String,long)->String");
         expectedVsp.put("nativeConnectAndLaunchWithCatalog", "(String,long,String,int,int,int,int,int,String)->long");
+        expectedVsp.put("nativeMicUplinkActive", "(long)->boolean");
         expectedVsp.put("nativePerformancePlan", "(long)->long");
         expectedVsp.put("nativePatchPresented", "(long,int,int)->int");
         expectedVsp.put("nativeHostDisplayMode", "(long)->long");

@@ -27,6 +27,11 @@ final class VVMediaPlayer: VVMediaSink {
 
     static var supportsHEVC: Bool { VTIsHardwareDecodeSupported(kCMVideoCodecType_HEVC) }
     static var supportsAV1: Bool { VTIsHardwareDecodeSupported(kCMVideoCodecType_AV1) }
+    // Run the probe on the session worker before the launch offer is built.
+    static func canComposite(_ sink: VVMediaSink) -> Bool {
+        (sink as? VVMediaPlayer)?.presenter.prepareDesktop() == true
+    }
+
     @MainActor static var activeScreen: UIScreen? {
         let scenes = UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }
         let active = scenes.filter { $0.activationState == .foregroundActive }
@@ -151,17 +156,32 @@ final class VVMediaPlayer: VVMediaSink {
         return (p.fps, decoder.lastDecodeMicroseconds, p.hdr)
     }
 
-    func setMicUplink(enabled: Bool, onFrame: ((UInt16, Bool, Bool, [UInt8]) -> Void)?) {
+    func setMicUplink(enabled: Bool, onFrame: ((UInt16, Bool, Bool, [UInt8]) -> Void)?,
+                      report: ((VVMicrophoneState) -> Void)? = nil) {
         guard active else { return }
-        sound.setMicUplink(enabled: enabled, onFrame: onFrame)
+        sound.setMicUplink(enabled: enabled, onFrame: onFrame, report: report)
     }
 
     func pausePresentation(_ paused: Bool) { presenter.setPaused(paused) }
 
+    var compositionUs: UInt32 { presenter.compositionUs }
+    func setCenterFailure(_ handler: @escaping () -> Void) { presenter.setCenterFailure(handler) }
+    func resetVideo() { decoder.resetForReconnect(keepImage: true) }
+
+    func desktopPatch(_ patch: VVDesktopPatch, confirm: @escaping () -> Void) {
+        guard active else { return }
+        decoder.match(patch, confirm: confirm)
+    }
+
     func video(_ bytes: UnsafeRawBufferPointer, codec: VVCodec, frameID: UInt32, keyframe: Bool) -> Bool {
+        video(bytes, codec: codec, frameID: frameID, keyframe: keyframe, layout: nil)
+    }
+
+    func video(_ bytes: UnsafeRawBufferPointer, codec: VVCodec, frameID: UInt32, keyframe: Bool,
+               layout: VVDesktopLayout?) -> Bool {
         guard active else { return true }
         return decoder.submit(bytes, codec: codec, frameID: frameID, keyframe: keyframe,
-                              stage: onStage ?? { _, _ in })
+                              layout: layout, stage: onStage ?? { _, _ in })
     }
 
     func audio(_ bytes: UnsafeRawBufferPointer, channels: UInt16) {
