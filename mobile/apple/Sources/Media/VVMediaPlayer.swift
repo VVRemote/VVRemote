@@ -5,6 +5,20 @@ import VideoToolbox
 
 private final class VVVideoSurface: UIView {
     override class var layerClass: AnyClass { AVSampleBufferDisplayLayer.self }
+    var metalLayer: CAMetalLayer?
+
+    override func layoutSubviews() {
+        super.layoutSubviews()
+        guard let metalLayer else { return }
+        let scale = window?.screen.scale ?? UIScreen.main.scale
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        metalLayer.frame = bounds
+        metalLayer.contentsScale = scale
+        metalLayer.drawableSize = CGSize(width: max(1, (bounds.width * scale).rounded()),
+                                         height: max(1, (bounds.height * scale).rounded()))
+        CATransaction.commit()
+    }
 }
 
 private final class VVDisplayLinkProxy: NSObject {
@@ -27,9 +41,11 @@ final class VVMediaPlayer: VVMediaSink {
 
     static var supportsHEVC: Bool { VTIsHardwareDecodeSupported(kCMVideoCodecType_HEVC) }
     static var supportsAV1: Bool { VTIsHardwareDecodeSupported(kCMVideoCodecType_AV1) }
+    static var supportsMetalVDP1: Bool { VVMetalVDP1Compositor.isSupported }
     @MainActor static var displaySupportsEDR: Bool { UIScreen.main.potentialEDRHeadroom > 1.0 }
 
     let displayLayer: AVSampleBufferDisplayLayer
+    private let compositor: VVMetalVDP1Compositor?
     private let presenter: VVVideoPresenter
     private let decoder: VVVideoDecoder
     private let sound = VVOpusAudio()
@@ -44,9 +60,15 @@ final class VVMediaPlayer: VVMediaSink {
         surface.isOpaque = true
         let layer = surface.layer as! AVSampleBufferDisplayLayer
         layer.videoGravity = .resizeAspect
-        let videoPresenter = VVVideoPresenter(renderer: layer.sampleBufferRenderer)
+        let metalCompositor = VVMetalVDP1Compositor()
+        if let metalLayer = metalCompositor?.layer {
+            surface.metalLayer = metalLayer
+            surface.layer.addSublayer(metalLayer)
+        }
+        let videoPresenter = VVVideoPresenter(renderer: layer.sampleBufferRenderer, compositor: metalCompositor)
         view = surface
         displayLayer = layer
+        compositor = metalCompositor
         presenter = videoPresenter
         decoder = VVVideoDecoder(presenter: videoPresenter)
 
@@ -100,6 +122,7 @@ final class VVMediaPlayer: VVMediaSink {
         guard active else { return }
         displayLayer.videoGravity = stretch ? .resize : .resizeAspect
         displayLayer.wantsExtendedDynamicRangeContent = preferEDR && Self.displaySupportsEDR
+        presenter.setStretch(stretch)
         if targetFPS > 60 {
             let clamped = Float(min(max(targetFPS, 60), max(60, UIScreen.main.maximumFramesPerSecond)))
             let link = CADisplayLink(target: VVDisplayLinkProxy(), selector: #selector(VVDisplayLinkProxy.tick(_:)))
@@ -128,6 +151,11 @@ final class VVMediaPlayer: VVMediaSink {
     }
 
     func pausePresentation(_ paused: Bool) { presenter.setPaused(paused) }
+    func setPictureInPictureActive(_ active: Bool) { presenter.setPictureInPictureActive(active) }
+    func pollDesktopPatch(client: UInt64) {
+        guard active else { return }
+        presenter.pollDesktopPatch(client: client)
+    }
 
     func video(_ bytes: UnsafeRawBufferPointer, codec: VVCodec, frameID: UInt32, keyframe: Bool) -> Bool {
         guard active else { return true }

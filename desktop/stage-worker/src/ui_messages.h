@@ -314,6 +314,12 @@ VV_TRANSLATE(folder_progress, "正在接收文件夹…", "Receiving folder…")
 VV_TRANSLATE(open_this_folder, "打开此文件夹", "Open folder")
 VV_TRANSLATE(open_file, "打开文件", "Open file")
 VV_TRANSLATE(open_folder, "打开文件夹", "Show in folder")
+VV_TRANSLATE(privacy_recovery_action, "关闭隐私屏", "Turn off privacy screen")
+VV_TRANSLATE(privacy_recovery_title, "关闭隐私屏并恢复画面？", "Turn off privacy mode?")
+VV_TRANSLATE(privacy_recovery_body, "此操作将关闭被控端的隐私屏与隐私幕布以尝试恢复首帧，被控端屏幕可能会显示画面。", "This turns off privacy mode and screen blanking on the host to recover the first frame. The host display may become visible.")
+VV_TRANSLATE(privacy_recovery_confirm, "确认关闭隐私屏", "Turn off privacy")
+VV_TRANSLATE(privacy_recovery_busy, "正在关闭隐私屏…", "Turning off privacy mode…")
+VV_TRANSLATE(privacy_recovery_failed, "未能关闭隐私屏，请重试或重新连接。", "Could not turn off privacy mode. Try again or reconnect.")
 #undef VV_TRANSLATE
 
 #if defined(_WIN32)

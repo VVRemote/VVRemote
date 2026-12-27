@@ -81,6 +81,14 @@ namespace vibe::stage {
     }
   }
 
+  void StageControls::clear_startup_privacy() {
+    prefs_.privacy_screen = false;
+    prefs_.curtain = false;
+    output_changed();
+    publish({{"privacyScreen", false}, {"privacyCurtain", false}});
+    notice_.clear();
+  }
+
   void StageControls::save_audio_output_mode(uint32_t mode) {
     if (prefs_.privacy_screen) {
       notice_ = ::vv::ui::privacy_audio();

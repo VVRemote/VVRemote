@@ -4,6 +4,7 @@ import UIKit
 struct VVVideoFields: View {
     @Binding var size: String
     @Binding var rate: Int
+    var allowFollowLan = false
 
     var body: some View {
         let screen = UIScreen.main
@@ -12,11 +13,13 @@ struct VVVideoFields: View {
         let h = StreamProfile.evenDimension(min(px.width, px.height), fallback: 2048)
         let maximum = min(144, max(30, screen.maximumFramesPerSecond))
         Picker("settings.resolution", selection: $size) {
+            if allowFollowLan { Text("settings.followLan").tag("lan") }
             (Text("settings.nativeRetina") + Text(verbatim: " (\(w)×\(h))")).tag("native")
             Text("settings.followHost").tag("host")
             ForEach(StreamProfile.sizes, id: \.self) { item in Text(verbatim: item).tag(item) }
         }
         Picker("settings.rate", selection: $rate) {
+            if allowFollowLan { Text("settings.followLan").tag(-2) }
             (Text("settings.nativeRate") + Text(verbatim: " (\(maximum) Hz)")).tag(0)
             Text("settings.followHost").tag(-1)
             ForEach(StreamProfile.supportedRates.filter { $0 <= maximum || $0 == rate }, id: \.self) { fps in

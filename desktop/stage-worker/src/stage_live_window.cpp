@@ -7,6 +7,7 @@
 #include "stage_video_output.h"
 #include "stage_controls.h"
 #include "stage_relay_consent.h"
+#include "stage_privacy_recovery.h"
 #include "stage_drawer_layout.h"
 #include "stage_display_transition.h"
 
@@ -195,6 +196,9 @@ namespace vibe::stage {
     Clock::time_point next_reconnect_attempt_at {};
     std::future<VspStreamTransport::ReconnectAttemptOutcome> reconnect_dial;
     StageRelayConsent relay_choice(launch_cfg.easytier_pipe_json);
+#if defined(VIBE_WITH_VSP_QUIC_FFI)
+    StagePrivacyRecovery privacy_recovery;
+#endif
     unsigned first_frame_retries = 0;
     auto retry_at = Clock::now() + std::chrono::milliseconds(900);
     bool redraw = true;
@@ -297,6 +301,12 @@ namespace vibe::stage {
           relay_choice.release_cursor(relative_mouse_locked);
         } else if (!relay_choice.visible()) relay_choice.restore_cursor(relative_mouse_locked);
       }
+#if defined(VIBE_WITH_VSP_QUIC_FFI)
+      redraw |= privacy_recovery.tick(transport, now_tp, awaiting_picture, ready, reconnecting,
+          relay_choice.visible(), controls.privacy_screen() || controls.base_curtain(),
+          controls.display_controls_available(), connect_deadline, retry_at, first_frame_retries,
+          [&] { controls.clear_startup_privacy(); hud_model.privacy_curtain_active = false; });
+#endif
       if (awaiting_picture && !reconnecting && now_tp > connect_deadline) {
         result = VSP_ERR_CONNECTION_TIMED_OUT;
         break;
@@ -794,7 +804,11 @@ namespace vibe::stage {
       }
       // The connecting message is static. Don't redraw it at the input
       // polling rate when neither video nor an interactive HUD is present.
-      if (show_connection && !fresh && !patch && drew_hud && !redraw && !top_hover && !hud.is_expanded()) {
+      if (show_connection && !fresh && !patch && drew_hud && !redraw && !top_hover && !hud.is_expanded()
+#if defined(VIBE_WITH_VSP_QUIC_FFI)
+          && !privacy_recovery.active()
+#endif
+      ) {
         if (!wait_media()) break;
         continue;
       }
@@ -858,6 +872,9 @@ namespace vibe::stage {
         } else if (show_connection) {
           draw_connection_status(hud, win_w, win_h, retry_seconds, link_stalled,
                                  ready && awaiting_picture, first_frame_retries > 0, host_updating, display_phase);
+#if defined(VIBE_WITH_VSP_QUIC_FFI)
+          privacy_recovery.draw(win_w, win_h, hud.dpi_scale());
+#endif
         }
 
         if (!relay_choice.visible() && (hud.is_expanded() || top_hover || pass.alert_badge_visible)) {

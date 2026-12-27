@@ -105,20 +105,33 @@ final class VVSessionTests: XCTestCase {
     }
 
     func testFeaturesAreRequestsAndCannotAdvertiseUnsupportedDecoders() throws {
+        let originalVDP1 = VVStreamSettings.compositorSupportsVDP1
+        defer { VVStreamSettings.compositorSupportsVDP1 = originalVDP1 }
+
         var settings = VVStreamSettings()
         settings.experimentsMask = 255
         func offer() throws -> [String: Any] {
             let data = Data(try settings.catalog(supportsHEVC: true, supportsAV1: true).utf8)
             return try XCTUnwrap(JSONSerialization.jsonObject(with: data) as? [String: Any])
         }
+
+        VVStreamSettings.compositorSupportsVDP1 = false
         var response = try offer()
         XCTAssertEqual(response["desktopOptions"] as? Int, 16)
         XCTAssertEqual(response["experimentRequests"] as? Int, 7)
         XCTAssertNil(response["supportsDesktopPatches"])
+
+        VVStreamSettings.compositorSupportsVDP1 = true
+        response = try offer()
+        XCTAssertEqual(response["experimentRequests"] as? Int, 0xEF)
+        XCTAssertEqual(response["supportsDesktopPatches"] as? Bool, true)
+
         settings.hdr10 = true
         response = try offer()
         XCTAssertEqual(response["requestHdr10"] as? Bool, true)
         XCTAssertEqual(response["desktopOptions"] as? Int, 0)
+        XCTAssertEqual(response["experimentRequests"] as? Int, 7)
+        XCTAssertEqual(response["supportsDesktopPatches"] as? Bool, false)
         settings.remoteBitrateKbps = -1
         XCTAssertThrowsError(try offer())
 
@@ -128,6 +141,43 @@ final class VVSessionTests: XCTestCase {
         XCTAssertEqual(metrics.supportedExperimentsMask, 0)
         metrics.performancePlan |= 0xFF << 48
         XCTAssertEqual(metrics.supportedExperimentsMask, VVStreamSettings.clientExperiments)
+    }
+
+    func testDesktopPatchParserHandlesMoveAndDirtyRects() throws {
+        var bytes = Data([0x56, 0x44, 0x50, 0x31]) // "VDP1"
+        func appendLE<T: FixedWidthInteger>(_ v: T) {
+            var le = v.littleEndian
+            withUnsafeBytes(of: &le) { bytes.append(contentsOf: $0) }
+        }
+        appendLE(UInt32(42))   // baseFrameID
+        appendLE(UInt16(640))  // canvasWidth
+        appendLE(UInt16(480))  // canvasHeight
+        appendLE(UInt16(1))    // moveCount
+        appendLE(UInt16(1))    // dirtyCount
+        // Move rect: src(10,20) -> dst(30,40) size(100x50)
+        appendLE(UInt16(10)); appendLE(UInt16(20))
+        appendLE(UInt16(30)); appendLE(UInt16(40))
+        appendLE(UInt16(100)); appendLE(UInt16(50))
+        // Dirty rect: (4,8) 2x2 BGRA (16 bytes)
+        appendLE(UInt16(4)); appendLE(UInt16(8))
+        appendLE(UInt16(2)); appendLE(UInt16(2))
+        appendLE(UInt32(16))
+        bytes.append(Data(repeating: 0xAB, count: 16))
+
+        let patch = try XCTUnwrap(VVDesktopPatch.parse(bytes))
+        XCTAssertEqual(patch.baseFrameID, 42)
+        XCTAssertEqual(patch.canvasWidth, 640)
+        XCTAssertEqual(patch.canvasHeight, 480)
+        XCTAssertEqual(patch.moves.count, 1)
+        XCTAssertEqual(patch.moves[0].dstX, 30)
+        XCTAssertEqual(patch.dirtyRects.count, 1)
+        XCTAssertEqual(patch.dirtyRects[0].bgraPixels.count, 16)
+
+        // Truncated or wrong magic returns nil
+        XCTAssertNil(VVDesktopPatch.parse(bytes.dropLast()))
+        var badMagic = bytes
+        badMagic[0] = 0x00
+        XCTAssertNil(VVDesktopPatch.parse(badMagic))
     }
 
     func testCandidatesRespectLanAndMeshHintsWithoutDuplicates() {

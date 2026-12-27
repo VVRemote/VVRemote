@@ -14,8 +14,8 @@ struct VVLiveVideoEditor: View {
     init(options: VVDeviceOptions, tier: VVRouteTier, apply: @escaping (VVLiveVideo) async -> Bool) {
         self.tier = tier
         self.apply = apply
-        _size = State(initialValue: options.value(.size, "native"))
-        _rate = State(initialValue: options.value(.rate, 0))
+        _size = State(initialValue: options.value(VVLiveVideo.sizeKey(tier), tier == .lan ? "native" : "lan"))
+        _rate = State(initialValue: options.value(VVLiveVideo.rateKey(tier), tier == .lan ? 0 : -2))
         let value = options.value(VVLiveVideo.bitrateKey(tier), tier == .lan ? 30 : tier == .meshRelay ? 12 : 15)
         _mbps = State(initialValue: value)
     }
@@ -23,7 +23,9 @@ struct VVLiveVideoEditor: View {
     var body: some View {
         NavigationStack {
             Form {
-                Section("settings.video") { VVVideoFields(size: $size, rate: $rate) }
+                Section("settings.video") {
+                    VVVideoFields(size: $size, rate: $rate, allowFollowLan: tier != .lan)
+                }
                 Section {
                     VVBitrateField(title: VVLiveVideo.bitrateKey(tier).label, value: $mbps,
                                    maximum: tier == .meshRelay ? 12 : 250)

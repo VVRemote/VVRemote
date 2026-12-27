@@ -107,25 +107,6 @@ enum VVRouteTier: Int32, Equatable {
     case relayBlocked = 3
 }
 
-/// Enforces the 80% frame work budget (20% headroom) across 60 / 90 / 120 / 144 Hz refresh tiers.
-enum VVFrameBudget {
-    static func intervalMs(fps: Int) -> Double {
-        1000.0 / Double(max(1, fps))
-    }
-
-    static func workBudgetMs(fps: Int) -> Double {
-        800.0 / Double(max(1, fps))
-    }
-
-    static func workBudgetUs(fps: Int) -> UInt32 {
-        UInt32(800_000 / max(1, fps))
-    }
-
-    static func withinBudget(workUs: UInt32, fps: Int) -> Bool {
-        Double(workUs) <= 800_000.0 / Double(max(1, fps))
-    }
-}
-
 /// Unpacks Windows DPI scale read-back from `vv_display_scale` (`HostScaleState` bit-exact layout).
 struct VVHostScaleState: Equatable {
     static let query: Int32 = 0
@@ -179,6 +160,7 @@ struct VVStreamMetrics: Equatable {
     var hasDelivery = false
     var privacyScreenActive = false
     var virtualDisplayCapable = false
+    var micActive = false
     var rttMs: Double?
     var jitterMs: Double?
     var hostEncodeMs: Double = 0
@@ -230,13 +212,20 @@ struct VVStreamSettings {
     var audioMode: VVAudioOutputMode?
     var stretchToFit = false
     var privacyScreen = false
+    var privacyCurtain = false
+    var p2pProfile: VVRouteTierProfile?
+    var relayProfile: VVRouteTierProfile?
     var followHostResolution = false
     var followHostFrameRate = false
     var experimentsMask = 0
 
-    // Host-local optimizations only. VDP1 and fixed-center reconstruction
-    // need a compositor that can consume their side channel.
-    static let clientExperiments: UInt32 = 0x07
+    static let baseExperiments: UInt32 = 0x07
+    static let metalVDP1Experiments: UInt32 = 0xEF
+    // Runtime compositor capability flag: 0x07 without Metal VDP1, 0xEF with Metal VDP1 active.
+    static var compositorSupportsVDP1: Bool = VVMediaPlayer.supportsMetalVDP1
+    static var clientExperiments: UInt32 {
+        compositorSupportsVDP1 ? metalVDP1Experiments : baseExperiments
+    }
 
     static func isLikelyLocalAddress(_ rawAddress: String) -> Bool {
         let trimmed = rawAddress.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
@@ -314,6 +303,8 @@ struct VVStreamSettings {
         // Rust reserves desktopOptions for 8-bit capabilities. Explicit HDR10
         // must omit the SDR offer; user choices are a distinct request mask.
         let requestHDR = hdr10 && codecCodes.contains(where: { $0 == 2 || $0 == 3 })
+        let vdp1Enabled = Self.compositorSupportsVDP1 && !requestHDR
+        let effectiveExperiments = vdp1Enabled ? Self.clientExperiments : Self.baseExperiments
         let desktopOpts = requestHDR ? 0 : 16
 
         var caps: [String: Any] = [
@@ -322,10 +313,10 @@ struct VVStreamSettings {
             "maxHeight": height,
             "maxFps": fps,
             "desktopOptions": desktopOpts,
-            "experimentRequests": UInt32(truncatingIfNeeded: experimentsMask) & Self.clientExperiments,
-            "lanProfile": ["bitrateKbps": bitrateKbps],
-            "p2pProfile": ["bitrateKbps": remoteBitrateKbps],
-            "relayProfile": ["bitrateKbps": min(remoteBitrateKbps, relayLimitKbps, 12_000)],
+            "experimentRequests": UInt32(truncatingIfNeeded: experimentsMask) & effectiveExperiments,
+            "lanProfile": lanTierProfile.catalogDictionary(),
+            "p2pProfile": p2pTierProfile.catalogDictionary(),
+            "relayProfile": relayTierProfile.catalogDictionary(),
             "preferredCodec": codec?.rawValue ?? "auto",
             "preferLocalCursorChannel": localCursor,
             "requestVirtualDisplay": requestVirtual,
@@ -334,11 +325,14 @@ struct VVStreamSettings {
             "hasHardwareAec": false, // Report actual voice processing per microphone packet.
             "requestHdr10": requestHDR
         ]
+        if vdp1Enabled { caps["supportsDesktopPatches"] = true }
+        else if requestHDR { caps["supportsDesktopPatches"] = false }
         if micUplink { caps["supportsDuplexMicVm"] = true }
         if asSecondary { caps["virtualDisplayAsSecondary"] = true }
         if adjustPhysical { caps["adjustPhysicalDisplay"] = true }
         if stretchToFit { caps["stretchToFit"] = true }
         if privacyScreen { caps["privacyScreen"] = true }
+        if privacyCurtain { caps["privacyCurtain"] = true }
         if followHostResolution { caps["followHostResolution"] = true }
         if followHostFrameRate { caps["followHostFrameRate"] = true }
 

@@ -123,9 +123,16 @@ uint64_t vv_display_scale(uint64_t client, int32_t percent, uint32_t output);
 int32_t vv_set_audio_output_mode(uint64_t client, uint32_t mode);
 int32_t vv_set_privacy_curtain(uint64_t client, uint8_t enabled);
 int32_t vv_set_privacy_screen(uint64_t client, uint8_t enabled, uint8_t restore_curtain);
+// Release returned string with vv_free_string. Full exports are bounded dual-end JSONL.
+char *vv_network_debug_json(uint64_t client, uint8_t full);
+// VDP1 desktop patches (BGRA rect + move-rect binary payload) and presentation acknowledgement.
+size_t vv_pop_desktop_patch(uint64_t client, uint32_t base_frame_id, uint8_t *out, size_t cap, uint32_t *serial);
+int32_t vv_patch_presented(uint64_t client, uint32_t base_frame_id, uint32_t serial);
 
-// Path handover, socket prewarm, route cost, and relay consent policy.
+// Path handover, socket prewarm, direct STUN probing, route cost, and relay consent policy.
 int32_t vv_prewarm_mesh(const char *endpoint, const char *pinned_key);
+int32_t vv_probe_direct_stun_endpoint(const char *target_endpoint, int32_t physical_if_index,
+                                      uint32_t timeout_ms, char *out_mapped_buf, size_t mapped_buf_cap);
 int32_t vv_notify_handover(uint64_t client, uint64_t generation, uint32_t epoch, const char *new_address);
 int32_t vv_route_cost(uint64_t client);
 int32_t vv_set_relay_policy(uint64_t client, uint8_t allow_relay, uint32_t max_kbps, uint32_t *effective_kbps);

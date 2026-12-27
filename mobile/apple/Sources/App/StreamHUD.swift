@@ -23,6 +23,15 @@ struct VVStatsOverlay: View {
                         .padding(.horizontal, 5).padding(.vertical, 1)
                         .background(.orange.opacity(0.85), in: Capsule())
                 }
+                if metrics.micActive {
+                    HStack(spacing: 3) {
+                        Image(systemName: "mic.fill")
+                        Text(verbatim: "MIC")
+                    }
+                    .font(.caption2.bold())
+                    .padding(.horizontal, 5).padding(.vertical, 1)
+                    .background(.red.opacity(0.85), in: Capsule())
+                }
                 Text(verbatim: "\(Int(size.width))×\(Int(size.height))")
                 Text(verbatim: String(format: "%.0f/%d FPS", metrics.presentedFPS, metrics.targetFPS))
                 Text(routeLabel).foregroundStyle(.cyan)

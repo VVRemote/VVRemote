@@ -19,6 +19,22 @@ struct VVLiveVideo {
     let native: CGSize
     let maximumFPS: Int
 
+    static func sizeKey(_ tier: VVRouteTier) -> VVDeviceOptions.Option {
+        switch tier {
+        case .lan: .size
+        case .meshRelay: .relaySize
+        default: .p2pSize
+        }
+    }
+
+    static func rateKey(_ tier: VVRouteTier) -> VVDeviceOptions.Option {
+        switch tier {
+        case .lan: .rate
+        case .meshRelay: .relayRate
+        default: .p2pRate
+        }
+    }
+
     static func bitrateKey(_ tier: VVRouteTier) -> VVDeviceOptions.Option {
         switch tier {
         case .lan: .localMbps
@@ -28,21 +44,37 @@ struct VVLiveVideo {
     }
 
     func apply(to settings: inout VVStreamSettings, host: UInt64) -> (width: Int, height: Int, fps: Int) {
-        StreamProfile.resolveVideo(&settings, size: size, rate: rate, pixels: native,
-                                   maxFPS: maximumFPS, automaticFPS: maximumFPS)
-        let cap = StreamProfile.bitrate(mbps, fallback: 15)
+        let cap = StreamProfile.bitrate(mbps, fallback: tier == .lan ? 30 : tier == .meshRelay ? 12 : 15)
         switch tier {
-        case .lan: settings.bitrateKbps = cap
-        case .meshP2P: settings.remoteBitrateKbps = cap
-        case .meshRelay: settings.relayLimitKbps = min(cap, 12_000)
-        default: break
+        case .lan:
+            StreamProfile.resolveVideo(&settings, size: size, rate: rate, pixels: native,
+                                       maxFPS: maximumFPS, automaticFPS: maximumFPS)
+            settings.bitrateKbps = cap
+        case .meshP2P:
+            settings.remoteBitrateKbps = cap
+            settings.p2pProfile = StreamProfile.resolveTierProfile(
+                size: size, rate: rate, bitrateKbps: cap, fallback: settings.lanTierProfile,
+                pixels: native, maxFPS: maximumFPS, automaticFPS: maximumFPS)
+        case .meshRelay:
+            let relayCap = min(cap, 12_000)
+            settings.relayLimitKbps = relayCap
+            settings.relayProfile = StreamProfile.resolveTierProfile(
+                size: size, rate: rate, bitrateKbps: relayCap, fallback: settings.lanTierProfile,
+                pixels: native, maxFPS: maximumFPS, automaticFPS: maximumFPS)
+        default:
+            StreamProfile.resolveVideo(&settings, size: size, rate: rate, pixels: native,
+                                       maxFPS: maximumFPS, automaticFPS: maximumFPS)
         }
-        return settings.dimensions(host: host)
+        return settings.dimensions(for: tier, host: host)
     }
 
     func saveChanges(to options: VVDeviceOptions) {
-        if size != options.value(.size, "native") { options.set(.size, size) }
-        if rate != options.value(.rate, 0) { options.set(.rate, rate) }
+        let sKey = Self.sizeKey(tier)
+        let rKey = Self.rateKey(tier)
+        let defaultSize = tier == .lan ? "native" : "lan"
+        let defaultRate = tier == .lan ? 0 : -2
+        if size != options.value(sKey, defaultSize) { options.set(sKey, size) }
+        if rate != options.value(rKey, defaultRate) { options.set(rKey, rate) }
         let key = Self.bitrateKey(tier)
         let fallback = tier == .lan ? 30 : tier == .meshRelay ? 12 : 15
         if mbps != options.value(key, fallback) { options.set(key, mbps) }

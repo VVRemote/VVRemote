@@ -2,7 +2,7 @@ import Foundation
 
 /// One sheet owns one session. Rust's blocking FFI waits always run away from the main thread.
 final class VVSession: @unchecked Sendable {
-    private let worker = DispatchQueue(label: "vv.ipad.connection", qos: .userInitiated)
+    let worker = DispatchQueue(label: "vv.ipad.connection", qos: .userInitiated)
     let fileWorker = DispatchQueue(label: "vv.ipad.files", qos: .utility)
     private let state = NSLock()
     private var current: UUID?
@@ -16,6 +16,7 @@ final class VVSession: @unchecked Sendable {
     var onCursor: ((VVCursorUpdate) -> Void)?
     var onClipboard: ((String) -> Void)?
     var onFileNotice: ((String) -> Void)?
+    var onStunProbe: ((VVStunProbeResult) -> Void)?
 
     deinit { close() }
 
@@ -158,7 +159,11 @@ final class VVSession: @unchecked Sendable {
               !stored.requiresPairing, VVEnrollment.validKey(stored.id)
         else { throw VVSessionError.authorizationDenied }
         let s = launch.settings
-        var candidates = stored.candidateAddresses(reachableMeshIPs: launch.meshIPs)
+        var candidates = Self.prioritizeCandidatesWithStun(
+            stored.candidateAddresses(reachableMeshIPs: launch.meshIPs)
+        ) { [weak self] result in
+            DispatchQueue.main.async { [weak self] in self?.onStunProbe?(result) }
+        }
         var rescanned = false
         var handle: Int64 = 0
         var selected = ""
@@ -353,13 +358,13 @@ final class VVSession: @unchecked Sendable {
         }
     }
 
-    private func perform<T>(_ operation: @escaping () throws -> T) async throws -> T {
+    func perform<T>(_ operation: @escaping () throws -> T) async throws -> T {
         try await withCheckedThrowingContinuation { continuation in
             worker.async { continuation.resume(with: Result { try operation() }) }
         }
     }
 
-    private var stream: VVPlayback? { state.withLock { playback } }
+    var stream: VVPlayback? { state.withLock { playback } }
     var activeClient: UInt64? { state.withLock { playback?.client } }
 
     func setObservability(_ enabled: Bool) {

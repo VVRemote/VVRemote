@@ -5,8 +5,11 @@ import SwiftUI
 final class VVDeviceOptions: ObservableObject {
     enum Option: String, CaseIterable, Identifiable {
         case size = "video.size", rate = "video.rate", codec = "video.codec"
+        case p2pSize = "video.p2pSize", p2pRate = "video.p2pRate"
+        case relaySize = "video.relaySize", relayRate = "video.relayRate"
         case localMbps = "video.mbps", remoteMbps = "video.remoteMbps", relayMbps = "video.relayMbps"
         case display = "video.displayMode", stretch = "video.stretch", hdr = "video.hdr10"
+        case privacyScreen = "privacy.screen", privacyCurtain = "privacy.curtain"
         case cursor = "video.localCursor", audio = "audio.mode", mic = "audio.mic"
         case virtualMouse = "input.virtualMouse"
         case trackpad = "input.trackpad", relative = "input.relativeMouse", gain = "input.sensitivity"
@@ -17,6 +20,10 @@ final class VVDeviceOptions: ObservableObject {
             switch self {
             case .size: "settings.resolution"
             case .rate: "settings.rate"
+            case .p2pSize: "settings.p2pResolution"
+            case .p2pRate: "settings.p2pRate"
+            case .relaySize: "settings.relayResolution"
+            case .relayRate: "settings.relayRate"
             case .codec: "settings.codec"
             case .localMbps: "settings.bitrate"
             case .remoteMbps: "settings.remoteBitrate"
@@ -24,6 +31,8 @@ final class VVDeviceOptions: ObservableObject {
             case .display: "settings.displayMode"
             case .stretch: "settings.stretch"
             case .hdr: "settings.hdr10"
+            case .privacyScreen: "stream.privacyScreen"
+            case .privacyCurtain: "stream.privacyCurtain"
             case .cursor: "settings.localCursor"
             case .audio: "settings.audioRoute"
             case .mic: "settings.micUplink"
@@ -88,6 +97,17 @@ final class VVDeviceOptions: ObservableObject {
 
     func follow(_ options: [Option]) {
         updateLocal { values in for item in options { values.removeValue(forKey: item.rawValue) } }
+    }
+
+    /// Clears all global stream preference keys without touching Keychain identities or paired devices.
+    func resetGlobalDefaults() {
+        guard key == nil else { return }
+        for option in Option.allCases {
+            defaults.removeObject(forKey: option.rawValue)
+        }
+        defaults.removeObject(forKey: "video.virtual")
+        defaults.removeObject(forKey: "audio.enabled")
+        revision &+= 1
     }
 
     private func updateLocal(_ edit: (inout [String: Any]) -> Void) {

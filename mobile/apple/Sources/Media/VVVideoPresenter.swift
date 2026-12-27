@@ -27,11 +27,55 @@ final class VVVideoPresenter {
     private var lastSubmittedNs: UInt64 = 0
     private var measuredFPS: Double = 0
     private var isHDR10Active = false
+    private let compositor: VVMetalVDP1Compositor?
+    private var latestImage: CVPixelBuffer?
+    private var latestFrameID: UInt32 = 0
+    private var stretchContent = false
+    private var pipActive = false
+    private var patchBuffer = Data(count: VVDesktopPatch.maxBufferBytes)
 
     var onResize: ((CGSize) -> Void)?
     var onFailure: (() -> Void)?
 
-    init(renderer: AVSampleBufferVideoRenderer) { self.renderer = renderer }
+    init(renderer: AVSampleBufferVideoRenderer, compositor: VVMetalVDP1Compositor? = nil) {
+        self.renderer = renderer
+        self.compositor = compositor
+    }
+
+    func setStretch(_ stretch: Bool) {
+        queue.async { [weak self] in self?.stretchContent = stretch }
+    }
+
+    func setPictureInPictureActive(_ active: Bool) {
+        queue.async { [weak self] in
+            guard let self else { return }
+            self.pipActive = active
+            if active { self.compositor?.setOverlayVisible(false) }
+        }
+    }
+
+    func pollDesktopPatch(client: UInt64) {
+        guard client != 0, let compositor else { return }
+        queue.async { [weak self] in
+            guard let self, !self.stopped, !self.paused, !self.pipActive,
+                  let image = self.latestImage, !Self.carriesPQ(image) else { return }
+            let baseID = self.latestFrameID
+            var serial: UInt32 = 0
+            let count: Int = self.patchBuffer.withUnsafeMutableBytes { buf in
+                guard let ptr = buf.baseAddress?.assumingMemoryBound(to: UInt8.self) else { return 0 }
+                return vv_pop_desktop_patch(client, baseID, ptr, buf.count, &serial)
+            }
+            guard count > 0, count <= self.patchBuffer.count else { return }
+            let patch: VVDesktopPatch? = self.patchBuffer.withUnsafeBytes { raw in
+                guard let base = raw.baseAddress else { return nil }
+                return VVDesktopPatch.parse(UnsafeRawBufferPointer(start: base, count: count))
+            }
+            guard let patch else { return }
+            _ = compositor.composite(pixelBuffer: image, patch: patch, stretch: self.stretchContent) {
+                if serial != 0 { _ = vv_patch_presented(client, baseID, serial) }
+            }
+        }
+    }
 
     func currentStats() -> (fps: Double, hdr: Bool) {
         statsLock.withLock {
@@ -85,6 +129,9 @@ final class VVVideoPresenter {
             return
         }
         renderer.enqueue(sample)
+        latestImage = frame.image
+        latestFrameID = frame.id
+        compositor?.setOverlayVisible(false)
         recordSubmittedFrame(frame.image)
         frame.stage(frame.id, .submitted)
         let size = frameSize(sample, image: frame.image)
@@ -175,6 +222,9 @@ final class VVVideoPresenter {
             }
             if let pending { pending.stage(pending.id, .discarded) }
             pending = nil
+            latestImage = nil
+            latestFrameID = 0
+            compositor?.setOverlayVisible(false)
             renderer.flush(removingDisplayedImage: true, completionHandler: nil)
         }
     }

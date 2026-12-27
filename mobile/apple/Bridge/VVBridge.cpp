@@ -248,8 +248,26 @@ int32_t vv_set_privacy_screen(uint64_t client, uint8_t enabled, uint8_t restore_
     return vibe_client_set_privacy_screen(client, enabled != 0, restore_curtain != 0);
 }
 
+char *vv_network_debug_json(uint64_t client, uint8_t full) {
+    return vibe_client_network_debug_json(client, full);
+}
+
+size_t vv_pop_desktop_patch(uint64_t client, uint32_t base_frame_id, uint8_t *out, size_t cap, uint32_t *serial) {
+    return vibe_client_pop_desktop_patch(client, base_frame_id, out, cap, serial);
+}
+
+int32_t vv_patch_presented(uint64_t client, uint32_t base_frame_id, uint32_t serial) {
+    return vibe_client_patch_presented(client, base_frame_id, serial);
+}
+
 int32_t vv_prewarm_mesh(const char *endpoint, const char *pinned_key) {
     return vibe_client_prewarm_mesh(endpoint, pinned_key);
+}
+
+int32_t vv_probe_direct_stun_endpoint(const char *target_endpoint, int32_t physical_if_index,
+                                      uint32_t timeout_ms, char *out_mapped_buf, size_t mapped_buf_cap) {
+    return vibe_probe_direct_stun_endpoint(target_endpoint, physical_if_index, timeout_ms,
+                                           out_mapped_buf, mapped_buf_cap);
 }
 
 int32_t vv_notify_handover(uint64_t client, uint64_t generation, uint32_t epoch, const char *new_address) {

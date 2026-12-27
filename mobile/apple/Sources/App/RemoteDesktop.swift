@@ -32,6 +32,7 @@ struct RemoteDesktop: View {
     private var clipboardSync: Bool { options.value(.clipboard, true) }
     private var showHUD: Bool { options.value(.hud, false) }
     private var audioMode: Int { options.value(.audio, 0) }
+    private var privacyCurtain: Bool { options.value(.privacyCurtain, false) }
 
     init(device: VVDevice, denied: @escaping () -> Void, retry: @escaping () -> Void) {
         self.device = device
@@ -44,14 +45,16 @@ struct RemoteDesktop: View {
     @State private var controls = false
     @State private var keyboard = false
     @State private var keyDeck = false
-    @State private var privacyCurtain = false
     @State private var showFiles = false
     @State private var showExperiments = false
+    @State private var showDiagnostics = false
+    @State private var confirmPrivacyRecovery = false
 
     private var surfaceActive: Bool {
         connection.ready && connection.linkHealth == .healthy && scenePhase == .active &&
-        !controls && !showFiles && !showExperiments && !editingViewport && !adjust && !confirmDisconnect &&
-        !connection.observing && connection.metrics.routeTier != .relayBlocked && !connection.changeFailed
+        !controls && !showFiles && !showExperiments && !showDiagnostics && !editingViewport && !adjust &&
+        !confirmDisconnect && !confirmPrivacyRecovery && !connection.observing &&
+        connection.metrics.routeTier != .relayBlocked && !connection.changeFailed
     }
 
     var body: some View {
@@ -129,7 +132,11 @@ struct RemoteDesktop: View {
                 dismiss()
             }
         }
-        .onDisappear { if !showFiles && !showExperiments && !adjust && !connection.observing { connection.end() } }
+        .onDisappear {
+            if !showFiles && !showExperiments && !showDiagnostics && !adjust && !connection.observing {
+                connection.end()
+            }
+        }
         .onReceive(connection.controllers.$hasHardwareMouse) { hardwareMouse = $0 }
         .onChange(of: surfaceActive) {
             connection.controllers.updateState(active: surfaceActive, relativeMouse: relativeMouse)
@@ -164,6 +171,24 @@ struct RemoteDesktop: View {
                              supportedMask: connection.metrics.supportedExperimentsMask, options: options)
                 .vvAppEnvironment(store)
         }
+        .sheet(isPresented: $showDiagnostics) {
+            VVDiagnosticsSheet(session: connection.session, metrics: connection.metrics,
+                               stunProbe: connection.stunProbe)
+                .vvAppEnvironment(store)
+        }
+        .confirmationDialog("privacy.recoveryTitle", isPresented: $confirmPrivacyRecovery, titleVisibility: .visible) {
+            Button("privacy.recoveryConfirm", role: .destructive) {
+                connection.confirmStartupPrivacyRecovery(options: options)
+            }
+            Button("action.cancel", role: .cancel) {
+                connection.setPrivacyRecoveryHolding(false)
+            }
+        } message: {
+            Text("privacy.recoveryWarning")
+        }
+        .onChange(of: confirmPrivacyRecovery) {
+            if !confirmPrivacyRecovery { connection.setPrivacyRecoveryHolding(false) }
+        }
     }
 
     private var relayBanner: some View {
@@ -188,10 +213,22 @@ struct RemoteDesktop: View {
     private func waiting(_ title: LocalizedStringKey) -> some View {
         VStack(spacing: 18) {
             ProgressView().tint(.white)
-            Text(title).font(.headline)
+            Text(connection.privacyRecoveryBusy ? "privacy.recoveryProgress" : title).font(.headline)
             Text(verbatim: device.name).foregroundStyle(.secondary)
+            if connection.privacyRecoveryFailed {
+                Text("privacy.recoveryError").font(.footnote).foregroundStyle(.orange)
+                    .multilineTextAlignment(.center)
+            }
+            if connection.canOfferStartupPrivacyRecovery {
+                Button("privacy.recoveryAction") {
+                    connection.setPrivacyRecoveryHolding(true)
+                    confirmPrivacyRecovery = true
+                }
+                .buttonStyle(.borderedProminent)
+                .disabled(connection.privacyRecoveryBusy)
+            }
             Button("action.cancel") { close() }.buttonStyle(.bordered)
-        }.foregroundStyle(.white).tint(.white)
+        }.foregroundStyle(.white).tint(.white).padding(24)
     }
 
     @ViewBuilder private var actions: some View {
@@ -275,6 +312,7 @@ struct RemoteDesktop: View {
             tile("files.title", "folder") { controls = false; showFiles = true }
             tile("stream.adjust", "slider.horizontal.3") { controls = false; adjust = true }
             tile("stream.panZoom", "plus.magnifyingglass") { controls = false; editingViewport = true }
+            tile("diag.title", "waveform.path.ecg") { controls = false; showDiagnostics = true }
         }
         Divider()
         liveControls
@@ -356,17 +394,30 @@ struct RemoteDesktop: View {
             if connection.metrics.virtualDisplayCapable || locked {
                 Toggle("stream.privacyScreen", isOn: Binding(get: { locked }, set: { enabled in
                     connection.apply {
-                        await connection.session.setPrivacyScreen(enabled, restoreCurtain: privacyCurtain)
+                        guard await connection.session.setPrivacyScreen(enabled, restoreCurtain: privacyCurtain) else {
+                            return false
+                        }
+                        options.set(.privacyScreen, enabled)
+                        return true
                     }
                 }))
             }
             Toggle("stream.privacyCurtain", isOn: Binding(get: { locked || privacyCurtain }, set: { enabled in
                 connection.apply {
                     guard await connection.session.setPrivacyCurtain(enabled) else { return false }
-                    privacyCurtain = enabled
+                    options.set(.privacyCurtain, enabled)
                     return true
                 }
             })).disabled(locked)
+            Toggle("settings.micUplink", isOn: Binding(get: { connection.micActive }, set: { enabled in
+                connection.toggleMic(enabled: enabled)
+            }))
+            if VVMeshService.shared.config.relayAllowed && !connection.relayConsentPrompt {
+                let relayCap = UInt32(min(12, max(2, options.value(.relayMbps, 12))) * 1_000)
+                Toggle("stream.allowRelaySession", isOn: Binding(get: { connection.relaySessionAllowed }, set: { allow in
+                    connection.toggleRelaySession(allowed: allow, maxKbps: relayCap)
+                }))
+            }
             Picker("settings.audioRoute", selection: Binding(get: { locked ? 0 : audioMode }, set: { value in
                 connection.apply {
                     guard let mode = VVAudioOutputMode(rawValue: value),

@@ -16,8 +16,18 @@ import UIKit
     private(set) var stretch = false
     @Published var scaleState: VVHostScaleState?
     @Published var fileBanner: TransferResult?
+    @Published private(set) var stunProbe: VVStunProbeResult?
+    @Published private(set) var micActive = false
+    @Published private(set) var relaySessionAllowed = false
+    @Published private(set) var privacyRecoveryBusy = false
+    @Published private(set) var privacyRecoveryFailed = false
+    private var requestedPrivacyScreen = false
     var relayConsentPrompt: Bool {
         metrics.routeTier == .relayBlocked && VVMeshService.shared.config.relayAllowed
+    }
+    var canOfferStartupPrivacyRecovery: Bool {
+        !ready && activeStream && !relayConsentPrompt && !observing && !ended &&
+            (metrics.privacyScreenActive || requestedPrivacyScreen)
     }
 
     let session = VVSession()
@@ -53,6 +63,8 @@ import UIKit
             nativePixels: UIScreen.main.nativeBounds.size, deviceID: device.id
         )
         stretch = settings.stretchToFit
+        requestedPrivacyScreen = settings.privacyScreen
+        micActive = settings.micUplink
         routeIsLan = VVStreamSettings.isLikelyLocalAddress(device.address)
         routeBitrateKbps = settings.effectiveBitrateKbps(forAddress: device.address)
         player.configureDisplay(targetFPS: settings.fps, preferEDR: settings.hdr10, stretch: settings.stretchToFit)
@@ -69,6 +81,7 @@ import UIKit
         picture.onVisible = { [weak self] visible in
             guard let self, !ended else { return }
             observing = visible
+            player.setPictureInPictureActive(visible)
             session.setObservation(visible || UIApplication.shared.applicationState != .active)
             if !visible { session.requestRepair() }
         }
@@ -79,6 +92,11 @@ import UIKit
         session.onMetrics = { [weak self] m in
             guard let self, !self.ended else { return }
             self.metrics = m
+            self.micActive = m.micActive
+        }
+        session.onStunProbe = { [weak self] probe in
+            guard let self, !self.ended else { return }
+            self.stunProbe = probe
         }
         session.onClipboard = { [weak self] text in
             guard let self, !self.ended, clipboardSync, UIApplication.shared.applicationState == .active else { return }
@@ -181,6 +199,48 @@ import UIKit
         return true
     }
 
+    func toggleMic(enabled: Bool) {
+        apply { [self] in
+            guard await session.setMicMuted(!enabled), !ended else { return false }
+            micActive = enabled
+            return true
+        }
+    }
+
+    func toggleRelaySession(allowed: Bool, maxKbps: UInt32) {
+        apply { [self] in
+            guard await session.setRelayConsent(allowed: allowed, maxKbps: maxKbps) != nil,
+                  !ended else { return false }
+            relaySessionAllowed = allowed
+            return true
+        }
+    }
+
+    func setPrivacyRecoveryHolding(_ hold: Bool) {
+        session.holdFirstFrameTimeout(hold)
+    }
+
+    func confirmStartupPrivacyRecovery(options: VVDeviceOptions) {
+        guard !privacyRecoveryBusy, canOfferStartupPrivacyRecovery else { return }
+        privacyRecoveryBusy = true
+        privacyRecoveryFailed = false
+        session.holdFirstFrameTimeout(false)
+        session.renewFirstFrameTimeout()
+        Task { [self] in
+            let ok = await session.releaseStartupPrivacy()
+            guard !ended else { return }
+            privacyRecoveryBusy = false
+            session.renewFirstFrameTimeout()
+            if ok {
+                requestedPrivacyScreen = false
+                options.set(.privacyScreen, false)
+                options.set(.privacyCurtain, false)
+            } else {
+                privacyRecoveryFailed = true
+            }
+        }
+    }
+
     func end(_ next: Status = .closed) {
         guard !ended else { return }
         ended = true
@@ -196,6 +256,7 @@ import UIKit
         session.onCursor = nil
         session.onClipboard = nil
         session.onFileNotice = nil
+        session.onStunProbe = nil
         let app = UIApplication.shared
         var bgTask = UIBackgroundTaskIdentifier.invalid
         bgTask = app.beginBackgroundTask(withName: "VVRemoteClose") {
