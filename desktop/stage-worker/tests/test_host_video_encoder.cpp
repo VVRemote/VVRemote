@@ -66,6 +66,57 @@ int main() {
     }
     return false;
   };
-  return check_change(1280, 720, 30, 10000) && check_change(1280, 720, 30, 5000) &&
-         check_change(1920, 1080, 30, 5000) ? 0 : 1;
+  if (!check_change(1280, 720, 30, 10000) || !check_change(1280, 720, 30, 5000) ||
+      !check_change(1920, 1080, 30, 5000)) {
+    return 1;
+  }
+
+  // Verify vendor candidate filtering and preset normalization.
+  const auto nv_hevc = HostVideoEncoder::select_encoder_candidates(2, true, "nvenc");
+  if (nv_hevc.size() != 1 || std::string(nv_hevc[0]) != "hevc_nvenc") return 2;
+  const auto sw_h264 = HostVideoEncoder::select_encoder_candidates(0, false, "sw");
+  if (sw_h264.size() != 2 || std::string(sw_h264[0]) != "libx264") return 3;
+  if (HostVideoEncoder::normalize_nvenc_preset("5") != "p5" ||
+      HostVideoEncoder::normalize_qsv_preset("faster") != "faster" ||
+      HostVideoEncoder::normalize_amd_quality("quality") != "quality") {
+    return 4;
+  }
+
+  // Selecting explicit software encoder must open a software encoder and apply ultrafast preset on x264.
+  HostVideoEncoder sw_encoder;
+  EncoderPreference sw_pref {"sw", "5", "faster", "quality"};
+  if (sw_encoder.configure(1280, 720, 60, 10000, false, nullptr, 0, sw_pref)) {
+    if (!HostVideoEncoder::encoder_matches_vendor(sw_encoder.active_encoder_name(), "sw")) {
+      std::cerr << "Expected software encoder for vendor=sw, got " << sw_encoder.active_encoder_name() << '\n';
+      return 5;
+    }
+    if (sw_encoder.active_encoder_name().find("x264") != std::string::npos &&
+        sw_encoder.applied_preset_option() != "ultrafast") {
+      std::cerr << "Expected ultrafast preset on libx264, got " << sw_encoder.applied_preset_option() << '\n';
+      return 6;
+    }
+  }
+
+  // Selecting an explicit hardware vendor must either open a matching hardware encoder with the
+  // configured preset or fall back cleanly to software AVC on CPU input.
+  for (const auto &[vendor, expected_preset] : std::vector<std::pair<std::string, std::string>>{
+         {"nvenc", "p5"}, {"qsv", "faster"}, {"amd", "quality"},
+       }) {
+    HostVideoEncoder vendor_encoder;
+    EncoderPreference pref {vendor, "5", "faster", "quality"};
+    if (vendor_encoder.configure(1280, 720, 60, 10000, false, nullptr, 0, pref)) {
+      const auto active = vendor_encoder.active_encoder_name();
+      if (HostVideoEncoder::encoder_matches_vendor(active, vendor)) {
+        if (vendor_encoder.applied_preset_option() != expected_preset) {
+          std::cerr << "Preset mismatch for " << active << ": got " << vendor_encoder.applied_preset_option()
+                    << ", expected " << expected_preset << '\n';
+          return 7;
+        }
+      } else if (!HostVideoEncoder::encoder_matches_vendor(active, "sw")) {
+        std::cerr << "Unexpected non-matching fallback encoder for " << vendor << ": " << active << '\n';
+        return 8;
+      }
+    }
+  }
+  return 0;
 }

@@ -210,27 +210,93 @@ pub extern "C" fn vibe_server_set_desktop_mode(server_handle: u64, w: u32, h: u3
     })
 }
 
+fn apply_video_codec_caps(server_handle: u64, codecs_mask: u32, hdr10_capable: bool) -> c_int {
+    use crate::media_caps::{
+        CHROMA_420, CODEC_AV1, CODEC_H264, MediaCapabilityCatalog, PRIMARIES_BT709,
+        TRANSFER_BT709_SDR, VideoFormatProfile,
+    };
+    let Some(srv) = get_server(server_handle) else {
+        return -1;
+    };
+    let effective_mask = (codecs_mask & 0x07) | (1 << (CODEC_H264 - 1));
+    let mut bootstrap = srv.state.bootstrap.write().unwrap();
+    let caps = &mut bootstrap.capabilities;
+    caps.video_codecs_mask = effective_mask;
+    caps.hdr10_capable = hdr10_capable;
+
+    let mut fresh = MediaCapabilityCatalog::default_desktop_host_catalog();
+    if let Some(prev) = caps.media_catalog.take() {
+        fresh.audio = prev.audio;
+        fresh.extensions = prev.extensions;
+        fresh.max_ltr_slots = prev.max_ltr_slots;
+        fresh.npu_motion_assist = prev.npu_motion_assist;
+        if prev.max_ltr_slots == 0 {
+            fresh.slice_caps.clear();
+        }
+    }
+    fresh.video_profiles.retain(|p| {
+        let codec_bit = 1u32.checked_shl(p.codec.saturating_sub(1)).unwrap_or(0);
+        if (effective_mask & codec_bit) == 0 {
+            return false;
+        }
+        if !hdr10_capable {
+            return p.bit_depth == 8 && p.chroma_subsampling == CHROMA_420;
+        }
+        true
+    });
+    if !hdr10_capable && (effective_mask & (1 << (CODEC_AV1 - 1))) != 0 {
+        let has_av1 = fresh.video_profiles.iter().any(|p| p.codec == CODEC_AV1);
+        if !has_av1 {
+            fresh.video_profiles.insert(
+                0,
+                VideoFormatProfile {
+                    codec: CODEC_AV1,
+                    bit_depth: 8,
+                    chroma_subsampling: CHROMA_420,
+                    color_transfers: vec![TRANSFER_BT709_SDR],
+                    color_primaries: vec![PRIMARIES_BT709],
+                    max_width: 7680,
+                    max_height: 4320,
+                    max_fps_x100: 24_000,
+                    hw_accelerated: true,
+                    preference_rank: 2,
+                },
+            );
+        }
+    }
+    if !hdr10_capable {
+        fresh.dynamic_hdr = None;
+        fresh.slice_caps.clear();
+    } else {
+        fresh.slice_caps.retain(|s| {
+            let codec_bit = 1u32.checked_shl(s.codec.saturating_sub(1)).unwrap_or(0);
+            (effective_mask & codec_bit) != 0
+        });
+    }
+    caps.media_catalog = Some(fresh);
+    0
+}
+
+/// Update the server's advertised video codec capabilities reversibly.
+/// Bit 0 = H.264 (always enabled), bit 1 = HEVC, bit 2 = AV1.
+#[unsafe(no_mangle)]
+pub extern "C" fn vibe_server_set_video_codec_caps(
+    server_handle: u64,
+    codecs_mask: u32,
+    hdr10_capable: u8,
+) -> c_int {
+    ffi_catch!(-1, || {
+        apply_video_codec_caps(server_handle, codecs_mask, hdr10_capable != 0)
+    })
+}
+
 /// The standalone host's AVC encoder accepts only 8-bit 4:2:0 SDR. Do not
 /// advertise the generic desktop catalog (including AV1 and HDR) on this path.
 #[unsafe(no_mangle)]
 pub extern "C" fn vibe_server_set_avc_sdr_only(server_handle: u64) -> c_int {
     ffi_catch!(-1, || {
-        use crate::media_caps::{CHROMA_420, CODEC_H264};
-        let Some(srv) = get_server(server_handle) else {
-            return -1;
-        };
-        let mut bootstrap = srv.state.bootstrap.write().unwrap();
-        let caps = &mut bootstrap.capabilities;
-        caps.video_codecs_mask = 1 << (CODEC_H264 - 1);
-        caps.hdr10_capable = false;
-        if let Some(catalog) = caps.media_catalog.as_mut() {
-            catalog.video_profiles.retain(|p| {
-                p.codec == CODEC_H264 && p.bit_depth == 8 && p.chroma_subsampling == CHROMA_420
-            });
-            catalog.dynamic_hdr = None;
-            catalog.slice_caps.clear();
-        }
-        0
+        use crate::media_caps::CODEC_H264;
+        apply_video_codec_caps(server_handle, 1 << (CODEC_H264 - 1), false)
     })
 }
 

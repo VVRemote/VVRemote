@@ -9,27 +9,78 @@ import {
   type DesktopSettingCategory,
   type DesktopSettingField,
 } from '@/features/host/vibepolloSettingsCatalog';
+import type { HostSettingsCapabilities, HostStatusSnapshot } from '@/lib/tauriBridge';
 import { cn } from '@/lib/utils';
 import { useWorkbenchStore } from '@/store/useWorkbenchStore';
 
-// Filter the source of both the category list and search results to settings
-// that the Mac host actually consumes.
-const macHostKeys = new Set([
-  'max_bitrate', 'stream_audio', 'vsp_quic_port', 'vsp_zero_tax_dynamic_fec',
-  'easytier_enabled', 'easytier_network_name', 'easytier_listener_port', 'easytier_peers', 'sunshine_name',
-]);
+const COMMON_HOST_KEYS = [
+  'encoder', 'max_bitrate', 'stream_audio', 'vsp_duplex_mic_aec',
+  'vsp_quic_port', 'vsp_zero_tax_dynamic_fec', 'easytier_enabled',
+  'easytier_network_name', 'easytier_listener_port', 'easytier_peers', 'sunshine_name',
+];
 
-function buildSettingsCatalog(mac: boolean): DesktopSettingCategory[] {
-  const base = getVibepolloDesktopSettingsCatalog();
-  if (!mac) return base;
-  return base.map((category) => ({
-    ...category,
-    groups: category.groups.map((group) => ({
-      ...group,
-      fields: group.fields.filter((field) => macHostKeys.has(field.key))
-        .map(field => field.key === 'max_bitrate' ? { ...field, max: 250000 } : field),
-    })).filter(group => group.fields.length),
-  })).filter(category => category.groups.length);
+function fallbackCapabilitiesForOs(osFamily?: string): HostSettingsCapabilities {
+  const os = (osFamily ?? 'windows').toLowerCase();
+  if (os === 'macos') {
+    return {
+      supported_settings: [...COMMON_HOST_KEYS, 'hevc_mode'],
+      encoders: ['auto', 'vt', 'sw'],
+      captures: [],
+      max_bitrate_kbps: 250000,
+    };
+  }
+  if (os === 'linux') {
+    return {
+      supported_settings: [...COMMON_HOST_KEYS, 'hevc_mode', 'av1_mode'],
+      encoders: ['auto', 'vaapi', 'nvenc', 'qsv', 'sw'],
+      captures: [],
+      max_bitrate_kbps: 250000,
+    };
+  }
+  return {
+    supported_settings: [
+      ...COMMON_HOST_KEYS,
+      'hevc_mode', 'av1_mode', 'nvenc_preset', 'qsv_preset', 'amd_quality',
+      'vsp_vdd_disconnect_grace_sec', 'capture', 'wgc_direct_encoder_input',
+    ],
+    encoders: ['auto', 'nvenc', 'qsv', 'amd', 'sw'],
+    captures: ['auto', 'ddx', 'wgc'],
+    max_bitrate_kbps: 250000,
+  };
+}
+
+function buildSettingsCatalog(hostStatus: HostStatusSnapshot | null): DesktopSettingCategory[] {
+  const caps = hostStatus?.capabilities ?? fallbackCapabilitiesForOs(hostStatus?.os_family);
+  const allowedKeys = new Set(caps.supported_settings);
+  const allowedEncoders = caps.encoders.length > 0 ? new Set(caps.encoders) : null;
+  const allowedCaptures = caps.captures.length > 0 ? new Set(caps.captures) : null;
+  const maxBitrate = caps.max_bitrate_kbps ?? 250000;
+
+  return getVibepolloDesktopSettingsCatalog()
+    .map((category) => ({
+      ...category,
+      groups: category.groups
+        .map((group) => ({
+          ...group,
+          fields: group.fields
+            .filter((field) => allowedKeys.has(field.key))
+            .map((field) => {
+              if (field.key === 'max_bitrate') {
+                return { ...field, max: Math.min(field.max ?? maxBitrate, maxBitrate) };
+              }
+              if (field.key === 'encoder' && allowedEncoders && field.options) {
+                return { ...field, options: field.options.filter((o) => allowedEncoders.has(o.value)) };
+              }
+              if (field.key === 'capture' && allowedCaptures && field.options) {
+                return { ...field, options: field.options.filter((o) => allowedCaptures.has(o.value)) };
+              }
+              return field;
+            })
+            .filter((field) => field.kind !== 'select' || (field.options && field.options.length > 0)),
+        }))
+        .filter((group) => group.fields.length > 0),
+    }))
+    .filter((category) => category.groups.length > 0);
 }
 
 export function HostAdvancedCatalogPanel() {
@@ -37,11 +88,12 @@ export function HostAdvancedCatalogPanel() {
   const id = useId();
   const hostConfig = useWorkbenchStore(s => s.hostConfig);
   const dirtyConfigPatch = useWorkbenchStore(s => s.dirtyConfigPatch);
-  const mac = useWorkbenchStore(s => s.hostStatus?.os_family === 'macos');
+  const hostStatus = useWorkbenchStore(s => s.hostStatus);
+  const mac = hostStatus?.os_family === 'macos';
   const { stageConfigField, resetDirtyConfig, commitConfigPatch } = useWorkbenchStore.getState();
-  const catalog = useMemo(() => buildSettingsCatalog(mac), [mac, locale]);
+  const catalog = useMemo(() => buildSettingsCatalog(hostStatus), [hostStatus, locale]);
   const [selectedCategory, setActiveCatId] = useState<DesktopSettingCategory['id']>('display');
-  const activeCatId = catalog.some(c => c.id === selectedCategory) ? selectedCategory : catalog[0].id;
+  const activeCatId = catalog.some(c => c.id === selectedCategory) ? selectedCategory : (catalog[0]?.id ?? 'video');
   const [meshOpen, setMeshOpen] = useState(false);
   const [searchQuery, setSearchQuery] = useState('');
   const [numberDrafts, setNumberDrafts] = useState<Record<string, string>>({});

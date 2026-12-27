@@ -322,7 +322,7 @@ namespace {
         vibe::host_daemon::VideoSwitch change {
           s.captured, s.features, s.codec, width, height, fps, backend.target_bitrate_kbps(),
           backend.prefer_hevc(), s.capturer.owns_input(s.captured), false, nullptr,
-          s.encoder.bitrate_recommendation()};
+          s.encoder.bitrate_recommendation(), backend.encoder_preference()};
         if (const auto plan = vibe_server_pump_experiments(
               srv, session, &change, vibe::host_daemon::VideoSwitch::prepare)) {
           if (change.refresh) {
@@ -503,7 +503,8 @@ namespace {
       }
 #endif
       s.captured.stretch_to_fit = s.stretch;
-      if (!s.encoder.configure(width,height,fps,kbps,backend.prefer_hevc(),&s.captured,s.codec)) {
+      if (!s.encoder.configure(width,height,fps,kbps,backend.prefer_hevc(),&s.captured,s.codec,
+                               backend.encoder_preference())) {
         s.gpu = false;
         s.need_anchor = true;
         std::this_thread::sleep_for(std::chrono::milliseconds(50));

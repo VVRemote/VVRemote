@@ -129,11 +129,19 @@ export function normalizeControllerPin(value: string): string | null {
   return /^[0-9]{0,6}$/.test(digits) ? digits : null;
 }
 
+export interface HostSettingsCapabilities {
+  supported_settings: string[];
+  encoders: string[];
+  captures: string[];
+  max_bitrate_kbps?: number;
+}
+
 export interface HostStatusSnapshot {
   pin_pairing?: HostPinPairing;
   invitation_pairing?: HostPinPairing;
   ipc_connected: boolean;
   os_family?: string;
+  capabilities?: HostSettingsCapabilities;
   host_enabled: boolean;
   quic_running: boolean;
   quic_bound_port: number;

@@ -29,6 +29,7 @@
 #include "host_screen_capture.h"
 #include "host_video_encoder.h"
 #include "host_experiments.h"
+#include "host_capabilities.h"
 #include "host_easytier_rpc.h"
 #include "host_mesh_settings.h"
 #include "host_network_debug.h"
@@ -84,7 +85,8 @@ namespace vibe::host_daemon {
         : config_dir_(win_session::resolve_shared_host_config_dir(HostOsBridge::default_app_config_dir(), force_active_session)),
           state_file_(config_dir_ / "host_daemon_state.json"),
           pkcs8_file_(config_dir_ / "host_identity.pkcs8"),
-          probed_encoder_(HostVideoEncoder::probe_working_encoder_label(false)),
+          probed_caps_(HostVideoEncoder::probe_encoder_capabilities()),
+          probed_encoder_(probed_caps_.h264_encoder),
           force_active_session_(force_active_session),
           session_network_owner_(force_active_session || win_session::is_this_daemon_active_session_owner()),
           session_owner_atomic_(session_network_owner_) {
@@ -145,6 +147,10 @@ namespace vibe::host_daemon {
     [[nodiscard]] uint32_t target_bitrate_kbps() const noexcept { return stream_bitrate_kbps_.load(std::memory_order_acquire); }
     [[nodiscard]] bool prefer_hevc() const noexcept { return prefer_hevc_.load(std::memory_order_acquire); }
     [[nodiscard]] bool stream_audio_enabled() const noexcept { return stream_audio_.load(std::memory_order_acquire); }
+    [[nodiscard]] EncoderPreference encoder_preference() const {
+      std::lock_guard<std::mutex> lock(encoder_pref_mtx_);
+      return encoder_pref_;
+    }
     [[nodiscard]] const std::filesystem::path &config_dir() const noexcept { return config_dir_; }
 
     HostInteraction interaction;
@@ -244,6 +250,7 @@ namespace vibe::host_daemon {
         {"vdd_disconnect_grace_sec", snap.vdd_disconnect_grace_sec},
         {"vdd_phase", snap.vdd_phase},
         {"easytier_enabled", et_snap.running},
+        {"capabilities", build_host_capabilities_json(host_platform, probed_caps_)},
       };
       if (!active_name.empty()) {
         out["active_client_name"] = active_name;
@@ -281,7 +288,7 @@ namespace vibe::host_daemon {
 
       if (patch.is_object()) {
         for (auto it = patch.begin(); it != patch.end(); ++it) {
-          if (it.key() != "vsp_allow_winlogon_secure_desktop" && !HostExperiments::retired(it.key())) config_store_[it.key()] = it.value();
+          if (!is_retired_host_setting(it.key())) config_store_[it.key()] = it.value();
         }
       }
       config_store_["vsp_quic_port"] = std::clamp(config_store_.value("vsp_quic_port", 47999), 1024, 65534);
@@ -606,30 +613,20 @@ namespace vibe::host_daemon {
       config_store_ = {
         {"sunshine_name", default_host_name},
         {"locale", "system"},
-        {"virtual_display_mode", "shared"},
-        {"virtual_display_layout", "extended"},
-        {"dd_configuration_option", "ensure_active"},
-        {"dd_resolution_option", "auto"},
-        {"dd_refresh_rate_option", "prefer_highest"},
-        {"dd_hdr_option", "auto"},
-        {"dd_use_sunshine_virtual_display_driver", true},
-        {"dd_config_revert_on_disconnect", true},
         {"capture", "auto"},
         {"wgc_direct_encoder_input", true},
         {"encoder", "auto"},
-        {"hevc_mode", "3"},
-        {"av1_mode", "3"},
+        {"nvenc_preset", "1"},
+        {"qsv_preset", "veryfast"},
+        {"amd_quality", "speed"},
+        {"hevc_mode", "0"},
+        {"av1_mode", "0"},
         {"max_bitrate", 80000},
         {"minimum_fps_target", 60},
         {"qp", 20},
-        {"fec_percentage", 10},
         {"stream_audio", true},
-        {"audio_format", "opus"},
         {"keyboard", true},
         {"mouse", true},
-        {"controller", true},
-        {"high_resolution_scrolling", true},
-        {"native_pen_touch", true},
         {"easytier_enabled", false},
         {"vv_mesh_defaults_version", mesh_defaults_version},
         {"easytier_network_name", ""},
@@ -647,10 +644,8 @@ namespace vibe::host_daemon {
         {"vsp_zero_tax_dynamic_fec", true},
         {"vsp_dynamic_hdr_sideband", true},
         {"vsp_duplex_mic_aec", true},
-        {"vsp_spatial_audio_objects", true},
         {"vsp_privacy_curtain_enabled", false},
         {"vsp_vdd_disconnect_grace_sec", 300},
-        {"vsp_wire_e2e_timestamps", true},
         {"vsp_observability_interval", 1},
         {"upnp", true},
         {"enable_discovery", true},
@@ -683,8 +678,9 @@ namespace vibe::host_daemon {
         if (root.contains("config") && root["config"].is_object()) {
           migrate_mesh_defaults(root["config"]);
           for (auto it = root["config"].begin(); it != root["config"].end(); ++it) {
-            if (it.key() != "vsp_allow_winlogon_secure_desktop" && it.key() != "download_dir" &&
-                !HostExperiments::retired(it.key())) config_store_[it.key()] = it.value();
+            if (it.key() != "download_dir" && !is_retired_host_setting(it.key())) {
+              config_store_[it.key()] = it.value();
+            }
           }
         }
         if (config_store_.contains("vsp_file_transfer_dir") && config_store_["vsp_file_transfer_dir"].is_string()) {
@@ -821,7 +817,7 @@ namespace vibe::host_daemon {
     void apply_runtime_configuration_locked(bool rebind_quic) {
       ::vv::ui::set_language(config_store_.value("locale", std::string("system")));
       auto &coord = vibe::coordinator::VspHostCoordinator::instance();
-      const uint32_t max_kbps = std::clamp(config_store_.value("max_bitrate", 80000U), 1500U, 250000U);
+      const uint32_t max_kbps = std::clamp(config_store_.value("max_bitrate", 80000U), 1500U, kMaxHostBitrateKbps);
       const uint32_t target_fps = std::clamp(config_store_.value("minimum_fps_target", 60U), 15U, 240U);
       capture_.store(parse_capture_preference(config_store_.value("capture", std::string("auto"))));
       direct_input_.store(config_store_.value("wgc_direct_encoder_input", true));
@@ -830,8 +826,12 @@ namespace vibe::host_daemon {
         stream_bitrate_kbps_.store(max_kbps, std::memory_order_release);
         stream_fps_.store(target_fps, std::memory_order_release);
       }
-      prefer_hevc_.store(config_store_.value("hevc_mode", std::string("0")) != "0" &&
-                         probed_encoder_.find("hevc") != std::string::npos, std::memory_order_release);
+      {
+        std::lock_guard<std::mutex> pref_lock(encoder_pref_mtx_);
+        encoder_pref_ = extract_encoder_preference(config_store_);
+      }
+      prefer_hevc_.store(compute_prefer_hevc(config_store_, probed_caps_), std::memory_order_release);
+      const uint32_t advertised_codecs_mask = compute_advertised_codecs_mask(config_store_, probed_caps_);
       stream_audio_.store(config_store_.value("stream_audio", true), std::memory_order_release);
 
       if (!session_network_owner_) {
@@ -876,7 +876,7 @@ namespace vibe::host_daemon {
       coord.configure_feature_flags(
         config_store_.value("vsp_zero_tax_dynamic_fec", true),
         config_store_.value("vsp_duplex_mic_aec", true),
-        config_store_.value("vsp_spatial_audio_objects", true)
+        false
       );
       coord.configure_privacy_and_vdd_policy(
         supports_privacy_curtain && config_store_.value("vsp_privacy_curtain_enabled", false),
@@ -907,9 +907,6 @@ namespace vibe::host_daemon {
         (void) coord.start_or_reload(true, scfg, std::move(sinks), true);
         if (auto rt = coord.current_runtime(); rt != nullptr) {
           if (!coord.is_client_connected()) publish_physical_mode(rt->raw_server_handle());
-          if (!prefer_hevc()) {
-            (void) vibe_server_set_avc_sdr_only(rt->raw_server_handle());
-          }
           for (const auto &c : clients_) {
             if (c.permissions_mask != 0U) {
               (void) rt->authorize_ed25519_key(c.ed25519_pubkey_hex, c.permissions_mask);
@@ -918,7 +915,9 @@ namespace vibe::host_daemon {
         }
       }
       if (auto rt = coord.current_runtime()) {
-        const bool automatic = config_store_.value("encoder", std::string("auto")) == "auto";
+        (void) vibe_server_set_video_codec_caps(rt->raw_server_handle(), advertised_codecs_mask, 0U);
+        const bool automatic = HostVideoEncoder::normalize_encoder_vendor(
+          config_store_.value("encoder", std::string("auto"))) == "auto";
         (void) vibe_server_enable_desktop_patches(rt->raw_server_handle(), automatic ? 1U : 0U);
         const auto options = experiments_.offer(config_store_,automatic,direct_input_.load(),
                                                 HostVideoEncoder::probe_support);
@@ -953,8 +952,11 @@ namespace vibe::host_daemon {
     std::filesystem::path config_dir_;
     std::filesystem::path state_file_;
     std::filesystem::path pkcs8_file_;
+    ProbedEncoderCapabilities probed_caps_;
     std::string probed_encoder_;
     std::string native_res_label_;
+    mutable std::mutex encoder_pref_mtx_;
+    EncoderPreference encoder_pref_;
     HostOsBridge os_bridge_;
     bool force_active_session_ = false;
     bool session_network_owner_ = true;

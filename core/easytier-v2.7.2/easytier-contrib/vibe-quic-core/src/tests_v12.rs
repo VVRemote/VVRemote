@@ -483,6 +483,26 @@ fn test_v12_ffi_client_connect_and_launch_with_android_camelcase_catalog() {
         assert_eq!(crate::ffi::vibe_server_display_mode(srv_h, session), 0);
         vibe_client_close(cli_h);
         assert_eq!(crate::ffi::vibe_server_set_desktop_mode(srv_h, 3840, 2160, 12000), 0);
+
+        // Reversible codec capability updates must restore HEVC/AV1 after AVC-only restriction
+        // without rebinding the QUIC server.
+        assert_eq!(crate::ffi::vibe_server_set_video_codec_caps(srv_h, 0x03, 0), 0);
+        let hevc_only = CString::new(r#"{"videoProfiles":[{"codec":2,"bitDepth":8,"chromaSubsampling":1}]}"#).unwrap();
+        let cli_h = vibe_client_connect_and_launch_with_catalog(
+            addr_c.as_ptr(), ch_id, out_srv_hex, 1, 1280, 720, 6_000, 10_000, hevc_only.as_ptr(), &mut init_kbps,
+        );
+        assert_ne!(cli_h, 0);
+        let launch = crate::get_server(srv_h).unwrap().pop_reconfigure_event().unwrap();
+        assert_eq!((launch.codec, launch.bit_depth, launch.chroma_subsampling, launch.enable_hdr10),
+                   (crate::media_caps::CODEC_HEVC, 8, CHROMA_420, 0));
+        vibe_client_close(cli_h);
+
+        // Switching back to AVC-only must again reject HEVC-only clients.
+        assert_eq!(crate::ffi::vibe_server_set_video_codec_caps(srv_h, 0x01, 0), 0);
+        let rejected = vibe_client_connect_and_launch_with_catalog(
+            addr_c.as_ptr(), ch_id, out_srv_hex, 1, 1280, 720, 6_000, 10_000, hevc_only.as_ptr(), &mut init_kbps,
+        );
+        assert_eq!(rejected, 0);
         let physical = CString::new(r#"{"adjustPhysicalDisplay":true,"stretchToFit":true,"videoProfiles":[{"codec":1}]}"#).unwrap();
         let client = vibe_client_connect_and_launch_with_catalog(
             addr_c.as_ptr(), ch_id, out_srv_hex, 1, 1920, 1080, 6000, 10000, physical.as_ptr(), &mut init_kbps,

@@ -13,6 +13,7 @@ namespace vibe::host_daemon {
     bool refresh = false;
     std::unique_ptr<HostVideoEncoder> candidate;
     uint32_t recommendation = 0;
+    EncoderPreference preference {};
 
     static int32_t prepare(void *context, uint64_t plan) noexcept {
       if (!context) return 0;
@@ -49,7 +50,7 @@ namespace vibe::host_daemon {
 #endif
       candidate = std::make_unique<HostVideoEncoder>();
       if (recommendation) candidate->update_bitrate_kbps(recommendation);
-      return candidate->configure(width, height, fps, kbps, prefer_hevc, &input, next_codec) &&
+      return candidate->configure(width, height, fps, kbps, prefer_hevc, &input, next_codec, preference) &&
              candidate->uses_gpu_input();
     }
   };
