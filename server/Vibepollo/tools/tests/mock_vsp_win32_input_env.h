@@ -190,6 +190,9 @@ extern "C" {
     *port = 47999;
     return 22;
   }
+  inline uint64_t vibe_server_start_desktop(const char *addr, uint64_t identity, const char *host, uint16_t *port) {
+    return vibe_server_start(addr, identity, host, port);
+  }
   inline void vibe_server_stop(uint64_t) {}
   inline int vibe_server_wait_host_pump(uint64_t, uint32_t) { return -1; }
   inline void vibe_server_wake_host_pump(uint64_t) {}
@@ -208,6 +211,7 @@ extern "C" {
   }
   inline int vibe_server_set_pin(uint64_t, const char *) { return 0; }
   inline int vibe_server_arm_enrollment_uri(uint64_t, const char *, char **) { return -1; }
+  inline int vibe_server_active_route_cost(uint64_t) { return 0; }  // Direct loopback fixture.
   inline int vibe_server_update_route_cost(uint64_t, uint8_t) { ++g_route_cost_updates; return 0; }
   inline int vibe_server_set_desktop_idle(uint64_t, uint8_t) { return 0; }
   inline uint32_t vibe_server_get_relay_dropped_shards(uint64_t) { return 0; }

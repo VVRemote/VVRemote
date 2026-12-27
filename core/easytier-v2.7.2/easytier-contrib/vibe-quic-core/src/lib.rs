@@ -115,6 +115,7 @@ pub mod input_timing;
 mod keyboard_stream;
 mod input_dispatch;
 mod pointer_dispatch;
+mod interactive_writes;
 mod receiver_pressure;
 #[cfg(test)]
 mod tests_round18_external_audit;
@@ -182,6 +183,8 @@ mod tests_v12;
 mod tests_v12_audit;
 #[cfg(test)]
 mod tests_p2p_breakout;
+#[cfg(test)]
+mod tests_desktop_ltr;
 
 #[macro_export]
 macro_rules! ffi_catch {
@@ -289,6 +292,29 @@ pub unsafe extern "C" fn vibe_server_start(
     host_name_str: *const c_char,
     out_bound_port: *mut u16,
 ) -> u64 {
+    unsafe { start_server(bind_addr_str, identity_handle, host_name_str, out_bound_port, true) }
+}
+
+/// Desktop FFmpeg and VideoToolbox encoders can force a keyframe, but do not
+/// report a slot assignment or accept a directed LTR reference. Publish this
+/// from the very first bootstrap, before authorizing any controller.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn vibe_server_start_desktop(
+    bind_addr_str: *const c_char,
+    identity_handle: u64,
+    host_name_str: *const c_char,
+    out_bound_port: *mut u16,
+) -> u64 {
+    unsafe { start_server(bind_addr_str, identity_handle, host_name_str, out_bound_port, false) }
+}
+
+unsafe fn start_server(
+    bind_addr_str: *const c_char,
+    identity_handle: u64,
+    host_name_str: *const c_char,
+    out_bound_port: *mut u16,
+    encoder_manages_ltr: bool,
+) -> u64 {
     ffi_catch!(0, || {
         let bind_sa: SocketAddr = cstr_to_string(bind_addr_str)
             .and_then(|s| s.parse().ok())
@@ -298,6 +324,11 @@ pub unsafe extern "C" fn vibe_server_start(
         };
         let host_name =
             cstr_to_string(host_name_str).unwrap_or_else(|| "VVRemote-Host".to_string());
+        let mut catalog = MediaCapabilityCatalog::default_desktop_host_catalog();
+        if !encoder_manages_ltr {
+            catalog.max_ltr_slots = 0;
+            catalog.slice_caps.clear();
+        }
         let bootstrap = HostBootstrapSnapshot {
             server_uuid: hex_encode(&identity.ed25519_pubkey[..16]),
             host_name,
@@ -311,11 +342,11 @@ pub unsafe extern "C" fn vibe_server_start(
                 video_codecs_mask: 0x0F,
                 hdr10_capable: true,
                 virtual_display_capable: cfg!(windows),
-                ltr_frame_repair_capable: true,
+                ltr_frame_repair_capable: encoder_manages_ltr,
                 dynamic_session_reconfigure: true,
                 max_quic_datagram_payload: VspMtuPolicy::QUIC_MAX_DPLPMTUD_UPPER_BOUND as u32,
                 supported_extension_channels: default_supported_channels(),
-                media_catalog: Some(MediaCapabilityCatalog::default_desktop_host_catalog()),
+                media_catalog: Some(catalog),
                 toggleable_e2e_observability: true,
             },
             apps: vec![AppSummary {

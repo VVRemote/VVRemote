@@ -220,7 +220,8 @@ namespace {
         std::this_thread::sleep_for(10ms);
     }
     bool need_idr = false;
-    cadence.submitted(true);
+    cadence.submitted_video(Clock::now(), Action::Refresh, au.annex_b_bytes.size());
+    cadence.confirm_detail();
     reuse.committed();
     measure.begin(snapshot);
     pacer.wait_next(requested);
@@ -301,7 +302,8 @@ namespace {
         reuse.committed();
         continue;
       }
-      const bool candidate = lan && delta && action != Action::Refresh && patch.eligible(m.options);
+      const bool candidate = lan && delta && (action == Action::Send || action == Action::Coalesce) &&
+                             patch.eligible(m.options);
       const auto limit = candidate ? vibe_server_desktop_patch_limit(net.srv, net.session) : 0;
       const bool prepared = limit && d.admits(Clock::now()) && patch.prepare(frame, v, m.options);
       if (trace && lan && (i <= 18 || i % 30 == 0))
@@ -331,7 +333,7 @@ namespace {
           measure.bytes += len;
           ++measure.patches;
           reuse.committed();
-          cadence.submitted(false, true);
+          cadence.submitted_patch();
           bool received = false;
           while ((!skip_every || (i % skip_every)) && d.admits(Clock::now())) {
             uint32_t serial = 0;
@@ -403,7 +405,7 @@ namespace {
       measure.keyframes += au.is_keyframe;
       measure.bytes += au.annex_b_bytes.size();
       ++measure.sent;
-      cadence.submitted(action == Action::Settle);
+      cadence.submitted_video(d.start, action, au.annex_b_bytes.size());
       reuse.committed();
       if (lan) {
         const auto id = ++net.serial;

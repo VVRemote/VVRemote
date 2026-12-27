@@ -8,6 +8,10 @@ use std::collections::VecDeque;
 use std::sync::atomic::Ordering;
 use std::time::{Duration, Instant};
 
+#[cfg(test)]
+#[path = "tests_decoded_output.rs"]
+mod tests_decoded_output;
+
 pub const DECODED: u8 = 1;
 pub const SUBMITTED: u8 = 2;
 pub const DISCARDED: u8 = 3;
@@ -208,8 +212,8 @@ impl VibeQuicClient {
             .lock()
             .ok()?
             .stage(track, id, phase, us, now)?;
-        if emit {
-            self.feedback_for_output(frame, now);
+        if phase == DECODED {
+            self.feedback_for_output(frame, now, emit);
         }
         if phase == SUBMITTED {
             self.on_video_submitted(frame);
@@ -217,17 +221,18 @@ impl VibeQuicClient {
         Some(frame.queue_us)
     }
 
-    fn feedback_for_output(&self, frame: PlayFrame, now: Instant) {
+    fn feedback_for_output(&self, frame: PlayFrame, now: Instant, periodic: bool) {
         // Serialize with repair / migration / LTR feedback, never hold the
         // playback mutex while acquiring the decoder dependency gate.
-        let reasm = self.reassembler.lock().unwrap();
-        if reasm
-            .track_gates
-            .get(&frame.track)
-            .and_then(|g| g.last_media_epoch_low4)
-            != Some(frame.epoch)
-            || reasm.needs_ltr_repair(frame.track)
-        {
+        let mut reasm = self.reassembler.lock().unwrap();
+        let Some(confirmed) = reasm.track_gates.get_mut(&frame.track)
+            .and_then(|g| g.decoded_output(frame.epoch, frame.id)) else {
+            return;
+        };
+        if !periodic || reasm.needs_ltr_repair(frame.track) {
+            if confirmed {
+                let _ = self.send_ltr_feedback_locked(&reasm, frame.track);
+            }
             return;
         }
         let (pending, avg) = reasm.pressure(now);
@@ -245,7 +250,6 @@ impl VibeQuicClient {
             || self.feedback_seq_counter.fetch_add(1, Ordering::AcqRel),
             received, missing, pending, samples,
         );
-        fb.last_decoded_frame_id = frame.id;
         fb.avg_decode_time_us = avg;
         let _ = self.connection.send_datagram(fb.encode_bounded(mtu));
     }

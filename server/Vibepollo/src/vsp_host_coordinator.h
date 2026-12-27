@@ -99,7 +99,6 @@ namespace vibe::coordinator {
 
     void configure_feature_flags(
       bool zero_tax_dynamic_fec,
-      bool ltr_frame_repair,
       bool duplex_mic_aec,
       bool spatial_audio_objects
     ) noexcept;
@@ -191,7 +190,7 @@ namespace vibe::coordinator {
     ) noexcept;
 
     int on_encoded_video_access_unit(
-      uint8_t track_id, uint32_t frame_id, bool is_idr, bool is_ltr_repair,
+      uint8_t track_id, uint32_t frame_id, bool is_idr, bool after_ref_frame_invalidation,
       const uint8_t *payload, std::size_t len,
       const vibe::telemetry::HostFrameStageTimings *stage_timings = nullptr
     ) noexcept;
@@ -230,7 +229,6 @@ namespace vibe::coordinator {
     std::atomic<bool> gateway_port_mapper_active_ {false};
     std::atomic<uint32_t> gateway_port_map_lease_sec_ {policy::kDefaultGatewayPortMapLeaseSec};
     std::atomic<bool> dynamic_fec_enabled_ {policy::kDefaultVspZeroTaxDynamicFec};
-    std::atomic<bool> ltr_frame_repair_enabled_ {policy::kDefaultVspLtrFrameRepair};
     std::atomic<bool> duplex_mic_aec_enabled_ {policy::kDefaultVspDuplexMicAec};
     std::atomic<bool> spatial_audio_enabled_ {policy::kDefaultVspSpatialAudioObjects};
     std::atomic<bool> client_connected_ {false};
@@ -267,7 +265,6 @@ namespace vibe::coordinator {
     std::mutex directive_mutex_;
     std::optional<vibe::abr::EncoderReconfigureDirective> pending_directive_;
     std::optional<VibeCReconfigureEvent> pending_session_reconfigure_;
-    std::atomic<uint8_t> pending_repair_ltr_slot_ {0xFFU};
 
     vibe::audio::HostUplinkMicSink uplink_mic_sink_ {};
     platf::privacy_curtain::HostPrivacyCurtainController privacy_curtain_ {};

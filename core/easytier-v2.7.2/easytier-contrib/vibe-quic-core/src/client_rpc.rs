@@ -191,7 +191,9 @@ impl VibeQuicClient {
         }
         experiments.begin(req, &resp);
         if resp.accepted { self.configure_video_queue(req.fps_x100); }
-        self.network_debug.begin(if resp.accepted && req.app_id != 0 { resp.session_id } else { 0 });
+        let session = if resp.accepted && req.app_id != 0 { resp.session_id } else { 0 };
+        self.ime_writes.begin(session);
+        self.network_debug.begin(session);
         self.timing.enable(resp.accepted && req.enable_wire_observability);
         self.performance_plan.store(if resp.accepted {
             let plan = crate::performance_options::plan(resp.performance_flags, resp.negotiated_codec,

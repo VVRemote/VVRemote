@@ -38,7 +38,8 @@ pub use crate::{
     vibe_client_send_uplink_mic, vibe_client_set_observability,
     vibe_server_authorize_ed25519, vibe_server_clear_authorized_ed25519,
     vibe_server_is_wire_observability_enabled, vibe_server_publish_presence,
-    vibe_server_set_observability, vibe_server_set_pin, vibe_server_start, vibe_server_stop,
+    vibe_server_set_observability, vibe_server_set_pin, vibe_server_start, vibe_server_start_desktop,
+    vibe_server_stop,
 };
 
 /// Toggles Windows host `WDA_EXCLUDEFROMCAPTURE` privacy curtain live (`NOTICE_SET_PRIVACY_CURTAIN = 7`).

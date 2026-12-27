@@ -57,6 +57,9 @@ describe('Mac host', () => {
     expect(screen.queryByText('vsp_allow_winlogon_secure_desktop')).toBeNull();
     fireEvent.change(search, {target:{value:'easytier_listener_port'}});
     expect(screen.getByText('easytier_listener_port')).toBeVisible();
+    fireEvent.change(search, {target:{value:'vsp_'}});
+    expect(screen.getByText('vsp_zero_tax_dynamic_fec')).toBeVisible();
+    expect(screen.queryByText('vsp_ltr_frame_repair')).toBeNull();
   });
 });
 
@@ -85,4 +88,7 @@ it('keeps Windows startup independent of stream permissions and removes the reti
   fireEvent.change(screen.getByRole('textbox'),{target:{value:'winlogon'}});
   expect(screen.queryByText('vsp_allow_winlogon_secure_desktop')).toBeNull();
   expect(screen.queryByText(/允许操作 UAC/)).toBeNull();
+  fireEvent.change(screen.getByRole('textbox'), {target: {value: 'vsp_'}});
+  expect(screen.getByText('vsp_zero_tax_dynamic_fec')).toBeVisible();
+  expect(screen.queryByText('vsp_ltr_frame_repair')).toBeNull();
 });

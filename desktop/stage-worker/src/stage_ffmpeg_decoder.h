@@ -44,6 +44,7 @@ namespace vibe::stage {
     bool full_range = false;
     uint32_t frame_id = 0;
     uint32_t decode_us = 0;
+    int64_t queue_us = -1;
     uint8_t track_id = 0;
     uint32_t width = 0;
     uint32_t height = 0;

@@ -303,8 +303,18 @@ async fn test_wrap02_hybrid_socket_drops_stale_tunnel_epoch_and_ctl01_and_4ms_pr
             &[&[0x00, 0x00, 0x00, 0x01, 0x65]],
         )
         .unwrap();
-    tokio::time::sleep(Duration::from_millis(35)).await;
-    assert_eq!(client.received_reassembled_frames.lock().unwrap().len(), 1);
+    // A complete compressed frame does not confirm a decoder reference.
+    // Pull it immediately, then simulate the decoder output on the same epoch.
+    let first = tokio::time::timeout(Duration::from_millis(35), async {
+        loop {
+            if let Some(frame) = client.pop_reassembled_video_frame() {
+                break frame;
+            }
+            tokio::time::sleep(Duration::from_millis(1)).await;
+        }
+    }).await.expect("initial reference did not arrive");
+    assert_eq!((first.track_id, first.frame_id), (0, 0));
+    assert!(client.video_stage(0, first.frame_id, crate::playback::DECODED, 1_000).is_some());
 
     server
         .send_video_frame_packetized(0, 2, VIDEO_FLAG_END_OF_FRAME, false, None, 0, None, &[], &[&[0x41, 0x99]])

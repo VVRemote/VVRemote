@@ -158,6 +158,11 @@ int main() {
     VIBE_STAGE_CHECK(captured_len == annex_b.size());
     VIBE_STAGE_CHECK(captured_hdr_kind == SidebandHdrKind::Hdr10PlusItuT35);
     VIBE_STAGE_CHECK(captured_cll == 1000U && captured_dyn_len == hdr10plus_itu.size());
+    const auto submitted = transport.zero_copy_frames_submitted();
+    transport.set_video_sinks({}, {});
+    VIBE_STAGE_CHECK(transport.ingest_reassembled_frame_zero_copy(
+      0U, 43U, VSP_VIDEO_FLAG_LTR_MARK, 0, wire_frame) == VIBE_ERR_EINVAL);
+    VIBE_STAGE_CHECK(transport.zero_copy_frames_submitted() == submitted);
 
     const auto vui = VspStreamTransport::compute_zero_reorder_sps_vui(2U);
     VIBE_STAGE_CHECK(vui.num_reorder_frames == 0U && vui.max_dec_frame_buffering >= 2U);

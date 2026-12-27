@@ -43,7 +43,6 @@ namespace config {
     int vsp_quic_port = static_cast<int>(vibe::policy::kDefaultVspQuicUdpPort);
     std::string vsp_authorized_keys;
     bool vsp_zero_tax_dynamic_fec = vibe::policy::kDefaultVspZeroTaxDynamicFec;
-    bool vsp_ltr_frame_repair = vibe::policy::kDefaultVspLtrFrameRepair;
     bool vsp_dynamic_hdr_sideband = vibe::policy::kDefaultVspDynamicHdrSideband;
     bool vsp_npu_mv_assist = vibe::policy::kDefaultVspNpuMvAssist;
     bool vsp_duplex_mic_aec = vibe::policy::kDefaultVspDuplexMicAec;

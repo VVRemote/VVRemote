@@ -451,7 +451,8 @@ int main() {
   auto start = t + 1s;
   CHECK(cadence.select(start, 1000, false) == Action::Refresh);
   cadence.encoded(start, 4100, 5200);
-  cadence.submitted(true);
+  cadence.submitted_video(start, Action::Refresh, 400000);
+  cadence.confirm_detail();
   for (int tick = 1; tick <= 1000; ++tick) {
     CHECK(cadence.select(start + 10ms * tick, 0, false) == Action::Unchanged);
   }
@@ -459,16 +460,16 @@ int main() {
   start += 11s;
   CHECK(cadence.select(start, 1, false) == Action::Send);
   cadence.encoded(start, 4100, 5300);
-  cadence.submitted(false);
+  cadence.submitted_video(start, Action::Send, 5000);
   CHECK(cadence.select(start + 6ms, 1, false) == Action::Coalesce);
   CHECK(cadence.select(start + 40ms, 0, false) == Action::Coalesce);
   CHECK(cadence.select(start + 52ms, 0, false) == Action::Send); // flush last edit
   cadence.encoded(start + 52ms, 4100, 5300);
-  cadence.submitted(false);
+  cadence.submitted_video(start + 52ms, Action::Send, 4000);
   CHECK(cadence.select(start + 54ms, 800, false) == Action::Send); // immediate motion
-  cadence.submitted(false);
-  CHECK(cadence.select(start + 500ms, 0, false) == Action::Settle);
-  cadence.submitted(true);
+  cadence.submitted_video(start + 54ms, Action::Send, 70000);
+  CHECK(cadence.select(start + 500ms, 0, false) == Action::Refine);
+  cadence.submitted_video(start + 500ms, Action::Refine, 1000);
   CHECK(cadence.select(start + 510ms, 0, false) == Action::Unchanged);
   CHECK(cadence.select(start + 520ms, 0, true) == Action::Refresh); // reconfigure
 
@@ -480,7 +481,7 @@ int main() {
       const auto a = desk.select(now, 3, false);
       if (a == Action::Send || a == Action::Refresh) {
         desk.encoded(now, cost, cost + 500);
-        desk.submitted(a == Action::Refresh);
+        desk.submitted_video(now, a, 4000);
         ++emitted;
       }
     }
@@ -493,7 +494,8 @@ int main() {
     CHECK(reused.select(start, 1000, true) == Action::Refresh);
     reused.encoded(start, UINT64_MAX, 4200);
     CHECK(reused.cost_us() == 4200);
-    reused.submitted(true);
+    reused.submitted_video(start, Action::Refresh, 80000);
+    reused.confirm_detail();
     CHECK(reused.may_coalesce(start + 8ms));
     CHECK(reused.select(start + 8ms, 1, false) == Action::Coalesce);
     CHECK(reused.select(start + 60ms, 1, false) == Action::Send);
@@ -505,7 +507,7 @@ int main() {
     for (auto area : {1U,3U,4U,16U,149U}) {
       DesktopCadence timeline;
       CHECK(timeline.select(start,1000,true)==Action::Refresh);
-      timeline.submitted(true);
+      timeline.submitted_video(start, Action::Refresh, 80000);
       unsigned sent=0;
       const auto step=std::chrono::microseconds(1'000'000/hz);
       for (unsigned i=1; i<=hz*6; ++i) {
@@ -513,15 +515,24 @@ int main() {
         auto a=timeline.select(now,area,false,area<4);
         if(a==Action::Send) {
           timeline.encoded(now,4200,5000);
-          timeline.submitted(false);
+          timeline.submitted_video(now, a, 20000);
           ++sent;
         }
       }
       CHECK(sent>=hz*6-2);
       CHECK(timeline.select(start+6100ms,0,false,true)==Action::Unchanged);
-      CHECK(timeline.select(start+6400ms,0,false,false)==Action::Settle);
-      timeline.submitted(true);
+      auto tail = timeline.select(start+6400ms,0,false,false);
+      CHECK(tail == (area >= 16 ? Action::Refine : Action::Settle));
+      timeline.encoded(start+6400ms, 4200, 5000);
+      timeline.submitted_video(start+6400ms, tail, 400);
       CHECK(timeline.select(start+6450ms,0,false)==Action::Unchanged);
+      if (tail == Action::Refine) {
+        CHECK(!timeline.idle());
+        CHECK(timeline.select(start+6455ms,0,false)==Action::Refine);
+        timeline.encoded(start+6455ms, 4200, 5000);
+        timeline.submitted_video(start+6455ms, Action::Refine, 300);
+        CHECK(timeline.select(start+6460ms,0,false)==Action::Unchanged);
+      }
       CHECK(timeline.idle());
       CHECK(timeline.select(start+6500ms,1,false)==Action::Send);
       CHECK(!timeline.motion());
@@ -530,16 +541,81 @@ int main() {
   {
     DesktopCadence inertia;
     CHECK(inertia.select(start,1000,true)==Action::Refresh);
-    inertia.submitted(true);
+    inertia.submitted_video(start, Action::Refresh, 80000);
     for (int i=1;i<=40;++i) {
       auto now = start + i*7ms;
       CHECK(inertia.select(now,2,false,i<=10)==Action::Send);
       inertia.encoded(now,4000,4700);
-      inertia.submitted(false);
+      inertia.submitted_video(now, Action::Send, 4000);
     }
     CHECK(inertia.select(start+290ms,0,false)==Action::Unchanged);
     CHECK(inertia.select(start+300ms,2,false)==Action::Coalesce);
     CHECK(inertia.select(start+340ms,0,false)==Action::Send);
+  }
+  {
+    DesktopCadence pan;
+    for (int i = 0; i <= 40; ++i) {
+      const auto now = start + 10ms*i;
+      const auto a = pan.select(now, 850, false);
+      CHECK(a == (i ? Action::Send : Action::Refresh));
+      pan.encoded(now, 4400, 4600);
+      pan.submitted_video(now, a, 80000);
+    }
+    // A successfully displayed cursor update must not settle the whole screen.
+    const auto end = start + 400ms;
+    CHECK(pan.select(end+100ms, 1, false) == Action::Send);
+    pan.submitted_patch();
+    pan.confirm_detail();
+    CHECK(pan.select(end+119ms, 0, false) == Action::Unchanged);
+    CHECK(pan.select(end+120ms, 0, false) == Action::Refine);
+    CHECK(pan.select(end+121ms, 0, true) == Action::Refresh);
+    // No accepted submission yet. Writer pressure must not spend the attempt.
+    CHECK(pan.select(end+130ms, 0, false) == Action::Refine);
+    const auto initial = pan;
+    for (bool blinking : {false, true}) {
+      auto run = initial;
+      unsigned count = 0;
+      auto previous = end;
+      for (int ms = 130; ms <= 5000; ms += 5) {
+        const auto now = end + ms*1ms;
+        const bool edit = blinking && ms < 1500 && ms % 20 == 10;
+        const auto a = run.select(now, edit, false);
+        if (a == Action::Refine) {
+          CHECK(now - previous >= 55ms);
+          CHECK(!run.motion());
+          run.encoded(now, 4400, 4600);
+          run.submitted_video(now, a, 60000);
+          previous = now;
+          ++count;
+        } else if (edit) {
+          CHECK(a == Action::Send || a == Action::Coalesce);
+          run.submitted_patch();
+          run.confirm_detail();
+        } else CHECK(a == Action::Unchanged);
+      }
+      CHECK(count == 12 && run.idle() && run.busy_permille().value() == 0);
+    }
+    pan.encoded(end+130ms, 4400, 4600);
+    pan.submitted_video(end+130ms, Action::Refine, 800);
+    CHECK(pan.select(end+131ms, 950, false) == Action::Send);
+    // A single, later nudge can still change most of a text document.
+    // At low rates small pictures run into the count cap before the byte cap.
+    DesktopCadence nudge;
+    CHECK(nudge.select(start, 1000, false) == Action::Refresh);
+    nudge.submitted_video(start, Action::Refresh, 100000);
+    CHECK(nudge.select(start+500ms, 0, false) == Action::Settle);
+    nudge.submitted_video(start+500ms, Action::Settle, 4000);
+    CHECK(nudge.select(start+1s, 0, false) == Action::Unchanged && nudge.idle());
+    CHECK(nudge.select(end+3s, 520, false) == Action::Send);
+    nudge.encoded(end+3s, 4000, 4600);
+    nudge.submitted_video(end+3s, Action::Send, 35000);
+    for (int i = 0; i < 24; ++i) {
+      const auto now = end+3120ms+i*50ms;
+      CHECK(nudge.select(now, 0, false) == Action::Refine);
+      nudge.encoded(now, 4000, 4600);
+      nudge.submitted_video(now, Action::Refine, 14500);
+    }
+    CHECK(nudge.select(end+4360ms,0,false) == Action::Unchanged && nudge.idle());
   }
   std::cout << "Frame deadlines, 20% reserve, sustained load, recovery and pacing passed\n";
 }

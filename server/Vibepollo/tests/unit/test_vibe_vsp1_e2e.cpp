@@ -185,7 +185,8 @@ int main() {
   }
 
   vibe::quic::VspServerRuntime server(cfg);
-  assert(server.start());
+  // This synthetic sender explicitly models an encoder with LTR slots.
+  assert(server.start(/*encoder_manages_ltr_slots=*/true));
   assert(server.host_ed25519_pubkey_hex() == first_boot_pubkey &&
          "Persisted PKCS#8 Ed25519 host identity MUST survive VspServerRuntime restart!");
   std::remove(tmp_id_file.c_str());
@@ -547,7 +548,7 @@ int main() {
 
     // 5D. Live QUIC E2E through VspHostCoordinator:
     auto &host_coord = vibe::coordinator::VspHostCoordinator::instance();
-    host_coord.configure_feature_flags(true, true, true, true);
+    host_coord.configure_feature_flags(true, true, true);
     assert(!host_coord.can_inject_winlogon_secure_desktop());
     vibe::quic::VspServerConfig c_cfg {};
     c_cfg.bind_address = "127.0.0.1:0";
@@ -634,18 +635,37 @@ int main() {
     assert(got_consumer_cb && observed_mic.mic_seq == 78 && observed_mic.bypass_host_software_aec);
 
     vibe::telemetry::HostFrameStageTimings st {420, 80, 1400, 35, true};
-    assert(host_coord.on_encoded_video_access_unit(0, 1, true, false, sample_nal, sizeof(sample_nal), &st) > 0);
+    assert(host_coord.on_encoded_video_access_unit(0, 29, true, false, sample_nal, sizeof(sample_nal), &st) > 0);
     uint8_t wake_tid = 0, wake_flags = 0;
     uint32_t wake_fid = 0;
     int8_t wake_ltr = -1;
     uint8_t wake_buf[64] {};
-    std::ptrdiff_t wake_len = 0;
-    for (int iter = 0; iter < 40 && wake_len <= 0; ++iter) {
-      wake_len = vibe_client_pop_video_frame(sess2, &wake_tid, &wake_fid, &wake_flags, &wake_ltr, wake_buf, sizeof(wake_buf));
-      if (wake_len < 0 || (wake_len == 0 && vibe_client_wait_video(sess2, 5) < 0)) break;
-    }
-    assert(wake_len == static_cast<std::ptrdiff_t>(sizeof(sample_nal)));
+    const auto receive_desktop = [&](uint32_t expected) {
+      std::ptrdiff_t wake_len = 0;
+      for (int iter = 0; iter < 40 && wake_len <= 0; ++iter) {
+        wake_len = vibe_client_pop_video_frame(sess2, &wake_tid, &wake_fid, &wake_flags, &wake_ltr, wake_buf, sizeof(wake_buf));
+        if (wake_len < 0 || (wake_len == 0 && vibe_client_wait_video(sess2, 5) < 0)) break;
+      }
+      assert(wake_len == static_cast<std::ptrdiff_t>(sizeof(sample_nal)));
+      assert(wake_fid == expected && wake_ltr == -1);
+      assert((wake_flags & (VSP_VIDEO_FLAG_LTR_MARK | VSP_VIDEO_FLAG_LTR_REPAIR)) == 0U);
+    };
+    receive_desktop(29);
+    assert((wake_flags & VSP_VIDEO_FLAG_KEYFRAME) != 0U);
     assert((wake_flags & VSP_VIDEO_FLAG_DESKTOP_IDLE_WAKE) != 0U);
+    // Neither the old periodic mark interval nor reference invalidation is LTR.
+    assert(host_coord.on_encoded_video_access_unit(0, 30, false, true, sample_nal, sizeof(sample_nal), &st) > 0);
+    receive_desktop(30);
+    assert((wake_flags & VSP_VIDEO_FLAG_KEYFRAME) == 0U);
+    const auto runtime = host_coord.current_runtime();
+    assert(runtime);
+    assert(runtime->send_video_frame_packetized_ex(
+      0, 31, VSP_VIDEO_FLAG_END_OF_FRAME | VSP_VIDEO_FLAG_LTR_REPAIR, 0, 0, 0,
+      sample_nal, sizeof(sample_nal), &st) < 0);
+    assert(runtime->send_video_frame_packetized_ex(
+      0, 31, VSP_VIDEO_FLAG_END_OF_FRAME | VSP_VIDEO_FLAG_LTR_MARK, std::nullopt, 0, 0,
+      sample_nal, sizeof(sample_nal), &st) > 0);
+    receive_desktop(31);
 
     vibe_client_close(sess2);
     host_coord.uplink_mic_sink().set_frame_consumer({});
@@ -754,7 +774,7 @@ int main() {
 
     auto &host_coord = vibe::coordinator::VspHostCoordinator::instance();
     host_coord.configure_gateway_port_mapper(true, 3600U);
-    host_coord.configure_feature_flags(true, true, true, true);
+    host_coord.configure_feature_flags(true, true, true);
     host_coord.configure_privacy_and_vdd_policy(true /*curtain*/, 300U /*grace_sec*/, true /*auto_mute*/);
 
     uint32_t live_vdd_acquires = 0, live_vdd_rebinds = 0, live_vdd_releases = 0;
@@ -925,7 +945,7 @@ int main() {
     host_coord.vdd_lifecycle().set_driver_hooks({});
     host_coord.configure_gateway_port_mapper(false);
     host_coord.configure_privacy_and_vdd_policy(false, 300U, true);
-    host_coord.configure_feature_flags(true, true, true, true);
+    host_coord.configure_feature_flags(true, true, true);
     host_coord.stop();
   }
 

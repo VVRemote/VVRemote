@@ -38,6 +38,7 @@ namespace vibe::stage {
     // A borrowed reference; the decoder takes a ref for asynchronous use.
     AVBufferRef *buffer = nullptr;
     uint64_t performance_plan = 0;
+    uint64_t client_handle = 0; // Owner of the packet, including delayed decoder output.
   };
 
   enum class SidebandHdrKind : uint8_t {

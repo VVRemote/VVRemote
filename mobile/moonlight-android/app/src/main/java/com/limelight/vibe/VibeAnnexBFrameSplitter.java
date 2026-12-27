@@ -54,7 +54,8 @@ public final class VibeAnnexBFrameSplitter {
     @NonNull
     public VibeVideoReceiveLoop.FrameSink asFrameSink(@NonNull final VideoDecoderRenderer renderer) {
         return (trackId, frameId, flags, ltrSlot, payload, length) ->
-                submitAccessUnit(renderer, frameId, flags, payload, length);
+                trackId == 0 ? submitAccessUnit(renderer, frameId, flags, payload, length)
+                             : MoonBridge.DR_NEED_IDR;
     }
 
     public int submitAccessUnit(

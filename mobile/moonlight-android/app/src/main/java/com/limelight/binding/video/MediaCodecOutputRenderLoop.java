@@ -412,7 +412,7 @@ public final class MediaCodecOutputRenderLoop {
                     while (outIndex >= 0) {
                         readyBatch[count++] = outIndex;
                         r.numFramesOut++;
-                        VspOutputTracker.decoded(r, outIndex, info.presentationTimeUs);
+                        VspOutputTracker.decoded(r, outIndex, info);
                         if (count == readyBatch.length ||
                                 (info.flags & MediaCodec.BUFFER_FLAG_END_OF_STREAM) != 0) break;
                         outIndex = decoder.dequeueOutputBuffer(info, 0);

@@ -29,6 +29,13 @@ def extract_function(source: str, signature: str) -> str:
 
 
 HARNESS_CPP = r'''
+#if defined(__MINGW32__)
+// Prime the MinGW standard library before selecting the portable Win32 test doubles.
+#define _USE_MATH_DEFINES
+#include <bits/stdc++.h>
+#undef _WIN32
+#undef WIN32
+#endif
 #include <cassert>
 #include <iostream>
 #include <thread>
@@ -455,7 +462,7 @@ int main() {
   // Verify VspHostCoordinator auto-wired uplink mic sink ("VM" 164B mu-law) & DesktopIdleGate input-wake flag:
   {
     auto &coord = vibe::coordinator::VspHostCoordinator::instance();
-    coord.configure_feature_flags(false, false, true, true);
+    coord.configure_feature_flags(false, true, true);
     vibe::quic::VspServerConfig scfg {};
     scfg.bind_address = "127.0.0.1:47999";
     assert(coord.start_or_reload(true, scfg, {}, false));
@@ -481,10 +488,10 @@ int main() {
 
     const uint8_t dummy_nal[8] = {0, 0, 0, 1, 0x26, 1, 2, 3};
     assert(coord.on_encoded_video_access_unit(0, 30, true, false, dummy_nal, sizeof(dummy_nal)) > 0);
-    // Because ltr_frame_repair == false and idle wake occurred:
+    // An idle wake does not create a long-term hardware reference.
     assert((g_last_sent_frame_flags & VSP_VIDEO_FLAG_LTR_MARK) == 0U);
     assert((g_last_sent_frame_flags & VSP_VIDEO_FLAG_DESKTOP_IDLE_WAKE) != 0U);
-    coord.configure_feature_flags(true, true, true, true);
+    coord.configure_feature_flags(true, true, true);
     coord.stop();
   }
   // === 6. Phase-2 Synchronized C-ABI: Gamepad, 3-Tier Reconfigure, `input rights` Gate & Cursor Shape ===
@@ -533,7 +540,7 @@ int main() {
     g_mock_force_client_disconnected = false;
     g_mock_active_client_ed25519_hex = "fedcba9876543210fedcba9876543210fedcba9876543210fedcba9876543210";
     g_mock_active_client_perms = VSP_PERM_ALL_DEFAULT;
-    coord.configure_feature_flags(true, true, true, true);
+    coord.configure_feature_flags(true, true, true);
     assert(coord.start_or_reload(true, p2_cfg, {}, false));
     assert(g_authorized_key_perms_mock.size() == 2);
     assert(g_authorized_key_perms_mock[0] == VSP_PERM_ALL_DEFAULT);
@@ -594,7 +601,7 @@ int main() {
            g_pushed_cursors_mock[2].standard_kind == VSP_CURSOR_KIND_HIDDEN && !g_pushed_cursors_mock[2].visible);
 
     // 6E. Zero-Tax Dynamic FEC propagation & legacy RTP isolation across `VspHostCoordinator::step_once`:
-    coord.configure_feature_flags(true, true, true, true);
+    coord.configure_feature_flags(true, true, true);
     g_mock_active_client_ed25519_hex.clear();
     g_mock_active_client_perms = 0U;
     coord.step_once(150000ULL);
@@ -698,7 +705,8 @@ int main() {
       },
       [&](const vibe::vdd::SudoVdaClientIdentity &, bool) { ++vdd_releases; },
       [&](bool muted) { speaker_muted_hook = muted; },
-      [&]() { coord.privacy_curtain().fail_safe_dismiss_all(); }
+      [&]() { coord.privacy_curtain().fail_safe_dismiss_all(); },
+      {}
     });
 
     coord.configure_privacy_and_vdd_policy(true /*privacy_curtain_enabled*/, 300U /*grace_sec*/, true /*auto_mute*/);
@@ -870,7 +878,7 @@ int main() {
     g_mock_gateway_start_calls = 0;
     g_mock_mapped_wan_endpoint = "203.0.113.88:47999";
     coord.configure_gateway_port_mapper(true, 3600U);
-    coord.configure_feature_flags(true, true, true, true);
+    coord.configure_feature_flags(true, true, true);
 
     std::vector<std::pair<uint16_t, bool>> key_edges;
     std::vector<std::pair<uint8_t, bool>> mouse_btn_edges;
@@ -960,7 +968,7 @@ int main() {
     g_mock_last_client_ed25519_hex.clear();
     g_mock_active_client_perms = 0U;
     coord.configure_gateway_port_mapper(false);
-    coord.configure_feature_flags(true, true, true, true);
+    coord.configure_feature_flags(true, true, true);
     coord.stop();
   }
   std::cout << "[PASS] Round-4 & Round-5 Full Suite: Gateway Port-Mapper FFI, rc==0 Ed25519 Retention, Disconnect Race & Held-Input Auto-Release Verified!\n";
@@ -991,7 +999,7 @@ def main() -> None:
             [
                 args.compiler, "-std=c++23", "-O2", "-Wall", "-Wextra", "-Werror",
                 "-DVIBE_WITH_VSP_QUIC_FFI=1", "-DVIBE_VSP_COORDINATOR_STANDALONE_TEST=1",
-                f"-I{tmp_dir}", f"-I{ROOT}", f"-I{ROOT / 'src'}", "-pthread",
+                f"-I{tmp_dir}", f"-I{ROOT}", f"-iquote{ROOT / 'src'}", "-pthread",
                 str(harness_path), "-o", str(exe_path),
             ],
             check=True,

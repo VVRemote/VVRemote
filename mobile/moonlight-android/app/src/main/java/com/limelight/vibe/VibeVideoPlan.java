@@ -7,6 +7,7 @@ import com.limelight.binding.video.MediaCodecDecoderRenderer;
 import com.limelight.binding.video.VspDecoderOptions;
 import com.limelight.binding.video.VspGpuPresenter;
 import com.limelight.binding.video.VspFixedCenter;
+import com.limelight.nvstream.jni.MoonBridge;
 
 /** The negotiated codec is fixed for the session. Touch always uses the logical desktop. */
 public final class VibeVideoPlan {
@@ -91,8 +92,12 @@ public final class VibeVideoPlan {
         return new VibeVideoReceiveLoop.FrameSink() {
             @Override
             public int onVideoAccessUnit(int track, int id, int flags, int ltr, byte[] data, int length) {
-                if (track == 0 && length > 0) renderer.progress.received();
-                if (!receivedVideo && track == 0 && length > 0) receivedVideo = true;
+                // This renderer's nativeVideoStage reports only the primary track.
+                if (track != 0) return MoonBridge.DR_NEED_IDR;
+                if (length > 0) {
+                    renderer.progress.received();
+                    if (!receivedVideo) receivedVideo = true;
+                }
                 return parser.submitAccessUnit(renderer, id, flags, data, length);
             }
 

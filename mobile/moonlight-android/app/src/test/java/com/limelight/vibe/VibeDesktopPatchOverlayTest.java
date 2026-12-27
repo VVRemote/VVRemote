@@ -32,9 +32,7 @@ public class VibeDesktopPatchOverlayTest {
             return 16;
         });
         try {
-            VibeVideoReceiveLoop loop = new VibeVideoReceiveLoop((h, t, l, f) -> {
-                throw new AssertionError("unexpected LTR");
-            });
+            VibeVideoReceiveLoop loop = new VibeVideoReceiveLoop();
             assertEquals(2, loop.drainAvailableFramesOnce(1, (t, f, flag, slot, data, length) -> {
                 throw new AssertionError("patch submitted as AVC");
             }, new VibeQuicNativeBridge.AdaptiveVideoFrameBuffer(), new int[4], 2));

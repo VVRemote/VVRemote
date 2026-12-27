@@ -125,7 +125,6 @@ namespace vibe::policy {
 
   inline constexpr bool kDefaultVspQuicEnabled = true;
   inline constexpr bool kDefaultVspZeroTaxDynamicFec = true;
-  inline constexpr bool kDefaultVspLtrFrameRepair = true;
   inline constexpr bool kDefaultVspDynamicHdrSideband = true;
   inline constexpr bool kDefaultVspNpuMvAssist = false;
   inline constexpr bool kDefaultVspDuplexMicAec = true;
@@ -147,7 +146,6 @@ namespace vibe::policy {
   inline constexpr int kMinObservabilityInterval = 1;
   inline constexpr int kMaxObservabilityInterval = 120;
 
-  inline constexpr uint32_t kLtrPeriodicMarkStrideFrames = 30U;
   inline constexpr uint32_t kCoordinatorPumpSleepUs = 1500U;
 
   // ============================================================================

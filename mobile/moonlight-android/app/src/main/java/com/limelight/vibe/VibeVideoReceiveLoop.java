@@ -14,9 +14,8 @@ import java.util.concurrent.atomic.AtomicBoolean;
 /**
  * Dedicated {@code VSP_PRIMARY_STANDALONE} video receive loop draining reassembled VSP/1 v1.2
  * access units via {@link VibeQuicNativeBridge#popVideoFrameAdaptive} into a
- * {@link FrameSink} (or {@link VideoDecoderRenderer}) and confirming hardware-decoded LTR slots
- * back to the VSP/1 reassembler/GCC engine via
- * {@link VibeQuicNativeBridge#confirmHardwareLtrDecoded}.
+ * {@link FrameSink} (or {@link VideoDecoderRenderer}). DR_OK only means the input was
+ * accepted. The native dependency gate confirms LTR marks on PTS-matched decoder output.
  *
  * <p>Never started in {@code NV_PRIMARY_SIDECAR_ENHANCEMENT} mode (where {@code NvConnection} owns
  * {@code MediaCodecDecoderRenderer}), and releases {@code lifecycleLock} strictly before any
@@ -39,10 +38,6 @@ public final class VibeVideoReceiveLoop {
         default boolean onDesktopUpdate(long handle, int base, int serial, byte[] payload, int length) { return false; }
     }
 
-    public interface LtrDecodeConfirmer {
-        int confirmLtrDecoded(long clientHandle, int trackId, int ltrSlot, int frameId);
-    }
-
     public interface TransportEventsListener {
         default void onTransportStalled(long clientHandle) {}
         default void onTransportRecovered(long clientHandle) {}
@@ -56,8 +51,6 @@ public final class VibeVideoReceiveLoop {
 
     private final Object lifecycleLock = new Object();
     private final AtomicBoolean running = new AtomicBoolean(false);
-    @NonNull
-    private final LtrDecodeConfirmer ltrConfirmer;
 
     private volatile long activeClientHandle = 0L;
     @Nullable
@@ -79,14 +72,6 @@ public final class VibeVideoReceiveLoop {
     public boolean hasPatchTarget() { return patches != null; }
     @Nullable
     private volatile Thread workerThread = null;
-
-    public VibeVideoReceiveLoop() {
-        this(VibeQuicNativeBridge::confirmHardwareLtrDecoded);
-    }
-
-    public VibeVideoReceiveLoop(@NonNull LtrDecodeConfirmer ltrConfirmer) {
-        this.ltrConfirmer = ltrConfirmer;
-    }
 
     @NonNull
     public static FrameSink wrapDecoderRenderer(@NonNull final VideoDecoderRenderer renderer) {
@@ -188,9 +173,6 @@ public final class VibeVideoReceiveLoop {
                 VibeQuicNativeBridge.nativeRequestVideoRepair(clientHandle);
             }
             if (trackId == 0 && overlay != null && submitRc == MoonBridge.DR_OK) overlay.video(frameId);
-            if (submitRc == MoonBridge.DR_OK && ltrSlot >= 0) {
-                ltrConfirmer.confirmLtrDecoded(clientHandle, trackId, ltrSlot, frameId);
-            }
             drained++;
         }
         return drained;

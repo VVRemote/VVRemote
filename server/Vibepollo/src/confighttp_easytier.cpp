@@ -61,7 +61,6 @@ namespace confighttp {
       {"mapped_wan_endpoint", coord_status.mapped_wan_endpoint},
       {"client_connected", coord_status.client_connected},
       {"zero_tax_dynamic_fec", config::easytier_vsp.vsp_zero_tax_dynamic_fec},
-      {"ltr_frame_repair", config::easytier_vsp.vsp_ltr_frame_repair},
       {"dynamic_hdr_sideband", config::easytier_vsp.vsp_dynamic_hdr_sideband},
       {"npu_mv_assist", config::easytier_vsp.vsp_npu_mv_assist},
       {"duplex_mic_aec", config::easytier_vsp.vsp_duplex_mic_aec},

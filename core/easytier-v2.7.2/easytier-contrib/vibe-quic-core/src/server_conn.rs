@@ -288,7 +288,11 @@ impl VibeQuicServer {
         let dgram_conn = conn.clone();
         let dgram_state = state.clone();
         tokio::spawn(async move {
+            let mut last_primary_feedback = None;
             while let Ok(dgram) = dgram_conn.read_datagram().await {
+                if dgram_conn.close_reason().is_some() {
+                    break;
+                }
                 dgram_state.check_and_handle_remote_addr_migration(&dgram_conn);
                 if dgram.is_empty() {
                     continue;
@@ -363,10 +367,15 @@ impl VibeQuicServer {
                         }
                     }
                     DGRAM_TRANSPORT_FEEDBACK => {
-                        let dgram_len = dgram.len();
+                        let migration = dgram_state.pacing_handle.migration_generation();
                         if let Some(fb) = TransportFeedbackPacket::decode(dgram) {
-                            let path_valid =
-                                dgram_state.sync_migration_path_validation(&dgram_conn);
+                            // A closed connection may still have buffered datagrams.
+                            // Do not repopulate a successor's decoder progress.
+                            let owner = dgram_state.active_connection.read().unwrap();
+                            if owner.as_ref().is_none_or(|c| c.conn.stable_id() != dgram_conn.stable_id()) {
+                                break;
+                            }
+                            dgram_state.sync_migration_path_validation(&dgram_conn);
                             let (active_slots, cur_vbv, is_congested, is_fresh_post_mig_fb) = {
                                 let abr = *dgram_state.latest_abr.read().unwrap();
                                 let g = dgram_state.gcc.lock().unwrap();
@@ -380,16 +389,15 @@ impl VibeQuicServer {
                             if is_fresh_post_mig_fb {
                                 dgram_state
                                     .pacing_handle
-                                    .note_post_migration_feedback_confirmed();
-                            }
-                            if path_valid && is_fresh_post_mig_fb && dgram_len > 0 {
-                                dgram_state
-                                    .pacing_handle
-                                    .clear_migration_unvalidated_clamp();
+                                    .note_feedback_for_generation(migration);
                             }
                             let mut primary_block_opt = None;
                             fb.for_each_track_block(|blk| {
                                 if blk.track_id == 0 {
+                                    if last_primary_feedback.is_some_and(|prev| !seq_gt_u32(fb.feedback_seq, prev)) {
+                                        return;
+                                    }
+                                    last_primary_feedback = Some(fb.feedback_seq);
                                     primary_block_opt = Some(blk);
                                     if blk.has_decoded_frame() {
                                         let was_dec = dgram_state
@@ -489,6 +497,7 @@ impl VibeQuicServer {
                                 dgram_state.pacing_handle.set_pacing_burst_slack_x100(
                                     decision.pacing_burst_slack_x100,
                                 );
+                                drop(owner);
                                 dgram_state.publish_peer_feedback(
                                     dgram_conn.stable_id(), decision,
                                     gcc_fb.has_decoded_frame().then_some(gcc_fb.last_decoded_frame_id),

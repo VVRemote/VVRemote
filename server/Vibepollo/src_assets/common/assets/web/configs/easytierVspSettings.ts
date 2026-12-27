@@ -108,10 +108,6 @@ export const vspProtocolGroup: SettingsGroup = {
       recommended: true,
       visibleWhen: { key: 'vsp_quic_enabled', equals: true },
     }),
-    boolField('vsp_ltr_frame_repair', {
-      recommended: true,
-      visibleWhen: { key: 'vsp_quic_enabled', equals: true },
-    }),
     boolField('vsp_dynamic_hdr_sideband', {
       visibleWhen: { key: 'vsp_quic_enabled', equals: true },
     }),
@@ -167,7 +163,6 @@ export const easytierVspDefaults: Record<string, unknown> = {
   vsp_quic_port: DEFAULT_VSP_QUIC_PORT,
   vsp_authorized_keys: '',
   vsp_zero_tax_dynamic_fec: true,
-  vsp_ltr_frame_repair: true,
   vsp_dynamic_hdr_sideband: true,
   vsp_npu_mv_assist: false,
   vsp_duplex_mic_aec: true,

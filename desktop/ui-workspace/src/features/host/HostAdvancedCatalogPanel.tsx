@@ -15,7 +15,7 @@ import { useWorkbenchStore } from '@/store/useWorkbenchStore';
 // Filter the source of both the category list and search results to settings
 // that the Mac host actually consumes.
 const macHostKeys = new Set([
-  'max_bitrate', 'stream_audio', 'vsp_quic_port', 'vsp_zero_tax_dynamic_fec', 'vsp_ltr_frame_repair',
+  'max_bitrate', 'stream_audio', 'vsp_quic_port', 'vsp_zero_tax_dynamic_fec',
   'easytier_enabled', 'easytier_network_name', 'easytier_listener_port', 'easytier_peers', 'sunshine_name',
 ]);
 

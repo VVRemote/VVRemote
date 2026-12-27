@@ -56,7 +56,7 @@ ptrdiff_t vv_pop_video(uint64_t client, uint8_t *bytes, size_t capacity, VVVideo
     if (!unit) return VIBE_ERR_EINVAL;
     uint8_t flags = 0;
     const auto size = vibe_client_pop_video_frame(
-        client, &unit->track, &unit->id, &flags, &unit->slot, bytes, capacity);
+        client, &unit->track, &unit->id, &flags, nullptr, bytes, capacity);
     unit->keyframe = flags & VSP_VIDEO_FLAG_KEYFRAME;
     return size;
 }
@@ -72,10 +72,6 @@ ptrdiff_t vv_pop_audio(uint64_t client, uint8_t *bytes, size_t capacity, uint16_
 
 void vv_video_stage(uint64_t client, uint32_t frame, uint8_t phase, uint32_t duration_us) {
     (void)vibe_client_video_stage(client, 0, frame, phase, duration_us);
-}
-
-void vv_ltr_decoded(uint64_t client, uint32_t frame, uint8_t slot) {
-    (void)vibe_client_confirm_ltr_decoded(client, 0, slot, frame);
 }
 
 void vv_repair(uint64_t client) { (void)vibe_client_request_video_repair(client); }

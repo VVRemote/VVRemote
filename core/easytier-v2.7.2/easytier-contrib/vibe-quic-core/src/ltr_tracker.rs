@@ -6,6 +6,9 @@ use serde::{Deserialize, Serialize};
 
 use crate::seq_arith::seq_ge_u32;
 
+#[cfg(test)]
+mod tests;
+
 pub const MAX_LTR_SLOTS: usize = 4;
 pub const DEFAULT_LTR_SLOTS: u8 = 2;
 
@@ -184,8 +187,8 @@ impl LtrSlotTracker {
         slot
     }
 
-    /// Applies an authoritative client LTR state report including the `bits[3:2]` `valid_slots_low2`
-    /// DPB bitmask so surviving secondary confirmed slots (`slot 0` or `slot 1`) remain retained!
+    /// The mask may retain or revoke an existing confirmation. Only the
+    /// explicit (slot, frame_id) pair identifies a new decoded reference.
     pub fn apply_authoritative_client_ltr_state_with_mask(
         &mut self,
         has_acked_ltr: bool,
@@ -197,15 +200,11 @@ impl LtrSlotTracker {
             self.clear_acked_slot();
             return;
         }
-        let eff_low2 = (valid_slots_low2 & 0x03) | if slot < 2 { 1u8 << slot } else { 0 };
+        // The peer may still hold the previous frame after an overwrite
+        // was lost. A set bit carries no frame ID for that secondary slot.
         for s in 0..2usize.min(self.active_slots as usize) {
-            if (eff_low2 & (1u8 << s)) == 0 {
+            if valid_slots_low2 & (1u8 << s) == 0 {
                 self.confirmed_slot_frame[s] = None;
-            } else if self.confirmed_slot_frame[s].is_none()
-                && s != (slot as usize)
-                && let Some(emitted_fid) = self.emitted_slot_frame[s]
-            {
-                self.confirmed_slot_frame[s] = Some(emitted_fid);
             }
         }
         if self.emitted_slot_frame[slot as usize] == Some(frame_id) {

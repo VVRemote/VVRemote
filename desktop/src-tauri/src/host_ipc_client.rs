@@ -175,7 +175,6 @@ impl Default for OfflineHostShadowState {
                 "vsp_quic_enabled": true,
                 "vsp_quic_port": DEFAULT_VSP_QUIC_PORT,
                 "vsp_zero_tax_dynamic_fec": true,
-                "vsp_ltr_frame_repair": true,
                 "vsp_dynamic_hdr_sideband": true,
                 "vsp_npu_mv_assist": false,
                 "vsp_duplex_mic_aec": true,

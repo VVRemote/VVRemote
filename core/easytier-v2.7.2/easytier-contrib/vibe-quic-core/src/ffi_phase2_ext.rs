@@ -14,7 +14,7 @@ use crate::audio_duplex::{
 use crate::channels::{CursorShapeMessage, MAX_CURSOR_LRU_BYTES};
 use crate::ffi_server_io::VIBE_ERR_EINVAL;
 use crate::ffi_types::{VibeCReconfigureEvent, VibeCServerGamepadEvent};
-use crate::{ffi_block_on, ffi_catch, get_client, get_server};
+use crate::{ffi_catch, get_client, get_server};
 
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn vibe_server_pop_gamepad_event(
@@ -144,11 +144,9 @@ pub unsafe extern "C" fn vibe_server_push_cursor_shape(
             track_id: 0,
             position: None,
         };
-        if ffi_block_on(srv.push_cursor_shape(&msg)).is_ok() {
-            0
-        } else {
-            -1
-        }
+        let Some(owner) = srv.state.streaming_client() else { return -1; };
+        let session = owner.media_session_id.load(std::sync::atomic::Ordering::Acquire);
+        owner.enqueue_cursor(session, false, msg)
     })
 }
 

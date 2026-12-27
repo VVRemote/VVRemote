@@ -1,10 +1,12 @@
 //! Decoupled LTR State Accessors & Bounded `DGRAM_TRANSPORT_FEEDBACK (0x04)` Repair Builder
-//! for `VideoFrameReassembler` (`< 150` lines), keeping `reassembler.rs` well under 600 lines.
+//! for `VideoFrameReassembler`.
 
 use std::time::Instant;
 
+use crate::net_policy::VspMtuPolicy;
 use crate::protocol::{TrackDecodeFeedbackBlock, TransportFeedbackPacket};
 use crate::reassembler::VideoFrameReassembler;
+use crate::tw_arrival_tracker::TwSeqArrivalTracker;
 
 impl VideoFrameReassembler {
     /// Returns the most recently confirmed `(ltr_slot, frame_id)` pair on `track_id`, if any.
@@ -133,6 +135,22 @@ impl VideoFrameReassembler {
             samples: Vec::new(),
             extra_track_blocks: blocks[1..].to_vec(),
         })
+    }
+
+    /// Timer, reliable stream and datagram repairs share one media window.
+    /// A suppressed repair must leave both its sequence and its samples untouched.
+    pub(crate) fn take_repair_with_arrivals_at(
+        &mut self,
+        alloc_seq: impl FnOnce() -> u32,
+        now: Instant,
+        tracker: &std::sync::Mutex<TwSeqArrivalTracker>,
+        mtu: usize,
+    ) -> Option<TransportFeedbackPacket> {
+        let mut fb = self.take_repair_feedback_with_seq_at(alloc_seq, now)?;
+        let cap = VspMtuPolicy::compute_feedback_sample_cap(1 + fb.extra_track_blocks.len(), mtu);
+        (fb.received_packets_window, fb.lost_packets_window, fb.samples) =
+            tracker.lock().unwrap().drain_window_snapshot(cap);
+        Some(fb)
     }
 
     pub fn build_periodic_feedback_with_seq(

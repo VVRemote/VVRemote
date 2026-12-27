@@ -69,7 +69,7 @@ namespace vibe::stage {
     DecodedVideoSurface surface {};
     bool fresh_frame = false;
     uint32_t last_dur_us = 0;
-    struct InputTime { uint64_t start_us = 0; uint32_t id = 0; uint8_t track = 0; };
+    struct InputTime { uint64_t start_us = 0, client = 0; uint32_t id = 0; uint8_t track = 0; };
     std::array<InputTime, 64> inputs {};
     uint64_t decoded_count = 0;
     std::string label = "standby";
@@ -93,6 +93,7 @@ namespace vibe::stage {
 #endif
 
     void close() noexcept {
+      inputs = {};
       if (sws_ctx != nullptr) {
         sws_freeContext(sws_ctx);
         sws_ctx = nullptr;
@@ -492,10 +493,12 @@ namespace vibe::stage {
         impl_->open_decoder(target_codec, false)) send_rc = submit();
     if (send_rc < 0) return -1;
 
-    impl_->inputs[slice.frame_id % impl_->inputs.size()] = {t0, slice.frame_id, slice.track_id};
+    impl_->inputs[slice.frame_id % impl_->inputs.size()] = {t0, slice.client_handle, slice.frame_id, slice.track_id};
     bool matching_output = false;
     while (avcodec_receive_frame(impl_->codec_ctx, impl_->dec_frame) == 0) {
       const auto pts = impl_->dec_frame->pts;
+      // output_frame() can move the entire AVFrame into a retained GPU surface.
+      const bool intact = !(impl_->dec_frame->flags & AV_FRAME_FLAG_CORRUPT) && !impl_->dec_frame->decode_error_flags;
       if (!impl_->output_frame()) {
         av_frame_unref(impl_->dec_frame);
         return -1;
@@ -526,10 +529,19 @@ namespace vibe::stage {
       impl_->surface.frame_id = pts >= 0 ? static_cast<uint32_t>(pts) : slice.frame_id;
       auto &stamp = impl_->inputs[impl_->surface.frame_id % impl_->inputs.size()];
       impl_->surface.decode_us = 0;
-      if (pts >= 0 && stamp.start_us && stamp.id == pts) {
-        impl_->surface.track_id = stamp.track;
-        impl_->surface.decode_us = static_cast<uint32_t>(std::clamp<uint64_t>(
-            now_steady_us() - stamp.start_us, 1, UINT32_MAX));
+      impl_->surface.queue_us = -1;
+      if (pts >= 0 && stamp.start_us && stamp.id == pts && stamp.client == slice.client_handle) {
+        if (intact) {
+          impl_->surface.track_id = stamp.track;
+          impl_->surface.decode_us = static_cast<uint32_t>(std::clamp<uint64_t>(
+              now_steady_us() - stamp.start_us, 1, UINT32_MAX));
+#if defined(VIBE_WITH_VSP_QUIC_FFI)
+          // Report every decoded reference, even if a newer output from
+          // this receive loop replaces it before the next presentation.
+          if (stamp.client) impl_->surface.queue_us = vibe_client_video_stage(
+              stamp.client, stamp.track, stamp.id, 1, impl_->surface.decode_us);
+#endif
+        }
         stamp = {};
       }
       impl_->last_dur_us = impl_->surface.decode_us;

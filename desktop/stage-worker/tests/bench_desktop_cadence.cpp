@@ -20,7 +20,9 @@ namespace {
       encoder.encode_bgra_frame(scene.frame, au);
     }
     if (!au.is_keyframe) return 2;
-    cadence.submitted(true);
+    using Action = video::DesktopCadence::Action;
+    cadence.submitted_video(Clock::now(), Action::Refresh, au.annex_b_bytes.size());
+    cadence.confirm_detail();
     std::vector<uint32_t> work;
     work.reserve(seconds * requested);
     unsigned inputs = 0, outputs = 0, idrs = 0;
@@ -29,7 +31,6 @@ namespace {
     const auto start_us = scene.meter.read_us();
     const auto cpu = cpu_us();
     const auto begin = Clock::now();
-    using Action = video::DesktopCadence::Action;
     const bool unchanged = name == "idle" || name == "repaint" || name == "repaint_local";
     const bool local = name == "local" || name == "repaint_local";
     while (Clock::now() - begin < std::chrono::seconds(seconds)) {
@@ -69,7 +70,7 @@ namespace {
       if (!force) {
         bytes += au.annex_b_bytes.size();
         idrs += au.is_keyframe;
-        cadence.submitted(au.is_keyframe || action == Action::Settle);
+        cadence.submitted_video(deadline.start, action, au.annex_b_bytes.size());
       }
       budget.observe(deadline, end);
     }

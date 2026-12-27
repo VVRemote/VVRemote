@@ -25,9 +25,9 @@ impl VibeServerState {
         drop(owner);
         let mut gcc = self.gcc.lock().unwrap();
         let path = conn.stats().path;
-        let dec = gcc.observe_quic_path_stats(
+        let dec = gcc.observe_video_path(
             conn.rtt().as_micros() as u64, path.sent_packets, path.lost_packets,
-            path.congestion_events, now,
+            path.congestion_events, now, self.pacing_handle.effective_video_kbps(),
         );
         drop(gcc);
         self.pacing_handle.update_recommended_kbps(dec.recommended_encoder_bitrate_kbps);
@@ -77,9 +77,26 @@ pub(crate) struct RecoveryWindow {
     hold_until: u64,
     limited_until: u64,
     parity: u8,
+    last_overflow: Option<u64>,
+    retry_after: u64,
+    retry_rate: f64,
 }
 
 impl RecoveryWindow {
+    // A second queue overflow while probing the same link identifies a
+    // repeatable bottleneck. Keep the first rate of the burst, not the
+    // progressively reduced rates of its subsequent loss notifications.
+    pub fn note_overflow(&mut self, now: u64, rate: f64) {
+        if let Some(previous) = self.last_overflow {
+            let gap = now.saturating_sub(previous);
+            if (800_000..6_000_000).contains(&gap) {
+                self.retry_after = now.saturating_add(4_000_000);
+                self.retry_rate = rate * 0.70;
+            }
+        }
+        self.last_overflow = Some(now);
+    }
+
     pub fn observe(&mut self, now: u64, loss: f64, queued: bool) {
         if loss < 0.002 && !queued {
             return;
@@ -88,7 +105,10 @@ impl RecoveryWindow {
             self.limited_until = now.saturating_add(2_000_000);
         }
         self.hold_until = now.saturating_add(if queued { 600_000 } else { 350_000 });
-        self.parity = (4.0 + (loss * 165.0).ceil()).clamp(5.0, 14.0) as u8;
+        // A queue without loss should drain, not carry extra parity.
+        self.parity = if loss < 0.002 { 0 } else {
+            (4.0 + (loss * 165.0).ceil()).clamp(5.0, 14.0) as u8
+        };
     }
 
     pub fn protection(&self, now: u64) -> u8 {
@@ -97,6 +117,18 @@ impl RecoveryWindow {
 
     pub fn can_probe(&self, now: u64, elapsed: u64) -> bool {
         now >= self.hold_until && elapsed >= if now < self.limited_until { 180_000 } else { 40_000 }
+    }
+
+    // After a real bottleneck the fixed additive probe is large relative to
+    // a 1–4 Mbps stream. Bound growth by time, including across feedback paths.
+    pub fn probe_target(&self, now: u64, elapsed: u64, rate: f64, candidate: f64) -> f64 {
+        let candidate = if now < self.retry_after {
+            candidate.min(self.retry_rate.max(rate))
+        } else { candidate };
+        if self.limited_until == 0 || now >= self.limited_until.saturating_add(4_000_000) {
+            return candidate;
+        }
+        candidate.min(rate * (1.0 + elapsed.min(240_000) as f64 / 2_000_000.0))
     }
 }
 

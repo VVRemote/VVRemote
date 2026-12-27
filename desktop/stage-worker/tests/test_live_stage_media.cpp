@@ -268,6 +268,8 @@ namespace {
     if (!s.decoder.has_new_frame()) return 4;
     const auto &surface = s.decoder.consume_latest_surface();
     if (surface.frame_id != 1 || surface.width != 1280 || surface.height != 720) return 5;
+    // PTS-matched output already reported DECODED before the first Present.
+    if (surface.queue_us < 0 || vibe_client_video_stage(cli, 0, 1, 1, 1) >= 0) return 78;
     const SDL_Rect dst {0,0,1280,720};
     if (output.draw(s.decoder, &surface, true, dst) != stage::StageVideoOutput::Result::Ready) return 6;
     auto now = video::FrameDeadline::Clock::now();

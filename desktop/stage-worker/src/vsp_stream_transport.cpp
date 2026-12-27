@@ -277,19 +277,13 @@ namespace vibe::stage {
       .ltr_slot = ltr_slot,
       .buffer = receive_buffer_,
       .performance_plan = plan_,
+      .client_handle = client_handle_,
     };
 
-    int sink_rc = 0;
-    if (packet_sink_) {
-      sink_rc = packet_sink_(view);
-    }
-#if defined(VIBE_WITH_VSP_QUIC_FFI)
-    if (sink_rc == 0 && client_handle_ != 0U && ltr_slot >= 0) {
-      (void) vibe_client_confirm_ltr_decoded(
-        client_handle_, track_id, static_cast<uint8_t>(ltr_slot), frame_id
-      );
-    }
-#endif
+    // The sink may only enqueue input. Reference feedback follows the
+    // decoder's matching output PTS, never the return code of this call.
+    if (!packet_sink_) return VIBE_ERR_EINVAL;
+    const int sink_rc = packet_sink_(view);
     if (sink_rc == 0) {
       ++zero_copy_frames_submitted_;
     }

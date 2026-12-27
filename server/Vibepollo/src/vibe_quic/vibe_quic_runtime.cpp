@@ -74,7 +74,7 @@ namespace vibe::quic {
     return std::string(buf.data(), std::strlen(buf.data()));
   }
 
-  bool VspServerRuntime::start() {
+  bool VspServerRuntime::start(bool encoder_manages_ltr_slots) {
     std::unique_lock<std::shared_mutex> ulock(ffi_rw_mutex_);
     if (server_handle_.load(std::memory_order_relaxed) != 0) return true;
 
@@ -118,7 +118,8 @@ namespace vibe::quic {
 #endif
 
     uint16_t actual_port = 0;
-    const uint64_t srv = vibe_server_start(
+    const auto start_server = encoder_manages_ltr_slots ? vibe_server_start : vibe_server_start_desktop;
+    const uint64_t srv = start_server(
       cfg_.bind_address.c_str(), identity_handle_, cfg_.host_name.c_str(), &actual_port
     );
     if (srv == 0) {
@@ -542,8 +543,8 @@ namespace vibe::quic {
     if (prev_sync == 0 || stamp < prev_sync ||
         (stamp - prev_sync) >= policy::kEasyTierSnapshotSyncIntervalUs) {
       if (last_easytier_sync_us_.compare_exchange_strong(prev_sync, stamp, std::memory_order_relaxed)) {
-        const uint64_t pipe_h = vibe::easytier::EasyTierHostRuntime::instance().active_pipe_handle();
       #ifdef VIBE_WITH_EASYTIER_FFI
+        const uint64_t pipe_h = vibe::easytier::EasyTierHostRuntime::instance().active_pipe_handle();
         const uint64_t prev_pipe = bound_pipe_handle_.exchange(pipe_h, std::memory_order_acq_rel);
         if (pipe_h != prev_pipe) {
           easytier_pipe_bind_vsp_server(srv, pipe_h);
@@ -607,7 +608,7 @@ namespace vibe::quic {
 
   bool VspServerRuntime::start_gateway_port_mapper(uint16_t, uint32_t) noexcept { return false; }
   std::string VspServerRuntime::query_mapped_wan_endpoint() noexcept { return {}; }
-  bool VspServerRuntime::start() { return false; }
+  bool VspServerRuntime::start(bool) { return false; }
   void VspServerRuntime::stop() noexcept {
     server_handle_.store(0, std::memory_order_release);
     identity_handle_ = 0;

@@ -1212,8 +1212,6 @@
     "vsp_authorized_keys_desc": "每行一条客户端公钥记录（格式：vibe-ed25519 <64位十六进制公钥> [设备备注]），配置后类似 SSH/WireGuard 免 PIN 直接建立信任连接。",
     "vsp_zero_tax_dynamic_fec": "零带宽税动态自适应 RS-FEC",
     "vsp_zero_tax_dynamic_fec_desc": "在优质局域网或 0 丢包 P2P 链路上保持 0% 冗余带宽税；仅在非拥塞型无线随机丢包时动态按需注入纠错分片。",
-    "vsp_ltr_frame_repair": "4 槽位长期参考帧（LTR）定向 P 帧修复",
-    "vsp_ltr_frame_repair_desc": "突发丢包超限时仅参考客户端最近确认完好的 LTR 槽位编码紧凑单帧 VBV 修复 P 帧，彻底告别巨型 IDR 关键帧风暴。",
     "vsp_dynamic_hdr_sideband": "动态 HDR10+ / 杜比视界与超低延迟分片（Slice）边带",
     "vsp_dynamic_hdr_sideband_desc": "启用正交媒体能力目录协商，并通过零拷贝帧头 TLV 边带逐帧下发 SMPTE ST 2094-40 / RPU 动态元数据与 Slice 偏移索引。",
     "vsp_npu_mv_assist": "端侧 NPU 超分运动矢量（MV）与 QP 独立辅流下发",

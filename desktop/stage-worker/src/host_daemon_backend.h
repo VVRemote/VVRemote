@@ -645,7 +645,6 @@ namespace vibe::host_daemon {
         {"vsp_quic_enabled", true},
         {"vsp_quic_port", 47999},
         {"vsp_zero_tax_dynamic_fec", true},
-        {"vsp_ltr_frame_repair", true},
         {"vsp_dynamic_hdr_sideband", true},
         {"vsp_duplex_mic_aec", true},
         {"vsp_spatial_audio_objects", true},
@@ -876,7 +875,6 @@ namespace vibe::host_daemon {
 
       coord.configure_feature_flags(
         config_store_.value("vsp_zero_tax_dynamic_fec", true),
-        config_store_.value("vsp_ltr_frame_repair", true),
         config_store_.value("vsp_duplex_mic_aec", true),
         config_store_.value("vsp_spatial_audio_objects", true)
       );

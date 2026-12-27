@@ -4,17 +4,22 @@
 //! for repair rather than feeding an orphan prediction to the decoder.
 use crate::client::{DEFAULT_CLIENT_REASSEMBLED_QUEUE_CAP, VibeQuicClient};
 use crate::protocol::VIDEO_FLAG_KEYFRAME;
-use crate::reassembler::{ReassembledVideoFrame, VideoFrameReassembler};
+use crate::reassembler::{MAX_REORDER_HOLD_FRAMES, ReassembledVideoFrame, VideoFrameReassembler};
 use std::collections::VecDeque;
 use std::sync::atomic::{AtomicU32, AtomicU64, AtomicUsize, Ordering::*};
 use std::time::{Duration, Instant};
 
 type Queue = VecDeque<ReassembledVideoFrame>;
 
+// Moving held pictures into the ready queue must not increase its worst-case
+// compressed payload budget (one predecessor and a full reorder window).
+const MAX_READY_BYTES: usize =
+    (MAX_REORDER_HOLD_FRAMES + 1) * crate::dgram_video::MAX_STREAM_VIDEO_FRAME_BYTES as usize;
+
 pub(crate) struct QueueLimits {
     pub cap: AtomicUsize,
     pub depth: AtomicUsize,
-    pub burst: AtomicUsize,
+    burst: AtomicUsize,
     pub playback: std::sync::Mutex<crate::playback::Playback>,
     pub fps_x100: AtomicU32,
     pub received: AtomicU64,
@@ -50,8 +55,24 @@ impl QueueLimits {
         Duration::from_micros(u64::from(us.min(45_000)))
     }
 
+    // A single completed frame can unlock up to 32 held predictions. Only
+    // the predecessor counts against ordinary capacity. Never extend the
+    // lifetime, and retire one extra slot on each decoder pull.
+    pub(crate) fn note_release(&self, queued: usize, released: usize) {
+        let credit = self.burst.load(Relaxed);
+        let next = (credit.min(queued) + released.saturating_sub(1)).min(MAX_REORDER_HOLD_FRAMES);
+        if next != credit {
+            self.burst.store(next, Relaxed);
+        }
+    }
+
     fn stale(&self, q: &Queue, now: Instant) -> bool {
-        q.len() > self.cap.load(Acquire).max(self.burst.load(Acquire))
+        let cap = self.cap.load(Acquire);
+        let overflow = q.len() > cap && (cap != DEFAULT_CLIENT_REASSEMBLED_QUEUE_CAP
+            || q.len() > cap + self.burst.load(Relaxed)
+            || (q.len() > MAX_REORDER_HOLD_FRAMES + 1
+                && q.iter().map(|f| f.payload.len()).sum::<usize>() > MAX_READY_BYTES));
+        overflow
             || q.front()
                 .and_then(|f| f.queued_at)
                 .is_some_and(|start| now.saturating_duration_since(start) >= self.lifetime())
@@ -92,7 +113,9 @@ impl QueueLimits {
             }
             self.skipped.fetch_add((before - q.len()) as u64, Relaxed);
         }
-        if q.len() <= self.cap.load(Relaxed) { self.burst.store(0, Release); }
+        if q.is_empty() || self.cap.load(Relaxed) != DEFAULT_CLIENT_REASSEMBLED_QUEUE_CAP {
+            self.burst.store(0, Relaxed);
+        }
         self.depth.store(q.len(), Release);
         repair
     }
@@ -157,7 +180,10 @@ impl VibeQuicClient {
             });
         }
         let frame = q.pop_front().unwrap();
-        if q.len() <= self.video_limits.cap.load(Relaxed) { self.video_limits.burst.store(0, Release); }
+        let credit = self.video_limits.burst.load(Relaxed);
+        if credit > 0 {
+            self.video_limits.burst.store((credit - 1).min(q.len()), Relaxed);
+        }
         let now = Instant::now();
         self.video_limits.depth.store(q.len(), Release);
         drop(q);

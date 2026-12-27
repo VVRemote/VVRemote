@@ -118,7 +118,6 @@ namespace vibe::local_ipc {
           {"vsp_quic_enabled", config::easytier_vsp.vsp_quic_enabled},
           {"vsp_quic_port", config::easytier_vsp.vsp_quic_port},
           {"vsp_zero_tax_dynamic_fec", config::easytier_vsp.vsp_zero_tax_dynamic_fec},
-          {"vsp_ltr_frame_repair", config::easytier_vsp.vsp_ltr_frame_repair},
           {"vsp_dynamic_hdr_sideband", config::easytier_vsp.vsp_dynamic_hdr_sideband},
           {"vsp_npu_mv_assist", config::easytier_vsp.vsp_npu_mv_assist},
           {"vsp_duplex_mic_aec", config::easytier_vsp.vsp_duplex_mic_aec},
@@ -208,7 +207,6 @@ namespace vibe::local_ipc {
         auto &coord = coordinator::VspHostCoordinator::instance();
         coord.configure_feature_flags(
           config_store_.value("vsp_zero_tax_dynamic_fec", true),
-          config_store_.value("vsp_ltr_frame_repair", true),
           config_store_.value("vsp_duplex_mic_aec", true),
           config_store_.value("vsp_spatial_audio_objects", true)
         );

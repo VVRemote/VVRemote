@@ -90,7 +90,7 @@ pub unsafe extern "C" fn vibe_server_cursor_event(handle: u64, session: u64,
         if !valid(&m) { return -1; }
         // The event source already emits bitmap bytes only on a shape transition.
         // A receiver which disabled rendering must also be able to resume after an eviction.
-        if ffi_block_on(owner.cursor.send(&owner.conn, &m)).is_ok() { 0 } else { -1 }
+        owner.enqueue_cursor(session, true, m)
     })
 }
 

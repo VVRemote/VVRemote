@@ -17,6 +17,13 @@ namespace vibe::video {
     static constexpr unsigned local_target_percent = 8;
     static constexpr auto settle_after = std::chrono::milliseconds(350);
     static constexpr auto sample_window = std::chrono::milliseconds(500);
+    static constexpr auto motion_pause = std::chrono::milliseconds(120);
+    static constexpr unsigned max_refinements = 24;
+    static constexpr size_t refinement_bytes = 700 * 1024;
+    std::optional<Time> last_large_video_;
+    Time refine_due_ {};
+    unsigned refinements_left_ = 0, small_residuals_ = 0;
+    size_t residual_bytes_ = 0;
     Time last_change_ {};
     Time last_region_ {}, motion_until_ {}, gesture_until_ {};
     unsigned region_streak_ = 0;
@@ -29,7 +36,7 @@ namespace vibe::video {
     uint32_t cost_us_ = 0;
     uint32_t busy_permille_ = 0;
     uint64_t coalesced_ = 0;
-    bool pending_ = false;
+    uint32_t pending_area_ = 0;
     bool motion_ = false;
     bool idle_ = false;
     bool sampled_ = false;
@@ -37,11 +44,11 @@ namespace vibe::video {
     bool settled_ = false;
 
   public:
-    enum class Action { Unchanged, Coalesce, Send, Refresh, Settle };
+    enum class Action { Unchanged, Coalesce, Send, Refresh, Settle, Refine };
 
     [[nodiscard]] bool idle() const noexcept { return idle_; }
     [[nodiscard]] bool may_coalesce(Time now) const noexcept { return have_frame_ && now < local_due_; }
-    void discard_duplicate() noexcept { pending_ = false; motion_ = false; }
+    void discard_duplicate() noexcept { pending_area_ = 0; motion_ = false; }
     [[nodiscard]] bool motion() const noexcept { return motion_; }
     [[nodiscard]] uint32_t video_fps_x100() const noexcept { return video_fps_x100_; }
     [[nodiscard]] uint32_t patch_fps_x100() const noexcept { return patch_fps_x100_; }
@@ -68,7 +75,7 @@ namespace vibe::video {
       }
       if (changed_permille) {
         last_change_ = now;
-        pending_ = true;
+        pending_area_ = std::max(pending_area_, changed_permille);
         // A scroll inside a small window is often below 15% per frame.
         // Require repeated fresh changes, never a large bounding rectangle
         // containing two distant carets. Isolated edits keep the 8% target.
@@ -92,13 +99,21 @@ namespace vibe::video {
         idle_ = false;
       }
       if (recovery || !have_frame_) return Action::Refresh;
-      if (!pending_) {
+      // A caret or an acknowledged lossless rectangle cannot repair the
+      // surrounding video. Keep its deadline independent of last_change_.
+      if (refinements_left_ && pending_area_ < 4 && now >= refine_due_ && now >= local_due_) {
+        motion_ = false;
+        return Action::Refine;
+      }
+      if (!pending_area_) {
+        if (refinements_left_) return Action::Unchanged;
         if (now - last_change_ >= settle_after) {
           // A predictive refinement preserves high-frequency text detail.
           // Never replace a clear still image with a bitrate-starved IDR.
           if (!settled_) return Action::Settle;
           idle_ = true;
           motion_ = false;
+          local_due_ = {}; // The first edit after idle gets an immediate slot.
         }
         return Action::Unchanged;
       }
@@ -129,16 +144,44 @@ namespace vibe::video {
                    start < local_due_ ? start + period : local_due_ + period;
     }
 
-    // A displayed lossless update already contains the final pixels.
-    // This confirmation itself does not count as a newly delivered frame.
+    // Only the covered rectangles are final. The video base has its own schedule.
     void confirm_detail() noexcept { settled_ = true; }
 
-    void submitted(bool settled, bool patch = false) noexcept {
-      if (patch) ++sent_patches_;
-      else ++sent_video_;
+    void submitted_patch() noexcept {
+      ++sent_patches_;
+      pending_area_ = 0;
+      settled_ = false;
+    }
+
+    // Count only pictures accepted by the transport. A rapid series of
+    // substantial video changes can leave several frames' worth of residual
+    // detail. Reuse the existing 8% pacing target, with a hard stop even for
+    // encoders that pad every packet. Never request an IDR for refinement.
+    void submitted_video(Time now, Action action, size_t bytes) noexcept {
+      ++sent_video_;
+      if (pending_area_ >= 16) {
+        // Even one short scroll can displace text across the entire window.
+        if (have_frame_ && (pending_area_ >= motion_threshold_permille ||
+            (last_large_video_ && now - *last_large_video_ < motion_pause))) {
+          refinements_left_ = max_refinements;
+          small_residuals_ = 0;
+          residual_bytes_ = 0;
+        }
+        last_large_video_ = now;
+        refine_due_ = now + motion_pause;
+      } else if (refinements_left_) {
+        // Normal video updates after the pan also refine the underlying picture.
+        --refinements_left_;
+        small_residuals_ = bytes <= 2048 ? small_residuals_ + 1 : 0;
+        residual_bytes_ += bytes;
+        if (small_residuals_ >= 2 || residual_bytes_ >= refinement_bytes ||
+            now - *last_large_video_ >= std::chrono::milliseconds(1400))
+          refinements_left_ = 0;
+        refine_due_ = std::max(refine_due_, now + Us{std::max(32'000U, cost_us_ * 100 / local_target_percent)});
+      }
       have_frame_ = true;
-      pending_ = false;
-      settled_ = settled;
+      pending_area_ = 0;
+      settled_ = action == Action::Settle || action == Action::Refine;
     }
   };
 

@@ -214,6 +214,9 @@ async fn overload_refuses_tail_without_destroying_accepted_references() {
 async fn missing_reference_or_local_codec_rejection_requests_repair_without_a_new_session() {
     use crate::gcc::LossRecoveryAction;
     let (server, client, _, session) = connect().await;
+    // check_frames consumes the queue without a decoder. Opt into the
+    // synthetic decoder explicitly for this transport-only fixture.
+    client.set_auto_confirm_ltr(true);
     let normal = server.poll_abr_decision();
     assert_eq!(normal.recovery_action, LossRecoveryAction::None);
     for id in [10, 20] {

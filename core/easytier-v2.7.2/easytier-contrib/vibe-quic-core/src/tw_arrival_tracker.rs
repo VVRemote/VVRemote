@@ -1,22 +1,16 @@
-//! O(1) Zero-Heap `u128` Reorder-Tolerant Unified `(0x01 ∪ 0x02)` Transport Sequence (`tw_seq`)
-//! Arrival & Loss Window Tracker (`< 160` lines).
-//!
-//! ## Why Unified `(0x01 ∪ 0x02)` `tw_seq` Tracking Is Mandatory (`[P1-7]` & `[P1-2]`)
-//! - On the server (`server_media.rs`), **both** `DGRAM_VIDEO_SHARD (0x01)` and `DGRAM_AUDIO_FRAME (0x02)`
-//!   stamp microsecond `boot_mono` `send_ts_us` (`u64`) and increment the same atomic `state.tw_seq` (`u32`).
-//! - Tracking `0x01 ∪ 0x02` uniformly in an `O(1)` `u128` sliding bitmap with an `8`-packet reorder
-//!   horizon guarantees:
-//!   1. `200 pps` `0x02` Opus audio packets are NEVER miscounted as missing `0x01` video `tw_seq` gaps;
-//!   2. Minor `1..=7`-packet multi-queue NIC / Wi-Fi UDP reorderings are absorbed inside the `u128`
-//!      bitmap without inflating `lost_packets_window`;
-//!   3. Zero steady-state heap allocations on the datagram RX hot path (`[PacketArrivalSample; 48]` inline ring).
+//! Audio and video share one `MediaSequence`. Track actual holes separately
+//! from duplicate history so an old packet cannot heal another window's loss.
 
 use crate::net_policy::VspMtuPolicy;
 use crate::protocol::PacketArrivalSample;
 use crate::seq_arith::seq_gt_u32;
 
 const REORDER_HORIZON_PACKETS: u32 = 8;
+const REORDER_MASK: u128 = (1 << REORDER_HORIZON_PACKETS) - 1;
 const RING_CAP: usize = VspMtuPolicy::MAX_FEEDBACK_SAMPLES;
+
+#[cfg(test)]
+mod tests;
 
 #[derive(Debug, Clone)]
 pub struct TwSeqArrivalTracker {
@@ -30,11 +24,10 @@ pub struct TwSeqArrivalTracker {
     pub(crate) max_back: u32,
     /// Bit `0` = `max_tw_seq`, bit `k` = `max_tw_seq.wrapping_sub(k)` (`0 <= k < 128`).
     seen_bitmap_128: u128,
-    /// Highest bit index (`>= REORDER_HORIZON_PACKETS`) already accounted into `pending_lost`
-    /// before shifting out, preventing double-counting across incremental advances.
-    counted_frontier_seq: Option<u32>,
+    /// Same indexing as seen_bitmap_128, only positions skipped since the first arrival.
+    unreported_gaps: u128,
     pending_received: u16,
-    pending_lost: u16,
+    evicted_gaps: u16,
     samples_ring: [PacketArrivalSample; RING_CAP],
     ring_head: usize,
     ring_len: usize,
@@ -58,9 +51,9 @@ impl TwSeqArrivalTracker {
             beyond_window: 0,
             max_back: 0,
             seen_bitmap_128: 0,
-            counted_frontier_seq: None,
+            unreported_gaps: 0,
             pending_received: 0,
-            pending_lost: 0,
+            evicted_gaps: 0,
             samples_ring: [PacketArrivalSample {
                 tw_seq: 0,
                 send_ts_us: 0,
@@ -87,7 +80,7 @@ impl TwSeqArrivalTracker {
         self.max_back = 0;
     }
 
-    /// Records an inbound `0x01` video shard or `0x02` audio frame in `O(1)` (`~4 ns`, 0 heap allocs).
+    /// Records an audio frame or video shard in constant time without allocation.
     #[inline]
     pub fn record_arrival(
         &mut self,
@@ -100,27 +93,31 @@ impl TwSeqArrivalTracker {
             None => {
                 self.max_tw_seq = Some(tw_seq);
                 self.seen_bitmap_128 = 1u128;
-                self.counted_frontier_seq = Some(tw_seq);
                 true
             }
             Some(cur_max) if seq_gt_u32(tw_seq, cur_max) => {
                 let delta = tw_seq.wrapping_sub(cur_max);
-                if delta >= 128 {
-                    // Large jump (> 128 packets): count unreceived slots in old bitmap beyond horizon + gap,
-                    // capped conservatively at 128 per burst so path resets don't overflow `u16`.
-                    let missing_in_old =
-                        (self.seen_bitmap_128 | !((1u128 << 64) - 1)).count_zeros() as u16;
-                    let gap_loss = (delta.saturating_sub(1).min(128) as u16)
-                        .saturating_add(missing_in_old)
-                        .min(256);
-                    self.pending_lost = self.pending_lost.saturating_add(gap_loss);
+                // Count holes shifted out of history before advancing the window.
+                let evicted = if delta == 1 {
+                    let old = (self.unreported_gaps >> 127) as u16;
+                    self.seen_bitmap_128 = (self.seen_bitmap_128 << 1) | 1;
+                    self.unreported_gaps <<= 1;
+                    old
+                } else if delta >= 128 {
+                    // Retain the nearest 127 gaps and cap each jump at 128
+                    // new losses, including the one just beyond the bitmap.
+                    let old = self.unreported_gaps.count_ones() as u16;
                     self.seen_bitmap_128 = 1u128;
-                    self.counted_frontier_seq = Some(tw_seq);
+                    self.unreported_gaps = !1u128;
+                    old + (delta > 128) as u16
                 } else {
+                    let old = (self.unreported_gaps >> (128 - delta)).count_ones() as u16;
                     self.seen_bitmap_128 = (self.seen_bitmap_128 << delta) | 1u128;
-                }
+                    self.unreported_gaps = (self.unreported_gaps << delta) | ((1u128 << delta) - 2);
+                    old
+                };
+                self.evicted_gaps = self.evicted_gaps.saturating_add(evicted);
                 self.max_tw_seq = Some(tw_seq);
-                self.advance_matured_loss_frontier(tw_seq);
                 true
             }
             Some(cur_max) => {
@@ -131,10 +128,7 @@ impl TwSeqArrivalTracker {
                         self.seen_bitmap_128 |= mask;
                         self.reordered = self.reordered.saturating_add(1);
                         self.max_back = self.max_back.max(back);
-                        // Late arrival beyond the 8-packet reorder horizon heals 1 previously matured loss.
-                        if back > REORDER_HORIZON_PACKETS && self.pending_lost > 0 {
-                            self.pending_lost -= 1;
-                        }
+                        self.unreported_gaps &= !mask;
                         true
                     } else {
                         self.duplicates = self.duplicates.saturating_add(1);
@@ -172,23 +166,6 @@ impl TwSeqArrivalTracker {
     }
 
     #[inline]
-    fn advance_matured_loss_frontier(&mut self, cur_max: u32) {
-        let Some(mut frontier) = self.counted_frontier_seq else {
-            self.counted_frontier_seq = Some(cur_max);
-            return;
-        };
-        let mature_limit = cur_max.wrapping_sub(REORDER_HORIZON_PACKETS);
-        while seq_gt_u32(mature_limit, frontier) {
-            frontier = frontier.wrapping_add(1);
-            let back = cur_max.wrapping_sub(frontier);
-            if back < 128 && (self.seen_bitmap_128 & (1u128 << back)) == 0 {
-                self.pending_lost = self.pending_lost.saturating_add(1);
-            }
-        }
-        self.counted_frontier_seq = Some(frontier);
-    }
-
-    #[inline]
     pub fn pending_received_count(&self) -> u16 {
         self.pending_received
     }
@@ -196,7 +173,9 @@ impl TwSeqArrivalTracker {
     /// Drains `(received_packets_window, lost_packets_window, bounded_samples)` up to `max_samples`.
     pub fn drain_window_snapshot(&mut self, max_samples: usize) -> (u16, u16, Vec<PacketArrivalSample>) {
         let recv = std::mem::replace(&mut self.pending_received, 0);
-        let lost = std::mem::replace(&mut self.pending_lost, 0);
+        let matured = (self.unreported_gaps & !REORDER_MASK).count_ones() as u16;
+        let lost = std::mem::take(&mut self.evicted_gaps).saturating_add(matured);
+        self.unreported_gaps &= REORDER_MASK;
         let take_n = self.ring_len.min(max_samples.min(RING_CAP));
         let skip = self.ring_len.saturating_sub(take_n);
         let mut out = Vec::with_capacity(take_n);

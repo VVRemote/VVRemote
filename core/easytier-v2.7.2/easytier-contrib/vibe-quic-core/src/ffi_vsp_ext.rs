@@ -13,7 +13,7 @@ use crate::protocol::{
     POINTER_HAS_WHEEL_RX_RY, ReconfigureSessionRequest,
 };
 use crate::{
-    IDENTITIES, ffi_block_on, VibeCE2eDiagnostic, cstr_to_string, cstr_to_string_strict_utf8,
+    IDENTITIES, ffi_block_on, VibeCE2eDiagnostic, cstr_to_string,
     ffi_catch, get_client, get_server, string_to_c_ptr,
 };
 
@@ -609,6 +609,10 @@ pub unsafe extern "C" fn vibe_client_analyze_e2e_frame(
     })
 }
 
+/// 0 indicates ordered queue admission. Return -28 for backpressure and
+/// -1 for an invalid client, invalid text or a failed stream.
+/// # Safety
+/// A non-null pointer must refer to a live, NUL-terminated byte string.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn vibe_client_send_ime_commit(
     client_handle: u64,
@@ -618,21 +622,22 @@ pub unsafe extern "C" fn vibe_client_send_ime_commit(
         let Some(c) = get_client(client_handle) else {
             return -1;
         };
-        let Some(text) = cstr_to_string_strict_utf8(utf8_text) else {
+        if utf8_text.is_null() { return -1; }
+        let text = unsafe { std::ffi::CStr::from_ptr(utf8_text) };
+        if text.to_bytes().len() > crate::protocol::MAX_CONTROL_FRAME_BYTES {
+            return crate::ffi_server_io::VIBE_ERR_ENOSPC;
+        }
+        let Ok(text) = text.to_str() else {
             return -1;
         };
         let msg = ImeTextMessage {
             action: VSP_IME_ACTION_COMMIT_UTF8,
-            text_utf8: text,
+            text_utf8: text.to_owned(),
             cursor_char_offset: 0,
             delete_before_chars: 0,
             track_id: 0,
         };
-        if ffi_block_on(c.send_ime_utf8(&msg)).is_ok() {
-            0
-        } else {
-            -1
-        }
+        c.enqueue_ime(msg)
     })
 }
 

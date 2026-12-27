@@ -2,6 +2,7 @@ package com.limelight.binding.video;
 
 import static org.junit.Assert.*;
 import android.app.Activity;
+import android.media.MediaCodec;
 import android.os.SystemClock;
 import com.limelight.vibe.VibeQuicNativeBridge;
 import java.util.Locale;
@@ -145,6 +146,31 @@ public class VspNetworkHudTest {
         tracker.input(96, 11);
         tracker.clear();
         assertEquals(-1L, tracker.match(96, 10));
+    }
+
+    @Test public void onlyMatchedDecoderPicturesCanAcknowledgeAnInput() {
+        VspOutputTracker tracker = new VspOutputTracker();
+        MediaCodec.BufferInfo info = new MediaCodec.BufferInfo();
+        tracker.input(1000, 11);
+        tracker.input(2000, 12);
+        tracker.input(3000, 13);
+        tracker.reject(2000);
+        info.set(0, 32, 1000, MediaCodec.BUFFER_FLAG_CODEC_CONFIG);
+        assertEquals(-1L, tracker.matchPicture(info, 1));
+        info.set(0, 0, 1000, MediaCodec.BUFFER_FLAG_END_OF_STREAM);
+        assertEquals(-1L, tracker.matchPicture(info, 1));
+        info.set(0, 32, 2000, 0);
+        assertEquals(-1L, tracker.matchPicture(info, 1));
+        info.set(0, 32, 1000, 0);
+        assertEquals(11L, tracker.matchPicture(info, 1));
+        assertEquals(-1L, tracker.matchPicture(info, 1));
+        assertEquals(11L, tracker.detach(1));
+        tracker.clear();
+        tracker.input(4000, 13);
+        info.set(0, 32, 3000, 0);
+        assertEquals(-1L, tracker.matchPicture(info, 1));
+        info.set(0, 32, 4000, 0);
+        assertEquals(13L, tracker.matchPicture(info, 1));
     }
 
     @Test public void gapsHandleWrapDuplicateAndReset() {

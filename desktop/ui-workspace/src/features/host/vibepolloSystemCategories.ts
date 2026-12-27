@@ -168,13 +168,6 @@ export function getVibepolloSystemAndIoCategories(): DesktopSettingCategory[] {
             kind: 'boolean',
             keywords: tr('security.fecKeywords'),
           },
-          {
-            key: 'vsp_ltr_frame_repair',
-            label: tr('security.repair'),
-            description: tr('security.repairHint'),
-            kind: 'boolean',
-            keywords: tr('security.repairKeywords'),
-          },
         ],
       },
       {

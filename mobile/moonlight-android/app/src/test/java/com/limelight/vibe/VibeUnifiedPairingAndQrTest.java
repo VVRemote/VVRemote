@@ -286,6 +286,9 @@ public class VibeUnifiedPairingAndQrTest {
                 0, 0, 0, 1, 0x65, (byte) 0x88, (byte) 0x84, 0x21
         };
         VibeVideoReceiveLoop.FrameSink sink = VibeVideoReceiveLoop.wrapDecoderRenderer(fakeRenderer);
+        assertEquals(MoonBridge.DR_NEED_IDR,
+                sink.onVideoAccessUnit(1, 1, VibeProtocolConstants.VIDEO_FLAG_KEYFRAME, 0, fusedIdr, fusedIdr.length));
+        assertTrue(submittedTypes.isEmpty());
         int rc = sink.onVideoAccessUnit(0, 1, VibeProtocolConstants.VIDEO_FLAG_KEYFRAME, 0, fusedIdr, fusedIdr.length);
         assertEquals(MoonBridge.DR_OK, rc);
         assertEquals(3, submittedTypes.size());

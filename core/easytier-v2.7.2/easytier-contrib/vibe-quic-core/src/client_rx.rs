@@ -118,12 +118,7 @@ fn enqueue_ready_and_broadcast_anchor(
     let mut rg = rq.lock().unwrap();
     let now = Instant::now();
     limits.received.fetch_add(ready_frames.len() as u64, Ordering::Relaxed);
-    // Release a single repaired dependency run as a unit. Never grow
-    // the ordinary backlog, and always enforce the same age limit.
-    if ready_frames.len() > crate::client::DEFAULT_CLIENT_REASSEMBLED_QUEUE_CAP
-        && limits.cap.load(Ordering::Relaxed) == crate::client::DEFAULT_CLIENT_REASSEMBLED_QUEUE_CAP {
-        limits.burst.store(ready_frames.len().min(33), Ordering::Release);
-    }
+    limits.note_release(rg.len(), ready_frames.len());
     for mut frame in ready_frames {
         frame.queued_at = Some(now);
         if (frame.flags & (VIDEO_FLAG_KEYFRAME | VIDEO_FLAG_LTR_REPAIR)) != 0 {
@@ -141,6 +136,10 @@ fn enqueue_ready_and_broadcast_anchor(
     drop(rg);
     signal.notify();
 }
+
+#[cfg(test)]
+#[path = "tests_queue_recovery.rs"]
+mod tests_queue_recovery;
 
 pub(crate) fn spawn_client_rx_tasks(ctx: ClientRxContext) {
     let (anchor_tx_raw, _) = tokio::sync::watch::channel::<Option<(u8, u8, u32)>>(None);
@@ -176,6 +175,14 @@ pub(crate) fn spawn_client_rx_tasks(ctx: ClientRxContext) {
 
     tokio::spawn(async move {
         let mut aux_reasm = VideoAuxReassembler::new();
+        // The dependency gate serializes these sends with output feedback.
+        let send_repair = |reasm: &mut VideoFrameReassembler, now: Instant, mtu: usize| {
+            if let Some(fb) = reasm.take_repair_with_arrivals_at(
+                || fb_seq_rx.fetch_add(1, Ordering::AcqRel), now, &tw_tracker_rx, mtu,
+            ) {
+                let _ = rx_conn.send_datagram(fb.encode_bounded(mtu));
+            }
+        };
         loop {
             let maybe_expiry = reasm_shared.lock().unwrap().next_hold_expiry();
             let max_fb_dgram = rx_conn
@@ -220,21 +227,7 @@ pub(crate) fn spawn_client_rx_tasks(ctx: ClientRxContext) {
                                     &video_ready,
                                     &anchor_tx_dgram,
                                 );
-                                if let Some(mut fb) = reasm.take_repair_feedback_with_seq_at(
-                                    || fb_seq_rx.fetch_add(1, Ordering::AcqRel),
-                                    now,
-                                ) {
-                                    let sample_cap = VspMtuPolicy::compute_feedback_sample_cap(
-                                        1 + fb.extra_track_blocks.len(),
-                                        max_fb_dgram,
-                                    );
-                                    let (rcnt, lcnt, smps) =
-                                        tw_tracker_rx.lock().unwrap().drain_window_snapshot(sample_cap);
-                                    fb.received_packets_window = rcnt;
-                                    fb.lost_packets_window = lcnt;
-                                    fb.samples = smps;
-                                    let _ = rx_conn.send_datagram(fb.encode_bounded(max_fb_dgram));
-                                }
+                                send_repair(&mut reasm, now, max_fb_dgram);
                             }
                             if let Some(raw_tap) = tap_copy
                                 && let Some(decoded) =
@@ -347,12 +340,7 @@ pub(crate) fn spawn_client_rx_tasks(ctx: ClientRxContext) {
                         &video_ready,
                         &anchor_tx_dgram,
                     );
-                    if let Some(fb) = reasm.take_repair_feedback_with_seq_at(
-                        || fb_seq_rx.fetch_add(1, Ordering::AcqRel),
-                        now,
-                    ) {
-                        let _ = rx_conn.send_datagram(fb.encode_bounded(max_fb_dgram));
-                    }
+                    send_repair(&mut reasm, now, max_fb_dgram);
                 }
                 _ = wakeup_notify.notified() => {}
                 _ = async {
@@ -366,12 +354,7 @@ pub(crate) fn spawn_client_rx_tasks(ctx: ClientRxContext) {
                     let now = Instant::now();
                     let mut reasm = reasm_shared.lock().unwrap();
                     reasm.flush_expired_holds_at(now);
-                    if let Some(fb) = reasm.take_repair_feedback_with_seq_at(
-                        || fb_seq_rx.fetch_add(1, Ordering::AcqRel),
-                        now,
-                    ) {
-                        let _ = rx_conn.send_datagram(fb.encode_bounded(max_fb_dgram));
-                    }
+                    send_repair(&mut reasm, now, max_fb_dgram);
                 }
             }
         }
@@ -589,33 +572,16 @@ pub(crate) fn spawn_client_rx_tasks(ctx: ClientRxContext) {
                                 if tw.pending_received_count() > 0 {
                                     let cap = VspMtuPolicy::compute_feedback_sample_cap(1, max_fb);
                                     let (rcnt, lcnt, smps) = tw.drain_window_snapshot(cap);
-                                    let auth_ltr = reasm.confirmed_ltr_for_track(0);
-                                    let valid_low2 = reasm.valid_ltr_slots_mask_for_track(0) & 0x03;
-                                    let (has_ltr, rep_slot, rep_fid) = match auth_ltr {
-                                        Some((s, fid)) => (true, s, fid),
-                                        None => (false, 0, 0),
-                                    };
                                     let (pending, decode_us) = reasm.pressure(Instant::now());
-                                    Some(TransportFeedbackPacket {
-                                        feedback_seq: fb_seq_in.fetch_add(1, Ordering::AcqRel),
-                                        received_packets_window: rcnt,
-                                        lost_packets_window: lcnt,
-                                        decoder_pending_frames: pending,
-                                        track_id: 0,
-                                        ltr_control_byte:
-                                            TransportFeedbackPacket::pack_ltr_control_v12_auth_with_mask(
-                                                reasm.needs_ltr_repair(0),
-                                                has_ltr,
-                                                has_ltr,
-                                                rep_slot,
-                                                valid_low2,
-                                            ),
-                                        avg_decode_time_us: decode_us,
-                                        last_acked_ltr_frame_id: rep_fid,
-                                        last_decoded_frame_id: rep_fid,
-                                        samples: smps,
-                                        extra_track_blocks: Vec::new(),
-                                    })
+                                    let mut fb = reasm.build_periodic_feedback_with_seq(
+                                        || fb_seq_in.fetch_add(1, Ordering::AcqRel),
+                                        rcnt, lcnt, pending, smps,
+                                    );
+                                    fb.avg_decode_time_us = decode_us;
+                                    if reasm.needs_ltr_repair(0) {
+                                        fb.ltr_control_byte |= TransportFeedbackPacket::LTR_CTRL_REQUEST_REPAIR;
+                                    }
+                                    Some(fb)
                                 } else {
                                     None
                                 }

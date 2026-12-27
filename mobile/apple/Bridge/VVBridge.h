@@ -26,7 +26,6 @@ typedef struct {
     uint32_t id;
     uint8_t track;
     uint8_t keyframe;
-    int8_t slot;
 } VVVideoUnit;
 
 // One complete access unit per successful read. Zero means empty, negative means closed/error.
@@ -35,7 +34,6 @@ int32_t vv_wait_audio(uint64_t client);
 ptrdiff_t vv_pop_video(uint64_t client, uint8_t *bytes, size_t capacity, VVVideoUnit *unit);
 ptrdiff_t vv_pop_audio(uint64_t client, uint8_t *bytes, size_t capacity, uint16_t *channels);
 void vv_video_stage(uint64_t client, uint32_t frame, uint8_t phase, uint32_t duration_us);
-void vv_ltr_decoded(uint64_t client, uint32_t frame, uint8_t slot);
 void vv_repair(uint64_t client);
 
 // A key edge always carries the latest pointer state, including cumulative wheel deltas.

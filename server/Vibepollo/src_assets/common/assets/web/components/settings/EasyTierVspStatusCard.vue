@@ -38,7 +38,6 @@ interface EasyTierVspStatusPayload {
     mapped_wan_endpoint?: string;
     client_connected?: boolean;
     zero_tax_dynamic_fec?: boolean;
-    ltr_frame_repair?: boolean;
     dynamic_hdr_sideband?: boolean;
     npu_mv_assist?: boolean;
     duplex_mic_aec?: boolean;

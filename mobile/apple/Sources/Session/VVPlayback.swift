@@ -28,7 +28,6 @@ final class VVPlayback {
     private var submitted = false
     private var lastRepair: UInt64?
     private var repairScheduled = false
-    private var marks = [UInt32?](repeating: nil, count: 4)
     private let cursorCache = VVCursorShapeCache()
     private var cursorX: CGFloat?
     private var cursorY: CGFloat?
@@ -164,18 +163,12 @@ final class VVPlayback {
 
     private func report(frame: UInt32, phase: VVVideoStage) {
         // Decoder and display callbacks are allowed on different queues.
-        // Only an actual decode can acknowledge an LTR reference.
+        // The core matches the decoded ID against its own epoch and pending LTR slots.
         feedback.async { [self] in
             guard active else { return }
             switch phase {
             case .decoded(let microseconds):
                 vv_video_stage(client, frame, 1, microseconds)
-                let mark: Int? = state.withLock {
-                    guard let i = marks.firstIndex(of: frame) else { return nil }
-                    marks[i] = nil
-                    return i
-                }
-                if let mark { vv_ltr_decoded(client, frame, UInt8(mark)) }
             case .submitted:
                 state.withLock { submitted = true }
                 updateHealth(.healthy)
@@ -223,9 +216,6 @@ final class VVPlayback {
             }
             guard packet.track == 0, active else { continue }
             stalled = false
-            if packet.slot >= 0 && packet.slot < 4 {
-                state.withLock { marks[Int(packet.slot)] = packet.id }
-            }
             // An in-place experiment restart may switch the codec on a clean keyframe.
             if packet.keyframe != 0 {
                 activeCodec = (try? VVCodec(negotiated: vv_codec(client))) ?? activeCodec

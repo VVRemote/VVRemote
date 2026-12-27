@@ -76,6 +76,7 @@ impl TrackDecodeOrderGate {
         self.flights.retain(|f| f.1 == epoch_low4);
         self.clear_repair_state();
         self.last_acked_ltr = None;
+        self.last_decoded_frame_id = None;
         self.last_media_epoch_low4 = Some(epoch_low4);
     }
 
@@ -368,6 +369,25 @@ impl TrackDecodeOrderGate {
         if auto_confirm_now {
             self.last_decoded_frame_id = Some(f.frame_id);
         }
+    }
+
+    // Account for every real output, including those between periodic feedback
+    // packets and those immediately superseded by a newer displayed picture.
+    // None means the output no longer belongs to this generation.
+    pub(crate) fn decoded_output(&mut self, epoch: u8, id: u32) -> Option<bool> {
+        if self.last_media_epoch_low4 != Some(epoch) || !self.was_recently_delivered(id) {
+            return None;
+        }
+        if self.last_decoded_frame_id.is_none_or(|prev| seq_gt_u32(id, prev)) {
+            self.last_decoded_frame_id = Some(id);
+        }
+        let Some(slot) = self.delivered_pending_ltr.iter().position(|&pending| pending == Some(id)) else {
+            return Some(false);
+        };
+        if self.confirmed_is_hw[slot] && self.confirmed_ltr_slots[slot] == Some(id) {
+            return Some(false);
+        }
+        Some(self.confirm_ltr_slot_ex(slot as u8, id, true))
     }
 
     pub fn confirm_ltr_slot_ex(&mut self, slot: u8, frame_id: u32, is_hw: bool) -> bool {

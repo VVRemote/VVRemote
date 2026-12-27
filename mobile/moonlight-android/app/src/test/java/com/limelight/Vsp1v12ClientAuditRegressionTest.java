@@ -354,13 +354,9 @@ public class Vsp1v12ClientAuditRegressionTest {
     }
 
     @Test
-    public void testStandaloneVideoReceiveLoopLtrConfirmationObservabilityHudAndStandalonePointerDrain() {
-        List<String> confirmedLtrs = new ArrayList<>();
-        VibeVideoReceiveLoop loop = new VibeVideoReceiveLoop(
-                (handle, trackId, ltrSlot, frameId) -> {
-                    confirmedLtrs.add(trackId + ":" + ltrSlot + ":" + frameId);
-                    return 0;
-                });
+    public void testStandaloneVideoReceiveLoopLtrInputObservabilityHudAndStandalonePointerDrain() {
+        List<String> inputs = new ArrayList<>();
+        VibeVideoReceiveLoop loop = new VibeVideoReceiveLoop();
 
         final byte[] bigIdrPayload = new byte[4096];
         bigIdrPayload[0] = 0x00;
@@ -395,13 +391,14 @@ public class Vsp1v12ClientAuditRegressionTest {
         int[] meta4 = new int[4];
         int drained = loop.drainAvailableFramesOnce(
                 321L,
-                (trackId, frameId, flags, ltrSlot, payload, len) ->
-                        frameId == 101 ? MoonBridge.DR_OK : MoonBridge.DR_NEED_IDR,
+                (trackId, frameId, flags, ltrSlot, payload, len) -> {
+                    inputs.add(trackId + ":" + ltrSlot + ":" + frameId);
+                    return frameId == 101 ? MoonBridge.DR_OK : MoonBridge.DR_NEED_IDR;
+                },
                 smallBuf, meta4, 4);
         assertEquals(2, drained);
         assertEquals(4096, smallBuf.capacity());
-        assertEquals(1, confirmedLtrs.size());
-        assertEquals("0:2:101", confirmedLtrs.get(0));
+        assertEquals(Arrays.asList("0:2:101", "0:1:102"), inputs);
 
         Activity activity = Robolectric.buildActivity(Activity.class).setup().get();
         Game game = Robolectric.buildActivity(Game.class).get();

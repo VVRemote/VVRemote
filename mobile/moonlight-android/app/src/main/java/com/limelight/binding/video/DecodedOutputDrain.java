@@ -50,7 +50,7 @@ final class DecodedOutputDrain {
             while (held >= 0) {
                 ++renderer.numFramesOut;
                 ++count;
-                long ageNs = VspOutputTracker.decoded(renderer, held, info.presentationTimeUs);
+                long ageNs = VspOutputTracker.decoded(renderer, held, info);
                 boolean check = count < MAX_BURST && !renderer.stopping && !renderer.backgroundSuspended
                         && (info.flags & MediaCodec.BUFFER_FLAG_END_OF_STREAM) == 0
                         && (checkForNewer(lowQueue, tight, ageNs, periodNs)

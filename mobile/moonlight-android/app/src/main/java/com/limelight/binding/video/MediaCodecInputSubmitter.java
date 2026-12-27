@@ -460,6 +460,7 @@ final class MediaCodecInputSubmitter {
 
     private boolean queueNextInputBuffer(long timestampUs, int codecFlags) {
         boolean codecRecovered;
+        final boolean picture = r.vspClientHandle > 0 && (codecFlags & MediaCodec.BUFFER_FLAG_CODEC_CONFIG) == 0;
         try {
             MediaCodec decoder = r.videoDecoder;
             if (decoder == null || nextInputBuffer == null || nextInputBufferIndex < 0) {
@@ -468,7 +469,7 @@ final class MediaCodecInputSubmitter {
                 return false;
             }
             // Publish the PTS mapping before the driver can wake the output thread.
-            if (r.vspClientHandle > 0 && (codecFlags & MediaCodec.BUFFER_FLAG_CODEC_CONFIG) == 0) {
+            if (picture) {
                 r.vspOutputs.input(timestampUs, lastFrameNumber);
             }
             r.recordEnqueueTimeNs(timestampUs, codecFlags);
@@ -477,6 +478,7 @@ final class MediaCodecInputSubmitter {
             nextInputBufferIndex = -1;
             nextInputBuffer = null;
         } catch (IllegalStateException e) {
+            if (picture) r.vspOutputs.reject(timestampUs);
             if (r.handleDecoderException(e)) {
                 nextInputBuffer.clear();
             } else {

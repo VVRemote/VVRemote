@@ -109,6 +109,22 @@ int main() {
     CHECK(vv_set_observability(client, 0, 0) == 0);
     CHECK(vv_live_stats(client, &stats) == 0 && !stats.has_delivery);
 
+    // With telemetry off, only a matched decoder output can acknowledge
+    // the new anchor. A late output from the previous picture cannot.
+    const auto session = vibe_server_active_media_session_id(server);
+    CHECK(session != 0);
+    std::this_thread::sleep_for(50ms);  // Next feedback interval.
+    CHECK(vibe_server_send_video_frame_packetized_ex(server, 0, 2, VSP_VIDEO_FLAG_KEYFRAME,
+        0, 0, 0, 0, 0, 0, 0, 0, sample, sizeof(sample)) > 0);
+    CHECK(eventually([&] { return vv_wait_video(client) == 1; }));
+    CHECK(vv_pop_video(client, buffer, sizeof(buffer), &unit) == sizeof(sample));
+    CHECK(unit.track == 0 && unit.id == 2 && unit.keyframe);
+    vv_video_stage(client, 1, 1, 50);
+    CHECK(vibe_server_peer_received_anchor(server, session, unit.id) == 0);
+    vv_video_stage(client, unit.id, 1, 50);
+    CHECK(eventually([&] { return vibe_server_peer_received_anchor(server, session, unit.id) == 1; }));
+    vv_video_stage(client, unit.id, 2, 0);
+
     const uint8_t opus[] = {0xf8, 0xff, 0xfe};
     CHECK(vibe_server_send_audio_spatial(server, 3, 1200, 20000, 0, 0, 0, opus, sizeof(opus)) > 0);
     uint16_t channels = 0;
@@ -171,7 +187,6 @@ int main() {
 
     // Local cursor shape + position transport.
     CHECK(vv_set_cursor_mode(client, 1) == 0);
-    const auto session = vibe_server_active_media_session_id(server);
     CHECK(eventually([&] { return vibe_server_cursor_mode(server, session) == 1; }));
     const int32_t cursor_meta[11] = {0, static_cast<int32_t>(VSP_CURSOR_KIND_CUSTOM_RGBA), 1, 1, 1, 2, 2, 0x1234, 0, 16384, 32768};
     const uint8_t cursor_rgba[16] = {255, 0, 0, 255, 0, 255, 0, 255, 0, 0, 255, 255, 255, 255, 255, 255};

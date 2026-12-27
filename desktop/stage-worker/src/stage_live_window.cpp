@@ -703,8 +703,7 @@ namespace vibe::stage {
         surface = &video_decoder.consume_latest_surface();
 #if defined(VIBE_WITH_VSP_QUIC_FFI)
         if (surface->decode_us) {
-          const auto age = vibe_client_video_stage(transport.raw_client_handle(),surface->track_id,
-            surface->frame_id,1,surface->decode_us);
+          const auto age = surface->queue_us;
           if (age >= 0) deadline.start = std::min(deadline.start,
               Clock::now() - std::chrono::duration_cast<Clock::duration>(
                 std::chrono::microseconds(age + surface->decode_us)));

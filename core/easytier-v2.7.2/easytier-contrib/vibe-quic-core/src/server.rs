@@ -106,8 +106,10 @@ pub struct QueuedUniVideoJob {
     pub queued_at: Instant,
     pub vvf1_frame: bytes::Bytes,
     pub frame_id: u32,
-    pub media_epoch_low4: u8,
+    pub session_id: u64,
+    pub media_epoch: u32,
     pub is_keyframe: bool,
+    pub is_repair: bool,
     pub probe: Option<crate::observability::ObservabilityProbePacket>,
 }
 
@@ -157,6 +159,7 @@ pub(crate) struct ServerClient {
     pub patches: crate::server_patch::PatchSender,
     pub uni_video: DashMap<u8, Arc<TrackUniVideoDispatcher>>,
     pub cursor_lru: Mutex<CursorShapeLruTracker>,
+    pub(crate) cursor_writes: crate::interactive_writes::CursorWrites,
     pub cursor: PersistentUniChannel,
     pub clipboard: PersistentUniChannel,
 }
@@ -186,6 +189,7 @@ impl ServerClient {
             patches: Default::default(),
             uni_video: DashMap::new(),
             cursor_lru: Mutex::new(CursorShapeLruTracker::new()),
+            cursor_writes: Default::default(),
             cursor: PersistentUniChannel::new(CHANNEL_CURSOR, EXT_FRAME_CURSOR),
             clipboard: PersistentUniChannel::new(CHANNEL_CLIPBOARD, EXT_FRAME_CLIPBOARD),
         }
@@ -353,12 +357,13 @@ impl VibeServerState {
 
     #[inline]
     pub fn sync_migration_path_validation(&self, conn: &Connection) -> bool {
+        let migration = self.pacing_handle.migration_generation();
         if !self.pacing_handle.is_migration_path_validated() {
             let base_pr = self.migration_baseline_path_responses.load(Ordering::Acquire);
             if conn.stats().frame_rx.path_response > base_pr {
-                self.pacing_handle.mark_migration_path_validated();
+                self.pacing_handle.mark_validated_for_generation(migration);
                 if let Ok(mut g) = self.gcc.try_lock() {
-                    g.set_migration_path_validated(true);
+                    g.set_migration_path_validated(self.pacing_handle.is_migration_path_validated());
                 }
             }
         }
@@ -456,8 +461,7 @@ impl VibeServerState {
             self.migration_baseline_path_responses
                 .store(conn.stats().frame_rx.path_response, Ordering::Release);
             let rtt_us = conn.rtt().as_micros() as u32;
-            self.pacing_handle
-                .enter_migration_unvalidated_clamp(rtt_us as u64);
+            self.pacing_handle.enter_connection_migration(conn);
             let cap = self.relay_breaker.effective_bitrate_cap_kbps();
             let decision = {
                 let mut gcc = self.gcc.lock().unwrap();

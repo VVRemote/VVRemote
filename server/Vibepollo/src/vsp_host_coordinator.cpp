@@ -128,16 +128,13 @@ namespace vibe::coordinator {
 
   void VspHostCoordinator::configure_feature_flags(
     bool zero_tax_dynamic_fec,
-    bool ltr_frame_repair,
     bool duplex_mic_aec,
     bool spatial_audio_objects
   ) noexcept {
     dynamic_fec_enabled_.store(zero_tax_dynamic_fec, std::memory_order_release);
-    ltr_frame_repair_enabled_.store(ltr_frame_repair, std::memory_order_release);
     duplex_mic_aec_enabled_.store(duplex_mic_aec, std::memory_order_release);
     spatial_audio_enabled_.store(spatial_audio_objects, std::memory_order_release);
     if (!zero_tax_dynamic_fec) vibe::abr::set_session_dynamic_fec_active(false, 0);
-    if (!ltr_frame_repair) pending_repair_ltr_slot_.store(0xFFU, std::memory_order_release);
   }
 
   void VspHostCoordinator::configure_privacy_and_vdd_policy(
@@ -225,7 +222,6 @@ namespace vibe::coordinator {
       pending_directive_.reset();
       pending_session_reconfigure_.reset();
     }
-    pending_repair_ltr_slot_.store(0xFFU, std::memory_order_release);
     desktop_idle_sleeping_.store(false, std::memory_order_release);
     pending_idle_wake_flag_.store(false, std::memory_order_release);
     uplink_mic_sink_.reset();
@@ -344,7 +340,6 @@ namespace vibe::coordinator {
 
     configure_feature_flags(
       config::easytier_vsp.vsp_zero_tax_dynamic_fec,
-      config::easytier_vsp.vsp_ltr_frame_repair,
       config::easytier_vsp.vsp_duplex_mic_aec,
       config::easytier_vsp.vsp_spatial_audio_objects
     );
@@ -601,18 +596,12 @@ namespace vibe::coordinator {
     std::lock_guard<std::mutex> dlock(directive_mutex_);
     auto out = pending_directive_;
     pending_directive_.reset();
-    if (out.has_value()) {
-      const bool ltr_allowed = ltr_frame_repair_enabled_.load(std::memory_order_relaxed);
-      if (out->recovery_kind == vibe::abr::RecoveryDirectiveKind::LtrDirectedPFrame) {
-        if (ltr_allowed) {
-          pending_repair_ltr_slot_.store(static_cast<uint8_t>(out->repair_ltr_slot & 0x03U), std::memory_order_release);
-        } else {
-          out->recovery_kind = vibe::abr::RecoveryDirectiveKind::ColdStartIdr;
-          pending_repair_ltr_slot_.store(0xFFU, std::memory_order_release);
-        }
-      } else if (out->recovery_kind != vibe::abr::RecoveryDirectiveKind::None) {
-        pending_repair_ltr_slot_.store(0xFFU, std::memory_order_release);
-      }
+    // A zero-slot session can request rolling intra refresh. Neither desktop
+    // encoder path implements that operation or directed slot selection.
+    if (out && out->recovery_kind != vibe::abr::RecoveryDirectiveKind::None) {
+      out->recovery_kind = vibe::abr::RecoveryDirectiveKind::ColdStartIdr;
+      out->repair_ltr_slot = 0;
+      out->repair_ltr_frame_id = 0;
     }
     return out;
   }
@@ -635,37 +624,26 @@ namespace vibe::coordinator {
   }
 
   int VspHostCoordinator::on_encoded_video_access_unit(
-    uint8_t track_id, uint32_t frame_id, bool is_idr, bool is_ltr_repair,
+    uint8_t track_id, uint32_t frame_id, bool is_idr, bool /*after_ref_frame_invalidation*/,
     const uint8_t *payload, std::size_t len,
     const vibe::telemetry::HostFrameStageTimings *stage_timings
   ) noexcept {
     if (!active_.load(std::memory_order_relaxed) || !payload || len == 0) return 0;
     const auto rt = runtime_snapshot_.load(std::memory_order_acquire);
     if (!rt || !rt->is_running()) return 0;
-    const bool ltr_enabled = ltr_frame_repair_enabled_.load(std::memory_order_relaxed);
     const bool fec_enabled = dynamic_fec_enabled_.load(std::memory_order_relaxed);
 
+    // Neither periodic frame numbers nor reference invalidation establish
+    // which reference the encoder actually retained or used for prediction.
     uint8_t flags = VSP_VIDEO_FLAG_END_OF_FRAME;
-    std::optional<uint8_t> explicit_ref_slot = std::nullopt;
-    if (is_idr) {
-      flags |= VSP_VIDEO_FLAG_KEYFRAME;
-      pending_repair_ltr_slot_.store(0xFFU, std::memory_order_release);
-    }
-    if (ltr_enabled && (is_idr || ((frame_id % policy::kLtrPeriodicMarkStrideFrames) == 0U))) {
-      flags |= VSP_VIDEO_FLAG_LTR_MARK;
-    }
-    if (ltr_enabled && is_ltr_repair) {
-      flags |= VSP_VIDEO_FLAG_LTR_REPAIR;
-      const uint8_t slot = pending_repair_ltr_slot_.exchange(0xFFU, std::memory_order_acq_rel);
-      if (slot != 0xFFU) explicit_ref_slot = slot;
-    }
+    if (is_idr) flags |= VSP_VIDEO_FLAG_KEYFRAME;
     if (pending_idle_wake_flag_.exchange(false, std::memory_order_acq_rel)) {
       flags |= VSP_VIDEO_FLAG_DESKTOP_IDLE_WAKE;
     }
     const uint8_t fec_pct = fec_enabled ? rt->latest_recommended_fec_pct() : 0U;
-    const uint8_t min_parity = (fec_pct > 0U && (is_idr || (ltr_enabled && is_ltr_repair))) ? 1U : 0U;
+    const uint8_t min_parity = (fec_pct > 0U && is_idr) ? 1U : 0U;
     return rt->send_video_frame_packetized_ex(
-      track_id, frame_id, flags, explicit_ref_slot, fec_pct, min_parity, payload, len, stage_timings
+      track_id, frame_id, flags, std::nullopt, fec_pct, min_parity, payload, len, stage_timings
     );
   }
 

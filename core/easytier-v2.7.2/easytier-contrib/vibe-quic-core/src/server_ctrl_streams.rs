@@ -607,11 +607,10 @@ impl VibeQuicServer {
                         NOTICE_PATH_MIGRATED => {
                             state.check_and_handle_remote_addr_migration(conn);
                             let cap = state.relay_breaker.effective_bitrate_cap_kbps();
-                            let rtt_us = conn.rtt().as_micros() as u64;
                             state
                                 .migration_baseline_path_responses
                                 .store(conn.stats().frame_rx.path_response, Ordering::Release);
-                            state.pacing_handle.enter_migration_unvalidated_clamp(rtt_us);
+                            state.pacing_handle.enter_connection_migration(conn);
                             let decision = {
                                 let mut gcc = state.gcc.lock().unwrap();
                                 gcc.on_path_changed(cap);

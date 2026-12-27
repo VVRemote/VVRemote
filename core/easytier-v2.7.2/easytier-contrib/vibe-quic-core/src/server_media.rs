@@ -112,19 +112,29 @@ impl VibeQuicServer {
         mark_as_ltr: bool,
         explicit_ref_slot: Option<u8>,
         auto_create_track_state: bool,
-    ) -> (u8, u8) {
+    ) -> Result<(u8, u8), &'static str> {
         let want_ltr = mark_as_ltr || (*base_flags & VIDEO_FLAG_LTR_MARK) != 0;
+        // A mark is optional metadata. A directed repair depends on an
+        // agreed reference buffer and cannot be relabelled as a normal P frame.
+        *base_flags &= !VIDEO_FLAG_LTR_MARK;
         let is_repair_or_idr =
             (*base_flags & (VIDEO_FLAG_KEYFRAME | VIDEO_FLAG_LTR_REPAIR)) != 0;
+        let mut gcc = self.state.gcc.lock().unwrap();
+        let active_slots = gcc.ltr_tracker.active_slots();
+        if active_slots == 0 && (*base_flags & VIDEO_FLAG_LTR_REPAIR) != 0 {
+            return Err("LTR repair requires a negotiated slot");
+        }
 
         if track_id == 0
             || (!auto_create_track_state && !self.state.track_states.contains_key(&track_id))
         {
-            let mut gcc = self.state.gcc.lock().unwrap();
+            if active_slots == 0 {
+                return Ok((0, 0));
+            }
             let r_slot = explicit_ref_slot
                 .or_else(|| gcc.ltr_tracker.acked_slot().map(|(s, _)| s))
                 .unwrap_or(0);
-            let m_slot = if want_ltr && gcc.ltr_tracker.active_slots() > 0 {
+            let m_slot = if want_ltr {
                 *base_flags |= VIDEO_FLAG_LTR_MARK;
                 gcc.ltr_tracker.record_server_ltr_emitted(frame_id)
             } else {
@@ -137,10 +147,10 @@ impl VibeQuicServer {
             {
                 abr.next_ltr_mark_slot = next_writable;
             }
-            return (m_slot, r_slot);
+            return Ok((m_slot, r_slot));
         }
 
-        let active_slots = self.state.gcc.lock().unwrap().ltr_tracker.active_slots();
+        drop(gcc);
         let entry = self.state.track_states.entry(track_id).or_insert_with(|| {
             std::sync::Mutex::new(crate::server::TrackDecoderSyncState::new(active_slots))
         });
@@ -159,7 +169,7 @@ impl VibeQuicServer {
             ts.pending_repair_requested = false;
             ts.latest_recovery_action = LossRecoveryAction::None;
         }
-        (m_slot, r_slot)
+        Ok((m_slot, r_slot))
     }
 
     #[allow(clippy::too_many_arguments)]
@@ -204,6 +214,8 @@ impl VibeQuicServer {
         raw_slices: &[&[u8]],
     ) -> Result<(u8, PacketizeFrameStats), String> {
         let client = self.state.streaming_client().ok_or("no authorized media session")?;
+        let session_id = client.media_session_id.load(Ordering::Acquire);
+        let epoch = self.state.media_epoch.load(Ordering::Acquire);
         let _ = self.state.sync_migration_path_validation(&client.conn);
         self.check_media_gate_or_trip(&client.conn, frame_id)?;
 
@@ -214,13 +226,12 @@ impl VibeQuicServer {
             mark_as_ltr,
             explicit_ref_slot,
             true,
-        );
+        )?;
 
         let (fec_pct, min_parity_shards) = self.state.video_fec(
             track_id == 0 && base_flags & VIDEO_FLAG_KEYFRAME == 0,
             fec_pct_override, min_parity_shards, raw_slices,
         );
-        let epoch = self.state.media_epoch.load(Ordering::Relaxed);
         let probe_opt = if self.is_wire_observability_enabled() {
             let interval = self
                 .state
@@ -248,6 +259,8 @@ impl VibeQuicServer {
             input,
             client: &client,
             state: &self.state,
+            session_id,
+            epoch,
         };
         let stats = VideoPacketizer::send_frame(
             &transport,
@@ -267,12 +280,15 @@ impl VibeQuicServer {
                 host_timing_probe: probe_opt,
             },
         )?;
-        if track_id == 0 && stats.total_wire_bytes != 0
+        if !stats.used_uni_stream && track_id == 0 && stats.total_wire_bytes != 0
             && base_flags & (VIDEO_FLAG_KEYFRAME | VIDEO_FLAG_LTR_REPAIR) != 0
         {
             self.state.primary_anchor_admitted(&client, frame_id);
         }
         if !stats.used_uni_stream {
+            // Include this train before sampling, even at a cadence below
+            // the activity meter's 150 ms expiry.
+            self.state.pacing_handle.record_video_bytes_sent(stats.total_wire_bytes);
             if track_id == 0 && stats.total_wire_bytes > 0 {
                 self.state.sample_video_path(&client.conn, Some(&client));
             }
@@ -284,9 +300,6 @@ impl VibeQuicServer {
                     .pacing_handle
                     .arm_video_uni_serialization_lease(stats.total_wire_bytes);
             }
-            self.state
-                .pacing_handle
-                .record_video_bytes_sent(stats.total_wire_bytes);
         }
         Ok((mark_slot, stats))
     }

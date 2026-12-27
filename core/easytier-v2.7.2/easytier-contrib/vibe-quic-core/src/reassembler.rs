@@ -91,6 +91,9 @@ impl VideoFrameReassembler {
 
     pub(crate) fn new_for_client_queue() -> Self {
         let mut r = Self::new();
+        // Delivery to the compressed queue is not a decoder acknowledgement.
+        // Standalone reassembly tests may still opt into simulated decoding.
+        r.auto_confirm_ltr = false;
         r.defer_auto_confirm_to_queue = true;
         r
     }

@@ -193,7 +193,6 @@ namespace config {
     );
     consume_string(vars, "vsp_authorized_keys", easytier_vsp.vsp_authorized_keys);
     consume_bool(vars, "vsp_zero_tax_dynamic_fec", easytier_vsp.vsp_zero_tax_dynamic_fec);
-    consume_bool(vars, "vsp_ltr_frame_repair", easytier_vsp.vsp_ltr_frame_repair);
     consume_bool(vars, "vsp_dynamic_hdr_sideband", easytier_vsp.vsp_dynamic_hdr_sideband);
     consume_bool(vars, "vsp_npu_mv_assist", easytier_vsp.vsp_npu_mv_assist);
     consume_bool(vars, "vsp_duplex_mic_aec", easytier_vsp.vsp_duplex_mic_aec);
@@ -222,7 +221,6 @@ namespace config {
     auto &coord = vibe::coordinator::VspHostCoordinator::instance();
     coord.configure_feature_flags(
       easytier_vsp.vsp_zero_tax_dynamic_fec,
-      easytier_vsp.vsp_ltr_frame_repair,
       easytier_vsp.vsp_duplex_mic_aec,
       easytier_vsp.vsp_spatial_audio_objects
     );

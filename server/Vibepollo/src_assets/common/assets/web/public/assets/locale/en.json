@@ -1212,8 +1212,6 @@
     "vsp_authorized_keys_desc": "One authorized_keys line per client (vibe-ed25519 <64-hex-pubkey> [device-name]) for zero-PIN SSH/WireGuard-style authentication.",
     "vsp_zero_tax_dynamic_fec": "Zero-Tax Dynamic RS-FEC",
     "vsp_zero_tax_dynamic_fec_desc": "Run 0% FEC overhead on clean LAN/P2P links and scale parity shards dynamically only under non-congestive wireless loss.",
-    "vsp_ltr_frame_repair": "4-Slot Long-Term Reference (LTR) P-Frame Repair",
-    "vsp_ltr_frame_repair_desc": "Recover from burst packet loss using compact single-frame-VBV P-frames anchored to the last client-ACKed LTR slot instead of IDR storms.",
     "vsp_dynamic_hdr_sideband": "Dynamic HDR10+ / Dolby Vision & Slice Sideband",
     "vsp_dynamic_hdr_sideband_desc": "Negotiate orthogonal video capabilities and deliver per-frame SMPTE ST 2094-40 / RPU and slice offsets via zero-copy sideband TLVs.",
     "vsp_npu_mv_assist": "Edge NPU Motion-Vector & QP Sideband Export",

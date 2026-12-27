@@ -111,7 +111,7 @@ namespace vibe::quic {
     VspServerRuntime(const VspServerRuntime &) = delete;
     VspServerRuntime &operator=(const VspServerRuntime &) = delete;
 
-    bool start();
+    bool start(bool encoder_manages_ltr_slots = false);
     void stop() noexcept;
 
     [[nodiscard]] bool is_running() const noexcept {

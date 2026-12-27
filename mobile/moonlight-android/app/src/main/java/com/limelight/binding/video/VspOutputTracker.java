@@ -1,5 +1,6 @@
 package com.limelight.binding.video;
 
+import android.media.MediaCodec;
 import com.limelight.vibe.VibeQuicNativeBridge;
 import java.util.Arrays;
 
@@ -24,6 +25,19 @@ final class VspOutputTracker {
         times[input] = pts;
         frames[input] = frame;
         input = (input + 1) & (N - 1);
+    }
+
+    synchronized void reject(long pts) {
+        if (pts == Long.MIN_VALUE) return;
+        for (int i = 0; i < N; i++) {
+            if (times[i] == pts) times[i] = Long.MIN_VALUE;
+        }
+    }
+
+    long matchPicture(MediaCodec.BufferInfo info, int index) {
+        if ((info.flags & MediaCodec.BUFFER_FLAG_CODEC_CONFIG) != 0 ||
+                ((info.flags & MediaCodec.BUFFER_FLAG_END_OF_STREAM) != 0 && info.size == 0)) return -1L;
+        return match(info.presentationTimeUs, index);
     }
 
     synchronized long match(long pts, int index) {
@@ -53,13 +67,14 @@ final class VspOutputTracker {
         return -1L;
     }
 
-    static long decoded(MediaCodecDecoderRenderer r, int index, long pts) {
-        long ns = r.updateDecodeLatencyStats(pts);
-        if (r.vspClientHandle <= 0) return ns;
-        long frame = r.vspOutputs.match(pts, index);
-        if (frame < 0) return ns;
+    static long decoded(MediaCodecDecoderRenderer r, int index, MediaCodec.BufferInfo info) {
+        final long handle = r.vspClientHandle;
+        long ns = r.updateDecodeLatencyStats(info.presentationTimeUs);
+        if (handle <= 0) return ns;
+        long frame = r.vspOutputs.matchPicture(info, index);
+        if (frame < 0 || handle != r.vspClientHandle) return ns;
         int us = ns <= 0 ? 0 : (int) Math.min(Integer.MAX_VALUE, (ns + 500) / 1000);
-        long queuedUs = VibeQuicNativeBridge.nativeVideoStage(r.vspClientHandle, (int) frame, DECODED, us);
+        long queuedUs = VibeQuicNativeBridge.nativeVideoStage(handle, (int) frame, DECODED, us);
         return queuedUs < 0 ? ns : Math.max(0, ns) + queuedUs * 1000L;
     }
 

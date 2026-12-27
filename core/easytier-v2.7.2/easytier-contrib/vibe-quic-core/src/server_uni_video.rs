@@ -1,4 +1,4 @@
-//! Track-A `VVF1` Unidirectional Video Stream Dispatcher (`ServerQuicVideoChannel`, `< 315` lines):
+//! Track-A `VVF1` Unidirectional Video Stream Dispatcher:
 //! - Decoupled from `server_media.rs` to keep every production module `< 600` lines;
 //! - Implements `DatagramChannel::is_migration_clamped` (clamping Track-B stripes to `1120 B`
 //!   during unvalidated migration);
@@ -6,22 +6,23 @@
 //!   and syncs `SCReAMv2` `pacing_burst_slack_x100` onto `SharedGccPacingHandle`.
 
 use std::sync::Arc;
-use std::sync::atomic::{AtomicU32, Ordering};
+use std::sync::atomic::Ordering;
 use std::time::{Duration, Instant};
 
 use bytes::Bytes;
 use quinn::{SendDatagramError, VarInt};
 
-use crate::congestion::SharedGccPacingHandle;
 use crate::dgram_video::{
     ERR_VIDEO_STREAM_DEADLINE_EXPIRED, ERR_VIDEO_STREAM_SUPERSEDED, VideoStreamFrameHeader,
 };
 use crate::observability::ObservabilityProbePacket;
 use crate::packetizer::{DatagramChannel, UNI_VIDEO_STREAM_PRIORITY, UniVideoStreamMeta};
 use crate::protocol::{VIDEO_FLAG_KEYFRAME, VIDEO_FLAG_LTR_REPAIR};
-use crate::seq_arith::epoch4_is_newer;
-use crate::server_video_tail::{MAX_KEYFRAMES, await_ack};
 use crate::server::{QueuedUniVideoJob, TrackUniVideoDispatcher, VibeServerState};
+use crate::server_video_tail::await_ack;
+
+#[cfg(test)]
+mod tests;
 
 const UNI_STREAM_PACE_CHUNK_BYTES: usize = 32 * 1024;
 // One short burst (about 21 ms at 144 Hz), not a second jitter buffer.
@@ -37,6 +38,8 @@ pub(crate) struct ServerQuicVideoChannel<'a> {
     pub input: crate::input_timing::InputEcho,
     pub client: &'a crate::server::ServerClient,
     pub state: &'a Arc<VibeServerState>,
+    pub session_id: u64,
+    pub epoch: u32,
 }
 
 // Inspect the writer BEFORE the next predicted picture is encoded.
@@ -44,10 +47,18 @@ pub(crate) struct ServerQuicVideoChannel<'a> {
 #[unsafe(no_mangle)]
 pub extern "C" fn vibe_server_prediction_backed_up(handle: u64, session: u64) -> i32 {
     crate::ffi_catch!(0, || {
-        let Some(server) = crate::get_server(handle) else { return 0; };
-        let Some(client) = server.state.streaming_client() else { return 0; };
-        if client.media_session_id.load(Ordering::Acquire) != session { return 0; }
-        let Some(track) = client.uni_video.get(&0) else { return 0; };
+        let Some(server) = crate::get_server(handle) else {
+            return 0;
+        };
+        let Some(client) = server.state.streaming_client() else {
+            return 0;
+        };
+        if client.media_session_id.load(Ordering::Acquire) != session {
+            return 0;
+        }
+        let Some(track) = client.uni_video.get(&0) else {
+            return 0;
+        };
         let queue = track.queue.lock().unwrap();
         let mut pending = 0;
         let mut bytes = 0;
@@ -60,7 +71,9 @@ pub extern "C" fn vibe_server_prediction_backed_up(handle: u64, session: u64) ->
 }
 
 impl DatagramChannel for ServerQuicVideoChannel<'_> {
-    fn input_echo(&self) -> crate::input_timing::InputEcho { self.input }
+    fn input_echo(&self) -> crate::input_timing::InputEcho {
+        self.input
+    }
     #[inline]
     fn max_datagram_size(&self) -> Option<usize> {
         self.client.conn.max_datagram_size()
@@ -83,8 +96,11 @@ impl DatagramChannel for ServerQuicVideoChannel<'_> {
         probe: Option<ObservabilityProbePacket>,
     ) -> Result<bool, String> {
         let new_is_keyframe = (meta.flags & VIDEO_FLAG_KEYFRAME) != 0;
+        let is_repair = (meta.flags & VIDEO_FLAG_LTR_REPAIR) != 0;
         if self.state.wire_observability_enabled.load(Ordering::Relaxed) {
-            self.state.network_debug.note_frame(vvf1_frame.len(), new_is_keyframe);
+            self.state
+                .network_debug
+                .note_frame(vvf1_frame.len(), new_is_keyframe);
         }
         let now_inst = Instant::now();
         let disp = self
@@ -96,8 +112,44 @@ impl DatagramChannel for ServerQuicVideoChannel<'_> {
             .clone();
 
         {
+            // A StartSession or takeover may have completed while the
+            // packetizer assembled the frame. Never clear its repair state.
+            let active = self.state.active_connection.read().unwrap();
+            if !active
+                .as_ref()
+                .is_some_and(|c| std::ptr::eq(c.as_ref(), self.client))
+            {
+                return Ok(false);
+            }
             let mut q = disp.queue.lock().unwrap();
             let active_guard = disp.active_meta.lock().unwrap();
+            if self.session_id == 0
+                || self.session_id != self.client.media_session_id.load(Ordering::Acquire)
+                || self.epoch != self.state.media_epoch.load(Ordering::Acquire)
+                || (self.epoch & 15) as u8 != meta.media_epoch_low4
+            {
+                return Ok(false);
+            }
+            if q.back().is_some_and(|j| {
+                j.session_id == self.session_id
+                    && j.media_epoch == self.epoch
+                    && crate::seq_arith::seq_gt_u32(j.frame_id, meta.frame_id)
+            }) {
+                self.state.network_debug.rejected.fetch_add(1, Ordering::Relaxed);
+                return Ok(false);
+            }
+            let before_len = q.len();
+            // Keep the protected in-progress anchor, but only the newest
+            // queued IDR. A replacement makes every queued prediction obsolete.
+            q.retain(|j| {
+                !new_is_keyframe && j.session_id == self.session_id && j.media_epoch == self.epoch
+            });
+            let evicted = (before_len - q.len()) as u32;
+            if evicted > 0 {
+                self.state
+                    .uni_video_preempt_resets
+                    .fetch_add(evicted, Ordering::Relaxed);
+            }
 
             // A large P-frame is not independently decodable. Replacing an
             // unsent P with a newer P loses the reference even on localhost.
@@ -107,7 +159,7 @@ impl DatagramChannel for ServerQuicVideoChannel<'_> {
                 // A repair referencing the old long-term slot must not race
                 // the IDR that replaces the reference set. Ordinary P frames
                 // instead follow that new IDR and remain eligible for FIFO.
-                if meta.flags & VIDEO_FLAG_LTR_REPAIR != 0
+                if is_repair
                     && (q.iter().any(|j| j.is_keyframe)
                         || active_guard.as_ref().is_some_and(|a| a.2)
                         || disp.keyframe_tails.pending())
@@ -121,203 +173,47 @@ impl DatagramChannel for ServerQuicVideoChannel<'_> {
                     count += 1;
                     bytes += queued.vvf1_frame.len();
                 }
-                if count >= MAX_QUEUED_DELTAS
-                    || (count > 0 && bytes + vvf1_frame.len() > DELTA_BURST_BYTES)
+                if count >= MAX_QUEUED_DELTAS || (count > 0 && bytes + vvf1_frame.len() > DELTA_BURST_BYTES)
                 {
                     self.state.network_debug.rejected.fetch_add(1, Ordering::Relaxed);
                     return Ok(false);
                 }
             }
-            if let Some((_, act_ep, act_kf, started, ref cancel)) = *active_guard {
-                let epoch_newer = epoch4_is_newer(meta.media_epoch_low4, act_ep);
-                let elapsed = now_inst.saturating_duration_since(started);
-                // A replacement must not cancel the only in-flight anchor
-                // before it had a chance to cross the path. New display epochs
-                // and predictions superseded by an IDR still cancel immediately.
-                if epoch_newer || (new_is_keyframe &&
-                    (!act_kf || elapsed >= anchor_write_grace(self.client.conn.rtt()))) {
-                    cancel.notify_one();
-                }
+            if let Some((_, ep, active_key, _, ref cancel)) = *active_guard
+                && (ep != meta.media_epoch_low4 || (new_is_keyframe && !active_key))
+            {
+                cancel.notify_one();
             }
-            let before_len = q.len();
-            q.retain(|j| {
-                !epoch4_is_newer(meta.media_epoch_low4, j.media_epoch_low4)
-                    && (!new_is_keyframe || j.is_keyframe)
-            });
             if new_is_keyframe {
-                while q.len() >= MAX_KEYFRAMES {
-                    q.pop_front();
-                }
+                disp.keyframe_tails.supersede_predictions();
             }
-            let evicted = (before_len - q.len()) as u32;
-            if evicted > 0 {
-                self.state
-                    .uni_video_preempt_resets
-                    .fetch_add(evicted, Ordering::Relaxed);
+            if meta.track_id == 0 && (new_is_keyframe || is_repair) {
+                // Clear the previous repair before the worker can report a
+                // failure for this submission, not after spawning the worker.
+                self.state.primary_anchor_admitted(self.client, meta.frame_id);
             }
 
             q.push_back(QueuedUniVideoJob {
                 queued_at: now_inst,
                 vvf1_frame,
                 frame_id: meta.frame_id,
-                media_epoch_low4: meta.media_epoch_low4,
+                session_id: self.session_id,
+                media_epoch: self.epoch,
                 is_keyframe: new_is_keyframe,
+                is_repair,
                 probe,
             });
         }
         disp.wake_notify.notify_one();
 
         if !disp.worker_running.swap(true, Ordering::AcqRel) {
-            let conn = self.client.conn.clone();
-            let st_for_gcc = self.state.clone();
-            let pacing: Arc<SharedGccPacingHandle> = self.state.pacing_handle.clone();
-            let boot_mono = self.state.boot_mono;
-            let preempt_cnt: Arc<AtomicU32> = self.state.uni_video_preempt_resets.clone();
-            let disp_worker = disp.clone();
-            let worker_track_id = meta.track_id;
-
-            let fut = async move {
-                loop {
-                    // Publish the queued -> active transition under the same
-                    // lock used for admission. A concurrent repair must see one
-                    // or the other, never an empty gap between the two.
-                    let next_job = {
-                        let mut queue = disp_worker.queue.lock().unwrap();
-                        queue.pop_front().map(|job| {
-                            let cancel = Arc::new(tokio::sync::Notify::new());
-                            *disp_worker.active_meta.lock().unwrap() = Some((
-                                job.frame_id, job.media_epoch_low4, job.is_keyframe,
-                                Instant::now(), cancel.clone(),
-                            ));
-                            (job, cancel)
-                        })
-                    };
-                    let Some((job, cancel_notify)) = next_job else {
-                        disp_worker.worker_running.store(false, Ordering::Release);
-                        if disp_worker.queue.lock().unwrap().is_empty() {
-                            break;
-                        }
-                        if disp_worker.worker_running.swap(true, Ordering::AcqRel) {
-                            break;
-                        }
-                        continue;
-                    };
-
-                    let cwnd_guard = pacing.enter_video_uni_stream();
-                    pacing.arm_video_uni_serialization_lease(job.vvf1_frame.len());
-                    if job.is_keyframe {
-                        disp_worker.keyframe_tails.track(&cancel_notify);
-                    }
-
-                    let srtt_ms = (conn.rtt().as_millis() as u64).max(10);
-                    let deadline = Duration::from_millis(if job.is_keyframe {
-                        (srtt_ms * 4).clamp(120, 500)
-                    } else {
-                        (srtt_ms * 3).clamp(85, 200)
-                    });
-                    // Time already spent in the dispatch queue counts against the
-                    // transport limit. Never give queued frames a fresh deadline.
-                    let deadline_at = tokio::time::Instant::from_std(job.queued_at + deadline);
-
-                    let open_res = tokio::select! {
-                        biased;
-                        _ = cancel_notify.notified() => {
-                            pacing.clear_video_uni_serialization_lease();
-                            preempt_cnt.fetch_add(1, Ordering::Relaxed);
-                            // Superseded by a new anchor or epoch. Do not arm a second IDR.
-                            None
-                        }
-                        _ = tokio::time::sleep_until(deadline_at) => {
-                            st_for_gcc.network_debug.expired.fetch_add(1, Ordering::Relaxed);
-                            pacing.clear_video_uni_serialization_lease();
-                            if !job.is_keyframe {
-                                st_for_gcc.mark_local_uni_non_idr_drop_recovery(worker_track_id);
-                            }
-                            None
-                        }
-                        res = conn.open_uni() => res.ok(),
-                    };
-
-                    if let Some(mut send) = open_res {
-                        let dispatch_us = job.queued_at.elapsed().as_micros().min(u128::from(u32::MAX)) as u32;
-                        let _ = send.set_priority(UNI_VIDEO_STREAM_PRIORITY);
-                        let write_fut = async {
-                            let mut offset = 0usize;
-                            if job.vvf1_frame.len() >= VideoStreamFrameHeader::WIRE_LEN {
-                                let mut hdr_buf = [0u8; VideoStreamFrameHeader::WIRE_LEN];
-                                hdr_buf.copy_from_slice(
-                                    &job.vvf1_frame[..VideoStreamFrameHeader::WIRE_LEN],
-                                );
-                                let emit_ts_us = boot_mono.elapsed().as_micros() as u64;
-                                hdr_buf[16..24].copy_from_slice(&emit_ts_us.to_le_bytes());
-                                send.write_all(&hdr_buf).await?;
-                                pacing.record_video_bytes_sent(VideoStreamFrameHeader::WIRE_LEN);
-                                offset = VideoStreamFrameHeader::WIRE_LEN;
-                            }
-                            let mut last_sample = Instant::now();
-                            while offset < job.vvf1_frame.len() {
-                                let end =
-                                    (offset + UNI_STREAM_PACE_CHUNK_BYTES).min(job.vvf1_frame.len());
-                                send.write_chunk(job.vvf1_frame.slice(offset..end)).await?;
-                                pacing.record_video_bytes_sent(end - offset);
-                                offset = end;
-                                if last_sample.elapsed() >= Duration::from_millis(25) {
-                                    st_for_gcc.sample_video_path(&conn, None);
-                                    last_sample = Instant::now();
-                                }
-                            }
-                            Ok::<(), std::io::Error>(())
-                        };
-                        tokio::select! {
-                            biased;
-                            _ = cancel_notify.notified() => {
-                                pacing.clear_video_uni_serialization_lease();
-                                let _ = send.reset(VarInt::from_u32(ERR_VIDEO_STREAM_SUPERSEDED));
-                                preempt_cnt.fetch_add(1, Ordering::Relaxed);
-                                // Superseded by a new anchor or epoch. Do not arm a second IDR.
-                            }
-                            _ = tokio::time::sleep_until(deadline_at) => {
-                            st_for_gcc.network_debug.expired.fetch_add(1, Ordering::Relaxed);
-                                pacing.clear_video_uni_serialization_lease();
-                                let _ = send.reset(VarInt::from_u32(ERR_VIDEO_STREAM_DEADLINE_EXPIRED));
-                                if !job.is_keyframe {
-                                    st_for_gcc.mark_local_uni_non_idr_drop_recovery(worker_track_id);
-                                }
-                            }
-                            res = write_fut => {
-                                if res.is_ok() {
-                                    let _ = send.finish();
-                                    let tail_guard = pacing.enter_video_uni_tail_ack();
-                                    drop(cwnd_guard);
-                                    let now_us = st_for_gcc.sample_video_path(&conn, None);
-                                    if let Some(mut p) = job.probe {
-                                        if p.timing.host_pacer_hold_us == 0 {
-                                            p.timing.host_pacer_hold_us = dispatch_us;
-                                        }
-                                        p.server_eof_send_ts_us = now_us;
-                                        let _ = conn.send_datagram(p.encode());
-                                    }
-                                    let tail_deadline = deadline_at.max(
-                                        tokio::time::Instant::now() + Duration::from_millis(60),
-                                    );
-                                    tokio::spawn(await_ack(
-                                        send, tail_guard, tail_deadline,
-                                        job.is_keyframe.then(|| cancel_notify.clone()), preempt_cnt.clone(),
-                                    ));
-                                } else {
-                                    pacing.clear_video_uni_serialization_lease();
-                                    let _ = send.reset(VarInt::from_u32(ERR_VIDEO_STREAM_DEADLINE_EXPIRED));
-                                    if !job.is_keyframe {
-                                        st_for_gcc.mark_local_uni_non_idr_drop_recovery(worker_track_id);
-                                    }
-                                }
-                            }
-                        }
-                    }
-
-                    *disp_worker.active_meta.lock().unwrap() = None;
-                }
-            };
+            let fut = Writer {
+                conn: self.client.conn.clone(),
+                state: self.state.clone(),
+                disp,
+                track: meta.track_id,
+            }
+            .run();
 
             if let Ok(h) = tokio::runtime::Handle::try_current() {
                 h.spawn(fut);
@@ -326,5 +222,247 @@ impl DatagramChannel for ServerQuicVideoChannel<'_> {
             }
         }
         Ok(true)
+    }
+}
+
+struct Writer {
+    conn: quinn::Connection,
+    state: Arc<VibeServerState>,
+    disp: Arc<TrackUniVideoDispatcher>,
+    track: u8,
+}
+
+enum Failure {
+    Superseded,
+    Expired,
+    Transport,
+}
+
+impl Writer {
+    async fn run(self) {
+        loop {
+            let (job, started, cancel) = {
+                let mut queue = self.disp.queue.lock().unwrap();
+                let Some(job) = queue.pop_front() else {
+                    // Publish quiescence while admission is excluded. A new
+                    // producer will either find this worker or start its own.
+                    self.disp.worker_running.store(false, Ordering::Release);
+                    return;
+                };
+                let started = Instant::now();
+                let cancel = Arc::new(tokio::sync::Notify::new());
+                *self.disp.active_meta.lock().unwrap() = Some((
+                    job.frame_id,
+                    (job.media_epoch & 15) as u8,
+                    job.is_keyframe,
+                    started,
+                    cancel.clone(),
+                ));
+                (job, started, cancel)
+            };
+            if let Err(reason) = self.dispatch(&job, started, cancel).await {
+                self.failed(&job, reason);
+            }
+            *self.disp.active_meta.lock().unwrap() = None;
+        }
+    }
+
+    fn current(&self, job: &QueuedUniVideoJob) -> bool {
+        self.state.media_epoch.load(Ordering::Acquire) == job.media_epoch
+            && self.state.streaming_client().is_some_and(|client| {
+                client.conn.stable_id() == self.conn.stable_id()
+                    && client.media_session_id.load(Ordering::Acquire) == job.session_id
+            })
+    }
+
+    fn failed(&self, job: &QueuedUniVideoJob, reason: Failure) {
+        if matches!(reason, Failure::Superseded) {
+            self.state
+                .uni_video_preempt_resets
+                .fetch_add(1, Ordering::Relaxed);
+            return;
+        }
+        if matches!(reason, Failure::Expired) {
+            self.state.network_debug.expired.fetch_add(1, Ordering::Relaxed);
+        }
+        let active = self.state.active_connection.read().unwrap();
+        let Some(client) = active
+            .as_ref()
+            .filter(|c| c.conn.stable_id() == self.conn.stable_id())
+        else {
+            return;
+        };
+        let mut q = self.disp.queue.lock().unwrap();
+        if self.state.media_epoch.load(Ordering::Acquire) != job.media_epoch
+            || client.media_session_id.load(Ordering::Acquire) != job.session_id
+            || self.conn.close_reason().is_some()
+        {
+            return;
+        }
+        // The failed reference makes only the dependent prefix unusable.
+        // A newer anchor and everything following it must survive intact.
+        let n = q.iter().take_while(|f| !f.is_keyframe && !f.is_repair).count();
+        q.drain(..n);
+        self.state
+            .uni_video_preempt_resets
+            .fetch_add(n as u32, Ordering::Relaxed);
+        if !q.is_empty() {
+            return;
+        }
+        if job.is_keyframe || job.is_repair {
+            // An admitted but unsent IDR cannot suppress recovery of a still
+            // desktop. No LTR preceding this failed reset is safe to reuse.
+            let repair = crate::gcc::LossRecoveryAction::ColdStartIdrFallback;
+            if self.track == 0 {
+                let mut anchor = client.primary_anchor.lock().unwrap();
+                if anchor.is_some_and(|(s, f, _)| s == job.session_id && f != job.frame_id) {
+                    return;
+                }
+                *anchor = None;
+                self.state.latest_abr.write().unwrap().recovery_action = repair;
+            } else if let Some(entry) = self.state.track_states.get(&self.track) {
+                let mut state = entry.lock().unwrap();
+                state.pending_repair_requested = true;
+                state.latest_recovery_action = repair;
+            }
+        } else {
+            self.state.mark_local_uni_non_idr_drop_recovery(self.track);
+        }
+    }
+
+    // An IDR can arrive before the active anchor's grace period ends. Wake
+    // at the end of grace even if no more frames arrive on the desktop.
+    async fn replacement(&self, job: &QueuedUniVideoJob, grace_end: Instant) {
+        loop {
+            self.disp.wake_notify.notified().await;
+            let protected = {
+                let q = self.disp.queue.lock().unwrap();
+                let Some(next) = q.front() else { continue };
+                if next.session_id != job.session_id || next.media_epoch != job.media_epoch {
+                    return;
+                }
+                if !next.is_keyframe {
+                    continue;
+                }
+                job.is_keyframe
+            };
+            if protected {
+                tokio::time::sleep_until(grace_end.into()).await;
+            }
+            return;
+        }
+    }
+
+    async fn dispatch(
+        &self,
+        job: &QueuedUniVideoJob,
+        started: Instant,
+        cancel: Arc<tokio::sync::Notify>,
+    ) -> Result<(), Failure> {
+        let rtt = self.conn.rtt();
+        let ms = (rtt.as_millis() as u64).max(10);
+        let ttl = if job.is_keyframe {
+            (ms * 4).clamp(120, 500)
+        } else {
+            (ms * 3).clamp(85, 200)
+        };
+        let deadline = job.queued_at + Duration::from_millis(ttl);
+        let grace_end = started + anchor_write_grace(rtt);
+        if !self.current(job) {
+            return Err(Failure::Superseded);
+        }
+        if Instant::now() >= deadline {
+            return Err(Failure::Expired);
+        }
+
+        let pacing = &self.state.pacing_handle;
+        let cwnd = pacing.enter_video_uni_stream();
+        pacing.arm_video_uni_serialization_lease(job.vvf1_frame.len());
+        let mut stream = None;
+        let mut hold_us = 0;
+        let result = tokio::select! {
+            biased;
+            _ = cancel.notified() => Err(Failure::Superseded),
+            _ = self.replacement(job, grace_end) => Err(Failure::Superseded),
+            _ = tokio::time::sleep_until(deadline.into()) => Err(Failure::Expired),
+            res = async {
+                let send = stream.insert(self.conn.open_uni().await.map_err(|_| Failure::Transport)?);
+                hold_us = job.queued_at.elapsed().as_micros().min(u128::from(u32::MAX)) as u32;
+                if !self.current(job) { return Err(Failure::Superseded); }
+                if Instant::now() >= deadline { return Err(Failure::Expired); }
+                let _ = send.set_priority(UNI_VIDEO_STREAM_PRIORITY);
+                let mut hdr = [0u8; VideoStreamFrameHeader::WIRE_LEN];
+                hdr.copy_from_slice(&job.vvf1_frame[..VideoStreamFrameHeader::WIRE_LEN]);
+                let emit_us = self.state.boot_mono.elapsed().as_micros() as u64;
+                hdr[16..24].copy_from_slice(&emit_us.to_le_bytes());
+                send.write_all(&hdr).await.map_err(|_| Failure::Transport)?;
+                pacing.record_video_bytes_sent(hdr.len());
+                let mut offset = hdr.len();
+                let mut last_sample = Instant::now();
+                while offset < job.vvf1_frame.len() {
+                    if Instant::now() >= deadline { return Err(Failure::Expired); }
+                    let end = (offset + UNI_STREAM_PACE_CHUNK_BYTES).min(job.vvf1_frame.len());
+                    send.write_chunk(job.vvf1_frame.slice(offset..end)).await.map_err(|_| Failure::Transport)?;
+                    pacing.record_video_bytes_sent(end - offset);
+                    offset = end;
+                    if last_sample.elapsed() >= Duration::from_millis(25) {
+                        self.state.sample_video_path(&self.conn, None);
+                        last_sample = Instant::now();
+                    }
+                }
+                // Ready writes may run through an entire frame in one poll,
+                // before select gets another chance to process a deadline.
+                if !self.current(job) { return Err(Failure::Superseded); }
+                let q = self.disp.queue.lock().unwrap();
+                if q.front().is_some_and(|f| f.is_keyframe)
+                    && (!job.is_keyframe || Instant::now() >= grace_end) {
+                    return Err(Failure::Superseded);
+                }
+                if Instant::now() >= deadline { return Err(Failure::Expired); }
+                send.finish().map_err(|_| Failure::Transport)?;
+                let tail = if job.is_keyframe {
+                    let token = Arc::new(tokio::sync::Notify::new());
+                    self.disp.keyframe_tails.track(&token);
+                    token.notified_owned()
+                } else {
+                    self.disp.keyframe_tails.prediction()
+                };
+                Ok(tail)
+            } => res,
+        };
+        let tail = match result {
+            Ok(tail) => tail,
+            Err(reason) => {
+                pacing.clear_video_uni_serialization_lease();
+                if let Some(mut send) = stream {
+                    let code = if matches!(reason, Failure::Superseded) {
+                        ERR_VIDEO_STREAM_SUPERSEDED
+                    } else {
+                        ERR_VIDEO_STREAM_DEADLINE_EXPIRED
+                    };
+                    let _ = send.reset(VarInt::from_u32(code));
+                }
+                return Err(reason);
+            }
+        };
+        let tail_guard = pacing.enter_video_uni_tail_ack();
+        drop(cwnd);
+        let now_us = self.state.sample_video_path(&self.conn, None);
+        if let Some(mut probe) = job.probe {
+            if probe.timing.host_pacer_hold_us == 0 {
+                probe.timing.host_pacer_hold_us = hold_us;
+            }
+            probe.server_eof_send_ts_us = now_us;
+            let _ = self.conn.send_datagram(probe.encode());
+        }
+        let deadline = deadline.max(Instant::now() + Duration::from_millis(60));
+        tokio::spawn(await_ack(
+            stream.expect("finished stream"),
+            tail_guard,
+            deadline.into(),
+            tail,
+            self.state.uni_video_preempt_resets.clone(),
+        ));
+        Ok(())
     }
 }

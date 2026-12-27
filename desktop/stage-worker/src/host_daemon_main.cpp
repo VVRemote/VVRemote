@@ -444,7 +444,8 @@ namespace {
       const bool detail = settle && !s.waiting_patch;
       // During a fast finger pan, avoid repeated GPU readback / patch upload
       // followed by a full encode, and keep one presentation path per frame.
-      const bool update = !fast_pan && !s.captured.system_desktop && action != Action::Refresh &&
+      const bool update = !fast_pan && !s.captured.system_desktop &&
+                          (action == Action::Send || action == Action::Coalesce) &&
                           s.captured.changed_permille && s.patch.eligible(s.features);
       if ((update || detail) && vibe_server_desktop_patch_limit(srv, session) &&
           deadline.admits(Clock::now()) &&
@@ -474,7 +475,7 @@ namespace {
             if (s.patch.multiple()) {
               ++s.multi_updates;
             }
-            s.cadence.submitted(false, true);
+            s.cadence.submitted_patch();
             s.capturer.committed();
             if (now - s.last_report >= std::chrono::milliseconds(250)) report(false);
             continue;
@@ -491,7 +492,7 @@ namespace {
       if (action == Action::Refresh) s.need_anchor = true;
       // Keep the newest pending capture. No reference was encoded and no
       // frame number is consumed when the reliable writer is backlogged.
-      if (!s.need_anchor && action == Action::Send && vibe_server_prediction_backed_up(srv, session)) {
+      if (!s.need_anchor && vibe_server_prediction_backed_up(srv, session)) {
         if (deadline.start - s.last_report >= std::chrono::milliseconds(250)) report(false);
         continue;
       }
@@ -570,8 +571,7 @@ namespace {
           s.last_idr_frame = s.frame_id - 1;
           ++s.idrs;
         }
-        // Even an IDR can benefit from a final, cheap predictive refinement.
-        s.cadence.submitted(action == Action::Settle);
+        s.cadence.submitted_video(deadline.start, action, s.encoded.annex_b_bytes.size());
         s.patch.commit_base(s.frame_id - 1);
         s.waiting_patch = false;
         s.capturer.committed();

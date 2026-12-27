@@ -105,6 +105,7 @@ pub struct VibeQuicClient {
     pub(crate) key_edge_rings: CachePadded<Mutex<HashMap<u8, RollingKeyEdgeRing>>>,
     pub(crate) input_dispatch: crate::input_dispatch::InputDispatch,
     pub(crate) pointer: crate::pointer_dispatch::PointerDispatch,
+    pub(crate) ime_writes: crate::interactive_writes::ImeWrites,
     pub(crate) keyboard: crate::keyboard_stream::KeyboardSender,
     pub(crate) persistent_ctrl_bi:
         Arc<tokio::sync::Mutex<Option<(quinn::SendStream, quinn::RecvStream)>>>,
@@ -557,6 +558,7 @@ impl VibeQuicClient {
             logical_server_addr: server_addr,
             input_dispatch: Default::default(),
             pointer: Default::default(),
+            ime_writes: Default::default(),
             keyboard: crate::keyboard_stream::KeyboardSender::new(connection.clone()),
             connection,
             pacing_handle: pacing,
@@ -683,8 +685,18 @@ impl VibeQuicClient {
         if !reasm.confirm_ltr_decoded(track_id, ltr_slot & 0x03, frame_id) {
             return Ok(false);
         }
+        self.send_ltr_feedback_locked(&reasm, track_id)?;
+        Ok(true)
+    }
+
+    pub(crate) fn send_ltr_feedback_locked(
+        &self,
+        reasm: &VideoFrameReassembler,
+        track_id: u8,
+    ) -> Result<(), String> {
         let needs_repair = reasm.needs_ltr_repair(track_id);
         let auth_ltr = reasm.confirmed_ltr_for_track(track_id);
+        let decoded = reasm.track_gates.get(&track_id).and_then(|g| g.last_decoded_frame_id);
         let valid_low2 = reasm.valid_ltr_slots_mask_for_track(track_id) & 0x03;
         let (pending, avg_dec_u16) = reasm.pressure(Instant::now());
         let (has_ltr, rep_slot, rep_fid) = match auth_ltr {
@@ -699,14 +711,14 @@ impl VibeQuicClient {
             track_id,
             ltr_control_byte: TransportFeedbackPacket::pack_ltr_control_v12_auth_with_mask(
                 needs_repair,
-                true,
+                decoded.is_some(),
                 has_ltr,
                 rep_slot,
                 valid_low2,
             ),
             avg_decode_time_us: avg_dec_u16,
             last_acked_ltr_frame_id: rep_fid,
-            last_decoded_frame_id: frame_id,
+            last_decoded_frame_id: decoded.unwrap_or(0),
             samples: Vec::new(),
             extra_track_blocks: Vec::new(),
         };
@@ -714,13 +726,9 @@ impl VibeQuicClient {
             .connection
             .max_datagram_size()
             .unwrap_or(TransportFeedbackPacket::MAX_SAFE_FEEDBACK_BYTES);
-        let res = self
-            .connection
+        self.connection
             .send_datagram(fb.encode_bounded(max_dgram))
-            .map_err(|e| format!("send_transport_feedback failed: {}", e));
-        drop(reasm);
-        res?;
-        Ok(true)
+            .map_err(|e| format!("send_transport_feedback failed: {}", e))
     }
 
     pub fn hybrid_socket(&self) -> &Arc<VibeHybridUdpSocket> {

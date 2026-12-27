@@ -302,6 +302,10 @@ extern "C" {
   uint64_t vibe_server_start(
     const char *bind_addr_str, uint64_t identity_handle, const char *host_name_str, uint16_t *out_bound_port
   );
+  // Desktop encoder path without encoder-managed LTR slots.
+  uint64_t vibe_server_start_desktop(
+    const char *bind_addr_str, uint64_t identity_handle, const char *host_name_str, uint16_t *out_bound_port
+  );
   int vibe_server_authorize_ed25519(uint64_t server_handle, const char *ed25519_line_or_hex, uint32_t permissions_mask);
   int vibe_server_clear_authorized_ed25519(uint64_t server_handle);
   int vibe_server_set_pin(uint64_t server_handle, const char *pin_str);
