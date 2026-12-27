@@ -1,9 +1,8 @@
 import { tr } from '@/i18n';
 import {
   useId,
-  type ButtonHTMLAttributes,
+  type ComponentProps,
   type HTMLAttributes,
-  type InputHTMLAttributes,
   type ReactNode,
   type TextareaHTMLAttributes,
 } from 'react';
@@ -21,7 +20,7 @@ export function Button({
   className,
   children,
   ...props
-}: ButtonHTMLAttributes<HTMLButtonElement> & { variant?: ButtonVariant; size?: ButtonSize }) {
+}: ComponentProps<'button'> & { variant?: ButtonVariant; size?: ButtonSize }) {
   const variants: Record<ButtonVariant, string> = {
     primary:
       'bg-vd-primary text-vd-on-primary hover:brightness-108 active:brightness-95 border border-vd-primary font-medium',
@@ -136,7 +135,7 @@ export function LiveNotice({ id, isError, children, className }: {
   );
 }
 
-export function Input({ className, ...props }: InputHTMLAttributes<HTMLInputElement>) {
+export function Input({ className, ...props }: ComponentProps<'input'>) {
   return (
     <input
       className={cn(
