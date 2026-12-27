@@ -106,20 +106,26 @@ jobs:
           if (-not (Get-Command protoc -ErrorAction SilentlyContinue)) {
             choco install protoc --no-progress -y
           }
-      - name: Cache FFI dependencies
+      - name: Restore compiled EasyTier graph
         if: steps.ffi.outputs.cache-hit != 'true'
-        uses: Swatinem/rust-cache@v2
+        id: et
+        uses: ./.github/actions/restore-easytier
         with:
-          shared-key: desktop-ffi-deps-v3-${{ runner.os }}
-          workspaces: core/easytier-v2.7.2 -> target
-          cache-bin: 'false'
-          cache-targets: 'true'
-          cache-workspace-crates: 'false'
-          save-if: ${{ github.ref == 'refs/heads/main' }}
+          lane: desktop
+          recipe: native-ffi-release-v1
       - name: Build release FFI
         if: steps.ffi.outputs.cache-hit != 'true'
         working-directory: core/easytier-v2.7.2
         run: cargo build --locked --release -p easytier-ffi
+      - name: Save compiled EasyTier graph
+        if: >-
+          (steps.ffi.outputs.cache-hit != 'true') && steps.et.outputs.hit != 'true' &&
+          (github.ref == 'refs/heads/main' || github.event_name == 'workflow_dispatch')
+        uses: ./.github/actions/save-easytier
+        with:
+          lane: desktop
+          recipe: native-ffi-release-v1
+          key: ${{ steps.et.outputs.key }}
       - name: Test EasyTier UDP, relay policy and reconnection on Linux
         if: runner.os == 'Linux' && steps.ffi.outputs.cache-hit != 'true'
         working-directory: core/easytier-v2.7.2

@@ -14,6 +14,8 @@ on:
       - 'desktop/src-tauri/**'
       - 'desktop/ui-workspace/**'
       - '.github/ci/apple_*.sh'
+      - '.github/ci/easytier_cache.py'
+      - '.github/actions/*easytier/**'
       - '.github/ci/build_version.py'
       - '.github/workflows/apple.yml'
       - 'LICENSE'
@@ -63,11 +65,27 @@ jobs:
       - name: Ensure protoc
         if: steps.core.outputs.cache-hit != 'true'
         run: command -v protoc || brew install protobuf
+      - name: Restore compiled EasyTier graph
+        if: steps.core.outputs.cache-hit != 'true'
+        id: et
+        uses: ./.github/actions/restore-easytier
+        with:
+          lane: ${{ matrix.platform }}
+          recipe: apple-ios17-macos15-v1
       - name: Build VSP and EasyTier
         if: steps.core.outputs.cache-hit != 'true'
         run: bash .github/ci/apple_core.sh ${{ matrix.platform }}
+      - name: Save compiled EasyTier graph
+        if: >-
+          (steps.core.outputs.cache-hit != 'true') && steps.et.outputs.hit != 'true' &&
+          (github.ref == 'refs/heads/main' || github.event_name == 'workflow_dispatch')
+        uses: ./.github/actions/save-easytier
+        with:
+          lane: ${{ matrix.platform }}
+          recipe: apple-ios17-macos15-v1
+          key: ${{ steps.et.outputs.key }}
       - name: Save VSP
-        if: steps.core.outputs.cache-hit != 'true'
+        if: steps.core.outputs.cache-hit != 'true' && github.ref == 'refs/heads/main'
         uses: actions/cache/save@v4
         with:
           key: ${{ steps.core.outputs.cache-primary-key }}

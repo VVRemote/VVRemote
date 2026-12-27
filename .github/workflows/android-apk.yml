@@ -11,6 +11,8 @@ on:
       - "core/easytier-v2.7.2/**"
       - ".github/workflows/android-apk.yml"
       - ".github/ci/android*"
+      - ".github/ci/easytier_cache.py"
+      - ".github/actions/*easytier/**"
       - ".github/ci/build_version.py"
       - ".github/ci/prune.cjs"
       - ".github/ci/verify_localization.py"
@@ -73,7 +75,7 @@ jobs:
           python3 .github/ci/android_plan.py
           should_build=true
           if [[ "${GITHUB_EVENT_NAME}" == "push" && "${GITHUB_REF_TYPE}" != "tag" && -n "${BEFORE_SHA}" && "${BEFORE_SHA}" != "0000000000000000000000000000000000000000" ]] && git cat-file -e "${BEFORE_SHA}^{commit}" 2>/dev/null; then
-            if ! git diff --name-only "${BEFORE_SHA}" "${GITHUB_SHA}" | grep -Eq '^(mobile/moonlight-android/|core/easytier-v2\.7\.2/|\.github/workflows/android-apk\.yml$|\.github/ci/(android|build_version\.py$|prune\.cjs$|verify_localization\.py$)|LICENSE$|NOTICE$|TRADEMARKS\.md$|THIRD_PARTY\.md$)'; then
+            if ! git diff --name-only "${BEFORE_SHA}" "${GITHUB_SHA}" | grep -Eq '^(mobile/moonlight-android/|core/easytier-v2\.7\.2/|\.github/workflows/android-apk\.yml$|\.github/actions/[^/]*easytier/|\.github/ci/(easytier_cache\.py$|android|build_version\.py$|prune\.cjs$|verify_localization\.py$)|LICENSE$|NOTICE$|TRADEMARKS\.md$|THIRD_PARTY\.md$)'; then
               should_build=false
             fi
           fi
@@ -129,16 +131,13 @@ jobs:
           test -s /usr/include/google/protobuf/timestamp.proto
           echo 'PROTOC_INCLUDE=/usr/include' >> "$GITHUB_ENV"
 
-      - name: Cache compiled Rust dependencies by target
+      - name: Restore compiled EasyTier graph
         if: steps.jni.outputs.cache-hit != 'true' || matrix.abi == 'host'
-        uses: Swatinem/rust-cache@v2
+        id: et
+        uses: ./.github/actions/restore-easytier
         with:
-          shared-key: android-jni-v3-${{ matrix.target }}
-          cache-bin: 'false'
-          cache-targets: 'true'
-          cache-workspace-crates: 'false'
-          save-if: ${{ github.ref == 'refs/heads/main' }}
-          workspaces: core/easytier-v2.7.2 -> target
+          lane: android-${{ matrix.abi }}
+          recipe: jni-ndk27-api21-16k-v1
 
       - name: Run all JNI tests and stage Cargo's release library
         if: matrix.abi == 'host'
@@ -155,6 +154,16 @@ jobs:
             cargo ndk -t "$ABI" --platform 21 build --release --locked -p easytier-android-jni
           install -Dm644 "target/$TARGET/release/libeasytier_android_jni.so" \
             "$GITHUB_WORKSPACE/_jni/jniLibs/$ABI/libeasytier_android_jni.so"
+
+      - name: Save compiled EasyTier graph
+        if: >-
+          (steps.jni.outputs.cache-hit != 'true' || matrix.abi == 'host') && steps.et.outputs.hit != 'true' &&
+          (github.ref == 'refs/heads/main' || github.event_name == 'workflow_dispatch')
+        uses: ./.github/actions/save-easytier
+        with:
+          lane: android-${{ matrix.abi }}
+          recipe: jni-ndk27-api21-16k-v1
+          key: ${{ steps.et.outputs.key }}
 
       - name: Verify native exports
         shell: bash
@@ -479,7 +488,7 @@ jobs:
   cleanup:
     name: Retain the latest three APK releases
     if: needs.plan.outputs.should_build == 'true' && github.ref == 'refs/heads/main'
-    needs: sign-release
+    needs: [plan, sign-release]
     runs-on: ubuntu-latest
     permissions:
       actions: write

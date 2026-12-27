@@ -13,6 +13,8 @@ on:
       - ".github/workflows/ci.yml"
       - ".github/workflows/desktop-platform.yml"
       - ".github/ci/desktop*"
+      - ".github/ci/easytier_cache.py"
+      - ".github/actions/*easytier/**"
       - ".github/ci/build_version.py"
       - ".github/ci/release.py"
       - ".github/ci/test_release.py"
@@ -65,6 +67,7 @@ jobs:
           python3 .github/ci/verify_contracts.py
           python3 .github/ci/verify_localization.py
           python3 -B .github/ci/test_release.py
+          python3 -B .github/ci/test_easytier_cache.py
           node --test .github/ci/preview_retention.test.cjs
           python3 -B desktop/stage-worker/tests/test_benchmark_report.py
       - name: Select platforms and fingerprint inputs
@@ -81,7 +84,7 @@ jobs:
           esac
           should_build=true
           if [[ "${GITHUB_EVENT_NAME}" == "push" && "${GITHUB_REF_TYPE}" != "tag" && -n "${BEFORE_SHA}" && "${BEFORE_SHA}" != "0000000000000000000000000000000000000000" ]] && git cat-file -e "${BEFORE_SHA}^{commit}" 2>/dev/null; then
-            if ! git diff --name-only "${BEFORE_SHA}" "${GITHUB_SHA}" | grep -Eq '^(desktop/|server/Vibepollo/|core/easytier-v2\.7\.2/|\.github/workflows/(ci|desktop-platform)\.yml$|\.github/ci/(desktop|build_version\.py$|verify_contracts\.py$|prune\.cjs$|verify_localization\.py$)|LICENSE$|NOTICE$|TRADEMARKS\.md$|THIRD_PARTY\.md$)'; then
+            if ! git diff --name-only "${BEFORE_SHA}" "${GITHUB_SHA}" | grep -Eq '^(desktop/|server/Vibepollo/|core/easytier-v2\.7\.2/|\.github/workflows/(ci|desktop-platform)\.yml$|\.github/actions/[^/]*easytier/|\.github/ci/(easytier_cache\.py$|desktop|build_version\.py$|verify_contracts\.py$|prune\.cjs$|verify_localization\.py$)|LICENSE$|NOTICE$|TRADEMARKS\.md$|THIRD_PARTY\.md$)'; then
               should_build=false
             fi
           fi
