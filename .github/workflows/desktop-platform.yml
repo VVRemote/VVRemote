@@ -48,7 +48,7 @@ jobs:
     timeout-minutes: 45
     steps:
       - name: Checkout
-        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
       - uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1 # stable
@@ -74,7 +74,7 @@ jobs:
       SCCACHE_CACHE_SIZE: 512M
     steps:
       - name: Checkout
-        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
       - uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1 # stable
@@ -96,7 +96,7 @@ jobs:
           echo "SCCACHE_DIR=$RUNNER_TEMP/sccache-cpp" >> "$GITHUB_ENV"
       - name: Restore exact FFI archive
         id: ffi
-        uses: actions/cache/restore@caa296126883cff596d87d8935842f9db880ef25 # v5.1.0
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ${{ steps.native.outputs.lib }}
           key: desktop-ffi-v3-${{ runner.os }}-${{ runner.arch }}-${{ steps.rust.outputs.cachekey }}-o1-${{ inputs.core_tree }}
@@ -150,7 +150,7 @@ jobs:
       - name: Restore exact Linux test programs
         id: tests
         if: runner.os == 'Linux'
-        uses: actions/cache/restore@caa296126883cff596d87d8935842f9db880ef25 # v5.1.0
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: .vv-et-tests
           key: test-harness-${{ steps.suites.outputs.key }}-${{ hashFiles('.github/ci/desktop_easytier_tests.sh') }}
@@ -161,7 +161,7 @@ jobs:
         if: >-
           runner.os == 'Linux' && steps.tests.outputs.cache-hit != 'true' &&
           (github.ref == 'refs/heads/main' || github.event_name == 'workflow_dispatch')
-        uses: actions/cache/save@caa296126883cff596d87d8935842f9db880ef25 # v5.1.0
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: .vv-et-tests
           key: ${{ steps.tests.outputs.cache-primary-key }}
@@ -172,7 +172,7 @@ jobs:
         run: test -s "$FFI_LIB"
       - name: Cache exact FFI archive
         if: steps.ffi.outputs.cache-hit != 'true' && github.ref == 'refs/heads/main'
-        uses: actions/cache/save@caa296126883cff596d87d8935842f9db880ef25 # v5.1.0
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ${{ steps.native.outputs.lib }}
           key: ${{ steps.ffi.outputs.cache-primary-key }}
@@ -198,7 +198,7 @@ jobs:
           "family=sccache-cpp-v4-$env:RUNNER_OS-$env:RUNNER_ARCH-$compiler-$version" >> $env:GITHUB_OUTPUT
       - name: Restore compiler objects
         id: cpp_restore
-        uses: actions/cache/restore@caa296126883cff596d87d8935842f9db880ef25 # v5.1.0
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ${{ runner.temp }}/sccache-cpp
           key: ${{ steps.cpp.outputs.family }}-${{ inputs.cpp_tree }}-${{ steps.cpp.outputs.recipe }}
@@ -206,14 +206,14 @@ jobs:
             ${{ steps.cpp.outputs.family }}-
             sccache-cpp-v3-${{ runner.os }}-
       - name: Cache CMake sources only
-        uses: actions/cache@caa296126883cff596d87d8935842f9db880ef25 # v5.1.0
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: |
             .cmake-fetchcontent-cache/archives
           key: cmake-archives-v1-${{ runner.os }}-${{ hashFiles('desktop/stage-worker/CMakeLists.txt') }}
       - name: Cache Windows SDL2 and FFmpeg archives
         if: runner.os == 'Windows'
-        uses: actions/cache@caa296126883cff596d87d8935842f9db880ef25 # v5.1.0
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ${{ runner.temp }}/vv-win-sdk-cache
           key: win-sdk-x64-v2-${{ hashFiles('.github/ci/desktop_windows.ps1') }}
@@ -223,7 +223,7 @@ jobs:
         run: ./.github/ci/test_windows_sdk.ps1
       - name: Cache the checksummed Linux codec SDK archive
         if: runner.os == 'Linux'
-        uses: actions/cache@caa296126883cff596d87d8935842f9db880ef25 # v5.1.0
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ${{ runner.temp }}/vv-sdk-cache
           key: linux-ffmpeg-x64-${{ hashFiles('.github/ci/desktop_linux_ffmpeg.sh') }}
@@ -277,7 +277,7 @@ jobs:
           steps.cpp_restore.outputs.cache-hit != 'true' &&
           (steps.cpp_stats.outputs.writes != '0' || startsWith(steps.cpp_restore.outputs.cache-matched-key, 'sccache-cpp-v3-')) &&
           (github.ref == 'refs/heads/main' || github.event_name == 'workflow_dispatch')
-        uses: actions/cache/save@caa296126883cff596d87d8935842f9db880ef25 # v5.1.0
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ${{ runner.temp }}/sccache-cpp
           key: ${{ steps.cpp_restore.outputs.cache-primary-key }}
@@ -290,7 +290,7 @@ jobs:
       key: ${{ steps.check.outputs.cache-primary-key }}
     steps:
       - name: Checkout
-        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
       - uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1 # stable
@@ -298,7 +298,7 @@ jobs:
           toolchain: stable
         id: rust
       - name: Check the dependency cache without downloading it
-        uses: actions/cache/restore@caa296126883cff596d87d8935842f9db880ef25 # v5.1.0
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         id: check
         with:
           lookup-only: true
@@ -306,7 +306,7 @@ jobs:
           key: tauri-libs-v3-${{ runner.os }}-${{ runner.arch }}-${{ steps.rust.outputs.cachekey }}-o1-${{ hashFiles('desktop/src-tauri/Cargo.lock', 'desktop/src-tauri/Cargo.toml', 'core/easytier-v2.7.2/easytier-contrib/vibe-quic-core/Cargo.toml') }}
       - name: Seed changed dependencies from the same Tauri toolchain
         if: steps.check.outputs.cache-hit != 'true'
-        uses: actions/cache/restore@caa296126883cff596d87d8935842f9db880ef25 # v5.1.0
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ${{ env.TAURI_DEPS }}
           key: ${{ steps.check.outputs.cache-primary-key }}
@@ -321,7 +321,7 @@ jobs:
         run: cargo build --locked --release --lib -p tauri -p vibe-quic-core
       - name: Cache the compiled dependencies
         if: steps.check.outputs.cache-hit != 'true'
-        uses: actions/cache/save@caa296126883cff596d87d8935842f9db880ef25 # v5.1.0
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ${{ env.TAURI_DEPS }}
           key: ${{ steps.check.outputs.cache-primary-key }}
@@ -335,7 +335,7 @@ jobs:
     timeout-minutes: 60
     steps:
       - name: Checkout
-        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
       - uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1 # stable
@@ -344,7 +344,7 @@ jobs:
       - name: Assign desktop build number
         run: python .github/ci/build_version.py
       - name: Restore Tauri dependencies
-        uses: actions/cache/restore@caa296126883cff596d87d8935842f9db880ef25 # v5.1.0
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ${{ env.TAURI_DEPS }}
           key: ${{ needs.shell-deps.outputs.key }}
@@ -369,7 +369,7 @@ jobs:
           python -I -m zipfile -e _zip/native/* _native
           python -I -m zipfile -e _zip/web/* desktop/ui-workspace/dist
           bash .github/ci/desktop_stage.sh
-      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6.5.0
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: '24'
           cache: npm

@@ -1,5 +1,7 @@
 use super::*;
 
+mod stalled;
+
 struct DelayStats {
     total_delay_us: AtomicU64,
     packets: AtomicU64,
@@ -267,19 +269,21 @@ async fn batch_transfer_round_trips_empty_dirs_and_bytes() {
 
 #[tokio::test]
 async fn batch_transfer_concurrency_outperforms_serial_by_at_least_4x() {
-    // Model a high-latency link well above the Windows timer tick.
-    let nominal = Duration::from_millis(100);
-    let (elapsed, effective) = run_batch(nominal, 32, 8).await;
-    // A serial transfer needs one round trip per directory and at least
-    // two per upload and one per download. Preserve the fourfold threshold.
-    let serial_floor = effective.max(nominal) * (8 + 2 * 32 + 32);
-    println!(
-        "Nominal RTT {nominal:?}, measured RTT {effective:?}, elapsed {elapsed:?}, serial lower bound {serial_floor:?}"
-    );
-    assert!(
-        elapsed * 4 < serial_floor,
-        "elapsed {elapsed:?}, serial lower bound {serial_floor:?}"
-    );
+    // Keep both RTT distributions so Windows timer quantization and local
+    // file overhead cannot hide a regression in the original workload.
+    for (rtt_ms, files, dirs) in [(100, 32, 8), (200, 24, 24)] {
+        let nominal = Duration::from_millis(rtt_ms);
+        let (elapsed, effective) = run_batch(nominal, files, dirs).await;
+        // One RTT per directory, two per upload and one per download.
+        let serial_floor = effective.max(nominal) * (dirs + 3 * files) as u32;
+        println!(
+            "Nominal RTT {nominal:?}, measured RTT {effective:?}, elapsed {elapsed:?}, serial lower bound {serial_floor:?}"
+        );
+        assert!(
+            elapsed * 4 < serial_floor,
+            "elapsed {elapsed:?}, serial lower bound {serial_floor:?}"
+        );
+    }
 }
 
 async fn run_batch(

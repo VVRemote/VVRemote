@@ -13,6 +13,7 @@ use super::{
     FileTransferMessage, compute_file_fingerprint, send_file_msg,
 };
 use crate::congestion::SharedGccPacingHandle;
+use crate::file_transfer_batch::UploadProgress;
 use crate::file_transfer_fs::{open_fingerprinted_file, system_time_ms};
 
 // Keep at most 256 KiB of file data per sender. No extra jobs are scheduled
@@ -128,7 +129,7 @@ impl Source {
         action: u32,
         transfer_id: u64,
         start: u64,
-        progress: &(dyn Fn(u64) -> i32 + Sync),
+        mut progress: Option<&mut UploadProgress<'_>>,
     ) -> Result<(), SendFailure> {
         if start > self.size {
             return Err(SendFailure::Source(ERR_CODE_SOURCE_MODIFIED));
@@ -144,7 +145,7 @@ impl Source {
         ];
         let mut offset = start;
         while offset < self.size {
-            let stop = progress(offset);
+            let stop = progress.as_deref_mut().map_or(0, |p| p.report(offset));
             if stop != 0 {
                 return Err(SendFailure::Stopped { discard: stop == 1 });
             }
@@ -153,16 +154,25 @@ impl Source {
                 .await
                 .map_err(SendFailure::Source)?;
             for frame in &frames {
+                if let Some(p) = progress.as_deref() {
+                    let stop = p.stopped();
+                    if stop != 0 {
+                        return Err(SendFailure::Stopped { discard: stop == 1 });
+                    }
+                }
                 pacing.notify_bulk_stream_activity(frame.chunk_bytes.len());
-                send_file_msg(tx, frame)
-                    .await
-                    .map_err(SendFailure::Stream)?;
+                let write = send_file_msg(tx, frame);
+                match progress.as_deref() {
+                    Some(p) => p.write_chunk(write).await,
+                    None => write.await,
+                }
+                .map_err(SendFailure::Stream)?;
                 offset += frame.chunk_bytes.len() as u64;
             }
         }
         drop(frames);
         self.verify().await.map_err(SendFailure::Source)?;
-        let stop = progress(offset);
+        let stop = progress.map_or(0, |p| p.report(offset));
         if stop != 0 {
             return Err(SendFailure::Stopped { discard: stop == 1 });
         }
