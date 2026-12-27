@@ -28,6 +28,10 @@ private struct DeviceLobby: View {
             && !showMesh && editing == nil && configuring == nil && browsingFiles == nil
     }
 
+    private var shouldPollMesh: Bool {
+        scenePhase == .active && (isLobbyActive || showMesh)
+    }
+
     private var opportunisticUpdate: VVUpdateReport? {
         guard !store.loading, isLobbyActive, forgotten == nil, store.lastError == nil else {
             return nil
@@ -130,8 +134,10 @@ private struct DeviceLobby: View {
             _ = VVNetworkLifecycle.shared
             store.applyWindowInterfaceStyle()
             store.setLobbyActive(isLobbyActive)
+            VVMeshService.shared.setPollingActive(shouldPollMesh)
         }
         .onChange(of: isLobbyActive) { store.setLobbyActive(isLobbyActive) }
+        .onChange(of: shouldPollMesh) { VVMeshService.shared.setPollingActive(shouldPollMesh) }
         .onChange(of: scenePhase) {
             if scenePhase == .background {
                 wasInBackground = true

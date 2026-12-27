@@ -1,3 +1,4 @@
+import Combine
 import Foundation
 import Network
 import XCTest
@@ -103,5 +104,147 @@ final class VVMeshTests: XCTestCase {
         }
         XCTAssertEqual(signature(["en0", "en1"]), signature(["en1", "en0"]))
         XCTAssertNotEqual(signature(["en0"]), signature(["pdp_ip0"]))
+    }
+
+    @MainActor func testSetPollingActivePausesAndResumesWithImmediateRefresh() async throws {
+        var cfg = VVMeshConfig()
+        cfg.enabled = true
+        let activeStatus = VVMeshStatus(running: true, bootstrap_connected: true, local_virtual_ipv4: "10.144.1.1/16")
+        var pollCount = 0
+        let service = VVMeshService(config: cfg, pollInterval: 0.03) { completion in
+            pollCount += 1
+            completion(activeStatus)
+        }
+        defer { service.setPollingActive(false) }
+
+        XCTAssertFalse(service.isPollingScheduled)
+        XCTAssertEqual(pollCount, 0)
+
+        service.setPollingActive(true)
+        XCTAssertTrue(service.isPollingScheduled)
+
+        let resumeDeadline = ContinuousClock.now + .seconds(1)
+        while pollCount < 2 && ContinuousClock.now < resumeDeadline {
+            try await Task.sleep(for: .milliseconds(15))
+        }
+        XCTAssertGreaterThanOrEqual(pollCount, 2, "setPollingActive(true) should perform an immediate poll and schedule periodic ticks")
+        XCTAssertEqual(service.status, activeStatus)
+
+        service.setPollingActive(false)
+        XCTAssertFalse(service.isPollingScheduled)
+        try await Task.sleep(for: .milliseconds(25))
+        let countAfterPause = pollCount
+        try await Task.sleep(for: .milliseconds(120))
+        XCTAssertEqual(pollCount, countAfterPause, "setPollingActive(false) must stop periodic polling ticks")
+    }
+
+    @MainActor func testSetPollingActiveTriggersImmediateRefreshBeforeFirstTimerTick() async throws {
+        var cfg = VVMeshConfig()
+        cfg.enabled = true
+        let activeStatus = VVMeshStatus(running: true, bootstrap_connected: true, local_virtual_ipv4: "10.144.1.1/16")
+        var pollCount = 0
+        let service = VVMeshService(config: cfg, pollInterval: 60.0) { completion in
+            pollCount += 1
+            completion(activeStatus)
+        }
+        defer { service.setPollingActive(false) }
+
+        service.setPollingActive(true)
+        XCTAssertTrue(service.isPollingScheduled)
+
+        let deadline = ContinuousClock.now + .seconds(1)
+        while pollCount < 1 && ContinuousClock.now < deadline {
+            try await Task.sleep(for: .milliseconds(10))
+        }
+        XCTAssertEqual(pollCount, 1)
+        XCTAssertEqual(service.status, activeStatus)
+
+        // Repeated activation while already active is a no-op.
+        service.setPollingActive(true)
+        try await Task.sleep(for: .milliseconds(40))
+        XCTAssertEqual(pollCount, 1)
+    }
+
+    @MainActor func testSetPollingActiveDoesNotPollWhenDisabled() async throws {
+        var cfg = VVMeshConfig()
+        cfg.enabled = false
+        var pollCount = 0
+        let service = VVMeshService(config: cfg, pollInterval: 0.02) { completion in
+            pollCount += 1
+            completion(VVMeshStatus())
+        }
+        defer { service.setPollingActive(false) }
+
+        service.setPollingActive(true)
+        XCTAssertFalse(service.isPollingScheduled)
+        try await Task.sleep(for: .milliseconds(80))
+        XCTAssertEqual(pollCount, 0)
+    }
+
+    @MainActor func testPollOnceDeduplicatesUnchangedStatusEmissions() async {
+        var cfg = VVMeshConfig()
+        cfg.enabled = true
+        let initial = VVMeshStatus(running: true, bootstrap_connected: true, local_virtual_ipv4: "10.144.1.1/16")
+        let updated = VVMeshStatus(running: true, bootstrap_connected: true, local_virtual_ipv4: "10.144.1.2/16")
+        var currentSnap = initial
+        let service = VVMeshService(config: cfg, pollInterval: 2.0) { completion in
+            completion(currentSnap)
+        }
+        var emissions = 0
+        let cancellable = service.objectWillChange.sink { _ in
+            emissions += 1
+        }
+        defer { cancellable.cancel() }
+
+        _ = await service.pollOnce()
+        XCTAssertEqual(service.status, initial)
+        XCTAssertEqual(emissions, 1)
+
+        _ = await service.pollOnce()
+        _ = await service.pollOnce()
+        XCTAssertEqual(emissions, 1, "Unchanged VVMeshStatus snapshots must not emit objectWillChange")
+
+        currentSnap = updated
+        _ = await service.pollOnce()
+        XCTAssertEqual(service.status, updated)
+        XCTAssertEqual(emissions, 2)
+    }
+
+    @MainActor func testActivateOnlyStartsPollingWhenActive() async throws {
+        var cfg = VVMeshConfig()
+        cfg.enabled = true
+        let runningStatus = VVMeshStatus(running: true, bootstrap_connected: true, local_virtual_ipv4: "10.144.1.1/16")
+        var pollCount = 0
+        let service = VVMeshService(
+            config: VVMeshConfig(),
+            pollInterval: 0.03,
+            pollStatus: { completion in
+                pollCount += 1
+                completion(runningStatus)
+            },
+            reconcile: { _, _, completion in
+                completion(runningStatus, true)
+            }
+        )
+        defer { service.setPollingActive(false) }
+
+        service.activate(cfg)
+        let deadline = ContinuousClock.now + .seconds(1)
+        while service.busy && ContinuousClock.now < deadline {
+            try await Task.sleep(for: .milliseconds(10))
+        }
+        XCTAssertFalse(service.busy)
+        XCTAssertEqual(service.status, runningStatus)
+        XCTAssertFalse(service.isPollingScheduled, "activate(_:) must not start pollTimer while pollingActive is false")
+        try await Task.sleep(for: .milliseconds(80))
+        XCTAssertEqual(pollCount, 0)
+
+        service.setPollingActive(true)
+        XCTAssertTrue(service.isPollingScheduled)
+        let resumeDeadline = ContinuousClock.now + .seconds(1)
+        while pollCount < 1 && ContinuousClock.now < resumeDeadline {
+            try await Task.sleep(for: .milliseconds(15))
+        }
+        XCTAssertGreaterThanOrEqual(pollCount, 1)
     }
 }
