@@ -1,19 +1,21 @@
 #!/usr/bin/env python3
 """Exercise the production access toggle against controlled persistence edges."""
+
 from pathlib import Path
 import argparse
 import subprocess
 import tempfile
-parser=argparse.ArgumentParser()
-parser.add_argument('--compiler',default='c++')
-parser.add_argument('--json-include',action='append',default=[])
-args=parser.parse_args()
-root=Path(__file__).resolve().parents[2]
-s=(root/'src/nvhttp.cpp').read_text()
-a=s.index('  bool set_client_enabled(')
-b=s.index('  bool set_client_sleep_allowed(',a)
-method=s[a:b]
-code=r'''
+
+parser = argparse.ArgumentParser()
+parser.add_argument("--compiler", default="c++")
+parser.add_argument("--json-include", action="append", default=[])
+args = parser.parse_args()
+root = Path(__file__).resolve().parents[2]
+s = (root / "src/nvhttp.cpp").read_text()
+a = s.index("  bool set_client_enabled(")
+b = s.index("  bool set_client_sleep_allowed(", a)
+method = s[a:b]
+code = r"""
 #include <atomic>
 #include <cstdlib>
 #include <iostream>
@@ -71,12 +73,12 @@ int main() {
  CHECK(!set_client_enabled("first",true));
  std::cout << "production client access mutation tests passed\n";
 }
-'''.replace('METHOD',method)
-handler_source=(root/'src/confighttp.cpp').read_text()
-a=handler_source.index('  void updateClient(')
-b=handler_source.index('  void unpair(',a)
-handler=handler_source[a:b]
-api_edges=r'''
+""".replace("METHOD", method)
+handler_source = (root / "src/confighttp.cpp").read_text()
+a = handler_source.index("  void updateClient(")
+b = handler_source.index("  void unpair(", a)
+handler = handler_source[a:b]
+api_edges = r"""
 #include <nlohmann/json.hpp>
 #include <optional>
 #include <sstream>
@@ -122,15 +124,48 @@ void test_api() {
  CHECK(response.output["status"]==false);
  std::cout<<"production client access HTTP handler tests passed\n";
 }
-'''.replace('HANDLER',handler)
-api_code=code[:code.index('int main()')]+api_edges+'int main(){test_api();}\n'
-with tempfile.TemporaryDirectory(prefix='client-enabled-') as tmp:
- p=Path(tmp);(p/'test.cpp').write_text(code)
- subprocess.run([args.compiler,'-std=c++23','-DNDEBUG','-O2','-Wall','-Wextra','-Werror',str(p/'test.cpp'),'-o',str(p/'test')],check=True)
- subprocess.run([str(p/'test')],check=True)
+""".replace("HANDLER", handler)
+api_code = code[: code.index("int main()")] + api_edges + "int main(){test_api();}\n"
+with tempfile.TemporaryDirectory(prefix="client-enabled-") as tmp:
+    p = Path(tmp)
+    (p / "test.cpp").write_text(code)
+    subprocess.run(
+        [
+            args.compiler,
+            "-std=c++23",
+            "-DNDEBUG",
+            "-O2",
+            "-Wall",
+            "-Wextra",
+            "-Werror",
+            str(p / "test.cpp"),
+            "-o",
+            str(p / "test"),
+        ],
+        check=True,
+    )
+    subprocess.run([str(p / "test")], check=True)
 
-with tempfile.TemporaryDirectory(prefix='client-enabled-api-') as tmp:
- p=Path(tmp);(p/'test.cpp').write_text(api_code)
- includes=[flag for group in args.json_include for directory in group.split(';') if directory for flag in ['-I',directory]]
- subprocess.run([args.compiler,'-std=c++23','-DNDEBUG','-O2','-Wall','-Wextra','-Werror',*includes,str(p/'test.cpp'),'-o',str(p/'test')],check=True)
- subprocess.run([str(p/'test')],check=True)
+with tempfile.TemporaryDirectory(prefix="client-enabled-api-") as tmp:
+    p = Path(tmp)
+    (p / "test.cpp").write_text(api_code)
+    includes = [
+        flag for group in args.json_include for directory in group.split(";") if directory for flag in ["-I", directory]
+    ]
+    subprocess.run(
+        [
+            args.compiler,
+            "-std=c++23",
+            "-DNDEBUG",
+            "-O2",
+            "-Wall",
+            "-Wextra",
+            "-Werror",
+            *includes,
+            str(p / "test.cpp"),
+            "-o",
+            str(p / "test"),
+        ],
+        check=True,
+    )
+    subprocess.run([str(p / "test")], check=True)

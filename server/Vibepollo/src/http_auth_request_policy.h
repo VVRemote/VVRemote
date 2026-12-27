@@ -16,7 +16,9 @@ namespace confighttp::policy {
 
   class RequestAuthPolicy {
   public:
-    explicit RequestAuthPolicy(RequestAuthDependencies dependencies): _dependencies(std::move(dependencies)) {}
+    explicit RequestAuthPolicy(RequestAuthDependencies dependencies):
+        _dependencies(std::move(dependencies)) {}
+
     AuthResult make_error(StatusCode code, const std::string &error) const;
     AuthResult check_bearer(const std::string &raw_auth, const std::string &path, const std::string &method) const;
     AuthResult check_session(const std::string &raw_auth) const;

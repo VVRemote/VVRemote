@@ -91,6 +91,11 @@ jobs:
         run: |
           command -v ninja || brew install ninja
           bash .github/ci/apple_desktop.sh
+      - name: Lint Swift sources and tests
+        if: matrix.platform == 'ipad'
+        run: |
+          command -v swiftlint || brew install swiftlint
+          swiftlint lint --strict mobile/apple/Sources mobile/apple/Tests
       - name: iPad device build and simulator tests
         if: matrix.platform == 'ipad'
         env:

@@ -8,19 +8,18 @@
  */
 #pragma once
 
+#include "vsp_local_ipc_protocol.h"
+
 #include <atomic>
 #include <cstdint>
 #include <memory>
 #include <mutex>
+#include <nlohmann/json.hpp>
 #include <optional>
 #include <string>
 #include <thread>
 #include <unordered_map>
 #include <vector>
-
-#include <nlohmann/json.hpp>
-
-#include "vsp_local_ipc_protocol.h"
 
 namespace vibe::local_ipc {
 
@@ -70,8 +69,7 @@ namespace vibe::local_ipc {
     virtual nlohmann::json set_host_enabled(bool enabled) = 0;
     virtual nlohmann::json get_config() = 0;
     virtual nlohmann::json save_config(const nlohmann::json &patch) = 0;
-    virtual ArmedPairingTicket arm_pairing(bool high_entropy_qr, const std::string &host_hint,
-                                           const std::string &device_name = {}) = 0;
+    virtual ArmedPairingTicket arm_pairing(bool high_entropy_qr, const std::string &host_hint, const std::string &device_name = {}) = 0;
     virtual std::vector<PairedClientRecord> list_clients() = 0;
     virtual bool update_client_permissions(const std::string &ed25519_hex, uint32_t permissions_mask) = 0;
     virtual bool revoke_client(const std::string &ed25519_hex) = 0;
@@ -83,8 +81,14 @@ namespace vibe::local_ipc {
     virtual bool delete_app(const std::string &app_id) = 0;
     virtual nlohmann::json get_telemetry() = 0;
     virtual nlohmann::json recover_virtual_display(const std::string &mode) = 0;
-    virtual bool request_graceful_shutdown() { return false; }
-    virtual bool prepare_update() { return false; }
+
+    virtual bool request_graceful_shutdown() {
+      return false;
+    }
+
+    virtual bool prepare_update() {
+      return false;
+    }
 
     virtual std::optional<nlohmann::json> dispatch_custom_rpc(
       const std::string & /*method*/,

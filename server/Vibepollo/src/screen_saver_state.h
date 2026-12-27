@@ -12,7 +12,9 @@ namespace platf {
   public:
     using token_t = std::uint64_t;
 
-    std::optional<bool> value() const { return before_app_; }
+    std::optional<bool> value() const {
+      return before_app_;
+    }
 
     template<class Read>
     bool begin(Read read) {

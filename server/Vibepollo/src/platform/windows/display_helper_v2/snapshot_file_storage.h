@@ -13,7 +13,7 @@ namespace display_helper::v2 {
   };
 
   /// Runtime filesystem adapter retaining the legacy public storage shape.
-  class FileSnapshotStorage final : public ISnapshotStorage {
+  class FileSnapshotStorage final: public ISnapshotStorage {
   public:
     explicit FileSnapshotStorage(SnapshotPaths paths);
 

@@ -4,6 +4,7 @@
 No Windows device is opened. The old eager key path is compiled as a negative
 control and must fail the same no-capture-on-cache-lookup assertions.
 """
+
 import argparse
 import os
 from pathlib import Path
@@ -11,25 +12,25 @@ import subprocess
 import tempfile
 
 parser = argparse.ArgumentParser()
-parser.add_argument('--compiler', default='g++')
-parser.add_argument('--sanitize', action='store_true')
+parser.add_argument("--compiler", default="g++")
+parser.add_argument("--sanitize", action="store_true")
 args = parser.parse_args()
 root = Path(__file__).resolve().parents[2]
-source = (root / 'src/video.cpp').read_text()
+source = (root / "src/video.cpp").read_text()
 
 
 def definition(marker):
     start = source.index(marker)
-    brace = source.index('{', start)
+    brace = source.index("{", start)
     depth = 1
     end = brace + 1
     while depth:
-        depth += (source[end] == '{') - (source[end] == '}')
+        depth += (source[end] == "{") - (source[end] == "}")
         end += 1
     return source[start:end]
 
 
-prefix = r'''
+prefix = r"""
 #include <cassert>
 #include <cstdint>
 #include <mutex>
@@ -103,18 +104,20 @@ struct state_t {
 };
 static state_t state;
 state_t &encoder_probe_cache_state() { return state; }
-'''
-production = '\n'.join([
-    definition('struct probe_cache_key_t') + ';',
-    definition('struct probe_adapter_identity_t') + ';',
-    definition('struct probe_target_t') + ';',
-    definition('platf::adapter_id_t adapter_id_from_luid'),
-    definition('std::string adapter_cache_identity'),
-    definition('std::string luid_cache_identity'),
-    definition('probe_target_t resolve_probe_target('),
-    definition('probe_cache_key_t build_probe_cache_key('),
-])
-main = r'''
+"""
+production = "\n".join(
+    [
+        definition("struct probe_cache_key_t") + ";",
+        definition("struct probe_adapter_identity_t") + ";",
+        definition("struct probe_target_t") + ";",
+        definition("platf::adapter_id_t adapter_id_from_luid"),
+        definition("std::string adapter_cache_identity"),
+        definition("std::string luid_cache_identity"),
+        definition("probe_target_t resolve_probe_target("),
+        definition("probe_cache_key_t build_probe_cache_key("),
+    ]
+)
+main = r"""
 static const LUID a {1, 0}, b {2, 0};
 static void reset() {
   config::video = {};
@@ -204,24 +207,29 @@ int main() {
   assert(build_probe_cache_key().adapter_identity == "luid=0:2");
   assert(platf::dxgi::capture_tests == 2);
 }
-'''
-with tempfile.TemporaryDirectory(prefix='encoder-probe-lookup-') as temp:
+"""
+with tempfile.TemporaryDirectory(prefix="encoder-probe-lookup-") as temp:
     for name, code, expect_success in [
-        ('production', production, True),
-        ('old-eager-key', production.replace('resolve_probe_target(false).adapter_identity',
-                                             'resolve_probe_target().adapter_identity'), False),
+        ("production", production, True),
+        (
+            "old-eager-key",
+            production.replace(
+                "resolve_probe_target(false).adapter_identity", "resolve_probe_target().adapter_identity"
+            ),
+            False,
+        ),
     ]:
-        cpp = Path(temp) / (name + '.cpp')
+        cpp = Path(temp) / (name + ".cpp")
         binary = Path(temp) / name
         cpp.write_text(prefix + code + main)
-        flags = ['-std=c++20', '-O1', '-g', '-Wall', '-Wextra', '-I', str(root)]
+        flags = ["-std=c++20", "-O1", "-g", "-Wall", "-Wextra", "-I", str(root)]
         if args.sanitize:
-            flags += ['-fsanitize=address,undefined', '-fno-omit-frame-pointer']
-        subprocess.run([args.compiler, *flags, str(cpp), '-o', str(binary)], check=True)
-        env = {**os.environ, 'ASAN_OPTIONS': 'detect_leaks=0'}
+            flags += ["-fsanitize=address,undefined", "-fno-omit-frame-pointer"]
+        subprocess.run([args.compiler, *flags, str(cpp), "-o", str(binary)], check=True)
+        env = {**os.environ, "ASAN_OPTIONS": "detect_leaks=0"}
         result = subprocess.run([str(binary)], env=env, capture_output=True, text=True)
         if expect_success != (result.returncode == 0):
-            raise AssertionError(f'{name}: unexpected exit {result.returncode}\n{result.stderr}')
-        if not expect_success and 'capture_tests == 0' not in result.stderr:
-            raise AssertionError(f'negative control failed for an unrelated reason:\n{result.stderr}')
-        print(f'{name}: expected outcome verified')
+            raise AssertionError(f"{name}: unexpected exit {result.returncode}\n{result.stderr}")
+        if not expect_success and "capture_tests == 0" not in result.stderr:
+            raise AssertionError(f"negative control failed for an unrelated reason:\n{result.stderr}")
+        print(f"{name}: expected outcome verified")

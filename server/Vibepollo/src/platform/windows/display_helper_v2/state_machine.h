@@ -4,9 +4,9 @@
 #include "src/platform/windows/display_helper_v2/interfaces.h"
 #include "src/platform/windows/display_helper_v2/operations.h"
 #include "src/platform/windows/display_helper_v2/runtime_support.h"
-#include "src/platform/windows/recovery_status.h"
 #include "src/platform/windows/display_helper_v2/snapshot.h"
 #include "src/platform/windows/display_helper_v2/types.h"
+#include "src/platform/windows/recovery_status.h"
 
 #include <chrono>
 #include <deque>
@@ -24,8 +24,9 @@ namespace display_helper::v2 {
       IScheduledTaskManager &task_manager,
       HeartbeatMonitor &heartbeat,
       IClock &clock,
-      CancellationSource &cancellation)
-      : workarounds_(workarounds),
+      CancellationSource &cancellation
+    ):
+        workarounds_(workarounds),
         task_manager_(task_manager),
         heartbeat_(heartbeat),
         clock_(clock),
@@ -97,8 +98,9 @@ namespace display_helper::v2 {
       IAsyncDispatcher &dispatcher,
       ApplyPolicy &policy,
       SystemPorts &system,
-      std::function<void(Message)> enqueue)
-      : dispatcher_(dispatcher),
+      std::function<void(Message)> enqueue
+    ):
+        dispatcher_(dispatcher),
         policy_(policy),
         system_(system),
         enqueue_(std::move(enqueue)) {}
@@ -139,16 +141,17 @@ namespace display_helper::v2 {
       const std::optional<ActiveTopology> &expected_topology,
       const std::optional<ResolvedConfigurationTarget> &resolved_target,
       std::chrono::milliseconds delay = std::chrono::milliseconds(0),
-      VerificationPurpose purpose = VerificationPurpose::Initial) {
+      VerificationPurpose purpose = VerificationPurpose::Initial
+    ) {
       const auto token = system_.token();
       const auto generation = token.generation();
 
       const auto completion = [enqueue = enqueue_, generation, purpose](bool success) {
-          VerificationCompleted completed;
-          completed.success = success;
-          completed.purpose = purpose;
-          completed.generation = generation;
-          enqueue(completed);
+        VerificationCompleted completed;
+        completed.success = success;
+        completed.purpose = purpose;
+        completed.generation = generation;
+        enqueue(completed);
       };
       if (delay > std::chrono::milliseconds::zero()) {
         dispatcher_.dispatch_verification_after(request, expected_topology, resolved_target, token, delay, completion);
@@ -165,7 +168,8 @@ namespace display_helper::v2 {
           completed.success = success;
           completed.generation = generation;
           enqueue(completed);
-        });
+        }
+      );
     }
 
     std::uint64_t dispatch_refresh_rate(const RefreshRateCommand &command) {
@@ -186,7 +190,8 @@ namespace display_helper::v2 {
           completed.connection_epoch = command.connection_epoch;
           completed.request_id = command.request_id;
           enqueue(completed);
-        });
+        }
+      );
       return generation;
     }
 
@@ -202,8 +207,9 @@ namespace display_helper::v2 {
     RecoveryPipeline(
       IAsyncDispatcher &dispatcher,
       SystemPorts &system,
-      std::function<void(Message)> enqueue)
-      : dispatcher_(dispatcher),
+      std::function<void(Message)> enqueue
+    ):
+        dispatcher_(dispatcher),
         system_(system),
         enqueue_(std::move(enqueue)) {}
 
@@ -223,7 +229,8 @@ namespace display_helper::v2 {
           completed.staged_state_reset_succeeded = outcome.staged_state_reset_succeeded;
           completed.generation = generation;
           enqueue(completed);
-        });
+        }
+      );
       return generation;
     }
 
@@ -239,7 +246,8 @@ namespace display_helper::v2 {
           completed.success = success;
           completed.generation = generation;
           enqueue(completed);
-        });
+        }
+      );
       return generation;
     }
 
@@ -251,8 +259,8 @@ namespace display_helper::v2 {
 
   class SnapshotLedger {
   public:
-    SnapshotLedger(SnapshotService &service, SnapshotPersistence &persistence, IClock &clock)
-      : service_(service),
+    SnapshotLedger(SnapshotService &service, SnapshotPersistence &persistence, IClock &clock):
+        service_(service),
         persistence_(persistence),
         clock_(clock) {}
 
@@ -288,7 +296,8 @@ namespace display_helper::v2 {
       const std::string &virtual_device_id,
       const std::vector<std::string> &exclusions,
       std::set<std::string> &observed_absent_devices,
-      std::set<std::string> &observed_disabled_devices);
+      std::set<std::string> &observed_disabled_devices
+    );
 
     /// Read-only presence of physical members in the first retained restore
     /// baseline. Connected inactive members count: restore owns their saved
@@ -339,7 +348,8 @@ namespace display_helper::v2 {
       SystemPorts &system,
       IVirtualDisplayDriver &virtual_display,
       GoldenHealth &golden_health,
-      RestoreState &restore_state);
+      RestoreState &restore_state
+    );
 
     void set_state_observer(StateObserver observer);
     void set_apply_result_callback(std::function<void(ApplyStatus, std::uint64_t, std::uint64_t)> callback);
@@ -347,7 +357,8 @@ namespace display_helper::v2 {
     void set_snapshot_result_callback(std::function<void(bool, std::uint64_t, std::uint64_t)> callback);
     void set_refresh_rate_result_callback(std::function<void(bool, std::uint64_t, std::uint64_t)> callback);
     void set_recovery_status_result_callback(
-      std::function<void(std::uint64_t, RecoveryStatus, std::uint64_t, bool, std::uint64_t)> callback);
+      std::function<void(std::uint64_t, RecoveryStatus, std::uint64_t, bool, std::uint64_t)> callback
+    );
     void set_exit_callback(std::function<void(int)> callback);
     /// The pipe owner updates this monotonically as connections are replaced.
     /// Commands tagged by an older connection are discarded before they can
@@ -453,7 +464,8 @@ namespace display_helper::v2 {
     void queue_after_active_mutation(
       DeferredMutationCommand command,
       const char *label,
-      bool cancel_active_mutation = true);
+      bool cancel_active_mutation = true
+    );
     /// Queue a control intent behind a worker/reset barrier.  APPLY, REVERT,
     /// and DISARM describe the desired next session state, so only the newest
     /// such intent may survive. RESET is deliberately retained as an ordered
@@ -571,7 +583,6 @@ namespace display_helper::v2 {
     // helper cannot accept another APPLY with an obsolete baseline.
     std::optional<bool> recovery_staged_state_reset_succeeded_;
     bool recovery_lease_before_apply_ = false;
-
 
     StateObserver observer_;
     std::function<void(ApplyStatus, std::uint64_t, std::uint64_t)> apply_result_callback_;

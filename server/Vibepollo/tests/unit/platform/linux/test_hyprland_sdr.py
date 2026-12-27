@@ -1,23 +1,26 @@
 """Compile production KMS factory and SDR authority check with inert DRM edges."""
+
 from pathlib import Path
 import subprocess
 import sys
 import tempfile
 
 root = Path(sys.argv[1]).resolve()
-compiler = sys.argv[2] if len(sys.argv) > 2 else 'g++'
-source = (root / 'src/platform/linux/kmsgrab.cpp').read_text()
+compiler = sys.argv[2] if len(sys.argv) > 2 else "g++"
+source = (root / "src/platform/linux/kmsgrab.cpp").read_text()
+
 
 def function(marker):
     start = source.index(marker)
-    brace = source.index('{', start)
+    brace = source.index("{", start)
     depth, end = 1, brace + 1
     while depth:
-        depth += (source[end] == '{') - (source[end] == '}')
+        depth += (source[end] == "{") - (source[end] == "}")
         end += 1
     return source[start:end]
 
-program = r'''
+
+program = r"""
 #include "src/platform/linux/kmsgrab_hdr.h"
 #include <cassert>
 #include <algorithm>
@@ -79,9 +82,9 @@ struct card_t {
 inline std::mutex display_mutex;
 }
 }
-'''
-program += (root / 'src/platform/linux/session_backend.h').read_text().replace('#pragma once', '')
-program += r'''
+"""
+program += (root / "src/platform/linux/session_backend.h").read_text().replace("#pragma once", "")
+program += r"""
 namespace platf::kms {
 struct display_vram_t : display_t {
   card_t card;
@@ -93,9 +96,9 @@ struct display_vram_t : display_t {
     connector_id=fake::no_connector ? std::nullopt : std::optional<unsigned>{name=="DP-1" ? 1u : 2u};
     return fake::direct_fails ? -1 : 0;
   }
-'''
-program += function('      bool sdr_capture_allowed(')
-program += r'''
+"""
+program += function("      bool sdr_capture_allowed(")
+program += r"""
 };
 struct display_ram_t : display_vram_t {
   using display_vram_t::display_vram_t;
@@ -110,9 +113,9 @@ struct display_ram_t : display_vram_t {
 }
 namespace platf {
 static std::vector<std::string> kms_display_names_unlocked(mem_type_e) { return {"DP-2", "DP-1"}; }
-'''
-program += function('  std::shared_ptr<display_t> kms_display(')
-program += r'''
+"""
+program += function("  std::shared_ptr<display_t> kms_display(")
+program += r"""
 }
 int main() {
   using namespace platf;
@@ -162,11 +165,14 @@ int main() {
   assert(kms_display(mem_type_e::system,"DP-2",config));
   std::cout << "PASS: production KMS factory rejects selected HDR/unknown SDR state, direct/RAM fallback, every HDR EOTF and same-ID metadata changes; KWin unchanged\n";
 }
-'''
-with tempfile.TemporaryDirectory(prefix='hyprland-sdr-') as work:
+"""
+with tempfile.TemporaryDirectory(prefix="hyprland-sdr-") as work:
     work = Path(work)
-    cpp, binary = work/'sdr.cpp', work/'sdr'
+    cpp, binary = work / "sdr.cpp", work / "sdr"
     cpp.write_text(program)
-    flags = subprocess.check_output(['pkg-config','--cflags','libdrm'], text=True).split()
-    subprocess.run([compiler,'-I',str(root),'-std=c++23','-Wall','-Wextra','-Werror',*flags,str(cpp),'-o',str(binary)], check=True)
+    flags = subprocess.check_output(["pkg-config", "--cflags", "libdrm"], text=True).split()
+    subprocess.run(
+        [compiler, "-I", str(root), "-std=c++23", "-Wall", "-Wextra", "-Werror", *flags, str(cpp), "-o", str(binary)],
+        check=True,
+    )
     subprocess.run([str(binary)], check=True)

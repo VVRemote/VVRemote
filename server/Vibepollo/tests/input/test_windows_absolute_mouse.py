@@ -4,6 +4,7 @@
 The stubs capture SendInput arguments; they do not implement coordinate mapping.
 --platform-source can point to an older Windows input.cpp for regression checks.
 """
+
 import argparse
 from pathlib import Path
 import subprocess
@@ -14,15 +15,15 @@ ROOT = Path(__file__).resolve().parents[2]
 
 def function(source, signature):
     start = source.index(signature)
-    brace = source.index('{', start)
+    brace = source.index("{", start)
     depth, end = 1, brace + 1
     while depth:
-        depth += (source[end] == '{') - (source[end] == '}')
+        depth += (source[end] == "{") - (source[end] == "}")
         end += 1
     return source[start:end]
 
 
-PRELUDE = r'''
+PRELUDE = r"""
 #include <algorithm>
 #include <cassert>
 #include <chrono>
@@ -71,9 +72,9 @@ namespace platf {
   struct touch_port_t { int offset_x, offset_y, width, height; };
   constexpr touch_port_t target_touch_port {0, 0, 65535, 65535};
 }
-'''
+"""
 
-TESTS = r'''
+TESTS = r"""
 int main() {
   struct case_t {
     const char *name;
@@ -142,28 +143,31 @@ int main() {
   std::cout << (relative_ok ? "PASS: " : "FAIL: ") << "relative_motion_unchanged\n";
   return failures + !relative_ok ? 1 : 0;
 }
-'''
+"""
 
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument('--platform-source', type=Path,
-                        default=ROOT / 'src/platform/windows/input.cpp')
-    parser.add_argument('--input-source', type=Path, default=ROOT / 'src/input.cpp')
+    parser.add_argument("--platform-source", type=Path, default=ROOT / "src/platform/windows/input.cpp")
+    parser.add_argument("--input-source", type=Path, default=ROOT / "src/input.cpp")
     args = parser.parse_args()
-    common = function(args.input_source.read_text(),
-                      'std::optional<std::pair<float, float>> client_to_touchport(')
+    common = function(args.input_source.read_text(), "std::optional<std::pair<float, float>> client_to_touchport(")
     platform = args.platform_source.read_text()
-    handlers = '\n'.join(function(platform, signature) for signature in (
-        'void abs_mouse(', 'void move_mouse(',
-    ))
-    with tempfile.TemporaryDirectory(prefix='windows-absolute-mouse-') as temp:
-        cpp, binary = Path(temp) / 'test.cpp', Path(temp) / 'test'
-        cpp.write_text(PRELUDE + common + '\nnamespace platf {\n' + handlers + '\n}\n' + TESTS)
-        subprocess.run(['c++', '-std=c++20', '-Wall', '-Wextra', '-Wno-unused-parameter',
-                        str(cpp), '-o', str(binary)], check=True)
+    handlers = "\n".join(
+        function(platform, signature)
+        for signature in (
+            "void abs_mouse(",
+            "void move_mouse(",
+        )
+    )
+    with tempfile.TemporaryDirectory(prefix="windows-absolute-mouse-") as temp:
+        cpp, binary = Path(temp) / "test.cpp", Path(temp) / "test"
+        cpp.write_text(PRELUDE + common + "\nnamespace platf {\n" + handlers + "\n}\n" + TESTS)
+        subprocess.run(
+            ["c++", "-std=c++20", "-Wall", "-Wextra", "-Wno-unused-parameter", str(cpp), "-o", str(binary)], check=True
+        )
         return subprocess.run([str(binary)]).returncode
 
 
-if __name__ == '__main__':
+if __name__ == "__main__":
     raise SystemExit(main())

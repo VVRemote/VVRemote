@@ -15,10 +15,10 @@
 #include <chrono>
 #include <cstdint>
 #include <future>
+#include <limits>
 #include <list>
 #include <map>
 #include <memory>
-#include <limits>
 #include <optional>
 #include <string>
 #include <string_view>
@@ -28,8 +28,8 @@
 #include "thread_safe.h"
 
 #ifdef _WIN32
-  #include <winsock2.h>
   #include <windows.h>
+  #include <winsock2.h>
 #endif
 
 // Resolve circular dependencies
@@ -49,6 +49,7 @@ namespace rtsp_stream {
     // Native app metadata can retain the original until app termination;
     // display-request/recovery snapshots deliberately omit this owner.
     std::shared_ptr<void> audio_context_guard;
+
     struct resolution_override_t {
       int width;
       int height;
@@ -192,7 +193,6 @@ namespace rtsp_stream {
     std::list<crypto::command_entry_t> client_undo_cmds;
 
     std::string client_cert;
-
 
     /**
      * @brief Build an isolated copy for the background RTSP startup worker.

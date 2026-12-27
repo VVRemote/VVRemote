@@ -27,8 +27,12 @@ namespace display_helper::borrow {
       scope_t() = default;
       scope_t(const scope_t &) = delete;
       scope_t &operator=(const scope_t &) = delete;
+
       scope_t(scope_t &&other) noexcept
-        : owner_(std::exchange(other.owner_, nullptr)), thread_token_(std::exchange(other.thread_token_, 0)) {}
+          :
+          owner_(std::exchange(other.owner_, nullptr)),
+          thread_token_(std::exchange(other.thread_token_, 0)) {}
+
       scope_t &operator=(scope_t &&other) noexcept {
         if (this != &other) {
           reset();
@@ -37,14 +41,28 @@ namespace display_helper::borrow {
         }
         return *this;
       }
-      ~scope_t() { reset(); }
-      explicit operator bool() const { return owner_ != nullptr; }
-      void reset() {
-        if (auto *owner = std::exchange(owner_, nullptr)) owner->leave(std::exchange(thread_token_, 0));
+
+      ~scope_t() {
+        reset();
       }
+
+      explicit operator bool() const {
+        return owner_ != nullptr;
+      }
+
+      void reset() {
+        if (auto *owner = std::exchange(owner_, nullptr)) {
+          owner->leave(std::exchange(thread_token_, 0));
+        }
+      }
+
     private:
       friend class gate_t;
-      explicit scope_t(gate_t *owner, std::uint64_t thread_token) : owner_(owner), thread_token_(thread_token) {}
+
+      explicit scope_t(gate_t *owner, std::uint64_t thread_token):
+          owner_(owner),
+          thread_token_(thread_token) {}
+
       gate_t *owner_ = nullptr;
       std::uint64_t thread_token_ = 0;
     };
@@ -56,7 +74,9 @@ namespace display_helper::borrow {
         ++it->second;
         return scope_t(this, thread_token);
       }
-      if (inhibited_locked()) return {};
+      if (inhibited_locked()) {
+        return {};
+      }
       depth_.emplace(thread_token, 1);
       ++active_;
       return scope_t(this, thread_token);
@@ -70,20 +90,27 @@ namespace display_helper::borrow {
         return scope_t(this, thread_token);
       }
       while (inhibited_locked()) {
-        if (cancelled && cancelled()) return {};
+        if (cancelled && cancelled()) {
+          return {};
+        }
         cv_.wait_for(lock, std::chrono::milliseconds(10));
       }
-      if (cancelled && cancelled()) return {};
+      if (cancelled && cancelled()) {
+        return {};
+      }
       depth_.emplace(thread_token, 1);
       ++active_;
       return scope_t(this, thread_token);
     }
 
-    bool acquire(const request_t &request, std::chrono::steady_clock::time_point deadline,
-                 const std::function<bool()> &cancelled = {}) {
-      if (!request.valid()) return false;
+    bool acquire(const request_t &request, std::chrono::steady_clock::time_point deadline, const std::function<bool()> &cancelled = {}) {
+      if (!request.valid()) {
+        return false;
+      }
       std::unique_lock lock(mutex_);
-      if (permanent_ || request.id <= retired_[request.controller]) return false;
+      if (permanent_ || request.id <= retired_[request.controller]) {
+        return false;
+      }
       held_.insert(request);
       cv_.notify_all();
       while (active_ != 0) {
@@ -114,22 +141,41 @@ namespace display_helper::borrow {
       return found;
     }
 
-    bool inhibited() const { std::lock_guard lock(mutex_); return inhibited_locked(); }
-    bool permanently_inhibited() const { std::lock_guard lock(mutex_); return permanent_; }
+    bool inhibited() const {
+      std::lock_guard lock(mutex_);
+      return inhibited_locked();
+    }
+
+    bool permanently_inhibited() const {
+      std::lock_guard lock(mutex_);
+      return permanent_;
+    }
+
     bool entered_on_this_thread() const {
       const auto thread_token = current_thread_token();
       std::lock_guard lock(mutex_);
       return depth_.contains(thread_token);
     }
-    std::size_t active() const { std::lock_guard lock(mutex_); return active_; }
-    void retain_unknown() { std::lock_guard lock(mutex_); permanent_ = true; cv_.notify_all(); }
+
+    std::size_t active() const {
+      std::lock_guard lock(mutex_);
+      return active_;
+    }
+
+    void retain_unknown() {
+      std::lock_guard lock(mutex_);
+      permanent_ = true;
+      cv_.notify_all();
+    }
 
   private:
     static std::uint64_t current_thread_token() {
       if (thread_token_ == 0) {
         auto candidate = next_thread_token_.load(std::memory_order_relaxed);
         for (;;) {
-          if (candidate == 0) throw std::overflow_error("display helper borrow thread-token space exhausted");
+          if (candidate == 0) {
+            throw std::overflow_error("display helper borrow thread-token space exhausted");
+          }
           const auto next = candidate == std::numeric_limits<std::uint64_t>::max() ? 0 : candidate + 1;
           if (next_thread_token_.compare_exchange_weak(candidate, next, std::memory_order_relaxed)) {
             thread_token_ = candidate;
@@ -139,12 +185,21 @@ namespace display_helper::borrow {
       }
       return thread_token_;
     }
-    bool inhibited_locked() const { return permanent_ || !held_.empty(); }
+
+    bool inhibited_locked() const {
+      return permanent_ || !held_.empty();
+    }
+
     void leave(std::uint64_t thread_token) {
       std::lock_guard lock(mutex_);
       auto it = depth_.find(thread_token);
-      if (it != depth_.end() && --it->second == 0) { depth_.erase(it); --active_; cv_.notify_all(); }
+      if (it != depth_.end() && --it->second == 0) {
+        depth_.erase(it);
+        --active_;
+        cv_.notify_all();
+      }
     }
+
     mutable std::mutex mutex_;
     std::condition_variable cv_;
     std::set<request_t> held_;
@@ -155,5 +210,9 @@ namespace display_helper::borrow {
     inline static constinit std::atomic<std::uint64_t> next_thread_token_ {1};
     inline static constinit thread_local std::uint64_t thread_token_ = 0;
   };
-  inline gate_t &process_gate() { static gate_t value; return value; }
-}
+
+  inline gate_t &process_gate() {
+    static gate_t value;
+    return value;
+  }
+}  // namespace display_helper::borrow

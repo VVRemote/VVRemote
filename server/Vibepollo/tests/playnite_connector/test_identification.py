@@ -1,41 +1,49 @@
 """Compile production pipe-open logic with Windows syscall boundaries mocked."""
+
 from pathlib import Path
 import subprocess
 import tempfile
 import re
 
 root = Path(__file__).resolve().parents[2]
-source = (root / 'src/platform/windows/ipc/pipes.cpp').read_text()
-header = (root / 'src/platform/windows/ipc/pipes.h').read_text()
-ipc = (root / 'src/platform/windows/playnite_ipc.cpp').read_text()
-access_policy = (root / 'src/platform/windows/ipc/pipe_client_access.h').read_text()
-access_policy = access_policy.replace('#pragma once', '').replace('#include <windows.h>', '')
+source = (root / "src/platform/windows/ipc/pipes.cpp").read_text()
+header = (root / "src/platform/windows/ipc/pipes.h").read_text()
+ipc = (root / "src/platform/windows/playnite_ipc.cpp").read_text()
+access_policy = (root / "src/platform/windows/ipc/pipe_client_access.h").read_text()
+access_policy = access_policy.replace("#pragma once", "").replace("#include <windows.h>", "")
+
 
 def function(text, marker):
     start = text.index(marker)
-    opening = text.index('{', start)
+    opening = text.index("{", start)
     depth = 1
     end = opening + 1
     while depth:
-        depth += (text[end] == '{') - (text[end] == '}')
+        depth += (text[end] == "{") - (text[end] == "}")
         end += 1
     return text[start:end]
 
-named_setter = function(source, '  void NamedPipeFactory::set_client_identification_only()')
-data_setter = function(source, '  void NamedPipeFactory::set_client_data_access_only()')
-anonymous_setter = function(source, '  void AnonymousPipeFactory::set_client_identification_only()')
-named_quiet = function(source, '  void NamedPipeFactory::set_quiet_connect_failures()')
-anonymous_quiet = function(source, '  void AnonymousPipeFactory::set_quiet_connect_failures()')
-pipe_open = function(source, '  winrt::file_handle NamedPipeFactory::create_client_pipe(')
-client_wait = function(source, '    int client_wait_ms(')
-connect = function(ipc, '  std::unique_ptr<platf::dxgi::INamedPipe> IpcClient::connect_to_plugin(unsigned long &error_out)')
-field = '\n    '.join(re.search(pattern, header).group() for pattern in [
-    r'DWORD _client_security_flags\s*=\s*[^;]+;',
-    r'bool _quiet_connect_failures\s*=\s*[^;]+;',
-    r'mutable DWORD _last_connect_error\s*=\s*[^;]+;',
-    r'bool _client_data_access_only\s*=\s*[^;]+;',
-])
-fixture = r'''
+
+named_setter = function(source, "  void NamedPipeFactory::set_client_identification_only()")
+data_setter = function(source, "  void NamedPipeFactory::set_client_data_access_only()")
+anonymous_setter = function(source, "  void AnonymousPipeFactory::set_client_identification_only()")
+named_quiet = function(source, "  void NamedPipeFactory::set_quiet_connect_failures()")
+anonymous_quiet = function(source, "  void AnonymousPipeFactory::set_quiet_connect_failures()")
+pipe_open = function(source, "  winrt::file_handle NamedPipeFactory::create_client_pipe(")
+client_wait = function(source, "    int client_wait_ms(")
+connect = function(
+    ipc, "  std::unique_ptr<platf::dxgi::INamedPipe> IpcClient::connect_to_plugin(unsigned long &error_out)"
+)
+field = "\n    ".join(
+    re.search(pattern, header).group()
+    for pattern in [
+        r"DWORD _client_security_flags\s*=\s*[^;]+;",
+        r"bool _quiet_connect_failures\s*=\s*[^;]+;",
+        r"mutable DWORD _last_connect_error\s*=\s*[^;]+;",
+        r"bool _client_data_access_only\s*=\s*[^;]+;",
+    ]
+)
+fixture = r"""
 #include <algorithm>
 #include <chrono>
 #include <cstdint>
@@ -137,18 +145,23 @@ int main() {
     assert(error == failure);
     std::cout << "\nPASS: Playnite control/data identification-only, helper default preserved, open failure rejected and reported\n";
 }
-'''
-for marker, value in [('FIELD', field), ('NAMED_SETTER', named_setter),
-                      ('PIPE_ACCESS_POLICY', access_policy),
-                      ('DATA_SETTER', data_setter),
-                      ('ANONYMOUS_SETTER', anonymous_setter), ('PIPE_OPEN', pipe_open),
-                      ('NAMED_QUIET', named_quiet), ('ANONYMOUS_QUIET', anonymous_quiet),
-                      ('CLIENT_WAIT', client_wait),
-                      ('CONNECT', connect)]:
+"""
+for marker, value in [
+    ("FIELD", field),
+    ("NAMED_SETTER", named_setter),
+    ("PIPE_ACCESS_POLICY", access_policy),
+    ("DATA_SETTER", data_setter),
+    ("ANONYMOUS_SETTER", anonymous_setter),
+    ("PIPE_OPEN", pipe_open),
+    ("NAMED_QUIET", named_quiet),
+    ("ANONYMOUS_QUIET", anonymous_quiet),
+    ("CLIENT_WAIT", client_wait),
+    ("CONNECT", connect),
+]:
     fixture = fixture.replace(marker, value)
-with tempfile.TemporaryDirectory(prefix='playnite-identification-') as directory:
-    cpp = Path(directory) / 'test.cpp'
-    exe = Path(directory) / 'test'
+with tempfile.TemporaryDirectory(prefix="playnite-identification-") as directory:
+    cpp = Path(directory) / "test.cpp"
+    exe = Path(directory) / "test"
     cpp.write_text(fixture)
-    subprocess.run(['c++', '-std=c++23', '-Wall', '-Wextra', '-Werror', str(cpp), '-o', str(exe)], check=True)
+    subprocess.run(["c++", "-std=c++23", "-Wall", "-Wextra", "-Werror", str(cpp), "-o", str(exe)], check=True)
     subprocess.run([str(exe)], check=True)

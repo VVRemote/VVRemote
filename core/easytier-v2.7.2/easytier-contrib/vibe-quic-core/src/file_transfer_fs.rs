@@ -144,26 +144,52 @@ fn known_folder(name: &str) -> Option<PathBuf> {
     struct Guid(u32, u16, u16, [u8; 8]);
     #[link(name = "shell32")]
     unsafe extern "system" {
-        fn SHGetKnownFolderPath(id: *const Guid, flags: u32, token: *mut c_void, out: *mut *mut u16) -> i32;
+        fn SHGetKnownFolderPath(
+            id: *const Guid,
+            flags: u32,
+            token: *mut c_void,
+            out: *mut *mut u16,
+        ) -> i32;
     }
     #[link(name = "ole32")]
-    unsafe extern "system" { fn CoTaskMemFree(p: *mut c_void); }
+    unsafe extern "system" {
+        fn CoTaskMemFree(p: *mut c_void);
+    }
 
     // Use the interactive user's shell folders, including redirected and OneDrive paths.
     let id = match name {
-        "Desktop" => Guid(0xb4bfcc3a, 0xdb2c, 0x424c, [0xb0,0x29,0x7f,0xe9,0x9a,0x87,0xc6,0x41]),
-        "Downloads" => Guid(0x374de290, 0x123f, 0x4565, [0x91,0x64,0x39,0xc4,0x92,0x5e,0x46,0x7b]),
-        "Documents" => Guid(0xfdd39ad0, 0x238f, 0x46af, [0xad,0xb4,0x6c,0x85,0x48,0x03,0x69,0xc7]),
+        "Desktop" => Guid(
+            0xb4bfcc3a,
+            0xdb2c,
+            0x424c,
+            [0xb0, 0x29, 0x7f, 0xe9, 0x9a, 0x87, 0xc6, 0x41],
+        ),
+        "Downloads" => Guid(
+            0x374de290,
+            0x123f,
+            0x4565,
+            [0x91, 0x64, 0x39, 0xc4, 0x92, 0x5e, 0x46, 0x7b],
+        ),
+        "Documents" => Guid(
+            0xfdd39ad0,
+            0x238f,
+            0x46af,
+            [0xad, 0xb4, 0x6c, 0x85, 0x48, 0x03, 0x69, 0xc7],
+        ),
         _ => return None,
     };
     let mut p = std::ptr::null_mut();
     // SAFETY: Windows returns a CoTaskMem-allocated, terminated UTF-16 string on success.
     unsafe {
         let hr = SHGetKnownFolderPath(&id, 0, std::ptr::null_mut(), &mut p);
-        if p.is_null() { return None; }
+        if p.is_null() {
+            return None;
+        }
         let result = (hr >= 0).then(|| {
             let mut n = 0;
-            while *p.add(n) != 0 { n += 1; }
+            while *p.add(n) != 0 {
+                n += 1;
+            }
             PathBuf::from(OsString::from_wide(std::slice::from_raw_parts(p, n)))
         });
         CoTaskMemFree(p.cast());
@@ -173,7 +199,9 @@ fn known_folder(name: &str) -> Option<PathBuf> {
 
 fn user_folder(name: &str) -> PathBuf {
     #[cfg(windows)]
-    if let Some(path) = known_folder(name) { return path; }
+    if let Some(path) = known_folder(name) {
+        return path;
+    }
     os_user_home_dir().join(name)
 }
 
@@ -359,7 +387,11 @@ fn quick_dirs_use_the_current_users_shell_paths_and_real_labels() {
     let raw = build_roots_overview_json(&HostFileHub::default());
     let result: serde_json::Value = serde_json::from_str(&raw).unwrap();
     let dirs = result["quick_dirs"].as_array().unwrap();
-    let expected = [("desktop", "Desktop"), ("downloads", "Downloads"), ("documents", "Documents")];
+    let expected = [
+        ("desktop", "Desktop"),
+        ("downloads", "Downloads"),
+        ("documents", "Documents"),
+    ];
     assert!(dirs.len() <= expected.len());
     for (key, folder) in expected {
         let path = user_folder(folder);
@@ -383,7 +415,10 @@ fn compute_parent_dir_string(dir: &Path) -> String {
     }
 }
 
-pub(crate) fn list_directory_json(hub: &HostFileHub, raw_path: &str) -> Result<String, (u64, String)> {
+pub(crate) fn list_directory_json(
+    hub: &HostFileHub,
+    raw_path: &str,
+) -> Result<String, (u64, String)> {
     let trimmed = raw_path.trim();
     if trimmed.is_empty() {
         return Ok(build_roots_overview_json(hub));
@@ -399,9 +434,10 @@ pub(crate) fn list_directory_json(hub: &HostFileHub, raw_path: &str) -> Result<S
                 if meta.file_type().is_symlink() {
                     continue;
                 }
-                let name = item
-                    .file_name()
-                    .map_or_else(|| item.to_string_lossy().into_owned(), |n| n.to_string_lossy().into_owned());
+                let name = item.file_name().map_or_else(
+                    || item.to_string_lossy().into_owned(),
+                    |n| n.to_string_lossy().into_owned(),
+                );
                 entries.push(json!({
                     "name": name,
                     "full_path": item.to_string_lossy(),
@@ -459,8 +495,11 @@ pub(crate) fn list_directory_json(hub: &HostFileHub, raw_path: &str) -> Result<S
             break;
         }
     }
-    dirs.sort_by(|a, b| a.0.to_lowercase().cmp(&b.0.to_lowercase()));
-    files.sort_by(|a, b| b.2.cmp(&a.2).then_with(|| a.0.to_lowercase().cmp(&b.0.to_lowercase())));
+    dirs.sort_by_key(|a| a.0.to_lowercase());
+    files.sort_by(|a, b| {
+        b.2.cmp(&a.2)
+            .then_with(|| a.0.to_lowercase().cmp(&b.0.to_lowercase()))
+    });
 
     let mut entries = Vec::with_capacity(dirs.len() + files.len());
     for (name, mtime_ms) in dirs {
@@ -492,7 +531,10 @@ fn walk_error(error: std::io::Error) -> (u64, String) {
 
 fn require_walk_space(entries: usize) -> Result<(), (u64, String)> {
     if entries >= MAX_WALK_ENTRIES {
-        return Err((ERR_CODE_DISK_IO, format!("Folder exceeds {MAX_WALK_ENTRIES} entries")));
+        return Err((
+            ERR_CODE_DISK_IO,
+            format!("Folder exceeds {MAX_WALK_ENTRIES} entries"),
+        ));
     }
     Ok(())
 }
@@ -618,9 +660,10 @@ pub(crate) fn walk_directory_or_offer_json(
     if !meta.is_dir() || meta.file_type().is_symlink() {
         return Err((ERR_CODE_SOURCE_DELETED, "folder missing or symlink".into()));
     }
-    let root_name = root
-        .file_name()
-        .map_or_else(|| "Folder".to_string(), |n| n.to_string_lossy().into_owned());
+    let root_name = root.file_name().map_or_else(
+        || "Folder".to_string(),
+        |n| n.to_string_lossy().into_owned(),
+    );
     let mut dirs = Vec::new();
     let mut files = Vec::new();
     let mut total_bytes = 0u64;
@@ -654,7 +697,11 @@ pub(crate) fn prune_stale_staging_files(dir: &Path) {
     }
 }
 
-pub(crate) fn staging_paths(base_dir: &Path, peer: &[u8; 32], final_path: &Path) -> (PathBuf, PathBuf) {
+pub(crate) fn staging_paths(
+    base_dir: &Path,
+    peer: &[u8; 32],
+    final_path: &Path,
+) -> (PathBuf, PathBuf) {
     let mut h = Sha256::new();
     h.update(peer);
     h.update(final_path.to_string_lossy().as_bytes());
@@ -665,7 +712,10 @@ pub(crate) fn staging_paths(base_dir: &Path, peer: &[u8; 32], final_path: &Path)
     )
 }
 
-pub(crate) fn commit_part_to_destination(part_path: &Path, target_path: &Path) -> Result<PathBuf, String> {
+pub(crate) fn commit_part_to_destination(
+    part_path: &Path,
+    target_path: &Path,
+) -> Result<PathBuf, String> {
     if let Some(parent) = target_path.parent() {
         fs::create_dir_all(parent).map_err(|e| e.to_string())?;
     }

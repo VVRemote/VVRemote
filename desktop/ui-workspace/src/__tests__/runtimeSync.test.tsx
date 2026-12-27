@@ -42,7 +42,9 @@ function mockDesktop() {
 
 function deferred<T>() {
   let resolve!: (value: T) => void;
-  const promise = new Promise<T>(done => { resolve = done; });
+  const promise = new Promise<T>((done) => {
+    resolve = done;
+  });
   return { promise, resolve };
 }
 
@@ -59,7 +61,10 @@ describe('workbench runtime load', () => {
         await act(async () => store.getState().setActiveSection(tab));
       }
     }
-    for (let i = 0; i < 10; i++) await act(async () => { window.dispatchEvent(new Event('focus')); });
+    for (let i = 0; i < 10; i++)
+      await act(async () => {
+        window.dispatchEvent(new Event('focus'));
+      });
     expect({
       host: count('get_host_runtime_poll'),
       fleet: count('refresh_controller_fleet'),
@@ -70,7 +75,11 @@ describe('workbench runtime load', () => {
 
   it('issues only one startup discovery and snapshot per window even in strict mode', async () => {
     const { count } = mockDesktop();
-    render(<StrictMode><App /></StrictMode>);
+    render(
+      <StrictMode>
+        <App />
+      </StrictMode>,
+    );
     await waitFor(() => expect(store.getState().ready).toBe(true));
     expect({
       cached: count('cached_controller_fleet'),
@@ -84,7 +93,11 @@ describe('workbench runtime load', () => {
 
   it('does not render the controller shell on unrelated telemetry ticks', async () => {
     const commit = vi.fn();
-    render(<Profiler id="controller" onRender={commit}><App /></Profiler>);
+    render(
+      <Profiler id="controller" onRender={commit}>
+        <App />
+      </Profiler>,
+    );
     await waitFor(() => expect(store.getState().ready).toBe(true));
     commit.mockClear();
     for (let n = 0; n < 10; n++) act(() => store.setState({ telemetry: { capture_dur_us: n } }));
@@ -98,7 +111,7 @@ describe('workbench runtime load', () => {
     store.setState({ ready: true, activeSection: 'network' });
     const { unmount } = renderHook(useRuntimeSync);
     await act(() => vi.advanceTimersByTimeAsync(0));
-    invoke.mockClear().mockImplementation(async cmd => {
+    invoke.mockClear().mockImplementation(async (cmd) => {
       await hold.promise;
       if (cmd === 'refresh_controller_fleet') return [];
       if (cmd === 'get_controller_network') return { preferences: { background_checks: false } };
@@ -109,7 +122,9 @@ describe('workbench runtime load', () => {
     await act(() => vi.advanceTimersByTimeAsync(15_000));
     act(() => store.getState().setActiveSection('host'));
     act(() => store.getState().setActiveSection('network'));
-    act(() => { window.dispatchEvent(new Event('focus')); });
+    act(() => {
+      window.dispatchEvent(new Event('focus'));
+    });
     await act(() => vi.advanceTimersByTimeAsync(15_000));
     unmount();
     hold.resolve();
@@ -127,16 +142,22 @@ describe('workbench runtime load', () => {
     renderHook(useRuntimeSync);
     await act(() => vi.advanceTimersByTimeAsync(0));
     const visibility = vi.spyOn(document, 'visibilityState', 'get').mockReturnValue('hidden');
-    act(() => { document.dispatchEvent(new Event('visibilitychange')); });
+    act(() => {
+      document.dispatchEvent(new Event('visibilitychange'));
+    });
     invoke.mockClear();
     await act(() => vi.advanceTimersByTimeAsync(30_000));
     act(() => store.setState({ stageStatus: { ...fixture.stage_status, active_worker_pid: 1 } }));
     visibility.mockReturnValue('visible');
-    act(() => { document.dispatchEvent(new Event('visibilitychange')); });
+    act(() => {
+      document.dispatchEvent(new Event('visibilitychange'));
+    });
     await act(() => vi.advanceTimersByTimeAsync(30_000));
     expect(invoke).not.toHaveBeenCalled();
     await act(async () => store.setState({ stageStatus: null }));
-    await act(async () => { window.dispatchEvent(new Event('focus')); });
+    await act(async () => {
+      window.dispatchEvent(new Event('focus'));
+    });
     expect(count('get_host_runtime_poll')).toBe(1);
     expect(invoke).toHaveBeenCalledWith('get_host_runtime_poll', expect.objectContaining({ includeDiagnostics: true }));
     expect(count('refresh_controller_fleet')).toBe(1);
@@ -156,7 +177,7 @@ describe('workbench runtime load', () => {
     store.setState({ ready: true });
     renderHook(useRuntimeSync);
     await act(() => vi.advanceTimersByTimeAsync(0));
-    invoke.mockClear().mockImplementation(async cmd => {
+    invoke.mockClear().mockImplementation(async (cmd) => {
       if (cmd === 'start_app_update_download') {
         await hold.promise;
         return { active: true, revision: 10, phase: 'downloading' };
@@ -165,11 +186,16 @@ describe('workbench runtime load', () => {
     });
     useAppUpdaterStore.setState({ report: { can_in_app_install: true } as bridge.AppUpdateCheckReport });
     let starting!: Promise<void>;
-    act(() => { starting = updater.installUpdate(); });
+    act(() => {
+      starting = updater.installUpdate();
+    });
     await act(() => vi.advanceTimersByTimeAsync(1_200));
     expect(useAppUpdaterStore.getState().installing).toBe(true);
     expect(count('get_app_update_download_status')).toBe(0);
-    await act(async () => { hold.resolve(); await starting; });
+    await act(async () => {
+      hold.resolve();
+      await starting;
+    });
     await act(() => vi.advanceTimersByTimeAsync(600));
     expect(useAppUpdaterStore.getState().installing).toBe(false);
     await act(() => vi.advanceTimersByTimeAsync(2_400));
@@ -180,7 +206,9 @@ describe('workbench runtime load', () => {
     const { invoke, count } = mockDesktop();
     store.setState({ ready: true });
     renderHook(useRuntimeSync);
-    await act(async () => { await vi.dynamicImportSettled(); });
+    await act(async () => {
+      await vi.dynamicImportSettled();
+    });
     const hold = deferred<bridge.HostRuntimePollPayload>();
     invoke.mockImplementationOnce(() => hold.promise);
     const poll = store.getState().pollHostRuntimeState();
@@ -198,9 +226,12 @@ describe('workbench runtime load', () => {
   it('reuses unchanged decoded snapshots and refreshes a changed preference after a delayed bootstrap', async () => {
     const { invoke, count } = mockDesktop();
     store.setState({ ready: true, hostStatus: fixture.host_status, pairedClients: fixture.paired_clients });
-    invoke.mockResolvedValueOnce(structuredClone({
-      host_status: fixture.host_status, paired_clients: fixture.paired_clients,
-    }));
+    invoke.mockResolvedValueOnce(
+      structuredClone({
+        host_status: fixture.host_status,
+        paired_clients: fixture.paired_clients,
+      }),
+    );
     const original = store.getState();
     await original.pollHostRuntimeState();
     expect(store.getState()).toBe(original);
@@ -211,7 +242,9 @@ describe('workbench runtime load', () => {
     expect(count('get_workbench_bootstrap')).toBe(1);
     original.updateStreamPreset({ fps: 120 });
     const observed: number[] = [];
-    const stop = store.subscribe(state => { observed.push(state.streamPreset.fps); });
+    const stop = store.subscribe((state) => {
+      observed.push(state.streamPreset.fps);
+    });
     hold.resolve({ ...fixture, controller_profiles: { defaults: { ...original.streamPreset, fps: 30 }, devices: {} } });
     await read;
     stop();
@@ -229,7 +262,11 @@ describe('workbench runtime load', () => {
     await vi.dynamicImportSettled();
     await emit('vibe://file-drop', ['demo.txt']);
     expect(store.getState().deviceSubView.mode).toBe('transfer');
-    const first = render(<StrictMode><DeviceTransferView /></StrictMode>);
+    const first = render(
+      <StrictMode>
+        <DeviceTransferView />
+      </StrictMode>,
+    );
     await waitFor(() => expect(transfer).toHaveBeenCalledOnce());
     first.unmount();
     await emit('vibe://file-drop', ['next.txt']);

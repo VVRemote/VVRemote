@@ -76,5 +76,10 @@ fn queued_reference_and_released_run_survive_together() {
 #[test]
 fn reordered_predictions_respect_explicit_cap_and_memory_budget() {
     check_run(CAP - 1, 2, 128, false);
-    check_run(MAX_REORDER_HOLD_FRAMES, CAP, MAX_STREAM_VIDEO_FRAME_BYTES as usize, false);
+    check_run(
+        MAX_REORDER_HOLD_FRAMES,
+        CAP,
+        MAX_STREAM_VIDEO_FRAME_BYTES as usize,
+        false,
+    );
 }

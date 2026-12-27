@@ -1,4 +1,5 @@
 """Exercise main's production PyroWave shutdown guard under its owned deadline."""
+
 import pathlib
 import subprocess
 import sys
@@ -55,7 +56,7 @@ shutdown_at = source.index("  // Wait for shutdown", probe_end)
 shutdown_end = source.index("  rtspThread.join();", shutdown_at) + len("  rtspThread.join();")
 normal_shutdown = source[shutdown_at:shutdown_end]
 
-program = r'''
+program = r"""
 #include <algorithm>
 #include <atomic>
 #include <cassert>
@@ -171,7 +172,7 @@ int main(int argc, char **argv) {
   assert(std::equal(tail.begin(), tail.end(), records.end() - tail.size()));
   record("main returned");
 }
-'''
+"""
 for placeholder, body in (
     ("PRODUCTION_DEADLINE", deadline),
     ("PRODUCTION_DECLARATION", declaration),
@@ -186,13 +187,25 @@ with tempfile.TemporaryDirectory(prefix="pyrowave-shutdown-") as temporary:
     cpp, executable = path / "test.cpp", path / "test"
     cpp.write_text(program)
     subprocess.run(
-        [compiler, "-std=c++20", "-O2", "-Wall", "-Wextra", "-Werror", "-pthread",
-         "-I", str(root), *sys.argv[3:], str(cpp), "-o", str(executable)],
+        [
+            compiler,
+            "-std=c++20",
+            "-O2",
+            "-Wall",
+            "-Wextra",
+            "-Werror",
+            "-pthread",
+            "-I",
+            str(root),
+            *sys.argv[3:],
+            str(cpp),
+            "-o",
+            str(executable),
+        ],
         check=True,
     )
     for mode in ("normal", "early", "blocked", "blocked-early"):
-        result = subprocess.run([str(executable), mode], capture_output=True,
-                                text=True, timeout=5)
+        result = subprocess.run([str(executable), mode], capture_output=True, text=True, timeout=5)
         expected = 73 if mode.startswith("blocked") else 0
         if result.returncode != expected:
             raise AssertionError(

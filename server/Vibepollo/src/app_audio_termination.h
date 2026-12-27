@@ -32,8 +32,7 @@ namespace audio {
   // until the existing process tail. An active capture uses its own cloned guard
   // and audio reference, so retiring this owner cannot bypass capture joins.
   template<class Session, class MarkTerminal>
-  void begin_app_audio_termination(const std::shared_ptr<Session> &metadata,
-                                   MarkTerminal &&mark_terminal) {
+  void begin_app_audio_termination(const std::shared_ptr<Session> &metadata, MarkTerminal &&mark_terminal) {
     std::shared_ptr<void> app_audio;
     if (metadata) {
       std::lock_guard lock(launch_audio_guard_mutex);

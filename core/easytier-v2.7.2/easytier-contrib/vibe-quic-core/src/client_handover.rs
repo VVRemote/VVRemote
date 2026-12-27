@@ -139,13 +139,20 @@ impl VibeQuicClient {
             // socket created on the previous network still owns the old pipe.
             if let Some(pipe) = crate::transport_ula::default_client_tunnel()
                 && pipe.resolve_virtual_ip(sa.ip().to_canonical()).is_some()
-                && !self.hybrid_socket.tunnel_endpoint().is_some_and(|t| std::sync::Arc::ptr_eq(&pipe, &t))
+                && !self
+                    .hybrid_socket
+                    .tunnel_endpoint()
+                    .is_some_and(|t| std::sync::Arc::ptr_eq(&pipe, &t))
             {
                 self.hybrid_socket.attach_tunnel(Some(pipe));
             }
-            let peer = decode_stateless_tunnel_ula(sa).map(|(peer, _)| peer)
-                .or_else(|| self.hybrid_socket.tunnel_endpoint()
-                    .and_then(|t| t.resolve_virtual_ip(sa.ip().to_canonical())));
+            let peer = decode_stateless_tunnel_ula(sa)
+                .map(|(peer, _)| peer)
+                .or_else(|| {
+                    self.hybrid_socket
+                        .tunnel_endpoint()
+                        .and_then(|t| t.resolve_virtual_ip(sa.ip().to_canonical()))
+                });
             if let Some(id) = peer {
                 self.tunnel_server_peer_id.store(id, Ordering::Release);
             } else if was_overlay && self.can_advance_unconfirmed_epoch() {
@@ -280,7 +287,8 @@ impl VibeQuicClient {
         // Check before changing the platform binding, address, socket or
         // probe generation. Zero is reserved for an unnumbered notification.
         let previous = self.last_handover_epoch.load(Ordering::Acquire);
-        if handover_epoch != 0 && previous != 0
+        if handover_epoch != 0
+            && previous != 0
             && !crate::seq_arith::seq_gt_u32(handover_epoch, previous)
         {
             return Err("stale handover epoch".into());
@@ -432,9 +440,13 @@ pub(crate) async fn migrate_handles_with_adopted_socket(
     logical_server_addr: SocketAddr,
     connection: &quinn::Connection,
     pacing_handle: &std::sync::Arc<crate::congestion::SharedGccPacingHandle>,
-    reassembler: Option<&std::sync::Arc<std::sync::Mutex<crate::reassembler::VideoFrameReassembler>>>,
+    reassembler: Option<
+        &std::sync::Arc<std::sync::Mutex<crate::reassembler::VideoFrameReassembler>>,
+    >,
     rx_wakeup_notify: Option<&std::sync::Arc<tokio::sync::Notify>>,
-    tw_arrival_tracker: &std::sync::Arc<std::sync::Mutex<crate::tw_arrival_tracker::TwSeqArrivalTracker>>,
+    tw_arrival_tracker: &std::sync::Arc<
+        std::sync::Mutex<crate::tw_arrival_tracker::TwSeqArrivalTracker>,
+    >,
     e2e_analyzer: &std::sync::Arc<std::sync::Mutex<crate::observability::E2eBottleneckAnalyzer>>,
     last_path_generation: &std::sync::Arc<std::sync::atomic::AtomicU64>,
     handover_gen: &std::sync::Arc<std::sync::atomic::AtomicU64>,
@@ -448,19 +460,24 @@ pub(crate) async fn migrate_handles_with_adopted_socket(
     let generation = handover_gen.load(Ordering::Acquire);
     let current = match adoption {
         SocketAdoption::Explicit => true,
-        SocketAdoption::Breakout(g) => generation == g
-            && hybrid_socket.active_client_physical_peer().is_none()
-            && hybrid_socket.needs_physical_upgrade(tunnel_server_peer_id),
-        SocketAdoption::Lan(attempt) => {
-            attempt.current(generation, hybrid_socket.active_client_physical_peer(), connection)
+        SocketAdoption::Breakout(g) => {
+            generation == g
+                && hybrid_socket.active_client_physical_peer().is_none()
+                && hybrid_socket.needs_physical_upgrade(tunnel_server_peer_id)
         }
+        SocketAdoption::Lan(attempt) => attempt.current(
+            generation,
+            hybrid_socket.active_client_physical_peer(),
+            connection,
+        ),
     };
     if !current || connection.close_reason().is_some() {
         return Err("obsolete network transition".into());
     }
     let replace_socket = punched_socket.is_some();
     if let Some(socket) = punched_socket {
-        hybrid_socket.adopt_physical_socket(socket)
+        hybrid_socket
+            .adopt_physical_socket(socket)
             .map_err(|e| format!("adopt_physical_socket failed: {}", e))?;
     }
     if tunnel_server_peer_id != 0
@@ -497,12 +514,15 @@ pub(crate) async fn migrate_handles_with_adopted_socket(
     );
 
     let pre_path_gen = last_path_generation.load(Ordering::Acquire);
-    let probe_bytes =
-        build_migration_probe_datagram(plan.probe_payload_bytes, hybrid_socket.current_tunnel_epoch());
+    let probe_bytes = build_migration_probe_datagram(
+        plan.probe_payload_bytes,
+        hybrid_socket.current_tunnel_epoch(),
+    );
     // Queue Packet #1 (`>= 376 B` `0x09` probe) BEFORE `rebind_abstract` per `[R6-D9]`!
     let _ = connection.send_datagram(probe_bytes.clone());
     if replace_socket {
-        endpoint.rebind_abstract(hybrid_socket.clone())
+        endpoint
+            .rebind_abstract(hybrid_socket.clone())
             .map_err(|e| format!("rebind_abstract adopted socket failed: {}", e))?;
     }
 
@@ -548,7 +568,8 @@ pub(crate) async fn migrate_handles_with_adopted_socket(
     if let Ok(Ok((mut send, _recv))) =
         tokio::time::timeout(MIGRATE_CONTROL_NOTICE_TIMEOUT, connection.open_bi()).await
     {
-        let _ = crate::protocol::write_control_frame(&mut send, FRAME_SESSION_CONTROL, &notice).await;
+        let _ =
+            crate::protocol::write_control_frame(&mut send, FRAME_SESSION_CONTROL, &notice).await;
         let _ = send.finish();
     }
     Ok(())

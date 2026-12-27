@@ -5,6 +5,7 @@ The clock/waits are accelerated 100x. Checks preserve healthy handoff and framed
 fallback, and cancel between every nested native operation without I/O retries.
 Native CancelIoEx completion and D3D driver behavior are outside this fixture.
 """
+
 from pathlib import Path
 import re
 import subprocess
@@ -12,24 +13,48 @@ import sys
 import tempfile
 
 root = Path(sys.argv[1]).resolve()
-compiler = sys.argv[2] if len(sys.argv) > 2 else 'c++'
+compiler = sys.argv[2] if len(sys.argv) > 2 else "c++"
 before = Path(sys.argv[3]) if len(sys.argv) > 3 else None
+
 
 def read(relative):
     original = before / Path(relative).name if before else root / relative
     return (original if original.exists() else root / relative).read_text()
 
-source = read('src/platform/windows/ipc/pipes.cpp')
-header = read('src/platform/windows/ipc/pipes.h')
-interface = header[header.index('  class INamedPipe {'):header.index('  class FramedPipe:')]
-message = re.search(r'  struct AnonConnectMsg \{[\s\S]*?^  };', header, re.M).group()
-helpers = source[source.index('    constexpr uint32_t kMaxHandshakeFrameLen'):source.index('  std::unique_ptr<INamedPipe> AnonymousPipeFactory::create_server')]
-factory = source[source.index('  std::unique_ptr<INamedPipe> AnonymousPipeFactory::create_server'):source.index('  std::unique_ptr<INamedPipe> AnonymousPipeFactory::create_client')]
-classes = source[source.index('  class PrefetchedPipe:'):source.index('  std::unique_ptr<INamedPipe> AnonymousPipeFactory::handshake_server')]
-classes = classes.replace('std::chrono::steady_clock', 'TestClock')
-factory_decl = '\n'.join(re.findall(r'^    std::unique_ptr<INamedPipe> create_server\([^\n]+', header[header.index('  class AnonymousPipeFactory:'):], re.M)).replace(' override;', ';')
-create = 'factory.create_server("control", [&] { return stop.load(); })' if 'stop_requested' in factory else 'factory.create_server("control")'
-code = r'''
+
+source = read("src/platform/windows/ipc/pipes.cpp")
+header = read("src/platform/windows/ipc/pipes.h")
+interface = header[header.index("  class INamedPipe {") : header.index("  class FramedPipe:")]
+message = re.search(r"  struct AnonConnectMsg \{[\s\S]*?^  };", header, re.M).group()
+helpers = source[
+    source.index("    constexpr uint32_t kMaxHandshakeFrameLen") : source.index(
+        "  std::unique_ptr<INamedPipe> AnonymousPipeFactory::create_server"
+    )
+]
+factory = source[
+    source.index("  std::unique_ptr<INamedPipe> AnonymousPipeFactory::create_server") : source.index(
+        "  std::unique_ptr<INamedPipe> AnonymousPipeFactory::create_client"
+    )
+]
+classes = source[
+    source.index("  class PrefetchedPipe:") : source.index(
+        "  std::unique_ptr<INamedPipe> AnonymousPipeFactory::handshake_server"
+    )
+]
+classes = classes.replace("std::chrono::steady_clock", "TestClock")
+factory_decl = "\n".join(
+    re.findall(
+        r"^    std::unique_ptr<INamedPipe> create_server\([^\n]+",
+        header[header.index("  class AnonymousPipeFactory:") :],
+        re.M,
+    )
+).replace(" override;", ";")
+create = (
+    'factory.create_server("control", [&] { return stop.load(); })'
+    if "stop_requested" in factory
+    else 'factory.create_server("control")'
+)
+code = r"""
 #include <algorithm>
 #include <array>
 #include <atomic>
@@ -150,11 +175,22 @@ int main(){
  std::cout<<"9 complete production anonymous handshake cancellation/handoff/fallback/isolation scenarios, failures="<<failures<<"\n";
  return failures?1:0;
 }
-'''
-for name,value in [('INTERFACE',interface),('MESSAGE',message),('HELPERS',helpers),('FACTORY',factory),('FACTORY_DECL',factory_decl),('CLASSES',classes)]:
-    code = code.replace('// '+name+'\n',value+'\n')
-code=code.replace('CREATE',create)
-with tempfile.TemporaryDirectory(prefix='wgc-anonymous-replay-') as temp:
-    cpp=Path(temp)/'test.cpp';exe=Path(temp)/'test';cpp.write_text(code)
-    subprocess.run([compiler,'-std=c++23','-O2','-pthread','-Wall','-Wextra',str(cpp),'-o',str(exe)],check=True)
-    subprocess.run([str(exe)],check=True,timeout=8)
+"""
+for name, value in [
+    ("INTERFACE", interface),
+    ("MESSAGE", message),
+    ("HELPERS", helpers),
+    ("FACTORY", factory),
+    ("FACTORY_DECL", factory_decl),
+    ("CLASSES", classes),
+]:
+    code = code.replace("// " + name + "\n", value + "\n")
+code = code.replace("CREATE", create)
+with tempfile.TemporaryDirectory(prefix="wgc-anonymous-replay-") as temp:
+    cpp = Path(temp) / "test.cpp"
+    exe = Path(temp) / "test"
+    cpp.write_text(code)
+    subprocess.run(
+        [compiler, "-std=c++23", "-O2", "-pthread", "-Wall", "-Wextra", str(cpp), "-o", str(exe)], check=True
+    )
+    subprocess.run([str(exe)], check=True, timeout=8)

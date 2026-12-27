@@ -1,4 +1,5 @@
 """Generate package dependencies from the two tested Linux sidecars."""
+
 import argparse
 import json
 import os
@@ -17,11 +18,9 @@ def required_sonames(binaries):
     for binary in binaries:
         dynamic = subprocess.check_output(["readelf", "-dW", binary], text=True)
         names.update(re.findall(r"\(NEEDED\)\s+Shared library: \[([^\]]+)\]", dynamic))
-    if any(re.match(r"lib(avcodec|avutil|swscale|swresample|x264|x265|dav1d|SvtAv1Enc|opus)\.so", n)
-           for n in names):
+    if any(re.match(r"lib(avcodec|avutil|swscale|swresample|x264|x265|dav1d|SvtAv1Enc|opus)\.so", n) for n in names):
         raise RuntimeError(f"Unexpected dynamic media dependency: {sorted(names)}")
-    for prefix in ("libSDL2-2.0.so.",
-                   "libX11.so.", "libXtst.so.", "libpulse.so.", "libpng"):
+    for prefix in ("libSDL2-2.0.so.", "libX11.so.", "libXtst.so.", "libpulse.so.", "libpng"):
         if not any(name.startswith(prefix) for name in names):
             raise RuntimeError(f"Linux release missing runtime dependency {prefix}")
     return names
@@ -35,7 +34,9 @@ def debian_dependencies(binaries):
         control.parent.mkdir()
         control.write_text(
             "Source: vv-remote\n\nPackage: vv-remote\nArchitecture: any\n"
-            "Description: VV Remote desktop host and player\n", encoding="utf8")
+            "Description: VV Remote desktop host and player\n",
+            encoding="utf8",
+        )
         # Analyze the tested files inside a Debian package build tree. Keep
         # the originals intact for Tauri and verify package metadata below.
         tree = Path("debian/vv-remote")
@@ -50,10 +51,10 @@ def debian_dependencies(binaries):
             except OSError:
                 shutil.copy2(binary, Path(folder) / target)
             staged.append(str(target))
-        result = subprocess.check_output(
-            ["dpkg-shlibdeps", "-O", *staged], cwd=folder, text=True)
-    dependencies = next(line.removeprefix("shlibs:Depends=") for line in result.splitlines()
-                        if line.startswith("shlibs:Depends="))
+        result = subprocess.check_output(["dpkg-shlibdeps", "-O", *staged], cwd=folder, text=True)
+    dependencies = next(
+        line.removeprefix("shlibs:Depends=") for line in result.splitlines() if line.startswith("shlibs:Depends=")
+    )
     parsed = [name.strip() for name in dependencies.split(",") if name.strip()]
     for family in ("libc6 ", "libsdl2", "libpulse", "libpng"):
         if not any(name.startswith(family) for name in parsed):
@@ -79,8 +80,8 @@ def build_config(binaries):
 
 
 def verify(config, bundle):
-    deb, = (bundle / "deb").glob("*.deb")
-    rpm, = (bundle / "rpm").glob("*.rpm")
+    (deb,) = (bundle / "deb").glob("*.deb")
+    (rpm,) = (bundle / "rpm").glob("*.rpm")
     version = os.environ.get("VV_PRODUCT_VERSION")
     stamp = os.environ.get("VV_BUILD_NUMBER")
     if version and stamp:
@@ -96,8 +97,7 @@ def verify(config, bundle):
                 if replaced != 1:
                     raise RuntimeError("Debian version field missing or ambiguous")
                 control.write_text(text, encoding="utf8")
-                subprocess.run(["dpkg-deb", "--root-owner-group", "-Zxz", "-z4",
-                                "--build", root, deb], check=True)
+                subprocess.run(["dpkg-deb", "--root-owner-group", "-Zxz", "-z4", "--build", root, deb], check=True)
         for check in (["dpkg-deb", "-f", deb, "Version"], ["rpm", "-qp", "--qf", "%{VERSION}-%{RELEASE}", rpm]):
             value = subprocess.check_output(check, text=True).strip()
             if value != expected:

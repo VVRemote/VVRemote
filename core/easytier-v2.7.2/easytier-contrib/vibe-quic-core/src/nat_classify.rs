@@ -67,13 +67,16 @@ fn is_globally_routable_ip(ip: IpAddr) -> bool {
 /// same mapped external `(ip, port)` from the same local socket, returns `Some(OpenInternet | EndpointIndependentCone)`
 /// immediately so the caller skips the `65 ms` 3rd-sample wait!
 #[inline]
-pub fn try_short_circuit_two_samples(s0: &NatStunSample, s1: &NatStunSample) -> Option<NatMappingBehavior> {
+pub fn try_short_circuit_two_samples(
+    s0: &NatStunSample,
+    s1: &NatStunSample,
+) -> Option<NatMappingBehavior> {
     if s0.server_addr == s1.server_addr {
         return None;
     }
     if s0.mapped_addr == s1.mapped_addr {
-        let same_as_local = s0.local_addr == s0.mapped_addr
-            && is_globally_routable_ip(s0.mapped_addr.ip());
+        let same_as_local =
+            s0.local_addr == s0.mapped_addr && is_globally_routable_ip(s0.mapped_addr.ip());
         return Some(if same_as_local {
             NatMappingBehavior::OpenInternet
         } else {
@@ -133,7 +136,10 @@ pub fn classify_nat_samples(samples: &[NatStunSample]) -> NatMappingBehavior {
     if let Some(cone) = try_short_circuit_two_samples(&sorted[0], &sorted[1]) {
         return cone;
     }
-    if sorted.windows(2).any(|w| w[0].mapped_addr.ip() != w[1].mapped_addr.ip()) {
+    if sorted
+        .windows(2)
+        .any(|w| w[0].mapped_addr.ip() != w[1].mapped_addr.ip())
+    {
         return NatMappingBehavior::SymmetricRandom;
     }
 

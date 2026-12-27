@@ -97,7 +97,11 @@ impl DatagramChannel for ServerQuicVideoChannel<'_> {
     ) -> Result<bool, String> {
         let new_is_keyframe = (meta.flags & VIDEO_FLAG_KEYFRAME) != 0;
         let is_repair = (meta.flags & VIDEO_FLAG_LTR_REPAIR) != 0;
-        if self.state.wire_observability_enabled.load(Ordering::Relaxed) {
+        if self
+            .state
+            .wire_observability_enabled
+            .load(Ordering::Relaxed)
+        {
             self.state
                 .network_debug
                 .note_frame(vvf1_frame.len(), new_is_keyframe);
@@ -135,7 +139,10 @@ impl DatagramChannel for ServerQuicVideoChannel<'_> {
                     && j.media_epoch == self.epoch
                     && crate::seq_arith::seq_gt_u32(j.frame_id, meta.frame_id)
             }) {
-                self.state.network_debug.rejected.fetch_add(1, Ordering::Relaxed);
+                self.state
+                    .network_debug
+                    .rejected
+                    .fetch_add(1, Ordering::Relaxed);
                 return Ok(false);
             }
             let before_len = q.len();
@@ -164,7 +171,10 @@ impl DatagramChannel for ServerQuicVideoChannel<'_> {
                         || active_guard.as_ref().is_some_and(|a| a.2)
                         || disp.keyframe_tails.pending())
                 {
-                    self.state.network_debug.rejected.fetch_add(1, Ordering::Relaxed);
+                    self.state
+                        .network_debug
+                        .rejected
+                        .fetch_add(1, Ordering::Relaxed);
                     return Ok(false);
                 }
                 let mut count = 0;
@@ -173,9 +183,13 @@ impl DatagramChannel for ServerQuicVideoChannel<'_> {
                     count += 1;
                     bytes += queued.vvf1_frame.len();
                 }
-                if count >= MAX_QUEUED_DELTAS || (count > 0 && bytes + vvf1_frame.len() > DELTA_BURST_BYTES)
+                if count >= MAX_QUEUED_DELTAS
+                    || (count > 0 && bytes + vvf1_frame.len() > DELTA_BURST_BYTES)
                 {
-                    self.state.network_debug.rejected.fetch_add(1, Ordering::Relaxed);
+                    self.state
+                        .network_debug
+                        .rejected
+                        .fetch_add(1, Ordering::Relaxed);
                     return Ok(false);
                 }
             }
@@ -190,7 +204,8 @@ impl DatagramChannel for ServerQuicVideoChannel<'_> {
             if meta.track_id == 0 && (new_is_keyframe || is_repair) {
                 // Clear the previous repair before the worker can report a
                 // failure for this submission, not after spawning the worker.
-                self.state.primary_anchor_admitted(self.client, meta.frame_id);
+                self.state
+                    .primary_anchor_admitted(self.client, meta.frame_id);
             }
 
             q.push_back(QueuedUniVideoJob {
@@ -283,7 +298,10 @@ impl Writer {
             return;
         }
         if matches!(reason, Failure::Expired) {
-            self.state.network_debug.expired.fetch_add(1, Ordering::Relaxed);
+            self.state
+                .network_debug
+                .expired
+                .fetch_add(1, Ordering::Relaxed);
         }
         let active = self.state.active_connection.read().unwrap();
         let Some(client) = active
@@ -301,7 +319,10 @@ impl Writer {
         }
         // The failed reference makes only the dependent prefix unusable.
         // A newer anchor and everything following it must survive intact.
-        let n = q.iter().take_while(|f| !f.is_keyframe && !f.is_repair).count();
+        let n = q
+            .iter()
+            .take_while(|f| !f.is_keyframe && !f.is_repair)
+            .count();
         q.drain(..n);
         self.state
             .uni_video_preempt_resets

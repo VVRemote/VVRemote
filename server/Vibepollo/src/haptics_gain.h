@@ -58,7 +58,8 @@ namespace stream {
       }
       // A silent actuator stays silent; it must not prevent boosting the other.
       const double weakest = peaks[0] == 0.0 ? peaks[1] :
-                             peaks[1] == 0.0 ? peaks[0] : std::min(peaks[0], peaks[1]);
+                             peaks[1] == 0.0 ? peaks[0] :
+                                               std::min(peaks[0], peaks[1]);
       const double elapsed_samples = static_cast<double>(samples.size() / 4);
       if (discontinuity || strongest >= peak_envelope_) {
         peak_envelope_ = strongest;

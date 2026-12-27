@@ -1,18 +1,24 @@
 #include "http_policy.h"
 
-#include <cctype>
-#include <sstream>
-
 #include <boost/property_tree/json_parser.hpp>
 #include <boost/property_tree/ptree.hpp>
+#include <cctype>
+#include <sstream>
 
 namespace http::policy {
   namespace {
     constexpr char hex[] = "0123456789ABCDEF";
+
     int from_hex(char value) {
-      if (value >= '0' && value <= '9') return value - '0';
-      if (value >= 'A' && value <= 'F') return value - 'A' + 10;
-      if (value >= 'a' && value <= 'f') return value - 'a' + 10;
+      if (value >= '0' && value <= '9') {
+        return value - '0';
+      }
+      if (value >= 'A' && value <= 'F') {
+        return value - 'A' + 10;
+      }
+      if (value >= 'a' && value <= 'f') {
+        return value - 'a' + 10;
+      }
       return -1;
     }
   }  // namespace
@@ -69,12 +75,18 @@ namespace http::policy {
 
   std::string host_from_url(std::string_view value) {
     const auto scheme = value.find("://");
-    if (scheme == std::string_view::npos) return {};
+    if (scheme == std::string_view::npos) {
+      return {};
+    }
     const auto begin = scheme + 3;
-    if (begin >= value.size() || value[begin] == '[') return {};
+    if (begin >= value.size() || value[begin] == '[') {
+      return {};
+    }
     const auto end = value.find_first_of(":/", begin);
     const auto host = value.substr(begin, end == std::string_view::npos ? value.size() - begin : end - begin);
-    if (host.empty() || host.find_first_of("{}! ") != std::string_view::npos) return {};
+    if (host.empty() || host.find_first_of("{}! ") != std::string_view::npos) {
+      return {};
+    }
     return std::string(host);
   }
 

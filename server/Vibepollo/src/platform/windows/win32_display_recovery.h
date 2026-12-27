@@ -13,10 +13,7 @@
   #ifndef NOMINMAX
     #define NOMINMAX
   #endif
-  #include <windows.h>
   #include <cfgmgr32.h>
-  #include <winioctl.h>
-
   #include <cstddef>
   #include <cstdint>
   #include <cstdlib>
@@ -25,13 +22,18 @@
   #include <filesystem>
   #include <fstream>
   #include <vector>
+  #include <windows.h>
+  #include <winioctl.h>
 
 namespace platf::display_recovery {
 
   inline constexpr uint32_t kSavedTopologyMagic = 0x56564454U;  // "VVDT"
   inline constexpr uint32_t kCrossSessionStateMagic = 0x56565053U;  // "VVPS"
   inline constexpr GUID kSudoVdaInterfaceGuid {
-    0xe5bcc234, 0x1e0c, 0x418a, {0xa0, 0xd4, 0xef, 0x8b, 0x75, 0x01, 0x41, 0x4d}
+    0xe5bcc234,
+    0x1e0c,
+    0x418a,
+    {0xa0, 0xd4, 0xef, 0x8b, 0x75, 0x01, 0x41, 0x4d}
   };
 
   enum class CrossSessionDisplayMode : uint32_t {
@@ -59,7 +61,9 @@ namespace platf::display_recovery {
   };
 
   inline bool is_owner_process_alive(uint32_t pid) noexcept {
-    if (pid == 0U) return true;
+    if (pid == 0U) {
+      return true;
+    }
     HANDLE proc = OpenProcess(SYNCHRONIZE | PROCESS_QUERY_LIMITED_INFORMATION, FALSE, pid);
     if (proc == nullptr) {
       return GetLastError() == ERROR_ACCESS_DENIED;
@@ -82,25 +86,31 @@ namespace platf::display_recovery {
     }
     wchar_t prog_data[MAX_PATH] {};
     const DWORD n = GetEnvironmentVariableW(L"PROGRAMDATA", prog_data, MAX_PATH);
-    std::filesystem::path dir = (n > 0 && n < MAX_PATH)
-      ? (std::filesystem::path(prog_data) / "VVRemote")
-      : std::filesystem::path(L"C:\\ProgramData\\VVRemote");
+    std::filesystem::path dir = (n > 0 && n < MAX_PATH) ? (std::filesystem::path(prog_data) / "VVRemote") : std::filesystem::path(L"C:\\ProgramData\\VVRemote");
     std::error_code ec;
     std::filesystem::create_directories(dir, ec);
     return dir;
   }
 
   inline bool wcs_icontains_ascii(const wchar_t *haystack, const wchar_t *needle_lower) noexcept {
-    if (!haystack || !needle_lower || needle_lower[0] == L'\0') return false;
+    if (!haystack || !needle_lower || needle_lower[0] == L'\0') {
+      return false;
+    }
     for (std::size_t i = 0; haystack[i] != L'\0'; ++i) {
       std::size_t j = 0;
       while (needle_lower[j] != L'\0' && haystack[i + j] != L'\0') {
         wchar_t c = haystack[i + j];
-        if (c >= L'A' && c <= L'Z') c = static_cast<wchar_t>(c - L'A' + L'a');
-        if (c != needle_lower[j]) break;
+        if (c >= L'A' && c <= L'Z') {
+          c = static_cast<wchar_t>(c - L'A' + L'a');
+        }
+        if (c != needle_lower[j]) {
+          break;
+        }
         ++j;
       }
-      if (needle_lower[j] == L'\0') return true;
+      if (needle_lower[j] == L'\0') {
+        return true;
+      }
     }
     return false;
   }
@@ -119,7 +129,9 @@ namespace platf::display_recovery {
   }
 
   inline bool has_non_virtual_target(const DISPLAYCONFIG_PATH_INFO *paths, std::size_t count) noexcept {
-    if (!paths || count == 0) return false;
+    if (!paths || count == 0) {
+      return false;
+    }
     for (std::size_t i = 0; i < count; ++i) {
       if (!is_sudovda_target(paths[i].targetInfo.adapterId, paths[i].targetInfo.id)) {
         return true;
@@ -140,8 +152,12 @@ namespace platf::display_recovery {
       paths.resize(n);
       modes.resize(m);
       const LONG rc = QueryDisplayConfig(QDC_ONLY_ACTIVE_PATHS, &n, paths.data(), &m, modes.data(), nullptr);
-      if (rc == ERROR_INSUFFICIENT_BUFFER) continue;
-      if (rc != ERROR_SUCCESS || n == 0) return false;
+      if (rc == ERROR_INSUFFICIENT_BUFFER) {
+        continue;
+      }
+      if (rc != ERROR_SUCCESS || n == 0) {
+        return false;
+      }
       paths.resize(n);
       modes.resize(m);
       return true;
@@ -161,8 +177,10 @@ namespace platf::display_recovery {
   ) noexcept {
     return !paths.empty() &&
            SetDisplayConfig(
-             static_cast<UINT32>(paths.size()), paths.data(),
-             static_cast<UINT32>(modes.size()), modes.data(),
+             static_cast<UINT32>(paths.size()),
+             paths.data(),
+             static_cast<UINT32>(modes.size()),
+             modes.data(),
              SDC_APPLY | SDC_USE_SUPPLIED_DISPLAY_CONFIG | SDC_ALLOW_CHANGES
            ) == ERROR_SUCCESS;
   }
@@ -171,8 +189,12 @@ namespace platf::display_recovery {
     const std::vector<DISPLAYCONFIG_PATH_INFO> &paths,
     const std::vector<DISPLAYCONFIG_MODE_INFO> &modes
   ) noexcept {
-    if (paths.empty() || paths.size() > 64U || modes.size() > 256U) return;
-    if (!has_non_virtual_target(paths.data(), paths.size())) return;
+    if (paths.empty() || paths.size() > 64U || modes.size() > 256U) {
+      return;
+    }
+    if (!has_non_virtual_target(paths.data(), paths.size())) {
+      return;
+    }
 
     const auto dir = shared_display_state_dir();
     const auto dst = dir / "physical_display_topology.bin";
@@ -182,15 +204,17 @@ namespace platf::display_recovery {
     hdr.mode_count = static_cast<uint32_t>(modes.size());
     {
       std::ofstream ofs(tmp, std::ios::binary | std::ios::trunc);
-      if (!ofs.is_open()) return;
-      ofs.write(reinterpret_cast<const char *>(&hdr), sizeof(hdr));
-      ofs.write(reinterpret_cast<const char *>(paths.data()),
-                static_cast<std::streamsize>(paths.size() * sizeof(DISPLAYCONFIG_PATH_INFO)));
-      if (!modes.empty()) {
-        ofs.write(reinterpret_cast<const char *>(modes.data()),
-                  static_cast<std::streamsize>(modes.size() * sizeof(DISPLAYCONFIG_MODE_INFO)));
+      if (!ofs.is_open()) {
+        return;
       }
-      if (!ofs.good()) return;
+      ofs.write(reinterpret_cast<const char *>(&hdr), sizeof(hdr));
+      ofs.write(reinterpret_cast<const char *>(paths.data()), static_cast<std::streamsize>(paths.size() * sizeof(DISPLAYCONFIG_PATH_INFO)));
+      if (!modes.empty()) {
+        ofs.write(reinterpret_cast<const char *>(modes.data()), static_cast<std::streamsize>(modes.size() * sizeof(DISPLAYCONFIG_MODE_INFO)));
+      }
+      if (!ofs.good()) {
+        return;
+      }
     }
     std::error_code ec;
     std::filesystem::rename(tmp, dst, ec);
@@ -206,7 +230,9 @@ namespace platf::display_recovery {
   ) noexcept {
     const auto src = shared_display_state_dir() / "physical_display_topology.bin";
     std::ifstream ifs(src, std::ios::binary);
-    if (!ifs.is_open()) return false;
+    if (!ifs.is_open()) {
+      return false;
+    }
     SavedTopologyHeader hdr {};
     ifs.read(reinterpret_cast<char *>(&hdr), sizeof(hdr));
     if (!ifs.good() || hdr.magic != kSavedTopologyMagic ||
@@ -217,13 +243,13 @@ namespace platf::display_recovery {
     }
     std::vector<DISPLAYCONFIG_PATH_INFO> p(hdr.path_count);
     std::vector<DISPLAYCONFIG_MODE_INFO> m(hdr.mode_count);
-    ifs.read(reinterpret_cast<char *>(p.data()),
-             static_cast<std::streamsize>(p.size() * sizeof(DISPLAYCONFIG_PATH_INFO)));
+    ifs.read(reinterpret_cast<char *>(p.data()), static_cast<std::streamsize>(p.size() * sizeof(DISPLAYCONFIG_PATH_INFO)));
     if (hdr.mode_count > 0) {
-      ifs.read(reinterpret_cast<char *>(m.data()),
-               static_cast<std::streamsize>(m.size() * sizeof(DISPLAYCONFIG_MODE_INFO)));
+      ifs.read(reinterpret_cast<char *>(m.data()), static_cast<std::streamsize>(m.size() * sizeof(DISPLAYCONFIG_MODE_INFO)));
     }
-    if (!ifs.good() && !ifs.eof()) return false;
+    if (!ifs.good() && !ifs.eof()) {
+      return false;
+    }
     paths = std::move(p);
     modes = std::move(m);
     return true;
@@ -231,7 +257,9 @@ namespace platf::display_recovery {
 
   inline void unplug_sudovda_guid_best_effort(const GUID &guid) noexcept {
     GUID zero {};
-    if (std::memcmp(&guid, &zero, sizeof(GUID)) == 0) return;
+    if (std::memcmp(&guid, &zero, sizeof(GUID)) == 0) {
+      return;
+    }
     ULONG n = 0;
     GUID iface = kSudoVdaInterfaceGuid;
     if (CM_Get_Device_Interface_List_SizeW(&n, &iface, nullptr, CM_GET_DEVICE_INTERFACE_LIST_PRESENT) != CR_SUCCESS ||
@@ -243,14 +271,21 @@ namespace platf::display_recovery {
       return;
     }
     for (const wchar_t *entry = path.data(); *entry != L'\0'; entry += std::wcslen(entry) + 1U) {
-      HANDLE h = CreateFileW(entry, GENERIC_READ | GENERIC_WRITE, FILE_SHARE_READ | FILE_SHARE_WRITE,
-                             nullptr, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, nullptr);
-      if (h == INVALID_HANDLE_VALUE) continue;
+      HANDLE h = CreateFileW(entry, GENERIC_READ | GENERIC_WRITE, FILE_SHARE_READ | FILE_SHARE_WRITE, nullptr, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, nullptr);
+      if (h == INVALID_HANDLE_VALUE) {
+        continue;
+      }
       GUID g = guid;
       DWORD recv = 0;
       (void) DeviceIoControl(
-        h, CTL_CODE(FILE_DEVICE_UNKNOWN, 0x801, METHOD_BUFFERED, FILE_ANY_ACCESS),
-        &g, sizeof(g), nullptr, 0, &recv, nullptr
+        h,
+        CTL_CODE(FILE_DEVICE_UNKNOWN, 0x801, METHOD_BUFFERED, FILE_ANY_ACCESS),
+        &g,
+        sizeof(g),
+        nullptr,
+        0,
+        &recv,
+        nullptr
       );
       CloseHandle(h);
     }
@@ -263,7 +298,9 @@ namespace platf::display_recovery {
     if (mem_paths && mem_modes && has_non_virtual_target(mem_paths->data(), mem_paths->size())) {
       auto p = *mem_paths;
       auto m = *mem_modes;
-      if (apply_topology(p, m) && has_active_physical_display()) return true;
+      if (apply_topology(p, m) && has_active_physical_display()) {
+        return true;
+      }
     }
     {
       std::vector<DISPLAYCONFIG_PATH_INFO> saved_p;
@@ -273,7 +310,9 @@ namespace platf::display_recovery {
         return true;
       }
     }
-    if (has_active_physical_display()) return true;
+    if (has_active_physical_display()) {
+      return true;
+    }
 
     constexpr UINT32 kFallbackFlags[] = {
       SDC_APPLY | SDC_USE_DATABASE_CURRENT,
@@ -284,7 +323,9 @@ namespace platf::display_recovery {
     };
     for (UINT32 flags : kFallbackFlags) {
       (void) SetDisplayConfig(0, nullptr, 0, nullptr, flags);
-      if (has_active_physical_display()) return true;
+      if (has_active_physical_display()) {
+        return true;
+      }
     }
     return has_active_physical_display();
   }
@@ -292,7 +333,9 @@ namespace platf::display_recovery {
   inline bool isolate_target_in_current_session(LUID adapter, UINT32 target_id) noexcept {
     std::vector<DISPLAYCONFIG_PATH_INFO> paths;
     std::vector<DISPLAYCONFIG_MODE_INFO> modes;
-    if (!snapshot_active_topology(paths, modes)) return false;
+    if (!snapshot_active_topology(paths, modes)) {
+      return false;
+    }
     if (has_non_virtual_target(paths.data(), paths.size())) {
       save_physical_topology(paths, modes);
     }
@@ -304,7 +347,9 @@ namespace platf::display_recovery {
       }
       const auto src_idx = route.sourceInfo.modeInfoIdx;
       const auto tgt_idx = route.targetInfo.modeInfoIdx;
-      if (src_idx >= modes.size() || tgt_idx >= modes.size()) return false;
+      if (src_idx >= modes.size() || tgt_idx >= modes.size()) {
+        return false;
+      }
       auto screen = modes[src_idx];
       if (screen.infoType != DISPLAYCONFIG_MODE_INFO_TYPE_SOURCE ||
           modes[tgt_idx].infoType != DISPLAYCONFIG_MODE_INFO_TYPE_TARGET) {
@@ -314,10 +359,8 @@ namespace platf::display_recovery {
       route.sourceInfo.modeInfoIdx = 0;
       route.targetInfo.modeInfoIdx = 1;
       DISPLAYCONFIG_MODE_INFO pair[2] = {screen, modes[tgt_idx]};
-      if (SetDisplayConfig(1, &route, 2, pair,
-                           SDC_VALIDATE | SDC_USE_SUPPLIED_DISPLAY_CONFIG | SDC_ALLOW_CHANGES) == ERROR_SUCCESS &&
-          SetDisplayConfig(1, &route, 2, pair,
-                           SDC_APPLY | SDC_USE_SUPPLIED_DISPLAY_CONFIG | SDC_ALLOW_CHANGES) == ERROR_SUCCESS) {
+      if (SetDisplayConfig(1, &route, 2, pair, SDC_VALIDATE | SDC_USE_SUPPLIED_DISPLAY_CONFIG | SDC_ALLOW_CHANGES) == ERROR_SUCCESS &&
+          SetDisplayConfig(1, &route, 2, pair, SDC_APPLY | SDC_USE_SUPPLIED_DISPLAY_CONFIG | SDC_ALLOW_CHANGES) == ERROR_SUCCESS) {
         return true;
       }
     }
@@ -341,9 +384,13 @@ namespace platf::display_recovery {
     st.owner_pid = (mode == CrossSessionDisplayMode::IsolateVirtual) ? GetCurrentProcessId() : 0U;
     {
       std::ofstream ofs(tmp, std::ios::binary | std::ios::trunc);
-      if (!ofs.is_open()) return;
+      if (!ofs.is_open()) {
+        return;
+      }
       ofs.write(reinterpret_cast<const char *>(&st), sizeof(st));
-      if (!ofs.good()) return;
+      if (!ofs.good()) {
+        return;
+      }
     }
     std::error_code ec;
     std::filesystem::rename(tmp, dst, ec);
@@ -357,13 +404,17 @@ namespace platf::display_recovery {
     CrossSessionDisplayState st {};
     const auto src = shared_display_state_dir() / "privacy_display_state.bin";
     std::ifstream ifs(src, std::ios::binary);
-    if (!ifs.is_open()) return st;
+    if (!ifs.is_open()) {
+      return st;
+    }
     CrossSessionDisplayState cand {};
     ifs.read(reinterpret_cast<char *>(&cand), sizeof(cand));
     const auto bytes = ifs.gcount();
     constexpr auto kLegacyBytes = static_cast<std::streamsize>(offsetof(CrossSessionDisplayState, owner_pid));
     if (bytes >= kLegacyBytes && cand.magic == kCrossSessionStateMagic) {
-      if (bytes < static_cast<std::streamsize>(sizeof(cand))) cand.owner_pid = 0U;
+      if (bytes < static_cast<std::streamsize>(sizeof(cand))) {
+        cand.owner_pid = 0U;
+      }
       return cand;
     }
     return st;

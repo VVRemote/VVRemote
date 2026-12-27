@@ -1,4 +1,5 @@
 """Require the current Java API on every JNI target, including cache hits."""
+
 from pathlib import Path
 import re
 import sys

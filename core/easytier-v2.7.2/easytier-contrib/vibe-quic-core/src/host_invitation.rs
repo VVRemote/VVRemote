@@ -78,18 +78,40 @@ mod tests {
             let host = crate::vibe_identity_generate(c"test-host".as_ptr(), null_mut());
             let client = crate::vibe_identity_generate(c"test-viewer".as_ptr(), null_mut());
             let mut port = 0;
-            let server = crate::vibe_server_start(c"127.0.0.1:0".as_ptr(), host, c"test".as_ptr(), &mut port);
+            let server = crate::vibe_server_start(
+                c"127.0.0.1:0".as_ptr(),
+                host,
+                c"test".as_ptr(),
+                &mut port,
+            );
             assert_ne!(server, 0);
             let mut previous = 0;
             for _ in 0..2 {
                 let mut uri = null_mut();
-                assert_eq!(crate::ffi::vibe_server_arm_enrollment_uri(server, std::ptr::null(), &mut uri), 0);
+                assert_eq!(
+                    crate::ffi::vibe_server_arm_enrollment_uri(server, std::ptr::null(), &mut uri),
+                    0
+                );
                 let id = vibe_server_invitation_status(server) >> 8;
                 assert!(id > previous);
-                assert_eq!(vibe_server_invitation_status(server) & 255, Phase::Waiting as u64);
-                assert_eq!(crate::ffi::vibe_client_pair_enrollment_uri(uri, client, c"client".as_ptr(), null_mut()), 0);
+                assert_eq!(
+                    vibe_server_invitation_status(server) & 255,
+                    Phase::Waiting as u64
+                );
+                assert_eq!(
+                    crate::ffi::vibe_client_pair_enrollment_uri(
+                        uri,
+                        client,
+                        c"client".as_ptr(),
+                        null_mut()
+                    ),
+                    0
+                );
                 crate::vibe_free_string(uri);
-                assert_eq!(vibe_server_invitation_status(server), (id << 8) | Phase::Paired as u64);
+                assert_eq!(
+                    vibe_server_invitation_status(server),
+                    (id << 8) | Phase::Paired as u64
+                );
                 let live = crate::get_server(server).unwrap();
                 assert_eq!(live.authorized_ed25519_count(), 1);
                 let key = *live.state.authorized_ed25519.iter().next().unwrap().key();

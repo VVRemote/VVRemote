@@ -75,15 +75,14 @@ namespace proc::catalog {
     return config_apply_depth != 0;
   }
 
-  void defer_refresh(std::string file_name,
-    std::function<void(const std::string &)> request_refresh, schedule_t schedule) {
+  void defer_refresh(std::string file_name, std::function<void(const std::string &)> request_refresh, schedule_t schedule) {
     schedule([file_name = std::move(file_name), request_refresh = std::move(request_refresh)]() {
       request_refresh(file_name);
-    }, std::chrono::milliseconds {50});
+    },
+             std::chrono::milliseconds {50});
   }
 
-  void refresh(std::string file_name, refresh_gates_t gates, state_view_t target,
-    read_snapshot_t read_snapshot, replace_idle_process_t replace_idle_process, schedule_t schedule) {
+  void refresh(std::string file_name, refresh_gates_t gates, state_view_t target, read_snapshot_t read_snapshot, replace_idle_process_t replace_idle_process, schedule_t schedule) {
     {
       // A configuration callback can already own the non-recursive lifecycle
       // mutex or configuration write gate on this thread. Do not reacquire it.
@@ -107,6 +106,7 @@ namespace proc::catalog {
     // path and reads the latest file only after all three gates are admitted.
     schedule([file_name = std::move(file_name), gates, target, read_snapshot, replace_idle_process, schedule]() {
       refresh(file_name, gates, target, read_snapshot, replace_idle_process, schedule);
-    }, std::chrono::milliseconds {50});
+    },
+             std::chrono::milliseconds {50});
   }
 }  // namespace proc::catalog

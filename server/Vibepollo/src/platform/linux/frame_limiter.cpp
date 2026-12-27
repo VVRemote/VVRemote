@@ -47,8 +47,7 @@ namespace platf {
     };
 
     std::mutex limiter_mutex;
-    std::array<std::optional<owner_policy_t>,
-               static_cast<std::size_t>(frame_limiter_owner::application) + 1> owners {};
+    std::array<std::optional<owner_policy_t>, static_cast<std::size_t>(frame_limiter_owner::application) + 1> owners {};
     std::unique_ptr<limiter_lease> lease;
     std::string active_signature;
 
@@ -75,7 +74,8 @@ namespace platf {
       const bool overlay = limiter_available && available &&
                            (!proton || mangohud::proton_overlay_provider_selected(config::frame_limiter.provider));
       const char *provider = !limiter_available ? "disabled" :
-                             proton ? (overlay ? "mangohud-proton" : "proton") : "mangohud";
+                             proton             ? (overlay ? "mangohud-proton" : "proton") :
+                                                  "mangohud";
       const std::string limit = std::to_string(limiter_available ? policy.limit_millihz : 0);
       const auto &configured_preset = config::frame_limiter.mangohud_preset;
       const char *preset = overlay && (configured_preset == "1" || configured_preset == "2" ||
@@ -84,8 +84,9 @@ namespace platf {
                              "custom";
       const char *graph = overlay && config::frame_limiter.mangohud_always_show_graph ? "1" : "0";
       const char *method = limiter_available && !proton &&
-                             config::frame_limiter.mangohud_limiter_method == "early" ?
-                             "early" : "late";
+                               config::frame_limiter.mangohud_limiter_method == "early" ?
+                             "early" :
+                             "late";
       auto result = std::make_unique<limiter_lease>();
       GError *error = nullptr;
       if (std::getenv("VIBEPOLLO_MACHINE_HOST")) {
@@ -120,8 +121,7 @@ namespace platf {
         if (token == '\n') {
           if (ready_line.starts_with("READY ")) {
             BOOST_LOG(info) << "Global Linux Proton stream policy ready in " << color_mode_name(environment.color_mode)
-                            << " mode" << (limiter_available ? " with " + std::string(provider) +
-                                                               " limiting at " + policy.limit + " FPS" : "")
+                            << " mode" << (limiter_available ? " with " + std::string(provider) + " limiting at " + policy.limit + " FPS" : "")
                             << " for external launches (" << ready_line.substr(6) << " installations).";
             if (environment.wayland_hdr_compatibility) {
               BOOST_LOG(info) << "Wayland HDR compatibility enabled for external Proton application launches.";
@@ -156,11 +156,9 @@ namespace platf {
         sdr10 |= owner->environment.color_mode == proton_color_mode::sdr10;
       }
       if (hdr) {
-        return {.color_mode = proton_color_mode::hdr,
-                .wayland_hdr_compatibility = wayland_hdr_compatibility};
+        return {.color_mode = proton_color_mode::hdr, .wayland_hdr_compatibility = wayland_hdr_compatibility};
       }
-      return {.color_mode = sdr10 ? proton_color_mode::sdr10 : proton_color_mode::sdr,
-              .wayland_hdr_compatibility = false};
+      return {.color_mode = sdr10 ? proton_color_mode::sdr10 : proton_color_mode::sdr, .wayland_hdr_compatibility = false};
     }
 
     void reconcile() {

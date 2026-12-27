@@ -1,8 +1,8 @@
 #include "display_frame_push.h"
 
+#include "frame_push_capture_policy.h"
 #include "misc.h"
 #include "src/logging.h"
-#include "frame_push_capture_policy.h"
 #include "virtual_display.h"
 
 #include <algorithm>
@@ -17,7 +17,7 @@ namespace platf::dxgi {
     DXGI_FORMAT dxgi_format(const std::uint32_t format) {
       return static_cast<DXGI_FORMAT>(format);
     }
-  }
+  }  // namespace
 
   display_frame_push_vram_t::~display_frame_push_vram_t() {
     stop_session();
@@ -31,7 +31,9 @@ namespace platf::dxgi {
     stop_requested_.store(false, std::memory_order_release);
     // An input-envelope change does not alter the leased output or ring. Keep
     // capture active while the monitor verifies the target and publishes new geometry.
-    if (display_base_t::init(config, display_name, true, required_adapter_luid, true) != 0) return -1;
+    if (display_base_t::init(config, display_name, true, required_adapter_luid, true) != 0) {
+      return -1;
+    }
 
     const auto target = VDISPLAY::frame_push_target_for_output(display_name);
     if (!target || !target->lease_id || !target->display_id || !target->display_generation ||
@@ -40,15 +42,24 @@ namespace platf::dxgi {
       return -1;
     }
     if (!frame_push::policy::target_matches_capture_output(
-          target->width, target->height, target->adapter_luid_low_part, target->adapter_luid_high_part,
-          static_cast<std::uint32_t>(width_before_rotation), static_cast<std::uint32_t>(height_before_rotation),
-          captured_adapter_luid.LowPart, captured_adapter_luid.HighPart)) {
+          target->width,
+          target->height,
+          target->adapter_luid_low_part,
+          target->adapter_luid_high_part,
+          static_cast<std::uint32_t>(width_before_rotation),
+          static_cast<std::uint32_t>(height_before_rotation),
+          captured_adapter_luid.LowPart,
+          captured_adapter_luid.HighPart
+        )) {
       BOOST_LOG(debug) << "Frame-push initialization rejected: active IddCx target does not match the selected DXGI output mode/adapter.";
       return -1;
     }
     if (!frame_push::policy::supports_capture_color_mode(
-          target->format, target->color_space, captured_hdr_state_valid,
-          static_cast<std::uint32_t>(captured_color_desc.ColorSpace))) {
+          target->format,
+          target->color_space,
+          captured_hdr_state_valid,
+          static_cast<std::uint32_t>(captured_color_desc.ColorSpace)
+        )) {
       BOOST_LOG(debug) << "Frame-push initialization rejected: only verified SDR P709 capture is currently supported.";
       return -1;
     }
@@ -132,19 +143,23 @@ namespace platf::dxgi {
     const std::chrono::milliseconds timeout,
     const bool
   ) {
-    if (stop_requested_.load(std::memory_order_acquire)) return capture_e::interrupted;
-    if (!session_ || !session_->active()) return capture_e::reinit;
-    const auto poll_ms = static_cast<std::uint32_t>((std::clamp<std::int64_t>)(timeout.count(), 0, kMaxFramePollMs));
+    if (stop_requested_.load(std::memory_order_acquire)) {
+      return capture_e::interrupted;
+    }
+    if (!session_ || !session_->active()) {
+      return capture_e::reinit;
+    }
+    const auto poll_ms = static_cast<std::uint32_t>((std::clamp<std::int64_t>) (timeout.count(), 0, kMaxFramePollMs));
     auto frame = first_frame_ ? std::move(*first_frame_) : session_->next(poll_ms);
     first_frame_.reset();
-    if (stop_requested_.load(std::memory_order_acquire)) return capture_e::interrupted;
+    if (stop_requested_.load(std::memory_order_acquire)) {
+      return capture_e::interrupted;
+    }
     switch (frame.status) {
       case frame_push::Status::Timeout:
       case frame_push::Status::NoFrame:
         if (last_frame_at_ != std::chrono::steady_clock::time_point {} &&
-            frame_push::policy::producer_stalled(std::chrono::duration_cast<std::chrono::milliseconds>(
-              std::chrono::steady_clock::now() - last_frame_at_
-            ))) {
+            frame_push::policy::producer_stalled(std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now() - last_frame_at_))) {
           BOOST_LOG(warning) << "Frame-push producer stopped publishing; restarting capture through the selector.";
           stop_session();
           return capture_e::reinit;
@@ -163,15 +178,25 @@ namespace platf::dxgi {
         last_frame_at_ = std::chrono::steady_clock::now();
         break;
     }
-    if (!frame.pixels) return capture_e::reinit;
+    if (!frame.pixels) {
+      return capture_e::reinit;
+    }
     const auto pixels = std::dynamic_pointer_cast<frame_push::D3D11PrivateFrame>(frame.pixels);
-    if (!pixels || !pixels->texture) return capture_e::reinit;
+    if (!pixels || !pixels->texture) {
+      return capture_e::reinit;
+    }
 
-    if (!pull_free_image_cb(img_out)) return capture_e::interrupted;
+    if (!pull_free_image_cb(img_out)) {
+      return capture_e::interrupted;
+    }
     const auto image = std::static_pointer_cast<img_d3d_t>(img_out);
-    if (!image || complete_img(image.get(), false) != 0) return capture_e::error;
+    if (!image || complete_img(image.get(), false) != 0) {
+      return capture_e::error;
+    }
     if (!image->capture_mutex || !image->capture_texture || image->format != capture_format ||
-        image->width != width_before_rotation || image->height != height_before_rotation) return capture_e::reinit;
+        image->width != width_before_rotation || image->height != height_before_rotation) {
+      return capture_e::reinit;
+    }
 
     const HRESULT acquired = image->capture_mutex->AcquireSync(0, kCaptureMutexTimeoutMs);
     if (acquired != S_OK && acquired != WAIT_ABANDONED) {
@@ -190,16 +215,20 @@ namespace platf::dxgi {
     D3D11_TEXTURE2D_DESC source_desc {};
     pixels->texture->GetDesc(&source_desc);
     if (source_desc.Width != image->width || source_desc.Height != image->height ||
-        source_desc.Format != image->format || source_desc.SampleDesc.Count != 1) return capture_e::reinit;
+        source_desc.Format != image->format || source_desc.SampleDesc.Count != 1) {
+      return capture_e::reinit;
+    }
 
     const auto host_processing_timestamp = std::chrono::steady_clock::now();
     const auto host_processing_qpc = qpc_counter();
     device_ctx->CopyResource(image->capture_texture.get(), pixels->texture.Get());
     device_ctx->Flush();
-    if (FAILED(device->GetDeviceRemovedReason())) return capture_e::reinit;
+    if (FAILED(device->GetDeviceRemovedReason())) {
+      return capture_e::reinit;
+    }
     image->blank = false;
     const auto frame_timestamp = host_processing_timestamp -
-      qpc_time_difference(host_processing_qpc, static_cast<std::int64_t>(frame.metadata.acquired_qpc));
+                                 qpc_time_difference(host_processing_qpc, static_cast<std::int64_t>(frame.metadata.acquired_qpc));
     img_out->frame_timestamp = frame_timestamp;
     img_out->host_processing_timestamp = host_processing_timestamp;
     img_out->capture_pacing_timestamp = host_processing_timestamp;
@@ -211,4 +240,4 @@ namespace platf::dxgi {
     // copy; this display adapter never returns a live shared-ring slot.
     return capture_e::ok;
   }
-}
+}  // namespace platf::dxgi

@@ -18,7 +18,7 @@ namespace vibe::abr {
     uint32_t target_max_bitrate_kbps,
     uint32_t min_floor_bitrate_kbps,
     uint32_t fps_x100
-  ) noexcept :
+  ) noexcept:
       target_max_bitrate_kbps_(
         std::max(
           target_max_bitrate_kbps,
@@ -129,7 +129,9 @@ namespace vibe::abr {
     }
     const int dyn_pct = static_cast<int>(g_vsp_dynamic_fec_pct.load(std::memory_order_relaxed));
     return TargetAbrCoordinator::compute_frame_fec_percentage(
-      dyn_pct, total_shards, policy::kDefaultMaxFecBlocks
+      dyn_pct,
+      total_shards,
+      policy::kDefaultMaxFecBlocks
     );
   }
 

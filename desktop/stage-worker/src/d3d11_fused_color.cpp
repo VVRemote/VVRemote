@@ -1,8 +1,8 @@
 #include "d3d11_fused_color.h"
 
 #if defined(_WIN32) && defined(VIBE_HAS_FFMPEG)
-#include <d3dcompiler.h>
-#include <algorithm>
+  #include <algorithm>
+  #include <d3dcompiler.h>
 
 namespace vibe::host_daemon {
   namespace {
@@ -83,17 +83,21 @@ namespace vibe::host_daemon {
         planeUV[tid.xy]=(128.0+224.0*(avg.br-luma(avg))/float2(1.8556,1.5748))/255.0;
       }
     )";
+
     struct Parameters {
       UINT sw, sh, dw, dh, left, top, w, h;
       float scale;
       UINT hdr, area6, probe;
     };
+
     static_assert(sizeof(Parameters) == 48);
-  } // namespace
+  }  // namespace
 
   bool FusedColor::open(ID3D11Device *device, bool spatial) {
     disabled_ = true;
-    if (!device || device->GetFeatureLevel() < D3D_FEATURE_LEVEL_11_0) return false;
+    if (!device || device->GetFeatureLevel() < D3D_FEATURE_LEVEL_11_0) {
+      return false;
+    }
     device_ = device;
     device_->GetImmediateContext(&context_);
     spatial_ = spatial;
@@ -104,19 +108,22 @@ namespace vibe::host_daemon {
       sd.MaxLOD = D3D11_FLOAT32_MAX;
       sd.MaxAnisotropy = 1;
       sd.ComparisonFunc = D3D11_COMPARISON_NEVER;
-      if (FAILED(device_->CreateSamplerState(&sd, &sampler_))) return false;
+      if (FAILED(device_->CreateSamplerState(&sd, &sampler_))) {
+        return false;
+      }
     }
     const D3D_SHADER_MACRO defines[] = {{"FIXED_CENTER", spatial ? "1" : "0"}, {nullptr, nullptr}};
     ComPtr<ID3DBlob> code;
-    if (FAILED(D3DCompile(program, sizeof(program) - 1, nullptr, defines, nullptr, "main", "cs_5_0",
-                          D3DCOMPILE_OPTIMIZATION_LEVEL3, 0, &code, nullptr)) ||
-        FAILED(device_->CreateComputeShader(code->GetBufferPointer(), code->GetBufferSize(), nullptr,
-                                            &shader_)))
+    if (FAILED(D3DCompile(program, sizeof(program) - 1, nullptr, defines, nullptr, "main", "cs_5_0", D3DCOMPILE_OPTIMIZATION_LEVEL3, 0, &code, nullptr)) ||
+        FAILED(device_->CreateComputeShader(code->GetBufferPointer(), code->GetBufferSize(), nullptr, &shader_))) {
       return false;
+    }
     D3D11_BUFFER_DESC cb {};
     cb.ByteWidth = sizeof(Parameters);
     cb.BindFlags = D3D11_BIND_CONSTANT_BUFFER;
-    if (FAILED(device_->CreateBuffer(&cb, nullptr, &constants_)) || !probe()) return false;
+    if (FAILED(device_->CreateBuffer(&cb, nullptr, &constants_)) || !probe()) {
+      return false;
+    }
     disabled_ = false;
     return true;
   }
@@ -126,9 +133,13 @@ namespace vibe::host_daemon {
     d.ViewDimension = D3D11_UAV_DIMENSION_TEXTURE2D;
     d.Format = DXGI_FORMAT_R8_UNORM;
     view = {};
-    if (FAILED(device_->CreateUnorderedAccessView(dst, &d, &view.y))) return false;
+    if (FAILED(device_->CreateUnorderedAccessView(dst, &d, &view.y))) {
+      return false;
+    }
     d.Format = DXGI_FORMAT_R8G8_UNORM;
-    if (FAILED(device_->CreateUnorderedAccessView(dst, &d, &view.uv))) return false;
+    if (FAILED(device_->CreateUnorderedAccessView(dst, &d, &view.uv))) {
+      return false;
+    }
     view.target = dst;
     return true;
   }
@@ -143,12 +154,15 @@ namespace vibe::host_daemon {
     d.BindFlags = D3D11_BIND_UNORDERED_ACCESS | D3D11_BIND_RENDER_TARGET;
     ComPtr<ID3D11Texture2D> nv12, check;
     Views view;
-    if (FAILED(device_->CreateTexture2D(&d, nullptr, &nv12)) || !bind_target(nv12.Get(), view))
+    if (FAILED(device_->CreateTexture2D(&d, nullptr, &nv12)) || !bind_target(nv12.Get(), view)) {
       return false;
+    }
     d.Usage = D3D11_USAGE_STAGING;
     d.BindFlags = 0;
     d.CPUAccessFlags = D3D11_CPU_ACCESS_READ;
-    if (FAILED(device_->CreateTexture2D(&d, nullptr, &check))) return false;
+    if (FAILED(device_->CreateTexture2D(&d, nullptr, &check))) {
+      return false;
+    }
     const Parameters v {16, 16, 16, 16, 0, 0, 16, 16, 1.f, 0, 0, 1};
     context_->UpdateSubresource(constants_.Get(), 0, nullptr, &v, 0, 0);
     ID3D11UnorderedAccessView *views[] = {view.y.Get(), view.uv.Get()};
@@ -163,19 +177,21 @@ namespace vibe::host_daemon {
     context_->CSSetShader(nullptr, nullptr, 0);
     context_->CopyResource(check.Get(), nv12.Get());
     D3D11_MAPPED_SUBRESOURCE mapped {};
-    if (FAILED(context_->Map(check.Get(), 0, D3D11_MAP_READ, 0, &mapped))) return false;
+    if (FAILED(context_->Map(check.Get(), 0, D3D11_MAP_READ, 0, &mapped))) {
+      return false;
+    }
     const auto *data = static_cast<const uint8_t *>(mapped.pData);
     const bool ok =
-        data[0] == 16 && data[16 * mapped.RowPitch] == 128 && data[16 * mapped.RowPitch + 1] == 128;
+      data[0] == 16 && data[16 * mapped.RowPitch] == 128 && data[16 * mapped.RowPitch + 1] == 128;
     context_->Unmap(check.Get(), 0);
     return ok;
   }
 
-  bool FusedColor::convert(ID3D11Texture2D *src, ID3D11Texture2D *dst, const StreamViewport &area,
-                           float white) {
+  bool FusedColor::convert(ID3D11Texture2D *src, ID3D11Texture2D *dst, const StreamViewport &area, float white) {
     if (!available() || !src || !dst || area.content_w <= 0 || area.content_h <= 0 ||
-        (!spatial_ && (area.width > 2 * area.content_w || area.height > 2 * area.content_h)))
+        (!spatial_ && (area.width > 2 * area.content_w || area.height > 2 * area.content_h))) {
       return false;
+    }
     const auto dw = spatial_ ? video::FixedAxis {UINT(area.out_w)}.coded() : UINT(area.out_w);
     const auto dh = spatial_ ? video::FixedAxis {UINT(area.out_h)}.coded() : UINT(area.out_h);
     if (input_.Get() != src) {
@@ -187,8 +203,11 @@ namespace vibe::host_daemon {
       viewport_ = {};
     }
     Views *out = nullptr;
-    for (auto &v : outputs_)
-      if (v.target.Get() == dst) out = &v;
+    for (auto &v : outputs_) {
+      if (v.target.Get() == dst) {
+        out = &v;
+      }
+    }
     if (!out) {
       out = &outputs_[next_++ % outputs_.size()];
       if (!bind_target(dst, *out)) {
@@ -202,24 +221,28 @@ namespace vibe::host_daemon {
       if (spatial_ &&
           (d.Format != DXGI_FORMAT_B8G8R8A8_UNORM ||
            !x_.set(device_.Get(), {UINT(area.out_w), d.Width, UINT(area.left), UINT(area.content_w)}) ||
-           !y_.set(device_.Get(), {UINT(area.out_h), d.Height, UINT(area.top), UINT(area.content_h)})))
+           !y_.set(device_.Get(), {UINT(area.out_h), d.Height, UINT(area.top), UINT(area.content_h)}))) {
         return false;
+      }
       D3D11_TEXTURE2D_DESC output {};
       dst->GetDesc(&output);
-      if (output.Width < dw || output.Height < dh) return false;
+      if (output.Width < dw || output.Height < dh) {
+        return false;
+      }
       const Parameters v {
-          UINT(area.width),
-          UINT(area.height),
-          dw,
-          dh,
-          spatial_ ? 0U : UINT(area.left),
-          spatial_ ? 0U : UINT(area.top),
-          spatial_ ? dw : UINT(area.content_w),
-          spatial_ ? dh : UINT(area.content_h),
-          1.f / std::max(1.f, white),
-          UINT(d.Format == DXGI_FORMAT_R16G16B16A16_FLOAT),
-          UINT(area.width * 5 == area.content_w * 6 && area.height * 5 == area.content_h * 6),
-          0};
+        UINT(area.width),
+        UINT(area.height),
+        dw,
+        dh,
+        spatial_ ? 0U : UINT(area.left),
+        spatial_ ? 0U : UINT(area.top),
+        spatial_ ? dw : UINT(area.content_w),
+        spatial_ ? dh : UINT(area.content_h),
+        1.f / std::max(1.f, white),
+        UINT(d.Format == DXGI_FORMAT_R16G16B16A16_FLOAT),
+        UINT(area.width * 5 == area.content_w * 6 && area.height * 5 == area.content_h * 6),
+        0
+      };
       context_->UpdateSubresource(constants_.Get(), 0, nullptr, &v, 0, 0);
       white_ = white;
       viewport_ = area;
@@ -229,7 +252,9 @@ namespace vibe::host_daemon {
     context_->CSSetConstantBuffers(0, 1, constants_.GetAddressOf());
     ID3D11ShaderResourceView *inputs[] {source_.Get(), x_.srv.Get(), y_.srv.Get()};
     context_->CSSetShaderResources(0, spatial_ ? 3 : 1, inputs);
-    if (spatial_) context_->CSSetSamplers(0, 1, sampler_.GetAddressOf());
+    if (spatial_) {
+      context_->CSSetSamplers(0, 1, sampler_.GetAddressOf());
+    }
     context_->CSSetUnorderedAccessViews(0, 2, targets, nullptr);
     context_->Dispatch((dw + 31) / 32, (dh + 15) / 16, 1);
     ID3D11UnorderedAccessView *no_views[2] {};
@@ -245,5 +270,5 @@ namespace vibe::host_daemon {
     context_->CSSetShader(nullptr, nullptr, 0);
     return true;
   }
-} // namespace vibe::host_daemon
+}  // namespace vibe::host_daemon
 #endif

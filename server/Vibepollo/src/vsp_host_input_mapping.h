@@ -7,15 +7,15 @@
  */
 #pragma once
 
+#include "vibe_quic/vibe_quic_ffi.h"
+#include "vsp_network_policy.h"
+
 #include <algorithm>
 #include <chrono>
 #include <cstdint>
 #include <string>
 #include <thread>
 #include <utility>
-
-#include "vibe_quic/vibe_quic_ffi.h"
-#include "vsp_network_policy.h"
 
 #ifdef _WIN32
   #ifndef WIN32_LEAN_AND_MEAN
@@ -58,7 +58,8 @@ namespace vibe::coordinator {
     return static_cast<uint64_t>(
       std::chrono::duration_cast<std::chrono::microseconds>(
         std::chrono::steady_clock::now().time_since_epoch()
-      ).count()
+      )
+        .count()
     );
   }
 
@@ -71,11 +72,15 @@ namespace vibe::coordinator {
 
     ScopedPumpWaitTimer() noexcept {
       timer = CreateWaitableTimerExW(nullptr, nullptr, CREATE_WAITABLE_TIMER_HIGH_RESOLUTION, TIMER_ALL_ACCESS);
-      if (!timer) timer = CreateWaitableTimerW(nullptr, FALSE, nullptr);
+      if (!timer) {
+        timer = CreateWaitableTimerW(nullptr, FALSE, nullptr);
+      }
     }
 
     ~ScopedPumpWaitTimer() {
-      if (timer) CloseHandle(timer);
+      if (timer) {
+        CloseHandle(timer);
+      }
     }
 
     void sleep_pump_interval() const noexcept {
@@ -101,15 +106,24 @@ namespace vibe::coordinator {
 
   [[nodiscard]] constexpr std::uint8_t map_vsp_touch_phase_to_li_code(uint32_t phase) noexcept {
     switch (phase) {
-      case VSP_TOUCH_PHASE_HOVER: return 0x00U;
-      case VSP_TOUCH_PHASE_DOWN: return 0x01U;
-      case VSP_TOUCH_PHASE_UP: return 0x02U;
-      case VSP_TOUCH_PHASE_MOVE: return 0x03U;
-      case VSP_TOUCH_PHASE_CANCEL: return 0x04U;
-      case VSP_TOUCH_PHASE_BUTTON_ONLY: return 0x05U;
-      case VSP_TOUCH_PHASE_HOVER_LEAVE: return 0x06U;
-      case VSP_TOUCH_PHASE_CANCEL_ALL: return 0x07U;
-      default: return 0x04U;
+      case VSP_TOUCH_PHASE_HOVER:
+        return 0x00U;
+      case VSP_TOUCH_PHASE_DOWN:
+        return 0x01U;
+      case VSP_TOUCH_PHASE_UP:
+        return 0x02U;
+      case VSP_TOUCH_PHASE_MOVE:
+        return 0x03U;
+      case VSP_TOUCH_PHASE_CANCEL:
+        return 0x04U;
+      case VSP_TOUCH_PHASE_BUTTON_ONLY:
+        return 0x05U;
+      case VSP_TOUCH_PHASE_HOVER_LEAVE:
+        return 0x06U;
+      case VSP_TOUCH_PHASE_CANCEL_ALL:
+        return 0x07U;
+      default:
+        return 0x04U;
     }
   }
 
@@ -122,8 +136,8 @@ namespace vibe::coordinator {
     const int32_t cy = std::clamp<int32_t>(abs_y, 0, 65535);
     if (snap.active && snap.monitor_width > 0 && snap.monitor_height > 0 &&
         snap.env_width > 0 && snap.env_height > 0) {
-      const float rx = (static_cast<float>(cx) * static_cast<float>((std::max)(0, snap.monitor_width - 1))) / 65535.0f;
-      const float ry = (static_cast<float>(cy) * static_cast<float>((std::max)(0, snap.monitor_height - 1))) / 65535.0f;
+      const float rx = (static_cast<float>(cx) * static_cast<float>((std::max) (0, snap.monitor_width - 1))) / 65535.0f;
+      const float ry = (static_cast<float>(cy) * static_cast<float>((std::max) (0, snap.monitor_height - 1))) / 65535.0f;
       return MappedAbsMouseTarget {snap.offset_x, snap.offset_y, snap.env_width, snap.env_height, rx, ry};
     }
     return MappedAbsMouseTarget {0, 0, 65536, 65536, static_cast<float>(cx), static_cast<float>(cy)};
@@ -177,9 +191,7 @@ namespace vibe::coordinator {
                             (high == VSP_KEY_EDGE_PS2_PAUSE_E1);
     const bool never_ext = pause_high || (vk_low == kVspVkPause) || (vk_low == kVspVkRShift);
     const bool is_ext = !never_ext && (((flags & kSsKbeFlagExtended) != 0U) || ((unpacked & VSP_KEY_EDGE_EXTENDED_E0) != 0U));
-    const uint8_t norm_flags = is_ext
-                                 ? static_cast<uint8_t>(flags | kSsKbeFlagExtended)
-                                 : static_cast<uint8_t>(flags & ~kSsKbeFlagExtended);
+    const uint8_t norm_flags = is_ext ? static_cast<uint8_t>(flags | kSsKbeFlagExtended) : static_cast<uint8_t>(flags & ~kSsKbeFlagExtended);
     const uint16_t norm_modcode = (vk_low == kVspVkReturn && is_ext) ? static_cast<uint16_t>(0x010DU) : vk_low;
     return {norm_modcode, norm_flags};
   }
@@ -214,8 +226,12 @@ namespace vibe::coordinator {
     int configured_w = 0,
     int configured_h = 0
   ) noexcept {
-    if (os_virtual_w > 0 && os_virtual_h > 0) return {os_virtual_w, os_virtual_h};
-    if (configured_w > 0 && configured_h > 0) return {configured_w, configured_h};
+    if (os_virtual_w > 0 && os_virtual_h > 0) {
+      return {os_virtual_w, os_virtual_h};
+    }
+    if (configured_w > 0 && configured_h > 0) {
+      return {configured_w, configured_h};
+    }
     return {1920, 1080};
   }
 

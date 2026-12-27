@@ -10,9 +10,14 @@ import { switchExperiment } from '@/features/controller/ControllerExperiments';
 describe('independent controller settings', () => {
   beforeEach(() => {
     useWorkbenchStore.setState({
-      activeSection: 'controller', fleetViewMode: 'cards',
-      deviceSubView: { mode: 'none', deviceId: null }, devicePresets: {}, deviceOverrides: {},
-      streamPreset: { ...DEFAULT_STREAM_PRESET }, settingsTarget: null, settingsError: null,
+      activeSection: 'controller',
+      fleetViewMode: 'cards',
+      deviceSubView: { mode: 'none', deviceId: null },
+      devicePresets: {},
+      deviceOverrides: {},
+      streamPreset: { ...DEFAULT_STREAM_PRESET },
+      settingsTarget: null,
+      settingsError: null,
     });
   });
   it('selects a paired PC without changing defaults and limits numeric input', async () => {
@@ -46,7 +51,9 @@ describe('independent controller settings', () => {
     fireEvent.change(screen.getByLabelText('帧率上限'), { target: { value: '60' } });
     expect(store().streamPreset.fps).toBe(60);
     expect(store().devicePresets[key].fps).toBe(0);
-    await act(async () => { await pendingPreferences(); });
+    await act(async () => {
+      await pendingPreferences();
+    });
     await waitFor(() => expect(store().settingsError).toBeNull());
   });
 
@@ -85,22 +92,35 @@ describe('independent controller settings', () => {
     fireEvent.click(screen.getByRole('button', { name: '跟随默认设置' }));
     expect(screen.getByRole('button', { name: '全部跟随默认设置' })).toBeVisible();
     expect(state().devicePresets[key]).toMatchObject({ relayFps: 30, virtualScale: 175, physicalScale: 150 });
-    await act(async () => { await pendingPreferences(); });
+    await act(async () => {
+      await pendingPreferences();
+    });
   });
 
   it('uses saved override intent after reload and falls back to differences for older profiles', async () => {
     const bootstrap = await bridge.invokeDesktopCommand<bridge.WorkbenchBootstrapPayload>('get_workbench_bootstrap');
-    const key = bootstrap.fleet.find(pc => pc.paired && !pc.is_self_host)!.ed25519_pubkey_hex.toLowerCase();
+    const key = bootstrap.fleet.find((pc) => pc.paired && !pc.is_self_host)!.ed25519_pubkey_hex.toLowerCase();
     const defaults = { ...DEFAULT_STREAM_PRESET, fps: 120 as const };
     const device = { ...defaults, bitrateKbps: 24000, experimentRequests: 0, virtualScale: 175 };
     const data = { ...bootstrap, controller_profiles: { devices: { [key]: device }, defaults } };
     const restored = restoreProfiles(data, useWorkbenchStore.getState(), 'downloads');
     expect(restored.deviceOverrides[key]).toEqual(['bitrateKbps', 'experimentRequests']);
-    const newer = restoreProfiles({ ...data, controller_profiles: {
-      ...data.controller_profiles, overrides: { [key]: ['fps', 'experimentRequests'] },
-    } }, useWorkbenchStore.getState(), 'downloads');
+    const newer = restoreProfiles(
+      {
+        ...data,
+        controller_profiles: {
+          ...data.controller_profiles,
+          overrides: { [key]: ['fps', 'experimentRequests'] },
+        },
+      },
+      useWorkbenchStore.getState(),
+      'downloads',
+    );
     expect(newer.devicePresets[key]).toMatchObject({
-      fps: 120, bitrateKbps: defaults.bitrateKbps, experimentRequests: 0, virtualScale: 175,
+      fps: 120,
+      bitrateKbps: defaults.bitrateKbps,
+      experimentRequests: 0,
+      virtualScale: 175,
     });
     expect(newer.deviceOverrides[key]).toEqual(['fps', 'experimentRequests']);
     const removed = restoreProfiles({ ...data, fleet: [] }, useWorkbenchStore.getState(), 'downloads');
@@ -112,10 +132,10 @@ describe('independent controller settings', () => {
     const state = useWorkbenchStore.getState;
     const key = 'ef'.repeat(32);
     useWorkbenchStore.setState({
-      devicePresets: { [key]: { ...DEFAULT_STREAM_PRESET, experimentRequests: -1 } }, deviceOverrides: { [key]: [] },
+      devicePresets: { [key]: { ...DEFAULT_STREAM_PRESET, experimentRequests: -1 } },
+      deviceOverrides: { [key]: [] },
     });
-    const invoke = vi.spyOn(bridge, 'invokeDesktopCommand').mockRejectedValueOnce(new Error('disk full'))
-      .mockResolvedValue(undefined);
+    const invoke = vi.spyOn(bridge, 'invokeDesktopCommand').mockRejectedValueOnce(new Error('disk full')).mockResolvedValue(undefined);
     try {
       state().updateStreamPreset({ fps: 60 });
       useWorkbenchStore.setState({ settingsTarget: key });
@@ -153,14 +173,16 @@ describe('independent controller settings', () => {
     expect(useWorkbenchStore.getState().streamPreset.experimentRequests).toBe(128);
     expect(switchExperiment(128 | 4, 32, true)).toBe(36);
     expect(switchExperiment(104, 128, true)).toBe(128);
-    fireEvent.click(screen.getByRole('button', {name: '全部关闭'}));
-    await act(async () => { await pendingPreferences(); });
+    fireEvent.click(screen.getByRole('button', { name: '全部关闭' }));
+    await act(async () => {
+      await pendingPreferences();
+    });
     expect(useWorkbenchStore.getState().streamPreset.experimentRequests).toBe(0);
     expect(useWorkbenchStore.getState().streamPreset.codec).toBe('auto');
   });
 
   it('uses finite fallback dimensions when waiting for host display info', () => {
-    const req = buildStageRequest({ ...DEFAULT_STREAM_PRESET, fps:0, resolution:'host' }, 'local', '', 1);
+    const req = buildStageRequest({ ...DEFAULT_STREAM_PRESET, fps: 0, resolution: 'host' }, 'local', '', 1);
     expect(req.width).toBeGreaterThan(0);
     expect(req.height).toBeGreaterThan(0);
     expect(req.fps_x100).toBeGreaterThan(0);
@@ -198,7 +220,9 @@ describe('independent controller settings', () => {
     expect(secondary).toHaveAttribute('aria-checked', 'true');
     expect(curtainSw).toHaveAttribute('aria-checked', 'false');
     expect(curtainSw).not.toBeDisabled();
-    await act(async () => { await pendingPreferences(); });
+    await act(async () => {
+      await pendingPreferences();
+    });
   });
 
   it('switches 3-way audio output mode and locks to controller while privacy screen is enabled', async () => {
@@ -230,6 +254,8 @@ describe('independent controller settings', () => {
     fireEvent.click(privacyScreenSw);
     expect(bothRadio).not.toBeDisabled();
     expect(bothRadio).toHaveAttribute('aria-checked', 'true');
-    await act(async () => { await pendingPreferences(); });
+    await act(async () => {
+      await pendingPreferences();
+    });
   });
 });

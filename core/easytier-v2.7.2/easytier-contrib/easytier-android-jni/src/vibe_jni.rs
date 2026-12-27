@@ -19,14 +19,13 @@ use crate::{LOGGER_INIT, vibe_jni_input::jint_to_u32_bits};
 
 use vibe_quic_core::{
     CONNECT_ERR_SECURITY_PIN_REJECTED, CONNECT_ERR_SELF_LOOPBACK, VspTraversalPolicy,
-    vibe_client_close, vibe_client_connect_and_launch_with_catalog,
-    vibe_client_drop_abrupt, vibe_client_notify_path_handover_ex,
-    vibe_client_pair_on_network, vibe_client_pair_enrollment_on_network,
-    vibe_client_reconfigure_session_ex, vibe_client_set_audio_output_mode,
-    vibe_client_set_privacy_curtain, vibe_client_set_privacy_screen, vibe_client_set_relay_policy,
-    vibe_free_string,
-    vibe_identity_destroy, vibe_identity_generate_or_load,
-    vibe_probe_direct_stun_endpoint, vibe_probe_stun_endpoint_identity,
+    vibe_client_close, vibe_client_connect_and_launch_with_catalog, vibe_client_drop_abrupt,
+    vibe_client_notify_path_handover_ex, vibe_client_pair_enrollment_on_network,
+    vibe_client_pair_on_network, vibe_client_reconfigure_session_ex,
+    vibe_client_set_audio_output_mode, vibe_client_set_privacy_curtain,
+    vibe_client_set_privacy_screen, vibe_client_set_relay_policy, vibe_free_string,
+    vibe_identity_destroy, vibe_identity_generate_or_load, vibe_probe_direct_stun_endpoint,
+    vibe_probe_stun_endpoint_identity,
 };
 
 pub(crate) fn read_jstr(env: &mut JNIEnv, jstr: &JString) -> Option<CString> {
@@ -85,7 +84,12 @@ pub extern "system" fn Java_com_limelight_vibe_VibeQuicNativeBridge_nativeLoadOr
         let mut pub_hex: *mut std::ffi::c_char = ptr::null_mut();
         let mut pkcs8_hex: *mut std::ffi::c_char = ptr::null_mut();
         let handle = unsafe {
-            vibe_identity_generate_or_load(cn.as_ptr(), saved.as_ptr(), &mut pub_hex, &mut pkcs8_hex)
+            vibe_identity_generate_or_load(
+                cn.as_ptr(),
+                saved.as_ptr(),
+                &mut pub_hex,
+                &mut pkcs8_hex,
+            )
         };
         if handle == 0 || pub_hex.is_null() || pkcs8_hex.is_null() {
             if !pub_hex.is_null() {
@@ -125,7 +129,9 @@ pub extern "system" fn Java_com_limelight_vibe_VibeQuicNativeBridge_nativeDestro
 }
 
 fn enrollment_status(rc: i32) -> &'static str {
-    use vibe_quic_core::ffi::{PAIR_BUSY, PAIR_DENIED, PAIR_EXPIRED, PAIR_IDENTITY, PAIR_UNREACHABLE};
+    use vibe_quic_core::ffi::{
+        PAIR_BUSY, PAIR_DENIED, PAIR_EXPIRED, PAIR_IDENTITY, PAIR_UNREACHABLE,
+    };
     match rc {
         PAIR_BUSY => "!busy",
         PAIR_EXPIRED => "!expired",
@@ -139,7 +145,9 @@ fn enrollment_status(rc: i32) -> &'static str {
 #[cfg(test)]
 #[test]
 fn pin_and_qr_failures_export_only_fixed_statuses() {
-    use vibe_quic_core::ffi::{PAIR_BUSY, PAIR_DENIED, PAIR_EXPIRED, PAIR_IDENTITY, PAIR_UNREACHABLE};
+    use vibe_quic_core::ffi::{
+        PAIR_BUSY, PAIR_DENIED, PAIR_EXPIRED, PAIR_IDENTITY, PAIR_UNREACHABLE,
+    };
     for (rc, expected) in [
         (PAIR_BUSY, "!busy"),
         (PAIR_EXPIRED, "!expired"),
@@ -191,7 +199,10 @@ pub extern "system" fn Java_com_limelight_vibe_VibeQuicNativeBridge_nativePairWi
             if !out_ed.is_null() {
                 vibe_free_string(out_ed);
             }
-            return env.new_string(enrollment_status(rc)).map(|v| v.into_raw()).unwrap_or(ptr::null_mut());
+            return env
+                .new_string(enrollment_status(rc))
+                .map(|v| v.into_raw())
+                .unwrap_or(ptr::null_mut());
         }
         c_owned_to_jstring(&env, out_ed)
     }))
@@ -232,7 +243,10 @@ pub extern "system" fn Java_com_limelight_vibe_VibeQuicNativeBridge_nativePairWi
             if !out_ed.is_null() {
                 vibe_free_string(out_ed);
             }
-            return env.new_string(enrollment_status(rc)).map(|v| v.into_raw()).unwrap_or(ptr::null_mut());
+            return env
+                .new_string(enrollment_status(rc))
+                .map(|v| v.into_raw())
+                .unwrap_or(ptr::null_mut());
         }
         c_owned_to_jstring(&env, out_ed)
     }))
@@ -289,14 +303,20 @@ pub extern "system" fn Java_com_limelight_vibe_VibeQuicNativeBridge_nativeConnec
 
 #[unsafe(no_mangle)]
 pub extern "system" fn Java_com_limelight_vibe_VibeQuicNativeBridge_nativeSetCursorMode(
-    _env: JNIEnv, _class: JClass, handle: jlong, local: jni::sys::jboolean,
+    _env: JNIEnv,
+    _class: JClass,
+    handle: jlong,
+    local: jni::sys::jboolean,
 ) -> jint {
     vibe_quic_core::ffi_cursor::vibe_client_set_cursor_mode(handle as u64, i32::from(local))
 }
 
 #[unsafe(no_mangle)]
 pub extern "system" fn Java_com_limelight_vibe_VibeQuicNativeBridge_nativeWaitCursor(
-    env: JNIEnv, _class: JClass, handle: jlong, metadata: jni::objects::JIntArray,
+    env: JNIEnv,
+    _class: JClass,
+    handle: jlong,
+    metadata: jni::objects::JIntArray,
 ) -> jni::sys::jbyteArray {
     use vibe_quic_core::{ffi_block_on, ffi_cursor, get_client};
     catch_unwind(AssertUnwindSafe(|| {
@@ -305,9 +325,17 @@ pub extern "system" fn Java_com_limelight_vibe_VibeQuicNativeBridge_nativeWaitCu
         }
         let client = get_client(handle as u64)?;
         let event = ffi_block_on(client.next_cursor())?;
-        env.set_int_array_region(&metadata, 0, &ffi_cursor::metadata(&event)).ok()?;
-        Some(env.byte_array_from_slice(&event.pixels_rgba).ok()?.into_raw())
-    })).ok().flatten().unwrap_or(ptr::null_mut())
+        env.set_int_array_region(&metadata, 0, &ffi_cursor::metadata(&event))
+            .ok()?;
+        Some(
+            env.byte_array_from_slice(&event.pixels_rgba)
+                .ok()?
+                .into_raw(),
+        )
+    }))
+    .ok()
+    .flatten()
+    .unwrap_or(ptr::null_mut())
 }
 
 #[unsafe(no_mangle)]
@@ -322,42 +350,70 @@ pub extern "system" fn Java_com_limelight_vibe_VibeQuicNativeBridge_nativeApplyE
 
 #[unsafe(no_mangle)]
 pub extern "system" fn Java_com_limelight_vibe_VibeQuicNativeBridge_nativeClipboard(
-    env: JNIEnv, _class: JClass, handle: jlong, action: jint, data: jni::objects::JByteArray,
+    env: JNIEnv,
+    _class: JClass,
+    handle: jlong,
+    action: jint,
+    data: jni::objects::JByteArray,
 ) -> jni::sys::jbyteArray {
     use vibe_quic_core::{ffi_block_on, get_client};
     catch_unwind(AssertUnwindSafe(|| {
         let client = get_client(handle as u64)?;
         let text = match action {
-            0 => { client.stop_clipboard_feed(); String::new() }
+            0 => {
+                client.stop_clipboard_feed();
+                String::new()
+            }
             1 => {
-                if data.is_null() || env.get_array_length(&data).ok()? as usize
-                        > vibe_quic_core::clipboard_sync::MAX_TEXT_BYTES { return None; }
+                if data.is_null()
+                    || env.get_array_length(&data).ok()? as usize
+                        > vibe_quic_core::clipboard_sync::MAX_TEXT_BYTES
+                {
+                    return None;
+                }
                 let text = String::from_utf8(env.convert_byte_array(&data).ok()?).ok()?;
                 ffi_block_on(client.write_clipboard_text(&text)).ok()?;
                 String::new()
             }
-            3 => { ffi_block_on(client.start_clipboard_feed()).ok()?; String::new() }
+            3 => {
+                ffi_block_on(client.start_clipboard_feed()).ok()?;
+                String::new()
+            }
             4 => ffi_block_on(client.next_clipboard_text()).ok()?,
             _ => return None,
         };
         Some(env.byte_array_from_slice(text.as_bytes()).ok()?.into_raw())
-    })).ok().flatten().unwrap_or(ptr::null_mut())
+    }))
+    .ok()
+    .flatten()
+    .unwrap_or(ptr::null_mut())
 }
 
 #[unsafe(no_mangle)]
 pub extern "system" fn Java_com_limelight_vibe_VibeQuicNativeBridge_nativeDisplayScale(
-    _env: JNIEnv, _class: JClass, handle: jlong, percent: jint, output: jint,
+    _env: JNIEnv,
+    _class: JClass,
+    handle: jlong,
+    percent: jint,
+    output: jint,
 ) -> jlong {
     catch_unwind(AssertUnwindSafe(|| {
-        let Some(client) = vibe_quic_core::get_client(handle as u64) else { return 0 };
+        let Some(client) = vibe_quic_core::get_client(handle as u64) else {
+            return 0;
+        };
         vibe_quic_core::ffi_block_on(client.display_scale(percent, output as u32))
             .map_or(0, |state| state.pack() as jlong)
-    })).unwrap_or(0)
+    }))
+    .unwrap_or(0)
 }
 
 #[unsafe(no_mangle)]
 pub extern "system" fn Java_com_limelight_vibe_VibeQuicNativeBridge_nativePatchPresented(
-    _env: JNIEnv, _class: JClass, handle: jlong, base: jint, serial: jint,
+    _env: JNIEnv,
+    _class: JClass,
+    handle: jlong,
+    base: jint,
+    serial: jint,
 ) -> jint {
     vibe_quic_core::vibe_client_patch_presented(handle as u64, base as u32, serial as u32)
 }
@@ -376,33 +432,51 @@ pub extern "system" fn Java_com_limelight_vibe_VibeQuicNativeBridge_nativeNetwor
 
 #[unsafe(no_mangle)]
 pub extern "system" fn Java_com_limelight_vibe_VibeQuicNativeBridge_nativeVideoStage(
-    _env: JNIEnv, _class: JClass, handle: jlong, frame: jint, phase: jint, us: jint,
+    _env: JNIEnv,
+    _class: JClass,
+    handle: jlong,
+    frame: jint,
+    phase: jint,
+    us: jint,
 ) -> jlong {
-    if !(1..=4).contains(&phase) || us < 0 { return -1; }
+    if !(1..=4).contains(&phase) || us < 0 {
+        return -1;
+    }
     vibe_quic_core::playback::vibe_client_video_stage(
-        handle as u64, 0, frame as u32, phase as u8, us as u32,
+        handle as u64,
+        0,
+        frame as u32,
+        phase as u8,
+        us as u32,
     )
 }
 
 #[unsafe(no_mangle)]
 pub extern "system" fn Java_com_limelight_vibe_VibeQuicNativeBridge_nativeStreamQuality(
-    _env: JNIEnv, _class: JClass, handle: jlong,
+    _env: JNIEnv,
+    _class: JClass,
+    handle: jlong,
 ) -> jint {
     vibe_quic_core::stream_quality::vibe_client_stream_quality(handle as u64)
 }
 
 #[unsafe(no_mangle)]
 pub extern "system" fn Java_com_limelight_vibe_VibeQuicNativeBridge_nativeMediaLoss(
-    _env: JNIEnv, _class: JClass, handle: jlong,
+    _env: JNIEnv,
+    _class: JClass,
+    handle: jlong,
 ) -> jlong {
     catch_unwind(AssertUnwindSafe(|| {
         vibe_quic_core::get_client(handle as u64).map_or(-1, |client| client.media_loss_window())
-    })).unwrap_or(-1)
+    }))
+    .unwrap_or(-1)
 }
 
 #[unsafe(no_mangle)]
 pub extern "system" fn Java_com_limelight_vibe_VibeQuicNativeBridge_nativeRequestVideoRepair(
-    _env: JNIEnv, _class: JClass, handle: jlong,
+    _env: JNIEnv,
+    _class: JClass,
+    handle: jlong,
 ) -> jint {
     catch_unwind(AssertUnwindSafe(|| {
         if vibe_quic_core::get_client(handle as u64).is_some_and(|c| c.request_video_repair()) {
@@ -410,61 +484,93 @@ pub extern "system" fn Java_com_limelight_vibe_VibeQuicNativeBridge_nativeReques
         } else {
             -1
         }
-    })).unwrap_or(-1)
+    }))
+    .unwrap_or(-1)
 }
 
 #[unsafe(no_mangle)]
 pub extern "system" fn Java_com_limelight_vibe_VibeQuicNativeBridge_nativePerformancePlan(
-    _env: JNIEnv, _class: JClass, handle: jlong,
+    _env: JNIEnv,
+    _class: JClass,
+    handle: jlong,
 ) -> jlong {
     vibe_quic_core::vibe_client_performance_plan(handle as u64) as jlong
 }
 
 #[unsafe(no_mangle)]
 pub extern "system" fn Java_com_limelight_vibe_VibeQuicNativeBridge_nativeNetworkDebugJson(
-    env: JNIEnv, _class: JClass, handle: jlong, full: jboolean,
+    env: JNIEnv,
+    _class: JClass,
+    handle: jlong,
+    full: jboolean,
 ) -> jstring {
     catch_unwind(AssertUnwindSafe(|| {
         let report = vibe_quic_core::network_debug::client_report(handle as u64, full != 0)?;
         env.new_string(report).ok().map(|s| s.into_raw())
-    })).ok().flatten().unwrap_or(ptr::null_mut())
+    }))
+    .ok()
+    .flatten()
+    .unwrap_or(ptr::null_mut())
 }
 
 #[unsafe(no_mangle)]
 pub extern "system" fn Java_com_limelight_vibe_VibeQuicNativeBridge_nativeActiveRoute(
-    env: JNIEnv, _class: JClass, handle: jlong,
+    env: JNIEnv,
+    _class: JClass,
+    handle: jlong,
 ) -> jstring {
     catch_unwind(AssertUnwindSafe(|| {
         let route = vibe_quic_core::ffi_vsp_ext::client_active_route(handle as u64)?;
         env.new_string(route).ok().map(|s| s.into_raw())
-    })).ok().flatten().unwrap_or(ptr::null_mut())
+    }))
+    .ok()
+    .flatten()
+    .unwrap_or(ptr::null_mut())
 }
 
 #[unsafe(no_mangle)]
 pub extern "system" fn Java_com_limelight_vibe_VibeQuicNativeBridge_nativePrewarmMesh(
-    mut env: JNIEnv, _class: JClass, endpoint: JString, pinned: JString,
+    mut env: JNIEnv,
+    _class: JClass,
+    endpoint: JString,
+    pinned: JString,
 ) -> jint {
     catch_unwind(AssertUnwindSafe(|| {
         let address = read_jstr(&mut env, &endpoint)?;
         let key = read_jstr(&mut env, &pinned)?;
-        Some(i32::from(vibe_quic_core::peer_rendezvous::prewarm_paired_mesh(
-            address.to_str().ok()?, key.to_str().ok()?,
-        )))
-    })).ok().flatten().unwrap_or(0)
+        Some(i32::from(
+            vibe_quic_core::peer_rendezvous::prewarm_paired_mesh(
+                address.to_str().ok()?,
+                key.to_str().ok()?,
+            ),
+        ))
+    }))
+    .ok()
+    .flatten()
+    .unwrap_or(0)
 }
 
 #[unsafe(no_mangle)]
 pub extern "system" fn Java_com_limelight_vibe_VibeQuicNativeBridge_nativeQueryApps(
-    mut env: JNIEnv, _class: JClass, endpoint: JString, identity: jlong, pinned: JString,
+    mut env: JNIEnv,
+    _class: JClass,
+    endpoint: JString,
+    identity: jlong,
+    pinned: JString,
 ) -> jstring {
     catch_unwind(AssertUnwindSafe(|| {
         let address = read_jstr(&mut env, &endpoint)?;
         let key = read_jstr(&mut env, &pinned)?;
         let json = vibe_quic_core::ffi_desktop_ext::query_paired_apps_json(
-            address.to_str().ok()?, identity as u64, key.to_str().ok()?,
+            address.to_str().ok()?,
+            identity as u64,
+            key.to_str().ok()?,
         )?;
         env.new_string(json).ok().map(|s| s.into_raw())
-    })).ok().flatten().unwrap_or(ptr::null_mut())
+    }))
+    .ok()
+    .flatten()
+    .unwrap_or(ptr::null_mut())
 }
 
 #[unsafe(no_mangle)]
@@ -580,11 +686,7 @@ pub extern "system" fn Java_com_limelight_vibe_VibeQuicNativeBridge_nativeSetHos
         if client_handle <= 0 {
             return -1;
         }
-        vibe_client_set_privacy_screen(
-            client_handle as u64,
-            enabled != 0,
-            restore_curtain != 0,
-        )
+        vibe_client_set_privacy_screen(client_handle as u64, enabled != 0, restore_curtain != 0)
     }))
     .unwrap_or(-1)
 }

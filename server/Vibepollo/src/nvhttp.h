@@ -7,8 +7,8 @@
 
 // standard includes
 #include <chrono>
-#include <functional>
 #include <cstdint>
+#include <functional>
 #include <list>
 #include <mutex>
 #include <optional>

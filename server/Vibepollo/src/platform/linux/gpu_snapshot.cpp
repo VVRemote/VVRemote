@@ -3,6 +3,7 @@
  * @brief GPU fallback for DMA-BUFs that cannot bind as ordinary RGB textures.
  */
 #include "gpu_snapshot.h"
+
 #include "dmabuf_egl.h"
 
 #include <array>
@@ -14,8 +15,8 @@
 #include <glad/egl.h>
 #include <glad/gles2.h>
 #include <linux/dma-buf.h>
-#include <poll.h>
 #include <optional>
+#include <poll.h>
 #include <string_view>
 #include <sys/ioctl.h>
 #include <sys/mman.h>
@@ -88,7 +89,9 @@ namespace egl {
     bool is_native_drm_export(int fd) {
       char path[64];
       std::snprintf(path, sizeof(path), "/proc/self/fdinfo/%d", fd);
-      const auto close_info = [](FILE *file) { std::fclose(file); };
+      const auto close_info = [](FILE *file) {
+        std::fclose(file);
+      };
       std::unique_ptr<FILE, decltype(close_info)> info(std::fopen(path, "re"), close_info);
       if (!info) {
         return true;
@@ -132,13 +135,22 @@ namespace egl {
       void *mapped = MAP_FAILED;
       std::size_t extent = 0;
 
-      explicit input_t(EGLDisplay display): display(display) {}
+      explicit input_t(EGLDisplay display):
+          display(display) {}
+
       input_t(const input_t &) = delete;
       input_t &operator=(const input_t &) = delete;
+
       ~input_t() {
-        if (image != EGL_NO_IMAGE) eglDestroyImage(display, image);
-        if (mapped != MAP_FAILED) munmap(mapped, extent);
-        if (pinned_fd >= 0) close(pinned_fd);
+        if (image != EGL_NO_IMAGE) {
+          eglDestroyImage(display, image);
+        }
+        if (mapped != MAP_FAILED) {
+          munmap(mapped, extent);
+        }
+        if (pinned_fd >= 0) {
+          close(pinned_fd);
+        }
       }
 
       // Native VKMS shmem can contain CPU-written lines that the NVIDIA import
@@ -156,7 +168,7 @@ namespace egl {
         const unsigned stride = ((ebx >> 8) & 0xffU) * 8;
         const std::uint64_t row_bytes = std::uint64_t(source.width) * 4;
         const std::uint64_t needed = std::uint64_t(source.offsets[0]) +
-          std::uint64_t(source.height - 1) * source.pitches[0] + row_bytes;
+                                     std::uint64_t(source.height - 1) * source.pitches[0] + row_bytes;
         if (!stride || row_bytes > source.pitches[0] || needed > SIZE_MAX) {
           return false;
         }
@@ -164,9 +176,13 @@ namespace egl {
         if (mapped == MAP_FAILED) {
           const auto size = lseek(fd, 0, SEEK_END);
           (void) lseek(fd, 0, SEEK_SET);
-          if (size <= 0 || needed > static_cast<std::uint64_t>(size)) return false;
+          if (size <= 0 || needed > static_cast<std::uint64_t>(size)) {
+            return false;
+          }
           mapped = mmap(nullptr, needed, PROT_READ, MAP_SHARED, fd, 0);
-          if (mapped == MAP_FAILED) return false;
+          if (mapped == MAP_FAILED) {
+            return false;
+          }
           extent = needed;
         }
         dma_buf_sync sync {DMA_BUF_SYNC_START | DMA_BUF_SYNC_READ};
@@ -193,13 +209,21 @@ namespace egl {
     };
 
     constexpr std::array<std::uint32_t, 4> rgb8 {
-      GBM_FORMAT_XRGB8888, GBM_FORMAT_ARGB8888, GBM_FORMAT_XBGR8888, GBM_FORMAT_ABGR8888
+      GBM_FORMAT_XRGB8888,
+      GBM_FORMAT_ARGB8888,
+      GBM_FORMAT_XBGR8888,
+      GBM_FORMAT_ABGR8888
     };
     constexpr std::array<std::uint32_t, 4> rgb10 {
-      GBM_FORMAT_XRGB2101010, GBM_FORMAT_ARGB2101010, GBM_FORMAT_XBGR2101010, GBM_FORMAT_ABGR2101010
+      GBM_FORMAT_XRGB2101010,
+      GBM_FORMAT_ARGB2101010,
+      GBM_FORMAT_XBGR2101010,
+      GBM_FORMAT_ABGR2101010
     };
     constexpr std::array<std::uint32_t, 3> usage {
-      GBM_BO_USE_RENDERING | GBM_BO_USE_LINEAR, GBM_BO_USE_RENDERING | GBM_BO_USE_SCANOUT, GBM_BO_USE_RENDERING
+      GBM_BO_USE_RENDERING | GBM_BO_USE_LINEAR,
+      GBM_BO_USE_RENDERING | GBM_BO_USE_SCANOUT,
+      GBM_BO_USE_RENDERING
     };
 
     int precision(std::uint32_t fourcc) {
@@ -212,7 +236,7 @@ namespace egl {
       }
       return 0;
     }
-  }
+  }  // namespace
 
   struct gpu_snapshot_t::impl_t {
     EGLDisplay display;
@@ -301,12 +325,12 @@ namespace egl {
         return false;
       }
       const GLuint vertex = compile(GL_VERTEX_SHADER,
-        "attribute vec2 position; attribute vec2 texcoord; varying vec2 uv;"
-        "void main() { gl_Position = vec4(position, 0.0, 1.0); uv = texcoord; }");
+                                    "attribute vec2 position; attribute vec2 texcoord; varying vec2 uv;"
+                                    "void main() { gl_Position = vec4(position, 0.0, 1.0); uv = texcoord; }");
       const GLuint fragment = compile(GL_FRAGMENT_SHADER,
-        "#extension GL_OES_EGL_image_external : require\n"
-        "precision highp float; varying vec2 uv; uniform highp samplerExternalOES source;"
-        "void main() { gl_FragColor = texture2D(source, uv); }");
+                                      "#extension GL_OES_EGL_image_external : require\n"
+                                      "precision highp float; varying vec2 uv; uniform highp samplerExternalOES source;"
+                                      "void main() { gl_FragColor = texture2D(source, uv); }");
       program = gl.CreateProgram();
       if (vertex && fragment) {
         gl.AttachShader(program, vertex);
@@ -411,13 +435,16 @@ namespace egl {
           fstat(source.fds[0], &identity) != 0 || !identity.st_ino) {
         return temporary;
       }
-      const input_key_t key {identity.st_dev, identity.st_ino, source.width, source.height,
-                             source.fourcc, source.pitches[0], source.offsets[0], source.modifier};
+      const input_key_t key {identity.st_dev, identity.st_ino, source.width, source.height, source.fourcc, source.pitches[0], source.offsets[0], source.modifier};
       for (const auto &input : inputs) {
-        if (input && input->key == key) return *input;
+        if (input && input->key == key) {
+          return *input;
+        }
       }
       const int pinned = fcntl(source.fds[0], F_DUPFD_CLOEXEC, 0);
-      if (pinned < 0) return temporary;
+      if (pinned < 0) {
+        return temporary;
+      }
       auto &entry = inputs[next_input];
       next_input = (next_input + 1) % inputs.size();
       entry = std::make_unique<input_t>(display);
@@ -429,10 +456,14 @@ namespace egl {
     bool draw(const surface_descriptor_t &source, input_t &input) {
       if (input.image == EGL_NO_IMAGE) {
         input.image = create_dmabuf_image(display, source);
-        if (input.image == EGL_NO_IMAGE) return false;
+        if (input.image == EGL_NO_IMAGE) {
+          return false;
+        }
       }
       // Rebind on every presentation to sample newly written producer pixels.
-      if (!external_texture) gl.GenTextures(1, &external_texture);
+      if (!external_texture) {
+        gl.GenTextures(1, &external_texture);
+      }
       gl.BindTexture(GL_TEXTURE_EXTERNAL_OES, external_texture);
       gl.TexParameteri(GL_TEXTURE_EXTERNAL_OES, GL_TEXTURE_MIN_FILTER, GL_NEAREST);
       gl.TexParameteri(GL_TEXTURE_EXTERNAL_OES, GL_TEXTURE_MAG_FILTER, GL_NEAREST);
@@ -496,7 +527,9 @@ namespace egl {
 
     input_t temporary(display);
     auto &input = impl->source_input(source, temporary);
-    if (impl->nvidia && !input.sync(source)) return false;
+    if (impl->nvidia && !input.sync(source)) {
+      return false;
+    }
 
     constexpr std::size_t layouts = usage.size() * rgb8.size();
     const auto first = impl->accepted ? impl->layout : 0;
@@ -529,4 +562,4 @@ namespace egl {
     impl->retry_layouts_after = std::chrono::steady_clock::now() + std::chrono::seconds(1);
     return false;
   }
-}
+}  // namespace egl

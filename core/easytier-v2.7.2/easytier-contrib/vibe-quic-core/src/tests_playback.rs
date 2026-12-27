@@ -145,14 +145,21 @@ async fn explicit_startup_repair_can_wake_a_silent_exhausted_track_without_storm
     {
         let mut reasm = client.reassembler.lock().unwrap();
         assert!(reasm.take_repair_feedback_packet_at(1, now).is_none());
-        reasm.track_gates.get_mut(&0).unwrap().last_repair_feedback_at =
-            Some(now - Duration::from_secs(1));
+        reasm
+            .track_gates
+            .get_mut(&0)
+            .unwrap()
+            .last_repair_feedback_at = Some(now - Duration::from_secs(1));
     }
     assert!(client.request_video_repair());
     assert!(client.request_video_repair());
     let mut reasm = client.reassembler.lock().unwrap();
     assert!(reasm.take_repair_feedback_packet_at(2, now).is_some());
-    assert!(reasm.take_repair_feedback_packet_at(3, now + Duration::from_secs(2)).is_none());
+    assert!(
+        reasm
+            .take_repair_feedback_packet_at(3, now + Duration::from_secs(2))
+            .is_none()
+    );
 }
 
 #[tokio::test]
@@ -466,45 +473,64 @@ fn delayed_reliable_reference_unlocks_more_than_eight_predictions() {
     let t = Instant::now();
     let mut a = VideoFrameReassembler::new_for_client_queue();
     let send = |a: &mut VideoFrameReassembler, frame_id, flags, now| {
-        a.ingest_assembled_stream_frame_at(VideoStreamFrameHeader {
-            track_id:0, frame_id, flags, epoch_and_ltr:16, payload_len:1, reserved:0, send_ts_us:1,
-        }, vec![], bytes::Bytes::from_static(&[1]), now)
+        a.ingest_assembled_stream_frame_at(
+            VideoStreamFrameHeader {
+                track_id: 0,
+                frame_id,
+                flags,
+                epoch_and_ltr: 16,
+                payload_len: 1,
+                reserved: 0,
+                send_ts_us: 1,
+            },
+            vec![],
+            bytes::Bytes::from_static(&[1]),
+            now,
+        )
     };
     assert_eq!(send(&mut a, 1, VIDEO_FLAG_KEYFRAME, t).len(), 1);
     a.notify_stream_frame_started(0, 2, 0, 1, t).unwrap();
     for i in 3..=18 {
-        assert!(send(&mut a, i, 0, t + Duration::from_millis(u64::from(i)*3)).is_empty());
+        assert!(send(&mut a, i, 0, t + Duration::from_millis(u64::from(i) * 3)).is_empty());
     }
     let ready = send(&mut a, 2, 0, t + Duration::from_millis(65));
-    assert_eq!(ready.iter().map(|f|f.frame_id).collect::<Vec<_>>(), (2..=18).collect::<Vec<_>>());
+    assert_eq!(
+        ready.iter().map(|f| f.frame_id).collect::<Vec<_>>(),
+        (2..=18).collect::<Vec<_>>()
+    );
     assert!(!a.needs_ltr_repair(0));
     assert!(send(&mut a, 20, 0, t + Duration::from_millis(80)).is_empty());
     a.flush_expired_holds_at(t + Duration::from_millis(86));
     assert!(a.needs_ltr_repair(0));
-    assert_eq!(send(&mut a,19,0,t + Duration::from_millis(89)).len(),2);
+    assert_eq!(send(&mut a, 19, 0, t + Duration::from_millis(89)).len(), 2);
     assert!(!a.needs_ltr_repair(0));
 }
 
 #[test]
 fn video_window_and_clean_path_recover_after_a_transient_spike() {
-    use crate::gcc::{VibeGccController, BandwidthUsageState};
+    use crate::gcc::{BandwidthUsageState, VibeGccController};
     let pacing = crate::congestion::SharedGccPacingHandle::new(100_000);
     pacing.set_measured_video_kbps(100_000);
-    assert!(pacing.connection_window(8000)>=100_000);
-    for fps in [50,60,90,100,120,144] {
-        let mut gcc = VibeGccController::new(100_000,5000,fps*100,0);
-        gcc.observe_quic_path_stats(8000,100,0,0,5_000_000);
-        let dip=gcc.observe_quic_path_stats(33000,200,0,1,5_100_000);
-        assert_eq!(dip.state,BandwidthUsageState::Overusing);
-        let mut last=dip;
-        for i in 1..=fps*60 {
-            last = gcc.observe_quic_path_stats(8000,200+u64::from(i)*50,0,1,
-                5_100_000+u64::from(i)*1_000_000/u64::from(fps));
+    assert!(pacing.connection_window(8000) >= 100_000);
+    for fps in [50, 60, 90, 100, 120, 144] {
+        let mut gcc = VibeGccController::new(100_000, 5000, fps * 100, 0);
+        gcc.observe_quic_path_stats(8000, 100, 0, 0, 5_000_000);
+        let dip = gcc.observe_quic_path_stats(33000, 200, 0, 1, 5_100_000);
+        assert_eq!(dip.state, BandwidthUsageState::Overusing);
+        let mut last = dip;
+        for i in 1..=fps * 60 {
+            last = gcc.observe_quic_path_stats(
+                8000,
+                200 + u64::from(i) * 50,
+                0,
+                1,
+                5_100_000 + u64::from(i) * 1_000_000 / u64::from(fps),
+            );
         }
         assert_eq!(last.state, BandwidthUsageState::Normal);
         assert!(!last.should_drop_pending_non_ref);
-        assert!(last.recommended_encoder_bitrate_kbps>dip.recommended_encoder_bitrate_kbps);
-        assert!(last.recommended_encoder_bitrate_kbps<=100_000);
+        assert!(last.recommended_encoder_bitrate_kbps > dip.recommended_encoder_bitrate_kbps);
+        assert!(last.recommended_encoder_bitrate_kbps <= 100_000);
     }
 }
 
@@ -525,19 +551,32 @@ fn a_newer_stream_anchor_may_overtake_a_datagram_without_replaying_old_content()
                     VideoStreamFrameHeader {
                         flags: VIDEO_FLAG_KEYFRAME | VIDEO_FLAG_END_OF_FRAME,
                         epoch_and_ltr: VideoShardHeader::pack_epoch_ltr(1, 0, 0),
-                        track_id: 0, reserved: 0, frame_id: id, payload_len: 1, send_ts_us: 0,
+                        track_id: 0,
+                        reserved: 0,
+                        frame_id: id,
+                        payload_len: 1,
+                        send_ts_us: 0,
                     },
-                    vec![], Bytes::from(vec![id as u8]), now,
+                    vec![],
+                    Bytes::from(vec![id as u8]),
+                    now,
                 )
             } else {
                 gate.push_decoded_shard_ordered_at(
                     VideoShardHeader {
                         flags: VIDEO_FLAG_END_OF_FRAME,
                         epoch_and_ltr: VideoShardHeader::pack_epoch_ltr(1, 0, 0),
-                        track_id: 0, tw_seq: id / 2, send_ts_us: 0, frame_id: id,
-                        shard_idx: 0, data_shards: 1, parity_shards: 0, reserved: 0,
+                        track_id: 0,
+                        tw_seq: id / 2,
+                        send_ts_us: 0,
+                        frame_id: id,
+                        shard_idx: 0,
+                        data_shards: 1,
+                        parity_shards: 0,
+                        reserved: 0,
                     },
-                    &[1, 0, 0, 0, id as u8], now,
+                    &[1, 0, 0, 0, id as u8],
+                    now,
                 )
             };
             for frame in ready {
@@ -546,7 +585,11 @@ fn a_newer_stream_anchor_may_overtake_a_datagram_without_replaying_old_content()
                 delivered.push(frame.frame_id);
             }
         }
-        let expected = if order[1] == 2 { vec![1, 2, 3, 4] } else { vec![1, 3, 4] };
+        let expected = if order[1] == 2 {
+            vec![1, 2, 3, 4]
+        } else {
+            vec![1, 3, 4]
+        };
         assert_eq!(delivered, expected, "input order {order:?}");
         gate.flush_expired_holds_at(start + Duration::from_millis(300));
         assert!(!gate.needs_ltr_repair(0), "unexpected repair for {order:?}");

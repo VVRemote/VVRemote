@@ -1,10 +1,10 @@
 #include "host_display_scale.h"
 
 #if defined(_WIN32)
-  #include <windows.h>
   #include <atomic>
   #include <utility>
   #include <vector>
+  #include <windows.h>
 #endif
 
 namespace vibe::host_daemon {
@@ -14,10 +14,12 @@ namespace vibe::host_daemon {
       DISPLAYCONFIG_DEVICE_INFO_HEADER header {};
       int32_t minimum {}, current {}, maximum {};
     };
+
     struct ScaleChange {
       DISPLAYCONFIG_DEVICE_INFO_HEADER header {};
       int32_t relative {};
     };
+
     struct Output {
       LUID adapter {};
       UINT32 source {};
@@ -25,9 +27,11 @@ namespace vibe::host_daemon {
       UINT32 target {};
       std::wstring monitor_path;
     };
+
     bool same_adapter(LUID a, LUID b) noexcept {
       return a.HighPart == b.HighPart && a.LowPart == b.LowPart;
     }
+
     bool same_output(const Output &a, const Output &b) noexcept {
       return a.source == b.source && a.target == b.target &&
              same_adapter(a.adapter, b.adapter) && same_adapter(a.target_adapter, b.target_adapter) &&
@@ -37,16 +41,24 @@ namespace vibe::host_daemon {
     // Match the GDI output used by the capturer. Never silently choose the
     // primary monitor when a virtual output was removed or has not arrived.
     bool resolve(const std::wstring &device, bool is_virtual, Output &out) {
-      if (device.empty()) return false;
+      if (device.empty()) {
+        return false;
+      }
       for (int attempt = 0; attempt < 3; ++attempt) {
         UINT32 n = 0, m = 0;
         if (GetDisplayConfigBufferSizes(QDC_ONLY_ACTIVE_PATHS, &n, &m) != ERROR_SUCCESS ||
-            !n || !m || n > 1024 || m > 4096) return false;
+            !n || !m || n > 1024 || m > 4096) {
+          return false;
+        }
         std::vector<DISPLAYCONFIG_PATH_INFO> paths(n);
         std::vector<DISPLAYCONFIG_MODE_INFO> modes(m);
         const LONG rc = QueryDisplayConfig(QDC_ONLY_ACTIVE_PATHS, &n, paths.data(), &m, modes.data(), nullptr);
-        if (rc == ERROR_INSUFFICIENT_BUFFER) continue;
-        if (rc != ERROR_SUCCESS) return false;
+        if (rc == ERROR_INSUFFICIENT_BUFFER) {
+          continue;
+        }
+        if (rc != ERROR_SUCCESS) {
+          return false;
+        }
         for (UINT32 i = 0; i < n; ++i) {
           const auto &source = paths[i].sourceInfo;
           const auto &target = paths[i].targetInfo;
@@ -55,13 +67,16 @@ namespace vibe::host_daemon {
           if (DisplayConfigGetDeviceInfo(&name.header) == ERROR_SUCCESS &&
               _wcsicmp(name.viewGdiDeviceName, device.c_str()) == 0) {
             out = {source.adapterId, source.id, target.adapterId, target.id, {}};
-            if (is_virtual) return true;
+            if (is_virtual) {
+              return true;
+            }
             // A cloned source would affect more than one display. Do not use
             // its first target as authority for a persistent recovery record.
             for (UINT32 j = 0; j < n; ++j) {
               const auto &other = paths[j].sourceInfo;
-              if (j != i && same_adapter(source.adapterId, other.adapterId) && source.id == other.id)
+              if (j != i && same_adapter(source.adapterId, other.adapterId) && source.id == other.id) {
                 return true;
+              }
             }
             DISPLAYCONFIG_TARGET_DEVICE_NAME monitor {};
             monitor.header = {DISPLAYCONFIG_DEVICE_INFO_GET_TARGET_NAME, sizeof(monitor), target.adapterId, target.id};
@@ -84,16 +99,21 @@ namespace vibe::host_daemon {
     bool read_scale(const Output &out, DisplayScaleRange &range) noexcept {
       ScaleQuery query {};
       query.header = {static_cast<DISPLAYCONFIG_DEVICE_INFO_TYPE>(-3), sizeof(query), out.adapter, out.source};
-      if (DisplayConfigGetDeviceInfo(&query.header) != ERROR_SUCCESS) return false;
+      if (DisplayConfigGetDeviceInfo(&query.header) != ERROR_SUCCESS) {
+        return false;
+      }
       range = {query.minimum, query.current, query.maximum};
       return range.valid();
     }
+
     std::atomic_uint32_t next_output {1};
     // Legacy DISPLAYn-only records cannot prove which monitor was changed.
     constexpr wchar_t kScaleRecoveryKeyW[] = L"Software\\VVRemote\\DisplayScaleRecovery\\Monitors";
 
     void save_scale_recovery(const std::wstring &monitor_path, int original, int applied) noexcept {
-      if (monitor_path.empty()) return;
+      if (monitor_path.empty()) {
+        return;
+      }
       HKEY key = nullptr;
       if (RegCreateKeyExW(HKEY_CURRENT_USER, kScaleRecoveryKeyW, 0, nullptr, 0, KEY_WRITE, nullptr, &key, nullptr) == ERROR_SUCCESS) {
         const ScaleRecovery val {uint32_t(original), uint32_t(applied)};
@@ -103,7 +123,9 @@ namespace vibe::host_daemon {
     }
 
     void clear_scale_recovery(const std::wstring &monitor_path) noexcept {
-      if (monitor_path.empty()) return;
+      if (monitor_path.empty()) {
+        return;
+      }
       HKEY key = nullptr;
       if (RegOpenKeyExW(HKEY_CURRENT_USER, kScaleRecoveryKeyW, 0, KEY_SET_VALUE, &key) == ERROR_SUCCESS) {
         (void) RegDeleteValueW(key, monitor_path.c_str());
@@ -111,7 +133,7 @@ namespace vibe::host_daemon {
       }
     }
 
-  }
+  }  // namespace
 
   struct HostDisplayScale::Impl {
     std::wstring device;
@@ -122,8 +144,9 @@ namespace vibe::host_daemon {
 
     bool read(DisplayScaleRange &range) {
       Output live {};
-      if (!resolve(device, is_virtual, live) || (initialized && !same_output(live, output)) || !read_scale(live, range))
+      if (!resolve(device, is_virtual, live) || (initialized && !same_output(live, output)) || !read_scale(live, range)) {
         return false;
+      }
       if (!initialized) {
         output = live;
         original = range.percent();
@@ -134,27 +157,42 @@ namespace vibe::host_daemon {
 
     bool set(int desired, DisplayScaleRange &range) {
       int relative = 0;
-      if (!range.relative(desired, relative)) return false;
-      if (desired == range.percent()) return true;
-      if (desired != original) save_scale_recovery(output.monitor_path, original, desired);
+      if (!range.relative(desired, relative)) {
+        return false;
+      }
+      if (desired == range.percent()) {
+        return true;
+      }
+      if (desired != original) {
+        save_scale_recovery(output.monitor_path, original, desired);
+      }
       ScaleChange change {};
       change.header = {static_cast<DISPLAYCONFIG_DEVICE_INFO_TYPE>(-4), sizeof(change), output.adapter, output.source};
       change.relative = relative;
       if (DisplayConfigSetDeviceInfo(&change.header) != ERROR_SUCCESS) {
-        if (changed) save_scale_recovery(output.monitor_path, original, last_applied);
-        else clear_scale_recovery(output.monitor_path);
+        if (changed) {
+          save_scale_recovery(output.monitor_path, original, last_applied);
+        } else {
+          clear_scale_recovery(output.monitor_path);
+        }
         return false;
       }
       changed = true;
       last_applied = desired;
       for (int i = 0; i < 5; ++i) {
-        if (i) Sleep(25);
+        if (i) {
+          Sleep(25);
+        }
         DisplayScaleRange now {};
-        if (!read_scale(output, now)) continue;
+        if (!read_scale(output, now)) {
+          continue;
+        }
         range = now;
         if (range.percent() == desired) {
           changed = desired != original;
-          if (!changed) clear_scale_recovery(output.monitor_path);
+          if (!changed) {
+            clear_scale_recovery(output.monitor_path);
+          }
           return true;
         }
       }
@@ -162,16 +200,23 @@ namespace vibe::host_daemon {
     }
 
     void recover() {
-      if (is_virtual || output.monitor_path.empty()) return;
+      if (is_virtual || output.monitor_path.empty()) {
+        return;
+      }
       ScaleRecovery saved {};
       DWORD bytes = sizeof(saved);
-      if (RegGetValueW(HKEY_CURRENT_USER, kScaleRecoveryKeyW, output.monitor_path.c_str(),
-                       RRF_RT_REG_BINARY, nullptr, &saved, &bytes) != ERROR_SUCCESS || bytes != sizeof(saved)) return;
+      if (RegGetValueW(HKEY_CURRENT_USER, kScaleRecoveryKeyW, output.monitor_path.c_str(), RRF_RT_REG_BINARY, nullptr, &saved, &bytes) != ERROR_SUCCESS || bytes != sizeof(saved)) {
+        return;
+      }
       DisplayScaleRange live {};
       const bool same_monitor = read(live);
       const auto action = saved.action(live, same_monitor);
-      if (action == ScaleRecovery::Action::Discard) clear_scale_recovery(output.monitor_path);
-      if (action != ScaleRecovery::Action::Restore) return;
+      if (action == ScaleRecovery::Action::Discard) {
+        clear_scale_recovery(output.monitor_path);
+      }
+      if (action != ScaleRecovery::Action::Restore) {
+        return;
+      }
       original = int(saved.original);
       last_applied = int(saved.applied);
       changed = true;
@@ -179,32 +224,43 @@ namespace vibe::host_daemon {
     }
   };
 
-  HostDisplayScale::HostDisplayScale(const std::wstring &device, bool is_virtual, bool recover)
-      : impl_(std::make_unique<Impl>()) {
+  HostDisplayScale::HostDisplayScale(const std::wstring &device, bool is_virtual, bool recover):
+      impl_(std::make_unique<Impl>()) {
     impl_->device = device;
     impl_->is_virtual = is_virtual;
     if (device.empty() && !is_virtual) {
       MONITORINFOEXW primary {};
       primary.cbSize = sizeof(primary);
-      if (GetMonitorInfoW(MonitorFromPoint({0, 0}, MONITOR_DEFAULTTOPRIMARY), &primary))
+      if (GetMonitorInfoW(MonitorFromPoint({0, 0}, MONITOR_DEFAULTTOPRIMARY), &primary)) {
         impl_->device = primary.szDevice;
+      }
     }
     DisplayScaleRange initial {};
-    if (impl_->read(initial) && recover) impl_->recover();
+    if (impl_->read(initial) && recover) {
+      impl_->recover();
+    }
   }
 
   HostDisplayScale::~HostDisplayScale() {
-    if (!impl_->changed) return;
+    if (!impl_->changed) {
+      return;
+    }
     try {
       for (int attempt = 0; attempt < 2; ++attempt) {
-        if (attempt) Sleep(30);
+        if (attempt) {
+          Sleep(30);
+        }
         DisplayScaleRange live {};
-        if (!impl_->read(live)) continue;
+        if (!impl_->read(live)) {
+          continue;
+        }
         if (live.percent() != impl_->last_applied) {
           clear_scale_recovery(impl_->output.monitor_path);
           return;
         }
-        if (impl_->set(impl_->original, live)) return;
+        if (impl_->set(impl_->original, live)) {
+          return;
+        }
       }
     } catch (...) {
       // Leave the physical display record available for a later recovery.
@@ -215,13 +271,14 @@ namespace vibe::host_daemon {
     state = {};
     try {
       DisplayScaleRange live {};
-      if (!impl_->read(live)) return false;
+      if (!impl_->read(live)) {
+        return false;
+      }
       bool accepted = percent == 0;
       if (percent != 0 && output == impl_->generation) {
         accepted = impl_->set(percent == -1 ? impl_->original : percent, live);
       }
-      state = {uint32_t(live.percent()), uint32_t(impl_->original), uint32_t(live.limit()),
-               uint32_t(impl_->is_virtual), impl_->generation};
+      state = {uint32_t(live.percent()), uint32_t(impl_->original), uint32_t(live.limit()), uint32_t(impl_->is_virtual), impl_->generation};
       return accepted;
     } catch (...) {
       return false;
@@ -229,11 +286,14 @@ namespace vibe::host_daemon {
   }
 #else
   struct HostDisplayScale::Impl {};
+
   HostDisplayScale::HostDisplayScale(const std::wstring &, bool, bool) {}
+
   HostDisplayScale::~HostDisplayScale() = default;
+
   bool HostDisplayScale::request(int, uint32_t, DisplayScaleSnapshot &state) noexcept {
     state = {};
     return false;
   }
 #endif
-}
+}  // namespace vibe::host_daemon

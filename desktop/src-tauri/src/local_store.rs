@@ -4,11 +4,11 @@
 //! - Persists paired & manually registered remote hosts (`saved_fleet.json`), per-device Wake-on-LAN MACs,
 //!   and user file-transfer download directory (defaulting to real OS `~/Downloads/VVRemote`).
 
+use crate::controller_settings::{ControllerProfiles, ThemeChoice};
 use std::collections::HashMap;
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, MutexGuard};
-use crate::controller_settings::{ControllerProfiles, ThemeChoice};
 
 use serde::{Deserialize, Serialize};
 use vibe_quic_core::crypto_pair::VibeIdentity;
@@ -45,7 +45,10 @@ pub struct PersistedFleetData {
 impl PersistedFleetData {
     fn public_card(&self, card: &FleetDeviceCard) -> FleetDeviceCard {
         let mut view = card.clone();
-        if self.suspended_keys.contains(&view.ed25519_pubkey_hex.to_ascii_lowercase()) {
+        if self
+            .suspended_keys
+            .contains(&view.ed25519_pubkey_hex.to_ascii_lowercase())
+        {
             view.paired = false;
             view.connectable = false;
             view.apps.clear();
@@ -55,11 +58,13 @@ impl PersistedFleetData {
 
     fn suspend(&mut self, key: &str, revision: u64) -> Option<FleetDeviceCard> {
         let key = key.to_ascii_lowercase();
-        if key.len() != 64 || self.authorizations.get(&key).copied().unwrap_or_default() != revision {
+        if key.len() != 64 || self.authorizations.get(&key).copied().unwrap_or_default() != revision
+        {
             return None;
         }
-        let card = self.hosts.iter().find(|c| c.paired && !c.is_self_host
-            && c.ed25519_pubkey_hex.eq_ignore_ascii_case(&key))?;
+        let card = self.hosts.iter().find(|c| {
+            c.paired && !c.is_self_host && c.ed25519_pubkey_hex.eq_ignore_ascii_case(&key)
+        })?;
         self.suspended_keys.insert(key);
         Some(self.public_card(card))
     }
@@ -71,7 +76,11 @@ impl PersistedFleetData {
     }
 
     fn prune_pairing_state(&mut self) {
-        self.suspended_keys.retain(|key| self.hosts.iter().any(|c| c.ed25519_pubkey_hex.eq_ignore_ascii_case(key)));
+        self.suspended_keys.retain(|key| {
+            self.hosts
+                .iter()
+                .any(|c| c.ed25519_pubkey_hex.eq_ignore_ascii_case(key))
+        });
     }
 }
 
@@ -255,7 +264,9 @@ impl LocalDesktopStore {
         tokio::task::spawn_blocking(move || {
             let _guard = permit;
             edit(&store)
-        }).await.map_err(|e| e.to_string())
+        })
+        .await
+        .map_err(|e| e.to_string())
     }
 
     fn persist_snapshot(&self, data: MutexGuard<'_, PersistedFleetData>) {
@@ -270,12 +281,25 @@ impl LocalDesktopStore {
         let mut row = serde_json::json!({
             "utc_ms": SystemTime::now().duration_since(UNIX_EPOCH).unwrap_or_default().as_millis() as u64
         });
-        for key in ["frame","rttUs","jitterUs","decodeUs","captureUs","encodeUs","flightUs","totalUs"] {
-            if let Some(n) = sample[key].as_i64() { row[key] = n.into(); }
+        for key in [
+            "frame",
+            "rttUs",
+            "jitterUs",
+            "decodeUs",
+            "captureUs",
+            "encodeUs",
+            "flightUs",
+            "totalUs",
+        ] {
+            if let Some(n) = sample[key].as_i64() {
+                row[key] = n.into();
+            }
         }
         if let Some(raw) = sample.get("duplex") {
-            let Some(checked) = crate::network_report::checked_pair(raw) else { return };
-            row=checked;
+            let Some(checked) = crate::network_report::checked_pair(raw) else {
+                return;
+            };
+            row = checked;
         }
         let log = self.config_dir.join("network-debug.jsonl");
         if fs::metadata(&log).is_ok_and(|m| m.len() > 512 * 1024) {
@@ -287,25 +311,47 @@ impl LocalDesktopStore {
     }
 
     pub fn profiles(&self) -> ControllerProfiles {
-        self.fleet_data.lock().expect("fleet store mutex").controller_profiles.clone()
+        self.fleet_data
+            .lock()
+            .expect("fleet store mutex")
+            .controller_profiles
+            .clone()
     }
 
     pub fn language(&self) -> crate::ui_language::Language {
-        self.fleet_data.lock().expect("fleet store mutex").controller_profiles.language
+        self.fleet_data
+            .lock()
+            .expect("fleet store mutex")
+            .controller_profiles
+            .language
     }
 
     pub fn save_language(&self, language: crate::ui_language::Language) -> Result<(), String> {
-        if self.language() == language { return Ok(()); }
-        self.change_profiles(|profile| { profile.language = language; Ok(()) })
+        if self.language() == language {
+            return Ok(());
+        }
+        self.change_profiles(|profile| {
+            profile.language = language;
+            Ok(())
+        })
     }
 
     pub fn theme(&self) -> ThemeChoice {
-        self.fleet_data.lock().expect("fleet store mutex").controller_profiles.theme
+        self.fleet_data
+            .lock()
+            .expect("fleet store mutex")
+            .controller_profiles
+            .theme
     }
 
     pub fn save_theme(&self, choice: ThemeChoice) -> Result<(), String> {
-        if self.theme() == choice { return Ok(()); }
-        self.change_profiles(|p| { p.theme = choice; Ok(()) })
+        if self.theme() == choice {
+            return Ok(());
+        }
+        self.change_profiles(|p| {
+            p.theme = choice;
+            Ok(())
+        })
     }
 
     pub fn updater_preferences(&self) -> crate::update_precheck::UpdaterPreferences {
@@ -326,12 +372,16 @@ impl LocalDesktopStore {
         if data.controller_profiles.devices.contains_key(&key)
             && data.controller_profiles.capabilities.get(&key) != Some(&value)
         {
-            data.controller_profiles.capabilities.insert(key,value);
+            data.controller_profiles.capabilities.insert(key, value);
             self.persist_snapshot(data);
         }
     }
 
-    pub fn update_profile(&self, key: Option<&str>, settings: serde_json::Value) -> Result<(), String> {
+    pub fn update_profile(
+        &self,
+        key: Option<&str>,
+        settings: serde_json::Value,
+    ) -> Result<(), String> {
         self.change_profiles(|p| p.set(key, &settings))
     }
 
@@ -339,14 +389,20 @@ impl LocalDesktopStore {
         self.change_profiles(|p| p.apply_live(key, patch))
     }
 
-    fn change_profiles(&self, apply: impl FnOnce(&mut ControllerProfiles) -> Result<(), String>) -> Result<(), String> {
+    fn change_profiles(
+        &self,
+        apply: impl FnOnce(&mut ControllerProfiles) -> Result<(), String>,
+    ) -> Result<(), String> {
         let mut next = self.fleet_data.lock().expect("fleet store mutex").clone();
         apply(&mut next.controller_profiles)?;
         let path = self.config_dir.join("saved_fleet.json");
         let tmp = path.with_extension("json.tmp");
-        fs::write(&tmp, serde_json::to_vec_pretty(&next).map_err(|e| e.to_string())?)
-            .and_then(|_| fs::rename(&tmp, &path))
-            .map_err(|e| crate::ui_language::save_failure(&e))?;
+        fs::write(
+            &tmp,
+            serde_json::to_vec_pretty(&next).map_err(|e| e.to_string())?,
+        )
+        .and_then(|_| fs::rename(&tmp, &path))
+        .map_err(|e| crate::ui_language::save_failure(&e))?;
         // Readers continue to see the last successfully saved preferences
         // until the replacement file is in place.
         *self.fleet_data.lock().expect("fleet store mutex") = next;
@@ -355,17 +411,26 @@ impl LocalDesktopStore {
 
     pub fn saved_hosts(&self) -> Vec<FleetDeviceCard> {
         let data = self.fleet_data.lock().expect("fleet store mutex");
-        data.hosts.iter().map(|card| data.public_card(card)).collect()
+        data.hosts
+            .iter()
+            .map(|card| data.public_card(card))
+            .collect()
     }
 
     pub fn pairing_revision(&self, key: &str) -> u64 {
         let data = self.fleet_data.lock().expect("fleet store mutex");
-        data.authorizations.get(&key.to_ascii_lowercase()).copied().unwrap_or_default()
+        data.authorizations
+            .get(&key.to_ascii_lowercase())
+            .copied()
+            .unwrap_or_default()
     }
 
     pub fn requires_pairing(&self, key: &str) -> bool {
-        self.fleet_data.lock().expect("fleet store mutex")
-            .suspended_keys.contains(&key.to_ascii_lowercase())
+        self.fleet_data
+            .lock()
+            .expect("fleet store mutex")
+            .suspended_keys
+            .contains(&key.to_ascii_lowercase())
     }
 
     pub fn is_paired_pubkey(&self, key: &str) -> bool {
@@ -376,9 +441,10 @@ impl LocalDesktopStore {
         let data = self.fleet_data.lock().expect("fleet store mutex");
         let lower = trimmed.to_ascii_lowercase();
         !data.suspended_keys.contains(&lower)
-            && data.hosts.iter().any(|card| {
-                card.paired && card.ed25519_pubkey_hex.eq_ignore_ascii_case(&lower)
-            })
+            && data
+                .hosts
+                .iter()
+                .any(|card| card.paired && card.ed25519_pubkey_hex.eq_ignore_ascii_case(&lower))
     }
 
     pub fn suspend_pairing(&self, key: &str, revision: u64) -> Option<FleetDeviceCard> {
@@ -418,8 +484,7 @@ impl LocalDesktopStore {
             let mut seen = false;
             data.hosts.retain(|c| {
                 let same = c.device_id == keep_id
-                    || (!keep_fp.is_empty()
-                        && c.ed25519_pubkey_hex.eq_ignore_ascii_case(&keep_fp))
+                    || (!keep_fp.is_empty() && c.ed25519_pubkey_hex.eq_ignore_ascii_case(&keep_fp))
                     || (c.endpoint == keep_ep
                         && (c.ed25519_pubkey_hex.is_empty()
                             || c.ed25519_pubkey_hex.eq_ignore_ascii_case(&keep_fp)));
@@ -435,7 +500,11 @@ impl LocalDesktopStore {
             data.hosts.insert(0, card);
         }
         data.prune_pairing_state();
-        let PersistedFleetData { hosts, controller_profiles, .. } = &mut *data;
+        let PersistedFleetData {
+            hosts,
+            controller_profiles,
+            ..
+        } = &mut *data;
         controller_profiles.reconcile(hosts);
         self.persist_snapshot(data);
     }
@@ -445,7 +514,11 @@ impl LocalDesktopStore {
         data.hosts.retain(|c| c.device_id != device_id);
         data.wol_macs.remove(device_id);
         data.prune_pairing_state();
-        let PersistedFleetData { hosts, controller_profiles, .. } = &mut *data;
+        let PersistedFleetData {
+            hosts,
+            controller_profiles,
+            ..
+        } = &mut *data;
         controller_profiles.reconcile(hosts);
         self.persist_snapshot(data);
     }
@@ -513,12 +586,16 @@ mod pairing_tests {
         let (release, paused) = std::sync::mpsc::channel();
         let first = store.clone();
         let writing = tokio::spawn(async move {
-            first.write(move |s| {
-                assert_ne!(std::thread::current().id(), caller);
-                begun.send(()).unwrap();
-                paused.recv_timeout(std::time::Duration::from_secs(5)).unwrap();
-                s.fleet_data.lock().unwrap().download_dir = "saved".into();
-            }).await
+            first
+                .write(move |s| {
+                    assert_ne!(std::thread::current().id(), caller);
+                    begun.send(()).unwrap();
+                    paused
+                        .recv_timeout(std::time::Duration::from_secs(5))
+                        .unwrap();
+                    s.fleet_data.lock().unwrap().download_dir = "saved".into();
+                })
+                .await
         });
         started.await.unwrap();
         assert!(store.download_dir().is_empty());
@@ -537,19 +614,29 @@ mod pairing_tests {
             "endpoint":"192.0.2.1:47999","ed25519_pubkey_hex":key,"route_badge":"lan_direct",
             "rtt_ms":2,"gpu_encoder":"AV1","max_resolution":"1920x1080","max_fps":120,
             "hdr10_capable":true,"paired":true,"is_self_host":false,"connectable":true,"apps":[]
-        })).unwrap();
-        let mut data = PersistedFleetData { hosts: vec![host], ..Default::default() };
+        }))
+        .unwrap();
+        let mut data = PersistedFleetData {
+            hosts: vec![host],
+            ..Default::default()
+        };
         data.controller_profiles.reconcile(&data.hosts);
-        data.controller_profiles.apply_live(&key, &json!({"fps":120})).unwrap();
+        data.controller_profiles
+            .apply_live(&key, &json!({"fps":120}))
+            .unwrap();
         assert!(data.suspend(&"cd".repeat(32), 0).is_none());
         assert!(data.public_card(&data.hosts[0]).connectable);
         let suspended = data.suspend(&key.to_uppercase(), 0).unwrap();
         assert!(!suspended.paired && !suspended.connectable);
-        let mut reloaded: PersistedFleetData = serde_json::from_value(serde_json::to_value(&data).unwrap()).unwrap();
+        let mut reloaded: PersistedFleetData =
+            serde_json::from_value(serde_json::to_value(&data).unwrap()).unwrap();
         assert!(!reloaded.public_card(&reloaded.hosts[0]).paired);
         reloaded.accept_pairing(&key);
         assert!(reloaded.public_card(&reloaded.hosts[0]).paired);
         assert_eq!(reloaded.controller_profiles.get(&key).unwrap().fps, 120);
-        assert!(reloaded.suspend(&key, 0).is_none(), "a delayed rejection must not undo a new pairing");
+        assert!(
+            reloaded.suspend(&key, 0).is_none(),
+            "a delayed rejection must not undo a new pairing"
+        );
     }
 }

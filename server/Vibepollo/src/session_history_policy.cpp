@@ -30,12 +30,12 @@ namespace session_history::policy {
     std::string_view candidate_uuid,
     std::uint64_t candidate_sequence,
     std::string_view barrier_uuid,
-    std::uint64_t barrier_sequence) {
-    return
-      (candidate_kind == queue_kind_e::sample || candidate_kind == queue_kind_e::priority) &&
-      !barrier_uuid.empty() &&
-      candidate_uuid == barrier_uuid &&
-      candidate_sequence < barrier_sequence;
+    std::uint64_t barrier_sequence
+  ) {
+    return (candidate_kind == queue_kind_e::sample || candidate_kind == queue_kind_e::priority) &&
+           !barrier_uuid.empty() &&
+           candidate_uuid == barrier_uuid &&
+           candidate_sequence < barrier_sequence;
   }
 
   double retention_cutoff_unix(int ttl_days, double now_unix) {

@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
 """Exercise the real CMake dependency loader with local, isolated archives."""
+
 import hashlib
 import io
 from pathlib import Path, PureWindowsPath

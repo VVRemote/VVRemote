@@ -3,6 +3,7 @@
 The Windows API boundary is modeled; no display or driver is accessed. Use
 --prepare-only PATH to inspect the generated translation unit without compiling.
 """
+
 import argparse
 from pathlib import Path
 import re
@@ -27,13 +28,19 @@ def function(source, signature):
 def program(root):
     v2 = (root / "src/platform/windows/display_helper_v2/win_display_settings.cpp").read_text()
     legacy = (root / "tools/display_settings_helper.cpp").read_text()
-    adapters = "\n".join(function(v2, signature) for signature in [
-        "bool WinDisplaySettings::apply_snapshot_settings(const Snapshot &snapshot)",
-        "bool WinDisplaySettings::apply_snapshot_hdr_states(const Snapshot &snapshot)",
-        "bool WinDisplaySettings::apply_snapshot_with_layouts(const Snapshot &snapshot, const codec::layout_rotation_map_t *layout_rotations)",
-    ])
-    legacy_adapter = function(legacy, "bool apply_snapshot(const display_device::DisplaySettingsSnapshot &snap, const layout_rotation_map_t *layout_rotations = nullptr)")
-    return r'''
+    adapters = "\n".join(
+        function(v2, signature)
+        for signature in [
+            "bool WinDisplaySettings::apply_snapshot_settings(const Snapshot &snapshot)",
+            "bool WinDisplaySettings::apply_snapshot_hdr_states(const Snapshot &snapshot)",
+            "bool WinDisplaySettings::apply_snapshot_with_layouts(const Snapshot &snapshot, const codec::layout_rotation_map_t *layout_rotations)",
+        ]
+    )
+    legacy_adapter = function(
+        legacy,
+        "bool apply_snapshot(const display_device::DisplaySettingsSnapshot &snap, const layout_rotation_map_t *layout_rotations = nullptr)",
+    )
+    return r"""
 #include <algorithm>
 #include <atomic>
 #include <cassert>
@@ -191,7 +198,7 @@ int main() {
   }
   std::cout << cases << " recording-controller adapter cases passed\n";
 }
-'''.replace("ADAPTERS", adapters).replace("LEGACY", legacy_adapter)
+""".replace("ADAPTERS", adapters).replace("LEGACY", legacy_adapter)
 
 
 def main():
@@ -211,7 +218,10 @@ def main():
         cpp = directory / "test.cpp"
         cpp.write_text(source)
         binary = directory / "test"
-        subprocess.run([args.compiler, "-std=c++23", "-Wall", "-Wextra", "-Werror", "-I", str(root), str(cpp), "-o", str(binary)], check=True)
+        subprocess.run(
+            [args.compiler, "-std=c++23", "-Wall", "-Wextra", "-Werror", "-I", str(root), str(cpp), "-o", str(binary)],
+            check=True,
+        )
         subprocess.run([str(binary)], check=True)
 
 

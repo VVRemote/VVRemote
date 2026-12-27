@@ -4,13 +4,13 @@
  */
 #pragma once
 
-#include "single_flight.h"
 #include "host_stream_control.h"
 #include "nvhttp_handoff.h"
+#include "single_flight.h"
 
+#include <atomic>
 #include <boost/property_tree/ptree.hpp>
 #include <boost/property_tree/xml_parser.hpp>
-#include <atomic>
 #include <chrono>
 #include <cstdint>
 #include <sstream>
@@ -159,13 +159,12 @@ namespace nvhttp::dispatch {
   // Linux admits a single waiting launch/resume only behind /cancel. Its
   // transport monitor and deadline remain active until the worker claims it.
   template<class Submit, class Response, class Task, class Observer = no_trace_t>
-  handoff::result_e run_handoff(handoff::admission_t &admission, Submit submit, Response response, const char *operation, Task task,
-                                pending_peer_factory_t make_peer = {}, Observer observer = {},
-                                std::chrono::steady_clock::duration wait = std::chrono::seconds(20)) {
+  handoff::result_e run_handoff(handoff::admission_t &admission, Submit submit, Response response, const char *operation, Task task, pending_peer_factory_t make_peer = {}, Observer observer = {}, std::chrono::steady_clock::duration wait = std::chrono::seconds(20)) {
     const auto request_started = std::chrono::steady_clock::now();
     const std::string_view name(operation);
-    const auto kind = name == "cancel" ? handoff::operation_e::cancel :
-                      name == "launch" || name == "resume" ? handoff::operation_e::start : handoff::operation_e::other;
+    const auto kind = name == "cancel"                     ? handoff::operation_e::cancel :
+                      name == "launch" || name == "resume" ? handoff::operation_e::start :
+                                                             handoff::operation_e::other;
     auto wrapped = [task = std::move(task), observer, request_started]() mutable {
       const auto started = std::chrono::steady_clock::now();
       if constexpr (!std::is_same_v<std::remove_cvref_t<Observer>, no_trace_t>) {
@@ -188,24 +187,21 @@ namespace nvhttp::dispatch {
         boost::property_tree::ptree tree;
         tree.put(std::string("root.") + operation, 0);
         tree.put("root.<xmlattr>.status_code", 503);
-        tree.put("root.<xmlattr>.status_message", reason == handoff::end_e::expired ?
-          "Timed out waiting for the previous app to close." : "The host is stopping before the app could start.");
+        tree.put("root.<xmlattr>.status_message", reason == handoff::end_e::expired ? "Timed out waiting for the previous app to close." : "The host is stopping before the app could start.");
         std::ostringstream data;
         boost::property_tree::write_xml(data, tree);
         response->write(data.str());
       }
       response->close_connection_after_response = true;
       if constexpr (!std::is_same_v<std::remove_cvref_t<Observer>, no_trace_t>) {
-        notify_trace(observer, {reason == handoff::end_e::expired ? trace_stage_e::handoff_expired : trace_stage_e::handoff_disconnected,
-                                std::chrono::steady_clock::now() - request_started});
+        notify_trace(observer, {reason == handoff::end_e::expired ? trace_stage_e::handoff_expired : trace_stage_e::handoff_disconnected, std::chrono::steady_clock::now() - request_started});
       }
     };
     const auto result = admission.submit(kind, std::move(submit), std::move(wrapped), std::move(make_peer), std::move(on_end), request_started + wait);
     if (result == handoff::result_e::busy) {
       busy_response(response, operation, observer, request_started);
     } else if constexpr (!std::is_same_v<std::remove_cvref_t<Observer>, no_trace_t>) {
-      notify_trace(observer, {result == handoff::result_e::waiting ? trace_stage_e::handoff_waiting : trace_stage_e::submit_returned,
-                              std::chrono::steady_clock::now() - request_started});
+      notify_trace(observer, {result == handoff::result_e::waiting ? trace_stage_e::handoff_waiting : trace_stage_e::submit_returned, std::chrono::steady_clock::now() - request_started});
     }
     return result;
   }
@@ -217,17 +213,21 @@ namespace nvhttp::dispatch {
     if constexpr (std::is_same_v<std::remove_cvref_t<Observer>, no_trace_t>) {
       host_stream_control::submit_start([&](auto guarded) {
         run_blocking(admission, std::forward<Submit>(submit), response, operation, std::move(guarded));
-      }, std::forward<Task>(task), [response, operation] {
-        canceled_start(response, operation);
-      });
+      },
+                                        std::forward<Task>(task),
+                                        [response, operation] {
+                                          canceled_start(response, operation);
+                                        });
     } else {
       const auto request_started = std::chrono::steady_clock::now();
       const auto task_observer = observer;
       host_stream_control::submit_start([&](auto guarded) {
         run_blocking(admission, std::forward<Submit>(submit), response, operation, std::move(guarded), task_observer, request_started);
-      }, std::forward<Task>(task), [response, operation, task_observer, request_started] {
-        canceled_start(response, operation, task_observer, request_started);
-      });
+      },
+                                        std::forward<Task>(task),
+                                        [response, operation, task_observer, request_started] {
+                                          canceled_start(response, operation, task_observer, request_started);
+                                        });
     }
   }
 }  // namespace nvhttp::dispatch

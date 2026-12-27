@@ -226,8 +226,13 @@ namespace platf {
     if (use_vhf_keyboard_mouse(raw)) {
       if (raw->vhf->keyboard_mouse_absolute(
             static_cast<std::uint16_t>(scaled_x),
-            static_cast<std::uint16_t>(scaled_y))) return;
-      (void) raw->vhf->keyboard_mouse_fallback([&] { send_input(i); });
+            static_cast<std::uint16_t>(scaled_y)
+          )) {
+        return;
+      }
+      (void) raw->vhf->keyboard_mouse_fallback([&] {
+        send_input(i);
+      });
       return;
     }
     send_input(i);
@@ -266,12 +271,17 @@ namespace platf {
     const auto hid_button = vhf_keyboard_mouse::mouse_button(button);
     const auto mask = hid_button ? static_cast<std::uint8_t>(1u << (hid_button - 1)) : 0;
     if (use_vhf_keyboard_mouse(raw) && hid_button != 0) {
-      if (release) raw->vhf_held_buttons &= ~mask;
-      else raw->vhf_held_buttons |= mask;
+      if (release) {
+        raw->vhf_held_buttons &= ~mask;
+      } else {
+        raw->vhf_held_buttons |= mask;
+      }
       raw->vhf->keyboard_mouse_button(hid_button, !release);
       return;
     }
-    if (vhf_keyboard_mouse::consume_removed_button(raw->vhf_held_buttons, mask, release)) return;
+    if (vhf_keyboard_mouse::consume_removed_button(raw->vhf_held_buttons, mask, release)) {
+      return;
+    }
     INPUT i {};
     i.type = INPUT_MOUSE;
     auto &mi = i.mi;
@@ -358,7 +368,9 @@ namespace platf {
     if (vhf_active) {
       const auto route = raw->vhf_key_routes.keys[effective_key];
       if (route == vhf_keyboard_mouse::suppressed_fallback) {
-        if (release) raw->vhf_key_routes.keys[effective_key] = 0;
+        if (release) {
+          raw->vhf_key_routes.keys[effective_key] = 0;
+        }
         return;
       }
       std::uint16_t usage = 0;
@@ -369,9 +381,7 @@ namespace platf {
         } else {
           usage = (flags & SS_KBE_FLAG_NON_NORMALIZED) ?
 #ifdef _WIN32
-                    vhf_keyboard_mouse::scan_usage(static_cast<std::uint16_t>(
-                      MapVirtualKeyExW(effective_key & 0xFFU, 4 /*MAPVK_VK_TO_VSC_EX*/, win32_input::query_active_foreground_hkl())
-                    )) :
+                    vhf_keyboard_mouse::scan_usage(static_cast<std::uint16_t>(MapVirtualKeyExW(effective_key & 0xFFU, 4 /*MAPVK_VK_TO_VSC_EX*/, win32_input::query_active_foreground_hkl()))) :
 #else
                     vhf_keyboard_mouse::scan_usage(static_cast<std::uint16_t>(MapVirtualKeyW(effective_key & 0xFFU, MAPVK_VK_TO_VSC_EX))) :
 #endif
@@ -390,7 +400,9 @@ namespace platf {
         return;
       }
     } else {
-      if (vhf_keyboard_mouse::consume_removed_key(raw->vhf_key_routes, effective_key, release)) return;
+      if (vhf_keyboard_mouse::consume_removed_key(raw->vhf_key_routes, effective_key, release)) {
+        return;
+      }
     }
 
     const win32_input::KeybdFlagMap fmap {
@@ -424,7 +436,10 @@ namespace platf {
     i.ki.dwFlags = spec.dwFlags;
 
     if (vhf_active && !release) {
-      if (!raw->vhf->keyboard_mouse_fallback([&] { send_input(i); }) && first_press) {
+      if (!raw->vhf->keyboard_mouse_fallback([&] {
+            send_input(i);
+          }) &&
+          first_press) {
         raw->vhf_key_routes.keys[effective_key] = vhf_keyboard_mouse::suppressed_fallback;
       }
     } else {
@@ -484,7 +499,8 @@ namespace platf {
           config::input.gamepad,
           vhf_desired_profile(metadata),
           dualsense_usbip_gamepad::enabled(),
-          raw->usbip != nullptr && raw->usbip->available())) {
+          raw->usbip != nullptr && raw->usbip->available()
+        )) {
       if (raw->usbip && raw->usbip->alloc(id, metadata, feedback_queue) == 0) {
         raw->gamepad_backend[id.globalIndex] = gamepad_backend_e::usbip;
         return 0;
@@ -513,8 +529,9 @@ namespace platf {
 
       if (vhf_available) {
         BOOST_LOG(info) << "Gamepad " << id.globalIndex << " will use the Vibepollo virtual gamepad driver"sv
-                        << (automatic_vhf_fallback ? " (automatic fallback)"sv :
-                            steam_client_prefers_vhf ? " (Steam Controller client)"sv : ""sv);
+                        << (automatic_vhf_fallback   ? " (automatic fallback)"sv :
+                            steam_client_prefers_vhf ? " (Steam Controller client)"sv :
+                                                       ""sv);
 
         if (raw->vhf->alloc(id, feedback_queue, desired, metadata.capabilities) == 0) {
           raw->gamepad_backend[id.globalIndex] = gamepad_backend_e::vhf;

@@ -24,15 +24,11 @@ def load_workflow(name: str) -> dict:
 class ReleaseWorkflowSplitTest(unittest.TestCase):
     def test_release_tag_uses_hosted_runners_with_explicit_manual_opt_in(self) -> None:
         ci_workflow = load_workflow("ci.yml")
-        dispatch_input = ci_workflow["on"]["workflow_dispatch"]["inputs"][
-            "use_self_hosted"
-        ]
+        dispatch_input = ci_workflow["on"]["workflow_dispatch"]["inputs"]["use_self_hosted"]
         self.assertEqual(dispatch_input["type"], "boolean")
         self.assertEqual(dispatch_input["default"], "false")
 
-        expected_forwarding = (
-            "${{ github.event_name == 'workflow_dispatch' && inputs.use_self_hosted }}"
-        )
+        expected_forwarding = "${{ github.event_name == 'workflow_dispatch' && inputs.use_self_hosted }}"
         self.assertEqual(
             ci_workflow["jobs"]["build-windows"]["with"]["use_self_hosted"],
             expected_forwarding,
@@ -57,9 +53,7 @@ class ReleaseWorkflowSplitTest(unittest.TestCase):
                     self.assertEqual(eval(expression.strip(), {"__builtins__": {}}), expected)
 
         validation_workflow = load_workflow("validate-windows.yml")
-        validation_input = validation_workflow["on"]["workflow_dispatch"]["inputs"][
-            "use_self_hosted"
-        ]
+        validation_input = validation_workflow["on"]["workflow_dispatch"]["inputs"]["use_self_hosted"]
         self.assertEqual(validation_input["default"], "false")
         self.assertEqual(
             validation_workflow["jobs"]["windows"]["with"]["use_self_hosted"],
@@ -72,9 +66,7 @@ class ReleaseWorkflowSplitTest(unittest.TestCase):
         )
         for workflow_name, job_name, hosted_runner, self_hosted_label in runner_cases:
             workflow = load_workflow(workflow_name)
-            self_hosted_input = workflow["on"]["workflow_call"]["inputs"][
-                "use_self_hosted"
-            ]
+            self_hosted_input = workflow["on"]["workflow_call"]["inputs"]["use_self_hosted"]
             self.assertEqual(self_hosted_input["type"], "boolean")
             self.assertEqual(self_hosted_input["default"], "false")
             runner_expression = workflow["jobs"][job_name]["runs-on"]
@@ -83,30 +75,31 @@ class ReleaseWorkflowSplitTest(unittest.TestCase):
             self.assertIn(self_hosted_label, runner_expression)
 
     def test_package_compilers_have_bounded_parallelism(self) -> None:
-        for workflow_name in ('ci-windows.yml', 'ci-archlinux.yml'):
+        for workflow_name in ("ci-windows.yml", "ci-archlinux.yml"):
             workflow = load_workflow(workflow_name)
-            if workflow_name == 'ci-archlinux.yml':
-                build = workflow['jobs']['build_archlinux']
-                self.assertNotIn('CMAKE_BUILD_PARALLEL_LEVEL', build.get('env', {}))
-                self.assertNotIn('--cpus', build['container'].get('options', ''))
-                self.assertNotIn('--memory', build['container'].get('options', ''))
+            if workflow_name == "ci-archlinux.yml":
+                build = workflow["jobs"]["build_archlinux"]
+                self.assertNotIn("CMAKE_BUILD_PARALLEL_LEVEL", build.get("env", {}))
+                self.assertNotIn("--cpus", build["container"].get("options", ""))
+                self.assertNotIn("--memory", build["container"].get("options", ""))
             else:
-                build = next(job for job in workflow['jobs'].values()
-                             if 'CMAKE_BUILD_PARALLEL_LEVEL' in job.get('env', {}))
-                self.assertEqual(build['env']['CMAKE_BUILD_PARALLEL_LEVEL'], '6')
-            scripts = '\n'.join(step.get('run', '') for step in build['steps'])
-            self.assertNotIn('$(nproc)', scripts)
-            if workflow_name == 'ci-archlinux.yml':
-                detector = next(step for step in build['steps'] if step.get('name') == 'Detect actual build budget')
-                self.assertIn('python3 scripts/linux-build-budget.py', detector['run'])
-                self.assertIn('test_linux_build_budget.py', detector['run'])
-                self.assertIn('LTOFLAGS="-flto=1"', detector['run'])
-                package = next(step for step in build['steps'] if step.get('name') == 'Build PKGBUILD')
-                self.assertIn('CMAKE_BUILD_PARALLEL_LEVEL="${CMAKE_BUILD_PARALLEL_LEVEL}"', package['run'])
-                linux_script = (ROOT / 'scripts' / 'linux_build.sh').read_text(encoding='utf-8')
+                build = next(
+                    job for job in workflow["jobs"].values() if "CMAKE_BUILD_PARALLEL_LEVEL" in job.get("env", {})
+                )
+                self.assertEqual(build["env"]["CMAKE_BUILD_PARALLEL_LEVEL"], "6")
+            scripts = "\n".join(step.get("run", "") for step in build["steps"])
+            self.assertNotIn("$(nproc)", scripts)
+            if workflow_name == "ci-archlinux.yml":
+                detector = next(step for step in build["steps"] if step.get("name") == "Detect actual build budget")
+                self.assertIn("python3 scripts/linux-build-budget.py", detector["run"])
+                self.assertIn("test_linux_build_budget.py", detector["run"])
+                self.assertIn('LTOFLAGS="-flto=1"', detector["run"])
+                package = next(step for step in build["steps"] if step.get("name") == "Build PKGBUILD")
+                self.assertIn('CMAKE_BUILD_PARALLEL_LEVEL="${CMAKE_BUILD_PARALLEL_LEVEL}"', package["run"])
+                linux_script = (ROOT / "scripts" / "linux_build.sh").read_text(encoding="utf-8")
                 self.assertIn('ninja -C "build" -j"${num_processors}"', linux_script)
             else:
-                commands = [line for line in scripts.splitlines() if 'cmake --build ' in line]
+                commands = [line for line in scripts.splitlines() if "cmake --build " in line]
                 self.assertEqual(len(commands), 3)
                 for command in commands:
                     self.assertIn('--parallel "$CMAKE_BUILD_PARALLEL_LEVEL"', command)
@@ -116,9 +109,7 @@ class ReleaseWorkflowSplitTest(unittest.TestCase):
         jobs = workflow["jobs"]
         build_inputs = jobs["build-windows"]["with"]
         awaiting_signing = jobs["awaiting-signing"]
-        workflow_text = (ROOT / ".github" / "workflows" / "ci.yml").read_text(
-            encoding="utf-8"
-        )
+        workflow_text = (ROOT / ".github" / "workflows" / "ci.yml").read_text(encoding="utf-8")
 
         self.assertNotIn("release", jobs)
         self.assertIn("build-archlinux", jobs)
@@ -149,7 +140,7 @@ class ReleaseWorkflowSplitTest(unittest.TestCase):
         )
         self.assertNotIn("vibe-test", workflow_text)
         self.assertNotIn("Linux branch candidate:", workflow_text)
-        self.assertIn("should_release=\"false\"", workflow_text)
+        self.assertIn('should_release="false"', workflow_text)
         self.assertNotIn("def canonical_release_tag", workflow_text)
 
     def test_ci_stops_before_consumer_setup_for_validation_and_tag_builds(self) -> None:
@@ -186,8 +177,11 @@ class ReleaseWorkflowSplitTest(unittest.TestCase):
 
     def test_final_windows_retention_honors_validation_without_shortening_releases(self) -> None:
         windows = load_workflow("ci-windows.yml")
-        uploads = [step for step in windows["jobs"]["finalize_windows"]["steps"]
-                   if step.get("uses", "").startswith("actions/upload-artifact@")]
+        uploads = [
+            step
+            for step in windows["jobs"]["finalize_windows"]["steps"]
+            if step.get("uses", "").startswith("actions/upload-artifact@")
+        ]
         self.assertEqual({step["with"]["name"] for step in uploads}, {"release-provenance", "build-Windows"})
         default_days = int(windows["on"]["workflow_call"]["inputs"]["release_artifact_retention_days"]["default"])
         caller = load_workflow("ci.yml")["jobs"]["build-windows"]["with"]["release_artifact_retention_days"]
@@ -202,8 +196,12 @@ class ReleaseWorkflowSplitTest(unittest.TestCase):
                     expression = expression.replace("inputs.release_artifact_retention_days", str(days))
                     actual = eval(expression.replace("&&", "and").replace("||", "or").strip(), {"__builtins__": {}})
                     self.assertEqual(actual, expected_days)
-        cases = (("", default_days, 1), ("", 14, 14),
-                 ("2.0.2-nightly.d20261022.aaaaaaaaaaaa", 7, 90), ("2.0.2", default_days, 90))
+        cases = (
+            ("", default_days, 1),
+            ("", 14, 14),
+            ("2.0.2-nightly.d20261022.aaaaaaaaaaaa", 7, 90),
+            ("2.0.2", default_days, 90),
+        )
         for tag, days, expected in cases:
             for upload in uploads:
                 with self.subTest(tag=tag, days=days, artifact=upload["with"]["name"]):
@@ -247,8 +245,11 @@ class ReleaseWorkflowSplitTest(unittest.TestCase):
         steps = workflow["jobs"]["release-candidate"]["steps"]
         step = next(step for step in steps if step.get("id") == "release-candidate")
         script = step["run"].split("python <<'PY'\n", 1)[1].rsplit("\nPY", 1)[0]
-        portable_steps = [step for step in load_workflow("ci-windows.yml")["jobs"]["build_windows"]["steps"]
-                          if step.get("name", "").endswith("Windows portable ZIP (CI only)")]
+        portable_steps = [
+            step
+            for step in load_workflow("ci-windows.yml")["jobs"]["build_windows"]["steps"]
+            if step.get("name", "").endswith("Windows portable ZIP (CI only)")
+        ]
         self.assertEqual(len(portable_steps), 2)
         fallback = re.fullmatch(
             r"\$\{\{ needs\.release-candidate\.outputs\.release_version \|\| '([^']+)' \}\}",
@@ -265,7 +266,7 @@ class ReleaseWorkflowSplitTest(unittest.TestCase):
                 f'include("{(ROOT / "cmake" / "prep" / "build_version.cmake").as_posix()}")\n'
                 'if(NOT PROJECT_VERSION_NUMERIC STREQUAL "2.0.0")\n'
                 '  message(FATAL_ERROR "PR validation numeric version changed")\n'
-                'endif()\n',
+                "endif()\n",
                 encoding="utf-8",
             )
             subprocess.run(
@@ -285,9 +286,12 @@ class ReleaseWorkflowSplitTest(unittest.TestCase):
                     "GITHUB_REPOSITORY": "Nonary/test",
                     "GITHUB_OUTPUT": str(output),
                 }
-                with patch.dict(os.environ, environment, clear=True), patch(
-                    "subprocess.run", side_effect=AssertionError("nonrelease selection invoked a command")
-                ), patch("sys.stdout", new=io.StringIO()), self.assertRaises(SystemExit) as stopped:
+                with (
+                    patch.dict(os.environ, environment, clear=True),
+                    patch("subprocess.run", side_effect=AssertionError("nonrelease selection invoked a command")),
+                    patch("sys.stdout", new=io.StringIO()),
+                    self.assertRaises(SystemExit) as stopped,
+                ):
                     exec(compile(script, "ci-release-selection", "exec"), {})
                 self.assertEqual(stopped.exception.code, 0)
                 outputs = dict(line.split("=", 1) for line in output.read_text().splitlines())
@@ -297,9 +301,13 @@ class ReleaseWorkflowSplitTest(unittest.TestCase):
                 if event == "pull_request":
                     for portable in portable_steps:
                         expression = portable["if"].replace("github.event_name", repr(event))
-                        expression = expression.replace("inputs.release_version", repr(outputs["release_version"] or fallback))
+                        expression = expression.replace(
+                            "inputs.release_version", repr(outputs["release_version"] or fallback)
+                        )
                         expression = expression.replace("!startsWith", "not startsWith").replace("&&", "and")
-                        self.assertFalse(eval(expression, {"__builtins__": {}, "startsWith": lambda a, b: a.startswith(b)}))
+                        self.assertFalse(
+                            eval(expression, {"__builtins__": {}, "startsWith": lambda a, b: a.startswith(b)})
+                        )
         for portable in portable_steps:
             for event, version, expected in (
                 ("pull_request", "2.0.0", False),
@@ -315,7 +323,9 @@ class ReleaseWorkflowSplitTest(unittest.TestCase):
                     expression = portable["if"].replace("github.event_name", repr(event))
                     expression = expression.replace("inputs.release_version", repr(version))
                     expression = expression.replace("!startsWith", "not startsWith").replace("&&", "and")
-                    self.assertEqual(eval(expression, {"__builtins__": {}, "startsWith": lambda a, b: a.startswith(b)}), expected)
+                    self.assertEqual(
+                        eval(expression, {"__builtins__": {}, "startsWith": lambda a, b: a.startswith(b)}), expected
+                    )
 
     def test_package_builds_wait_for_tag_push(self) -> None:
         jobs = load_workflow("ci.yml")["jobs"]
@@ -354,7 +364,8 @@ class ReleaseWorkflowSplitTest(unittest.TestCase):
         for tests, fail_gate in (("ON", "false"), ("ON", "true"), ("OFF", "false")):
             with self.subTest(tests=tests, fail_gate=fail_gate), tempfile.TemporaryDirectory() as temporary:
                 stage = Path(temporary)
-                script = r"""set -e
+                script = (
+                    r"""set -e
 python3() {
   [[ "$*" == *"scripts/build-linux-component-tests.py build" ]] || return 1
   echo interface >> calls
@@ -375,12 +386,23 @@ _gcc_env_suffix=-14
 _use_cuda=true
 pkgname=fixture
 srcdir="$PWD"
-""" + build_function + "\nbuild\n"
+"""
+                    + build_function
+                    + "\nbuild\n"
+                )
                 environment = os.environ.copy()
-                environment.update(_build_tests=tests, FAIL_GATE=fail_gate, MAKEFLAGS="-j4", CMAKE_BUILD_PARALLEL_LEVEL="4")
-                result = subprocess.run([bash, "-c", script], cwd=stage, env=environment, capture_output=True, text=True)
+                environment.update(
+                    _build_tests=tests, FAIL_GATE=fail_gate, MAKEFLAGS="-j4", CMAKE_BUILD_PARALLEL_LEVEL="4"
+                )
+                result = subprocess.run(
+                    [bash, "-c", script], cwd=stage, env=environment, capture_output=True, text=True
+                )
                 calls = (stage / "calls").read_text(encoding="utf-8").splitlines()
-                expected = ["configure", "interface"] if fail_gate == "true" else (["configure", "interface", "full"] if tests == "ON" else ["configure", "full"])
+                expected = (
+                    ["configure", "interface"]
+                    if fail_gate == "true"
+                    else (["configure", "interface", "full"] if tests == "ON" else ["configure", "full"])
+                )
                 self.assertEqual(calls, expected, result.stdout + result.stderr)
                 self.assertEqual(result.returncode == 0, fail_gate == "false", result.stdout + result.stderr)
 
@@ -394,26 +416,37 @@ srcdir="$PWD"
         self.assertIn("package_options=(-si)", build.split("validation_tree=", 1)[0])
         self.assertIn('_validation_expected_tree="$validation_tree"', build)
         guard = steps["Verify failed-validation partial cache eligibility"]["if"]
-        for requirement in ("failure()", "inputs.validation_only", "workflow_dispatch", "github.event.repository.full_name == github.repository", "steps.build.outcome == 'failure'", "steps.toolchain.outputs.abi != ''"):
+        for requirement in (
+            "failure()",
+            "inputs.validation_only",
+            "workflow_dispatch",
+            "github.event.repository.full_name == github.repository",
+            "steps.build.outcome == 'failure'",
+            "steps.toolchain.outputs.abi != ''",
+        ):
             self.assertIn(requirement, guard)
         for name, output in (("Save checksum-verified CUDA installer", "cuda"), ("Save compiler cache", "compiler")):
             self.assertIn("success()", steps[name]["if"])
             self.assertIn("steps.partial-cache.outputs." + output + " == 'true'", steps[name]["if"])
-        cached_paths = "\n".join(steps[name]["with"]["path"] for name in ("Save checksum-verified CUDA installer", "Save compiler cache"))
+        cached_paths = "\n".join(
+            steps[name]["with"]["path"] for name in ("Save checksum-verified CUDA installer", "Save compiler cache")
+        )
         self.assertNotIn("src/build", cached_paths)
         self.assertNotIn("pkg.tar", cached_paths)
 
     def test_arch_dependency_setup_honors_installed_pinned_compiler(self) -> None:
         workflow = load_workflow("ci-archlinux.yml")
         job = workflow["jobs"]["build_archlinux"]
-        script = next(step["run"] for step in job["steps"] if step["name"] == "Install exact package build dependencies")
+        script = next(
+            step["run"] for step in job["steps"] if step["name"] == "Install exact package build dependencies"
+        )
         bash = r"C:\Program Files\Git\bin\bash.exe" if os.name == "nt" else "bash"
         for scenario in ("ok", "wrong_compiler", "install_failure", "unsatisfied"):
             with self.subTest(scenario=scenario), tempfile.TemporaryDirectory() as directory:
                 stage = Path(directory)
                 (stage / "pkg").mkdir()
                 (stage / "pkg/PKGBUILD").write_text("depends=('installed>=2' 'missing>=1')\nmakedepends=('gcc14')\n")
-                (stage / "pacman").write_text('''#!/bin/bash
+                (stage / "pacman").write_text("""#!/bin/bash
 case "$1" in
   -Q)
     version=$GCC14_ARCHIVE_VERSION
@@ -432,10 +465,18 @@ case "$1" in
     touch synchronized;;
   *) exit 98;;
 esac
-''')
+""")
                 subprocess.run([bash, "-c", "chmod +x pacman"], cwd=stage, check=True)
-                environment = dict(os.environ, GCC14_ARCHIVE_VERSION=job["env"]["GCC14_ARCHIVE_VERSION"], MOCK_SCENARIO=scenario)
-                result = subprocess.run([bash, "-c", 'export PATH="$PWD:$PATH"; ' + script], cwd=stage, env=environment, capture_output=True, text=True)
+                environment = dict(
+                    os.environ, GCC14_ARCHIVE_VERSION=job["env"]["GCC14_ARCHIVE_VERSION"], MOCK_SCENARIO=scenario
+                )
+                result = subprocess.run(
+                    [bash, "-c", 'export PATH="$PWD:$PATH"; ' + script],
+                    cwd=stage,
+                    env=environment,
+                    capture_output=True,
+                    text=True,
+                )
                 if scenario == "ok":
                     self.assertEqual(result.returncode, 0, result.stderr)
                     operations = (stage / "operations").read_text().splitlines()
@@ -503,7 +544,7 @@ esac
         end = drm.index("exit 0", guard)
         for operation in ("openssl req", "dkms add", "dkms build", "dkms install"):
             self.assertGreater(drm.index(operation), end)
-        self.assertIn('package_options=(-s --holdver)', steps["Build PKGBUILD"]["run"])
+        self.assertIn("package_options=(-s --holdver)", steps["Build PKGBUILD"]["run"])
         self.assertIn('if [[ "$VALIDATION_ONLY" == "true" ]]', steps["Build PKGBUILD"]["run"])
         recipe = (ROOT / "packaging/linux/Arch/PKGBUILD").read_text()
         self.assertIn("--no-tests=error", recipe)
@@ -526,13 +567,12 @@ esac
         )
 
         checkout = next(
-            step
-            for step in arch_workflow["jobs"]["build_archlinux"]["steps"]
-            if step["name"] == "Checkout"
+            step for step in arch_workflow["jobs"]["build_archlinux"]["steps"] if step["name"] == "Checkout"
         )
         self.assertEqual(checkout["with"]["submodules"], "false")
         drm_checkout = next(
-            step for step in arch_workflow["jobs"]["build_archlinux"]["steps"]
+            step
+            for step in arch_workflow["jobs"]["build_archlinux"]["steps"]
             if step["name"] == "Checkout packaging driver sources"
         )
         self.assertEqual(
@@ -556,14 +596,10 @@ esac
         self.assertIn("submodule update --recursive --init --depth 1", recipe)
         self.assertEqual(checkout["with"]["ref"], "${{ inputs.release_commit }}")
 
-        arch_text = (ROOT / ".github" / "workflows" / "ci-archlinux.yml").read_text(
-            encoding="utf-8"
-        )
+        arch_text = (ROOT / ".github" / "workflows" / "ci-archlinux.yml").read_text(encoding="utf-8")
         self.assertIn('find "/usr/lib/modules/${kernel_release}"', arch_text)
         self.assertNotIn('modinfo -k "${kernel_release}" -n vibeshine_drm', arch_text)
-        self.assertIn(
-            'write_drm_version_header "${module_build_dir}" "0.0.0"', arch_text
-        )
+        self.assertIn('write_drm_version_header "${module_build_dir}" "0.0.0"', arch_text)
         self.assertIn(
             'write_drm_version_header "${dkms_source}" "${dkms_ci_version}"',
             arch_text,
@@ -574,22 +610,16 @@ esac
         self.assertIn("makedepends = npm", arch_text)
         self.assertIn("makedepends = ninja", arch_text)
 
-        pkgbuild_text = (ROOT / "packaging" / "linux" / "Arch" / "PKGBUILD").read_text(
-            encoding="utf-8"
-        )
+        pkgbuild_text = (ROOT / "packaging" / "linux" / "Arch" / "PKGBUILD").read_text(encoding="utf-8")
         self.assertIn("-G Ninja", pkgbuild_text)
 
-        glad_text = (ROOT / "cmake" / "dependencies" / "glad.cmake").read_text(
-            encoding="utf-8"
-        )
+        glad_text = (ROOT / "cmake" / "dependencies" / "glad.cmake").read_text(encoding="utf-8")
         self.assertIn('COMMAND "${Python_EXECUTABLE}" -c "import jinja2"', glad_text)
         self.assertNotIn("import pkg_resources", glad_text)
 
         resolver = release_workflow["jobs"]["resolve_release"]
         self.assertIn("arch_artifact_id", resolver["outputs"])
-        release_text = (ROOT / ".github" / "workflows" / "sign-release.yml").read_text(
-            encoding="utf-8"
-        )
+        release_text = (ROOT / ".github" / "workflows" / "sign-release.yml").read_text(encoding="utf-8")
         self.assertIn('"build-Archlinux"', release_text)
         self.assertIn(".assets[$name] = $hash", release_text)
         release_steps = release_workflow["jobs"]["release"]["steps"]
@@ -610,9 +640,7 @@ esac
             "sudo pacman -U ./${package_name}",
             release_text,
         )
-        self.assertIn(
-            "Managed virtual displays require Linux 6.16 or newer.", release_text
-        )
+        self.assertIn("Managed virtual displays require Linux 6.16 or newer.", release_text)
         self.assertIn(
             "https://github.com/${GITHUB_REPOSITORY}/blob/${TAG_NAME}/docs/linux/install.md",
             release_text,
@@ -624,12 +652,13 @@ esac
         self.assertIn("publish", publish_arch_workflow["jobs"])
         self.assertIn("workflow_dispatch", publish_arch_workflow["on"])
 
-        getting_started = (ROOT / "docs" / "getting_started.md").read_text(
-            encoding="utf-8"
-        )
+        getting_started = (ROOT / "docs" / "getting_started.md").read_text(encoding="utf-8")
         self.assertNotIn("vibepollo.pkg.tar.gz", getting_started)
         self.assertIn("vibepollo-*.pkg.tar.zst", getting_started)
-        self.assertIn("installs the kernel headers for your running kernel", (ROOT / "docs" / "linux" / "install.md").read_text(encoding="utf-8"))
+        self.assertIn(
+            "installs the kernel headers for your running kernel",
+            (ROOT / "docs" / "linux" / "install.md").read_text(encoding="utf-8"),
+        )
 
     def test_prerelease_notes_do_not_claim_to_cover_stable_releases(self) -> None:
         with tempfile.TemporaryDirectory() as temporary_dir:
@@ -655,9 +684,7 @@ esac
             )
             rendered = output.read_text(encoding="utf-8")
 
-        self.assertIn(
-            "These release notes cover the 1.19.0-beta.3 prerelease.", rendered
-        )
+        self.assertIn("These release notes cover the 1.19.0-beta.3 prerelease.", rendered)
         self.assertNotIn("stable 1.19.0 releases", rendered)
 
     def test_manual_workflow_auto_resolves_an_exact_valid_build(self) -> None:
@@ -665,9 +692,7 @@ esac
         jobs = workflow["jobs"]
         signing_inputs = jobs["build-windows"]["with"]
         dispatch_inputs = workflow["on"]["workflow_dispatch"]["inputs"]
-        workflow_text = (ROOT / ".github" / "workflows" / "sign-release.yml").read_text(
-            encoding="utf-8"
-        )
+        workflow_text = (ROOT / ".github" / "workflows" / "sign-release.yml").read_text(encoding="utf-8")
 
         self.assertIn("workflow_dispatch", workflow["on"])
         self.assertEqual(dispatch_inputs["build_run_id"]["required"], "false")
@@ -723,16 +748,12 @@ esac
             "needs.resolve_release.outputs.signed_run_id == ''",
         )
         self.assertIn("reuse-windows", jobs)
-        reuse_steps = {
-            step["name"]: step for step in jobs["reuse-windows"]["steps"]
-        }
+        reuse_steps = {step["name"]: step for step in jobs["reuse-windows"]["steps"]}
         self.assertEqual(
             reuse_steps["Download finalized signed artifacts"]["with"]["run-id"],
             "${{ needs.resolve_release.outputs.signed_run_id }}",
         )
-        reuse_verification = reuse_steps[
-            "Verify reused signed artifacts and provenance"
-        ]["run"]
+        reuse_verification = reuse_steps["Verify reused signed artifacts and provenance"]["run"]
         self.assertIn("Get-AuthenticodeSignature", reuse_verification)
         self.assertIn("$signature.Status -ne 'Valid'", reuse_verification)
         self.assertIn("Provenance hash mismatch", reuse_verification)
@@ -747,9 +768,7 @@ esac
         self.assertIn("arch_package_version=${arch_package_version//+/.}", workflow_text)
 
         release_steps = jobs["release"]["steps"]
-        self.assertFalse(
-            any(step["name"] == "Close fixed issues for release" for step in release_steps)
-        )
+        self.assertFalse(any(step["name"] == "Close fixed issues for release" for step in release_steps))
         self.assertNotIn("state=closed", workflow_text)
         self.assertIn('--argjson draft "${RELEASE_DRAFT}"', workflow_text)
         self.assertIn('if [[ "${RELEASE_DRAFT}" == "true" ]]', workflow_text)
@@ -779,19 +798,27 @@ esac
         symbols = publish_steps["Retain exact-build Windows symbols"]
         self.assertEqual(symbols["with"]["retention-days"], "90")
         self.assertEqual(symbols["with"]["name"], "nightly-windows-symbols")
-        self.assertEqual(publish_steps["Download exact-build Windows symbols from this run"]["with"]["name"], "windows-symbols-Windows")
-        self.assertIn('test -s "symbol-assets/$symbol_pack"',
-                      publish_steps["Verify exact-build Windows symbols"]["run"])
-        self.assertIn('VibepolloSymbols-${DAILY_VERSION}-windows-x64.7z',
-                      publish_steps["Verify exact-build Windows symbols"]["run"])
+        self.assertEqual(
+            publish_steps["Download exact-build Windows symbols from this run"]["with"]["name"],
+            "windows-symbols-Windows",
+        )
+        self.assertIn(
+            'test -s "symbol-assets/$symbol_pack"', publish_steps["Verify exact-build Windows symbols"]["run"]
+        )
+        self.assertIn(
+            "VibepolloSymbols-${DAILY_VERSION}-windows-x64.7z",
+            publish_steps["Verify exact-build Windows symbols"]["run"],
+        )
         self.assertLess(
             list(publish_steps).index("Verify exact-build Windows symbols"),
             list(publish_steps).index("Verify finalized provenance, identity and complete asset set"),
         )
         windows = load_workflow("ci-windows.yml")
         finalize_steps = {step["name"]: step for step in windows["jobs"]["finalize_windows"]["steps"] if "name" in step}
-        self.assertEqual(finalize_steps["Include symbols in build artifact"]["if"],
-                         "inputs.upload_symbols_artifact && !inputs.daily_unsigned")
+        self.assertEqual(
+            finalize_steps["Include symbols in build artifact"]["if"],
+            "inputs.upload_symbols_artifact && !inputs.daily_unsigned",
+        )
         publish_script = "\n".join(step.get("run", "") for step in publish["steps"])
         self.assertIn('event_type:"daily-release-published"', publish_script)
 
@@ -818,26 +845,16 @@ esac
         self.assertIn("resolve_source_artifacts", jobs)
         self.assertIn("release_artifacts", jobs)
         self.assertIn("inputs.build_only == false", jobs["sign_windows_msi"]["if"])
-        signing_steps = {
-            step["name"]: step for step in jobs["sign_windows_msi"]["steps"]
-        }
-        deferred_download = signing_steps[
-            "Download deferred unsigned MSI for SignPath"
-        ]
+        signing_steps = {step["name"]: step for step in jobs["sign_windows_msi"]["steps"]}
+        deferred_download = signing_steps["Download deferred unsigned MSI for SignPath"]
         self.assertEqual(
             deferred_download["with"]["artifact-ids"],
             "${{ needs.release_artifacts.outputs.unsigned_msi_artifact_id }}",
         )
-        deferred_upload = signing_steps[
-            "Re-upload deferred unsigned MSI for SignPath"
-        ]
-        self.assertEqual(
-            deferred_upload["if"], "inputs.artifact_source_run_id != ''"
-        )
+        deferred_upload = signing_steps["Re-upload deferred unsigned MSI for SignPath"]
+        self.assertEqual(deferred_upload["if"], "inputs.artifact_source_run_id != ''")
         self.assertEqual(deferred_upload["with"]["archive"], "false")
-        submit_signing = signing_steps[
-            "Submit and wait for SignPath MSI signing request"
-        ]
+        submit_signing = signing_steps["Submit and wait for SignPath MSI signing request"]
         self.assertEqual(
             submit_signing["with"]["github-artifact-id"],
             "${{ steps.select-signpath-msi-artifact.outputs.artifact_id }}",
@@ -873,9 +890,7 @@ esac
     def test_signing_waits_at_five_second_intervals_for_ten_minutes(self) -> None:
         workflow = load_workflow("ci-windows.yml")
         inputs = workflow["on"]["workflow_call"]["inputs"]
-        polling_action_path = (
-            ROOT / ".github" / "actions" / "signpath-submit-and-wait" / "action.yml"
-        )
+        polling_action_path = ROOT / ".github" / "actions" / "signpath-submit-and-wait" / "action.yml"
 
         self.assertEqual(
             inputs["signpath_wait_for_completion_timeout_in_seconds"]["default"],
@@ -892,9 +907,7 @@ esac
 class WindowsWorkflowBehaviorTest(unittest.TestCase):
     def test_release_build_uses_shallow_cached_dependencies(self) -> None:
         workflow = load_workflow("ci-windows.yml")
-        workflow_text = (ROOT / ".github" / "workflows" / "ci-windows.yml").read_text(
-            encoding="utf-8"
-        )
+        workflow_text = (ROOT / ".github" / "workflows" / "ci-windows.yml").read_text(encoding="utf-8")
         build_steps = workflow["jobs"]["build_windows"]["steps"]
         package_steps = workflow["jobs"]["package_windows"]["steps"]
 
@@ -916,9 +929,7 @@ class WindowsWorkflowBehaviorTest(unittest.TestCase):
             "Update Windows dependencies",
             {step["name"] for step in build_steps},
         )
-        setup = next(
-            step for step in build_steps if step["name"] == "Setup Dependencies Windows"
-        )
+        setup = next(step for step in build_steps if step["name"] == "Setup Dependencies Windows")
         self.assertEqual(setup["with"]["cache"], "true")
         install = setup["with"]["install"]
         packages = (
@@ -958,26 +969,20 @@ class WindowsWorkflowBehaviorTest(unittest.TestCase):
             "-DBUILD_TESTS=${{ inputs.build_tests && 'ON' || 'OFF' }}",
             workflow_text,
         )
-        options_text = (ROOT / "cmake" / "prep" / "options.cmake").read_text(
-            encoding="utf-8"
-        )
+        options_text = (ROOT / "cmake" / "prep" / "options.cmake").read_text(encoding="utf-8")
         self.assertIn('option(BUILD_TESTS "Build unit tests." ON)', options_text)
         self.assertNotIn("set(BUILD_TESTS", options_text)
 
 
 class WindowsWorkflowEfficiencyTest(unittest.TestCase):
     def test_web_dependency_install_does_not_invalidate_cmake_globs(self) -> None:
-        web_targets = (ROOT / "cmake" / "targets" / "web.cmake").read_text(
-            encoding="utf-8"
-        )
+        web_targets = (ROOT / "cmake" / "targets" / "web.cmake").read_text(encoding="utf-8")
 
         self.assertNotRegex(web_targets, r"(?m)^\s*CONFIGURE_DEPENDS\s*$")
         self.assertEqual(web_targets.count("--prefer-offline"), 2)
 
     def test_explicit_build_version_does_not_require_branch_context(self) -> None:
-        version_script = (ROOT / "cmake" / "prep" / "build_version.cmake").read_text(
-            encoding="utf-8"
-        )
+        version_script = (ROOT / "cmake" / "prep" / "build_version.cmake").read_text(encoding="utf-8")
 
         self.assertIn(
             'if(DEFINED ENV{BUILD_VERSION} AND NOT "$ENV{BUILD_VERSION}" STREQUAL "")',
@@ -998,10 +1003,10 @@ class WindowsWorkflowEfficiencyTest(unittest.TestCase):
                 f'include("{(ROOT / "cmake" / "prep" / "build_version.cmake").as_posix()}")\n'
                 'if(NOT PROJECT_VERSION_FULL STREQUAL "1.19.0-beta.5")\n'
                 '  message(FATAL_ERROR "explicit cache version was not retained: ${PROJECT_VERSION_FULL}")\n'
-                'endif()\n'
+                "endif()\n"
                 'if(NOT PROJECT_VERSION_NUMERIC STREQUAL "1.19.0")\n'
                 '  message(FATAL_ERROR "numeric version was not split correctly: ${PROJECT_VERSION_NUMERIC}")\n'
-                'endif()\n',
+                "endif()\n",
                 encoding="utf-8",
             )
             environment = os.environ.copy()
@@ -1050,45 +1055,46 @@ class WindowsWorkflowEfficiencyTest(unittest.TestCase):
             self.assertIn("Version resolution produced 0.0.0", zero_version.stderr)
 
     def test_stable_respins_keep_the_stable_windows_version_ordinal(self) -> None:
-        wix_version = (ROOT / "cmake" / "packaging" / "windows_wix.cmake").read_text(
+        wix_version = (ROOT / "cmake" / "packaging" / "windows_wix.cmake").read_text(encoding="utf-8")
+        executable_version = (ROOT / "cmake" / "prep" / "emit_windows_versioninfo.cmake").read_text(encoding="utf-8")
+        bootstrapper = (ROOT / "packaging" / "windows" / "bootstrapper" / "VibeshineInstaller.cs").read_text(
             encoding="utf-8"
         )
-        executable_version = (
-            ROOT / "cmake" / "prep" / "emit_windows_versioninfo.cmake"
-        ).read_text(encoding="utf-8")
-        bootstrapper = (
-            ROOT / "packaging" / "windows" / "bootstrapper" / "VibeshineInstaller.cs"
-        ).read_text(encoding="utf-8")
 
         # Execute the production numeric transforms without configuring WiX or
         # generating a Windows binary on the audit host.
-        wix_numeric = "set(_RAW_VER" + wix_version.split("set(_RAW_VER", 1)[1].split(
-            "# Merge our custom actions", 1
-        )[0]
-        executable_functions = "function(_wv_int_or_zero" + executable_version.split(
-            "function(_wv_int_or_zero", 1
-        )[1].split("function(_wv_current_time", 1)[0]
+        wix_numeric = "set(_RAW_VER" + wix_version.split("set(_RAW_VER", 1)[1].split("# Merge our custom actions", 1)[0]
+        executable_functions = (
+            "function(_wv_int_or_zero"
+            + executable_version.split("function(_wv_int_or_zero", 1)[1].split("function(_wv_current_time", 1)[0]
+        )
         with tempfile.TemporaryDirectory() as temporary:
             probe = Path(temporary) / "version-ordinals.cmake"
             probe.write_text(
-                'set(PROJECT_VERSION_NUMERIC "2.0.1")\n' + wix_numeric +
-                executable_functions +
-                '_wv_encoded_build(1 "${PROJECT_VERSION_FULL}" encoded)\n'
+                'set(PROJECT_VERSION_NUMERIC "2.0.1")\n'
+                + wix_numeric
+                + executable_functions
+                + '_wv_encoded_build(1 "${PROJECT_VERSION_FULL}" encoded)\n'
                 'if(NOT CPACK_WIX_PRODUCT_VERSION STREQUAL "2.0.${EXPECTED_BUILD}.0" OR\n'
-                '   NOT encoded EQUAL EXPECTED_BUILD)\n'
+                "   NOT encoded EQUAL EXPECTED_BUILD)\n"
                 '  message(FATAL_ERROR "MSI/executable ordinal mismatch")\n'
-                'endif()\n', encoding="utf-8"
+                "endif()\n",
+                encoding="utf-8",
             )
             for version, encoded in (
-                ("2.0.1", 199), ("2.0.1-stable", 199),
-                ("2.0.1-stable.1", 199), ("2.0.1-stable.29", 199),
-                ("2.0.1-beta.29", 159), ("2.0.1-rc.29", 189),
+                ("2.0.1", 199),
+                ("2.0.1-stable", 199),
+                ("2.0.1-stable.1", 199),
+                ("2.0.1-stable.29", 199),
+                ("2.0.1-beta.29", 159),
+                ("2.0.1-rc.29", 189),
             ):
                 with self.subTest(version=version):
                     result = subprocess.run(
-                        ["cmake", f"-DPROJECT_VERSION_FULL={version}",
-                         f"-DEXPECTED_BUILD={encoded}", "-P", str(probe)],
-                        capture_output=True, text=True, check=False,
+                        ["cmake", f"-DPROJECT_VERSION_FULL={version}", f"-DEXPECTED_BUILD={encoded}", "-P", str(probe)],
+                        capture_output=True,
+                        text=True,
+                        check=False,
                     )
                     self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
 
@@ -1111,9 +1117,7 @@ class WindowsWorkflowEfficiencyTest(unittest.TestCase):
 
     def test_release_build_uses_shallow_cached_dependencies(self) -> None:
         workflow = load_workflow("ci-windows.yml")
-        workflow_text = (ROOT / ".github" / "workflows" / "ci-windows.yml").read_text(
-            encoding="utf-8"
-        )
+        workflow_text = (ROOT / ".github" / "workflows" / "ci-windows.yml").read_text(encoding="utf-8")
         build_steps = workflow["jobs"]["build_windows"]["steps"]
         package_steps = workflow["jobs"]["package_windows"]["steps"]
 
@@ -1135,9 +1139,7 @@ class WindowsWorkflowEfficiencyTest(unittest.TestCase):
             "Update Windows dependencies",
             {step["name"] for step in build_steps},
         )
-        setup = next(
-            step for step in build_steps if step["name"] == "Setup Dependencies Windows"
-        )
+        setup = next(step for step in build_steps if step["name"] == "Setup Dependencies Windows")
         self.assertEqual(setup["with"]["cache"], "true")
         install = setup["with"]["install"]
         packages = (
@@ -1174,12 +1176,14 @@ class WindowsWorkflowEfficiencyTest(unittest.TestCase):
             "-DBUILD_TESTS=${{ inputs.build_tests && 'ON' || 'OFF' }}",
             workflow_text,
         )
+
     def test_windows_steam_artwork_dependencies(self) -> None:
         workflow = load_workflow("ci-windows.yml")
         steps = workflow["jobs"]["build_windows"]["steps"]
         setup = next(step for step in steps if step["name"] == "Setup Dependencies Windows")
         for package in ("libjpeg-turbo", "libpng", "libwebp"):
             self.assertIn("mingw-w64-${{ matrix.toolchain }}-" + package, setup["with"]["install"])
+
 
 if __name__ == "__main__":
     unittest.main()

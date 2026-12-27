@@ -6,7 +6,7 @@
 namespace display_helper {
   // Layout mode-sets do not promise to preserve color state. Apply only known
   // saved states after the last layout change, then check the active devices.
-  template <typename Device, typename Snapshot>
+  template<typename Device, typename Snapshot>
   bool restore_snapshot_hdr_states(Device &device, const Snapshot &snapshot) {
     auto states = snapshot.m_hdr_states;
     std::set<std::string> ids;
@@ -36,7 +36,7 @@ namespace display_helper {
 
   // Topology must be ready before entering this stage. In particular, do not
   // save primary/origin changes after a rejected or substituted restore mode.
-  template <typename Device, typename Snapshot>
+  template<typename Device, typename Snapshot>
   bool restore_snapshot_settings(Device &device, const Snapshot &snapshot, bool restore_hdr = true) {
     if (!snapshot.m_modes.empty() && !device.setDisplayModesExactTemporary(snapshot.m_modes)) {
       return false;

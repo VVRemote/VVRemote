@@ -15,4 +15,4 @@ namespace vibe::host_daemon {
     bool set_bitrate(uint32_t kbps) noexcept;
     bool encode(const CapturedDesktopFrame &input, EncodedAccessUnit &output, int64_t pts, bool force_idr);
   };
-}
+}  // namespace vibe::host_daemon

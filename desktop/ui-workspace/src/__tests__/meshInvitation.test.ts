@@ -2,17 +2,20 @@ import { describe, expect, it, vi } from 'vitest';
 import { currentMesh, parseMeshInvite, withMesh, pairMeshInvitation } from '@/lib/meshInvitation';
 import { DEFAULT_EASYTIER_BOOTSTRAP_PEER as seed } from '@/generated/vspConstants';
 import { buildPairingQrCells } from '@/lib/qrMatrixSvg';
-import { type HostDiagnosticsSnapshot } from '@/lib/tauriBridge';
+import type { HostDiagnosticsSnapshot } from '@/lib/tauriBridge';
 import type { WorkbenchStore } from '@/store/workbenchTypes';
 
 const rpc = vi.hoisted(() => vi.fn());
 vi.mock('@/lib/tauriBridge', async (get) => ({
-  ...(await get<typeof import('@/lib/tauriBridge')>()), invokeDesktopCommand: rpc,
+  ...(await get<typeof import('@/lib/tauriBridge')>()),
+  invokeDesktopCommand: rpc,
 }));
 
 const plain = 'vsp://pair?host=192.168.1.2%3A48019&fp=' + 'a2'.repeat(32) + '&token=' + '3c'.repeat(16);
 const host = {
-  easytier_enabled: true, easytier_network_name: '家 office', easytier_network_secret: 'A+B &#=',
+  easytier_enabled: true,
+  easytier_network_name: '家 office',
+  easytier_network_secret: 'A+B &#=',
   easytier_peers: 'wss://test.invalid:4443, udp://mesh.invalid:11010',
 };
 const diagnostics = { easytier_running: true, easytier_local_ipv4: '10.144.8.5/24' } as HostDiagnosticsSnapshot;
@@ -47,35 +50,55 @@ describe('QR network invitations', () => {
   });
 
   it('rejects duplicated identities, partial imports and non-mesh destinations', () => {
-    for (const bad of [full + '&fp=bad', full + '&room=other', plain + '&secret=x',
-         full.replace('10.144.8.5','127.0.0.1'), full.replace('test.invalid','localhost')]) {
+    for (const bad of [full + '&fp=bad', full + '&room=other', plain + '&secret=x', full.replace('10.144.8.5', '127.0.0.1'), full.replace('test.invalid', 'localhost')]) {
       expect(() => parseMeshInvite(bad)).toThrow();
     }
   });
 
-  it.each([true, false])('only commits settings on verified pairing, ok=%s', async ok => {
+  it.each([true, false])('only commits settings on verified pairing, ok=%s', async (ok) => {
     const previous = { ...host, easytier_network_name: 'old' };
-    const state = { hostConfig: { ...previous }, dirtyConfigPatch: {},
-      commitScopedConfigPatch: async (patch: object) => { Object.assign(state.hostConfig, patch); },
+    const state = {
+      hostConfig: { ...previous },
+      dirtyConfigPatch: {},
+      commitScopedConfigPatch: async (patch: object) => {
+        Object.assign(state.hostConfig, patch);
+      },
     } as unknown as WorkbenchStore;
-    rpc.mockResolvedValueOnce({host_diagnostics: {easytier_peers: [{virtual_ipv4: '10.144.8.5'}]}});
-    const connect = vi.fn().mockResolvedValue({ok, message: ''});
+    rpc.mockResolvedValueOnce({ host_diagnostics: { easytier_peers: [{ virtual_ipv4: '10.144.8.5' }] } });
+    const connect = vi.fn().mockResolvedValue({ ok, message: '' });
     expect((await pairMeshInvitation(() => state, full, connect)).ok).toBe(ok);
     expect(connect).toHaveBeenCalledWith(parseMeshInvite(full)!.request);
     expect(state.hostConfig).toEqual(ok ? host : previous);
   });
 });
 
-it('imports only active addresses and never inherits a grant from a different room', async()=>{
-  const cfg = {...host,easytier_network_name:'old',easytier_enable_relay:true,easytier_p2p_only:false,
-    easytier_server_relay_rules:{'udp://mesh.invalid:11010':true},
-    easytier_saved_servers:[{uri:'udp://paused.invalid:11010',enabled:false,name:'inactive'}]};
-  expect(withMesh(plain,currentMesh(cfg,diagnostics))).not.toContain('paused.invalid');
-  const state = {hostConfig: cfg,dirtyConfigPatch:{},commitScopedConfigPatch: async (patch:object)=>{
-    Object.assign(cfg,patch);
-  }} as unknown as WorkbenchStore;
-  rpc.mockResolvedValueOnce({host_diagnostics:{easytier_peers:[{virtual_ipv4:'10.144.8.5'}]}});
-  expect((await pairMeshInvitation(()=>state,full,async()=>({ok:true,message:''}))).ok).toBe(true);
+it('imports only active addresses and never inherits a grant from a different room', async () => {
+  const cfg = {
+    ...host,
+    easytier_network_name: 'old',
+    easytier_enable_relay: true,
+    easytier_p2p_only: false,
+    easytier_server_relay_rules: { 'udp://mesh.invalid:11010': true },
+    easytier_saved_servers: [{ uri: 'udp://paused.invalid:11010', enabled: false, name: 'inactive' }],
+  };
+  expect(withMesh(plain, currentMesh(cfg, diagnostics))).not.toContain('paused.invalid');
+  const state = {
+    hostConfig: cfg,
+    dirtyConfigPatch: {},
+    commitScopedConfigPatch: async (patch: object) => {
+      Object.assign(cfg, patch);
+    },
+  } as unknown as WorkbenchStore;
+  rpc.mockResolvedValueOnce({ host_diagnostics: { easytier_peers: [{ virtual_ipv4: '10.144.8.5' }] } });
+  expect(
+    (
+      await pairMeshInvitation(
+        () => state,
+        full,
+        async () => ({ ok: true, message: '' }),
+      )
+    ).ok,
+  ).toBe(true);
   expect(cfg.easytier_server_relay_rules).toEqual({});
   expect(cfg.easytier_p2p_only).toBe(true);
   expect(cfg.easytier_enable_relay).toBe(false);

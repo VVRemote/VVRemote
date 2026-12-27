@@ -35,9 +35,9 @@
 #include <AclAPI.h>
 #include <combaseapi.h>
 #include <sddl.h>
-#include <winsock2.h>
 #include <Windows.h>
 #include <winrt/base.h>
+#include <winsock2.h>
 
 // local includes
 #include "misc_utils.h"
@@ -321,6 +321,7 @@ namespace platf::dxgi {
       return err == ERROR_FILE_NOT_FOUND || err == ERROR_PIPE_BUSY;
     }
   }  // namespace
+
   void NamedPipeFactory::set_client_data_access_only() {
     _client_data_access_only = true;
   }
@@ -339,26 +340,43 @@ namespace platf::dxgi {
 
   bool authorize_server_pipe_client(HANDLE server, HANDLE child_process) {
     HANDLE token = nullptr;
-    if (!OpenProcessToken(child_process, TOKEN_QUERY, &token)) return false;
-    auto close_token = util::fail_guard([&] { CloseHandle(token); });
+    if (!OpenProcessToken(child_process, TOKEN_QUERY, &token)) {
+      return false;
+    }
+    auto close_token = util::fail_guard([&] {
+      CloseHandle(token);
+    });
     DWORD size = 0;
     GetTokenInformation(token, TokenUser, nullptr, 0, &size);
-    if (!size || GetLastError() != ERROR_INSUFFICIENT_BUFFER) return false;
+    if (!size || GetLastError() != ERROR_INSUFFICIENT_BUFFER) {
+      return false;
+    }
     std::vector<std::byte> storage(size);
-    if (!GetTokenInformation(token, TokenUser, storage.data(), size, &size)) return false;
+    if (!GetTokenInformation(token, TokenUser, storage.data(), size, &size)) {
+      return false;
+    }
     auto user = reinterpret_cast<const TOKEN_USER *>(storage.data());
     LPWSTR sid_text = nullptr;
-    if (!ConvertSidToStringSidW(user->User.Sid, &sid_text)) return false;
-    auto free_sid = util::fail_guard([&] { LocalFree(sid_text); });
+    if (!ConvertSidToStringSidW(user->User.Sid, &sid_text)) {
+      return false;
+    }
+    auto free_sid = util::fail_guard([&] {
+      LocalFree(sid_text);
+    });
     const std::wstring sddl = pipe_security::client_access_sddl(sid_text);
     PSECURITY_DESCRIPTOR descriptor = nullptr;
-    if (!ConvertStringSecurityDescriptorToSecurityDescriptorW(sddl.c_str(), SDDL_REVISION_1, &descriptor, nullptr)) return false;
-    auto free_descriptor = util::fail_guard([&] { LocalFree(descriptor); });
+    if (!ConvertStringSecurityDescriptorToSecurityDescriptorW(sddl.c_str(), SDDL_REVISION_1, &descriptor, nullptr)) {
+      return false;
+    }
+    auto free_descriptor = util::fail_guard([&] {
+      LocalFree(descriptor);
+    });
     BOOL present = FALSE, defaulted = FALSE;
     PACL dacl = nullptr;
-    if (!GetSecurityDescriptorDacl(descriptor, &present, &dacl, &defaulted) || !present || !dacl) return false;
-    return SetSecurityInfo(server, SE_KERNEL_OBJECT, DACL_SECURITY_INFORMATION | PROTECTED_DACL_SECURITY_INFORMATION,
-                           nullptr, nullptr, dacl, nullptr) == ERROR_SUCCESS;
+    if (!GetSecurityDescriptorDacl(descriptor, &present, &dacl, &defaulted) || !present || !dacl) {
+      return false;
+    }
+    return SetSecurityInfo(server, SE_KERNEL_OBJECT, DACL_SECURITY_INFORMATION | PROTECTED_DACL_SECURITY_INFORMATION, nullptr, nullptr, dacl, nullptr) == ERROR_SUCCESS;
   }
 
   bool validate_server_pipe_handle(const HANDLE handle) {
@@ -386,22 +404,28 @@ namespace platf::dxgi {
           &duplicate,
           0,
           FALSE,
-          DUPLICATE_SAME_ACCESS)) {
+          DUPLICATE_SAME_ACCESS
+        )) {
       BOOST_LOG(error) << "Unable to duplicate preclaimed display-helper IPC handle, error=" << GetLastError();
       return nullptr;
     }
     return std::make_unique<WinPipe>(winrt::file_handle {duplicate}, true);
   }
 
-  std::unique_ptr<INamedPipe> accept_server_pipe_client(HANDLE server, DWORD expected_pid,
-    const std::function<bool()> &cancelled, std::chrono::steady_clock::time_point deadline) {
-    if (!expected_pid) return nullptr;
+  std::unique_ptr<INamedPipe> accept_server_pipe_client(HANDLE server, DWORD expected_pid, const std::function<bool()> &cancelled, std::chrono::steady_clock::time_point deadline) {
+    if (!expected_pid) {
+      return nullptr;
+    }
     while ((!cancelled || !cancelled()) && std::chrono::steady_clock::now() < deadline) {
       auto pipe = duplicate_server_pipe(server);
-      if (!pipe) return nullptr;
+      if (!pipe) {
+        return nullptr;
+      }
       const auto remaining = std::chrono::duration_cast<std::chrono::milliseconds>(deadline - std::chrono::steady_clock::now()).count();
       pipe->wait_for_client_connection(static_cast<int>(std::clamp<std::int64_t>(remaining, 1, 100)));
-      if (pipe->is_connected() && pipe->peer_process_id() == expected_pid) return pipe;
+      if (pipe->is_connected() && pipe->peer_process_id() == expected_pid) {
+        return pipe;
+      }
       pipe->disconnect();
     }
     return nullptr;
@@ -655,7 +679,9 @@ namespace platf::dxgi {
       return _inner && _inner->is_connected();
     }
 
-    std::optional<DWORD> peer_process_id() override { return _inner ? _inner->peer_process_id() : std::nullopt; }
+    std::optional<DWORD> peer_process_id() override {
+      return _inner ? _inner->peer_process_id() : std::nullopt;
+    }
 
   private:
     std::unique_ptr<INamedPipe> _inner;
@@ -721,7 +747,10 @@ namespace platf::dxgi {
       return control_ && control_->is_connected();
     }
 
-    std::optional<DWORD> peer_process_id() override { auto *pipe = active_pipe(); return pipe ? pipe->peer_process_id() : std::nullopt; }
+    std::optional<DWORD> peer_process_id() override {
+      auto *pipe = active_pipe();
+      return pipe ? pipe->peer_process_id() : std::nullopt;
+    }
 
   private:
     bool stop_requested() const {
@@ -1917,19 +1946,23 @@ namespace platf::dxgi {
 namespace platf::dxgi {
   std::optional<DWORD> WinPipe::peer_process_id() {
     ULONG pid = 0;
-    if (!_pipe || !(_is_server ? GetNamedPipeClientProcessId(_pipe.get(), &pid) :
-                               GetNamedPipeServerProcessId(_pipe.get(), &pid)) || pid == 0) return std::nullopt;
+    if (!_pipe || !(_is_server ? GetNamedPipeClientProcessId(_pipe.get(), &pid) : GetNamedPipeServerProcessId(_pipe.get(), &pid)) || pid == 0) {
+      return std::nullopt;
+    }
     return static_cast<DWORD>(pid);
   }
+
   std::optional<DWORD> FramedPipe::peer_process_id() {
     return _inner ? _inner->peer_process_id() : std::nullopt;
   }
+
   std::optional<DWORD> AsyncNamedPipe::peer_process_id() const {
     return _pipe ? _pipe->peer_process_id() : std::nullopt;
   }
+
   std::optional<DWORD> SelfHealingPipe::peer_process_id() {
     const auto inner = acquire_inner();
     return inner ? inner->peer_process_id() : std::nullopt;
   }
-}
+}  // namespace platf::dxgi
 #endif

@@ -4,25 +4,26 @@ Compile the actual associate_output body. Only the touchscreen enumeration and
 subprocess boundary are modeled; the real retry policy and environment lookup
 remain in use. --source-tree permits a red/green run against the unchanged tree.
 """
+
 import argparse
 import pathlib
 import subprocess
 import tempfile
 
 parser = argparse.ArgumentParser(description=__doc__)
-parser.add_argument('--source-tree', type=pathlib.Path,
-                    default=pathlib.Path(__file__).resolve().parents[4])
+parser.add_argument("--source-tree", type=pathlib.Path, default=pathlib.Path(__file__).resolve().parents[4])
 args = parser.parse_args()
 root = args.source_tree.resolve()
-source = (root / 'src/platform/linux/input/inputtino_touch.cpp').read_text()
-start = source.index('    void associate_output(const touch_port_t &port) {')
-brace = source.index('{', start)
+source = (root / "src/platform/linux/input/inputtino_touch.cpp").read_text()
+start = source.index("    void associate_output(const touch_port_t &port) {")
+brace = source.index("{", start)
 depth, end = 1, brace + 1
 while depth:
-    depth += (source[end] == '{') - (source[end] == '}')
+    depth += (source[end] == "{") - (source[end] == "}")
     end += 1
 method = source[start:end]
-program = r'''
+program = (
+    r"""
 #include "src/platform/linux/input/inputtino_touch_mapping.h"
 #include <cassert>
 #include <cstdlib>
@@ -74,7 +75,9 @@ struct worker_t {
   GSubprocess *active_process = nullptr;
   int released = 0;
   void release_contacts() { ++released; }
-''' + method + r'''
+"""
+    + method
+    + r"""
 };
 }
 
@@ -125,11 +128,12 @@ int main() {
   assert(empty_target.released == 0);
   std::cout << "Production native-touch mapping caller: machine-host/standalone/retry/output-change checks passed\n";
 }
-'''
-with tempfile.TemporaryDirectory(prefix='touch-mapping-environment-') as temporary:
+"""
+)
+with tempfile.TemporaryDirectory(prefix="touch-mapping-environment-") as temporary:
     directory = pathlib.Path(temporary)
-    cpp = directory / 'caller.cpp'
-    binary = directory / 'caller'
+    cpp = directory / "caller.cpp"
+    binary = directory / "caller"
     cpp.write_text(program)
-    subprocess.run(['c++', '-std=c++20', '-I', str(root), str(cpp), '-o', str(binary)], check=True)
+    subprocess.run(["c++", "-std=c++20", "-I", str(root), str(cpp), "-o", str(binary)], check=True)
     subprocess.run([str(binary)], check=True)

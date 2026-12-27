@@ -1,4 +1,5 @@
 """Shared source contracts. Run before dependency installation on a clean checkout."""
+
 from pathlib import Path
 import re
 
@@ -39,9 +40,67 @@ for p in (
     assert n < 1000, f"{p}: {n} lines (>= 1000)"
 
 pat_re = re.compile(r"github_pat_[A-Za-z0-9_]{20,}|ghp_[A-Za-z0-9]{20,}")
-for folder in ["desktop", ".github"]:
+pat_scan_exts = {
+    ".rs",
+    ".ts",
+    ".tsx",
+    ".js",
+    ".cjs",
+    ".mjs",
+    ".cpp",
+    ".cc",
+    ".c",
+    ".h",
+    ".hpp",
+    ".java",
+    ".kt",
+    ".xml",
+    ".gradle",
+    ".properties",
+    ".py",
+    ".sh",
+    ".ps1",
+    ".yml",
+    ".yaml",
+    ".json",
+    ".toml",
+    ".md",
+    ".txt",
+    ".cfg",
+    ".ini",
+    ".inc",
+    ".cmake",
+    ".swift",
+    ".strings",
+    ".plist",
+}
+pat_skip_dirs = {
+    ".git",
+    "node_modules",
+    "target",
+    "build",
+    "Build",
+    "dist",
+    ".gradle",
+    ".venv",
+    "venv",
+    "third-party",
+}
+pat_skip_files = {"Cargo.lock", "package-lock.json"}
+for folder in [
+    "desktop",
+    ".github",
+    "mobile/moonlight-android",
+    "server/Vibepollo",
+    "core/easytier-v2.7.2",
+    "docs",
+]:
     for p in (root / folder).rglob("*"):
-        if p.is_file() and p.suffix in {".rs", ".ts", ".tsx", ".cpp", ".h", ".yml", ".json", ".toml"}:
+        if any(part in pat_skip_dirs for part in p.parts):
+            continue
+        if not p.is_file() or p.name in pat_skip_files:
+            continue
+        if p.suffix.lower() in pat_scan_exts or p.name in {"CMakeLists.txt", "Dockerfile"}:
             assert not pat_re.search(p.read_text(encoding="utf-8", errors="ignore")), f"token in {p}"
 
 ts = (root / "desktop/ui-workspace/src/generated/vspConstants.ts").read_text(encoding="utf-8")
@@ -51,7 +110,9 @@ cpp_pol = (root / "server/Vibepollo/src/vsp_network_policy.h").read_text(encodin
 seed = (root / "core/easytier-v2.7.2/easytier-contrib/vv_mesh_seed.inc").read_text(encoding="utf-8").strip()
 assert re.fullmatch(r'"udp://[a-z0-9.-]+:11010"', seed), "Invalid VV Remote mesh seed"
 assert f"DEFAULT_EASYTIER_BOOTSTRAP_PEER = '{seed[1:-1]}' as const" in ts
-assert "vv_mesh_seed.inc" in cpp_pol and "vv_mesh_seed.inc" in (root / "mobile/moonlight-android/app/build.gradle").read_text(encoding="utf-8")
+assert "vv_mesh_seed.inc" in cpp_pol and "vv_mesh_seed.inc" in (
+    root / "mobile/moonlight-android/app/build.gradle"
+).read_text(encoding="utf-8")
 assert "DEFAULT_VSP_QUIC_PORT = 47999" in ts and "47999U" in cpp_pol
 assert "WEAK_NET_MIGRATION_PROBE_BYTES = 376" in ts and "376U" in cpp_pol
 assert "VSP_CONNECT_ERR_SECURITY_PIN_REJECTED = -403" in ts and "-403" in cpp_ffi
@@ -63,18 +124,32 @@ rust_dir = root / "core/easytier-v2.7.2/easytier-contrib/vibe-quic-core/src"
 java_dir = root / "mobile/moonlight-android/app/src/main/java/com/limelight/vibe"
 wire = (rust_dir / "protocol.rs").read_text(encoding="utf-8")
 android = (java_dir / "VibeProtocolConstants.java").read_text(encoding="utf-8")
+
+
 def wire_bits(src, prefix):
-    pairs = re.findall(r"\b" + prefix + r"((?:VIDEO_FLAG|PERM)_[A-Z_]+)(?:: u\d+)?\s*=\s*(0x[0-9A-Fa-f]+|1 << \d+)", src)
+    pairs = re.findall(
+        r"\b" + prefix + r"((?:VIDEO_FLAG|PERM)_[A-Z_]+)(?:: u\d+)?\s*=\s*(0x[0-9A-Fa-f]+|1 << \d+)", src
+    )
     return {k: 1 << int(v[5:]) if v.startswith("1 << ") else int(v, 16) for k, v in pairs}
+
+
 expected = wire_bits(wire, "")
 assert expected["PERM_RESERVED"] == 0x40 and "VSP_PERM_RESERVED = 0x40" in ts
 assert all(v != 0x40 for k, v in expected.items() if k.startswith("PERM_") and k != "PERM_RESERVED")
-assert len(expected) >= 16 and expected == wire_bits(cpp_ffi, "VSP_") == wire_bits(android, ""), "VSP video flags or permission bits differ"
+assert len(expected) >= 16 and expected == wire_bits(cpp_ffi, "VSP_") == wire_bits(android, ""), (
+    "VSP video flags or permission bits differ"
+)
+
+
 def formats(src):
     return dict(re.findall(r"\b((?:CODEC|CHROMA)_[A-Z0-9_]+)(?:: u32)?\s*=\s*(\d+);", src))
+
+
 codecs = formats((rust_dir / "media_caps.rs").read_text(encoding="utf-8"))
 android_codecs = formats((java_dir / "VibeMediaCapCatalog.java").read_text(encoding="utf-8"))
-assert len(android_codecs) >= 7 and android_codecs.items() <= codecs.items(), "Android codec or chroma IDs differ from Rust"
+assert len(android_codecs) >= 7 and android_codecs.items() <= codecs.items(), (
+    "Android codec or chroma IDs differ from Rust"
+)
 
 # HID button bits, legacy mouse packet indices and Win32 button IDs use different orders.
 native = root / "desktop/stage-worker/src"
@@ -82,15 +157,19 @@ bridge = (root / "server/Vibepollo/src/vsp_session_bridge.h").read_text(encoding
 mouse = (java_dir / "VibeMouseButtons.java").read_text(encoding="utf-8")
 packet = (java_dir.parent / "nvstream/input/MouseButtonPacket.java").read_text(encoding="utf-8")
 stage = (native / "stage_live_window.cpp").read_text(encoding="utf-8")
+
+
 def integer_array(src, label):
     match = re.search(label + r"\s*=?\s*\{([\d,\s]+)\}", src)
     assert match, f"{label} not found"
     return [int(v) for v in re.findall(r"\d+", match[1])]
+
+
 host_ids = integer_array(bridge, "kHidBitToHostMouseButton")
-packet_ids = {k:int(v,0) for k,v in re.findall(r"BUTTON_(\w+)\s*=\s*(0x[0-9a-fA-F]+|\d+)", packet)}
-android_masks = {k:int(v) for k,v in re.findall(r"public static final int (\w+)\s*=\s*(\d+)", mouse)}
+packet_ids = {k: int(v, 0) for k, v in re.findall(r"BUTTON_(\w+)\s*=\s*(0x[0-9a-fA-F]+|\d+)", packet)}
+android_masks = {k: int(v) for k, v in re.findall(r"public static final int (\w+)\s*=\s*(\d+)", mouse)}
 mapped = dict(re.findall(r"case MouseButtonPacket\.BUTTON_(\w+):\s*return (\w+);", mouse))
-sdl = {k:int(v) for k,v in re.findall(r"case SDL_BUTTON_(\w+):\s*return \(1U << (\d+)U\);", stage)}
+sdl = {k: int(v) for k, v in re.findall(r"case SDL_BUTTON_(\w+):\s*return \(1U << (\d+)U\);", stage)}
 for bit, button in enumerate(["LEFT", "RIGHT", "MIDDLE", "X1", "X2"]):
     assert host_ids[bit] == packet_ids[button] and sdl[button] == bit
     assert android_masks[mapped[button]] == 1 << bit, f"Incorrect HID bit for {button}"
@@ -134,12 +213,12 @@ confirm = hooks.split("Function VVContinueUpdate", 1)[1].split("FunctionEnd", 1)
 assert confirm.index("$VVInPlace == 1") < confirm.index("StrCpy $PassiveMode 1")
 pre = hooks.split("!macro NSIS_HOOK_PREINSTALL", 1)[1].split("!macroend", 1)[0]
 assert "Call VVDetectUpdate" in pre and "StrCpy $PassiveMode 0" in pre
-assert pre.index('begin $VVUpdatePid') < pre.index('!insertmacro VIBE_NOTIFY_UPGRADE') < pre.index('sc.exe stop')
-assert 'MB_DEFBUTTON2' in pre and '/SD IDNO' in pre and 'begin-open $VVUpdatePid' in pre
+assert pre.index("begin $VVUpdatePid") < pre.index("!insertmacro VIBE_NOTIFY_UPGRADE") < pre.index("sc.exe stop")
+assert "MB_DEFBUTTON2" in pre and "/SD IDNO" in pre and "begin-open $VVUpdatePid" in pre
 post = hooks.split("!macro NSIS_HOOK_POSTINSTALL", 1)[1].split("!macroend", 1)[0]
 # NSIS is Unicode. Piping the path through cmd converts it to the OEM code page.
 assert 'DetailPrint "$(VVInstallFolder)"' in post
-assert 'StrStrIW' in post and not re.search(r"(?im)cmd\.exe[^\n]*\$INSTDIR", post)
+assert "StrStrIW" in post and not re.search(r"(?im)cmd\.exe[^\n]*\$INSTDIR", post)
 for lang in ("2052", "1033"):
     assert re.search(rf'LangString VVInstallFolder {lang} "[^"\n]*\$INSTDIR"', hooks)
 assert post.index("sc.exe start") < post.index("finish $VVUpdatePid")
@@ -147,6 +226,8 @@ assert not re.search(r"(?i)uninstall\.exe|sc\.exe\s+delete|DeleteRegKey", pre)
 
 # Per-machine upgrades may move a user's shortcut but never remove their
 # previous installation, its uninstaller, or unrelated files in that folder.
+
+
 def installer_macro(name):
     return hooks.split(f"!macro {name}", 1)[1].split("!macroend", 1)[0]
 
@@ -154,7 +235,7 @@ def installer_macro(name):
 migrate = installer_macro("VV_MIGRATE_USER_SHORTCUTS")
 repoint = installer_macro("VV_REPOINT_USER_LINK")
 assert "!insertmacro VV_MIGRATE_USER_SHORTCUTS" in post
-assert 'ReadRegStr $VVPreviousUserDir HKCU' in migrate and '"UninstallString"' in migrate
+assert "ReadRegStr $VVPreviousUserDir HKCU" in migrate and '"UninstallString"' in migrate
 assert migrate.count("!insertmacro VV_REPOINT_USER_LINK") == 2
 assert r'IsShortcutTarget "${LinkFile}" "$VVPreviousUserDir\${MAINBINARYNAME}.exe"' in repoint
 assert repoint.index("IsShortcutTarget") < repoint.index("SetShortcutTarget")
@@ -222,7 +303,9 @@ for folder, header, source in [
 
 def swift_array(folder, name):
     for path in (apple_dir / "Sources" / folder).glob("*.swift"):
-        match = re.search(r"\bstatic\s+let\s+" + name + r"(?:\s*:\s*\[\w+\])?\s*=\s*\[([\d,\s]+)\]", path.read_text(encoding="utf-8"))
+        match = re.search(
+            r"\bstatic\s+let\s+" + name + r"(?:\s*:\s*\[\w+\])?\s*=\s*\[([\d,\s]+)\]", path.read_text(encoding="utf-8")
+        )
         if match:
             return [int(v) for v in re.findall(r"\d+", match[1])]
     raise AssertionError(f"Missing iPad {name} array")

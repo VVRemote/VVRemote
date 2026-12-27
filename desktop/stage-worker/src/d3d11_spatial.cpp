@@ -1,13 +1,17 @@
 #include "d3d11_spatial.h"
 
 #if defined(_WIN32) && defined(VIBE_HAS_FFMPEG)
-#include <d3dcompiler.h>
+  #include <d3dcompiler.h>
 
 namespace vibe::video {
   bool SpatialTexture::ensure(ID3D11Device *device, unsigned w, unsigned h) {
-    if (rtv_ && device_.Get() == device && width_ == w && height_ == h) return true;
+    if (rtv_ && device_.Get() == device && width_ == w && height_ == h) {
+      return true;
+    }
     *this = {};
-    if (!device || !w || !h) return false;
+    if (!device || !w || !h) {
+      return false;
+    }
     D3D11_TEXTURE2D_DESC d {};
     d.Width = width_ = w;
     d.Height = height_ = h;
@@ -20,9 +24,13 @@ namespace vibe::video {
   }
 
   bool SpatialFilter::Map::set(ID3D11Device *device, SpatialAxis next) {
-    if (srv && spec == next) return true;
+    if (srv && spec == next) {
+      return true;
+    }
     auto data = next.table();
-    if (data.empty()) return false;
+    if (data.empty()) {
+      return false;
+    }
     D3D11_TEXTURE1D_DESC d {};
     d.Width = UINT(data.size());
     d.MipLevels = d.ArraySize = 1;
@@ -32,8 +40,9 @@ namespace vibe::video {
     D3D11_SUBRESOURCE_DATA initial {data.data(), UINT(data.size() * sizeof(SpatialTap)), 0};
     ComPtr<ID3D11Texture1D> tex;
     if (FAILED(device->CreateTexture1D(&d, &initial, &tex)) ||
-        FAILED(device->CreateShaderResourceView(tex.Get(), nullptr, srv.ReleaseAndGetAddressOf())))
+        FAILED(device->CreateShaderResourceView(tex.Get(), nullptr, srv.ReleaseAndGetAddressOf()))) {
       return false;
+    }
     spec = next;
     return true;
   }
@@ -62,29 +71,32 @@ namespace vibe::video {
       }
     )";
     const auto compile = [&](const char *name, const char *profile, ID3DBlob **code) {
-      return SUCCEEDED(D3DCompile(program, sizeof(program) - 1, nullptr, nullptr, nullptr, name, profile,
-                                  D3DCOMPILE_OPTIMIZATION_LEVEL3, 0, code, nullptr));
+      return SUCCEEDED(D3DCompile(program, sizeof(program) - 1, nullptr, nullptr, nullptr, name, profile, D3DCOMPILE_OPTIMIZATION_LEVEL3, 0, code, nullptr));
     };
     ComPtr<ID3DBlob> v, p;
     if (!compile("vs", "vs_5_0", &v) || !compile("ps", "ps_5_0", &p) ||
         FAILED(device->CreateVertexShader(v->GetBufferPointer(), v->GetBufferSize(), nullptr, &vs_)) ||
-        FAILED(device->CreatePixelShader(p->GetBufferPointer(), p->GetBufferSize(), nullptr, &ps_)))
+        FAILED(device->CreatePixelShader(p->GetBufferPointer(), p->GetBufferSize(), nullptr, &ps_))) {
       return false;
+    }
     D3D11_SAMPLER_DESC sd {};
     sd.Filter = D3D11_FILTER_MIN_MAG_LINEAR_MIP_POINT;
     sd.AddressU = sd.AddressV = sd.AddressW = D3D11_TEXTURE_ADDRESS_CLAMP;
     sd.MaxLOD = D3D11_FLOAT32_MAX;
     sd.MaxAnisotropy = 1;
     sd.ComparisonFunc = D3D11_COMPARISON_NEVER;
-    if (FAILED(device->CreateSamplerState(&sd, &sampler_))) return false;
+    if (FAILED(device->CreateSamplerState(&sd, &sampler_))) {
+      return false;
+    }
     device_ = device;
     device_->GetImmediateContext(&context_);
     return true;
   }
 
-  bool SpatialFilter::draw(ID3D11Texture2D *source, ID3D11RenderTargetView *target, SpatialAxis x,
-                           SpatialAxis y) {
-    if (!source || !target || !x.valid() || !y.valid() || x.reverse != y.reverse) return false;
+  bool SpatialFilter::draw(ID3D11Texture2D *source, ID3D11RenderTargetView *target, SpatialAxis x, SpatialAxis y) {
+    if (!source || !target || !x.valid() || !y.valid() || x.reverse != y.reverse) {
+      return false;
+    }
     if (input_.Get() != source) {
       ComPtr<ID3D11Device> dev;
       source->GetDevice(&dev);
@@ -95,7 +107,9 @@ namespace vibe::video {
       }
       input_ = source;
     }
-    if (!x_.set(device_.Get(), x) || !y_.set(device_.Get(), y)) return false;
+    if (!x_.set(device_.Get(), x) || !y_.set(device_.Get(), y)) {
+      return false;
+    }
     const D3D11_VIEWPORT viewport {0, 0, float(x.size()), float(y.size()), 0, 1};
     context_->RSSetState(nullptr);
     context_->RSSetViewports(1, &viewport);
@@ -114,5 +128,5 @@ namespace vibe::video {
     context_->OMSetRenderTargets(0, nullptr, nullptr);
     return true;
   }
-} // namespace vibe::video
+}  // namespace vibe::video
 #endif

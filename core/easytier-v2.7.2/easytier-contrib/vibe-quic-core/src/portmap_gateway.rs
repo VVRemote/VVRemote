@@ -90,7 +90,9 @@ pub const fn encode_nat_pmp_udp_request(
     let ip = internal_port.to_be_bytes();
     let ep = suggested_ext_port.to_be_bytes();
     let ls = lease_secs.to_be_bytes();
-    [0, 1, 0, 0, ip[0], ip[1], ep[0], ep[1], ls[0], ls[1], ls[2], ls[3]]
+    [
+        0, 1, 0, 0, ip[0], ip[1], ep[0], ep[1], ls[0], ls[1], ls[2], ls[3],
+    ]
 }
 
 /// Parses an RFC 6886 `12 B` External IPv4 Address Response (`ver=0, op=128, result=0`), enforcing
@@ -232,7 +234,8 @@ fn is_virtual_tun_or_fakeip_v4(v4: Ipv4Addr) -> bool {
 }
 
 fn infer_local_ipv4_and_gateways() -> Option<(Ipv4Addr, Vec<Ipv4Addr>)> {
-    let local_v4 = crate::lan_discovery::detect_primary_lan_ipv4().filter(|ip| !is_virtual_tun_or_fakeip_v4(*ip))?;
+    let local_v4 = crate::lan_discovery::detect_primary_lan_ipv4()
+        .filter(|ip| !is_virtual_tun_or_fakeip_v4(*ip))?;
     let o = local_v4.octets();
     let mut gws = Vec::with_capacity(2);
     let gw1 = Ipv4Addr::new(o[0], o[1], o[2], 1);
@@ -315,7 +318,13 @@ fn extract_xml_tag_value<'a>(xml: &'a str, tag: &str) -> Option<&'a str> {
     Some(val_slice[..end].trim())
 }
 
-fn soap_post(addr: SocketAddr, path: &str, service: &str, action: &str, body_xml: &str) -> Option<String> {
+fn soap_post(
+    addr: SocketAddr,
+    path: &str,
+    service: &str,
+    action: &str,
+    body_xml: &str,
+) -> Option<String> {
     let timeout = Duration::from_millis(650);
     let mut stream = TcpStream::connect_timeout(&addr, timeout).ok()?;
     let _ = stream.set_read_timeout(Some(timeout));
@@ -341,7 +350,11 @@ fn soap_post(addr: SocketAddr, path: &str, service: &str, action: &str, body_xml
     (resp.contains("200 OK")).then_some(resp)
 }
 
-fn try_minimal_upnp_igd(local_v4: Ipv4Addr, udp_port: u16, lease_secs: u32) -> Option<GatewayWanMapping> {
+fn try_minimal_upnp_igd(
+    local_v4: Ipv4Addr,
+    udp_port: u16,
+    lease_secs: u32,
+) -> Option<GatewayWanMapping> {
     let sock = UdpSocket::bind(SocketAddr::V4(SocketAddrV4::new(local_v4, 0))).ok()?;
     suppress_windows_udp_connreset(&sock);
     let _ = sock.set_read_timeout(Some(Duration::from_millis(450)));
@@ -383,7 +396,10 @@ fn try_minimal_upnp_igd(local_v4: Ipv4Addr, udp_port: u16, lease_secs: u32) -> O
     );
     desc_stream.write_all(get_req.as_bytes()).ok()?;
     let mut desc_xml = String::new();
-    let _ = desc_stream.take(48 * 1024).read_to_string(&mut desc_xml).ok()?;
+    let _ = desc_stream
+        .take(48 * 1024)
+        .read_to_string(&mut desc_xml)
+        .ok()?;
 
     let (svc, ctrl_path) = select_upnp_igd_service_and_control_url(&desc_xml)?;
 
@@ -392,7 +408,10 @@ fn try_minimal_upnp_igd(local_v4: Ipv4Addr, udp_port: u16, lease_secs: u32) -> O
         &ctrl_path,
         svc,
         "GetExternalIPAddress",
-        &format!("<u:GetExternalIPAddress xmlns:u=\"{}\"></u:GetExternalIPAddress>", svc),
+        &format!(
+            "<u:GetExternalIPAddress xmlns:u=\"{}\"></u:GetExternalIPAddress>",
+            svc
+        ),
     )?;
     let ext_ip: Ipv4Addr = extract_xml_tag_value(&ext_xml, "NewExternalIPAddress")?
         .parse()
@@ -427,7 +446,10 @@ fn try_minimal_upnp_igd(local_v4: Ipv4Addr, udp_port: u16, lease_secs: u32) -> O
 
 /// Executes one pass of the RFC 6887 §9 `PCP v2 -> NAT-PMP -> UPnP-IGD` waterfall, rejecting any
 /// CGNAT (`100.64.0.0/10`) or private double-NAT external IPv4.
-pub fn execute_gateway_portmap_waterfall(udp_port: u16, lease_secs: u32) -> Option<GatewayWanMapping> {
+pub fn execute_gateway_portmap_waterfall(
+    udp_port: u16,
+    lease_secs: u32,
+) -> Option<GatewayWanMapping> {
     if udp_port == 0 {
         return None;
     }
@@ -496,10 +518,7 @@ pub fn start_global_gateway_port_mapper(udp_port: u16, lease_secs: u32) -> Resul
             .name("vsp-portmap".to_string())
             .spawn(move || {
                 loop {
-                    let observed_gen = st
-                        .wakeup_gen
-                        .lock()
-                        .unwrap_or_else(|p| p.into_inner());
+                    let observed_gen = st.wakeup_gen.lock().unwrap_or_else(|p| p.into_inner());
                     let gen_snapshot = *observed_gen;
                     drop(observed_gen);
 
@@ -524,18 +543,13 @@ pub fn start_global_gateway_port_mapper(udp_port: u16, lease_secs: u32) -> Resul
                             45
                         }
                     };
-                    let guard = st
-                        .wakeup_gen
-                        .lock()
-                        .unwrap_or_else(|p| p.into_inner());
+                    let guard = st.wakeup_gen.lock().unwrap_or_else(|p| p.into_inner());
                     if *guard == gen_snapshot {
-                        let _ = st
-                            .wakeup_cv
-                            .wait_timeout_while(
-                                guard,
-                                Duration::from_secs(sleep_secs),
-                                |cur_gen| *cur_gen == gen_snapshot,
-                            );
+                        let _ = st.wakeup_cv.wait_timeout_while(
+                            guard,
+                            Duration::from_secs(sleep_secs),
+                            |cur_gen| *cur_gen == gen_snapshot,
+                        );
                     }
                 }
             });

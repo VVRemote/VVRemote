@@ -6,10 +6,10 @@
 #include "command_buffer.hpp"
 #include "context.hpp"
 #include "device.hpp"
+#include "dmabuf_linear_upload.h"
 #include "pyrowave_encoder.hpp"
 #include "pyrowave_import_diagnostics.h"
 #include "pyrowave_instance.h"
-#include "dmabuf_linear_upload.h"
 #ifdef SUNSHINE_ENABLE_NV_TRUEHDR
   #include "pyrowave_truehdr.h"
 #endif
@@ -29,6 +29,7 @@
 
 namespace pyrowave::linux_gpu {
   namespace linear_upload = egl::linear_upload;
+
   namespace {
     const std::vector<std::uint32_t> shader
 #include "shaders/pyrowave.spv.inc"
@@ -330,31 +331,32 @@ namespace pyrowave::linux_gpu {
 
     Vulkan::ImageHandle prepare_surface(const source_t &s, std::string &error, bool &uploaded) {
       bool ready = false;
-      auto source = egl::import_source_with_fallbacks(*s.surface,
-        [&](const auto &original) { return import(original, error, ready); },
-        [&](const auto &original) {
-          Vulkan::ImageHandle copied;
-          if (ready && s.gpu_snapshot) {
-            s.gpu_snapshot(original, [&](const auto &candidate) {
-              bool copy_ready = false;
-              copied = import(candidate, error, copy_ready);
-              return bool(copied);
-            });
-          }
-          return copied;
-        },
-        [&](const auto &original) {
-          Vulkan::ImageHandle image;
-          if (linear_upload::should_attempt_linear_upload(original, ready)) {
-            std::string detail;
-            image = upload_linear_surface(original, format_for(original.fourcc), detail);
-            uploaded = bool(image);
-            if (!uploaded) {
-              error += "; linear CPU upload fallback failed: " + detail;
-            }
-          }
-          return image;
-        });
+      auto source = egl::import_source_with_fallbacks(*s.surface, [&](const auto &original) {
+        return import(original, error, ready);
+      },
+                                                      [&](const auto &original) {
+                                                        Vulkan::ImageHandle copied;
+                                                        if (ready && s.gpu_snapshot) {
+                                                          s.gpu_snapshot(original, [&](const auto &candidate) {
+                                                            bool copy_ready = false;
+                                                            copied = import(candidate, error, copy_ready);
+                                                            return bool(copied);
+                                                          });
+                                                        }
+                                                        return copied;
+                                                      },
+                                                      [&](const auto &original) {
+                                                        Vulkan::ImageHandle image;
+                                                        if (linear_upload::should_attempt_linear_upload(original, ready)) {
+                                                          std::string detail;
+                                                          image = upload_linear_surface(original, format_for(original.fourcc), detail);
+                                                          uploaded = bool(image);
+                                                          if (!uploaded) {
+                                                            error += "; linear CPU upload fallback failed: " + detail;
+                                                          }
+                                                        }
+                                                        return image;
+                                                      });
       if (source) {
         error.clear();
       }

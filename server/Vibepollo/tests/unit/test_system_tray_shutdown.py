@@ -1,4 +1,5 @@
 """Exercise production Windows tray startup/stop paths without opening a UI."""
+
 import pathlib
 import subprocess
 import sys
@@ -22,7 +23,8 @@ guard_start = main_source.index("  auto tray_shutdown_guard = util::fail_guard("
 guard_finish = main_source.index("\n  });", guard_start) + len("\n  });")
 shutdown_guard = main_source[guard_start:guard_finish]
 
-program = r'''
+program = (
+    r"""
 #include <atomic>
 #include <cassert>
 #include <chrono>
@@ -244,13 +246,34 @@ int main() {
   assert(timeout_elapsed >= 10s && timeout_elapsed < 12s);
   assert(init_calls == 0 && !system_tray::tray_initialized);
 }
-'''.replace("PRODUCTION_STARTUP", entry + "\n#ifdef _WIN32\n" + startup).replace("PRODUCTION_LIFECYCLE", lifecycle).replace("PRODUCTION_SHUTDOWN_GUARD", shutdown_guard).replace("PRODUCTION_COMPATIBILITY", compatibility)
+""".replace("PRODUCTION_STARTUP", entry + "\n#ifdef _WIN32\n" + startup)
+    .replace("PRODUCTION_LIFECYCLE", lifecycle)
+    .replace("PRODUCTION_SHUTDOWN_GUARD", shutdown_guard)
+    .replace("PRODUCTION_COMPATIBILITY", compatibility)
+)
 
 with tempfile.TemporaryDirectory(prefix="tray-shutdown-") as temporary:
     path = pathlib.Path(temporary)
     cpp, exe = path / "test.cpp", path / "test"
     cpp.write_text(program)
-    subprocess.run([compiler, "-std=c++20", "-O2", "-Wall", "-Wextra", "-Werror",
-                    "-pthread", "-D_WIN32", "-I", str(root), *sys.argv[3:], str(cpp), "-o", str(exe)], check=True)
+    subprocess.run(
+        [
+            compiler,
+            "-std=c++20",
+            "-O2",
+            "-Wall",
+            "-Wextra",
+            "-Werror",
+            "-pthread",
+            "-D_WIN32",
+            "-I",
+            str(root),
+            *sys.argv[3:],
+            str(cpp),
+            "-o",
+            str(exe),
+        ],
+        check=True,
+    )
     subprocess.run([str(exe)], check=True, timeout=20)
 print("Production Windows tray startup, cancellation, restart and concurrent/self teardown passed")

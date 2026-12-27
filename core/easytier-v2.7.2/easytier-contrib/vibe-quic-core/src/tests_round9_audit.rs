@@ -25,7 +25,7 @@ use crate::ffi_types::{vibe_identity_destroy, vibe_identity_generate};
 use crate::gcc::{LossRecoveryAction, VibeGccController};
 use crate::packetizer::VideoFrameReassembler;
 use crate::protocol::{
-    PacketArrivalSample, PERM_ALL_DEFAULT, StartSessionRequest, TransportFeedbackPacket,
+    PERM_ALL_DEFAULT, PacketArrivalSample, StartSessionRequest, TransportFeedbackPacket,
     VIDEO_FLAG_END_OF_FRAME, VIDEO_FLAG_HAS_SIDEBAND_EXT, VIDEO_FLAG_KEYFRAME, VIDEO_FLAG_LTR_MARK,
 };
 use crate::tests_v12::v12_bootstrap;
@@ -218,7 +218,8 @@ async fn test_round9_aead_gated_epoch_anti_dos_cellular_64b_downgrade_and_mtls_p
 }
 
 #[test]
-fn test_round9_fake_ip_tun_scope_aligned_headers_240ms_anchor_hold_6step_concave_ramp_and_tail_bdp() {
+fn test_round9_fake_ip_tun_scope_aligned_headers_240ms_anchor_hold_6step_concave_ramp_and_tail_bdp()
+{
     // 1. Clash/Mihomo Fake-IP TUN (`198.18.0.0/15` outside `198.19.254.0/24`) allowed on OS sockets,
     //    while `fd56:5350:0100::/48` and `198.19.254.0/24` remain strictly blocked:
     let ula_ip = encode_stateless_tunnel_ula(42, 1).ip();
@@ -457,7 +458,9 @@ fn test_round9_fake_ip_tun_scope_aligned_headers_240ms_anchor_hold_6step_concave
         );
     }
     assert_eq!(
-        pacing.compute_scavenger_cwnd_bytes(20_000).max(MIN_CWND_BYTES),
+        pacing
+            .compute_scavenger_cwnd_bytes(20_000)
+            .max(MIN_CWND_BYTES),
         scav
     );
 
@@ -494,7 +497,8 @@ fn test_round9_fake_ip_tun_scope_aligned_headers_240ms_anchor_hold_6step_concave
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn test_round10_audit_migrate_ula_64b_aborted_vvf1_parity_bounds_vm_mic_cursor_map_and_disconnect() {
+async fn test_round10_audit_migrate_ula_64b_aborted_vvf1_parity_bounds_vm_mic_cursor_map_and_disconnect()
+ {
     use crate::audio_duplex::{
         MIC_FLAG_CLIENT_HW_AEC_ACTIVE, MIC_FLAG_OPUS_INBAND_FEC, MIC_FLAG_VAD_SPEECH,
         VM_MULAW_UPLINK_PACKET_BYTES, is_vm_mulaw_uplink_packet,
@@ -518,9 +522,18 @@ async fn test_round10_audit_migrate_ula_64b_aborted_vvf1_parity_bounds_vm_mic_cu
             ANDROID_CURSOR_SHAPE_HIDDEN
         );
     }
-    assert_eq!(map_cursor_kind_to_android_overlay_shape(CURSOR_KIND_RESIZE_NWSE, true), 7);
-    assert_eq!(map_cursor_kind_to_android_overlay_shape(CURSOR_KIND_RESIZE_NESW, true), 8);
-    assert_eq!(map_cursor_kind_to_android_overlay_shape(CURSOR_KIND_WAIT, true), 9);
+    assert_eq!(
+        map_cursor_kind_to_android_overlay_shape(CURSOR_KIND_RESIZE_NWSE, true),
+        7
+    );
+    assert_eq!(
+        map_cursor_kind_to_android_overlay_shape(CURSOR_KIND_RESIZE_NESW, true),
+        8
+    );
+    assert_eq!(
+        map_cursor_kind_to_android_overlay_shape(CURSOR_KIND_WAIT, true),
+        9
+    );
     assert_eq!(
         map_cursor_kind_to_android_overlay_shape(CURSOR_KIND_HIDDEN, true),
         ANDROID_CURSOR_SHAPE_HIDDEN
@@ -529,7 +542,10 @@ async fn test_round10_audit_migrate_ula_64b_aborted_vvf1_parity_bounds_vm_mic_cu
         map_cursor_kind_to_android_overlay_shape(CURSOR_KIND_CUSTOM_RGBA, true),
         ANDROID_CURSOR_SHAPE_CUSTOM_BITMAP
     );
-    assert_eq!(map_cursor_kind_to_android_overlay_shape(99, true), CURSOR_KIND_ARROW);
+    assert_eq!(
+        map_cursor_kind_to_android_overlay_shape(99, true),
+        CURSOR_KIND_ARROW
+    );
 
     // 2. `DatagramFrameBucket` out-of-range parity index (`p_idx >= m`) & flag mismatch rejection:
     let mut reasm = VideoFrameReassembler::new();
@@ -547,7 +563,11 @@ async fn test_round10_audit_migrate_ula_64b_aborted_vvf1_parity_bounds_vm_mic_cu
         reserved: 0,
     }
     .encode_raw(&[4, 0, 0, 0, 1, 2, 3, 4]);
-    assert!(reasm.push_wire_datagram_ordered_at(bogus_data_with_parity_flag, t0).is_empty());
+    assert!(
+        reasm
+            .push_wire_datagram_ordered_at(bogus_data_with_parity_flag, t0)
+            .is_empty()
+    );
 
     let valid_d0 = VideoShardHeader {
         flags: VIDEO_FLAG_KEYFRAME | VIDEO_FLAG_END_OF_FRAME,
@@ -576,7 +596,11 @@ async fn test_round10_audit_migrate_ula_64b_aborted_vvf1_parity_bounds_vm_mic_cu
     }
     .encode_raw(&[0; 8]);
     assert!(reasm.push_wire_datagram_ordered_at(valid_d0, t0).is_empty());
-    assert!(reasm.push_wire_datagram_ordered_at(oob_parity_idx, t0).is_empty());
+    assert!(
+        reasm
+            .push_wire_datagram_ordered_at(oob_parity_idx, t0)
+            .is_empty()
+    );
 
     // 3. Aborted `VVF1` stream (`notify_stream_frame_aborted`) immediately releases 80ms/240ms suppression:
     let mut reasm_abort = VideoFrameReassembler::new();
@@ -591,7 +615,10 @@ async fn test_round10_audit_migrate_ula_64b_aborted_vvf1_parity_bounds_vm_mic_cu
     }
     .encode_frame_slices(&[], &[b"idr99"])
     .unwrap();
-    assert_eq!(reasm_abort.push_wire_uni_stream_frame_at(idr99, t0).len(), 1);
+    assert_eq!(
+        reasm_abort.push_wire_uni_stream_frame_at(idr99, t0).len(),
+        1
+    );
     let t_start = t0 + Duration::from_millis(5);
     reasm_abort
         .notify_stream_frame_started(0, 100, VIDEO_FLAG_KEYFRAME, 1, t_start)
@@ -609,7 +636,11 @@ async fn test_round10_audit_migrate_ula_64b_aborted_vvf1_parity_bounds_vm_mic_cu
         reserved: 0,
     }
     .encode_raw(&[4, 0, 0, 0, b'p', b'1', b'0', b'1']);
-    assert!(reasm_abort.push_wire_datagram_ordered_at(p101, t_start + Duration::from_millis(1)).is_empty());
+    assert!(
+        reasm_abort
+            .push_wire_datagram_ordered_at(p101, t_start + Duration::from_millis(1))
+            .is_empty()
+    );
     reasm_abort.notify_stream_frame_aborted(0, 100);
     reasm_abort.flush_expired_holds_at(t_start + Duration::from_millis(10));
     assert!(
@@ -661,9 +692,10 @@ async fn test_round10_audit_migrate_ula_64b_aborted_vvf1_parity_bounds_vm_mic_cu
     assert!(server.state.relay_breaker.is_single_session_relay_allowed());
 
     // Simulate metered cellular migration to ULA via `migrate_to_addr`:
-    client
-        .last_network_hint
-        .store(VibeQuicClient::NETWORK_HINT_CELLULAR_OR_METERED | 99, Ordering::Release);
+    client.last_network_hint.store(
+        VibeQuicClient::NETWORK_HINT_CELLULAR_OR_METERED | 99,
+        Ordering::Release,
+    );
     client
         .migrate_to_addr(encode_stateless_tunnel_ula(8101, 1))
         .await
@@ -714,7 +746,10 @@ async fn test_round10_audit_migrate_ula_64b_aborted_vvf1_parity_bounds_vm_mic_cu
     vibe_free_string(cp);
     let mut port: u16 = 0;
     let sh = unsafe { vibe_server_start(bind_c.as_ptr(), sid, cn_s.as_ptr(), &mut port) };
-    assert_eq!(unsafe { vibe_server_authorize_ed25519(sh, cp_c.as_ptr(), PERM_ALL_DEFAULT) }, 0);
+    assert_eq!(
+        unsafe { vibe_server_authorize_ed25519(sh, cp_c.as_ptr(), PERM_ALL_DEFAULT) },
+        0
+    );
     let addr_c = CString::new(format!("127.0.0.1:{}", port)).unwrap();
     let mut init_kbps = 0u32;
     let ch = unsafe {

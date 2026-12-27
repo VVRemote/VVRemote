@@ -23,6 +23,7 @@
 
 // lib includes
 #include "boost_process_shim.h"
+
 #include <nlohmann/json.hpp>
 
 // local includes
@@ -33,14 +34,14 @@
 #include "utility.h"
 
 #ifdef _WIN32
+  #include "platform/windows/dualsense_usbip_gamepad.h"
   #include "platform/windows/virtual_display.h"
   #include "tools/playnite_launcher/lossless_scaling.h"
-  #include "platform/windows/dualsense_usbip_gamepad.h"
 
 namespace VDISPLAY {
   enum class DRIVER_STATUS;
   enum class DRIVER_SELECTION;
-}
+}  // namespace VDISPLAY
 
 #endif
 
@@ -55,10 +56,12 @@ namespace proc {
 #ifdef _WIN32
   extern std::atomic<VDISPLAY::DRIVER_STATUS> vDisplayDriverStatus;
   extern std::atomic<VDISPLAY::DRIVER_SELECTION> vDisplayDriverSelection;
+
   struct vdisplay_driver_status_snapshot_t {
     VDISPLAY::DRIVER_STATUS status;
     VDISPLAY::DRIVER_SELECTION selection;
   };
+
   vdisplay_driver_status_snapshot_t vDisplayDriverStatusSnapshot();
   void setVDisplayDriverStatus(VDISPLAY::DRIVER_STATUS status);
   void setVDisplayDriverStatus(VDISPLAY::DRIVER_STATUS status, VDISPLAY::DRIVER_SELECTION selection);

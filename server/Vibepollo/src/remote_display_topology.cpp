@@ -1,4 +1,5 @@
 #include "remote_display_topology.h"
+
 #include "display_target_lease.h"
 
 #include <algorithm>
@@ -15,24 +16,33 @@ namespace remote_display_topology {
 
     const char *lifecycle_name(lifecycle_e lifecycle) {
       switch (lifecycle) {
-        case lifecycle_e::desired: return "desired";
-        case lifecycle_e::leased: return "leased";
-        case lifecycle_e::applying: return "applying";
-        case lifecycle_e::ready: return "ready";
-        case lifecycle_e::retryable: return "retryable";
-        case lifecycle_e::released: return "released";
+        case lifecycle_e::desired:
+          return "desired";
+        case lifecycle_e::leased:
+          return "leased";
+        case lifecycle_e::applying:
+          return "applying";
+        case lifecycle_e::ready:
+          return "ready";
+        case lifecycle_e::retryable:
+          return "retryable";
+        case lifecycle_e::released:
+          return "released";
       }
       return "retryable";
     }
   }  // namespace
 
   namespace {
-    nlohmann::json empty_layout() { return {{"version", layout_version}, {"placements", nlohmann::json::object()}}; }
+    nlohmann::json empty_layout() {
+      return {{"version", layout_version}, {"placements", nlohmann::json::object()}};
+    }
+
     bool is_automatic_fallback(const nlohmann::json &placement) {
       return placement.value("automatic_fallback", false) && placement.value("preserve", false) &&
              placement.value("anchor_kind", "") == "physical" && placement.value("anchor_id", "").empty();
     }
-  }
+  }  // namespace
 
   void coordinator_t::place_relative(node_t &node, const node_t &anchor, const nlohmann::json &placement) {
     const auto anchor_width = layout_width(anchor);
@@ -99,12 +109,16 @@ namespace remote_display_topology {
 
   nlohmann::json normalize_layout(const nlohmann::json &layout) {
     std::string error;
-    if (!layout_schema_valid(layout, error)) return empty_layout();
+    if (!layout_schema_valid(layout, error)) {
+      return empty_layout();
+    }
     auto normalized = layout;
     for (auto &placement : normalized["placements"]) {
       // An older editor can retain the unknown marker while changing the rule.
       // Do not let that stale marker override a subsequently chosen anchor.
-      if (placement.value("automatic_fallback", false) && !is_automatic_fallback(placement)) placement.erase("automatic_fallback");
+      if (placement.value("automatic_fallback", false) && !is_automatic_fallback(placement)) {
+        placement.erase("automatic_fallback");
+      }
     }
     return normalized;
   }
@@ -138,7 +152,9 @@ namespace remote_display_topology {
   }
 
   bool validate_layout(const nlohmann::json &layout, const std::vector<std::string> &known_clients, const std::vector<std::string> &known_physical_ids, std::string &error) {
-    if (!layout_schema_valid(layout, error)) return false;
+    if (!layout_schema_valid(layout, error)) {
+      return false;
+    }
     unsigned int primary_count = 0;
     std::unordered_map<std::string, std::string> client_anchors;
     const std::set<std::string> edges {"left", "right", "above", "below"};
@@ -148,14 +164,18 @@ namespace remote_display_topology {
         error = "Every placement must name a paired client.";
         return false;
       }
-      if (placement.value("preserve", false) && !is_automatic_fallback(placement)) continue;
+      if (placement.value("preserve", false) && !is_automatic_fallback(placement)) {
+        continue;
+      }
       const auto anchor_kind = placement["anchor_kind"].get<std::string>();
       const auto anchor_id = placement["anchor_id"].get<std::string>();
       if (placement.value("primary", false) && ++primary_count > 1) {
         error = "Only one client display may be primary.";
         return false;
       }
-      if (is_automatic_fallback(placement)) continue;
+      if (is_automatic_fallback(placement)) {
+        continue;
+      }
       if (anchor_kind == "client") {
         if (!contains(known_clients, anchor_id) || anchor_id == client) {
           error = "A client placement cannot anchor to itself or an unknown client.";
@@ -181,21 +201,37 @@ namespace remote_display_topology {
     return true;
   }
 
-  coordinator_t &instance() { static coordinator_t coordinator; return coordinator; }
+  coordinator_t &instance() {
+    static coordinator_t coordinator;
+    return coordinator;
+  }
 
-  void coordinator_t::set_runtime_callbacks(runtime_callbacks_t callbacks) { std::lock_guard lock(mutex_); callbacks_ = std::move(callbacks); }
+  void coordinator_t::set_runtime_callbacks(runtime_callbacks_t callbacks) {
+    std::lock_guard lock(mutex_);
+    callbacks_ = std::move(callbacks);
+  }
+
   std::size_t coordinator_t::client_identity_capacity_locked() const {
     return std::min(max_client_identities, callbacks_.client_identity_capacity ? callbacks_.client_identity_capacity() : default_client_identities);
   }
-  void coordinator_t::set_layout(nlohmann::json layout) { std::lock_guard lock(mutex_); layout_ = normalize_layout(layout); }
+
+  void coordinator_t::set_layout(nlohmann::json layout) {
+    std::lock_guard lock(mutex_);
+    layout_ = normalize_layout(layout);
+  }
+
   saved_stream_layout_t coordinator_t::saved_stream_placement(const node_t &target, const std::vector<node_t> &active_nodes) const {
     std::lock_guard lock(mutex_);
     const auto placement = layout_["placements"].find(target.id);
     if (placement == layout_["placements"].end()) {
       return {};
     }
-    if (is_automatic_fallback(*placement)) return {.position = std::nullopt, .primary_requested = placement->value("primary", false)};
-    if (placement->value("preserve", false)) return {.position = target, .primary_requested = target.primary};
+    if (is_automatic_fallback(*placement)) {
+      return {.position = std::nullopt, .primary_requested = placement->value("primary", false)};
+    }
+    if (placement->value("preserve", false)) {
+      return {.position = target, .primary_requested = target.primary};
+    }
     const auto anchor_id = placement->value("anchor_id", "");
     const auto physical = placement->value("anchor_kind", "") == "physical";
     const auto anchor = std::find_if(active_nodes.begin(), active_nodes.end(), [&](const node_t &candidate) {
@@ -229,7 +265,9 @@ namespace remote_display_topology {
     std::lock_guard lock(mutex_);
     std::vector<std::string> ids;
     for (const auto &node : physical_baseline_) {
-      if (node.physical) ids.push_back(node.id);
+      if (node.physical) {
+        ids.push_back(node.id);
+      }
     }
     return ids;
   }
@@ -247,6 +285,7 @@ namespace remote_display_topology {
       return entry.second.normal_game || entry.second.remote_monitor;
     }));
   }
+
   bool coordinator_t::has_live_managed_client_identity() const {
     std::lock_guard lock(mutex_);
     return std::any_of(clients_.begin(), clients_.end(), [](const auto &entry) {
@@ -255,24 +294,31 @@ namespace remote_display_topology {
              (state.normal_game && (!state.normal_release_pending || !state.normal_capture_references.empty()));
     });
   }
+
   std::vector<std::string> coordinator_t::managed_client_identity_ids() const {
     std::lock_guard lock(mutex_);
     std::vector<std::string> ids;
     for (const auto &[uuid, state] : clients_) {
-      if (state.normal_game || state.remote_monitor) ids.push_back(uuid);
+      if (state.normal_game || state.remote_monitor) {
+        ids.push_back(uuid);
+      }
     }
     std::sort(ids.begin(), ids.end());
     return ids;
   }
+
   std::vector<std::string> coordinator_t::protected_remote_monitor_client_ids() const {
     std::lock_guard lock(mutex_);
     std::vector<std::string> ids;
     for (const auto &[uuid, state] : clients_) {
-      if (state.remote_monitor) ids.push_back(uuid);
+      if (state.remote_monitor) {
+        ids.push_back(uuid);
+      }
     }
     std::sort(ids.begin(), ids.end());
     return ids;
   }
+
   std::vector<std::string> coordinator_t::idle_normal_game_recovery_client_ids(const bool capture_runtime_owned) const {
     std::lock_guard lock(mutex_);
     std::vector<std::string> ids;
@@ -287,12 +333,14 @@ namespace remote_display_topology {
     std::sort(ids.begin(), ids.end());
     return ids;
   }
+
   bool coordinator_t::generic_virtual_display_cleanup_allowed() const {
     std::lock_guard lock(mutex_);
     return !display_target::leases().protected_output() && std::none_of(clients_.begin(), clients_.end(), [](const auto &entry) {
       return entry.second.normal_game || entry.second.remote_monitor;
     });
   }
+
   bool coordinator_t::physical_display_restore_allowed() const {
     std::lock_guard lock(mutex_);
     return !display_target::leases().protected_output() && std::none_of(clients_.begin(), clients_.end(), [](const auto &entry) {
@@ -300,21 +348,37 @@ namespace remote_display_topology {
       return state.remote_monitor || !state.normal_capture_references.empty();
     });
   }
-  void coordinator_t::set_plaintext_rtsp_warning_provider(std::function<std::string(const std::string &)> provider) { std::lock_guard lock(mutex_); plaintext_rtsp_warning_provider_ = std::move(provider); }
+
+  void coordinator_t::set_plaintext_rtsp_warning_provider(std::function<std::string(const std::string &)> provider) {
+    std::lock_guard lock(mutex_);
+    plaintext_rtsp_warning_provider_ = std::move(provider);
+  }
 
   normal_game_reservation_t coordinator_t::reserve_normal_game_identity(const std::string &client_uuid, const std::string &label, mode_t mode) {
     auto target_mutation = display_target::leases().begin_mutation();
-    if (!target_mutation) return {};
+    if (!target_mutation) {
+      return {};
+    }
     std::lock_guard lock(mutex_);
-    if (display_mutation_deferred_locked()) return {};
-    if (client_uuid.empty() || (!clients_.contains(client_uuid) && clients_.size() >= client_identity_capacity_locked())) return {};
+    if (display_mutation_deferred_locked()) {
+      return {};
+    }
+    if (client_uuid.empty() || (!clients_.contains(client_uuid) && clients_.size() >= client_identity_capacity_locked())) {
+      return {};
+    }
     auto [state_it, inserted] = clients_.try_emplace(client_uuid);
     auto &state = state_it->second;
-    if (inserted) state.placement_order = ++next_placement_order_;
+    if (inserted) {
+      state.placement_order = ++next_placement_order_;
+    }
     state.label = label;
     state.normal_requested_mode = mode;
-    if (!state.remote_monitor) state.effective_mode = mode;
-    if (state.normal_game && !state.normal_release_pending) return {true, false, state.normal_game_token};
+    if (!state.remote_monitor) {
+      state.effective_mode = mode;
+    }
+    if (state.normal_game && !state.normal_release_pending) {
+      return {true, false, state.normal_game_token};
+    }
     state.normal_game = true;
     state.normal_release_pending = false;
     state.normal_game_token = ++next_normal_game_token_;
@@ -323,7 +387,9 @@ namespace remote_display_topology {
 
   bool coordinator_t::reapply_composed_topology() {
     auto target_mutation = display_target::leases().begin_mutation();
-    if (!target_mutation) return false;
+    if (!target_mutation) {
+      return false;
+    }
     std::lock_guard lock(mutex_);
     if (display_mutation_deferred_locked()) {
       return false;
@@ -337,17 +403,23 @@ namespace remote_display_topology {
         resolve_effective_mode_locked(uuid, state);
         // A topology-only reapply does not re-run a platform's post-apply
         // color verification. Do not turn a previous failure into success.
-        if (callbacks_.finalize_mode && state.remote_monitor) state.effective_mode.hdr = confirmed_hdr;
+        if (callbacks_.finalize_mode && state.remote_monitor) {
+          state.effective_mode.hdr = confirmed_hdr;
+        }
       }
     }
-    if (!refresh_unverified_shared_geometry_locked()) return false;
+    if (!refresh_unverified_shared_geometry_locked()) {
+      return false;
+    }
     std::vector<std::string> ignored;
     return callbacks_.apply_composed_topology(compose_locked(ignored));
   }
 
   bool coordinator_t::rollback_normal_game_identity(const std::string &client_uuid, const std::uint64_t token) {
     auto target_mutation = display_target::leases().begin_mutation();
-    if (!target_mutation) return false;
+    if (!target_mutation) {
+      return false;
+    }
     std::lock_guard lock(mutex_);
     const auto it = clients_.find(client_uuid);
     if (it == clients_.end() || !it->second.normal_game || it->second.normal_game_token != token) {
@@ -375,7 +447,9 @@ namespace remote_display_topology {
   void coordinator_t::release_normal_game_identity(const std::string &client_uuid, const std::uint64_t token) {
     std::lock_guard lock(mutex_);
     const auto it = clients_.find(client_uuid);
-    if (it == clients_.end() || !it->second.normal_game || token == 0 || it->second.normal_game_token != token) return;
+    if (it == clients_.end() || !it->second.normal_game || token == 0 || it->second.normal_game_token != token) {
+      return;
+    }
     auto &state = it->second;
     state.normal_release_pending = true;
     if (display_mutation_deferred_locked()) {
@@ -386,17 +460,24 @@ namespace remote_display_topology {
 
   bool coordinator_t::display_mutation_deferred_locked() const {
     return display_target::leases().protected_output() || shutdown_pending_ || std::any_of(clients_.begin(), clients_.end(), [](const auto &entry) {
-      return entry.second.normal_release_pending && !entry.second.normal_capture_references.empty();
-    });
+             return entry.second.normal_release_pending && !entry.second.normal_capture_references.empty();
+           });
   }
 
   void coordinator_t::finalize_shutdown_locked() {
     auto target_mutation = display_target::leases().begin_mutation();
-    if (!target_mutation) return ;
-    if (display_target::leases().protected_output()) { shutdown_pending_ = true; return; }
+    if (!target_mutation) {
+      return;
+    }
+    if (display_target::leases().protected_output()) {
+      shutdown_pending_ = true;
+      return;
+    }
     std::vector<std::string> managed_ids;
     for (const auto &[uuid, state] : clients_) {
-      if (state.normal_game || state.remote_monitor) managed_ids.push_back(uuid);
+      if (state.normal_game || state.remote_monitor) {
+        managed_ids.push_back(uuid);
+      }
     }
     std::sort(managed_ids.begin(), managed_ids.end());
 
@@ -485,11 +566,15 @@ namespace remote_display_topology {
       return !entry.second.normal_capture_references.empty();
     });
     if (shutdown_pending_) {
-      if (capture_still_live) return;
+      if (capture_still_live) {
+        return;
+      }
       finalize_shutdown_locked();
       return;
     }
-    if (capture_still_live && display_mutation_deferred_locked()) return;
+    if (capture_still_live && display_mutation_deferred_locked()) {
+      return;
+    }
     for (auto it = clients_.begin(); it != clients_.end();) {
       auto current = it++;
       if (current->second.normal_release_pending && current->second.normal_capture_references.empty()) {
@@ -498,7 +583,9 @@ namespace remote_display_topology {
     }
     for (auto it = clients_.begin(); it != clients_.end();) {
       auto current = it++;
-      if (!current->second.monitor_release_pending) continue;
+      if (!current->second.monitor_release_pending) {
+        continue;
+      }
       const auto reason = current->second.monitor_release_reason;
       release_locked(current->first, current->second, reason);
       if (!current->second.normal_game && !current->second.remote_monitor) {
@@ -509,7 +596,9 @@ namespace remote_display_topology {
 
   void coordinator_t::release_normal_game_identity_locked(const std::string &client_uuid, client_state_t &state) {
     auto target_mutation = display_target::leases().begin_mutation();
-    if (!target_mutation) return ;
+    if (!target_mutation) {
+      return;
+    }
     const auto requested_mode = state.normal_requested_mode;
     const auto token = state.normal_game_token;
     state.normal_game = false;
@@ -554,7 +643,9 @@ namespace remote_display_topology {
       state.normal_requested_mode = requested_mode;
       state.normal_game_token = token;
       std::vector<std::string> ignored;
-      if (refresh_unverified_shared_geometry_locked()) (void) callbacks_.apply_composed_topology(compose_locked(ignored));
+      if (refresh_unverified_shared_geometry_locked()) {
+        (void) callbacks_.apply_composed_topology(compose_locked(ignored));
+      }
       return;
     }
     clients_.erase(client_uuid);
@@ -563,9 +654,13 @@ namespace remote_display_topology {
   void coordinator_t::release_all_normal_game_identities() {
     std::lock_guard lock(mutex_);
     for (auto &[_, state] : clients_) {
-      if (state.normal_game) state.normal_release_pending = true;
+      if (state.normal_game) {
+        state.normal_release_pending = true;
+      }
     }
-    if (display_mutation_deferred_locked()) return;
+    if (display_mutation_deferred_locked()) {
+      return;
+    }
     for (auto it = clients_.begin(); it != clients_.end();) {
       auto current = it++;
       if (current->second.normal_game && current->second.normal_release_pending) {
@@ -584,7 +679,9 @@ namespace remote_display_topology {
 
   void coordinator_t::complete_restored_normal_game_cleanup() {
     std::lock_guard lock(mutex_);
-    if (display_target::leases().protected_output()) return;
+    if (display_target::leases().protected_output()) {
+      return;
+    }
     std::erase_if(clients_, [](const auto &entry) {
       const auto &state = entry.second;
       return state.normal_game && state.normal_release_pending &&
@@ -603,14 +700,20 @@ namespace remote_display_topology {
       return {false, false, "Remote display changes are waiting for active capture to drain."};
     }
     const auto it = clients_.find(client_uuid);
-    if (it == clients_.end() || !it->second.remote_monitor) return {false, false, "Remote Monitor is not owned by this paired client."};
-    if (it->second.monitor_release_pending) return {false, false, "The previous Remote Monitor release is still being finalized."};
+    if (it == clients_.end() || !it->second.remote_monitor) {
+      return {false, false, "Remote Monitor is not owned by this paired client."};
+    }
+    if (it->second.monitor_release_pending) {
+      return {false, false, "The previous Remote Monitor release is still being finalized."};
+    }
     return activate_locked(client_uuid, it->second);
   }
 
   monitor_runtime_state_t coordinator_t::activate_or_resume(const std::string &client_uuid, const std::string &label, mode_t mode, uint64_t generation) {
     auto target_mutation = display_target::leases().begin_mutation();
-    if (!target_mutation) return {false, false, true, {}, "Existing target borrowers hold display leases."};
+    if (!target_mutation) {
+      return {false, false, true, {}, "Existing target borrowers hold display leases."};
+    }
     std::lock_guard lock(mutex_);
     if (!refresh_unverified_shared_geometry_locked(client_uuid)) {
       return {false, false, true, {}, "A shared display mode is awaiting verification; topology changes are deferred."};
@@ -633,7 +736,9 @@ namespace remote_display_topology {
     }
     auto [state_it, inserted] = clients_.try_emplace(client_uuid);
     auto &state = state_it->second;
-    if (inserted) state.placement_order = ++next_placement_order_;
+    if (inserted) {
+      state.placement_order = ++next_placement_order_;
+    }
     if (state.monitor_release_pending) {
       if (generation <= state.generation) {
         return {false, false, true, {}, "The previous Remote Monitor release is still being finalized."};
@@ -667,17 +772,23 @@ namespace remote_display_topology {
   monitor_runtime_state_t coordinator_t::snapshot(const std::string &client_uuid, uint64_t generation) const {
     std::lock_guard lock(mutex_);
     const auto it = clients_.find(client_uuid);
-    if (it == clients_.end() || generation != it->second.generation || !it->second.remote_monitor) return {};
+    if (it == clients_.end() || generation != it->second.generation || !it->second.remote_monitor) {
+      return {};
+    }
     const auto &state = it->second;
     return {true, state.lifecycle == lifecycle_e::ready, state.lifecycle == lifecycle_e::retryable, state.exact_output, state.warning, state.effective_mode.hdr};
   }
 
-  bool coordinator_t::is_ready(const std::string &client_uuid, uint64_t generation) const { return snapshot(client_uuid, generation).ready; }
+  bool coordinator_t::is_ready(const std::string &client_uuid, uint64_t generation) const {
+    return snapshot(client_uuid, generation).ready;
+  }
 
   bool coordinator_t::explicit_release(const std::string &client_uuid, uint64_t generation, const std::string &reason) {
     std::lock_guard lock(mutex_);
     const auto it = clients_.find(client_uuid);
-    if (it == clients_.end() || generation != it->second.generation) return true;
+    if (it == clients_.end() || generation != it->second.generation) {
+      return true;
+    }
     release_locked(client_uuid, it->second, reason);
     const bool released = !it->second.remote_monitor;
     if (!it->second.normal_game && !it->second.remote_monitor) {
@@ -689,7 +800,9 @@ namespace remote_display_topology {
   void coordinator_t::transport_lost(const std::string &client_uuid, uint64_t generation) {
     std::lock_guard lock(mutex_);
     const auto it = clients_.find(client_uuid);
-    if (it == clients_.end() || generation != it->second.generation) return;
+    if (it == clients_.end() || generation != it->second.generation) {
+      return;
+    }
     it->second.lifecycle = lifecycle_e::retryable;
     it->second.warning = "Transport was lost; Remote Monitor ownership and desired settings were retained for Resume.";
   }
@@ -733,7 +846,9 @@ namespace remote_display_topology {
       const auto observed = callbacks_.observe_shared_mode ? callbacks_.observe_shared_mode(client_uuid) : std::nullopt;
       if (!observed || observed->width != state.effective_mode.width || observed->height != state.effective_mode.height ||
           observed->refresh_hz != state.effective_mode.refresh_hz) {
-        if (shared_capture) state.deferred_monitor_reconfiguration = true;
+        if (shared_capture) {
+          state.deferred_monitor_reconfiguration = true;
+        }
         state.shared_mode_unverified = true;
         if (observed) {
           state.effective_mode.width = observed->width;
@@ -747,7 +862,9 @@ namespace remote_display_topology {
       state.shared_mode_unverified = false;
       // Once the exclusive output's geometry is observed, a later color or
       // topology failure need not recreate it again on Resume.
-      if (!shared_capture) state.deferred_monitor_reconfiguration = false;
+      if (!shared_capture) {
+        state.deferred_monitor_reconfiguration = false;
+      }
     }
     if (!refresh_unverified_shared_geometry_locked(client_uuid)) {
       state.lifecycle = lifecycle_e::retryable;
@@ -775,7 +892,9 @@ namespace remote_display_topology {
       state.warning = "The requested client display color state could not be verified; Resume will retry.";
       return {true, false, state.warning};
     }
-    if (!warnings.empty()) state.warning = warnings.front();
+    if (!warnings.empty()) {
+      state.warning = warnings.front();
+    }
     const auto exact_output = callbacks_.exact_target_has_current_mode_and_dxgi(client_uuid, state.effective_mode);
     if (!exact_output || exact_output->empty()) {
       if (shared_capture) {
@@ -806,7 +925,9 @@ namespace remote_display_topology {
   void coordinator_t::disconnect_monitor(const std::string &client_uuid) {
     std::lock_guard lock(mutex_);
     const auto it = clients_.find(client_uuid);
-    if (it == clients_.end()) return;
+    if (it == clients_.end()) {
+      return;
+    }
     release_locked(client_uuid, it->second, "Remote Monitor was disconnected.");
     if (!it->second.normal_game && !it->second.remote_monitor) {
       clients_.erase(it);
@@ -843,7 +964,9 @@ namespace remote_display_topology {
     if (capture_still_live) {
       shutdown_pending_ = true;
       for (auto &[_, state] : clients_) {
-        if (state.normal_game) state.normal_release_pending = true;
+        if (state.normal_game) {
+          state.normal_release_pending = true;
+        }
       }
       return;
     }
@@ -853,8 +976,14 @@ namespace remote_display_topology {
 
   void coordinator_t::release_locked(const std::string &client_uuid, client_state_t &state, const std::string &reason) {
     auto target_mutation = display_target::leases().begin_mutation();
-    if (!target_mutation) { state.monitor_release_pending = true; state.monitor_release_reason = reason; return; }
-    if (!state.remote_monitor) return;
+    if (!target_mutation) {
+      state.monitor_release_pending = true;
+      state.monitor_release_reason = reason;
+      return;
+    }
+    if (!state.remote_monitor) {
+      return;
+    }
     if (display_mutation_deferred_locked()) {
       state.monitor_release_pending = true;
       state.monitor_release_reason = reason;
@@ -933,7 +1062,9 @@ namespace remote_display_topology {
       resolve_effective_mode_locked(client_uuid, state);
       if (!callbacks_.terminate_owned_display && callbacks_.apply_composed_topology) {
         std::vector<std::string> ignored;
-        if (refresh_unverified_shared_geometry_locked()) (void) callbacks_.apply_composed_topology(compose_locked(ignored));
+        if (refresh_unverified_shared_geometry_locked()) {
+          (void) callbacks_.apply_composed_topology(compose_locked(ignored));
+        }
       }
       return;
     }
@@ -947,7 +1078,9 @@ namespace remote_display_topology {
     }
   }
 
-  mode_t coordinator_t::effective_mode(const node_t &node) { return node.current_mode.value_or(node.last_requested_mode.value_or(node.configured_mode)); }
+  mode_t coordinator_t::effective_mode(const node_t &node) {
+    return node.current_mode.value_or(node.last_requested_mode.value_or(node.configured_mode));
+  }
 
   int coordinator_t::layout_width(const node_t &node) {
     return node.layout_width.value_or(effective_mode(node).width);
@@ -958,21 +1091,31 @@ namespace remote_display_topology {
   }
 
   mode_t coordinator_t::desired_mode(const client_state_t &state) {
-    if (state.remote_monitor && state.monitor_requested_mode) return *state.monitor_requested_mode;
-    if (state.normal_game && state.normal_requested_mode) return *state.normal_requested_mode;
+    if (state.remote_monitor && state.monitor_requested_mode) {
+      return *state.monitor_requested_mode;
+    }
+    if (state.normal_game && state.normal_requested_mode) {
+      return *state.normal_requested_mode;
+    }
     return {};
   }
 
   void coordinator_t::resolve_effective_mode_locked(const std::string &client_uuid, client_state_t &state) {
     state.effective_mode = desired_mode(state);
-    if (callbacks_.resolve_mode) callbacks_.resolve_mode(client_uuid, state.effective_mode);
+    if (callbacks_.resolve_mode) {
+      callbacks_.resolve_mode(client_uuid, state.effective_mode);
+    }
   }
 
   bool coordinator_t::refresh_unverified_shared_geometry_locked(const std::string &except) {
     for (auto &[uuid, state] : clients_) {
-      if (uuid == except || (!state.normal_game && !state.remote_monitor) || !state.shared_mode_unverified) continue;
+      if (uuid == except || (!state.normal_game && !state.remote_monitor) || !state.shared_mode_unverified) {
+        continue;
+      }
       const auto observed = callbacks_.observe_shared_mode ? callbacks_.observe_shared_mode(uuid) : std::nullopt;
-      if (!observed || observed->width <= 0 || observed->height <= 0 || observed->refresh_hz <= 0) return false;
+      if (!observed || observed->width <= 0 || observed->height <= 0 || observed->refresh_hz <= 0) {
+        return false;
+      }
       state.effective_mode.width = observed->width;
       state.effective_mode.height = observed->height;
       state.effective_mode.refresh_hz = observed->refresh_hz;
@@ -983,11 +1126,15 @@ namespace remote_display_topology {
   std::vector<node_t> coordinator_t::compose_locked(std::vector<std::string> &warnings) const {
     auto nodes = physical_baseline_;
     int rightmost = 0;
-    for (const auto &node : nodes) rightmost = std::max(rightmost, node.x + layout_width(node));
+    for (const auto &node : nodes) {
+      rightmost = std::max(rightmost, node.x + layout_width(node));
+    }
 
     std::vector<std::string> active_ids;
     for (const auto &[uuid, state] : clients_) {
-      if (state.remote_monitor || state.normal_game) active_ids.push_back(uuid);
+      if (state.remote_monitor || state.normal_game) {
+        active_ids.push_back(uuid);
+      }
     }
     std::sort(active_ids.begin(), active_ids.end(), [&](const std::string &lhs, const std::string &rhs) {
       const auto lhs_order = clients_.at(lhs).placement_order;
@@ -998,9 +1145,13 @@ namespace remote_display_topology {
     std::unordered_set<std::string> emitted;
     std::unordered_set<std::string> visiting;
     std::function<void(const std::string &)> emit = [&](const std::string &uuid) {
-      if (emitted.contains(uuid)) return;
+      if (emitted.contains(uuid)) {
+        return;
+      }
       const auto state_it = clients_.find(uuid);
-      if (state_it == clients_.end() || (!state_it->second.remote_monitor && !state_it->second.normal_game)) return;
+      if (state_it == clients_.end() || (!state_it->second.remote_monitor && !state_it->second.normal_game)) {
+        return;
+      }
 
       node_t node {
         .id = uuid,
@@ -1012,7 +1163,9 @@ namespace remote_display_topology {
       const auto append_right = [&](const std::string &warning) {
         node.x = rightmost;
         rightmost += layout_width(node);
-        if (!warning.empty()) warnings.push_back(warning);
+        if (!warning.empty()) {
+          warnings.push_back(warning);
+        }
         nodes.push_back(std::move(node));
         emitted.insert(uuid);
       };
@@ -1045,7 +1198,9 @@ namespace remote_display_topology {
         }
       }
 
-      const auto anchor = std::find_if(nodes.begin(), nodes.end(), [&](const node_t &candidate) { return candidate.id == anchor_id; });
+      const auto anchor = std::find_if(nodes.begin(), nodes.end(), [&](const node_t &candidate) {
+        return candidate.id == anchor_id;
+      });
       if (anchor == nodes.end()) {
         append_right("Saved anchor '" + anchor_id + "' is unavailable; the client display was appended to the right for this activation.");
         visiting.erase(uuid);
@@ -1059,7 +1214,9 @@ namespace remote_display_topology {
       visiting.erase(uuid);
     };
 
-    for (const auto &uuid : active_ids) emit(uuid);
+    for (const auto &uuid : active_ids) {
+      emit(uuid);
+    }
     return nodes;
   }
 
@@ -1072,7 +1229,9 @@ namespace remote_display_topology {
       const auto mode = effective_mode(node);
       result["nodes"].push_back({{"id", node.id}, {"label", node.label}, {"kind", node.physical ? "physical" : "client"}, {"active", node.active}, {"primary", node.primary}, {"desired_position", {{"x", node.x}, {"y", node.y}}}, {"current_position", {{"x", node.x}, {"y", node.y}}}, {"mode", {{"width", mode.width}, {"height", mode.height}, {"refresh_hz", mode.refresh_hz}, {"hdr", mode.hdr}}}});
     }
-    for (const auto &[uuid, state] : clients_) result["runtime"][uuid] = {{"lifecycle", lifecycle_name(state.lifecycle)}, {"ready", state.lifecycle == lifecycle_e::ready}, {"retryable", state.lifecycle == lifecycle_e::retryable}, {"lease_held", state.lease_held}, {"warning", state.warning}, {"plaintext_rtsp_warning", plaintext_rtsp_warning_provider_ ? plaintext_rtsp_warning_provider_(uuid) : ""}};
+    for (const auto &[uuid, state] : clients_) {
+      result["runtime"][uuid] = {{"lifecycle", lifecycle_name(state.lifecycle)}, {"ready", state.lifecycle == lifecycle_e::ready}, {"retryable", state.lifecycle == lifecycle_e::retryable}, {"lease_held", state.lease_held}, {"warning", state.warning}, {"plaintext_rtsp_warning", plaintext_rtsp_warning_provider_ ? plaintext_rtsp_warning_provider_(uuid) : ""}};
+    }
     return result;
   }
 }  // namespace remote_display_topology

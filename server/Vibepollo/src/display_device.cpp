@@ -4,6 +4,7 @@
  */
 // header include
 #include "display_device.h"
+
 #include "display_device_policy.h"
 #include "framegen_policy.h"
 
@@ -19,11 +20,11 @@
 // No direct helper calls here; this unit now focuses on parsing and small conveniences.
 #ifdef _WIN32
   #include "platform/windows/misc.h"
+  #include "platform/windows/virtual_display.h"
 
   #include <display_device/windows/win_api_layer.h>
   #include <display_device/windows/win_api_recovery.h>
   #include <display_device/windows/win_display_device.h>
-  #include "platform/windows/virtual_display.h"
 #endif
 
 namespace display_device {
@@ -736,6 +737,7 @@ namespace display_device {
           return result;
         }
       };
+
       DisplayRecoveryBehaviorGuard guard(DisplayRecoveryBehavior::Skip);
       auto api = std::make_shared<EnumerationApi>();
       WinDisplayDevice dd(api);
@@ -746,7 +748,8 @@ namespace display_device {
 
       const auto active_state = [](const EnumeratedDevice &device) {
         return platf::configured_capture_adapter_has_output({device.m_display_name}) ?
-                 output_state_e::active : output_state_e::adapter_mismatch;
+                 output_state_e::active :
+                 output_state_e::adapter_mismatch;
       };
       for (const auto &device : devices) {
         if (output_name.empty()) {
@@ -866,7 +869,9 @@ namespace display_device {
       result.dd.manual_refresh_rate = video_config.dd.manual_refresh_rate;
       result.dd.hdr_option = static_cast<policy::video_config_t::dd_t::hdr_option_e>(video_config.dd.hdr_option);
       const auto copy_entries = [](const auto &source, auto &destination) {
-        for (const auto &entry : source) destination.push_back({entry.requested_resolution, entry.requested_fps, entry.final_resolution, entry.final_refresh_rate});
+        for (const auto &entry : source) {
+          destination.push_back({entry.requested_resolution, entry.requested_fps, entry.final_resolution, entry.final_refresh_rate});
+        }
       };
       copy_entries(video_config.dd.mode_remapping.mixed, result.dd.mode_remapping.mixed);
       copy_entries(video_config.dd.mode_remapping.resolution_only, result.dd.mode_remapping.resolution_only);
@@ -876,9 +881,13 @@ namespace display_device {
 
     policy::session_t to_policy_session(const rtsp_stream::launch_session_t &session) {
       policy::session_t result {
-        .width = session.width, .height = session.height, .fps = session.fps,
+        .width = session.width,
+        .height = session.height,
+        .fps = session.fps,
         .stream_fps_millihz = framegen::normalize_refresh_millihz(session.fps),
-        .enable_hdr = session.enable_hdr, .prefer_sdr_10bit = session.prefer_sdr_10bit, .force_sdr = session.force_sdr,
+        .enable_hdr = session.enable_hdr,
+        .prefer_sdr_10bit = session.prefer_sdr_10bit,
+        .force_sdr = session.force_sdr,
         .client_display_mode_override = session.client_display_mode_override,
         // Keep the explicit client mode separate from automatic refresh
         // promotion so it can retain priority over frame-generation policy.
@@ -886,7 +895,9 @@ namespace display_device {
         .framegen_refresh_rate = session.framegen_refresh_rate,
         .framegen_refresh_millihz = session.framegen_refresh_millihz,
       };
-      if (session.resolution_override) result.resolution_override = {{session.resolution_override->width, session.resolution_override->height}};
+      if (session.resolution_override) {
+        result.resolution_override = {{session.resolution_override->width, session.resolution_override->height}};
+      }
       return result;
     }
   }  // namespace
@@ -952,15 +963,25 @@ namespace display_device {
 
   std::variant<failed_to_parse_tag_t, configuration_disabled_tag_t, SingleDisplayConfiguration> parse_configuration(const config::video_t &video_config, const rtsp_stream::launch_session_t &session) {
     const auto parsed = policy::parse_configuration(to_policy_config(video_config), to_policy_session(session));
-    if (std::holds_alternative<policy::failed_to_parse_tag_t>(parsed)) return failed_to_parse_tag_t {};
-    if (std::holds_alternative<policy::configuration_disabled_tag_t>(parsed)) return configuration_disabled_tag_t {};
+    if (std::holds_alternative<policy::failed_to_parse_tag_t>(parsed)) {
+      return failed_to_parse_tag_t {};
+    }
+    if (std::holds_alternative<policy::configuration_disabled_tag_t>(parsed)) {
+      return configuration_disabled_tag_t {};
+    }
     const auto &policy_result = std::get<policy::configuration_t>(parsed);
     SingleDisplayConfiguration result {};
     result.m_device_id = policy_result.m_device_id;
     result.m_device_prep = static_cast<SingleDisplayConfiguration::DevicePreparation>(policy_result.m_device_prep);
-    if (policy_result.m_resolution) result.m_resolution = Resolution {policy_result.m_resolution->m_width, policy_result.m_resolution->m_height};
-    if (policy_result.m_refresh_rate) result.m_refresh_rate = Rational {policy_result.m_refresh_rate->m_numerator, policy_result.m_refresh_rate->m_denominator};
-    if (policy_result.m_hdr_state) result.m_hdr_state = static_cast<HdrState>(*policy_result.m_hdr_state);
+    if (policy_result.m_resolution) {
+      result.m_resolution = Resolution {policy_result.m_resolution->m_width, policy_result.m_resolution->m_height};
+    }
+    if (policy_result.m_refresh_rate) {
+      result.m_refresh_rate = Rational {policy_result.m_refresh_rate->m_numerator, policy_result.m_refresh_rate->m_denominator};
+    }
+    if (policy_result.m_hdr_state) {
+      result.m_hdr_state = static_cast<HdrState>(*policy_result.m_hdr_state);
+    }
     return result;
 
 #if 0

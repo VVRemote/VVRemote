@@ -3,6 +3,7 @@
 Only process/client lookup and display-driver work are replaced. No display,
 service or session is started. --source-dir enables an untouched negative control.
 """
+
 import argparse
 from pathlib import Path
 import subprocess
@@ -10,35 +11,55 @@ import tempfile
 
 root = Path(__file__).resolve().parents[2]
 parser = argparse.ArgumentParser(description=__doc__)
-parser.add_argument('--source-dir', type=Path, default=root / 'src')
-parser.add_argument('--xml-output', type=Path)
+parser.add_argument("--source-dir", type=Path, default=root / "src")
+parser.add_argument("--xml-output", type=Path)
 args = parser.parse_args()
 source = args.source_dir
-nvhttp = (source / 'nvhttp.cpp').read_text()
+nvhttp = (source / "nvhttp.cpp").read_text()
+
 
 def function(signature):
     start = nvhttp.index(signature)
-    begin = nvhttp.index('{', start)
+    begin = nvhttp.index("{", start)
     depth = 1
     end = begin + 1
     while depth:
-        depth += (nvhttp[end] == '{') - (nvhttp[end] == '}')
+        depth += (nvhttp[end] == "{") - (nvhttp[end] == "}")
         end += 1
     return nvhttp[start:end]
 
-if 'void add_client_display_warning(' not in nvhttp:
-    raise SystemExit('NEGATIVE CONTROL: successful responses have no warning observer')
-legacy_observer = 'bool client_display_warning_requested(' not in nvhttp
-helper = ('template<class Client>\n' if legacy_observer else '') + function('void add_client_display_warning(')
-capture = '' if legacy_observer else 'template<class Client, class App>\n' + function('bool client_display_warning_requested(')
-observe_call = 'add_client_display_warning(tree, args, session, client, joining);' if legacy_observer else 'add_client_display_warning(tree, session, joining);'
-capture_call = '(void) args; (void) session; (void) client;' if legacy_observer else 'session.client_display_warning_requested = client_display_warning_requested(args, client, proc::proc.resolve_app(session.appid));'
-mode_parser = function('  std::optional<config::video_t::virtual_display_mode_e> parse_virtual_display_mode_override(')
-layout_parser = function('  std::optional<config::video_t::virtual_display_layout_e> parse_virtual_display_layout_override(')
-linux = (source / 'platform/linux/private_display.cpp').read_text()
-start = linux.index('    const auto mode = session.virtual_display_mode_override.value_or(config::video.virtual_display_mode);', linux.index('  prepare_result_t prepare_session('))
-selection = linux[start:linux.index('\n    session.virtual_display = false;', start)]
-program = r'''
+
+if "void add_client_display_warning(" not in nvhttp:
+    raise SystemExit("NEGATIVE CONTROL: successful responses have no warning observer")
+legacy_observer = "bool client_display_warning_requested(" not in nvhttp
+helper = ("template<class Client>\n" if legacy_observer else "") + function("void add_client_display_warning(")
+capture = (
+    ""
+    if legacy_observer
+    else "template<class Client, class App>\n" + function("bool client_display_warning_requested(")
+)
+observe_call = (
+    "add_client_display_warning(tree, args, session, client, joining);"
+    if legacy_observer
+    else "add_client_display_warning(tree, session, joining);"
+)
+capture_call = (
+    "(void) args; (void) session; (void) client;"
+    if legacy_observer
+    else "session.client_display_warning_requested = client_display_warning_requested(args, client, proc::proc.resolve_app(session.appid));"
+)
+mode_parser = function("  std::optional<config::video_t::virtual_display_mode_e> parse_virtual_display_mode_override(")
+layout_parser = function(
+    "  std::optional<config::video_t::virtual_display_layout_e> parse_virtual_display_layout_override("
+)
+linux = (source / "platform/linux/private_display.cpp").read_text()
+start = linux.index(
+    "    const auto mode = session.virtual_display_mode_override.value_or(config::video.virtual_display_mode);",
+    linux.index("  prepare_result_t prepare_session("),
+)
+selection = linux[start : linux.index("\n    session.virtual_display = false;", start)]
+program = (
+    r"""
 #include "src/session_display_policy.h"
 #include "src/app_display_policy.h"
 #include <boost/algorithm/string.hpp>
@@ -88,17 +109,31 @@ using args_t = std::unordered_map<std::string, std::string>;
 std::string get_arg(const args_t &args, const std::string &key, const std::string &fallback) {
  auto it = args.find(key); return it == args.end() ? fallback : it->second;
 }
-''' + mode_parser + '\n' + layout_parser + '\n' + capture + '\n' + helper + r'''
+"""
+    + mode_parser
+    + "\n"
+    + layout_parser
+    + "\n"
+    + capture
+    + "\n"
+    + helper
+    + r"""
 void capture_intent(const args_t &args, rtsp_stream::launch_session_t &session, const std::optional<Client> &client) {
-''' + capture_call + r'''
+"""
+    + capture_call
+    + r"""
 }
 void observe(pt::ptree &tree, const args_t &args, const rtsp_stream::launch_session_t &session, const std::optional<Client> &client, bool joining) {
  (void) args; (void) client;
-''' + observe_call + r'''
+"""
+    + observe_call
+    + r"""
 }
 bool linux_requests_virtual(const rtsp_stream::launch_session_t &session) {
  struct { bool requested = false; } result;
-''' + selection + r'''
+"""
+    + selection
+    + r"""
  return result.requested;
 }
 int main(int argc, char **argv) {
@@ -213,11 +248,15 @@ int main(int argc, char **argv) {
  }
  std::cout << checks << " production warning cases passed\n";
 }
-'''
-with tempfile.TemporaryDirectory(prefix='client-display-warning-') as temporary:
+"""
+)
+with tempfile.TemporaryDirectory(prefix="client-display-warning-") as temporary:
     directory = Path(temporary)
-    cpp = directory / 'test.cpp'
+    cpp = directory / "test.cpp"
     cpp.write_text(program)
-    binary = directory / 'test'
-    subprocess.run(['g++', '-std=c++20', '-Wall', '-Wextra', '-Werror', '-I', str(source.parent), str(cpp), '-o', str(binary)], check=True)
+    binary = directory / "test"
+    subprocess.run(
+        ["g++", "-std=c++20", "-Wall", "-Wextra", "-Werror", "-I", str(source.parent), str(cpp), "-o", str(binary)],
+        check=True,
+    )
     subprocess.run([str(binary)] + ([str(args.xml_output)] if args.xml_output else []), check=True)

@@ -16,7 +16,7 @@
 
 namespace platf::linux_private_display::restore_policy {
   /** Hotplug itself can change the desktop; capture before admitting the connection. */
-  template <typename Configuration, typename Capture, typename Connect>
+  template<typename Configuration, typename Capture, typename Connect>
   bool connect_with_snapshot(std::optional<Configuration> &snapshot, Capture capture, Connect connect) {
     if (!snapshot) {
       snapshot = capture();
@@ -39,27 +39,40 @@ namespace platf::linux_private_display::restore_policy {
    * only live scanout. Retain the snapshot and admitted connector for guarded
    * restoration instead of performing an unverified rollback disconnect.
    */
-  template <typename Configuration, typename Capture, typename Connect, typename Publish>
+  template<typename Configuration, typename Capture, typename Connect, typename Publish>
   connection_result_e connect_with_snapshot_and_publication(
-    std::optional<Configuration> &snapshot, Capture capture, Connect connect, Publish publish
+    std::optional<Configuration> &snapshot,
+    Capture capture,
+    Connect connect,
+    Publish publish
   ) {
-    if (!connect_with_snapshot(snapshot, capture, connect)) return connection_result_e::failed;
+    if (!connect_with_snapshot(snapshot, capture, connect)) {
+      return connection_result_e::failed;
+    }
     return publish() ? connection_result_e::published : connection_result_e::publication_failed;
   }
 
   /** Resolve a saved mode against the current catalog without trusting a reused identifier. */
-  template <typename Configuration>
+  template<typename Configuration>
   std::optional<std::string> select_restore_mode(const Configuration &saved, const Configuration *present) {
     const auto saved_id = saved.value("currentModeId", std::string {});
-    if (!present || saved_id.empty()) return std::nullopt;
+    if (!present || saved_id.empty()) {
+      return std::nullopt;
+    }
     const auto current_modes = present->find("modes");
-    if (current_modes == present->end() || !current_modes->is_array()) return std::nullopt;
+    if (current_modes == present->end() || !current_modes->is_array()) {
+      return std::nullopt;
+    }
     const auto size = [](const Configuration &output) -> std::optional<std::pair<int, int>> {
       const auto dimensions = output.find("size");
-      if (dimensions == output.end() || !dimensions->is_object()) return std::nullopt;
+      if (dimensions == output.end() || !dimensions->is_object()) {
+        return std::nullopt;
+      }
       const auto width = dimensions->value("width", 0);
       const auto height = dimensions->value("height", 0);
-      if (width <= 0 || height <= 0) return std::nullopt;
+      if (width <= 0 || height <= 0) {
+        return std::nullopt;
+      }
       return std::pair {width, height};
     };
     const auto refresh = [](const Configuration &mode) -> std::optional<double> {
@@ -70,10 +83,14 @@ namespace platf::linux_private_display::restore_policy {
     std::optional<double> saved_refresh;
     if (const auto saved_modes = saved.find("modes"); saved_modes != saved.end() && saved_modes->is_array()) {
       for (const auto &mode : *saved_modes) {
-        if (mode.value("id", std::string {}) != saved_id) continue;
+        if (mode.value("id", std::string {}) != saved_id) {
+          continue;
+        }
         // Output geometry can be rotated or scaled. The mode catalog contains
         // the pixel dimensions to compare with candidate modes before rotation.
-        if (const auto pixels = size(mode)) saved_size = pixels;
+        if (const auto pixels = size(mode)) {
+          saved_size = pixels;
+        }
         saved_refresh = refresh(mode);
         break;
       }
@@ -85,20 +102,26 @@ namespace platf::linux_private_display::restore_policy {
              (!saved_refresh || (rate && std::abs(*rate - *saved_refresh) < 0.2));
     };
     for (const auto &mode : *current_modes) {
-      if (mode.value("id", std::string {}) == saved_id && matches(mode)) return saved_id;
+      if (mode.value("id", std::string {}) == saved_id && matches(mode)) {
+        return saved_id;
+      }
     }
     // A different identifier requires complete semantic evidence; unknown
     // refresh or dimensions cannot establish equivalence on their own.
-    if (!saved_size || !saved_refresh) return std::nullopt;
+    if (!saved_size || !saved_refresh) {
+      return std::nullopt;
+    }
     for (const auto &mode : *current_modes) {
       const auto id = mode.value("id", std::string {});
-      if (!id.empty() && matches(mode)) return id;
+      if (!id.empty() && matches(mode)) {
+        return id;
+      }
     }
     return std::nullopt;
   }
 
   /** Only a desired output published by both KScreen and capture can survive retirement. */
-  template <typename Configuration>
+  template<typename Configuration>
   std::optional<std::string> select_capture_ready_guard(
     const Configuration &current,
     const std::set<std::string> &desired_outputs,
@@ -115,14 +138,22 @@ namespace platf::linux_private_display::restore_policy {
   }
 
   /** Revalidate a published survivor immediately before disabling an active scanout. */
-  template <typename FindGuard, typename GuardActive, typename Allowed, typename Retire>
+  template<typename FindGuard, typename GuardActive, typename Allowed, typename Retire>
   bool retire_with_capture_guard(
-    bool retiring_active_scanout, FindGuard find_guard, GuardActive guard_active, Allowed allowed, Retire retire
+    bool retiring_active_scanout,
+    FindGuard find_guard,
+    GuardActive guard_active,
+    Allowed allowed,
+    Retire retire
   ) {
-    if (!allowed()) return false;
+    if (!allowed()) {
+      return false;
+    }
     if (retiring_active_scanout) {
       const auto guard = find_guard();
-      if (!guard || !allowed() || !guard_active(*guard)) return false;
+      if (!guard || !allowed() || !guard_active(*guard)) {
+        return false;
+      }
     }
     return allowed() && retire();
   }
@@ -132,7 +163,7 @@ namespace platf::linux_private_display::restore_policy {
    * a retiring private output still holds a slot; enforce saved priorities and
    * disables only after connector retirement, when the output set has settled.
    */
-  template <typename Configuration>
+  template<typename Configuration>
   bool snapshot_matches(const Configuration &snapshot, const Configuration &current, const bool final = false) {
     const auto refresh = [](const auto &output) {
       const auto id = output.value("currentModeId", std::string {});
@@ -178,7 +209,7 @@ namespace platf::linux_private_display::restore_policy {
   }
 
   /** Released client reservations must not hide a still-connected private output. */
-  template <typename Configuration>
+  template<typename Configuration>
   std::set<std::string> retiring_outputs(
     const Configuration &snapshot,
     const Configuration &current,
@@ -187,7 +218,9 @@ namespace platf::linux_private_display::restore_policy {
   ) {
     // Existing physical/dummy outputs can be configured as capture targets,
     // but only driver-managed connectors can be unplugged by this host.
-    std::erase_if(reserved_outputs, [&](const auto &name) { return !managed_outputs.contains(name); });
+    std::erase_if(reserved_outputs, [&](const auto &name) {
+      return !managed_outputs.contains(name);
+    });
     for (const auto &output : current["outputs"]) {
       const auto name = output.value("name", std::string {});
       if (managed_outputs.contains(name) && output.value("connected", false)) {
@@ -205,17 +238,20 @@ namespace platf::linux_private_display::restore_policy {
   }
 
   /** A missing secondary monitor cannot block retirement behind a verified guard. */
-  template <typename Configuration>
+  template<typename Configuration>
   Configuration connected_activation_snapshot(const Configuration &snapshot, const Configuration &current) {
     auto available = snapshot;
     auto &outputs = available["outputs"];
     outputs.erase(std::remove_if(outputs.begin(), outputs.end(), [&](const auto &saved) {
-      if (!saved.value("enabled", false)) return false;
-      return std::ranges::none_of(current["outputs"], [&](const auto &present) {
-        return present.value("name", std::string {}) == saved.value("name", std::string {}) &&
-               present.value("connected", false);
-      });
-    }), outputs.end());
+                    if (!saved.value("enabled", false)) {
+                      return false;
+                    }
+                    return std::ranges::none_of(current["outputs"], [&](const auto &present) {
+                      return present.value("name", std::string {}) == saved.value("name", std::string {}) &&
+                             present.value("connected", false);
+                    });
+                  }),
+                  outputs.end());
     return available;
   }
 
@@ -244,7 +280,7 @@ namespace platf::linux_private_display::restore_policy {
   }
 
   /** Resolve guard activation without allowing inconsistent compositor state to abort teardown. */
-  template <typename ActivationMap>
+  template<typename ActivationMap>
   inline std::optional<typename ActivationMap::mapped_type> guard_activation(
     const std::optional<std::string> &guard_output,
     const ActivationMap &activation_by_output

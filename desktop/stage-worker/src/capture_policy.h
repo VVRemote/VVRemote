@@ -1,18 +1,35 @@
 #pragma once
 #include "performance_features.h"
+
 #include <algorithm>
 #include <chrono>
 #include <cstdint>
 #include <string_view>
 
 namespace vibe::host_daemon {
-  enum class CapturePreference : uint8_t { Auto, Dda, Wgc };
-  enum class DesktopState : uint8_t { Ordinary, System, Inaccessible };
-  enum class CaptureSource : uint8_t { Blocked, Dda, Wgc };
+  enum class CapturePreference : uint8_t {
+    Auto,
+    Dda,
+    Wgc
+  };
+  enum class DesktopState : uint8_t {
+    Ordinary,
+    System,
+    Inaccessible
+  };
+  enum class CaptureSource : uint8_t {
+    Blocked,
+    Dda,
+    Wgc
+  };
 
   inline CapturePreference parse_capture_preference(std::string_view value) noexcept {
-    if (value == "ddx" || value == "dxgi" || value == "dda") return CapturePreference::Dda;
-    if (value == "wgc") return CapturePreference::Wgc;
+    if (value == "ddx" || value == "dxgi" || value == "dda") {
+      return CapturePreference::Dda;
+    }
+    if (value == "wgc") {
+      return CapturePreference::Wgc;
+    }
     return CapturePreference::Auto;
   }
 
@@ -37,13 +54,21 @@ namespace vibe::host_daemon {
     Ms interval_ {100};
 
   public:
-    enum class Action { Wait, Reuse, Sample };
+    enum class Action {
+      Wait,
+      Reuse,
+      Sample
+    };
 
     Action pending(Time now, bool has_sample) noexcept {
-      if (next_ == Time {}) next_ = now + Ms{40};
-      if (now < next_) return has_sample ? Action::Reuse : Action::Wait;
+      if (next_ == Time {}) {
+        next_ = now + Ms {40};
+      }
+      if (now < next_) {
+        return has_sample ? Action::Reuse : Action::Wait;
+      }
       next_ = now + interval_;
-      interval_ = std::min(interval_ * 2, Ms{500});
+      interval_ = std::min(interval_ * 2, Ms {500});
       return Action::Sample;
     }
   };
@@ -58,16 +83,22 @@ namespace vibe::host_daemon {
     Ms backoff_ {50};
 
   public:
-    bool ready(Time now) const noexcept { return now >= retry_at_; }
+    bool ready(Time now) const noexcept {
+      return now >= retry_at_;
+    }
 
     bool failed(Time now, bool lost) noexcept {
       if (!lost) {
-        if (first_frame_deadline_ == Time {}) first_frame_deadline_ = now + Ms{750};
-        if (now < first_frame_deadline_) return false;
+        if (first_frame_deadline_ == Time {}) {
+          first_frame_deadline_ = now + Ms {750};
+        }
+        if (now < first_frame_deadline_) {
+          return false;
+        }
       }
       first_frame_deadline_ = {};
       retry_at_ = now + backoff_;
-      backoff_ = std::min(backoff_ * 2, Ms{500});
+      backoff_ = std::min(backoff_ * 2, Ms {500});
       return true;
     }
   };
@@ -81,15 +112,20 @@ namespace vibe::host_daemon {
     bool normal_ = true;
 
   public:
-    void wgc_failed() noexcept { wgc_failed_ = true; }
-    void dda_failed() noexcept { dda_failed_ = true; }
+    void wgc_failed() noexcept {
+      wgc_failed_ = true;
+    }
+
+    void dda_failed() noexcept {
+      dda_failed_ = true;
+    }
 
     // A repair received on a silent desktop may otherwise just encode the
     // same stale texture. Never recycle on normal idle ticks or fresh frames.
-    bool recheck_idle(const StreamCaptureOptions &options, bool duplicate,
-                      bool masked, Time now) noexcept {
-      if (!options.recheck_idle_source || !duplicate || !normal_ || masked || now < next_recheck_)
+    bool recheck_idle(const StreamCaptureOptions &options, bool duplicate, bool masked, Time now) noexcept {
+      if (!options.recheck_idle_source || !duplicate || !normal_ || masked || now < next_recheck_) {
         return false;
+      }
       next_recheck_ = now + std::chrono::seconds(5);
       return true;
     }
@@ -99,23 +135,24 @@ namespace vibe::host_daemon {
     CaptureSource select(DesktopState desktop, StreamCaptureOptions options, Time now) noexcept {
       if (desktop != DesktopState::Ordinary) {
         normal_ = false;
-        return desktop == DesktopState::System && options.allow_system
-          ? CaptureSource::Dda : CaptureSource::Blocked;
+        return desktop == DesktopState::System && options.allow_system ? CaptureSource::Dda : CaptureSource::Blocked;
       }
       if (!normal_) {
         normal_ = true;
         wgc_failed_ = dda_failed_ = false;
         hold_until_ = now + std::chrono::milliseconds(750);
       }
-      if (options.preference == CapturePreference::Dda || wgc_failed_ || now < hold_until_)
+      if (options.preference == CapturePreference::Dda || wgc_failed_ || now < hold_until_) {
         return CaptureSource::Dda;
+      }
       // At high refresh, DDA's short acquisition path leaves more room
       // for conversion and encoding. A missing output may still support WGC.
       // Only DDA exposes copyable source/destination pairs. Respect an
       // explicit WGC request and retain the existing failed-DDA fallback.
       if (options.preference == CapturePreference::Auto && !dda_failed_ &&
-          (options.fps >= 120 || (options.experiments & video::experiment::move_rect)))
+          (options.fps >= 120 || (options.experiments & video::experiment::move_rect))) {
         return CaptureSource::Dda;
+      }
       return CaptureSource::Wgc;
     }
   };

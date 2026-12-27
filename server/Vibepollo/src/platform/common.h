@@ -27,12 +27,12 @@
 
 // local includes
 #include "audio.h"
-#include "src/controller_speaker_pcm.h"
-#include "src/input_geometry_snapshot.h"
+#include "src/amf/amf_initialization_policy.h"
 #include "src/boost_process_shim.h"
 #include "src/config.h"
-#include "src/amf/amf_initialization_policy.h"
+#include "src/controller_speaker_pcm.h"
 #include "src/host_stats_types.h"
+#include "src/input_geometry_snapshot.h"
 #include "src/logging.h"
 #include "src/thread_safe.h"
 #include "src/utility.h"
@@ -217,6 +217,7 @@ namespace platf {
         std::uint32_t sequence;
         std::array<std::uint8_t, 960> samples;
       } haptics;
+
       struct {
         std::uint16_t lowfreq;
         std::uint16_t highfreq;
@@ -276,20 +277,24 @@ namespace platf {
   // Keep families distinct: do not assume their hardware stop effects are interchangeable.
   inline unsigned steam_haptic_stop_key(const unsigned char *report, unsigned length) {
     if (length >= 10 && report[0] == 0x80 &&
-            report[4] == 0 && report[5] == 0 && report[7] == 0 && report[8] == 0) {
-        return (0x80u << 2) | 3;
+        report[4] == 0 && report[5] == 0 && report[7] == 0 && report[8] == 0) {
+      return (0x80u << 2) | 3;
     }
-    if (length < 2 || report[1] > 2) return 0;
+    if (length < 2 || report[1] > 2) {
+      return 0;
+    }
     if ((length >= 8 && report[0] == 0x81 &&
-            ((report[2] == 0 && report[3] == 0) || (report[6] == 0 && report[7] == 0))) ||
-            (length >= 4 && report[0] == 0x82 && report[2] == 0)) {
-        return (static_cast<unsigned>(report[0]) << 2) | (report[1] == 2 ? 3 : 1u << report[1]);
+         ((report[2] == 0 && report[3] == 0) || (report[6] == 0 && report[7] == 0))) ||
+        (length >= 4 && report[0] == 0x82 && report[2] == 0)) {
+      return (static_cast<unsigned>(report[0]) << 2) | (report[1] == 2 ? 3 : 1u << report[1]);
     }
     return 0;
   }
 
   inline unsigned gamepad_feedback_state_key(const gamepad_feedback_msg_t &msg) {
-    if (msg.id >= 16) return 0;
+    if (msg.id >= 16) {
+      return 0;
+    }
     unsigned subkey = 0;
     switch (msg.type) {
       case gamepad_feedback_e::rumble:
@@ -298,21 +303,29 @@ namespace platf {
         break;
       case gamepad_feedback_e::set_motion_event_state:
         subkey = msg.data.motion_event_state.motion_type;
-        if (subkey != 1 && subkey != 2) return 0;
+        if (subkey != 1 && subkey != 2) {
+          return 0;
+        }
         break;
       case gamepad_feedback_e::set_adaptive_triggers:
         subkey = msg.data.adaptive_triggers.event_flags & 0x0c;
-        if (subkey == 0) return 0;
+        if (subkey == 0) {
+          return 0;
+        }
         break;
-      case gamepad_feedback_e::steam_haptic: {
-        const auto &h = msg.data.steam_haptic;
-        // Periodic 0x80 is state even when nonzero; pulse/command starts are events.
-        subkey = h.length >= 10 && h.report[0] == 0x80 ? (0x80u << 2) | 3 :
-            steam_haptic_stop_key(h.report.data(), h.length);
-        if (subkey == 0) return 0;
-        break;
-      }
-      default: return 0;
+      case gamepad_feedback_e::steam_haptic:
+        {
+          const auto &h = msg.data.steam_haptic;
+          // Periodic 0x80 is state even when nonzero; pulse/command starts are events.
+          subkey = h.length >= 10 && h.report[0] == 0x80 ? (0x80u << 2) | 3 :
+                                                           steam_haptic_stop_key(h.report.data(), h.length);
+          if (subkey == 0) {
+            return 0;
+          }
+          break;
+        }
+      default:
+        return 0;
     }
     return ((static_cast<unsigned>(msg.type) + 1) << 16) | subkey;
   }
@@ -322,8 +335,15 @@ namespace platf {
     const auto id = msg.id;
     return queue.raise_latest_classed(std::move(msg), [key, id](const auto &pending) {
       return key != 0 && pending.id == id && gamepad_feedback_state_key(pending) == key;
-    }, [](const auto &pending) { return gamepad_feedback_state_key(pending) != 0; }, 32,
-      [](const auto &pending) { return pending.type == gamepad_feedback_e::steam_settings; }, 16);
+    },
+                                      [](const auto &pending) {
+                                        return gamepad_feedback_state_key(pending) != 0;
+                                      },
+                                      32,
+                                      [](const auto &pending) {
+                                        return pending.type == gamepad_feedback_e::steam_settings;
+                                      },
+                                      16);
   }
 
   /**
@@ -332,7 +352,9 @@ namespace platf {
    *          never a duplicate.
    */
   inline bool gamepad_feedback_same_value(const gamepad_feedback_msg_t &a, const gamepad_feedback_msg_t &b) {
-    if (a.type != b.type || a.id != b.id) return false;
+    if (a.type != b.type || a.id != b.id) {
+      return false;
+    }
     switch (a.type) {
       case gamepad_feedback_e::rumble:
         return a.data.rumble.lowfreq == b.data.rumble.lowfreq && a.data.rumble.highfreq == b.data.rumble.highfreq;
@@ -367,8 +389,12 @@ namespace platf {
    * @return Whether the message is pending or was already delivered.
    */
   inline bool raise_gamepad_feedback_deduped(safe::queue_t<gamepad_feedback_msg_t> &queue, const gamepad_feedback_msg_t &msg, gamepad_feedback_msg_t &last) {
-    if (gamepad_feedback_same_value(last, msg)) return true;
-    if (!raise_gamepad_feedback(queue, msg)) return false;
+    if (gamepad_feedback_same_value(last, msg)) {
+      return true;
+    }
+    if (!raise_gamepad_feedback(queue, msg)) {
+      return false;
+    }
     last = msg;
     return true;
   }
@@ -456,7 +482,7 @@ namespace platf {
     int offset_x, offset_y;
     int width, height;
     int logical_width, logical_height;
-    std::string output_name; // Compositor connector for native touch association.
+    std::string output_name;  // Compositor connector for native touch association.
   };
 
   // These values must match Limelight-internal.h's SS_FF_* constants!
@@ -711,12 +737,15 @@ namespace platf {
     // Set only by the AMF runtime/component boundary; D3D/capture preparation
     // failures must never authorize an implementation fallback.
     ::amf::lifecycle::initialization_failure_e initialization_failure = ::amf::lifecycle::initialization_failure_e::device_or_capture;
+
     // Native backends prepare only non-driver state on the capture thread.
     // D3D/AMF construction is invoked by the bounded initialization worker.
     virtual bool initialize_hardware_device() {
       return true;
     }
+
     virtual bool init_encoder(const video::config_t &client_config, const video::sunshine_colorspace_t &colorspace) = 0;
+
     virtual bool finish_encoder_initialization(const video::config_t &client_config, const video::sunshine_colorspace_t &colorspace) {
       (void) client_config;
       (void) colorspace;
@@ -729,6 +758,7 @@ namespace platf {
     virtual std::shared_ptr<display_t> release_display_lease_for_initialization() {
       return {};
     }
+
     virtual void restore_display_lease_after_initialization(std::shared_ptr<display_t> display) {
       (void) display;
     }
@@ -825,10 +855,7 @@ namespace platf {
           return capture_e::ok;
         }
 
-        std::this_thread::sleep_for(std::max(
-          cadence,
-          std::chrono::duration_cast<std::chrono::nanoseconds>(std::chrono::milliseconds {1})
-        ));
+        std::this_thread::sleep_for(std::max(cadence, std::chrono::duration_cast<std::chrono::nanoseconds>(std::chrono::milliseconds {1})));
       }
     }
 

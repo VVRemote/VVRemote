@@ -20,8 +20,13 @@ pub(super) fn is_local_user(peer: &UnixStream) -> bool {
     let mut len = size_of::<libc::ucred>() as libc::socklen_t;
     // SO_PEERCRED is supplied by the kernel, never supplied by the other app.
     unsafe {
-        libc::getsockopt(peer.as_raw_fd(), libc::SOL_SOCKET, libc::SO_PEERCRED,
-            cred.as_mut_ptr().cast(), &mut len) == 0
+        libc::getsockopt(
+            peer.as_raw_fd(),
+            libc::SOL_SOCKET,
+            libc::SO_PEERCRED,
+            cred.as_mut_ptr().cast(),
+            &mut len,
+        ) == 0
             && len as usize == size_of::<libc::ucred>()
             && cred.assume_init().uid == libc::geteuid()
     }
@@ -61,7 +66,10 @@ fn second_launch_wakes_once_and_relaunch_waits_for_the_previous_owner() {
     let owner = bind(&addr, false).unwrap();
     owner.set_nonblocking(true).unwrap();
     assert!(bind(&addr, false).is_err());
-    assert_eq!(owner.accept().unwrap_err().kind(), io::ErrorKind::WouldBlock);
+    assert_eq!(
+        owner.accept().unwrap_err().kind(),
+        io::ErrorKind::WouldBlock
+    );
     assert!(bind(&addr, true).is_err());
     assert!(is_local_user(&owner.accept().unwrap().0));
     drop(owner);

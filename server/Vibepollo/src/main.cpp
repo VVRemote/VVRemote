@@ -2,21 +2,7 @@
  * @file src/main.cpp
  * @brief Definitions for the main entry point for Vibepollo.
  */
-#include <algorithm>
-#include <atomic>
-#include <cerrno>
-#include <codecvt>
-#include <condition_variable>
-#include <csignal>
-#include <cstdio>
-#include <cstdlib>
-#include <cstring>
-#include <filesystem>
-#include <fstream>
-#include <iostream>
-#include <mutex>
-#include <system_error>
-#include <thread>
+#include "main.h"
 
 #include "confighttp.h"
 #include "easytier/easytier_runtime.h"
@@ -25,7 +11,6 @@
 #include "host_stats.h"
 #include "httpcommon.h"
 #include "logging.h"
-#include "main.h"
 #include "main_startup_helpers.h"
 #include "main_win32_session_monitor.h"
 #include "nvhttp.h"
@@ -47,11 +32,26 @@
 #include "vsp_host_coordinator.h"
 #include "vsp_local_ipc_server.h"
 #include "webrtc_stream.h"
+
+#include <algorithm>
+#include <atomic>
+#include <cerrno>
+#include <codecvt>
+#include <condition_variable>
+#include <csignal>
+#include <cstdio>
+#include <cstdlib>
+#include <cstring>
+#include <filesystem>
+#include <fstream>
+#include <iostream>
+#include <mutex>
+#include <system_error>
+#include <thread>
 #ifdef __linux__
   #include "lutris_auto_sync.h"
 #endif
 #ifdef _WIN32
-  #include <shobjidl.h>
   #include "src/display_helper_integration.h"
   #include "src/platform/windows/frame_limiter_nvcp.h"
   #include "src/platform/windows/misc.h"
@@ -59,12 +59,15 @@
   #include "src/platform/windows/rtss_integration.h"
   #include "src/platform/windows/virtual_display.h"
   #include "src/platform/windows/winlogon_broker_client.h"
+
+  #include <shobjidl.h>
 #elif defined(__linux__)
-  #include <pthread.h>
   #include "src/platform/linux/capability_sanitizer.h"
   #include "src/platform/linux/display_backend.h"
   #include "src/platform/linux/maintenance_cli.h"
   #include "src/platform/linux/private_display.h"
+
+  #include <pthread.h>
 #endif
 
 extern "C" {
@@ -218,8 +221,7 @@ int main(int argc, char *argv[]) {
   #endif
   if (!platf::linux_security::sanitize_startup_capabilities()) {
     const int error_number = errno ? errno : EPERM;
-    std::fprintf(stderr, "Vibepollo: failed to sanitize Linux startup capabilities: %s\n",
-                 std::strerror(error_number));
+    std::fprintf(stderr, "Vibepollo: failed to sanitize Linux startup capabilities: %s\n", std::strerror(error_number));
     return 1;
   }
   sigset_t termination_signal_set;
@@ -423,12 +425,12 @@ int main(int argc, char *argv[]) {
   if (config::sunshine.system_tray) {
     system_tray::run_tray();
   }
-#ifdef _WIN32
+  #ifdef _WIN32
   auto tray_shutdown_guard = util::fail_guard([&shutdown_deadline]() {
     shutdown_deadline.arm();
     system_tray::end_tray();
   });
-#endif
+  #endif
   if (config::sunshine.update_check_interval_seconds > 0) {
     update::trigger_check(true);
 
@@ -694,9 +696,9 @@ int main(int argc, char *argv[]) {
 #if defined SUNSHINE_TRAY && SUNSHINE_TRAY >= 1
   shutdown_phase_state.set(shutdown_phase::phase_e::system_tray_stop);
   system_tray::end_tray();
-#ifdef _WIN32
+  #ifdef _WIN32
   tray_shutdown_guard.disable();
-#endif
+  #endif
 #endif
 
 #ifdef WIN32

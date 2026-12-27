@@ -4,6 +4,7 @@ Compile the actual async subscription callback, display-create/reset calls and
 Windows rate initialization/selection with a fake display. Count distinct
 capture IDs separately from simulated encoded packets; never open a display.
 """
+
 from pathlib import Path
 import argparse
 import subprocess
@@ -13,42 +14,54 @@ import tempfile
 
 def block(text, marker):
     start = text.index(marker)
-    opening = text.index('{', start)
+    opening = text.index("{", start)
     depth = 1
     end = opening + 1
     while depth:
-        depth += (text[end] == '{') - (text[end] == '}')
+        depth += (text[end] == "{") - (text[end] == "}")
         end += 1
-    return text[start:end + 1]
+    return text[start : end + 1]
 
 
 def fixture(root):
-    video = (root / 'src/video.cpp').read_text()
-    capture = block(video, '  void captureThread(')
-    callback = block(capture, 'auto push_captured_image_callback = ')
-    create = next(line.strip() for line in capture.splitlines() if 'disp = platf::display(' in line)
-    reset = next(line.strip() for line in capture.splitlines() if 'reset_display(disp,' in line)
-    initial_loop = capture.index('while (capture_ctx_queue->running()) {')
-    initial = capture[capture.index('{', initial_loop) + 1:capture.index('if (capture_config.capture_source', initial_loop)]
-    reinit = capture.index('case platf::capture_e::reinit:')
-    retry_loop = capture.index('while (capture_ctx_queue->running()) {', capture.index('std::size_t display_retry_failures = 0;', reinit))
-    retry = capture[capture.index('{', retry_loop) + 1:capture.index('// Release the display before', retry_loop)]
+    video = (root / "src/video.cpp").read_text()
+    capture = block(video, "  void captureThread(")
+    callback = block(capture, "auto push_captured_image_callback = ")
+    create = next(line.strip() for line in capture.splitlines() if "disp = platf::display(" in line)
+    reset = next(line.strip() for line in capture.splitlines() if "reset_display(disp," in line)
+    initial_loop = capture.index("while (capture_ctx_queue->running()) {")
+    initial = capture[
+        capture.index("{", initial_loop) + 1 : capture.index("if (capture_config.capture_source", initial_loop)
+    ]
+    reinit = capture.index("case platf::capture_e::reinit:")
+    retry_loop = capture.index(
+        "while (capture_ctx_queue->running()) {", capture.index("std::size_t display_retry_failures = 0;", reinit)
+    )
+    retry = capture[capture.index("{", retry_loop) + 1 : capture.index("// Release the display before", retry_loop)]
     # The existing production reinit must release the old producer first.
-    assert capture.index('disp.reset();', retry_loop) < capture.index(reset, retry_loop)
-    windows = (root / 'src/platform/windows/display_base.cpp').read_text()
-    rate_init = windows[windows.index('client_frame_rate = config.framerate;'):windows.index('\n    HRESULT status;', windows.index('client_frame_rate = config.framerate;'))]
-    rate_adjust = block(windows, 'auto adjust_client_frame_rate = ')
-    pacing_method = ''
-    if 'auto capture_pacing_for_display = ' in capture:
-        pacing = block(capture, 'auto capture_pacing_for_display = ')
-        body = pacing[pacing.index('{') + 1:pacing.rfind('}')]
+    assert capture.index("disp.reset();", retry_loop) < capture.index(reset, retry_loop)
+    windows = (root / "src/platform/windows/display_base.cpp").read_text()
+    rate_init = windows[
+        windows.index("client_frame_rate = config.framerate;") : windows.index(
+            "\n    HRESULT status;", windows.index("client_frame_rate = config.framerate;")
+        )
+    ]
+    rate_adjust = block(windows, "auto adjust_client_frame_rate = ")
+    pacing_method = ""
+    if "auto capture_pacing_for_display = " in capture:
+        pacing = block(capture, "auto capture_pacing_for_display = ")
+        body = pacing[pacing.index("{") + 1 : pacing.rfind("}")]
         # Exercise the Windows branch with the fake DXGI display below, even
         # when the compiler host is Linux. Other capture code stays verbatim.
-        body = body.replace('#ifdef _WIN32', '').replace('#endif', '')
-        pacing_method = 'video::capture_pacing_context_t capture_pacing_for_display() { using video::capture_pacing_context_t;' + body + '}\n'
-    parity = ''
-    if 'capture_pacing_context_t' in (root / 'src/video_capture_source.h').read_text():
-        parity = r'''
+        body = body.replace("#ifdef _WIN32", "").replace("#endif", "")
+        pacing_method = (
+            "video::capture_pacing_context_t capture_pacing_for_display() { using video::capture_pacing_context_t;"
+            + body
+            + "}\n"
+        )
+    parity = ""
+    if "capture_pacing_context_t" in (root / "src/video_capture_source.h").read_text():
+        parity = r"""
   int comparisons = 0;
   for (DXGI_RATIONAL refresh : {DXGI_RATIONAL {0,1}, {60,1}, {60000,1001}, {120000,1001}, {144000,1001}}) {
     const int rounded = refresh.Numerator ? static_cast<int>(std::lround(double(refresh.Numerator) / refresh.Denominator)) : 0;
@@ -66,8 +79,9 @@ def fixture(root):
     }
   }
   std::cout << "Windows effective-rate parity comparisons=" << comparisons << '\n';
-'''
-    return r'''
+"""
+    return (
+        r"""
 #include "src/video_capture_source.h"
 #include "src/video_policy.h"
 #include <cmath>
@@ -106,13 +120,17 @@ struct display_t {
   explicit display_t(const config_t &config) {
     display_refresh_rate = desktop_refresh;
     display_refresh_rate_rounded = desktop_refresh_rounded;
-''' + rate_init + r'''
+"""
+        + rate_init
+        + r"""
     ++active; peak_active = std::max(peak_active, active); ++generations;
   }
   ~display_t() { --active; }
   void request_refresh() {}
   DXGI_RATIONAL rate() {
-''' + rate_adjust + r'''
+"""
+        + rate_adjust
+        + r"""
     return adjust_client_frame_rate();
   }
 };
@@ -157,21 +175,32 @@ struct run_t {
     platf::peak_active = 0; platf::generations = 0;
     platf::desktop_refresh = refresh; platf::desktop_refresh_rounded = rounded;
   }
-''' + pacing_method + r'''
+"""
+        + pacing_method
+        + r"""
   void start() {
-''' + initial + create + r'''
+"""
+        + initial
+        + create
+        + r"""
   }
   void recreate() {
-''' + retry + r'''
+"""
+        + retry
+        + r"""
     disp.reset();
-''' + reset + r'''
+"""
+        + reset
+        + r"""
   }
   bool tick() {
     auto switch_display_event = std::make_shared<safe::event_t<int>>();
     std::uint64_t switch_display_generation = 0;
     std::optional<std::string> pending_switch_output;
     const auto manual_switch_selection = video::policy::capture_selection_e::process_preferred;
-''' + callback + r'''
+"""
+        + callback
+        + r"""
     auto img = std::make_shared<platf::img_t>(platf::img_t {platf::generations});
     const bool continued = push_captured_image_callback(std::move(img), true);
     if (artificial_reinit) {
@@ -201,7 +230,9 @@ struct run_t {
   }
 };
 int main() {
-''' + parity + r'''
+"""
+        + parity
+        + r"""
   for (bool event_driven : {false, true}) {
     {
       run_t run(event_driven);
@@ -318,34 +349,52 @@ int main() {
   if (!failures) std::cout << "PASS: 26 source-derived scenarios; pending admission, effective Windows pacing and single producer checked\n";
   return failures ? 1 : 0;
 }
-'''
+"""
+    )
 
 
 def main():
     parser = argparse.ArgumentParser()
-    parser.add_argument('root', type=Path)
-    parser.add_argument('compiler', nargs='?', default='g++')
-    parser.add_argument('--include-directory', action='append', default=[])
+    parser.add_argument("root", type=Path)
+    parser.add_argument("compiler", nargs="?", default="g++")
+    parser.add_argument("--include-directory", action="append", default=[])
     args = parser.parse_args(sys.argv[1:])
     root = args.root.resolve()
     compiler = args.compiler
-    include_flags = ['-I' + directory for value in args.include_directory
-                     for directory in value.split(';') if directory]
+    include_flags = [
+        "-I" + directory for value in args.include_directory for directory in value.split(";") if directory
+    ]
     text = fixture(root)
     # Before the repair these helpers do not exist. They are unused by the
     # shipping callback, allowing the exact same fixture to expose its behavior.
-    if 'capture_config_for_consumers' not in (root / 'src/video_capture_source.h').read_text():
-        text = text.replace('using video::capture_config_for_consumers;', '').replace('using video::same_capture_pacing;', '').replace('using video::same_capture_demand;', '')
-    if 'await_capture_config' not in (root / 'src/video_capture_source.h').read_text():
-        text = text.replace('using video::await_capture_config;', '')
-    with tempfile.TemporaryDirectory(prefix='capture-demand-') as directory:
-        source = Path(directory) / 'fixture.cpp'
+    if "capture_config_for_consumers" not in (root / "src/video_capture_source.h").read_text():
+        text = (
+            text.replace("using video::capture_config_for_consumers;", "")
+            .replace("using video::same_capture_pacing;", "")
+            .replace("using video::same_capture_demand;", "")
+        )
+    if "await_capture_config" not in (root / "src/video_capture_source.h").read_text():
+        text = text.replace("using video::await_capture_config;", "")
+    with tempfile.TemporaryDirectory(prefix="capture-demand-") as directory:
+        source = Path(directory) / "fixture.cpp"
         source.write_text(text)
-        binary = Path(directory) / 'fixture'
-        subprocess.run([compiler, '-std=c++23', '-pthread', '-I' + str(root), *include_flags, str(source),
-                        str(root / 'src/video_policy.cpp'), '-o', str(binary)], check=True)
+        binary = Path(directory) / "fixture"
+        subprocess.run(
+            [
+                compiler,
+                "-std=c++23",
+                "-pthread",
+                "-I" + str(root),
+                *include_flags,
+                str(source),
+                str(root / "src/video_policy.cpp"),
+                "-o",
+                str(binary),
+            ],
+            check=True,
+        )
         subprocess.run([str(binary)], check=True)
 
 
-if __name__ == '__main__':
+if __name__ == "__main__":
     main()

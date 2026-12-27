@@ -77,7 +77,7 @@ namespace input {
   void free_gamepad(platf::input_t &platf_in, int id);
 
   struct gamepad_t {
-    gamepad_t() :
+    gamepad_t():
         gamepad_state {},
         back_timeout_id {},
         id {-1},
@@ -85,7 +85,9 @@ namespace input {
 
     ~gamepad_t() {
       if (id >= 0) {
-        task_pool.push([gid = this->id]() { free_gamepad(platf_input, gid); });
+        task_pool.push([gid = this->id]() {
+          free_gamepad(platf_input, gid);
+        });
       }
     }
 
@@ -118,7 +120,7 @@ namespace input {
       safe::mail_raw_t::event_t<input::touch_port_t> touch_port_event,
       platf::feedback_queue_t feedback_queue,
       input::guide_button_config_t guide_button
-    ) :
+    ):
         shortcutFlags {},
         guide_button_key {guide_button.key},
         guide_button_controller {guide_button.controller},

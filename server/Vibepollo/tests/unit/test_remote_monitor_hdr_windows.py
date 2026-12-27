@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
 """Exercise the production exact-target HDR apply/readback with fake platform edges."""
+
 import argparse
 from pathlib import Path
 import subprocess
@@ -8,29 +9,34 @@ import tempfile
 
 def function(source, signature):
     start = source.index(signature)
-    brace = source.index('{', start)
+    brace = source.index("{", start)
     depth, end = 1, brace + 1
     while depth:
-        depth += (source[end] == '{') - (source[end] == '}')
+        depth += (source[end] == "{") - (source[end] == "}")
         end += 1
     return source[start:end]
 
 
 def main():
     parser = argparse.ArgumentParser()
-    parser.add_argument('--compiler', default='g++')
-    parser.add_argument('--source-dir', type=Path, default=Path(__file__).resolve().parents[2] / 'src')
+    parser.add_argument("--compiler", default="g++")
+    parser.add_argument("--source-dir", type=Path, default=Path(__file__).resolve().parents[2] / "src")
     args = parser.parse_args()
-    integration = (args.source_dir / 'platform/windows/display_helper_integration.cpp').read_text()
-    nvhttp = (args.source_dir / 'nvhttp.cpp').read_text()
-    windows = nvhttp[nvhttp.index('    void register_remote_monitor_runtime()'):nvhttp.index('    void register_remote_monitor_runtime()', nvhttp.index('    void register_remote_monitor_runtime()') + 1)]
-    assert 'mode.hdr = hdr_requested;' in windows
-    assert 'false, 1, mode.hdr, false, true, true' in windows
-    assert 'apply_remote_monitor_hdr_state(*device, mode.hdr, allow_mutation)' in windows
-    assert windows.count('.hdr_enabled = state.hdr_enabled') == 2
-    assert 'hdr_capture_required(*launch_session, config::video)' in nvhttp
-    assert 'if (rtsp_stream::hdr_capture_required(*launch_session, config::video) && !monitor.hdr_enabled)' in nvhttp
-    code = r'''
+    integration = (args.source_dir / "platform/windows/display_helper_integration.cpp").read_text()
+    nvhttp = (args.source_dir / "nvhttp.cpp").read_text()
+    windows = nvhttp[
+        nvhttp.index("    void register_remote_monitor_runtime()") : nvhttp.index(
+            "    void register_remote_monitor_runtime()", nvhttp.index("    void register_remote_monitor_runtime()") + 1
+        )
+    ]
+    assert "mode.hdr = hdr_requested;" in windows
+    assert "false, 1, mode.hdr, false, true, true" in windows
+    assert "apply_remote_monitor_hdr_state(*device, mode.hdr, allow_mutation)" in windows
+    assert windows.count(".hdr_enabled = state.hdr_enabled") == 2
+    assert "hdr_capture_required(*launch_session, config::video)" in nvhttp
+    assert "if (rtsp_stream::hdr_capture_required(*launch_session, config::video) && !monitor.hdr_enabled)" in nvhttp
+    code = (
+        r"""
 #include <cassert>
 #include <chrono>
 #include <iostream>
@@ -69,7 +75,9 @@ std::shared_ptr<Display> display;
 auto make_settings_manager() -> std::optional<Context> { return Context{display}; }
 std::optional<bool> unsupported;
 std::optional<bool> remote_monitor_hdr_unsupported(const std::string &) { return unsupported; }
-''' + function(integration, '  bool apply_remote_monitor_hdr_state(') + r'''
+"""
+        + function(integration, "  bool apply_remote_monitor_hdr_state(")
+        + r"""
 int main() {
  using S = display_device::HdrState;
  display = std::make_shared<Display>();
@@ -103,15 +111,16 @@ int main() {
  assert(!apply_remote_monitor_hdr_state("target", false, false));
  assert(!apply_remote_monitor_hdr_state("", true, true));
 }
-'''
+"""
+    )
     with tempfile.TemporaryDirectory() as tmp:
-        source = Path(tmp) / 'test.cpp'
-        binary = Path(tmp) / 'test'
+        source = Path(tmp) / "test.cpp"
+        binary = Path(tmp) / "test"
         source.write_text(code)
-        subprocess.run([args.compiler, '-std=c++20', '-pthread', str(source), '-o', str(binary)], check=True)
+        subprocess.run([args.compiler, "-std=c++20", "-pthread", str(source), "-o", str(binary)], check=True)
         subprocess.run([str(binary)], check=True)
-    print('Remote Monitor HDR exact-target apply/readback regression passed')
+    print("Remote Monitor HDR exact-target apply/readback regression passed")
 
 
-if __name__ == '__main__':
+if __name__ == "__main__":
     main()

@@ -29,7 +29,8 @@ def select_asset(tag, release):
     ):
         raise ValueError("Expected the exact published numeric stable release")
     [asset] = [
-        asset for asset in release["assets"]
+        asset
+        for asset in release["assets"]
         if asset["name"].startswith(f"{PRODUCT}-")
         and "-debug-" not in asset["name"]
         and asset["name"].endswith(".pkg.tar.zst")
@@ -88,7 +89,8 @@ def database_record(path):
 
 def verify_signature(path, key):
     subprocess.run(
-        ["gpgv", "--keyring", key.resolve(), f"{path}.sig", path], check=True,
+        ["gpgv", "--keyring", key.resolve(), f"{path}.sig", path],
+        check=True,
     )
 
 
@@ -121,11 +123,7 @@ def restore_packages(directory):
     entries = {}
     for line in manifest.read_text().splitlines():
         name, digest = line.split("\t")
-        if (
-            not re.fullmatch(PACKAGE, name)
-            or not re.fullmatch(r"[0-9a-f]{64}", digest)
-            or name in entries
-        ):
+        if not re.fullmatch(PACKAGE, name) or not re.fullmatch(r"[0-9a-f]{64}", digest) or name in entries:
             raise ValueError("Invalid stable release asset entry")
         entries[name] = digest
     if len(entries) > 2 or current not in entries or entries[current] != expected_digest:
@@ -146,8 +144,20 @@ def restore_packages(directory):
             repository = os.environ["GITHUB_REPOSITORY"]
             url = f"https://github.com/{repository}/releases/download/{tag}/{name}"
             subprocess.run(
-                ["curl", "--fail", "--silent", "--show-error", "--location",
-                 "--retry", "3", "--max-time", "240", "--output", package, url],
+                [
+                    "curl",
+                    "--fail",
+                    "--silent",
+                    "--show-error",
+                    "--location",
+                    "--retry",
+                    "3",
+                    "--max-time",
+                    "240",
+                    "--output",
+                    package,
+                    url,
+                ],
                 check=True,
             )
             package_version = verify_package(package, tag, digest)

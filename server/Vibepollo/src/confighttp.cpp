@@ -49,41 +49,41 @@
 #include "config.h"
 #include "config_http_log_policy.h"
 #include "config_http_login_limiter.h"
-#include "host_stream_control.h"
-#include "update.h"
 #include "confighttp.h"
 #include "crypto.h"
 #include "file_handler.h"
 #include "globals.h"
+#include "host_stream_control.h"
 #include "http_auth.h"
 #include "httpcommon.h"
 #include "https_listener_diagnostics.h"
 #include "platform/common.h"
+#include "update.h"
 #ifdef _WIN32
   #include "src/platform/windows/image_convert.h"
 
 #endif
-#include "logging.h"
+#include "host_stats.h"
 #include "log_export.h"
+#include "logging.h"
 #include "network.h"
 #include "nvhttp.h"
-#include "remote_display_topology.h"
-#include "remote_session.h"
-#include "remote_monitor_profile_policy.h"
 #include "platform/common.h"
+#include "remote_display_topology.h"
+#include "remote_monitor_profile_policy.h"
+#include "remote_session.h"
 #include "rtsp.h"
 #include "session_history.h"
 #include "stream.h"
-#include "host_stats.h"
 #include "video.h"
 #include "vsp_host_coordinator.h"
 #include "webrtc_stream.h"
 
 #ifdef _WIN32
-  #include "platform/windows/service_startup.h"
-  #include "platform/windows/virtual_display_cleanup.h"
   #include "platform/windows/display_helper_v2/win_scheduled_task_manager.h"
+  #include "platform/windows/service_startup.h"
   #include "platform/windows/virtual_display.h"
+  #include "platform/windows/virtual_display_cleanup.h"
 #elif defined(__linux__)
   #include "platform/linux/capture_status.h"
   #include "platform/linux/private_display.h"
@@ -190,9 +190,7 @@ namespace confighttp {
 
   remote_session::control_e configurable_remote_session(std::string_view uuid) {
     const auto control = remote_session::identify(0, uuid);
-    return control == remote_session::control_e::input || control == remote_session::control_e::monitor
-             ? control
-             : remote_session::control_e::none;
+    return control == remote_session::control_e::input || control == remote_session::control_e::monitor ? control : remote_session::control_e::none;
   }
 
   bool ensure_remote_session_apps(nlohmann::json &file_tree) {
@@ -205,7 +203,9 @@ namespace confighttp {
       const auto synthetic = remote_session::synthetic(control);
       const auto key = control == remote_session::control_e::input ? "input" : "monitor";
       if (file_tree.contains("removed-system-apps") && file_tree["removed-system-apps"].is_object() &&
-          file_tree["removed-system-apps"].contains(key)) continue;
+          file_tree["removed-system-apps"].contains(key)) {
+        continue;
+      }
       const auto artwork = remote_session::synthetic_artwork_filename(control);
       if (!artwork) {
         continue;
@@ -268,7 +268,9 @@ namespace confighttp {
     if (file_tree.contains("apps") && file_tree["apps"].is_array() &&
         std::any_of(file_tree["apps"].begin(), file_tree["apps"].end(), remote_session::marked_monitor_profile)) {
       auto published = file_tree;
-      if (sort_by_name) sort_apps_by_name(published);
+      if (sort_by_name) {
+        sort_apps_by_name(published);
+      }
       const auto previous_file = file_handler::read_file(config::stream.file_apps.c_str());
       const auto previous = nlohmann::json::parse(previous_file);
       if (const auto error = proc::monitor_profile_changes_error(previous, published, previous_file); !error.empty()) {
@@ -294,7 +296,9 @@ namespace confighttp {
   using enum confighttp::StatusCode;
 
   static std::optional<proc::ctx_t> resolve_cover_app_for_uuid(const std::string &uuid) {
-    if (uuid.empty()) return std::nullopt;
+    if (uuid.empty()) {
+      return std::nullopt;
+    }
     try {
       return proc::proc.resolve_app("", uuid);
     } catch (const std::exception &e) {
@@ -308,11 +312,17 @@ namespace confighttp {
   static void attach_configured_cover_versions(nlohmann::json &apps) {
     const auto snapshot = proc::proc.get_apps();
     std::unordered_map<std::string, const proc::ctx_t *> by_uuid;
-    for (const auto &app : snapshot) by_uuid.emplace(app.uuid, &app);
+    for (const auto &app : snapshot) {
+      by_uuid.emplace(app.uuid, &app);
+    }
     for (auto &app : apps) {
-      if (!app.is_object()) continue;
+      if (!app.is_object()) {
+        continue;
+      }
       app.erase("image-version");
-      if (!app.contains("uuid") || !app["uuid"].is_string()) continue;
+      if (!app.contains("uuid") || !app["uuid"].is_string()) {
+        continue;
+      }
       const auto found = by_uuid.find(app["uuid"].get<std::string>());
       if (found != by_uuid.end()) {
         try {
@@ -333,10 +343,7 @@ namespace confighttp {
   // Authentication and UUID syntax checks stay at the route boundary. This
   // operation owns the response/cache decision for one copied runtime app.
   static configured_cover_reply_t configured_cover_reply(const std::string &uuid, const std::string &expected_version) {
-    configured_cover_reply_t reply {SimpleWeb::StatusCode::client_error_not_found, {}, {
-      {"Cache-Control", "private, no-store"},
-      {"X-Frame-Options", "DENY"},
-      {"Content-Security-Policy", "frame-ancestors 'none';"}}};
+    configured_cover_reply_t reply {SimpleWeb::StatusCode::client_error_not_found, {}, {{"Cache-Control", "private, no-store"}, {"X-Frame-Options", "DENY"}, {"Content-Security-Policy", "frame-ancestors 'none';"}}};
     const auto fail = [&](SimpleWeb::StatusCode code, const std::string &message) {
       reply.code = code;
       reply.headers.emplace("Content-Type", "application/json");
@@ -345,13 +352,17 @@ namespace confighttp {
     };
     try {
       const auto app = resolve_cover_app_for_uuid(uuid);
-      if (!app) return fail(SimpleWeb::StatusCode::client_error_not_found, "Configured cover unavailable. Moonlight may use its default image.");
+      if (!app) {
+        return fail(SimpleWeb::StatusCode::client_error_not_found, "Configured cover unavailable. Moonlight may use its default image.");
+      }
       const auto version = proc::configured_app_image_version(*app);
       if (!expected_version.empty() && expected_version != version) {
         return fail(SimpleWeb::StatusCode::client_error_conflict, "Cover changed. Refresh the application list and try again.");
       }
       const auto image = proc::read_configured_app_image(app->image_path);
-      if (!image) return fail(SimpleWeb::StatusCode::client_error_not_found, "Configured cover unavailable. Moonlight may use its default image. Use a readable PNG file no larger than 16 MiB.");
+      if (!image) {
+        return fail(SimpleWeb::StatusCode::client_error_not_found, "Configured cover unavailable. Moonlight may use its default image. Use a readable PNG file no larger than 16 MiB.");
+      }
       if (proc::configured_app_image_version(*app) != version) {
         return fail(SimpleWeb::StatusCode::client_error_conflict, "Cover changed. Refresh the application list and try again.");
       }
@@ -819,10 +830,9 @@ namespace confighttp {
     output["cpu_temp_c"] = stats.cpu_temp_c;
     output["ram_used_bytes"] = stats.ram_used_bytes;
     output["ram_total_bytes"] = stats.ram_total_bytes;
-    output["ram_percent"] = stats.ram_total_bytes > 0
-                              ? (static_cast<double>(stats.ram_used_bytes) * 100.0 /
-                                 static_cast<double>(stats.ram_total_bytes))
-                              : 0.0;
+    output["ram_percent"] = stats.ram_total_bytes > 0 ? (static_cast<double>(stats.ram_used_bytes) * 100.0 /
+                                                         static_cast<double>(stats.ram_total_bytes)) :
+                                                        0.0;
     output["gpu_percent"] = stats.gpu_percent;
     output["gpu_encoder_percent"] = stats.gpu_encoder_percent;
     output["gpu_temp_c"] = stats.gpu_temp_c;
@@ -832,10 +842,9 @@ namespace confighttp {
         stats.vram_used_bytes;
     output["vram_used_bytes"] = vram_used_bytes;
     output["vram_total_bytes"] = stats.vram_total_bytes;
-    output["vram_percent"] = stats.vram_total_bytes > 0
-                               ? (static_cast<double>(vram_used_bytes) * 100.0 /
-                                  static_cast<double>(stats.vram_total_bytes))
-                               : 0.0;
+    output["vram_percent"] = stats.vram_total_bytes > 0 ? (static_cast<double>(vram_used_bytes) * 100.0 /
+                                                           static_cast<double>(stats.vram_total_bytes)) :
+                                                          0.0;
     output["net_rx_bps"] = stats.net_rx_bps;
     output["net_tx_bps"] = stats.net_tx_bps;
     return output;
@@ -1918,13 +1927,17 @@ namespace confighttp {
             auto &app = file_tree["apps"][idx];
             app["index"] = static_cast<int>(idx);
             app.erase("id");
-            if (!proc::configured_monitor_profile_error_from_file(app, original_file_tree, content).empty()) continue;
+            if (!proc::configured_monitor_profile_error_from_file(app, original_file_tree, content).empty()) {
+              continue;
+            }
             const auto runtime = std::find_if(apps_snapshot.begin(), apps_snapshot.end(), [&](const auto &configured) {
               return configured.configured_index == idx &&
                      (!remote_session::marked_monitor_profile(app) ||
                       (configured.remote_monitor_profile && configured.uuid == app.value("uuid", std::string {})));
             });
-            if (runtime != apps_snapshot.end()) app["id"] = runtime->id;
+            if (runtime != apps_snapshot.end()) {
+              app["id"] = runtime->id;
+            }
           }
         } catch (...) {
         }
@@ -1964,12 +1977,18 @@ namespace confighttp {
       const auto &apps = file_tree["apps"];
       for (const auto &[key, name] : std::array<std::pair<const char *, const char *>, 3> {{{"desktop", "Desktop"}, {"monitor", "Remote Monitor"}, {"input", "Remote Input"}}}) {
         bool present = std::any_of(apps.begin(), apps.end(), [&](const auto &app) {
-          if (!app.is_object()) return false;
-          if (std::string_view {key} == "desktop") return app.value("name", std::string {}) == "Desktop";
+          if (!app.is_object()) {
+            return false;
+          }
+          if (std::string_view {key} == "desktop") {
+            return app.value("name", std::string {}) == "Desktop";
+          }
           const auto control = std::string_view {key} == "input" ? remote_session::control_e::input : remote_session::control_e::monitor;
           return app.value("uuid", std::string {}) == remote_session::synthetic_uuid(control);
         });
-        if (!present) restorable.push_back({{"id", key}, {"name", name}});
+        if (!present) {
+          restorable.push_back({{"id", key}, {"name", name}});
+        }
       }
       file_tree["restorable-system-apps"] = std::move(restorable);
       send_response(response, file_tree, "no-store");
@@ -2044,9 +2063,9 @@ namespace confighttp {
       // An explicit repair selects its invalid marked row by configured index.
       // Do not let migration append the corrected UUID and then select that copy.
       const bool repair_marked_profile = index >= 0 && file_tree.contains("apps") && file_tree["apps"].is_array() &&
-        static_cast<size_t>(index) < file_tree["apps"].size() &&
-        remote_session::marked_monitor_profile(file_tree["apps"][index]) &&
-        !proc::configured_monitor_profile_error_from_file(file_tree["apps"][index], original_file_tree, content).empty();
+                                         static_cast<size_t>(index) < file_tree["apps"].size() &&
+                                         remote_session::marked_monitor_profile(file_tree["apps"][index]) &&
+                                         !proc::configured_monitor_profile_error_from_file(file_tree["apps"][index], original_file_tree, content).empty();
       if (repair_marked_profile) {
         auto input_migration = nlohmann::json {{"apps", nlohmann::json::array()}};
         proc::migrate_apps(&input_migration, &input_tree);
@@ -2558,7 +2577,9 @@ namespace confighttp {
 
       auto &apps_node = file_tree["apps"];
       if (provider_maintenance) {
-        if (!uuid && token_from_path) uuid = *token_from_path;
+        if (!uuid && token_from_path) {
+          uuid = *token_from_path;
+        }
         if (!uuid || uuid->empty()) {
           bad_request(response, request, "Provider maintenance requires an application UUID");
           return;
@@ -2586,12 +2607,14 @@ namespace confighttp {
       if (!provider_maintenance && protected_index) {
         const auto &app = apps_node[*protected_index];
         const auto control = configurable_remote_session(app.value("uuid", std::string {}));
-        const char *key = control == remote_session::control_e::input ? "input" :
-                          control == remote_session::control_e::monitor ? "monitor" :
-                          app.value("name", std::string {}) == "Desktop" ? "desktop" : nullptr;
+        const char *key = control == remote_session::control_e::input    ? "input" :
+                          control == remote_session::control_e::monitor  ? "monitor" :
+                          app.value("name", std::string {}) == "Desktop" ? "desktop" :
+                                                                           nullptr;
         if (key) {
-          if (!file_tree.contains("removed-system-apps") || !file_tree["removed-system-apps"].is_object())
+          if (!file_tree.contains("removed-system-apps") || !file_tree["removed-system-apps"].is_object()) {
             file_tree["removed-system-apps"] = nlohmann::json::object();
+          }
           file_tree["removed-system-apps"][key] = app;
         }
       }
@@ -2633,7 +2656,7 @@ namespace confighttp {
         bool match = false;
         if (provider_maintenance) {
           match = !remote_session::marked_monitor_profile(app_entry) && app_uuid == *uuid &&
-            configurable_remote_session(*uuid) == remote_session::control_e::none;
+                  configurable_remote_session(*uuid) == remote_session::control_e::none;
         } else if (uuid && !uuid->empty()) {
           match = app_uuid == *uuid;
         } else if (!uuid && target_index && *target_index == i) {
@@ -2695,7 +2718,9 @@ namespace confighttp {
 
       nlohmann::json output_tree;
       output_tree["status"] = true;
-      if (provider_maintenance) output_tree["removed"] = removed_count;
+      if (provider_maintenance) {
+        output_tree["removed"] = removed_count;
+      }
       if (disabled_fullscreen_flag) {
         output_tree["playniteFullscreenDisabled"] = true;
       }
@@ -2707,13 +2732,17 @@ namespace confighttp {
   }
 
   void restoreSystemApp(resp_https_t response, req_https_t request) {
-    if (!authenticate(response, request)) return;
+    if (!authenticate(response, request)) {
+      return;
+    }
     try {
       std::lock_guard lock {apps_file_mutex()};
       const auto key = request->path_match[1].str();
       auto file_tree = nlohmann::json::parse(file_handler::read_file(config::stream.file_apps.c_str()));
       auto &apps = file_tree["apps"];
-      if (!apps.is_array()) throw std::invalid_argument("Apps configuration missing or invalid");
+      if (!apps.is_array()) {
+        throw std::invalid_argument("Apps configuration missing or invalid");
+      }
       const auto control = key == "input" ? remote_session::control_e::input : remote_session::control_e::monitor;
       const auto uuid = key == "desktop" ? std::string {} : remote_session::synthetic_uuid(control);
       for (const auto &app : apps) {
@@ -2729,11 +2758,12 @@ namespace confighttp {
       } else if (key == "desktop") {
         restored = {{"name", "Desktop"}, {"image-path", "desktop.png"}, {"uuid", uuid_util::uuid_t::generate().string()}};
       } else {
-        restored = {{"name", key == "input" ? "Remote Input" : "Remote Monitor"}, {"uuid", uuid},
-                    {"image-path", std::string {"remote-session/"} + std::string {*remote_session::synthetic_artwork_filename(control)}}};
+        restored = {{"name", key == "input" ? "Remote Input" : "Remote Monitor"}, {"uuid", uuid}, {"image-path", std::string {"remote-session/"} + std::string {*remote_session::synthetic_artwork_filename(control)}}};
       }
       apps.push_back(std::move(restored));
-      if (!refresh_client_apps_cache(file_tree)) throw std::runtime_error("Could not restore system application");
+      if (!refresh_client_apps_cache(file_tree)) {
+        throw std::runtime_error("Could not restore system application");
+      }
       send_response(response, nlohmann::json {{"status", true}});
     } catch (const std::exception &e) {
       bad_request(response, request, e.what());
@@ -2776,16 +2806,24 @@ namespace confighttp {
       }
 #endif
       const auto devices = nlohmann::json::parse(display_helper_integration::enumerate_devices_json(display_device::DeviceEnumerationDetail::Full));
-      if (!devices.is_array()) return;
+      if (!devices.is_array()) {
+        return;
+      }
       std::vector<remote_display_topology::node_t> nodes;
       for (const auto &device : devices) {
         const auto id = device.value("device_id", "");
         const auto label = device.value("friendly_name", device.value("display_name", id));
-        if (id.empty()) continue;
+        if (id.empty()) {
+          continue;
+        }
 #ifdef __linux__
-        if (platf::linux_private_display::is_private_output(id)) continue;
+        if (platf::linux_private_display::is_private_output(id)) {
+          continue;
+        }
 #else
-        if (boost::algorithm::icontains(label, "virtual display")) continue;
+        if (boost::algorithm::icontains(label, "virtual display")) {
+          continue;
+        }
 #endif
         remote_display_topology::node_t node;
         node.id = id;
@@ -2825,19 +2863,25 @@ namespace confighttp {
   }
 
   void getClientDisplayLayout(resp_https_t response, req_https_t request) {
-    if (!authenticate(response, request)) return;
+    if (!authenticate(response, request)) {
+      return;
+    }
     print_req(request);
     refresh_remote_display_physical_baseline();
     const auto clients = nvhttp::get_all_clients();
     std::vector<nlohmann::json> client_nodes;
-    for (const auto &client : clients) client_nodes.push_back(client);
+    for (const auto &client : clients) {
+      client_nodes.push_back(client);
+    }
     auto output = remote_display_topology::instance().snapshot(client_nodes);
     output["layout"] = nvhttp::get_remote_display_layout();
     send_response(response, output, "no-store");
   }
 
   void putClientDisplayLayout(resp_https_t response, req_https_t request) {
-    if (!check_content_type(response, request, "application/json") || !authenticate(response, request)) return;
+    if (!check_content_type(response, request, "application/json") || !authenticate(response, request)) {
+      return;
+    }
     print_req(request);
     refresh_remote_display_physical_baseline();
     try {
@@ -2851,7 +2895,9 @@ namespace confighttp {
       }
       const auto clients = nvhttp::get_all_clients();
       std::vector<nlohmann::json> client_nodes;
-      for (const auto &client : clients) client_nodes.push_back(client);
+      for (const auto &client : clients) {
+        client_nodes.push_back(client);
+      }
       auto output = remote_display_topology::instance().snapshot(client_nodes);
       output["layout"] = nvhttp::get_remote_display_layout();
       output["applies_on_next_activation"] = true;
@@ -3060,7 +3106,9 @@ namespace confighttp {
       }
       if (!has_extended_fields && (hdr_profile.has_value() || input_tree.contains("allow_sleep") || input_tree.contains("enabled"))) {
         bool updated = true;
-        if (hdr_profile.has_value()) updated = nvhttp::set_client_hdr_profile(uuid, *hdr_profile);
+        if (hdr_profile.has_value()) {
+          updated = nvhttp::set_client_hdr_profile(uuid, *hdr_profile);
+        }
         if (input_tree.contains("allow_sleep")) {
           output_tree["allow_sleep_updated"] = nvhttp::set_client_sleep_allowed(uuid, input_tree["allow_sleep"].get<bool>());
           updated = output_tree["allow_sleep_updated"].get<bool>() && updated;
@@ -3132,20 +3180,21 @@ namespace confighttp {
       );
       if (config_overrides.has_value() || hdr_profile.has_value() || input_tree.contains("requested_resolution_only")) {
         updated = nvhttp::update_device_info(
-          uuid,
-          name,
-          display_mode,
-          output_name_override,
-          always_use_virtual_display,
-          virtual_display_mode,
-          virtual_display_layout,
-          std::move(config_overrides),
-          prefer_10bit_sdr,
-          hdr_profile,
-          input_tree.contains("requested_resolution_only") ?
-            std::optional<bool> {input_tree.at("requested_resolution_only").get<bool>()} : std::nullopt
-        )
-                  && updated;
+                    uuid,
+                    name,
+                    display_mode,
+                    output_name_override,
+                    always_use_virtual_display,
+                    virtual_display_mode,
+                    virtual_display_layout,
+                    std::move(config_overrides),
+                    prefer_10bit_sdr,
+                    hdr_profile,
+                    input_tree.contains("requested_resolution_only") ?
+                      std::optional<bool> {input_tree.at("requested_resolution_only").get<bool>()} :
+                      std::nullopt
+                  ) &&
+                  updated;
       }
       if (input_tree.contains("allow_sleep")) {
         output_tree["allow_sleep_updated"] = nvhttp::set_client_sleep_allowed(uuid, input_tree["allow_sleep"].get<bool>());
@@ -3310,10 +3359,14 @@ namespace confighttp {
     bool has_nvidia = false, has_amd = false, has_intel = false;
     std::error_code gpu_error;
     for (const auto &entry : std::filesystem::directory_iterator("/sys/class/drm", gpu_error)) {
-      if (entry.path().filename().string().rfind("renderD", 0) != 0) continue;
+      if (entry.path().filename().string().rfind("renderD", 0) != 0) {
+        continue;
+      }
       std::ifstream vendor_file(entry.path() / "device/vendor");
       unsigned vendor = 0;
-      if (!(vendor_file >> std::hex >> vendor)) continue;
+      if (!(vendor_file >> std::hex >> vendor)) {
+        continue;
+      }
       has_nvidia |= vendor == 0x10de;
       has_amd |= vendor == 0x1002 || vendor == 0x1022;
       has_intel |= vendor == 0x8086;
@@ -3321,11 +3374,11 @@ namespace confighttp {
     output_tree["has_nvidia_gpu"] = has_nvidia;
     output_tree["has_amd_gpu"] = has_amd;
     output_tree["has_intel_gpu"] = has_intel;
-#ifdef SUNSHINE_ENABLE_NV_TRUEHDR
+  #ifdef SUNSHINE_ENABLE_NV_TRUEHDR
     output_tree["rtx_hdr_supported"] = has_nvidia;
-#else
+  #else
     output_tree["rtx_hdr_supported"] = false;
-#endif
+  #endif
     const std::string role = session_role ? session_role : "unknown";
     output_tree["linux"] = {{"session_role", role == "desktop" || role == "greeter" ? role : "unknown"}};
     const char *machine_host = std::getenv("VIBEPOLLO_MACHINE_HOST");
@@ -3345,7 +3398,8 @@ namespace confighttp {
     output_tree["virtual_display"] = {
       {"capable", virtual_capable},
       {"ready", virtual_ready},
-      {"reason", virtual_ready ? "" : virtual_capable ? "session_or_output_unavailable" : "driver_or_outputs_unavailable"},
+      {"reason", virtual_ready ? "" : virtual_capable ? "session_or_output_unavailable" :
+                                                        "driver_or_outputs_unavailable"},
       {"backend", display_capabilities.backend_name},
       {"modes", {"per_client", "shared"}},
       {"layouts", {"exclusive", "extended", "extended_primary", "extended_isolated", "extended_primary_isolated"}},
@@ -3361,7 +3415,8 @@ namespace confighttp {
     bool probe_complete = false;
     const auto encoder_caps = video::advertised_encoder_capabilities(false, &probe_complete);
     output_tree["encoder_status"] = {
-      {"state", probe_complete ? "ready" : video::has_attempted_encoder_probe() ? "failed" : "unknown"},
+      {"state", probe_complete ? "ready" : video::has_attempted_encoder_probe() ? "failed" :
+                                                                                  "unknown"},
       {"h264", probe_complete},
       {"hevc", probe_complete && encoder_caps.hevc_mode >= 2},
       {"av1", probe_complete && encoder_caps.av1_mode >= 2},
@@ -3397,9 +3452,7 @@ namespace confighttp {
           return nullptr;
       }
     };
-    const auto configured_driver = config::video.dd.use_sunshine_virtual_display_driver
-                                     ? "vibeshine"
-                                     : "sudovda";
+    const auto configured_driver = config::video.dd.use_sunshine_virtual_display_driver ? "vibeshine" : "sudovda";
     nlohmann::json driver_metadata = {
       {"configured", configured_driver},
       {"status", driver_status_name(driver_status)},
@@ -3669,7 +3722,7 @@ namespace confighttp {
         }
 
         if (key == "easytier_network_secret" && val.is_string() && val.get<std::string>() == "********") {
-          continue; // Preserve existing unredacted secret on disk
+          continue;  // Preserve existing unredacted secret on disk
         }
         if (val.is_string()) {
           current[key] = val.get<std::string>();
@@ -3773,7 +3826,6 @@ namespace confighttp {
     send_response(response, host_info_to_json(host_stats::info()));
   }
 
-
   void listRTSPSessions(resp_https_t response, req_https_t request) {
     if (!authenticate(response, request)) {
       return;
@@ -3812,11 +3864,15 @@ namespace confighttp {
     auto query = request->parse_query_string();
     auto it_limit = query.find("limit");
     if (it_limit != query.end()) {
-      try { limit = std::stoi(it_limit->second); } catch (...) {}
+      try {
+        limit = std::stoi(it_limit->second);
+      } catch (...) {}
     }
     auto it_offset = query.find("offset");
     if (it_offset != query.end()) {
-      try { offset = std::stoi(it_offset->second); } catch (...) {}
+      try {
+        offset = std::stoi(it_offset->second);
+      } catch (...) {}
     }
     limit = std::clamp(limit, 1, 100);
     offset = std::max(offset, 0);
@@ -3922,12 +3978,12 @@ namespace confighttp {
     constexpr int kMaxWebRtcFps = 1000;
     constexpr int kAbsoluteMaxWebRtcBitrateKbps = 500000;
     const int max_bitrate_kbps = config::video.max_bitrate > 0 ?
-                                      std::min(config::video.max_bitrate, kAbsoluteMaxWebRtcBitrateKbps) :
-                                      kAbsoluteMaxWebRtcBitrateKbps;
+                                   std::min(config::video.max_bitrate, kAbsoluteMaxWebRtcBitrateKbps) :
+                                   kAbsoluteMaxWebRtcBitrateKbps;
 
     bool hdr_policy_allows = true;
     std::string_view hdr_policy = "automatic";
-#ifdef _WIN32
+  #ifdef _WIN32
     using hdr_request_override_e = config::video_t::dd_t::hdr_request_override_e;
     switch (config::video.dd.hdr_request_override) {
       case hdr_request_override_e::force_on:
@@ -3940,7 +3996,7 @@ namespace confighttp {
       case hdr_request_override_e::automatic:
         break;
     }
-#endif
+  #endif
 
     output["enabled"] = true;
     output["availability"] = {
@@ -4144,8 +4200,8 @@ namespace confighttp {
         constexpr int kMaxWebRtcFps = 1000;
         constexpr int kAbsoluteMaxWebRtcBitrateKbps = 500000;
         const int max_bitrate_kbps = config::video.max_bitrate > 0 ?
-                                          std::min(config::video.max_bitrate, kAbsoluteMaxWebRtcBitrateKbps) :
-                                          kAbsoluteMaxWebRtcBitrateKbps;
+                                       std::min(config::video.max_bitrate, kAbsoluteMaxWebRtcBitrateKbps) :
+                                       kAbsoluteMaxWebRtcBitrateKbps;
         const auto valid_dimension = [=](const std::optional<int> &dimension) {
           return !dimension ||
                  (*dimension >= kMinWebRtcDimension &&
@@ -4555,7 +4611,6 @@ namespace confighttp {
     output["cert_pem"] = webrtc_stream::get_server_cert_pem();
     send_response(response, output);
   }
-
 
   /**
    * @brief Get an application's image.
@@ -4979,7 +5034,9 @@ namespace confighttp {
    * @api_examples{/api/password| POST| {"currentUsername":"admin","currentPassword":"admin","newUsername":"admin","newPassword":"admin","confirmNewPassword":"admin"}}
    */
   void savePassword(resp_https_t response, req_https_t request) {
-    if (!authorize_remote(response, request)) return;
+    if (!authorize_remote(response, request)) {
+      return;
+    }
     if ((!config::sunshine.username.empty() && !authenticate(response, request)) || !validateContentType(response, request, "application/json")) {
       return;
     }
@@ -5159,7 +5216,7 @@ namespace confighttp {
     print_req(request);
 
     nlohmann::json out;
-#ifdef _WIN32
+  #ifdef _WIN32
     const auto result = platf::virtual_display_cleanup::terminate_all("maintenance_api");
     out["status"] = result.virtual_displays_removed;
     out["driver_watchdog_stopped"] = true;
@@ -5169,13 +5226,13 @@ namespace confighttp {
     out["database_restore_applied"] = result.database_restore_applied;
     out["physical_display_recovered"] = result.physical_display_recovered;
     out["watchdogs_stopped"] = true;
-#else
+  #else
     const auto result = platf::linux_private_display::terminate_all();
     out["status"] = result.virtual_displays_removed;
     out["virtual_displays_removed"] = result.virtual_displays_removed;
     out["topology_restored"] = result.topology_restored;
     out["physical_display_recovered"] = result.physical_display_recovered;
-#endif
+  #endif
     if (!result.virtual_displays_removed) {
       out["error"] = "One or more managed virtual displays could not be removed.";
     }
@@ -5526,10 +5583,10 @@ namespace confighttp {
         continue;
       }
       modes.emplace(std::move(id), golden_current_mode_t {
-                                      .width = width,
-                                      .height = height,
-                                      .refresh_hz = static_cast<double>(num) / static_cast<double>(den),
-                                    });
+                                     .width = width,
+                                     .height = height,
+                                     .refresh_hz = static_cast<double>(num) / static_cast<double>(den),
+                                   });
     }
     return modes;
   }
@@ -5792,11 +5849,11 @@ namespace confighttp {
       out["restore_status_reason"] = restore_status->reason;
       out["restore_last_failure_reason"] = restore_status->last_failure_reason;
       out["restore_first_failure_unix_ms"] = restore_status->first_failure_unix_ms ?
-                                              nlohmann::json(*restore_status->first_failure_unix_ms) :
-                                              nlohmann::json(nullptr);
-      out["restore_latest_failure_unix_ms"] = restore_status->latest_failure_unix_ms ?
-                                               nlohmann::json(*restore_status->latest_failure_unix_ms) :
+                                               nlohmann::json(*restore_status->first_failure_unix_ms) :
                                                nlohmann::json(nullptr);
+      out["restore_latest_failure_unix_ms"] = restore_status->latest_failure_unix_ms ?
+                                                nlohmann::json(*restore_status->latest_failure_unix_ms) :
+                                                nlohmann::json(nullptr);
       out["restore_status_updated_at_unix_ms"] = restore_status->updated_at_unix_ms ?
                                                    nlohmann::json(*restore_status->updated_at_unix_ms) :
                                                    nlohmann::json(nullptr);
@@ -6298,11 +6355,7 @@ namespace confighttp {
         continue;
       }
 
-      entries.push_back({
-        {"name", it->path().filename().string()},
-        {"path", it->path().string()},
-        {"type", is_dir ? "directory" : "file"}
-      });
+      entries.push_back({{"name", it->path().filename().string()}, {"path", it->path().string()}, {"type", is_dir ? "directory" : "file"}});
     }
 
     std::sort(entries.begin(), entries.end(), [](const nlohmann::json &a, const nlohmann::json &b) {
@@ -6462,16 +6515,19 @@ namespace confighttp {
         if (stream_start) {
           host_stream_control::submit_start(ticket, [worker_pool](auto guarded) {
             worker_pool->push(std::move(guarded));
-          }, std::move(task), [response] {
-            service_unavailable(response, "Stream request canceled by the host end-stream shortcut. Submit a new request.");
-          });
+          },
+                                            std::move(task),
+                                            [response] {
+                                              service_unavailable(response, "Stream request canceled by the host end-stream shortcut. Submit a new request.");
+                                            });
           return;
         }
 #else
         (void) stream_start;
 #endif
         worker_pool->push(std::move(task));
-      }, stream_start);
+      },
+                         stream_start);
     };
 
     register_api_route("^/api/pin$", "POST", savePin);

@@ -103,6 +103,7 @@ namespace platf {
     // pumping, hook calls block and trip the stall watchdog below. Readiness belongs
     // to one process instance, so remember its PID rather than a process-global bit.
     std::optional<DWORD> g_rtss_ready_pid;
+
     struct hook_call_state_t {
       std::atomic<unsigned int> active_calls {0};
     };
@@ -678,11 +679,9 @@ namespace platf {
 
       std::thread worker;
       try {
-        worker = std::thread([
-                               promise = std::move(promise),
-                               callable = std::forward<Callable>(callable),
-                               call_state
-                             ]() mutable {
+        worker = std::thread([promise = std::move(promise),
+                              callable = std::forward<Callable>(callable),
+                              call_state]() mutable {
           try {
             promise.set_value(callable());
           } catch (...) {
@@ -2021,9 +2020,7 @@ namespace platf {
     bool reload_scheduled = false;
     if (!reload_profiles_from_disk(true, &reload_scheduled)) {
       unload_probe_hooks();
-      BOOST_LOG(warning) << (reload_scheduled ?
-                               "RTSS recovery audit did not receive acknowledgement for the profile reload." :
-                               "RTSS recovery audit could not schedule the profile reload.");
+      BOOST_LOG(warning) << (reload_scheduled ? "RTSS recovery audit did not receive acknowledgement for the profile reload." : "RTSS recovery audit could not schedule the profile reload.");
       return retain_exclusive();
     }
 
@@ -2098,7 +2095,8 @@ namespace platf {
       // Keep the previous stream's modification flags: they still describe live
       // state that a later stop has to undo.
       return retain_rtss_exclusive(
-        "RTSS has unresolved persisted overrides from an earlier stream.");
+        "RTSS has unresolved persisted overrides from an earlier stream."
+      );
     }
 
     g_settings_dirty = false;
@@ -2136,7 +2134,8 @@ namespace platf {
     const auto original_sync_limiter = read_profile_value_int(g_rtss_root, k_rtss_sync_limiter_profile_key);
     if (!original_limit.known || !original_denominator.known || !original_sync_limiter.known) {
       return retain_rtss_exclusive(
-        "One or more RTSS Global profile values could not be read reliably.");
+        "One or more RTSS Global profile values could not be read reliably."
+      );
     }
     g_original_limit = original_limit.value;
     g_original_denominator = original_denominator.value;
@@ -2145,7 +2144,8 @@ namespace platf {
       BOOST_LOG(warning) << "RTSSHooks could not be loaded; limiter state cannot be verified."sv;
       if (g_original_limit && *g_original_limit > 0) {
         return retain_rtss_exclusive(
-          "The running RTSS profile contains a positive frame limit whose enabled state is unknown.");
+          "The running RTSS profile contains a positive frame limit whose enabled state is unknown."
+        );
       }
       return mark_safe_to_fallback();
     }
@@ -2155,7 +2155,8 @@ namespace platf {
       BOOST_LOG(warning) << "RTSS limiter flags could not be read; refusing to apply an unverified profile-only limit."sv;
       if (g_original_limit && *g_original_limit > 0) {
         return retain_rtss_exclusive(
-          "The running RTSS profile contains a positive frame limit whose enabled state could not be read.");
+          "The running RTSS profile contains a positive frame limit whose enabled state could not be read."
+        );
       }
       return mark_safe_to_fallback();
     }
@@ -2206,7 +2207,8 @@ namespace platf {
         g_sync_limiter_modified = false;
         if (existing_limit_may_be_active) {
           return retain_rtss_exclusive(
-            "RTSS was already limiting, but its original settings could not be persisted for recovery.");
+            "RTSS was already limiting, but its original settings could not be persisted for recovery."
+          );
         }
         return mark_safe_to_fallback();
       }
@@ -2230,7 +2232,8 @@ namespace platf {
           return mark_safe_to_fallback();
         }
         return retain_rtss_exclusive(
-          "RTSS Global profile update failed after mutation began.");
+          "RTSS Global profile update failed after mutation began."
+        );
       }
     }
 
@@ -2246,7 +2249,8 @@ namespace platf {
           return mark_safe_to_fallback();
         }
         return retain_rtss_exclusive(
-          "RTSS limiter enable could not be confirmed after mutation began.");
+          "RTSS limiter enable could not be confirmed after mutation began."
+        );
       }
       if (*updated_flags & limiter_mask) {
         BOOST_LOG(warning) << "RTSS confirmed that its limiter remained disabled; allowing another provider.";
@@ -2260,7 +2264,8 @@ namespace platf {
         return retain_rtss_exclusive(
           reload_scheduled ?
             "RTSS did not acknowledge the requested frame-limit profile reload." :
-            "The requested RTSS frame-limit profile reload was not scheduled.");
+            "The requested RTSS frame-limit profile reload was not scheduled."
+        );
       }
     }
 
@@ -2277,13 +2282,15 @@ namespace platf {
     if (!config::frame_limiter.enable || numerator <= 0 || denominator <= 0) {
       if (g_limit_active || g_settings_dirty || g_recovery_file_owned) {
         return retain_rtss_exclusive(
-          "The RTSS refresh request was invalid while RTSS-owned state remained active.");
+          "The RTSS refresh request was invalid while RTSS-owned state remained active."
+        );
       }
       return mark_safe_to_fallback();
     }
     if (g_last_apply_result == rtss_apply_result::retained_exclusive) {
       return retain_rtss_exclusive(
-        "The requested RTSS limit remains unconfirmed after an earlier operation.");
+        "The requested RTSS limit remains unconfirmed after an earlier operation."
+      );
     }
     if (!g_limit_active && !g_settings_dirty) {
       return rtss_streaming_start(numerator, denominator);
@@ -2292,11 +2299,13 @@ namespace platf {
     g_rtss_root = resolve_rtss_root();
     if (!fs::exists(g_rtss_root)) {
       return retain_rtss_exclusive(
-        "The RTSS install path disappeared while RTSS-owned settings still require cleanup.");
+        "The RTSS install path disappeared while RTSS-owned settings still require cleanup."
+      );
     }
     if (!ensure_rtss_running(g_rtss_root)) {
       return retain_rtss_exclusive(
-        "RTSS stopped before the requested frame-limit refresh could be applied.");
+        "RTSS stopped before the requested frame-limit refresh could be applied."
+      );
     }
     const bool hooks_loaded = load_hooks(g_rtss_root);
 
@@ -2306,17 +2315,20 @@ namespace platf {
     const auto current_denominator_read = read_profile_value_int(g_rtss_root, k_rtss_denominator_profile_key);
     if (!current_limit_read.known || !current_denominator_read.known) {
       return retain_rtss_exclusive(
-        "The current RTSS frame-limit profile could not be read reliably during refresh.");
+        "The current RTSS frame-limit profile could not be read reliably during refresh."
+      );
     }
     if (!hooks_loaded) {
       return retain_rtss_exclusive(
-        "RTSSHooks could not be loaded, so limiter flags could not be verified during refresh.");
+        "RTSSHooks could not be loaded, so limiter flags could not be verified during refresh."
+      );
     }
 
     const auto current_flags = get_hook_flags();
     if (!current_flags) {
       return retain_rtss_exclusive(
-        "RTSS limiter flags could not be verified during refresh.");
+        "RTSS limiter flags could not be verified during refresh."
+      );
     }
 
     const auto &current_limit = current_limit_read.value;
@@ -2364,7 +2376,8 @@ namespace platf {
           return mark_safe_to_fallback();
         }
         return retain_rtss_exclusive(
-          "The requested RTSS refresh was not applied because its recovery snapshot could not be persisted.");
+          "The requested RTSS refresh was not applied because its recovery snapshot could not be persisted."
+        );
       }
       g_recovery_file_owned = true;
     }
@@ -2392,7 +2405,8 @@ namespace platf {
           return mark_safe_to_fallback();
         }
         return retain_rtss_exclusive(
-          "The requested RTSS refresh could not update the Global profile.");
+          "The requested RTSS refresh could not update the Global profile."
+        );
       }
     }
 
@@ -2406,7 +2420,8 @@ namespace platf {
           return mark_safe_to_fallback();
         }
         return retain_rtss_exclusive(
-          "RTSS limiter enable could not be confirmed during refresh.");
+          "RTSS limiter enable could not be confirmed during refresh."
+        );
       }
       if (*updated_flags & limiter_mask) {
         return mark_safe_to_fallback();
@@ -2417,7 +2432,8 @@ namespace platf {
         return retain_rtss_exclusive(
           reload_scheduled ?
             "RTSS did not acknowledge the requested frame-limit refresh." :
-            "The requested RTSS frame-limit refresh was not scheduled.");
+            "The requested RTSS frame-limit refresh was not scheduled."
+        );
       }
     }
 

@@ -6,9 +6,9 @@
 #include <algorithm>
 #include <atomic>
 #include <chrono>
+#include <csignal>
 #include <cstddef>
 #include <cstdint>
-#include <csignal>
 #include <filesystem>
 #include <iomanip>
 #include <iterator>
@@ -55,8 +55,6 @@
 
 // local includes
 #include "misc.h"
-#include "src/screen_saver_state.h"
-#include "src/platform/common_services.h"
 #include "nvprefs/nvprefs_interface.h"
 #include "src/boost_process_shim.h"
 #include "src/config.h"
@@ -65,7 +63,9 @@
 #include "src/globals.h"
 #include "src/logging.h"
 #include "src/platform/common.h"
+#include "src/platform/common_services.h"
 #include "src/process.h"
+#include "src/screen_saver_state.h"
 #include "src/utility.h"
 #include "udp_send_retry.h"
 #include "utf_utils.h"
@@ -99,6 +99,7 @@ namespace {
     std::mutex mutex;
     platf::screen_saver_state_t state;
   };
+
   const auto screen_saver_context = std::make_shared<screen_saver_context_t>();
 
   using namespace std::literals;
@@ -639,6 +640,7 @@ namespace platf {
         }
       }
     };
+
     thread_local desktop_binding_t binding;
 
     auto hDesk = OpenInputDesktop(DF_ALLOWOTHERACCOUNTHOOK, FALSE, GENERIC_ALL);
@@ -1961,7 +1963,7 @@ namespace platf {
         result.Ipv6 = to_sockaddr(address.to_v6(), 0);
       } else {
         const auto ipv4 = address.is_v4() ? address.to_v4() :
-                                          boost::asio::ip::make_address_v4(boost::asio::ip::v4_mapped, address.to_v6());
+                                            boost::asio::ip::make_address_v4(boost::asio::ip::v4_mapped, address.to_v6());
         result.Ipv4 = to_sockaddr(ipv4, 0);
       }
       return result;
@@ -1973,8 +1975,7 @@ namespace platf {
     }
     MIB_IPFORWARD_ROW2 route {};
     SOCKADDR_INET selected_source {};
-    if (GetBestRoute2(nullptr, 0, source.is_unspecified() ? nullptr : &local,
-                      &destination, 0, &route, &selected_source) != NO_ERROR) {
+    if (GetBestRoute2(nullptr, 0, source.is_unspecified() ? nullptr : &local, &destination, 0, &route, &selected_source) != NO_ERROR) {
       return 0;
     }
     MIB_IF_ROW2 interface_row {};
@@ -2008,8 +2009,7 @@ namespace platf {
           fd_set writable;
           FD_ZERO(&writable);
           FD_SET(socket, &writable);
-          const auto wait_us = std::max<std::int64_t>(1, std::min<std::int64_t>(1000,
-            std::chrono::duration_cast<std::chrono::microseconds>(remaining).count()));
+          const auto wait_us = std::max<std::int64_t>(1, std::min<std::int64_t>(1000, std::chrono::duration_cast<std::chrono::microseconds>(remaining).count()));
           timeval timeout {0, static_cast<long>(wait_us)};
           const auto ready = select(0, nullptr, &writable, nullptr, &timeout);
           if (ready == SOCKET_ERROR) {
@@ -2025,14 +2025,17 @@ namespace platf {
             }
             const auto remaining_after_poll = deadline - std::chrono::steady_clock::now();
             if (remaining_after_poll > std::chrono::steady_clock::duration::zero()) {
-              timer->sleep_for(std::min(std::chrono::nanoseconds {100'000},
-                std::chrono::duration_cast<std::chrono::nanoseconds>(remaining_after_poll)));
+              timer->sleep_for(std::min(std::chrono::nanoseconds {100'000}, std::chrono::duration_cast<std::chrono::nanoseconds>(remaining_after_poll)));
             }
           }
           return 0;
         },
-        [&]() { return send_cancelled && send_cancelled(); },
-        []() { return std::chrono::steady_clock::now(); }
+        [&]() {
+          return send_cancelled && send_cancelled();
+        },
+        []() {
+          return std::chrono::steady_clock::now();
+        }
       );
       return result.error;
     }
@@ -2146,7 +2149,10 @@ namespace platf {
     }
 
     send_info.allow_fallback = udp_send_retry::offload_fallback_error(
-      winerr, send_info.block_count > 1, send_info.header_size + send_info.payload_size, send_info.target_address.is_v6()
+      winerr,
+      send_info.block_count > 1,
+      send_info.header_size + send_info.payload_size,
+      send_info.target_address.is_v6()
     );
     if (winerr == WSAEINTR) {
       return false;
@@ -2160,10 +2166,10 @@ namespace platf {
     const auto now = std::chrono::steady_clock::now();
     if (now >= next_failure_log) {
       BOOST_LOG(send_info.allow_fallback ? debug : warning) << "WSASendMsg() batch failed: "sv << winerr
-                         << "; packets="sv << send_info.block_count
-                         << "; bytes="sv << send_info.block_count * (send_info.header_size + send_info.payload_size)
-                         << "; failed batches since previous report="sv << failed_batches
-                         << (send_info.allow_fallback ? "; falling back to individual sends"sv : "; batch was not sent"sv);
+                                                            << "; packets="sv << send_info.block_count
+                                                            << "; bytes="sv << send_info.block_count * (send_info.header_size + send_info.payload_size)
+                                                            << "; failed batches since previous report="sv << failed_batches
+                                                            << (send_info.allow_fallback ? "; falling back to individual sends"sv : "; batch was not sent"sv);
       failed_batches = 0;
       next_failure_log = now + 5s;
     }
@@ -2934,10 +2940,7 @@ namespace platf {
         std::end(source_name.viewGdiDeviceName),
         L'\0'
       );
-      const auto device_name = to_utf8(std::wstring(
-        std::begin(source_name.viewGdiDeviceName),
-        device_name_end
-      ));
+      const auto device_name = to_utf8(std::wstring(std::begin(source_name.viewGdiDeviceName), device_name_end));
       if (device_name.empty()) {
         relevant_name_query_failed = true;
         continue;
@@ -3221,7 +3224,6 @@ static std::string ensureCrLf(const std::string &utf8Str) {
 
   return result;
 }
-
 
 static std::wstring getClipboardData() {
   if (platf::win32_clipboard::should_skip_clipboard_on_secure_desktop()) {

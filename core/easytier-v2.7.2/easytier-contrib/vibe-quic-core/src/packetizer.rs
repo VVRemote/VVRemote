@@ -51,7 +51,9 @@ pub struct UniVideoStreamMeta {
 }
 
 pub trait DatagramChannel {
-    fn input_echo(&self) -> crate::input_timing::InputEcho { Default::default() }
+    fn input_echo(&self) -> crate::input_timing::InputEcho {
+        Default::default()
+    }
     fn max_datagram_size(&self) -> Option<usize>;
     fn send_datagram(&self, data: Bytes) -> Result<(), SendDatagramError>;
 
@@ -243,39 +245,6 @@ impl MediaSequence {
     }
 }
 
-#[cfg(test)]
-mod media_sequence_tests {
-    use super::MediaSequence;
-    use std::sync::Mutex;
-    #[test]
-    fn concurrent_writers_commit_in_order_and_failures_leave_no_gaps() {
-        let first = u32::MAX - 900;
-        let seq = MediaSequence::new(first);
-        let results = Mutex::new(Vec::new());
-        std::thread::scope(|scope| {
-            for _ in 0..4 {
-                scope.spawn(|| {
-                    for i in 0..500 {
-                        if i % 5 == 0 {
-                            let _: Result<(), ()> = seq.enqueue(|_| Err(()));
-                        }
-                        seq.enqueue(|n| {
-                            std::thread::yield_now();
-                            results.lock().unwrap().push(n);
-                            Ok::<(), ()>(())
-                        }).unwrap();
-                    }
-                });
-            }
-        });
-        let got = results.into_inner().unwrap();
-        assert_eq!(got.len(), 2000);
-        for (idx, n) in got.into_iter().enumerate() {
-            assert_eq!(n, first.wrapping_add(idx as u32));
-        }
-    }
-}
-
 pub struct VideoPacketizer;
 
 impl VideoPacketizer {
@@ -297,14 +266,17 @@ impl VideoPacketizer {
         };
         let vvf1_bytes = stream_hdr.encode_frame_slices(input.sideband_tlvs, input.raw_slices)?;
         let wire_len = vvf1_bytes.len();
-        let probe = input.host_timing_probe.map(|timing| ObservabilityProbePacket {
-            track_id: input.track_id,
-            flags: u16::from(clean_base | VIDEO_FLAG_END_OF_FRAME) | ((input.media_epoch as u16 & 15) << 8),
-            input: chan.input_echo(),
-            frame_id: input.frame_id,
-            server_eof_send_ts_us: send_ts_us,
-            timing,
-        });
+        let probe = input
+            .host_timing_probe
+            .map(|timing| ObservabilityProbePacket {
+                track_id: input.track_id,
+                flags: u16::from(clean_base | VIDEO_FLAG_END_OF_FRAME)
+                    | ((input.media_epoch as u16 & 15) << 8),
+                input: chan.input_echo(),
+                frame_id: input.frame_id,
+                server_eof_send_ts_us: send_ts_us,
+                timing,
+            });
         let probe_len = probe.as_ref().map_or(0, ObservabilityProbePacket::wire_len);
         let meta = UniVideoStreamMeta {
             track_id: input.track_id,
@@ -345,25 +317,19 @@ impl VideoPacketizer {
         let raw_max_dgram = chan
             .max_datagram_size()
             .unwrap_or(DEFAULT_FALLBACK_MAX_DGRAM);
-        let s_max = if raw_max_dgram < VideoShardHeader::WIRE_LEN + VspMtuPolicy::MIN_DGRAM_STRIPE_CAP
-        {
-            (raw_max_dgram.saturating_sub(VideoShardHeader::WIRE_LEN) & !3)
-                .max(MIN_SAFE_STRIPE_BYTES)
-        } else {
-            compute_dynamic_dgram_stripe_cap(raw_max_dgram, chan.is_migration_clamped())
-        };
+        let s_max =
+            if raw_max_dgram < VideoShardHeader::WIRE_LEN + VspMtuPolicy::MIN_DGRAM_STRIPE_CAP {
+                (raw_max_dgram.saturating_sub(VideoShardHeader::WIRE_LEN) & !3)
+                    .max(MIN_SAFE_STRIPE_BYTES)
+            } else {
+                compute_dynamic_dgram_stripe_cap(raw_max_dgram, chan.is_migration_clamped())
+            };
         let l_fec = sideband_bytes + 4 + raw_len;
         let k = l_fec.div_ceil(s_max).max(1);
 
         // Track A routing: ALL keyframes (IDR / CSD) or oversized (`k > 64`) frames use `VVF1` uni-stream.
         if (clean_base & VIDEO_FLAG_KEYFRAME) != 0 || k > MAX_DGRAM_DATA_SHARDS {
-            return Self::emit_via_uni_stream(
-                chan,
-                now_us_fn(),
-                epoch_and_ltr,
-                clean_base,
-                input,
-            );
+            return Self::emit_via_uni_stream(chan, now_us_fn(), epoch_and_ltr, clean_base, input);
         }
 
         // Track B routing: Single-block (`1 <= k <= 64`, `0 <= m <= 16`) Scatter-Arena Datagram.
@@ -379,7 +345,8 @@ impl VideoPacketizer {
         }
 
         let mut arena = BytesMut::with_capacity(total_shards * wire_stride);
-        let mut cursor = MultiSliceScatterCursor::new(&encoded_sb, raw_len as u32, input.raw_slices);
+        let mut cursor =
+            MultiSliceScatterCursor::new(&encoded_sb, raw_len as u32, input.raw_slices);
         for _ in 0..k {
             arena.put_bytes(0, VideoShardHeader::WIRE_LEN);
             cursor.put_stripe_into(&mut arena, s_stripe);
@@ -407,7 +374,11 @@ impl VideoPacketizer {
         for shard_pos in 0..total_shards {
             let is_parity = shard_pos >= k;
             let mut wire = arena.split_to(wire_stride);
-            let flags = if is_parity { dgram_flags | VIDEO_FLAG_PARITY_SHARD } else { dgram_flags };
+            let flags = if is_parity {
+                dgram_flags | VIDEO_FLAG_PARITY_SHARD
+            } else {
+                dgram_flags
+            };
             let result = tw_seq_counter.enqueue(|tw_seq| {
                 last_send_ts_us = now_us_fn();
                 VideoShardHeader {
@@ -421,7 +392,8 @@ impl VideoPacketizer {
                     data_shards: k as u8,
                     parity_shards: m as u8,
                     reserved: 0,
-                }.write_into_slice(&mut wire[..VideoShardHeader::WIRE_LEN]);
+                }
+                .write_into_slice(&mut wire[..VideoShardHeader::WIRE_LEN]);
                 chan.send_datagram(wire.freeze())
             });
             match result {
@@ -453,7 +425,8 @@ impl VideoPacketizer {
         if let Some(timing) = input.host_timing_probe {
             let probe = ObservabilityProbePacket {
                 track_id: input.track_id,
-                flags: u16::from(clean_base | VIDEO_FLAG_END_OF_FRAME) | ((input.media_epoch as u16 & 15) << 8),
+                flags: u16::from(clean_base | VIDEO_FLAG_END_OF_FRAME)
+                    | ((input.media_epoch as u16 & 15) << 8),
                 input: chan.input_echo(),
                 frame_id: input.frame_id,
                 server_eof_send_ts_us: last_send_ts_us,
@@ -474,5 +447,39 @@ impl VideoPacketizer {
             total_wire_bytes,
             timing_probe_emitted,
         })
+    }
+}
+
+#[cfg(test)]
+mod media_sequence_tests {
+    use super::MediaSequence;
+    use std::sync::Mutex;
+    #[test]
+    fn concurrent_writers_commit_in_order_and_failures_leave_no_gaps() {
+        let first = u32::MAX - 900;
+        let seq = MediaSequence::new(first);
+        let results = Mutex::new(Vec::new());
+        std::thread::scope(|scope| {
+            for _ in 0..4 {
+                scope.spawn(|| {
+                    for i in 0..500 {
+                        if i % 5 == 0 {
+                            let _: Result<(), ()> = seq.enqueue(|_| Err(()));
+                        }
+                        seq.enqueue(|n| {
+                            std::thread::yield_now();
+                            results.lock().unwrap().push(n);
+                            Ok::<(), ()>(())
+                        })
+                        .unwrap();
+                    }
+                });
+            }
+        });
+        let got = results.into_inner().unwrap();
+        assert_eq!(got.len(), 2000);
+        for (idx, n) in got.into_iter().enumerate() {
+            assert_eq!(n, first.wrapping_add(idx as u32));
+        }
     }
 }

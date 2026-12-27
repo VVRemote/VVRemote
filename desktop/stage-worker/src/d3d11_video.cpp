@@ -1,7 +1,7 @@
 #include "d3d11_video.h"
 
 #if defined(_WIN32) && defined(VIBE_HAS_FFMPEG)
-#include <d3d10.h>
+  #include <d3d10.h>
 extern "C" {
   #include <libavutil/hwcontext.h>
   #include <libavutil/hwcontext_d3d11va.h>
@@ -10,9 +10,13 @@ extern "C" {
 namespace vibe::video {
 
   AVBufferRef *share_device(ID3D11Device *device) noexcept {
-    if (!device) return nullptr;
+    if (!device) {
+      return nullptr;
+    }
     AVBufferRef *ref = av_hwdevice_ctx_alloc(AV_HWDEVICE_TYPE_D3D11VA);
-    if (!ref) return nullptr;
+    if (!ref) {
+      return nullptr;
+    }
     auto *hw = reinterpret_cast<AVHWDeviceContext *>(ref->data);
     auto *d3d = static_cast<AVD3D11VADeviceContext *>(hw->hwctx);
     device->AddRef();
@@ -21,18 +25,22 @@ namespace vibe::video {
     if (SUCCEEDED(device->QueryInterface(IID_PPV_ARGS(&guard)))) {
       guard->SetMultithreadProtected(TRUE);
     }
-    if (av_hwdevice_ctx_init(ref) < 0) av_buffer_unref(&ref);
+    if (av_hwdevice_ctx_init(ref) < 0) {
+      av_buffer_unref(&ref);
+    }
     return ref;
   }
 
-  bool VideoProcessor::open(ID3D11Device *device, uint32_t src_w, uint32_t src_h,
-                            uint32_t dst_w, uint32_t dst_h, DXGI_FORMAT src_fmt,
-                            DXGI_FORMAT dst_fmt, bool bt709, bool full_range) {
+  bool VideoProcessor::open(ID3D11Device *device, uint32_t src_w, uint32_t src_h, uint32_t dst_w, uint32_t dst_h, DXGI_FORMAT src_fmt, DXGI_FORMAT dst_fmt, bool bt709, bool full_range) {
     *this = VideoProcessor {};
     ComPtr<ID3D11DeviceContext> immediate;
-    if (!device || FAILED(device->QueryInterface(IID_PPV_ARGS(&device_)))) return false;
+    if (!device || FAILED(device->QueryInterface(IID_PPV_ARGS(&device_)))) {
+      return false;
+    }
     device->GetImmediateContext(&immediate);
-    if (!immediate || FAILED(immediate.As(&context_))) return false;
+    if (!immediate || FAILED(immediate.As(&context_))) {
+      return false;
+    }
 
     D3D11_VIDEO_PROCESSOR_CONTENT_DESC desc {};
     desc.InputFrameFormat = D3D11_VIDEO_FRAME_FORMAT_PROGRESSIVE;
@@ -63,8 +71,7 @@ namespace vibe::video {
     D3D11_VIDEO_PROCESSOR_COLOR_SPACE rgb {}, yuv {};
     rgb.YCbCr_Matrix = yuv.YCbCr_Matrix = bt709 ? 1 : 0;
     rgb.Nominal_Range = D3D11_VIDEO_PROCESSOR_NOMINAL_RANGE_0_255;
-    yuv.Nominal_Range = full_range ? D3D11_VIDEO_PROCESSOR_NOMINAL_RANGE_0_255
-                                   : D3D11_VIDEO_PROCESSOR_NOMINAL_RANGE_16_235;
+    yuv.Nominal_Range = full_range ? D3D11_VIDEO_PROCESSOR_NOMINAL_RANGE_0_255 : D3D11_VIDEO_PROCESSOR_NOMINAL_RANGE_16_235;
     const bool encoding = dst_fmt == DXGI_FORMAT_NV12;
     context_->VideoProcessorSetStreamColorSpace(vp, 0, encoding ? &rgb : &yuv);
     context_->VideoProcessorSetOutputColorSpace(vp, encoding ? &yuv : &rgb);
@@ -81,7 +88,9 @@ namespace vibe::video {
   }
 
   bool VideoProcessor::blit(ID3D11Texture2D *src, unsigned index, ID3D11Texture2D *dst, const RECT &region) {
-    if (!processor_ || !src || !dst || index >= inputs_.size()) return false;
+    if (!processor_ || !src || !dst || index >= inputs_.size()) {
+      return false;
+    }
     if (input_.Get() != src) {
       release_inputs();
       input_ = src;
@@ -91,7 +100,9 @@ namespace vibe::video {
       D3D11_VIDEO_PROCESSOR_INPUT_VIEW_DESC desc {};
       desc.ViewDimension = D3D11_VPIV_DIMENSION_TEXTURE2D;
       desc.Texture2D.ArraySlice = index;
-      if (FAILED(device_->CreateVideoProcessorInputView(src, enumerator_.Get(), &desc, &view))) return false;
+      if (FAILED(device_->CreateVideoProcessorInputView(src, enumerator_.Get(), &desc, &view))) {
+        return false;
+      }
     }
     ID3D11VideoProcessorOutputView *output = nullptr;
     for (const auto &slot : outputs_) {
@@ -105,7 +116,9 @@ namespace vibe::video {
       desc.ViewDimension = D3D11_VPOV_DIMENSION_TEXTURE2D;
       auto &slot = outputs_[next_output_++ % outputs_.size()];
       slot = {};
-      if (FAILED(device_->CreateVideoProcessorOutputView(dst, enumerator_.Get(), &desc, &slot.view))) return false;
+      if (FAILED(device_->CreateVideoProcessorOutputView(dst, enumerator_.Get(), &desc, &slot.view))) {
+        return false;
+      }
       slot.texture = dst;
       output = slot.view.Get();
     }

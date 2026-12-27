@@ -13,9 +13,12 @@ use crate::channels::{
     EXT_FRAME_CURSOR, VCH_MAGIC, read_channel_open_header_after_magic, recv_extension_message_raw,
 };
 use crate::client::{ReassembledAuxPacket, SpatialAudioPacket};
-use crate::client_rx_vvf1::{AssembledUniVideoFrame, MAX_READERS, ReadBudget, handle_incoming_vvf1_stream};
+use crate::client_rx_vvf1::{
+    AssembledUniVideoFrame, MAX_READERS, ReadBudget, handle_incoming_vvf1_stream,
+};
 use crate::dgram_video::{VSP_UNI_VIDEO_MAGIC, VideoShardHeader};
 use crate::media_caps::{VideoAuxReassembler, VideoAuxShardHeader};
+use crate::net_policy::VspMtuPolicy;
 use crate::observability::{E2eBottleneckAnalyzer, ObservabilityProbePacket};
 use crate::packetizer::{ReassembledVideoFrame, VideoFrameReassembler};
 use crate::protocol::{
@@ -24,7 +27,6 @@ use crate::protocol::{
     NOTICE_PATH_MIGRATED, PathMigratedNoticePayload, SessionControlNotice, TransportFeedbackPacket,
     VIDEO_FLAG_KEYFRAME, VIDEO_FLAG_LTR_REPAIR, read_control_frame_raw,
 };
-use crate::net_policy::VspMtuPolicy;
 use crate::transport::VibeHybridUdpSocket;
 use crate::tw_arrival_tracker::TwSeqArrivalTracker;
 
@@ -117,7 +119,9 @@ fn enqueue_ready_and_broadcast_anchor(
     }
     let mut rg = rq.lock().unwrap();
     let now = Instant::now();
-    limits.received.fetch_add(ready_frames.len() as u64, Ordering::Relaxed);
+    limits
+        .received
+        .fetch_add(ready_frames.len() as u64, Ordering::Relaxed);
     limits.note_release(rg.len(), ready_frames.len());
     for mut frame in ready_frames {
         frame.queued_at = Some(now);
@@ -178,7 +182,10 @@ pub(crate) fn spawn_client_rx_tasks(ctx: ClientRxContext) {
         // The dependency gate serializes these sends with output feedback.
         let send_repair = |reasm: &mut VideoFrameReassembler, now: Instant, mtu: usize| {
             if let Some(fb) = reasm.take_repair_with_arrivals_at(
-                || fb_seq_rx.fetch_add(1, Ordering::AcqRel), now, &tw_tracker_rx, mtu,
+                || fb_seq_rx.fetch_add(1, Ordering::AcqRel),
+                now,
+                &tw_tracker_rx,
+                mtu,
             ) {
                 let _ = rx_conn.send_datagram(fb.encode_bounded(mtu));
             }
@@ -383,15 +390,24 @@ pub(crate) fn spawn_client_rx_tasks(ctx: ClientRxContext) {
         while let Ok(mut recv) = uni_conn.accept_uni().await {
             while readers.try_join_next().is_some() {}
             if readers.len() >= MAX_READERS {
-                stalled.retain(|(task,_,_)| !task.is_finished());
-                let i = stalled.iter().position(|(_, k, _)| !k.load(Ordering::Acquire)).unwrap_or(0);
+                stalled.retain(|(task, _, _)| !task.is_finished());
+                let i = stalled
+                    .iter()
+                    .position(|(_, k, _)| !k.load(Ordering::Acquire))
+                    .unwrap_or(0);
                 if let Some((task, key, since)) = stalled.remove(i) {
                     let grace = if key.load(Ordering::Acquire) {
                         crate::reasm_order_gate::INFLIGHT_UNI_ANCHOR_HOLD_TIMEOUT
                     } else {
                         crate::reasm_order_gate::INFLIGHT_UNI_STREAM_HOLD_TIMEOUT
                     };
-                    if tokio::time::timeout(grace.saturating_sub(since.elapsed()), readers.join_next()).await.is_err() {
+                    if tokio::time::timeout(
+                        grace.saturating_sub(since.elapsed()),
+                        readers.join_next(),
+                    )
+                    .await
+                    .is_err()
+                    {
                         task.abort();
                         readers.join_next().await;
                     } else if !task.is_finished() {
@@ -416,9 +432,12 @@ pub(crate) fn spawn_client_rx_tasks(ctx: ClientRxContext) {
             let clip_inner = clip_q.clone();
             let mut read = Box::pin(async move {
                 let mut magic = [0u8; 4];
-                let Ok(Ok(_)) = tokio::time::timeout(
-                    UNI_HEADER_READ_TIMEOUT, recv.read_exact(&mut magic)
-                ).await else { return };
+                let Ok(Ok(_)) =
+                    tokio::time::timeout(UNI_HEADER_READ_TIMEOUT, recv.read_exact(&mut magic))
+                        .await
+                else {
+                    return;
+                };
                 if magic == crate::desktop_patch::MAGIC {
                     if let Ok(slot) = patch_slots.try_acquire_owned() {
                         tokio::spawn(async move {
@@ -430,14 +449,18 @@ pub(crate) fn spawn_client_rx_tasks(ctx: ClientRxContext) {
                 } else if magic == VSP_UNI_VIDEO_MAGIC {
                     handle_incoming_vvf1_stream(
                         recv, uni_boot, reasm, spans, anchor, assembled, &key, &budget,
-                    ).await;
+                    )
+                    .await;
                 } else {
                     tokio::spawn(async move {
                         if &magic == VCH_MAGIC
-                            && let Ok((ch_name, _)) = read_channel_open_header_after_magic(&mut recv).await
+                            && let Ok((ch_name, _)) =
+                                read_channel_open_header_after_magic(&mut recv).await
                         {
                             if ch_name == CHANNEL_CURSOR {
-                                while let Ok((ft, raw)) = recv_extension_message_raw(&mut recv).await {
+                                while let Ok((ft, raw)) =
+                                    recv_extension_message_raw(&mut recv).await
+                                {
                                     if ft == EXT_FRAME_CURSOR
                                         && let Ok(msg) = CursorShapeMessage::decode(raw)
                                     {
@@ -445,7 +468,9 @@ pub(crate) fn spawn_client_rx_tasks(ctx: ClientRxContext) {
                                     }
                                 }
                             } else if ch_name == CHANNEL_CLIPBOARD {
-                                while let Ok((ft, raw)) = recv_extension_message_raw(&mut recv).await {
+                                while let Ok((ft, raw)) =
+                                    recv_extension_message_raw(&mut recv).await
+                                {
                                     if ft == EXT_FRAME_CLIPBOARD
                                         && let Ok(msg) = ClipboardMessage::decode(raw)
                                     {
@@ -465,9 +490,10 @@ pub(crate) fn spawn_client_rx_tasks(ctx: ClientRxContext) {
             // prefix or body block accept_uni for an extra timer tick.
             let pending = std::future::poll_fn(|cx| {
                 std::task::Poll::Ready(std::future::Future::poll(read.as_mut(), cx).is_pending())
-            }).await;
+            })
+            .await;
             if pending {
-                stalled.retain(|(task,_,_)| !task.is_finished());
+                stalled.retain(|(task, _, _)| !task.is_finished());
                 stalled.push_back((readers.spawn(read), priority, Instant::now()));
             }
         }
@@ -510,7 +536,9 @@ pub(crate) fn spawn_client_rx_tasks(ctx: ClientRxContext) {
                 fb_seq_bi.clone(),
             );
             tokio::spawn(async move {
-                let Ok((ft, raw)) = read_control_frame_raw(&mut recv).await else { return };
+                let Ok((ft, raw)) = read_control_frame_raw(&mut recv).await else {
+                    return;
+                };
                 if ft == crate::protocol::FRAME_NETWORK_SAMPLE {
                     debug.answer(&raw, send).await;
                     return;
@@ -575,11 +603,15 @@ pub(crate) fn spawn_client_rx_tasks(ctx: ClientRxContext) {
                                     let (pending, decode_us) = reasm.pressure(Instant::now());
                                     let mut fb = reasm.build_periodic_feedback_with_seq(
                                         || fb_seq_in.fetch_add(1, Ordering::AcqRel),
-                                        rcnt, lcnt, pending, smps,
+                                        rcnt,
+                                        lcnt,
+                                        pending,
+                                        smps,
                                     );
                                     fb.avg_decode_time_us = decode_us;
                                     if reasm.needs_ltr_repair(0) {
-                                        fb.ltr_control_byte |= TransportFeedbackPacket::LTR_CTRL_REQUEST_REPAIR;
+                                        fb.ltr_control_byte |=
+                                            TransportFeedbackPacket::LTR_CTRL_REQUEST_REPAIR;
                                     }
                                     Some(fb)
                                 } else {

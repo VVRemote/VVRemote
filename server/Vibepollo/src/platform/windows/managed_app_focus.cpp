@@ -26,7 +26,9 @@ namespace managed_app_focus {
               } else {
                 for (auto window : windows) {
                   const auto identity = playnite_launcher::focus::window_identity(window);
-                  const auto cancel = [&] { return cancelled_ || !remaining.can_focus(identity, budget::clock::now()); };
+                  const auto cancel = [&] {
+                    return cancelled_ || !remaining.can_focus(identity, budget::clock::now());
+                  };
                   if (cancelled_) {
                     break;
                   }
@@ -40,7 +42,9 @@ namespace managed_app_focus {
                 }
               }
               std::unique_lock lock(mutex_);
-              wake_.wait_for(lock, std::chrono::seconds(1), [this] { return cancelled_.load(); });
+              wake_.wait_for(lock, std::chrono::seconds(1), [this] {
+                return cancelled_.load();
+              });
             }
           }) {}
 

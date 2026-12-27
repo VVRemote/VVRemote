@@ -257,7 +257,7 @@ impl VspMigrationPolicy {
     pub const FOREGROUND_PRESENCE_MAX_IDLE_SECS: u64 = 45;
 }
 
-const _: () = assert!(VspMigrationPolicy::WEAK_NET_MIGRATION_PROBE_BYTES % 8 == 0);
+const _: () = assert!(VspMigrationPolicy::WEAK_NET_MIGRATION_PROBE_BYTES.is_multiple_of(8));
 const _: () = assert!(VspMigrationPolicy::MIN_QUIC_1RTT_PROBE_OVERHEAD_BYTES == 1 + 8 + 1 + 1 + 16);
 const _: () = assert!(
     3 * (VspMigrationPolicy::WEAK_NET_MIGRATION_PROBE_BYTES
@@ -412,7 +412,16 @@ impl VspSyntheticFirewallPolicy {
         let norm_ep = VspEpochRingPolicy::normalize_tunnel_epoch(epoch) as u16;
         let hi = ((peer_id >> 16) & 0xFFFF) as u16;
         let lo = (peer_id & 0xFFFF) as u16;
-        let ip = Ipv6Addr::new(Self::ULA_SEG0, Self::ULA_SEG1, Self::ULA_SEG2, norm_ep, 0, 0, hi, lo);
+        let ip = Ipv6Addr::new(
+            Self::ULA_SEG0,
+            Self::ULA_SEG1,
+            Self::ULA_SEG2,
+            norm_ep,
+            0,
+            0,
+            hi,
+            lo,
+        );
         SocketAddr::V6(SocketAddrV6::new(ip, Self::STATELESS_ULA_PORT, 0, 0))
     }
 
@@ -523,12 +532,12 @@ impl VspSyntheticFirewallPolicy {
     /// Detects non-canonical WHATWG URL §3.5 / POSIX `inet_aton` numeric IPv4 aliases.
     pub fn is_non_canonical_whatwg_ipv4_alias(raw_host: &str) -> bool {
         let trimmed = raw_host.trim();
-        let unbracketed =
-            if trimmed.starts_with('[') && trimmed.ends_with(']') && trimmed.len() > 2 {
-                trimmed[1..trimmed.len() - 1].trim()
-            } else {
-                trimmed
-            };
+        let unbracketed = if trimmed.starts_with('[') && trimmed.ends_with(']') && trimmed.len() > 2
+        {
+            trimmed[1..trimmed.len() - 1].trim()
+        } else {
+            trimmed
+        };
         let without_zone = match unbracketed.find('%') {
             Some(0) => return false,
             Some(idx) => &unbracketed[..idx],

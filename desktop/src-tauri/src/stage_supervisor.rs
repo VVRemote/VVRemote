@@ -163,7 +163,10 @@ impl StageSupervisor {
     }
 
     pub fn with_store(store: std::sync::Arc<crate::local_store::LocalDesktopStore>) -> Self {
-        Self { store: Some(store), ..Self::default() }
+        Self {
+            store: Some(store),
+            ..Self::default()
+        }
     }
 
     pub fn status(&self) -> StageSupervisorStatus {
@@ -259,30 +262,36 @@ impl StageSupervisor {
             st.phase = StageLifecyclePhase::SelfLoopbackBlocked;
             st.last_exit_code = VSP_CONNECT_ERR_SELF_LOOPBACK;
             st.webview_destroyed_for_zero_ram = false;
-            st.security_alert_banner = Some(
-                crate::ui_language::own_address().into(),
-            );
+            st.security_alert_banner = Some(crate::ui_language::own_address().into());
             return st.clone();
         }
 
         // Reject stale shortcuts before they can use a suspended identity.
         let key = req.pinned_server_ed25519_hex.to_ascii_lowercase();
-        let approval = self.store.as_ref().map_or(0, |store| store.pairing_revision(&key));
-        let blocked = self.store.as_ref().is_some_and(|store| store.requires_pairing(&key));
+        let approval = self
+            .store
+            .as_ref()
+            .map_or(0, |store| store.pairing_revision(&key));
+        let blocked = self
+            .store
+            .as_ref()
+            .is_some_and(|store| store.requires_pairing(&key));
         if blocked || !req.target_supports_vsp1 || key.len() != 64 {
             req.client_pkcs8_hex.zeroize();
             req.easytier_pipe_json.zeroize();
             let mut st = self.state.lock().expect("stage mutex");
             st.phase = StageLifecyclePhase::SecurityPinRejected;
             if blocked {
-                st.pairing_target = self.store.as_ref().and_then(|store| store.saved_hosts()
-                    .into_iter().find(|card| card.ed25519_pubkey_hex.eq_ignore_ascii_case(&key)));
+                st.pairing_target = self.store.as_ref().and_then(|store| {
+                    store
+                        .saved_hosts()
+                        .into_iter()
+                        .find(|card| card.ed25519_pubkey_hex.eq_ignore_ascii_case(&key))
+                });
             }
             st.last_exit_code = VSP_CONNECT_ERR_SECURITY_PIN_REJECTED;
             st.webview_destroyed_for_zero_ram = false;
-            st.security_alert_banner = Some(
-                crate::ui_language::enter_pairing_code().into(),
-            );
+            st.security_alert_banner = Some(crate::ui_language::enter_pairing_code().into());
             return st.clone();
         }
 
@@ -293,9 +302,9 @@ impl StageSupervisor {
         }
 
         let worker_override = self.worker_bin_override.clone();
-        let Ok(Some(worker_path)) = tokio::task::spawn_blocking(move ||
-            Self::find_worker(worker_override.as_ref())
-        ).await else {
+        let Ok(Some(worker_path)) =
+            tokio::task::spawn_blocking(move || Self::find_worker(worker_override.as_ref())).await
+        else {
             let mut serialized = serde_json::to_string(&req).unwrap_or_default();
             serialized.zeroize();
             req.client_pkcs8_hex.zeroize();
@@ -310,15 +319,19 @@ impl StageSupervisor {
                 st.phase = StageLifecyclePhase::Failed;
                 st.last_exit_code = VIBE_ERR_EINVAL;
                 st.webview_destroyed_for_zero_ram = false;
-                st.security_alert_banner = Some(
-                    crate::ui_language::missing_player().into(),
-                );
+                st.security_alert_banner = Some(crate::ui_language::missing_player().into());
             }
             return st.clone();
         };
 
-        self.spawn_worker_process(&worker_path, req, approval, dry_run_handshake, on_stage_ready_close_webview)
-            .await
+        self.spawn_worker_process(
+            &worker_path,
+            req,
+            approval,
+            dry_run_handshake,
+            on_stage_ready_close_webview,
+        )
+        .await
     }
 
     async fn spawn_worker_process<FReady>(
@@ -348,7 +361,9 @@ impl StageSupervisor {
         cmd.env(vibe_quic_core::controller_route::STAGE_ROUTE_ENV, snapshot);
         let hint_env = vibe_quic_core::p2p_prewarm::STAGE_HINT_ENV;
         cmd.env_remove(hint_env);
-        let prepared = self.peers.take(&req.pinned_server_ed25519_hex, &req.target_endpoint);
+        let prepared = self
+            .peers
+            .take(&req.pinned_server_ed25519_hex, &req.target_endpoint);
         if let Some(hint) = prepared.as_ref().and_then(|item| item.launch_hint()) {
             cmd.env(hint_env, hint);
         }
@@ -374,14 +389,26 @@ impl StageSupervisor {
             default_experiments: i32,
         }
         let profiles = self.store.as_ref().map(|s| s.profiles());
-        let options = profiles.as_ref().and_then(|p| p.get(&req.pinned_server_ed25519_hex));
-        if let Some(settings) = options { settings.apply(&mut req); }
+        let options = profiles
+            .as_ref()
+            .and_then(|p| p.get(&req.pinned_server_ed25519_hex));
+        if let Some(settings) = options {
+            settings.apply(&mut req);
+        }
         let mut payload_bytes = serde_json::to_vec(&WorkerInput {
-            request: &req, controller: options,
+            request: &req,
+            controller: options,
             theme: profiles.as_ref().map(|p| p.theme).unwrap_or_default(),
-            download_dir: self.store.as_ref().map(|s| s.download_dir()).unwrap_or_default(),
-            default_experiments: profiles.as_ref().map_or(0, |p| p.defaults.experiment_requests),
-        }).unwrap_or_default();
+            download_dir: self
+                .store
+                .as_ref()
+                .map(|s| s.download_dir())
+                .unwrap_or_default(),
+            default_experiments: profiles
+                .as_ref()
+                .map_or(0, |p| p.defaults.experiment_requests),
+        })
+        .unwrap_or_default();
         req.client_pkcs8_hex.zeroize();
         req.easytier_pipe_json.zeroize();
 
@@ -418,12 +445,17 @@ impl StageSupervisor {
             while let Ok(Some(line)) = lines.next_line().await {
                 if let Ok(ev) = serde_json::from_str::<Value>(&line) {
                     let event = ev.get("event").and_then(Value::as_str);
-                    if (event == Some("STAGE_READY") || (saw_stage_ready && event == Some("CAPABILITIES")))
+                    if (event == Some("STAGE_READY")
+                        || (saw_stage_ready && event == Some("CAPABILITIES")))
                         && let Some(store) = &self.store
-                        && let Some(bits) = ev["experimentCapabilities"].as_u64().and_then(|v| u8::try_from(v).ok())
+                        && let Some(bits) = ev["experimentCapabilities"]
+                            .as_u64()
+                            .and_then(|v| u8::try_from(v).ok())
                     {
                         let key = req.pinned_server_ed25519_hex.clone();
-                        let _ = store.write(move |s| s.remember_capabilities(&key, bits)).await;
+                        let _ = store
+                            .write(move |s| s.remember_capabilities(&key, bits))
+                            .await;
                     }
                     match event {
                         Some("APPEARANCE") if saw_stage_ready => {
@@ -443,7 +475,9 @@ impl StageSupervisor {
                         Some("CONTROLLER_SETTINGS") if saw_stage_ready => {
                             if let Some(store) = &self.store {
                                 let key = req.pinned_server_ed25519_hex.clone();
-                                let saved = store.write(move |s| s.update_live(&key, &ev["changes"])).await;
+                                let saved = store
+                                    .write(move |s| s.update_live(&key, &ev["changes"]))
+                                    .await;
                                 if let Err(error) = saved.and_then(|r| r) {
                                     eprintln!("controller settings: {error}");
                                 }
@@ -475,7 +509,10 @@ impl StageSupervisor {
             && let Some(store) = &self.store
         {
             let key = req.pinned_server_ed25519_hex;
-            store.write(move |s| s.suspend_pairing(&key, approval)).await.unwrap_or_default()
+            store
+                .write(move |s| s.suspend_pairing(&key, approval))
+                .await
+                .unwrap_or_default()
         } else {
             None
         };
@@ -496,21 +533,15 @@ impl StageSupervisor {
             }
             VSP_CONNECT_ERR_SECURITY_PIN_REJECTED => {
                 st.phase = StageLifecyclePhase::SecurityPinRejected;
-                st.security_alert_banner = Some(
-                    crate::ui_language::key_mismatch().into(),
-                );
+                st.security_alert_banner = Some(crate::ui_language::key_mismatch().into());
             }
             VSP_CONNECT_ERR_SELF_LOOPBACK => {
                 st.phase = StageLifecyclePhase::SelfLoopbackBlocked;
-                st.security_alert_banner = Some(
-                    crate::ui_language::self_connection().into(),
-                );
+                st.security_alert_banner = Some(crate::ui_language::self_connection().into());
             }
             VSP_ERR_PRIVACY_UNAVAILABLE => {
                 st.phase = StageLifecyclePhase::Failed;
-                st.security_alert_banner = Some(
-                    crate::ui_language::privacy_unsupported().into(),
-                );
+                st.security_alert_banner = Some(crate::ui_language::privacy_unsupported().into());
             }
             VSP_ERR_HOST_DISCONNECTED => {
                 st.phase = StageLifecyclePhase::ExitedCleanly;
@@ -518,14 +549,11 @@ impl StageSupervisor {
             }
             VSP_ERR_CONNECTION_TIMED_OUT => {
                 st.phase = StageLifecyclePhase::Failed;
-                st.security_alert_banner = Some(
-                    crate::ui_language::reconnect_timeout().into(),
-                );
+                st.security_alert_banner = Some(crate::ui_language::reconnect_timeout().into());
             }
             _ => {
                 st.phase = StageLifecyclePhase::Failed;
-                st.security_alert_banner =
-                    Some(crate::ui_language::player_exit(&final_code));
+                st.security_alert_banner = Some(crate::ui_language::player_exit(final_code));
             }
         }
         st.clone()

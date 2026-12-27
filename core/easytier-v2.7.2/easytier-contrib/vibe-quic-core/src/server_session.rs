@@ -8,13 +8,14 @@ use quinn::Connection;
 use crate::crypto_pair::DeviceGrant;
 use crate::ffi_types::VibeCReconfigureEvent;
 use crate::gcc::{LossRecoveryAction, VibeGccController};
-use crate::media_caps::{CHROMA_420, CODEC_H264, MediaCapabilityCatalog, negotiate_media_capabilities};
+use crate::media_caps::{
+    CHROMA_420, CODEC_H264, MediaCapabilityCatalog, negotiate_media_capabilities,
+};
 use crate::net_policy::VspMtuPolicy;
 use crate::protocol::{
     HostPresencePushEvent, PERM_MIC_UPLINK, RECONFIG_TIER_ADAPTIVE_CSD_IDR,
-    RECONFIG_TIER_PARAM_ONLY_PFRAME, RECONFIG_TIER_SURFACE_CODEC_REINIT,
-    ReconfigureSessionRequest, ReconfigureSessionResponse, StartSessionRequest,
-    StartSessionResponse,
+    RECONFIG_TIER_PARAM_ONLY_PFRAME, RECONFIG_TIER_SURFACE_CODEC_REINIT, ReconfigureSessionRequest,
+    ReconfigureSessionResponse, StartSessionRequest, StartSessionResponse,
 };
 use crate::server::{VibeQuicServer, VibeServerState};
 
@@ -30,15 +31,20 @@ impl VibeQuicServer {
             host,
             crate::performance_options::requested(req.client_media_catalog.as_ref()),
         );
-        let chosen=crate::performance_options::choose_codec(policy,&req);
+        let chosen = crate::performance_options::choose_codec(policy, &req);
         let mut host_cat = {
             let bootstrap = state.bootstrap.read().unwrap();
             let caps = &bootstrap.capabilities;
-            if chosen.is_none() && (caps.video_codecs_mask == 1 << (CODEC_H264 - 1) || policy >> 16 != 0) {
+            if chosen.is_none()
+                && (caps.video_codecs_mask == 1 << (CODEC_H264 - 1) || policy >> 16 != 0)
+            {
                 if req.client_media_catalog.as_ref().is_some_and(|cat| {
-                    !cat.video_profiles.is_empty() && !cat.video_profiles.iter().any(|p| {
-                        p.codec == CODEC_H264 && p.bit_depth == 8 && p.chroma_subsampling == CHROMA_420
-                    })
+                    !cat.video_profiles.is_empty()
+                        && !cat.video_profiles.iter().any(|p| {
+                            p.codec == CODEC_H264
+                                && p.bit_depth == 8
+                                && p.chroma_subsampling == CHROMA_420
+                        })
                 }) {
                     return StartSessionResponse {
                         error_message: "host requires H.264 8-bit 4:2:0".into(),
@@ -48,13 +54,14 @@ impl VibeQuicServer {
                 req.codec = CODEC_H264;
             }
             req.enable_hdr10 &= caps.hdr10_capable;
-            caps.media_catalog.clone()
+            caps.media_catalog
+                .clone()
                 .unwrap_or_else(MediaCapabilityCatalog::default_desktop_host_catalog)
         };
-        if let Some(codec)=chosen.or_else(|| (policy >> 16 != 0).then_some(CODEC_H264)) {
-            req.codec=codec;
-            req.enable_hdr10=false;
-            host_cat.video_profiles=vec![crate::performance_options::profile(codec)];
+        if let Some(codec) = chosen.or_else(|| (policy >> 16 != 0).then_some(CODEC_H264)) {
+            req.codec = codec;
+            req.enable_hdr10 = false;
+            host_cat.video_profiles = vec![crate::performance_options::profile(codec)];
         }
         let max_dgram = conn
             .max_datagram_size()
@@ -63,8 +70,12 @@ impl VibeQuicServer {
             });
         state.media_epoch.store(1, Ordering::Release);
         state.track_states.clear();
-        state.client_has_decoded_frame.store(false, Ordering::Release);
-        state.client_last_decoded_frame_id.store(0, Ordering::Release);
+        state
+            .client_has_decoded_frame
+            .store(false, Ordering::Release);
+        state
+            .client_last_decoded_frame_id
+            .store(0, Ordering::Release);
         state
             .observability_sample_interval
             .store(req.observability_sample_interval.max(1), Ordering::Release);
@@ -161,12 +172,24 @@ impl VibeQuicServer {
             applist_etag: state.bootstrap.read().unwrap().applist_etag.clone(),
         });
         let peer = crate::performance_options::offered(req.client_media_catalog.as_ref());
-        let center = crate::performance_options::center_allowed(policy,peer,&req);
-        let desktop_patches = !center && req.app_id != 0 && !req.enable_hdr10 &&
-            crate::server_patch::negotiate(state, conn, req.client_media_catalog.as_ref(), policy & peer);
-        let mut performance_flags = crate::performance_options::negotiate(policy, peer, desktop_patches);
-        if chosen.is_some() { performance_flags |= crate::performance_options::CODEC; }
-        if center { performance_flags |= crate::performance_options::CENTER; }
+        let center = crate::performance_options::center_allowed(policy, peer, &req);
+        let desktop_patches = !center
+            && req.app_id != 0
+            && !req.enable_hdr10
+            && crate::server_patch::negotiate(
+                state,
+                conn,
+                req.client_media_catalog.as_ref(),
+                policy & peer,
+            );
+        let mut performance_flags =
+            crate::performance_options::negotiate(policy, peer, desktop_patches);
+        if chosen.is_some() {
+            performance_flags |= crate::performance_options::CODEC;
+        }
+        if center {
+            performance_flags |= crate::performance_options::CENTER;
+        }
         let req_pscreen = req.client_media_catalog.as_ref().is_some_and(|cat| {
             cat.extensions.iter().any(|e| {
                 e.namespace_uri == crate::protocol::PRIVACY_OPTIONS_EXT_URI
@@ -192,8 +215,11 @@ impl VibeQuicServer {
             performance_flags,
             experiment_capabilities: crate::performance_options::capabilities(host),
             privacy_screen_active,
-            p2p_rendezvous: req.app_id != 0 && state.hybrid_socket.tunnel_endpoint()
-                .is_some_and(|pipe| pipe.allows_physical_breakout()),
+            p2p_rendezvous: req.app_id != 0
+                && state
+                    .hybrid_socket
+                    .tunnel_endpoint()
+                    .is_some_and(|pipe| pipe.allows_physical_breakout()),
         }
     }
 
@@ -201,20 +227,34 @@ impl VibeQuicServer {
         state: &VibeServerState,
         mut req: ReconfigureSessionRequest,
     ) -> ReconfigureSessionResponse {
-        let plan=state.streaming_client().map_or(0,|c|c.performance_plan.load(Ordering::Acquire));
-        if plan & u64::from(crate::performance_options::CENTER) != 0 &&
-            ((req.width != 0 && !(320..=8192).contains(&req.width)) ||
-             (req.height != 0 && !(240..=8192).contains(&req.height)) ||
-             (req.width | req.height) & 1 != 0) {
-            return ReconfigureSessionResponse { applied: false, ..Default::default() };
+        let plan = state
+            .streaming_client()
+            .map_or(0, |c| c.performance_plan.load(Ordering::Acquire));
+        if plan & u64::from(crate::performance_options::CENTER) != 0
+            && ((req.width != 0 && !(320..=8192).contains(&req.width))
+                || (req.height != 0 && !(240..=8192).contains(&req.height))
+                || (req.width | req.height) & 1 != 0)
+        {
+            return ReconfigureSessionResponse {
+                applied: false,
+                ..Default::default()
+            };
         }
-        if plan & u64::from(crate::performance_options::CODEC) != 0 ||
-            (plan != 0 && state.performance_options.load(Ordering::Acquire) >> 16 != 0) {
-            req.codec = ((plan>>8)&255) as u32;
+        if plan & u64::from(crate::performance_options::CODEC) != 0
+            || (plan != 0 && state.performance_options.load(Ordering::Acquire) >> 16 != 0)
+        {
+            req.codec = ((plan >> 8) & 255) as u32;
             req.enable_hdr10 = false;
             req.bit_depth = 8;
             req.chroma_subsampling = CHROMA_420;
-        } else if state.bootstrap.read().unwrap().capabilities.video_codecs_mask == 1 << (CODEC_H264 - 1) {
+        } else if state
+            .bootstrap
+            .read()
+            .unwrap()
+            .capabilities
+            .video_codecs_mask
+            == 1 << (CODEC_H264 - 1)
+        {
             req.codec = CODEC_H264;
             req.enable_hdr10 = false;
             req.bit_depth = 8;
@@ -275,8 +315,10 @@ impl VibeQuicServer {
 
         if let Some(c) = state.streaming_client() {
             let updated = crate::performance_options::plan(plan as u32, new_codec, new_w, new_h);
-            c.performance_plan.store(updated | (plan & !crate::performance_options::MEDIA_BITS),
-                Ordering::Release);
+            c.performance_plan.store(
+                updated | (plan & !crate::performance_options::MEDIA_BITS),
+                Ordering::Release,
+            );
         }
         let surface_format_changed =
             new_codec != prev_codec || new_depth != prev_depth || new_chroma != prev_chroma;
@@ -290,8 +332,12 @@ impl VibeQuicServer {
         let bump_epoch = refresh_tier >= RECONFIG_TIER_ADAPTIVE_CSD_IDR;
         let new_epoch = if bump_epoch {
             if req.track_id == 0 {
-                state.client_has_decoded_frame.store(false, Ordering::Release);
-                state.client_last_decoded_frame_id.store(0, Ordering::Release);
+                state
+                    .client_has_decoded_frame
+                    .store(false, Ordering::Release);
+                state
+                    .client_last_decoded_frame_id
+                    .store(0, Ordering::Release);
                 state.track_states.clear();
             } else {
                 state.track_states.remove(&(req.track_id as u8));
@@ -392,7 +438,10 @@ impl VibeQuicServer {
         &self,
         msg: &crate::channels::CursorShapeMessage,
     ) -> Result<(), String> {
-        let client = self.state.streaming_client().ok_or("no authorized media session")?;
+        let client = self
+            .state
+            .streaming_client()
+            .ok_or("no authorized media session")?;
         let deduped = client
             .cursor_lru
             .lock()
@@ -403,7 +452,10 @@ impl VibeQuicServer {
 
     pub async fn push_clipboard_utf8(&self, utf8_text: &str) -> Result<(), String> {
         use sha2::{Digest, Sha256};
-        let client = self.state.streaming_client().ok_or("no authorized media session")?;
+        let client = self
+            .state
+            .streaming_client()
+            .ok_or("no authorized media session")?;
         if client.permissions(&self.state) & crate::protocol::PERM_CLIPBOARD == 0 {
             return Err("clipboard permission required".into());
         }
@@ -439,14 +491,18 @@ impl VibeQuicServer {
             // Keep a reconnect from attaching to the outgoing process. If an
             // install is aborted, the current daemon can accept sessions again.
             let now = self.state.boot_mono.elapsed().as_micros() as u64;
-            self.state.updating_until_us.store(now + 3_000_000, Ordering::Release);
+            self.state
+                .updating_until_us
+                .store(now + 3_000_000, Ordering::Release);
         }
         if let Some(client) = active.take() {
             self.state
                 .last_disconnect_was_graceful
                 .store(true, Ordering::Release);
             self.state.relay_breaker.reset_session_authorization();
-            if let Some((pid, _)) = crate::transport::decode_stateless_tunnel_ula(client.conn.remote_address()) {
+            if let Some((pid, _)) =
+                crate::transport::decode_stateless_tunnel_ula(client.conn.remote_address())
+            {
                 self.state.hybrid_socket.release_peer_lock(pid);
             }
             if let Ok(rg) = self.state.last_observed_remote_addr.read()

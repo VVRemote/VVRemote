@@ -29,7 +29,8 @@ namespace controller_speaker_pcm {
   // acquire the producer slot mutex or flush the network inside enqueue().
   class producer_epoch {
   public:
-    explicit producer_epoch(std::uint32_t value) : generation_(value) {}
+    explicit producer_epoch(std::uint32_t value):
+        generation_(value) {}
 
     std::uint32_t load(std::memory_order order = std::memory_order_acquire) const {
       return generation_.load(order);
@@ -55,8 +56,7 @@ namespace controller_speaker_pcm {
   };
 
   template<class Enqueue>
-  int enqueue_if_current(const std::weak_ptr<producer_epoch> &epoch,
-                         std::uint32_t generation, Enqueue enqueue_packet) {
+  int enqueue_if_current(const std::weak_ptr<producer_epoch> &epoch, std::uint32_t generation, Enqueue enqueue_packet) {
     const auto live = epoch.lock();
     return live ? live->enqueue(generation, enqueue_packet) : 0;
   }
@@ -66,13 +66,19 @@ namespace controller_speaker_pcm {
 
   // Validated independently before any allocation state is modified.
   inline std::optional<std::pair<std::uint16_t, std::uint64_t>> parse_binding(std::span<const std::uint8_t> bytes) {
-    if (bytes.size() != binding_size || bytes[0] || bytes[1] || bytes[2] || bytes[3] != 16) return std::nullopt;
+    if (bytes.size() != binding_size || bytes[0] || bytes[1] || bytes[2] || bytes[3] != 16) {
+      return std::nullopt;
+    }
     const auto read = [&](unsigned offset, unsigned count) {
       std::uint64_t value = 0;
-      for (unsigned i = 0; i < count; ++i) value |= std::uint64_t(bytes[offset + i]) << (i * 8);
+      for (unsigned i = 0; i < count; ++i) {
+        value |= std::uint64_t(bytes[offset + i]) << (i * 8);
+      }
       return value;
     };
-    if (read(4, 4) != binding_magic || read(8, 2) >= 16 || read(10, 2) != 1 || !read(12, 8)) return std::nullopt;
+    if (read(4, 4) != binding_magic || read(8, 2) >= 16 || read(10, 2) != 1 || !read(12, 8)) {
+      return std::nullopt;
+    }
     return std::pair {std::uint16_t(read(8, 2)), read(12, 8)};
   }
 
@@ -81,13 +87,17 @@ namespace controller_speaker_pcm {
     template<class Available>
     bool bind(std::span<const std::uint8_t> bytes, Available available) {
       const auto binding = parse_binding(bytes);
-      if (!binding || !available(binding->first)) return false;
+      if (!binding || !available(binding->first)) {
+        return false;
+      }
       pending_[binding->first] = binding->second;
       return true;
     }
+
     std::uint64_t take(std::uint16_t slot) {
       return slot < pending_.size() ? std::exchange(pending_[slot], 0) : 0;
     }
+
   private:
     std::array<std::uint64_t, 16> pending_ {};
   };

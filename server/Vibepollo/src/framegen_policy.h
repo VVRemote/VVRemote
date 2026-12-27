@@ -203,10 +203,10 @@ namespace framegen {
         policy.framegen_refresh_rate = rounded_fps_from_millihz(input.virtual_display_fixed_refresh_millihz);
       } else if (policy.refresh_multiplier > 1 && policy.fps > 0) {
         const auto base_millihz = input.display_refresh_millihz > 0 ?
-                                      input.display_refresh_millihz :
-                                      (input.fps_scaled > 0 ?
-                                         static_cast<std::uint32_t>(input.fps_scaled) :
-                                         normalize_refresh_millihz(policy.fps));
+                                    input.display_refresh_millihz :
+                                    (input.fps_scaled > 0 ?
+                                       static_cast<std::uint32_t>(input.fps_scaled) :
+                                       normalize_refresh_millihz(policy.fps));
         const auto refresh_millihz = saturating_refresh_millihz(base_millihz, policy.refresh_multiplier);
         if (refresh_millihz > 0) {
           policy.framegen_refresh_millihz = refresh_millihz;

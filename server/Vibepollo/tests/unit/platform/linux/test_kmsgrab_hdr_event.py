@@ -4,6 +4,7 @@ The real event loop, metadata policy, commit and refresh-request bodies run with
 no changed presentation events. Native waits, image export and codecs are faked;
 this is an event-resumption control, not a native capture or encoder test.
 """
+
 from pathlib import Path
 import argparse
 import importlib.util
@@ -14,11 +15,11 @@ import sys
 import tempfile
 
 sys.dont_write_bytecode = True
-spec = importlib.util.spec_from_file_location('hdr_worker', Path(__file__).with_name('test_kmsgrab_hdr_worker.py'))
+spec = importlib.util.spec_from_file_location("hdr_worker", Path(__file__).with_name("test_kmsgrab_hdr_worker.py"))
 worker = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(worker)
 
-PRELUDE = r'''
+PRELUDE = r"""
 #include "src/platform/linux/kmsgrab_hdr.h"
 #include "src/platform/linux/session_backend.h"
 #include "src/platform/linux/kmsgrab_pacing.h"
@@ -96,8 +97,8 @@ namespace platf {
    const auto status=metadata_status(); if(status!=capture_e::ok) return status;
    pending_exported_frame.reset(); assert(pull(out)); out->host_processing_timestamp=std::chrono::steady_clock::now(); return capture_e::ok;
   }
-'''
-POSTLUDE = r'''
+"""
+POSTLUDE = r"""
  };
  }
 }
@@ -159,49 +160,71 @@ int main(int argc,char**argv) {
  std::cout<<"event "<<scenario<<": deliveries="<<delivered<<" restarts="<<restarts<<" reads="<<probe::reads<<" waits="<<p.waits<<" dequeues="<<p.dequeues<<"\n";
  return restarts!=expected_restarts;
 }
-'''
+"""
 
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument('source', type=Path)
-    parser.add_argument('compiler', nargs='?', default='c++')
-    parser.add_argument('--output-dir', type=Path)
-    parser.add_argument('--sanitizers', action='store_true')
+    parser.add_argument("source", type=Path)
+    parser.add_argument("compiler", nargs="?", default="c++")
+    parser.add_argument("--output-dir", type=Path)
+    parser.add_argument("--sanitizers", action="store_true")
     args = parser.parse_args()
     root = args.source.resolve()
-    kms = (root / 'src/platform/linux/kmsgrab.cpp').read_text()
-    bodies = [worker.function(kms, marker).replace(' override', '') for marker in [
-        '      bool commit_pending_capture_metadata() override {',
-        '      void request_refresh() override {',
-        '      std::optional<capture_e> capture_presentation_events(',
-    ]]
-    refresh=worker.function(kms,'      inline capture_e refresh(')
-    refresh=refresh[refresh.index('        // Recheck current connector state'):refresh.index('        if (pending_exported_frame)')]
-    prelude=PRELUDE.replace('@@STRICT@@',worker.function(kms,'      bool sdr_capture_allowed(')).replace('@@REFRESH@@',refresh)
-    with tempfile.TemporaryDirectory(prefix='kms-hdr-event-') as temporary:
+    kms = (root / "src/platform/linux/kmsgrab.cpp").read_text()
+    bodies = [
+        worker.function(kms, marker).replace(" override", "")
+        for marker in [
+            "      bool commit_pending_capture_metadata() override {",
+            "      void request_refresh() override {",
+            "      std::optional<capture_e> capture_presentation_events(",
+        ]
+    ]
+    refresh = worker.function(kms, "      inline capture_e refresh(")
+    refresh = refresh[
+        refresh.index("        // Recheck current connector state") : refresh.index(
+            "        if (pending_exported_frame)"
+        )
+    ]
+    prelude = PRELUDE.replace("@@STRICT@@", worker.function(kms, "      bool sdr_capture_allowed(")).replace(
+        "@@REFRESH@@", refresh
+    )
+    with tempfile.TemporaryDirectory(prefix="kms-hdr-event-") as temporary:
         output = args.output_dir.resolve() if args.output_dir else Path(temporary)
         output.mkdir(parents=True, exist_ok=True)
-        cpp, binary = output / 'event.cpp', output / 'event'
-        cpp.write_text(prelude + '\n'.join(bodies) + POSTLUDE)
-        flags = shlex.split(subprocess.check_output(['pkg-config', '--cflags', 'libdrm'], text=True))
-        command = [args.compiler, '-std=c++23', '-pthread', '-I', str(root), str(cpp), *flags, '-o', str(binary)]
+        cpp, binary = output / "event.cpp", output / "event"
+        cpp.write_text(prelude + "\n".join(bodies) + POSTLUDE)
+        flags = shlex.split(subprocess.check_output(["pkg-config", "--cflags", "libdrm"], text=True))
+        command = [args.compiler, "-std=c++23", "-pthread", "-I", str(root), str(cpp), *flags, "-o", str(binary)]
         if args.sanitizers:
-            command[1:1] = ['-O1', '-g', '-fsanitize=address,undefined', '-fno-omit-frame-pointer']
+            command[1:1] = ["-O1", "-g", "-fsanitize=address,undefined", "-fno-omit-frame-pointer"]
         compiled = subprocess.run(command, capture_output=True, text=True)
-        (output / 'compile.log').write_text(compiled.stdout + compiled.stderr)
+        (output / "compile.log").write_text(compiled.stdout + compiled.stderr)
         if compiled.returncode:
             print(compiled.stdout + compiled.stderr)
             return compiled.returncode
         results, failed = [], False
-        for scenario in ['nonpq-churn-0', 'nonpq-churn-1', 'nonpq-churn-3', 'nonpq-hdr-transitions', 'teardown-recovery', 'hyprland-sdr', 'hyprland-second-pq', 'hyprland-second-gamma', 'hyprland-second-hlg', 'hyprland-second-unknown']:
-            result = subprocess.run([str(binary), scenario], capture_output=True, text=True, timeout=10, env=os.environ.copy())
+        for scenario in [
+            "nonpq-churn-0",
+            "nonpq-churn-1",
+            "nonpq-churn-3",
+            "nonpq-hdr-transitions",
+            "teardown-recovery",
+            "hyprland-sdr",
+            "hyprland-second-pq",
+            "hyprland-second-gamma",
+            "hyprland-second-hlg",
+            "hyprland-second-unknown",
+        ]:
+            result = subprocess.run(
+                [str(binary), scenario], capture_output=True, text=True, timeout=10, env=os.environ.copy()
+            )
             results.append(result.stdout + result.stderr)
             failed |= result.returncode != 0
-        (output / 'result.log').write_text(''.join(results))
-        print(''.join(results), end='')
+        (output / "result.log").write_text("".join(results))
+        print("".join(results), end="")
         return int(failed)
 
 
-if __name__ == '__main__':
+if __name__ == "__main__":
     raise SystemExit(main())

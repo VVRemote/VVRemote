@@ -33,11 +33,18 @@ fn bind(dir: &Path, wake: bool) -> io::Result<(File, UnixListener)> {
         return Err(io::ErrorKind::PermissionDenied.into());
     }
     let address = dir.join("wake.sock");
-    let guard = OpenOptions::new().create(true).write(true).truncate(false)
-        .custom_flags(libc::O_NOFOLLOW).mode(0o600).open(dir.join("owner.lock"))?;
+    let guard = OpenOptions::new()
+        .create(true)
+        .write(true)
+        .truncate(false)
+        .custom_flags(libc::O_NOFOLLOW)
+        .mode(0o600)
+        .open(dir.join("owner.lock"))?;
     match guard.try_lock() {
         Err(TryLockError::WouldBlock) => {
-            if wake { let _ = UnixStream::connect(&address); }
+            if wake {
+                let _ = UnixStream::connect(&address);
+            }
             return Err(io::ErrorKind::AddrInUse.into());
         }
         Err(TryLockError::Error(e)) => return Err(e),
@@ -57,13 +64,7 @@ pub(crate) fn darwin_user_temp_dir() -> Option<String> {
     const CS_DARWIN_USER_TEMP_DIR: libc::c_int = 65537;
     let mut buf = [0u8; 256];
     // SAFETY: `buf` is valid writable memory of `buf.len()` bytes for `confstr`.
-    let len = unsafe {
-        libc::confstr(
-            CS_DARWIN_USER_TEMP_DIR,
-            buf.as_mut_ptr().cast(),
-            buf.len(),
-        )
-    };
+    let len = unsafe { libc::confstr(CS_DARWIN_USER_TEMP_DIR, buf.as_mut_ptr().cast(), buf.len()) };
     if len == 0 || len >= buf.len() {
         return None;
     }
@@ -95,7 +96,10 @@ fn restart_does_not_wake_old_lobby_and_orphan_does_not_block_relaunch() {
     let owner = bind(&dir, false).unwrap();
     owner.1.set_nonblocking(true).unwrap();
     assert!(bind(&dir, false).is_err());
-    assert_eq!(owner.1.accept().unwrap_err().kind(), io::ErrorKind::WouldBlock);
+    assert_eq!(
+        owner.1.accept().unwrap_err().kind(),
+        io::ErrorKind::WouldBlock
+    );
     assert!(bind(&dir, true).is_err());
     assert!(is_local_user(&owner.1.accept().unwrap().0));
     drop(owner);

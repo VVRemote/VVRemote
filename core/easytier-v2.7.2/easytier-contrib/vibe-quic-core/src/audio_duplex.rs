@@ -295,19 +295,17 @@ impl AecReferenceAligner {
             };
         }
         let direct_slot = (hdr.render_ref_audio_seq as usize) & 0xFF;
-        let resolved_audio_seq = if self.ring[direct_slot]
-            .is_some_and(|e| e.audio_seq == hdr.render_ref_audio_seq)
-        {
-            Some(hdr.render_ref_audio_seq)
-        } else {
-            let tw_slot = (hdr.render_ref_audio_seq as usize) & 0xFF;
-            self.tw_to_audio_seq[tw_slot]
-                .filter(|&(tw, _)| tw == hdr.render_ref_audio_seq)
-                .map(|(_, aseq)| aseq)
-        };
-        let matched = resolved_audio_seq.and_then(|aseq| {
-            self.ring[(aseq as usize) & 0xFF].filter(|e| e.audio_seq == aseq)
-        });
+        let resolved_audio_seq =
+            if self.ring[direct_slot].is_some_and(|e| e.audio_seq == hdr.render_ref_audio_seq) {
+                Some(hdr.render_ref_audio_seq)
+            } else {
+                let tw_slot = (hdr.render_ref_audio_seq as usize) & 0xFF;
+                self.tw_to_audio_seq[tw_slot]
+                    .filter(|&(tw, _)| tw == hdr.render_ref_audio_seq)
+                    .map(|(_, aseq)| aseq)
+            };
+        let matched = resolved_audio_seq
+            .and_then(|aseq| self.ring[(aseq as usize) & 0xFF].filter(|e| e.audio_seq == aseq));
         match matched {
             Some(entry) => {
                 let step_back_frames = hdr.acoustic_echo_delay_us / entry.frame_duration_us;

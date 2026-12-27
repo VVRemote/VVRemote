@@ -3,9 +3,9 @@
  */
 #pragma once
 #include <atomic>
-#include <cstdint>
 #include <chrono>
 #include <condition_variable>
+#include <cstdint>
 #include <map>
 #include <memory>
 #include <mutex>
@@ -40,8 +40,14 @@ namespace host_stream_control {
   }
 
   using ticket_t = std::uint64_t;
-  inline std::atomic_uint64_t &epoch() { return state().epoch; }
-  inline ticket_t request_ticket() { return epoch().load(std::memory_order_acquire); }
+
+  inline std::atomic_uint64_t &epoch() {
+    return state().epoch;
+  }
+
+  inline ticket_t request_ticket() {
+    return epoch().load(std::memory_order_acquire);
+  }
 
   class activity_guard_t {
     bool entered = false;
@@ -55,7 +61,9 @@ namespace host_stream_control {
         return;
       }
       std::lock_guard lock {state().mutex};
-      if (request_ticket() & 1) return;
+      if (request_ticket() & 1) {
+        return;
+      }
       ++state().active;
       thread.registered = true;
       ++thread.depth;
@@ -64,10 +72,15 @@ namespace host_stream_control {
 
     activity_guard_t(const activity_guard_t &) = delete;
     activity_guard_t &operator=(const activity_guard_t &) = delete;
-    explicit operator bool() const { return entered; }
+
+    explicit operator bool() const {
+      return entered;
+    }
 
     void unlock() {
-      if (!std::exchange(entered, false)) return;
+      if (!std::exchange(entered, false)) {
+        return;
+      }
       auto &thread = local();
       if (--thread.depth == 0 && std::exchange(thread.registered, false)) {
         std::lock_guard lock {state().mutex};
@@ -76,7 +89,9 @@ namespace host_stream_control {
       }
     }
 
-    ~activity_guard_t() { unlock(); }
+    ~activity_guard_t() {
+      unlock();
+    }
   };
 
   // Unlike activity_guard_t's same-thread nesting, a callback reservation can
@@ -90,18 +105,24 @@ namespace host_stream_control {
         state().idle.notify_all();
       }
     };
+
     std::shared_ptr<reservation_t> reservation;
 
   public:
     callback_guard_t() {
       std::lock_guard lock {state().mutex};
-      if ((request_ticket() & 1) && !local().registered) return;
+      if ((request_ticket() & 1) && !local().registered) {
+        return;
+      }
       // Allocate before publishing the counter so allocation failure cannot
       // strand an activity that no callback owns.
       reservation = std::make_shared<reservation_t>();
       ++state().active;
     }
-    explicit operator bool() const { return static_cast<bool>(reservation); }
+
+    explicit operator bool() const {
+      return static_cast<bool>(reservation);
+    }
   };
 
   class start_guard_t {
@@ -111,23 +132,34 @@ namespace host_stream_control {
   public:
     explicit start_guard_t(ticket_t ticket):
         admitted(activity && (ticket & 1) == 0 && ticket == request_ticket()) {}
-    explicit operator bool() const { return admitted; }
-    void unlock() { admitted = false; activity.unlock(); }
+
+    explicit operator bool() const {
+      return admitted;
+    }
+
+    void unlock() {
+      admitted = false;
+      activity.unlock();
+    }
   };
 
   template<class Authorize, class Action>
-  bool terminate(Authorize authorized, Action action,
-                 std::chrono::milliseconds drain_timeout = std::chrono::seconds(30)) {
+  bool terminate(Authorize authorized, Action action, std::chrono::milliseconds drain_timeout = std::chrono::seconds(30)) {
     // No recursive terminal action or terminal-from-lifecycle callback: it
     // would otherwise wait for its own activity reservation.
-    if (local().depth != 0 || local().terminal) return false;
+    if (local().depth != 0 || local().terminal) {
+      return false;
+    }
     const auto deadline = std::chrono::steady_clock::now() + drain_timeout;
     std::unique_lock terminal {state().terminal, std::defer_lock};
-    if (!terminal.try_lock_until(deadline) || !authorized()) return false;
+    if (!terminal.try_lock_until(deadline) || !authorized()) {
+      return false;
+    }
     {
       std::lock_guard lock {state().mutex};
       epoch().fetch_add(1, std::memory_order_acq_rel);
     }
+
     struct reopen_t {
       ~reopen_t() {
         local().terminal = false;
@@ -135,11 +167,18 @@ namespace host_stream_control {
         epoch().fetch_add(1, std::memory_order_release);
       }
     } reopen;
+
     {
       std::unique_lock lock {state().mutex};
-      if (!state().idle.wait_until(lock, deadline, [] { return state().active == 0; })) return false;
+      if (!state().idle.wait_until(lock, deadline, [] {
+            return state().active == 0;
+          })) {
+        return false;
+      }
     }
-    if (!authorized()) return false;
+    if (!authorized()) {
+      return false;
+    }
     local().terminal = true;
     action();
     return true;

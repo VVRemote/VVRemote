@@ -9,10 +9,9 @@
  */
 #pragma once
 
+#include <cstddef>
 #include <moonlight-common-c/src/Input.h>
 #include <moonlight-common-c/src/Limelight.h>
-
-#include <cstddef>
 
 // The client type a Steam Controller arrives as.
 #ifndef LI_CTYPE_STEAM
@@ -174,6 +173,7 @@ static_assert(offsetof(LI_STEAM_CONTROLLER_ATTRIBUTES, buildId) == 28, "LI_STEAM
 #ifndef SS_STEAM_CONTROLLER_ATTRIBUTES_MAGIC
   #define SS_STEAM_CONTROLLER_ATTRIBUTES_MAGIC 0x55000008
   #pragma pack(push, 1)
+
 typedef struct _SS_STEAM_CONTROLLER_ATTRIBUTES_PACKET {
   NV_INPUT_HEADER header;
   uint8_t controllerNumber;
@@ -190,6 +190,7 @@ typedef struct _SS_STEAM_CONTROLLER_ATTRIBUTES_PACKET {
   char unitSerial[16];
   char boardSerial[16];
 } SS_STEAM_CONTROLLER_ATTRIBUTES_PACKET, *PSS_STEAM_CONTROLLER_ATTRIBUTES_PACKET;
+
   #pragma pack(pop)
 #endif
 static_assert(SS_STEAM_CONTROLLER_ATTRIBUTES_MAGIC == 0x55000008, "SS_STEAM_CONTROLLER_ATTRIBUTES_MAGIC disagrees with the client fork");

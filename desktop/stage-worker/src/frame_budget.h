@@ -31,7 +31,10 @@ namespace vibe::video {
 
     [[nodiscard]] constexpr uint32_t elapsed_us(Time now) const noexcept {
       return static_cast<uint32_t>(std::clamp<int64_t>(
-        std::chrono::ceil<Us>(now - start).count(), 0, UINT32_MAX));
+        std::chrono::ceil<Us>(now - start).count(),
+        0,
+        UINT32_MAX
+      ));
     }
   };
 
@@ -71,7 +74,27 @@ namespace vibe::video {
     // Recovery-only rates below the normal 15 Hz minimum let slow GDI
     // captures produce a fresh IDR without extending a missed deadline.
     static constexpr std::array<uint32_t, 21> tiers {
-      5, 8, 10, 12, 15, 20, 24, 30, 36, 40, 48, 50, 60, 72, 80, 90, 100, 120, 144, 165, 200
+      5,
+      8,
+      10,
+      12,
+      15,
+      20,
+      24,
+      30,
+      36,
+      40,
+      48,
+      50,
+      60,
+      72,
+      80,
+      90,
+      100,
+      120,
+      144,
+      165,
+      200
     };
     BudgetMetrics metrics_ {};
     uint32_t consecutive_misses_ = 0;
@@ -106,9 +129,15 @@ namespace vibe::video {
 
     [[nodiscard]] uint32_t safe_rate(uint32_t work) const noexcept {
       const auto ceiling = 720'000U / std::max(1U, work);
-      if (metrics_.requested_fps <= ceiling) return metrics_.requested_fps;
+      if (metrics_.requested_fps <= ceiling) {
+        return metrics_.requested_fps;
+      }
       uint32_t next = tiers.front();
-      for (auto tier : tiers) if (tier <= ceiling) next = tier;
+      for (auto tier : tiers) {
+        if (tier <= ceiling) {
+          next = tier;
+        }
+      }
       return next;
     }
 
@@ -116,13 +145,19 @@ namespace vibe::video {
       metrics_.active_fps = fps;
       motion_headroom_ = 0;
       next_fps_ = metrics_.requested_fps;
-      for (auto tier : tiers) if (tier > fps) next_fps_ = std::min(next_fps_, tier);
+      for (auto tier : tiers) {
+        if (tier > fps) {
+          next_fps_ = std::min(next_fps_, tier);
+        }
+      }
       near_next_limit_ = 0;
       consecutive_misses_ = window_misses_ = window_frames_ = tight_frames_ = stable_frames_ = peak_work_ = 0;
     }
 
   public:
-    explicit FrameBudget(uint32_t fps = 60) noexcept { reset(fps); }
+    explicit FrameBudget(uint32_t fps = 60) noexcept {
+      reset(fps);
+    }
 
     void reset(uint32_t fps) noexcept {
       metrics_.requested_fps = std::clamp(fps, 15U, 240U);
@@ -138,8 +173,7 @@ namespace vibe::video {
     // Call before pacing. A retry in the same profile must keep the
     // fallback selected by the last miss, not reload an older estimate.
     void select_encoder(uint32_t codec, uint32_t w, uint32_t h, bool center, bool fused) noexcept {
-      const uint32_t key = codec >= 1 && codec <= 3
-          ? 1 + (codec - 1) * 4 + uint32_t(center) * 2 + uint32_t(fused) : 0;
+      const uint32_t key = codec >= 1 && codec <= 3 ? 1 + (codec - 1) * 4 + uint32_t(center) * 2 + uint32_t(fused) : 0;
       if (w != anchor_w_ || h != anchor_h_) {
         anchor_costs_ = {};
         anchor_w_ = w;
@@ -149,10 +183,14 @@ namespace vibe::video {
       }
       video_ = {};
       anchor_key_ = key;
-      if (const auto cost = anchor_costs_[key]) recovery_fps_ = safe_rate(cost + cost / 12);
+      if (const auto cost = anchor_costs_[key]) {
+        recovery_fps_ = safe_rate(cost + cost / 12);
+      }
     }
 
-    [[nodiscard]] const BudgetMetrics &metrics() const noexcept { return metrics_; }
+    [[nodiscard]] const BudgetMetrics &metrics() const noexcept {
+      return metrics_;
+    }
 
     [[nodiscard]] uint32_t next_rate(bool recovery) const noexcept {
       return recovery ? std::min(metrics_.active_fps, recovery_fps_) : metrics_.active_fps;
@@ -171,25 +209,30 @@ namespace vibe::video {
       video_ = {};
     }
 
-    void skip_idle() noexcept { ++metrics_.idle_skipped; }
+    void skip_idle() noexcept {
+      ++metrics_.idle_skipped;
+    }
 
     // Only defer a predictive frame before it changes the codec's references.
     // The latest snapshot stays pending. Even a static final edit gets a retry.
     [[nodiscard]] bool defer_delta(FrameDeadline frame, FrameDeadline::Time now) noexcept {
       if (!anchor_key_ || frame.recovery || video_.deferred || video_.samples < 4 ||
           !video_.recent(now) || !frame.admits(now) ||
-          now + FrameDeadline::Us{video_.encode_us - video_.encode_us / 20} <= frame.expires()) return false;
+          now + FrameDeadline::Us {video_.encode_us - video_.encode_us / 20} <= frame.expires()) {
+        return false;
+      }
       video_.deferred = true;
       ++metrics_.deferred_encodes;
       return true;
     }
 
-    void observe_video(FrameDeadline frame, FrameDeadline::Time before_encode,
-                       FrameDeadline::Time finish, bool key, bool sent, bool moving) noexcept {
+    void observe_video(FrameDeadline frame, FrameDeadline::Time before_encode, FrameDeadline::Time finish, bool key, bool sent, bool moving) noexcept {
       const bool delta = !frame.recovery && !key;
       observe(frame, finish, delta && sent && moving);
       video_.deferred = false;
-      if (!anchor_key_) return;
+      if (!anchor_key_) {
+        return;
+      }
       const auto work = frame.elapsed_us(finish);
       if (frame.recovery) {
         // An actual miss still sets the next retry rate in observe(). Learn
@@ -200,8 +243,12 @@ namespace vibe::video {
         }
         return;
       }
-      if (!delta) return;
-      if (!video_.recent(frame.start)) video_ = {};
+      if (!delta) {
+        return;
+      }
+      if (!video_.recent(frame.start)) {
+        video_ = {};
+      }
       if (!sent) {
         // A late P frame must be discarded. Give the next IDR 50% more
         // work than recent deltas, and respect slower measured warm IDRs.
@@ -213,7 +260,9 @@ namespace vibe::video {
         }
         return;
       }
-      if (!moving || !frame.admits(finish) || before_encode < frame.start || before_encode >= finish) return;
+      if (!moving || !frame.admits(finish) || before_encode < frame.start || before_encode >= finish) {
+        return;
+      }
       const auto encode = work - frame.elapsed_us(before_encode);
       video_.encode_us = video_.samples ? (video_.encode_us * 7 + encode + 4) / 8 : encode;
       video_.peak_work_us = std::max(work, video_.peak_work_us * 15 / 16);
@@ -226,16 +275,21 @@ namespace vibe::video {
     void observe(FrameDeadline frame, FrameDeadline::Time finish, bool motion = false) noexcept {
       using namespace std::chrono_literals;
       const auto work = frame.elapsed_us(finish);
-      if (!motion || frame.recovery || frame.start - last_motion_sample_ > 80ms)
+      if (!motion || frame.recovery || frame.start - last_motion_sample_ > 80ms) {
         motion_headroom_ = 0;
-      if (motion) last_motion_sample_ = frame.start;
+      }
+      if (motion) {
+        last_motion_sample_ = frame.start;
+      }
       metrics_.last_work_us = work;
       metrics_.last_budget_us = static_cast<uint32_t>(frame.allowance().count());
       const bool admitted = frame.admits(finish);
       if (admitted) {
         ++metrics_.admitted;
         metrics_.peak_accepted_permille = std::max(
-          metrics_.peak_accepted_permille, (work * frame.fps + 999U) / 1000U);
+          metrics_.peak_accepted_permille,
+          (work * frame.fps + 999U) / 1000U
+        );
       } else {
         ++metrics_.missed;
       }
@@ -248,7 +302,9 @@ namespace vibe::video {
           // driver setup stall must never train the steady-state estimate.
           auto &cost = anchor_costs_[anchor_key_];
           cost = std::max(work, cost * 7 / 8);
-          if (have_anchor_) recovery_fps_ = safe_rate(cost + cost / 12);
+          if (have_anchor_) {
+            recovery_fps_ = safe_rate(cost + cost / 12);
+          }
         }
         if (admitted && !have_anchor_) {
           have_anchor_ = true;
@@ -270,8 +326,9 @@ namespace vibe::video {
         // One OS scheduling hiccup must not permanently cut the frame rate.
         // Repeated misses reduce the *next* rate with 10% recovery hysteresis.
         if (consecutive_misses_ >= 2 || window_misses_ >= 2) {
-          if (last_motion_raise_ != FrameDeadline::Time{} && frame.start - last_motion_raise_ < 500ms)
+          if (last_motion_raise_ != FrameDeadline::Time {} && frame.start - last_motion_raise_ < 500ms) {
             retry_motion_after_ = frame.start + 1s;
+          }
           set_rate(safe_rate(work));
         }
       } else {
@@ -282,13 +339,20 @@ namespace vibe::video {
         const bool tight = work * frame.fps > 740'000;
         // Occasional expensive scroll checks are interleaved with cheap
         // captures. Sustained pressure and actual misses still back off.
-        if (motion && !tight && tight_frames_) --tight_frames_;
+        if (motion && !tight && tight_frames_) {
+          --tight_frames_;
+        }
         if (tight && ++tight_frames_ >= 6) {
           auto below = tiers.front();
-          for (auto tier : tiers) if (tier < metrics_.active_fps) below = tier;
+          for (auto tier : tiers) {
+            if (tier < metrics_.active_fps) {
+              below = tier;
+            }
+          }
           probing_ = false;
-          if (last_motion_raise_ != FrameDeadline::Time{} && frame.start - last_motion_raise_ < 500ms)
+          if (last_motion_raise_ != FrameDeadline::Time {} && frame.start - last_motion_raise_ < 500ms) {
             retry_motion_after_ = frame.start + 1s;
+          }
           set_rate(below);
           return;
         }
@@ -302,16 +366,17 @@ namespace vibe::video {
         const auto active = metrics_.active_fps;
         if (active < metrics_.requested_fps) {
           ++stable_frames_;
-          if (work * next_fps_ > 720'000U) ++near_next_limit_;
+          if (work * next_fps_ > 720'000U) {
+            ++near_next_limit_;
+          }
           // An active scroll can recover one tier after ~125 ms of real
           // consecutive encodes fitting the next tier with 28% headroom.
           // Do not use cheap patch, idle or IDR samples to promote video.
           if (motion && active >= 36 && frame.start >= retry_motion_after_) {
             motion_headroom_ = work * next_fps_ <= 720'000U ? motion_headroom_ + 1 : 0;
-            if (motion_headroom_ >= std::clamp((active+7)/8, 9U, 24U)) {
+            if (motion_headroom_ >= std::clamp((active + 7) / 8, 9U, 24U)) {
               last_motion_raise_ = frame.start;
-              set_rate(active < 72 && peak_work_ * active <= 360'000U ?
-                       std::max(next_fps_, safe_rate(peak_work_)) : next_fps_);
+              set_rate(active < 72 && peak_work_ * active <= 360'000U ? std::max(next_fps_, safe_rate(peak_work_)) : next_fps_);
               return;
             }
           }
@@ -329,13 +394,16 @@ namespace vibe::video {
           if (stable_frames_ >= 2 * active) {
             // No sample may have missed the next deadline. At most one
             // in 32 may consume the extra 8% promotion margin.
-            if (peak_work_ * next_fps_ <= 800'000U && near_next_limit_ * 32 <= stable_frames_)
+            if (peak_work_ * next_fps_ <= 800'000U && near_next_limit_ * 32 <= stable_frames_) {
               set_rate(next_fps_);
+            }
             stable_frames_ = peak_work_ = near_next_limit_ = 0;
           }
         }
       }
-      if (window_frames_ >= 32) window_frames_ = window_misses_ = tight_frames_ = 0;
+      if (window_frames_ >= 32) {
+        window_frames_ = window_misses_ = tight_frames_ = 0;
+      }
     }
   };
 
@@ -343,11 +411,11 @@ namespace vibe::video {
   // a burst of catch-up frames or accumulating sleep_for() drift.
   inline constexpr FrameDeadline::Clock::duration frame_interval(uint32_t fps) noexcept {
     return std::chrono::ceil<FrameDeadline::Clock::duration>(
-      std::chrono::nanoseconds {(1'000'000'000LL + fps - 1) / fps});
+      std::chrono::nanoseconds {(1'000'000'000LL + fps - 1) / fps}
+    );
   }
 
-  inline FrameDeadline::Time next_frame_time(FrameDeadline::Time previous,
-                                              FrameDeadline::Time now, uint32_t fps) noexcept {
+  inline FrameDeadline::Time next_frame_time(FrameDeadline::Time previous, FrameDeadline::Time now, uint32_t fps) noexcept {
     const auto tick = frame_interval(fps);
     const auto slots = now <= previous ? 1 : 1 + (now - previous) / tick;
     return previous + slots * tick;

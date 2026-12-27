@@ -313,6 +313,7 @@ namespace cuda {
       return false;
 #endif
     }
+
     ~gl_cuda_vram_t() override {
 #ifdef SUNSHINE_ENABLE_NV_TRUEHDR
       foreground.reset();
@@ -332,9 +333,12 @@ namespace cuda {
       const auto raw_context = std::get<1>(ctx.el);
 #ifdef SUNSHINE_ENABLE_NV_TRUEHDR
       if (truehdr) {
-        if (!guard) (void) truehdr.release();
-        else {
-          if (eglGetCurrentContext() != raw_context) truehdr->abandon_gl();
+        if (!guard) {
+          (void) truehdr.release();
+        } else {
+          if (eglGetCurrentContext() != raw_context) {
+            truehdr->abandon_gl();
+          }
           truehdr.reset();
         }
       }
@@ -609,6 +613,7 @@ namespace cuda {
       return false;
 #endif
     }
+
     ~gl_cuda_nvenc_t() override {
 #ifdef SUNSHINE_ENABLE_NV_TRUEHDR
       foreground.reset();
@@ -627,9 +632,12 @@ namespace cuda {
 
 #ifdef SUNSHINE_ENABLE_NV_TRUEHDR
         if (truehdr) {
-          if (!guard) (void) truehdr.release();
-          else {
-            if (!owns_gl_context) truehdr->abandon_gl();
+          if (!guard) {
+            (void) truehdr.release();
+          } else {
+            if (!owns_gl_context) {
+              truehdr->abandon_gl();
+            }
             truehdr.reset();
           }
         }
@@ -857,13 +865,7 @@ namespace cuda {
       for (int plane = 0; plane < 2; ++plane) {
         CUDA_MEMCPY2D copy {};
         copy.srcMemoryType = CU_MEMORYTYPE_ARRAY;
-        CU_CHECK(cdf->cuGraphicsSubResourceGetMappedArray(
-                   &copy.srcArray,
-                   resources[plane],
-                   0,
-                   0
-                 ),
-                 "Couldn't get native NVENC mapped plane");
+        CU_CHECK(cdf->cuGraphicsSubResourceGetMappedArray(&copy.srcArray, resources[plane], 0, 0), "Couldn't get native NVENC mapped plane");
 
         copy.dstMemoryType = CU_MEMORYTYPE_DEVICE;
         copy.dstDevice = input_buffer + (plane == 0 ? 0 : input_pitch * native_height());

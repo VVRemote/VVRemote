@@ -18,20 +18,22 @@ export async function dispatchHostFilesToController(paths: string[]): Promise<Ho
     offer_id?: number;
     error?: string;
     message?: string;
-  }>('host_push_files_to_controller', { paths: cleaned }).catch((err): {
-    ok: boolean;
-    offer_id?: number;
-    error?: string;
-    message?: string;
-  } => ({
-    ok: false,
-    message: String(err),
-  }));
+  }>('host_push_files_to_controller', { paths: cleaned }).catch(
+    (
+      err,
+    ): {
+      ok: boolean;
+      offer_id?: number;
+      error?: string;
+      message?: string;
+    } => ({
+      ok: false,
+      message: String(err),
+    }),
+  );
   const firstLeaf = cleaned[0].split(/[\\/]/).filter(Boolean).pop() ?? cleaned[0];
   const summary = cleaned.length > 1 ? tr('transfer.items', firstLeaf, cleaned.length) : firstLeaf;
-  const detail: HostPushStatusDetail = res.ok
-    ? { text: tr('push.sent', summary), isError: false }
-    : { text: res.error ?? res.message ?? tr('push.failure'), isError: true };
+  const detail: HostPushStatusDetail = res.ok ? { text: tr('push.sent', summary), isError: false } : { text: res.error ?? res.message ?? tr('push.failure'), isError: true };
   if (typeof window !== 'undefined') {
     window.dispatchEvent(new CustomEvent<HostPushStatusDetail>(HOST_DROP_STATUS_EVENT, { detail }));
   }

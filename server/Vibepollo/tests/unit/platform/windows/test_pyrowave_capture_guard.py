@@ -4,6 +4,7 @@
 The device/backend/context leaves inject C++ failures; no Windows or GPU APIs
 execute. Complete real-header Windows compilation is a separate qualification.
 """
+
 import argparse
 import hashlib
 import json
@@ -15,23 +16,25 @@ import tempfile
 
 def function(text, name):
     start = text.index(name)
-    position = text.index('{', start)
+    position = text.index("{", start)
     depth = 1
     end = position + 1
     while depth:
-        depth += (text[end] == '{') - (text[end] == '}')
+        depth += (text[end] == "{") - (text[end] == "}")
         end += 1
     return text[start:end]
 
 
 def bodies(path):
     text = path.read_text()
-    return (function(text, '    result_e convert(const source_t &source)'),
-            function(text, '    void warning(const std::string &message) const'),
-            function(text, '    void error(const std::string &message) const'))
+    return (
+        function(text, "    result_e convert(const source_t &source)"),
+        function(text, "    void warning(const std::string &message) const"),
+        function(text, "    void error(const std::string &message) const"),
+    )
 
 
-PREFIX = r'''
+PREFIX = r"""
 #include <array>
 #include <chrono>
 #include <cstdint>
@@ -255,9 +258,9 @@ struct core_leaf_t {
     return mode("no-shader") ? nullptr : &shader;
   }
   void update_params(const source_t *) { if (mode("params-throw")) throw std::bad_alloc(); }
-'''
+"""
 
-SUFFIX = r'''
+SUFFIX = r"""
 int main(int argc, char **argv) {
   std::set_terminate([] { std::_Exit(86); });
   require(argc == 2, "expected one case");
@@ -357,89 +360,223 @@ int main(int argc, char **argv) {
   }
   return 0;
 }
-'''
+"""
 
 
-CASES = ['fallback-ok', 'backend-ok', 'backend-failed', 'unsupported', 'unsupported-release-failed', 'pipeline-alloc', 'barrier-alloc',
-         'fallback-throw', 'fallback-log-alloc', 'fallback-log-throw', 'signal-failed', 'signal-log-throw',
-         'release-failed', 'timeout', 'abandoned', 'acquire-failed', 'acquire-nonsuccess', 'timeout-log-throw',
-         'blank', 'no-mutex', 'no-shader', 'shader-throw', 'params-throw']
+CASES = [
+    "fallback-ok",
+    "backend-ok",
+    "backend-failed",
+    "unsupported",
+    "unsupported-release-failed",
+    "pipeline-alloc",
+    "barrier-alloc",
+    "fallback-throw",
+    "fallback-log-alloc",
+    "fallback-log-throw",
+    "signal-failed",
+    "signal-log-throw",
+    "release-failed",
+    "timeout",
+    "abandoned",
+    "acquire-failed",
+    "acquire-nonsuccess",
+    "timeout-log-throw",
+    "blank",
+    "no-mutex",
+    "no-shader",
+    "shader-throw",
+    "params-throw",
+]
 
 
 def main():
     parser = argparse.ArgumentParser()
-    parser.add_argument('repository', type=Path)
-    parser.add_argument('compiler')
-    parser.add_argument('--evidence-dir', type=Path)
-    parser.add_argument('--prepare-only', action='store_true',
-                        help='write exact generated source variants and recipes without compiling or running them')
+    parser.add_argument("repository", type=Path)
+    parser.add_argument("compiler")
+    parser.add_argument("--evidence-dir", type=Path)
+    parser.add_argument(
+        "--prepare-only",
+        action="store_true",
+        help="write exact generated source variants and recipes without compiling or running them",
+    )
     args = parser.parse_args()
     if args.prepare_only and not args.evidence_dir:
-        parser.error('--prepare-only requires --evidence-dir so generated variants are preserved')
-    path = args.repository / 'src/platform/windows/pyrowave_d3d11_core.cpp'
+        parser.error("--prepare-only requires --evidence-dir so generated variants are preserved")
+    path = args.repository / "src/platform/windows/pyrowave_d3d11_core.cpp"
     body, warning, error = bodies(path)
-    header = args.repository / 'src/platform/windows/pyrowave_d3d11_core.h'
-    guard = function(header.read_text(), '  class capture_mutex_guard_t') + ';'
-    variants = [('corrected', body, warning, error, CASES, [], True),
-                ('corrected-OFF', body, warning, error, [case for case in CASES if case not in ['backend-ok', 'backend-failed', 'unsupported', 'unsupported-release-failed', 'pipeline-alloc', 'barrier-alloc', 'fallback-log-alloc', 'fallback-log-throw', 'fallback-throw']], [], False)]
+    header = args.repository / "src/platform/windows/pyrowave_d3d11_core.h"
+    guard = function(header.read_text(), "  class capture_mutex_guard_t") + ";"
+    variants = [
+        ("corrected", body, warning, error, CASES, [], True),
+        (
+            "corrected-OFF",
+            body,
+            warning,
+            error,
+            [
+                case
+                for case in CASES
+                if case
+                not in [
+                    "backend-ok",
+                    "backend-failed",
+                    "unsupported",
+                    "unsupported-release-failed",
+                    "pipeline-alloc",
+                    "barrier-alloc",
+                    "fallback-log-alloc",
+                    "fallback-log-throw",
+                    "fallback-throw",
+                ]
+            ],
+            [],
+            False,
+        ),
+    ]
     controls = [
-        ('omit-unwind-cleanup', body, guard.replace('~capture_mutex_guard_t() { reset(); }', '~capture_mutex_guard_t() {}'), ['pipeline-alloc']),
-        ('omit-disarm', body, guard.replace('if (!std::exchange(acquired_, false)) return S_OK;', 'if (!acquired_) return S_OK;'), ['fallback-ok']),
-        ('omit-preacquire-staging', body.replace('capture_preparation = d3d12_conversion->prepare_capture(source, capture_guard);',
-             'capture_preparation = d3d12_conversion_t::capture_e::ready;').replace(
-             'if (d3d12_conversion) acquire_mutex = d3d12_conversion->capture_mutex();',
-             'if (d3d12_conversion) acquire_mutex = source.mutex;'), guard, ['unsupported-release-failed']),
-        ('arm-before-acquire', body.replace('        const HRESULT status = acquire_mutex->AcquireSync(', '        if (d3d12_conversion) d3d12_conversion->arm_capture();\n        const HRESULT status = acquire_mutex->AcquireSync(', 1), guard, ['timeout']),
-        ('release-before-fallback', body.replace('          warning("the D3D12 conversion prototype cannot handle this source; using D3D11");', '          (void)d3d12_conversion->release_fallback();\n          warning("the D3D12 conversion prototype cannot handle this source; using D3D11");'), guard, ['unsupported']),
-        ('ignore-fallback-release-error', body.replace('        if (!d3d12_conversion->release_fallback()) return result_e::failed;', '        (void)d3d12_conversion->release_fallback();'), guard, ['unsupported-release-failed']),
+        (
+            "omit-unwind-cleanup",
+            body,
+            guard.replace("~capture_mutex_guard_t() { reset(); }", "~capture_mutex_guard_t() {}"),
+            ["pipeline-alloc"],
+        ),
+        (
+            "omit-disarm",
+            body,
+            guard.replace("if (!std::exchange(acquired_, false)) return S_OK;", "if (!acquired_) return S_OK;"),
+            ["fallback-ok"],
+        ),
+        (
+            "omit-preacquire-staging",
+            body.replace(
+                "capture_preparation = d3d12_conversion->prepare_capture(source, capture_guard);",
+                "capture_preparation = d3d12_conversion_t::capture_e::ready;",
+            ).replace(
+                "if (d3d12_conversion) acquire_mutex = d3d12_conversion->capture_mutex();",
+                "if (d3d12_conversion) acquire_mutex = source.mutex;",
+            ),
+            guard,
+            ["unsupported-release-failed"],
+        ),
+        (
+            "arm-before-acquire",
+            body.replace(
+                "        const HRESULT status = acquire_mutex->AcquireSync(",
+                "        if (d3d12_conversion) d3d12_conversion->arm_capture();\n        const HRESULT status = acquire_mutex->AcquireSync(",
+                1,
+            ),
+            guard,
+            ["timeout"],
+        ),
+        (
+            "release-before-fallback",
+            body.replace(
+                '          warning("the D3D12 conversion prototype cannot handle this source; using D3D11");',
+                '          (void)d3d12_conversion->release_fallback();\n          warning("the D3D12 conversion prototype cannot handle this source; using D3D11");',
+            ),
+            guard,
+            ["unsupported"],
+        ),
+        (
+            "ignore-fallback-release-error",
+            body.replace(
+                "        if (!d3d12_conversion->release_fallback()) return result_e::failed;",
+                "        (void)d3d12_conversion->release_fallback();",
+            ),
+            guard,
+            ["unsupported-release-failed"],
+        ),
     ]
     for name, changed, changed_guard, cases in controls:
         assert changed != body or changed_guard != guard, name
         variants.append((name, changed, warning, error, cases, cases, True))
     guard_controls = {name: changed_guard for name, _, changed_guard, _ in controls}
-    evidence = {'source': str(path.resolve()), 'source_sha256': hashlib.sha256(path.read_bytes()).hexdigest(),
-                'convert_body_sha256': hashlib.sha256(body.encode()).hexdigest(),
-                'guard_sha256': hashlib.sha256(guard.encode()).hexdigest(),
-                'scope': 'Exact actual core convert and warning/error bodies, controlled native CPU leaves, no Windows/COM/GPU execution.',
-                'compiler_or_test_executed': False, 'variants': []}
+    evidence = {
+        "source": str(path.resolve()),
+        "source_sha256": hashlib.sha256(path.read_bytes()).hexdigest(),
+        "convert_body_sha256": hashlib.sha256(body.encode()).hexdigest(),
+        "guard_sha256": hashlib.sha256(guard.encode()).hexdigest(),
+        "scope": "Exact actual core convert and warning/error bodies, controlled native CPU leaves, no Windows/COM/GPU execution.",
+        "compiler_or_test_executed": False,
+        "variants": [],
+    }
     if args.evidence_dir:
         args.evidence_dir.mkdir(parents=True, exist_ok=True)
-    with tempfile.TemporaryDirectory(prefix='pyrowave-capture-guard-', dir='/tmp') as temporary:
+    with tempfile.TemporaryDirectory(prefix="pyrowave-capture-guard-", dir="/tmp") as temporary:
         temporary = Path(temporary)
         for name, convert, warn, err, cases, expected_red, enabled in variants:
-            source = (args.evidence_dir / (name + '.cpp') if args.prepare_only and args.evidence_dir
-                      else temporary / (name + '.cpp'))
-            source.write_text(PREFIX.replace('__ACTUAL_CAPTURE_GUARD__', guard_controls.get(name, guard)) + warn + '\n' + err + '\n' + convert + '\n};\n' + SUFFIX)
-            binary = (Path('/tmp') / ('issue625-v7-core-' + name) if args.prepare_only
-                      else temporary / name)
-            command = [args.compiler, '-std=c++23', '-O0', '-Wall', '-Wextra', '-Werror', '-pthread']
+            source = (
+                args.evidence_dir / (name + ".cpp")
+                if args.prepare_only and args.evidence_dir
+                else temporary / (name + ".cpp")
+            )
+            source.write_text(
+                PREFIX.replace("__ACTUAL_CAPTURE_GUARD__", guard_controls.get(name, guard))
+                + warn
+                + "\n"
+                + err
+                + "\n"
+                + convert
+                + "\n};\n"
+                + SUFFIX
+            )
+            binary = Path("/tmp") / ("issue625-v7-core-" + name) if args.prepare_only else temporary / name
+            command = [args.compiler, "-std=c++23", "-O0", "-Wall", "-Wextra", "-Werror", "-pthread"]
             if enabled:
-                command += ['-DSUNSHINE_EXPERIMENTAL_PYROWAVE_D3D12=1']
-            command += [str(source), '-o', str(binary)]
+                command += ["-DSUNSHINE_EXPERIMENTAL_PYROWAVE_D3D12=1"]
+            command += [str(source), "-o", str(binary)]
             if args.prepare_only:
-                evidence['variants'].append({'variant': name, 'recipe': 'ON' if enabled else 'OFF',
-                    'command': command, 'generated_source_sha256': hashlib.sha256(source.read_bytes()).hexdigest(),
-                    'cases': [{'case': case, 'expected_red': case in expected_red} for case in cases],
-                    'compile_pending_root_go': True})
+                evidence["variants"].append(
+                    {
+                        "variant": name,
+                        "recipe": "ON" if enabled else "OFF",
+                        "command": command,
+                        "generated_source_sha256": hashlib.sha256(source.read_bytes()).hexdigest(),
+                        "cases": [{"case": case, "expected_red": case in expected_red} for case in cases],
+                        "compile_pending_root_go": True,
+                    }
+                )
                 continue
             compiled = subprocess.run(command, capture_output=True, text=True)
             assert compiled.returncode == 0, compiled.stderr
-            record = {'variant': name, 'recipe': 'ON' if enabled else 'OFF', 'command': command,
-                      'generated_source_sha256': hashlib.sha256(source.read_bytes()).hexdigest(), 'compile_exit': compiled.returncode, 'cases': []}
+            record = {
+                "variant": name,
+                "recipe": "ON" if enabled else "OFF",
+                "command": command,
+                "generated_source_sha256": hashlib.sha256(source.read_bytes()).hexdigest(),
+                "compile_exit": compiled.returncode,
+                "cases": [],
+            }
             for case in cases:
                 proc = subprocess.run([str(binary), case], capture_output=True, text=True, timeout=2)
                 red = case in expected_red
-                assert (proc.returncode != 0) if red else proc.returncode == 0, (name, case, proc.returncode, proc.stderr)
-                record['cases'].append({'case': case, 'exit': proc.returncode, 'expected_red': red, 'stderr': proc.stderr})
-            evidence['variants'].append(record)
+                assert (proc.returncode != 0) if red else proc.returncode == 0, (
+                    name,
+                    case,
+                    proc.returncode,
+                    proc.stderr,
+                )
+                record["cases"].append(
+                    {"case": case, "exit": proc.returncode, "expected_red": red, "stderr": proc.stderr}
+                )
+            evidence["variants"].append(record)
             if args.evidence_dir:
                 shutil.copy2(source, args.evidence_dir / source.name)
-                (args.evidence_dir / (name + '-compile.log')).write_text(compiled.stdout + compiled.stderr)
+                (args.evidence_dir / (name + "-compile.log")).write_text(compiled.stdout + compiled.stderr)
     if args.evidence_dir:
-        (args.evidence_dir / 'results.json').write_text(json.dumps(evidence, indent=2) + '\n')
-    print(json.dumps({'corrected_ON_cases': len(CASES), 'corrected_OFF_cases': len(variants[1][4]),
-                      'omission_controls': len(controls), 'compile_pending_root_go': args.prepare_only}))
+        (args.evidence_dir / "results.json").write_text(json.dumps(evidence, indent=2) + "\n")
+    print(
+        json.dumps(
+            {
+                "corrected_ON_cases": len(CASES),
+                "corrected_OFF_cases": len(variants[1][4]),
+                "omission_controls": len(controls),
+                "compile_pending_root_go": args.prepare_only,
+            }
+        )
+    )
 
 
-if __name__ == '__main__':
+if __name__ == "__main__":
     main()

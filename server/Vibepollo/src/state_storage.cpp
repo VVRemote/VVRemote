@@ -1,12 +1,12 @@
 #include "state_storage.h"
-#include "state_storage_policy.h"
-#include "state_storage_migration.h"
 
 #include "config.h"
 #include "crypto.h"
-#include "paired_state_policy.h"
 #include "file_handler.h"
 #include "logging.h"
+#include "paired_state_policy.h"
+#include "state_storage_migration.h"
+#include "state_storage_policy.h"
 #include "utility.h"
 
 #include <algorithm>
@@ -26,9 +26,9 @@
 #include <string_view>
 
 #ifdef _WIN32
-  #include <winsock2.h>
-  #include <Windows.h>
   #include <AclAPI.h>
+  #include <Windows.h>
+  #include <winsock2.h>
 #endif
 
 using namespace std::literals;
@@ -128,12 +128,14 @@ namespace statefile {
 
     bool is_primary_state_path(const std::string &path) {
       return !path.empty() && (path == sunshine_state_path() ||
-        (path == vibeshine_state_path() && share_state_file()));
+                               (path == vibeshine_state_path() && share_state_file()));
     }
 
     std::optional<std::string> primary_certificate_identity(const std::string &pem) {
       auto parsed = crypto::x509(pem);
-      if (!parsed) return std::nullopt;
+      if (!parsed) {
+        return std::nullopt;
+      }
       return crypto::pem(parsed);
     }
 
@@ -156,10 +158,13 @@ namespace statefile {
 
     policy_load_result_e load_auxiliary_state(const std::string &path, pt::ptree &out) {
       const auto result = policy::load_vibeshine_state(
-        path, out, read_state_file,
+        path,
+        out,
+        read_state_file,
         [](const std::string &target, const std::string &contents) {
           return file_handler::write_file(target.c_str(), contents) == 0;
-        });
+        }
+      );
       if (result == policy::load_result_e::failed) {
         BOOST_LOG(error) << "statefile: refusing to replace unavailable auxiliary state " << path
                          << "; preserve this file and its .bak. If both are empty or zero-filled, --auxiliary-recovery can prepare an explicit reset candidate; it cannot recover lost tokens or metadata. Do not replace pairing state or credentials.";
@@ -197,7 +202,8 @@ namespace statefile {
           BOOST_LOG(error) << "statefile: "sv << corrupt_path
                            << " contains malformed JSON; quarantining it and recreating from current state"sv;
           quarantine_corrupt_state(fs::path(corrupt_path));
-        });
+        }
+      );
     }
 
     bool load_tree_if_exists(const fs::path &path, pt::ptree &out) {
@@ -231,7 +237,8 @@ namespace statefile {
         [](const std::string &target, const std::string &contents) {
           return file_handler::write_file(target.c_str(), contents) == 0;
         },
-        read_state_file);
+        read_state_file
+      );
     }
 
 #ifdef _WIN32
@@ -526,10 +533,13 @@ namespace statefile {
     }
     if (is_auxiliary_state(path)) {
       policy::write_vibeshine_state(
-        path, tree,
+        path,
+        tree,
         [](const std::string &target, const std::string &contents) {
           return file_handler::write_file(target.c_str(), contents) == 0;
-        }, read_state_file);
+        },
+        read_state_file
+      );
       return;
     }
     write_json_atomic_direct(path, tree);
@@ -595,8 +605,12 @@ namespace statefile {
   json_load_result_e load_json(const std::string &path, nlohmann::json &tree) {
     tree = nlohmann::json::object();
     const auto result = read_state_file(path);
-    if (result.status == policy::read_status_e::missing) return json_load_result_e::missing;
-    if (result.status == policy::read_status_e::failed) return json_load_result_e::failed;
+    if (result.status == policy::read_status_e::missing) {
+      return json_load_result_e::missing;
+    }
+    if (result.status == policy::read_status_e::failed) {
+      return json_load_result_e::failed;
+    }
     try {
       tree = nlohmann::json::parse(result.contents);
       return json_load_result_e::loaded;
@@ -616,7 +630,7 @@ namespace statefile {
         throw std::runtime_error("atomic paired state write verification failed");
       }
     }
-  }
+  }  // namespace
 
   void write_sunshine_state_atomic(const nlohmann::json &tree) {
     if (!nvhttp::state_policy::valid_primary_json(tree.dump())) {
@@ -649,10 +663,14 @@ namespace statefile {
   json_load_result_e load_primary_state(pt::ptree &tree) {
     const auto result = load_tree_for_update(fs::path {sunshine_state_path()}, tree);
     switch (result) {
-      case policy::load_result_e::loaded: return json_load_result_e::loaded;
-      case policy::load_result_e::missing: return json_load_result_e::missing;
-      case policy::load_result_e::corrupt: return json_load_result_e::corrupt;
-      case policy::load_result_e::failed: return json_load_result_e::failed;
+      case policy::load_result_e::loaded:
+        return json_load_result_e::loaded;
+      case policy::load_result_e::missing:
+        return json_load_result_e::missing;
+      case policy::load_result_e::corrupt:
+        return json_load_result_e::corrupt;
+      case policy::load_result_e::failed:
+        return json_load_result_e::failed;
     }
     return json_load_result_e::failed;
   }
@@ -661,7 +679,9 @@ namespace statefile {
     pt::ptree selected;
     const auto result = load_primary_state(selected);
     tree = nlohmann::json::object();
-    if (result != json_load_result_e::loaded) return result;
+    if (result != json_load_result_e::loaded) {
+      return result;
+    }
     // The selector restored/validated the canonical file while the caller
     // holds state_mutex(). Re-read those bytes to preserve Apollo JSON types.
     const auto loaded = load_json(sunshine_state_path(), tree);
@@ -688,10 +708,10 @@ namespace statefile {
 
   bool recover_credentials(const std::string &path) {
     std::lock_guard<std::mutex> lock(state_mutex());
-    const auto result = policy::recover_credentials(path, read_state_file,
-      [](const std::string &target, const std::string &contents) {
-        return file_handler::write_file(target.c_str(), contents) == 0;
-      }, !is_primary_state_path(path) && path != vibeshine_state_path());
+    const auto result = policy::recover_credentials(path, read_state_file, [](const std::string &target, const std::string &contents) {
+      return file_handler::write_file(target.c_str(), contents) == 0;
+    },
+                                                    !is_primary_state_path(path) && path != vibeshine_state_path());
     // Managed state seeds its backup only after full pairing/auxiliary-state
     // validation. Custom credential files have no later startup validator.
     return result == policy::load_result_e::loaded || result == policy::load_result_e::missing;
@@ -965,7 +985,9 @@ namespace statefile {
       }
 
       (void) migration::migrate_recent_keys(
-        old_tree, new_tree, old_load_result == policy::load_result_e::loaded,
+        old_tree,
+        new_tree,
+        old_load_result == policy::load_result_e::loaded,
         [&](const pt::ptree &tree) {
           try {
             write_tree(new_path, tree);
@@ -1036,6 +1058,7 @@ namespace statefile {
 
     return false;
   }
+
   void save_snapshot_exclude_devices(const std::vector<std::string> &devices) {
     migrate_recent_state_keys();
     const auto &path_str = vibeshine_state_path();

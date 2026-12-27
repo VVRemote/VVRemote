@@ -1,4 +1,5 @@
 """Exercise production Windows color-profile calls with an injected API on Linux."""
+
 from pathlib import Path
 import os
 import subprocess
@@ -19,7 +20,8 @@ def function(name):
     return source[start:end]
 
 
-program = r'''
+program = (
+    r"""
 #include <cassert>
 #include <atomic>
 #include <cstdint>
@@ -81,7 +83,11 @@ struct api_t {
   }
 } api;
 api_t &advanced_color_api() { return api; }
-''' + function("advanced_color_profile_result_t set_advanced_color_profile(") + "\n" + function("bool associate_hdr_profile(") + r'''
+"""
+    + function("advanced_color_profile_result_t set_advanced_color_profile(")
+    + "\n"
+    + function("bool associate_hdr_profile(")
+    + r"""
 int main() {
   int registry_writes = 0;
   LSTATUS error = -1;
@@ -99,14 +105,28 @@ int main() {
   assert(apply());
   assert(error == 0 && registry_writes == 1 && api.calls == 2);
 }
-'''
+"""
+)
 
 with tempfile.TemporaryDirectory(prefix="vibeshine-color-profile-") as work:
     cpp = Path(work) / "test.cpp"
     binary = Path(work) / "test"
     cpp.write_text(program)
-    subprocess.run([os.environ.get("CXX", "g++"), "-std=c++20", "-Wall", "-Wextra", "-Werror",
-                    "-I", str(root), str(cpp), "-o", str(binary)], check=True)
+    subprocess.run(
+        [
+            os.environ.get("CXX", "g++"),
+            "-std=c++20",
+            "-Wall",
+            "-Wextra",
+            "-Werror",
+            "-I",
+            str(root),
+            str(cpp),
+            "-o",
+            str(binary),
+        ],
+        check=True,
+    )
     subprocess.run([str(binary)], check=True)
 
 
@@ -129,14 +149,18 @@ def sunshine_function(name):
 guard_start = sunshine.index("        // Resolve known driver hardware IDs before optional enumeration:")
 guard_end = sunshine.index("        bool success = false;", guard_start)
 guard = sunshine[guard_start:guard_end]
-predicates = "\n".join(sunshine_function(name) for name in [
-    "bool equals_ci(const std::string &lhs, const std::string &rhs)",
-    "bool contains_ci(const std::string &haystack, const std::string &needle)",
-    "bool starts_with_ci(const std::string &value, const std::string &prefix)",
-])
+predicates = "\n".join(
+    sunshine_function(name)
+    for name in [
+        "bool equals_ci(const std::string &lhs, const std::string &rhs)",
+        "bool contains_ci(const std::string &haystack, const std::string &needle)",
+        "bool starts_with_ci(const std::string &value, const std::string &prefix)",
+    ]
+)
 predicates += "\nnamespace VDISPLAY {\n" + sunshine_function("bool is_sunshine_virtual_display_identity(") + "\n}\n"
 predicates += "using VDISPLAY::is_sunshine_virtual_display_identity;\n"
-guard_program = r"""
+guard_program = (
+    r"""
 #include <algorithm>
 #include <cassert>
 #include <cctype>
@@ -168,11 +192,15 @@ int _wcsicmp(const wchar_t *lhs, const wchar_t *rhs) {
   while (*lhs && std::towlower(*lhs) == std::towlower(*rhs)) { ++lhs; ++rhs; }
   return std::towlower(*lhs) - std::towlower(*rhs);
 }
-""" + predicates + r"""
+"""
+    + predicates
+    + r"""
 bool association_reached = false;
 void exact_guard(const std::wstring &path) {
   std::optional<std::wstring> device_name_w = path;
-""" + guard + r"""
+"""
+    + guard
+    + r"""
   association_reached = true;
 }
 void test(const char *name, const std::wstring &path,
@@ -205,11 +233,25 @@ int main() {
   test("malformed default ID", LR"(\\?\DISPLAY#SDD4ZZZ#invalid#{id})", std::nullopt, true, true);
 }
 """
+)
 
 with tempfile.TemporaryDirectory(prefix="vibeshine-calibration-owner-") as work:
     cpp = Path(work) / "guard.cpp"
     binary = Path(work) / "guard"
     cpp.write_text(guard_program)
-    subprocess.run([os.environ.get("CXX", "g++"), "-std=c++20", "-Wall", "-Wextra", "-Werror",
-                    "-I", str(root), str(cpp), "-o", str(binary)], check=True)
+    subprocess.run(
+        [
+            os.environ.get("CXX", "g++"),
+            "-std=c++20",
+            "-Wall",
+            "-Wextra",
+            "-Werror",
+            "-I",
+            str(root),
+            str(cpp),
+            "-o",
+            str(binary),
+        ],
+        check=True,
+    )
     subprocess.run([str(binary)], check=True)

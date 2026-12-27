@@ -1,5 +1,6 @@
 #!/usr/bin/python3
 """Session-owned Proton launch policy. Runs only as the selected desktop user."""
+
 import errno
 import json
 import os
@@ -13,8 +14,8 @@ import tempfile
 import time
 
 MODULE = "_vibepollo_frame_limiter.py"
-OLD_BLOCK = b'''\n# BEGIN Vibepollo stream limiter\ntry:\n    from _vibepollo_frame_limiter import apply as _vibepollo_apply_limiter\n    _vibepollo_apply_limiter(globals())\nexcept Exception:\n    pass  # A missing host must never prevent a game from starting.\n# END Vibepollo stream limiter\n'''
-BLOCK = b'''\n# BEGIN Vibepollo stream limiter\nuser_settings = globals().get("user_settings", {})\ntry:\n    from _vibepollo_frame_limiter import apply as _vibepollo_apply_limiter\n    _vibepollo_apply_limiter(globals())\nexcept Exception:\n    pass  # A missing host must never prevent a game from starting.\n# END Vibepollo stream limiter\n'''
+OLD_BLOCK = b"""\n# BEGIN Vibepollo stream limiter\ntry:\n    from _vibepollo_frame_limiter import apply as _vibepollo_apply_limiter\n    _vibepollo_apply_limiter(globals())\nexcept Exception:\n    pass  # A missing host must never prevent a game from starting.\n# END Vibepollo stream limiter\n"""
+BLOCK = b"""\n# BEGIN Vibepollo stream limiter\nuser_settings = globals().get("user_settings", {})\ntry:\n    from _vibepollo_frame_limiter import apply as _vibepollo_apply_limiter\n    _vibepollo_apply_limiter(globals())\nexcept Exception:\n    pass  # A missing host must never prevent a game from starting.\n# END Vibepollo stream limiter\n"""
 SHIM = "/usr/$LIB/mangohud/libMangoHud_shim.so"
 
 
@@ -139,8 +140,10 @@ def apply(namespace):
             # stream-owned color/WSI policy for Steam launches that were
             # handed to an already-running client.
             overrides = {
-                key: value for key, value in overrides.items()
-                if key in {
+                key: value
+                for key, value in overrides.items()
+                if key
+                in {
                     "PROTON_ENABLE_HDR",
                     "DXVK_HDR",
                     "ENABLE_HDR_WSI",
@@ -189,7 +192,11 @@ def replace_owned(path, data, previous):
             os.fchmod(output.fileno(), stat.S_IMODE(previous.st_mode) if previous else 0o600)
         if previous:
             current = path.lstat()
-            if (current.st_ino, current.st_mtime_ns, current.st_size) != (previous.st_ino, previous.st_mtime_ns, previous.st_size):
+            if (current.st_ino, current.st_mtime_ns, current.st_size) != (
+                previous.st_ino,
+                previous.st_mtime_ns,
+                previous.st_size,
+            ):
                 raise ValueError("settings changed during update")
             os.replace(temporary, path)
         else:
@@ -253,11 +260,7 @@ def manageable_tool(tool):
     except OSError:
         return False
 
-    return (
-        stat.S_ISDIR(info.st_mode)
-        and info.st_uid == os.getuid()
-        and os.access(tool, os.W_OK)
-    )
+    return stat.S_ISDIR(info.st_mode) and info.st_uid == os.getuid() and os.access(tool, os.W_OK)
 
 
 def serve(policy, roots):
@@ -325,4 +328,16 @@ def serve(policy, roots):
 
 
 if __name__ == "__main__":
-    serve([sys.argv[1], int(sys.argv[2]), sys.argv[3], sys.argv[4] == "1", sys.argv[5], sys.argv[6], sys.argv[7] == "1", sys.argv[8] == "1"], sys.argv[9:])
+    serve(
+        [
+            sys.argv[1],
+            int(sys.argv[2]),
+            sys.argv[3],
+            sys.argv[4] == "1",
+            sys.argv[5],
+            sys.argv[6],
+            sys.argv[7] == "1",
+            sys.argv[8] == "1",
+        ],
+        sys.argv[9:],
+    )

@@ -10,9 +10,10 @@ namespace platf::privacy_curtain {
   public:
     static constexpr UINT kApply = WM_APP + 1;
 
-    CurtainOverlay(const std::atomic<bool> &requested, std::atomic<bool> &visible,
-                   const std::atomic<bool> &locked) noexcept :
-        requested_(requested), visible_(visible), locked_(locked) {}
+    CurtainOverlay(const std::atomic<bool> &requested, std::atomic<bool> &visible, const std::atomic<bool> &locked) noexcept:
+        requested_(requested),
+        visible_(visible),
+        locked_(locked) {}
 
     template<class Dismiss>
     void run(Dismiss dismiss) noexcept {
@@ -21,7 +22,9 @@ namespace platf::privacy_curtain {
       wc.hInstance = GetModuleHandleW(nullptr);
       wc.hbrBackground = static_cast<HBRUSH>(GetStockObject(BLACK_BRUSH));
       wc.lpszClassName = kClass;
-      if (!RegisterClassExW(&wc) && GetLastError() != ERROR_CLASS_ALREADY_EXISTS) return;
+      if (!RegisterClassExW(&wc) && GetLastError() != ERROR_CLASS_ALREADY_EXISTS) {
+        return;
+      }
 
       current_ = this;
       MSG msg {};
@@ -64,47 +67,59 @@ namespace platf::privacy_curtain {
     HWINEVENTHOOK hooks_[5] {};
 
     void schedule(bool revalidate) noexcept {
-      if (!hwnd_ || ending_) return;
+      if (!hwnd_ || ending_) {
+        return;
+      }
       revalidate_ |= revalidate;
-      if (!queued_) queued_ = PostMessageW(hwnd_, kRefresh, 0, 0) != FALSE;
+      if (!queued_) {
+        queued_ = PostMessageW(hwnd_, kRefresh, 0, 0) != FALSE;
+      }
     }
 
-    static void CALLBACK changed(HWINEVENTHOOK, DWORD event, HWND window, LONG object,
-                                 LONG child, DWORD, DWORD) noexcept {
+    static void CALLBACK changed(HWINEVENTHOOK, DWORD event, HWND window, LONG object, LONG child, DWORD, DWORD) noexcept {
       auto *self = current_;
-      if (!self || !self->hwnd_ || window == self->hwnd_ || self->queued_) return;
+      if (!self || !self->hwnd_ || window == self->hwnd_ || self->queued_) {
+        return;
+      }
       // IME events can refer to the text input control, and REORDER to its parent.
-      if (event == EVENT_OBJECT_SHOW && (object != OBJID_WINDOW || child != CHILDID_SELF)) return;
+      if (event == EVENT_OBJECT_SHOW && (object != OBJID_WINDOW || child != CHILDID_SELF)) {
+        return;
+      }
       self->schedule(false);
     }
 
     void watch() noexcept {
-      if (watching_) return;
+      if (watching_) {
+        return;
+      }
       watching_ = true;
       // Include notifications from other threads of this process (file transfers).
-      constexpr DWORD events[] = {EVENT_SYSTEM_FOREGROUND, EVENT_OBJECT_SHOW, EVENT_OBJECT_REORDER,
-                                  EVENT_OBJECT_UNCLOAKED, EVENT_OBJECT_IME_SHOW};
+      constexpr DWORD events[] = {EVENT_SYSTEM_FOREGROUND, EVENT_OBJECT_SHOW, EVENT_OBJECT_REORDER, EVENT_OBJECT_UNCLOAKED, EVENT_OBJECT_IME_SHOW};
       for (int i = 0; i < 5; ++i) {
-        hooks_[i] = SetWinEventHook(events[i], events[i] == EVENT_OBJECT_IME_SHOW
-          ? EVENT_OBJECT_IME_CHANGE : events[i], nullptr, changed, 0, 0,
-          WINEVENT_OUTOFCONTEXT | WINEVENT_SKIPOWNTHREAD);
+        hooks_[i] = SetWinEventHook(events[i], events[i] == EVENT_OBJECT_IME_SHOW ? EVENT_OBJECT_IME_CHANGE : events[i], nullptr, changed, 0, 0, WINEVENT_OUTOFCONTEXT | WINEVENT_SKIPOWNTHREAD);
       }
       sessions_ = WTSRegisterSessionNotification(hwnd_, NOTIFY_FOR_THIS_SESSION) != FALSE;
     }
 
     void unwatch() noexcept {
       for (auto &hook : hooks_) {
-        if (hook) UnhookWinEvent(hook);
+        if (hook) {
+          UnhookWinEvent(hook);
+        }
         hook = nullptr;
       }
-      if (sessions_) WTSUnRegisterSessionNotification(hwnd_);
+      if (sessions_) {
+        WTSUnRegisterSessionNotification(hwnd_);
+      }
       sessions_ = watching_ = false;
       queued_ = revalidate_ = false;
     }
 
     static LRESULT CALLBACK window_proc(HWND window, UINT msg, WPARAM wp, LPARAM lp) noexcept {
       auto *self = current_;
-      if (!self || window != self->hwnd_) return DefWindowProcW(window, msg, wp, lp);
+      if (!self || window != self->hwnd_) {
+        return DefWindowProcW(window, msg, wp, lp);
+      }
       switch (msg) {
         case kRefresh:
           self->queued_ = false;
@@ -121,17 +136,23 @@ namespace platf::privacy_curtain {
           self->schedule(true);
           return 0;
         case WM_POWERBROADCAST:
-          if (wp == PBT_APMRESUMEAUTOMATIC || wp == PBT_APMRESUMESUSPEND) self->schedule(true);
+          if (wp == PBT_APMRESUMEAUTOMATIC || wp == PBT_APMRESUMESUSPEND) {
+            self->schedule(true);
+          }
           return TRUE;
         case WM_WTSSESSION_CHANGE:
-          if (wp == WTS_SESSION_LOGOFF) self->end_session();
-          else if (wp == WTS_SESSION_LOCK || wp == WTS_CONSOLE_DISCONNECT || wp == WTS_REMOTE_DISCONNECT)
+          if (wp == WTS_SESSION_LOGOFF) {
+            self->end_session();
+          } else if (wp == WTS_SESSION_LOCK || wp == WTS_CONSOLE_DISCONNECT || wp == WTS_REMOTE_DISCONNECT) {
             self->visible_.store(false, std::memory_order_release);
-          else if (wp == WTS_SESSION_UNLOCK || wp == WTS_CONSOLE_CONNECT || wp == WTS_REMOTE_CONNECT)
+          } else if (wp == WTS_SESSION_UNLOCK || wp == WTS_CONSOLE_CONNECT || wp == WTS_REMOTE_CONNECT) {
             self->schedule(true);
+          }
           return 0;
         case WM_ENDSESSION:
-          if (wp) self->end_session();
+          if (wp) {
+            self->end_session();
+          }
           return 0;
         case WM_CLOSE:
           // Only an explicit local override or a session transition can dismiss the curtain.
@@ -153,25 +174,37 @@ namespace platf::privacy_curtain {
 
     void destroy() noexcept {
       hide();
-      if (hwnd_) DestroyWindow(hwnd_);
+      if (hwnd_) {
+        DestroyWindow(hwnd_);
+      }
     }
 
     void hide() noexcept {
-      if (timer_) KillTimer(nullptr, timer_);
+      if (timer_) {
+        KillTimer(nullptr, timer_);
+      }
       timer_ = 0;
       if (hwnd_) {
         // Keep the same hidden HWND until the session ends. A rapid off/on
         // must not strand a queued WM_ENDSESSION on a discarded window.
-        if (IsWindowVisible(hwnd_)) ShowWindow(hwnd_, SW_HIDE);
-        if (watching_) unwatch();
+        if (IsWindowVisible(hwnd_)) {
+          ShowWindow(hwnd_, SW_HIDE);
+        }
+        if (watching_) {
+          unwatch();
+        }
       }
-      if (registered_) UnregisterHotKey(nullptr, kHotkey);
+      if (registered_) {
+        UnregisterHotKey(nullptr, kHotkey);
+      }
       registered_ = false;
       visible_.store(false, std::memory_order_release);
     }
 
     void restore_order() noexcept {
-      if (!IsWindowVisible(hwnd_)) return;
+      if (!IsWindowVisible(hwnd_)) {
+        return;
+      }
       bool covered = !(GetWindowLongPtrW(hwnd_, GWL_EXSTYLE) & WS_EX_TOPMOST);
       // Skip hidden system windows. Never activate, hide or edit another window.
       auto w = GetWindow(hwnd_, GW_HWNDPREV);
@@ -180,11 +213,12 @@ namespace platf::privacy_curtain {
         if (IsWindowVisible(w) && (GetWindowLongPtrW(w, GWL_EXSTYLE) & WS_EX_TOPMOST)) {
           wchar_t cls[64] {};
           // The two verified curtains overlap briefly while the host restarts.
-          covered = !GetClassNameW(w, cls, 64) || lstrcmpW(cls, kClass) != 0
-              || !GetPropW(w, L"VVRemote.CurtainMode");
+          covered = !GetClassNameW(w, cls, 64) || lstrcmpW(cls, kClass) != 0 || !GetPropW(w, L"VVRemote.CurtainMode");
         }
       }
-      if (covered) SetWindowPos(hwnd_, HWND_TOPMOST, 0, 0, 0, 0, kRaise | SWP_NOMOVE | SWP_NOSIZE);
+      if (covered) {
+        SetWindowPos(hwnd_, HWND_TOPMOST, 0, 0, 0, 0, kRaise | SWP_NOMOVE | SWP_NOSIZE);
+      }
     }
 
     void apply() noexcept {
@@ -193,18 +227,34 @@ namespace platf::privacy_curtain {
         return;
       }
       if (!registered_) {
-        registered_ = RegisterHotKey(nullptr, kHotkey, kEmergencyHotkeyModifiers | kEmergencyHotkeyModNoRepeat,
-                                    kEmergencyHotkeyVkP) != FALSE;
+        registered_ = RegisterHotKey(nullptr, kHotkey, kEmergencyHotkeyModifiers | kEmergencyHotkeyModNoRepeat, kEmergencyHotkeyVkP) != FALSE;
       }
       // Even when capture exclusion isn't supported, allow a local escape from an exclusive display.
-      if (!query_nt_wda_exclude_from_capture_supported()) return;
+      if (!query_nt_wda_exclude_from_capture_supported()) {
+        return;
+      }
       // A missed WinEvent or a sleeping DWM must recover without polling the encoder.
-      if (!timer_) timer_ = SetTimer(nullptr, 0, 1000, nullptr);
+      if (!timer_) {
+        timer_ = SetTimer(nullptr, 0, 1000, nullptr);
+      }
       if (!hwnd_) {
         hwnd_ = CreateWindowExW(
           WS_EX_TOPMOST | WS_EX_LAYERED | WS_EX_TRANSPARENT | WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE,
-          kClass, L"", WS_POPUP, 0, 0, 0, 0, nullptr, nullptr, GetModuleHandleW(nullptr), nullptr);
-        if (!hwnd_) return;
+          kClass,
+          L"",
+          WS_POPUP,
+          0,
+          0,
+          0,
+          0,
+          nullptr,
+          nullptr,
+          GetModuleHandleW(nullptr),
+          nullptr
+        );
+        if (!hwnd_) {
+          return;
+        }
         if (!SetLayeredWindowAttributes(hwnd_, 0, 255, LWA_ALPHA)) {
           DestroyWindow(hwnd_);
           return;
@@ -218,12 +268,16 @@ namespace platf::privacy_curtain {
         ShowWindow(hwnd_, SW_HIDE);
         visible_.store(false, std::memory_order_release);
         if (!SetWindowDisplayAffinity(hwnd_, kWdaExcludeFromCapture) ||
-            !GetWindowDisplayAffinity(hwnd_, &affinity) || affinity != kWdaExcludeFromCapture) return;
+            !GetWindowDisplayAffinity(hwnd_, &affinity) || affinity != kWdaExcludeFromCapture) {
+          return;
+        }
       }
       const int x = GetSystemMetrics(SM_XVIRTUALSCREEN), y = GetSystemMetrics(SM_YVIRTUALSCREEN);
       const int w = GetSystemMetrics(SM_CXVIRTUALSCREEN), h = GetSystemMetrics(SM_CYVIRTUALSCREEN);
       RECT rc {};
-      if (!requested_.load(std::memory_order_acquire) || ending_) return;
+      if (!requested_.load(std::memory_order_acquire) || ending_) {
+        return;
+      }
       if (w < 1 || h < 1) {
         visible_.store(false, std::memory_order_release);
         return;

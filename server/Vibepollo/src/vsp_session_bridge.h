@@ -15,6 +15,8 @@
  */
 #pragma once
 
+#include "vibe_quic/vibe_quic_runtime.h"
+
 #include <array>
 #include <bitset>
 #include <cstddef>
@@ -24,8 +26,6 @@
 #include <string>
 #include <string_view>
 #include <utility>
-
-#include "vibe_quic/vibe_quic_runtime.h"
 
 namespace vibe::bridge {
 
@@ -39,11 +39,11 @@ namespace vibe::bridge {
 
   // Within a single pump pass the OS cannot display a backlog of absolute
   // finger positions. Never merge strokes, contact transitions or tracks.
-  inline bool can_coalesce_finger_move(const quic::TouchFramePacket &a,
-                                       const quic::TouchFramePacket &b) noexcept {
+  inline bool can_coalesce_finger_move(const quic::TouchFramePacket &a, const quic::TouchFramePacket &b) noexcept {
     if (a.contacts.size() != 1 || b.contacts.size() != 1 || a.info.track_id != b.info.track_id ||
-        b.info.client_ts_us < a.info.client_ts_us || b.info.client_ts_us - a.info.client_ts_us > 16'000)
+        b.info.client_ts_us < a.info.client_ts_us || b.info.client_ts_us - a.info.client_ts_us > 16'000) {
       return false;
+    }
     const auto &first = a.contacts.front();
     const auto &last = b.contacts.front();
     return first.phase == VSP_TOUCH_PHASE_MOVE && last.phase == VSP_TOUCH_PHASE_MOVE &&

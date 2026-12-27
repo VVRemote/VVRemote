@@ -3,20 +3,22 @@
 The full state-machine tests cover admission/serialization. This harness covers
 what crosses the native boundary: exact paths, modes, placement and failures.
 """
+
 import pathlib
 import subprocess
 import tempfile
 
 root = pathlib.Path(__file__).resolve().parents[2]
-text = (root / 'src/platform/windows/display_helper_v2/win_display_settings.cpp').read_text()
-start = text.index('  ApplyStatus WinDisplaySettings::reactivate_virtual_target(')
-brace = text.index('{', start)
+text = (root / "src/platform/windows/display_helper_v2/win_display_settings.cpp").read_text()
+start = text.index("  ApplyStatus WinDisplaySettings::reactivate_virtual_target(")
+brace = text.index("{", start)
 end, depth = brace + 1, 1
 while depth:
-    depth += (text[end] == '{') - (text[end] == '}')
+    depth += (text[end] == "{") - (text[end] == "}")
     end += 1
 body = text[start:end]
-program = r'''
+program = (
+    r"""
 #include <algorithm>
 #include <cassert>
 #include <climits>
@@ -113,7 +115,9 @@ struct WinDisplaySettings {
  static std::optional<double> floating_to_double(display_device::FloatingPoint v) {return std::get<double>(v);}
  ApplyStatus reactivate_virtual_target(const display_device::SingleDisplayConfiguration&,const std::function<bool()>&);
 };
-''' + body + r'''
+"""
+    + body
+    + r"""
 Api before(bool active=false) {
  Api a;
  DISPLAYCONFIG_MODE_INFO physical;physical.sourceMode={1920,1080,4,{0,0}};
@@ -164,10 +168,25 @@ int main() {
   assert(d.native_display.changes==1&&d.native_display.hdr==display_device::HdrState::Enabled);}
  std::cout<<"Native reactivation: target identity, healthy no-op, peer modes, fractional refresh, timing fallback and cancellation passed\n";
 }
-'''
-with tempfile.TemporaryDirectory(prefix='native-reactivation-') as d:
-    cpp = pathlib.Path(d) / 'test.cpp'
-    binary = pathlib.Path(d) / 'test'
+"""
+)
+with tempfile.TemporaryDirectory(prefix="native-reactivation-") as d:
+    cpp = pathlib.Path(d) / "test.cpp"
+    binary = pathlib.Path(d) / "test"
     cpp.write_text(program)
-    subprocess.run(['g++', '-std=c++23', '-O1', '-Wall', '-Wextra', '-Werror', '-Wno-missing-field-initializers', str(cpp), '-o', str(binary)], check=True)
+    subprocess.run(
+        [
+            "g++",
+            "-std=c++23",
+            "-O1",
+            "-Wall",
+            "-Wextra",
+            "-Werror",
+            "-Wno-missing-field-initializers",
+            str(cpp),
+            "-o",
+            str(binary),
+        ],
+        check=True,
+    )
     subprocess.run([str(binary)], check=True)

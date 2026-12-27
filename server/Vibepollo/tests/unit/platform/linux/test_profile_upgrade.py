@@ -4,6 +4,7 @@
 No root access or Linux host mutation is needed. The confined importer and
 ownership syscalls still require separate integration testing on Linux.
 """
+
 import pathlib
 import shutil
 import subprocess
@@ -25,12 +26,17 @@ with tempfile.TemporaryDirectory() as directory:
     # Source only the relevant production functions, allowing these control-flow
     # tests to run on macOS's Bash as well as Linux. System calls are faked;
     # profile files, markers, and symlinks below are real temporary files.
-    script = "\n".join(function(name) for name in (
-        "prepare_upgrade_profile", "migrate_profile", "configure_automatically",
-        "read_desktop_user",
-    ))
+    script = "\n".join(
+        function(name)
+        for name in (
+            "prepare_upgrade_profile",
+            "migrate_profile",
+            "configure_automatically",
+            "read_desktop_user",
+        )
+    )
     script = script.replace("/usr/bin/stat", "fixture_stat").replace("/usr/bin/getent", "fixture_getent")
-    script += r'''
+    script += r"""
 fail() { printf '%s\n' "$*" >&2; return 1; }
 require_root() { return 0; }
 load_settings() { return 0; }
@@ -119,5 +125,5 @@ ln -s "$PWD/legacy/sunshine_state.json" "$profile_marker"
 if migrate_profile; then exit 91; fi
 assert_trace ''
 printf 'PASS: profile upgrade preservation, repeatability, and failure handling\n'
-'''
+"""
     subprocess.run([shutil.which("bash"), "-eu", "-c", script], cwd=fixture, check=True)

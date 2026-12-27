@@ -11,6 +11,7 @@ Snapshot capture and initialization are controlled leaves. Snapshot types, mode
 comparison, codec, snapshot service and validation operation are compiled from
 production sources; no Windows display APIs or physical monitor claims are made.
 """
+
 import argparse
 import pathlib
 import subprocess
@@ -18,17 +19,21 @@ import sys
 import tempfile
 
 parser = argparse.ArgumentParser()
-parser.add_argument("repo", nargs="?", type=pathlib.Path,
-                    default=pathlib.Path(__file__).resolve().parents[2])
+parser.add_argument("repo", nargs="?", type=pathlib.Path, default=pathlib.Path(__file__).resolve().parents[2])
 parser.add_argument("--compiler", default="g++")
 parser.add_argument("--windows-source", type=pathlib.Path)
 parser.add_argument("--display-device-root", type=pathlib.Path)
-parser.add_argument("--include", type=pathlib.Path, action="append", default=[],
-                    help="Dependency include directory (JSON and Boost); repeat as needed")
-parser.add_argument("--generate-only", action="store_true",
-                    help="Write the production-wrapper fixture without compiling or running it")
-parser.add_argument("--output", type=pathlib.Path,
-                    help="Generated C++ output path (requires --generate-only)")
+parser.add_argument(
+    "--include",
+    type=pathlib.Path,
+    action="append",
+    default=[],
+    help="Dependency include directory (JSON and Boost); repeat as needed",
+)
+parser.add_argument(
+    "--generate-only", action="store_true", help="Write the production-wrapper fixture without compiling or running it"
+)
+parser.add_argument("--output", type=pathlib.Path, help="Generated C++ output path (requires --generate-only)")
 args = parser.parse_args()
 if args.generate_only != (args.output is not None):
     parser.error("--generate-only and --output must be supplied together")
@@ -48,7 +53,7 @@ def function(source, signature):
 
 windows = (args.windows_source or core / "win_display_settings.cpp").read_text()
 
-program = r'''
+program = r"""
 #include <algorithm>
 #include <cassert>
 #include <chrono>
@@ -194,7 +199,7 @@ int main() {
   check(!passes(requested), "mode changed during final settle must fail");
   std::cout << "production final recovery validation: passed\n";
 }
-'''
+"""
 program = program.replace("WINDOWS", function(windows, "bool WinDisplaySettings::snapshot_matches_current("))
 if args.generate_only:
     args.output.parent.mkdir(parents=True, exist_ok=True)
@@ -204,17 +209,40 @@ with tempfile.TemporaryDirectory(prefix="recovery-confirmation-") as temp:
     source = pathlib.Path(temp) / "test.cpp"
     binary = pathlib.Path(temp) / "test"
     source.write_text(program)
-    sources = [core / f"{name}.cpp" for name in [
-        "diagnostics", "text_storage", "topology_policy", "golden_health",
-        "operations", "snapshot", "snapshot_codec"]]
+    sources = [
+        core / f"{name}.cpp"
+        for name in [
+            "diagnostics",
+            "text_storage",
+            "topology_policy",
+            "golden_health",
+            "operations",
+            "snapshot",
+            "snapshot_codec",
+        ]
+    ]
     sources += [display_device / "src/windows/types.cpp"]
-    sources += [display_device / f"src/common/{name}.cpp" for name in [
-        "types", "json", "json_serializer", "logging"]]
-    includes = [args.repo, args.repo / "tests/support/display_helper_core",
-                display_device / "src/common/include", display_device / "src/windows/include",
-                *args.include]
-    subprocess.run([args.compiler, "-std=c++23", "-pthread", "-UNDEBUG",
-                    "-DSUNSHINE_TEST_PORTABLE_WINDOWS_TYPES",
-                    *[f"-I{path}" for path in includes], str(source),
-                    *map(str, sources), "-o", str(binary)], check=True)
+    sources += [display_device / f"src/common/{name}.cpp" for name in ["types", "json", "json_serializer", "logging"]]
+    includes = [
+        args.repo,
+        args.repo / "tests/support/display_helper_core",
+        display_device / "src/common/include",
+        display_device / "src/windows/include",
+        *args.include,
+    ]
+    subprocess.run(
+        [
+            args.compiler,
+            "-std=c++23",
+            "-pthread",
+            "-UNDEBUG",
+            "-DSUNSHINE_TEST_PORTABLE_WINDOWS_TYPES",
+            *[f"-I{path}" for path in includes],
+            str(source),
+            *map(str, sources),
+            "-o",
+            str(binary),
+        ],
+        check=True,
+    )
     subprocess.run([str(binary)], check=True)

@@ -17,8 +17,7 @@ describe('Controller network routes', () => {
   it('accepts canonical IP endpoints and rejects credentials, URLs, missing ports and invalid hosts', () => {
     expect(normalizeProxyAddress(' 127.0.0.1:7890 ')).toBe('127.0.0.1:7890');
     expect(normalizeProxyAddress('[::1]:1080')).toBe('[::1]:1080');
-    for (const bad of ['http://127.0.0.1:8888', 'a:b@127.0.0.1:8080', '0.0.0.0:0',
-      '343.1.2.3:80', '1.2.3.4:99999', '127.0.0.1', '[zz:1]:42', '127.0.0.1:80/path']) {
+    for (const bad of ['http://127.0.0.1:8888', 'a:b@127.0.0.1:8080', '0.0.0.0:0', '343.1.2.3:80', '1.2.3.4:99999', '127.0.0.1', '[zz:1]:42', '127.0.0.1:80/path']) {
       expect(() => normalizeProxyAddress(bad)).toThrow();
     }
   });
@@ -65,7 +64,9 @@ describe('Controller network routes', () => {
   it('publishes cached devices before discovery and discards a delayed previous refresh', async () => {
     vi.spyOn(bridge, 'hasTauriInternals').mockReturnValue(true);
     let complete: (v: bridge.FleetDeviceCard[]) => void = () => {};
-    const late = new Promise<bridge.FleetDeviceCard[]>((resolve) => { complete = resolve; });
+    const late = new Promise<bridge.FleetDeviceCard[]>((resolve) => {
+      complete = resolve;
+    });
     let count = 0;
     const peer = { ...initialMockBootstrap.fleet[0], is_self_host: false, display_name: 'Cached' };
     const call = vi.spyOn(bridge, 'invokeDesktopCommand').mockImplementation(async (cmd) => {
@@ -85,17 +86,20 @@ describe('Controller network routes', () => {
     useWorkbenchStore.setState({ ready: false, controllerReady: false, fleet: [], natDiagnostics: null });
     vi.spyOn(bridge, 'hasTauriInternals').mockReturnValue(true);
     let reply: (value: bridge.WorkbenchBootstrapPayload) => void = () => {};
-    const slowHost = new Promise<bridge.WorkbenchBootstrapPayload>((resolve) => { reply = resolve; });
+    const slowHost = new Promise<bridge.WorkbenchBootstrapPayload>((resolve) => {
+      reply = resolve;
+    });
     const device = { ...initialMockBootstrap.fleet[0], is_self_host: false, paired: true, device_id: 'lab' };
     vi.spyOn(bridge, 'invokeDesktopCommand').mockImplementation(async (command) => {
       if (command === 'get_workbench_bootstrap') return slowHost;
       if (command === 'cached_controller_fleet') return { fleet: [device], p2p_prewarm: true };
       if (command === 'refresh_controller_fleet') return [device];
-      if (command === 'prewarm_controller_peers') return {
-        rtt_ms: { lab: 6 },
-        catalogs: { lab: { name: 'Refreshed', apps: [], running_app_id: 5 } },
-        nat: null,
-      };
+      if (command === 'prewarm_controller_peers')
+        return {
+          rtt_ms: { lab: 6 },
+          catalogs: { lab: { name: 'Refreshed', apps: [], running_app_id: 5 } },
+          nat: null,
+        };
       throw new Error(command);
     });
     const startup = useWorkbenchStore.getState().bootstrap();

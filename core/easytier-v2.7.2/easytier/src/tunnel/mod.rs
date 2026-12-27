@@ -9,8 +9,8 @@ use easytier_core::tunnel::{IpVersion, TunnelError};
 use strum::{Display, EnumString, IntoStaticStr, VariantArray};
 
 pub mod common;
-pub mod vv_socket;
 pub(crate) mod protocol;
+pub mod vv_socket;
 
 #[cfg(feature = "wireguard")]
 pub mod wireguard;

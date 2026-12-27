@@ -143,7 +143,10 @@ unsafe fn gf_mul_add_ssse3(dst: &mut [u8], src: &[u8], coeff: u8) {
             let lo = _mm_and_si128(v_src, mask_0f);
             let hi = _mm_and_si128(_mm_srli_epi16(v_src, 4), mask_0f);
             let prod = _mm_xor_si128(_mm_shuffle_epi8(tbl_lo, lo), _mm_shuffle_epi8(tbl_hi, hi));
-            _mm_storeu_si128(dst_ptr.add(off).cast::<__m128i>(), _mm_xor_si128(v_dst, prod));
+            _mm_storeu_si128(
+                dst_ptr.add(off).cast::<__m128i>(),
+                _mm_xor_si128(v_dst, prod),
+            );
         }
     }
     let tail_off = chunks16 * 16;
@@ -266,7 +269,11 @@ pub fn encode_systematic_parity(data_shards: &[&[u8]], parity_shards: &mut [Vec<
         "GF(2^8) RS-FEC requires data_count + parity_count <= 255"
     );
     for d in data_shards {
-        assert_eq!(d.len(), shard_len, "all data_shards must have identical length");
+        assert_eq!(
+            d.len(),
+            shard_len,
+            "all data_shards must have identical length"
+        );
     }
     for (r, parity_out) in parity_shards.iter_mut().enumerate() {
         parity_out.clear();

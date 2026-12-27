@@ -15,16 +15,18 @@
   #ifndef NOMINMAX
     #define NOMINMAX
   #endif
-  #include <windows.h>
   #include "host_win_storage.h"
+
   #include <sddl.h>
+  #include <windows.h>
   #include <wtsapi32.h>
 #endif
 
 namespace vibe::host_daemon::win_session {
 
   inline std::filesystem::path resolve_shared_host_config_dir(
-    const std::filesystem::path &per_user_fallback, bool self_test
+    const std::filesystem::path &per_user_fallback,
+    bool self_test
   ) {
 #if defined(_WIN32)
     return host_storage::select_directory(per_user_fallback, self_test);
@@ -46,12 +48,16 @@ namespace vibe::host_daemon::win_session {
     std::ofstream ofs(tmp, std::ios::binary | std::ios::trunc);
     ofs << json;
     ofs.close();
-    if (!ofs) return false;
+    if (!ofs) {
+      return false;
+    }
     std::error_code ec;
     std::filesystem::rename(tmp, target, ec);
     if (ec) {
       std::filesystem::copy_file(tmp, target, std::filesystem::copy_options::overwrite_existing, ec);
-      if (ec) return false;
+      if (ec) {
+        return false;
+      }
       std::filesystem::remove(tmp, ec);
     }
     return true;
@@ -71,7 +77,11 @@ namespace vibe::host_daemon::win_session {
     LPWSTR user_buf = nullptr;
     DWORD bytes = 0;
     const BOOL ok = WTSQuerySessionInformationW(
-      WTS_CURRENT_SERVER_HANDLE, session_id, WTSUserName, &user_buf, &bytes
+      WTS_CURRENT_SERVER_HANDLE,
+      session_id,
+      WTSUserName,
+      &user_buf,
+      &bytes
     );
     const bool has_user = ok && user_buf != nullptr && user_buf[0] != L'\0';
     if (user_buf != nullptr) {
@@ -108,7 +118,12 @@ namespace vibe::host_daemon::win_session {
     LPWSTR state_buf = nullptr;
     DWORD bytes = 0;
     if (WTSQuerySessionInformationW(
-          WTS_CURRENT_SERVER_HANDLE, my_sid, WTSConnectState, &state_buf, &bytes) &&
+          WTS_CURRENT_SERVER_HANDLE,
+          my_sid,
+          WTSConnectState,
+          &state_buf,
+          &bytes
+        ) &&
         state_buf != nullptr) {
       const auto st = *reinterpret_cast<const WTS_CONNECTSTATE_CLASS *>(state_buf);
       WTSFreeMemory(state_buf);
@@ -142,8 +157,12 @@ namespace vibe::host_daemon::win_session {
         }
       }
       WTSFreeMemory(sessions);
-      if (self_active) return true;
-      if (other_logged_in_active) return false;
+      if (self_active) {
+        return true;
+      }
+      if (other_logged_in_active) {
+        return false;
+      }
     }
     const DWORD console_sid = WTSGetActiveConsoleSessionId();
     if (console_sid == my_sid) {
@@ -165,29 +184,45 @@ namespace vibe::host_daemon::win_session {
     sa.nLength = sizeof(sa);
     PSECURITY_DESCRIPTOR sd = nullptr;
     if (ConvertStringSecurityDescriptorToSecurityDescriptorW(
-          L"D:P(A;;GA;;;SY)(A;;GA;;;BA)(A;;GA;;;OW)(A;;0x00100000;;;AU)", SDDL_REVISION_1, &sd, nullptr)) {
+          L"D:P(A;;GA;;;SY)(A;;GA;;;BA)(A;;GA;;;OW)(A;;0x00100000;;;AU)",
+          SDDL_REVISION_1,
+          &sd,
+          nullptr
+        )) {
       sa.lpSecurityDescriptor = sd;
     }
     HANDLE ev = CreateEventW(
-      sd != nullptr ? &sa : nullptr, TRUE, FALSE, session_active_stream_event_name(session_id, true).c_str()
+      sd != nullptr ? &sa : nullptr,
+      TRUE,
+      FALSE,
+      session_active_stream_event_name(session_id, true).c_str()
     );
     if (ev == nullptr) {
       ev = CreateEventW(
-        sd != nullptr ? &sa : nullptr, TRUE, FALSE, session_active_stream_event_name(session_id, false).c_str()
+        sd != nullptr ? &sa : nullptr,
+        TRUE,
+        FALSE,
+        session_active_stream_event_name(session_id, false).c_str()
       );
     }
-    if (sd != nullptr) LocalFree(sd);
+    if (sd != nullptr) {
+      LocalFree(sd);
+    }
     return ev;
   }
 
   inline bool is_session_stream_active(DWORD session_id) noexcept {
-    if (session_id == 0U || session_id == 0xFFFFFFFFU) return false;
+    if (session_id == 0U || session_id == 0xFFFFFFFFU) {
+      return false;
+    }
     for (bool global_ns : {true, false}) {
       HANDLE ev = OpenEventW(SYNCHRONIZE, FALSE, session_active_stream_event_name(session_id, global_ns).c_str());
       if (ev != nullptr) {
         const bool signaled = (WaitForSingleObject(ev, 0) == WAIT_OBJECT_0);
         CloseHandle(ev);
-        if (signaled) return true;
+        if (signaled) {
+          return true;
+        }
       }
     }
     return false;
@@ -203,7 +238,13 @@ namespace vibe::host_daemon::win_session {
     PSECURITY_DESCRIPTOR sd = nullptr;
     // Only the owner, local system and an elevated installer may signal maintenance.
     if (!ConvertStringSecurityDescriptorToSecurityDescriptorW(
-          L"D:P(A;;GA;;;SY)(A;;GA;;;BA)(A;;GA;;;OW)", SDDL_REVISION_1, &sd, nullptr)) return nullptr;
+          L"D:P(A;;GA;;;SY)(A;;GA;;;BA)(A;;GA;;;OW)",
+          SDDL_REVISION_1,
+          &sd,
+          nullptr
+        )) {
+      return nullptr;
+    }
     SECURITY_ATTRIBUTES sa {sizeof(SECURITY_ATTRIBUTES), sd, FALSE};
     HANDLE ev = CreateEventW(&sa, FALSE, FALSE, name.c_str());
     LocalFree(sd);
@@ -215,15 +256,25 @@ namespace vibe::host_daemon::win_session {
     sa.nLength = sizeof(sa);
     PSECURITY_DESCRIPTOR sd = nullptr;
     if (ConvertStringSecurityDescriptorToSecurityDescriptorW(
-          L"D:P(A;;GA;;;SY)(A;;GA;;;BA)(A;;GA;;;AU)", SDDL_REVISION_1, &sd, nullptr)) {
+          L"D:P(A;;GA;;;SY)(A;;GA;;;BA)(A;;GA;;;AU)",
+          SDDL_REVISION_1,
+          &sd,
+          nullptr
+        )) {
       sa.lpSecurityDescriptor = sd;
     }
     HANDLE ev = CreateEventW(
-      sd != nullptr ? &sa : nullptr, TRUE, FALSE, session_stop_event_name(session_id, true).c_str()
+      sd != nullptr ? &sa : nullptr,
+      TRUE,
+      FALSE,
+      session_stop_event_name(session_id, true).c_str()
     );
     if (ev == nullptr) {
       ev = CreateEventW(
-        sd != nullptr ? &sa : nullptr, TRUE, FALSE, session_stop_event_name(session_id, false).c_str()
+        sd != nullptr ? &sa : nullptr,
+        TRUE,
+        FALSE,
+        session_stop_event_name(session_id, false).c_str()
       );
     }
     if (sd != nullptr) {
@@ -235,23 +286,29 @@ namespace vibe::host_daemon::win_session {
   inline bool signal_session_stop_event(DWORD session_id) noexcept {
     for (bool global_ns : {true, false}) {
       HANDLE ev = OpenEventW(
-        EVENT_MODIFY_STATE, FALSE, session_stop_event_name(session_id, global_ns).c_str()
+        EVENT_MODIFY_STATE,
+        FALSE,
+        session_stop_event_name(session_id, global_ns).c_str()
       );
       if (ev != nullptr) {
         const BOOL ok = SetEvent(ev);
         CloseHandle(ev);
-        if (ok) return true;
+        if (ok) {
+          return true;
+        }
       }
     }
     return false;
   }
 #elif defined(__APPLE__)
-  }  // namespace vibe::host_daemon::win_session
+}  // namespace vibe::host_daemon::win_session
   #include <CoreGraphics/CoreGraphics.h>
-  namespace vibe::host_daemon::win_session {
+namespace vibe::host_daemon::win_session {
   inline bool is_current_session_wts_active() noexcept {
     CFDictionaryRef dict = CGSessionCopyCurrentDictionary();
-    if (!dict) return true;
+    if (!dict) {
+      return true;
+    }
     bool on_console = true;
     if (const void *val = CFDictionaryGetValue(dict, kCGSessionOnConsoleKey);
         val && CFGetTypeID(val) == CFBooleanGetTypeID()) {
@@ -260,6 +317,7 @@ namespace vibe::host_daemon::win_session {
     CFRelease(dict);
     return on_console;
   }
+
   inline bool is_this_daemon_active_session_owner(bool = false) noexcept {
     return is_current_session_wts_active();
   }
@@ -267,6 +325,7 @@ namespace vibe::host_daemon::win_session {
   inline bool is_current_session_wts_active() noexcept {
     return true;
   }
+
   inline bool is_this_daemon_active_session_owner(bool = false) noexcept {
     return true;
   }

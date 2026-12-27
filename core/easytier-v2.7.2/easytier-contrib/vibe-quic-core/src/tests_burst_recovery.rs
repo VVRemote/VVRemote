@@ -107,7 +107,9 @@ async fn stalled_stream(prefix: usize) {
         tokio::time::timeout(Duration::from_secs(1), async {
             loop {
                 if client.reassembler.lock().unwrap().track_gates[&0]
-                    .flights.iter().any(|f| f.0 == 91)
+                    .flights
+                    .iter()
+                    .any(|f| f.0 == 91)
                 {
                     break;
                 }
@@ -157,17 +159,26 @@ async fn lossless_hotspot_bursts_keep_the_earliest_prediction() {
         let mut streams = vec![];
         for id in start..start + 8 {
             let wire = VideoStreamFrameHeader {
-                track_id: 0, flags: VIDEO_FLAG_END_OF_FRAME,
+                track_id: 0,
+                flags: VIDEO_FLAG_END_OF_FRAME,
                 epoch_and_ltr: ((server.state.media_epoch.load(Acquire) & 15) << 4) as u8,
-                reserved: 0, frame_id: id, payload_len: 0, send_ts_us: 0,
-            }.encode_frame_slices(&[], &[&vec![id as u8; 96 * 1024]]).unwrap();
+                reserved: 0,
+                frame_id: id,
+                payload_len: 0,
+                send_ts_us: 0,
+            }
+            .encode_frame_slices(&[], &[&vec![id as u8; 96 * 1024]])
+            .unwrap();
             let mut stream = peer.conn.open_uni().await.unwrap();
             stream.write_all(&wire[..128]).await.unwrap();
             streams.push((stream, wire));
         }
         tokio::time::sleep(Duration::from_millis(28)).await;
         for (mut stream, wire) in streams.into_iter().rev() {
-            stream.write_all(&wire[128..]).await.expect("intact reference was locally cancelled");
+            stream
+                .write_all(&wire[128..])
+                .await
+                .expect("intact reference was locally cancelled");
             stream.finish().unwrap();
         }
         wait_for(&client, start + 7).await;
@@ -271,15 +282,27 @@ async fn late_repair_for_a_superseded_reference_does_not_retrigger_the_new_ancho
     repair.recovery_action = LossRecoveryAction::ColdStartIdrFallback;
     server.state.primary_anchor_admitted(&peer, 30);
     server.state.publish_peer_feedback(sender, repair, None);
-    assert_eq!(server.poll_abr_decision().recovery_action, LossRecoveryAction::None);
+    assert_eq!(
+        server.poll_abr_decision().recovery_action,
+        LossRecoveryAction::None
+    );
     server.state.publish_peer_feedback(sender, repair, Some(20));
-    assert_eq!(server.poll_abr_decision().recovery_action, LossRecoveryAction::None);
+    assert_eq!(
+        server.poll_abr_decision().recovery_action,
+        LossRecoveryAction::None
+    );
     server.state.publish_peer_feedback(sender, repair, Some(30));
-    assert_eq!(server.poll_abr_decision().recovery_action, repair.recovery_action);
+    assert_eq!(
+        server.poll_abr_decision().recovery_action,
+        repair.recovery_action
+    );
     server.state.primary_anchor_admitted(&peer, 31);
     peer.primary_anchor.lock().unwrap().as_mut().unwrap().2 -= Duration::from_millis(181);
     server.state.publish_peer_feedback(sender, repair, Some(30));
-    assert_eq!(server.poll_abr_decision().recovery_action, repair.recovery_action);
+    assert_eq!(
+        server.poll_abr_decision().recovery_action,
+        repair.recovery_action
+    );
 }
 
 #[test]

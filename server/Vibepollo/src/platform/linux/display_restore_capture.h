@@ -18,4 +18,4 @@ namespace platf {
     std::chrono::steady_clock::time_point deadline,
     const std::function<bool()> &allowed
   );
-}
+}  // namespace platf

@@ -1,13 +1,7 @@
 import { create } from 'zustand';
 import { sharedRefresh } from '@/store/refresh';
 import { tr } from '@/i18n';
-import {
-  hasTauriInternals,
-  invokeDesktopCommand,
-  type AppUpdateCheckReport,
-  type AppUpdateDownloadStatus,
-  type AppUpdateInstallResult,
-} from '@/lib/tauriBridge';
+import { hasTauriInternals, invokeDesktopCommand, type AppUpdateCheckReport, type AppUpdateDownloadStatus, type AppUpdateInstallResult } from '@/lib/tauriBridge';
 
 const STORAGE_AUTO_CHECK = 'vv.updater.autoCheck';
 const STORAGE_IGNORED_VERSION = 'vv.updater.ignoredBuild';
@@ -49,11 +43,7 @@ function writeStorage(key: string, value: string): void {
   }
 }
 
-function syncNativeUpdaterPreferences(
-  autoCheck: boolean,
-  previews: boolean,
-  ignoredVersion: string,
-): void {
+function syncNativeUpdaterPreferences(autoCheck: boolean, previews: boolean, ignoredVersion: string): void {
   if (!hasTauriInternals()) return;
   const parsed = Number.parseInt(ignoredVersion, 10);
   const ignoredBuild = Number.isFinite(parsed) && parsed > 0 ? parsed : 0;
@@ -71,11 +61,7 @@ export function releaseLabel(r: AppUpdateCheckReport, current = false) {
   return !current && r.preview ? tr('update.previewLabel', label) : label;
 }
 
-export function formatInstallProgressLabel(
-  installing: boolean,
-  phase: string,
-  percent: number | null,
-): string {
+export function formatInstallProgressLabel(installing: boolean, phase: string, percent: number | null): string {
   if (!installing) return tr('update.downloadInstall');
   if (phase === 'launching') return tr('update.launching');
   if (phase === 'verifying') return tr('update.verifying');
@@ -175,9 +161,7 @@ export const useAppUpdaterStore = create<AppUpdaterState>((set, get) => {
     recoverActiveDownload: sharedRefresh(async () => {
       if (!hasTauriInternals() || startingDownload) return;
       try {
-        const snap = await invokeDesktopCommand<AppUpdateDownloadStatus>(
-          'get_app_update_download_status',
-        );
+        const snap = await invokeDesktopCommand<AppUpdateDownloadStatus>('get_app_update_download_status');
         if (!startingDownload && (snap.active || get().installing)) applyStatusSnapshot(snap);
       } catch {
         // Ignore when running outside desktop shell.
@@ -247,9 +231,7 @@ export const useAppUpdaterStore = create<AppUpdaterState>((set, get) => {
           dismissedSessionVersion: manual ? '' : get().dismissedSessionVersion,
           feedback: manual
             ? {
-                text: report.has_update
-                  ? tr('update.available', releaseLabel(report))
-                  : tr('update.upToDate', releaseLabel(report, true)),
+                text: report.has_update ? tr('update.available', releaseLabel(report)) : tr('update.upToDate', releaseLabel(report, true)),
                 isError: false,
               }
             : get().feedback,
@@ -270,27 +252,23 @@ export const useAppUpdaterStore = create<AppUpdaterState>((set, get) => {
       try {
         if (hasTauriInternals()) {
           startingDownload = true;
-          const snap = await invokeDesktopCommand<AppUpdateDownloadStatus>(
-            'start_app_update_download',
-            {
-              assetName: report.asset_name,
-              version: report.latest_version,
-              build: report.latest_build,
-              previews: get().previews,
-            },
-          ).finally(() => { startingDownload = false; });
-          applyStatusSnapshot(snap);
-          return;
-        }
-        const res = await invokeDesktopCommand<AppUpdateInstallResult>(
-          'download_and_install_app_update',
-          {
+          const snap = await invokeDesktopCommand<AppUpdateDownloadStatus>('start_app_update_download', {
             assetName: report.asset_name,
             version: report.latest_version,
             build: report.latest_build,
             previews: get().previews,
-          },
-        );
+          }).finally(() => {
+            startingDownload = false;
+          });
+          applyStatusSnapshot(snap);
+          return;
+        }
+        const res = await invokeDesktopCommand<AppUpdateInstallResult>('download_and_install_app_update', {
+          assetName: report.asset_name,
+          version: report.latest_version,
+          build: report.latest_build,
+          previews: get().previews,
+        });
         set({
           installing: false,
           downloadPhase: 'idle',
@@ -319,9 +297,7 @@ export const useAppUpdaterStore = create<AppUpdaterState>((set, get) => {
         return;
       }
       try {
-        const snap = await invokeDesktopCommand<AppUpdateDownloadStatus>(
-          'cancel_app_update_download',
-        );
+        const snap = await invokeDesktopCommand<AppUpdateDownloadStatus>('cancel_app_update_download');
         applyStatusSnapshot(snap);
       } catch {
         // The runtime coordinator keeps checking until native cancellation is confirmed.

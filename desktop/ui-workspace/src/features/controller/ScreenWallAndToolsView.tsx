@@ -15,39 +15,26 @@ interface TransferQueueItem {
 }
 
 export function DeviceTransferView() {
-  const device = useWorkbenchStore(s => s.fleet.find(d => d.device_id === s.deviceSubView.deviceId)
-    ?? s.fleet.find(d => !d.is_self_host) ?? null);
-  const streamPreset = useWorkbenchStore(s => s.streamPreset);
-  const wolMacs = useWorkbenchStore(s => s.wolMacs);
-  const {
-    saveDeviceWolMac, sendWakeOnLan,
-    sendRemoteUtf8Text, pickTransferFiles, queueRemoteFileTransfer, pushRemoteClipboard, pullRemoteClipboard,
-  } = useWorkbenchStore.getState();
+  const device = useWorkbenchStore((s) => s.fleet.find((d) => d.device_id === s.deviceSubView.deviceId) ?? s.fleet.find((d) => !d.is_self_host) ?? null);
+  const streamPreset = useWorkbenchStore((s) => s.streamPreset);
+  const wolMacs = useWorkbenchStore((s) => s.wolMacs);
+  const { saveDeviceWolMac, sendWakeOnLan, sendRemoteUtf8Text, pickTransferFiles, queueRemoteFileTransfer, pushRemoteClipboard, pullRemoteClipboard } = useWorkbenchStore.getState();
 
   const isLiveTauri = hasTauriInternals();
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   const folderInputRef = useRef<HTMLInputElement | null>(null);
-  const [clipboardSnippet, setClipboardSnippet] = useState(
-    isLiveTauri ? '' : 'https://vvremote.local/join?room=studio-mesh-prod',
-  );
+  const [clipboardSnippet, setClipboardSnippet] = useState(isLiveTauri ? '' : 'https://vvremote.local/join?room=studio-mesh-prod');
   const [syncNotice, setSyncNotice] = useState<{ message: UiText; isError: boolean }>(() => ({
-    message: { id: isLiveTauri ? 'transfer.clipboardHint' : 'transfer.exampleLastSync' }, isError: false,
+    message: { id: isLiveTauri ? 'transfer.clipboardHint' : 'transfer.exampleLastSync' },
+    isError: false,
   }));
   const setSyncDirectionNote = (message: UiText, isError = false) => setSyncNotice({ message, isError });
   const [cursorTextModal, setCursorTextModal] = useState(false);
   const [cursorText, setCursorText] = useState('');
-  const [wolMac, setWolMac] = useState(() =>
-    device ? (wolMacs[device.device_id] ?? (isLiveTauri ? '' : 'AA:BB:CC:11:22:33')) : '',
-  );
+  const [wolMac, setWolMac] = useState(() => (device ? (wolMacs[device.device_id] ?? (isLiveTauri ? '' : 'AA:BB:CC:11:22:33')) : ''));
   const [wolNotice, setWolNotice] = useState<{ text: string; isError: boolean } | null>(null);
   const [throughputBadge, setThroughputBadge] = useState(isLiveTauri ? '' : '112 MB/s');
-  const [queue, setQueue] = useState<TransferQueueItem[]>(() =>
-    isLiveTauri
-      ? []
-      : [
-          { id: 'q-2', name: { id: 'transfer.exampleFile' }, detail: { id: 'transfer.exampleStatus' }, done: true },
-        ],
-  );
+  const [queue, setQueue] = useState<TransferQueueItem[]>(() => (isLiveTauri ? [] : [{ id: 'q-2', name: { id: 'transfer.exampleFile' }, detail: { id: 'transfer.exampleStatus' }, done: true }]));
 
   useEffect(() => {
     if (!device) return;
@@ -72,17 +59,8 @@ export function DeviceTransferView() {
 
   const enqueueTransfer = async (label: string, sizeLabel: string, sourcePath?: string) => {
     const txId = `q-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
-    setQueue((prev) => [
-      { id: txId, name: label, detail: { id: 'transfer.sending', args: [sizeLabel] }, done: false },
-      ...prev,
-    ]);
-    const res = await queueRemoteFileTransfer(
-      device.endpoint,
-      label,
-      sizeLabel,
-      sourcePath,
-      device.ed25519_pubkey_hex,
-    ).catch(() => null);
+    setQueue((prev) => [{ id: txId, name: label, detail: { id: 'transfer.sending', args: [sizeLabel] }, done: false }, ...prev]);
+    const res = await queueRemoteFileTransfer(device.endpoint, label, sizeLabel, sourcePath, device.ed25519_pubkey_hex).catch(() => null);
     if (res?.ok && typeof res.throughput_mb_s === 'number') {
       setThroughputBadge(`${res.throughput_mb_s.toFixed(1)} MB/s`);
     }
@@ -95,7 +73,9 @@ export function DeviceTransferView() {
               failed: !res?.ok,
               detail: res?.ok
                 ? { id: 'transfer.sent', args: [res.size_label ?? sizeLabel, res.throughput_mb_s ? ` (${res.throughput_mb_s.toFixed(1)} MB/s)` : ''] }
-                : (res?.message ? { raw: res.message } : { id: 'transfer.failed', args: [sizeLabel] }),
+                : res?.message
+                  ? { raw: res.message }
+                  : { id: 'transfer.failed', args: [sizeLabel] },
             }
           : item,
       ),
@@ -136,8 +116,7 @@ export function DeviceTransferView() {
       setSyncDirectionNote({ id: 'transfer.noText' });
       return;
     }
-    const res = await pushRemoteClipboard(device.endpoint, localText, device.ed25519_pubkey_hex)
-      .catch(() => ({ ok: false, text: '', message: '' }));
+    const res = await pushRemoteClipboard(device.endpoint, localText, device.ed25519_pubkey_hex).catch(() => ({ ok: false, text: '', message: '' }));
     if (res.ok) {
       setClipboardSnippet(res.text);
       setSyncDirectionNote({ id: 'transfer.clipboardSent', args: [device.display_name] });
@@ -147,8 +126,7 @@ export function DeviceTransferView() {
   };
 
   const handlePullClipboard = async () => {
-    const res = await pullRemoteClipboard(device.endpoint, device.ed25519_pubkey_hex)
-      .catch(() => ({ ok: false, text: '', message: '' }));
+    const res = await pullRemoteClipboard(device.endpoint, device.ed25519_pubkey_hex).catch(() => ({ ok: false, text: '', message: '' }));
     if (res.ok) {
       setClipboardSnippet(res.text);
       try {
@@ -188,18 +166,22 @@ export function DeviceTransferView() {
             <LiveNotice isError={syncNotice.isError} className="text-vd-muted">
               {renderUiText(syncNotice.message)}
             </LiveNotice>
-            <pre className="font-mono text-xs text-vd-fg whitespace-pre-wrap break-all m-0">
-              {clipboardSnippet || tr('transfer.empty')}
-            </pre>
+            <pre className="font-mono text-xs text-vd-fg whitespace-pre-wrap break-all m-0">{clipboardSnippet || tr('transfer.empty')}</pre>
           </div>
           <div className="grid grid-cols-2 gap-2">
             <Button variant="secondary" size="md" onClick={() => void handlePushClipboard()}>
-              <Upload className="h-3.5 w-3.5" />{tr('transfer.sendToHost')}</Button>
+              <Upload className="h-3.5 w-3.5" />
+              {tr('transfer.sendToHost')}
+            </Button>
             <Button variant="secondary" size="md" onClick={() => void handlePullClipboard()}>
-              <Download className="h-3.5 w-3.5" />{tr('transfer.getFromHost')}</Button>
+              <Download className="h-3.5 w-3.5" />
+              {tr('transfer.getFromHost')}
+            </Button>
           </div>
           <Button variant="outline" size="md" onClick={() => setCursorTextModal(true)}>
-            <Send className="h-3.5 w-3.5 text-vd-primary" />{tr('transfer.typeRemote')}</Button>
+            <Send className="h-3.5 w-3.5 text-vd-primary" />
+            {tr('transfer.typeRemote')}
+          </Button>
         </Card>
         <Card className="p-4 flex flex-col gap-3">
           <div className="flex items-center gap-2">
@@ -209,9 +191,13 @@ export function DeviceTransferView() {
           <div className="flex items-center gap-2">
             <Input
               aria-label={tr('transfer.targetMac')}
-              aria-describedby="wake-notice" aria-invalid={wolNotice?.isError}
+              aria-describedby="wake-notice"
+              aria-invalid={wolNotice?.isError}
               value={wolMac}
-              onChange={(e) => { setWolMac(e.target.value); setWolNotice(null); }}
+              onChange={(e) => {
+                setWolMac(e.target.value);
+                setWolNotice(null);
+              }}
               placeholder="AA:BB:CC:11:22:33"
               className="font-mono text-xs tabular-nums"
             />
@@ -225,9 +211,13 @@ export function DeviceTransferView() {
                 }
                 setWolNotice({ text: res.message, isError: !res.ok });
               }}
-            >{tr('transfer.wake')}</Button>
+            >
+              {tr('transfer.wake')}
+            </Button>
           </div>
-          <LiveNotice id="wake-notice" isError={wolNotice?.isError}>{wolNotice?.text}</LiveNotice>
+          <LiveNotice id="wake-notice" isError={wolNotice?.isError}>
+            {wolNotice?.text}
+          </LiveNotice>
         </Card>
       </div>
 
@@ -268,19 +258,27 @@ export function DeviceTransferView() {
           <div>
             <h2 className="font-display text-sm font-semibold text-vd-fg">{tr('transfer.heading')}</h2>
             {streamPreset.downloadDir && (
-              <p className="text-xs text-vd-muted">{tr('transfer.downloadFolder')}{streamPreset.downloadDir}</p>
+              <p className="text-xs text-vd-muted">
+                {tr('transfer.downloadFolder')}
+                {streamPreset.downloadDir}
+              </p>
             )}
           </div>
           <div className="flex flex-wrap items-center gap-2">
             <RemoteFilePicker key={device.device_id} device={device} />
             <Button variant="secondary" size="sm" onClick={() => void handlePickAndSendFolder()}>
-              <FolderPlus className="h-3.5 w-3.5" />{tr('transfer.sendFolder')}</Button>
+              <FolderPlus className="h-3.5 w-3.5" />
+              {tr('transfer.sendFolder')}
+            </Button>
             <Button variant="primary" size="sm" onClick={() => void handlePickAndSendFiles()}>
-              <Upload className="h-3.5 w-3.5" />{tr('transfer.chooseFiles')}</Button>
+              <Upload className="h-3.5 w-3.5" />
+              {tr('transfer.chooseFiles')}
+            </Button>
           </div>
         </div>
 
-        <button type="button"
+        <button
+          type="button"
           onDragOver={(e) => e.preventDefault()}
           onDrop={(e) => {
             e.preventDefault();
@@ -311,15 +309,10 @@ export function DeviceTransferView() {
             )}
           </div>
 
-          {queue.length === 0 && (
-            <div className="rounded-[6px] border border-vd-border/60 bg-vd-lowest p-4 text-center text-xs text-vd-muted">{tr('transfer.emptyList')}</div>
-          )}
+          {queue.length === 0 && <div className="rounded-[6px] border border-vd-border/60 bg-vd-lowest p-4 text-center text-xs text-vd-muted">{tr('transfer.emptyList')}</div>}
 
           {queue.map((item) => (
-            <div
-              key={item.id}
-              className="rounded-[6px] border border-vd-border/80 bg-vd-container p-3 flex flex-col gap-1.5"
-            >
+            <div key={item.id} className="rounded-[6px] border border-vd-border/80 bg-vd-container p-3 flex flex-col gap-1.5">
               <div role={item.failed ? 'alert' : 'status'} className="flex items-center justify-between gap-2">
                 <div className="min-w-0">
                   <span className="block truncate text-sm font-semibold text-vd-fg">{typeof item.name === 'string' ? item.name : renderUiText(item.name)}</span>
@@ -332,9 +325,9 @@ export function DeviceTransferView() {
                 ) : null}
               </div>
               {!item.done && !item.failed && (
-                <div role="progressbar"
-                  aria-label={tr('transfer.progressFor', typeof item.name === 'string' ? item.name : renderUiText(item.name))}
-                  className="h-1.5 w-full overflow-hidden rounded-full bg-vd-highest">
+                // biome-ignore lint/a11y/useAriaPropsForRole: indeterminate progressbar has no known value
+                // biome-ignore lint/a11y/useFocusableInteractive: status progressbar is not interactive
+                <div role="progressbar" aria-label={tr('transfer.progressFor', typeof item.name === 'string' ? item.name : renderUiText(item.name))} className="h-1.5 w-full overflow-hidden rounded-full bg-vd-highest">
                   {/* The host only reports completion, not a byte count. */}
                   <div className="h-full w-full animate-pulse rounded-full bg-vd-primary" />
                 </div>
@@ -351,19 +344,20 @@ export function DeviceTransferView() {
         maxWidthClass="max-w-sm"
         footer={
           <>
-            <Button variant="outline" size="sm" onClick={closeCursorModal}>{tr('stream.cancel')}</Button>
-            <Button
-              variant="primary"
-              size="sm"
-              disabled={!cursorText.trim()}
-              onClick={() => void submitCursorText()}
-            >{tr('transfer.confirmSend')}</Button>
+            <Button variant="outline" size="sm" onClick={closeCursorModal}>
+              {tr('stream.cancel')}
+            </Button>
+            <Button variant="primary" size="sm" disabled={!cursorText.trim()} onClick={() => void submitCursorText()}>
+              {tr('transfer.confirmSend')}
+            </Button>
           </>
         }
       >
         <Textarea
-          aria-label={tr('transfer.typeRemote')} aria-description={tr('transfer.typeHint')}
-          aria-keyshortcuts="Control+Enter Meta+Enter" required
+          aria-label={tr('transfer.typeRemote')}
+          aria-description={tr('transfer.typeHint')}
+          aria-keyshortcuts="Control+Enter Meta+Enter"
+          required
           rows={3}
           value={cursorText}
           onChange={(e) => setCursorText(e.target.value)}

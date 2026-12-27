@@ -24,9 +24,8 @@ fn desktop_encoder_keeps_zero_ltr_slots_across_codec_probes() {
         assert_eq!(catalog.max_ltr_slots, 0);
         assert!(catalog.slice_caps.is_empty());
         for peer in [None, Some(&client)] {
-            let (video, _) = negotiate_media_capabilities(
-                catalog, peer, 1920, 1080, 6000, codec, false, false,
-            );
+            let (video, _) =
+                negotiate_media_capabilities(catalog, peer, 1920, 1080, 6000, codec, false, false);
             assert_eq!(video.active_ltr_slots, 0);
         }
     };
@@ -35,7 +34,10 @@ fn desktop_encoder_keeps_zero_ltr_slots_across_codec_probes() {
     verify(CODEC_H264);
     for codec in [CODEC_AV1, CODEC_HEVC, CODEC_H264] {
         let options = 0xff | (1 << (codec - 1 + 16));
-        assert_eq!(crate::vibe_server_set_performance_options(handle, options), 0);
+        assert_eq!(
+            crate::vibe_server_set_performance_options(handle, options),
+            0
+        );
         verify(codec);
     }
     crate::vibe_server_stop(handle);

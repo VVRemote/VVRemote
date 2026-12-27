@@ -8,8 +8,8 @@
 #include <libevdev/libevdev.h>
 
 // local includes
-#include "inputtino_common.h"
 #include "ds5_haptics.h"
+#include "inputtino_common.h"
 #include "inputtino_gamepad.h"
 #include "inputtino_seat.h"
 #include "src/config.h"

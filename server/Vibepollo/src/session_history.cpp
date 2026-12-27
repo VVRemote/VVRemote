@@ -9,16 +9,16 @@
 #include <mutex>
 
 // local includes
-#include "session_history.h"
 #include "config.h"
 #include "host_stats.h"
 #include "logging.h"
 #include "rtsp.h"
-#include "stream.h"
+#include "session_history.h"
 #include "session_history_sampler.h"
 #include "session_history_storage.h"
 #include "session_history_storage_diagnostics.h"
 #include "session_history_writer.h"
+#include "stream.h"
 
 #ifdef _WIN32
   #include "platform/windows/display.h"
@@ -239,7 +239,8 @@ namespace session_history {
     std::size_t priority_limit,
     std::size_t regular_limit,
     std::size_t sample_limit,
-    std::size_t sample_batch_size) {
+    std::size_t sample_batch_size
+  ) {
     writer::configure_queue_limits_for_tests(priority_limit, regular_limit, sample_limit, sample_batch_size);
   }
 

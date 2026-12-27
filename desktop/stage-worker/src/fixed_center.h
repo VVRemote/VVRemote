@@ -11,12 +11,19 @@ namespace vibe::video {
   struct FixedAxis {
     unsigned logical;
 
-    [[nodiscard]] constexpr unsigned margin() const noexcept { return ((logical * 3 + 20) / 40) * 4; }
-    [[nodiscard]] constexpr unsigned coded() const noexcept { return logical - margin(); }
+    [[nodiscard]] constexpr unsigned margin() const noexcept {
+      return ((logical * 3 + 20) / 40) * 4;
+    }
+
+    [[nodiscard]] constexpr unsigned coded() const noexcept {
+      return logical - margin();
+    }
 
     [[nodiscard]] double expand(double t) const noexcept {
       const double m = margin();
-      if (t >= m * .5 && t <= coded() - m * .5) return t + m * .5;
+      if (t >= m * .5 && t <= coded() - m * .5) {
+        return t + m * .5;
+      }
       const bool left = t < m * .5;
       const double u = 2 * (left ? t : coded() - t) / m;
       const double pos = m * u * (1.25 - .25 * u * u);
@@ -26,16 +33,19 @@ namespace vibe::video {
     // Used only when constructing a lookup table, never per rendered frame.
     [[nodiscard]] double encode(double x) const noexcept {
       const double m = margin();
-      if (x >= m && x <= logical - m) return x - m * .5;
+      if (x >= m && x <= logical - m) {
+        return x - m * .5;
+      }
       const bool left = x < m;
       const double edge = left ? x : logical - x;
       double low = 0, high = m * .5;
       for (unsigned i = 0; i < 28; ++i) {
         const double mid = (low + high) * .5;
-        if (expand(mid) < edge)
+        if (expand(mid) < edge) {
           low = mid;
-        else
+        } else {
           high = mid;
+        }
       }
       return left ? (low + high) * .5 : coded() - (low + high) * .5;
     }
@@ -50,7 +60,10 @@ namespace vibe::video {
     bool reverse = false;
     bool operator==(const SpatialAxis &) const noexcept = default;
 
-    [[nodiscard]] unsigned size() const noexcept { return reverse ? extent : FixedAxis {logical}.coded(); }
+    [[nodiscard]] unsigned size() const noexcept {
+      return reverse ? extent : FixedAxis {logical}.coded();
+    }
+
     [[nodiscard]] bool valid() const noexcept {
       const auto canvas = reverse ? extent : logical;
       return logical >= 160 && logical <= 8192 && !(logical & 1) && extent && extent <= 16384 && content &&
@@ -62,13 +75,17 @@ namespace vibe::video {
     [[nodiscard]] SpatialTap tap(unsigned i) const noexcept {
       const FixedAxis axis {logical};
       if (reverse) {
-        if (i < offset || i >= offset + content) return {};
+        if (i < offset || i >= offset + content) {
+          return {};
+        }
         const float u = float(axis.encode((i - offset + .5) * logical / content) / axis.coded());
         return {u, u, 0, 1};
       }
       const double a = axis.expand(i), b = axis.expand(i + 1);
       const double left = std::max(a, double(offset)), right = std::min(b, double(offset + content));
-      if (left >= right) return {};
+      if (left >= right) {
+        return {};
+      }
       const float coverage = float((right - left) / (b - a));
       const double l = (left - offset) * extent / content, r = (right - offset) * extent / content;
       const int start = int(l);
@@ -76,18 +93,22 @@ namespace vibe::video {
         // Very large display-to-stream ratios use a bounded two-point filter.
         return {float((l * .75 + r * .25) / extent), float((l * .25 + r * .75) / extent), .5f, coverage};
       }
-      const auto weight = [&](int j) { return std::max(0., std::min(r, j + 1.) - std::max(l, double(j))); };
+      const auto weight = [&](int j) {
+        return std::max(0., std::min(r, j + 1.) - std::max(l, double(j)));
+      };
       const double p = weight(start), q = weight(start + 1), s = weight(start + 2), t = weight(start + 3);
-      return {float((start + .5 + q / (p + q)) / extent),
-              float((start + 2.5 + (s + t > 0 ? t / (s + t) : 0)) / extent), float((s + t) / (r - l)),
-              coverage};
+      return {float((start + .5 + q / (p + q)) / extent), float((start + 2.5 + (s + t > 0 ? t / (s + t) : 0)) / extent), float((s + t) / (r - l)), coverage};
     }
 
     [[nodiscard]] std::vector<SpatialTap> table() const {
-      if (!valid()) return {};
+      if (!valid()) {
+        return {};
+      }
       std::vector<SpatialTap> taps(size());
-      for (unsigned i = 0; i < taps.size(); ++i) taps[i] = tap(i);
+      for (unsigned i = 0; i < taps.size(); ++i) {
+        taps[i] = tap(i);
+      }
       return taps;
     }
   };
-} // namespace vibe::video
+}  // namespace vibe::video

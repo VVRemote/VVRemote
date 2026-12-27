@@ -1,4 +1,5 @@
 """Exercise the production web target and install rules without Node or host SDKs."""
+
 import argparse
 import json
 import os
@@ -21,8 +22,9 @@ def run(command, *, env=None, success=True, contains=None):
 
 
 def change_dependency(path, output_dir):
-    newest_output = max((output_dir / entry).stat().st_mtime_ns
-                        for entry in ("index.html", "v2/index.html", ".build-stamp"))
+    newest_output = max(
+        (output_dir / entry).stat().st_mtime_ns for entry in ("index.html", "v2/index.html", ".build-stamp")
+    )
     path.write_text(path.read_text() + "// changed\n")
     # A fixed delay can stay within the same two-second filesystem timestamp
     # bucket. Observe a strictly newer dependency instead, without setting a
@@ -67,7 +69,7 @@ def main():
                 (app / generated / "generated.js").write_text("// generated fixture\n")
 
         npm_script = fixture / "fake_npm.py"
-        npm_script.write_text('''import json
+        npm_script.write_text("""import json
 import os
 from pathlib import Path
 import shutil
@@ -89,18 +91,18 @@ elif sys.argv[1:] == ["run", "build"]:
     (output / "index.html").write_text(app + " entrypoint\\n")
 else:
     sys.exit("unexpected npm invocation")
-''')
+""")
         npm = fixture / "npm"
-        npm.write_text(f"#!/bin/sh\nexec {shlex.quote(sys.executable)} {shlex.quote(str(npm_script))} \"$@\"\n")
+        npm.write_text(f'#!/bin/sh\nexec {shlex.quote(sys.executable)} {shlex.quote(str(npm_script))} "$@"\n')
         npm.chmod(0o755)
 
         verify = source / "verify.cmake"
-        verify.write_text('''foreach(entry IN ITEMS index.html v2/index.html .build-stamp)
+        verify.write_text("""foreach(entry IN ITEMS index.html v2/index.html .build-stamp)
     if(NOT EXISTS "${WEB_ROOT}/${entry}")
         message(FATAL_ERROR "Native consumer ran before web output: ${entry}")
     endif()
 endforeach()
-''')
+""")
         # Only platform-specific packaging is stubbed. The real shared installer
         # checks, exclusions and asset copying are included unchanged below.
         modules = source / "modules/packaging"
@@ -123,20 +125,40 @@ add_custom_target(native_consumer ALL
 add_dependencies(native_consumer web_ui)
 include("{repository.as_posix()}/cmake/packaging/common.cmake")
 ''')
-        run([args.cmake, "-S", str(source), "-B", str(build), "-G", args.generator,
-             f"-DCMAKE_MAKE_PROGRAM={args.make_program}", f"-DSUNSHINE_NPM_EXECUTABLE={npm}",
-             f"-DCMAKE_INSTALL_PREFIX={prefix}"], env=env)
+        run(
+            [
+                args.cmake,
+                "-S",
+                str(source),
+                "-B",
+                str(build),
+                "-G",
+                args.generator,
+                f"-DCMAKE_MAKE_PROGRAM={args.make_program}",
+                f"-DSUNSHINE_NPM_EXECUTABLE={npm}",
+                f"-DCMAKE_INSTALL_PREFIX={prefix}",
+            ],
+            env=env,
+        )
 
         def calls():
             return [json.loads(line) for line in log.read_text().splitlines()] if log.exists() else []
 
         def build_web(*, success=True):
-            run([args.cmake, "--build", str(build), "--parallel", "8"], env=env, success=success,
-                contains=None if success else "injected v2 build failure")
+            run(
+                [args.cmake, "--build", str(build), "--parallel", "8"],
+                env=env,
+                success=success,
+                contains=None if success else "injected v2 build failure",
+            )
 
         def install(*, success=True, contains=None):
-            run([args.cmake, "--install", str(build), "--prefix", str(prefix), "--component", "assets"],
-                env=env, success=success, contains=contains)
+            run(
+                [args.cmake, "--install", str(build), "--prefix", str(prefix), "--component", "assets"],
+                env=env,
+                success=success,
+                contains=contains,
+            )
 
         expected_cycle = [
             ["web-legacy", ["ci", "--ignore-scripts", "--no-audit", "--no-fund", "--prefer-offline"]],
@@ -209,8 +231,10 @@ include("{repository.as_posix()}/cmake/packaging/common.cmake")
         install()
         assert not (prefix / "assets/web/package.json").exists()
         assert not (prefix / "assets/web-legacy").exists()
-        print(f"PASS: {args.generator}: parallel build, incremental no-ops, output/source recovery, "
-              "ignored generated files, failure/retry, clean and production install rules")
+        print(
+            f"PASS: {args.generator}: parallel build, incremental no-ops, output/source recovery, "
+            "ignored generated files, failure/retry, clean and production install rules"
+        )
 
 
 if __name__ == "__main__":

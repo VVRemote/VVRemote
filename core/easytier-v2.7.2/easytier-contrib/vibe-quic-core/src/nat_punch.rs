@@ -20,7 +20,6 @@ use std::sync::Mutex;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
 
-
 use crate::nat_candidates::{CandidateKind, DirectCandidate};
 use crate::net_policy::{VspSyntheticFirewallPolicy, VspTraversalPolicy};
 use crate::phys_net::bind_physical_udp_socket;
@@ -119,7 +118,10 @@ pub fn generate_ephemeral_biased_ports(
     while out.len() < target_len && full_attempts < target_len * 24 + 128 {
         full_attempts += 1;
         let p = full_min + (splitmix64_next(&mut rng) % full_span) as u16;
-        if has_sub_band && (band_min..=band_max).contains(&p) && (max_unique - band_span) >= (target_len - band_quota) {
+        if has_sub_band
+            && (band_min..=band_max).contains(&p)
+            && (max_unique - band_span) >= (target_len - band_quota)
+        {
             continue;
         }
         if seen.insert(p) {
@@ -165,26 +167,46 @@ pub struct CachedDirectRouteHint {
 }
 
 impl CachedDirectRouteHint {
-    pub fn new() -> Self { Self::default() }
+    pub fn new() -> Self {
+        Self::default()
+    }
 
     pub fn record_direct_winner(
-        &self, peer: [u8; 32], candidate: DirectCandidate, rtt_us: u64, now_ms: u64,
+        &self,
+        peer: [u8; 32],
+        candidate: DirectCandidate,
+        rtt_us: u64,
+        now_ms: u64,
     ) -> bool {
         self.remember(peer, candidate, rtt_us, now_ms, 0)
     }
 
     pub(crate) fn remember(
-        &self, peer: [u8; 32], candidate: DirectCandidate, rtt_us: u64, now_ms: u64, network: u64,
+        &self,
+        peer: [u8; 32],
+        candidate: DirectCandidate,
+        rtt_us: u64,
+        now_ms: u64,
+        network: u64,
     ) -> bool {
-        if !candidate.is_zero_relay() || candidate.addr.port() == 0
-            || VspSyntheticFirewallPolicy::is_os_forbidden_synthetic_ip(candidate.addr.ip()) {
+        if !candidate.is_zero_relay()
+            || candidate.addr.port() == 0
+            || VspSyntheticFirewallPolicy::is_os_forbidden_synthetic_ip(candidate.addr.ip())
+        {
             return false;
         }
-        let Ok(mut map) = self.entries.lock() else { return false };
+        let Ok(mut map) = self.entries.lock() else {
+            return false;
+        };
         let now = Instant::now();
         map.retain(|_, route| now.saturating_duration_since(route.refreshed) < ROUTE_HINT_TTL);
-        if map.len() >= ROUTE_HINT_CAPACITY && !map.contains_key(&peer)
-            && let Some(old) = map.iter().min_by_key(|(_, route)| route.refreshed).map(|(id, _)| *id) {
+        if map.len() >= ROUTE_HINT_CAPACITY
+            && !map.contains_key(&peer)
+            && let Some(old) = map
+                .iter()
+                .min_by_key(|(_, route)| route.refreshed)
+                .map(|(id, _)| *id)
+        {
             map.remove(&old);
         }
         let entry = CachedDirectEntry {
@@ -193,7 +215,14 @@ impl CachedDirectRouteHint {
             rtt_us: rtt_us.max(1),
             verified_at_ms: now_ms,
         };
-        map.insert(peer, RouteSnapshot { refreshed: now, network, entry });
+        map.insert(
+            peer,
+            RouteSnapshot {
+                refreshed: now,
+                network,
+                entry,
+            },
+        );
         true
     }
 
@@ -218,7 +247,9 @@ impl CachedDirectRouteHint {
     // A failed probe may outlive its session. Only discard the exact route
     // it tested, including its freshness, under the same lock as the check.
     pub(crate) fn discard_failed_probe(&self, peer: &[u8; 32], probed: RouteSnapshot) {
-        if let Ok(mut map) = self.entries.lock() && map.get(peer) == Some(&probed) {
+        if let Ok(mut map) = self.entries.lock()
+            && map.get(peer) == Some(&probed)
+        {
             map.remove(peer);
         }
     }
@@ -226,13 +257,17 @@ impl CachedDirectRouteHint {
     pub(crate) fn touch_active_route(&self, peer: &[u8; 32], addr: SocketAddr) {
         if let Ok(mut map) = self.entries.lock()
             && let Some(route) = map.get_mut(peer)
-            && route.entry.winning_addr == addr && route.refreshed.elapsed() < ROUTE_HINT_TTL {
+            && route.entry.winning_addr == addr
+            && route.refreshed.elapsed() < ROUTE_HINT_TTL
+        {
             route.refreshed = Instant::now();
         }
     }
 
     pub fn invalidate(&self, peer: &[u8; 32]) {
-        if let Ok(mut g) = self.entries.lock() { g.remove(peer); }
+        if let Ok(mut g) = self.entries.lock() {
+            g.remove(peer);
+        }
     }
 }
 
@@ -241,13 +276,24 @@ fn direct_route_hints_are_short_lived_and_network_scoped() {
     let cache = CachedDirectRouteHint::new();
     let candidate = DirectCandidate {
         addr: "192.168.1.72:47999".parse().unwrap(),
-        kind: CandidateKind::LanDirect, route_cost: 0, probe_budget_ms: 80,
+        kind: CandidateKind::LanDirect,
+        route_cost: 0,
+        probe_budget_ms: 80,
     };
     assert!(cache.remember([1; 32], candidate, 5_000, 1, 7));
     assert!(cache.on_network(&[1; 32], 8).is_none());
     assert!(cache.on_network(&[2; 32], 7).is_none());
-    assert_eq!(cache.on_network(&[1; 32], 7).unwrap().winning_addr, candidate.addr);
-    cache.entries.lock().unwrap().get_mut(&[1; 32]).unwrap().refreshed -= ROUTE_HINT_TTL;
+    assert_eq!(
+        cache.on_network(&[1; 32], 7).unwrap().winning_addr,
+        candidate.addr
+    );
+    cache
+        .entries
+        .lock()
+        .unwrap()
+        .get_mut(&[1; 32])
+        .unwrap()
+        .refreshed -= ROUTE_HINT_TTL;
     assert!(cache.on_network(&[1; 32], 7).is_none());
 }
 
@@ -257,7 +303,9 @@ fn timed_out_probe_only_retires_the_route_it_actually_checked() {
     let peer = [7; 32];
     let cand = DirectCandidate {
         addr: "192.168.1.72:47999".parse().unwrap(),
-        kind: CandidateKind::LanDirect, route_cost: 0, probe_budget_ms: 80,
+        kind: CandidateKind::LanDirect,
+        route_cost: 0,
+        probe_budget_ms: 80,
     };
     assert!(cache.remember(peer, cand, 900, 1, 7));
     let old = cache.probe_snapshot(&peer, 7).unwrap();
@@ -559,8 +607,7 @@ impl DirectRaceCoordinator {
                         {
                             // Simultaneous-open or Symmetric-Host hit: echo `0x0101` AND probe `from`
                             // directly so round-trip `0x0101` confirms full bidirectional NAT open!
-                            let mut resp =
-                                [0u8; VspTraversalPolicy::STUN_MAX_PRFLX_RESPONSE_BYTES];
+                            let mut resp = [0u8; VspTraversalPolicy::STUN_MAX_PRFLX_RESPONSE_BYTES];
                             let echo = PrflxProbePayload {
                                 punch_token: cfg.punch_token,
                                 role: 0,
@@ -574,10 +621,13 @@ impl DirectRaceCoordinator {
                                 &mut resp,
                             );
                             let _ = pool[s_idx].send_to(&resp[..resp_len], from);
-                            if !sent_tx_ids.contains_key(&(s_idx, from)) {
+                            if let std::collections::hash_map::Entry::Vacant(e) =
+                                sent_tx_ids.entry((s_idx, from))
+                            {
                                 let mut confirm_tx = [0u8; 12];
-                                confirm_tx[0..8]
-                                    .copy_from_slice(&(cfg.punch_token ^ 0xA5A5_5A5A).to_be_bytes());
+                                confirm_tx[0..8].copy_from_slice(
+                                    &(cfg.punch_token ^ 0xA5A5_5A5A).to_be_bytes(),
+                                );
                                 confirm_tx[8..10].copy_from_slice(&from.port().to_be_bytes());
                                 confirm_tx[10..12].copy_from_slice(&(s_idx as u16).to_be_bytes());
                                 let mut creq =
@@ -593,8 +643,7 @@ impl DirectRaceCoordinator {
                                     &mut creq,
                                 );
                                 if pool[s_idx].send_to(&creq[..clen], from).is_ok() {
-                                    sent_tx_ids
-                                        .insert((s_idx, from), (confirm_tx, Instant::now(), wave_u16));
+                                    e.insert((confirm_tx, Instant::now(), wave_u16));
                                 }
                             }
                         }

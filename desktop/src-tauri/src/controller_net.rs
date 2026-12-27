@@ -15,9 +15,7 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use sha2::Digest;
-use vibe_quic_core::channels::{
-    ImeTextMessage, VSP_IME_ACTION_COMMIT_UTF8,
-};
+use vibe_quic_core::channels::{ImeTextMessage, VSP_IME_ACTION_COMMIT_UTF8};
 use vibe_quic_core::controller_route::ControllerRoute;
 use vibe_quic_core::crypto_pair::{VibeIdentity, hex_decode_32, hex_encode};
 use vibe_quic_core::endpoint::VibeQuicClient;
@@ -83,19 +81,33 @@ pub(crate) fn read_persisted_local_host_pubkey_fallback() -> String {
     let candidates: Vec<PathBuf> = if cfg!(windows) {
         let mut v = Vec::new();
         if let Some(pd) = std::env::var_os("PROGRAMDATA") {
-            v.push(PathBuf::from(pd).join("VVRemote").join("host_daemon_state.json"));
+            v.push(
+                PathBuf::from(pd)
+                    .join("VVRemote")
+                    .join("host_daemon_state.json"),
+            );
         } else {
-            v.push(PathBuf::from(r"C:\ProgramData\VVRemote\host_daemon_state.json"));
+            v.push(PathBuf::from(
+                r"C:\ProgramData\VVRemote\host_daemon_state.json",
+            ));
         }
         if let Some(ad) = std::env::var_os("APPDATA") {
-            v.push(PathBuf::from(ad).join("VVRemote").join("host_daemon_state.json"));
+            v.push(
+                PathBuf::from(ad)
+                    .join("VVRemote")
+                    .join("host_daemon_state.json"),
+            );
         }
         v
     } else if cfg!(target_os = "macos") {
         vec![crate::local_store::default_os_app_config_dir().join("host_daemon_state.json")]
     } else {
         std::env::var_os("XDG_CONFIG_HOME")
-            .map(|p| PathBuf::from(p).join("vvremote").join("host_daemon_state.json"))
+            .map(|p| {
+                PathBuf::from(p)
+                    .join("vvremote")
+                    .join("host_daemon_state.json")
+            })
             .or_else(|| {
                 std::env::var_os("HOME").map(|h| {
                     PathBuf::from(h)
@@ -108,8 +120,12 @@ pub(crate) fn read_persisted_local_host_pubkey_fallback() -> String {
             .collect()
     };
     for path in candidates {
-        let Ok(raw) = std::fs::read_to_string(&path) else { continue };
-        let Ok(val) = serde_json::from_str::<Value>(&raw) else { continue };
+        let Ok(raw) = std::fs::read_to_string(&path) else {
+            continue;
+        };
+        let Ok(val) = serde_json::from_str::<Value>(&raw) else {
+            continue;
+        };
         if let Some(fp) = val
             .get("host_ed25519_pubkey_hex")
             .and_then(Value::as_str)
@@ -151,12 +167,20 @@ pub fn assemble_fleet(
     for hit in lan_found {
         let fp = hit.announcement.ed25519_pubkey_hex.to_ascii_lowercase();
         // Never list this local machine itself inside the Remote Control device fleet.
-        if fp.len() != 64 || !fp.bytes().all(|c| c.is_ascii_hexdigit()) || is_self_target(&fp, &hit.endpoint) {
+        if fp.len() != 64
+            || !fp.bytes().all(|c| c.is_ascii_hexdigit())
+            || is_self_target(&fp, &hit.endpoint)
+        {
             continue;
         }
-        let existing_idx = merged.iter()
+        let existing_idx = merged
+            .iter()
             .position(|c| c.ed25519_pubkey_hex.eq_ignore_ascii_case(&fp))
-            .or_else(|| merged.iter().position(|c| c.ed25519_pubkey_hex.is_empty() && c.endpoint == hit.endpoint));
+            .or_else(|| {
+                merged
+                    .iter()
+                    .position(|c| c.ed25519_pubkey_hex.is_empty() && c.endpoint == hit.endpoint)
+            });
         if let Some(idx) = existing_idx {
             merged[idx].endpoint = hit.endpoint;
             merged[idx].rtt_ms = hit.rtt_ms;
@@ -203,7 +227,10 @@ pub fn assemble_fleet(
         for card in &mut folded {
             // Preserve the LAN address even when a user explicitly sends it
             // through the proxy. Never resolve hostnames on the UI path.
-            let effective = card.endpoint.parse().map_or(proxy, |addr| proxy.for_peer(addr));
+            let effective = card
+                .endpoint
+                .parse()
+                .map_or(proxy, |addr| proxy.for_peer(addr));
             if card.paired && matches!(effective, ControllerRoute::Socks5 { .. }) {
                 card.route_badge = FleetRouteBadge::Socks5;
                 card.rtt_ms = 0;
@@ -317,15 +344,15 @@ pub async fn probe_live_nat_diagnostics(mapped_wan_endpoint: &str) -> NatDiagnos
             ),
             NatMappingBehavior::SymmetricLinearInc { stride } => (
                 3,
-                crate::ui_language::increment_nat(&stride),
+                crate::ui_language::increment_nat(stride),
                 stride as i16,
-                crate::ui_language::increment_hint(&stride),
+                crate::ui_language::increment_hint(stride),
             ),
             NatMappingBehavior::SymmetricLinearDec { stride } => (
                 4,
-                crate::ui_language::decrement_nat(&stride),
+                crate::ui_language::decrement_nat(stride),
                 -(stride as i16),
-                crate::ui_language::decrement_hint(&stride),
+                crate::ui_language::decrement_hint(stride),
             ),
             NatMappingBehavior::SymmetricRandom => (
                 5,
@@ -383,7 +410,9 @@ pub(crate) async fn resolve_endpoint(endpoint: &str) -> Result<SocketAddr, Strin
     tokio::task::spawn_blocking(move || {
         let _guard = permit;
         resolve_first_endpoint_addr(&endpoint)
-    }).await.map_err(|e| e.to_string())?
+    })
+    .await
+    .map_err(|e| e.to_string())?
 }
 
 pub async fn pair_with_remote_vsp_host(
@@ -396,46 +425,53 @@ pub async fn pair_with_remote_vsp_host(
     let ep_trim = endpoint_or_uri.trim();
     let pin_trim = pin_or_uri.trim();
 
-    let (server_pk, resolved_endpoint, addr) = if pin_trim.starts_with("vsp://") || ep_trim.starts_with("vsp://") {
-        let uri = if pin_trim.starts_with("vsp://") {
-            pin_trim
+    let (server_pk, resolved_endpoint, addr) =
+        if pin_trim.starts_with("vsp://") || ep_trim.starts_with("vsp://") {
+            let uri = if pin_trim.starts_with("vsp://") {
+                pin_trim
+            } else {
+                ep_trim
+            };
+            let parsed = vibe_quic_core::pake_pair::EnrollmentUri::parse(uri)?;
+            // Resolve once outside the async worker. Keep the original host name
+            // on the card and carry the authenticated path into bootstrap.
+            let addr = resolve_endpoint(&parsed.host_addr).await?;
+            let mut numeric = url::Url::parse("vsp://pair").map_err(|e| e.to_string())?;
+            numeric
+                .query_pairs_mut()
+                .append_pair("host", &addr.to_string())
+                .append_pair("fp", &hex_encode(&parsed.pinned_server_ed25519))
+                .append_pair("token", &parsed.secret_token);
+            let (pk, connected) = VibeQuicClient::pair_with_enrollment_uri_resolved(
+                numeric.as_str(),
+                controller_identity,
+                device_uuid,
+                device_name,
+            )
+            .await?;
+            (pk, parsed.host_addr, connected)
         } else {
-            ep_trim
+            let digits: String = pin_trim.chars().filter(|c| c.is_ascii_digit()).collect();
+            if digits.len() != 6 {
+                return Err(crate::ui_language::pin_or_key().into());
+            }
+            let addr = resolve_endpoint(ep_trim)
+                .await
+                .map_err(|e| crate::ui_language::bad_address(&e))?;
+            if !vibe_quic_core::pake_pair::is_strict_physical_lan_source(addr) {
+                return Err(crate::ui_language::remote_requires_key().into());
+            }
+            let wait_pin = format!("wait:{digits}");
+            let pk = VibeQuicClient::pair_with_server(
+                addr,
+                controller_identity,
+                device_uuid,
+                device_name,
+                &wait_pin,
+            )
+            .await?;
+            (pk, ep_trim.to_string(), addr)
         };
-        let parsed = vibe_quic_core::pake_pair::EnrollmentUri::parse(uri)?;
-        // Resolve once outside the async worker. Keep the original host name
-        // on the card and carry the authenticated path into bootstrap.
-        let addr = resolve_endpoint(&parsed.host_addr).await?;
-        let mut numeric = url::Url::parse("vsp://pair").map_err(|e| e.to_string())?;
-        numeric.query_pairs_mut()
-            .append_pair("host", &addr.to_string())
-            .append_pair("fp", &hex_encode(&parsed.pinned_server_ed25519))
-            .append_pair("token", &parsed.secret_token);
-        let (pk, connected) = VibeQuicClient::pair_with_enrollment_uri_resolved(
-            numeric.as_str(), controller_identity, device_uuid, device_name,
-        ).await?;
-        (pk, parsed.host_addr, connected)
-    } else {
-        let digits: String = pin_trim.chars().filter(|c| c.is_ascii_digit()).collect();
-        if digits.len() != 6 {
-            return Err(crate::ui_language::pin_or_key().into());
-        }
-        let addr = resolve_endpoint(ep_trim).await
-            .map_err(|e| crate::ui_language::bad_address(&e))?;
-        if !vibe_quic_core::pake_pair::is_strict_physical_lan_source(addr) {
-            return Err(crate::ui_language::remote_requires_key().into());
-        }
-        let wait_pin = format!("wait:{digits}");
-        let pk = VibeQuicClient::pair_with_server(
-            addr,
-            controller_identity,
-            device_uuid,
-            device_name,
-            &wait_pin,
-        )
-        .await?;
-        (pk, ep_trim.to_string(), addr)
-    };
 
     let server_fp = hex_encode(&server_pk);
     let started = Instant::now();
@@ -499,14 +535,15 @@ async fn connect_authenticated_helper(
 ) -> Result<VibeQuicClient, String> {
     let pk = hex_decode_32(pinned_ed25519_hex)
         .map_err(|_| crate::ui_language::untrusted().to_string())?;
-    let addr = resolve_endpoint(endpoint).await
-        .map_err(|e| crate::ui_language::resolve_failure(&endpoint, &e))?;
+    let addr = resolve_endpoint(endpoint)
+        .await
+        .map_err(|e| crate::ui_language::resolve_failure(endpoint, &e))?;
     tokio::time::timeout(
         Duration::from_millis(2500),
         VibeQuicClient::connect_pinned(addr, controller_identity, pk),
     )
     .await
-    .map_err(|_| crate::ui_language::host_timeout(&endpoint))?
+    .map_err(|_| crate::ui_language::host_timeout(endpoint))?
 }
 
 pub async fn send_ime_to_remote_host(
@@ -518,7 +555,8 @@ pub async fn send_ime_to_remote_host(
     if text.is_empty() {
         return Err(crate::ui_language::empty_text().into());
     }
-    let client = connect_authenticated_helper(endpoint, pinned_ed25519_hex, controller_identity).await?;
+    let client =
+        connect_authenticated_helper(endpoint, pinned_ed25519_hex, controller_identity).await?;
     let msg = ImeTextMessage {
         action: VSP_IME_ACTION_COMMIT_UTF8,
         text_utf8: text.to_string(),
@@ -533,27 +571,46 @@ pub async fn send_ime_to_remote_host(
 }
 
 async fn transfer_clipboard(
-    endpoint: &str, pinned: &str, identity: &VibeIdentity, text: Option<&str>,
+    endpoint: &str,
+    pinned: &str,
+    identity: &VibeIdentity,
+    text: Option<&str>,
 ) -> Result<Option<String>, String> {
     let peer = hex_decode_32(pinned).map_err(|_| crate::ui_language::pair_host())?;
     let route = vibe_quic_core::controller_route::ControllerRoute::current()?;
     let addr = resolve_endpoint(endpoint).await?;
-    tokio::time::timeout(Duration::from_secs(7),
-        VibeQuicClient::transfer_clipboard_once(addr, identity, peer, route, text))
-        .await.map_err(|_| crate::ui_language::clipboard_timeout())?
-        .map_err(|_| crate::ui_language::clipboard_invalid().to_string())
+    tokio::time::timeout(
+        Duration::from_secs(7),
+        VibeQuicClient::transfer_clipboard_once(addr, identity, peer, route, text),
+    )
+    .await
+    .map_err(|_| crate::ui_language::clipboard_timeout())?
+    .map_err(|_| crate::ui_language::clipboard_invalid().to_string())
 }
 
 pub async fn push_clipboard_to_remote_host(
-    endpoint: &str, pinned_ed25519_hex: &str, text: &str, controller_identity: &VibeIdentity,
+    endpoint: &str,
+    pinned_ed25519_hex: &str,
+    text: &str,
+    controller_identity: &VibeIdentity,
 ) -> Result<(), String> {
-    transfer_clipboard(endpoint, pinned_ed25519_hex, controller_identity, Some(text)).await.map(drop)
+    transfer_clipboard(
+        endpoint,
+        pinned_ed25519_hex,
+        controller_identity,
+        Some(text),
+    )
+    .await
+    .map(drop)
 }
 
 pub async fn pull_clipboard_from_remote_host(
-    endpoint: &str, pinned_ed25519_hex: &str, controller_identity: &VibeIdentity,
+    endpoint: &str,
+    pinned_ed25519_hex: &str,
+    controller_identity: &VibeIdentity,
 ) -> Result<String, String> {
-    transfer_clipboard(endpoint, pinned_ed25519_hex, controller_identity, None).await?
+    transfer_clipboard(endpoint, pinned_ed25519_hex, controller_identity, None)
+        .await?
         .ok_or_else(|| crate::ui_language::clipboard_empty().into())
 }
 
@@ -567,12 +624,12 @@ pub async fn upload_file_to_remote_host(
     let path = Path::new(source_path);
     let meta = tokio::fs::symlink_metadata(path)
         .await
-        .map_err(|e| crate::ui_language::source_error(&source_path, &e))?;
+        .map_err(|e| crate::ui_language::source_error(source_path, &e))?;
     if meta.file_type().is_symlink() {
         return Err(crate::ui_language::symlink().into());
     }
     if !meta.is_file() && !meta.is_dir() {
-        return Err(crate::ui_language::not_file(&source_path));
+        return Err(crate::ui_language::not_file(source_path));
     }
     let file_name = path
         .file_name()
@@ -582,31 +639,27 @@ pub async fn upload_file_to_remote_host(
 
     let pk = hex_decode_32(pinned_ed25519_hex)
         .map_err(|_| crate::ui_language::pair_first().to_string())?;
-    let addr = resolve_endpoint(endpoint).await
-        .map_err(|e| crate::ui_language::resolve_failure(&endpoint, &e))?;
+    let addr = resolve_endpoint(endpoint)
+        .await
+        .map_err(|e| crate::ui_language::resolve_failure(endpoint, &e))?;
     let route = ControllerRoute::current()?;
     let session = tokio::time::timeout(
         Duration::from_millis(3500),
         StandaloneFileSession::connect(addr, controller_identity, pk, route),
     )
     .await
-    .map_err(|_| crate::ui_language::host_timeout(&endpoint))??;
+    .map_err(|_| crate::ui_language::host_timeout(endpoint))??;
 
     let started = Instant::now();
-    let res = upload_local_path_resumable(
-        &session.connection,
-        session.pacing.clone(),
-        path,
-        "",
-    )
-    .await;
+    let res =
+        upload_local_path_resumable(&session.connection, session.pacing.clone(), path, "").await;
     session.close();
     let (total_bytes, file_count, _) = res?;
 
     let elapsed_sec = started.elapsed().as_secs_f64().max(0.001);
     let mbps = ((total_bytes as f64) / (1024.0 * 1024.0)) / elapsed_sec;
     let size_label = if meta.is_dir() {
-        crate::ui_language::item_count(format_byte_size_label(total_bytes), &file_count)
+        crate::ui_language::item_count(format_byte_size_label(total_bytes), file_count)
     } else {
         format_byte_size_label(total_bytes)
     };
@@ -629,7 +682,10 @@ fn choose_linux_paths(folder: bool, initial_dir: String) -> Vec<String> {
     // Tauri owns GTK's main loop. Wait only on the existing blocking worker.
     gtk::glib::idle_add_once(move || {
         let (title, action) = if folder {
-            (crate::ui_language::download_dialog(), FileChooserAction::SelectFolder)
+            (
+                crate::ui_language::download_dialog(),
+                FileChooserAction::SelectFolder,
+            )
         } else {
             (crate::ui_language::upload_dialog(), FileChooserAction::Open)
         };
@@ -640,7 +696,11 @@ fn choose_linux_paths(folder: bool, initial_dir: String) -> Vec<String> {
             dialog.set_current_folder(&initial_dir);
         }
         let files = if dialog.run() == ResponseType::Accept {
-            dialog.filenames().into_iter().filter_map(|p| p.into_os_string().into_string().ok()).collect()
+            dialog
+                .filenames()
+                .into_iter()
+                .filter_map(|p| p.into_os_string().into_string().ok())
+                .collect()
         } else {
             Vec::new()
         };
@@ -748,9 +808,13 @@ pub async fn pick_native_files_dialog() -> Vec<PickedFileEntry> {
                     .unwrap_or_default()
             }
             #[cfg(target_os = "linux")]
-            { choose_linux_paths(false, String::new()) }
+            {
+                choose_linux_paths(false, String::new())
+            }
             #[cfg(target_os = "macos")]
-            { crate::macos::pick_paths(false, "") }
+            {
+                crate::macos::pick_paths(false, "")
+            }
             #[cfg(not(any(windows, target_os = "linux", target_os = "macos")))]
             {
                 Command::new("zenity")
@@ -758,7 +822,8 @@ pub async fn pick_native_files_dialog() -> Vec<PickedFileEntry> {
                         "--file-selection",
                         "--multiple",
                         "--separator=\n",
-                        "--title", crate::ui_language::upload_dialog(),
+                        "--title",
+                        crate::ui_language::upload_dialog(),
                     ])
                     .output()
                     .ok()

@@ -44,6 +44,7 @@ namespace vibe::stage {
     [[nodiscard]] constexpr bool is_empty() const noexcept {
       return width <= 0 || height <= 0;
     }
+
     [[nodiscard]] constexpr bool operator==(const VideoExtent &) const noexcept = default;
   };
 
@@ -68,7 +69,7 @@ namespace vibe::stage {
 #endif
   }
 
-  template <typename T>
+  template<typename T>
   class ThreadSafeQueue {
   public:
     void enqueue(T value) {

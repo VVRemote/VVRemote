@@ -26,7 +26,8 @@ namespace nvenc {
   };
 
   inline constexpr std::string_view canonical_encoder_name(
-    std::string_view requested_encoder) noexcept {
+    std::string_view requested_encoder
+  ) noexcept {
     if (requested_encoder == "nvenc_experimental") {
       return "nvenc";
     }
@@ -35,7 +36,8 @@ namespace nvenc {
 
   /** Native Linux NVENC is preferred unless the legacy backend is requested. */
   inline constexpr encoder_selection_policy_t encoder_selection_policy(
-    std::string_view requested_encoder) noexcept {
+    std::string_view requested_encoder
+  ) noexcept {
     const auto canonical_encoder = canonical_encoder_name(requested_encoder);
     return {
       canonical_encoder != "nvenc_legacy",

@@ -4,14 +4,15 @@
 Requires the libvirtualgamepad submodule; Linux needs no Windows SDK or device.
 The boundary shims define Windows types/IOCTL constants only. No encoder is faked.
 """
+
 from pathlib import Path
 import os
 import subprocess
 import tempfile
 
 ROOT = Path(__file__).resolve().parents[2]
-DRIVER = ROOT / 'third-party/libvirtualgamepad'
-TEST = r'''
+DRIVER = ROOT / "third-party/libvirtualgamepad"
+TEST = r"""
 #include <cassert>
 #include <iostream>
 #include "src/platform/windows/vhf_gamepad_policy.h"
@@ -55,16 +56,38 @@ int main() {
     std::cout << "PASS all 16 SC2026 physical click combinations and releases through host and driver\n"
               << "PASS capability/profile gating, injected metadata rejection and legacy fallbacks\n";
 }
-'''
+"""
 with tempfile.TemporaryDirectory() as temp:
     work = Path(temp)
-    (work/'windows.h').write_text('#pragma once\n#include <cstdint>\nusing DWORD=std::uint32_t;\nstruct GUID {std::uint32_t Data1; std::uint16_t Data2,Data3; std::uint8_t Data4[8];};\n')
-    (work/'winioctl.h').write_text('#pragma once\n#define FILE_DEVICE_UNKNOWN 0x22\n#define METHOD_BUFFERED 0\n#define FILE_READ_DATA 1\n#define FILE_WRITE_DATA 2\n#define CTL_CODE(d,f,m,a) (((d)<<16)|((a)<<14)|((f)<<2)|(m))\n')
+    (work / "windows.h").write_text(
+        "#pragma once\n#include <cstdint>\nusing DWORD=std::uint32_t;\nstruct GUID {std::uint32_t Data1; std::uint16_t Data2,Data3; std::uint8_t Data4[8];};\n"
+    )
+    (work / "winioctl.h").write_text(
+        "#pragma once\n#define FILE_DEVICE_UNKNOWN 0x22\n#define METHOD_BUFFERED 0\n#define FILE_READ_DATA 1\n#define FILE_WRITE_DATA 2\n#define CTL_CODE(d,f,m,a) (((d)<<16)|((a)<<14)|((f)<<2)|(m))\n"
+    )
     # Limelight.h is the real pinned header; only its C declarations are used.
-    (work/'test.cpp').write_text(TEST)
-    subprocess.run(['g++','-std=c++20','-g','-fsanitize=address,undefined','-fno-omit-frame-pointer',
-                    '-ffunction-sections','-fdata-sections',f'-I{work}',f'-I{ROOT}',f'-I{ROOT/"third-party"}',
-                    f'-I{DRIVER/"include"}',f'-I{DRIVER/"driver/src"}',str(work/'test.cpp'),
-                    str(ROOT/'src/platform/windows/vhf_gamepad_policy.cpp'),str(DRIVER/'driver/src/steam_controller.cpp'),
-                    '-Wl,--gc-sections','-o',str(work/'test')],check=True)
-    subprocess.run([str(work/'test')],check=True,env=dict(os.environ,ASAN_OPTIONS='detect_leaks=0'))
+    (work / "test.cpp").write_text(TEST)
+    subprocess.run(
+        [
+            "g++",
+            "-std=c++20",
+            "-g",
+            "-fsanitize=address,undefined",
+            "-fno-omit-frame-pointer",
+            "-ffunction-sections",
+            "-fdata-sections",
+            f"-I{work}",
+            f"-I{ROOT}",
+            f"-I{ROOT / 'third-party'}",
+            f"-I{DRIVER / 'include'}",
+            f"-I{DRIVER / 'driver/src'}",
+            str(work / "test.cpp"),
+            str(ROOT / "src/platform/windows/vhf_gamepad_policy.cpp"),
+            str(DRIVER / "driver/src/steam_controller.cpp"),
+            "-Wl,--gc-sections",
+            "-o",
+            str(work / "test"),
+        ],
+        check=True,
+    )
+    subprocess.run([str(work / "test")], check=True, env=dict(os.environ, ASAN_OPTIONS="detect_leaks=0"))

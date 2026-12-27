@@ -33,15 +33,14 @@ pub use crate::transport_os_bundle::{
 use crate::transport_os_bundle::{
     DualBundlePoller, DualOsUdpBundle, IoPollerWakers, OsBundleSnapshot, poll_recv_os_bundles,
 };
+use crate::transport_overlay::{
+    AtomicPeerEpochFilter, ClientOsRxGate, EXTERNAL_OVERLAY_SINK, EXTERNAL_SINK_ACTIVE,
+    LEGACY_OVERLAY_BUS, LegacyInbox, LegacyInboxState, NEXT_OVERLAY_PORT, drain_legacy_inbox_batch,
+    drain_tunnel_batch, filter_mono_ns,
+};
 pub use crate::transport_overlay::{
     ExternalOverlaySink, inject_overlay_datagram, register_external_overlay_sink,
 };
-use crate::transport_overlay::{
-    AtomicPeerEpochFilter, ClientOsRxGate, EXTERNAL_OVERLAY_SINK, EXTERNAL_SINK_ACTIVE,
-    LEGACY_OVERLAY_BUS, LegacyInbox, LegacyInboxState, NEXT_OVERLAY_PORT,
-    drain_legacy_inbox_batch, drain_tunnel_batch, filter_mono_ns,
-};
-use crate::transport_ula::{ensure_v6_socket_addr, unmap_v4_socket_addr};
 pub use crate::transport_ula::{
     InMemoryTunnelPair, InProcessTunnelEndpoint, PathProfileChanged, PeerSlotTable,
     TransportLinkClass, TunnelTrafficClass, VSP_STATELESS_ULA_PORT,
@@ -51,6 +50,7 @@ pub use crate::transport_ula::{
     is_reserved_inproc_overlay_v4, is_stateless_ula_ip, is_synthetic_tunnel_ip,
     is_tunnel_control_sentinel_epoch, normalize_tunnel_epoch, register_default_client_tunnel,
 };
+use crate::transport_ula::{ensure_v6_socket_addr, unmap_v4_socket_addr};
 
 const EPOCH_TRANSITION_PRIO_BURST: u8 = 10;
 const REALTIME_SMALL_PACKET_MAX_BYTES: usize = 480;
@@ -149,9 +149,13 @@ impl VibeHybridUdpSocket {
     ) -> io::Result<Arc<Self>> {
         let io_runtime = tokio::runtime::Handle::try_current()
             .unwrap_or_else(|_| crate::vibe_runtime().handle().clone());
-        let media_window = (node_octet==2 && tunnel.is_none()).then(crate::media_receive_window::ReceiveWindow::default);
+        let media_window = (node_octet == 2 && tunnel.is_none())
+            .then(crate::media_receive_window::ReceiveWindow::default);
         let initial_os_bundle = DualOsUdpBundle::bind_on_network(
-            &io_runtime, bind_addr, media_window.as_ref(), pairing_network,
+            &io_runtime,
+            bind_addr,
+            media_window.as_ref(),
+            pairing_network,
         )?;
         let os_local_addr = initial_os_bundle.primary_local_addr;
         let abstract_v6_local_addr = ensure_v6_socket_addr(os_local_addr);
@@ -343,22 +347,36 @@ impl VibeHybridUdpSocket {
     /// Recheck the last successful path on the same bound port before NAT discovery.
     /// Only a matching, fresh physical response completes this request.
     pub(crate) async fn verify_recent_peer(
-        &self, peer: SocketAddr, token: u64, timeout: Duration,
+        &self,
+        peer: SocketAddr,
+        token: u64,
+        timeout: Duration,
     ) -> bool {
         use ring::rand::{SecureRandom, SystemRandom};
-        if token == 0 { return false; }
+        if token == 0 {
+            return false;
+        }
         let mut id = [0u8; 12];
-        if SystemRandom::new().fill(&mut id).is_err() { return false; }
+        if SystemRandom::new().fill(&mut id).is_err() {
+            return false;
+        }
         let mut buf = [0u8; crate::net_policy::VspTraversalPolicy::STUN_MAX_PRFLX_RESPONSE_BYTES];
         let len = crate::stun_mux::encode_vsp_zero_amp_stun_request_stack(
-            &id, crate::stun_mux::PrflxProbePayload {
-                punch_token: token, role: 0, flags: 1, wave_seq: 0,
-            }, &mut buf,
+            &id,
+            crate::stun_mux::PrflxProbePayload {
+                punch_token: token,
+                role: 0,
+                flags: 1,
+                wave_seq: 0,
+            },
+            &mut buf,
         );
         let rx = self.prflx_filter.register_probe(id, Some((peer, token)));
         if self.send_raw_physical_datagram(peer, &buf[..len]).is_ok() {
             self.io_wakers.wake_all();
-            if matches!(tokio::time::timeout(timeout, rx).await, Ok(Ok(_))) { return true; }
+            if matches!(tokio::time::timeout(timeout, rx).await, Ok(Ok(_))) {
+                return true;
+            }
         }
         self.prflx_filter.cancel_outbound_stun_waiter(&id);
         false
@@ -377,14 +395,19 @@ impl VibeHybridUdpSocket {
         crate::stun_mux::ensure_physical_stun_target_allowed(stun_server).ok()?;
         let mut request = [0u8; 48];
         let n = crate::stun_mux::encode_stun_binding_request_stack(&tx_id, None, &mut request);
-        let rx = self.prflx_filter.register_waiter(tx_id, Some((stun_server, None)));
+        let rx = self
+            .prflx_filter
+            .register_waiter(tx_id, Some((stun_server, None)));
         // Dropping a losing candidate must free its slot even on cancellation.
         struct Guard<'a>(&'a PrflxProbeFilter, [u8; 12]);
         impl Drop for Guard<'_> {
-            fn drop(&mut self) { self.0.cancel_outbound_stun_waiter(&self.1); }
+            fn drop(&mut self) {
+                self.0.cancel_outbound_stun_waiter(&self.1);
+            }
         }
         let _guard = Guard(&self.prflx_filter, tx_id);
-        self.send_raw_physical_datagram(stun_server, &request[..n]).ok()?;
+        self.send_raw_physical_datagram(stun_server, &request[..n])
+            .ok()?;
         self.io_wakers.wake_all();
         tokio::time::timeout(timeout, rx).await.ok()?.ok()
     }
@@ -413,7 +436,9 @@ impl VibeHybridUdpSocket {
             },
             &mut req_buf,
         );
-        let reply = self.prflx_filter.register_probe(tx_id, Some((dst, punch_token)));
+        let reply = self
+            .prflx_filter
+            .register_probe(tx_id, Some((dst, punch_token)));
         if self
             .send_raw_physical_datagram(dst, &req_buf[..req_len])
             .is_err()
@@ -582,7 +607,8 @@ impl VibeHybridUdpSocket {
 
     /// UI state and restored launch JSON cannot override the active mesh policy.
     pub(crate) fn mesh_requires_direct(&self) -> bool {
-        self.tunnel_endpoint().is_some_and(|pipe| pipe.direct_only())
+        self.tunnel_endpoint()
+            .is_some_and(|pipe| pipe.direct_only())
     }
 
     pub fn attach_tunnel(&self, tunnel: Option<Arc<dyn InProcessTunnelEndpoint>>) {
@@ -785,16 +811,17 @@ impl VibeHybridUdpSocket {
     /// cross-WAN P2P stable, while allowing relayed links AND same-subnet LAN/hotspot
     /// EasyTier overlays to break out onto zero-encapsulation native physical LAN UDP.
     pub(crate) fn needs_physical_upgrade(&self, peer_id: u32) -> bool {
-        peer_id != 0 && self.tunnel_endpoint().is_some_and(|pipe| {
-            pipe.allows_physical_breakout()
-                && match pipe.classify_peer_link(peer_id) {
-                    Some((TransportLinkClass::MeteredRelay { .. }, _)) => true,
-                    Some((TransportLinkClass::PunchedP2p, _)) => pipe
-                        .peer_underlay_lan_ipv4(peer_id)
-                        .is_some_and(crate::lan_discovery::local_lan_contains_ipv4),
-                    _ => false,
-                }
-        })
+        peer_id != 0
+            && self.tunnel_endpoint().is_some_and(|pipe| {
+                pipe.allows_physical_breakout()
+                    && match pipe.classify_peer_link(peer_id) {
+                        Some((TransportLinkClass::MeteredRelay { .. }, _)) => true,
+                        Some((TransportLinkClass::PunchedP2p, _)) => pipe
+                            .peer_underlay_lan_ipv4(peer_id)
+                            .is_some_and(crate::lan_discovery::local_lan_contains_ipv4),
+                        _ => false,
+                    }
+            })
     }
 
     #[inline]
@@ -859,14 +886,15 @@ impl VibeHybridUdpSocket {
         self.overlay_addr
     }
 
-    pub(crate) fn sample_hops(&self, remote: Option<SocketAddr>) -> (Option<u32>,Option<u32>) {
+    pub(crate) fn sample_hops(&self, remote: Option<SocketAddr>) -> (Option<u32>, Option<u32>) {
         let bundle = self.os_bundles.load();
         if let Some(peer) = remote
-            && !self.is_tunnel_or_virtual_v6(ensure_v6_socket_addr(peer)) {
+            && !self.is_tunnel_or_virtual_v6(ensure_v6_socket_addr(peer))
+        {
             return bundle.active.hops.sample(peer);
         }
         bundle.active.hops.cancel();
-        (None,None)
+        (None, None)
     }
 
     pub fn os_local_addr(&self) -> SocketAddr {
@@ -885,11 +913,13 @@ impl VibeHybridUdpSocket {
             g.and_then(|(l, t)| (l == canon).then_some(t))
                 .unwrap_or(canon)
         });
-        let next = physical_target.map(ensure_v6_socket_addr)
+        let next = physical_target
+            .map(ensure_v6_socket_addr)
             .filter(|&target| target != logical_v6)
             .map(|target| (logical_v6, target));
         let next_eff_v6 = canonical.map(|canon| {
-            next.and_then(|(l, t)| (l == canon).then_some(t)).unwrap_or(canon)
+            next.and_then(|(l, t)| (l == canon).then_some(t))
+                .unwrap_or(canon)
         });
 
         // A reader can skip the override lock when the flag is false.
@@ -910,7 +940,8 @@ impl VibeHybridUdpSocket {
                 .store(filter_mono_ns(), Ordering::Release);
         }
         *g = next;
-        self.has_peer_override.store(next.is_some(), Ordering::Release);
+        self.has_peer_override
+            .store(next.is_some(), Ordering::Release);
         drop(g);
         if let Some(eff_v6) = next_eff_v6
             && let Some(tun) = self.tunnel_endpoint()
@@ -953,9 +984,10 @@ impl VibeHybridUdpSocket {
                 Err(actual) => cur = actual,
             }
         }
-        let track_a_reliable_active = self.pacing_guard.get().is_some_and(|p| {
-            p.is_video_uni_cwnd_elevated() || p.is_video_uni_tail_ack_pending()
-        });
+        let track_a_reliable_active = self
+            .pacing_guard
+            .get()
+            .is_some_and(|p| p.is_video_uni_cwnd_elevated() || p.is_video_uni_tail_ack_pending());
         if prio_budget
             || is_client_uplink
             || track_a_reliable_active
@@ -984,7 +1016,10 @@ impl VibeHybridUdpSocket {
             Some(epoch) if !is_client => epoch,
             _ => self.tunnel_epoch.load(Ordering::Relaxed),
         });
-        let seg = transmit.segment_size.unwrap_or(transmit.contents.len()).max(1);
+        let seg = transmit
+            .segment_size
+            .unwrap_or(transmit.contents.len())
+            .max(1);
         for chunk in transmit.contents.chunks(seg) {
             let tc = self.classify_outbound_chunk(is_client, wire_epoch, chunk);
             tun.try_send_datagram_slice(dst_peer_id, wire_epoch, tc, chunk)?;
@@ -1068,7 +1103,11 @@ impl AsyncUdpSocket for VibeHybridUdpSocket {
 
     fn try_send(&self, transmit: &Transmit) -> io::Result<()> {
         self.dispatch_transmit(transmit)?;
-        self.debug_burst.record(transmit.destination,transmit.contents.len(),transmit.segment_size);
+        self.debug_burst.record(
+            transmit.destination,
+            transmit.contents.len(),
+            transmit.segment_size,
+        );
         Ok(())
     }
 

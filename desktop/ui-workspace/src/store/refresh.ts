@@ -20,7 +20,8 @@ export function sharedRefresh<T>(read: (superseded: () => boolean) => Promise<T>
   }
   return (reason?: 'changed') => {
     if (active && reason === 'changed') changed = true;
-    return active ??= run();
+    if (!active) active = run();
+    return active;
   };
 }
 
@@ -36,8 +37,7 @@ function sameSnapshot(a: unknown, b: unknown): boolean {
   const prev = a as Record<string, unknown>;
   const next = b as Record<string, unknown>;
   const keys = Object.keys(prev);
-  return keys.length === Object.keys(next).length && keys.every(key =>
-    Object.hasOwn(next, key) && sameSnapshot(prev[key], next[key]));
+  return keys.length === Object.keys(next).length && keys.every((key) => Object.hasOwn(next, key) && sameSnapshot(prev[key], next[key]));
 }
 
 export function retainSnapshot<T>(previous: T, next: T): T {

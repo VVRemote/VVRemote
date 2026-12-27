@@ -52,7 +52,10 @@ cp -R "$sdk/share/licenses/." "$resources/licenses/"
 printf '%s\n%s\n' "$base/$file" "https://github.com/LizardByte/build-deps/tree/$version" >"$resources/licenses/FFmpeg-source.txt"
 for bin in vv-stage-worker vv-host-daemon vv-remote; do
   tool="$app/Contents/MacOS/$bin"
-  test -x "$tool" && test ! -L "$tool" || { echo "Missing bundled executable: $bin" >&2; exit 1; }
+  if [[ ! -x "$tool" || -L "$tool" ]]; then
+    echo "Missing bundled executable: $bin" >&2
+    exit 1
+  fi
   if [[ "$bin" != vv-remote ]]; then "$tool" --version; fi
   # otool prints the inspected binary's absolute path before its indented
   # install names. Only the latter describe runtime dependencies.

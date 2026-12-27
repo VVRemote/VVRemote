@@ -6,6 +6,7 @@ templates used by audio.cpp. A controllable encoder injects initialization and
 encode failures; a second session verifies shared packet delivery remains alive.
 No FFmpeg library, audio device, GPU, or running host is required.
 """
+
 import pathlib
 import subprocess
 import sys
@@ -156,18 +157,36 @@ int main() {
 
 with tempfile.TemporaryDirectory(prefix="dolby-session-isolation-") as temporary:
     cpp = pathlib.Path(temporary) / "test.cpp"
-    executable = pathlib.Path(temporary) / ("test.exe" if pathlib.Path(compiler).name.lower() in {"cl", "cl.exe", "clang-cl", "clang-cl.exe"} else "test")
+    executable = pathlib.Path(temporary) / (
+        "test.exe" if pathlib.Path(compiler).name.lower() in {"cl", "cl.exe", "clang-cl", "clang-cl.exe"} else "test"
+    )
     cpp.write_text(program)
     compiler_name = pathlib.Path(compiler).name.lower()
     if compiler_name in {"cl", "cl.exe", "clang-cl", "clang-cl.exe"}:
         compile_command = [
-            compiler, "/nologo", "/std:c++20", "/O2", "/W4", "/WX", "/EHsc",
-            f"/I{root}", str(cpp), f"/Fe:{executable}",
+            compiler,
+            "/nologo",
+            "/std:c++20",
+            "/O2",
+            "/W4",
+            "/WX",
+            "/EHsc",
+            f"/I{root}",
+            str(cpp),
+            f"/Fe:{executable}",
         ]
     else:
         compile_command = [
-            compiler, "-std=c++20", "-O2", "-Wall", "-Wextra", "-Werror",
-            f"-I{root}", str(cpp), "-o", str(executable),
+            compiler,
+            "-std=c++20",
+            "-O2",
+            "-Wall",
+            "-Wextra",
+            "-Werror",
+            f"-I{root}",
+            str(cpp),
+            "-o",
+            str(executable),
         ]
     subprocess.run(compile_command, check=True)
     result = subprocess.run([str(executable)], capture_output=True, text=True, timeout=5, check=True)

@@ -8,6 +8,7 @@
  * Test-only borrowed slices are valid only for the synchronous callback.
  */
 #pragma once
+#include "../../../server/Vibepollo/src/vibe_quic/vibe_quic_ffi.h"
 #include "stage_display_pixels.h"
 #include "stage_preferences.h"
 
@@ -19,8 +20,6 @@
 #include <string>
 #include <string_view>
 #include <vector>
-
-#include "../../../server/Vibepollo/src/vibe_quic/vibe_quic_ffi.h"
 
 struct AVBufferPool;
 struct AVBufferRef;
@@ -38,7 +37,7 @@ namespace vibe::stage {
     // A borrowed reference; the decoder takes a ref for asynchronous use.
     AVBufferRef *buffer = nullptr;
     uint64_t performance_plan = 0;
-    uint64_t client_handle = 0; // Owner of the packet, including delayed decoder output.
+    uint64_t client_handle = 0;  // Owner of the packet, including delayed decoder output.
   };
 
   enum class SidebandHdrKind : uint8_t {
@@ -93,6 +92,7 @@ namespace vibe::stage {
   class VspStreamTransport {
   public:
     VspStreamTransport() = default;
+
     ~VspStreamTransport() {
       teardown();
     }
@@ -209,9 +209,18 @@ namespace vibe::stage {
     /// Releases client handles without sending `VSP_NOTICE_CLIENT_TEARDOWN` (used on network timeout).
     void teardown_abrupt() noexcept;
 
-    [[nodiscard]] uint64_t performance_plan() const noexcept { return plan_; }
-    void set_relay_grant(bool granted) noexcept { relay_granted_ = granted; }
-    bool relay_granted() const noexcept { return relay_granted_; }
+    [[nodiscard]] uint64_t performance_plan() const noexcept {
+      return plan_;
+    }
+
+    void set_relay_grant(bool granted) noexcept {
+      relay_granted_ = granted;
+    }
+
+    bool relay_granted() const noexcept {
+      return relay_granted_;
+    }
+
     [[nodiscard]] uint64_t raw_client_handle() const noexcept {
       return client_handle_;
     }
@@ -246,11 +255,26 @@ namespace vibe::stage {
       return remote_privacy_screen_enabled_;
     }
 
-    [[nodiscard]] uint64_t plan() const noexcept { return plan_; }
-    void set_plan(uint64_t plan) noexcept { plan_ = plan; }
-    [[nodiscard]] uint32_t active_width() const noexcept { return active_width_; }
-    [[nodiscard]] uint32_t active_height() const noexcept { return active_height_; }
-    [[nodiscard]] uint32_t active_fps_x100() const noexcept { return active_fps_x100_; }
+    [[nodiscard]] uint64_t plan() const noexcept {
+      return plan_;
+    }
+
+    void set_plan(uint64_t plan) noexcept {
+      plan_ = plan;
+    }
+
+    [[nodiscard]] uint32_t active_width() const noexcept {
+      return active_width_;
+    }
+
+    [[nodiscard]] uint32_t active_height() const noexcept {
+      return active_height_;
+    }
+
+    [[nodiscard]] uint32_t active_fps_x100() const noexcept {
+      return active_fps_x100_;
+    }
+
     [[nodiscard]] uint32_t active_target_bitrate_kbps() const noexcept {
       return active_bitrate_kbps_;
     }

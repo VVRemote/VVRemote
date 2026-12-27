@@ -1,4 +1,5 @@
 #include "lutris_sync_policy.h"
+
 #include "remote_monitor_profile_policy.h"
 
 #include <algorithm>
@@ -11,7 +12,9 @@
 namespace platf::lutris::sync::policy {
   namespace {
     nlohmann::json &apps(nlohmann::json &root) {
-      if (!root.contains("apps") || !root["apps"].is_array()) root["apps"] = nlohmann::json::array();
+      if (!root.contains("apps") || !root["apps"].is_array()) {
+        root["apps"] = nlohmann::json::array();
+      }
       return root["apps"];
     }
 
@@ -23,22 +26,31 @@ namespace platf::lutris::sync::policy {
     }
 
     std::string id_of(const nlohmann::json &app) {
-      if (app.contains("lutris-id") && app["lutris-id"].is_string()) return app["lutris-id"].get<std::string>();
+      if (app.contains("lutris-id") && app["lutris-id"].is_string()) {
+        return app["lutris-id"].get<std::string>();
+      }
       return {};
     }
 
     bool excluded(const game_t &game, const std::vector<config::id_name_t> &entries) {
       const auto id = std::to_string(game.id);
       for (const auto &entry : entries) {
-        if (!entry.id.empty() && entry.id == id) return true;
-        if (!entry.name.empty() && lower(entry.name) == lower(game.name)) return true;
+        if (!entry.id.empty() && entry.id == id) {
+          return true;
+        }
+        if (!entry.name.empty() && lower(entry.name) == lower(game.name)) {
+          return true;
+        }
       }
       return false;
     }
 
     void set_or_erase(nlohmann::json &app, const char *key, const std::string &value) {
-      if (value.empty()) app.erase(key);
-      else app[key] = value;
+      if (value.empty()) {
+        app.erase(key);
+      } else {
+        app[key] = value;
+      }
     }
 
     void update(nlohmann::json &app, const game_t &game) {
@@ -55,9 +67,12 @@ namespace platf::lutris::sync::policy {
       app["cmd"] = launch_command(game.id);
       app["auto-detach"] = true;
       app["wait-all"] = false;
-      if (!game.image_path.empty()) app["image-path"] = game.image_path.generic_string();
-      else if (!app.contains("image-path") || !app["image-path"].is_string() ||
-               app["image-path"].get<std::string>().empty()) app["image-path"] = "./assets/box.png";
+      if (!game.image_path.empty()) {
+        app["image-path"] = game.image_path.generic_string();
+      } else if (!app.contains("image-path") || !app["image-path"].is_string() ||
+                 app["image-path"].get<std::string>().empty()) {
+        app["image-path"] = "./assets/box.png";
+      }
     }
   }  // namespace
 
@@ -71,28 +86,29 @@ namespace platf::lutris::sync::policy {
     return game.id > 0 && (include_steam || !game.steam_backed());
   }
 
-  std::vector<game_t> filter_games(const std::vector<game_t> &games,
-                                   const std::vector<config::id_name_t> &exclusions,
-                                   bool include_steam) {
+  std::vector<game_t> filter_games(const std::vector<game_t> &games, const std::vector<config::id_name_t> &exclusions, bool include_steam) {
     std::vector<game_t> result;
     for (const auto &game : games) {
-      if (is_importable(game, include_steam) && !excluded(game, exclusions)) result.push_back(game);
+      if (is_importable(game, include_steam) && !excluded(game, exclusions)) {
+        result.push_back(game);
+      }
     }
     return result;
   }
 
-  bool reconcile(nlohmann::json &root, const std::vector<game_t> &input_games,
-                 bool remove_uninstalled,
-                 const std::vector<config::id_name_t> &exclusions,
-                 bool include_steam) {
+  bool reconcile(nlohmann::json &root, const std::vector<game_t> &input_games, bool remove_uninstalled, const std::vector<config::id_name_t> &exclusions, bool include_steam) {
     auto &entries = apps(root);
     bool changed = false;
     const auto games = filter_games(input_games, exclusions, include_steam);
     std::unordered_map<std::string, const game_t *> by_id;
-    for (const auto &game : games) by_id.emplace(std::to_string(game.id), &game);
+    for (const auto &game : games) {
+      by_id.emplace(std::to_string(game.id), &game);
+    }
     std::unordered_set<std::string> non_importable_ids;
     for (const auto &game : input_games) {
-      if (!is_importable(game, include_steam)) non_importable_ids.insert(std::to_string(game.id));
+      if (!is_importable(game, include_steam)) {
+        non_importable_ids.insert(std::to_string(game.id));
+      }
     }
 
     // Steam owns a shared Steam app ID unless the direct provider entry has
@@ -149,10 +165,18 @@ namespace platf::lutris::sync::policy {
 
     for (const auto &game : games) {
       const auto id = std::to_string(game.id);
-      if (seen.contains(id)) continue;
-      if (game.steam_backed() && !game.service_id.empty() && direct_steam_ids.contains(game.service_id)) continue;
-      const auto existing = std::find_if(entries.begin(), entries.end(), [&](const auto &app) { return id_of(app) == id; });
-      if (existing != entries.end()) continue;
+      if (seen.contains(id)) {
+        continue;
+      }
+      if (game.steam_backed() && !game.service_id.empty() && direct_steam_ids.contains(game.service_id)) {
+        continue;
+      }
+      const auto existing = std::find_if(entries.begin(), entries.end(), [&](const auto &app) {
+        return id_of(app) == id;
+      });
+      if (existing != entries.end()) {
+        continue;
+      }
       nlohmann::json app;
       update(app, game);
       entries.push_back(std::move(app));

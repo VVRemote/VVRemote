@@ -37,7 +37,8 @@ namespace proc::app_config {
       framegen_t result;
       const bool requested_gen1 = app.value(
         "gen1-framegen-fix",
-        app.value("dlss-framegen-capture-fix", false));
+        app.value("dlss-framegen-capture-fix", false)
+      );
       const bool requested_gen2 = app.value("gen2-framegen-fix", false);
       result.lossless_scaling_framegen = app.value("lossless-scaling-framegen", false);
       result.provider = normalize_framegen_provider(app.value("frame-generation-provider", std::string {"lossless-scaling"}));
@@ -45,9 +46,16 @@ namespace proc::app_config {
       bool explicitly_off = false;
       if (const auto mode_it = app.find("frame-generation-mode"); mode_it != app.end() && mode_it->is_string()) {
         auto mode = mode_it->get<std::string>();
-        mode.erase(mode.begin(), std::find_if(mode.begin(), mode.end(), [](unsigned char ch) { return !std::isspace(ch); }));
-        mode.erase(std::find_if(mode.rbegin(), mode.rend(), [](unsigned char ch) { return !std::isspace(ch); }).base(), mode.end());
-        std::transform(mode.begin(), mode.end(), mode.begin(), [](unsigned char ch) { return static_cast<char>(std::tolower(ch)); });
+        mode.erase(mode.begin(), std::find_if(mode.begin(), mode.end(), [](unsigned char ch) {
+                     return !std::isspace(ch);
+                   }));
+        mode.erase(std::find_if(mode.rbegin(), mode.rend(), [](unsigned char ch) {
+                     return !std::isspace(ch);
+                   }).base(),
+                   mode.end());
+        std::transform(mode.begin(), mode.end(), mode.begin(), [](unsigned char ch) {
+          return static_cast<char>(std::tolower(ch));
+        });
         explicitly_off = mode == "off" || mode == "none" || mode == "disabled";
         if (explicitly_off) {
           result.provider = "lossless-scaling";

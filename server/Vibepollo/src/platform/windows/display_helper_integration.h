@@ -9,9 +9,9 @@
 #include "src/platform/windows/display_helper_v2/timing.h"
 #include "src/rtsp.h"
 
-#include <display_device/types.h>
 #include <chrono>
 #include <cstdint>
+#include <display_device/types.h>
 #include <functional>
 #include <optional>
 #include <vector>
@@ -44,6 +44,7 @@ namespace display_helper_integration {
     Failed,
     Restored,
   };
+
   struct RecoveryStatusSnapshot {
     std::uint64_t ticket {0};
     std::uint64_t connection_generation {0};
@@ -66,7 +67,8 @@ namespace display_helper_integration {
     std::function<bool()> cancellation_predicate = {},
     ApplyRetryPolicy retry_policy = ApplyRetryPolicy::Full,
     std::chrono::steady_clock::time_point startup_deadline = {},
-    bool shutdown_class_caller = false);
+    bool shutdown_class_caller = false
+  );
 
   // Returns true if a deferred APPLY request is currently queued.
   bool has_pending_apply();
@@ -119,7 +121,8 @@ namespace display_helper_integration {
     const RecoveryTicket &ticket,
     bool park,
     std::chrono::milliseconds timeout,
-    bool receive_only = false);
+    bool receive_only = false
+  );
 
   // Start the incident-scoped observer before streaming begins. It remains
   // idle until a tracked REVERT publishes a recovery ticket.
@@ -145,7 +148,8 @@ namespace display_helper_integration {
   bool restore_in_progress(
     std::function<bool()> cancellation_predicate = {},
     std::chrono::steady_clock::time_point operation_deadline =
-      std::chrono::steady_clock::time_point::max());
+      std::chrono::steady_clock::time_point::max()
+  );
 
   // Request the helper to export current OS settings as golden restore snapshot.
   bool export_golden_restore();
@@ -161,7 +165,8 @@ namespace display_helper_integration {
   bool snapshot_current_display_state(
     std::function<bool()> cancellation_predicate = {},
     std::chrono::steady_clock::time_point operation_deadline =
-      std::chrono::steady_clock::time_point::max());
+      std::chrono::steady_clock::time_point::max()
+  );
 
   // Enumerate display devices via helper (or return nullopt on failure).
   std::optional<display_device::EnumeratedDeviceList> enumerate_devices(
@@ -207,7 +212,8 @@ namespace display_helper_integration {
   // Returns Unknown on timeout, legacy engine, or when verification is unavailable.
   ApplyVerificationStatus wait_for_apply_verification(
     const ApplyVerificationTicket &ticket,
-    std::chrono::milliseconds timeout);
+    std::chrono::milliseconds timeout
+  );
 
   // Milliseconds left in the bounded stream-start budget of the most recent
   // APPLY, clamped at zero, or nullopt when that APPLY was not a bounded stream

@@ -17,8 +17,8 @@ describe('controller-owned experiment availability', () => {
     expect(save).not.toHaveBeenCalled();
     ui.rerender(<ControllerExperiments current={current} global={0} capabilities={255} save={save} />);
     expect(screen.queryByText('不支持')).toBeNull();
-    expect(screen.getAllByRole('switch', {checked: true})).toHaveLength(6);
-    fireEvent.click(screen.getByRole('switch', {name: '请求窗口移动与滚动复用'}));
+    expect(screen.getAllByRole('switch', { checked: true })).toHaveLength(6);
+    fireEvent.click(screen.getByRole('switch', { name: '请求窗口移动与滚动复用' }));
     expect(save).toHaveBeenCalledWith(79);
     expect(current.experimentRequests).toBe(127);
   });
@@ -30,7 +30,7 @@ describe('controller-owned experiment availability', () => {
     expect(screen.queryByText('不支持')).toBeNull();
     expect(screen.queryByText('待检测')).toBeNull();
     for (const item of screen.getAllByRole('switch')) expect(item).toBeEnabled();
-    fireEvent.click(screen.getByRole('switch', {name: '请求并行变化检测'}));
+    fireEvent.click(screen.getByRole('switch', { name: '请求并行变化检测' }));
     expect(save).toHaveBeenCalledWith(1);
   });
 });

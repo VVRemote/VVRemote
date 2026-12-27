@@ -4,6 +4,7 @@
 Usage: python3 test_package_kill_mode.py [repository] [vibepollo|vibeshine]
 Extracts functions only; never sources a package hook or calls live systemctl.
 """
+
 import pathlib
 import re
 import shlex
@@ -57,10 +58,16 @@ with tempfile.TemporaryDirectory(prefix=f"{BRAND}-kill-mode-") as directory:
         path.write_text(body)
         path.chmod(0o755)
     (fixtures / "symlink").symlink_to(fixtures / "mixed")
-    for relative in [f"packaging/linux/Arch/{BRAND}.install", "packaging/linux/vibeshine-preinst.in", "packaging/linux/copr/Sunshine.spec"]:
+    for relative in [
+        f"packaging/linux/Arch/{BRAND}.install",
+        "packaging/linux/vibeshine-preinst.in",
+        "packaging/linux/copr/Sunshine.spec",
+    ]:
         source = (ROOT / relative).read_text()
-        definitions = "\n".join(function(source, suffix) for suffix in (
-            "unit_is_quiescent", "privileged_helper_is_safe", "select_upgrade_kill_mode"))
+        definitions = "\n".join(
+            function(source, suffix)
+            for suffix in ("unit_is_quiescent", "privileged_helper_is_safe", "select_upgrade_kill_mode")
+        )
         if relative.endswith(".spec"):
             definitions = definitions.replace("%%", "%")
         shells = [["bash"]] if "/Arch/" in relative else [["sh"], ["bash", "--posix"]]
@@ -77,7 +84,7 @@ fixture_properties={shlex.quote(property_text)}
 fixture_cgroup_empty={empty}
 fixture_helper_safe={safe}
 """
-                mocks = r'''
+                mocks = r"""
 # Only our fixture service may be queried. No live tools execute.
 systemctl() {
   [ "$1" = show ] && [ "$2" = "$brand.service" ] || return 99
@@ -92,7 +99,7 @@ stat() {
     *) return 99 ;;
   esac
 }
-'''
+"""
                 body = f"""
 {BRAND}_legacy_host=$fixture
 {BRAND}_cgroup_is_quiescent() {{ [ "$1" = /fixture.slice/host.service ] && [ "$fixture_cgroup_empty" = 1 ]; }}
@@ -100,11 +107,15 @@ if {BRAND}_select_upgrade_kill_mode; then
   printf '0:%s\\n' "${{{BRAND}_upgrade_kill_mode:-unset}}"
 else printf '1:blocked\\n'; fi
 """
-                completed = subprocess.run(shell + ["-c", prelude + definitions + "\n" + mocks + body], capture_output=True, text=True)
+                completed = subprocess.run(
+                    shell + ["-c", prelude + definitions + "\n" + mocks + body], capture_output=True, text=True
+                )
                 wanted = f"0:{expected}" if expected else "1:blocked"
                 count += 1
                 if completed.returncode or completed.stdout.strip() != wanted:
-                    failures.append(f"{relative} {' '.join(shell)} {name}: expected {wanted}, got {completed.stdout.strip()} {completed.stderr.strip()}")
+                    failures.append(
+                        f"{relative} {' '.join(shell)} {name}: expected {wanted}, got {completed.stdout.strip()} {completed.stderr.strip()}"
+                    )
 for failure in failures:
     print(failure)
 print(f"{BRAND}: {count} selector scenarios, {len(failures)} failures")

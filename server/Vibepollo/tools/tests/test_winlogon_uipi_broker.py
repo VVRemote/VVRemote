@@ -7,6 +7,7 @@
 - Session-0 Cross-Session Host Detection, `< 5ms` `OVERLAPPED` `CancelIoEx`, NTFS Junction LPE Check & Two-Phase Release
 on Linux `g++ -std=c++23 -O2 -Wall -Wextra -Werror` (< 460 lines).
 """
+
 import argparse
 import os
 import subprocess
@@ -17,7 +18,7 @@ from mock_win32_broker_env import MOCK_WIN_HEADERS
 
 ROOT = Path(__file__).resolve().parents[2]
 
-HARNESS_CPP = r'''
+HARNESS_CPP = r"""
 #include <atomic>
 #include <cassert>
 #include <chrono>
@@ -486,7 +487,7 @@ int main() {
   std::cout << "[PASS] Phase-2 [P0-1] Anti-Same-UID Process DACL, One-Time Anonymous Auth Pipe, FILE_FLAG_FIRST_PIPE_INSTANCE & Session Input Grant Verified!\n";
   return 0;
 }
-'''
+"""
 
 
 def main() -> None:
@@ -513,9 +514,21 @@ def main() -> None:
 
         subprocess.run(
             [
-                args.compiler, "-std=c++23", "-O2", "-Wall", "-Wextra", "-Werror",
-                "-D_WIN32", f"-I{tmp_dir}", f"-I{ROOT}", f"-I{ROOT / 'src/platform/windows'}", f"-I{ROOT / 'tools/tests'}",
-                "-pthread", str(harness_path), "-o", str(exe_path),
+                args.compiler,
+                "-std=c++23",
+                "-O2",
+                "-Wall",
+                "-Wextra",
+                "-Werror",
+                "-D_WIN32",
+                f"-I{tmp_dir}",
+                f"-I{ROOT}",
+                f"-I{ROOT / 'src/platform/windows'}",
+                f"-I{ROOT / 'tools/tests'}",
+                "-pthread",
+                str(harness_path),
+                "-o",
+                str(exe_path),
             ],
             check=True,
         )

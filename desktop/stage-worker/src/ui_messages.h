@@ -3,10 +3,10 @@
 #include <cstdlib>
 #include <string_view>
 #if defined(_WIN32)
-#ifndef WIN32_LEAN_AND_MEAN
-#define WIN32_LEAN_AND_MEAN
-#endif
-#include <windows.h>
+  #ifndef WIN32_LEAN_AND_MEAN
+    #define WIN32_LEAN_AND_MEAN
+  #endif
+  #include <windows.h>
 #endif
 
 namespace vv::ui {
@@ -19,7 +19,9 @@ namespace vv::ui {
     return PRIMARYLANGID(GetUserDefaultUILanguage()) == LANG_CHINESE;
 #else
     for (const auto *name : {"LC_ALL", "LC_MESSAGES", "LANGUAGE", "LANG"}) {
-      if (const char *value = std::getenv(name); value && *value) return chinese_locale(value);
+      if (const char *value = std::getenv(name); value && *value) {
+        return chinese_locale(value);
+      }
     }
     return false;
 #endif
@@ -34,14 +36,16 @@ namespace vv::ui {
   }
 
   inline void set_language(std::string_view lang) noexcept {
-    active_language().store(lang.empty() || lang == "system" ? system_chinese() : chinese_locale(lang),
-                            std::memory_order_relaxed);
+    active_language().store(lang.empty() || lang == "system" ? system_chinese() : chinese_locale(lang), std::memory_order_relaxed);
   }
 
-  inline bool chinese() noexcept { return active_language().load(std::memory_order_relaxed); }
+  inline bool chinese() noexcept {
+    return active_language().load(std::memory_order_relaxed);
+  }
 
   // Keep both translations next to the same stable identifier. Selection
   // reads a single flag, including inside the video HUD's draw calls.
+  // clang-format off
 #define VV_TRANSLATE(id, zh, en) inline const char *id() noexcept { return chinese() ? zh : en; }
 VV_TRANSLATE(remote_device, "远程设备-", "Remote-")
 VV_TRANSLATE(authorized_device, "授权设备 (", "Authorized device (")
@@ -329,5 +333,6 @@ VV_TRANSLATE_WIDE(open_this_folder, L"打开此文件夹", L"Open folder")
 VV_TRANSLATE_WIDE(open_file, L"打开文件", L"Open file")
 VV_TRANSLATE_WIDE(open_folder, L"打开文件夹", L"Show in folder")
 #undef VV_TRANSLATE_WIDE
+// clang-format on
 #endif
-}
+}  // namespace vv::ui

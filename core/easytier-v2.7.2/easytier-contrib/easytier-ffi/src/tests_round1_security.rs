@@ -112,7 +112,7 @@ fn test_single_envelope_wire_epoch_codel_head_drop_tcp_lowat_and_windows_icmp_im
         )
         .unwrap();
 
-    assert!(sched.codel_head_dropped() >= (40 - RELAY_VIDEO_RING_CAP as u64) + 1);
+    assert!(sched.codel_head_dropped() > (40 - RELAY_VIDEO_RING_CAP as u64));
 
     let rt = tokio::runtime::Builder::new_current_thread()
         .enable_all()

@@ -6,6 +6,7 @@ compiled with fake driver objects and the production queue and admission policy 
 thread_safe.h). No driver is loaded. --baseline compiles HEAD; AUDIT_JSON_INCLUDE locates
 nlohmann/json.
 """
+
 import os
 from pathlib import Path
 import subprocess
@@ -16,51 +17,59 @@ ROOT = Path(__file__).resolve().parents[2]
 
 
 def read(name):
-    if '--baseline' in sys.argv:
-        return subprocess.check_output(['git', 'show', 'HEAD:' + name], cwd=ROOT, text=True)
+    if "--baseline" in sys.argv:
+        return subprocess.check_output(["git", "show", "HEAD:" + name], cwd=ROOT, text=True)
     text = (ROOT / name).read_text()
-    if name == 'src/platform/windows/input.cpp':
-        for rel in ('src/platform/windows/input_context_types.h', 'src/platform/windows/input_gamepad.cpp'):
+    if name == "src/platform/windows/input.cpp":
+        for rel in ("src/platform/windows/input_context_types.h", "src/platform/windows/input_gamepad.cpp"):
             if (ROOT / rel).exists():
-                text += '\n' + (ROOT / rel).read_text()
+                text += "\n" + (ROOT / rel).read_text()
     return text
 
 
 def block(text, start):
-    pos = text.index('{', start)
+    pos = text.index("{", start)
     depth = 1
     end = pos + 1
     while depth:
-        depth += (text[end] == '{') - (text[end] == '}')
+        depth += (text[end] == "{") - (text[end] == "}")
         end += 1
     return text[start:end]
 
 
-common = read('src/platform/common.h')
-types = common[common.index('  enum class gamepad_feedback_e'):common.index('  using feedback_queue_t')]
-helper_names = ['inline unsigned steam_haptic_stop_key', '  inline unsigned gamepad_feedback_state_key',
-                '  inline bool raise_gamepad_feedback(']
-if 'raise_gamepad_feedback_deduped' in common:
-    helper_names += ['  inline bool gamepad_feedback_same_value', '  inline bool raise_gamepad_feedback_deduped']
-helpers = '\n'.join(block(common, common.index(n)) for n in helper_names)
+common = read("src/platform/common.h")
+types = common[common.index("  enum class gamepad_feedback_e") : common.index("  using feedback_queue_t")]
+helper_names = [
+    "inline unsigned steam_haptic_stop_key",
+    "  inline unsigned gamepad_feedback_state_key",
+    "  inline bool raise_gamepad_feedback(",
+]
+if "raise_gamepad_feedback_deduped" in common:
+    helper_names += ["  inline bool gamepad_feedback_same_value", "  inline bool raise_gamepad_feedback_deduped"]
+helpers = "\n".join(block(common, common.index(n)) for n in helper_names)
 
-vigem = read('src/platform/windows/input.cpp')
-vigem_rumble = block(vigem, vigem.index('    void rumble(target_t::pointer target, std::uint8_t largeMotor, std::uint8_t smallMotor) {'))
-vigem_led = block(vigem, vigem.index('    void set_rgb_led(target_t::pointer target, std::uint8_t r, std::uint8_t g, std::uint8_t b) {'))
+vigem = read("src/platform/windows/input.cpp")
+vigem_rumble = block(
+    vigem, vigem.index("    void rumble(target_t::pointer target, std::uint8_t largeMotor, std::uint8_t smallMotor) {")
+)
+vigem_led = block(
+    vigem,
+    vigem.index("    void set_rgb_led(target_t::pointer target, std::uint8_t r, std::uint8_t g, std::uint8_t b) {"),
+)
 
-inputtino = read('src/platform/linux/input/inputtino_gamepad.cpp')
-rumble_start = inputtino.index('    auto on_rumble_fn = [')
-inputtino_rumble = inputtino[rumble_start:inputtino.index('};', rumble_start) + 2]
-led_start = inputtino.index('(*ds5).set_on_led(') + len('(*ds5).set_on_led(')
-inputtino_led = 'auto on_led_fn = ' + inputtino[led_start:inputtino.index('});', led_start) + 1] + ';'
+inputtino = read("src/platform/linux/input/inputtino_gamepad.cpp")
+rumble_start = inputtino.index("    auto on_rumble_fn = [")
+inputtino_rumble = inputtino[rumble_start : inputtino.index("};", rumble_start) + 2]
+led_start = inputtino.index("(*ds5).set_on_led(") + len("(*ds5).set_on_led(")
+inputtino_led = "auto on_led_fn = " + inputtino[led_start : inputtino.index("});", led_start) + 1] + ";"
 
-policy = read('src/platform/windows/vhf_gamepad_policy.h')
-outcome = block(policy, policy.index('  enum class rumble_poll_outcome_e')) + ';'
-observation = block(policy, policy.index('  struct rumble_poll_observation_t')) + ';'
-dispatch = block(policy, policy.index('  template<class Queue, class MakeRumble'))
-legacy_dispatch = 'Admit' not in dispatch
+policy = read("src/platform/windows/vhf_gamepad_policy.h")
+outcome = block(policy, policy.index("  enum class rumble_poll_outcome_e")) + ";"
+observation = block(policy, policy.index("  struct rumble_poll_observation_t")) + ";"
+dispatch = block(policy, policy.index("  template<class Queue, class MakeRumble"))
+legacy_dispatch = "Admit" not in dispatch
 
-code = r'''
+code = r"""
 #include <algorithm>
 #include <array>
 #include <atomic>
@@ -221,25 +230,38 @@ int main() {
     std::cout << checks << " checks, " << failures << " failures\n";
     return failures != 0;
 }
-'''
-same_value_shim = r'''
+"""
+same_value_shim = r"""
 inline bool gamepad_feedback_same_value_or_equal(const gamepad_feedback_msg_t& a, const gamepad_feedback_msg_t& b) {
     return a.type == b.type && a.id == b.id && a.data.rumble.lowfreq == b.data.rumble.lowfreq && a.data.rumble.highfreq == b.data.rumble.highfreq;
 }
-'''
-code = (code.replace('@TYPES@', types).replace('@HELPERS@', helpers + same_value_shim)
-        .replace('@OUTCOME@', outcome).replace('@OBSERVATION@', observation).replace('@DISPATCH@', dispatch)
-        .replace('@VIGEM_RUMBLE@', vigem_rumble).replace('@VIGEM_LED@', vigem_led)
-        .replace('@INPUTTINO_RUMBLE@', inputtino_rumble).replace('@INPUTTINO_LED@', inputtino_led))
+"""
+code = (
+    code.replace("@TYPES@", types)
+    .replace("@HELPERS@", helpers + same_value_shim)
+    .replace("@OUTCOME@", outcome)
+    .replace("@OBSERVATION@", observation)
+    .replace("@DISPATCH@", dispatch)
+    .replace("@VIGEM_RUMBLE@", vigem_rumble)
+    .replace("@VIGEM_LED@", vigem_led)
+    .replace("@INPUTTINO_RUMBLE@", inputtino_rumble)
+    .replace("@INPUTTINO_LED@", inputtino_led)
+)
 
-with tempfile.TemporaryDirectory(prefix='legacy-feedback-') as directory:
+with tempfile.TemporaryDirectory(prefix="legacy-feedback-") as directory:
     work = Path(directory)
-    (work / 'thread_safe_test.h').write_text(read('src/thread_safe.h'))
-    (work / 'test.cpp').write_text(code)
-    args = ['g++', '-std=c++20', '-fsanitize=address,undefined', '-g', '-I' + str(ROOT / 'src'),
-            '-DLEGACY_DISPATCH=' + ('1' if legacy_dispatch else '0'),
-            '-DHAVE_DEDUPED=' + ('1' if 'raise_gamepad_feedback_deduped' in common else '0')]
-    if os.getenv('AUDIT_JSON_INCLUDE'):
-        args += ['-I' + os.environ['AUDIT_JSON_INCLUDE']]
-    subprocess.run(args + [str(work / 'test.cpp'), '-pthread', '-o', str(work / 'test')], check=True)
-    raise SystemExit(subprocess.run([str(work / 'test')]).returncode)
+    (work / "thread_safe_test.h").write_text(read("src/thread_safe.h"))
+    (work / "test.cpp").write_text(code)
+    args = [
+        "g++",
+        "-std=c++20",
+        "-fsanitize=address,undefined",
+        "-g",
+        "-I" + str(ROOT / "src"),
+        "-DLEGACY_DISPATCH=" + ("1" if legacy_dispatch else "0"),
+        "-DHAVE_DEDUPED=" + ("1" if "raise_gamepad_feedback_deduped" in common else "0"),
+    ]
+    if os.getenv("AUDIT_JSON_INCLUDE"):
+        args += ["-I" + os.environ["AUDIT_JSON_INCLUDE"]]
+    subprocess.run(args + [str(work / "test.cpp"), "-pthread", "-o", str(work / "test")], check=True)
+    raise SystemExit(subprocess.run([str(work / "test")]).returncode)

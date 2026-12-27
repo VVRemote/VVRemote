@@ -21,5 +21,5 @@ namespace vibe::host_daemon {
     // BGRA input uses all 256 levels. YUV uses the video range.
     return ctx && sws_setColorspaceDetails(ctx, matrix, 1, matrix, 0, 0, 1 << 16, 1 << 16) >= 0;
   }
-}
+}  // namespace vibe::host_daemon
 #endif

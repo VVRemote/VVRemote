@@ -2,19 +2,21 @@
 //! `L2` (`vv-remote`) to `L4` (`Vibepollo` Host Service):
 //! - Windows: `\\.\pipe\vibepollo_local_ctrl_s<sid>`
 //! - macOS / Linux: `$XDG_RUNTIME_DIR/vibepollo/ctrl.sock` (verifying owner `uid == geteuid()` and `0600` mode).
+//!
 //! Zero localhost HTTP/TCP ports are ever opened or dialed.
 
-use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Mutex;
+use std::sync::atomic::{AtomicU64, Ordering};
 
 use serde::{Deserialize, Serialize};
-use serde_json::{json, Value};
+use serde_json::{Value, json};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 
 use crate::ssot_constants::{
-    DEFAULT_EASYTIER_BOOTSTRAP_PEER, DEFAULT_EASYTIER_LISTENER_PORT, DEFAULT_VDD_DISCONNECT_GRACE_SEC,
-    DEFAULT_VSP_QUIC_PORT, EASYTIER_LISTENER_PORT_MAX, LOCAL_IPC_MAX_FRAME_BYTES, VDD_GRACE_MAX_SEC,
-    VSP_PERM_ALL_DEFAULT, VSP_PORT_MIN, VSP_QUIC_PORT_MAX,
+    DEFAULT_EASYTIER_BOOTSTRAP_PEER, DEFAULT_EASYTIER_LISTENER_PORT,
+    DEFAULT_VDD_DISCONNECT_GRACE_SEC, DEFAULT_VSP_QUIC_PORT, EASYTIER_LISTENER_PORT_MAX,
+    LOCAL_IPC_MAX_FRAME_BYTES, VDD_GRACE_MAX_SEC, VSP_PERM_ALL_DEFAULT, VSP_PORT_MIN,
+    VSP_QUIC_PORT_MAX,
 };
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -48,7 +50,10 @@ pub fn default_local_ipc_endpoint_path() -> String {
         let mut session_id: u32 = 0;
         unsafe {
             let pid = windows_sys::Win32::System::Threading::GetCurrentProcessId();
-            let _ = windows_sys::Win32::System::RemoteDesktop::ProcessIdToSessionId(pid, &mut session_id);
+            let _ = windows_sys::Win32::System::RemoteDesktop::ProcessIdToSessionId(
+                pid,
+                &mut session_id,
+            );
         }
         format!(r"\\.\pipe\vibepollo_local_ctrl_s{session_id}")
     }
@@ -71,7 +76,10 @@ pub fn default_local_ipc_endpoint_path() -> String {
 
 pub fn encode_ipc_frame(payload_json: &[u8]) -> Result<Vec<u8>, String> {
     if payload_json.len() < 2 || payload_json.len() > LOCAL_IPC_MAX_FRAME_BYTES as usize {
-        return Err(format!("IPC frame length {} out of bounds", payload_json.len()));
+        return Err(format!(
+            "IPC frame length {} out of bounds",
+            payload_json.len()
+        ));
     }
     let len_le = (payload_json.len() as u32).to_le_bytes();
     let mut frame = Vec::with_capacity(4 + payload_json.len());
@@ -193,17 +201,15 @@ impl Default for OfflineHostShadowState {
                 "realtime_stats_enabled": true
             }),
             clients: Vec::new(),
-            apps: vec![
-                json!({
-                    "id": "desktop-main",
-                    "name": crate::ui_language::desktop_capture(),
-                    "cmd": "",
-                    "working_dir": "",
-                    "image_path": "desktop",
-                    "allow_virtual_display": true,
-                    "force_hdr10": false
-                }),
-            ],
+            apps: vec![json!({
+                "id": "desktop-main",
+                "name": crate::ui_language::desktop_capture(),
+                "cmd": "",
+                "working_dir": "",
+                "image_path": "desktop",
+                "allow_virtual_display": true,
+                "force_hdr10": false
+            })],
         }
     }
 }
@@ -236,7 +242,10 @@ impl HostIpcClient {
         );
         RuntimeSnapshot {
             status,
-            clients: clients.get_mut("clients").map(Value::take).unwrap_or_else(|| json!([])),
+            clients: clients
+                .get_mut("clients")
+                .map(Value::take)
+                .unwrap_or_else(|| json!([])),
             diagnostics,
             telemetry,
         }
@@ -277,7 +286,8 @@ impl HostIpcClient {
         #[cfg(unix)]
         {
             use std::os::unix::fs::MetadataExt;
-            let meta = tokio::fs::symlink_metadata(&self.endpoint_path).await
+            let meta = tokio::fs::symlink_metadata(&self.endpoint_path)
+                .await
                 .map_err(|e| format!("IPC socket unavailable: {e}"))?;
             if meta.file_type().is_symlink() {
                 return Err("IPC socket path is a symlink — refusing connection".to_string());
@@ -296,20 +306,32 @@ impl HostIpcClient {
             if stream.peer_cred().map_err(|e| e.to_string())?.uid() != my_uid {
                 return Err("IPC peer UID mismatch — refusing connection".to_string());
             }
-            stream.write_all(&out_frame).await.map_err(|e| e.to_string())?;
+            stream
+                .write_all(&out_frame)
+                .await
+                .map_err(|e| e.to_string())?;
             let mut hdr = [0u8; 4];
-            stream.read_exact(&mut hdr).await.map_err(|e| e.to_string())?;
+            stream
+                .read_exact(&mut hdr)
+                .await
+                .map_err(|e| e.to_string())?;
             let resp_len = u32::from_le_bytes(hdr) as usize;
             if !(2..=LOCAL_IPC_MAX_FRAME_BYTES as usize).contains(&resp_len) {
                 return Err(format!("Invalid IPC response length {resp_len}"));
             }
             let mut buf = vec![0u8; resp_len];
-            stream.read_exact(&mut buf).await.map_err(|e| e.to_string())?;
+            stream
+                .read_exact(&mut buf)
+                .await
+                .map_err(|e| e.to_string())?;
             let mut parsed: Value = serde_json::from_slice(&buf).map_err(|e| e.to_string())?;
             if let Some(err) = parsed.get("error") {
                 return Err(err.to_string());
             }
-            Ok(parsed.get_mut("result").map(Value::take).unwrap_or(Value::Null))
+            Ok(parsed
+                .get_mut("result")
+                .map(Value::take)
+                .unwrap_or(Value::Null))
         }
 
         #[cfg(windows)]
@@ -322,9 +344,7 @@ impl HostIpcClient {
                         .open(&self.endpoint_path)
                     {
                         Ok(p) => break p,
-                        Err(e)
-                            if e.raw_os_error() == Some(ERROR_PIPE_BUSY_CODE) && attempt < 6 =>
-                        {
+                        Err(e) if e.raw_os_error() == Some(ERROR_PIPE_BUSY_CODE) && attempt < 6 => {
                             attempt += 1;
                             tokio::time::sleep(std::time::Duration::from_millis(12)).await;
                         }
@@ -332,7 +352,9 @@ impl HostIpcClient {
                     }
                 }
             };
-            pipe.write_all(&out_frame).await.map_err(|e| e.to_string())?;
+            pipe.write_all(&out_frame)
+                .await
+                .map_err(|e| e.to_string())?;
             let mut hdr = [0u8; 4];
             pipe.read_exact(&mut hdr).await.map_err(|e| e.to_string())?;
             let resp_len = u32::from_le_bytes(hdr) as usize;
@@ -345,7 +367,10 @@ impl HostIpcClient {
             if let Some(err) = parsed.get("error") {
                 return Err(err.to_string());
             }
-            Ok(parsed.get_mut("result").map(Value::take).unwrap_or(Value::Null))
+            Ok(parsed
+                .get_mut("result")
+                .map(Value::take)
+                .unwrap_or(Value::Null))
         }
     }
 
@@ -398,13 +423,25 @@ impl HostIpcClient {
                         dst.insert(k.clone(), v.clone());
                     }
                     if let Some(p) = dst.get("vsp_quic_port").and_then(Value::as_i64) {
-                        dst.insert("vsp_quic_port".into(), json!(p.clamp(VSP_PORT_MIN as i64, VSP_QUIC_PORT_MAX as i64)));
+                        dst.insert(
+                            "vsp_quic_port".into(),
+                            json!(p.clamp(VSP_PORT_MIN as i64, VSP_QUIC_PORT_MAX as i64)),
+                        );
                     }
                     if let Some(p) = dst.get("easytier_listener_port").and_then(Value::as_i64) {
-                        dst.insert("easytier_listener_port".into(), json!(p.clamp(VSP_PORT_MIN as i64, EASYTIER_LISTENER_PORT_MAX as i64)));
+                        dst.insert(
+                            "easytier_listener_port".into(),
+                            json!(p.clamp(VSP_PORT_MIN as i64, EASYTIER_LISTENER_PORT_MAX as i64)),
+                        );
                     }
-                    if let Some(g) = dst.get("vsp_vdd_disconnect_grace_sec").and_then(Value::as_i64) {
-                        dst.insert("vsp_vdd_disconnect_grace_sec".into(), json!(g.clamp(0, VDD_GRACE_MAX_SEC as i64)));
+                    if let Some(g) = dst
+                        .get("vsp_vdd_disconnect_grace_sec")
+                        .and_then(Value::as_i64)
+                    {
+                        dst.insert(
+                            "vsp_vdd_disconnect_grace_sec".into(),
+                            json!(g.clamp(0, VDD_GRACE_MAX_SEC as i64)),
+                        );
                     }
                 }
                 st.config.clone()
@@ -422,9 +459,16 @@ impl HostIpcClient {
             }),
             "host.list_clients" => json!({ "clients": st.clients }),
             "host.update_client_permissions" => {
-                let fp = params.get("ed25519_pubkey_hex").and_then(Value::as_str).unwrap_or("");
-                let mask = params.get("permissions_mask").and_then(Value::as_u64)
-                    .map_or(VSP_PERM_ALL_DEFAULT, |raw| raw as u32 & VSP_PERM_ALL_DEFAULT);
+                let fp = params
+                    .get("ed25519_pubkey_hex")
+                    .and_then(Value::as_str)
+                    .unwrap_or("");
+                let mask = params
+                    .get("permissions_mask")
+                    .and_then(Value::as_u64)
+                    .map_or(VSP_PERM_ALL_DEFAULT, |raw| {
+                        raw as u32 & VSP_PERM_ALL_DEFAULT
+                    });
                 let mut found = false;
                 for c in &mut st.clients {
                     if c.get("ed25519_pubkey_hex").and_then(Value::as_str) == Some(fp) {
@@ -444,8 +488,12 @@ impl HostIpcClient {
                 json!({ "updated": true, "permissions_mask": mask })
             }
             "host.revoke_client" => {
-                let fp = params.get("ed25519_pubkey_hex").and_then(Value::as_str).unwrap_or("");
-                st.clients.retain(|c| c.get("ed25519_pubkey_hex").and_then(Value::as_str) != Some(fp));
+                let fp = params
+                    .get("ed25519_pubkey_hex")
+                    .and_then(Value::as_str)
+                    .unwrap_or("");
+                st.clients
+                    .retain(|c| c.get("ed25519_pubkey_hex").and_then(Value::as_str) != Some(fp));
                 json!({ "revoked": true })
             }
             "host.kick_session" => {
@@ -454,17 +502,28 @@ impl HostIpcClient {
                 json!({ "kicked": true })
             }
             "host.set_pause_input" => {
-                st.input_paused = params.get("paused").and_then(Value::as_bool).unwrap_or(false);
+                st.input_paused = params
+                    .get("paused")
+                    .and_then(Value::as_bool)
+                    .unwrap_or(false);
                 json!({ "paused": st.input_paused })
             }
             "host.set_privacy_curtain" => {
-                st.privacy_curtain_active = params.get("enabled").and_then(Value::as_bool).unwrap_or(false);
+                st.privacy_curtain_active = params
+                    .get("enabled")
+                    .and_then(Value::as_bool)
+                    .unwrap_or(false);
                 st.config["vsp_privacy_curtain_enabled"] = Value::Bool(st.privacy_curtain_active);
                 json!({ "enabled": st.privacy_curtain_active })
             }
             "host.list_apps" => json!({ "apps": st.apps }),
             "host.save_app" => {
-                let id = params.get("id").and_then(Value::as_str).filter(|s| !s.is_empty()).unwrap_or("custom-app").to_string();
+                let id = params
+                    .get("id")
+                    .and_then(Value::as_str)
+                    .filter(|s| !s.is_empty())
+                    .unwrap_or("custom-app")
+                    .to_string();
                 let entry = json!({
                     "id": id,
                     "name": params.get("name").and_then(Value::as_str).unwrap_or("Custom App"),
@@ -474,7 +533,9 @@ impl HostIpcClient {
                     "allow_virtual_display": params.get("allow_virtual_display").and_then(Value::as_bool).unwrap_or(true),
                     "force_hdr10": params.get("force_hdr10").and_then(Value::as_bool).unwrap_or(false),
                 });
-                if let Some(existing) = st.apps.iter_mut().find(|a| a.get("id").and_then(Value::as_str) == Some(entry["id"].as_str().unwrap())) {
+                if let Some(existing) = st.apps.iter_mut().find(|a| {
+                    a.get("id").and_then(Value::as_str) == Some(entry["id"].as_str().unwrap())
+                }) {
                     *existing = entry.clone();
                 } else {
                     st.apps.push(entry.clone());
@@ -483,7 +544,8 @@ impl HostIpcClient {
             }
             "host.delete_app" => {
                 let id = params.get("id").and_then(Value::as_str).unwrap_or("");
-                st.apps.retain(|a| a.get("id").and_then(Value::as_str) != Some(id));
+                st.apps
+                    .retain(|a| a.get("id").and_then(Value::as_str) != Some(id));
                 json!({ "deleted": true })
             }
             "host.get_telemetry" => json!({

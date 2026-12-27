@@ -317,7 +317,13 @@ async fn lan_patch_offer_accept_relay_fallback_and_restart() {
         .relay_breaker
         .update_link_class(TransportLinkClass::PunchedP2p);
     assert_eq!(state.patch_limit(id), 0);
-    assert!(!state.can_finish_patch(&owner, id, epoch, Instant::now() + Duration::from_secs(1), 128));
+    assert!(!state.can_finish_patch(
+        &owner,
+        id,
+        epoch,
+        Instant::now() + Duration::from_secs(1),
+        128
+    ));
     state
         .relay_breaker
         .update_link_class(TransportLinkClass::MeteredRelay { ceiling_kbps: None });
@@ -508,7 +514,10 @@ async fn p2p_updates_wait_for_quality_and_stop_when_the_overlay_relays() {
     // Keeping the format negotiated for a future upgrade is not permission
     // to send or finish an in-flight update over this relay.
     assert!(crate::server_patch::negotiate(
-        state, &owner.conn, req.client_media_catalog.as_ref(), opt::PATCH_MODES
+        state,
+        &owner.conn,
+        req.client_media_catalog.as_ref(),
+        opt::PATCH_MODES
     ));
     assert!(!state.can_finish_patch(&owner, id, epoch, deadline(), data.len()));
     assert_eq!(state.patch_limit(id), 0);

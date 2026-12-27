@@ -7,6 +7,7 @@ barrier between the loop's readiness check and its dequeue so another thread's
 retirement can land exactly there. No Windows driver is loaded. --baseline
 compiles HEAD; AUDIT_JSON_INCLUDE locates nlohmann/json.
 """
+
 import os
 from pathlib import Path
 import subprocess
@@ -17,28 +18,29 @@ ROOT = Path(__file__).resolve().parents[2]
 
 
 def read(name):
-    if '--baseline' in sys.argv:
-        return subprocess.check_output(['git', 'show', 'HEAD:' + name], cwd=ROOT, text=True)
+    if "--baseline" in sys.argv:
+        return subprocess.check_output(["git", "show", "HEAD:" + name], cwd=ROOT, text=True)
     return (ROOT / name).read_text()
 
 
 def function(source, signature):
     start = source.index(signature)
-    end = source.index('{', start)
+    end = source.index("{", start)
     depth = 1
     while depth:
         end += 1
-        depth += (source[end] == '{') - (source[end] == '}')
-    return source[start:end + 1]
+        depth += (source[end] == "{") - (source[end] == "}")
+    return source[start : end + 1]
 
 
-stream = read('src/stream.cpp')
-drain_start = stream.index('            auto &feedback_queue = session->control.feedback_queue;')
-drain = stream[drain_start:stream.index('            auto &hdr_queue', drain_start)].rstrip()
-retire = function(read('src/platform/windows/vhf_gamepad.cpp'), '  void vhf_gamepad_t::free(')
-common = read('src/platform/common.h')
-types = common[common.index('  enum class gamepad_feedback_e'):common.index('  using feedback_queue_t')]
-code = r'''
+stream = read("src/stream.cpp")
+drain_start = stream.index("            auto &feedback_queue = session->control.feedback_queue;")
+drain = stream[drain_start : stream.index("            auto &hdr_queue", drain_start)].rstrip()
+retire = function(read("src/platform/windows/vhf_gamepad.cpp"), "  void vhf_gamepad_t::free(")
+common = read("src/platform/common.h")
+types = common[common.index("  enum class gamepad_feedback_e") : common.index("  using feedback_queue_t")]
+code = (
+    r"""
 #include <array>
 #include <atomic>
 #include <chrono>
@@ -227,18 +229,26 @@ int main() {
     }
     return failures != 0;
 }
-'''.replace('@TYPES@', types).replace('@RETIRE@', retire).replace('@DRAIN@', drain)
+""".replace("@TYPES@", types)
+    .replace("@RETIRE@", retire)
+    .replace("@DRAIN@", drain)
+)
 
-with tempfile.TemporaryDirectory(prefix='vhf-drain-') as directory:
+with tempfile.TemporaryDirectory(prefix="vhf-drain-") as directory:
     work = Path(directory)
-    queue_source = read('src/thread_safe.h')
-    (work / 'thread_safe_test.h').write_text(queue_source)
-    (work / 'test.cpp').write_text(code)
-    args = ['g++', '-std=c++20', '-g', '-iquote' + str(ROOT / 'src'),
-            '-DQUEUE_HAS_TRY_POP=' + ('1' if 'try_pop()' in queue_source else '0')]
-    if os.name != 'nt':
-        args += ['-fsanitize=address,undefined']
-    if os.getenv('AUDIT_JSON_INCLUDE'):
-        args += ['-I' + os.environ['AUDIT_JSON_INCLUDE']]
-    subprocess.run(args + [str(work / 'test.cpp'), '-pthread', '-o', str(work / 'test')], check=True)
-    raise SystemExit(subprocess.run([str(work / 'test')]).returncode)
+    queue_source = read("src/thread_safe.h")
+    (work / "thread_safe_test.h").write_text(queue_source)
+    (work / "test.cpp").write_text(code)
+    args = [
+        "g++",
+        "-std=c++20",
+        "-g",
+        "-iquote" + str(ROOT / "src"),
+        "-DQUEUE_HAS_TRY_POP=" + ("1" if "try_pop()" in queue_source else "0"),
+    ]
+    if os.name != "nt":
+        args += ["-fsanitize=address,undefined"]
+    if os.getenv("AUDIT_JSON_INCLUDE"):
+        args += ["-I" + os.environ["AUDIT_JSON_INCLUDE"]]
+    subprocess.run(args + [str(work / "test.cpp"), "-pthread", "-o", str(work / "test")], check=True)
+    raise SystemExit(subprocess.run([str(work / "test")]).returncode)

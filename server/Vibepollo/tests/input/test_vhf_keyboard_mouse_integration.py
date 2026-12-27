@@ -4,27 +4,28 @@
 The event handlers and connection/submit methods are copied from production,
 not reimplemented. No Windows driver or input is installed or injected.
 """
+
 from pathlib import Path
 import subprocess
 import tempfile
 
 ROOT = Path(__file__).resolve().parents[2]
-input_source = (ROOT / 'src/platform/windows/input.cpp').read_text(encoding='utf-8')
-vhf_source = (ROOT / 'src/platform/windows/vhf_gamepad.cpp').read_text(encoding='utf-8')
+input_source = (ROOT / "src/platform/windows/input.cpp").read_text(encoding="utf-8")
+vhf_source = (ROOT / "src/platform/windows/vhf_gamepad.cpp").read_text(encoding="utf-8")
 
 
 def block(text, marker):
     start = text.index(marker)
-    brace = text.index('{', start)
+    brace = text.index("{", start)
     depth = 1
     end = brace + 1
     while depth:
-        depth += (text[end] == '{') - (text[end] == '}')
+        depth += (text[end] == "{") - (text[end] == "}")
         end += 1
     return text[start:end]
 
 
-PREFIX = r'''
+PREFIX = r"""
 #include "src/platform/windows/vhf_keyboard_mouse_policy.h"
 #include "src/platform/windows/win32_input_builder.h"
 #include <algorithm>
@@ -174,9 +175,9 @@ namespace platf {
   using input_t=std::shared_ptr<input_raw_t>;
   struct touch_port_t {int offset_x,offset_y,width,height;};
   constexpr touch_port_t target_touch_port{0,0,65535,65535};
-'''
+"""
 
-TEST = r'''
+TEST = r"""
 }
 int main() {
   using namespace platf;
@@ -450,44 +451,53 @@ int main() {
   assert(boundary.events[4].value==0x48 && boundary.events[4].pressed==1 && boundary.events[5].value==0x48 && boundary.events[5].pressed==0);
   assert(boundary.events[6].value==0x4c && boundary.events[6].pressed==1 && boundary.events[7].value==0x4c && boundary.events[7].pressed==0);
 }
-'''
+"""
 
 
 def main():
-    submit = block(vhf_source, 'template<class Request>\n    bool submit_keyboard_mouse_locked(')
-    prefix = PREFIX.replace('SUBMIT_METHOD', submit)
-    prefix = prefix.replace('MOUSE_SETTLE_METHOD', block(vhf_source, 'bool settle_keyboard_mouse_locked('))
-    vhf_methods = '\n'.join(block(vhf_source, marker) for marker in (
-        'bool vhf_gamepad_t::open_keyboard_mouse()',
-        'bool vhf_gamepad_t::keyboard_mouse_fallback_safe()',
-        'bool vhf_gamepad_t::keyboard_mouse_fallback(',
-        'void vhf_gamepad_t::keyboard_mouse_key(',
-        'bool vhf_gamepad_t::keyboard_mouse_consumer_supported() const',
-        'void vhf_gamepad_t::keyboard_mouse_consumer(',
-        'void vhf_gamepad_t::keyboard_mouse_button(',
-        'void vhf_gamepad_t::keyboard_mouse_relative(',
-        'bool vhf_gamepad_t::keyboard_mouse_absolute(',
-    ))
-    input_methods = '\n'.join(block(input_source, marker) for marker in (
-        'input_t input()',
-        'static bool use_vhf_keyboard_mouse(',
-        'void abs_mouse(',
-        'void move_mouse(',
-        'void button_mouse(',
-        'void scroll(',
-        'void hscroll(',
-        'bool keyboard_uses_native_repeat(',
-        'void keyboard_update(',
-        'void unicode(',
-    ))
-    with tempfile.TemporaryDirectory(prefix='vhf-host-routing-') as directory:
-        source = Path(directory) / 'test.cpp'
-        program = Path(directory) / 'test'
-        source.write_text(prefix + vhf_methods + input_methods + TEST, encoding='utf-8')
-        subprocess.run(['g++', '-std=c++20', '-Wall', '-Wextra', '-pthread', '-I', str(ROOT), str(source), '-o', str(program)], check=True)
+    submit = block(vhf_source, "template<class Request>\n    bool submit_keyboard_mouse_locked(")
+    prefix = PREFIX.replace("SUBMIT_METHOD", submit)
+    prefix = prefix.replace("MOUSE_SETTLE_METHOD", block(vhf_source, "bool settle_keyboard_mouse_locked("))
+    vhf_methods = "\n".join(
+        block(vhf_source, marker)
+        for marker in (
+            "bool vhf_gamepad_t::open_keyboard_mouse()",
+            "bool vhf_gamepad_t::keyboard_mouse_fallback_safe()",
+            "bool vhf_gamepad_t::keyboard_mouse_fallback(",
+            "void vhf_gamepad_t::keyboard_mouse_key(",
+            "bool vhf_gamepad_t::keyboard_mouse_consumer_supported() const",
+            "void vhf_gamepad_t::keyboard_mouse_consumer(",
+            "void vhf_gamepad_t::keyboard_mouse_button(",
+            "void vhf_gamepad_t::keyboard_mouse_relative(",
+            "bool vhf_gamepad_t::keyboard_mouse_absolute(",
+        )
+    )
+    input_methods = "\n".join(
+        block(input_source, marker)
+        for marker in (
+            "input_t input()",
+            "static bool use_vhf_keyboard_mouse(",
+            "void abs_mouse(",
+            "void move_mouse(",
+            "void button_mouse(",
+            "void scroll(",
+            "void hscroll(",
+            "bool keyboard_uses_native_repeat(",
+            "void keyboard_update(",
+            "void unicode(",
+        )
+    )
+    with tempfile.TemporaryDirectory(prefix="vhf-host-routing-") as directory:
+        source = Path(directory) / "test.cpp"
+        program = Path(directory) / "test"
+        source.write_text(prefix + vhf_methods + input_methods + TEST, encoding="utf-8")
+        subprocess.run(
+            ["g++", "-std=c++20", "-Wall", "-Wextra", "-pthread", "-I", str(ROOT), str(source), "-o", str(program)],
+            check=True,
+        )
         subprocess.run([str(program)], check=True)
-    print('VHF keyboard/mouse production routing tests passed')
+    print("VHF keyboard/mouse production routing tests passed")
 
 
-if __name__ == '__main__':
+if __name__ == "__main__":
     main()

@@ -21,13 +21,13 @@
 #include <vector>
 
 // platform includes
-#include <WinSock2.h>
 #include <Audioclient.h>
 #include <avrt.h>
 #include <mmdeviceapi.h>
 #include <newdev.h>
 #include <roapi.h>
 #include <synchapi.h>
+#include <WinSock2.h>
 
 // local includes
 #include "audio_continuous_buffer.h"
@@ -478,8 +478,13 @@ namespace platf::audio {
       }
     }
 
-    ULONG STDMETHODCALLTYPE AddRef() { return 1; }
-    ULONG STDMETHODCALLTYPE Release() { return 1; }
+    ULONG STDMETHODCALLTYPE AddRef() {
+      return 1;
+    }
+
+    ULONG STDMETHODCALLTYPE Release() {
+      return 1;
+    }
 
     HRESULT STDMETHODCALLTYPE QueryInterface(REFIID riid, VOID **ppvInterface) {
       if (IID_IUnknown == riid) {
@@ -496,9 +501,17 @@ namespace platf::audio {
       }
     }
 
-    HRESULT STDMETHODCALLTYPE OnDefaultDeviceChanged(EDataFlow, ERole, LPCWSTR) { return S_OK; }
-    HRESULT STDMETHODCALLTYPE OnDeviceRemoved(LPCWSTR) { return S_OK; }
-    HRESULT STDMETHODCALLTYPE OnPropertyValueChanged(LPCWSTR, const PROPERTYKEY) { return S_OK; }
+    HRESULT STDMETHODCALLTYPE OnDefaultDeviceChanged(EDataFlow, ERole, LPCWSTR) {
+      return S_OK;
+    }
+
+    HRESULT STDMETHODCALLTYPE OnDeviceRemoved(LPCWSTR) {
+      return S_OK;
+    }
+
+    HRESULT STDMETHODCALLTYPE OnPropertyValueChanged(LPCWSTR, const PROPERTYKEY) {
+      return S_OK;
+    }
 
     HRESULT STDMETHODCALLTYPE OnDeviceAdded(LPCWSTR pwstrDeviceId) {
       if (arrival_event && !is_ignored(pwstrDeviceId)) {
@@ -897,9 +910,7 @@ namespace platf::audio {
         if (continuous_buffer) {
           auto valid = !(buffer_flags & AUDCLNT_BUFFERFLAGS_TIMESTAMP_ERROR) &&
                        packet_qpc <= static_cast<UINT64>(INT64_MAX) &&
-                       continuous_buffer->put(static_cast<std::int64_t>(packet_qpc), device_position, block_aligned.audio_sample_size,
-                                              sample_aligned.samples, buffer_flags & AUDCLNT_BUFFERFLAGS_SILENT,
-                                              buffer_flags & AUDCLNT_BUFFERFLAGS_DATA_DISCONTINUITY);
+                       continuous_buffer->put(static_cast<std::int64_t>(packet_qpc), device_position, block_aligned.audio_sample_size, sample_aligned.samples, buffer_flags & AUDCLNT_BUFFERFLAGS_SILENT, buffer_flags & AUDCLNT_BUFFERFLAGS_DATA_DISCONTINUITY);
           audio_capture->ReleaseBuffer(block_aligned.audio_sample_size);
           if (!valid && !timestamp_warning_logged) {
             // An uncertain timestamp is not endpoint invalidation. Keep the
@@ -965,25 +976,36 @@ namespace platf::audio {
 
   class audio_control_t: public ::platf::audio_control_t {
   public:
-    audio_control_t(): roles_ {role_registry(), {
-      [this] { return current_default_device_ids(); },
-      [this](ERole role, const std::wstring &id) { return static_cast<long>(policy->SetDefaultEndpoint(id.c_str(), role)); },
-      [this](const std::wstring &id) -> std::optional<std::wstring> {
-        const auto matches = preferred_device_match_list(id);
-        if (!matches) return std::nullopt;
-        const auto endpoint = find_device_id(*matches);
-        return endpoint ? std::make_optional(endpoint->second) : std::nullopt;
-      },
-      [](std::jthread worker) { retire_pending_restore_task(std::move(worker)); },
-      [](const std::wstring &steam, pending_role_restores_t roles, std::uint64_t epoch) {
-        start_pending_role_restore_task(steam, std::move(roles), epoch);
-      },
-      [](std::uint64_t epoch) { clear_pending_preferred_restore_for_assignment(epoch); },
-      [](ERole role, long status) {
-        BOOST_LOG(warning) << "Couldn't assign/restore audio endpoint for role [" << static_cast<int>(role)
-                           << "]: 0x" << util::hex(status).to_string_view();
-      },
-    }} {}
+    audio_control_t():
+        roles_ {role_registry(), {
+                                   [this] {
+                                     return current_default_device_ids();
+                                   },
+                                   [this](ERole role, const std::wstring &id) {
+                                     return static_cast<long>(policy->SetDefaultEndpoint(id.c_str(), role));
+                                   },
+                                   [this](const std::wstring &id) -> std::optional<std::wstring> {
+                                     const auto matches = preferred_device_match_list(id);
+                                     if (!matches) {
+                                       return std::nullopt;
+                                     }
+                                     const auto endpoint = find_device_id(*matches);
+                                     return endpoint ? std::make_optional(endpoint->second) : std::nullopt;
+                                   },
+                                   [](std::jthread worker) {
+                                     retire_pending_restore_task(std::move(worker));
+                                   },
+                                   [](const std::wstring &steam, pending_role_restores_t roles, std::uint64_t epoch) {
+                                     start_pending_role_restore_task(steam, std::move(roles), epoch);
+                                   },
+                                   [](std::uint64_t epoch) {
+                                     clear_pending_preferred_restore_for_assignment(epoch);
+                                   },
+                                   [](ERole role, long status) {
+                                     BOOST_LOG(warning) << "Couldn't assign/restore audio endpoint for role [" << static_cast<int>(role)
+                                                        << "]: 0x" << util::hex(status).to_string_view();
+                                   },
+                                 }} {}
 
     std::optional<sink_t> sink_info() override {
       sink_t sink;
@@ -1178,11 +1200,15 @@ namespace platf::audio {
 
     int set_sink(const std::string &sink) override {
       auto device_id = set_format(sink);
-      if (!device_id) return -1;
+      if (!device_id) {
+        return -1;
+      }
       const auto failure = roles_.assign(*device_id);
       if (roles_.assignment_active() && !failure) {
         std::scoped_lock lock(pending_restore_mutex_ref());
-        if (policy_assignment_epoch_ref() == roles_.assignment_epoch()) assigned_sink = sink;
+        if (policy_assignment_epoch_ref() == roles_.assignment_epoch()) {
+          assigned_sink = sink;
+        }
       }
       return failure;
     }
@@ -1276,7 +1302,9 @@ namespace platf::audio {
     }
 
     static pending_role_restores_t normalize_pending_role_restores(
-      pending_role_restores_t roles, const std::wstring &steam, const role_device_ids_t &current
+      pending_role_restores_t roles,
+      const std::wstring &steam,
+      const role_device_ids_t &current
     ) {
       return role_policy_t::normalize(std::move(roles), steam, current);
     }
@@ -1323,12 +1351,9 @@ namespace platf::audio {
       prop_var_t adapter_friendly_name;
       prop_var_t device_desc;
 
-      append_match_field(match_list, match_field_e::device_friendly_name,
-        SUCCEEDED(prop->GetValue(PKEY_Device_FriendlyName, &device_friendly_name.prop)) ? device_friendly_name.prop.pwszVal : nullptr);
-      append_match_field(match_list, match_field_e::device_description,
-        SUCCEEDED(prop->GetValue(PKEY_Device_DeviceDesc, &device_desc.prop)) ? device_desc.prop.pwszVal : nullptr);
-      append_match_field(match_list, match_field_e::adapter_friendly_name,
-        SUCCEEDED(prop->GetValue(PKEY_DeviceInterface_FriendlyName, &adapter_friendly_name.prop)) ? adapter_friendly_name.prop.pwszVal : nullptr);
+      append_match_field(match_list, match_field_e::device_friendly_name, SUCCEEDED(prop->GetValue(PKEY_Device_FriendlyName, &device_friendly_name.prop)) ? device_friendly_name.prop.pwszVal : nullptr);
+      append_match_field(match_list, match_field_e::device_description, SUCCEEDED(prop->GetValue(PKEY_Device_DeviceDesc, &device_desc.prop)) ? device_desc.prop.pwszVal : nullptr);
+      append_match_field(match_list, match_field_e::adapter_friendly_name, SUCCEEDED(prop->GetValue(PKEY_DeviceInterface_FriendlyName, &adapter_friendly_name.prop)) ? adapter_friendly_name.prop.pwszVal : nullptr);
 
       {
         std::lock_guard lock {preferred_restore_cache_mutex_ref()};
@@ -1566,21 +1591,35 @@ namespace platf::audio {
       return device_id == current_default_id.get();
     }
 
-    static std::mutex &pending_restore_mutex_ref() { return role_registry().mutex; }
+    static std::mutex &pending_restore_mutex_ref() {
+      return role_registry().mutex;
+    }
 
-    static std::jthread &pending_restore_thread_ref() { return role_registry().worker; }
+    static std::jthread &pending_restore_thread_ref() {
+      return role_registry().worker;
+    }
 
     using pending_restore_token_t = std::shared_ptr<std::atomic_bool>;
 
-    static pending_restore_token_t &pending_restore_token_ref() { return role_registry().token; }
+    static pending_restore_token_t &pending_restore_token_ref() {
+      return role_registry().token;
+    }
 
-    static pending_role_restores_t &pending_role_restores_ref() { return role_registry().pending; }
+    static pending_role_restores_t &pending_role_restores_ref() {
+      return role_registry().pending;
+    }
 
-    static std::wstring &pending_restore_steam_device_id_ref() { return role_registry().steam; }
+    static std::wstring &pending_restore_steam_device_id_ref() {
+      return role_registry().steam;
+    }
 
-    static std::uint64_t &policy_assignment_epoch_ref() { return role_registry().epoch; }
+    static std::uint64_t &policy_assignment_epoch_ref() {
+      return role_registry().epoch;
+    }
 
-    static role_device_ids_t &policy_assignment_desired_ids_ref() { return role_registry().desired; }
+    static role_device_ids_t &policy_assignment_desired_ids_ref() {
+      return role_registry().desired;
+    }
 
     static void deactivate_pending_restore_worker_locked() {
       auto &token = pending_restore_token_ref();
@@ -2086,7 +2125,8 @@ namespace platf::audio {
         if (!remember_pending_preferred_restore_for_assignment(
               effective_preferred_id,
               steam_device_id,
-              assignment_epoch)) {
+              assignment_epoch
+            )) {
           return;
         }
 
@@ -2129,10 +2169,10 @@ namespace platf::audio {
     }
 
     enum class reset_result_e {
-      success,       ///< A non-Steam device was set as default
-      no_device,     ///< No non-Steam device is available yet (retriable)
-      inactive,      ///< A superseded background worker must not write
-      fatal,         ///< Unrecoverable failure (do not retry)
+      success,  ///< A non-Steam device was set as default
+      no_device,  ///< No non-Steam device is available yet (retriable)
+      inactive,  ///< A superseded background worker must not write
+      fatal,  ///< Unrecoverable failure (do not retry)
     };
 
     /**
@@ -2543,12 +2583,15 @@ namespace platf::audio {
     }
 
     role_restore_result_e try_restore_pending_role(
-      const pending_role_restore_t &role, const std::stop_token &stop,
-      const pending_restore_token_t &token, std::uint64_t epoch
+      const pending_role_restore_t &role,
+      const std::stop_token &stop,
+      const pending_restore_token_t &token,
+      std::uint64_t epoch
     ) {
       const auto result = roles_.retry(role, stop, token, epoch);
-      if (result == role_restore_result_e::restored)
+      if (result == role_restore_result_e::restored) {
         BOOST_LOG(info) << "Restored captured audio endpoint for role [" << static_cast<int>(role.role) << ']';
+      }
       return result;
     }
 
@@ -2602,7 +2645,8 @@ namespace platf::audio {
               role_restore,
               token,
               assignment_epoch,
-              false)) {
+              false
+            )) {
           return reset_result_e::inactive;
         }
       }
@@ -2669,7 +2713,8 @@ namespace platf::audio {
             if (!update_pending_role_restore_for_worker(
                   role_restore,
                   token,
-                  assignment_epoch)) {
+                  assignment_epoch
+                )) {
               reassert_current_policy_assignment_role(role_restore.role);
               return reset_result_e::inactive;
             }
@@ -2677,7 +2722,8 @@ namespace platf::audio {
             if (!adopt_current_policy_endpoint_for_worker(
                   token,
                   assignment_epoch,
-                  role_restore.role)) {
+                  role_restore.role
+                )) {
               return reset_result_e::inactive;
             }
             role_restore.expected_current_id.clear();
@@ -2696,7 +2742,8 @@ namespace platf::audio {
           if (!update_pending_role_restore_for_worker(
                 role_restore,
                 token,
-                assignment_epoch)) {
+                assignment_epoch
+              )) {
             reassert_current_policy_assignment_role(role_restore.role);
             return reset_result_e::inactive;
           }
@@ -2710,7 +2757,8 @@ namespace platf::audio {
           if (!adopt_current_policy_endpoint_for_worker(
                 token,
                 assignment_epoch,
-                role_restore.role)) {
+                role_restore.role
+              )) {
             return reset_result_e::inactive;
           }
           role_restore.expected_current_id.clear();
@@ -2741,7 +2789,8 @@ namespace platf::audio {
           if (!update_pending_role_restore_for_worker(
                 role_restore,
                 token,
-                assignment_epoch)) {
+                assignment_epoch
+              )) {
             reassert_current_policy_assignment_role(role_restore.role);
             return reset_result_e::inactive;
           }
@@ -2754,7 +2803,8 @@ namespace platf::audio {
         if (!update_pending_role_restore_for_worker(
               role_restore,
               token,
-              assignment_epoch)) {
+              assignment_epoch
+            )) {
           reassert_current_policy_assignment_role(role_restore.role);
           return reset_result_e::inactive;
         }
@@ -2846,7 +2896,8 @@ namespace platf::audio {
               if (!adopt_current_policy_endpoint_for_worker(
                     token,
                     assignment_epoch,
-                    it->role)) {
+                    it->role
+                  )) {
                 return;
               }
               clear_pending_role_restore_for_worker(
@@ -2944,7 +2995,6 @@ namespace platf::audio {
     }
 
   public:
-
     /**
      * @brief Installs the Steam Streaming Speakers driver, if present.
      * @return `true` if installation was successful.

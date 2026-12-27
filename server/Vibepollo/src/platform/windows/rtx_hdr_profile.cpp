@@ -5,11 +5,10 @@
 #include "rtx_hdr_profile.h"
 
 #include "nvapi_driver_settings.h"
-#include "utf_utils.h"
-
 #include "src/config.h"
 #include "src/logging.h"
 #include "src/utility.h"
+#include "utf_utils.h"
 
 #include <algorithm>
 #include <chrono>
@@ -121,9 +120,9 @@ namespace platf::rtx_hdr {
       const bool profile_value_visible =
         setting.settingLocation == NVDRS_CURRENT_PROFILE_LOCATION ||
         (application_profile &&
-          setting.settingLocation == NVDRS_BASE_PROFILE_LOCATION) ||
+         setting.settingLocation == NVDRS_BASE_PROFILE_LOCATION) ||
         (!application_profile &&
-          setting.settingLocation == NVDRS_GLOBAL_PROFILE_LOCATION);
+         setting.settingLocation == NVDRS_GLOBAL_PROFILE_LOCATION);
       if (!profile_value_visible) {
         return std::nullopt;
       }
@@ -246,10 +245,12 @@ namespace platf::rtx_hdr {
 
     runtime_values_t merge_runtime_values(const resolved_profile_t &resolved, const runtime_values_t &config_fallback) {
       return policy::materialize(resolved, config_fallback, {
-        has_runtime_enable_override(),
-        has_override("rtx_hdr_contrast"), has_override("rtx_hdr_saturation"),
-        has_override("rtx_hdr_middle_gray"), has_override("rtx_hdr_peak_brightness"),
-      });
+                                                              has_runtime_enable_override(),
+                                                              has_override("rtx_hdr_contrast"),
+                                                              has_override("rtx_hdr_saturation"),
+                                                              has_override("rtx_hdr_middle_gray"),
+                                                              has_override("rtx_hdr_peak_brightness"),
+                                                            });
     }
 
   }  // namespace

@@ -1,5 +1,7 @@
 #pragma once
 
+#include "host_display_scale.h"
+
 #include <algorithm>
 #include <array>
 #include <chrono>
@@ -8,22 +10,32 @@
 #include <functional>
 #include <memory>
 #include <string>
-#include "host_display_scale.h"
 
 namespace vibe::host_daemon {
-  enum class DisplayMode : int { Mirror = 0, Extend = 1, Exclusive = 2, ResizePhysical = 3 };
+  enum class DisplayMode : int {
+    Mirror = 0,
+    Extend = 1,
+    Exclusive = 2,
+    ResizePhysical = 3
+  };
 
-  constexpr DisplayMode choose_display_mode(DisplayMode requested, int physical_w, int physical_h,
-                                            int stream_w, int stream_h, bool force_virtual = false) noexcept {
-    if (force_virtual) return DisplayMode::Exclusive;
-    if (requested == DisplayMode::Extend) return requested;
-    if (physical_w == stream_w && physical_h == stream_h) return DisplayMode::Mirror;
-    if (requested == DisplayMode::Exclusive || requested == DisplayMode::ResizePhysical) return requested;
+  constexpr DisplayMode choose_display_mode(DisplayMode requested, int physical_w, int physical_h, int stream_w, int stream_h, bool force_virtual = false) noexcept {
+    if (force_virtual) {
+      return DisplayMode::Exclusive;
+    }
+    if (requested == DisplayMode::Extend) {
+      return requested;
+    }
+    if (physical_w == stream_w && physical_h == stream_h) {
+      return DisplayMode::Mirror;
+    }
+    if (requested == DisplayMode::Exclusive || requested == DisplayMode::ResizePhysical) {
+      return requested;
+    }
     return DisplayMode::Mirror;
   }
 
-  constexpr uint32_t limit_virtual_display_millihertz(uint32_t fps, uint32_t height,
-                                                      uint32_t windows_build) noexcept {
+  constexpr uint32_t limit_virtual_display_millihertz(uint32_t fps, uint32_t height, uint32_t windows_build) noexcept {
     const uint64_t requested = static_cast<uint64_t>(fps) * 1000ULL;
     if (windows_build >= 26100U) {
       return static_cast<uint32_t>(std::min<uint64_t>(requested, UINT32_MAX));
@@ -51,13 +63,17 @@ namespace vibe::host_daemon {
   }
 
   constexpr uint32_t select_best_virtual_mode_frequency(
-    uint32_t target_hz, const uint32_t *candidates, std::size_t count
+    uint32_t target_hz,
+    const uint32_t *candidates,
+    std::size_t count
   ) noexcept {
     uint32_t best = 0U;
     uint32_t best_diff = UINT32_MAX;
     for (std::size_t i = 0; i < count; ++i) {
       const uint32_t hz = candidates[i];
-      if (hz == 0U) continue;
+      if (hz == 0U) {
+        continue;
+      }
       const uint32_t diff = hz >= target_hz ? (hz - target_hz) : (target_hz - hz);
       if (diff < best_diff || (diff == best_diff && hz > best && hz <= target_hz + 1U)) {
         best = hz;
@@ -90,16 +106,25 @@ namespace vibe::host_daemon {
       left = ((w - content_w) / 2) & ~1;
       top = ((h - content_h) / 2) & ~1;
     }
-    bool needs_bars() const { return content_w != out_w || content_h != out_h; }
+
+    bool needs_bars() const {
+      return content_w != out_w || content_h != out_h;
+    }
+
     int pixel_x(float u) const {
       return x + int(std::lround(std::clamp((u * out_w - left) / content_w, 0.f, 1.f) * (width - 1)));
     }
+
     int pixel_y(float v) const {
       return y + int(std::lround(std::clamp((v * out_h - top) / content_h, 0.f, 1.f) * (height - 1)));
     }
+
     bool operator==(const StreamViewport &) const = default;
+
     constexpr bool needs_source_rebind(const StreamViewport &live, bool isolated) const noexcept {
-      if (live.width <= 0 || live.height <= 0 || isolated != (!live.x && !live.y)) return false;
+      if (live.width <= 0 || live.height <= 0 || isolated != (!live.x && !live.y)) {
+        return false;
+      }
       return x != live.x || y != live.y || width != live.width || height != live.height;
     }
   };
@@ -109,19 +134,26 @@ namespace vibe::host_daemon {
     HostSessionDisplay();
     ~HostSessionDisplay();
     static std::array<uint32_t, 3> physical_mode();
-    bool configure(DisplayMode requested, uint32_t width, uint32_t height, uint32_t fps, bool stretch = false,
-                   const std::function<bool()> &still_active = {}, bool force_virtual = false,
-                   const std::array<uint8_t, 16> *preferred_guid = nullptr);
+    bool configure(DisplayMode requested, uint32_t width, uint32_t height, uint32_t fps, bool stretch = false, const std::function<bool()> &still_active = {}, bool force_virtual = false, const std::array<uint8_t, 16> *preferred_guid = nullptr);
     bool keep_alive() noexcept;
     void revalidate_after_resume() noexcept;
     void release() noexcept;
-    const StreamViewport &viewport() const { return area_; }
-    const std::wstring &device() const { return device_; }
+
+    const StreamViewport &viewport() const {
+      return area_;
+    }
+
+    const std::wstring &device() const {
+      return device_;
+    }
+
     bool is_virtual() const;
     bool is_exclusive() const;
     bool capture_ready() const;
 #if defined(__APPLE__)
-    uint32_t mac_display_id() const noexcept { return mac_display_id_; }
+    uint32_t mac_display_id() const noexcept {
+      return mac_display_id_;
+    }
 #endif
     bool display_scale(int percent, uint32_t output, DisplayScaleSnapshot &state) noexcept {
       return scale_ && scale_->request(percent, output, state);
@@ -147,4 +179,4 @@ namespace vibe::host_daemon {
     // Must be restored before removing a virtual target or resetting its mode.
     std::unique_ptr<HostDisplayScale> scale_;
   };
-}
+}  // namespace vibe::host_daemon

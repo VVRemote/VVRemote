@@ -6,32 +6,32 @@
 
 namespace platf::game_activity_policy {
   visible_stack_decision_e evaluate_visible_window(
-      const visible_window_evidence_t &evidence,
-      const bool require_active_app_match
-    ) {
-      if (evidence.transient_shell_overlay || evidence.passive_host) {
-        return visible_stack_decision_e::continue_scan;
-      }
-      if (evidence.desktop_ui) {
-        return visible_stack_decision_e::block;
-      }
-      if (require_active_app_match) {
-        if (evidence.belongs_to_active_app) {
-          return evidence.fullscreen_on_capture_display && evidence.opaque ?
-                   visible_stack_decision_e::select_game :
-                   visible_stack_decision_e::continue_scan;
-        }
-        return evidence.opaque ?
-                 visible_stack_decision_e::block :
+    const visible_window_evidence_t &evidence,
+    const bool require_active_app_match
+  ) {
+    if (evidence.transient_shell_overlay || evidence.passive_host) {
+      return visible_stack_decision_e::continue_scan;
+    }
+    if (evidence.desktop_ui) {
+      return visible_stack_decision_e::block;
+    }
+    if (require_active_app_match) {
+      if (evidence.belongs_to_active_app) {
+        return evidence.fullscreen_on_capture_display && evidence.opaque ?
+                 visible_stack_decision_e::select_game :
                  visible_stack_decision_e::continue_scan;
       }
-      if (!evidence.opaque) {
-        return visible_stack_decision_e::continue_scan;
-      }
-      return evidence.fullscreen_on_capture_display ?
-               visible_stack_decision_e::select_game :
-               visible_stack_decision_e::block;
+      return evidence.opaque ?
+               visible_stack_decision_e::block :
+               visible_stack_decision_e::continue_scan;
     }
+    if (!evidence.opaque) {
+      return visible_stack_decision_e::continue_scan;
+    }
+    return evidence.fullscreen_on_capture_display ?
+             visible_stack_decision_e::select_game :
+             visible_stack_decision_e::block;
+  }
 
   state_t reduce_signals(const std::span<const signal_t> signals) {
     state_t result;

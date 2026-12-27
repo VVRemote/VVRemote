@@ -48,7 +48,10 @@ fn test_fec_r4_01_153600b_slice_cap_and_binary_split_on_extreme_mtu_collapse() {
         },
     )
     .unwrap();
-    assert!(stats_std.used_uni_stream, "368KB IDR must route via VVF1 uni-stream");
+    assert!(
+        stats_std.used_uni_stream,
+        "368KB IDR must route via VVF1 uni-stream"
+    );
 
     let slice_140k: Vec<u8> = (0..140_000).map(|i| ((i * 17 + 11) & 0xFF) as u8).collect();
     let ch_collapse = CollapsingMtuChannel {
@@ -75,7 +78,10 @@ fn test_fec_r4_01_153600b_slice_cap_and_binary_split_on_extreme_mtu_collapse() {
         },
     )
     .unwrap();
-    assert!(stats_split.used_uni_stream, "140KB k>64 P-frame must auto-promote to VVF1 uni-stream");
+    assert!(
+        stats_split.used_uni_stream,
+        "140KB k>64 P-frame must auto-promote to VVF1 uni-stream"
+    );
 
     let wire_pkts: Vec<Bytes> = ch_collapse.wire.lock().unwrap().drain(..).collect();
     assert_eq!(wire_pkts.len(), 1);

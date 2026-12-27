@@ -8,16 +8,16 @@
 #include "input.h"
 #include "platform/common.h"
 #include "pyrowave_policy.h"
-#include "video_policy.h"
-#include "video_capture_source.h"
 #include "thread_safe.h"
+#include "video_capture_source.h"
 #include "video_colorspace.h"
+#include "video_policy.h"
 
 // standard includes
 #include <array>
 #include <atomic>
-#include <optional>
 #include <functional>
+#include <optional>
 #include <string>
 
 extern "C" {
@@ -226,9 +226,11 @@ namespace video {
       option_t(const option_t &) = default;
 
       std::string name;
+
       struct optional_int_function_t {
         std::function<std::optional<int>()> evaluate;
       };
+
       std::variant<int, int *, std::optional<int> *, std::function<int()>, optional_int_function_t, std::string, std::string *, std::function<const std::string(const config_t &)>> value;
 
       option_t(std::string &&name, decltype(value) &&value):

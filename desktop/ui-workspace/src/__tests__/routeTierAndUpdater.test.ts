@@ -1,27 +1,20 @@
 import { version as appVersion } from '../../package.json';
 import { describe, expect, it, vi } from 'vitest';
 import { buildStageRequest, DEFAULT_STREAM_PRESET } from '@/store/workbenchTypes';
-import {
-  AUTO_RECHECK_DEBOUNCE_MS,
-  resetUpdaterDebounceForTest,
-  useAppUpdaterStore,
-} from '@/features/update/useAppUpdater';
+import { AUTO_RECHECK_DEBOUNCE_MS, resetUpdaterDebounceForTest, useAppUpdaterStore } from '@/features/update/useAppUpdater';
 
 const SAMPLE_PUBKEY = '7f4e9c12a8b03561d4e72890ab12cd34ef560123456789abcdef0123456789ab';
 
 describe('Three-tier route stream profiles and desktop updater store', () => {
   it('matches the physical display on new profiles and keeps an explicit 4K choice', () => {
-    const request = (route: string) => buildStageRequest(
-      DEFAULT_STREAM_PRESET, '192.168.1.20:47999', SAMPLE_PUBKEY, 1, true, route,
-    );
+    const request = (route: string) => buildStageRequest(DEFAULT_STREAM_PRESET, '192.168.1.20:47999', SAMPLE_PUBKEY, 1, true, route);
     try {
       vi.stubGlobal('screen', { width: 2560, height: 1440 });
       vi.stubGlobal('devicePixelRatio', 1);
       for (const route of ['lan_direct', 'p2p_hole_punched', 'relay_pending_auth']) {
         expect(request(route)).toMatchObject({ width: 2560, height: 1440 });
       }
-      expect(buildStageRequest({ ...DEFAULT_STREAM_PRESET, resolution: '3840x2160' },
-        'local', SAMPLE_PUBKEY, 1)).toMatchObject({ width: 3840, height: 2160 });
+      expect(buildStageRequest({ ...DEFAULT_STREAM_PRESET, resolution: '3840x2160' }, 'local', SAMPLE_PUBKEY, 1)).toMatchObject({ width: 3840, height: 2160 });
       vi.stubGlobal('devicePixelRatio', 1.5);
       expect(request('lan_direct')).toMatchObject({ width: 3840, height: 2160 });
     } finally {
@@ -31,9 +24,17 @@ describe('Three-tier route stream profiles and desktop updater store', () => {
 
   it('ignores delayed cancellation and progress notifications after a retry', () => {
     const snapshot = {
-      revision: 3, active: true, phase: 'downloading', version: '1.0.3', build: 10027,
-      asset_name: 'test.exe', downloaded_bytes: 30, total_bytes: 100, percent: 30,
-      message: '', is_error: false,
+      revision: 3,
+      active: true,
+      phase: 'downloading',
+      version: '1.0.3',
+      build: 10027,
+      asset_name: 'test.exe',
+      downloaded_bytes: 30,
+      total_bytes: 100,
+      percent: 30,
+      message: '',
+      is_error: false,
     };
     const { applyDownloadSnapshot } = useAppUpdaterStore.getState();
     applyDownloadSnapshot(snapshot);
@@ -58,27 +59,13 @@ describe('Three-tier route stream profiles and desktop updater store', () => {
       relayBitrateKbps: 0,
     };
 
-    const p2pReq = buildStageRequest(
-      preset,
-      '10.144.0.9:47999',
-      SAMPLE_PUBKEY,
-      1,
-      true,
-      'p2p_hole_punched',
-    );
+    const p2pReq = buildStageRequest(preset, '10.144.0.9:47999', SAMPLE_PUBKEY, 1, true, 'p2p_hole_punched');
     expect(p2pReq.width).toBe(2560);
     expect(p2pReq.height).toBe(1440);
     expect(p2pReq.fps_x100).toBe(12000);
     expect(p2pReq.target_max_bitrate_kbps).toBe(65000);
 
-    const relayReq = buildStageRequest(
-      preset,
-      '10.144.0.9:47999',
-      SAMPLE_PUBKEY,
-      1,
-      true,
-      'relay_pending_auth',
-    );
+    const relayReq = buildStageRequest(preset, '10.144.0.9:47999', SAMPLE_PUBKEY, 1, true, 'relay_pending_auth');
     expect(relayReq.target_max_bitrate_kbps).toBe(65000);
   });
 
@@ -96,38 +83,17 @@ describe('Three-tier route stream profiles and desktop updater store', () => {
       relayBitrateKbps: 12000,
     };
 
-    const lanReq = buildStageRequest(
-      preset,
-      '192.168.1.20:47999',
-      SAMPLE_PUBKEY,
-      1,
-      true,
-      'lan_direct',
-    );
+    const lanReq = buildStageRequest(preset, '192.168.1.20:47999', SAMPLE_PUBKEY, 1, true, 'lan_direct');
     expect(lanReq.width).toBe(3840);
     expect(lanReq.fps_x100).toBe(14400);
     expect(lanReq.target_max_bitrate_kbps).toBe(90000);
 
-    const p2pReq = buildStageRequest(
-      preset,
-      '10.144.0.9:47999',
-      SAMPLE_PUBKEY,
-      1,
-      true,
-      'p2p_hole_punched',
-    );
+    const p2pReq = buildStageRequest(preset, '10.144.0.9:47999', SAMPLE_PUBKEY, 1, true, 'p2p_hole_punched');
     expect(p2pReq.width).toBe(2560);
     expect(p2pReq.fps_x100).toBe(12000);
     expect(p2pReq.target_max_bitrate_kbps).toBe(35000);
 
-    const relayReq = buildStageRequest(
-      preset,
-      '10.144.0.9:47999',
-      SAMPLE_PUBKEY,
-      1,
-      true,
-      'relay_pending_auth',
-    );
+    const relayReq = buildStageRequest(preset, '10.144.0.9:47999', SAMPLE_PUBKEY, 1, true, 'relay_pending_auth');
     expect(relayReq.width).toBe(1920);
     expect(relayReq.fps_x100).toBe(6000);
     expect(relayReq.target_max_bitrate_kbps).toBe(12000);
@@ -183,7 +149,7 @@ describe('Three-tier route stream profiles and desktop updater store', () => {
       expect(useAppUpdaterStore.getState().report?.has_update).toBe(true);
       expect(useAppUpdaterStore.getState().report?.latest_version).toBe('1.0.4');
     } finally {
-      delete (window as unknown as { __TAURI_INTERNALS__?: unknown }).__TAURI_INTERNALS__;
+      Reflect.deleteProperty(window, '__TAURI_INTERNALS__');
       resetUpdaterDebounceForTest();
     }
   });

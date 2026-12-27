@@ -158,8 +158,11 @@ namespace video::capture_recovery {
           return true;
         }
         const auto identity_matches = std::any_of(
-          observation->device_ids.begin(), observation->device_ids.end(),
-          [&](const auto &candidate) { return same_name(candidate, device_id); }
+          observation->device_ids.begin(),
+          observation->device_ids.end(),
+          [&](const auto &candidate) {
+            return same_name(candidate, device_id);
+          }
         );
         if (instance > observation->generation) {
           if (identity_matches) {

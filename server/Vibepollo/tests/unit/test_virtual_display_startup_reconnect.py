@@ -5,6 +5,7 @@ Windows boundary collaborators. --repo permits before/after failure controls.
 This verifies application timeout propagation and the portable inherited-handle
 parser, not Windows process creation, driver scheduling, or physical TV transitions.
 """
+
 import argparse
 import pathlib
 import re
@@ -12,13 +13,15 @@ import subprocess
 import tempfile
 
 parser = argparse.ArgumentParser()
-parser.add_argument('--repo', type=pathlib.Path, default=pathlib.Path(__file__).resolve().parents[2])
-parser.add_argument('--compiler', default='g++')
-parser.add_argument('--fixture', choices=['admission', 'preflight', 'transport', 'resume', 'target-entry', 'all'], default='all')
-parser.add_argument('--integration-source', type=pathlib.Path)
-parser.add_argument('--nvhttp-source', type=pathlib.Path)
-parser.add_argument('--pipes-source', type=pathlib.Path)
-parser.add_argument('--client-source', type=pathlib.Path)
+parser.add_argument("--repo", type=pathlib.Path, default=pathlib.Path(__file__).resolve().parents[2])
+parser.add_argument("--compiler", default="g++")
+parser.add_argument(
+    "--fixture", choices=["admission", "preflight", "transport", "resume", "target-entry", "all"], default="all"
+)
+parser.add_argument("--integration-source", type=pathlib.Path)
+parser.add_argument("--nvhttp-source", type=pathlib.Path)
+parser.add_argument("--pipes-source", type=pathlib.Path)
+parser.add_argument("--client-source", type=pathlib.Path)
 args = parser.parse_args()
 root = args.repo.resolve()
 
@@ -26,19 +29,19 @@ root = args.repo.resolve()
 def function(source, signature):
     start = source.index(signature)
     while True:
-        opening = re.search(r'\)\s*(?:const\s*)?\{', source[start:])
+        opening = re.search(r"\)\s*(?:const\s*)?\{", source[start:])
         brace = start + opening.end() - 1
-        if ';' not in source[start:brace]:
+        if ";" not in source[start:brace]:
             break
         start = source.index(signature, start + len(signature))
     depth, end = 1, brace + 1
     while depth:
-        depth += (source[end] == '{') - (source[end] == '}')
+        depth += (source[end] == "{") - (source[end] == "}")
         end += 1
-    return source[start:end].replace('std::chrono::steady_clock::now()', 'clock_now()')
+    return source[start:end].replace("std::chrono::steady_clock::now()", "clock_now()")
 
 
-common = r'''
+common = r"""
 #include <algorithm>
 #include <array>
 #include <atomic>
@@ -66,75 +69,93 @@ std::ostringstream logs;
 void require(bool value, const char *message) {
   if (!value) { std::cerr << message << '\n' << logs.str(); std::abort(); }
 }
-'''
+"""
 
 
 def statement(source, signature, start=0):
     begin = source.index(signature, start)
-    opening = source.index('(', begin)
+    opening = source.index("(", begin)
     depth, end = 1, opening + 1
     while depth:
-        depth += (source[end] == '(') - (source[end] == ')')
+        depth += (source[end] == "(") - (source[end] == ")")
         end += 1
-    return source[begin:source.index(';', end) + 1]
+    return source[begin : source.index(";", end) + 1]
 
 
 def admission(preflight=False):
-    integration = (args.integration_source or root / 'src/platform/windows/display_helper_integration.cpp').read_text()
-    nvhttp = (args.nvhttp_source or root / 'src/nvhttp.cpp').read_text()
-    start = nvhttp.index('const bool virtual_display_mutation_allowed =')
-    end = nvhttp.index('        if (!virtual_display_mutation_allowed)', start)
-    admission_block = nvhttp[start:end].replace('std::chrono::steady_clock::now()', 'clock_now()')
-    mutation_gate_start = nvhttp.rfind('if (request_virtual_display) {', 0, start)
-    mutation_gate = function(nvhttp[mutation_gate_start:], 'if (request_virtual_display)')
-    mutation_call = statement(nvhttp, 'apply_virtual_display_request(', end)
+    integration = (args.integration_source or root / "src/platform/windows/display_helper_integration.cpp").read_text()
+    nvhttp = (args.nvhttp_source or root / "src/nvhttp.cpp").read_text()
+    start = nvhttp.index("const bool virtual_display_mutation_allowed =")
+    end = nvhttp.index("        if (!virtual_display_mutation_allowed)", start)
+    admission_block = nvhttp[start:end].replace("std::chrono::steady_clock::now()", "clock_now()")
+    mutation_gate_start = nvhttp.rfind("if (request_virtual_display) {", 0, start)
+    mutation_gate = function(nvhttp[mutation_gate_start:], "if (request_virtual_display)")
+    mutation_call = statement(nvhttp, "apply_virtual_display_request(", end)
     startup_predicates = re.findall(
-        r'const auto display_startup_cancelled = \[display_startup_deadline\] \{.*?\n[ \t]+\};', nvhttp, re.S)
-    assert len(startup_predicates) == 2, 'expected launch and resume startup predicates'
-    startup_predicate_functions = '\n'.join(
-        f'std::function<bool()> production_startup_cancelled_{i}(Time display_startup_deadline) {{\n' +
-        body.replace('std::chrono::steady_clock::now()', 'clock_now()') +
-        '\nreturn display_startup_cancelled;\n}' for i, body in enumerate(startup_predicates))
-    tv_block = function(nvhttp, 'if (!request_virtual_display && !preserve_requested_output && VDISPLAY::should_auto_enable_virtual_display())')
-    functions = '\n'.join(function(integration, signature) for signature in [
-        'bool restore_expected_with_live_helper(', 'bool disarm_helper_restore_if_running(',
-        'static void invalidate_apply_verification(',
-    ])
-    public_functions = '\n'.join(function(integration, signature) for signature in [
-        'bool disarm_pending_restore(', 'bool restore_in_progress(',
-    ])
-    factory_signature = 'std::function<void()> make_stream_start_restore_disarm('
+        r"const auto display_startup_cancelled = \[display_startup_deadline\] \{.*?\n[ \t]+\};", nvhttp, re.S
+    )
+    assert len(startup_predicates) == 2, "expected launch and resume startup predicates"
+    startup_predicate_functions = "\n".join(
+        f"std::function<bool()> production_startup_cancelled_{i}(Time display_startup_deadline) {{\n"
+        + body.replace("std::chrono::steady_clock::now()", "clock_now()")
+        + "\nreturn display_startup_cancelled;\n}"
+        for i, body in enumerate(startup_predicates)
+    )
+    tv_block = function(
+        nvhttp,
+        "if (!request_virtual_display && !preserve_requested_output && VDISPLAY::should_auto_enable_virtual_display())",
+    )
+    functions = "\n".join(
+        function(integration, signature)
+        for signature in [
+            "bool restore_expected_with_live_helper(",
+            "bool disarm_helper_restore_if_running(",
+            "static void invalidate_apply_verification(",
+        ]
+    )
+    public_functions = "\n".join(
+        function(integration, signature)
+        for signature in [
+            "bool disarm_pending_restore(",
+            "bool restore_in_progress(",
+        ]
+    )
+    factory_signature = "std::function<void()> make_stream_start_restore_disarm("
     if factory_signature in nvhttp:
         disarm_factory = function(nvhttp, factory_signature)
     else:
         # Allow the new ordered-caller regression to execute against frozen v2.
         # Its real preflight/admission statements below still come from v2.
-        disarm_factory = '''std::function<void()> make_stream_start_restore_disarm(
+        disarm_factory = """std::function<void()> make_stream_start_restore_disarm(
           std::function<bool()> cancelled, Time deadline) {
           return [=] { (void) display_helper_integration::disarm_pending_restore(cancelled, deadline, true); };
-        }'''
-    ordered_wrappers = ''
+        }"""
+    ordered_wrappers = ""
     for index in range(2):
         # New comments differ, so find the actual .before boundary relative to
         # the corresponding production cancellation predicate instead.
         predicate_start = nvhttp.index(startup_predicates[index])
-        before = statement(nvhttp, 'request_audio_hold.before(', predicate_start)
-        apply_start = nvhttp.index('auto request = display_helper_integration::helpers::build_request_from_session', predicate_start)
-        preapply_start = nvhttp.rfind('disarm_startup_restore();', predicate_start, apply_start)
+        before = statement(nvhttp, "request_audio_hold.before(", predicate_start)
+        apply_start = nvhttp.index(
+            "auto request = display_helper_integration::helpers::build_request_from_session", predicate_start
+        )
+        preapply_start = nvhttp.rfind("disarm_startup_restore();", predicate_start, apply_start)
         if preapply_start >= 0:
-            preapply = statement(nvhttp, 'disarm_startup_restore(', preapply_start)
+            preapply = statement(nvhttp, "disarm_startup_restore(", preapply_start)
         else:
-            preapply_start = nvhttp.rfind('(void) display_helper_integration::disarm_pending_restore(', predicate_start, apply_start)
-            preapply = statement(nvhttp, '(void) display_helper_integration::disarm_pending_restore(', preapply_start)
-        for name, body in [('preflight', before), ('preapply', preapply)]:
-            ordered_wrappers += f'''void production_{name}_{index}(
+            preapply_start = nvhttp.rfind(
+                "(void) display_helper_integration::disarm_pending_restore(", predicate_start, apply_start
+            )
+            preapply = statement(nvhttp, "(void) display_helper_integration::disarm_pending_restore(", preapply_start)
+        for name, body in [("preflight", before), ("preapply", preapply)]:
+            ordered_wrappers += f"""void production_{name}_{index}(
               [[maybe_unused]] const std::function<void()> &disarm_startup_restore,
               [[maybe_unused]] Time display_startup_deadline,
               [[maybe_unused]] std::function<bool()> display_startup_cancelled) {{
               [[maybe_unused]] audio::display_change_hold_t request_audio_hold {{[] {{ return std::shared_ptr<void>{{}}; }}}};
               {body}
-            }}\n'''
-    ordered_tests = r'''
+            }}\n"""
+    ordered_tests = r"""
   // Execute the real synchronous .before statement, then production admission,
   // then the real pre-APPLY statement, sharing the request's one operation.
   for (int route : {0, 1}) {
@@ -205,8 +226,10 @@ def admission(preflight=False):
             "later restore generation was silently superseded by a reused startup operation");
   }
   std::cout << "16 ordered launch/resume recovery cases plus 12 interruption/budget/generation cases passed\n";
-'''
-    return common + r'''
+"""
+    return (
+        common
+        + r"""
 std::atomic<bool> g_restore_expected {true};
 std::atomic<long long> g_last_revert_us {0}, g_last_disarm_attempt_us {0}, g_last_disarm_success_us {0};
 std::atomic<unsigned long long> g_restore_generation {1}, g_disarm_generation_sent {0}, g_last_apply_generation {0};
@@ -277,13 +300,35 @@ namespace platf::display_helper_client {
     return ping_ok && !cancelled() && fake_now < deadline;
   }
 }
-''' + startup_predicate_functions + '\n' + functions + r'''
+"""
+        + startup_predicate_functions
+        + "\n"
+        + functions
+        + r"""
 namespace display_helper_integration {
   bool disarm_pending_restore(std::function<bool()> = {}, Time = Time::max(), bool = false);
   bool restore_in_progress(std::function<bool()> = {}, Time = Time::max());
-''' + public_functions + r'''
+"""
+        + public_functions
+        + r"""
 }
-''' + disarm_factory + '\n' + (root / 'src/audio_display_transition.h').read_text().replace('#pragma once', '') + '\n' + ordered_wrappers + '\n' + function((root / 'src/platform/windows/display_helper_request_policy.cpp').read_text(), 'bool virtual_display_mutation_allowed(') + '\n' + function((root / 'src/platform/windows/display_helper_request_policy.cpp').read_text(), 'bool supersede_restore_for_virtual_display(') + r'''
+"""
+        + disarm_factory
+        + "\n"
+        + (root / "src/audio_display_transition.h").read_text().replace("#pragma once", "")
+        + "\n"
+        + ordered_wrappers
+        + "\n"
+        + function(
+            (root / "src/platform/windows/display_helper_request_policy.cpp").read_text(),
+            "bool virtual_display_mutation_allowed(",
+        )
+        + "\n"
+        + function(
+            (root / "src/platform/windows/display_helper_request_policy.cpp").read_text(),
+            "bool supersede_restore_for_virtual_display(",
+        )
+        + r"""
 namespace display_helper_integration::request_policy {
   using ::supersede_restore_for_virtual_display;
 }
@@ -291,7 +336,9 @@ namespace VDISPLAY { bool monitor_off = true; bool should_auto_enable_virtual_di
 namespace config { void set_runtime_output_name_override(std::optional<std::string>) {} }
 bool admit(Time display_startup_deadline, std::function<bool()> display_startup_cancelled,
            [[maybe_unused]] const std::function<void()> &disarm_startup_restore) {
-''' + admission_block + r'''
+"""
+        + admission_block
+        + r"""
   return virtual_display_mutation_allowed;
 }
 bool admit(Time deadline, std::function<bool()> cancelled) {
@@ -310,7 +357,11 @@ void production_mutation(Time display_startup_deadline, std::function<bool()> di
   const bool request_virtual_display = true;
   auto apply_framegen_refresh_policy = [](bool) {};
   auto apply_virtual_display_request = [&](bool requested) { if (requested) ++mutations; };
-''' + mutation_gate + '\n' + mutation_call + r'''
+"""
+        + mutation_gate
+        + "\n"
+        + mutation_call
+        + r"""
 }
 bool first_launch_tv_off(Time deadline, bool include_identity_log_fields) {
   bool request_virtual_display = false, preserve_requested_output = false;
@@ -318,7 +369,9 @@ bool first_launch_tv_off(Time deadline, bool include_identity_log_fields) {
   [[maybe_unused]] std::optional<std::string> app_output_override, pending_output_override;
   struct TVSession { std::optional<std::string> output_name_override, virtual_display_mode_override; };
   [[maybe_unused]] TVSession session, *launch_session = &session;
-''' + tv_block + r'''
+"""
+        + tv_block
+        + r"""
   return request_virtual_display && admit(deadline, [=] { return fake_now >= deadline; });
 }
 void reset() {
@@ -331,7 +384,9 @@ void reset() {
   helper_probe_calls = interrupt_on_probe = 0; interrupted_probe_live = false;
 }
 int main() {
-''' + (ordered_tests if preflight else '') + r'''
+"""
+        + (ordered_tests if preflight else "")
+        + r"""
   for (bool include_identity_log_fields : {true, false}) {
     reset();
     require(first_launch_tv_off(fake_now + 2s, include_identity_log_fields), "TV-off first launch did not recover its stale pipe");
@@ -428,37 +483,49 @@ int main() {
   std::cout << "15 baseline admission scenarios, 12 probe interruption boundaries, "
                "2 production startup predicates and final deadline boundary passed\n";
 }
-'''
+"""
+    )
 
 
 def transport():
-    pipes = (args.pipes_source or root / 'src/platform/windows/ipc/pipes.cpp').read_text()
-    client = (args.client_source or root / 'src/platform/windows/ipc/display_settings_client.cpp').read_text()
-    integration = (root / 'src/platform/windows/display_helper_integration.cpp').read_text()
-    helpers = '\n'.join((root / path).read_text() for path in (
-        'tools/display_settings_helper.cpp', 'tools/display_settings_helper_v2.cpp'))
-    assert 'FILE_FLAG_FIRST_PIPE_INSTANCE' in pipes
-    assert 'GetNamedPipeServerProcessId' in pipes
-    assert 'set_expected_helper_process_id(pid)' in integration
-    assert helpers.count('set_first_pipe_instance_only()') >= 4
-    methods = '\n'.join(function(pipes, signature) for signature in [
-        'int client_wait_ms(',
-        'bool is_expected_connect_failure(',
-        'std::wstring validated_data_pipe_name(',
-        'std::unique_ptr<INamedPipe> NamedPipeFactory::create_client(\n',
-        'winrt::file_handle NamedPipeFactory::create_client_pipe(',
-        'std::unique_ptr<INamedPipe> AnonymousPipeFactory::create_client(\n',
-        'std::unique_ptr<INamedPipe> AnonymousPipeFactory::handshake_client(',
-        'AnonymousPipeFactory::HandshakeMessageResult AnonymousPipeFactory::receive_handshake_message(',
-        'bool AnonymousPipeFactory::send_handshake_ack(',
-        'std::unique_ptr<INamedPipe> AnonymousPipeFactory::connect_to_data_pipe(',
-    ]).replace('std::this_thread::sleep_for(', 'fake_sleep(')
-    clients = '\n'.join(function(client, signature) for signature in [
-        'static int remaining_timeout_ms(const std::chrono::steady_clock::time_point &deadline)',
-        'static bool ensure_connected_locked(', 'static SessionPtr connected_session_within(',
-        'bool send_ping_cancellable(',
-    ])
-    return common + r'''
+    pipes = (args.pipes_source or root / "src/platform/windows/ipc/pipes.cpp").read_text()
+    client = (args.client_source or root / "src/platform/windows/ipc/display_settings_client.cpp").read_text()
+    integration = (root / "src/platform/windows/display_helper_integration.cpp").read_text()
+    helpers = "\n".join(
+        (root / path).read_text()
+        for path in ("tools/display_settings_helper.cpp", "tools/display_settings_helper_v2.cpp")
+    )
+    assert "FILE_FLAG_FIRST_PIPE_INSTANCE" in pipes
+    assert "GetNamedPipeServerProcessId" in pipes
+    assert "set_expected_helper_process_id(pid)" in integration
+    assert helpers.count("set_first_pipe_instance_only()") >= 4
+    methods = "\n".join(
+        function(pipes, signature)
+        for signature in [
+            "int client_wait_ms(",
+            "bool is_expected_connect_failure(",
+            "std::wstring validated_data_pipe_name(",
+            "std::unique_ptr<INamedPipe> NamedPipeFactory::create_client(\n",
+            "winrt::file_handle NamedPipeFactory::create_client_pipe(",
+            "std::unique_ptr<INamedPipe> AnonymousPipeFactory::create_client(\n",
+            "std::unique_ptr<INamedPipe> AnonymousPipeFactory::handshake_client(",
+            "AnonymousPipeFactory::HandshakeMessageResult AnonymousPipeFactory::receive_handshake_message(",
+            "bool AnonymousPipeFactory::send_handshake_ack(",
+            "std::unique_ptr<INamedPipe> AnonymousPipeFactory::connect_to_data_pipe(",
+        ]
+    ).replace("std::this_thread::sleep_for(", "fake_sleep(")
+    clients = "\n".join(
+        function(client, signature)
+        for signature in [
+            "static int remaining_timeout_ms(const std::chrono::steady_clock::time_point &deadline)",
+            "static bool ensure_connected_locked(",
+            "static SessionPtr connected_session_within(",
+            "bool send_ping_cancellable(",
+        ]
+    )
+    return (
+        common
+        + r"""
 void fake_sleep(std::chrono::milliseconds delay) { fake_now += delay; }
 using DWORD = unsigned long;
 using ULONG = unsigned long;
@@ -573,7 +640,9 @@ namespace platf::dxgi {
     bool send_handshake_ack(std::unique_ptr<INamedPipe> &, const std::function<bool()> &, Time) const;
     std::unique_ptr<INamedPipe> connect_to_data_pipe(const std::string &, const std::function<bool()> &, Time);
   };
-''' + methods + r'''
+"""
+        + methods
+        + r"""
   struct SelfHealingPipe {
     std::function<std::unique_ptr<INamedPipe>()> creator;
     std::unique_ptr<INamedPipe> inner;
@@ -605,7 +674,9 @@ namespace platf::display_helper_client {
     if (!session || (cancelled && cancelled()) || fake_now >= deadline) return false;
     ++ping_sends; advance(1); return true;
   }
-''' + clients + r'''
+"""
+        + clients
+        + r"""
 }
 void reset_transport(Scenario value) {
   scenario = value; fake_now = Time{} + 100s;
@@ -651,35 +722,39 @@ int main() {
           "already cancelled transport opened a pipe");
   std::cout << "13 production transport scenarios passed\n";
 }
-'''
+"""
+    )
 
 
 def private_pipe_transport():
-    pipes = (args.pipes_source or root / 'src/platform/windows/ipc/pipes.cpp').read_text()
-    client = (args.client_source or root / 'src/platform/windows/ipc/display_settings_client.cpp').read_text()
-    integration = (root / 'src/platform/windows/display_helper_integration.cpp').read_text()
-    process = (root / 'src/platform/windows/ipc/process_handler.cpp').read_text()
-    assert 'FILE_FLAG_FIRST_PIPE_INSTANCE' in pipes and 'PIPE_REJECT_REMOTE_CLIENTS' in pipes
-    assert 'create_server_handle(private_pipe_name, false)' in integration
-    assert 'authorize_server_pipe_client(endpoint_master.get(), h)' in integration
-    assert 'const BOOL inherit_handles = FALSE;' in process
-    assert 'PROC_THREAD_ATTRIBUTE_HANDLE_LIST' not in process
-    assert 'parent_is_system && restrict_process_access' in process
-    assert process.count('process_attributes_ptr,') >= 6
-    assert 'O:SYG:SYD:P(A;;GA;;;SY)(A;;GA;;;BA)' in process
-    assert 'pipe->peer_process_id() == expected_pid' in pipes
-    assert 'private_control_server() = std::move(server)' in client
-    assert 'session->endpoint_generation == endpoint_generation' in client
-    assert 'std::lock_guard<std::timed_mutex> write_lock(write_mutex())' in client
-    assert 'pipe_security::client_access_sddl(sid_text)' in pipes
-    assert '_client_data_access_only ? pipe_security::client_data_access' in pipes
-    for name in ('tools/display_settings_helper.cpp', 'tools/display_settings_helper_v2.cpp'):
+    pipes = (args.pipes_source or root / "src/platform/windows/ipc/pipes.cpp").read_text()
+    client = (args.client_source or root / "src/platform/windows/ipc/display_settings_client.cpp").read_text()
+    integration = (root / "src/platform/windows/display_helper_integration.cpp").read_text()
+    process = (root / "src/platform/windows/ipc/process_handler.cpp").read_text()
+    assert "FILE_FLAG_FIRST_PIPE_INSTANCE" in pipes and "PIPE_REJECT_REMOTE_CLIENTS" in pipes
+    assert "create_server_handle(private_pipe_name, false)" in integration
+    assert "authorize_server_pipe_client(endpoint_master.get(), h)" in integration
+    assert "const BOOL inherit_handles = FALSE;" in process
+    assert "PROC_THREAD_ATTRIBUTE_HANDLE_LIST" not in process
+    assert "parent_is_system && restrict_process_access" in process
+    assert process.count("process_attributes_ptr,") >= 6
+    assert "O:SYG:SYD:P(A;;GA;;;SY)(A;;GA;;;BA)" in process
+    assert "pipe->peer_process_id() == expected_pid" in pipes
+    assert "private_control_server() = std::move(server)" in client
+    assert "session->endpoint_generation == endpoint_generation" in client
+    assert "std::lock_guard<std::timed_mutex> write_lock(write_mutex())" in client
+    assert "pipe_security::client_access_sddl(sid_text)" in pipes
+    assert "_client_data_access_only ? pipe_security::client_data_access" in pipes
+    for name in ("tools/display_settings_helper.cpp", "tools/display_settings_helper_v2.cpp"):
         helper = (root / name).read_text()
-        assert 'factory.set_expected_server_process_id(ipc_endpoint->parent_pid)' in helper
-        assert 'factory.set_client_data_access_only()' in helper
-        assert 'duplicate_server_pipe' not in helper
-    header = (root / 'tools/display_helper_ipc.h').as_posix()
-    return common + f'\n#include "{header}"\n' + r'''
+        assert "factory.set_expected_server_process_id(ipc_endpoint->parent_pid)" in helper
+        assert "factory.set_client_data_access_only()" in helper
+        assert "duplicate_server_pipe" not in helper
+    header = (root / "tools/display_helper_ipc.h").as_posix()
+    return (
+        common
+        + f'\n#include "{header}"\n'
+        + r"""
 int main() {
   char program[] = "helper";
   char endpoint[] = "--ipc-pipe=sunshine_display_helper_01234567-89ab-cdef-0123-456789abcdef";
@@ -703,43 +778,46 @@ int main() {
   require(!display_helper_ipc::endpoint_from_command_line(2,valid), "missing parent accepted");
   std::cout << "host-owned endpoint contracts and authenticated endpoint parser passed\n";
 }
-'''
+"""
+    )
 
 
 def resume():
-    nvhttp = (args.nvhttp_source or root / 'src/nvhttp.cpp').read_text()
-    start = nvhttp.index('      if (!allow_display_changes) {')
-    brace = nvhttp.index('{', start)
+    nvhttp = (args.nvhttp_source or root / "src/nvhttp.cpp").read_text()
+    start = nvhttp.index("      if (!allow_display_changes) {")
+    brace = nvhttp.index("{", start)
     depth, end = 1, brace + 1
     while depth:
-        depth += (nvhttp[end] == '{') - (nvhttp[end] == '}')
+        depth += (nvhttp[end] == "{") - (nvhttp[end] == "}")
         end += 1
-    block = nvhttp[start:end].replace('std::chrono::steady_clock::now()', 'clock_now()')
-    admission = nvhttp.index('const bool virtual_display_mutation_allowed =', end)
-    refresh = nvhttp.rindex('apply_framegen_refresh_policy(request_virtual_display);', end, admission)
-    guard = nvhttp.rfind('if (allow_display_changes', end, refresh)
-    call = nvhttp.index('apply_virtual_display_request(request_virtual_display);', admission)
+    block = nvhttp[start:end].replace("std::chrono::steady_clock::now()", "clock_now()")
+    admission = nvhttp.index("const bool virtual_display_mutation_allowed =", end)
+    refresh = nvhttp.rindex("apply_framegen_refresh_policy(request_virtual_display);", end, admission)
+    guard = nvhttp.rfind("if (allow_display_changes", end, refresh)
+    call = nvhttp.index("apply_virtual_display_request(request_virtual_display);", admission)
     if guard >= 0:
         # Include the actual enclosing creation gate and its else branch. This
         # catches the downstream regression that only set recreated_on_demand
         # but subsequently skipped creation when disconnect revert was off.
-        brace = nvhttp.index('{', guard)
+        brace = nvhttp.index("{", guard)
         depth, tail_end = 1, brace + 1
         while depth:
-            depth += (nvhttp[tail_end] == '{') - (nvhttp[tail_end] == '}')
+            depth += (nvhttp[tail_end] == "{") - (nvhttp[tail_end] == "}")
             tail_end += 1
-        next_else = re.match(r'\s*else\s*\{', nvhttp[tail_end:])
+        next_else = re.match(r"\s*else\s*\{", nvhttp[tail_end:])
         if next_else:
             depth = 1
             tail_end += next_else.end()
             while depth:
-                depth += (nvhttp[tail_end] == '{') - (nvhttp[tail_end] == '}')
+                depth += (nvhttp[tail_end] == "{") - (nvhttp[tail_end] == "}")
                 tail_end += 1
         tail = nvhttp[guard:tail_end]
     else:
-        tail = nvhttp[refresh:call + len('apply_virtual_display_request(request_virtual_display);')]
-    tail = tail.replace('std::chrono::steady_clock::now()', 'clock_now()')
-    return common + r'''
+        tail = nvhttp[refresh : call + len("apply_virtual_display_request(request_virtual_display);")]
+    tail = tail.replace("std::chrono::steady_clock::now()", "clock_now()")
+    return (
+        common
+        + r"""
 struct ResumeSession {
   bool virtual_display = false, virtual_display_failed = false;
   bool virtual_display_needs_resume_apply = false, virtual_display_recreated_on_demand = false;
@@ -787,7 +865,11 @@ void prepare_resume(ResumeSession &session, bool request_virtual_display) {
     (void) display_helper_integration::disarm_pending_restore(display_startup_cancelled, display_startup_deadline, true);
   };
   auto apply_virtual_display_request = [&](bool requested) { if (requested) { ++creation_entries; session.virtual_display = true; } };
-''' + block + '\n' + tail + r'''
+"""
+        + block
+        + "\n"
+        + tail
+        + r"""
 }
 int main() {
   ResumeSession missing;
@@ -813,7 +895,8 @@ int main() {
           "failed identity reservation continued to creation");
   std::cout << "5 production resume scenarios passed\n";
 }
-'''
+"""
+    )
 
 
 def target_entry():
@@ -824,21 +907,24 @@ def target_entry():
     are omitted; preparation's large non-input body is the inherited actual
     admission/mutation fixture. This is not a full HTTP or native launch.
     """
-    nvhttp = (args.nvhttp_source or root / 'src/nvhttp.cpp').read_text()
-    classification = statement(nvhttp, 'bool is_input_only = config::input.enable_input_only_mode')
-    begin = nvhttp.index('const auto display_startup_deadline =', nvhttp.index(classification))
-    end = nvhttp.index('request_audio_hold.attach(launch_session->audio_context_guard);', begin)
-    entry = nvhttp[begin:end + len('request_audio_hold.attach(launch_session->audio_context_guard);')]
-    prepare = statement(nvhttp, 'prepare_virtual_display_for_session(', end)
-    input_match = re.search(r'if \([^)]*is_input_only[^)]*\) \{', nvhttp[nvhttp.index('void prepare_virtual_display_for_session('):])
-    input_begin = nvhttp.index('void prepare_virtual_display_for_session(') + input_match.start()
-    input_end = nvhttp.index('} else {', input_begin)
-    input_guard = nvhttp[input_begin:input_end + len('} else {')]
-    apply_begin = nvhttp.index('if (', nvhttp.index('// The display should be restored in case something fails', end))
-    apply_end = nvhttp.index('// Apply a per-client HDR profile to physical displays', apply_begin)
-    preapply = nvhttp[apply_begin:apply_end] + '\n#endif\n}\n'
-    body = admission(False).split('int main() {', 1)[0]
-    body += r"""
+    nvhttp = (args.nvhttp_source or root / "src/nvhttp.cpp").read_text()
+    classification = statement(nvhttp, "bool is_input_only = config::input.enable_input_only_mode")
+    begin = nvhttp.index("const auto display_startup_deadline =", nvhttp.index(classification))
+    end = nvhttp.index("request_audio_hold.attach(launch_session->audio_context_guard);", begin)
+    entry = nvhttp[begin : end + len("request_audio_hold.attach(launch_session->audio_context_guard);")]
+    prepare = statement(nvhttp, "prepare_virtual_display_for_session(", end)
+    input_match = re.search(
+        r"if \([^)]*is_input_only[^)]*\) \{", nvhttp[nvhttp.index("void prepare_virtual_display_for_session(") :]
+    )
+    input_begin = nvhttp.index("void prepare_virtual_display_for_session(") + input_match.start()
+    input_end = nvhttp.index("} else {", input_begin)
+    input_guard = nvhttp[input_begin : input_end + len("} else {")]
+    apply_begin = nvhttp.index("if (", nvhttp.index("// The display should be restored in case something fails", end))
+    apply_end = nvhttp.index("// Apply a per-client HDR profile to physical displays", apply_begin)
+    preapply = nvhttp[apply_begin:apply_end] + "\n#endif\n}\n"
+    body = admission(False).split("int main() {", 1)[0]
+    body += (
+        r"""
 #define _WIN32
 namespace config {
   struct Input { bool enable_input_only_mode = true; } input;
@@ -889,7 +975,9 @@ void prepare_virtual_display_for_session(
   const std::function<bool()> &display_startup_cancelled, Time display_startup_deadline, bool, bool) {
   entry_deadline = display_startup_deadline;
   auto disable_virtual_display_request = [] { ++disabled_requests; };
-""" + input_guard + r"""
+"""
+        + input_guard
+        + r"""
     production_mutation(display_startup_deadline, display_startup_cancelled,
                         disarm_startup_restore, creation_mutations);
   }
@@ -899,14 +987,21 @@ void production_ordinary_launch_entry(int appid, const std::string &appuuid_str)
   int host_audio = 0, args = 0, verified_client = 0, request_client_identity = 0, request = 0, trace_id = 0;
   bool no_active_sessions = true;
   [[maybe_unused]] bool revert_display_configuration = false;
-""" + classification + r"""
+"""
+        + classification
+        + r"""
   entry_input_only = is_input_only;
   entry_deadline = fake_now + display_helper_integration::kStreamStartApplyVerificationTimeout;
 #ifdef _WIN32
-""" + entry.replace('std::chrono::steady_clock::now()', 'clock_now()') + r"""
+"""
+        + entry.replace("std::chrono::steady_clock::now()", "clock_now()")
+        + r"""
   std::optional<std::string> pending_output_override;
   std::optional<video::encoder_probe_adapter_hint_lease_t> pending_adapter_hint;
-""" + prepare + preapply + r"""
+"""
+        + prepare
+        + preapply
+        + r"""
 }
 int main() {
   for (bool input_only : {true, false}) {
@@ -940,17 +1035,31 @@ int main() {
   std::cout << "16 actual ordinary target entry-chain cases passed (8 configured numeric input-only, 8 normal controls)\n";
 }
 """
+    )
     return body
 
 
-with tempfile.TemporaryDirectory(prefix='virtual-display-startup-') as temporary:
+with tempfile.TemporaryDirectory(prefix="virtual-display-startup-") as temporary:
     directory = pathlib.Path(temporary)
-    for name, factory in [('admission', admission), ('preflight', lambda: admission(True)), ('transport', private_pipe_transport), ('resume', resume), ('target-entry', target_entry)]:
-        if args.fixture not in [name, 'all']:
+    for name, factory in [
+        ("admission", admission),
+        ("preflight", lambda: admission(True)),
+        ("transport", private_pipe_transport),
+        ("resume", resume),
+        ("target-entry", target_entry),
+    ]:
+        if args.fixture not in [name, "all"]:
             continue
-        if name == 'target-entry' and args.fixture == 'all' and 'bool is_input_only = config::input.enable_input_only_mode' not in (args.nvhttp_source or root / 'src/nvhttp.cpp').read_text():
+        if (
+            name == "target-entry"
+            and args.fixture == "all"
+            and "bool is_input_only = config::input.enable_input_only_mode"
+            not in (args.nvhttp_source or root / "src/nvhttp.cpp").read_text()
+        ):
             continue
-        source, binary = directory / f'{name}.cpp', directory / name
+        source, binary = directory / f"{name}.cpp", directory / name
         source.write_text(factory())
-        subprocess.run([args.compiler, '-std=c++20', '-Wall', '-Wextra', '-Werror', str(source), '-o', str(binary)], check=True)
+        subprocess.run(
+            [args.compiler, "-std=c++20", "-Wall", "-Wextra", "-Werror", str(source), "-o", str(binary)], check=True
+        )
         subprocess.run([str(binary)], check=True)

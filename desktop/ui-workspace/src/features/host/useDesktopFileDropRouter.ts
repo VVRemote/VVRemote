@@ -14,8 +14,7 @@ function discardUnrelatedDrop() {
   if (!pendingDrop) return;
   const { activeSection, deviceSubView, fleet } = useWorkbenchStore.getState();
   const { id, pin } = pendingDrop;
-  if (activeSection !== 'controller' || deviceSubView.mode !== 'transfer' ||
-      deviceSubView.deviceId !== id || !fleet.some(d => d.device_id === id && d.paired && d.ed25519_pubkey_hex === pin)) {
+  if (activeSection !== 'controller' || deviceSubView.mode !== 'transfer' || deviceSubView.deviceId !== id || !fleet.some((d) => d.device_id === id && d.paired && d.ed25519_pubkey_hex === pin)) {
     pendingDrop = undefined;
   }
 }
@@ -62,11 +61,10 @@ export function useDesktopFileDropRouter() {
         if (paths.length === 0) return;
 
         const st = useWorkbenchStore.getState();
-        const inControllerTransfer =
-          st.activeSection === 'controller' && st.deviceSubView.mode === 'transfer';
+        const inControllerTransfer = st.activeSection === 'controller' && st.deviceSubView.mode === 'transfer';
 
         if (inControllerTransfer) {
-          const target = st.fleet.find(d => d.paired && d.device_id === st.deviceSubView.deviceId);
+          const target = st.fleet.find((d) => d.paired && d.device_id === st.deviceSubView.deviceId);
           if (target) queueNativeDrop(target.device_id, target.ed25519_pubkey_hex, paths);
           return;
         }
@@ -104,15 +102,16 @@ export function useDesktopFileDropRouter() {
     };
   }, []);
 
-  const dragHint = useWorkbenchStore(s => !dragging ? ''
-    : s.activeSection === 'controller' && s.deviceSubView.mode === 'transfer'
-      ? tr('drop.toHost')
-      : s.hostStatus?.client_connected
-        ? tr('drop.toController', s.hostStatus.active_client_name ?? tr('push.current'))
-        : tr('drop.files'));
+  const dragHint = useWorkbenchStore((s) =>
+    !dragging
+      ? ''
+      : s.activeSection === 'controller' && s.deviceSubView.mode === 'transfer'
+        ? tr('drop.toHost')
+        : s.hostStatus?.client_connected
+          ? tr('drop.toController', s.hostStatus.active_client_name ?? tr('push.current'))
+          : tr('drop.files'),
+  );
 
-  const banner: DropOverlayBanner | null = bannerState
-    ? { text: renderUiText(bannerState.msg), isError: bannerState.isError }
-    : null;
+  const banner: DropOverlayBanner | null = bannerState ? { text: renderUiText(bannerState.msg), isError: bannerState.isError } : null;
   return { dragging, dragHint, banner };
 }

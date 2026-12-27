@@ -21,12 +21,12 @@
  */
 #pragma once
 
-#include "ui_messages.h"
+#include "../../../server/Vibepollo/src/vibe_quic/vibe_quic_ffi.h"
 #include "stage_appearance.h"
+#include "ui_messages.h"
+
 #include <cstdint>
 #include <string>
-
-#include "../../../server/Vibepollo/src/vibe_quic/vibe_quic_ffi.h"
 
 namespace vibe::stage {
 
@@ -39,8 +39,8 @@ namespace vibe::stage {
 
   enum class SwapChainColorSpace : uint8_t {
     SdrSrgb8 = 0,
-    Hdr10Pq1010102 = 1,    // R10G10B10A2_UNORM ST.2084 PQ (1.0 == 10,000 nits)
-    HdrScRgbFp16 = 2,      // R16G16B16A16_FLOAT Linear scRGB (1.0 == 80 nits)
+    Hdr10Pq1010102 = 1,  // R10G10B10A2_UNORM ST.2084 PQ (1.0 == 10,000 nits)
+    HdrScRgbFp16 = 2,  // R16G16B16A16_FLOAT Linear scRGB (1.0 == 80 nits)
   };
 
   enum class HudAlertLevel : uint8_t {
@@ -51,9 +51,9 @@ namespace vibe::stage {
   };
 
   enum class HudResolutionPreset : uint8_t {
-    Fhd1080p = 0,          // 1920x1080
-    Qhd2k = 1,             // 2560x1440
-    Uhd4k = 2,             // 3840x2160
+    Fhd1080p = 0,  // 1920x1080
+    Qhd2k = 1,  // 2560x1440
+    Uhd4k = 2,  // 3840x2160
     FollowLocalMonitor = 3,
   };
 
@@ -85,17 +85,17 @@ namespace vibe::stage {
 
   /// Exact 11-token dual-mode palette from `imgui.md` §1.1 (Dark) & §1.2 (Light).
   struct VibeHudTheme {
-    HudColorRgbaFloat window_bg {};      // surface-container-lowest (95% alpha)
-    HudColorRgbaFloat card_bg {};        // surface-container-low
-    HudColorRgbaFloat control_bg {};     // surface-container
+    HudColorRgbaFloat window_bg {};  // surface-container-lowest (95% alpha)
+    HudColorRgbaFloat card_bg {};  // surface-container-low
+    HudColorRgbaFloat control_bg {};  // surface-container
     HudColorRgbaFloat control_hover {};  // surface-container-high
-    HudColorRgbaFloat text {};           // on-surface
-    HudColorRgbaFloat text_muted {};     // on-surface-variant
-    HudColorRgbaFloat border {};         // outline-variant
-    HudColorRgbaFloat primary {};        // bitrate highlight / focus border
-    HudColorRgbaFloat secondary {};      // P2P direct / G2G / privacy curtain active
-    HudColorRgbaFloat tertiary {};       // FEC / network jitter alert badge
-    HudColorRgbaFloat error {};          // disconnect button border & text
+    HudColorRgbaFloat text {};  // on-surface
+    HudColorRgbaFloat text_muted {};  // on-surface-variant
+    HudColorRgbaFloat border {};  // outline-variant
+    HudColorRgbaFloat primary {};  // bitrate highlight / focus border
+    HudColorRgbaFloat secondary {};  // P2P direct / G2G / privacy curtain active
+    HudColorRgbaFloat tertiary {};  // FEC / network jitter alert badge
+    HudColorRgbaFloat error {};  // disconnect button border & text
   };
 
   /// Tailwind-aligned Dear ImGui geometry metrics scaled by active DPI factor (`imgui.md` §2).
@@ -182,7 +182,9 @@ namespace vibe::stage {
     }
 
     void set_system_palette(HudThemeMode mode) noexcept {
-      if (mode != HudThemeMode::System) system_palette_ = mode;
+      if (mode != HudThemeMode::System) {
+        system_palette_ = mode;
+      }
     }
 
     [[nodiscard]] HudThemeMode resolved_theme() const noexcept {

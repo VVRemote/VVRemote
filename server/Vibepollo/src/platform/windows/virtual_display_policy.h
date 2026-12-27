@@ -77,7 +77,7 @@ namespace VDISPLAY::policy {
       return path_;
     }
 
-    template <typename Admission>
+    template<typename Admission>
     bool admit_and_commit(Admission &&admission) {
       if (!std::invoke(std::forward<Admission>(admission))) {
         action_ = {};

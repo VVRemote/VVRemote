@@ -24,14 +24,13 @@
 #include <chrono>
 #include <cstddef>
 #include <cstdint>
+#include <d3d11.h>
+#include <dxgi.h>
 #include <functional>
 #include <memory>
 #include <string>
-#include <vector>
 #include <utility>
-
-#include <d3d11.h>
-#include <dxgi.h>
+#include <vector>
 
 namespace pyrowave::d3d11 {
   /// How captured values become the display-encoded RGB the colour matrix expects.
@@ -75,7 +74,11 @@ namespace pyrowave::d3d11 {
   /// the exact capture resource must acquire its keyed mutex first. The host's
   /// async pool additionally excludes a pinned existing image control block;
   /// standalone callers must provide the same no-write-through-release contract.
-  enum class source_lease_e { unproven, async_capture_pool, keyed_standalone };
+  enum class source_lease_e {
+    unproven,
+    async_capture_pool,
+    keyed_standalone
+  };
 
   // Exact acquired interface ownership. Pin before AcquireSync, arm only on S_OK.
   // Transfer is pointer/scalar-only and never reacquires or releases ownership.
@@ -83,30 +86,56 @@ namespace pyrowave::d3d11 {
   public:
     explicit capture_mutex_guard_t(IDXGIKeyedMutex *mutex = nullptr) noexcept:
         mutex_(mutex) {
-      if (mutex_) mutex_->AddRef();
+      if (mutex_) {
+        mutex_->AddRef();
+      }
     }
+
     capture_mutex_guard_t(const capture_mutex_guard_t &) = delete;
     capture_mutex_guard_t &operator=(const capture_mutex_guard_t &) = delete;
-    ~capture_mutex_guard_t() { reset(); }
-    void arm() noexcept { acquired_ = true; }
-    [[nodiscard]] IDXGIKeyedMutex *held() const noexcept { return acquired_ ? mutex_ : nullptr; }
+
+    ~capture_mutex_guard_t() {
+      reset();
+    }
+
+    void arm() noexcept {
+      acquired_ = true;
+    }
+
+    [[nodiscard]] IDXGIKeyedMutex *held() const noexcept {
+      return acquired_ ? mutex_ : nullptr;
+    }
+
     // The exact interface pinned before AcquireSync. Unlike held(), this is
     // non-null before acquisition so the caller can acquire through the pin.
-    [[nodiscard]] IDXGIKeyedMutex *pinned() const noexcept { return mutex_; }
-    [[nodiscard]] bool empty() const noexcept { return mutex_ == nullptr; }
+    [[nodiscard]] IDXGIKeyedMutex *pinned() const noexcept {
+      return mutex_;
+    }
+
+    [[nodiscard]] bool empty() const noexcept {
+      return mutex_ == nullptr;
+    }
+
     // Requires an empty destination, checked before command preparation.
     void take(capture_mutex_guard_t &from) noexcept {
       mutex_ = std::exchange(from.mutex_, nullptr);
       acquired_ = std::exchange(from.acquired_, false);
     }
+
     HRESULT release() noexcept {
-      if (!std::exchange(acquired_, false)) return S_OK;
+      if (!std::exchange(acquired_, false)) {
+        return S_OK;
+      }
       return mutex_->ReleaseSync(0);  // One attempt, including an ambiguous failure.
     }
+
     void reset() noexcept {
       release();
-      if (auto *mutex = std::exchange(mutex_, nullptr)) mutex->Release();
+      if (auto *mutex = std::exchange(mutex_, nullptr)) {
+        mutex->Release();
+      }
     }
+
   private:
     IDXGIKeyedMutex *mutex_ = nullptr;
     bool acquired_ = false;

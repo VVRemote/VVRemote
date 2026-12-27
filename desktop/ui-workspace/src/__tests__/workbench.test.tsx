@@ -38,9 +38,7 @@ describe('VV Remote theme and multi-DPI workbench', () => {
     expect(DEFAULT_VSP_QUIC_PORT).toBe(47999);
     expect(DEFAULT_EASYTIER_LISTENER_PORT).toBe(11010);
     expect(WEAK_NET_MIGRATION_PROBE_BYTES).toBe(376);
-    expect(
-      3 * (WEAK_NET_MIGRATION_PROBE_BYTES + MIN_QUIC_1RTT_PROBE_OVERHEAD_BYTES),
-    ).toBeGreaterThanOrEqual(1200);
+    expect(3 * (WEAK_NET_MIGRATION_PROBE_BYTES + MIN_QUIC_1RTT_PROBE_OVERHEAD_BYTES)).toBeGreaterThanOrEqual(1200);
     expect(VSP_PERM_ALL_DEFAULT).toBe(0xbf);
     expect(VSP_PERM_ALL_DEFAULT & VSP_PERM_RESERVED).toBe(0);
     expect(VSP_CONNECT_ERR_SECURITY_PIN_REJECTED).toBe(-403);
@@ -108,18 +106,18 @@ describe('VV Remote theme and multi-DPI workbench', () => {
     expect(localStorage.getItem('vvremote-theme')).toBeNull();
     fireEvent.click(themeBtn);
     expect(screen.getAllByRole('menuitemradio')).toHaveLength(3);
-    expect(screen.getByRole('menuitemradio', {name:'跟随系统'})).toHaveAttribute('aria-checked', 'true');
-    fireEvent.click(screen.getByRole('menuitemradio', {name:'浅色'}));
+    expect(screen.getByRole('menuitemradio', { name: '跟随系统' })).toHaveAttribute('aria-checked', 'true');
+    fireEvent.click(screen.getByRole('menuitemradio', { name: '浅色' }));
     expect(document.documentElement.classList.contains('dark')).toBe(false);
     expect(themeBtn).toHaveAttribute('data-theme-choice', 'light');
     fireEvent.click(themeBtn);
-    fireEvent.click(screen.getByRole('menuitemradio', {name:'深色'}));
+    fireEvent.click(screen.getByRole('menuitemradio', { name: '深色' }));
     expect(document.documentElement.classList.contains('dark')).toBe(true);
     expect(themeBtn).toHaveAttribute('data-theme-choice', 'dark');
     fireEvent.keyDown(themeBtn, { key: 'ArrowDown' });
     fireEvent.keyDown(document.activeElement!, { key: 'Home' });
-    expect(screen.getByRole('menuitemradio', {name:'跟随系统'})).toHaveFocus();
-    fireEvent.click(screen.getByRole('menuitemradio', {name:'跟随系统'}));
+    expect(screen.getByRole('menuitemradio', { name: '跟随系统' })).toHaveFocus();
+    fireEvent.click(screen.getByRole('menuitemradio', { name: '跟随系统' }));
     expect(localStorage.getItem('vvremote-theme')).toBe('system');
     expect(themeBtn).toHaveFocus();
 
@@ -189,14 +187,8 @@ describe('VV Remote theme and multi-DPI workbench', () => {
     });
     expect(Object.keys(useWorkbenchStore.getState().dirtyConfigPatch)).toHaveLength(0);
 
-    const res = validateEasyTierUrisLocal(
-      'tcp://public.easytier.top:11010, wss://node.vibe.io, txt://discover.vibe.io, tcp://127.0.0.1:11010, udp://198.19.254.2:11010, udp://[fd56:5350:0100::9]:11010, gopher://bad.host',
-    );
-    expect(res.valid_uris).toEqual([
-      'tcp://public.easytier.top:11010',
-      'wss://node.vibe.io:443',
-      'txt://discover.vibe.io',
-    ]);
+    const res = validateEasyTierUrisLocal('tcp://public.easytier.top:11010, wss://node.vibe.io, txt://discover.vibe.io, tcp://127.0.0.1:11010, udp://198.19.254.2:11010, udp://[fd56:5350:0100::9]:11010, gopher://bad.host');
+    expect(res.valid_uris).toEqual(['tcp://public.easytier.top:11010', 'wss://node.vibe.io:443', 'txt://discover.vibe.io']);
     expect(res.stripped_loopback_or_synthetic).toHaveLength(3);
     expect(res.rejected_entries).toEqual(['gopher://bad.host']);
   });

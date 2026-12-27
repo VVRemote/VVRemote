@@ -13,35 +13,38 @@
   #ifndef NOMINMAX
     #define NOMINMAX
   #endif
-  #include <windows.h>
-  #include <objbase.h>
-  #include <mmdeviceapi.h>
+  #include <array>
   #include <audioclient.h>
   #include <audioclientactivationparams.h>
-  #include <endpointvolume.h>
-  #include <wrl/client.h>
-
-  #include <array>
   #include <chrono>
+  #include <endpointvolume.h>
   #include <filesystem>
   #include <fstream>
+  #include <mmdeviceapi.h>
+  #include <objbase.h>
   #include <string>
   #include <thread>
   #include <unordered_map>
+  #include <windows.h>
+  #include <wrl/client.h>
 
 namespace vibe::host_daemon::win_audio {
 
   using Microsoft::WRL::ComPtr;
 
   inline constexpr GUID kVibeAudioMuteEventGuid {
-    0x9d7a3c41, 0x62b8, 0x4f1a, {0x9b, 0x32, 0x71, 0xd8, 0x4e, 0x20, 0x55, 0xa9}
+    0x9d7a3c41,
+    0x62b8,
+    0x4f1a,
+    {0x9b, 0x32, 0x71, 0xd8, 0x4e, 0x20, 0x55, 0xa9}
   };
 
   inline constexpr PROPERTYKEY kPkeyDeviceFriendlyName {
-    {0xa45c254e, 0xdf1c, 0x4efd, {0x80, 0x20, 0x67, 0xd1, 0x46, 0xa8, 0x50, 0xe0}}, 14
+    {0xa45c254e, 0xdf1c, 0x4efd, {0x80, 0x20, 0x67, 0xd1, 0x46, 0xa8, 0x50, 0xe0}},
+    14
   };
 
-  interface DECLSPEC_UUID("f8679f50-850a-41cf-9c72-430f290290c8") IVibePolicyConfig : public IUnknown {
+  interface DECLSPEC_UUID("f8679f50-850a-41cf-9c72-430f290290c8") IVibePolicyConfig: public IUnknown {
   public:
     virtual HRESULT STDMETHODCALLTYPE GetMixFormat(PCWSTR, WAVEFORMATEX **) = 0;
     virtual HRESULT STDMETHODCALLTYPE GetDeviceFormat(PCWSTR, INT, WAVEFORMATEX **) = 0;
@@ -60,24 +63,34 @@ namespace vibe::host_daemon::win_audio {
 
   inline std::wstring to_lower_wide(std::wstring s) {
     for (auto &ch : s) {
-      if (ch >= L'A' && ch <= L'Z') ch = static_cast<wchar_t>(ch - L'A' + L'a');
+      if (ch >= L'A' && ch <= L'Z') {
+        ch = static_cast<wchar_t>(ch - L'A' + L'a');
+      }
     }
     return s;
   }
 
   inline std::string wide_to_utf8(const std::wstring &w) {
-    if (w.empty()) return {};
+    if (w.empty()) {
+      return {};
+    }
     const int n = WideCharToMultiByte(CP_UTF8, 0, w.data(), static_cast<int>(w.size()), nullptr, 0, nullptr, nullptr);
-    if (n <= 0) return {};
+    if (n <= 0) {
+      return {};
+    }
     std::string out(static_cast<std::size_t>(n), '\0');
     WideCharToMultiByte(CP_UTF8, 0, w.data(), static_cast<int>(w.size()), out.data(), n, nullptr, nullptr);
     return out;
   }
 
   inline std::wstring utf8_to_wide(const std::string &s) {
-    if (s.empty()) return {};
+    if (s.empty()) {
+      return {};
+    }
     const int n = MultiByteToWideChar(CP_UTF8, 0, s.data(), static_cast<int>(s.size()), nullptr, 0);
-    if (n <= 0) return {};
+    if (n <= 0) {
+      return {};
+    }
     std::wstring out(static_cast<std::size_t>(n), L'\0');
     MultiByteToWideChar(CP_UTF8, 0, s.data(), static_cast<int>(s.size()), out.data(), n);
     return out;
@@ -86,7 +99,9 @@ namespace vibe::host_daemon::win_audio {
   inline bool is_virtual_sink_name(const std::wstring &friendly_name, bool *out_is_steam = nullptr) {
     const std::wstring low = to_lower_wide(friendly_name);
     const bool steam = low.find(L"steam streaming speakers") != std::wstring::npos;
-    if (out_is_steam != nullptr) *out_is_steam = steam;
+    if (out_is_steam != nullptr) {
+      *out_is_steam = steam;
+    }
     return steam ||
            low.find(L"vb-audio") != std::wstring::npos ||
            low.find(L"cable input") != std::wstring::npos ||
@@ -95,9 +110,13 @@ namespace vibe::host_daemon::win_audio {
   }
 
   inline std::wstring read_endpoint_friendly_name(IMMDevice *dev) {
-    if (dev == nullptr) return {};
+    if (dev == nullptr) {
+      return {};
+    }
     ComPtr<IPropertyStore> props;
-    if (FAILED(dev->OpenPropertyStore(STGM_READ, &props)) || !props) return {};
+    if (FAILED(dev->OpenPropertyStore(STGM_READ, &props)) || !props) {
+      return {};
+    }
     PROPVARIANT pv {};
     PropVariantInit(&pv);
     std::wstring name;
@@ -109,20 +128,27 @@ namespace vibe::host_daemon::win_audio {
   }
 
   inline std::wstring read_endpoint_id(IMMDevice *dev) {
-    if (dev == nullptr) return {};
+    if (dev == nullptr) {
+      return {};
+    }
     LPWSTR raw_id = nullptr;
-    if (FAILED(dev->GetId(&raw_id)) || raw_id == nullptr) return {};
+    if (FAILED(dev->GetId(&raw_id)) || raw_id == nullptr) {
+      return {};
+    }
     std::wstring id(raw_id);
     CoTaskMemFree(raw_id);
     return id;
   }
 
-  class ProcessLoopbackActivateHandler final : public IActivateAudioInterfaceCompletionHandler,
-                                               public IAgileObject {
+  class ProcessLoopbackActivateHandler final: public IActivateAudioInterfaceCompletionHandler, public IAgileObject {
   public:
-    ProcessLoopbackActivateHandler() : done_event_(CreateEventW(nullptr, TRUE, FALSE, nullptr)) {}
+    ProcessLoopbackActivateHandler():
+        done_event_(CreateEventW(nullptr, TRUE, FALSE, nullptr)) {}
+
     ~ProcessLoopbackActivateHandler() {
-      if (done_event_ != nullptr) CloseHandle(done_event_);
+      if (done_event_ != nullptr) {
+        CloseHandle(done_event_);
+      }
     }
 
     ULONG STDMETHODCALLTYPE AddRef() override {
@@ -131,12 +157,16 @@ namespace vibe::host_daemon::win_audio {
 
     ULONG STDMETHODCALLTYPE Release() override {
       const ULONG next = static_cast<ULONG>(InterlockedDecrement(&refs_));
-      if (next == 0U) delete this;
+      if (next == 0U) {
+        delete this;
+      }
       return next;
     }
 
     HRESULT STDMETHODCALLTYPE QueryInterface(REFIID riid, void **ppv) override {
-      if (ppv == nullptr) return E_POINTER;
+      if (ppv == nullptr) {
+        return E_POINTER;
+      }
       if (riid == __uuidof(IUnknown) || riid == __uuidof(IActivateAudioInterfaceCompletionHandler)) {
         *ppv = static_cast<IActivateAudioInterfaceCompletionHandler *>(this);
         AddRef();
@@ -161,7 +191,9 @@ namespace vibe::host_daemon::win_audio {
           activate_hr_ = FAILED(act_hr) ? act_hr : E_FAIL;
         }
       }
-      if (done_event_ != nullptr) SetEvent(done_event_);
+      if (done_event_ != nullptr) {
+        SetEvent(done_event_);
+      }
       return S_OK;
     }
 
@@ -187,10 +219,14 @@ namespace vibe::host_daemon::win_audio {
     bool is_process_loopback = false;
     std::wstring bound_endpoint_id;
 
-    ~WasapiCaptureStream() { close(); }
+    ~WasapiCaptureStream() {
+      close();
+    }
 
     void close() noexcept {
-      if (client) (void) client->Stop();
+      if (client) {
+        (void) client->Stop();
+      }
       capture.Reset();
       client.Reset();
       if (sample_event != nullptr) {
@@ -218,7 +254,9 @@ namespace vibe::host_daemon::win_audio {
       HRESULT hr = E_FAIL;
       if (sample_event != nullptr) {
         hr = ac->Initialize(AUDCLNT_SHAREMODE_SHARED, base_flags | AUDCLNT_STREAMFLAGS_EVENTCALLBACK, 200000, 0, &fmt, nullptr);
-        if (SUCCEEDED(hr) && FAILED(ac->SetEventHandle(sample_event))) hr = E_FAIL;
+        if (SUCCEEDED(hr) && FAILED(ac->SetEventHandle(sample_event))) {
+          hr = E_FAIL;
+        }
         if (FAILED(hr)) {
           CloseHandle(sample_event);
           sample_event = nullptr;
@@ -236,15 +274,19 @@ namespace vibe::host_daemon::win_audio {
     bool open_process_loopback() {
       close();
       using FnActivateAsync = HRESULT(STDAPICALLTYPE *)(
-        LPCWSTR, REFIID, PROPVARIANT *, IActivateAudioInterfaceCompletionHandler *, IActivateAudioInterfaceAsyncOperation **
+        LPCWSTR,
+        REFIID,
+        PROPVARIANT *,
+        IActivateAudioInterfaceCompletionHandler *,
+        IActivateAudioInterfaceAsyncOperation **
       );
       static FnActivateAsync fn_activate = []() -> FnActivateAsync {
         HMODULE mod = LoadLibraryExW(L"mmdevapi.dll", nullptr, LOAD_LIBRARY_SEARCH_SYSTEM32);
-        return mod != nullptr
-          ? reinterpret_cast<FnActivateAsync>(GetProcAddress(mod, "ActivateAudioInterfaceAsync"))
-          : nullptr;
+        return mod != nullptr ? reinterpret_cast<FnActivateAsync>(GetProcAddress(mod, "ActivateAudioInterfaceAsync")) : nullptr;
       }();
-      if (fn_activate == nullptr) return false;
+      if (fn_activate == nullptr) {
+        return false;
+      }
 
       AUDIOCLIENT_ACTIVATION_PARAMS params {};
       params.ActivationType = AUDIOCLIENT_ACTIVATION_TYPE_PROCESS_LOOPBACK;
@@ -260,12 +302,20 @@ namespace vibe::host_daemon::win_audio {
       auto *handler = new ProcessLoopbackActivateHandler();
       ComPtr<IActivateAudioInterfaceAsyncOperation> async_op;
       const HRESULT hr = fn_activate(
-        VIRTUAL_AUDIO_DEVICE_PROCESS_LOOPBACK, __uuidof(IAudioClient), &pv, handler, &async_op
+        VIRTUAL_AUDIO_DEVICE_PROCESS_LOOPBACK,
+        __uuidof(IAudioClient),
+        &pv,
+        handler,
+        &async_op
       );
       ComPtr<IAudioClient> activated;
-      if (SUCCEEDED(hr)) activated = handler->wait_client(1500);
+      if (SUCCEEDED(hr)) {
+        activated = handler->wait_client(1500);
+      }
       handler->Release();
-      if (!activated) return false;
+      if (!activated) {
+        return false;
+      }
       client = std::move(activated);
       if (!init_format_and_start(client.Get())) {
         close();
@@ -277,10 +327,16 @@ namespace vibe::host_daemon::win_audio {
 
     bool open_endpoint_loopback(IMMDeviceEnumerator *enumerator, const std::wstring &preferred_id) {
       close();
-      if (enumerator == nullptr) return false;
+      if (enumerator == nullptr) {
+        return false;
+      }
       ComPtr<IMMDevice> dev;
-      if (!preferred_id.empty()) (void) enumerator->GetDevice(preferred_id.c_str(), &dev);
-      if (!dev && FAILED(enumerator->GetDefaultAudioEndpoint(eRender, eConsole, &dev))) return false;
+      if (!preferred_id.empty()) {
+        (void) enumerator->GetDevice(preferred_id.c_str(), &dev);
+      }
+      if (!dev && FAILED(enumerator->GetDefaultAudioEndpoint(eRender, eConsole, &dev))) {
+        return false;
+      }
       bound_endpoint_id = read_endpoint_id(dev.Get());
       if (FAILED(dev->Activate(__uuidof(IAudioClient), CLSCTX_ALL, nullptr, reinterpret_cast<void **>(client.GetAddressOf())))) {
         close();
@@ -297,26 +353,40 @@ namespace vibe::host_daemon::win_audio {
 
   class WinHostAudioRouter {
   public:
-    explicit WinHostAudioRouter(std::filesystem::path config_dir)
-        : journal_path_(std::move(config_dir) / "host_audio_recovery.txt") {
+    explicit WinHostAudioRouter(std::filesystem::path config_dir):
+        journal_path_(std::move(config_dir) / "host_audio_recovery.txt") {
       (void) CoCreateInstance(
-        __uuidof(MMDeviceEnumerator), nullptr, CLSCTX_ALL,
-        __uuidof(IMMDeviceEnumerator), reinterpret_cast<void **>(enumerator_.GetAddressOf())
+        __uuidof(MMDeviceEnumerator),
+        nullptr,
+        CLSCTX_ALL,
+        __uuidof(IMMDeviceEnumerator),
+        reinterpret_cast<void **>(enumerator_.GetAddressOf())
       );
       (void) CoCreateInstance(
-        __uuidof(CVibePolicyConfigClient), nullptr, CLSCTX_ALL,
-        __uuidof(IVibePolicyConfig), reinterpret_cast<void **>(policy_.GetAddressOf())
+        __uuidof(CVibePolicyConfigClient),
+        nullptr,
+        CLSCTX_ALL,
+        __uuidof(IVibePolicyConfig),
+        reinterpret_cast<void **>(policy_.GetAddressOf())
       );
       recover_from_journal_if_present();
     }
 
-    ~WinHostAudioRouter() { restore_all(true); }
+    ~WinHostAudioRouter() {
+      restore_all(true);
+    }
 
-    std::wstring active_virtual_sink_id() const { return active_virtual_sink_id_; }
+    std::wstring active_virtual_sink_id() const {
+      return active_virtual_sink_id_;
+    }
 
     std::wstring desired_fallback_capture_endpoint_id() const {
-      if (!active_virtual_sink_id_.empty()) return active_virtual_sink_id_;
-      if (!enumerator_) return {};
+      if (!active_virtual_sink_id_.empty()) {
+        return active_virtual_sink_id_;
+      }
+      if (!enumerator_) {
+        return {};
+      }
       ComPtr<IMMDevice> dev;
       if (SUCCEEDED(enumerator_->GetDefaultAudioEndpoint(eRender, eConsole, &dev)) && dev) {
         return read_endpoint_id(dev.Get());
@@ -328,16 +398,22 @@ namespace vibe::host_daemon::win_audio {
       const auto now = std::chrono::steady_clock::now();
       if (target == HostAudioRoutingTarget::StandbyRestore ||
           target == HostAudioRoutingTarget::ActiveHostOnly) {
-        if (mute_or_redirect_active_) begin_restore();
+        if (mute_or_redirect_active_) {
+          begin_restore();
+        }
         tick_pending_role_restore(now);
         return;
       }
       if (target == HostAudioRoutingTarget::ActiveBoth) {
-        if (mute_or_redirect_active_) begin_restore();
+        if (mute_or_redirect_active_) {
+          begin_restore();
+        }
         tick_pending_role_restore(now);
         std::size_t phys_count = 0U;
         (void) count_active_endpoints(&phys_count);
-        if (phys_count == 0U) (void) ensure_virtual_sink_for_headless();
+        if (phys_count == 0U) {
+          (void) ensure_virtual_sink_for_headless();
+        }
         return;
       }
       pending_role_restore_ = false;
@@ -349,8 +425,11 @@ namespace vibe::host_daemon::win_audio {
 
     void restore_all(bool immediate) {
       begin_restore();
-      if (immediate) complete_role_restore_attempt(true);
-      else tick_pending_role_restore(std::chrono::steady_clock::now());
+      if (immediate) {
+        complete_role_restore_attempt(true);
+      } else {
+        tick_pending_role_restore(std::chrono::steady_clock::now());
+      }
     }
 
   private:
@@ -360,12 +439,20 @@ namespace vibe::host_daemon::win_audio {
     };
 
     std::size_t count_active_endpoints(std::size_t *out_physical_count) const {
-      if (out_physical_count != nullptr) *out_physical_count = 0U;
-      if (!enumerator_) return 0U;
+      if (out_physical_count != nullptr) {
+        *out_physical_count = 0U;
+      }
+      if (!enumerator_) {
+        return 0U;
+      }
       ComPtr<IMMDeviceCollection> coll;
-      if (FAILED(enumerator_->EnumAudioEndpoints(eRender, DEVICE_STATE_ACTIVE, &coll)) || !coll) return 0U;
+      if (FAILED(enumerator_->EnumAudioEndpoints(eRender, DEVICE_STATE_ACTIVE, &coll)) || !coll) {
+        return 0U;
+      }
       UINT count = 0;
-      if (FAILED(coll->GetCount(&count))) return 0U;
+      if (FAILED(coll->GetCount(&count))) {
+        return 0U;
+      }
       std::size_t phys = 0U;
       for (UINT i = 0; i < count; ++i) {
         ComPtr<IMMDevice> dev;
@@ -373,7 +460,9 @@ namespace vibe::host_daemon::win_audio {
           ++phys;
         }
       }
-      if (out_physical_count != nullptr) *out_physical_count = phys;
+      if (out_physical_count != nullptr) {
+        *out_physical_count = phys;
+      }
       return static_cast<std::size_t>(count);
     }
 
@@ -387,30 +476,46 @@ namespace vibe::host_daemon::win_audio {
       out_id.clear();
       out_is_steam = false;
       out_state = 0;
-      if (out_friendly != nullptr) out_friendly->clear();
-      if (!enumerator_) return false;
+      if (out_friendly != nullptr) {
+        out_friendly->clear();
+      }
+      if (!enumerator_) {
+        return false;
+      }
       ComPtr<IMMDeviceCollection> coll;
-      if (FAILED(enumerator_->EnumAudioEndpoints(eRender, state_mask, &coll)) || !coll) return false;
+      if (FAILED(enumerator_->EnumAudioEndpoints(eRender, state_mask, &coll)) || !coll) {
+        return false;
+      }
       UINT count = 0;
-      if (FAILED(coll->GetCount(&count))) return false;
+      if (FAILED(coll->GetCount(&count))) {
+        return false;
+      }
       std::wstring fallback_id;
       std::wstring fallback_name;
       DWORD fallback_state = 0;
       for (UINT i = 0; i < count; ++i) {
         ComPtr<IMMDevice> dev;
-        if (FAILED(coll->Item(i, &dev)) || !dev) continue;
+        if (FAILED(coll->Item(i, &dev)) || !dev) {
+          continue;
+        }
         bool is_steam = false;
         const std::wstring fname = read_endpoint_friendly_name(dev.Get());
-        if (!is_virtual_sink_name(fname, &is_steam)) continue;
+        if (!is_virtual_sink_name(fname, &is_steam)) {
+          continue;
+        }
         DWORD st = 0;
         (void) dev->GetState(&st);
         const std::wstring id = read_endpoint_id(dev.Get());
-        if (id.empty()) continue;
+        if (id.empty()) {
+          continue;
+        }
         if (is_steam) {
           out_id = id;
           out_is_steam = true;
           out_state = st;
-          if (out_friendly != nullptr) *out_friendly = fname;
+          if (out_friendly != nullptr) {
+            *out_friendly = fname;
+          }
           return true;
         }
         if (fallback_id.empty()) {
@@ -422,7 +527,9 @@ namespace vibe::host_daemon::win_audio {
       if (!fallback_id.empty()) {
         out_id = fallback_id;
         out_state = fallback_state;
-        if (out_friendly != nullptr) *out_friendly = fallback_name;
+        if (out_friendly != nullptr) {
+          *out_friendly = fallback_name;
+        }
         return true;
       }
       return false;
@@ -436,7 +543,9 @@ namespace vibe::host_daemon::win_audio {
       if (!find_virtual_sink(mask, vs_id, is_steam, st)) {
         return false;
       }
-      if (st != DEVICE_STATE_ACTIVE && policy_) (void) policy_->SetEndpointVisibility(vs_id.c_str(), TRUE);
+      if (st != DEVICE_STATE_ACTIVE && policy_) {
+        (void) policy_->SetEndpointVisibility(vs_id.c_str(), TRUE);
+      }
       if (policy_) {
         for (ERole role : {eConsole, eMultimedia, eCommunications}) {
           ComPtr<IMMDevice> cur;
@@ -450,7 +559,9 @@ namespace vibe::host_daemon::win_audio {
     }
 
     void snapshot_original_roles_once() {
-      if (roles_snapshotted_ || !enumerator_) return;
+      if (roles_snapshotted_ || !enumerator_) {
+        return;
+      }
       const ERole roles[3] = {eConsole, eMultimedia, eCommunications};
       for (int i = 0; i < 3; ++i) {
         ComPtr<IMMDevice> dev;
@@ -466,7 +577,9 @@ namespace vibe::host_daemon::win_audio {
     }
 
     void enforce_controller_only_silence() {
-      if (!enumerator_) return;
+      if (!enumerator_) {
+        return;
+      }
       snapshot_original_roles_once();
       std::size_t phys_count = 0U;
       (void) count_active_endpoints(&phys_count);
@@ -486,8 +599,7 @@ namespace vibe::host_daemon::win_audio {
         }
         for (ERole role : {eConsole, eMultimedia, eCommunications}) {
           ComPtr<IMMDevice> cur;
-          const std::wstring cur_id = (SUCCEEDED(enumerator_->GetDefaultAudioEndpoint(eRender, role, &cur)) && cur)
-            ? read_endpoint_id(cur.Get()) : std::wstring {};
+          const std::wstring cur_id = (SUCCEEDED(enumerator_->GetDefaultAudioEndpoint(eRender, role, &cur)) && cur) ? read_endpoint_id(cur.Get()) : std::wstring {};
           if (cur_id != vs_id) {
             (void) policy_->SetDefaultEndpoint(vs_id.c_str(), role);
             redirected_roles_ = true;
@@ -503,17 +615,25 @@ namespace vibe::host_daemon::win_audio {
         (void) coll->GetCount(&count);
         for (UINT i = 0; i < count; ++i) {
           ComPtr<IMMDevice> dev;
-          if (FAILED(coll->Item(i, &dev)) || !dev) continue;
-          if (is_virtual_sink_name(read_endpoint_friendly_name(dev.Get()))) continue;
+          if (FAILED(coll->Item(i, &dev)) || !dev) {
+            continue;
+          }
+          if (is_virtual_sink_name(read_endpoint_friendly_name(dev.Get()))) {
+            continue;
+          }
           const std::wstring id = read_endpoint_id(dev.Get());
-          if (id.empty()) continue;
+          if (id.empty()) {
+            continue;
+          }
 
           ComPtr<IAudioEndpointVolume> vol;
           if (FAILED(dev->Activate(__uuidof(IAudioEndpointVolume), CLSCTX_ALL, nullptr, reinterpret_cast<void **>(vol.GetAddressOf()))) || !vol) {
             continue;
           }
           BOOL currently_muted = FALSE;
-          if (FAILED(vol->GetMute(&currently_muted))) continue;
+          if (FAILED(vol->GetMute(&currently_muted))) {
+            continue;
+          }
 
           auto it = muted_by_us_.find(id);
           if (it == muted_by_us_.end()) {
@@ -528,11 +648,15 @@ namespace vibe::host_daemon::win_audio {
       }
 
       mute_or_redirect_active_ = true;
-      if (journal_dirty) write_journal();
+      if (journal_dirty) {
+        write_journal();
+      }
     }
 
     void unmute_tracked_endpoints() {
-      if (!enumerator_) return;
+      if (!enumerator_) {
+        return;
+      }
       for (const auto &[id, _] : muted_by_us_) {
         ComPtr<IMMDevice> dev;
         if (SUCCEEDED(enumerator_->GetDevice(id.c_str(), &dev)) && dev) {
@@ -546,7 +670,9 @@ namespace vibe::host_daemon::win_audio {
     }
 
     std::wstring resolve_active_restore_endpoint(const SavedRole &saved) const {
-      if (!enumerator_) return {};
+      if (!enumerator_) {
+        return {};
+      }
       if (!saved.id.empty()) {
         ComPtr<IMMDevice> dev;
         DWORD st = 0;
@@ -587,7 +713,9 @@ namespace vibe::host_daemon::win_audio {
     }
 
     void tick_pending_role_restore(std::chrono::steady_clock::time_point now) {
-      if (!pending_role_restore_ || now - last_restore_try_ < std::chrono::milliseconds(400)) return;
+      if (!pending_role_restore_ || now - last_restore_try_ < std::chrono::milliseconds(400)) {
+        return;
+      }
       last_restore_try_ = now;
       complete_role_restore_attempt(now >= restore_deadline_);
     }
@@ -597,7 +725,9 @@ namespace vibe::host_daemon::win_audio {
       if (redirected_roles_ && policy_) {
         const ERole roles[3] = {eConsole, eMultimedia, eCommunications};
         for (int i = 0; i < 3; ++i) {
-          if (saved_roles_[i].id.empty() && saved_roles_[i].friendly.empty()) continue;
+          if (saved_roles_[i].id.empty() && saved_roles_[i].friendly.empty()) {
+            continue;
+          }
           const std::wstring target_id = resolve_active_restore_endpoint(saved_roles_[i]);
           if (!target_id.empty()) {
             (void) policy_->SetDefaultEndpoint(target_id.c_str(), roles[i]);
@@ -617,25 +747,35 @@ namespace vibe::host_daemon::win_audio {
         redirected_roles_ = false;
         roles_snapshotted_ = false;
         pending_role_restore_ = false;
-        for (auto &r : saved_roles_) r = {};
+        for (auto &r : saved_roles_) {
+          r = {};
+        }
         remove_journal();
       }
     }
 
     void write_journal() const {
       std::error_code ec;
-      if (journal_path_.has_parent_path()) std::filesystem::create_directories(journal_path_.parent_path(), ec);
+      if (journal_path_.has_parent_path()) {
+        std::filesystem::create_directories(journal_path_.parent_path(), ec);
+      }
       const auto tmp = journal_path_.wstring() + L".tmp";
       std::ofstream out(std::filesystem::path(tmp), std::ios::binary | std::ios::trunc);
-      if (!out.is_open()) return;
-      if (!unhidden_steam_id_.empty()) out << "UNHIDDEN_STEAM=" << wide_to_utf8(unhidden_steam_id_) << "\n";
+      if (!out.is_open()) {
+        return;
+      }
+      if (!unhidden_steam_id_.empty()) {
+        out << "UNHIDDEN_STEAM=" << wide_to_utf8(unhidden_steam_id_) << "\n";
+      }
       for (int i = 0; i < 3; ++i) {
         if (!saved_roles_[i].id.empty() || !saved_roles_[i].friendly.empty()) {
           out << "ROLE" << i << "=" << wide_to_utf8(saved_roles_[i].id)
               << "\t" << wide_to_utf8(saved_roles_[i].friendly) << "\n";
         }
       }
-      for (const auto &[id, _] : muted_by_us_) out << "MUTED=" << wide_to_utf8(id) << "\n";
+      for (const auto &[id, _] : muted_by_us_) {
+        out << "MUTED=" << wide_to_utf8(id) << "\n";
+      }
       out.close();
       std::filesystem::rename(std::filesystem::path(tmp), journal_path_, ec);
     }
@@ -647,12 +787,18 @@ namespace vibe::host_daemon::win_audio {
 
     void recover_from_journal_if_present() {
       std::error_code ec;
-      if (!std::filesystem::is_regular_file(journal_path_, ec)) return;
+      if (!std::filesystem::is_regular_file(journal_path_, ec)) {
+        return;
+      }
       std::ifstream in(journal_path_, std::ios::binary);
-      if (!in.is_open()) return;
+      if (!in.is_open()) {
+        return;
+      }
       std::string line;
       while (std::getline(in, line)) {
-        if (!line.empty() && line.back() == '\r') line.pop_back();
+        if (!line.empty() && line.back() == '\r') {
+          line.pop_back();
+        }
         if (line.rfind("UNHIDDEN_STEAM=", 0) == 0) {
           unhidden_steam_id_ = utf8_to_wide(line.substr(15));
         } else if (line.rfind("MUTED=", 0) == 0) {
@@ -663,7 +809,9 @@ namespace vibe::host_daemon::win_audio {
             const std::string rest = line.substr(6);
             const auto tab = rest.find('\t');
             saved_roles_[idx].id = utf8_to_wide(tab == std::string::npos ? rest : rest.substr(0, tab));
-            if (tab != std::string::npos) saved_roles_[idx].friendly = utf8_to_wide(rest.substr(tab + 1));
+            if (tab != std::string::npos) {
+              saved_roles_[idx].friendly = utf8_to_wide(rest.substr(tab + 1));
+            }
             redirected_roles_ = true;
           }
         }
@@ -701,8 +849,12 @@ namespace vibe::host_daemon::win_audio {
     {
       ComPtr<IMMDeviceEnumerator> enumerator;
       if (SUCCEEDED(CoCreateInstance(
-            __uuidof(MMDeviceEnumerator), nullptr, CLSCTX_ALL,
-            __uuidof(IMMDeviceEnumerator), reinterpret_cast<void **>(enumerator.GetAddressOf()))) &&
+            __uuidof(MMDeviceEnumerator),
+            nullptr,
+            CLSCTX_ALL,
+            __uuidof(IMMDeviceEnumerator),
+            reinterpret_cast<void **>(enumerator.GetAddressOf())
+          )) &&
           enumerator) {
         ComPtr<IMMDeviceCollection> active_coll;
         if (SUCCEEDED(enumerator->EnumAudioEndpoints(eRender, DEVICE_STATE_ACTIVE, &active_coll)) && active_coll) {
@@ -725,16 +877,22 @@ namespace vibe::host_daemon::win_audio {
             std::wstring fallback_name;
             for (UINT i = 0; i < n; ++i) {
               ComPtr<IMMDevice> dev;
-              if (FAILED(all_coll->Item(i, &dev)) || !dev) continue;
+              if (FAILED(all_coll->Item(i, &dev)) || !dev) {
+                continue;
+              }
               bool is_steam = false;
               const std::wstring fname = read_endpoint_friendly_name(dev.Get());
-              if (!is_virtual_sink_name(fname, &is_steam)) continue;
+              if (!is_virtual_sink_name(fname, &is_steam)) {
+                continue;
+              }
               out_virtual_installed = true;
               if (is_steam) {
                 out_virtual_name = wide_to_utf8(fname);
                 break;
               }
-              if (fallback_name.empty()) fallback_name = fname;
+              if (fallback_name.empty()) {
+                fallback_name = fname;
+              }
             }
             if (out_virtual_installed && out_virtual_name.empty()) {
               out_virtual_name = wide_to_utf8(fallback_name);
@@ -743,7 +901,9 @@ namespace vibe::host_daemon::win_audio {
         }
       }
     }
-    if (need_uninit) CoUninitialize();
+    if (need_uninit) {
+      CoUninitialize();
+    }
   }
 
 }  // namespace vibe::host_daemon::win_audio

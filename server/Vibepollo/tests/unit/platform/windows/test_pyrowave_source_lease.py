@@ -5,21 +5,21 @@ The fixture extracts exact production ownership bodies. It never executes
 Windows, COM, D3D, or GPU APIs. Native teardown and driver behavior remain
 separate qualification gates.
 """
+
 import argparse
 import hashlib
 import json
 from pathlib import Path
 import shutil
 import subprocess
-import tempfile
 
 
 def function(text, signature):
     start = text.index(signature)
-    opening = text.index('{', start)
+    opening = text.index("{", start)
     depth, end = 1, opening + 1
     while depth:
-        depth += (text[end] == '{') - (text[end] == '}')
+        depth += (text[end] == "{") - (text[end] == "}")
         end += 1
     return text[start:end]
 
@@ -27,38 +27,39 @@ def function(text, signature):
 def extract(converter):
     text = converter.read_text()
     impl = {
-        'retained': function(text, '    static retained_t &retained()'),
-        'impl_destructor': function(text, '    ~impl_t()'),
-        'producer_finished': function(text, '    bool producer_finished() const'),
-        'consumer_finished': function(text, '    bool consumer_finished() const'),
-        'finished': function(text, '    bool finished() const'),
-        'release_source': function(text, '    bool release_source() noexcept'),
-        'same_luid': function(text, '    static bool same_luid(const LUID &left, const LUID &right) noexcept'),
-        'unlink_locked': function(text, '    static void unlink_locked(retained_t &state, impl_t *owner) noexcept'),
-        'collect_completed': function(text, '    static void collect_completed()'),
-        'register_sink': function(text, '    bool register_sink()'),
-        'admit_conversion': function(text, '    bool admit_conversion()'),
-        'same_identity': function(text, '    static bool same_identity(IUnknown *left, IUnknown *right)'),
-        'stage_source': function(text, '    bool stage_source(const source_t &source, capture_mutex_guard_t &pin)'),
+        "retained": function(text, "    static retained_t &retained()"),
+        "impl_destructor": function(text, "    ~impl_t()"),
+        "producer_finished": function(text, "    bool producer_finished() const"),
+        "consumer_finished": function(text, "    bool consumer_finished() const"),
+        "finished": function(text, "    bool finished() const"),
+        "release_source": function(text, "    bool release_source() noexcept"),
+        "same_luid": function(text, "    static bool same_luid(const LUID &left, const LUID &right) noexcept"),
+        "unlink_locked": function(text, "    static void unlink_locked(retained_t &state, impl_t *owner) noexcept"),
+        "collect_completed": function(text, "    static void collect_completed()"),
+        "register_sink": function(text, "    bool register_sink()"),
+        "admit_conversion": function(text, "    bool admit_conversion()"),
+        "same_identity": function(text, "    static bool same_identity(IUnknown *left, IUnknown *right)"),
+        "stage_source": function(text, "    bool stage_source(const source_t &source, capture_mutex_guard_t &pin)"),
     }
     wrapper = {
-        'prepare_capture': function(text, '  d3d12_conversion_t::capture_e d3d12_conversion_t::prepare_capture('),
-        'capture_mutex': function(text, '  IDXGIKeyedMutex *d3d12_conversion_t::capture_mutex() const noexcept'),
-        'arm_capture': function(text, '  void d3d12_conversion_t::arm_capture() noexcept'),
-        'cancel_capture': function(text, '  void d3d12_conversion_t::cancel_capture() noexcept'),
-        'release_fallback': function(text, '  bool d3d12_conversion_t::release_fallback() noexcept'),
-        'abandon_capture': function(text, '  void d3d12_conversion_t::abandon_capture() noexcept'),
-        'converter_destructor': function(text, '  d3d12_conversion_t::~d3d12_conversion_t()'),
-        'factory_create': function(text, '  std::unique_ptr<d3d12_conversion_t> d3d12_conversion_t::create('),
+        "prepare_capture": function(text, "  d3d12_conversion_t::capture_e d3d12_conversion_t::prepare_capture("),
+        "capture_mutex": function(text, "  IDXGIKeyedMutex *d3d12_conversion_t::capture_mutex() const noexcept"),
+        "arm_capture": function(text, "  void d3d12_conversion_t::arm_capture() noexcept"),
+        "cancel_capture": function(text, "  void d3d12_conversion_t::cancel_capture() noexcept"),
+        "release_fallback": function(text, "  bool d3d12_conversion_t::release_fallback() noexcept"),
+        "abandon_capture": function(text, "  void d3d12_conversion_t::abandon_capture() noexcept"),
+        "converter_destructor": function(text, "  d3d12_conversion_t::~d3d12_conversion_t()"),
+        "factory_create": function(text, "  std::unique_ptr<d3d12_conversion_t> d3d12_conversion_t::create("),
     }
-    wrapper['prepare_capture'] = wrapper['prepare_capture'].replace(
-        'd3d12_conversion_t::capture_e d3d12_conversion_t::prepare_capture', 'capture_e prepare_capture')
-    for name in ('capture_mutex', 'arm_capture', 'cancel_capture', 'release_fallback', 'abandon_capture'):
-        wrapper[name] = wrapper[name].replace('d3d12_conversion_t::' + name, name)
+    wrapper["prepare_capture"] = wrapper["prepare_capture"].replace(
+        "d3d12_conversion_t::capture_e d3d12_conversion_t::prepare_capture", "capture_e prepare_capture"
+    )
+    for name in ("capture_mutex", "arm_capture", "cancel_capture", "release_fallback", "abandon_capture"):
+        wrapper[name] = wrapper[name].replace("d3d12_conversion_t::" + name, name)
     return impl, wrapper
 
 
-PREFIX = r'''
+PREFIX = r"""
 #include <array>
 #include <atomic>
 #include <cstdint>
@@ -207,9 +208,9 @@ template<class T> struct fake_ptr_t {
   T *operator->() const { return value; }
   explicit operator bool() const { return value != nullptr; }
 };
-'''
+"""
 
-SKELETON = r'''
+SKELETON = r"""
 struct d3d12_conversion_t;
 struct impl_t {
   struct luid_state_t {
@@ -265,9 +266,9 @@ struct d3d12_conversion_t {
   void abandon_capture() noexcept;
   ~d3d12_conversion_t();
 };
-'''
+"""
 
-SUFFIX = r'''
+SUFFIX = r"""
 struct identity_t: IUnknown {};
 struct fixture_t {
   identity_t original_identity, opened_identity, unrelated_identity;
@@ -689,103 +690,149 @@ int main(int argc, char **argv) {
   else require(false, "unknown case");
   return 0;
 }
-'''
+"""
 
 
 def generated(converter, header):
     impl, wrapper = extract(converter)
-    guard = function(header.read_text(), '  class capture_mutex_guard_t') + ';'
-    actual_members = '\n'.join(impl.values())
-    wrapper_methods = '\n'.join(wrapper[name] for name in ('prepare_capture', 'capture_mutex', 'arm_capture', 'cancel_capture', 'release_fallback', 'abandon_capture'))
-    code = PREFIX.replace('__ACTUAL_CAPTURE_GUARD__', guard)
-    code += SKELETON.replace('__ACTUAL_IMPL_MEMBERS__', actual_members)
-    code = code.replace('  std::unique_ptr<impl_t> impl;\n  capture_e prepare_capture(const source_t &, capture_mutex_guard_t &);\n  IDXGIKeyedMutex *capture_mutex() const noexcept;\n  void arm_capture() noexcept;\n  void cancel_capture() noexcept;\n  bool release_fallback() noexcept;\n  void abandon_capture() noexcept;\n  ~d3d12_conversion_t();',
-                        '  std::unique_ptr<impl_t> impl;\n' + wrapper_methods + '\n  ~d3d12_conversion_t();')
-    code += wrapper['converter_destructor'] + '\n' + SUFFIX
+    guard = function(header.read_text(), "  class capture_mutex_guard_t") + ";"
+    actual_members = "\n".join(impl.values())
+    wrapper_methods = "\n".join(
+        wrapper[name]
+        for name in (
+            "prepare_capture",
+            "capture_mutex",
+            "arm_capture",
+            "cancel_capture",
+            "release_fallback",
+            "abandon_capture",
+        )
+    )
+    code = PREFIX.replace("__ACTUAL_CAPTURE_GUARD__", guard)
+    code += SKELETON.replace("__ACTUAL_IMPL_MEMBERS__", actual_members)
+    code = code.replace(
+        "  std::unique_ptr<impl_t> impl;\n  capture_e prepare_capture(const source_t &, capture_mutex_guard_t &);\n  IDXGIKeyedMutex *capture_mutex() const noexcept;\n  void arm_capture() noexcept;\n  void cancel_capture() noexcept;\n  bool release_fallback() noexcept;\n  void abandon_capture() noexcept;\n  ~d3d12_conversion_t();",
+        "  std::unique_ptr<impl_t> impl;\n" + wrapper_methods + "\n  ~d3d12_conversion_t();",
+    )
+    code += wrapper["converter_destructor"] + "\n" + SUFFIX
     return code, impl, wrapper
 
 
 def main():
     parser = argparse.ArgumentParser()
-    parser.add_argument('repository', type=Path)
-    parser.add_argument('compiler')
-    parser.add_argument('--evidence-dir', type=Path)
-    parser.add_argument('--prepare-only', action='store_true',
-                        help='extract and freeze the controlled source without compiling or running it')
-    parser.add_argument('--only-case', choices=['abandoned-acquire'],
-                        help='focus execution on the V7-only case while preserving the full inventory')
+    parser.add_argument("repository", type=Path)
+    parser.add_argument("compiler")
+    parser.add_argument("--evidence-dir", type=Path)
+    parser.add_argument(
+        "--prepare-only",
+        action="store_true",
+        help="extract and freeze the controlled source without compiling or running it",
+    )
+    parser.add_argument(
+        "--only-case",
+        choices=["abandoned-acquire"],
+        help="focus execution on the V7-only case while preserving the full inventory",
+    )
     args = parser.parse_args()
-    converter = args.repository / 'src/platform/windows/pyrowave_d3d12_conversion.cpp'
-    header = args.repository / 'src/platform/windows/pyrowave_d3d11_core.h'
+    converter = args.repository / "src/platform/windows/pyrowave_d3d12_conversion.cpp"
+    header = args.repository / "src/platform/windows/pyrowave_d3d11_core.h"
     code, impl, wrapper = generated(converter, header)
     fallback_bindings = [
-        'state.fallback_device = device;',
-        'state.fallback_context = context;',
-        'state.fallback_fence = output_fence;',
-        'state.fallback_planes[i] = planes[i];',
+        "state.fallback_device = device;",
+        "state.fallback_context = context;",
+        "state.fallback_fence = output_fence;",
+        "state.fallback_planes[i] = planes[i];",
     ]
-    absent = [binding for binding in fallback_bindings if binding not in wrapper['factory_create']]
+    absent = [binding for binding in fallback_bindings if binding not in wrapper["factory_create"]]
     if absent:
-        raise AssertionError(f'fallback sink no longer pins its D3D11 device/context/output owners: {absent}')
+        raise AssertionError(f"fallback sink no longer pins its D3D11 device/context/output owners: {absent}")
     if args.evidence_dir:
         args.evidence_dir.mkdir(parents=True, exist_ok=True)
-    source_name = 'pyrowave-v7-source-lease-input.cpp'
-    source = (args.evidence_dir / source_name if args.prepare_only and args.evidence_dir
-              else Path('/tmp') / source_name)
+    source_name = "pyrowave-v7-source-lease-input.cpp"
+    source = args.evidence_dir / source_name if args.prepare_only and args.evidence_dir else Path("/tmp") / source_name
     source.write_text(code)
-    cases = ['failed-release', 'successful-release', 'cancel-before-acquire', 'missing-owner',
-             'unproven-lease', 'wrong-opened-mutex', 'wrong-capture-mutex',
-             'missing-keyed-mutex', 'missing-original-mutex', 'full-luid', 'collector-retention',
-             'collector-release-failure', 'abandoned-acquire']
+    cases = [
+        "failed-release",
+        "successful-release",
+        "cancel-before-acquire",
+        "missing-owner",
+        "unproven-lease",
+        "wrong-opened-mutex",
+        "wrong-capture-mutex",
+        "missing-keyed-mutex",
+        "missing-original-mutex",
+        "full-luid",
+        "collector-retention",
+        "collector-release-failure",
+        "abandoned-acquire",
+    ]
     selected_cases = [args.only_case] if args.only_case else cases
     evidence = {
-        'source': str(converter.resolve()),
-        'source_sha256': hashlib.sha256(converter.read_bytes()).hexdigest(),
-        'header_sha256': hashlib.sha256(header.read_bytes()).hexdigest(),
-        'extracted_body_sha256': {name: hashlib.sha256(value.encode()).hexdigest()
-                                  for name, value in {**impl, **wrapper}.items()},
-        'factory_fallback_owner_binding_source_strings': fallback_bindings,
-        'factory_fallback_owner_binding_mode': 'static source-string presence only; the factory_create body is hashed but not executed or inserted into this fixture',
-        'generated_source_sha256': hashlib.sha256(code.encode()).hexdigest(),
-        'scope': 'Exact source staging/release, full-LUID admission, producer/consumer completion, collector unlink, and teardown bodies with controlled CPU-only COM/image leaves; no Windows or GPU API execution.',
-        'cases': cases,
-        'selected_cases': selected_cases,
-        'pending_compile_command': [args.compiler, '-std=c++23', '-O0', '-Wall', '-Wextra', '-Werror', '-pthread', str(source), '-o', '/tmp/issue625-v7-source-lease'],
-        'pending_run_commands': ['/tmp/issue625-v7-source-lease ' + case for case in selected_cases],
-        'compiler_or_test_executed': False,
+        "source": str(converter.resolve()),
+        "source_sha256": hashlib.sha256(converter.read_bytes()).hexdigest(),
+        "header_sha256": hashlib.sha256(header.read_bytes()).hexdigest(),
+        "extracted_body_sha256": {
+            name: hashlib.sha256(value.encode()).hexdigest() for name, value in {**impl, **wrapper}.items()
+        },
+        "factory_fallback_owner_binding_source_strings": fallback_bindings,
+        "factory_fallback_owner_binding_mode": "static source-string presence only; the factory_create body is hashed but not executed or inserted into this fixture",
+        "generated_source_sha256": hashlib.sha256(code.encode()).hexdigest(),
+        "scope": "Exact source staging/release, full-LUID admission, producer/consumer completion, collector unlink, and teardown bodies with controlled CPU-only COM/image leaves; no Windows or GPU API execution.",
+        "cases": cases,
+        "selected_cases": selected_cases,
+        "pending_compile_command": [
+            args.compiler,
+            "-std=c++23",
+            "-O0",
+            "-Wall",
+            "-Wextra",
+            "-Werror",
+            "-pthread",
+            str(source),
+            "-o",
+            "/tmp/issue625-v7-source-lease",
+        ],
+        "pending_run_commands": ["/tmp/issue625-v7-source-lease " + case for case in selected_cases],
+        "compiler_or_test_executed": False,
     }
     if args.evidence_dir:
         evidence_source = args.evidence_dir / source.name
         if source.resolve() != evidence_source.resolve():
             shutil.copy2(source, evidence_source)
     if args.prepare_only:
-        evidence['mode'] = 'prepared; compile and execution pending root authorization'
+        evidence["mode"] = "prepared; compile and execution pending root authorization"
         if args.evidence_dir:
-            (args.evidence_dir / 'results.json').write_text(json.dumps(evidence, indent=2) + '\n')
-        print(json.dumps({'cases_prepared': len(selected_cases),
-                          'case_inventory': len(cases),
-                          'generated_source_sha256': evidence['generated_source_sha256'],
-                          'compile_pending_root_go': True}))
+            (args.evidence_dir / "results.json").write_text(json.dumps(evidence, indent=2) + "\n")
+        print(
+            json.dumps(
+                {
+                    "cases_prepared": len(selected_cases),
+                    "case_inventory": len(cases),
+                    "generated_source_sha256": evidence["generated_source_sha256"],
+                    "compile_pending_root_go": True,
+                }
+            )
+        )
         return
 
-    command = evidence['pending_compile_command']
+    command = evidence["pending_compile_command"]
     compiled = subprocess.run(command, capture_output=True, text=True)
     if compiled.returncode != 0:
         raise RuntimeError(f"controlled source lease fixture did not compile:\n{compiled.stderr}")
-    evidence['compiler_or_test_executed'] = True
-    evidence['compile_exit'] = compiled.returncode
-    evidence['compile_stdout'] = compiled.stdout
-    evidence['compile_stderr'] = compiled.stderr
-    evidence['runs'] = []
+    evidence["compiler_or_test_executed"] = True
+    evidence["compile_exit"] = compiled.returncode
+    evidence["compile_stdout"] = compiled.stdout
+    evidence["compile_stderr"] = compiled.stderr
+    evidence["runs"] = []
     for case in selected_cases:
-        proc = subprocess.run(['/tmp/issue625-v7-source-lease', case], capture_output=True, text=True, timeout=2)
+        proc = subprocess.run(["/tmp/issue625-v7-source-lease", case], capture_output=True, text=True, timeout=2)
         if proc.returncode != 0:
             raise RuntimeError(f"controlled source lease case {case} failed:\n{proc.stderr}")
-        evidence['runs'].append({'case': case, 'exit': proc.returncode, 'stderr': proc.stderr})
+        evidence["runs"].append({"case": case, "exit": proc.returncode, "stderr": proc.stderr})
     if args.evidence_dir:
-        (args.evidence_dir / 'results.json').write_text(json.dumps(evidence, indent=2) + '\n')
-    print(json.dumps({'cases_passed': len(cases), 'generated_source_sha256': evidence['generated_source_sha256']}))
+        (args.evidence_dir / "results.json").write_text(json.dumps(evidence, indent=2) + "\n")
+    print(json.dumps({"cases_passed": len(cases), "generated_source_sha256": evidence["generated_source_sha256"]}))
 
 
-if __name__ == '__main__':
+if __name__ == "__main__":
     main()

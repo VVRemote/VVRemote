@@ -3,12 +3,6 @@
 #include "src/platform/windows/display_helper_v2/interfaces.h"
 
 #include <atomic>
-#include <memory>
-#include <mutex>
-#include <optional>
-#include <set>
-#include <unordered_map>
-
 #include <display_device/noop_audio_context.h>
 #include <display_device/noop_settings_persistence.h>
 #include <display_device/windows/settings_manager.h>
@@ -17,9 +11,14 @@
 #include <display_device/windows/win_api_utils.h>
 #include <display_device/windows/win_display_device.h>
 #include <map>
+#include <memory>
+#include <mutex>
+#include <optional>
+#include <set>
+#include <unordered_map>
 
 namespace display_helper::v2 {
-  class WinDisplaySettings final : public IDisplaySettings {
+  class WinDisplaySettings final: public IDisplaySettings {
   public:
     ApplyStatus apply(const SingleDisplayConfiguration &config) override;
     ApplyStatus reactivate_virtual_target(
@@ -30,7 +29,8 @@ namespace display_helper::v2 {
     ApplyStatus apply_topology(const ActiveTopology &topology) override;
     EnumeratedDeviceList enumerate(display_device::DeviceEnumerationDetail detail) override;
     std::optional<EnumeratedDeviceList> try_enumerate(
-      display_device::DeviceEnumerationDetail detail) override;
+      display_device::DeviceEnumerationDetail detail
+    ) override;
     ActiveTopology capture_topology() override;
     bool validate_topology(const ActiveTopology &topology) override;
     Snapshot capture_snapshot() override;
@@ -41,7 +41,8 @@ namespace display_helper::v2 {
     bool configuration_matches(const SingleDisplayConfiguration &config) override;
     bool configuration_matches(
       const SingleDisplayConfiguration &config,
-      const ResolvedConfigurationTarget &target) override;
+      const ResolvedConfigurationTarget &target
+    ) override;
     bool set_display_origin(const std::string &device_id, const display_device::Point &origin) override;
     bool is_topology_same(const ActiveTopology &lhs, const ActiveTopology &rhs) override;
 
@@ -50,7 +51,8 @@ namespace display_helper::v2 {
     bool recover_display_stack() override;
     ApplyPreflightOutcome preflight_apply(
       const SingleDisplayConfiguration &config,
-      const std::optional<ActiveTopology> &base_topology) override;
+      const std::optional<ActiveTopology> &base_topology
+    ) override;
     bool reset_staged_apply_state() override;
     codec::layout_rotation_map_t capture_layout_rotations(const std::set<std::string> &device_ids) override;
     bool apply_layout_rotations(const codec::layout_rotation_map_t &layout_rotations) override;
@@ -58,11 +60,12 @@ namespace display_helper::v2 {
     bool reassert_layout_rotations(const codec::layout_rotation_map_t &layout_rotations) override;
     bool set_device_refresh_rate(const std::string &device_id, unsigned int num, unsigned int den) override;
     std::set<std::string> set_device_refresh_rates(
-      const std::vector<std::pair<std::string, std::pair<unsigned int, unsigned int>>> &overrides) override;
+      const std::vector<std::pair<std::string, std::pair<unsigned int, unsigned int>>> &overrides
+    ) override;
     std::optional<display_device::Resolution> get_display_resolution(const std::string &device_id) override;
     bool can_reposition_device(const std::string &device_id) override;
     std::unordered_map<std::string, std::optional<display_device::Resolution>>
-    get_repositionable_display_resolutions(const std::set<std::string> &device_ids) override;
+      get_repositionable_display_resolutions(const std::set<std::string> &device_ids) override;
 
     /// Apply a snapshot including layout rotations (legacy restore semantics).
     bool apply_snapshot_with_layouts(const Snapshot &snapshot, const codec::layout_rotation_map_t *layout_rotations);
@@ -84,7 +87,8 @@ namespace display_helper::v2 {
     static std::optional<double> floating_to_double(const display_device::FloatingPoint &value);
     static bool refresh_rates_match(
       const display_device::FloatingPoint &desired,
-      const display_device::FloatingPoint &actual);
+      const display_device::FloatingPoint &actual
+    );
     ApplyStatus map_apply_result(display_device::SettingsManagerInterface::ApplyResult result) const;
 
     mutable std::once_flag init_once_;

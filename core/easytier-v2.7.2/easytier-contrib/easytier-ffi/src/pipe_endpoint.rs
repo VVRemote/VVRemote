@@ -90,8 +90,12 @@ impl EasyTierRawPipe {
         self.handle
     }
     #[cfg(test)]
-    pub(crate) fn isolated_mesh(&self) -> bool { self.cfg.bootstrap_peers.is_empty() }
-    pub(crate) fn strict_p2p_only(&self) -> bool { self.cfg.strict_p2p_only }
+    pub(crate) fn isolated_mesh(&self) -> bool {
+        self.cfg.bootstrap_peers.is_empty()
+    }
+    pub(crate) fn strict_p2p_only(&self) -> bool {
+        self.cfg.strict_p2p_only
+    }
     pub(crate) fn allows_physical_breakout(&self) -> bool {
         self.cfg.need_p2p && self.is_running()
     }
@@ -357,7 +361,10 @@ impl EasyTierRawPipe {
         };
         let bootstrap_connected = topo.bootstrap_connected || self.cfg.bootstrap_peers.is_empty();
         RawPipeStatusReport {
-            last_rendezvous:*self.last_rendezvous.lock().unwrap_or_else(|e| e.into_inner()),
+            last_rendezvous: *self
+                .last_rendezvous
+                .lock()
+                .unwrap_or_else(|e| e.into_inner()),
             handle: self.handle,
             instance_name: self.cfg.instance_name.clone(),
             hostname: self.cfg.hostname.clone(),
@@ -477,12 +484,16 @@ pub(crate) fn start_raw_pipe_with(
         let toml = cfg.build_toml_config_with_extra_peers(&sibling_loopback_peers)?;
         configure(&toml);
         if let Some(handle) = PIPE_NAME_TO_HANDLE.get(&cfg.instance_name).map(|h| *h)
-            && let Some(pipe)=get_raw_pipe(handle)
+            && let Some(pipe) = get_raw_pipe(handle)
             && pipe.is_running()
-            && pipe.updates.try_apply(&pipe.cfg,&cfg,
-                easytier::common::config::ConfigLoader::get_peers(&toml)) {
+            && pipe.updates.try_apply(
+                &pipe.cfg,
+                &cfg,
+                easytier::common::config::ConfigLoader::get_peers(&toml),
+            )
+        {
             pipe.refresh_topology();
-            return Ok((handle,pipe));
+            return Ok((handle, pipe));
         }
         let old = PIPE_NAME_TO_HANDLE
             .remove(&cfg.instance_name)
@@ -521,7 +532,7 @@ pub(crate) fn start_raw_pipe_with(
         refresh_notify.clone(),
         closed.clone(),
     );
-    let (updates,mut change_rx)=crate::pipe_servers::Updates::new(&cfg);
+    let (updates, mut change_rx) = crate::pipe_servers::Updates::new(&cfg);
     let relay_rules = cfg.relay_rules();
     let has_bootstrap_peers = !cfg.bootstrap_peers.is_empty();
     let (inst_name_w, cfg_listen_port) = (cfg.instance_name.clone(), cfg.listen_port);
@@ -670,7 +681,7 @@ pub(crate) fn start_raw_pipe_with(
         handle,
         cfg: cfg.clone(),
         updates,
-        last_rendezvous:Default::default(),
+        last_rendezvous: Default::default(),
         my_peer_id,
         bound_udp_port: bound_port_shared,
         peer_manager,

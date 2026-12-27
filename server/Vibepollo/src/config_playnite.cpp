@@ -9,8 +9,8 @@
 #include "src/confighttp.h"
 #include "src/file_handler.h"
 #include "src/logging.h"
-#include "src/remote_monitor_profile_policy.h"
 #include "src/platform/common.h"
+#include "src/remote_monitor_profile_policy.h"
 #ifdef _WIN32
   #include "src/platform/windows/playnite_integration.h"
 #endif

@@ -4,6 +4,7 @@
 //! - `vibe_server_active_client_permissions`
 //! - `vibe_server_push_cursor_shape`
 //! - `vibe_client_send_uplink_mic_with_flags`
+//!
 //! Strictly `<= 200` lines, 100% `ffi_catch!` & `isize::MAX` / `MAX_CURSOR_LRU_BYTES` guarded.
 
 use std::ffi::c_int;
@@ -144,8 +145,12 @@ pub unsafe extern "C" fn vibe_server_push_cursor_shape(
             track_id: 0,
             position: None,
         };
-        let Some(owner) = srv.state.streaming_client() else { return -1; };
-        let session = owner.media_session_id.load(std::sync::atomic::Ordering::Acquire);
+        let Some(owner) = srv.state.streaming_client() else {
+            return -1;
+        };
+        let session = owner
+            .media_session_id
+            .load(std::sync::atomic::Ordering::Acquire);
         owner.enqueue_cursor(session, false, msg)
     })
 }

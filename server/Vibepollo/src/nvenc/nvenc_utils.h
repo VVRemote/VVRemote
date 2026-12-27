@@ -6,8 +6,8 @@
 
 // platform includes
 #ifdef _WIN32
-  #include <winsock2.h>
   #include <dxgiformat.h>
+  #include <winsock2.h>
 #endif
 
 // lib includes

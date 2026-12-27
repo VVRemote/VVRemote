@@ -1,0 +1,144 @@
+name: Lint
+
+on:
+  push:
+    branches: ["main"]
+  pull_request:
+    branches: ["main"]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: lint-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  FORCE_JAVASCRIPT_ACTIONS_TO_NODE24: 'true'
+
+jobs:
+  contracts-and-shell:
+    name: Contracts & Shell
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - name: Run contract and secret scan
+        run: python3 .github/ci/verify_contracts.py
+      - name: Ensure shellcheck is installed
+        run: |
+          if ! command -v shellcheck >/dev/null; then
+            sudo apt-get -o Acquire::Retries=3 update
+            sudo apt-get install -y --no-install-recommends shellcheck
+          fi
+          shellcheck --version
+      - name: Lint CI shell scripts
+        run: shellcheck .github/ci/*.sh
+
+  typescript:
+    name: TypeScript (Biome)
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v6
+        with:
+          node-version: '24'
+          cache: npm
+          cache-dependency-path: desktop/ui-workspace/package-lock.json
+      - name: Install pinned dependencies
+        working-directory: desktop/ui-workspace
+        run: npm ci --prefer-offline --no-audit --no-fund
+      - name: Lint TypeScript sources
+        working-directory: desktop/ui-workspace
+        run: npm run lint
+      - name: Check TypeScript formatting
+        working-directory: desktop/ui-workspace
+        run: npm run format:check
+
+  cpp-and-python:
+    name: C++ & Python
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Install clang-format and flake8 from server/Vibepollo/pyproject.toml
+        run: |
+          python3 -c '
+          import tomllib
+          with open("server/Vibepollo/pyproject.toml", "rb") as f:
+              deps = tomllib.load(f)["project"]["optional-dependencies"]["lint"]
+          print("\n".join(deps))
+          ' > /tmp/lint-requirements.txt
+          python3 -m pip install --no-cache-dir -r /tmp/lint-requirements.txt
+          clang-format --version
+          flake8 --version
+      - name: Check C++ formatting
+        run: |
+          find server/Vibepollo/src desktop/stage-worker/src -type f \
+            \( -name '*.cpp' -o -name '*.cc' -o -name '*.c' -o -name '*.h' -o -name '*.hpp' \) \
+            -print0 | xargs -0 -P4 clang-format --style=file:server/Vibepollo/.clang-format --dry-run --Werror
+      - name: Lint Python scripts
+        run: |
+          flake8 --config server/Vibepollo/.flake8 .github/ci
+          flake8 --config server/Vibepollo/.flake8 --extend-ignore=E203,E501 server/Vibepollo
+
+  rust:
+    name: Rust (rustfmt & clippy)
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    env:
+      CARGO_TERM_COLOR: always
+      CARGO_INCREMENTAL: '0'
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - name: Setup Rust stable toolchain
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          components: rustfmt, clippy
+      - name: Install Linux dependencies for Rust workspaces
+        run: |
+          bash .github/ci/desktop_packages.sh shell
+          if ! command -v protoc >/dev/null || [[ ! -s /usr/include/google/protobuf/duration.proto ]]; then
+            sudo apt-get -o Acquire::Retries=3 update
+            sudo apt-get install -y --no-install-recommends protobuf-compiler libprotobuf-dev
+          fi
+          echo 'PROTOC_INCLUDE=/usr/include' >> "$GITHUB_ENV"
+      - name: Cache Rust dependencies
+        uses: Swatinem/rust-cache@v2
+        with:
+          shared-key: lint-rust-v1
+          workspaces: |
+            core/easytier-v2.7.2 -> target
+            desktop/src-tauri -> target
+          cache-bin: 'false'
+          cache-workspace-crates: 'false'
+          save-if: ${{ github.ref == 'refs/heads/main' }}
+      - name: Check EasyTier formatting and clippy
+        working-directory: core/easytier-v2.7.2
+        run: |
+          rustup component add rustfmt clippy
+          cargo fmt --check
+          cargo clippy --all-targets -- -D warnings
+          cargo clippy -p easytier --all-targets -- -D warnings
+      - name: Check desktop Tauri formatting and clippy
+        working-directory: desktop/src-tauri
+        run: |
+          cargo fmt --check
+          cargo clippy --all-targets -- -D warnings

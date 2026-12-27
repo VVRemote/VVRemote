@@ -74,6 +74,7 @@ namespace session_history::storage {
     const std::string &uuid,
     bool include_all,
     int default_detail_sample_limit,
-    int default_detail_event_limit);
+    int default_detail_event_limit
+  );
 
 }  // namespace session_history::storage

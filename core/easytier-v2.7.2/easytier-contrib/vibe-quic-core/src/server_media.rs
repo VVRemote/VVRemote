@@ -22,7 +22,9 @@ use crate::server_uni_video::ServerQuicVideoChannel;
 impl VibeQuicServer {
     #[inline]
     pub fn is_wire_observability_enabled(&self) -> bool {
-        self.state.wire_observability_enabled.load(Ordering::Relaxed)
+        self.state
+            .wire_observability_enabled
+            .load(Ordering::Relaxed)
     }
 
     #[inline]
@@ -48,7 +50,10 @@ impl VibeQuicServer {
         sample_interval_frames: u32,
     ) {
         if let Some(client) = self.state.streaming_client() {
-            self.state.network_debug.set(client.media_session_id.load(Ordering::Acquire), enable_wire_timestamps);
+            self.state.network_debug.set(
+                client.media_session_id.load(Ordering::Acquire),
+                enable_wire_timestamps,
+            );
         }
         let interval = sample_interval_frames.max(1);
         self.state
@@ -87,9 +92,8 @@ impl VibeQuicServer {
                                 corrupted_frame_id: frame_id,
                                 extra_payload: Vec::new(),
                             };
-                            let _ =
-                                write_control_frame(&mut send, FRAME_SESSION_CONTROL, &notice)
-                                    .await;
+                            let _ = write_control_frame(&mut send, FRAME_SESSION_CONTROL, &notice)
+                                .await;
                             let _ = send.finish();
                         }
                     };
@@ -99,7 +103,10 @@ impl VibeQuicServer {
                         crate::vibe_runtime().spawn(fut);
                     }
                 }
-                Err("relay_circuit_breaker_tripped: video blocked on unauthorized MeteredRelay".into())
+                Err(
+                    "relay_circuit_breaker_tripped: video blocked on unauthorized MeteredRelay"
+                        .into(),
+                )
             }
         }
     }
@@ -117,8 +124,7 @@ impl VibeQuicServer {
         // A mark is optional metadata. A directed repair depends on an
         // agreed reference buffer and cannot be relabelled as a normal P frame.
         *base_flags &= !VIDEO_FLAG_LTR_MARK;
-        let is_repair_or_idr =
-            (*base_flags & (VIDEO_FLAG_KEYFRAME | VIDEO_FLAG_LTR_REPAIR)) != 0;
+        let is_repair_or_idr = (*base_flags & (VIDEO_FLAG_KEYFRAME | VIDEO_FLAG_LTR_REPAIR)) != 0;
         let mut gcc = self.state.gcc.lock().unwrap();
         let active_slots = gcc.ltr_tracker.active_slots();
         if active_slots == 0 && (*base_flags & VIDEO_FLAG_LTR_REPAIR) != 0 {
@@ -213,7 +219,10 @@ impl VibeQuicServer {
         sideband_tlvs: &[VideoSidebandTlv],
         raw_slices: &[&[u8]],
     ) -> Result<(u8, PacketizeFrameStats), String> {
-        let client = self.state.streaming_client().ok_or("no authorized media session")?;
+        let client = self
+            .state
+            .streaming_client()
+            .ok_or("no authorized media session")?;
         let session_id = client.media_session_id.load(Ordering::Acquire);
         let epoch = self.state.media_epoch.load(Ordering::Acquire);
         let _ = self.state.sync_migration_path_validation(&client.conn);
@@ -230,7 +239,9 @@ impl VibeQuicServer {
 
         let (fec_pct, min_parity_shards) = self.state.video_fec(
             track_id == 0 && base_flags & VIDEO_FLAG_KEYFRAME == 0,
-            fec_pct_override, min_parity_shards, raw_slices,
+            fec_pct_override,
+            min_parity_shards,
+            raw_slices,
         );
         let probe_opt = if self.is_wire_observability_enabled() {
             let interval = self
@@ -238,7 +249,7 @@ impl VibeQuicServer {
                 .observability_sample_interval
                 .load(Ordering::Relaxed)
                 .max(1);
-            if (frame_id % interval) == 0 {
+            if frame_id.is_multiple_of(interval) {
                 host_timing
             } else {
                 None
@@ -247,12 +258,15 @@ impl VibeQuicServer {
             None
         };
 
-        if let Some(timing)=probe_opt && track_id==0 {
-            self.state.network_debug.note_timing(frame_id,timing);
+        if let Some(timing) = probe_opt
+            && track_id == 0
+        {
+            self.state.network_debug.note_timing(frame_id, timing);
         }
         let boot = self.state.boot_mono;
         let input = probe_opt.map_or_else(Default::default, |timing| {
-            let captured = (boot.elapsed().as_micros() as u64).saturating_sub(timing.total_host_us());
+            let captured =
+                (boot.elapsed().as_micros() as u64).saturating_sub(timing.total_host_us());
             client.input_timing.before_capture(track_id, captured)
         });
         let transport = ServerQuicVideoChannel {
@@ -280,7 +294,9 @@ impl VibeQuicServer {
                 host_timing_probe: probe_opt,
             },
         )?;
-        if !stats.used_uni_stream && track_id == 0 && stats.total_wire_bytes != 0
+        if !stats.used_uni_stream
+            && track_id == 0
+            && stats.total_wire_bytes != 0
             && base_flags & (VIDEO_FLAG_KEYFRAME | VIDEO_FLAG_LTR_REPAIR) != 0
         {
             self.state.primary_anchor_admitted(&client, frame_id);
@@ -288,7 +304,9 @@ impl VibeQuicServer {
         if !stats.used_uni_stream {
             // Include this train before sampling, even at a cadence below
             // the activity meter's 150 ms expiry.
-            self.state.pacing_handle.record_video_bytes_sent(stats.total_wire_bytes);
+            self.state
+                .pacing_handle
+                .record_video_bytes_sent(stats.total_wire_bytes);
             if track_id == 0 && stats.total_wire_bytes > 0 {
                 self.state.sample_video_path(&client.conn, Some(&client));
             }
@@ -313,7 +331,10 @@ impl VibeQuicServer {
         uncompressed_len: u32,
         payload: &[u8],
     ) -> Result<(), String> {
-        let client = self.state.streaming_client().ok_or("no authorized media session")?;
+        let client = self
+            .state
+            .streaming_client()
+            .ok_or("no authorized media session")?;
         let epoch_low = (self.state.media_epoch.load(Ordering::Relaxed) & 0x00FF) as u8;
         let hdr = VideoAuxShardHeader {
             aux_kind,
@@ -325,9 +346,13 @@ impl VibeQuicServer {
             uncompressed_len,
         };
         if !hdr.is_valid_bounds() || payload.len() > MAX_VIDEO_AUX_UNCOMPRESSED_BYTES as usize {
-            return Err("invalid VideoAuxShardHeader bounds (aux_idx/aux_total/uncompressed_len)".into());
+            return Err(
+                "invalid VideoAuxShardHeader bounds (aux_idx/aux_total/uncompressed_len)".into(),
+            );
         }
-        client.conn.send_datagram(hdr.encode(DGRAM_VIDEO_AUX_SHARD, payload))
+        client
+            .conn
+            .send_datagram(hdr.encode(DGRAM_VIDEO_AUX_SHARD, payload))
             .map_err(|e| format!("send_video_aux_shard failed: {}", e))
     }
 
@@ -345,24 +370,52 @@ impl VibeQuicServer {
         spatial_objects: &[SpatialAudioObject],
         opus_bytes: &[u8],
     ) -> Result<u32, String> {
-        let client = self.state.streaming_client().ok_or("no authorized media session")?;
+        let client = self
+            .state
+            .streaming_client()
+            .ok_or("no authorized media session")?;
         if self.state.relay_breaker.waiting_for_consent()
-            || client.audio_mode.load(Ordering::Acquire) == crate::protocol::AUDIO_OUTPUT_HOST {
+            || client.audio_mode.load(Ordering::Acquire) == crate::protocol::AUDIO_OUTPUT_HOST
+        {
             return Ok(0);
         }
-        let seq = self.state.downlink_audio_seq.fetch_add(1, Ordering::Relaxed);
-        let hdr = AudioFrameHeader { flags: 0, channels_mask, tw_seq: 0, send_ts_us: 0 };
-        let mut wire = encode_audio_frame_with_spatial(hdr, bed_layout_id, spatial_objects, opus_bytes)
-            .try_into_mut().map_err(|_| "shared audio datagram")?;
-        let (tw_seq, send_ts_us) = client.media_sequence.enqueue(|tw_seq| {
-            let send_ts_us = self.state.boot_mono.elapsed().as_micros() as u64;
-            wire[4..8].copy_from_slice(&tw_seq.to_le_bytes());
-            wire[8..16].copy_from_slice(&send_ts_us.to_le_bytes());
-            client.conn.send_datagram(wire.freeze()).map(|()| (tw_seq, send_ts_us))
-        }).map_err(|e| format!("send_audio_frame_spatial failed: {e}"))?;
-        self.state.aec_aligner.lock().unwrap().record_downlink_frame_with_tw_seq(
-            seq, tw_seq, send_ts_us, rms_energy_q15, frame_duration_us,
-        );
+        let seq = self
+            .state
+            .downlink_audio_seq
+            .fetch_add(1, Ordering::Relaxed);
+        let hdr = AudioFrameHeader {
+            flags: 0,
+            channels_mask,
+            tw_seq: 0,
+            send_ts_us: 0,
+        };
+        let mut wire =
+            encode_audio_frame_with_spatial(hdr, bed_layout_id, spatial_objects, opus_bytes)
+                .try_into_mut()
+                .map_err(|_| "shared audio datagram")?;
+        let (tw_seq, send_ts_us) = client
+            .media_sequence
+            .enqueue(|tw_seq| {
+                let send_ts_us = self.state.boot_mono.elapsed().as_micros() as u64;
+                wire[4..8].copy_from_slice(&tw_seq.to_le_bytes());
+                wire[8..16].copy_from_slice(&send_ts_us.to_le_bytes());
+                client
+                    .conn
+                    .send_datagram(wire.freeze())
+                    .map(|()| (tw_seq, send_ts_us))
+            })
+            .map_err(|e| format!("send_audio_frame_spatial failed: {e}"))?;
+        self.state
+            .aec_aligner
+            .lock()
+            .unwrap()
+            .record_downlink_frame_with_tw_seq(
+                seq,
+                tw_seq,
+                send_ts_us,
+                rms_energy_q15,
+                frame_duration_us,
+            );
         Ok(seq)
     }
 

@@ -11,6 +11,8 @@
  */
 #pragma once
 
+#include "vibe_quic_runtime.h"
+
 #include <algorithm>
 #include <array>
 #include <bit>
@@ -21,8 +23,6 @@
 #include <functional>
 #include <mutex>
 #include <span>
-
-#include "vibe_quic_runtime.h"
 
 #if defined(VIBE_UPLINK_WITH_LIBOPUS) && __has_include(<opus/opus.h>)
   #include <opus/opus.h>
@@ -250,9 +250,7 @@ namespace vibe::audio {
           }
 
           if (valid_16k > 0U && valid_48k > 0U) {
-            const int32_t anchor = (seq_contiguous && has_prev_16k_)
-                                     ? static_cast<int32_t>(prev_16k_sample_)
-                                     : static_cast<int32_t>(frame.pcm_16k[0]);
+            const int32_t anchor = (seq_contiguous && has_prev_16k_) ? static_cast<int32_t>(prev_16k_sample_) : static_cast<int32_t>(frame.pcm_16k[0]);
             std::size_t out_idx = 0;
             int32_t s_prev = anchor;
             for (uint16_t i = 0; i < valid_16k && out_idx < valid_48k; ++i) {

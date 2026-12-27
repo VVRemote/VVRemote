@@ -26,15 +26,21 @@ namespace update::notification {
 
   inline history_t read_root(const nlohmann::json &root) {
     history_t history;
-    if (!root.is_object()) return history;
+    if (!root.is_object()) {
+      return history;
+    }
     const auto last = root.find("last_notified_version");
-    if (last != root.end() && last->is_string()) history.last_notified_version = last->get<std::string>();
+    if (last != root.end() && last->is_string()) {
+      history.last_notified_version = last->get<std::string>();
+    }
     const auto versions = root.find("notified_versions");
     // Missing, scalar, and the old property-tree empty-array string are optional
     // metadata, never reasons to reject an authorized pairing snapshot.
     if (versions != root.end() && versions->is_array()) {
       for (const auto &version : *versions) {
-        if (version.is_string()) append(history, version.get<std::string>());
+        if (version.is_string()) {
+          append(history, version.get<std::string>());
+        }
       }
     }
     append(history, history.last_notified_version);
@@ -43,10 +49,14 @@ namespace update::notification {
 
   inline history_t read_root(const boost::property_tree::ptree &root) {
     history_t history;
-    if (const auto last = root.get_optional<std::string>("last_notified_version")) history.last_notified_version = *last;
+    if (const auto last = root.get_optional<std::string>("last_notified_version")) {
+      history.last_notified_version = *last;
+    }
     if (const auto versions = root.get_child_optional("notified_versions")) {
       for (const auto &version : *versions) {
-        if (version.first.empty() && version.second.empty()) append(history, version.second.data());
+        if (version.first.empty() && version.second.empty()) {
+          append(history, version.second.data());
+        }
       }
     }
     append(history, history.last_notified_version);

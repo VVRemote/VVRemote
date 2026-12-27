@@ -39,8 +39,8 @@
   #include "config_playnite.h"
   #include "confighttp.h"
   #include "httpcommon.h"
-  #include "logging.h"
   #include "log_export.h"
+  #include "logging.h"
   #include "src/platform/windows/ipc/misc_utils.h"
   #include "src/platform/windows/playnite_integration.h"
   #include "src/platform/windows/playnite_plugin_migration.h"
@@ -143,7 +143,7 @@ namespace confighttp {
     }
     print_req(request);
     if (!config::playnite.enabled) {
-      send_response(response, nlohmann::json{{"active", false}, {"enabled", false}, {"available", false}, {"installed", false}, {"update_available", false}});
+      send_response(response, nlohmann::json {{"active", false}, {"enabled", false}, {"available", false}, {"installed", false}, {"update_available", false}});
       return;
     }
     // Keep the Playnite IPC client alive when the UI refreshes status.
@@ -428,7 +428,7 @@ namespace confighttp {
     }
     print_req(request);
     if (!config::playnite.enabled) {
-      send_response(response, nlohmann::json{{"status", false}, {"error", "Playnite integration is disabled"}});
+      send_response(response, nlohmann::json {{"status", false}, {"error", "Playnite integration is disabled"}});
       return;
     }
     nlohmann::json out;

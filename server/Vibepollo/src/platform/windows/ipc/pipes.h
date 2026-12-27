@@ -32,8 +32,8 @@
   #define WIN32_LEAN_AND_MEAN
 #endif
 // winsock2.h must be included before windows.h
-#include <winsock2.h>
 #include <windows.h>
+#include <winsock2.h>
 
 namespace platf::dxgi {
 
@@ -179,7 +179,9 @@ namespace platf::dxgi {
 
     // Capability admission requires the actual connected kernel pipe peer.
     // Older/custom transports fail closed instead of trusting payload PIDs.
-    virtual std::optional<DWORD> peer_process_id() { return std::nullopt; }
+    virtual std::optional<DWORD> peer_process_id() {
+      return std::nullopt;
+    }
   };
 
   class FramedPipe: public INamedPipe {
@@ -528,6 +530,7 @@ namespace platf::dxgi {
     DWORD last_connect_error() const {
       return _last_connect_error;
     }
+
     // Require client connections to terminate at the named-pipe server process
     // launched by the caller. A non-pipe handle or a different server PID is
     // rejected before it can participate in IPC.
@@ -609,8 +612,7 @@ namespace platf::dxgi {
   // Validate and duplicate a preclaimed named-pipe server handle. The caller
   // retains the master handle so the pipe name never becomes unowned between
   // reconnects; each returned wrapper owns only its duplicate.
-  std::unique_ptr<INamedPipe> accept_server_pipe_client(HANDLE server, DWORD expected_pid,
-    const std::function<bool()> &cancelled, std::chrono::steady_clock::time_point deadline);
+  std::unique_ptr<INamedPipe> accept_server_pipe_client(HANDLE server, DWORD expected_pid, const std::function<bool()> &cancelled, std::chrono::steady_clock::time_point deadline);
   bool authorize_server_pipe_client(HANDLE server, HANDLE child_process);
   bool validate_server_pipe_handle(HANDLE handle);
   std::unique_ptr<INamedPipe> duplicate_server_pipe(HANDLE master_handle);
@@ -666,6 +668,7 @@ namespace platf::dxgi {
     DWORD last_connect_error() const {
       return _pipe_factory.last_connect_error();
     }
+
     void set_expected_server_process_id(DWORD process_id);
     void set_first_pipe_instance_only();
 

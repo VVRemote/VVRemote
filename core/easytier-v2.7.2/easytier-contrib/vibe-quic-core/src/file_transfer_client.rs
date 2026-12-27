@@ -278,10 +278,9 @@ mod tests {
     use std::time::Duration;
 
     use crate::file_transfer::{
-        ACTION_DOWNLOAD_CHUNK, ACTION_DOWNLOAD_EOF, ACTION_UPLOAD_CHUNK,
-        ACTION_UPLOAD_COMMIT, FILE_CHUNK_BYTES, NOTICE_KIND_COMPLETED, NOTICE_KIND_FAILED,
-        NOTICE_KIND_PROGRESS, compute_file_fingerprint,
-        pull_host_offer_to_local_dir, upload_local_path_resumable,
+        ACTION_DOWNLOAD_CHUNK, ACTION_DOWNLOAD_EOF, ACTION_UPLOAD_CHUNK, ACTION_UPLOAD_COMMIT,
+        FILE_CHUNK_BYTES, NOTICE_KIND_COMPLETED, NOTICE_KIND_FAILED, NOTICE_KIND_PROGRESS,
+        compute_file_fingerprint, pull_host_offer_to_local_dir, upload_local_path_resumable,
     };
     use crate::protocol::PERM_ALL_DEFAULT;
     use crate::server::VibeQuicServer;
@@ -317,14 +316,10 @@ mod tests {
         let addr = server.local_addr();
 
         // 1. Standalone non-evicting ALPN_VIBE_FILE session: roots + walk_dir
-        let session = StandaloneFileSession::connect(
-            addr,
-            &client_id,
-            server_pub,
-            ControllerRoute::System,
-        )
-        .await
-        .unwrap();
+        let session =
+            StandaloneFileSession::connect(addr, &client_id, server_pub, ControllerRoute::System)
+                .await
+                .unwrap();
 
         let roots_js = client_list_dir_json(&session.connection, "").await.unwrap();
         let roots_v: serde_json::Value = serde_json::from_str(&roots_js).unwrap();
@@ -332,16 +327,31 @@ mod tests {
         assert!(!roots_v["drives"].as_array().unwrap().is_empty());
         let downloads = tmp.join("picked");
         let folder = crate::file_transfer::download_remote_item(
-            &session.connection, server_pub, &host_src.join("FolderA").to_string_lossy(),
-            true, &downloads, Default::default(),
-        ).await.unwrap();
-        assert_eq!(fs::read(folder.join("SubB/payload.bin")).unwrap(), sample_data);
+            &session.connection,
+            server_pub,
+            &host_src.join("FolderA").to_string_lossy(),
+            true,
+            &downloads,
+            Default::default(),
+        )
+        .await
+        .unwrap();
+        assert_eq!(
+            fs::read(folder.join("SubB/payload.bin")).unwrap(),
+            sample_data
+        );
         assert!(folder.join("EmptyDir").is_dir());
         fs::write(downloads.join("payload.bin"), b"local").unwrap();
         let received = crate::file_transfer::download_remote_item(
-            &session.connection, server_pub, &src_file.to_string_lossy(), false,
-            &downloads, Default::default(),
-        ).await.unwrap();
+            &session.connection,
+            server_pub,
+            &src_file.to_string_lossy(),
+            false,
+            &downloads,
+            Default::default(),
+        )
+        .await
+        .unwrap();
         assert_eq!(fs::read(downloads.join("payload.bin")).unwrap(), b"local");
         assert_eq!(fs::read(received).unwrap(), sample_data);
 
@@ -364,9 +374,9 @@ mod tests {
 
         // 2. Breakpoint Resumable Upload (50 KB -> drop -> resume from 50 KB)
         let invalid = json!({"rel_path": "../invalid.bin"}).to_string();
-        let rejected = client_open_upload_stream(
-            &session.connection, session.pacing.clone(), &invalid, 8,
-        ).await;
+        let rejected =
+            client_open_upload_stream(&session.connection, session.pacing.clone(), &invalid, 8)
+                .await;
         assert!(matches!(rejected, Err(e) if e.starts_with("ERR:1:")));
         assert!(!tmp.join("invalid.bin").exists());
         let fp_hex = "11".repeat(32);
@@ -405,7 +415,9 @@ mod tests {
             )
             .await
             .unwrap();
-            close_uncommitted_upload(tx, rx, transfer_id, false).await.unwrap();
+            close_uncommitted_upload(tx, rx, transfer_id, false)
+                .await
+                .unwrap();
         }
         drop(up1);
 
@@ -472,24 +484,52 @@ mod tests {
         assert!(saw_completed_notice);
 
         let canceled = client_open_upload_stream(
-            &session.connection, session.pacing.clone(), &spec_1, sample_data.len() as i64,
-        ).await.unwrap();
-        let ActiveClientFileStream::Upload { mut tx, mut rx, transfer_id, .. } = canceled else {
+            &session.connection,
+            session.pacing.clone(),
+            &spec_1,
+            sample_data.len() as i64,
+        )
+        .await
+        .unwrap();
+        let ActiveClientFileStream::Upload {
+            mut tx,
+            mut rx,
+            transfer_id,
+            ..
+        } = canceled
+        else {
             panic!("expected upload");
         };
-        send_file_msg(&mut tx, &FileTransferMessage {
-            transfer_id,
-            action: ACTION_UPLOAD_CHUNK,
-            chunk_bytes: vec![5; 42],
-            ..Default::default()
-        }).await.unwrap();
-        close_uncommitted_upload(&mut tx, &mut rx, transfer_id, true).await.unwrap();
+        send_file_msg(
+            &mut tx,
+            &FileTransferMessage {
+                transfer_id,
+                action: ACTION_UPLOAD_CHUNK,
+                chunk_bytes: vec![5; 42],
+                ..Default::default()
+            },
+        )
+        .await
+        .unwrap();
+        close_uncommitted_upload(&mut tx, &mut rx, transfer_id, true)
+            .await
+            .unwrap();
         let progress = server.pop_file_notice().unwrap();
-        assert_eq!((progress.kind, progress.done_bytes), (NOTICE_KIND_PROGRESS, 42));
+        assert_eq!(
+            (progress.kind, progress.done_bytes),
+            (NOTICE_KIND_PROGRESS, 42)
+        );
         assert_eq!(server.pop_file_notice().unwrap().kind, NOTICE_KIND_FAILED);
-        assert_eq!(fs::read(host_recv.join("UploadedFolder/Nested/data.bin")).unwrap(), sample_data);
+        assert_eq!(
+            fs::read(host_recv.join("UploadedFolder/Nested/data.bin")).unwrap(),
+            sample_data
+        );
         assert!(fs::read_dir(&host_recv).unwrap().all(|entry| {
-            !entry.unwrap().file_name().to_string_lossy().starts_with(".vsp_part_")
+            !entry
+                .unwrap()
+                .file_name()
+                .to_string_lossy()
+                .starts_with(".vsp_part_")
         }));
 
         // 3. Resumable Download + Source Modified Reset + Source Deleted Detection
@@ -499,14 +539,10 @@ mod tests {
             "resume_offset": 70_000u64,
         })
         .to_string();
-        let dl1 = client_open_download_stream(
-            &session.connection,
-            &dl_req_resume,
-            orig_sz,
-            &orig_fp,
-        )
-        .await
-        .unwrap();
+        let dl1 =
+            client_open_download_stream(&session.connection, &dl_req_resume, orig_sz, &orig_fp)
+                .await
+                .unwrap();
         if let ActiveClientFileStream::Download {
             mut rx,
             effective_offset,
@@ -534,14 +570,10 @@ mod tests {
         let mut mutated = sample_data.clone();
         mutated[10] ^= 0xFF;
         fs::write(&src_file, &mutated).unwrap();
-        let dl_mod = client_open_download_stream(
-            &session.connection,
-            &dl_req_resume,
-            orig_sz,
-            &orig_fp,
-        )
-        .await
-        .unwrap();
+        let dl_mod =
+            client_open_download_stream(&session.connection, &dl_req_resume, orig_sz, &orig_fp)
+                .await
+                .unwrap();
         if let ActiveClientFileStream::Download {
             mut rx,
             effective_offset,
@@ -594,10 +626,11 @@ mod tests {
             .await
             .unwrap();
         assert!(offer_id > 0);
-        let other = json!({"offer_id": offer_id, "path": host_recv.join("UploadedFolder/Nested/data.bin")});
-        let denied = client_open_download_stream(
-            &stream_client.connection, &other.to_string(), 0, &[],
-        ).await;
+        let other =
+            json!({"offer_id": offer_id, "path": host_recv.join("UploadedFolder/Nested/data.bin")});
+        let denied =
+            client_open_download_stream(&stream_client.connection, &other.to_string(), 0, &[])
+                .await;
         assert!(matches!(denied, Err(e) if e.starts_with("ERR:2:")));
         let mut offer_js = None;
         for _ in 0..40 {
@@ -632,11 +665,16 @@ mod tests {
 
         // Standalone streams also honor grants changed after the connection opened.
         server.authorize_ed25519_pubkey(
-            client_id.ed25519_pubkey, PERM_ALL_DEFAULT & !crate::protocol::PERM_FILE,
+            client_id.ed25519_pubkey,
+            PERM_ALL_DEFAULT & !crate::protocol::PERM_FILE,
         );
         let denied = client_open_upload_stream(
-            &session.connection, session.pacing.clone(), &spec_1, sample_data.len() as i64,
-        ).await;
+            &session.connection,
+            session.pacing.clone(),
+            &spec_1,
+            sample_data.len() as i64,
+        )
+        .await;
         assert!(matches!(denied, Err(e) if e.starts_with("ERR:2:")));
         let _ = stream_client.send_graceful_teardown().await;
         session.close();

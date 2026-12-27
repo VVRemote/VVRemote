@@ -2,28 +2,28 @@
 //! `vv-remote` (`L2` Unified Controller + Host Desktop Daemon, `< 8 MB` steady-state Rust 2024).
 
 pub mod app_updater;
-mod network_report;
 pub mod autostart;
 pub mod commands;
-#[cfg(any(test, feature = "desktop-shell"))]
-mod mesh_launch;
-pub mod controller_net;
-mod controller_probe;
 #[cfg(feature = "desktop-shell")]
 pub mod controller_files;
+pub mod controller_net;
+mod controller_probe;
 pub mod controller_settings;
 pub mod fleet_discovery;
 pub mod host_audio_driver;
 pub mod host_daemon_supervisor;
 pub mod host_ipc_client;
 mod host_reads;
-pub mod local_store;
 #[cfg(target_os = "linux")]
 mod linux_instance;
+pub mod local_store;
 #[cfg(target_os = "macos")]
 mod macos;
 #[cfg(target_os = "macos")]
 mod macos_instance;
+#[cfg(any(test, feature = "desktop-shell"))]
+mod mesh_launch;
+mod network_report;
 pub mod network_settings;
 pub mod peer_cache;
 pub mod quit;
@@ -72,7 +72,9 @@ impl Default for AppDaemonState {
             host_daemon_sup: HostDaemonSupervisor::new(),
             stage_sup: StageSupervisor::with_store(store.clone()),
             store,
-            network: Arc::new(network_settings::NetworkSettings::open(local_store::default_os_app_config_dir())),
+            network: Arc::new(network_settings::NetworkSettings::open(
+                local_store::default_os_app_config_dir(),
+            )),
             cached_nat: Arc::new(Mutex::new(None)),
             update_cache: update_precheck::UpdaterRuntimeCache::default(),
             update_download: update_download::UpdaterDownloadTracker::default(),
@@ -93,8 +95,15 @@ async fn set_desktop_theme(
     theme: controller_settings::ThemeChoice,
 ) -> Result<(), String> {
     let previous = state.store.theme();
-    window.set_theme(theme.native()).map_err(|e| e.to_string())?;
-    if let Err(error) = state.store.write(move |s| s.save_theme(theme)).await.and_then(|r| r) {
+    window
+        .set_theme(theme.native())
+        .map_err(|e| e.to_string())?;
+    if let Err(error) = state
+        .store
+        .write(move |s| s.save_theme(theme))
+        .await
+        .and_then(|r| r)
+    {
         let _ = window.set_theme(previous.native());
         return Err(error);
     }
@@ -108,8 +117,14 @@ impl AppDaemonState {
         if !cached.is_empty() {
             return cached;
         }
-        let status = self.host_ipc.call_or_shadow("host.get_status", serde_json::json!({})).await;
-        status["host_ed25519_pubkey_hex"].as_str().unwrap_or("").to_owned()
+        let status = self
+            .host_ipc
+            .call_or_shadow("host.get_status", serde_json::json!({}))
+            .await;
+        status["host_ed25519_pubkey_hex"]
+            .as_str()
+            .unwrap_or("")
+            .to_owned()
     }
 }
 
@@ -117,7 +132,11 @@ impl AppDaemonState {
 async fn sync_host_language(state: &AppDaemonState) {
     // The per-user setting survives an unavailable host. Only send a locale
     // patch, so changing language cannot overwrite unrelated host options.
-    let Ok(config) = state.host_ipc.call_raw_ipc("host.get_config", serde_json::json!({})).await else {
+    let Ok(config) = state
+        .host_ipc
+        .call_raw_ipc("host.get_config", serde_json::json!({}))
+        .await
+    else {
         return;
     };
     if config.get("locale").and_then(|s| s.as_str()) != Some(state.store.language().tag()) {
@@ -128,8 +147,13 @@ async fn sync_host_language(state: &AppDaemonState) {
 #[cfg(feature = "desktop-shell")]
 async fn save_host_language(state: &AppDaemonState) {
     let tag = state.store.language().tag();
-    let _ = state.host_ipc.call_raw_ipc("host.save_config",
-        serde_json::json!({ "config": { "locale": tag } })).await;
+    let _ = state
+        .host_ipc
+        .call_raw_ipc(
+            "host.save_config",
+            serde_json::json!({ "config": { "locale": tag } }),
+        )
+        .await;
 }
 
 #[cfg(feature = "desktop-shell")]
@@ -140,10 +164,15 @@ async fn set_desktop_language(
     language: ui_language::Language,
 ) -> Result<(), String> {
     use tauri::Manager;
-    state.store.write(move |s| s.save_language(language)).await??;
+    state
+        .store
+        .write(move |s| s.save_language(language))
+        .await??;
     ui_language::set_language(language);
     *state.cached_nat.lock().map_err(|e| e.to_string())? = None;
-    window.set_title(ui_language::app_name()).map_err(|e| e.to_string())?;
+    window
+        .set_title(ui_language::app_name())
+        .map_err(|e| e.to_string())?;
     tray::tauri_tray::refresh_labels(window.app_handle())?;
     #[cfg(target_os = "macos")]
     macos::install_app_menu(window.app_handle()).map_err(|e| e.to_string())?;
@@ -155,9 +184,14 @@ async fn set_desktop_language(
 #[cfg(feature = "desktop-shell")]
 pub fn run_desktop_daemon() {
     use commands::tauri_commands::*;
-    use network_settings::{get_controller_network, save_controller_network, test_controller_network};
-    use peer_cache::{cached_controller_fleet, refresh_controller_fleet, refresh_device_apps, prewarm_controller_peers};
-    use stage_supervisor::{parse_direct_connect_cli, StageLaunchRequest};
+    use network_settings::{
+        get_controller_network, save_controller_network, test_controller_network,
+    };
+    use peer_cache::{
+        cached_controller_fleet, prewarm_controller_peers, refresh_controller_fleet,
+        refresh_device_apps,
+    };
+    use stage_supervisor::{StageLaunchRequest, parse_direct_connect_cli};
     use tauri::RunEvent;
     use tray::tauri_tray::install_system_tray;
     use win_gate::tauri_shell::{
@@ -172,7 +206,11 @@ pub fn run_desktop_daemon() {
         return;
     }
     let _session_guard = if cli_direct.is_none() {
-        let Some(guard) = win_gate::acquire_for_launch(relaunch, !silent_autostart, acquire_session_single_instance) else {
+        let Some(guard) = win_gate::acquire_for_launch(
+            relaunch,
+            !silent_autostart,
+            acquire_session_single_instance,
+        ) else {
             return;
         };
         Some(guard)
@@ -181,174 +219,186 @@ pub fn run_desktop_daemon() {
     };
     let wake_evt = _session_guard.as_ref().and_then(session_wake_handle);
 
-    let app = tauri::Builder::default()
-        .manage(AppDaemonState::default())
-        .setup(move |app| {
-            use tauri::Manager;
-            let handle = app.handle().clone();
-            ui_language::set_language(handle.state::<AppDaemonState>().store.language());
-            if let Some(wake) = wake_evt {
-                spawn_session_wake_listener_handle(wake, handle.clone());
-            }
-            install_system_tray(&handle)?;
-            #[cfg(target_os = "macos")]
-            macos::install_app_menu(&handle)?;
-            if cli_direct.is_none() {
-                update_precheck::spawn_background_precheck(handle.clone());
-                let handle_for_host = handle.clone();
-                tauri::async_runtime::spawn(async move {
-                    let st = handle_for_host.state::<AppDaemonState>();
-                    let _ = st.host_daemon_sup.ensure_running(&st.host_ipc).await;
-                    sync_host_language(&st).await;
-                });
-            }
+    let app =
+        tauri::Builder::default()
+            .manage(AppDaemonState::default())
+            .setup(move |app| {
+                use tauri::Manager;
+                let handle = app.handle().clone();
+                ui_language::set_language(handle.state::<AppDaemonState>().store.language());
+                if let Some(wake) = wake_evt {
+                    spawn_session_wake_listener_handle(wake, handle.clone());
+                }
+                install_system_tray(&handle)?;
+                #[cfg(target_os = "macos")]
+                macos::install_app_menu(&handle)?;
+                if cli_direct.is_none() {
+                    update_precheck::spawn_background_precheck(handle.clone());
+                    let handle_for_host = handle.clone();
+                    tauri::async_runtime::spawn(async move {
+                        let st = handle_for_host.state::<AppDaemonState>();
+                        let _ = st.host_daemon_sup.ensure_running(&st.host_ipc).await;
+                        sync_host_language(&st).await;
+                    });
+                }
 
-            // §4.1 `--connect` direct-launch shortcut bypasses WebView instantiation completely (`0 MB` browser RAM)!
-            if let Some(direct) = cli_direct.clone() {
-                let handle_for_direct = handle.clone();
-                tauri::async_runtime::spawn(async move {
-                    use tauri::Manager;
-                    let st = handle_for_direct.state::<AppDaemonState>();
-                    let _ = st.host_daemon_sup.ensure_running(&st.host_ipc).await;
-                    let (local_fp, host_cfg) = tokio::join!(
-                        st.local_host_key(),
-                        st.host_ipc.call_or_shadow("host.get_config", serde_json::json!({})),
-                    );
-                    // Direct launch has already ensured service readiness and
-                    // fetched the configuration. Only a changed locale needs work.
-                    if host_cfg["ipc_connected"] == true
-                        && host_cfg["locale"].as_str() != Some(st.store.language().tag())
-                    {
-                        let app = handle_for_direct.clone();
-                        tauri::async_runtime::spawn(async move {
-                            save_host_language(&app.state::<AppDaemonState>()).await;
-                        });
-                    }
-                    let rec = st.store.controller_record().clone();
-                    let mut pinned_hex = direct.pinned_server_ed25519_hex.trim().to_string();
-                    if pinned_hex.is_empty() {
-                        let ep_trim = direct.target_endpoint.trim();
-                        if let Some(saved) = st.store.saved_hosts().into_iter().find(|c| {
-                            c.paired && c.endpoint.trim().eq_ignore_ascii_case(ep_trim)
-                        }) {
-                            pinned_hex = saved.ed25519_pubkey_hex;
+                // §4.1 `--connect` direct-launch shortcut bypasses WebView instantiation completely (`0 MB` browser RAM)!
+                if let Some(direct) = cli_direct.clone() {
+                    let handle_for_direct = handle.clone();
+                    tauri::async_runtime::spawn(async move {
+                        use tauri::Manager;
+                        let st = handle_for_direct.state::<AppDaemonState>();
+                        let _ = st.host_daemon_sup.ensure_running(&st.host_ipc).await;
+                        let (local_fp, host_cfg) = tokio::join!(
+                            st.local_host_key(),
+                            st.host_ipc
+                                .call_or_shadow("host.get_config", serde_json::json!({})),
+                        );
+                        // Direct launch has already ensured service readiness and
+                        // fetched the configuration. Only a changed locale needs work.
+                        if host_cfg["ipc_connected"] == true
+                            && host_cfg["locale"].as_str() != Some(st.store.language().tag())
+                        {
+                            let app = handle_for_direct.clone();
+                            tauri::async_runtime::spawn(async move {
+                                save_host_language(&app.state::<AppDaemonState>()).await;
+                            });
                         }
-                    }
-                    let easytier_pipe_json = crate::mesh_launch::stage_mesh(&host_cfg, &rec.display_name);
-                    let mut req = StageLaunchRequest {
-                        target_endpoint: direct.target_endpoint,
-                        client_ed25519_pubkey_hex: rec.ed25519_pubkey_hex,
-                        client_pkcs8_hex: rec.pkcs8_hex,
-                        pinned_server_ed25519_hex: pinned_hex.clone(),
-                        app_id: direct.app_id,
-                        width: 1920,
-                        height: 1080,
-                        fps_x100: 6000,
-                        target_max_bitrate_kbps: 40000,
-                        display_index: 0,
-                        enable_hdr10: false,
-                        enable_duplex_mic: false,
-                        target_supports_vsp1: true,
-                        easytier_pipe_json,
-                    };
-                    let profiles = st.store.profiles();
-                    profiles
-                        .get(&pinned_hex)
-                        .unwrap_or(&profiles.defaults)
-                        .apply(&mut req);
-                    let _ = st
-                        .stage_sup
-                        .launch_stage_session(req, &local_fp, false, || {})
-                        .await;
-                    let _ = open_or_focus_lobby_webview(&handle_for_direct);
-                    ui_events::emit_sync(&handle_for_direct, "bootstrap");
-                });
-            } else if !silent_autostart {
-                open_or_focus_lobby_webview(&handle)?;
-            }
-            Ok(())
-        })
-        .invoke_handler(tauri::generate_handler![
-            ensure_local_host_daemon,
-            get_host_runtime_poll,
-            get_workbench_bootstrap,
-            get_controller_network,
-            save_controller_network,
-            test_controller_network,
-            cached_controller_fleet,
-            refresh_controller_fleet,
-            refresh_device_apps,
-            prewarm_controller_peers,
-            register_remote_host,
-            save_controller_settings,
-            remove_remote_host,
-            save_device_wol_mac,
-            send_wake_on_lan,
-            host_set_enabled,
-            host_save_config,
-            host_arm_pairing,
-            host_submit_controller_pin,
-            host_rename_client,
-            host_update_client_permissions,
-            host_revoke_client,
-            host_kick_active_session,
-            host_set_pause_input,
-            host_set_privacy_curtain,
-            host_save_app,
-            host_delete_app,
-            host_recover_virtual_display,
-            host_capture_preview,
-            validate_easytier_uris,
-            generate_direct_shortcut,
-            launch_controller_stage,
-            pair_remote_host,
-            send_remote_utf8_text,
-            queue_remote_file_transfer,
-            controller_files::list_remote_files,
-            controller_files::download_remote_file,
-            push_remote_clipboard,
-            pull_remote_clipboard,
-            register_remote_custom_app,
-            probe_mesh_nodes,
-            pick_transfer_directory,
-            pick_transfer_files,
-            pick_transfer_folder,
-            host_push_files_to_controller,
-            dismiss_stage_security_banner,
-            hide_workbench_to_zero_ram_tray,
-            set_desktop_theme,
-            set_desktop_language,
-            #[cfg(target_os = "macos")]
-            macos::macos_host_permissions,
-            quit::commands::request_desktop_exit,
-            quit::commands::pending_desktop_exit,
-            quit::commands::answer_desktop_exit,
-            get_autostart_status,
-            set_autostart_enabled,
-            get_host_audio_driver_status,
-            install_host_virtual_audio_driver,
-            network_report::stream_network_report,
-            app_updater::commands::check_app_update,
-            app_updater::commands::sync_updater_preferences,
-            app_updater::commands::download_and_install_app_update,
-            app_updater::commands::open_release_download_page,
-            update_download::commands::start_app_update_download,
-            update_download::commands::get_app_update_download_status,
-            update_download::commands::cancel_app_update_download,
-        ])
-        .build(tauri::generate_context!())
-        .expect("Failed to initialize VV Remote");
+                        let rec = st.store.controller_record().clone();
+                        let mut pinned_hex = direct.pinned_server_ed25519_hex.trim().to_string();
+                        if pinned_hex.is_empty() {
+                            let ep_trim = direct.target_endpoint.trim();
+                            if let Some(saved) = st.store.saved_hosts().into_iter().find(|c| {
+                                c.paired && c.endpoint.trim().eq_ignore_ascii_case(ep_trim)
+                            }) {
+                                pinned_hex = saved.ed25519_pubkey_hex;
+                            }
+                        }
+                        let easytier_pipe_json =
+                            crate::mesh_launch::stage_mesh(&host_cfg, &rec.display_name);
+                        let mut req = StageLaunchRequest {
+                            target_endpoint: direct.target_endpoint,
+                            client_ed25519_pubkey_hex: rec.ed25519_pubkey_hex,
+                            client_pkcs8_hex: rec.pkcs8_hex,
+                            pinned_server_ed25519_hex: pinned_hex.clone(),
+                            app_id: direct.app_id,
+                            width: 1920,
+                            height: 1080,
+                            fps_x100: 6000,
+                            target_max_bitrate_kbps: 40000,
+                            display_index: 0,
+                            enable_hdr10: false,
+                            enable_duplex_mic: false,
+                            target_supports_vsp1: true,
+                            easytier_pipe_json,
+                        };
+                        let profiles = st.store.profiles();
+                        profiles
+                            .get(&pinned_hex)
+                            .unwrap_or(&profiles.defaults)
+                            .apply(&mut req);
+                        let _ = st
+                            .stage_sup
+                            .launch_stage_session(req, &local_fp, false, || {})
+                            .await;
+                        let _ = open_or_focus_lobby_webview(&handle_for_direct);
+                        ui_events::emit_sync(&handle_for_direct, "bootstrap");
+                    });
+                } else if !silent_autostart {
+                    open_or_focus_lobby_webview(&handle)?;
+                }
+                Ok(())
+            })
+            .invoke_handler(tauri::generate_handler![
+                ensure_local_host_daemon,
+                get_host_runtime_poll,
+                get_workbench_bootstrap,
+                get_controller_network,
+                save_controller_network,
+                test_controller_network,
+                cached_controller_fleet,
+                refresh_controller_fleet,
+                refresh_device_apps,
+                prewarm_controller_peers,
+                register_remote_host,
+                save_controller_settings,
+                remove_remote_host,
+                save_device_wol_mac,
+                send_wake_on_lan,
+                host_set_enabled,
+                host_save_config,
+                host_arm_pairing,
+                host_submit_controller_pin,
+                host_rename_client,
+                host_update_client_permissions,
+                host_revoke_client,
+                host_kick_active_session,
+                host_set_pause_input,
+                host_set_privacy_curtain,
+                host_save_app,
+                host_delete_app,
+                host_recover_virtual_display,
+                host_capture_preview,
+                validate_easytier_uris,
+                generate_direct_shortcut,
+                launch_controller_stage,
+                pair_remote_host,
+                send_remote_utf8_text,
+                queue_remote_file_transfer,
+                controller_files::list_remote_files,
+                controller_files::download_remote_file,
+                push_remote_clipboard,
+                pull_remote_clipboard,
+                register_remote_custom_app,
+                probe_mesh_nodes,
+                pick_transfer_directory,
+                pick_transfer_files,
+                pick_transfer_folder,
+                host_push_files_to_controller,
+                dismiss_stage_security_banner,
+                hide_workbench_to_zero_ram_tray,
+                set_desktop_theme,
+                set_desktop_language,
+                #[cfg(target_os = "macos")]
+                macos::macos_host_permissions,
+                quit::commands::request_desktop_exit,
+                quit::commands::pending_desktop_exit,
+                quit::commands::answer_desktop_exit,
+                get_autostart_status,
+                set_autostart_enabled,
+                get_host_audio_driver_status,
+                install_host_virtual_audio_driver,
+                network_report::stream_network_report,
+                app_updater::commands::check_app_update,
+                app_updater::commands::sync_updater_preferences,
+                app_updater::commands::download_and_install_app_update,
+                app_updater::commands::open_release_download_page,
+                update_download::commands::start_app_update_download,
+                update_download::commands::get_app_update_download_status,
+                update_download::commands::cancel_app_update_download,
+            ])
+            .build(tauri::generate_context!())
+            .expect("Failed to initialize VV Remote");
 
     app.run(|app_handle, event| {
         #[cfg(target_os = "macos")]
-        if matches!(&event, RunEvent::Reopen { has_visible_windows: false, .. }) {
+        if matches!(
+            &event,
+            RunEvent::Reopen {
+                has_visible_windows: false,
+                ..
+            }
+        ) {
             // The Dock can reopen the workbench even after the last webview was destroyed.
             let _ = open_or_focus_lobby_webview(app_handle);
         }
         #[cfg(target_os = "macos")]
         if matches!(&event, RunEvent::Exit) {
             use tauri::Manager;
-            app_handle.state::<AppDaemonState>().host_daemon_sup.shutdown_owned_daemon();
+            app_handle
+                .state::<AppDaemonState>()
+                .host_daemon_sup
+                .shutdown_owned_daemon();
         }
         if let RunEvent::ExitRequested { api, code, .. } = event {
             use tauri::Manager;
@@ -374,14 +424,15 @@ pub fn run_desktop_daemon() {
 mod tests {
     use super::*;
     use crate::fleet_discovery::{
-        build_wake_on_lan_magic_packet, fold_self_host_in_fleet, merge_discovered_and_saved_fleet,
-        sample_discovered_fleet, validate_easytier_bootstrap_uris, FleetDeviceCard, FleetRouteBadge,
+        FleetDeviceCard, FleetRouteBadge, build_wake_on_lan_magic_packet, fold_self_host_in_fleet,
+        merge_discovered_and_saved_fleet, sample_discovered_fleet,
+        validate_easytier_bootstrap_uris,
     };
     use crate::host_ipc_client::encode_ipc_frame;
     use crate::ssot_constants::*;
     use crate::stage_supervisor::{
-        build_direct_connect_shortcut_command, parse_direct_connect_cli, StageLaunchRequest,
-        StageLifecyclePhase, StageSupervisor,
+        StageLaunchRequest, StageLifecyclePhase, StageSupervisor,
+        build_direct_connect_shortcut_command, parse_direct_connect_cli,
     };
     use serde_json::json;
 
@@ -390,7 +441,11 @@ mod tests {
         assert_eq!(DEFAULT_VSP_QUIC_PORT, 47999);
         assert_eq!(DEFAULT_EASYTIER_LISTENER_PORT, 11010);
         assert_eq!(WEAK_NET_MIGRATION_PROBE_BYTES, 376);
-        assert!(3 * (WEAK_NET_MIGRATION_PROBE_BYTES + MIN_QUIC_1RTT_PROBE_OVERHEAD_BYTES) >= 1200);
+        const {
+            assert!(
+                3 * (WEAK_NET_MIGRATION_PROBE_BYTES + MIN_QUIC_1RTT_PROBE_OVERHEAD_BYTES) >= 1200
+            );
+        }
         assert_eq!(VSP_PERM_ALL_DEFAULT, 0xBF);
         assert_eq!(VSP_PERM_ALL_DEFAULT & VSP_PERM_RESERVED, 0);
         assert_eq!(VSP_CONNECT_ERR_SECURITY_PIN_REJECTED, -403);
@@ -441,7 +496,10 @@ mod tests {
         assert_eq!(norm_mac, "AA:BB:CC:11:22:33");
         assert_eq!(&pkt[0..6], &[0xFF; 6]);
         for rep in 0..16 {
-            assert_eq!(&pkt[6 + rep * 6..12 + rep * 6], &[0xAA, 0xBB, 0xCC, 0x11, 0x22, 0x33]);
+            assert_eq!(
+                &pkt[6 + rep * 6..12 + rep * 6],
+                &[0xAA, 0xBB, 0xCC, 0x11, 0x22, 0x33]
+            );
         }
         assert!(build_wake_on_lan_magic_packet("invalid-mac").is_err());
     }

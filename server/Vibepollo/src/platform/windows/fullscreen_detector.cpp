@@ -148,20 +148,21 @@ namespace platf::fullscreen_detector {
           const auto activated = reinterpret_cast<HWND>(l_param);
           std::scoped_lock lock {self->mutex_};
           switch (w_param) {
-            case HSHELL_RUDEAPPACTIVATED: {
-              DWORD pid = 0;
-              if (activated &&
-                  GetWindowThreadProcessId(activated, &pid) &&
-                  pid != 0) {
-                self->rude_window_ = activated;
-                self->rude_window_pid_ = pid;
-                self->rude_window_deadline_ =
-                  std::chrono::steady_clock::now() + SHELL_CACHE_LIFETIME;
-              } else {
-                self->clear_rude_window();
+            case HSHELL_RUDEAPPACTIVATED:
+              {
+                DWORD pid = 0;
+                if (activated &&
+                    GetWindowThreadProcessId(activated, &pid) &&
+                    pid != 0) {
+                  self->rude_window_ = activated;
+                  self->rude_window_pid_ = pid;
+                  self->rude_window_deadline_ =
+                    std::chrono::steady_clock::now() + SHELL_CACHE_LIFETIME;
+                } else {
+                  self->clear_rude_window();
+                }
+                break;
               }
-              break;
-            }
             case HSHELL_WINDOWACTIVATED:
               if (activated == self->rude_window_) {
                 self->rude_window_deadline_ =
@@ -186,11 +187,12 @@ namespace platf::fullscreen_detector {
         }
 
         switch (message) {
-          case WM_WTSSESSION_CHANGE: {
-            std::scoped_lock lock {self->mutex_};
-            self->clear_rude_window();
-            return 0;
-          }
+          case WM_WTSSESSION_CHANGE:
+            {
+              std::scoped_lock lock {self->mutex_};
+              self->clear_rude_window();
+              return 0;
+            }
           case WM_CLOSE:
             DestroyWindow(hwnd);
             return 0;

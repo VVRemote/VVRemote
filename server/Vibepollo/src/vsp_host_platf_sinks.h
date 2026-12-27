@@ -27,11 +27,12 @@
     #include <windows.h>
   #endif
 
-  #include <Limelight.h>
   #include "config.h"
   #include "platform/common.h"
   #include "thread_safe.h"
   #include "vsp_host_coordinator.h"
+
+  #include <Limelight.h>
 
 namespace vibe::coordinator::detail {
 
@@ -65,7 +66,13 @@ namespace vibe::coordinator::detail {
     const auto snap = VspHostCoordinator::instance().active_capture_touch_port();
     if (snap.active && snap.monitor_width > 0 && snap.monitor_height > 0) {
       return platf::touch_port_t {
-        snap.offset_x, snap.offset_y, snap.monitor_width, snap.monitor_height, 0, 0, snap.output_name
+        snap.offset_x,
+        snap.offset_y,
+        snap.monitor_width,
+        snap.monitor_height,
+        0,
+        0,
+        snap.output_name
       };
     }
     int os_vw = 0;
@@ -88,7 +95,7 @@ namespace vibe::coordinator::detail {
     std::array<bool, platf::MAX_GAMEPADS> gamepad_allocated {};
     std::array<bool, platf::MAX_GAMEPADS> gamepad_alloc_failed {};
 
-    HostPlatfInputContextHolder() :
+    HostPlatfInputContextHolder():
         input(platf::input()),
         client_ctx(input ? platf::allocate_client_input_context(input) : nullptr),
         local_mail(std::make_shared<safe::mail_raw_t>()),
@@ -168,7 +175,13 @@ namespace vibe::coordinator::detail {
       const auto snap = VspHostCoordinator::instance().active_capture_touch_port();
       const auto target = map_vsp_abs_mouse_to_viewport(snap, abs_x, abs_y);
       const platf::touch_port_t vp {
-        target.offset_x, target.offset_y, target.span_width, target.span_height, 0, 0, snap.output_name
+        target.offset_x,
+        target.offset_y,
+        target.span_width,
+        target.span_height,
+        0,
+        0,
+        snap.output_name
       };
       platf::abs_mouse(holder->input, vp, target.rel_x, target.rel_y);
     };
@@ -191,7 +204,13 @@ namespace vibe::coordinator::detail {
         return;
       }
       const platf::gamepad_state_t state {
-        gp.button_flags, gp.lt, gp.rt, gp.lx, gp.ly, gp.rx, gp.ry
+        gp.button_flags,
+        gp.lt,
+        gp.rt,
+        gp.lx,
+        gp.ly,
+        gp.rx,
+        gp.ry
       };
       platf::gamepad_update(holder->input, static_cast<int>(slot), state);
     };

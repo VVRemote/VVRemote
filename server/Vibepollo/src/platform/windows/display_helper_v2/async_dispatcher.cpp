@@ -1,14 +1,13 @@
 #ifdef _WIN32
-// MinGW's threading headers can import windows.h before the native helper header.
-#include <winsock2.h>
+  // MinGW's threading headers can import windows.h before the native helper header.
+  #include <winsock2.h>
 #endif
 
-#include "src/platform/windows/display_helper_v2/async_dispatcher.h"
-
-#include "src/platform/windows/display_helper_v2/diagnostics.h"
 #include "src/platform/windows/display_helper_borrow_gate.h"
+#include "src/platform/windows/display_helper_v2/async_dispatcher.h"
+#include "src/platform/windows/display_helper_v2/diagnostics.h"
 #ifdef _WIN32
-#include "src/platform/windows/display_helper_borrow_native.h"
+  #include "src/platform/windows/display_helper_borrow_native.h"
 #endif
 
 namespace display_helper::v2 {
@@ -18,15 +17,20 @@ namespace display_helper::v2 {
     RecoveryOperation &recovery_operation,
     RecoveryValidationOperation &recovery_validation_operation,
     IVirtualDisplayDriver &virtual_display,
-    IClock &clock)
-    : apply_operation_(apply_operation),
+    IClock &clock
+  ):
+      apply_operation_(apply_operation),
       verification_operation_(verification_operation),
       recovery_operation_(recovery_operation),
       recovery_validation_operation_(recovery_validation_operation),
       virtual_display_(virtual_display),
       clock_(clock),
-      worker_([this](std::stop_token stop) { worker_loop(stop); }),
-      timer_worker_([this](std::stop_token stop) { timer_loop(stop); }) {}
+      worker_([this](std::stop_token stop) {
+        worker_loop(stop);
+      }),
+      timer_worker_([this](std::stop_token stop) {
+        timer_loop(stop);
+      }) {}
 
   AsyncDispatcher::~AsyncDispatcher() {
     if (timer_worker_.joinable()) {
@@ -54,16 +58,10 @@ namespace display_helper::v2 {
     const CancellationToken &token,
     std::chrono::milliseconds delay,
     bool reset_virtual_display,
-    std::function<void(const ApplyOutcome &)> completion) {
+    std::function<void(const ApplyOutcome &)> completion
+  ) {
     const auto report_failure = completion;
-    enqueue_operation([
-      this,
-      request,
-      token,
-      delay,
-      reset_virtual_display,
-      completion = std::move(completion)
-    ]() mutable {
+    enqueue_operation([this, request, token, delay, reset_virtual_display, completion = std::move(completion)]() mutable {
       auto remaining_delay = delay;
       constexpr auto kCancellationSlice = std::chrono::milliseconds(100);
       while (remaining_delay > std::chrono::milliseconds::zero()) {
@@ -153,17 +151,21 @@ namespace display_helper::v2 {
         request,
         token,
         virtual_reset_outcome.durable_recovery_armed,
-        virtual_reset_outcome.durable_recovery_attempted);
+        virtual_reset_outcome.durable_recovery_attempted
+      );
       outcome.virtual_display_requested = outcome.virtual_display_requested ||
-                                         virtual_reset_outcome.virtual_display_requested;
+                                          virtual_reset_outcome.virtual_display_requested;
       outcome.display_may_have_changed = outcome.display_may_have_changed ||
-                                           virtual_reset_outcome.display_may_have_changed;
+                                         virtual_reset_outcome.display_may_have_changed;
       outcome.durable_recovery_armed = outcome.durable_recovery_armed ||
-                                        virtual_reset_outcome.durable_recovery_armed;
+                                       virtual_reset_outcome.durable_recovery_armed;
       outcome.durable_recovery_attempted = outcome.durable_recovery_attempted ||
-                                            virtual_reset_outcome.durable_recovery_attempted;
+                                           virtual_reset_outcome.durable_recovery_attempted;
       completion(outcome);
-    }, [completion = report_failure] { completion(ApplyOutcome {}); });
+    },
+                      [completion = report_failure] {
+                        completion(ApplyOutcome {});
+                      });
   }
 
   void AsyncDispatcher::dispatch_verification(
@@ -171,15 +173,14 @@ namespace display_helper::v2 {
     const std::optional<ActiveTopology> &expected_topology,
     const std::optional<ResolvedConfigurationTarget> &resolved_target,
     const CancellationToken &token,
-    std::function<void(bool)> completion) {
-    enqueue_task([
-      this,
-      request,
-      expected_topology,
-      resolved_target,
-      token,
-      completion = std::move(completion)
-    ]() mutable {
+    std::function<void(bool)> completion
+  ) {
+    enqueue_task([this,
+                  request,
+                  expected_topology,
+                  resolved_target,
+                  token,
+                  completion = std::move(completion)]() mutable {
       completion(verification_operation_.run(request, expected_topology, resolved_target, token));
     });
   }
@@ -190,16 +191,15 @@ namespace display_helper::v2 {
     const std::optional<ResolvedConfigurationTarget> &resolved_target,
     const CancellationToken &token,
     std::chrono::milliseconds delay,
-    std::function<void(bool)> completion) {
-    enqueue_delayed_task([
-      this,
-      request,
-      expected_topology,
-      resolved_target,
-      token,
-      delay,
-      completion = std::move(completion)
-    ](std::stop_token stop_token) mutable {
+    std::function<void(bool)> completion
+  ) {
+    enqueue_delayed_task([this,
+                          request,
+                          expected_topology,
+                          resolved_target,
+                          token,
+                          delay,
+                          completion = std::move(completion)](std::stop_token stop_token) mutable {
       auto remaining_delay = delay;
       constexpr auto kCancellationSlice = std::chrono::milliseconds(100);
       while (remaining_delay > std::chrono::milliseconds::zero()) {
@@ -213,25 +213,22 @@ namespace display_helper::v2 {
       if (stop_token.stop_requested() || token.is_cancelled()) {
         return;
       }
-      enqueue_task([
-        this,
-        request,
-        expected_topology,
-        resolved_target,
-        token,
-        completion = std::move(completion)
-      ]() mutable {
+      enqueue_task([this,
+                    request,
+                    expected_topology,
+                    resolved_target,
+                    token,
+                    completion = std::move(completion)]() mutable {
         completion(verification_operation_.run(request, expected_topology, resolved_target, token));
       });
     });
   }
 
   void AsyncDispatcher::dispatch_reset_staged_apply_state(
-    std::function<void(bool)> completion) {
-    enqueue_task([
-      this,
-      completion = std::move(completion)
-    ]() mutable {
+    std::function<void(bool)> completion
+  ) {
+    enqueue_task([this,
+                  completion = std::move(completion)]() mutable {
       // RESET is deliberately non-cancellable once ordered behind prior work.
       // A subsequent APPLY is queued after this task and observes the reset.
       completion(apply_operation_.reset_staged_apply_state());
@@ -241,14 +238,10 @@ namespace display_helper::v2 {
   void AsyncDispatcher::dispatch_recovery(
     const CancellationToken &token,
     std::chrono::milliseconds delay,
-    std::function<void(const RecoveryOutcome &)> completion) {
+    std::function<void(const RecoveryOutcome &)> completion
+  ) {
     const auto report_failure = completion;
-    enqueue_operation([
-      this,
-      token,
-      delay,
-      completion = std::move(completion)
-    ]() mutable {
+    enqueue_operation([this, token, delay, completion = std::move(completion)]() mutable {
       // Sleep in slices so a DISARM/APPLY during the revert grace window can
       // cancel the pending restore before it touches the display stack.
       auto remaining = delay;
@@ -264,19 +257,21 @@ namespace display_helper::v2 {
       }
 
       completion(recovery_operation_.run(token));
-    }, [completion = report_failure] { completion(RecoveryOutcome {}); });
+    },
+                      [completion = report_failure] {
+                        completion(RecoveryOutcome {});
+                      });
   }
 
   void AsyncDispatcher::dispatch_recovery_validation(
     const Snapshot &snapshot,
     const CancellationToken &token,
-    std::function<void(bool)> completion) {
-    enqueue_task([
-      this,
-      snapshot,
-      token,
-      completion = std::move(completion)
-    ]() mutable {
+    std::function<void(bool)> completion
+  ) {
+    enqueue_task([this,
+                  snapshot,
+                  token,
+                  completion = std::move(completion)]() mutable {
       completion(recovery_validation_operation_.run(snapshot, token));
     });
   }
@@ -289,25 +284,25 @@ namespace display_helper::v2 {
     std::function<void(bool)> completion
   ) {
     const auto report_failure = completion;
-    enqueue_operation([
-      this,
-      device_id = std::move(device_id),
-      numerator,
-      denominator,
-      token,
-      completion = std::move(completion)
-    ]() mutable {
+    enqueue_operation([this, device_id = std::move(device_id), numerator, denominator, token, completion = std::move(completion)]() mutable {
       if (token.is_cancelled()) {
         completion(false);
         return;
       }
       completion(apply_operation_.set_refresh_rate(device_id, numerator, denominator));
-    }, [completion = report_failure] { completion(false); });
+    },
+                      [completion = report_failure] {
+                        completion(false);
+                      });
   }
 
   void AsyncDispatcher::enqueue_operation(std::function<void()> task, std::function<void()> report_failure) {
     enqueue_task([task = std::move(task), report_failure = std::move(report_failure)] {
-      try { task(); } catch (...) { report_failure(); }
+      try {
+        task();
+      } catch (...) {
+        report_failure();
+      }
     });
   }
 
@@ -332,7 +327,9 @@ namespace display_helper::v2 {
       std::function<void()> task;
       {
         std::unique_lock<std::mutex> lock(mutex_);
-        cv_.wait(lock, [&]() { return st.stop_requested() || !tasks_.empty(); });
+        cv_.wait(lock, [&]() {
+          return st.stop_requested() || !tasks_.empty();
+        });
         if (st.stop_requested()) {
           break;
         }
@@ -341,12 +338,20 @@ namespace display_helper::v2 {
       }
 
       if (task) {
-        auto borrow_scope = display_helper::borrow::process_gate().wait_enter([&] { return st.stop_requested(); });
-        if (!borrow_scope) break;
+        auto borrow_scope = display_helper::borrow::process_gate().wait_enter([&] {
+          return st.stop_requested();
+        });
+        if (!borrow_scope) {
+          break;
+        }
 #ifdef _WIN32
-        auto native_scope = display_helper::borrow::native_mutation_scope_t::enter(true, [&] { return st.stop_requested(); });
+        auto native_scope = display_helper::borrow::native_mutation_scope_t::enter(true, [&] {
+          return st.stop_requested();
+        });
         if (!native_scope) {
-          if (st.stop_requested()) break;
+          if (st.stop_requested()) {
+            break;
+          }
           std::lock_guard lock(mutex_);
           tasks_.push_front(std::move(task));
           continue;
@@ -362,7 +367,9 @@ namespace display_helper::v2 {
       std::function<void(std::stop_token)> task;
       {
         std::unique_lock<std::mutex> lock(timer_mutex_);
-        timer_cv_.wait(lock, [&]() { return st.stop_requested() || !timer_tasks_.empty(); });
+        timer_cv_.wait(lock, [&]() {
+          return st.stop_requested() || !timer_tasks_.empty();
+        });
         if (st.stop_requested()) {
           break;
         }

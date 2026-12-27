@@ -1,4 +1,5 @@
 """Compile the real PyroWave include block with MinGW's Winsock warning fatal."""
+
 import subprocess
 import sys
 import tempfile
@@ -20,7 +21,9 @@ def main() -> None:
             fixture.write_text(text, encoding="utf-8")
             return subprocess.run(
                 [compiler, "-std=gnu++23", "-Werror=cpp", "-fsyntax-only", str(fixture)],
-                capture_output=True, text=True, check=False,
+                capture_output=True,
+                text=True,
+                check=False,
             )
 
         result = compile_text(prefix + "\nint main() { return 0; }\n")

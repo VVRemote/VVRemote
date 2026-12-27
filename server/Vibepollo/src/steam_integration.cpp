@@ -7,8 +7,8 @@
 
 #include <algorithm>
 #include <cctype>
-#include <charconv>
 #include <cerrno>
+#include <charconv>
 #include <chrono>
 #include <cstdlib>
 #include <fstream>
@@ -23,12 +23,12 @@
 #include <unordered_set>
 
 #ifdef _WIN32
-  // clang-format off
+// clang-format off
   // windows.h must precede shellapi.h: the latter relies on its type macros.
   #include <windows.h>
   #include <shellapi.h>
   #include "platform/windows/steam_discovery.h"
-  // clang-format on
+// clang-format on
 #elif defined(__APPLE__)
   #include <fcntl.h>
   #include <sys/types.h>
@@ -602,7 +602,8 @@ namespace {
   };
 
   std::map<std::uint32_t, explicit_compatibility_tool> explicit_compatibility_tools(
-    const fs::path &steam_root, const std::map<std::uint32_t, platf::steam::game_t> &games
+    const fs::path &steam_root,
+    const std::map<std::uint32_t, platf::steam::game_t> &games
   ) {
     const auto doc = read_vdf(steam_root / "config/config.vdf");
     const vdf_node *mapping = &doc;
@@ -643,9 +644,7 @@ namespace {
            fs::is_regular_file(directory / "proton", ec);
   }
 
-  fs::path resolve_explicit_proton(const std::string &name, const fs::path &steam_root,
-                                   const vdf_node &steam_play_manifest,
-                                   const std::map<std::uint32_t, platf::steam::game_t> &games) {
+  fs::path resolve_explicit_proton(const std::string &name, const fs::path &steam_root, const vdf_node &steam_play_manifest, const std::map<std::uint32_t, platf::steam::game_t> &games) {
     std::error_code ec;
     const auto custom_root = steam_root / "compatibilitytools.d";
     std::vector<fs::path> declarations;
@@ -666,24 +665,36 @@ namespace {
       const auto *root = find_case_insensitive(doc, "compatibilitytools");
       const auto *tools = root ? find_case_insensitive(*root, "compat_tools") : nullptr;
       const auto *tool = tools ? tools->find(name) : nullptr;
-      if (!tool) continue;
+      if (!tool) {
+        continue;
+      }
       // Steam's precedence for duplicate custom declarations is not a stable
       // API. Decline an ambiguous direct launch instead of guessing a tool.
-      if (custom_match) return {};
+      if (custom_match) {
+        return {};
+      }
       custom_match = true;
       const auto *install = find_case_insensitive(*tool, "install_path");
-      if (!proton_tool_declaration(*tool) || !install || install->value.empty()) return {};
+      if (!proton_tool_declaration(*tool) || !install || install->value.empty()) {
+        return {};
+      }
       const auto directory = install->value == "." ? path.parent_path() : path.parent_path() / install->value;
-      if (!supported_proton_directory(directory)) return {};
+      if (!supported_proton_directory(directory)) {
+        return {};
+      }
       custom_proton = directory.lexically_normal();
     }
-    if (custom_match) return custom_proton;
+    if (custom_match) {
+      return custom_proton;
+    }
 
     // Official tools are named by the Steam Play manifest, rather than by
     // their install folder. Prefer an exact internal name over an alias.
     const auto *extended = steam_play_manifest.find("extended");
     const auto *tools = extended ? extended->find("compat_tools") : nullptr;
-    if (!tools) return {};
+    if (!tools) {
+      return {};
+    }
     const auto *tool = tools->find(name);
     if (!tool) {
       for (const auto &[internal_name, candidate] : tools->children) {
@@ -693,17 +704,25 @@ namespace {
         std::string alias;
         while (std::getline(names, alias, ',')) {
           if (alias == name) {
-            if (tool && tool != &candidate) return {};
+            if (tool && tool != &candidate) {
+              return {};
+            }
             tool = &candidate;
           }
         }
       }
     }
-    if (!tool || !proton_tool_declaration(*tool)) return {};
+    if (!tool || !proton_tool_declaration(*tool)) {
+      return {};
+    }
     const auto id = number(tool->find("appid"));
-    if (!id || *id == 0 || *id > UINT32_MAX) return {};
+    if (!id || *id == 0 || *id > UINT32_MAX) {
+      return {};
+    }
     const auto installed = games.find(static_cast<std::uint32_t>(*id));
-    if (installed == games.end() || !installed->second.installed) return {};
+    if (installed == games.end() || !installed->second.installed) {
+      return {};
+    }
     const auto &directory = installed->second.install_dir;
     return supported_proton_directory(directory) ? directory : fs::path {};
   }
@@ -764,7 +783,9 @@ namespace {
           const auto root = parse_binary_vdf(data, cursor, entry_end, keys);
           const auto *appinfo = root.find("appinfo");
           const auto &metadata = appinfo ? *appinfo : root;
-          if (app_id == 891390) steam_play_manifest = metadata;
+          if (app_id == 891390) {
+            steam_play_manifest = metadata;
+          }
           if (const auto found = games.find(app_id); found != games.end()) {
             apply_common_node(found->second, metadata);
             launch_metadata.emplace(app_id, metadata);
@@ -786,7 +807,9 @@ namespace {
         fs::path proton;
         if (override->second.supported_config) {
           auto [resolved, inserted] = resolved_tools.try_emplace(override->second.name);
-          if (inserted) resolved->second = resolve_explicit_proton(override->second.name, steam_root, steam_play_manifest, games);
+          if (inserted) {
+            resolved->second = resolve_explicit_proton(override->second.name, steam_root, steam_play_manifest, games);
+          }
           proton = resolved->second;
         }
         if (proton.empty()) {
@@ -1074,7 +1097,9 @@ namespace platf::steam {
 #if defined(__linux__)
     if (machine_host_mode()) {
       const auto catalog = machine_steam_catalog();
-      if (!catalog || !catalog->available) return {};
+      if (!catalog || !catalog->available) {
+        return {};
+      }
       std::vector<game_t> installed;
       std::copy_if(catalog->games.begin(), catalog->games.end(), std::back_inserter(installed), [](const auto &game) {
         return game.installed;
@@ -1360,8 +1385,7 @@ namespace platf::steam {
     }
   }  // namespace
 
-  std::string session_launch_command(std::uint32_t app_id,
-                                     const session_launch_policy_t &policy) {
+  std::string session_launch_command(std::uint32_t app_id, const session_launch_policy_t &policy) {
     if (app_id == 0 || !valid_session_launch_policy(policy)) {
       return {};
     }
@@ -1387,7 +1411,7 @@ namespace platf::steam {
       const auto token = command.substr(
         offset,
         separator == std::string_view::npos ? command.size() - offset :
-                                               separator - offset
+                                              separator - offset
       );
       if (token.empty()) {
         return std::nullopt;

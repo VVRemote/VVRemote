@@ -16,13 +16,13 @@ import tempfile
 def declaration(source, marker):
     """Extract a complete top-level enum or class without changing its body."""
     start = source.index(marker)
-    return source[start:source.index("\n};", start) + len("\n};")]
+    return source[start : source.index("\n};", start) + len("\n};")]
 
 
 def guard(source, condition):
     """Extract one production startup guard, including its failure return."""
     start = source.index("  if (" + condition + ") {")
-    return source[start:source.index("\n  }", start) + len("\n  }")]
+    return source[start : source.index("\n  }", start) + len("\n  }")]
 
 
 def main():
@@ -33,14 +33,17 @@ def main():
     args = parser.parse_args()
     path = args.source_file or args.repository / "tools/sunshine_wgc_capture.cpp"
     source = path.read_text()
-    entry = source[source.index("int main(int argc, char *argv[]) {"):]
-    startup = "\n".join(guard(entry, condition) for condition in (
-        "!system_initializer.initialize_all()",
-        "!d3d11_manager.initialize_all(g_config.adapter_luid)",
-        "!wgc_capture_manager.create_or_adjust_frame_pool(initial_frame_buffer_size)",
-        "!wgc_capture_manager.create_capture_session()",
-    ))
-    code = r'''
+    entry = source[source.index("int main(int argc, char *argv[]) {") :]
+    startup = "\n".join(
+        guard(entry, condition)
+        for condition in (
+            "!system_initializer.initialize_all()",
+            "!d3d11_manager.initialize_all(g_config.adapter_luid)",
+            "!wgc_capture_manager.create_or_adjust_frame_pool(initial_frame_buffer_size)",
+            "!wgc_capture_manager.create_capture_session()",
+        )
+    )
+    code = r"""
 #include <algorithm>
 #include <cstdint>
 #include <iostream>
@@ -185,7 +188,7 @@ int main() {
   if (!failures) std::cout << "WGC GPU priority startup regressions passed\n";
   return failures ? 1 : 0;
 }
-'''
+"""
     enum = declaration(source, "enum class D3DKMT_SchedulingPriorityClass")
     enum += "\nusing PD3DKMTSetProcessSchedulingPriorityClass = LONG(__stdcall *)(HANDLE, LONG);\n"
     code = code.replace("// PRIORITY_DECLARATIONS", enum)
@@ -195,8 +198,11 @@ int main() {
         cpp = Path(temporary) / "startup.cpp"
         binary = Path(temporary) / "startup"
         cpp.write_text(code)
-        subprocess.run([args.compiler, "-std=c++23", "-Wall", "-Wextra", "-Werror",
-                        str(cpp), "-o", str(binary)], check=True, timeout=20)
+        subprocess.run(
+            [args.compiler, "-std=c++23", "-Wall", "-Wextra", "-Werror", str(cpp), "-o", str(binary)],
+            check=True,
+            timeout=20,
+        )
         subprocess.run([str(binary)], check=True, timeout=5)
 
 

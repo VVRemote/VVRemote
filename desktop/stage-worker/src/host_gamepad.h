@@ -1,6 +1,7 @@
 #pragma once
-#include <memory>
 #include "src/vibe_quic/vibe_quic_ffi.h"
+
+#include <memory>
 
 namespace vibe::host_daemon {
   // Optional bus access is deferred until a real controller event. The
@@ -12,8 +13,9 @@ namespace vibe::host_daemon {
     void bind(uint64_t session);
     void submit(const VibeCServerGamepadEvent &event);
     void clear();
+
   private:
     struct Impl;
     std::unique_ptr<Impl> impl_;
   };
-}
+}  // namespace vibe::host_daemon

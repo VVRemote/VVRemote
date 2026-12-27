@@ -9,8 +9,8 @@ pub mod tauri_tray {
     use tauri::tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent};
     use tauri::{AppHandle, Manager};
 
-    use crate::win_gate::tauri_shell::open_or_focus_lobby_webview;
     use crate::AppDaemonState;
+    use crate::win_gate::tauri_shell::open_or_focus_lobby_webview;
 
     pub const MENU_OPEN_LOBBY: &str = "open_lobby";
     pub const MENU_CHECK_UPDATE: &str = "check_or_open_update";
@@ -74,29 +74,34 @@ pub mod tauri_tray {
         let _ = tooltip;
         #[cfg(any(windows, target_os = "macos"))]
         if let Some(tray) = app.tray_by_id("vvremote-main-tray") {
-            tray.set_tooltip(Some(&tooltip)).map_err(|e| e.to_string())?;
+            tray.set_tooltip(Some(&tooltip))
+                .map_err(|e| e.to_string())?;
         }
         Ok(())
     }
 
     pub fn install_system_tray(app: &AppHandle) -> Result<(), String> {
-        let open_item = MenuItemBuilder::with_id(MENU_OPEN_LOBBY, crate::ui_language::open_window())
-            .build(app)
-            .map_err(|e| e.to_string())?;
+        let open_item =
+            MenuItemBuilder::with_id(MENU_OPEN_LOBBY, crate::ui_language::open_window())
+                .build(app)
+                .map_err(|e| e.to_string())?;
         let (init_update_label, init_tooltip) = tray_update_texts(app);
         let update_item = MenuItemBuilder::with_id(MENU_CHECK_UPDATE, &init_update_label)
             .build(app)
             .map_err(|e| e.to_string())?;
         #[cfg(windows)]
-        let curtain_item = MenuItemBuilder::with_id(MENU_TOGGLE_CURTAIN, crate::ui_language::toggle_curtain())
-            .build(app)
-            .map_err(|e| e.to_string())?;
-        let pause_item = MenuItemBuilder::with_id(MENU_PAUSE_INPUT, crate::ui_language::toggle_input())
-            .build(app)
-            .map_err(|e| e.to_string())?;
-        let kick_item = MenuItemBuilder::with_id(MENU_KICK_CLIENT, crate::ui_language::disconnect())
-            .build(app)
-            .map_err(|e| e.to_string())?;
+        let curtain_item =
+            MenuItemBuilder::with_id(MENU_TOGGLE_CURTAIN, crate::ui_language::toggle_curtain())
+                .build(app)
+                .map_err(|e| e.to_string())?;
+        let pause_item =
+            MenuItemBuilder::with_id(MENU_PAUSE_INPUT, crate::ui_language::toggle_input())
+                .build(app)
+                .map_err(|e| e.to_string())?;
+        let kick_item =
+            MenuItemBuilder::with_id(MENU_KICK_CLIENT, crate::ui_language::disconnect())
+                .build(app)
+                .map_err(|e| e.to_string())?;
         let sep = PredefinedMenuItem::separator(app).map_err(|e| e.to_string())?;
         let restart_item = MenuItemBuilder::with_id(MENU_RESTART, crate::ui_language::restart())
             .build(app)
@@ -119,7 +124,11 @@ pub mod tauri_tray {
             .menu(&menu)
             .show_menu_on_left_click(false)
             .on_tray_icon_event(|tray, event| {
-                if let TrayIconEvent::Click { button, button_state, .. } = event
+                if let TrayIconEvent::Click {
+                    button,
+                    button_state,
+                    ..
+                } = event
                     && opens_workbench(button, button_state)
                 {
                     let _ = open_or_focus_lobby_webview(tray.app_handle());
@@ -165,7 +174,10 @@ pub mod tauri_tray {
                 let app_clone = app.clone();
                 tauri::async_runtime::spawn(async move {
                     let st = app_clone.state::<AppDaemonState>();
-                    let cur = st.host_ipc.call_or_shadow("host.get_status", json!({})).await;
+                    let cur = st
+                        .host_ipc
+                        .call_or_shadow("host.get_status", json!({}))
+                        .await;
                     let active = cur
                         .get("privacy_curtain_active")
                         .and_then(|v| v.as_bool())
@@ -181,7 +193,10 @@ pub mod tauri_tray {
                 let app_clone = app.clone();
                 tauri::async_runtime::spawn(async move {
                     let st = app_clone.state::<AppDaemonState>();
-                    let cur = st.host_ipc.call_or_shadow("host.get_status", json!({})).await;
+                    let cur = st
+                        .host_ipc
+                        .call_or_shadow("host.get_status", json!({}))
+                        .await;
                     let paused = cur
                         .get("input_paused")
                         .and_then(|v| v.as_bool())
@@ -208,12 +223,19 @@ pub mod tauri_tray {
                 let app = app.clone();
                 tauri::async_runtime::spawn(async move {
                     static RESTART: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
-                    let Ok(_guard) = RESTART.try_lock() else { return };
+                    let Ok(_guard) = RESTART.try_lock() else {
+                        return;
+                    };
                     let st = app.state::<AppDaemonState>();
-                    if st.win_gate.is_explicit_quit_requested() { return; }
+                    if st.win_gate.is_explicit_quit_requested() {
+                        return;
+                    }
                     #[cfg(target_os = "macos")]
                     let keep_host = {
-                        let busy = st.host_ipc.call_raw_ipc("host.get_status", json!({})).await
+                        let busy = st
+                            .host_ipc
+                            .call_raw_ipc("host.get_status", json!({}))
+                            .await
                             .ok()
                             .and_then(|v| v.get("client_connected").and_then(|b| b.as_bool()))
                             // A slow status reply must not tear down a live session.
@@ -229,12 +251,17 @@ pub mod tauri_tray {
                     // Never replay --connect, credentials, silent startup or installer arguments.
                     let launched = tokio::task::spawn_blocking(|| {
                         let path = std::env::current_exe()?;
-                        std::process::Command::new(path).arg("--relaunch-workbench").spawn()
-                    }).await;
+                        std::process::Command::new(path)
+                            .arg("--relaunch-workbench")
+                            .spawn()
+                    })
+                    .await;
                     match launched {
                         Ok(Ok(_)) => {
                             st.win_gate.request_explicit_quit();
-                            if keep_host { st.host_daemon_sup.detach_for_relaunch(); }
+                            if keep_host {
+                                st.host_daemon_sup.detach_for_relaunch();
+                            }
                             app.exit(0);
                         }
                         error => {

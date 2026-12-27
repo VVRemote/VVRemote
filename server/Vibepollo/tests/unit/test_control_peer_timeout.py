@@ -12,6 +12,7 @@ Deterministic reload pauses exercise CONNECT before publication and after it;
 a concurrent reader exercises only the independently published timeout, since
 other existing mutable config fields (including ping_timeout) are outside scope.
 """
+
 import pathlib
 import subprocess
 import sys
@@ -26,7 +27,7 @@ http = (root / "src/confighttp.cpp").read_text()
 
 def between(source, start, end):
     first = source.index(start)
-    return source[first:source.index(end, first)]
+    return source[first : source.index(end, first)]
 
 
 def function(source, first):
@@ -35,7 +36,7 @@ def function(source, first):
     for end in range(source.index("{", begin), len(source)):
         depth += (source[end] == "{") - (source[end] == "}")
         if depth == 0:
-            return source[begin:end + 1] + "\n"
+            return source[begin : end + 1] + "\n"
     raise ValueError("unterminated function")
 
 
@@ -44,19 +45,32 @@ publication_state = between(config, "    std::atomic<std::uint32_t> g_control_pe
 getter = function(config, "  std::chrono::milliseconds get_control_peer_timeout() {")
 publication = between(config, "    g_control_peer_timeout_ms.store(", "\n") + "\n"
 hot_policy = between(http, "    bool can_hot_apply_during_session(", "\n  }  // namespace")
-hot_entry = between(config, "  void apply_config_now(const display_transition::before_mutation_f &before_display_mutation) {", "    try {")
-hot_install = between(config, "      auto install_effective_configuration = [&] {", "        if (sunshine.session_history_enabled")
+hot_entry = between(
+    config,
+    "  void apply_config_now(const display_transition::before_mutation_f &before_display_mutation) {",
+    "    try {",
+)
+hot_install = between(
+    config, "      auto install_effective_configuration = [&] {", "        if (sunshine.session_history_enabled"
+)
 default_stream = between(config, "    const stream_t default_stream =", "    const input_t default_input =")
 reset = function(config, "    void reset_runtime_config_to_defaults() {")
-apply_entry = between(config, "  void apply_config(std::unordered_map<std::string, std::string> &&vars) {", "    nv::normalize_split_encode_alias(vars);")
+apply_entry = between(
+    config,
+    "  void apply_config(std::unordered_map<std::string, std::string> &&vars) {",
+    "    nv::normalize_split_encode_alias(vars);",
+)
 helpers = between(config, "  void string_f(", "  void string_restricted_f(")
 parse = between(config, '    generic_f(vars, "control_peer_timeout",', '    int_between_f(vars, "lan_encryption_mode",')
 iterate = between(stream, "  void control_server_t::iterate(", "  namespace fec {")
 stop_reason = between(stream, "  enum class stop_reason_e {", "  struct session_t {")
 stop = between(stream, "    static void request_stop(session_t &session,", "    void join(session_t &session,")
-reap = between(stream, "          if (now > session->pingTimeout) {", "          const bool game_session_requires_shutdown =")
+reap = between(
+    stream, "          if (now > session->pingTimeout) {", "          const bool game_session_requires_shutdown ="
+)
 
-program = r'''
+program = (
+    r"""
 #include <cassert>
 #include <atomic>
 #include <chrono>
@@ -87,10 +101,17 @@ std::shared_mutex g_apply_gate;
 std::mutex g_apply_mutex;
 std::unordered_map<std::string, std::string> fixture_hot_vars;
 struct stream_t { std::chrono::milliseconds ping_timeout; };
-''' + publication_state + getter + r'''
-''' + initializers + r'''
+"""
+    + publication_state
+    + getter
+    + r"""
+"""
+    + initializers
+    + r"""
 };
-''' + default_stream + r'''
+"""
+    + default_stream
+    + r"""
 // Unrelated config fields only satisfy the production reset helper's interface.
 int video, audio, input, frame_limiter, rtss, lossless_scaling;
 constexpr int default_video = 0, default_audio = 0, default_input = 0,
@@ -98,30 +119,46 @@ constexpr int default_video = 0, default_audio = 0, default_input = 0,
 struct sunshine_t { std::string username, password, salt, config_file, cmd; } sunshine;
 const sunshine_t default_sunshine;
 void reset_easytier_vsp_defaults() noexcept {}
-''' + reset + r'''
-''' + helpers + r'''
+"""
+    + reset
+    + r"""
+"""
+    + helpers
+    + r"""
 // The production entry calls the full production reset before this option block.
-''' + apply_entry + r'''
+"""
+    + apply_entry
+    + r"""
   apply_test_hook(1); // actual reset completed; timeout still local/default
-''' + parse + r'''
+"""
+    + parse
+    + r"""
   apply_test_hook(2); // actual timeout parse completed; not yet published
   assert(!vars.contains("control_peer_timeout"));
   apply_test_hook(3); // stand-in for the omitted unrelated parse/side effects
-''' + publication + r'''
+"""
+    + publication
+    + r"""
   apply_test_hook(4); // store completed; hold writer/gate while CONNECT runs
 }
 // Compile the real hot-apply lock entry and effective-install call. File I/O,
 // override merges, display side effects and the outer error handler are omitted.
-''' + hot_entry + r'''
+"""
+    + hot_entry
+    + r"""
     (void) before_display_mutation;
     auto vars = std::move(fixture_hot_vars);
-''' + hot_install + r'''
+"""
+    + hot_install
+    + r"""
       };
     install_effective_configuration();
   }
 }
 bool is_rtx_hdr_live_key(const std::string &) { return false; }
-''' + hot_policy + r'''
+"""
+    + hot_policy
+    + r"""
 
 constexpr int ENET_PEER_TIMEOUT_LIMIT = 32;
 constexpr int ENET_TIME_OVERFLOW = 86400000;
@@ -153,7 +190,9 @@ template<class T> struct lockable_t {
   T *operator->() { return &value; }
 };
 namespace stream {
-''' + stop_reason + r'''
+"""
+    + stop_reason
+    + r"""
 namespace session { enum class state_e { STARTING, RUNNING, STOPPING }; }
 struct session_t {
   std::atomic<session::state_e> state {session::state_e::RUNNING};
@@ -168,7 +207,9 @@ struct session_t {
 };
 void while_starting_do_nothing(const std::atomic<session::state_e> &state) { assert(state != session::state_e::STARTING); }
 namespace session {
-''' + stop + r'''
+"""
+    + stop
+    + r"""
 }
 struct decoded_t { std::uint16_t type; std::string_view payload; };
 std::optional<decoded_t> decode_control_packet(std::string_view bytes) { return decoded_t {1, bytes}; }
@@ -184,11 +225,15 @@ struct control_server_t {
   void call(std::uint16_t, session_t *, std::string_view, bool) { ++callbacks; }
   void iterate(std::chrono::milliseconds timeout);
 };
-''' + iterate + r'''
+"""
+    + iterate
+    + r"""
 void reap_sessions(control_server_t *server, std::chrono::steady_clock::time_point now) {
   for (auto pos = server->_sessions->begin(); pos != server->_sessions->end();) {
     auto session = *pos;
-''' + reap + r'''
+"""
+    + reap
+    + r"""
     ++pos;
   }
 }
@@ -406,11 +451,29 @@ int main() {
   assert(reads.load() > 0);
   std::puts("Completed-apply timeout publication: deterministic CONNECT schedules, failures and 20000 concurrent reloads passed");
 }
-'''
+"""
+)
 with tempfile.TemporaryDirectory(prefix="control-peer-timeout-") as directory:
     src = pathlib.Path(directory) / "test.cpp"
     binary = pathlib.Path(directory) / "test"
     src.write_text(program)
-    subprocess.run([compiler, "-std=c++20", "-Wall", "-Wextra", "-Werror", "-pthread", "-I", str(root), str(src), "-o", str(binary)], check=True)
+    subprocess.run(
+        [
+            compiler,
+            "-std=c++20",
+            "-Wall",
+            "-Wextra",
+            "-Werror",
+            "-pthread",
+            "-I",
+            str(root),
+            str(src),
+            "-o",
+            str(binary),
+        ],
+        check=True,
+    )
     subprocess.run([str(binary)], check=True, timeout=45)
-print("Production control timeout: reset/reapply parsing, per-peer CONNECT, ping expiry and immediate stop checks passed")
+print(
+    "Production control timeout: reset/reapply parsing, per-peer CONNECT, ping expiry and immediate stop checks passed"
+)

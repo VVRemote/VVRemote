@@ -354,7 +354,8 @@ impl RuntimeDnsResolver {
                     Ok(addresses)
                 },
                 async {
-                    let response = RESOLVER.load_full()
+                    let response = RESOLVER
+                        .load_full()
                         .lookup_ip(host)
                         .await
                         .with_context(|| format!("hickory dns lookup_ip failed, host: {host}"))?;
@@ -568,12 +569,16 @@ async fn socket_addrs_with_system_resolver(
     // use hickory_resolver
     #[cfg(feature = "dns-resolver")]
     {
-        let ret = RESOLVER.load_full().lookup_ip(&host).await.with_context(|| {
-            format!(
-                "hickory dns lookup_ip failed, host: {}, port: {}",
-                host, port
-            )
-        })?;
+        let ret = RESOLVER
+            .load_full()
+            .lookup_ip(&host)
+            .await
+            .with_context(|| {
+                format!(
+                    "hickory dns lookup_ip failed, host: {}, port: {}",
+                    host, port
+                )
+            })?;
         Ok(ret
             .iter()
             .filter(|ip| !is_fake_ip_addr(*ip))

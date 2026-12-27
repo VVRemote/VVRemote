@@ -1,4 +1,5 @@
 """Normalize the requested APK splits before passing them to runners."""
+
 import json
 import os
 import subprocess

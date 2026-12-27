@@ -4,41 +4,48 @@
  */
 #pragma once
 
-#include "ui_messages.h"
 #include "host_mesh_status.h"
+#include "qt_free_compat.h"
+#include "src/easytier/easytier_runtime.h"
+#include "src/vibe_quic/vibe_quic_ffi.h"
+#include "ui_messages.h"
+
 #include <algorithm>
 #include <cctype>
 #include <cstdint>
+#include <nlohmann/json.hpp>
 #include <optional>
 #include <string>
 #include <string_view>
 #include <utility>
 
-#include <nlohmann/json.hpp>
-
-#include "qt_free_compat.h"
-#include "src/easytier/easytier_runtime.h"
-#include "src/vibe_quic/vibe_quic_ffi.h"
-
 namespace vibe::host_daemon {
 
   inline const char *active_transport_name(int cost) noexcept {
     switch (cost) {
-      case 0: return ::vv::ui::direct_network();
-      case 1: return ::vv::ui::p2p();
-      case 2: return ::vv::ui::mesh_relay();
-      default: return ::vv::ui::checking_route();
+      case 0:
+        return ::vv::ui::direct_network();
+      case 1:
+        return ::vv::ui::p2p();
+      case 2:
+        return ::vv::ui::mesh_relay();
+      default:
+        return ::vv::ui::checking_route();
     }
   }
 
   inline nlohmann::json parse_easytier_pipe_report(const std::string &raw_json) noexcept {
-    if (raw_json.empty()) return nlohmann::json::object();
+    if (raw_json.empty()) {
+      return nlohmann::json::object();
+    }
     const auto parsed = nlohmann::json::parse(raw_json, nullptr, false);
     return parsed.is_object() ? parsed : nlohmann::json::object();
   }
 
   inline bool equals_hex_ci(std::string_view a, std::string_view b) noexcept {
-    if (a.size() != b.size()) return false;
+    if (a.size() != b.size()) {
+      return false;
+    }
     for (std::size_t i = 0; i < a.size(); ++i) {
       if (std::tolower(static_cast<unsigned char>(a[i])) != std::tolower(static_cast<unsigned char>(b[i]))) {
         return false;
@@ -54,7 +61,9 @@ namespace vibe::host_daemon {
     const auto report = parse_easytier_pipe_report(et_snap.raw_network_info_json);
     const bool boot_ok = et_snap.running && report.value("bootstrap_connected", false);
     std::string err = et_snap.last_error;
-    if (err.empty()) err = report.value("error_msg", std::string {});
+    if (err.empty()) {
+      err = report.value("error_msg", std::string {});
+    }
     diag["easytier_connected"] = boot_ok;
     diag["easytier_route_sync_pending"] = boot_ok && report.value("route_sync_pending", false);
     diag["easytier_route_sync_stalled"] = boot_ok && report.value("route_sync_stalled", false);
@@ -63,9 +72,7 @@ namespace vibe::host_daemon {
     diag["easytier_local_ipv4"] = report.value("local_virtual_ipv4", std::string {});
     diag["easytier_nat_type"] = report.value("stun_nat_type", std::string {});
     diag["easytier_error"] = boot_ok ? std::string {} : err;
-    diag["easytier_peers"] = report.contains("reachable_peers") && report["reachable_peers"].is_array()
-      ? report["reachable_peers"]
-      : nlohmann::json::array();
+    diag["easytier_peers"] = report.contains("reachable_peers") && report["reachable_peers"].is_array() ? report["reachable_peers"] : nlohmann::json::array();
   }
 
   inline std::optional<nlohmann::json> handle_easytier_controller_rpc(
@@ -104,8 +111,12 @@ namespace vibe::host_daemon {
       char *out_pk8 = nullptr;
       const uint64_t id_h = vibe_identity_generate_or_load("vv-remote-ctrl", pkcs8_hex.c_str(), &out_pub, &out_pk8);
       vibe::stage::secure_zero_memory(pkcs8_hex.data(), pkcs8_hex.size());
-      if (out_pub != nullptr) vibe_free_string(out_pub);
-      if (out_pk8 != nullptr) vibe_free_string(out_pk8);
+      if (out_pub != nullptr) {
+        vibe_free_string(out_pub);
+      }
+      if (out_pk8 != nullptr) {
+        vibe_free_string(out_pk8);
+      }
       if (id_h == 0U) {
         return nlohmann::json {{"ok", false}, {"error", ::vv::ui::identity_failed()}};
       }

@@ -6,66 +6,119 @@ Production budgets remain 15s (handle wait) and 10s (watchdog). All cancellation
 ownership, connection/config checkpoints and handle-wait decisions are extracted
 unchanged. Usage: script repository [compiler] [original-source directory].
 """
+
 from pathlib import Path
-import argparse, re, subprocess, sys, tempfile
-parser=argparse.ArgumentParser()
-parser.add_argument('repository')
-parser.add_argument('compiler',nargs='?',default='c++')
-parser.add_argument('original_source_directory',nargs='?')
-parser.add_argument('--include-directory',action='append',default=[])
-args=parser.parse_args()
-root=Path(args.repository).resolve();compiler=args.compiler
-before=Path(args.original_source_directory) if args.original_source_directory else None
-compile_includes=['-I',str(root)]
+import argparse
+import re
+import subprocess
+import tempfile
+
+parser = argparse.ArgumentParser()
+parser.add_argument("repository")
+parser.add_argument("compiler", nargs="?", default="c++")
+parser.add_argument("original_source_directory", nargs="?")
+parser.add_argument("--include-directory", action="append", default=[])
+args = parser.parse_args()
+root = Path(args.repository).resolve()
+compiler = args.compiler
+before = Path(args.original_source_directory) if args.original_source_directory else None
+compile_includes = ["-I", str(root)]
 for value in args.include_directory:
-    for directory in filter(None,value.split(';')):
-        include=Path(directory).resolve()
-        if not include.is_dir():raise RuntimeError(f'Missing replay dependency include directory: {include}')
-        compile_includes.extend(['-I',str(include)])
+    for directory in filter(None, value.split(";")):
+        include = Path(directory).resolve()
+        if not include.is_dir():
+            raise RuntimeError(f"Missing replay dependency include directory: {include}")
+        compile_includes.extend(["-I", str(include)])
+
+
 def read(path):
-    candidate=before/Path(path).name if before else root/path
-    return (candidate if candidate.exists() else root/path).read_text()
-ipc=read('src/platform/windows/ipc/ipc_session.cpp');h=read('src/platform/windows/ipc/ipc_session.h')
-start=ipc.index('  void ipc_session_t::initialize_if_needed() {')
-pre=ipc[start+len('  void ipc_session_t::initialize_if_needed() {'):ipc.index('    // Check if properly initialized',start)]
-connect_start=ipc.index('    control_pipe->wait_for_client_connection(5000);')
-stop_block='    if (stop_requested()) {\n      return;\n    }\n'
-if ipc[:connect_start].endswith(stop_block+'\n'):connect_start-=len(stop_block)+1
-connect=ipc[connect_start:ipc.index('    // Send config data to helper process')]
-start=ipc.index('    if (!control_pipe->send(config_span, 5000)) {')
-if ipc[:start].endswith(stop_block):start-=len(stop_block)
-send=ipc[start:ipc.index('    const auto handle_wait_start',start)]
-start=ipc.index('    const auto handle_wait_start')
-wait=ipc[start:ipc.index('    auto cleanup_on_failure',start)].replace('std::chrono::steady_clock','TestClock')
-methods=[]
-for name in ('request_stop','stop_requested'):
-    m=re.search(r'^    (?:void|bool) '+name+r'\([^\n]*\) (?:const )?noexcept \{[\s\S]*?^    }',h,re.M)
-    methods.append(m.group() if m else ('void request_stop() noexcept {}' if name=='request_stop' else 'bool stop_requested() const noexcept {return false;}'))
-video=read('src/video.cpp');start=video.index('  void end_capture_async(capture_thread_async_ctx_t &capture_thread_ctx) {')
-end=video[start:video.index('\n  int start_capture_sync',start)]
-display=read('src/platform/windows/display_wgc.cpp');forward=[];snapshots=[]
-for cls in ('display_wgc_ipc_vram_t','display_wgc_ipc_ram_t'):
-    m=re.search(r'^  void '+cls+r'::request_capture_stop\(\) noexcept \{[\s\S]*?^  }',display,re.M)
-    forward.append(m.group() if m else 'void '+cls+'::request_capture_stop() noexcept {}')
-    start=display.index('  capture_e '+cls+'::snapshot(')
-    body=display.index('{',start)
-    boundary='    timeout = effective_wgc_timeout' if 'vram' in cls else '    winrt::com_ptr<ID3D11Texture2D> gpu_tex'
-    snapshots.append('capture_e '+cls+'::before_frame(bool cursor_visible) '+display[body:display.index(boundary,body)]+'    return capture_e::ok;\n  }')
-stream=read('src/stream.cpp');start=stream.index('    class join_deadline_t {')
-watch=stream[start:stream.index('\n  }  // namespace',start)].replace('std::chrono::seconds(10)','std::chrono::milliseconds(100)')
-join_anchor=stream.index('void join(session_t &session')
-start=stream.index('auto hung_stage = std::make_shared<std::atomic<const char *>>("video thread");',join_anchor)
-join=stream[start:stream.index('      // Watchdog coverage ends',start)]
-def extract_cpp_function(source,signature):
-    start=source.index(signature);brace=source.index('{',start);depth=1;end=brace+1
+    candidate = before / Path(path).name if before else root / path
+    return (candidate if candidate.exists() else root / path).read_text()
+
+
+ipc = read("src/platform/windows/ipc/ipc_session.cpp")
+h = read("src/platform/windows/ipc/ipc_session.h")
+start = ipc.index("  void ipc_session_t::initialize_if_needed() {")
+pre = ipc[
+    start + len("  void ipc_session_t::initialize_if_needed() {") : ipc.index(
+        "    // Check if properly initialized", start
+    )
+]
+connect_start = ipc.index("    control_pipe->wait_for_client_connection(5000);")
+stop_block = "    if (stop_requested()) {\n      return;\n    }\n"
+if ipc[:connect_start].endswith(stop_block + "\n"):
+    connect_start -= len(stop_block) + 1
+connect = ipc[connect_start : ipc.index("    // Send config data to helper process")]
+start = ipc.index("    if (!control_pipe->send(config_span, 5000)) {")
+if ipc[:start].endswith(stop_block):
+    start -= len(stop_block)
+send = ipc[start : ipc.index("    const auto handle_wait_start", start)]
+start = ipc.index("    const auto handle_wait_start")
+wait = ipc[start : ipc.index("    auto cleanup_on_failure", start)].replace("std::chrono::steady_clock", "TestClock")
+methods = []
+for name in ("request_stop", "stop_requested"):
+    m = re.search(r"^    (?:void|bool) " + name + r"\([^\n]*\) (?:const )?noexcept \{[\s\S]*?^    }", h, re.M)
+    methods.append(
+        m.group()
+        if m
+        else (
+            "void request_stop() noexcept {}"
+            if name == "request_stop"
+            else "bool stop_requested() const noexcept {return false;}"
+        )
+    )
+video = read("src/video.cpp")
+start = video.index("  void end_capture_async(capture_thread_async_ctx_t &capture_thread_ctx) {")
+end = video[start : video.index("\n  int start_capture_sync", start)]
+display = read("src/platform/windows/display_wgc.cpp")
+forward = []
+snapshots = []
+for cls in ("display_wgc_ipc_vram_t", "display_wgc_ipc_ram_t"):
+    m = re.search(r"^  void " + cls + r"::request_capture_stop\(\) noexcept \{[\s\S]*?^  }", display, re.M)
+    forward.append(m.group() if m else "void " + cls + "::request_capture_stop() noexcept {}")
+    start = display.index("  capture_e " + cls + "::snapshot(")
+    body = display.index("{", start)
+    boundary = "    timeout = effective_wgc_timeout" if "vram" in cls else "    winrt::com_ptr<ID3D11Texture2D> gpu_tex"
+    snapshots.append(
+        "capture_e "
+        + cls
+        + "::before_frame(bool cursor_visible) "
+        + display[body : display.index(boundary, body)]
+        + "    return capture_e::ok;\n  }"
+    )
+stream = read("src/stream.cpp")
+start = stream.index("    class join_deadline_t {")
+watch = stream[start : stream.index("\n  }  // namespace", start)].replace(
+    "std::chrono::seconds(10)", "std::chrono::milliseconds(100)"
+)
+join_anchor = stream.index("void join(session_t &session")
+start = stream.index('auto hung_stage = std::make_shared<std::atomic<const char *>>("video thread");', join_anchor)
+join = stream[start : stream.index("      // Watchdog coverage ends", start)]
+
+
+def extract_cpp_function(source, signature):
+    start = source.index(signature)
+    brace = source.index("{", start)
+    depth = 1
+    end = brace + 1
     while depth:
-        depth+=(source[end]=='{')-(source[end]=='}');end+=1
+        depth += (source[end] == "{") - (source[end] == "}")
+        end += 1
     return source[start:end]
-audio_header=read('src/audio_context.h');audio_source=read('src/audio_context.cpp')
-join_release=extract_cpp_function(audio_header,'template<class Join>\n  void join_capture_and_release(')
-rtsp_join=extract_cpp_function(audio_source,'void join_rtsp_capture(')
-audio_join='namespace audio {\n  enum class join_stage_e { video, audio, control };\n'+join_release+'\n'+rtsp_join+'\n}\n'
-code=r'''
+
+
+audio_header = read("src/audio_context.h")
+audio_source = read("src/audio_context.cpp")
+join_release = extract_cpp_function(audio_header, "template<class Join>\n  void join_capture_and_release(")
+rtsp_join = extract_cpp_function(audio_source, "void join_rtsp_capture(")
+audio_join = (
+    "namespace audio {\n  enum class join_stage_e { video, audio, control };\n"
+    + join_release
+    + "\n"
+    + rtsp_join
+    + "\n}\n"
+)
+code = r"""
 #include <algorithm>
 #include <array>
 #include <atomic>
@@ -175,11 +228,33 @@ int main(){
  initializing->request_stop();check(done.wait_for(50ms)==std::future_status::ready,"initialization contender responds to stop");initializing->_initializing=false;waiter.join();
  std::cout<<"13 production WGC stop/handshake/ownership/isolation scenarios, failures="<<failures<<"\n";return failures?1:0;
 }
-'''
-budgets='\n'.join(re.findall(r'^    constexpr auto kHelperHandle(?:WaitTimeout|ProgressInterval) = [^\n]+',ipc,re.M))
-if len(budgets.splitlines())!=2:raise RuntimeError('Missing production WGC helper wait budgets')
-for name,value in [('METHODS','\n'.join(methods)),('PRE',pre),('CONNECT',connect),('SEND',send),('WAIT',wait),('FORWARD','\n'.join(forward)),('SNAPSHOTS','\n'.join(snapshots)),('WATCH',watch),('END',end),('JOIN',join),('BUDGETS',budgets),('AUDIO_JOIN',audio_join)]:code=code.replace('// '+name+'\n',value+'\n')
-with tempfile.TemporaryDirectory(prefix='wgc-stop-replay-') as temp:
-    cpp=Path(temp)/'test.cpp';exe=Path(temp)/'test';cpp.write_text(code)
-    subprocess.run([compiler,'-std=c++23','-O2','-pthread','-Wall','-Wextra',*compile_includes,str(cpp),'-o',str(exe)],check=True)
-    subprocess.run([str(exe)],check=True,timeout=8)
+"""
+budgets = "\n".join(
+    re.findall(r"^    constexpr auto kHelperHandle(?:WaitTimeout|ProgressInterval) = [^\n]+", ipc, re.M)
+)
+if len(budgets.splitlines()) != 2:
+    raise RuntimeError("Missing production WGC helper wait budgets")
+for name, value in [
+    ("METHODS", "\n".join(methods)),
+    ("PRE", pre),
+    ("CONNECT", connect),
+    ("SEND", send),
+    ("WAIT", wait),
+    ("FORWARD", "\n".join(forward)),
+    ("SNAPSHOTS", "\n".join(snapshots)),
+    ("WATCH", watch),
+    ("END", end),
+    ("JOIN", join),
+    ("BUDGETS", budgets),
+    ("AUDIO_JOIN", audio_join),
+]:
+    code = code.replace("// " + name + "\n", value + "\n")
+with tempfile.TemporaryDirectory(prefix="wgc-stop-replay-") as temp:
+    cpp = Path(temp) / "test.cpp"
+    exe = Path(temp) / "test"
+    cpp.write_text(code)
+    subprocess.run(
+        [compiler, "-std=c++23", "-O2", "-pthread", "-Wall", "-Wextra", *compile_includes, str(cpp), "-o", str(exe)],
+        check=True,
+    )
+    subprocess.run([str(exe)], check=True, timeout=8)

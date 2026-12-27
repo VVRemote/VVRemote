@@ -6,12 +6,11 @@
 
   #include "nvenc_cuda.h"
 
-  #include <dlfcn.h>
-
-  #include <memory>
-
   #include "nvenc_api.h"
   #include "src/logging.h"
+
+  #include <dlfcn.h>
+  #include <memory>
 
 namespace nvenc {
 

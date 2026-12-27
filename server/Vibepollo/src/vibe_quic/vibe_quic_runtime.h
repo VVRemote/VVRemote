@@ -21,6 +21,11 @@
  */
 #pragma once
 
+#include "../vibe_abr/vibe_target_abr.h"
+#include "../vibe_telemetry/vibe_e2e_observability.h"
+#include "../vsp_network_policy.h"
+#include "vibe_quic_ffi.h"
+
 #include <atomic>
 #include <cstddef>
 #include <cstdint>
@@ -32,11 +37,6 @@
 #include <string>
 #include <utility>
 #include <vector>
-
-#include "../vibe_abr/vibe_target_abr.h"
-#include "../vibe_telemetry/vibe_e2e_observability.h"
-#include "../vsp_network_policy.h"
-#include "vibe_quic_ffi.h"
 
 namespace vibe::quic {
 
@@ -154,9 +154,15 @@ namespace vibe::quic {
     std::optional<ImeEventPacket> pop_ime_event() noexcept;
 
     bool push_cursor_shape(
-      uint64_t shape_hash, uint32_t standard_kind, bool visible,
-      uint32_t width, uint32_t height, int32_t hotspot_x, int32_t hotspot_y,
-      const uint8_t *rgba_ptr, std::size_t rgba_len
+      uint64_t shape_hash,
+      uint32_t standard_kind,
+      bool visible,
+      uint32_t width,
+      uint32_t height,
+      int32_t hotspot_x,
+      int32_t hotspot_y,
+      const uint8_t *rgba_ptr,
+      std::size_t rgba_len
     ) noexcept;
 
     void publish_presence_change(uint32_t event_kind) noexcept;
@@ -165,27 +171,46 @@ namespace vibe::quic {
     bool set_observability(bool enable_wire_timestamps, uint32_t sample_interval_frames = 1) noexcept;
 
     int send_video_frame_packetized(
-      uint8_t track_id, uint32_t frame_id, uint8_t frame_flags, uint8_t fec_pct,
-      const uint8_t *frame_ptr, std::size_t frame_len
+      uint8_t track_id,
+      uint32_t frame_id,
+      uint8_t frame_flags,
+      uint8_t fec_pct,
+      const uint8_t *frame_ptr,
+      std::size_t frame_len
     ) noexcept;
 
     int send_video_frame_packetized_ex(
-      uint8_t track_id, uint32_t frame_id, uint8_t frame_flags,
-      std::optional<uint8_t> explicit_ref_slot, uint8_t fec_pct, uint8_t min_parity_shards,
-      const uint8_t *frame_ptr, std::size_t frame_len,
+      uint8_t track_id,
+      uint32_t frame_id,
+      uint8_t frame_flags,
+      std::optional<uint8_t> explicit_ref_slot,
+      uint8_t fec_pct,
+      uint8_t min_parity_shards,
+      const uint8_t *frame_ptr,
+      std::size_t frame_len,
       const vibe::telemetry::HostFrameStageTimings *stage_timings = nullptr
     ) noexcept;
 
     int send_video_datagram_shard(
-      uint32_t frame_id, uint16_t shard_idx, uint16_t data_shards,
-      uint8_t flags, bool mark_as_ltr, const uint8_t *payload, std::size_t len,
+      uint32_t frame_id,
+      uint16_t shard_idx,
+      uint16_t data_shards,
+      uint8_t flags,
+      bool mark_as_ltr,
+      const uint8_t *payload,
+      std::size_t len,
       const vibe::telemetry::HostFrameStageTimings *stage_timings = nullptr
     ) noexcept;
 
     int64_t send_spatial_audio_frame(
-      uint16_t channels_mask, uint16_t rms_energy_q15, uint32_t frame_duration_us,
-      int16_t azimuth_cdeg, int16_t elevation_cdeg, bool has_spatial_object,
-      const uint8_t *opus_payload, std::size_t opus_len
+      uint16_t channels_mask,
+      uint16_t rms_energy_q15,
+      uint32_t frame_duration_us,
+      int16_t azimuth_cdeg,
+      int16_t elevation_cdeg,
+      bool has_spatial_object,
+      const uint8_t *opus_payload,
+      std::size_t opus_len
     ) noexcept;
 
     std::optional<UplinkMicPacket> pop_uplink_mic() noexcept;

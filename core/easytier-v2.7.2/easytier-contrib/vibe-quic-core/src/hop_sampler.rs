@@ -96,7 +96,12 @@ impl Drop for HopSampler {
     }
 }
 
-#[cfg(any(windows, target_os = "linux", target_os = "android", target_vendor = "apple"))]
+#[cfg(any(
+    windows,
+    target_os = "linux",
+    target_os = "android",
+    target_vendor = "apple"
+))]
 fn matches(addr: socket2::SockAddr, peer: SocketAddr, ttl: u32) -> Option<u32> {
     let src = addr.as_socket()?;
     (src.ip().to_canonical() == peer.ip().to_canonical()
@@ -293,7 +298,12 @@ mod os {
     }
 }
 
-#[cfg(not(any(windows, target_os = "android", target_os = "linux", target_vendor = "apple")))]
+#[cfg(not(any(
+    windows,
+    target_os = "android",
+    target_os = "linux",
+    target_vendor = "apple"
+)))]
 mod os {
     use super::*;
     pub fn set_recv(_: &UdpSocket, _: bool, _: bool) -> bool {

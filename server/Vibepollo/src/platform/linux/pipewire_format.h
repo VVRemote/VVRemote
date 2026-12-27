@@ -18,8 +18,7 @@ namespace pipewire {
       // maximum-rate range starts at 1 fps. A zero-only range has no overlap
       // with those producers and rejects every otherwise compatible format.
       const auto maximum_rate = SPA_FRACTION(std::numeric_limits<int32_t>::max(), 1);
-      spa_pod_builder_add(builder, SPA_FORMAT_VIDEO_maxFramerate,
-                          SPA_POD_CHOICE_RANGE_Fraction(&variable_rate, &variable_rate, &maximum_rate), 0);
+      spa_pod_builder_add(builder, SPA_FORMAT_VIDEO_maxFramerate, SPA_POD_CHOICE_RANGE_Fraction(&variable_rate, &variable_rate, &maximum_rate), 0);
     }
   }
 }  // namespace pipewire

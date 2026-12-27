@@ -21,7 +21,9 @@ namespace platf::wake_recovery_cleanup_policy {
   class state_t {
   public:
     bool begin(std::uint64_t ticket, std::set<std::string> captured_targets) {
-      if (ticket == 0 || ticket <= ticket_) return false;
+      if (ticket == 0 || ticket <= ticket_) {
+        return false;
+      }
       ticket_ = ticket;
       targets_ = std::move(captured_targets);
       status_ = helper_status_t::active;
@@ -32,17 +34,25 @@ namespace platf::wake_recovery_cleanup_policy {
     }
 
     bool set_event_baseline(std::uint64_t ticket, std::uint64_t revision) {
-      if (ticket == 0 || ticket != ticket_ || status_ != helper_status_t::active || last_event_ != 0) return false;
+      if (ticket == 0 || ticket != ticket_ || status_ != helper_status_t::active || last_event_ != 0) {
+        return false;
+      }
       baseline_event_revision_ = revision;
       return true;
     }
 
     bool update_status(std::uint64_t ticket, helper_status_t status) {
-      if (ticket == 0 || ticket != ticket_) return false;
-      if (status == helper_status_t::unknown) return false;
+      if (ticket == 0 || ticket != ticket_) {
+        return false;
+      }
+      if (status == helper_status_t::unknown) {
+        return false;
+      }
       // A completed result is terminal for this ticket. A later stale ACTIVE
       // sample may not roll it back into an unresolved state.
-      if (status_ == helper_status_t::failed || status_ == helper_status_t::restored) return false;
+      if (status_ == helper_status_t::failed || status_ == helper_status_t::restored) {
+        return false;
+      }
       status_ = status;
       return true;
     }
@@ -76,9 +86,17 @@ namespace platf::wake_recovery_cleanup_policy {
       }
     }
 
-    std::uint64_t ticket() const { return ticket_; }
-    helper_status_t status() const { return status_; }
-    bool captured_target(const std::string &target) const { return targets_.contains(target); }
+    std::uint64_t ticket() const {
+      return ticket_;
+    }
+
+    helper_status_t status() const {
+      return status_;
+    }
+
+    bool captured_target(const std::string &target) const {
+      return targets_.contains(target);
+    }
 
   private:
     std::uint64_t ticket_ {0};

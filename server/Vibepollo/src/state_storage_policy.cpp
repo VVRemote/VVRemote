@@ -6,9 +6,8 @@
 #include "state_storage_policy.h"
 
 #include <boost/property_tree/json_parser.hpp>
-
-#include <cstdint>
 #include <cctype>
+#include <cstdint>
 #include <map>
 #include <set>
 #include <sstream>
@@ -36,7 +35,8 @@ namespace statefile::policy {
     const std::string &path,
     pt::ptree &tree,
     const read_file_t &read_file,
-    const quarantine_file_t &quarantine_file) {
+    const quarantine_file_t &quarantine_file
+  ) {
     tree = {};
     if (path.empty() || !read_file) {
       return load_result_e::failed;
@@ -77,7 +77,8 @@ namespace statefile::policy {
   load_result_e load_json_for_read(
     const std::string &path,
     pt::ptree &tree,
-    const read_file_t &read_file) {
+    const read_file_t &read_file
+  ) {
     tree = {};
     if (path.empty() || !read_file) {
       return load_result_e::failed;
@@ -229,12 +230,17 @@ namespace statefile::policy {
     return load_result_e::loaded;
   }
 
-  bool normalize_legacy_pairing_state(pt::ptree &tree, const certificate_identity_t &certificate_identity, std::string *failure_reason,
-                                      std::vector<collapsed_pairing_record_t> *collapsed) {
-    if (failure_reason) failure_reason->clear();
-    if (collapsed) collapsed->clear();
+  bool normalize_legacy_pairing_state(pt::ptree &tree, const certificate_identity_t &certificate_identity, std::string *failure_reason, std::vector<collapsed_pairing_record_t> *collapsed) {
+    if (failure_reason) {
+      failure_reason->clear();
+    }
+    if (collapsed) {
+      collapsed->clear();
+    }
     const auto fail = [&](const std::string &reason) {
-      if (failure_reason) *failure_reason = reason;
+      if (failure_reason) {
+        *failure_reason = reason;
+      }
       return false;
     };
     if (!certificate_identity) {
@@ -243,7 +249,9 @@ namespace statefile::policy {
     // An unreadable value counts as disabled so collapsing can never grant access.
     const auto disabled = [](const pt::ptree &device) {
       const auto value = device.get_child_optional("enabled");
-      if (!value) return false;
+      if (!value) {
+        return false;
+      }
       const auto enabled = value->get_value_optional<bool>();
       return !enabled || !*enabled;
     };
@@ -305,36 +313,54 @@ namespace statefile::policy {
       return fail("malformed certificate records");
     }
     tree = std::move(normalized);
-    if (collapsed) *collapsed = std::move(collapsed_records);
+    if (collapsed) {
+      *collapsed = std::move(collapsed_records);
+    }
     return true;
   }
 
   bool valid_primary_state(const pt::ptree &tree, bool allow_bootstrap) {
     const auto object = [](const pt::ptree &node) {
-      if (!node.data().empty()) return false;
+      if (!node.data().empty()) {
+        return false;
+      }
       for (const auto &[key, value] : node) {
-        if (key.empty() || node.count(key) != 1) return false;
+        if (key.empty() || node.count(key) != 1) {
+          return false;
+        }
       }
       return true;
     };
-    if (!object(tree)) return false;
+    if (!object(tree)) {
+      return false;
+    }
     unsigned credentials = 0;
     for (const auto field : {"username", "password", "salt"}) {
       if (const auto value = tree.get_child_optional(field)) {
-        if (!value->empty() || value->data().empty()) return false;
+        if (!value->empty() || value->data().empty()) {
+          return false;
+        }
         ++credentials;
       }
     }
-    if (credentials != 0 && credentials != 3) return false;
+    if (credentials != 0 && credentials != 3) {
+      return false;
+    }
     const auto root = tree.get_child_optional("root");
-    if (root && !object(*root)) return false;
+    if (root && !object(*root)) {
+      return false;
+    }
     const auto identity = tree.get_child_optional("root.uniqueid");
     if (!identity) {
       return allow_bootstrap && (!root || (!root->count("named_devices") && !root->count("devices")));
     }
-    if (!identity->empty() || identity->data().empty() || identity->data().size() > 128) return false;
+    if (!identity->empty() || identity->data().empty() || identity->data().size() > 128) {
+      return false;
+    }
     for (const unsigned char ch : identity->data()) {
-      if (!std::isalnum(ch) && ch != '-' && ch != '_' && ch != '.') return false;
+      if (!std::isalnum(ch) && ch != '-' && ch != '_' && ch != '.') {
+        return false;
+      }
     }
     std::size_t count = 0;
     std::set<std::string> uuids;
@@ -342,33 +368,53 @@ namespace statefile::policy {
       return node.empty() && !node.data().empty() && node.data().size() <= 65536;
     };
     if (const auto devices = root->get_child_optional("named_devices")) {
-      if (!devices->data().empty()) return false;
+      if (!devices->data().empty()) {
+        return false;
+      }
       for (const auto &[key, device] : *devices) {
-        if (++count > 256 || !key.empty() || !object(device)) return false;
+        if (++count > 256 || !key.empty() || !object(device)) {
+          return false;
+        }
         const auto uuid = device.get_child_optional("uuid");
         const auto cert = device.get_child_optional("cert");
         const auto name = device.get_child_optional("name");
         if (!uuid || !uuid->empty() || uuid->data().size() != 36 || !uuids.insert(uuid->data()).second ||
-            !cert || !certificate(*cert) || !name || !name->empty() || name->data().size() > 1024) return false;
+            !cert || !certificate(*cert) || !name || !name->empty() || name->data().size() > 1024) {
+          return false;
+        }
         for (std::size_t i = 0; i < uuid->data().size(); ++i) {
           const auto ch = static_cast<unsigned char>(uuid->data()[i]);
           if (i == 8 || i == 13 || i == 18 || i == 23) {
-            if (ch != '-') return false;
-          } else if (!std::isxdigit(ch)) return false;
+            if (ch != '-') {
+              return false;
+            }
+          } else if (!std::isxdigit(ch)) {
+            return false;
+          }
         }
         for (const auto field : {"enabled", "always_use_virtual_display", "prefer_10bit_sdr"}) {
-          if (const auto value = device.get_child_optional(field); value && (!value->empty() || !value->get_value_optional<bool>())) return false;
+          if (const auto value = device.get_child_optional(field); value && (!value->empty() || !value->get_value_optional<bool>())) {
+            return false;
+          }
         }
       }
     }
     if (const auto devices = root->get_child_optional("devices")) {
-      if (!devices->data().empty()) return false;
+      if (!devices->data().empty()) {
+        return false;
+      }
       for (const auto &[key, device] : *devices) {
-        if (!key.empty() || !object(device)) return false;
+        if (!key.empty() || !object(device)) {
+          return false;
+        }
         if (const auto certs = device.get_child_optional("certs")) {
-          if (!certs->data().empty()) return false;
+          if (!certs->data().empty()) {
+            return false;
+          }
           for (const auto &[cert_key, cert] : *certs) {
-            if (++count > 256 || !cert_key.empty() || !certificate(cert)) return false;
+            if (++count > 256 || !cert_key.empty() || !certificate(cert)) {
+              return false;
+            }
           }
         }
       }
@@ -376,10 +422,13 @@ namespace statefile::policy {
     return true;
   }
 
-  bool primary_write_allowed(const pt::ptree &tree, load_result_e backup_status,
-                             const pt::ptree &backup, const validate_primary_t &validate) {
-    if (!validate || !validate(tree, true)) return false;
-    if (validate(tree, false)) return true;
+  bool primary_write_allowed(const pt::ptree &tree, load_result_e backup_status, const pt::ptree &backup, const validate_primary_t &validate) {
+    if (!validate || !validate(tree, true)) {
+      return false;
+    }
+    if (validate(tree, false)) {
+      return true;
+    }
     // A credential-only/metadata bootstrap is legitimate only before a host
     // identity exists. Do not let it poison an existing last-known-good copy.
     return backup_status == load_result_e::missing ||
@@ -411,7 +460,9 @@ namespace statefile::policy {
         case load_result_e::loaded:
           if (diagnostic) {
             const auto reason = diagnostic(snapshot);
-            if (!reason.empty()) return reason;
+            if (!reason.empty()) {
+              return reason;
+            }
           }
           return "invalid pairing snapshot";
         case load_result_e::missing:
@@ -438,8 +489,9 @@ namespace statefile::policy {
     }
     const auto backup_file = read_file(path + ".bak");
     pt::ptree backup;
-    const auto backup_status = load_json_for_read(path + ".bak", backup,
-      [&backup_file](const std::string &) { return backup_file; });
+    const auto backup_status = load_json_for_read(path + ".bak", backup, [&backup_file](const std::string &) {
+      return backup_file;
+    });
     const bool primary_json_valid = !validate_json || validate_json(primary_file.contents);
     const bool backup_json_valid = !validate_json || validate_json(backup_file.contents);
     if (primary_status == load_result_e::loaded && primary_json_valid && primary_write_allowed(tree, backup_status, backup, validate)) {
@@ -454,11 +506,12 @@ namespace statefile::policy {
       // A readable snapshot can contain newer revocations, credentials or
       // pairings even when its identities are ambiguous or otherwise invalid.
       // There is no safe basis for replacing those decisions with an older copy.
-      return fail("primary: " + describe(primary_status, tree) +
-                  "; refusing recovery snapshot to avoid authorization rollback");
+      return fail("primary: " + describe(primary_status, tree) + "; refusing recovery snapshot to avoid authorization rollback");
     }
     tree = {};
-    if (primary_status == load_result_e::missing && backup_status == load_result_e::missing) return load_result_e::missing;
+    if (primary_status == load_result_e::missing && backup_status == load_result_e::missing) {
+      return load_result_e::missing;
+    }
     if (backup_status != load_result_e::loaded || !backup_json_valid || !validate(backup, false)) {
       return fail(std::string("primary: ") + describe(primary_status, tree) + "; recovery: " + describe(backup_status, backup));
     }
@@ -477,14 +530,23 @@ namespace statefile::policy {
     const std::string &path,
     const read_file_t &read_file,
     const write_file_t &write_file,
-    bool refresh_backup) {
-    if (path.empty() || !read_file || !write_file) return load_result_e::failed;
+    bool refresh_backup
+  ) {
+    if (path.empty() || !read_file || !write_file) {
+      return load_result_e::failed;
+    }
     const auto inspect = [](const read_result_t &file) {
-      if (file.status != read_status_e::loaded) return -1;
+      if (file.status != read_status_e::loaded) {
+        return -1;
+      }
       auto contents = file.contents;
-      if (contents.starts_with("\xEF\xBB\xBF")) contents.erase(0, 3);
+      if (contents.starts_with("\xEF\xBB\xBF")) {
+        contents.erase(0, 3);
+      }
       const auto first = contents.find_first_not_of(" \t\r\n");
-      if (first == std::string::npos || contents[first] != '{') return -1;
+      if (first == std::string::npos || contents[first] != '{') {
+        return -1;
+      }
       pt::ptree tree;
       try {
         std::istringstream input(contents);
@@ -493,18 +555,26 @@ namespace statefile::policy {
         return -1;
       }
       for (const auto &[key, value] : tree) {
-        if (key.empty() || tree.count(key) != 1) return -1;
+        if (key.empty() || tree.count(key) != 1) {
+          return -1;
+        }
       }
       if (const auto root = tree.get_child_optional("root")) {
-        if (!root->data().empty()) return -1;
+        if (!root->data().empty()) {
+          return -1;
+        }
         for (const auto &[key, value] : *root) {
-          if (key.empty() || root->count(key) != 1) return -1;
+          if (key.empty() || root->count(key) != 1) {
+            return -1;
+          }
         }
       }
       int fields = 0;
       for (const auto field : {"username", "password", "salt"}) {
         if (const auto value = tree.get_child_optional(field)) {
-          if (!value->empty() || value->data().empty()) return -1;
+          if (!value->empty() || value->data().empty()) {
+            return -1;
+          }
           ++fields;
         }
       }
@@ -513,7 +583,9 @@ namespace statefile::policy {
       return fields == 0 || fields == 3 ? fields : -1;
     };
     const auto primary = read_file(path);
-    if (primary.status == read_status_e::failed) return load_result_e::failed;
+    if (primary.status == read_status_e::failed) {
+      return load_result_e::failed;
+    }
     const auto backup_path = path + ".bak";
     if (inspect(primary) >= 0) {
       // Refresh using exact bytes, preserving JSON numbers and Apollo client
@@ -530,11 +602,16 @@ namespace statefile::policy {
     if (primary.status == read_status_e::missing && backup.status == read_status_e::missing) {
       return load_result_e::missing;
     }
-    if (inspect(backup) != 3) return load_result_e::failed;
-    if (!write_file(path, backup.contents)) return load_result_e::failed;
+    if (inspect(backup) != 3) {
+      return load_result_e::failed;
+    }
+    if (!write_file(path, backup.contents)) {
+      return load_result_e::failed;
+    }
     const auto restored = read_file(path);
     return restored.status == read_status_e::loaded && restored.contents == backup.contents ?
-             load_result_e::loaded : load_result_e::failed;
+             load_result_e::loaded :
+             load_result_e::failed;
   }
 
   void write_vibeshine_state(
@@ -554,7 +631,8 @@ namespace statefile::policy {
     const std::string &path,
     const pt::ptree &tree,
     const write_file_t &write_file,
-    const read_file_t &read_file) {
+    const read_file_t &read_file
+  ) {
     if (path.empty()) {
       throw std::runtime_error("atomic JSON write path is empty");
     }

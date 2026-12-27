@@ -18,6 +18,14 @@
  */
 #pragma once
 
+#include "platform/windows/win32_privacy_curtain.h"
+#include "vibe_abr/vibe_target_abr.h"
+#include "vibe_quic/vsp_uplink_mic_decoder.h"
+#include "vsp_host_input_mapping.h"
+#include "vsp_network_policy.h"
+#include "vsp_session_bridge.h"
+#include "vsp_virtual_display_lifecycle.h"
+
 #include <atomic>
 #include <cstddef>
 #include <cstdint>
@@ -27,14 +35,6 @@
 #include <string>
 #include <thread>
 #include <utility>
-
-#include "platform/windows/win32_privacy_curtain.h"
-#include "vibe_abr/vibe_target_abr.h"
-#include "vibe_quic/vsp_uplink_mic_decoder.h"
-#include "vsp_host_input_mapping.h"
-#include "vsp_network_policy.h"
-#include "vsp_session_bridge.h"
-#include "vsp_virtual_display_lifecycle.h"
 
 namespace vibe::coordinator {
 
@@ -167,8 +167,13 @@ namespace vibe::coordinator {
     }
 
     void update_active_capture_touch_port(
-      int offset_x, int offset_y, int monitor_width, int monitor_height,
-      int env_width, int env_height, std::string output_name = {}
+      int offset_x,
+      int offset_y,
+      int monitor_width,
+      int monitor_height,
+      int env_width,
+      int env_height,
+      std::string output_name = {}
     ) noexcept;
 
     void clear_active_capture_touch_port() noexcept;
@@ -184,20 +189,33 @@ namespace vibe::coordinator {
     void on_session_reconfigure_event(const VibeCReconfigureEvent &ev) noexcept;
 
     bool on_cursor_shape(
-      uint64_t shape_hash, uint32_t standard_kind, bool visible,
-      uint32_t width, uint32_t height, int32_t hotspot_x, int32_t hotspot_y,
-      const uint8_t *rgba_ptr = nullptr, std::size_t rgba_len = 0
+      uint64_t shape_hash,
+      uint32_t standard_kind,
+      bool visible,
+      uint32_t width,
+      uint32_t height,
+      int32_t hotspot_x,
+      int32_t hotspot_y,
+      const uint8_t *rgba_ptr = nullptr,
+      std::size_t rgba_len = 0
     ) noexcept;
 
     int on_encoded_video_access_unit(
-      uint8_t track_id, uint32_t frame_id, bool is_idr, bool after_ref_frame_invalidation,
-      const uint8_t *payload, std::size_t len,
+      uint8_t track_id,
+      uint32_t frame_id,
+      bool is_idr,
+      bool after_ref_frame_invalidation,
+      const uint8_t *payload,
+      std::size_t len,
       const vibe::telemetry::HostFrameStageTimings *stage_timings = nullptr
     ) noexcept;
 
     int64_t on_encoded_audio_packet(
-      uint16_t channels_mask, uint16_t rms_energy_q15, uint32_t frame_duration_us,
-      const uint8_t *opus_payload, std::size_t opus_len,
+      uint16_t channels_mask,
+      uint16_t rms_energy_q15,
+      uint32_t frame_duration_us,
+      const uint8_t *opus_payload,
+      std::size_t opus_len,
       std::optional<std::pair<int16_t, int16_t>> spatial_azimuth_elevation_cdeg = std::nullopt
     ) noexcept;
 
@@ -247,10 +265,12 @@ namespace vibe::coordinator {
     class RuntimeSnapshot {
       using Handle = std::shared_ptr<vibe::quic::VspServerRuntime>;
       Handle value_;
+
     public:
       Handle load(std::memory_order order) const noexcept {
         return std::atomic_load_explicit(&value_, order);
       }
+
       void store(Handle next, std::memory_order order) noexcept {
         std::atomic_store_explicit(&value_, std::move(next), order);
       }

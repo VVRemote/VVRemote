@@ -35,12 +35,13 @@ namespace platf {
       // Separate from packet generations: idle/malformed resets must not
       // invalidate unrelated queued USB audio. Only endpoint ownership changes.
       std::atomic<std::uint64_t> speaker_incarnation {1};
+
       void advance_speaker_incarnation() {
         const auto current = speaker_incarnation.load(std::memory_order_relaxed);
         // Saturate to disabled rather than allowing a stale incarnation to wrap.
-        speaker_incarnation.store(current == UINT64_MAX || current == 0 ? 0 : current + 1,
-                                  std::memory_order_release);
+        speaker_incarnation.store(current == UINT64_MAX || current == 0 ? 0 : current + 1, std::memory_order_release);
       }
+
       std::shared_ptr<controller_speaker_pcm::producer_epoch> speaker_epoch = std::make_shared<controller_speaker_pcm::producer_epoch>(0);
       dualsense_usbip_gamepad::pcm_packetizer speaker;
       std::uint32_t speaker_sequence = 0;
@@ -238,7 +239,9 @@ namespace platf {
     void usb_slot::haptics_pcm(std::span<const std::uint8_t> bytes) {
       std::lock_guard lock {mutex};
       flush_output();
-      if (!nonzero_pcm_received && std::any_of(bytes.begin(), bytes.end(), [](auto byte) { return byte != 0; })) {
+      if (!nonzero_pcm_received && std::any_of(bytes.begin(), bytes.end(), [](auto byte) {
+            return byte != 0;
+          })) {
         nonzero_pcm_received = true;
         BOOST_LOG(debug) << "Composite DualSense " << static_cast<unsigned>(global_index) << " received nonzero USB actuator PCM";
       }
@@ -424,7 +427,8 @@ namespace platf {
           retained->pending_rumble = true;
           retained->pending_rgb = retained->last_output.has_rgb;
           retained->pending_triggers = retained->last_output.has_trigger_effects ?
-                                         DS_EFFECT_LEFT_TRIGGER | DS_EFFECT_RIGHT_TRIGGER : 0;
+                                         DS_EFFECT_LEFT_TRIGGER | DS_EFFECT_RIGHT_TRIGGER :
+                                         0;
           retained->submit();
           BOOST_LOG(info) << "Composite DualSense " << id.globalIndex << " rebound to resumed client";
           return 0;
@@ -526,7 +530,7 @@ namespace platf {
       BOOST_LOG(warning) << "Gamepad " << id.globalIndex << " does not support waveform haptics; waiting for a capable client controller before launching this app";
     }
     BOOST_LOG(debug) << "Gamepad " << id.globalIndex << " created as a composite DualSense with USB audio; client waveform haptics "
-                    << (slot->waveform_capable ? "supported" : "unsupported");
+                     << (slot->waveform_capable ? "supported" : "unsupported");
     return 0;
   }
 

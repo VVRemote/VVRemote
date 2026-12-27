@@ -14,8 +14,7 @@ namespace stream {
   // batching is unsupported. Stop at the first failed packet: continuing would
   // silently punch holes in a frame and falsely count it as delivered.
   template<class SendBatch, class SendPacket, class Cancelled>
-  video_batch_send_result_t send_video_batch(std::size_t packet_count, bool &allow_fallback,
-                                           SendBatch &&send_batch, SendPacket &&send_packet, Cancelled &&cancelled) {
+  video_batch_send_result_t send_video_batch(std::size_t packet_count, bool &allow_fallback, SendBatch &&send_batch, SendPacket &&send_packet, Cancelled &&cancelled) {
     video_batch_send_result_t result;
     if (cancelled()) {
       result.cancelled = true;

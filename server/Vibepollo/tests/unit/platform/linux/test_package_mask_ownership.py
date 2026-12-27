@@ -1,4 +1,5 @@
 """Actual standalone mask ownership helpers with private command boundaries."""
+
 import os
 from pathlib import Path
 import re
@@ -8,50 +9,65 @@ import sys
 import tempfile
 
 root = Path(sys.argv[1]).resolve()
-brand = sys.argv[2] if len(sys.argv) > 2 else 'vibeshine'
-assert brand in ('vibeshine', 'vibepollo')
-contexts = [(f'packaging/linux/Arch/{brand}.install', 0),
-            ('packaging/linux/vibeshine-preinst.in', 0),
-            (f'packaging/linux/{brand}-postinst.in', 0),
-            (f'packaging/linux/{brand}-prerm.in', 0),
-            ('packaging/linux/vibeshine-postrm.in', 0)]
-contexts += [('packaging/linux/copr/Sunshine.spec', i) for i in range(4)]
-names = ['package_mask', 'package_path_identity', 'package_write_record',
-         'package_transaction_is_safe', 'package_record_is_safe',
-         'package_remove_owned']
-units = ['product.service', 'product-session-exec.socket',
-         'product-vkms-control.socket', 'product-session-restore@.service']
-shells = ['bash', 'sh']
-dash = Path('/tmp/upgrade-dash/bin/dash')
-if dash.is_file(): shells.append(str(dash))
-elif shutil.which('dash'): shells.append(shutil.which('dash'))
+brand = sys.argv[2] if len(sys.argv) > 2 else "vibeshine"
+assert brand in ("vibeshine", "vibepollo")
+contexts = [
+    (f"packaging/linux/Arch/{brand}.install", 0),
+    ("packaging/linux/vibeshine-preinst.in", 0),
+    (f"packaging/linux/{brand}-postinst.in", 0),
+    (f"packaging/linux/{brand}-prerm.in", 0),
+    ("packaging/linux/vibeshine-postrm.in", 0),
+]
+contexts += [("packaging/linux/copr/Sunshine.spec", i) for i in range(4)]
+names = [
+    "package_mask",
+    "package_path_identity",
+    "package_write_record",
+    "package_transaction_is_safe",
+    "package_record_is_safe",
+    "package_remove_owned",
+]
+units = [
+    "product.service",
+    "product-session-exec.socket",
+    "product-vkms-control.socket",
+    "product-session-restore@.service",
+]
+shells = ["bash", "sh"]
+dash = Path("/tmp/upgrade-dash/bin/dash")
+if dash.is_file():
+    shells.append(str(dash))
+elif shutil.which("dash"):
+    shells.append(shutil.which("dash"))
 count = 0
 for relative, index in contexts:
-    if relative.endswith('Sunshine.spec'):
+    if relative.endswith("Sunshine.spec"):
         raw = (root / relative).read_text()
         assert raw.count("stat -c '%%u:%%g:%%h:%%F'") == 4
-    text = (root / relative).read_text().replace('%%', '%')
-    text = text.replace('vibeshine-vkms', 'product-vkms').replace(brand, 'product').replace(brand.upper(), 'PRODUCT')
+    text = (root / relative).read_text().replace("%%", "%")
+    text = text.replace("vibeshine-vkms", "product-vkms").replace(brand, "product").replace(brand.upper(), "PRODUCT")
     functions = []
     for name in names:
-        matches = re.findall(r'^product_' + name + r'\(\) [({]\n.*?^[)}]$', text, re.M | re.S)
+        matches = re.findall(r"^product_" + name + r"\(\) [({]\n.*?^[)}]$", text, re.M | re.S)
         assert len(matches) > index, (relative, name, index)
         functions.append(matches[index])
-    code = '\n'.join(functions).replace('0:0:', f'{os.getuid()}:{os.getgid()}:')
-    for shell in (['bash'] if '/Arch/' in relative else shells):
+    code = "\n".join(functions).replace("0:0:", f"{os.getuid()}:{os.getgid()}:")
+    for shell in ["bash"] if "/Arch/" in relative else shells:
         for unit in units:
-            scenarios = ['new', 'external', 'existing-owned', 'collision', 'manager-timeout', 'owned-mismatch']
-            if unit == units[0]: scenarios += ['manager-replacement', 'failed-publication', 'missing-mktemp']
+            scenarios = ["new", "external", "existing-owned", "collision", "manager-timeout", "owned-mismatch"]
+            if unit == units[0]:
+                scenarios += ["manager-replacement", "failed-publication", "missing-mktemp"]
             for scenario in scenarios:
-                with tempfile.TemporaryDirectory(prefix='package-mask-ownership-') as temp:
+                with tempfile.TemporaryDirectory(prefix="package-mask-ownership-") as temp:
                     stage = Path(temp)
-                    (stage / 'systemd').mkdir()
-                    transaction = stage / 'transaction'
+                    (stage / "systemd").mkdir()
+                    transaction = stage / "transaction"
                     transaction.mkdir(mode=0o700)
-                    before = transaction / (unit + '.before')
-                    before.write_text('absent\n'); before.chmod(0o600)
-                    body = code.replace('/run/systemd/system', str(stage / 'systemd'))
-                    body += r'''
+                    before = transaction / (unit + ".before")
+                    before.write_text("absent\n")
+                    before.chmod(0o600)
+                    body = code.replace("/run/systemd/system", str(stage / "systemd"))
+                    body += r"""
 product_package_transaction="$stage/transaction"
 product_host_upgrade_dropin="$stage/absent-fence"
 path="$stage/systemd/$unit"
@@ -116,13 +132,33 @@ case "$scenario" in
     [ ! -e "$path" ] && [ ! -L "$path" ] || exit 115
     [ ! -e "$owned" ] && [ ! -L "$owned" ] || exit 116 ;;
 esac
-'''
-                    result = subprocess.run([shell, '-c', body], env=dict(os.environ, stage=temp, unit=unit, scenario=scenario), capture_output=True, text=True, timeout=10)
-                    assert result.returncode == 0, (relative, index, shell, unit, scenario, result.returncode, result.stderr)
-                    assert not list(transaction.glob('.mask.*')), (relative, scenario, 'staging leak')
+"""
+                    result = subprocess.run(
+                        [shell, "-c", body],
+                        env=dict(os.environ, stage=temp, unit=unit, scenario=scenario),
+                        capture_output=True,
+                        text=True,
+                        timeout=10,
+                    )
+                    assert result.returncode == 0, (
+                        relative,
+                        index,
+                        shell,
+                        unit,
+                        scenario,
+                        result.returncode,
+                        result.stderr,
+                    )
+                    assert not list(transaction.glob(".mask.*")), (relative, scenario, "staging leak")
                     count += 1
-print(f'{brand}: {count} actual mask-helper cases passed across nine standalone contexts; no native services')
-subprocess.run([sys.executable, str(Path(__file__).parent / 'fixtures/package-mask-retry.py'), str(root), brand], check=True)
+print(f"{brand}: {count} actual mask-helper cases passed across nine standalone contexts; no native services")
+subprocess.run(
+    [sys.executable, str(Path(__file__).parent / "fixtures/package-mask-retry.py"), str(root), brand], check=True
+)
 
-subprocess.run([sys.executable, str(Path(__file__).parent / 'fixtures/package-idle-mask-retry.py'), str(root), brand], check=True)
-subprocess.run([sys.executable, str(Path(__file__).parent / 'fixtures/package-idle-mask-faults.py'), str(root), brand], check=True)
+subprocess.run(
+    [sys.executable, str(Path(__file__).parent / "fixtures/package-idle-mask-retry.py"), str(root), brand], check=True
+)
+subprocess.run(
+    [sys.executable, str(Path(__file__).parent / "fixtures/package-idle-mask-faults.py"), str(root), brand], check=True
+)

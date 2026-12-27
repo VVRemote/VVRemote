@@ -33,22 +33,31 @@ pub fn is_official_mesh_domain(peer: &str) -> bool {
         return false;
     }
     let host = host_port.rsplit_once(':').map_or(host_port, |(h, _)| h);
-    host.strip_suffix('.').unwrap_or(host).eq_ignore_ascii_case(domain)
+    host.strip_suffix('.')
+        .unwrap_or(host)
+        .eq_ignore_ascii_case(domain)
 }
 
 pub fn official_mesh_only(peers: &[String]) -> bool {
     let authority = DEFAULT_EASYTIER_BOOTSTRAP_PEER.trim_start_matches("udp://");
     let (domain, service) = authority.rsplit_once(':').unwrap();
-    !peers.is_empty() && peers.iter().all(|peer| {
-        peer.trim().trim_end_matches('/').split_once("://").is_some_and(|(scheme, rest)| {
-            let auth = rest.split(['/', '?', '#']).next().unwrap_or(rest);
-            let target = auth.rsplit_once('@').map_or(auth, |(_, hp)| hp);
-            let (name, port) = target.rsplit_once(':').unwrap_or((target, service));
-            (scheme.eq_ignore_ascii_case("tcp") || scheme.eq_ignore_ascii_case("udp"))
-                && port == service
-                && name.strip_suffix('.').unwrap_or(name).eq_ignore_ascii_case(domain)
+    !peers.is_empty()
+        && peers.iter().all(|peer| {
+            peer.trim()
+                .trim_end_matches('/')
+                .split_once("://")
+                .is_some_and(|(scheme, rest)| {
+                    let auth = rest.split(['/', '?', '#']).next().unwrap_or(rest);
+                    let target = auth.rsplit_once('@').map_or(auth, |(_, hp)| hp);
+                    let (name, port) = target.rsplit_once(':').unwrap_or((target, service));
+                    (scheme.eq_ignore_ascii_case("tcp") || scheme.eq_ignore_ascii_case("udp"))
+                        && port == service
+                        && name
+                            .strip_suffix('.')
+                            .unwrap_or(name)
+                            .eq_ignore_ascii_case(domain)
+                })
         })
-    })
 }
 
 pub const WEAK_NET_MIGRATION_PROBE_BYTES: u32 = 376;
@@ -60,9 +69,8 @@ pub const VSP_SYNTHETIC_ULA_PREFIX: &str = "fd56:5350:0100::/48";
 pub const VSP_SYNTHETIC_OVERLAY_IPV4_CIDR: &str = "198.19.254.0/24";
 pub const CLASH_FAKE_IP_CIDR: &str = "198.18.0.0/15";
 
-pub const SUPPORTED_EASYTIER_PIPE_SCHEMES: [&str; 8] = [
-    "udp", "tcp", "ws", "wss", "http", "https", "txt", "srv",
-];
+pub const SUPPORTED_EASYTIER_PIPE_SCHEMES: [&str; 8] =
+    ["udp", "tcp", "ws", "wss", "http", "https", "txt", "srv"];
 
 pub const VIBE_ERR_EINVAL: i32 = -22;
 pub const VIBE_ERR_ENOSPC: i32 = -28;
@@ -194,8 +202,14 @@ mod mesh_tests {
     #[test]
     fn official_addresses_require_a_matching_authority_and_protocol() {
         let tcp = DEFAULT_EASYTIER_BOOTSTRAP_PEER.replacen("udp://", "tcp://", 1);
-        assert!(official_mesh_only(&[DEFAULT_EASYTIER_BOOTSTRAP_PEER.into(),tcp.clone()]));
-        assert!(!official_mesh_only(&[tcp.clone(), "udp://private.example:11010".into()]));
+        assert!(official_mesh_only(&[
+            DEFAULT_EASYTIER_BOOTSTRAP_PEER.into(),
+            tcp.clone()
+        ]));
+        assert!(!official_mesh_only(&[
+            tcp.clone(),
+            "udp://private.example:11010".into()
+        ]));
         assert!(official_mesh_only(&[tcp.replace(":11010", ".:11010")]));
         assert!(!official_mesh_only(&[format!("{tcp}1")]));
         assert!(!official_mesh_only(&[]));

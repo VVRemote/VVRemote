@@ -14,11 +14,11 @@ use crate::protocol::{
 use crate::server_input::{ServerInputEventQueue, TrackInputAccumulator, VibeCServerInputEvent};
 use crate::{
     CachePadded, VibeCAbrDecision, VibeCE2eDiagnostic, VibeCImeEvent, VibeCKeyStateSync,
-    VibeCTouchContact, VibeCTouchFrameInfo, VibeCUplinkMicInfo, vibe_client_close,
-    vibe_client_connect_and_launch, vibe_client_analyze_e2e_frame,
-    vibe_client_send_pointer_and_key, vibe_client_send_pointer_key_and_wheel,
-    vibe_client_set_observability, vibe_free_string, vibe_identity_destroy, vibe_identity_generate,
-    vibe_server_authorize_ed25519, vibe_server_latest_pointer_delta, vibe_server_pop_input_event,
+    VibeCTouchContact, VibeCTouchFrameInfo, VibeCUplinkMicInfo, vibe_client_analyze_e2e_frame,
+    vibe_client_close, vibe_client_connect_and_launch, vibe_client_send_pointer_and_key,
+    vibe_client_send_pointer_key_and_wheel, vibe_client_set_observability, vibe_free_string,
+    vibe_identity_destroy, vibe_identity_generate, vibe_server_authorize_ed25519,
+    vibe_server_latest_pointer_delta, vibe_server_pop_input_event,
     vibe_server_send_video_frame_packetized_ex, vibe_server_start, vibe_server_stop,
     vibe_server_take_pointer_delta_track,
 };
@@ -57,17 +57,18 @@ fn test_round3_ssot_c_abi_layouts_and_cache_padded_alignment() {
 #[test]
 fn test_inp_r3_01_02_causal_barrier_ordering_273_notch_wrap_and_reconnect_anchor() {
     let mut q = ServerInputEventQueue::with_capacity(512);
-    let mk_ev = |dx: i32, dy: i32, btn: u32, wv: i16, key_vk: u16, down: u8| VibeCServerInputEvent {
-        track_id: 0,
-        dx_or_abs_x: dx,
-        dy_or_abs_y: dy,
-        button_flags: btn,
-        wheel_v_120: wv,
-        edge_vk_code: key_vk,
-        has_key_edge: u8::from(key_vk != 0),
-        edge_is_down: down,
-        ..Default::default()
-    };
+    let mk_ev =
+        |dx: i32, dy: i32, btn: u32, wv: i16, key_vk: u16, down: u8| VibeCServerInputEvent {
+            track_id: 0,
+            dx_or_abs_x: dx,
+            dy_or_abs_y: dy,
+            button_flags: btn,
+            wheel_v_120: wv,
+            edge_vk_code: key_vk,
+            has_key_edge: u8::from(key_vk != 0),
+            edge_is_down: down,
+            ..Default::default()
+        };
     q.push(mk_ev(10, 0, 0, 0, 0, 0));
     q.push(mk_ev(0, 0, 1, 0, 0, 0)); // ClickDown barrier
     q.push(mk_ev(5, -2, 1, 0, 0, 0));

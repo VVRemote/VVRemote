@@ -1,17 +1,15 @@
-#include "src/platform/windows/display_helper_borrow_native.h"
-#include "virtual_display.h"
-#include "src/platform/windows/virtual_display_refresh_policy.h"
-
-#include "virtual_display_recovery_registry.h"
-
 #include "src/config.h"
 #include "src/logging.h"
 #include "src/platform/common.h"
+#include "src/platform/windows/display_helper_borrow_native.h"
 #include "src/platform/windows/display_helper_coordinator.h"
 #include "src/platform/windows/misc.h"
+#include "src/platform/windows/virtual_display_refresh_policy.h"
 #include "src/process.h"
 #include "src/state_storage.h"
 #include "src/uuid.h"
+#include "virtual_display.h"
+#include "virtual_display_recovery_registry.h"
 
 #include <algorithm>
 #include <atomic>
@@ -55,17 +53,17 @@
 #include <unordered_map>
 #include <utility>
 #include <vector>
-#include <winsock2.h>
 #include <windows.h>
 #include <winreg.h>
+#include <winsock2.h>
 #include <wrl/client.h>
 
 #ifndef FILE_DEVICE_UNKNOWN
   #define FILE_DEVICE_UNKNOWN 0x00000022
 #endif
 
-#include <ddk/d4iface.h>
 #include <ddk/d4drvif.h>
+#include <ddk/d4iface.h>
 #include <sudovda/sudovda.h>
 
 #ifndef CPST_EXTENDED_DISPLAY_COLOR_MODE
@@ -79,11 +77,11 @@ using namespace SUDOVDA;
 
 namespace VDISPLAY_SUDOVDA {
   using VDISPLAY::DRIVER_STATUS;
+  using VDISPLAY::ensure_display_readiness_e;
+  using VDISPLAY::ensure_display_result;
   using VDISPLAY::VirtualDisplayCreationResult;
   using VDISPLAY::VirtualDisplayInfo;
   using VDISPLAY::VirtualDisplayRecoveryParams;
-  using VDISPLAY::ensure_display_readiness_e;
-  using VDISPLAY::ensure_display_result;
 
   extern HANDLE SUDOVDA_DRIVER_HANDLE;
   using SudaVDADisplayInfo = VDISPLAY::VirtualDisplayInfo;
@@ -166,11 +164,13 @@ namespace VDISPLAY_SUDOVDA {
   static DRIVER_STATUS open_vdisplay_device_impl(
     std::stop_token stop_token,
     bool allow_reinstall = true,
-    bool allow_driver_recovery = true);
+    bool allow_driver_recovery = true
+  );
   static DRIVER_STATUS open_vdisplay_device_with_status(
     std::stop_token stop_token,
     bool allow_reinstall = true,
-    bool allow_driver_recovery = true);
+    bool allow_driver_recovery = true
+  );
   static bool start_ping_thread_impl(std::function<void()> fail_cb, std::stop_token stop_token);
   static std::optional<VirtualDisplayCreationResult> create_virtual_display_with_stop(
     const char *s_client_uid,
@@ -405,8 +405,13 @@ namespace VDISPLAY_SUDOVDA {
                 clear_pending();
                 return;
               }
-              auto borrowed_output_mutation = display_helper::borrow::native_mutation_scope_t::enter(true, [&] { return stop_token.stop_requested(); });
-              if (!borrowed_output_mutation) { clear_pending(); return; }
+              auto borrowed_output_mutation = display_helper::borrow::native_mutation_scope_t::enter(true, [&] {
+                return stop_token.stop_requested();
+              });
+              if (!borrowed_output_mutation) {
+                clear_pending();
+                return;
+              }
               try {
                 if (*fail_cb) {
                   (*fail_cb)();
@@ -754,7 +759,9 @@ namespace VDISPLAY_SUDOVDA {
 
     bool apply_device_state_change(HDEVINFO info_set, SP_DEVINFO_DATA &data, DWORD state_change) {
       auto borrowed_output_mutation = display_helper::borrow::native_mutation_scope_t::enter(display_helper::borrow::helper_process().load(std::memory_order_acquire));
-      if (!borrowed_output_mutation) return false;
+      if (!borrowed_output_mutation) {
+        return false;
+      }
       SP_PROPCHANGE_PARAMS params {};
       params.ClassInstallHeader.cbSize = sizeof(SP_CLASSINSTALL_HEADER);
       params.ClassInstallHeader.InstallFunction = DIF_PROPERTYCHANGE;
@@ -1448,7 +1455,9 @@ namespace VDISPLAY_SUDOVDA {
     // Clear the color profile association from registry for a display
     bool clear_color_profile_from_registry(const std::wstring &device_path, color_profile_scope_e scope) {
       auto borrowed_output_mutation = display_helper::borrow::native_mutation_scope_t::enter(display_helper::borrow::helper_process().load(std::memory_order_acquire));
-      if (!borrowed_output_mutation) return false;
+      if (!borrowed_output_mutation) {
+        return false;
+      }
       auto profile_path = get_color_profile_registry_path(device_path);
       if (!profile_path) {
         return false;
@@ -1487,7 +1496,9 @@ namespace VDISPLAY_SUDOVDA {
       LSTATUS *out_status = nullptr
     ) {
       auto borrowed_output_mutation = display_helper::borrow::native_mutation_scope_t::enter(display_helper::borrow::helper_process().load(std::memory_order_acquire));
-      if (!borrowed_output_mutation) return false;
+      if (!borrowed_output_mutation) {
+        return false;
+      }
       auto profile_assoc_path = get_color_profile_registry_path(device_path);
       if (!profile_assoc_path) {
         if (out_status) {
@@ -1559,7 +1570,9 @@ namespace VDISPLAY_SUDOVDA {
       const color_profile_scope_e scope
     ) {
       auto borrowed_output_mutation = display_helper::borrow::native_mutation_scope_t::enter(display_helper::borrow::helper_process().load(std::memory_order_acquire));
-      if (!borrowed_output_mutation) return false;
+      if (!borrowed_output_mutation) {
+        return false;
+      }
       bool api_success = false;
       if (profile_name && !profile_name->empty()) {
         const auto result = VDISPLAY::remove_advanced_color_profile(
@@ -1584,7 +1597,9 @@ namespace VDISPLAY_SUDOVDA {
       LSTATUS *out_status = nullptr
     ) {
       auto borrowed_output_mutation = display_helper::borrow::native_mutation_scope_t::enter(display_helper::borrow::helper_process().load(std::memory_order_acquire));
-      if (!borrowed_output_mutation) return false;
+      if (!borrowed_output_mutation) {
+        return false;
+      }
       return VDISPLAY::associate_hdr_profile(
         device_path,
         profile_filename,
@@ -1646,8 +1661,12 @@ namespace VDISPLAY_SUDOVDA {
                                  device_id,
                                  should_clear_mismatched,
                                  allow_active_virtual_display_fallback](std::stop_token work_stop_token) {
-        auto borrowed_output_mutation = display_helper::borrow::native_mutation_scope_t::enter(true, [&] { return work_stop_token.stop_requested(); });
-        if (!borrowed_output_mutation) return;
+        auto borrowed_output_mutation = display_helper::borrow::native_mutation_scope_t::enter(true, [&] {
+          return work_stop_token.stop_requested();
+        });
+        if (!borrowed_output_mutation) {
+          return;
+        }
 
         if (work_stop_token.stop_requested()) {
           return;
@@ -1876,11 +1895,15 @@ namespace VDISPLAY_SUDOVDA {
               std::stop_source combined_stop_source;
               std::stop_callback parent_stop_callback {
                 parent_stop_token,
-                [&combined_stop_source] { combined_stop_source.request_stop(); }
+                [&combined_stop_source] {
+                  combined_stop_source.request_stop();
+                }
               };
               std::stop_callback worker_stop_callback {
                 worker_stop_token,
-                [&combined_stop_source] { combined_stop_source.request_stop(); }
+                [&combined_stop_source] {
+                  combined_stop_source.request_stop();
+                }
               };
               work(combined_stop_source.get_token());
             }
@@ -1938,7 +1961,9 @@ namespace VDISPLAY_SUDOVDA {
 
     bool apply_virtual_display_dpi_value(uint32_t value) {
       auto borrowed_output_mutation = display_helper::borrow::native_mutation_scope_t::enter(display_helper::borrow::helper_process().load(std::memory_order_acquire));
-      if (!borrowed_output_mutation) return false;
+      if (!borrowed_output_mutation) {
+        return false;
+      }
       HKEY root = nullptr;
       if (RegOpenKeyExW(
             HKEY_CURRENT_USER,
@@ -2709,7 +2734,8 @@ namespace VDISPLAY_SUDOVDA {
     bool attempt_virtual_display_recovery(RecoveryMonitorState &state, std::stop_token stop_token) {
       if (!release_retained_ensure_display_for_stream(
             state.params.client_uid.c_str(),
-            stop_token)) {
+            stop_token
+          )) {
         return false;
       }
       std::unique_lock<std::recursive_mutex> operation_lock(g_virtual_display_operation_mutex, std::defer_lock);
@@ -2984,7 +3010,9 @@ namespace VDISPLAY_SUDOVDA {
     std::vector<VDISPLAY::TrackedDisplayCleanupTarget> result;
     for (const auto &guid_uuid : active_virtual_display_tracker().all()) {
       const auto identity = g_owned_display_identities.find(guid_uuid.string());
-      if (identity == g_owned_display_identities.end() || identity->second.device_id.empty()) continue;
+      if (identity == g_owned_display_identities.end() || identity->second.device_id.empty()) {
+        continue;
+      }
       VDISPLAY::TrackedDisplayCleanupTarget target;
       static_assert(sizeof(GUID) == target.guid_bytes.size());
       std::memcpy(target.guid_bytes.data(), guid_uuid.b8, target.guid_bytes.size());
@@ -2997,21 +3025,30 @@ namespace VDISPLAY_SUDOVDA {
 
   bool tracked_display_cleanup_target_matches(
     const std::array<std::uint8_t, 16> &guid_bytes,
-    const std::string &device_id) {
-    if (device_id.empty()) return false;
+    const std::string &device_id
+  ) {
+    if (device_id.empty()) {
+      return false;
+    }
     uuid_util::uuid_t guid_uuid {};
     std::memcpy(guid_uuid.b8, guid_bytes.data(), guid_bytes.size());
     std::lock_guard<std::recursive_mutex> operation_lock(g_virtual_display_operation_mutex);
-    if (!active_virtual_display_tracker().contains(guid_uuid)) return false;
+    if (!active_virtual_display_tracker().contains(guid_uuid)) {
+      return false;
+    }
     const auto identity = g_owned_display_identities.find(guid_uuid.string());
     return identity != g_owned_display_identities.end() &&
            boost::iequals(identity->second.device_id, device_id);
   }
 
   bool remove_tracked_display_cleanup_target(const VDISPLAY::TrackedDisplayCleanupTarget &target) {
-    if (target.backend != VDISPLAY::ensure_display_backend_e::sudovda || target.device_id.empty()) return false;
+    if (target.backend != VDISPLAY::ensure_display_backend_e::sudovda || target.device_id.empty()) {
+      return false;
+    }
     std::lock_guard<std::recursive_mutex> operation_lock(g_virtual_display_operation_mutex);
-    if (!tracked_display_cleanup_target_matches(target.guid_bytes, target.device_id)) return false;
+    if (!tracked_display_cleanup_target_matches(target.guid_bytes, target.device_id)) {
+      return false;
+    }
     GUID guid {};
     static_assert(sizeof(guid) == sizeof(target.guid_bytes));
     std::memcpy(&guid, target.guid_bytes.data(), sizeof(guid));
@@ -3020,7 +3057,9 @@ namespace VDISPLAY_SUDOVDA {
 
   void applyHdrProfileToOutput(const char *s_client_name, const char *s_hdr_profile, const char *s_device_id) {
     auto borrowed_output_mutation = display_helper::borrow::native_mutation_scope_t::enter(display_helper::borrow::helper_process().load(std::memory_order_acquire));
-    if (!borrowed_output_mutation) return ;
+    if (!borrowed_output_mutation) {
+      return;
+    }
     // Only apply HDR profiles when explicitly selected by the user.
     if (!s_hdr_profile || std::strlen(s_hdr_profile) == 0) {
       return;
@@ -3046,7 +3085,9 @@ namespace VDISPLAY_SUDOVDA {
 
   void restorePhysicalHdrProfiles() {
     auto borrowed_output_mutation = display_helper::borrow::native_mutation_scope_t::enter(display_helper::borrow::helper_process().load(std::memory_order_acquire));
-    if (!borrowed_output_mutation) return ;
+    if (!borrowed_output_mutation) {
+      return;
+    }
     std::unordered_map<std::wstring, std::optional<std::wstring>> to_restore;
     {
       std::lock_guard<std::mutex> lock(g_physical_hdr_profile_restore_mutex);
@@ -3058,7 +3099,9 @@ namespace VDISPLAY_SUDOVDA {
 
     std::thread([entries = std::move(to_restore)]() mutable {
       auto borrowed_output_mutation = display_helper::borrow::native_mutation_scope_t::enter(true);
-      if (!borrowed_output_mutation) return;
+      if (!borrowed_output_mutation) {
+        return;
+      }
 
       auto restore_profiles = [&]() {
         for (const auto &[monitor_path, previous] : entries) {
@@ -3182,17 +3225,23 @@ namespace VDISPLAY_SUDOVDA {
 
   std::optional<std::shared_ptr<void>> retain_borrow_native_resources() {
     std::lock_guard<std::recursive_mutex> lock(g_virtual_display_operation_mutex);
-    if (SUDOVDA_DRIVER_HANDLE == INVALID_HANDLE_VALUE || SUDOVDA_DRIVER_HANDLE == nullptr) return std::shared_ptr<void> {};
+    if (SUDOVDA_DRIVER_HANDLE == INVALID_HANDLE_VALUE || SUDOVDA_DRIVER_HANDLE == nullptr) {
+      return std::shared_ptr<void> {};
+    }
     HANDLE duplicate = nullptr;
-    if (!DuplicateHandle(GetCurrentProcess(), SUDOVDA_DRIVER_HANDLE, GetCurrentProcess(),
-                         &duplicate, 0, FALSE, DUPLICATE_SAME_ACCESS) || !duplicate || duplicate == INVALID_HANDLE_VALUE)
+    if (!DuplicateHandle(GetCurrentProcess(), SUDOVDA_DRIVER_HANDLE, GetCurrentProcess(), &duplicate, 0, FALSE, DUPLICATE_SAME_ACCESS) || !duplicate || duplicate == INVALID_HANDLE_VALUE) {
       return std::nullopt;
-    return std::shared_ptr<void>(duplicate, [](void *handle) { CloseHandle(static_cast<HANDLE>(handle)); });
+    }
+    return std::shared_ptr<void>(duplicate, [](void *handle) {
+      CloseHandle(static_cast<HANDLE>(handle));
+    });
   }
 
   void closeVDisplayDevice() {
     auto borrowed_output_mutation = display_helper::borrow::native_mutation_scope_t::enter(display_helper::borrow::helper_process().load(std::memory_order_acquire));
-    if (!borrowed_output_mutation) return ;
+    if (!borrowed_output_mutation) {
+      return;
+    }
     std::lock_guard<std::recursive_mutex> operation_lock(g_virtual_display_operation_mutex);
     g_watchdog_stop_requested.store(true, std::memory_order_release);
     stop_watchdog_thread();
@@ -3211,7 +3260,9 @@ namespace VDISPLAY_SUDOVDA {
 
   void ensureVirtualDisplayRegistryDefaults() {
     auto borrowed_output_mutation = display_helper::borrow::native_mutation_scope_t::enter(display_helper::borrow::helper_process().load(std::memory_order_acquire));
-    if (!borrowed_output_mutation) return ;
+    if (!borrowed_output_mutation) {
+      return;
+    }
     constexpr const wchar_t *REG_PATH = L"SOFTWARE\\SudoMaker\\SudoVDA";
     HKEY key = nullptr;
     REGSAM access = KEY_WRITE;
@@ -3261,7 +3312,8 @@ namespace VDISPLAY_SUDOVDA {
   static DRIVER_STATUS open_vdisplay_device_impl(
     std::stop_token stop_token,
     bool allow_reinstall,
-    bool allow_driver_recovery) {
+    bool allow_driver_recovery
+  ) {
     std::lock_guard<std::recursive_mutex> operation_lock(g_virtual_display_operation_mutex);
     if (stop_token.stop_requested()) {
       return DRIVER_STATUS::FAILED;
@@ -3331,9 +3383,12 @@ namespace VDISPLAY_SUDOVDA {
   static DRIVER_STATUS open_vdisplay_device_with_status(
     std::stop_token stop_token,
     bool allow_reinstall,
-    bool allow_driver_recovery) {
+    bool allow_driver_recovery
+  ) {
     auto borrowed_output_mutation = display_helper::borrow::native_mutation_scope_t::enter(display_helper::borrow::helper_process().load(std::memory_order_acquire));
-    if (!borrowed_output_mutation) return DRIVER_STATUS::FAILED;
+    if (!borrowed_output_mutation) {
+      return DRIVER_STATUS::FAILED;
+    }
     proc::setVDisplayDriverStatus(DRIVER_STATUS::UNKNOWN, VDISPLAY::DRIVER_SELECTION::UNKNOWN);
     const auto status = open_vdisplay_device_impl(stop_token, allow_reinstall, allow_driver_recovery);
     proc::setVDisplayDriverStatus(status, VDISPLAY::DRIVER_SELECTION::SUDOVDA);
@@ -3342,7 +3397,9 @@ namespace VDISPLAY_SUDOVDA {
 
   DRIVER_STATUS openVDisplayDevice() {
     auto borrowed_output_mutation = display_helper::borrow::native_mutation_scope_t::enter(display_helper::borrow::helper_process().load(std::memory_order_acquire));
-    if (!borrowed_output_mutation) return DRIVER_STATUS::FAILED;
+    if (!borrowed_output_mutation) {
+      return DRIVER_STATUS::FAILED;
+    }
     return open_vdisplay_device_with_status({});
   }
 
@@ -3352,7 +3409,9 @@ namespace VDISPLAY_SUDOVDA {
     bool allow_reinstall
   ) {
     auto borrowed_output_mutation = display_helper::borrow::native_mutation_scope_t::enter(display_helper::borrow::helper_process().load(std::memory_order_acquire));
-    if (!borrowed_output_mutation) return false;
+    if (!borrowed_output_mutation) {
+      return false;
+    }
     std::lock_guard<std::recursive_mutex> operation_lock(g_virtual_display_operation_mutex);
     if (stop_token.stop_requested()) {
       return false;
@@ -3474,13 +3533,17 @@ namespace VDISPLAY_SUDOVDA {
 
   bool ensure_driver_is_ready() {
     auto borrowed_output_mutation = display_helper::borrow::native_mutation_scope_t::enter(display_helper::borrow::helper_process().load(std::memory_order_acquire));
-    if (!borrowed_output_mutation) return false;
+    if (!borrowed_output_mutation) {
+      return false;
+    }
     return ensure_driver_is_ready_impl(RestartCooldownBehavior::skip);
   }
 
   static bool start_ping_thread_impl(std::function<void()> failCb, std::stop_token stop_token) {
     auto borrowed_output_mutation = display_helper::borrow::native_mutation_scope_t::enter(display_helper::borrow::helper_process().load(std::memory_order_acquire));
-    if (!borrowed_output_mutation) return false;
+    if (!borrowed_output_mutation) {
+      return false;
+    }
     std::lock_guard<std::recursive_mutex> operation_lock(g_virtual_display_operation_mutex);
     if (stop_token.stop_requested()) {
       return false;
@@ -3622,7 +3685,9 @@ namespace VDISPLAY_SUDOVDA {
 
   void setWatchdogFeedingEnabled(bool enable) {
     auto borrowed_output_mutation = display_helper::borrow::native_mutation_scope_t::enter(display_helper::borrow::helper_process().load(std::memory_order_acquire));
-    if (!borrowed_output_mutation) return ;
+    if (!borrowed_output_mutation) {
+      return;
+    }
     if (enable) {
       const auto deadline = std::chrono::steady_clock::now() + WATCHDOG_INIT_GRACE;
       g_watchdog_grace_deadline_ns.store(steady_ticks_from_time(deadline), std::memory_order_release);
@@ -3637,7 +3702,9 @@ namespace VDISPLAY_SUDOVDA {
     const std::uint64_t shared_system_memory
   ) {
     auto borrowed_output_mutation = display_helper::borrow::native_mutation_scope_t::enter(display_helper::borrow::helper_process().load(std::memory_order_acquire));
-    if (!borrowed_output_mutation) return false;
+    if (!borrowed_output_mutation) {
+      return false;
+    }
     std::lock_guard<std::recursive_mutex> operation_lock(g_virtual_display_operation_mutex);
     if (SUDOVDA_DRIVER_HANDLE == INVALID_HANDLE_VALUE) {
       return false;
@@ -3674,7 +3741,9 @@ namespace VDISPLAY_SUDOVDA {
 
   bool setRenderAdapterByName(const std::wstring &adapterName) {
     auto borrowed_output_mutation = display_helper::borrow::native_mutation_scope_t::enter(display_helper::borrow::helper_process().load(std::memory_order_acquire));
-    if (!borrowed_output_mutation) return false;
+    if (!borrowed_output_mutation) {
+      return false;
+    }
     std::lock_guard<std::recursive_mutex> operation_lock(g_virtual_display_operation_mutex);
     if (SUDOVDA_DRIVER_HANDLE == INVALID_HANDLE_VALUE) {
       return false;
@@ -3722,7 +3791,9 @@ namespace VDISPLAY_SUDOVDA {
 
   bool setRenderAdapterWithMostDedicatedMemory() {
     auto borrowed_output_mutation = display_helper::borrow::native_mutation_scope_t::enter(display_helper::borrow::helper_process().load(std::memory_order_acquire));
-    if (!borrowed_output_mutation) return false;
+    if (!borrowed_output_mutation) {
+      return false;
+    }
     std::lock_guard<std::recursive_mutex> operation_lock(g_virtual_display_operation_mutex);
     if (SUDOVDA_DRIVER_HANDLE == INVALID_HANDLE_VALUE) {
       return false;
@@ -4171,8 +4242,11 @@ namespace VDISPLAY_SUDOVDA {
 
       static const auto windows_build = platf::query_windows_version().build_number;
       const auto refresh = VDISPLAY::policy::resolve_creation_refresh(
-        fps, base_fps_millihz, framegen_refresh_active ? framegen_refresh_multiplier : 1,
-        height, windows_build
+        fps,
+        base_fps_millihz,
+        framegen_refresh_active ? framegen_refresh_multiplier : 1,
+        height,
+        windows_build
       );
       const uint32_t requested_fps = refresh.requested_millihz;
       VIRTUAL_DISPLAY_ADD_OUT output {};
@@ -4441,7 +4515,9 @@ namespace VDISPLAY_SUDOVDA {
     std::stop_token stop_token
   ) {
     auto borrowed_output_mutation = display_helper::borrow::native_mutation_scope_t::enter(display_helper::borrow::helper_process().load(std::memory_order_acquire));
-    if (!borrowed_output_mutation) return std::nullopt;
+    if (!borrowed_output_mutation) {
+      return std::nullopt;
+    }
     std::lock_guard<std::recursive_mutex> operation_lock(g_virtual_display_operation_mutex);
     if (stop_token.stop_requested()) {
       return std::nullopt;
@@ -4642,7 +4718,9 @@ namespace VDISPLAY_SUDOVDA {
     bool preserve_peer_displays
   ) {
     auto borrowed_output_mutation = display_helper::borrow::native_mutation_scope_t::enter(display_helper::borrow::helper_process().load(std::memory_order_acquire));
-    if (!borrowed_output_mutation) return {};
+    if (!borrowed_output_mutation) {
+      return {};
+    }
     if (!release_retained_ensure_display_for_stream(s_client_uid)) {
       return std::nullopt;
     }
@@ -4668,7 +4746,9 @@ namespace VDISPLAY_SUDOVDA {
 
   bool removeAllVirtualDisplays() {
     auto borrowed_output_mutation = display_helper::borrow::native_mutation_scope_t::enter(display_helper::borrow::helper_process().load(std::memory_order_acquire));
-    if (!borrowed_output_mutation) return false;
+    if (!borrowed_output_mutation) {
+      return false;
+    }
     abort_all_recovery_monitors();
     std::lock_guard<std::recursive_mutex> operation_lock(g_virtual_display_operation_mutex);
     auto all_guids = active_virtual_display_tracker().all();
@@ -4707,7 +4787,9 @@ namespace VDISPLAY_SUDOVDA {
     bool allow_driver_recovery
   ) {
     auto borrowed_output_mutation = display_helper::borrow::native_mutation_scope_t::enter(display_helper::borrow::helper_process().load(std::memory_order_acquire));
-    if (!borrowed_output_mutation) return false;
+    if (!borrowed_output_mutation) {
+      return false;
+    }
     const auto guid_uuid = guid_to_uuid(guid);
     // A recovery-owned rollback must complete removal even after its monitor
     // has been stopped. If the device handle went stale at that instant,
@@ -4821,13 +4903,17 @@ namespace VDISPLAY_SUDOVDA {
 
   bool removeVirtualDisplay(const GUID &guid) {
     auto borrowed_output_mutation = display_helper::borrow::native_mutation_scope_t::enter(display_helper::borrow::helper_process().load(std::memory_order_acquire));
-    if (!borrowed_output_mutation) return false;
+    if (!borrowed_output_mutation) {
+      return false;
+    }
     return remove_virtual_display_impl(guid, true, {});
   }
 
   static bool is_sudovda_driver_installed_passive() {
     auto borrowed_output_mutation = display_helper::borrow::native_mutation_scope_t::enter(display_helper::borrow::helper_process().load(std::memory_order_acquire));
-    if (!borrowed_output_mutation) return false;
+    if (!borrowed_output_mutation) {
+      return false;
+    }
     // Status/enumeration paths must not repair a missing device node. Users can
     // remove SudoVDA when they do not use virtual displays; reinstall only from
     // explicit driver initialization/recovery.
@@ -5118,7 +5204,9 @@ namespace VDISPLAY_SUDOVDA {
   }
 
   std::optional<bool> classify_virtual_display_output(const std::string &output_identifier) {
-    if (output_identifier.empty()) return std::nullopt;
+    if (output_identifier.empty()) {
+      return std::nullopt;
+    }
     const auto devices = platf::display_helper::Coordinator::instance().enumerate_devices(display_device::DeviceEnumerationDetail::Minimal);
     if (!devices) {
       return std::nullopt;
@@ -5128,9 +5216,13 @@ namespace VDISPLAY_SUDOVDA {
     for (const auto &device : *devices) {
       const bool same_device_id = !device.m_device_id.empty() && equals_ci(device.m_device_id, output_identifier);
       const bool same_display_name = !device.m_display_name.empty() && equals_ci(device.m_display_name, output_identifier);
-      if (!same_device_id && !same_display_name) continue;
+      if (!same_device_id && !same_display_name) {
+        continue;
+      }
       matched = true;
-      if (is_virtual_display_device(device)) return true;
+      if (is_virtual_display_device(device)) {
+        return true;
+      }
       // Missing identity fields cannot establish that this is a physical output.
       if (device.m_monitor_device_path.empty() || device.m_friendly_name.empty() || !device.m_edid) {
         return std::nullopt;
@@ -5269,12 +5361,14 @@ namespace VDISPLAY_SUDOVDA {
 
       return snapshot;
     }
-  }
+  }  // namespace
 }  // namespace VDISPLAY_SUDOVDA
 
 bool VDISPLAY_SUDOVDA::has_active_physical_display() {
   const auto physical = active_physical_displays();
-  if (!physical.enumeration_available) return true;
+  if (!physical.enumeration_available) {
+    return true;
+  }
 
   if (physical.display_names.empty()) {
     BOOST_LOG(debug) << "No active physical display found, returning false";

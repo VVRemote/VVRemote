@@ -7,8 +7,9 @@ use std::ffi::{c_char, c_int};
 use std::net::SocketAddr;
 
 use crate::channels::{
-    MAX_TOUCH_CONTACTS_PER_FRAME, TouchPenContact, TouchPenContactFrame, VSP_TOUCH_PHASE_CANCEL_ALL,
-    VSP_TOUCH_PHASE_DOWN, VSP_TOUCH_TOOL_FINGER, VSP_TOUCH_TOOL_PEN_ERASER,
+    MAX_TOUCH_CONTACTS_PER_FRAME, TouchPenContact, TouchPenContactFrame,
+    VSP_TOUCH_PHASE_CANCEL_ALL, VSP_TOUCH_PHASE_DOWN, VSP_TOUCH_TOOL_FINGER,
+    VSP_TOUCH_TOOL_PEN_ERASER,
 };
 use crate::ffi_server_io::{VIBE_ERR_EINVAL, VIBE_ERR_ENOSPC};
 use crate::protocol::VIDEO_FLAG_LTR_MARK;
@@ -107,11 +108,7 @@ pub unsafe extern "C" fn vibe_client_send_touch_frame(
             client_ts_us: ts_us,
             contacts,
         };
-        if c.enqueue_touch(frame) {
-            0
-        } else {
-            -1
-        }
+        if c.enqueue_touch(frame) { 0 } else { -1 }
     })
 }
 
@@ -202,10 +199,15 @@ pub extern "C" fn vibe_client_request_video_repair(client_handle: u64) -> i32 {
 #[unsafe(no_mangle)]
 pub extern "C" fn vibe_client_wait_video(client_handle: u64, timeout_ms: u32) -> i32 {
     ffi_catch!(-1, || {
-        let Some(c) = get_client(client_handle) else { return -1; };
-        if let Some(code) = c.terminal_close_code() { return code; }
-        let signalled =
-            c.video_ready.wait(std::time::Duration::from_millis(timeout_ms.min(50) as u64));
+        let Some(c) = get_client(client_handle) else {
+            return -1;
+        };
+        if let Some(code) = c.terminal_close_code() {
+            return code;
+        }
+        let signalled = c
+            .video_ready
+            .wait(std::time::Duration::from_millis(timeout_ms.min(50) as u64));
         let liveness = c.check_peer_liveness();
         if signalled {
             if liveness < 0 { liveness } else { 1 }
@@ -220,10 +222,15 @@ pub extern "C" fn vibe_client_wait_video(client_handle: u64, timeout_ms: u32) ->
 #[unsafe(no_mangle)]
 pub extern "C" fn vibe_client_wait_audio(client_handle: u64, timeout_ms: u32) -> i32 {
     ffi_catch!(-1, || {
-        let Some(c) = get_client(client_handle) else { return -1; };
-        if c.connection.close_reason().is_some() { return -1; }
-        let signalled =
-            c.audio_ready.wait(std::time::Duration::from_millis(timeout_ms.min(50) as u64));
+        let Some(c) = get_client(client_handle) else {
+            return -1;
+        };
+        if c.connection.close_reason().is_some() {
+            return -1;
+        }
+        let signalled = c
+            .audio_ready
+            .wait(std::time::Duration::from_millis(timeout_ms.min(50) as u64));
         if c.connection.close_reason().is_some() {
             -1
         } else {
@@ -256,7 +263,11 @@ pub unsafe extern "C" fn vibe_client_pop_video_frame(
         let frame = match c.next_video(room) {
             Ok(Some(frame)) => frame,
             Ok(None) => {
-                if let Some(code @ (crate::protocol::VSP_ERR_HOST_DISCONNECTED | crate::protocol::VSP_ERR_HOST_UPDATING)) = c.terminal_close_code() {
+                if let Some(
+                    code @ (crate::protocol::VSP_ERR_HOST_DISCONNECTED
+                    | crate::protocol::VSP_ERR_HOST_UPDATING),
+                ) = c.terminal_close_code()
+                {
                     return code as isize;
                 }
                 return 0;
@@ -324,13 +335,12 @@ pub unsafe extern "C" fn vibe_client_notify_path_handover_ex(
         let Some(c) = get_client(client_handle) else {
             return -1;
         };
-        let parsed_addr: Option<SocketAddr> =
-            cstr_to_string(new_server_addr_str).and_then(|raw| {
-                let trimmed = raw.trim();
-                (!trimmed.is_empty())
-                    .then(|| crate::phys_net::resolve_first_endpoint_addr(trimmed).ok())
-                    .flatten()
-            });
+        let parsed_addr: Option<SocketAddr> = cstr_to_string(new_server_addr_str).and_then(|raw| {
+            let trimmed = raw.trim();
+            (!trimmed.is_empty())
+                .then(|| crate::phys_net::resolve_first_endpoint_addr(trimmed).ok())
+                .flatten()
+        });
         if c.notify_path_handover_with_addr(network_generation_hint, handover_epoch, parsed_addr)
             .is_ok()
         {

@@ -81,8 +81,12 @@ pub struct ObservabilityProbePacket {
 impl ObservabilityProbePacket {
     pub const TAG: u8 = 0x08;
     pub const WIRE_LEN: usize = 32;
-    pub fn wire_len(&self) -> usize { Self::WIRE_LEN + if self.input.token != 0 { 12 } else { 0 } }
-    pub fn epoch(&self) -> u8 { ((self.flags >> 8) & 15) as u8 }
+    pub fn wire_len(&self) -> usize {
+        Self::WIRE_LEN + if self.input.token != 0 { 12 } else { 0 }
+    }
+    pub fn epoch(&self) -> u8 {
+        ((self.flags >> 8) & 15) as u8
+    }
 
     pub fn encode(&self) -> Bytes {
         let mut buf = BytesMut::with_capacity(self.wire_len());
@@ -92,7 +96,10 @@ impl ObservabilityProbePacket {
         buf.put_u32_le(self.frame_id);
         buf.put_u64_le(self.server_eof_send_ts_us);
         self.timing.encode_into(&mut buf);
-        if self.input.token != 0 { buf.put_u64_le(self.input.token); buf.put_u32_le(self.input.wait_us); }
+        if self.input.token != 0 {
+            buf.put_u64_le(self.input.token);
+            buf.put_u32_le(self.input.wait_us);
+        }
         buf.freeze()
     }
 
@@ -108,7 +115,10 @@ impl ObservabilityProbePacket {
         let (timing, mut tail) = VideoE2eTimingExt::decode_prefix(raw)?;
         let input = match tail.len() {
             0 => Default::default(),
-            12 => crate::input_timing::InputEcho { token: tail.get_u64_le(), wait_us: tail.get_u32_le() },
+            12 => crate::input_timing::InputEcho {
+                token: tail.get_u64_le(),
+                wait_us: tail.get_u32_le(),
+            },
             _ => return None,
         };
         Some(Self {
@@ -312,8 +322,8 @@ impl E2eBottleneckAnalyzer {
             calibrated_net_flight_us,
             net_jitter_above_min_us: jitter_above_min_us,
             client_reassembly_us,
-            client_decode_queue_us: client_decode_queue_us,
-            client_decode_dur_us: client_decode_dur_us,
+            client_decode_queue_us,
+            client_decode_dur_us,
             total_glass_to_glass_us: total_us,
             bottleneck,
         }

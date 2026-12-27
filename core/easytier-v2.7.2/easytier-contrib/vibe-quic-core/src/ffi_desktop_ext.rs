@@ -51,13 +51,20 @@ pub fn query_paired_apps_json(endpoint: &str, identity: u64, pinned_key: &str) -
     ffi_block_on(async {
         for address in addresses.into_iter().take(2) {
             let query = crate::client::VibeQuicClient::query_status(
-                address, &viewer, key, crate::controller_route::ControllerRoute::System,
+                address,
+                &viewer,
+                key,
+                crate::controller_route::ControllerRoute::System,
             );
-            if let Ok(Ok(reply)) = tokio::time::timeout(std::time::Duration::from_millis(1800), query).await {
+            if let Ok(Ok(reply)) =
+                tokio::time::timeout(std::time::Duration::from_millis(1800), query).await
+            {
                 let apps: Vec<_> = reply.apps.into_iter().map(|app| serde_json::json!({
                     "id": app.app_id, "uuid": app.app_uuid, "title": app.title, "hdr": app.hdr_supported
                 })).collect();
-                return Some(serde_json::json!({"apps":apps, "running":reply.running_app_id}).to_string());
+                return Some(
+                    serde_json::json!({"apps":apps, "running":reply.running_app_id}).to_string(),
+                );
             }
         }
         None
@@ -191,20 +198,39 @@ pub unsafe extern "C" fn vibe_server_revoke_ed25519(
 /// Register display support from a local host backend before any media session.
 /// A simulated display provider can exercise the same control path on non-Windows CI.
 #[unsafe(no_mangle)]
-pub extern "C" fn vibe_server_set_virtual_display_capable(server_handle: u64, capable: u8) -> c_int {
+pub extern "C" fn vibe_server_set_virtual_display_capable(
+    server_handle: u64,
+    capable: u8,
+) -> c_int {
     ffi_catch!(-1, || {
-        let Some(srv) = get_server(server_handle) else { return -1 };
+        let Some(srv) = get_server(server_handle) else {
+            return -1;
+        };
         let active = srv.state.active_connection.read().unwrap();
-        if active.is_some() || capable > 1 { return -1; }
-        srv.state.bootstrap.write().unwrap().capabilities.virtual_display_capable = capable != 0;
+        if active.is_some() || capable > 1 {
+            return -1;
+        }
+        srv.state
+            .bootstrap
+            .write()
+            .unwrap()
+            .capabilities
+            .virtual_display_capable = capable != 0;
         0
     })
 }
 
 #[unsafe(no_mangle)]
-pub extern "C" fn vibe_server_set_desktop_mode(server_handle: u64, w: u32, h: u32, fps_x100: u32) -> c_int {
+pub extern "C" fn vibe_server_set_desktop_mode(
+    server_handle: u64,
+    w: u32,
+    h: u32,
+    fps_x100: u32,
+) -> c_int {
     ffi_catch!(-1, || {
-        let Some(srv) = get_server(server_handle) else { return -1 };
+        let Some(srv) = get_server(server_handle) else {
+            return -1;
+        };
         *srv.state.desktop_mode.write().unwrap() = [w, h, fps_x100];
         0
     })
@@ -250,7 +276,9 @@ pub extern "C" fn vibe_server_active_media_session_id(server_handle: u64) -> u64
 #[unsafe(no_mangle)]
 pub extern "C" fn vibe_server_wait_host_pump(server_handle: u64, timeout_ms: u32) -> c_int {
     ffi_catch!(-1, || {
-        let Some(srv) = get_server(server_handle) else { return -1 };
+        let Some(srv) = get_server(server_handle) else {
+            return -1;
+        };
         let timeout = std::time::Duration::from_millis(timeout_ms.min(250).into());
         c_int::from(srv.state.host_pump.wait(timeout))
     })
@@ -268,24 +296,33 @@ pub extern "C" fn vibe_server_wake_host_pump(server_handle: u64) {
 
 #[unsafe(no_mangle)]
 pub extern "C" fn vibe_client_network_timing(handle: u64) -> i64 {
-    ffi_catch!(-1, || crate::get_client(handle).map_or(-1, |c| c.network_timing_us()))
+    ffi_catch!(-1, || crate::get_client(handle)
+        .map_or(-1, |c| c.network_timing_us()))
 }
 
 #[unsafe(no_mangle)]
 pub extern "C" fn vibe_client_host_display_mode(handle: u64) -> u64 {
     ffi_catch!(0, || {
-        let Some(c) = crate::get_client(handle) else { return 0 };
-        let [w,h,f] = c.host_display_mode;
+        let Some(c) = crate::get_client(handle) else {
+            return 0;
+        };
+        let [w, h, f] = c.host_display_mode;
         let pscreen = u64::from(c.host_privacy_screen_active.load(Ordering::Acquire)) << 48;
         let limited = u64::from(!c.host_virtual_display_capable.load(Ordering::Acquire)) << 49;
-        limited | pscreen | (u64::from(w.min(65535)) << 32) | (u64::from(h.min(65535)) << 16) | u64::from(f.min(65535))
+        limited
+            | pscreen
+            | (u64::from(w.min(65535)) << 32)
+            | (u64::from(h.min(65535)) << 16)
+            | u64::from(f.min(65535))
     })
 }
 
 #[unsafe(no_mangle)]
 pub extern "C" fn vibe_client_display_scale(handle: u64, percent: i32, output: u32) -> u64 {
     ffi_catch!(0, || {
-        let Some(c) = crate::get_client(handle) else { return 0 };
+        let Some(c) = crate::get_client(handle) else {
+            return 0;
+        };
         crate::ffi_block_on(c.display_scale(percent, output)).map_or(0, |r| r.pack())
     })
 }
@@ -331,7 +368,12 @@ pub unsafe extern "C" fn vibe_server_export_authorized_clients_json(
         };
         let mut list = Vec::new();
         for item in srv.state.authorized_ed25519.iter() {
-            let activity = srv.state.device_activity.get(item.key()).map(|v| *v).unwrap_or_default();
+            let activity = srv
+                .state
+                .device_activity
+                .get(item.key())
+                .map(|v| *v)
+                .unwrap_or_default();
             list.push(AuthorizedClientJsonEntry {
                 ed25519_pubkey_hex: hex_encode(item.key()),
                 permissions_mask: item.value().permissions_mask,
@@ -361,8 +403,12 @@ pub unsafe extern "C" fn vibe_server_set_bootstrap_apps_json(
             return -1;
         };
         let name = cstr_to_string(host_name).unwrap_or_default();
-        let Some(raw_apps) = cstr_to_string(apps_json) else { return -1; };
-        let Ok(parsed) = serde_json::from_str::<Vec<BootstrapAppJsonInput>>(&raw_apps) else { return -1; };
+        let Some(raw_apps) = cstr_to_string(apps_json) else {
+            return -1;
+        };
+        let Ok(parsed) = serde_json::from_str::<Vec<BootstrapAppJsonInput>>(&raw_apps) else {
+            return -1;
+        };
         let summaries: Vec<AppSummary> = parsed
             .into_iter()
             .enumerate()

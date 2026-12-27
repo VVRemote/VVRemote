@@ -36,4 +36,4 @@ namespace dyn {
 namespace platf {
   /// CUDA-only NvFBC images cannot be imported by the Linux PyroWave encoder.
   bool pyrowave_capture_supported();
-}
+}  // namespace platf

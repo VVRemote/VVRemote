@@ -22,9 +22,7 @@ export function MacHostPermissions() {
     const id = ++sequence.current;
     setPending(true);
     try {
-      const result = request
-        ? await invokeDesktopCommand<Grants>('macos_host_permissions', { request })
-        : await readPermissions();
+      const result = request ? await invokeDesktopCommand<Grants>('macos_host_permissions', { request }) : await readPermissions();
       if (sequence.current !== id) return;
       setFailed(false);
       setGrants(result);
@@ -55,21 +53,31 @@ export function MacHostPermissions() {
         return (
           <div className="flex items-center justify-between gap-3" key={key}>
             <span className="inline-flex items-center gap-2 text-[0.8125rem] font-medium text-vd-fg">
-              <Icon className="h-4 w-4 shrink-0" />{name}
+              <Icon className="h-4 w-4 shrink-0" />
+              {name}
             </span>
             {grants?.[key] ? (
-              <Badge tone="emerald"><Check className="h-3.5 w-3.5" />{tr('host.macGranted')}</Badge>
+              <Badge tone="emerald">
+                <Check className="h-3.5 w-3.5" />
+                {tr('host.macGranted')}
+              </Badge>
             ) : (
-              <Button variant="outline" size="xs" disabled={pending} aria-label={tr('host.macAllowPermission', name)}
-                onClick={() => void refresh(key)}>{tr('host.macAllow')}</Button>
+              <Button variant="outline" size="xs" disabled={pending} aria-label={tr('host.macAllowPermission', name)} onClick={() => void refresh(key)}>
+                {tr('host.macAllow')}
+              </Button>
             )}
           </div>
         );
       })}
-      {failed && <p role="alert" className="text-xs text-vd-error">{tr('host.macCheckFailed')}</p>}
+      {failed && (
+        <p role="alert" className="text-xs text-vd-error">
+          {tr('host.macCheckFailed')}
+        </p>
+      )}
       {grants?.screen && (
         <Button variant="outline" size="xs" onClick={() => void preview()}>
-          <Camera className="h-3 w-3" />{tr('host.refreshPreview')}
+          <Camera className="h-3 w-3" />
+          {tr('host.refreshPreview')}
         </Button>
       )}
     </div>

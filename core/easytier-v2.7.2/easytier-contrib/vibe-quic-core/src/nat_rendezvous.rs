@@ -35,9 +35,7 @@ use crate::protocol::{
     P2pRendezvousResponse, read_control_frame_raw, write_control_frame,
 };
 use crate::server::VibeServerState;
-use crate::stun_mux::{
-    PrflxProbePayload, encode_vsp_zero_amp_stun_request_stack,
-};
+use crate::stun_mux::{PrflxProbePayload, encode_vsp_zero_amp_stun_request_stack};
 use crate::transport::{VibeHybridUdpSocket, decode_stateless_tunnel_ula};
 
 const PUBLIC_STUN_HOSTNAMES: [&str; 3] = [
@@ -54,11 +52,21 @@ const SERVER_PROBES_PER_WAVE: usize = 48;
 
 pub(crate) static GLOBAL_BREAKOUT_COORDINATOR: Lazy<DirectRaceCoordinator> =
     Lazy::new(DirectRaceCoordinator::new);
-static NETWORK_GENERATION:std::sync::atomic::AtomicU64=std::sync::atomic::AtomicU64::new(0);
-static CACHED_STUN_TARGETS: Lazy<Mutex<Option<(u64,Option<u32>,Instant, Vec<SocketAddr>)>>> =
+static NETWORK_GENERATION: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+static CACHED_STUN_TARGETS: Lazy<Mutex<Option<(u64, Option<u32>, Instant, Vec<SocketAddr>)>>> =
     Lazy::new(|| Mutex::new(None));
 static CACHED_HOST_STUN_OBS: Lazy<
-    Mutex<Option<(u64, u64, SocketAddr, Instant, SocketAddr, NatMappingBehavior, i32)>>,
+    Mutex<
+        Option<(
+            u64,
+            u64,
+            SocketAddr,
+            Instant,
+            SocketAddr,
+            NatMappingBehavior,
+            i32,
+        )>,
+    >,
 > = Lazy::new(|| Mutex::new(None));
 
 #[cfg(test)]
@@ -111,10 +119,14 @@ fn generate_nonzero_punch_token() -> Option<u64> {
     None
 }
 
-pub fn invalidate_observations(){
-    NETWORK_GENERATION.fetch_add(1,Ordering::AcqRel);
-    if let Ok(mut g)=CACHED_STUN_TARGETS.lock(){*g=None}
-    if let Ok(mut g)=CACHED_HOST_STUN_OBS.lock(){*g=None}
+pub fn invalidate_observations() {
+    NETWORK_GENERATION.fetch_add(1, Ordering::AcqRel);
+    if let Ok(mut g) = CACHED_STUN_TARGETS.lock() {
+        *g = None
+    }
+    if let Ok(mut g) = CACHED_HOST_STUN_OBS.lock() {
+        *g = None
+    }
 }
 
 pub(crate) fn resolve_public_stun_targets(physical_if_index: Option<u32>) -> Vec<SocketAddr> {
@@ -124,10 +136,10 @@ pub(crate) fn resolve_public_stun_targets(physical_if_index: Option<u32>) -> Vec
     {
         return list.clone();
     }
-    let epoch=NETWORK_GENERATION.load(Ordering::Acquire);
+    let epoch = NETWORK_GENERATION.load(Ordering::Acquire);
     if let Ok(g) = CACHED_STUN_TARGETS.lock()
-        && let Some((scope,iface,at, ref list)) = *g
-        && (scope,iface)==(epoch,physical_if_index)
+        && let Some((scope, iface, at, ref list)) = *g
+        && (scope, iface) == (epoch, physical_if_index)
         && at.elapsed() < STUN_DNS_CACHE_TTL
         && !list.is_empty()
     {
@@ -148,7 +160,7 @@ pub(crate) fn resolve_public_stun_targets(physical_if_index: Option<u32>) -> Vec
     if !out.is_empty()
         && let Ok(mut g) = CACHED_STUN_TARGETS.lock()
     {
-        *g = Some((epoch,physical_if_index,Instant::now(), out.clone()));
+        *g = Some((epoch, physical_if_index, Instant::now(), out.clone()));
     }
     out
 }
@@ -171,7 +183,10 @@ fn detect_local_global_ipv6(port: u16, physical_if_index: Option<u32>) -> Option
     Some(SocketAddr::new(IpAddr::V6(v6), port))
 }
 
-pub(crate) fn gather_local_direct_endpoints(port: u16, physical_if_index: Option<u32>) -> Vec<SocketAddr> {
+pub(crate) fn gather_local_direct_endpoints(
+    port: u16,
+    physical_if_index: Option<u32>,
+) -> Vec<SocketAddr> {
     let mut out = Vec::with_capacity(9);
     if port == 0 {
         return out;
@@ -203,42 +218,61 @@ async fn observe_client_physical_nat(
     let (stun_targets, socket, direct_endpoints) = tokio::task::spawn_blocking(move || {
         let targets = resolve_public_stun_targets(physical_if_index);
         let socket = bind_physical_udp_socket(false, physical_if_index).ok();
-        let port = socket.as_ref().and_then(|s| s.local_addr().ok()).map_or(0, |a| a.port());
+        let port = socket
+            .as_ref()
+            .and_then(|s| s.local_addr().ok())
+            .map_or(0, |a| a.port());
         let local = gather_local_direct_endpoints(port, physical_if_index)
-            .into_iter().map(|sa| sa.to_string()).collect();
+            .into_iter()
+            .map(|sa| sa.to_string())
+            .collect();
         (targets, socket, local)
-    }).await.map_err(|e| e.to_string())?;
-    let (primary_socket, samples) = probes::observe(socket, &stun_targets, STUN_SAMPLE_TIMEOUT).await;
+    })
+    .await
+    .map_err(|e| e.to_string())?;
+    let (primary_socket, samples) =
+        probes::observe(socket, &stun_targets, STUN_SAMPLE_TIMEOUT).await;
     let behavior = classify_nat_samples(&samples);
     let wan_addr = samples.last().map(|s| s.mapped_addr);
     let mut aux_sockets = Vec::new();
     let mut extra_ports = Vec::new();
-    if wan_addr.is_some() && !behavior.is_cone_or_open()
+    if wan_addr.is_some()
+        && !behavior.is_cone_or_open()
         && let Some(&first) = stun_targets.first()
     {
         let extra = |slot: u64| async move {
-            if is_mobile && slot >= 2 { return (None, Vec::new()); }
+            if is_mobile && slot >= 2 {
+                return (None, Vec::new());
+            }
             if slot != 0 {
                 tokio::time::sleep(Duration::from_millis(
                     slot * VspTraversalPolicy::HAPPY_EYEBALLS_STAGGER_MS,
-                )).await;
+                ))
+                .await;
             }
             let aux = bind_physical_udp_socket(false, physical_if_index).ok();
             probes::observe(aux, &[first], Duration::from_millis(120)).await
         };
         let (a, b, c) = tokio::join!(biased; extra(0), extra(1), extra(2));
-        for (socket, observed) in [a,b,c] {
+        for (socket, observed) in [a, b, c] {
             if let Some(socket) = socket {
                 if let Some(sample) = observed.first() {
                     let port = u32::from(sample.mapped_addr.port());
-                    if port >= 1024 && !extra_ports.contains(&port) { extra_ports.push(port); }
+                    if port >= 1024 && !extra_ports.contains(&port) {
+                        extra_ports.push(port);
+                    }
                 }
                 aux_sockets.push(socket);
             }
         }
     }
     Ok(ClientPhysicalObservation {
-        primary_socket, aux_sockets, wan_addr, extra_ports, behavior, direct_endpoints,
+        primary_socket,
+        aux_sockets,
+        wan_addr,
+        extra_ports,
+        behavior,
+        direct_endpoints,
     })
 }
 
@@ -294,15 +328,25 @@ pub(crate) async fn sample_host_mapping(
         async move {
             let server_addr = addr?;
             let mapped_addr = hybrid_socket
-                .probe_public_stun_on_active_socket(server_addr, STUN_SAMPLE_TIMEOUT).await?;
-            Some(NatStunSample { probe_idx: idx as u16, local_addr: os_local, server_addr, mapped_addr })
+                .probe_public_stun_on_active_socket(server_addr, STUN_SAMPLE_TIMEOUT)
+                .await?;
+            Some(NatStunSample {
+                probe_idx: idx as u16,
+                local_addr: os_local,
+                server_addr,
+                mapped_addr,
+            })
         }
     };
     let (first, second) = tokio::join!(biased; observe(0), observe(1));
     samples.extend([first, second].into_iter().flatten());
     let behavior = classify_nat_samples(&samples);
     let (_, signed_stride) = encode_nat_behavior(behavior);
-    (samples.last().map(|s| s.mapped_addr), behavior, signed_stride)
+    (
+        samples.last().map(|s| s.mapped_addr),
+        behavior,
+        signed_stride,
+    )
 }
 
 fn push_unique_capped(ports: &mut Vec<u16>, seen: &mut HashSet<u16>, p: u16, total_cap: usize) {
@@ -395,7 +439,9 @@ fn spawn_server_outbound_punch_waves(
                 || decode_stateless_tunnel_ula(conn.remote_address()).is_none()
                     && hybrid_socket
                         .tunnel_endpoint()
-                        .and_then(|t| t.resolve_virtual_ip(conn.remote_address().ip().to_canonical()))
+                        .and_then(|t| {
+                            t.resolve_virtual_ip(conn.remote_address().ip().to_canonical())
+                        })
                         .is_none()
             {
                 break;
@@ -434,19 +480,31 @@ pub(crate) async fn handle_server_p2p_rendezvous(
 ) -> P2pRendezvousResponse {
     // Discovery is only valid for the current authenticated video session on an
     // overlay. Presence, transfer-only and superseded connections have no grant.
-    let denied = || P2pRendezvousResponse { accepted: false, ..Default::default() };
-    let Some(active) = state.streaming_client() else { return denied() };
-    let Some(pipe) = state.hybrid_socket.tunnel_endpoint() else { return denied() };
+    let denied = || P2pRendezvousResponse {
+        accepted: false,
+        ..Default::default()
+    };
+    let Some(active) = state.streaming_client() else {
+        return denied();
+    };
+    let Some(pipe) = state.hybrid_socket.tunnel_endpoint() else {
+        return denied();
+    };
     let remote = conn.remote_address();
-    if !pipe.allows_physical_breakout() || active.conn.stable_id() != conn.stable_id()
+    if !pipe.allows_physical_breakout()
+        || active.conn.stable_id() != conn.stable_id()
         || req.punch_token == 0
         || (decode_stateless_tunnel_ula(remote).is_none()
-            && pipe.resolve_virtual_ip(remote.ip().to_canonical()).is_none())
+            && pipe
+                .resolve_virtual_ip(remote.ip().to_canonical())
+                .is_none())
     {
         return denied();
     }
     let session = active.media_session_id.load(Ordering::Acquire);
-    let Some(observation) = active.preparation.lock().unwrap().claim(session) else { return denied() };
+    let Some(observation) = active.preparation.lock().unwrap().claim(session) else {
+        return denied();
+    };
 
     let punch_token = req.punch_token;
 
@@ -459,20 +517,20 @@ pub(crate) async fn handle_server_p2p_rendezvous(
 
     let mapped_wan = query_global_mapped_wan_endpoint();
     let (host_wan_opt, host_beh, host_stride) = *observation
-        .get_or_init(|| observe_host_47999_stun(&state.hybrid_socket)).await;
-    if !state.streaming_client().is_some_and(|c| Arc::ptr_eq(&c, &active)
-        && c.media_session_id.load(Ordering::Acquire) == session)
-        || !state.hybrid_socket.tunnel_endpoint().is_some_and(|p| p.allows_physical_breakout())
+        .get_or_init(|| observe_host_47999_stun(&state.hybrid_socket))
+        .await;
+    if !state.streaming_client().is_some_and(|c| {
+        Arc::ptr_eq(&c, &active) && c.media_session_id.load(Ordering::Acquire) == session
+    }) || !state
+        .hybrid_socket
+        .tunnel_endpoint()
+        .is_some_and(|p| p.allows_physical_breakout())
     {
         return denied();
     }
     state.hybrid_socket.arm_prflx_punch_token(punch_token, 1);
     let (beh_code, _) = encode_nat_behavior(host_beh);
-    let effective_code = if host_wan_opt.is_some() {
-        beh_code
-    } else {
-        0
-    };
+    let effective_code = if host_wan_opt.is_some() { beh_code } else { 0 };
 
     let client_wan = req.client_wan_endpoint.trim().parse::<SocketAddr>().ok();
     let client_beh = decode_nat_behavior(req.client_nat_behavior, req.client_port_stride);
@@ -510,7 +568,11 @@ pub(crate) async fn handle_server_p2p_rendezvous(
         host_mapped_wan_endpoint: mapped_wan.map_or_else(String::new, |a| a.to_string()),
         host_direct_endpoints: direct_addrs.into_iter().map(|a| a.to_string()).collect(),
         host_nat_behavior: effective_code,
-        host_port_stride: if host_wan_opt.is_some() { host_stride } else { 0 },
+        host_port_stride: if host_wan_opt.is_some() {
+            host_stride
+        } else {
+            0
+        },
     }
 }
 
@@ -535,7 +597,8 @@ impl VibeQuicClient {
     /// A working EasyTier direct route is already a successful path.
     pub fn spawn_overlay_physical_breakout_if_needed(&self) {
         if !self.dual_path_race.allows_breakout()
-            || !crate::transport_ula::default_client_tunnel().is_some_and(|pipe| pipe.allows_physical_breakout())
+            || !crate::transport_ula::default_client_tunnel()
+                .is_some_and(|pipe| pipe.allows_physical_breakout())
             || !self.is_currently_overlay_routed()
             || !self.dual_path_race.allow_background_breakout_now()
         {
@@ -548,14 +611,16 @@ impl VibeQuicClient {
         {
             return;
         }
-        self.dual_path_race.start_attempt(ClientBreakoutHandle::from_client(self));
+        self.dual_path_race
+            .start_attempt(ClientBreakoutHandle::from_client(self));
     }
 
     /// Executes the full out-of-band `FRAME_P2P_RENDEZVOUS` signaling exchange, Direct/LAN
     /// zero-punch candidate check, simultaneous bidirectional `76 B` `VP01` wave hole-punching,
     /// and seamless zero-downtime QUIC socket adoption & migration off the overlay tunnel.
     pub async fn attempt_physical_p2p_breakout(&self) -> Result<Option<SocketAddr>, String> {
-        self.attempt_physical_p2p_breakout_ex(cfg!(test), false).await
+        self.attempt_physical_p2p_breakout_ex(cfg!(test), false)
+            .await
     }
 
     pub(crate) async fn attempt_physical_p2p_breakout_ex(
@@ -645,7 +710,9 @@ impl ClientBreakoutHandle {
     fn path_is_current(&self) -> bool {
         self.connection.close_reason().is_none()
             && self.handover_gen.load(Ordering::Acquire) == self.initial_generation
-            && self.hybrid_socket.needs_physical_upgrade(self.tunnel_server_peer_id)
+            && self
+                .hybrid_socket
+                .needs_physical_upgrade(self.tunnel_server_peer_id)
             && self.hybrid_socket.active_client_physical_peer().is_none()
     }
 
@@ -654,7 +721,8 @@ impl ClientBreakoutHandle {
         req: &P2pRendezvousRequest,
     ) -> Result<P2pRendezvousResponse, String> {
         tokio::time::timeout(RENDEZVOUS_RPC_TIMEOUT, async {
-            let (mut send, mut recv) = self.connection.open_bi().await.map_err(|e| e.to_string())?;
+            let (mut send, mut recv) =
+                self.connection.open_bi().await.map_err(|e| e.to_string())?;
             write_control_frame(&mut send, FRAME_P2P_RENDEZVOUS_REQUEST, req).await?;
             let _ = send.finish();
             let (ft, raw) = read_control_frame_raw(&mut recv).await?;
@@ -672,7 +740,9 @@ impl ClientBreakoutHandle {
         allow_loopback_direct: bool,
         force_wave_punch: bool,
     ) -> Result<Option<SocketAddr>, String> {
-        if !self.path_is_current() { return Ok(None); }
+        if !self.path_is_current() {
+            return Ok(None);
+        }
         let route = ControllerRoute::current().unwrap_or(ControllerRoute::System);
         if matches!(route, ControllerRoute::Socks5 { .. }) {
             return Ok(None);
@@ -686,9 +756,13 @@ impl ClientBreakoutHandle {
                 & crate::net_policy::VspMigrationPolicy::NETWORK_HINT_CELLULAR_OR_METERED)
                 != 0;
         let hint = self.last_network_hint;
-        let network = tokio::task::spawn_blocking(move || route_hint_scope(physical_if_index, hint))
-            .await.map_err(|e| e.to_string())?;
-        if !self.path_is_current() { return Ok(None); }
+        let network =
+            tokio::task::spawn_blocking(move || route_hint_scope(physical_if_index, hint))
+                .await
+                .map_err(|e| e.to_string())?;
+        if !self.path_is_current() {
+            return Ok(None);
+        }
 
         // A short interruption often leaves the old NAT mapping intact. Prove
         // reachability on the current socket before doing any public discovery.
@@ -701,26 +775,47 @@ impl ClientBreakoutHandle {
             let h = probed.entry;
             let budget = Duration::from_micros(h.rtt_us.saturating_mul(3).clamp(40_000, 140_000));
             let started = Instant::now();
-            if self.hybrid_socket.verify_recent_peer(h.winning_addr, token, budget).await {
-                if !self.path_is_current() { return Ok(None); }
+            if self
+                .hybrid_socket
+                .verify_recent_peer(h.winning_addr, token, budget)
+                .await
+            {
+                if !self.path_is_current() {
+                    return Ok(None);
+                }
                 self.activate(None, h.winning_addr).await?;
-                self.cache_path(DirectCandidate {
-                    addr: h.winning_addr, kind: h.kind, route_cost: 1,
-                    probe_budget_ms: budget.as_millis() as u64,
-                }, started.elapsed().as_micros() as u64, network);
+                self.cache_path(
+                    DirectCandidate {
+                        addr: h.winning_addr,
+                        kind: h.kind,
+                        route_cost: 1,
+                        probe_budget_ms: budget.as_millis() as u64,
+                    },
+                    started.elapsed().as_micros() as u64,
+                    network,
+                );
                 return Ok(Some(h.winning_addr));
             }
             cache.discard_failed_probe(&self.pinned_server_ed25519, probed);
         }
-        if !self.path_is_current() { return Ok(None); }
-        let Some(punch_token) = generate_nonzero_punch_token() else { return Ok(None) };
+        if !self.path_is_current() {
+            return Ok(None);
+        }
+        let Some(punch_token) = generate_nonzero_punch_token() else {
+            return Ok(None);
+        };
         let lan_only_upgrade = !force_wave_punch
-            && self.hybrid_socket.peer_is_same_lan_overlay(self.tunnel_server_peer_id);
+            && self
+                .hybrid_socket
+                .peer_is_same_lan_overlay(self.tunnel_server_peer_id);
 
         let obs = if lan_only_upgrade {
             let (socket, direct_endpoints) = tokio::task::spawn_blocking(move || {
                 let socket = bind_physical_udp_socket(false, physical_if_index).ok();
-                let port = socket.as_ref().and_then(|s| s.local_addr().ok()).map_or(0, |a| a.port());
+                let port = socket
+                    .as_ref()
+                    .and_then(|s| s.local_addr().ok())
+                    .map_or(0, |a| a.port());
                 let local = gather_local_direct_endpoints(port, physical_if_index)
                     .into_iter()
                     .map(|sa| sa.to_string())
@@ -746,13 +841,23 @@ impl ClientBreakoutHandle {
             punch_token,
             client_wan_endpoint: obs.wan_addr.map_or_else(String::new, |a| a.to_string()),
             client_extra_ports: obs.extra_ports,
-            client_nat_behavior: if obs.wan_addr.is_some() { cli_beh_code } else { 0 },
-            client_port_stride: if obs.wan_addr.is_some() { cli_stride } else { 0 },
+            client_nat_behavior: if obs.wan_addr.is_some() {
+                cli_beh_code
+            } else {
+                0
+            },
+            client_port_stride: if obs.wan_addr.is_some() {
+                cli_stride
+            } else {
+                0
+            },
             client_direct_endpoints: obs.direct_endpoints,
             client_is_mobile: is_mobile,
         };
 
-        if !self.path_is_current() { return Ok(None); }
+        if !self.path_is_current() {
+            return Ok(None);
+        }
         let resp = self.exchange_rendezvous_rpc(&req).await?;
         if !resp.accepted || resp.punch_token != punch_token || !self.path_is_current() {
             return Ok(None);
@@ -779,9 +884,7 @@ impl ClientBreakoutHandle {
             .tunnel_endpoint()
             .and_then(|t| t.peer_underlay_lan_ipv4(self.tunnel_server_peer_id))
         {
-            let host_quic_port = raw_direct
-                .first()
-                .map_or(47999, |sa| sa.port());
+            let host_quic_port = raw_direct.first().map_or(47999, |sa| sa.port());
             let underlay_sa = SocketAddr::new(IpAddr::V4(underlay_ip), host_quic_port);
             if !raw_direct.contains(&underlay_sa) {
                 raw_direct.insert(0, underlay_sa);
@@ -810,7 +913,9 @@ impl ClientBreakoutHandle {
         );
         if allow_loopback_direct {
             for &sa in &raw_direct {
-                if sa.ip().is_loopback() && sa.port() != 0 && !sanitized.iter().any(|c| c.addr == sa)
+                if sa.ip().is_loopback()
+                    && sa.port() != 0
+                    && !sanitized.iter().any(|c| c.addr == sa)
                 {
                     sanitized.insert(
                         0,
@@ -824,8 +929,11 @@ impl ClientBreakoutHandle {
                 }
             }
         }
-        let race_plan = GLOBAL_BREAKOUT_COORDINATOR
-            .build_zero_relay_race_plan_on_network(&self.pinned_server_ed25519, network, &sanitized);
+        let race_plan = GLOBAL_BREAKOUT_COORDINATOR.build_zero_relay_race_plan_on_network(
+            &self.pinned_server_ed25519,
+            network,
+            &sanitized,
+        );
 
         let mut primary_sock = obs.primary_socket;
         let mut aux_socks = obs.aux_sockets;
@@ -833,9 +941,15 @@ impl ClientBreakoutHandle {
 
         if !force_wave_punch && !race_plan.is_empty() {
             let (direct_hit, returned_s0) = probes::direct(
-                &race_plan, primary_sock.take(), physical_if_index, active_token,
-            ).await;
-            if !self.path_is_current() { return Ok(None); }
+                &race_plan,
+                primary_sock.take(),
+                physical_if_index,
+                active_token,
+            )
+            .await;
+            if !self.path_is_current() {
+                return Ok(None);
+            }
             primary_sock = returned_s0;
             winner_opt = direct_hit;
         }
@@ -895,7 +1009,8 @@ impl ClientBreakoutHandle {
             return Ok(None);
         }
 
-        self.activate(Some(winner.socket), winner.remote_addr).await?;
+        self.activate(Some(winner.socket), winner.remote_addr)
+            .await?;
         self.cache_path(winning_cand, winner.rtt_us, network);
         Ok(Some(winner.remote_addr))
     }
@@ -906,16 +1021,26 @@ impl ClientBreakoutHandle {
         let _transition = self.hybrid_socket.route_change.lock().unwrap();
         if self.handover_gen.load(Ordering::Acquire) != self.initial_generation.wrapping_add(1)
             || self.connection.close_reason().is_some()
-            || self.hybrid_socket.active_client_physical_peer().is_none_or(|active|
-                active.ip().to_canonical() != candidate.addr.ip().to_canonical()
-                    || active.port() != candidate.addr.port())
+            || self
+                .hybrid_socket
+                .active_client_physical_peer()
+                .is_none_or(|active| {
+                    active.ip().to_canonical() != candidate.addr.ip().to_canonical()
+                        || active.port() != candidate.addr.port()
+                })
         {
             return;
         }
-        let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH)
+        let now = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
             .map_or(1, |d| d.as_millis() as u64);
         GLOBAL_BREAKOUT_COORDINATOR.route_cache.remember(
-            self.pinned_server_ed25519, candidate, rtt, now, network);
+            self.pinned_server_ed25519,
+            candidate,
+            rtt,
+            now,
+            network,
+        );
     }
 
     async fn activate(&self, socket: Option<UdpSocket>, addr: SocketAddr) -> Result<(), String> {
@@ -936,6 +1061,7 @@ impl ClientBreakoutHandle {
             socket,
             addr,
             crate::client_handover::SocketAdoption::Breakout(self.initial_generation),
-        ).await
+        )
+        .await
     }
 }

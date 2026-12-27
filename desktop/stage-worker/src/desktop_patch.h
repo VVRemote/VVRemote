@@ -1,8 +1,8 @@
 #pragma once
 
-#include "host_screen_capture.h"
-#include "frame_budget.h"
 #include "desktop_update.h"
+#include "frame_budget.h"
+#include "host_screen_capture.h"
 
 #include <array>
 #include <cstdint>
@@ -26,12 +26,30 @@ namespace vibe::host_daemon {
     bool prepare(const CapturedDesktopFrame &frame, const StreamViewport &viewport, uint32_t options = 0);
     bool prepare_detail(const CapturedDesktopFrame &frame, const StreamViewport &viewport, uint32_t options);
     [[nodiscard]] bool eligible(uint32_t options = 0) const noexcept;
-    [[nodiscard]] bool batch() const noexcept { return !geometry_[0]; }
-    [[nodiscard]] bool moved() const noexcept { return batch() && geometry_[2] > 0; }
-    [[nodiscard]] bool multiple() const noexcept { return batch() && geometry_[1] > 1; }
-    [[nodiscard]] uint32_t base() const noexcept { return base_; }
-    [[nodiscard]] const auto &geometry() const noexcept { return geometry_; }
-    [[nodiscard]] const auto &bgra() const noexcept { return pixels_; }
+
+    [[nodiscard]] bool batch() const noexcept {
+      return !geometry_[0];
+    }
+
+    [[nodiscard]] bool moved() const noexcept {
+      return batch() && geometry_[2] > 0;
+    }
+
+    [[nodiscard]] bool multiple() const noexcept {
+      return batch() && geometry_[1] > 1;
+    }
+
+    [[nodiscard]] uint32_t base() const noexcept {
+      return base_;
+    }
+
+    [[nodiscard]] const auto &geometry() const noexcept {
+      return geometry_;
+    }
+
+    [[nodiscard]] const auto &bgra() const noexcept {
+      return pixels_;
+    }
 
   private:
     struct Readback;
@@ -44,9 +62,7 @@ namespace vibe::host_daemon {
     DirtyRegions detail_;
     [[nodiscard]] bool move_possible(uint32_t options) const noexcept;
     [[nodiscard]] bool multiple_possible(uint32_t options) const noexcept;
-    bool prepare_parts(const CapturedDesktopFrame &frame, const StreamViewport &viewport,
-                       std::span<const DesktopRect> rects, bool detail,
-                       std::span<const DesktopMove> moves = {});
+    bool prepare_parts(const CapturedDesktopFrame &frame, const StreamViewport &viewport, std::span<const DesktopRect> rects, bool detail, std::span<const DesktopMove> moves = {});
     std::array<uint16_t, 6> geometry_ {};
     std::vector<uint8_t> pixels_;
   };

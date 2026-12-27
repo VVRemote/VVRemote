@@ -68,10 +68,11 @@ impl QueueLimits {
 
     fn stale(&self, q: &Queue, now: Instant) -> bool {
         let cap = self.cap.load(Acquire);
-        let overflow = q.len() > cap && (cap != DEFAULT_CLIENT_REASSEMBLED_QUEUE_CAP
-            || q.len() > cap + self.burst.load(Relaxed)
-            || (q.len() > MAX_REORDER_HOLD_FRAMES + 1
-                && q.iter().map(|f| f.payload.len()).sum::<usize>() > MAX_READY_BYTES));
+        let overflow = q.len() > cap
+            && (cap != DEFAULT_CLIENT_REASSEMBLED_QUEUE_CAP
+                || q.len() > cap + self.burst.load(Relaxed)
+                || (q.len() > MAX_REORDER_HOLD_FRAMES + 1
+                    && q.iter().map(|f| f.payload.len()).sum::<usize>() > MAX_READY_BYTES));
         overflow
             || q.front()
                 .and_then(|f| f.queued_at)
@@ -182,12 +183,16 @@ impl VibeQuicClient {
         let frame = q.pop_front().unwrap();
         let credit = self.video_limits.burst.load(Relaxed);
         if credit > 0 {
-            self.video_limits.burst.store((credit - 1).min(q.len()), Relaxed);
+            self.video_limits
+                .burst
+                .store((credit - 1).min(q.len()), Relaxed);
         }
         let now = Instant::now();
         self.video_limits.depth.store(q.len(), Release);
         drop(q);
-        if frame.track_id==0 { self.timing.on_pull(frame.media_epoch_low4,frame.frame_id); }
+        if frame.track_id == 0 {
+            self.timing.on_pull(frame.media_epoch_low4, frame.frame_id);
+        }
         if let Some(start) = frame.queued_at {
             self.video_limits
                 .max_age_us

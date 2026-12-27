@@ -31,8 +31,8 @@ namespace nvhttp::pairing_policy {
 
     bool equals_ignore_case(std::string_view left, std::string_view right) {
       return left.size() == right.size() && std::equal(left.begin(), left.end(), right.begin(), [](unsigned char lhs, unsigned char rhs) {
-        return std::tolower(lhs) == std::tolower(rhs);
-      });
+               return std::tolower(lhs) == std::tolower(rhs);
+             });
     }
 
     decision_t accepted(phase_e next_phase) {
@@ -53,7 +53,7 @@ namespace nvhttp::pairing_policy {
   }
 
   std::string display_client_name(const std::string_view paired_name, const std::string_view device_name, const std::string_view host_name) {
-    for (const auto name: {paired_name, device_name, host_name}) {
+    for (const auto name : {paired_name, device_name, host_name}) {
       const auto trimmed_name = trim(name);
       if (!trimmed_name.empty() && !is_placeholder_client_name(trimmed_name)) {
         return std::string {trimmed_name};

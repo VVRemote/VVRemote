@@ -5,7 +5,12 @@
 #include <string>
 
 namespace display_helper::v2::diagnostics {
-  enum class Level { debug, info, warning, error };
+  enum class Level {
+    debug,
+    info,
+    warning,
+    error
+  };
 
   using Sink = std::function<void(Level, const std::string &)>;
 
@@ -16,10 +21,15 @@ namespace display_helper::v2::diagnostics {
 
   class Stream {
   public:
-    explicit Stream(Level level) : level_(level) {}
+    explicit Stream(Level level):
+        level_(level) {}
+
     Stream(Stream &&) = default;
     Stream(const Stream &) = delete;
-    ~Stream() { emit(level_, stream_.str()); }
+
+    ~Stream() {
+      emit(level_, stream_.str());
+    }
 
     template<class T>
     Stream &operator<<(const T &value) {
@@ -32,7 +42,9 @@ namespace display_helper::v2::diagnostics {
     std::ostringstream stream_;
   };
 
-  inline Stream log(Level level) { return Stream {level}; }
+  inline Stream log(Level level) {
+    return Stream {level};
+  }
 }  // namespace display_helper::v2::diagnostics
 
 // Existing V2 call sites use streaming log expressions.  Retaining that

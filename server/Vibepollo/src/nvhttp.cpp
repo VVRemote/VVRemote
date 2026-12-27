@@ -10,13 +10,13 @@
 #include <atomic>
 #include <chrono>
 #include <cmath>
-#include <cstdio>
 #include <cstdint>
+#include <cstdio>
 #include <cstring>
 #include <filesystem>
 #include <format>
-#include <functional>
 #include <fstream>
+#include <functional>
 #include <future>
 #include <limits>
 #include <mutex>
@@ -56,45 +56,43 @@
 #include "globals.h"
 #include "hardware_metrics.h"
 #include "hdr_request_policy.h"
-#include "httpcommon.h"
 #include "http_pairing_policy.h"
-#include "tls_client_identity_native.h"
-#include "hdr_request_policy.h"
+#include "httpcommon.h"
 #include "logging.h"
 #include "network.h"
 #include "nvhttp.h"
-#include "power_action.h"
-#include "power_action_http.h"
 #include "nvhttp_bitrate_policy.h"
 #include "nvhttp_dispatch.h"
-#include "remote_session.h"
-#include "remote_display_topology.h"
+#include "paired_state_policy.h"
 #include "platform/common.h"
+#include "power_action.h"
+#include "power_action_http.h"
 #include "pyrowave_protocol.h"
 #include "pyrowave_udp_probe.h"
-#include "state_storage.h"
-#include "paired_state_policy.h"
-#include "state_storage_policy.h"
-#include "update.h"
-#include "update_notification_state.h"
+#include "remote_display_topology.h"
+#include "remote_session.h"
 #include "session_display_policy.h"
 #include "single_flight.h"
+#include "state_storage.h"
 #include "state_storage_policy.h"
+#include "tls_client_identity_native.h"
+#include "update.h"
+#include "update_notification_state.h"
 #ifdef _WIN32
   #include "platform/windows/display.h"
-  #include "platform/windows/display_target_borrow.h"
-  #include "platform/windows/display_helper_request_policy.h"
   #include "platform/windows/display_helper_request_helpers.h"
+  #include "platform/windows/display_helper_request_policy.h"
+  #include "platform/windows/display_target_borrow.h"
   #include "platform/windows/misc.h"
   #include "platform/windows/virtual_display.h"
   #include "platform/windows/virtual_display_cleanup.h"
 #elif defined(__linux__)
-  #include "platform/linux/private_display.h"
-  #include "platform/linux/routed_link.h"
-  #include "platform/linux/mangohud_policy.h"
-  #include "src/platform/linux/display_backend.h"
   #include "platform/linux/display_power.h"
+  #include "platform/linux/mangohud_policy.h"
+  #include "platform/linux/private_display.h"
   #include "platform/linux/private_display_resume_policy.h"
+  #include "platform/linux/routed_link.h"
+  #include "src/platform/linux/display_backend.h"
 #endif
 
 #include "process.h"
@@ -122,7 +120,9 @@ namespace nvhttp {
     std::unordered_map<std::string, remote_role_owner_t> remote_role_owners;
 
     std::uint64_t active_session_generation(const proc::active_session_guard_t &session) {
-      if (!session.has_active_app) return 0;
+      if (!session.has_active_app) {
+        return 0;
+      }
       const auto ticks = std::chrono::duration_cast<std::chrono::nanoseconds>(session.launch_started_at.time_since_epoch()).count();
       return ticks > 0 ? static_cast<std::uint64_t>(ticks) : 0;
     }
@@ -153,19 +153,25 @@ namespace nvhttp {
         result.active = !remote_role_owners.empty();
         for (const auto role : {remote_session::role_e::monitor, remote_session::role_e::input}) {
           const auto it = remote_role_owners.find(remote_role_owner_key(uuid, role));
-          if (it == remote_role_owners.end()) continue;
+          if (it == remote_role_owners.end()) {
+            continue;
+          }
           caller_owner = it->second;
           break;
         }
       }
-      if (!caller_owner) return result;
+      if (!caller_owner) {
+        return result;
+      }
       result.owner.role = caller_owner->role;
       if (caller_owner->role == remote_session::role_e::monitor) {
         const auto state = remote_session::monitor_runtime_snapshot(uuid, caller_owner->generation);
         result.owner.retained = state.accepted;
         result.owner.ready = state.ready;
         result.owner.retryable = state.retryable;
-        if (!state.output.empty()) result.owner.output = state.output;
+        if (!state.output.empty()) {
+          result.owner.output = state.output;
+        }
       }
       return result;
     }
@@ -176,8 +182,7 @@ namespace nvhttp {
       return it == remote_role_owners.end() ? std::nullopt : it->second.monitor_profile;
     }
 
-    void remember_remote_owner(std::string_view uuid, remote_session::role_e role, std::uint64_t generation,
-      std::optional<remote_session::monitor_profile_t> monitor_profile = std::nullopt) {
+    void remember_remote_owner(std::string_view uuid, remote_session::role_e role, std::uint64_t generation, std::optional<remote_session::monitor_profile_t> monitor_profile = std::nullopt) {
       std::lock_guard lock {remote_role_owners_mutex};
       remote_role_owners.insert_or_assign(remote_role_owner_key(uuid, role), remote_role_owner_t {role, generation, std::string {uuid}, std::move(monitor_profile)});
     }
@@ -272,7 +277,9 @@ namespace nvhttp {
     {
       std::lock_guard lock {remote_role_owners_mutex};
       for (const auto &[_, owner] : remote_role_owners) {
-        if (owner.role == remote_session::role_e::monitor) monitors.push_back(owner);
+        if (owner.role == remote_session::role_e::monitor) {
+          monitors.push_back(owner);
+        }
       }
     }
     for (const auto &owner : monitors) {
@@ -331,7 +338,9 @@ namespace nvhttp {
 
     void refresh_remote_monitor_baseline(const bool extend_active_stream) {
       const auto devices = display_helper_integration::enumerate_devices(display_device::DeviceEnumerationDetail::Minimal);
-      if (!devices) return;
+      if (!devices) {
+        return;
+      }
       const auto active_stream_output = extend_active_stream ? config::get_active_output_name() : std::string {};
       const bool active_stream_uses_virtual =
         !active_stream_output.empty() && VDISPLAY::is_virtual_display_output(active_stream_output);
@@ -347,7 +356,9 @@ namespace nvhttp {
       const auto active_game = proc::proc.active_session_guard();
       std::vector<remote_display_topology::node_t> baseline;
       for (const auto &device : *devices) {
-        if (device.m_device_id.empty() || device.m_display_name.empty() || !device.m_info) continue;
+        if (device.m_device_id.empty() || device.m_display_name.empty() || !device.m_info) {
+          continue;
+        }
         const bool is_virtual = VDISPLAY::is_virtual_display_output(device.m_device_id);
         if (is_virtual) {
           // A virtual output is a baseline anchor only when another stream is
@@ -355,10 +366,14 @@ namespace nvhttp {
           // Monitor deliberately ignores global virtual-display preferences.
           if (!active_stream_uses_virtual ||
               (!remote_device_id_equals(device.m_device_id, active_stream_output) &&
-               !boost::iequals(device.m_display_name, active_stream_output))) continue;
+               !boost::iequals(device.m_display_name, active_stream_output))) {
+            continue;
+          }
           if (std::any_of(managed_device_ids.begin(), managed_device_ids.end(), [&](const auto &managed_id) {
                 return remote_device_id_equals(managed_id, device.m_device_id);
-              })) continue;
+              })) {
+            continue;
+          }
         } else if (active_stream_uses_virtual) {
           // An existing virtual stream defines the desktop being extended;
           // do not reintroduce physical outputs that it intentionally replaced.
@@ -391,24 +406,34 @@ namespace nvhttp {
     bool apply_remote_monitor_composition(const std::vector<remote_display_topology::node_t> &nodes) {
       display_helper_integration::DisplayTopologyDefinition topology;
       const auto physical = display_helper_integration::capture_physical_topology();
-      if (!physical) return false;
+      if (!physical) {
+        return false;
+      }
       topology.topology = *physical;
 
       auto has_device = [&topology](const std::string &id) {
         return std::any_of(topology.topology.begin(), topology.topology.end(), [&id](const auto &group) {
-          return std::any_of(group.begin(), group.end(), [&id](const auto &candidate) { return remote_device_id_equals(candidate, id); });
+          return std::any_of(group.begin(), group.end(), [&id](const auto &candidate) {
+            return remote_device_id_equals(candidate, id);
+          });
         });
       };
       for (const auto &node : nodes) {
         std::string device_id = node.device_id.empty() ? node.id : node.device_id;
         if (!node.physical && !node.preexisting) {
           const auto resolved = VDISPLAY::resolveActiveVirtualDisplayDeviceIdForStableId(node.id, {}, {}, false);
-          if (!resolved) return false;
+          if (!resolved) {
+            return false;
+          }
           device_id = *resolved;
         }
-        if (!has_device(device_id)) topology.topology.push_back({device_id});
+        if (!has_device(device_id)) {
+          topology.topology.push_back({device_id});
+        }
         topology.monitor_positions.emplace(device_id, display_device::Point {node.x, node.y});
-        if (node.primary) topology.primary_device = device_id;
+        if (node.primary) {
+          topology.primary_device = device_id;
+        }
       }
       return display_helper_integration::apply_remote_composed_topology(topology);
     }
@@ -416,15 +441,23 @@ namespace nvhttp {
     std::optional<remote_display_topology::mode_t> remote_monitor_observed_geometry(const std::string &client_uuid) {
       const auto expected = VDISPLAY::resolveActiveVirtualDisplayDeviceIdForStableId(client_uuid, {}, {}, false);
       const auto devices = display_helper_integration::enumerate_devices(display_device::DeviceEnumerationDetail::Minimal);
-      if (!expected || !devices) return std::nullopt;
+      if (!expected || !devices) {
+        return std::nullopt;
+      }
       std::optional<remote_display_topology::mode_t> result;
       for (const auto &device : *devices) {
-        if (!remote_device_id_equals(device.m_device_id, *expected) || !device.m_info || device.m_display_name.empty()) continue;
-        if (result) return std::nullopt;
+        if (!remote_device_id_equals(device.m_device_id, *expected) || !device.m_info || device.m_display_name.empty()) {
+          continue;
+        }
+        if (result) {
+          return std::nullopt;
+        }
         const auto width = static_cast<int>(device.m_info->m_resolution.m_width);
         const auto height = static_cast<int>(device.m_info->m_resolution.m_height);
         const auto refresh = remote_refresh_hz(device.m_info->m_refresh_rate);
-        if (width <= 0 || height <= 0 || refresh <= 0) return std::nullopt;
+        if (width <= 0 || height <= 0 || refresh <= 0) {
+          return std::nullopt;
+        }
         result = remote_display_topology::mode_t {width, height, refresh, false};
       }
       return result;
@@ -435,12 +468,18 @@ namespace nvhttp {
       const remote_display_topology::mode_t &mode
     ) {
       const auto expected_device = VDISPLAY::resolveActiveVirtualDisplayDeviceIdForStableId(client_uuid, {}, {}, false);
-      if (!expected_device) return std::nullopt;
+      if (!expected_device) {
+        return std::nullopt;
+      }
       const auto devices = display_helper_integration::enumerate_devices(display_device::DeviceEnumerationDetail::Minimal);
-      if (!devices) return std::nullopt;
+      if (!devices) {
+        return std::nullopt;
+      }
       const auto capture_outputs = platf::display_names(platf::mem_type_e::dxgi);
       for (const auto &device : *devices) {
-        if (!remote_device_id_equals(device.m_device_id, *expected_device) || !device.m_info || device.m_display_name.empty()) continue;
+        if (!remote_device_id_equals(device.m_device_id, *expected_device) || !device.m_info || device.m_display_name.empty()) {
+          continue;
+        }
         const auto refresh = remote_refresh_hz(device.m_info->m_refresh_rate);
         if (static_cast<int>(device.m_info->m_resolution.m_width) != mode.width ||
             static_cast<int>(device.m_info->m_resolution.m_height) != mode.height || refresh != mode.refresh_hz) {
@@ -454,7 +493,9 @@ namespace nvhttp {
           // color state. Wait briefly for the exact target to settle.
           for (int attempt = 0; attempt < 30; ++attempt) {
             const auto hdr = platf::dxgi::capture_output_hdr_state(*output);
-            if (hdr && *hdr == mode.hdr) return *output;
+            if (hdr && *hdr == mode.hdr) {
+              return *output;
+            }
             std::this_thread::sleep_for(std::chrono::milliseconds(100));
           }
           return std::nullopt;
@@ -469,16 +510,29 @@ namespace nvhttp {
       platf::windows_borrow::register_exact_target_probe(http::shared_virtual_display_guid_snapshot);
       remote_display_topology::instance().set_runtime_callbacks({
         .create_or_reclaim = [](const std::string &client_uuid, const std::string &client_label, const remote_display_topology::mode_t &mode) {
-          if (!VDISPLAY::ensure_driver_is_ready()) return false;
+          if (!VDISPLAY::ensure_driver_is_ready()) {
+            return false;
+          }
           const auto stable_uuid = VDISPLAY::virtualDisplayUuidFromStableId(client_uuid);
           GUID guid {};
           std::memcpy(&guid, stable_uuid.b8, sizeof(guid));
           return VDISPLAY::createVirtualDisplay(
-            client_uuid.c_str(), client_label.c_str(), nullptr,
-            static_cast<std::uint32_t>(mode.width), static_cast<std::uint32_t>(mode.height),
-            static_cast<std::uint32_t>(mode.refresh_hz * 1000), guid,
-            static_cast<std::uint32_t>(mode.refresh_hz * 1000), false, 1, mode.hdr, false, true, true
-          ).has_value();
+                   client_uuid.c_str(),
+                   client_label.c_str(),
+                   nullptr,
+                   static_cast<std::uint32_t>(mode.width),
+                   static_cast<std::uint32_t>(mode.height),
+                   static_cast<std::uint32_t>(mode.refresh_hz * 1000),
+                   guid,
+                   static_cast<std::uint32_t>(mode.refresh_hz * 1000),
+                   false,
+                   1,
+                   mode.hdr,
+                   false,
+                   true,
+                   true
+          )
+            .has_value();
         },
         .apply_composed_topology = apply_remote_monitor_composition,
         .observe_shared_mode = remote_monitor_observed_geometry,
@@ -499,7 +553,9 @@ namespace nvhttp {
           std::memcpy(&guid, stable_uuid.b8, sizeof(guid));
           return VDISPLAY::removeVirtualDisplay(guid);
         },
-        .client_identity_capacity = [] { return static_cast<std::size_t>(config::video.virtual_display_max_clients); },
+        .client_identity_capacity = [] {
+          return static_cast<std::size_t>(config::video.virtual_display_max_clients);
+        },
         .terminate_owned_display = [](const std::string &client_uuid) {
           const auto stable_uuid = VDISPLAY::virtualDisplayUuidFromStableId(client_uuid);
           GUID guid {};
@@ -545,8 +601,12 @@ namespace nvhttp {
         .transport_lost = [](std::string_view uuid, std::uint64_t generation) {
           remote_display_topology::instance().transport_lost(std::string {uuid}, generation);
         },
-        .unpair = [](std::string_view uuid) { remote_display_topology::instance().unpair_client(std::string {uuid}); },
-        .shutdown = [] { remote_display_topology::instance().shutdown(); },
+        .unpair = [](std::string_view uuid) {
+          remote_display_topology::instance().unpair_client(std::string {uuid});
+        },
+        .shutdown = [] {
+          remote_display_topology::instance().shutdown();
+        },
       });
     }
   }  // namespace
@@ -658,7 +718,8 @@ namespace nvhttp {
       const std::shared_ptr<rtsp_stream::launch_session_t> &launch_session
     ) {
       const auto &owner_uuid = launch_session->normal_vdd_owner_uuid.empty() ?
-                                 launch_session->client_uuid : launch_session->normal_vdd_owner_uuid;
+                                 launch_session->client_uuid :
+                                 launch_session->normal_vdd_owner_uuid;
       const auto mode = launch_session->virtual_display_mode_override.value_or(config::video.virtual_display_mode);
       if (!launch_session->virtual_display || mode == config::video_t::virtual_display_mode_e::shared || launch_session->role != remote_session::role_e::game) {
         return linux_normal_identity_result_e::not_needed;
@@ -754,7 +815,8 @@ namespace nvhttp {
       const std::shared_ptr<rtsp_stream::launch_session_t> &launch_session
     ) {
       const auto &owner_uuid = launch_session->normal_vdd_owner_uuid.empty() ?
-                                 launch_session->client_uuid : launch_session->normal_vdd_owner_uuid;
+                                 launch_session->client_uuid :
+                                 launch_session->normal_vdd_owner_uuid;
       if (!launch_session->normal_vdd_identity_newly_reserved) {
         return;
       }
@@ -824,7 +886,6 @@ namespace nvhttp {
     }
   }  // namespace
 #endif
-
 
   using https_server_t = SunshineHTTPSServer;
   using http_server_t = SimpleWeb::Server<SimpleWeb::HTTP>;
@@ -1049,7 +1110,9 @@ namespace nvhttp {
 
     void cleanup_virtual_display_if_idle_locked() {
       host_stream_control::activity_guard_t activity;
-      if (!activity) return;
+      if (!activity) {
+        return;
+      }
       try {
         remote_display_topology::instance().release_drained_normal_game_identities();
         reconcile_remote_monitor_owners();
@@ -1081,7 +1144,9 @@ namespace nvhttp {
 
     void cleanup_virtual_display_if_idle() {
       host_stream_control::activity_guard_t activity;
-      if (!activity) return;
+      if (!activity) {
+        return;
+      }
       // Serialize the final owner check through cleanup and exclude a
       // concurrent RTSP or WebRTC start. Callers already holding the lifecycle
       // gate must use cleanup_virtual_display_if_idle_locked().
@@ -1193,10 +1258,10 @@ namespace nvhttp {
                                     launch_session.framegen_refresh_millihz &&
                                     *launch_session.framegen_refresh_millihz > 0;
       recovery_params.base_fps_millihz = fixed_vd_refresh ?
-                                              *launch_session.framegen_refresh_millihz :
-                                            launch_session.client_display_refresh_millihz > 0 ?
-                                              launch_session.client_display_refresh_millihz :
-                                            framegen::normalize_refresh_millihz(launch_session.fps);
+                                           *launch_session.framegen_refresh_millihz :
+                                         launch_session.client_display_refresh_millihz > 0 ?
+                                           launch_session.client_display_refresh_millihz :
+                                           framegen::normalize_refresh_millihz(launch_session.fps);
       recovery_params.fps = rtsp_stream::effective_display_refresh_millihz(launch_session);
       if (recovery_params.fps == 0) {
         recovery_params.fps = 60000u;
@@ -1234,117 +1299,118 @@ namespace nvhttp {
         return !VDISPLAY::is_virtual_display_guid_tracked(recovery_guid);
       };
       recovery_params.on_recovery_success = [recovery_session = std::move(recovery_session), include_request_detail_log_fields](const VDISPLAY::VirtualDisplayCreationResult &result, std::stop_token stop_token) -> std::function<void()> {
-          const auto cancelled = [&] {
-            return stop_token.stop_requested();
-          };
-          std::optional<config::runtime_output_override_lease_t> recovery_output_override_lease;
-          auto clear_recovery_output_override = util::fail_guard([&] {
-            if (recovery_output_override_lease) {
-              (void) config::clear_runtime_output_name_override_if_lease(*recovery_output_override_lease);
+        const auto cancelled = [&] {
+          return stop_token.stop_requested();
+        };
+        std::optional<config::runtime_output_override_lease_t> recovery_output_override_lease;
+        auto clear_recovery_output_override = util::fail_guard([&] {
+          if (recovery_output_override_lease) {
+            (void) config::clear_runtime_output_name_override_if_lease(*recovery_output_override_lease);
+          }
+        });
+        const auto wait_or_cancel = [&](std::chrono::milliseconds delay) {
+          const auto deadline = std::chrono::steady_clock::now() + delay;
+          while (!cancelled()) {
+            const auto now = std::chrono::steady_clock::now();
+            if (now >= deadline) {
+              return false;
             }
-          });
-          const auto wait_or_cancel = [&](std::chrono::milliseconds delay) {
-            const auto deadline = std::chrono::steady_clock::now() + delay;
-            while (!cancelled()) {
-              const auto now = std::chrono::steady_clock::now();
-              if (now >= deadline) {
-                return false;
-              }
-              const auto remaining = std::chrono::duration_cast<std::chrono::milliseconds>(deadline - now);
-              std::this_thread::sleep_for(std::min(std::max(remaining, std::chrono::milliseconds(1)), std::chrono::milliseconds(50)));
-            }
-            return true;
-          };
+            const auto remaining = std::chrono::duration_cast<std::chrono::milliseconds>(deadline - now);
+            std::this_thread::sleep_for(std::min(std::max(remaining, std::chrono::milliseconds(1)), std::chrono::milliseconds(50)));
+          }
+          return true;
+        };
 
+        if (cancelled()) {
+          return {};
+        }
+        if (result.device_id && !result.device_id->empty()) {
+          recovery_session->virtual_display_device_id = *result.device_id;
           if (cancelled()) {
             return {};
           }
-          if (result.device_id && !result.device_id->empty()) {
-            recovery_session->virtual_display_device_id = *result.device_id;
+          recovery_output_override_lease = config::set_runtime_output_name_override_with_lease(
+            recovery_session->virtual_display_device_id
+          );
+        }
+        if (cancelled()) {
+          return {};
+        }
+        recovery_session->virtual_display_ready_since = result.ready_since;
+        recovery_session->virtual_display_hdr_enabled = result.hdr_enabled;
+        if (recovery_session->virtual_display) {
+          constexpr int kMaxApplyAttempts = 5;
+          bool applied = false;
+
+          for (int attempt = 1; attempt <= kMaxApplyAttempts; ++attempt) {
             if (cancelled()) {
               return {};
             }
-            recovery_output_override_lease = config::set_runtime_output_name_override_with_lease(
-              recovery_session->virtual_display_device_id
+            (void) display_helper_integration::disarm_pending_restore(cancelled);
+            if (cancelled()) {
+              return {};
+            }
+
+            auto request = display_helper_integration::helpers::build_request_from_session(
+              config::video,
+              *recovery_session,
+              include_request_detail_log_fields
             );
-          }
-          if (cancelled()) {
-            return {};
-          }
-          recovery_session->virtual_display_ready_since = result.ready_since;
-          recovery_session->virtual_display_hdr_enabled = result.hdr_enabled;
-          if (recovery_session->virtual_display) {
-            constexpr int kMaxApplyAttempts = 5;
-            bool applied = false;
-
-            for (int attempt = 1; attempt <= kMaxApplyAttempts; ++attempt) {
-              if (cancelled()) {
-                return {};
-              }
-              (void) display_helper_integration::disarm_pending_restore(cancelled);
-              if (cancelled()) {
-                return {};
-              }
-
-              auto request = display_helper_integration::helpers::build_request_from_session(
-                config::video,
-                *recovery_session,
-                include_request_detail_log_fields
-              );
-              if (!request) {
-                BOOST_LOG(warning) << "Virtual display recovery: failed to rebuild display helper request after recreation (attempt "
-                                   << attempt << "/" << kMaxApplyAttempts << ").";
-                if (wait_or_cancel(std::chrono::milliseconds(250 + (attempt - 1) * 250))) {
-                  return {};
-                }
-                continue;
-              }
-
-              if (cancelled()) {
-                return {};
-              }
-              // This recovery worker is torn down with the session, so it
-              // keeps the short shutdown-class helper IPC timeouts.
-              if (display_helper_integration::apply(
-                    *request,
-                    nullptr,
-                    cancelled,
-                    display_helper_integration::ApplyRetryPolicy::Full,
-                    {},
-                    true)) {
-                BOOST_LOG(info) << "Virtual display recovery: re-applied session display configuration (including exclusivity) after recreation.";
-                applied = true;
-                break;
-              }
-              if (cancelled()) {
-                return {};
-              }
-
-              BOOST_LOG(warning) << "Virtual display recovery: display helper apply failed after recreation (attempt "
+            if (!request) {
+              BOOST_LOG(warning) << "Virtual display recovery: failed to rebuild display helper request after recreation (attempt "
                                  << attempt << "/" << kMaxApplyAttempts << ").";
               if (wait_or_cancel(std::chrono::milliseconds(250 + (attempt - 1) * 250))) {
                 return {};
               }
+              continue;
             }
 
-            if (!cancelled() && mail::man) {
-              mail::man->event<int>(mail::switch_display)->raise(-1);
+            if (cancelled()) {
+              return {};
+            }
+            // This recovery worker is torn down with the session, so it
+            // keeps the short shutdown-class helper IPC timeouts.
+            if (display_helper_integration::apply(
+                  *request,
+                  nullptr,
+                  cancelled,
+                  display_helper_integration::ApplyRetryPolicy::Full,
+                  {},
+                  true
+                )) {
+              BOOST_LOG(info) << "Virtual display recovery: re-applied session display configuration (including exclusivity) after recreation.";
+              applied = true;
+              break;
             }
             if (cancelled()) {
               return {};
             }
-            BOOST_LOG(info) << "Virtual display recovery: requested capture reinit to pick up recreated display"
-                            << (applied ? "." : " (apply did not succeed).");
+
+            BOOST_LOG(warning) << "Virtual display recovery: display helper apply failed after recreation (attempt "
+                               << attempt << "/" << kMaxApplyAttempts << ").";
+            if (wait_or_cancel(std::chrono::milliseconds(250 + (attempt - 1) * 250))) {
+              return {};
+            }
           }
-          std::function<void()> rollback_output_override;
-          if (recovery_output_override_lease) {
-            const auto lease = *recovery_output_override_lease;
-            rollback_output_override = [lease] {
-              (void) config::clear_runtime_output_name_override_if_lease(lease);
-            };
+
+          if (!cancelled() && mail::man) {
+            mail::man->event<int>(mail::switch_display)->raise(-1);
           }
-          clear_recovery_output_override.disable();
-          return rollback_output_override;
+          if (cancelled()) {
+            return {};
+          }
+          BOOST_LOG(info) << "Virtual display recovery: requested capture reinit to pick up recreated display"
+                          << (applied ? "." : " (apply did not succeed).");
+        }
+        std::function<void()> rollback_output_override;
+        if (recovery_output_override_lease) {
+          const auto lease = *recovery_output_override_lease;
+          rollback_output_override = [lease] {
+            (void) config::clear_runtime_output_name_override_if_lease(lease);
+          };
+        }
+        clear_recovery_output_override.disable();
+        return rollback_output_override;
       };
 
       VDISPLAY::schedule_virtual_display_recovery_monitor(recovery_params);
@@ -1393,11 +1459,7 @@ namespace nvhttp {
       recovery_params.device_id = device_id;
       recovery_params.confirmed_active_at_schedule = true;
 
-      rearm->stage(reuse_path, [
-        recovery_session = std::move(recovery_session),
-        recovery_params = std::move(recovery_params),
-        include_request_detail_log_fields
-      ]() mutable {
+      rearm->stage(reuse_path, [recovery_session = std::move(recovery_session), recovery_params = std::move(recovery_params), include_request_detail_log_fields]() mutable {
         schedule_rtsp_virtual_display_recovery_monitor(
           std::move(recovery_session),
           std::move(recovery_params),
@@ -1483,16 +1545,17 @@ namespace nvhttp {
       const bool launch_requests_physical = launch_session->client_virtual_display_override &&
                                             !*launch_session->client_virtual_display_override;
       bool request_virtual_display = proc::display_policy::resolve_virtual_display_request(
-        (config_requests_virtual && !launch_requests_physical) ||
-          launch_session->virtual_display || session_requests_virtual || forced_sudavda_virtual_display,
-        app_display_override
-      ) || client_requests_virtual;
+                                       (config_requests_virtual && !launch_requests_physical) ||
+                                         launch_session->virtual_display || session_requests_virtual || forced_sudavda_virtual_display,
+                                       app_display_override
+                                     ) ||
+                                     client_requests_virtual;
       const auto requested_virtual_display_mode =
         launch_session->virtual_display_mode_override.value_or(config::video.virtual_display_mode);
       const bool shared_virtual_display_mode =
         requested_virtual_display_mode == config::video_t::virtual_display_mode_e::shared;
       auto shared_virtual_display_uuid = VDISPLAY::persistentVirtualDisplayUuid();
-      const auto shared_guid_snapshot=http::shared_virtual_display_guid_snapshot();
+      const auto shared_guid_snapshot = http::shared_virtual_display_guid_snapshot();
       if (shared_virtual_display_mode && !shared_guid_snapshot.empty()) {
         try {
           shared_virtual_display_uuid =
@@ -1564,9 +1627,17 @@ namespace nvhttp {
       // full-catalog sessions keep the old path through the inspection helper.
       if (request_virtual_display && no_active_sessions) {
         const auto desired = make_rtsp_virtual_display_recovery_params(
-          *launch_session, virtual_display_stable_guid, virtual_display_stable_id, launch_session->client_name);
+          *launch_session,
+          virtual_display_stable_guid,
+          virtual_display_stable_id,
+          launch_session->client_name
+        );
         const auto matches = VDISPLAY::virtualDisplayCatalogMatches(
-          virtual_display_stable_guid, desired.width, desired.height, launch_session->requested_resolution_only);
+          virtual_display_stable_guid,
+          desired.width,
+          desired.height,
+          launch_session->requested_resolution_only
+        );
         if (!matches) {
           launch_session->virtual_display_catalog_error = "Unable to verify the retained virtual display catalog; the existing target was preserved.";
           return;
@@ -1575,11 +1646,17 @@ namespace nvhttp {
           launch_session->virtual_display_catalog_error = "The retained Sunshine display still belongs to the bundled provider; select that provider before resuming. The target was preserved.";
           return;
         }
-        if (!*matches || launch_session->requested_resolution_only) allow_display_changes = true;
+        if (!*matches || launch_session->requested_resolution_only) {
+          allow_display_changes = true;
+        }
       }
       auto reserve_normal_vdd_identity = [&]() {
-        if (shared_virtual_display_mode || launch_session->role != remote_session::role_e::game) return true;
-        if (launch_session->normal_vdd_identity_token != 0) return true;
+        if (shared_virtual_display_mode || launch_session->role != remote_session::role_e::game) {
+          return true;
+        }
+        if (launch_session->normal_vdd_identity_token != 0) {
+          return true;
+        }
         const remote_display_topology::mode_t mode {
           .width = launch_session->width,
           .height = launch_session->height,
@@ -1631,7 +1708,9 @@ namespace nvhttp {
         launch_session->virtual_display_recreated_on_demand = false;
         launch_session->virtual_display_needs_resume_apply = false;
         if (request_virtual_display) {
-          if (!reserve_normal_vdd_identity()) return;
+          if (!reserve_normal_vdd_identity()) {
+            return;
+          }
           const auto existing_device =
             VDISPLAY::resolveActiveVirtualDisplayDeviceIdForStableId(
               virtual_display_stable_id,
@@ -1680,7 +1759,9 @@ namespace nvhttp {
 
       if (!allow_display_changes) {
         if (request_virtual_display) {
-          if (!reserve_normal_vdd_identity()) return;
+          if (!reserve_normal_vdd_identity()) {
+            return;
+          }
           if (auto existing_device =
                 VDISPLAY::resolveActiveVirtualDisplayDeviceIdForStableId(
                   virtual_display_stable_id,
@@ -1757,11 +1838,11 @@ namespace nvhttp {
       if (no_active_sessions) {
         if (!display_helper_integration::snapshot_current_display_state(
               display_startup_cancelled,
-              display_startup_deadline)) {
+              display_startup_deadline
+            )) {
           BOOST_LOG(warning) << "Display helper snapshot before session start was not accepted.";
         }
       }
-
 
       if (app_output_override) {
         config::set_runtime_output_name_override(*app_output_override);
@@ -1835,9 +1916,7 @@ namespace nvhttp {
                                 << "' is present but inactive; display preparation policy does not activate it.";
               }
             } else {
-              BOOST_LOG(info) << (preserve_requested_output ?
-                "Display helper: inactive output activation will be attempted." :
-                "Display helper: inactive output will be left unchanged by policy.");
+              BOOST_LOG(info) << (preserve_requested_output ? "Display helper: inactive output activation will be attempted." : "Display helper: inactive output will be left unchanged by policy.");
             }
           }
         }
@@ -1852,7 +1931,9 @@ namespace nvhttp {
             return;
           }
 
-          if (!reserve_normal_vdd_identity()) return;
+          if (!reserve_normal_vdd_identity()) {
+            return;
+          }
 
           const auto intended_adapter = platf::resolve_preferred_render_adapter(
             config::video.adapter_name,
@@ -1887,7 +1968,7 @@ namespace nvhttp {
           };
 
           auto ensure_shared_guid = [&]() -> uuid_util::uuid_t {
-            const auto persisted=http::shared_virtual_display_guid_snapshot();
+            const auto persisted = http::shared_virtual_display_guid_snapshot();
             if (!persisted.empty()) {
               if (auto parsed = parse_uuid(persisted)) {
                 return *parsed;
@@ -1967,7 +2048,6 @@ namespace nvhttp {
             launch_session->virtual_display_topology_snapshot.reset();
           }
 
-
           // Capture physical monitor refresh rates before VD creation so they can be
           // restored after the virtual display is configured (VD creation at (0,0) can
           // cause Windows to reset other monitors' refresh rates).
@@ -1983,7 +2063,6 @@ namespace nvhttp {
               } else if (const auto *dbl = std::get_if<double>(&device.m_info->m_refresh_rate)) {
                 auto num = static_cast<unsigned int>(std::round(*dbl * 1000));
                 rates[device.m_device_id] = {num, 1000u};
-
               }
             }
             if (!rates.empty()) {
@@ -2152,14 +2231,16 @@ namespace nvhttp {
         }
       }
     }
-    }  // namespace
+  }  // namespace
 #endif
 
 #ifdef __linux__
   namespace {
     void cleanup_virtual_display_if_idle_locked() {
       host_stream_control::activity_guard_t activity;
-      if (!activity) return;
+      if (!activity) {
+        return;
+      }
       try {
         remote_display_topology::instance().release_drained_normal_game_identities();
         reconcile_remote_monitor_owners();
@@ -2184,7 +2265,9 @@ namespace nvhttp {
 
     void cleanup_virtual_display_if_idle() {
       host_stream_control::activity_guard_t activity;
-      if (!activity) return;
+      if (!activity) {
+        return;
+      }
       std::unique_lock<std::mutex> lifecycle_lock(stream_lifecycle_mutex());
       cleanup_virtual_display_if_idle_locked();
     }
@@ -2238,123 +2321,116 @@ namespace nvhttp {
     };
   }
 
-    // uniqueID, session
-    std::unordered_map<std::string, pair_session_t> map_id_sess;
-    std::mutex pairing_sessions_mutex;
-    constexpr auto pairing_session_expiry = std::chrono::minutes(10);
-    client_t client_root;
-    std::mutex client_mutex;
-    // Serialize layout writes with pairing removal through coordinator updates.
-    std::mutex display_layout_mutex;
-    std::atomic_bool authorization_state_ready {false};
-    std::atomic<uint32_t> session_id_counter;
+  // uniqueID, session
+  std::unordered_map<std::string, pair_session_t> map_id_sess;
+  std::mutex pairing_sessions_mutex;
+  constexpr auto pairing_session_expiry = std::chrono::minutes(10);
+  client_t client_root;
+  std::mutex client_mutex;
+  // Serialize layout writes with pairing removal through coordinator updates.
+  std::mutex display_layout_mutex;
+  std::atomic_bool authorization_state_ready {false};
+  std::atomic<uint32_t> session_id_counter;
 
+  using resp_https_t = std::shared_ptr<typename SimpleWeb::ServerBase<SunshineHTTPS>::Response>;
+  using req_https_t = std::shared_ptr<typename SimpleWeb::ServerBase<SunshineHTTPS>::Request>;
+  using resp_http_t = std::shared_ptr<typename SimpleWeb::ServerBase<SimpleWeb::HTTP>::Response>;
+  using req_http_t = std::shared_ptr<typename SimpleWeb::ServerBase<SimpleWeb::HTTP>::Request>;
 
-    using resp_https_t = std::shared_ptr<typename SimpleWeb::ServerBase<SunshineHTTPS>::Response>;
-    using req_https_t = std::shared_ptr<typename SimpleWeb::ServerBase<SunshineHTTPS>::Request>;
-    using resp_http_t = std::shared_ptr<typename SimpleWeb::ServerBase<SimpleWeb::HTTP>::Response>;
-    using req_http_t = std::shared_ptr<typename SimpleWeb::ServerBase<SimpleWeb::HTTP>::Request>;
+  enum class op_e {
+    ADD,  ///< Add certificate
+    REMOVE  ///< Remove certificate
+  };
 
-    enum class op_e {
-      ADD,  ///< Add certificate
-      REMOVE  ///< Remove certificate
-    };
-
-    client_t client_root_snapshot() {
-      std::lock_guard<std::mutex> lock(client_mutex);
-      client_t snapshot;
-      snapshot.named_devices.reserve(client_root.named_devices.size());
-      for (const auto &named_cert : client_root.named_devices) {
-        if (named_cert) {
-          snapshot.named_devices.emplace_back(std::make_shared<crypto::named_cert_t>(*named_cert));
-        }
+  client_t client_root_snapshot() {
+    std::lock_guard<std::mutex> lock(client_mutex);
+    client_t snapshot;
+    snapshot.named_devices.reserve(client_root.named_devices.size());
+    for (const auto &named_cert : client_root.named_devices) {
+      if (named_cert) {
+        snapshot.named_devices.emplace_back(std::make_shared<crypto::named_cert_t>(*named_cert));
       }
-      snapshot.remote_display_layout_json = client_root.remote_display_layout_json;
-      return snapshot;
     }
+    snapshot.remote_display_layout_json = client_root.remote_display_layout_json;
+    return snapshot;
+  }
 
-    std::string get_arg(const args_t &args, const char *name, const char *default_value) {
-      auto it = args.find(name);
-      if (it == std::end(args)) {
-        if (default_value != nullptr) {
-          return std::string(default_value);
-        }
-
-
-        throw std::out_of_range(name);
+  std::string get_arg(const args_t &args, const char *name, const char *default_value) {
+    auto it = args.find(name);
+    if (it == std::end(args)) {
+      if (default_value != nullptr) {
+        return std::string(default_value);
       }
-      return it->second;
+
+      throw std::out_of_range(name);
     }
+    return it->second;
+  }
 
+  // Helper function to extract command entries from a JSON object.
+  cmd_list_t extract_command_entries(const nlohmann::json &j, const std::string &key) {
+    cmd_list_t commands;
 
-    // Helper function to extract command entries from a JSON object.
-    cmd_list_t extract_command_entries(const nlohmann::json &j, const std::string &key) {
-      cmd_list_t commands;
-
-
-      if (j.contains(key)) {
-        try {
-          for (const auto &item : j.at(key)) {
-            try {
-              std::string cmd = item.at("cmd").get<std::string>();
-              bool elevated = util::get_non_string_json_value<bool>(item, "elevated", false);
-              commands.push_back({cmd, elevated});
-            } catch (const std::exception &e) {
-              BOOST_LOG(warning) << "Error parsing command entry: " << e.what();
-            }
+    if (j.contains(key)) {
+      try {
+        for (const auto &item : j.at(key)) {
+          try {
+            std::string cmd = item.at("cmd").get<std::string>();
+            bool elevated = util::get_non_string_json_value<bool>(item, "elevated", false);
+            commands.push_back({cmd, elevated});
+          } catch (const std::exception &e) {
+            BOOST_LOG(warning) << "Error parsing command entry: " << e.what();
           }
-        } catch (const std::exception &e) {
-          BOOST_LOG(warning) << "Error retrieving key \"" << key << "\": " << e.what();
         }
-      } else {
-        BOOST_LOG(debug) << "Key \"" << key << "\" not found in the JSON.";
-
+      } catch (const std::exception &e) {
+        BOOST_LOG(warning) << "Error retrieving key \"" << key << "\": " << e.what();
       }
-
-      return commands;
+    } else {
+      BOOST_LOG(debug) << "Key \"" << key << "\" not found in the JSON.";
     }
 
+    return commands;
+  }
 
-    std::optional<config::video_t::virtual_display_mode_e> parse_virtual_display_mode_override(const std::string &value) {
-      if (value.empty()) {
-        return std::nullopt;
-      }
-      const auto normalized = boost::algorithm::to_lower_copy(value);
-      if (normalized == "disabled") {
-        return config::video_t::virtual_display_mode_e::disabled;
-      }
-      if (normalized == "per_client") {
-        return config::video_t::virtual_display_mode_e::per_client;
-      }
-      if (normalized == "shared") {
-        return config::video_t::virtual_display_mode_e::shared;
-      }
+  std::optional<config::video_t::virtual_display_mode_e> parse_virtual_display_mode_override(const std::string &value) {
+    if (value.empty()) {
       return std::nullopt;
     }
+    const auto normalized = boost::algorithm::to_lower_copy(value);
+    if (normalized == "disabled") {
+      return config::video_t::virtual_display_mode_e::disabled;
+    }
+    if (normalized == "per_client") {
+      return config::video_t::virtual_display_mode_e::per_client;
+    }
+    if (normalized == "shared") {
+      return config::video_t::virtual_display_mode_e::shared;
+    }
+    return std::nullopt;
+  }
 
-
-    std::optional<config::video_t::virtual_display_layout_e> parse_virtual_display_layout_override(const std::string &value) {
-      if (value.empty()) {
-        return std::nullopt;
-      }
-      const auto normalized = boost::algorithm::to_lower_copy(value);
-      if (normalized == "exclusive") {
-        return config::video_t::virtual_display_layout_e::exclusive;
-      }
-      if (normalized == "extended") {
-        return config::video_t::virtual_display_layout_e::extended;
-      }
-      if (normalized == "extended_primary") {
-        return config::video_t::virtual_display_layout_e::extended_primary;
-      }
-      if (normalized == "extended_isolated") {
-        return config::video_t::virtual_display_layout_e::extended_isolated;
-      }
-      if (normalized == "extended_primary_isolated") {
-        return config::video_t::virtual_display_layout_e::extended_primary_isolated;
-      }
+  std::optional<config::video_t::virtual_display_layout_e> parse_virtual_display_layout_override(const std::string &value) {
+    if (value.empty()) {
       return std::nullopt;
     }
+    const auto normalized = boost::algorithm::to_lower_copy(value);
+    if (normalized == "exclusive") {
+      return config::video_t::virtual_display_layout_e::exclusive;
+    }
+    if (normalized == "extended") {
+      return config::video_t::virtual_display_layout_e::extended;
+    }
+    if (normalized == "extended_primary") {
+      return config::video_t::virtual_display_layout_e::extended_primary;
+    }
+    if (normalized == "extended_isolated") {
+      return config::video_t::virtual_display_layout_e::extended_isolated;
+    }
+    if (normalized == "extended_primary_isolated") {
+      return config::video_t::virtual_display_layout_e::extended_primary_isolated;
+    }
+    return std::nullopt;
+  }
 
   using tls_identity::exact_certificate_identity;
 
@@ -2368,429 +2444,468 @@ namespace nvhttp {
     if (!views) {
       certificate_identities.clear();
       records.clear();
-      if (parsed_certificates) parsed_certificates->clear();
+      if (parsed_certificates) {
+        parsed_certificates->clear();
+      }
       return false;
     }
     return tls_identity::build_paired_client_records(
-      *views, certificate_identities, records, parsed_certificates);
+      *views,
+      certificate_identities,
+      records,
+      parsed_certificates
+    );
   }
 
-    bool primary_bootstrap(statefile::json_load_result_e status, const nlohmann::json &snapshot) {
-      if (status == statefile::json_load_result_e::missing) return true;
-      if (status != statefile::json_load_result_e::loaded || !snapshot.is_object() ||
-          (snapshot.contains("root") && !snapshot["root"].is_object())) return false;
-      pt::ptree tree;
-      std::istringstream input(snapshot.dump());
-      pt::read_json(input, tree);
-      return statefile::policy::valid_primary_state(tree, true) && !statefile::policy::valid_primary_state(tree, false);
-    }
-
-    bool save_state_snapshot_locked(const client_t &client, bool allow_missing_state = false) {
-      if (!authorization_state_ready.load(std::memory_order_acquire)) return false;
-      const auto &vibeshine_path = statefile::vibeshine_state_path();
-      const bool share_state_file = statefile::share_state_file();
-
-      nlohmann::json root;
-      // This selector is authoritative. A refusal must never be bypassed by
-      // independently choosing an older paired backup over changed credentials.
-      const auto primary = statefile::load_primary_state(root);
-      if (primary != statefile::json_load_result_e::loaded &&
-          !(allow_missing_state && primary == statefile::json_load_result_e::missing)) {
-        BOOST_LOG(error) << "Refusing to replace unavailable Vibepollo pairing state.";
-        return false;
-      }
-
-      root["root"]["uniqueid"] = http::unique_id;
-      root["root"]["remote_display_layout"] = client.remote_display_layout_json;
-      const auto notifications = update::notification::snapshot(update::state);
-      if (share_state_file) {
-        update::notification::write_root(root["root"], notifications);
-      }
-
-      nlohmann::json named_cert_nodes = nlohmann::json::array();
-
-      std::unordered_set<std::string> unique_certs;
-      std::unordered_map<std::string, int> name_counts;
-
-      for (auto &named_cert_p : client.named_devices) {
-        if (unique_certs.insert(named_cert_p->cert).second) {
-          nlohmann::json named_cert_node = nlohmann::json::object();
-          std::string base_name = named_cert_p->name;
-          size_t pos = base_name.find(" (");
-          if (pos != std::string::npos) {
-            base_name = base_name.substr(0, pos);
-          }
-          int count = name_counts[base_name]++;
-          std::string final_name = base_name;
-          if (count > 0) {
-            final_name += " (" + std::to_string(count + 1) + ")";
-          }
-          named_cert_node["name"] = final_name;
-          named_cert_node["cert"] = named_cert_p->cert;
-          named_cert_node["uuid"] = named_cert_p->uuid;
-          named_cert_node["display_mode"] = named_cert_p->display_mode;
-          if (!named_cert_p->virtual_display_mode_override.empty()) {
-            named_cert_node["virtual_display_mode"] = named_cert_p->virtual_display_mode_override;
-          }
-          if (!named_cert_p->virtual_display_layout_override.empty()) {
-            named_cert_node["virtual_display_layout"] = named_cert_p->virtual_display_layout_override;
-          }
-          if (!named_cert_p->hdr_profile.empty()) {
-            named_cert_node["hdr_profile"] = named_cert_p->hdr_profile;
-          }
-          if (!named_cert_p->output_name_override.empty()) {
-            named_cert_node["output_name_override"] = named_cert_p->output_name_override;
-          }
-          named_cert_node["perm"] = static_cast<uint32_t>(named_cert_p->perm);
-          named_cert_node["enabled"] = named_cert_p->enabled;
-          named_cert_node["enable_legacy_ordering"] = named_cert_p->enable_legacy_ordering;
-          named_cert_node["allow_client_commands"] = named_cert_p->allow_client_commands;
-          named_cert_node["allow_sleep"] = named_cert_p->allow_sleep;
-          named_cert_node["always_use_virtual_display"] = named_cert_p->always_use_virtual_display;
-          named_cert_node["requested_resolution_only"] = named_cert_p->requested_resolution_only;
-          if (named_cert_p->prefer_10bit_sdr) {
-            named_cert_node["prefer_10bit_sdr"] = true;
-          }
-          if (named_cert_p->last_seen.has_value()) {
-            named_cert_node["last_seen"] = *named_cert_p->last_seen;
-          }
-          if (!named_cert_p->config_overrides.empty()) {
-            named_cert_node["config_overrides"] = named_cert_p->config_overrides;
-          }
-
-          if (!named_cert_p->do_cmds.empty()) {
-            nlohmann::json do_cmds_node = nlohmann::json::array();
-            for (const auto &cmd : named_cert_p->do_cmds) {
-              do_cmds_node.push_back(crypto::command_entry_t::serialize(cmd));
-            }
-            named_cert_node["do"] = do_cmds_node;
-          }
-
-          if (!named_cert_p->undo_cmds.empty()) {
-            nlohmann::json undo_cmds_node = nlohmann::json::array();
-            for (const auto &cmd : named_cert_p->undo_cmds) {
-              undo_cmds_node.push_back(crypto::command_entry_t::serialize(cmd));
-            }
-            named_cert_node["undo"] = undo_cmds_node;
-          }
-
-          named_cert_nodes.push_back(named_cert_node);
-        }
-      }
-
-      root["root"]["named_devices"] = named_cert_nodes;
-      root["root"].erase("devices");  // Legacy certificates now have canonical records.
-
-      try {
-        if (!state_policy::normalize_snapshot(root)) return false;
-        statefile::write_sunshine_state_atomic(root);
-      } catch (const std::exception &e) {
-        BOOST_LOG(error) << "Couldn't write Vibepollo pairing state: " << e.what();
-        return false;
-      }
-
-      if (!share_state_file) {
-        auto ensure_root = [](pt::ptree &tree) -> pt::ptree & {
-          auto it = tree.find("root");
-          if (it == tree.not_found()) {
-            auto inserted = tree.insert(tree.end(), std::make_pair(std::string("root"), pt::ptree {}));
-            return inserted->second;
-          }
-          return it->second;
-        };
-
-        pt::ptree vibeshine_tree;
-        if (!statefile::load_json_for_update(vibeshine_path, vibeshine_tree)) return true;
-
-        auto &vibe_root = ensure_root(vibeshine_tree);
-        update::notification::write_root(vibe_root, notifications);
-
-#ifdef _WIN32
-        const auto persisted_shared_guid=http::shared_virtual_display_guid_snapshot();
-        if (!persisted_shared_guid.empty()) {
-          vibe_root.put("shared_virtual_display_guid", persisted_shared_guid);
-        }
-#endif
-
-        try {
-          statefile::write_json_atomic(vibeshine_path, vibeshine_tree);
-        } catch (const std::exception &e) {
-          BOOST_LOG(error) << "Couldn't write "sv << vibeshine_path << ": "sv << e.what();
-        }
-      }
+  bool primary_bootstrap(statefile::json_load_result_e status, const nlohmann::json &snapshot) {
+    if (status == statefile::json_load_result_e::missing) {
       return true;
     }
+    if (status != statefile::json_load_result_e::loaded || !snapshot.is_object() ||
+        (snapshot.contains("root") && !snapshot["root"].is_object())) {
+      return false;
+    }
+    pt::ptree tree;
+    std::istringstream input(snapshot.dump());
+    pt::read_json(input, tree);
+    return statefile::policy::valid_primary_state(tree, true) && !statefile::policy::valid_primary_state(tree, false);
+  }
 
-    bool save_state() {
-      if (config::sunshine.flags[config::flag::FRESH_STATE]) return true;
-      statefile::migrate_recent_state_keys();
-      // Match load_state lock order and snapshot only after gaining the state lock.
-      std::lock_guard<std::mutex> state_lock(statefile::state_mutex());
-      return save_state_snapshot_locked(client_root_snapshot());
+  bool save_state_snapshot_locked(const client_t &client, bool allow_missing_state = false) {
+    if (!authorization_state_ready.load(std::memory_order_acquire)) {
+      return false;
+    }
+    const auto &vibeshine_path = statefile::vibeshine_state_path();
+    const bool share_state_file = statefile::share_state_file();
+
+    nlohmann::json root;
+    // This selector is authoritative. A refusal must never be bypassed by
+    // independently choosing an older paired backup over changed credentials.
+    const auto primary = statefile::load_primary_state(root);
+    if (primary != statefile::json_load_result_e::loaded &&
+        !(allow_missing_state && primary == statefile::json_load_result_e::missing)) {
+      BOOST_LOG(error) << "Refusing to replace unavailable Vibepollo pairing state.";
+      return false;
     }
 
-    bool load_state() {
-      statefile::migrate_recent_state_keys();
-      const auto &vibeshine_path = statefile::vibeshine_state_path();
-      const bool share_state_file = statefile::share_state_file();
-      std::lock_guard layout_lock(display_layout_mutex);
-      std::lock_guard<std::mutex> state_lock(statefile::state_mutex());
-      struct parsed_state_t {
-        client_t client;
-        nlohmann::json layout;
-        std::vector<statefile::policy::collapsed_pairing_record_t> collapsed;
-      };
-      const auto parse_state = [](nlohmann::json &tree) -> std::optional<parsed_state_t> {
-        try {
-          // Named records retain their UUID, permission mask and client commands;
-          // a matching legacy alias must never create another authorized client.
-          std::vector<statefile::policy::collapsed_pairing_record_t> collapsed;
-          if (!state_policy::normalize_snapshot(tree, [](const std::string &pem) {
-                return exact_certificate_identity(crypto::x509(pem));
-              }, false, &collapsed)) {
-            BOOST_LOG(error) << "Vibepollo pairing state contains invalid client certificates.";
-            return std::nullopt;
-          }
-          const auto &root = tree["root"];
-          client_t client;
-          client.remote_display_layout_json = root.value("remote_display_layout", client.remote_display_layout_json);
+    root["root"]["uniqueid"] = http::unique_id;
+    root["root"]["remote_display_layout"] = client.remote_display_layout_json;
+    const auto notifications = update::notification::snapshot(update::state);
+    if (share_state_file) {
+      update::notification::write_root(root["root"], notifications);
+    }
 
-          if (root.contains("devices")) {
-            for (auto &device_node : root["devices"]) {
-              if (device_node.contains("certs")) {
-                for (auto &el : device_node["certs"]) {
-                  auto named_cert_p = std::make_shared<crypto::named_cert_t>();
-                  named_cert_p->name = "";
-                  named_cert_p->cert = el.get<std::string>();
-                  named_cert_p->uuid = uuid_util::uuid_t::generate().string();
-                  named_cert_p->display_mode = "";
-                  named_cert_p->output_name_override.clear();
-                  named_cert_p->perm = PERM::_all;
-                  named_cert_p->enable_legacy_ordering = true;
-                  named_cert_p->allow_client_commands = true;
-                  named_cert_p->always_use_virtual_display = false;
-                  named_cert_p->prefer_10bit_sdr = false;
-                  client.named_devices.emplace_back(named_cert_p);
-                }
-              }
-            }
-          }
+    nlohmann::json named_cert_nodes = nlohmann::json::array();
 
+    std::unordered_set<std::string> unique_certs;
+    std::unordered_map<std::string, int> name_counts;
 
-          if (root.contains("named_devices")) {
-            for (auto &el : root["named_devices"]) {
-              auto named_cert_p = std::make_shared<crypto::named_cert_t>();
-              named_cert_p->name = el.value("name", "");
-              named_cert_p->cert = el.value("cert", "");
-              named_cert_p->uuid = el.value("uuid", "");
-              named_cert_p->display_mode = el.value("display_mode", "");
-              named_cert_p->hdr_profile = el.value("hdr_profile", "");
-              named_cert_p->output_name_override = el.value("output_name_override", "");
-              named_cert_p->virtual_display_mode_override = el.value("virtual_display_mode", "");
-              named_cert_p->virtual_display_layout_override = el.value("virtual_display_layout", "");
-              named_cert_p->perm = (PERM) (util::get_non_string_json_value<uint32_t>(el, "perm", (uint32_t) PERM::_all)) & PERM::_all;
-              named_cert_p->enabled = util::get_non_string_json_value<bool>(el, "enabled", true);
-              named_cert_p->enable_legacy_ordering = util::get_non_string_json_value<bool>(el, "enable_legacy_ordering", true);
-              named_cert_p->allow_client_commands = util::get_non_string_json_value<bool>(el, "allow_client_commands", true);
-              named_cert_p->allow_sleep = el.contains("allow_sleep") && el["allow_sleep"].is_boolean() && el["allow_sleep"].get<bool>();
-              named_cert_p->always_use_virtual_display = util::get_non_string_json_value<bool>(el, "always_use_virtual_display", false);
-              named_cert_p->requested_resolution_only = util::get_non_string_json_value<bool>(el, "requested_resolution_only", false);
-              named_cert_p->prefer_10bit_sdr =
-                el.contains("prefer_10bit_sdr") && !el["prefer_10bit_sdr"].is_null() &&
-                util::get_non_string_json_value<bool>(el, "prefer_10bit_sdr", false);
-              if (el.contains("last_seen") && !el["last_seen"].is_null()) {
-                named_cert_p->last_seen = util::get_non_string_json_value<std::int64_t>(el, "last_seen", 0);
-              } else {
-                named_cert_p->last_seen.reset();
-              }
-              named_cert_p->config_overrides.clear();
-              if (el.contains("config_overrides") && el["config_overrides"].is_object()) {
-                for (const auto &entry : el["config_overrides"].items()) {
-                  if (entry.key().empty()) {
-                    continue;
-                  }
-                  named_cert_p->config_overrides[entry.key()] = entry.value().get<std::string>();
-                }
-              }
-              {
-                std::unordered_map<std::string, std::string> normalized_overrides;
-                config::merge_config_overrides(normalized_overrides, named_cert_p->config_overrides);
-                named_cert_p->config_overrides = std::move(normalized_overrides);
-              }
-              named_cert_p->do_cmds = extract_command_entries(el, "do");
-              named_cert_p->undo_cmds = extract_command_entries(el, "undo");
-              client.named_devices.emplace_back(named_cert_p);
-            }
-          }
-
-
-          nlohmann::json remote_display_layout;
-          try {
-            remote_display_layout = remote_display_topology::normalize_layout(
-              nlohmann::json::parse(client.remote_display_layout_json)
-            );
-          } catch (...) {
-            remote_display_layout = remote_display_topology::normalize_layout(nlohmann::json {});
-          }
-          client.remote_display_layout_json = remote_display_layout.dump();
-
-          std::vector<std::string> identities;
-          std::vector<pairing_policy::paired_client_record_view_t> records;
-          if (!build_paired_client_records(client, identities, records)) return std::nullopt;
-          return parsed_state_t {std::move(client), std::move(remote_display_layout), std::move(collapsed)};
-        } catch (...) {
-          BOOST_LOG(error) << "Vibepollo pairing state is malformed.";
-          return std::nullopt;
+    for (auto &named_cert_p : client.named_devices) {
+      if (unique_certs.insert(named_cert_p->cert).second) {
+        nlohmann::json named_cert_node = nlohmann::json::object();
+        std::string base_name = named_cert_p->name;
+        size_t pos = base_name.find(" (");
+        if (pos != std::string::npos) {
+          base_name = base_name.substr(0, pos);
         }
-      };
-      nlohmann::json tree;
-      const auto primary = statefile::load_primary_state(tree);
-      if (primary == statefile::json_load_result_e::failed) return false;
-      const auto original_tree = tree;
-      auto parsed = primary == statefile::json_load_result_e::loaded ? parse_state(tree) : std::nullopt;
-      if (!parsed) {
-        if (primary_bootstrap(primary, tree) && http::credentials_created_this_run) {
-          http::uuid = uuid_util::uuid_t::generate();
-          http::unique_id = http::uuid.string();
-          authorization_state_ready.store(true, std::memory_order_release);
-          if (!save_state_snapshot_locked(client_t {}, true)) {
-            authorization_state_ready.store(false, std::memory_order_release);
-            return false;
-          }
-          update::notification::apply(update::state, {});
-          return true;
+        int count = name_counts[base_name]++;
+        std::string final_name = base_name;
+        if (count > 0) {
+          final_name += " (" + std::to_string(count + 1) + ")";
         }
-        BOOST_LOG(error) << "No valid Vibepollo pairing snapshot; refusing to create a replacement identity.";
+        named_cert_node["name"] = final_name;
+        named_cert_node["cert"] = named_cert_p->cert;
+        named_cert_node["uuid"] = named_cert_p->uuid;
+        named_cert_node["display_mode"] = named_cert_p->display_mode;
+        if (!named_cert_p->virtual_display_mode_override.empty()) {
+          named_cert_node["virtual_display_mode"] = named_cert_p->virtual_display_mode_override;
+        }
+        if (!named_cert_p->virtual_display_layout_override.empty()) {
+          named_cert_node["virtual_display_layout"] = named_cert_p->virtual_display_layout_override;
+        }
+        if (!named_cert_p->hdr_profile.empty()) {
+          named_cert_node["hdr_profile"] = named_cert_p->hdr_profile;
+        }
+        if (!named_cert_p->output_name_override.empty()) {
+          named_cert_node["output_name_override"] = named_cert_p->output_name_override;
+        }
+        named_cert_node["perm"] = static_cast<uint32_t>(named_cert_p->perm);
+        named_cert_node["enabled"] = named_cert_p->enabled;
+        named_cert_node["enable_legacy_ordering"] = named_cert_p->enable_legacy_ordering;
+        named_cert_node["allow_client_commands"] = named_cert_p->allow_client_commands;
+        named_cert_node["allow_sleep"] = named_cert_p->allow_sleep;
+        named_cert_node["always_use_virtual_display"] = named_cert_p->always_use_virtual_display;
+        named_cert_node["requested_resolution_only"] = named_cert_p->requested_resolution_only;
+        if (named_cert_p->prefer_10bit_sdr) {
+          named_cert_node["prefer_10bit_sdr"] = true;
+        }
+        if (named_cert_p->last_seen.has_value()) {
+          named_cert_node["last_seen"] = *named_cert_p->last_seen;
+        }
+        if (!named_cert_p->config_overrides.empty()) {
+          named_cert_node["config_overrides"] = named_cert_p->config_overrides;
+        }
+
+        if (!named_cert_p->do_cmds.empty()) {
+          nlohmann::json do_cmds_node = nlohmann::json::array();
+          for (const auto &cmd : named_cert_p->do_cmds) {
+            do_cmds_node.push_back(crypto::command_entry_t::serialize(cmd));
+          }
+          named_cert_node["do"] = do_cmds_node;
+        }
+
+        if (!named_cert_p->undo_cmds.empty()) {
+          nlohmann::json undo_cmds_node = nlohmann::json::array();
+          for (const auto &cmd : named_cert_p->undo_cmds) {
+            undo_cmds_node.push_back(crypto::command_entry_t::serialize(cmd));
+          }
+          named_cert_node["undo"] = undo_cmds_node;
+        }
+
+        named_cert_nodes.push_back(named_cert_node);
+      }
+    }
+
+    root["root"]["named_devices"] = named_cert_nodes;
+    root["root"].erase("devices");  // Legacy certificates now have canonical records.
+
+    try {
+      if (!state_policy::normalize_snapshot(root)) {
         return false;
       }
-      if (!parsed->collapsed.empty()) {
-        BOOST_LOG(warning) << "Pairing state had " << parsed->collapsed.size()
-                           << " duplicate record(s) from older pairings. Keeping the first record for each certificate.";
-        for (const auto &record : parsed->collapsed) {
-          BOOST_LOG(warning) << "Pairing state: kept client UUID " << record.kept_uuid << " (record " << record.kept_index
-                             << "), removed duplicate UUID " << record.dropped_uuid << " (record " << record.dropped_index << ')';
-        }
-        const auto original_path = statefile::sunshine_state_path() + ".before-dedupe.bak";
-        std::error_code ec;
-        if (!fs::exists(original_path, ec) && !ec) {
-          try {
-            statefile::write_json_atomic(original_path, original_tree);
-            BOOST_LOG(info) << "Saved the original pairing state to " << original_path;
-          } catch (const std::exception &e) {
-            BOOST_LOG(warning) << "Could not save the original pairing state to " << original_path << ": " << e.what();
-          }
-        }
-      }
-      // Selection has already restored and validated any recovered snapshot.
-      try {
-        statefile::write_json_atomic(statefile::sunshine_state_backup_path(), tree);
-      } catch (const std::exception &e) {
-        BOOST_LOG(warning) << "Could not persist Vibepollo recovery snapshot: " << e.what();
-      }
-      const auto &root = tree["root"];
-      http::unique_id = root["uniqueid"].get<std::string>();
-      http::uuid = uuid_util::uuid_t::parse(http::unique_id);
-      if (share_state_file) {
-        update::notification::apply(update::state, update::notification::read_root(root));
-      } else if (!vibeshine_path.empty()) {
-
-        try {
-          pt::ptree vibeshine_tree;
-          if (statefile::load_json(vibeshine_path, vibeshine_tree) != statefile::json_load_result_e::loaded) {
-            throw std::runtime_error("notification state is unavailable");
-          }
-          update::notification::apply(update::state, update::notification::read_file(vibeshine_tree));
-#ifdef _WIN32
-          http::set_shared_virtual_display_guid(vibeshine_tree.get("root.shared_virtual_display_guid", ""));
-#endif
-
-        } catch (const std::exception &e) {
-          BOOST_LOG(warning) << "Couldn't read "sv << vibeshine_path << " for notification state: "sv << e.what();
-          update::notification::apply(update::state, {});
-
-#ifdef _WIN32
-          http::set_shared_virtual_display_guid({});
-#endif
-        }
-      } else {
-        update::notification::apply(update::state, {});
-#ifdef _WIN32
-        http::set_shared_virtual_display_guid({});
-#endif
-      }
-
-#ifdef _WIN32
-      if (share_state_file && !root.contains("shared_virtual_display_guid")) {
-        http::set_shared_virtual_display_guid({});
-      }
-#endif
-
-      {
-        std::lock_guard<std::mutex> lock(client_mutex);
-        cert_chain.clear();
-        for (auto &named_cert : parsed->client.named_devices) cert_chain.add(named_cert);
-        client_root = std::move(parsed->client);
-      }
-      remote_display_topology::instance().set_layout(std::move(parsed->layout));
-      authorization_state_ready.store(true, std::memory_order_release);
-      return true;
+      statefile::write_sunshine_state_atomic(root);
+    } catch (const std::exception &e) {
+      BOOST_LOG(error) << "Couldn't write Vibepollo pairing state: " << e.what();
+      return false;
     }
 
-    bool add_authorized_client(const p_named_cert_t &named_cert_p) {
-      const bool transient = config::sunshine.flags[config::flag::FRESH_STATE];
-      if (!transient) statefile::migrate_recent_state_keys();
-      std::lock_guard<std::mutex> state_lock(statefile::state_mutex());
-      std::lock_guard<std::mutex> client_lock(client_mutex);
-      if (!transient && !authorization_state_ready.load(std::memory_order_acquire)) return false;
-      if (!named_cert_p) return false;
-      const auto candidate_identity = exact_certificate_identity(crypto::x509(named_cert_p->cert));
-      if (!candidate_identity) return false;
-      std::vector<std::string> identities;
-      std::vector<pairing_policy::paired_client_record_view_t> records;
-      if (!build_paired_client_records(client_root, identities, records)) return false;
-      const auto admission = pairing_policy::admit_paired_client(records, *candidate_identity);
-      if (admission.status == pairing_policy::paired_client_admission_e::reject) return false;
-      if (admission.status == pairing_policy::paired_client_admission_e::reauthorize) {
-        auto existing = client_root.named_devices.begin() + admission.index;
-        // A verified re-pair restores a disabled client's default access while
-        // retaining its stable UUID, commands and display preferences.
-        if ((*existing)->perm == PERM::_no || !(*existing)->enabled) {
-          const auto previous_permissions = (*existing)->perm;
-          const auto previously_enabled = (*existing)->enabled;
-          if ((*existing)->perm == PERM::_no) (*existing)->perm = PERM::_default;
-          (*existing)->enabled = true;
-          if (!transient && !save_state_snapshot_locked(client_root)) {
-            (*existing)->perm = previous_permissions;
-            (*existing)->enabled = previously_enabled;
-            return false;
-          }
+    if (!share_state_file) {
+      auto ensure_root = [](pt::ptree &tree) -> pt::ptree & {
+        auto it = tree.find("root");
+        if (it == tree.not_found()) {
+          auto inserted = tree.insert(tree.end(), std::make_pair(std::string("root"), pt::ptree {}));
+          return inserted->second;
         }
-        *named_cert_p = **existing;
+        return it->second;
+      };
+
+      pt::ptree vibeshine_tree;
+      if (!statefile::load_json_for_update(vibeshine_path, vibeshine_tree)) {
         return true;
       }
-      client_root.named_devices.push_back(named_cert_p);
-      if (!build_paired_client_records(client_root, identities, records)) {
-        client_root.named_devices.pop_back();
-        return false;
+
+      auto &vibe_root = ensure_root(vibeshine_tree);
+      update::notification::write_root(vibe_root, notifications);
+
+#ifdef _WIN32
+      const auto persisted_shared_guid = http::shared_virtual_display_guid_snapshot();
+      if (!persisted_shared_guid.empty()) {
+        vibe_root.put("shared_virtual_display_guid", persisted_shared_guid);
       }
-      if (!transient && !save_state_snapshot_locked(client_root)) {
-        client_root.named_devices.pop_back();
-        return false;
-      }
-      cert_chain.add(client_root.named_devices.back());
-#if defined SUNSHINE_TRAY && SUNSHINE_TRAY >= 1
-      system_tray::update_tray_paired(named_cert_p->name);
 #endif
+
+      try {
+        statefile::write_json_atomic(vibeshine_path, vibeshine_tree);
+      } catch (const std::exception &e) {
+        BOOST_LOG(error) << "Couldn't write "sv << vibeshine_path << ": "sv << e.what();
+      }
+    }
+    return true;
+  }
+
+  bool save_state() {
+    if (config::sunshine.flags[config::flag::FRESH_STATE]) {
       return true;
     }
+    statefile::migrate_recent_state_keys();
+    // Match load_state lock order and snapshot only after gaining the state lock.
+    std::lock_guard<std::mutex> state_lock(statefile::state_mutex());
+    return save_state_snapshot_locked(client_root_snapshot());
+  }
 
-    struct resolved_client_identity_t {
-      std::string uuid;
-      std::string name;
+  bool load_state() {
+    statefile::migrate_recent_state_keys();
+    const auto &vibeshine_path = statefile::vibeshine_state_path();
+    const bool share_state_file = statefile::share_state_file();
+    std::lock_guard layout_lock(display_layout_mutex);
+    std::lock_guard<std::mutex> state_lock(statefile::state_mutex());
+
+    struct parsed_state_t {
+      client_t client;
+      nlohmann::json layout;
+      std::vector<statefile::policy::collapsed_pairing_record_t> collapsed;
     };
 
-    tls_identity::native_store_t tls_client_identities;
-    remote_session::cached_game_tiles_t cached_running_game_tiles;
+    const auto parse_state = [](nlohmann::json &tree) -> std::optional<parsed_state_t> {
+      try {
+        // Named records retain their UUID, permission mask and client commands;
+        // a matching legacy alias must never create another authorized client.
+        std::vector<statefile::policy::collapsed_pairing_record_t> collapsed;
+        if (!state_policy::normalize_snapshot(tree, [](const std::string &pem) {
+              return exact_certificate_identity(crypto::x509(pem));
+            },
+                                              false,
+                                              &collapsed)) {
+          BOOST_LOG(error) << "Vibepollo pairing state contains invalid client certificates.";
+          return std::nullopt;
+        }
+        const auto &root = tree["root"];
+        client_t client;
+        client.remote_display_layout_json = root.value("remote_display_layout", client.remote_display_layout_json);
+
+        if (root.contains("devices")) {
+          for (auto &device_node : root["devices"]) {
+            if (device_node.contains("certs")) {
+              for (auto &el : device_node["certs"]) {
+                auto named_cert_p = std::make_shared<crypto::named_cert_t>();
+                named_cert_p->name = "";
+                named_cert_p->cert = el.get<std::string>();
+                named_cert_p->uuid = uuid_util::uuid_t::generate().string();
+                named_cert_p->display_mode = "";
+                named_cert_p->output_name_override.clear();
+                named_cert_p->perm = PERM::_all;
+                named_cert_p->enable_legacy_ordering = true;
+                named_cert_p->allow_client_commands = true;
+                named_cert_p->always_use_virtual_display = false;
+                named_cert_p->prefer_10bit_sdr = false;
+                client.named_devices.emplace_back(named_cert_p);
+              }
+            }
+          }
+        }
+
+        if (root.contains("named_devices")) {
+          for (auto &el : root["named_devices"]) {
+            auto named_cert_p = std::make_shared<crypto::named_cert_t>();
+            named_cert_p->name = el.value("name", "");
+            named_cert_p->cert = el.value("cert", "");
+            named_cert_p->uuid = el.value("uuid", "");
+            named_cert_p->display_mode = el.value("display_mode", "");
+            named_cert_p->hdr_profile = el.value("hdr_profile", "");
+            named_cert_p->output_name_override = el.value("output_name_override", "");
+            named_cert_p->virtual_display_mode_override = el.value("virtual_display_mode", "");
+            named_cert_p->virtual_display_layout_override = el.value("virtual_display_layout", "");
+            named_cert_p->perm = (PERM) (util::get_non_string_json_value<uint32_t>(el, "perm", (uint32_t) PERM::_all)) & PERM::_all;
+            named_cert_p->enabled = util::get_non_string_json_value<bool>(el, "enabled", true);
+            named_cert_p->enable_legacy_ordering = util::get_non_string_json_value<bool>(el, "enable_legacy_ordering", true);
+            named_cert_p->allow_client_commands = util::get_non_string_json_value<bool>(el, "allow_client_commands", true);
+            named_cert_p->allow_sleep = el.contains("allow_sleep") && el["allow_sleep"].is_boolean() && el["allow_sleep"].get<bool>();
+            named_cert_p->always_use_virtual_display = util::get_non_string_json_value<bool>(el, "always_use_virtual_display", false);
+            named_cert_p->requested_resolution_only = util::get_non_string_json_value<bool>(el, "requested_resolution_only", false);
+            named_cert_p->prefer_10bit_sdr =
+              el.contains("prefer_10bit_sdr") && !el["prefer_10bit_sdr"].is_null() &&
+              util::get_non_string_json_value<bool>(el, "prefer_10bit_sdr", false);
+            if (el.contains("last_seen") && !el["last_seen"].is_null()) {
+              named_cert_p->last_seen = util::get_non_string_json_value<std::int64_t>(el, "last_seen", 0);
+            } else {
+              named_cert_p->last_seen.reset();
+            }
+            named_cert_p->config_overrides.clear();
+            if (el.contains("config_overrides") && el["config_overrides"].is_object()) {
+              for (const auto &entry : el["config_overrides"].items()) {
+                if (entry.key().empty()) {
+                  continue;
+                }
+                named_cert_p->config_overrides[entry.key()] = entry.value().get<std::string>();
+              }
+            }
+            {
+              std::unordered_map<std::string, std::string> normalized_overrides;
+              config::merge_config_overrides(normalized_overrides, named_cert_p->config_overrides);
+              named_cert_p->config_overrides = std::move(normalized_overrides);
+            }
+            named_cert_p->do_cmds = extract_command_entries(el, "do");
+            named_cert_p->undo_cmds = extract_command_entries(el, "undo");
+            client.named_devices.emplace_back(named_cert_p);
+          }
+        }
+
+        nlohmann::json remote_display_layout;
+        try {
+          remote_display_layout = remote_display_topology::normalize_layout(
+            nlohmann::json::parse(client.remote_display_layout_json)
+          );
+        } catch (...) {
+          remote_display_layout = remote_display_topology::normalize_layout(nlohmann::json {});
+        }
+        client.remote_display_layout_json = remote_display_layout.dump();
+
+        std::vector<std::string> identities;
+        std::vector<pairing_policy::paired_client_record_view_t> records;
+        if (!build_paired_client_records(client, identities, records)) {
+          return std::nullopt;
+        }
+        return parsed_state_t {std::move(client), std::move(remote_display_layout), std::move(collapsed)};
+      } catch (...) {
+        BOOST_LOG(error) << "Vibepollo pairing state is malformed.";
+        return std::nullopt;
+      }
+    };
+    nlohmann::json tree;
+    const auto primary = statefile::load_primary_state(tree);
+    if (primary == statefile::json_load_result_e::failed) {
+      return false;
+    }
+    const auto original_tree = tree;
+    auto parsed = primary == statefile::json_load_result_e::loaded ? parse_state(tree) : std::nullopt;
+    if (!parsed) {
+      if (primary_bootstrap(primary, tree) && http::credentials_created_this_run) {
+        http::uuid = uuid_util::uuid_t::generate();
+        http::unique_id = http::uuid.string();
+        authorization_state_ready.store(true, std::memory_order_release);
+        if (!save_state_snapshot_locked(client_t {}, true)) {
+          authorization_state_ready.store(false, std::memory_order_release);
+          return false;
+        }
+        update::notification::apply(update::state, {});
+        return true;
+      }
+      BOOST_LOG(error) << "No valid Vibepollo pairing snapshot; refusing to create a replacement identity.";
+      return false;
+    }
+    if (!parsed->collapsed.empty()) {
+      BOOST_LOG(warning) << "Pairing state had " << parsed->collapsed.size()
+                         << " duplicate record(s) from older pairings. Keeping the first record for each certificate.";
+      for (const auto &record : parsed->collapsed) {
+        BOOST_LOG(warning) << "Pairing state: kept client UUID " << record.kept_uuid << " (record " << record.kept_index
+                           << "), removed duplicate UUID " << record.dropped_uuid << " (record " << record.dropped_index << ')';
+      }
+      const auto original_path = statefile::sunshine_state_path() + ".before-dedupe.bak";
+      std::error_code ec;
+      if (!fs::exists(original_path, ec) && !ec) {
+        try {
+          statefile::write_json_atomic(original_path, original_tree);
+          BOOST_LOG(info) << "Saved the original pairing state to " << original_path;
+        } catch (const std::exception &e) {
+          BOOST_LOG(warning) << "Could not save the original pairing state to " << original_path << ": " << e.what();
+        }
+      }
+    }
+    // Selection has already restored and validated any recovered snapshot.
+    try {
+      statefile::write_json_atomic(statefile::sunshine_state_backup_path(), tree);
+    } catch (const std::exception &e) {
+      BOOST_LOG(warning) << "Could not persist Vibepollo recovery snapshot: " << e.what();
+    }
+    const auto &root = tree["root"];
+    http::unique_id = root["uniqueid"].get<std::string>();
+    http::uuid = uuid_util::uuid_t::parse(http::unique_id);
+    if (share_state_file) {
+      update::notification::apply(update::state, update::notification::read_root(root));
+    } else if (!vibeshine_path.empty()) {
+      try {
+        pt::ptree vibeshine_tree;
+        if (statefile::load_json(vibeshine_path, vibeshine_tree) != statefile::json_load_result_e::loaded) {
+          throw std::runtime_error("notification state is unavailable");
+        }
+        update::notification::apply(update::state, update::notification::read_file(vibeshine_tree));
+#ifdef _WIN32
+        http::set_shared_virtual_display_guid(vibeshine_tree.get("root.shared_virtual_display_guid", ""));
+#endif
+
+      } catch (const std::exception &e) {
+        BOOST_LOG(warning) << "Couldn't read "sv << vibeshine_path << " for notification state: "sv << e.what();
+        update::notification::apply(update::state, {});
+
+#ifdef _WIN32
+        http::set_shared_virtual_display_guid({});
+#endif
+      }
+    } else {
+      update::notification::apply(update::state, {});
+#ifdef _WIN32
+      http::set_shared_virtual_display_guid({});
+#endif
+    }
+
+#ifdef _WIN32
+    if (share_state_file && !root.contains("shared_virtual_display_guid")) {
+      http::set_shared_virtual_display_guid({});
+    }
+#endif
+
+    {
+      std::lock_guard<std::mutex> lock(client_mutex);
+      cert_chain.clear();
+      for (auto &named_cert : parsed->client.named_devices) {
+        cert_chain.add(named_cert);
+      }
+      client_root = std::move(parsed->client);
+    }
+    remote_display_topology::instance().set_layout(std::move(parsed->layout));
+    authorization_state_ready.store(true, std::memory_order_release);
+    return true;
+  }
+
+  bool add_authorized_client(const p_named_cert_t &named_cert_p) {
+    const bool transient = config::sunshine.flags[config::flag::FRESH_STATE];
+    if (!transient) {
+      statefile::migrate_recent_state_keys();
+    }
+    std::lock_guard<std::mutex> state_lock(statefile::state_mutex());
+    std::lock_guard<std::mutex> client_lock(client_mutex);
+    if (!transient && !authorization_state_ready.load(std::memory_order_acquire)) {
+      return false;
+    }
+    if (!named_cert_p) {
+      return false;
+    }
+    const auto candidate_identity = exact_certificate_identity(crypto::x509(named_cert_p->cert));
+    if (!candidate_identity) {
+      return false;
+    }
+    std::vector<std::string> identities;
+    std::vector<pairing_policy::paired_client_record_view_t> records;
+    if (!build_paired_client_records(client_root, identities, records)) {
+      return false;
+    }
+    const auto admission = pairing_policy::admit_paired_client(records, *candidate_identity);
+    if (admission.status == pairing_policy::paired_client_admission_e::reject) {
+      return false;
+    }
+    if (admission.status == pairing_policy::paired_client_admission_e::reauthorize) {
+      auto existing = client_root.named_devices.begin() + admission.index;
+      // A verified re-pair restores a disabled client's default access while
+      // retaining its stable UUID, commands and display preferences.
+      if ((*existing)->perm == PERM::_no || !(*existing)->enabled) {
+        const auto previous_permissions = (*existing)->perm;
+        const auto previously_enabled = (*existing)->enabled;
+        if ((*existing)->perm == PERM::_no) {
+          (*existing)->perm = PERM::_default;
+        }
+        (*existing)->enabled = true;
+        if (!transient && !save_state_snapshot_locked(client_root)) {
+          (*existing)->perm = previous_permissions;
+          (*existing)->enabled = previously_enabled;
+          return false;
+        }
+      }
+      *named_cert_p = **existing;
+      return true;
+    }
+    client_root.named_devices.push_back(named_cert_p);
+    if (!build_paired_client_records(client_root, identities, records)) {
+      client_root.named_devices.pop_back();
+      return false;
+    }
+    if (!transient && !save_state_snapshot_locked(client_root)) {
+      client_root.named_devices.pop_back();
+      return false;
+    }
+    cert_chain.add(client_root.named_devices.back());
+#if defined SUNSHINE_TRAY && SUNSHINE_TRAY >= 1
+    system_tray::update_tray_paired(named_cert_p->name);
+#endif
+    return true;
+  }
+
+  struct resolved_client_identity_t {
+    std::string uuid;
+    std::string name;
+  };
+
+  tls_identity::native_store_t tls_client_identities;
+  remote_session::cached_game_tiles_t cached_running_game_tiles;
 
   bool paired_client_uuid_enabled(const std::string_view uuid, const PERM expected_permissions) {
     std::lock_guard<std::mutex> lock(client_mutex);
@@ -2798,9 +2913,9 @@ namespace nvhttp {
     return tls_identity::current_native_permissions_match(client_root.named_devices, uuid, expected_permissions);
   }
 
-    void forget_tls_client_identity(req_https_t request) {
-      tls_client_identities.reset(request);
-    }
+  void forget_tls_client_identity(req_https_t request) {
+    tls_client_identities.reset(request);
+  }
 
   void forget_tls_client_identities_for_uuid(const std::string_view uuid) {
     tls_client_identities.revoke(uuid);
@@ -2810,30 +2925,32 @@ namespace nvhttp {
     tls_client_identities.clear();
   }
 
-    std::optional<resolved_client_identity_t> get_remembered_tls_client_identity(req_https_t request) {
-      std::lock_guard<std::mutex> client_lock(client_mutex);
-      if (auto current = tls_client_identities.resolve_snapshot(request, client_root.named_devices)) {
-        return resolved_client_identity_t {current->uuid, current->name};
-      }
-      return std::nullopt;
+  std::optional<resolved_client_identity_t> get_remembered_tls_client_identity(req_https_t request) {
+    std::lock_guard<std::mutex> client_lock(client_mutex);
+    if (auto current = tls_client_identities.resolve_snapshot(request, client_root.named_devices)) {
+      return resolved_client_identity_t {current->uuid, current->name};
     }
+    return std::nullopt;
+  }
 
-    std::mutex launch_request_mutex;
-    // Configured-app process transitions are serialized independently from
-    // RTSP admission. Synthetic remote controls use per-entry admission and
-    // do not take this mutex.
-    remote_session::normal_app_transition_gate_t normal_http_app_transition_mutex;
-    std::mutex stream_lifecycle_gate;
+  std::mutex launch_request_mutex;
+  // Configured-app process transitions are serialized independently from
+  // RTSP admission. Synthetic remote controls use per-entry admission and
+  // do not take this mutex.
+  remote_session::normal_app_transition_gate_t normal_http_app_transition_mutex;
+  std::mutex stream_lifecycle_gate;
 
-    std::mutex &stream_lifecycle_mutex() {
-      return stream_lifecycle_gate;
-    }
+  std::mutex &stream_lifecycle_mutex() {
+    return stream_lifecycle_gate;
+  }
 
 #ifdef _WIN32
   void terminate_all_streams_from_host(const std::function<bool()> &authorized) {
     const bool drained = host_stream_control::terminate(authorized, [&] {
       std::lock_guard cancel_lock {launch_request_mutex};
-      if (!authorized()) return;
+      if (!authorized()) {
+        return;
+      }
       stream::session::cleanup_reservation_t cleanup_reservation;
       BOOST_LOG(info) << "Host end-stream shortcut: ending all streams and restoring the physical desktop.";
       // Existing natural reapers/closes/expiry notifications have drained.
@@ -2867,168 +2984,179 @@ namespace nvhttp {
   }
 #endif
 
-    std::unique_lock<std::mutex> acquire_stream_start_lifecycle_lock() {
-      bool waited_for_teardown = false;
-      for (;;) {
-        std::unique_lock<std::mutex> lifecycle_lock {stream_lifecycle_gate};
-        if (stream::session::teardown_sessions.load(std::memory_order_acquire) == 0) {
-          if (waited_for_teardown) {
-            BOOST_LOG(debug) << "Stream start: prior RTSP teardown completed; lifecycle gate acquired.";
-          }
-          return lifecycle_lock;
+  std::unique_lock<std::mutex> acquire_stream_start_lifecycle_lock() {
+    bool waited_for_teardown = false;
+    for (;;) {
+      std::unique_lock<std::mutex> lifecycle_lock {stream_lifecycle_gate};
+      if (stream::session::teardown_sessions.load(std::memory_order_acquire) == 0) {
+        if (waited_for_teardown) {
+          BOOST_LOG(debug) << "Stream start: prior RTSP teardown completed; lifecycle gate acquired.";
         }
-
-        if (!waited_for_teardown) {
-          waited_for_teardown = true;
-          BOOST_LOG(debug) << "Stream start: yielding lifecycle gate to prior RTSP teardown.";
-        }
-        lifecycle_lock.unlock();
-        std::this_thread::sleep_for(std::chrono::milliseconds(1));
+        return lifecycle_lock;
       }
+
+      if (!waited_for_teardown) {
+        waited_for_teardown = true;
+        BOOST_LOG(debug) << "Stream start: yielding lifecycle gate to prior RTSP teardown.";
+      }
+      lifecycle_lock.unlock();
+      std::this_thread::sleep_for(std::chrono::milliseconds(1));
     }
+  }
 
-    std::string resolve_known_client_uuid_from_launch_id(const std::string &launch_unique_id) {
-      if (launch_unique_id.empty()) {
-        return {};
-      }
-
-      std::lock_guard<std::mutex> lock(client_mutex);
-      for (const auto &named_cert : client_root.named_devices) {
-        if (named_cert && named_cert->uuid == launch_unique_id) {
-          return launch_unique_id;
-        }
-      }
-
-      BOOST_LOG(debug) << "Ignoring unmatched launch uniqueid for per-client settings: " << launch_unique_id;
+  std::string resolve_known_client_uuid_from_launch_id(const std::string &launch_unique_id) {
+    if (launch_unique_id.empty()) {
       return {};
     }
 
-    bool is_placeholder_client_name(const std::string &name) {
-      const auto trimmed = boost::algorithm::trim_copy(name);
-      return boost::iequals(trimmed, "self");
+    std::lock_guard<std::mutex> lock(client_mutex);
+    for (const auto &named_cert : client_root.named_devices) {
+      if (named_cert && named_cert->uuid == launch_unique_id) {
+        return launch_unique_id;
+      }
     }
 
-    std::string display_client_name_for_session(const std::string &paired_name, const std::string &device_name, const std::string &host_name) {
-      const auto paired = boost::algorithm::trim_copy(paired_name);
-      const auto device = boost::algorithm::trim_copy(device_name);
-      const auto host = boost::algorithm::trim_copy(host_name);
+    BOOST_LOG(debug) << "Ignoring unmatched launch uniqueid for per-client settings: " << launch_unique_id;
+    return {};
+  }
 
-      if (!paired.empty() && !is_placeholder_client_name(paired)) {
-        return paired;
-      }
-      if (!device.empty() && !is_placeholder_client_name(device)) {
-        return device;
-      }
-      if (!host.empty() && !is_placeholder_client_name(host)) {
-        return host;
-      }
-      return "Sunshine"s;
+  bool is_placeholder_client_name(const std::string &name) {
+    const auto trimmed = boost::algorithm::trim_copy(name);
+    return boost::iequals(trimmed, "self");
+  }
+
+  std::string display_client_name_for_session(const std::string &paired_name, const std::string &device_name, const std::string &host_name) {
+    const auto paired = boost::algorithm::trim_copy(paired_name);
+    const auto device = boost::algorithm::trim_copy(device_name);
+    const auto host = boost::algorithm::trim_copy(host_name);
+
+    if (!paired.empty() && !is_placeholder_client_name(paired)) {
+      return paired;
     }
+    if (!device.empty() && !is_placeholder_client_name(device)) {
+      return device;
+    }
+    if (!host.empty() && !is_placeholder_client_name(host)) {
+      return host;
+    }
+    return "Sunshine"s;
+  }
 
-    std::string client_name_for_uuid(const std::string &uuid) {
-      if (uuid.empty()) {
-        return {};
-      }
-
-      std::lock_guard<std::mutex> lock(client_mutex);
-      for (const auto &named_cert : client_root.named_devices) {
-        if (named_cert && named_cert->uuid == uuid) {
-          return named_cert->name;
-        }
-      }
+  std::string client_name_for_uuid(const std::string &uuid) {
+    if (uuid.empty()) {
       return {};
     }
 
-    resolved_client_identity_t resolve_client_identity(req_https_t request, const verified_client_t &verified_client) {
-      if (auto remembered = get_remembered_tls_client_identity(request)) {
-        return *remembered;
+    std::lock_guard<std::mutex> lock(client_mutex);
+    for (const auto &named_cert : client_root.named_devices) {
+      if (named_cert && named_cert->uuid == uuid) {
+        return named_cert->name;
       }
+    }
+    return {};
+  }
 
-      resolved_client_identity_t identity;
-      if (verified_client) {
-        identity.uuid = verified_client->uuid;
-        identity.name = verified_client->name;
-      }
-      return identity;
+  resolved_client_identity_t resolve_client_identity(req_https_t request, const verified_client_t &verified_client) {
+    if (auto remembered = get_remembered_tls_client_identity(request)) {
+      return *remembered;
     }
 
-    /**
-     * @brief Capture display-warning intent from the same snapshots used by session assembly.
-     * @param args Original request; only literal virtualDisplay=0 requests this warning.
-     * @param client Authenticated paired-client snapshot used to assemble display fields.
-     * @param app Application snapshot used to assemble display fields, or no application.
-     * @return Whether removing only the explicit wire disable would request a virtual mode.
-     * @note Capture before preparation; never re-read mutable settings after admission.
-     */
-    template<class Client, class App>
-    bool client_display_warning_requested(const args_t &args, const Client &client, const App &app) {
-      if (get_arg(args, "virtualDisplay", "") != "0") return false;
-      std::optional<config::video_t::virtual_display_mode_e> mode;
-      std::optional<std::string> output;
-      bool client_requests_virtual = false;
-      if (client) {
-        client_requests_virtual = client->always_use_virtual_display;
-        if (!client->output_name_override.empty()) output = client->output_name_override;
-        mode = parse_virtual_display_mode_override(client->virtual_display_mode_override);
-      }
-      if (app) {
-        if (!mode) mode = app->virtual_display_mode_override;
-        if (!output) output = app->output_name_override;
-      }
-      auto output_choice = proc::display_policy::app_override_e::inherit;
-      if (output) {
-        const auto trimmed = boost::algorithm::trim_copy(*output);
-        output_choice = !trimmed.empty() && VDISPLAY::policy::is_virtual_display_selection(trimmed, true) ?
-                          proc::display_policy::app_override_e::virtual_display : proc::display_policy::app_override_e::physical;
-      }
-      // Layout-only and legacy app flags do not consistently request creation on
-      // both Launch and Resume. Do not attribute those paths to the wire disable.
-      const bool mode_requests_virtual = mode.value_or(config::video.virtual_display_mode) !=
-                                         config::video_t::virtual_display_mode_e::disabled;
-      return proc::display_policy::resolve_virtual_display_request(mode_requests_virtual, output_choice) || client_requests_virtual;
+    resolved_client_identity_t identity;
+    if (verified_client) {
+      identity.uuid = verified_client->uuid;
+      identity.name = verified_client->name;
     }
+    return identity;
+  }
 
-    /**
-     * @brief Append the captured warning only after successful normal RTSP admission.
-     * @param tree Successful response; existing fields remain unchanged.
-     * @param session Prepared session with immutable request-time warning intent.
-     * @param joining_existing Whether an existing capture output is being joined.
-     */
-    void add_client_display_warning(pt::ptree &tree, const rtsp_stream::launch_session_t &session, bool joining_existing) {
-      if (!session.client_display_warning_requested || joining_existing ||
-          session.input_only || session.role != remote_session::role_e::game || session.virtual_display || session.virtual_display_failed ||
-          tree.get<int>("root.<xmlattr>.status_code", 0) != 200) {
-        return;
+  /**
+   * @brief Capture display-warning intent from the same snapshots used by session assembly.
+   * @param args Original request; only literal virtualDisplay=0 requests this warning.
+   * @param client Authenticated paired-client snapshot used to assemble display fields.
+   * @param app Application snapshot used to assemble display fields, or no application.
+   * @return Whether removing only the explicit wire disable would request a virtual mode.
+   * @note Capture before preparation; never re-read mutable settings after admission.
+   */
+  template<class Client, class App>
+  bool client_display_warning_requested(const args_t &args, const Client &client, const App &app) {
+    if (get_arg(args, "virtualDisplay", "") != "0") {
+      return false;
+    }
+    std::optional<config::video_t::virtual_display_mode_e> mode;
+    std::optional<std::string> output;
+    bool client_requests_virtual = false;
+    if (client) {
+      client_requests_virtual = client->always_use_virtual_display;
+      if (!client->output_name_override.empty()) {
+        output = client->output_name_override;
       }
-  #ifdef __linux__
-      // An existing compositor scene ignores virtual-display requests altogether.
-      if (!platf::linux_display::backend().capabilities().independent_outputs) return;
-  #endif
-      tree.put("root.clientWarning", "virtual_display_disabled_by_client");
+      mode = parse_virtual_display_mode_override(client->virtual_display_mode_override);
     }
-
-    /**
-     * @brief Resolve preparation after all launch or resumed-app display fields are present.
-     * @param session Session carrying the original client display-policy choice.
-     * @param client Verified paired-client snapshot for this request.
-     */
-    void finalize_display_preparation(rtsp_stream::launch_session_t &session, const verified_client_t &client) {
-      const auto client_virtual = session.display_preparation_client_virtual_override;
-      const auto preparation = proc::display_policy::resolve_preparation(
-        config::video.dd.configuration_option,
-        session.dd_config_option_override,
-        proc::display_policy::preparation_override(client->config_overrides),
-        client_virtual.value_or(false),
-        client_virtual.value_or(proc::display_policy::virtual_display_override(session).value_or(
-          session.app_metadata && session.app_metadata->virtual_screen
-        ))
-      );
-      session.dd_config_option_override = preparation.option;
-      session.virtual_display_preparation_override = preparation.virtual_override;
+    if (app) {
+      if (!mode) {
+        mode = app->virtual_display_mode_override;
+      }
+      if (!output) {
+        output = app->output_name_override;
+      }
     }
+    auto output_choice = proc::display_policy::app_override_e::inherit;
+    if (output) {
+      const auto trimmed = boost::algorithm::trim_copy(*output);
+      output_choice = !trimmed.empty() && VDISPLAY::policy::is_virtual_display_selection(trimmed, true) ?
+                        proc::display_policy::app_override_e::virtual_display :
+                        proc::display_policy::app_override_e::physical;
+    }
+    // Layout-only and legacy app flags do not consistently request creation on
+    // both Launch and Resume. Do not attribute those paths to the wire disable.
+    const bool mode_requests_virtual = mode.value_or(config::video.virtual_display_mode) !=
+                                       config::video_t::virtual_display_mode_e::disabled;
+    return proc::display_policy::resolve_virtual_display_request(mode_requests_virtual, output_choice) || client_requests_virtual;
+  }
 
-    bool system_remote_app_removed(remote_session::control_e control) {
-    if (control != remote_session::control_e::input && control != remote_session::control_e::monitor) return false;
+  /**
+   * @brief Append the captured warning only after successful normal RTSP admission.
+   * @param tree Successful response; existing fields remain unchanged.
+   * @param session Prepared session with immutable request-time warning intent.
+   * @param joining_existing Whether an existing capture output is being joined.
+   */
+  void add_client_display_warning(pt::ptree &tree, const rtsp_stream::launch_session_t &session, bool joining_existing) {
+    if (!session.client_display_warning_requested || joining_existing ||
+        session.input_only || session.role != remote_session::role_e::game || session.virtual_display || session.virtual_display_failed ||
+        tree.get<int>("root.<xmlattr>.status_code", 0) != 200) {
+      return;
+    }
+#ifdef __linux__
+    // An existing compositor scene ignores virtual-display requests altogether.
+    if (!platf::linux_display::backend().capabilities().independent_outputs) {
+      return;
+    }
+#endif
+    tree.put("root.clientWarning", "virtual_display_disabled_by_client");
+  }
+
+  /**
+   * @brief Resolve preparation after all launch or resumed-app display fields are present.
+   * @param session Session carrying the original client display-policy choice.
+   * @param client Verified paired-client snapshot for this request.
+   */
+  void finalize_display_preparation(rtsp_stream::launch_session_t &session, const verified_client_t &client) {
+    const auto client_virtual = session.display_preparation_client_virtual_override;
+    const auto preparation = proc::display_policy::resolve_preparation(
+      config::video.dd.configuration_option,
+      session.dd_config_option_override,
+      proc::display_policy::preparation_override(client->config_overrides),
+      client_virtual.value_or(false),
+      client_virtual.value_or(proc::display_policy::virtual_display_override(session).value_or(session.app_metadata && session.app_metadata->virtual_screen))
+    );
+    session.dd_config_option_override = preparation.option;
+    session.virtual_display_preparation_override = preparation.virtual_override;
+  }
+
+  bool system_remote_app_removed(remote_session::control_e control) {
+    if (control != remote_session::control_e::input && control != remote_session::control_e::monitor) {
+      return false;
+    }
     try {
       std::lock_guard lock {confighttp::apps_file_mutex()};
       const auto apps_file = nlohmann::json::parse(file_handler::read_file(config::stream.file_apps.c_str()));
@@ -3042,430 +3170,87 @@ namespace nvhttp {
   }
 
   std::vector<remote_session::app_t> remote_configured_catalogue(const std::vector<proc::ctx_t> &configured_apps) {
-      std::vector<remote_session::app_t> result;
-      result.reserve(configured_apps.size());
-      for (const auto &configured : configured_apps) {
-        result.push_back({static_cast<std::int32_t>(util::from_view(configured.id)), configured.uuid, configured.name, false, configured.remote_monitor_profile, configured.id_aliases});
-      }
-      return result;
+    std::vector<remote_session::app_t> result;
+    result.reserve(configured_apps.size());
+    for (const auto &configured : configured_apps) {
+      result.push_back({static_cast<std::int32_t>(util::from_view(configured.id)), configured.uuid, configured.name, false, configured.remote_monitor_profile, configured.id_aliases});
     }
+    return result;
+  }
 
-    static std::shared_ptr<rtsp_stream::launch_session_t> make_launch_session_from_snapshot(
-      bool host_audio,
-      bool input_only,
-      const args_t &args,
-      const verified_client_t &verified_client,
-      const resolved_client_identity_t *resolved_client_identity,
-      req_https_t request,
-      bool use_app_color_preference = true,
-      bool include_identity_log_fields = true
-    ) {
-      auto launch_session = std::make_shared<rtsp_stream::launch_session_t>();
+  static std::shared_ptr<rtsp_stream::launch_session_t> make_launch_session_from_snapshot(
+    bool host_audio,
+    bool input_only,
+    const args_t &args,
+    const verified_client_t &verified_client,
+    const resolved_client_identity_t *resolved_client_identity,
+    req_https_t request,
+    bool use_app_color_preference = true,
+    bool include_identity_log_fields = true
+  ) {
+    auto launch_session = std::make_shared<rtsp_stream::launch_session_t>();
 
-      launch_session->id = ++session_id_counter;
-      launch_session->appid = 0;
-      launch_session->gen1_framegen_fix = false;
-      launch_session->gen2_framegen_fix = false;
-      launch_session->frame_generation_enabled = false;
-      launch_session->lossless_scaling_framegen = false;
-      launch_session->framegen_refresh_rate.reset();
-      launch_session->framegen_refresh_millihz.reset();
-      launch_session->framegen_refresh_multiplier = 1;
-      launch_session->framegen_fixed_refresh = false;
-      launch_session->lossless_scaling_target_fps.reset();
-      launch_session->lossless_scaling_rtss_limit.reset();
-      launch_session->frame_generation_provider = "lossless-scaling";
-      launch_session->client_vrr_requested = false;
+    launch_session->id = ++session_id_counter;
+    launch_session->appid = 0;
+    launch_session->gen1_framegen_fix = false;
+    launch_session->gen2_framegen_fix = false;
+    launch_session->frame_generation_enabled = false;
+    launch_session->lossless_scaling_framegen = false;
+    launch_session->framegen_refresh_rate.reset();
+    launch_session->framegen_refresh_millihz.reset();
+    launch_session->framegen_refresh_multiplier = 1;
+    launch_session->framegen_fixed_refresh = false;
+    launch_session->lossless_scaling_target_fps.reset();
+    launch_session->lossless_scaling_rtss_limit.reset();
+    launch_session->frame_generation_provider = "lossless-scaling";
+    launch_session->client_vrr_requested = false;
 #ifdef _WIN32
 #endif
-      const auto identity_uuid = resolved_client_identity ? resolved_client_identity->uuid : (verified_client ? verified_client->uuid : std::string());
-      const auto identity_name = resolved_client_identity ? resolved_client_identity->name : (verified_client ? verified_client->name : std::string());
-      launch_session->device_name = identity_name.empty() ? config::nvhttp.sunshine_name : identity_name;
-      launch_session->virtual_display = false;
-      launch_session->virtual_display_guid_bytes.fill(0);
-      launch_session->virtual_display_device_id.clear();
-      launch_session->virtual_display_ready_since.reset();
-      launch_session->virtual_display_hdr_enabled.reset();
-      launch_session->app_metadata.reset();
-      launch_session->client_uuid = identity_uuid;
-      launch_session->client_name = identity_name;
-      launch_session->hdr_profile.reset();
-      launch_session->client_display_mode_override = false;
-      launch_session->client_display_refresh_millihz = 0;
-      launch_session->client_requests_virtual_display = false;
-      launch_session->client_virtual_display_override.reset();
-      launch_session->resolution_override.reset();
-      launch_session->scale_factor = 100;
-      launch_session->virtual_display_failed = false;
+    const auto identity_uuid = resolved_client_identity ? resolved_client_identity->uuid : (verified_client ? verified_client->uuid : std::string());
+    const auto identity_name = resolved_client_identity ? resolved_client_identity->name : (verified_client ? verified_client->name : std::string());
+    launch_session->device_name = identity_name.empty() ? config::nvhttp.sunshine_name : identity_name;
+    launch_session->virtual_display = false;
+    launch_session->virtual_display_guid_bytes.fill(0);
+    launch_session->virtual_display_device_id.clear();
+    launch_session->virtual_display_ready_since.reset();
+    launch_session->virtual_display_hdr_enabled.reset();
+    launch_session->app_metadata.reset();
+    launch_session->client_uuid = identity_uuid;
+    launch_session->client_name = identity_name;
+    launch_session->hdr_profile.reset();
+    launch_session->client_display_mode_override = false;
+    launch_session->client_display_refresh_millihz = 0;
+    launch_session->client_requests_virtual_display = false;
+    launch_session->client_virtual_display_override.reset();
+    launch_session->resolution_override.reset();
+    launch_session->scale_factor = 100;
+    launch_session->virtual_display_failed = false;
 
-
-      auto client_name_arg = get_arg(args, "clientName", "");
-      if (!client_name_arg.empty()) {
-        if (launch_session->client_name.empty()) {
-          launch_session->client_name = client_name_arg;
-
-        }
-        launch_session->device_name = client_name_arg;
+    auto client_name_arg = get_arg(args, "clientName", "");
+    if (!client_name_arg.empty()) {
+      if (launch_session->client_name.empty()) {
+        launch_session->client_name = client_name_arg;
       }
+      launch_session->device_name = client_name_arg;
+    }
 
-      // A launch uniqueid is client supplied and cannot authorize a caller.
-      // The paired TLS certificate is the only identity used for a session
-      // role, per-client settings, or monitor ownership.
-      const auto launch_client_uuid = resolve_known_client_uuid_from_launch_id(get_arg(args, "uniqueid", ""));
-      if (!launch_client_uuid.empty() && launch_client_uuid != launch_session->client_uuid) {
-        BOOST_LOG(warning) << "Ignoring launch uniqueid that conflicts with the authenticated TLS client identity.";
-      }
+    // A launch uniqueid is client supplied and cannot authorize a caller.
+    // The paired TLS certificate is the only identity used for a session
+    // role, per-client settings, or monitor ownership.
+    const auto launch_client_uuid = resolve_known_client_uuid_from_launch_id(get_arg(args, "uniqueid", ""));
+    if (!launch_client_uuid.empty() && launch_client_uuid != launch_session->client_uuid) {
+      BOOST_LOG(warning) << "Ignoring launch uniqueid that conflicts with the authenticated TLS client identity.";
+    }
 
-      // If launched from client
-      if (launch_session->client_uuid != http::unique_id) {
-        auto rikey = util::from_hex_vec(get_arg(args, "rikey"), true);
-        std::copy(rikey.cbegin(), rikey.cend(), std::back_inserter(launch_session->gcm_key));
+    // If launched from client
+    if (launch_session->client_uuid != http::unique_id) {
+      auto rikey = util::from_hex_vec(get_arg(args, "rikey"), true);
+      std::copy(rikey.cbegin(), rikey.cend(), std::back_inserter(launch_session->gcm_key));
 
-        launch_session->host_audio = host_audio;
+      launch_session->host_audio = host_audio;
 
-        // Encrypted RTSP is enabled with client reported corever >= 1
-        auto corever = util::from_view(get_arg(args, "corever", "0"));
-        if (corever >= 1) {
-          launch_session->rtsp_cipher = crypto::cipher::gcm_t {
-            launch_session->gcm_key,
-            false
-          };
-          launch_session->rtsp_iv_counter = 0;
-        }
-        launch_session->rtsp_url_scheme = launch_session->rtsp_cipher ? "rtspenc://"s : "rtsp://"s;
-
-        // Generate the unique identifiers for this connection that we will send later during RTSP handshake
-        unsigned char raw_payload[8];
-        RAND_bytes(raw_payload, sizeof(raw_payload));
-        launch_session->av_ping_payload = util::hex_vec(raw_payload);
-        RAND_bytes((unsigned char *) &launch_session->control_connect_data, sizeof(launch_session->control_connect_data));
-
-        launch_session->iv.resize(16);
-        uint32_t prepend_iv = util::endian::big<uint32_t>(static_cast<uint32_t>(util::from_view(get_arg(args, "rikeyid"))));
-        auto prepend_iv_p = (uint8_t *) &prepend_iv;
-        std::copy(prepend_iv_p, prepend_iv_p + sizeof(prepend_iv), std::begin(launch_session->iv));
-      }
-
-      struct parsed_display_mode_t {
-        int width = 0;
-        int height = 0;
-        std::uint32_t refresh_millihz = 0;
-      };
-      const auto parse_display_mode = [](const std::string &mode_text) -> std::optional<parsed_display_mode_t> {
-        constexpr std::uint32_t kMinRefreshMillihz = 10'000;
-        constexpr std::uint32_t kMaxRefreshMillihz = 1'000'000;
-        const auto parse_unsigned = [](std::string_view value, std::uint32_t maximum, std::uint32_t &result) {
-          if (value.empty()) {
-            return false;
-          }
-          std::uint64_t parsed = 0;
-          for (const char ch : value) {
-            if (ch < '0' || ch > '9') {
-              return false;
-            }
-            const auto digit = static_cast<std::uint32_t>(ch - '0');
-            if (parsed > (maximum - digit) / 10) {
-              return false;
-            }
-            parsed = parsed * 10 + digit;
-          }
-          result = static_cast<std::uint32_t>(parsed);
-          return true;
-        };
-
-        const auto first_separator = mode_text.find('x');
-        const auto second_separator = first_separator == std::string::npos ? std::string::npos : mode_text.find('x', first_separator + 1);
-        if (first_separator == std::string::npos || second_separator == std::string::npos ||
-            mode_text.find('x', second_separator + 1) != std::string::npos) {
-          return std::nullopt;
-        }
-
-        std::uint32_t width = 0;
-        std::uint32_t height = 0;
-        if (!parse_unsigned(std::string_view(mode_text).substr(0, first_separator), static_cast<std::uint32_t>(std::numeric_limits<int>::max()), width) ||
-            !parse_unsigned(std::string_view(mode_text).substr(first_separator + 1, second_separator - first_separator - 1), static_cast<std::uint32_t>(std::numeric_limits<int>::max()), height)) {
-          return std::nullopt;
-        }
-
-        const std::string_view refresh_text {mode_text.data() + second_separator + 1, mode_text.size() - second_separator - 1};
-        const auto decimal_point = refresh_text.find('.');
-        std::uint32_t refresh_millihz = 0;
-        if (decimal_point == std::string_view::npos) {
-          std::uint32_t raw_refresh = 0;
-          if (!parse_unsigned(refresh_text, kMaxRefreshMillihz, raw_refresh)) {
-            return std::nullopt;
-          }
-          // Vibepollo's legacy mode values at or above 1000 are already millihertz.
-          refresh_millihz = raw_refresh >= 1000 ? raw_refresh : raw_refresh * 1000;
-        } else {
-          if (refresh_text.find('.', decimal_point + 1) != std::string_view::npos) {
-            return std::nullopt;
-          }
-          std::uint32_t whole_hertz = 0;
-          std::uint32_t fractional_millihz = 0;
-          const auto fractional = refresh_text.substr(decimal_point + 1);
-          if (fractional.empty() || fractional.size() > 3 ||
-              !parse_unsigned(refresh_text.substr(0, decimal_point), 1000, whole_hertz) ||
-              !parse_unsigned(fractional, 999, fractional_millihz)) {
-            return std::nullopt;
-          }
-          const auto scale = fractional.size() == 1 ? 100u : fractional.size() == 2 ? 10u : 1u;
-          refresh_millihz = whole_hertz * 1000 + fractional_millihz * scale;
-        }
-
-        if (width == 0 || height == 0 || refresh_millihz < kMinRefreshMillihz || refresh_millihz > kMaxRefreshMillihz) {
-          return std::nullopt;
-        }
-        return parsed_display_mode_t {
-          .width = static_cast<int>(width),
-          .height = static_cast<int>(height),
-          .refresh_millihz = refresh_millihz,
-        };
-      };
-
-      const auto requested_mode_text = get_arg(args, "mode", config::video.fallback_mode.c_str());
-      if (const auto requested_mode = parse_display_mode(requested_mode_text)) {
-        launch_session->exact_requested_refresh_millihz = requested_mode->refresh_millihz;
-        launch_session->width = requested_mode->width;
-        launch_session->height = requested_mode->height;
-        launch_session->fps = static_cast<int>(requested_mode->refresh_millihz);
-      } else {
-        if (include_identity_log_fields) {
-          BOOST_LOG(warning) << "Failed to parse requested display mode '" << requested_mode_text << "'; using 1920x1080x60.";
-        } else {
-          BOOST_LOG(warning) << "Failed to parse the requested display mode; using the fallback.";
-        }
-        launch_session->width = 1920;
-        launch_session->height = 1080;
-        launch_session->fps = 60000;
-      }
-      if (include_identity_log_fields) {
-        BOOST_LOG(info) << "Display mode for client ["sv << verified_client->name << "] requested to ["sv << requested_mode_text << ']';
-      } else {
-        BOOST_LOG(info) << "Requested display mode accepted.";
-      }
-
-      if (verified_client->display_mode.empty()) {
-        launch_session->client_display_mode_override = false;
-      } else if (const auto display_mode = parse_display_mode(verified_client->display_mode)) {
-        // The per-client display mode controls the presentation/RTSS rate, but
-        // does not overwrite the client-selected stream cadence.
-        launch_session->width = display_mode->width;
-        launch_session->height = display_mode->height;
-        launch_session->client_display_mode_override = true;
-        launch_session->client_display_refresh_millihz = display_mode->refresh_millihz;
-        if (include_identity_log_fields) {
-          BOOST_LOG(info) << "Display mode for client ["sv << verified_client->name << "] overridden to ["sv << verified_client->display_mode << ']';
-        } else {
-          BOOST_LOG(info) << "Applied paired-client display mode override.";
-        }
-      } else {
-        if (include_identity_log_fields) {
-          BOOST_LOG(warning) << "Failed to parse client display mode override: " << verified_client->display_mode;
-        } else {
-          BOOST_LOG(warning) << "Failed to parse the paired-client display mode override.";
-        }
-        launch_session->client_display_mode_override = false;
-      }
-
-      if (!verified_client->virtual_display_mode_override.empty()) {
-        if (const auto parsed_mode = parse_virtual_display_mode_override(verified_client->virtual_display_mode_override)) {
-          launch_session->virtual_display_mode_override = *parsed_mode;
-        }
-      }
-      if (!verified_client->virtual_display_layout_override.empty()) {
-        if (const auto parsed_layout = parse_virtual_display_layout_override(verified_client->virtual_display_layout_override)) {
-          launch_session->virtual_display_layout_override = *parsed_layout;
-        }
-      }
-      launch_session->client_requests_virtual_display = verified_client->always_use_virtual_display;
-      launch_session->requested_resolution_only = verified_client->requested_resolution_only;
-      if (!verified_client->hdr_profile.empty()) {
-        launch_session->hdr_profile = verified_client->hdr_profile;
-      }
-      launch_session->unique_id = get_arg(args, "uniqueid", "unknown");
-      launch_session->perm = verified_client->perm;
-      const auto launch_appid_arg = get_arg(args, "appid", "0");
-      const auto launch_appuuid_arg = get_arg(args, "appuuid", "");
-      const auto launch_identity_control = remote_session::identify(
-        util::from_view(launch_appid_arg), launch_appuuid_arg, proc::proc.current_app_id(), remote_configured_catalogue(proc::proc.get_apps())
-      );
-      auto launch_app_ctx = launch_identity_control == remote_session::control_e::none ?
-        proc::proc.resolve_app(launch_appid_arg, launch_appuuid_arg) : std::nullopt;
-      launch_session->client_display_warning_requested = client_display_warning_requested(args, verified_client, launch_app_ctx);
-      int app_scale_factor = 100;
-      launch_session->appid = launch_app_ctx ? (int) util::from_view(launch_app_ctx->id) : (int) util::from_view(launch_appid_arg);
-      if (!verified_client->output_name_override.empty()) {
-        launch_session->output_name_override = verified_client->output_name_override;
-      }
-
-      if (const auto virtual_display_arg = args.find("virtualDisplay"); virtual_display_arg != std::end(args)) {
-        launch_session->client_virtual_display_override = util::from_view(virtual_display_arg->second) != 0;
-        if (!*launch_session->client_virtual_display_override) {
-          launch_session->virtual_display_mode_override = config::video_t::virtual_display_mode_e::disabled;
-        }
-      }
-      launch_session->display_preparation_client_virtual_override = proc::display_policy::virtual_display_override(*launch_session);
-
-      const auto original_client_name = boost::algorithm::trim_copy(launch_session->client_name);
-      if (!original_client_name.empty() && is_placeholder_client_name(original_client_name)) {
-        const auto resolved_display_client_name =
-          display_client_name_for_session(launch_session->client_name, launch_session->device_name, config::nvhttp.sunshine_name);
-        if (include_identity_log_fields) {
-          BOOST_LOG(warning) << "Resolved paired client name '" << launch_session->client_name
-                             << "' is not safe for display identity; using '" << resolved_display_client_name << "' instead.";
-        } else {
-          BOOST_LOG(warning) << "Resolved an unsafe paired-client display name to a host-derived label.";
-        }
-        launch_session->client_name = resolved_display_client_name;
-      } else {
-        launch_session->client_name = original_client_name;
-      }
-
-      if (launch_app_ctx || (launch_identity_control == remote_session::control_e::none && launch_session->appid > 0)) {
-        try {
-          if (auto app_ctx = launch_app_ctx ? launch_app_ctx : proc::proc.resolve_app(launch_session->appid)) {
-            launch_session->appid = (int) util::from_view(app_ctx->id);
-            app_scale_factor = app_ctx->scale_factor;
-            launch_session->gen1_framegen_fix = app_ctx->gen1_framegen_fix;
-            launch_session->gen2_framegen_fix = app_ctx->gen2_framegen_fix;
-            launch_session->frame_generation_enabled = app_ctx->frame_generation_enabled;
-            launch_session->lossless_scaling_framegen = app_ctx->lossless_scaling_framegen;
-            launch_session->lossless_scaling_target_fps = app_ctx->lossless_scaling_target_fps;
-            launch_session->lossless_scaling_rtss_limit = app_ctx->lossless_scaling_rtss_limit;
-            launch_session->frame_generation_provider = app_ctx->frame_generation_provider;
-            rtsp_stream::launch_session_t::app_metadata_t metadata;
-            metadata.id = app_ctx->id;
-            metadata.name = app_ctx->name;
-            metadata.virtual_screen = app_ctx->virtual_screen || app_ctx->virtual_display;
-            metadata.has_command = !app_ctx->cmd.empty();
-            metadata.has_playnite = !app_ctx->playnite_id.empty();
-            metadata.playnite_fullscreen = app_ctx->playnite_fullscreen;
-            launch_session->client_display_warning_requested = client_display_warning_requested(args, verified_client, app_ctx);
-            launch_session->virtual_display = app_ctx->virtual_screen;
-            if (!launch_session->virtual_display_mode_override && app_ctx->virtual_display_mode_override) {
-              launch_session->virtual_display_mode_override = app_ctx->virtual_display_mode_override;
-            }
-            if (!launch_session->virtual_display_layout_override && app_ctx->virtual_display_layout_override) {
-              launch_session->virtual_display_layout_override = app_ctx->virtual_display_layout_override;
-            }
-            if (!launch_session->dd_config_option_override) {
-              launch_session->dd_config_option_override = app_ctx->dd_config_option_override;
-              if (!launch_session->dd_config_option_override) {
-                launch_session->dd_config_option_override = proc::display_policy::preparation_override(app_ctx->config_overrides);
-              }
-            }
-            if (!launch_session->output_name_override && app_ctx->output_name_override) {
-              launch_session->output_name_override = *app_ctx->output_name_override;
-            }
-            launch_session->app_metadata = std::move(metadata);
-          }
-        } catch (...) {
-        }
-      }
-
-      // Resolve display preparation after client and application fields.
-      finalize_display_preparation(*launch_session, verified_client);
-
-      launch_session->framegen_refresh_rate.reset();
-      launch_session->framegen_refresh_millihz.reset();
-      launch_session->framegen_refresh_multiplier = 1;
-      launch_session->framegen_fixed_refresh = false;
-      launch_session->enable_sops = util::from_view(get_arg(args, "sops", "0"));
-      launch_session->surround_info = static_cast<int>(util::from_view(get_arg(args, "surroundAudioInfo", "196610")));
-      launch_session->surround_params = (get_arg(args, "surroundParams", ""));
-      launch_session->continuous_audio = util::from_view(get_arg(args, "continuousAudio", "0"));
-      launch_session->gcmap = static_cast<int>(util::from_view(get_arg(args, "gcmap", "0")));
-      launch_session->gcpersist = util::from_view(get_arg(args, "gcpersist", "0")) != 0;
-      const auto playstation_gamepad_mask =
-        (int) util::from_view(get_arg(args, "psmap", "0"));
-      launch_session->playstation_gamepad_mask =
-        playstation_gamepad_mask > 0 ?
-          playstation_gamepad_mask & launch_session->gcmap & 0xFFFF :
-          0;
-      launch_session->enable_hdr = util::from_view(get_arg(args, "hdrMode", "0"));
-      launch_session->client_vrr_requested = util::from_view(get_arg(args, "clientVrrRequested", "0"));
-      auto color_app_ctx = launch_app_ctx;
-      const auto current_color_app_id = proc::proc.current_app_id();
-      const auto color_control = launch_identity_control;
-      if (!color_app_ctx && ((launch_session->appid <= 0 && launch_appuuid_arg.empty()) ||
-                             color_control == remote_session::control_e::resume ||
-                             color_control == remote_session::control_e::running_game)) {
-        color_app_ctx = proc::proc.resolve_app(current_color_app_id);
-      }
-      // This transport owns its input settings even when another client owns
-      // the shared capture/runtime config. Resume requests inherit the running app.
-      launch_session->guide_button = config::guide_button_config_for_session(
-        color_app_ctx ? color_app_ctx->config_overrides : std::unordered_map<std::string, std::string> {},
-        verified_client->config_overrides
-      );
-      launch_session->prefer_sdr_10bit = rtsp_stream::hdr_request_policy::resolve_prefer_10bit_sdr(
-        verified_client->prefer_10bit_sdr,
-        use_app_color_preference && color_app_ctx ? color_app_ctx->prefer_10bit_sdr : std::nullopt
-      );
-#if defined(_WIN32) || defined(__linux__)
-      {
-        const auto hdr_request = rtsp_stream::hdr_request_policy::apply(
-          {
-            launch_session->enable_hdr,
-            launch_session->prefer_sdr_10bit,
-            launch_session->force_sdr,
-          },
-          config::video.dd.hdr_request_override
-        );
-        launch_session->enable_hdr = hdr_request.enable_hdr;
-        launch_session->prefer_sdr_10bit = hdr_request.prefer_sdr_10bit;
-        launch_session->force_sdr = hdr_request.force_sdr;
-      }
-#endif
-
-      const auto client_scale_factor = util::from_view(get_arg(args, "scaleFactor", "100"));
-      launch_session->scale_factor = client_scale_factor > 0 &&
-                                             client_scale_factor <= std::numeric_limits<std::uint32_t>::max() ?
-                                       static_cast<std::uint32_t>(client_scale_factor) :
-                                       100u;
-      const auto effective_scale_factor = app_scale_factor != 100 ?
-                                            static_cast<std::int64_t>(app_scale_factor) :
-                                            client_scale_factor;
-      if (effective_scale_factor > 0 && effective_scale_factor != 100 && launch_session->width > 0 && launch_session->height > 0) {
-        const auto scale_dimension = [effective_scale_factor](const int dimension) -> std::optional<int> {
-          const auto unsigned_dimension = static_cast<std::uint64_t>(dimension);
-          const auto unsigned_scale_factor = static_cast<std::uint64_t>(effective_scale_factor);
-          if (unsigned_dimension > std::numeric_limits<std::uint64_t>::max() / unsigned_scale_factor) {
-            return std::nullopt;
-          }
-
-          const auto scaled_dimension = (unsigned_dimension * unsigned_scale_factor) / 100u;
-          const auto even_dimension = scaled_dimension & ~1ull;
-          if (even_dimension == 0 || even_dimension > static_cast<std::uint64_t>(std::numeric_limits<int>::max())) {
-            return std::nullopt;
-          }
-          return static_cast<int>(even_dimension);
-        };
-
-        if (const auto width = scale_dimension(launch_session->width), height = scale_dimension(launch_session->height); width && height) {
-          launch_session->resolution_override = rtsp_stream::launch_session_t::resolution_override_t {
-            .width = *width,
-            .height = *height,
-          };
-          if (include_identity_log_fields) {
-            BOOST_LOG(info) << "Using launch resolution override " << *width << "x" << *height
-                            << " for effective scale factor=" << effective_scale_factor << ".";
-          } else {
-            BOOST_LOG(info) << "Applied launch resolution override.";
-          }
-        } else {
-          if (include_identity_log_fields) {
-            BOOST_LOG(warning) << "Ignoring invalid effective scale factor=" << effective_scale_factor
-                               << " for requested mode " << launch_session->width << "x" << launch_session->height << ".";
-          } else {
-            BOOST_LOG(warning) << "Ignoring an invalid launch resolution override.";
-          }
-        }
-      }
-
-      // Encrypted RTSP is enabled with client reported corever >= 1.
-      const auto corever = util::from_view(get_arg(args, "corever", "0"));
+      // Encrypted RTSP is enabled with client reported corever >= 1
+      auto corever = util::from_view(get_arg(args, "corever", "0"));
       if (corever >= 1) {
         launch_session->rtsp_cipher = crypto::cipher::gcm_t {
           launch_session->gcm_key,
@@ -3474,343 +3259,689 @@ namespace nvhttp {
         launch_session->rtsp_iv_counter = 0;
       }
       launch_session->rtsp_url_scheme = launch_session->rtsp_cipher ? "rtspenc://"s : "rtsp://"s;
-      if (request) {
-        launch_session->rtsp_source_address = request->remote_endpoint().address().to_string();
-      }
 
-      launch_session->client_do_cmds = verified_client->do_cmds;
-      launch_session->client_undo_cmds = verified_client->undo_cmds;
-
-      launch_session->input_only = input_only;
+      // Generate the unique identifiers for this connection that we will send later during RTSP handshake
+      unsigned char raw_payload[8];
+      RAND_bytes(raw_payload, sizeof(raw_payload));
+      launch_session->av_ping_payload = util::hex_vec(raw_payload);
+      RAND_bytes((unsigned char *) &launch_session->control_connect_data, sizeof(launch_session->control_connect_data));
 
       launch_session->iv.resize(16);
       uint32_t prepend_iv = util::endian::big<uint32_t>(static_cast<uint32_t>(util::from_view(get_arg(args, "rikeyid"))));
       auto prepend_iv_p = (uint8_t *) &prepend_iv;
       std::copy(prepend_iv_p, prepend_iv_p + sizeof(prepend_iv), std::begin(launch_session->iv));
-
-
-      return launch_session;
     }
 
-    std::shared_ptr<rtsp_stream::launch_session_t> make_launch_session(
-      bool host_audio,
-      bool input_only,
-      const args_t &args,
-      const crypto::named_cert_t *named_cert_p,
-      const resolved_client_identity_t *resolved_client_identity
-    ) {
-      verified_client_t verified_client;
-      if (named_cert_p) {
-        verified_client = *named_cert_p;
-      }
-      return make_launch_session_from_snapshot(host_audio, input_only, args, verified_client, resolved_client_identity, nullptr);
-    }
+    struct parsed_display_mode_t {
+      int width = 0;
+      int height = 0;
+      std::uint32_t refresh_millihz = 0;
+    };
 
-    void remove_session(const pair_session_t &sess) {
-      const std::string unique_id = sess.client.uniqueID;
-      map_id_sess.erase(unique_id);
-    }
-
-    /**
-     * @brief Answer the client still waiting on a pending pairing request and close that connection.
-     * @param session The pending session whose getservercert response is still open.
-     * @param status_code The HTTP-style status code to report.
-     * @param status_message The status message to report.
-     */
-    void close_pending_pairing_response(pair_session_t &session, const int status_code, const std::string_view status_message) {
-      pt::ptree tree;
-      tree.put("root.paired", 0);
-      tree.put("root.<xmlattr>.status_code", status_code);
-      tree.put("root.<xmlattr>.status_message", std::string(status_message));
-      std::ostringstream data;
-      pt::write_xml(data, tree);
-      auto &response = session.async_insert_pin.response;
-      try {
-        if (response.has_left() && response.left()) {
-          response.left()->close_connection_after_response = true;
-          response.left()->write(data.str());
-        } else if (response.has_right() && response.right()) {
-          response.right()->close_connection_after_response = true;
-          response.right()->write(data.str());
+    const auto parse_display_mode = [](const std::string &mode_text) -> std::optional<parsed_display_mode_t> {
+      constexpr std::uint32_t kMinRefreshMillihz = 10'000;
+      constexpr std::uint32_t kMaxRefreshMillihz = 1'000'000;
+      const auto parse_unsigned = [](std::string_view value, std::uint32_t maximum, std::uint32_t &result) {
+        if (value.empty()) {
+          return false;
         }
-      } catch (const std::exception &error) {
-        BOOST_LOG(debug) << "Closing a pending pairing response failed: " << error.what();
-      } catch (...) {
-        BOOST_LOG(debug) << "Closing a pending pairing response failed";
-      }
-    }
-
-    void expire_pairing_sessions_locked(const std::chrono::steady_clock::time_point now) {
-      for (auto session = map_id_sess.begin(); session != map_id_sess.end();) {
-        if (now - session->second.created_at <= pairing_session_expiry) {
-          ++session;
-          continue;
-        }
-        close_pending_pairing_response(session->second, 408, "Pairing request expired"sv);
-        session = map_id_sess.erase(session);
-      }
-    }
-
-    void fail_pair(pair_session_t &sess, pt::ptree &tree, const std::string status_msg) {
-      tree.put("root.paired", 0);
-      tree.put("root.<xmlattr>.status_code", 400);
-      tree.put("root.<xmlattr>.status_message", status_msg);
-      remove_session(sess);  // Security measure, delete the session when something went wrong and force a re-pair
-      BOOST_LOG(warning) << "Pair attempt failed due to " << status_msg;
-    }
-
-    void getservercert(pair_session_t &sess, pt::ptree &tree, const std::string &pin) {
-      if (sess.last_phase != PAIR_PHASE::NONE) {
-        fail_pair(sess, tree, "Out of order call to getservercert");
-        return;
-      }
-      sess.last_phase = PAIR_PHASE::GETSERVERCERT;
-
-      if (sess.async_insert_pin.salt.size() < 32) {
-        fail_pair(sess, tree, "Salt too short");
-        return;
-      }
-
-      std::string_view salt_view {sess.async_insert_pin.salt.data(), 32};
-
-      auto salt = util::from_hex<std::array<uint8_t, 16>>(salt_view, true);
-
-      auto key = crypto::gen_aes_key(salt, pin);
-      sess.cipher_key = std::make_unique<crypto::aes_t>(key);
-
-      tree.put("root.paired", 1);
-      tree.put("root.plaincert", util::hex_vec(conf_intern.servercert, true));
-      tree.put("root.<xmlattr>.status_code", 200);
-    }
-
-    void clientchallenge(pair_session_t &sess, pt::ptree &tree, const std::string &challenge) {
-      if (sess.last_phase != PAIR_PHASE::GETSERVERCERT) {
-        fail_pair(sess, tree, "Out of order call to clientchallenge");
-        return;
-      }
-      sess.last_phase = PAIR_PHASE::CLIENTCHALLENGE;
-
-      if (!sess.cipher_key) {
-        fail_pair(sess, tree, "Cipher key not set");
-        return;
-      }
-      crypto::cipher::ecb_t cipher(*sess.cipher_key, false);
-
-      std::vector<uint8_t> decrypted;
-      cipher.decrypt(challenge, decrypted);
-
-      auto x509 = crypto::x509(conf_intern.servercert);
-      auto sign = crypto::signature(x509);
-      auto serversecret = crypto::rand(16);
-
-      decrypted.insert(std::end(decrypted), std::begin(sign), std::end(sign));
-      decrypted.insert(std::end(decrypted), std::begin(serversecret), std::end(serversecret));
-
-      auto hash = crypto::hash({(char *) decrypted.data(), decrypted.size()});
-      auto serverchallenge = crypto::rand(16);
-
-      std::string plaintext;
-      plaintext.reserve(hash.size() + serverchallenge.size());
-
-      plaintext.insert(std::end(plaintext), std::begin(hash), std::end(hash));
-      plaintext.insert(std::end(plaintext), std::begin(serverchallenge), std::end(serverchallenge));
-
-      std::vector<uint8_t> encrypted;
-      cipher.encrypt(plaintext, encrypted);
-
-      sess.serversecret = std::move(serversecret);
-      sess.serverchallenge = std::move(serverchallenge);
-
-      tree.put("root.paired", 1);
-      tree.put("root.challengeresponse", util::hex_vec(encrypted, true));
-      tree.put("root.<xmlattr>.status_code", 200);
-    }
-
-    void serverchallengeresp(pair_session_t &sess, pt::ptree &tree, const std::string &encrypted_response) {
-      if (sess.last_phase != PAIR_PHASE::CLIENTCHALLENGE) {
-        fail_pair(sess, tree, "Out of order call to serverchallengeresp");
-        return;
-      }
-      sess.last_phase = PAIR_PHASE::SERVERCHALLENGERESP;
-
-      if (!sess.cipher_key || sess.serversecret.empty()) {
-        fail_pair(sess, tree, "Cipher key or serversecret not set");
-        return;
-      }
-
-      std::vector<uint8_t> decrypted;
-      crypto::cipher::ecb_t cipher(*sess.cipher_key, false);
-
-      cipher.decrypt(encrypted_response, decrypted);
-
-      sess.clienthash = std::move(decrypted);
-
-      auto serversecret = sess.serversecret;
-      auto sign = crypto::sign256(crypto::pkey(conf_intern.pkey), serversecret);
-
-      serversecret.insert(std::end(serversecret), std::begin(sign), std::end(sign));
-
-      tree.put("root.pairingsecret", util::hex_vec(serversecret, true));
-      tree.put("root.paired", 1);
-      tree.put("root.<xmlattr>.status_code", 200);
-    }
-
-    void clientpairingsecret(
-      pair_session_t &sess,
-      const std::shared_ptr<safe::queue_t<crypto::x509_t>> &pending_certs,
-      pt::ptree &tree,
-      const std::string &client_pairing_secret
-    ) {
-      if (sess.last_phase != PAIR_PHASE::SERVERCHALLENGERESP) {
-        fail_pair(sess, tree, "Out of order call to clientpairingsecret");
-        return;
-      }
-      sess.last_phase = PAIR_PHASE::CLIENTPAIRINGSECRET;
-
-      auto &client = sess.client;
-
-      if (client_pairing_secret.size() <= 16) {
-        fail_pair(sess, tree, "Client pairing secret too short");
-        return;
-      }
-
-      std::string_view secret {client_pairing_secret.data(), 16};
-      std::string_view sign {client_pairing_secret.data() + secret.size(), client_pairing_secret.size() - secret.size()};
-
-      auto x509 = crypto::x509(client.cert);
-      if (!x509) {
-        fail_pair(sess, tree, "Invalid client certificate");
-        return;
-      }
-      auto x509_sign = crypto::signature(x509);
-
-      std::string data;
-      data.reserve(sess.serverchallenge.size() + x509_sign.size() + secret.size());
-
-      data.insert(std::end(data), std::begin(sess.serverchallenge), std::end(sess.serverchallenge));
-      data.insert(std::end(data), std::begin(x509_sign), std::end(x509_sign));
-      data.insert(std::end(data), std::begin(secret), std::end(secret));
-
-      auto hash = crypto::hash(data);
-
-      // if hash not correct, probably MITM
-      bool same_hash = hash.size() == sess.clienthash.size() && std::equal(hash.begin(), hash.end(), sess.clienthash.begin());
-      auto verify = crypto::verify256(crypto::x509(client.cert), secret, sign);
-      if (same_hash && verify) {
-        tree.put("root.paired", 1);
-
-        if (is_placeholder_client_name(client.name)) {
-          BOOST_LOG(warning) << "PIN submitted with reserved client name '" << client.name << "'; refusing to pair with placeholder identity.";
-          remove_session(sess);
-          return;
-        }
-
-        auto named_cert_p = std::make_shared<crypto::named_cert_t>();
-        named_cert_p->name = display_client_name_for_session(client.name, std::string {}, "Moonlight Client"s);
-        for (char &c : named_cert_p->name) {
-          if (c == '(') {
-            c = '[';
-          } else if (c == ')') {
-            c = ']';
+        std::uint64_t parsed = 0;
+        for (const char ch : value) {
+          if (ch < '0' || ch > '9') {
+            return false;
           }
+          const auto digit = static_cast<std::uint32_t>(ch - '0');
+          if (parsed > (maximum - digit) / 10) {
+            return false;
+          }
+          parsed = parsed * 10 + digit;
         }
-        named_cert_p->cert = std::move(client.cert);
-        named_cert_p->uuid = uuid_util::uuid_t::generate().string();
-        // If the device is the first one paired with the server, assign full permission.
-        bool first_client = false;
+        result = static_cast<std::uint32_t>(parsed);
+        return true;
+      };
+
+      const auto first_separator = mode_text.find('x');
+      const auto second_separator = first_separator == std::string::npos ? std::string::npos : mode_text.find('x', first_separator + 1);
+      if (first_separator == std::string::npos || second_separator == std::string::npos ||
+          mode_text.find('x', second_separator + 1) != std::string::npos) {
+        return std::nullopt;
+      }
+
+      std::uint32_t width = 0;
+      std::uint32_t height = 0;
+      if (!parse_unsigned(std::string_view(mode_text).substr(0, first_separator), static_cast<std::uint32_t>(std::numeric_limits<int>::max()), width) ||
+          !parse_unsigned(std::string_view(mode_text).substr(first_separator + 1, second_separator - first_separator - 1), static_cast<std::uint32_t>(std::numeric_limits<int>::max()), height)) {
+        return std::nullopt;
+      }
+
+      const std::string_view refresh_text {mode_text.data() + second_separator + 1, mode_text.size() - second_separator - 1};
+      const auto decimal_point = refresh_text.find('.');
+      std::uint32_t refresh_millihz = 0;
+      if (decimal_point == std::string_view::npos) {
+        std::uint32_t raw_refresh = 0;
+        if (!parse_unsigned(refresh_text, kMaxRefreshMillihz, raw_refresh)) {
+          return std::nullopt;
+        }
+        // Vibepollo's legacy mode values at or above 1000 are already millihertz.
+        refresh_millihz = raw_refresh >= 1000 ? raw_refresh : raw_refresh * 1000;
+      } else {
+        if (refresh_text.find('.', decimal_point + 1) != std::string_view::npos) {
+          return std::nullopt;
+        }
+        std::uint32_t whole_hertz = 0;
+        std::uint32_t fractional_millihz = 0;
+        const auto fractional = refresh_text.substr(decimal_point + 1);
+        if (fractional.empty() || fractional.size() > 3 ||
+            !parse_unsigned(refresh_text.substr(0, decimal_point), 1000, whole_hertz) ||
+            !parse_unsigned(fractional, 999, fractional_millihz)) {
+          return std::nullopt;
+        }
+        const auto scale = fractional.size() == 1 ? 100u : fractional.size() == 2 ? 10u :
+                                                                                    1u;
+        refresh_millihz = whole_hertz * 1000 + fractional_millihz * scale;
+      }
+
+      if (width == 0 || height == 0 || refresh_millihz < kMinRefreshMillihz || refresh_millihz > kMaxRefreshMillihz) {
+        return std::nullopt;
+      }
+      return parsed_display_mode_t {
+        .width = static_cast<int>(width),
+        .height = static_cast<int>(height),
+        .refresh_millihz = refresh_millihz,
+      };
+    };
+
+    const auto requested_mode_text = get_arg(args, "mode", config::video.fallback_mode.c_str());
+    if (const auto requested_mode = parse_display_mode(requested_mode_text)) {
+      launch_session->exact_requested_refresh_millihz = requested_mode->refresh_millihz;
+      launch_session->width = requested_mode->width;
+      launch_session->height = requested_mode->height;
+      launch_session->fps = static_cast<int>(requested_mode->refresh_millihz);
+    } else {
+      if (include_identity_log_fields) {
+        BOOST_LOG(warning) << "Failed to parse requested display mode '" << requested_mode_text << "'; using 1920x1080x60.";
+      } else {
+        BOOST_LOG(warning) << "Failed to parse the requested display mode; using the fallback.";
+      }
+      launch_session->width = 1920;
+      launch_session->height = 1080;
+      launch_session->fps = 60000;
+    }
+    if (include_identity_log_fields) {
+      BOOST_LOG(info) << "Display mode for client ["sv << verified_client->name << "] requested to ["sv << requested_mode_text << ']';
+    } else {
+      BOOST_LOG(info) << "Requested display mode accepted.";
+    }
+
+    if (verified_client->display_mode.empty()) {
+      launch_session->client_display_mode_override = false;
+    } else if (const auto display_mode = parse_display_mode(verified_client->display_mode)) {
+      // The per-client display mode controls the presentation/RTSS rate, but
+      // does not overwrite the client-selected stream cadence.
+      launch_session->width = display_mode->width;
+      launch_session->height = display_mode->height;
+      launch_session->client_display_mode_override = true;
+      launch_session->client_display_refresh_millihz = display_mode->refresh_millihz;
+      if (include_identity_log_fields) {
+        BOOST_LOG(info) << "Display mode for client ["sv << verified_client->name << "] overridden to ["sv << verified_client->display_mode << ']';
+      } else {
+        BOOST_LOG(info) << "Applied paired-client display mode override.";
+      }
+    } else {
+      if (include_identity_log_fields) {
+        BOOST_LOG(warning) << "Failed to parse client display mode override: " << verified_client->display_mode;
+      } else {
+        BOOST_LOG(warning) << "Failed to parse the paired-client display mode override.";
+      }
+      launch_session->client_display_mode_override = false;
+    }
+
+    if (!verified_client->virtual_display_mode_override.empty()) {
+      if (const auto parsed_mode = parse_virtual_display_mode_override(verified_client->virtual_display_mode_override)) {
+        launch_session->virtual_display_mode_override = *parsed_mode;
+      }
+    }
+    if (!verified_client->virtual_display_layout_override.empty()) {
+      if (const auto parsed_layout = parse_virtual_display_layout_override(verified_client->virtual_display_layout_override)) {
+        launch_session->virtual_display_layout_override = *parsed_layout;
+      }
+    }
+    launch_session->client_requests_virtual_display = verified_client->always_use_virtual_display;
+    launch_session->requested_resolution_only = verified_client->requested_resolution_only;
+    if (!verified_client->hdr_profile.empty()) {
+      launch_session->hdr_profile = verified_client->hdr_profile;
+    }
+    launch_session->unique_id = get_arg(args, "uniqueid", "unknown");
+    launch_session->perm = verified_client->perm;
+    const auto launch_appid_arg = get_arg(args, "appid", "0");
+    const auto launch_appuuid_arg = get_arg(args, "appuuid", "");
+    const auto launch_identity_control = remote_session::identify(
+      util::from_view(launch_appid_arg),
+      launch_appuuid_arg,
+      proc::proc.current_app_id(),
+      remote_configured_catalogue(proc::proc.get_apps())
+    );
+    auto launch_app_ctx = launch_identity_control == remote_session::control_e::none ?
+                            proc::proc.resolve_app(launch_appid_arg, launch_appuuid_arg) :
+                            std::nullopt;
+    launch_session->client_display_warning_requested = client_display_warning_requested(args, verified_client, launch_app_ctx);
+    int app_scale_factor = 100;
+    launch_session->appid = launch_app_ctx ? (int) util::from_view(launch_app_ctx->id) : (int) util::from_view(launch_appid_arg);
+    if (!verified_client->output_name_override.empty()) {
+      launch_session->output_name_override = verified_client->output_name_override;
+    }
+
+    if (const auto virtual_display_arg = args.find("virtualDisplay"); virtual_display_arg != std::end(args)) {
+      launch_session->client_virtual_display_override = util::from_view(virtual_display_arg->second) != 0;
+      if (!*launch_session->client_virtual_display_override) {
+        launch_session->virtual_display_mode_override = config::video_t::virtual_display_mode_e::disabled;
+      }
+    }
+    launch_session->display_preparation_client_virtual_override = proc::display_policy::virtual_display_override(*launch_session);
+
+    const auto original_client_name = boost::algorithm::trim_copy(launch_session->client_name);
+    if (!original_client_name.empty() && is_placeholder_client_name(original_client_name)) {
+      const auto resolved_display_client_name =
+        display_client_name_for_session(launch_session->client_name, launch_session->device_name, config::nvhttp.sunshine_name);
+      if (include_identity_log_fields) {
+        BOOST_LOG(warning) << "Resolved paired client name '" << launch_session->client_name
+                           << "' is not safe for display identity; using '" << resolved_display_client_name << "' instead.";
+      } else {
+        BOOST_LOG(warning) << "Resolved an unsafe paired-client display name to a host-derived label.";
+      }
+      launch_session->client_name = resolved_display_client_name;
+    } else {
+      launch_session->client_name = original_client_name;
+    }
+
+    if (launch_app_ctx || (launch_identity_control == remote_session::control_e::none && launch_session->appid > 0)) {
+      try {
+        if (auto app_ctx = launch_app_ctx ? launch_app_ctx : proc::proc.resolve_app(launch_session->appid)) {
+          launch_session->appid = (int) util::from_view(app_ctx->id);
+          app_scale_factor = app_ctx->scale_factor;
+          launch_session->gen1_framegen_fix = app_ctx->gen1_framegen_fix;
+          launch_session->gen2_framegen_fix = app_ctx->gen2_framegen_fix;
+          launch_session->frame_generation_enabled = app_ctx->frame_generation_enabled;
+          launch_session->lossless_scaling_framegen = app_ctx->lossless_scaling_framegen;
+          launch_session->lossless_scaling_target_fps = app_ctx->lossless_scaling_target_fps;
+          launch_session->lossless_scaling_rtss_limit = app_ctx->lossless_scaling_rtss_limit;
+          launch_session->frame_generation_provider = app_ctx->frame_generation_provider;
+          rtsp_stream::launch_session_t::app_metadata_t metadata;
+          metadata.id = app_ctx->id;
+          metadata.name = app_ctx->name;
+          metadata.virtual_screen = app_ctx->virtual_screen || app_ctx->virtual_display;
+          metadata.has_command = !app_ctx->cmd.empty();
+          metadata.has_playnite = !app_ctx->playnite_id.empty();
+          metadata.playnite_fullscreen = app_ctx->playnite_fullscreen;
+          launch_session->client_display_warning_requested = client_display_warning_requested(args, verified_client, app_ctx);
+          launch_session->virtual_display = app_ctx->virtual_screen;
+          if (!launch_session->virtual_display_mode_override && app_ctx->virtual_display_mode_override) {
+            launch_session->virtual_display_mode_override = app_ctx->virtual_display_mode_override;
+          }
+          if (!launch_session->virtual_display_layout_override && app_ctx->virtual_display_layout_override) {
+            launch_session->virtual_display_layout_override = app_ctx->virtual_display_layout_override;
+          }
+          if (!launch_session->dd_config_option_override) {
+            launch_session->dd_config_option_override = app_ctx->dd_config_option_override;
+            if (!launch_session->dd_config_option_override) {
+              launch_session->dd_config_option_override = proc::display_policy::preparation_override(app_ctx->config_overrides);
+            }
+          }
+          if (!launch_session->output_name_override && app_ctx->output_name_override) {
+            launch_session->output_name_override = *app_ctx->output_name_override;
+          }
+          launch_session->app_metadata = std::move(metadata);
+        }
+      } catch (...) {
+      }
+    }
+
+    // Resolve display preparation after client and application fields.
+    finalize_display_preparation(*launch_session, verified_client);
+
+    launch_session->framegen_refresh_rate.reset();
+    launch_session->framegen_refresh_millihz.reset();
+    launch_session->framegen_refresh_multiplier = 1;
+    launch_session->framegen_fixed_refresh = false;
+    launch_session->enable_sops = util::from_view(get_arg(args, "sops", "0"));
+    launch_session->surround_info = static_cast<int>(util::from_view(get_arg(args, "surroundAudioInfo", "196610")));
+    launch_session->surround_params = (get_arg(args, "surroundParams", ""));
+    launch_session->continuous_audio = util::from_view(get_arg(args, "continuousAudio", "0"));
+    launch_session->gcmap = static_cast<int>(util::from_view(get_arg(args, "gcmap", "0")));
+    launch_session->gcpersist = util::from_view(get_arg(args, "gcpersist", "0")) != 0;
+    const auto playstation_gamepad_mask =
+      (int) util::from_view(get_arg(args, "psmap", "0"));
+    launch_session->playstation_gamepad_mask =
+      playstation_gamepad_mask > 0 ?
+        playstation_gamepad_mask & launch_session->gcmap & 0xFFFF :
+        0;
+    launch_session->enable_hdr = util::from_view(get_arg(args, "hdrMode", "0"));
+    launch_session->client_vrr_requested = util::from_view(get_arg(args, "clientVrrRequested", "0"));
+    auto color_app_ctx = launch_app_ctx;
+    const auto current_color_app_id = proc::proc.current_app_id();
+    const auto color_control = launch_identity_control;
+    if (!color_app_ctx && ((launch_session->appid <= 0 && launch_appuuid_arg.empty()) ||
+                           color_control == remote_session::control_e::resume ||
+                           color_control == remote_session::control_e::running_game)) {
+      color_app_ctx = proc::proc.resolve_app(current_color_app_id);
+    }
+    // This transport owns its input settings even when another client owns
+    // the shared capture/runtime config. Resume requests inherit the running app.
+    launch_session->guide_button = config::guide_button_config_for_session(
+      color_app_ctx ? color_app_ctx->config_overrides : std::unordered_map<std::string, std::string> {},
+      verified_client->config_overrides
+    );
+    launch_session->prefer_sdr_10bit = rtsp_stream::hdr_request_policy::resolve_prefer_10bit_sdr(
+      verified_client->prefer_10bit_sdr,
+      use_app_color_preference && color_app_ctx ? color_app_ctx->prefer_10bit_sdr : std::nullopt
+    );
+#if defined(_WIN32) || defined(__linux__)
+    {
+      const auto hdr_request = rtsp_stream::hdr_request_policy::apply(
         {
-          std::lock_guard<std::mutex> lock(client_mutex);
-          first_client = client_root.named_devices.empty();
+          launch_session->enable_hdr,
+          launch_session->prefer_sdr_10bit,
+          launch_session->force_sdr,
+        },
+        config::video.dd.hdr_request_override
+      );
+      launch_session->enable_hdr = hdr_request.enable_hdr;
+      launch_session->prefer_sdr_10bit = hdr_request.prefer_sdr_10bit;
+      launch_session->force_sdr = hdr_request.force_sdr;
+    }
+#endif
+
+    const auto client_scale_factor = util::from_view(get_arg(args, "scaleFactor", "100"));
+    launch_session->scale_factor = client_scale_factor > 0 &&
+                                       client_scale_factor <= std::numeric_limits<std::uint32_t>::max() ?
+                                     static_cast<std::uint32_t>(client_scale_factor) :
+                                     100u;
+    const auto effective_scale_factor = app_scale_factor != 100 ?
+                                          static_cast<std::int64_t>(app_scale_factor) :
+                                          client_scale_factor;
+    if (effective_scale_factor > 0 && effective_scale_factor != 100 && launch_session->width > 0 && launch_session->height > 0) {
+      const auto scale_dimension = [effective_scale_factor](const int dimension) -> std::optional<int> {
+        const auto unsigned_dimension = static_cast<std::uint64_t>(dimension);
+        const auto unsigned_scale_factor = static_cast<std::uint64_t>(effective_scale_factor);
+        if (unsigned_dimension > std::numeric_limits<std::uint64_t>::max() / unsigned_scale_factor) {
+          return std::nullopt;
         }
-        if (first_client) {
-          named_cert_p->perm = PERM::_all;
+
+        const auto scaled_dimension = (unsigned_dimension * unsigned_scale_factor) / 100u;
+        const auto even_dimension = scaled_dimension & ~1ull;
+        if (even_dimension == 0 || even_dimension > static_cast<std::uint64_t>(std::numeric_limits<int>::max())) {
+          return std::nullopt;
+        }
+        return static_cast<int>(even_dimension);
+      };
+
+      if (const auto width = scale_dimension(launch_session->width), height = scale_dimension(launch_session->height); width && height) {
+        launch_session->resolution_override = rtsp_stream::launch_session_t::resolution_override_t {
+          .width = *width,
+          .height = *height,
+        };
+        if (include_identity_log_fields) {
+          BOOST_LOG(info) << "Using launch resolution override " << *width << "x" << *height
+                          << " for effective scale factor=" << effective_scale_factor << ".";
         } else {
-          named_cert_p->perm = PERM::_default;
-        }
-
-        named_cert_p->enable_legacy_ordering = true;
-        named_cert_p->allow_client_commands = true;
-        named_cert_p->always_use_virtual_display = false;
-        named_cert_p->output_name_override.clear();
-
-        if (!add_authorized_client(named_cert_p)) {
-          tree.put("root.paired", 0);
-          tree.put("root.<xmlattr>.status_code", 503);
-          remove_session(sess);
-          return;
-        }
-
-        if (pending_certs) {
-          pending_certs->raise(crypto::x509(named_cert_p->cert));
+          BOOST_LOG(info) << "Applied launch resolution override.";
         }
       } else {
-        tree.put("root.paired", 0);
-        BOOST_LOG(warning) << "Pair attempt failed due to same_hash: " << same_hash << ", verify: " << verify;
+        if (include_identity_log_fields) {
+          BOOST_LOG(warning) << "Ignoring invalid effective scale factor=" << effective_scale_factor
+                             << " for requested mode " << launch_session->width << "x" << launch_session->height << ".";
+        } else {
+          BOOST_LOG(warning) << "Ignoring an invalid launch resolution override.";
+        }
+      }
+    }
+
+    // Encrypted RTSP is enabled with client reported corever >= 1.
+    const auto corever = util::from_view(get_arg(args, "corever", "0"));
+    if (corever >= 1) {
+      launch_session->rtsp_cipher = crypto::cipher::gcm_t {
+        launch_session->gcm_key,
+        false
+      };
+      launch_session->rtsp_iv_counter = 0;
+    }
+    launch_session->rtsp_url_scheme = launch_session->rtsp_cipher ? "rtspenc://"s : "rtsp://"s;
+    if (request) {
+      launch_session->rtsp_source_address = request->remote_endpoint().address().to_string();
+    }
+
+    launch_session->client_do_cmds = verified_client->do_cmds;
+    launch_session->client_undo_cmds = verified_client->undo_cmds;
+
+    launch_session->input_only = input_only;
+
+    launch_session->iv.resize(16);
+    uint32_t prepend_iv = util::endian::big<uint32_t>(static_cast<uint32_t>(util::from_view(get_arg(args, "rikeyid"))));
+    auto prepend_iv_p = (uint8_t *) &prepend_iv;
+    std::copy(prepend_iv_p, prepend_iv_p + sizeof(prepend_iv), std::begin(launch_session->iv));
+
+    return launch_session;
+  }
+
+  std::shared_ptr<rtsp_stream::launch_session_t> make_launch_session(
+    bool host_audio,
+    bool input_only,
+    const args_t &args,
+    const crypto::named_cert_t *named_cert_p,
+    const resolved_client_identity_t *resolved_client_identity
+  ) {
+    verified_client_t verified_client;
+    if (named_cert_p) {
+      verified_client = *named_cert_p;
+    }
+    return make_launch_session_from_snapshot(host_audio, input_only, args, verified_client, resolved_client_identity, nullptr);
+  }
+
+  void remove_session(const pair_session_t &sess) {
+    const std::string unique_id = sess.client.uniqueID;
+    map_id_sess.erase(unique_id);
+  }
+
+  /**
+   * @brief Answer the client still waiting on a pending pairing request and close that connection.
+   * @param session The pending session whose getservercert response is still open.
+   * @param status_code The HTTP-style status code to report.
+   * @param status_message The status message to report.
+   */
+  void close_pending_pairing_response(pair_session_t &session, const int status_code, const std::string_view status_message) {
+    pt::ptree tree;
+    tree.put("root.paired", 0);
+    tree.put("root.<xmlattr>.status_code", status_code);
+    tree.put("root.<xmlattr>.status_message", std::string(status_message));
+    std::ostringstream data;
+    pt::write_xml(data, tree);
+    auto &response = session.async_insert_pin.response;
+    try {
+      if (response.has_left() && response.left()) {
+        response.left()->close_connection_after_response = true;
+        response.left()->write(data.str());
+      } else if (response.has_right() && response.right()) {
+        response.right()->close_connection_after_response = true;
+        response.right()->write(data.str());
+      }
+    } catch (const std::exception &error) {
+      BOOST_LOG(debug) << "Closing a pending pairing response failed: " << error.what();
+    } catch (...) {
+      BOOST_LOG(debug) << "Closing a pending pairing response failed";
+    }
+  }
+
+  void expire_pairing_sessions_locked(const std::chrono::steady_clock::time_point now) {
+    for (auto session = map_id_sess.begin(); session != map_id_sess.end();) {
+      if (now - session->second.created_at <= pairing_session_expiry) {
+        ++session;
+        continue;
+      }
+      close_pending_pairing_response(session->second, 408, "Pairing request expired"sv);
+      session = map_id_sess.erase(session);
+    }
+  }
+
+  void fail_pair(pair_session_t &sess, pt::ptree &tree, const std::string status_msg) {
+    tree.put("root.paired", 0);
+    tree.put("root.<xmlattr>.status_code", 400);
+    tree.put("root.<xmlattr>.status_message", status_msg);
+    remove_session(sess);  // Security measure, delete the session when something went wrong and force a re-pair
+    BOOST_LOG(warning) << "Pair attempt failed due to " << status_msg;
+  }
+
+  void getservercert(pair_session_t &sess, pt::ptree &tree, const std::string &pin) {
+    if (sess.last_phase != PAIR_PHASE::NONE) {
+      fail_pair(sess, tree, "Out of order call to getservercert");
+      return;
+    }
+    sess.last_phase = PAIR_PHASE::GETSERVERCERT;
+
+    if (sess.async_insert_pin.salt.size() < 32) {
+      fail_pair(sess, tree, "Salt too short");
+      return;
+    }
+
+    std::string_view salt_view {sess.async_insert_pin.salt.data(), 32};
+
+    auto salt = util::from_hex<std::array<uint8_t, 16>>(salt_view, true);
+
+    auto key = crypto::gen_aes_key(salt, pin);
+    sess.cipher_key = std::make_unique<crypto::aes_t>(key);
+
+    tree.put("root.paired", 1);
+    tree.put("root.plaincert", util::hex_vec(conf_intern.servercert, true));
+    tree.put("root.<xmlattr>.status_code", 200);
+  }
+
+  void clientchallenge(pair_session_t &sess, pt::ptree &tree, const std::string &challenge) {
+    if (sess.last_phase != PAIR_PHASE::GETSERVERCERT) {
+      fail_pair(sess, tree, "Out of order call to clientchallenge");
+      return;
+    }
+    sess.last_phase = PAIR_PHASE::CLIENTCHALLENGE;
+
+    if (!sess.cipher_key) {
+      fail_pair(sess, tree, "Cipher key not set");
+      return;
+    }
+    crypto::cipher::ecb_t cipher(*sess.cipher_key, false);
+
+    std::vector<uint8_t> decrypted;
+    cipher.decrypt(challenge, decrypted);
+
+    auto x509 = crypto::x509(conf_intern.servercert);
+    auto sign = crypto::signature(x509);
+    auto serversecret = crypto::rand(16);
+
+    decrypted.insert(std::end(decrypted), std::begin(sign), std::end(sign));
+    decrypted.insert(std::end(decrypted), std::begin(serversecret), std::end(serversecret));
+
+    auto hash = crypto::hash({(char *) decrypted.data(), decrypted.size()});
+    auto serverchallenge = crypto::rand(16);
+
+    std::string plaintext;
+    plaintext.reserve(hash.size() + serverchallenge.size());
+
+    plaintext.insert(std::end(plaintext), std::begin(hash), std::end(hash));
+    plaintext.insert(std::end(plaintext), std::begin(serverchallenge), std::end(serverchallenge));
+
+    std::vector<uint8_t> encrypted;
+    cipher.encrypt(plaintext, encrypted);
+
+    sess.serversecret = std::move(serversecret);
+    sess.serverchallenge = std::move(serverchallenge);
+
+    tree.put("root.paired", 1);
+    tree.put("root.challengeresponse", util::hex_vec(encrypted, true));
+    tree.put("root.<xmlattr>.status_code", 200);
+  }
+
+  void serverchallengeresp(pair_session_t &sess, pt::ptree &tree, const std::string &encrypted_response) {
+    if (sess.last_phase != PAIR_PHASE::CLIENTCHALLENGE) {
+      fail_pair(sess, tree, "Out of order call to serverchallengeresp");
+      return;
+    }
+    sess.last_phase = PAIR_PHASE::SERVERCHALLENGERESP;
+
+    if (!sess.cipher_key || sess.serversecret.empty()) {
+      fail_pair(sess, tree, "Cipher key or serversecret not set");
+      return;
+    }
+
+    std::vector<uint8_t> decrypted;
+    crypto::cipher::ecb_t cipher(*sess.cipher_key, false);
+
+    cipher.decrypt(encrypted_response, decrypted);
+
+    sess.clienthash = std::move(decrypted);
+
+    auto serversecret = sess.serversecret;
+    auto sign = crypto::sign256(crypto::pkey(conf_intern.pkey), serversecret);
+
+    serversecret.insert(std::end(serversecret), std::begin(sign), std::end(sign));
+
+    tree.put("root.pairingsecret", util::hex_vec(serversecret, true));
+    tree.put("root.paired", 1);
+    tree.put("root.<xmlattr>.status_code", 200);
+  }
+
+  void clientpairingsecret(
+    pair_session_t &sess,
+    const std::shared_ptr<safe::queue_t<crypto::x509_t>> &pending_certs,
+    pt::ptree &tree,
+    const std::string &client_pairing_secret
+  ) {
+    if (sess.last_phase != PAIR_PHASE::SERVERCHALLENGERESP) {
+      fail_pair(sess, tree, "Out of order call to clientpairingsecret");
+      return;
+    }
+    sess.last_phase = PAIR_PHASE::CLIENTPAIRINGSECRET;
+
+    auto &client = sess.client;
+
+    if (client_pairing_secret.size() <= 16) {
+      fail_pair(sess, tree, "Client pairing secret too short");
+      return;
+    }
+
+    std::string_view secret {client_pairing_secret.data(), 16};
+    std::string_view sign {client_pairing_secret.data() + secret.size(), client_pairing_secret.size() - secret.size()};
+
+    auto x509 = crypto::x509(client.cert);
+    if (!x509) {
+      fail_pair(sess, tree, "Invalid client certificate");
+      return;
+    }
+    auto x509_sign = crypto::signature(x509);
+
+    std::string data;
+    data.reserve(sess.serverchallenge.size() + x509_sign.size() + secret.size());
+
+    data.insert(std::end(data), std::begin(sess.serverchallenge), std::end(sess.serverchallenge));
+    data.insert(std::end(data), std::begin(x509_sign), std::end(x509_sign));
+    data.insert(std::end(data), std::begin(secret), std::end(secret));
+
+    auto hash = crypto::hash(data);
+
+    // if hash not correct, probably MITM
+    bool same_hash = hash.size() == sess.clienthash.size() && std::equal(hash.begin(), hash.end(), sess.clienthash.begin());
+    auto verify = crypto::verify256(crypto::x509(client.cert), secret, sign);
+    if (same_hash && verify) {
+      tree.put("root.paired", 1);
+
+      if (is_placeholder_client_name(client.name)) {
+        BOOST_LOG(warning) << "PIN submitted with reserved client name '" << client.name << "'; refusing to pair with placeholder identity.";
+        remove_session(sess);
+        return;
       }
 
-      remove_session(sess);
-      tree.put("root.<xmlattr>.status_code", 200);
+      auto named_cert_p = std::make_shared<crypto::named_cert_t>();
+      named_cert_p->name = display_client_name_for_session(client.name, std::string {}, "Moonlight Client"s);
+      for (char &c : named_cert_p->name) {
+        if (c == '(') {
+          c = '[';
+        } else if (c == ')') {
+          c = ']';
+        }
+      }
+      named_cert_p->cert = std::move(client.cert);
+      named_cert_p->uuid = uuid_util::uuid_t::generate().string();
+      // If the device is the first one paired with the server, assign full permission.
+      bool first_client = false;
+      {
+        std::lock_guard<std::mutex> lock(client_mutex);
+        first_client = client_root.named_devices.empty();
+      }
+      if (first_client) {
+        named_cert_p->perm = PERM::_all;
+      } else {
+        named_cert_p->perm = PERM::_default;
+      }
+
+      named_cert_p->enable_legacy_ordering = true;
+      named_cert_p->allow_client_commands = true;
+      named_cert_p->always_use_virtual_display = false;
+      named_cert_p->output_name_override.clear();
+
+      if (!add_authorized_client(named_cert_p)) {
+        tree.put("root.paired", 0);
+        tree.put("root.<xmlattr>.status_code", 503);
+        remove_session(sess);
+        return;
+      }
+
+      if (pending_certs) {
+        pending_certs->raise(crypto::x509(named_cert_p->cert));
+      }
+    } else {
+      tree.put("root.paired", 0);
+      BOOST_LOG(warning) << "Pair attempt failed due to same_hash: " << same_hash << ", verify: " << verify;
     }
 
-    void clientpairingsecret(pair_session_t &sess, pt::ptree &tree, const std::string &client_pairing_secret) {
-      clientpairingsecret(sess, pending_cert_queue, tree, client_pairing_secret);
-    }
+    remove_session(sess);
+    tree.put("root.<xmlattr>.status_code", 200);
+  }
 
-    template<class T>
-    struct tunnel;
+  void clientpairingsecret(pair_session_t &sess, pt::ptree &tree, const std::string &client_pairing_secret) {
+    clientpairingsecret(sess, pending_cert_queue, tree, client_pairing_secret);
+  }
 
-    template<>
-    struct tunnel<SunshineHTTPS> {
-      static auto constexpr to_string = "HTTPS"sv;
-    };
+  template<class T>
+  struct tunnel;
 
-    template<>
-    struct tunnel<SimpleWeb::HTTP> {
-      static auto constexpr to_string = "NONE"sv;
-    };
+  template<>
+  struct tunnel<SunshineHTTPS> {
+    static auto constexpr to_string = "HTTPS"sv;
+  };
 
-    inline verified_client_t get_verified_cert(req_https_t request) {
-      std::lock_guard<std::mutex> client_lock(client_mutex);
-      return tls_client_identities.resolve_snapshot(request, client_root.named_devices);
-    }
+  template<>
+  struct tunnel<SimpleWeb::HTTP> {
+    static auto constexpr to_string = "NONE"sv;
+  };
 
-    inline PERM client_perm(const verified_client_t &verified_client) {
-      return verified_client ? verified_client->perm : PERM::_no;
-    }
+  inline verified_client_t get_verified_cert(req_https_t request) {
+    std::lock_guard<std::mutex> client_lock(client_mutex);
+    return tls_client_identities.resolve_snapshot(request, client_root.named_devices);
+  }
 
-    inline bool has_client_perm(const verified_client_t &verified_client, PERM perm) {
-      return !!(client_perm(verified_client) & perm);
-    }
+  inline PERM client_perm(const verified_client_t &verified_client) {
+    return verified_client ? verified_client->perm : PERM::_no;
+  }
 
-    // Require current certificate-bound authority with View or Launch permission.
-    hardware_metrics::access_t hardware_metrics_access(req_https_t request) {
-      const auto settings = config::get_hardware_metrics_settings();
-      const auto verified_client = get_verified_cert(request);
-      return {settings.enabled, verified_client && !verified_client->uuid.empty() && has_client_perm(verified_client, PERM::_allow_view), settings.interval_ms};
-    }
+  inline bool has_client_perm(const verified_client_t &verified_client, PERM perm) {
+    return !!(client_perm(verified_client) & perm);
+  }
 
-    bool hardware_metrics_has_running_video(req_https_t request) {
-      const auto verified_client = get_verified_cert(request);
-      return has_client_perm(verified_client, PERM::_allow_view) &&
-             rtsp_stream::has_running_video_for_client(verified_client->uuid);
-    }
+  // Require current certificate-bound authority with View or Launch permission.
+  hardware_metrics::access_t hardware_metrics_access(req_https_t request) {
+    const auto settings = config::get_hardware_metrics_settings();
+    const auto verified_client = get_verified_cert(request);
+    return {settings.enabled, verified_client && !verified_client->uuid.empty() && has_client_perm(verified_client, PERM::_allow_view), settings.interval_ms};
+  }
 
-    void write_hardware_metrics(resp_https_t response, const hardware_metrics::response_t &result) {
-      SimpleWeb::CaseInsensitiveMultimap headers;
-      headers.emplace("Content-Type", "application/json");
-      headers.emplace("Cache-Control", "no-store");
-      response->write(static_cast<SimpleWeb::StatusCode>(result.status), result.body.dump(), headers);
-    }
+  bool hardware_metrics_has_running_video(req_https_t request) {
+    const auto verified_client = get_verified_cert(request);
+    return has_client_perm(verified_client, PERM::_allow_view) &&
+           rtsp_stream::has_running_video_for_client(verified_client->uuid);
+  }
 
-    void hardware_metrics_query(hardware_metrics::service_t &service, resp_https_t response, req_https_t request) {
-      auto result = hardware_metrics::query(service, [&] {
-        return hardware_metrics_access(request);
-      },
-                                            [&] {
-                                              return hardware_metrics_has_running_video(request);
-                                            });
-      write_hardware_metrics(std::move(response), result);
-    }
+  void write_hardware_metrics(resp_https_t response, const hardware_metrics::response_t &result) {
+    SimpleWeb::CaseInsensitiveMultimap headers;
+    headers.emplace("Content-Type", "application/json");
+    headers.emplace("Cache-Control", "no-store");
+    response->write(static_cast<SimpleWeb::StatusCode>(result.status), result.body.dump(), headers);
+  }
+
+  void hardware_metrics_query(hardware_metrics::service_t &service, resp_https_t response, req_https_t request) {
+    auto result = hardware_metrics::query(service, [&] {
+      return hardware_metrics_access(request);
+    },
+                                          [&] {
+                                            return hardware_metrics_has_running_video(request);
+                                          });
+    write_hardware_metrics(std::move(response), result);
+  }
 
   power_action::service_t paired_power_actions {stream_lifecycle_gate};
 
@@ -3838,10 +3969,14 @@ namespace nvhttp {
       .suspend_if_authorized = [request] {
         std::lock_guard lock(client_mutex);
         const auto identity = tls_client_identities.resolve_snapshot(request, client_root.named_devices);
-        if (!identity || !identity->allow_sleep) return false;
+        if (!identity || !identity->allow_sleep) {
+          return false;
+        }
         return power_action::native_sleep();
       },
-      .respond = [response](const auto &value) { return power_action::write_response(response, value); },
+      .respond = [response](const auto &value) {
+        return power_action::write_response(response, value);
+      },
     };
   }
 
@@ -3859,526 +3994,521 @@ namespace nvhttp {
     }
   }
 
-    // `quiet` keeps high-frequency background polls (e.g. ServerCommand) at debug level
-    // so a client that legitimately lacks the permission doesn't flood the log.
-    inline void log_permission_denied(
-      std::string_view action,
-      std::string_view perm_label,
-      const verified_client_t &verified_client,
-      bool quiet = false,
-      bool include_client_name = true
-    ) {
-      const auto perm = client_perm(verified_client);
-      auto &log_target = quiet ? debug : warning;
-      if (verified_client) {
-        if (include_client_name) {
-          BOOST_LOG(log_target) << "Permission " << action << " denied for client [" << verified_client->name << "]: it lacks the \"" << perm_label
-                                << "\" permission (current permission mask 0x" << std::hex << (uint32_t) perm << std::dec
-                                << "). Grant it in the Web UI under Client Management.";
-        } else {
-          BOOST_LOG(log_target) << "Permission " << action << " denied: paired client lacks the \"" << perm_label
-                                << "\" permission (current permission mask 0x" << std::hex << (uint32_t) perm << std::dec
-                                << "). Grant it in the Web UI under Client Management.";
-        }
+  // `quiet` keeps high-frequency background polls (e.g. ServerCommand) at debug level
+  // so a client that legitimately lacks the permission doesn't flood the log.
+  inline void log_permission_denied(
+    std::string_view action,
+    std::string_view perm_label,
+    const verified_client_t &verified_client,
+    bool quiet = false,
+    bool include_client_name = true
+  ) {
+    const auto perm = client_perm(verified_client);
+    auto &log_target = quiet ? debug : warning;
+    if (verified_client) {
+      if (include_client_name) {
+        BOOST_LOG(log_target) << "Permission " << action << " denied for client [" << verified_client->name << "]: it lacks the \"" << perm_label
+                              << "\" permission (current permission mask 0x" << std::hex << (uint32_t) perm << std::dec
+                              << "). Grant it in the Web UI under Client Management.";
       } else {
-        BOOST_LOG(log_target) << "Permission " << action << " denied: HTTPS client certificate not recognized. The device may need to be re-paired.";
+        BOOST_LOG(log_target) << "Permission " << action << " denied: paired client lacks the \"" << perm_label
+                              << "\" permission (current permission mask 0x" << std::hex << (uint32_t) perm << std::dec
+                              << "). Grant it in the Web UI under Client Management.";
+      }
+    } else {
+      BOOST_LOG(log_target) << "Permission " << action << " denied: HTTPS client certificate not recognized. The device may need to be re-paired.";
+    }
+  }
+
+  // Sent to Moonlight as the launch/resume/cancel status_message, which most clients
+  // show verbatim in their error dialog, so it has to explain the fix rather than just fail.
+  inline std::string permission_denied_status_message(const verified_client_t &verified_client, std::string_view perm_label) {
+    if (!verified_client) {
+      return "Permission denied: this device's certificate is not recognized by the host. Unpair and pair this device again.";
+    }
+    std::string msg;
+    msg.reserve(160);
+    msg += "Permission denied: this device lacks the \"";
+    msg += perm_label;
+    msg += "\" permission. Enable it on the host in the Vibepollo Web UI under Client Management.";
+    return msg;
+  }
+
+  template<class T>
+  void print_req(std::shared_ptr<typename SimpleWeb::ServerBase<T>::Request> request) {
+    BOOST_LOG(verbose) << "HTTP "sv << request->method << ' ' << request->path << " tunnel="sv << tunnel<T>::to_string;
+
+    if (!request->header.empty()) {
+      BOOST_LOG(verbose) << "Headers:"sv;
+      for (auto &[name, val] : request->header) {
+        BOOST_LOG(verbose) << name << " -- " << val;
       }
     }
 
-    // Sent to Moonlight as the launch/resume/cancel status_message, which most clients
-    // show verbatim in their error dialog, so it has to explain the fix rather than just fail.
-    inline std::string permission_denied_status_message(const verified_client_t &verified_client, std::string_view perm_label) {
-      if (!verified_client) {
-        return "Permission denied: this device's certificate is not recognized by the host. Unpair and pair this device again.";
-      }
-      std::string msg;
-      msg.reserve(160);
-      msg += "Permission denied: this device lacks the \"";
-      msg += perm_label;
-      msg += "\" permission. Enable it on the host in the Vibepollo Web UI under Client Management.";
-      return msg;
-    }
-
-    template<class T>
-    void print_req(std::shared_ptr<typename SimpleWeb::ServerBase<T>::Request> request) {
-      BOOST_LOG(verbose) << "HTTP "sv << request->method << ' ' << request->path << " tunnel="sv << tunnel<T>::to_string;
-
-      if (!request->header.empty()) {
-        BOOST_LOG(verbose) << "Headers:"sv;
-        for (auto &[name, val] : request->header) {
-          BOOST_LOG(verbose) << name << " -- " << val;
-        }
-      }
-
-      auto query = request->parse_query_string();
-      if (!query.empty()) {
-        BOOST_LOG(verbose) << "Query Params:"sv;
-        for (auto &[name, val] : query) {
-          BOOST_LOG(verbose) << name << " -- " << val;
-        }
+    auto query = request->parse_query_string();
+    if (!query.empty()) {
+      BOOST_LOG(verbose) << "Query Params:"sv;
+      for (auto &[name, val] : query) {
+        BOOST_LOG(verbose) << name << " -- " << val;
       }
     }
+  }
 
+  template<class T>
+  void not_found(std::shared_ptr<typename SimpleWeb::ServerBase<T>::Response> response, std::shared_ptr<typename SimpleWeb::ServerBase<T>::Request> request) {
+    print_req<T>(request);
 
-    template<class T>
-    void not_found(std::shared_ptr<typename SimpleWeb::ServerBase<T>::Response> response, std::shared_ptr<typename SimpleWeb::ServerBase<T>::Request> request) {
-      print_req<T>(request);
+    pt::ptree tree;
+    tree.put("root.<xmlattr>.status_code", 404);
 
-      pt::ptree tree;
-      tree.put("root.<xmlattr>.status_code", 404);
+    std::ostringstream data;
 
+    pt::write_xml(data, tree);
+    response->write(SimpleWeb::StatusCode::client_error_not_found, data.str());
+    response->close_connection_after_response = true;
+  }
+
+  template<class T>
+  void unpair(std::shared_ptr<typename SimpleWeb::ServerBase<T>::Response> response, std::shared_ptr<typename SimpleWeb::ServerBase<T>::Request> request) {
+    print_req<T>(request);
+    std::lock_guard pairing_lock {pairing_sessions_mutex};
+
+    pt::ptree tree;
+
+    auto fg = util::fail_guard([&]() {
       std::ostringstream data;
 
       pt::write_xml(data, tree);
-      response->write(SimpleWeb::StatusCode::client_error_not_found, data.str());
+      response->write(data.str());
       response->close_connection_after_response = true;
+    });
 
+    auto args = request->parse_query_string();
+    auto unique_id = get_arg(args, "uniqueid", "");
+
+    // An unauthenticated unpair request cannot replace the PIN approval target.
+    const bool cleaned_pending_pair = false;
+    bool removed = false;
+
+    if constexpr (std::is_same_v<T, SunshineHTTPS>) {
+      if (auto verified_client = get_verified_cert(request)) {
+        removed = unpair_client(verified_client->uuid);
+      }
     }
 
-    template<class T>
-    void unpair(std::shared_ptr<typename SimpleWeb::ServerBase<T>::Response> response, std::shared_ptr<typename SimpleWeb::ServerBase<T>::Request> request) {
-      print_req<T>(request);
-      std::lock_guard pairing_lock {pairing_sessions_mutex};
+    tree.put("root.unpaired", removed ? 1 : 0);
+    tree.put("root.<xmlattr>.status_code", 200);
 
-      pt::ptree tree;
+    if (cleaned_pending_pair) {
+      BOOST_LOG(info) << "Cleaned pending pairing session during unpair request";
+    }
+  }
 
-      auto fg = util::fail_guard([&]() {
-        std::ostringstream data;
+  template<class T>
+  void pair(std::shared_ptr<typename SimpleWeb::ServerBase<T>::Response> response, std::shared_ptr<typename SimpleWeb::ServerBase<T>::Request> request) {
+    print_req<T>(request);
+    std::lock_guard pairing_lock {pairing_sessions_mutex};
 
-        pt::write_xml(data, tree);
-        response->write(data.str());
-        response->close_connection_after_response = true;
-      });
+    pt::ptree tree;
 
-      auto args = request->parse_query_string();
-      auto unique_id = get_arg(args, "uniqueid", "");
+    auto fg = util::fail_guard([&]() {
+      std::ostringstream data;
 
-      // An unauthenticated unpair request cannot replace the PIN approval target.
-      const bool cleaned_pending_pair = false;
-      bool removed = false;
+      pt::write_xml(data, tree);
+      response->write(data.str());
+      response->close_connection_after_response = true;
+    });
 
-      if constexpr (std::is_same_v<T, SunshineHTTPS>) {
-        if (auto verified_client = get_verified_cert(request)) {
-          removed = unpair_client(verified_client->uuid);
+    if (!config::sunshine.enable_pairing) {
+      tree.put("root.<xmlattr>.status_code", 403);
+      tree.put("root.<xmlattr>.status_message", "Pairing is disabled for this instance");
+
+      return;
+    }
+
+    auto args = request->parse_query_string();
+    if (args.find("uniqueid"s) == std::end(args)) {
+      tree.put("root.<xmlattr>.status_code", 400);
+      tree.put("root.<xmlattr>.status_message", "Missing uniqueid parameter");
+
+      return;
+    }
+
+    auto uniqID {get_arg(args, "uniqueid")};
+    if (!pairing_policy::valid_unique_id(uniqID)) {
+      tree.put("root.<xmlattr>.status_code", 400);
+      tree.put("root.<xmlattr>.status_message", "Invalid uniqueid");
+      return;
+    }
+    expire_pairing_sessions_locked(std::chrono::steady_clock::now());
+
+    args_t::const_iterator it;
+    if (it = args.find("phrase"); it != std::end(args)) {
+      if (it->second == "getservercert"sv) {
+        const auto client_certificate = get_arg(args, "clientcert", "");
+        const auto salt = get_arg(args, "salt", "");
+        const auto existing = map_id_sess.find(uniqID);
+        const bool replacing = existing != map_id_sess.end();
+        const bool same_identity = replacing && pairing_policy::valid_hex_field(client_certificate, 2) &&
+                                   existing->second.client.cert == util::from_hex_vec(client_certificate, true);
+        const auto admission = pairing_policy::admit_pending_session(uniqID, client_certificate, salt, map_id_sess.size(), replacing, same_identity);
+        if (!admission.accepted) {
+          tree.put("root.<xmlattr>.status_code", admission.failure_message == "Too many pending pairing sessions"sv ? 429 : 400);
+          tree.put("root.<xmlattr>.status_message", admission.failure_message);
+          return;
         }
-      }
+        if (replacing) {
+          close_pending_pairing_response(existing->second, 409, "Pairing request replaced by a newer request from the same client"sv);
+          map_id_sess.erase(existing);
+        }
+        pair_session_t sess;
 
-      tree.put("root.unpaired", removed ? 1 : 0);
-      tree.put("root.<xmlattr>.status_code", 200);
+        auto deviceName {get_arg(args, "devicename")};
 
-      if (cleaned_pending_pair) {
-        BOOST_LOG(info) << "Cleaned pending pairing session during unpair request";
-      }
-    }
+        if (deviceName == "roth"sv) {
+          deviceName = "Legacy Moonlight Client";
+        }
 
-    template<class T>
-    void pair(std::shared_ptr<typename SimpleWeb::ServerBase<T>::Response> response, std::shared_ptr<typename SimpleWeb::ServerBase<T>::Request> request) {
-      print_req<T>(request);
-      std::lock_guard pairing_lock {pairing_sessions_mutex};
+        sess.client.uniqueID = std::move(uniqID);
+        sess.client.name = std::move(deviceName);
+        sess.client.cert = util::from_hex_vec(client_certificate, true);
 
-      pt::ptree tree;
+        BOOST_LOG(verbose) << sess.client.cert;
+        auto session_id = sess.client.uniqueID;
+        auto [ptr, inserted] = map_id_sess.emplace(std::move(session_id), std::move(sess));
+        if (!inserted) {
+          tree.put("root.<xmlattr>.status_code", 429);
+          tree.put("root.<xmlattr>.status_message", "Too many pending pairing sessions");
+          return;
+        }
 
-      auto fg = util::fail_guard([&]() {
-        std::ostringstream data;
+        ptr->second.async_insert_pin.salt = salt;
 
-        pt::write_xml(data, tree);
-        response->write(data.str());
-        response->close_connection_after_response = true;
-      });
+        auto it = args.find("otpauth");
+        if (it != std::end(args)) {
+          if (one_time_pin.empty() || (std::chrono::steady_clock::now() - otp_creation_time > OTP_EXPIRE_DURATION)) {
+            one_time_pin.clear();
+            otp_passphrase.clear();
+            otp_device_name.clear();
+            tree.put("root.<xmlattr>.status_code", 503);
+            tree.put("root.<xmlattr>.status_message", "OTP auth not available.");
+          } else {
+            auto hash = util::hex(crypto::hash(one_time_pin + ptr->second.async_insert_pin.salt + otp_passphrase), true);
 
-      if (!config::sunshine.enable_pairing) {
-        tree.put("root.<xmlattr>.status_code", 403);
-        tree.put("root.<xmlattr>.status_message", "Pairing is disabled for this instance");
+            if (hash.to_string_view() == it->second) {
+              if (!otp_device_name.empty()) {
+                ptr->second.client.name = std::move(otp_device_name);
+              }
 
-        return;
-      }
+              getservercert(ptr->second, tree, one_time_pin);
 
-      auto args = request->parse_query_string();
-      if (args.find("uniqueid"s) == std::end(args)) {
-        tree.put("root.<xmlattr>.status_code", 400);
-        tree.put("root.<xmlattr>.status_message", "Missing uniqueid parameter");
-
-        return;
-      }
-
-      auto uniqID {get_arg(args, "uniqueid")};
-      if (!pairing_policy::valid_unique_id(uniqID)) {
-        tree.put("root.<xmlattr>.status_code", 400);
-        tree.put("root.<xmlattr>.status_message", "Invalid uniqueid");
-        return;
-      }
-      expire_pairing_sessions_locked(std::chrono::steady_clock::now());
-
-      args_t::const_iterator it;
-      if (it = args.find("phrase"); it != std::end(args)) {
-        if (it->second == "getservercert"sv) {
-          const auto client_certificate = get_arg(args, "clientcert", "");
-          const auto salt = get_arg(args, "salt", "");
-          const auto existing = map_id_sess.find(uniqID);
-          const bool replacing = existing != map_id_sess.end();
-          const bool same_identity = replacing && pairing_policy::valid_hex_field(client_certificate, 2) &&
-                                     existing->second.client.cert == util::from_hex_vec(client_certificate, true);
-          const auto admission = pairing_policy::admit_pending_session(uniqID, client_certificate, salt, map_id_sess.size(), replacing, same_identity);
-          if (!admission.accepted) {
-            tree.put("root.<xmlattr>.status_code", admission.failure_message == "Too many pending pairing sessions"sv ? 429 : 400);
-            tree.put("root.<xmlattr>.status_message", admission.failure_message);
-            return;
-          }
-          if (replacing) {
-            close_pending_pairing_response(existing->second, 409, "Pairing request replaced by a newer request from the same client"sv);
-            map_id_sess.erase(existing);
-          }
-          pair_session_t sess;
-
-          auto deviceName {get_arg(args, "devicename")};
-
-          if (deviceName == "roth"sv) {
-            deviceName = "Legacy Moonlight Client";
-          }
-
-          sess.client.uniqueID = std::move(uniqID);
-          sess.client.name = std::move(deviceName);
-          sess.client.cert = util::from_hex_vec(client_certificate, true);
-
-          BOOST_LOG(verbose) << sess.client.cert;
-          auto session_id = sess.client.uniqueID;
-          auto [ptr, inserted] = map_id_sess.emplace(std::move(session_id), std::move(sess));
-          if (!inserted) {
-            tree.put("root.<xmlattr>.status_code", 429);
-            tree.put("root.<xmlattr>.status_message", "Too many pending pairing sessions");
-            return;
-          }
-
-          ptr->second.async_insert_pin.salt = salt;
-
-          auto it = args.find("otpauth");
-          if (it != std::end(args)) {
-            if (one_time_pin.empty() || (std::chrono::steady_clock::now() - otp_creation_time > OTP_EXPIRE_DURATION)) {
               one_time_pin.clear();
               otp_passphrase.clear();
               otp_device_name.clear();
-              tree.put("root.<xmlattr>.status_code", 503);
-              tree.put("root.<xmlattr>.status_message", "OTP auth not available.");
-            } else {
-              auto hash = util::hex(crypto::hash(one_time_pin + ptr->second.async_insert_pin.salt + otp_passphrase), true);
-
-              if (hash.to_string_view() == it->second) {
-                if (!otp_device_name.empty()) {
-                  ptr->second.client.name = std::move(otp_device_name);
-                }
-
-                getservercert(ptr->second, tree, one_time_pin);
-
-                one_time_pin.clear();
-                otp_passphrase.clear();
-                otp_device_name.clear();
-                return;
-              }
+              return;
             }
-
-            // Always return positive, attackers will fail in the next steps.
-            getservercert(ptr->second, tree, crypto::rand(16));
-            return;
           }
 
-          if (config::sunshine.flags[config::flag::PIN_STDIN]) {
-            std::string pin;
-
-            std::cout << "Please insert pin: "sv;
-            std::getline(std::cin, pin);
-
-            getservercert(ptr->second, tree, pin);
-            return;
-          } else {
-#if defined SUNSHINE_TRAY && SUNSHINE_TRAY >= 1
-            system_tray::update_tray_require_pin();
-#endif
-            ptr->second.async_insert_pin.response = std::move(response);
-
-            fg.disable();
-            return;
-          }
-        } else if (it->second == "pairchallenge"sv) {
-          tree.put("root.paired", 1);
-          tree.put("root.<xmlattr>.status_code", 200);
+          // Always return positive, attackers will fail in the next steps.
+          getservercert(ptr->second, tree, crypto::rand(16));
           return;
         }
-      }
 
-      auto sess_it = map_id_sess.find(uniqID);
-      if (sess_it == std::end(map_id_sess)) {
-        tree.put("root.<xmlattr>.status_code", 400);
-        tree.put("root.<xmlattr>.status_message", "Invalid uniqueid");
+        if (config::sunshine.flags[config::flag::PIN_STDIN]) {
+          std::string pin;
+
+          std::cout << "Please insert pin: "sv;
+          std::getline(std::cin, pin);
+
+          getservercert(ptr->second, tree, pin);
+          return;
+        } else {
+#if defined SUNSHINE_TRAY && SUNSHINE_TRAY >= 1
+          system_tray::update_tray_require_pin();
+#endif
+          ptr->second.async_insert_pin.response = std::move(response);
+
+          fg.disable();
+          return;
+        }
+      } else if (it->second == "pairchallenge"sv) {
+        tree.put("root.paired", 1);
+        tree.put("root.<xmlattr>.status_code", 200);
         return;
       }
-
-
-      if (it = args.find("clientchallenge"); it != std::end(args)) {
-        if (!pairing_policy::valid_hex_field(it->second, 2)) {
-          tree.put("root.<xmlattr>.status_code", 400);
-          tree.put("root.<xmlattr>.status_message", "Invalid clientchallenge");
-          return;
-        }
-        auto challenge = util::from_hex_vec(it->second, true);
-        clientchallenge(sess_it->second, tree, challenge);
-      } else if (it = args.find("serverchallengeresp"); it != std::end(args)) {
-        if (!pairing_policy::valid_hex_field(it->second, 2)) {
-          tree.put("root.<xmlattr>.status_code", 400);
-          tree.put("root.<xmlattr>.status_message", "Invalid serverchallengeresp");
-          return;
-        }
-        auto encrypted_response = util::from_hex_vec(it->second, true);
-        serverchallengeresp(sess_it->second, tree, encrypted_response);
-      } else if (it = args.find("clientpairingsecret"); it != std::end(args)) {
-        if (!pairing_policy::valid_hex_field(it->second, 34)) {
-          tree.put("root.<xmlattr>.status_code", 400);
-          tree.put("root.<xmlattr>.status_message", "Invalid clientpairingsecret");
-          return;
-        }
-        auto pairingsecret = util::from_hex_vec(it->second, true);
-        clientpairingsecret(sess_it->second, tree, pairingsecret);
-      } else {
-        tree.put("root.<xmlattr>.status_code", 404);
-        tree.put("root.<xmlattr>.status_message", "Invalid pairing request");
-      }
     }
 
-    bool pin(std::string pin, std::string name) {
-      std::lock_guard pairing_lock {pairing_sessions_mutex};
-      expire_pairing_sessions_locked(std::chrono::steady_clock::now());
-      pt::ptree tree;
-      if (map_id_sess.empty()) {
-        BOOST_LOG(warning) << "PIN submitted but no pending pairing session exists";
-        return false;
-      }
-
-      // ensure pin is 4 digits
-      if (pin.size() != 4) {
-        tree.put("root.paired", 0);
-        tree.put("root.<xmlattr>.status_code", 400);
-        tree.put(
-          "root.<xmlattr>.status_message",
-          std::format("Pin must be 4 digits, {} provided", pin.size())
-        );
-        return false;
-      }
-
-      // ensure all pin characters are numeric
-      if (!std::all_of(pin.begin(), pin.end(), ::isdigit)) {
-        tree.put("root.paired", 0);
-        tree.put("root.<xmlattr>.status_code", 400);
-        tree.put("root.<xmlattr>.status_message", "Pin must be numeric");
-        return false;
-      }
-
-      if (map_id_sess.size() != 1 || map_id_sess.begin()->second.last_phase != PAIR_PHASE::NONE) {
-        BOOST_LOG(warning) << "PIN submitted but no active pending pairing session is ready";
-        return false;
-      }
-      auto sess_it = map_id_sess.begin();
-
-      auto &sess = sess_it->second;
-      if (sess.async_insert_pin.salt.size() < 32) {
-        BOOST_LOG(warning) << "PIN submitted but pending pairing session has an invalid salt";
-        remove_session(sess);
-        return false;
-      }
-
-      getservercert(sess, tree, pin);
-
-      if (!name.empty()) {
-        sess.client.name = name;
-      }
-
-      // response to the request for pin
-      std::ostringstream data;
-      pt::write_xml(data, tree);
-
-      auto &async_response = sess.async_insert_pin.response;
-      // Keep Content-Length on this delayed response; Moonlight waits for a complete body.
-      if (async_response.has_left() && async_response.left()) {
-        async_response.left()->write(data.str());
-      } else if (async_response.has_right() && async_response.right()) {
-        async_response.right()->write(data.str());
-      } else {
-        BOOST_LOG(warning) << "PIN submitted but pending pairing session has no response channel";
-        remove_session(sess);
-        return false;
-      }
-
-      // reset async_response
-      async_response = std::decay_t<decltype(async_response.left())>();
-      // response to the current request
-      return true;
+    auto sess_it = map_id_sess.find(uniqID);
+    if (sess_it == std::end(map_id_sess)) {
+      tree.put("root.<xmlattr>.status_code", 400);
+      tree.put("root.<xmlattr>.status_message", "Invalid uniqueid");
+      return;
     }
 
-    template<class T>
-    void serverinfo(std::shared_ptr<typename SimpleWeb::ServerBase<T>::Response> response, std::shared_ptr<typename SimpleWeb::ServerBase<T>::Request> request) {
-      print_req<T>(request);
-
-      int pair_status = 0;
-      bool metrics_supported = false;
-      bool sleep_allowed = false;
-      if constexpr (std::is_same_v<SunshineHTTPS, T>) {
-        const auto verified_client = get_verified_cert(request);
-        pair_status = !resolve_client_identity(request, verified_client).uuid.empty();
-        metrics_supported = hardware_metrics::advertised(hardware_metrics_access(request));
-        sleep_allowed = verified_client && verified_client->allow_sleep;
+    if (it = args.find("clientchallenge"); it != std::end(args)) {
+      if (!pairing_policy::valid_hex_field(it->second, 2)) {
+        tree.put("root.<xmlattr>.status_code", 400);
+        tree.put("root.<xmlattr>.status_message", "Invalid clientchallenge");
+        return;
       }
-
-      auto local_endpoint = request->local_endpoint();
-
-      pt::ptree tree;
-
-      tree.put("root.<xmlattr>.status_code", 200);
-      tree.put("root.hostname", config::nvhttp.sunshine_name);
-
-      tree.put("root.appversion", VERSION);
-      tree.put("root.GfeVersion", GFE_VERSION);
-      tree.put("root.uniqueid", http::unique_id);
-      tree.put("root.HttpsPort", net::map_port(PORT_HTTPS));
-      tree.put("root.HardwareMetricsVersion", metrics_supported ? 1 : 0);
-      if constexpr (std::is_same_v<SunshineHTTPS, T>) {
-        if (pair_status) {
-          tree.put("root.PowerActionVersion", 1);
-          tree.put("root.SleepSupported", power_action::native_sleep_supported() ? 1 : 0);
-          tree.put("root.SleepAllowed", sleep_allowed ? 1 : 0);
-        }
+      auto challenge = util::from_hex_vec(it->second, true);
+      clientchallenge(sess_it->second, tree, challenge);
+    } else if (it = args.find("serverchallengeresp"); it != std::end(args)) {
+      if (!pairing_policy::valid_hex_field(it->second, 2)) {
+        tree.put("root.<xmlattr>.status_code", 400);
+        tree.put("root.<xmlattr>.status_message", "Invalid serverchallengeresp");
+        return;
       }
-      tree.put("root.ExternalPort", net::map_port(PORT_HTTP));
+      auto encrypted_response = util::from_hex_vec(it->second, true);
+      serverchallengeresp(sess_it->second, tree, encrypted_response);
+    } else if (it = args.find("clientpairingsecret"); it != std::end(args)) {
+      if (!pairing_policy::valid_hex_field(it->second, 34)) {
+        tree.put("root.<xmlattr>.status_code", 400);
+        tree.put("root.<xmlattr>.status_message", "Invalid clientpairingsecret");
+        return;
+      }
+      auto pairingsecret = util::from_hex_vec(it->second, true);
+      clientpairingsecret(sess_it->second, tree, pairingsecret);
+    } else {
+      tree.put("root.<xmlattr>.status_code", 404);
+      tree.put("root.<xmlattr>.status_message", "Invalid pairing request");
+    }
+  }
 
-      // Optional Moonlight extension. These describe integration/configuration,
-      // not proof that a particular game's limiter was successfully applied.
-      // Virtual-display limiting is independent of the manual limiter switch.
-      // Report the configured default display path; app/client overrides and
-      // per-game provider success are resolved later at launch.
-      const bool automatic_virtual_limiter =
-        config::video.virtual_display_mode != config::video_t::virtual_display_mode_e::disabled &&
-        config::frame_limiter.virtual_display_limiter_enabled();
+  bool pin(std::string pin, std::string name) {
+    std::lock_guard pairing_lock {pairing_sessions_mutex};
+    expire_pairing_sessions_locked(std::chrono::steady_clock::now());
+    pt::ptree tree;
+    if (map_id_sess.empty()) {
+      BOOST_LOG(warning) << "PIN submitted but no pending pairing session exists";
+      return false;
+    }
+
+    // ensure pin is 4 digits
+    if (pin.size() != 4) {
+      tree.put("root.paired", 0);
+      tree.put("root.<xmlattr>.status_code", 400);
+      tree.put(
+        "root.<xmlattr>.status_message",
+        std::format("Pin must be 4 digits, {} provided", pin.size())
+      );
+      return false;
+    }
+
+    // ensure all pin characters are numeric
+    if (!std::all_of(pin.begin(), pin.end(), ::isdigit)) {
+      tree.put("root.paired", 0);
+      tree.put("root.<xmlattr>.status_code", 400);
+      tree.put("root.<xmlattr>.status_message", "Pin must be numeric");
+      return false;
+    }
+
+    if (map_id_sess.size() != 1 || map_id_sess.begin()->second.last_phase != PAIR_PHASE::NONE) {
+      BOOST_LOG(warning) << "PIN submitted but no active pending pairing session is ready";
+      return false;
+    }
+    auto sess_it = map_id_sess.begin();
+
+    auto &sess = sess_it->second;
+    if (sess.async_insert_pin.salt.size() < 32) {
+      BOOST_LOG(warning) << "PIN submitted but pending pairing session has an invalid salt";
+      remove_session(sess);
+      return false;
+    }
+
+    getservercert(sess, tree, pin);
+
+    if (!name.empty()) {
+      sess.client.name = name;
+    }
+
+    // response to the request for pin
+    std::ostringstream data;
+    pt::write_xml(data, tree);
+
+    auto &async_response = sess.async_insert_pin.response;
+    // Keep Content-Length on this delayed response; Moonlight waits for a complete body.
+    if (async_response.has_left() && async_response.left()) {
+      async_response.left()->write(data.str());
+    } else if (async_response.has_right() && async_response.right()) {
+      async_response.right()->write(data.str());
+    } else {
+      BOOST_LOG(warning) << "PIN submitted but pending pairing session has no response channel";
+      remove_session(sess);
+      return false;
+    }
+
+    // reset async_response
+    async_response = std::decay_t<decltype(async_response.left())>();
+    // response to the current request
+    return true;
+  }
+
+  template<class T>
+  void serverinfo(std::shared_ptr<typename SimpleWeb::ServerBase<T>::Response> response, std::shared_ptr<typename SimpleWeb::ServerBase<T>::Request> request) {
+    print_req<T>(request);
+
+    int pair_status = 0;
+    bool metrics_supported = false;
+    bool sleep_allowed = false;
+    if constexpr (std::is_same_v<SunshineHTTPS, T>) {
+      const auto verified_client = get_verified_cert(request);
+      pair_status = !resolve_client_identity(request, verified_client).uuid.empty();
+      metrics_supported = hardware_metrics::advertised(hardware_metrics_access(request));
+      sleep_allowed = verified_client && verified_client->allow_sleep;
+    }
+
+    auto local_endpoint = request->local_endpoint();
+
+    pt::ptree tree;
+
+    tree.put("root.<xmlattr>.status_code", 200);
+    tree.put("root.hostname", config::nvhttp.sunshine_name);
+
+    tree.put("root.appversion", VERSION);
+    tree.put("root.GfeVersion", GFE_VERSION);
+    tree.put("root.uniqueid", http::unique_id);
+    tree.put("root.HttpsPort", net::map_port(PORT_HTTPS));
+    tree.put("root.HardwareMetricsVersion", metrics_supported ? 1 : 0);
+    if constexpr (std::is_same_v<SunshineHTTPS, T>) {
+      if (pair_status) {
+        tree.put("root.PowerActionVersion", 1);
+        tree.put("root.SleepSupported", power_action::native_sleep_supported() ? 1 : 0);
+        tree.put("root.SleepAllowed", sleep_allowed ? 1 : 0);
+      }
+    }
+    tree.put("root.ExternalPort", net::map_port(PORT_HTTP));
+
+    // Optional Moonlight extension. These describe integration/configuration,
+    // not proof that a particular game's limiter was successfully applied.
+    // Virtual-display limiting is independent of the manual limiter switch.
+    // Report the configured default display path; app/client overrides and
+    // per-game provider success are resolved later at launch.
+    const bool automatic_virtual_limiter =
+      config::video.virtual_display_mode != config::video_t::virtual_display_mode_e::disabled &&
+      config::frame_limiter.virtual_display_limiter_enabled();
 #ifdef _WIN32
-      tree.put("root.FrameLimiterSupported", 1);
-      tree.put("root.FrameLimiterEnabled", automatic_virtual_limiter || (config::frame_limiter.enable &&
-        !boost::iequals(config::frame_limiter.provider, "none") &&
-        !boost::iequals(config::frame_limiter.provider, "disabled")) ? 1 : 0);
-      tree.put("root.VirtualDisplayFrameLimiterEnabled", config::frame_limiter.virtual_display_limiter_enabled() ? 1 : 0);
-      tree.put("root.FrameLimiterFpsLimitMilliHz", config::frame_limiter.fps_limit_millihz);
+    tree.put("root.FrameLimiterSupported", 1);
+    tree.put("root.FrameLimiterEnabled", automatic_virtual_limiter || (config::frame_limiter.enable && !boost::iequals(config::frame_limiter.provider, "none") && !boost::iequals(config::frame_limiter.provider, "disabled")) ? 1 : 0);
+    tree.put("root.VirtualDisplayFrameLimiterEnabled", config::frame_limiter.virtual_display_limiter_enabled() ? 1 : 0);
+    tree.put("root.FrameLimiterFpsLimitMilliHz", config::frame_limiter.fps_limit_millihz);
 #elif defined(__linux__)
-      const bool limiter_provider_selected = platf::mangohud::linux_provider_selected(config::frame_limiter.provider);
-      tree.put("root.FrameLimiterSupported", 1);
-      tree.put("root.FrameLimiterEnabled", limiter_provider_selected && (config::frame_limiter.enable || automatic_virtual_limiter) ? 1 : 0);
-      tree.put("root.VirtualDisplayFrameLimiterEnabled", limiter_provider_selected && config::frame_limiter.virtual_display_limiter_enabled() ? 1 : 0);
-      tree.put("root.FrameLimiterFpsLimitMilliHz", config::frame_limiter.fps_limit_millihz);
+    const bool limiter_provider_selected = platf::mangohud::linux_provider_selected(config::frame_limiter.provider);
+    tree.put("root.FrameLimiterSupported", 1);
+    tree.put("root.FrameLimiterEnabled", limiter_provider_selected && (config::frame_limiter.enable || automatic_virtual_limiter) ? 1 : 0);
+    tree.put("root.VirtualDisplayFrameLimiterEnabled", limiter_provider_selected && config::frame_limiter.virtual_display_limiter_enabled() ? 1 : 0);
+    tree.put("root.FrameLimiterFpsLimitMilliHz", config::frame_limiter.fps_limit_millihz);
 #else
-      tree.put("root.FrameLimiterSupported", 0);
-      tree.put("root.FrameLimiterEnabled", 0);
-      tree.put("root.VirtualDisplayFrameLimiterEnabled", 0);
-      tree.put("root.FrameLimiterFpsLimitMilliHz", 0);
+    tree.put("root.FrameLimiterSupported", 0);
+    tree.put("root.FrameLimiterEnabled", 0);
+    tree.put("root.VirtualDisplayFrameLimiterEnabled", 0);
+    tree.put("root.FrameLimiterFpsLimitMilliHz", 0);
 #endif
 #ifdef _WIN32
-      // Artemis checks /serverinfo before it offers virtual-display launches.
-      // Publish the Windows capability and its current driver state for both
-      // paired and unpaired discovery requests.
-      tree.put("root.VirtualDisplayCapable", true);
-      tree.put("root.VirtualDisplayDriverReady", proc::vDisplayDriverStatus.load(std::memory_order_acquire) == VDISPLAY::DRIVER_STATUS::OK);
-      tree.put("root.VirtualDisplayHDRCapable", true);
+    // Artemis checks /serverinfo before it offers virtual-display launches.
+    // Publish the Windows capability and its current driver state for both
+    // paired and unpaired discovery requests.
+    tree.put("root.VirtualDisplayCapable", true);
+    tree.put("root.VirtualDisplayDriverReady", proc::vDisplayDriverStatus.load(std::memory_order_acquire) == VDISPLAY::DRIVER_STATUS::OK);
+    tree.put("root.VirtualDisplayHDRCapable", true);
 #elif defined(__linux__)
-      // Independent monitor support is separate from compositor HDR capture.
-      const auto display_capabilities = platf::linux_display::backend().capabilities();
-      tree.put("root.VirtualDisplayCapable", display_capabilities.independent_outputs);
-      tree.put("root.VirtualDisplayDriverReady", display_capabilities.independent_outputs_ready);
-      tree.put("root.VirtualDisplayHDRCapable", display_capabilities.independent_outputs_hdr);
+    // Independent monitor support is separate from compositor HDR capture.
+    const auto display_capabilities = platf::linux_display::backend().capabilities();
+    tree.put("root.VirtualDisplayCapable", display_capabilities.independent_outputs);
+    tree.put("root.VirtualDisplayDriverReady", display_capabilities.independent_outputs_ready);
+    tree.put("root.VirtualDisplayHDRCapable", display_capabilities.independent_outputs_hdr);
 #else
-      tree.put("root.VirtualDisplayCapable", false);
-      tree.put("root.VirtualDisplayDriverReady", false);
-      tree.put("root.VirtualDisplayHDRCapable", false);
+    tree.put("root.VirtualDisplayCapable", false);
+    tree.put("root.VirtualDisplayDriverReady", false);
+    tree.put("root.VirtualDisplayHDRCapable", false);
 #endif
 
-      // Only include the MAC address for requests sent from paired clients over HTTPS.
-      // For HTTP requests, use a placeholder MAC address that Moonlight knows to ignore.
-      if constexpr (std::is_same_v<SunshineHTTPS, T>) {
-        tree.put("root.mac", platf::get_mac_address(net::addr_to_normalized_string(local_endpoint.address())));
+    // Only include the MAC address for requests sent from paired clients over HTTPS.
+    // For HTTP requests, use a placeholder MAC address that Moonlight knows to ignore.
+    if constexpr (std::is_same_v<SunshineHTTPS, T>) {
+      tree.put("root.mac", platf::get_mac_address(net::addr_to_normalized_string(local_endpoint.address())));
 
-        auto verified_client = get_verified_cert(request);
-        const auto perm = client_perm(verified_client);
+      auto verified_client = get_verified_cert(request);
+      const auto perm = client_perm(verified_client);
 
-        if (!!(perm & PERM::server_cmd)) {
-          pt::ptree &root_node = tree.get_child("root");
+      if (!!(perm & PERM::server_cmd)) {
+        pt::ptree &root_node = tree.get_child("root");
 
-          if (config::sunshine.server_cmds.size() > 0) {
-            // Broadcast server_cmds
-            for (const auto &cmd : config::sunshine.server_cmds) {
-              pt::ptree cmd_node;
-              cmd_node.put_value(cmd.cmd_name);
-              root_node.push_back(std::make_pair("ServerCommand", cmd_node));
-            }
+        if (config::sunshine.server_cmds.size() > 0) {
+          // Broadcast server_cmds
+          for (const auto &cmd : config::sunshine.server_cmds) {
+            pt::ptree cmd_node;
+            cmd_node.put_value(cmd.cmd_name);
+            root_node.push_back(std::make_pair("ServerCommand", cmd_node));
           }
-        } else {
-          log_permission_denied("Get ServerCommand"sv, "Run server commands"sv, verified_client, true);
         }
-
-        tree.put("root.Permission", std::to_string((uint32_t) perm));
       } else {
-        tree.put("root.mac", "00:00:00:00:00:00");
-        tree.put("root.Permission", "0");
+        log_permission_denied("Get ServerCommand"sv, "Run server commands"sv, verified_client, true);
       }
 
-      // Moonlight clients track LAN IPv6 addresses separately from LocalIP which is expected to
-      // always be an IPv4 address. If we return that same IPv6 address here, it will clobber the
-      // stored LAN IPv4 address. To avoid this, we need to return an IPv4 address in this field
-      // when we get a request over IPv6.
-      //
-      // HACK: We should return the IPv4 address of local interface here, but we don't currently
-      // have that implemented. For now, we will emulate the behavior of GFE+GS-IPv6-Forwarder,
-      // which returns 127.0.0.1 as LocalIP for IPv6 connections. Moonlight clients with IPv6
-      // support know to ignore this bogus address.
-      if (local_endpoint.address().is_v6() && !local_endpoint.address().to_v6().is_v4_mapped()) {
-        tree.put("root.LocalIP", "127.0.0.1");
-      } else {
-        tree.put("root.LocalIP", net::addr_to_normalized_string(local_endpoint.address()));
-      }
+      tree.put("root.Permission", std::to_string((uint32_t) perm));
+    } else {
+      tree.put("root.mac", "00:00:00:00:00:00");
+      tree.put("root.Permission", "0");
+    }
+
+    // Moonlight clients track LAN IPv6 addresses separately from LocalIP which is expected to
+    // always be an IPv4 address. If we return that same IPv6 address here, it will clobber the
+    // stored LAN IPv4 address. To avoid this, we need to return an IPv4 address in this field
+    // when we get a request over IPv6.
+    //
+    // HACK: We should return the IPv4 address of local interface here, but we don't currently
+    // have that implemented. For now, we will emulate the behavior of GFE+GS-IPv6-Forwarder,
+    // which returns 127.0.0.1 as LocalIP for IPv6 connections. Moonlight clients with IPv6
+    // support know to ignore this bogus address.
+    if (local_endpoint.address().is_v6() && !local_endpoint.address().to_v6().is_v4_mapped()) {
+      tree.put("root.LocalIP", "127.0.0.1");
+    } else {
+      tree.put("root.LocalIP", net::addr_to_normalized_string(local_endpoint.address()));
+    }
 
 #ifdef _WIN32
-      const auto advertised_video = advertised_encoder_capabilities_for_http().advertised;
+    const auto advertised_video = advertised_encoder_capabilities_for_http().advertised;
 #else
-      const auto advertised_video = video::advertised_encoder_capabilities(true);
+    const auto advertised_video = video::advertised_encoder_capabilities(true);
 #endif
 
-      tree.put("root.MaxLumaPixelsHEVC", advertised_video.hevc_mode > 1 ? "1869449984" : "0");
+    tree.put("root.MaxLumaPixelsHEVC", advertised_video.hevc_mode > 1 ? "1869449984" : "0");
 
-      uint32_t codec_mode_flags = SCM_H264;
-      if (advertised_video.yuv444_for_codec[0]) {
-        codec_mode_flags |= SCM_H264_HIGH8_444;
+    uint32_t codec_mode_flags = SCM_H264;
+    if (advertised_video.yuv444_for_codec[0]) {
+      codec_mode_flags |= SCM_H264_HIGH8_444;
+    }
+    if (advertised_video.hevc_mode >= 2) {
+      codec_mode_flags |= SCM_HEVC;
+      if (advertised_video.yuv444_for_codec[1]) {
+        codec_mode_flags |= SCM_HEVC_REXT8_444;
       }
-      if (advertised_video.hevc_mode >= 2) {
-        codec_mode_flags |= SCM_HEVC;
-        if (advertised_video.yuv444_for_codec[1]) {
-          codec_mode_flags |= SCM_HEVC_REXT8_444;
-        }
+    }
+    if (advertised_video.hevc_mode >= 3) {
+      codec_mode_flags |= SCM_HEVC_MAIN10;
+      if (advertised_video.yuv444_for_codec[1]) {
+        codec_mode_flags |= SCM_HEVC_REXT10_444;
       }
-      if (advertised_video.hevc_mode >= 3) {
-        codec_mode_flags |= SCM_HEVC_MAIN10;
-        if (advertised_video.yuv444_for_codec[1]) {
-          codec_mode_flags |= SCM_HEVC_REXT10_444;
-        }
+    }
+    if (advertised_video.av1_mode >= 2) {
+      codec_mode_flags |= SCM_AV1_MAIN8;
+      if (advertised_video.yuv444_for_codec[2]) {
+        codec_mode_flags |= SCM_AV1_HIGH8_444;
       }
-      if (advertised_video.av1_mode >= 2) {
-        codec_mode_flags |= SCM_AV1_MAIN8;
-        if (advertised_video.yuv444_for_codec[2]) {
-          codec_mode_flags |= SCM_AV1_HIGH8_444;
-        }
+    }
+    if (advertised_video.av1_mode >= 3) {
+      codec_mode_flags |= SCM_AV1_MAIN10;
+      if (advertised_video.yuv444_for_codec[2]) {
+        codec_mode_flags |= SCM_AV1_HIGH10_444;
       }
-      if (advertised_video.av1_mode >= 3) {
-        codec_mode_flags |= SCM_AV1_MAIN10;
-        if (advertised_video.yuv444_for_codec[2]) {
-          codec_mode_flags |= SCM_AV1_HIGH10_444;
-        }
-      }
-      if (advertised_video.pyrowave_mode >= 2) {
-        codec_mode_flags |= pyrowave::protocol::SCM_MASK_PYROWAVE;
-      }
-      tree.put("root.ServerCodecModeSupport", codec_mode_flags);
+    }
+    if (advertised_video.pyrowave_mode >= 2) {
+      codec_mode_flags |= pyrowave::protocol::SCM_MASK_PYROWAVE;
+    }
+    tree.put("root.ServerCodecModeSupport", codec_mode_flags);
 
-      tree.put("root.PairStatus", pair_status);
+    tree.put("root.PairStatus", pair_status);
     // This is the host's outbound physical link, not measured end-to-end
     // throughput. Unknown, wireless, and virtual routes report zero.
     if (pair_status && advertised_video.pyrowave_mode >= 2) {
@@ -4397,44 +4527,229 @@ namespace nvhttp {
       tree.put("root.PyroWaveMinParityShards", 2);
     }
 
-
-      if constexpr (std::is_same_v<SunshineHTTPS, T>) {
-        const int current_appid = proc::proc.running();
-        const auto active_session = proc::proc.active_session_guard();
-        const auto verified_client = get_verified_cert(request);
-        const auto identity = resolve_client_identity(request, verified_client);
-        const auto remote_gate = remote_role_gate_snapshot_for_client(identity.uuid);
-        const auto current_app = proc::proc.resolve_app(current_appid);
-        const remote_session::caller_t caller {.uuid = identity.uuid, .paired = !identity.uuid.empty()};
-        const remote_session::game_t game {
-          .running = current_appid > 0 && current_appid != proc::input_only_app_id,
-          .owner_uuid = active_session.client_uuid,
-          .generation = active_session_generation(active_session),
-          .app = current_app ? remote_session::app_t {static_cast<std::int32_t>(util::from_view(current_app->id)), current_app->uuid, current_app->name, false} : remote_session::app_t {},
-        };
-        bool replacement_confirmation_active = false;
-        if (caller.paired) {
-          if (remote_gate.active) {
-            remote_session::clear_app_replacement_confirmation(caller.uuid);
-          } else if (config::video.remote_monitor_confirm_app_replacement) {
-            replacement_confirmation_active = remote_session::app_replacement_confirmation_active(caller.uuid, game.generation);
-          }
+    if constexpr (std::is_same_v<SunshineHTTPS, T>) {
+      const int current_appid = proc::proc.running();
+      const auto active_session = proc::proc.active_session_guard();
+      const auto verified_client = get_verified_cert(request);
+      const auto identity = resolve_client_identity(request, verified_client);
+      const auto remote_gate = remote_role_gate_snapshot_for_client(identity.uuid);
+      const auto current_app = proc::proc.resolve_app(current_appid);
+      const remote_session::caller_t caller {.uuid = identity.uuid, .paired = !identity.uuid.empty()};
+      const remote_session::game_t game {
+        .running = current_appid > 0 && current_appid != proc::input_only_app_id,
+        .owner_uuid = active_session.client_uuid,
+        .generation = active_session_generation(active_session),
+        .app = current_app ? remote_session::app_t {static_cast<std::int32_t>(util::from_view(current_app->id)), current_app->uuid, current_app->name, false} : remote_session::app_t {},
+      };
+      bool replacement_confirmation_active = false;
+      if (caller.paired) {
+        if (remote_gate.active) {
+          remote_session::clear_app_replacement_confirmation(caller.uuid);
+        } else if (config::video.remote_monitor_confirm_app_replacement) {
+          replacement_confirmation_active = remote_session::app_replacement_confirmation_active(caller.uuid, game.generation);
         }
-        // Input-only sessions stay on their existing resume path. Other active
-        // games are visible only to their owner so another paired caller gets
-        // the remote-session controls instead of a globally busy host.
-        const bool expose_active_game =
-          remote_session::exposes_active_game(caller, game, remote_gate.owner, remote_gate.active, replacement_confirmation_active) &&
-          !(config::input.enable_input_only_mode && current_appid != proc::input_only_app_id);
-        tree.put("root.currentgame", expose_active_game ? current_appid : 0);
-        tree.put("root.currentgameuuid", expose_active_game ? proc::proc.get_running_app_uuid() : "");
-        tree.put("root.state", expose_active_game ? "SUNSHINE_SERVER_BUSY" : "SUNSHINE_SERVER_FREE");
-      } else {
-        tree.put("root.currentgame", 0);
-        tree.put("root.currentgameuuid", "");
-        tree.put("root.state", "SUNSHINE_SERVER_FREE");
+      }
+      // Input-only sessions stay on their existing resume path. Other active
+      // games are visible only to their owner so another paired caller gets
+      // the remote-session controls instead of a globally busy host.
+      const bool expose_active_game =
+        remote_session::exposes_active_game(caller, game, remote_gate.owner, remote_gate.active, replacement_confirmation_active) &&
+        !(config::input.enable_input_only_mode && current_appid != proc::input_only_app_id);
+      tree.put("root.currentgame", expose_active_game ? current_appid : 0);
+      tree.put("root.currentgameuuid", expose_active_game ? proc::proc.get_running_app_uuid() : "");
+      tree.put("root.state", expose_active_game ? "SUNSHINE_SERVER_BUSY" : "SUNSHINE_SERVER_FREE");
+    } else {
+      tree.put("root.currentgame", 0);
+      tree.put("root.currentgameuuid", "");
+      tree.put("root.state", "SUNSHINE_SERVER_FREE");
+    }
+
+    std::ostringstream data;
+
+    pt::write_xml(data, tree);
+    SimpleWeb::CaseInsensitiveMultimap headers;
+    headers.emplace("Cache-Control", "no-store, no-cache, must-revalidate");
+    headers.emplace("Pragma", "no-cache");
+    response->write(SimpleWeb::StatusCode::success_ok, data.str(), headers);
+    response->close_connection_after_response = true;
+  }
+
+  bool get_client_prefer_10bit_sdr(const std::string &uuid) {
+    std::lock_guard<std::mutex> lock(client_mutex);
+    for (auto &named_cert : client_root.named_devices) {
+      if (named_cert->uuid == uuid) {
+        return named_cert->prefer_10bit_sdr;
+      }
+    }
+    return false;
+  }
+
+  verified_client_t get_client_snapshot_by_uuid(const std::string &uuid) {
+    if (uuid.empty()) {
+      return std::nullopt;
+    }
+
+    std::lock_guard<std::mutex> lock(client_mutex);
+    for (auto &named_cert : client_root.named_devices) {
+      if (named_cert->uuid == uuid) {
+        return *named_cert;
+      }
+    }
+    return std::nullopt;
+  }
+
+  nlohmann::json get_all_clients() {
+    nlohmann::json named_cert_nodes = nlohmann::json::array();
+    const client_t client = client_root_snapshot();
+#ifdef _WIN32
+    // A temporary control handle queries capability without changing driver state.
+    const bool catalog_supported = VDISPLAY::supportsRequestedResolutionCatalog();
+#endif
+    std::list<std::string> connected_uuids = rtsp_stream::get_all_session_uuids();
+
+    for (auto &named_cert : client.named_devices) {
+      nlohmann::json named_cert_node;
+      named_cert_node["name"] = named_cert->name;
+      named_cert_node["uuid"] = named_cert->uuid;
+      named_cert_node["display_mode"] = named_cert->display_mode;
+      if (!named_cert->hdr_profile.empty()) {
+        named_cert_node["hdr_profile"] = named_cert->hdr_profile;
+      }
+      named_cert_node["output_name_override"] = named_cert->output_name_override;
+      named_cert_node["virtual_display_mode"] = named_cert->virtual_display_mode_override;
+      named_cert_node["virtual_display_layout"] = named_cert->virtual_display_layout_override;
+      named_cert_node["perm"] = static_cast<uint32_t>(named_cert->perm);
+      named_cert_node["enabled"] = named_cert->enabled;
+      named_cert_node["enable_legacy_ordering"] = named_cert->enable_legacy_ordering;
+      named_cert_node["allow_client_commands"] = named_cert->allow_client_commands;
+      named_cert_node["allow_sleep"] = named_cert->allow_sleep;
+      named_cert_node["always_use_virtual_display"] = named_cert->always_use_virtual_display;
+      named_cert_node["requested_resolution_only"] = named_cert->requested_resolution_only;
+#ifdef _WIN32
+      named_cert_node["requested_resolution_catalog_supported"] = catalog_supported;
+#endif
+      named_cert_node["prefer_10bit_sdr"] = named_cert->prefer_10bit_sdr;
+      if (named_cert->last_seen.has_value()) {
+        named_cert_node["last_seen"] = *named_cert->last_seen;
+      }
+      if (!named_cert->config_overrides.empty()) {
+        named_cert_node["config_overrides"] = named_cert->config_overrides;
       }
 
+      // Add "do" commands if available
+      if (!named_cert->do_cmds.empty()) {
+        nlohmann::json do_cmds_node = nlohmann::json::array();
+        for (const auto &cmd : named_cert->do_cmds) {
+          do_cmds_node.push_back(crypto::command_entry_t::serialize(cmd));
+        }
+        named_cert_node["do"] = do_cmds_node;
+      }
+
+      // Add "undo" commands if available
+      if (!named_cert->undo_cmds.empty()) {
+        nlohmann::json undo_cmds_node = nlohmann::json::array();
+        for (const auto &cmd : named_cert->undo_cmds) {
+          undo_cmds_node.push_back(crypto::command_entry_t::serialize(cmd));
+        }
+        named_cert_node["undo"] = undo_cmds_node;
+      }
+
+      // Determine connection status
+      bool connected = false;
+      if (connected_uuids.empty()) {
+        connected = false;
+      } else {
+        for (auto it = connected_uuids.begin(); it != connected_uuids.end(); ++it) {
+          if (*it == named_cert->uuid) {
+            connected = true;
+            connected_uuids.erase(it);
+            break;
+          }
+        }
+      }
+      named_cert_node["connected"] = connected;
+
+      named_cert_nodes.push_back(named_cert_node);
+    }
+
+    return named_cert_nodes;
+  }
+
+  nlohmann::json get_remote_display_layout() {
+    const auto client = client_root_snapshot();
+    try {
+      return remote_display_topology::normalize_layout(nlohmann::json::parse(client.remote_display_layout_json));
+    } catch (...) {
+      return {
+        {"version", remote_display_topology::layout_version},
+        {"placements", nlohmann::json::object()},
+      };
+    }
+  }
+
+  bool set_remote_display_layout(const nlohmann::json &layout, std::string &error) {
+    std::lock_guard layout_lock(display_layout_mutex);
+    const auto physical_ids = remote_display_topology::instance().physical_node_ids();
+    std::vector<std::string> known_clients;
+    {
+      std::lock_guard<std::mutex> lock(client_mutex);
+      for (const auto &client : client_root.named_devices) {
+        if (client) {
+          known_clients.push_back(client->uuid);
+        }
+      }
+    }
+    if (!remote_display_topology::validate_layout(
+          layout,
+          known_clients,
+          physical_ids,
+          error
+        )) {
+      return false;
+    }
+    const auto canonical_layout = remote_display_topology::normalize_layout(layout);
+    {
+      std::lock_guard<std::mutex> lock(client_mutex);
+      client_root.remote_display_layout_json = canonical_layout.dump();
+    }
+    save_state();
+    remote_display_topology::instance().set_layout(canonical_layout);
+    return true;
+  }
+
+  void mark_client_last_seen(const std::string &uuid) {
+    if (uuid.empty()) {
+      return;
+    }
+
+    bool changed = false;
+    {
+      std::lock_guard<std::mutex> lock(client_mutex);
+      for (auto &named_cert : client_root.named_devices) {
+        if (named_cert->uuid != uuid) {
+          continue;
+        }
+
+        const auto now = now_seconds();
+        if (named_cert->last_seen.has_value() && *named_cert->last_seen == now) {
+          return;
+        }
+        named_cert->last_seen = now;
+        changed = true;
+        break;
+      }
+    }
+    if (changed && !config::sunshine.flags[config::flag::FRESH_STATE]) {
+      save_state();
+    }
+  }
+
+  void applist(resp_https_t response, req_https_t request) {
+    print_req<SunshineHTTPS>(request);
+
+    pt::ptree tree;
+
+    auto g = util::fail_guard([&]() {
       std::ostringstream data;
 
       pt::write_xml(data, tree);
@@ -4443,1130 +4758,972 @@ namespace nvhttp {
       headers.emplace("Pragma", "no-cache");
       response->write(SimpleWeb::StatusCode::success_ok, data.str(), headers);
       response->close_connection_after_response = true;
-    }
+    });
 
-    bool get_client_prefer_10bit_sdr(const std::string &uuid) {
-      std::lock_guard<std::mutex> lock(client_mutex);
-      for (auto &named_cert : client_root.named_devices) {
-        if (named_cert->uuid == uuid) {
-          return named_cert->prefer_10bit_sdr;
-        }
-      }
-      return false;
-    }
+    auto &apps = tree.add_child("root", pt::ptree {});
 
-    verified_client_t get_client_snapshot_by_uuid(const std::string &uuid) {
-      if (uuid.empty()) {
-        return std::nullopt;
-      }
+    apps.put("<xmlattr>.status_code", 200);
 
-      std::lock_guard<std::mutex> lock(client_mutex);
-      for (auto &named_cert : client_root.named_devices) {
-        if (named_cert->uuid == uuid) {
-          return *named_cert;
-        }
-      }
-      return std::nullopt;
-    }
+    auto verified_client = get_verified_cert(request);
+    if (has_client_perm(verified_client, PERM::_all_actions)) {
+      auto current_appid = proc::proc.running();
+      // Only expose the special "Terminate" entry (and the "busy minimal list" behavior)
+      // when input-only mode is enabled. Otherwise, Moonlight handles terminate/resume UI
+      // without needing a fake app entry in the list.
+      const bool show_terminate_entry =
+        config::input.enable_input_only_mode && current_appid > 0 && current_appid != proc::input_only_app_id;
+      const bool should_hide_inactive_apps = show_terminate_entry;
 
-    nlohmann::json get_all_clients() {
-      nlohmann::json named_cert_nodes = nlohmann::json::array();
-      const client_t client = client_root_snapshot();
-#ifdef _WIN32
-      // A temporary control handle queries capability without changing driver state.
-      const bool catalog_supported = VDISPLAY::supportsRequestedResolutionCatalog();
-#endif
-      std::list<std::string> connected_uuids = rtsp_stream::get_all_session_uuids();
+      auto app_list = proc::proc.get_apps();
 
-      for (auto &named_cert : client.named_devices) {
-        nlohmann::json named_cert_node;
-        named_cert_node["name"] = named_cert->name;
-        named_cert_node["uuid"] = named_cert->uuid;
-        named_cert_node["display_mode"] = named_cert->display_mode;
-        if (!named_cert->hdr_profile.empty()) {
-          named_cert_node["hdr_profile"] = named_cert->hdr_profile;
-        }
-        named_cert_node["output_name_override"] = named_cert->output_name_override;
-        named_cert_node["virtual_display_mode"] = named_cert->virtual_display_mode_override;
-        named_cert_node["virtual_display_layout"] = named_cert->virtual_display_layout_override;
-        named_cert_node["perm"] = static_cast<uint32_t>(named_cert->perm);
-        named_cert_node["enabled"] = named_cert->enabled;
-        named_cert_node["enable_legacy_ordering"] = named_cert->enable_legacy_ordering;
-        named_cert_node["allow_client_commands"] = named_cert->allow_client_commands;
-        named_cert_node["allow_sleep"] = named_cert->allow_sleep;
-        named_cert_node["always_use_virtual_display"] = named_cert->always_use_virtual_display;
-        named_cert_node["requested_resolution_only"] = named_cert->requested_resolution_only;
-#ifdef _WIN32
-        named_cert_node["requested_resolution_catalog_supported"] = catalog_supported;
-#endif
-        named_cert_node["prefer_10bit_sdr"] = named_cert->prefer_10bit_sdr;
-        if (named_cert->last_seen.has_value()) {
-          named_cert_node["last_seen"] = *named_cert->last_seen;
-        }
-        if (!named_cert->config_overrides.empty()) {
-          named_cert_node["config_overrides"] = named_cert->config_overrides;
-        }
+      std::vector<const proc::ctx_t *> visible_apps;
+      visible_apps.reserve(app_list.size());
 
-        // Add "do" commands if available
-        if (!named_cert->do_cmds.empty()) {
-          nlohmann::json do_cmds_node = nlohmann::json::array();
-          for (const auto &cmd : named_cert->do_cmds) {
-            do_cmds_node.push_back(crypto::command_entry_t::serialize(cmd));
+      for (const auto &app : app_list) {
+        auto appid = util::from_view(app.id);
+        bool include = true;
+        if (should_hide_inactive_apps) {
+          if (
+            appid != current_appid && appid != proc::input_only_app_id && appid != proc::terminate_app_id
+          ) {
+            include = false;
           }
-          named_cert_node["do"] = do_cmds_node;
+        } else if (appid == proc::terminate_app_id) {
+          include = show_terminate_entry;
         }
 
-        // Add "undo" commands if available
-        if (!named_cert->undo_cmds.empty()) {
-          nlohmann::json undo_cmds_node = nlohmann::json::array();
-          for (const auto &cmd : named_cert->undo_cmds) {
-            undo_cmds_node.push_back(crypto::command_entry_t::serialize(cmd));
-          }
-          named_cert_node["undo"] = undo_cmds_node;
+        if (!include) {
+          continue;
         }
 
-        // Determine connection status
-        bool connected = false;
-        if (connected_uuids.empty()) {
-          connected = false;
-        } else {
-          for (auto it = connected_uuids.begin(); it != connected_uuids.end(); ++it) {
-            if (*it == named_cert->uuid) {
-              connected = true;
-              connected_uuids.erase(it);
-              break;
-            }
-          }
-        }
-        named_cert_node["connected"] = connected;
-
-        named_cert_nodes.push_back(named_cert_node);
+        visible_apps.push_back(&app);
       }
 
-      return named_cert_nodes;
-    }
-
-    nlohmann::json get_remote_display_layout() {
-      const auto client = client_root_snapshot();
-      try {
-        return remote_display_topology::normalize_layout(nlohmann::json::parse(client.remote_display_layout_json));
-      } catch (...) {
-        return {
-          {"version", remote_display_topology::layout_version},
-          {"placements", nlohmann::json::object()},
-        };
+      auto configured_apps = remote_configured_catalogue(app_list);
+      for (std::size_t i = 0; i < configured_apps.size(); ++i) {
+        const auto appid = configured_apps[i].id;
+        // Preserve visibility policy while reserving hidden IDs and aliases.
+        configured_apps[i].catalogue_visible =
+          appid != proc::input_only_app_id && appid != proc::terminate_app_id &&
+          std::find(visible_apps.begin(), visible_apps.end(), &app_list[i]) != visible_apps.end();
       }
-    }
 
-    bool set_remote_display_layout(const nlohmann::json &layout, std::string &error) {
-      std::lock_guard layout_lock(display_layout_mutex);
-      const auto physical_ids = remote_display_topology::instance().physical_node_ids();
-      std::vector<std::string> known_clients;
-      {
-        std::lock_guard<std::mutex> lock(client_mutex);
-        for (const auto &client : client_root.named_devices) {
-          if (client) {
-            known_clients.push_back(client->uuid);
-          }
+      const auto current_app = proc::proc.resolve_app(current_appid);
+      const auto active_session = proc::proc.active_session_guard();
+      const auto identity = resolve_client_identity(request, verified_client);
+      const remote_session::caller_t caller {
+        .uuid = identity.uuid,
+        .paired = !identity.uuid.empty(),
+        .may_view = has_client_perm(verified_client, PERM::view),
+        .may_launch = has_client_perm(verified_client, PERM::launch),
+        // Vibepollo has no separate termination permission; normal app
+        // termination is authorized by the launch permission too.
+        .may_terminate = has_client_perm(verified_client, PERM::launch),
+      };
+      const remote_session::game_t game {
+        .running = current_appid > 0 && current_appid != proc::input_only_app_id,
+        .owner_uuid = active_session.client_uuid,
+        .generation = active_session_generation(active_session),
+        .app = current_app ? remote_session::app_t {static_cast<std::int32_t>(util::from_view(current_app->id)), current_app->uuid, current_app->name, false} : remote_session::app_t {},
+      };
+      const auto remote_gate = remote_role_gate_snapshot_for_client(identity.uuid);
+      auto projection = remote_session::project(
+        caller,
+        game,
+        remote_gate.owner,
+        configured_apps,
+        remote_gate.active
+      );
+
+      // An existing input owner retains its reconnect tile; disconnect and
+      // resume controls remain independent of launch tile visibility.
+      const bool input_removed = system_remote_app_removed(remote_session::control_e::input);
+      const bool monitor_removed = system_remote_app_removed(remote_session::control_e::monitor);
+      std::erase_if(projection.catalogue, [&](const auto &entry) {
+        const auto control = remote_session::identify(entry.id, entry.uuid);
+        if (control == remote_session::control_e::input) {
+          return input_removed && remote_gate.owner.role != remote_session::role_e::input;
         }
-      }
-      if (!remote_display_topology::validate_layout(
-            layout,
-            known_clients,
-            physical_ids,
-            error)) {
+        if (control == remote_session::control_e::monitor) {
+          return monitor_removed;
+        }
         return false;
-      }
-      const auto canonical_layout = remote_display_topology::normalize_layout(layout);
-      {
-        std::lock_guard<std::mutex> lock(client_mutex);
-        client_root.remote_display_layout_json = canonical_layout.dump();
-      }
-      save_state();
-      remote_display_topology::instance().set_layout(canonical_layout);
-      return true;
-    }
-
-    void mark_client_last_seen(const std::string &uuid) {
-      if (uuid.empty()) {
-        return;
-      }
-
-      bool changed = false;
-      {
-        std::lock_guard<std::mutex> lock(client_mutex);
-        for (auto &named_cert : client_root.named_devices) {
-          if (named_cert->uuid != uuid) {
-            continue;
-          }
-
-          const auto now = now_seconds();
-          if (named_cert->last_seen.has_value() && *named_cert->last_seen == now) {
-            return;
-          }
-          named_cert->last_seen = now;
-          changed = true;
-          break;
-        }
-      }
-      if (changed && !config::sunshine.flags[config::flag::FRESH_STATE]) {
-        save_state();
-      }
-    }
-
-    void applist(resp_https_t response, req_https_t request) {
-      print_req<SunshineHTTPS>(request);
-
-      pt::ptree tree;
-
-      auto g = util::fail_guard([&]() {
-        std::ostringstream data;
-
-        pt::write_xml(data, tree);
-        SimpleWeb::CaseInsensitiveMultimap headers;
-        headers.emplace("Cache-Control", "no-store, no-cache, must-revalidate");
-        headers.emplace("Pragma", "no-cache");
-        response->write(SimpleWeb::StatusCode::success_ok, data.str(), headers);
-        response->close_connection_after_response = true;
       });
 
-      auto &apps = tree.add_child("root", pt::ptree {});
-
-      apps.put("<xmlattr>.status_code", 200);
-
-      auto verified_client = get_verified_cert(request);
-      if (has_client_perm(verified_client, PERM::_all_actions)) {
-        auto current_appid = proc::proc.running();
-        // Only expose the special "Terminate" entry (and the "busy minimal list" behavior)
-        // when input-only mode is enabled. Otherwise, Moonlight handles terminate/resume UI
-        // without needing a fake app entry in the list.
-        const bool show_terminate_entry =
-          config::input.enable_input_only_mode && current_appid > 0 && current_appid != proc::input_only_app_id;
-        const bool should_hide_inactive_apps = show_terminate_entry;
-
-        auto app_list = proc::proc.get_apps();
-
-        std::vector<const proc::ctx_t *> visible_apps;
-        visible_apps.reserve(app_list.size());
-
-        for (const auto &app : app_list) {
-          auto appid = util::from_view(app.id);
-          bool include = true;
-          if (should_hide_inactive_apps) {
-            if (
-              appid != current_appid && appid != proc::input_only_app_id && appid != proc::terminate_app_id
-            ) {
-              include = false;
-            }
-          } else if (appid == proc::terminate_app_id) {
-            include = show_terminate_entry;
-          }
-
-          if (!include) {
-            continue;
-          }
-
-          visible_apps.push_back(&app);
-        }
-
-        auto configured_apps = remote_configured_catalogue(app_list);
-        for (std::size_t i = 0; i < configured_apps.size(); ++i) {
-          const auto appid = configured_apps[i].id;
-          // Preserve visibility policy while reserving hidden IDs and aliases.
-          configured_apps[i].catalogue_visible =
-            appid != proc::input_only_app_id && appid != proc::terminate_app_id &&
-            std::find(visible_apps.begin(), visible_apps.end(), &app_list[i]) != visible_apps.end();
-        }
-
-        const auto current_app = proc::proc.resolve_app(current_appid);
-        const auto active_session = proc::proc.active_session_guard();
-        const auto identity = resolve_client_identity(request, verified_client);
-        const remote_session::caller_t caller {
-          .uuid = identity.uuid,
-          .paired = !identity.uuid.empty(),
-          .may_view = has_client_perm(verified_client, PERM::view),
-          .may_launch = has_client_perm(verified_client, PERM::launch),
-          // Vibepollo has no separate termination permission; normal app
-          // termination is authorized by the launch permission too.
-          .may_terminate = has_client_perm(verified_client, PERM::launch),
-        };
-        const remote_session::game_t game {
-          .running = current_appid > 0 && current_appid != proc::input_only_app_id,
-          .owner_uuid = active_session.client_uuid,
-          .generation = active_session_generation(active_session),
-          .app = current_app ? remote_session::app_t {static_cast<std::int32_t>(util::from_view(current_app->id)), current_app->uuid, current_app->name, false} : remote_session::app_t {},
-        };
-        const auto remote_gate = remote_role_gate_snapshot_for_client(identity.uuid);
-        auto projection = remote_session::project(
-          caller,
-          game,
-          remote_gate.owner,
-          configured_apps,
-          remote_gate.active
-        );
-
-        // An existing input owner retains its reconnect tile; disconnect and
-        // resume controls remain independent of launch tile visibility.
-        const bool input_removed = system_remote_app_removed(remote_session::control_e::input);
-        const bool monitor_removed = system_remote_app_removed(remote_session::control_e::monitor);
-        std::erase_if(projection.catalogue, [&](const auto &entry) {
-          const auto control = remote_session::identify(entry.id, entry.uuid);
-          if (control == remote_session::control_e::input) return input_removed && remote_gate.owner.role != remote_session::role_e::input;
-          if (control == remote_session::control_e::monitor) return monitor_removed;
-          return false;
-        });
-
-        const bool enable_legacy_ordering = config::sunshine.legacy_ordering && verified_client->enable_legacy_ordering;
-        size_t bits = 0;
-        if (enable_legacy_ordering && !projection.catalogue.empty()) {
-          bits = zwpad::pad_width_for_count(projection.catalogue.size());
-        }
+      const bool enable_legacy_ordering = config::sunshine.legacy_ordering && verified_client->enable_legacy_ordering;
+      size_t bits = 0;
+      if (enable_legacy_ordering && !projection.catalogue.empty()) {
+        bits = zwpad::pad_width_for_count(projection.catalogue.size());
+      }
 
 #ifdef _WIN32
-        const auto advertised_video = advertised_encoder_capabilities_for_http().advertised;
+      const auto advertised_video = advertised_encoder_capabilities_for_http().advertised;
 #else
-        const auto advertised_video = video::advertised_encoder_capabilities(true);
+      const auto advertised_video = video::advertised_encoder_capabilities(true);
 #endif
-        const bool is_hdr_supported = advertised_video.hevc_mode == 3 || advertised_video.av1_mode == 3;
+      const bool is_hdr_supported = advertised_video.hevc_mode == 3 || advertised_video.av1_mode == 3;
 
-        for (size_t i = 0; i < projection.catalogue.size(); ++i) {
-          const auto &entry = projection.catalogue[i];
-          const auto configured = std::find_if(visible_apps.begin(), visible_apps.end(), [&entry](const auto *candidate) {
-            return candidate->uuid == entry.uuid;
-          });
+      for (size_t i = 0; i < projection.catalogue.size(); ++i) {
+        const auto &entry = projection.catalogue[i];
+        const auto configured = std::find_if(visible_apps.begin(), visible_apps.end(), [&entry](const auto *candidate) {
+          return candidate->uuid == entry.uuid;
+        });
 
-          std::string app_name = entry.title;
-          if (enable_legacy_ordering && bits > 0) {
-            app_name = zwpad::pad_for_ordering(app_name, bits, i);
-          }
-
-          pt::ptree app_node;
-
-          app_node.put("IsHdrSupported"s, is_hdr_supported ? 1 : 0);
-          app_node.put("AppTitle"s, app_name);
-          app_node.put("UUID", entry.uuid);
-          app_node.put("IDX", entry.synthetic ? std::to_string(entry.id) : (configured == visible_apps.end() ? "" : (*configured)->idx));
-          app_node.put("ID", entry.id);
-          if (entry.synthetic && remote_session::identify(entry.id, entry.uuid) == remote_session::control_e::running_game && current_app) {
-            cached_running_game_tiles.remember(identity.uuid, entry.id, game.app);
-          }
-          app_node.put(
-            "ArtVersion",
-            remote_session::identify(entry.id, entry.uuid) == remote_session::control_e::running_game && current_app ? current_app->art_version :
-            entry.synthetic ? (configured == visible_apps.end() ? "remote-session-v6" : (*configured)->art_version) :
-                              (configured == visible_apps.end() ? "" : (*configured)->art_version)
-          );
-
-          apps.push_back(std::make_pair("App", std::move(app_node)));
+        std::string app_name = entry.title;
+        if (enable_legacy_ordering && bits > 0) {
+          app_name = zwpad::pad_for_ordering(app_name, bits, i);
         }
-      } else {
-        log_permission_denied("ListApp"sv, "List applications"sv, verified_client);
 
         pt::ptree app_node;
 
-        app_node.put("IsHdrSupported"s, 0);
-        app_node.put("AppTitle"s, "Permission denied - enable \"List applications\" for this device in the host's Web UI");
-        app_node.put("UUID", "");
-        app_node.put("IDX", "0");
-        app_node.put("ID", "114514");
+        app_node.put("IsHdrSupported"s, is_hdr_supported ? 1 : 0);
+        app_node.put("AppTitle"s, app_name);
+        app_node.put("UUID", entry.uuid);
+        app_node.put("IDX", entry.synthetic ? std::to_string(entry.id) : (configured == visible_apps.end() ? "" : (*configured)->idx));
+        app_node.put("ID", entry.id);
+        if (entry.synthetic && remote_session::identify(entry.id, entry.uuid) == remote_session::control_e::running_game && current_app) {
+          cached_running_game_tiles.remember(identity.uuid, entry.id, game.app);
+        }
+        app_node.put(
+          "ArtVersion",
+          remote_session::identify(entry.id, entry.uuid) == remote_session::control_e::running_game && current_app ? current_app->art_version :
+          entry.synthetic                                                                                          ? (configured == visible_apps.end() ? "remote-session-v6" : (*configured)->art_version) :
+                                                                                                                     (configured == visible_apps.end() ? "" : (*configured)->art_version)
+        );
 
         apps.push_back(std::make_pair("App", std::move(app_node)));
-
-        return;
       }
+    } else {
+      log_permission_denied("ListApp"sv, "List applications"sv, verified_client);
+
+      pt::ptree app_node;
+
+      app_node.put("IsHdrSupported"s, 0);
+      app_node.put("AppTitle"s, "Permission denied - enable \"List applications\" for this device in the host's Web UI");
+      app_node.put("UUID", "");
+      app_node.put("IDX", "0");
+      app_node.put("ID", "114514");
+
+      apps.push_back(std::make_pair("App", std::move(app_node)));
+
+      return;
+    }
+  }
+
+  void resume(bool &host_audio, resp_https_t response, req_https_t request, int current_appid, bool normal_app_transition = true, bool launched_from_applist = false, std::uint64_t trace_id = 0);
+  void cancel(resp_https_t response, req_https_t request);
+
+  void launch(bool &host_audio, resp_https_t response, req_https_t request, int current_appid, std::uint64_t trace_id = 0) {
+    // Trace-enabled launch/resume routes correlate with a private trace ID;
+    // do not emit raw request headers or query values into verbose logs.
+    if (dispatch::include_request_identity_log_fields(trace_id)) {
+      print_req<SunshineHTTPS>(request);
     }
 
-    void resume(bool &host_audio, resp_https_t response, req_https_t request, int current_appid, bool normal_app_transition = true, bool launched_from_applist = false, std::uint64_t trace_id = 0);
-    void cancel(resp_https_t response, req_https_t request);
-
-    void launch(bool &host_audio, resp_https_t response, req_https_t request, int current_appid, std::uint64_t trace_id = 0) {
-      // Trace-enabled launch/resume routes correlate with a private trace ID;
-      // do not emit raw request headers or query values into verbose logs.
-      if (dispatch::include_request_identity_log_fields(trace_id)) {
-        print_req<SunshineHTTPS>(request);
-      }
-
 #ifdef _WIN32
-      // Keep encoder probes blocked across the complete failure unwind: virtual
-      // display removal, response publication, and any final helper restore.
-      stream::session::cleanup_reservation_t cleanup_reservation;
+    // Keep encoder probes blocked across the complete failure unwind: virtual
+    // display removal, response publication, and any final helper restore.
+    stream::session::cleanup_reservation_t cleanup_reservation;
 #endif
-      bool request_input_only = true;
-      audio::display_change_hold_t request_audio_hold {[&] { return audio::capture_before_display_change(request_input_only); }};
-      pt::ptree tree;
-      bool revert_display_configuration = false;
-      auto g = util::fail_guard([&]() {
-        std::ostringstream data;
+    bool request_input_only = true;
+    audio::display_change_hold_t request_audio_hold {[&] {
+      return audio::capture_before_display_change(request_input_only);
+    }};
+    pt::ptree tree;
+    bool revert_display_configuration = false;
+    auto g = util::fail_guard([&]() {
+      std::ostringstream data;
 
-        if (tree.empty()) {
-          BOOST_LOG(error) << EMPTY_PROPERTY_TREE_ERROR_MSG;
-        }
-
-        pt::write_xml(data, tree);
-        response->write(data.str());
-        response->close_connection_after_response = true;
-
-        if (revert_display_configuration) {
-          display_helper_integration::revert();
-        }
-      });
-
-      auto args = request->parse_query_string();
-
-      if (
-        args.find("rikey"s) == std::end(args) ||
-        args.find("rikeyid"s) == std::end(args) ||
-        args.find("localAudioPlayMode"s) == std::end(args) ||
-        (args.find("appid"s) == std::end(args) && args.find("appuuid"s) == std::end(args))
-      ) {
-        tree.put("root.resume", 0);
-        tree.put("root.<xmlattr>.status_code", 400);
-        tree.put("root.<xmlattr>.status_message", "Missing a required launch parameter");
-        return;
+      if (tree.empty()) {
+        BOOST_LOG(error) << EMPTY_PROPERTY_TREE_ERROR_MSG;
       }
 
-      const auto verified_client = get_verified_cert(request);
-      const auto request_client_identity = resolve_client_identity(request, verified_client);
-      if (!verified_client || request_client_identity.uuid.empty()) {
-        tree.put("root.resume", 0);
-        tree.put("root.<xmlattr>.status_code", 403);
-        tree.put("root.<xmlattr>.status_message", "A paired TLS client identity is required");
-        return;
-      }
+      pt::write_xml(data, tree);
+      response->write(data.str());
+      response->close_connection_after_response = true;
 
-      auto appid_str = get_arg(args, "appid", "0");
-      auto appuuid_str = get_arg(args, "appuuid", "");
-      const auto configured_apps = remote_configured_catalogue(proc::proc.get_apps());
-      const auto cached_game = cached_running_game_tiles.resolve(
-        request_client_identity.uuid, util::from_view(appid_str), appuuid_str, configured_apps
-      );
-      if (cached_game.status == remote_session::cached_game_status_e::unavailable) {
-        tree.put("root.resume", 0);
-        tree.put("root.<xmlattr>.status_code", 404);
-        tree.put("root.<xmlattr>.status_message", "The application for this cached tile is no longer available");
-        return;
+      if (revert_display_configuration) {
+        display_helper_integration::revert();
       }
-      const bool cached_running_game = cached_game.app && current_appid > 0 && cached_game.app->id == current_appid;
-      if (cached_game.app && !cached_running_game) {
-        // The temporary row may outlive the stream it represented. Route the
-        // request through normal app admission, including replacement checks and
-        // the app's settings in make_launch_session().
-        appid_str = std::to_string(cached_game.app->id);
-        appuuid_str = cached_game.app->uuid;
-        args.erase("appid");
-        args.emplace("appid", appid_str);
-        args.erase("appuuid");
-        if (!appuuid_str.empty()) args.emplace("appuuid", appuuid_str);
+    });
+
+    auto args = request->parse_query_string();
+
+    if (
+      args.find("rikey"s) == std::end(args) ||
+      args.find("rikeyid"s) == std::end(args) ||
+      args.find("localAudioPlayMode"s) == std::end(args) ||
+      (args.find("appid"s) == std::end(args) && args.find("appuuid"s) == std::end(args))
+    ) {
+      tree.put("root.resume", 0);
+      tree.put("root.<xmlattr>.status_code", 400);
+      tree.put("root.<xmlattr>.status_message", "Missing a required launch parameter");
+      return;
+    }
+
+    const auto verified_client = get_verified_cert(request);
+    const auto request_client_identity = resolve_client_identity(request, verified_client);
+    if (!verified_client || request_client_identity.uuid.empty()) {
+      tree.put("root.resume", 0);
+      tree.put("root.<xmlattr>.status_code", 403);
+      tree.put("root.<xmlattr>.status_message", "A paired TLS client identity is required");
+      return;
+    }
+
+    auto appid_str = get_arg(args, "appid", "0");
+    auto appuuid_str = get_arg(args, "appuuid", "");
+    const auto configured_apps = remote_configured_catalogue(proc::proc.get_apps());
+    const auto cached_game = cached_running_game_tiles.resolve(
+      request_client_identity.uuid,
+      util::from_view(appid_str),
+      appuuid_str,
+      configured_apps
+    );
+    if (cached_game.status == remote_session::cached_game_status_e::unavailable) {
+      tree.put("root.resume", 0);
+      tree.put("root.<xmlattr>.status_code", 404);
+      tree.put("root.<xmlattr>.status_message", "The application for this cached tile is no longer available");
+      return;
+    }
+    const bool cached_running_game = cached_game.app && current_appid > 0 && cached_game.app->id == current_appid;
+    if (cached_game.app && !cached_running_game) {
+      // The temporary row may outlive the stream it represented. Route the
+      // request through normal app admission, including replacement checks and
+      // the app's settings in make_launch_session().
+      appid_str = std::to_string(cached_game.app->id);
+      appuuid_str = cached_game.app->uuid;
+      args.erase("appid");
+      args.emplace("appid", appid_str);
+      args.erase("appuuid");
+      if (!appuuid_str.empty()) {
+        args.emplace("appuuid", appuuid_str);
       }
-      // Synthetic controls are host actions, never configured applications.
-      // Identify them before resolve_app() so they cannot collide with an
-      // apps.json id and accidentally launch a real process.
-      auto synthetic_control = remote_session::identify(util::from_view(appid_str), appuuid_str, current_appid, remote_configured_catalogue(proc::proc.get_apps()));
-      // Configured profiles are host Monitor actions, never normal process
-      // launches. Resolve only an explicit marker on the selected UUID/ID.
-      const auto selected_app = synthetic_control == remote_session::control_e::none ?
-        proc::proc.resolve_app(appid_str, appuuid_str) : std::nullopt;
-      const bool selected_monitor_profile = selected_app && selected_app->remote_monitor_profile;
-      if (selected_monitor_profile) synthetic_control = remote_session::control_e::monitor;
-      if (cached_running_game) synthetic_control = remote_session::control_e::running_game;
-      const bool removed_builtin = !selected_monitor_profile && system_remote_app_removed(synthetic_control);
-      // A secondary client sees the active game in its projected catalogue
-      // while serverinfo is deliberately presented as free. Selecting it is a
-      // Resume request, not a second process launch.
-      if (synthetic_control == remote_session::control_e::none && current_appid > 0) {
-        if (const auto active_app = proc::proc.resolve_app(current_appid)) {
-          const bool requests_active_app =
-            !appuuid_str.empty() ? appuuid_str == active_app->uuid :
-                                   util::from_view(appid_str) == util::from_view(active_app->id);
-          if (requests_active_app) {
-            remote_session::clear_app_replacement_confirmation(request_client_identity.uuid);
-            g.disable();
-            resume(host_audio, std::move(response), std::move(request), current_appid, true, true, trace_id);
-            return;
-          }
-        }
-      }
-      if (synthetic_control != remote_session::control_e::none) {
-        std::unique_lock remote_transition_lock {remote_http_control_transition_mutex};
-        const auto active_session = proc::proc.active_session_guard();
-        const auto active_app = proc::proc.resolve_app(current_appid);
-        const remote_session::game_t game {
-          .running = current_appid > 0,
-          .owner_uuid = active_session.client_uuid,
-          .generation = active_session_generation(active_session),
-          .app = active_app ? remote_session::app_t {static_cast<std::int32_t>(util::from_view(active_app->id)), active_app->uuid, active_app->name, false} : remote_session::app_t {},
-        };
-        const remote_session::caller_t caller {
-          .uuid = request_client_identity.uuid,
-          .paired = true,
-          .may_view = has_client_perm(verified_client, PERM::view),
-          .may_launch = has_client_perm(verified_client, PERM::launch),
-          .may_terminate = has_client_perm(verified_client, PERM::launch),
-        };
-        const auto owner = remote_role_gate_snapshot_for_client(request_client_identity.uuid).owner;
-        if (removed_builtin && !((synthetic_control == remote_session::control_e::input && owner.role == remote_session::role_e::input) ||
-                                 (synthetic_control == remote_session::control_e::monitor && owner.role == remote_session::role_e::monitor))) {
-          tree.put("root.resume", 0);
-          tree.put("root.gamesession", 0);
-          tree.put("root.<xmlattr>.status_code", 404);
-          tree.put("root.<xmlattr>.status_message", "This system application has been removed");
-          return;
-        }
-        const auto decision = remote_session::dispatch(caller, game, owner, synthetic_control);
-        if (!decision.allowed) {
-          tree.put("root.resume", 0);
-          // Authentication and paired-client capabilities were already checked
-          // above. A denial here is a state/role conflict, not an authorization
-          // failure, so do not show Moonlight a false permission error.
-          tree.put("root.<xmlattr>.status_code", 409);
-          tree.put("root.<xmlattr>.status_message", "Remote session action conflicts with this client's current session state");
-          return;
-        }
-        remote_session::clear_app_replacement_confirmation(request_client_identity.uuid);
-        if (decision.resume && decision.resume_role == remote_session::role_e::game && current_appid > 0) {
+    }
+    // Synthetic controls are host actions, never configured applications.
+    // Identify them before resolve_app() so they cannot collide with an
+    // apps.json id and accidentally launch a real process.
+    auto synthetic_control = remote_session::identify(util::from_view(appid_str), appuuid_str, current_appid, remote_configured_catalogue(proc::proc.get_apps()));
+    // Configured profiles are host Monitor actions, never normal process
+    // launches. Resolve only an explicit marker on the selected UUID/ID.
+    const auto selected_app = synthetic_control == remote_session::control_e::none ?
+                                proc::proc.resolve_app(appid_str, appuuid_str) :
+                                std::nullopt;
+    const bool selected_monitor_profile = selected_app && selected_app->remote_monitor_profile;
+    if (selected_monitor_profile) {
+      synthetic_control = remote_session::control_e::monitor;
+    }
+    if (cached_running_game) {
+      synthetic_control = remote_session::control_e::running_game;
+    }
+    const bool removed_builtin = !selected_monitor_profile && system_remote_app_removed(synthetic_control);
+    // A secondary client sees the active game in its projected catalogue
+    // while serverinfo is deliberately presented as free. Selecting it is a
+    // Resume request, not a second process launch.
+    if (synthetic_control == remote_session::control_e::none && current_appid > 0) {
+      if (const auto active_app = proc::proc.resolve_app(current_appid)) {
+        const bool requests_active_app =
+          !appuuid_str.empty() ? appuuid_str == active_app->uuid :
+                                 util::from_view(appid_str) == util::from_view(active_app->id);
+        if (requests_active_app) {
+          remote_session::clear_app_replacement_confirmation(request_client_identity.uuid);
           g.disable();
           resume(host_audio, std::move(response), std::move(request), current_appid, true, true, trace_id);
           return;
         }
-        if (decision.terminate) {
-          const bool caller_owns_active_game = !game.owner_uuid.empty() && request_client_identity.uuid == game.owner_uuid;
-          if (remote_session::requires_termination_confirmation(
-                config::video.remote_monitor_terminate_on_first_request,
-                caller_owns_active_game
-              )) {
-            const auto confirmation = remote_session::arm_or_confirm_termination(request_client_identity.uuid, game.generation, game.app.id);
-            if (confirmation == remote_session::terminate_confirmation_e::prompt) {
-              if (dispatch::include_request_identity_log_fields(trace_id)) {
-                BOOST_LOG(info) << "Terminate confirmation armed for client " << request_client_identity.uuid
-                                << " (app=" << game.app.id << ", generation=" << game.generation << ").";
-              } else {
-                BOOST_LOG(info) << "NVHTTP launch trace #" << trace_id << " termination confirmation armed.";
-              }
-              tree.put("root.resume", 0);
-              tree.put("root.gamesession", 0);
-              tree.put("root.<xmlattr>.status_code", 410);
-              tree.put("root.<xmlattr>.status_message", std::string {remote_session::termination_confirmation_message()});
-              return;
-            }
+      }
+    }
+    if (synthetic_control != remote_session::control_e::none) {
+      std::unique_lock remote_transition_lock {remote_http_control_transition_mutex};
+      const auto active_session = proc::proc.active_session_guard();
+      const auto active_app = proc::proc.resolve_app(current_appid);
+      const remote_session::game_t game {
+        .running = current_appid > 0,
+        .owner_uuid = active_session.client_uuid,
+        .generation = active_session_generation(active_session),
+        .app = active_app ? remote_session::app_t {static_cast<std::int32_t>(util::from_view(active_app->id)), active_app->uuid, active_app->name, false} : remote_session::app_t {},
+      };
+      const remote_session::caller_t caller {
+        .uuid = request_client_identity.uuid,
+        .paired = true,
+        .may_view = has_client_perm(verified_client, PERM::view),
+        .may_launch = has_client_perm(verified_client, PERM::launch),
+        .may_terminate = has_client_perm(verified_client, PERM::launch),
+      };
+      const auto owner = remote_role_gate_snapshot_for_client(request_client_identity.uuid).owner;
+      if (removed_builtin && !((synthetic_control == remote_session::control_e::input && owner.role == remote_session::role_e::input) ||
+                               (synthetic_control == remote_session::control_e::monitor && owner.role == remote_session::role_e::monitor))) {
+        tree.put("root.resume", 0);
+        tree.put("root.gamesession", 0);
+        tree.put("root.<xmlattr>.status_code", 404);
+        tree.put("root.<xmlattr>.status_message", "This system application has been removed");
+        return;
+      }
+      const auto decision = remote_session::dispatch(caller, game, owner, synthetic_control);
+      if (!decision.allowed) {
+        tree.put("root.resume", 0);
+        // Authentication and paired-client capabilities were already checked
+        // above. A denial here is a state/role conflict, not an authorization
+        // failure, so do not show Moonlight a false permission error.
+        tree.put("root.<xmlattr>.status_code", 409);
+        tree.put("root.<xmlattr>.status_message", "Remote session action conflicts with this client's current session state");
+        return;
+      }
+      remote_session::clear_app_replacement_confirmation(request_client_identity.uuid);
+      if (decision.resume && decision.resume_role == remote_session::role_e::game && current_appid > 0) {
+        g.disable();
+        resume(host_audio, std::move(response), std::move(request), current_appid, true, true, trace_id);
+        return;
+      }
+      if (decision.terminate) {
+        const bool caller_owns_active_game = !game.owner_uuid.empty() && request_client_identity.uuid == game.owner_uuid;
+        if (remote_session::requires_termination_confirmation(
+              config::video.remote_monitor_terminate_on_first_request,
+              caller_owns_active_game
+            )) {
+          const auto confirmation = remote_session::arm_or_confirm_termination(request_client_identity.uuid, game.generation, game.app.id);
+          if (confirmation == remote_session::terminate_confirmation_e::prompt) {
             if (dispatch::include_request_identity_log_fields(trace_id)) {
-              BOOST_LOG(info) << "Terminate confirmation accepted for client " << request_client_identity.uuid
+              BOOST_LOG(info) << "Terminate confirmation armed for client " << request_client_identity.uuid
                               << " (app=" << game.app.id << ", generation=" << game.generation << ").";
             } else {
-              BOOST_LOG(info) << "NVHTTP launch trace #" << trace_id << " termination confirmation accepted.";
+              BOOST_LOG(info) << "NVHTTP launch trace #" << trace_id << " termination confirmation armed.";
             }
-          } else {
-            // Do not let a previous guarded request survive a configuration
-            // change or an owner request and confirm a later extra-client launch.
-            remote_session::clear_termination_confirmation(request_client_identity.uuid);
-            if (dispatch::include_request_identity_log_fields(trace_id)) {
-              BOOST_LOG(info) << "Terminate accepted on the first request for client " << request_client_identity.uuid
-                              << (caller_owns_active_game ? " (active-game owner)." : " (configured first-request mode).");
-            } else {
-              BOOST_LOG(info) << "NVHTTP launch trace #" << trace_id << " first-request termination accepted.";
-            }
-          }
-          const bool disconnected = rtsp_stream::disconnect_game_sessions(false);
-          stream::session::release_terminated_game_displays();
-          proc::proc.terminate(false, true);
-          tree.put("root.resume", 0);
-          tree.put("root.gamesession", 0);
-          if (!disconnected) {
-            BOOST_LOG(info) << "Terminate found no active game transport; closed the paused configured application lifecycle.";
-          }
-          const auto completion = *remote_session::successful_control_completion(synthetic_control);
-          tree.put("root.<xmlattr>.status_code", completion.status_code);
-          tree.put("root.<xmlattr>.status_message", std::string {completion.status_message});
-          return;
-        }
-
-        if (synthetic_control == remote_session::control_e::disconnect_input ||
-            synthetic_control == remote_session::control_e::disconnect_monitor) {
-          if (decision.already_complete) {
-            const auto completion = *remote_session::successful_control_completion(synthetic_control);
             tree.put("root.resume", 0);
             tree.put("root.gamesession", 0);
-            tree.put("root.<xmlattr>.status_code", completion.status_code);
-            tree.put("root.<xmlattr>.status_message", std::string {completion.status_message});
+            tree.put("root.<xmlattr>.status_code", 410);
+            tree.put("root.<xmlattr>.status_message", std::string {remote_session::termination_confirmation_message()});
             return;
           }
-          const auto role = synthetic_control == remote_session::control_e::disconnect_input ?
-                              remote_session::role_e::input :
-                              remote_session::role_e::monitor;
-          const auto generation = remote_owner_generation(request_client_identity.uuid, role);
-          if (!generation) {
-            tree.put("root.resume", 0);
-            tree.put("root.<xmlattr>.status_code", 409);
-            tree.put("root.<xmlattr>.status_message", "Remote session generation is no longer owned by this caller");
-            return;
+          if (dispatch::include_request_identity_log_fields(trace_id)) {
+            BOOST_LOG(info) << "Terminate confirmation accepted for client " << request_client_identity.uuid
+                            << " (app=" << game.app.id << ", generation=" << game.generation << ").";
+          } else {
+            BOOST_LOG(info) << "NVHTTP launch trace #" << trace_id << " termination confirmation accepted.";
           }
-          (void) rtsp_stream::disconnect_remote_role_session(
-            request_client_identity.uuid,
-            role,
-            *generation,
-            false
-          );
-          if (role == remote_session::role_e::monitor) {
-            if (!remote_session::release_monitor(
-              request_client_identity.uuid,
-              *generation,
-              "Disconnect Monitor"
-            )) {
-              tree.put("root.resume", 0);
-              tree.put("root.gamesession", 0);
-              tree.put("root.<xmlattr>.status_code", 503);
-              tree.put("root.<xmlattr>.status_message", "Remote Monitor display release is retained for retry");
-              return;
-            }
+        } else {
+          // Do not let a previous guarded request survive a configuration
+          // change or an owner request and confirm a later extra-client launch.
+          remote_session::clear_termination_confirmation(request_client_identity.uuid);
+          if (dispatch::include_request_identity_log_fields(trace_id)) {
+            BOOST_LOG(info) << "Terminate accepted on the first request for client " << request_client_identity.uuid
+                            << (caller_owns_active_game ? " (active-game owner)." : " (configured first-request mode).");
+          } else {
+            BOOST_LOG(info) << "NVHTTP launch trace #" << trace_id << " first-request termination accepted.";
           }
-          forget_remote_owner(request_client_identity.uuid, role, *generation);
-#if defined(_WIN32) || defined(__linux__)
-          if (role == remote_session::role_e::monitor) {
-            cleanup_virtual_display_if_idle();
-          }
-#endif
+        }
+        const bool disconnected = rtsp_stream::disconnect_game_sessions(false);
+        stream::session::release_terminated_game_displays();
+        proc::proc.terminate(false, true);
+        tree.put("root.resume", 0);
+        tree.put("root.gamesession", 0);
+        if (!disconnected) {
+          BOOST_LOG(info) << "Terminate found no active game transport; closed the paused configured application lifecycle.";
+        }
+        const auto completion = *remote_session::successful_control_completion(synthetic_control);
+        tree.put("root.<xmlattr>.status_code", completion.status_code);
+        tree.put("root.<xmlattr>.status_message", std::string {completion.status_message});
+        return;
+      }
+
+      if (synthetic_control == remote_session::control_e::disconnect_input ||
+          synthetic_control == remote_session::control_e::disconnect_monitor) {
+        if (decision.already_complete) {
           const auto completion = *remote_session::successful_control_completion(synthetic_control);
           tree.put("root.resume", 0);
+          tree.put("root.gamesession", 0);
           tree.put("root.<xmlattr>.status_code", completion.status_code);
           tree.put("root.<xmlattr>.status_message", std::string {completion.status_message});
-          tree.put("root.gamesession", 0);
           return;
         }
-
-        if (synthetic_control == remote_session::control_e::resume ||
-            synthetic_control == remote_session::control_e::running_game) {
-          if (decision.resume_role == remote_session::role_e::game && current_appid > 0) {
-            g.disable();
-            resume(host_audio, std::move(response), std::move(request), current_appid, true, true, trace_id);
-            return;
-          }
-          if (decision.resume_role != remote_session::role_e::monitor ||
-              !remote_owner_generation(request_client_identity.uuid, remote_session::role_e::monitor)) {
-            tree.put("root.resume", 0);
-            tree.put("root.<xmlattr>.status_code", 404);
-            tree.put("root.<xmlattr>.status_message", "No running game or retained Remote Monitor belongs to this caller");
-            return;
-          }
-        }
-
-        if (synthetic_control != remote_session::control_e::input &&
-            synthetic_control != remote_session::control_e::monitor &&
-            synthetic_control != remote_session::control_e::resume &&
-            synthetic_control != remote_session::control_e::running_game) {
-          tree.put("root.resume", 0);
-          tree.put("root.<xmlattr>.status_code", 400);
-          tree.put("root.<xmlattr>.status_message", "Unsupported remote session control");
-          return;
-        }
-
-        std::unique_lock normal_transition_lock {normal_http_app_transition_mutex};
-        if (synthetic_control == remote_session::control_e::input) {
-          // A cached tile or a retry can arrive before the old input transport
-          // finishes closing. Retire only this client's previous generation,
-          // including pending RTSP startup, before publishing its replacement.
-          // /launch already owns the lifecycle gate; transfer it to teardown.
-          std::optional<std::uint64_t> generation;
-          {
-            // Drain even an expiry callback that already removed the owner. It
-            // must finish clearing old overrides before replacement preparation.
-            std::lock_guard cleanup_lock {remote_input_cleanup_mutex};
-            generation = remote_owner_generation(request_client_identity.uuid, remote_session::role_e::input);
-            if (generation) {
-              forget_remote_owner(request_client_identity.uuid, remote_session::role_e::input, *generation);
-            }
-          }
-          if (generation) {
-            (void) rtsp_stream::disconnect_remote_role_session(request_client_identity.uuid, remote_session::role_e::input, *generation, true);
-          }
-        }
-        const bool no_active_sessions = !has_stream_session_activity() && proc::proc.current_app_id() <= 0;
-        const auto retained_profile = retained_monitor_profile(request_client_identity.uuid);
-        const bool monitor_request = synthetic_control != remote_session::control_e::input;
-        const auto builtin_uuid = remote_session::synthetic(
-          monitor_request ? remote_session::control_e::monitor : remote_session::control_e::input
-        ).uuid;
-        // Generic Resume resolves the retained profile, including after its app
-        // entry has been deleted. A cached different tile cannot replace it.
-        const auto requested_profile_uuid = selected_monitor_profile ? selected_app->uuid :
-          ((synthetic_control == remote_session::control_e::resume ||
-            synthetic_control == remote_session::control_e::running_game) && retained_profile ? retained_profile->uuid : builtin_uuid);
-        const auto runtime_app = proc::proc.resolve_app("0", requested_profile_uuid);
-        std::optional<remote_session::monitor_profile_t> monitor_profile;
-        if (monitor_request) {
-          monitor_profile = remote_session::select_monitor_profile(
-            {requested_profile_uuid, runtime_app ? runtime_app->config_overrides : std::unordered_map<std::string, std::string> {}, runtime_app ? runtime_app->monitor_target : std::nullopt},
-            retained_profile
-          );
-          if (!monitor_profile) {
-            tree.put("root.resume", 0);
-            tree.put("root.<xmlattr>.status_code", 409);
-            tree.put("root.<xmlattr>.status_message", "Disconnect Monitor before selecting a different Remote Monitor profile");
-            return;
-          }
-        }
-#ifndef SUNSHINE_EXPERIMENTAL_TARGET_LEASES
-        if (monitor_profile && monitor_profile->target) {
+        const auto role = synthetic_control == remote_session::control_e::disconnect_input ?
+                            remote_session::role_e::input :
+                            remote_session::role_e::monitor;
+        const auto generation = remote_owner_generation(request_client_identity.uuid, role);
+        if (!generation) {
           tree.put("root.resume", 0);
           tree.put("root.<xmlattr>.status_code", 409);
-          tree.put("root.<xmlattr>.status_message", "Exact target borrowing is disabled in this build.");
+          tree.put("root.<xmlattr>.status_message", "Remote session generation is no longer owned by this caller");
           return;
         }
-#endif
-        auto client_settings = verified_client;
-        if (!client_settings && !request_client_identity.uuid.empty()) {
-          client_settings = get_client_snapshot_by_uuid(request_client_identity.uuid);
-        }
-        std::unordered_map<std::string, std::string> requested_runtime_overrides;
-        if (monitor_profile) {
-          config::merge_config_overrides(requested_runtime_overrides, monitor_profile->app_overrides);
-        } else if (runtime_app) {
-          config::merge_config_overrides(requested_runtime_overrides, runtime_app->config_overrides);
-        }
-        if (client_settings) {
-          config::merge_config_overrides(requested_runtime_overrides, client_settings->config_overrides);
-        }
-        if (!no_active_sessions &&
-            !config::adapter_config_overrides_compatible_with_active(requested_runtime_overrides)) {
-          tree.put("root.resume", 0);
-          tree.put("root.<xmlattr>.status_code", 400);
-          tree.put("root.<xmlattr>.status_message", "Another stream is active with a different capture adapter selection");
-          return;
-        }
-
-        auto previous_runtime_overrides = config::runtime_config_overrides_snapshot();
-        bool runtime_overrides_applied = false;
-        bool keep_runtime_overrides = false;
-        auto runtime_overrides_guard = util::fail_guard([&]() {
-          if (!runtime_overrides_applied || keep_runtime_overrides) {
-            return;
-          }
-          config::set_runtime_config_overrides(std::move(previous_runtime_overrides));
-          if (!has_stream_session_activity()) {
-            config::apply_config_now();
-          } else {
-            config::mark_deferred_reload();
-          }
-        });
-
-        if (no_active_sessions) {
-          try {
-            auto overrides = requested_runtime_overrides;
-#ifdef _WIN32
-            if (client_settings &&
-                !client_settings->hdr_profile.empty() &&
-                !overrides.contains("rtx_hdr_peak_brightness")) {
-              if (const auto profile_peak = VDISPLAY::hdr_profile_peak_luminance_nits(client_settings->hdr_profile)) {
-                overrides.insert_or_assign(
-                  "rtx_hdr_peak_brightness",
-                  std::to_string(std::clamp<std::uint32_t>(*profile_peak, 400, 2000))
-                );
-              }
-            }
-#endif
-            config::set_runtime_config_overrides(std::move(overrides));
-            runtime_overrides_applied = true;
-            config::apply_config_now();
-          } catch (...) {
-            config::set_runtime_config_overrides(previous_runtime_overrides);
-            config::apply_config_now();
-            runtime_overrides_applied = false;
-            throw;
-          }
-        }
-
-        auto _hot_apply_gate = config::acquire_apply_read_gate();
-        if (no_active_sessions) {
-          config::record_active_adapter_config();
-        }
-
-        const bool is_remote_input = synthetic_control == remote_session::control_e::input;
-        auto launch_session = make_launch_session_from_snapshot(
-          false,
-          is_remote_input,
-          args,
-          verified_client,
-          &request_client_identity,
-          request,
-          false,
-          dispatch::include_request_identity_log_fields(trace_id)
+        (void) rtsp_stream::disconnect_remote_role_session(
+          request_client_identity.uuid,
+          role,
+          *generation,
+          false
         );
-        if (launch_session->requested_resolution_only) {
-          tree.put("root.<xmlattr>.status_code", 409);
-          tree.put("root.<xmlattr>.status_message", "Requested-resolution catalog is supported only for a private Windows game session.");
-          return;
-        }
-        launch_session->role_generation = launch_session->id;
-        launch_session->role = is_remote_input ?
-                                 remote_session::role_e::input :
-                                 remote_session::role_e::monitor;
-        if (monitor_profile) launch_session->monitor_profile_uuid = monitor_profile->uuid;
-        launch_session->host_audio = remote_session::uses_host_audio(launch_session->role);
-        launch_session->continuous_audio = false;
-        if (launch_session->role == remote_session::role_e::monitor) {
-#ifdef __linux__
-          if (!monitor_profile || !monitor_profile->target) launch_session->display_power_guard = platf::display_power::acquire();
-          if ((!monitor_profile || !monitor_profile->target) && !launch_session->display_power_guard) {
-            tree.put("root.resume", 0);
-            tree.put("root.<xmlattr>.status_code", 503);
-            tree.put("root.<xmlattr>.status_message", "The desktop display could not be woken for streaming");
-            return;
-          }
-#endif
-          const auto monitor_fps_hz = launch_session->fps >= 1000 ?
-                                        static_cast<int>(std::lround(launch_session->fps / 1000.0)) :
-                                        launch_session->fps;
-          const auto mode = std::format(
-            "{}x{}@{}",
-            launch_session->width,
-            launch_session->height,
-            monitor_fps_hz
-          );
-#ifdef _WIN32
-          // RTX HDR needs an SDR source even though the outgoing stream is HDR.
-          const bool monitor_hdr_requested = rtsp_stream::hdr_capture_required(*launch_session, config::video);
-#else
-          const bool monitor_hdr_requested = rtsp_stream::effective_hdr_requested(*launch_session);
-#endif
-          auto monitor = monitor_profile && monitor_profile->target ? remote_session::borrow_monitor_target(
-          request_client_identity.uuid, launch_session->role_generation, *monitor_profile->target,
-          {launch_session->width, launch_session->height, launch_session->client_display_refresh_millihz ?
-            launch_session->client_display_refresh_millihz : launch_session->exact_requested_refresh_millihz,
-            monitor_hdr_requested}, launch_session->output_name_override) : remote_session::activate_or_resume_monitor(
-            request_client_identity.uuid,
-            request_client_identity.name,
-            mode,
-            monitor_hdr_requested,
-            launch_session->role_generation
-          );
-          if (monitor.accepted) {
-            // Publish retryable ownership as well as ready ownership. This makes
-            // the reduced Resume/Disconnect Monitor catalogue reachable after a
-            // failed apply, and the next Resume retries with a new generation.
-            remember_remote_owner(
-              request_client_identity.uuid,
-              launch_session->role,
-              launch_session->role_generation,
-              monitor_profile
-            );
-          }
-          if (!monitor.ready || monitor.output.empty()) {
-            tree.put("root.resume", 0);
-            tree.put("root.<xmlattr>.status_code", monitor.conflict ? 409 : monitor.retryable ? 503 : 500);
-            tree.put(
-              "root.<xmlattr>.status_message",
-              monitor.error.empty() ? "Remote Monitor exact capture target is not ready" : monitor.error
-            );
-            return;
-          }
-          launch_session->virtual_display_hdr_enabled = monitor.hdr_enabled;
-          if (rtsp_stream::hdr_capture_required(*launch_session, config::video) && !monitor.hdr_enabled) {
-            launch_session->force_sdr = true;
-          }
-          launch_session->remote_capture_output = monitor.output;
-        launch_session->exact_monitor_target = monitor.exact_target;
-        launch_session->exact_target_hold = std::move(monitor.target_hold);
-          if (dispatch::include_request_identity_log_fields(trace_id)) {
-            BOOST_LOG(info) << "Remote Monitor exact capture target for client '"
-                            << request_client_identity.uuid << "' is '" << monitor.output << "'.";
-          } else {
-            BOOST_LOG(info) << "NVHTTP launch trace #" << trace_id << " Remote Monitor capture target selected.";
-          }
-        }
-        stream::session::arm_shared_runtime_cleanup(launch_session->virtual_display_guid_bytes);
-        if (!paired_client_uuid_enabled(launch_session->client_uuid, verified_client->perm)) {
-          if (launch_session->role == remote_session::role_e::monitor) {
-            if (remote_session::release_monitor(request_client_identity.uuid, launch_session->role_generation, "Paired client authorization revoked")) {
-              forget_remote_owner(request_client_identity.uuid, launch_session->role, launch_session->role_generation);
-            }
-launch_session->exact_target_hold.reset();
-#if defined(_WIN32) || defined(__linux__)
-            cleanup_virtual_display_if_idle_locked();
-#endif
-          }
-          tree.put("root.resume", 0);
-          tree.put("root.gamesession", 0);
-          tree.put("root.<xmlattr>.status_code", 403);
-          tree.put("root.<xmlattr>.status_message", "Paired client authorization was revoked before stream admission");
-          return;
-        }
-        if (!rtsp_stream::launch_session_raise(launch_session)) {
-          if (launch_session->role == remote_session::role_e::monitor) {
-            if (remote_session::release_monitor(
-              request_client_identity.uuid,
-              launch_session->role_generation,
-              "RTSP admission rejected"
-            )) {
-              forget_remote_owner(
+        if (role == remote_session::role_e::monitor) {
+          if (!remote_session::release_monitor(
                 request_client_identity.uuid,
-                launch_session->role,
-                launch_session->role_generation
-              );
-            }
-launch_session->exact_target_hold.reset();
-#if defined(_WIN32) || defined(__linux__)
-            cleanup_virtual_display_if_idle();
-#endif
+                *generation,
+                "Disconnect Monitor"
+              )) {
+            tree.put("root.resume", 0);
+            tree.put("root.gamesession", 0);
+            tree.put("root.<xmlattr>.status_code", 503);
+            tree.put("root.<xmlattr>.status_message", "Remote Monitor display release is retained for retry");
+            return;
           }
+        }
+        forget_remote_owner(request_client_identity.uuid, role, *generation);
+#if defined(_WIN32) || defined(__linux__)
+        if (role == remote_session::role_e::monitor) {
+          cleanup_virtual_display_if_idle();
+        }
+#endif
+        const auto completion = *remote_session::successful_control_completion(synthetic_control);
+        tree.put("root.resume", 0);
+        tree.put("root.<xmlattr>.status_code", completion.status_code);
+        tree.put("root.<xmlattr>.status_message", std::string {completion.status_message});
+        tree.put("root.gamesession", 0);
+        return;
+      }
+
+      if (synthetic_control == remote_session::control_e::resume ||
+          synthetic_control == remote_session::control_e::running_game) {
+        if (decision.resume_role == remote_session::role_e::game && current_appid > 0) {
+          g.disable();
+          resume(host_audio, std::move(response), std::move(request), current_appid, true, true, trace_id);
+          return;
+        }
+        if (decision.resume_role != remote_session::role_e::monitor ||
+            !remote_owner_generation(request_client_identity.uuid, remote_session::role_e::monitor)) {
+          tree.put("root.resume", 0);
+          tree.put("root.<xmlattr>.status_code", 404);
+          tree.put("root.<xmlattr>.status_message", "No running game or retained Remote Monitor belongs to this caller");
+          return;
+        }
+      }
+
+      if (synthetic_control != remote_session::control_e::input &&
+          synthetic_control != remote_session::control_e::monitor &&
+          synthetic_control != remote_session::control_e::resume &&
+          synthetic_control != remote_session::control_e::running_game) {
+        tree.put("root.resume", 0);
+        tree.put("root.<xmlattr>.status_code", 400);
+        tree.put("root.<xmlattr>.status_message", "Unsupported remote session control");
+        return;
+      }
+
+      std::unique_lock normal_transition_lock {normal_http_app_transition_mutex};
+      if (synthetic_control == remote_session::control_e::input) {
+        // A cached tile or a retry can arrive before the old input transport
+        // finishes closing. Retire only this client's previous generation,
+        // including pending RTSP startup, before publishing its replacement.
+        // /launch already owns the lifecycle gate; transfer it to teardown.
+        std::optional<std::uint64_t> generation;
+        {
+          // Drain even an expiry callback that already removed the owner. It
+          // must finish clearing old overrides before replacement preparation.
+          std::lock_guard cleanup_lock {remote_input_cleanup_mutex};
+          generation = remote_owner_generation(request_client_identity.uuid, remote_session::role_e::input);
+          if (generation) {
+            forget_remote_owner(request_client_identity.uuid, remote_session::role_e::input, *generation);
+          }
+        }
+        if (generation) {
+          (void) rtsp_stream::disconnect_remote_role_session(request_client_identity.uuid, remote_session::role_e::input, *generation, true);
+        }
+      }
+      const bool no_active_sessions = !has_stream_session_activity() && proc::proc.current_app_id() <= 0;
+      const auto retained_profile = retained_monitor_profile(request_client_identity.uuid);
+      const bool monitor_request = synthetic_control != remote_session::control_e::input;
+      const auto builtin_uuid = remote_session::synthetic(
+                                  monitor_request ? remote_session::control_e::monitor : remote_session::control_e::input
+      )
+                                  .uuid;
+      // Generic Resume resolves the retained profile, including after its app
+      // entry has been deleted. A cached different tile cannot replace it.
+      const auto requested_profile_uuid = selected_monitor_profile ? selected_app->uuid :
+                                                                     ((synthetic_control == remote_session::control_e::resume ||
+                                                                       synthetic_control == remote_session::control_e::running_game) &&
+                                                                          retained_profile ?
+                                                                        retained_profile->uuid :
+                                                                        builtin_uuid);
+      const auto runtime_app = proc::proc.resolve_app("0", requested_profile_uuid);
+      std::optional<remote_session::monitor_profile_t> monitor_profile;
+      if (monitor_request) {
+        monitor_profile = remote_session::select_monitor_profile(
+          {requested_profile_uuid, runtime_app ? runtime_app->config_overrides : std::unordered_map<std::string, std::string> {}, runtime_app ? runtime_app->monitor_target : std::nullopt},
+          retained_profile
+        );
+        if (!monitor_profile) {
           tree.put("root.resume", 0);
           tree.put("root.<xmlattr>.status_code", 409);
-          tree.put("root.<xmlattr>.status_message", "RTSP pending session admission was rejected");
+          tree.put("root.<xmlattr>.status_message", "Disconnect Monitor before selecting a different Remote Monitor profile");
           return;
         }
-        keep_runtime_overrides = true;
-        if (launch_session->role != remote_session::role_e::monitor) {
-          remember_remote_owner(
-            request_client_identity.uuid,
-            launch_session->role,
-            launch_session->role_generation
-          );
-        }
-        tree.put("root.<xmlattr>.status_code", 200);
-        tree.put(
-          "root.sessionUrl0",
-          std::format(
-            "{}{}:{}",
-            launch_session->rtsp_url_scheme,
-            net::addr_to_url_escaped_string(request->local_endpoint().address()),
-            static_cast<int>(net::map_port(rtsp_stream::RTSP_SETUP_PORT))
-          )
-        );
-        tree.put("root.gamesession", 1);
-        return;
       }
-      std::unique_lock normal_transition_lock {normal_http_app_transition_mutex};
-      auto requested_app = proc::proc.resolve_app(appid_str, appuuid_str);
-      auto appid = requested_app ? util::from_view(requested_app->id) : util::from_view(appid_str);
-      auto current_app_uuid = proc::proc.get_running_app_uuid();
-      bool is_input_only = config::input.enable_input_only_mode && (appid == proc::input_only_app_id || (appuuid_str == REMOTE_INPUT_UUID));
-
-      auto required_perm = PERM::launch;
-
-      if (dispatch::include_request_identity_log_fields(trace_id)) {
-        BOOST_LOG(verbose) << "Launching app [" << appid_str << "] with UUID [" << appuuid_str << "]";
-      } else {
-        BOOST_LOG(verbose) << "NVHTTP launch trace #" << trace_id << " launch request received.";
-      }
-      // BOOST_LOG(verbose) << "QS: " << request->query_string;
-
-      // If we have already launched an app, we should allow clients with view permission to join the input only or current app's session.
-      if (
-        current_appid > 0 && (appuuid_str != TERMINATE_APP_UUID || appid != proc::terminate_app_id) && (is_input_only || appid == current_appid || (!appuuid_str.empty() && appuuid_str == current_app_uuid))
-      ) {
-        required_perm = PERM::_allow_view;
-      }
-
-      if (!has_client_perm(verified_client, required_perm)) {
-        const auto perm_label = required_perm == PERM::launch ? "Launch applications"sv : "View stream"sv;
-        log_permission_denied("LaunchApp"sv, perm_label, verified_client, false, dispatch::include_request_identity_log_fields(trace_id));
-
+#ifndef SUNSHINE_EXPERIMENTAL_TARGET_LEASES
+      if (monitor_profile && monitor_profile->target) {
         tree.put("root.resume", 0);
-        tree.put("root.<xmlattr>.status_code", 403);
-        tree.put("root.<xmlattr>.status_message", permission_denied_status_message(verified_client, perm_label));
-
+        tree.put("root.<xmlattr>.status_code", 409);
+        tree.put("root.<xmlattr>.status_message", "Exact target borrowing is disabled in this build.");
         return;
       }
-      if (!is_input_only) {
-        // Special handling for the "terminate" app
-        if (
-          (appid == proc::terminate_app_id && proc::terminate_app_id > 0) || appuuid_str == TERMINATE_APP_UUID
-        ) {
-          proc::proc.terminate(false, true, false, true);
-
-          tree.put("root.resume", 0);
-          tree.put("root.<xmlattr>.status_code", 410);
-          tree.put("root.<xmlattr>.status_message", "App terminated.");
-
-
-          return;
-        }
-
-        if (
-          current_appid > 0 && current_appid != proc::input_only_app_id && ((appid > 0 && appid != current_appid) || (!appuuid_str.empty() && appuuid_str != current_app_uuid))
-        ) {
-          if (remote_role_gate_snapshot_for_client(request_client_identity.uuid).active) {
-            remote_session::clear_app_replacement_confirmation(request_client_identity.uuid);
-            tree.put("root.resume", 0);
-            tree.put("root.<xmlattr>.status_code", 409);
-            tree.put("root.<xmlattr>.status_message", "Remote Input or Remote Monitor is active; launch Terminate before starting a different app");
-            return;
-          }
-          if (!requested_app || appid <= 0) {
-            tree.put("root.resume", 0);
-            tree.put("root.<xmlattr>.status_code", 404);
-            tree.put("root.<xmlattr>.status_message", "The requested replacement app was not found");
-            return;
-          }
-          if (config::video.remote_monitor_confirm_app_replacement) {
-            const auto active_session = proc::proc.active_session_guard();
-            const auto confirmation = remote_session::arm_or_confirm_app_replacement(
-              request_client_identity.uuid,
-              active_session_generation(active_session),
-              static_cast<std::int32_t>(appid)
-            );
-            if (confirmation == remote_session::app_replacement_confirmation_e::prompt) {
-              if (dispatch::include_request_identity_log_fields(trace_id)) {
-                BOOST_LOG(info) << "App replacement confirmation armed for client " << request_client_identity.uuid
-                                << " (running_app=" << current_appid << ", requested_app=" << appid << ").";
-              } else {
-                BOOST_LOG(info) << "NVHTTP launch trace #" << trace_id << " app replacement confirmation armed.";
-              }
-              tree.put("root.resume", 0);
-              tree.put("root.gamesession", 0);
-              tree.put("root.<xmlattr>.status_code", 410);
-              tree.put("root.<xmlattr>.status_message", std::string {remote_session::app_replacement_confirmation_message()});
-              return;
-            }
-            if (dispatch::include_request_identity_log_fields(trace_id)) {
-              BOOST_LOG(info) << "App replacement confirmation accepted for client " << request_client_identity.uuid
-                              << " (running_app=" << current_appid << ", requested_app=" << appid << ").";
-            } else {
-              BOOST_LOG(info) << "NVHTTP launch trace #" << trace_id << " app replacement confirmation accepted.";
-            }
-          } else {
-            remote_session::clear_app_replacement_confirmation(request_client_identity.uuid);
-          }
-          if (dispatch::include_request_identity_log_fields(trace_id)) {
-            BOOST_LOG(info) << "Replacing running app " << current_appid << " with app " << appid
-                            << " at the request of paired client " << request_client_identity.uuid << ".";
-          } else {
-            BOOST_LOG(info) << "NVHTTP launch trace #" << trace_id << " app replacement requested.";
-          }
-          (void) rtsp_stream::disconnect_game_sessions(true);
-          proc::proc.terminate(false, true, false, true);
-        }
-      }
-
-      request_input_only = is_input_only;
-      host_audio = util::from_view(get_arg(args, "localAudioPlayMode"));
-
-      bool no_active_sessions =
-        !has_stream_session_activity() && proc::proc.current_app_id() <= 0;
-      // Runtime overrides are global process state. Do not reapply them while
-      // another RTSP/WebRTC session is active, otherwise a second client can mutate
-      // active stream limits (e.g. fps/encoding-related settings) mid-session.
-      const bool update_runtime_overrides = no_active_sessions;
-
-      // Build the requested layer even when another stream owns the process-wide
-      // runtime config. A shared capture may only be joined when its adapter pair
-      // is compatible with the one that is already active.
-      std::unordered_map<std::string, std::string> requested_runtime_overrides;
-      if (requested_app) {
-        config::merge_config_overrides(requested_runtime_overrides, requested_app->config_overrides);
-      }
-
+#endif
       auto client_settings = verified_client;
-      std::string client_uuid = request_client_identity.uuid;
-      const auto launch_client_uuid = resolve_known_client_uuid_from_launch_id(get_arg(args, "uniqueid", ""));
-      if (!launch_client_uuid.empty() && launch_client_uuid != client_uuid) {
-        BOOST_LOG(warning) << "Ignoring launch uniqueid for runtime overrides; TLS caller identity is authoritative.";
+      if (!client_settings && !request_client_identity.uuid.empty()) {
+        client_settings = get_client_snapshot_by_uuid(request_client_identity.uuid);
       }
-      if (!client_settings && !client_uuid.empty()) {
-        client_settings = get_client_snapshot_by_uuid(client_uuid);
+      std::unordered_map<std::string, std::string> requested_runtime_overrides;
+      if (monitor_profile) {
+        config::merge_config_overrides(requested_runtime_overrides, monitor_profile->app_overrides);
+      } else if (runtime_app) {
+        config::merge_config_overrides(requested_runtime_overrides, runtime_app->config_overrides);
       }
       if (client_settings) {
         config::merge_config_overrides(requested_runtime_overrides, client_settings->config_overrides);
       }
-
-      if (!update_runtime_overrides &&
+      if (!no_active_sessions &&
           !config::adapter_config_overrides_compatible_with_active(requested_runtime_overrides)) {
-        BOOST_LOG(warning) << "Rejecting shared launch with a capture adapter selection that differs from the active stream.";
         tree.put("root.resume", 0);
         tree.put("root.<xmlattr>.status_code", 400);
-        tree.put(
-          "root.<xmlattr>.status_message",
-          "Another stream is active with a different capture adapter selection"
-        );
+        tree.put("root.<xmlattr>.status_message", "Another stream is active with a different capture adapter selection");
         return;
       }
 
-      // Apply per-application runtime config overrides before we build session metadata or
-      // prepare display/capture so the effective config is used everywhere.
+      auto previous_runtime_overrides = config::runtime_config_overrides_snapshot();
       bool runtime_overrides_applied = false;
       bool keep_runtime_overrides = false;
       auto runtime_overrides_guard = util::fail_guard([&]() {
         if (!runtime_overrides_applied || keep_runtime_overrides) {
           return;
         }
-
-        config::clear_runtime_config_overrides();
-
-        // Restore global config immediately when safe; otherwise defer.
+        config::set_runtime_config_overrides(std::move(previous_runtime_overrides));
         if (!has_stream_session_activity()) {
-          config::apply_config_now(std::ref(request_audio_hold));
+          config::apply_config_now();
         } else {
           config::mark_deferred_reload();
         }
       });
 
-      if (update_runtime_overrides) {
+      if (no_active_sessions) {
         try {
           auto overrides = requested_runtime_overrides;
-
 #ifdef _WIN32
-          // "Auto" client peak brightness follows the selected Windows HDR calibration
-          // profile's MHC2 peak. An explicit app/client override remains authoritative.
           if (client_settings &&
               !client_settings->hdr_profile.empty() &&
               !overrides.contains("rtx_hdr_peak_brightness")) {
             if (const auto profile_peak = VDISPLAY::hdr_profile_peak_luminance_nits(client_settings->hdr_profile)) {
-              const auto effective_peak = std::clamp<std::uint32_t>(*profile_peak, 400, 2000);
-              overrides.insert_or_assign("rtx_hdr_peak_brightness", std::to_string(effective_peak));
-              if (dispatch::include_request_identity_log_fields(trace_id)) {
-                BOOST_LOG(info) << "HDR peak: using " << effective_peak << " nits from MHC2 profile '"
-                                << client_settings->hdr_profile << "'"
-                                << (*profile_peak == effective_peak ? "." : " (clamped to supported range).");
-              } else {
-                BOOST_LOG(info) << "HDR peak: using the paired client's selected calibration profile.";
-              }
-            } else {
-              if (dispatch::include_request_identity_log_fields(trace_id)) {
-                BOOST_LOG(warning) << "HDR peak: profile '" << client_settings->hdr_profile
-                                   << "' has no readable MHC2 peak; using the configured default.";
-              } else {
-                BOOST_LOG(warning) << "HDR peak: the paired client's selected calibration profile is unreadable; using the configured default.";
-              }
+              overrides.insert_or_assign(
+                "rtx_hdr_peak_brightness",
+                std::to_string(std::clamp<std::uint32_t>(*profile_peak, 400, 2000))
+              );
             }
           }
 #endif
-
           config::set_runtime_config_overrides(std::move(overrides));
           runtime_overrides_applied = true;
-
-          // Re-apply config so overrides take effect in config::video/config::input/etc.
-          config::apply_config_now(std::ref(request_audio_hold));
+          config::apply_config_now();
         } catch (...) {
-          // If something goes wrong, fall back to global config only.
-          config::clear_runtime_config_overrides();
-          config::apply_config_now(std::ref(request_audio_hold));
-          runtime_overrides_applied = true;
+          config::set_runtime_config_overrides(previous_runtime_overrides);
+          config::apply_config_now();
+          runtime_overrides_applied = false;
+          throw;
         }
-      } else {
-        BOOST_LOG(debug) << "Launch while an RTSP/WebRTC session is already active; preserving current runtime overrides.";
       }
 
-      // Prevent interleaving with hot-apply while we prep/start a session.
       auto _hot_apply_gate = config::acquire_apply_read_gate();
       if (no_active_sessions) {
         config::record_active_adapter_config();
       }
-#ifdef _WIN32
-      const auto display_startup_deadline =
-        std::chrono::steady_clock::now() +
-        display_helper_integration::kStreamStartApplyVerificationTimeout;
-      const auto display_startup_cancelled = [display_startup_deadline] {
-        const auto shutdown_event = mail::man ? mail::man->event<bool>(mail::shutdown) : nullptr;
-        return (shutdown_event && shutdown_event->peek()) ||
-               std::chrono::steady_clock::now() >= display_startup_deadline;
-      };
-      const auto disarm_startup_restore = make_stream_start_restore_disarm(
-        display_startup_cancelled,
-        display_startup_deadline
+
+      const bool is_remote_input = synthetic_control == remote_session::control_e::input;
+      auto launch_session = make_launch_session_from_snapshot(
+        false,
+        is_remote_input,
+        args,
+        verified_client,
+        &request_client_identity,
+        request,
+        false,
+        dispatch::include_request_identity_log_fields(trace_id)
       );
-      // Recover stale restore IPC before any other session display work.
-      request_audio_hold.before(disarm_startup_restore);
+      if (launch_session->requested_resolution_only) {
+        tree.put("root.<xmlattr>.status_code", 409);
+        tree.put("root.<xmlattr>.status_message", "Requested-resolution catalog is supported only for a private Windows game session.");
+        return;
+      }
+      launch_session->role_generation = launch_session->id;
+      launch_session->role = is_remote_input ?
+                               remote_session::role_e::input :
+                               remote_session::role_e::monitor;
+      if (monitor_profile) {
+        launch_session->monitor_profile_uuid = monitor_profile->uuid;
+      }
+      launch_session->host_audio = remote_session::uses_host_audio(launch_session->role);
+      launch_session->continuous_audio = false;
+      if (launch_session->role == remote_session::role_e::monitor) {
+#ifdef __linux__
+        if (!monitor_profile || !monitor_profile->target) {
+          launch_session->display_power_guard = platf::display_power::acquire();
+        }
+        if ((!monitor_profile || !monitor_profile->target) && !launch_session->display_power_guard) {
+          tree.put("root.resume", 0);
+          tree.put("root.<xmlattr>.status_code", 503);
+          tree.put("root.<xmlattr>.status_message", "The desktop display could not be woken for streaming");
+          return;
+        }
 #endif
-      const bool allow_display_changes = true;
-      auto launch_session = make_launch_session_from_snapshot(host_audio, is_input_only, args, verified_client, &request_client_identity, request, true, dispatch::include_request_identity_log_fields(trace_id));
-  #ifndef _WIN32
+        const auto monitor_fps_hz = launch_session->fps >= 1000 ?
+                                      static_cast<int>(std::lround(launch_session->fps / 1000.0)) :
+                                      launch_session->fps;
+        const auto mode = std::format(
+          "{}x{}@{}",
+          launch_session->width,
+          launch_session->height,
+          monitor_fps_hz
+        );
+#ifdef _WIN32
+        // RTX HDR needs an SDR source even though the outgoing stream is HDR.
+        const bool monitor_hdr_requested = rtsp_stream::hdr_capture_required(*launch_session, config::video);
+#else
+        const bool monitor_hdr_requested = rtsp_stream::effective_hdr_requested(*launch_session);
+#endif
+        auto monitor = monitor_profile && monitor_profile->target ? remote_session::borrow_monitor_target(
+                                                                      request_client_identity.uuid,
+                                                                      launch_session->role_generation,
+                                                                      *monitor_profile->target,
+                                                                      {launch_session->width, launch_session->height, launch_session->client_display_refresh_millihz ? launch_session->client_display_refresh_millihz : launch_session->exact_requested_refresh_millihz, monitor_hdr_requested},
+                                                                      launch_session->output_name_override
+                                                                    ) :
+                                                                    remote_session::activate_or_resume_monitor(
+                                                                      request_client_identity.uuid,
+                                                                      request_client_identity.name,
+                                                                      mode,
+                                                                      monitor_hdr_requested,
+                                                                      launch_session->role_generation
+                                                                    );
+        if (monitor.accepted) {
+          // Publish retryable ownership as well as ready ownership. This makes
+          // the reduced Resume/Disconnect Monitor catalogue reachable after a
+          // failed apply, and the next Resume retries with a new generation.
+          remember_remote_owner(
+            request_client_identity.uuid,
+            launch_session->role,
+            launch_session->role_generation,
+            monitor_profile
+          );
+        }
+        if (!monitor.ready || monitor.output.empty()) {
+          tree.put("root.resume", 0);
+          tree.put("root.<xmlattr>.status_code", monitor.conflict ? 409 : monitor.retryable ? 503 :
+                                                                                              500);
+          tree.put(
+            "root.<xmlattr>.status_message",
+            monitor.error.empty() ? "Remote Monitor exact capture target is not ready" : monitor.error
+          );
+          return;
+        }
+        launch_session->virtual_display_hdr_enabled = monitor.hdr_enabled;
+        if (rtsp_stream::hdr_capture_required(*launch_session, config::video) && !monitor.hdr_enabled) {
+          launch_session->force_sdr = true;
+        }
+        launch_session->remote_capture_output = monitor.output;
+        launch_session->exact_monitor_target = monitor.exact_target;
+        launch_session->exact_target_hold = std::move(monitor.target_hold);
+        if (dispatch::include_request_identity_log_fields(trace_id)) {
+          BOOST_LOG(info) << "Remote Monitor exact capture target for client '"
+                          << request_client_identity.uuid << "' is '" << monitor.output << "'.";
+        } else {
+          BOOST_LOG(info) << "NVHTTP launch trace #" << trace_id << " Remote Monitor capture target selected.";
+        }
+      }
+      stream::session::arm_shared_runtime_cleanup(launch_session->virtual_display_guid_bytes);
+      if (!paired_client_uuid_enabled(launch_session->client_uuid, verified_client->perm)) {
+        if (launch_session->role == remote_session::role_e::monitor) {
+          if (remote_session::release_monitor(request_client_identity.uuid, launch_session->role_generation, "Paired client authorization revoked")) {
+            forget_remote_owner(request_client_identity.uuid, launch_session->role, launch_session->role_generation);
+          }
+          launch_session->exact_target_hold.reset();
+#if defined(_WIN32) || defined(__linux__)
+          cleanup_virtual_display_if_idle_locked();
+#endif
+        }
+        tree.put("root.resume", 0);
+        tree.put("root.gamesession", 0);
+        tree.put("root.<xmlattr>.status_code", 403);
+        tree.put("root.<xmlattr>.status_message", "Paired client authorization was revoked before stream admission");
+        return;
+      }
+      if (!rtsp_stream::launch_session_raise(launch_session)) {
+        if (launch_session->role == remote_session::role_e::monitor) {
+          if (remote_session::release_monitor(
+                request_client_identity.uuid,
+                launch_session->role_generation,
+                "RTSP admission rejected"
+              )) {
+            forget_remote_owner(
+              request_client_identity.uuid,
+              launch_session->role,
+              launch_session->role_generation
+            );
+          }
+          launch_session->exact_target_hold.reset();
+#if defined(_WIN32) || defined(__linux__)
+          cleanup_virtual_display_if_idle();
+#endif
+        }
+        tree.put("root.resume", 0);
+        tree.put("root.<xmlattr>.status_code", 409);
+        tree.put("root.<xmlattr>.status_message", "RTSP pending session admission was rejected");
+        return;
+      }
+      keep_runtime_overrides = true;
+      if (launch_session->role != remote_session::role_e::monitor) {
+        remember_remote_owner(
+          request_client_identity.uuid,
+          launch_session->role,
+          launch_session->role_generation
+        );
+      }
+      tree.put("root.<xmlattr>.status_code", 200);
+      tree.put(
+        "root.sessionUrl0",
+        std::format(
+          "{}{}:{}",
+          launch_session->rtsp_url_scheme,
+          net::addr_to_url_escaped_string(request->local_endpoint().address()),
+          static_cast<int>(net::map_port(rtsp_stream::RTSP_SETUP_PORT))
+        )
+      );
+      tree.put("root.gamesession", 1);
+      return;
+    }
+    std::unique_lock normal_transition_lock {normal_http_app_transition_mutex};
+    auto requested_app = proc::proc.resolve_app(appid_str, appuuid_str);
+    auto appid = requested_app ? util::from_view(requested_app->id) : util::from_view(appid_str);
+    auto current_app_uuid = proc::proc.get_running_app_uuid();
+    bool is_input_only = config::input.enable_input_only_mode && (appid == proc::input_only_app_id || (appuuid_str == REMOTE_INPUT_UUID));
+
+    auto required_perm = PERM::launch;
+
+    if (dispatch::include_request_identity_log_fields(trace_id)) {
+      BOOST_LOG(verbose) << "Launching app [" << appid_str << "] with UUID [" << appuuid_str << "]";
+    } else {
+      BOOST_LOG(verbose) << "NVHTTP launch trace #" << trace_id << " launch request received.";
+    }
+    // BOOST_LOG(verbose) << "QS: " << request->query_string;
+
+    // If we have already launched an app, we should allow clients with view permission to join the input only or current app's session.
+    if (
+      current_appid > 0 && (appuuid_str != TERMINATE_APP_UUID || appid != proc::terminate_app_id) && (is_input_only || appid == current_appid || (!appuuid_str.empty() && appuuid_str == current_app_uuid))
+    ) {
+      required_perm = PERM::_allow_view;
+    }
+
+    if (!has_client_perm(verified_client, required_perm)) {
+      const auto perm_label = required_perm == PERM::launch ? "Launch applications"sv : "View stream"sv;
+      log_permission_denied("LaunchApp"sv, perm_label, verified_client, false, dispatch::include_request_identity_log_fields(trace_id));
+
+      tree.put("root.resume", 0);
+      tree.put("root.<xmlattr>.status_code", 403);
+      tree.put("root.<xmlattr>.status_message", permission_denied_status_message(verified_client, perm_label));
+
+      return;
+    }
+    if (!is_input_only) {
+      // Special handling for the "terminate" app
+      if (
+        (appid == proc::terminate_app_id && proc::terminate_app_id > 0) || appuuid_str == TERMINATE_APP_UUID
+      ) {
+        proc::proc.terminate(false, true, false, true);
+
+        tree.put("root.resume", 0);
+        tree.put("root.<xmlattr>.status_code", 410);
+        tree.put("root.<xmlattr>.status_message", "App terminated.");
+
+        return;
+      }
+
+      if (
+        current_appid > 0 && current_appid != proc::input_only_app_id && ((appid > 0 && appid != current_appid) || (!appuuid_str.empty() && appuuid_str != current_app_uuid))
+      ) {
+        if (remote_role_gate_snapshot_for_client(request_client_identity.uuid).active) {
+          remote_session::clear_app_replacement_confirmation(request_client_identity.uuid);
+          tree.put("root.resume", 0);
+          tree.put("root.<xmlattr>.status_code", 409);
+          tree.put("root.<xmlattr>.status_message", "Remote Input or Remote Monitor is active; launch Terminate before starting a different app");
+          return;
+        }
+        if (!requested_app || appid <= 0) {
+          tree.put("root.resume", 0);
+          tree.put("root.<xmlattr>.status_code", 404);
+          tree.put("root.<xmlattr>.status_message", "The requested replacement app was not found");
+          return;
+        }
+        if (config::video.remote_monitor_confirm_app_replacement) {
+          const auto active_session = proc::proc.active_session_guard();
+          const auto confirmation = remote_session::arm_or_confirm_app_replacement(
+            request_client_identity.uuid,
+            active_session_generation(active_session),
+            static_cast<std::int32_t>(appid)
+          );
+          if (confirmation == remote_session::app_replacement_confirmation_e::prompt) {
+            if (dispatch::include_request_identity_log_fields(trace_id)) {
+              BOOST_LOG(info) << "App replacement confirmation armed for client " << request_client_identity.uuid
+                              << " (running_app=" << current_appid << ", requested_app=" << appid << ").";
+            } else {
+              BOOST_LOG(info) << "NVHTTP launch trace #" << trace_id << " app replacement confirmation armed.";
+            }
+            tree.put("root.resume", 0);
+            tree.put("root.gamesession", 0);
+            tree.put("root.<xmlattr>.status_code", 410);
+            tree.put("root.<xmlattr>.status_message", std::string {remote_session::app_replacement_confirmation_message()});
+            return;
+          }
+          if (dispatch::include_request_identity_log_fields(trace_id)) {
+            BOOST_LOG(info) << "App replacement confirmation accepted for client " << request_client_identity.uuid
+                            << " (running_app=" << current_appid << ", requested_app=" << appid << ").";
+          } else {
+            BOOST_LOG(info) << "NVHTTP launch trace #" << trace_id << " app replacement confirmation accepted.";
+          }
+        } else {
+          remote_session::clear_app_replacement_confirmation(request_client_identity.uuid);
+        }
+        if (dispatch::include_request_identity_log_fields(trace_id)) {
+          BOOST_LOG(info) << "Replacing running app " << current_appid << " with app " << appid
+                          << " at the request of paired client " << request_client_identity.uuid << ".";
+        } else {
+          BOOST_LOG(info) << "NVHTTP launch trace #" << trace_id << " app replacement requested.";
+        }
+        (void) rtsp_stream::disconnect_game_sessions(true);
+        proc::proc.terminate(false, true, false, true);
+      }
+    }
+
+    request_input_only = is_input_only;
+    host_audio = util::from_view(get_arg(args, "localAudioPlayMode"));
+
+    bool no_active_sessions =
+      !has_stream_session_activity() && proc::proc.current_app_id() <= 0;
+    // Runtime overrides are global process state. Do not reapply them while
+    // another RTSP/WebRTC session is active, otherwise a second client can mutate
+    // active stream limits (e.g. fps/encoding-related settings) mid-session.
+    const bool update_runtime_overrides = no_active_sessions;
+
+    // Build the requested layer even when another stream owns the process-wide
+    // runtime config. A shared capture may only be joined when its adapter pair
+    // is compatible with the one that is already active.
+    std::unordered_map<std::string, std::string> requested_runtime_overrides;
+    if (requested_app) {
+      config::merge_config_overrides(requested_runtime_overrides, requested_app->config_overrides);
+    }
+
+    auto client_settings = verified_client;
+    std::string client_uuid = request_client_identity.uuid;
+    const auto launch_client_uuid = resolve_known_client_uuid_from_launch_id(get_arg(args, "uniqueid", ""));
+    if (!launch_client_uuid.empty() && launch_client_uuid != client_uuid) {
+      BOOST_LOG(warning) << "Ignoring launch uniqueid for runtime overrides; TLS caller identity is authoritative.";
+    }
+    if (!client_settings && !client_uuid.empty()) {
+      client_settings = get_client_snapshot_by_uuid(client_uuid);
+    }
+    if (client_settings) {
+      config::merge_config_overrides(requested_runtime_overrides, client_settings->config_overrides);
+    }
+
+    if (!update_runtime_overrides &&
+        !config::adapter_config_overrides_compatible_with_active(requested_runtime_overrides)) {
+      BOOST_LOG(warning) << "Rejecting shared launch with a capture adapter selection that differs from the active stream.";
+      tree.put("root.resume", 0);
+      tree.put("root.<xmlattr>.status_code", 400);
+      tree.put(
+        "root.<xmlattr>.status_message",
+        "Another stream is active with a different capture adapter selection"
+      );
+      return;
+    }
+
+    // Apply per-application runtime config overrides before we build session metadata or
+    // prepare display/capture so the effective config is used everywhere.
+    bool runtime_overrides_applied = false;
+    bool keep_runtime_overrides = false;
+    auto runtime_overrides_guard = util::fail_guard([&]() {
+      if (!runtime_overrides_applied || keep_runtime_overrides) {
+        return;
+      }
+
+      config::clear_runtime_config_overrides();
+
+      // Restore global config immediately when safe; otherwise defer.
+      if (!has_stream_session_activity()) {
+        config::apply_config_now(std::ref(request_audio_hold));
+      } else {
+        config::mark_deferred_reload();
+      }
+    });
+
+    if (update_runtime_overrides) {
+      try {
+        auto overrides = requested_runtime_overrides;
+
+#ifdef _WIN32
+        // "Auto" client peak brightness follows the selected Windows HDR calibration
+        // profile's MHC2 peak. An explicit app/client override remains authoritative.
+        if (client_settings &&
+            !client_settings->hdr_profile.empty() &&
+            !overrides.contains("rtx_hdr_peak_brightness")) {
+          if (const auto profile_peak = VDISPLAY::hdr_profile_peak_luminance_nits(client_settings->hdr_profile)) {
+            const auto effective_peak = std::clamp<std::uint32_t>(*profile_peak, 400, 2000);
+            overrides.insert_or_assign("rtx_hdr_peak_brightness", std::to_string(effective_peak));
+            if (dispatch::include_request_identity_log_fields(trace_id)) {
+              BOOST_LOG(info) << "HDR peak: using " << effective_peak << " nits from MHC2 profile '"
+                              << client_settings->hdr_profile << "'"
+                              << (*profile_peak == effective_peak ? "." : " (clamped to supported range).");
+            } else {
+              BOOST_LOG(info) << "HDR peak: using the paired client's selected calibration profile.";
+            }
+          } else {
+            if (dispatch::include_request_identity_log_fields(trace_id)) {
+              BOOST_LOG(warning) << "HDR peak: profile '" << client_settings->hdr_profile
+                                 << "' has no readable MHC2 peak; using the configured default.";
+            } else {
+              BOOST_LOG(warning) << "HDR peak: the paired client's selected calibration profile is unreadable; using the configured default.";
+            }
+          }
+        }
+#endif
+
+        config::set_runtime_config_overrides(std::move(overrides));
+        runtime_overrides_applied = true;
+
+        // Re-apply config so overrides take effect in config::video/config::input/etc.
+        config::apply_config_now(std::ref(request_audio_hold));
+      } catch (...) {
+        // If something goes wrong, fall back to global config only.
+        config::clear_runtime_config_overrides();
+        config::apply_config_now(std::ref(request_audio_hold));
+        runtime_overrides_applied = true;
+      }
+    } else {
+      BOOST_LOG(debug) << "Launch while an RTSP/WebRTC session is already active; preserving current runtime overrides.";
+    }
+
+    // Prevent interleaving with hot-apply while we prep/start a session.
+    auto _hot_apply_gate = config::acquire_apply_read_gate();
+    if (no_active_sessions) {
+      config::record_active_adapter_config();
+    }
+#ifdef _WIN32
+    const auto display_startup_deadline =
+      std::chrono::steady_clock::now() +
+      display_helper_integration::kStreamStartApplyVerificationTimeout;
+    const auto display_startup_cancelled = [display_startup_deadline] {
+      const auto shutdown_event = mail::man ? mail::man->event<bool>(mail::shutdown) : nullptr;
+      return (shutdown_event && shutdown_event->peek()) ||
+             std::chrono::steady_clock::now() >= display_startup_deadline;
+    };
+    const auto disarm_startup_restore = make_stream_start_restore_disarm(
+      display_startup_cancelled,
+      display_startup_deadline
+    );
+    // Recover stale restore IPC before any other session display work.
+    request_audio_hold.before(disarm_startup_restore);
+#endif
+    const bool allow_display_changes = true;
+    auto launch_session = make_launch_session_from_snapshot(host_audio, is_input_only, args, verified_client, &request_client_identity, request, true, dispatch::include_request_identity_log_fields(trace_id));
+#ifndef _WIN32
     if (launch_session->requested_resolution_only) {
       tree.put("root.<xmlattr>.status_code", 503);
       tree.put("root.<xmlattr>.status_message", "Requested-resolution catalog requires the Windows bundled virtual display producer control 3.8 or later.");
@@ -5574,173 +5731,174 @@ launch_session->exact_target_hold.reset();
     }
 #endif
     request_audio_hold.attach(launch_session->audio_context_guard);
-      std::optional<std::string> pending_output_override;
-      auto output_override_guard = util::fail_guard([&]() {
-        if (pending_output_override) {
-          config::set_runtime_output_name_override(std::nullopt);
-        }
-      });
-      no_active_sessions = !has_stream_session_activity();
-      if (no_active_sessions) {
+    std::optional<std::string> pending_output_override;
+    auto output_override_guard = util::fail_guard([&]() {
+      if (pending_output_override) {
         config::set_runtime_output_name_override(std::nullopt);
+      }
+    });
+    no_active_sessions = !has_stream_session_activity();
+    if (no_active_sessions) {
+      config::set_runtime_output_name_override(std::nullopt);
 #ifdef _WIN32
-        stream::cancel_paused_display_cleanup();
+      stream::cancel_paused_display_cleanup();
 #endif
+    }
+
+#ifdef _WIN32
+    std::optional<video::encoder_probe_adapter_hint_lease_t> pending_adapter_hint;
+    auto pending_adapter_hint_guard = util::fail_guard([&] {
+      if (pending_adapter_hint) {
+        (void) video::clear_pending_virtual_display_adapter_hint(*pending_adapter_hint);
+      }
+    });
+    // Declare teardown before the identity guard so failure unwinds the
+    // normal-role reservation first. Generic cleanup can then proceed if this
+    // was the final managed identity, or remain pending for real peers.
+    auto virtual_display_teardown_guard = util::fail_guard([&]() {
+      stream::session::cleanup_reservation_t cleanup_reservation;
+      if (has_stream_session_activity()) {
+        return;
       }
 
-#ifdef _WIN32
-      std::optional<video::encoder_probe_adapter_hint_lease_t> pending_adapter_hint;
-      auto pending_adapter_hint_guard = util::fail_guard([&] {
-        if (pending_adapter_hint) {
-          (void) video::clear_pending_virtual_display_adapter_hint(*pending_adapter_hint);
-        }
-      });
-      // Declare teardown before the identity guard so failure unwinds the
-      // normal-role reservation first. Generic cleanup can then proceed if this
-      // was the final managed identity, or remain pending for real peers.
-      auto virtual_display_teardown_guard = util::fail_guard([&]() {
-        stream::session::cleanup_reservation_t cleanup_reservation;
-        if (has_stream_session_activity()) {
-          return;
-        }
+      if (!launch_session->virtual_display_catalog_error.empty() || !launch_session->virtual_display) {
+        return;
+      }
 
-        if (!launch_session->virtual_display_catalog_error.empty() || !launch_session->virtual_display) {
-          return;
-        }
-
-        BOOST_LOG(info) << "Launch aborted before session start; removing virtual displays.";
-        (void) platf::virtual_display_cleanup::run(
-          "launch_aborted",
-          config::video.dd.config_revert_on_disconnect
+      BOOST_LOG(info) << "Launch aborted before session start; removing virtual displays.";
+      (void) platf::virtual_display_cleanup::run(
+        "launch_aborted",
+        config::video.dd.config_revert_on_disconnect
+      );
+    });
+    auto normal_vdd_identity_guard = util::fail_guard([&] {
+      if (launch_session->normal_vdd_identity_newly_reserved) {
+        remote_display_topology::instance().rollback_normal_game_identity(
+          launch_session->client_uuid,
+          launch_session->normal_vdd_identity_token
         );
-      });
-      auto normal_vdd_identity_guard = util::fail_guard([&] {
-        if (launch_session->normal_vdd_identity_newly_reserved) {
-          remote_display_topology::instance().rollback_normal_game_identity(
-            launch_session->client_uuid,
-            launch_session->normal_vdd_identity_token
-          );
-        }
-      });
-      prepare_virtual_display_for_session(
-        launch_session,
-        request_audio_hold,
+      }
+    });
+    prepare_virtual_display_for_session(
+      launch_session,
+      request_audio_hold,
+      no_active_sessions,
+      allow_display_changes,
+      is_input_only,
+      pending_output_override,
+      pending_adapter_hint,
+      nullptr,
+      disarm_startup_restore,
+      display_startup_cancelled,
+      display_startup_deadline,
+      false,
+      dispatch::include_request_identity_log_fields(trace_id)
+    );
+    if (!launch_session->virtual_display_catalog_error.empty()) {
+      BOOST_LOG(error) << launch_session->virtual_display_catalog_error;
+      tree.put("root.<xmlattr>.status_code", 503);
+      tree.put("root.<xmlattr>.status_message", launch_session->virtual_display_catalog_error);
+      tree.put("root.gamesession", 0);
+      return;
+    }
+    if (launch_session->normal_vdd_capacity_rejected) {
+      tree.put("root.<xmlattr>.status_code", 409);
+      tree.put("root.<xmlattr>.status_message", "Virtual display client limit reached");
+      tree.put("root.gamesession", 0);
+      return;
+    }
+#elif defined(__linux__)
+    platf::linux_display::prepared_display_t prepared;
+    if (!launch_session->input_only) {
+      prepared = platf::linux_display::backend().prepare_session(
+        *launch_session,
         no_active_sessions,
-        allow_display_changes,
-        is_input_only,
-        pending_output_override,
-        pending_adapter_hint,
-        nullptr,
-        disarm_startup_restore,
-        display_startup_cancelled,
-        display_startup_deadline,
-        false,
+        allow_display_changes
+      );
+      if (!prepared.error.empty()) {
+        tree.put("root.<xmlattr>.status_code", 503);
+        tree.put("root.<xmlattr>.status_message", prepared.error);
+        tree.put("root.gamesession", 0);
+        return;
+      }
+    }
+    auto virtual_display_teardown_guard = util::fail_guard([&]() {
+      stream::session::cleanup_reservation_t cleanup_reservation;
+      if (!has_stream_session_activity() && launch_session->virtual_display) {
+        if (remote_display_topology::instance().generic_virtual_display_cleanup_allowed()) {
+          BOOST_LOG(info) << "Launch aborted before session start; restoring Linux private display state.";
+          (void) platf::linux_display::backend().revert();
+        } else {
+          BOOST_LOG(info) << "Launch aborted while another managed display identity remains; preserving its composed topology.";
+        }
+      }
+    });
+    auto normal_vdd_identity_guard = util::fail_guard([&] {
+      rollback_linux_normal_display_identity(launch_session);
+    });
+    const auto normal_identity = !launch_session->input_only ?
+                                   reserve_linux_normal_display_identity(launch_session) :
+                                   linux_normal_identity_result_e::not_needed;
+    if (normal_identity == linux_normal_identity_result_e::capacity_rejected ||
+        normal_identity == linux_normal_identity_result_e::topology_failed) {
+      const bool capacity_rejected = normal_identity == linux_normal_identity_result_e::capacity_rejected;
+      tree.put("root.<xmlattr>.status_code", capacity_rejected ? 409 : 503);
+      tree.put("root.<xmlattr>.status_message", capacity_rejected ? "Virtual display client limit reached" : "Failed to compose the Linux private streaming displays");
+      tree.put("root.gamesession", 0);
+      return;
+    }
+    if (!prepared.output_name.empty()) {
+      config::set_runtime_output_name_override(prepared.output_name);
+      pending_output_override = prepared.output_name;
+    }
+#endif
+
+    // The display should be restored in case something fails as there are no other sessions.
+    if (no_active_sessions && !launch_session->input_only) {
+      revert_display_configuration = true;
+
+#ifdef _WIN32
+      disarm_startup_restore();
+      auto request = display_helper_integration::helpers::build_request_from_session(
+        config::video,
+        *launch_session,
         dispatch::include_request_identity_log_fields(trace_id)
       );
-      if (!launch_session->virtual_display_catalog_error.empty()) {
-        BOOST_LOG(error) << launch_session->virtual_display_catalog_error;
-        tree.put("root.<xmlattr>.status_code", 503);
-        tree.put("root.<xmlattr>.status_message", launch_session->virtual_display_catalog_error);
-        tree.put("root.gamesession", 0);
-        return;
+      launch_session->display_config_preapply_attempted = true;
+      if (!request) {
+        BOOST_LOG(warning) << "Display helper: no display configuration request; using the existing display.";
       }
-      if (launch_session->normal_vdd_capacity_rejected) {
-        tree.put("root.<xmlattr>.status_code", 409);
-        tree.put("root.<xmlattr>.status_message", "Virtual display client limit reached");
-        tree.put("root.gamesession", 0);
-        return;
-      }
-#elif defined(__linux__)
-      platf::linux_display::prepared_display_t prepared;
-      if (!launch_session->input_only) {
-        prepared = platf::linux_display::backend().prepare_session(
-          *launch_session, no_active_sessions, allow_display_changes
+
+      if (request) {
+        // Wait for display setup when possible, but keep locked-desktop access
+        // available when setup fails, times out, or is deferred until unlock.
+        const bool applied = display_helper_integration::apply(
+          *request,
+          nullptr,
+          display_startup_cancelled,
+          display_helper_integration::ApplyRetryPolicy::StreamStart,
+          display_startup_deadline
         );
-        if (!prepared.error.empty()) {
-          tree.put("root.<xmlattr>.status_code", 503);
-          tree.put("root.<xmlattr>.status_message", prepared.error);
-          tree.put("root.gamesession", 0);
-          return;
+        launch_session->display_config_preapplied = applied;
+        if (!applied) {
+          BOOST_LOG(warning) << "Display helper: display setup did not complete; continuing stream startup with the existing display.";
         }
       }
-      auto virtual_display_teardown_guard = util::fail_guard([&]() {
-        stream::session::cleanup_reservation_t cleanup_reservation;
-        if (!has_stream_session_activity() && launch_session->virtual_display) {
-          if (remote_display_topology::instance().generic_virtual_display_cleanup_allowed()) {
-            BOOST_LOG(info) << "Launch aborted before session start; restoring Linux private display state.";
-            (void) platf::linux_display::backend().revert();
-          } else {
-            BOOST_LOG(info) << "Launch aborted while another managed display identity remains; preserving its composed topology.";
-          }
-        }
+
+      // Apply a per-client HDR profile to physical displays (virtual displays are handled at creation time).
+      const auto physical_hdr_profile_policy = display_helper_integration::request_policy::evaluate({
+        .virtual_display = launch_session->virtual_display,
+        .virtual_display_failed = launch_session->virtual_display_failed,
+        .hdr_profile_selected = launch_session->hdr_profile && !launch_session->hdr_profile->empty(),
       });
-      auto normal_vdd_identity_guard = util::fail_guard([&] {
-        rollback_linux_normal_display_identity(launch_session);
-      });
-      const auto normal_identity = !launch_session->input_only ?
-        reserve_linux_normal_display_identity(launch_session) : linux_normal_identity_result_e::not_needed;
-      if (normal_identity == linux_normal_identity_result_e::capacity_rejected ||
-          normal_identity == linux_normal_identity_result_e::topology_failed) {
-        const bool capacity_rejected = normal_identity == linux_normal_identity_result_e::capacity_rejected;
-        tree.put("root.<xmlattr>.status_code", capacity_rejected ? 409 : 503);
-        tree.put("root.<xmlattr>.status_message", capacity_rejected ?
-          "Virtual display client limit reached" :
-          "Failed to compose the Linux private streaming displays");
-        tree.put("root.gamesession", 0);
-        return;
-      }
-      if (!prepared.output_name.empty()) {
-        config::set_runtime_output_name_override(prepared.output_name);
-        pending_output_override = prepared.output_name;
-      }
-#endif
-
-      // The display should be restored in case something fails as there are no other sessions.
-      if (no_active_sessions && !launch_session->input_only) {
-        revert_display_configuration = true;
-
-
-#ifdef _WIN32
-        disarm_startup_restore();
-        auto request = display_helper_integration::helpers::build_request_from_session(
-          config::video,
-          *launch_session,
-          dispatch::include_request_identity_log_fields(trace_id)
+      if (physical_hdr_profile_policy.apply_hdr_profile_to_physical) {
+        const auto active_output = config::get_active_output_name();
+        VDISPLAY::applyHdrProfileToOutput(
+          launch_session->client_name.c_str(),
+          launch_session->hdr_profile ? launch_session->hdr_profile->c_str() : nullptr,
+          active_output.empty() ? nullptr : active_output.c_str()
         );
-        launch_session->display_config_preapply_attempted = true;
-        if (!request) {
-          BOOST_LOG(warning) << "Display helper: no display configuration request; using the existing display.";
-        }
-
-        if (request) {
-          // Wait for display setup when possible, but keep locked-desktop access
-          // available when setup fails, times out, or is deferred until unlock.
-          const bool applied = display_helper_integration::apply(
-            *request,
-            nullptr,
-            display_startup_cancelled,
-            display_helper_integration::ApplyRetryPolicy::StreamStart,
-            display_startup_deadline);
-          launch_session->display_config_preapplied = applied;
-          if (!applied) {
-            BOOST_LOG(warning) << "Display helper: display setup did not complete; continuing stream startup with the existing display.";
-          }
-        }
-
-        // Apply a per-client HDR profile to physical displays (virtual displays are handled at creation time).
-        const auto physical_hdr_profile_policy = display_helper_integration::request_policy::evaluate({
-          .virtual_display = launch_session->virtual_display,
-          .virtual_display_failed = launch_session->virtual_display_failed,
-          .hdr_profile_selected = launch_session->hdr_profile && !launch_session->hdr_profile->empty(),
-        });
-        if (physical_hdr_profile_policy.apply_hdr_profile_to_physical) {
-          const auto active_output = config::get_active_output_name();
-          VDISPLAY::applyHdrProfileToOutput(
-            launch_session->client_name.c_str(),
-            launch_session->hdr_profile ? launch_session->hdr_profile->c_str() : nullptr,
-            active_output.empty() ? nullptr : active_output.c_str()
-          );
-        }
+      }
 #else
       display_helper_integration::DisplayApplyBuilder noop_builder;
       noop_builder.set_session(*launch_session);
@@ -5757,11 +5915,10 @@ launch_session->exact_target_hold.reset();
       }
 #endif
 
-
-        // Probe encoders again before streaming to ensure our chosen
-        // encoder matches the active GPU (which could have changed
-        // due to hotplugging, driver crash, primary monitor change,
-        // or any number of other factors).
+      // Probe encoders again before streaming to ensure our chosen
+      // encoder matches the active GPU (which could have changed
+      // due to hotplugging, driver crash, primary monitor change,
+      // or any number of other factors).
 
 #ifdef _WIN32
       bool encoder_probe_failed = false;
@@ -5799,151 +5956,154 @@ launch_session->exact_target_hold.reset();
       }
     }
 
-      no_active_sessions = !has_stream_session_activity();
+    no_active_sessions = !has_stream_session_activity();
 
 #ifdef _WIN32
-      auto pending_vulkan_hdr_layer_guard = util::fail_guard([]() {
-        rtsp_stream::set_vulkan_hdr_layer_pending_stream(false);
-      });
+    auto pending_vulkan_hdr_layer_guard = util::fail_guard([]() {
+      rtsp_stream::set_vulkan_hdr_layer_pending_stream(false);
+    });
 #endif
 
-      if (is_input_only) {
-        BOOST_LOG(info) << "Launching input only session..."sv;
+    if (is_input_only) {
+      BOOST_LOG(info) << "Launching input only session..."sv;
 
-        launch_session->client_do_cmds.clear();
-        launch_session->client_undo_cmds.clear();
+      launch_session->client_do_cmds.clear();
+      launch_session->client_undo_cmds.clear();
 
-        // Still probe encoders once, if input only session is launched first
-        // But we're ignoring if it's successful or not
-        if (no_active_sessions && !proc::proc.virtual_display) {
-
+      // Still probe encoders once, if input only session is launched first
+      // But we're ignoring if it's successful or not
+      if (no_active_sessions && !proc::proc.virtual_display) {
 #ifdef _WIN32
-          if (has_any_active_display()) {
-            video::probe_encoders();
-          }
+        if (has_any_active_display()) {
+          video::probe_encoders();
+        }
 #else
         video::probe_encoders();
 #endif
-          // proc_t::terminate() leaves the app id at -1, so an idle host reports a
-          // non-positive id rather than 0 once anything has ever run. Testing for 0
-          // alone stopped input-only sessions from launching after the first app exit.
-          if (current_appid <= 0) {
-            proc::proc.launch_input_only();
-          }
+        // proc_t::terminate() leaves the app id at -1, so an idle host reports a
+        // non-positive id rather than 0 once anything has ever run. Testing for 0
+        // alone stopped input-only sessions from launching after the first app exit.
+        if (current_appid <= 0) {
+          proc::proc.launch_input_only();
         }
-      } else if (appid > 0 || !appuuid_str.empty()) {
-        if (appid == current_appid || (!appuuid_str.empty() && appuuid_str == current_app_uuid)) {
-          // We're basically resuming the same app
+      }
+    } else if (appid > 0 || !appuuid_str.empty()) {
+      if (appid == current_appid || (!appuuid_str.empty() && appuuid_str == current_app_uuid)) {
+        // We're basically resuming the same app
 
-          if (dispatch::include_request_identity_log_fields(trace_id)) {
-            BOOST_LOG(debug) << "Resuming app [" << proc::proc.get_last_run_app_name() << "] from launch app path...";
-          } else {
-            BOOST_LOG(debug) << "NVHTTP launch trace #" << trace_id << " is resuming the existing app from the launch route.";
-          }
-
-          if (!proc::proc.allow_client_commands || !verified_client->allow_client_commands) {
-            launch_session->client_do_cmds.clear();
-            launch_session->client_undo_cmds.clear();
-          }
-
-          if (current_appid == proc::input_only_app_id) {
-            launch_session->input_only = true;
-          }
-
+        if (dispatch::include_request_identity_log_fields(trace_id)) {
+          BOOST_LOG(debug) << "Resuming app [" << proc::proc.get_last_run_app_name() << "] from launch app path...";
         } else {
-          // Resolve once at the request boundary, then carry that canonical app
-          // through launch. An old artwork-versioned ID is an alias, so looking
-          // it up again by the raw request value would reject valid legacy clients.
-          if (!requested_app) {
-            if (dispatch::include_request_identity_log_fields(trace_id)) {
-              BOOST_LOG(error) << "Couldn't find app with ID ["sv << appid_str << "] or UUID ["sv << appuuid_str << ']';
-            } else {
-              BOOST_LOG(error) << "NVHTTP launch trace #" << trace_id << " requested app was not found.";
-            }
-            tree.put("root.<xmlattr>.status_code", 404);
-            tree.put("root.<xmlattr>.status_message", "Cannot find requested application");
-            tree.put("root.gamesession", 0);
-            return;
-          }
-
-          if (!requested_app->allow_client_commands || !verified_client->allow_client_commands) {
-            launch_session->client_do_cmds.clear();
-            launch_session->client_undo_cmds.clear();
-          }
-
-#ifdef _WIN32
-          rtsp_stream::set_vulkan_hdr_layer_pending_stream(rtsp_stream::effective_hdr_requested(*launch_session));
-#endif
-          auto err = proc::proc.execute(*requested_app, launch_session, true);
-          if (err) {
-            tree.put("root.<xmlattr>.status_code", err);
-            tree.put(
-              "root.<xmlattr>.status_message",
-              err == 503 ? "Failed to initialize video capture/encoding. Is a display connected and turned on?" : "Failed to start the specified application"
-            );
-            tree.put("root.gamesession", 0);
-
-            return;
-          }
+          BOOST_LOG(debug) << "NVHTTP launch trace #" << trace_id << " is resuming the existing app from the launch route.";
         }
+
+        if (!proc::proc.allow_client_commands || !verified_client->allow_client_commands) {
+          launch_session->client_do_cmds.clear();
+          launch_session->client_undo_cmds.clear();
+        }
+
+        if (current_appid == proc::input_only_app_id) {
+          launch_session->input_only = true;
+        }
+
       } else {
-        tree.put("root.<xmlattr>.status_code", 403);
-        tree.put("root.<xmlattr>.status_message", "How did you get here?");
-        tree.put("root.gamesession", 0);
-      }
+        // Resolve once at the request boundary, then carry that canonical app
+        // through launch. An old artwork-versioned ID is an alias, so looking
+        // it up again by the raw request value would reject valid legacy clients.
+        if (!requested_app) {
+          if (dispatch::include_request_identity_log_fields(trace_id)) {
+            BOOST_LOG(error) << "Couldn't find app with ID ["sv << appid_str << "] or UUID ["sv << appuuid_str << ']';
+          } else {
+            BOOST_LOG(error) << "NVHTTP launch trace #" << trace_id << " requested app was not found.";
+          }
+          tree.put("root.<xmlattr>.status_code", 404);
+          tree.put("root.<xmlattr>.status_message", "Cannot find requested application");
+          tree.put("root.gamesession", 0);
+          return;
+        }
 
-      tree.put("root.<xmlattr>.status_code", 200);
-      tree.put(
-        "root.sessionUrl0",
-        std::format(
-          "{}{}:{}",
-          launch_session->rtsp_url_scheme,
-          net::addr_to_url_escaped_string(request->local_endpoint().address()),
-          static_cast<int>(net::map_port(rtsp_stream::RTSP_SETUP_PORT))
-        )
-      );
-      keep_runtime_overrides = true;
-      tree.put("root.gamesession", 1);
-#ifdef _WIN32
-      tree.put("root.VirtualDisplayDriverReady", proc::vDisplayDriverStatus.load(std::memory_order_acquire) == VDISPLAY::DRIVER_STATUS::OK);
-#elif defined(__linux__)
-      tree.put("root.VirtualDisplayDriverReady", platf::linux_display::backend().capabilities().independent_outputs_ready);
-#else
-      tree.put("root.VirtualDisplayDriverReady", false);
-#endif
-#ifdef _WIN32
-      pending_vulkan_hdr_layer_guard.disable();
-#endif
+        if (!requested_app->allow_client_commands || !verified_client->allow_client_commands) {
+          launch_session->client_do_cmds.clear();
+          launch_session->client_undo_cmds.clear();
+        }
 
-      stream::session::arm_shared_runtime_cleanup(
-        launch_session->virtual_display_guid_bytes
-      );
-      if (!paired_client_uuid_enabled(launch_session->client_uuid, verified_client->perm)) {
-        if (appid > 0) proc::proc.terminate(false, true, false, true, true);
-        tree.put("root.resume", 0);
-        tree.put("root.gamesession", 0);
-        tree.put("root.<xmlattr>.status_code", 403);
-        tree.put("root.<xmlattr>.status_message", "Paired client authorization was revoked before stream admission");
-        return;
-      }
-      if (!rtsp_stream::launch_session_raise(launch_session)) {
-        if (appid > 0) proc::proc.terminate(false, true, false, true, true);
-        tree.put("root.<xmlattr>.status_code", 409);
-        tree.put("root.<xmlattr>.status_message", "RTSP pending session admission was rejected");
-        tree.put("root.gamesession", 0);
-        return;
-      }
-#if defined(_WIN32) || defined(__linux__)
-      virtual_display_teardown_guard.disable();
+#ifdef _WIN32
+        rtsp_stream::set_vulkan_hdr_layer_pending_stream(rtsp_stream::effective_hdr_requested(*launch_session));
 #endif
-#if defined(_WIN32) || defined(__linux__)
-      normal_vdd_identity_guard.disable();
-#endif
-      revert_display_configuration = false;
-      output_override_guard.disable();
-      runtime_overrides_guard.disable();
-      add_client_display_warning(tree, *launch_session, !no_active_sessions || is_input_only);
+        auto err = proc::proc.execute(*requested_app, launch_session, true);
+        if (err) {
+          tree.put("root.<xmlattr>.status_code", err);
+          tree.put(
+            "root.<xmlattr>.status_message",
+            err == 503 ? "Failed to initialize video capture/encoding. Is a display connected and turned on?" : "Failed to start the specified application"
+          );
+          tree.put("root.gamesession", 0);
+
+          return;
+        }
+      }
+    } else {
+      tree.put("root.<xmlattr>.status_code", 403);
+      tree.put("root.<xmlattr>.status_message", "How did you get here?");
+      tree.put("root.gamesession", 0);
     }
+
+    tree.put("root.<xmlattr>.status_code", 200);
+    tree.put(
+      "root.sessionUrl0",
+      std::format(
+        "{}{}:{}",
+        launch_session->rtsp_url_scheme,
+        net::addr_to_url_escaped_string(request->local_endpoint().address()),
+        static_cast<int>(net::map_port(rtsp_stream::RTSP_SETUP_PORT))
+      )
+    );
+    keep_runtime_overrides = true;
+    tree.put("root.gamesession", 1);
+#ifdef _WIN32
+    tree.put("root.VirtualDisplayDriverReady", proc::vDisplayDriverStatus.load(std::memory_order_acquire) == VDISPLAY::DRIVER_STATUS::OK);
+#elif defined(__linux__)
+    tree.put("root.VirtualDisplayDriverReady", platf::linux_display::backend().capabilities().independent_outputs_ready);
+#else
+    tree.put("root.VirtualDisplayDriverReady", false);
+#endif
+#ifdef _WIN32
+    pending_vulkan_hdr_layer_guard.disable();
+#endif
+
+    stream::session::arm_shared_runtime_cleanup(
+      launch_session->virtual_display_guid_bytes
+    );
+    if (!paired_client_uuid_enabled(launch_session->client_uuid, verified_client->perm)) {
+      if (appid > 0) {
+        proc::proc.terminate(false, true, false, true, true);
+      }
+      tree.put("root.resume", 0);
+      tree.put("root.gamesession", 0);
+      tree.put("root.<xmlattr>.status_code", 403);
+      tree.put("root.<xmlattr>.status_message", "Paired client authorization was revoked before stream admission");
+      return;
+    }
+    if (!rtsp_stream::launch_session_raise(launch_session)) {
+      if (appid > 0) {
+        proc::proc.terminate(false, true, false, true, true);
+      }
+      tree.put("root.<xmlattr>.status_code", 409);
+      tree.put("root.<xmlattr>.status_message", "RTSP pending session admission was rejected");
+      tree.put("root.gamesession", 0);
+      return;
+    }
+#if defined(_WIN32) || defined(__linux__)
+    virtual_display_teardown_guard.disable();
+#endif
+#if defined(_WIN32) || defined(__linux__)
+    normal_vdd_identity_guard.disable();
+#endif
+    revert_display_configuration = false;
+    output_override_guard.disable();
+    runtime_overrides_guard.disable();
+    add_client_display_warning(tree, *launch_session, !no_active_sessions || is_input_only);
+  }
 
   void resume(bool &host_audio, resp_https_t response, req_https_t request, int current_appid, const bool normal_app_transition, const bool launched_from_applist, const std::uint64_t trace_id) {
     // Trace-enabled launch/resume routes correlate with a private trace ID;
@@ -6056,7 +6216,8 @@ launch_session->exact_target_hold.reset();
     const bool no_active_sessions = !has_stream_session_activity();
     const auto active_game = proc::proc.active_session_guard();
     const bool secondary_game_client = remote_session::is_secondary_game_client(
-      active_game.client_uuid, request_client_identity.uuid
+      active_game.client_uuid,
+      request_client_identity.uuid
     );
     std::optional<std::string> retained_game_output;
 #ifdef _WIN32
@@ -6109,11 +6270,11 @@ launch_session->exact_target_hold.reset();
 #endif
     const bool joining_existing_game_output =
       secondary_game_client || remote_session::joins_existing_game_output(
-        remote_session::role_e::game,
-        !no_active_sessions,
-        retained_game_output_ready,
-        exclusive_retained_catalog_owner
-      );
+                                 remote_session::role_e::game,
+                                 !no_active_sessions,
+                                 retained_game_output_ready,
+                                 exclusive_retained_catalog_owner
+                               );
 
     std::unordered_map<std::string, std::string> requested_runtime_overrides;
     if (auto running_app = proc::proc.resolve_app(current_appid)) {
@@ -6366,7 +6527,9 @@ launch_session->exact_target_hold.reset();
     // TLS client resuming it must not create a second normal-game identity.
     const auto display_owner = proc::proc.active_session_guard();
     launch_session->normal_vdd_owner_uuid = platf::linux_private_display::resume_policy::reservation_owner(
-      launch_session->client_uuid, display_owner.client_uuid, display_owner.normal_vdd_identity_token
+      launch_session->client_uuid,
+      display_owner.client_uuid,
+      display_owner.normal_vdd_identity_token
     );
 #endif
     std::optional<std::string> pending_output_override;
@@ -6408,7 +6571,7 @@ launch_session->exact_target_hold.reset();
       }
     });
     if (joining_existing_game_output && (launch_session->requested_resolution_only ||
-        !VDISPLAY::allowsSharedCatalogCapture())) {
+                                         !VDISPLAY::allowsSharedCatalogCapture())) {
       tree.put("root.resume", 0);
       tree.put("root.<xmlattr>.status_code", 409);
       tree.put("root.<xmlattr>.status_message", "Requested-resolution catalog is private, or the existing capture catalog could not be verified; this client cannot share it.");
@@ -6448,7 +6611,9 @@ launch_session->exact_target_hold.reset();
     platf::linux_display::prepared_display_t prepared;
     if (!joining_existing_game_output) {
       prepared = platf::linux_display::backend().prepare_session(
-        *launch_session, no_active_sessions, allow_session_display_changes
+        *launch_session,
+        no_active_sessions,
+        allow_session_display_changes
       );
       if (!prepared.error.empty()) {
         tree.put("root.resume", 0);
@@ -6477,9 +6642,7 @@ launch_session->exact_target_hold.reset();
       const bool capacity_rejected = normal_identity == linux_normal_identity_result_e::capacity_rejected;
       tree.put("root.resume", 0);
       tree.put("root.<xmlattr>.status_code", capacity_rejected ? 409 : 503);
-      tree.put("root.<xmlattr>.status_message", capacity_rejected ?
-        "Virtual display client limit reached" :
-        "Failed to compose the Linux private streaming displays");
+      tree.put("root.<xmlattr>.status_message", capacity_rejected ? "Virtual display client limit reached" : "Failed to compose the Linux private streaming displays");
       return;
     }
     if (!prepared.output_name.empty()) {
@@ -6509,9 +6672,9 @@ launch_session->exact_target_hold.reset();
         if (dispatch::include_request_identity_log_fields(trace_id)) {
           BOOST_LOG(debug) << "Display helper: applying session display request on "
                            << (allow_session_display_changes ? "normal start/resume" :
-                                                         (launch_session->virtual_display_recreated_on_demand ?
-                                                            "resume virtual-display recreation" :
-                                                            "resume virtual-display refresh"))
+                                                               (launch_session->virtual_display_recreated_on_demand ?
+                                                                  "resume virtual-display recreation" :
+                                                                  "resume virtual-display refresh"))
                            << " for client '" << launch_session->client_name << "'.";
         } else {
           BOOST_LOG(debug) << "NVHTTP Resume trace #" << trace_id << " applying session display request.";
@@ -6536,7 +6699,8 @@ launch_session->exact_target_hold.reset();
             nullptr,
             display_startup_cancelled,
             display_helper_integration::ApplyRetryPolicy::StreamStart,
-            display_startup_deadline);
+            display_startup_deadline
+          );
           if (!applied) {
             BOOST_LOG(warning) << "Display helper: display setup did not complete; continuing stream resume with the existing display.";
           }
@@ -6557,11 +6721,11 @@ launch_session->exact_target_hold.reset();
           );
         }
 #else
-      display_helper_integration::DisplayApplyBuilder noop_builder;
-      noop_builder.set_session(*launch_session);
-      if (!display_helper_integration::apply(noop_builder.build())) {
-        BOOST_LOG(warning) << "Display helper: failed to apply display configuration; continuing with existing display.";
-      }
+        display_helper_integration::DisplayApplyBuilder noop_builder;
+        noop_builder.set_session(*launch_session);
+        if (!display_helper_integration::apply(noop_builder.build())) {
+          BOOST_LOG(warning) << "Display helper: failed to apply display configuration; continuing with existing display.";
+        }
 #endif
       }
 
@@ -6832,7 +6996,8 @@ launch_session->exact_target_hold.reset();
     const auto current_appid = proc::proc.running();
     const auto synthetic_control = remote_session::identify(util::from_view(appid), appuuid, current_appid, remote_configured_catalogue(proc::proc.get_apps()));
     auto app_ctx = synthetic_control == remote_session::control_e::none ?
-      proc::proc.resolve_app(appid, appuuid) : std::nullopt;
+                     proc::proc.resolve_app(appid, appuuid) :
+                     std::nullopt;
     std::string app_image;
     if (app_ctx) {
       app_image = proc::validate_app_image_path(app_ctx->image_path);
@@ -6849,7 +7014,9 @@ launch_session->exact_target_hold.reset();
     fg.disable();
 
     auto image = proc::read_validated_app_image(app_image);
-    if (!image) image = proc::read_validated_app_image(DEFAULT_APP_IMAGE_PATH);
+    if (!image) {
+      image = proc::read_validated_app_image(DEFAULT_APP_IMAGE_PATH);
+    }
     SimpleWeb::CaseInsensitiveMultimap headers;
     headers.emplace("Content-Type", "image/png");
     response->write(SimpleWeb::StatusCode::success_ok, image.value_or(std::string {}), headers);
@@ -7052,7 +7219,9 @@ launch_session->exact_target_hold.reset();
     state->remaining -= bytes;
     if (state->remaining > 0) {
       state->response->send([state](const auto &error) {
-        if (!error) sendPyroWaveProbeChunk(state);
+        if (!error) {
+          sendPyroWaveProbeChunk(state);
+        }
       });
     }
     // The response destructor sends the final buffered chunk.
@@ -7113,7 +7282,9 @@ launch_session->exact_target_hold.reset();
     const auto args = request->parse_query_string();
     const auto parse = [&](const char *key) {
       const auto value = get_arg(args, key, "");
-      if (value.empty() || value.size() > 7 || value.find_first_not_of("0123456789") != std::string::npos) return 0;
+      if (value.empty() || value.size() > 7 || value.find_first_not_of("0123456789") != std::string::npos) {
+        return 0;
+      }
       return std::stoi(value);
     };
     const int kbps = parse("kbps"), port = parse("port"), packetsize = parse("packetsize");
@@ -7134,27 +7305,31 @@ launch_session->exact_target_hold.reset();
     bool announced = false;
     try {
       auto timer = platf::create_high_precision_timer();
-      if (!timer || !*timer) throw std::runtime_error("Could not create the UDP pacing timer");
-      const auto result = pyrowave::probe::send(request->local_endpoint().address(),
-        {request->remote_endpoint().address(), static_cast<unsigned short>(port)}, kbps, packetsize, token,
-        [&](auto due) {
-          const auto now = std::chrono::steady_clock::now();
-          if (due > now) timer->sleep_for(std::chrono::duration_cast<std::chrono::nanoseconds>(due - now));
-        }, handshake == "1" ? std::function<void(unsigned short)>([&](unsigned short udp_port) {
-            // Flush the paired HTTPS headers before awaiting the UDP token.
-            // Connection-close framing leaves the XML body unfinished until
-            // the handshake and the measured transfer have both completed.
-            response->close_connection_after_response = true;
-            SimpleWeb::CaseInsensitiveMultimap headers;
-            headers.emplace("Content-Type", "application/xml");
-            headers.emplace("Cache-Control", "no-store");
-            headers.emplace("Connection", "close");
-            headers.emplace("X-PyroWave-Udp-Port", std::to_string(udp_port));
-            response->write(SimpleWeb::StatusCode::success_ok, headers);
-            response->send();
-            announced = true;
-          }) : std::function<void(unsigned short)> {},
-        pyrowave::probe::burst_t {fps, std::uint64_t(pace_kbps) * 1000});
+      if (!timer || !*timer) {
+        throw std::runtime_error("Could not create the UDP pacing timer");
+      }
+      const auto result = pyrowave::probe::send(request->local_endpoint().address(), {request->remote_endpoint().address(), static_cast<unsigned short>(port)}, kbps, packetsize, token, [&](auto due) {
+        const auto now = std::chrono::steady_clock::now();
+        if (due > now) {
+          timer->sleep_for(std::chrono::duration_cast<std::chrono::nanoseconds>(due - now));
+        }
+      },
+                                                handshake == "1" ? std::function<void(unsigned short)>([&](unsigned short udp_port) {
+                                                  // Flush the paired HTTPS headers before awaiting the UDP token.
+                                                  // Connection-close framing leaves the XML body unfinished until
+                                                  // the handshake and the measured transfer have both completed.
+                                                  response->close_connection_after_response = true;
+                                                  SimpleWeb::CaseInsensitiveMultimap headers;
+                                                  headers.emplace("Content-Type", "application/xml");
+                                                  headers.emplace("Cache-Control", "no-store");
+                                                  headers.emplace("Connection", "close");
+                                                  headers.emplace("X-PyroWave-Udp-Port", std::to_string(udp_port));
+                                                  response->write(SimpleWeb::StatusCode::success_ok, headers);
+                                                  response->send();
+                                                  announced = true;
+                                                }) :
+                                                                   std::function<void(unsigned short)> {},
+                                                pyrowave::probe::burst_t {fps, std::uint64_t(pace_kbps) * 1000});
       pt::ptree tree;
       tree.put("root.<xmlattr>.status_code", 200);
       tree.put("root.expected", result.expected);
@@ -7169,10 +7344,12 @@ launch_session->exact_target_hold.reset();
                       << (result.last_send_error ? ", last send error " + std::to_string(result.last_send_error) : std::string());
       std::ostringstream body;
       pt::write_xml(body, tree);
-      if (announced) *response << body.str();
-      else response->write(body.str());
-    }
-    catch (const std::exception &error) {
+      if (announced) {
+        *response << body.str();
+      } else {
+        response->write(body.str());
+      }
+    } catch (const std::exception &error) {
       BOOST_LOG(warning) << "PyroWave UDP probe failed: " << error.what();
       if (announced) {
         pt::ptree tree;
@@ -7181,8 +7358,9 @@ launch_session->exact_target_hold.reset();
         std::ostringstream body;
         pt::write_xml(body, tree);
         *response << body.str();
+      } else {
+        response->write(SimpleWeb::StatusCode::server_error_internal_server_error, "UDP probe failed");
       }
-      else response->write(SimpleWeb::StatusCode::server_error_internal_server_error, "UDP probe failed");
     }
   }
 
@@ -7258,7 +7436,7 @@ launch_session->exact_target_hold.reset();
 #if OPENSSL_VERSION_MAJOR >= 3
         SSL_get1_peer_certificate(ssl)
 #else
-      SSL_get_peer_certificate(ssl)
+        SSL_get_peer_certificate(ssl)
 #endif
       };
 
@@ -7303,9 +7481,13 @@ launch_session->exact_target_hold.reset();
         }
 
         const auto result = tls_client_identities.authenticate_certificate(
-          req, x509_verify, cert_chain, client_root.named_devices, std::move(pending_peer));
+          req,
+          x509_verify,
+          cert_chain,
+          client_root.named_devices,
+          std::move(pending_peer)
+        );
         err_str = result.error;
-
       }
       if (err_str) {
         BOOST_LOG(warning) << "SSL Verification error :: "sv << err_str;
@@ -7353,7 +7535,8 @@ launch_session->exact_target_hold.reset();
 #endif
     auto run_blocking_nvhttp = [&blocking_route_pool, run_on_blocking_pool, mutation_admission
 #if defined(__linux__) && !defined(_WIN32)
-                                , linux_handoff
+                                ,
+                                linux_handoff
 #endif
     ](auto response, const char *operation, auto task, std::function<void(const dispatch::trace_event_t &)> trace_observer = {}) {
       auto submit = [&blocking_route_pool, run_on_blocking_pool](auto admitted) {
@@ -7366,7 +7549,7 @@ launch_session->exact_target_hold.reset();
         dispatch::run_handoff(*linux_handoff, submit, std::move(response), operation, std::move(task));
       }
 #else
-#ifdef _WIN32
+  #ifdef _WIN32
       const bool terminal_fenced = std::string_view(operation) == "launch" ||
                                    std::string_view(operation) == "resume" ||
                                    std::string_view(operation) == "cancel" ||
@@ -7379,7 +7562,7 @@ launch_session->exact_target_hold.reset();
         }
         return;
       }
-#endif
+  #endif
       if (trace_observer) {
         dispatch::run_blocking(*mutation_admission, submit, std::move(response), operation, std::move(task), std::move(trace_observer));
       } else {
@@ -7389,8 +7572,7 @@ launch_session->exact_target_hold.reset();
     };
 
 #if defined(__linux__) && !defined(_WIN32)
-    auto run_linux_start_nvhttp = [&blocking_route_pool, run_on_blocking_pool, linux_handoff](auto response, const char *operation, auto task,
-                                                                                           pending_peer_factory_t peer, std::function<void(const dispatch::trace_event_t &)> trace_observer) {
+    auto run_linux_start_nvhttp = [&blocking_route_pool, run_on_blocking_pool, linux_handoff](auto response, const char *operation, auto task, pending_peer_factory_t peer, std::function<void(const dispatch::trace_event_t &)> trace_observer) {
       auto submit = [&blocking_route_pool, run_on_blocking_pool](auto admitted) {
         run_on_blocking_pool(blocking_route_pool, std::move(admitted));
       };
@@ -7432,10 +7614,14 @@ launch_session->exact_target_hold.reset();
         });
       };
     https_server.resource["^/power-actions/v1$"]["GET"] = [run_discovery_nvhttp](auto response, auto request) {
-      run_discovery_nvhttp([response, request] { get_power_action_capabilities(response, request); });
+      run_discovery_nvhttp([response, request] {
+        get_power_action_capabilities(response, request);
+      });
     };
     https_server.resource["^/power-actions/v1/sleep$"]["POST"] = [run_blocking_nvhttp](auto response, auto request) {
-      run_blocking_nvhttp(response, "SleepAccepted", [response, request] { post_sleep(response, request); });
+      run_blocking_nvhttp(response, "SleepAccepted", [response, request] {
+        post_sleep(response, request);
+      });
     };
     https_server.resource["^/pair/?$"]["GET"] = pair<SunshineHTTPS>;
     https_server.resource["^/pair/?$"]["POST"] = pair<SunshineHTTPS>;
@@ -7449,7 +7635,8 @@ launch_session->exact_target_hold.reset();
     https_server.resource["^/appasset$"]["GET"] = appasset;
     https_server.resource["^/launch$"]["GET"] = [&host_audio, run_blocking_nvhttp
 #if defined(__linux__) && !defined(_WIN32)
-                                                 , run_linux_start_nvhttp
+                                                 ,
+                                                 run_linux_start_nvhttp
 #endif
     ](auto resp, auto req) {
       const auto trace_id = dispatch::next_trace_id();
@@ -7513,7 +7700,8 @@ launch_session->exact_target_hold.reset();
     };
     https_server.resource["^/resume$"]["GET"] = [&host_audio, run_blocking_nvhttp
 #if defined(__linux__) && !defined(_WIN32)
-                                                 , run_linux_start_nvhttp
+                                                 ,
+                                                 run_linux_start_nvhttp
 #endif
     ](auto resp, auto req) {
       const auto trace_id = dispatch::next_trace_id();
@@ -7565,8 +7753,11 @@ launch_session->exact_target_hold.reset();
     https_server.resource["^/actions/clipboard$"]["POST"] = setClipboard;
     https_server.resource["^/bitrate$"]["GET"] = [run_blocking_nvhttp](auto response, auto request) {
       bitrate_policy::run(
-        response, request,
-        [](const auto &req) { return get_verified_cert(req); },
+        response,
+        request,
+        [](const auto &req) {
+          return get_verified_cert(req);
+        },
         run_blocking_nvhttp,
         [](auto resp, auto req, const verified_client_t &client) {
           setBitrate(std::move(resp), std::move(req), client);
@@ -7623,7 +7814,9 @@ launch_session->exact_target_hold.reset();
     };
 #ifdef _WIN32
     platf::hotkey::start_end_stream_hotkey();
-    auto stop_hotkey = util::fail_guard([] { platf::hotkey::stop_end_stream_hotkey(); });
+    auto stop_hotkey = util::fail_guard([] {
+      platf::hotkey::stop_end_stream_hotkey();
+    });
 #endif
     std::thread ssl {accept_and_run, &https_server};
     std::thread tcp {accept_and_run, &http_server};
@@ -7691,7 +7884,9 @@ launch_session->exact_target_hold.reset();
     // Revocation takes effect even if terminal already owns runtime teardown.
     forget_tls_client_identities_for_uuid(uuid);
     host_stream_control::activity_guard_t activity;
-    if (!activity) return;
+    if (!activity) {
+      return;
+    }
     // The caller has already disabled or removed the live pairing record.
     // Cross the launch/resume gate before scanning sessions so any handler
     // that copied the old identity either fails its final live recheck or has
@@ -7708,7 +7903,6 @@ launch_session->exact_target_hold.reset();
 #endif
   }
 
-
   std::string request_otp(const std::string &passphrase, const std::string &deviceName) {
     if (passphrase.size() < 4) {
       return "";
@@ -7724,8 +7918,12 @@ launch_session->exact_target_hold.reset();
 
   bool erase_all_clients() {
     host_stream_control::activity_guard_t activity;
-    if (!activity) return false;
-    if (!config::sunshine.flags[config::flag::FRESH_STATE] && !authorization_state_ready.load(std::memory_order_acquire)) return false;
+    if (!activity) {
+      return false;
+    }
+    if (!config::sunshine.flags[config::flag::FRESH_STATE] && !authorization_state_ready.load(std::memory_order_acquire)) {
+      return false;
+    }
     std::vector<p_named_cert_t> clients;
     {
       std::lock_guard layout_lock(display_layout_mutex);
@@ -7742,7 +7940,9 @@ launch_session->exact_target_hold.reset();
       auto admission_barrier = acquire_stream_start_lifecycle_lock();
     }
     for (const auto &client : clients) {
-      if (!client) continue;
+      if (!client) {
+        continue;
+      }
       (void) rtsp_stream::disconnect_client_sessions(client->uuid);
       remote_session::notify_monitor_unpair(client->uuid);
       forget_remote_client(client->uuid);
@@ -7763,7 +7963,9 @@ launch_session->exact_target_hold.reset();
 
   bool find_and_stop_session(const std::string &uuid, bool graceful) {
     host_stream_control::activity_guard_t activity;
-    if (!activity) return false;
+    if (!activity) {
+      return false;
+    }
     auto session = rtsp_stream::find_session(uuid);
     if (session) {
       stop_session(*session, graceful);
@@ -7774,7 +7976,9 @@ launch_session->exact_target_hold.reset();
 
   bool disconnect_client(const std::string &uuid) {
     host_stream_control::activity_guard_t activity;
-    if (!activity) return false;
+    if (!activity) {
+      return false;
+    }
     // Capture the generation before stopping transport. The join path may
     // retain it for Resume, while a newer launch admitted after this point
     // must never be released by this disconnect request.
@@ -7889,7 +8093,9 @@ launch_session->exact_target_hold.reset();
     }
 
     const auto trimmed_name = boost::algorithm::trim_copy(name);
-    if (trimmed_name.size() > pairing_policy::max_paired_client_name_length) return false;
+    if (trimmed_name.size() > pairing_policy::max_paired_client_name_length) {
+      return false;
+    }
     if (is_placeholder_client_name(trimmed_name)) {
       BOOST_LOG(warning) << "Refusing to update paired client '" << uuid << "' to reserved name '" << trimmed_name << "'.";
       return false;
@@ -7908,7 +8114,6 @@ launch_session->exact_target_hold.reset();
     {
       std::lock_guard<std::mutex> lock(client_mutex);
       for (auto &named_cert : client_root.named_devices) {
-
         if (named_cert->uuid != uuid) {
           continue;
         }
@@ -7920,13 +8125,14 @@ launch_session->exact_target_hold.reset();
         named_cert->virtual_display_mode_override = trimmed_vd_mode;
         named_cert->virtual_display_layout_override = trimmed_vd_layout;
         named_cert->prefer_10bit_sdr = prefer_10bit_sdr;
-        if (requested_resolution_only) named_cert->requested_resolution_only = *requested_resolution_only;
+        if (requested_resolution_only) {
+          named_cert->requested_resolution_only = *requested_resolution_only;
+        }
         if (config_overrides) {
           named_cert->config_overrides = std::move(*config_overrides);
         }
         if (hdr_profile.has_value()) {
           named_cert->hdr_profile = boost::algorithm::trim_copy(*hdr_profile);
-
         }
         updated = true;
         break;
@@ -7941,7 +8147,9 @@ launch_session->exact_target_hold.reset();
 
   bool set_client_enabled(std::string_view uuid, bool enabled) {
     host_stream_control::activity_guard_t activity;
-    if (!activity) return false;
+    if (!activity) {
+      return false;
+    }
     bool updated = false;
     bool previously_enabled = false;
     bool persisted = false;
@@ -7986,18 +8194,26 @@ launch_session->exact_target_hold.reset();
 
   bool set_client_sleep_allowed(std::string_view uuid, bool allowed) {
     const bool fresh_state = config::sunshine.flags[config::flag::FRESH_STATE];
-    if (!fresh_state && !authorization_state_ready.load(std::memory_order_acquire)) return false;
-    if (!fresh_state) statefile::migrate_recent_state_keys();
+    if (!fresh_state && !authorization_state_ready.load(std::memory_order_acquire)) {
+      return false;
+    }
+    if (!fresh_state) {
+      statefile::migrate_recent_state_keys();
+    }
     std::lock_guard state_lock(statefile::state_mutex());
     std::lock_guard client_lock(client_mutex);
     for (auto &client : client_root.named_devices) {
-      if (client->uuid != uuid) continue;
+      if (client->uuid != uuid) {
+        continue;
+      }
       const bool previous = client->allow_sleep;
       client->allow_sleep = allowed;
       const bool saved = fresh_state || save_state_snapshot_locked(client_root);
       // A failed grant cannot expand authority. A failed revocation remains
       // denied in this process and is reported as an unsuccessful save.
-      if (!saved && allowed) client->allow_sleep = previous;
+      if (!saved && allowed) {
+        client->allow_sleep = previous;
+      }
       return saved;
     }
     return false;
@@ -8014,7 +8230,6 @@ launch_session->exact_target_hold.reset();
     {
       std::lock_guard<std::mutex> lock(client_mutex);
       for (auto &named_cert : client_root.named_devices) {
-
         if (named_cert->uuid != uuid) {
           continue;
         }
@@ -8029,7 +8244,6 @@ launch_session->exact_target_hold.reset();
       save_state();
     }
     return updated;
-
   }
 
   bool update_device_info(
@@ -8048,13 +8262,18 @@ launch_session->exact_target_hold.reset();
     const bool prefer_10bit_sdr
   ) {
     host_stream_control::activity_guard_t activity;
-    if (!activity) return false;
-    if (name.size() > pairing_policy::max_paired_client_name_length) return false;
+    if (!activity) {
+      return false;
+    }
+    if (name.size() > pairing_policy::max_paired_client_name_length) {
+      return false;
+    }
     const bool transient = config::sunshine.flags[config::flag::FRESH_STATE];
-    if (!transient) statefile::migrate_recent_state_keys();
+    if (!transient) {
+      statefile::migrate_recent_state_keys();
+    }
     bool persisted = false;
     std::optional<crypto::named_cert_t> previous;
-
 
     bool updated = false;
     {
@@ -8085,7 +8304,6 @@ launch_session->exact_target_hold.reset();
           }
           break;
         }
-
       }
     }
 
@@ -8094,7 +8312,9 @@ launch_session->exact_target_hold.reset();
       find_and_udpate_session_info(uuid, persisted ? name : previous->name, effective);
       // Cross admission and remove pending as well as established streams on
       // any authority reduction, including reductions that leave other bits.
-      if (!effective || (previous->perm & effective) != previous->perm) revoke_paired_client_access(uuid);
+      if (!effective || (previous->perm & effective) != previous->perm) {
+        revoke_paired_client_access(uuid);
+      }
     }
     return updated && persisted;
   }
@@ -8103,7 +8323,9 @@ launch_session->exact_target_hold.reset();
 
   bool unpair_client(const std::string_view uuid) {
     host_stream_control::activity_guard_t activity;
-    if (!activity) return false;
+    if (!activity) {
+      return false;
+    }
     if (!config::sunshine.flags[config::flag::FRESH_STATE] &&
         !authorization_state_ready.load(std::memory_order_acquire)) {
       BOOST_LOG(error) << "Refusing to remove pairing state because durable state is unavailable."sv;
@@ -8118,7 +8340,6 @@ launch_session->exact_target_hold.reset();
       std::unique_lock<std::mutex> lock(client_mutex);
       for (auto it = client_root.named_devices.begin(); it != client_root.named_devices.end();) {
         if ((*it)->uuid == uuid) {
-
           it = client_root.named_devices.erase(it);
           removed = true;
         } else {
@@ -8136,7 +8357,9 @@ launch_session->exact_target_hold.reset();
         layout = remote_display_topology::remove_client_from_layout(layout, std::string {uuid});
         client_root.remote_display_layout_json = layout.dump();
         cert_chain.clear();
-        for (auto &client : client_root.named_devices) cert_chain.add(client);
+        for (auto &client : client_root.named_devices) {
+          cert_chain.add(client);
+        }
         lock.unlock();
         remote_display_topology::instance().set_layout(std::move(layout));
       }

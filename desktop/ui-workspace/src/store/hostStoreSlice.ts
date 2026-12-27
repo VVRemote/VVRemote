@@ -2,15 +2,7 @@ import type { StateCreator } from 'zustand';
 import { sharedRefresh } from './refresh';
 import { tr } from '@/i18n';
 import { VSP_PERM_ALL_DEFAULT } from '@/generated/vspConstants';
-import {
-  type ArmedPairingTicket,
-  type AutostartStatus,
-  type HostAudioDriverInstallResult,
-  type HostPinSubmitResult,
-  invokeDesktopCommand,
-  normalizeControllerPin,
-  validateEasyTierUrisLocal,
-} from '@/lib/tauriBridge';
+import { type ArmedPairingTicket, type AutostartStatus, type HostAudioDriverInstallResult, type HostPinSubmitResult, invokeDesktopCommand, normalizeControllerPin, validateEasyTierUrisLocal } from '@/lib/tauriBridge';
 import type { WorkbenchStore } from '@/store/workbenchTypes';
 
 export type HostActionsSlice = Pick<
@@ -37,12 +29,7 @@ export type HostActionsSlice = Pick<
   | 'recoverVirtualDisplay'
 >;
 
-export const createHostActionsSlice: StateCreator<
-  WorkbenchStore,
-  [],
-  [],
-  HostActionsSlice
-> = (set, get) => ({
+export const createHostActionsSlice: StateCreator<WorkbenchStore, [], [], HostActionsSlice> = (set, get) => ({
   ensureLocalHostDaemon: sharedRefresh(async () => {
     const res = await invokeDesktopCommand<{ online: boolean }>('ensure_local_host_daemon');
     await get().bootstrap('changed');
@@ -55,19 +42,13 @@ export const createHostActionsSlice: StateCreator<
   },
 
   installHostVirtualAudioDriver: async (confirmed) => {
-    const res = await invokeDesktopCommand<HostAudioDriverInstallResult>(
-      'install_host_virtual_audio_driver',
-      { confirmed },
-    );
+    const res = await invokeDesktopCommand<HostAudioDriverInstallResult>('install_host_virtual_audio_driver', { confirmed });
     if (res.status) set({ hostAudioDriver: res.status });
     return res;
   },
 
   captureLocalHostPreview: sharedRefresh(async () => {
-    const res = await invokeDesktopCommand<{ ok: boolean; data_uri?: string }>(
-      'host_capture_preview',
-      { maxWidth: 360, max_width: 360, maxHeight: 202, max_height: 202 },
-    );
+    const res = await invokeDesktopCommand<{ ok: boolean; data_uri?: string }>('host_capture_preview', { maxWidth: 360, max_width: 360, maxHeight: 202, max_height: 202 });
     const uri = res.ok && res.data_uri ? res.data_uri : null;
     if (uri) set({ localPreviewDataUri: uri });
     return uri;
@@ -81,8 +62,7 @@ export const createHostActionsSlice: StateCreator<
   stageConfigField: (key, value) =>
     set((s) => ({
       dirtyConfigPatch: { ...s.dirtyConfigPatch, [key]: value },
-      uriReport:
-        key === 'easytier_peers' ? validateEasyTierUrisLocal(String(value ?? '')) : s.uriReport,
+      uriReport: key === 'easytier_peers' ? validateEasyTierUrisLocal(String(value ?? '')) : s.uriReport,
     })),
 
   resetDirtyConfig: () =>
@@ -110,8 +90,7 @@ export const createHostActionsSlice: StateCreator<
     set((s) => {
       const remainingDirty = { ...s.dirtyConfigPatch };
       for (const k of Object.keys(patch)) delete remainingDirty[k];
-      const peersSource =
-        'easytier_peers' in remainingDirty ? remainingDirty.easytier_peers : updated.easytier_peers;
+      const peersSource = 'easytier_peers' in remainingDirty ? remainingDirty.easytier_peers : updated.easytier_peers;
       return {
         hostConfig: updated,
         dirtyConfigPatch: remainingDirty,
@@ -130,14 +109,15 @@ export const createHostActionsSlice: StateCreator<
     const port = st.hostStatus?.quic_bound_port || 47999;
     // On Windows the host resolves its current interface when arming a
     // ticket. A cached diagnostics address may predate a network change.
-    const lanIp = st.hostStatus?.os_family === 'windows' ? '' : st.hostDiagnostics?.lan_ip ?? '';
-    const hostHint =
-      lanIp && lanIp !== '127.0.0.1'
-        ? `${lanIp}:${port}`
-        : st.hostStatus?.mapped_wan_endpoint || '';
+    const lanIp = st.hostStatus?.os_family === 'windows' ? '' : (st.hostDiagnostics?.lan_ip ?? '');
+    const hostHint = lanIp && lanIp !== '127.0.0.1' ? `${lanIp}:${port}` : st.hostStatus?.mapped_wan_endpoint || '';
     try {
       const ticket = await invokeDesktopCommand<ArmedPairingTicket>('host_arm_pairing', {
-        highEntropyQr, high_entropy_qr: highEntropyQr, hostHint, host_hint: hostHint, deviceName,
+        highEntropyQr,
+        high_entropy_qr: highEntropyQr,
+        hostHint,
+        host_hint: hostHint,
+        deviceName,
       });
       if (!ticket.enrollment_uri || !ticket.ttl_seconds) {
         set({ invitationResult: 'error' });
@@ -156,10 +136,7 @@ export const createHostActionsSlice: StateCreator<
     if (cleaned?.length !== 6) {
       return { ok: false, error: tr('errors.pin') };
     }
-    const res = await invokeDesktopCommand<HostPinSubmitResult>(
-      'host_submit_controller_pin',
-      { pin: cleaned, deviceName: get().pairingDeviceName.trim() },
-    );
+    const res = await invokeDesktopCommand<HostPinSubmitResult>('host_submit_controller_pin', { pin: cleaned, deviceName: get().pairingDeviceName.trim() });
     if (res.ok) void get().pollHostRuntimeState('changed');
     return res;
   },
@@ -169,16 +146,19 @@ export const createHostActionsSlice: StateCreator<
     if (!deviceName || deviceName.length > 64) return false;
     try {
       const response = await invokeDesktopCommand<{ ok: boolean }>('host_rename_client', {
-        ed25519PubkeyHex: ed25519Hex, ed25519_pubkey_hex: ed25519Hex, deviceName,
+        ed25519PubkeyHex: ed25519Hex,
+        ed25519_pubkey_hex: ed25519Hex,
+        deviceName,
       });
       if (!response.ok) return false;
       set((s) => ({
-        pairedClients: s.pairedClients.map(c =>
-          c.ed25519_pubkey_hex === ed25519Hex ? { ...c, display_name: deviceName } : c),
+        pairedClients: s.pairedClients.map((c) => (c.ed25519_pubkey_hex === ed25519Hex ? { ...c, display_name: deviceName } : c)),
       }));
       void get().pollHostRuntimeState('changed');
       return true;
-    } catch { return false; }
+    } catch {
+      return false;
+    }
   },
 
   updateClientPermissions: async (ed25519Hex, rawMask) => {
@@ -190,9 +170,7 @@ export const createHostActionsSlice: StateCreator<
       permissions_mask: mask,
     });
     set((s) => ({
-      pairedClients: s.pairedClients.map((c) =>
-        c.ed25519_pubkey_hex === ed25519Hex ? { ...c, permissions_mask: mask } : c,
-      ),
+      pairedClients: s.pairedClients.map((c) => (c.ed25519_pubkey_hex === ed25519Hex ? { ...c, permissions_mask: mask } : c)),
     }));
   },
 
@@ -218,9 +196,7 @@ export const createHostActionsSlice: StateCreator<
 
   togglePrivacyCurtain: async (enabled) => {
     await invokeDesktopCommand('host_set_privacy_curtain', { enabled });
-    set((s) =>
-      s.hostStatus ? { hostStatus: { ...s.hostStatus, privacy_curtain_active: enabled } } : {},
-    );
+    set((s) => (s.hostStatus ? { hostStatus: { ...s.hostStatus, privacy_curtain_active: enabled } } : {}));
   },
 
   saveHostApp: async (entry) => {

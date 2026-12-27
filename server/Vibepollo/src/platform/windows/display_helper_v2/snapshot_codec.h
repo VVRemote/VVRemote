@@ -79,7 +79,8 @@ namespace display_helper::v2::codec {
     Snapshot snap,
     const EnumeratedDeviceList &devices,
     const std::vector<std::string> &exclusions,
-    std::string &reject_reason);
+    std::string &reject_reason
+  );
 
   /**
    * @brief Load-side filtering: reject snapshots referencing active virtual displays
@@ -94,6 +95,7 @@ namespace display_helper::v2::codec {
     ParsedSnapshot loaded,
     const EnumeratedDeviceList &devices,
     const std::vector<std::string> &exclusions,
-    const std::string &source_label);
+    const std::string &source_label
+  );
 
 }  // namespace display_helper::v2::codec

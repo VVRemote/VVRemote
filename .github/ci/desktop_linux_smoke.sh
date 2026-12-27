@@ -15,10 +15,10 @@ home="$(mktemp -d)"
 export HOME="$home" XDG_CONFIG_HOME="$home/.config" XDG_CACHE_HOME="$home/.cache" XDG_DATA_HOME="$home/.local/share"
 export XDG_RUNTIME_DIR="$home/run"
 mkdir -m 700 "$XDG_RUNTIME_DIR"
-xvfb-run -a dbus-run-session -- bash -eu -c '
+xvfb-run -a dbus-run-session -- bash -eu <<'EOF'
   vv-remote > "$HOME/start.log" 2>&1 &
   pid=$!
-  for i in {1..60}; do
+  for _ in {1..60}; do
     if ! kill -0 "$pid" 2>/dev/null; then break; fi
     if xdotool search --onlyvisible --pid "$pid" --name ".+" >/dev/null 2>&1; then
       echo "Installed workbench opened a window"
@@ -30,4 +30,4 @@ xvfb-run -a dbus-run-session -- bash -eu -c '
   done
   tail -30 "$HOME/start.log"
   exit 1
-'
+EOF

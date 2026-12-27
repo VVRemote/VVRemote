@@ -8,6 +8,7 @@ and manual-host modes without outer 3s double-sleep) must all preserve handle
 and exclusive-log invariants.
 Usage: python tools/tests/test_service_shutdown.py [path/to/sunshinesvc.cpp]
 """
+
 import os
 from pathlib import Path
 import subprocess
@@ -42,9 +43,9 @@ assert "NotifyWatchdogHostSpawned(" in source and "EvaluateWatchdogOnHostExit(" 
 start = source.find("void ReportServiceStopped(")
 if start < 0:
     start = source.index("VOID WINAPI ServiceMain(")
-production = source[start:source.index("// This will run in a child process")]
+production = source[start : source.index("// This will run in a child process")]
 
-fakes = r'''
+fakes = r"""
 #include <cassert>
 #include <cstdint>
 #include <iostream>
@@ -190,8 +191,8 @@ bool TerminateProcess(HANDLE, DWORD) {
 }
 bool GetExitCodeProcess(HANDLE, DWORD *code) { *code=0; return true; }
 bool SetEvent(HANDLE) { stopping=true; return true; }
-'''
-main = r'''
+"""
+main = r"""
 int main(int, char **argv) {
  scenario=std::stoi(argv[1]);
  bool failed=false;
@@ -216,12 +217,15 @@ int main(int, char **argv) {
  if (scenario==12 || scenario==13) assert(agent_respawn_calls==1 && !killed);
  std::cout << "scenario " << scenario << " passed\n";
 }
-'''
+"""
 with tempfile.TemporaryDirectory(prefix="vp_test_svc_shutdown_") as tmp:
     cpp = Path(tmp) / "lifecycle.cpp"
     exe = Path(tmp) / "lifecycle"
     cpp.write_text(fakes + production + main)
-    subprocess.run([os.environ.get("CXX", "c++"), "-std=c++23", "-O2", "-Wall", "-Wextra", "-Werror", str(cpp), "-o", str(exe)], check=True)
+    subprocess.run(
+        [os.environ.get("CXX", "c++"), "-std=c++23", "-O2", "-Wall", "-Wextra", "-Werror", str(cpp), "-o", str(exe)],
+        check=True,
+    )
     results = [subprocess.run([str(exe), str(i)]).returncode for i in range(1, 14)]
     if any(results):
         sys.exit(1)

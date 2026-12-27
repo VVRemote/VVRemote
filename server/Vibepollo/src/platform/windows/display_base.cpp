@@ -15,8 +15,8 @@
 #include <utility>
 
 // platform includes
-#include <winsock2.h>
 #include <initguid.h>
+#include <winsock2.h>
 
 // lib includes
 #include <boost/algorithm/string/join.hpp>
@@ -26,7 +26,7 @@
 typedef long NTSTATUS;
 
 // Definition from the WDK's d3dkmthk.h
-typedef enum _D3DKMT_GPU_PREFERENCE_QUERY_STATE : DWORD {
+typedef enum _D3DKMT_GPU_PREFERENCE_QUERY_STATE: DWORD {
   D3DKMT_GPU_PREFERENCE_STATE_UNINITIALIZED,  ///< The GPU preference isn't initialized.
   D3DKMT_GPU_PREFERENCE_STATE_HIGH_PERFORMANCE,  ///< The highest performing GPU is preferred.
   D3DKMT_GPU_PREFERENCE_STATE_MINIMUM_POWER,  ///< The minimum-powered GPU is preferred.
@@ -37,15 +37,15 @@ typedef enum _D3DKMT_GPU_PREFERENCE_QUERY_STATE : DWORD {
 
 #include "display.h"
 #include "display_output_monitor.h"
-#include "src/platform/windows/ipc/display_settings_client.h"
 #include "game_activity.h"
 #include "misc.h"
 #include "src/config.h"
 #include "src/display_device.h"
 #include "src/logging.h"
 #include "src/platform/common.h"
+#include "src/platform/windows/ipc/display_settings_client.h"
 #if defined(SUNSHINE_ENABLE_FRAME_PUSH_CAPTURE) && SUNSHINE_ENABLE_FRAME_PUSH_CAPTURE
-#include "src/platform/windows/display_frame_push.h"
+  #include "src/platform/windows/display_frame_push.h"
 #endif
 #include "src/platform/windows/frame_push_capture_policy.h"
 #include "src/platform/windows/virtual_display.h"
@@ -402,7 +402,9 @@ namespace platf::dxgi {
 
   capture_e display_base_t::capture(const push_captured_image_cb_t &push_captured_image_cb, const pull_free_image_cb_t &pull_free_image_cb, bool *cursor) {
     auto invalidate_geometry_on_exit = util::fail_guard([this] {
-      if (output_monitor) output_monitor->terminate_input_geometry();
+      if (output_monitor) {
+        output_monitor->terminate_input_geometry();
+      }
     });
     auto adjust_client_frame_rate = [&]() -> DXGI_RATIONAL {
       // Use exactly the requested rate if the client sent an X100 value
@@ -463,10 +465,10 @@ namespace platf::dxgi {
     // config::video.wgc_pacing_smoothing; the diagnostics below run regardless so the path-a/path-b
     // bust mix and the re-anchor phase error can be measured with smoothing on *and* off.
     std::optional<std::chrono::steady_clock::time_point> last_pacing_slot;
-    uint64_t pacing_bust_woke_late = 0;      // path (a): woke past the slot deadline
+    uint64_t pacing_bust_woke_late = 0;  // path (a): woke past the slot deadline
     uint64_t pacing_bust_snapshot_miss = 0;  // path (b): zero-timeout snapshot found no fresh frame
-    uint64_t pacing_phase_preserved = 0;     // re-anchor snapped back onto the prior grid
-    uint64_t pacing_phase_reanchored = 0;    // re-anchor fell back to the raw arrival phase
+    uint64_t pacing_phase_preserved = 0;  // re-anchor snapped back onto the prior grid
+    uint64_t pacing_phase_reanchored = 0;  // re-anchor fell back to the raw arrival phase
     auto pacing_diag_last_log = std::chrono::steady_clock::now();
     logging::min_max_avg_periodic_logger<double> pacing_phase_error_logger(debug, "WGC pacing re-anchor phase error", "ms");
 
@@ -665,7 +667,9 @@ namespace platf::dxgi {
   display_base_t::~display_base_t() = default;
 
   void display_base_t::prepare_for_reinit() {
-    if (output_monitor) output_monitor->terminate_input_geometry();
+    if (output_monitor) {
+      output_monitor->terminate_input_geometry();
+    }
     release_snapshot();
 
     if (device_ctx) {
@@ -852,7 +856,8 @@ namespace platf::dxgi {
       if (adapter_luid_override &&
           !platf::adapter_luid_equal(
             *adapter_luid_override,
-            *configured_adapter->luid)) {
+            *configured_adapter->luid
+          )) {
         BOOST_LOG(warning)
           << "Ignoring stale WGC adapter handoff because configured persistent PnP identity '"
           << configured_adapter->pnp_id
@@ -1186,7 +1191,9 @@ namespace platf::dxgi {
     status = output->QueryInterface(IID_IDXGIOutput6, (void **) &output6);
     if (SUCCEEDED(status)) {
       DXGI_OUTPUT_DESC1 desc1 {};
-      if (FAILED(output6->GetDesc1(&desc1))) return -1;
+      if (FAILED(output6->GetDesc1(&desc1))) {
+        return -1;
+      }
       captured_color_desc = desc1;
       captured_hdr_state_valid = true;
       captured_hdr_state = desc1.ColorSpace == DXGI_COLOR_SPACE_RGB_FULL_G2084_NONE_P2020;
@@ -1209,9 +1216,7 @@ namespace platf::dxgi {
       return -1;
     }
 
-    output_monitor = std::make_unique<display_output_monitor_t>(captured_adapter_luid, captured_output_desc,
-      captured_hdr_state_valid, captured_hdr_state, offset_x, offset_y, env_width, env_height,
-      preserve_capture_for_input_geometry);
+    output_monitor = std::make_unique<display_output_monitor_t>(captured_adapter_luid, captured_output_desc, captured_hdr_state_valid, captured_hdr_state, offset_x, offset_y, env_width, env_height, preserve_capture_for_input_geometry);
 
     return 0;
   }
@@ -1229,7 +1234,9 @@ namespace platf::dxgi {
 
   bool display_base_t::get_hdr_metadata(SS_HDR_METADATA &metadata) {
     std::memset(&metadata, 0, sizeof(metadata));
-    if (!captured_hdr_state_valid || !captured_hdr_state) return false;
+    if (!captured_hdr_state_valid || !captured_hdr_state) {
+      return false;
+    }
     auto desc1 = captured_color_desc;
 
     // The primaries reported here seem to correspond to scRGB (Rec. 709)
@@ -1586,32 +1593,54 @@ namespace platf {
   }
 
   std::optional<bool> dxgi::capture_output_hdr_state(const std::string &output_name) {
-    if (output_name.empty()) return std::nullopt;
+    if (output_name.empty()) {
+      return std::nullopt;
+    }
     syncThreadDesktop();
     dxgi::factory1_t factory;
-    if (FAILED(CreateDXGIFactory1(IID_IDXGIFactory1, (void **) &factory)) || !factory) return std::nullopt;
+    if (FAILED(CreateDXGIFactory1(IID_IDXGIFactory1, (void **) &factory)) || !factory) {
+      return std::nullopt;
+    }
     std::optional<bool> observed;
     for (UINT a = 0;; ++a) {
       dxgi::adapter_t::pointer adapter_ptr = nullptr;
       const HRESULT adapter_result = factory->EnumAdapters1(a, &adapter_ptr);
-      if (adapter_result == DXGI_ERROR_NOT_FOUND) break;
-      if (FAILED(adapter_result) || !adapter_ptr) return std::nullopt;
+      if (adapter_result == DXGI_ERROR_NOT_FOUND) {
+        break;
+      }
+      if (FAILED(adapter_result) || !adapter_ptr) {
+        return std::nullopt;
+      }
       dxgi::adapter_t adapter {adapter_ptr};
       for (UINT o = 0;; ++o) {
         dxgi::output_t::pointer output_ptr = nullptr;
         const HRESULT output_result = adapter->EnumOutputs(o, &output_ptr);
-        if (output_result == DXGI_ERROR_NOT_FOUND) break;
-        if (FAILED(output_result) || !output_ptr) return std::nullopt;
+        if (output_result == DXGI_ERROR_NOT_FOUND) {
+          break;
+        }
+        if (FAILED(output_result) || !output_ptr) {
+          return std::nullopt;
+        }
         dxgi::output_t output {output_ptr};
         DXGI_OUTPUT_DESC desc {};
-        if (FAILED(output->GetDesc(&desc))) return std::nullopt;
-        if (!desc.AttachedToDesktop || !boost::iequals(utf_utils::to_utf8(desc.DeviceName), output_name)) continue;
-        if (observed) return std::nullopt;
+        if (FAILED(output->GetDesc(&desc))) {
+          return std::nullopt;
+        }
+        if (!desc.AttachedToDesktop || !boost::iequals(utf_utils::to_utf8(desc.DeviceName), output_name)) {
+          continue;
+        }
+        if (observed) {
+          return std::nullopt;
+        }
         dxgi::output6_t::pointer output6_ptr = nullptr;
-        if (FAILED(output->QueryInterface(IID_IDXGIOutput6, (void **) &output6_ptr)) || !output6_ptr) return std::nullopt;
+        if (FAILED(output->QueryInterface(IID_IDXGIOutput6, (void **) &output6_ptr)) || !output6_ptr) {
+          return std::nullopt;
+        }
         dxgi::output6_t output6 {output6_ptr};
         DXGI_OUTPUT_DESC1 color {};
-        if (FAILED(output6->GetDesc1(&color))) return std::nullopt;
+        if (FAILED(output6->GetDesc1(&color))) {
+          return std::nullopt;
+        }
         observed = color.ColorSpace == DXGI_COLOR_SPACE_RGB_FULL_G2084_NONE_P2020;
       }
     }

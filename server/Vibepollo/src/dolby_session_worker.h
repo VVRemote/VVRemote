@@ -15,8 +15,7 @@ namespace audio::dolby {
    * Production supplies the FFmpeg encoder; tests supply a deterministic fake.
    * The shared packet queue is deliberately only reachable through publish.
    */
-  template<typename Samples, typename Encoder, typename Initialize, typename Encode,
-           typename MakePacket, typename Publish>
+  template<typename Samples, typename Encoder, typename Initialize, typename Encode, typename MakePacket, typename Publish>
   bool run_encoder_worker(
     Samples &samples,
     Encoder &encoder,

@@ -2,20 +2,19 @@
 // D3D11 while the caller holds its keyed mutex; only conversion moves queues.
 #include "pyrowave_d3d12_conversion.h"
 
+#include <atomic>
+#include <cstdio>
 #include <d3d11_4.h>
 #include <d3d12.h>
 #include <d3dcompiler.h>
 #include <dxgi1_2.h>
-#include <wrl/client.h>
-
-#include <atomic>
-#include <cstdio>
 #include <limits>
 #include <map>
 #include <mutex>
 #include <new>
 #include <utility>
 #include <vector>
+#include <wrl/client.h>
 
 using Microsoft::WRL::ComPtr;
 
@@ -23,6 +22,7 @@ namespace pyrowave::d3d11 {
   namespace {
     struct handle_t {
       HANDLE value = nullptr;
+
       ~handle_t() {
         if (value) {
           CloseHandle(value);
@@ -102,6 +102,7 @@ namespace pyrowave::d3d11 {
     // consistency unknown. This is a terminal full-LUID quarantine state.
     std::atomic<bool> acquire_abandoned {false};
     bool capture_staged = false;
+
     struct luid_state_t {
       LUID luid {};
       std::mutex frame_mutex;
@@ -109,6 +110,7 @@ namespace pyrowave::d3d11 {
       std::atomic<bool> blocked {false};
       luid_state_t *next = nullptr;
     };
+
     luid_state_t *adapter_state = nullptr;
     std::unique_lock<std::mutex> frame_lock;
     HRESULT failure_status = S_OK;
@@ -150,19 +152,29 @@ namespace pyrowave::d3d11 {
     }
 
     bool producer_finished() const {
-      if (producer_unknown) return false;
-      if (!producer_pending) return true;
+      if (producer_unknown) {
+        return false;
+      }
+      if (!producer_pending) {
+        return true;
+      }
       const auto done = producer11->GetCompletedValue();
       // No device-removal shortcut discharges the D3D11 copy obligation.
       return done != std::numeric_limits<std::uint64_t>::max() && done >= producer_value;
     }
 
     bool consumer_finished() const {
-      if (!pending) return true;
+      if (!pending) {
+        return true;
+      }
       // Device removal may stand in for a known queue tail, but it cannot
       // discharge work whose completion is still explicitly unknown.
-      if (unknown_completion) return false;
-      if (device && FAILED(device->GetDeviceRemovedReason())) return true;
+      if (unknown_completion) {
+        return false;
+      }
+      if (device && FAILED(device->GetDeviceRemovedReason())) {
+        return true;
+      }
       auto *fence = retired ? retirement.Get() : output.Get();
       const auto done = fence->GetCompletedValue();
       return done != std::numeric_limits<std::uint64_t>::max() && done >= pending_value;
@@ -178,9 +190,13 @@ namespace pyrowave::d3d11 {
     bool release_source() noexcept {
       // WAIT_ABANDONED is not a successful acquisition. Do not call
       // ReleaseSync and do not drop any staged source owner or interface.
-      if (acquire_abandoned.load(std::memory_order_acquire)) return false;
+      if (acquire_abandoned.load(std::memory_order_acquire)) {
+        return false;
+      }
       if (release_unknown.load(std::memory_order_acquire)) {
-        if (frame_lock.owns_lock()) frame_lock.unlock();
+        if (frame_lock.owns_lock()) {
+          frame_lock.unlock();
+        }
         return false;
       }
       const HRESULT status = capture_guard.release();
@@ -192,7 +208,9 @@ namespace pyrowave::d3d11 {
           adapter_state->poisoned.store(true, std::memory_order_release);
           adapter_state->blocked.store(true, std::memory_order_release);
         }
-        if (frame_lock.owns_lock()) frame_lock.unlock();
+        if (frame_lock.owns_lock()) {
+          frame_lock.unlock();
+        }
         return false;  // Never retry an ambiguous release or drop its owners.
       }
       capture_guard.reset();
@@ -204,7 +222,9 @@ namespace pyrowave::d3d11 {
       capture_owner.reset();
       producer_pending = false;
       capture_staged = false;
-      if (frame_lock.owns_lock()) frame_lock.unlock();
+      if (frame_lock.owns_lock()) {
+        frame_lock.unlock();
+      }
       return true;
     }
 
@@ -246,8 +266,11 @@ namespace pyrowave::d3d11 {
         std::unique_lock operation(generation->adapter_state->frame_mutex, std::try_to_lock);
         if (operation.owns_lock()) {
           generation->frame_lock = std::move(operation);
-          if (generation->finished()) released = generation->release_source();
-          else generation->frame_lock.unlock();
+          if (generation->finished()) {
+            released = generation->release_source();
+          } else {
+            generation->frame_lock.unlock();
+          }
         }
         {
           std::lock_guard guard(state.mutex);
@@ -269,7 +292,9 @@ namespace pyrowave::d3d11 {
         }
         // Native releases and image deleters may reenter registration. The
         // still-linked collecting node keeps same-LUID reuse blocked meanwhile.
-        if (released) delete generation;
+        if (released) {
+          delete generation;
+        }
       }
     }
 
@@ -278,18 +303,26 @@ namespace pyrowave::d3d11 {
       auto &state = retained();
       std::lock_guard guard(state.mutex);
       adapter_state = state.adapters;
-      while (adapter_state && !same_luid(adapter_state->luid, luid)) adapter_state = adapter_state->next;
+      while (adapter_state && !same_luid(adapter_state->luid, luid)) {
+        adapter_state = adapter_state->next;
+      }
       if (!adapter_state) {
         adapter_state = new (std::nothrow) luid_state_t;
-        if (!adapter_state) return false;
+        if (!adapter_state) {
+          return false;
+        }
         adapter_state->luid = luid;
         adapter_state->next = state.adapters;
         state.adapters = adapter_state;  // Process-lifetime poison/gate state.
       }
-      if (adapter_state->poisoned.load(std::memory_order_acquire) || adapter_state->blocked.load(std::memory_order_acquire)) return false;
+      if (adapter_state->poisoned.load(std::memory_order_acquire) || adapter_state->blocked.load(std::memory_order_acquire)) {
+        return false;
+      }
       for (auto *owner = state.generations; owner; owner = owner->registry_next) {
         if (same_luid(owner->luid, luid) &&
-            (owner->release_unknown.load(std::memory_order_acquire) || owner->quarantined)) return false;
+            (owner->release_unknown.load(std::memory_order_acquire) || owner->quarantined)) {
+          return false;
+        }
       }
       registry_next = state.generations;
       state.generations = this;
@@ -299,21 +332,31 @@ namespace pyrowave::d3d11 {
 
     bool admit_conversion() {
       if (!adapter_state || adapter_state->poisoned.load(std::memory_order_acquire) ||
-          adapter_state->blocked.load(std::memory_order_acquire)) return false;
+          adapter_state->blocked.load(std::memory_order_acquire)) {
+        return false;
+      }
       std::unique_lock operation(adapter_state->frame_mutex, std::try_to_lock);
-      if (!operation.owns_lock()) return false;
+      if (!operation.owns_lock()) {
+        return false;
+      }
       auto &state = retained();
       std::lock_guard guard(state.mutex);
       for (auto *owner = state.generations; owner; owner = owner->registry_next) {
-        if (owner == this || !same_luid(owner->luid, luid)) continue;
-        if (owner->release_unknown.load(std::memory_order_acquire) || owner->quarantined || owner->conversion_admitted) return false;
+        if (owner == this || !same_luid(owner->luid, luid)) {
+          continue;
+        }
+        if (owner->release_unknown.load(std::memory_order_acquire) || owner->quarantined || owner->conversion_admitted) {
+          return false;
+        }
       }
       conversion_admitted = true;
       return true;
     }
 
     void release_conversion_admission() noexcept {
-      if (!registered) return;
+      if (!registered) {
+        return;
+      }
       auto &state = retained();
       std::lock_guard guard(state.mutex);
       conversion_admitted = false;
@@ -322,7 +365,9 @@ namespace pyrowave::d3d11 {
     // Post-copy failure recording has no strings, formatting, allocation or log
     // callbacks. Native method effects/exceptions remain native qualification.
     bool submitted_check(HRESULT status, const char *operation) noexcept {
-      if (SUCCEEDED(status)) return true;
+      if (SUCCEEDED(status)) {
+        return true;
+      }
       failure_status = status;
       failure_operation = operation;
       return false;
@@ -343,11 +388,15 @@ namespace pyrowave::d3d11 {
       if ((source.lease != source_lease_e::async_capture_pool && source.lease != source_lease_e::keyed_standalone) ||
           !source.capture_owner || !source.capture_texture || !source.capture_mutex ||
           !source.mutex || pin.pinned() != source.mutex ||
-          !same_identity(source.capture_texture, source.capture_mutex)) return false;
+          !same_identity(source.capture_texture, source.capture_mutex)) {
+        return false;
+      }
       ComPtr<ID3D11Resource> resource;
       ComPtr<ID3D11Texture2D> texture;
       source.srv->GetResource(&resource);
-      if (!resource || FAILED(resource.As(&texture)) || !same_identity(texture.Get(), source.mutex)) return false;
+      if (!resource || FAILED(resource.As(&texture)) || !same_identity(texture.Get(), source.mutex)) {
+        return false;
+      }
       capture_owner = source.capture_owner;  // Existing control block, no new wrapper.
       capture_texture = source.capture_texture;
       capture_mutex = source.capture_mutex;
@@ -478,7 +527,7 @@ namespace pyrowave::d3d11 {
       std::vector<D3D_SHADER_MACRO> macros;
       switch (transfer) {
         case transfer_e::truehdr_pq:
-          return nullptr; // NGX uses the D3D11 private-snapshot conversion path.
+          return nullptr;  // NGX uses the D3D11 private-snapshot conversion path.
         case transfer_e::pq:
           macros.push_back({"PQ", "1"});
           break;
@@ -613,22 +662,32 @@ namespace pyrowave::d3d11 {
       // before AcquireSync. Mark unknown before the void asynchronous copy.
       producer_pending = true;
       producer_unknown = true;
-      if (source.srv) context11->CopyResource(bridge11.Get(), opened_source.Get());
+      if (source.srv) {
+        context11->CopyResource(bridge11.Get(), opened_source.Get());
+      }
       const auto ticket = ++producer_value;
       const HRESULT producer_status = context11->Signal(producer11.Get(), ticket);
-      if (!submitted_check(producer_status, "signal source snapshot")) return result_e::failed;
+      if (!submitted_check(producer_status, "signal source snapshot")) {
+        return result_e::failed;
+      }
       producer_unknown = false;  // Accepted covering ticket, not observed completion.
       context11->Flush();
       // A failed Wait may have queue effects. Consumer obligations are separate.
       pending = true;
       unknown_completion = true;
-      if (!submitted_check(queue->Wait(producer.Get(), ticket), "wait for source snapshot")) return result_e::failed;
+      if (!submitted_check(queue->Wait(producer.Get(), ticket), "wait for source snapshot")) {
+        return result_e::failed;
+      }
       ID3D12CommandList *commands[] = {list.Get()};
       queue->ExecuteCommandLists(1, commands);
-      if (!submitted_check(queue->Signal(output.Get(), value), "signal converted planes")) return result_e::failed;
+      if (!submitted_check(queue->Signal(output.Get(), value), "signal converted planes")) {
+        return result_e::failed;
+      }
       pending_value = value;
       unknown_completion = false;
-      if (!submitted_check(output->SetEventOnCompletion(value, event.value), "arm conversion wait")) return result_e::failed;
+      if (!submitted_check(output->SetEventOnCompletion(value, event.value), "arm conversion wait")) {
+        return result_e::failed;
+      }
       const DWORD waited = WaitForSingleObject(event.value, 2000);
       if (waited != WAIT_OBJECT_0 || FAILED(device->GetDeviceRemovedReason()) ||
           output->GetCompletedValue() == std::numeric_limits<std::uint64_t>::max() || !finished()) {
@@ -636,7 +695,9 @@ namespace pyrowave::d3d11 {
         failure_operation = "conversion completion not proven";
         return result_e::failed;
       }
-      if (!release_source()) return result_e::failed;
+      if (!release_source()) {
+        return result_e::failed;
+      }
       pending = false;
       return result_e::ok;
     }
@@ -645,7 +706,9 @@ namespace pyrowave::d3d11 {
   d3d12_conversion_t::d3d12_conversion_t() = default;
 
   d3d12_conversion_t::~d3d12_conversion_t() {
-    if (!impl) return;
+    if (!impl) {
+      return;
+    }
     if (!impl->acquire_abandoned.load(std::memory_order_acquire) && impl->queue && !impl->consumer_finished()) {
       // This tail covers only the consumer queue, never an unknown D3D11 copy.
       impl->retired = true;
@@ -653,7 +716,9 @@ namespace pyrowave::d3d11 {
       impl->pending_value = 1;
     }
     bool safe_to_destroy = impl->finished();
-    if (safe_to_destroy) safe_to_destroy = impl->release_source();
+    if (safe_to_destroy) {
+      safe_to_destroy = impl->release_source();
+    }
     if (!safe_to_destroy) {
       // Unknown queue/copy completion blocks this LUID while quarantine is
       // retained. A failed ReleaseSync additionally sets permanent poison.
@@ -670,7 +735,9 @@ namespace pyrowave::d3d11 {
           }
         }
         impl->quarantined = true;
-        if (impl->frame_lock.owns_lock()) impl->frame_lock.unlock();
+        if (impl->frame_lock.owns_lock()) {
+          impl->frame_lock.unlock();
+        }
         impl.release();  // Existing node/owners, no post-copy allocation or release.
       }
     }
@@ -691,7 +758,9 @@ namespace pyrowave::d3d11 {
       auto &state = *converter->impl;
       state.config = config;
       state.log = std::move(log);
-      if (!adapter || FAILED(adapter->GetDesc(&state.adapter_desc))) return nullptr;
+      if (!adapter || FAILED(adapter->GetDesc(&state.adapter_desc))) {
+        return nullptr;
+      }
       state.luid = state.adapter_desc.AdapterLuid;
       state.fallback_device = device;
       state.fallback_context = context;
@@ -702,7 +771,9 @@ namespace pyrowave::d3d11 {
         state.planes11[i] = planes[i];
         state.fallback_planes[i] = planes[i];
       }
-      if (!state.register_sink()) return nullptr;
+      if (!state.register_sink()) {
+        return nullptr;
+      }
 
       // Reserve the unique D3D12 backend slot before initialization. If backend
       // setup fails, keep this already-registered object as a D3D11-only sink.
@@ -736,7 +807,9 @@ namespace pyrowave::d3d11 {
     } catch (...) {
       return capture_e::failed;
     }
-    if (!impl->frame_lock.owns_lock()) return capture_e::busy;
+    if (!impl->frame_lock.owns_lock()) {
+      return capture_e::busy;
+    }
     if (impl->adapter_state->poisoned.load(std::memory_order_acquire) ||
         impl->adapter_state->blocked.load(std::memory_order_acquire) ||
         impl->release_unknown.load(std::memory_order_acquire) || impl->capture_staged || !impl->capture_guard.empty()) {
@@ -759,16 +832,22 @@ namespace pyrowave::d3d11 {
   }
 
   void d3d12_conversion_t::arm_capture() noexcept {
-    if (impl && impl->capture_staged && !impl->capture_guard.empty()) impl->capture_guard.arm();
+    if (impl && impl->capture_staged && !impl->capture_guard.empty()) {
+      impl->capture_guard.arm();
+    }
   }
 
   void d3d12_conversion_t::cancel_capture() noexcept {
-    if (!impl || !impl->capture_staged || impl->capture_guard.held()) return;
+    if (!impl || !impl->capture_staged || impl->capture_guard.held()) {
+      return;
+    }
     impl->release_source();
   }
 
   void d3d12_conversion_t::abandon_capture() noexcept {
-    if (!impl) return;
+    if (!impl) {
+      return;
+    }
     impl->acquire_abandoned.store(true, std::memory_order_release);
     if (impl->adapter_state) {
       impl->adapter_state->poisoned.store(true, std::memory_order_release);
@@ -784,7 +863,9 @@ namespace pyrowave::d3d11 {
     }
     // Poison/quarantine are visible before the gate opens. Future same-LUID
     // frames fail admission, while collection can observe the terminal state.
-    if (impl->frame_lock.owns_lock()) impl->frame_lock.unlock();
+    if (impl->frame_lock.owns_lock()) {
+      impl->frame_lock.unlock();
+    }
   }
 
   bool d3d12_conversion_t::release_fallback() noexcept {
@@ -792,7 +873,9 @@ namespace pyrowave::d3d11 {
   }
 
   void d3d12_conversion_t::disable_conversion() noexcept {
-    if (!impl) return;
+    if (!impl) {
+      return;
+    }
     impl->conversion_enabled.store(false, std::memory_order_release);
     impl->release_conversion_admission();
   }
@@ -803,7 +886,9 @@ namespace pyrowave::d3d11 {
 
   d3d12_conversion_t::result_e d3d12_conversion_t::convert(const source_t &source, const void *params, std::uint64_t value) {
     if (!impl || !impl->conversion_enabled.load(std::memory_order_acquire) ||
-        !impl->frame_lock.owns_lock() || impl->adapter_state->poisoned.load(std::memory_order_acquire)) return result_e::failed;
+        !impl->frame_lock.owns_lock() || impl->adapter_state->poisoned.load(std::memory_order_acquire)) {
+      return result_e::failed;
+    }
     return impl->convert(source, params, value);
   }
 }  // namespace pyrowave::d3d11

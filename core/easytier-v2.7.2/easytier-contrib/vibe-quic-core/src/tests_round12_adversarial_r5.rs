@@ -20,6 +20,7 @@ use crate::ffi::{
     vibe_server_active_client_ed25519_hex, vibe_server_active_client_permissions,
     vibe_server_pop_privacy_curtain_event, vibe_server_start_gateway_port_mapper,
 };
+use crate::net_policy::VspTraversalPolicy;
 use crate::observability::{BottleneckOrigin, E2eBottleneckAnalyzer, VideoE2eTimingExt};
 use crate::phys_net::{
     bind_physical_udp_socket, encode_apple_bound_if_optval, encode_linux_unicast_if_optval,
@@ -29,7 +30,6 @@ use crate::portmap_gateway::{
     is_globally_routable_wan_ipv4, select_upnp_igd_service_and_control_url,
 };
 use crate::protocol::PERM_ALL_DEFAULT;
-use crate::net_policy::VspTraversalPolicy;
 use crate::stun_mux::{
     PrflxProbeFilter, StunRateLimiter, probe_stun_binding_sync, try_handle_inbound_stun_packet,
 };
@@ -54,13 +54,38 @@ fn test_r5_d1_os_unicast_if_byte_order_tun_guard_and_unprivileged_stun_probe() {
     assert_eq!(encode_apple_bound_if_optval(7), 7u32);
 
     for vpn_if in [
-        "tun0", "utun4", "wg0", "ppp0", "tap0", "ipsec0", "pptp1", "l2tp0", "tailscale0",
-        "easytier0", "clash0", "vti0",
+        "tun0",
+        "utun4",
+        "wg0",
+        "ppp0",
+        "tap0",
+        "ipsec0",
+        "pptp1",
+        "l2tp0",
+        "tailscale0",
+        "easytier0",
+        "clash0",
+        "vti0",
     ] {
-        assert!(is_tunnel_or_vpn_interface_name(vpn_if), "{} must be rejected", vpn_if);
+        assert!(
+            is_tunnel_or_vpn_interface_name(vpn_if),
+            "{} must be rejected",
+            vpn_if
+        );
     }
-    for phys_if in ["wlan0", "eth0", "en0", "rmnet_data0", "ccmni0", "p2p-wlan0-0"] {
-        assert!(!is_tunnel_or_vpn_interface_name(phys_if), "{} must be allowed", phys_if);
+    for phys_if in [
+        "wlan0",
+        "eth0",
+        "en0",
+        "rmnet_data0",
+        "ccmni0",
+        "p2p-wlan0-0",
+    ] {
+        assert!(
+            !is_tunnel_or_vpn_interface_name(phys_if),
+            "{} must be allowed",
+            phys_if
+        );
     }
 
     // Stale/vanished interface index must gracefully degrade instead of hard-aborting STUN probes.
@@ -77,13 +102,8 @@ fn test_r5_d1_os_unicast_if_byte_order_tun_guard_and_unprivileged_stun_probe() {
         let mut rbuf = [0u8; 256];
         let mut out_resp = [0u8; VspTraversalPolicy::STUN_MAX_PRFLX_RESPONSE_BYTES];
         if let Ok((n, peer)) = srv_sock.recv_from(&mut rbuf)
-            && let Some(Some(resp_len)) = try_handle_inbound_stun_packet(
-                &rbuf[..n],
-                peer,
-                &limiter,
-                &prflx,
-                &mut out_resp,
-            )
+            && let Some(Some(resp_len)) =
+                try_handle_inbound_stun_packet(&rbuf[..n], peer, &limiter, &prflx, &mut out_resp)
         {
             let _ = srv_sock.send_to(&out_resp[..resp_len], peer);
         }
@@ -101,9 +121,17 @@ fn test_r5_d1_os_unicast_if_byte_order_tun_guard_and_unprivileged_stun_probe() {
         )
     };
     handle.join().unwrap();
-    assert!(rtt_us >= 1, "unprivileged physical-if STUN probe must succeed, got {}", rtt_us);
+    assert!(
+        rtt_us >= 1,
+        "unprivileged physical-if STUN probe must succeed, got {}",
+        rtt_us
+    );
     let mapped_str = unsafe { CStr::from_ptr(mapped_buf.as_ptr()).to_str().unwrap() };
-    assert!(mapped_str.starts_with("127.0.0.1:"), "unexpected mapped addr '{}'", mapped_str);
+    assert!(
+        mapped_str.starts_with("127.0.0.1:"),
+        "unexpected mapped addr '{}'",
+        mapped_str
+    );
 }
 
 #[test]
@@ -169,9 +197,15 @@ fn test_r5_d4_gateway_portmapper_wakeup_upnp_services_and_cgnat_rejection() {
         Ipv4Addr::new(127, 0, 0, 1),
         Ipv4Addr::new(224, 0, 0, 1),
     ] {
-        assert!(!is_globally_routable_wan_ipv4(bad_ip), "{} must be rejected", bad_ip);
+        assert!(
+            !is_globally_routable_wan_ipv4(bad_ip),
+            "{} must be rejected",
+            bad_ip
+        );
     }
-    assert!(is_globally_routable_wan_ipv4(Ipv4Addr::new(100, 63, 255, 254)));
+    assert!(is_globally_routable_wan_ipv4(Ipv4Addr::new(
+        100, 63, 255, 254
+    )));
     assert!(is_globally_routable_wan_ipv4(Ipv4Addr::new(100, 128, 0, 1)));
     assert!(is_globally_routable_wan_ipv4(Ipv4Addr::new(8, 8, 8, 8)));
 }
@@ -181,7 +215,8 @@ fn test_r5_d3_d5_rapid_reconnect_does_not_clobber_permissions_or_privacy_curtain
     let srv_cn = CString::new("r5-srv").unwrap();
     let cli1_cn = CString::new("r5-cli-1").unwrap();
     let cli2_cn = CString::new("r5-cli-2").unwrap();
-    let (mut srv_pub, mut cli1_pub, mut cli2_pub) = (ptr::null_mut(), ptr::null_mut(), ptr::null_mut());
+    let (mut srv_pub, mut cli1_pub, mut cli2_pub) =
+        (ptr::null_mut(), ptr::null_mut(), ptr::null_mut());
     let srv_id = unsafe { vibe_identity_generate(srv_cn.as_ptr(), &mut srv_pub) };
     let cli1_id = unsafe { vibe_identity_generate(cli1_cn.as_ptr(), &mut cli1_pub) };
     let cli2_id = unsafe { vibe_identity_generate(cli2_cn.as_ptr(), &mut cli2_pub) };
@@ -202,8 +237,14 @@ fn test_r5_d3_d5_rapid_reconnect_does_not_clobber_permissions_or_privacy_curtain
     let cli1_hex_c = CString::new(cli1_hex).unwrap();
     let cli2_hex_c = CString::new(cli2_hex.clone()).unwrap();
     unsafe {
-        assert_eq!(vibe_server_authorize_ed25519(srv_h, cli1_hex_c.as_ptr(), PERM_ALL_DEFAULT), 0);
-        assert_eq!(vibe_server_authorize_ed25519(srv_h, cli2_hex_c.as_ptr(), PERM_ALL_DEFAULT), 0);
+        assert_eq!(
+            vibe_server_authorize_ed25519(srv_h, cli1_hex_c.as_ptr(), PERM_ALL_DEFAULT),
+            0
+        );
+        assert_eq!(
+            vibe_server_authorize_ed25519(srv_h, cli2_hex_c.as_ptr(), PERM_ALL_DEFAULT),
+            0
+        );
     }
 
     // Exercise [R5-D5] hostname resolution (`localhost:<port>`) if IPv4 localhost resolves to 127.0.0.1:
@@ -271,7 +312,10 @@ fn test_r5_d3_d5_rapid_reconnect_does_not_clobber_permissions_or_privacy_curtain
 
     // Client 2 MUST remain active with intact permissions, Ed25519 hex, and UNCLOBBERED privacy curtain!
     let mut perms = 0u32;
-    assert_eq!(unsafe { vibe_server_active_client_permissions(srv_h, &mut perms) }, 1);
+    assert_eq!(
+        unsafe { vibe_server_active_client_permissions(srv_h, &mut perms) },
+        1
+    );
     assert_eq!(perms, PERM_ALL_DEFAULT);
 
     let mut hex65 = [0 as std::ffi::c_char; 65];
@@ -295,10 +339,14 @@ fn test_r5_d3_d5_rapid_reconnect_does_not_clobber_permissions_or_privacy_curtain
     let busy_client = crate::get_client(c2).unwrap();
     let busy_rpc = busy_client.persistent_ctrl_bi.try_lock().unwrap();
     vibe_client_close(c2);
-    assert!(matches!(
-        busy_client.connection.close_reason(),
-        Some(quinn::ConnectionError::ApplicationClosed(ref ac)) if ac.reason == b"client-teardown"[..]
-    ), "peer close was {:?}", busy_client.connection.close_reason());
+    assert!(
+        matches!(
+            busy_client.connection.close_reason(),
+            Some(quinn::ConnectionError::ApplicationClosed(ref ac)) if ac.reason == b"client-teardown"[..]
+        ),
+        "peer close was {:?}",
+        busy_client.connection.close_reason()
+    );
     drop(busy_rpc);
     let mut c2_dismiss = 99u8;
     for _ in 0..40 {
@@ -402,7 +450,12 @@ fn test_r5_d6_d7_d9_240hz_budget_roi_overflow_safety_and_stray_stun_deadline() {
         16,
         Some((i32::MIN, i32::MAX)),
         u32::MAX,
-        &[RoiDirtyRect { x: u32::MAX, y: 0, width: 100, height: 100 }],
+        &[RoiDirtyRect {
+            x: u32::MAX,
+            y: 0,
+            width: 100,
+            height: 100,
+        }],
         &mut qp_buf,
     )
     .expect("extreme cursor/rect bounds must not panic or fail");
@@ -443,7 +496,10 @@ async fn test_r6_d1_d2_d3_d4_pause_e1_extended_e0_reentrant_close_historical_stu
     use std::net::{IpAddr, Ipv6Addr, SocketAddr};
 
     // [R6-D1] Byte-for-byte canonicalization & unmasked preservation of 0x0213, bare 0x0200 -> 0x0213, 0x010D, 0x012E:
-    assert_eq!(InputEdgeEvent::normalize_vk_code(KEY_EDGE_PAUSE_E1), KEY_EDGE_PAUSE_E1 | VK_PAUSE);
+    assert_eq!(
+        InputEdgeEvent::normalize_vk_code(KEY_EDGE_PAUSE_E1),
+        KEY_EDGE_PAUSE_E1 | VK_PAUSE
+    );
     assert_eq!(InputEdgeEvent::normalize_vk_code(0x0213), 0x0213);
     assert_eq!(InputEdgeEvent::normalize_vk_code(0x010D), 0x010D);
     assert_eq!(InputEdgeEvent::normalize_vk_code(0x012E), 0x012E);
@@ -491,8 +547,15 @@ async fn test_r6_d1_d2_d3_d4_pause_e1_extended_e0_reentrant_close_historical_stu
         &mut resolved,
     );
     dns_worker.join().unwrap();
-    assert_eq!(resolved.len(), 2, "must collect both out-of-order AAAA and non-Fake-IP A");
-    assert!(resolved.contains(&SocketAddr::new(IpAddr::V4(Ipv4Addr::new(58, 213, 44, 9)), 47_999)));
+    assert_eq!(
+        resolved.len(),
+        2,
+        "must collect both out-of-order AAAA and non-Fake-IP A"
+    );
+    assert!(resolved.contains(&SocketAddr::new(
+        IpAddr::V4(Ipv4Addr::new(58, 213, 44, 9)),
+        47_999
+    )));
 
     // [R6-D1 + R6-D2 + R6-D3] End-to-end live QUIC trace inside current_thread #[tokio::test] + VIBE_RUNTIME re-entrancy:
     let srv_cn = CString::new("r6-srv").unwrap();
@@ -510,7 +573,10 @@ async fn test_r6_d1_d2_d3_d4_pause_e1_extended_e0_reentrant_close_historical_stu
     let mut port = 0u16;
     let sh = unsafe { vibe_server_start(bind_c.as_ptr(), sid, srv_cn.as_ptr(), &mut port) };
     let cli_hex_c = CString::new(cli_hex).unwrap();
-    assert_eq!(unsafe { vibe_server_authorize_ed25519(sh, cli_hex_c.as_ptr(), PERM_ALL_DEFAULT) }, 0);
+    assert_eq!(
+        unsafe { vibe_server_authorize_ed25519(sh, cli_hex_c.as_ptr(), PERM_ALL_DEFAULT) },
+        0
+    );
 
     // [R6-D8 + R6-D3] Rebind server's physical OS socket (`port` -> `new_port`) from a foreign
     // current_thread runtime, connect QUIC to `new_port` FIRST (while `old_addr` receives zero packets,
@@ -525,10 +591,21 @@ async fn test_r6_d1_d2_d3_d4_pause_e1_extended_e0_reentrant_close_historical_stu
     let mut init_kbps = 0u32;
     let ch = unsafe {
         vibe_client_connect_and_launch(
-            addr_c.as_ptr(), cid, srv_hex_c.as_ptr(), 1, 1920, 1080, 6000, 20_000, &mut init_kbps,
+            addr_c.as_ptr(),
+            cid,
+            srv_hex_c.as_ptr(),
+            1,
+            1920,
+            1080,
+            6000,
+            20_000,
+            &mut init_kbps,
         )
     };
-    assert!(ch > 0, "[R6-D8] QUIC handshake on rebound socket must succeed without old-socket traffic!");
+    assert!(
+        ch > 0,
+        "[R6-D8] QUIC handshake on rebound socket must succeed without old-socket traffic!"
+    );
 
     let cli_ident = crate::IDENTITIES.get(&cid).unwrap().value().clone();
     let pair_secret = cli_ident
@@ -541,7 +618,9 @@ async fn test_r6_d1_d2_d3_d4_pause_e1_extended_e0_reentrant_close_historical_stu
         paired_tok,
         Duration::from_millis(300),
     )
-    .expect("[R6-D3] Historical OS socket must reply to paired-secret VP01 from its own queried port!");
+    .expect(
+        "[R6-D3] Historical OS socket must reply to paired-secret VP01 from its own queried port!",
+    );
     assert!(hist_stun.mapped_addr.ip().is_loopback());
 
     // Send 0x0213 (Pause E1), bare 0x0200 (Pause E1 -> 0x0213), 0x010D (Numpad Enter E0), 0x012E (Delete E0):
@@ -552,7 +631,9 @@ async fn test_r6_d1_d2_d3_d4_pause_e1_extended_e0_reentrant_close_historical_stu
         (4, KEY_EDGE_EXTENDED_E0 | 0x2E),
     ] {
         assert_eq!(
-            vibe_client_send_pointer_key_and_wheel(ch, 0, seq, 0, 0, 0, 0, 0, 0, 1, 1, seq as u8, vk),
+            vibe_client_send_pointer_key_and_wheel(
+                ch, 0, seq, 0, 0, 0, 0, 0, 0, 1, 1, seq as u8, vk
+            ),
             0
         );
     }
@@ -580,7 +661,9 @@ async fn test_r6_d1_d2_d3_d4_pause_e1_extended_e0_reentrant_close_historical_stu
                 got_vks.push(ev.edge_vk_code);
             }
         }
-        if !got_ks && unsafe { vibe_server_pop_key_sync(sh, &mut ks_meta, ks_vks.as_mut_ptr(), 8) } == 1 {
+        if !got_ks
+            && unsafe { vibe_server_pop_key_sync(sh, &mut ks_meta, ks_vks.as_mut_ptr(), 8) } == 1
+        {
             got_ks = true;
         }
         tokio::time::sleep(Duration::from_millis(5)).await;
@@ -591,9 +674,24 @@ async fn test_r6_d1_d2_d3_d4_pause_e1_extended_e0_reentrant_close_historical_stu
     // A short tap followed by a high-rate mouse must never be replayed.
     for seq in 5..=260u32 {
         let edge = u8::from(seq <= 6);
-        assert_eq!(vibe_client_send_pointer_key_and_wheel(
-            ch, 0, seq, seq as i32, 0, 0, 0, 0, 0, edge, u8::from(seq == 5), seq as u8, 0x41
-        ), 0);
+        assert_eq!(
+            vibe_client_send_pointer_key_and_wheel(
+                ch,
+                0,
+                seq,
+                seq as i32,
+                0,
+                0,
+                0,
+                0,
+                0,
+                edge,
+                u8::from(seq == 5),
+                seq as u8,
+                0x41
+            ),
+            0
+        );
     }
     tokio::time::sleep(Duration::from_millis(330)).await;
     let mut ev = VibeCServerInputEvent::default();
@@ -603,14 +701,31 @@ async fn test_r6_d1_d2_d3_d4_pause_e1_extended_e0_reentrant_close_historical_stu
             edges.push((ev.edge_vk_code, ev.edge_is_down));
         }
     }
-    assert_eq!(edges, vec![(0x41, 1), (0x41, 0)], "tap replayed or legitimate hold expired");
-    let last = srv_arc.state.recent_inputs.lock().unwrap().back().copied().unwrap();
-    assert_eq!((last.input_seq, last.accum_mouse_x), (260, 260), "motion stopped mid-burst");
+    assert_eq!(
+        edges,
+        vec![(0x41, 1), (0x41, 0)],
+        "tap replayed or legitimate hold expired"
+    );
+    let last = srv_arc
+        .state
+        .recent_inputs
+        .lock()
+        .unwrap()
+        .back()
+        .copied()
+        .unwrap();
+    assert_eq!(
+        (last.input_seq, last.accum_mouse_x),
+        (260, 260),
+        "motion stopped mid-burst"
+    );
     cli_arc.keyboard.release_all();
     tokio::time::sleep(Duration::from_millis(55)).await;
     let mut released = vec![];
     while unsafe { vibe_server_pop_input_event(sh, &mut ev) } == 1 {
-        if ev.has_key_edge != 0 && ev.edge_is_down == 0 { released.push(ev.edge_vk_code); }
+        if ev.has_key_edge != 0 && ev.edge_is_down == 0 {
+            released.push(ev.edge_vk_code);
+        }
     }
     released.sort_unstable();
     assert_eq!(released, vec![0x010D, 0x012E, 0x0213]);
@@ -619,20 +734,28 @@ async fn test_r6_d1_d2_d3_d4_pause_e1_extended_e0_reentrant_close_historical_stu
     // releases the key before the first Windows repeat and preserves framing.
     let mut keyboard = cli_arc.connection.open_uni().await.unwrap();
     crate::channels::write_channel_open_header(&mut keyboard, crate::keyboard_stream::CHANNEL, 0)
-        .await.unwrap();
+        .await
+        .unwrap();
     keyboard.write_all(&[0, 1, 0x58, 0, 0, 0]).await.unwrap();
     tokio::time::sleep(Duration::from_millis(330)).await;
     let mut transitions = vec![];
     while unsafe { vibe_server_pop_input_event(sh, &mut ev) } == 1 {
-        if ev.has_key_edge != 0 { transitions.push((ev.edge_vk_code, ev.edge_is_down)); }
+        if ev.has_key_edge != 0 {
+            transitions.push((ev.edge_vk_code, ev.edge_is_down));
+        }
     }
     assert_eq!(transitions, vec![(0x58, 1), (0x58, 0)]);
-    keyboard.write_all(&[0x58, 0, 0, 1, 0x59, 0, 0, 0, 0x59, 0]).await.unwrap();
+    keyboard
+        .write_all(&[0x58, 0, 0, 1, 0x59, 0, 0, 0, 0x59, 0])
+        .await
+        .unwrap();
     keyboard.finish().unwrap();
     tokio::time::sleep(Duration::from_millis(60)).await;
     let mut next = vec![];
     while unsafe { vibe_server_pop_input_event(sh, &mut ev) } == 1 {
-        if ev.has_key_edge != 0 && ev.edge_vk_code == 0x59 { next.push(ev.edge_is_down); }
+        if ev.has_key_edge != 0 && ev.edge_vk_code == 0x59 {
+            next.push(ev.edge_is_down);
+        }
     }
     assert_eq!(next, vec![1, 0]);
 
@@ -658,12 +781,17 @@ async fn test_r6_d1_d2_d3_d4_pause_e1_extended_e0_reentrant_close_historical_stu
     let mut hex65 = [0 as std::ffi::c_char; 65];
     let mut graceful = 0u8;
     for _ in 0..30 {
-        if unsafe { vibe_server_active_client_ed25519_hex(sh, hex65.as_mut_ptr(), &mut graceful) } == 0 {
+        if unsafe { vibe_server_active_client_ed25519_hex(sh, hex65.as_mut_ptr(), &mut graceful) }
+            == 0
+        {
             break;
         }
         tokio::time::sleep(Duration::from_millis(5)).await;
     }
-    assert_eq!(graceful, 1, "vibe_client_close inside #[tokio::test] must flush graceful teardown!");
+    assert_eq!(
+        graceful, 1,
+        "vibe_client_close inside #[tokio::test] must flush graceful teardown!"
+    );
 
     vibe_server_stop(sh);
     vibe_identity_destroy(cid);
@@ -672,22 +800,35 @@ async fn test_r6_d1_d2_d3_d4_pause_e1_extended_e0_reentrant_close_historical_stu
 
 #[test]
 fn test_r7_d1_d2_stun_probe_c_abi_u32_timeout_parity_and_fake_ip_ssot() {
-    use std::ffi::{c_char, c_int};
     use crate::net_policy::VspSyntheticFirewallPolicy;
     use crate::phys_net::is_fake_ip_range;
+    use std::ffi::{c_char, c_int};
 
     // [R7-D1] Compile-time C-ABI signature lock matching Vibepollo `vibe_quic_ffi.h:306` (`uint32_t timeout_ms`):
     let c_abi_fn: unsafe extern "C" fn(*const c_char, c_int, u32, *mut c_char, usize) -> c_int =
         vibe_probe_direct_stun_endpoint;
-    assert_eq!(unsafe { c_abi_fn(ptr::null(), 0, u32::MAX, ptr::null_mut(), 0) }, -1);
+    assert_eq!(
+        unsafe { c_abi_fn(ptr::null(), 0, u32::MAX, ptr::null_mut(), 0) },
+        -1
+    );
 
     // [R7-D2] Verify single-source-of-truth Fake-IP parity across IPv4, IPv4-mapped IPv6, and RFC 6052 NAT64:
-    for fake in ["198.18.0.1", "198.19.255.254", "::ffff:198.18.42.9", "64:ff9b::198.19.1.2"] {
+    for fake in [
+        "198.18.0.1",
+        "198.19.255.254",
+        "::ffff:198.18.42.9",
+        "64:ff9b::198.19.1.2",
+    ] {
         let ip: std::net::IpAddr = fake.parse().unwrap();
         assert!(VspSyntheticFirewallPolicy::is_rfc2544_fake_ip(ip));
         assert!(is_fake_ip_range(ip));
     }
-    for real in ["198.17.255.255", "198.20.0.1", "64:ff9b::1.1.1.1", "2001:4860:4860::8888"] {
+    for real in [
+        "198.17.255.255",
+        "198.20.0.1",
+        "64:ff9b::1.1.1.1",
+        "2001:4860:4860::8888",
+    ] {
         let ip: std::net::IpAddr = real.parse().unwrap();
         assert!(!VspSyntheticFirewallPolicy::is_rfc2544_fake_ip(ip));
         assert!(!is_fake_ip_range(ip));
@@ -696,12 +837,17 @@ fn test_r7_d1_d2_stun_probe_c_abi_u32_timeout_parity_and_fake_ip_ssot() {
 
 #[test]
 fn test_r8_d1_vk_rshift_0xa1_and_vk_pause_0x13_never_carry_extended_e0_parity() {
-    use crate::dgram_input::{InputEdgeEvent, KEY_EDGE_EXTENDED_E0, KEY_EDGE_PAUSE_E1, VK_PAUSE, VK_RSHIFT};
+    use crate::dgram_input::{
+        InputEdgeEvent, KEY_EDGE_EXTENDED_E0, KEY_EDGE_PAUSE_E1, VK_PAUSE, VK_RSHIFT,
+    };
 
     assert_eq!(VK_RSHIFT, 0x00A1);
     // VK_RSHIFT (0xA1, PS/2 Set-1 0x36) MUST NEVER carry KEY_EDGE_EXTENDED_E0 (0x0100):
     assert_eq!(InputEdgeEvent::normalize_vk_code(VK_RSHIFT), 0x00A1);
-    assert_eq!(InputEdgeEvent::normalize_vk_code(VK_RSHIFT | KEY_EDGE_EXTENDED_E0), 0x00A1);
+    assert_eq!(
+        InputEdgeEvent::normalize_vk_code(VK_RSHIFT | KEY_EDGE_EXTENDED_E0),
+        0x00A1
+    );
     assert_eq!(InputEdgeEvent::normalize_vk_code(0xFFA1), 0x00A1);
     let rshift_ev = InputEdgeEvent::with_extended(true, 3, 0xA1, true, false);
     assert_eq!(rshift_ev.vk_code, 0x00A1);
@@ -709,7 +855,12 @@ fn test_r8_d1_vk_rshift_0xa1_and_vk_pause_0x13_never_carry_extended_e0_parity() 
 
     // VK_PAUSE (0x13, PS/2 Set-1 E1 1D 45) MUST ALWAYS normalize to 0x0213 without KEY_EDGE_EXTENDED_E0:
     for raw_pause in [VK_PAUSE, KEY_EDGE_PAUSE_E1, 0x0213, 0x0113, 0x0313, 0xE113] {
-        assert_eq!(InputEdgeEvent::normalize_vk_code(raw_pause), VK_PAUSE | KEY_EDGE_PAUSE_E1, "raw={:#06x}", raw_pause);
+        assert_eq!(
+            InputEdgeEvent::normalize_vk_code(raw_pause),
+            VK_PAUSE | KEY_EDGE_PAUSE_E1,
+            "raw={:#06x}",
+            raw_pause
+        );
     }
     // Extended non-RShift / non-Pause keys preserve 0x0100 while legacy 0x80xx strips stray bit 15:
     assert_eq!(InputEdgeEvent::normalize_vk_code(0x01A3), 0x01A3);
@@ -743,7 +894,10 @@ fn test_r9_d1_d2_d4_key_edge_0x8300_stun_clamp_25_5000_and_vibe_c_type_parity() 
     assert_eq!(VspTraversalPolicy::clamp_stun_probe_timeout_ms(0), 25);
     assert_eq!(VspTraversalPolicy::clamp_stun_probe_timeout_ms(20), 25);
     assert_eq!(VspTraversalPolicy::clamp_stun_probe_timeout_ms(220), 220);
-    assert_eq!(VspTraversalPolicy::clamp_stun_probe_timeout_ms(60_000), 5_000);
+    assert_eq!(
+        VspTraversalPolicy::clamp_stun_probe_timeout_ms(60_000),
+        5_000
+    );
     assert_eq!(
         VspTraversalPolicy::clamp_stun_probe_timeout(Duration::from_millis(5)),
         Duration::from_millis(25)
@@ -757,7 +911,10 @@ fn test_r9_d1_d2_d4_key_edge_0x8300_stun_clamp_25_5000_and_vibe_c_type_parity() 
     assert_eq!(VspTraversalPolicy::clamp_gateway_lease_secs(0), 3_600);
     assert_eq!(VspTraversalPolicy::clamp_gateway_lease_secs(30), 120);
     assert_eq!(VspTraversalPolicy::clamp_gateway_lease_secs(7_200), 7_200);
-    assert_eq!(VspTraversalPolicy::clamp_gateway_lease_secs(999_999), 86_400);
+    assert_eq!(
+        VspTraversalPolicy::clamp_gateway_lease_secs(999_999),
+        86_400
+    );
     assert_eq!(std::mem::size_of::<VibeCRoiDirtyRect>(), 16);
     assert_eq!(std::mem::size_of::<VibeCSpsVuiLowLatencyParams>(), 8);
     assert_eq!(std::mem::size_of::<VibeCIdleGateDecision>(), 16);
@@ -838,7 +995,10 @@ fn test_r12_d1_phys_net_trailing_dot_ipv4_fast_path_and_empty_label_rejection() 
         .expect("single trailing-dot canonical IPv4 must resolve without external DNS");
     assert_eq!(
         resolved,
-        vec![SocketAddr::new(IpAddr::V4(Ipv4Addr::new(203, 0, 113, 10)), 47999)]
+        vec![SocketAddr::new(
+            IpAddr::V4(Ipv4Addr::new(203, 0, 113, 10)),
+            47999
+        )]
     );
 
     for malformed in [

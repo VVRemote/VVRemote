@@ -14,7 +14,8 @@
   #ifndef WIN32_LEAN_AND_MEAN
     #define WIN32_LEAN_AND_MEAN
   #endif
-  #include <windows.h>
+  #include "win32_input_builder.h"
+  #include "winlogon_broker_protocol.h"
 
   #include <algorithm>
   #include <array>
@@ -22,9 +23,7 @@
   #include <bitset>
   #include <cstdint>
   #include <mutex>
-
-  #include "win32_input_builder.h"
-  #include "winlogon_broker_protocol.h"
+  #include <windows.h>
 
 namespace platf::winlogon_broker {
 
@@ -58,7 +57,9 @@ namespace platf::winlogon_broker {
     uint32_t idx,
     uint32_t total
   ) noexcept {
-    if (idx + 3 >= total) return false;
+    if (idx + 3 >= total) {
+      return false;
+    }
     const auto &a = inputs[idx];
     const auto &b = inputs[idx + 1];
     const auto &c = inputs[idx + 2];
@@ -75,7 +76,9 @@ namespace platf::winlogon_broker {
     uint32_t idx,
     uint32_t total
   ) noexcept {
-    if (idx + 1 >= total) return false;
+    if (idx + 1 >= total) {
+      return false;
+    }
     const auto &a = inputs[idx];
     const auto &b = inputs[idx + 1];
     return a.type == INPUT_KEYBOARD && b.type == INPUT_KEYBOARD &&
@@ -93,11 +96,21 @@ namespace platf::winlogon_broker {
     uint32_t count,
     uint32_t sent
   ) noexcept {
-    if (!inputs || sent == 0 || sent >= count) return sent;
-    if (sent >= 3 && is_surrogate_pair_start(inputs, sent - 3, count)) return sent - 3;
-    if (sent >= 2 && is_surrogate_pair_start(inputs, sent - 2, count)) return sent - 2;
-    if (sent >= 1 && is_surrogate_pair_start(inputs, sent - 1, count)) return sent - 1;
-    if (sent >= 1 && is_bmp_unicode_pair_start(inputs, sent - 1, count)) return sent - 1;
+    if (!inputs || sent == 0 || sent >= count) {
+      return sent;
+    }
+    if (sent >= 3 && is_surrogate_pair_start(inputs, sent - 3, count)) {
+      return sent - 3;
+    }
+    if (sent >= 2 && is_surrogate_pair_start(inputs, sent - 2, count)) {
+      return sent - 2;
+    }
+    if (sent >= 1 && is_surrogate_pair_start(inputs, sent - 1, count)) {
+      return sent - 1;
+    }
+    if (sent >= 1 && is_bmp_unicode_pair_start(inputs, sent - 1, count)) {
+      return sent - 1;
+    }
     return sent;
   }
 
@@ -172,15 +185,14 @@ namespace platf::winlogon_broker {
         dst.rc_right = src.touchInfo.rcContact.right;
         dst.rc_bottom = src.touchInfo.rcContact.bottom;
         const int32_t rx = (src.touchInfo.rcContact.right - src.touchInfo.rcContact.left) / 2;
-        dst.contact_radius_px = static_cast<uint16_t>((std::clamp)(rx, 1, 512));
+        dst.contact_radius_px = static_cast<uint16_t>((std::clamp) (rx, 1, 512));
       }
     }
   }
 
   [[nodiscard]] constexpr uint16_t km_key_slot_10bit(const KEYBDINPUT &ki) noexcept {
     const bool use_scan = ((ki.dwFlags & KEYEVENTF_SCANCODE) != 0 && ki.wScan != 0);
-    const uint16_t code = use_scan ? static_cast<uint16_t>(ki.wScan & 0xFFU)
-                                   : static_cast<uint16_t>(ki.wVk & 0xFFU);
+    const uint16_t code = use_scan ? static_cast<uint16_t>(ki.wScan & 0xFFU) : static_cast<uint16_t>(ki.wVk & 0xFFU);
     const uint16_t ext = ((ki.dwFlags & KEYEVENTF_EXTENDEDKEY) != 0) ? 0x0100U : 0U;
     const uint16_t sc_bit = use_scan ? 0x0200U : 0U;
     return static_cast<uint16_t>(sc_bit | ext | code);
@@ -188,30 +200,54 @@ namespace platf::winlogon_broker {
 
   [[nodiscard]] constexpr uint32_t mouse_down_bits(DWORD f, DWORD data) noexcept {
     uint32_t m = 0;
-    if (f & MOUSEEVENTF_LEFTDOWN) m |= 0x01U;
-    if (f & MOUSEEVENTF_RIGHTDOWN) m |= 0x02U;
-    if (f & MOUSEEVENTF_MIDDLEDOWN) m |= 0x04U;
-    if (f & MOUSEEVENTF_XDOWN) m |= ((data == XBUTTON2) ? 0x10U : 0x08U);
+    if (f & MOUSEEVENTF_LEFTDOWN) {
+      m |= 0x01U;
+    }
+    if (f & MOUSEEVENTF_RIGHTDOWN) {
+      m |= 0x02U;
+    }
+    if (f & MOUSEEVENTF_MIDDLEDOWN) {
+      m |= 0x04U;
+    }
+    if (f & MOUSEEVENTF_XDOWN) {
+      m |= ((data == XBUTTON2) ? 0x10U : 0x08U);
+    }
     return m;
   }
 
   [[nodiscard]] constexpr uint32_t mouse_up_bits(DWORD f, DWORD data) noexcept {
     uint32_t m = 0;
-    if (f & MOUSEEVENTF_LEFTUP) m |= 0x01U;
-    if (f & MOUSEEVENTF_RIGHTUP) m |= 0x02U;
-    if (f & MOUSEEVENTF_MIDDLEUP) m |= 0x04U;
-    if (f & MOUSEEVENTF_XUP) m |= ((data == XBUTTON2) ? 0x10U : 0x08U);
+    if (f & MOUSEEVENTF_LEFTUP) {
+      m |= 0x01U;
+    }
+    if (f & MOUSEEVENTF_RIGHTUP) {
+      m |= 0x02U;
+    }
+    if (f & MOUSEEVENTF_MIDDLEUP) {
+      m |= 0x04U;
+    }
+    if (f & MOUSEEVENTF_XUP) {
+      m |= ((data == XBUTTON2) ? 0x10U : 0x08U);
+    }
     return m;
   }
 
   [[nodiscard]] inline INPUT build_mouse_up_from_bit(uint32_t single_bit) noexcept {
     INPUT m {};
     m.type = INPUT_MOUSE;
-    if (single_bit == 0x01U) m.mi.dwFlags = MOUSEEVENTF_LEFTUP;
-    else if (single_bit == 0x02U) m.mi.dwFlags = MOUSEEVENTF_RIGHTUP;
-    else if (single_bit == 0x04U) m.mi.dwFlags = MOUSEEVENTF_MIDDLEUP;
-    else if (single_bit == 0x08U) { m.mi.dwFlags = MOUSEEVENTF_XUP; m.mi.mouseData = XBUTTON1; }
-    else if (single_bit == 0x10U) { m.mi.dwFlags = MOUSEEVENTF_XUP; m.mi.mouseData = XBUTTON2; }
+    if (single_bit == 0x01U) {
+      m.mi.dwFlags = MOUSEEVENTF_LEFTUP;
+    } else if (single_bit == 0x02U) {
+      m.mi.dwFlags = MOUSEEVENTF_RIGHTUP;
+    } else if (single_bit == 0x04U) {
+      m.mi.dwFlags = MOUSEEVENTF_MIDDLEUP;
+    } else if (single_bit == 0x08U) {
+      m.mi.dwFlags = MOUSEEVENTF_XUP;
+      m.mi.mouseData = XBUTTON1;
+    } else if (single_bit == 0x10U) {
+      m.mi.dwFlags = MOUSEEVENTF_XUP;
+      m.mi.mouseData = XBUTTON2;
+    }
     return m;
   }
 
@@ -266,7 +302,9 @@ namespace platf::winlogon_broker {
       for (uint32_t i = 0; i < actual_count; ++i) {
         const INPUT &in = inputs[i];
         if (in.type == INPUT_KEYBOARD) {
-          if ((in.ki.dwFlags & KEYEVENTF_UNICODE) != 0) continue;
+          if ((in.ki.dwFlags & KEYEVENTF_UNICODE) != 0) {
+            continue;
+          }
           broker_held_keys_.set(km_key_slot_10bit(in.ki), (in.ki.dwFlags & KEYEVENTF_KEYUP) == 0);
         } else if (in.type == INPUT_MOUSE) {
           broker_held_mouse_mask_ |= mouse_down_bits(in.mi.dwFlags, in.mi.mouseData);
@@ -301,8 +339,7 @@ namespace platf::winlogon_broker {
       uint32_t actual_count
     ) noexcept {
       for (uint32_t i = 0; i < actual_count; ++i) {
-        const auto &pi = (pointers[i].type == PT_PEN) ? pointers[i].penInfo.pointerInfo
-                                                      : pointers[i].touchInfo.pointerInfo;
+        const auto &pi = (pointers[i].type == PT_PEN) ? pointers[i].penInfo.pointerInfo : pointers[i].touchInfo.pointerInfo;
         const uint64_t key = make_pointer_type_id_key(pointers[i].type, pi.pointerId);
         const bool active = (pi.pointerFlags & (0x0002U | 0x0004U | 0x00010000U)) != 0 &&
                             (pi.pointerFlags & (0x00040000U | 0x00008000U)) == 0;
@@ -331,12 +368,13 @@ namespace platf::winlogon_broker {
       uint32_t count
     ) noexcept {
       for (uint32_t i = 0; i < count; ++i) {
-        const auto &pi = (pointers[i].type == PT_PEN) ? pointers[i].penInfo.pointerInfo
-                                                      : pointers[i].touchInfo.pointerInfo;
+        const auto &pi = (pointers[i].type == PT_PEN) ? pointers[i].penInfo.pointerInfo : pointers[i].touchInfo.pointerInfo;
         const bool is_release =
           (pi.pointerFlags & (0x00040000U | 0x00008000U)) != 0 ||
           (pi.pointerFlags & (0x0002U | 0x0004U | 0x00010000U)) == 0;
-        if (!is_release) continue;
+        if (!is_release) {
+          continue;
+        }
         const uint64_t key = make_pointer_type_id_key(pointers[i].type, pi.pointerId);
         for (uint32_t s = 0; s < active_broker_pointer_count_; ++s) {
           if (active_broker_pointer_keys_[s] == key) {
@@ -350,13 +388,19 @@ namespace platf::winlogon_broker {
     }
 
     void record_local_injected(const INPUT *inputs, uint32_t sent_count) noexcept {
-      if (sent_count == 0) return;
-      if (sent_count == 1 && is_pure_mouse_move_event(&inputs[0])) return;
+      if (sent_count == 0) {
+        return;
+      }
+      if (sent_count == 1 && is_pure_mouse_move_event(&inputs[0])) {
+        return;
+      }
       std::lock_guard<std::mutex> lk(local_mutex_);
       for (uint32_t i = 0; i < sent_count; ++i) {
         const INPUT &in = inputs[i];
         if (in.type == INPUT_KEYBOARD) {
-          if ((in.ki.dwFlags & KEYEVENTF_UNICODE) != 0) continue;
+          if ((in.ki.dwFlags & KEYEVENTF_UNICODE) != 0) {
+            continue;
+          }
           const uint16_t slot = km_key_slot_10bit(in.ki);
           if ((in.ki.dwFlags & KEYEVENTF_KEYUP) != 0) {
             local_held_keys_.reset(slot);
@@ -377,7 +421,9 @@ namespace platf::winlogon_broker {
     }
 
     void reconcile_local_on_broker_dispatch(const INPUT *inputs, uint32_t count) noexcept {
-      if (!any_local_held_km_.load(std::memory_order_acquire)) return;
+      if (!any_local_held_km_.load(std::memory_order_acquire)) {
+        return;
+      }
       std::lock_guard<std::mutex> lk(local_mutex_);
       for (uint32_t i = 0; i < count; ++i) {
         const INPUT &in = inputs[i];
@@ -415,8 +461,12 @@ namespace platf::winlogon_broker {
       uint32_t cap,
       PendingLocalReleaseTxn *out_txn
     ) noexcept {
-      if (out_txn) *out_txn = {};
-      if (!any_pending_local_releases_.load(std::memory_order_acquire)) return 0;
+      if (out_txn) {
+        *out_txn = {};
+      }
+      if (!any_pending_local_releases_.load(std::memory_order_acquire)) {
+        return 0;
+      }
       std::lock_guard<std::mutex> lk(local_mutex_);
       uint32_t n = 0;
       for (uint32_t bit = 0; bit < 5; ++bit) {
@@ -451,7 +501,9 @@ namespace platf::winlogon_broker {
     }
 
     void commit_broker_flushed_pending_releases(const PendingLocalReleaseTxn &txn) noexcept {
-      if (txn.empty()) return;
+      if (txn.empty()) {
+        return;
+      }
       std::lock_guard<std::mutex> lk(local_mutex_);
       pending_local_release_mouse_mask_ &= ~txn.exported_mouse_mask;
       for (uint32_t i = 0; i < txn.exported_key_count; ++i) {
@@ -461,7 +513,9 @@ namespace platf::winlogon_broker {
     }
 
     void clear_pending_local_releases_matching(const INPUT *inputs, uint32_t count) noexcept {
-      if (!any_pending_local_releases_.load(std::memory_order_acquire) || !inputs || count == 0) return;
+      if (!any_pending_local_releases_.load(std::memory_order_acquire) || !inputs || count == 0) {
+        return;
+      }
       std::lock_guard<std::mutex> lk(local_mutex_);
       for (uint32_t i = 0; i < count; ++i) {
         const INPUT &in = inputs[i];

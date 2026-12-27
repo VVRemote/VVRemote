@@ -10,9 +10,8 @@
 #include <cstdint>
 #include <memory>
 #include <vector>
-
-#include <winsock2.h>
 #include <windows.h>
+#include <winsock2.h>
 
 namespace platf::dxgi::present_timing {
 

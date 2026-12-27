@@ -171,7 +171,10 @@ impl TwSeqArrivalTracker {
     }
 
     /// Drains `(received_packets_window, lost_packets_window, bounded_samples)` up to `max_samples`.
-    pub fn drain_window_snapshot(&mut self, max_samples: usize) -> (u16, u16, Vec<PacketArrivalSample>) {
+    pub fn drain_window_snapshot(
+        &mut self,
+        max_samples: usize,
+    ) -> (u16, u16, Vec<PacketArrivalSample>) {
         let recv = std::mem::replace(&mut self.pending_received, 0);
         let matured = (self.unreported_gaps & !REORDER_MASK).count_ones() as u16;
         let lost = std::mem::take(&mut self.evicted_gaps).saturating_add(matured);
@@ -192,10 +195,19 @@ impl TwSeqArrivalTracker {
 #[test]
 fn observe_order_separately_from_gaps_and_handle_wraparound() {
     let mut t = TwSeqArrivalTracker::new();
-    for (i, seq) in [u32::MAX-1, 1, u32::MAX, 0, 0, 2, 3u32.wrapping_sub(200)].into_iter().enumerate() {
+    for (i, seq) in [u32::MAX - 1, 1, u32::MAX, 0, 0, 2, 3u32.wrapping_sub(200)]
+        .into_iter()
+        .enumerate()
+    {
         t.record_arrival(seq, 10 + i as u64, 20 + i as u64, 64);
     }
-    assert_eq!((t.reordered, t.duplicates, t.beyond_window, t.max_back), (2, 1, 1, 2));
+    assert_eq!(
+        (t.reordered, t.duplicates, t.beyond_window, t.max_back),
+        (2, 1, 1, 2)
+    );
     t.reset_media_stats();
-    assert_eq!((t.reordered, t.duplicates, t.beyond_window, t.max_back), (0, 0, 0, 0));
+    assert_eq!(
+        (t.reordered, t.duplicates, t.beyond_window, t.max_back),
+        (0, 0, 0, 0)
+    );
 }

@@ -4,14 +4,16 @@ use curve25519_dalek::edwards::CompressedEdwardsY;
 use curve25519_dalek::scalar::Scalar;
 use dashmap::DashMap;
 use rcgen::{Certificate, CertificateParams, DistinguishedName, DnType, KeyPair, PKCS_ED25519};
-use ring::{digest, hmac};
 use ring::rand::{SecureRandom, SystemRandom};
-use sha2::{Digest as Sha2Digest, Sha512};
+use ring::{digest, hmac};
 use rustls::client::danger::{HandshakeSignatureValid, ServerCertVerified, ServerCertVerifier};
 use rustls::crypto::{CryptoProvider, verify_tls12_signature, verify_tls13_signature};
 use rustls::pki_types::{CertificateDer, PrivateKeyDer, PrivatePkcs8KeyDer, ServerName, UnixTime};
 use rustls::server::danger::{ClientCertVerified, ClientCertVerifier};
-use rustls::{DigitallySignedStruct, DistinguishedName as RustlsDn, Error as TlsError, SignatureScheme};
+use rustls::{
+    DigitallySignedStruct, DistinguishedName as RustlsDn, Error as TlsError, SignatureScheme,
+};
+use sha2::{Digest as Sha2Digest, Sha512};
 
 /// RFC 8410 Ed25519 SubjectPublicKeyInfo ASN.1 prefix:
 /// `30 2a 30 05 06 03 2b 65 70 03 21 00` followed immediately by the 32-byte raw Ed25519 public key!
@@ -131,7 +133,10 @@ impl VibeIdentity {
     /// Derives a symmetric 32-byte `pair_punch_secret` between `self` and `peer_ed25519_pubkey`
     /// via cofactor-cleared Curve25519 static ECDH (`[8 * a_local] * A_peer == [8 * a_peer] * A_local`),
     /// rejecting small-order torsion points so active scanners knowing only `PK_host` cannot forge `VP01`.
-    pub fn derive_static_pair_punch_secret(&self, peer_ed25519_pubkey: &[u8; 32]) -> Option<[u8; 32]> {
+    pub fn derive_static_pair_punch_secret(
+        &self,
+        peer_ed25519_pubkey: &[u8; 32],
+    ) -> Option<[u8; 32]> {
         let seed = self.extract_ed25519_private_seed()?;
         let peer_pt = CompressedEdwardsY(*peer_ed25519_pubkey).decompress()?;
         if peer_pt.is_small_order() {
@@ -173,7 +178,10 @@ pub fn extract_ed25519_pubkey_from_cert_der(cert_der: &[u8]) -> Option<[u8; 32]>
     let der = CertificateDer::from(cert_der);
     let cert = webpki::EndEntityCert::try_from(&der).ok()?;
     let spki = cert.subject_public_key_info();
-    spki.as_ref().strip_prefix(&ED25519_SPKI_PREFIX)?.try_into().ok()
+    spki.as_ref()
+        .strip_prefix(&ED25519_SPKI_PREFIX)?
+        .try_into()
+        .ok()
 }
 
 #[cfg(test)]
@@ -185,7 +193,10 @@ mod certificate_tests {
         let identity = VibeIdentity::generate("loopback").unwrap();
         let pair = KeyPair::from_der(&identity.key_pkcs8_der).unwrap();
         let expected: [u8; 32] = pair.public_key_raw().try_into().unwrap();
-        assert_eq!(extract_ed25519_pubkey_from_cert_der(&identity.cert_der), Some(expected));
+        assert_eq!(
+            extract_ed25519_pubkey_from_cert_der(&identity.cert_der),
+            Some(expected)
+        );
         assert_eq!(identity.ed25519_pubkey, expected);
     }
 

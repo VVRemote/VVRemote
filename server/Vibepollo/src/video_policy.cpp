@@ -8,14 +8,14 @@ namespace video::policy {
   namespace {
     bool equals_case_insensitive(std::string_view left, std::string_view right) {
       return left.size() == right.size() && std::equal(
-        left.begin(),
-        left.end(),
-        right.begin(),
-        [](const char lhs, const char rhs) {
-          return std::tolower(static_cast<unsigned char>(lhs)) ==
-                 std::tolower(static_cast<unsigned char>(rhs));
-        }
-      );
+                                              left.begin(),
+                                              left.end(),
+                                              right.begin(),
+                                              [](const char lhs, const char rhs) {
+                                                return std::tolower(static_cast<unsigned char>(lhs)) ==
+                                                       std::tolower(static_cast<unsigned char>(rhs));
+                                              }
+                                            );
     }
   }  // namespace
 
@@ -64,8 +64,12 @@ namespace video::policy {
   }
 
   rational_t framerate_x100_to_rational(std::int32_t value) {
-    if (value % 2997 == 0) return {(value / 2997) * 30000, 1001};
-    if (value == 2397 || value == 2398) return {24000, 1001};
+    if (value % 2997 == 0) {
+      return {(value / 2997) * 30000, 1001};
+    }
+    if (value == 2397 || value == 2398) {
+      return {24000, 1001};
+    }
     const auto divisor = std::gcd(value, 100);
     return {value / divisor, 100 / divisor};
   }

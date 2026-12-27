@@ -1,38 +1,42 @@
 """Run production live-recovery helpers against deterministic driver and SetupAPI seams."""
+
 import pathlib
 import subprocess
 import tempfile
 
 root = pathlib.Path(__file__).resolve().parents[2]
-source = (root / 'src/platform/windows/virtual_display_sunshine.cpp').read_text()
+source = (root / "src/platform/windows/virtual_display_sunshine.cpp").read_text()
+
 
 def function(signature):
     start = source.index(signature)
-    brace = source.index('{', start)
+    brace = source.index("{", start)
     end, depth = brace + 1, 1
     while depth:
-        depth += (source[end] == '{') - (source[end] == '}')
+        depth += (source[end] == "{") - (source[end] == "}")
         end += 1
     return source[start:end]
 
-ccd_presence = function('    MonitorTargetPresence ccd_target_presence(')
-driver_presence = function('    MonitorTargetPresence driver_target_presence(')
-target_presence = function('    MonitorTargetPresence monitor_target_presence(')
-target_presence = target_presence.replace('monitor_target_presence(', 'actual_monitor_target_presence(')
-reactivate_presence = function('    bool reactivate_owned_virtual_display(')
-reactivate_presence = reactivate_presence.replace('monitor_target_presence(', 'actual_monitor_target_presence(')
-gdi_name_check = function('    bool is_gdi_display_name(')
-presence_check = function('    bool is_virtual_display_present(')
-presence_check = presence_check.replace('is_virtual_display_present(', 'actual_is_virtual_display_present(')
-monitor_path_for_id = function('    std::optional<std::wstring> resolve_monitor_device_path_for_device_id(')
-product_code_from_id = function('    std::uint16_t virtual_display_product_code_from_display_id(')
-product_code_string_from_id = function('    std::string virtual_display_product_code_string_from_display_id(')
-serial_number_from_id = function('    std::uint32_t virtual_display_serial_number_from_display_id(')
-edid_match = function('    bool matches_virtual_display_id_edid(')
-container_lookup = function('    std::optional<GUID> monitor_container_id_from_device_path(')
-stable_identity_match = function('    bool matches_virtual_display_id_identity(')
 
-program = r'''
+ccd_presence = function("    MonitorTargetPresence ccd_target_presence(")
+driver_presence = function("    MonitorTargetPresence driver_target_presence(")
+target_presence = function("    MonitorTargetPresence monitor_target_presence(")
+target_presence = target_presence.replace("monitor_target_presence(", "actual_monitor_target_presence(")
+reactivate_presence = function("    bool reactivate_owned_virtual_display(")
+reactivate_presence = reactivate_presence.replace("monitor_target_presence(", "actual_monitor_target_presence(")
+gdi_name_check = function("    bool is_gdi_display_name(")
+presence_check = function("    bool is_virtual_display_present(")
+presence_check = presence_check.replace("is_virtual_display_present(", "actual_is_virtual_display_present(")
+monitor_path_for_id = function("    std::optional<std::wstring> resolve_monitor_device_path_for_device_id(")
+product_code_from_id = function("    std::uint16_t virtual_display_product_code_from_display_id(")
+product_code_string_from_id = function("    std::string virtual_display_product_code_string_from_display_id(")
+serial_number_from_id = function("    std::uint32_t virtual_display_serial_number_from_display_id(")
+edid_match = function("    bool matches_virtual_display_id_edid(")
+container_lookup = function("    std::optional<GUID> monitor_container_id_from_device_path(")
+stable_identity_match = function("    bool matches_virtual_display_id_identity(")
+
+program = (
+    r"""
 #include "src/capture_recovery.h"
 #include "src/platform/windows/virtual_display_policy.h"
 #include "src/platform/windows/virtual_display_recovery_policy.h"
@@ -241,7 +245,19 @@ void observe_frame(const std::string &output,std::uint64_t instance,
  );
 }
 bool is_virtual_display_device(const display_device::EnumeratedDevice &device) {return device.virtual_display;}
-''' + product_code_from_id + '\n' + product_code_string_from_id + '\n' + serial_number_from_id + '\n' + edid_match + '\n' + container_lookup + '\n' + stable_identity_match + r'''
+"""
+    + product_code_from_id
+    + "\n"
+    + product_code_string_from_id
+    + "\n"
+    + serial_number_from_id
+    + "\n"
+    + edid_match
+    + "\n"
+    + container_lookup
+    + "\n"
+    + stable_identity_match
+    + r"""
 namespace platf::display_helper {
 struct Coordinator {
  static Coordinator &instance() {static Coordinator c;return c;}
@@ -257,7 +273,23 @@ bool reactivate_owned_virtual_display(const std::string &id,const std::function<
  ++helper_applies;return helper_ok;
 }
 }
-''' + function('    std::optional<std::wstring> resolve_virtual_display_name_for_device_id(') + '\n' + monitor_path_for_id + '\n' + gdi_name_check + '\n' + presence_check + '\n' + ccd_presence + '\n' + driver_presence + '\n' + target_presence + '\n' + reactivate_presence + r'''
+"""
+    + function("    std::optional<std::wstring> resolve_virtual_display_name_for_device_id(")
+    + "\n"
+    + monitor_path_for_id
+    + "\n"
+    + gdi_name_check
+    + "\n"
+    + presence_check
+    + "\n"
+    + ccd_presence
+    + "\n"
+    + driver_presence
+    + "\n"
+    + target_presence
+    + "\n"
+    + reactivate_presence
+    + r"""
 int main() {
  assert(VDISPLAY::policy::readiness_has_dynamic_identity_hint(true,false,false,false,false,false));
  assert(VDISPLAY::policy::readiness_has_strong_identity_hint(true,false,false,false));
@@ -616,11 +648,30 @@ int main() {
  observe_frame("DISPLAY17",captures.begin_capture());
  assert(weak_state.capture_confirmation.poll(std::chrono::steady_clock::now()+7s)==video::capture_recovery::confirmation_status::confirmed);
 }
-'''
-with tempfile.TemporaryDirectory(prefix='live-recovery-') as d:
-    cpp = pathlib.Path(d) / 'test.cpp'
-    binary = pathlib.Path(d) / 'test'
+"""
+)
+with tempfile.TemporaryDirectory(prefix="live-recovery-") as d:
+    cpp = pathlib.Path(d) / "test.cpp"
+    binary = pathlib.Path(d) / "test"
     cpp.write_text(program)
-    subprocess.run(['g++', '-std=c++23', '-O1', '-pthread', '-Wall', '-Wextra', '-Werror', '-I', str(root), str(cpp), '-o', str(binary)], check=True)
+    subprocess.run(
+        [
+            "g++",
+            "-std=c++23",
+            "-O1",
+            "-pthread",
+            "-Wall",
+            "-Wextra",
+            "-Werror",
+            "-I",
+            str(root),
+            str(cpp),
+            "-o",
+            str(binary),
+        ],
+        check=True,
+    )
     subprocess.run([str(binary)], check=True, timeout=10)
-print('Live recovery: exact lease, EDID-collision container identity, no-devices lifecycle, cancellation, lock contention and capture acknowledgement passed')
+print(
+    "Live recovery: exact lease, EDID-collision container identity, no-devices lifecycle, cancellation, lock contention and capture acknowledgement passed"
+)

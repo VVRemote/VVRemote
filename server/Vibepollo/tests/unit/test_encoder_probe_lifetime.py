@@ -4,6 +4,7 @@
 No Windows or GPU APIs execute. The source body and any legacy thread-local
 cache declarations are compiled unchanged, to check actual ownership on exit.
 """
+
 import argparse
 from pathlib import Path
 import re
@@ -24,11 +25,11 @@ def main():
     while depth:
         end += 1
         depth += (source[end] == "{") - (source[end] == "}")
-    body = source[start:end + 1]
-    legacy_cache = "\n".join(re.findall(
-        r"^  static thread_local .* cached_(?:probe_display|display_type).*;$",
-        source, re.MULTILINE))
-    prefix = r'''
+    body = source[start : end + 1]
+    legacy_cache = "\n".join(
+        re.findall(r"^  static thread_local .* cached_(?:probe_display|display_type).*;$", source, re.MULTILINE)
+    )
+    prefix = r"""
 #include <bitset>
 #include <chrono>
 #include <cstdlib>
@@ -104,8 +105,8 @@ namespace video {
     if (throws) throw std::runtime_error("driver failure");
     return invalid ? -1 : VUI_PARAMS;
   }
-'''
-    suffix = r'''
+"""
+    suffix = r"""
 }
 void require(bool value, const char *message) {
   if (!value) { std::cerr << message << '\n'; std::exit(1); }
@@ -141,13 +142,15 @@ int main() {
   for (int i = 0; i < 100; ++i) require(run() && live == 0, "repeated probes retain resources");
   std::cout << "Encoder probe lifetime regressions passed\n";
 }
-'''
+"""
     with tempfile.TemporaryDirectory() as directory:
         cpp = Path(directory) / "probe.cpp"
         exe = Path(directory) / "probe"
         cpp.write_text(prefix + legacy_cache + "\n" + body + suffix)
-        subprocess.run([args.compiler, "-std=c++20", "-Wall", "-Wextra", "-Werror",
-                        str(cpp), "-pthread", "-o", str(exe)], check=True)
+        subprocess.run(
+            [args.compiler, "-std=c++20", "-Wall", "-Wextra", "-Werror", str(cpp), "-pthread", "-o", str(exe)],
+            check=True,
+        )
         subprocess.run([str(exe)], check=True)
 
 

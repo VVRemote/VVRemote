@@ -26,8 +26,8 @@
   #ifndef WIN32_LEAN_AND_MEAN
     #define WIN32_LEAN_AND_MEAN
   #endif
-  #include <windows.h>
   #include <sddl.h>
+  #include <windows.h>
 #endif
 
 namespace platf::winlogon_broker {
@@ -51,28 +51,45 @@ namespace platf::winlogon_broker {
   /// are restricted strictly to `0x1000` (`PROCESS_QUERY_LIMITED_INFORMATION`), blocking `WRITE_DAC`
   /// self-owner escalation, `PROCESS_VM_READ`, thread/VM injection, and handle duplication.
   [[nodiscard]] constexpr bool verify_anti_same_uid_process_sddl_invariants(std::string_view sddl) noexcept {
-    if (!sddl.starts_with("D:P(") && !sddl.starts_with("O:SYD:P(")) return false;
-    if (sddl.find("(A;;GA;;;SY)") == std::string_view::npos) return false;
-    if (sddl.find("(A;;GA;;;BA)") == std::string_view::npos) return false;
-    if (sddl.find(";;;WD)") != std::string_view::npos || sddl.find(";;;AU)") != std::string_view::npos) return false;
+    if (!sddl.starts_with("D:P(") && !sddl.starts_with("O:SYD:P(")) {
+      return false;
+    }
+    if (sddl.find("(A;;GA;;;SY)") == std::string_view::npos) {
+      return false;
+    }
+    if (sddl.find("(A;;GA;;;BA)") == std::string_view::npos) {
+      return false;
+    }
+    if (sddl.find(";;;WD)") != std::string_view::npos || sddl.find(";;;AU)") != std::string_view::npos) {
+      return false;
+    }
 
     for (std::string_view trustee : {std::string_view(";;;OW)"), std::string_view(";;;IU)")}) {
       const auto pos = sddl.find(trustee);
-      if (pos == std::string_view::npos) return false;
+      if (pos == std::string_view::npos) {
+        return false;
+      }
       const auto ace_start = sddl.rfind('(', pos);
-      if (ace_start == std::string_view::npos) return false;
+      if (ace_start == std::string_view::npos) {
+        return false;
+      }
       const auto ace = sddl.substr(ace_start, pos - ace_start + trustee.size());
       const bool ok = (trustee == ";;;OW)") ? (ace == "(A;;0x1000;;;OW)") : (ace == "(A;;0x1000;;;IU)");
-      if (!ok) return false;
+      if (!ok) {
+        return false;
+      }
     }
     return true;
   }
+
   static_assert(verify_anti_same_uid_process_sddl_invariants(kAntiSameUidInjectionProcessSddlUtf8));
   static_assert(verify_anti_same_uid_process_sddl_invariants(kServiceOwnedHostProcessSddlUtf8));
 
   /// Portable volatile zeroing fallback when compiling cross-platform tests outside MSVC/MinGW WinSDK.
   inline void scrub_sensitive_memory(void *ptr, std::size_t len) noexcept {
-    if (!ptr || len == 0) return;
+    if (!ptr || len == 0) {
+      return;
+    }
 #if defined(_WIN32) && defined(SecureZeroMemory)
     SecureZeroMemory(ptr, len);
 #else
@@ -86,13 +103,16 @@ namespace platf::winlogon_broker {
 #ifdef _WIN32
   /// Applies `D:P(A;;GA;;;SY)(A;;GA;;;BA)(A;;0x1000;;;OW)(A;;0x1000;;;IU)` to `process_handle`.
   inline bool apply_anti_same_uid_injection_process_dacl(HANDLE process_handle) noexcept {
-    if (!process_handle) return false;
+    if (!process_handle) {
+      return false;
+    }
     PSECURITY_DESCRIPTOR sd = nullptr;
     if (!ConvertStringSecurityDescriptorToSecurityDescriptorW(
           kAntiSameUidInjectionProcessSddlW.data(),
           SDDL_REVISION_1,
           &sd,
-          nullptr)) {
+          nullptr
+        )) {
       return false;
     }
     const BOOL ok = SetKernelObjectSecurity(process_handle, DACL_SECURITY_INFORMATION, sd);
@@ -103,13 +123,16 @@ namespace platf::winlogon_broker {
   /// Invoked by `sunshinesvc` (`LocalSystem`) on spawned host process handles to transfer object
   /// ownership to `SY` in addition to installing the `OWNER_RIGHTS`-clamped protected DACL.
   inline bool apply_service_owned_anti_injection_security(HANDLE process_handle) noexcept {
-    if (!process_handle) return false;
+    if (!process_handle) {
+      return false;
+    }
     PSECURITY_DESCRIPTOR sd = nullptr;
     if (!ConvertStringSecurityDescriptorToSecurityDescriptorW(
           kServiceOwnedHostProcessSddlW.data(),
           SDDL_REVISION_1,
           &sd,
-          nullptr)) {
+          nullptr
+        )) {
       return false;
     }
     const BOOL ok = SetKernelObjectSecurity(
@@ -128,7 +151,8 @@ namespace platf::winlogon_broker {
     using FnSetProcessMitigationPolicy = BOOL(WINAPI *)(int, PVOID, SIZE_T);
     if (HMODULE k32 = GetModuleHandleW(L"kernel32.dll")) {
       if (auto *set_mitigation = reinterpret_cast<FnSetProcessMitigationPolicy>(
-            GetProcAddress(k32, "SetProcessMitigationPolicy"))) {
+            GetProcAddress(k32, "SetProcessMitigationPolicy")
+          )) {
         // 2 = ProcessDynamicCodePolicy (`ProhibitDynamicCode = bit 0`)
         DWORD dynamic_code_flags = 0x1U;
         (void) set_mitigation(2, &dynamic_code_flags, sizeof(dynamic_code_flags));
@@ -151,7 +175,9 @@ namespace platf::winlogon_broker {
 
   inline bool create_one_time_auth_secret_pipe(uint64_t secret, HANDLE &out_inheritable_read_pipe) noexcept {
     out_inheritable_read_pipe = nullptr;
-    if (secret == 0ULL) return false;
+    if (secret == 0ULL) {
+      return false;
+    }
 
     SECURITY_ATTRIBUTES sa {};
     sa.nLength = sizeof(sa);
@@ -180,7 +206,9 @@ namespace platf::winlogon_broker {
 
   inline bool consume_one_time_auth_secret_from_pipe_handle(HANDLE read_pipe, uint64_t &out_secret) noexcept {
     out_secret = 0ULL;
-    if (!read_pipe || read_pipe == INVALID_HANDLE_VALUE) return false;
+    if (!read_pipe || read_pipe == INVALID_HANDLE_VALUE) {
+      return false;
+    }
 
     std::array<uint8_t, sizeof(uint64_t)> staging {};
     DWORD total = 0;
@@ -201,7 +229,9 @@ namespace platf::winlogon_broker {
     uint64_t val = 0ULL;
     std::memcpy(&val, staging.data(), sizeof(val));
     scrub_sensitive_memory(staging.data(), staging.size());
-    if (val == 0ULL) return false;
+    if (val == 0ULL) {
+      return false;
+    }
     out_secret = val;
     return true;
   }
@@ -225,7 +255,9 @@ namespace platf::winlogon_broker {
       handle_val = handle_val * 10U + static_cast<uintptr_t>(ch - L'0');
     }
     scrub_sensitive_memory(raw_h, sizeof(raw_h));
-    if (handle_val == 0) return false;
+    if (handle_val == 0) {
+      return false;
+    }
     return consume_one_time_auth_secret_from_pipe_handle(reinterpret_cast<HANDLE>(handle_val), out_secret);
   }
 #endif

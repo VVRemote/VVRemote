@@ -18,12 +18,12 @@
  */
 #pragma once
 
+#include "../vibe_quic/vibe_quic_ffi.h"
+
 #include <algorithm>
 #include <cstdint>
 #include <span>
 #include <vector>
-
-#include "../vibe_quic/vibe_quic_ffi.h"
 
 namespace vibe::abr {
 
@@ -61,12 +61,13 @@ namespace vibe::abr {
       1U,  // motion_vectors_over_pic_boundaries_flag
       0U,  // max_bytes_per_pic_denom
       0U,  // max_bits_per_mb_denom
-      15U, // log2_max_mv_length_horizontal
-      15U, // log2_max_mv_length_vertical
+      15U,  // log2_max_mv_length_horizontal
+      15U,  // log2_max_mv_length_vertical
       0U,  // num_reorder_frames (ALWAYS 0, even with 2-slot or 4-slot LTR!)
       static_cast<uint8_t>(clamped_ltr + 1U),  // max_dec_frame_buffering
     };
   }
+
   static_assert(compute_sps_vui_low_latency_constexpr(0U).num_reorder_frames == 0U);
   static_assert(compute_sps_vui_low_latency_constexpr(0U).max_dec_frame_buffering == 1U);
   static_assert(compute_sps_vui_low_latency_constexpr(2U).num_reorder_frames == 0U);
@@ -77,7 +78,7 @@ namespace vibe::abr {
    */
   class DesktopIdleGate {
   public:
-    explicit DesktopIdleGate(uint32_t idle_grace_frames = 2, uint64_t frame_interval_us = 16667ULL) noexcept :
+    explicit DesktopIdleGate(uint32_t idle_grace_frames = 2, uint64_t frame_interval_us = 16667ULL) noexcept:
         frame_interval_us_(std::max<uint64_t>(frame_interval_us, 8000ULL)),
         handle_(vibe_idle_gate_create(std::max(idle_grace_frames, 1U) * frame_interval_us_)) {}
 
@@ -90,7 +91,7 @@ namespace vibe::abr {
     DesktopIdleGate(const DesktopIdleGate &) = delete;
     DesktopIdleGate &operator=(const DesktopIdleGate &) = delete;
 
-    DesktopIdleGate(DesktopIdleGate &&other) noexcept :
+    DesktopIdleGate(DesktopIdleGate &&other) noexcept:
         frame_interval_us_(other.frame_interval_us_),
         synthetic_clock_us_(other.synthetic_clock_us_),
         next_frame_id_(other.next_frame_id_),
@@ -114,9 +115,7 @@ namespace vibe::abr {
         }
       }
       synthetic_clock_us_ += frame_interval_us_;
-      const uint32_t eff_acked_fid = client_confirmed_tail && client_last_decoded_frame_id == 0
-                                       ? (next_frame_id_ > 0 ? next_frame_id_ - 1U : 0U)
-                                       : client_last_decoded_frame_id;
+      const uint32_t eff_acked_fid = client_confirmed_tail && client_last_decoded_frame_id == 0 ? (next_frame_id_ > 0 ? next_frame_id_ - 1U : 0U) : client_last_decoded_frame_id;
       VibeCIdleGateDecision dec {};
       vibe_idle_gate_step(
         handle_,

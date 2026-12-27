@@ -1,10 +1,11 @@
 """Exercise the host VHF key mapping and ordered relative-input policy."""
+
 from pathlib import Path
 import subprocess
 import tempfile
 
 ROOT = Path(__file__).resolve().parents[2]
-SOURCE = r'''
+SOURCE = r"""
 #include "src/platform/windows/vhf_keyboard_mouse_policy.h"
 #include "src/input_scroll_policy.h"
 #include <cassert>
@@ -115,13 +116,15 @@ int main() {
   }));
   assert(sent.size() == 1); // Do not send subsequent pieces after a failure.
 }
-'''
+"""
 
 with tempfile.TemporaryDirectory() as directory:
-    source = Path(directory) / 'test.cpp'
-    program = Path(directory) / 'test.exe'
-    source.write_text(SOURCE, encoding='utf-8')
-    subprocess.run(['g++', '-std=c++20', '-Wall', '-Wextra', '-Werror',
-                    '-I', str(ROOT), str(source), '-o', str(program)], check=True)
+    source = Path(directory) / "test.cpp"
+    program = Path(directory) / "test.exe"
+    source.write_text(SOURCE, encoding="utf-8")
+    subprocess.run(
+        ["g++", "-std=c++20", "-Wall", "-Wextra", "-Werror", "-I", str(ROOT), str(source), "-o", str(program)],
+        check=True,
+    )
     subprocess.run([str(program)], check=True)
-print('VHF keyboard/mouse policy tests passed')
+print("VHF keyboard/mouse policy tests passed")

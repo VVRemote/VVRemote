@@ -59,7 +59,9 @@ namespace vibe::easytier {
     }
 
     constexpr std::string_view strip_trailing_dots_sv(std::string_view sv) noexcept {
-      while (!sv.empty() && sv.back() == '.') sv.remove_suffix(1);
+      while (!sv.empty() && sv.back() == '.') {
+        sv.remove_suffix(1);
+      }
       return sv;
     }
 
@@ -72,14 +74,20 @@ namespace vibe::easytier {
     }
 
     constexpr bool is_valid_rfc3986_scheme(std::string_view scheme) noexcept {
-      if (scheme.empty()) return false;
+      if (scheme.empty()) {
+        return false;
+      }
       const char f = scheme.front();
-      if (!((f >= 'a' && f <= 'z') || (f >= 'A' && f <= 'Z'))) return false;
+      if (!((f >= 'a' && f <= 'z') || (f >= 'A' && f <= 'Z'))) {
+        return false;
+      }
       for (std::size_t i = 1; i < scheme.size(); ++i) {
         const char c = scheme[i];
         const bool ok = (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') ||
                         (c >= '0' && c <= '9') || c == '+' || c == '-' || c == '.';
-        if (!ok) return false;
+        if (!ok) {
+          return false;
+        }
       }
       return true;
     }
@@ -89,12 +97,18 @@ namespace vibe::easytier {
       std::size_t pos = 0;
       for (int i = 0; i < 4; ++i) {
         const std::size_t dot = (i < 3) ? host.find('.', pos) : host.size();
-        if (dot == std::string_view::npos || dot <= pos || (dot - pos) > 3) return std::nullopt;
+        if (dot == std::string_view::npos || dot <= pos || (dot - pos) > 3) {
+          return std::nullopt;
+        }
         unsigned int val = 0;
         const auto sub = host.substr(pos, dot - pos);
-        if (sub.size() > 1 && sub[0] == '0') return std::nullopt;
+        if (sub.size() > 1 && sub[0] == '0') {
+          return std::nullopt;
+        }
         auto [ptr, ec] = std::from_chars(sub.data(), sub.data() + sub.size(), val);
-        if (ec != std::errc {} || ptr != sub.data() + sub.size() || val > 255) return std::nullopt;
+        if (ec != std::errc {} || ptr != sub.data() + sub.size() || val > 255) {
+          return std::nullopt;
+        }
         octets[i] = static_cast<uint8_t>(val);
         pos = dot + 1;
       }
@@ -102,15 +116,21 @@ namespace vibe::easytier {
     }
 
     constexpr bool is_decimal_or_hex_whatwg_token(std::string_view tok) noexcept {
-      if (tok.empty()) return false;
+      if (tok.empty()) {
+        return false;
+      }
       if (tok.size() >= 2 && tok[0] == '0' && (tok[1] == 'x' || tok[1] == 'X')) {
         for (std::size_t i = 2; i < tok.size(); ++i) {
-          if (!is_ascii_hex_digit(tok[i])) return false;
+          if (!is_ascii_hex_digit(tok[i])) {
+            return false;
+          }
         }
         return true;
       }
       for (char c : tok) {
-        if (c < '0' || c > '9') return false;
+        if (c < '0' || c > '9') {
+          return false;
+        }
       }
       return true;
     }
@@ -119,9 +139,13 @@ namespace vibe::easytier {
     /// (`0177.0.0.1`, `012.0.0.1`, `0x7f.0.0.1`, `0x7f000001`, `2130706433`, `127.1`, `999.0.0.1`)
     /// in 1:1 parity with Android `NetHelper.isNonCanonicalWhatwgIpv4Alias` and Rust `net_policy.rs`.
     constexpr bool is_non_canonical_whatwg_ipv4_alias(std::string_view raw_host) noexcept {
-      if (raw_host.find(':') != std::string_view::npos) return false;
+      if (raw_host.find(':') != std::string_view::npos) {
+        return false;
+      }
       const std::string_view clean = strip_trailing_dots_sv(raw_host);
-      if (clean.empty() || parse_ipv4_octets(clean).has_value()) return false;
+      if (clean.empty() || parse_ipv4_octets(clean).has_value()) {
+        return false;
+      }
       std::size_t parts = 1;
       std::size_t part_start = 0;
       for (std::size_t i = 0; i <= clean.size(); ++i) {
@@ -144,41 +168,55 @@ namespace vibe::easytier {
       std::array<uint16_t, 8> &out,
       std::size_t max_groups
     ) noexcept {
-      if (sv.empty()) return std::size_t {0};
+      if (sv.empty()) {
+        return std::size_t {0};
+      }
       std::size_t count = 0;
       std::size_t pos = 0;
       while (true) {
-        if (count >= max_groups) return std::nullopt;
+        if (count >= max_groups) {
+          return std::nullopt;
+        }
         const std::size_t colon = sv.find(':', pos);
         const std::string_view grp =
           (colon == std::string_view::npos) ? sv.substr(pos) : sv.substr(pos, colon - pos);
-        if (grp.empty() || grp.size() > 4) return std::nullopt;
+        if (grp.empty() || grp.size() > 4) {
+          return std::nullopt;
+        }
         unsigned int val = 0;
         auto [ptr, ec] = std::from_chars(grp.data(), grp.data() + grp.size(), val, 16);
-        if (ec != std::errc {} || ptr != grp.data() + grp.size() || val > 0xFFFFU) return std::nullopt;
+        if (ec != std::errc {} || ptr != grp.data() + grp.size() || val > 0xFFFFU) {
+          return std::nullopt;
+        }
         out[count++] = static_cast<uint16_t>(val);
-        if (colon == std::string_view::npos) break;
+        if (colon == std::string_view::npos) {
+          break;
+        }
         pos = colon + 1;
       }
       return count;
     }
 
     constexpr std::optional<std::array<uint16_t, 8>> parse_ipv6_segments(std::string_view host) noexcept {
-      if (host.find(':') == std::string_view::npos) return std::nullopt;
+      if (host.find(':') == std::string_view::npos) {
+        return std::nullopt;
+      }
       bool has_v4_tail = false;
       uint16_t v4_hi = 0, v4_lo = 0;
       std::string_view hex_part = host;
       if (host.find('.') != std::string_view::npos) {
         const std::size_t last_colon = host.rfind(':');
-        if (last_colon == std::string_view::npos) return std::nullopt;
+        if (last_colon == std::string_view::npos) {
+          return std::nullopt;
+        }
         const auto tail_v4 = parse_ipv4_octets(host.substr(last_colon + 1));
-        if (!tail_v4.has_value()) return std::nullopt;
+        if (!tail_v4.has_value()) {
+          return std::nullopt;
+        }
         has_v4_tail = true;
         v4_hi = static_cast<uint16_t>((static_cast<uint16_t>((*tail_v4)[0]) << 8U) | (*tail_v4)[1]);
         v4_lo = static_cast<uint16_t>((static_cast<uint16_t>((*tail_v4)[2]) << 8U) | (*tail_v4)[3]);
-        hex_part = (last_colon > 0 && host[last_colon - 1] == ':')
-                     ? host.substr(0, last_colon + 1)
-                     : host.substr(0, last_colon);
+        hex_part = (last_colon > 0 && host[last_colon - 1] == ':') ? host.substr(0, last_colon + 1) : host.substr(0, last_colon);
       }
 
       const std::size_t max_segs = has_v4_tail ? 6U : 8U;
@@ -186,7 +224,9 @@ namespace vibe::easytier {
       const std::size_t dc = hex_part.find("::");
       if (dc == std::string_view::npos) {
         const auto n = parse_ipv6_hex_groups(hex_part, segs, max_segs);
-        if (!n.has_value() || *n != max_segs) return std::nullopt;
+        if (!n.has_value() || *n != max_segs) {
+          return std::nullopt;
+        }
       } else {
         std::array<uint16_t, 8> left {}, right {};
         const auto n_left = parse_ipv6_hex_groups(hex_part.substr(0, dc), left, max_segs);
@@ -194,8 +234,12 @@ namespace vibe::easytier {
         if (!n_left.has_value() || !n_right.has_value() || (*n_left + *n_right) >= max_segs) {
           return std::nullopt;
         }
-        for (std::size_t i = 0; i < *n_left; ++i) segs[i] = left[i];
-        for (std::size_t i = 0; i < *n_right; ++i) segs[max_segs - *n_right + i] = right[i];
+        for (std::size_t i = 0; i < *n_left; ++i) {
+          segs[i] = left[i];
+        }
+        for (std::size_t i = 0; i < *n_right; ++i) {
+          segs[max_segs - *n_right + i] = right[i];
+        }
       }
       if (has_v4_tail) {
         segs[6] = v4_hi;
@@ -205,7 +249,9 @@ namespace vibe::easytier {
     }
 
     constexpr bool is_structurally_valid_clean_host(std::string_view host) noexcept {
-      if (host.empty() || host.find_first_of("[]") != std::string_view::npos) return false;
+      if (host.empty() || host.find_first_of("[]") != std::string_view::npos) {
+        return false;
+      }
       if (host.find(':') != std::string_view::npos) {
         return parse_ipv6_segments(host).has_value();
       }
@@ -222,7 +268,9 @@ namespace vibe::easytier {
       const bool v4_compat =
         (s[0] == 0 && s[1] == 0 && s[2] == 0 && s[3] == 0 && s[4] == 0 && s[5] == 0 &&
          !(s[6] == 0 && s[7] <= 1U));
-      if (!v4_mapped && !nat64 && !v4_compat) return std::nullopt;
+      if (!v4_mapped && !nat64 && !v4_compat) {
+        return std::nullopt;
+      }
       return std::array<uint8_t, 4> {
         static_cast<uint8_t>((s[6] >> 8U) & 0xFFU),
         static_cast<uint8_t>(s[6] & 0xFFU),
@@ -232,8 +280,12 @@ namespace vibe::easytier {
     }
 
     constexpr bool is_forbidden_ipv4(const std::array<uint8_t, 4> &ip) noexcept {
-      if (ip[0] == 127 || ip[0] == 0) return true;
-      if (ip[0] == 169 && ip[1] == 254) return true;
+      if (ip[0] == 127 || ip[0] == 0) {
+        return true;
+      }
+      if (ip[0] == 169 && ip[1] == 254) {
+        return true;
+      }
       if (ip[0] == policy::kVspSyntheticOverlayIpv4Prefix[0] &&
           ip[1] == policy::kVspSyntheticOverlayIpv4Prefix[1] &&
           ip[2] == policy::kVspSyntheticOverlayIpv4Prefix[2]) {
@@ -255,17 +307,27 @@ namespace vibe::easytier {
     };
 
     constexpr uint16_t default_port_for_scheme(std::string_view scheme) noexcept {
-      if (scheme == "tcp" || scheme == "udp") return policy::kDefaultEasyTierListenerPort;
-      if (scheme == "ws" || scheme == "http") return policy::kDefaultWsBootstrapPort;
-      if (scheme == "wss" || scheme == "https") return policy::kDefaultWssBootstrapPort;
+      if (scheme == "tcp" || scheme == "udp") {
+        return policy::kDefaultEasyTierListenerPort;
+      }
+      if (scheme == "ws" || scheme == "http") {
+        return policy::kDefaultWsBootstrapPort;
+      }
+      if (scheme == "wss" || scheme == "https") {
+        return policy::kDefaultWssBootstrapPort;
+      }
       return 0;
     }
 
     bool strip_ipv6_zone_and_verify(std::string &s, bool was_bracketed, bool &had_ipv6_zone) noexcept {
       if (const auto zone = s.find('%'); zone != std::string::npos) {
-        if (zone == 0 || zone + 1 >= s.size()) return false;
+        if (zone == 0 || zone + 1 >= s.size()) {
+          return false;
+        }
         s.erase(zone);
-        if (s.find(':') == std::string::npos) return false;
+        if (s.find(':') == std::string::npos) {
+          return false;
+        }
         had_ipv6_zone = true;
       }
       return !was_bracketed || (s.find(':') != std::string::npos);
@@ -293,7 +355,9 @@ namespace vibe::easytier {
       }
 
       if (policy::is_dns_discovery_pipe_scheme(out.scheme)) {
-        while (!s.empty() && s.back() == '/') s.pop_back();
+        while (!s.empty() && s.back() == '/') {
+          s.pop_back();
+        }
         if (s.empty() || s.find_first_of("/?#@") != std::string::npos) {
           out.malformed = true;
           return out;
@@ -361,9 +425,9 @@ namespace vibe::easytier {
         }
       }
       if (!strip_ipv6_zone_and_verify(s, was_bracketed, out.had_ipv6_zone)) {
-          out.malformed = true;
-          return out;
-        }
+        out.malformed = true;
+        return out;
+      }
       out.host = to_lower_ascii(s);
       if (!is_structurally_valid_clean_host(out.host)) {
         out.malformed = true;
@@ -381,7 +445,9 @@ namespace vibe::easytier {
         out.explicit_port = static_cast<uint16_t>(parsed_port);
         out.port = out.explicit_port;
       }
-      if (out.port == 0 && !out.scheme.empty()) out.port = default_port_for_scheme(out.scheme);
+      if (out.port == 0 && !out.scheme.empty()) {
+        out.port = default_port_for_scheme(out.scheme);
+      }
       return out;
     }
 
@@ -400,9 +466,13 @@ namespace vibe::easytier {
       std::string out;
       out.reserve(original_trimmed.size() + 16);
       out.append(ep.scheme).append("://").append(ep.userinfo);
-      if (is_v6) out.push_back('[');
+      if (is_v6) {
+        out.push_back('[');
+      }
       out.append(effective_host);
-      if (is_v6) out.push_back(']');
+      if (is_v6) {
+        out.push_back(']');
+      }
       const uint16_t port_to_emit = needs_default_tcp_udp_port ? ep.port : ep.explicit_port;
       if (port_to_emit > 0) {
         out.push_back(':');
@@ -451,14 +521,18 @@ namespace vibe::easytier {
       std::unordered_set<std::string> ips;
       for (const auto &raw_ip : extra_ips) {
         const auto cleaned = to_lower_ascii(strip_cidr_bracket_and_zone_sv(raw_ip));
-        if (!cleaned.empty()) ips.insert(canonical_ip_key(cleaned));
+        if (!cleaned.empty()) {
+          ips.insert(canonical_ip_key(cleaned));
+        }
       }
 #if defined(VIBE_HAS_POSIX_IFADDRS)
       struct ifaddrs *ifaddr = nullptr;
       if (::getifaddrs(&ifaddr) == 0 && ifaddr != nullptr) {
         char addr_buf[INET6_ADDRSTRLEN] {};
         for (struct ifaddrs *ifa = ifaddr; ifa != nullptr; ifa = ifa->ifa_next) {
-          if (ifa->ifa_addr == nullptr) continue;
+          if (ifa->ifa_addr == nullptr) {
+            continue;
+          }
           const int fam = ifa->ifa_addr->sa_family;
           if (fam == AF_INET) {
             const auto *sin = reinterpret_cast<const struct sockaddr_in *>(ifa->ifa_addr);
@@ -485,28 +559,42 @@ namespace vibe::easytier {
     std::string_view self_ip_or_host
   ) noexcept {
     const ParsedEndpointView parsed = parse_endpoint_uri(host_or_authority);
-    if (parsed.malformed) return true;
+    if (parsed.malformed) {
+      return true;
+    }
     const std::string_view host = strip_non_ipv6_trailing_dots_sv(parsed.host);
-    if (host.empty() || host == "localhost" || host.ends_with(".localhost")) return true;
+    if (host.empty() || host == "localhost" || host.ends_with(".localhost")) {
+      return true;
+    }
     const std::string self_raw = to_lower_ascii(strip_cidr_bracket_and_zone_sv(self_ip_or_host));
     const std::string_view self_target = strip_non_ipv6_trailing_dots_sv(self_raw);
-    if (!self_target.empty() && host == self_target) return true;
-    if (is_non_canonical_whatwg_ipv4_alias(host)) return true;
-    if (const auto v4 = parse_ipv4_octets(host)) return is_forbidden_ipv4(*v4);
+    if (!self_target.empty() && host == self_target) {
+      return true;
+    }
+    if (is_non_canonical_whatwg_ipv4_alias(host)) {
+      return true;
+    }
+    if (const auto v4 = parse_ipv4_octets(host)) {
+      return is_forbidden_ipv4(*v4);
+    }
     if (const auto v6 = parse_ipv6_segments(host)) {
       const auto &s = *v6;
       if (s[0] == 0 && s[1] == 0 && s[2] == 0 && s[3] == 0 &&
           s[4] == 0 && s[5] == 0 && s[6] == 0 && s[7] <= 1U) {
         return true;
       }
-      if ((s[0] & 0xFFC0U) == 0xFE80U || (s[0] & 0xFF00U) == 0xFF00U) return true;
+      if ((s[0] & 0xFFC0U) == 0xFE80U || (s[0] & 0xFF00U) == 0xFF00U) {
+        return true;
+      }
       if (s[0] == policy::kVspSyntheticUlaSeg0 &&
           s[1] == policy::kVspSyntheticUlaSeg1 &&
           s[2] == policy::kVspSyntheticUlaSeg2) {
         return true;
       }
       if (const auto emb_v4 = extract_embedded_ipv4(s)) {
-        if (is_forbidden_ipv4(*emb_v4)) return true;
+        if (is_forbidden_ipv4(*emb_v4)) {
+          return true;
+        }
         if (!self_target.empty()) {
           if (const auto self_v4 = parse_ipv4_octets(self_target); self_v4.has_value() && *emb_v4 == *self_v4) {
             return true;
@@ -529,18 +617,28 @@ namespace vibe::easytier {
     std::string_view self_hostname,
     const std::vector<std::string> &known_local_ips
   ) noexcept {
-    if (is_forbidden_loopback_or_self_host(endpoint_uri)) return true;
-    if (local_listen_port == 0) return false;
+    if (is_forbidden_loopback_or_self_host(endpoint_uri)) {
+      return true;
+    }
+    if (local_listen_port == 0) {
+      return false;
+    }
     const ParsedEndpointView parsed = parse_endpoint_uri(endpoint_uri);
     const uint16_t effective_port =
       (parsed.port != 0) ? parsed.port : (parsed.scheme.empty() ? policy::kDefaultEasyTierListenerPort : uint16_t {0});
-    if (effective_port != local_listen_port) return false;
+    if (effective_port != local_listen_port) {
+      return false;
+    }
     const std::string self_raw = to_lower_ascii(policy::trim_ascii_sv(self_hostname));
     const std::string_view norm_self_host = strip_non_ipv6_trailing_dots_sv(self_raw);
     const std::string_view clean_host = strip_non_ipv6_trailing_dots_sv(parsed.host);
-    if (!norm_self_host.empty() && clean_host == norm_self_host) return true;
+    if (!norm_self_host.empty() && clean_host == norm_self_host) {
+      return true;
+    }
     try {
-      if (collect_host_interface_ips(known_local_ips).contains(canonical_ip_key(clean_host))) return true;
+      if (collect_host_interface_ips(known_local_ips).contains(canonical_ip_key(clean_host))) {
+        return true;
+      }
     } catch (...) {
     }
     return false;
@@ -581,7 +679,9 @@ namespace vibe::easytier {
 
     for (const auto &peer_raw : cfg.peers) {
       std::string uri = policy::trim_ascii_copy(peer_raw);
-      if (uri.empty()) continue;
+      if (uri.empty()) {
+        continue;
+      }
       ParsedEndpointView parsed = parse_endpoint_uri(uri);
       if (!parsed.malformed && parsed.scheme.empty()) {
         uri = std::string(policy::kDefaultEasyTierPeerScheme) + "://" + uri;
@@ -628,7 +728,9 @@ namespace vibe::easytier {
     std::size_t *out_stripped_loopback_peers
   ) {
     auto compiled = compile(cfg, out_error);
-    if (!compiled.has_value()) return std::nullopt;
+    if (!compiled.has_value()) {
+      return std::nullopt;
+    }
     if (out_stripped_loopback_peers != nullptr) {
       *out_stripped_loopback_peers = compiled->stripped_loopback_peers;
     }

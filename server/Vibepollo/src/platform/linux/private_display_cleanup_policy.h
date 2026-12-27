@@ -37,17 +37,25 @@ namespace platf::linux_private_display::cleanup_policy {
   };
 
   /** Explicit termination still retires outputs when no physical restore guard exists. */
-  template <typename Outputs, typename Restore, typename Disconnect, typename Verify, typename Allowed>
+  template<typename Outputs, typename Restore, typename Disconnect, typename Verify, typename Allowed>
   terminal_result_t terminate_outputs(const Outputs &outputs, Restore restore, Disconnect disconnect, Verify verify, Allowed allowed) {
     terminal_result_t result;
-    if (!allowed()) return result;
+    if (!allowed()) {
+      return result;
+    }
     bool removed = true;
     for (const auto &name : outputs) {
       // Unknown helper completion fences further mutation, even for the killswitch.
-      if (!allowed()) return result;
-      if (!disconnect(name)) removed = false;
+      if (!allowed()) {
+        return result;
+      }
+      if (!disconnect(name)) {
+        removed = false;
+      }
     }
-    if (!allowed()) return result;
+    if (!allowed()) {
+      return result;
+    }
     // The emergency action ends virtual scanout before a slow saved restore.
     result.topology_restored = restore();
     result.virtual_displays_removed = allowed() && verify(outputs) && allowed() && removed;
@@ -62,18 +70,22 @@ namespace platf::linux_private_display::cleanup_policy {
     std::chrono::milliseconds restore_delay
   ) {
     if (app_paused && !restore_on_disconnect) {
-      if (paused_timeout_secs <= 0) return std::nullopt;
+      if (paused_timeout_secs <= 0) {
+        return std::nullopt;
+      }
       return std::chrono::seconds(paused_timeout_secs);
     }
     return restore_delay;
   }
 
   /** Failed preparation must rearm the restore that it cancelled before mutation. */
-  template <typename Cancel, typename Prepare, typename Restore>
+  template<typename Cancel, typename Prepare, typename Restore>
   bool prepare_with_restore_on_failure(Cancel cancel, Prepare prepare, Restore restore) {
     cancel();
     try {
-      if (prepare()) return true;
+      if (prepare()) {
+        return true;
+      }
     } catch (...) {
       restore();
       throw;
@@ -88,7 +100,7 @@ namespace platf::linux_private_display::cleanup_policy {
    * New reservations cancel their old generation under the display lock, so a
    * callback already waiting for that lock cannot retire the new reservation.
    */
-  template <typename ProtectedOwner, typename Restore, typename Complete = no_completion_t>
+  template<typename ProtectedOwner, typename Restore, typename Complete = no_completion_t>
   result_e run_delayed_restore(
     std::mutex &lifecycle_gate,
     std::mutex &display_mutex,
@@ -104,7 +116,9 @@ namespace platf::linux_private_display::cleanup_policy {
     auto acquire = [&](std::unique_lock<std::mutex> &lock) {
       while (!lock.try_lock()) {
         if (stop.stop_requested() || generation.load(std::memory_order_acquire) != expected_generation ||
-            std::chrono::steady_clock::now() >= deadline) return false;
+            std::chrono::steady_clock::now() >= deadline) {
+          return false;
+        }
         std::this_thread::sleep_for(std::chrono::milliseconds(10));
       }
       return !stop.stop_requested() && std::chrono::steady_clock::now() < deadline;
@@ -112,9 +126,12 @@ namespace platf::linux_private_display::cleanup_policy {
     std::unique_lock lifecycle_lock {lifecycle_gate, std::defer_lock};
     auto interrupted = [&] {
       return stop.stop_requested() || generation.load(std::memory_order_acquire) != expected_generation ?
-               result_e::superseded : result_e::failed;
+               result_e::superseded :
+               result_e::failed;
     };
-    if (!acquire(lifecycle_lock)) return interrupted();
+    if (!acquire(lifecycle_lock)) {
+      return interrupted();
+    }
     if (generation.load(std::memory_order_acquire) != expected_generation) {
       return result_e::superseded;
     }
@@ -122,7 +139,9 @@ namespace platf::linux_private_display::cleanup_policy {
       return result_e::owned;
     }
     std::unique_lock display_lock {display_mutex, std::defer_lock};
-    if (!acquire(display_lock)) return interrupted();
+    if (!acquire(display_lock)) {
+      return interrupted();
+    }
     if (generation.load(std::memory_order_acquire) != expected_generation) {
       return result_e::superseded;
     }
@@ -130,7 +149,9 @@ namespace platf::linux_private_display::cleanup_policy {
     if (!generation.compare_exchange_strong(claim, expected_generation + 1, std::memory_order_acq_rel)) {
       return result_e::superseded;
     }
-    if (!restore()) return result_e::failed;
+    if (!restore()) {
+      return result_e::failed;
+    }
     // Reconcile logical ownership before a new launch can enter, but after
     // releasing the display lock: coordinator callbacks acquire these locks
     // in the opposite order. A superseding cancellation cannot commit this
@@ -148,7 +169,7 @@ namespace platf::linux_private_display::cleanup_policy {
    * a reconnect, replacement request or shutdown cancels all remaining work.
    * Uncertain helper completion must fence retries through retry_allowed.
    */
-  template <typename ProtectedOwner, typename Restore, typename RetryAllowed, typename Complete = no_completion_t>
+  template<typename ProtectedOwner, typename Restore, typename RetryAllowed, typename Complete = no_completion_t>
   result_e run_delayed_restore_with_retries(
     std::mutex &lifecycle_gate,
     std::mutex &display_mutex,
@@ -166,26 +187,50 @@ namespace platf::linux_private_display::cleanup_policy {
       bool claimed = false;
       const auto deadline = std::chrono::steady_clock::now() + attempt_timeout;
       const auto result = run_delayed_restore(
-        lifecycle_gate, display_mutex, generation, expected_generation, protected_owner,
+        lifecycle_gate,
+        display_mutex,
+        generation,
+        expected_generation,
+        protected_owner,
         [&] {
           claimed = true;
           return restore(expected_generation + 1, deadline);
-        }, stop, deadline, complete);
-      if (result != result_e::failed) return result;
-      if (claimed) ++expected_generation;
+        },
+        stop,
+        deadline,
+        complete
+      );
+      if (result != result_e::failed) {
+        return result;
+      }
+      if (claimed) {
+        ++expected_generation;
+      }
       auto cancelled = [&] {
         return stop.stop_requested() || generation.load(std::memory_order_acquire) != expected_generation;
       };
-      if (cancelled()) return result_e::superseded;
-      if (attempt >= retry_delays.size() || !retry_allowed()) return result_e::failed;
+      if (cancelled()) {
+        return result_e::superseded;
+      }
+      if (attempt >= retry_delays.size() || !retry_allowed()) {
+        return result_e::failed;
+      }
       const auto due = std::chrono::steady_clock::now() + retry_delays[attempt];
       while (std::chrono::steady_clock::now() < due) {
-        if (cancelled()) return result_e::superseded;
-        if (!retry_allowed()) return result_e::failed;
+        if (cancelled()) {
+          return result_e::superseded;
+        }
+        if (!retry_allowed()) {
+          return result_e::failed;
+        }
         std::this_thread::sleep_for(std::chrono::milliseconds(10));
       }
-      if (cancelled()) return result_e::superseded;
-      if (!retry_allowed()) return result_e::failed;
+      if (cancelled()) {
+        return result_e::superseded;
+      }
+      if (!retry_allowed()) {
+        return result_e::failed;
+      }
     }
   }
 }  // namespace platf::linux_private_display::cleanup_policy

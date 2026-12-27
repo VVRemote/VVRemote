@@ -1,6 +1,7 @@
 /** @file src/steam_artwork.cpp */
-#include "file_clock.h"
 #include "steam_artwork.h"
+
+#include "file_clock.h"
 #include "provider_scan_protocol.h"
 
 #include <algorithm>
@@ -16,8 +17,9 @@
 #include <thread>
 
 #ifdef SUNSHINE_STEAM_ARTWORK_NETWORK
-  #include <curl/curl.h>
   #include "httpcommon.h"
+
+  #include <curl/curl.h>
 #endif
 
 extern "C" {
@@ -30,16 +32,17 @@ extern "C" {
 
 #ifdef VIBEPOLLO_STEAM_ARTWORK_IMAGE_LIBS
 extern "C" {
-#include <jpeglib.h>
-#include <png.h>
-#include <webp/decode.h>
+  #include <jpeglib.h>
+  #include <png.h>
+  #include <webp/decode.h>
 }
-#include <setjmp.h>
+  #include <setjmp.h>
 #endif
 
 #ifdef _WIN32
-  #include <windows.h>
   #include "platform/windows/steam_discovery.h"
+
+  #include <windows.h>
 #endif
 
 namespace fs = std::filesystem;
@@ -97,59 +100,87 @@ namespace {
     std::uint32_t crc = 0xffffffffU;
     for (std::size_t index = 0; index < size; ++index) {
       crc ^= bytes[index];
-      for (int bit = 0; bit < 8; ++bit) crc = (crc >> 1) ^ (0xedb88320U & -(crc & 1U));
+      for (int bit = 0; bit < 8; ++bit) {
+        crc = (crc >> 1) ^ (0xedb88320U & -(crc & 1U));
+      }
     }
     return ~crc;
   }
 
   bool valid_png_bytes(const std::vector<std::uint8_t> &bytes) {
     if (bytes.size() < sizeof(png_signature) ||
-        !std::equal(std::begin(png_signature), std::end(png_signature), bytes.begin())) return false;
+        !std::equal(std::begin(png_signature), std::end(png_signature), bytes.begin())) {
+      return false;
+    }
     std::size_t offset = sizeof(png_signature);
     while (offset + 12 <= bytes.size()) {
       const auto length = (static_cast<std::size_t>(bytes[offset]) << 24) |
                           (static_cast<std::size_t>(bytes[offset + 1]) << 16) |
                           (static_cast<std::size_t>(bytes[offset + 2]) << 8) |
                           static_cast<std::size_t>(bytes[offset + 3]);
-      if (length > bytes.size() - offset - 12) return false;
+      if (length > bytes.size() - offset - 12) {
+        return false;
+      }
       const auto crc = (static_cast<std::uint32_t>(bytes[offset + 8 + length]) << 24) |
                        (static_cast<std::uint32_t>(bytes[offset + 9 + length]) << 16) |
                        (static_cast<std::uint32_t>(bytes[offset + 10 + length]) << 8) |
                        static_cast<std::uint32_t>(bytes[offset + 11 + length]);
-      if (png_crc32(bytes.data() + offset + 4, length + 4) != crc) return false;
+      if (png_crc32(bytes.data() + offset + 4, length + 4) != crc) {
+        return false;
+      }
       const bool end = std::memcmp(bytes.data() + offset + 4, "IEND", 4) == 0;
       offset += length + 12;
-      if (end) return length == 0 && offset == bytes.size();
+      if (end) {
+        return length == 0 && offset == bytes.size();
+      }
     }
     return false;
   }
 
   std::optional<platf::steam::artwork::source_fingerprint_t> fingerprint(const fs::path &source) {
     std::error_code ec;
-    if (!fs::is_regular_file(source, ec) || ec) return std::nullopt;
+    if (!fs::is_regular_file(source, ec) || ec) {
+      return std::nullopt;
+    }
     auto canonical = fs::weakly_canonical(source, ec);
-    if (ec) canonical = fs::absolute(source, ec);
-    if (ec) return std::nullopt;
+    if (ec) {
+      canonical = fs::absolute(source, ec);
+    }
+    if (ec) {
+      return std::nullopt;
+    }
     const auto size = fs::file_size(canonical, ec);
-    if (ec) return std::nullopt;
+    if (ec) {
+      return std::nullopt;
+    }
     const auto mtime = file_clock::count_string(fs::last_write_time(canonical, ec).time_since_epoch().count());
-    if (ec) return std::nullopt;
+    if (ec) {
+      return std::nullopt;
+    }
     return platf::steam::artwork::source_fingerprint_t {canonical.generic_string(), size, mtime};
   }
 
   bool read_meta(const fs::path &path, platf::steam::artwork::source_fingerprint_t &out) {
     std::ifstream input(path);
-    if (!input) return false;
+    if (!input) {
+      return false;
+    }
     std::string line;
     while (std::getline(input, line)) {
       const auto split = line.find('=');
-      if (split == std::string::npos) continue;
+      if (split == std::string::npos) {
+        continue;
+      }
       const auto key = line.substr(0, split);
       const auto value = line.substr(split + 1);
       try {
-        if (key == "path") out.path = value;
-        else if (key == "size") out.size = static_cast<std::uintmax_t>(std::stoull(value));
-        else if (key == "mtime") out.mtime = value;
+        if (key == "path") {
+          out.path = value;
+        } else if (key == "size") {
+          out.size = static_cast<std::uintmax_t>(std::stoull(value));
+        } else if (key == "mtime") {
+          out.mtime = value;
+        }
       } catch (...) {
         return false;
       }
@@ -165,8 +196,7 @@ namespace {
 
   bool replace_atomically(const fs::path &temporary, const fs::path &target) {
 #ifdef _WIN32
-    return MoveFileExW(temporary.wstring().c_str(), target.wstring().c_str(),
-                       MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH) != 0;
+    return MoveFileExW(temporary.wstring().c_str(), target.wstring().c_str(), MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH) != 0;
 #else
     std::error_code ec;
     fs::rename(temporary, target, ec);
@@ -178,7 +208,9 @@ namespace {
     const auto temporary = path.string() + ".tmp." + unique_suffix();
     {
       std::ofstream output(temporary, std::ios::trunc);
-      if (!output) return false;
+      if (!output) {
+        return false;
+      }
       output << "version=1\npath=" << fp.path << "\nsize=" << fp.size << "\nmtime=" << fp.mtime << "\n";
       output.flush();
       if (!output) {
@@ -197,13 +229,17 @@ namespace {
 
   std::vector<std::uint8_t> read_bytes(const fs::path &path) {
     std::ifstream input(path, std::ios::binary);
-    if (!input) return {};
+    if (!input) {
+      return {};
+    }
     return std::vector<std::uint8_t> {std::istreambuf_iterator<char>(input), {}};
   }
 
   std::vector<std::uint8_t> read_prefix(const fs::path &path, std::size_t limit = 1024U * 1024U) {
     std::ifstream input(path, std::ios::binary);
-    if (!input) return {};
+    if (!input) {
+      return {};
+    }
     std::vector<std::uint8_t> bytes(limit);
     input.read(reinterpret_cast<char *>(bytes.data()), static_cast<std::streamsize>(bytes.size()));
     bytes.resize(static_cast<std::size_t>(input.gcount()));
@@ -235,7 +271,9 @@ namespace {
                           (static_cast<std::size_t>(bytes[chunk + 5]) << 8) |
                           (static_cast<std::size_t>(bytes[chunk + 6]) << 16) |
                           (static_cast<std::size_t>(bytes[chunk + 7]) << 24);
-        if (chunk + 8 + size > bytes.size()) break;
+        if (chunk + 8 + size > bytes.size()) {
+          break;
+        }
         if (std::memcmp(bytes.data() + chunk, "VP8X", 4) == 0 && size >= 10) {
           const auto width = 1U + static_cast<std::uint32_t>(bytes[chunk + 8 + 4]) +
                              (static_cast<std::uint32_t>(bytes[chunk + 8 + 5]) << 8) +
@@ -251,20 +289,34 @@ namespace {
     if (bytes.size() >= 2 && bytes[0] == 0xff && bytes[1] == 0xd8) {
       std::size_t pos = 2;
       while (pos + 4 <= bytes.size()) {
-        if (bytes[pos++] != 0xff) continue;
-        while (pos < bytes.size() && bytes[pos] == 0xff) ++pos;
-        if (pos >= bytes.size()) break;
+        if (bytes[pos++] != 0xff) {
+          continue;
+        }
+        while (pos < bytes.size() && bytes[pos] == 0xff) {
+          ++pos;
+        }
+        if (pos >= bytes.size()) {
+          break;
+        }
         const auto marker = bytes[pos++];
-        if (marker == 0xd8 || marker == 0xd9) continue;
-        if (marker == 0xda) break;
+        if (marker == 0xd8 || marker == 0xd9) {
+          continue;
+        }
+        if (marker == 0xda) {
+          break;
+        }
         const auto length = (static_cast<std::size_t>(bytes[pos]) << 8) | bytes[pos + 1];
-        if (length < 2 || pos + length > bytes.size()) break;
+        if (length < 2 || pos + length > bytes.size()) {
+          break;
+        }
         const bool sof = (marker >= 0xc0 && marker <= 0xc3) || (marker >= 0xc5 && marker <= 0xc7) ||
                          (marker >= 0xc9 && marker <= 0xcb) || (marker >= 0xcd && marker <= 0xcf);
         if (sof && length >= 7) {
           const auto height = (static_cast<int>(bytes[pos + 3]) << 8) | bytes[pos + 4];
           const auto width = (static_cast<int>(bytes[pos + 5]) << 8) | bytes[pos + 6];
-          if (width > 0 && height > 0) return image_dimensions_t {width, height};
+          if (width > 0 && height > 0) {
+            return image_dimensions_t {width, height};
+          }
         }
         pos += length;
       }
@@ -276,16 +328,28 @@ namespace {
     // Steam occasionally leaves a stale extension while replacing cache
     // files. Prefer the actual signature so a test/provider fixture and the
     // downloaded cache are validated consistently after an atomic rename.
-    if (bytes.size() >= 8 && std::equal(bytes.begin(), bytes.begin() + 8, png_signature)) return AV_CODEC_ID_PNG;
-    if (bytes.size() >= 2 && bytes[0] == 0xff && bytes[1] == 0xd8) return AV_CODEC_ID_MJPEG;
+    if (bytes.size() >= 8 && std::equal(bytes.begin(), bytes.begin() + 8, png_signature)) {
+      return AV_CODEC_ID_PNG;
+    }
+    if (bytes.size() >= 2 && bytes[0] == 0xff && bytes[1] == 0xd8) {
+      return AV_CODEC_ID_MJPEG;
+    }
     if (bytes.size() >= 12 && std::memcmp(bytes.data(), "RIFF", 4) == 0 && std::memcmp(bytes.data() + 8, "WEBP", 4) == 0) {
       return AV_CODEC_ID_WEBP;
     }
     std::string ext = path.extension().string();
-    std::transform(ext.begin(), ext.end(), ext.begin(), [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
-    if (ext == ".jpg" || ext == ".jpeg") return AV_CODEC_ID_MJPEG;
-    if (ext == ".png") return AV_CODEC_ID_PNG;
-    if (ext == ".webp") return AV_CODEC_ID_WEBP;
+    std::transform(ext.begin(), ext.end(), ext.begin(), [](unsigned char c) {
+      return static_cast<char>(std::tolower(c));
+    });
+    if (ext == ".jpg" || ext == ".jpeg") {
+      return AV_CODEC_ID_MJPEG;
+    }
+    if (ext == ".png") {
+      return AV_CODEC_ID_PNG;
+    }
+    if (ext == ".webp") {
+      return AV_CODEC_ID_WEBP;
+    }
     return AV_CODEC_ID_NONE;
   }
 
@@ -320,8 +384,7 @@ namespace {
     jpeg_read_header(&decoder, TRUE);
     decoder.out_color_space = JCS_RGB;
     jpeg_start_decompress(&decoder);
-    rgba_image_t image {static_cast<int>(decoder.output_width), static_cast<int>(decoder.output_height),
-                        std::vector<std::uint8_t>(decoder.output_width * decoder.output_height * 4)};
+    rgba_image_t image {static_cast<int>(decoder.output_width), static_cast<int>(decoder.output_height), std::vector<std::uint8_t>(decoder.output_width * decoder.output_height * 4)};
     std::vector<std::uint8_t> row(decoder.output_width * 3);
     while (decoder.output_scanline < decoder.output_height) {
       unsigned char *scanline = row.data();
@@ -346,7 +409,9 @@ namespace {
     int height = 0;
     auto *decoded = WebPDecodeRGBA(bytes.data(), bytes.size(), &width, &height);
     if (!decoded || width <= 0 || height <= 0) {
-      if (decoded) WebPFree(decoded);
+      if (decoded) {
+        WebPFree(decoded);
+      }
       return std::nullopt;
     }
     rgba_image_t image {width, height, std::vector<std::uint8_t>(decoded, decoded + width * height * 4)};
@@ -358,7 +423,9 @@ namespace {
     png_structp writer = png_create_write_struct(PNG_LIBPNG_VER_STRING, nullptr, nullptr, nullptr);
     png_infop info = writer ? png_create_info_struct(writer) : nullptr;
     if (!writer || !info) {
-      if (writer) png_destroy_write_struct(&writer, &info);
+      if (writer) {
+        png_destroy_write_struct(&writer, &info);
+      }
       return std::nullopt;
     }
     std::vector<std::uint8_t> output;
@@ -366,13 +433,12 @@ namespace {
       png_destroy_write_struct(&writer, &info);
       return std::nullopt;
     }
-    png_set_write_fn(writer, &output,
-      [](png_structp png, png_bytep bytes, png_size_t size) {
-        auto &target = *static_cast<std::vector<std::uint8_t> *>(png_get_io_ptr(png));
-        target.insert(target.end(), bytes, bytes + size);
-      }, nullptr);
-    png_set_IHDR(writer, info, image.width, image.height, 8, PNG_COLOR_TYPE_RGBA,
-                 PNG_INTERLACE_NONE, PNG_COMPRESSION_TYPE_DEFAULT, PNG_FILTER_TYPE_DEFAULT);
+    png_set_write_fn(writer, &output, [](png_structp png, png_bytep bytes, png_size_t size) {
+      auto &target = *static_cast<std::vector<std::uint8_t> *>(png_get_io_ptr(png));
+      target.insert(target.end(), bytes, bytes + size);
+    },
+                     nullptr);
+    png_set_IHDR(writer, info, image.width, image.height, 8, PNG_COLOR_TYPE_RGBA, PNG_INTERLACE_NONE, PNG_COMPRESSION_TYPE_DEFAULT, PNG_FILTER_TYPE_DEFAULT);
     png_write_info(writer, info);
     for (int y = 0; y < image.height; ++y) {
       png_write_row(writer, const_cast<png_bytep>(image.pixels.data() + y * image.width * 4));
@@ -382,20 +448,26 @@ namespace {
     return output;
   }
 
-  std::optional<std::vector<std::uint8_t>> convert_with_image_libs(const fs::path &source,
-                                                                     const std::vector<std::uint8_t> &bytes) {
+  std::optional<std::vector<std::uint8_t>> convert_with_image_libs(const fs::path &source, const std::vector<std::uint8_t> &bytes) {
     const auto id = codec_id_for(source, bytes);
     if (id == AV_CODEC_ID_PNG && bytes.size() >= sizeof(png_signature) &&
-        std::equal(std::begin(png_signature), std::end(png_signature), bytes.begin())) return bytes;
+        std::equal(std::begin(png_signature), std::end(png_signature), bytes.begin())) {
+      return bytes;
+    }
     std::optional<rgba_image_t> image;
-    if (id == AV_CODEC_ID_MJPEG) image = decode_jpeg(bytes);
-    else if (id == AV_CODEC_ID_WEBP) image = decode_webp(bytes);
+    if (id == AV_CODEC_ID_MJPEG) {
+      image = decode_jpeg(bytes);
+    } else if (id == AV_CODEC_ID_WEBP) {
+      image = decode_webp(bytes);
+    }
     return image ? encode_png(*image) : std::nullopt;
   }
 #endif
 
   std::optional<std::vector<std::uint8_t>> convert_to_png(const fs::path &source, const std::vector<std::uint8_t> &bytes) {
-    if (bytes.empty()) return std::nullopt;
+    if (bytes.empty()) {
+      return std::nullopt;
+    }
     const auto id = codec_id_for(source, bytes);
     // A validated PNG is already in the client format. Preserve it directly
     // so minimal FFmpeg bundles do not need a PNG decoder and encoder merely
@@ -404,11 +476,17 @@ namespace {
       return valid_png_bytes(bytes) ? std::optional {bytes} : std::nullopt;
     }
 #ifdef VIBEPOLLO_STEAM_ARTWORK_IMAGE_LIBS
-    if (const auto converted = convert_with_image_libs(source, bytes)) return converted;
+    if (const auto converted = convert_with_image_libs(source, bytes)) {
+      return converted;
+    }
 #endif
-    if (id == AV_CODEC_ID_NONE) return std::nullopt;
+    if (id == AV_CODEC_ID_NONE) {
+      return std::nullopt;
+    }
     const auto *decoder = avcodec_find_decoder(id);
-    if (!decoder) return std::nullopt;
+    if (!decoder) {
+      return std::nullopt;
+    }
     AVCodecContext *decoder_context = avcodec_alloc_context3(decoder);
     AVPacket *input_packet = av_packet_alloc();
     AVFrame *decoded = av_frame_alloc();
@@ -439,7 +517,9 @@ namespace {
     }
 
     const auto *encoder = avcodec_find_encoder(AV_CODEC_ID_PNG);
-    if (!encoder) return fail_decode();
+    if (!encoder) {
+      return fail_decode();
+    }
     AVCodecContext *encoder_context = avcodec_alloc_context3(encoder);
     AVFrame *encoded_frame = av_frame_alloc();
     AVPacket *output_packet = av_packet_alloc();
@@ -460,12 +540,15 @@ namespace {
             0,
             &supported_configs,
             &supported_config_count
-          ) < 0 || !supported_configs) {
+          ) < 0 ||
+          !supported_configs) {
         return false;
       }
       const auto *formats = static_cast<const AVPixelFormat *>(supported_configs);
       for (int i = 0; i < supported_config_count; ++i) {
-        if (formats[i] == format) return true;
+        if (formats[i] == format) {
+          return true;
+        }
       }
       return false;
     };
@@ -485,10 +568,8 @@ namespace {
       av_packet_free(&output_packet);
       return fail_decode();
     }
-    sws = sws_getContext(decoded->width, decoded->height, static_cast<AVPixelFormat>(decoded->format),
-                         decoded->width, decoded->height, output_format, SWS_BILINEAR, nullptr, nullptr, nullptr);
-    const auto scaled = sws ? sws_scale(sws, decoded->data, decoded->linesize, 0, decoded->height,
-                                         encoded_frame->data, encoded_frame->linesize) : 0;
+    sws = sws_getContext(decoded->width, decoded->height, static_cast<AVPixelFormat>(decoded->format), decoded->width, decoded->height, output_format, SWS_BILINEAR, nullptr, nullptr, nullptr);
+    const auto scaled = sws ? sws_scale(sws, decoded->data, decoded->linesize, 0, decoded->height, encoded_frame->data, encoded_frame->linesize) : 0;
     const auto send_frame = (sws && scaled > 0) ? avcodec_send_frame(encoder_context, encoded_frame) : AVERROR(EINVAL);
     if (!sws || scaled <= 0 || send_frame < 0) {
       sws_freeContext(sws);
@@ -501,8 +582,12 @@ namespace {
     auto receive_packets = [&]() {
       while (true) {
         const int result = avcodec_receive_packet(encoder_context, output_packet);
-        if (result == AVERROR(EAGAIN) || result == AVERROR_EOF) return result;
-        if (result < 0) return result;
+        if (result == AVERROR(EAGAIN) || result == AVERROR_EOF) {
+          return result;
+        }
+        if (result < 0) {
+          return result;
+        }
         output.insert(output.end(), output_packet->data, output_packet->data + output_packet->size);
         av_packet_unref(output_packet);
       }
@@ -512,7 +597,9 @@ namespace {
       // Flush delayed encoders as well. PNG normally emits immediately, but
       // this keeps the conversion contract correct for alternate FFmpeg
       // encoder implementations.
-      if (avcodec_send_frame(encoder_context, nullptr) >= 0) receive_packets();
+      if (avcodec_send_frame(encoder_context, nullptr) >= 0) {
+        receive_packets();
+      }
     }
     sws_freeContext(sws);
     avcodec_free_context(&encoder_context);
@@ -531,7 +618,9 @@ namespace {
     const auto temporary = target.string() + ".tmp." + unique_suffix();
     {
       std::ofstream output(temporary, std::ios::binary | std::ios::trunc);
-      if (!output) return false;
+      if (!output) {
+        return false;
+      }
       output.write(reinterpret_cast<const char *>(bytes.data()), static_cast<std::streamsize>(bytes.size()));
       output.flush();
       if (!output) {
@@ -555,9 +644,13 @@ namespace {
 
   bool recent_failure_marker(const fs::path &marker) {
     std::error_code ec;
-    if (!regular(marker)) return false;
+    if (!regular(marker)) {
+      return false;
+    }
     const auto modified = fs::last_write_time(marker, ec);
-    if (ec) return false;
+    if (ec) {
+      return false;
+    }
     using clock = decltype(modified)::clock;
     const auto age = clock::now() - modified;
     return age >= decltype(age)::zero() && age < std::chrono::minutes(10);
@@ -592,7 +685,9 @@ namespace {
 
   platf::steam::artwork::remote_fetch_result_t fetch_remote(const std::string &url) {
     CURL *curl = curl_easy_init();
-    if (!curl) return {};
+    if (!curl) {
+      return {};
+    }
     if (!http::configure_curl_tls(curl)) {
       curl_easy_cleanup(curl);
       return {};
@@ -618,7 +713,9 @@ namespace {
     if (result == CURLE_OK && !buffer.overflow && status == 404) {
       return {platf::steam::artwork::remote_fetch_status::not_found};
     }
-    if (result != CURLE_OK || buffer.overflow || status < 200 || status >= 300 || buffer.bytes.empty()) return {};
+    if (result != CURLE_OK || buffer.overflow || status < 200 || status >= 300 || buffer.bytes.empty()) {
+      return {};
+    }
     return {platf::steam::artwork::remote_fetch_status::success, std::move(buffer.bytes)};
   }
 #else
@@ -645,22 +742,25 @@ namespace {
            std::to_string(app_id) + "/" + hash + "/" + stem + "_2x.jpg";
   }
 
-  fs::path obtain_remote_portrait(std::uint32_t app_id, const fs::path &local_source, const fs::path &appdata,
-                                  const platf::steam::artwork::remote_fetcher_t &injected_fetcher) {
-    if (app_id == 0) return {};
+  fs::path obtain_remote_portrait(std::uint32_t app_id, const fs::path &local_source, const fs::path &appdata, const platf::steam::artwork::remote_fetcher_t &injected_fetcher) {
+    if (app_id == 0) {
+      return {};
+    }
     const auto hashed = hashed_portrait_url(app_id, local_source);
     const auto base_cache = platf::steam::artwork::remote_cache_path(appdata, app_id);
     // Never reuse an app-ID-only cache for a content-hashed source: it may
     // have been populated by a different hash under an earlier build.
-    const auto cache = hashed.empty() ? base_cache : fs::path {
-      base_cache.string() + "." + local_source.parent_path().filename().string() + "." + local_source.stem().string()
-    };
+    const auto cache = hashed.empty() ? base_cache : fs::path {base_cache.string() + "." + local_source.parent_path().filename().string() + "." + local_source.stem().string()};
     const auto failure = cache.string() + ".failed";
     std::error_code ec;
     fs::create_directories(cache.parent_path(), ec);
     // Hash-scoped paths also scope failures; a new source can retry immediately.
-    if (regular(cache) && full_portrait(cache)) return cache;
-    if (recent_failure_marker(failure)) return {};
+    if (regular(cache) && full_portrait(cache)) {
+      return cache;
+    }
+    if (recent_failure_marker(failure)) {
+      return {};
+    }
 
     const auto fetcher = injected_fetcher ? injected_fetcher : fetch_remote;
     auto result = fetcher(platf::steam::artwork::remote_portrait_url(app_id));
@@ -697,7 +797,9 @@ namespace platf::steam::artwork {
   std::optional<std::vector<std::uint8_t>> export_png(const fs::path &source) {
     const auto read_source = [&]() {
       std::error_code ec;
-      if (!fs::is_regular_file(source, ec) || fs::file_size(source, ec) > max_remote_bytes || ec) return std::vector<std::uint8_t> {};
+      if (!fs::is_regular_file(source, ec) || fs::file_size(source, ec) > max_remote_bytes || ec) {
+        return std::vector<std::uint8_t> {};
+      }
       return read_bytes(source);
     };
     const auto bytes = [&]() {
@@ -708,44 +810,59 @@ namespace platf::steam::artwork {
 #endif
     }();
     const auto png = convert_to_png(source, bytes);
-    if (!png || png->size() > max_remote_bytes) return std::nullopt;
+    if (!png || png->size() > max_remote_bytes) {
+      return std::nullopt;
+    }
     return png;
   }
 
   bool import_png(const std::vector<std::uint8_t> &bytes, const fs::path &output) {
-    if (bytes.size() > max_remote_bytes || !valid_png_bytes(bytes)) return false;
+    if (bytes.size() > max_remote_bytes || !valid_png_bytes(bytes)) {
+      return false;
+    }
     const auto dimensions = png_dimensions(bytes);
-    if (!dimensions || dimensions->width > 4096 || dimensions->height > 4096) return false;
+    if (!dimensions || dimensions->width > 4096 || dimensions->height > 4096) {
+      return false;
+    }
     std::error_code ec;
     fs::create_directories(output.parent_path(), ec);
     return !ec && write_output(output, bytes);
   }
 
-  fs::path session_cover(std::string_view provider, std::uint64_t id,
-                         const std::string &revision, const fs::path &output, session_fetcher_t fetcher) {
+  fs::path session_cover(std::string_view provider, std::uint64_t id, const std::string &revision, const fs::path &output, session_fetcher_t fetcher) {
 #if defined(__linux__)
-    if (revision.empty() || id == 0 || (provider != "steam" && provider != "lutris")) return {};
+    if (revision.empty() || id == 0 || (provider != "steam" && provider != "lutris")) {
+      return {};
+    }
     const auto marker = output.string() + ".session-meta";
     std::ifstream metadata(marker);
     std::string previous;
     std::getline(metadata, previous);
-    if (previous == revision && regular(output) && valid_png(output)) return output;
+    if (previous == revision && regular(output) && valid_png(output)) {
+      return output;
+    }
     const auto request = "provider-" + std::string(provider) + "-artwork:" + std::to_string(id);
     std::optional<std::vector<std::uint8_t>> bytes;
     if (fetcher) {
       bytes = fetcher(request);
     } else {
       const auto payload = provider_scan::detail::capture_command(
-        "/usr/libexec/vibeshine/vibepollo-session-exec", request,
-        {std::chrono::duration_cast<std::chrono::milliseconds>(provider_scan::command_timeout), max_remote_bytes});
-      if (payload) bytes.emplace(payload->begin(), payload->end());
+        "/usr/libexec/vibeshine/vibepollo-session-exec",
+        request,
+        {std::chrono::duration_cast<std::chrono::milliseconds>(provider_scan::command_timeout), max_remote_bytes}
+      );
+      if (payload) {
+        bytes.emplace(payload->begin(), payload->end());
+      }
     }
     if (bytes && import_png(*bytes, output)) {
       write_output(marker, std::vector<std::uint8_t>(revision.begin(), revision.end()));
       return output;
     }
     // A transient session transition must not discard the last usable cover.
-    if (regular(output) && valid_png(output)) return output;
+    if (regular(output) && valid_png(output)) {
+      return output;
+    }
 #endif
     return {};
   }
@@ -767,13 +884,16 @@ namespace platf::steam::artwork {
     sync_result_t result;
     const auto read_source = [trusted_cache](auto read) {
 #ifdef _WIN32
-      if (!trusted_cache) return windows_discovery::read_user_source(read);
+      if (!trusted_cache)
+        return windows_discovery::read_user_source(read);
 #else
       (void) trusted_cache;
 #endif
       return read();
     };
-    const auto fp = read_source([&]() { return fingerprint(source); });
+    const auto fp = read_source([&]() {
+      return fingerprint(source);
+    });
     if (!fp) {
       std::error_code ec;
       fs::remove(sidecar_path(output), ec);
@@ -788,7 +908,9 @@ namespace platf::steam::artwork {
       result.reused = true;
       return result;
     }
-    const auto bytes = read_source([&]() { return read_bytes(source); });
+    const auto bytes = read_source([&]() {
+      return read_bytes(source);
+    });
     const auto converted = convert_to_png(source, bytes);
     if (!converted || !write_output(output, *converted)) {
       fs::remove(sidecar_path(output), ec);
@@ -813,8 +935,7 @@ namespace platf::steam::artwork {
       game.artwork_client_path.clear();
       auto source = !game.artwork_path.empty() ? game.artwork_path : game.boxart_path;
       if (!game.session_artwork_revision.empty()) {
-        source = session_cover("steam", game.app_id, game.session_artwork_revision,
-                               appdata / "covers" / ("steam_" + std::to_string(game.app_id) + "_local.png"));
+        source = session_cover("steam", game.app_id, game.session_artwork_revision, appdata / "covers" / ("steam_" + std::to_string(game.app_id) + "_local.png"));
       }
       // Steam's local library_600x900.jpg is commonly 300x450. Never upscale
       // it: use the official fixed-origin 600x900 CDN asset when available,
@@ -822,21 +943,27 @@ namespace platf::steam::artwork {
       fs::path effective_source = source;
       const auto full_source_portrait = [&]() {
 #ifdef _WIN32
-        return windows_discovery::read_user_source([&]() { return full_portrait(source); });
+        return windows_discovery::read_user_source([&]() {
+          return full_portrait(source);
+        });
 #else
         return full_portrait(source);
 #endif
       };
       if (source.empty() || !full_source_portrait()) {
         const auto remote = obtain_remote_portrait(game.app_id, game.artwork_path, appdata, fetcher);
-        if (!remote.empty()) effective_source = remote;
+        if (!remote.empty()) {
+          effective_source = remote;
+        }
       }
       // Keep the last converted cover through transient Steam cache/CDN failures.
       const auto cached = cache_path(appdata, game.app_id);
       if (regular(cached) && valid_png_bytes(read_bytes(cached))) {
         game.artwork_client_path = cached;
       }
-      if (effective_source.empty()) continue;
+      if (effective_source.empty()) {
+        continue;
+      }
       if (!game.session_artwork_revision.empty() && effective_source == source) {
         // This PNG was already converted by the session worker. Do not run
         // desktop-user image decoders again inside the machine host.

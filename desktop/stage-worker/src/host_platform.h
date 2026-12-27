@@ -12,4 +12,4 @@ namespace vibe::host_daemon {
   inline constexpr char host_platform[] = "linux";
   inline constexpr bool supports_privacy_curtain = false;
 #endif
-}
+}  // namespace vibe::host_daemon

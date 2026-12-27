@@ -18,8 +18,8 @@
 #include "utility.h"
 
 #ifdef _WIN32
-  #include <winsock2.h>
   #include <AclAPI.h>
+  #include <winsock2.h>
 #endif
 
 namespace session_history::storage {
@@ -102,7 +102,9 @@ namespace session_history::storage {
 
     bool session_accepts_live_updates(sqlite3 *db, const std::string &uuid) {
       auto stmt = prepare(db, "SELECT end_time_unix FROM sessions WHERE uuid = ?");
-      if (!stmt) return false;
+      if (!stmt) {
+        return false;
+      }
 
       sqlite3_bind_text(stmt.get(), 1, uuid.c_str(), -1, SQLITE_TRANSIENT);
       if (sqlite3_step(stmt.get()) != SQLITE_ROW) {
@@ -286,7 +288,8 @@ namespace session_history::storage {
         "DELETE FROM sessions WHERE end_time_unix IS NOT NULL "
         "AND uuid NOT IN ("
         "  SELECT uuid FROM sessions WHERE end_time_unix IS NOT NULL "
-        "  ORDER BY end_time_unix DESC LIMIT " + limit_str +
+        "  ORDER BY end_time_unix DESC LIMIT " +
+        limit_str +
         ")";
       return exec(db, delete_sessions.c_str());
     }
@@ -296,7 +299,9 @@ namespace session_history::storage {
         db,
         "DELETE FROM sessions WHERE end_time_unix IS NOT NULL AND end_time_unix < ?"
       );
-      if (!delete_sessions) return false;
+      if (!delete_sessions) {
+        return false;
+      }
       sqlite3_bind_double(delete_sessions.get(), 1, cutoff_unix);
       if (sqlite3_step(delete_sessions.get()) != SQLITE_DONE) {
         diagnostics::error() << "session_history: TTL session prune failed: " << sqlite3_errmsg(db);
@@ -335,11 +340,15 @@ namespace session_history::storage {
   }  // namespace
 
   void sqlite_deleter::operator()(sqlite3 *db) const {
-    if (db) sqlite3_close(db);
+    if (db) {
+      sqlite3_close(db);
+    }
   }
 
   void stmt_deleter::operator()(sqlite3_stmt *stmt) const {
-    if (stmt) sqlite3_finalize(stmt);
+    if (stmt) {
+      sqlite3_finalize(stmt);
+    }
   }
 
   stmt_ptr prepare(sqlite3 *db, const char *sql) {
@@ -374,7 +383,9 @@ namespace session_history::storage {
       db,
       "UPDATE sessions SET end_time_unix = ?, duration_seconds = ? - start_time_unix WHERE uuid = ?"
     );
-    if (!stmt) return false;
+    if (!stmt) {
+      return false;
+    }
 
     sqlite3_bind_double(stmt.get(), 1, end_time_unix);
     sqlite3_bind_double(stmt.get(), 2, end_time_unix);
@@ -404,8 +415,7 @@ namespace session_history::storage {
       SID_IDENTIFIER_AUTHORITY nt_authority = SECURITY_NT_AUTHORITY;
       PSID admin_sid = nullptr;
       PSID system_sid = nullptr;
-      if (!AllocateAndInitializeSid(&nt_authority, 2, SECURITY_BUILTIN_DOMAIN_RID, DOMAIN_ALIAS_RID_ADMINS,
-                                    0, 0, 0, 0, 0, 0, &admin_sid)) {
+      if (!AllocateAndInitializeSid(&nt_authority, 2, SECURITY_BUILTIN_DOMAIN_RID, DOMAIN_ALIAS_RID_ADMINS, 0, 0, 0, 0, 0, 0, &admin_sid)) {
         diagnostics::warning() << "session_history: failed to allocate Administrators SID for " << path.string();
         return;
       }
@@ -413,8 +423,7 @@ namespace session_history::storage {
         FreeSid(admin_sid);
       });
 
-      if (!AllocateAndInitializeSid(&nt_authority, 1, SECURITY_LOCAL_SYSTEM_RID,
-                                    0, 0, 0, 0, 0, 0, 0, &system_sid)) {
+      if (!AllocateAndInitializeSid(&nt_authority, 1, SECURITY_LOCAL_SYSTEM_RID, 0, 0, 0, 0, 0, 0, 0, &system_sid)) {
         diagnostics::warning() << "session_history: failed to allocate SYSTEM SID for " << path.string();
         return;
       }
@@ -489,7 +498,8 @@ namespace session_history::storage {
         nullptr,
         nullptr,
         raw_acl,
-        nullptr);
+        nullptr
+      );
       if (sec_status != ERROR_SUCCESS) {
         diagnostics::warning() << "session_history: SetNamedSecurityInfoW failed for " << path.string()
                                << " (error=" << sec_status << ")";
@@ -513,7 +523,8 @@ namespace session_history::storage {
         path,
         std::filesystem::perms::owner_read | std::filesystem::perms::owner_write,
         std::filesystem::perm_options::replace,
-        ec);
+        ec
+      );
       if (ec) {
         diagnostics::warning() << "session_history: failed to tighten permissions for " << path.string()
                                << ": " << ec.message();
@@ -528,7 +539,8 @@ namespace session_history::storage {
           parent_path,
           std::filesystem::perms::owner_all,
           std::filesystem::perm_options::replace,
-          ec);
+          ec
+        );
         if (ec) {
           diagnostics::warning() << "session_history: failed to tighten permissions for " << parent_path.string()
                                  << ": " << ec.message();
@@ -618,7 +630,9 @@ namespace session_history::storage {
           }
         }
       }
-      if (check) sqlite3_finalize(check);
+      if (check) {
+        sqlite3_finalize(check);
+      }
       return found;
     };
 
@@ -734,7 +748,8 @@ namespace session_history::storage {
             "samples_legacy_no_cascade",
             CREATE_SAMPLES_TABLE,
             SAMPLES_COLUMNS,
-            SAMPLES_INDEXES)) {
+            SAMPLES_INDEXES
+          )) {
         diagnostics::error() << "session_history: failed to rebuild samples table with ON DELETE CASCADE";
         return false;
       }
@@ -758,7 +773,8 @@ namespace session_history::storage {
             "events_legacy_no_cascade",
             CREATE_EVENTS_TABLE,
             EVENTS_COLUMNS,
-            EVENTS_INDEXES)) {
+            EVENTS_INDEXES
+          )) {
         diagnostics::error() << "session_history: failed to rebuild events table with ON DELETE CASCADE";
         return false;
       }
@@ -773,12 +789,14 @@ namespace session_history::storage {
 
   bool process_begin_at(sqlite3 *db, const session_metadata_t &metadata, double start_time_unix) {
     auto stmt = prepare(db,
-      "INSERT OR IGNORE INTO sessions "
-      "(uuid, protocol, client_name, device_name, app_name, "
-      " width, height, target_fps, encoder_bitrate_kbps, requested_bitrate_kbps, "
-      " codec, hdr, yuv444, audio_channels, start_time_unix, server_version, host_cpu_model, host_gpu_model, stream_gpu_model) "
-      "VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)");
-    if (!stmt) return false;
+                        "INSERT OR IGNORE INTO sessions "
+                        "(uuid, protocol, client_name, device_name, app_name, "
+                        " width, height, target_fps, encoder_bitrate_kbps, requested_bitrate_kbps, "
+                        " codec, hdr, yuv444, audio_channels, start_time_unix, server_version, host_cpu_model, host_gpu_model, stream_gpu_model) "
+                        "VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)");
+    if (!stmt) {
+      return false;
+    }
 
     sqlite3_bind_text(stmt.get(), 1, metadata.uuid.c_str(), -1, SQLITE_TRANSIENT);
     sqlite3_bind_text(stmt.get(), 2, metadata.protocol.c_str(), -1, SQLITE_TRANSIENT);
@@ -819,15 +837,14 @@ namespace session_history::storage {
   }
 
   bool process_end_at(sqlite3 *db, const std::string &uuid, double end_time) {
-
     std::string verdict = "unknown";
     {
       auto stmt = prepare(db,
-        "SELECT COUNT(*), "
-        "SUM(CASE WHEN encode_latency_ms > 16 THEN 1 ELSE 0 END), "
-        "MAX(client_reported_losses), "
-        "MAX(frames_sent) "
-        "FROM samples WHERE session_uuid = ?");
+                          "SELECT COUNT(*), "
+                          "SUM(CASE WHEN encode_latency_ms > 16 THEN 1 ELSE 0 END), "
+                          "MAX(client_reported_losses), "
+                          "MAX(frames_sent) "
+                          "FROM samples WHERE session_uuid = ?");
       if (stmt) {
         sqlite3_bind_text(stmt.get(), 1, uuid.c_str(), -1, SQLITE_TRANSIENT);
         if (sqlite3_step(stmt.get()) == SQLITE_ROW) {
@@ -852,11 +869,13 @@ namespace session_history::storage {
     }
 
     auto stmt = prepare(db,
-      "UPDATE sessions SET end_time_unix = ?, "
-      "duration_seconds = ? - start_time_unix, "
-      "verdict = ? "
-      "WHERE uuid = ?");
-    if (!stmt) return false;
+                        "UPDATE sessions SET end_time_unix = ?, "
+                        "duration_seconds = ? - start_time_unix, "
+                        "verdict = ? "
+                        "WHERE uuid = ?");
+    if (!stmt) {
+      return false;
+    }
 
     sqlite3_bind_double(stmt.get(), 1, end_time);
     sqlite3_bind_double(stmt.get(), 2, end_time);
@@ -877,16 +896,18 @@ namespace session_history::storage {
       return true;
     }
     auto stmt = prepare(db,
-      "INSERT INTO samples "
-      "(session_uuid, timestamp_unix, bytes_sent_total, packets_sent_video, "
-      " frames_sent, last_frame_index, video_dropped, audio_dropped, "
-      " client_reported_losses, idr_requests, ref_invalidations, "
-      " encode_latency_ms, actual_fps, actual_bitrate_kbps, frame_interval_jitter_ms, "
-      " host_cpu_percent, host_gpu_percent, host_gpu_encoder_percent, "
-      " host_ram_percent, host_vram_percent, host_cpu_temp_c, host_gpu_temp_c, "
-      " host_net_rx_bps, host_net_tx_bps) "
-      "VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)");
-    if (!stmt) return false;
+                        "INSERT INTO samples "
+                        "(session_uuid, timestamp_unix, bytes_sent_total, packets_sent_video, "
+                        " frames_sent, last_frame_index, video_dropped, audio_dropped, "
+                        " client_reported_losses, idr_requests, ref_invalidations, "
+                        " encode_latency_ms, actual_fps, actual_bitrate_kbps, frame_interval_jitter_ms, "
+                        " host_cpu_percent, host_gpu_percent, host_gpu_encoder_percent, "
+                        " host_ram_percent, host_vram_percent, host_cpu_temp_c, host_gpu_temp_c, "
+                        " host_net_rx_bps, host_net_tx_bps) "
+                        "VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)");
+    if (!stmt) {
+      return false;
+    }
 
     sqlite3_bind_text(stmt.get(), 1, sample.session_uuid.c_str(), -1, SQLITE_TRANSIENT);
     sqlite3_bind_double(stmt.get(), 2, sample.timestamp_unix);
@@ -924,7 +945,8 @@ namespace session_history::storage {
       "DELETE FROM samples WHERE id IN ("
       "  SELECT id FROM samples WHERE session_uuid = ? "
       "  ORDER BY timestamp_unix DESC, id DESC LIMIT -1 OFFSET ?"
-      ")");
+      ")"
+    );
     if (!trim) {
       return false;
     }
@@ -945,9 +967,11 @@ namespace session_history::storage {
       return true;
     }
     auto stmt = prepare(db,
-      "INSERT INTO events (session_uuid, timestamp_unix, event_type, payload) "
-      "VALUES (?,?,?,?)");
-    if (!stmt) return false;
+                        "INSERT INTO events (session_uuid, timestamp_unix, event_type, payload) "
+                        "VALUES (?,?,?,?)");
+    if (!stmt) {
+      return false;
+    }
 
     sqlite3_bind_text(stmt.get(), 1, event.session_uuid.c_str(), -1, SQLITE_TRANSIENT);
     sqlite3_bind_double(stmt.get(), 2, event.timestamp_unix);
@@ -965,7 +989,8 @@ namespace session_history::storage {
       "DELETE FROM events WHERE id IN ("
       "  SELECT id FROM events WHERE session_uuid = ? "
       "  ORDER BY timestamp_unix DESC, id DESC LIMIT -1 OFFSET ?"
-      ")");
+      ")"
+    );
     if (!trim) {
       return false;
     }
@@ -1022,13 +1047,15 @@ namespace session_history::storage {
   std::vector<session_summary_t> read_session_summaries(sqlite3 *db, int limit, int offset) {
     std::vector<session_summary_t> result;
     auto stmt = prepare(db,
-      "SELECT uuid, protocol, client_name, device_name, app_name, "
-      "width, height, target_fps, encoder_bitrate_kbps, codec, hdr, yuv444, audio_channels, "
-      "start_time_unix, end_time_unix, duration_seconds, verdict, requested_bitrate_kbps, server_version, "
-      "host_cpu_model, host_gpu_model, stream_gpu_model "
-      "FROM sessions WHERE end_time_unix IS NOT NULL "
-      "ORDER BY end_time_unix DESC LIMIT ? OFFSET ?");
-    if (!stmt) return result;
+                        "SELECT uuid, protocol, client_name, device_name, app_name, "
+                        "width, height, target_fps, encoder_bitrate_kbps, codec, hdr, yuv444, audio_channels, "
+                        "start_time_unix, end_time_unix, duration_seconds, verdict, requested_bitrate_kbps, server_version, "
+                        "host_cpu_model, host_gpu_model, stream_gpu_model "
+                        "FROM sessions WHERE end_time_unix IS NOT NULL "
+                        "ORDER BY end_time_unix DESC LIMIT ? OFFSET ?");
+    if (!stmt) {
+      return result;
+    }
 
     sqlite3_bind_int(stmt.get(), 1, limit);
     sqlite3_bind_int(stmt.get(), 2, offset);
@@ -1044,16 +1071,21 @@ namespace session_history::storage {
     const std::string &uuid,
     bool include_all,
     int default_detail_sample_limit,
-    int default_detail_event_limit) {
+    int default_detail_event_limit
+  ) {
     auto stmt = prepare(db,
-      "SELECT uuid, protocol, client_name, device_name, app_name, "
-      "width, height, target_fps, encoder_bitrate_kbps, codec, hdr, yuv444, audio_channels, "
-      "start_time_unix, end_time_unix, duration_seconds, verdict, requested_bitrate_kbps, server_version, "
-      "host_cpu_model, host_gpu_model, stream_gpu_model "
-      "FROM sessions WHERE uuid = ?");
-    if (!stmt) return std::nullopt;
+                        "SELECT uuid, protocol, client_name, device_name, app_name, "
+                        "width, height, target_fps, encoder_bitrate_kbps, codec, hdr, yuv444, audio_channels, "
+                        "start_time_unix, end_time_unix, duration_seconds, verdict, requested_bitrate_kbps, server_version, "
+                        "host_cpu_model, host_gpu_model, stream_gpu_model "
+                        "FROM sessions WHERE uuid = ?");
+    if (!stmt) {
+      return std::nullopt;
+    }
     sqlite3_bind_text(stmt.get(), 1, uuid.c_str(), -1, SQLITE_TRANSIENT);
-    if (sqlite3_step(stmt.get()) != SQLITE_ROW) return std::nullopt;
+    if (sqlite3_step(stmt.get()) != SQLITE_ROW) {
+      return std::nullopt;
+    }
 
     session_detail_t detail;
     detail.summary = row_to_summary(stmt.get());
@@ -1062,34 +1094,31 @@ namespace session_history::storage {
     detail.samples_truncated = !include_all && detail.total_samples > default_detail_sample_limit;
     detail.events_truncated = !include_all && detail.total_events > default_detail_event_limit;
 
-    auto sample_stmt = prepare(db,
-      include_all ?
-        "SELECT session_uuid, timestamp_unix, bytes_sent_total, packets_sent_video, "
-        "frames_sent, last_frame_index, video_dropped, audio_dropped, "
-        "client_reported_losses, idr_requests, ref_invalidations, "
-        "encode_latency_ms, actual_fps, actual_bitrate_kbps, frame_interval_jitter_ms, "
-        "host_cpu_percent, host_gpu_percent, host_gpu_encoder_percent, "
-        "host_ram_percent, host_vram_percent, host_cpu_temp_c, host_gpu_temp_c, "
-        "host_net_rx_bps, host_net_tx_bps "
-        "FROM samples WHERE session_uuid = ? ORDER BY timestamp_unix"
-        :
-        "SELECT session_uuid, timestamp_unix, bytes_sent_total, packets_sent_video, "
-        "frames_sent, last_frame_index, video_dropped, audio_dropped, "
-        "client_reported_losses, idr_requests, ref_invalidations, "
-        "encode_latency_ms, actual_fps, actual_bitrate_kbps, frame_interval_jitter_ms, "
-        "host_cpu_percent, host_gpu_percent, host_gpu_encoder_percent, "
-        "host_ram_percent, host_vram_percent, host_cpu_temp_c, host_gpu_temp_c, "
-        "host_net_rx_bps, host_net_tx_bps "
-        "FROM ("
-        "  SELECT session_uuid, timestamp_unix, bytes_sent_total, packets_sent_video, "
-        "  frames_sent, last_frame_index, video_dropped, audio_dropped, "
-        "  client_reported_losses, idr_requests, ref_invalidations, "
-        "  encode_latency_ms, actual_fps, actual_bitrate_kbps, frame_interval_jitter_ms, "
-        "  host_cpu_percent, host_gpu_percent, host_gpu_encoder_percent, "
-        "  host_ram_percent, host_vram_percent, host_cpu_temp_c, host_gpu_temp_c, "
-        "  host_net_rx_bps, host_net_tx_bps "
-        "  FROM samples WHERE session_uuid = ? ORDER BY timestamp_unix DESC LIMIT ?"
-        ") ORDER BY timestamp_unix");
+    auto sample_stmt = prepare(db, include_all ? "SELECT session_uuid, timestamp_unix, bytes_sent_total, packets_sent_video, "
+                                                 "frames_sent, last_frame_index, video_dropped, audio_dropped, "
+                                                 "client_reported_losses, idr_requests, ref_invalidations, "
+                                                 "encode_latency_ms, actual_fps, actual_bitrate_kbps, frame_interval_jitter_ms, "
+                                                 "host_cpu_percent, host_gpu_percent, host_gpu_encoder_percent, "
+                                                 "host_ram_percent, host_vram_percent, host_cpu_temp_c, host_gpu_temp_c, "
+                                                 "host_net_rx_bps, host_net_tx_bps "
+                                                 "FROM samples WHERE session_uuid = ? ORDER BY timestamp_unix" :
+                                                 "SELECT session_uuid, timestamp_unix, bytes_sent_total, packets_sent_video, "
+                                                 "frames_sent, last_frame_index, video_dropped, audio_dropped, "
+                                                 "client_reported_losses, idr_requests, ref_invalidations, "
+                                                 "encode_latency_ms, actual_fps, actual_bitrate_kbps, frame_interval_jitter_ms, "
+                                                 "host_cpu_percent, host_gpu_percent, host_gpu_encoder_percent, "
+                                                 "host_ram_percent, host_vram_percent, host_cpu_temp_c, host_gpu_temp_c, "
+                                                 "host_net_rx_bps, host_net_tx_bps "
+                                                 "FROM ("
+                                                 "  SELECT session_uuid, timestamp_unix, bytes_sent_total, packets_sent_video, "
+                                                 "  frames_sent, last_frame_index, video_dropped, audio_dropped, "
+                                                 "  client_reported_losses, idr_requests, ref_invalidations, "
+                                                 "  encode_latency_ms, actual_fps, actual_bitrate_kbps, frame_interval_jitter_ms, "
+                                                 "  host_cpu_percent, host_gpu_percent, host_gpu_encoder_percent, "
+                                                 "  host_ram_percent, host_vram_percent, host_cpu_temp_c, host_gpu_temp_c, "
+                                                 "  host_net_rx_bps, host_net_tx_bps "
+                                                 "  FROM samples WHERE session_uuid = ? ORDER BY timestamp_unix DESC LIMIT ?"
+                                                 ") ORDER BY timestamp_unix");
     if (sample_stmt) {
       sqlite3_bind_text(sample_stmt.get(), 1, uuid.c_str(), -1, SQLITE_TRANSIENT);
       if (!include_all) {
@@ -1132,16 +1161,13 @@ namespace session_history::storage {
       }
     }
 
-    auto event_stmt = prepare(db,
-      include_all ?
-        "SELECT session_uuid, timestamp_unix, event_type, payload "
-        "FROM events WHERE session_uuid = ? ORDER BY timestamp_unix"
-        :
-        "SELECT session_uuid, timestamp_unix, event_type, payload "
-        "FROM ("
-        "  SELECT session_uuid, timestamp_unix, event_type, payload "
-        "  FROM events WHERE session_uuid = ? ORDER BY timestamp_unix DESC LIMIT ?"
-        ") ORDER BY timestamp_unix");
+    auto event_stmt = prepare(db, include_all ? "SELECT session_uuid, timestamp_unix, event_type, payload "
+                                                "FROM events WHERE session_uuid = ? ORDER BY timestamp_unix" :
+                                                "SELECT session_uuid, timestamp_unix, event_type, payload "
+                                                "FROM ("
+                                                "  SELECT session_uuid, timestamp_unix, event_type, payload "
+                                                "  FROM events WHERE session_uuid = ? ORDER BY timestamp_unix DESC LIMIT ?"
+                                                ") ORDER BY timestamp_unix");
     if (event_stmt) {
       sqlite3_bind_text(event_stmt.get(), 1, uuid.c_str(), -1, SQLITE_TRANSIENT);
       if (!include_all) {

@@ -1,4 +1,14 @@
 #![deny(warnings)]
+#![allow(
+    clippy::missing_safety_doc,
+    clippy::too_many_arguments,
+    clippy::type_complexity,
+    clippy::nonminimal_bool
+)]
+#![cfg_attr(
+    test,
+    allow(clippy::assertions_on_constants, clippy::field_reassign_with_default)
+)]
 //! `vibe-quic-core`: VSP/1 v1.2 Multiplexed QUIC Streaming Core, Dual-Track Video (`VVF1` + Track-B
 //! SIMD RS-FEC), Closed-Loop `VibeGCC` + `SCReAMv2` Congestion & Dual-Slot LTR Controller,
 //! Clean-Room Single-Port RFC 5389 STUN / RFC 6886-6887 Port-Mapper / Direct-First Zero-Relay Racer,
@@ -7,74 +17,83 @@
 pub mod audio_duplex;
 pub mod channels;
 pub mod client;
-pub mod controller_route;
-pub mod p2p_prewarm;
-mod socks5_udp;
 mod client_handover;
-mod dual_path_race;
-mod lan_handover;
 mod client_pair;
 mod client_rpc;
 mod client_rx;
-mod hop_sampler;
-mod debug_burst;
-pub mod network_debug;
 mod client_rx_vvf1;
+pub mod clipboard_sync;
 pub mod congestion;
+pub mod controller_route;
 pub mod crypto_pair;
+mod debug_burst;
 pub mod desktop_abr;
 pub mod desktop_patch;
-pub mod performance_options;
-pub mod display_scale;
-pub mod clipboard_sync;
-pub mod ffi_clipboard;
-pub mod file_transfer;
-mod file_transfer_batch;
-mod file_transfer_client;
-mod file_transfer_fs;
-pub mod ffi_file_transfer;
-pub mod ffi_cursor;
 pub mod dgram_audio;
 pub mod dgram_feedback;
 pub mod dgram_input;
 pub mod dgram_video;
+pub mod display_scale;
+mod dual_path_race;
 pub mod endpoint;
+mod experiment_client;
+mod experiment_control;
 pub mod ffi;
 pub mod ffi_abr;
 pub mod ffi_analytics;
+pub mod ffi_clipboard;
+pub mod ffi_cursor;
 pub mod ffi_desktop_ext;
+pub mod ffi_file_transfer;
 pub mod ffi_patch;
-mod experiment_control;
-mod experiment_client;
 pub mod ffi_phase2_ext;
 pub mod ffi_server_io;
 pub mod ffi_touch_video;
 pub mod ffi_types;
 pub mod ffi_vsp_ext;
+pub mod file_transfer;
+mod file_transfer_batch;
+mod file_transfer_client;
+mod file_transfer_fs;
+pub mod frame_diagnostics;
 pub mod gcc;
 pub mod gcc_trendline;
+mod hop_sampler;
+mod host_invitation;
+mod host_pin;
+mod input_dispatch;
+pub mod input_timing;
+mod interactive_writes;
+mod keyboard_stream;
 pub mod lan_discovery;
+mod lan_handover;
 pub mod ltr_tracker;
 pub mod media_caps;
-mod media_timing;
-pub mod stream_quality;
-mod media_loss;
-mod media_recovery;
 mod media_caps_json;
+mod media_loss;
+mod media_receive_window;
+mod media_recovery;
 pub mod media_sideband;
+mod media_timing;
 pub mod messages;
 pub mod nat_candidates;
 pub mod nat_classify;
 pub mod nat_punch;
 pub mod nat_rendezvous;
-pub mod peer_rendezvous;
 pub mod net_policy;
 pub mod net_traversal_policy;
+pub mod network_debug;
 pub mod observability;
+pub mod p2p_prewarm;
 pub mod packetizer;
 pub mod pake_pair;
+pub mod peer_rendezvous;
+pub mod performance_options;
 pub mod phys_dns;
 pub mod phys_net;
+mod pin_wait;
+pub mod playback;
+mod pointer_dispatch;
 pub mod portmap_gateway;
 pub mod protocol;
 pub mod protocol_dgram;
@@ -82,6 +101,7 @@ mod reasm_feedback;
 mod reasm_frame_bucket;
 mod reasm_order_gate;
 pub mod reassembler;
+mod receiver_pressure;
 pub mod relay_gate;
 pub mod rs_fec;
 pub mod seq_arith;
@@ -96,57 +116,43 @@ mod server_queues;
 mod server_session;
 mod server_uni_video;
 mod server_video_tail;
+mod socks5_udp;
+pub mod stream_quality;
 pub mod stun_mux;
-pub mod transport;
-mod transport_os_bundle;
-mod media_receive_window;
-mod transport_overlay;
-mod transport_poller;
-pub mod transport_ula;
-pub mod tw_arrival_tracker;
-mod video_signal;
-mod pin_wait;
-mod host_pin;
-mod host_invitation;
-mod video_queue;
-pub mod playback;
-pub mod frame_diagnostics;
-pub mod input_timing;
-mod keyboard_stream;
-mod input_dispatch;
-mod pointer_dispatch;
-mod interactive_writes;
-mod receiver_pressure;
-#[cfg(test)]
-mod tests_round18_external_audit;
 #[cfg(test)]
 mod tests;
 #[cfg(test)]
-mod tests_dual_track_vvf1;
-#[cfg(test)]
 mod tests_burst_recovery;
 #[cfg(test)]
-mod tests_playback;
+mod tests_clipboard_sync;
+#[cfg(test)]
+mod tests_controller_route;
+#[cfg(test)]
+mod tests_desktop_ltr;
 #[cfg(test)]
 mod tests_desktop_patch;
+#[cfg(test)]
+mod tests_display_scale;
+#[cfg(test)]
+mod tests_dual_track_vvf1;
 #[cfg(test)]
 mod tests_experiment_control;
 #[cfg(test)]
 mod tests_media_session;
 #[cfg(test)]
-mod tests_controller_route;
-#[cfg(test)]
-mod tests_display_scale;
-#[cfg(test)]
-mod tests_clipboard_sync;
-#[cfg(test)]
 mod tests_overlay_gcc;
+#[cfg(test)]
+mod tests_p2p_breakout;
+#[cfg(test)]
+mod tests_playback;
 #[cfg(test)]
 mod tests_round10_decoupled_audit;
 #[cfg(test)]
 mod tests_round11_net_policy;
 #[cfg(test)]
 mod tests_round12_adversarial_r5;
+#[cfg(test)]
+mod tests_round18_external_audit;
 #[cfg(test)]
 mod tests_round1_input_ffi;
 #[cfg(test)]
@@ -160,10 +166,6 @@ mod tests_round3_audit;
 #[cfg(test)]
 mod tests_round3_net_ltr;
 #[cfg(test)]
-mod tests_rx_gro;
-#[cfg(test)]
-mod tests_tx_tunnel;
-#[cfg(test)]
 mod tests_round4_audit;
 #[cfg(test)]
 mod tests_round4_fec_inp;
@@ -176,15 +178,23 @@ mod tests_round6_risk_hardening;
 #[cfg(test)]
 mod tests_round9_audit;
 #[cfg(test)]
+mod tests_rx_gro;
+#[cfg(test)]
 mod tests_sans_io_sim;
+#[cfg(test)]
+mod tests_tx_tunnel;
 #[cfg(test)]
 mod tests_v12;
 #[cfg(test)]
 mod tests_v12_audit;
-#[cfg(test)]
-mod tests_p2p_breakout;
-#[cfg(test)]
-mod tests_desktop_ltr;
+pub mod transport;
+mod transport_os_bundle;
+mod transport_overlay;
+mod transport_poller;
+pub mod transport_ula;
+pub mod tw_arrival_tracker;
+mod video_queue;
+mod video_signal;
 
 #[macro_export]
 macro_rules! ffi_catch {
@@ -292,7 +302,15 @@ pub unsafe extern "C" fn vibe_server_start(
     host_name_str: *const c_char,
     out_bound_port: *mut u16,
 ) -> u64 {
-    unsafe { start_server(bind_addr_str, identity_handle, host_name_str, out_bound_port, true) }
+    unsafe {
+        start_server(
+            bind_addr_str,
+            identity_handle,
+            host_name_str,
+            out_bound_port,
+            true,
+        )
+    }
 }
 
 /// Desktop FFmpeg and VideoToolbox encoders can force a keyframe, but do not
@@ -305,7 +323,15 @@ pub unsafe extern "C" fn vibe_server_start_desktop(
     host_name_str: *const c_char,
     out_bound_port: *mut u16,
 ) -> u64 {
-    unsafe { start_server(bind_addr_str, identity_handle, host_name_str, out_bound_port, false) }
+    unsafe {
+        start_server(
+            bind_addr_str,
+            identity_handle,
+            host_name_str,
+            out_bound_port,
+            false,
+        )
+    }
 }
 
 unsafe fn start_server(
@@ -356,8 +382,7 @@ unsafe fn start_server(
                 hdr_supported: true,
             }],
         };
-        let Ok(srv) =
-            ffi_block_on(async { VibeQuicServer::bind(bind_sa, identity, bootstrap) })
+        let Ok(srv) = ffi_block_on(async { VibeQuicServer::bind(bind_sa, identity, bootstrap) })
         else {
             return 0;
         };
@@ -465,8 +490,16 @@ pub unsafe extern "C" fn vibe_client_pair(
     pin_str: *const c_char,
     out_server_ed25519_hex: *mut *mut c_char,
 ) -> c_int {
-    unsafe { vibe_client_pair_on_network(server_addr_str, client_identity_handle, device_uuid_str,
-                                         pin_str, out_server_ed25519_hex, None) }
+    unsafe {
+        vibe_client_pair_on_network(
+            server_addr_str,
+            client_identity_handle,
+            device_uuid_str,
+            pin_str,
+            out_server_ed25519_hex,
+            None,
+        )
+    }
 }
 
 /// The network selection is scoped to this call. No session is rebound.
@@ -504,7 +537,15 @@ pub unsafe fn vibe_client_pair_on_network(
         };
         let dev_uuid = cstr_to_string(device_uuid_str).unwrap_or_else(|| "vvremote-client".into());
         let result = ffi_block_on(async {
-            let handshake = VibeQuicClient::pair_on_network(sa, &cid, &dev_uuid, "VV Remote", &pin, None, network);
+            let handshake = VibeQuicClient::pair_on_network(
+                sa,
+                &cid,
+                &dev_uuid,
+                "VV Remote",
+                &pin,
+                None,
+                network,
+            );
             match wait {
                 Some(mut request) => tokio::select! {
                     biased;

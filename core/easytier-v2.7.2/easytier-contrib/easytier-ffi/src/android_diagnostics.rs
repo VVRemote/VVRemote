@@ -75,6 +75,7 @@ impl DiagnosticRing {
         RING_EPOCH.fetch_add(1, Ordering::AcqRel) + 1
     }
 
+    #[allow(clippy::too_many_arguments)]
     pub(crate) fn push(
         &self,
         level_num: c_int,
@@ -300,7 +301,7 @@ impl SecretRedactor {
             };
             guard.clone()
         };
-        ordered_secrets.sort_by(|a, b| b.len().cmp(&a.len()));
+        ordered_secrets.sort_by_key(|b| std::cmp::Reverse(b.len()));
         for secret in ordered_secrets.iter() {
             if secret.len() >= 3 && out.contains(secret.as_str()) {
                 out = out.replace(secret.as_str(), "***");

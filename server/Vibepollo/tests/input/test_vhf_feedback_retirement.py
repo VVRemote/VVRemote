@@ -4,6 +4,7 @@
 No Windows driver is loaded. This checks queued feedback ownership, not packets
 already removed by the transport. AUDIT_JSON_INCLUDE locates nlohmann/json.
 """
+
 import os
 from pathlib import Path
 import subprocess
@@ -14,26 +15,26 @@ ROOT = Path(__file__).resolve().parents[2]
 
 
 def read(name):
-    if '--baseline' in sys.argv:
-        return subprocess.check_output(['git', 'show', 'HEAD:' + name], cwd=ROOT, text=True)
+    if "--baseline" in sys.argv:
+        return subprocess.check_output(["git", "show", "HEAD:" + name], cwd=ROOT, text=True)
     return (ROOT / name).read_text()
 
 
 def function(source, signature):
     start = source.index(signature)
-    end = source.index('{', start)
+    end = source.index("{", start)
     depth = 1
     while depth:
         end += 1
-        depth += (source[end] == '{') - (source[end] == '}')
-    return source[start:end + 1]
+        depth += (source[end] == "{") - (source[end] == "}")
+    return source[start : end + 1]
 
 
-source = read('src/platform/windows/vhf_gamepad.cpp')
-retire = function(source, '  void vhf_gamepad_t::free(')
-common = read('src/platform/common.h')
-types = common[common.index('  enum class gamepad_feedback_e'):common.index('  using feedback_queue_t')]
-code = r'''
+source = read("src/platform/windows/vhf_gamepad.cpp")
+retire = function(source, "  void vhf_gamepad_t::free(")
+common = read("src/platform/common.h")
+types = common[common.index("  enum class gamepad_feedback_e") : common.index("  using feedback_queue_t")]
+code = r"""
 #include <array>
 #include <atomic>
 #include <cstdint>
@@ -153,16 +154,16 @@ int main() {
     std::cout << checks << " checks, " << failures << " failures\n";
     return failures != 0;
 }
-'''.replace('@TYPES@', types).replace('@RETIRE@', retire)
+""".replace("@TYPES@", types).replace("@RETIRE@", retire)
 
-with tempfile.TemporaryDirectory(prefix='vhf-retirement-') as directory:
+with tempfile.TemporaryDirectory(prefix="vhf-retirement-") as directory:
     work = Path(directory)
-    (work / 'thread_safe_test.h').write_text(read('src/thread_safe.h'))
-    (work / 'test.cpp').write_text(code)
-    args = ['g++', '-std=c++20', '-g', '-iquote' + str(ROOT / 'src')]
-    if os.name != 'nt':
-        args += ['-fsanitize=address,undefined']
-    if os.getenv('AUDIT_JSON_INCLUDE'):
-        args += ['-I' + os.environ['AUDIT_JSON_INCLUDE']]
-    subprocess.run(args + [str(work / 'test.cpp'), '-pthread', '-o', str(work / 'test')], check=True)
-    raise SystemExit(subprocess.run([str(work / 'test')]).returncode)
+    (work / "thread_safe_test.h").write_text(read("src/thread_safe.h"))
+    (work / "test.cpp").write_text(code)
+    args = ["g++", "-std=c++20", "-g", "-iquote" + str(ROOT / "src")]
+    if os.name != "nt":
+        args += ["-fsanitize=address,undefined"]
+    if os.getenv("AUDIT_JSON_INCLUDE"):
+        args += ["-I" + os.environ["AUDIT_JSON_INCLUDE"]]
+    subprocess.run(args + [str(work / "test.cpp"), "-pthread", "-o", str(work / "test")], check=True)
+    raise SystemExit(subprocess.run([str(work / "test")]).returncode)

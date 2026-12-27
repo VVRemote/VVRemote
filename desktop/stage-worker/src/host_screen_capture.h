@@ -9,14 +9,15 @@
  */
 #pragma once
 
+#include "capture_policy.h"
+#include "desktop_moves.h"
+#include "host_session_display.h"
+
 #include <cstdint>
 #include <memory>
 #include <span>
 #include <string>
 #include <vector>
-#include "host_session_display.h"
-#include "desktop_moves.h"
-#include "capture_policy.h"
 
 #if defined(_WIN32)
 struct ID3D11Texture2D;
@@ -58,7 +59,9 @@ namespace vibe::host_daemon {
 #endif
     [[nodiscard]] std::span<const uint8_t> pixels() const noexcept {
 #if defined(_WIN32)
-      if (!gdi_bgra.empty()) return gdi_bgra;
+      if (!gdi_bgra.empty()) {
+        return gdi_bgra;
+      }
 #endif
       return bgra_pixels;
     }
@@ -82,8 +85,7 @@ namespace vibe::host_daemon {
     // Borrowed frame-arrival event for FramePacer, null for polling backends.
     [[nodiscard]] void *frame_ready_event() const noexcept;
 
-    bool capture_stream_frame(uint32_t display_index, CapturedDesktopFrame &out_frame,
-                              StreamCaptureOptions options);
+    bool capture_stream_frame(uint32_t display_index, CapturedDesktopFrame &out_frame, StreamCaptureOptions options);
     void committed() noexcept;
     void prepare_idle_scroll();
     [[nodiscard]] bool owns_input(const CapturedDesktopFrame &frame) const noexcept;

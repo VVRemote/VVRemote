@@ -39,14 +39,7 @@ export interface DeviceSubViewState {
   deviceId: string | null;
 }
 
-export type TierResolutionChoice =
-  | 'lan'
-  | '3840x2160'
-  | '2560x1440'
-  | '1920x1080'
-  | '1280x720'
-  | 'native'
-  | 'host';
+export type TierResolutionChoice = 'lan' | '3840x2160' | '2560x1440' | '1920x1080' | '1280x720' | 'native' | 'host';
 export type TierFpsChoice = -1 | 0 | 30 | 60 | 90 | 120 | 144 | 165 | 240;
 
 export interface StreamPresetState {
@@ -94,12 +87,7 @@ export interface WorkbenchStore {
   controllerNetwork: NetworkSnapshot | null;
   refreshControllerNetwork: (prewarm?: boolean) => Promise<void>;
   refreshControllerAdapterSnapshot: () => Promise<NetworkSnapshot | null>;
-  syncDeviceCatalog: (
-    deviceId: string,
-    pin: string,
-    apps: RemoteAppTile[],
-    runningAppId: number,
-  ) => void;
+  syncDeviceCatalog: (deviceId: string, pin: string, apps: RemoteAppTile[], runningAppId: number) => void;
   refreshDynamicLocaleState: () => Promise<void>;
   activeSection: WorkbenchSection;
   fleetViewMode: FleetViewMode;
@@ -173,40 +161,17 @@ export interface WorkbenchStore {
   deleteHostApp: (id: string) => Promise<void>;
   recoverVirtualDisplay: (mode?: string) => Promise<void>;
   validateBootstrapUris: (rawUris: string) => Promise<EasyTierUriValidationReport>;
-  registerRemoteHost: (
-    displayName: string,
-    endpoint: string,
-    ed25519PubkeyHex: string,
-  ) => Promise<FleetDeviceCard>;
+  registerRemoteHost: (displayName: string, endpoint: string, ed25519PubkeyHex: string) => Promise<FleetDeviceCard>;
   removeRemoteHost: (deviceId: string) => Promise<void>;
-  pairRemoteDevice: (
-    deviceId: string,
-    endpoint: string,
-    pinCode: string,
-  ) => Promise<{ ok: boolean; message: string }>;
+  pairRemoteDevice: (deviceId: string, endpoint: string, pinCode: string) => Promise<{ ok: boolean; message: string }>;
   probeMeshNodes: (deviceId?: string) => Promise<MeshProbeResponse>;
-  pickTransferDirectory: (
-    currentDir: string,
-  ) => Promise<{ ok: boolean; cancelled: boolean; path: string }>;
+  pickTransferDirectory: (currentDir: string) => Promise<{ ok: boolean; cancelled: boolean; path: string }>;
   pickTransferFiles: () => Promise<PickedFileEntry[]>;
   saveDeviceWolMac: (deviceId: string, macAddress: string) => Promise<void>;
   sendRemoteUtf8Text: (endpoint: string, text: string, pinnedHex?: string) => Promise<boolean>;
-  queueRemoteFileTransfer: (
-    endpoint: string,
-    fileName: string,
-    sizeLabel: string,
-    sourcePath?: string,
-    pinnedHex?: string,
-  ) => Promise<FileTransferDispatchResult>;
-  pushRemoteClipboard: (
-    endpoint: string,
-    text: string,
-    pinnedHex?: string,
-  ) => Promise<{ ok: boolean; text: string; message?: string }>;
-  pullRemoteClipboard: (
-    endpoint: string,
-    pinnedHex?: string,
-  ) => Promise<{ ok: boolean; text: string; message?: string }>;
+  queueRemoteFileTransfer: (endpoint: string, fileName: string, sizeLabel: string, sourcePath?: string, pinnedHex?: string) => Promise<FileTransferDispatchResult>;
+  pushRemoteClipboard: (endpoint: string, text: string, pinnedHex?: string) => Promise<{ ok: boolean; text: string; message?: string }>;
+  pullRemoteClipboard: (endpoint: string, pinnedHex?: string) => Promise<{ ok: boolean; text: string; message?: string }>;
   addCustomRemoteApp: (deviceId: string, endpoint: string, title: string, cmd: string) => Promise<void>;
   connectToRemoteDevice: (device: FleetDeviceCard, appId?: number) => Promise<void>;
   connectManualEndpoint: (endpoint: string, pinnedEd25519Hex: string) => Promise<void>;
@@ -249,9 +214,7 @@ export const DEFAULT_STREAM_PRESET: StreamPresetState = {
   downloadDir: hasTauriInternals() ? '' : 'C:\\Users\\Studio\\Downloads\\VVRemote',
 };
 
-export function buildInitialProbeMap(
-  fleet: FleetDeviceCard[],
-): Record<string, MeshNodeProbeMetric> {
+export function buildInitialProbeMap(fleet: FleetDeviceCard[]): Record<string, MeshNodeProbeMetric> {
   if (hasTauriInternals()) {
     return {};
   }
@@ -265,11 +228,7 @@ export function buildInitialProbeMap(
       display_name: c.display_name,
       endpoint: c.endpoint,
       rtt_ms: c.rtt_ms,
-      jitter_ms: isLan
-        ? 0.2
-        : isP2p
-          ? Math.round(Math.min(3.2, Math.max(0.4, c.rtt_ms * 0.08)) * 10) / 10
-          : Math.round(Math.min(6.5, Math.max(1.5, c.rtt_ms * 0.11)) * 10) / 10,
+      jitter_ms: isLan ? 0.2 : isP2p ? Math.round(Math.min(3.2, Math.max(0.4, c.rtt_ms * 0.08)) * 10) / 10 : Math.round(Math.min(6.5, Math.max(1.5, c.rtt_ms * 0.11)) * 10) / 10,
       loss_pct: isLan || isP2p ? 0.0 : 0.1,
     };
   }
@@ -278,9 +237,7 @@ export function buildInitialProbeMap(
 
 function detectNativePhysicalResolution(): string {
   if (typeof window !== 'undefined' && window.screen?.width && window.screen?.height) {
-    const dpr = Number.isFinite(window.devicePixelRatio) && window.devicePixelRatio > 0
-      ? window.devicePixelRatio
-      : 1;
+    const dpr = Number.isFinite(window.devicePixelRatio) && window.devicePixelRatio > 0 ? window.devicePixelRatio : 1;
     const rawW = Math.round(window.screen.width * dpr);
     const rawH = Math.round(window.screen.height * dpr);
     const evenW = Math.min(7680, Math.max(1280, rawW - (rawW % 2)));
@@ -290,41 +247,17 @@ function detectNativePhysicalResolution(): string {
   return '1920x1080';
 }
 
-export function buildStageRequest(
-  preset: StreamPresetState,
-  endpoint: string,
-  pinnedHex: string,
-  appId: number,
-  hdrCapable = true,
-  routeBadge?: string,
-): StageLaunchRequest {
+export function buildStageRequest(preset: StreamPresetState, endpoint: string, pinnedHex: string, appId: number, hdrCapable = true, routeBadge?: string): StageLaunchRequest {
   const ep = endpoint.trim();
-  const isRelay =
-    routeBadge === 'relay_fallback' ||
-    routeBadge === 'relay_pending_auth' ||
-    routeBadge === 'socks5';
-  const isP2p =
-    !isRelay &&
-    (routeBadge === 'p2p_hole_punched' ||
-      ep.startsWith('10.144.') ||
-      ep.startsWith('10.126.') ||
-      ep.startsWith('[fd56:5350:0100:'));
-  const rawRes = isRelay
-    ? preset.relayResolution
-    : isP2p
-      ? preset.p2pResolution
-      : preset.resolution;
+  const isRelay = routeBadge === 'relay_fallback' || routeBadge === 'relay_pending_auth' || routeBadge === 'socks5';
+  const isP2p = !isRelay && (routeBadge === 'p2p_hole_punched' || ep.startsWith('10.144.') || ep.startsWith('10.126.') || ep.startsWith('[fd56:5350:0100:'));
+  const rawRes = isRelay ? preset.relayResolution : isP2p ? preset.p2pResolution : preset.resolution;
   const effRes = !rawRes || rawRes === 'lan' ? preset.resolution : rawRes;
   const rawFps = isRelay ? preset.relayFps : isP2p ? preset.p2pFps : preset.fps;
   const effFps = rawFps === undefined || rawFps < 0 ? preset.fps : rawFps;
-  const rawBr = isRelay
-    ? preset.relayBitrateKbps
-    : isP2p
-      ? preset.p2pBitrateKbps
-      : preset.bitrateKbps;
+  const rawBr = isRelay ? preset.relayBitrateKbps : isP2p ? preset.p2pBitrateKbps : preset.bitrateKbps;
   const effBr = rawBr && rawBr > 0 ? rawBr : preset.bitrateKbps;
-  const resolvedRes =
-    ['native', 'host'].includes(effRes) ? detectNativePhysicalResolution() : effRes;
+  const resolvedRes = ['native', 'host'].includes(effRes) ? detectNativePhysicalResolution() : effRes;
   const [wStr, hStr] = resolvedRes.split('x');
   return {
     target_endpoint: ep,
@@ -368,14 +301,14 @@ export function applyThemeToDom(choice: ThemeChoice) {
 }
 
 declare global {
-  interface Window { __VV_APPEARANCE__?: ThemeChoice }
+  interface Window {
+    __VV_APPEARANCE__?: ThemeChoice;
+  }
 }
 
 export function readThemeChoice(): ThemeChoice {
   try {
-    return themeChoice(window.__VV_APPEARANCE__ !== undefined
-      ? sessionStorage.getItem('vvremote-theme') ?? window.__VV_APPEARANCE__
-      : localStorage.getItem('vvremote-theme'));
+    return themeChoice(window.__VV_APPEARANCE__ !== undefined ? (sessionStorage.getItem('vvremote-theme') ?? window.__VV_APPEARANCE__) : localStorage.getItem('vvremote-theme'));
   } catch {
     return themeChoice(window.__VV_APPEARANCE__);
   }

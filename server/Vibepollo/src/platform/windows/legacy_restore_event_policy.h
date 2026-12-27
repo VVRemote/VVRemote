@@ -7,10 +7,16 @@
 #include <utility>
 
 namespace display_helper::legacy_restore_event_policy {
-  enum class retry_action_t { none, join_open_window, open_bounded_event_window };
+  enum class retry_action_t {
+    none,
+    join_open_window,
+    open_bounded_event_window
+  };
 
   inline retry_action_t retry_action(const bool returned_required_device, const bool current_window_active) {
-    if (!returned_required_device) return retry_action_t::none;
+    if (!returned_required_device) {
+      return retry_action_t::none;
+    }
     return current_window_active ? retry_action_t::join_open_window : retry_action_t::open_bounded_event_window;
   }
 
@@ -44,7 +50,9 @@ namespace display_helper::legacy_restore_event_policy {
       std::set<std::string> present_before,
       const bool observations_known
     ) {
-      if (!active_ || generation != generation_) return false;
+      if (!active_ || generation != generation_) {
+        return false;
+      }
       required_baseline_ = std::move(required_baseline);
       present_before_ = std::move(present_before);
       observations_known_ = observations_known;
@@ -73,7 +81,9 @@ namespace display_helper::legacy_restore_event_policy {
       if (generation != generation_ || (!active_ && !pending_ && !retry_admitted_)) {
         return false;
       }
-      if (pending_ || retry_admitted_) return true;
+      if (pending_ || retry_admitted_) {
+        return true;
+      }
       // During preparation this is only a retained hint. The failed-stage
       // transition below still requires known before/after observations.
       event_seen_ = true;
@@ -116,7 +126,9 @@ namespace display_helper::legacy_restore_event_policy {
     }
 
     void cancel_admission(const std::uint64_t generation) {
-      if (generation == generation_) retry_admitted_ = false;
+      if (generation == generation_) {
+        retry_admitted_ = false;
+      }
     }
 
     void clear() {
@@ -130,8 +142,13 @@ namespace display_helper::legacy_restore_event_policy {
       retry_admitted_ = false;
     }
 
-    bool active() const { return active_; }
-    bool pending() const { return pending_; }
+    bool active() const {
+      return active_;
+    }
+
+    bool pending() const {
+      return pending_;
+    }
 
   private:
     std::uint64_t generation_ {0};

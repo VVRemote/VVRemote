@@ -21,10 +21,18 @@ namespace proc::display_policy {
     if (it == overrides.end()) {
       return std::nullopt;
     }
-    if (it->second == "verify_only") return preparation_e::verify_only;
-    if (it->second == "ensure_active") return preparation_e::ensure_active;
-    if (it->second == "ensure_primary") return preparation_e::ensure_primary;
-    if (it->second == "ensure_only_display") return preparation_e::ensure_only_display;
+    if (it->second == "verify_only") {
+      return preparation_e::verify_only;
+    }
+    if (it->second == "ensure_active") {
+      return preparation_e::ensure_active;
+    }
+    if (it->second == "ensure_primary") {
+      return preparation_e::ensure_primary;
+    }
+    if (it->second == "ensure_only_display") {
+      return preparation_e::ensure_only_display;
+    }
     return preparation_e::disabled;
   }
 
@@ -33,7 +41,7 @@ namespace proc::display_policy {
    * @param session The display fields assembled so far for this session.
    * @return The explicit virtual/physical choice, or no value for inheritance.
    */
-  template <class Session>
+  template<class Session>
   std::optional<bool> virtual_display_override(const Session &session) {
     if (session.client_virtual_display_override) {
       return *session.client_virtual_display_override;
@@ -44,7 +52,9 @@ namespace proc::display_policy {
     if (session.output_name_override) {
       std::string_view output {*session.output_name_override};
       const auto first = output.find_first_not_of(" \t\r\n");
-      if (first == std::string_view::npos) return false;
+      if (first == std::string_view::npos) {
+        return false;
+      }
       output = output.substr(first, output.find_last_not_of(" \t\r\n") - first + 1);
       // Both host drivers share this token; SudoVDA also accepts its legacy alias.
       return VDISPLAY::policy::is_virtual_display_selection(output, true);
@@ -84,8 +94,10 @@ namespace proc::display_policy {
     const bool session_virtual
   ) {
     const auto explicit_preparation = client ? client : application;
-    const int preparation_level = client ? 2 : application ? 1 : 0;
-    const int virtual_level = client_virtual ? 2 : session_virtual ? 1 : 0;
+    const int preparation_level = client ? 2 : application ? 1 :
+                                                             0;
+    const int virtual_level = client_virtual ? 2 : session_virtual ? 1 :
+                                                                     0;
     const bool virtual_choice_wins = virtual_level > preparation_level ||
                                      (virtual_level == 1 && preparation_level == 1);
     if (explicit_preparation.value_or(inherited) == preparation_e::verify_only && virtual_choice_wins) {
@@ -101,7 +113,7 @@ namespace proc::display_policy {
    * @param virtual_display_intended Whether this is the initial virtual creation request.
    * @return Effective preparation, preserving physical fallback and true VerifyOnly.
    */
-  template <class Session>
+  template<class Session>
   preparation_e effective_preparation(const preparation_e inherited, const Session &session, const bool virtual_display_intended = false) {
     const auto option = session.dd_config_option_override.value_or(inherited);
     if ((session.virtual_display || virtual_display_intended) && session.virtual_display_preparation_override &&

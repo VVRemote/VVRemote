@@ -17,10 +17,10 @@
 #include <vector>
 
 // local includes
-#include "session_history_writer.h"
-#include "session_history_storage.h"
-#include "session_history_policy.h"
 #include "logging.h"
+#include "session_history_policy.h"
+#include "session_history_storage.h"
+#include "session_history_writer.h"
 
 using namespace std::literals;
 
@@ -184,7 +184,8 @@ namespace session_history::writer {
               it->sample.session_uuid,
               it->sequence,
               barrier.uuid,
-              barrier.sequence)) {
+              barrier.sequence
+            )) {
           batch.push_back(std::move(*it));
           it = g_sample_queue.erase(it);
           continue;
@@ -206,7 +207,8 @@ namespace session_history::writer {
               it->event.session_uuid,
               it->sequence,
               barrier.uuid,
-              barrier.sequence)) {
+              barrier.sequence
+            )) {
           batch.push_back(std::move(*it));
           it = g_priority_queue.erase(it);
           continue;
@@ -266,7 +268,9 @@ namespace session_history::writer {
       bool had_remaining_samples = false;
       {
         std::unique_lock lk {g_queue_mutex};
-        g_queue_cv.wait_for(lk, 500ms, [] { return has_pending_commands(); });
+        g_queue_cv.wait_for(lk, 500ms, [] {
+          return has_pending_commands();
+        });
         if (!has_pending_commands()) {
           return batch;
         }
@@ -304,53 +308,57 @@ namespace session_history::writer {
       sqlite3 *db,
       write_cmd_t &cmd,
       std::vector<delete_completion_t> &delete_completions,
-      std::vector<bool_completion_t> &bool_completions) {
+      std::vector<bool_completion_t> &bool_completions
+    ) {
       switch (cmd.type) {
         case cmd_type::begin_session:
           return storage::process_begin(db, cmd.metadata);
         case cmd_type::end_session:
           return storage::process_end(db, cmd.uuid);
-        case cmd_type::delete_session: {
-          auto result = storage::process_delete(db, cmd.uuid);
-          if (cmd.delete_completion) {
-            delete_result_e delete_result = delete_result_e::failed;
-            switch (result) {
-              case storage::delete_apply_e::deleted:
-                delete_result = delete_result_e::deleted;
-                break;
-              case storage::delete_apply_e::not_found:
-                delete_result = delete_result_e::not_found;
-                break;
-              case storage::delete_apply_e::failed:
-                delete_result = delete_result_e::failed;
-                break;
+        case cmd_type::delete_session:
+          {
+            auto result = storage::process_delete(db, cmd.uuid);
+            if (cmd.delete_completion) {
+              delete_result_e delete_result = delete_result_e::failed;
+              switch (result) {
+                case storage::delete_apply_e::deleted:
+                  delete_result = delete_result_e::deleted;
+                  break;
+                case storage::delete_apply_e::not_found:
+                  delete_result = delete_result_e::not_found;
+                  break;
+                case storage::delete_apply_e::failed:
+                  delete_result = delete_result_e::failed;
+                  break;
+              }
+              delete_completions.push_back(delete_completion_t {cmd.delete_completion, delete_result});
             }
-            delete_completions.push_back(delete_completion_t {cmd.delete_completion, delete_result});
+            return result != storage::delete_apply_e::failed;
           }
-          return result != storage::delete_apply_e::failed;
-        }
         case cmd_type::insert_sample:
           return storage::process_sample(db, cmd.sample, MAX_SAMPLES_PER_SESSION);
         case cmd_type::insert_event:
           return storage::process_event(db, cmd.event, MAX_EVENTS_PER_SESSION);
-        case cmd_type::prune: {
-          const bool pruned = storage::process_prune(db, current_prune_options());
-          if (cmd.bool_completion) {
-            bool_completions.push_back(bool_completion_t {cmd.bool_completion, pruned});
+        case cmd_type::prune:
+          {
+            const bool pruned = storage::process_prune(db, current_prune_options());
+            if (cmd.bool_completion) {
+              bool_completions.push_back(bool_completion_t {cmd.bool_completion, pruned});
+            }
+            return pruned;
           }
-          return pruned;
-        }
-        case cmd_type::set_end_time_for_tests: {
+        case cmd_type::set_end_time_for_tests:
+          {
 #ifdef SUNSHINE_TESTS
-          const bool updated = storage::force_set_end_time(db, cmd.uuid, cmd.timestamp_unix);
-          if (cmd.bool_completion) {
-            bool_completions.push_back(bool_completion_t {cmd.bool_completion, updated});
-          }
-          return updated;
+            const bool updated = storage::force_set_end_time(db, cmd.uuid, cmd.timestamp_unix);
+            if (cmd.bool_completion) {
+              bool_completions.push_back(bool_completion_t {cmd.bool_completion, updated});
+            }
+            return updated;
 #else
-          return false;
+            return false;
 #endif
-        }
+          }
         case cmd_type::force_failure_for_tests:
 #ifdef SUNSHINE_TESTS
           if (cmd.bool_completion) {
@@ -369,7 +377,8 @@ namespace session_history::writer {
     void resolve_completions(
       std::vector<delete_completion_t> &delete_completions,
       std::vector<bool_completion_t> &bool_completions,
-      bool committed) {
+      bool committed
+    ) {
       for (auto &completion : delete_completions) {
         completion.completion->set_value(committed ? completion.result : delete_result_e::failed);
       }
@@ -618,7 +627,9 @@ namespace session_history::writer {
 
     std::lock_guard lk {g_db_mutex};
     auto *db = g_write_db.get();
-    if (!db) return {};
+    if (!db) {
+      return {};
+    }
     return storage::read_session_summaries(db, limit, offset);
   }
 
@@ -629,18 +640,22 @@ namespace session_history::writer {
         uuid,
         include_all,
         DEFAULT_DETAIL_SAMPLE_LIMIT,
-        DEFAULT_DETAIL_EVENT_LIMIT);
+        DEFAULT_DETAIL_EVENT_LIMIT
+      );
     }
 
     std::lock_guard lk {g_db_mutex};
     auto *db = g_write_db.get();
-    if (!db) return std::nullopt;
+    if (!db) {
+      return std::nullopt;
+    }
     return storage::read_session_detail(
       db,
       uuid,
       include_all,
       DEFAULT_DETAIL_SAMPLE_LIMIT,
-      DEFAULT_DETAIL_EVENT_LIMIT);
+      DEFAULT_DETAIL_EVENT_LIMIT
+    );
   }
 
   delete_result_e delete_session(const std::string &uuid) {
@@ -757,7 +772,8 @@ namespace session_history::writer {
     std::size_t priority_limit,
     std::size_t regular_limit,
     std::size_t sample_limit,
-    std::size_t sample_batch_size) {
+    std::size_t sample_batch_size
+  ) {
     std::lock_guard lk {g_limits_mutex};
     g_queue_limits.priority_limit = std::max<std::size_t>(1, priority_limit);
     g_queue_limits.control_limit = std::max<std::size_t>(1, priority_limit);

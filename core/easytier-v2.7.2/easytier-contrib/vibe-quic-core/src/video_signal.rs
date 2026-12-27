@@ -20,7 +20,10 @@ impl VideoSignal {
 
     pub(crate) fn wait(&self, timeout: Duration) -> bool {
         let pending = self.ready.lock().unwrap();
-        let (mut signalled, _) = self.event.wait_timeout_while(pending, timeout, |flag| !*flag).unwrap();
+        let (mut signalled, _) = self
+            .event
+            .wait_timeout_while(pending, timeout, |flag| !*flag)
+            .unwrap();
         std::mem::take(&mut *signalled)
     }
 }

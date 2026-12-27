@@ -17,7 +17,9 @@ namespace display_helper_integration::request_policy {
 
     bool contains_device(const std::vector<std::vector<std::string>> &topology, const std::string &device_id) {
       return std::any_of(topology.begin(), topology.end(), [&](const auto &group) {
-        return std::any_of(group.begin(), group.end(), [&](const auto &id) { return same_device(id, device_id); });
+        return std::any_of(group.begin(), group.end(), [&](const auto &id) {
+          return same_device(id, device_id);
+        });
       });
     }
   }  // namespace
@@ -42,18 +44,29 @@ namespace display_helper_integration::request_policy {
     for (const auto &group : baseline) {
       auto existing = std::find_if(current.begin(), current.end(), [&](const auto &candidate) {
         return std::any_of(group.begin(), group.end(), [&](const auto &id) {
-          return std::any_of(candidate.begin(), candidate.end(), [&](const auto &live) { return same_device(id, live); });
+          return std::any_of(candidate.begin(), candidate.end(), [&](const auto &live) {
+            return same_device(id, live);
+          });
         });
       });
       std::vector<std::string> missing;
       for (const auto &id : group) {
-        if (!contains_device(current, id)) missing.push_back(id);
+        if (!contains_device(current, id)) {
+          missing.push_back(id);
+        }
       }
-      if (missing.empty()) continue;
-      if (existing == current.end()) current.push_back(std::move(missing));
-      else existing->insert(existing->end(), missing.begin(), missing.end());
+      if (missing.empty()) {
+        continue;
+      }
+      if (existing == current.end()) {
+        current.push_back(std::move(missing));
+      } else {
+        existing->insert(existing->end(), missing.begin(), missing.end());
+      }
     }
-    if (!target_device_id.empty() && !contains_device(current, target_device_id)) current.push_back({target_device_id});
+    if (!target_device_id.empty() && !contains_device(current, target_device_id)) {
+      current.push_back({target_device_id});
+    }
     return current;
   }
 

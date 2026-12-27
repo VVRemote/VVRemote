@@ -13,13 +13,18 @@ def method(source, signature):
     for end in range(opening + 1, len(source)):
         depth += (source[end] == "{") - (source[end] == "}")
         if depth == 0:
-            return source[start:end + 1]
+            return source[start : end + 1]
     raise ValueError(signature)
 
 
 root = Path(sys.argv[1]).resolve()
 platform = root / "src/platform/linux"
-read = lambda name: (platform / name).read_text()
+
+
+def read(name):
+    return (platform / name).read_text()
+
+
 graphics = method(read("graphics.cpp"), "std::optional<rgb_t> rgb_import_t::prepare")
 vulkan = method(read("vulkan_encode.cpp"), "bool prepare_source(")
 pyro = method(read("pyrowave_core.cpp"), "Vulkan::ImageHandle prepare_surface(")
@@ -38,7 +43,7 @@ for name, file, owner in [
     methods.append(f"int {name}() {{ {convert[start:end]} return rgb; }}")
 
 ram = method(read("kmsgrab.cpp").split("class display_ram_t:", 1)[1], "capture_e snapshot(")
-ram = ram[ram.index("auto rgb_opt ="):ram.index("auto &rgb =")]
+ram = ram[ram.index("auto rgb_opt =") : ram.index("auto &rgb =")]
 assert "prepare_source(descriptor.sd, submission_slot)" in method(read("vulkan_encode.cpp"), "int convert(")
 assert "d.prepare_surface(s," in method(read("pyrowave_core.cpp"), "bool core_t::encode(")
 assert "snapshot_device.copy(snapshot, snapshot_render_device, frame, import)" in read("pyrowave_encode.cpp")

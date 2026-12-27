@@ -13,14 +13,17 @@ namespace vibe::host_daemon {
       struct Point {
         unsigned a, b, t;
       };
+
       struct Tap {
         Point first, second;
         unsigned mix, weight;
       };
+
       video::SpatialAxis spec {};
       std::vector<Tap> table;
       void set(video::SpatialAxis next);
     } x_, y_;
+
     bool cpu(const CapturedDesktopFrame &frame, video::SpatialAxis x, video::SpatialAxis y);
 
   public:
@@ -28,4 +31,4 @@ namespace vibe::host_daemon {
     // when the source is already on the capture adapter.
     const CapturedDesktopFrame *map(const CapturedDesktopFrame &frame, unsigned width, unsigned height);
   };
-} // namespace vibe::host_daemon
+}  // namespace vibe::host_daemon

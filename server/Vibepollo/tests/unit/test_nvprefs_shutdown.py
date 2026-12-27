@@ -4,6 +4,7 @@ Compile the production initialization/cleanup blocks and actual early-return
 branches with the real FailGuard. NVAPI and logging lifetimes are fixtures;
 this does not qualify the Windows runtime or reproduce the Boost exception.
 """
+
 import pathlib
 import re
 import subprocess
@@ -24,7 +25,9 @@ initialization = source[modify:init_end]
 callback_start = source.index("  auto restore_nvprefs =")
 callback_end = source.index("\n", source.index("  auto nvprefs_shutdown_guard", callback_start))
 callback = source[callback_start:callback_end]
-assert source.index("auto log_deinit_guard") < callback_start < source.index("  if (!config::sunshine.cmd.name.empty())")
+assert (
+    source.index("auto log_deinit_guard") < callback_start < source.index("  if (!config::sunshine.cmd.name.empty())")
+)
 dispatch_start = source.index("  if (!config::sunshine.cmd.name.empty())")
 dispatch_end = source.index("\n  // Display configuration", dispatch_start)
 dispatch = source[dispatch_start:dispatch_end]
@@ -41,12 +44,9 @@ assert len(branches) == 4, "Reassess cleanup coverage when startup exits change"
 http_start = source.index("  if (http::init()) {")
 http_end = source.index("\n  }", http_start) + len("\n  }")
 branches.append(source[http_start:http_end])
-returns = "\n".join(
-    f"  if (selected == {i}) {{\n{branch}\n  }}"
-    for i, branch in enumerate(branches, start=1)
-)
+returns = "\n".join(f"  if (selected == {i}) {{\n{branch}\n  }}" for i, branch in enumerate(branches, start=1))
 
-program = r'''
+program = r"""
 #include <cassert>
 #include <stdexcept>
 #include <string>
@@ -138,7 +138,7 @@ int main() {
   for (int exit = 0; exit <= 7; ++exit) { check(exit); }
   check(0, true);
 }
-'''
+"""
 for marker, value in (
     ("PRODUCTION_GUARD", guard),
     ("PRODUCTION_CALLBACK", callback),
@@ -154,8 +154,21 @@ with tempfile.TemporaryDirectory(prefix="nvprefs-shutdown-") as directory:
     (path / "test.cpp").write_text(program)
     executable = path / "test"
     subprocess.run(
-        [compiler, "-std=c++23", "-Wall", "-Wextra", "-Werror", "-I", str(root), str(path / "test.cpp"), "-o", str(executable)],
+        [
+            compiler,
+            "-std=c++23",
+            "-Wall",
+            "-Wextra",
+            "-Werror",
+            "-I",
+            str(root),
+            str(path / "test.cpp"),
+            "-o",
+            str(executable),
+        ],
         check=True,
     )
     subprocess.run([str(executable)], check=True)
-print("NVIDIA cleanup ordering: normal exit, five startup exits, two maintenance exits and initialization unwind passed")
+print(
+    "NVIDIA cleanup ordering: normal exit, five startup exits, two maintenance exits and initialization unwind passed"
+)

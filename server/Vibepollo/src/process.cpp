@@ -6,6 +6,7 @@
 
 // standard includes
 #include "host_stream_control.h"
+
 #include <algorithm>
 #include <array>
 #include <atomic>
@@ -53,8 +54,8 @@
 #include "config.h"
 #include "confighttp.h"
 #include "crypto.h"
-#include "display_device.h"
 #include "deferred_action.h"
+#include "display_device.h"
 #include "file_handler.h"
 #include "globals.h"
 #include "logging.h"
@@ -66,14 +67,14 @@
 #include "paused_app_monitor.h"
 #ifdef _WIN32
   #include "config_playnite.h"
-  #include "platform/windows/dualsense_launch_policy.h"
   #include "platform/windows/display.h"
+  #include "platform/windows/display_helper_request_helpers.h"
+  #include "platform/windows/dualsense_launch_policy.h"
   #include "platform/windows/frame_limiter.h"
   #include "platform/windows/ipc/misc_utils.h"
   #include "platform/windows/lossless_scaling_paths.h"
   #include "platform/windows/misc.h"
   #include "platform/windows/playnite_integration.h"
-  #include "platform/windows/display_helper_request_helpers.h"
   #include "platform/windows/virtual_display_cleanup.h"
   #include "tools/playnite_launcher/focus_utils.h"
   #include "tools/playnite_launcher/lossless_scaling.h"
@@ -81,8 +82,8 @@
 
   #include <Psapi.h>
 #elif defined(__linux__)
-  #include "platform/linux/gamescopegrab.h"
   #include "platform/linux/frame_limiter.h"
+  #include "platform/linux/gamescopegrab.h"
   #include "platform/linux/mangohud_policy.h"
   #include "platform/linux/mangohud_state.h"
   #include "platform/linux/misc.h"
@@ -120,8 +121,8 @@
 #ifdef _WIN32
   // from_utf8() string conversion function
   #include "platform/windows/misc.h"
-  #include "platform/windows/utils.h"
   #include "platform/windows/utf_utils.h"
+  #include "platform/windows/utils.h"
 
   // _SH constants for _wfsopen()
   #include <share.h>
@@ -468,60 +469,60 @@ namespace proc {
       return std::nullopt;
     }
 
-  [[maybe_unused]] void populate_lossless_overrides(const pt::ptree &node, lossless_scaling_profile_overrides_t &target) {
-    if (auto perf = pt_get_optional_bool(node, "performance-mode")) {
-      target.performance_mode = *perf;
-    }
-    if (auto flow = pt_get_optional_int(node, "flow-scale")) {
-      target.flow_scale = *flow;
-    }
-    if (auto res = pt_get_optional_int(node, "resolution-scale")) {
-      target.resolution_scale = *res;
-    }
-    if (auto scaling = node.get_optional<std::string>("scaling-type")) {
-      if (auto normalized = normalize_scaling_mode(*scaling)) {
-        target.scaling_type = *normalized;
+    [[maybe_unused]] void populate_lossless_overrides(const pt::ptree &node, lossless_scaling_profile_overrides_t &target) {
+      if (auto perf = pt_get_optional_bool(node, "performance-mode")) {
+        target.performance_mode = *perf;
+      }
+      if (auto flow = pt_get_optional_int(node, "flow-scale")) {
+        target.flow_scale = *flow;
+      }
+      if (auto res = pt_get_optional_int(node, "resolution-scale")) {
+        target.resolution_scale = *res;
+      }
+      if (auto scaling = node.get_optional<std::string>("scaling-type")) {
+        if (auto normalized = normalize_scaling_mode(*scaling)) {
+          target.scaling_type = *normalized;
+        }
+      }
+      if (auto sharp = pt_get_optional_int(node, "sharpening")) {
+        target.sharpening = clamp_sharpness(*sharp);
+      }
+      if (auto anime = node.get_optional<std::string>("anime4k-size")) {
+        std::string value = boost::algorithm::to_upper_copy(*anime);
+        target.anime4k_size = std::move(value);
+      }
+      if (auto vrs = pt_get_optional_bool(node, "anime4k-vrs")) {
+        target.anime4k_vrs = *vrs;
       }
     }
-    if (auto sharp = pt_get_optional_int(node, "sharpening")) {
-      target.sharpening = clamp_sharpness(*sharp);
-    }
-    if (auto anime = node.get_optional<std::string>("anime4k-size")) {
-      std::string value = boost::algorithm::to_upper_copy(*anime);
-      target.anime4k_size = std::move(value);
-    }
-    if (auto vrs = pt_get_optional_bool(node, "anime4k-vrs")) {
-      target.anime4k_vrs = *vrs;
-    }
-  }
 
-  void populate_lossless_overrides(const nlohmann::json &node, lossless_scaling_profile_overrides_t &target) {
-    if (!node.is_object()) {
-      return;
-    }
+    void populate_lossless_overrides(const nlohmann::json &node, lossless_scaling_profile_overrides_t &target) {
+      if (!node.is_object()) {
+        return;
+      }
 
-    if (node.contains("performance-mode")) {
-      target.performance_mode = util::get_non_string_json_value<bool>(node, "performance-mode", false);
+      if (node.contains("performance-mode")) {
+        target.performance_mode = util::get_non_string_json_value<bool>(node, "performance-mode", false);
+      }
+      if (node.contains("flow-scale")) {
+        target.flow_scale = util::get_non_string_json_value<int>(node, "flow-scale", 0);
+      }
+      if (node.contains("resolution-scale")) {
+        target.resolution_scale = util::get_non_string_json_value<int>(node, "resolution-scale", 0);
+      }
+      if (auto it = node.find("scaling-type"); it != node.end() && it->is_string()) {
+        target.scaling_type = it->get<std::string>();
+      }
+      if (node.contains("sharpening")) {
+        target.sharpening = util::get_non_string_json_value<int>(node, "sharpening", 0);
+      }
+      if (auto it = node.find("anime4k-size"); it != node.end() && it->is_string()) {
+        target.anime4k_size = it->get<std::string>();
+      }
+      if (node.contains("anime4k-vrs")) {
+        target.anime4k_vrs = util::get_non_string_json_value<bool>(node, "anime4k-vrs", false);
+      }
     }
-    if (node.contains("flow-scale")) {
-      target.flow_scale = util::get_non_string_json_value<int>(node, "flow-scale", 0);
-    }
-    if (node.contains("resolution-scale")) {
-      target.resolution_scale = util::get_non_string_json_value<int>(node, "resolution-scale", 0);
-    }
-    if (auto it = node.find("scaling-type"); it != node.end() && it->is_string()) {
-      target.scaling_type = it->get<std::string>();
-    }
-    if (node.contains("sharpening")) {
-      target.sharpening = util::get_non_string_json_value<int>(node, "sharpening", 0);
-    }
-    if (auto it = node.find("anime4k-size"); it != node.end() && it->is_string()) {
-      target.anime4k_size = it->get<std::string>();
-    }
-    if (node.contains("anime4k-vrs")) {
-      target.anime4k_vrs = util::get_non_string_json_value<bool>(node, "anime4k-vrs", false);
-    }
-  }
 
     lossless_runtime_values_t compute_lossless_runtime(const ctx_t &ctx, bool frame_gen_enabled) {
       lossless_runtime_values_t result;
@@ -1381,13 +1382,16 @@ namespace proc {
     system_tray::update_tray_playing(_app_name);
 #endif
   }
+
   int proc_t::execute(const ctx_t &app, std::shared_ptr<rtsp_stream::launch_session_t> launch_session, bool config_read_gate_held) {
     // Callers serialize app changes with lifecycle. Admission never waits, so
     // a lifecycle-held caller can reject terminal cleanup without lock inversion.
     // New startup is refused even from terminal-owned nested cleanup; an execute
     // admitted before closure keeps its owner through startup and cleanup tails.
     host_stream_control::start_guard_t admission {host_stream_control::request_ticket()};
-    if (!admission) return 503;
+    if (!admission) {
+      return 503;
+    }
     // Reject before process/display state changes; Monitor profiles are
     // admitted only by the authenticated paired-client role path.
     if (app.remote_monitor_profile) {
@@ -1414,7 +1418,7 @@ namespace proc {
       } else {
         // Ensure starting from a clean slate
         const bool skip_display_revert = launch_session &&
-                                        (launch_session->display_config_preapplied || launch_session->display_config_preapply_attempted);
+                                         (launch_session->display_config_preapplied || launch_session->display_config_preapply_attempted);
         terminate(false, false, skip_display_revert, true, config_read_gate_held);
       }
     });
@@ -1553,7 +1557,9 @@ namespace proc {
     bool already_has_virtual_guid = std::any_of(
       launch_session->virtual_display_guid_bytes.begin(),
       launch_session->virtual_display_guid_bytes.end(),
-      [](std::uint8_t b) { return b != 0; }
+      [](std::uint8_t b) {
+        return b != 0;
+      }
     );
 
     // Preserve an upstream resolver's decision. For Web UI and WebRTC launches,
@@ -1667,11 +1673,11 @@ namespace proc {
           effective_virtual_display_mode == config::video_t::virtual_display_mode_e::shared;
 
         if (use_shared_display) {
-          const auto persisted_shared_guid=http::shared_virtual_display_guid_snapshot();
+          const auto persisted_shared_guid = http::shared_virtual_display_guid_snapshot();
           if (persisted_shared_guid.empty()) {
             device_uuid = uuid_util::uuid_t::generate();
             device_uuid_str = device_uuid.string();
-            if(!http::set_shared_virtual_display_guid(device_uuid_str)) {
+            if (!http::set_shared_virtual_display_guid(device_uuid_str)) {
               BOOST_LOG(error) << "Shared display identity is retained by exact target borrowers.";
               return 409;
             }
@@ -1716,8 +1722,8 @@ namespace proc {
         }
 
         const uint32_t base_fps_millihz = launch_session->client_display_refresh_millihz > 0 ?
-                                                  launch_session->client_display_refresh_millihz :
-                                                  framegen::normalize_refresh_millihz(launch_session->fps);
+                                            launch_session->client_display_refresh_millihz :
+                                            framegen::normalize_refresh_millihz(launch_session->fps);
         const bool framegen_refresh_active =
           (launch_session->framegen_refresh_millihz && *launch_session->framegen_refresh_millihz > 0) ||
           (launch_session->framegen_refresh_rate && *launch_session->framegen_refresh_rate > 0);
@@ -1743,9 +1749,7 @@ namespace proc {
         );
 
         if (display_info) {
-          const std::wstring *display_name_w = display_info->display_name && !display_info->display_name->empty()
-                                               ? &*display_info->display_name
-                                               : nullptr;
+          const std::wstring *display_name_w = display_info->display_name && !display_info->display_name->empty() ? &*display_info->display_name : nullptr;
 
           launch_session->virtual_display = true;
           this->virtual_display = true;
@@ -1894,11 +1898,11 @@ namespace proc {
       _app.frame_generation_provider,
       mangohud_policy.enabled && !proton_limiter
     );
-#ifdef SUNSHINE_BUILD_GAMESCOPE
+  #ifdef SUNSHINE_BUILD_GAMESCOPE
     const bool gamescope_steam_launch = !_app.steam_id.empty() && platf::gamescope_capture_selected();
-#else
+  #else
     const bool gamescope_steam_launch = false;
-#endif
+  #endif
     if (gamescope_steam_launch) {
       // Catalog commands may have been generated in Desktop Mode and contain
       // a direct Proton launch. Resolve ownership at launch time so Steam can
@@ -1922,10 +1926,10 @@ namespace proc {
       !gamescope_steam_launch &&
       !_app.steam_id.empty() &&
       (config::input.proton_dualsense_compatibility || platf::steam::requires_direct_environment_launch(
-        effective_frame_limiter,
-        smooth_motion_policy.enabled,
-        stream_hdr
-      ));
+                                                         effective_frame_limiter,
+                                                         smooth_motion_policy.enabled,
+                                                         stream_hdr
+                                                       ));
     if (direct_steam_launch_required) {
       inherited_steam_environment_ready = false;
       std::uint32_t steam_app_id = 0;
@@ -2011,14 +2015,14 @@ namespace proc {
             return candidate.app_id == steam_app_id;
           });
           const std::string reason = games.empty() ?
-            "the Steam catalog scan returned no games" :
-            known == games.end() ?
-              "the app is absent from the " + std::to_string(games.size()) + " scanned games" :
-              "the app is present but not marked installed";
+                                       "the Steam catalog scan returned no games" :
+                                     known == games.end() ?
+                                       "the app is absent from the " + std::to_string(games.size()) + " scanned games" :
+                                       "the app is present but not marked installed";
           BOOST_LOG(error)
             << "Stream-owned launch features cannot activate for Steam app " << steam_app_id
             << " because the installed game could not be resolved from Steam metadata: " << reason << '.';
-#ifdef __linux__
+  #ifdef __linux__
           if (const char *machine_host = std::getenv("VIBEPOLLO_MACHINE_HOST"); machine_host && *machine_host) {
             // The raw apps.json command cannot run inside the machine host: it
             // has no desktop, and the broker refuses unauthorized commands.
@@ -2027,7 +2031,7 @@ namespace proc {
             BOOST_LOG(warning)
               << "Falling back to a Steam client launch in the desktop session for app " << steam_app_id << '.';
           }
-#endif
+  #endif
         }
       } else {
         BOOST_LOG(error)
@@ -2767,9 +2771,7 @@ namespace proc {
 
     if (_app.playnite_id.empty() && (!_app.steam_id.empty() || !_app.lutris_id.empty())) {
       const bool steam = !_app.steam_id.empty();
-      _app_focus = managed_app_focus::start({steam ? "steam" : "lutris",
-        steam ? _app.steam_id : _app.lutris_id,
-        steam ? _app.steam_install_dir : _app.lutris_directory}, managed_app_focus::settings);
+      _app_focus = managed_app_focus::start({steam ? "steam" : "lutris", steam ? _app.steam_id : _app.lutris_id, steam ? _app.steam_install_dir : _app.lutris_directory}, managed_app_focus::settings);
     }
 
     _app_launch_time = std::chrono::steady_clock::now();
@@ -2792,19 +2794,28 @@ namespace proc {
 
   int proc_t::observe_app(bool paused_only) {
     host_stream_control::activity_guard_t activity;
-    if (!activity) return current_app_id();
+    if (!activity) {
+      return current_app_id();
+    }
     return observe_app_liveness(
       nvhttp::stream_lifecycle_mutex(),
-      [this] { return current_app_id(); },
+      [this] {
+        return current_app_id();
+      },
       [this, paused_only] {
-        if (!paused_only) return true;
+        if (!paused_only) {
+          return true;
+        }
         // Never start a login/controller-deferred app without a client. Check
         // under the same gate as execute(), not before acquiring that gate.
-        if (current_app_id() <= 0) return false;
-        return paused_app_poll_allowed(current_app_id(), is_launch_deferred(),
-                                       stream::session::has_capture_runtime_owner());
+        if (current_app_id() <= 0) {
+          return false;
+        }
+        return paused_app_poll_allowed(current_app_id(), is_launch_deferred(), stream::session::has_capture_runtime_owner());
       },
-      [this] { return running_locked(); }
+      [this] {
+        return running_locked();
+      }
     );
   }
 
@@ -3053,7 +3064,8 @@ namespace proc {
 
     BOOST_LOG(info) << "Session pausing for app [" << _app_name << "].";
 
-    std::function<void()> finish_screen_saver_restore = [] {};
+    std::function<void()> finish_screen_saver_restore = [] {
+    };
 #ifdef _WIN32
     if (!_app.state_cmds.empty()) {
       finish_screen_saver_restore = platf::deferred_screen_saver_restore();
@@ -3210,7 +3222,9 @@ namespace proc {
     bool config_read_gate_held
   ) {
     host_stream_control::activity_guard_t activity;
-    if (!activity) return;
+    if (!activity) {
+      return;
+    }
 #ifdef __linux__
     // This owner represents a running-Steam handoff. Dropping it when the
     // app ends also prevents a later SDR launch from retaining HDR policy.
@@ -3499,11 +3513,12 @@ namespace proc {
       // Termination still owns lifecycle admission (and its caller may own the
       // config read gate). Never try to reacquire those nonrecursive gates on
       // this stack. A delayed worker retries normally if teardown is not done.
-      catalog::defer_refresh(config::stream.file_apps,
-        [](const std::string &path) { refresh(path, false); },
-        [](std::function<void()> retry, std::chrono::milliseconds delay) {
-          task_pool.pushDelayed(std::move(retry), delay);
-        });
+      catalog::defer_refresh(config::stream.file_apps, [](const std::string &path) {
+        refresh(path, false);
+      },
+                             [](std::function<void()> retry, std::chrono::milliseconds delay) {
+                               task_pool.pushDelayed(std::move(retry), delay);
+                             });
     }
 
     // Clear any per-app runtime config overrides now that the app is terminating.
@@ -3568,10 +3583,16 @@ namespace proc {
     // Encode teardown can join a foreground observer while holding the stream
     // lifecycle gate. An observer must never wait for either producer lock.
     std::unique_lock stream_lock(nvhttp::stream_lifecycle_mutex(), std::try_to_lock);
-    if (!stream_lock.owns_lock()) return std::nullopt;
+    if (!stream_lock.owns_lock()) {
+      return std::nullopt;
+    }
     std::unique_lock app_lock(_apps_mutex, std::try_to_lock);
-    if (!app_lock.owns_lock()) return std::nullopt;
-    if (_app_id <= 0) return std::nullopt;
+    if (!app_lock.owns_lock()) {
+      return std::nullopt;
+    }
+    if (_app_id <= 0) {
+      return std::nullopt;
+    }
     // The editable catalog can change during streaming. Foreground ownership
     // belongs to the application actually launched, until it is replaced.
     return _app;
@@ -3687,13 +3708,14 @@ namespace proc {
     return ss.str();
   }
 
-
   std::vector<std::string> configured_app_uuids(const nlohmann::json &file_tree) {
     std::vector<std::string> result;
     if (file_tree.contains("apps") && file_tree["apps"].is_array()) {
       for (const auto &app : file_tree["apps"]) {
         // This parser accepts literal JSON string UUIDs, without expansion.
-        if (app.is_object() && app.contains("uuid") && app["uuid"].is_string()) result.push_back(app["uuid"].get<std::string>());
+        if (app.is_object() && app.contains("uuid") && app["uuid"].is_string()) {
+          result.push_back(app["uuid"].get<std::string>());
+        }
       }
     }
     return result;
@@ -3701,27 +3723,41 @@ namespace proc {
 
   std::string_view configured_monitor_profile_error_from_file(const nlohmann::json &app, const nlohmann::json &file_tree, const std::string_view content) {
     (void) content;
-    if (!remote_session::marked_monitor_profile(app)) return {};
+    if (!remote_session::marked_monitor_profile(app)) {
+      return {};
+    }
     const auto identities = configured_app_uuids(file_tree);
     std::vector<std::string_view> views;
-    for (const auto &uuid : identities) views.push_back(uuid);
+    for (const auto &uuid : identities) {
+      views.push_back(uuid);
+    }
     return remote_session::monitor_profile_json_error(app, views);
   }
 
   std::string_view configured_monitor_profile_error(const nlohmann::json &app, const nlohmann::json &file_tree) {
-    if (!remote_session::marked_monitor_profile(app)) return {};
+    if (!remote_session::marked_monitor_profile(app)) {
+      return {};
+    }
     return configured_monitor_profile_error_from_file(app, file_tree, file_tree.dump());
   }
 
   std::string_view monitor_profile_changes_error(const nlohmann::json &before, const nlohmann::json &after, const std::string_view before_file) {
-    if (!after.contains("apps") || !after["apps"].is_array()) return {};
-    if (std::none_of(after["apps"].begin(), after["apps"].end(), remote_session::marked_monitor_profile)) return {};
+    if (!after.contains("apps") || !after["apps"].is_array()) {
+      return {};
+    }
+    if (std::none_of(after["apps"].begin(), after["apps"].end(), remote_session::marked_monitor_profile)) {
+      return {};
+    }
     const auto before_ids = configured_app_uuids(before);
     std::vector<std::string_view> before_views;
-    for (const auto &uuid : before_ids) before_views.push_back(uuid);
+    for (const auto &uuid : before_ids) {
+      before_views.push_back(uuid);
+    }
     for (const auto &app : after["apps"]) {
       const auto error = configured_monitor_profile_error(app, after);
-      if (error.empty()) continue;
+      if (error.empty()) {
+        continue;
+      }
       // Existing invalid marked rows stay available for explicit repair.
       // An unrelated ordinary edit may preserve them, but cannot invalidate
       // a previously valid profile by changing an effective ordinary UUID.
@@ -3734,7 +3770,9 @@ namespace proc {
           }
         }
       }
-      if (!unchanged_invalid) return error;
+      if (!unchanged_invalid) {
+        return error;
+      }
     }
     return {};
   }
@@ -3949,20 +3987,32 @@ namespace proc {
 
   std::optional<std::string> read_configured_app_image(const std::string &image_path) {
     return catalog::read_configured_image(
-      image_path, SUNSHINE_ASSETS_DIR, read_image_for_validation, read_validated_app_image);
+      image_path,
+      SUNSHINE_ASSETS_DIR,
+      read_image_for_validation,
+      read_validated_app_image
+    );
   }
 
   std::string configured_app_image_version(const ctx_t &app) {
     return catalog::configured_image_version(
-      app.image_path, SUNSHINE_ASSETS_DIR, app.art_version, read_image_for_validation,
+      app.image_path,
+      SUNSHINE_ASSETS_DIR,
+      app.art_version,
+      read_image_for_validation,
       [](const std::string &path) -> std::optional<std::string> {
         std::error_code ec;
         const auto modified = std::filesystem::last_write_time(path, ec);
-        if (ec) return std::nullopt;
+        if (ec) {
+          return std::nullopt;
+        }
         const auto size = std::filesystem::file_size(path, ec);
-        if (ec) return std::nullopt;
+        if (ec) {
+          return std::nullopt;
+        }
         return std::to_string(modified.time_since_epoch().count()) + "-" + std::to_string(size);
-      });
+      }
+    );
   }
 
   std::optional<std::string> calculate_sha256(const std::string &filename) {
@@ -4291,9 +4341,9 @@ namespace proc {
    *
    * A migration version is stored in the file tree (under "version") so that future changes can be applied.
    *
-  * @param fileTree_p Pointer to the JSON object representing the file tree.
-  * @param inputTree_p Pointer to the JSON object representing the new app.
-  */
+   * @param fileTree_p Pointer to the JSON object representing the file tree.
+   * @param inputTree_p Pointer to the JSON object representing the new app.
+   */
   void migrate_apps(nlohmann::json *fileTree_p, nlohmann::json *inputTree_p) {
     std::string new_app_uuid;
 
@@ -4395,7 +4445,9 @@ namespace proc {
 
       // Walk through each app and convert legacy string values.
       for (auto &app : fileTree["apps"]) {
-        if (!configured_monitor_profile_error(app, fileTree).empty()) continue;
+        if (!configured_monitor_profile_error(app, fileTree).empty()) {
+          continue;
+        }
         for (const auto &key : boolean_keys) {
           if (app.contains(key)) {
             auto &_key = app[key];
@@ -4412,8 +4464,8 @@ namespace proc {
                   _key = true;
                 } else if (first == "off" || first == "false" || first == "no") {
                   _key = false;
-              } else {
-                _key = false;  // Default for unknown values
+                } else {
+                  _key = false;  // Default for unknown values
                 }
               } else {
                 _key = false;  // Treat empty arrays or non-string first elements as false
@@ -4486,22 +4538,21 @@ namespace proc {
     // Prepare environment variables.
     auto this_env = bp::this_process::env();
 #if defined(__linux__)
-      // Keep the daemon's own HOME pointed at the machine-owned profile while
-      // giving desktop applications the environment of the session account
-      // that the capability helper will actually enter.
-      if (std::getenv("VIBEPOLLO_MACHINE_HOST")) {
-        const auto *session_home = std::getenv("VIBEPOLLO_SESSION_HOME");
-        const auto *session_user = std::getenv("VIBEPOLLO_SESSION_USER");
-        if (session_home && *session_home && session_user && *session_user) {
-          this_env["HOME"] = session_home;
-          this_env["USER"] = session_user;
-          this_env["LOGNAME"] = session_user;
-          this_env["XDG_CONFIG_HOME"] = std::string {session_home} + "/.config";
-          this_env["XDG_DATA_HOME"] = std::string {session_home} + "/.local/share";
-        }
+    // Keep the daemon's own HOME pointed at the machine-owned profile while
+    // giving desktop applications the environment of the session account
+    // that the capability helper will actually enter.
+    if (std::getenv("VIBEPOLLO_MACHINE_HOST")) {
+      const auto *session_home = std::getenv("VIBEPOLLO_SESSION_HOME");
+      const auto *session_user = std::getenv("VIBEPOLLO_SESSION_USER");
+      if (session_home && *session_home && session_user && *session_user) {
+        this_env["HOME"] = session_home;
+        this_env["USER"] = session_user;
+        this_env["LOGNAME"] = session_user;
+        this_env["XDG_CONFIG_HOME"] = std::string {session_home} + "/.config";
+        this_env["XDG_DATA_HOME"] = std::string {session_home} + "/.local/share";
       }
+    }
 #endif
-
 
     std::set<std::string> ids;
     std::vector<proc::ctx_t> apps;
@@ -4692,190 +4743,192 @@ namespace proc {
             ctx.config_overrides = std::move(normalized_overrides);
           }
 
-        ctx.dualsense_haptics = util::get_non_string_json_value<bool>(app_node, "dualsense-haptics", false);
-        ctx.frame_gen_limiter_fix = util::get_non_string_json_value<bool>(app_node, "frame-gen-limiter-fix", util::get_non_string_json_value<bool>(app_node, "dlss-framegen-limiter-fix", false));
-        ctx.elevated = util::get_non_string_json_value<bool>(app_node, "elevated", false);
-        ctx.virtual_screen = util::get_non_string_json_value<bool>(app_node, "virtual-screen", false);
-        ctx.remote_monitor_profile = app_node.contains("remote-monitor-profile") &&
-          app_node["remote-monitor-profile"].is_boolean() && app_node["remote-monitor-profile"].get<bool>();
-        if (ctx.remote_monitor_profile) ctx.monitor_target = remote_session::monitor_target_from_json(app_node);
-        ctx.auto_detach = util::get_non_string_json_value<bool>(app_node, "auto-detach", true);
-        ctx.wait_all = util::get_non_string_json_value<bool>(app_node, "wait-all", true);
-        ctx.exit_timeout = std::chrono::seconds {util::get_non_string_json_value<int>(app_node, "exit-timeout", 10)};
-        ctx.virtual_display = util::get_non_string_json_value<bool>(app_node, "virtual-display", false);
-        ctx.virtual_display_primary = util::get_non_string_json_value<bool>(app_node, "virtual-display-primary", false);
-        ctx.scale_factor = util::get_non_string_json_value<int>(app_node, "scale-factor", 100);
-        ctx.use_app_identity = util::get_non_string_json_value<bool>(app_node, "use-app-identity", false);
-        ctx.per_client_app_identity = util::get_non_string_json_value<bool>(app_node, "per-client-app-identity", false);
-        ctx.allow_client_commands = util::get_non_string_json_value<bool>(app_node, "allow-client-commands", true);
-        ctx.terminate_on_pause = util::get_non_string_json_value<bool>(app_node, "terminate-on-pause", false);
-        ctx.gamepad = app_node.value("gamepad", "");
-        const bool frame_generation_capture_fix_enabled =
-          util::get_non_string_json_value<bool>(app_node, "gen1-framegen-fix", util::get_non_string_json_value<bool>(app_node, "dlss-framegen-capture-fix", false)) ||
-          util::get_non_string_json_value<bool>(app_node, "gen2-framegen-fix", false);
-        ctx.gen1_framegen_fix = frame_generation_capture_fix_enabled;
-        ctx.gen2_framegen_fix = false;
-        auto virtual_display_mode = util::get_non_string_json_value<std::string>(app_node, "virtual-display-mode", "");
-        auto virtual_display_layout = util::get_non_string_json_value<std::string>(app_node, "virtual-display-layout", "");
+          ctx.dualsense_haptics = util::get_non_string_json_value<bool>(app_node, "dualsense-haptics", false);
+          ctx.frame_gen_limiter_fix = util::get_non_string_json_value<bool>(app_node, "frame-gen-limiter-fix", util::get_non_string_json_value<bool>(app_node, "dlss-framegen-limiter-fix", false));
+          ctx.elevated = util::get_non_string_json_value<bool>(app_node, "elevated", false);
+          ctx.virtual_screen = util::get_non_string_json_value<bool>(app_node, "virtual-screen", false);
+          ctx.remote_monitor_profile = app_node.contains("remote-monitor-profile") &&
+                                       app_node["remote-monitor-profile"].is_boolean() && app_node["remote-monitor-profile"].get<bool>();
+          if (ctx.remote_monitor_profile) {
+            ctx.monitor_target = remote_session::monitor_target_from_json(app_node);
+          }
+          ctx.auto_detach = util::get_non_string_json_value<bool>(app_node, "auto-detach", true);
+          ctx.wait_all = util::get_non_string_json_value<bool>(app_node, "wait-all", true);
+          ctx.exit_timeout = std::chrono::seconds {util::get_non_string_json_value<int>(app_node, "exit-timeout", 10)};
+          ctx.virtual_display = util::get_non_string_json_value<bool>(app_node, "virtual-display", false);
+          ctx.virtual_display_primary = util::get_non_string_json_value<bool>(app_node, "virtual-display-primary", false);
+          ctx.scale_factor = util::get_non_string_json_value<int>(app_node, "scale-factor", 100);
+          ctx.use_app_identity = util::get_non_string_json_value<bool>(app_node, "use-app-identity", false);
+          ctx.per_client_app_identity = util::get_non_string_json_value<bool>(app_node, "per-client-app-identity", false);
+          ctx.allow_client_commands = util::get_non_string_json_value<bool>(app_node, "allow-client-commands", true);
+          ctx.terminate_on_pause = util::get_non_string_json_value<bool>(app_node, "terminate-on-pause", false);
+          ctx.gamepad = app_node.value("gamepad", "");
+          const bool frame_generation_capture_fix_enabled =
+            util::get_non_string_json_value<bool>(app_node, "gen1-framegen-fix", util::get_non_string_json_value<bool>(app_node, "dlss-framegen-capture-fix", false)) ||
+            util::get_non_string_json_value<bool>(app_node, "gen2-framegen-fix", false);
+          ctx.gen1_framegen_fix = frame_generation_capture_fix_enabled;
+          ctx.gen2_framegen_fix = false;
+          auto virtual_display_mode = util::get_non_string_json_value<std::string>(app_node, "virtual-display-mode", "");
+          auto virtual_display_layout = util::get_non_string_json_value<std::string>(app_node, "virtual-display-layout", "");
 
-        if (ctx.virtual_screen) {
-          if (!virtual_display_mode.empty()) {
-            auto normalized = boost::algorithm::to_lower_copy(virtual_display_mode);
-            if (normalized == "disabled") {
-              ctx.virtual_display_mode_override = config::video_t::virtual_display_mode_e::disabled;
-            } else if (normalized == "per_client") {
-              ctx.virtual_display_mode_override = config::video_t::virtual_display_mode_e::per_client;
-            } else if (normalized == "shared") {
-              ctx.virtual_display_mode_override = config::video_t::virtual_display_mode_e::shared;
+          if (ctx.virtual_screen) {
+            if (!virtual_display_mode.empty()) {
+              auto normalized = boost::algorithm::to_lower_copy(virtual_display_mode);
+              if (normalized == "disabled") {
+                ctx.virtual_display_mode_override = config::video_t::virtual_display_mode_e::disabled;
+              } else if (normalized == "per_client") {
+                ctx.virtual_display_mode_override = config::video_t::virtual_display_mode_e::per_client;
+              } else if (normalized == "shared") {
+                ctx.virtual_display_mode_override = config::video_t::virtual_display_mode_e::shared;
+              }
+            }
+
+            if (!virtual_display_layout.empty()) {
+              auto normalized = boost::algorithm::to_lower_copy(virtual_display_layout);
+              if (normalized == "exclusive") {
+                ctx.virtual_display_layout_override = config::video_t::virtual_display_layout_e::exclusive;
+              } else if (normalized == "extended") {
+                ctx.virtual_display_layout_override = config::video_t::virtual_display_layout_e::extended;
+              } else if (normalized == "extended_primary") {
+                ctx.virtual_display_layout_override = config::video_t::virtual_display_layout_e::extended_primary;
+              } else if (normalized == "extended_isolated") {
+                ctx.virtual_display_layout_override = config::video_t::virtual_display_layout_e::extended_isolated;
+              } else if (normalized == "extended_primary_isolated") {
+                ctx.virtual_display_layout_override = config::video_t::virtual_display_layout_e::extended_primary_isolated;
+              }
             }
           }
 
-          if (!virtual_display_layout.empty()) {
-            auto normalized = boost::algorithm::to_lower_copy(virtual_display_layout);
-            if (normalized == "exclusive") {
-              ctx.virtual_display_layout_override = config::video_t::virtual_display_layout_e::exclusive;
-            } else if (normalized == "extended") {
-              ctx.virtual_display_layout_override = config::video_t::virtual_display_layout_e::extended;
-            } else if (normalized == "extended_primary") {
-              ctx.virtual_display_layout_override = config::video_t::virtual_display_layout_e::extended_primary;
-            } else if (normalized == "extended_isolated") {
-              ctx.virtual_display_layout_override = config::video_t::virtual_display_layout_e::extended_isolated;
-            } else if (normalized == "extended_primary_isolated") {
-              ctx.virtual_display_layout_override = config::video_t::virtual_display_layout_e::extended_primary_isolated;
+          std::optional<int> lossless_scaling_launch_delay;
+          if (app_node.contains("lossless-scaling-launch-delay")) {
+            lossless_scaling_launch_delay = util::get_non_string_json_value<int>(app_node, "lossless-scaling-launch-delay", 0);
+          }
+          std::optional<bool> legacy_override;
+          if (app_node.contains("lossless-scaling-legacy-auto-detect")) {
+            legacy_override = util::get_non_string_json_value<bool>(app_node, "lossless-scaling-legacy-auto-detect", false);
+          }
+          if (app_node.contains("prefer-10bit-sdr") && !app_node["prefer-10bit-sdr"].is_null()) {
+            ctx.prefer_10bit_sdr = util::get_non_string_json_value<bool>(app_node, "prefer-10bit-sdr", false);
+          }
+          std::optional<std::string> dd_config_override;
+          if (app_node.contains("dd-configuration-option")) {
+            dd_config_override = util::get_non_string_json_value<std::string>(app_node, "dd-configuration-option", "");
+          }
+          ctx.lossless_scaling_launch_delay_seconds =
+            std::max(0, lossless_scaling_launch_delay.value_or(kLosslessScalingDefaultLaunchDelaySeconds));
+          ctx.lossless_scaling_legacy_auto_detect = legacy_override.value_or(config::lossless_scaling.legacy_auto_detect);
+          if (dd_config_override && !dd_config_override->empty()) {
+            const auto trimmed = boost::algorithm::trim_copy(*dd_config_override);
+            if (boost::iequals(trimmed, "verify_only")) {
+              ctx.dd_config_option_override = config::video_t::dd_t::config_option_e::verify_only;
+            } else if (boost::iequals(trimmed, "ensure_active")) {
+              ctx.dd_config_option_override = config::video_t::dd_t::config_option_e::ensure_active;
+            } else if (boost::iequals(trimmed, "ensure_primary")) {
+              ctx.dd_config_option_override = config::video_t::dd_t::config_option_e::ensure_primary;
+            } else if (boost::iequals(trimmed, "ensure_only_display")) {
+              ctx.dd_config_option_override = config::video_t::dd_t::config_option_e::ensure_only_display;
+            } else if (boost::iequals(trimmed, "disabled")) {
+              ctx.dd_config_option_override = config::video_t::dd_t::config_option_e::disabled;
+            } else {
+              ctx.dd_config_option_override.reset();
             }
           }
-        }
 
-        std::optional<int> lossless_scaling_launch_delay;
-        if (app_node.contains("lossless-scaling-launch-delay")) {
-          lossless_scaling_launch_delay = util::get_non_string_json_value<int>(app_node, "lossless-scaling-launch-delay", 0);
-        }
-        std::optional<bool> legacy_override;
-        if (app_node.contains("lossless-scaling-legacy-auto-detect")) {
-          legacy_override = util::get_non_string_json_value<bool>(app_node, "lossless-scaling-legacy-auto-detect", false);
-        }
-        if (app_node.contains("prefer-10bit-sdr") && !app_node["prefer-10bit-sdr"].is_null()) {
-          ctx.prefer_10bit_sdr = util::get_non_string_json_value<bool>(app_node, "prefer-10bit-sdr", false);
-        }
-        std::optional<std::string> dd_config_override;
-        if (app_node.contains("dd-configuration-option")) {
-          dd_config_override = util::get_non_string_json_value<std::string>(app_node, "dd-configuration-option", "");
-        }
-        ctx.lossless_scaling_launch_delay_seconds =
-          std::max(0, lossless_scaling_launch_delay.value_or(kLosslessScalingDefaultLaunchDelaySeconds));
-        ctx.lossless_scaling_legacy_auto_detect = legacy_override.value_or(config::lossless_scaling.legacy_auto_detect);
-        if (dd_config_override && !dd_config_override->empty()) {
-          const auto trimmed = boost::algorithm::trim_copy(*dd_config_override);
-          if (boost::iequals(trimmed, "verify_only")) {
-            ctx.dd_config_option_override = config::video_t::dd_t::config_option_e::verify_only;
-          } else if (boost::iequals(trimmed, "ensure_active")) {
-            ctx.dd_config_option_override = config::video_t::dd_t::config_option_e::ensure_active;
-          } else if (boost::iequals(trimmed, "ensure_primary")) {
-            ctx.dd_config_option_override = config::video_t::dd_t::config_option_e::ensure_primary;
-          } else if (boost::iequals(trimmed, "ensure_only_display")) {
-            ctx.dd_config_option_override = config::video_t::dd_t::config_option_e::ensure_only_display;
-          } else if (boost::iequals(trimmed, "disabled")) {
-            ctx.dd_config_option_override = config::video_t::dd_t::config_option_e::disabled;
+          ctx.playnite_id.clear();
+          if (app_node.contains("playnite-id") && app_node["playnite-id"].is_string()) {
+            try {
+              ctx.playnite_id = parse_env_val(this_env, app_node["playnite-id"].get<std::string>());
+            } catch (...) {
+              ctx.playnite_id.clear();
+            }
+          }
+          ctx.playnite_fullscreen = false;
+          if (app_node.contains("playnite-fullscreen")) {
+            try {
+              const auto &flag = app_node["playnite-fullscreen"];
+              if (flag.is_boolean()) {
+                ctx.playnite_fullscreen = flag.get<bool>();
+              } else if (flag.is_number_integer()) {
+                ctx.playnite_fullscreen = flag.get<int>() != 0;
+              } else if (flag.is_string()) {
+                auto text = flag.get<std::string>();
+                boost::algorithm::trim(text);
+                boost::algorithm::to_lower(text);
+                ctx.playnite_fullscreen = (text == "true" || text == "1" || text == "yes");
+              }
+            } catch (...) {
+              ctx.playnite_fullscreen = false;
+            }
+          }
+
+          const bool has_lossless_scaling_enabled = app_node.contains("lossless-scaling-enabled");
+          ctx.lossless_scaling_enabled =
+            util::get_non_string_json_value<bool>(app_node, "lossless-scaling-enabled", false);
+          ctx.lossless_scaling_framegen = util::get_non_string_json_value<bool>(app_node, "lossless-scaling-framegen", false);
+          if (!has_lossless_scaling_enabled) {
+            ctx.lossless_scaling_enabled = ctx.lossless_scaling_framegen;
+          }
+          ctx.frame_generation_provider = "lossless-scaling";
+          if (auto it = app_node.find("frame-generation-provider"); it != app_node.end() && it->is_string()) {
+            ctx.frame_generation_provider = normalize_frame_generation_provider(it->get<std::string>());
+          }
+          if (auto it = app_node.find("frame-generation-mode"); it != app_node.end() && it->is_string()) {
+            const auto trimmed_mode = boost::algorithm::trim_copy(it->get<std::string>());
+            if (boost::iequals(trimmed_mode, "off") || boost::iequals(trimmed_mode, "none") || boost::iequals(trimmed_mode, "disabled")) {
+              ctx.frame_generation_enabled = false;
+              ctx.lossless_scaling_framegen = false;
+              ctx.frame_generation_provider = "lossless-scaling";
+              // Frame generation explicitly off: legacy capture-fix flags must not re-enable it.
+              ctx.gen1_framegen_fix = false;
+            } else {
+              ctx.frame_generation_provider = normalize_frame_generation_provider(trimmed_mode);
+              ctx.frame_generation_enabled = true;
+              ctx.lossless_scaling_framegen = ctx.frame_generation_provider == "lossless-scaling";
+            }
           } else {
-            ctx.dd_config_option_override.reset();
+            ctx.frame_generation_enabled =
+              ctx.lossless_scaling_framegen ||
+              ctx.frame_generation_provider == "game-provided" ||
+              ctx.frame_generation_provider == "nvidia-smooth-motion" ||
+              ctx.gen1_framegen_fix ||
+              ctx.gen2_framegen_fix;
           }
-        }
-
-        ctx.playnite_id.clear();
-        if (app_node.contains("playnite-id") && app_node["playnite-id"].is_string()) {
-          try {
-            ctx.playnite_id = parse_env_val(this_env, app_node["playnite-id"].get<std::string>());
-          } catch (...) {
-            ctx.playnite_id.clear();
-          }
-        }
-        ctx.playnite_fullscreen = false;
-        if (app_node.contains("playnite-fullscreen")) {
-          try {
-            const auto &flag = app_node["playnite-fullscreen"];
-            if (flag.is_boolean()) {
-              ctx.playnite_fullscreen = flag.get<bool>();
-            } else if (flag.is_number_integer()) {
-              ctx.playnite_fullscreen = flag.get<int>() != 0;
-            } else if (flag.is_string()) {
-              auto text = flag.get<std::string>();
-              boost::algorithm::trim(text);
-              boost::algorithm::to_lower(text);
-              ctx.playnite_fullscreen = (text == "true" || text == "1" || text == "yes");
-            }
-          } catch (...) {
-            ctx.playnite_fullscreen = false;
-          }
-        }
-
-        const bool has_lossless_scaling_enabled = app_node.contains("lossless-scaling-enabled");
-        ctx.lossless_scaling_enabled =
-          util::get_non_string_json_value<bool>(app_node, "lossless-scaling-enabled", false);
-        ctx.lossless_scaling_framegen = util::get_non_string_json_value<bool>(app_node, "lossless-scaling-framegen", false);
-        if (!has_lossless_scaling_enabled) {
-          ctx.lossless_scaling_enabled = ctx.lossless_scaling_framegen;
-        }
-        ctx.frame_generation_provider = "lossless-scaling";
-        if (auto it = app_node.find("frame-generation-provider"); it != app_node.end() && it->is_string()) {
-          ctx.frame_generation_provider = normalize_frame_generation_provider(it->get<std::string>());
-        }
-        if (auto it = app_node.find("frame-generation-mode"); it != app_node.end() && it->is_string()) {
-          const auto trimmed_mode = boost::algorithm::trim_copy(it->get<std::string>());
-          if (boost::iequals(trimmed_mode, "off") || boost::iequals(trimmed_mode, "none") || boost::iequals(trimmed_mode, "disabled")) {
-            ctx.frame_generation_enabled = false;
-            ctx.lossless_scaling_framegen = false;
-            ctx.frame_generation_provider = "lossless-scaling";
-            // Frame generation explicitly off: legacy capture-fix flags must not re-enable it.
-            ctx.gen1_framegen_fix = false;
-          } else {
-            ctx.frame_generation_provider = normalize_frame_generation_provider(trimmed_mode);
-            ctx.frame_generation_enabled = true;
-            ctx.lossless_scaling_framegen = ctx.frame_generation_provider == "lossless-scaling";
-          }
-        } else {
-          ctx.frame_generation_enabled =
-            ctx.lossless_scaling_framegen ||
-            ctx.frame_generation_provider == "game-provided" ||
-            ctx.frame_generation_provider == "nvidia-smooth-motion" ||
-            ctx.gen1_framegen_fix ||
-            ctx.gen2_framegen_fix;
-        }
-        ctx.lossless_scaling_target_fps.reset();
-        double lossless_target_fps = util::get_non_string_json_value<double>(app_node, "lossless-scaling-target-fps", 0.0);
-        if (lossless_target_fps > 0) {
-          ctx.lossless_scaling_target_fps = lossless_target_fps;
-        }
-        ctx.lossless_scaling_rtss_limit.reset();
-        int lossless_rtss_limit = util::get_non_string_json_value<int>(app_node, "lossless-scaling-rtss-limit", 0);
-        if (lossless_rtss_limit > 0) {
-          ctx.lossless_scaling_rtss_limit = lossless_rtss_limit;
-        }
-        ctx.lossless_scaling_profile = LOSSLESS_PROFILE_CUSTOM;
-        if (auto it = app_node.find("lossless-scaling-profile"); it != app_node.end() && it->is_string()) {
-          if (boost::iequals(it->get<std::string>(), LOSSLESS_PROFILE_RECOMMENDED)) {
-            ctx.lossless_scaling_profile = LOSSLESS_PROFILE_RECOMMENDED;
-          }
-        }
-        if (auto it = app_node.find("lossless-scaling-recommended"); it != app_node.end()) {
-          populate_lossless_overrides(*it, ctx.lossless_scaling_recommended);
-        }
-        if (auto it = app_node.find("lossless-scaling-custom"); it != app_node.end()) {
-          populate_lossless_overrides(*it, ctx.lossless_scaling_custom);
-        }
-        if (!ctx.lossless_scaling_framegen) {
           ctx.lossless_scaling_target_fps.reset();
+          double lossless_target_fps = util::get_non_string_json_value<double>(app_node, "lossless-scaling-target-fps", 0.0);
+          if (lossless_target_fps > 0) {
+            ctx.lossless_scaling_target_fps = lossless_target_fps;
+          }
           ctx.lossless_scaling_rtss_limit.reset();
-        }
+          int lossless_rtss_limit = util::get_non_string_json_value<int>(app_node, "lossless-scaling-rtss-limit", 0);
+          if (lossless_rtss_limit > 0) {
+            ctx.lossless_scaling_rtss_limit = lossless_rtss_limit;
+          }
+          ctx.lossless_scaling_profile = LOSSLESS_PROFILE_CUSTOM;
+          if (auto it = app_node.find("lossless-scaling-profile"); it != app_node.end() && it->is_string()) {
+            if (boost::iequals(it->get<std::string>(), LOSSLESS_PROFILE_RECOMMENDED)) {
+              ctx.lossless_scaling_profile = LOSSLESS_PROFILE_RECOMMENDED;
+            }
+          }
+          if (auto it = app_node.find("lossless-scaling-recommended"); it != app_node.end()) {
+            populate_lossless_overrides(*it, ctx.lossless_scaling_recommended);
+          }
+          if (auto it = app_node.find("lossless-scaling-custom"); it != app_node.end()) {
+            populate_lossless_overrides(*it, ctx.lossless_scaling_custom);
+          }
+          if (!ctx.lossless_scaling_framegen) {
+            ctx.lossless_scaling_target_fps.reset();
+            ctx.lossless_scaling_rtss_limit.reset();
+          }
 
-        // Calculate a unique application id.
-        assign_compatible_app_id(ctx, name, json_index, ids, app_id_alias_state, active_app_uuids, app_id_alias_state_changed);
+          // Calculate a unique application id.
+          assign_compatible_app_id(ctx, name, json_index, ids, app_id_alias_state, active_app_uuids, app_id_alias_state_changed);
 
-        ctx.name = std::move(name);
-        ctx.prep_cmds = std::move(prep_cmds);
-        ctx.state_cmds = std::move(state_cmds);
-        ctx.detached = std::move(detached);
+          ctx.name = std::move(name);
+          ctx.prep_cmds = std::move(prep_cmds);
+          ctx.state_cmds = std::move(state_cmds);
+          ctx.detached = std::move(detached);
 
-        apps.emplace_back(std::move(ctx));
+          apps.emplace_back(std::move(ctx));
         }
 
         fail_count = 0;
@@ -5031,28 +5084,26 @@ namespace proc {
     if (needs_terminate) {
       proc.terminate(false, false);
     }
-    catalog::refresh(file_name,
-      {nvhttp::stream_lifecycle_mutex(), config::apply_gate_mutex(), confighttp::apps_file_mutex()}, proc.catalog_state(),
-      [](const std::string &path) -> std::optional<catalog::snapshot_t> {
+    catalog::refresh(file_name, {nvhttp::stream_lifecycle_mutex(), config::apply_gate_mutex(), confighttp::apps_file_mutex()}, proc.catalog_state(), [](const std::string &path) -> std::optional<catalog::snapshot_t> {
 #ifdef _WIN32
-        // Keep the target's single bounded readiness/recovery pass, after
-        // nonblocking catalog admission and before reading the latest file.
-        if (vDisplayDriverStatus.load(std::memory_order_acquire) != VDISPLAY::DRIVER_STATUS::OK) {
-          initVDisplayDriver();
-        }
+      // Keep the target's single bounded readiness/recovery pass, after
+      // nonblocking catalog admission and before reading the latest file.
+      if (vDisplayDriverStatus.load(std::memory_order_acquire) != VDISPLAY::DRIVER_STATUS::OK) {
+        initVDisplayDriver();
+      }
 #endif
-        auto parsed = proc::parse(path);
-        if (!parsed) {
-          return std::nullopt;
-        }
-        return catalog::snapshot_t {parsed->release_env(), parsed->release_apps()};
-      },
-      [](catalog::snapshot_t &&parsed) {
-        proc = proc_t {std::move(parsed.environment), std::move(parsed.apps)};
-      },
-      [](std::function<void()> retry, std::chrono::milliseconds delay) {
-        task_pool.pushDelayed(std::move(retry), delay);
-      });
+      auto parsed = proc::parse(path);
+      if (!parsed) {
+        return std::nullopt;
+      }
+      return catalog::snapshot_t {parsed->release_env(), parsed->release_apps()};
+    },
+                     [](catalog::snapshot_t &&parsed) {
+                       proc = proc_t {std::move(parsed.environment), std::move(parsed.apps)};
+                     },
+                     [](std::function<void()> retry, std::chrono::milliseconds delay) {
+                       task_pool.pushDelayed(std::move(retry), delay);
+                     });
   }
 
   catalog::state_view_t proc_t::catalog_state() {

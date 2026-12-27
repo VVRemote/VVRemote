@@ -91,12 +91,26 @@ fn test_round4_deterministic_5000_step_sans_io_multi_fault_simulation() {
             let is_v6 = (step & 1) == 1;
             let peer_sa = if is_v6 {
                 SocketAddr::new(
-                    IpAddr::V6(Ipv6Addr::new(0x240e, 0x3b7, 0x3240, 1, 0, 0, 0, (step as u16) | 1)),
+                    IpAddr::V6(Ipv6Addr::new(
+                        0x240e,
+                        0x3b7,
+                        0x3240,
+                        1,
+                        0,
+                        0,
+                        0,
+                        (step as u16) | 1,
+                    )),
                     49152 + ((step as u16) % 10000),
                 )
             } else {
                 SocketAddr::new(
-                    IpAddr::V4(Ipv4Addr::new(221, 226, ((step >> 8) as u8) | 1, (step as u8) | 1)),
+                    IpAddr::V4(Ipv4Addr::new(
+                        221,
+                        226,
+                        ((step >> 8) as u8) | 1,
+                        (step as u8) | 1,
+                    )),
                     49152 + ((step as u16) % 10000),
                 )
             };
@@ -109,7 +123,9 @@ fn test_round4_deterministic_5000_step_sans_io_multi_fault_simulation() {
             let req_len = encode_stun_binding_request_stack(&tx_id, prflx_opt, &mut stun_req_buf);
             assert_eq!(req_len, if prflx_opt.is_some() { 40 } else { 20 });
 
-            let fake_quic = [0x43u8, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20];
+            let fake_quic = [
+                0x43u8, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20,
+            ];
             assert!(
                 try_handle_inbound_stun_packet(
                     &fake_quic,
@@ -168,7 +184,10 @@ fn test_round4_deterministic_5000_step_sans_io_multi_fault_simulation() {
                     accepted += 1;
                 }
             }
-            assert_eq!(accepted, 200, "STUN flood limiter must hard-cap burst at 200 pps");
+            assert_eq!(
+                accepted, 200,
+                "STUN flood limiter must hard-cap burst at 200 pps"
+            );
         }
 
         // 3. 6-Tier NAT classifier: 2-sample Cone short-circuit + loss-tolerant stride + ±1 jitter
@@ -244,8 +263,12 @@ fn test_round4_deterministic_5000_step_sans_io_multi_fault_simulation() {
         // 5. Gateway Port-Mapper wire codec + strict RFC 6598 CGNAT (100.64.0.0/10) rejection
         if step % 100 == 3 {
             assert!(!is_globally_routable_wan_ipv4(Ipv4Addr::new(100, 64, 0, 1)));
-            assert!(!is_globally_routable_wan_ipv4(Ipv4Addr::new(100, 127, 255, 254)));
-            assert!(!is_globally_routable_wan_ipv4(Ipv4Addr::new(198, 18, 0, 10)));
+            assert!(!is_globally_routable_wan_ipv4(Ipv4Addr::new(
+                100, 127, 255, 254
+            )));
+            assert!(!is_globally_routable_wan_ipv4(Ipv4Addr::new(
+                198, 18, 0, 10
+            )));
             assert!(is_globally_routable_wan_ipv4(Ipv4Addr::new(58, 213, 44, 9)));
 
             let pmp_req = encode_nat_pmp_udp_request(47999, 47999, 3600);
@@ -257,8 +280,13 @@ fn test_round4_deterministic_5000_step_sans_io_multi_fault_simulation() {
                 parse_nat_pmp_ext_addr_response(&pub_pmp_resp),
                 Some(Ipv4Addr::new(58, 213, 44, 9))
             );
-            let map_resp = [0, 129, 0, 0, 0, 0, 1, 0, 0xBB, 0x7F, 0xBB, 0x7F, 0, 0, 0x0E, 0x10];
-            assert_eq!(parse_nat_pmp_udp_map_response(&map_resp, 47999), Some((47999, 3600)));
+            let map_resp = [
+                0, 129, 0, 0, 0, 0, 1, 0, 0xBB, 0x7F, 0xBB, 0x7F, 0, 0, 0x0E, 0x10,
+            ];
+            assert_eq!(
+                parse_nat_pmp_udp_map_response(&map_resp, 47999),
+                Some((47999, 3600))
+            );
 
             let nonce = [0xA5u8; 12];
             let pcp_req = encode_pcp_v2_map_request(
@@ -295,12 +323,12 @@ fn test_round4_deterministic_5000_step_sans_io_multi_fault_simulation() {
             let ips = parse_rfc1035_dns_response(&resp, 0x4799).unwrap();
             assert_eq!(ips, vec![IpAddr::V4(Ipv4Addr::new(58, 213, 44, 9))]);
             assert!(is_fake_ip_range(IpAddr::V4(Ipv4Addr::new(198, 19, 1, 2))));
-            assert!(VspSyntheticFirewallPolicy::is_fake_ip_tun_allowed(IpAddr::V4(
-                Ipv4Addr::new(198, 18, 12, 34)
-            )));
-            assert!(VspSyntheticFirewallPolicy::is_os_forbidden_synthetic_ip(IpAddr::V4(
-                Ipv4Addr::new(198, 19, 254, 1)
-            )));
+            assert!(VspSyntheticFirewallPolicy::is_fake_ip_tun_allowed(
+                IpAddr::V4(Ipv4Addr::new(198, 18, 12, 34))
+            ));
+            assert!(VspSyntheticFirewallPolicy::is_os_forbidden_synthetic_ip(
+                IpAddr::V4(Ipv4Addr::new(198, 19, 254, 1))
+            ));
         }
 
         // 7. Strict Zero-Relay DirectRaceCoordinator + CachedDirectRouteHint + 70% ephemeral port bias
@@ -335,11 +363,13 @@ fn test_round4_deterministic_5000_step_sans_io_multi_fault_simulation() {
                 12_000,
                 virtual_clock_ms
             ));
-            let plan = race_coord.build_zero_relay_race_plan(
-                &peer_ed,
-                &[relay_cand, wan_cand, p2p_cand],
+            let plan =
+                race_coord.build_zero_relay_race_plan(&peer_ed, &[relay_cand, wan_cand, p2p_cand]);
+            assert_eq!(
+                plan.len(),
+                2,
+                "Relay candidate must NEVER enter DirectRaceCoordinator"
             );
-            assert_eq!(plan.len(), 2, "Relay candidate must NEVER enter DirectRaceCoordinator");
             assert!(plan.iter().all(DirectCandidate::is_zero_relay));
             assert_eq!(plan[0].kind, CandidateKind::CachedDirectHint);
             assert_eq!(plan[0].addr, p2p_cand.addr);
@@ -361,14 +391,24 @@ fn test_round4_deterministic_5000_step_sans_io_multi_fault_simulation() {
             let ports = generate_ephemeral_biased_ports(Some(54_000), 1_000, rng);
             assert_eq!(ports.len(), 1_000);
             let unique: HashSet<u16> = ports.iter().copied().collect();
-            assert_eq!(unique.len(), 1_000, "Generated punch ports must be 100% deduplicated");
+            assert_eq!(
+                unique.len(),
+                1_000,
+                "Generated punch ports must be 100% deduplicated"
+            );
             let in_high_band = ports
                 .iter()
                 .filter(|p| VspTraversalPolicy::IANA_HIGH_EPHEMERAL_RANGE.contains(p))
                 .count();
-            assert_eq!(in_high_band, 700, "Exactly 70% must concentrate in 49152..=65535");
+            assert_eq!(
+                in_high_band, 700,
+                "Exactly 70% must concentrate in 49152..=65535"
+            );
             assert_eq!(PunchWaveConfig::for_platform(true, 1).max_socket_pool(), 32);
-            assert_eq!(PunchWaveConfig::for_platform(false, 1).max_socket_pool(), 64);
+            assert_eq!(
+                PunchWaveConfig::for_platform(false, 1).max_socket_pool(),
+                64
+            );
         }
 
         // 8. SCReAMv2 Pacing Slack (1.35x -> 1.10x), ECN-CE 0.85x / Loss+Overuse 0.70x, & RAT Handover
@@ -506,22 +546,17 @@ fn test_round4_live_single_port_stun_self_loopback_and_privacy_curtain_ffi() {
 
     let bind_c = CString::new("127.0.0.1:0").unwrap();
     let mut bound_port: u16 = 0;
-    let srv_h = unsafe {
-        vibe_server_start(
-            bind_c.as_ptr(),
-            srv_id,
-            srv_cn.as_ptr(),
-            &mut bound_port,
-        )
-    };
+    let srv_h =
+        unsafe { vibe_server_start(bind_c.as_ptr(), srv_id, srv_cn.as_ptr(), &mut bound_port) };
     assert!(srv_h > 0 && bound_port > 0);
     crate::tests_v12::simulate_virtual_display(srv_h);
     let srv_addr_str = format!("127.0.0.1:{}", bound_port);
     let srv_addr_c = CString::new(srv_addr_str.clone()).unwrap();
 
     // Send 3 consecutive STUN Binding probes to prove EPOLLET wakers stay armed across STUN-only batches!
-    let stun_res = probe_stun_binding_sync(&srv_addr_str, None, Duration::from_millis(600))
-        .expect("Live VibeQuicServer UDP socket must answer RFC 5389 STUN 0x0001 Binding Request #1");
+    let stun_res = probe_stun_binding_sync(&srv_addr_str, None, Duration::from_millis(600)).expect(
+        "Live VibeQuicServer UDP socket must answer RFC 5389 STUN 0x0001 Binding Request #1",
+    );
     assert!(stun_res.mapped_addr.ip().is_loopback());
     for probe_round in 0..2 {
         let mut mapped_buf = [0 as std::ffi::c_char; 64];
@@ -560,8 +595,7 @@ fn test_round4_live_single_port_stun_self_loopback_and_privacy_curtain_ffi() {
         )
     };
     assert_eq!(
-        self_rc,
-        CONNECT_ERR_SELF_LOOPBACK as u64,
+        self_rc, CONNECT_ERR_SELF_LOOPBACK as u64,
         "Self-loopback connect MUST fail closed with -409"
     );
     assert!(crate::take_last_connect_self_loopback_rejected());

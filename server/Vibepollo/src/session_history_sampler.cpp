@@ -13,14 +13,14 @@
 #include <unordered_map>
 
 // local includes
-#include "session_history_sampler.h"
 #include "host_stats.h"
 #include "logging.h"
 #include "rtsp.h"
+#include "session_history_sampler.h"
 #include "session_history_storage.h"
+#include "session_history_writer.h"
 #include "stream.h"
 #include "webrtc_stream.h"
-#include "session_history_writer.h"
 
 using namespace std::literals;
 
@@ -154,7 +154,8 @@ namespace session_history::sampler {
       std::uint64_t frames_sent,
       std::uint64_t bytes_sent_total,
       std::int64_t client_losses,
-      std::vector<pending_event_t> &pending_events) {
+      std::vector<pending_event_t> &pending_events
+    ) {
       std::lock_guard lk {g_aggregators_mutex};
       auto &agg = g_aggregators[session_uuid];
       pending_events = detect_events(agg, client_losses, frames_sent);
@@ -179,14 +180,16 @@ namespace session_history::sampler {
         sample.host_ram_percent = std::clamp(
           static_cast<double>(host.ram_used_bytes) * 100.0 / static_cast<double>(host.ram_total_bytes),
           0.0,
-          100.0);
+          100.0
+        );
       }
 
       if (host.vram_total_bytes > 0) {
         sample.host_vram_percent = std::clamp(
           static_cast<double>(host.vram_used_bytes) * 100.0 / static_cast<double>(host.vram_total_bytes),
           0.0,
-          100.0);
+          100.0
+        );
       }
     }
 
@@ -198,7 +201,8 @@ namespace session_history::sampler {
     void record_sampled_session(
       const sampled_session_snapshot_t &snapshot,
       double ts,
-      const platf::host_stats_t &host) {
+      const platf::host_stats_t &host
+    ) {
       std::vector<pending_event_t> pending_events;
       const auto aggregated = update_aggregator(
         snapshot.session_uuid,
@@ -206,7 +210,8 @@ namespace session_history::sampler {
         snapshot.frames_sent,
         snapshot.bytes_sent_total,
         snapshot.client_reported_losses,
-        pending_events);
+        pending_events
+      );
 
       for (const auto &evt : pending_events) {
         session_event_t event;
@@ -247,16 +252,18 @@ namespace session_history::sampler {
         }
 
         record_sampled_session({
-          .session_uuid = info.uuid,
-          .bytes_sent_total = info.bytes_sent,
-          .packets_sent_video = info.packets_sent,
-          .frames_sent = info.frames_sent,
-          .last_frame_index = info.last_frame_index,
-          .client_reported_losses = info.client_reported_losses,
-          .idr_requests = info.idr_requests,
-          .ref_invalidations = info.invalidate_ref_count,
-          .encode_latency_ms = info.encode_latency_ms,
-        }, ts, host);
+                                 .session_uuid = info.uuid,
+                                 .bytes_sent_total = info.bytes_sent,
+                                 .packets_sent_video = info.packets_sent,
+                                 .frames_sent = info.frames_sent,
+                                 .last_frame_index = info.last_frame_index,
+                                 .client_reported_losses = info.client_reported_losses,
+                                 .idr_requests = info.idr_requests,
+                                 .ref_invalidations = info.invalidate_ref_count,
+                                 .encode_latency_ms = info.encode_latency_ms,
+                               },
+                               ts,
+                               host);
       }
     }
 
@@ -272,7 +279,8 @@ namespace session_history::sampler {
         double last_video_age_ms = 0;
         if (info.last_video_time) {
           last_video_age_ms = std::chrono::duration<double, std::milli>(
-                                std::chrono::steady_clock::now() - *info.last_video_time)
+                                std::chrono::steady_clock::now() - *info.last_video_time
+          )
                                 .count();
         }
 
@@ -281,16 +289,18 @@ namespace session_history::sampler {
         const std::int64_t client_losses = static_cast<std::int64_t>(info.video_dropped);
 
         record_sampled_session({
-          .session_uuid = info.id,
-          .bytes_sent_total = bytes_sent_total,
-          .packets_sent_video = info.video_packets,
-          .frames_sent = frames_sent,
-          .last_frame_index = info.last_video_frame_index,
-          .video_dropped = info.video_dropped,
-          .audio_dropped = info.audio_dropped,
-          .client_reported_losses = client_losses,
-          .encode_latency_ms = last_video_age_ms,
-        }, ts, host);
+                                 .session_uuid = info.id,
+                                 .bytes_sent_total = bytes_sent_total,
+                                 .packets_sent_video = info.video_packets,
+                                 .frames_sent = frames_sent,
+                                 .last_frame_index = info.last_video_frame_index,
+                                 .video_dropped = info.video_dropped,
+                                 .audio_dropped = info.audio_dropped,
+                                 .client_reported_losses = client_losses,
+                                 .encode_latency_ms = last_video_age_ms,
+                               },
+                               ts,
+                               host);
       }
     }
 

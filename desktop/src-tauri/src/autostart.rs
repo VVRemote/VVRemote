@@ -35,12 +35,8 @@ where
     I: IntoIterator<Item = S>,
     S: AsRef<str>,
 {
-    args.into_iter().any(|a| {
-        matches!(
-            a.as_ref(),
-            "--autostart" | "--silent" | "--minimized"
-        )
-    })
+    args.into_iter()
+        .any(|a| matches!(a.as_ref(), "--autostart" | "--silent" | "--minimized"))
 }
 
 #[cfg(windows)]
@@ -64,8 +60,11 @@ fn run_hidden_cmd(prog: &str, args: &[&str]) -> Option<String> {
 pub fn is_user_autostart_opted_out() -> bool {
     #[cfg(windows)]
     {
-        run_hidden_cmd("reg", &["query", WIN_USER_PREF_KEY, "/v", WIN_USER_OPTOUT_VALUE])
-            .is_some_and(|s| s.contains("0x1"))
+        run_hidden_cmd(
+            "reg",
+            &["query", WIN_USER_PREF_KEY, "/v", WIN_USER_OPTOUT_VALUE],
+        )
+        .is_some_and(|s| s.contains("0x1"))
     }
     #[cfg(not(windows))]
     {
@@ -82,15 +81,19 @@ pub(crate) async fn autostart_status(enabled: Option<bool>) -> Result<AutostartS
     tokio::task::spawn_blocking(move || {
         let _guard = permit;
         enabled.map_or_else(query_autostart_status, apply_autostart_enabled)
-    }).await.map_err(|e| e.to_string())
+    })
+    .await
+    .map_err(|e| e.to_string())
 }
 
 pub fn query_autostart_status() -> AutostartStatus {
     #[cfg(windows)]
     {
         let opted_out = is_user_autostart_opted_out();
-        let user_logon_registered = !opted_out && [WIN_RUN_KEY, WIN_MACHINE_RUN_KEY]
-            .iter().any(|key| run_hidden_cmd("reg", &["query", key, "/v", WIN_RUN_VALUE_NAME]).is_some());
+        let user_logon_registered = !opted_out
+            && [WIN_RUN_KEY, WIN_MACHINE_RUN_KEY].iter().any(|key| {
+                run_hidden_cmd("reg", &["query", key, "/v", WIN_RUN_VALUE_NAME]).is_some()
+            });
 
         let service_registered = run_hidden_cmd("sc.exe", &["qc", WIN_SERVICE_NAME])
             .is_some_and(|stdout| stdout.contains("AUTO_START"));
@@ -102,7 +105,9 @@ pub fn query_autostart_status() -> AutostartStatus {
         }
     }
     #[cfg(target_os = "macos")]
-    { crate::macos::login_status() }
+    {
+        crate::macos::login_status()
+    }
     #[cfg(not(any(windows, target_os = "macos")))]
     {
         let desktop_file = linux_xdg_autostart_path();
@@ -123,14 +128,34 @@ pub fn apply_autostart_enabled(enabled: bool) -> AutostartStatus {
         if enabled {
             let _ = run_hidden_cmd(
                 "reg",
-                &["delete", WIN_USER_PREF_KEY, "/v", WIN_USER_OPTOUT_VALUE, "/f"],
+                &[
+                    "delete",
+                    WIN_USER_PREF_KEY,
+                    "/v",
+                    WIN_USER_OPTOUT_VALUE,
+                    "/f",
+                ],
             );
-            let hklm_run = run_hidden_cmd("reg", &["query", WIN_MACHINE_RUN_KEY, "/v", WIN_RUN_VALUE_NAME]).is_some();
+            let hklm_run = run_hidden_cmd(
+                "reg",
+                &["query", WIN_MACHINE_RUN_KEY, "/v", WIN_RUN_VALUE_NAME],
+            )
+            .is_some();
             if !hklm_run && let Ok(exe) = std::env::current_exe() {
                 let cmd_val = format!("\"{}\" --autostart", exe.to_string_lossy());
                 let _ = run_hidden_cmd(
                     "reg",
-                    &["add", WIN_RUN_KEY, "/v", WIN_RUN_VALUE_NAME, "/t", "REG_SZ", "/d", &cmd_val, "/f"],
+                    &[
+                        "add",
+                        WIN_RUN_KEY,
+                        "/v",
+                        WIN_RUN_VALUE_NAME,
+                        "/t",
+                        "REG_SZ",
+                        "/d",
+                        &cmd_val,
+                        "/f",
+                    ],
                 );
             }
             if let Some(daemon_bin) = HostDaemonSupervisor::resolve_daemon_binary() {
@@ -139,32 +164,77 @@ pub fn apply_autostart_enabled(enabled: bool) -> AutostartStatus {
                     let svc_bin = format!("\"{bin_str}\" --service");
                     let _ = run_hidden_cmd(
                         "sc.exe",
-                        &["create", WIN_SERVICE_NAME, "binPath=", &svc_bin, "start=", "auto", "DisplayName=", crate::ui_language::host_service()],
+                        &[
+                            "create",
+                            WIN_SERVICE_NAME,
+                            "binPath=",
+                            &svc_bin,
+                            "start=",
+                            "auto",
+                            "DisplayName=",
+                            crate::ui_language::host_service(),
+                        ],
                     );
                     let _ = run_hidden_cmd(
                         "sc.exe",
-                        &["config", WIN_SERVICE_NAME, "binPath=", &svc_bin, "start=", "auto", "DisplayName=", crate::ui_language::host_service()],
+                        &[
+                            "config",
+                            WIN_SERVICE_NAME,
+                            "binPath=",
+                            &svc_bin,
+                            "start=",
+                            "auto",
+                            "DisplayName=",
+                            crate::ui_language::host_service(),
+                        ],
                     );
                     let _ = run_hidden_cmd(&bin_str, &["--grant-service-start-dacl"]);
                     let _ = run_hidden_cmd("sc.exe", &["start", WIN_SERVICE_NAME]);
                 }
             }
         } else {
-            let _ = run_hidden_cmd("reg", &["delete", WIN_RUN_KEY, "/v", WIN_RUN_VALUE_NAME, "/f"]);
-            let _ = run_hidden_cmd("reg", &["delete", WIN_MACHINE_RUN_KEY, "/v", WIN_RUN_VALUE_NAME, "/f"]);
+            let _ = run_hidden_cmd(
+                "reg",
+                &["delete", WIN_RUN_KEY, "/v", WIN_RUN_VALUE_NAME, "/f"],
+            );
+            let _ = run_hidden_cmd(
+                "reg",
+                &[
+                    "delete",
+                    WIN_MACHINE_RUN_KEY,
+                    "/v",
+                    WIN_RUN_VALUE_NAME,
+                    "/f",
+                ],
+            );
             if let Some(daemon_bin) = HostDaemonSupervisor::resolve_daemon_binary() {
-                let _ = run_hidden_cmd(&daemon_bin.to_string_lossy(), &["--grant-service-start-dacl"]);
+                let _ = run_hidden_cmd(
+                    &daemon_bin.to_string_lossy(),
+                    &["--grant-service-start-dacl"],
+                );
             }
             let _ = run_hidden_cmd("sc.exe", &["config", WIN_SERVICE_NAME, "start=", "demand"]);
             let _ = run_hidden_cmd(
                 "reg",
-                &["add", WIN_USER_PREF_KEY, "/v", WIN_USER_OPTOUT_VALUE, "/t", "REG_DWORD", "/d", "1", "/f"],
+                &[
+                    "add",
+                    WIN_USER_PREF_KEY,
+                    "/v",
+                    WIN_USER_OPTOUT_VALUE,
+                    "/t",
+                    "REG_DWORD",
+                    "/d",
+                    "1",
+                    "/f",
+                ],
             );
         }
         query_autostart_status()
     }
     #[cfg(target_os = "macos")]
-    { crate::macos::set_login(enabled) }
+    {
+        crate::macos::set_login(enabled)
+    }
     #[cfg(not(any(windows, target_os = "macos")))]
     {
         if enabled {

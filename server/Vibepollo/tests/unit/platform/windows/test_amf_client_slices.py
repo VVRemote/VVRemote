@@ -7,6 +7,7 @@ refuses or rounds that count must not fail H.264 or HEVC encoder setup; the
 host logs it and keeps the driver's own count. The policy itself is covered by
 test_native_amf_review.cpp.
 """
+
 import sys
 from pathlib import Path
 
@@ -18,7 +19,7 @@ for prop in ("AMF_VIDEO_ENCODER_SLICES_PER_FRAME", "AMF_VIDEO_ENCODER_HEVC_SLICE
     assert f"set_verified_int64({prop}" not in source, f"a refused {prop} must not fail encoder setup"
 
 start = source.index("auto request_client_slices = [&]")
-body = source[start:source.index("\n    };\n", start)]
+body = source[start : source.index("\n    };\n", start)]
 assert "config_policy::request_client_slices(" in body, "the encoder must use the shared slice policy"
 assert "return false;" not in body, "a refused slice count must not fail encoder setup"
 assert "continuing with the driver's slice count" in body, "a refused slice count must be logged"

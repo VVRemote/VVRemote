@@ -5,56 +5,67 @@ This is extraction for compilation, not a source-presence assertion. The emitted
 translation unit executes unchanged registration/dispatch code from nvhttp.cpp
 and confighttp.cpp. It cannot validate Windows APIs or real stream teardown.
 """
+
 import argparse
 from pathlib import Path
 import subprocess
 
 parser = argparse.ArgumentParser()
-parser.add_argument('--source', type=Path, default=Path(__file__).resolve().parents[2])
-parser.add_argument('--build-dir', type=Path, required=True)
-parser.add_argument('--compiler', default='g++')
-parser.add_argument('--json-include', default='')
-parser.add_argument('--boost-include', default='')
-parser.add_argument('--without-rtsp', action='store_true', help='Use only for an older baseline lacking the revised RTSP adapter')
+parser.add_argument("--source", type=Path, default=Path(__file__).resolve().parents[2])
+parser.add_argument("--build-dir", type=Path, required=True)
+parser.add_argument("--compiler", default="g++")
+parser.add_argument("--json-include", default="")
+parser.add_argument("--boost-include", default="")
+parser.add_argument(
+    "--without-rtsp", action="store_true", help="Use only for an older baseline lacking the revised RTSP adapter"
+)
 args = parser.parse_args()
 root = args.source.resolve()
 build = args.build_dir.resolve()
 build.mkdir(parents=True, exist_ok=True)
-nv = (root / 'src/nvhttp.cpp').read_text()
-web = (root / 'src/confighttp.cpp').read_text()
-rtsp = (root / 'src/rtsp.cpp').read_text()
+nv = (root / "src/nvhttp.cpp").read_text()
+web = (root / "src/confighttp.cpp").read_text()
+rtsp = (root / "src/rtsp.cpp").read_text()
 
 
 def statement(text, start):
     begin = text.index(start)
-    end = text.index('\n    };', begin) + len('\n    };')
+    end = text.index("\n    };", begin) + len("\n    };")
     return text[begin:end]
 
 
 def method(text, start):
     begin = text.index(start)
-    end = text.index('\n    }', begin) + len('\n    }')
+    end = text.index("\n    }", begin) + len("\n    }")
     return text[begin:end]
 
 
-rtsp_methods = [method(rtsp, '    template<class Function>\n    void post('),
-                method(rtsp, '    template<class Function>\n    void run_startup('),
-                method(rtsp, '    int startup_count() const'),
-                method(rtsp, '    int total_startup_count() const')] if not args.without_rtsp else []
+rtsp_methods = (
+    [
+        method(rtsp, "    template<class Function>\n    void post("),
+        method(rtsp, "    template<class Function>\n    void run_startup("),
+        method(rtsp, "    int startup_count() const"),
+        method(rtsp, "    int total_startup_count() const"),
+    ]
+    if not args.without_rtsp
+    else []
+)
 
-nv_parts = [statement(nv, '    auto run_on_blocking_pool ='),
-            statement(nv, '    auto run_blocking_nvhttp ='),
-            statement(nv, '    https_server.resource["^/launch$"'),
-            statement(nv, '    https_server.resource["^/resume$"'),
-            statement(nv, '    https_server.resource["^/cancel$"')]
-web_adapter = statement(web, '    auto register_blocking_api_route =')
+nv_parts = [
+    statement(nv, "    auto run_on_blocking_pool ="),
+    statement(nv, "    auto run_blocking_nvhttp ="),
+    statement(nv, '    https_server.resource["^/launch$"'),
+    statement(nv, '    https_server.resource["^/resume$"'),
+    statement(nv, '    https_server.resource["^/cancel$"'),
+]
+web_adapter = statement(web, "    auto register_blocking_api_route =")
 registration_start = web.index('    register_blocking_api_route("^/api/webrtc/sessions$"')
-web_registration = web[registration_start:web.index(';', registration_start) + 1]
-service_start = web.index('  void service_unavailable(')
-service_end = web.index('\n  }', service_start) + len('\n  }')
+web_registration = web[registration_start : web.index(";", registration_start) + 1]
+service_start = web.index("  void service_unavailable(")
+service_end = web.index("\n  }", service_start) + len("\n  }")
 service_response = web[service_start:service_end]
 
-support = r'''
+support = r"""
 #include "src/host_stream_control.h"
 #include "src/nvhttp_dispatch.h"
 #include <functional>
@@ -114,8 +125,8 @@ void bad_request(resp_https_t response, req_https_t, const char *) { response->s
 void add_cors_headers(SimpleWeb::CaseInsensitiveMultimap &) {}
 #define BOOST_LOG(level) std::cerr
 #define _WIN32
-'''
-checks = r'''
+"""
+checks = r"""
 int failures = 0;
 void check(bool ok, const char *message) {
   std::cout << (ok ? "PASS " : "FAIL ") << message << '\n';
@@ -127,8 +138,8 @@ void nv_routes() {
   Server https_server;
   int host_audio = 0;
   auto mutation_admission = std::make_shared<single_flight::admission_t>();
-'''
-nv_checks = r'''
+"""
+nv_checks = r"""
   for (const auto *operation : {"launch", "resume", "cancel"}) {
     const int before = launches + resumes + cancels;
     auto &handler = https_server.resource[std::string("^/") + operation + "$"]["GET"];
@@ -161,8 +172,8 @@ void web_routes() {
   thread_pool_util::ThreadPool blocking_route_pool;
   std::map<std::string, Handler> routes;
   auto register_api_route = [&](const char *pattern, const char *, auto handler, bool stream_start = false) { routes[pattern] = [handler,stream_start](resp_https_t r,req_https_t q) { handler(r,q,stream_start ? host_stream_control::request_ticket() : 0); }; };
-'''
-web_checks = r'''
+"""
+web_checks = r"""
   auto &handler = routes["^/api/webrtc/sessions$"];
   auto denied = std::make_shared<Request>(); denied->authenticated = false;
   auto denied_response = std::make_shared<Response>();
@@ -185,8 +196,8 @@ web_checks = r'''
   check(web_sessions == before_fresh + 1, "real WebRTC route accepts fresh post-terminal request");
 }
 
-'''
-rtsp_support = r'''
+"""
+rtsp_support = r"""
 namespace boost::asio {
   template<class Task> void post(thread_pool_util::ThreadPool &queue, Task task) { queue.push(std::move(task)); }
 }
@@ -196,8 +207,8 @@ struct RtspAdapter {
   std::atomic_bool stopping {false};
   int finalizers = 0;
   void finish_startup(std::optional<std::array<std::uint8_t,16>>) { check(startup_count() == 0, "actual RTSP worker retires runtime count before finalizing"); ++finalizers; }
-'''
-rtsp_checks = r'''
+"""
+rtsp_checks = r"""
 };
 void rtsp_routes() {
   RtspAdapter server;
@@ -225,18 +236,48 @@ void rtsp_routes() {
   server.io_context.run();
   check(server.finalizers == 1 && responses == 2, "actual RTSP delayed socket callback cannot finalize after terminal restore");
 }
-'''
-translation = support + service_response + checks + '\n'.join(nv_parts) + nv_checks + web_adapter + '\n' + web_registration + web_checks
+"""
+translation = (
+    support
+    + service_response
+    + checks
+    + "\n".join(nv_parts)
+    + nv_checks
+    + web_adapter
+    + "\n"
+    + web_registration
+    + web_checks
+)
 if rtsp_methods:
-    translation += rtsp_support + '\n'.join(rtsp_methods) + rtsp_checks
-translation += 'int main() { nv_routes(); web_routes(); ' + ('rtsp_routes(); ' if rtsp_methods else '') + 'return failures == 0 ? 0 : 1; }\n'
+    translation += rtsp_support + "\n".join(rtsp_methods) + rtsp_checks
+translation += (
+    "int main() { nv_routes(); web_routes(); "
+    + ("rtsp_routes(); " if rtsp_methods else "")
+    + "return failures == 0 ? 0 : 1; }\n"
+)
 
-cpp = build / 'production-route-composition.cpp'
+cpp = build / "production-route-composition.cpp"
 cpp.write_text(translation)
-exe = build / 'production-route-composition'
+exe = build / "production-route-composition"
 includes = []
-for include in (args.json_include + ';' + args.boost_include).split(';'):
+for include in (args.json_include + ";" + args.boost_include).split(";"):
     if include:
-        includes += ['-I', str(Path(include).resolve())]
-subprocess.run([args.compiler, '-std=c++23', '-Wall', '-Wextra', '-Werror', '-pthread', '-I', str(root), *includes, str(cpp), '-o', str(exe)], check=True)
+        includes += ["-I", str(Path(include).resolve())]
+subprocess.run(
+    [
+        args.compiler,
+        "-std=c++23",
+        "-Wall",
+        "-Wextra",
+        "-Werror",
+        "-pthread",
+        "-I",
+        str(root),
+        *includes,
+        str(cpp),
+        "-o",
+        str(exe),
+    ],
+    check=True,
+)
 subprocess.run([str(exe)], check=True)

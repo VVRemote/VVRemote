@@ -447,7 +447,10 @@ fn test_ltr_r4_01_02_perf_r4_01_dedup64_keyframe_reanchor_strict_slot_auth_revok
     assert_eq!(gcc.ltr_tracker.acked_slot(), Some((0, 10)));
     let dec3 = gcc.on_transport_feedback(&mk_auth_fb(3, false, 0, 0), Some(2_000));
     assert_eq!(gcc.ltr_tracker.acked_slot(), None);
-    assert_eq!(dec3.recovery_action, LossRecoveryAction::ColdStartIdrFallback);
+    assert_eq!(
+        dec3.recovery_action,
+        LossRecoveryAction::ColdStartIdrFallback
+    );
 
     let mut next_fid = 3u32;
     for d in emit_one(next_fid, 0, 0) {

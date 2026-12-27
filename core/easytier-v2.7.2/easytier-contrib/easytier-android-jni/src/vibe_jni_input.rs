@@ -7,7 +7,8 @@ use jni::sys::{jboolean, jint, jlong, jshort};
 
 use crate::vibe_jni::read_jstr;
 use vibe_quic_core::{
-    vibe_client_send_ime_commit, vibe_client_send_key_all_up_sync, vibe_client_send_pointer_key_and_wheel,
+    vibe_client_send_ime_commit, vibe_client_send_key_all_up_sync,
+    vibe_client_send_pointer_key_and_wheel,
 };
 
 /// Bitwise conversion from JVM signed `jint` (`i32`) to unsigned `u32` sequence/frame ID,
@@ -40,17 +41,39 @@ pub extern "system" fn Java_com_limelight_vibe_VibeQuicNativeBridge_nativeSendIm
 pub extern "system" fn Java_com_limelight_vibe_VibeQuicNativeBridge_nativeSendControllerSnapshot(
     _env: JNIEnv,
     _class: JClass,
-    client_handle: jlong, id: jint, seq: jint, buttons: jint, lt: jint, rt: jint,
-    lx: jshort, ly: jshort, rx: jshort, ry: jshort,
+    client_handle: jlong,
+    id: jint,
+    seq: jint,
+    buttons: jint,
+    lt: jint,
+    rt: jint,
+    lx: jshort,
+    ly: jshort,
+    rx: jshort,
+    ry: jshort,
 ) -> jint {
     catch_unwind(AssertUnwindSafe(|| {
-        if client_handle <= 0 || !(0..=15).contains(&id) || !(0..=255).contains(&lt)
-            || !(0..=255).contains(&rt) { return -1; }
+        if client_handle <= 0
+            || !(0..=15).contains(&id)
+            || !(0..=255).contains(&lt)
+            || !(0..=255).contains(&rt)
+        {
+            return -1;
+        }
         vibe_quic_core::ffi_desktop_ext::vibe_client_send_gamepad_state(
-            client_handle as u64, id as u8, jint_to_u32_bits(seq), jint_to_u32_bits(buttons),
-            lt as u8, rt as u8, lx, ly, rx, ry,
+            client_handle as u64,
+            id as u8,
+            jint_to_u32_bits(seq),
+            jint_to_u32_bits(buttons),
+            lt as u8,
+            rt as u8,
+            lx,
+            ly,
+            rx,
+            ry,
         )
-    })).unwrap_or(-1)
+    }))
+    .unwrap_or(-1)
 }
 
 #[unsafe(no_mangle)]

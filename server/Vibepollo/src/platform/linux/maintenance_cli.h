@@ -9,9 +9,8 @@
 #include <cstring>
 #include <optional>
 #include <string_view>
-#include <vector>
-
 #include <unistd.h>
+#include <vector>
 
 namespace platf::linux_cli {
   inline constexpr const char *help =
@@ -49,14 +48,11 @@ namespace platf::linux_cli {
       }
     } else if (name == "status") {
       if (argc == 2) {
-        return std::vector<const char *> {"/usr/bin/systemctl", "--no-pager", "--full", "status",
-                                        "vibepollo-session-controller.service", "vibepollo-session-exec.socket", "vibepollo.service"};
+        return std::vector<const char *> {"/usr/bin/systemctl", "--no-pager", "--full", "status", "vibepollo-session-controller.service", "vibepollo-session-exec.socket", "vibepollo.service"};
       }
     } else if (name == "logs") {
       if (argc == 2) {
-        return std::vector<const char *> {"/usr/bin/journalctl", "--no-pager", "-n", "200",
-                                        "-u", "vibepollo-session-controller.service", "-u", "vibepollo-session-exec@.service",
-                                        "-u", "vibepollo.service"};
+        return std::vector<const char *> {"/usr/bin/journalctl", "--no-pager", "-n", "200", "-u", "vibepollo-session-controller.service", "-u", "vibepollo-session-exec@.service", "-u", "vibepollo.service"};
       }
     } else if (name != "paths" && name != "maintenance-help") {
       return std::nullopt;
@@ -70,15 +66,17 @@ namespace platf::linux_cli {
       return std::nullopt;
     }
     if (argc == 2 && std::string_view {argv[1]} == "paths") {
-      std::puts("Native Linux package locations:\n"
-                "  Settings, credentials, pairings, apps: /var/lib/vibepollo\n"
-                "  Configuration file: /var/lib/vibepollo/vibepollo.conf\n"
-                "  Administrator policy: /etc/vibepollo\n"
-                "  Temporary session data: /run/vibepollo\n"
-                "  Programs: /usr/bin/vibepollo, /usr/libexec/vibeshine\n"
-                "  Assets: /usr/share/vibepollo\n"
-                "  Logs: sudo vibepollo logs\n"
-                "  Legacy user settings (imported once): ~/.config/vibepollo");
+      std::puts(
+        "Native Linux package locations:\n"
+        "  Settings, credentials, pairings, apps: /var/lib/vibepollo\n"
+        "  Configuration file: /var/lib/vibepollo/vibepollo.conf\n"
+        "  Administrator policy: /etc/vibepollo\n"
+        "  Temporary session data: /run/vibepollo\n"
+        "  Programs: /usr/bin/vibepollo, /usr/libexec/vibeshine\n"
+        "  Assets: /usr/share/vibepollo\n"
+        "  Logs: sudo vibepollo logs\n"
+        "  Legacy user settings (imported once): ~/.config/vibepollo"
+      );
       return 0;
     }
     if (argc == 2 && std::string_view {argv[1]} == "maintenance-help") {

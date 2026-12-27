@@ -3973,7 +3973,9 @@ impl RouteSessionManager {
 
             // A fast reconnect can keep the peer ID after its sync task ended.
             let missing_session = new_initiator_dst.is_some_and(|id| {
-                service_impl.get_session(id).is_none_or(|s| !s.task.is_running())
+                service_impl
+                    .get_session(id)
+                    .is_none_or(|s| !s.task.is_running())
             });
             if new_initiator_dst != cur_dst_peer_id_to_initiate || missing_session {
                 tracing::warn!(

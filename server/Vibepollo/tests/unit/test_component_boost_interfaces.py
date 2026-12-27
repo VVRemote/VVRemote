@@ -6,6 +6,7 @@ extracted into a temporary directory; the repository's real stat_trackers.h is
 compiled. A poison fallback prevents a system Boost installation masking the
 missing imported-target include directory.
 """
+
 import hashlib
 import os
 from pathlib import Path
@@ -22,7 +23,7 @@ ARCHIVE_SHA256 = "67acec02d0d118b5de9eb441f5fb707b3a1cdd884be00ca24b9a73c995511f
 def registration():
     text = (ROOT / "tests/CMakeLists.txt").read_text()
     start = text.index("sunshine_register_component(NAME test_component_dualsense_usbip_gamepad ")
-    return text[start:text.index("\nif(TARGET test_component_dualsense_usbip_gamepad)", start)]
+    return text[start : text.index("\nif(TARGET test_component_dualsense_usbip_gamepad)", start)]
 
 
 def exported_dependencies(text):
@@ -42,8 +43,10 @@ class BoostComponentInterfaces(unittest.TestCase):
         self.assertIn("#include <boost/format.hpp>", (ROOT / "src/stat_trackers.h").read_text())
         self.assertIn("Boost::format", registration().split("LINK_LIBRARIES", 1)[1])
 
-    @unittest.skipUnless(os.environ.get("BOOST_MODULAR_ARCHIVE") and os.environ.get("CXX"),
-                         "exact modular Boost archive and compiler were not supplied")
+    @unittest.skipUnless(
+        os.environ.get("BOOST_MODULAR_ARCHIVE") and os.environ.get("CXX"),
+        "exact modular Boost archive and compiler were not supplied",
+    )
     def test_exact_modular_format_header_positive_and_missing_interface_negative(self):
         archive = Path(os.environ["BOOST_MODULAR_ARCHIVE"])
         with archive.open("rb") as archive_bytes:
@@ -79,15 +82,25 @@ class BoostComponentInterfaces(unittest.TestCase):
             poison.parent.mkdir(parents=True)
             poison.write_text('#error "missing explicit Boost format interface"\n')
             probe = scratch / "probe.cpp"
-            probe.write_text('#include <cstdint>\n#include "src/stat_trackers.h"\n'
-                             'static_assert(sizeof(stat_trackers::min_max_avg_tracker<int>) > 0);\n')
+            probe.write_text(
+                '#include <cstdint>\n#include "src/stat_trackers.h"\n'
+                "static_assert(sizeof(stat_trackers::min_max_avg_tracker<int>) > 0);\n"
+            )
             common = [os.environ["CXX"], "-std=c++17", "-fsyntax-only", "-I", str(ROOT)]
             include = {module: ["-I", str(scratch / module / "include")] for module in sorted(closure)}
-            positive = subprocess.run(common + sum(include.values(), []) + ["-I", str(poison.parents[1]), str(probe)],
-                                      capture_output=True, text=True)
+            positive = subprocess.run(
+                common + sum(include.values(), []) + ["-I", str(poison.parents[1]), str(probe)],
+                capture_output=True,
+                text=True,
+            )
             self.assertEqual(positive.returncode, 0, positive.stderr)
-            negative = subprocess.run(common + sum((value for module, value in include.items() if module != "format"), [])
-                                      + ["-I", str(poison.parents[1]), str(probe)], capture_output=True, text=True)
+            negative = subprocess.run(
+                common
+                + sum((value for module, value in include.items() if module != "format"), [])
+                + ["-I", str(poison.parents[1]), str(probe)],
+                capture_output=True,
+                text=True,
+            )
             self.assertNotEqual(negative.returncode, 0)
             self.assertIn("missing explicit Boost format interface", negative.stderr)
 

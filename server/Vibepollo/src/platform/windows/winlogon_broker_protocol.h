@@ -7,6 +7,8 @@
  */
 #pragma once
 
+#include "win32_process_hardening.h"
+
 #include <algorithm>
 #include <array>
 #include <cstddef>
@@ -14,8 +16,6 @@
 #include <cwchar>
 #include <string_view>
 #include <type_traits>
-
-#include "win32_process_hardening.h"
 
 namespace platf::winlogon_broker {
 
@@ -50,14 +50,15 @@ namespace platf::winlogon_broker {
   static_assert((0x0012019bU & 0x00000004U) == 0U, "IU pipe mask must omit FILE_CREATE_PIPE_INSTANCE (0x0004)");
 
   inline constexpr uint32_t kBrokerFirstPipeInstanceFlag = 0x00080000U;  // FILE_FLAG_FIRST_PIPE_INSTANCE
-  inline constexpr uint32_t kBrokerPipeAccessDuplex = 0x00000003U;       // PIPE_ACCESS_DUPLEX
-  inline constexpr uint32_t kBrokerFileFlagOverlapped = 0x40000000U;     // FILE_FLAG_OVERLAPPED
+  inline constexpr uint32_t kBrokerPipeAccessDuplex = 0x00000003U;  // PIPE_ACCESS_DUPLEX
+  inline constexpr uint32_t kBrokerFileFlagOverlapped = 0x40000000U;  // FILE_FLAG_OVERLAPPED
 
   /// Unconditionally sets `FILE_FLAG_FIRST_PIPE_INSTANCE (0x00080000)` on all initial broker `CreateNamedPipeW` calls!
   [[nodiscard]] constexpr uint32_t build_first_instance_pipe_open_mode(bool overlapped) noexcept {
     return kBrokerPipeAccessDuplex | kBrokerFirstPipeInstanceFlag |
            (overlapped ? kBrokerFileFlagOverlapped : 0U);
   }
+
   static_assert((build_first_instance_pipe_open_mode(true) & kBrokerFirstPipeInstanceFlag) != 0U);
   static_assert((build_first_instance_pipe_open_mode(false) & kBrokerFirstPipeInstanceFlag) != 0U);
 
@@ -124,6 +125,7 @@ namespace platf::winlogon_broker {
     int32_t dx = 0;
     int32_t dy = 0;
   };
+
   static_assert(sizeof(WireInputRecord) == 24, "WireInputRecord must be 24B (56B hdr + 24B = 80B single event)");
 
   struct WirePointerRecord {
@@ -146,6 +148,7 @@ namespace platf::winlogon_broker {
     int32_t rc_right = 0;
     int32_t rc_bottom = 0;
   };
+
   static_assert(sizeof(WirePointerRecord) == 56, "WirePointerRecord must be 56 bytes");
 
   struct BrokerRequestPacket {
@@ -161,11 +164,13 @@ namespace platf::winlogon_broker {
     uint64_t client_known_generation = 0;
     uint64_t request_seq = 0;
     uint64_t auth_tag = 0;
+
     union Payload {
       std::array<WireInputRecord, kMaxInputBatchRecords> inputs;
       std::array<WirePointerRecord, kMaxPointerBatchRecords> pointers;
     } payload {};
   };
+
   static_assert(std::is_standard_layout_v<BrokerRequestPacket>);
   static_assert(offsetof(BrokerRequestPacket, payload) == kBrokerRequestHeaderBytes, "Fixed wire header must be 56B");
 
@@ -190,6 +195,7 @@ namespace platf::winlogon_broker {
     int16_t cursor_x = kInvalidWinlogonCursorCoord;
     int16_t cursor_y = kInvalidWinlogonCursorCoord;
   };
+
   static_assert(sizeof(BrokerResponsePacket) == 64, "BrokerResponsePacket must be 64 bytes");
 
   struct WindowUipiProfile {
@@ -204,7 +210,9 @@ namespace platf::winlogon_broker {
     WindowUipiProfile fg,
     WindowUipiProfile hit
   ) noexcept {
-    if (is_secure_desktop) return sender_rid < 0x4000U;
+    if (is_secure_desktop) {
+      return sender_rid < 0x4000U;
+    }
     const auto blocked = [&](WindowUipiProfile t) constexpr noexcept {
       return (sender_rid < t.integrity_rid) || (!sender_ui_access && t.has_ui_access && sender_rid < 0x4000U);
     };
@@ -213,35 +221,52 @@ namespace platf::winlogon_broker {
 
   constexpr bool verify_service_sddl_invariants(std::string_view sddl) noexcept {
     const auto iu_pos = sddl.find(";;;IU)");
-    if (iu_pos == std::string_view::npos || sddl.find(";;;WD)") != std::string_view::npos) return false;
+    if (iu_pos == std::string_view::npos || sddl.find(";;;WD)") != std::string_view::npos) {
+      return false;
+    }
     const auto ace_start = sddl.rfind('(', iu_pos);
-    if (ace_start == std::string_view::npos) return false;
+    if (ace_start == std::string_view::npos) {
+      return false;
+    }
     const auto ace = sddl.substr(ace_start, iu_pos - ace_start + 6);
     return ace.find("DC") == std::string_view::npos && ace.find("WD") == std::string_view::npos &&
            ace.find("WO") == std::string_view::npos && ace.find("SD") == std::string_view::npos &&
            ace.find("GA") == std::string_view::npos && ace.find("RP") != std::string_view::npos;
   }
+
   static_assert(verify_service_sddl_invariants(kInteractiveStartOnlyServiceSddlUtf8));
 
   constexpr wchar_t fold_win_path_char(wchar_t c) noexcept {
-    if (c == L'/') return L'\\';
-    if (c >= L'A' && c <= L'Z') return static_cast<wchar_t>(c - L'A' + L'a');
+    if (c == L'/') {
+      return L'\\';
+    }
+    if (c >= L'A' && c <= L'Z') {
+      return static_cast<wchar_t>(c - L'A' + L'a');
+    }
     return c;
   }
 
   constexpr bool wpath_iequals(std::wstring_view a, std::wstring_view b) noexcept {
-    if (a.size() != b.size()) return false;
+    if (a.size() != b.size()) {
+      return false;
+    }
     for (std::size_t i = 0; i < a.size(); ++i) {
-      if (fold_win_path_char(a[i]) != fold_win_path_char(b[i])) return false;
+      if (fold_win_path_char(a[i]) != fold_win_path_char(b[i])) {
+        return false;
+      }
     }
     return true;
   }
 
   constexpr std::wstring_view wpath_parent_dir(std::wstring_view path) noexcept {
-    while (!path.empty() && fold_win_path_char(path.back()) == L'\\') path.remove_suffix(1);
+    while (!path.empty() && fold_win_path_char(path.back()) == L'\\') {
+      path.remove_suffix(1);
+    }
     std::size_t sep = std::wstring_view::npos;
     for (std::size_t i = 0; i < path.size(); ++i) {
-      if (fold_win_path_char(path[i]) == L'\\') sep = i;
+      if (fold_win_path_char(path[i]) == L'\\') {
+        sep = i;
+      }
     }
     return (sep == std::wstring_view::npos) ? std::wstring_view {} : path.substr(0, sep);
   }
@@ -249,7 +274,9 @@ namespace platf::winlogon_broker {
   constexpr std::wstring_view wpath_filename(std::wstring_view path) noexcept {
     std::size_t sep = std::wstring_view::npos;
     for (std::size_t i = 0; i < path.size(); ++i) {
-      if (fold_win_path_char(path[i]) == L'\\') sep = i;
+      if (fold_win_path_char(path[i]) == L'\\') {
+        sep = i;
+      }
     }
     return (sep == std::wstring_view::npos) ? path : path.substr(sep + 1);
   }
@@ -265,12 +292,20 @@ namespace platf::winlogon_broker {
     std::wstring_view agent_full_path,
     std::wstring_view client_full_path
   ) noexcept {
-    if (agent_full_path.empty() || client_full_path.empty()) return false;
-    if (!is_trusted_client_exe_filename(wpath_filename(client_full_path))) return false;
+    if (agent_full_path.empty() || client_full_path.empty()) {
+      return false;
+    }
+    if (!is_trusted_client_exe_filename(wpath_filename(client_full_path))) {
+      return false;
+    }
     const auto agent_dir = wpath_parent_dir(agent_full_path);
     const auto client_dir = wpath_parent_dir(client_full_path);
-    if (agent_dir.empty() || client_dir.empty()) return false;
-    if (wpath_iequals(agent_dir, client_dir)) return true;
+    if (agent_dir.empty() || client_dir.empty()) {
+      return false;
+    }
+    if (wpath_iequals(agent_dir, client_dir)) {
+      return true;
+    }
     const auto agent_dir_leaf = wpath_filename(agent_dir);
     const auto agent_root = wpath_parent_dir(agent_dir);
     return !agent_root.empty() && wpath_iequals(agent_dir_leaf, L"tools") && wpath_iequals(agent_root, client_dir);
@@ -295,11 +330,15 @@ namespace platf::winlogon_broker {
       case BrokerOp::AcquireSharedFrame:
         return input_count == 0;
       case BrokerOp::InjectInputBatch:
-        if (input_count > kMaxInputBatchRecords) return false;
+        if (input_count > kMaxInputBatchRecords) {
+          return false;
+        }
         out_bytes = static_cast<std::size_t>(input_count) * sizeof(WireInputRecord);
         return true;
       case BrokerOp::InjectPointerBatch:
-        if (input_count > kMaxPointerBatchRecords) return false;
+        if (input_count > kMaxPointerBatchRecords) {
+          return false;
+        }
         out_bytes = static_cast<std::size_t>(input_count) * sizeof(WirePointerRecord);
         return true;
       default:
@@ -331,25 +370,22 @@ namespace platf::winlogon_broker {
     mix(req.client_known_generation);
     mix(req.request_seq);
     if (req.op == static_cast<uint16_t>(BrokerOp::InjectInputBatch)) {
-      const uint32_t n = (std::min)(req.input_count, kMaxInputBatchRecords);
+      const uint32_t n = (std::min) (req.input_count, kMaxInputBatchRecords);
       for (uint32_t i = 0; i < n; ++i) {
         const auto &r = req.payload.inputs[i];
-        mix((static_cast<uint64_t>(r.kind) << 48) | (static_cast<uint64_t>(r.wVk) << 32) |
-            (static_cast<uint64_t>(r.wScan) << 16) | (r.dwFlags & 0xFFFFU));
+        mix((static_cast<uint64_t>(r.kind) << 48) | (static_cast<uint64_t>(r.wVk) << 32) | (static_cast<uint64_t>(r.wScan) << 16) | (r.dwFlags & 0xFFFFU));
         mix((static_cast<uint64_t>(static_cast<uint32_t>(r.dx)) << 32) | static_cast<uint32_t>(r.dy));
         mix(r.mouseData ^ (static_cast<uint64_t>(r.dwFlags) << 32));
       }
     } else if (req.op == static_cast<uint16_t>(BrokerOp::InjectPointerBatch)) {
-      const uint32_t n = (std::min)(req.input_count, kMaxPointerBatchRecords);
+      const uint32_t n = (std::min) (req.input_count, kMaxPointerBatchRecords);
       for (uint32_t i = 0; i < n; ++i) {
         const auto &p = req.payload.pointers[i];
         mix((static_cast<uint64_t>(p.pointer_kind) << 32) | p.pointer_id);
         mix((static_cast<uint64_t>(p.pointer_flags) << 32) | static_cast<uint32_t>(p.pt_pixel_x));
         mix((static_cast<uint64_t>(static_cast<uint32_t>(p.pt_pixel_y)) << 32) | p.pressure);
         mix((static_cast<uint64_t>(p.pen_or_touch_flags) << 32) | p.pen_or_touch_mask);
-        mix((static_cast<uint64_t>(static_cast<uint16_t>(p.tilt_x)) << 48) |
-            (static_cast<uint64_t>(static_cast<uint16_t>(p.tilt_y)) << 32) |
-            (static_cast<uint64_t>(p.orientation) << 16) | p.contact_radius_px);
+        mix((static_cast<uint64_t>(static_cast<uint16_t>(p.tilt_x)) << 48) | (static_cast<uint64_t>(static_cast<uint16_t>(p.tilt_y)) << 32) | (static_cast<uint64_t>(p.orientation) << 16) | p.contact_radius_px);
         mix((static_cast<uint64_t>(static_cast<uint32_t>(p.rc_left)) << 32) | static_cast<uint32_t>(p.rc_right));
         mix((static_cast<uint64_t>(static_cast<uint32_t>(p.rc_top)) << 32) | static_cast<uint32_t>(p.rc_bottom));
       }
@@ -383,8 +419,11 @@ namespace platf::winlogon_broker {
 
   inline void format_session_active_host_event_name(DWORD session_id, wchar_t (&out)[96]) noexcept {
     std::swprintf(
-      out, 96, L"Session\\%lu\\VibepolloActiveUserHost_S%lu",
-      static_cast<unsigned long>(session_id), static_cast<unsigned long>(session_id)
+      out,
+      96,
+      L"Session\\%lu\\VibepolloActiveUserHost_S%lu",
+      static_cast<unsigned long>(session_id),
+      static_cast<unsigned long>(session_id)
     );
   }
 
@@ -397,7 +436,11 @@ namespace platf::winlogon_broker {
     format_graceful_stop_event_name(session_id, name);
     PSECURITY_DESCRIPTOR sd = nullptr;
     if (!ConvertStringSecurityDescriptorToSecurityDescriptorW(
-          kAgentGracefulStopEventSddlW.data(), SDDL_REVISION_1, &sd, nullptr)) {
+          kAgentGracefulStopEventSddlW.data(),
+          SDDL_REVISION_1,
+          &sd,
+          nullptr
+        )) {
       return nullptr;
     }
     SECURITY_ATTRIBUTES sa {sizeof(sa), sd, FALSE};
@@ -411,7 +454,9 @@ namespace platf::winlogon_broker {
     DWORD total = 0;
     while (total < len) {
       DWORD w = 0;
-      if (!WriteFile(h, p + total, len - total, &w, nullptr) || w == 0) return false;
+      if (!WriteFile(h, p + total, len - total, &w, nullptr) || w == 0) {
+        return false;
+      }
       total += w;
     }
     return true;
@@ -422,7 +467,9 @@ namespace platf::winlogon_broker {
     DWORD total = 0;
     while (total < len) {
       DWORD r = 0;
-      if (!ReadFile(h, p + total, len - total, &r, nullptr) || r == 0) return false;
+      if (!ReadFile(h, p + total, len - total, &r, nullptr) || r == 0) {
+        return false;
+      }
       total += r;
     }
     return true;
@@ -431,10 +478,14 @@ namespace platf::winlogon_broker {
   inline HANDLE thread_local_overlapped_io_event() noexcept {
     struct ScopedTlsEvent {
       HANDLE h = CreateEventW(nullptr, TRUE, FALSE, nullptr);
+
       ~ScopedTlsEvent() {
-        if (h) CloseHandle(h);
+        if (h) {
+          CloseHandle(h);
+        }
       }
     };
+
     thread_local ScopedTlsEvent tls_ev;
     if (!tls_ev.h) {
       tls_ev.h = CreateEventW(nullptr, TRUE, FALSE, nullptr);
@@ -445,7 +496,9 @@ namespace platf::winlogon_broker {
   inline bool write_exact_interruptible(HANDLE h, const void *buf, DWORD len, HANDLE stop_event = nullptr) noexcept {
     const auto *p = static_cast<const uint8_t *>(buf);
     HANDLE io_ev = thread_local_overlapped_io_event();
-    if (!io_ev) return false;
+    if (!io_ev) {
+      return false;
+    }
     DWORD total = 0;
     while (total < len) {
       ResetEvent(io_ev);
@@ -453,10 +506,14 @@ namespace platf::winlogon_broker {
       ov.hEvent = io_ev;
       DWORD w = 0;
       if (!WriteFile(h, p + total, len - total, nullptr, &ov)) {
-        if (GetLastError() != ERROR_IO_PENDING) return false;
-        const bool io_ready = (stop_event != nullptr)
-          ? ( [&]() noexcept { HANDLE waits[2] = {stop_event, io_ev}; return WaitForMultipleObjects(2, waits, FALSE, INFINITE) == WAIT_OBJECT_0 + 1; }() )
-          : (WaitForSingleObject(io_ev, INFINITE) == WAIT_OBJECT_0);
+        if (GetLastError() != ERROR_IO_PENDING) {
+          return false;
+        }
+        const bool io_ready = (stop_event != nullptr) ? ([&]() noexcept {
+          HANDLE waits[2] = {stop_event, io_ev};
+          return WaitForMultipleObjects(2, waits, FALSE, INFINITE) == WAIT_OBJECT_0 + 1;
+        }()) :
+                                                        (WaitForSingleObject(io_ev, INFINITE) == WAIT_OBJECT_0);
         if (!io_ready) {
           CancelIoEx(h, &ov);
           DWORD dummy = 0;
@@ -464,7 +521,9 @@ namespace platf::winlogon_broker {
           return false;
         }
       }
-      if (!GetOverlappedResult(h, &ov, &w, FALSE) || w == 0) return false;
+      if (!GetOverlappedResult(h, &ov, &w, FALSE) || w == 0) {
+        return false;
+      }
       total += w;
     }
     return true;
@@ -473,7 +532,9 @@ namespace platf::winlogon_broker {
   inline bool read_exact_interruptible(HANDLE h, void *buf, DWORD len, HANDLE stop_event = nullptr) noexcept {
     auto *p = static_cast<uint8_t *>(buf);
     HANDLE io_ev = thread_local_overlapped_io_event();
-    if (!io_ev) return false;
+    if (!io_ev) {
+      return false;
+    }
     DWORD total = 0;
     while (total < len) {
       ResetEvent(io_ev);
@@ -481,10 +542,14 @@ namespace platf::winlogon_broker {
       ov.hEvent = io_ev;
       DWORD r = 0;
       if (!ReadFile(h, p + total, len - total, nullptr, &ov)) {
-        if (GetLastError() != ERROR_IO_PENDING) return false;
-        const bool io_ready = (stop_event != nullptr)
-          ? ( [&]() noexcept { HANDLE waits[2] = {stop_event, io_ev}; return WaitForMultipleObjects(2, waits, FALSE, INFINITE) == WAIT_OBJECT_0 + 1; }() )
-          : (WaitForSingleObject(io_ev, INFINITE) == WAIT_OBJECT_0);
+        if (GetLastError() != ERROR_IO_PENDING) {
+          return false;
+        }
+        const bool io_ready = (stop_event != nullptr) ? ([&]() noexcept {
+          HANDLE waits[2] = {stop_event, io_ev};
+          return WaitForMultipleObjects(2, waits, FALSE, INFINITE) == WAIT_OBJECT_0 + 1;
+        }()) :
+                                                        (WaitForSingleObject(io_ev, INFINITE) == WAIT_OBJECT_0);
         if (!io_ready) {
           CancelIoEx(h, &ov);
           DWORD dummy = 0;
@@ -492,7 +557,9 @@ namespace platf::winlogon_broker {
           return false;
         }
       }
-      if (!GetOverlappedResult(h, &ov, &r, FALSE) || r == 0) return false;
+      if (!GetOverlappedResult(h, &ov, &r, FALSE) || r == 0) {
+        return false;
+      }
       total += r;
     }
     return true;
@@ -513,7 +580,9 @@ namespace platf::winlogon_broker {
     uint64_t auth_secret = 0ULL
   ) noexcept {
     std::size_t payload_bytes = 0;
-    if (!wire_payload_byte_size(req.op, req.input_count, payload_bytes)) return false;
+    if (!wire_payload_byte_size(req.op, req.input_count, payload_bytes)) {
+      return false;
+    }
     req.auth_tag = compute_request_auth_tag(req, session_id, auth_secret);
     return write_exact_sync(pipe, &req, static_cast<DWORD>(kBrokerRequestHeaderBytes + payload_bytes));
   }
@@ -528,10 +597,16 @@ namespace platf::winlogon_broker {
     if (!read_exact_interruptible(pipe, &out_req, static_cast<DWORD>(kBrokerRequestHeaderBytes), stop_event)) {
       return false;
     }
-    if (out_req.magic != kBrokerWireMagic || out_req.version != kBrokerWireVersion) return false;
-    if (!is_op_allowed_on_channel(out_req.op, channel)) return false;
+    if (out_req.magic != kBrokerWireMagic || out_req.version != kBrokerWireVersion) {
+      return false;
+    }
+    if (!is_op_allowed_on_channel(out_req.op, channel)) {
+      return false;
+    }
     std::size_t payload_bytes = 0;
-    if (!wire_payload_byte_size(out_req.op, out_req.input_count, payload_bytes)) return false;
+    if (!wire_payload_byte_size(out_req.op, out_req.input_count, payload_bytes)) {
+      return false;
+    }
     return payload_bytes == 0 ||
            read_exact_interruptible(pipe, &out_req.payload, static_cast<DWORD>(payload_bytes), stop_event);
   }

@@ -6,6 +6,7 @@ extracted from production. Hard-coded clock/sleep leaves use a virtual clock.
 --legacy-source supports before/after negative controls; --emit-only prepares
 the translation unit and extraction manifest without compiling or running it.
 """
+
 import argparse
 import hashlib
 import json
@@ -45,14 +46,14 @@ parser.add_argument("--cases", help="Comma-separated case names; defaults to eve
 args = parser.parse_args()
 path = args.legacy_source or args.repo / "tools/display_settings_helper.cpp"
 legacy = path.read_text()
-manifest = {"source": str(path), "source_sha256": hashlib.sha256(path.read_bytes()).hexdigest(),
-            "extractions": {}}
+manifest = {"source": str(path), "source_sha256": hashlib.sha256(path.read_bytes()).hexdigest(), "extractions": {}}
 
 
 def extract(signature):
     original = function(legacy, signature)
     transformed = original.replace("std::chrono::steady_clock", "FixtureClock").replace(
-        "std::this_thread::sleep_for", "fixture_sleep")
+        "std::this_thread::sleep_for", "fixture_sleep"
+    )
     manifest["extractions"][signature] = {
         "original_sha256": hashlib.sha256(original.encode()).hexdigest(),
         "compiled_sha256": hashlib.sha256(transformed.encode()).hexdigest(),
@@ -62,23 +63,33 @@ def extract(signature):
     return transformed
 
 
-controller_methods = "\n".join(extract(signature) for signature in (
-    "static std::string normalize_device_id(", "static bool contains_ci(",
-    "static bool equals_ci(", "static bool is_virtual_display_device(",
-    "static bool is_active_display_device(",
-))
+controller_methods = "\n".join(
+    extract(signature)
+    for signature in (
+        "static std::string normalize_device_id(",
+        "static bool contains_ci(",
+        "static bool equals_ci(",
+        "static bool is_virtual_display_device(",
+        "static bool is_active_display_device(",
+    )
+)
 if "live_desktop_to_preserve(" in legacy:
-    controller_methods += extract(
-        "std::optional<display_device::DisplaySettingsSnapshot> live_desktop_to_preserve(")
-service_methods = "\n".join(extract(signature) for signature in (
-    "static display_device::ActiveTopology canonical_topology(",
-    "static bool equal_snapshots_strict(", "bool read_stable_snapshot(",
-    "bool quiet_period(", "bool promote_current_snapshot_to_previous(",
-    "void clear_session_restore_snapshots_after_golden(",
-    "bool apply_session_snapshot_from_path(", "bool try_restore_once_if_valid(",
-))
+    controller_methods += extract("std::optional<display_device::DisplaySettingsSnapshot> live_desktop_to_preserve(")
+service_methods = "\n".join(
+    extract(signature)
+    for signature in (
+        "static display_device::ActiveTopology canonical_topology(",
+        "static bool equal_snapshots_strict(",
+        "bool read_stable_snapshot(",
+        "bool quiet_period(",
+        "bool promote_current_snapshot_to_previous(",
+        "void clear_session_restore_snapshots_after_golden(",
+        "bool apply_session_snapshot_from_path(",
+        "bool try_restore_once_if_valid(",
+    )
+)
 service_methods += "\ntemplate<typename CancelPredicate>\n" + extract("static bool wait_with_cancel(")
-boot = legacy[legacy.index('Display helper started in restore mode (--restore flag)'):]
+boot = legacy[legacy.index("Display helper started in restore mode (--restore flag)") :]
 assignment = re.search(r"state\.preserve_active_physical_primary\.store\([^;]+;", boot)
 boot_assignment = assignment.group() if assignment else "(void) state;"
 # A missing pre-fix startup flag must cause a runtime regression, not an
@@ -88,7 +99,8 @@ flag_declaration = field.group() if field else "std::atomic<bool> preserve_activ
 manifest["boot_assignment"] = boot_assignment
 manifest["flag_declaration"] = flag_declaration
 
-program = r'''
+program = (
+    r"""
 #include <algorithm>
 #include <atomic>
 #include <cassert>
@@ -213,7 +225,9 @@ struct DisplayController {
     if (rotations) live_rotations = *rotations;
     return true;
   }
-''' + controller_methods + r'''
+"""
+    + controller_methods
+    + r"""
 };
 struct ServiceState {
   DisplayController controller;
@@ -223,7 +237,9 @@ struct ServiceState {
   std::atomic<bool> exit_after_revert {false};
   std::atomic<uint64_t> restore_cancel_generation {7};
   std::atomic<long long> last_session_restore_success_ms {0};
-''' + flag_declaration + r'''
+"""
+    + flag_declaration
+    + r"""
   int golden_attempts = 0, golden_fallbacks = 0;
   void reset_pending_golden_session_fallbacks() { golden_fallbacks = 0; }
   int note_pending_golden_session_fallback() { return ++golden_fallbacks; }
@@ -237,10 +253,14 @@ struct ServiceState {
     clear_session_restore_snapshots_after_golden();
     return true;
   }
-''' + service_methods + r'''
+"""
+    + service_methods
+    + r"""
 };
 void configure_boot(ServiceState &state) {
-''' + boot_assignment + r'''
+"""
+    + boot_assignment
+    + r"""
 }
 std::string contents(const fs::path &p) {
   std::ifstream input(p);
@@ -408,14 +428,39 @@ int main(int argc, char **argv) {
   else exact_restore_control(root, name);
   std::cout << name << ": pass\n";
 }
-'''
+"""
+)
 
-cases = ["boot_current", "boot_previous", "drift", "cancel", "invalid_saved", "ordinary", "exclusive",
-         "golden", "golden_missing", "excluded", "primary_in_baseline", "dummy",
-         "partial_baseline", "virtual", "virtual_primary", "unknown_enumeration",
-         "missing_primary_mode", "inactive_primary", "invalid_live", "late_virtual",
-         "late_virtual_previous", "late_physical", "late_cancel", "late_stop", "late_golden",
-         "late_exclusion", "virtual_during_revalidation", "cancel_during_revalidation"]
+cases = [
+    "boot_current",
+    "boot_previous",
+    "drift",
+    "cancel",
+    "invalid_saved",
+    "ordinary",
+    "exclusive",
+    "golden",
+    "golden_missing",
+    "excluded",
+    "primary_in_baseline",
+    "dummy",
+    "partial_baseline",
+    "virtual",
+    "virtual_primary",
+    "unknown_enumeration",
+    "missing_primary_mode",
+    "inactive_primary",
+    "invalid_live",
+    "late_virtual",
+    "late_virtual_previous",
+    "late_physical",
+    "late_cancel",
+    "late_stop",
+    "late_golden",
+    "late_exclusion",
+    "virtual_during_revalidation",
+    "cancel_during_revalidation",
+]
 if args.cases:
     selected = args.cases.split(",")
     if any(name not in cases for name in selected):
@@ -431,13 +476,17 @@ else:
         source = directory / "fixture.cpp"
         source.write_text(program)
         binary = directory / "fixture"
-        subprocess.run([args.compiler, "-std=c++20", "-Wall", "-Wextra", "-Werror", "-pthread",
-                        str(source), "-o", str(binary)], check=True)
+        subprocess.run(
+            [args.compiler, "-std=c++20", "-Wall", "-Wextra", "-Werror", "-pthread", str(source), "-o", str(binary)],
+            check=True,
+        )
         results = []
         for case in cases:
             result = subprocess.run([str(binary), str(directory), case], capture_output=True, text=True)
-            results.append({"case": case, "exit": result.returncode,
-                            "stdout": result.stdout, "stderr": result.stderr})
-        print(json.dumps({"cases": len(results), "failures": sum(r["exit"] != 0 for r in results),
-                          "results": results}, indent=2))
+            results.append({"case": case, "exit": result.returncode, "stdout": result.stdout, "stderr": result.stderr})
+        print(
+            json.dumps(
+                {"cases": len(results), "failures": sum(r["exit"] != 0 for r in results), "results": results}, indent=2
+            )
+        )
         raise SystemExit(any(result["exit"] != 0 for result in results))

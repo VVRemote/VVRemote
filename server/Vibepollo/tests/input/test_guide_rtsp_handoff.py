@@ -8,19 +8,20 @@ and packet handlers are production code; external mail/OS/crypto/display and
 capture types are deterministic fakes. --rtsp-source selects a missing-copy red
 control. This is a function-boundary regression, not a linked RTSP server test.
 """
+
 import argparse
 from pathlib import Path
 import re
 import subprocess
 import tempfile
 
-from test_delayed_mouse_release import read_input_sources, ROOT, function, read_input_sources
+from test_delayed_mouse_release import ROOT, function, read_input_sources
 from test_guide_session_config import input_harness
 
 
 # These types let the complete stream allocator execute without a real capture,
 # display owner, history database, crypto operation, mail bus or device backend.
-STUBS = r'''
+STUBS = r"""
 #include "src/app_audio_termination.h"
 #include <cmath>
 #include <list>
@@ -93,9 +94,9 @@ constexpr int SS_ENC_VIDEO = 1, RTPA_TOTAL_SHARDS = 4;
 namespace stream {
   enum class state_e { STOPPED };
 }
-'''
+"""
 
-STREAM_TYPES = r'''
+STREAM_TYPES = r"""
 namespace stream {
   struct session_t {
     int shutdown_event = 0;
@@ -143,9 +144,9 @@ namespace stream {
     std::shared_ptr<input::input_t> input;
   };
 }
-'''
+"""
 
-TESTS = r'''
+TESTS = r"""
 void key(std::shared_ptr<input_t> &input, short code, bool release = false) {
   keyboard_packet p {{release ? KEY_UP_EVENT_MAGIC : 0}, 0, code, 0}; passthrough(input, &p);
 }
@@ -259,37 +260,44 @@ int main(int argc, char **argv) {
     assert(platf::keyboard_events.size() == 2);
   } else return 2;
 }
-'''
+"""
 
 
 def declaration(source, start, end):
-    return source[source.index(start):source.index(end, source.index(start))]
+    return source[source.index(start) : source.index(end, source.index(start))]
 
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument('--rtsp-source', type=Path, default=ROOT / 'src/rtsp.cpp')
-    parser.add_argument('--stream-source', type=Path, default=ROOT / 'src/stream.cpp')
-    parser.add_argument('--save-cpp', type=Path)
+    parser.add_argument("--rtsp-source", type=Path, default=ROOT / "src/rtsp.cpp")
+    parser.add_argument("--stream-source", type=Path, default=ROOT / "src/stream.cpp")
+    parser.add_argument("--save-cpp", type=Path)
     args = parser.parse_args()
-    launch = declaration((ROOT / 'src/rtsp.h').read_text(), '  struct launch_session_t {', '\n  struct client_disconnect_result_t')
-    snapshot = function(args.rtsp_source.read_text(), 'std::shared_ptr<launch_session_t> launch_session_t::clone_for_startup() const')
+    launch = declaration(
+        (ROOT / "src/rtsp.h").read_text(), "  struct launch_session_t {", "\n  struct client_disconnect_result_t"
+    )
+    snapshot = function(
+        args.rtsp_source.read_text(), "std::shared_ptr<launch_session_t> launch_session_t::clone_for_startup() const"
+    )
     runtime_holds = r"""
 constexpr bool fixture_admitted_runtime_holds = false;
 bool fixture_retain_pending_holds(const std::shared_ptr<rtsp_stream::launch_session_t>&,
  const std::shared_ptr<rtsp_stream::launch_session_t>&, bool = false) { return false; }
 """
     rtsp_source = args.rtsp_source.read_text()
-    if 'bool retain_pending_runtime_holds(' in rtsp_source:
-        retain = function(rtsp_source, 'bool retain_pending_runtime_holds(')
-        runtime_holds = r"""
+    if "bool retain_pending_runtime_holds(" in rtsp_source:
+        retain = function(rtsp_source, "bool retain_pending_runtime_holds(")
+        runtime_holds = (
+            r"""
 constexpr bool fixture_admitted_runtime_holds = true;
 namespace rtsp_stream {
 struct fixture_pending_registry_t {
   std::mutex _launch_sessions_mutex;
   struct entry_t { std::shared_ptr<launch_session_t> session; std::chrono::steady_clock::time_point expires_at; };
   std::vector<entry_t> _launch_sessions;
-""" + retain + r"""
+"""
+            + retain
+            + r"""
 };
 }
 bool fixture_retain_pending_holds(const std::shared_ptr<rtsp_stream::launch_session_t>& snapshot,
@@ -299,37 +307,73 @@ bool fixture_retain_pending_holds(const std::shared_ptr<rtsp_stream::launch_sess
  return registry.retain_pending_runtime_holds(snapshot);
 }
 """
-    stream_config = declaration((ROOT / 'src/stream.h').read_text(), '  struct config_t {', '\n  namespace session {')
+        )
+    stream_config = declaration((ROOT / "src/stream.h").read_text(), "  struct config_t {", "\n  namespace session {")
     stream_source = args.stream_source.read_text()
-    allocate = function(stream_source, 'std::shared_ptr<session_t> alloc(config_t &config,')
+    allocate = function(stream_source, "std::shared_ptr<session_t> alloc(config_t &config,")
     # Execute the unchanged production start prefix, ending just before acquiring
     # the broadcast reference. No Guide transfer is recreated in this adapter.
-    start = function(stream_source, 'int start(session_t &session, const std::string &addr_string)')
-    start = start[:start.index('      session.broadcast_ref = broadcast.ref();')] + '      (void) addr_string; return -1;\n    }\n'
-    crypto_source = (ROOT / 'src/crypto.h').read_text()
-    crypto_types = declaration(crypto_source, '  struct command_entry_t', '\n  struct named_cert_t')
-    code = (input_harness(read_input_sources(ROOT / 'src/input.cpp')) + '\nnamespace crypto {\n' + crypto_types + '\n}\n' + STUBS +
-            'namespace rtsp_stream {\n' + launch + snapshot + '\n}\n' +
-            runtime_holds + 'namespace stream {\n' + stream_config + '\n}\n' + STREAM_TYPES +
-            'namespace stream::session {\n' + allocate + start + '\n}\n' + TESTS)
+    start = function(stream_source, "int start(session_t &session, const std::string &addr_string)")
+    start = (
+        start[: start.index("      session.broadcast_ref = broadcast.ref();")]
+        + "      (void) addr_string; return -1;\n    }\n"
+    )
+    crypto_source = (ROOT / "src/crypto.h").read_text()
+    crypto_types = declaration(crypto_source, "  struct command_entry_t", "\n  struct named_cert_t")
+    code = (
+        input_harness(read_input_sources(ROOT / "src/input.cpp"))
+        + "\nnamespace crypto {\n"
+        + crypto_types
+        + "\n}\n"
+        + STUBS
+        + "namespace rtsp_stream {\n"
+        + launch
+        + snapshot
+        + "\n}\n"
+        + runtime_holds
+        + "namespace stream {\n"
+        + stream_config
+        + "\n}\n"
+        + STREAM_TYPES
+        + "namespace stream::session {\n"
+        + allocate
+        + start
+        + "\n}\n"
+        + TESTS
+    )
     if args.save_cpp:
         args.save_cpp.write_text(code)
     cases = re.findall(r'test == "([^"]+)"', TESTS)
     failed = []
-    with tempfile.TemporaryDirectory(prefix='guide-rtsp-handoff-') as temp:
-        cpp, binary = Path(temp) / 'test.cpp', Path(temp) / 'test'
+    with tempfile.TemporaryDirectory(prefix="guide-rtsp-handoff-") as temp:
+        cpp, binary = Path(temp) / "test.cpp", Path(temp) / "test"
         cpp.write_text(code)
-        subprocess.run(['c++', '-I', str(ROOT), '-std=c++20', '-Wall', '-Wextra', '-Wno-sign-compare', '-Wno-missing-field-initializers', str(cpp), '-o', str(binary)], check=True)
+        subprocess.run(
+            [
+                "c++",
+                "-I",
+                str(ROOT),
+                "-std=c++20",
+                "-Wall",
+                "-Wextra",
+                "-Wno-sign-compare",
+                "-Wno-missing-field-initializers",
+                str(cpp),
+                "-o",
+                str(binary),
+            ],
+            check=True,
+        )
         for case in cases:
             result = subprocess.run([str(binary), case], capture_output=True, text=True)
-            print(f'{"PASS" if result.returncode == 0 else "FAIL"}: {case}', flush=True)
-            print(result.stdout, end='')
+            print(f"{'PASS' if result.returncode == 0 else 'FAIL'}: {case}", flush=True)
+            print(result.stdout, end="")
             if result.returncode:
                 failed.append(case)
                 print(result.stderr)
-    print(f'{len(cases) - len(failed)}/{len(cases)} passed')
+    print(f"{len(cases) - len(failed)}/{len(cases)} passed")
     return bool(failed)
 
 
-if __name__ == '__main__':
+if __name__ == "__main__":
     raise SystemExit(main())

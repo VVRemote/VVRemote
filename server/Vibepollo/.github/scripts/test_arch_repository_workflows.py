@@ -42,9 +42,14 @@ class ArchRepositoryWorkflowTest(unittest.TestCase):
         self.assertIn("github.event.repository.full_name == github.repository", save["if"])
         self.assertIn("steps.partial-cache.outputs.cuda == 'true'", save["if"])
         partial = steps["Verify failed-validation partial cache eligibility"]
-        for required in ("failure()", "inputs.validation_only", "github.event_name == 'workflow_dispatch'",
-                         "github.event.repository.full_name == github.repository", "steps.build.outcome == 'failure'",
-                         "steps.toolchain.outputs.abi != ''"):
+        for required in (
+            "failure()",
+            "inputs.validation_only",
+            "github.event_name == 'workflow_dispatch'",
+            "github.event.repository.full_name == github.repository",
+            "steps.build.outcome == 'failure'",
+            "steps.toolchain.outputs.abi != ''",
+        ):
             self.assertIn(required, partial["if"])
         build = steps["Build PKGBUILD"]["run"]
         self.assertIn('CUDA_CACHE_DIR="$CUDA_CACHE_DIR"', build)
@@ -53,9 +58,7 @@ class ArchRepositoryWorkflowTest(unittest.TestCase):
 
     def test_pages_is_native_and_deploys_the_arch_branch(self) -> None:
         workflow = load_workflow("update-pages.yml")
-        text = (ROOT / ".github" / "workflows" / "update-pages.yml").read_text(
-            encoding="utf-8"
-        )
+        text = (ROOT / ".github" / "workflows" / "update-pages.yml").read_text(encoding="utf-8")
 
         self.assertNotIn("LizardByte", text)
         self.assertEqual(workflow["jobs"]["build"]["permissions"]["contents"], "read")
@@ -69,9 +72,7 @@ class ArchRepositoryWorkflowTest(unittest.TestCase):
     def test_arch_repository_requires_and_verifies_signing_identity(self) -> None:
         workflow = load_workflow("publish-arch-repository.yml")
         job = workflow["jobs"]["publish"]
-        text = (
-            ROOT / ".github" / "workflows" / "publish-arch-repository.yml"
-        ).read_text(encoding="utf-8")
+        text = (ROOT / ".github" / "workflows" / "publish-arch-repository.yml").read_text(encoding="utf-8")
 
         self.assertEqual(job["permissions"]["contents"], "write")
         self.assertEqual(job["permissions"]["actions"], "write")
@@ -84,10 +85,10 @@ class ArchRepositoryWorkflowTest(unittest.TestCase):
         self.assertNotIn("allow_draft", workflow["on"]["workflow_dispatch"]["inputs"])
         self.assertIn("/releases/latest", text)
         self.assertIn('vercmp "$package_version" "$previous_version"', text)
-        self.assertIn("--detach-sign \"incoming/${PACKAGE_NAME}\"", text)
+        self.assertIn('--detach-sign "incoming/${PACKAGE_NAME}"', text)
         self.assertIn("--detach-sign vibepollo.db.tar.gz", text)
         self.assertIn("gpg --batch --verify", text)
-        self.assertIn("git -C \"${publication_dir}\" push origin HEAD:arch-repo", text)
+        self.assertIn('git -C "${publication_dir}" push origin HEAD:arch-repo', text)
         self.assertIn("gh workflow run update-pages.yml --ref master", text)
 
     def test_public_site_uses_nonary_vibepollo_identity(self) -> None:
@@ -112,22 +113,30 @@ class ArchRepositoryPublicationTest(unittest.TestCase):
         cls.passphrase = "publication-fixture"
         generation = subprocess.run(
             [
-                "gpg", "--batch", "--pinentry-mode", "loopback", "--passphrase",
-                cls.passphrase, "--quick-generate-key",
+                "gpg",
+                "--batch",
+                "--pinentry-mode",
+                "loopback",
+                "--passphrase",
+                cls.passphrase,
+                "--quick-generate-key",
                 "Arch publication fixture <arch-publication@example.invalid>",
-                "ed25519", "sign", "0",
+                "ed25519",
+                "sign",
+                "0",
             ],
-            env=cls.signing_env, text=True, capture_output=True,
+            env=cls.signing_env,
+            text=True,
+            capture_output=True,
         )
         if generation.returncode:
             raise RuntimeError(generation.stderr)
         keys = subprocess.check_output(
             ["gpg", "--batch", "--with-colons", "--list-secret-keys"],
-            env=cls.signing_env, text=True,
+            env=cls.signing_env,
+            text=True,
         )
-        cls.fingerprint = next(
-            line.split(":")[9] for line in keys.splitlines() if line.startswith("fpr:")
-        )
+        cls.fingerprint = next(line.split(":")[9] for line in keys.splitlines() if line.startswith("fpr:"))
 
     def setUp(self) -> None:
         temporary_dir = tempfile.TemporaryDirectory(prefix="arch-publication-")
@@ -157,20 +166,29 @@ class ArchRepositoryPublicationTest(unittest.TestCase):
         self.helper = self.root / helper
         steps = load_workflow("publish-arch-repository.yml")["jobs"]["publish"]["steps"]
         self.publication_script = next(step["run"] for step in steps if step["name"] == "Update repository database")
-        self.signing_script = next(step["run"] for step in steps if step["name"] == "Sign package and export public key")
+        self.signing_script = next(
+            step["run"] for step in steps if step["name"] == "Sign package and export public key"
+        )
         self.validation_script = next(step["run"] for step in steps if step.get("id") == "release")
-        self.deploy_script = next(step["run"] for step in steps if step["name"] == "Deploy updated repository through Pages")
+        self.deploy_script = next(
+            step["run"] for step in steps if step["name"] == "Deploy updated repository through Pages"
+        )
         self.package_count = 0
 
-        self.write_tool("gh", """#!/bin/bash
+        self.write_tool(
+            "gh",
+            """#!/bin/bash
 case "$1" in
   api)
     if [[ "$2" == "-H" ]]; then cat "$FIXTURE_ASSET"; else cat "$FIXTURE_RELEASE"; fi ;;
   workflow) touch "$RUNNER_TEMP/deployment-requested" ;;
   *) exit 1 ;;
 esac
-""")
-        self.write_tool("curl", """#!/bin/bash
+""",
+        )
+        self.write_tool(
+            "curl",
+            """#!/bin/bash
 while [[ "$#" -gt 1 ]]; do
   if [[ "$1" == "--output" ]]; then output="$2"; shift; fi
   shift
@@ -180,7 +198,8 @@ if [[ -n "$output" ]]; then
 else
   exit 22  # Simulate a push that succeeded while the previous Pages run failed.
 fi
-""")
+""",
+        )
 
     def write_tool(self, name, text):
         tool = self.tools_dir / name
@@ -189,8 +208,12 @@ fi
 
     def run_command(self, command, *, check=True):
         result = subprocess.run(
-            command, cwd=self.root, env=self.env, text=True,
-            stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
+            command,
+            cwd=self.root,
+            env=self.env,
+            text=True,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.STDOUT,
         )
         if check:
             self.assertEqual(result.returncode, 0, result.stdout)
@@ -215,10 +238,18 @@ fi
 
     def validate(self, package, tag, *, check=True, **overrides):
         data = {
-            "tag_name": tag, "draft": False, "prerelease": False,
+            "tag_name": tag,
+            "draft": False,
+            "prerelease": False,
             "published_at": "2026-11-03T04:07:29Z",
-            "assets": [{"id": 1, "name": package.name, "state": "uploaded",
-                        "digest": f"sha256:{hashlib.sha256(package.read_bytes()).hexdigest()}"}],
+            "assets": [
+                {
+                    "id": 1,
+                    "name": package.name,
+                    "state": "uploaded",
+                    "digest": f"sha256:{hashlib.sha256(package.read_bytes()).hexdigest()}",
+                }
+            ],
         }
         release = self.root / "release.json"
         release.write_text(json.dumps(data | overrides), encoding="utf-8")
@@ -231,8 +262,11 @@ fi
     def publish(self, package, tag):
         _, outputs = self.validate(package, tag)
         self.assertEqual(outputs["changed"], "true")
-        self.env.update(PACKAGE_NAME=outputs["package_name"], PREVIOUS_PACKAGE=outputs["previous_package"],
-                        ASSET_DIGEST=outputs["digest"])
+        self.env.update(
+            PACKAGE_NAME=outputs["package_name"],
+            PREVIOUS_PACKAGE=outputs["previous_package"],
+            ASSET_DIGEST=outputs["digest"],
+        )
         self.run_command(["bash", "-c", self.signing_script])
         self.run_command(["bash", "-c", self.publication_script])
         self.assertFalse((self.repository / package.name).exists())
@@ -298,8 +332,9 @@ fi
         rejected = self.run_command(["bash", "-c", commit], check=False)
         self.assertNotEqual(rejected.returncode, 0, rejected.stdout)
         self.assertIn("[rejected]", rejected.stdout)
-        self.assertEqual(self.run_command(["git", "--git-dir", str(remote), "rev-parse", "arch-repo"]).stdout,
-                         successful_head)
+        self.assertEqual(
+            self.run_command(["git", "--git-dir", str(remote), "rev-parse", "arch-repo"]).stdout, successful_head
+        )
 
     def test_version_order_uses_epoch_and_pkgrel(self):
         first = self.make_package("1:2.0.6-2")

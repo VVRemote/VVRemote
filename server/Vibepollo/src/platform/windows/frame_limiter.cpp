@@ -22,7 +22,6 @@
   #include <mutex>
   #include <numeric>
   #include <optional>
-  #include <numeric>
   #include <string>
   #include <vector>
 
@@ -313,10 +312,10 @@ namespace platf {
 
     bool nvcp_already_invoked = false;
     std::uint32_t effective_limit_millihz = policy.frame_limit_millihz > 0 ?
-                                                policy.frame_limit_millihz :
-                                                (policy.fps_scaled > 0 ?
-                                                   static_cast<std::uint32_t>(policy.fps_scaled) :
-                                                   framegen::normalize_refresh_millihz(policy.fps));
+                                              policy.frame_limit_millihz :
+                                              (policy.fps_scaled > 0 ?
+                                                 static_cast<std::uint32_t>(policy.fps_scaled) :
+                                                 framegen::normalize_refresh_millihz(policy.fps));
     if (policy.lossless_rtss_limit && *policy.lossless_rtss_limit > 0) {
       effective_limit_millihz = integer_fps_to_millihz(*policy.lossless_rtss_limit);
     }

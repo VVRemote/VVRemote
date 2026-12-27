@@ -3,14 +3,15 @@
  * @brief Linux display backend selection and managed desktop implementation.
  */
 #include "display_backend.h"
+
 #include "private_display.h"
 #include "session_backend.h"
 #include "src/platform/common.h"
 #include "src/rtsp.h"
 
+#include <algorithm>
 #include <display_device/json.h>
 #include <utility>
-#include <algorithm>
 
 #ifdef SUNSHINE_BUILD_GAMESCOPE
   #include "gamescopegrab.h"
@@ -21,19 +22,19 @@ namespace platf::linux_display {
     // An explicit capability subset: capture existing physical SDR scanout.
     // No KScreen, connector lease, topology restoration or X11 authority is
     // inferred from the presence of a running Hyprland process.
-    class hyprland_backend_t final : public backend_t {
+    class hyprland_backend_t final: public backend_t {
       static bool physical_output(const std::string &name) {
         const auto separator = name.find_last_of(':');
         const auto connector = separator == std::string::npos ? name : name.substr(separator + 1);
         return !linux_private_display::is_kernel_output(connector) &&
-          std::ranges::find(config::video.dd.virtual_display_outputs, connector) == config::video.dd.virtual_display_outputs.end();
+               std::ranges::find(config::video.dd.virtual_display_outputs, connector) == config::video.dd.virtual_display_outputs.end();
       }
 
     public:
       prepared_display_t prepare_session(rtsp_stream::launch_session_t &session, bool, bool) const override {
         const bool virtual_requested = session.virtual_display ||
-          session.client_virtual_display_override.value_or(session.client_requests_virtual_display) ||
-          session.virtual_display_mode_override.value_or(config::video.virtual_display_mode) != config::video_t::virtual_display_mode_e::disabled;
+                                       session.client_virtual_display_override.value_or(session.client_requests_virtual_display) ||
+                                       session.virtual_display_mode_override.value_or(config::video.virtual_display_mode) != config::video_t::virtual_display_mode_e::disabled;
         if (virtual_requested || rtsp_stream::hdr_capture_required(session, config::video)) {
           session.virtual_display_failed = true;
           return {false, {}, "Hyprland KMS supports existing physical SDR outputs only; disable private/Remote Monitor and native HDR capture requests"};
@@ -45,7 +46,8 @@ namespace platf::linux_display {
         }
         const auto selected = devices ? std::ranges::find_if(*devices, [&](const auto &device) {
           return requested == device.m_device_id;
-        }) : display_device::EnumeratedDeviceList::const_iterator {};
+        }) :
+                                        display_device::EnumeratedDeviceList::const_iterator {};
         if (!devices || selected == devices->end()) {
           return {false, {}, "Hyprland KMS requires an enabled physical output selected by its exact connector name"};
         }
@@ -60,12 +62,16 @@ namespace platf::linux_display {
         return {false, *session.output_name_override, {}};
       }
 
-      capabilities_t capabilities() const override { return {"hyprland-kms-physical-sdr"}; }
+      capabilities_t capabilities() const override {
+        return {"hyprland-kms-physical-sdr"};
+      }
 
       std::optional<display_device::EnumeratedDeviceList> enumerate_devices(display_device::DeviceEnumerationDetail) const override {
         display_device::EnumeratedDeviceList result;
         for (const auto &name : platf::display_names()) {
-          if (!physical_output(name)) continue;
+          if (!physical_output(name)) {
+            continue;
+          }
           display_device::EnumeratedDevice device;
           device.m_device_id = name;
           device.m_display_name = name;
@@ -79,17 +85,22 @@ namespace platf::linux_display {
         const auto devices = enumerate_devices(display_device::DeviceEnumerationDetail::Full);
         if (devices) {
           for (const auto &device : *devices) {
-            if (!requested.empty() && device.m_device_id == requested) return device.m_device_id;
+            if (!requested.empty() && device.m_device_id == requested) {
+              return device.m_device_id;
+            }
           }
         }
         // A nonempty unresolvable name makes KMS fail instead of choosing the
         // first output, which could be a preserved connector from a KDE host.
         return "__unsupported-hyprland-output__";
       }
-      bool reset_persistence() const override { return false; }
+
+      bool reset_persistence() const override {
+        return false;
+      }
     };
 
-    class desktop_backend_t final : public backend_t {
+    class desktop_backend_t final: public backend_t {
     public:
       prepared_display_t prepare_session(rtsp_stream::launch_session_t &session, bool no_active_sessions, bool allow_display_changes) const override {
         auto prepared = linux_private_display::prepare_session(session, no_active_sessions, allow_display_changes);
@@ -108,14 +119,29 @@ namespace platf::linux_display {
         return requested_output;
       }
 
-      bool initialize() const override { return linux_private_display::initialize(); }
-      bool apply_session(rtsp_stream::launch_session_t &session) const override { return linux_private_display::apply_session(session); }
-      bool revert() const override { return linux_private_display::revert(); }
-      bool reset_persistence() const override { return linux_private_display::reset_persistence(); }
+      bool initialize() const override {
+        return linux_private_display::initialize();
+      }
+
+      bool apply_session(rtsp_stream::launch_session_t &session) const override {
+        return linux_private_display::apply_session(session);
+      }
+
+      bool revert() const override {
+        return linux_private_display::revert();
+      }
+
+      bool reset_persistence() const override {
+        return linux_private_display::reset_persistence();
+      }
+
       void schedule_revert(std::chrono::milliseconds delay, std::string reason) const override {
         linux_private_display::schedule_revert(delay, std::move(reason));
       }
-      void cancel_scheduled_revert() const override { linux_private_display::cancel_scheduled_revert(); }
+
+      void cancel_scheduled_revert() const override {
+        linux_private_display::cancel_scheduled_revert();
+      }
     };
   }  // namespace
 

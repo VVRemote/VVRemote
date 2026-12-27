@@ -32,10 +32,11 @@ use crate::transport::{
 use crate::transport_os_bundle::DualOsUdpBundle;
 use crate::transport_overlay::AtomicPeerEpochFilter;
 use crate::{
-    vibe_client_close, vibe_client_confirm_ltr_decoded, vibe_client_connect_and_launch_with_catalog,
-    vibe_client_notify_path_handover, vibe_client_pop_video_frame, vibe_free_string,
-    vibe_identity_destroy, vibe_identity_generate, vibe_server_authorize_ed25519,
-    vibe_server_send_video_frame_packetized_ex, vibe_server_start, vibe_server_stop,
+    vibe_client_close, vibe_client_confirm_ltr_decoded,
+    vibe_client_connect_and_launch_with_catalog, vibe_client_notify_path_handover,
+    vibe_client_pop_video_frame, vibe_free_string, vibe_identity_destroy, vibe_identity_generate,
+    vibe_server_authorize_ed25519, vibe_server_send_video_frame_packetized_ex, vibe_server_start,
+    vibe_server_stop,
 };
 
 struct NoopWaker;
@@ -393,7 +394,8 @@ fn test_cross_ffi_concurrent_session_close_and_media_io_stress() {
         vibe_free_string(cli_pub_ptr);
 
         let mut port: u16 = 0;
-        let srv_h = unsafe { vibe_server_start(bind_c.as_ptr(), srv_id, srv_cn.as_ptr(), &mut port) };
+        let srv_h =
+            unsafe { vibe_server_start(bind_c.as_ptr(), srv_id, srv_cn.as_ptr(), &mut port) };
         assert!(srv_h != 0 && port != 0);
         assert_eq!(
             unsafe { vibe_server_authorize_ed25519(srv_h, cli_pub.as_ptr(), 0) },
@@ -428,7 +430,11 @@ fn test_cross_ffi_concurrent_session_close_and_media_io_stress() {
                 let mut fid = 1u32;
                 while !stop_c.load(Ordering::Relaxed) {
                     let flags = VIDEO_FLAG_END_OF_FRAME
-                        | if fid % 15 == 1 { VIDEO_FLAG_KEYFRAME } else { 0 };
+                        | if fid % 15 == 1 {
+                            VIDEO_FLAG_KEYFRAME
+                        } else {
+                            0
+                        };
                     let _ = unsafe {
                         vibe_server_send_video_frame_packetized_ex(
                             srv_h,

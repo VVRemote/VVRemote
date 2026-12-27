@@ -10,7 +10,7 @@
 
 namespace platf::linux_display {
   namespace {
-    class gamescope_backend_t final : public backend_t {
+    class gamescope_backend_t final: public backend_t {
     public:
       prepared_display_t prepare_session(rtsp_stream::launch_session_t &session, bool, bool) const override {
         // Desktop monitor preferences are persistent configuration. Only this
@@ -30,7 +30,9 @@ namespace platf::linux_display {
         return {false, *session.output_name_override, {}};
       }
 
-      capabilities_t capabilities() const override { return {"gamescope"}; }
+      capabilities_t capabilities() const override {
+        return {"gamescope"};
+      }
 
       std::optional<display_device::EnumeratedDeviceList> enumerate_devices(display_device::DeviceEnumerationDetail) const override {
         display_device::EnumeratedDevice device;

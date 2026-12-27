@@ -4,6 +4,7 @@ The extracted DisplayEventPump class is production code. Stubbed Win32 calls
 provide repeatable messages and record the native window's parent argument;
 the actual Windows broadcast delivery semantics still need native coverage.
 """
+
 import pathlib
 import re
 import subprocess
@@ -33,7 +34,7 @@ def function(source, signature):
     match = re.search(r"\s*".join(map(re.escape, tokens)), source)
     if match is None:
         raise AssertionError(f"Production function not found: {signature}")
-    return block_after(source, source[match.start():source.index("{", match.start())].strip())
+    return block_after(source, source[match.start() : source.index("{", match.start())].strip())
 
 
 def lambda_body(source, marker):
@@ -53,7 +54,10 @@ event_callback = "{ ++event_callback_count; " + event_callback[1:]
 notify = function(legacy, "void notify_recovery_status_locked()")
 monitor_guid = re.search(r"static const GUID kMonitorInterfaceGuid = .*?;", legacy).group()
 event_pump = block_after(legacy, "class DisplayEventPump") + ";"
-terminal_blocks = [block_after(legacy, "if (!restore_attempt_completed)", index) for index in range(legacy.count("if (!restore_attempt_completed)"))]
+terminal_blocks = [
+    block_after(legacy, "if (!restore_attempt_completed)", index)
+    for index in range(legacy.count("if (!restore_attempt_completed)"))
+]
 assert len(terminal_blocks) == 2
 lifecycle_start = legacy.index("    // Ensure the worker thread is stopped and the server handle is")
 lifecycle_end = legacy.index("    async_pipe.stop();", lifecycle_start) + len("    async_pipe.stop();")
@@ -67,7 +71,8 @@ for _ in range(2):
     success_sequences.append(legacy[begin:end])
     search_from = end
 
-program = r'''
+program = (
+    r"""
 #include <atomic>
 #include <algorithm>
 #include <cassert>
@@ -158,10 +163,14 @@ inline BOOL UnregisterPowerSettingNotification(HPOWERNOTIFY) { return 1; }
 inline BOOL UnregisterDeviceNotification(HDEVNOTIFY) { return 1; }
 inline BOOL DestroyWindow(HWND) { return 1; }
 inline BOOL UnregisterClassW(const wchar_t *, HINSTANCE) { return 1; }
-''' + monitor_guid + r'''
+"""
+    + monitor_guid
+    + r"""
 
 namespace legacy {
-''' + event_pump + r'''
+"""
+    + event_pump
+    + r"""
   enum class RestoreWindow { Event, Primary };
   class ObserverState {
   public:
@@ -178,9 +187,13 @@ namespace legacy {
     std::uint64_t current_connection_epoch() const { return 3; }
     void ensure_restore_polling(RestoreWindow, const char *, bool) { ++polling_starts; }
     void signal_restore_event(const char *, RestoreWindow) { ++signaled_events; }
-''' + notify + r'''
+"""
+    + notify
+    + r"""
     void start_observer() {
-      event_pump.start([this](const char *event_reason) ''' + event_callback + r''');
+      event_pump.start([this](const char *event_reason) """
+    + event_callback
+    + r""");
     }
   };
   void wait_for_callbacks(ObserverState &state, unsigned expected) {
@@ -194,10 +207,14 @@ namespace legacy {
 struct SimplePump { unsigned stops = 0; void stop() { ++stops; } };
 struct TerminalState { SimplePump event_pump; std::atomic<bool> event_pump_running {true}; };
 static void cleanup_failed_restore(TerminalState *self, bool restore_attempt_completed) {
-''' + terminal_blocks[0] + r'''
+"""
+    + terminal_blocks[0]
+    + r"""
 }
 static void cleanup_unresolved_restore(TerminalState *self, bool restore_attempt_completed) {
-''' + terminal_blocks[1] + r'''
+"""
+    + terminal_blocks[1]
+    + r"""
 }
 
 struct TeardownState {
@@ -224,7 +241,9 @@ struct TeardownPipe {
   }
 };
 static void teardown(TeardownState &state, TeardownPipe &async_pipe) {
-''' + lifecycle + r'''
+"""
+    + lifecycle
+    + r"""
 }
 
 static POWERBROADCAST_SETTING power_setting(DWORD data, DWORD length = sizeof(DWORD)) {
@@ -261,12 +280,16 @@ struct SuccessLog { template<class T> SuccessLog &operator<<(const T &) { return
 void initial_restore_success(SuccessfulRestoreState *self) {
   using RestoreWindow = SuccessfulRestoreState::RestoreWindow;
   const std::uint64_t last_attempt_ticket = 7, guard_generation = 9, status_epoch = 3;
-''' + success_sequences[0] + r'''
+"""
+    + success_sequences[0]
+    + r"""
 }
 void retry_restore_success(SuccessfulRestoreState *self) {
   using RestoreWindow = SuccessfulRestoreState::RestoreWindow;
   const std::uint64_t last_attempt_ticket = 7, guard_generation = 9, status_epoch = 3;
-''' + success_sequences[1] + r'''
+"""
+    + success_sequences[1]
+    + r"""
 }
 
 int main() {
@@ -345,12 +368,27 @@ int main() {
     assert(observer.recovery_status.event_revision() == 3 && notices.size() == 3);
   }
 }
-'''
+"""
+)
 
 with tempfile.TemporaryDirectory(prefix="recovery-status-legacy-lifecycle-") as temporary:
     source = pathlib.Path(temporary) / "legacy_lifecycle.cpp"
     binary = pathlib.Path(temporary) / "legacy_lifecycle"
     source.write_text(program)
-    subprocess.run([compiler, "-std=c++20", "-Wall", "-Wextra", "-Werror", "-pthread",
-                    "-I", str(root), str(source), "-o", str(binary)], check=True)
+    subprocess.run(
+        [
+            compiler,
+            "-std=c++20",
+            "-Wall",
+            "-Wextra",
+            "-Werror",
+            "-pthread",
+            "-I",
+            str(root),
+            str(source),
+            "-o",
+            str(binary),
+        ],
+        check=True,
+    )
     subprocess.run([str(binary)], check=True)

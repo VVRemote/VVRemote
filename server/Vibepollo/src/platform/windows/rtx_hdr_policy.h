@@ -4,15 +4,20 @@
  */
 #pragma once
 
-#include <cstdint>
 #include <chrono>
+#include <cstdint>
 #include <optional>
 #include <string>
 #include <string_view>
 
 namespace platf::rtx_hdr {
 
-  enum class profile_source_e { none, application, global, config };
+  enum class profile_source_e {
+    none,
+    application,
+    global,
+    config
+  };
 
   struct profile_values_t {
     std::optional<bool> enabled;
@@ -20,7 +25,10 @@ namespace platf::rtx_hdr {
     std::optional<int> saturation;
     std::optional<int> middle_gray;
     std::optional<int> peak_brightness;
-    bool has_any() const { return enabled || contrast || saturation || middle_gray || peak_brightness; }
+
+    bool has_any() const {
+      return enabled || contrast || saturation || middle_gray || peak_brightness;
+    }
   };
 
   struct resolved_profile_t {
@@ -80,9 +88,18 @@ namespace platf::rtx_hdr {
       void observe_foreground(const foreground_state_t &foreground, std::chrono::milliseconds now, const runtime_values_t &config, const overrides_t &overrides);
       bool complete_profile_lookup(const resolved_profile_t &profile, std::chrono::milliseconds elapsed, std::chrono::milliseconds now, const runtime_values_t &config, const overrides_t &overrides);
       void refresh_live_settings(const runtime_values_t &config, const overrides_t &overrides);
-      const scheduler_frame_t &frame() const { return frame_; }
-      bool lookup_pending() const { return pending_; }
-      std::chrono::milliseconds refresh_interval() const { return refresh_interval_; }
+
+      const scheduler_frame_t &frame() const {
+        return frame_;
+      }
+
+      bool lookup_pending() const {
+        return pending_;
+      }
+
+      std::chrono::milliseconds refresh_interval() const {
+        return refresh_interval_;
+      }
 
     private:
       void apply(const runtime_values_t &values);
@@ -95,5 +112,5 @@ namespace platf::rtx_hdr {
       std::optional<resolved_profile_t> last_profile_;
       scheduler_frame_t frame_;
     };
-  }
-}
+  }  // namespace policy
+}  // namespace platf::rtx_hdr

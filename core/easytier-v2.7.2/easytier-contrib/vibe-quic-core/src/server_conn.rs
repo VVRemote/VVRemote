@@ -15,8 +15,8 @@ use crate::ffi_types::VibeCServerGamepadEvent;
 use crate::gcc::{BandwidthUsageState, LossRecoveryAction};
 use crate::protocol::{
     ALPN_VIBE_PAIR, ALPN_VIBE_STREAM, DGRAM_INPUT_SNAPSHOT, DGRAM_PATH_MIGRATION_PROBE,
-    DGRAM_TRANSPORT_FEEDBACK, InputSnapshotPacket, PERM_INPUT, PERM_MIC_UPLINK, QUIC_CLOSE_SELF_LOOPBACK,
-    TransportFeedbackPacket,
+    DGRAM_TRANSPORT_FEEDBACK, InputSnapshotPacket, PERM_INPUT, PERM_MIC_UPLINK,
+    QUIC_CLOSE_SELF_LOOPBACK, TransportFeedbackPacket,
 };
 use crate::seq_arith::seq_gt_u32;
 use crate::server::{ServerClient, TrackDecoderSyncState, VibeQuicServer, VibeServerState};
@@ -50,7 +50,10 @@ impl SessionTeardownTracker {
         let Ok(mut active) = state.active_connection.write() else {
             return false;
         };
-        if active.as_ref().is_none_or(|c| c.conn.stable_id() != self.stable_id) {
+        if active
+            .as_ref()
+            .is_none_or(|c| c.conn.stable_id() != self.stable_id)
+        {
             return false;
         }
         if let Some(c) = active.as_ref()
@@ -65,7 +68,9 @@ impl SessionTeardownTracker {
             .store(was_graceful, Ordering::Release);
         state.relay_breaker.reset_session_authorization();
         state.network_debug.detach();
-        state.wire_observability_enabled.store(false, Ordering::Release);
+        state
+            .wire_observability_enabled
+            .store(false, Ordering::Release);
         state.hybrid_socket.sample_hops(None);
         state.hybrid_socket.debug_burst.stop();
         if let Some((pid, _)) = decode_stateless_tunnel_ula(self.init_remote) {
@@ -203,7 +208,9 @@ impl VibeQuicServer {
         };
 
         if file_only {
-            let _ = crate::file_transfer::serve_file_connection(&conn, state, client_ed25519, grant).await;
+            let _ =
+                crate::file_transfer::serve_file_connection(&conn, state, client_ed25519, grant)
+                    .await;
             conn.close(VarInt::from_u32(0), b"file-session-finished");
             return;
         }
@@ -230,8 +237,13 @@ impl VibeQuicServer {
         let touch_timing = client.input_timing.clone();
         let superseded_conn = {
             let mut active = state.active_connection.write().unwrap();
-            if state.updating_until_us.load(Ordering::Acquire) > state.boot_mono.elapsed().as_micros() as u64 {
-                conn.close(VarInt::from_u32(crate::protocol::QUIC_CLOSE_HOST_UPDATING), b"host-updating");
+            if state.updating_until_us.load(Ordering::Acquire)
+                > state.boot_mono.elapsed().as_micros() as u64
+            {
+                conn.close(
+                    VarInt::from_u32(crate::protocol::QUIC_CLOSE_HOST_UPDATING),
+                    b"host-updating",
+                );
                 return;
             }
             active.replace(client.clone())
@@ -239,21 +251,28 @@ impl VibeQuicServer {
         if let Some(prev) = superseded_conn
             && prev.conn.stable_id() != my_stable_id
         {
-            prev.conn.close(VarInt::from_u32(0), b"superseded-by-new-session");
+            prev.conn
+                .close(VarInt::from_u32(0), b"superseded-by-new-session");
         }
 
         state.event_queue_mode.store(false, Ordering::Release);
         state.track_inputs.clear();
         *state.last_gamepad_seq.lock().unwrap() = [None; 16];
         state.track_states.clear();
-        state.client_has_decoded_frame.store(false, Ordering::Release);
-        state.client_last_decoded_frame_id.store(0, Ordering::Release);
+        state
+            .client_has_decoded_frame
+            .store(false, Ordering::Release);
+        state
+            .client_last_decoded_frame_id
+            .store(0, Ordering::Release);
         state.recent_input_events.lock().unwrap().clear();
         state.recent_gamepads.lock().unwrap().clear();
         state.recent_reconfigures.lock().unwrap().clear();
         state.relay_breaker.reset_session_authorization();
         state.network_debug.detach();
-        state.wire_observability_enabled.store(false, Ordering::Release);
+        state
+            .wire_observability_enabled
+            .store(false, Ordering::Release);
         state.hybrid_socket.sample_hops(None);
         state.hybrid_socket.debug_burst.stop();
 
@@ -299,10 +318,10 @@ impl VibeQuicServer {
                 }
                 match dgram[0] {
                     crate::protocol::DGRAM_DESKTOP_PRESENTED => {
-                        if let Some(c) = dgram_state.streaming_client() {
-                            if c.conn.stable_id() == dgram_conn.stable_id() {
-                                c.patches.acknowledge(&dgram);
-                            }
+                        if let Some(c) = dgram_state.streaming_client()
+                            && c.conn.stable_id() == dgram_conn.stable_id()
+                        {
+                            c.patches.acknowledge(&dgram);
                         }
                     }
                     DGRAM_INPUT_SNAPSHOT
@@ -354,9 +373,18 @@ impl VibeQuicServer {
                                 });
                             }
                             if pointer_accepted || gamepad_accepted {
-                                if dgram_state.wire_observability_enabled.load(Ordering::Relaxed) {
-                                    pointer_timing.insert(crate::input_timing::key(false, pkt.track_id, pkt.input_seq),
-                                        dgram_state.boot_mono.elapsed().as_micros() as u64);
+                                if dgram_state
+                                    .wire_observability_enabled
+                                    .load(Ordering::Relaxed)
+                                {
+                                    pointer_timing.insert(
+                                        crate::input_timing::key(
+                                            false,
+                                            pkt.track_id,
+                                            pkt.input_seq,
+                                        ),
+                                        dgram_state.boot_mono.elapsed().as_micros() as u64,
+                                    );
                                 }
                                 let mut q = dgram_state.recent_inputs.lock().unwrap();
                                 if q.len() >= 64 {
@@ -372,7 +400,10 @@ impl VibeQuicServer {
                             // A closed connection may still have buffered datagrams.
                             // Do not repopulate a successor's decoder progress.
                             let owner = dgram_state.active_connection.read().unwrap();
-                            if owner.as_ref().is_none_or(|c| c.conn.stable_id() != dgram_conn.stable_id()) {
+                            if owner
+                                .as_ref()
+                                .is_none_or(|c| c.conn.stable_id() != dgram_conn.stable_id())
+                            {
                                 break;
                             }
                             dgram_state.sync_migration_path_validation(&dgram_conn);
@@ -394,7 +425,9 @@ impl VibeQuicServer {
                             let mut primary_block_opt = None;
                             fb.for_each_track_block(|blk| {
                                 if blk.track_id == 0 {
-                                    if last_primary_feedback.is_some_and(|prev| !seq_gt_u32(fb.feedback_seq, prev)) {
+                                    if last_primary_feedback
+                                        .is_some_and(|prev| !seq_gt_u32(fb.feedback_seq, prev))
+                                    {
                                         return;
                                     }
                                     last_primary_feedback = Some(fb.feedback_seq);
@@ -409,9 +442,10 @@ impl VibeQuicServer {
                                         if !was_dec
                                             || seq_gt_u32(blk.last_decoded_frame_id, prev_dec)
                                         {
-                                            dgram_state
-                                                .client_last_decoded_frame_id
-                                                .store(blk.last_decoded_frame_id, Ordering::Release);
+                                            dgram_state.client_last_decoded_frame_id.store(
+                                                blk.last_decoded_frame_id,
+                                                Ordering::Release,
+                                            );
                                             dgram_state
                                                 .client_has_decoded_frame
                                                 .store(true, Ordering::Release);
@@ -420,12 +454,10 @@ impl VibeQuicServer {
                                     return;
                                 }
 
-                                let entry = dgram_state
-                                    .track_states
-                                    .entry(blk.track_id)
-                                    .or_insert_with(|| {
-                                        Mutex::new(TrackDecoderSyncState::new(active_slots))
-                                    });
+                                let entry =
+                                    dgram_state.track_states.entry(blk.track_id).or_insert_with(
+                                        || Mutex::new(TrackDecoderSyncState::new(active_slots)),
+                                    );
                                 let mut ts = entry.lock().unwrap();
                                 ts.ltr_tracker.set_active_slots(active_slots);
                                 let is_newer_fb = ts
@@ -436,12 +468,13 @@ impl VibeQuicServer {
                                 }
                                 ts.last_ltr_feedback_seq = Some(fb.feedback_seq);
                                 if blk.is_authoritative_ltr_state() {
-                                    ts.ltr_tracker.apply_authoritative_client_ltr_state_with_mask(
-                                        blk.has_explicit_acked_ltr_flag(),
-                                        blk.acked_ltr_slot(),
-                                        blk.last_acked_ltr_frame_id,
-                                        blk.valid_ltr_slots_low2(),
-                                    );
+                                    ts.ltr_tracker
+                                        .apply_authoritative_client_ltr_state_with_mask(
+                                            blk.has_explicit_acked_ltr_flag(),
+                                            blk.acked_ltr_slot(),
+                                            blk.last_acked_ltr_frame_id,
+                                            blk.valid_ltr_slots_low2(),
+                                        );
                                 } else if blk.has_acked_ltr() {
                                     ts.ltr_tracker.record_client_ltr_ack(
                                         blk.acked_ltr_slot(),
@@ -489,18 +522,25 @@ impl VibeQuicServer {
                                     gcc.set_migration_path_validated(
                                         dgram_state.pacing_handle.is_migration_path_validated(),
                                     );
-                                    gcc.on_peer_feedback(&gcc_fb, rtt_us, dgram_state.boot_mono.elapsed().as_micros() as u64)
+                                    gcc.on_peer_feedback(
+                                        &gcc_fb,
+                                        rtt_us,
+                                        dgram_state.boot_mono.elapsed().as_micros() as u64,
+                                    )
                                 };
                                 dgram_state.pacing_handle.update_recommended_kbps(
                                     decision.recommended_encoder_bitrate_kbps,
                                 );
-                                dgram_state.pacing_handle.set_pacing_burst_slack_x100(
-                                    decision.pacing_burst_slack_x100,
-                                );
+                                dgram_state
+                                    .pacing_handle
+                                    .set_pacing_burst_slack_x100(decision.pacing_burst_slack_x100);
                                 drop(owner);
                                 dgram_state.publish_peer_feedback(
-                                    dgram_conn.stable_id(), decision,
-                                    gcc_fb.has_decoded_frame().then_some(gcc_fb.last_decoded_frame_id),
+                                    dgram_conn.stable_id(),
+                                    decision,
+                                    gcc_fb
+                                        .has_decoded_frame()
+                                        .then_some(gcc_fb.last_decoded_frame_id),
                                 );
                             }
                         }

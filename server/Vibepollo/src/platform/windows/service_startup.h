@@ -1,10 +1,10 @@
 #pragma once
 
 #include <array>
+#include <shellapi.h>
 #include <string>
 #include <vector>
 #include <Windows.h>
-#include <shellapi.h>
 
 namespace service_ctrl {
   struct startup_state {
@@ -178,8 +178,18 @@ namespace service_ctrl {
           return svc.state;
         }
         if (ChangeServiceConfigW(
-              svc.handle, SERVICE_NO_CHANGE, desired, SERVICE_NO_CHANGE,
-              nullptr, nullptr, nullptr, nullptr, nullptr, nullptr, nullptr)) {
+              svc.handle,
+              SERVICE_NO_CHANGE,
+              desired,
+              SERVICE_NO_CHANGE,
+              nullptr,
+              nullptr,
+              nullptr,
+              nullptr,
+              nullptr,
+              nullptr,
+              nullptr
+            )) {
           (void) svc.read();
           return svc.state;
         }

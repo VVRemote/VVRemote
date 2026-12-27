@@ -1,6 +1,7 @@
 #pragma once
 
 #include "src/vsp_session_bridge.h"
+
 #include <algorithm>
 #include <atomic>
 #include <chrono>
@@ -14,8 +15,8 @@ namespace vibe::host_daemon {
   // Signal activity, not input content. A pointer move with no buttons
   // pressed is left to the cursor layer and cannot wake the video codec.
   class HostInteraction {
-    using Clock=std::chrono::steady_clock;
-    using Time=Clock::time_point;
+    using Clock = std::chrono::steady_clock;
+    using Time = Clock::time_point;
     std::atomic<int64_t> until_ {0};
     std::atomic<int64_t> rapid_until_ {0};
     std::atomic<unsigned> held_ {0};
@@ -29,9 +30,12 @@ namespace vibe::host_daemon {
   public:
     ~HostInteraction() {
 #if defined(_WIN32)
-      if (wake_) CloseHandle(wake_);
+      if (wake_) {
+        CloseHandle(wake_);
+      }
 #endif
     }
+
     [[nodiscard]] void *wake_event() const noexcept {
 #if defined(_WIN32)
       return wake_;
@@ -39,63 +43,81 @@ namespace vibe::host_daemon {
       return nullptr;
 #endif
     }
-    void signal(Time now=Clock::now()) noexcept {
+
+    void signal(Time now = Clock::now()) noexcept {
       const auto us = stamp(now);
       const auto previous = until_.exchange(us + 140'000, std::memory_order_relaxed);
 #if defined(_WIN32)
-      if (wake_ && previous <= us) SetEvent(wake_);
+      if (wake_ && previous <= us) {
+        SetEvent(wake_);
+      }
 #else
-      (void)previous;
+      (void) previous;
 #endif
     }
-    [[nodiscard]] bool recent(Time now=Clock::now()) const noexcept {
-      const auto end=until_.load(std::memory_order_relaxed);
-      return end!=0 && stamp(now)<end;
+
+    [[nodiscard]] bool recent(Time now = Clock::now()) const noexcept {
+      const auto end = until_.load(std::memory_order_relaxed);
+      return end != 0 && stamp(now) < end;
     }
-    [[nodiscard]] bool rapid_pan(Time now=Clock::now()) const noexcept {
+
+    [[nodiscard]] bool rapid_pan(Time now = Clock::now()) const noexcept {
       return stamp(now) < rapid_until_.load(std::memory_order_relaxed);
     }
+
     void clear() noexcept {
-      held_.store(0,std::memory_order_relaxed);
-      until_.store(0,std::memory_order_relaxed);
-      rapid_until_.store(0,std::memory_order_relaxed);
+      held_.store(0, std::memory_order_relaxed);
+      until_.store(0, std::memory_order_relaxed);
+      rapid_until_.store(0, std::memory_order_relaxed);
 #if defined(_WIN32)
-      if (wake_) ResetEvent(wake_);
+      if (wake_) {
+        ResetEvent(wake_);
+      }
 #endif
     }
 
     // Wrap the real sinks once at session setup. Authority checks and OS
     // injection remain in their original paths.
     void observe(bridge::VspHostInputSinks &sinks) {
-      const auto wheel=[this](auto &sink) {
-        if (sink) sink=[this,cb=std::move(sink)](uint8_t track,int32_t delta) {
-          if (delta) signal();
-          cb(track,delta);
-        };
+      const auto wheel = [this](auto &sink) {
+        if (sink) {
+          sink = [this, cb = std::move(sink)](uint8_t track, int32_t delta) {
+            if (delta) {
+              signal();
+            }
+            cb(track, delta);
+          };
+        }
       };
       wheel(sinks.on_horizontal_scroll);
       wheel(sinks.on_vertical_scroll);
-      const auto drag=[this](auto &sink) {
-        if (sink) sink=[this,cb=std::move(sink)](uint8_t track,int32_t x,int32_t y) {
-          if (held_.load(std::memory_order_relaxed)) signal();
-          cb(track,x,y);
-        };
+      const auto drag = [this](auto &sink) {
+        if (sink) {
+          sink = [this, cb = std::move(sink)](uint8_t track, int32_t x, int32_t y) {
+            if (held_.load(std::memory_order_relaxed)) {
+              signal();
+            }
+            cb(track, x, y);
+          };
+        }
       };
       drag(sinks.on_relative_mouse);
       drag(sinks.on_absolute_mouse);
       if (sinks.on_mouse_button) {
-        sinks.on_mouse_button=[this,cb=std::move(sinks.on_mouse_button)](uint8_t track,int button,bool up) {
-          if (button>=1 && button<=5) {
-            unsigned bit=1U<<button;
-            if (up) held_.fetch_and(~bit,std::memory_order_relaxed);
-            else held_.fetch_or(bit,std::memory_order_relaxed);
+        sinks.on_mouse_button = [this, cb = std::move(sinks.on_mouse_button)](uint8_t track, int button, bool up) {
+          if (button >= 1 && button <= 5) {
+            unsigned bit = 1U << button;
+            if (up) {
+              held_.fetch_and(~bit, std::memory_order_relaxed);
+            } else {
+              held_.fetch_or(bit, std::memory_order_relaxed);
+            }
           }
-          cb(track,button,up);
+          cb(track, button, up);
         };
       }
       if (sinks.on_touch_frame) {
-        sinks.on_touch_frame=[this,cb=std::move(sinks.on_touch_frame),previous=uint64_t{},
-                              finger=uint32_t{},x=0.f,y=0.f](const quic::TouchFramePacket &packet) mutable {
+        sinks.on_touch_frame = [this, cb = std::move(sinks.on_touch_frame), previous = uint64_t {}, finger = uint32_t {}, x = 0.f, y = 0.f](const quic::TouchFramePacket &packet) mutable {
           // Use the interval between input samples, never the arrival interval
           // of a network batch. Only the pump thread owns the previous point.
           const auto ts = packet.info.client_ts_us;
@@ -121,8 +143,8 @@ namespace vibe::host_daemon {
           } else {
             previous = 0;
           }
-          for(const auto &point:packet.contacts) {
-            if(point.phase==VSP_TOUCH_PHASE_MOVE || point.phase==VSP_TOUCH_PHASE_DOWN) {
+          for (const auto &point : packet.contacts) {
+            if (point.phase == VSP_TOUCH_PHASE_MOVE || point.phase == VSP_TOUCH_PHASE_DOWN) {
               signal();
               break;
             }
@@ -131,11 +153,11 @@ namespace vibe::host_daemon {
         };
       }
       if (sinks.on_cancel_all_pointers) {
-        sinks.on_cancel_all_pointers=[this,cb=std::move(sinks.on_cancel_all_pointers)] {
+        sinks.on_cancel_all_pointers = [this, cb = std::move(sinks.on_cancel_all_pointers)] {
           clear();
           cb();
         };
       }
     }
   };
-}
+}  // namespace vibe::host_daemon

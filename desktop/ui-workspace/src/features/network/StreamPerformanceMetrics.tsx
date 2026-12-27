@@ -10,8 +10,7 @@ export function StreamPerformanceMetrics({ data }: Props) {
   const rate = data.active_fps || data.requested_fps;
   const video = (data.video_fps_x100 ?? 0) / 100;
   const patches = (data.patch_fps_x100 ?? 0) / 100;
-  const mode = data.desktop_idle ? tr('metrics.idle') : data.large_motion ? tr('metrics.motion')
-    : patches > 0 ? tr('metrics.regionUpdates') : tr('metrics.region');
+  const mode = data.desktop_idle ? tr('metrics.idle') : data.large_motion ? tr('metrics.motion') : patches > 0 ? tr('metrics.regionUpdates') : tr('metrics.region');
   const load = engine == null || engine < 0 ? tr('metrics.noSamples') : `${(engine / 10).toFixed(1)}%`;
   const info = [
     [tr('metrics.engine'), load, tr('metrics.encoder', mode)],
@@ -31,9 +30,7 @@ export function StreamPerformanceMetrics({ data }: Props) {
         ))}
       </dl>
       <p className="mt-3 border-t border-vd-border/70 pt-2 text-xs tabular-nums text-vd-muted">
-        {tr('metrics.summary',
-            data.video_frames ?? data.frames_admitted ?? 0, data.keyframes ?? 0,
-            data.budget_misses ?? 0, data.idle_skipped ?? 0, data.lan_patch_count ?? 0)}
+        {tr('metrics.summary', data.video_frames ?? data.frames_admitted ?? 0, data.keyframes ?? 0, data.budget_misses ?? 0, data.idle_skipped ?? 0, data.lan_patch_count ?? 0)}
       </p>
     </section>
   );

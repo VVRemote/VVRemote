@@ -1,4 +1,5 @@
 """Fail-closed daily identity and finalized artifact checks; never mutates GitHub."""
+
 import argparse
 import datetime as dt
 import hashlib
@@ -32,9 +33,13 @@ def validate_source(repository, branch, confirmation):
         raise ValueError("Daily publishing is limited to the designated upstream repositories")
     allowed = {"master", "main", "canary"}
     if branch not in allowed:
-        raise ValueError("Daily source must use a confirmed primary or canary branch; legacy vibe/test lanes are retired")
+        raise ValueError(
+            "Daily source must use a confirmed primary or canary branch; legacy vibe/test lanes are retired"
+        )
     if confirmation != f"{repository}:{branch}":
-        raise ValueError("Set DAILY_RELEASE_SOURCE_BRANCH and explicitly confirm repository:branch in DAILY_RELEASE_SOURCE_CONFIRMED")
+        raise ValueError(
+            "Set DAILY_RELEASE_SOURCE_BRANCH and explicitly confirm repository:branch in DAILY_RELEASE_SOURCE_CONFIRMED"
+        )
     subprocess.run(["git", "check-ref-format", f"refs/heads/{branch}"], check=True)
 
 
@@ -47,16 +52,25 @@ def previous_successful_nightly(repository, releases):
     spec = importlib.util.spec_from_file_location("nightly_notes", Path(__file__).with_name("nightly_notes.py"))
     notes = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(notes)
+
     def read_metadata(asset):
         asset_id = asset.get("id")
         if not isinstance(asset_id, int) or asset_id <= 0:
             raise ValueError("Invalid published nightly metadata asset ID")
-        return json.loads(run("gh", "api", "-H", "Accept: application/octet-stream", f"repos/{repository}/releases/assets/{asset_id}"))
+        return json.loads(
+            run("gh", "api", "-H", "Accept: application/octet-stream", f"repos/{repository}/releases/assets/{asset_id}")
+        )
+
     # A historical tag alone is not proof that this nightly was qualified.
-    candidates = [release for page in releases for release in page
-                  if any(asset.get("name") == "nightly-metadata.json" for asset in release.get("assets", []))]
-    return notes.previous_release(repository, candidates, read_metadata,
-                                  lambda tag: run("git", "rev-parse", f"refs/tags/{tag}^{{commit}}"))
+    candidates = [
+        release
+        for page in releases
+        for release in page
+        if any(asset.get("name") == "nightly-metadata.json" for asset in release.get("assets", []))
+    ]
+    return notes.previous_release(
+        repository, candidates, read_metadata, lambda tag: run("git", "rev-parse", f"refs/tags/{tag}^{{commit}}")
+    )
 
 
 def emit_outputs(info):
@@ -70,9 +84,12 @@ def validate_invocation(branch):
     event = os.environ.get("GITHUB_EVENT_NAME")
     primary = os.environ.get("DAILY_PRIMARY_BRANCH")
     ref = os.environ.get("GITHUB_REF_NAME")
-    if (event not in {"schedule", "workflow_dispatch"} or primary not in {"master", "main"}
-            or os.environ.get("GITHUB_REF_TYPE") != "branch"
-            or not re.fullmatch(r"[0-9a-f]{40}", os.environ.get("GITHUB_SHA", ""))):
+    if (
+        event not in {"schedule", "workflow_dispatch"}
+        or primary not in {"master", "main"}
+        or os.environ.get("GITHUB_REF_TYPE") != "branch"
+        or not re.fullmatch(r"[0-9a-f]{40}", os.environ.get("GITHUB_SHA", ""))
+    ):
         raise ValueError("Expected a branch-based nightly invocation with an exact workflow SHA")
     manual_canary = event == "workflow_dispatch" and ref == "canary" and branch == "canary"
     if ref != primary and not manual_canary:
@@ -98,13 +115,17 @@ def resolve():
     if previous and previous["source_commit"] == commit:
         # Each repository owns its baseline. Upstream advances cannot turn an
         # unchanged target into a build or an assertion that migration happened.
-        emit_outputs({"commit": commit, "should_build": "false", "skip_reason": f"Source unchanged since {previous['tag']}"})
+        emit_outputs(
+            {"commit": commit, "should_build": "false", "skip_reason": f"Source unchanged since {previous['tag']}"}
+        )
         return
     # Each repository builds its own changed source, independently of upstream migration.
     # GITHUB_TOKEN has no workflows:write capability. Do not select a target
     # with a different workflow tree and then discover that during publication.
     run("git", "diff", "--exit-code", os.environ["GITHUB_SHA"], commit, "--", ".github/workflows")
-    tags = run("git", "tag", "--merged", commit, "--sort=-version:refname", "--list", "[0-9]*.[0-9]*.[0-9]*").splitlines()
+    tags = run(
+        "git", "tag", "--merged", commit, "--sort=-version:refname", "--list", "[0-9]*.[0-9]*.[0-9]*"
+    ).splitlines()
     stable_tags = [tag for tag in tags if re.fullmatch(r"[0-9]+\.[0-9]+\.[0-9]+(?:-stable\.[0-9]+)?", tag)]
     if not stable_tags:
         raise ValueError("Source has no merged stable release anchor")
@@ -116,7 +137,9 @@ def resolve():
     day = dt.datetime.now(dt.timezone.utc).date()
     duplicate = published_source(commit, day, releases)
     if duplicate:
-        emit_outputs({"commit": commit, "should_build": "false", "skip_reason": f"Source already published as {duplicate}"})
+        emit_outputs(
+            {"commit": commit, "should_build": "false", "skip_reason": f"Source already published as {duplicate}"}
+        )
         return
     if previous:
         # A changed source must advance the qualified source, never rewind or
@@ -128,11 +151,14 @@ def resolve():
 
 
 def host_nightly_order(tag):
-    match = re.fullmatch(r"(?:[0-9]+\.[0-9]+\.[0-9]+-nightly\.d([0-9]{8})\.(?:r\.([1-9][0-9]{0,2})\.)?[0-9a-f]{12}|"
-                         r"(?:[0-9]+\.[0-9]+\.[0-9]+-daily\.d([0-9]{8})|daily-([0-9]{4})-([0-9]{2})-([0-9]{2}))(?:\.([1-9][0-9]{0,2}))?)", tag)
+    match = re.fullmatch(
+        r"(?:[0-9]+\.[0-9]+\.[0-9]+-nightly\.d([0-9]{8})\.(?:r\.([1-9][0-9]{0,2})\.)?[0-9a-f]{12}|"
+        r"(?:[0-9]+\.[0-9]+\.[0-9]+-daily\.d([0-9]{8})|daily-([0-9]{4})-([0-9]{2})-([0-9]{2}))(?:\.([1-9][0-9]{0,2}))?)",
+        tag,
+    )
     if not match:
         return None
-    date = match[1] or match[3] or ''.join(match.groups()[3:6])
+    date = match[1] or match[3] or "".join(match.groups()[3:6])
     dt.datetime.strptime(date, "%Y%m%d")  # Never manufacture calendar ordinals.
     return (int(date), int(bool(match[1])), int(match[2] or match[7] or 0))
 
@@ -142,8 +168,11 @@ def published_source(commit, day, releases, tag=None):
     # repeat builds. Qualification of the latest source is checked separately.
     for page in releases:
         for release in page:
-            if (release.get("draft") is not False or release.get("prerelease") is not True
-                    or not release.get("published_at")):
+            if (
+                release.get("draft") is not False
+                or release.get("prerelease") is not True
+                or not release.get("published_at")
+            ):
                 continue
             published_tag = release.get("tag_name", "")
             order = host_nightly_order(published_tag)
@@ -155,9 +184,11 @@ def published_source(commit, day, releases, tag=None):
             if order[0] > int(f"{day:%Y%m%d}"):
                 raise ValueError("Published nightly date is newer than the current UTC date")
             if tag is not None:
+
                 def core(value):
                     match = re.match(r"([0-9]+)\.([0-9]+)\.([0-9]+)-", value)
                     return tuple(map(int, match.groups())) if match else None
+
                 old_core, new_core = core(published_tag), core(tag)
                 if old_core is not None and new_core is not None and old_core != new_core:
                     if old_core > new_core:
@@ -233,63 +264,76 @@ def verify_assets(root, product, commit, tag, version):
     if info["tag"] != tag or info["version"] != version:
         raise ValueError("Release tag/version/source identity is incoherent")
     provenance = json.loads((root / "release-provenance.json").read_text(encoding="utf-8-sig"))
-    if provenance.get("schema_version") != 1 or provenance.get("release_commit") != commit or provenance.get("release_tag") != tag:
+    if (
+        provenance.get("schema_version") != 1
+        or provenance.get("release_commit") != commit
+        or provenance.get("release_tag") != tag
+    ):
         raise ValueError("Finalized artifact provenance does not match this source/tag")
     if str(provenance.get("source_build_run_id")) != os.environ["GITHUB_RUN_ID"]:
         raise ValueError("Artifacts must come from this successful daily build")
     if set(provenance.get("assets", {})) != {f"{product}Setup.exe"}:
         raise ValueError("Unexpected finalized artifact provenance assets")
     embedded = provenance.get("embedded_msi", {})
-    if (embedded.get("verified") is not True or
-            not re.fullmatch(r"[0-9a-f]{64}", embedded.get("sha256", ""))):
+    if embedded.get("verified") is not True or not re.fullmatch(r"[0-9a-f]{64}", embedded.get("sha256", "")):
         raise ValueError("Finalized setup must contain the exact qualified internal MSI")
     hashes = {p.name: hashlib.sha256(p.read_bytes()).hexdigest() for p in root.iterdir()}
     if hashes[f"{product}Setup.exe"] != provenance["assets"][f"{product}Setup.exe"]:
         raise ValueError("Finalized installer checksum mismatch")
     manifest = {
-        "schema_version": 1, "tag": tag, "version": version, "source_commit": commit,
-        "workflow_run_id": os.environ["GITHUB_RUN_ID"], "prerelease": True,
-        "signpath": False, "assets": hashes,
+        "schema_version": 1,
+        "tag": tag,
+        "version": version,
+        "source_commit": commit,
+        "workflow_run_id": os.environ["GITHUB_RUN_ID"],
+        "prerelease": True,
+        "signpath": False,
+        "assets": hashes,
     }
     (root / "daily-manifest.json").write_text(json.dumps(manifest, indent=2) + "\n", encoding="utf-8")
     hashes["daily-manifest.json"] = hashlib.sha256((root / "daily-manifest.json").read_bytes()).hexdigest()
-    (root / "SHA256SUMS").write_text("".join(f"{digest}  {name}\n" for name, digest in sorted(hashes.items())), encoding="utf-8")
+    (root / "SHA256SUMS").write_text(
+        "".join(f"{digest}  {name}\n" for name, digest in sorted(hashes.items())), encoding="utf-8"
+    )
 
 
 def include_linux(root, linux_root, product, commit, version):
     root, linux_root = Path(root), Path(linux_root)
-    packages = list(linux_root.glob(product.lower() + '-*.pkg.tar.zst'))
+    packages = list(linux_root.glob(product.lower() + "-*.pkg.tar.zst"))
     if len(packages) != 1 or any(not p.is_file() or p.is_symlink() or p.stat().st_size == 0 for p in packages):
-        raise ValueError('Expected one nonempty installable Linux package')
-    provenance = json.loads((linux_root / 'linux-provenance.json').read_text(encoding='utf-8'))
-    if (provenance.get('source_commit') != commit or provenance.get('version') != version
-            or str(provenance.get('workflow_run_id')) != os.environ['GITHUB_RUN_ID']):
-        raise ValueError('Linux provenance must match the qualified daily source/version/run')
+        raise ValueError("Expected one nonempty installable Linux package")
+    provenance = json.loads((linux_root / "linux-provenance.json").read_text(encoding="utf-8"))
+    if (
+        provenance.get("source_commit") != commit
+        or provenance.get("version") != version
+        or str(provenance.get("workflow_run_id")) != os.environ["GITHUB_RUN_ID"]
+    ):
+        raise ValueError("Linux provenance must match the qualified daily source/version/run")
     package = packages[0]
     digest = hashlib.sha256(package.read_bytes()).hexdigest()
-    if provenance.get('assets') != {package.name: digest}:
-        raise ValueError('Linux package checksum mismatch')
+    if provenance.get("assets") != {package.name: digest}:
+        raise ValueError("Linux package checksum mismatch")
     shutil.copyfile(package, root / package.name)
     # Consolidate Linux evidence into the existing manifest instead of exposing
     # an extra internal build recipe or another provenance download.
-    manifest_path = root / 'daily-manifest.json'
-    manifest = json.loads(manifest_path.read_text(encoding='utf-8'))
-    manifest['assets'][package.name] = digest
-    manifest['linux'] = provenance
-    manifest_path.write_text(json.dumps(manifest, indent=2) + '\n', encoding='utf-8')
+    manifest_path = root / "daily-manifest.json"
+    manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
+    manifest["assets"][package.name] = digest
+    manifest["linux"] = provenance
+    manifest_path.write_text(json.dumps(manifest, indent=2) + "\n", encoding="utf-8")
 
 
 def stage_public_assets(root, destination, product):
     root, destination = Path(root), Path(destination)
-    packages = list(root.glob(product.lower() + '-*.pkg.tar.zst'))
+    packages = list(root.glob(product.lower() + "-*.pkg.tar.zst"))
     if len(packages) != 1:
-        raise ValueError('Expected exactly one qualified Linux package')
-    public = {product + 'Setup.exe', packages[0].name, 'nightly-metadata.json', 'SHA256SUMS'}
-    evidence = {'daily-manifest.json', 'release-provenance.json'}
+        raise ValueError("Expected exactly one qualified Linux package")
+    public = {product + "Setup.exe", packages[0].name, "nightly-metadata.json", "SHA256SUMS"}
+    evidence = {"daily-manifest.json", "release-provenance.json"}
     if {p.name for p in root.iterdir()} != public | evidence:
-        raise ValueError('Unexpected public or qualification assets')
+        raise ValueError("Unexpected public or qualification assets")
     if any(not p.is_file() or p.is_symlink() or p.stat().st_size == 0 for p in root.iterdir()):
-        raise ValueError('Unsafe or incomplete public asset input')
+        raise ValueError("Unsafe or incomplete public asset input")
     # Qualification stays in the source directory for the CI artifact.
     destination.mkdir()
     for name in sorted(public):
@@ -308,9 +352,13 @@ if __name__ == "__main__":
         resolve()
     elif args.command == "publication":
         guard_publication(os.environ["GITHUB_REPOSITORY"], os.environ["DAILY_COMMIT"], os.environ["DAILY_TAG"])
-    elif args.command == 'verify':
-        verify_assets(args.assets, args.product, os.environ["DAILY_COMMIT"], os.environ["DAILY_TAG"], os.environ["DAILY_VERSION"])
-    elif args.command == 'public':
+    elif args.command == "verify":
+        verify_assets(
+            args.assets, args.product, os.environ["DAILY_COMMIT"], os.environ["DAILY_TAG"], os.environ["DAILY_VERSION"]
+        )
+    elif args.command == "public":
         stage_public_assets(args.assets, args.destination, args.product)
     else:
-        include_linux(args.assets, args.linux_assets, args.product, os.environ['DAILY_COMMIT'], os.environ['DAILY_VERSION'])
+        include_linux(
+            args.assets, args.linux_assets, args.product, os.environ["DAILY_COMMIT"], os.environ["DAILY_VERSION"]
+        )

@@ -3,8 +3,8 @@
 use std::io::{self, IoSliceMut};
 use std::net::SocketAddr;
 use std::pin::Pin;
-use std::sync::atomic::{AtomicI32, AtomicUsize, Ordering};
 use std::sync::Arc;
+use std::sync::atomic::{AtomicI32, AtomicUsize, Ordering};
 use std::task::{Context, Poll, Wake, Waker};
 use std::time::Instant;
 
@@ -121,7 +121,10 @@ fn test_net_r5_01_blocked_tx_family_no_false_writable_spin_and_fallback() {
         assert_eq!(err.kind(), io::ErrorKind::WouldBlock);
         assert_eq!(sock.active_blocked_tx_family(), BLOCKED_TX_IPV6);
 
-        assert!(matches!(poller.as_mut().poll_writable(&mut cx), Poll::Pending));
+        assert!(matches!(
+            poller.as_mut().poll_writable(&mut cx),
+            Poll::Pending
+        ));
         m6.store(0, Ordering::Release);
         assert!(matches!(
             poller.as_mut().poll_writable(&mut cx),
@@ -145,7 +148,10 @@ fn test_net_r5_01_blocked_tx_family_no_false_writable_spin_and_fallback() {
             io::ErrorKind::WouldBlock
         );
         assert_eq!(sock.active_blocked_tx_family(), BLOCKED_TX_IPV4);
-        assert!(matches!(poller.as_mut().poll_writable(&mut cx), Poll::Pending));
+        assert!(matches!(
+            poller.as_mut().poll_writable(&mut cx),
+            Poll::Pending
+        ));
         m4.store(2, Ordering::Release);
         assert!(matches!(
             poller.as_mut().poll_writable(&mut cx),
@@ -198,11 +204,8 @@ fn test_ltr_r5_02_bounded_64frame_dedup_and_early_soft_reset_keyframe_reanchor()
             .push_decoded_shard_ordered_at(mk_small(18, VIDEO_FLAG_KEYFRAME), &small_env, t0)
             .is_empty()
     );
-    let reanchored = reasm_early.push_decoded_shard_ordered_at(
-        mk_small(1, VIDEO_FLAG_KEYFRAME),
-        &small_env,
-        t0,
-    );
+    let reanchored =
+        reasm_early.push_decoded_shard_ordered_at(mk_small(1, VIDEO_FLAG_KEYFRAME), &small_env, t0);
     assert_eq!(reanchored.len(), 1);
     assert_eq!(reasm_early.expected_decode_frame_id(0), Some(2));
 }

@@ -113,14 +113,18 @@ pub fn find_embedded_pkzip_offset(pe_bytes: &[u8]) -> Option<usize> {
 }
 
 pub async fn query_host_audio_driver_status(host_ipc: &HostIpcClient) -> HostAudioDriverStatus {
-    let diagnostics = host_ipc.call_raw_ipc("host.get_diagnostics", json!({})).await
+    let diagnostics = host_ipc
+        .call_raw_ipc("host.get_diagnostics", json!({}))
+        .await
         .unwrap_or_default();
     audio_status_from_diagnostics(&diagnostics).await
 }
 
 /// Bootstrap already has the complete diagnostics snapshot. Do not make a
 /// second host request or enumerate audio endpoints twice.
-pub(crate) async fn audio_status_from_diagnostics(diag: &serde_json::Value) -> HostAudioDriverStatus {
+pub(crate) async fn audio_status_from_diagnostics(
+    diag: &serde_json::Value,
+) -> HostAudioDriverStatus {
     if let Some(supported) = diag.get("audio_supported_os").and_then(|v| v.as_bool()) {
         let phys = diag
             .get("audio_physical_render_count")
@@ -181,7 +185,8 @@ async fn fallback_os_audio_probe() -> HostAudioDriverStatus {
         let mut sink_name = String::new();
         if let Ok(res) = out {
             let text = String::from_utf8_lossy(&res.stdout).to_ascii_lowercase();
-            if text.contains("steamstreamingspeakers") || text.contains("steam streaming speakers") {
+            if text.contains("steamstreamingspeakers") || text.contains("steam streaming speakers")
+            {
                 sink_name = "Steam Streaming Speakers".into();
             } else if text.contains("vb-audio") || text.contains("vbvirtualaudio") {
                 sink_name = "VB-Audio Virtual Cable".into();
@@ -243,8 +248,8 @@ async fn install_valve_driver_platform(
             .unwrap_or_default();
         run_windows_valve_cdn_install(&nefcon_hint)
     })
-        .await
-        .map_err(|e| crate::ui_language::driver_stopped(&e))??;
+    .await
+    .map_err(|e| crate::ui_language::driver_stopped(&e))??;
 
     // Allow AudioEndpointBuilder to finish publishing the newly registered endpoint.
     tokio::time::sleep(std::time::Duration::from_millis(900)).await;
@@ -601,7 +606,11 @@ Write-Output 'INSTALLED_OK'
     if stderr.contains("WHQL_SIGNATURE_REJECTED") {
         return Err(crate::ui_language::driver_unsigned().into());
     }
-    let detail = stderr.lines().next().unwrap_or(crate::ui_language::unknown_error()).trim();
+    let detail = stderr
+        .lines()
+        .next()
+        .unwrap_or(crate::ui_language::unknown_error())
+        .trim();
     Err(crate::ui_language::driver_incomplete(&detail))
 }
 
@@ -629,7 +638,10 @@ mod tests {
 }
 "#;
         let (file, sha2) = parse_valve_bins_win32_manifest(sample).expect("valid Valve manifest");
-        assert_eq!(file, "bins_win32.zip.23e34a6d4b10596a44561a5100dac5585d2517da");
+        assert_eq!(
+            file,
+            "bins_win32.zip.23e34a6d4b10596a44561a5100dac5585d2517da"
+        );
         assert_eq!(
             sha2,
             "a1b2c3d4e5f60718293a4b5c6d7e8f90a1b2c3d4e5f60718293a4b5c6d7e8f90"
@@ -681,7 +693,8 @@ async fn audio_status_uses_the_host_snapshot_without_an_os_probe() {
         "audio_physical_render_count": 3,
         "audio_virtual_sink_installed": true,
         "audio_virtual_sink_name": "sample"
-    })).await;
+    }))
+    .await;
     assert_eq!(audio.physical_render_count, 3);
     assert!(audio.supported_os && audio.virtual_sink_installed);
     assert_eq!(audio.virtual_sink_name, "sample");

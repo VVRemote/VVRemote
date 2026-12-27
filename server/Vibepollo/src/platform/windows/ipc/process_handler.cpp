@@ -11,10 +11,10 @@
 #include "process_handler.h"
 
 // platform includes
+#include <sddl.h>
 #include <UserEnv.h>
 #include <windows.h>
 #include <WtsApi32.h>
-#include <sddl.h>
 
 // standard includes
 #include "src/logging.h"
@@ -206,7 +206,8 @@ bool ProcessHandler::start(
           L"O:SYG:SYD:P(A;;GA;;;SY)(A;;GA;;;BA)",
           SDDL_REVISION_1,
           &process_descriptor,
-          nullptr)) {
+          nullptr
+        )) {
       BOOST_LOG(error) << "Unable to build restricted child process security descriptor, error=" << GetLastError();
       return false;
     }
@@ -280,7 +281,8 @@ bool ProcessHandler::start(
             si,
             inherit_handles != FALSE,
             process_attributes_ptr,
-            pi_)) {
+            pi_
+          )) {
         ret = TRUE;
       } else {
         ret = CreateProcessW(

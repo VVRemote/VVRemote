@@ -23,15 +23,44 @@ fn is_virtual_or_tunnel_iface_name(name: &str) -> bool {
         return true;
     }
     const REJECT_PREFIXES: &[&str] = &[
-        "tun", "tap", "utun", "ppp", "ipsec", "gif", "stf", "wg", "tailscale", "zt",
-        "easytier", "mihomo", "clash", "sing", "awdl", "llw", "anpi", "docker", "br-",
-        "veth", "virbr", "vboxnet", "vmnet", "vmenet", "dummy", "epdg", "rmnet_ims",
+        "tun",
+        "tap",
+        "utun",
+        "ppp",
+        "ipsec",
+        "gif",
+        "stf",
+        "wg",
+        "tailscale",
+        "zt",
+        "easytier",
+        "mihomo",
+        "clash",
+        "sing",
+        "awdl",
+        "llw",
+        "anpi",
+        "docker",
+        "br-",
+        "veth",
+        "virbr",
+        "vboxnet",
+        "vmnet",
+        "vmenet",
+        "dummy",
+        "epdg",
+        "rmnet_ims",
     ];
     REJECT_PREFIXES.iter().any(|p| lower.starts_with(p))
 }
 
 pub(crate) fn is_advertisable_underlay_ipv4(ip: std::net::Ipv4Addr) -> bool {
-    if ip.is_loopback() || ip.is_unspecified() || ip.is_multicast() || ip.is_broadcast() || ip.is_link_local() {
+    if ip.is_loopback()
+        || ip.is_unspecified()
+        || ip.is_multicast()
+        || ip.is_broadcast()
+        || ip.is_link_local()
+    {
         return false;
     }
     let o = ip.octets();
@@ -526,14 +555,16 @@ async fn collect_local_ip_addrs_in_current_namespace() -> GetIpListResponse {
 
     if let Ok(v4_addr) = local_ipv4().await {
         tracing::trace!("got local ipv4: {}", v4_addr);
-        if is_advertisable_underlay_ipv4(v4_addr) && !ret.interface_ipv4s.contains(&v4_addr.into()) {
+        if is_advertisable_underlay_ipv4(v4_addr) && !ret.interface_ipv4s.contains(&v4_addr.into())
+        {
             ret.interface_ipv4s.push(v4_addr.into());
         }
     }
 
     if let Ok(v6_addr) = local_ipv6().await {
         tracing::trace!("got local ipv6: {}", v6_addr);
-        if is_advertisable_underlay_ipv6(v6_addr) && !ret.interface_ipv6s.contains(&v6_addr.into()) {
+        if is_advertisable_underlay_ipv6(v6_addr) && !ret.interface_ipv6s.contains(&v6_addr.into())
+        {
             ret.interface_ipv6s.push(v6_addr.into());
         }
     }

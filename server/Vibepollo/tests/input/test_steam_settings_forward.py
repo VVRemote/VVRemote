@@ -6,28 +6,53 @@ steam_settings events; raise_steam_settings hands them to a client that advertis
 LI_CCAP_STEAM_SETTINGS, whole and in order, as events the mailbox never coalesces.
 Set AUDIT_JSON_INCLUDE to nlohmann/json's include directory. --baseline reads HEAD.
 """
+
 import os
 from pathlib import Path
 import subprocess
 import sys
 import tempfile
-ROOT=Path(__file__).resolve().parents[2]
+
+ROOT = Path(__file__).resolve().parents[2]
+
+
 def read(name):
-    return subprocess.check_output(['git','show','HEAD:'+name],cwd=ROOT,text=True) if '--baseline' in sys.argv else (ROOT/name).read_text()
-def block(text,start):
-    pos=text.index('{',start);depth=1;end=pos+1
+    return (
+        subprocess.check_output(["git", "show", "HEAD:" + name], cwd=ROOT, text=True)
+        if "--baseline" in sys.argv
+        else (ROOT / name).read_text()
+    )
+
+
+def block(text, start):
+    pos = text.index("{", start)
+    depth = 1
+    end = pos + 1
     while depth:
-        depth+=(text[end]=='{')-(text[end]=='}');end+=1
+        depth += (text[end] == "{") - (text[end] == "}")
+        end += 1
     return text[start:end]
-s=read('src/platform/windows/vhf_gamepad.cpp')
-settings_body=block(s,s.index('  void vhf_gamepad_t::impl_t::raise_steam_settings(')).replace('vhf_gamepad_t::impl_t::','')
-haptic_start=s.index('  void vhf_gamepad_t::impl_t::raise_steam_haptic(')
-haptic_body=s[haptic_start:s.index('    const std::uint8_t sides =',haptic_start)].replace('vhf_gamepad_t::impl_t::','')+'  }\n'
-common=read('src/platform/common.h')
-types=common[common.index('  enum class gamepad_feedback_e'):common.index('  using feedback_queue_t')]
-parser=block(common,common.index('inline unsigned steam_haptic_stop_key'))
-helpers=block(common,common.index('  inline unsigned gamepad_feedback_state_key'))+'\n'+block(common,common.index('  inline bool raise_gamepad_feedback'))
-code=r"""
+
+
+s = read("src/platform/windows/vhf_gamepad.cpp")
+settings_body = block(s, s.index("  void vhf_gamepad_t::impl_t::raise_steam_settings(")).replace(
+    "vhf_gamepad_t::impl_t::", ""
+)
+haptic_start = s.index("  void vhf_gamepad_t::impl_t::raise_steam_haptic(")
+haptic_body = (
+    s[haptic_start : s.index("    const std::uint8_t sides =", haptic_start)].replace("vhf_gamepad_t::impl_t::", "")
+    + "  }\n"
+)
+common = read("src/platform/common.h")
+types = common[common.index("  enum class gamepad_feedback_e") : common.index("  using feedback_queue_t")]
+parser = block(common, common.index("inline unsigned steam_haptic_stop_key"))
+helpers = (
+    block(common, common.index("  inline unsigned gamepad_feedback_state_key"))
+    + "\n"
+    + block(common, common.index("  inline bool raise_gamepad_feedback"))
+)
+code = (
+    r"""
 #include <array>
 #include <chrono>
 #include <cstdint>
@@ -130,13 +155,22 @@ int main(){int failures=0;
  check(replaced && snapshot && *snapshot==4 && !snapshots.pop(0ms),"the existing snapshot API still coalesces its matching value");
  return failures!=0;
 }
-""".replace('@TYPES@',types).replace('@PARSER@',parser).replace('@HELPERS@',helpers).replace('@HAPTIC_BODY@',haptic_body).replace('@SETTINGS_BODY@',settings_body)
-with tempfile.TemporaryDirectory(prefix='host-settings-') as directory:
-    work=Path(directory);(work/'thread_safe_test.h').write_text(read('src/thread_safe.h'));(work/'test.cpp').write_text(code)
-    args=['g++','-std=c++20','-fsanitize=address,undefined','-g','-I'+str(ROOT/'src')]
-    if os.getenv('AUDIT_JSON_INCLUDE'):args+=['-I'+os.environ['AUDIT_JSON_INCLUDE']]
-    subprocess.run(args+[str(work/'test.cpp'),'-pthread','-o',str(work/'test')],check=True)
-    result=subprocess.run([str(work/'test')],capture_output=True,text=True)
-    print(result.stdout,end='')
-    if result.returncode:print(result.stderr[:4000],file=sys.stderr)
+""".replace("@TYPES@", types)
+    .replace("@PARSER@", parser)
+    .replace("@HELPERS@", helpers)
+    .replace("@HAPTIC_BODY@", haptic_body)
+    .replace("@SETTINGS_BODY@", settings_body)
+)
+with tempfile.TemporaryDirectory(prefix="host-settings-") as directory:
+    work = Path(directory)
+    (work / "thread_safe_test.h").write_text(read("src/thread_safe.h"))
+    (work / "test.cpp").write_text(code)
+    args = ["g++", "-std=c++20", "-fsanitize=address,undefined", "-g", "-I" + str(ROOT / "src")]
+    if os.getenv("AUDIT_JSON_INCLUDE"):
+        args += ["-I" + os.environ["AUDIT_JSON_INCLUDE"]]
+    subprocess.run(args + [str(work / "test.cpp"), "-pthread", "-o", str(work / "test")], check=True)
+    result = subprocess.run([str(work / "test")], capture_output=True, text=True)
+    print(result.stdout, end="")
+    if result.returncode:
+        print(result.stderr[:4000], file=sys.stderr)
     raise SystemExit(result.returncode)

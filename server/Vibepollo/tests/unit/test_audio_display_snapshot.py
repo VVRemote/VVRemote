@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
 """Compatibility entry point for directly compiled production context/transport tests."""
+
 import argparse
 from pathlib import Path
 from audio_component_runner import run

@@ -4,6 +4,7 @@ This extracts query_recovery_status unchanged and replaces its cached transport
 collaborators. The fixture verifies frame admission, park acknowledgement, and
 that the observer never creates or reconnects a helper session.
 """
+
 import pathlib
 import re
 import subprocess
@@ -36,7 +37,8 @@ query = function(
     "std::optional<RecoveryStatusResult> query_recovery_status(const std::uint64_t ticket",
 )
 
-program = r'''
+program = (
+    r"""
 #include <algorithm>
 #include <array>
 #include <cassert>
@@ -175,7 +177,9 @@ namespace platf::display_helper_client {
   std::optional<RecoveryStatusResult> query_recovery_status(
     std::uint64_t, std::uint64_t, bool, std::chrono::milliseconds, bool receive_only = false);
 
-''' + query + r'''
+"""
+    + query
+    + r"""
 
   std::vector<std::uint8_t> frame(std::uint64_t ticket, std::uint8_t status, std::uint64_t revision, std::uint8_t parked) {
     std::vector<std::uint8_t> result {static_cast<std::uint8_t>(MsgType::RecoveryStatusResult)};
@@ -277,7 +281,8 @@ int main() {
   test_timeout_and_disconnect_use_only_the_cached_session();
   test_event_receive_is_passive_and_never_acknowledges_parking();
 }
-'''
+"""
+)
 
 with tempfile.TemporaryDirectory(prefix="vibeshine-recovery-ipc-") as temp_dir:
     temp = pathlib.Path(temp_dir)

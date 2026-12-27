@@ -106,9 +106,7 @@ namespace platf {
     }
 
     gamepad.feedback_queue = std::move(feedback_queue);
-    status = (gp_type == Xbox360Wired)
-               ? vigem_target_x360_register_notification(client.get(), gamepad.gp.get(), x360_notify, this)
-               : vigem_target_ds4_register_notification(client.get(), gamepad.gp.get(), ds4_notify, this);
+    status = (gp_type == Xbox360Wired) ? vigem_target_x360_register_notification(client.get(), gamepad.gp.get(), x360_notify, this) : vigem_target_ds4_register_notification(client.get(), gamepad.gp.get(), ds4_notify, this);
     if (!VIGEM_SUCCESS(status)) {
       BOOST_LOG(warning) << "Couldn't register notifications for rumble support ["sv << util::hex(status).to_string_view() << ']';
     }
@@ -211,11 +209,15 @@ namespace platf {
     raw->gamepad_backend[nr] = gamepad_backend_e::none;
 
     if (backend == gamepad_backend_e::usbip) {
-      if (raw->usbip) raw->usbip->free(nr);
+      if (raw->usbip) {
+        raw->usbip->free(nr);
+      }
       return;
     }
     if (backend == gamepad_backend_e::vhf) {
-      if (raw->vhf) raw->vhf->free(nr);
+      if (raw->vhf) {
+        raw->vhf->free(nr);
+      }
       return;
     }
     if (raw->vigem) {
@@ -299,8 +301,11 @@ namespace platf {
       pointerIndex = it->second;
       if (touch.eventType == LI_TOUCH_EVENT_UP || touch.eventType == LI_TOUCH_EVENT_CANCEL) {
         gamepad.pointer_id_map.erase(it);
-        if (pointerIndex == 0) report.sCurrentTouch.bIsUpTrackingNum1 |= 0x80;
-        else report.sCurrentTouch.bIsUpTrackingNum2 |= 0x80;
+        if (pointerIndex == 0) {
+          report.sCurrentTouch.bIsUpTrackingNum1 |= 0x80;
+        } else {
+          report.sCurrentTouch.bIsUpTrackingNum2 |= 0x80;
+        }
         gamepad.available_pointers |= (1 << pointerIndex);
       } else if (touch.eventType != LI_TOUCH_EVENT_MOVE) {
         return;
@@ -343,8 +348,11 @@ namespace platf {
       return;
     }
     const auto now = std::chrono::steady_clock::now();
-    if (motion.motionType == LI_MOTION_TYPE_ACCEL) gamepad.last_accel_motion_ts = now;
-    else if (motion.motionType == LI_MOTION_TYPE_GYRO) gamepad.last_gyro_motion_ts = now;
+    if (motion.motionType == LI_MOTION_TYPE_ACCEL) {
+      gamepad.last_accel_motion_ts = now;
+    } else if (motion.motionType == LI_MOTION_TYPE_GYRO) {
+      gamepad.last_gyro_motion_ts = now;
+    }
 
     ds4_update_motion(gamepad, motion.motionType, motion.x, motion.y, motion.z);
     ds4_update_ts_and_send(raw->vigem.get(), motion.id.globalIndex);
@@ -379,8 +387,11 @@ namespace platf {
     switch (battery.state) {
       case LI_BATTERY_STATE_CHARGING:
       case LI_BATTERY_STATE_DISCHARGING:
-        if (battery.state == LI_BATTERY_STATE_CHARGING) report.bBatteryLvlSpecial |= 0x10;
-        else report.bBatteryLvlSpecial &= ~0x10;
+        if (battery.state == LI_BATTERY_STATE_CHARGING) {
+          report.bBatteryLvlSpecial |= 0x10;
+        } else {
+          report.bBatteryLvlSpecial &= ~0x10;
+        }
         if ((report.bBatteryLvlSpecial & 0xF) > 0xA) {
           report.bBatteryLvlSpecial = (report.bBatteryLvlSpecial & ~0xF) | 0x5;
         }
@@ -447,7 +458,9 @@ namespace platf {
 
     const bool any_backend = enabled || vhf_enabled || usbip_enabled;
     for (auto &[name, is_enabled, reason_disabled] : gps) {
-      if (is_enabled) continue;
+      if (is_enabled) {
+        continue;
+      }
       if (any_backend) {
         BOOST_LOG(debug) << "Gamepad " << name << " is unavailable (" << reason_disabled << ')';
       } else {

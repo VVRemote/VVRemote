@@ -3,6 +3,7 @@
 
 Adapted from funkyotc's Nonary/Vibepollo PR601 (38525645ef25).
 """
+
 import contextlib
 import hashlib
 import http.server
@@ -108,9 +109,12 @@ class DesktopStandins:
         widgets.QMessageBox = MagicMock()
         widgets.QMessageBox.question.return_value = widgets.QMessageBox.StandardButton.Yes
         widgets.QMessageBox.warning.side_effect = lambda *args: desktop.warnings.append(args[-1])
-        self.modules = {"PySide6": types.ModuleType("PySide6"),
-                        "PySide6.QtCore": core, "PySide6.QtGui": gui,
-                        "PySide6.QtWidgets": widgets}
+        self.modules = {
+            "PySide6": types.ModuleType("PySide6"),
+            "PySide6.QtCore": core,
+            "PySide6.QtGui": gui,
+            "PySide6.QtWidgets": widgets,
+        }
 
     def dispatch(self):
         try:
@@ -131,10 +135,27 @@ class TrayTests(unittest.TestCase):
         directory = Path(cls.temporary.name)
         cls.cert = directory / "certificate.pem"
         cls.key = directory / "key.pem"
-        subprocess.run(["openssl", "req", "-x509", "-newkey", "rsa:2048",
-                        "-nodes", "-keyout", str(cls.key), "-out", str(cls.cert),
-                        "-days", "1", "-subj", "/CN=localhost"],
-                       stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, check=True)
+        subprocess.run(
+            [
+                "openssl",
+                "req",
+                "-x509",
+                "-newkey",
+                "rsa:2048",
+                "-nodes",
+                "-keyout",
+                str(cls.key),
+                "-out",
+                str(cls.cert),
+                "-days",
+                "1",
+                "-subj",
+                "/CN=localhost",
+            ],
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL,
+            check=True,
+        )
         cls.pin = hashlib.sha256(ssl.PEM_cert_to_DER_cert(cls.cert.read_text())).hexdigest()
 
     @classmethod
@@ -145,8 +166,11 @@ class TrayTests(unittest.TestCase):
     def server(self, status=200, payload=None):
         calls = []
         default = {
-            "status": True, "activeSessions": 1, "appRunning": True,
-            "appName": "Test game", "paused": False,
+            "status": True,
+            "activeSessions": 1,
+            "appRunning": True,
+            "appName": "Test game",
+            "paused": False,
         }
 
         class Handler(http.server.BaseHTTPRequestHandler):
@@ -158,10 +182,17 @@ class TrayTests(unittest.TestCase):
                     pass
 
             def reply(self):
-                calls.append((self.command, self.path,
-                              self.headers.get("Authorization"),
-                              self.rfile.read(int(self.headers.get("Content-Length", 0)))))
-                body = json.dumps(payload() if callable(payload) else payload if payload is not None else default).encode()
+                calls.append(
+                    (
+                        self.command,
+                        self.path,
+                        self.headers.get("Authorization"),
+                        self.rfile.read(int(self.headers.get("Content-Length", 0))),
+                    )
+                )
+                body = json.dumps(
+                    payload() if callable(payload) else payload if payload is not None else default
+                ).encode()
                 self.send_response(status)
                 if status == 302:
                     self.send_header("Location", "https://example.com/stolen")
@@ -206,24 +237,25 @@ class TrayTests(unittest.TestCase):
             session = tray.api_request(port, self.pin, "private-token", "/api/session/status")
             self.assertEqual(session["appName"], "Test game")
             tray.api_request(port, self.pin, "private-token", "/api/apps/close", "POST")
-            self.assertEqual(calls, [
-                ("GET", "/api/session/status", "Bearer private-token", b""),
-                ("POST", "/api/apps/close", "Bearer private-token", b"{}"),
-            ])
+            self.assertEqual(
+                calls,
+                [
+                    ("GET", "/api/session/status", "Bearer private-token", b""),
+                    ("POST", "/api/apps/close", "Bearer private-token", b"{}"),
+                ],
+            )
 
     def test_server_generator_alphabet_tokens_reach_pinned_tls(self):
         # Read the production generator's declared default rather than copying
         # a base64 assumption into the fixture. Exercise every character in a
         # 32-byte minted-token shape, including an interior '='.
         declaration = (ROOT / "src/crypto.h").read_text()
-        alphabet = re.search(r'rand_alphabet\([^;]+std::string_view \{"([^"\n]+)"\}',
-                             declaration).group(1)
+        alphabet = re.search(r'rand_alphabet\([^;]+std::string_view \{"([^"\n]+)"\}', declaration).group(1)
         tokens = ["A" * 15 + character + "z" * 16 for character in alphabet]
         with self.server() as (port, calls):
             for token in tokens:
                 with self.subTest(character=token[15]):
-                    self.assertTrue(tray.api_request(port, self.pin, token,
-                                                    "/api/session/status")["status"])
+                    self.assertTrue(tray.api_request(port, self.pin, token, "/api/session/status")["status"])
             self.assertEqual([call[2] for call in calls], ["Bearer " + token for token in tokens])
         with self.server() as (port, calls):
             token = "!%&()=" * 5 + "=-"
@@ -262,36 +294,45 @@ class TrayTests(unittest.TestCase):
 
     def test_service_control_preserves_controller_cleanup_authority(self):
         for action in ("start", "restart", "stop"):
-            self.assertEqual(tray.service_command(action),
-                             ["/usr/bin/systemctl", action, tray.CONTROLLER])
+            self.assertEqual(tray.service_command(action), ["/usr/bin/systemctl", action, tray.CONTROLLER])
         with self.assertRaises(ValueError):
             tray.service_command("enable")
-        with patch.object(tray.subprocess, "run", return_value=
-                          subprocess.CompletedProcess([], 1, "", "Access denied")):
+        with patch.object(tray.subprocess, "run", return_value=subprocess.CompletedProcess([], 1, "", "Access denied")):
             with self.assertRaisesRegex(tray.ApiError, "Access denied"):
                 tray.run_service_action("stop")
 
     def test_system_service_state_is_parsed_by_id(self):
-        output = (f"ActiveState=inactive\nId={tray.HOST}\nSubState=dead\n\n"
-                  f"SubState=running\nId={tray.CONTROLLER}\nActiveState=active\n")
-        with patch.object(tray.subprocess, "run", return_value=
-                          subprocess.CompletedProcess([], 0, output, "")):
+        output = (
+            f"ActiveState=inactive\nId={tray.HOST}\nSubState=dead\n\n"
+            f"SubState=running\nId={tray.CONTROLLER}\nActiveState=active\n"
+        )
+        with patch.object(tray.subprocess, "run", return_value=subprocess.CompletedProcess([], 0, output, "")):
             self.assertEqual(tray.read_services(), {tray.HOST: "inactive", tray.CONTROLLER: "active"})
 
     def test_latest_release_selection_excludes_drafts_and_separates_channels(self):
         def release(tag, date, **fields):
             return {"tag_name": tag, "published_at": date, **fields}
+
         stable = release("v2.0.0", "2026-10-10T00:00:00Z")
         nightly = release("v2.1.0-nightly.1", "2026-10-12T00:00:00Z", prerelease=True)
-        self.assertEqual(tray.select_releases([
-            release("draft", "2026-10-13T00:00:00Z", draft=True),
-            nightly, release("old", "2026-10-01T00:00:00Z"), stable, {"invalid": True},
-        ]), [stable, nightly])
+        self.assertEqual(
+            tray.select_releases(
+                [
+                    release("draft", "2026-10-13T00:00:00Z", draft=True),
+                    nightly,
+                    release("old", "2026-10-01T00:00:00Z"),
+                    stable,
+                    {"invalid": True},
+                ]
+            ),
+            [stable, nightly],
+        )
         self.assertEqual(tray.select_releases([]), [])
         with self.assertRaises(tray.ApiError):
             tray.select_releases({"message": "rate limited"})
-        self.assertEqual(tray.release_url("tag/with space"),
-                         "https://github.com/Nonary/Vibepollo/releases/tag/tag%2Fwith%20space")
+        self.assertEqual(
+            tray.release_url("tag/with space"), "https://github.com/Nonary/Vibepollo/releases/tag/tag%2Fwith%20space"
+        )
 
     def test_update_metadata_request_does_not_carry_local_credentials(self):
         response = unittest.mock.MagicMock()
@@ -306,15 +347,21 @@ class TrayTests(unittest.TestCase):
 
     def test_stream_paused_ready_stopped_and_auth_failure_states(self):
         active = {tray.HOST: "active", tray.CONTROLLER: "active"}
-        self.assertEqual(tray.presentation(active, {"activeSessions": 1, "appName": "Game"})[:2],
-                         ("Streaming: Game", "io.github.Nonary.vibepollo-playing"))
-        self.assertEqual(tray.presentation(active, {"appRunning": True, "appName": "Game"})[:2],
-                         ("Paused: Game", "io.github.Nonary.vibepollo-pausing"))
+        self.assertEqual(
+            tray.presentation(active, {"activeSessions": 1, "appName": "Game"})[:2],
+            ("Streaming: Game", "io.github.Nonary.vibepollo-playing"),
+        )
+        self.assertEqual(
+            tray.presentation(active, {"appRunning": True, "appName": "Game"})[:2],
+            ("Paused: Game", "io.github.Nonary.vibepollo-pausing"),
+        )
         self.assertEqual(tray.presentation(active, {})[0], "Ready")
         self.assertEqual(tray.presentation(active, error="Denied")[2], "#f5b041")
         self.assertEqual(tray.presentation({tray.HOST: "inactive", tray.CONTROLLER: "inactive"})[0], "Stopped")
         self.assertEqual(tray.presentation({tray.HOST: "failed", tray.CONTROLLER: "active"})[0], "Failed")
-        self.assertEqual(tray.presentation({tray.HOST: "inactive", tray.CONTROLLER: "active"})[0], "Starting / unavailable")
+        self.assertEqual(
+            tray.presentation({tray.HOST: "inactive", tray.CONTROLLER: "active"})[0], "Starting / unavailable"
+        )
 
     def test_token_storage_and_forget_are_private_and_atomic(self):
         with tempfile.TemporaryDirectory() as directory:
@@ -336,9 +383,11 @@ class TrayTests(unittest.TestCase):
         with self.server(payload=lambda: current) as (port, calls):
             with patch.object(tray, "read_services", return_value=services):
                 settings = {"token": "private-token", "fingerprint": self.pin}
+
                 def label():
                     observed, session, error = tray.poll_status(port, settings)
                     return tray.presentation(observed, session, error)[0]
+
                 self.assertEqual(label(), "Ready")
                 current.update(activeSessions=1, appRunning=True, appName="Game")
                 self.assertEqual(label(), "Streaming: Game")
@@ -365,10 +414,12 @@ class TrayTests(unittest.TestCase):
         delivered = queue.Queue()
         requests = tray.BackgroundRequests(lambda *result: delivered.put(result))
         started, finish = threading.Event(), threading.Event()
+
         def slow_poll():
             started.set()
             self.assertTrue(finish.wait(5))
             return {"appName": "Old credential result"}
+
         self.assertTrue(requests.submit("poll", slow_poll))
         self.assertTrue(started.wait(5))
         self.assertFalse(requests.submit("poll", lambda: self.fail("duplicate IPC")))
@@ -383,8 +434,10 @@ class TrayTests(unittest.TestCase):
         self.assertTrue(requests.submit("poll", lambda: "current"))
         kind, envelope, error = delivered.get(timeout=5)
         self.assertEqual(requests.finish(kind, envelope), (True, "current"))
+
         def failed_poll():
             raise OSError("old error")
+
         self.assertTrue(requests.submit("poll", failed_poll))
         kind, envelope, error = delivered.get(timeout=5)
         requests.advance()
@@ -410,8 +463,9 @@ class TrayTests(unittest.TestCase):
                             if not service_release.wait(5):
                                 raise TimeoutError("fixture did not release service action")
                             current_services[0] = active if action_error else inactive
-                            return subprocess.CompletedProcess(command, int(action_error), "",
-                                                               "Action denied" if action_error else "")
+                            return subprocess.CompletedProcess(
+                                command, int(action_error), "", "Action denied" if action_error else ""
+                            )
                         self.assertEqual(command[:2], ["/usr/bin/systemctl", "show"])
                         snapshot = dict(current_services[0])
                         if hold_poll[0]:
@@ -421,8 +475,9 @@ class TrayTests(unittest.TestCase):
                                 raise TimeoutError("fixture did not release held poll")
                             if poll_error:
                                 raise OSError("stale service query error")
-                        output = "\n\n".join(f"Id={unit}\nActiveState={state}\nSubState=running"
-                                              for unit, state in snapshot.items())
+                        output = "\n\n".join(
+                            f"Id={unit}\nActiveState={state}\nSubState=running" for unit, state in snapshot.items()
+                        )
                         return subprocess.CompletedProcess(command, 0, output, "")
 
                     def scenario():
@@ -454,13 +509,16 @@ class TrayTests(unittest.TestCase):
 
                     desktop = DesktopStandins(scenario)
                     try:
-                        with patch.dict(tray.sys.modules, desktop.modules), \
-                                patch.dict(os.environ, {"DBUS_SESSION_BUS_ADDRESS": "fixture",
-                                                        "WAYLAND_DISPLAY": "fixture"}), \
-                                patch.object(tray.os, "getuid", return_value=1000), \
-                                patch.object(tray.os, "geteuid", return_value=1000), \
-                                patch.object(tray, "Settings") as settings, \
-                                patch.object(tray.subprocess, "run", side_effect=systemctl):
+                        with (
+                            patch.dict(tray.sys.modules, desktop.modules),
+                            patch.dict(
+                                os.environ, {"DBUS_SESSION_BUS_ADDRESS": "fixture", "WAYLAND_DISPLAY": "fixture"}
+                            ),
+                            patch.object(tray.os, "getuid", return_value=1000),
+                            patch.object(tray.os, "geteuid", return_value=1000),
+                            patch.object(tray, "Settings") as settings,
+                            patch.object(tray.subprocess, "run", side_effect=systemctl),
+                        ):
                             settings.return_value.load.return_value = {}
                             self.assertEqual(tray.main(["--no-notifications"]), 0)
                     finally:
@@ -494,8 +552,9 @@ class TrayTests(unittest.TestCase):
                             if not service_release.wait(5):
                                 raise TimeoutError("fixture did not release service action")
                             current_services[0] = active if action_error else inactive
-                            return subprocess.CompletedProcess(command, int(action_error), "",
-                                                               "Action denied" if action_error else "")
+                            return subprocess.CompletedProcess(
+                                command, int(action_error), "", "Action denied" if action_error else ""
+                            )
                         self.assertEqual(command[:2], ["/usr/bin/systemctl", "show"])
                         queries.append(command)
                         snapshot = dict(current_services[0])
@@ -506,8 +565,9 @@ class TrayTests(unittest.TestCase):
                                 raise TimeoutError("fixture did not release held poll")
                             if poll_error:
                                 raise OSError("stale service query error")
-                        output = "\n\n".join(f"Id={unit}\nActiveState={state}\nSubState=running"
-                                              for unit, state in snapshot.items())
+                        output = "\n\n".join(
+                            f"Id={unit}\nActiveState={state}\nSubState=running" for unit, state in snapshot.items()
+                        )
                         return subprocess.CompletedProcess(command, 0, output, "")
 
                     def scenario():
@@ -534,8 +594,7 @@ class TrayTests(unittest.TestCase):
                             self.assertEqual(len(workers), 3, "pending action admitted status IPC")
                             self.assertEqual(len(queries), 2)
                             self.assertEqual(desktop.labels, initial)
-                            for name in ("Start Vibepollo", "Restart", "Quit Vibepollo",
-                                         "No application running"):
+                            for name in ("Start Vibepollo", "Restart", "Quit Vibepollo", "No application running"):
                                 self.assertFalse(desktop.actions[name].enabled)
                         service_release.set()
                         desktop.dispatch()  # Success or denial requests exactly one refresh.
@@ -563,14 +622,17 @@ class TrayTests(unittest.TestCase):
 
                     desktop = DesktopStandins(scenario)
                     try:
-                        with patch.dict(tray.sys.modules, desktop.modules), \
-                                patch.dict(os.environ, {"DBUS_SESSION_BUS_ADDRESS": "fixture",
-                                                        "WAYLAND_DISPLAY": "fixture"}), \
-                                patch.object(tray.os, "getuid", return_value=1000), \
-                                patch.object(tray.os, "geteuid", return_value=1000), \
-                                patch.object(tray, "Settings") as settings, \
-                                patch.object(tray.threading, "Thread", side_effect=launch_worker), \
-                                patch.object(tray.subprocess, "run", side_effect=systemctl):
+                        with (
+                            patch.dict(tray.sys.modules, desktop.modules),
+                            patch.dict(
+                                os.environ, {"DBUS_SESSION_BUS_ADDRESS": "fixture", "WAYLAND_DISPLAY": "fixture"}
+                            ),
+                            patch.object(tray.os, "getuid", return_value=1000),
+                            patch.object(tray.os, "geteuid", return_value=1000),
+                            patch.object(tray, "Settings") as settings,
+                            patch.object(tray.threading, "Thread", side_effect=launch_worker),
+                            patch.object(tray.subprocess, "run", side_effect=systemctl),
+                        ):
                             settings.return_value.load.return_value = {}
                             self.assertEqual(tray.main(["--no-notifications"]), 0)
                     finally:
@@ -585,15 +647,18 @@ class TrayTests(unittest.TestCase):
             delivered = queue.Queue()
             requests = tray.BackgroundRequests(lambda *result: delivered.put(result))
             service_release, poll_release = threading.Event(), threading.Event()
+
             def action():
                 if not service_release.wait(5):
                     raise TimeoutError("fixture did not release action")
+
             def poll():
                 if not poll_release.wait(5):
                     raise TimeoutError("fixture did not release poll")
                 if failed:
                     raise OSError("old error")
                 return "old state"
+
             try:
                 self.assertTrue(requests.submit("poll", poll))
                 self.assertTrue(requests.submit("service", action))
@@ -680,9 +745,22 @@ class TrayTests(unittest.TestCase):
 
     def test_unsafe_header_values_are_rejected_before_connecting(self):
         with patch.object(tray, "PinnedConnection") as connection:
-            for token in ("", "has\x00null", "token\x1binjected", "x" * 4097, [],
-                          "token\r\nInjected: value", "token\n", "token\r", "token\t",
-                          "has space", "\u00e9", "token:extra", "token\\extra", "token\x7f"):
+            for token in (
+                "",
+                "has\x00null",
+                "token\x1binjected",
+                "x" * 4097,
+                [],
+                "token\r\nInjected: value",
+                "token\n",
+                "token\r",
+                "token\t",
+                "has space",
+                "\u00e9",
+                "token:extra",
+                "token\\extra",
+                "token\x7f",
+            ):
                 with self.subTest(token=repr(token)), self.assertRaises(tray.ApiError):
                     tray.api_request(1, self.pin, token, "/api/session/status")
             connection.assert_not_called()
@@ -702,10 +780,18 @@ class TrayTests(unittest.TestCase):
 
 class TrayPackagingTests(unittest.TestCase):
     def test_arch_package_requires_the_tray_runtime(self):
-        metadata = subprocess.run(["bash", "-c",
-                                   '_use_cuda=false; source "$1"; printf "%s\\n" "${depends[@]}"',
-                                   "tray-package", str(ROOT / "packaging/linux/Arch/PKGBUILD")],
-                                  capture_output=True, text=True, check=True)
+        metadata = subprocess.run(
+            [
+                "bash",
+                "-c",
+                '_use_cuda=false; source "$1"; printf "%s\\n" "${depends[@]}"',
+                "tray-package",
+                str(ROOT / "packaging/linux/Arch/PKGBUILD"),
+            ],
+            capture_output=True,
+            text=True,
+            check=True,
+        )
         self.assertIn("pyside6", metadata.stdout.splitlines())
 
     def test_icon_stage_matches_desktop_and_tray_for_all_package_types(self):
@@ -722,17 +808,31 @@ class TrayPackagingTests(unittest.TestCase):
                 "cmake_minimum_required(VERSION 3.20)\nproject(icon_stage NONE)\n"
                 "include(GNUInstallDirs)\n"
                 'set(PROJECT_FQDN "io.github.Nonary.vibepollo")\n'
-                f'set(SUNSHINE_SOURCE_ASSETS_DIR "{ROOT}/src_assets")\n'
-                + icon_rules)
+                f'set(SUNSHINE_SOURCE_ASSETS_DIR "{ROOT}/src_assets")\n' + icon_rules
+            )
             for mode in ("native", "appimage", "flatpak"):
                 build, stage = base / ("build-" + mode), base / ("stage-" + mode)
-                subprocess.run(["cmake", "-S", str(project), "-B", str(build),
-                                "-DCMAKE_INSTALL_PREFIX=/usr", "-DSUNSHINE_TRAY=1",
-                                f"-DSUNSHINE_BUILD_APPIMAGE={'ON' if mode == 'appimage' else 'OFF'}",
-                                f"-DSUNSHINE_BUILD_FLATPAK={'ON' if mode == 'flatpak' else 'OFF'}"],
-                               check=True, capture_output=True)
-                subprocess.run(["cmake", "--install", str(build)], check=True,
-                               env={**os.environ, "DESTDIR": str(stage)}, capture_output=True)
+                subprocess.run(
+                    [
+                        "cmake",
+                        "-S",
+                        str(project),
+                        "-B",
+                        str(build),
+                        "-DCMAKE_INSTALL_PREFIX=/usr",
+                        "-DSUNSHINE_TRAY=1",
+                        f"-DSUNSHINE_BUILD_APPIMAGE={'ON' if mode == 'appimage' else 'OFF'}",
+                        f"-DSUNSHINE_BUILD_FLATPAK={'ON' if mode == 'flatpak' else 'OFF'}",
+                    ],
+                    check=True,
+                    capture_output=True,
+                )
+                subprocess.run(
+                    ["cmake", "--install", str(build)],
+                    check=True,
+                    env={**os.environ, "DESTDIR": str(stage)},
+                    capture_output=True,
+                )
                 icons = stage / "usr/share/icons/hicolor/scalable"
                 self.assertTrue((icons / "apps" / f"{tray.ICON_PREFIX}.svg").is_file())
                 for state in ("tray", "playing", "pausing", "locked"):
@@ -748,18 +848,38 @@ class TrayPackagingTests(unittest.TestCase):
                 "cmake_minimum_required(VERSION 3.20)\nproject(tray_stage C)\n"
                 "include(GNUInstallDirs)\n"
                 'set(PROJECT_FQDN "io.github.Nonary.vibepollo")\n'
-                f'include("{ROOT}/cmake/packaging/linux_desktop_tray.cmake")\n')
-            for options, installed in (([], True), (["-DSUNSHINE_TRAY=0"], False),
-                                       (["-DSUNSHINE_BUILD_APPIMAGE=ON"], False),
-                                       (["-DSUNSHINE_BUILD_FLATPAK=ON"], False),
-                                       (["-DSUNSHINE_BUILD_STEAMOS=ON"], False)):
+                f'include("{ROOT}/cmake/packaging/linux_desktop_tray.cmake")\n'
+            )
+            for options, installed in (
+                ([], True),
+                (["-DSUNSHINE_TRAY=0"], False),
+                (["-DSUNSHINE_BUILD_APPIMAGE=ON"], False),
+                (["-DSUNSHINE_BUILD_FLATPAK=ON"], False),
+                (["-DSUNSHINE_BUILD_STEAMOS=ON"], False),
+            ):
                 index = len(list(base.glob("build*")))
                 build, stage = base / f"build{index}", base / f"stage{index}"
-                subprocess.run(["cmake", "-S", str(project), "-B", str(build),
-                                "-DCMAKE_INSTALL_PREFIX=/usr", "-DCMAKE_INSTALL_SYSCONFDIR=/etc",
-                                "-DSUNSHINE_TRAY=1", *options], check=True, capture_output=True)
-                subprocess.run(["cmake", "--install", str(build)], check=True,
-                               env={**os.environ, "DESTDIR": str(stage)}, capture_output=True)
+                subprocess.run(
+                    [
+                        "cmake",
+                        "-S",
+                        str(project),
+                        "-B",
+                        str(build),
+                        "-DCMAKE_INSTALL_PREFIX=/usr",
+                        "-DCMAKE_INSTALL_SYSCONFDIR=/etc",
+                        "-DSUNSHINE_TRAY=1",
+                        *options,
+                    ],
+                    check=True,
+                    capture_output=True,
+                )
+                subprocess.run(
+                    ["cmake", "--install", str(build)],
+                    check=True,
+                    env={**os.environ, "DESTDIR": str(stage)},
+                    capture_output=True,
+                )
                 if not installed:
                     self.assertFalse(stage.exists())
                     continue

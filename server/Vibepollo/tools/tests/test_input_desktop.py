@@ -3,24 +3,40 @@
 
 This validates retry bounds and handle ownership, not physical monitor focus.
 """
-import os, subprocess, sys, tempfile
+
+import os
+import subprocess
+import sys
+import tempfile
 from pathlib import Path
-root=Path(sys.argv[1]) if len(sys.argv)>1 else Path(__file__).resolve().parents[2]
-source=(root/'src/platform/windows/input.cpp').read_text()
-misc=(root/'src/platform/windows/misc.cpp').read_text()
+
+root = Path(sys.argv[1]) if len(sys.argv) > 1 else Path(__file__).resolve().parents[2]
+source = (root / "src/platform/windows/input.cpp").read_text()
+misc = (root / "src/platform/windows/misc.cpp").read_text()
+
+
 def function(text, signature):
- start=text.index(signature); brace=text.index('{',start); depth=1; end=brace+1
- while depth:
-  depth += (text[end]=='{')-(text[end]=='}'); end+=1
- return text[start:end]
-sync=function(misc, '  HDESK syncThreadDesktop()' if '  HDESK syncThreadDesktop()' in misc else '  bool syncThreadDesktop()')
-if '  class input_desktop_binding_t' in misc:
- start=misc.index('  class input_desktop_binding_t'); end=misc.index('  bool syncThreadDesktop()',start)
- sync=misc[start:end]+sync
-cache='thread_local HDESK _lastKnownInputDesktop = nullptr;' if '_lastKnownInputDesktop' in source else ''
-send=function(source,'  void send_input(INPUT &i)')
-pointer=function(source,'  bool inject_synthetic_pointer_input(')
-fakes=r'''
+    start = text.index(signature)
+    brace = text.index("{", start)
+    depth = 1
+    end = brace + 1
+    while depth:
+        depth += (text[end] == "{") - (text[end] == "}")
+        end += 1
+    return text[start:end]
+
+
+sync = function(
+    misc, "  HDESK syncThreadDesktop()" if "  HDESK syncThreadDesktop()" in misc else "  bool syncThreadDesktop()"
+)
+if "  class input_desktop_binding_t" in misc:
+    start = misc.index("  class input_desktop_binding_t")
+    end = misc.index("  bool syncThreadDesktop()", start)
+    sync = misc[start:end] + sync
+cache = "thread_local HDESK _lastKnownInputDesktop = nullptr;" if "_lastKnownInputDesktop" in source else ""
+send = function(source, "  void send_input(INPUT &i)")
+pointer = function(source, "  bool inject_synthetic_pointer_input(")
+fakes = r"""
 #include <cassert>
 #include <cstdint>
 #include <iostream>
@@ -79,8 +95,8 @@ bool inject(HSYNTHETICPOINTERDEVICE,const POINTER_TYPE_INFO*,UINT32) {
  return !(fail_forever || injections==1);
 }
 struct input_raw_t { decltype(&inject) fnInjectSyntheticPointerInput=inject; };
-'''
-main=r'''
+"""
+main = r"""
 int main(int argc,char**argv) {
  std::string mode=argv[1];
  INPUT i; POINTER_TYPE_INFO p; input_raw_t raw;
@@ -107,15 +123,42 @@ int main(int argc,char**argv) {
   std::cout<<mode<<" PASS attempts="<<sends+injections<<" open="<<opens<<" retained="<<open_handles.size()<<" failed_close="<<close_failures<<'\n';
  } catch(const std::exception&e) { std::cerr<<mode<<" FAIL: "<<e.what()<<'\n'; return 1; }
 }
-'''
+"""
 # Each replay is isolated so desktop ownership and retry state do not leak
 # between scenarios. Win32 fakes enforce the documented CloseDesktop lifetime.
-with tempfile.TemporaryDirectory(prefix='415-desktop-') as tmp:
- cpp=Path(tmp)/'replay.cpp'; exe=Path(tmp)/'replay'
- cpp.write_text(fakes+'\nnamespace platf {\n'+cache+'\n'+sync+'\n'+send+'\n'+pointer+'\n}\n'+main)
- subprocess.run([sys.argv[2] if len(sys.argv)>2 else os.environ.get('CXX','c++'),'-std=c++23','-O2','-pthread',str(cpp),'-o',str(exe)],check=True)
- results=[]
- for scenario in ['persistent-send','persistent-pointer','failed-attachment','desktop-ownership','same-desktop','failed-attachment-send','failed-attachment-pointer','thread-exit','transient-send','transient-pointer','failed-open']:
-  result=subprocess.run([str(exe),scenario],capture_output=True,text=True,timeout=5)
-  print((result.stdout+result.stderr).strip()); results.append(result.returncode)
- sys.exit(any(results))
+with tempfile.TemporaryDirectory(prefix="415-desktop-") as tmp:
+    cpp = Path(tmp) / "replay.cpp"
+    exe = Path(tmp) / "replay"
+    cpp.write_text(
+        fakes + "\nnamespace platf {\n" + cache + "\n" + sync + "\n" + send + "\n" + pointer + "\n}\n" + main
+    )
+    subprocess.run(
+        [
+            sys.argv[2] if len(sys.argv) > 2 else os.environ.get("CXX", "c++"),
+            "-std=c++23",
+            "-O2",
+            "-pthread",
+            str(cpp),
+            "-o",
+            str(exe),
+        ],
+        check=True,
+    )
+    results = []
+    for scenario in [
+        "persistent-send",
+        "persistent-pointer",
+        "failed-attachment",
+        "desktop-ownership",
+        "same-desktop",
+        "failed-attachment-send",
+        "failed-attachment-pointer",
+        "thread-exit",
+        "transient-send",
+        "transient-pointer",
+        "failed-open",
+    ]:
+        result = subprocess.run([str(exe), scenario], capture_output=True, text=True, timeout=5)
+        print((result.stdout + result.stderr).strip())
+        results.append(result.returncode)
+    sys.exit(any(results))

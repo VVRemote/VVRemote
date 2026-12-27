@@ -4,44 +4,60 @@
  */
 #pragma once
 
-#include <chrono>
 #include <cerrno>
+#include <chrono>
 #include <cstdlib>
+#include <fcntl.h>
 #include <filesystem>
 #include <fstream>
 #include <string>
 #include <string_view>
-#include <system_error>
-#include <utility>
-
-#include <fcntl.h>
 #include <sys/stat.h>
+#include <system_error>
 #include <unistd.h>
+#include <utility>
 
 namespace platf::mangohud {
 
   class owned_fd final {
   public:
     owned_fd() = default;
-    explicit owned_fd(int value): value_ {value} {}
+
+    explicit owned_fd(int value):
+        value_ {value} {}
+
     owned_fd(const owned_fd &) = delete;
     owned_fd &operator=(const owned_fd &) = delete;
-    owned_fd(owned_fd &&other) noexcept: value_ {other.value_} {
+
+    owned_fd(owned_fd &&other) noexcept:
+        value_ {other.value_} {
       other.value_ = -1;
     }
+
     owned_fd &operator=(owned_fd &&other) noexcept {
       if (this != &other) {
-        if (value_ >= 0) close(value_);
+        if (value_ >= 0) {
+          close(value_);
+        }
         value_ = other.value_;
         other.value_ = -1;
       }
       return *this;
     }
+
     ~owned_fd() {
-      if (value_ >= 0) close(value_);
+      if (value_ >= 0) {
+        close(value_);
+      }
     }
-    [[nodiscard]] int get() const { return value_; }
-    [[nodiscard]] explicit operator bool() const { return value_ >= 0; }
+
+    [[nodiscard]] int get() const {
+      return value_;
+    }
+
+    [[nodiscard]] explicit operator bool() const {
+      return value_ >= 0;
+    }
 
   private:
     int value_;
@@ -127,13 +143,19 @@ namespace platf::mangohud {
       return std::pair<owned_fd, owned_fd> {};
     }
     auto vibepollo_fd = open_private_directory_at(
-      runtime_fd.get(), "vibepollo", owner, create
+      runtime_fd.get(),
+      "vibepollo",
+      owner,
+      create
     );
     if (!vibepollo_fd) {
       return std::pair<owned_fd, owned_fd> {};
     }
     auto state_fd = open_private_directory_at(
-      vibepollo_fd.get(), "mangohud", owner, create
+      vibepollo_fd.get(),
+      "mangohud",
+      owner,
+      create
     );
     if (!state_fd) {
       return std::pair<owned_fd, owned_fd> {};
@@ -151,8 +173,9 @@ namespace platf::mangohud {
   ) {
     const bool standard_preset = preset == "1" || preset == "2" || preset == "3" || preset == "4";
     const auto expires = std::chrono::duration_cast<std::chrono::seconds>(
-      expires_at.time_since_epoch()
-    ).count();
+                           expires_at.time_since_epoch()
+    )
+                           .count();
     return "version=2\nprovider=" + std::string(provider) +
            "\nlimit=" + std::string(limit) +
            "\npreset=" + (standard_preset ? std::string(preset) : "custom") +
@@ -279,7 +302,9 @@ namespace platf::mangohud {
     std::size_t written = 0;
     while (written < contents.size()) {
       const auto result = write(
-        temporary.get(), contents.data() + written, contents.size() - written
+        temporary.get(),
+        contents.data() + written,
+        contents.size() - written
       );
       if (result > 0) {
         written += static_cast<std::size_t>(result);
@@ -295,8 +320,7 @@ namespace platf::mangohud {
         fstat(temporary.get(), &attributes) != 0 ||
         !S_ISREG(attributes.st_mode) || attributes.st_uid != getuid() ||
         (attributes.st_mode & 0777) != 0600 || fsync(temporary.get()) != 0 ||
-        renameat(state_fd.get(), temporary_name.c_str(),
-                 state_fd.get(), final_name.c_str()) != 0) {
+        renameat(state_fd.get(), temporary_name.c_str(), state_fd.get(), final_name.c_str()) != 0) {
       (void) unlinkat(state_fd.get(), temporary_name.c_str(), 0);
       return {};
     }

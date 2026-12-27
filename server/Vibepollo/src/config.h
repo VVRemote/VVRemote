@@ -546,8 +546,10 @@ namespace config {
   extern rtss_t rtss;
   extern lossless_scaling_t lossless_scaling;
   extern sunshine_t sunshine;
-}
+}  // namespace config
+
 #include "config_easytier.h"
+
 namespace config {
 
   // Only the last completed apply_config publishes this lock-free snapshot.

@@ -1,11 +1,5 @@
 import { tr } from '@/i18n';
-import {
-  DEFAULT_EASYTIER_BOOTSTRAP_PEER,
-  DEFAULT_EASYTIER_LISTENER_PORT,
-  DEFAULT_VDD_DISCONNECT_GRACE_SEC,
-  DEFAULT_VSP_QUIC_PORT,
-  VSP_PERM_ALL_DEFAULT,
-} from '@/generated/vspConstants';
+import { DEFAULT_EASYTIER_BOOTSTRAP_PEER, DEFAULT_EASYTIER_LISTENER_PORT, DEFAULT_VDD_DISCONNECT_GRACE_SEC, DEFAULT_VSP_QUIC_PORT, VSP_PERM_ALL_DEFAULT } from '@/generated/vspConstants';
 import type { WorkbenchBootstrapPayload } from '@/lib/tauriBridge';
 
 export const LOCAL_MOCK_HOST_FP = '7f4e9c12a8b03561d4e72890ab12cd34ef560123456789abcdef0123456789ab';

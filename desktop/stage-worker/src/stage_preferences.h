@@ -2,9 +2,10 @@
 
 #include "stage_appearance.h"
 #include "stage_route_profile.h"
+
 #include <cstdint>
-#include <string>
 #include <nlohmann/json.hpp>
+#include <string>
 
 namespace vibe::stage {
   struct StagePreferences {
@@ -40,20 +41,30 @@ namespace vibe::stage {
     int virtual_scale = 0;
 
     [[nodiscard]] uint32_t audio_output_code() const noexcept {
-      if (audio_output == "host") return 1U;
-      if (audio_output == "both") return 2U;
+      if (audio_output == "host") {
+        return 1U;
+      }
+      if (audio_output == "both") {
+        return 2U;
+      }
       return 0U;
     }
 
     static const char *audio_output_name(uint32_t code) noexcept {
-      if (code == 1U) return "host";
-      if (code == 2U) return "both";
+      if (code == 1U) {
+        return "host";
+      }
+      if (code == 2U) {
+        return "both";
+      }
       return "controller";
     }
 
     static StagePreferences parse(const nlohmann::json &j) {
       StagePreferences p;
-      if (!j.is_object()) return p;
+      if (!j.is_object()) {
+        return p;
+      }
       p.resolution = j.value("resolution", "");
       p.lan_fps = j.value("fps", 60);
       p.lan_bitrate_kbps = std::clamp(j.value("bitrateKbps", 80000), 1500, 250000);
@@ -97,8 +108,7 @@ namespace vibe::stage {
     }
 
     [[nodiscard]] int raw_bitrate_for_tier(int tier) const noexcept {
-      return tier == kRouteTierRelay ? relay_bitrate_kbps
-        : (tier == kRouteTierP2p ? p2p_bitrate_kbps : lan_bitrate_kbps);
+      return tier == kRouteTierRelay ? relay_bitrate_kbps : (tier == kRouteTierP2p ? p2p_bitrate_kbps : lan_bitrate_kbps);
     }
 
     [[nodiscard]] const std::string &effective_resolution_for_tier(int tier) const noexcept {
@@ -117,42 +127,56 @@ namespace vibe::stage {
     }
 
     void resolve_post_connect_mode(
-      int route_cost, uint64_t host_mode, uint32_t mon_w, uint32_t mon_h,
-      uint32_t &active_w, uint32_t &active_h, uint32_t &active_fps_x100
+      int route_cost,
+      uint64_t host_mode,
+      uint32_t mon_w,
+      uint32_t mon_h,
+      uint32_t &active_w,
+      uint32_t &active_h,
+      uint32_t &active_fps_x100
     ) const noexcept {
       const int tier = route_cost_to_tier(route_cost);
       const std::string &eff_res = effective_resolution_for_tier(tier);
       const int eff_fps = effective_fps_for_tier(tier);
       const uint32_t hw = (host_mode >> 32) & 65535U, hh = (host_mode >> 16) & 65535U, rate = host_mode & 65535U;
       if (eff_res == "host" && hw >= 320U && hw <= 4096U && hh >= 240U && hh <= 4096U) {
-        active_w = hw & ~1U; active_h = hh & ~1U;
+        active_w = hw & ~1U;
+        active_h = hh & ~1U;
       } else if (eff_res == "native" && mon_w >= 320U && mon_h >= 240U) {
-        active_w = mon_w & ~1U; active_h = mon_h & ~1U;
+        active_w = mon_w & ~1U;
+        active_h = mon_h & ~1U;
       } else {
         uint32_t pw = 0, ph = 0;
-        if (parse_w_x_h(eff_res, pw, ph)) { active_w = pw; active_h = ph; }
+        if (parse_w_x_h(eff_res, pw, ph)) {
+          active_w = pw;
+          active_h = ph;
+        }
       }
-      if (eff_fps == 0 && rate >= 1500U && rate <= 24000U) active_fps_x100 = rate;
-      else if (eff_fps > 0) active_fps_x100 = static_cast<uint32_t>(std::clamp(eff_fps * 100, 1500, 24000));
+      if (eff_fps == 0 && rate >= 1500U && rate <= 24000U) {
+        active_fps_x100 = rate;
+      } else if (eff_fps > 0) {
+        active_fps_x100 = static_cast<uint32_t>(std::clamp(eff_fps * 100, 1500, 24000));
+      }
     }
 
     [[nodiscard]] bool has_route_profiles() const noexcept {
-      return (!p2p_resolution.empty() && p2p_resolution != "lan") || p2p_fps >= 0 || p2p_bitrate_kbps >= 1500
-          || (!relay_resolution.empty() && relay_resolution != "lan") || relay_fps >= 0 || relay_bitrate_kbps >= 1500;
+      return (!p2p_resolution.empty() && p2p_resolution != "lan") || p2p_fps >= 0 || p2p_bitrate_kbps >= 1500 || (!relay_resolution.empty() && relay_resolution != "lan") || relay_fps >= 0 || relay_bitrate_kbps >= 1500;
     }
 
-    void resolve_launch_profile(int route, uint64_t host_mode, uint32_t mon_w, uint32_t mon_h,
-                                uint64_t plan, uint32_t &w, uint32_t &h, uint32_t &fps_x100,
-                                uint32_t &target_kbps) const noexcept {
-      resolve_post_connect_mode(route,host_mode,mon_w,mon_h,w,h,fps_x100);
+    void resolve_launch_profile(int route, uint64_t host_mode, uint32_t mon_w, uint32_t mon_h, uint64_t plan, uint32_t &w, uint32_t &h, uint32_t &fps_x100, uint32_t &target_kbps) const noexcept {
+      resolve_post_connect_mode(route, host_mode, mon_w, mon_h, w, h, fps_x100);
       // The path can change between StartSession and the first route sample.
       // The plan contains the logical desktop size actually sent at startup.
       const uint32_t sent_w = (plan >> 16) & 65535U, sent_h = (plan >> 32) & 65535U;
-      if (sent_w >= 320 && sent_h >= 240) { w = sent_w; h = sent_h; }
+      if (sent_w >= 320 && sent_h >= 240) {
+        w = sent_w;
+        h = sent_h;
+      }
       // Without a catalog override the requested ceiling stays authoritative.
       // The transport consumes the initial ABR rate independently of this UI.
-      if (has_route_profiles())
+      if (has_route_profiles()) {
         target_kbps = uint32_t(effective_bitrate_for_tier(route_cost_to_tier(route)));
+      }
     }
 
     void apply(nlohmann::json &j, bool hdr, bool mic, uint32_t monitor_w = 0, uint32_t monitor_h = 0) const {
@@ -174,14 +198,26 @@ namespace vibe::stage {
       j["followHostFrameRate"] = follow_rate;
       if (has_route_profiles()) {
         j["lanProfile"] = build_route_tier_catalog_json(
-          effective_resolution_for_tier(kRouteTierLan), effective_fps_for_tier(kRouteTierLan),
-          effective_bitrate_for_tier(kRouteTierLan), monitor_w, monitor_h);
+          effective_resolution_for_tier(kRouteTierLan),
+          effective_fps_for_tier(kRouteTierLan),
+          effective_bitrate_for_tier(kRouteTierLan),
+          monitor_w,
+          monitor_h
+        );
         j["p2pProfile"] = build_route_tier_catalog_json(
-          effective_resolution_for_tier(kRouteTierP2p), effective_fps_for_tier(kRouteTierP2p),
-          effective_bitrate_for_tier(kRouteTierP2p), monitor_w, monitor_h);
+          effective_resolution_for_tier(kRouteTierP2p),
+          effective_fps_for_tier(kRouteTierP2p),
+          effective_bitrate_for_tier(kRouteTierP2p),
+          monitor_w,
+          monitor_h
+        );
         j["relayProfile"] = build_route_tier_catalog_json(
-          effective_resolution_for_tier(kRouteTierRelay), effective_fps_for_tier(kRouteTierRelay),
-          effective_bitrate_for_tier(kRouteTierRelay), monitor_w, monitor_h);
+          effective_resolution_for_tier(kRouteTierRelay),
+          effective_fps_for_tier(kRouteTierRelay),
+          effective_bitrate_for_tier(kRouteTierRelay),
+          monitor_w,
+          monitor_h
+        );
       }
       const int request = experiments < 0 ? default_experiments : experiments;
       j["experimentRequests"] = request >= 0 && request <= 255 ? request : 0;
@@ -193,4 +229,4 @@ namespace vibe::stage {
       }
     }
   };
-}
+}  // namespace vibe::stage

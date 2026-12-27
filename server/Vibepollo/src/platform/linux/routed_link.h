@@ -5,7 +5,6 @@
 #pragma once
 
 #include <boost/asio/ip/address.hpp>
-
 #include <cstdint>
 #include <string>
 
@@ -17,7 +16,5 @@ namespace platf {
   };
 
   /// Returns zero when the selected route is not an active full-duplex wired link.
-  std::uint64_t routed_link_bps(const boost::asio::ip::address &source,
-                                const boost::asio::ip::address &target,
-                                routed_link_info_t *info = nullptr);
-}
+  std::uint64_t routed_link_bps(const boost::asio::ip::address &source, const boost::asio::ip::address &target, routed_link_info_t *info = nullptr);
+}  // namespace platf

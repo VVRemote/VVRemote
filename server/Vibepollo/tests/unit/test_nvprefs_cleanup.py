@@ -3,6 +3,7 @@
 The journal seam uses real temporary files. NVAPI, Windows environment calls
 and log delivery are deterministic, without a GPU or Windows runtime claim.
 """
+
 import pathlib
 import re
 import subprocess
@@ -11,19 +12,19 @@ import tempfile
 
 root = pathlib.Path(sys.argv[1]).resolve()
 compiler = sys.argv[2]
-directory = root / 'src/platform/windows/nvprefs'
+directory = root / "src/platform/windows/nvprefs"
 
 
 def without_includes(text):
-    return re.sub(r'^\s*#(?:include[^\n]*|pragma once)\n', '', text, flags=re.M)
+    return re.sub(r"^\s*#(?:include[^\n]*|pragma once)\n", "", text, flags=re.M)
 
 
-driver = (directory / 'driver_settings.cpp').read_text()
-start = driver.index('  driver_settings_t::~driver_settings_t()')
-destructor = driver[start:driver.index('\n  bool driver_settings_t::init()', start)]
-start = driver.index('  bool driver_settings_t::destroy()')
-destroy = driver[start:driver.index('\n  bool driver_settings_t::load_settings()', start)]
-program = r'''
+driver = (directory / "driver_settings.cpp").read_text()
+start = driver.index("  driver_settings_t::~driver_settings_t()")
+destructor = driver[start : driver.index("\n  bool driver_settings_t::init()", start)]
+start = driver.index("  bool driver_settings_t::destroy()")
+destroy = driver[start : driver.index("\n  bool driver_settings_t::load_settings()", start)]
+program = r"""
 #include <cassert>
 #include <cstdio>
 #include <cwchar>
@@ -277,17 +278,20 @@ int main(int argc, char **argv) {
   retry();
   std::cout << "Production NVIDIA cleanup: success, failure/throw matrix, durable retry, repeated close and post-logger destruction passed\n";
 }
-'''
+"""
 for marker, value in (
-    ('DRIVER_HEADER', without_includes((directory / 'driver_settings.h').read_text())),
-    ('INTERFACE_HEADER', without_includes((directory / 'nvprefs_interface.h').read_text())),
-    ('DRIVER_DESTRUCTOR', destructor), ('DRIVER_DESTROY', destroy),
-    ('INTERFACE_SOURCE', without_includes((directory / 'nvprefs_interface.cpp').read_text())),
+    ("DRIVER_HEADER", without_includes((directory / "driver_settings.h").read_text())),
+    ("INTERFACE_HEADER", without_includes((directory / "nvprefs_interface.h").read_text())),
+    ("DRIVER_DESTRUCTOR", destructor),
+    ("DRIVER_DESTROY", destroy),
+    ("INTERFACE_SOURCE", without_includes((directory / "nvprefs_interface.cpp").read_text())),
 ):
     program = program.replace(marker, value)
-with tempfile.TemporaryDirectory(prefix='nvprefs-cleanup-') as temporary:
+with tempfile.TemporaryDirectory(prefix="nvprefs-cleanup-") as temporary:
     path = pathlib.Path(temporary)
-    (path / 'test.cpp').write_text(program)
-    binary = path / 'test'
-    subprocess.run([compiler, '-std=c++23', '-Wall', '-Wextra', '-Werror', str(path / 'test.cpp'), '-o', str(binary)], check=True)
+    (path / "test.cpp").write_text(program)
+    binary = path / "test"
+    subprocess.run(
+        [compiler, "-std=c++23", "-Wall", "-Wextra", "-Werror", str(path / "test.cpp"), "-o", str(binary)], check=True
+    )
     subprocess.run([str(binary), str(path)], check=True, timeout=15)

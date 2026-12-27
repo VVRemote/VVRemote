@@ -11,6 +11,9 @@
 
 namespace proc {
   inline constexpr std::array<std::string_view, 4> legacy_generated_app_uuids {
-    VIRTUAL_DISPLAY_UUID, FALLBACK_DESKTOP_UUID, REMOTE_INPUT_UUID, TERMINATE_APP_UUID,
+    VIRTUAL_DISPLAY_UUID,
+    FALLBACK_DESKTOP_UUID,
+    REMOTE_INPUT_UUID,
+    TERMINATE_APP_UUID,
   };
 }

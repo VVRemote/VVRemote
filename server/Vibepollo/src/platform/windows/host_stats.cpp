@@ -60,14 +60,13 @@
 #include <vector>
 
 // platform includes
-#include <windows.h>
-
 #include <dxgi.h>
 #include <iphlpapi.h>
 #include <netioapi.h>
 #include <pdh.h>
 #include <pdhmsg.h>
 #include <psapi.h>
+#include <windows.h>
 #include <ws2tcpip.h>
 
 // local includes
@@ -98,18 +97,13 @@ namespace {
   std::string
     read_processor_name() {
     HKEY key {};
-    if (RegOpenKeyExA(HKEY_LOCAL_MACHINE,
-                      "HARDWARE\\DESCRIPTION\\System\\CentralProcessor\\0",
-                      0,
-                      KEY_QUERY_VALUE,
-                      &key) != ERROR_SUCCESS) {
+    if (RegOpenKeyExA(HKEY_LOCAL_MACHINE, "HARDWARE\\DESCRIPTION\\System\\CentralProcessor\\0", 0, KEY_QUERY_VALUE, &key) != ERROR_SUCCESS) {
       return {};
     }
     char buf[256] {};
     DWORD size = sizeof(buf);
     DWORD type = 0;
-    LONG rc = RegQueryValueExA(key, "ProcessorNameString", nullptr, &type,
-                               reinterpret_cast<LPBYTE>(buf), &size);
+    LONG rc = RegQueryValueExA(key, "ProcessorNameString", nullptr, &type, reinterpret_cast<LPBYTE>(buf), &size);
     RegCloseKey(key);
     if (rc != ERROR_SUCCESS || type != REG_SZ) {
       return {};
@@ -180,14 +174,18 @@ namespace {
       DWORD buf_size = 0;
       DWORD item_count = 0;
       PDH_STATUS rc = PdhGetFormattedCounterArrayW(
-        _counter, PDH_FMT_DOUBLE, &buf_size, &item_count, nullptr);
+        _counter,
+        PDH_FMT_DOUBLE,
+        &buf_size,
+        &item_count,
+        nullptr
+      );
       if (rc != PDH_MORE_DATA) {
         return -1.f;
       }
       std::vector<std::uint8_t> buf(buf_size);
       auto *items = reinterpret_cast<PDH_FMT_COUNTERVALUE_ITEM_W *>(buf.data());
-      if (PdhGetFormattedCounterArrayW(_counter, PDH_FMT_DOUBLE, &buf_size,
-                                       &item_count, items) != ERROR_SUCCESS) {
+      if (PdhGetFormattedCounterArrayW(_counter, PDH_FMT_DOUBLE, &buf_size, &item_count, items) != ERROR_SUCCESS) {
         return -1.f;
       }
       double total = 0.0;
@@ -286,14 +284,18 @@ namespace {
       DWORD buf_size = 0;
       DWORD item_count = 0;
       PDH_STATUS rc = PdhGetFormattedCounterArrayW(
-        _counter, PDH_FMT_DOUBLE, &buf_size, &item_count, nullptr);
+        _counter,
+        PDH_FMT_DOUBLE,
+        &buf_size,
+        &item_count,
+        nullptr
+      );
       if (rc != PDH_MORE_DATA) {
         return -1.f;
       }
       std::vector<std::uint8_t> buf(buf_size);
       auto *items = reinterpret_cast<PDH_FMT_COUNTERVALUE_ITEM_W *>(buf.data());
-      if (PdhGetFormattedCounterArrayW(_counter, PDH_FMT_DOUBLE, &buf_size,
-                                       &item_count, items) != ERROR_SUCCESS) {
+      if (PdhGetFormattedCounterArrayW(_counter, PDH_FMT_DOUBLE, &buf_size, &item_count, items) != ERROR_SUCCESS) {
         return -1.f;
       }
 
@@ -303,8 +305,7 @@ namespace {
         if (items[i].FmtValue.CStatus == ERROR_SUCCESS ||
             items[i].FmtValue.CStatus == PDH_CSTATUS_NEW_DATA ||
             items[i].FmtValue.CStatus == PDH_CSTATUS_VALID_DATA) {
-          maximum = have_value ? std::max(maximum, items[i].FmtValue.doubleValue)
-                               : items[i].FmtValue.doubleValue;
+          maximum = have_value ? std::max(maximum, items[i].FmtValue.doubleValue) : items[i].FmtValue.doubleValue;
           have_value = true;
         }
       }
@@ -320,11 +321,7 @@ namespace {
   std::wstring
     luid_instance_prefix(const LUID &luid) {
     wchar_t buf[64] {};
-    swprintf(buf,
-             ARRAYSIZE(buf),
-             L"luid_0x%08x_0x%08x",
-             static_cast<unsigned int>(luid.HighPart),
-             static_cast<unsigned int>(luid.LowPart));
+    swprintf(buf, ARRAYSIZE(buf), L"luid_0x%08x_0x%08x", static_cast<unsigned int>(luid.HighPart), static_cast<unsigned int>(luid.LowPart));
     return buf;
   }
 
@@ -404,8 +401,7 @@ namespace {
       adapter_luid = best_desc.AdapterLuid;
       // wide → narrow conversion for the model name (ASCII subset is enough)
       char narrow[ARRAYSIZE(best_desc.Description) + 1] {};
-      WideCharToMultiByte(CP_UTF8, 0, best_desc.Description, -1, narrow,
-                          sizeof(narrow), nullptr, nullptr);
+      WideCharToMultiByte(CP_UTF8, 0, best_desc.Description, -1, narrow, sizeof(narrow), nullptr, nullptr);
       gpu_model.assign(narrow);
       while (!gpu_model.empty() && (gpu_model.back() == '\0' || gpu_model.back() == ' ')) {
         gpu_model.pop_back();
@@ -497,14 +493,18 @@ namespace {
       UINT type;  // in
       LUID adapter_luid;  // in
       HANDLE process;  // in
+
       union {  // out
+
         struct {
           ULONG nb_segments;
           ULONG node_count;
         } adapter_information;  // prefix of D3DKMT_QUERYSTATISTICS_ADAPTER_INFORMATION
+
         query_statistics_segment_information_t segment_information;
         UCHAR result_storage[0x308];  // sizeof(D3DKMT_QUERYSTATISTICS_RESULT)
       } query_result;
+
       union {  // in
         ULONG segment_id;  // D3DKMT_QUERYSTATISTICS_QUERY_SEGMENT
         UCHAR query_storage[8];
@@ -789,7 +789,8 @@ namespace {
         return LoadLibraryExA(
           registry_path.c_str(),
           nullptr,
-          LOAD_LIBRARY_SEARCH_DLL_LOAD_DIR | LOAD_LIBRARY_SEARCH_SYSTEM32);
+          LOAD_LIBRARY_SEARCH_DLL_LOAD_DIR | LOAD_LIBRARY_SEARCH_SYSTEM32
+        );
       }
 
       return nullptr;
@@ -802,7 +803,8 @@ namespace {
         "SOFTWARE\\NVIDIA Corporation\\Global\\NVSMI",
         0,
         KEY_QUERY_VALUE | KEY_WOW64_64KEY,
-        &key);
+        &key
+      );
       if (open_status != ERROR_SUCCESS) {
         return {};
       }
@@ -819,7 +821,8 @@ namespace {
         nullptr,
         &type,
         reinterpret_cast<LPBYTE>(value),
-        &size);
+        &size
+      );
       if (query_status != ERROR_SUCCESS || (type != REG_SZ && type != REG_EXPAND_SZ)) {
         return {};
       }
@@ -1055,9 +1058,7 @@ namespace {
         // A positive capacity comes only from successful dedicated-segment
         // queries. Zero residency with that capacity is known, not missing.
         if (kmt_memory.used > 0 || kmt_memory.total > 0) {
-          s.vram_used_bytes = _vram_total_cached > 0 && kmt_memory.used > _vram_total_cached
-                                ? _vram_total_cached
-                                : kmt_memory.used;
+          s.vram_used_bytes = _vram_total_cached > 0 && kmt_memory.used > _vram_total_cached ? _vram_total_cached : kmt_memory.used;
           if (s.vram_total_bytes == 0) {
             s.vram_total_bytes = kmt_memory.total;
           }
@@ -1070,9 +1071,7 @@ namespace {
       if (s.vram_used_bytes == 0 && !_kmt.statistics_work()) {
         auto nvml_memory = nvml_t::instance().gpu_memory(_vram_total_cached);
         if (nvml_memory.used > 0) {
-          s.vram_used_bytes = _vram_total_cached > 0 && nvml_memory.used > _vram_total_cached
-                                ? _vram_total_cached
-                                : nvml_memory.used;
+          s.vram_used_bytes = _vram_total_cached > 0 && nvml_memory.used > _vram_total_cached ? _vram_total_cached : nvml_memory.used;
           if (s.vram_total_bytes == 0) {
             s.vram_total_bytes = nvml_memory.total;
           }
@@ -1315,6 +1314,7 @@ namespace {
       _last_tx = tx;
       _last_net_sample_at = now;
     }
+
     bool _have_cpu_baseline = false;
     filetime_u64_t _last_idle = 0;
     filetime_u64_t _last_kernel = 0;

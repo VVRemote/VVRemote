@@ -4,8 +4,8 @@
 //! Dual-Gate Post-Migration Unclamp, and 5G CGNAT Keep-Alive.
 
 use std::any::Any;
-use std::sync::{Arc, Mutex};
 use std::sync::atomic::{AtomicBool, AtomicU16, AtomicU32, AtomicU64, Ordering};
+use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use quinn::{EndpointConfig, MtuDiscoveryConfig, TransportConfig, VarInt};
@@ -54,7 +54,9 @@ pub struct ActiveUniVideoCwndGuard {
 
 impl Drop for ActiveUniVideoCwndGuard {
     fn drop(&mut self) {
-        self.pacing.active_video_uni_streams.fetch_sub(1, Ordering::AcqRel);
+        self.pacing
+            .active_video_uni_streams
+            .fetch_sub(1, Ordering::AcqRel);
     }
 }
 
@@ -64,7 +66,9 @@ pub struct ActiveUniVideoTailAckGuard {
 
 impl Drop for ActiveUniVideoTailAckGuard {
     fn drop(&mut self) {
-        self.pacing.active_video_uni_tail_acks.fetch_sub(1, Ordering::AcqRel);
+        self.pacing
+            .active_video_uni_tail_acks
+            .fetch_sub(1, Ordering::AcqRel);
     }
 }
 
@@ -168,7 +172,8 @@ impl SharedGccPacingHandle {
 
     #[inline]
     pub fn note_transport_congestion_event(&self) {
-        self.transport_congestion_events.fetch_add(1, Ordering::AcqRel);
+        self.transport_congestion_events
+            .fetch_add(1, Ordering::AcqRel);
         self.scream_pacing_slack_x100.store(
             VspScreamPacingPolicy::TIGHT_OVERUSE_OR_CLAMP_SLACK_X100,
             Ordering::Release,
@@ -183,13 +188,18 @@ impl SharedGccPacingHandle {
     #[inline]
     pub fn enter_video_uni_stream(self: &Arc<Self>) -> ActiveUniVideoCwndGuard {
         self.active_video_uni_streams.fetch_add(1, Ordering::AcqRel);
-        ActiveUniVideoCwndGuard { pacing: self.clone() }
+        ActiveUniVideoCwndGuard {
+            pacing: self.clone(),
+        }
     }
 
     #[inline]
     pub fn enter_video_uni_tail_ack(self: &Arc<Self>) -> ActiveUniVideoTailAckGuard {
-        self.active_video_uni_tail_acks.fetch_add(1, Ordering::AcqRel);
-        ActiveUniVideoTailAckGuard { pacing: self.clone() }
+        self.active_video_uni_tail_acks
+            .fetch_add(1, Ordering::AcqRel);
+        ActiveUniVideoTailAckGuard {
+            pacing: self.clone(),
+        }
     }
 
     #[inline]
@@ -213,7 +223,8 @@ impl SharedGccPacingHandle {
 
     #[inline]
     pub fn clear_video_uni_serialization_lease(&self) {
-        self.video_uni_cwnd_lease_until_ns.store(0, Ordering::Release);
+        self.video_uni_cwnd_lease_until_ns
+            .store(0, Ordering::Release);
     }
 
     #[inline]
@@ -227,7 +238,8 @@ impl SharedGccPacingHandle {
 
     #[inline]
     pub fn update_recommended_kbps(&self, kbps: u32) {
-        self.target_kbps.store((kbps.max(2_000)) as u64, Ordering::Relaxed);
+        self.target_kbps
+            .store((kbps.max(2_000)) as u64, Ordering::Relaxed);
     }
 
     #[inline]
@@ -257,11 +269,14 @@ impl SharedGccPacingHandle {
         let win_start = self.window_start_ns.load(Ordering::Relaxed);
         if win_start == 0 {
             self.window_start_ns.store(now, Ordering::Relaxed);
-            self.window_accum_bytes.store(bytes as u64, Ordering::Relaxed);
+            self.window_accum_bytes
+                .store(bytes as u64, Ordering::Relaxed);
             return;
         }
-        let prev_bytes =
-            self.window_accum_bytes.fetch_add(bytes as u64, Ordering::Relaxed) + (bytes as u64);
+        let prev_bytes = self
+            .window_accum_bytes
+            .fetch_add(bytes as u64, Ordering::Relaxed)
+            + (bytes as u64);
         let elapsed_ns = now.saturating_sub(win_start);
         if elapsed_ns >= VIDEO_RATE_WINDOW_NS
             && self
@@ -272,7 +287,11 @@ impl SharedGccPacingHandle {
             self.window_accum_bytes.store(0, Ordering::Relaxed);
             let sample_kbps = prev_bytes.saturating_mul(8_000_000) / elapsed_ns.max(1);
             let old = self.measured_video_kbps.load(Ordering::Relaxed);
-            let smoothed = if old == 0 { sample_kbps } else { (old * 3 + sample_kbps * 5) / 8 };
+            let smoothed = if old == 0 {
+                sample_kbps
+            } else {
+                (old * 3 + sample_kbps * 5) / 8
+            };
             self.measured_video_kbps.store(smoothed, Ordering::Relaxed);
         }
     }
@@ -282,14 +301,17 @@ impl SharedGccPacingHandle {
         let now = self.now_ns();
         self.last_video_send_ns
             .store(if video_kbps > 0 { now } else { 0 }, Ordering::Relaxed);
-        self.measured_video_kbps.store(video_kbps as u64, Ordering::Relaxed);
+        self.measured_video_kbps
+            .store(video_kbps as u64, Ordering::Relaxed);
     }
 
     #[inline]
     pub fn notify_bulk_stream_activity(&self, bytes: usize) {
         if bytes >= 4096 {
-            self.bulk_active_until_ns
-                .store(self.now_ns().saturating_add(BULK_HEADROOM_LEASE_NS), Ordering::Release);
+            self.bulk_active_until_ns.store(
+                self.now_ns().saturating_add(BULK_HEADROOM_LEASE_NS),
+                Ordering::Release,
+            );
         }
     }
 
@@ -320,7 +342,9 @@ impl SharedGccPacingHandle {
     pub(crate) fn enter_connection_migration(&self, conn: &quinn::Connection) {
         // Quinn clones the active path controller. Status, file and clipboard
         // connections share our pacing handle but never this controller token.
-        let owner = conn.congestion_state().into_any()
+        let owner = conn
+            .congestion_state()
+            .into_any()
             .downcast::<VibePacedCeilingController>()
             .map(|ctrl| ctrl.path_token.clone())
             .unwrap_or_default();
@@ -329,9 +353,14 @@ impl SharedGccPacingHandle {
 
     fn begin_migration(&self, owner: Option<Arc<()>>) {
         let mut gate = self.migration.lock().unwrap();
-        *gate = MigrationGate { started: Some(Instant::now()), owner, ..Default::default() };
+        *gate = MigrationGate {
+            started: Some(Instant::now()),
+            owner,
+            ..Default::default()
+        };
         self.migration_clamp_active.store(true, Ordering::Release);
-        self.migration_path_validated.store(false, Ordering::Release);
+        self.migration_path_validated
+            .store(false, Ordering::Release);
         self.scream_pacing_slack_x100.store(
             VspScreamPacingPolicy::TIGHT_OVERUSE_OR_CLAMP_SLACK_X100,
             Ordering::Release,
@@ -341,7 +370,9 @@ impl SharedGccPacingHandle {
 
     #[inline]
     fn update_gate(&self, generation: u64, update: impl FnOnce(&mut MigrationGate)) -> bool {
-        if !self.is_migration_clamp_active() { return false; }
+        if !self.is_migration_clamp_active() {
+            return false;
+        }
         let mut gate = self.migration.lock().unwrap();
         if self.migration_generation() != generation || !self.is_migration_clamp_active() {
             return false;
@@ -350,9 +381,12 @@ impl SharedGccPacingHandle {
         if gate.credit >= MIGRATION_VERIFIED_CREDIT_MIN_BYTES {
             self.migration_path_validated.store(true, Ordering::Release);
         }
-        if !gate.feedback || !self.migration_path_validated.load(Ordering::Acquire) { return false; }
+        if !gate.feedback || !self.migration_path_validated.load(Ordering::Acquire) {
+            return false;
+        }
         self.scream_pacing_slack_x100.store(
-            VspScreamPacingPolicy::STEADY_DIRECT_PACING_SLACK_X100, Ordering::Release,
+            VspScreamPacingPolicy::STEADY_DIRECT_PACING_SLACK_X100,
+            Ordering::Release,
         );
         self.migration_clamp_active.store(false, Ordering::Release);
         true
@@ -364,7 +398,9 @@ impl SharedGccPacingHandle {
     }
 
     pub(crate) fn mark_validated_for_generation(&self, generation: u64) -> bool {
-        self.update_gate(generation, |_| self.migration_path_validated.store(true, Ordering::Release))
+        self.update_gate(generation, |_| {
+            self.migration_path_validated.store(true, Ordering::Release)
+        })
     }
 
     #[inline]
@@ -425,8 +461,10 @@ impl SharedGccPacingHandle {
         // Quinn charges both media DATAGRAMs and stream packets against
         // the same path window. The residual is for background work only.
         let rate = self.recommended_kbps();
-        let bdp = rate.saturating_mul(srtt_us.clamp(8_000,300_000)) / 8000;
-        residual.max(bdp * 115 / 100 + 32 * 1024).min(MAX_CWND_BYTES)
+        let bdp = rate.saturating_mul(srtt_us.clamp(8_000, 300_000)) / 8000;
+        residual
+            .max(bdp * 115 / 100 + 32 * 1024)
+            .min(MAX_CWND_BYTES)
     }
 
     #[inline]
@@ -526,20 +564,29 @@ impl VibePacedCeilingController {
         self.srtt_us = (rtt.as_micros() as u64).max(1_000);
         if self.pacing.is_migration_clamp_active() {
             self.srtt_us = self.srtt_us.max(POST_HANDOVER_MIN_FLOOR_SRTT_US);
-            self.pacing.update_gate(self.observed_migration_gen, |gate| {
-                if gate.owner.as_ref().is_some_and(|owner| !Arc::ptr_eq(owner, &self.path_token)) {
-                    return;
-                }
-                gate.credit = gate.credit.saturating_add(bytes);
-                gate.acknowledged = gate.acknowledged.saturating_add(bytes);
-                // An actual post-switch round trip on this connection also
-                // provides downstream evidence for a passive viewer.
-                if gate.acknowledged >= MIGRATION_VERIFIED_CREDIT_MIN_BYTES {
-                    gate.feedback = true;
-                }
-            });
+            self.pacing
+                .update_gate(self.observed_migration_gen, |gate| {
+                    if gate
+                        .owner
+                        .as_ref()
+                        .is_some_and(|owner| !Arc::ptr_eq(owner, &self.path_token))
+                    {
+                        return;
+                    }
+                    gate.credit = gate.credit.saturating_add(bytes);
+                    gate.acknowledged = gate.acknowledged.saturating_add(bytes);
+                    // An actual post-switch round trip on this connection also
+                    // provides downstream evidence for a passive viewer.
+                    if gate.acknowledged >= MIGRATION_VERIFIED_CREDIT_MIN_BYTES {
+                        gate.feedback = true;
+                    }
+                });
         }
-        if self.backoff.as_ref().is_some_and(|b| sent > b.began && now >= b.until) {
+        if self
+            .backoff
+            .as_ref()
+            .is_some_and(|b| sent > b.began && now >= b.until)
+        {
             self.backoff = None;
         }
         self.recompute_window();
@@ -547,15 +594,28 @@ impl VibePacedCeilingController {
 }
 
 impl Controller for VibePacedCeilingController {
-    fn on_ack(&mut self, now: Instant, sent: Instant, bytes: u64, _app_lim: bool, rtt: &RttEstimator) {
+    fn on_ack(
+        &mut self,
+        now: Instant,
+        sent: Instant,
+        bytes: u64,
+        _app_lim: bool,
+        rtt: &RttEstimator,
+    ) {
         self.acknowledge(now, sent, bytes, rtt.get());
     }
 
     fn on_congestion_event(&mut self, now: Instant, sent: Instant, persistent: bool, _lost: u64) {
         self.sync_epoch();
-        if self.migration_start.is_some_and(|start| sent <= start) { return; }
+        if self.migration_start.is_some_and(|start| sent <= start) {
+            return;
+        }
         self.pacing.note_transport_congestion_event();
-        if self.backoff.as_ref().is_some_and(|b| sent <= b.began && (!persistent || b.persistent)) {
+        if self
+            .backoff
+            .as_ref()
+            .is_some_and(|b| sent <= b.began && (!persistent || b.persistent))
+        {
             return;
         }
         self.recompute_window();
@@ -564,7 +624,10 @@ impl Controller for VibePacedCeilingController {
         self.backoff = Some(WindowBackoff {
             began: now,
             until: now + Duration::from_micros(self.srtt_us.clamp(40_000, 300_000)),
-            ceiling: self.backoff.as_ref().map_or(reduced, |prior| prior.ceiling.min(reduced)),
+            ceiling: self
+                .backoff
+                .as_ref()
+                .map_or(reduced, |prior| prior.ceiling.min(reduced)),
             persistent,
         });
     }
@@ -574,12 +637,16 @@ impl Controller for VibePacedCeilingController {
     }
 
     fn window(&self) -> u64 {
-        let window = if self.pacing.is_video_uni_cwnd_elevated() || self.pacing.is_migration_clamp_active() {
+        let window = if self.pacing.is_video_uni_cwnd_elevated()
+            || self.pacing.is_migration_clamp_active()
+        {
             self.pacing.connection_window(self.srtt_us)
         } else {
             self.window_bytes
         };
-        self.backoff.as_ref().map_or(window, |b| window.min(b.ceiling))
+        self.backoff
+            .as_ref()
+            .map_or(window, |b| window.min(b.ceiling))
     }
 
     fn clone_box(&self) -> Box<dyn Controller> {
@@ -608,7 +675,10 @@ impl VibePacedCeilingFactory {
 
 impl ControllerFactory for VibePacedCeilingFactory {
     fn build(self: Arc<Self>, _now: Instant, current_mtu: u16) -> Box<dyn Controller> {
-        Box::new(VibePacedCeilingController::new(self.pacing.clone(), current_mtu))
+        Box::new(VibePacedCeilingController::new(
+            self.pacing.clone(),
+            current_mtu,
+        ))
     }
 }
 
@@ -660,6 +730,10 @@ pub fn build_vsp_endpoint_config(mtu_hint: PathMtuClass) -> EndpointConfig {
     };
     let mut cfg = EndpointConfig::default();
     let _ = cfg.max_udp_payload_size(pmtud_upper);
-    cfg.cid_generator(|| Box::new(quinn_proto::RandomConnectionIdGenerator::new(VSP_QUIC_CID_LEN)));
+    cfg.cid_generator(|| {
+        Box::new(quinn_proto::RandomConnectionIdGenerator::new(
+            VSP_QUIC_CID_LEN,
+        ))
+    });
     cfg
 }

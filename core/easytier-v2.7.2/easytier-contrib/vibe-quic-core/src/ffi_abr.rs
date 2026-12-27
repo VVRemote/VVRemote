@@ -65,7 +65,10 @@ const _: () = assert!(std::mem::size_of::<VibeCIdleGateDecision>() == 16);
 pub extern "C" fn vibe_idle_gate_create(grace_duration_us: u64) -> u64 {
     ffi_catch!(0, || {
         let h = NEXT_HANDLE_ID.fetch_add(1, Ordering::Relaxed);
-        IDLE_GATES.insert(h, Arc::new(Mutex::new(DesktopIdleGate::new(grace_duration_us))));
+        IDLE_GATES.insert(
+            h,
+            Arc::new(Mutex::new(DesktopIdleGate::new(grace_duration_us))),
+        );
         h
     })
 }
@@ -341,7 +344,10 @@ impl RouteTierOverride {
         let Some(obj) = v.as_object() else {
             return Self::default();
         };
-        let follow_size = obj.get("followHostResolution").and_then(|x| x.as_bool()).unwrap_or(false);
+        let follow_size = obj
+            .get("followHostResolution")
+            .and_then(|x| x.as_bool())
+            .unwrap_or(false);
         let width = obj
             .get("width")
             .or_else(|| obj.get("maxWidth"))
@@ -353,11 +359,18 @@ impl RouteTierOverride {
             .and_then(|x| x.as_u64())
             .unwrap_or(0) as u32;
         let has_size = follow_size || (width >= 320 && height >= 240);
-        let follow_rate = obj.get("followHostFrameRate").and_then(|x| x.as_bool()).unwrap_or(false);
+        let follow_rate = obj
+            .get("followHostFrameRate")
+            .and_then(|x| x.as_bool())
+            .unwrap_or(false);
         let fps_x100 = obj
             .get("fpsX100")
             .and_then(|x| x.as_u64())
-            .or_else(|| obj.get("maxFps").and_then(|x| x.as_u64()).map(|f| if f <= 300 { f * 100 } else { f }))
+            .or_else(|| {
+                obj.get("maxFps")
+                    .and_then(|x| x.as_u64())
+                    .map(|f| if f <= 300 { f * 100 } else { f })
+            })
             .unwrap_or(0) as u32;
         let has_rate = follow_rate || (1500..=24_000).contains(&fps_x100);
         let bitrate_kbps = obj.get("bitrateKbps").and_then(|x| x.as_u64()).unwrap_or(0) as u32;
@@ -399,8 +412,8 @@ pub unsafe extern "C" fn vibe_client_connect_and_launch_with_catalog(
         let Some(cid) = IDENTITIES.get(&client_identity_handle).map(|v| v.clone()) else {
             return 0;
         };
-        let Some(ed_pub) = cstr_to_string(pinned_server_ed25519_hex)
-            .and_then(|h| hex_decode_32(&h).ok())
+        let Some(ed_pub) =
+            cstr_to_string(pinned_server_ed25519_hex).and_then(|h| hex_decode_32(&h).ok())
         else {
             return 0;
         };
@@ -428,18 +441,25 @@ pub unsafe extern "C" fn vibe_client_connect_and_launch_with_catalog(
         let mut catalog = match cstr_to_string(catalog_json) {
             Some(raw) if !raw.trim().is_empty() => {
                 if let Ok(options) = serde_json::from_str::<serde_json::Value>(&raw) {
-                    local_cursor = options["preferLocalCursorChannel"].as_bool().unwrap_or(true);
+                    local_cursor = options["preferLocalCursorChannel"]
+                        .as_bool()
+                        .unwrap_or(true);
                     want_mic = options["requestMicUplink"].as_bool().unwrap_or(true);
                     want_hdr = options["requestHdr10"].as_bool().unwrap_or(true);
-                    allow_single_session_relay = options["allowSingleSessionRelay"].as_bool().unwrap_or(false);
+                    allow_single_session_relay = options["allowSingleSessionRelay"]
+                        .as_bool()
+                        .unwrap_or(false);
                     lan_tier = RouteTierOverride::parse(&options["lanProfile"]);
                     p2p_tier = RouteTierOverride::parse(&options["p2pProfile"]);
                     relay_tier = RouteTierOverride::parse(&options["relayProfile"]);
                     preferred = crate::media_caps_json::preferred_codec(&options);
                     follow_size = options["followHostResolution"].as_bool().unwrap_or(false);
                     follow_rate = options["followHostFrameRate"].as_bool().unwrap_or(false);
-                    request_virtual_display = options["requestVirtualDisplay"].as_bool().unwrap_or(false);
-                    virtual_display_as_secondary = options["virtualDisplayAsSecondary"].as_bool().unwrap_or(false);
+                    request_virtual_display =
+                        options["requestVirtualDisplay"].as_bool().unwrap_or(false);
+                    virtual_display_as_secondary = options["virtualDisplayAsSecondary"]
+                        .as_bool()
+                        .unwrap_or(false);
                     request_virtual_display |= virtual_display_as_secondary;
                     adjust_physical_display = !request_virtual_display
                         && options["adjustPhysicalDisplay"].as_bool().unwrap_or(false);
@@ -468,40 +488,53 @@ pub unsafe extern "C" fn vibe_client_connect_and_launch_with_catalog(
             _ => MediaCapabilityCatalog::default_desktop_host_catalog(),
         };
         if privacy_screen || privacy_curtain {
-            let bits = u8::from(privacy_curtain || privacy_screen)
-                | (u8::from(privacy_screen) << 1);
-            catalog.extensions.retain(|e| e.namespace_uri != crate::protocol::PRIVACY_OPTIONS_EXT_URI);
-            catalog.extensions.push(crate::media_caps::CapabilityExtension {
-                namespace_uri: crate::protocol::PRIVACY_OPTIONS_EXT_URI.into(),
-                version: 1,
-                critical: false,
-                payload: vec![bits],
-            });
+            let bits =
+                u8::from(privacy_curtain || privacy_screen) | (u8::from(privacy_screen) << 1);
+            catalog
+                .extensions
+                .retain(|e| e.namespace_uri != crate::protocol::PRIVACY_OPTIONS_EXT_URI);
+            catalog
+                .extensions
+                .push(crate::media_caps::CapabilityExtension {
+                    namespace_uri: crate::protocol::PRIVACY_OPTIONS_EXT_URI.into(),
+                    version: 1,
+                    critical: false,
+                    payload: vec![bits],
+                });
         }
         catalog
             .extensions
             .retain(|e| e.namespace_uri != crate::protocol::AUDIO_OUTPUT_EXT_URI);
-        catalog.extensions.push(crate::media_caps::CapabilityExtension {
-            namespace_uri: crate::protocol::AUDIO_OUTPUT_EXT_URI.into(),
-            version: 1,
-            critical: false,
-            payload: vec![audio_output_mode],
-        });
-        if app_id != 0 {
-            catalog.extensions.push(crate::media_caps::CapabilityExtension {
-                namespace_uri: crate::network_debug::URI.into(),
-                version: 1, critical: false, payload: Vec::new(),
+        catalog
+            .extensions
+            .push(crate::media_caps::CapabilityExtension {
+                namespace_uri: crate::protocol::AUDIO_OUTPUT_EXT_URI.into(),
+                version: 1,
+                critical: false,
+                payload: vec![audio_output_mode],
             });
+        if app_id != 0 {
+            catalog
+                .extensions
+                .push(crate::media_caps::CapabilityExtension {
+                    namespace_uri: crate::network_debug::URI.into(),
+                    version: 1,
+                    critical: false,
+                    payload: Vec::new(),
+                });
         }
         // An AVC-only sink must never fall back to HEVC when the desktop
         // dimensions or refresh rate exceed the advertised profile limits.
         let avc_only = !catalog.video_profiles.is_empty()
             && catalog.video_profiles.iter().all(|p| p.codec == CODEC_H264);
         let desktop_sdr = crate::performance_options::offered(Some(&catalog)) != 0;
-        let codec = if avc_only { CODEC_H264 }
-            else if preferred > 0 && catalog.video_profiles.iter().any(|p| p.codec == preferred) {
-                preferred
-            } else { CODEC_HEVC };
+        let codec = if avc_only {
+            CODEC_H264
+        } else if preferred > 0 && catalog.video_profiles.iter().any(|p| p.codec == preferred) {
+            preferred
+        } else {
+            CODEC_HEVC
+        };
         let mut req = StartSessionRequest {
             app_id,
             width,
@@ -536,10 +569,15 @@ pub unsafe extern "C" fn vibe_client_connect_and_launch_with_catalog(
         let (client, init_kbps) = match ffi_block_on(async {
             let mut client = crate::p2p_prewarm::connect_controller(&target, &cid, ed_pub).await?;
             let boot = client.fetch_bootstrap("").await?;
-            let (w, h, rate) = (boot.desktop_width, boot.desktop_height, boot.desktop_fps_x100);
+            let (w, h, rate) = (
+                boot.desktop_width,
+                boot.desktop_height,
+                boot.desktop_fps_x100,
+            );
             client.host_display_mode = [w, h, rate];
-            let active_tier = crate::ffi_vsp_ext::live_path(&client)
-                .map_or(0, |(cost, ep)| crate::ffi_vsp_ext::classify_live_route_tier(cost, ep));
+            let active_tier = crate::ffi_vsp_ext::live_path(&client).map_or(0, |(cost, ep)| {
+                crate::ffi_vsp_ext::classify_live_route_tier(cost, ep)
+            });
             let tier_override = if active_tier >= 2 {
                 Some(relay_tier)
             } else if active_tier == 1 || active_tier < 0 {

@@ -78,8 +78,11 @@ async fn deployed_peer_rpc() {
     .await;
     for p in [&a, &b] {
         let s = p.status_report();
-        println!("verified_server_stats={} per_server_latency={}", s.server_rtt_us.len(),
-            s.server_rtt_us.values().any(|&us|us>0));
+        println!(
+            "verified_server_stats={} per_server_latency={}",
+            s.server_rtt_us.len(),
+            s.server_rtt_us.values().any(|&us| us > 0)
+        );
         println!(
             "seed_connected={} seed_rtt_us={} routes={} stalled={} strict={}",
             s.bootstrap_connected,
@@ -99,8 +102,11 @@ async fn deployed_peer_rpc() {
     if deny {
         // This opt-in negative control deliberately removes client-side
         // restrictions on BOTH endpoints, otherwise it only tests local policy.
-        for p in [&a,&b] {
-            let grants:Vec<_>=seed.split(',').map(|s| (s.trim().to_string(),true)).collect();
+        for p in [&a, &b] {
+            let grants: Vec<_> = seed
+                .split(',')
+                .map(|s| (s.trim().to_string(), true))
+                .collect();
             p.peer_manager().set_vv_relay_permissions(&grants);
         }
         verify_rpc(&client, &host).await;

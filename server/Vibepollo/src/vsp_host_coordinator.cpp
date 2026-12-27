@@ -18,11 +18,11 @@
  */
 #include "vsp_host_coordinator.h"
 
+#include "vibe_quic/vibe_quic_ffi_loader.h"
+
 #include <algorithm>
 #include <filesystem>
 #include <utility>
-
-#include "vibe_quic/vibe_quic_ffi_loader.h"
 
 #ifdef _WIN32
   #include "platform/windows/winlogon_broker_client.h"
@@ -134,7 +134,9 @@ namespace vibe::coordinator {
     dynamic_fec_enabled_.store(zero_tax_dynamic_fec, std::memory_order_release);
     duplex_mic_aec_enabled_.store(duplex_mic_aec, std::memory_order_release);
     spatial_audio_enabled_.store(spatial_audio_objects, std::memory_order_release);
-    if (!zero_tax_dynamic_fec) vibe::abr::set_session_dynamic_fec_active(false, 0);
+    if (!zero_tax_dynamic_fec) {
+      vibe::abr::set_session_dynamic_fec_active(false, 0);
+    }
   }
 
   void VspHostCoordinator::configure_privacy_and_vdd_policy(
@@ -148,18 +150,29 @@ namespace vibe::coordinator {
 
   void VspHostCoordinator::notify_desktop_idle_state(bool is_sleeping) noexcept {
     const bool prev = desktop_idle_sleeping_.exchange(is_sleeping, std::memory_order_acq_rel);
-    if (prev == is_sleeping) return;
-    if (!is_sleeping) pending_idle_wake_flag_.store(true, std::memory_order_release);
+    if (prev == is_sleeping) {
+      return;
+    }
+    if (!is_sleeping) {
+      pending_idle_wake_flag_.store(true, std::memory_order_release);
+    }
     if (const auto rt = runtime_snapshot_.load(std::memory_order_acquire); rt != nullptr && rt->is_running()) {
       rt->set_desktop_idle(is_sleeping);
     }
   }
 
   void VspHostCoordinator::update_active_capture_touch_port(
-    int offset_x, int offset_y, int monitor_width, int monitor_height,
-    int env_width, int env_height, std::string output_name
+    int offset_x,
+    int offset_y,
+    int monitor_width,
+    int monitor_height,
+    int env_width,
+    int env_height,
+    std::string output_name
   ) noexcept {
-    if (monitor_width <= 0 || monitor_height <= 0) return;
+    if (monitor_width <= 0 || monitor_height <= 0) {
+      return;
+    }
     std::lock_guard<std::mutex> vlk(viewport_mutex_);
     active_capture_viewport_.active = true;
     active_capture_viewport_.offset_x = offset_x;
@@ -211,7 +224,9 @@ namespace vibe::coordinator {
     vibe::abr::set_session_dynamic_fec_active(false, 0);
     privacy_curtain_.fail_safe_dismiss_all();
     vdd_lifecycle_.force_teardown_all();
-    if (worker_to_join.joinable()) worker_to_join.join();
+    if (worker_to_join.joinable()) {
+      worker_to_join.join();
+    }
     bridge_to_destroy.reset();
     if (runtime_to_stop) {
       runtime_to_stop->stop();
@@ -284,7 +299,9 @@ namespace vibe::coordinator {
     stop_under_lifecycle_lock();
 
     auto rt = std::make_shared<vibe::quic::VspServerRuntime>(cfg);
-    if (!rt->start()) return false;
+    if (!rt->start()) {
+      return false;
+    }
     auto br = std::make_unique<vibe::bridge::VspSessionBridge>(*rt, std::move(host_sinks));
 
     {
@@ -308,7 +325,8 @@ namespace vibe::coordinator {
               // step has released held inputs and reconciled the display.
               if (!is_client_connected()) {
                 const auto rt = current_runtime();
-                if (!rt || worker_stop_.load(std::memory_order_acquire)) break;
+                if (!rt || worker_stop_.load(std::memory_order_acquire))
+                  break;
                 uint64_t wait_us = policy::kEasyTierSnapshotSyncIntervalUs;
                 const auto deadline = vdd_lifecycle_.snapshot().grace_deadline_us;
                 if (deadline && !vdd_lifecycle_.is_privacy_screen_locked()) {
@@ -318,7 +336,8 @@ namespace vibe::coordinator {
                 // No lifecycle, step or runtime locks held. Rust remembers a
                 // launch or stop that occurred after step_once and before wait.
                 const auto timeout_ms = static_cast<uint32_t>((wait_us + 999) / 1000);
-                if (vibe_server_wait_host_pump(rt->raw_server_handle(), timeout_ms) >= 0) continue;
+                if (vibe_server_wait_host_pump(rt->raw_server_handle(), timeout_ms) >= 0)
+                  continue;
               }
 #endif
             } catch (...) {
@@ -354,15 +373,12 @@ namespace vibe::coordinator {
     const uint16_t clamped_port = policy::clamp_vsp_quic_port(config::easytier_vsp.vsp_quic_port);
     vibe::quic::VspServerConfig cfg {};
     cfg.bind_address = policy::format_ipv4_any_bind_address(clamped_port);
-    cfg.host_name = config::nvhttp.sunshine_name.empty()
-                      ? std::string(policy::kDefaultVspHostDisplayName)
-                      : config::nvhttp.sunshine_name;
+    cfg.host_name = config::nvhttp.sunshine_name.empty() ? std::string(policy::kDefaultVspHostDisplayName) : config::nvhttp.sunshine_name;
     const std::string &anchor_state = !config::nvhttp.pkey.empty() ? config::nvhttp.pkey : config::nvhttp.file_state;
     if (!anchor_state.empty()) {
       const auto parent = std::filesystem::path(anchor_state).parent_path();
       cfg.identity_pkcs8_path =
-        (parent.empty() ? std::filesystem::path(policy::kDefaultVspIdentityFilename)
-                        : (parent / policy::kDefaultVspIdentityFilename))
+        (parent.empty() ? std::filesystem::path(policy::kDefaultVspIdentityFilename) : (parent / policy::kDefaultVspIdentityFilename))
           .string();
     }
     cfg.authorized_ed25519_keys = config::split_config_list(config::easytier_vsp.vsp_authorized_keys);
@@ -415,7 +431,9 @@ namespace vibe::coordinator {
       dir.single_frame_vbv_bits =
         vibe::abr::TargetAbrCoordinator::compute_tight_single_frame_vbv_bits(ev.target_max_bitrate_kbps, fps_x100);
     }
-    if (ev.refresh_tier >= 2U) dir.recovery_kind = vibe::abr::RecoveryDirectiveKind::ColdStartIdr;
+    if (ev.refresh_tier >= 2U) {
+      dir.recovery_kind = vibe::abr::RecoveryDirectiveKind::ColdStartIdr;
+    }
     if (dir.update_bitrate || dir.recovery_kind != vibe::abr::RecoveryDirectiveKind::None) {
       pending_directive_ = dir;
     }
@@ -488,7 +506,9 @@ namespace vibe::coordinator {
             (void) bridge_->release_all_held_inputs();
           }
           const auto vdd_rc = vdd_lifecycle_.on_client_connected(
-            ed.ed25519_pubkey_hex, runtime_->host_ed25519_pubkey_hex(), now_us
+            ed.ed25519_pubkey_hex,
+            runtime_->host_ed25519_pubkey_hex(),
+            now_us
           );
           const bool curtain_ok =
             privacy_curtain_.on_session_started(runtime_->host_ed25519_pubkey_hex(), ed.ed25519_pubkey_hex);
@@ -513,7 +533,9 @@ namespace vibe::coordinator {
         if (had_connected_client_) {
           had_connected_client_ = false;
           tracked_client_ed25519_hex_.clear();
-          if (bridge_) (void) bridge_->release_all_held_inputs();
+          if (bridge_) {
+            (void) bridge_->release_all_held_inputs();
+          }
           vdd_lifecycle_.on_client_disconnected(ed.last_disconnect_was_graceful, now_us);
         }
         while (runtime_->pop_privacy_curtain_event().has_value()) {
@@ -527,7 +549,9 @@ namespace vibe::coordinator {
         (void) privacy_curtain_.on_session_started(runtime_->host_ed25519_pubkey_hex(), {});
       } else if (!now_conn && had_connected_client_) {
         had_connected_client_ = false;
-        if (bridge_) (void) bridge_->release_all_held_inputs();
+        if (bridge_) {
+          (void) bridge_->release_all_held_inputs();
+        }
         privacy_curtain_.fail_safe_dismiss_all();
       }
     }
@@ -535,12 +559,16 @@ namespace vibe::coordinator {
   }
 
   void VspHostCoordinator::step_once(uint64_t now_us) {
-    if (!active_.load(std::memory_order_acquire)) return;
+    if (!active_.load(std::memory_order_acquire)) {
+      return;
+    }
     vibe::abr::EncoderReconfigureDirective dir {};
     bool has_dir = false;
     {
       std::lock_guard<std::mutex> slock(step_mutex_);
-      if (!active_.load(std::memory_order_relaxed) || !runtime_ || !bridge_ || !runtime_->is_running()) return;
+      if (!active_.load(std::memory_order_relaxed) || !runtime_ || !bridge_ || !runtime_->is_running()) {
+        return;
+      }
       uint32_t live_perms = runtime_->active_client_permissions();
       reconcile_client_identity_and_curtain_locked(live_perms, now_us);
       if (active_client_perms_.exchange(live_perms, std::memory_order_acq_rel) != live_perms) {
@@ -591,8 +619,10 @@ namespace vibe::coordinator {
   }
 
   std::optional<vibe::abr::EncoderReconfigureDirective>
-  VspHostCoordinator::consume_pending_encoder_directive() noexcept {
-    if (!active_.load(std::memory_order_relaxed)) return std::nullopt;
+    VspHostCoordinator::consume_pending_encoder_directive() noexcept {
+    if (!active_.load(std::memory_order_relaxed)) {
+      return std::nullopt;
+    }
     std::lock_guard<std::mutex> dlock(directive_mutex_);
     auto out = pending_directive_;
     pending_directive_.reset();
@@ -607,66 +637,117 @@ namespace vibe::coordinator {
   }
 
   bool VspHostCoordinator::on_cursor_shape(
-    uint64_t shape_hash, uint32_t standard_kind, bool visible,
-    uint32_t width, uint32_t height, int32_t hotspot_x, int32_t hotspot_y,
-    const uint8_t *rgba_ptr, std::size_t rgba_len
+    uint64_t shape_hash,
+    uint32_t standard_kind,
+    bool visible,
+    uint32_t width,
+    uint32_t height,
+    int32_t hotspot_x,
+    int32_t hotspot_y,
+    const uint8_t *rgba_ptr,
+    std::size_t rgba_len
   ) noexcept {
-    if (!active_.load(std::memory_order_relaxed)) return false;
+    if (!active_.load(std::memory_order_relaxed)) {
+      return false;
+    }
     const auto rt = runtime_snapshot_.load(std::memory_order_acquire);
-    if (!rt || !rt->is_running()) return false;
+    if (!rt || !rt->is_running()) {
+      return false;
+    }
     if (desktop_idle_sleeping_.exchange(false, std::memory_order_acq_rel)) {
       pending_idle_wake_flag_.store(true, std::memory_order_release);
       rt->set_desktop_idle(false);
     }
     return rt->push_cursor_shape(
-      shape_hash, standard_kind, visible, width, height, hotspot_x, hotspot_y, rgba_ptr, rgba_len
+      shape_hash,
+      standard_kind,
+      visible,
+      width,
+      height,
+      hotspot_x,
+      hotspot_y,
+      rgba_ptr,
+      rgba_len
     );
   }
 
   int VspHostCoordinator::on_encoded_video_access_unit(
-    uint8_t track_id, uint32_t frame_id, bool is_idr, bool /*after_ref_frame_invalidation*/,
-    const uint8_t *payload, std::size_t len,
+    uint8_t track_id,
+    uint32_t frame_id,
+    bool is_idr,
+    bool /*after_ref_frame_invalidation*/,
+    const uint8_t *payload,
+    std::size_t len,
     const vibe::telemetry::HostFrameStageTimings *stage_timings
   ) noexcept {
-    if (!active_.load(std::memory_order_relaxed) || !payload || len == 0) return 0;
+    if (!active_.load(std::memory_order_relaxed) || !payload || len == 0) {
+      return 0;
+    }
     const auto rt = runtime_snapshot_.load(std::memory_order_acquire);
-    if (!rt || !rt->is_running()) return 0;
+    if (!rt || !rt->is_running()) {
+      return 0;
+    }
     const bool fec_enabled = dynamic_fec_enabled_.load(std::memory_order_relaxed);
 
     // Neither periodic frame numbers nor reference invalidation establish
     // which reference the encoder actually retained or used for prediction.
     uint8_t flags = VSP_VIDEO_FLAG_END_OF_FRAME;
-    if (is_idr) flags |= VSP_VIDEO_FLAG_KEYFRAME;
+    if (is_idr) {
+      flags |= VSP_VIDEO_FLAG_KEYFRAME;
+    }
     if (pending_idle_wake_flag_.exchange(false, std::memory_order_acq_rel)) {
       flags |= VSP_VIDEO_FLAG_DESKTOP_IDLE_WAKE;
     }
     const uint8_t fec_pct = fec_enabled ? rt->latest_recommended_fec_pct() : 0U;
     const uint8_t min_parity = (fec_pct > 0U && is_idr) ? 1U : 0U;
     return rt->send_video_frame_packetized_ex(
-      track_id, frame_id, flags, std::nullopt, fec_pct, min_parity, payload, len, stage_timings
+      track_id,
+      frame_id,
+      flags,
+      std::nullopt,
+      fec_pct,
+      min_parity,
+      payload,
+      len,
+      stage_timings
     );
   }
 
   int64_t VspHostCoordinator::on_encoded_audio_packet(
-    uint16_t channels_mask, uint16_t rms_energy_q15, uint32_t frame_duration_us,
-    const uint8_t *opus_payload, std::size_t opus_len,
+    uint16_t channels_mask,
+    uint16_t rms_energy_q15,
+    uint32_t frame_duration_us,
+    const uint8_t *opus_payload,
+    std::size_t opus_len,
     std::optional<std::pair<int16_t, int16_t>> spatial_azimuth_elevation_cdeg
   ) noexcept {
-    if (!active_.load(std::memory_order_relaxed) || !opus_payload || opus_len == 0) return 0;
+    if (!active_.load(std::memory_order_relaxed) || !opus_payload || opus_len == 0) {
+      return 0;
+    }
     const auto rt = runtime_snapshot_.load(std::memory_order_acquire);
-    if (!rt || !rt->is_running()) return 0;
+    if (!rt || !rt->is_running()) {
+      return 0;
+    }
     const auto effective_spatial =
       spatial_audio_enabled_.load(std::memory_order_relaxed) ? spatial_azimuth_elevation_cdeg : std::nullopt;
     const int16_t az_cdeg = effective_spatial.has_value() ? effective_spatial->first : int16_t {0};
     const int16_t el_cdeg = effective_spatial.has_value() ? effective_spatial->second : int16_t {0};
     return rt->send_spatial_audio_frame(
-      channels_mask, rms_energy_q15, frame_duration_us,
-      az_cdeg, el_cdeg, effective_spatial.has_value(), opus_payload, opus_len
+      channels_mask,
+      rms_energy_q15,
+      frame_duration_us,
+      az_cdeg,
+      el_cdeg,
+      effective_spatial.has_value(),
+      opus_payload,
+      opus_len
     );
   }
 
   bool VspHostCoordinator::on_uplink_mic_packet(const vibe::quic::UplinkMicPacket &pkt) noexcept {
-    if (!duplex_mic_aec_enabled_.load(std::memory_order_relaxed)) return false;
+    if (!duplex_mic_aec_enabled_.load(std::memory_order_relaxed)) {
+      return false;
+    }
     try {
       return uplink_mic_sink_.ingest_packet(pkt, true);
     } catch (...) {

@@ -4,6 +4,7 @@
 No Win32 host or repository build is required. --source accepts an older
 misc.cpp to demonstrate the repeated-frame restoration regression.
 """
+
 import argparse
 from pathlib import Path
 import subprocess
@@ -14,15 +15,15 @@ ROOT = Path(__file__).resolve().parents[2]
 
 def function(source, signature):
     start = source.index(signature)
-    brace = source.index('{', start)
+    brace = source.index("{", start)
     depth, end = 1, brace + 1
     while depth:
-        depth += (source[end] == '{') - (source[end] == '}')
+        depth += (source[end] == "{") - (source[end] == "}")
         end += 1
     return source[start:end]
 
 
-PRELUDE = r'''
+PRELUDE = r"""
 #include <iostream>
 #include <mutex>
 #include <string_view>
@@ -60,9 +61,9 @@ int SystemParametersInfoW(unsigned action, unsigned, void *data, unsigned) {
   }
   return 1;
 }
-'''
+"""
 
-TESTS = r'''
+TESTS = r"""
 unsigned failures = 0, cases = 0;
 void check(bool ok, const char *name) {
   ++cases;
@@ -140,35 +141,39 @@ int main() {
   std::cout << cases << " Mouse Keys cases, " << failures << " failed\n";
   return failures ? 1 : 0;
 }
-'''
+"""
 
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument('--source', type=Path, default=ROOT / 'src/platform/windows/misc.cpp')
-    parser.add_argument('--compiler', default='c++')
+    parser.add_argument("--source", type=Path, default=ROOT / "src/platform/windows/misc.cpp")
+    parser.add_argument("--compiler", default="c++")
     args = parser.parse_args()
     source = args.source.read_text()
-    start = source.index(';', source.index('using adapteraddrs_t =')) + 1
-    globals_source = source[start:source.index('  HANDLE qos_handle', start)]
-    enable = function(source, '  void enable_mouse_keys()')
-    stop = function(source, '  void streaming_will_stop()')
-    restore = 'void restore_mouse_keys() {\n' + stop[stop.index('    // Restore Mouse Keys'):]
-    with tempfile.TemporaryDirectory(prefix='mouse-keys-test-') as directory:
-        cpp = Path(directory) / 'test.cpp'
-        executable = Path(directory) / 'test'
-        cpp.write_text(PRELUDE + globals_source + enable + '\n' + restore + TESTS)
-        command = [args.compiler, '-std=c++20', '-Wall', '-Wextra', '-Werror', '-pthread']
+    start = source.index(";", source.index("using adapteraddrs_t =")) + 1
+    globals_source = source[start : source.index("  HANDLE qos_handle", start)]
+    enable = function(source, "  void enable_mouse_keys()")
+    stop = function(source, "  void streaming_will_stop()")
+    restore = "void restore_mouse_keys() {\n" + stop[stop.index("    // Restore Mouse Keys") :]
+    with tempfile.TemporaryDirectory(prefix="mouse-keys-test-") as directory:
+        cpp = Path(directory) / "test.cpp"
+        executable = Path(directory) / "test"
+        cpp.write_text(PRELUDE + globals_source + enable + "\n" + restore + TESTS)
+        command = [args.compiler, "-std=c++20", "-Wall", "-Wextra", "-Werror", "-pthread"]
         try:
-            subprocess.run(command + ['-fsanitize=undefined', str(cpp), '-o', str(executable)],
-                           check=True, capture_output=True, text=True)
+            subprocess.run(
+                command + ["-fsanitize=undefined", str(cpp), "-o", str(executable)],
+                check=True,
+                capture_output=True,
+                text=True,
+            )
         except subprocess.CalledProcessError as error:
-            if 'cannot find -lubsan' not in error.stderr:
+            if "cannot find -lubsan" not in error.stderr:
                 raise
-            print('UBSan runtime unavailable; running functional assertions without sanitizer')
-            subprocess.run(command + [str(cpp), '-o', str(executable)], check=True)
+            print("UBSan runtime unavailable; running functional assertions without sanitizer")
+            subprocess.run(command + [str(cpp), "-o", str(executable)], check=True)
         return subprocess.run([str(executable)], check=False).returncode
 
 
-if __name__ == '__main__':
+if __name__ == "__main__":
     raise SystemExit(main())

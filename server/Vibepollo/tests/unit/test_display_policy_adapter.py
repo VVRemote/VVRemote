@@ -4,42 +4,50 @@ Usage: python3 tests/unit/test_display_policy_adapter.py [repo] [adapter-source]
 The optional source override supports before/after verification. Network and
 Windows display APIs are not needed; only the launch-session data is stubbed.
 """
+
 import pathlib
 import subprocess
 import sys
 import tempfile
 
 root = pathlib.Path(sys.argv[1]).resolve() if len(sys.argv) > 1 else pathlib.Path(__file__).resolve().parents[2]
-adapter_source = pathlib.Path(sys.argv[2]).read_text() if len(sys.argv) > 2 else (root / 'src/display_device.cpp').read_text()
+adapter_source = (
+    pathlib.Path(sys.argv[2]).read_text() if len(sys.argv) > 2 else (root / "src/display_device.cpp").read_text()
+)
 
 
 def function(source, signature):
     start = source.index(signature)
-    brace = source.index('{', start)
+    brace = source.index("{", start)
     depth = 1
     end = brace + 1
     while depth:
-        depth += (source[end] == '{') - (source[end] == '}')
+        depth += (source[end] == "{") - (source[end] == "}")
         end += 1
     return source[start:end]
 
 
-adapter = function(adapter_source, 'policy::session_t to_policy_session(')
-refresh = function((root / 'src/rtsp.h').read_text(), 'inline std::uint32_t effective_display_refresh_millihz(')
+adapter = function(adapter_source, "policy::session_t to_policy_session(")
+refresh = function((root / "src/rtsp.h").read_text(), "inline std::uint32_t effective_display_refresh_millihz(")
 # This is an input contract, not a property to infer from the implementation.
 # Vibepollo's launch boundary stores millihertz. Its refresh helper also accepts
 # legacy integer Hz; removing normalization must fail fixed expectations.
-program = r'''
+program = (
+    r"""
 #include <cassert>
 #include <iostream>
 #include "src/display_device_policy.h"
 #include "src/framegen_policy.h"
 namespace rtsp_stream {
  struct launch_session_t : display_device::policy::session_t {};
-''' + refresh + r'''
+"""
+    + refresh
+    + r"""
 }
 namespace policy = display_device::policy;
-''' + adapter + r'''
+"""
+    + adapter
+    + r"""
 int main() {
  policy::video_config_t video;
  video.dd.configuration_option = policy::video_config_t::dd_t::config_option_e::ensure_active;
@@ -114,11 +122,28 @@ int main() {
  ++count;
  std::cout << count << " adapter refresh cases passed\n";
 }
-'''
-with tempfile.TemporaryDirectory(prefix='display-policy-adapter-') as temporary:
+"""
+)
+with tempfile.TemporaryDirectory(prefix="display-policy-adapter-") as temporary:
     directory = pathlib.Path(temporary)
-    source = directory / 'test.cpp'
+    source = directory / "test.cpp"
     source.write_text(program)
-    binary = directory / 'test'
-    subprocess.run(['g++', '-std=c++20', '-Wall', '-Wextra', '-Werror', '-Wno-missing-field-initializers', '-I', str(root), str(source), str(root / 'src/display_device_policy.cpp'), '-o', str(binary)], check=True)
+    binary = directory / "test"
+    subprocess.run(
+        [
+            "g++",
+            "-std=c++20",
+            "-Wall",
+            "-Wextra",
+            "-Werror",
+            "-Wno-missing-field-initializers",
+            "-I",
+            str(root),
+            str(source),
+            str(root / "src/display_device_policy.cpp"),
+            "-o",
+            str(binary),
+        ],
+        check=True,
+    )
     subprocess.run([str(binary)], check=True)

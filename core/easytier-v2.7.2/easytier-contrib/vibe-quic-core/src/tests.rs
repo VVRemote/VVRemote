@@ -337,9 +337,23 @@ async fn test_vsp1_v11_cpace_pake_enrollment_uri_3tier_reconfigure_timing_probe_
         .unwrap();
 
     client.set_cursor_mode(false).await.unwrap();
-    assert!(!server.state.streaming_client().unwrap().local_cursor.load(std::sync::atomic::Ordering::Acquire));
+    assert!(
+        !server
+            .state
+            .streaming_client()
+            .unwrap()
+            .local_cursor
+            .load(std::sync::atomic::Ordering::Acquire)
+    );
     client.set_cursor_mode(true).await.unwrap();
-    assert!(server.state.streaming_client().unwrap().local_cursor.load(std::sync::atomic::Ordering::Acquire));
+    assert!(
+        server
+            .state
+            .streaming_client()
+            .unwrap()
+            .local_cursor
+            .load(std::sync::atomic::Ordering::Acquire)
+    );
     let rgba_cursor = CursorShapeMessage {
         shape_hash: 0xDEAD_BEEF_1111,
         standard_kind: CURSOR_KIND_CUSTOM_RGBA,
@@ -377,10 +391,30 @@ async fn test_vsp1_v11_cpace_pake_enrollment_uri_3tier_reconfigure_timing_probe_
         .unwrap();
     assert_eq!(slot0, 0);
     let (slot1, _) = server
-        .send_video_frame_packetized(0, 11, VIDEO_FLAG_END_OF_FRAME, true, None, 0, None, &[], &[&[0x11]])
+        .send_video_frame_packetized(
+            0,
+            11,
+            VIDEO_FLAG_END_OF_FRAME,
+            true,
+            None,
+            0,
+            None,
+            &[],
+            &[&[0x11]],
+        )
         .unwrap();
     let (slot2, _) = server
-        .send_video_frame_packetized(0, 12, VIDEO_FLAG_END_OF_FRAME, true, None, 0, None, &[], &[&[0x22]])
+        .send_video_frame_packetized(
+            0,
+            12,
+            VIDEO_FLAG_END_OF_FRAME,
+            true,
+            None,
+            0,
+            None,
+            &[],
+            &[&[0x22]],
+        )
         .unwrap();
     assert_eq!(slot1, 1);
     assert_eq!(slot2, 0, "2-slot ping-pong LTR wraps 0 -> 1 -> 0");
@@ -397,7 +431,10 @@ async fn test_vsp1_v11_cpace_pake_enrollment_uri_3tier_reconfigure_timing_probe_
         "std::mem::take MUST atomically clear accumulated pointer delta after drain!"
     );
     assert!(server.pop_latest_key_sync().unwrap().all_keys_up);
-    assert_eq!(server.pop_latest_ime().unwrap().text_utf8, "你好 VSP/1 v1.1！");
+    assert_eq!(
+        server.pop_latest_ime().unwrap().text_utf8,
+        "你好 VSP/1 v1.1！"
+    );
     assert!(server.pop_latest_clipboard().is_some());
     assert!(server.pop_latest_file_msg().is_some());
 
@@ -416,7 +453,10 @@ async fn test_vsp1_v11_cpace_pake_enrollment_uri_3tier_reconfigure_timing_probe_
     }
 
     // 8. Turn observability ON + send multi-shard frame + verify standalone `DGRAM_TIMING_PROBE (0x08)`:
-    client.set_observability_config(true, 1, true).await.unwrap();
+    client
+        .set_observability_config(true, 1, true)
+        .await
+        .unwrap();
     let sidebands = vec![
         VideoSidebandTlv {
             tlv_type: SIDEBAND_TLV_HDR10_PLUS_ST2094_40,
@@ -519,13 +559,27 @@ async fn test_vsp1_v11_cpace_pake_enrollment_uri_3tier_reconfigure_timing_probe_
 async fn test_unified_controller_wait_pin_and_simultaneous_qr_key_coexistence() {
     use crate::pake_pair::is_strict_physical_lan_source;
 
-    assert!(is_strict_physical_lan_source("192.168.1.25:47999".parse().unwrap()));
-    assert!(is_strict_physical_lan_source("10.0.0.15:47999".parse().unwrap()));
-    assert!(is_strict_physical_lan_source("127.0.0.1:47999".parse().unwrap()));
-    assert!(!is_strict_physical_lan_source("10.144.144.2:47999".parse().unwrap()));
-    assert!(!is_strict_physical_lan_source("100.64.0.9:47999".parse().unwrap()));
-    assert!(!is_strict_physical_lan_source("198.18.0.1:47999".parse().unwrap()));
-    assert!(!is_strict_physical_lan_source("203.0.113.42:47999".parse().unwrap()));
+    assert!(is_strict_physical_lan_source(
+        "192.168.1.25:47999".parse().unwrap()
+    ));
+    assert!(is_strict_physical_lan_source(
+        "10.0.0.15:47999".parse().unwrap()
+    ));
+    assert!(is_strict_physical_lan_source(
+        "127.0.0.1:47999".parse().unwrap()
+    ));
+    assert!(!is_strict_physical_lan_source(
+        "10.144.144.2:47999".parse().unwrap()
+    ));
+    assert!(!is_strict_physical_lan_source(
+        "100.64.0.9:47999".parse().unwrap()
+    ));
+    assert!(!is_strict_physical_lan_source(
+        "198.18.0.1:47999".parse().unwrap()
+    ));
+    assert!(!is_strict_physical_lan_source(
+        "203.0.113.42:47999".parse().unwrap()
+    ));
 
     let srv_id = VibeIdentity::generate("unified-host").unwrap();
     let cli_pin_id = VibeIdentity::generate("lan-controller").unwrap();
@@ -573,7 +627,10 @@ async fn test_unified_controller_wait_pin_and_simultaneous_qr_key_coexistence() 
     .await
     .expect("Coexisting QR enrollment key must still succeed");
     assert_eq!(paired_by_qr, srv_id.ed25519_pubkey);
-    assert_eq!(server.state.invitation.read().unwrap().status() & 255, crate::host_pin::Phase::Paired as u64);
+    assert_eq!(
+        server.state.invitation.read().unwrap().status() & 255,
+        crate::host_pin::Phase::Paired as u64
+    );
 
     server.shutdown();
 }

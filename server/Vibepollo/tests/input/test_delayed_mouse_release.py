@@ -4,6 +4,7 @@
 Run directly with Python; no platform backend, Moonlight, or configured build is
 needed. --source can point at an older input.cpp to verify regression failures.
 """
+
 import argparse
 from pathlib import Path
 import subprocess
@@ -11,38 +12,40 @@ import tempfile
 
 ROOT = Path(__file__).resolve().parents[2]
 
+
 def read_input_sources(path: Path) -> str:
-    text = path.read_text(encoding='utf-8')
-    if path.resolve() == (ROOT / 'src/input.cpp').resolve():
+    text = path.read_text(encoding="utf-8")
+    if path.resolve() == (ROOT / "src/input.cpp").resolve():
         for rel in (
-            'src/input_internal.h',
-            'src/input_runtime_lifecycle.cpp',
-            'src/input_packet_printer.cpp',
-            'src/input_packet_batcher.cpp',
-            'src/input_touch_sensor_handlers.cpp',
+            "src/input_internal.h",
+            "src/input_runtime_lifecycle.cpp",
+            "src/input_packet_printer.cpp",
+            "src/input_packet_batcher.cpp",
+            "src/input_touch_sensor_handlers.cpp",
         ):
             extra = ROOT / rel
             if extra.exists():
-                cleaned = '\n'.join(
-                    line for line in extra.read_text(encoding='utf-8').splitlines()
-                    if not line.lstrip().startswith(('#include', '#pragma once'))
+                cleaned = "\n".join(
+                    line
+                    for line in extra.read_text(encoding="utf-8").splitlines()
+                    if not line.lstrip().startswith(("#include", "#pragma once"))
                 )
-                text += '\n' + cleaned
+                text += "\n" + cleaned
     return text
 
 
 def function(source, signature):
     start = source.index(signature)
-    brace = source.index('{', start)
+    brace = source.index("{", start)
     depth = 1
     end = brace + 1
     while depth:
-        depth += (source[end] == '{') - (source[end] == '}')
+        depth += (source[end] == "{") - (source[end] == "}")
         end += 1
     return source[start:end]
 
 
-PRELUDE = r'''
+PRELUDE = r"""
 #include "src/input_session_config.h"
 #include "src/input_packet_buffer.h"
 #include <array>
@@ -205,37 +208,42 @@ namespace platf {
   std::vector<keyboard_event_t> keyboard_events;
   void keyboard_update(int, int key, bool release, int flags) { keyboard_events.push_back({key, release, flags}); }
 }
-'''
+"""
+
 
 def production_prelude(source):
     """Use the actual production tracking arrays, including their bounds."""
     import re
-    internal_h = ROOT / 'src/input_internal.h'
-    if '  struct queued_input_packet_t {' not in source and internal_h.exists():
-        source = internal_h.read_text(encoding='utf-8') + '\n' + source
+
+    internal_h = ROOT / "src/input_internal.h"
+    if "  struct queued_input_packet_t {" not in source and internal_h.exists():
+        source = internal_h.read_text(encoding="utf-8") + "\n" + source
     prelude = PRELUDE
-    if '  struct queued_input_packet_t {' in source:
-        start = source.index('  struct queued_input_packet_t {')
-        end = source.index('\n  struct input_t {', start)
-        prelude = prelude.replace('struct input_t {', source[start:end] + '\nstruct input_t {')
-        prelude = prelude.replace('  std::list<int> input_queue;', '  std::list<queued_input_packet_t> input_queue;\n  std::atomic_uint64_t guide_permission_state {1};\n  std::atomic_bool input_queue_task_scheduled {false};\n  int feedback_queue = 0;\n  bool persist_gamepads = false;')
-    for name in ('mouse_press', 'mouse_press_owner'):
-        pattern = rf'(?:static )?std::array<[^;]+> {name} {{}};'
+    if "  struct queued_input_packet_t {" in source:
+        start = source.index("  struct queued_input_packet_t {")
+        end = source.index("\n  struct input_t {", start)
+        prelude = prelude.replace("struct input_t {", source[start:end] + "\nstruct input_t {")
+        prelude = prelude.replace(
+            "  std::list<int> input_queue;",
+            "  std::list<queued_input_packet_t> input_queue;\n  std::atomic_uint64_t guide_permission_state {1};\n  std::atomic_bool input_queue_task_scheduled {false};\n  int feedback_queue = 0;\n  bool persist_gamepads = false;",
+        )
+    for name in ("mouse_press", "mouse_press_owner"):
+        pattern = rf"(?:static )?std::array<[^;]+> {name} {{}};"
         declaration = re.search(pattern, source)
         if declaration:
             prelude = re.sub(pattern, declaration.group(), prelude)
     # Keep this fake backend constructor's value transfers identical to the
     # production constructor. Session selection is tested through the real
     # config resolver and allocation adapters in test_guide_session_config.py.
-    for name in ('guide_button_key', 'guide_button_controller'):
-        pattern = rf'{name} \{{guide_button\.[^}}]+\}}'
+    for name in ("guide_button_key", "guide_button_controller"):
+        pattern = rf"{name} \{{guide_button\.[^}}]+\}}"
         initializer = re.search(pattern, source)
         if initializer:
             prelude = re.sub(pattern, initializer.group(), prelude)
     return prelude
 
 
-TESTS = r'''
+TESTS = r"""
 void button(std::shared_ptr<input_t> &input, int code, bool release) {
   button_packet packet {{release ? MOUSE_BUTTON_UP_EVENT_MAGIC_GEN5 : 0}, code};
   passthrough(input, &packet);
@@ -364,50 +372,80 @@ int main(int argc, char **argv) {
     button(a, BUTTON_RIGHT, true); expect({{3, false}, {3, true}});
   } else { return 2; }
 }
-'''
+"""
 
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument('--source', type=Path, default=ROOT / 'src/input.cpp')
+    parser.add_argument("--source", type=Path, default=ROOT / "src/input.cpp")
     args = parser.parse_args()
     source = args.source.read_text()
-    handlers = '\n'.join(function(source, signature) for signature in (
-        'void passthrough(std::shared_ptr<input_t> &input, PNV_REL_MOUSE_MOVE_PACKET packet)',
-        'void passthrough(std::shared_ptr<input_t> &input, PNV_MOUSE_BUTTON_PACKET packet)',
-        'uint16_t host_keycode(uint16_t key)',
-        'void release_key(const held_key_t &key)',
-        'void free_gamepad(platf::input_t &platf_input, int id)',
-        'void reset_gamepad(gamepad_t &gamepad)',
-        'void reset(std::shared_ptr<input_t> &input)',
-    ) if signature in source)
+    handlers = "\n".join(
+        function(source, signature)
+        for signature in (
+            "void passthrough(std::shared_ptr<input_t> &input, PNV_REL_MOUSE_MOVE_PACKET packet)",
+            "void passthrough(std::shared_ptr<input_t> &input, PNV_MOUSE_BUTTON_PACKET packet)",
+            "uint16_t host_keycode(uint16_t key)",
+            "void release_key(const held_key_t &key)",
+            "void free_gamepad(platf::input_t &platf_input, int id)",
+            "void reset_gamepad(gamepad_t &gamepad)",
+            "void reset(std::shared_ptr<input_t> &input)",
+        )
+        if signature in source
+    )
     cases = [
-        'cancelled_release', 'completed_release', 'running_release', 'queued_release',
-        'relative_move_pending', 'relative_release_immediate', 'right_click_order',
-        'relative_right_press', 'newer_client_pending_release',
-        'newer_client_press_reset', 'newer_client_press_timer', 'newer_press_timer',
-        'reset_is_serialized', 'reset_discards_buffered_packets',
-        'overlapping_client_releases_first', 'overlapping_client_disconnects_first',
-        'overlapping_owner_disconnects_first', 'overlapping_owner_releases_first',
-        'foreign_release_after_newer_press', 'foreign_relative_release',
-        'foreign_right_release',
+        "cancelled_release",
+        "completed_release",
+        "running_release",
+        "queued_release",
+        "relative_move_pending",
+        "relative_release_immediate",
+        "right_click_order",
+        "relative_right_press",
+        "newer_client_pending_release",
+        "newer_client_press_reset",
+        "newer_client_press_timer",
+        "newer_press_timer",
+        "reset_is_serialized",
+        "reset_discards_buffered_packets",
+        "overlapping_client_releases_first",
+        "overlapping_client_disconnects_first",
+        "overlapping_owner_disconnects_first",
+        "overlapping_owner_releases_first",
+        "foreign_release_after_newer_press",
+        "foreign_relative_release",
+        "foreign_right_release",
     ]
     failures = []
-    with tempfile.TemporaryDirectory(prefix='delayed-mouse-release-') as temp:
-        cpp = Path(temp) / 'test.cpp'
-        binary = Path(temp) / 'test'
+    with tempfile.TemporaryDirectory(prefix="delayed-mouse-release-") as temp:
+        cpp = Path(temp) / "test.cpp"
+        binary = Path(temp) / "test"
         cpp.write_text(production_prelude(source) + handlers + TESTS)
-        subprocess.run(['c++', '-I', str(ROOT), '-std=c++20', '-Wall', '-Wextra', '-Wno-sign-compare', '-Wno-unused-const-variable',
-                        str(cpp), '-o', str(binary)], check=True)
+        subprocess.run(
+            [
+                "c++",
+                "-I",
+                str(ROOT),
+                "-std=c++20",
+                "-Wall",
+                "-Wextra",
+                "-Wno-sign-compare",
+                "-Wno-unused-const-variable",
+                str(cpp),
+                "-o",
+                str(binary),
+            ],
+            check=True,
+        )
         for case in cases:
             result = subprocess.run([str(binary), case], capture_output=True, text=True)
-            print(f'{"PASS" if result.returncode == 0 else "FAIL"}: {case}')
+            print(f"{'PASS' if result.returncode == 0 else 'FAIL'}: {case}")
             if result.returncode:
                 failures.append(case)
-                print(result.stderr, end='')
-    print(f'{len(cases) - len(failures)}/{len(cases)} passed')
+                print(result.stderr, end="")
+    print(f"{len(cases) - len(failures)}/{len(cases)} passed")
     return bool(failures)
 
 
-if __name__ == '__main__':
+if __name__ == "__main__":
     raise SystemExit(main())

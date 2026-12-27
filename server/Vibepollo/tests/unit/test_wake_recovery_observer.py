@@ -3,6 +3,7 @@
 The observer itself is extracted unchanged except for access control. Windows
 display APIs are replaced here; this checks admission and ordering, not hardware.
 """
+
 import pathlib
 import subprocess
 import sys
@@ -34,7 +35,8 @@ while depth:
     key_end += 1
 cleanup_key = source[key_start:key_end]
 
-program = r'''
+program = (
+    r"""
 #include <algorithm>
 #include <array>
 #include <atomic>
@@ -166,7 +168,11 @@ bool restore_physical_settings_snapshot(const physical_settings_snapshot_t &snap
   if (fake::restore_succeeds) fake::physical_version = snapshot.version;
   return fake::restore_succeeds;
 }
-''' + cleanup_key + "\n" + observer + r'''
+"""
+    + cleanup_key
+    + "\n"
+    + observer
+    + r"""
 void reset() {
   fake::owner = false; fake::physical = true; fake::removal_succeeds = true; fake::restore_succeeds = true;
   fake::removals = fake::captures = fake::restores = fake::parks = fake::passive_reads = 0;
@@ -280,16 +286,34 @@ int main() {
   reset(); reply(RecoveryStatus::Failed);
   { std::lock_guard lock(pending_apply_execution_mutex()); run(); } assert(fake::removals == 0);
 }
-'''
+"""
+)
 with tempfile.TemporaryDirectory(prefix="wake-recovery-observer-") as directory:
     generated = pathlib.Path(directory) / "test.cpp"
     binary = pathlib.Path(directory) / "test"
     generated.write_text(program)
-    subprocess.run([compiler, "-std=c++20", "-Wall", "-Wextra", "-Werror", "-pthread",
-                    "-I", str(root), *include_arguments, str(generated), "-o", str(binary)], check=True)
+    subprocess.run(
+        [
+            compiler,
+            "-std=c++20",
+            "-Wall",
+            "-Wextra",
+            "-Werror",
+            "-pthread",
+            "-I",
+            str(root),
+            *include_arguments,
+            str(generated),
+            "-o",
+            str(binary),
+        ],
+        check=True,
+    )
     subprocess.run([str(binary)], check=True, timeout=40)
 
 # The incident's target admission relies on the real backend-independent
 # facade; exercise its routing and fail-closed classification in this case.
-subprocess.run([sys.executable, str(root / "tests/unit/test_wake_recovery_backend.py"),
-                str(root), compiler, *sys.argv[3:]], check=True)
+subprocess.run(
+    [sys.executable, str(root / "tests/unit/test_wake_recovery_backend.py"), str(root), compiler, *sys.argv[3:]],
+    check=True,
+)

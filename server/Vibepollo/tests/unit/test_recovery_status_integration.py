@@ -6,6 +6,7 @@ production v2 StateMachine command handler, where status, liveness, and park
 acknowledgement interact. Companion protocol and lifecycle harnesses execute
 the production wire parsers, serializers, and legacy event-pump paths.
 """
+
 import pathlib
 import re
 import subprocess
@@ -28,17 +29,22 @@ def function(source, signature):
     while depth:
         depth += (source[end] == "{") - (source[end] == "}")
         end += 1
-    return source[match.start():end]
+    return source[match.start() : end]
 
 
 fsm = fsm_path.read_text()
-status_handler = function(fsm, "void StateMachine::handle_recovery_status_command(const RecoveryStatusCommand &command)")
+status_handler = function(
+    fsm, "void StateMachine::handle_recovery_status_command(const RecoveryStatusCommand &command)"
+)
 message_handler = function(fsm, "void StateMachine::handle_message(const Message &message)")
 notify_status = function(fsm, "void StateMachine::notify_recovery_status()")
-validation_handler = function(fsm, "void StateMachine::handle_recovery_validation_completed(const RecoveryValidationCompleted &completed)")
+validation_handler = function(
+    fsm, "void StateMachine::handle_recovery_validation_completed(const RecoveryValidationCompleted &completed)"
+)
 wire_status = function(fsm, "RecoveryStatus to_wire_status(recovery_status::status status)")
 
-program = r'''
+program = (
+    r"""
 #include <algorithm>
 #include <cassert>
 #include <chrono>
@@ -153,7 +159,17 @@ namespace display_helper::v2 {
     void handle_recovery_status_command(const RecoveryStatusCommand &command);
   };
   RecoveryStatus to_wire_status(recovery_status::status status);
-''' + wire_status + "\n" + status_handler + "\n" + notify_status + "\n" + message_handler + "\n" + validation_handler + r'''
+"""
+    + wire_status
+    + "\n"
+    + status_handler
+    + "\n"
+    + notify_status
+    + "\n"
+    + message_handler
+    + "\n"
+    + validation_handler
+    + r"""
 
   void initialize_machine(StateMachine &machine) {
     machine.recovery_status_result_callback_ = [&machine](auto ticket, auto status, auto event, auto parked, auto epoch) {
@@ -256,12 +272,27 @@ int main() {
   test_message_dispatch_publishes_status_notification();
   test_completed_restore_is_published_before_exit_retires_generation();
 }
-'''
+"""
+)
 
 with tempfile.TemporaryDirectory(prefix="recovery-status-integration-") as temporary:
     source = pathlib.Path(temporary) / "state_machine_test.cpp"
     binary = pathlib.Path(temporary) / "state_machine_test"
     source.write_text(program)
-    subprocess.run([compiler, "-std=c++20", "-Wall", "-Wextra", "-Werror", "-pthread",
-                    "-I", str(root), str(source), "-o", str(binary)], check=True)
+    subprocess.run(
+        [
+            compiler,
+            "-std=c++20",
+            "-Wall",
+            "-Wextra",
+            "-Werror",
+            "-pthread",
+            "-I",
+            str(root),
+            str(source),
+            "-o",
+            str(binary),
+        ],
+        check=True,
+    )
     subprocess.run([str(binary)], check=True)

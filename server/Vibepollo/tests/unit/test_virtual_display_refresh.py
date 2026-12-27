@@ -3,6 +3,7 @@
 Only platform APIs and display types are stubbed. Run separate processes for OS
 builds because the production helper caches the Windows version.
 """
+
 import pathlib
 import subprocess
 import tempfile
@@ -22,7 +23,8 @@ def function(text, signature):
 
 
 refresh = function((root / "src/rtsp.h").read_text(), "inline std::uint32_t effective_display_refresh_millihz(")
-program = r'''
+program = (
+    r"""
 #include <cassert>
 #include <iostream>
 #include <type_traits>
@@ -38,7 +40,9 @@ namespace rtsp_stream {
  };
  bool rtx_hdr_enabled(const config::video_t &v) { return v.rtx_hdr_enabled; }
  bool effective_hdr_requested(const launch_session_t &s) { return display_device::policy::effective_hdr_requested(s); }
-''' + refresh + r'''
+"""
+    + refresh
+    + r"""
 }
 namespace platf {
  struct version_t { std::optional<std::uint32_t> build_number; };
@@ -69,7 +73,10 @@ namespace display_device {
  }
 }
 namespace display_helper_integration::helpers {
-''' + function(source, "double get_refresh_rate_value(") + function(source, "void limit_virtual_display_refresh(") + r'''
+"""
+    + function(source, "double get_refresh_rate_value(")
+    + function(source, "void limit_virtual_display_refresh(")
+    + r"""
  class SessionDisplayConfigurationHelper {
  public:
    SessionDisplayConfigurationHelper(const config::video_t &v, const rtsp_stream::launch_session_t &s, bool, bool = true)
@@ -80,7 +87,13 @@ namespace display_helper_integration::helpers {
    const rtsp_stream::launch_session_t &session_;
    bool include_request_detail_log_fields_;
  };
-''' + function(source, "std::optional<display_device::SingleDisplayConfiguration> SessionDisplayConfigurationHelper::initial_virtual_display_configuration()") + function(source, "void resolve_virtual_display_refresh(") + r'''
+"""
+    + function(
+        source,
+        "std::optional<display_device::SingleDisplayConfiguration> SessionDisplayConfigurationHelper::initial_virtual_display_configuration()",
+    )
+    + function(source, "void resolve_virtual_display_refresh(")
+    + r"""
 }
 int main() {
  namespace policy = display_device::policy;
@@ -123,12 +136,31 @@ int main() {
  check(2160, 1000000, BUILD < 26100 ? 462962 : 480000, true);
  std::cout << "Windows refresh helpers passed for build " << BUILD << "\n";
 }
-'''
+"""
+)
 with tempfile.TemporaryDirectory(prefix="virtual-display-refresh-") as temporary:
     directory = pathlib.Path(temporary)
     cpp = directory / "test.cpp"
     cpp.write_text(program)
     for build in (19045, 22631, 26100):
         binary = directory / f"test-{build}"
-        subprocess.run(["g++", "-std=c++20", "-Wall", "-Wextra", "-Werror", "-Wno-missing-field-initializers", f"-DBUILD={build}", "-I", str(root), str(cpp), str(root / "src/display_device_policy.cpp"), str(root / "src/platform/windows/display_helper_request_policy.cpp"), "-o", str(binary)], check=True)
+        subprocess.run(
+            [
+                "g++",
+                "-std=c++20",
+                "-Wall",
+                "-Wextra",
+                "-Werror",
+                "-Wno-missing-field-initializers",
+                f"-DBUILD={build}",
+                "-I",
+                str(root),
+                str(cpp),
+                str(root / "src/display_device_policy.cpp"),
+                str(root / "src/platform/windows/display_helper_request_policy.cpp"),
+                "-o",
+                str(binary),
+            ],
+            check=True,
+        )
         subprocess.run([str(binary)], check=True)

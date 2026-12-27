@@ -16,9 +16,7 @@ namespace platf::linux_private_display::helper_process {
     std::string stderr_text;
   };
 
-  inline result_t communicate_until(GSubprocess *process,
-                                    std::chrono::steady_clock::time_point deadline,
-                                    bool brokered = false) {
+  inline result_t communicate_until(GSubprocess *process, std::chrono::steady_clock::time_point deadline, bool brokered = false) {
     struct reply_t {
       GSubprocess *process;
       GCancellable *cancel;
@@ -43,31 +41,50 @@ namespace platf::linux_private_display::helper_process {
       g_subprocess_force_exit(reply.process);
       g_cancellable_cancel(reply.cancel);
       return G_SOURCE_REMOVE;
-    }, &reply, nullptr);
+    },
+                          &reply,
+                          nullptr);
     g_source_attach(timer, context);
-    g_subprocess_communicate_utf8_async(process, nullptr, reply.cancel,
-      [](GObject *source, GAsyncResult *async_result, gpointer data) {
-        auto &reply = *static_cast<reply_t *>(data);
-        gchar *out = nullptr, *err = nullptr;
-        GError *error = nullptr;
-        const bool communicated = g_subprocess_communicate_utf8_finish(
-          G_SUBPROCESS(source), async_result, &out, &err, &error);
-        if (out) { reply.result.stdout_text = out; g_free(out); }
-        if (err) { reply.result.stderr_text = err; g_free(err); }
-        if (error) {
-          if (!reply.result.stderr_text.empty()) reply.result.stderr_text += ": ";
-          reply.result.stderr_text += error->message;
-          g_error_free(error);
+    g_subprocess_communicate_utf8_async(process, nullptr, reply.cancel, [](GObject *source, GAsyncResult *async_result, gpointer data) {
+      auto &reply = *static_cast<reply_t *>(data);
+      gchar *out = nullptr, *err = nullptr;
+      GError *error = nullptr;
+      const bool communicated = g_subprocess_communicate_utf8_finish(
+        G_SUBPROCESS(source),
+        async_result,
+        &out,
+        &err,
+        &error
+      );
+      if (out) {
+        reply.result.stdout_text = out;
+        g_free(out);
+      }
+      if (err) {
+        reply.result.stderr_text = err;
+        g_free(err);
+      }
+      if (error) {
+        if (!reply.result.stderr_text.empty()) {
+          reply.result.stderr_text += ": ";
         }
-        if (reply.result.timed_out) reply.result.stderr_text += " (display helper reply timed out)";
-        // 125 is VIBEPOLLO_SESSION_COMPLETION_UNKNOWN in the local protocol.
-        reply.result.completion_unknown = reply.result.timed_out || !communicated ||
-          !g_subprocess_get_if_exited(reply.process) ||
-          (reply.brokered && g_subprocess_get_exit_status(reply.process) == 125);
-        reply.result.success = communicated && !reply.result.timed_out && g_subprocess_get_successful(reply.process);
-        reply.done = true;
-      }, &reply);
-    while (!reply.done) g_main_context_iteration(context, TRUE);
+        reply.result.stderr_text += error->message;
+        g_error_free(error);
+      }
+      if (reply.result.timed_out) {
+        reply.result.stderr_text += " (display helper reply timed out)";
+      }
+      // 125 is VIBEPOLLO_SESSION_COMPLETION_UNKNOWN in the local protocol.
+      reply.result.completion_unknown = reply.result.timed_out || !communicated ||
+                                        !g_subprocess_get_if_exited(reply.process) ||
+                                        (reply.brokered && g_subprocess_get_exit_status(reply.process) == 125);
+      reply.result.success = communicated && !reply.result.timed_out && g_subprocess_get_successful(reply.process);
+      reply.done = true;
+    },
+                                        &reply);
+    while (!reply.done) {
+      g_main_context_iteration(context, TRUE);
+    }
     g_source_destroy(timer);
     g_source_unref(timer);
     g_main_context_pop_thread_default(context);

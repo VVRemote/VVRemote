@@ -1,15 +1,16 @@
-#include "src/platform/windows/display_helper_borrow_native.h"
 #include "virtual_display.h"
 
-#include "src/config.h"
 #include "src/color_profile_policy.h"
+#include "src/config.h"
 #include "src/display_device.h"
 #include "src/logging.h"
+#include "src/platform/windows/display_helper_borrow_native.h"
 #include "src/platform/windows/display_helper_coordinator.h"
 #include "src/platform/windows/misc.h"
 
 #include <algorithm>
 #include <array>
+#include <boost/algorithm/string/predicate.hpp>
 #include <cmath>
 #include <cstring>
 #include <filesystem>
@@ -19,8 +20,6 @@
 #include <limits>
 #include <utility>
 #include <vector>
-
-#include <boost/algorithm/string/predicate.hpp>
 
 #ifndef CPST_EXTENDED_DISPLAY_COLOR_MODE
   // MinGW headers may not expose the extended display color mode constant.
@@ -125,7 +124,18 @@ namespace {
   }
 
   constexpr std::array<std::uint32_t, 12> kWindowsScalePercentages {
-    100, 125, 150, 175, 200, 225, 250, 300, 350, 400, 450, 500
+    100,
+    125,
+    150,
+    175,
+    200,
+    225,
+    250,
+    300,
+    350,
+    400,
+    450,
+    500
   };
 
   struct sunshine_displayconfig_get_dpi_scale_t {
@@ -257,7 +267,9 @@ namespace VDISPLAY {
     const bool system_wide
   ) {
     auto borrowed_output_mutation = display_helper::borrow::native_mutation_scope_t::enter(display_helper::borrow::helper_process().load(std::memory_order_acquire));
-    if (!borrowed_output_mutation) return {};
+    if (!borrowed_output_mutation) {
+      return {};
+    }
     advanced_color_profile_result_t result;
     const auto &api = advanced_color_api();
     result.api_available = api.available();
@@ -294,10 +306,11 @@ namespace VDISPLAY {
       [&]() {
         const auto result = set_advanced_color_profile(monitor_device_path, profile_name, system_wide);
         if (out_status) {
-          *out_status = result.success ? ERROR_SUCCESS :
+          *out_status = result.success       ? ERROR_SUCCESS :
                         !result.target_found ? ERROR_NOT_FOUND :
                         HRESULT_FACILITY(result.association_status) == FACILITY_WIN32 ?
-                          HRESULT_CODE(result.association_status) : ERROR_GEN_FAILURE;
+                                               HRESULT_CODE(result.association_status) :
+                                               ERROR_GEN_FAILURE;
         }
         if (result.api_available && !result.success) {
           BOOST_LOG(warning) << "HDR profile: Advanced Color activation failed (hr=0x"
@@ -307,7 +320,9 @@ namespace VDISPLAY {
         }
         return result;
       },
-      [&]() { return legacy_association(out_status); }
+      [&]() {
+        return legacy_association(out_status);
+      }
     );
   }
 
@@ -317,7 +332,9 @@ namespace VDISPLAY {
     const bool system_wide
   ) {
     auto borrowed_output_mutation = display_helper::borrow::native_mutation_scope_t::enter(display_helper::borrow::helper_process().load(std::memory_order_acquire));
-    if (!borrowed_output_mutation) return {};
+    if (!borrowed_output_mutation) {
+      return {};
+    }
     advanced_color_profile_result_t result;
     const auto &api = advanced_color_api();
     result.api_available = api.available();
@@ -344,7 +361,9 @@ namespace VDISPLAY {
     const std::uint32_t scale_percent
   ) {
     auto borrowed_output_mutation = display_helper::borrow::native_mutation_scope_t::enter(display_helper::borrow::helper_process().load(std::memory_order_acquire));
-    if (!borrowed_output_mutation) return {};
+    if (!borrowed_output_mutation) {
+      return {};
+    }
     display_scale_result_t result;
     result.requested_percent = scale_percent;
 
@@ -486,7 +505,7 @@ namespace VDISPLAY {
     }
     return std::nullopt;
   }
-}
+}  // namespace VDISPLAY
 
 namespace VDISPLAY_SUNSHINE {
   std::optional<std::shared_ptr<void>> retain_borrow_native_resources();
@@ -495,11 +514,11 @@ namespace VDISPLAY_SUNSHINE {
   bool allowsSharedCatalogCapture();
   std::optional<bool> virtualDisplayCatalogMatches(const GUID &guid, uint32_t width, uint32_t height, bool requested_only);
   using VDISPLAY::DRIVER_STATUS;
+  using VDISPLAY::ensure_display_result;
   using VDISPLAY::TrackedDisplayCleanupTarget;
   using VDISPLAY::VirtualDisplayCreationResult;
   using VDISPLAY::VirtualDisplayInfo;
   using VDISPLAY::VirtualDisplayRecoveryParams;
-  using VDISPLAY::ensure_display_result;
 
   void closeVDisplayDevice();
   DRIVER_STATUS openVDisplayDevice();
@@ -545,7 +564,8 @@ namespace VDISPLAY_SUNSHINE {
   std::vector<TrackedDisplayCleanupTarget> tracked_display_cleanup_targets();
   bool tracked_display_cleanup_target_matches(
     const std::array<std::uint8_t, 16> &guid_bytes,
-    const std::string &device_id);
+    const std::string &device_id
+  );
   bool remove_tracked_display_cleanup_target(const TrackedDisplayCleanupTarget &target);
   std::optional<bool> classify_virtual_display_output(const std::string &output_identifier);
   std::optional<std::string> resolveVirtualDisplayDeviceId(const std::wstring &display_name);
@@ -580,11 +600,11 @@ namespace VDISPLAY_SUNSHINE {
 namespace VDISPLAY_SUDOVDA {
   std::optional<std::shared_ptr<void>> retain_borrow_native_resources();
   using VDISPLAY::DRIVER_STATUS;
+  using VDISPLAY::ensure_display_result;
+  using VDISPLAY::TrackedDisplayCleanupTarget;
   using VDISPLAY::VirtualDisplayCreationResult;
   using VDISPLAY::VirtualDisplayInfo;
   using VDISPLAY::VirtualDisplayRecoveryParams;
-  using VDISPLAY::ensure_display_result;
-  using VDISPLAY::TrackedDisplayCleanupTarget;
 
   void closeVDisplayDevice();
   DRIVER_STATUS openVDisplayDevice();
@@ -629,7 +649,8 @@ namespace VDISPLAY_SUDOVDA {
   std::vector<TrackedDisplayCleanupTarget> tracked_display_cleanup_targets();
   bool tracked_display_cleanup_target_matches(
     const std::array<std::uint8_t, 16> &guid_bytes,
-    const std::string &device_id);
+    const std::string &device_id
+  );
   bool remove_tracked_display_cleanup_target(const TrackedDisplayCleanupTarget &target);
   std::optional<bool> classify_virtual_display_output(const std::string &output_identifier);
   std::optional<std::string> resolveVirtualDisplayDeviceId(const std::wstring &display_name);
@@ -667,27 +688,36 @@ namespace VDISPLAY {
   std::optional<std::shared_ptr<void>> retain_borrow_native_resources() {
     const auto sunshine = VDISPLAY_SUNSHINE::retain_borrow_native_resources();
     const auto sudovda = VDISPLAY_SUDOVDA::retain_borrow_native_resources();
-    if (!sunshine || !sudovda) return std::nullopt;
+    if (!sunshine || !sudovda) {
+      return std::nullopt;
+    }
     return std::static_pointer_cast<void>(std::make_shared<std::vector<std::shared_ptr<void>>>(
-      std::initializer_list<std::shared_ptr<void>> {*sunshine, *sudovda}));
+      std::initializer_list<std::shared_ptr<void>> {*sunshine, *sudovda}
+    ));
   }
 
   void closeVDisplayDevice() {
     auto borrowed_output_mutation = display_helper::borrow::native_mutation_scope_t::enter(display_helper::borrow::helper_process().load(std::memory_order_acquire));
-    if (!borrowed_output_mutation) return ;
+    if (!borrowed_output_mutation) {
+      return;
+    }
     VDISPLAY_SUNSHINE::closeVDisplayDevice();
     VDISPLAY_SUDOVDA::closeVDisplayDevice();
   }
 
   DRIVER_STATUS openVDisplayDevice() {
     auto borrowed_output_mutation = display_helper::borrow::native_mutation_scope_t::enter(display_helper::borrow::helper_process().load(std::memory_order_acquire));
-    if (!borrowed_output_mutation) return DRIVER_STATUS::FAILED;
+    if (!borrowed_output_mutation) {
+      return DRIVER_STATUS::FAILED;
+    }
     return use_sunshine_driver() ? VDISPLAY_SUNSHINE::openVDisplayDevice() : VDISPLAY_SUDOVDA::openVDisplayDevice();
   }
 
   bool ensure_driver_is_ready() {
     auto borrowed_output_mutation = display_helper::borrow::native_mutation_scope_t::enter(display_helper::borrow::helper_process().load(std::memory_order_acquire));
-    if (!borrowed_output_mutation) return false;
+    if (!borrowed_output_mutation) {
+      return false;
+    }
     return use_sunshine_driver() ? VDISPLAY_SUNSHINE::ensure_driver_is_ready() : VDISPLAY_SUDOVDA::ensure_driver_is_ready();
   }
 
@@ -697,7 +727,9 @@ namespace VDISPLAY {
 
   void setWatchdogFeedingEnabled(bool enable) {
     auto borrowed_output_mutation = display_helper::borrow::native_mutation_scope_t::enter(display_helper::borrow::helper_process().load(std::memory_order_acquire));
-    if (!borrowed_output_mutation) return ;
+    if (!borrowed_output_mutation) {
+      return;
+    }
     if (use_sunshine_driver()) {
       VDISPLAY_SUNSHINE::setWatchdogFeedingEnabled(enable);
     } else {
@@ -712,7 +744,9 @@ namespace VDISPLAY {
     const std::uint64_t shared_system_memory
   ) {
     auto borrowed_output_mutation = display_helper::borrow::native_mutation_scope_t::enter(display_helper::borrow::helper_process().load(std::memory_order_acquire));
-    if (!borrowed_output_mutation) return false;
+    if (!borrowed_output_mutation) {
+      return false;
+    }
     return use_sunshine_driver() ?
              VDISPLAY_SUNSHINE::setRenderAdapterByLuid(
                adapter_luid,
@@ -730,13 +764,17 @@ namespace VDISPLAY {
 
   bool setRenderAdapterByName(const std::wstring &adapterName) {
     auto borrowed_output_mutation = display_helper::borrow::native_mutation_scope_t::enter(display_helper::borrow::helper_process().load(std::memory_order_acquire));
-    if (!borrowed_output_mutation) return false;
+    if (!borrowed_output_mutation) {
+      return false;
+    }
     return use_sunshine_driver() ? VDISPLAY_SUNSHINE::setRenderAdapterByName(adapterName) : VDISPLAY_SUDOVDA::setRenderAdapterByName(adapterName);
   }
 
   bool setRenderAdapterWithMostDedicatedMemory() {
     auto borrowed_output_mutation = display_helper::borrow::native_mutation_scope_t::enter(display_helper::borrow::helper_process().load(std::memory_order_acquire));
-    if (!borrowed_output_mutation) return false;
+    if (!borrowed_output_mutation) {
+      return false;
+    }
     return use_sunshine_driver() ? VDISPLAY_SUNSHINE::setRenderAdapterWithMostDedicatedMemory() : VDISPLAY_SUDOVDA::setRenderAdapterWithMostDedicatedMemory();
   }
 
@@ -801,7 +839,9 @@ namespace VDISPLAY {
 
   void ensureVirtualDisplayRegistryDefaults() {
     auto borrowed_output_mutation = display_helper::borrow::native_mutation_scope_t::enter(display_helper::borrow::helper_process().load(std::memory_order_acquire));
-    if (!borrowed_output_mutation) return ;
+    if (!borrowed_output_mutation) {
+      return;
+    }
     if (use_sunshine_driver()) {
       VDISPLAY_SUNSHINE::ensureVirtualDisplayRegistryDefaults();
     } else {
@@ -827,11 +867,15 @@ namespace VDISPLAY {
     bool requested_resolution_only
   ) {
     auto borrowed_output_mutation = display_helper::borrow::native_mutation_scope_t::enter(display_helper::borrow::helper_process().load(std::memory_order_acquire));
-    if (!borrowed_output_mutation) return {};
+    if (!borrowed_output_mutation) {
+      return {};
+    }
     if (use_sunshine_driver()) {
       return VDISPLAY_SUNSHINE::createVirtualDisplay(s_client_uid, s_client_name, s_hdr_profile, width, height, fps, guid, base_fps_millihz, framegen_refresh_active, framegen_refresh_multiplier, hdr_requested, allow_pending_enumeration, replace_existing, preserve_peer_displays, requested_resolution_only);
     }
-    if (requested_resolution_only) return std::nullopt;
+    if (requested_resolution_only) {
+      return std::nullopt;
+    }
     return VDISPLAY_SUDOVDA::createVirtualDisplay(s_client_uid, s_client_name, s_hdr_profile, width, height, fps, guid, base_fps_millihz, framegen_refresh_active, framegen_refresh_multiplier, hdr_requested, allow_pending_enumeration, replace_existing, preserve_peer_displays);
   }
 
@@ -851,13 +895,17 @@ namespace VDISPLAY {
   }
 
   std::optional<bool> virtualDisplayCatalogMatches(const GUID &guid, uint32_t width, uint32_t height, bool requested_only) {
-    if (!use_sunshine_driver() && !hasOwnedSunshineVirtualDisplays()) return requested_only ? std::optional<bool> {} : std::optional<bool> {true};
+    if (!use_sunshine_driver() && !hasOwnedSunshineVirtualDisplays()) {
+      return requested_only ? std::optional<bool> {} : std::optional<bool> {true};
+    }
     return VDISPLAY_SUNSHINE::virtualDisplayCatalogMatches(guid, width, height, requested_only);
   }
 
   void applyHdrProfileToOutput(const char *s_client_name, const char *s_hdr_profile, const char *s_device_id) {
     auto borrowed_output_mutation = display_helper::borrow::native_mutation_scope_t::enter(display_helper::borrow::helper_process().load(std::memory_order_acquire));
-    if (!borrowed_output_mutation) return ;
+    if (!borrowed_output_mutation) {
+      return;
+    }
     if (use_sunshine_driver()) {
       VDISPLAY_SUNSHINE::applyHdrProfileToOutput(s_client_name, s_hdr_profile, s_device_id);
     } else {
@@ -867,20 +915,26 @@ namespace VDISPLAY {
 
   void restorePhysicalHdrProfiles() {
     auto borrowed_output_mutation = display_helper::borrow::native_mutation_scope_t::enter(display_helper::borrow::helper_process().load(std::memory_order_acquire));
-    if (!borrowed_output_mutation) return ;
+    if (!borrowed_output_mutation) {
+      return;
+    }
     VDISPLAY_SUNSHINE::restorePhysicalHdrProfiles();
     VDISPLAY_SUDOVDA::restorePhysicalHdrProfiles();
   }
 
   bool removeVirtualDisplay(const GUID &guid) {
     auto borrowed_output_mutation = display_helper::borrow::native_mutation_scope_t::enter(display_helper::borrow::helper_process().load(std::memory_order_acquire));
-    if (!borrowed_output_mutation) return false;
+    if (!borrowed_output_mutation) {
+      return false;
+    }
     return use_sunshine_driver() ? VDISPLAY_SUNSHINE::removeVirtualDisplay(guid) : VDISPLAY_SUDOVDA::removeVirtualDisplay(guid);
   }
 
   bool removeAllVirtualDisplays() {
     auto borrowed_output_mutation = display_helper::borrow::native_mutation_scope_t::enter(display_helper::borrow::helper_process().load(std::memory_order_acquire));
-    if (!borrowed_output_mutation) return false;
+    if (!borrowed_output_mutation) {
+      return false;
+    }
     return use_sunshine_driver() ? VDISPLAY_SUNSHINE::removeAllVirtualDisplays() : VDISPLAY_SUDOVDA::removeAllVirtualDisplays();
   }
 
@@ -967,7 +1021,9 @@ namespace VDISPLAY {
   }
 
   std::optional<FramePushTarget> frame_push_target_for_output(const std::string &output_identifier) {
-    if (!use_sunshine_driver()) return std::nullopt;
+    if (!use_sunshine_driver()) {
+      return std::nullopt;
+    }
     return VDISPLAY_SUNSHINE::frame_push_target_for_output(output_identifier);
   }
 
@@ -1094,7 +1150,9 @@ namespace VDISPLAY {
   }
 
   std::optional<bool> is_any_managed_virtual_display_output(const std::string &output_identifier) {
-    if (output_identifier.empty()) return std::nullopt;
+    if (output_identifier.empty()) {
+      return std::nullopt;
+    }
     const auto tracked_targets = tracked_display_cleanup_targets();
     if (std::any_of(tracked_targets.begin(), tracked_targets.end(), [&](const auto &target) {
           return boost::iequals(target.device_id, output_identifier);
@@ -1103,8 +1161,12 @@ namespace VDISPLAY {
     }
     const auto sunshine = VDISPLAY_SUNSHINE::classify_virtual_display_output(output_identifier);
     const auto sudovda = VDISPLAY_SUDOVDA::classify_virtual_display_output(output_identifier);
-    if ((sunshine && *sunshine) || (sudovda && *sudovda)) return true;
-    if (!sunshine || !sudovda) return std::nullopt;
+    if ((sunshine && *sunshine) || (sudovda && *sudovda)) {
+      return true;
+    }
+    if (!sunshine || !sudovda) {
+      return std::nullopt;
+    }
     return false;
   }
 

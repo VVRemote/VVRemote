@@ -1,4 +1,5 @@
 """Execute common.cmake to verify build-tree and installed asset layouts."""
+
 import argparse
 from pathlib import Path
 import subprocess
@@ -41,14 +42,16 @@ def main():
         f"remote-session/{name}": (source_artwork / name).read_bytes()
         for name in ("remote-monitor.png", "remote-input.png", "disconnect-remote-monitor.png")
     }
-    static_assets.update({
-        "desktop.png": b"root asset",
-        "shared.png": b"root basename",
-        "remote-session/nested/shared.png": b"first nested basename",
-        "other/shared.png": b"second nested basename",
-        "directory with spaces/deeper/icon with spaces.png": b"deeply nested asset",
-        "web-extra/keep.txt": b"not a browser source directory",
-    })
+    static_assets.update(
+        {
+            "desktop.png": b"root asset",
+            "shared.png": b"root basename",
+            "remote-session/nested/shared.png": b"first nested basename",
+            "other/shared.png": b"second nested basename",
+            "directory with spaces/deeper/icon with spaces.png": b"deeply nested asset",
+            "web-extra/keep.txt": b"not a browser source directory",
+        }
+    )
     browser_sources = {
         "web/index.html": b"unbuilt v2 source",
         "web/src/main.js": b"v2 source code",
@@ -70,7 +73,8 @@ def main():
         install = fixture / "install tree"
         write_files(source / "src_assets/common/assets", static_assets | browser_sources)
         (source / "LICENSE").write_text("Fixture license\n", encoding="utf-8")
-        (source / "CMakeLists.txt").write_text(f"""cmake_minimum_required(VERSION 3.20)
+        (source / "CMakeLists.txt").write_text(
+            f"""cmake_minimum_required(VERSION 3.20)
 project(CommonAssetsFixture VERSION 1.0.0 LANGUAGES NONE)
 set(PROJECT_VERSION_NUMERIC "${{PROJECT_VERSION}}")
 set(SUNSHINE_SOURCE_ASSETS_DIR "${{CMAKE_CURRENT_SOURCE_DIR}}/src_assets")
@@ -80,7 +84,9 @@ set(WIN32 FALSE)
 set(UNIX FALSE)
 set(APPLE FALSE)
 include("{repository.as_posix()}/cmake/packaging/common.cmake")
-""", encoding="utf-8")
+""",
+            encoding="utf-8",
+        )
 
         configure = [args.cmake, "-S", str(source), "-B", str(build)]
         run(configure)

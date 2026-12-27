@@ -98,6 +98,7 @@ namespace nvenc {
     virtual bool enter_context() {
       return true;
     }
+
     virtual void leave_context() {
     }
 

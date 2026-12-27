@@ -114,7 +114,7 @@ namespace vibe::local_ipc {
       }
       return base + "/vibepollo/ctrl.sock";
     }
-#if defined(__APPLE__) && defined(_CS_DARWIN_USER_TEMP_DIR)
+  #if defined(__APPLE__) && defined(_CS_DARWIN_USER_TEMP_DIR)
     {
       char buf[256] {};
       const std::size_t n = ::confstr(_CS_DARWIN_USER_TEMP_DIR, buf, sizeof(buf));
@@ -128,7 +128,7 @@ namespace vibe::local_ipc {
         }
       }
     }
-#endif
+  #endif
     const auto uid = static_cast<unsigned long>(::geteuid());
     return "/tmp/vibepollo-uid-" + std::to_string(uid) + "/ctrl.sock";
 #endif

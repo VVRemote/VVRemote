@@ -38,7 +38,9 @@ namespace platf {
         std::lock_guard lock {penRepeatState->mutex};
         penRepeatState->enabled = false;
         ++penRepeatState->generation;
-        if (penRepeatState->task) task_pool.cancel(penRepeatState->task);
+        if (penRepeatState->task) {
+          task_pool.cancel(penRepeatState->task);
+        }
         penRepeatState->task = nullptr;
         penRepeatState->owner = nullptr;
       }
@@ -46,7 +48,9 @@ namespace platf {
         std::lock_guard lock {touchRepeatState->mutex};
         touchRepeatState->enabled = false;
         ++touchRepeatState->generation;
-        if (touchRepeatState->task) task_pool.cancel(touchRepeatState->task);
+        if (touchRepeatState->task) {
+          task_pool.cancel(touchRepeatState->task);
+        }
         touchRepeatState->task = nullptr;
         touchRepeatState->owner = nullptr;
       }
@@ -136,8 +140,8 @@ namespace platf {
       const LONG vy = static_cast<LONG>(GetSystemMetrics(SM_YVIRTUALSCREEN));
       const LONG left = vx + static_cast<LONG>(touchPort.offset_x);
       const LONG top = vy + static_cast<LONG>(touchPort.offset_y);
-      const LONG w = static_cast<LONG>((std::max)(1, touchPort.width));
-      const LONG h = static_cast<LONG>((std::max)(1, touchPort.height));
+      const LONG w = static_cast<LONG>((std::max) (1, touchPort.width));
+      const LONG h = static_cast<LONG>((std::max) (1, touchPort.height));
       return ScreenMonitorRect {left, top, left + w, top + h};
     }
 
@@ -148,12 +152,12 @@ namespace platf {
       const LONG w = rect.right - rect.left;
       const LONG h = rect.bottom - rect.top;
       const LONG px = std::clamp<LONG>(
-        rect.left + static_cast<LONG>(std::lround(clamped_x * static_cast<float>((std::max<LONG>)(0, w - 1)))),
+        rect.left + static_cast<LONG>(std::lround(clamped_x * static_cast<float>((std::max<LONG>) (0, w - 1)))),
         rect.left,
         rect.right - 1
       );
       const LONG py = std::clamp<LONG>(
-        rect.top + static_cast<LONG>(std::lround(clamped_y * static_cast<float>((std::max<LONG>)(0, h - 1)))),
+        rect.top + static_cast<LONG>(std::lround(clamped_y * static_cast<float>((std::max<LONG>) (0, h - 1)))),
         rect.top,
         rect.bottom - 1
       );
@@ -245,7 +249,9 @@ namespace platf {
   void schedule_touch_repeat(client_input_raw_t *raw) {
     auto state = raw->touchRepeatState;
     std::lock_guard lock {state->mutex};
-    if (state->owner) schedule_touch_repeat_locked(state, state->generation);
+    if (state->owner) {
+      schedule_touch_repeat_locked(state, state->generation);
+    }
   }
 
   void stop_touch_repeat(client_input_raw_t *raw) {
@@ -253,7 +259,9 @@ namespace platf {
     std::lock_guard lock {state->mutex};
     state->enabled = false;
     ++state->generation;
-    if (state->task) task_pool.cancel(state->task);
+    if (state->task) {
+      task_pool.cancel(state->task);
+    }
     state->task = nullptr;
   }
 
@@ -265,7 +273,9 @@ namespace platf {
   void schedule_pen_repeat(client_input_raw_t *raw) {
     auto state = raw->penRepeatState;
     std::lock_guard lock {state->mutex};
-    if (state->owner) schedule_pen_repeat_locked(state, state->generation);
+    if (state->owner) {
+      schedule_pen_repeat_locked(state, state->generation);
+    }
   }
 
   void stop_pen_repeat(client_input_raw_t *raw) {
@@ -273,14 +283,18 @@ namespace platf {
     std::lock_guard lock {state->mutex};
     state->enabled = false;
     ++state->generation;
-    if (state->task) task_pool.cancel(state->task);
+    if (state->task) {
+      task_pool.cancel(state->task);
+    }
     state->task = nullptr;
   }
 
   void repeat_touch(std::shared_ptr<pointer_repeat_state_t> state, const std::uint64_t generation) {
     std::lock_guard lock {state->mutex};
     auto raw = state->owner;
-    if (!raw || !state->enabled || generation != state->generation || raw->activeTouchSlots == 0) return;
+    if (!raw || !state->enabled || generation != state->generation || raw->activeTouchSlots == 0) {
+      return;
+    }
     if (!inject_synthetic_pointer_input(raw->global, raw->touch, raw->touchInfo, raw->activeTouchSlots)) {
       auto err = GetLastError();
       BOOST_LOG(warning) << "Failed to refresh virtual touch input: "sv << err;
@@ -291,8 +305,12 @@ namespace platf {
   void repeat_pen(std::shared_ptr<pointer_repeat_state_t> state, const std::uint64_t generation) {
     std::lock_guard lock {state->mutex};
     auto raw = state->owner;
-    if (!raw || !state->enabled || generation != state->generation) return;
-    if (raw->penInfo.penInfo.pointerInfo.pointerFlags == POINTER_FLAG_NONE) return;
+    if (!raw || !state->enabled || generation != state->generation) {
+      return;
+    }
+    if (raw->penInfo.penInfo.pointerInfo.pointerFlags == POINTER_FLAG_NONE) {
+      return;
+    }
     if (!inject_synthetic_pointer_input(raw->global, raw->pen, &raw->penInfo, 1)) {
       auto err = GetLastError();
       BOOST_LOG(warning) << "Failed to refresh virtual pen input: "sv << err;

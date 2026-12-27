@@ -70,7 +70,11 @@ fn main() {
         }
     }
     if !target.is_empty() {
-        let ext = if target.contains("windows") { ".exe" } else { "" };
+        let ext = if target.contains("windows") {
+            ".exe"
+        } else {
+            ""
+        };
         let binaries_dir = manifest_dir.join("binaries");
         for bin_base in ["vv-stage-worker", "vv-host-daemon"] {
             let sidecar_dst = binaries_dir.join(format!("{bin_base}-{target}{ext}"));
@@ -102,7 +106,8 @@ fn main() {
                     #[cfg(unix)]
                     {
                         use std::os::unix::fs::PermissionsExt;
-                        let _ = fs::set_permissions(&sidecar_dst, fs::Permissions::from_mode(0o755));
+                        let _ =
+                            fs::set_permissions(&sidecar_dst, fs::Permissions::from_mode(0o755));
                     }
                 }
             }
@@ -145,9 +150,10 @@ fn main() {
         println!("cargo:rerun-if-changed=icons/interface.ico");
         let icon = std::path::PathBuf::from(env::var_os("CARGO_MANIFEST_DIR").unwrap())
             .join("icons/interface.ico");
-        let windows = tauri_build::WindowsAttributes::new().append_rc_content(
-            format!("32513 ICON \"{}\"", icon.to_string_lossy().replace('\\', "/")),
-        );
+        let windows = tauri_build::WindowsAttributes::new().append_rc_content(format!(
+            "32513 ICON \"{}\"",
+            icon.to_string_lossy().replace('\\', "/")
+        ));
         tauri_build::try_build(tauri_build::Attributes::new().windows_attributes(windows))
             .expect("build desktop resources");
     }

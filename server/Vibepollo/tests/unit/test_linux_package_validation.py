@@ -1,4 +1,5 @@
 """Exercise exact-source seeding and trusted partial-cache eligibility with real Git."""
+
 import hashlib
 import os
 from pathlib import Path
@@ -19,12 +20,23 @@ class LinuxPackageValidationTests(unittest.TestCase):
         self.stage = Path(self.temp.name)
         for name in ("seed-linux-package-source.sh", "check-linux-partial-cache.sh"):
             shutil.copyfile(ROOT / "scripts" / name, self.stage / name)
-        self.run_shell("git init -q source; git -C source config user.name Fixture; git -C source config user.email fixture@example.invalid; echo exact > source/file; git -C source add file; git -C source commit -qm exact; git -C source remote add origin " + ORIGIN, check=True)
+        self.run_shell(
+            "git init -q source; git -C source config user.name Fixture; git -C source config user.email fixture@example.invalid; echo exact > source/file; git -C source add file; git -C source commit -qm exact; git -C source remote add origin "
+            + ORIGIN,
+            check=True,
+        )
         self.commit = self.run_shell("git -C source rev-parse HEAD", check=True).stdout.strip()
         self.tree = self.run_shell("git -C source rev-parse 'HEAD^{tree}'", check=True).stdout.strip()
 
     def run_shell(self, code, environment=None, check=False):
-        return subprocess.run([BASH, "-c", code], cwd=self.stage, env=dict(os.environ, **(environment or {})), capture_output=True, text=True, check=check)
+        return subprocess.run(
+            [BASH, "-c", code],
+            cwd=self.stage,
+            env=dict(os.environ, **(environment or {})),
+            capture_output=True,
+            text=True,
+            check=check,
+        )
 
     def seed(self, commit=None, origin=ORIGIN):
         return self.run_shell(f"bash seed-linux-package-source.sh source mirror '{origin}' '{commit or self.commit}'")
@@ -33,8 +45,12 @@ class LinuxPackageValidationTests(unittest.TestCase):
         result = self.seed()
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertEqual(self.run_shell("git --git-dir=mirror rev-parse HEAD", check=True).stdout.strip(), self.commit)
-        self.assertEqual(self.run_shell("git --git-dir=mirror rev-parse 'HEAD^{tree}'", check=True).stdout.strip(), self.tree)
-        self.assertEqual(self.run_shell("git --git-dir=mirror remote get-url origin", check=True).stdout.strip(), ORIGIN)
+        self.assertEqual(
+            self.run_shell("git --git-dir=mirror rev-parse 'HEAD^{tree}'", check=True).stdout.strip(), self.tree
+        )
+        self.assertEqual(
+            self.run_shell("git --git-dir=mirror remote get-url origin", check=True).stdout.strip(), ORIGIN
+        )
         self.assertTrue((self.stage / "mirror/shallow").is_file())
         self.assertFalse((self.stage / "mirror/objects/info/alternates").exists())
         self.run_shell("git --git-dir=mirror fsck --full", check=True)
@@ -64,10 +80,22 @@ class LinuxPackageValidationTests(unittest.TestCase):
         (self.stage / "patch").write_bytes(b"exact patch")
         expected = hashlib.sha256(b"exact installer").hexdigest()
         (self.stage / "recipe").write_text(f"sha256sums_x86_64=('{expected}')\n", encoding="utf-8")
-        self.run_shell("mkdir -p cuda/toolkit/bin compiler; printf '#!/bin/bash\\necho release 12.9,\\n' > cuda/toolkit/bin/nvcc; chmod +x cuda/toolkit/bin/nvcc; { sha256sum installer patch | cut -d' ' -f1; uname -m; } | sha256sum | cut -d' ' -f1 > cuda/toolkit/.verified-recipe; echo object > compiler/resultR; echo 'Result: cache_miss' > compiler.log", check=True)
+        self.run_shell(
+            "mkdir -p cuda/toolkit/bin compiler; printf '#!/bin/bash\\necho release 12.9,\\n' > cuda/toolkit/bin/nvcc; chmod +x cuda/toolkit/bin/nvcc; { sha256sum installer patch | cut -d' ' -f1; uname -m; } | sha256sum | cut -d' ' -f1 > cuda/toolkit/.verified-recipe; echo object > compiler/resultR; echo 'Result: cache_miss' > compiler.log",
+            check=True,
+        )
 
     def partial(self, **overrides):
-        environment = dict(VALIDATION_ONLY="true", GITHUB_EVENT_NAME="workflow_dispatch", EVENT_REPOSITORY="Nonary/fixture", GITHUB_REPOSITORY="Nonary/fixture", TOOLCHAIN_ABI="verified-abi", PACKAGE_BUILD_OUTCOME="failure", CUDA_CACHE_DIR="cuda", CCACHE_DIR="compiler")
+        environment = dict(
+            VALIDATION_ONLY="true",
+            GITHUB_EVENT_NAME="workflow_dispatch",
+            EVENT_REPOSITORY="Nonary/fixture",
+            GITHUB_REPOSITORY="Nonary/fixture",
+            TOOLCHAIN_ABI="verified-abi",
+            PACKAGE_BUILD_OUTCOME="failure",
+            CUDA_CACHE_DIR="cuda",
+            CCACHE_DIR="compiler",
+        )
         environment.update(overrides)
         return self.run_shell("bash check-linux-partial-cache.sh recipe installer patch compiler.log", environment)
 
@@ -82,7 +110,13 @@ class LinuxPackageValidationTests(unittest.TestCase):
     def test_partial_rejects_pr_wrong_repository_and_no_inputs(self):
         self.assertEqual(self.partial().stdout, "")
         self.prepare_cache()
-        for changes in (dict(GITHUB_EVENT_NAME="pull_request"), dict(EVENT_REPOSITORY="fork/fixture"), dict(TOOLCHAIN_ABI=""), dict(PACKAGE_BUILD_OUTCOME="skipped"), dict(VALIDATION_ONLY="false")):
+        for changes in (
+            dict(GITHUB_EVENT_NAME="pull_request"),
+            dict(EVENT_REPOSITORY="fork/fixture"),
+            dict(TOOLCHAIN_ABI=""),
+            dict(PACKAGE_BUILD_OUTCOME="skipped"),
+            dict(VALIDATION_ONLY="false"),
+        ):
             with self.subTest(changes=changes):
                 self.assertEqual(self.partial(**changes).stdout, "")
         (self.stage / "installer").write_bytes(b"incomplete")
@@ -92,6 +126,7 @@ class LinuxPackageValidationTests(unittest.TestCase):
 class ComponentCompileGateTests(unittest.TestCase):
     def setUp(self):
         import importlib.util
+
         spec = importlib.util.spec_from_file_location("component_gate", ROOT / "scripts/build-linux-component-tests.py")
         self.helper = importlib.util.module_from_spec(spec)
         spec.loader.exec_module(self.helper)
@@ -103,16 +138,40 @@ class ComponentCompileGateTests(unittest.TestCase):
 
     def model(self, targets):
         import json
-        (self.reply / "index-current.json").write_text(json.dumps({"reply": {"codemodel-v2": {"jsonFile": "model.json"}}}))
-        (self.reply / "model.json").write_text(json.dumps({"configurations": [{"targets": [{"name": name} for name in targets]}]}))
+
+        (self.reply / "index-current.json").write_text(
+            json.dumps({"reply": {"codemodel-v2": {"jsonFile": "model.json"}}})
+        )
+        (self.reply / "model.json").write_text(
+            json.dumps({"configurations": [{"targets": [{"name": name} for name in targets]}]})
+        )
 
     def test_component_and_fast_policy_targets_are_built_without_host_target(self):
         from unittest.mock import patch
-        targets = ["sunshine", "test_fast_update_release", "test_component_linux_routed_link", "test_component_new_interface", "test_component_new_interface", "test_unrelated_tool"]
+
+        targets = [
+            "sunshine",
+            "test_fast_update_release",
+            "test_component_linux_routed_link",
+            "test_component_new_interface",
+            "test_component_new_interface",
+            "test_unrelated_tool",
+        ]
         self.model(targets)
         with patch.object(self.helper.subprocess, "run") as build:
             self.helper.main(self.build)
-        build.assert_called_once_with(["cmake", "--build", str(self.build), "--target", "test_component_linux_routed_link", "test_component_new_interface", "test_fast_update_release"], check=True)
+        build.assert_called_once_with(
+            [
+                "cmake",
+                "--build",
+                str(self.build),
+                "--target",
+                "test_component_linux_routed_link",
+                "test_component_new_interface",
+                "test_fast_update_release",
+            ],
+            check=True,
+        )
 
     def test_absent_model_or_required_component_fails_closed(self):
         with self.assertRaises(ValueError):
@@ -123,6 +182,7 @@ class ComponentCompileGateTests(unittest.TestCase):
 
     def test_actual_component_compile_failure_propagates(self):
         from unittest.mock import patch
+
         self.model(["test_component_linux_routed_link"])
         with patch.object(self.helper.subprocess, "run", side_effect=subprocess.CalledProcessError(1, "cmake")):
             with self.assertRaises(subprocess.CalledProcessError):

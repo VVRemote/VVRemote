@@ -62,7 +62,8 @@ impl InputEdgeEvent {
     pub const fn normalize_vk_code(vk_code: u16) -> u16 {
         let high = vk_code & !KEY_EDGE_VK_MASK;
         let is_vsp_edge_high = (high & !KEY_EDGE_CLEAN_HIGH_MASK) == 0;
-        let pause_e1 = (is_vsp_edge_high && (high & KEY_EDGE_PAUSE_E1) != 0) || high == KEY_EDGE_PS2_PAUSE_E1;
+        let pause_e1 =
+            (is_vsp_edge_high && (high & KEY_EDGE_PAUSE_E1) != 0) || high == KEY_EDGE_PS2_PAUSE_E1;
         let mut base_vk = vk_code & KEY_EDGE_VK_MASK;
         if pause_e1 && base_vk == 0 {
             base_vk = VK_PAUSE;
@@ -76,7 +77,8 @@ impl InputEdgeEvent {
         if base_vk == VK_RSHIFT {
             return base_vk;
         }
-        let ext_e0 = (is_vsp_edge_high && (high & KEY_EDGE_EXTENDED_E0) != 0) || high == KEY_EDGE_PS2_EXTENDED_E0;
+        let ext_e0 = (is_vsp_edge_high && (high & KEY_EDGE_EXTENDED_E0) != 0)
+            || high == KEY_EDGE_PS2_EXTENDED_E0;
         if ext_e0 {
             base_vk | KEY_EDGE_EXTENDED_E0
         } else {
@@ -111,7 +113,8 @@ impl InputEdgeEvent {
 
     #[inline]
     pub const fn is_valid(&self) -> bool {
-        (self.edge_flags & 0x80) != 0 && (Self::normalize_vk_code(self.vk_code) & KEY_EDGE_VK_MASK) != 0
+        (self.edge_flags & 0x80) != 0
+            && (Self::normalize_vk_code(self.vk_code) & KEY_EDGE_VK_MASK) != 0
     }
 
     #[inline]

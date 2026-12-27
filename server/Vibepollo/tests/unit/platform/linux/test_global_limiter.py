@@ -1,4 +1,5 @@
 """Exercise the real launch hook in a separate Proton-style process."""
+
 import importlib.util
 import json
 import os
@@ -22,10 +23,14 @@ class GlobalLimiter(unittest.TestCase):
         self.addCleanup(self.temporary.cleanup)
         self.tool = Path(self.temporary.name)
         self.source = self.tool / "helper.py"
-        self.source.write_bytes(SOURCE.read_bytes().replace(b"vibepollo.proton-limiter.v1.", ("vibepollo.test." + uuid.uuid4().hex + ".").encode()))
+        self.source.write_bytes(
+            SOURCE.read_bytes().replace(
+                b"vibepollo.proton-limiter.v1.", ("vibepollo.test." + uuid.uuid4().hex + ".").encode()
+            )
+        )
         (self.tool / "user_settings.sample.py").write_text("user_settings = {}\n")
         # Match Proton's copy-before-import and missing-keys-only semantics.
-        (self.tool / "proton").write_text('''import os, json
+        (self.tool / "proton").write_text("""import os, json
 class Session: pass
 g_session = Session()
 g_session.env = dict(os.environ)
@@ -33,20 +38,42 @@ import user_settings
 for key, value in user_settings.user_settings.items():
     g_session.env.setdefault(key, value)
 print(json.dumps({k: v for k, v in g_session.env.items() if k.startswith(("DXVK", "VKD3D", "MANGOHUD", "PROTON_", "ENABLE_HDR_WSI", "KEEP_"))}))
-''')
+""")
         self.original = b'user_settings = {"KEEP_SETTING": "yes", "DXVK_CONFIG": "dxvk.hud = fps"}\n'
         self.settings = self.tool / "user_settings.py"
         self.settings.write_bytes(self.original)
         self.settings.chmod(0o640)
 
-    def server(self, provider="proton", millihz=59940, color_mode="sdr", wayland_hdr_compatibility=False, dualsense=True):
-        child = subprocess.Popen([sys.executable, "-I", str(self.source), provider, str(millihz), "custom", "0", "late", color_mode, "1" if wayland_hdr_compatibility else "0", "1" if dualsense else "0", str(self.tool)], stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
+    def server(
+        self, provider="proton", millihz=59940, color_mode="sdr", wayland_hdr_compatibility=False, dualsense=True
+    ):
+        child = subprocess.Popen(
+            [
+                sys.executable,
+                "-I",
+                str(self.source),
+                provider,
+                str(millihz),
+                "custom",
+                "0",
+                "late",
+                color_mode,
+                "1" if wayland_hdr_compatibility else "0",
+                "1" if dualsense else "0",
+                str(self.tool),
+            ],
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
+            text=True,
+        )
+
         def stop():
             if child.poll() is None:
                 child.terminate()
                 child.wait(timeout=8)
             child.stdout.close()
             child.stderr.close()
+
         self.addCleanup(stop)
         self.assertTrue(select.select([child.stdout], [], [], 8)[0], "helper readiness timed out")
         ready = child.stdout.readline()
@@ -54,7 +81,11 @@ print(json.dumps({k: v for k, v in g_session.env.items() if k.startswith(("DXVK"
         return child
 
     def launch(self, **overrides):
-        env = {k: v for k, v in os.environ.items() if not k.startswith(("DXVK", "VKD3D", "MANGOHUD", "PROTON_", "ENABLE_HDR_WSI", "LD_PRELOAD"))}
+        env = {
+            k: v
+            for k, v in os.environ.items()
+            if not k.startswith(("DXVK", "VKD3D", "MANGOHUD", "PROTON_", "ENABLE_HDR_WSI", "LD_PRELOAD"))
+        }
         env.update(overrides)
         return json.loads(subprocess.check_output([sys.executable, str(self.tool / "proton")], env=env, text=True))
 
@@ -149,8 +180,7 @@ print(json.dumps({k: v for k, v in g_session.env.items() if k.startswith(("DXVK"
                 self.assertEqual(active["PROTON_KEEP_SONY_AUDIO_ENDPOINT_VISIBLE"], "1")
                 self.assertEqual(active["PROTON_SONY_WINDOWS_DEVICE_NAMES"], "1")
                 self.assertNotIn("VKD3D_FRAME_RATE", active)
-        explicit = self.launch(PROTON_KEEP_SONY_AUDIO_ENDPOINT_VISIBLE="0",
-                               PROTON_SONY_WINDOWS_DEVICE_NAMES="0")
+        explicit = self.launch(PROTON_KEEP_SONY_AUDIO_ENDPOINT_VISIBLE="0", PROTON_SONY_WINDOWS_DEVICE_NAMES="0")
         self.assertEqual(explicit["PROTON_KEEP_SONY_AUDIO_ENDPOINT_VISIBLE"], "0")
         self.assertEqual(explicit["PROTON_SONY_WINDOWS_DEVICE_NAMES"], "0")
         child.kill()
@@ -214,7 +244,6 @@ print(json.dumps({k: v for k, v in g_session.env.items() if k.startswith(("DXVK"
         ):
             with self.assertRaises(ValueError):
                 limiter.environment(invalid, {})
-
 
     def test_manageable_tool_skips_readonly(self):
         self.assertTrue(limiter.manageable_tool(self.tool))

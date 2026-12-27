@@ -1,8 +1,8 @@
 #pragma once
 
-#include "d3d11_video.h"
 #include "d3d11_fused_color.h"
 #include "d3d11_sdr.h"
+#include "d3d11_video.h"
 
 #if defined(_WIN32) && defined(VIBE_HAS_FFMPEG)
 struct AVCodecContext;
@@ -17,11 +17,13 @@ namespace vibe::host_daemon {
     D3D11EncoderInput(const D3D11EncoderInput &) = delete;
     D3D11EncoderInput &operator=(const D3D11EncoderInput &) = delete;
 
-    bool open(AVCodecContext &ctx, ID3D11Texture2D *src, bool fuse = false, bool spatial=false);
+    bool open(AVCodecContext &ctx, ID3D11Texture2D *src, bool fuse = false, bool spatial = false);
     bool matches(ID3D11Texture2D *src) const noexcept;
-    AVFrame *convert(AVCodecContext &ctx, ID3D11Texture2D *src, bool stretch, float white,
-                     uint32_t logical_width,uint32_t logical_height);
-    [[nodiscard]] bool used_fusion() const noexcept { return used_fusion_; }
+    AVFrame *convert(AVCodecContext &ctx, ID3D11Texture2D *src, bool stretch, float white, uint32_t logical_width, uint32_t logical_height);
+
+    [[nodiscard]] bool used_fusion() const noexcept {
+      return used_fusion_;
+    }
 
   private:
     Microsoft::WRL::ComPtr<ID3D11Device> device_;

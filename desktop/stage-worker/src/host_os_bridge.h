@@ -5,6 +5,11 @@
  */
 #pragma once
 
+#include "host_gamepad.h"
+#include "host_session_display.h"
+#include "host_touch_input.h"
+#include "src/vsp_session_bridge.h"
+
 #include <atomic>
 #include <chrono>
 #include <cstdint>
@@ -14,11 +19,6 @@
 #include <string_view>
 #include <unordered_map>
 #include <vector>
-
-#include "src/vsp_session_bridge.h"
-#include "host_touch_input.h"
-#include "host_gamepad.h"
-#include "host_session_display.h"
 #if defined(__APPLE__)
   #include "host_input_macos.h"
 #endif
@@ -43,11 +43,17 @@ namespace vibe::host_daemon {
     HostOsBridge &operator=(const HostOsBridge &) = delete;
 
     void set_input_paused(bool paused) noexcept;
+
     bool take_pointer_update() noexcept {
       return pointer_update_.exchange(false, std::memory_order_relaxed);
     }
-    void bind_gamepad_session(uint64_t id) { gamepads_.bind(id); }
+
+    void bind_gamepad_session(uint64_t id) {
+      gamepads_.bind(id);
+    }
+
     void set_stream_viewport(const StreamViewport &viewport) noexcept;
+
     StreamViewport stream_viewport() {
       std::lock_guard<std::mutex> guard(viewport_mutex_);
       return viewport_;

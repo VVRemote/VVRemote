@@ -370,14 +370,32 @@ pub(crate) async fn build_topology_snapshot(
 
     let mut server_rtt_us = HashMap::new();
     let mut record_seed = |uri: Option<&str>, sample: Option<u64>| {
-        let Some(url) = uri.and_then(|s|configured.iter().find(|p|p.uri.as_str()==s).map(|p|&p.uri)) else{return};
+        let Some(url) = uri.and_then(|s| {
+            configured
+                .iter()
+                .find(|p| p.uri.as_str() == s)
+                .map(|p| &p.uri)
+        }) else {
+            return;
+        };
         // Status is visible via local IPC. Never echo credentials or query strings.
-        if !url.username().is_empty() || url.password().is_some() || url.query().is_some() || url.fragment().is_some() {return;}
-        let key=crate::pipe_config::status_key(url.as_str());
-        let us=sample.unwrap_or(0);
-        server_rtt_us.entry(key).and_modify(|prev: &mut u64| {
-            if *prev==0 || (us!=0 && us<*prev) {*prev=us;}
-        }).or_insert(us);
+        if !url.username().is_empty()
+            || url.password().is_some()
+            || url.query().is_some()
+            || url.fragment().is_some()
+        {
+            return;
+        }
+        let key = crate::pipe_config::status_key(url.as_str());
+        let us = sample.unwrap_or(0);
+        server_rtt_us
+            .entry(key)
+            .and_modify(|prev: &mut u64| {
+                if *prev == 0 || (us != 0 && us < *prev) {
+                    *prev = us;
+                }
+            })
+            .or_insert(us);
     };
     let mut connected_server_count = foreign_public.len();
     let mut bootstrap_rtt_us = None::<u64>;
@@ -385,8 +403,13 @@ pub(crate) async fn build_topology_snapshot(
         if let Some(fconns) = foreign_peer_map.list_peer_conns(fpid).await {
             for fc in fconns.into_iter().filter(|c| !c.is_closed) {
                 if fc.is_client {
-                    record_seed(fc.tunnel.as_ref().and_then(|t|t.remote_addr.as_ref()).map(|a|a.url.as_str()),
-                        fc.stats.as_ref().map(|s|s.latency_us));
+                    record_seed(
+                        fc.tunnel
+                            .as_ref()
+                            .and_then(|t| t.remote_addr.as_ref())
+                            .map(|a| a.url.as_str()),
+                        fc.stats.as_ref().map(|s| s.latency_us),
+                    );
                 }
                 if let Some(us) = fc.stats.as_ref().map(|s| s.latency_us).filter(|&u| u > 0) {
                     bootstrap_rtt_us = Some(bootstrap_rtt_us.map_or(us, |cur| cur.min(us)));
@@ -426,7 +449,11 @@ pub(crate) async fn build_topology_snapshot(
             && let Some(econns) = peer_map.list_peer_conns(epid).await
         {
             for ec in econns.into_iter().filter(|c| !c.is_closed) {
-                let remote = ec.tunnel.as_ref().and_then(|t| t.remote_addr.as_ref()).map(|a| a.url.as_str());
+                let remote = ec
+                    .tunnel
+                    .as_ref()
+                    .and_then(|t| t.remote_addr.as_ref())
+                    .map(|a| a.url.as_str());
                 let rtt = ec.stats.as_ref().map(|s| s.latency_us).filter(|&u| u > 0);
                 if ec.is_client && configured.iter().any(|p| Some(p.uri.as_str()) == remote) {
                     record_seed(remote, rtt);
@@ -508,16 +535,17 @@ pub(crate) async fn build_topology_snapshot(
                         && let Some(host_str) = parsed_url.host_str()
                     {
                         let trimmed = host_str.trim_matches(['[', ']']);
-                        let v4_opt = trimmed
-                            .parse::<Ipv4Addr>()
-                            .ok()
-                            .or_else(|| match trimmed.parse::<IpAddr>().ok()? {
+                        let v4_opt = trimmed.parse::<Ipv4Addr>().ok().or_else(|| {
+                            match trimmed.parse::<IpAddr>().ok()? {
                                 IpAddr::V4(v4) => Some(v4),
                                 IpAddr::V6(v6) => v6.to_ipv4_mapped(),
-                            });
+                            }
+                        });
                         if let Some(v4) = v4_opt
                             && vibe_quic_core::nat_candidates::is_rfc1918_private_ipv4(v4)
-                            && !vibe_quic_core::transport_ula::is_easytier_virtual_ipv4(IpAddr::V4(v4))
+                            && !vibe_quic_core::transport_ula::is_easytier_virtual_ipv4(IpAddr::V4(
+                                v4,
+                            ))
                         {
                             best_direct_lan_ipv4 = Some(v4);
                         }
@@ -796,7 +824,9 @@ pub(crate) async fn run_topology_and_event_loop(mut args: TopologyLoopArgs) {
             let mut snapshot =
                 build_topology_snapshot(&args.peer_manager, &active, args.has_bootstrap_peers)
                     .await;
-            if !Arc::ptr_eq(&active, &args.seeds.load_full()) { continue; }
+            if !Arc::ptr_eq(&active, &args.seeds.load_full()) {
+                continue;
+            }
             let now = Instant::now();
             let ready = !snapshot.ordered.is_empty()
                 || (snapshot.bootstrap_connected && !snapshot.route_sync_pending);

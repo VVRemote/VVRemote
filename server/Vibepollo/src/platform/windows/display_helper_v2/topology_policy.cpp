@@ -1,8 +1,8 @@
 #include "src/platform/windows/display_helper_v2/topology_policy.h"
 
 #include <algorithm>
-#include <iterator>
 #include <display_device/mode_verification.h>
+#include <iterator>
 
 namespace display_helper::v2::topology {
   namespace {
@@ -64,7 +64,8 @@ namespace display_helper::v2::topology {
       const bool configuring_primary_devices,
       const std::string &device_to_configure,
       const std::set<std::string> &additional_devices,
-      const ActiveTopology &initial_topology) {
+      const ActiveTopology &initial_topology
+    ) {
       using DevicePreparation = SingleDisplayConfiguration::DevicePreparation;
       if (device_preparation == DevicePreparation::VerifyOnly) {
         return initial_topology;
@@ -86,13 +87,11 @@ namespace display_helper::v2::topology {
     }
   }  // namespace
 
-  bool equal_display_modes(const display_device::DeviceDisplayModeMap &lhs,
-                           const display_device::DeviceDisplayModeMap &rhs) {
+  bool equal_display_modes(const display_device::DeviceDisplayModeMap &lhs, const display_device::DeviceDisplayModeMap &rhs) {
     return display_device::equalDisplayModes(lhs, rhs);
   }
 
-  bool equal_origins(const std::map<std::string, display_device::Point> &lhs,
-                     const std::map<std::string, display_device::Point> &rhs) {
+  bool equal_origins(const std::map<std::string, display_device::Point> &lhs, const std::map<std::string, display_device::Point> &rhs) {
     if (lhs.size() != rhs.size()) {
       return false;
     }
@@ -122,7 +121,8 @@ namespace display_helper::v2::topology {
   std::optional<InitialState> compute_initial_state(
     const std::optional<InitialState> &previous_state,
     const ActiveTopology &topology_before_changes,
-    const EnumeratedDeviceList &devices) {
+    const EnumeratedDeviceList &devices
+  ) {
     if (previous_state) {
       return *previous_state;
     }
@@ -133,8 +133,7 @@ namespace display_helper::v2::topology {
     return InitialState {topology_before_changes, primary_devices};
   }
 
-  std::optional<InitialState> strip_initial_state(const InitialState &initial_state,
-                                                   const EnumeratedDeviceList &devices) {
+  std::optional<InitialState> strip_initial_state(const InitialState &initial_state, const EnumeratedDeviceList &devices) {
     const auto stripped_topology = strip_topology(initial_state.m_topology, devices);
     auto primary_devices = strip_devices(initial_state.m_primary_devices, devices);
 
@@ -161,7 +160,8 @@ namespace display_helper::v2::topology {
   TopologyMetadata compute_new_topology_and_metadata(
     const SingleDisplayConfiguration::DevicePreparation device_preparation,
     const std::string &device_id,
-    const InitialState &initial_state) {
+    const InitialState &initial_state
+  ) {
     const bool configuring_primary_devices = device_id.empty();
     std::string device_to_configure = device_id;
     std::set<std::string> additional_devices;
@@ -197,13 +197,14 @@ namespace display_helper::v2::topology {
       configuring_primary_devices,
       device_to_configure,
       additional_devices,
-      initial_state.m_topology);
+      initial_state.m_topology
+    );
     const auto flattened = flatten_topology(new_topology);
     if (!device_to_configure.empty() && !flattened.contains(device_to_configure)) {
       device_to_configure = flattened.empty() ? "" : *flattened.begin();
     }
     additional_devices = device_to_configure.empty() ? std::set<std::string> {} :
-                                                        other_devices_in_group(new_topology, device_to_configure);
+                                                       other_devices_in_group(new_topology, device_to_configure);
     return {std::move(new_topology), std::move(device_to_configure), std::move(additional_devices)};
   }
 }  // namespace display_helper::v2::topology

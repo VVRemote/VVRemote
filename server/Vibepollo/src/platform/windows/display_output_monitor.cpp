@@ -1,4 +1,5 @@
 #include "display_output_monitor.h"
+
 #include "src/logging.h"
 #include "src/platform/windows/wgc_capture_policy.h"
 
@@ -17,20 +18,23 @@
   #include <winrt/Windows.Graphics.Display.h>
   #include <winrt/Windows.System.h>
 
-  struct display_information_interop_t : IInspectable {
-    virtual HRESULT STDMETHODCALLTYPE GetForWindow(HWND window, REFIID riid, void **result) = 0;
-    virtual HRESULT STDMETHODCALLTYPE GetForMonitor(HMONITOR monitor, REFIID riid, void **result) = 0;
-  };
+struct display_information_interop_t: IInspectable {
+  virtual HRESULT STDMETHODCALLTYPE GetForWindow(HWND window, REFIID riid, void **result) = 0;
+  virtual HRESULT STDMETHODCALLTYPE GetForMonitor(HMONITOR monitor, REFIID riid, void **result) = 0;
+};
   #ifdef __MINGW32__
-  __CRT_UUID_DECL(display_information_interop_t, 0x7449121c, 0x382b, 0x4705, 0x8d, 0xa7, 0xa7, 0x95, 0xba, 0x48, 0x20, 0x13)
+__CRT_UUID_DECL(display_information_interop_t, 0x7449121c, 0x382b, 0x4705, 0x8d, 0xa7, 0xa7, 0x95, 0xba, 0x48, 0x20, 0x13)
   #endif
 #endif
 
 namespace platf::dxgi {
   using namespace std::chrono_literals;
+
   namespace {
     std::atomic_uint64_t next_monitor_id {1};
-    template<class T> using com_ptr = Microsoft::WRL::ComPtr<T>;
+    template<class T>
+    using com_ptr = Microsoft::WRL::ComPtr<T>;
+
     struct output_sample_t {
       com_ptr<IDXGIFactory1> factory;
       LUID adapter_luid {};
@@ -64,8 +68,10 @@ namespace platf::dxgi {
 
     wgc_policy::desktop_bounds_t read_desktop_bounds() {
       return {
-        GetSystemMetrics(SM_XVIRTUALSCREEN), GetSystemMetrics(SM_YVIRTUALSCREEN),
-        GetSystemMetrics(SM_CXVIRTUALSCREEN), GetSystemMetrics(SM_CYVIRTUALSCREEN),
+        GetSystemMetrics(SM_XVIRTUALSCREEN),
+        GetSystemMetrics(SM_YVIRTUALSCREEN),
+        GetSystemMetrics(SM_CXVIRTUALSCREEN),
+        GetSystemMetrics(SM_CYVIRTUALSCREEN),
       };
     }
 
@@ -75,25 +81,45 @@ namespace platf::dxgi {
 
     std::optional<output_sample_t> sample_output(LUID luid, const wchar_t *name) {
       output_sample_t result;
-      if (FAILED(CreateDXGIFactory1(IID_PPV_ARGS(&result.factory)))) return std::nullopt;
+      if (FAILED(CreateDXGIFactory1(IID_PPV_ARGS(&result.factory)))) {
+        return std::nullopt;
+      }
       for (UINT a = 0;; ++a) {
         com_ptr<IDXGIAdapter1> adapter;
-        if (result.factory->EnumAdapters1(a, &adapter) == DXGI_ERROR_NOT_FOUND) break;
-        if (!adapter) return std::nullopt;
+        if (result.factory->EnumAdapters1(a, &adapter) == DXGI_ERROR_NOT_FOUND) {
+          break;
+        }
+        if (!adapter) {
+          return std::nullopt;
+        }
         DXGI_ADAPTER_DESC1 desc {};
-        if (FAILED(adapter->GetDesc1(&desc))) return std::nullopt;
-        if (desc.AdapterLuid.HighPart != luid.HighPart || desc.AdapterLuid.LowPart != luid.LowPart) continue;
+        if (FAILED(adapter->GetDesc1(&desc))) {
+          return std::nullopt;
+        }
+        if (desc.AdapterLuid.HighPart != luid.HighPart || desc.AdapterLuid.LowPart != luid.LowPart) {
+          continue;
+        }
         result.adapter_luid = desc.AdapterLuid;
         for (UINT o = 0;; ++o) {
           com_ptr<IDXGIOutput> output;
-          if (adapter->EnumOutputs(o, &output) == DXGI_ERROR_NOT_FOUND) break;
-          if (!output) return std::nullopt;
-          if (FAILED(output->GetDesc(&result.desc))) return std::nullopt;
-          if (std::wcscmp(name, result.desc.DeviceName) != 0) continue;
+          if (adapter->EnumOutputs(o, &output) == DXGI_ERROR_NOT_FOUND) {
+            break;
+          }
+          if (!output) {
+            return std::nullopt;
+          }
+          if (FAILED(output->GetDesc(&result.desc))) {
+            return std::nullopt;
+          }
+          if (std::wcscmp(name, result.desc.DeviceName) != 0) {
+            continue;
+          }
           com_ptr<IDXGIOutput6> output6;
           if (SUCCEEDED(output.As(&output6))) {
             DXGI_OUTPUT_DESC1 color {};
-            if (FAILED(output6->GetDesc1(&color))) return std::nullopt;
+            if (FAILED(output6->GetDesc1(&color))) {
+              return std::nullopt;
+            }
             result.hdr_valid = true;
             result.hdr = color.ColorSpace == DXGI_COLOR_SPACE_RGB_FULL_G2084_NONE_P2020;
           }
@@ -102,13 +128,17 @@ namespace platf::dxgi {
       }
       return std::nullopt;
     }
-  }
+  }  // namespace
 
-  display_output_monitor_t::display_output_monitor_t(LUID adapter, DXGI_OUTPUT_DESC output, bool hdr_valid, bool hdr,
-                                                     int offset_x, int offset_y, int env_width, int env_height,
-                                                     bool preserve_capture_for_input_geometry):
-      adapter_(adapter), output_(output), hdr_valid_(hdr_valid), hdr_(hdr),
-      offset_x_(offset_x), offset_y_(offset_y), env_width_(env_width), env_height_(env_height),
+  display_output_monitor_t::display_output_monitor_t(LUID adapter, DXGI_OUTPUT_DESC output, bool hdr_valid, bool hdr, int offset_x, int offset_y, int env_width, int env_height, bool preserve_capture_for_input_geometry):
+      adapter_(adapter),
+      output_(output),
+      hdr_valid_(hdr_valid),
+      hdr_(hdr),
+      offset_x_(offset_x),
+      offset_y_(offset_y),
+      env_width_(env_width),
+      env_height_(env_height),
       preserve_capture_for_input_geometry_(preserve_capture_for_input_geometry),
       diagnostic_id_(next_monitor_id.fetch_add(1, std::memory_order_relaxed)) {
     input_geometry_target_identity_t target;
@@ -125,9 +155,18 @@ namespace platf::dxgi {
     target.hdr_valid = hdr_valid_;
     target.hdr = hdr_;
     geometry_snapshot_.initialize(input_geometry_snapshot_t {
-      diagnostic_id_, 1, !preserve_capture_for_input_geometry_, std::move(target), offset_x_, offset_y_, env_width_, env_height_,
+      diagnostic_id_,
+      1,
+      !preserve_capture_for_input_geometry_,
+      std::move(target),
+      offset_x_,
+      offset_y_,
+      env_width_,
+      env_height_,
     });
-    worker_ = std::jthread([this](std::stop_token stop) { run(stop); });
+    worker_ = std::jthread([this](std::stop_token stop) {
+      run(stop);
+    });
   }
 
   std::optional<input_geometry_snapshot_t> display_output_monitor_t::input_geometry_snapshot() const {
@@ -164,24 +203,35 @@ namespace platf::dxgi {
 #ifdef VIBESHINE_HAS_DISPLAY_COLOR_EVENTS
     bool apartment_initialized = false;
     winrt::Windows::System::DispatcherQueueController controller {nullptr};
+
     struct subscription_t {
       winrt::Windows::Graphics::Display::DisplayInformation info {nullptr};
       winrt::event_token token {};
       bool registered = false;
     };
+
     auto subscription = std::make_shared<subscription_t>();
-    auto messaging = std::shared_ptr<std::remove_pointer_t<HMODULE>>(LoadLibraryW(L"CoreMessaging.dll"), [](HMODULE module) { if (module) FreeLibrary(module); });
+    auto messaging = std::shared_ptr<std::remove_pointer_t<HMODULE>>(LoadLibraryW(L"CoreMessaging.dll"), [](HMODULE module) {
+      if (module) {
+        FreeLibrary(module);
+      }
+    });
     try {
       winrt::init_apartment(winrt::apartment_type::multi_threaded);
       apartment_initialized = true;
       if (messaging) {
         // Exact ABI of CreateDispatcherQueueController; avoid mixing generated
         // C++/WinRT projections with MinGW's older windows.system ABI header.
-        struct queue_options_t { DWORD size; int thread_type; int apartment_type; };
-        using create_queue_t = HRESULT (WINAPI *)(queue_options_t, void **);
+        struct queue_options_t {
+          DWORD size;
+          int thread_type;
+          int apartment_type;
+        };
+
+        using create_queue_t = HRESULT(WINAPI *)(queue_options_t, void **);
         const auto create_queue = reinterpret_cast<create_queue_t>(GetProcAddress(messaging.get(), "CreateDispatcherQueueController"));
         if (create_queue) {
-          queue_options_t options {sizeof(options), 1, 2}; // dedicated thread, COM STA
+          queue_options_t options {sizeof(options), 1, 2};  // dedicated thread, COM STA
           winrt::check_hresult(create_queue(options, winrt::put_abi(controller)));
           auto registration = std::make_shared<std::promise<bool>>();
           auto ready = registration->get_future();
@@ -216,7 +266,10 @@ namespace platf::dxgi {
                     notifications->cv.notify_all();
                   };
                   subscription->token = subscription->info.AdvancedColorInfoChanged(
-                    [color_changed](auto const &sender, auto const &) { color_changed(sender); });
+                    [color_changed](auto const &sender, auto const &) {
+                      color_changed(sender);
+                    }
+                  );
                   subscription->registered = true;
                   if (initial_hdr != captured_hdr && !notifications->reinit.exchange(true, std::memory_order_release)) {
                     BOOST_LOG(debug) << "Capture restart request: source=output-monitor reason=winrt-initial-color captured_hdr="
@@ -224,11 +277,18 @@ namespace platf::dxgi {
                                      << " monitor_id=" << observation_id;
                   }
                   registration->set_value(true);
-                } catch (...) { registration->set_value(false); }
-              }) && ready.wait_for(2s) == std::future_status::ready) subscribed = ready.get();
+                } catch (...) {
+                  registration->set_value(false);
+                }
+              }) &&
+              ready.wait_for(2s) == std::future_status::ready) {
+            subscribed = ready.get();
+          }
         }
       }
-    } catch (...) { subscribed = false; }
+    } catch (...) {
+      subscribed = false;
+    }
 #endif
     BOOST_LOG(debug) << "Display color monitoring: " << (subscribed ? "AdvancedColorInfoChanged events" : "background polling fallback")
                      << " monitor_id=" << diagnostic_id_;
@@ -247,10 +307,15 @@ namespace platf::dxgi {
       const bool stale = last_sample && !last_sample->factory->IsCurrent();
       const auto current_bounds = read_desktop_bounds();
       const auto input_change = wgc_policy::assess_input_geometry(
-        policy_input_geometry, output_.DesktopCoordinates.left, output_.DesktopCoordinates.top,
-        current_bounds);
+        policy_input_geometry,
+        output_.DesktopCoordinates.left,
+        output_.DesktopCoordinates.top,
+        current_bounds
+      );
       if (wgc_policy::input_geometry_change_requires_capture_restart(
-            preserve_capture_for_input_geometry_, input_change)) {
+            preserve_capture_for_input_geometry_,
+            input_change
+          )) {
         if (!notifications_->reinit.exchange(true, std::memory_order_release)) {
           BOOST_LOG(debug) << "Capture restart request: source=output-monitor reason=input-geometry captured="
                            << offset_x_ << ',' << offset_y_ << ',' << env_width_ << ',' << env_height_
@@ -260,11 +325,20 @@ namespace platf::dxgi {
         break;
       }
       const bool geometry_observation_needed = wgc_policy::input_geometry_observation_needed(
-        preserve_capture_for_input_geometry_, policy_mapping_valid, input_change);
+        preserve_capture_for_input_geometry_,
+        policy_mapping_valid,
+        input_change
+      );
       const bool poll_due = now >= next_poll;
       if (wgc_policy::target_observation_needed(
-            notified, stale, geometry_observation_needed, subscribed, sample_failure_since.has_value(),
-            preserve_capture_for_input_geometry_, poll_due)) {
+            notified,
+            stale,
+            geometry_observation_needed,
+            subscribed,
+            sample_failure_since.has_value(),
+            preserve_capture_for_input_geometry_,
+            poll_due
+          )) {
         next_poll = now + 1s;
         auto sample = sample_output(adapter_, output_.DeviceName);
         const auto &a = output_.DesktopCoordinates;
@@ -272,7 +346,10 @@ namespace platf::dxgi {
           const bool target_geometry_quarantined = wgc_policy::invalidate_unverified_target_geometry_before_retry(
             preserve_capture_for_input_geometry_,
             policy_mapping_valid,
-            [this] { invalidate_input_geometry(); });
+            [this] {
+              invalidate_input_geometry();
+            }
+          );
           if (target_geometry_quarantined) {
             // A missing selected-output sample cannot rule out target movement
             // or replacement inside an unchanged virtual-desktop envelope.
@@ -305,7 +382,10 @@ namespace platf::dxgi {
             wgc_policy::invalidate_changed_target_geometry_before_reinitialize(
               preserve_capture_for_input_geometry_,
               policy_mapping_valid,
-              [this] { invalidate_input_geometry(); });
+              [this] {
+                invalidate_input_geometry();
+              }
+            );
             if (!notifications_->reinit.exchange(true, std::memory_order_release)) {
               const auto &b = sample->desc.DesktopCoordinates;
               BOOST_LOG(debug) << "Capture restart request: source=output-monitor reason=output-state attached="
@@ -335,7 +415,7 @@ namespace platf::dxgi {
             const auto bounds_after = read_desktop_bounds();
             const bool bounds_stable = same_desktop_bounds(current_bounds, bounds_after);
             const wgc_policy::desktop_bounds_t policy_bounds = bounds_stable ? bounds_after :
-              wgc_policy::desktop_bounds_t {bounds_after.origin_x, bounds_after.origin_y, 0, 0};
+                                                                               wgc_policy::desktop_bounds_t {bounds_after.origin_x, bounds_after.origin_y, 0, 0};
             const auto decision = wgc_policy::assess_verified_geometry_update(
               wgc_policy::active_capture_state_e::valid,
               wgc_policy::verified_target_state_e::same,
@@ -343,7 +423,8 @@ namespace platf::dxgi {
               policy_input_geometry,
               output_.DesktopCoordinates.left,
               output_.DesktopCoordinates.top,
-              policy_bounds);
+              policy_bounds
+            );
 
             if (decision.action == wgc_policy::geometry_update_action_e::reinitialize) {
               if (!notifications_->reinit.exchange(true, std::memory_order_release)) {
@@ -353,7 +434,9 @@ namespace platf::dxgi {
             }
             if (decision.action == wgc_policy::geometry_update_action_e::invalidate_and_retry ||
                 decision.action == wgc_policy::geometry_update_action_e::retry) {
-              if (policy_mapping_valid) invalidate_input_geometry();
+              if (policy_mapping_valid) {
+                invalidate_input_geometry();
+              }
               policy_mapping_valid = false;
               const auto failed_at = std::chrono::steady_clock::now();
               if (!sample_failure_since) {
@@ -375,8 +458,7 @@ namespace platf::dxgi {
               sample_failure_since.reset();
               policy_mapping_valid = true;
               if (decision.action == wgc_policy::geometry_update_action_e::publish) {
-                if (!publish_input_geometry(decision.mapping.offset_x, decision.mapping.offset_y,
-                                            decision.mapping.desktop_width, decision.mapping.desktop_height)) {
+                if (!publish_input_geometry(decision.mapping.offset_x, decision.mapping.offset_y, decision.mapping.desktop_width, decision.mapping.desktop_height)) {
                   break;
                 }
                 policy_input_geometry = decision.mapping;
@@ -400,22 +482,32 @@ namespace platf::dxgi {
       auto revoked = std::make_shared<std::promise<void>>();
       auto ready = revoked->get_future();
       if (controller.DispatcherQueue().TryEnqueue([subscription, revoked, messaging] {
-            try { if (subscription->info && subscription->registered) subscription->info.AdvancedColorInfoChanged(subscription->token); } catch (...) {}
+            try {
+              if (subscription->info && subscription->registered) {
+                subscription->info.AdvancedColorInfoChanged(subscription->token);
+              }
+            } catch (...) {}
             subscription->info = nullptr;
             revoked->set_value();
-          })) ready.wait_for(2s);
+          })) {
+        ready.wait_for(2s);
+      }
       try {
         auto stopped = std::make_shared<std::promise<void>>();
         auto done = stopped->get_future();
         auto shutdown = controller.ShutdownQueueAsync();
-        shutdown.Completed([stopped, messaging](auto const &, auto) { stopped->set_value(); });
+        shutdown.Completed([stopped, messaging](auto const &, auto) {
+          stopped->set_value();
+        });
         if (done.wait_for(2s) != std::future_status::ready) {
           BOOST_LOG(warning) << "Display color event dispatcher shutdown remains pending; callbacks retain their own state";
         }
       } catch (...) {}
       controller = nullptr;
     }
-    if (apartment_initialized) winrt::uninit_apartment();
+    if (apartment_initialized) {
+      winrt::uninit_apartment();
+    }
 #endif
   }
-}
+}  // namespace platf::dxgi

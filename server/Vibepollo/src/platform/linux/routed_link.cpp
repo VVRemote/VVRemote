@@ -5,16 +5,15 @@
 #include "routed_link.h"
 
 #include <arpa/inet.h>
+#include <cstring>
+#include <filesystem>
+#include <fstream>
 #include <ifaddrs.h>
+#include <memory>
 #include <net/if.h>
 #include <net/if_arp.h>
 #include <sys/socket.h>
 #include <unistd.h>
-
-#include <cstring>
-#include <filesystem>
-#include <fstream>
-#include <memory>
 
 namespace platf {
   namespace {
@@ -27,8 +26,7 @@ namespace platf {
       return address;
     }
 
-    socklen_t socket_address(const boost::asio::ip::address &address, sockaddr_storage &storage,
-                             std::uint16_t port) {
+    socklen_t socket_address(const boost::asio::ip::address &address, sockaddr_storage &storage, std::uint16_t port) {
       if (address.is_v4()) {
         auto &ipv4 = reinterpret_cast<sockaddr_in &>(storage);
         ipv4.sin_family = AF_INET;
@@ -47,7 +45,9 @@ namespace platf {
     }
 
     bool same_address(const sockaddr *left, const sockaddr *right) {
-      if (!left || !right || left->sa_family != right->sa_family) return false;
+      if (!left || !right || left->sa_family != right->sa_family) {
+        return false;
+      }
       if (left->sa_family == AF_INET) {
         return reinterpret_cast<const sockaddr_in *>(left)->sin_addr.s_addr ==
                reinterpret_cast<const sockaddr_in *>(right)->sin_addr.s_addr;
@@ -66,53 +66,82 @@ namespace platf {
       std::error_code error;
       // Virtual Ethernet devices commonly advertise synthetic 10+ Gbps rates.
       if (!fs::exists(path / "device", error) ||
-          fs::exists(path / "wireless", error) || fs::exists(path / "phy80211", error)) return 0;
+          fs::exists(path / "wireless", error) || fs::exists(path / "phy80211", error)) {
+        return 0;
+      }
       unsigned int type = 0;
       std::ifstream(path / "type") >> type;
-      if (type != ARPHRD_ETHER) return 0;
+      if (type != ARPHRD_ETHER) {
+        return 0;
+      }
       std::string duplex;
       std::ifstream(path / "duplex") >> duplex;
-      if (duplex != "full") return 0;
+      if (duplex != "full") {
+        return 0;
+      }
       std::uint64_t mbps = 0;
       std::ifstream(path / "speed") >> mbps;
       return mbps > 0 && mbps <= 400'000 ? mbps * 1'000'000 : 0;
     }
-  }
+  }  // namespace
 
-  std::uint64_t routed_link_bps(const boost::asio::ip::address &raw_source,
-                                const boost::asio::ip::address &raw_target,
-                                routed_link_info_t *info) {
-    if (info) *info = {};
+  std::uint64_t routed_link_bps(const boost::asio::ip::address &raw_source, const boost::asio::ip::address &raw_target, routed_link_info_t *info) {
+    if (info) {
+      *info = {};
+    }
     const auto source = normalize(raw_source);
     const auto target = normalize(raw_target);
-    if (source.is_v4() != target.is_v4()) return 0;
+    if (source.is_v4() != target.is_v4()) {
+      return 0;
+    }
 
     const int family = target.is_v4() ? AF_INET : AF_INET6;
+
     struct socket_guard_t {
       int descriptor;
-      ~socket_guard_t() { if (descriptor >= 0) close(descriptor); }
+
+      ~socket_guard_t() {
+        if (descriptor >= 0) {
+          close(descriptor);
+        }
+      }
     } fd {socket(family, SOCK_DGRAM | SOCK_CLOEXEC, 0)};
-    if (fd.descriptor < 0) return 0;
+
+    if (fd.descriptor < 0) {
+      return 0;
+    }
 
     sockaddr_storage local {};
     if (!source.is_unspecified()) {
       const auto length = socket_address(source, local, 0);
-      if (bind(fd.descriptor, reinterpret_cast<sockaddr *>(&local), length) != 0) return 0;
+      if (bind(fd.descriptor, reinterpret_cast<sockaddr *>(&local), length) != 0) {
+        return 0;
+      }
     }
     sockaddr_storage destination {};
     const auto destination_length = socket_address(target, destination, 9);
-    if (connect(fd.descriptor, reinterpret_cast<sockaddr *>(&destination), destination_length) != 0) return 0;
+    if (connect(fd.descriptor, reinterpret_cast<sockaddr *>(&destination), destination_length) != 0) {
+      return 0;
+    }
     socklen_t local_length = sizeof(local);
-    if (getsockname(fd.descriptor, reinterpret_cast<sockaddr *>(&local), &local_length) != 0) return 0;
+    if (getsockname(fd.descriptor, reinterpret_cast<sockaddr *>(&local), &local_length) != 0) {
+      return 0;
+    }
 
     ifaddrs *raw = nullptr;
-    if (getifaddrs(&raw) != 0) return 0;
+    if (getifaddrs(&raw) != 0) {
+      return 0;
+    }
     std::unique_ptr<ifaddrs, decltype(&freeifaddrs)> interfaces(raw, freeifaddrs);
     for (auto *entry = interfaces.get(); entry; entry = entry->ifa_next) {
       if (!same_address(entry->ifa_addr, reinterpret_cast<sockaddr *>(&local)) ||
           !(entry->ifa_flags & IFF_UP) || !(entry->ifa_flags & IFF_RUNNING) ||
-          (entry->ifa_flags & IFF_LOOPBACK)) continue;
-      if (!entry->ifa_name) continue;
+          (entry->ifa_flags & IFF_LOOPBACK)) {
+        continue;
+      }
+      if (!entry->ifa_name) {
+        continue;
+      }
       const std::string name(entry->ifa_name);
       const auto speed = ethernet_speed_bps(name);
       if (info) {
@@ -124,4 +153,4 @@ namespace platf {
     }
     return 0;
   }
-}
+}  // namespace platf

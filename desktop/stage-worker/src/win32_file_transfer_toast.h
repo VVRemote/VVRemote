@@ -7,25 +7,25 @@
 #pragma once
 
 #include "ui_messages.h"
+
 #include <algorithm>
 #include <atomic>
 #include <chrono>
 #include <cstdint>
 #include <cstdio>
 #include <mutex>
+#include <nlohmann/json.hpp>
 #include <string>
 #include <thread>
-
-#include <nlohmann/json.hpp>
 
 #if defined(_WIN32)
   #ifndef NOMINMAX
     #define NOMINMAX
   #endif
-  #include <windows.h>
-  #include <windowsx.h>
   #include <shellapi.h>
   #include <shlobj.h>
+  #include <windows.h>
+  #include <windowsx.h>
 #endif
 
 namespace vibe::host_daemon {
@@ -47,7 +47,8 @@ namespace vibe::host_daemon {
 
   class Win32FileTransferToast {
   public:
-    explicit Win32FileTransferToast(bool enabled = true) noexcept : enabled_(enabled) {}
+    explicit Win32FileTransferToast(bool enabled = true) noexcept:
+        enabled_(enabled) {}
 
     ~Win32FileTransferToast() {
       shutdown();
@@ -57,10 +58,14 @@ namespace vibe::host_daemon {
     Win32FileTransferToast &operator=(const Win32FileTransferToast &) = delete;
 
     void notify_from_json(const std::string &json_utf8) noexcept {
-      if (!enabled_ || json_utf8.empty()) return;
+      if (!enabled_ || json_utf8.empty()) {
+        return;
+      }
       try {
         const auto j = nlohmann::json::parse(json_utf8, nullptr, false);
-        if (j.is_discarded() || !j.is_object()) return;
+        if (j.is_discarded() || !j.is_object()) {
+          return;
+        }
         FileToastSnapshot snap;
         snap.transfer_id = j.value("transfer_id", uint64_t {0});
         snap.kind = j.value("kind", uint32_t {0});
@@ -72,13 +77,17 @@ namespace vibe::host_daemon {
         snap.total_bytes = j.value("total_bytes", uint64_t {0});
         snap.done_files = j.value("done_files", uint32_t {0});
         snap.total_files = std::max<uint32_t>(1U, j.value("total_files", uint32_t {1}));
-        if (snap.kind == 0U) return;
+        if (snap.kind == 0U) {
+          return;
+        }
         publish(std::move(snap));
       } catch (...) {}
     }
 
     void publish(FileToastSnapshot snap) noexcept {
-      if (!enabled_) return;
+      if (!enabled_) {
+        return;
+      }
       {
         std::lock_guard<std::mutex> lock(mu_);
         state_ = std::move(snap);
@@ -107,9 +116,13 @@ namespace vibe::host_daemon {
     static constexpr UINT_PTR kTimerAutoHide = 1;
 
     static std::wstring utf8_to_wide(const std::string &s) {
-      if (s.empty()) return {};
+      if (s.empty()) {
+        return {};
+      }
       const int n = MultiByteToWideChar(CP_UTF8, 0, s.data(), static_cast<int>(s.size()), nullptr, 0);
-      if (n <= 0) return {};
+      if (n <= 0) {
+        return {};
+      }
       std::wstring out(static_cast<std::size_t>(n), L'\0');
       MultiByteToWideChar(CP_UTF8, 0, s.data(), static_cast<int>(s.size()), out.data(), n);
       return out;
@@ -131,19 +144,25 @@ namespace vibe::host_daemon {
 
     static void open_file_target(const std::string &utf8_path) noexcept {
       const std::wstring wp = utf8_to_wide(utf8_path);
-      if (wp.empty()) return;
+      if (wp.empty()) {
+        return;
+      }
       ShellExecuteW(nullptr, L"open", wp.c_str(), nullptr, nullptr, SW_SHOWNORMAL);
     }
 
     static void open_folder_and_select(const std::string &utf8_item_or_dir, bool is_folder_only) noexcept {
       const std::wstring wp = utf8_to_wide(utf8_item_or_dir);
-      if (wp.empty()) return;
+      if (wp.empty()) {
+        return;
+      }
       if (!is_folder_only) {
         PIDLIST_ABSOLUTE pidl = ILCreateFromPathW(wp.c_str());
         if (pidl != nullptr) {
           const HRESULT hr = SHOpenFolderAndSelectItems(pidl, 0, nullptr, 0);
           ILFree(pidl);
-          if (SUCCEEDED(hr)) return;
+          if (SUCCEEDED(hr)) {
+            return;
+          }
         }
       }
       ShellExecuteW(nullptr, L"open", wp.c_str(), nullptr, nullptr, SW_SHOWNORMAL);
@@ -151,9 +170,13 @@ namespace vibe::host_daemon {
 
     void ensure_ui_thread() {
       std::lock_guard<std::mutex> lock(thread_mu_);
-      if (thread_started_ || stopping_.load(std::memory_order_acquire)) return;
+      if (thread_started_ || stopping_.load(std::memory_order_acquire)) {
+        return;
+      }
       thread_started_ = true;
-      ui_thread_ = std::thread([this]() { run_window_loop(); });
+      ui_thread_ = std::thread([this]() {
+        run_window_loop();
+      });
     }
 
     int scale_px(int base) const noexcept {
@@ -186,7 +209,12 @@ namespace vibe::host_daemon {
       HRGN rgn = CreateRoundRectRgn(0, 0, w + 1, h + 1, scale_px(14), scale_px(14));
       SetWindowRgn(hwnd, rgn, TRUE);
       SetWindowPos(
-        hwnd, HWND_TOPMOST, x, y, w, h,
+        hwnd,
+        HWND_TOPMOST,
+        x,
+        y,
+        w,
+        h,
         SWP_NOACTIVATE | SWP_SHOWWINDOW
       );
     }
@@ -209,7 +237,9 @@ namespace vibe::host_daemon {
     void paint_toast(HWND hwnd, HDC hdc) noexcept {
       RECT rc {};
       GetClientRect(hwnd, &rc);
-      if (rc.right <= 0 || rc.bottom <= 0) return;
+      if (rc.right <= 0 || rc.bottom <= 0) {
+        return;
+      }
 
       HDC mem_dc = CreateCompatibleDC(hdc);
       HBITMAP bmp = CreateCompatibleBitmap(hdc, rc.right, rc.bottom);
@@ -235,14 +265,36 @@ namespace vibe::host_daemon {
 
       SetBkMode(mem_dc, TRANSPARENT);
       HFONT title_font = CreateFontW(
-        -scale_px(13), 0, 0, 0, FW_SEMIBOLD, FALSE, FALSE, FALSE,
-        DEFAULT_CHARSET, OUT_DEFAULT_PRECIS, CLIP_DEFAULT_PRECIS, CLEARTYPE_QUALITY,
-        DEFAULT_PITCH | FF_SWISS, L"Microsoft YaHei UI"
+        -scale_px(13),
+        0,
+        0,
+        0,
+        FW_SEMIBOLD,
+        FALSE,
+        FALSE,
+        FALSE,
+        DEFAULT_CHARSET,
+        OUT_DEFAULT_PRECIS,
+        CLIP_DEFAULT_PRECIS,
+        CLEARTYPE_QUALITY,
+        DEFAULT_PITCH | FF_SWISS,
+        L"Microsoft YaHei UI"
       );
       HFONT sub_font = CreateFontW(
-        -scale_px(12), 0, 0, 0, FW_NORMAL, FALSE, FALSE, FALSE,
-        DEFAULT_CHARSET, OUT_DEFAULT_PRECIS, CLIP_DEFAULT_PRECIS, CLEARTYPE_QUALITY,
-        DEFAULT_PITCH | FF_SWISS, L"Microsoft YaHei UI"
+        -scale_px(12),
+        0,
+        0,
+        0,
+        FW_NORMAL,
+        FALSE,
+        FALSE,
+        FALSE,
+        DEFAULT_CHARSET,
+        OUT_DEFAULT_PRECIS,
+        CLIP_DEFAULT_PRECIS,
+        CLEARTYPE_QUALITY,
+        DEFAULT_PITCH | FF_SWISS,
+        L"Microsoft YaHei UI"
       );
 
       RECT rc_close {}, rc_open_file {}, rc_open_dir {};
@@ -295,8 +347,7 @@ namespace vibe::host_daemon {
       if (snap.total_bytes > 0U && snap.kind == 1U) {
         const int pct = static_cast<int>(std::min<uint64_t>(100ULL, (snap.done_bytes * 100ULL) / snap.total_bytes));
         wchar_t pbuf[64] = {};
-        std::swprintf(pbuf, 64, L"  ·  %d%% (%ls / %ls)",
-                      pct, format_bytes(snap.done_bytes).c_str(), format_bytes(snap.total_bytes).c_str());
+        std::swprintf(pbuf, 64, L"  ·  %d%% (%ls / %ls)", pct, format_bytes(snap.done_bytes).c_str(), format_bytes(snap.total_bytes).c_str());
         detail += pbuf;
       } else if (snap.total_bytes > 0U) {
         detail += L"  ·  " + format_bytes(snap.total_bytes);
@@ -312,9 +363,7 @@ namespace vibe::host_daemon {
         FillRect(mem_dc, &track_rc, track_br);
         DeleteObject(track_br);
 
-        double ratio = snap.total_bytes > 0U
-          ? std::clamp(static_cast<double>(snap.done_bytes) / static_cast<double>(snap.total_bytes), 0.03, 1.0)
-          : 0.35;
+        double ratio = snap.total_bytes > 0U ? std::clamp(static_cast<double>(snap.done_bytes) / static_cast<double>(snap.total_bytes), 0.03, 1.0) : 0.35;
         const int fill_w = static_cast<int>((track_rc.right - track_rc.left) * ratio);
         RECT fill_rc = track_rc;
         fill_rc.right = track_rc.left + fill_w;
@@ -325,9 +374,7 @@ namespace vibe::host_daemon {
         // Interactive buttons: [打开文件 / 打开此文件夹]  [打开文件夹 / 所在位置]
         SelectObject(mem_dc, title_font);
         auto draw_btn = [&](const RECT &brc, const wchar_t *label, bool primary, bool hovered) {
-          COLORREF fill = primary
-            ? (hovered ? RGB(58, 148, 255) : RGB(37, 118, 232))
-            : (hovered ? RGB(54, 64, 82) : RGB(38, 46, 60));
+          COLORREF fill = primary ? (hovered ? RGB(58, 148, 255) : RGB(37, 118, 232)) : (hovered ? RGB(54, 64, 82) : RGB(38, 46, 60));
           HBRUSH bbr = CreateSolidBrush(fill);
           HPEN bpen = CreatePen(PS_SOLID, 1, primary ? RGB(78, 160, 255) : RGB(68, 78, 98));
           HGDIOBJ op = SelectObject(mem_dc, bpen);
@@ -359,15 +406,21 @@ namespace vibe::host_daemon {
       RECT rc {}, rc_close {}, rc_open_file {}, rc_open_dir {};
       GetClientRect(hwnd, &rc);
       compute_button_rects(rc, rc_close, rc_open_file, rc_open_dir);
-      if (PtInRect(&rc_close, pt)) return 3;
+      if (PtInRect(&rc_close, pt)) {
+        return 3;
+      }
       uint32_t kind = 0;
       {
         std::lock_guard<std::mutex> lock(mu_);
         kind = state_.kind;
       }
       if (kind == 2U) {
-        if (PtInRect(&rc_open_file, pt)) return 1;
-        if (PtInRect(&rc_open_dir, pt)) return 2;
+        if (PtInRect(&rc_open_file, pt)) {
+          return 1;
+        }
+        if (PtInRect(&rc_open_dir, pt)) {
+          return 2;
+        }
       }
       return 0;
     }
@@ -375,90 +428,102 @@ namespace vibe::host_daemon {
     static LRESULT CALLBACK wnd_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) noexcept {
       auto *self = reinterpret_cast<Win32FileTransferToast *>(GetWindowLongPtrW(hwnd, GWLP_USERDATA));
       switch (msg) {
-        case WM_NCCREATE: {
-          const auto *cs = reinterpret_cast<const CREATESTRUCTW *>(lp);
-          SetWindowLongPtrW(hwnd, GWLP_USERDATA, reinterpret_cast<LONG_PTR>(cs->lpCreateParams));
-          return TRUE;
-        }
+        case WM_NCCREATE:
+          {
+            const auto *cs = reinterpret_cast<const CREATESTRUCTW *>(lp);
+            SetWindowLongPtrW(hwnd, GWLP_USERDATA, reinterpret_cast<LONG_PTR>(cs->lpCreateParams));
+            return TRUE;
+          }
         case WM_MOUSEACTIVATE:
           return MA_NOACTIVATE;
-        case kMsgRefreshState: {
-          if (self == nullptr) return 0;
-          uint32_t kind = 0;
+        case kMsgRefreshState:
           {
-            std::lock_guard<std::mutex> lock(self->mu_);
-            if (!self->has_state_) return 0;
-            kind = self->state_.kind;
-          }
-          KillTimer(hwnd, kTimerAutoHide);
-          self->reposition_bottom_left(hwnd, kind == 2U);
-          InvalidateRect(hwnd, nullptr, FALSE);
-          if (kind == 2U || kind == 3U) {
-            SetTimer(hwnd, kTimerAutoHide, kind == 2U ? 15000U : 4500U, nullptr);
-          }
-          return 0;
-        }
-        case WM_TIMER: {
-          if (wp == kTimerAutoHide && self != nullptr) {
-            POINT cursor {};
-            RECT wrc {};
-            if (GetCursorPos(&cursor) && GetWindowRect(hwnd, &wrc) && PtInRect(&wrc, cursor)) {
-              SetTimer(hwnd, kTimerAutoHide, 4000U, nullptr);
+            if (self == nullptr) {
               return 0;
             }
-            KillTimer(hwnd, kTimerAutoHide);
-            ShowWindow(hwnd, SW_HIDE);
-          }
-          return 0;
-        }
-        case WM_MOUSEMOVE: {
-          if (self != nullptr) {
-            POINT pt {GET_X_LPARAM(lp), GET_Y_LPARAM(lp)};
-            const int part = self->hit_test_part(hwnd, pt);
-            if (part != self->hover_part_) {
-              self->hover_part_ = part;
-              InvalidateRect(hwnd, nullptr, FALSE);
-            }
-            SetCursor(LoadCursorW(nullptr, MAKEINTRESOURCEW(part != 0 ? 32649 : 32512)));
-          }
-          return 0;
-        }
-        case WM_LBUTTONUP: {
-          if (self != nullptr) {
-            POINT pt {GET_X_LPARAM(lp), GET_Y_LPARAM(lp)};
-            const int part = self->hit_test_part(hwnd, pt);
-            FileToastSnapshot snap;
+            uint32_t kind = 0;
             {
               std::lock_guard<std::mutex> lock(self->mu_);
-              snap = self->state_;
+              if (!self->has_state_) {
+                return 0;
+              }
+              kind = self->state_.kind;
             }
-            if (part == 3) {
-              KillTimer(hwnd, kTimerAutoHide);
-              ShowWindow(hwnd, SW_HIDE);
-            } else if (part == 1) {
-              open_file_target(snap.saved_path.empty() ? snap.folder_path : snap.saved_path);
-              KillTimer(hwnd, kTimerAutoHide);
-              ShowWindow(hwnd, SW_HIDE);
-            } else if (part == 2) {
-              open_folder_and_select(
-                snap.folder_path.empty() ? snap.saved_path : snap.folder_path,
-                false
-              );
-              KillTimer(hwnd, kTimerAutoHide);
-              ShowWindow(hwnd, SW_HIDE);
+            KillTimer(hwnd, kTimerAutoHide);
+            self->reposition_bottom_left(hwnd, kind == 2U);
+            InvalidateRect(hwnd, nullptr, FALSE);
+            if (kind == 2U || kind == 3U) {
+              SetTimer(hwnd, kTimerAutoHide, kind == 2U ? 15000U : 4500U, nullptr);
             }
+            return 0;
           }
-          return 0;
-        }
+        case WM_TIMER:
+          {
+            if (wp == kTimerAutoHide && self != nullptr) {
+              POINT cursor {};
+              RECT wrc {};
+              if (GetCursorPos(&cursor) && GetWindowRect(hwnd, &wrc) && PtInRect(&wrc, cursor)) {
+                SetTimer(hwnd, kTimerAutoHide, 4000U, nullptr);
+                return 0;
+              }
+              KillTimer(hwnd, kTimerAutoHide);
+              ShowWindow(hwnd, SW_HIDE);
+            }
+            return 0;
+          }
+        case WM_MOUSEMOVE:
+          {
+            if (self != nullptr) {
+              POINT pt {GET_X_LPARAM(lp), GET_Y_LPARAM(lp)};
+              const int part = self->hit_test_part(hwnd, pt);
+              if (part != self->hover_part_) {
+                self->hover_part_ = part;
+                InvalidateRect(hwnd, nullptr, FALSE);
+              }
+              SetCursor(LoadCursorW(nullptr, MAKEINTRESOURCEW(part != 0 ? 32649 : 32512)));
+            }
+            return 0;
+          }
+        case WM_LBUTTONUP:
+          {
+            if (self != nullptr) {
+              POINT pt {GET_X_LPARAM(lp), GET_Y_LPARAM(lp)};
+              const int part = self->hit_test_part(hwnd, pt);
+              FileToastSnapshot snap;
+              {
+                std::lock_guard<std::mutex> lock(self->mu_);
+                snap = self->state_;
+              }
+              if (part == 3) {
+                KillTimer(hwnd, kTimerAutoHide);
+                ShowWindow(hwnd, SW_HIDE);
+              } else if (part == 1) {
+                open_file_target(snap.saved_path.empty() ? snap.folder_path : snap.saved_path);
+                KillTimer(hwnd, kTimerAutoHide);
+                ShowWindow(hwnd, SW_HIDE);
+              } else if (part == 2) {
+                open_folder_and_select(
+                  snap.folder_path.empty() ? snap.saved_path : snap.folder_path,
+                  false
+                );
+                KillTimer(hwnd, kTimerAutoHide);
+                ShowWindow(hwnd, SW_HIDE);
+              }
+            }
+            return 0;
+          }
         case WM_ERASEBKGND:
           return 1;
-        case WM_PAINT: {
-          PAINTSTRUCT ps {};
-          HDC hdc = BeginPaint(hwnd, &ps);
-          if (self != nullptr) self->paint_toast(hwnd, hdc);
-          EndPaint(hwnd, &ps);
-          return 0;
-        }
+        case WM_PAINT:
+          {
+            PAINTSTRUCT ps {};
+            HDC hdc = BeginPaint(hwnd, &ps);
+            if (self != nullptr) {
+              self->paint_toast(hwnd, hdc);
+            }
+            EndPaint(hwnd, &ps);
+            return 0;
+          }
         case WM_CLOSE:
           DestroyWindow(hwnd);
           return 0;
@@ -487,8 +552,14 @@ namespace vibe::host_daemon {
         cls_name,
         L"",
         WS_POPUP,
-        0, 0, 320, 96,
-        nullptr, nullptr, hinst, this
+        0,
+        0,
+        320,
+        96,
+        nullptr,
+        nullptr,
+        hinst,
+        this
       );
       if (hwnd == nullptr) {
         CoUninitialize();
@@ -524,8 +595,11 @@ namespace vibe::host_daemon {
   class Win32FileTransferToast {
   public:
     explicit Win32FileTransferToast(bool /*enabled*/ = true) noexcept {}
+
     void notify_from_json(const std::string & /*json_utf8*/) noexcept {}
+
     void publish(FileToastSnapshot /*snap*/) noexcept {}
+
     void shutdown() noexcept {}
   };
 

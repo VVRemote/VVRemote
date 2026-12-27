@@ -1,9 +1,10 @@
 #include "d3d11_damage.h"
+
 #include "desktop_cadence.h"
 
 #if defined(_WIN32)
-#include <d3dcompiler.h>
-#include <algorithm>
+  #include <algorithm>
+  #include <d3dcompiler.h>
 
 namespace vibe::host_daemon {
   namespace {
@@ -101,44 +102,48 @@ namespace vibe::host_daemon {
         }
       }
     )";
-  }
+  }  // namespace
 
   bool D3D11Damage::init(ID3D11Device *device, ID3D11Texture2D *last) {
     const auto compile = [&](const auto &program) {
       ComPtr<ID3DBlob> bytecode;
-      return SUCCEEDED(D3DCompile(program, sizeof(program) - 1, nullptr, nullptr, nullptr, "main", "cs_5_0",
-                                  D3DCOMPILE_OPTIMIZATION_LEVEL3, 0, &bytecode, nullptr)) &&
-             SUCCEEDED(device->CreateComputeShader(bytecode->GetBufferPointer(), bytecode->GetBufferSize(),
-                                                   nullptr, shader_.ReleaseAndGetAddressOf()));
+      return SUCCEEDED(D3DCompile(program, sizeof(program) - 1, nullptr, nullptr, nullptr, "main", "cs_5_0", D3DCOMPILE_OPTIMIZATION_LEVEL3, 0, &bytecode, nullptr)) &&
+             SUCCEEDED(device->CreateComputeShader(bytecode->GetBufferPointer(), bytecode->GetBufferSize(), nullptr, shader_.ReleaseAndGetAddressOf()));
     };
-    if (parallel_) parallel_ = compile(parallel_source);
+    if (parallel_) {
+      parallel_ = compile(parallel_source);
+    }
     if ((!parallel_ && !compile(source)) ||
-        FAILED(device->CreateShaderResourceView(last, nullptr, &previous_))) return false;
+        FAILED(device->CreateShaderResourceView(last, nullptr, &previous_))) {
+      return false;
+    }
     D3D11_BUFFER_DESC desc {};
     desc.Usage = D3D11_USAGE_DEFAULT;
     desc.ByteWidth = 8 * sizeof(uint32_t);
     desc.BindFlags = D3D11_BIND_CONSTANT_BUFFER;
-    if (FAILED(device->CreateBuffer(&desc, nullptr, &region_))) return false;
-    desc.ByteWidth = (support_regions_ ? 5 + 16*4 : 5) * sizeof(uint32_t);
+    if (FAILED(device->CreateBuffer(&desc, nullptr, &region_))) {
+      return false;
+    }
+    desc.ByteWidth = (support_regions_ ? 5 + 16 * 4 : 5) * sizeof(uint32_t);
     desc.BindFlags = D3D11_BIND_UNORDERED_ACCESS;
     D3D11_UNORDERED_ACCESS_VIEW_DESC view {};
     view.Format = DXGI_FORMAT_R32_UINT;
     view.ViewDimension = D3D11_UAV_DIMENSION_BUFFER;
     view.Buffer.NumElements = desc.ByteWidth / sizeof(uint32_t);
     if (FAILED(device->CreateBuffer(&desc, nullptr, &counter_)) ||
-        FAILED(device->CreateUnorderedAccessView(counter_.Get(), &view, &uav_))) return false;
+        FAILED(device->CreateUnorderedAccessView(counter_.Get(), &view, &uav_))) {
+      return false;
+    }
     desc.Usage = D3D11_USAGE_STAGING;
     desc.BindFlags = 0;
     desc.CPUAccessFlags = D3D11_CPU_ACCESS_READ;
     return SUCCEEDED(device->CreateBuffer(&desc, nullptr, &staging_));
   }
 
-  uint32_t D3D11Damage::classify(ID3D11Device *device, ID3D11DeviceContext *ctx,
-                                 ID3D11Texture2D *now, ID3D11Texture2D *last,
-                                 uint32_t metadata_permille, DesktopRect *bounds,
-                                 bool parallel, ID3D11ShaderResourceView *saved, uint32_t ref_x, uint32_t ref_y,
-                                 DirtyRegions *regions, bool check_repaints, DesktopMoves *find_scroll) {
-    if (!metadata_permille || disabled_ || !last) return metadata_permille;
+  uint32_t D3D11Damage::classify(ID3D11Device *device, ID3D11DeviceContext *ctx, ID3D11Texture2D *now, ID3D11Texture2D *last, uint32_t metadata_permille, DesktopRect *bounds, bool parallel, ID3D11ShaderResourceView *saved, uint32_t ref_x, uint32_t ref_y, DirtyRegions *regions, bool check_repaints, DesktopMoves *find_scroll) {
+    if (!metadata_permille || disabled_ || !last) {
+      return metadata_permille;
+    }
     const auto stamp = std::chrono::steady_clock::now();
     if (!shader_) {
       parallel_ = parallel;
@@ -171,8 +176,7 @@ namespace vibe::host_daemon {
         last_region_.right != rect.right || last_region_.bottom != rect.bottom) {
       // 4x4 spatial bins separate far-apart invalidations without mapping a
       // per-pixel bitmap. Only 276 bytes are read for a multi-region update.
-      const UINT region[8] {rect.left, rect.top, rect.right, rect.bottom, ref_x, ref_y,
-        split ? (rect.width()+31U)/32U : 0U, split ? (rect.height()+31U)/32U : 0U};
+      const UINT region[8] {rect.left, rect.top, rect.right, rect.bottom, ref_x, ref_y, split ? (rect.width() + 31U) / 32U : 0U, split ? (rect.height() + 31U) / 32U : 0U};
       last_split_ = split;
       last_x_ = ref_x;
       last_y_ = ref_y;
@@ -205,20 +209,26 @@ namespace vibe::host_daemon {
     const uint32_t changed = values[0];
     if (bounds) {
       *bounds = changed ? DesktopRect {
-        rect.left + (65535U - values[1]) * 8U, rect.top + (65535U - values[2]) * 8U,
-        std::min(rect.left + values[3] * 8U, rect.right), std::min(rect.top + values[4] * 8U, rect.bottom)
-      } : DesktopRect {};
+                            rect.left + (65535U - values[1]) * 8U,
+                            rect.top + (65535U - values[2]) * 8U,
+                            std::min(rect.left + values[3] * 8U, rect.right),
+                            std::min(rect.top + values[4] * 8U, rect.bottom)
+                          } :
+                          DesktopRect {};
     }
     if (split && changed) {
       DirtyRegions refined;
       for (unsigned i = 0; i < 16; ++i) {
-        const auto v = values + 5 + 4*i;
-        if (!v[2] || !v[3]) continue;
-        refined.add({rect.left + (65535U-v[0])*8U, rect.top + (65535U-v[1])*8U,
-          std::min(rect.left+v[2]*8U,rect.right), std::min(rect.top+v[3]*8U,rect.bottom)});
+        const auto v = values + 5 + 4 * i;
+        if (!v[2] || !v[3]) {
+          continue;
+        }
+        refined.add({rect.left + (65535U - v[0]) * 8U, rect.top + (65535U - v[1]) * 8U, std::min(rect.left + v[2] * 8U, rect.right), std::min(rect.top + v[3] * 8U, rect.bottom)});
       }
       if (refined.complete && refined.count && (!bounds || refined.bounds() == *bounds) &&
-          (!regions->complete || !regions->count || refined.area() < regions->area())) *regions = refined;
+          (!regions->complete || !regions->count || refined.area() < regions->area())) {
+        *regions = refined;
+      }
     }
     ctx->Unmap(staging_.Get(), 0);
     const uint32_t tiles = ((desc.Width + 7U) / 8U) * ((desc.Height + 7U) / 8U);
@@ -226,7 +236,7 @@ namespace vibe::host_daemon {
     // Reuse the two live SRVs before the previous snapshot is overwritten.
     // DXGI-provided moves take precedence, and no sampled result is sufficient.
     const bool verified = find_scroll && bounds && changed && !saved && rect.contains(*bounds) &&
-      scroll_.find(device, ctx, current.Get(), previous_.Get(), *bounds, *find_scroll);
+                          scroll_.find(device, ctx, current.Get(), previous_.Get(), *bounds, *find_scroll);
     // Exact duplicate suppression opts out of sampling. Otherwise leave
     // sustained motion free of readbacks on 15 of 16 frames.
     if (!saved && !check_repaints && !verified && coverage >= video::motion_threshold_permille) {

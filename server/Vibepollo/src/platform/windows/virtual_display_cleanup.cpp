@@ -3,8 +3,8 @@
 #ifdef _WIN32
 
   #include "display_helper_integration.h"
-  #include "src/platform/windows/display_helper_borrow_native.h"
   #include "src/logging.h"
+  #include "src/platform/windows/display_helper_borrow_native.h"
   #include "src/platform/windows/impersonating_display_device.h"
   #include "src/platform/windows/virtual_display.h"
   #include "src/process.h"
@@ -86,7 +86,9 @@ namespace platf::virtual_display_cleanup {
 
     bool restore_windows_display_database() {
       auto borrowed_output_mutation = display_helper::borrow::native_mutation_scope_t::enter(false);
-      if (!borrowed_output_mutation) return false;
+      if (!borrowed_output_mutation) {
+        return false;
+      }
       try {
         auto api = std::make_shared<display_device::WinApiLayer>();
         auto win_dd = std::make_shared<display_device::WinDisplayDevice>(api);
@@ -140,7 +142,9 @@ namespace platf::virtual_display_cleanup {
     const cleanup_admission_policy_t cleanup_admission_policy
   ) {
     auto borrowed_output_mutation = display_helper::borrow::native_mutation_scope_t::enter(false);
-    if (!borrowed_output_mutation) return {};
+    if (!borrowed_output_mutation) {
+      return {};
+    }
     cleanup_reservation_t cleanup_reservation;
     cleanup_result_t result;
 
@@ -220,13 +224,14 @@ namespace platf::virtual_display_cleanup {
         case cleanup_step_t::retained_probe_remove:
           VDISPLAY::cleanup_retained_ensure_display();
           break;
-        case cleanup_step_t::explicit_display_remove: {
-          const bool specific_display_removed = remove_specific_virtual_display(virtual_display_guid_bytes);
-          const bool tracked_displays_removed = VDISPLAY::removeAllVirtualDisplays();
-          result.virtual_displays_removed = specific_display_removed && tracked_displays_removed;
-          teardown_completed = true;
-          break;
-        }
+        case cleanup_step_t::explicit_display_remove:
+          {
+            const bool specific_display_removed = remove_specific_virtual_display(virtual_display_guid_bytes);
+            const bool tracked_displays_removed = VDISPLAY::removeAllVirtualDisplays();
+            result.virtual_displays_removed = specific_display_removed && tracked_displays_removed;
+            teardown_completed = true;
+            break;
+          }
         case cleanup_step_t::database_restore:
           wait_for_teardown_before_restore();
           if (enforce_db_restore && !result.helper_revert_dispatched) {
@@ -247,7 +252,9 @@ namespace platf::virtual_display_cleanup {
 
   static bool recover_emergency_physical_display(bool &database_restore_applied) {
     auto borrowed_output_mutation = display_helper::borrow::native_mutation_scope_t::enter(false);
-    if (!borrowed_output_mutation) return false;
+    if (!borrowed_output_mutation) {
+      return false;
+    }
     try {
       auto api = std::make_shared<display_device::WinApiLayer>();
       auto win_dd = std::make_shared<display_device::WinDisplayDevice>(api);
@@ -258,19 +265,27 @@ namespace platf::virtual_display_cleanup {
                !(output.m_edid && (output.m_edid->m_manufacturer_id == "SDD" || output.m_edid->m_manufacturer_id == "SMK"));
       };
       const auto active = [&](const auto &outputs) {
-        return std::ranges::any_of(outputs, [&](const auto &output) { return physical(output) && output.m_info.has_value(); });
+        return std::ranges::any_of(outputs, [&](const auto &output) {
+          return physical(output) && output.m_info.has_value();
+        });
       };
       auto outputs = device.enumAvailableDevices();
-      if (active(outputs)) return true;
+      if (active(outputs)) {
+        return true;
+      }
       // The terminal dispatch fence has verified helper exit before this native
       // fallback; a dispatched but failed REVERT cannot race the repair.
       database_restore_applied = device.restoreMonitorSettings() || database_restore_applied;
       outputs = device.enumAvailableDevices();
-      if (active(outputs)) return true;
+      if (active(outputs)) {
+        return true;
+      }
       // With no working physical layout left, try one connected physical target
       // at a time. setTopology lets Windows choose a supported display mode.
       for (const auto &output : outputs) {
-        if (!physical(output)) continue;
+        if (!physical(output)) {
+          continue;
+        }
         if (device.setTopology({{output.m_device_id}}) && active(device.enumAvailableDevices())) {
           BOOST_LOG(info) << "Virtual display cleanup: emergency recovery activated a physical monitor.";
           return true;
@@ -286,7 +301,9 @@ namespace platf::virtual_display_cleanup {
 
   cleanup_result_t terminate_all(const std::string_view reason) {
     auto borrowed_output_mutation = display_helper::borrow::native_mutation_scope_t::enter(false);
-    if (!borrowed_output_mutation) return {};
+    if (!borrowed_output_mutation) {
+      return {};
+    }
     std::lock_guard terminal_lock {g_terminal_cleanup_mutex};
     cleanup_reservation_t cleanup_reservation;
     // A previous ordinary cleanup may have queued a restore behind the same

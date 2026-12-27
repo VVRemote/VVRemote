@@ -103,7 +103,8 @@ pub extern "system" fn Java_com_limelight_vibe_VibeQuicNativeBridge_nativeSendTo
             return VIBE_ERR_EINVAL;
         }
         let count = contact_count as usize;
-        let aligned_len = TOUCH_BATCH_ALIGNED_HEADER_BYTES + count * TOUCH_CONTACT_ALIGNED_LE48_BYTES;
+        let aligned_len =
+            TOUCH_BATCH_ALIGNED_HEADER_BYTES + count * TOUCH_CONTACT_ALIGNED_LE48_BYTES;
         let legacy_len = count * TOUCH_CONTACT_LEGACY_LE40_BYTES;
         let Ok(arr_len_raw) = env.get_array_length(&packed_contacts) else {
             let _ = env.exception_clear();
@@ -181,11 +182,7 @@ pub extern "system" fn Java_com_limelight_vibe_VibeQuicNativeBridge_nativeSendTo
                 client_ts_us: eff_ts,
                 contacts,
             };
-            return if client.enqueue_touch(frame) {
-                0
-            } else {
-                -1
-            };
+            return if client.enqueue_touch(frame) { 0 } else { -1 };
         }
 
         let mut contacts = [VibeCTouchContact::default(); MAX_JNI_TOUCH_CONTACTS];

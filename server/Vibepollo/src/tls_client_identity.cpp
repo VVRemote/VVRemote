@@ -167,9 +167,13 @@ namespace nvhttp::tls_identity {
   }
 
   pending_peer_factory_t store_t::pending_peer(const request_t &request) {
-    if (!request) return {};
+    if (!request) {
+      return {};
+    }
     auto authority = std::static_pointer_cast<authority_t>(request->get_connection_context());
-    if (!authority || !authority->authorized.load(std::memory_order_acquire)) return {};
+    if (!authority || !authority->authorized.load(std::memory_order_acquire)) {
+      return {};
+    }
     return authority->pending_peer;
   }
 

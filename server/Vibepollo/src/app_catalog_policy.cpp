@@ -4,6 +4,7 @@
  */
 
 #include "app_catalog_policy.h"
+
 #include "remote_session.h"
 
 #include <algorithm>
@@ -69,7 +70,8 @@ namespace proc::catalog {
 
     bool is_strict_descendant(
       const std::filesystem::path &candidate,
-      const std::filesystem::path &root) {
+      const std::filesystem::path &root
+    ) {
       const auto normalized_candidate = candidate.lexically_normal();
       const auto normalized_root = root.lexically_normal();
       if (!normalized_candidate.is_absolute() || !normalized_root.is_absolute()) {
@@ -101,7 +103,8 @@ namespace proc::catalog {
   bool machine_image_path_is_confined(
     const std::string &image_path,
     const std::string &assets_root,
-    const std::string &covers_root) {
+    const std::string &covers_root
+  ) {
     if (image_path.empty()) {
       return false;
     }
@@ -117,15 +120,15 @@ namespace proc::catalog {
     if (requested == std::filesystem::path {"./assets/steam.png"}) {
       return true;
     }
-    return is_strict_descendant(std::filesystem::path {assets_root} / requested,
-                                assets_root);
+    return is_strict_descendant(std::filesystem::path {assets_root} / requested, assets_root);
   }
 
   std::string validate_image_path(
     std::string image_path,
     const std::string &assets_root,
     const std::string &default_image,
-    const image_reader_t &read_image) {
+    const image_reader_t &read_image
+  ) {
     if (image_path.empty() || lowercase_extension(image_path) != ".png") {
       return default_image;
     }
@@ -163,7 +166,8 @@ namespace proc::catalog {
     const std::string &assets_root,
     const std::string &art_version,
     const image_reader_t &read_header,
-    const image_stamp_reader_t &read_stamp) {
+    const image_stamp_reader_t &read_stamp
+  ) {
     const auto path = validate_image_path(image_path, assets_root, {}, read_header);
     boost::crc_32_type crc;
     crc.process_bytes(art_version.data(), art_version.size());
@@ -179,7 +183,8 @@ namespace proc::catalog {
     const std::string &app_name,
     const std::string &app_uuid,
     const std::string &legacy_image_identity,
-    int index) {
+    int index
+  ) {
     std::vector<std::string> parts;
     if (!app_uuid.empty()) {
       parts.push_back(app_uuid);
@@ -195,7 +200,8 @@ namespace proc::catalog {
   std::tuple<std::string, std::string> calculate_versioned_ids(
     const std::string &app_uuid,
     const std::string &cover_fingerprint,
-    int index) {
+    int index
+  ) {
     const std::vector<std::string> parts {app_uuid, "\n", cover_fingerprint};
     return {numeric_id(parts), numeric_id(parts, index)};
   }
@@ -206,7 +212,8 @@ namespace proc::catalog {
     std::set<std::string> &occupied_ids,
     std::map<std::string, alias_state_t> &persisted,
     std::set<std::string> &active_uuids,
-    bool &state_changed) {
+    bool &state_changed
+  ) {
     const auto legacy_ids = calculate_ids(app.name, app.uuid, app.legacy_image_identity, index);
     if (app.uuid.empty()) {
       app.id = available_id(unavailable_id(std::get<0>(legacy_ids), occupied_ids) ? std::get<1>(legacy_ids) : std::get<0>(legacy_ids), app, index, occupied_ids);
@@ -217,7 +224,8 @@ namespace proc::catalog {
     active_uuids.insert(app.uuid);
     auto [iter, inserted] = persisted.try_emplace(
       app.uuid,
-      alias_state_t {std::get<0>(legacy_ids), app.art_version, {}});
+      alias_state_t {std::get<0>(legacy_ids), app.art_version, {}}
+    );
     auto &state = iter->second;
     state_changed = state_changed || inserted;
     if (state.current_id.empty()) {
@@ -257,7 +265,8 @@ namespace proc::catalog {
     std::vector<app_identity_t> &apps,
     std::map<std::string, alias_state_t> &persisted,
     const std::set<std::string> &active_uuids,
-    bool &state_changed) {
+    bool &state_changed
+  ) {
     for (auto it = persisted.begin(); it != persisted.end();) {
       if (!active_uuids.contains(it->first)) {
         it = persisted.erase(it);
@@ -299,7 +308,8 @@ namespace proc::catalog {
   std::optional<std::size_t> resolve_app(
     const std::vector<app_identity_t> &apps,
     std::string app_id,
-    const std::string &app_uuid) {
+    const std::string &app_uuid
+  ) {
     if (!app_uuid.empty()) {
       for (std::size_t i = 0; i < apps.size(); ++i) {
         if (apps[i].uuid == app_uuid) {
@@ -307,8 +317,13 @@ namespace proc::catalog {
         }
       }
     }
-    app_id.erase(app_id.begin(), std::find_if(app_id.begin(), app_id.end(), [](unsigned char ch) { return !std::isspace(ch); }));
-    app_id.erase(std::find_if(app_id.rbegin(), app_id.rend(), [](unsigned char ch) { return !std::isspace(ch); }).base(), app_id.end());
+    app_id.erase(app_id.begin(), std::find_if(app_id.begin(), app_id.end(), [](unsigned char ch) {
+                   return !std::isspace(ch);
+                 }));
+    app_id.erase(std::find_if(app_id.rbegin(), app_id.rend(), [](unsigned char ch) {
+                   return !std::isspace(ch);
+                 }).base(),
+                 app_id.end());
     if (app_id.empty() || app_id == "0") {
       return std::nullopt;
     }

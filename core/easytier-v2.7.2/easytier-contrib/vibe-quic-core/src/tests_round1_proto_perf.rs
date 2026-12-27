@@ -88,7 +88,12 @@ fn test_wrap01_to_wrap05_epoch_and_rfc1982_4slot_gate_and_gcc_frame0_ltr() {
     assert!(reasm.next_hold_expiry().is_none());
 
     let (h_ep0, s_ep0) = mk_single_shard(2, 0, VIDEO_FLAG_KEYFRAME, 0xB0);
-    assert_eq!(reasm.push_decoded_shard_ordered_at(h_ep0, &s_ep0, now).len(), 1);
+    assert_eq!(
+        reasm
+            .push_decoded_shard_ordered_at(h_ep0, &s_ep0, now)
+            .len(),
+        1
+    );
     let (h_stale15, s_stale15) = mk_single_shard(3, 15, VIDEO_FLAG_KEYFRAME, 0xFF);
     assert!(
         reasm
@@ -268,7 +273,10 @@ async fn test_wrap02_hybrid_socket_drops_stale_tunnel_epoch_and_ctl01_and_4ms_pr
             .await
             .unwrap()
             .unwrap_or(None);
-        assert!(n_read.is_none(), "Server MUST reject >4 MiB 4-byte control header immediately!");
+        assert!(
+            n_read.is_none(),
+            "Server MUST reject >4 MiB 4-byte control header immediately!"
+        );
     }
 
     // CTL-01b: Forged VCH1 channel name with length 500 (> MAX_CHANNEL_NAME_LEN = 128) on bi-stream:
@@ -286,7 +294,10 @@ async fn test_wrap02_hybrid_socket_drops_stale_tunnel_epoch_and_ctl01_and_4ms_pr
                 .await
                 .unwrap()
                 .unwrap_or(None);
-        assert!(n_read.is_none(), "Server MUST reject >128B VCH1 channel name on bi-stream!");
+        assert!(
+            n_read.is_none(),
+            "Server MUST reject >128B VCH1 channel name on bi-stream!"
+        );
     }
 
     // 4ms Event-Driven Micro-Reorder Gate Timeout Test:
@@ -312,12 +323,28 @@ async fn test_wrap02_hybrid_socket_drops_stale_tunnel_epoch_and_ctl01_and_4ms_pr
             }
             tokio::time::sleep(Duration::from_millis(1)).await;
         }
-    }).await.expect("initial reference did not arrive");
+    })
+    .await
+    .expect("initial reference did not arrive");
     assert_eq!((first.track_id, first.frame_id), (0, 0));
-    assert!(client.video_stage(0, first.frame_id, crate::playback::DECODED, 1_000).is_some());
+    assert!(
+        client
+            .video_stage(0, first.frame_id, crate::playback::DECODED, 1_000)
+            .is_some()
+    );
 
     server
-        .send_video_frame_packetized(0, 2, VIDEO_FLAG_END_OF_FRAME, false, None, 0, None, &[], &[&[0x41, 0x99]])
+        .send_video_frame_packetized(
+            0,
+            2,
+            VIDEO_FLAG_END_OF_FRAME,
+            false,
+            None,
+            0,
+            None,
+            &[],
+            &[&[0x41, 0x99]],
+        )
         .unwrap();
     tokio::time::sleep(Duration::from_millis(45)).await;
 
@@ -449,7 +476,10 @@ fn test_fec01_large_sideband_fec02_too_large_fallback_fec03_overflow_and_rs_fec_
             recovered_shrink = Some(f);
         }
     }
-    assert_eq!(recovered_shrink.unwrap().payload.as_ref(), idr_16k.as_slice());
+    assert_eq!(
+        recovered_shrink.unwrap().payload.as_ref(),
+        idr_16k.as_slice()
+    );
 
     struct ParityDropChannel {
         sent: std::cell::RefCell<Vec<Bytes>>,
@@ -524,7 +554,11 @@ fn test_fec01_large_sideband_fec02_too_large_fallback_fec03_overflow_and_rs_fec_
 
     let (k, m) = (8usize, 3usize);
     let orig_data: Vec<Vec<u8>> = (0..k)
-        .map(|r| (0..259usize).map(|c| ((r * 37 + c * 13) & 0xFF) as u8).collect())
+        .map(|r| {
+            (0..259usize)
+                .map(|c| ((r * 37 + c * 13) & 0xFF) as u8)
+                .collect()
+        })
         .collect();
     let data_refs: Vec<&[u8]> = orig_data.iter().map(Vec::as_slice).collect();
     let mut parities = vec![Vec::new(); m];
@@ -542,7 +576,10 @@ fn test_fec01_large_sideband_fec02_too_large_fallback_fec03_overflow_and_rs_fec_
         loss_set[7] = None;
         reconstruct_systematic_bytes(&mut loss_set, k).expect("RS-FEC reconstruct");
         for i in 0..k {
-            assert_eq!(loss_set[i].as_ref().unwrap().as_ref(), orig_data[i].as_slice());
+            assert_eq!(
+                loss_set[i].as_ref().unwrap().as_ref(),
+                orig_data[i].as_slice()
+            );
         }
     }
     let (hits_after, _) = fec_inv_cache_stats_current_thread();

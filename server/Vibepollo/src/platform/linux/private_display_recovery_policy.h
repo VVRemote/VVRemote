@@ -34,17 +34,27 @@ namespace platf::linux_private_display::recovery_policy {
     struct event_t {
       bool topology_changed {false};
       bool dpms_woke {false};
-      explicit operator bool() const { return topology_changed || dpms_woke; }
+
+      explicit operator bool() const {
+        return topology_changed || dpms_woke;
+      }
     };
 
     void prime(const std::string &name, const connector_state_t &sample) {
-      if (name.empty()) return;
-      if (sample.known) previous_[name] = sample;
-      else previous_.erase(name);
+      if (name.empty()) {
+        return;
+      }
+      if (sample.known) {
+        previous_[name] = sample;
+      } else {
+        previous_.erase(name);
+      }
     }
 
     event_t observe(const std::string &name, const connector_state_t &sample) {
-      if (name.empty()) return {};
+      if (name.empty()) {
+        return {};
+      }
       if (!sample.known) {
         previous_.erase(name);
         return {};
@@ -70,7 +80,9 @@ namespace platf::linux_private_display::recovery_policy {
   template<typename Topology>
   class topology_change_tracker_t {
   public:
-    void prime(const Topology &sample) { previous_ = sample; }
+    void prime(const Topology &sample) {
+      previous_ = sample;
+    }
 
     bool observe(const std::optional<Topology> &sample) {
       if (!sample) {
@@ -124,34 +136,36 @@ namespace platf::linux_private_display::recovery_policy {
            !has_capture_owner && !has_retained_remote_monitor && !shutting_down;
   }
 
-  enum class target_policy_e { saved_baseline, preserve_live_physical_layout, automatic_recovery };
-  enum class target_e { saved_baseline, live_physical_layout };
+  enum class target_policy_e {
+    saved_baseline,
+    preserve_live_physical_layout,
+    automatic_recovery
+  };
+  enum class target_e {
+    saved_baseline,
+    live_physical_layout
+  };
 
   inline target_e select_target(
     const target_policy_e policy,
     const bool has_connected_enabled_physical_output
   ) {
     return policy == target_policy_e::preserve_live_physical_layout ||
-                   (policy == target_policy_e::automatic_recovery && has_connected_enabled_physical_output)
-             ? target_e::live_physical_layout
-             : target_e::saved_baseline;
+               (policy == target_policy_e::automatic_recovery && has_connected_enabled_physical_output) ?
+             target_e::live_physical_layout :
+             target_e::saved_baseline;
   }
 
-  inline bool solely_virtual_cleanup_failed(const bool connector_disconnect_failed,
-                                            const bool connector_disappearance_failed) {
+  inline bool solely_virtual_cleanup_failed(const bool connector_disconnect_failed, const bool connector_disappearance_failed) {
     return connector_disconnect_failed || connector_disappearance_failed;
   }
 
   template<typename Topology>
-  bool topology_still_matches(const Topology &verified_before_retirement,
-                              const Topology &fresh_topology) {
+  bool topology_still_matches(const Topology &verified_before_retirement, const Topology &fresh_topology) {
     return verified_before_retirement == fresh_topology;
   }
 
-  inline bool managed_connector_retired(const bool exact_identity_still_present,
-                                        const bool kernel_status_known,
-                                        const bool kernel_disconnected,
-                                        const bool compositor_inactive) {
+  inline bool managed_connector_retired(const bool exact_identity_still_present, const bool kernel_status_known, const bool kernel_disconnected, const bool compositor_inactive) {
     return !exact_identity_still_present ||
            (kernel_status_known && kernel_disconnected && compositor_inactive);
   }

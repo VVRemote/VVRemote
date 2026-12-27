@@ -6,6 +6,7 @@ base snapshot, client layer resolution, input allocation, and packet handlers ar
 compiled from production sources. --input-source accepts the v1 candidate as a
 negative control for its process-global allocation.
 """
+
 import argparse
 from pathlib import Path
 import re
@@ -18,17 +19,20 @@ from test_delayed_mouse_release import read_input_sources, ROOT, function, produ
 
 def config_code(source):
     signatures = (
-        'void int_f(std::unordered_map<std::string, std::string> &vars, const std::string &name, int &input)',
-        'void int_between_f(std::unordered_map<std::string, std::string> &vars, const std::string &name, int &input, const std::pair<int, int> &range)',
-        'void update_base_session_input_config_snapshot(const std::unordered_map<std::string, std::string> &vars) {',
-        '::input::guide_button_config_t guide_button_config_for_session(',
+        "void int_f(std::unordered_map<std::string, std::string> &vars, const std::string &name, int &input)",
+        "void int_between_f(std::unordered_map<std::string, std::string> &vars, const std::string &name, int &input, const std::pair<int, int> &range)",
+        "void update_base_session_input_config_snapshot(const std::unordered_map<std::string, std::string> &vars) {",
+        "::input::guide_button_config_t guide_button_config_for_session(",
     )
-    return ('using namespace std::literals;\nnamespace config {\nstd::mutex g_session_input_config_mutex;\n'
-            'std::unordered_map<std::string, std::string> g_base_guide_button_vars;\n' +
-            '\n'.join(function(source, signature) for signature in signatures) + '\n}\n')
+    return (
+        "using namespace std::literals;\nnamespace config {\nstd::mutex g_session_input_config_mutex;\n"
+        "std::unordered_map<std::string, std::string> g_base_guide_button_vars;\n"
+        + "\n".join(function(source, signature) for signature in signatures)
+        + "\n}\n"
+    )
 
 
-MAIL = r'''
+MAIL = r"""
 using input::guide_button_config_t;
 namespace input { struct touch_port_t {}; }
 namespace platf { using gamepad_feedback_msg_t = int; }
@@ -40,9 +44,9 @@ namespace safe {
   };
   using mail_t = std::shared_ptr<mail_raw_t>;
 }
-'''
+"""
 
-TESTS = r'''
+TESTS = r"""
 void key(std::shared_ptr<input_t> &input, short code, bool release = false) {
   keyboard_packet p {{release ? KEY_UP_EVENT_MAGIC : 0}, 0, code, 0}; passthrough(input, &p);
 }
@@ -106,7 +110,7 @@ int main(int argc, char **argv) {
     assert(b->persist_gamepads && b->guide_button_key == 0 && b->guide_button_controller == 0);
   } else return 2;
 }
-'''
+"""
 
 
 def input_harness(source):
@@ -119,35 +123,46 @@ def input_harness(source):
     prelude = production_prelude(source)
     # Use the real utility numeric helpers rather than duplicating parsing.
     prelude = '#include "src/utility.h"\n' + prelude
-    prelude = re.sub(r'namespace util::endian \{.*?\n\}', '', prelude, flags=re.S)
-    prelude = prelude.replace('std::list<int> input_queue;', 'std::list<std::vector<uint8_t>> input_queue;\n  std::atomic_bool input_queue_task_scheduled {false};\n  int feedback_queue = 0;\n  bool persist_gamepads = false;')
-    prelude = prelude.replace('  const int guide_button_key;', '''  input_t(int, int, input::guide_button_config_t guide_button): input_t(guide_button) {}
-  input_t(int, int): input_t() {}
-  const int guide_button_key;''')
-    prelude = prelude.replace('void push(std::function<void()> f) { tasks.push_back(std::move(f)); }', 'template<class F, class... A> void push(F f, A... a) { tasks.push_back([=] { f(a...); }); }')
-    extra = re.sub(r'namespace util \{.*?\n\}', '', packet_harness.EXTRA, flags=re.S)
-    signatures = (
-        'void send_gamepad_state(const gamepad_t &gamepad)',
-        'short map_keycode(short keycode)',
-        'bool passthrough_guide_key(input_t &input, uint16_t key_code, bool release',
-        'inline void update_shortcutFlags(int *flags, short keyCode, bool release)',
-        'bool is_modifier(uint16_t keyCode)',
-        'uint16_t host_keycode(uint16_t key)',
-        'void refresh_shortcut_flags(input_t &input)',
-        'void release_key(const held_key_t &key)',
-        'void send_key_and_modifiers(const held_key_t &key, int shortcut_flags)',
-        'void repeat_key(std::shared_ptr<input_t> input, uint16_t key_code)',
-        'void passthrough(std::shared_ptr<input_t> &input, PNV_KEYBOARD_PACKET packet',
-        'void free_gamepad(platf::input_t &platf_input, int id)',
-        'void reset_gamepad(gamepad_t &gamepad)',
-        'void passthrough(std::shared_ptr<input_t> &input, PNV_MULTI_CONTROLLER_PACKET packet)',
-        'std::shared_ptr<input_t> alloc(safe::mail_t mail,',
-        'void update_guide_button_permissions(const std::shared_ptr<input_t> &input,',
+    prelude = re.sub(r"namespace util::endian \{.*?\n\}", "", prelude, flags=re.S)
+    prelude = prelude.replace(
+        "std::list<int> input_queue;",
+        "std::list<std::vector<uint8_t>> input_queue;\n  std::atomic_bool input_queue_task_scheduled {false};\n  int feedback_queue = 0;\n  bool persist_gamepads = false;",
     )
-    crypto_source = (ROOT / 'src/crypto.h').read_text()
-    permissions = crypto_source[crypto_source.index('  enum class PERM :'):crypto_source.index('  struct command_entry_t')]
-    prelude += '\nnamespace crypto {\n' + permissions + '\n}\n'
-    geometry_support = r'''
+    prelude = prelude.replace(
+        "  const int guide_button_key;",
+        """  input_t(int, int, input::guide_button_config_t guide_button): input_t(guide_button) {}
+  input_t(int, int): input_t() {}
+  const int guide_button_key;""",
+    )
+    prelude = prelude.replace(
+        "void push(std::function<void()> f) { tasks.push_back(std::move(f)); }",
+        "template<class F, class... A> void push(F f, A... a) { tasks.push_back([=] { f(a...); }); }",
+    )
+    extra = re.sub(r"namespace util \{.*?\n\}", "", packet_harness.EXTRA, flags=re.S)
+    signatures = (
+        "void send_gamepad_state(const gamepad_t &gamepad)",
+        "short map_keycode(short keycode)",
+        "bool passthrough_guide_key(input_t &input, uint16_t key_code, bool release",
+        "inline void update_shortcutFlags(int *flags, short keyCode, bool release)",
+        "bool is_modifier(uint16_t keyCode)",
+        "uint16_t host_keycode(uint16_t key)",
+        "void refresh_shortcut_flags(input_t &input)",
+        "void release_key(const held_key_t &key)",
+        "void send_key_and_modifiers(const held_key_t &key, int shortcut_flags)",
+        "void repeat_key(std::shared_ptr<input_t> input, uint16_t key_code)",
+        "void passthrough(std::shared_ptr<input_t> &input, PNV_KEYBOARD_PACKET packet",
+        "void free_gamepad(platf::input_t &platf_input, int id)",
+        "void reset_gamepad(gamepad_t &gamepad)",
+        "void passthrough(std::shared_ptr<input_t> &input, PNV_MULTI_CONTROLLER_PACKET packet)",
+        "std::shared_ptr<input_t> alloc(safe::mail_t mail,",
+        "void update_guide_button_permissions(const std::shared_ptr<input_t> &input,",
+    )
+    crypto_source = (ROOT / "src/crypto.h").read_text()
+    permissions = crypto_source[
+        crypto_source.index("  enum class PERM :") : crypto_source.index("  struct command_entry_t")
+    ]
+    prelude += "\nnamespace crypto {\n" + permissions + "\n}\n"
+    geometry_support = r"""
 namespace geometry {
   inline bool request_serialized_worker_wake(std::atomic_bool &scheduled) noexcept {
     return !scheduled.exchange(true, std::memory_order_acq_rel);
@@ -155,35 +170,54 @@ namespace geometry {
 }
 void refresh_input_geometry(const std::shared_ptr<input_t> &) {}
 void start_input_geometry_refresh(const std::shared_ptr<input_t> &) {}
-'''
-    code = '\n'.join(function(source, signature) for signature in signatures if signature in source)
-    return prelude + MAIL + config_code((ROOT / 'src/config.cpp').read_text()) + extra + geometry_support + code
+"""
+    code = "\n".join(function(source, signature) for signature in signatures if signature in source)
+    return prelude + MAIL + config_code((ROOT / "src/config.cpp").read_text()) + extra + geometry_support + code
 
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument('--input-source', type=Path, default=ROOT / 'src/input.cpp')
+    parser.add_argument("--input-source", type=Path, default=ROOT / "src/input.cpp")
     args = parser.parse_args()
     code = input_harness(read_input_sources(args.input_source))
-    modern = 'guide_button_config_t guide_button, bool persist_gamepads' in code
-    adapter = '''std::shared_ptr<input_t> session_alloc(safe::mail_t mail, guide_button_config_t guide_button, bool persist = false) {
-      return alloc(mail, ''' + ('guide_button, persist' if modern else 'persist') + ''');
-    }\n'''
+    modern = "guide_button_config_t guide_button, bool persist_gamepads" in code
+    adapter = (
+        """std::shared_ptr<input_t> session_alloc(safe::mail_t mail, guide_button_config_t guide_button, bool persist = false) {
+      return alloc(mail, """
+        + ("guide_button, persist" if modern else "persist")
+        + """);
+    }\n"""
+    )
     cases = re.findall(r'test == "([^"]+)"', TESTS)
     failed = []
-    with tempfile.TemporaryDirectory(prefix='guide-session-') as temp:
-        cpp, binary = Path(temp) / 'test.cpp', Path(temp) / 'test'
+    with tempfile.TemporaryDirectory(prefix="guide-session-") as temp:
+        cpp, binary = Path(temp) / "test.cpp", Path(temp) / "test"
         cpp.write_text(code + adapter + TESTS)
-        subprocess.run(['c++', '-I', str(ROOT), '-std=c++20', '-Wall', '-Wextra', '-Wno-sign-compare', '-Wno-missing-field-initializers', str(cpp), '-o', str(binary)], check=True)
+        subprocess.run(
+            [
+                "c++",
+                "-I",
+                str(ROOT),
+                "-std=c++20",
+                "-Wall",
+                "-Wextra",
+                "-Wno-sign-compare",
+                "-Wno-missing-field-initializers",
+                str(cpp),
+                "-o",
+                str(binary),
+            ],
+            check=True,
+        )
         for case in cases:
             result = subprocess.run([str(binary), case], capture_output=True, text=True)
-            print(f'{"PASS" if result.returncode == 0 else "FAIL"}: {case}')
+            print(f"{'PASS' if result.returncode == 0 else 'FAIL'}: {case}")
             if result.returncode:
                 failed.append(case)
                 print(result.stderr)
-    print(f'{len(cases) - len(failed)}/{len(cases)} passed')
+    print(f"{len(cases) - len(failed)}/{len(cases)} passed")
     return bool(failed)
 
 
-if __name__ == '__main__':
+if __name__ == "__main__":
     raise SystemExit(main())

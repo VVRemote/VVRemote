@@ -54,7 +54,9 @@ impl HostDaemonSupervisor {
             "vv-host-daemon"
         };
         let is_real_bin = |p: &PathBuf| -> bool {
-            fs::metadata(p).map(|m| m.is_file() && m.len() > 1024).unwrap_or(false)
+            fs::metadata(p)
+                .map(|m| m.is_file() && m.len() > 1024)
+                .unwrap_or(false)
         };
 
         if let Ok(cur_exe) = std::env::current_exe()
@@ -151,7 +153,10 @@ impl HostDaemonSupervisor {
 
     #[cfg(windows)]
     async fn try_start_via_windows_service(ipc: &HostIpcClient) -> bool {
-        if !tokio::task::spawn_blocking(Self::request_windows_service).await.unwrap_or(false) {
+        if !tokio::task::spawn_blocking(Self::request_windows_service)
+            .await
+            .unwrap_or(false)
+        {
             return false;
         }
         for _ in 0..24 {
@@ -211,7 +216,9 @@ impl HostDaemonSupervisor {
             let launch = tokio::task::spawn_blocking(|| {
                 let bin_path = Self::resolve_daemon_binary()?;
                 let mut cmd = Command::new(bin_path);
-                cmd.stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null());
+                cmd.stdin(Stdio::null())
+                    .stdout(Stdio::null())
+                    .stderr(Stdio::null());
                 #[cfg(windows)]
                 {
                     use std::os::windows::process::CommandExt;
@@ -219,7 +226,8 @@ impl HostDaemonSupervisor {
                     cmd.creation_flags(CREATE_NO_WINDOW);
                 }
                 Some(cmd.spawn())
-            }).await;
+            })
+            .await;
             match launch {
                 Ok(None) => return false,
                 Ok(Some(Ok(child))) => {
@@ -282,8 +290,11 @@ impl HostDaemonSupervisor {
     pub async fn stop_macos_host(&self, ipc: &HostIpcClient) {
         // An explicit confirmed quit ends the user's host daemon even when a
         // prior launch or workbench restart adopted it via IPC (`owned_child == None`).
-        let _ = tokio::time::timeout(Duration::from_secs(1),
-            ipc.call_raw_ipc("host.shutdown", json!({}))).await;
+        let _ = tokio::time::timeout(
+            Duration::from_secs(1),
+            ipc.call_raw_ipc("host.shutdown", json!({})),
+        )
+        .await;
         for _ in 0..40 {
             if !self.is_owned_child_alive()
                 && ipc.call_raw_ipc("host.ping", json!({})).await.is_err()

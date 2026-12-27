@@ -16,8 +16,8 @@
 
 // platform includes
 #include <dxgi.h>
-#include <evntrace.h>
 #include <evntcons.h>
+#include <evntrace.h>
 
 // local includes
 #include "src/logging.h"

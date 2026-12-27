@@ -9,7 +9,18 @@ namespace vibe::host_daemon {
   // Windows reports DPI as offsets from the monitor's recommended step.
   struct DisplayScaleRange {
     static constexpr std::array<int, 12> steps {
-      100, 125, 150, 175, 200, 225, 250, 300, 350, 400, 450, 500
+      100,
+      125,
+      150,
+      175,
+      200,
+      225,
+      250,
+      300,
+      350,
+      400,
+      450,
+      500
     };
     int minimum = 0, current = 0, maximum = 0;
 
@@ -17,10 +28,19 @@ namespace vibe::host_daemon {
       return minimum <= 0 && maximum >= 0 && minimum <= current && current <= maximum &&
              int64_t(maximum) - minimum < static_cast<int64_t>(steps.size());
     }
-    constexpr int percent() const noexcept { return valid() ? steps[current - minimum] : 0; }
-    constexpr int limit() const noexcept { return valid() ? steps[maximum - minimum] : 0; }
+
+    constexpr int percent() const noexcept {
+      return valid() ? steps[current - minimum] : 0;
+    }
+
+    constexpr int limit() const noexcept {
+      return valid() ? steps[maximum - minimum] : 0;
+    }
+
     constexpr bool relative(int percent, int &out) const noexcept {
-      if (!valid()) return false;
+      if (!valid()) {
+        return false;
+      }
       for (int index = 0; index <= maximum - minimum; ++index) {
         if (steps[index] == percent) {
           out = index + minimum;
@@ -37,12 +57,20 @@ namespace vibe::host_daemon {
 
   struct ScaleRecovery {
     uint32_t original = 0, applied = 0;
-    enum class Action { Keep, Discard, Restore };
+    enum class Action {
+      Keep,
+      Discard,
+      Restore
+    };
 
     constexpr Action action(DisplayScaleRange live, bool same_physical_monitor) const noexcept {
-      if (!same_physical_monitor || !live.valid()) return Action::Keep;
+      if (!same_physical_monitor || !live.valid()) {
+        return Action::Keep;
+      }
       // Do not undo a subsequent choice made in Windows Display Settings.
-      if (original == applied || applied != uint32_t(live.percent())) return Action::Discard;
+      if (original == applied || applied != uint32_t(live.percent())) {
+        return Action::Discard;
+      }
       int relative = 0;
       return original <= 500 && live.relative(int(original), relative) ? Action::Restore : Action::Keep;
     }
@@ -61,4 +89,4 @@ namespace vibe::host_daemon {
     struct Impl;
     std::unique_ptr<Impl> impl_;
   };
-}
+}  // namespace vibe::host_daemon

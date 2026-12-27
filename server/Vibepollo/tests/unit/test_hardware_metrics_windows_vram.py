@@ -5,6 +5,7 @@ Windows types and dynamically loaded OS functions are fixture boundaries. The
 actual KMT layout/class and fallback/association blocks are compiled unchanged;
 this is portable adapter behavior evidence, not a Windows SDK or device run.
 """
+
 import pathlib
 import subprocess
 import sys
@@ -17,14 +18,17 @@ source = (root / "src/platform/windows/host_stats.cpp").read_text()
 
 def between(first, last):
     begin = source.index(first)
-    return source[begin:source.index(last, begin)]
+    return source[begin : source.index(last, begin)]
 
 
 kmt_types = between("  namespace kmt {", "  class d3dkmt_gpu_stats_t {")
 kmt_class = between("  class d3dkmt_gpu_stats_t {", "  /**\n   * @brief NVIDIA NVML temperature")
 fallback = between("      // Fallback B: D3DKMT segment residency", "      if (vram_source && (!_logged_vram_source")
-association = between('      // NVML fallbacks are not matched to the DXGI adapter;', "      s.gpu_temp_c = _kmt.gpu_temp_c();")
-program = r'''
+association = between(
+    "      // NVML fallbacks are not matched to the DXGI adapter;", "      s.gpu_temp_c = _kmt.gpu_temp_c();"
+)
+program = (
+    r"""
 #include <algorithm>
 #include <cassert>
 #include <cstddef>
@@ -48,7 +52,9 @@ struct LUID { std::uint32_t LowPart; std::int32_t HighPart; };
 constexpr int LOAD_LIBRARY_SEARCH_SYSTEM32 = 0;
 HMODULE LoadLibraryExW(const wchar_t *, void *, int) { return reinterpret_cast<void *>(1); }
 void *GetProcAddress(HMODULE, const char *);
-''' + kmt_types + r'''
+"""
+    + kmt_types
+    + r"""
 enum class query_mode_t { zero, positive, failed_adapter, failed_segment, aperture, empty };
 query_mode_t mode;
 int adapter_calls, segment_calls, nvml_calls;
@@ -73,7 +79,9 @@ LONG fake_query(const kmt::query_statistics_t *query) {
 void *GetProcAddress(HMODULE, const char *name) {
   return std::strcmp(name, "D3DKMTQueryStatistics") == 0 ? reinterpret_cast<void *>(&fake_query) : nullptr;
 }
-''' + kmt_class + r'''
+"""
+    + kmt_class
+    + r"""
 struct nvml_t {
   struct memory_t { std::uint64_t used, total; };
   static nvml_t &instance() { static nvml_t value; return value; }
@@ -84,7 +92,10 @@ platf::client_gpu_stats_t sample(d3dkmt_gpu_stats_t &_kmt, std::uint64_t _vram_t
   s.vram_total_bytes = _vram_total_cached;
   platf::client_gpu_stats_t gpu;
   const char *vram_source = nullptr;
-''' + fallback + association + r'''
+"""
+    + fallback
+    + association
+    + r"""
   return gpu;
 }
 int main() {
@@ -122,10 +133,14 @@ int main() {
   assert(zero.vram_total_bytes == 4096); // successful KMT total fills missing DXGI total
   std::puts("Windows production KMT/fallback/association: known zero, positive, failures, aperture, unknown and unmatched NVML passed");
 }
-'''
+"""
+)
 with tempfile.TemporaryDirectory(prefix="metrics-windows-vram-") as tmp:
     file = pathlib.Path(tmp) / "test.cpp"
     binary = pathlib.Path(tmp) / "test"
     file.write_text(program)
-    subprocess.run([compiler, "-std=c++20", "-Wall", "-Wextra", "-Werror", "-I", str(root), str(file), "-o", str(binary)], check=True)
+    subprocess.run(
+        [compiler, "-std=c++20", "-Wall", "-Wextra", "-Werror", "-I", str(root), str(file), "-o", str(binary)],
+        check=True,
+    )
     subprocess.run([str(binary)], check=True, timeout=10)

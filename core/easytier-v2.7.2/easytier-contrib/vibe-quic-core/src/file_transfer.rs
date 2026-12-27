@@ -93,7 +93,10 @@ struct DownloadReqSpec {
     resume_offset: u64,
 }
 
-pub(crate) async fn send_file_msg(tx: &mut SendStream, msg: &FileTransferMessage) -> Result<(), String> {
+pub(crate) async fn send_file_msg(
+    tx: &mut SendStream,
+    msg: &FileTransferMessage,
+) -> Result<(), String> {
     send_extension_message(tx, EXT_FRAME_FILE, msg).await
 }
 
@@ -114,12 +117,7 @@ fn err_msg(code: u64, detail: impl Into<String>) -> FileTransferMessage {
     }
 }
 
-fn verify_offer_access(
-    hub: &HostFileHub,
-    offer_id: u64,
-    peer: [u8; 32],
-    target: &Path,
-) -> bool {
+fn verify_offer_access(hub: &HostFileHub, offer_id: u64, peer: [u8; 32], target: &Path) -> bool {
     let Some(rec) = hub.offers.get(&offer_id) else {
         return false;
     };
@@ -148,7 +146,9 @@ pub(crate) async fn serve_file_connection(
             _ = conn.closed() => break,
             bi = conn.accept_bi() => bi,
         };
-        let Ok((mut tx, mut rx)) = accepted else { break };
+        let Ok((mut tx, mut rx)) = accepted else {
+            break;
+        };
         let st = state.clone();
         tokio::spawn(async move {
             if let Ok((ch, _)) = read_channel_open_header(&mut rx).await
@@ -174,7 +174,11 @@ pub(crate) async fn serve_bi_stream_after_header(
         .get(&peer)
         .map_or(0, |g| g.permissions_mask & grant.permissions_mask);
     if (current_perms & PERM_FILE) == 0 {
-        return send_file_msg(tx, &err_msg(ERR_CODE_PERMISSION, "file transfer permission denied")).await;
+        return send_file_msg(
+            tx,
+            &err_msg(ERR_CODE_PERMISSION, "file transfer permission denied"),
+        )
+        .await;
     }
     let req = recv_file_msg(rx).await?;
     state.note_device_access(peer);
@@ -204,9 +208,10 @@ pub(crate) async fn serve_bi_stream_after_header(
         ACTION_WALK_DIR_REQ => {
             let hub = state.file_hub.clone();
             let spec = req.file_name;
-            let res = tokio::task::spawn_blocking(move || walk_directory_or_offer_json(&hub, &spec))
-                .await
-                .map_err(|e| e.to_string())?;
+            let res =
+                tokio::task::spawn_blocking(move || walk_directory_or_offer_json(&hub, &spec))
+                    .await
+                    .map_err(|e| e.to_string())?;
             match res {
                 Ok(json_str) => {
                     send_file_msg(
@@ -226,7 +231,11 @@ pub(crate) async fn serve_bi_stream_after_header(
         ACTION_MKDIR_REQ => {
             let spec: UploadOpenSpec = serde_json::from_str(&req.file_name).unwrap_or_default();
             let Some(rel) = sanitize_relative_transfer_path(&spec.rel_path) else {
-                return send_file_msg(tx, &err_msg(ERR_CODE_GENERIC, "invalid relative folder path")).await;
+                return send_file_msg(
+                    tx,
+                    &err_msg(ERR_CODE_GENERIC, "invalid relative folder path"),
+                )
+                .await;
             };
             let hub = state.file_hub.clone();
             let res = tokio::task::spawn_blocking(move || {
@@ -302,13 +311,16 @@ async fn handle_download_stream(
     )
     .await?;
 
-    match source.send(
-        tx,
-        &state.pacing_handle,
-        ACTION_DOWNLOAD_CHUNK,
-        req.transfer_id,
-        start_offset,
-    ).await {
+    match source
+        .send(
+            tx,
+            &state.pacing_handle,
+            ACTION_DOWNLOAD_CHUNK,
+            req.transfer_id,
+            start_offset,
+        )
+        .await
+    {
         Err(SendFailure::Stream(message)) => return Err(message),
         Err(SendFailure::Source(code)) => {
             let detail = match code {
@@ -341,10 +353,11 @@ async fn handle_upload_stream(
     peer: [u8; 32],
     open_req: FileTransferMessage,
 ) -> Result<(), String> {
-    let spec: UploadOpenSpec = serde_json::from_str(&open_req.file_name).unwrap_or(UploadOpenSpec {
-        rel_path: open_req.file_name.clone(),
-        ..Default::default()
-    });
+    let spec: UploadOpenSpec =
+        serde_json::from_str(&open_req.file_name).unwrap_or(UploadOpenSpec {
+            rel_path: open_req.file_name.clone(),
+            ..Default::default()
+        });
     let Some(rel_path) = sanitize_relative_transfer_path(&spec.rel_path) else {
         return send_file_msg(tx, &err_msg(ERR_CODE_GENERIC, "invalid upload path")).await;
     };
@@ -353,12 +366,13 @@ async fn handle_upload_stream(
     } else {
         open_req.total_bytes as i64
     };
-    let (mut part, base_dir, accepted_offset) = match StagedFile::open_upload(
-        state.file_hub.clone(), peer, &spec, &rel_path, expected_i64,
-    ).await {
-        Ok(opened) => opened,
-        Err(e) => return send_file_msg(tx, &err_msg(ERR_CODE_DISK_IO, e)).await,
-    };
+    let (mut part, base_dir, accepted_offset) =
+        match StagedFile::open_upload(state.file_hub.clone(), peer, &spec, &rel_path, expected_i64)
+            .await
+        {
+            Ok(opened) => opened,
+            Err(e) => return send_file_msg(tx, &err_msg(ERR_CODE_DISK_IO, e)).await,
+        };
     let final_target = base_dir.join(&rel_path);
 
     send_file_msg(
@@ -383,10 +397,10 @@ async fn handle_upload_stream(
     let display_title = if !spec.batch_title.is_empty() {
         spec.batch_title.clone()
     } else if is_folder_batch {
-        rel_path
-            .components()
-            .next()
-            .map_or_else(|| "文件夹".into(), |c| c.as_os_str().to_string_lossy().into_owned())
+        rel_path.components().next().map_or_else(
+            || "文件夹".into(),
+            |c| c.as_os_str().to_string_lossy().into_owned(),
+        )
     } else {
         final_target
             .file_name()
@@ -410,7 +424,11 @@ async fn handle_upload_stream(
         match frame.action {
             ACTION_UPLOAD_CHUNK => {
                 if frame.chunk_offset != written {
-                    return send_file_msg(tx, &err_msg(ERR_CODE_GENERIC, "non-contiguous chunk offset")).await;
+                    return send_file_msg(
+                        tx,
+                        &err_msg(ERR_CODE_GENERIC, "non-contiguous chunk offset"),
+                    )
+                    .await;
                 }
                 let n = frame.chunk_bytes.len();
                 state.pacing_handle.notify_bulk_stream_activity(n);
@@ -468,7 +486,11 @@ async fn handle_upload_stream(
             }
             ACTION_UPLOAD_COMMIT => {
                 if expected_i64 >= 0 && written != expected_i64 as u64 {
-                    return send_file_msg(tx, &err_msg(ERR_CODE_SOURCE_MODIFIED, "size mismatch on commit")).await;
+                    return send_file_msg(
+                        tx,
+                        &err_msg(ERR_CODE_SOURCE_MODIFIED, "size mismatch on commit"),
+                    )
+                    .await;
                 }
                 let committed = match part.commit(final_target).await {
                     Ok(p) => p,
@@ -511,7 +533,10 @@ async fn handle_upload_stream(
                 )
                 .await;
             }
-            _ => return send_file_msg(tx, &err_msg(ERR_CODE_GENERIC, "unexpected upload frame")).await,
+            _ => {
+                return send_file_msg(tx, &err_msg(ERR_CODE_GENERIC, "unexpected upload frame"))
+                    .await;
+            }
         }
     }
 }
@@ -525,7 +550,10 @@ impl crate::server::VibeQuicServer {
         self.state.file_hub.pop_notice()
     }
 
-    pub async fn push_files_to_active_controller(&self, paths: Vec<PathBuf>) -> Result<u64, String> {
+    pub async fn push_files_to_active_controller(
+        &self,
+        paths: Vec<PathBuf>,
+    ) -> Result<u64, String> {
         if paths.is_empty() {
             return Err("未选择要发送的文件或文件夹".into());
         }
@@ -578,7 +606,13 @@ impl crate::server::VibeQuicServer {
                 } else {
                     first_name
                 };
-                Ok((valid, summary_title, any_dir || paths.len() > 1, total_b, f_cnt))
+                Ok((
+                    valid,
+                    summary_title,
+                    any_dir || paths.len() > 1,
+                    total_b,
+                    f_cnt,
+                ))
             })
             .await
             .map_err(|e| e.to_string())??;

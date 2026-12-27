@@ -277,7 +277,10 @@ async fn late_requests_and_revoked_grants_cannot_change_a_fresh_session() {
         }=>unreachable!()
     };
     assert!(result.is_err());
-    assert_eq!(original.performance_plan.load(Acquire) & 255, u64::from(opt::CODEC));
+    assert_eq!(
+        original.performance_plan.load(Acquire) & 255,
+        u64::from(opt::CODEC)
+    );
     assert_eq!(server.state.media_epoch.load(Acquire), 1);
 }
 

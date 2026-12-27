@@ -5,8 +5,8 @@
 #define WINVER 0x0A00
 
 // platform includes
-#include <WinSock2.h>
 #include <Windows.h>
+#include <WinSock2.h>
 
 // standard includes
 #include <algorithm>
@@ -27,12 +27,12 @@
 #include <libvirtualgamepad/client.h>
 
 // local includes
+#include "dualsense_haptics.h"
 #include "src/config.h"
 #include "src/logging.h"
 #include "src/steam_controller_protocol.h"
 #include "src/utility.h"
 #include "vhf_gamepad.h"
-#include "dualsense_haptics.h"
 #include "vhf_gamepad_policy.h"
 #include "vhf_gamepad_recovery.h"
 #include "vhf_keyboard_mouse_policy.h"
@@ -169,7 +169,8 @@ namespace platf {
     bool select_profile(
       const lvg::client &client,
       const vhf_profile_e desired,
-      lvg::profile &selected) {
+      lvg::profile &selected
+    ) {
       // An explicit choice is honoured or refused; silently substituting a
       // different controller would be worse than telling the caller no.
       switch (desired) {
@@ -379,7 +380,9 @@ namespace platf {
     // the preceding button/position before crossing those queues so an
     // absolute drag cannot move before its press or release before its move.
     bool settle_keyboard_mouse_locked(bool include_absolute) {
-      if (!keyboard_mouse_owned || keyboard_mouse_faulted || recovery.pending()) return false;
+      if (!keyboard_mouse_owned || keyboard_mouse_faulted || recovery.pending()) {
+        return false;
+      }
       const auto deadline = std::chrono::steady_clock::now() + 100ms;
       constexpr std::array buttons {VK_LBUTTON, VK_RBUTTON, VK_MBUTTON, VK_XBUTTON1, VK_XBUTTON2};
       do {
@@ -387,16 +390,22 @@ namespace platf {
         for (std::size_t i = 0; i < buttons.size(); ++i) {
           const auto mask = static_cast<std::uint8_t>(1u << i);
           if ((mouse_delivery.pending_buttons & mask) &&
-              (((GetAsyncKeyState(buttons[i]) & 0x8000) != 0) != ((mouse_delivery.pressed_buttons & mask) != 0))) ready = false;
+              (((GetAsyncKeyState(buttons[i]) & 0x8000) != 0) != ((mouse_delivery.pressed_buttons & mask) != 0))) {
+            ready = false;
+          }
         }
         if (include_absolute && mouse_delivery.absolute_pending) {
           POINT position {};
           if (!GetCursorPos(&position) || std::abs(position.x - mouse_delivery.absolute_x) > 1 ||
-              std::abs(position.y - mouse_delivery.absolute_y) > 1) ready = false;
+              std::abs(position.y - mouse_delivery.absolute_y) > 1) {
+            ready = false;
+          }
         }
         if (ready) {
           mouse_delivery.pending_buttons = 0;
-          if (include_absolute) mouse_delivery.absolute_pending = false;
+          if (include_absolute) {
+            mouse_delivery.absolute_pending = false;
+          }
           return true;
         }
         std::this_thread::sleep_for(1ms);
@@ -421,13 +430,24 @@ namespace platf {
     }
 
     void feedback_loop();
+
     template<class Request>
     bool submit_keyboard_mouse_locked(const Request &request) {
-      if (!keyboard_mouse_owned || keyboard_mouse_faulted || recovery.pending()) return false;
+      if (!keyboard_mouse_owned || keyboard_mouse_faulted || recovery.pending()) {
+        return false;
+      }
       const DWORD status = vhf_keyboard_mouse::submit_with_backpressure(
-        [&] { return client.submit_keyboard_mouse(request); },
-        [] { std::this_thread::sleep_for(1ms); }, ERROR_BUSY);
-      if (status == ERROR_SUCCESS) return true;
+        [&] {
+          return client.submit_keyboard_mouse(request);
+        },
+        [] {
+          std::this_thread::sleep_for(1ms);
+        },
+        ERROR_BUSY
+      );
+      if (status == ERROR_SUCCESS) {
+        return true;
+      }
       keyboard_mouse_faulted = true;
       observe_status(status);
       const auto abort_status = client.abort_keyboard_mouse();
@@ -443,6 +463,7 @@ namespace platf {
       }
       return false;
     }
+
     void raise_feedback(
       int nr,
       const lvg::feedback_event &event,
@@ -516,12 +537,7 @@ namespace platf {
       );
     }
     if (rgb_changed) {
-      admitted = raise_gamepad_feedback(*slot.feedback_queue, gamepad_feedback_msg_t::make_rgb_led(
-        slot.client_relative_index,
-        feedback.red,
-        feedback.green,
-        feedback.blue
-      )) && admitted;
+      admitted = raise_gamepad_feedback(*slot.feedback_queue, gamepad_feedback_msg_t::make_rgb_led(slot.client_relative_index, feedback.red, feedback.green, feedback.blue)) && admitted;
     }
 
     if (feedback.has_trigger_effects) {
@@ -532,14 +548,7 @@ namespace platf {
         slot.last_feedback.left_effect != feedback.left_effect ||
         slot.last_feedback.right_effect != feedback.right_effect;
       if (effects_changed) {
-        admitted = raise_gamepad_feedback(*slot.feedback_queue, gamepad_feedback_msg_t::make_adaptive_triggers(
-          slot.client_relative_index,
-          feedback.trigger_event_flags,
-          feedback.left_effect.mode,
-          feedback.right_effect.mode,
-          feedback.left_effect.parameters,
-          feedback.right_effect.parameters
-        )) && admitted;
+        admitted = raise_gamepad_feedback(*slot.feedback_queue, gamepad_feedback_msg_t::make_adaptive_triggers(slot.client_relative_index, feedback.trigger_event_flags, feedback.left_effect.mode, feedback.right_effect.mode, feedback.left_effect.parameters, feedback.right_effect.parameters)) && admitted;
       }
     }
 
@@ -548,11 +557,7 @@ namespace platf {
                                    slot.last_feedback.left_trigger != feedback.left_trigger ||
                                    slot.last_feedback.right_trigger != feedback.right_trigger);
     if (triggers_changed) {
-      admitted = raise_gamepad_feedback(*slot.feedback_queue, gamepad_feedback_msg_t::make_rumble_triggers(
-        slot.client_relative_index,
-        feedback.left_trigger,
-        feedback.right_trigger
-      )) && admitted;
+      admitted = raise_gamepad_feedback(*slot.feedback_queue, gamepad_feedback_msg_t::make_rumble_triggers(slot.client_relative_index, feedback.left_trigger, feedback.right_trigger)) && admitted;
     }
 
     if (admitted) {
@@ -842,9 +847,13 @@ namespace platf {
         DWORD status = ERROR_BUSY;
         for (int attempt = 0; attempt < 20 && status == ERROR_BUSY; ++attempt) {
           status = impl->client.close_keyboard_mouse();
-          if (status == ERROR_BUSY) std::this_thread::sleep_for(1ms);
+          if (status == ERROR_BUSY) {
+            std::this_thread::sleep_for(1ms);
+          }
         }
-        if (status != ERROR_SUCCESS) std::ignore = impl->client.abort_keyboard_mouse();
+        if (status != ERROR_SUCCESS) {
+          std::ignore = impl->client.abort_keyboard_mouse();
+        }
         impl->keyboard_mouse_owned = false;
       }
       // Closing the control handle releases every controller this process owns, but destroying
@@ -894,7 +903,8 @@ namespace platf {
            std::pair {lvg::profile::dualsense, "DualSense"sv},
            std::pair {lvg::profile::dualshock_4, "DualShock 4"sv},
            std::pair {lvg::profile::switch_pro, "Switch Pro"sv},
-           std::pair {lvg::profile::steam_controller, "Steam Controller"sv}}) {
+           std::pair {lvg::profile::steam_controller, "Steam Controller"sv}
+         }) {
       if (offers(probe_client, candidate)) {
         if (!offered.empty()) {
           offered += ", ";
@@ -917,23 +927,33 @@ namespace platf {
 
   bool vhf_gamepad_t::open_keyboard_mouse() {
     std::unique_lock lock {impl->lifetime};
-    if (impl->keyboard_mouse_owned) return true;
-    if (impl->keyboard_mouse_faulted || impl->recovery.pending()) return false;
+    if (impl->keyboard_mouse_owned) {
+      return true;
+    }
+    if (impl->keyboard_mouse_faulted || impl->recovery.pending()) {
+      return false;
+    }
     const bool already_connected = impl->client.connected();
     DWORD status = already_connected ? ERROR_SUCCESS : impl->client.connect();
     lvg::km::query_response km_info {};
-    if (status == ERROR_SUCCESS) status = impl->client.query_keyboard_mouse(&km_info);
+    if (status == ERROR_SUCCESS) {
+      status = impl->client.query_keyboard_mouse(&km_info);
+    }
     if (status == ERROR_SUCCESS &&
         (km_info.capabilities & lvg::km::k_relative_capabilities) != lvg::km::k_relative_capabilities) {
       status = ERROR_NOT_SUPPORTED;
     }
     const bool open_attempted = status == ERROR_SUCCESS;
-    if (open_attempted) status = impl->client.open_keyboard_mouse();
+    if (open_attempted) {
+      status = impl->client.open_keyboard_mouse();
+    }
     if (status != ERROR_SUCCESS) {
       // A failed open response does not prove the driver did not create the
       // neutral child. Try to remove it before closing our new handle; closing
       // that handle also triggers driver file cleanup if the abort failed.
-      if (open_attempted) std::ignore = impl->client.abort_keyboard_mouse();
+      if (open_attempted) {
+        std::ignore = impl->client.abort_keyboard_mouse();
+      }
       if (config::input.keyboard_mouse_backend == "auto"sv) {
         BOOST_LOG(info) << "Automatic keyboard/mouse input selected Windows SendInput; VHF is unavailable ["sv
                         << util::hex(status).to_string_view() << ']';
@@ -941,7 +961,9 @@ namespace platf {
         BOOST_LOG(warning) << "VHF keyboard/mouse is unavailable ["sv
                            << util::hex(status).to_string_view() << "]; using Windows SendInput"sv;
       }
-      if (!already_connected && impl->active_count.load(std::memory_order_acquire) == 0) impl->client.close();
+      if (!already_connected && impl->active_count.load(std::memory_order_acquire) == 0) {
+        impl->client.close();
+      }
       return false;
     }
     impl->keyboard_mouse_owned = true;
@@ -951,7 +973,9 @@ namespace platf {
     // A nonzero generation alone does not identify the producer's coordinate
     // domain. The v1 extension we know how to translate is primary-display.
     impl->absolute_generation = ((km_info.capabilities & lvg::km::bound_absolute_mouse) != 0 &&
-                                 impl->absolute_uses_primary) ? km_info.absolute_target_generation : 0;
+                                 impl->absolute_uses_primary) ?
+                                  km_info.absolute_target_generation :
+                                  0;
     impl->keyboard_mouse_consumer = (km_info.capabilities & lvg::km::consumer) != 0;
     BOOST_LOG(info) << "VHF keyboard/mouse input enabled"sv;
     return true;
@@ -964,12 +988,16 @@ namespace platf {
     }
 
     const auto now = std::chrono::steady_clock::now();
-    if (now < impl->keyboard_mouse_retry_at) return false;
+    if (now < impl->keyboard_mouse_retry_at) {
+      return false;
+    }
     impl->keyboard_mouse_retry_at = now + 1s;
     const auto active_pads = impl->active_count.load(std::memory_order_acquire);
     // The feedback thread must finish reconstructing its shared handle before
     // a new-owner PnP probe can be attempted.
-    if (active_pads != 0 && impl->recovery.pending()) return false;
+    if (active_pads != 0 && impl->recovery.pending()) {
+      return false;
+    }
 
     if (!impl->keyboard_mouse_recovery_needs_probe && impl->client.connected()) {
       if (impl->client.abort_keyboard_mouse() == ERROR_SUCCESS) {
@@ -988,7 +1016,9 @@ namespace platf {
 
     if (!impl->keyboard_mouse_teardown_confirmed && impl->keyboard_mouse_recovery_needs_probe) {
       if (!impl->client.connected()) {
-        if (active_pads != 0 || impl->client.connect() != ERROR_SUCCESS) return false;
+        if (active_pads != 0 || impl->client.connect() != ERROR_SUCCESS) {
+          return false;
+        }
       }
       // The driver checks that the prior named child is absent before opening
       // a replacement. Its synchronous abort then proves replacement removal.
@@ -1026,7 +1056,9 @@ namespace platf {
     // VHF child uncertain between the check and the fallback event.
     std::unique_lock lock {impl->lifetime};
     if (impl->recovery.pending() ||
-        (impl->keyboard_mouse_faulted && !impl->keyboard_mouse_teardown_confirmed)) return false;
+        (impl->keyboard_mouse_faulted && !impl->keyboard_mouse_teardown_confirmed)) {
+      return false;
+    }
     send();
     return true;
   }
@@ -1054,21 +1086,28 @@ namespace platf {
 
   void vhf_gamepad_t::keyboard_mouse_button(std::uint8_t button, bool pressed) {
     std::unique_lock lock {impl->lifetime};
-    if (!impl->settle_keyboard_mouse_locked(true)) return;
+    if (!impl->settle_keyboard_mouse_locked(true)) {
+      return;
+    }
     auto request = lvg::km::request<lvg::km::button_request>();
     request.button = button;
     request.pressed = pressed ? 1 : 0;
     if (impl->submit_keyboard_mouse_locked(request) && button >= 1 && button <= 5) {
       const auto mask = static_cast<std::uint8_t>(1u << (button - 1));
       impl->mouse_delivery.pending_buttons |= mask;
-      if (pressed) impl->mouse_delivery.pressed_buttons |= mask;
-      else impl->mouse_delivery.pressed_buttons &= ~mask;
+      if (pressed) {
+        impl->mouse_delivery.pressed_buttons |= mask;
+      } else {
+        impl->mouse_delivery.pressed_buttons &= ~mask;
+      }
     }
   }
 
   void vhf_gamepad_t::keyboard_mouse_relative(int x, int y, int wheel, int pan) {
     std::unique_lock lock {impl->lifetime};
-    if (!impl->settle_keyboard_mouse_locked(true)) return;
+    if (!impl->settle_keyboard_mouse_locked(true)) {
+      return;
+    }
     static_assert(WHEEL_DELTA == 120);
     std::ignore = vhf_keyboard_mouse::send_relative(x, y, wheel / WHEEL_DELTA, pan / WHEEL_DELTA, [&](const auto &part) {
       auto request = lvg::km::request<lvg::km::relative_request>();
@@ -1085,15 +1124,20 @@ namespace platf {
     // A failed or removed VHF device may still own a pressed mouse button.
     // Suppress even off-primary movement until recovery confirms removal;
     // returning false here would incorrectly send it through SendInput.
-    if (impl->keyboard_mouse_faulted || impl->recovery.pending()) return true;
-    if (!impl->settle_keyboard_mouse_locked(false)) return true;
-    if (impl->absolute_generation == 0) return false;
+    if (impl->keyboard_mouse_faulted || impl->recovery.pending()) {
+      return true;
+    }
+    if (!impl->settle_keyboard_mouse_locked(false)) {
+      return true;
+    }
+    if (impl->absolute_generation == 0) {
+      return false;
+    }
     if (impl->absolute_uses_primary) {
-      const auto primary = vhf_keyboard_mouse::map_primary_absolute(x, y,
-        GetSystemMetrics(SM_XVIRTUALSCREEN), GetSystemMetrics(SM_YVIRTUALSCREEN),
-        GetSystemMetrics(SM_CXVIRTUALSCREEN), GetSystemMetrics(SM_CYVIRTUALSCREEN),
-        GetSystemMetrics(SM_CXSCREEN), GetSystemMetrics(SM_CYSCREEN));
-      if (!primary.inside_primary) return false;
+      const auto primary = vhf_keyboard_mouse::map_primary_absolute(x, y, GetSystemMetrics(SM_XVIRTUALSCREEN), GetSystemMetrics(SM_YVIRTUALSCREEN), GetSystemMetrics(SM_CXVIRTUALSCREEN), GetSystemMetrics(SM_CYVIRTUALSCREEN), GetSystemMetrics(SM_CXSCREEN), GetSystemMetrics(SM_CYSCREEN));
+      if (!primary.inside_primary) {
+        return false;
+      }
       x = primary.x;
       y = primary.y;
     }
@@ -1113,7 +1157,8 @@ namespace platf {
     const gamepad_id_t &id,
     feedback_queue_t &feedback_queue,
     const vhf_profile_e desired,
-    const std::uint16_t client_capabilities) {
+    const std::uint16_t client_capabilities
+  ) {
     if (id.globalIndex < 0 || id.globalIndex >= MAX_GAMEPADS) {
       BOOST_LOG(error) << "VHF gamepad index out of range: "sv << id.globalIndex;
       return -1;
@@ -1180,10 +1225,8 @@ namespace platf {
       // state report carries its IMU at 250 Hz, so ask for the native rate there;
       // the client decimates to whatever is requested.
       const std::uint16_t motion_rate_hz = is_steam_controller(profile) ? 250 : 100;
-      raise_gamepad_feedback(*slot.feedback_queue, gamepad_feedback_msg_t::make_motion_event_state(
-        slot.client_relative_index, LI_MOTION_TYPE_ACCEL, motion_rate_hz));
-      raise_gamepad_feedback(*slot.feedback_queue, gamepad_feedback_msg_t::make_motion_event_state(
-        slot.client_relative_index, LI_MOTION_TYPE_GYRO, motion_rate_hz));
+      raise_gamepad_feedback(*slot.feedback_queue, gamepad_feedback_msg_t::make_motion_event_state(slot.client_relative_index, LI_MOTION_TYPE_ACCEL, motion_rate_hz));
+      raise_gamepad_feedback(*slot.feedback_queue, gamepad_feedback_msg_t::make_motion_event_state(slot.client_relative_index, LI_MOTION_TYPE_GYRO, motion_rate_hz));
     }
 
     if (!impl->feedback_thread.joinable()) {
@@ -1297,9 +1340,10 @@ namespace platf {
       // Steam Input splits a DualShock 4 pad). Choose the pad where the finger went
       // down and keep it for the pointer's moves and release, since a release carries
       // no position. Each half stretches back to its pad's full width.
-      const auto mapped = vhf_gamepad::map_steam_touch(slot.contact_of_pointer, event,
-                                                      pointer_key, x);
-      if (!mapped) return;
+      const auto mapped = vhf_gamepad::map_steam_touch(slot.contact_of_pointer, event, pointer_key, x);
+      if (!mapped) {
+        return;
+      }
       contact = *mapped;
       x = std::clamp(contact ? (x - 0.5f) * 2.0f : x * 2.0f, 0.0f, 1.0f);
     } else if (event == static_cast<std::uint8_t>(lvg::touch_event::cancel_all)) {
@@ -1395,9 +1439,7 @@ namespace platf {
     request.header.size = sizeof(request);
     request.header.version = lvg::k_protocol_version;
     request.controller_id = static_cast<std::uint32_t>(nr);
-    request.percent = battery_event.percentage == LI_BATTERY_PERCENTAGE_UNKNOWN
-                        ? 0xFFu
-                        : battery_event.percentage;
+    request.percent = battery_event.percentage == LI_BATTERY_PERCENTAGE_UNKNOWN ? 0xFFu : battery_event.percentage;
     request.flags = vhf_gamepad::to_protocol_battery_state(battery_event.state);
 
     // Battery events are not periodic: retain even a pending or failed submission.
@@ -1500,7 +1542,11 @@ namespace platf {
     };
 
     const auto request = vhf_gamepad::make_input_state(
-      static_cast<std::uint32_t>(nr), normalized, slot.profile, slot.client_capabilities);
+      static_cast<std::uint32_t>(nr),
+      normalized,
+      slot.profile,
+      slot.client_capabilities
+    );
     slot.last_input = request;
     if (impl->recovery.pending()) {
       return;

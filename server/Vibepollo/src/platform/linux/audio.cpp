@@ -16,10 +16,10 @@
 #include <pulse/simple.h>
 
 // local includes
+#include "audio_sink_status.h"
 #include "src/config.h"
 #include "src/logging.h"
 #include "src/platform/common.h"
-#include "audio_sink_status.h"
 #include "src/thread_safe.h"
 
 namespace platf {
@@ -125,7 +125,12 @@ namespace platf {
       gchar *stdout_text = nullptr;
       gchar *stderr_text = nullptr;
       const auto communicated = g_subprocess_communicate_utf8(
-        process, nullptr, nullptr, &stdout_text, &stderr_text, &error
+        process,
+        nullptr,
+        nullptr,
+        &stdout_text,
+        &stderr_text,
+        &error
       );
       if (stdout_text) {
         result.stdout_text = stdout_text;
@@ -177,7 +182,12 @@ namespace platf {
         GError *glib_error = nullptr;
         const auto bytes = sample_buffer.size() * sizeof(float);
         const auto success = g_input_stream_read_all(
-          output_, sample_buffer.data(), bytes, &bytes_read, nullptr, &glib_error
+          output_,
+          sample_buffer.data(),
+          bytes,
+          &bytes_read,
+          nullptr,
+          &glib_error
         );
         if (!success || bytes_read != bytes) {
           BOOST_LOG(error) << "Session audio capture ended"
@@ -234,7 +244,9 @@ namespace platf {
             auto arguments = command;
             arguments.insert(arguments.begin(), session_exec_path);
             return audio_sink_status::query_until(arguments, deadline);
-          }, warn_silent_capture_sink);
+          },
+          warn_silent_capture_sink
+        );
         std::vector<std::string> owned_argv {
           session_exec_path,
           "audio-capture",
@@ -294,13 +306,22 @@ namespace platf {
         sink_t sink;
         sink.host = trim_session_output(default_sink.stdout_text);
         const bool stereo = ensure_null_sink(
-          "sink-sunshine-stereo", speaker::map_stereo, sizeof(speaker::map_stereo), index_.stereo
+          "sink-sunshine-stereo",
+          speaker::map_stereo,
+          sizeof(speaker::map_stereo),
+          index_.stereo
         );
         const bool surround51 = ensure_null_sink(
-          "sink-sunshine-surround51", speaker::map_surround51, sizeof(speaker::map_surround51), index_.surround51
+          "sink-sunshine-surround51",
+          speaker::map_surround51,
+          sizeof(speaker::map_surround51),
+          index_.surround51
         );
         const bool surround71 = ensure_null_sink(
-          "sink-sunshine-surround71", speaker::map_surround71, sizeof(speaker::map_surround71), index_.surround71
+          "sink-sunshine-surround71",
+          speaker::map_surround71,
+          sizeof(speaker::map_surround71),
+          index_.surround71
         );
         if (stereo && surround51 && surround71) {
           sink.null = sink_t::null_t {
@@ -339,7 +360,8 @@ namespace platf {
           BOOST_LOG(warning) << "Refusing invalid session null-sink channel mapping";
           return false;
         }
-        const std::string layout = channels == 2 ? "stereo" : channels == 6 ? "surround51" : "surround71";
+        const std::string layout = channels == 2 ? "stereo" : channels == 6 ? "surround51" :
+                                                                              "surround71";
         const auto result = run_session_command({"audio-create-null", layout, *serialized_mapping});
         if (!result.success) {
           BOOST_LOG(warning) << "Couldn't create session virtual sink [" << name << "]: " << result.stderr_text;

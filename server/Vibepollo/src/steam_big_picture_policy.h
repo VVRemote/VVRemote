@@ -1,6 +1,7 @@
 #pragma once
 
 #include "steam_process_tracker.h"
+
 #include <charconv>
 #include <set>
 #include <string_view>
@@ -10,7 +11,9 @@ namespace platf::steam::lifecycle {
   inline std::uint32_t big_picture_app_id(std::string_view environment) {
     while (!environment.empty()) {
       const auto end = environment.find('\0');
-      if (end == std::string_view::npos) break;
+      if (end == std::string_view::npos) {
+        break;
+      }
       const auto entry = environment.substr(0, end);
       if (entry.starts_with("SteamAppId=")) {
         const auto value = entry.substr(11);
@@ -32,10 +35,14 @@ namespace platf::steam::lifecycle {
     // A vanished /proc entry during enumeration is not a missing game. The
     // boot-tick watermark is what keeps a pre-existing game from being claimed
     // when the baseline is incomplete. Without that watermark, refuse cleanup.
-    if (!baseline.complete && started_after_ticks == 0) return result;
+    if (!baseline.complete && started_after_ticks == 0) {
+      return result;
+    }
     std::set<std::uint32_t> existing_apps;
     for (const auto &[pid, process] : baseline.processes) {
-      if (process.steam_app_id) existing_apps.insert(process.steam_app_id);
+      if (process.steam_app_id) {
+        existing_apps.insert(process.steam_app_id);
+      }
     }
     for (const auto &[pid, process] : current.processes) {
       // A game that predates Big Picture owns its later children too. Steam
@@ -49,4 +56,4 @@ namespace platf::steam::lifecycle {
     }
     return result;
   }
-}
+}  // namespace platf::steam::lifecycle

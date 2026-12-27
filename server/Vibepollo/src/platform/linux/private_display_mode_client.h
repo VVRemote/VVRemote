@@ -29,5 +29,5 @@ namespace platf::linux_private_display {
       uid_t expected_peer,
       std::chrono::steady_clock::time_point deadline
     );
-  }
+  }  // namespace detail
 }  // namespace platf::linux_private_display

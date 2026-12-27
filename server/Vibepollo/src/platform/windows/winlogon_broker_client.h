@@ -12,17 +12,16 @@
   #ifndef WIN32_LEAN_AND_MEAN
     #define WIN32_LEAN_AND_MEAN
   #endif
-  #include <windows.h>
-  #include <d3d11_1.h>
-  #include <dxgi1_2.h>
-  #include <wrl/client.h>
+  #include "winlogon_broker_protocol.h"
+  #include "winlogon_client_input_tracker.h"
 
   #include <atomic>
   #include <cstdint>
+  #include <d3d11_1.h>
+  #include <dxgi1_2.h>
   #include <mutex>
-
-  #include "winlogon_broker_protocol.h"
-  #include "winlogon_client_input_tracker.h"
+  #include <windows.h>
+  #include <wrl/client.h>
 
 namespace platf::winlogon_broker {
 
@@ -58,7 +57,9 @@ namespace platf::winlogon_broker {
 
     bool consume_inherited_auth_secret_pipe() noexcept {
       uint64_t secret = 0ULL;
-      if (!consume_inherited_one_time_auth_secret_env(secret)) return false;
+      if (!consume_inherited_one_time_auth_secret_env(secret)) {
+        return false;
+      }
       auth_secret_.store(secret, std::memory_order_release);
       scrub_sensitive_memory(&secret, sizeof(secret));
       return true;
@@ -66,7 +67,9 @@ namespace platf::winlogon_broker {
 
     bool consume_inherited_auth_secret_pipe(HANDLE read_pipe) noexcept {
       uint64_t secret = 0ULL;
-      if (!consume_one_time_auth_secret_from_pipe_handle(read_pipe, secret)) return false;
+      if (!consume_one_time_auth_secret_from_pipe_handle(read_pipe, secret)) {
+        return false;
+      }
       auth_secret_.store(secret, std::memory_order_release);
       scrub_sensitive_memory(&secret, sizeof(secret));
       return true;
@@ -80,6 +83,7 @@ namespace platf::winlogon_broker {
     [[nodiscard]] bool query_secure_desktop_active_fast() noexcept;
     [[nodiscard]] bool query_broker_desktop_available_fast() noexcept;
     [[nodiscard]] bool latest_winlogon_cursor_pos(POINT &out_pt) const noexcept;
+
     [[nodiscard]] bool has_live_pipe() const noexcept {
       return has_live_input_pipe_.load(std::memory_order_acquire);
     }

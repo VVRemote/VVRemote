@@ -2,6 +2,7 @@
 Extracts production branch bodies and actual focus helpers; substitutes OS ports,
 clock/sleep, metadata/discovery order. No application repository writes/builds.
 """
+
 from pathlib import Path
 import argparse
 import importlib.util
@@ -12,26 +13,30 @@ import tempfile
 
 
 def main():
-    parser=argparse.ArgumentParser(description=__doc__)
-    parser.add_argument('--repo',type=Path,default=Path(__file__).resolve().parents[2])
-    parser.add_argument('--compiler',default='g++')
-    parser.add_argument('--output-dir',type=Path)
-    args=parser.parse_args()
-    root=args.repo.resolve()
-    temporary=tempfile.TemporaryDirectory(prefix='windows-autofocus-foreground-')
-    out=args.output_dir.resolve() if args.output_dir else Path(temporary.name)
-    out.mkdir(parents=True,exist_ok=True)
-    module=Path(__file__).with_name('test_managed_app_focus_adapters.py')
-    spec=importlib.util.spec_from_file_location('adapters',module);adapter=importlib.util.module_from_spec(spec);spec.loader.exec_module(adapter)
-    block=adapter.block
-    src=(root/'tools/playnite_launcher/launcher.cpp').read_text()
-    utils=(root/'tools/playnite_launcher/focus_utils.cpp').read_text()
-    worker=(root/'src/platform/windows/managed_app_focus.cpp').read_text()
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--repo", type=Path, default=Path(__file__).resolve().parents[2])
+    parser.add_argument("--compiler", default="g++")
+    parser.add_argument("--output-dir", type=Path)
+    args = parser.parse_args()
+    root = args.repo.resolve()
+    temporary = tempfile.TemporaryDirectory(prefix="windows-autofocus-foreground-")
+    out = args.output_dir.resolve() if args.output_dir else Path(temporary.name)
+    out.mkdir(parents=True, exist_ok=True)
+    module = Path(__file__).with_name("test_managed_app_focus_adapters.py")
+    spec = importlib.util.spec_from_file_location("adapters", module)
+    adapter = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(adapter)
+    block = adapter.block
+    src = (root / "tools/playnite_launcher/launcher.cpp").read_text()
+    utils = (root / "tools/playnite_launcher/focus_utils.cpp").read_text()
+    worker = (root / "src/platform/windows/managed_app_focus.cpp").read_text()
     # Reuse only the deterministic ports; controller blocks come from --repo.
-    base=adapter.windows_adapter_harness(root)
-    base=base.split('int main(){')[0]
-    base=base.replace('using HWND=uintptr_t;','using HWND=void*;')
-    base=base.replace('DWORD GetWindowThreadProcessId(HWND window,DWORD *pid) { if(pid)*pid=window<20?7:8;return 1; }',r'''
+    base = adapter.windows_adapter_harness(root)
+    base = base.split("int main(){")[0]
+    base = base.replace("using HWND=uintptr_t;", "using HWND=void*;")
+    base = base.replace(
+        "DWORD GetWindowThreadProcessId(HWND window,DWORD *pid) { if(pid)*pid=window<20?7:8;return 1; }",
+        r"""
     using BOOL=int;using HRESULT=long;using HMODULE=void*;using PVOID=void*;
     #define WINAPI
     constexpr int GW_OWNER=4,SW_RESTORE=9,SWP_NOMOVE=2,SWP_NOSIZE=1,MONITOR_DEFAULTTONULL=0;
@@ -58,33 +63,58 @@ def main():
     BOOL SetWindowPos(HWND,HWND target,int,int,int,int,int){effects.push_back(target==HWND_TOPMOST?"topmost:on":"topmost:off");return TRUE;}
     BOOL SetForegroundWindow(HWND w){++focus_calls;effects.push_back("foreground:"+std::to_string(reinterpret_cast<uintptr_t>(w)));foreground=w;return TRUE;}
     template<class T> void fake_sleep(T){}
-    ''')
-    base=base.replace('#include <iostream>','#include <iostream>\n#define BOOST_LOG(level) std::ostringstream{}\n#include <map>\n#include <filesystem>\n#include <thread>')
-    old_focus=block(utils,'bool focus_by_install_dir_extended(')
-    markers=['bool is_candidate_window(','bool try_focus_hwnd(','bool confirm_foreground_pid(','std::string window_identity(','bool focus_game_window(']
-    for marker in ['static bool is_eligible_game_window(', 'HWND find_foreground_game_window(']:
-        if marker in utils: markers.insert(2,marker)
+    """,
+    )
+    base = base.replace(
+        "#include <iostream>",
+        "#include <iostream>\n#define BOOST_LOG(level) std::ostringstream{}\n#include <map>\n#include <filesystem>\n#include <thread>",
+    )
+    old_focus = block(utils, "bool focus_by_install_dir_extended(")
+    markers = [
+        "bool is_candidate_window(",
+        "bool try_focus_hwnd(",
+        "bool confirm_foreground_pid(",
+        "std::string window_identity(",
+        "bool focus_game_window(",
+    ]
+    for marker in ["static bool is_eligible_game_window(", "HWND find_foreground_game_window("]:
+        if marker in utils:
+            markers.insert(2, marker)
     # Put the eligibility helper before its callers.
-    markers.sort(key=lambda marker:utils.index(marker))
-    production='\n'.join(block(utils,m) for m in markers)+'\n'+old_focus
-    production=production.replace('std::this_thread::sleep_for','fake_sleep').replace('std::chrono::steady_clock::now()','test_now')
+    markers.sort(key=lambda marker: utils.index(marker))
+    production = "\n".join(block(utils, m) for m in markers) + "\n" + old_focus
+    production = production.replace("std::this_thread::sleep_for", "fake_sleep").replace(
+        "std::chrono::steady_clock::now()", "test_now"
+    )
     # The old blocking loop requires advancing virtual sleep; new sleeps are only100ms.
-    production=production.replace('fake_sleep(1s);','test_now += 1s;')
-    focus_namespace=block(base,'namespace focus {')
-    newfocus=r'''namespace focus {
+    production = production.replace("fake_sleep(1s);", "test_now += 1s;")
+    focus_namespace = block(base, "namespace focus {")
+    newfocus = (
+        r"""namespace focus {
     std::vector<HWND> discover_game_windows(const std::wstring &,const std::wstring &={},bool=false){if(during_discovery)during_discovery();return offered;}
     std::vector<DWORD> find_pids_under_install_dir_sorted(const std::wstring&){std::vector<DWORD> p;for(auto w:offered){auto id=windows.at(w).pid;if(std::find(p.begin(),p.end(),id)==p.end())p.push_back(id);}return p;}
     HWND find_main_window_for_pid(DWORD pid){for(auto w:offered)if(windows.at(w).pid==pid)return w;return nullptr;}
-    ''' + production + '\n}\nnamespace playnite_launcher { namespace focus = ::focus; }'
-    newfocus=newfocus.replace('const std::wstring &={},','const std::wstring &unused=std::wstring{},')
-    base=base.replace(focus_namespace,newfocus)
+    """
+        + production
+        + "\n}\nnamespace playnite_launcher { namespace focus = ::focus; }"
+    )
+    newfocus = newfocus.replace("const std::wstring &={},", "const std::wstring &unused=std::wstring{},")
+    base = base.replace(focus_namespace, newfocus)
     # Exercise the actual fullscreen notification prefix, including lifecycle dedup.
-    notification=block(src,'if (msg.status_name == "gameStarted")')
-    notification=notification[:notification.index('          cleanup_spawn_signal.store(true);')]+'}'
-    base=base.replace('std::string install_dir="/game",exe_path="/game/game.exe";', 'std::string install_dir="/game",exe_path="/game/game.exe",id_original,id_norm,cleanup_dir;')
-    base=base.replace(' void tick(){bool active_game_now', ' std::atomic<bool> playnite_user_exit{false}; bool game_started_once=false;\n std::string resolve_install_dir(const std::string& dir,const std::string&){return dir;}\n void notify(std::string id="game"){struct {std::string status_name="gameStarted",status_game_id="game",status_install_dir="/game",status_exe="/game/game.exe";}msg;msg.status_game_id=id;std::string norm_id=id;'+notification+'}\n void tick(){bool active_game_now')
-    loop=block(worker,'while (!cancelled_').replace('budget::clock::now()','test_now')
-    worker_scaffold=r'''
+    notification = block(src, 'if (msg.status_name == "gameStarted")')
+    notification = notification[: notification.index("          cleanup_spawn_signal.store(true);")] + "}"
+    base = base.replace(
+        'std::string install_dir="/game",exe_path="/game/game.exe";',
+        'std::string install_dir="/game",exe_path="/game/game.exe",id_original,id_norm,cleanup_dir;',
+    )
+    base = base.replace(
+        " void tick(){bool active_game_now",
+        ' std::atomic<bool> playnite_user_exit{false}; bool game_started_once=false;\n std::string resolve_install_dir(const std::string& dir,const std::string&){return dir;}\n void notify(std::string id="game"){struct {std::string status_name="gameStarted",status_game_id="game",status_install_dir="/game",status_exe="/game/game.exe";}msg;msg.status_game_id=id;std::string norm_id=id;'
+        + notification
+        + "}\n void tick(){bool active_game_now",
+    )
+    loop = block(worker, "while (!cancelled_").replace("budget::clock::now()", "test_now")
+    worker_scaffold = r"""
     struct Worker {
      managed_app_focus::policy options{3,15,false};std::atomic<bool> cancelled_{false};std::mutex mutex_;
      struct Wake{int waits=0;template<class A,class B,class C>void wait_for(A&,B,C){test_now+=1s;if(++waits>2000)std::abort();}}wake_;
@@ -125,13 +155,40 @@ def main():
      clean();Fullscreen different;different.active_game_flag=false;different.notify();different.tick();test_now=start+220s;different.notify("different");offered={H(21)};different.tick();result("different_game_can_arm_while_previous_was_active",focus_calls==1&&foreground==H(21));
      return failures?1:0;
     }
-    '''.replace('WORKER_LOOP',loop)
-    cpp=out/'production_replay.cpp';cpp.write_text(base+worker_scaffold)
-    meta={'source_sha256':{str(p.relative_to(root)):hashlib.sha256(p.read_bytes()).hexdigest() for p in [root/'src/managed_app_focus.h',root/'src/platform/windows/managed_app_focus.cpp',root/'tools/playnite_launcher/launcher.cpp',root/'tools/playnite_launcher/focus_utils.cpp']},'method':'production blocks extracted verbatim; clock/sleep and native OS/discovery metadata ports stubbed; no native Windows calls','checks':24}
-    (out/'manifest.json').write_text(json.dumps(meta,indent=2))
-    subprocess.run([args.compiler,'-std=c++23','-O0','-pthread','-I',str(root),str(cpp),'-o',str(out/'production_replay')],check=True)
-    with (out/'results.txt').open('w') as f: completed=subprocess.run([str(out/'production_replay')],stdout=f)
-    print((out/'results.txt').read_text())
+    """.replace("WORKER_LOOP", loop)
+    cpp = out / "production_replay.cpp"
+    cpp.write_text(base + worker_scaffold)
+    meta = {
+        "source_sha256": {
+            str(p.relative_to(root)): hashlib.sha256(p.read_bytes()).hexdigest()
+            for p in [
+                root / "src/managed_app_focus.h",
+                root / "src/platform/windows/managed_app_focus.cpp",
+                root / "tools/playnite_launcher/launcher.cpp",
+                root / "tools/playnite_launcher/focus_utils.cpp",
+            ]
+        },
+        "method": "production blocks extracted verbatim; clock/sleep and native OS/discovery metadata ports stubbed; no native Windows calls",
+        "checks": 24,
+    }
+    (out / "manifest.json").write_text(json.dumps(meta, indent=2))
+    subprocess.run(
+        [
+            args.compiler,
+            "-std=c++23",
+            "-O0",
+            "-pthread",
+            "-I",
+            str(root),
+            str(cpp),
+            "-o",
+            str(out / "production_replay"),
+        ],
+        check=True,
+    )
+    with (out / "results.txt").open("w") as f:
+        completed = subprocess.run([str(out / "production_replay")], stdout=f)
+    print((out / "results.txt").read_text())
     raise SystemExit(completed.returncode)
 
 

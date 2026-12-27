@@ -9,7 +9,10 @@
 #include <memory>
 
 namespace nvhttp {
-  enum class pending_peer_end_e { disconnected, expired };
+  enum class pending_peer_end_e {
+    disconnected,
+    expired
+  };
 
   class pending_peer_t {
   public:

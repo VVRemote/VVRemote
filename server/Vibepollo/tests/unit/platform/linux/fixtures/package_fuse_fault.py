@@ -2,7 +2,7 @@
 
 
 def prelude(package_path):
-    return r'''
+    return r"""
 import errno
 import os
 from pathlib import Path
@@ -77,4 +77,4 @@ os.fstat = fstat
 os.readlink = readlink
 Path.stat = stat
 Path.read_text = read_text
-'''.replace('PACKAGE_PATH', repr(package_path))
+""".replace("PACKAGE_PATH", repr(package_path))

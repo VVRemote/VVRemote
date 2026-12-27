@@ -10,8 +10,10 @@ spec.loader.exec_module(identity)
 class ProducerIdentityTests(unittest.TestCase):
     def contract(self, source):
         values = (*identity.RELEASES[source], source)
-        return "\n".join(f'set(SUNSHINE_VHF_GAMEPAD_{field}\n "{value}" CACHE STRING "pin")'
-                         for field, value in zip(identity.FIELDS, values))
+        return "\n".join(
+            f'set(SUNSHINE_VHF_GAMEPAD_{field}\n "{value}" CACHE STRING "pin")'
+            for field, value in zip(identity.FIELDS, values)
+        )
 
     def test_audited_sources_keep_their_own_release(self):
         for source, release in identity.RELEASES.items():
@@ -32,8 +34,11 @@ class ProducerIdentityTests(unittest.TestCase):
         source = next(iter(identity.RELEASES))
         contract = self.contract(source)
         field = "SUNSHINE_VHF_GAMEPAD_REPOSITORY"
-        for modified in (contract.replace(field, "UNRELATED"), contract + "\n" + contract,
-                         contract.replace('"Nonary/libvirtualgamepad"', '"${REPOSITORY}"')):
+        for modified in (
+            contract.replace(field, "UNRELATED"),
+            contract + "\n" + contract,
+            contract.replace('"Nonary/libvirtualgamepad"', '"${REPOSITORY}"'),
+        ):
             with self.subTest(modified=modified), self.assertRaises(ValueError):
                 identity.select_identity(source, modified)
 

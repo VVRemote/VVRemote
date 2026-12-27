@@ -23,7 +23,8 @@ use crate::crypto_pair::ring_crypto_provider;
 use crate::net_policy::{VspSyntheticFirewallPolicy, VspTraversalPolicy};
 use crate::phys_net::{bind_physical_udp_socket, connect_physical_tcp_stream, is_fake_ip_range};
 
-static OS_ROOT_TLS_CONFIG: Lazy<Option<Arc<rustls::ClientConfig>>> = Lazy::new(build_os_dot_tls_config);
+static OS_ROOT_TLS_CONFIG: Lazy<Option<Arc<rustls::ClientConfig>>> =
+    Lazy::new(build_os_dot_tls_config);
 
 fn decode_pem_certificates(pem_bytes: &[u8], roots: &mut rustls::RootCertStore) {
     const BEGIN: &str = "-----BEGIN CERTIFICATE-----";
@@ -112,7 +113,10 @@ fn build_os_dot_tls_config() -> Option<Arc<rustls::ClientConfig>> {
         }
     }
     if roots.is_empty() {
-        for dir in ["/system/etc/security/cacerts", "/apex/com.android.conscrypt/cacerts"] {
+        for dir in [
+            "/system/etc/security/cacerts",
+            "/apex/com.android.conscrypt/cacerts",
+        ] {
             if let Ok(entries) = std::fs::read_dir(dir) {
                 for entry in entries.flatten().take(256) {
                     if let Ok(bytes) = std::fs::read(entry.path()) {
@@ -347,7 +351,9 @@ pub(crate) fn query_dns_dual_stack_on_socket(
     let t0 = Instant::now();
     let mut rbuf = [0u8; 512];
     while (pending[0] || pending[1]) && t0.elapsed() < timeout {
-        let rem = timeout.saturating_sub(t0.elapsed()).max(Duration::from_millis(1));
+        let rem = timeout
+            .saturating_sub(t0.elapsed())
+            .max(Duration::from_millis(1));
         let _ = sock.set_read_timeout(Some(rem));
         let Ok((n, from)) = sock.recv_from(&mut rbuf) else {
             break;
@@ -436,11 +442,15 @@ fn race_domestic_physical_udp_dns(
             }
         }
         let wait = if !sent_backup {
-            stagger.saturating_sub(elapsed).max(Duration::from_millis(2))
+            stagger
+                .saturating_sub(elapsed)
+                .max(Duration::from_millis(2))
         } else if !resolved.is_empty() {
             Duration::from_millis(12)
         } else {
-            total_timeout.saturating_sub(elapsed).max(Duration::from_millis(2))
+            total_timeout
+                .saturating_sub(elapsed)
+                .max(Duration::from_millis(2))
         };
         let _ = sock.set_read_timeout(Some(wait));
         let Ok((n, from)) = sock.recv_from(&mut rbuf) else {
@@ -618,7 +628,10 @@ pub fn resolve_host_bypassing_fake_ip(
         || clean_host.contains("..")
         || VspSyntheticFirewallPolicy::is_non_canonical_whatwg_ipv4_alias(clean_host)
     {
-        return Err(format!("non-canonical or malformed host rejected in '{}'", trimmed));
+        return Err(format!(
+            "non-canonical or malformed host rejected in '{}'",
+            trimmed
+        ));
     }
     if let Some(v4) = clean_host
         .strip_suffix('.')

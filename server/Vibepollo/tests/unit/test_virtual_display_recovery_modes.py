@@ -42,7 +42,7 @@ production_helper = extract_function(
 helper_takes_client = "ControlClient" in production_helper.split("{", 1)[0]
 
 
-PROGRAM = r'''
+PROGRAM = r"""
 #include <algorithm>
 #include <cstdint>
 #include <iostream>
@@ -121,10 +121,10 @@ bool matches_virtual_display_id_identity(
 }
 
 namespace VDISPLAY_SUNSHINE {
-'''
+"""
 
 PROGRAM += production_helper
-PROGRAM += r'''
+PROGRAM += r"""
 
   bool invoke(
     sunshine_driver::ControlClient &client,
@@ -257,7 +257,7 @@ int main() {
 
   return failures == 0 ? 0 : 1;
 }
-'''
+"""
 
 
 with tempfile.TemporaryDirectory(prefix="virtual-display-recovery-modes-") as temporary:
@@ -267,10 +267,18 @@ with tempfile.TemporaryDirectory(prefix="virtual-display-recovery-modes-") as te
     cpp.write_text(PROGRAM)
     subprocess.run(
         [
-            "g++", "-std=c++20", "-Wall", "-Wextra", "-Werror",
+            "g++",
+            "-std=c++20",
+            "-Wall",
+            "-Wextra",
+            "-Werror",
             "-Wno-missing-field-initializers",
             f"-DHELPER_TAKES_CLIENT={int(helper_takes_client)}",
-            "-I", str(ROOT), str(cpp), "-o", str(binary),
+            "-I",
+            str(ROOT),
+            str(cpp),
+            "-o",
+            str(binary),
         ],
         check=True,
     )

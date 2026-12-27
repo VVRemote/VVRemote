@@ -72,9 +72,13 @@ namespace vibe::host_daemon {
 
     for (UINT ad_idx = 0;; ++ad_idx) {
       Microsoft::WRL::ComPtr<IDXGIAdapter1> ad;
-      if (factory->EnumAdapters1(ad_idx, &ad) == DXGI_ERROR_NOT_FOUND || !ad) break;
+      if (factory->EnumAdapters1(ad_idx, &ad) == DXGI_ERROR_NOT_FOUND || !ad) {
+        break;
+      }
       DXGI_ADAPTER_DESC1 ad_desc {};
-      if (FAILED(ad->GetDesc1(&ad_desc))) continue;
+      if (FAILED(ad->GetDesc1(&ad_desc))) {
+        continue;
+      }
       const bool matches_broker_luid =
         (broker_preferred_luid_.LowPart != 0 || broker_preferred_luid_.HighPart != 0) &&
         ad_desc.AdapterLuid.LowPart == broker_preferred_luid_.LowPart &&
@@ -86,27 +90,37 @@ namespace vibe::host_daemon {
           fallback_hw_luid = ad_desc.AdapterLuid;
         }
       }
-      if (!session_active) continue;
+      if (!session_active) {
+        continue;
+      }
 
       for (UINT out_idx = 0;; ++out_idx) {
         Microsoft::WRL::ComPtr<IDXGIOutput> out;
-        if (ad->EnumOutputs(out_idx, &out) == DXGI_ERROR_NOT_FOUND || !out) break;
+        if (ad->EnumOutputs(out_idx, &out) == DXGI_ERROR_NOT_FOUND || !out) {
+          break;
+        }
         DXGI_OUTPUT_DESC out_desc {};
-        if (FAILED(out->GetDesc(&out_desc)) || !out_desc.AttachedToDesktop) continue;
+        if (FAILED(out->GetDesc(&out_desc)) || !out_desc.AttachedToDesktop) {
+          continue;
+        }
 
         MONITORINFOEXW mi {};
         mi.cbSize = sizeof(mi);
         const bool got_mi = out_desc.Monitor && GetMonitorInfoW(out_desc.Monitor, &mi) != FALSE;
         const RECT rc = got_mi ? mi.rcMonitor : out_desc.DesktopCoordinates;
-        const bool is_prim = got_mi
-          ? ((mi.dwFlags & MONITORINFOF_PRIMARY) != 0)
-          : (rc.left == 0 && rc.top == 0);
+        const bool is_prim = got_mi ? ((mi.dwFlags & MONITORINFOF_PRIMARY) != 0) : (rc.left == 0 && rc.top == 0);
 
         CandidateOutput cand {ad, ad_desc.AdapterLuid, out_idx, rc, is_prim, true};
-        if (!first_attached.valid) first_attached = cand;
-        if (is_prim && !primary.valid) primary = cand;
+        if (!first_attached.valid) {
+          first_attached = cand;
+        }
+        if (is_prim && !primary.valid) {
+          primary = cand;
+        }
         if (!preferred_device_name.empty()) {
-          if (preferred_device_name == out_desc.DeviceName) preferred = cand;
+          if (preferred_device_name == out_desc.DeviceName) {
+            preferred = cand;
+          }
         } else if (ad_idx == 0U && out_idx == display_index && !preferred.valid) {
           preferred = cand;
         }
@@ -134,9 +148,7 @@ namespace vibe::host_daemon {
       target_output_idx_ = chosen.output_idx;
       const int w = chosen.bounds.right - chosen.bounds.left;
       const int h = chosen.bounds.bottom - chosen.bounds.top;
-      active_viewport_ = (w > 0 && h > 0)
-        ? StreamViewport {chosen.bounds.left, chosen.bounds.top, w, h}
-        : fallback_viewport;
+      active_viewport_ = (w > 0 && h > 0) ? StreamViewport {chosen.bounds.left, chosen.bounds.top, w, h} : fallback_viewport;
     } else if (fallback_hw_adapter) {
       // Disconnected WTS session during Switch User: outputs belong to the active console session.
       // Let `--winlogon-agent` auto-bind the active console's primary attached output (`target_luid_ = {0, 0}`).
@@ -169,7 +181,9 @@ namespace vibe::host_daemon {
             D3D11_SDK_VERSION,
             &d3d_dev,
             &got_level,
-            &d3d_ctx)) || !d3d_dev || !d3d_ctx) {
+            &d3d_ctx
+          )) ||
+          !d3d_dev || !d3d_ctx) {
         return false;
       }
       d3d_adapter_luid_ = device_luid;
@@ -218,11 +232,13 @@ namespace vibe::host_daemon {
     POINT cur_pt {};
     const bool has_cur = broker.latest_winlogon_cursor_pos(cur_pt);
     const bool cursor_moved = composite_cursor &&
-      (has_cur != last_has_cursor_ ||
-       (has_cur && (cur_pt.x != last_cursor_x_ || cur_pt.y != last_cursor_y_)));
+                              (has_cur != last_has_cursor_ ||
+                               (has_cur && (cur_pt.x != last_cursor_x_ || cur_pt.y != last_cursor_y_)));
 
     const auto consume_under_keyed_mutex = [&](bool pointer_only) noexcept -> bool {
-      if (!shared.shared_texture || !shared.keyed_mutex) return false;
+      if (!shared.shared_texture || !shared.keyed_mutex) {
+        return false;
+      }
       const HRESULT lock_hr = shared.keyed_mutex->AcquireSync(0, 100);
       if (lock_hr != S_OK && lock_hr != static_cast<HRESULT>(WAIT_ABANDONED)) {
         return false;
@@ -230,13 +246,17 @@ namespace vibe::host_daemon {
       struct ScopedMutexUnlock {
         IDXGIKeyedMutex *mtx = nullptr;
         ~ScopedMutexUnlock() {
-          if (mtx) (void) mtx->ReleaseSync(0);
+          if (mtx) {
+            (void) mtx->ReleaseSync(0);
+          }
         }
       } unlock {shared.keyed_mutex.Get()};
 
       D3D11_TEXTURE2D_DESC desc {};
       shared.shared_texture->GetDesc(&desc);
-      if (desc.Width == 0U || desc.Height == 0U) return false;
+      if (desc.Width == 0U || desc.Height == 0U) {
+        return false;
+      }
       if (active_viewport_.width <= 0 || active_viewport_.height <= 0) {
         active_viewport_.width = static_cast<int>(desc.Width);
         active_viewport_.height = static_cast<int>(desc.Height);
@@ -244,7 +264,9 @@ namespace vibe::host_daemon {
       const bool ok = consume_fn(shared.shared_texture.Get(), desc, active_viewport_, pointer_only);
       d3d_ctx->Flush();
       if (ok) {
-        if (shared.frame_id != 0ULL) last_frame_id_ = shared.frame_id;
+        if (shared.frame_id != 0ULL) {
+          last_frame_id_ = shared.frame_id;
+        }
         last_has_cursor_ = has_cur;
         last_cursor_x_ = cur_pt.x;
         last_cursor_y_ = cur_pt.y;
@@ -256,7 +278,9 @@ namespace vibe::host_daemon {
     };
 
     if (shared.status == platf::winlogon_broker::BrokerStatus::TimeoutNoFrame) {
-      if (last_frame_id_ == 0ULL) return false;
+      if (last_frame_id_ == 0ULL) {
+        return false;
+      }
       if (!cursor_moved) {
         out_frame.is_duplicate_idle = true;
         return true;

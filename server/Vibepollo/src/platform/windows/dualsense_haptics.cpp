@@ -160,7 +160,7 @@ namespace platf::dualsense_audio {
     LocalFree(args);
     const auto name = executable.substr(executable.find_last_of(L"/\\") + 1);
     if (playnite ? _wcsicmp(name.c_str(), L"playnite-launcher.exe") != 0 :
-        (name.size() < 4 || _wcsicmp(name.c_str() + name.size() - 4, L".exe") != 0 || _wcsicmp(name.c_str(), L"cmd.exe") == 0 || _wcsicmp(name.c_str(), L"steam.exe") == 0 || _wcsicmp(name.c_str(), L"powershell.exe") == 0 || _wcsicmp(name.c_str(), L"pwsh.exe") == 0 || _wcsicmp(name.c_str(), L"explorer.exe") == 0 || name.find(L"Playnite") != std::wstring::npos)) {
+                   (name.size() < 4 || _wcsicmp(name.c_str() + name.size() - 4, L".exe") != 0 || _wcsicmp(name.c_str(), L"cmd.exe") == 0 || _wcsicmp(name.c_str(), L"steam.exe") == 0 || _wcsicmp(name.c_str(), L"powershell.exe") == 0 || _wcsicmp(name.c_str(), L"pwsh.exe") == 0 || _wcsicmp(name.c_str(), L"explorer.exe") == 0 || name.find(L"Playnite") != std::wstring::npos)) {
       return {};
     }
     wchar_t path[32768] {};

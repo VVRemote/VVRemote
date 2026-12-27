@@ -41,18 +41,28 @@ impl VibeQuicServer {
 
     /// The host capture loop must stay idle during pairing and bootstrap.
     pub fn active_client_permissions(&self) -> Option<u32> {
-        self.state.streaming_client().map(|c| c.permissions(&self.state))
+        self.state
+            .streaming_client()
+            .map(|c| c.permissions(&self.state))
     }
 
     /// Pops the next queued host privacy curtain event (`Some(1)` = enable curtain, `Some(0)` = dismiss).
     pub fn pop_privacy_curtain_event(&self) -> Option<u8> {
-        self.state.privacy_curtain_events.lock().unwrap().pop_front()
+        self.state
+            .privacy_curtain_events
+            .lock()
+            .unwrap()
+            .pop_front()
     }
 
     /// Returns `(is_currently_connected, last_seen_client_ed25519_hex, last_disconnect_was_graceful)`.
     pub fn active_client_ed25519_status(&self) -> (bool, Option<String>, bool) {
         if let Some(client) = self.state.streaming_client() {
-            return (true, Some(crate::crypto_pair::hex_encode(&client.pubkey)), false);
+            return (
+                true,
+                Some(crate::crypto_pair::hex_encode(&client.pubkey)),
+                false,
+            );
         }
         let hex_opt = self.state.last_client_ed25519_hex.read().unwrap().clone();
         let graceful = self
@@ -121,7 +131,9 @@ impl VibeQuicServer {
         let link_class = link_class_from_legacy_hops(route_cost);
         // The coarse hop indicator has no bandwidth field. Repeating cost 2 must
         // preserve the actual server ceiling supplied by the live overlay.
-        if legacy_hops_indicator(self.state.relay_breaker.link_class()) != legacy_hops_indicator(link_class) {
+        if legacy_hops_indicator(self.state.relay_breaker.link_class())
+            != legacy_hops_indicator(link_class)
+        {
             let next_gen = self.state.path_generation.load(Ordering::Acquire) + 1;
             if let Some(nz) = NonZeroU64::new(next_gen) {
                 let _ = self.notify_path_profile(PathProfileChanged {
@@ -200,7 +212,11 @@ impl VibeQuicServer {
                 .state
                 .client_has_decoded_frame
                 .load(Ordering::Acquire)
-                .then(|| self.state.client_last_decoded_frame_id.load(Ordering::Acquire));
+                .then(|| {
+                    self.state
+                        .client_last_decoded_frame_id
+                        .load(Ordering::Acquire)
+                });
         }
         self.state.track_states.get(&track_id).and_then(|entry| {
             let g = entry.lock().unwrap();

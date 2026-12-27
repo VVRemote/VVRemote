@@ -126,9 +126,12 @@ impl VibeQuicClient {
     pub const FILE_TRANSFER_POOL_LANES: usize = 4;
 
     pub(crate) async fn pinned_transport(
-        hybrid_socket: Arc<VibeHybridUdpSocket>, server_addr: SocketAddr,
-        client_identity: &VibeIdentity, pinned_server_ed25519: [u8; 32],
-        keep_alive_tier: KeepAliveTier, route: crate::controller_route::ControllerRoute,
+        hybrid_socket: Arc<VibeHybridUdpSocket>,
+        server_addr: SocketAddr,
+        client_identity: &VibeIdentity,
+        pinned_server_ed25519: [u8; 32],
+        keep_alive_tier: KeepAliveTier,
+        route: crate::controller_route::ControllerRoute,
         alpn: &'static [u8],
     ) -> Result<(Endpoint, Connection, Arc<SharedGccPacingHandle>, bool), String> {
         if constant_time_eq_32(&client_identity.ed25519_pubkey, &pinned_server_ed25519) {
@@ -136,15 +139,25 @@ impl VibeQuicClient {
         }
         route.validate()?;
         let target = crate::peer_rendezvous::before_connect(
-            &hybrid_socket, server_addr, client_identity, pinned_server_ed25519, route, alpn,
-        ).await?;
+            &hybrid_socket,
+            server_addr,
+            client_identity,
+            pinned_server_ed25519,
+            route,
+            alpn,
+        )
+        .await?;
         // A Direct route would bind a fresh socket here and lose the verified NAT mapping.
         let socket_route = if target != server_addr {
             crate::controller_route::ControllerRoute::System
-        } else { route };
+        } else {
+            route
+        };
         let server_addr = target;
-        let started=std::time::Instant::now();
-        let (outbound, via_socks5) = socket_route.socket(hybrid_socket.clone(), server_addr, false).await?;
+        let started = std::time::Instant::now();
+        let (outbound, via_socks5) = socket_route
+            .socket(hybrid_socket.clone(), server_addr, false)
+            .await?;
 
         let verifier = Arc::new(
             PinnedServerCertVerifier::new_pinned_ed25519(pinned_server_ed25519)
@@ -163,7 +176,9 @@ impl VibeQuicClient {
         let pacing = Arc::new(SharedGccPacingHandle::new(50_000));
         let mtu_class = if via_socks5 {
             crate::congestion::PathMtuClass::OverlayTunnel
-        } else { classify_path_mtu(server_addr) };
+        } else {
+            classify_path_mtu(server_addr)
+        };
         let quic_crypto = quinn::crypto::rustls::QuicClientConfig::try_from(tls_client)
             .map_err(|e| e.to_string())?;
         let mut client_cfg = ClientConfig::new(Arc::new(quic_crypto));
@@ -315,8 +330,15 @@ impl VibeQuicClient {
         pinned_server_ed25519: [u8; 32],
         keep_alive_tier: KeepAliveTier,
     ) -> Result<Self, String> {
-        Self::connect_routed(hybrid_socket, server_addr, client_identity, pinned_server_ed25519,
-            keep_alive_tier, crate::controller_route::ControllerRoute::current()?).await
+        Self::connect_routed(
+            hybrid_socket,
+            server_addr,
+            client_identity,
+            pinned_server_ed25519,
+            keep_alive_tier,
+            crate::controller_route::ControllerRoute::current()?,
+        )
+        .await
     }
 
     pub(crate) async fn connect_routed(
@@ -373,7 +395,9 @@ impl VibeQuicClient {
         let (endpoint, connection, pacing, via_socks5) = match primary_res {
             Ok(tuple) => tuple,
             Err(primary_err)
-                if !tun_candidates.is_empty() && !primary_err.contains("(-409)") && !primary_err.contains("(-403)") =>
+                if !tun_candidates.is_empty()
+                    && !primary_err.contains("(-409)")
+                    && !primary_err.contains("(-403)") =>
             {
                 let mut fallback_ok = None;
                 for peer_id in tun_candidates {
@@ -429,7 +453,9 @@ impl VibeQuicClient {
                 (0, 1)
             };
 
-        if init_tunnel_peer_id != 0 && let Some(actual) = hybrid_socket.active_client_physical_peer() {
+        if init_tunnel_peer_id != 0
+            && let Some(actual) = hybrid_socket.active_client_physical_peer()
+        {
             server_addr = actual;
         }
         let boot_mono = Instant::now();
@@ -442,7 +468,9 @@ impl VibeQuicClient {
         let recent_frame_spans = Arc::new(Mutex::new(VecDeque::with_capacity(16)));
         let video_q = Arc::new(Mutex::new(VecDeque::new()));
         let decoded_video_q = Arc::new(Mutex::new(VecDeque::new()));
-        let reassembled_q = Arc::new(Mutex::new(VecDeque::with_capacity(DEFAULT_CLIENT_REASSEMBLED_QUEUE_CAP)));
+        let reassembled_q = Arc::new(Mutex::new(VecDeque::with_capacity(
+            DEFAULT_CLIENT_REASSEMBLED_QUEUE_CAP,
+        )));
         let timing_probe_q = Arc::new(Mutex::new(VecDeque::with_capacity(128)));
         let video_aux_q = Arc::new(Mutex::new(VecDeque::with_capacity(128)));
         let reassembled_aux_q = Arc::new(Mutex::new(VecDeque::with_capacity(32)));
@@ -655,7 +683,10 @@ impl VibeQuicClient {
     }
 
     pub fn set_max_reassembled_queue_len(&self, max_len: usize) {
-        self.video_limits.cap.store(max_len.clamp(1, DEFAULT_CLIENT_REASSEMBLED_QUEUE_CAP), Ordering::Release);
+        self.video_limits.cap.store(
+            max_len.clamp(1, DEFAULT_CLIENT_REASSEMBLED_QUEUE_CAP),
+            Ordering::Release,
+        );
     }
 
     pub fn drain_unified_tw_arrival_window(
@@ -696,7 +727,10 @@ impl VibeQuicClient {
     ) -> Result<(), String> {
         let needs_repair = reasm.needs_ltr_repair(track_id);
         let auth_ltr = reasm.confirmed_ltr_for_track(track_id);
-        let decoded = reasm.track_gates.get(&track_id).and_then(|g| g.last_decoded_frame_id);
+        let decoded = reasm
+            .track_gates
+            .get(&track_id)
+            .and_then(|g| g.last_decoded_frame_id);
         let valid_low2 = reasm.valid_ltr_slots_mask_for_track(track_id) & 0x03;
         let (pending, avg_dec_u16) = reasm.pressure(Instant::now());
         let (has_ltr, rep_slot, rep_fid) = match auth_ltr {
@@ -795,24 +829,29 @@ impl VibeQuicClient {
         self.dual_path_race.step_tick();
         let now_ms = (self.boot_mono.elapsed().as_millis() as u64).max(1);
         let rx_dgrams = self.connection.stats().udp_rx.datagrams;
-        let prev_dgrams = self.liveness.last_rx_datagrams.swap(rx_dgrams, Ordering::AcqRel);
+        let prev_dgrams = self
+            .liveness
+            .last_rx_datagrams
+            .swap(rx_dgrams, Ordering::AcqRel);
         let last_rx = self.liveness.last_rx_mono_ms.load(Ordering::Acquire);
         if last_rx == 0 || rx_dgrams != prev_dgrams {
-            self.liveness.last_rx_mono_ms.store(now_ms, Ordering::Release);
+            self.liveness
+                .last_rx_mono_ms
+                .store(now_ms, Ordering::Release);
             return 0;
         }
         let silent_ms = now_ms.saturating_sub(last_rx);
         if silent_ms >= DEAD_TIMEOUT_MS {
-            self.connection.close(
-                quinn::VarInt::from_u32(408),
-                b"peer-unresponsive-timeout",
-            );
+            self.connection
+                .close(quinn::VarInt::from_u32(408), b"peer-unresponsive-timeout");
             return -1;
         }
         if silent_ms >= PROBE_START_MS {
             let last_probe = self.liveness.last_probe_mono_ms.load(Ordering::Acquire);
             if now_ms.saturating_sub(last_probe) >= PROBE_INTERVAL_MS {
-                self.liveness.last_probe_mono_ms.store(now_ms, Ordering::Release);
+                self.liveness
+                    .last_probe_mono_ms
+                    .store(now_ms, Ordering::Release);
                 let _ = self.connection.send_datagram(Bytes::new());
             }
         }

@@ -7,21 +7,27 @@ import { useWorkbenchStore as store } from '@/store/useWorkbenchStore';
 
 const initial = store.getState();
 const ticket = (id: string) => ({
-  invitation_id: id, short_pin: '', ttl_seconds: 300,
+  invitation_id: id,
+  short_pin: '',
+  ttl_seconds: 300,
   host_ed25519_pubkey_hex: fixture.host_status.host_ed25519_pubkey_hex,
   enrollment_uri: 'vsp://pair?host=192.0.2.2&test=' + id,
 });
 const host = (id: string, paired: boolean) => ({
-  ...fixture.host_status, client_connected: false,
-  invitation_pairing: { attempt_id: id, state: paired ? 'paired' as const : 'waiting' as const },
+  ...fixture.host_status,
+  client_connected: false,
+  invitation_pairing: { attempt_id: id, state: paired ? ('paired' as const) : ('waiting' as const) },
 });
 
 function setup() {
   vi.spyOn(bridge, 'hasTauriInternals').mockReturnValue(true);
   const ipc = vi.spyOn(bridge, 'invokeDesktopCommand');
   store.setState({
-    ready: true, hostStatus: host('a', false), pairingTicket: ticket('a'),
-    pairedClients: fixture.paired_clients, captureLocalHostPreview: async () => null,
+    ready: true,
+    hostStatus: host('a', false),
+    pairingTicket: ticket('a'),
+    pairedClients: fixture.paired_clients,
+    captureLocalHostPreview: async () => null,
   });
   render(<HostCenterView />);
   expect(screen.getByText('扫码或复制密钥配对')).toBeTruthy();
@@ -53,8 +59,7 @@ describe('Host invitation completion', () => {
   it('keeps a fresh invitation during a stream, a PIN pairing or a stale success', async () => {
     const ipc = setup();
     ipc.mockResolvedValue({
-      host_status: { ...host('old', true), client_connected: true,
-        pin_pairing: { attempt_id: 'other', state: 'paired' } },
+      host_status: { ...host('old', true), client_connected: true, pin_pairing: { attempt_id: 'other', state: 'paired' } },
       paired_clients: [...fixture.paired_clients, { ...fixture.paired_clients[0], ed25519_pubkey_hex: 'e'.repeat(64) }],
     });
     await act(() => store.getState().pollHostRuntimeState());
@@ -68,7 +73,9 @@ describe('Host invitation completion', () => {
     fireEvent.change(field, { target: { value: '  书房平板  ' } });
     expect(screen.getByText(/刷新二维码后/)).toBeTruthy();
     ipc.mockResolvedValueOnce(ticket('b'));
-    await act(async () => { fireEvent.click(screen.getByRole('button', { name: '刷新二维码' })); });
+    await act(async () => {
+      fireEvent.click(screen.getByRole('button', { name: '刷新二维码' }));
+    });
     expect(ipc).toHaveBeenCalledWith('host_arm_pairing', expect.objectContaining({ deviceName: '书房平板' }));
     expect(store.getState().pairingTicket?.enrollment_uri).toBe(ticket('b').enrollment_uri);
     expect(screen.queryByText(/刷新二维码后/)).toBeNull();
@@ -77,7 +84,9 @@ describe('Host invitation completion', () => {
     expect(store.getState().pairingDeviceName).toBe('');
     fireEvent.change(field, { target: { value: '  办公电脑 ' } });
     ipc.mockResolvedValueOnce({ ok: true, attempt_id: 'pin-1' });
-    await act(async () => { await store.getState().submitControllerPin('123456'); });
+    await act(async () => {
+      await store.getState().submitControllerPin('123456');
+    });
     expect(ipc).toHaveBeenCalledWith('host_submit_controller_pin', expect.objectContaining({ deviceName: '办公电脑' }));
   });
 
@@ -90,14 +99,22 @@ describe('Host invitation completion', () => {
     const field = screen.getByLabelText('修改设备名称');
     fireEvent.change(field, { target: { value: '  卧室平板 ' } });
     ipc.mockResolvedValueOnce({ ok: false });
-    await act(async () => { fireEvent.click(screen.getByRole('button', { name: '保存' })); });
+    await act(async () => {
+      fireEvent.click(screen.getByRole('button', { name: '保存' }));
+    });
     expect(screen.getByText(/未能保存名称/)).toBeTruthy();
     expect(store.getState().pairedClients[0]).toEqual(device);
     ipc.mockResolvedValueOnce({ ok: true }).mockResolvedValue({ paired_clients: [saved] });
-    await act(async () => { fireEvent.click(screen.getByRole('button', { name: '保存' })); });
-    expect(ipc).toHaveBeenCalledWith('host_rename_client', expect.objectContaining({
-      ed25519PubkeyHex: device.ed25519_pubkey_hex, deviceName: saved.display_name,
-    }));
+    await act(async () => {
+      fireEvent.click(screen.getByRole('button', { name: '保存' }));
+    });
+    expect(ipc).toHaveBeenCalledWith(
+      'host_rename_client',
+      expect.objectContaining({
+        ed25519PubkeyHex: device.ed25519_pubkey_hex,
+        deviceName: saved.display_name,
+      }),
+    );
     expect(screen.getByText(saved.display_name)).toBeTruthy();
     expect(store.getState().pairedClients[0]).toEqual(saved);
     act(() => store.setState({ pairedClients: [{ ...saved, last_seen_unix_sec: 0 }] }));

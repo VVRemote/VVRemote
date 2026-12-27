@@ -1,4 +1,5 @@
 #include "steam_sync_policy.h"
+
 #include "remote_monitor_profile_policy.h"
 
 #include <algorithm>
@@ -86,8 +87,7 @@ namespace platf::steam::sync::policy {
       return {};
     }
 
-    bool has_canonical_steam_identity(const nlohmann::json &app,
-                                      std::uint32_t app_id) {
+    bool has_canonical_steam_identity(const nlohmann::json &app, std::uint32_t app_id) {
       return app.contains("uuid") && app["uuid"].is_string() &&
              lower(app["uuid"].get<std::string>()) ==
                canonical_steam_app_uuid(app_id);
@@ -302,7 +302,7 @@ namespace platf::steam::sync::policy {
         // A manually added game may have been saved while artwork was offline.
         // Repair only provider-owned covers; leave its launch settings intact.
         if (const auto found = by_id.find(steam_id); found != by_id.end() &&
-            !found->second->artwork_client_path.empty()) {
+                                                     !found->second->artwork_client_path.empty()) {
           const auto image = app.value("image-path", std::string {});
           const auto previous = app.value("steam-artwork-client-path", std::string {});
           if (image.empty() || image == "./assets/steam.png" || (!previous.empty() && image == previous)) {

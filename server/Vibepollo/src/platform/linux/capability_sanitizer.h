@@ -6,7 +6,6 @@
 
 #include <cerrno>
 #include <cstdio>
-
 #include <sys/capability.h>
 #include <sys/prctl.h>
 
@@ -146,8 +145,7 @@ namespace platf::linux_security {
     bool reached_runtime_limit = false;
     for (unsigned long capability = 0; capability < 4096; ++capability) {
       errno = 0;
-      const int ambient = prctl(PR_CAP_AMBIENT, PR_CAP_AMBIENT_IS_SET,
-                                capability, 0, 0);
+      const int ambient = prctl(PR_CAP_AMBIENT, PR_CAP_AMBIENT_IS_SET, capability, 0, 0);
       if (ambient == 0) {
         continue;
       }

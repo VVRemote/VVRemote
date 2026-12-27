@@ -3,10 +3,10 @@
  * @brief Pure PyroWave host policy: frame framing and the per-frame byte budget.
  */
 #include "pyrowave_policy.h"
-#include "video_pacing_policy.h"
-#include "pyrowave_bandwidth.h"
 
+#include "pyrowave_bandwidth.h"
 #include "pyrowave_protocol.h"
+#include "video_pacing_policy.h"
 
 #include <algorithm>
 #include <cstring>
@@ -707,7 +707,8 @@ namespace pyrowave::policy {
     }
     const auto max_shards = critical_fec ? 3000u : 4000u;
     return std::min<std::size_t>(max_shards, protocol::MAX_FEC_BLOCKS * protocol::MAX_DATA_SHARDS_PER_BLOCK) *
-             std::size_t(packetsize - SHARD_OVERHEAD_BYTES) - FRAME_HEADER_BYTES;
+             std::size_t(packetsize - SHARD_OVERHEAD_BYTES) -
+           FRAME_HEADER_BYTES;
   }
 
   std::size_t max_bitstream_bytes(int packetsize, bool length_prefixed, bool critical_fec) {
@@ -725,9 +726,12 @@ namespace pyrowave::policy {
   }
 
   std::size_t pacing_packets_per_ms(
-    std::uint64_t link_bps, int bitrate_kbps,
-    std::size_t payload_bytes, std::size_t wire_bytes,
-    std::size_t frame_bytes, int framerate,
+    std::uint64_t link_bps,
+    int bitrate_kbps,
+    std::size_t payload_bytes,
+    std::size_t wire_bytes,
+    std::size_t frame_bytes,
+    int framerate,
     std::uint64_t calibrated_pace_bps
   ) {
     const auto frame_packets = payload_bytes ? (frame_bytes + payload_bytes - 1) / payload_bytes : 0;
@@ -743,8 +747,7 @@ namespace pyrowave::policy {
   }
 
   std::size_t frame_payload_budget(std::size_t wire_bytes, const wire_budget_t &transport) {
-    return bandwidth::image_bytes(wire_bytes, {transport.packetsize, transport.critical_fec_percentage,
-                                               transport.min_parity_shards, transport.envelope_bytes});
+    return bandwidth::image_bytes(wire_bytes, {transport.packetsize, transport.critical_fec_percentage, transport.min_parity_shards, transport.envelope_bytes});
   }
 
   budget_t::budget_t(int framerate, int bitrate_kbps, std::size_t max_frame_bytes, bool stable_frame_size, std::optional<wire_budget_t> transport):

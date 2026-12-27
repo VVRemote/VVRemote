@@ -138,14 +138,30 @@ fn test_extended_key_constants_byte47_pointer_mode_wheel_and_3slot_rolling_ring(
         InputEdgeEvent::empty(),
     ];
     ring.record_and_stamp(&mut p4);
-    assert_eq!(p4.edge_count, 3, "RollingKeyEdgeRing MUST carry 3 most recent edges!");
+    assert_eq!(
+        p4.edge_count, 3,
+        "RollingKeyEdgeRing MUST carry 3 most recent edges!"
+    );
 
     let (_, evs4) = acc.ingest_snapshot(&p4);
     assert_eq!(evs4.len(), 3);
     assert_eq!((evs4[0].edge_vk_code, evs4[0].edge_is_down), (0x41, 0));
-    assert_eq!((evs4[1].edge_vk_code, evs4[1].edge_is_down), (0x27 | KEY_EDGE_EXTENDED_E0, 1));
-    assert_eq!((evs4[2].edge_vk_code, evs4[2].edge_is_down), (0x27 | KEY_EDGE_EXTENDED_E0, 0));
-    assert_eq!((evs4[0].dx_or_abs_x, evs4[1].dx_or_abs_x, evs4[2].dx_or_abs_x), (45, 0, 0));
+    assert_eq!(
+        (evs4[1].edge_vk_code, evs4[1].edge_is_down),
+        (0x27 | KEY_EDGE_EXTENDED_E0, 1)
+    );
+    assert_eq!(
+        (evs4[2].edge_vk_code, evs4[2].edge_is_down),
+        (0x27 | KEY_EDGE_EXTENDED_E0, 0)
+    );
+    assert_eq!(
+        (
+            evs4[0].dx_or_abs_x,
+            evs4[1].dx_or_abs_x,
+            evs4[2].dx_or_abs_x
+        ),
+        (45, 0, 0)
+    );
 
     let mut p5 = p4;
     p5.input_seq = 15;
@@ -162,7 +178,10 @@ fn test_extended_key_constants_byte47_pointer_mode_wheel_and_3slot_rolling_ring(
         snapshot.input_seq = 15 + n;
         let (_, events) = moving.ingest_snapshot(&snapshot);
         if n > 0 {
-            assert!(events.iter().all(|e| e.has_key_edge == 0), "key replay at sample {n}");
+            assert!(
+                events.iter().all(|e| e.has_key_edge == 0),
+                "key replay at sample {n}"
+            );
         }
     }
 
@@ -191,8 +210,15 @@ fn test_extended_key_constants_byte47_pointer_mode_wheel_and_3slot_rolling_ring(
     let (seq_accepted, ooo_evs) = acc.ingest_snapshot(&p_ooo);
     assert!(!seq_accepted);
     assert_eq!(acc.take_pointer_delta(), (0, 0));
-    assert_eq!(ooo_evs.len(), 1, "Unseen edge_gen=5 on out-of-order packet MUST NOT be dropped!");
-    assert_eq!((ooo_evs[0].edge_vk_code, ooo_evs[0].edge_is_down), (0x1B, 1));
+    assert_eq!(
+        ooo_evs.len(),
+        1,
+        "Unseen edge_gen=5 on out-of-order packet MUST NOT be dropped!"
+    );
+    assert_eq!(
+        (ooo_evs[0].edge_vk_code, ooo_evs[0].edge_is_down),
+        (0x1B, 1)
+    );
 
     for g in 6..=70u8 {
         let p_wrap = InputSnapshotPacket {
@@ -297,7 +323,10 @@ fn test_c_abi_round1_contracts_annexb_shard_ime_strict_utf8_handover_touch_and_e
                 return;
             }
             let remaining = deadline.saturating_duration_since(Instant::now());
-            assert!(!remaining.is_zero(), "No Annex-B frame {id} before the test deadline");
+            assert!(
+                !remaining.is_zero(),
+                "No Annex-B frame {id} before the test deadline"
+            );
             client.video_ready.wait(remaining);
         }
     };
@@ -338,7 +367,13 @@ fn test_c_abi_round1_contracts_annexb_shard_ime_strict_utf8_handover_touch_and_e
     );
     receive(2, &annex_b_p);
     let big_packetized: Vec<u8> = (0..6_000usize)
-        .map(|i| if i < 4 { [0, 0, 0, 1][i] } else { (i & 0xFF) as u8 })
+        .map(|i| {
+            if i < 4 {
+                [0, 0, 0, 1][i]
+            } else {
+                (i & 0xFF) as u8
+            }
+        })
         .collect();
     let total_shards = unsafe {
         vibe_server_send_video_frame_packetized(
@@ -392,7 +427,10 @@ fn test_c_abi_round1_contracts_annexb_shard_ime_strict_utf8_handover_touch_and_e
     );
     let over_4k_text = "测试IME超长分段🌟".repeat(260);
     let over_4k_c = CString::new(over_4k_text.clone()).unwrap();
-    assert_eq!(unsafe { vibe_client_send_ime_commit(cli_h, over_4k_c.as_ptr()) }, 0);
+    assert_eq!(
+        unsafe { vibe_client_send_ime_commit(cli_h, over_4k_c.as_ptr()) },
+        0
+    );
 
     {
         let cli_arc = CLIENTS.get(&cli_h).map(|r| r.value().clone()).unwrap();
@@ -464,28 +502,60 @@ fn test_c_abi_round1_contracts_annexb_shard_ime_strict_utf8_handover_touch_and_e
         if inputs >= 4 && touch >= 1 && ime >= 3 && mic >= 2 {
             break;
         }
-        assert!(Instant::now() < deadline,
-            "Missing input after handover: inputs={inputs} touch={touch} ime={ime} mic={mic}");
+        assert!(
+            Instant::now() < deadline,
+            "Missing input after handover: inputs={inputs} touch={touch} ime={ime} mic={mic}"
+        );
         std::thread::sleep(Duration::from_millis(1));
     }
     drop(srv);
     assert!(!client.is_raw_shard_tap_enabled());
     assert!(client.received_video_shards.lock().unwrap().is_empty());
-    assert!(client.received_reassembled_frames.lock().unwrap().is_empty());
-    assert_eq!(client.video_limits.received.load(std::sync::atomic::Ordering::Acquire), 3);
-    assert_eq!(client.video_limits.skipped.load(std::sync::atomic::Ordering::Acquire), 0);
+    assert!(
+        client
+            .received_reassembled_frames
+            .lock()
+            .unwrap()
+            .is_empty()
+    );
+    assert_eq!(
+        client
+            .video_limits
+            .received
+            .load(std::sync::atomic::Ordering::Acquire),
+        3
+    );
+    assert_eq!(
+        client
+            .video_limits
+            .skipped
+            .load(std::sync::atomic::Ordering::Acquire),
+        0
+    );
     drop(client);
 
     let (mut dx0, mut dy0) = (-1, -1);
-    assert_eq!(unsafe { vibe_server_latest_pointer_delta(srv_h, &mut dx0, &mut dy0) }, 0);
+    assert_eq!(
+        unsafe { vibe_server_latest_pointer_delta(srv_h, &mut dx0, &mut dy0) },
+        0
+    );
     assert_eq!((dx0, dy0), (35, 30));
-    assert_eq!(unsafe { vibe_server_latest_pointer_delta(srv_h, &mut dx0, &mut dy0) }, 0);
+    assert_eq!(
+        unsafe { vibe_server_latest_pointer_delta(srv_h, &mut dx0, &mut dy0) },
+        0
+    );
     assert_eq!((dx0, dy0), (0, 0));
 
     let (mut dx3, mut dy3) = (-1, -1);
-    assert_eq!(unsafe { vibe_server_take_pointer_delta_track(srv_h, 3, &mut dx3, &mut dy3) }, 0);
+    assert_eq!(
+        unsafe { vibe_server_take_pointer_delta_track(srv_h, 3, &mut dx3, &mut dy3) },
+        0
+    );
     assert_eq!((dx3, dy3), (20, -25));
-    assert_eq!(unsafe { vibe_server_take_pointer_delta_track(srv_h, 3, &mut dx3, &mut dy3) }, 0);
+    assert_eq!(
+        unsafe { vibe_server_take_pointer_delta_track(srv_h, 3, &mut dx3, &mut dy3) },
+        0
+    );
     assert_eq!((dx3, dy3), (0, 0));
 
     // Reading the event queue switches off legacy pointer accumulation.
@@ -501,10 +571,17 @@ fn test_c_abi_round1_contracts_annexb_shard_ime_strict_utf8_handover_touch_and_e
             if ev.wheel_v_120 != 0 || ev.wheel_h_120 != 0 {
                 wheels.push((ev.wheel_v_120, ev.wheel_h_120));
             }
-            if ev.has_key_edge != 0 { keys.push((ev.edge_vk_code, ev.edge_is_down)); }
+            if ev.has_key_edge != 0 {
+                keys.push((ev.edge_vk_code, ev.edge_is_down));
+            }
         }
-        if wheels.len() >= 2 && !keys.is_empty() { break; }
-        assert!(Instant::now() < deadline, "Missing input edges: keys={keys:?} wheels={wheels:?}");
+        if wheels.len() >= 2 && !keys.is_empty() {
+            break;
+        }
+        assert!(
+            Instant::now() < deadline,
+            "Missing input edges: keys={keys:?} wheels={wheels:?}"
+        );
         std::thread::sleep(Duration::from_millis(1));
     }
     assert_eq!(wheels, vec![(240, -120), (-240, 120)]);

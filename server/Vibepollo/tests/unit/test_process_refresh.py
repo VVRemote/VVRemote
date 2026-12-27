@@ -5,6 +5,7 @@ No production source is copied, extracted, rewritten or truncated. The C++ test
 links src/process_catalog.cpp and uses real production contexts/environments and
 standard mutexes; only file parsing, OS process teardown and task time are seams.
 """
+
 import argparse
 from pathlib import Path
 import subprocess
@@ -30,13 +31,24 @@ def run(directory):
     objects = []
     for source in (production, test):
         obj = directory / (source.stem + ".o")
-        print(f"Compiling production unit: {source}" if source == production else f"Compiling behavioral tests: {source}", flush=True)
+        print(
+            f"Compiling production unit: {source}" if source == production else f"Compiling behavioral tests: {source}",
+            flush=True,
+        )
         subprocess.run([*common, "-c", str(source), "-o", str(obj)], check=True, timeout=90)
         objects.append(str(obj))
     executable = directory / "test_process_catalog"
-    library = args.boost_process_library if Path(args.boost_process_library).is_absolute() else "-l" + args.boost_process_library
+    library = (
+        args.boost_process_library
+        if Path(args.boost_process_library).is_absolute()
+        else "-l" + args.boost_process_library
+    )
     subprocess.run([*common, *objects, library, "-o", str(executable)], check=True, timeout=30)
-    scenarios = [args.scenario] if args.scenario else subprocess.check_output([str(executable), "--list"], text=True).splitlines()
+    scenarios = (
+        [args.scenario]
+        if args.scenario
+        else subprocess.check_output([str(executable), "--list"], text=True).splitlines()
+    )
     for scenario in scenarios:
         try:
             subprocess.run([str(executable), scenario], check=True, timeout=5)

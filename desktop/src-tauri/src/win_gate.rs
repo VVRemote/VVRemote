@@ -44,10 +44,16 @@ pub struct WinGateTracker {
 
 /// A normal second launch wakes the existing window immediately. A deliberate
 /// restart must first let the previous event loop release its session lock.
-pub fn acquire_for_launch<T>(relaunch: bool, show: bool, mut acquire: impl FnMut(bool) -> Option<T>) -> Option<T> {
+pub fn acquire_for_launch<T>(
+    relaunch: bool,
+    show: bool,
+    mut acquire: impl FnMut(bool) -> Option<T>,
+) -> Option<T> {
     if relaunch {
         for _ in 0..160 {
-            if let Some(guard) = acquire(false) { return Some(guard); }
+            if let Some(guard) = acquire(false) {
+                return Some(guard);
+            }
             std::thread::sleep(std::time::Duration::from_millis(50));
         }
     }
@@ -143,12 +149,21 @@ pub mod tauri_shell {
         // each icon in our executable module for the entire window lifetime.
         unsafe {
             let module = GetModuleHandleW(std::ptr::null());
-            if module.is_null() { return }
+            if module.is_null() {
+                return;
+            }
             let dpi = GetDpiForWindow(hwnd.0);
             for (slot, metric) in [(ICON_SMALL, SM_CXSMICON), (ICON_BIG, SM_CXICON)] {
                 let px = GetSystemMetricsForDpi(metric, dpi);
                 // Keep 32512 for the launcher. The window uses the transparent mark.
-                let icon = LoadImageW(module, 32513usize as *const u16, IMAGE_ICON, px, px, LR_SHARED);
+                let icon = LoadImageW(
+                    module,
+                    32513usize as *const u16,
+                    IMAGE_ICON,
+                    px,
+                    px,
+                    LR_SHARED,
+                );
                 if !icon.is_null() {
                     SendMessageW(hwnd.0, WM_SETICON, slot as usize, icon as isize);
                 }
@@ -183,19 +198,25 @@ pub mod tauri_shell {
             LOBBY_WINDOW_LABEL,
             WebviewUrl::App("index.html".into()),
         )
-        .icon(crate::interface_icon().map_err(|e| e.to_string())?).map_err(|e| e.to_string())?
+        .icon(crate::interface_icon().map_err(|e| e.to_string())?)
+        .map_err(|e| e.to_string())?
         .title(crate::ui_language::app_name())
         .initialization_script(format!(
             "window.__VV_LANGUAGE__='{}';window.__VV_SYSTEM_LANGUAGE__='{}';",
-            state.store.language().tag(), crate::ui_language::system_language().tag(),
+            state.store.language().tag(),
+            crate::ui_language::system_language().tag(),
         ))
         .inner_size(init_w, init_h)
         .min_inner_size(min_w, min_h)
         .center();
         let theme = state.store.theme();
-        let win = win.theme(theme.native())
+        let win = win
+            .theme(theme.native())
             .initialization_script(format!("window.__VV_APPEARANCE__='{}';", theme.tag()));
-        let win = state.network.configure_webview(win)?.build()
+        let win = state
+            .network
+            .configure_webview(win)?
+            .build()
             .map_err(|e| format!("Failed to build transient lobby WebView: {e}"))?;
 
         #[cfg(windows)]
@@ -232,7 +253,10 @@ pub mod tauri_shell {
                 }
             }
             if matches!(event, tauri::WindowEvent::CloseRequested { .. }) {
-                app_for_ev.state::<AppDaemonState>().win_gate.note_window_closing_to_tray();
+                app_for_ev
+                    .state::<AppDaemonState>()
+                    .win_gate
+                    .note_window_closing_to_tray();
             }
             if matches!(event, tauri::WindowEvent::Destroyed) {
                 let st = app_for_ev.state::<AppDaemonState>();
@@ -268,8 +292,17 @@ pub mod tauri_shell {
     #[cfg(windows)]
     #[link(name = "kernel32")]
     unsafe extern "system" {
-        fn CreateMutexW(attrs: *const core::ffi::c_void, initial_owner: i32, name: *const u16) -> isize;
-        fn CreateEventW(attrs: *const core::ffi::c_void, manual_reset: i32, initial_state: i32, name: *const u16) -> isize;
+        fn CreateMutexW(
+            attrs: *const core::ffi::c_void,
+            initial_owner: i32,
+            name: *const u16,
+        ) -> isize;
+        fn CreateEventW(
+            attrs: *const core::ffi::c_void,
+            manual_reset: i32,
+            initial_state: i32,
+            name: *const u16,
+        ) -> isize;
         fn SetEvent(handle: isize) -> i32;
         fn WaitForSingleObject(handle: isize, timeout_ms: u32) -> u32;
         fn CloseHandle(handle: isize) -> i32;
@@ -296,8 +329,12 @@ pub mod tauri_shell {
         #[cfg(windows)]
         {
             const ERROR_ALREADY_EXISTS: u32 = 183;
-            let mtx_name: Vec<u16> = "Local\\VVRemoteWorkbenchSingleInstance\0".encode_utf16().collect();
-            let evt_name: Vec<u16> = "Local\\VVRemoteWorkbenchShowEvent\0".encode_utf16().collect();
+            let mtx_name: Vec<u16> = "Local\\VVRemoteWorkbenchSingleInstance\0"
+                .encode_utf16()
+                .collect();
+            let evt_name: Vec<u16> = "Local\\VVRemoteWorkbenchShowEvent\0"
+                .encode_utf16()
+                .collect();
             unsafe {
                 let evt = CreateEventW(std::ptr::null(), 0, 0, evt_name.as_ptr());
                 let mtx = CreateMutexW(std::ptr::null(), 0, mtx_name.as_ptr());
@@ -319,7 +356,8 @@ pub mod tauri_shell {
         }
         #[cfg(target_os = "linux")]
         {
-            crate::linux_instance::acquire(wake_existing_ui).map(|listener| SessionInstanceGuard { listener })
+            crate::linux_instance::acquire(wake_existing_ui)
+                .map(|listener| SessionInstanceGuard { listener })
         }
         #[cfg(target_os = "macos")]
         {
@@ -381,7 +419,9 @@ pub mod tauri_shell {
             #[cfg(target_os = "macos")]
             use crate::macos_instance::is_local_user;
             while let Ok((peer, _)) = evt.accept() {
-                if !is_local_user(&peer) { continue; }
+                if !is_local_user(&peer) {
+                    continue;
+                }
                 let handle = app.clone();
                 let _ = app.run_on_main_thread(move || {
                     let _ = open_or_focus_lobby_webview(&handle);
@@ -397,11 +437,14 @@ pub mod tauri_shell {
 
 #[cfg(test)]
 mod tests {
-    use super::{compute_dpi_safe_window_geometry, WinGateTracker};
+    use super::{WinGateTracker, compute_dpi_safe_window_geometry};
 
     #[test]
     fn windows_icon_has_both_system_sizes_at_each_scale() {
-        for bytes in [include_bytes!("../icons/icon.ico").as_slice(), include_bytes!("../icons/interface.ico").as_slice()] {
+        for bytes in [
+            include_bytes!("../icons/icon.ico").as_slice(),
+            include_bytes!("../icons/interface.ico").as_slice(),
+        ] {
             check_icon_sizes(bytes);
         }
     }
@@ -412,7 +455,8 @@ mod tests {
             for target in [16 * dpi / 96, 32 * dpi / 96] {
                 let found = (0..count).any(|index| {
                     let base = 6 + 16 * index;
-                    bytes[base] as usize == target && bytes[base + 1] as usize == target
+                    bytes[base] as usize == target
+                        && bytes[base + 1] as usize == target
                         && bytes[base + 6] == 32
                 });
                 assert!(found, "Missing {target}px icon for {dpi} DPI");
@@ -460,8 +504,19 @@ fn interface_mark_has_no_background_tile() {
     let icon = crate::interface_icon().unwrap();
     assert_eq!((icon.width(), icon.height()), (128, 128));
     let rgba = icon.rgba();
-    for (x,y) in [(0,0),(64,12),(64,50),(14,64),(114,64),(64,122)] {
-        assert_eq!(rgba[4*(y*128+x)+3], 0, "background should be transparent");
+    for (x, y) in [(0, 0), (64, 12), (64, 50), (14, 64), (114, 64), (64, 122)] {
+        assert_eq!(
+            rgba[4 * (y * 128 + x) + 3],
+            0,
+            "background should be transparent"
+        );
     }
-    assert!(rgba.chunks_exact(4).filter(|p| p[3] == 255 && p[2] > 170).count() > 4500);
+    assert!(
+        rgba.as_chunks::<4>()
+            .0
+            .iter()
+            .filter(|p| p[3] == 255 && p[2] > 170)
+            .count()
+            > 4500
+    );
 }

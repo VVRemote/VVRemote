@@ -1,17 +1,18 @@
 """Exercise the production Task Scheduler probe with deterministic COM results."""
+
 from pathlib import Path
 import subprocess
 import sys
 import tempfile
 
 root = Path(__file__).resolve().parents[2]
-compiler = sys.argv[1] if len(sys.argv) > 1 else 'g++'
-with tempfile.TemporaryDirectory(prefix='display-restore-task-') as temporary:
+compiler = sys.argv[1] if len(sys.argv) > 1 else "g++"
+with tempfile.TemporaryDirectory(prefix="display-restore-task-") as temporary:
     directory = Path(temporary)
-    (directory / 'comdef.h').write_text('''#pragma once
+    (directory / "comdef.h").write_text("""#pragma once
 struct _bstr_t { explicit _bstr_t(const wchar_t *) {} };
-''')
-    (directory / 'taskschd.h').write_text('''#pragma once
+""")
+    (directory / "taskschd.h").write_text("""#pragma once
 using HRESULT = int;
 using VARIANT_BOOL = short;
 constexpr short VARIANT_FALSE = 0;
@@ -32,9 +33,9 @@ struct ITaskFolder {
   IRegisteredTask *task = nullptr;
   HRESULT GetTask(_bstr_t, IRegisteredTask **result) { *result = task; return lookup_result; }
 };
-''')
-    source = directory / 'test.cpp'
-    source.write_text('''#include <cassert>
+""")
+    source = directory / "test.cpp"
+    source.write_text("""#include <cassert>
 #include <initializer_list>
 #include "src/platform/windows/display_restore_task.h"
 int main() {
@@ -69,7 +70,23 @@ int main() {
   folder.lookup_result = 0;
   assert(probe() == restore_task_state_e::unavailable);
 }
-''')
-    binary = directory / 'test'
-    subprocess.run([compiler, '-std=c++20', '-Wall', '-Wextra', '-Werror', '-I', str(directory), '-I', str(root), str(source), '-o', str(binary)], check=True)
+""")
+    binary = directory / "test"
+    subprocess.run(
+        [
+            compiler,
+            "-std=c++20",
+            "-Wall",
+            "-Wextra",
+            "-Werror",
+            "-I",
+            str(directory),
+            "-I",
+            str(root),
+            str(source),
+            "-o",
+            str(binary),
+        ],
+        check=True,
+    )
     subprocess.run([str(binary)], check=True)

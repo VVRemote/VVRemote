@@ -23,7 +23,8 @@ def configure_contract(version, directory):
     """Include the whole production modules, not a copied version calculation."""
     directory = Path(directory)
     probe = directory / "contract.cmake"
-    probe.write_text(r'''
+    probe.write_text(
+        r"""
 cmake_minimum_required(VERSION 3.25)
 set(CMAKE_SOURCE_DIR "${REPO_ROOT}")
 include("${REPO_ROOT}/cmake/prep/build_version.cmake")
@@ -39,13 +40,23 @@ configure_file("${CPACK_WIX_TEMPLATE}" "${OUTPUT_DIR}/product.wxs" @ONLY)
 file(WRITE "${OUTPUT_DIR}/contract.json"
   "{\"full\":\"${PROJECT_VERSION_FULL}\",\"numeric\":\"${PROJECT_VERSION_NUMERIC}\","
   "\"msi\":\"${CPACK_WIX_PRODUCT_VERSION}\",\"upgrade\":\"${CPACK_WIX_UPGRADE_GUID}\"}")
-''', encoding="utf-8")
+""",
+        encoding="utf-8",
+    )
     environment = dict(os.environ)
     environment.pop("BUILD_VERSION", None)
     result = subprocess.run(
-        ["cmake", f"-DREPO_ROOT={ROOT.as_posix()}", f"-DBUILD_VERSION={version}",
-         f"-DOUTPUT_DIR={directory.as_posix()}", "-P", str(probe)],
-        env=environment, capture_output=True, text=True,
+        [
+            "cmake",
+            f"-DREPO_ROOT={ROOT.as_posix()}",
+            f"-DBUILD_VERSION={version}",
+            f"-DOUTPUT_DIR={directory.as_posix()}",
+            "-P",
+            str(probe),
+        ],
+        env=environment,
+        capture_output=True,
+        text=True,
     )
     if result.returncode:
         raise AssertionError(result.stdout + result.stderr)
@@ -196,14 +207,14 @@ class ValidationContractTest(unittest.TestCase):
             tables = {row[0] for row in msi.query("SELECT `Name` FROM `_Tables`")}
             conditions = (
                 [row[0] for row in msi.query("SELECT `Condition` FROM `LaunchCondition`")]
-                if "LaunchCondition" in tables else []
+                if "LaunchCondition" in tables
+                else []
             )
             self.assertEqual([condition for condition in conditions if condition == GUARD], expected_guards)
             if expected_guards:
                 for table in ("InstallUISequence", "InstallExecuteSequence"):
                     sequence = {
-                        name: int(order)
-                        for name, order in msi.query(f"SELECT `Action`, `Sequence` FROM `{table}`")
+                        name: int(order) for name, order in msi.query(f"SELECT `Action`, `Sequence` FROM `{table}`")
                     }
                     self.assertLess(sequence["FindRelatedProducts"], sequence["LaunchConditions"])
                     if table == "InstallExecuteSequence":
@@ -217,8 +228,12 @@ class ValidationContractTest(unittest.TestCase):
                     for ui_level in ("2", "5"):
                         with self.subTest(installed=installed, related=related, ui=ui_level):
                             self.assertEqual(
-                                msi.evaluate(expected_guards[0], Installed=installed,
-                                             WIX_UPGRADE_DETECTED=related, UILevel=ui_level),
+                                msi.evaluate(
+                                    expected_guards[0],
+                                    Installed=installed,
+                                    WIX_UPGRADE_DETECTED=related,
+                                    UILevel=ui_level,
+                                ),
                                 allowed,
                             )
         finally:

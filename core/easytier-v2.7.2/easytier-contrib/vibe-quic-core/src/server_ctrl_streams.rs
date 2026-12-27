@@ -26,9 +26,9 @@ use crate::protocol::{
     NOTICE_CLIENT_TEARDOWN, NOTICE_DESKTOP_IDLE_STATE, NOTICE_PATH_MIGRATED,
     NOTICE_SET_PRIVACY_CURTAIN, NOTICE_UPDATE_MAX_BITRATE, P2pRendezvousRequest, PERM_CLIPBOARD,
     PERM_FILE, PERM_IME, PERM_INPUT, PERM_LAUNCH, PERM_PRESENCE, ReconfigureSessionRequest,
-    ReconfigureSessionResponse, SessionControlNotice, SetRelayPolicyMessage, SetRelayPolicyResponse,
-    StartSessionRequest, StartSessionResponse, read_control_frame_after_head,
-    read_control_frame_raw, write_control_frame,
+    ReconfigureSessionResponse, SessionControlNotice, SetRelayPolicyMessage,
+    SetRelayPolicyResponse, StartSessionRequest, StartSessionResponse,
+    read_control_frame_after_head, read_control_frame_raw, write_control_frame,
 };
 use crate::relay_gate::legacy_hops_indicator;
 use crate::server::{VibeQuicServer, VibeServerState};
@@ -70,8 +70,10 @@ impl VibeQuicServer {
                 (CHANNEL_TOUCH, EXT_FRAME_TOUCH) if (live_mask & PERM_INPUT) != 0 => {
                     let frame = TouchPenContactFrame::decode_bytes(raw)?;
                     if state.wire_observability_enabled.load(Ordering::Relaxed) {
-                        timing.insert(crate::input_timing::key(true, frame.track_id as u8, frame.frame_seq),
-                            state.boot_mono.elapsed().as_micros() as u64);
+                        timing.insert(
+                            crate::input_timing::key(true, frame.track_id as u8, frame.frame_seq),
+                            state.boot_mono.elapsed().as_micros() as u64,
+                        );
                     }
                     let mut q = state.recent_touch.lock().unwrap();
                     if q.len() >= 64 {
@@ -79,9 +81,7 @@ impl VibeQuicServer {
                     }
                     q.push_back(frame);
                 }
-                (CHANNEL_CLIPBOARD, EXT_FRAME_CLIPBOARD)
-                    if (live_mask & PERM_CLIPBOARD) != 0 =>
-                {
+                (CHANNEL_CLIPBOARD, EXT_FRAME_CLIPBOARD) if (live_mask & PERM_CLIPBOARD) != 0 => {
                     let msg = ClipboardMessage::decode(raw).map_err(|e| e.to_string())?;
                     let mut q = state.recent_clipboard.lock().unwrap();
                     if q.len() >= 64 {
@@ -105,18 +105,21 @@ impl VibeQuicServer {
     }
 
     fn bootstrap_reply(
-        state: &VibeServerState, req: GetHostBootstrapRequest, permissions: u32,
+        state: &VibeServerState,
+        req: GetHostBootstrapRequest,
+        permissions: u32,
     ) -> GetHostBootstrapResponse {
         let b = state.bootstrap.read().unwrap();
-        let unmodified = !req.cached_applist_etag.is_empty()
-            && req.cached_applist_etag == b.applist_etag;
+        let unmodified =
+            !req.cached_applist_etag.is_empty() && req.cached_applist_etag == b.applist_etag;
         let [desktop_width, desktop_height, desktop_fps_x100] = *state.desktop_mode.read().unwrap();
         GetHostBootstrapResponse {
             desktop_width,
             desktop_height,
             desktop_fps_x100,
             experiment_capabilities: crate::performance_options::capabilities(
-                state.performance_options.load(Ordering::Acquire)),
+                state.performance_options.load(Ordering::Acquire),
+            ),
             privacy_screen_active: state.privacy_screen_locked.load(Ordering::Acquire),
             server_uuid: b.server_uuid.clone(),
             host_name: b.host_name.clone(),
@@ -124,21 +127,33 @@ impl VibeQuicServer {
             applist_etag: b.applist_etag.clone(),
             applist_unmodified: unmodified,
             capabilities: Some(b.capabilities.clone()),
-            apps: if unmodified { Vec::new() } else { b.apps.clone() },
+            apps: if unmodified {
+                Vec::new()
+            } else {
+                b.apps.clone()
+            },
             granted_permissions: permissions,
         }
     }
 
     pub(crate) async fn serve_status_once(
-        conn: &Connection, state: &VibeServerState, peer: [u8; 32], grant: DeviceGrant,
+        conn: &Connection,
+        state: &VibeServerState,
+        peer: [u8; 32],
+        grant: DeviceGrant,
     ) -> Result<(), String> {
         // Status connections have no input, media, curtain or session-control handlers.
         let (mut tx, mut rx) = conn.accept_bi().await.map_err(|e| e.to_string())?;
         let (kind, raw) = read_control_frame_raw(&mut rx).await?;
-        if kind != FRAME_BOOTSTRAP_REQUEST { return Err("expected status request".into()); }
-        let permissions = state.authorized_ed25519.get(&peer)
-            .map_or(0, |current| current.permissions_mask & grant.permissions_mask);
-        if permissions & PERM_PRESENCE == 0 { return Err("presence not granted".into()); }
+        if kind != FRAME_BOOTSTRAP_REQUEST {
+            return Err("expected status request".into());
+        }
+        let permissions = state.authorized_ed25519.get(&peer).map_or(0, |current| {
+            current.permissions_mask & grant.permissions_mask
+        });
+        if permissions & PERM_PRESENCE == 0 {
+            return Err("presence not granted".into());
+        }
         let req = GetHostBootstrapRequest::decode(raw).map_err(|e| e.to_string())?;
         let response = Self::bootstrap_reply(state, req, permissions);
         write_control_frame(&mut tx, FRAME_BOOTSTRAP_RESPONSE, &response).await?;
@@ -232,27 +247,50 @@ impl VibeQuicServer {
                     write_control_frame(send, FRAME_BOOTSTRAP_RESPONSE, &resp).await?;
                 }
                 crate::protocol::FRAME_DISPLAY_SCALE_REQUEST => {
-                    let req = crate::display_scale::ScaleRequest::decode(raw).map_err(|e| e.to_string())?;
+                    let req = crate::display_scale::ScaleRequest::decode(raw)
+                        .map_err(|e| e.to_string())?;
                     let answer = crate::display_scale::submit(&state, conn, req).await;
-                    write_control_frame(send, crate::protocol::FRAME_DISPLAY_SCALE_RESPONSE, &answer).await?;
+                    write_control_frame(
+                        send,
+                        crate::protocol::FRAME_DISPLAY_SCALE_RESPONSE,
+                        &answer,
+                    )
+                    .await?;
                 }
                 crate::protocol::FRAME_EXPERIMENT_REQUEST => {
-                    let request = crate::experiment_control::Change::decode(raw).map_err(|e| e.to_string())?;
+                    let request = crate::experiment_control::Change::decode(raw)
+                        .map_err(|e| e.to_string())?;
                     let answer = crate::experiment_control::submit(&state, conn, request).await;
-                    write_control_frame(send, crate::protocol::FRAME_EXPERIMENT_RESPONSE, &answer).await?;
+                    write_control_frame(send, crate::protocol::FRAME_EXPERIMENT_RESPONSE, &answer)
+                        .await?;
                 }
                 FRAME_START_SESSION_REQUEST => {
                     let req = StartSessionRequest::decode(raw).map_err(|e| e.to_string())?;
                     // App 0 is the NV sidecar. Only a real launch may start desktop capture.
                     let launch_video = req.app_id != 0;
-                    let prepare_p2p = launch_video && req.client_media_catalog.as_ref().is_some_and(|cat|
-                        cat.extensions.iter().any(|ext| ext.namespace_uri == crate::nat_rendezvous::warm::URI
-                            && ext.version == 1 && !ext.critical && ext.payload.is_empty()));
-                    let duplex_debug = req.client_media_catalog.as_ref().is_some_and(|catalog|
-                        catalog.extensions.iter().any(|e| e.namespace_uri == crate::network_debug::URI && e.version == 1));
-                    let requested_size = (req.width,req.height);
+                    let prepare_p2p = launch_video
+                        && req.client_media_catalog.as_ref().is_some_and(|cat| {
+                            cat.extensions.iter().any(|ext| {
+                                ext.namespace_uri == crate::nat_rendezvous::warm::URI
+                                    && ext.version == 1
+                                    && !ext.critical
+                                    && ext.payload.is_empty()
+                            })
+                        });
+                    let duplex_debug = req.client_media_catalog.as_ref().is_some_and(|catalog| {
+                        catalog
+                            .extensions
+                            .iter()
+                            .any(|e| e.namespace_uri == crate::network_debug::URI && e.version == 1)
+                    });
+                    let requested_size = (req.width, req.height);
                     let offer = crate::experiment_control::Offer::from_request(&req);
-                    let display_controls = state.bootstrap.read().unwrap().capabilities.virtual_display_capable;
+                    let display_controls = state
+                        .bootstrap
+                        .read()
+                        .unwrap()
+                        .capabilities
+                        .virtual_display_capable;
                     let base_display_mode = if !display_controls {
                         0
                     } else if req.virtual_display_as_secondary {
@@ -264,18 +302,15 @@ impl VibeQuicServer {
                     } else {
                         0
                     } | (u32::from(req.stretch_to_fit) << 8);
-                    let privacy_ext = req
-                        .client_media_catalog
-                        .as_ref()
-                        .and_then(|cat| {
-                            cat.extensions
-                                .iter()
-                                .find(|e| {
-                                    e.namespace_uri == crate::protocol::PRIVACY_OPTIONS_EXT_URI
-                                        && e.version == 1
-                                })
-                                .and_then(|e| e.payload.first().copied())
-                        });
+                    let privacy_ext = req.client_media_catalog.as_ref().and_then(|cat| {
+                        cat.extensions
+                            .iter()
+                            .find(|e| {
+                                e.namespace_uri == crate::protocol::PRIVACY_OPTIONS_EXT_URI
+                                    && e.version == 1
+                            })
+                            .and_then(|e| e.payload.first().copied())
+                    });
                     let base_audio_mode = req
                         .client_media_catalog
                         .as_ref()
@@ -294,7 +329,8 @@ impl VibeQuicServer {
                     let local_cursor = req.prefer_local_cursor_channel;
                     let resp = {
                         let active = state.active_connection.read().unwrap();
-                        let Some(client) = active.as_ref()
+                        let Some(client) = active
+                            .as_ref()
                             .filter(|c| c.conn.stable_id() == conn.stable_id())
                         else {
                             return Err("superseded connection".into());
@@ -306,7 +342,9 @@ impl VibeQuicServer {
                                 error_message: "launch permission required".into(),
                                 ..Default::default()
                             }
-                        } else if !display_controls && privacy_ext.is_some_and(|flags| flags & 3 != 0) {
+                        } else if !display_controls
+                            && privacy_ext.is_some_and(|flags| flags & 3 != 0)
+                        {
                             // Never start an unprotected stream on a host without a curtain.
                             StartSessionResponse {
                                 error_message: crate::protocol::PRIVACY_UNAVAILABLE.into(),
@@ -314,7 +352,12 @@ impl VibeQuicServer {
                             }
                         } else {
                             client.media_session_id.store(0, Ordering::Release);
-                            Self::process_start_session(&state, conn, DeviceGrant { permissions_mask }, req)
+                            Self::process_start_session(
+                                &state,
+                                conn,
+                                DeviceGrant { permissions_mask },
+                                req,
+                            )
                         }
                     };
                     // The peer may act on a successful response immediately. Publish
@@ -326,8 +369,11 @@ impl VibeQuicServer {
                             && conn.close_reason().is_none()
                             && client.permissions(&state) & PERM_LAUNCH != 0
                         {
-                            *state.last_client_ed25519_hex.write().unwrap() = Some(hex_encode(&client.pubkey));
-                            state.last_disconnect_was_graceful.store(false, Ordering::Release);
+                            *state.last_client_ed25519_hex.write().unwrap() =
+                                Some(hex_encode(&client.pubkey));
+                            state
+                                .last_disconnect_was_graceful
+                                .store(false, Ordering::Release);
                             if let Some(pbits) = privacy_ext {
                                 let pscreen = (pbits & 0x02) != 0;
                                 let pcurtain = pscreen || (pbits & 0x01) != 0;
@@ -342,50 +388,87 @@ impl VibeQuicServer {
                                 client.curtain_enabled.store(true, Ordering::Release);
                                 state.push_privacy_curtain_event(1);
                             }
-                            client.base_display_mode.store(base_display_mode, Ordering::Release);
-                            let eff_display_mode = if state.privacy_screen_locked.load(Ordering::Acquire) {
-                                (base_display_mode & crate::protocol::DISPLAY_MODE_STRETCH_BIT)
-                                    | 2
-                                    | crate::protocol::DISPLAY_MODE_PRIVACY_SCREEN_BIT
-                            } else {
-                                base_display_mode
-                            };
-                            client.display_mode.store(eff_display_mode, Ordering::Release);
-                            client.base_audio_mode.store(base_audio_mode, Ordering::Release);
-                            let eff_audio_mode = if state.privacy_screen_locked.load(Ordering::Acquire) {
-                                crate::protocol::AUDIO_OUTPUT_CONTROLLER
-                            } else {
-                                base_audio_mode
-                            };
+                            client
+                                .base_display_mode
+                                .store(base_display_mode, Ordering::Release);
+                            let eff_display_mode =
+                                if state.privacy_screen_locked.load(Ordering::Acquire) {
+                                    (base_display_mode & crate::protocol::DISPLAY_MODE_STRETCH_BIT)
+                                        | 2
+                                        | crate::protocol::DISPLAY_MODE_PRIVACY_SCREEN_BIT
+                                } else {
+                                    base_display_mode
+                                };
+                            client
+                                .display_mode
+                                .store(eff_display_mode, Ordering::Release);
+                            client
+                                .base_audio_mode
+                                .store(base_audio_mode, Ordering::Release);
+                            let eff_audio_mode =
+                                if state.privacy_screen_locked.load(Ordering::Acquire) {
+                                    crate::protocol::AUDIO_OUTPUT_CONTROLLER
+                                } else {
+                                    base_audio_mode
+                                };
                             client.audio_mode.store(eff_audio_mode, Ordering::Release);
-                            state.last_effective_audio_mode.store(eff_audio_mode, Ordering::Release);
+                            state
+                                .last_effective_audio_mode
+                                .store(eff_audio_mode, Ordering::Release);
                             client.local_cursor.store(local_cursor, Ordering::Release);
-                            let plan = crate::performance_options::plan(resp.performance_flags,
-                                resp.negotiated_codec, requested_size.0, requested_size.1);
+                            let plan = crate::performance_options::plan(
+                                resp.performance_flags,
+                                resp.negotiated_codec,
+                                requested_size.0,
+                                requested_size.1,
+                            );
                             client.performance_plan.store(
-                                crate::performance_options::with_capabilities(plan, resp.experiment_capabilities),
+                                crate::performance_options::with_capabilities(
+                                    plan,
+                                    resp.experiment_capabilities,
+                                ),
                                 Ordering::Release,
                             );
                             client.experiments.begin(offer, &resp);
-                            client.patches.start(if resp.desktop_patches { resp.session_id } else { 0 });
-                            client.media_session_id.store(resp.session_id, Ordering::Release);
+                            client.patches.start(if resp.desktop_patches {
+                                resp.session_id
+                            } else {
+                                0
+                            });
+                            client
+                                .media_session_id
+                                .store(resp.session_id, Ordering::Release);
                             state.host_pump.notify();
                             state.note_device_access(client.pubkey);
-                            crate::network_debug::HostDebug::begin(&state, conn, resp.session_id,
-                                duplex_debug, resp.wire_observability_active);
+                            crate::network_debug::HostDebug::begin(
+                                &state,
+                                conn,
+                                resp.session_id,
+                                duplex_debug,
+                                resp.wire_observability_active,
+                            );
                         } else {
                             return Err("session superseded or permission revoked".into());
                         }
                     }
                     // Never hold the owner lock across QUIC writes. A failed
                     // response retires only this launch, never a newer owner.
-                    if let Err(error) = write_control_frame(send, FRAME_START_SESSION_RESPONSE, &resp).await {
-                        if launch_video && resp.accepted
+                    if let Err(error) =
+                        write_control_frame(send, FRAME_START_SESSION_RESPONSE, &resp).await
+                    {
+                        if launch_video
+                            && resp.accepted
                             && let Some(client) = state.streaming_client()
                             && client.conn.stable_id() == conn.stable_id()
-                            && client.media_session_id.compare_exchange(
-                                resp.session_id, 0, Ordering::AcqRel, Ordering::Acquire,
-                            ).is_ok()
+                            && client
+                                .media_session_id
+                                .compare_exchange(
+                                    resp.session_id,
+                                    0,
+                                    Ordering::AcqRel,
+                                    Ordering::Acquire,
+                                )
+                                .is_ok()
                         {
                             conn.close(VarInt::from_u32(0), b"session response unavailable");
                         }
@@ -397,7 +480,8 @@ impl VibeQuicServer {
                 }
                 FRAME_RECONFIGURE_SESSION_REQUEST => {
                     let req = ReconfigureSessionRequest::decode(raw).map_err(|e| e.to_string())?;
-                    let resp = if state.streaming_client()
+                    let resp = if state
+                        .streaming_client()
                         .is_some_and(|c| c.conn.stable_id() == conn.stable_id())
                     {
                         Self::process_reconfigure_session(&state, req)
@@ -413,10 +497,15 @@ impl VibeQuicServer {
                 crate::protocol::FRAME_CURSOR_MODE => {
                     use crate::protocol::{CursorRenderMode, FRAME_CURSOR_MODE_RESPONSE};
                     let req = CursorRenderMode::decode(raw).map_err(|e| e.to_string())?;
-                    let applied = state.streaming_client()
+                    let applied = state
+                        .streaming_client()
                         .filter(|c| c.conn.stable_id() == conn.stable_id())
-                        .map(|c| c.local_cursor.store(req.local, Ordering::Release)).is_some();
-                    let reply = CursorRenderMode { local: req.local, applied };
+                        .map(|c| c.local_cursor.store(req.local, Ordering::Release))
+                        .is_some();
+                    let reply = CursorRenderMode {
+                        local: req.local,
+                        applied,
+                    };
                     write_control_frame(send, FRAME_CURSOR_MODE_RESPONSE, &reply).await?;
                 }
                 crate::protocol::FRAME_PRIVACY_SCREEN_MODE => {
@@ -425,7 +514,12 @@ impl VibeQuicServer {
                         PrivacyScreenMode,
                     };
                     let req = PrivacyScreenMode::decode(raw).map_err(|e| e.to_string())?;
-                    let supported = state.bootstrap.read().unwrap().capabilities.virtual_display_capable;
+                    let supported = state
+                        .bootstrap
+                        .read()
+                        .unwrap()
+                        .capabilities
+                        .virtual_display_capable;
                     let applied = if let Some(client) = state
                         .streaming_client()
                         .filter(|c| supported && c.conn.stable_id() == conn.stable_id())
@@ -451,7 +545,9 @@ impl VibeQuicServer {
                                 .min(crate::protocol::AUDIO_OUTPUT_BOTH)
                         };
                         client.audio_mode.store(eff_audio, Ordering::Release);
-                        state.last_effective_audio_mode.store(eff_audio, Ordering::Release);
+                        state
+                            .last_effective_audio_mode
+                            .store(eff_audio, Ordering::Release);
                         let curtain_on = req.enabled || req.restore_curtain;
                         client.curtain_enabled.store(curtain_on, Ordering::Release);
                         state.push_privacy_curtain_event(u8::from(curtain_on));
@@ -484,7 +580,9 @@ impl VibeQuicServer {
                         } else {
                             client.base_audio_mode.store(req.mode, Ordering::Release);
                             client.audio_mode.store(req.mode, Ordering::Release);
-                            state.last_effective_audio_mode.store(req.mode, Ordering::Release);
+                            state
+                                .last_effective_audio_mode
+                                .store(req.mode, Ordering::Release);
                             (true, req.mode)
                         }
                     } else {
@@ -500,9 +598,17 @@ impl VibeQuicServer {
                 FRAME_SET_OBSERVABILITY_CONFIG => {
                     let cfg = SetObservabilityConfig::decode(raw).map_err(|e| e.to_string())?;
                     let interval = cfg.sample_interval_frames.max(1);
-                    if !crate::network_debug::set_if_current(&state, Some(conn.stable_id()), None,
-                            cfg.enable_wire_timestamps, interval) {
-                        let off = SetObservabilityResponse { wire_timestamps_active: false, effective_sample_interval_frames: 0 };
+                    if !crate::network_debug::set_if_current(
+                        &state,
+                        Some(conn.stable_id()),
+                        None,
+                        cfg.enable_wire_timestamps,
+                        interval,
+                    ) {
+                        let off = SetObservabilityResponse {
+                            wire_timestamps_active: false,
+                            effective_sample_interval_frames: 0,
+                        };
                         write_control_frame(send, FRAME_SET_OBSERVABILITY_RESPONSE, &off).await?;
                         continue;
                     }
@@ -513,12 +619,15 @@ impl VibeQuicServer {
                     write_control_frame(send, FRAME_SET_OBSERVABILITY_RESPONSE, &resp).await?;
                 }
                 FRAME_INPUT_KEY_SYNC if (live_mask & PERM_INPUT) != 0 => {
-                    let mut sync_msg = KeyStateSyncMessage::decode(raw).map_err(|e| e.to_string())?;
+                    let mut sync_msg =
+                        KeyStateSyncMessage::decode(raw).map_err(|e| e.to_string())?;
                     sync_msg.pressed_vk_codes = sync_msg
                         .pressed_vk_codes
                         .into_iter()
                         .filter_map(|vk| {
-                            let norm = crate::dgram_input::InputEdgeEvent::normalize_vk_code((vk & 0xFFFF) as u16);
+                            let norm = crate::dgram_input::InputEdgeEvent::normalize_vk_code(
+                                (vk & 0xFFFF) as u16,
+                            );
                             (norm != 0).then_some(u32::from(norm))
                         })
                         .collect();
@@ -533,13 +642,16 @@ impl VibeQuicServer {
                     // A status query or a stale handle must not authorize another controller's media.
                     {
                         let owners = state.active_connection.read().unwrap();
-                        let Some(_) = owners.as_ref().filter(|owner|
+                        let Some(_) = owners.as_ref().filter(|owner| {
                             owner.conn.stable_id() == conn.stable_id()
-                            && owner.media_session_id.load(Ordering::Acquire) != 0
-                            && owner.permissions(&state) & PERM_LAUNCH != 0)
-                        else { return Err("no active video session".into()); };
+                                && owner.media_session_id.load(Ordering::Acquire) != 0
+                                && owner.permissions(&state) & PERM_LAUNCH != 0
+                        }) else {
+                            return Err("no active video session".into());
+                        };
                         state.relay_breaker.set_relay_policy(
-                            pol.allow_single_session_relay && !state.hybrid_socket.mesh_requires_direct(),
+                            pol.allow_single_session_relay
+                                && !state.hybrid_socket.mesh_requires_direct(),
                             pol.relay_max_bitrate_kbps,
                         );
                     }
@@ -636,13 +748,21 @@ impl VibeQuicServer {
                                 .first()
                                 .copied()
                                 .map_or(notice.ltr_slot_id != 0, |b| b != 0);
-                            if requested && !state.bootstrap.read().unwrap().capabilities.virtual_display_capable {
+                            if requested
+                                && !state
+                                    .bootstrap
+                                    .read()
+                                    .unwrap()
+                                    .capabilities
+                                    .virtual_display_capable
+                            {
                                 continue;
                             }
                             // Hold the owner lock through publication so a late enable
                             // cannot land after that session's teardown dismissal.
                             let active = state.active_connection.read().unwrap();
-                            if let Some(client) = active.as_ref()
+                            if let Some(client) = active
+                                .as_ref()
                                 .filter(|c| c.conn.stable_id() == conn.stable_id())
                             {
                                 if state.privacy_screen_locked.load(Ordering::Acquire) && !requested

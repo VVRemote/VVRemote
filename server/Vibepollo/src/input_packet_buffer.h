@@ -55,7 +55,7 @@ namespace input {
       }
     }
 
-    inline_packet_bytes_t(inline_packet_bytes_t &&o) noexcept :
+    inline_packet_bytes_t(inline_packet_bytes_t &&o) noexcept:
         size_(o.size_),
         inline_buf_(o.inline_buf_),
         heap_buf_(std::move(o.heap_buf_)) {
@@ -88,18 +88,37 @@ namespace input {
       return *this;
     }
 
-    [[nodiscard]] bool empty() const noexcept { return size_ == 0; }
-    [[nodiscard]] std::size_t size() const noexcept { return size_; }
-    [[nodiscard]] uint8_t *data() noexcept { return size_ <= kInlineCap ? inline_buf_.data() : heap_buf_.data(); }
-    [[nodiscard]] const uint8_t *data() const noexcept { return size_ <= kInlineCap ? inline_buf_.data() : heap_buf_.data(); }
-    [[nodiscard]] const uint8_t *begin() const noexcept { return data(); }
-    [[nodiscard]] const uint8_t *end() const noexcept { return data() + size_; }
+    [[nodiscard]] bool empty() const noexcept {
+      return size_ == 0;
+    }
+
+    [[nodiscard]] std::size_t size() const noexcept {
+      return size_;
+    }
+
+    [[nodiscard]] uint8_t *data() noexcept {
+      return size_ <= kInlineCap ? inline_buf_.data() : heap_buf_.data();
+    }
+
+    [[nodiscard]] const uint8_t *data() const noexcept {
+      return size_ <= kInlineCap ? inline_buf_.data() : heap_buf_.data();
+    }
+
+    [[nodiscard]] const uint8_t *begin() const noexcept {
+      return data();
+    }
+
+    [[nodiscard]] const uint8_t *end() const noexcept {
+      return data() + size_;
+    }
 
   private:
     void assign_range(const uint8_t *ptr, std::size_t n) {
       size_ = n;
       if (n <= kInlineCap) {
-        if (n > 0) std::copy_n(ptr, n, inline_buf_.data());
+        if (n > 0) {
+          std::copy_n(ptr, n, inline_buf_.data());
+        }
       } else {
         heap_buf_.assign(ptr, ptr + n);
       }
@@ -178,11 +197,17 @@ namespace input {
         if (b < 0x80U) {
           clean[clean_len++] = static_cast<char>(b);
         } else if (b >= 0xC2U && b <= 0xDFU) {
-          carry_[0] = b; carry_len_ = 1; carry_need_ = 2;
+          carry_[0] = b;
+          carry_len_ = 1;
+          carry_need_ = 2;
         } else if (b >= 0xE0U && b <= 0xEFU) {
-          carry_[0] = b; carry_len_ = 1; carry_need_ = 3;
+          carry_[0] = b;
+          carry_len_ = 1;
+          carry_need_ = 3;
         } else if (b >= 0xF0U && b <= 0xF4U) {
-          carry_[0] = b; carry_len_ = 1; carry_need_ = 4;
+          carry_[0] = b;
+          carry_len_ = 1;
+          carry_need_ = 4;
         }
       }
 

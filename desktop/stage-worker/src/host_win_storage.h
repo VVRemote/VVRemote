@@ -5,50 +5,65 @@
 #pragma once
 
 #if defined(_WIN32)
-#include "src/platform/windows/host_state_files.h"
-#include <shlobj.h>
+  #include "src/platform/windows/host_state_files.h"
+
+  #include <shlobj.h>
 
 namespace vibe::host_storage {
 
   inline Path machine_directory() {
     wchar_t path[MAX_PATH] {};
-    if (FAILED(SHGetFolderPathW(nullptr, CSIDL_COMMON_APPDATA, nullptr, SHGFP_TYPE_CURRENT, path)))
+    if (FAILED(SHGetFolderPathW(nullptr, CSIDL_COMMON_APPDATA, nullptr, SHGFP_TYPE_CURRENT, path))) {
       throw std::runtime_error("Cannot locate host data");
+    }
     return Path(path) / L"VVRemote";
   }
 
-  inline bool prepare_directory(const Path &dir, const std::wstring &sid, bool service = false,
-                                bool *secured_parent = nullptr) {
-    if (dir.empty() || !dir.is_absolute() || dir == dir.root_path()) return false;
+  inline bool prepare_directory(const Path &dir, const std::wstring &sid, bool service = false, bool *secured_parent = nullptr) {
+    if (dir.empty() || !dir.is_absolute() || dir == dir.root_path()) {
+      return false;
+    }
     const Permissions folder(sid, true), file(sid);
     auto attrs = folder.attributes();
-    if (!CreateDirectoryW(dir.c_str(), &attrs) && GetLastError() != ERROR_ALREADY_EXISTS) return false;
+    if (!CreateDirectoryW(dir.c_str(), &attrs) && GetLastError() != ERROR_ALREADY_EXISTS) {
+      return false;
+    }
 
     // Pin the directory against renames, reject junctions, and use a
     // MAXIMUM_ALLOWED handle so SetSecurityInfo does not propagate to unrelated
     // existing files (e.g. previously received downloads).
-    Handle parent(CreateFileW(dir.c_str(), MAXIMUM_ALLOWED, FILE_SHARE_READ | FILE_SHARE_WRITE,
-                              nullptr, OPEN_EXISTING, FILE_FLAG_BACKUP_SEMANTICS |
-                              FILE_FLAG_OPEN_REPARSE_POINT, nullptr));
-    if (!parent || !ordinary_object(parent.value, true)) return false;
+    Handle parent(CreateFileW(dir.c_str(), MAXIMUM_ALLOWED, FILE_SHARE_READ | FILE_SHARE_WRITE, nullptr, OPEN_EXISTING, FILE_FLAG_BACKUP_SEMANTICS | FILE_FLAG_OPEN_REPARSE_POINT, nullptr));
+    if (!parent || !ordinary_object(parent.value, true)) {
+      return false;
+    }
     BYTE system_sid[SECURITY_MAX_SID_SIZE] {};
     DWORD cb = sizeof(system_sid);
-    if (service && !CreateWellKnownSid(WinLocalSystemSid, nullptr, system_sid, &cb)) return false;
+    if (service && !CreateWellKnownSid(WinLocalSystemSid, nullptr, system_sid, &cb)) {
+      return false;
+    }
     PSID owner = service ? system_sid : nullptr;
-    if (!folder.protect(parent.value, owner)) return false;
-    if (secured_parent) *secured_parent = true;
+    if (!folder.protect(parent.value, owner)) {
+      return false;
+    }
+    if (secured_parent) {
+      *secured_parent = true;
+    }
     bool secured = true;
     for (auto name : {L"host_identity.pkcs8", L"host_daemon_state.json"}) {
       // Old releases protected each file separately and used a predictable
       // .tmp. Inheritance alone cannot repair these on upgrade.
       for (auto suffix : {L"", L".tmp", L".new"}) {
-        if (!protect_existing_file(dir / (std::wstring(name) + suffix), file, owner)) secured = false;
+        if (!protect_existing_file(dir / (std::wstring(name) + suffix), file, owner)) {
+          secured = false;
+        }
       }
     }
     // The display broker shares the parent, and needs the active user to
     // retain access when a session is handed over.
     for (auto name : {L"physical_display_topology.bin", L"privacy_display_state.bin"}) {
-      if (!protect_existing_file(dir / name, file, owner)) secured = false;
+      if (!protect_existing_file(dir / name, file, owner)) {
+        secured = false;
+      }
     }
     return secured;
   }
@@ -62,9 +77,13 @@ namespace vibe::host_storage {
   }
 
   inline bool present(const Path &path) {
-    if (GetFileAttributesW(path.c_str()) != INVALID_FILE_ATTRIBUTES) return true;
+    if (GetFileAttributesW(path.c_str()) != INVALID_FILE_ATTRIBUTES) {
+      return true;
+    }
     const DWORD error = GetLastError();
-    if (error == ERROR_FILE_NOT_FOUND || error == ERROR_PATH_NOT_FOUND) return false;
+    if (error == ERROR_FILE_NOT_FOUND || error == ERROR_PATH_NOT_FOUND) {
+      return false;
+    }
     throw std::runtime_error("Cannot check host data");
   }
 
@@ -72,16 +91,25 @@ namespace vibe::host_storage {
     // Never scan other users' profiles or take a pairing list from a different
     // identity. An interrupted copy may finish only with the identical key.
     const auto key = shared / L"host_identity.pkcs8", state = shared / L"host_daemon_state.json";
-    if (profile.empty() || shared == profile || present(state)) return;
+    if (profile.empty() || shared == profile || present(state)) {
+      return;
+    }
     const auto old_key = profile / key.filename(), old_state = profile / state.filename();
-    if (!present(old_key)) return;
-    if (!prepare_directory(profile, user_sid())) throw std::runtime_error("Cannot protect old host data");
+    if (!present(old_key)) {
+      return;
+    }
+    if (!prepare_directory(profile, user_sid())) {
+      throw std::runtime_error("Cannot protect old host data");
+    }
     const auto source_key = read_file(old_key), saved_key = read_file(key);
-    if (!source_key || (saved_key && *saved_key != *source_key)) return;
+    if (!source_key || (saved_key && *saved_key != *source_key)) {
+      return;
+    }
     const auto source_state = read_file(old_state);
     if ((!saved_key && !write_atomic(key, *source_key, false)) ||
-        (source_state && !write_atomic(state, *source_state, false)))
+        (source_state && !write_atomic(state, *source_state, false))) {
       throw std::runtime_error("Cannot import old host data");
+    }
   }
 
   inline Path private_directory(const Path &dir, bool custom = false) {
@@ -89,10 +117,13 @@ namespace vibe::host_storage {
     // An override names a dedicated store. Never apply a host ACL to a
     // nonempty, unrelated parent such as the user's entire temporary folder.
     if (custom && present(absolute) && !std::filesystem::is_empty(absolute) &&
-        !present(absolute / L"host_identity.pkcs8") && !present(absolute / L"host_daemon_state.json"))
+        !present(absolute / L"host_identity.pkcs8") && !present(absolute / L"host_daemon_state.json")) {
       throw std::runtime_error("Host override is not a dedicated directory");
+    }
     std::filesystem::create_directories(absolute.parent_path());
-    if (!prepare_directory(absolute, user_sid())) throw std::runtime_error("Cannot protect host directory");
+    if (!prepare_directory(absolute, user_sid())) {
+      throw std::runtime_error("Cannot protect host directory");
+    }
     return absolute;
   }
 
@@ -102,18 +133,23 @@ namespace vibe::host_storage {
     }
     if (self_test) {
       const auto test_dir = std::filesystem::temp_directory_path() /
-        (L"vv-host-test-" + std::to_wstring(GetCurrentProcessId()) + L"-" + std::to_wstring(GetTickCount64()));
-      if (present(test_dir)) throw std::runtime_error("Host test directory already exists");
+                            (L"vv-host-test-" + std::to_wstring(GetCurrentProcessId()) + L"-" + std::to_wstring(GetTickCount64()));
+      if (present(test_dir)) {
+        throw std::runtime_error("Host test directory already exists");
+      }
       auto dir = private_directory(test_dir);
-      if (_wputenv_s(L"VIBE_HOST_CONFIG_DIR", dir.c_str()) != 0)
+      if (_wputenv_s(L"VIBE_HOST_CONFIG_DIR", dir.c_str()) != 0) {
         throw std::runtime_error("Cannot isolate host test directory");
+      }
       return dir;
     }
     const auto shared = machine_directory();
     const auto sid = user_sid();
     bool secured_parent = false;
     if (prepare_directory(shared, sid, false, &secured_parent)) {
-      if (sid != L"S-1-5-18") migrate_profile(shared, profile);
+      if (sid != L"S-1-5-18") {
+        migrate_profile(shared, profile);
+      }
       return shared;
     }
     // A standalone, non-elevated installation may have no access to the
@@ -123,9 +159,13 @@ namespace vibe::host_storage {
       if (scm) {
         const auto svc = OpenServiceW(scm, L"VVRemoteHostService", SERVICE_QUERY_STATUS);
         const bool standalone = !svc && GetLastError() == ERROR_SERVICE_DOES_NOT_EXIST;
-        if (svc) CloseServiceHandle(svc);
+        if (svc) {
+          CloseServiceHandle(svc);
+        }
         CloseServiceHandle(scm);
-        if (standalone) return private_directory(profile);
+        if (standalone) {
+          return private_directory(profile);
+        }
       }
     }
     throw std::runtime_error("Cannot protect machine host directory");

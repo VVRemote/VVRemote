@@ -5,12 +5,12 @@
  */
 #pragma once
 
+#include "host_screen_capture.h"
+
 #include <cstdint>
 #include <memory>
 #include <string>
 #include <vector>
-
-#include "host_screen_capture.h"
 
 namespace vibe::host_daemon {
 
@@ -45,13 +45,21 @@ namespace vibe::host_daemon {
       uint32_t codecs = 0;
       uint32_t transforms = 0;
     };
+
     [[nodiscard]] static HardwareSupport probe_support();
-    [[nodiscard]] static uint32_t probe_hardware_codecs() { return probe_support().codecs; }
+
+    [[nodiscard]] static uint32_t probe_hardware_codecs() {
+      return probe_support().codecs;
+    }
+
     void update_bitrate_kbps(uint32_t bitrate_kbps) noexcept;
     [[nodiscard]] uint32_t bitrate_recommendation() const noexcept;
     void request_idr() noexcept;
     [[nodiscard]] bool refresh_due() const noexcept;
-    void swap(HostVideoEncoder &other) noexcept { impl_.swap(other.impl_); }
+
+    void swap(HostVideoEncoder &other) noexcept {
+      impl_.swap(other.impl_);
+    }
 
     bool encode_bgra_frame(const CapturedDesktopFrame &src, EncodedAccessUnit &out_au);
 

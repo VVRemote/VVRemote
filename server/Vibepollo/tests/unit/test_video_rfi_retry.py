@@ -4,6 +4,7 @@ This is a CPU control-flow regression, not a live stream or GPU test. Source
 extraction keeps the session fallback and loop decisions under test verbatim;
 assertions inspect encoded output and capture waits, not source text.
 """
+
 import argparse
 from pathlib import Path
 import subprocess
@@ -12,33 +13,37 @@ import tempfile
 
 def block(text, marker):
     start = text.index(marker)
-    opening = text.index('{', start)
+    opening = text.index("{", start)
     depth, end = 1, opening + 1
     while depth:
-        depth += (text[end] == '{') - (text[end] == '}')
+        depth += (text[end] == "{") - (text[end] == "}")
         end += 1
     return text[start:end]
 
 
 def fixture(root):
-    video = (root / 'src/video.cpp').read_text()
-    header = (root / 'src/video.h').read_text()
-    interface = next(line.strip() for line in header.splitlines()
-                     if 'virtual ' in line and 'invalidate_ref_frames(' in line)
-    request_start = video.index('      bool requested_idr_frame = std::exchange(retry_idr, false);')
-    requests = video[request_start:video.index(
-        '      std::optional<std::chrono::steady_clock::time_point> frame_timestamp;', request_start)]
-    wait_start = video.index('if (!requested_idr_frame || images->peek()) {', request_start)
-    wait_gate = video[wait_start:video.index('{', wait_start) + 1]
-    repeat = block(video[wait_start:], 'if (!converted.encode) {')
-    sessions = ''
-    for backend in ('nvenc', 'amf'):
-        session = block(video, f'  class {backend}_encode_session_t:')
-        invalidation_start = session.index('invalidate_ref_frames(int64_t')
-        method_start = session.rfind('\n', 0, invalidation_start) + 1
-        method = block(session, session[method_start:invalidation_start] + 'invalidate_ref_frames(')
-        request = block(session, 'void request_idr_frame() override {')
-        sessions += f'''
+    video = (root / "src/video.cpp").read_text()
+    header = (root / "src/video.h").read_text()
+    interface = next(
+        line.strip() for line in header.splitlines() if "virtual " in line and "invalidate_ref_frames(" in line
+    )
+    request_start = video.index("      bool requested_idr_frame = std::exchange(retry_idr, false);")
+    requests = video[
+        request_start : video.index(
+            "      std::optional<std::chrono::steady_clock::time_point> frame_timestamp;", request_start
+        )
+    ]
+    wait_start = video.index("if (!requested_idr_frame || images->peek()) {", request_start)
+    wait_gate = video[wait_start : video.index("{", wait_start) + 1]
+    repeat = block(video[wait_start:], "if (!converted.encode) {")
+    sessions = ""
+    for backend in ("nvenc", "amf"):
+        session = block(video, f"  class {backend}_encode_session_t:")
+        invalidation_start = session.index("invalidate_ref_frames(int64_t")
+        method_start = session.rfind("\n", 0, invalidation_start) + 1
+        method = block(session, session[method_start:invalidation_start] + "invalidate_ref_frames(")
+        request = block(session, "void request_idr_frame() override {")
+        sessions += f"""
 struct {backend}_session : Interface {{
   Device *device;
   bool force_idr = false;
@@ -46,8 +51,9 @@ struct {backend}_session : Interface {{
   {method}
   {request}
 }};
-'''
-    return r'''
+"""
+    return (
+        r"""
 #include "src/video_policy.h"
 #include <cstdint>
 #include <deque>
@@ -75,7 +81,11 @@ struct Device { Driver *nvenc; Driver *amf; };
 struct Interface {
   virtual ~Interface() = default;
   virtual void request_idr_frame() = 0;
-''' + interface + '\n};\n' + sessions + r'''
+"""
+        + interface
+        + "\n};\n"
+        + sessions
+        + r"""
 struct Events {
   unsigned pending;
   bool peek() const { return pending != 0; }
@@ -113,11 +123,17 @@ Result run(std::deque<bool> answers, bool explicit_idr, unsigned repeats) {
   bool retry_idr = false;
   // The converted output is already cached. Only capture/driver edges are fake.
   for (unsigned iteration = 0; iteration < repeats + 2; ++iteration) {
-''' + requests + '\n' + wait_gate + r'''
+"""
+        + requests
+        + "\n"
+        + wait_gate
+        + r"""
       if (images->pop(100)) {
         struct Converted { bool repeats_previous; std::optional<std::chrono::steady_clock::time_point> frame_timestamp, host_processing_timestamp; };
         const auto converted = policy::resolve_converted_input(Converted{true, {}, {}}, {}, {});
-''' + repeat + r'''
+"""
+        + repeat
+        + r"""
       }
     }
     check(loop_stats.repeated_inputs == repeats, "drain every queued duplicate");
@@ -156,22 +172,36 @@ int main() {
     return 1;
   }
 }
-'''
+"""
+    )
 
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument('--compiler', default='c++')
-    parser.add_argument('--repo-root', type=Path, default=Path(__file__).resolve().parents[2])
+    parser.add_argument("--compiler", default="c++")
+    parser.add_argument("--repo-root", type=Path, default=Path(__file__).resolve().parents[2])
     args = parser.parse_args()
-    with tempfile.TemporaryDirectory(prefix='video-rfi-retry-') as directory:
-        source = Path(directory) / 'fixture.cpp'
-        binary = Path(directory) / 'fixture'
+    with tempfile.TemporaryDirectory(prefix="video-rfi-retry-") as directory:
+        source = Path(directory) / "fixture.cpp"
+        binary = Path(directory) / "fixture"
         source.write_text(fixture(args.repo_root))
-        subprocess.run([args.compiler, '-std=c++20', '-Wall', '-Wextra', '-Werror',
-                        '-I', str(args.repo_root), str(source), '-o', str(binary)], check=True)
+        subprocess.run(
+            [
+                args.compiler,
+                "-std=c++20",
+                "-Wall",
+                "-Wextra",
+                "-Werror",
+                "-I",
+                str(args.repo_root),
+                str(source),
+                "-o",
+                str(binary),
+            ],
+            check=True,
+        )
         subprocess.run([str(binary)], check=True)
 
 
-if __name__ == '__main__':
+if __name__ == "__main__":
     main()

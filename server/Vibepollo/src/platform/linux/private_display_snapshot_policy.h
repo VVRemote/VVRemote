@@ -107,8 +107,9 @@ namespace platf::linux_private_display::snapshot_policy {
   Json physical_outputs(Json configuration) {
     auto &outputs = configuration["outputs"];
     outputs.erase(std::remove_if(outputs.begin(), outputs.end(), [](const auto &output) {
-      return mode_policy::managed_connector_name(output.value("name", std::string {}));
-    }), outputs.end());
+                    return mode_policy::managed_connector_name(output.value("name", std::string {}));
+                  }),
+                  outputs.end());
     return configuration;
   }
 
@@ -116,7 +117,9 @@ namespace platf::linux_private_display::snapshot_policy {
   Json baseline(Json configuration) {
     configuration = physical_outputs(std::move(configuration));
     for (auto &output : configuration["outputs"]) {
-      if (!output.value("connected", false)) output["enabled"] = false;
+      if (!output.value("connected", false)) {
+        output["enabled"] = false;
+      }
     }
     return configuration;
   }
@@ -173,7 +176,11 @@ namespace platf::linux_private_display::snapshot_policy {
     return true;
   }
 
-  enum class startup_action_e { ready, recover, failed };
+  enum class startup_action_e {
+    ready,
+    recover,
+    failed
+  };
 
   /** Durable owned intent outlives hotplug; only unowned idle state may refresh. */
   template<typename Json, typename PersistIdle>
@@ -221,8 +228,8 @@ namespace platf::linux_private_display::snapshot_policy {
   template<typename Json>
   bool restore_needed(const std::optional<Json> &snapshot, const Json &current, const std::set<std::string> &managed_names, const bool reserved) {
     return snapshot.has_value() || reserved || std::ranges::any_of(current["outputs"], [&](const auto &output) {
-      return output.value("connected", false) && managed_names.contains(output.value("name", std::string {}));
-    });
+             return output.value("connected", false) && managed_names.contains(output.value("name", std::string {}));
+           });
   }
 
   /** Missing/unusable snapshots may use live enabled monitors, never guess disabled intent. */

@@ -20,8 +20,8 @@
 #include "src/platform/windows/ipc/misc_utils.h"
 #include "src/platform/windows/misc.h"
 #include "src/platform/windows/playnite_ipc.h"
-#include "src/platform/windows/playnite_protocol.h"
 #include "src/platform/windows/playnite_plugin_migration.h"
+#include "src/platform/windows/playnite_protocol.h"
 #include "src/platform/windows/playnite_sync.h"
 #include "src/process.h"
 #include "src/utility.h"
@@ -46,8 +46,8 @@
 #include <thread>
 #include <unordered_map>
 #include <unordered_set>
-#include <utility>
 #include <UserEnv.h>
+#include <utility>
 #include <vector>
 #include <Windows.h>
 #include <winrt/base.h>
@@ -1008,8 +1008,10 @@ namespace platf::playnite {
       stats.changed = changed;
       stats.matched = matched;
       return stats;
+      // clang-format off
     } catch (const std::exception &e) {
       BOOST_LOG(error) << "Playnite sync failed for '" << config::stream.file_apps << "': " << e.what();
+      // clang-format on
       SyncStats stats;
       stats.error = e.what();
       return stats;
@@ -1290,18 +1292,32 @@ namespace platf::playnite {
   // Do not enumerate profiles or infer that another portable installation is ours.
   static std::optional<std::filesystem::path> alternate_connector_dir(const std::filesystem::path &destination) {
     std::wstring exe;
-    if (!query_assoc_for_playnite(exe)) return std::nullopt;
+    if (!query_assoc_for_playnite(exe)) {
+      return std::nullopt;
+    }
     HANDLE token = nullptr;
     if (platf::dxgi::is_running_as_system()) {
       token = acquire_preferred_user_token_for_playnite();
-      if (!token) return std::nullopt;
+      if (!token) {
+        return std::nullopt;
+      }
     }
-    auto close_token = util::fail_guard([&]() { if (token) CloseHandle(token); });
+    auto close_token = util::fail_guard([&]() {
+      if (token) {
+        CloseHandle(token);
+      }
+    });
     const auto install = std::filesystem::path(exe).parent_path();
-    if (!has_per_user_playnite_install(token, install)) return std::nullopt;
+    if (!has_per_user_playnite_install(token, install)) {
+      return std::nullopt;
+    }
     PWSTR roaming = nullptr;
-    if (FAILED(SHGetKnownFolderPath(FOLDERID_RoamingAppData, 0, token, &roaming)) || !roaming) return std::nullopt;
-    auto free_roaming = util::fail_guard([&]() { CoTaskMemFree(roaming); });
+    if (FAILED(SHGetKnownFolderPath(FOLDERID_RoamingAppData, 0, token, &roaming)) || !roaming) {
+      return std::nullopt;
+    }
+    auto free_roaming = util::fail_guard([&]() {
+      CoTaskMemFree(roaming);
+    });
     const auto profile_extension = std::filesystem::path(roaming) / L"Playnite" / L"Extensions" / L"SunshinePlaynite";
     const auto install_extension = install / L"Extensions" / L"SunshinePlaynite";
     return migration::alternate_root(destination, profile_extension, install_extension);
@@ -1775,7 +1791,8 @@ namespace platf::playnite {
             std::filesystem::path(gptr->exe).wstring(),
             std::filesystem::path(install_dir).wstring(),
             dst.wstring(),
-            &diag)) {
+            &diag
+          )) {
         out_path = dst.generic_string();
         BOOST_LOG(debug) << "Playnite icon: id='" << playnite_id << "' name='" << gptr->name
                          << "' installDir='" << install_dir
@@ -1857,6 +1874,7 @@ namespace platf::playnite {
       const wchar_t *name;
       std::vector<DWORD> pids;
     } ctx {exeName, {}};
+
     std::vector<winrt::handle> processes;
 
     // Build a set of target PIDs by name
@@ -2055,7 +2073,9 @@ namespace platf::playnite {
       const bool manage_migration = alternate && migration::needs_migration(alternate_exists, pending_migration);
       // Record the obligation before installing the new version. A failed or
       // interrupted retirement must remain visible to the normal update path.
-      if (manage_migration && !migration::begin_migration(destDir, error_out)) return false;
+      if (manage_migration && !migration::begin_migration(destDir, error_out)) {
+        return false;
+      }
       std::wstring playniteExe;
       if (restart && !resolve_playnite_launch_exe(playniteExe)) {
         error_out = "Could not resolve the Playnite executable before installation.";
@@ -2151,10 +2171,14 @@ namespace platf::playnite {
       }
       if (deployed && manage_migration) {
         deployed = migration::disable_duplicate(destDir, *alternate, error_out);
-        if (deployed) deployed = migration::complete_migration(destDir, error_out);
+        if (deployed) {
+          deployed = migration::complete_migration(destDir, error_out);
+        }
       }
       if (!deployed) {
-        if (error_out.empty()) error_out = "Failed to deploy and verify plugin files in " + destDir.string();
+        if (error_out.empty()) {
+          error_out = "Failed to deploy and verify plugin files in " + destDir.string();
+        }
       } else {
         BOOST_LOG(info) << "Playnite installer: deployed plugin to " << destDir.string();
       }

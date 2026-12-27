@@ -3,18 +3,21 @@ import { invokeDesktopCommand, type WorkbenchBootstrapPayload } from '@/lib/taur
 import { DEFAULT_STREAM_PRESET, type DeviceSetting, type WorkbenchStore, type StreamPresetState } from './workbenchTypes';
 
 let writes = Promise.resolve();
-export function pendingPreferences() { return writes; }
+export function pendingPreferences() {
+  return writes;
+}
 
 type Profiles = Pick<WorkbenchStore, 'streamPreset' | 'devicePresets' | 'deviceOverrides'>;
 type Changes = Partial<Pick<StreamPresetState, DeviceSetting>>;
 type Edit = { hostKey: string | null; changes: Changes; follow: DeviceSetting[] };
-const profileFields = Object.keys(DEFAULT_STREAM_PRESET).filter((field): field is DeviceSetting =>
-  field !== 'downloadDir' && field !== 'virtualScale' && field !== 'physicalScale');
+const profileFields = Object.keys(DEFAULT_STREAM_PRESET).filter((field): field is DeviceSetting => field !== 'downloadDir' && field !== 'virtualScale' && field !== 'physicalScale');
 
 function effective(defaults: StreamPresetState, saved: Partial<StreamPresetState>, pinned: DeviceSetting[]) {
   const result = {
-    ...defaults, experimentRequests: -1,
-    virtualScale: saved.virtualScale ?? 0, physicalScale: saved.physicalScale ?? 0,
+    ...defaults,
+    experimentRequests: -1,
+    virtualScale: saved.virtualScale ?? 0,
+    physicalScale: saved.physicalScale ?? 0,
   };
   for (const field of pinned) {
     if (saved[field] !== undefined) Object.assign(result, { [field]: saved[field] });
@@ -26,8 +29,7 @@ function applyEdit(state: Profiles, { hostKey, changes, follow }: Edit): Profile
   const { streamPreset, devicePresets, deviceOverrides } = state;
   if (!hostKey) {
     const defaults = { ...streamPreset, ...changes };
-    const devices = Object.fromEntries(Object.entries(devicePresets).map(([key, device]) =>
-      [key, effective(defaults, device, deviceOverrides[key] ?? [])]));
+    const devices = Object.fromEntries(Object.entries(devicePresets).map(([key, device]) => [key, effective(defaults, device, deviceOverrides[key] ?? [])]));
     return { streamPreset: defaults, devicePresets: devices, deviceOverrides };
   }
   const pinned = new Set(deviceOverrides[hostKey]);
@@ -36,16 +38,13 @@ function applyEdit(state: Profiles, { hostKey, changes, follow }: Edit): Profile
   const fields = [...pinned];
   const device = effective(streamPreset, { ...devicePresets[hostKey], ...changes }, fields);
   return {
-    streamPreset, devicePresets: { ...devicePresets, [hostKey]: device },
+    streamPreset,
+    devicePresets: { ...devicePresets, [hostKey]: device },
     deviceOverrides: { ...deviceOverrides, [hostKey]: fields },
   };
 }
 
-export function restoreProfiles(
-  data: WorkbenchBootstrapPayload,
-  current: WorkbenchStore,
-  downloadDir: string,
-) {
+export function restoreProfiles(data: WorkbenchBootstrapPayload, current: WorkbenchStore, downloadDir: string) {
   const streamPreset = { ...current.streamPreset, ...data.controller_profiles?.defaults, downloadDir };
   if (streamPreset.experimentRequests < 0) streamPreset.experimentRequests = 0;
   const devicePresets: Record<string, StreamPresetState> = {};
@@ -57,22 +56,19 @@ export function restoreProfiles(
     const key = pc.ed25519_pubkey_hex.toLowerCase();
     const device = saved[key] ?? {};
     const fields = saved[key] && overrides?.[key];
-    deviceOverrides[key] = profileFields.filter((field) => fields
-      ? fields.includes(field)
-      : device[field] !== undefined && device[field] !== (field === 'experimentRequests' ? -1 : streamPreset[field]));
+    deviceOverrides[key] = profileFields.filter((field) => (fields ? fields.includes(field) : device[field] !== undefined && device[field] !== (field === 'experimentRequests' ? -1 : streamPreset[field])));
     devicePresets[key] = effective(streamPreset, device, deviceOverrides[key]);
   }
   const selected = current.deviceSubView.mode === 'settings' ? current.settingsTarget : null;
-  const target = selected && devicePresets[selected]
-    ? data.fleet.find((pc) => pc.paired && !pc.is_self_host && pc.ed25519_pubkey_hex.toLowerCase() === selected)
-    : undefined;
+  const target = selected && devicePresets[selected] ? data.fleet.find((pc) => pc.paired && !pc.is_self_host && pc.ed25519_pubkey_hex.toLowerCase() === selected) : undefined;
   const deviceCapabilities = data.controller_profiles?.capabilities ?? {};
   return {
-    streamPreset, devicePresets, deviceOverrides, deviceCapabilities,
+    streamPreset,
+    devicePresets,
+    deviceOverrides,
+    deviceCapabilities,
     settingsTarget: target ? selected : null,
-    deviceSubView: current.deviceSubView.mode !== 'settings' ? current.deviceSubView
-      : target ? { mode: 'settings' as const, deviceId: target.device_id }
-      : { mode: 'none' as const, deviceId: null },
+    deviceSubView: current.deviceSubView.mode !== 'settings' ? current.deviceSubView : target ? { mode: 'settings' as const, deviceId: target.device_id } : { mode: 'none' as const, deviceId: null },
   };
 }
 
@@ -89,7 +85,7 @@ export const createProfileActions: StateCreator<WorkbenchStore, [], [], ProfileA
     if (!pending.length) confirmed = before;
     pending.push(edit);
     set({ ...applyEdit(before, edit), ...(pending.length === 1 && { settingsError: null }) });
-    const settings = { ...changes, ...Object.fromEntries(follow.map(field => [field, null])) };
+    const settings = { ...changes, ...Object.fromEntries(follow.map((field) => [field, null])) };
     writes = writes.then(async () => {
       try {
         await invokeDesktopCommand('save_controller_settings', { hostKey, settings });
@@ -98,8 +94,7 @@ export const createProfileActions: StateCreator<WorkbenchStore, [], [], ProfileA
         // Reapply later edits over the last successful save. A failed default
         // change must roll back every device that was following that field.
         const next = pending.slice(1).reduce(applyEdit, confirmed);
-        set({ ...next, streamPreset: { ...next.streamPreset, downloadDir: get().streamPreset.downloadDir },
-          settingsError: String(error) });
+        set({ ...next, streamPreset: { ...next.streamPreset, downloadDir: get().streamPreset.downloadDir }, settingsError: String(error) });
       } finally {
         pending.shift();
       }
@@ -113,8 +108,7 @@ export const createProfileActions: StateCreator<WorkbenchStore, [], [], ProfileA
         get().setActiveSection('settings');
         return;
       }
-      const pc = get().fleet.find((entry) =>
-        entry.paired && !entry.is_self_host && entry.ed25519_pubkey_hex.toLowerCase() === host);
+      const pc = get().fleet.find((entry) => entry.paired && !entry.is_self_host && entry.ed25519_pubkey_hex.toLowerCase() === host);
       if (!pc || !get().devicePresets[host]) return;
       set({ activeSection: 'controller', settingsTarget: host, deviceSubView: { mode: 'settings', deviceId: pc.device_id } });
     },

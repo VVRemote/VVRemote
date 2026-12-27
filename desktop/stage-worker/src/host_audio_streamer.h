@@ -59,9 +59,7 @@ namespace vibe::host_daemon {
     }
     if (active_media_session_id != 0U) {
       if (privacy_screen_locked) {
-        return stream_audio_enabled
-          ? HostAudioRoutingTarget::ActiveControllerOnly
-          : HostAudioRoutingTarget::HoldHostMuteOnly;
+        return stream_audio_enabled ? HostAudioRoutingTarget::ActiveControllerOnly : HostAudioRoutingTarget::HoldHostMuteOnly;
       }
       if (!stream_audio_enabled || active_audio_output_mode == 1) {
         return HostAudioRoutingTarget::ActiveHostOnly;

@@ -3,6 +3,7 @@
  * @brief Cross-platform implementation of `HostOsBridge`.
  */
 #include "host_os_bridge.h"
+
 #include "clipboard_platform.h"
 
 #include <algorithm>
@@ -11,15 +12,16 @@
 #include <fstream>
 
 #if defined(_WIN32)
-  #include <winsock2.h>
-  #include <ws2tcpip.h>
-  #include <windows.h>
-  #include <iphlpapi.h>
   #include "host_lan_selection.h"
-  #include <shellapi.h>
   #include "host_win_session.h"
   #include "src/platform/windows/win32_input_builder.h"
   #include "src/platform/windows/winlogon_broker_client.h"
+
+  #include <iphlpapi.h>
+  #include <shellapi.h>
+  #include <windows.h>
+  #include <winsock2.h>
+  #include <ws2tcpip.h>
 #else
   #include <arpa/inet.h>
   #include <ifaddrs.h>
@@ -29,14 +31,16 @@
   #include <sys/socket.h>
   #include <unistd.h>
   #if defined(VIBE_HAS_X11)
-    #include <X11/Xlib.h>
-    #include <X11/keysym.h>
     #include <X11/extensions/XTest.h>
+    #include <X11/keysym.h>
+    #include <X11/Xlib.h>
   #endif
 #endif
 
 #if defined(VIBE_HAS_X11)
-void initialize_host_x11() { XInitThreads(); }
+void initialize_host_x11() {
+  XInitThreads();
+}
 #endif
 
 namespace vibe::host_daemon {
@@ -46,67 +50,122 @@ namespace vibe::host_daemon {
 #if !defined(_WIN32) && defined(VIBE_HAS_X11)
     KeySym vk_to_x11_keysym(uint16_t modcode) noexcept {
       const auto vk = uint8_t(modcode);
-      if (vk >= 'A' && vk <= 'Z') return static_cast<KeySym>(XK_a + (vk - 'A'));
-      if (vk >= '0' && vk <= '9') return static_cast<KeySym>(XK_0 + (vk - '0'));
-      if (vk >= 0x70 && vk <= 0x7B) return static_cast<KeySym>(XK_F1 + (vk - 0x70));
-      if (vk >= 0x60 && vk <= 0x69) return static_cast<KeySym>(XK_KP_0 + (vk - 0x60));
+      if (vk >= 'A' && vk <= 'Z') {
+        return static_cast<KeySym>(XK_a + (vk - 'A'));
+      }
+      if (vk >= '0' && vk <= '9') {
+        return static_cast<KeySym>(XK_0 + (vk - '0'));
+      }
+      if (vk >= 0x70 && vk <= 0x7B) {
+        return static_cast<KeySym>(XK_F1 + (vk - 0x70));
+      }
+      if (vk >= 0x60 && vk <= 0x69) {
+        return static_cast<KeySym>(XK_KP_0 + (vk - 0x60));
+      }
       switch (vk) {
-        case 0x08: return XK_BackSpace;
-        case 0x09: return XK_Tab;
-        case 0x0D: return modcode & 0x100 ? XK_KP_Enter : XK_Return;
-        case 0x13: return XK_Pause;
-        case 0x14: return XK_Caps_Lock;
+        case 0x08:
+          return XK_BackSpace;
+        case 0x09:
+          return XK_Tab;
+        case 0x0D:
+          return modcode & 0x100 ? XK_KP_Enter : XK_Return;
+        case 0x13:
+          return XK_Pause;
+        case 0x14:
+          return XK_Caps_Lock;
         case 0x10:
-        case 0xA0: return XK_Shift_L;
-        case 0xA1: return XK_Shift_R;
+        case 0xA0:
+          return XK_Shift_L;
+        case 0xA1:
+          return XK_Shift_R;
         case 0x11:
-        case 0xA2: return XK_Control_L;
-        case 0xA3: return XK_Control_R;
+        case 0xA2:
+          return XK_Control_L;
+        case 0xA3:
+          return XK_Control_R;
         case 0x12:
-        case 0xA4: return XK_Alt_L;
-        case 0xA5: return XK_Alt_R;
-        case 0x1B: return XK_Escape;
-        case 0x20: return XK_space;
-        case 0x21: return XK_Page_Up;
-        case 0x22: return XK_Page_Down;
-        case 0x23: return XK_End;
-        case 0x24: return XK_Home;
-        case 0x25: return XK_Left;
-        case 0x26: return XK_Up;
-        case 0x27: return XK_Right;
-        case 0x28: return XK_Down;
-        case 0x2C: return XK_Print;
-        case 0x2D: return XK_Insert;
-        case 0x2E: return XK_Delete;
-        case 0x5B: return XK_Super_L;
-        case 0x5C: return XK_Super_R;
-        case 0x5D: return XK_Menu;
-        case 0x6A: return XK_KP_Multiply;
-        case 0x6B: return XK_KP_Add;
-        case 0x6D: return XK_KP_Subtract;
-        case 0x6E: return XK_KP_Decimal;
-        case 0x6F: return XK_KP_Divide;
-        case 0x90: return XK_Num_Lock;
-        case 0x91: return XK_Scroll_Lock;
-        case 0xBA: return XK_semicolon;
-        case 0xBB: return XK_equal;
-        case 0xBC: return XK_comma;
-        case 0xBD: return XK_minus;
-        case 0xBE: return XK_period;
-        case 0xBF: return XK_slash;
-        case 0xC0: return XK_grave;
-        case 0xDB: return XK_bracketleft;
-        case 0xDC: return XK_backslash;
-        case 0xDD: return XK_bracketright;
-        case 0xDE: return XK_apostrophe;
-        default: return NoSymbol;
+        case 0xA4:
+          return XK_Alt_L;
+        case 0xA5:
+          return XK_Alt_R;
+        case 0x1B:
+          return XK_Escape;
+        case 0x20:
+          return XK_space;
+        case 0x21:
+          return XK_Page_Up;
+        case 0x22:
+          return XK_Page_Down;
+        case 0x23:
+          return XK_End;
+        case 0x24:
+          return XK_Home;
+        case 0x25:
+          return XK_Left;
+        case 0x26:
+          return XK_Up;
+        case 0x27:
+          return XK_Right;
+        case 0x28:
+          return XK_Down;
+        case 0x2C:
+          return XK_Print;
+        case 0x2D:
+          return XK_Insert;
+        case 0x2E:
+          return XK_Delete;
+        case 0x5B:
+          return XK_Super_L;
+        case 0x5C:
+          return XK_Super_R;
+        case 0x5D:
+          return XK_Menu;
+        case 0x6A:
+          return XK_KP_Multiply;
+        case 0x6B:
+          return XK_KP_Add;
+        case 0x6D:
+          return XK_KP_Subtract;
+        case 0x6E:
+          return XK_KP_Decimal;
+        case 0x6F:
+          return XK_KP_Divide;
+        case 0x90:
+          return XK_Num_Lock;
+        case 0x91:
+          return XK_Scroll_Lock;
+        case 0xBA:
+          return XK_semicolon;
+        case 0xBB:
+          return XK_equal;
+        case 0xBC:
+          return XK_comma;
+        case 0xBD:
+          return XK_minus;
+        case 0xBE:
+          return XK_period;
+        case 0xBF:
+          return XK_slash;
+        case 0xC0:
+          return XK_grave;
+        case 0xDB:
+          return XK_bracketleft;
+        case 0xDC:
+          return XK_backslash;
+        case 0xDD:
+          return XK_bracketright;
+        case 0xDE:
+          return XK_apostrophe;
+        default:
+          return NoSymbol;
       }
     }
 #endif
 
   }  // namespace
 
-  HostOsBridge::HostOsBridge() : download_dir_(default_downloads_dir()) {
+  HostOsBridge::HostOsBridge():
+      download_dir_(default_downloads_dir()) {
 #if !defined(__APPLE__)
     // On macOS the receiver creates the target at first transfer. Touching
     // Downloads here would trigger a Files and Folders prompt on startup.
@@ -184,16 +243,34 @@ namespace vibe::host_daemon {
 
 #if !defined(_WIN32)
     int score_candidate_lan_ipv4(uint8_t a, uint8_t b, uint8_t c, uint8_t d) noexcept {
-      if (a == 0U || a == 127U || a >= 224U || d == 255U) return 0;
-      if (a == 169U && b == 254U) return 0;
+      if (a == 0U || a == 127U || a >= 224U || d == 255U) {
+        return 0;
+      }
+      if (a == 169U && b == 254U) {
+        return 0;
+      }
       // Reject Clash/Mihomo/Sing-box Fake-IP TUN (`198.18.0.0/15`), EasyTier (`10.144/16`, `10.126/16`), and CGNAT (`100.64/10`).
-      if (a == 198U && (b == 18U || b == 19U)) return 0;
-      if (a == 10U && (b == 144U || b == 126U)) return 0;
-      if (a == 100U && b >= 64U && b <= 127U) return 0;
-      if (a == 192U && b == 168U) return c == 56U ? 55 : 100;
-      if (a == 172U && b == 20U && c == 10U) return 98;
-      if (a == 10U) return 90;
-      if (a == 172U && b >= 16U && b <= 31U) return (b >= 17U && b <= 19U) ? 50 : 75;
+      if (a == 198U && (b == 18U || b == 19U)) {
+        return 0;
+      }
+      if (a == 10U && (b == 144U || b == 126U)) {
+        return 0;
+      }
+      if (a == 100U && b >= 64U && b <= 127U) {
+        return 0;
+      }
+      if (a == 192U && b == 168U) {
+        return c == 56U ? 55 : 100;
+      }
+      if (a == 172U && b == 20U && c == 10U) {
+        return 98;
+      }
+      if (a == 10U) {
+        return 90;
+      }
+      if (a == 172U && b >= 16U && b <= 31U) {
+        return (b >= 17U && b <= 19U) ? 50 : 75;
+      }
       return 60;
     }
 #endif
@@ -205,41 +282,56 @@ namespace vibe::host_daemon {
     // Use connected adapters and their actual local routes. Guessed gateway
     // addresses can lead to a host-only switch, even with a wired LAN.
     MIB_UNICASTIPADDRESS_TABLE *addresses = nullptr;
-    if (GetUnicastIpAddressTable(AF_INET, &addresses) != NO_ERROR) return "127.0.0.1";
+    if (GetUnicastIpAddressTable(AF_INET, &addresses) != NO_ERROR) {
+      return "127.0.0.1";
+    }
     MIB_IPFORWARD_TABLE2 *routes = nullptr;
-    if (GetIpForwardTable2(AF_INET, &routes) != NO_ERROR) routes = nullptr;
+    if (GetIpForwardTable2(AF_INET, &routes) != NO_ERROR) {
+      routes = nullptr;
+    }
     lan::Selection selection;
     for (ULONG i = 0; i < addresses->NumEntries; ++i) {
       const auto &addr = addresses->Table[i];
       const auto ip = ntohl(addr.Address.Ipv4.sin_addr.s_addr);
-      if (!lan::eligible(ip) || addr.SkipAsSource || addr.DadState != IpDadStatePreferred) continue;
+      if (!lan::eligible(ip) || addr.SkipAsSource || addr.DadState != IpDadStatePreferred) {
+        continue;
+      }
       MIB_IF_ROW2 link {};
       link.InterfaceLuid = addr.InterfaceLuid;
       if (GetIfEntry2(&link) != NO_ERROR || link.OperStatus != IfOperStatusUp ||
           link.MediaConnectState == MediaConnectStateDisconnected ||
-          link.Type == IF_TYPE_SOFTWARE_LOOPBACK || link.Type == IF_TYPE_TUNNEL) continue;
+          link.Type == IF_TYPE_SOFTWARE_LOOPBACK || link.Type == IF_TYPE_TUNNEL) {
+        continue;
+      }
       MIB_IPINTERFACE_ROW iface {};
       iface.Family = AF_INET;
       iface.InterfaceLuid = addr.InterfaceLuid;
-      if (GetIpInterfaceEntry(&iface) != NO_ERROR || !iface.Connected) continue;
-      lan::Candidate candidate{ip, link.InterfaceAndOperStatusFlags.HardwareInterface != 0,
-                               iface.Metric, addr.OnLinkPrefixLength};
+      if (GetIpInterfaceEntry(&iface) != NO_ERROR || !iface.Connected) {
+        continue;
+      }
+      lan::Candidate candidate {ip, link.InterfaceAndOperStatusFlags.HardwareInterface != 0, iface.Metric, addr.OnLinkPrefixLength};
       if (routes && !iface.DisableDefaultRoutes) {
         for (ULONG j = 0; j < routes->NumEntries; ++j) {
           const auto &route = routes->Table[j];
           if (route.InterfaceLuid.Value != addr.InterfaceLuid.Value ||
-              route.DestinationPrefix.PrefixLength || route.Loopback || !route.ValidLifetime) continue;
+              route.DestinationPrefix.PrefixLength || route.Loopback || !route.ValidLifetime) {
+            continue;
+          }
           candidate.consider_gateway(ntohl(route.NextHop.Ipv4.sin_addr.s_addr), route.Metric);
         }
       }
       selection.consider(candidate);
     }
-    if (routes) FreeMibTable(routes);
+    if (routes) {
+      FreeMibTable(routes);
+    }
     FreeMibTable(addresses);
     IN_ADDR chosen {};
     chosen.s_addr = htonl(selection.address());
     char text[INET_ADDRSTRLEN] {};
-    if (chosen.s_addr && InetNtopA(AF_INET, &chosen, text, sizeof(text))) return text;
+    if (chosen.s_addr && InetNtopA(AF_INET, &chosen, text, sizeof(text))) {
+      return text;
+    }
     return "127.0.0.1";
 #else
     std::string best_ip = "127.0.0.1";
@@ -252,7 +344,9 @@ namespace vibe::host_daemon {
       const auto c = static_cast<uint8_t>((host_u32 >> 8U) & 0xFFU);
       const auto d = static_cast<uint8_t>(host_u32 & 0xFFU);
       const int base = score_candidate_lan_ipv4(a, b, c, d);
-      if (base <= 0) return;
+      if (base <= 0) {
+        return;
+      }
       const int total = base + bonus;
       if (total > best_score) {
         char ip_buf[INET_ADDRSTRLEN] = {};
@@ -266,8 +360,12 @@ namespace vibe::host_daemon {
     ifaddrs *ifa_list = nullptr;
     if (::getifaddrs(&ifa_list) == 0 && ifa_list != nullptr) {
       for (const ifaddrs *ifa = ifa_list; ifa != nullptr; ifa = ifa->ifa_next) {
-        if (ifa->ifa_addr == nullptr || ifa->ifa_addr->sa_family != AF_INET) continue;
-        if ((ifa->ifa_flags & IFF_UP) == 0 || (ifa->ifa_flags & IFF_LOOPBACK) != 0) continue;
+        if (ifa->ifa_addr == nullptr || ifa->ifa_addr->sa_family != AF_INET) {
+          continue;
+        }
+        if ((ifa->ifa_flags & IFF_UP) == 0 || (ifa->ifa_flags & IFF_LOOPBACK) != 0) {
+          continue;
+        }
         const std::string ifname = ifa->ifa_name != nullptr ? ifa->ifa_name : "";
         if (ifname == "bridge0" || ifname.rfind("tun", 0) == 0 || ifname.rfind("utun", 0) == 0 ||
             ifname.rfind("docker", 0) == 0 || ifname.rfind("br-", 0) == 0 ||
@@ -283,7 +381,9 @@ namespace vibe::host_daemon {
     }
     for (const char *probe_dst : {"192.168.43.1", "172.20.10.1", "192.168.1.1", "10.0.0.1", "223.5.5.5"}) {
       const int s = ::socket(AF_INET, SOCK_DGRAM, 0);
-      if (s < 0) continue;
+      if (s < 0) {
+        continue;
+      }
       sockaddr_in dst {};
       dst.sin_family = AF_INET;
       dst.sin_port = htons(53);
@@ -350,12 +450,18 @@ namespace vibe::host_daemon {
     };
     sinks.on_touch_frame = [this](const vibe::quic::TouchFramePacket &frame) {
       std::lock_guard<std::mutex> lock(touch_mutex_);
-      if (is_input_paused() || frame.info.track_id != 0) return;
-      touch_.update(frame.contacts, [this](const auto &slots) { return emit_touch(slots); });
+      if (is_input_paused() || frame.info.track_id != 0) {
+        return;
+      }
+      touch_.update(frame.contacts, [this](const auto &slots) {
+        return emit_touch(slots);
+      });
     };
     sinks.on_gamepad = [this](const VibeCServerGamepadEvent &event) {
       std::lock_guard<std::mutex> guard(touch_mutex_);
-      if (!is_input_paused()) gamepads_.submit(event);
+      if (!is_input_paused()) {
+        gamepads_.submit(event);
+      }
     };
     sinks.on_cancel_all_pointers = [this]() {
       clear_held_inputs();
@@ -371,15 +477,21 @@ namespace vibe::host_daemon {
 
   void HostOsBridge::set_stream_viewport(const StreamViewport &viewport) noexcept {
     std::lock_guard<std::mutex> lock(touch_mutex_);
-    if (viewport_ == viewport) return;
-    touch_.cancel_all([this](const auto &slots) { return emit_touch(slots); });
+    if (viewport_ == viewport) {
+      return;
+    }
+    touch_.cancel_all([this](const auto &slots) {
+      return emit_touch(slots);
+    });
     std::lock_guard<std::mutex> viewport_lock(viewport_mutex_);
     viewport_ = viewport;
   }
 
   void HostOsBridge::cancel_touch() noexcept {
     std::lock_guard<std::mutex> lock(touch_mutex_);
-    touch_.cancel_all([this](const auto &slots) { return emit_touch(slots); });
+    touch_.cancel_all([this](const auto &slots) {
+      return emit_touch(slots);
+    });
   }
 
   void HostOsBridge::set_input_paused(bool paused) noexcept {
@@ -387,8 +499,14 @@ namespace vibe::host_daemon {
       clear_held_inputs();
     }
     std::lock_guard<std::mutex> lock(touch_mutex_);
-    if (paused) gamepads_.clear();
-    if (paused) touch_.cancel_all([this](const auto &slots) { return emit_touch(slots); });
+    if (paused) {
+      gamepads_.clear();
+    }
+    if (paused) {
+      touch_.cancel_all([this](const auto &slots) {
+        return emit_touch(slots);
+      });
+    }
 #if defined(__APPLE__)
     mac_input_.pause(paused);
 #endif
@@ -404,7 +522,9 @@ namespace vibe::host_daemon {
       UINT32 count = 0;
       for (std::size_t i = 0; i < contacts.size(); ++i) {
         const auto &s = contacts[i];
-        if (!s.phase) continue;
+        if (!s.phase) {
+          continue;
+        }
         const LONG px = viewport_.pixel_x(s.x);
         const LONG py = viewport_.pixel_y(s.y);
         auto &p = points[count];
@@ -414,10 +534,12 @@ namespace vibe::host_daemon {
         p.pointerInfo.ptPixelLocation.y = py;
         if (s.phase == VSP_TOUCH_PHASE_UP || s.phase == VSP_TOUCH_PHASE_CANCEL) {
           p.pointerInfo.pointerFlags = POINTER_FLAG_UP;
-          if (s.phase == VSP_TOUCH_PHASE_CANCEL) p.pointerInfo.pointerFlags |= POINTER_FLAG_CANCELED;
+          if (s.phase == VSP_TOUCH_PHASE_CANCEL) {
+            p.pointerInfo.pointerFlags |= POINTER_FLAG_CANCELED;
+          }
         } else {
           p.pointerInfo.pointerFlags = POINTER_FLAG_INRANGE | POINTER_FLAG_INCONTACT |
-              (s.phase == VSP_TOUCH_PHASE_DOWN ? POINTER_FLAG_DOWN : POINTER_FLAG_UPDATE);
+                                       (s.phase == VSP_TOUCH_PHASE_DOWN ? POINTER_FLAG_DOWN : POINTER_FLAG_UPDATE);
           p.touchMask = TOUCH_MASK_PRESSURE | TOUCH_MASK_CONTACTAREA;
           p.rcContact = RECT {px - 2, py - 2, px + 2, py + 2};
           p.pressure = static_cast<UINT32>(s.pressure > 0 ? std::lround(s.pressure * 1024.f) : 512);
@@ -426,7 +548,9 @@ namespace vibe::host_daemon {
         synth_points[count].touchInfo = p;
         ++count;
       }
-      if (count == 0) return true;
+      if (count == 0) {
+        return true;
+      }
 
       bool secure_desk = false;
       const bool needs_broker =
@@ -439,19 +563,27 @@ namespace vibe::host_daemon {
         }
         return platf::winlogon_broker::dispatch_pointer_uipi_safe(synth_points.data(), count);
       } else if (ready) {
-        if (InjectTouchInput(count, points.data())) return true;
+        if (InjectTouchInput(count, points.data())) {
+          return true;
+        }
         if (GetLastError() == ERROR_NOT_READY) {
           Sleep(1);
-          if (InjectTouchInput(count, points.data())) return true;
+          if (InjectTouchInput(count, points.data())) {
+            return true;
+          }
         }
       }
     }
 #endif
     // Single-contact mouse fallback when native touch injection is unavailable.
     const auto &primary = contacts.front();
-    if (!primary.phase) return true;
+    if (!primary.phase) {
+      return true;
+    }
     inject_absolute_mouse(std::lround(primary.x * 65535.f), std::lround(primary.y * 65535.f));
-    if (primary.phase == VSP_TOUCH_PHASE_DOWN) inject_mouse_button(1, false);
+    if (primary.phase == VSP_TOUCH_PHASE_DOWN) {
+      inject_mouse_button(1, false);
+    }
     if (primary.phase == VSP_TOUCH_PHASE_UP || primary.phase == VSP_TOUCH_PHASE_CANCEL) {
       inject_mouse_button(1, true);
     }
@@ -459,7 +591,9 @@ namespace vibe::host_daemon {
   }
 
   void HostOsBridge::inject_relative_mouse(int32_t dx, int32_t dy) noexcept {
-    if (is_input_paused() || (dx == 0 && dy == 0)) return;
+    if (is_input_paused() || (dx == 0 && dy == 0)) {
+      return;
+    }
 #if defined(_WIN32)
     INPUT inp {};
     inp.type = INPUT_MOUSE;
@@ -482,14 +616,18 @@ namespace vibe::host_daemon {
   }
 
   void HostOsBridge::inject_absolute_mouse(int32_t norm_x_65535, int32_t norm_y_65535) noexcept {
-    if (is_input_paused()) return;
+    if (is_input_paused()) {
+      return;
+    }
     const int32_t cx = std::clamp(norm_x_65535, 0, 65535);
     const int32_t cy = std::clamp(norm_y_65535, 0, 65535);
 #if defined(_WIN32)
     INPUT inp {};
     inp.type = INPUT_MOUSE;
     std::lock_guard<std::mutex> viewport_lock(viewport_mutex_);
-    if (viewport_.content_w <= 0 || viewport_.content_h <= 0) return;
+    if (viewport_.content_w <= 0 || viewport_.content_h <= 0) {
+      return;
+    }
     if (!win_session::is_current_session_wts_active()) {
       const int px = viewport_.pixel_x(cx / 65535.f) - viewport_.x;
       const int py = viewport_.pixel_y(cy / 65535.f) - viewport_.y;
@@ -513,9 +651,9 @@ namespace vibe::host_daemon {
       const int scr = DefaultScreen(dpy);
       const auto view = stream_viewport();
       const int px = view.content_w > 0 ? view.pixel_x(cx / 65535.f) :
-          (cx * std::max(1, DisplayWidth(dpy, scr) - 1)) / 65535;
+                                          (cx * std::max(1, DisplayWidth(dpy, scr) - 1)) / 65535;
       const int py = view.content_h > 0 ? view.pixel_y(cy / 65535.f) :
-          (cy * std::max(1, DisplayHeight(dpy, scr) - 1)) / 65535;
+                                          (cy * std::max(1, DisplayHeight(dpy, scr) - 1)) / 65535;
       XTestFakeMotionEvent(dpy, scr, px, py, CurrentTime);
       XFlush(dpy);
     }
@@ -526,14 +664,22 @@ namespace vibe::host_daemon {
   }
 
   void HostOsBridge::inject_mouse_button(int button_number, bool release) noexcept {
-    if (is_input_paused() && !release) return;
+    if (is_input_paused() && !release) {
+      return;
+    }
 #if defined(_WIN32)
     INPUT inp {};
     inp.type = INPUT_MOUSE;
     switch (button_number) {
-      case 1: inp.mi.dwFlags = release ? MOUSEEVENTF_LEFTUP : MOUSEEVENTF_LEFTDOWN; break;
-      case 2: inp.mi.dwFlags = release ? MOUSEEVENTF_MIDDLEUP : MOUSEEVENTF_MIDDLEDOWN; break;
-      case 3: inp.mi.dwFlags = release ? MOUSEEVENTF_RIGHTUP : MOUSEEVENTF_RIGHTDOWN; break;
+      case 1:
+        inp.mi.dwFlags = release ? MOUSEEVENTF_LEFTUP : MOUSEEVENTF_LEFTDOWN;
+        break;
+      case 2:
+        inp.mi.dwFlags = release ? MOUSEEVENTF_MIDDLEUP : MOUSEEVENTF_MIDDLEDOWN;
+        break;
+      case 3:
+        inp.mi.dwFlags = release ? MOUSEEVENTF_RIGHTUP : MOUSEEVENTF_RIGHTDOWN;
+        break;
       case 4:
         inp.mi.dwFlags = release ? MOUSEEVENTF_XUP : MOUSEEVENTF_XDOWN;
         inp.mi.mouseData = XBUTTON1;
@@ -542,7 +688,8 @@ namespace vibe::host_daemon {
         inp.mi.dwFlags = release ? MOUSEEVENTF_XUP : MOUSEEVENTF_XDOWN;
         inp.mi.mouseData = XBUTTON2;
         break;
-      default: return;
+      default:
+        return;
     }
     (void) platf::winlogon_broker::dispatch_input_uipi_safe(inp);
 #elif defined(__APPLE__)
@@ -551,10 +698,15 @@ namespace vibe::host_daemon {
     if (x_display_ != nullptr) {
       auto *dpy = static_cast<Display *>(x_display_);
       unsigned int xbtn = 1U;
-      if (button_number == 2) xbtn = 2U;
-      else if (button_number == 3) xbtn = 3U;
-      else if (button_number == 4) xbtn = 8U;
-      else if (button_number == 5) xbtn = 9U;
+      if (button_number == 2) {
+        xbtn = 2U;
+      } else if (button_number == 3) {
+        xbtn = 3U;
+      } else if (button_number == 4) {
+        xbtn = 8U;
+      } else if (button_number == 5) {
+        xbtn = 9U;
+      }
       XTestFakeButtonEvent(dpy, xbtn, release ? False : True, CurrentTime);
       XFlush(dpy);
     }
@@ -565,7 +717,9 @@ namespace vibe::host_daemon {
   }
 
   void HostOsBridge::inject_vertical_scroll(int32_t wheel_delta_120) noexcept {
-    if (is_input_paused() || wheel_delta_120 == 0) return;
+    if (is_input_paused() || wheel_delta_120 == 0) {
+      return;
+    }
 #if defined(_WIN32)
     INPUT inp {};
     inp.type = INPUT_MOUSE;
@@ -577,11 +731,13 @@ namespace vibe::host_daemon {
 #elif defined(VIBE_HAS_X11)
     if (x_display_ != nullptr) {
       auto *dpy = static_cast<Display *>(x_display_);
-      wheel_y_ += std::clamp(wheel_delta_120,-1920,1920);
+      wheel_y_ += std::clamp(wheel_delta_120, -1920, 1920);
       const unsigned int btn = (wheel_y_ > 0) ? 4U : 5U;
       const int clicks = std::abs(wheel_y_) / 120;
       wheel_y_ %= 120;
-      if (!clicks) return;
+      if (!clicks) {
+        return;
+      }
       for (int i = 0; i < clicks; ++i) {
         XTestFakeButtonEvent(dpy, btn, True, CurrentTime);
         XTestFakeButtonEvent(dpy, btn, False, CurrentTime);
@@ -594,7 +750,9 @@ namespace vibe::host_daemon {
   }
 
   void HostOsBridge::inject_horizontal_scroll(int32_t hwheel_delta_120) noexcept {
-    if (is_input_paused() || hwheel_delta_120 == 0) return;
+    if (is_input_paused() || hwheel_delta_120 == 0) {
+      return;
+    }
 #if defined(_WIN32)
     INPUT inp {};
     inp.type = INPUT_MOUSE;
@@ -606,11 +764,13 @@ namespace vibe::host_daemon {
 #elif defined(VIBE_HAS_X11)
     if (x_display_ != nullptr) {
       auto *dpy = static_cast<Display *>(x_display_);
-      wheel_x_ += std::clamp(hwheel_delta_120,-1920,1920);
+      wheel_x_ += std::clamp(hwheel_delta_120, -1920, 1920);
       const unsigned int btn = (wheel_x_ > 0) ? 7U : 6U;
       const int clicks = std::abs(wheel_x_) / 120;
       wheel_x_ %= 120;
-      if (!clicks) return;
+      if (!clicks) {
+        return;
+      }
       for (int i = 0; i < clicks; ++i) {
         XTestFakeButtonEvent(dpy, btn, True, CurrentTime);
         XTestFakeButtonEvent(dpy, btn, False, CurrentTime);
@@ -626,14 +786,22 @@ namespace vibe::host_daemon {
     bool is_non_repeatable_vk(uint8_t vk) noexcept {
       switch (vk) {
         case 0x00:
-        case 0x10: case 0x11: case 0x12:  // VK_SHIFT, VK_CONTROL, VK_MENU
-        case 0x13: case 0x14:             // VK_PAUSE, VK_CAPITAL
-        case 0x2C:                        // VK_SNAPSHOT
-        case 0x5B: case 0x5C:             // VK_LWIN, VK_RWIN
-        case 0x90: case 0x91:             // VK_NUMLOCK, VK_SCROLL
-        case 0xA0: case 0xA1:             // VK_LSHIFT, VK_RSHIFT
-        case 0xA2: case 0xA3:             // VK_LCONTROL, VK_RCONTROL
-        case 0xA4: case 0xA5:             // VK_LMENU, VK_RMENU
+        case 0x10:
+        case 0x11:
+        case 0x12:  // VK_SHIFT, VK_CONTROL, VK_MENU
+        case 0x13:
+        case 0x14:  // VK_PAUSE, VK_CAPITAL
+        case 0x2C:  // VK_SNAPSHOT
+        case 0x5B:
+        case 0x5C:  // VK_LWIN, VK_RWIN
+        case 0x90:
+        case 0x91:  // VK_NUMLOCK, VK_SCROLL
+        case 0xA0:
+        case 0xA1:  // VK_LSHIFT, VK_RSHIFT
+        case 0xA2:
+        case 0xA3:  // VK_LCONTROL, VK_RCONTROL
+        case 0xA4:
+        case 0xA5:  // VK_LMENU, VK_RMENU
           return true;
         default:
           return false;
@@ -693,7 +861,9 @@ namespace vibe::host_daemon {
     const uint8_t base_vk = static_cast<uint8_t>(modcode & 0xFFU);
     const auto now = std::chrono::steady_clock::now();
     std::lock_guard<std::mutex> lock(repeat_mutex_);
-    if (is_input_paused() && !release) return;
+    if (is_input_paused() && !release) {
+      return;
+    }
     emit_os_keyboard_key(modcode, release, flags);
     if (release) {
       if (repeat_modcode_ == modcode) {
@@ -715,176 +885,6 @@ namespace vibe::host_daemon {
     }
   }
 
-  void HostOsBridge::clear_held_inputs() noexcept {
-    {
-      std::lock_guard<std::mutex> lock(repeat_mutex_);
-      repeat_modcode_ = 0;
-      repeat_flags_ = 0;
-    }
-#if defined(__APPLE__)
-    mac_input_.release_all();
-#endif
-  }
-
-  void HostOsBridge::tick_held_inputs() noexcept {
-    if (is_input_paused()) {
-      return;
-    }
-#if defined(_WIN32)
-    static std::atomic<int> last_wts_active {-1};
-    const int cur_wts_active = win_session::is_current_session_wts_active() ? 1 : 0;
-    const int prev_wts_active = last_wts_active.exchange(cur_wts_active, std::memory_order_acq_rel);
-    if (prev_wts_active >= 0 && prev_wts_active != cur_wts_active) {
-      clear_held_inputs();
-      return;
-    }
-#endif
-    const auto now = std::chrono::steady_clock::now();
-#if !defined(__APPLE__)
-    {
-      std::lock_guard<std::mutex> lock(touch_mutex_);
-      if (!is_input_paused()) {
-        touch_.keep_alive(now, [this](const auto &slots) { return emit_touch(slots); });
-      }
-    }
-#endif
-    // Decide and inject under the same lock as KEY_UP. Never emit a due
-    // repeat after another thread has already released its key.
-    std::lock_guard<std::mutex> lock(repeat_mutex_);
-    if (repeat_modcode_ != 0 && now >= next_repeat_tp_ && !is_input_paused()) {
-      next_repeat_tp_ = now + repeat_interval_;
-      emit_os_keyboard_key(repeat_modcode_, false, repeat_flags_);
-    }
-  }
-
-  void HostOsBridge::inject_unicode_utf8(std::string_view utf8_text) noexcept {
-    if (is_input_paused() || utf8_text.empty()) return;
-    clear_held_inputs();
-#if defined(_WIN32)
-    (void) platf::win32_input::emit_utf8_unicode_batches(
-      utf8_text.data(),
-      static_cast<int>(utf8_text.size()),
-      [](INPUT *records, uint32_t count) {
-        return platf::winlogon_broker::dispatch_inputs_uipi_safe(records, count);
-      }
-    );
-#elif defined(__APPLE__)
-    mac_input_.text(utf8_text);
-#else
-    (void) write_clipboard_utf8(std::string(utf8_text));
-#endif
-  }
-
-  std::string HostOsBridge::read_clipboard_utf8() {
-    return clipboard::read_text(false).value_or(std::string {});
-  }
-
-  bool HostOsBridge::write_clipboard_utf8(const std::string &utf8_text) {
-    return clipboard::write_text(utf8_text, false);
-  }
-
-  bool HostOsBridge::ingest_file_chunk(
-    uint64_t transfer_id,
-    uint32_t action,
-    const std::string &raw_file_name,
-    uint64_t total_bytes,
-    uint64_t chunk_offset,
-    const uint8_t *data,
-    std::size_t len
-  ) {
-    std::lock_guard<std::mutex> lock(mtx_);
-    if (action == 2U) {  // Cancel
-      active_transfers_.erase(transfer_id);
-      return false;
-    }
-    const auto as_u8_path = [](std::string_view s) {
-      return std::filesystem::path(
-        std::u8string_view(reinterpret_cast<const char8_t *>(s.data()), s.size())
-      );
-    };
-    const auto u8_name = as_u8_path(raw_file_name).filename().u8string();
-    std::string safe_name(reinterpret_cast<const char *>(u8_name.data()), u8_name.size());
-    if (safe_name.empty() || safe_name == "." || safe_name == "..") {
-      safe_name = "transfer_" + std::to_string(transfer_id) + ".bin";
-    }
-    std::error_code ec;
-    std::filesystem::create_directories(download_dir_, ec);
-    const std::filesystem::path target_path = download_dir_ / as_u8_path(safe_name);
-
-    auto &rec = active_transfers_[transfer_id];
-    if (rec.transfer_id == 0U) {
-      rec.transfer_id = transfer_id;
-      rec.file_name = safe_name;
-      const auto u8_target = target_path.u8string();
-      rec.saved_path.assign(reinterpret_cast<const char *>(u8_target.data()), u8_target.size());
-      rec.total_bytes = total_bytes;
-    }
-
-    const std::ios::openmode mode = (chunk_offset == 0U)
-      ? (std::ios::binary | std::ios::out | std::ios::trunc)
-      : (std::ios::binary | std::ios::in | std::ios::out);
-    std::fstream fs(target_path, mode);
-    if (!fs.is_open()) {
-      fs.open(target_path, std::ios::binary | std::ios::out | std::ios::app);
-    }
-    if (!fs.is_open()) {
-      return false;
-    }
-    fs.seekp(static_cast<std::streamoff>(chunk_offset));
-    if (len > 0U && data != nullptr) {
-      fs.write(reinterpret_cast<const char *>(data), static_cast<std::streamsize>(len));
-    }
-    fs.flush();
-
-    rec.received_bytes = std::max<uint64_t>(rec.received_bytes, chunk_offset + len);
-    if (total_bytes == 0U || rec.received_bytes >= total_bytes) {
-      rec.completed = true;
-      completed_transfers_.push_back(rec);
-      if (completed_transfers_.size() > 32U) {
-        completed_transfers_.erase(completed_transfers_.begin());
-      }
-      active_transfers_.erase(transfer_id);
-    }
-    return true;
-  }
-
-  std::vector<ReceivedFileRecord> HostOsBridge::recent_received_files() const {
-    std::lock_guard<std::mutex> lock(mtx_);
-    return completed_transfers_;
-  }
-
-  bool HostOsBridge::launch_app_command(const std::string &cmd, const std::string &working_dir) {
-    if (cmd.empty()) {
-      return true;
-    }
-#if defined(_WIN32)
-    const int wcmd_len = MultiByteToWideChar(CP_UTF8, 0, cmd.c_str(), -1, nullptr, 0);
-    if (wcmd_len <= 0) return false;
-    std::wstring wcmd(static_cast<std::size_t>(wcmd_len), L'\0');
-    MultiByteToWideChar(CP_UTF8, 0, cmd.c_str(), -1, wcmd.data(), wcmd_len);
-
-    std::wstring wdir;
-    if (!working_dir.empty()) {
-      const int wd_len = MultiByteToWideChar(CP_UTF8, 0, working_dir.c_str(), -1, nullptr, 0);
-      if (wd_len > 0) {
-        wdir.resize(static_cast<std::size_t>(wd_len));
-        MultiByteToWideChar(CP_UTF8, 0, working_dir.c_str(), -1, wdir.data(), wd_len);
-      }
-    }
-    HINSTANCE res = ShellExecuteW(
-      nullptr,
-      L"open",
-      wcmd.c_str(),
-      nullptr,
-      wdir.empty() ? nullptr : wdir.c_str(),
-      SW_SHOWNORMAL
-    );
-    return reinterpret_cast<intptr_t>(res) > 32;
-#else
-    (void) working_dir;
-    const std::string bg = cmd + " >/dev/null 2>&1 &";
-    return std::system(bg.c_str()) == 0;
-#endif
-  }
-
 }  // namespace vibe::host_daemon
+
+#include "host_os_bridge_tail.h"

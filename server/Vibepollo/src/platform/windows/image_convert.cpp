@@ -10,7 +10,6 @@
 #include <string_view>
 #include <utility>
 #include <vector>
-
 #include <wincodec.h>
 #include <Windows.h>
 #include <winrt/base.h>
@@ -272,13 +271,28 @@ namespace platf::img {
     // Store/front-end launchers whose icon is *not* the game's branding.
     bool is_launcher_exe(const std::wstring &filename_lower) {
       static const std::array<std::wstring_view, 22> kLaunchers = {
-        L"steam.exe", L"steamservice.exe", L"steamwebhelper.exe",
-        L"epicgameslauncher.exe", L"galaxyclient.exe", L"goggalaxy.exe",
-        L"origin.exe", L"eadesktop.exe", L"easteamproxy.exe", L"link2ea.exe",
-        L"battle.net.exe", L"battlenet.exe", L"upc.exe", L"uplay.exe",
-        L"ubisoftconnect.exe", L"ubisoftgamelauncher.exe", L"bethesdanetlauncher.exe",
-        L"itch.exe", L"playnite.desktopapp.exe", L"playnite.fullscreenapp.exe",
-        L"cmd.exe", L"explorer.exe"
+        L"steam.exe",
+        L"steamservice.exe",
+        L"steamwebhelper.exe",
+        L"epicgameslauncher.exe",
+        L"galaxyclient.exe",
+        L"goggalaxy.exe",
+        L"origin.exe",
+        L"eadesktop.exe",
+        L"easteamproxy.exe",
+        L"link2ea.exe",
+        L"battle.net.exe",
+        L"battlenet.exe",
+        L"upc.exe",
+        L"uplay.exe",
+        L"ubisoftconnect.exe",
+        L"ubisoftgamelauncher.exe",
+        L"bethesdanetlauncher.exe",
+        L"itch.exe",
+        L"playnite.desktopapp.exe",
+        L"playnite.fullscreenapp.exe",
+        L"cmd.exe",
+        L"explorer.exe"
       };
       for (const auto &name : kLaunchers) {
         if (filename_lower == name) {
@@ -291,10 +305,24 @@ namespace platf::img {
     // Redistributables / crash handlers / installers bundled next to a game.
     bool is_helper_exe(const std::wstring &filename_lower) {
       static const std::array<std::wstring_view, 18> kHelpers = {
-        L"crashreport", L"crashhandler", L"crashpad", L"unitycrashhandler",
-        L"ueprereq", L"prereq", L"vcredist", L"vc_redist", L"dxsetup",
-        L"directx", L"redist", L"unins", L"uninstall", L"dotnet",
-        L"oalinst", L"easyanticheat", L"anticheat", L"touchup"
+        L"crashreport",
+        L"crashhandler",
+        L"crashpad",
+        L"unitycrashhandler",
+        L"ueprereq",
+        L"prereq",
+        L"vcredist",
+        L"vc_redist",
+        L"dxsetup",
+        L"directx",
+        L"redist",
+        L"unins",
+        L"uninstall",
+        L"dotnet",
+        L"oalinst",
+        L"easyanticheat",
+        L"anticheat",
+        L"touchup"
       };
       for (const auto &needle : kHelpers) {
         if (filename_lower.find(needle) != std::wstring::npos) {

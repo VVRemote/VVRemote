@@ -1,4 +1,5 @@
 """Execute production VHF update/free/reset adapters with an inert driver boundary."""
+
 import pathlib
 import subprocess
 import sys
@@ -21,7 +22,7 @@ def block(source, marker):
 
 adapter = (root / "src/platform/windows/vhf_gamepad.cpp").read_text()
 policy = (root / "src/platform/windows/vhf_gamepad_policy.cpp").read_text()
-program = r'''
+program = r"""
 #include <array>
 #include <atomic>
 #include <cassert>
@@ -317,7 +318,7 @@ int main() {
     assert(actual.right_y == -int(actual.buttons));
   }
 }
-'''
+"""
 program = program.replace("// REAL_MAKE_INPUT", block(policy, "  lvg::input_state_request make_input_state("))
 program = program.replace("// REAL_SLOT", block(adapter, "    struct slot_t {") + ";")
 program = program.replace("// REAL_OBSERVE", block(adapter, "    void observe_status("))
@@ -341,7 +342,7 @@ for name, kind in [("dualshock4", "ds4"), ("dualsense", "ds5")]:
     producer += block(source, "bool apply_" + kind + "_battery(") + "\n"
 producer += "}\n"
 program = program.replace("// REAL_PRODUCER", producer)
-producer_tests = r'''
+producer_tests = r"""
 void partial_battery_tests() {
   auto check = [](vhf_gamepad_t &pad, const auto &ds4, const auto &ds5) {
     const auto &a = pad.impl->client.ds4_states.at(0);
@@ -414,13 +415,28 @@ void partial_battery_tests() {
     check(pad, ds4, ds5); // Reused slot has defaults, never the previous owner's seed.
   }
 }
-'''
+"""
 program = program.replace("int main() {", producer_tests + "\nint main() { partial_battery_tests();")
 with tempfile.TemporaryDirectory(prefix="vhf-replay-") as directory:
     source = pathlib.Path(directory) / "test.cpp"
     binary = pathlib.Path(directory) / "test"
     source.write_text(program)
-    subprocess.run([compiler, "-std=c++20", "-Wall", "-Wextra", "-Werror", "-pthread",
-                    "-I", str(root), str(source), "-o", str(binary), *sys.argv[3:]], check=True)
+    subprocess.run(
+        [
+            compiler,
+            "-std=c++20",
+            "-Wall",
+            "-Wextra",
+            "-Werror",
+            "-pthread",
+            "-I",
+            str(root),
+            str(source),
+            "-o",
+            str(binary),
+            *sys.argv[3:],
+        ],
+        check=True,
+    )
     subprocess.run([str(binary)], check=True)
 print("Production VHF input/battery replay adapter tests passed")

@@ -4,23 +4,16 @@ import subprocess
 
 # variables
 directories = [
-    'src',
-    'tests',
-    'tools',
+    "src",
+    "tests",
+    "tools",
 ]
-file_types = [
-    'cpp',
-    'cu',
-    'h',
-    'hpp',
-    'm',
-    'mm'
-]
+file_types = ["cpp", "cu", "h", "hpp", "m", "mm"]
 
 
 def clang_format(file: str):
-    print(f'Formatting {file} ...')
-    subprocess.run(['clang-format', '-i', file])
+    print(f"Formatting {file} ...")
+    subprocess.run(["clang-format", "-i", file])
 
 
 def main():
@@ -32,9 +25,9 @@ def main():
         for root, dirs, files in os.walk(directory):
             for file in files:
                 file_path = os.path.join(root, file)
-                if os.path.isfile(file_path) and file.rsplit('.')[-1] in file_types:
+                if os.path.isfile(file_path) and file.rsplit(".")[-1] in file_types:
                     clang_format(file=file_path)
 
 
-if __name__ == '__main__':
+if __name__ == "__main__":
     main()

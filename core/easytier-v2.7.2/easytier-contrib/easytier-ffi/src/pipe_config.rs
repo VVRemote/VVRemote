@@ -19,9 +19,7 @@
 use std::net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr, UdpSocket as StdUdpSocket};
 
 use easytier::{
-    common::config::{
-        ConfigLoader as _, NetworkIdentity, PeerConfig, TomlConfigLoader, Flags,
-    },
+    common::config::{ConfigLoader as _, Flags, NetworkIdentity, PeerConfig, TomlConfigLoader},
     proto::common::CompressionAlgoPb,
 };
 use serde::{Deserialize, Serialize};
@@ -35,10 +33,14 @@ pub const DEFAULT_PEER_SCHEME: &str = "udp";
 const VV_SEED: &str = include!("../../vv_mesh_seed.inc");
 
 pub(crate) fn status_key(uri: &str) -> String {
-    if official_seed(uri) { VV_SEED.to_owned() } else { uri.trim_end_matches('/').to_owned() }
+    if official_seed(uri) {
+        VV_SEED.to_owned()
+    } else {
+        uri.trim_end_matches('/').to_owned()
+    }
 }
 
-fn parse_peer_scheme_host_port<'a>(uri: &'a str) -> Option<(&'a str, &'a str, Option<&'a str>)> {
+fn parse_peer_scheme_host_port(uri: &str) -> Option<(&str, &str, Option<&str>)> {
     let (scheme, after) = uri.trim().trim_end_matches('/').split_once("://")?;
     let authority = after.split(['/', '?', '#']).next().unwrap_or(after);
     let host_port = authority.rsplit_once('@').map_or(authority, |(_, hp)| hp);
@@ -53,13 +55,20 @@ fn parse_peer_scheme_host_port<'a>(uri: &'a str) -> Option<(&'a str, &'a str, Op
 }
 
 pub(crate) fn official_domain_peer(uri: &str) -> bool {
-    let (domain, _) = VV_SEED.trim_start_matches("udp://").rsplit_once(':').unwrap();
-    parse_peer_scheme_host_port(uri)
-        .is_some_and(|(scheme, host, _)| is_supported_pipe_scheme(&scheme.to_ascii_lowercase()) && host.eq_ignore_ascii_case(domain))
+    let (domain, _) = VV_SEED
+        .trim_start_matches("udp://")
+        .rsplit_once(':')
+        .unwrap();
+    parse_peer_scheme_host_port(uri).is_some_and(|(scheme, host, _)| {
+        is_supported_pipe_scheme(&scheme.to_ascii_lowercase()) && host.eq_ignore_ascii_case(domain)
+    })
 }
 
 pub(crate) fn official_seed(uri: &str) -> bool {
-    let (domain, service) = VV_SEED.trim_start_matches("udp://").rsplit_once(':').unwrap();
+    let (domain, service) = VV_SEED
+        .trim_start_matches("udp://")
+        .rsplit_once(':')
+        .unwrap();
     parse_peer_scheme_host_port(uri).is_some_and(|(scheme, host, port_opt)| {
         (scheme.eq_ignore_ascii_case("udp") || scheme.eq_ignore_ascii_case("tcp"))
             && port_opt.unwrap_or(service) == service
@@ -70,9 +79,7 @@ pub(crate) fn official_seed(uri: &str) -> bool {
 /// Default EasyTier `tcp://` & `udp://` peer port (`11010`), matching `EasyTierConfig.DEFAULT_PEER_PORT_TCP_UDP`.
 pub const DEFAULT_PEER_PORT_TCP_UDP: u16 = 11_010;
 
-use crate::{
-    android_diagnostics::SecretRedactor, android_sanitize::canonicalize_embedded_ip,
-};
+use crate::{android_diagnostics::SecretRedactor, android_sanitize::canonicalize_embedded_ip};
 
 fn default_true() -> bool {
     true
@@ -407,22 +414,30 @@ impl PeerPipeConfig {
         // saved peers unchanged; give the native connector a second transport.
         if let Some(pos) = sanitized.iter().position(|s| official_seed(s)) {
             sanitized.retain(|s| !official_seed(s));
-            sanitized.insert(pos,VV_SEED.to_owned());
+            sanitized.insert(pos, VV_SEED.to_owned());
             sanitized.push(VV_SEED.replacen("udp://", "tcp://", 1));
         }
-        if let Some(grants)=&mut self.relay_peers {
-            let requested: std::collections::HashSet<_> = grants.iter().filter_map(|s| {
-                let raw = prepare_bootstrap_peer_uri(s.trim())?;
-                let mut u = Url::parse(&raw).ok()?;
-                if matches!(u.scheme(), "udp"|"tcp") && u.port().is_none() {
-                    u.set_port(Some(DEFAULT_PEER_PORT_TCP_UDP)).ok()?;
-                }
-                Some(u.to_string())
-            }).collect();
-            *grants = sanitized.iter().filter(|s| !official_seed(s) && !official_domain_peer(s) && requested.contains(*s)).cloned().collect();
+        if let Some(grants) = &mut self.relay_peers {
+            let requested: std::collections::HashSet<_> = grants
+                .iter()
+                .filter_map(|s| {
+                    let raw = prepare_bootstrap_peer_uri(s.trim())?;
+                    let mut u = Url::parse(&raw).ok()?;
+                    if matches!(u.scheme(), "udp" | "tcp") && u.port().is_none() {
+                        u.set_port(Some(DEFAULT_PEER_PORT_TCP_UDP)).ok()?;
+                    }
+                    Some(u.to_string())
+                })
+                .collect();
+            *grants = sanitized
+                .iter()
+                .filter(|s| !official_seed(s) && !official_domain_peer(s) && requested.contains(*s))
+                .cloned()
+                .collect();
         }
         if (!sanitized.is_empty() && self.relay_peers.is_none())
-            || self.relay_peers.as_ref().is_some_and(Vec::is_empty) {
+            || self.relay_peers.as_ref().is_some_and(Vec::is_empty)
+        {
             self.strict_p2p_only = true;
             self.need_p2p = true;
         }
@@ -431,11 +446,19 @@ impl PeerPipeConfig {
     }
 
     pub(crate) fn relay_rules(&self) -> Vec<(String, bool)> {
-        self.bootstrap_peers.iter().map(|s| {
-            let allowed = !self.strict_p2p_only && !official_seed(s) && !official_domain_peer(s)
-                && self.relay_peers.as_ref().is_some_and(|peers| peers.contains(s));
-            (s.clone(), allowed)
-        }).collect()
+        self.bootstrap_peers
+            .iter()
+            .map(|s| {
+                let allowed = !self.strict_p2p_only
+                    && !official_seed(s)
+                    && !official_domain_peer(s)
+                    && self
+                        .relay_peers
+                        .as_ref()
+                        .is_some_and(|peers| peers.contains(s));
+                (s.clone(), allowed)
+            })
+            .collect()
     }
 
     pub fn build_toml_config(&self) -> Result<TomlConfigLoader, String> {
@@ -521,7 +544,11 @@ impl PeerPipeConfig {
             flags.disable_sym_hole_punching,
             flags.disable_udp_hole_punching,
             flags.disable_tcp_hole_punching,
-        ) = (!self.need_p2p || !self.sym_hole_punching, !self.need_p2p, true);
+        ) = (
+            !self.need_p2p || !self.sym_hole_punching,
+            !self.need_p2p,
+            true,
+        );
         (flags.relay_all_peer_rpc, flags.enable_udp_broadcast_relay) = (false, false);
         flags.relay_network_whitelist = String::new();
         loader.set_flags(flags);
@@ -536,14 +563,21 @@ mod official_bootstrap_tests {
     #[test]
     fn built_in_seed_is_direct_only_with_two_transports() {
         let mut cfg = PeerPipeConfig {
-            instance_name: "fixture".into(), network_name: "fixture".into(),
-            bootstrap_peers: vec![VV_SEED.into()], need_p2p: false, ..Default::default()
+            instance_name: "fixture".into(),
+            network_name: "fixture".into(),
+            bootstrap_peers: vec![VV_SEED.into()],
+            need_p2p: false,
+            ..Default::default()
         };
         cfg.validate_and_sanitize().unwrap();
         cfg.validate_and_sanitize().unwrap();
         let expected = [VV_SEED.to_owned(), VV_SEED.replacen("udp://", "tcp://", 1)];
         assert_eq!(cfg.bootstrap_peers, expected);
-        cfg.bootstrap_peers = vec![expected[1].replace(":11010", ".:11010").to_ascii_uppercase()];
+        cfg.bootstrap_peers = vec![
+            expected[1]
+                .replace(":11010", ".:11010")
+                .to_ascii_uppercase(),
+        ];
         cfg.strict_p2p_only = false;
         cfg.validate_and_sanitize().unwrap();
         assert_eq!(cfg.bootstrap_peers, expected);
@@ -553,27 +587,50 @@ mod official_bootstrap_tests {
 
     #[test]
     fn custom_nodes_are_neither_rewritten_nor_granted_any_extra_permissions() {
-        for peers in [vec!["udp://custom.example:11010"],vec![VV_SEED,"tcp://custom.example:11010"]] {
+        for peers in [
+            vec!["udp://custom.example:11010"],
+            vec![VV_SEED, "tcp://custom.example:11010"],
+        ] {
             let mut cfg = PeerPipeConfig {
-                instance_name: "custom".into(), network_name: "custom".into(),
-                bootstrap_peers: peers.iter().map(|s|s.to_string()).collect(),
-                relay_peers:Some(vec!["udp://custom.example:11010".into(),"tcp://custom.example:11010".into(),
-                    VV_SEED.into(), "udp://disabled.invalid:11010".into()]),
-                strict_p2p_only:false, ..Default::default()
+                instance_name: "custom".into(),
+                network_name: "custom".into(),
+                bootstrap_peers: peers.iter().map(|s| s.to_string()).collect(),
+                relay_peers: Some(vec![
+                    "udp://custom.example:11010".into(),
+                    "tcp://custom.example:11010".into(),
+                    VV_SEED.into(),
+                    "udp://disabled.invalid:11010".into(),
+                ]),
+                strict_p2p_only: false,
+                ..Default::default()
             };
             cfg.validate_and_sanitize().unwrap();
-            assert!(peers.iter().all(|s| cfg.bootstrap_peers.iter().any(|c| c == s)));
-            assert_eq!(cfg.relay_rules().iter().filter(|(_,allowed)| *allowed).count(), 1);
+            assert!(
+                peers
+                    .iter()
+                    .all(|s| cfg.bootstrap_peers.iter().any(|c| c == s))
+            );
+            assert_eq!(
+                cfg.relay_rules()
+                    .iter()
+                    .filter(|(_, allowed)| *allowed)
+                    .count(),
+                1
+            );
             assert_eq!(cfg.relay_peers.as_ref().unwrap().len(), 1);
             cfg.relay_peers = None;
-            assert!(!cfg.relay_rules().iter().any(|(_,allowed)| *allowed));
+            assert!(!cfg.relay_rules().iter().any(|(_, allowed)| *allowed));
             assert!(!cfg.strict_p2p_only);
         }
     }
 
     #[test]
     fn official_domain_variants_with_userinfo_or_websocket_never_receive_relay_grants() {
-        let domain = VV_SEED.trim_start_matches("udp://").split_once(':').unwrap().0;
+        let domain = VV_SEED
+            .trim_start_matches("udp://")
+            .split_once(':')
+            .unwrap()
+            .0;
         let userinfo_udp = format!("udp://user@{domain}:11010");
         let ws_official = format!("wss://{domain}:11010");
         assert!(official_seed(&userinfo_udp));

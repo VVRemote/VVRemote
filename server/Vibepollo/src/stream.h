@@ -22,10 +22,10 @@
 #include "audio.h"
 #include "crypto.h"
 #include "input_session_config.h"
+#include "remote_session.h"
+#include "stream_protocol.h"
 #include "thread_safe.h"
 #include "video.h"
-#include "stream_protocol.h"
-#include "remote_session.h"
 
 namespace rtsp_stream {
   struct launch_session_t;

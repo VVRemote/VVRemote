@@ -105,8 +105,10 @@ pub(crate) async fn handle_incoming_vvf1_stream(
     };
     let first_recv_us = boot_mono.elapsed().as_micros() as u64;
     let hdr = VideoStreamFrameHeader::decode_after_magic(&rest_20);
-    priority.store(hdr.flags & crate::protocol::VIDEO_FLAG_KEYFRAME != 0,
-        std::sync::atomic::Ordering::Release);
+    priority.store(
+        hdr.flags & crate::protocol::VIDEO_FLAG_KEYFRAME != 0,
+        std::sync::atomic::Ordering::Release,
+    );
     if hdr.payload_len > MAX_STREAM_VIDEO_FRAME_BYTES {
         let _ = recv.stop(VarInt::from_u32(ERR_VIDEO_STREAM_OVERSIZED));
         return;
@@ -192,10 +194,20 @@ pub(crate) async fn handle_incoming_vvf1_stream(
     };
 
     let want_len = hdr.payload_len as usize;
-    let Ok(Some(permit)) = tokio::time::timeout_at(body_deadline, budget.reserve(
-        hdr.payload_len, hdr.flags & crate::protocol::VIDEO_FLAG_KEYFRAME != 0,
-    )).await else { return };
-    if is_superseded(*anchor_rx.borrow_and_update()) { return; }
+    let Ok(Some(permit)) = tokio::time::timeout_at(
+        body_deadline,
+        budget.reserve(
+            hdr.payload_len,
+            hdr.flags & crate::protocol::VIDEO_FLAG_KEYFRAME != 0,
+        ),
+    )
+    .await
+    else {
+        return;
+    };
+    if is_superseded(*anchor_rx.borrow_and_update()) {
+        return;
+    }
     let mut payload_buf = BytesMut::with_capacity(want_len);
     while payload_buf.len() < want_len {
         let rem = (want_len - payload_buf.len()).min(UNI_READ_CHUNK_BYTES);
@@ -238,7 +250,9 @@ pub(crate) async fn handle_incoming_vvf1_stream(
             payload: payload_buf.freeze(),
             _permit: permit,
         })
-        .await.is_ok() {
+        .await
+        .is_ok()
+    {
         inflight_guard.disarm();
     }
 }

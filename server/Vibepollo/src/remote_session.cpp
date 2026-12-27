@@ -1,4 +1,5 @@
 #include "remote_session.h"
+
 #include "legacy_generated_app_identities.h"
 #include "utility.h"
 #include "uuid.h"
@@ -20,27 +21,37 @@ namespace remote_session {
     // exceed ten seconds on mobile clients even when the second launch is
     // immediate from the user's perspective.
     constexpr auto terminate_confirmation_window = std::chrono::seconds {60};
+
     struct terminate_confirmation_t {
       std::uint64_t generation {};
       std::int32_t app_id {};
       std::chrono::steady_clock::time_point expires_at {};
     };
+
     std::mutex terminate_confirmation_mutex;
     std::unordered_map<std::string, terminate_confirmation_t> terminate_confirmations;
+
     struct app_replacement_confirmation_t {
       std::uint64_t generation {};
       std::int32_t requested_app_id {};
       std::chrono::steady_clock::time_point expires_at {};
     };
+
     std::mutex app_replacement_confirmation_mutex;
     std::unordered_map<std::string, app_replacement_confirmation_t> app_replacement_confirmations;
+
     bool equal_folded(std::string_view left, std::string_view right) {
-      if (left.size() != right.size()) return false;
+      if (left.size() != right.size()) {
+        return false;
+      }
       for (std::size_t i = 0; i < left.size(); ++i) {
-        if (std::tolower(static_cast<unsigned char>(left[i])) != std::tolower(static_cast<unsigned char>(right[i]))) return false;
+        if (std::tolower(static_cast<unsigned char>(left[i])) != std::tolower(static_cast<unsigned char>(right[i]))) {
+          return false;
+        }
       }
       return true;
     }
+
     bool contains(const std::vector<std::string> &values, std::string_view value) {
       return std::find(values.begin(), values.end(), value) != values.end();
     }
@@ -52,6 +63,7 @@ namespace remote_session {
       std::int32_t legacy;
       std::string_view uuid;
     };
+
     // One authority for every fixed wire identity, including cached old tiles.
     constexpr std::array control_identities {
       control_identity_t {control_e::resume, resume_id, secondary_resume_id, 2147483601, "9a1c5a25-58fe-40e0-b9aa-7d3f00000001"},
@@ -73,19 +85,36 @@ namespace remote_session {
     std::string ranked_title(const std::string_view rank, const std::string_view title) {
       return std::string {rank} + std::string {title};
     }
+
     app_t prioritized_secondary_control(const control_e control) {
       auto app = synthetic(control);
       switch (control) {
-        case control_e::monitor: app.id = secondary_monitor_id; app.title = ranked_title("    ", app.title); break;
-        case control_e::input: app.id = secondary_input_id; app.title = ranked_title("   ", app.title); break;
-        case control_e::resume: app.id = secondary_resume_id; app.title = ranked_title("  ", app.title); break;
-        case control_e::terminate: app.id = secondary_terminate_id; app.title = ranked_title(" ", app.title); break;
-        default: break;
+        case control_e::monitor:
+          app.id = secondary_monitor_id;
+          app.title = ranked_title("    ", app.title);
+          break;
+        case control_e::input:
+          app.id = secondary_input_id;
+          app.title = ranked_title("   ", app.title);
+          break;
+        case control_e::resume:
+          app.id = secondary_resume_id;
+          app.title = ranked_title("  ", app.title);
+          break;
+        case control_e::terminate:
+          app.id = secondary_terminate_id;
+          app.title = ranked_title(" ", app.title);
+          break;
+        default:
+          break;
       }
       return app;
     }
-    bool owns_game(const caller_t &caller, const game_t &game) { return game.running && caller.paired && caller.uuid == game.owner_uuid; }
-  }
+
+    bool owns_game(const caller_t &caller, const game_t &game) {
+      return game.running && caller.paired && caller.uuid == game.owner_uuid;
+    }
+  }  // namespace
 
   bool reserved_name(const std::string_view name) {
     const auto first_visible = name.find_first_not_of(" \t\r\n");
@@ -97,10 +126,14 @@ namespace remote_session {
     // A numeric fixed control has one meaning even if a stale request also
     // supplies an unrelated UUID. Zero is never a numeric control identity.
     for (const auto &identity : control_identities) {
-      if (id > 0 && (id == identity.primary || id == identity.secondary || id == identity.legacy)) return identity.control;
+      if (id > 0 && (id == identity.primary || id == identity.secondary || id == identity.legacy)) {
+        return identity.control;
+      }
     }
     for (const auto &identity : control_identities) {
-      if (uuid == identity.uuid) return identity.control;
+      if (uuid == identity.uuid) {
+        return identity.control;
+      }
     }
     return control_e::none;
   }
@@ -108,21 +141,29 @@ namespace remote_session {
   std::string_view monitor_profile_uuid_error(const std::string_view uuid, const std::vector<std::string_view> &configured_uuids) {
     try {
       const auto parsed = uuid_util::uuid_t::parse_raw(std::string {uuid});
-      if (std::all_of(std::begin(parsed.b8), std::end(parsed.b8), [](const auto byte) { return byte == 0; })) {
+      if (std::all_of(std::begin(parsed.b8), std::end(parsed.b8), [](const auto byte) {
+            return byte == 0;
+          })) {
         return "Remote Monitor profile requires a non-nil UUID.";
       }
     } catch (const std::invalid_argument &) {
       return "Remote Monitor profile requires a valid literal UUID.";
     }
     for (const auto &identity : control_identities) {
-      if (equal_folded(uuid, identity.uuid)) return "Remote Monitor profile UUID is reserved for a builtin control.";
+      if (equal_folded(uuid, identity.uuid)) {
+        return "Remote Monitor profile UUID is reserved for a builtin control.";
+      }
     }
     // Native legacy entries may be appended after configured JSON rows. Their
     // identities remain unavailable to marked profiles even while disabled.
     for (const auto identity : proc::legacy_generated_app_uuids) {
-      if (equal_folded(uuid, identity)) return "Remote Monitor profile UUID is reserved for a builtin control.";
+      if (equal_folded(uuid, identity)) {
+        return "Remote Monitor profile UUID is reserved for a builtin control.";
+      }
     }
-    if (std::count_if(configured_uuids.begin(), configured_uuids.end(), [&](const auto other) { return equal_folded(uuid, other); }) > 1) {
+    if (std::count_if(configured_uuids.begin(), configured_uuids.end(), [&](const auto other) {
+          return equal_folded(uuid, other);
+        }) > 1) {
       return "Remote Monitor profile UUID conflicts with another configured application.";
     }
     return {};
@@ -134,12 +175,17 @@ namespace remote_session {
 
   control_e identify(const std::int32_t id, const std::string_view uuid, const std::int32_t running_app_id, const std::vector<app_t> &configured) {
     const auto control = identify(id, uuid);
-    if (control != control_e::none) return control;
+    if (control != control_e::none) {
+      return control;
+    }
     // Configured UUIDs and their current/retained numeric IDs keep their normal
     // meaning. Only an unoccupied numeric-only tile is a contextual control.
-    if (!uuid.empty() || configured_identity(id, configured)) return control_e::none;
+    if (!uuid.empty() || configured_identity(id, configured)) {
+      return control_e::none;
+    }
     return running_app_id > 0 && id == synthetic_running_game_id(running_app_id, configured) ?
-             control_e::running_game : control_e::none;
+             control_e::running_game :
+             control_e::none;
   }
 
   std::string synthetic_uuid(const control_e control) {
@@ -149,13 +195,20 @@ namespace remote_session {
 
   app_t synthetic(const control_e control) {
     switch (control) {
-      case control_e::resume: return {resume_id, synthetic_uuid(control), "Resume", true};
-      case control_e::disconnect_monitor: return {disconnect_monitor_id, synthetic_uuid(control), "Disconnect Monitor", true};
-      case control_e::disconnect_input: return {disconnect_input_id, synthetic_uuid(control), "Disconnect Input", true};
-      case control_e::terminate: return {terminate_id, synthetic_uuid(control), "Terminate", true};
-      case control_e::monitor: return {monitor_id, synthetic_uuid(control), "Remote Monitor", true};
-      case control_e::input: return {input_id, synthetic_uuid(control), "Remote Input", true};
-      default: return {};
+      case control_e::resume:
+        return {resume_id, synthetic_uuid(control), "Resume", true};
+      case control_e::disconnect_monitor:
+        return {disconnect_monitor_id, synthetic_uuid(control), "Disconnect Monitor", true};
+      case control_e::disconnect_input:
+        return {disconnect_input_id, synthetic_uuid(control), "Disconnect Input", true};
+      case control_e::terminate:
+        return {terminate_id, synthetic_uuid(control), "Terminate", true};
+      case control_e::monitor:
+        return {monitor_id, synthetic_uuid(control), "Remote Monitor", true};
+      case control_e::input:
+        return {input_id, synthetic_uuid(control), "Remote Input", true};
+      default:
+        return {};
     }
   }
 
@@ -187,12 +240,16 @@ namespace remote_session {
   }
 
   void cached_game_tiles_t::remember(const std::string_view client_uuid, const std::int32_t tile_id, const app_t &game) {
-    if (client_uuid.empty() || tile_id <= 0 || identify(tile_id) != control_e::none || game.id <= 0) return;
+    if (client_uuid.empty() || tile_id <= 0 || identify(tile_id) != control_e::none || game.id <= 0) {
+      return;
+    }
 
     std::lock_guard lock {mutex_};
     auto &entries = clients_[std::string {client_uuid}];
     const auto same_target = [&](const entry_t &entry) {
-      if (entry.tile_id != tile_id) return false;
+      if (entry.tile_id != tile_id) {
+        return false;
+      }
       return !game.uuid.empty() ? entry.game.uuid == game.uuid :
                                   entry.game.uuid.empty() && entry.game.id == game.id && entry.game.title == game.title;
     };
@@ -203,7 +260,9 @@ namespace remote_session {
 
     // A paired client cannot grow this cache without bound by cycling covers.
     constexpr std::size_t max_tiles_per_client = 1024;
-    if (entries.size() == max_tiles_per_client) entries.erase(entries.begin());
+    if (entries.size() == max_tiles_per_client) {
+      entries.erase(entries.begin());
+    }
     entries.push_back({tile_id, game});
   }
 
@@ -221,23 +280,33 @@ namespace remote_session {
 
     // Numeric-only requests for a configured ID or retained alias always use
     // that configured app, even if a stale tile once occupied the same ID.
-    if (tile_id > 0 && tile_uuid.empty() && configured_identity(tile_id, configured)) return {};
+    if (tile_id > 0 && tile_uuid.empty() && configured_identity(tile_id, configured)) {
+      return {};
+    }
 
     std::lock_guard lock {mutex_};
     const auto client = clients_.find(std::string {client_uuid});
-    if (client == clients_.end()) return {};
+    if (client == clients_.end()) {
+      return {};
+    }
 
     const entry_t *match = nullptr;
     for (const auto &entry : client->second) {
-      if (tile_id > 0 && entry.tile_id != tile_id) continue;
+      if (tile_id > 0 && entry.tile_id != tile_id) {
+        continue;
+      }
       if (match) {
         const bool same_target = !entry.game.uuid.empty() ? entry.game.uuid == match->game.uuid :
-                                  match->game.uuid.empty() && entry.game.id == match->game.id && entry.game.title == match->game.title;
-        if (!same_target) return {cached_game_status_e::unavailable, std::nullopt};
+                                                            match->game.uuid.empty() && entry.game.id == match->game.id && entry.game.title == match->game.title;
+        if (!same_target) {
+          return {cached_game_status_e::unavailable, std::nullopt};
+        }
       }
       match = &entry;
     }
-    if (!match) return {};
+    if (!match) {
+      return {};
+    }
 
     // An explicit synthetic UUID identifies a conflicting stale tile.
     if (tile_id > 0 && configured_identity(tile_id, configured)) {
@@ -247,9 +316,13 @@ namespace remote_session {
     const app_t *target = nullptr;
     for (const auto &app : configured) {
       const bool same_target = !match->game.uuid.empty() ? app.uuid == match->game.uuid :
-                               app.uuid.empty() && app.id == match->game.id && app.title == match->game.title;
-      if (!same_target) continue;
-      if (target || app.monitor_profile) return {cached_game_status_e::unavailable, std::nullopt};
+                                                           app.uuid.empty() && app.id == match->game.id && app.title == match->game.title;
+      if (!same_target) {
+        continue;
+      }
+      if (target || app.monitor_profile) {
+        return {cached_game_status_e::unavailable, std::nullopt};
+      }
       target = &app;
     }
     return target ? cached_game_resolution_t {cached_game_status_e::resolved, *target} :
@@ -258,13 +331,20 @@ namespace remote_session {
 
   std::optional<std::string_view> synthetic_artwork_filename(const control_e control) {
     switch (control) {
-      case control_e::resume: return "resume.png";
-      case control_e::disconnect_monitor: return "disconnect-remote-monitor.png";
-      case control_e::disconnect_input: return "disconnect-remote-input.png";
-      case control_e::terminate: return "terminate.png";
-      case control_e::monitor: return "remote-monitor.png";
-      case control_e::input: return "remote-input.png";
-      default: return std::nullopt;
+      case control_e::resume:
+        return "resume.png";
+      case control_e::disconnect_monitor:
+        return "disconnect-remote-monitor.png";
+      case control_e::disconnect_input:
+        return "disconnect-remote-input.png";
+      case control_e::terminate:
+        return "terminate.png";
+      case control_e::monitor:
+        return "remote-monitor.png";
+      case control_e::input:
+        return "remote-input.png";
+      default:
+        return std::nullopt;
     }
   }
 
@@ -275,8 +355,12 @@ namespace remote_session {
     const bool remote_sessions_active,
     const bool replacement_confirmation_active
   ) {
-    if (!game.running) return false;
-    if (replacement_confirmation_active) return true;
+    if (!game.running) {
+      return false;
+    }
+    if (replacement_confirmation_active) {
+      return true;
+    }
     return owner.role == role_e::none && owns_game(caller, game);
   }
 
@@ -290,8 +374,12 @@ namespace remote_session {
     std::copy_if(configured.begin(), configured.end(), std::back_inserter(visible_configured), [&](const app_t &app) {
       if (app.monitor_profile) {
         std::vector<std::string_view> uuids;
-        for (const auto &configured_app : configured) uuids.push_back(configured_app.uuid);
-        if (!monitor_profile_uuid_error(app.uuid, uuids).empty()) return false;
+        for (const auto &configured_app : configured) {
+          uuids.push_back(configured_app.uuid);
+        }
+        if (!monitor_profile_uuid_error(app.uuid, uuids).empty()) {
+          return false;
+        }
       }
       const auto control = identify(0, app.uuid);
       return app.catalogue_visible && control != control_e::input && control != control_e::monitor &&
@@ -365,7 +453,9 @@ namespace remote_session {
         // permission failure. Another client's owner is never passed here.
         result.allowed = caller.may_launch && (owner.role == role_e::none || owner.role == role_e::monitor);
         result.resume = result.allowed && owner.role == role_e::monitor;
-        if (result.resume) result.resume_role = role_e::monitor;
+        if (result.resume) {
+          result.resume_role = role_e::monitor;
+        }
         break;
       case control_e::terminate:
         result.permission = permission_e::terminate;
@@ -382,7 +472,8 @@ namespace remote_session {
         result.allowed = caller.may_terminate && (owner.role == role_e::input || owner.role == role_e::none);
         result.already_complete = result.allowed && owner.role == role_e::none;
         break;
-      default: break;
+      default:
+        break;
     }
     return result;
   }
@@ -410,10 +501,14 @@ namespace remote_session {
     // launch failure that completes the action and displays its message instead
     // of making Moonlight wait for a nonexistent RTSP session URL.
     switch (control) {
-      case control_e::disconnect_monitor: return control_completion_t {410, "Remote Monitor disconnected successfully."};
-      case control_e::disconnect_input: return control_completion_t {410, "Remote Input disconnected successfully."};
-      case control_e::terminate: return control_completion_t {410, "Active stream terminated. Remote Monitor and Remote Input remain connected."};
-      default: return std::nullopt;
+      case control_e::disconnect_monitor:
+        return control_completion_t {410, "Remote Monitor disconnected successfully."};
+      case control_e::disconnect_input:
+        return control_completion_t {410, "Remote Input disconnected successfully."};
+      case control_e::terminate:
+        return control_completion_t {410, "Active stream terminated. Remote Monitor and Remote Input remain connected."};
+      default:
+        return std::nullopt;
     }
   }
 
@@ -485,8 +580,12 @@ namespace remote_session {
   ) {
     std::lock_guard lock {app_replacement_confirmation_mutex};
     const auto it = app_replacement_confirmations.find(std::string {client_uuid});
-    if (it == app_replacement_confirmations.end()) return false;
-    if (it->second.generation == generation && it->second.expires_at > now) return true;
+    if (it == app_replacement_confirmations.end()) {
+      return false;
+    }
+    if (it->second.generation == generation && it->second.expires_at > now) {
+      return true;
+    }
     app_replacement_confirmations.erase(it);
     return false;
   }
@@ -500,13 +599,17 @@ namespace remote_session {
     app_replacement_confirmations.erase(std::string {client_uuid});
   }
 
-  bool input_uses_display_or_audio(const role_e role) { return role != role_e::input; }
+  bool input_uses_display_or_audio(const role_e role) {
+    return role != role_e::input;
+  }
 
   bool uses_audio(const role_e role, const bool mute_remote_monitor) {
     return role != role_e::input && !(role == role_e::monitor && mute_remote_monitor);
   }
 
-  bool uses_host_audio(const role_e role) { return role == role_e::monitor; }
+  bool uses_host_audio(const role_e role) {
+    return role == role_e::monitor;
+  }
 
   bool disconnect_monitor_after_stream(
     const bool disconnect_on_stream_end,
@@ -533,9 +636,15 @@ namespace remote_session {
     monitor_profile_t requested,
     const std::optional<monitor_profile_t> &retained
   ) {
-    if (requested.uuid.empty()) return std::nullopt;
-    if (!retained) return requested;
-    if (retained->uuid != requested.uuid) return std::nullopt;
+    if (requested.uuid.empty()) {
+      return std::nullopt;
+    }
+    if (!retained) {
+      return requested;
+    }
+    if (retained->uuid != requested.uuid) {
+      return std::nullopt;
+    }
     // The built-in Monitor retains its existing live-configuration semantics.
     // Explicit profiles use their accepted application snapshot until release.
     return identify(0, retained->uuid) == control_e::monitor ? requested : *retained;
@@ -562,7 +671,10 @@ namespace remote_session {
 
   bool exact_target_still_valid(const std::shared_ptr<void> &hold) {
     display_target::probe_t probe;
-    { std::lock_guard lock {monitor_runtime_hooks_mutex}; probe = exact_target_probe; }
+    {
+      std::lock_guard lock {monitor_runtime_hooks_mutex};
+      probe = exact_target_probe;
+    }
     return display_target::leases().revalidate(hold, probe);
   }
 
@@ -571,7 +683,10 @@ namespace remote_session {
     return {.error = "Exact target borrowing is an experimental private prototype and is disabled in this build.", .conflict = true};
 #else
     display_target::probe_t probe;
-    { std::lock_guard lock {monitor_runtime_hooks_mutex}; probe = exact_target_probe; }
+    {
+      std::lock_guard lock {monitor_runtime_hooks_mutex};
+      probe = exact_target_probe;
+    }
     bool output_conflict = false;
     const auto checked_probe = [&](const display_target::descriptor_t &descriptor) -> std::optional<display_target::observation_t> {
       const auto observation = probe ? probe(descriptor) : std::nullopt;
@@ -582,18 +697,18 @@ namespace remote_session {
       return observation;
     };
     auto result = display_target::leases().acquire(std::string {client}, generation, target, mode, checked_probe);
-    if (output_conflict) result.error = "The paired-client output override conflicts with the retained exact target.";
+    if (output_conflict) {
+      result.error = "The paired-client output override conflicts with the retained exact target.";
+    }
     const bool accepted = bool(result);
-    return {.accepted = accepted, .ready = bool(result), .output = result.output,
-      .error = result.error, .hdr_enabled = mode.hdr, .target_hold = std::move(result.hold),
-      .exact_target = std::move(result.target), .conflict = !accepted};
+    return {.accepted = accepted, .ready = bool(result), .output = result.output, .error = result.error, .hdr_enabled = mode.hdr, .target_hold = std::move(result.hold), .exact_target = std::move(result.target), .conflict = !accepted};
 #endif
   }
 
   monitor_runtime_state_t monitor_runtime_snapshot(const std::string_view client_uuid, const std::uint64_t generation) {
-    if (const auto borrowed = display_target::leases().snapshot(std::string {client_uuid}, generation))
-      return {.accepted = true, .ready = true, .output = borrowed->output,
-        .target_hold = borrowed->hold, .exact_target = borrowed->target};
+    if (const auto borrowed = display_target::leases().snapshot(std::string {client_uuid}, generation)) {
+      return {.accepted = true, .ready = true, .output = borrowed->output, .target_hold = borrowed->hold, .exact_target = borrowed->target};
+    }
     std::function<monitor_runtime_state_t(std::string_view, std::uint64_t)> snapshot;
     {
       std::lock_guard lock {monitor_runtime_hooks_mutex};
@@ -603,7 +718,9 @@ namespace remote_session {
   }
 
   bool release_monitor(const std::string_view client_uuid, const std::uint64_t generation, const std::string_view reason) {
-    if (const auto handled = display_target::leases().release(std::string {client_uuid}, generation)) return *handled;
+    if (const auto handled = display_target::leases().release(std::string {client_uuid}, generation)) {
+      return *handled;
+    }
     std::function<bool(std::string_view, std::uint64_t, std::string_view)> release;
     {
       std::lock_guard lock {monitor_runtime_hooks_mutex};
@@ -618,7 +735,9 @@ namespace remote_session {
       std::lock_guard lock {monitor_runtime_hooks_mutex};
       transport_lost = monitor_runtime_hooks.transport_lost;
     }
-    if (transport_lost) transport_lost(client_uuid, generation);
+    if (transport_lost) {
+      transport_lost(client_uuid, generation);
+    }
   }
 
   void notify_monitor_unpair(const std::string_view client_uuid) {
@@ -628,7 +747,9 @@ namespace remote_session {
       std::lock_guard lock {monitor_runtime_hooks_mutex};
       unpair = monitor_runtime_hooks.unpair;
     }
-    if (unpair) unpair(client_uuid);
+    if (unpair) {
+      unpair(client_uuid);
+    }
   }
 
   void notify_monitor_shutdown() {
@@ -638,21 +759,31 @@ namespace remote_session {
       std::lock_guard lock {monitor_runtime_hooks_mutex};
       shutdown = monitor_runtime_hooks.shutdown;
     }
-    if (shutdown) shutdown();
+    if (shutdown) {
+      shutdown();
+    }
   }
 
   bool pending_registry_t::add(pending_t pending, std::string *warning) {
     expire(std::chrono::steady_clock::now());
-    if (!pending.launch_id || pending_.contains(pending.launch_id)) return false;
+    if (!pending.launch_id || pending_.contains(pending.launch_id)) {
+      return false;
+    }
     if (!pending.encrypted) {
-      const auto count = std::count_if(pending_.begin(), pending_.end(), [&pending](const auto &entry) { return !entry.second.encrypted && entry.second.source_address == pending.source_address; });
+      const auto count = std::count_if(pending_.begin(), pending_.end(), [&pending](const auto &entry) {
+        return !entry.second.encrypted && entry.second.source_address == pending.source_address;
+      });
       if (count != 0) {
         warning_ = "Plaintext RTSP has more than one pending launch for this source address; the new launch was rejected.";
-        if (warning) *warning = warning_;
+        if (warning) {
+          *warning = warning_;
+        }
         return false;
       }
     }
-    if (pending_.size() >= max_client_vdds * 2) return false;
+    if (pending_.size() >= max_client_vdds * 2) {
+      return false;
+    }
     pending_.emplace(pending.launch_id, std::move(pending));
     return true;
   }
@@ -662,7 +793,9 @@ namespace remote_session {
     std::optional<pending_t> match;
     for (const auto &[id, pending] : pending_) {
       if (pending.encrypted && pending.client_uuid == client_uuid && pending.crypto_binding == crypto_binding) {
-        if (match) return std::nullopt;
+        if (match) {
+          return std::nullopt;
+        }
         match = pending;
       }
     }
@@ -674,31 +807,87 @@ namespace remote_session {
     std::optional<pending_t> match;
     for (const auto &[id, pending] : pending_) {
       if (!pending.encrypted && pending.source_address == address) {
-        if (match) { warning_ = "Plaintext RTSP source-address routing became ambiguous and was rejected."; return std::nullopt; }
+        if (match) {
+          warning_ = "Plaintext RTSP source-address routing became ambiguous and was rejected.";
+          return std::nullopt;
+        }
         match = pending;
       }
     }
     return match;
   }
-  void pending_registry_t::erase(const std::uint32_t id) { pending_.erase(id); }
-  void pending_registry_t::expire(const std::chrono::steady_clock::time_point now) { for (auto it = pending_.begin(); it != pending_.end();) it = it->second.expires_at <= now ? pending_.erase(it) : std::next(it); }
-  void pending_registry_t::clear() { pending_.clear(); }
-  std::string pending_registry_t::warning() const { return warning_; }
+
+  void pending_registry_t::erase(const std::uint32_t id) {
+    pending_.erase(id);
+  }
+
+  void pending_registry_t::expire(const std::chrono::steady_clock::time_point now) {
+    for (auto it = pending_.begin(); it != pending_.end();) {
+      it = it->second.expires_at <= now ? pending_.erase(it) : std::next(it);
+    }
+  }
+
+  void pending_registry_t::clear() {
+    pending_.clear();
+  }
+
+  std::string pending_registry_t::warning() const {
+    return warning_;
+  }
 
   bool validate_layout(const std::vector<placement_t> &placements, const std::vector<std::string> &known_clients, const std::vector<std::string> &physical_ids, std::string *error) {
     std::unordered_map<std::string, std::string> parents;
     std::unordered_set<std::string> seen;
     bool primary = false;
     for (const auto &placement : placements) {
-      if (!contains(known_clients, placement.client_uuid) || !seen.insert(placement.client_uuid).second || placement.client_uuid == placement.anchor_id || placement.gap_px < 0 || placement.gap_px > 100000) { if (error) *error = "Invalid client placement."; return false; }
-      if (placement.anchor_kind == "client" ? !contains(known_clients, placement.anchor_id) : placement.anchor_kind != "physical" || !contains(physical_ids, placement.anchor_id)) { if (error) *error = "Unknown layout anchor."; return false; }
-      if (placement.edge != "left" && placement.edge != "right" && placement.edge != "above" && placement.edge != "below") { if (error) *error = "Invalid layout edge."; return false; }
-      if (placement.alignment != "start" && placement.alignment != "center" && placement.alignment != "end") { if (error) *error = "Invalid layout alignment."; return false; }
-      if (placement.primary && primary) { if (error) *error = "Only one client display may be primary."; return false; }
+      if (!contains(known_clients, placement.client_uuid) || !seen.insert(placement.client_uuid).second || placement.client_uuid == placement.anchor_id || placement.gap_px < 0 || placement.gap_px > 100000) {
+        if (error) {
+          *error = "Invalid client placement.";
+        }
+        return false;
+      }
+      if (placement.anchor_kind == "client" ? !contains(known_clients, placement.anchor_id) : placement.anchor_kind != "physical" || !contains(physical_ids, placement.anchor_id)) {
+        if (error) {
+          *error = "Unknown layout anchor.";
+        }
+        return false;
+      }
+      if (placement.edge != "left" && placement.edge != "right" && placement.edge != "above" && placement.edge != "below") {
+        if (error) {
+          *error = "Invalid layout edge.";
+        }
+        return false;
+      }
+      if (placement.alignment != "start" && placement.alignment != "center" && placement.alignment != "end") {
+        if (error) {
+          *error = "Invalid layout alignment.";
+        }
+        return false;
+      }
+      if (placement.primary && primary) {
+        if (error) {
+          *error = "Only one client display may be primary.";
+        }
+        return false;
+      }
       primary = primary || placement.primary;
-      if (placement.anchor_kind == "client") parents.emplace(placement.client_uuid, placement.anchor_id);
+      if (placement.anchor_kind == "client") {
+        parents.emplace(placement.client_uuid, placement.anchor_id);
+      }
     }
-    for (const auto &[child, parent] : parents) { std::unordered_set<std::string> path; auto node = child; while (parents.contains(node)) { if (!path.insert(node).second) { if (error) *error = "Client display placement contains a cycle."; return false; } node = parents.at(node); } }
+    for (const auto &[child, parent] : parents) {
+      std::unordered_set<std::string> path;
+      auto node = child;
+      while (parents.contains(node)) {
+        if (!path.insert(node).second) {
+          if (error) {
+            *error = "Client display placement contains a cycle.";
+          }
+          return false;
+        }
+        node = parents.at(node);
+      }
+    }
     return true;
   }
-}
+}  // namespace remote_session

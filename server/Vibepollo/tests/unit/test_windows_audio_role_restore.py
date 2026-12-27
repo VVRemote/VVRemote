@@ -1,34 +1,41 @@
 #!/usr/bin/env python3
 """Compile production Windows role recovery against deterministic MMDevice/policy fakes."""
+
 import argparse
 from pathlib import Path
 import subprocess
 import tempfile
 
 parser = argparse.ArgumentParser()
-parser.add_argument('source', type=Path)
-parser.add_argument('--compiler', default='/usr/bin/g++-15')
-parser.add_argument('--sanitize', action='store_true')
+parser.add_argument("source", type=Path)
+parser.add_argument("--compiler", default="/usr/bin/g++-15")
+parser.add_argument("--sanitize", action="store_true")
 args = parser.parse_args()
 source = args.source.read_text()
 
+
 def function(signature):
     start = source.index(signature)
-    brace = source.index('{', start)
+    brace = source.index("{", start)
     depth = 1
     end = brace + 1
     while depth:
-        depth += (source[end] == '{') - (source[end] == '}')
+        depth += (source[end] == "{") - (source[end] == "}")
         end += 1
     return source[start:end]
 
-methods = '\n'.join(function(s) for s in (
-    '    static pending_role_restores_t normalize_pending_role_restores(',
-    '    role_restore_result_e try_restore_pending_role(',
-    '    reset_result_e try_reset_pending_roles_from_steam(',
-    '    void run_pending_role_restore_task(',
-))
-cpp = r'''
+
+methods = "\n".join(
+    function(s)
+    for s in (
+        "    static pending_role_restores_t normalize_pending_role_restores(",
+        "    role_restore_result_e try_restore_pending_role(",
+        "    reset_result_e try_reset_pending_roles_from_steam(",
+        "    void run_pending_role_restore_task(",
+    )
+)
+cpp = (
+    r"""
 #include <array>
 #include <atomic>
 #include <cassert>
@@ -148,7 +155,9 @@ struct audio_control_t {
  void clear_pending_role_restores_for_worker(const pending_role_restores_t&, const pending_restore_token_t&, std::uint64_t) { fixture->published.clear(); }
  void reassert_current_policy_assignment() {}
  void reassert_current_policy_assignment_role(ERole) {}
-'''+methods+r'''
+"""
+    + methods
+    + r"""
 };
 void check(bool value, const char *message) { if (!value) throw std::runtime_error(message); }
 void run(const std::string &scenario) {
@@ -224,14 +233,16 @@ int main() {
  }
  return failed ? 1 : 0;
 }
-'''
-with tempfile.TemporaryDirectory(prefix='audio-470-replay-') as temp:
-    directory=Path(temp)
-    unit=directory/'production.cpp'
-    binary=directory/'production'
+"""
+)
+with tempfile.TemporaryDirectory(prefix="audio-470-replay-") as temp:
+    directory = Path(temp)
+    unit = directory / "production.cpp"
+    binary = directory / "production"
     unit.write_text(cpp)
-    flags=['-std=c++23','-O2','-g','-pthread','-Wall','-Wextra']
-    if args.sanitize: flags += ['-fsanitize=address,undefined','-fno-omit-frame-pointer']
-    subprocess.run([args.compiler,*flags,str(unit),'-o',str(binary)],check=True)
-    result=subprocess.run([str(binary)],check=False)
+    flags = ["-std=c++23", "-O2", "-g", "-pthread", "-Wall", "-Wextra"]
+    if args.sanitize:
+        flags += ["-fsanitize=address,undefined", "-fno-omit-frame-pointer"]
+    subprocess.run([args.compiler, *flags, str(unit), "-o", str(binary)], check=True)
+    result = subprocess.run([str(binary)], check=False)
     raise SystemExit(result.returncode)

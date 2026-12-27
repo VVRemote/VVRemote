@@ -72,9 +72,13 @@ impl InboundVspQueue {
     pub(crate) fn has_client(&self) -> bool {
         // A physical LAN status query opens a subscriber before resolving
         // its destination. Only a subscriber bound to an overlay peer uses it.
-        self.active_client_subs.load(Ordering::Acquire) != 0 &&
-            self.client_subs.lock().unwrap_or_else(|p| p.into_inner())
-                .iter().any(|sub| !sub.closed && sub.peer_id != 0)
+        self.active_client_subs.load(Ordering::Acquire) != 0
+            && self
+                .client_subs
+                .lock()
+                .unwrap_or_else(|p| p.into_inner())
+                .iter()
+                .any(|sub| !sub.closed && sub.peer_id != 0)
     }
 
     pub fn new() -> Self {
@@ -156,10 +160,7 @@ impl InboundVspQueue {
         Poll::Pending
     }
 
-    pub fn register_stun_waiter(
-        &self,
-        tx_id: [u8; 12],
-    ) -> mpsc::Receiver<(Bytes, Instant)> {
+    pub fn register_stun_waiter(&self, tx_id: [u8; 12]) -> mpsc::Receiver<(Bytes, Instant)> {
         let (tx, rx) = mpsc::sync_channel(1);
         let mut g = self.stun_waiters.lock().unwrap_or_else(|p| p.into_inner());
         g.push((tx_id, tx));
@@ -177,8 +178,7 @@ impl InboundVspQueue {
         if VspEpochRingPolicy::is_control_sentinel(sender_epoch) {
             return;
         }
-        let has_stun_cookie =
-            payload.len() >= 20 && payload[4..8] == [0x21, 0x12, 0xA4, 0x42];
+        let has_stun_cookie = payload.len() >= 20 && payload[4..8] == [0x21, 0x12, 0xA4, 0x42];
         if self.active_stun_waiters.load(Ordering::Acquire) > 0
             && has_stun_cookie
             && payload[0] == 0x01
@@ -257,7 +257,11 @@ impl InboundVspQueue {
         if guard.closed {
             return Poll::Ready(None);
         }
-        if !guard.waker.as_ref().is_some_and(|w| w.will_wake(cx.waker())) {
+        if !guard
+            .waker
+            .as_ref()
+            .is_some_and(|w| w.will_wake(cx.waker()))
+        {
             guard.waker = Some(cx.waker().clone());
         }
         Poll::Pending
@@ -405,11 +409,19 @@ impl VideoQueues {
 
     fn expire(&mut self, now: Instant) -> u64 {
         let mut dropped = 0;
-        while self.direct.front().is_some_and(|e| now.saturating_duration_since(e.enqueued_at) > P2P_MAX_SOJOURN) {
+        while self
+            .direct
+            .front()
+            .is_some_and(|e| now.saturating_duration_since(e.enqueued_at) > P2P_MAX_SOJOURN)
+        {
             self.direct.pop_front();
             dropped += 1;
         }
-        while self.relay.front().is_some_and(|e| now.saturating_duration_since(e.enqueued_at) > RELAY_MAX_SOJOURN) {
+        while self
+            .relay
+            .front()
+            .is_some_and(|e| now.saturating_duration_since(e.enqueued_at) > RELAY_MAX_SOJOURN)
+        {
             self.pop_relay(0);
             dropped += 1;
         }
@@ -418,7 +430,9 @@ impl VideoQueues {
 
     fn push(&mut self, dst_peer_id: u32, metered: bool, now: Instant, pkt: ZCPacket) -> u64 {
         let mut dropped = 0;
-        if metered && self.relay_counts.get(&dst_peer_id).copied().unwrap_or(0) >= RELAY_VIDEO_RING_CAP {
+        if metered
+            && self.relay_counts.get(&dst_peer_id).copied().unwrap_or(0) >= RELAY_VIDEO_RING_CAP
+        {
             // Only an overflowing relay can displace another packet of
             // that same relay peer. Never scan or drain the direct queue.
             if let Some(pos) = self.relay.iter().position(|e| e.dst_peer_id == dst_peer_id) {
@@ -439,7 +453,12 @@ impl VideoQueues {
         };
         // Concurrent producers may sample the clock before acquiring the lock.
         let enqueued_at = ring.back().map_or(now, |tail| now.max(tail.enqueued_at));
-        ring.push_back(VideoRingEntry { dst_peer_id, serial: self.serial, enqueued_at, pkt });
+        ring.push_back(VideoRingEntry {
+            dst_peer_id,
+            serial: self.serial,
+            enqueued_at,
+            pkt,
+        });
         dropped
     }
 }
@@ -479,6 +498,7 @@ impl DualPriorityCoDelQueue {
         }
     }
 
+    #[allow(clippy::result_unit_err)]
     pub fn push_at(
         &self,
         dst_peer_id: u32,
@@ -507,7 +527,8 @@ impl DualPriorityCoDelQueue {
         }
 
         if dropped > 0 {
-            self.codel_head_dropped.fetch_add(dropped, Ordering::Relaxed);
+            self.codel_head_dropped
+                .fetch_add(dropped, Ordering::Relaxed);
             self.tx_dropped.fetch_add(dropped, Ordering::Relaxed);
         }
         self.tx_enqueued.fetch_add(1, Ordering::Relaxed);
@@ -526,7 +547,8 @@ impl DualPriorityCoDelQueue {
         }
         let dropped = guard.video.expire(now);
         if dropped > 0 {
-            self.codel_head_dropped.fetch_add(dropped, Ordering::Relaxed);
+            self.codel_head_dropped
+                .fetch_add(dropped, Ordering::Relaxed);
             self.tx_dropped.fetch_add(dropped, Ordering::Relaxed);
         }
         if let Some(vp) = guard.video.pop_front() {
@@ -535,7 +557,11 @@ impl DualPriorityCoDelQueue {
         if guard.closed {
             return Poll::Ready(None);
         }
-        if !guard.waker.as_ref().is_some_and(|w| w.will_wake(cx.waker())) {
+        if !guard
+            .waker
+            .as_ref()
+            .is_some_and(|w| w.will_wake(cx.waker()))
+        {
             guard.waker = Some(cx.waker().clone());
         }
         Poll::Pending
@@ -560,7 +586,8 @@ impl DualPriorityCoDelQueue {
         }
         let dropped = guard.video.expire(now);
         if dropped > 0 {
-            self.codel_head_dropped.fetch_add(dropped, Ordering::Relaxed);
+            self.codel_head_dropped
+                .fetch_add(dropped, Ordering::Relaxed);
             self.tx_dropped.fetch_add(dropped, Ordering::Relaxed);
         }
         while out_batch.len() < limit {
@@ -576,7 +603,11 @@ impl DualPriorityCoDelQueue {
         if guard.closed {
             return Poll::Ready(false);
         }
-        if !guard.waker.as_ref().is_some_and(|w| w.will_wake(cx.waker())) {
+        if !guard
+            .waker
+            .as_ref()
+            .is_some_and(|w| w.will_wake(cx.waker()))
+        {
             guard.waker = Some(cx.waker().clone());
         }
         Poll::Pending
@@ -640,7 +671,10 @@ mod scheduler_tests {
 
     #[test]
     fn expiring_a_relay_behind_a_live_direct_frame_preserves_send_order() {
-        let mut q = VideoQueues { serial: u64::MAX - 2, ..Default::default() };
+        let mut q = VideoQueues {
+            serial: u64::MAX - 2,
+            ..Default::default()
+        };
         let t = Instant::now();
         insert(&mut q, 7, false, t, 1);
         insert(&mut q, 9, true, t, 2);
@@ -648,7 +682,10 @@ mod scheduler_tests {
         insert(&mut q, 9, true, t + Duration::from_millis(10), 4);
         insert(&mut q, 7, false, t + Duration::from_millis(10), 5);
         assert_eq!(q.expire(t + RELAY_MAX_SOJOURN), 0);
-        assert_eq!(q.expire(t + RELAY_MAX_SOJOURN + Duration::from_millis(1)), 1);
+        assert_eq!(
+            q.expire(t + RELAY_MAX_SOJOURN + Duration::from_millis(1)),
+            1
+        );
         for n in [1, 3, 4, 5] {
             assert_eq!(q.pop_front().unwrap().pkt.payload()[4], n);
         }
@@ -673,7 +710,10 @@ mod scheduler_tests {
             insert(&mut q, 7, false, t, i as u8);
         }
         assert!(q.relay_counts.is_empty());
-        assert_eq!(q.expire(t + Duration::from_millis(100)), P2P_VIDEO_RING_CAP as u64);
+        assert_eq!(
+            q.expire(t + Duration::from_millis(100)),
+            P2P_VIDEO_RING_CAP as u64
+        );
         assert!(q.pop_front().is_none());
     }
 }

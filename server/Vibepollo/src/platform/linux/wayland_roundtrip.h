@@ -38,7 +38,9 @@ namespace platf::wayland {
       errno = EINVAL;
       return -1;
     }
-    if (!observation_allowed(deadline, allowed)) return -1;
+    if (!observation_allowed(deadline, allowed)) {
+      return -1;
+    }
     bool done = false;
     static constexpr wl_callback_listener listener {
       .done = [](void *data, wl_callback *, uint32_t) {
@@ -57,11 +59,15 @@ namespace platf::wayland {
     }
     int result = -1;
     while (true) {
-      if (!observation_allowed(deadline, allowed)) break;
+      if (!observation_allowed(deadline, allowed)) {
+        break;
+      }
       if (wl_display_dispatch_pending(display) < 0) {
         break;
       }
-      if (!observation_allowed(deadline, allowed)) break;
+      if (!observation_allowed(deadline, allowed)) {
+        break;
+      }
       if (done) {
         result = 0;
         break;
@@ -116,6 +122,8 @@ namespace platf::wayland {
   }
 
   inline int roundtrip(wl_display *display, std::chrono::milliseconds timeout) {
-    return roundtrip(display, std::chrono::steady_clock::now() + timeout, [] { return true; });
+    return roundtrip(display, std::chrono::steady_clock::now() + timeout, [] {
+      return true;
+    });
   }
 }  // namespace platf::wayland

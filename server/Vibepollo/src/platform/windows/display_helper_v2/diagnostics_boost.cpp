@@ -7,15 +7,25 @@ namespace display_helper::v2::diagnostics {
   namespace {
     void boost_sink(Level level, const std::string &message) {
       switch (level) {
-        case Level::debug: BOOST_LOG(debug) << message; break;
-        case Level::info: BOOST_LOG(info) << message; break;
-        case Level::warning: BOOST_LOG(warning) << message; break;
-        case Level::error: BOOST_LOG(error) << message; break;
+        case Level::debug:
+          BOOST_LOG(debug) << message;
+          break;
+        case Level::info:
+          BOOST_LOG(info) << message;
+          break;
+        case Level::warning:
+          BOOST_LOG(warning) << message;
+          break;
+        case Level::error:
+          BOOST_LOG(error) << message;
+          break;
       }
     }
 
     struct InstallBoostSink {
-      InstallBoostSink() { set_sink(boost_sink); }
+      InstallBoostSink() {
+        set_sink(boost_sink);
+      }
     } install_boost_sink;
   }  // namespace
 }  // namespace display_helper::v2::diagnostics

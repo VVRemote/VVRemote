@@ -5,8 +5,8 @@
  */
 #pragma once
 
-#include "host_session_display.h"
 #include "host_screen_capture.h"
+#include "host_session_display.h"
 
 #if defined(_WIN32)
   #ifndef WIN32_LEAN_AND_MEAN
@@ -15,14 +15,13 @@
   #ifndef NOMINMAX
     #define NOMINMAX
   #endif
-  #include <windows.h>
+  #include <cstdint>
   #include <d3d11.h>
   #include <dxgi1_2.h>
-  #include <wrl/client.h>
-
-  #include <cstdint>
   #include <functional>
   #include <string>
+  #include <windows.h>
+  #include <wrl/client.h>
 
 namespace vibe::host_daemon {
 
@@ -40,7 +39,10 @@ namespace vibe::host_daemon {
 
     void reset() noexcept;
 
-    [[nodiscard]] const StreamViewport &viewport() const noexcept { return active_viewport_; }
+    [[nodiscard]] const StreamViewport &viewport() const noexcept {
+      return active_viewport_;
+    }
+
     [[nodiscard]] bool has_viewport() const noexcept {
       return active_viewport_.width > 0 && active_viewport_.height > 0;
     }

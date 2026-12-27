@@ -1,45 +1,56 @@
 #!/usr/bin/env python3
 """Run the registered Linux NVHTTP routes with a controlled executor/peer."""
+
 import argparse
 from pathlib import Path
 import subprocess
 
 parser = argparse.ArgumentParser()
-parser.add_argument('--source', type=Path, required=True)
-parser.add_argument('--build-dir', type=Path, required=True)
-parser.add_argument('--compiler', required=True)
-parser.add_argument('--json-include', default='')
-parser.add_argument('--boost-include', default='')
+parser.add_argument("--source", type=Path, required=True)
+parser.add_argument("--build-dir", type=Path, required=True)
+parser.add_argument("--compiler", required=True)
+parser.add_argument("--json-include", default="")
+parser.add_argument("--boost-include", default="")
 args = parser.parse_args()
 root = args.source.resolve()
 output = args.build_dir.resolve()
 output.mkdir(parents=True, exist_ok=True)
-source = (root / 'src/nvhttp.cpp').read_text()
+source = (root / "src/nvhttp.cpp").read_text()
+
 
 def statement(start):
     begin = source.index(start)
-    return source[begin:source.index('\n    };', begin) + len('\n    };')]
+    return source[begin : source.index("\n    };", begin) + len("\n    };")]
 
-parts = [statement('    auto run_on_blocking_pool ='),
-         statement('    auto run_blocking_nvhttp ='),
-         statement('    auto run_linux_start_nvhttp ='),
-         statement('    https_server.resource["^/launch$"'),
-         statement('    https_server.resource["^/resume$"'),
-         statement('    https_server.resource["^/cancel$"')]
 
-remote_source = (root / 'src/remote_session.cpp').read_text()
+parts = [
+    statement("    auto run_on_blocking_pool ="),
+    statement("    auto run_blocking_nvhttp ="),
+    statement("    auto run_linux_start_nvhttp ="),
+    statement('    https_server.resource["^/launch$"'),
+    statement('    https_server.resource["^/resume$"'),
+    statement('    https_server.resource["^/cancel$"'),
+]
+
+remote_source = (root / "src/remote_session.cpp").read_text()
+
+
 def function(text, signature):
     begin = text.index(signature)
-    brace = text.index('{', begin)
+    brace = text.index("{", begin)
     depth, end = 1, brace + 1
     while depth:
-        depth += (text[end] == '{') - (text[end] == '}')
+        depth += (text[end] == "{") - (text[end] == "}")
         end += 1
     return text[begin:end]
-identity_table = remote_source[remote_source.index('    struct control_identity_t'):remote_source.index('    bool configured_identity(')]
-identity = function(remote_source, '  control_e identify(const std::int32_t id, const std::string_view uuid)')
 
-support = r'''
+
+identity_table = remote_source[
+    remote_source.index("    struct control_identity_t") : remote_source.index("    bool configured_identity(")
+]
+identity = function(remote_source, "  control_e identify(const std::int32_t id, const std::string_view uuid)")
+
+support = r"""
 #include "src/nvhttp_dispatch.h"
 #include "src/remote_session.h"
 #include <functional>
@@ -92,8 +103,8 @@ int main(){
  int host_audio=0;
  auto mutation_admission=std::make_shared<single_flight::admission_t>();
  auto linux_handoff=std::make_shared<handoff::admission_t>();
-'''
-checks = r'''
+"""
+checks = r"""
  auto &cancel_route=https_server.resource["^/cancel$"]["GET"];
  auto &launch_route=https_server.resource["^/launch$"]["GET"];
  auto &resume_route=https_server.resource["^/resume$"]["GET"];
@@ -123,13 +134,37 @@ checks = r'''
  check(lifecycle_acquisitions==acquired,"downstream teardown controls keep their lifecycle-aware launch path");
  return failures?1:0;
 }
-'''
-cpp = output / 'linux-nvhttp-handoff-route-composition.cpp'
-cpp.write_text('#include \"src/remote_session.h\"\n#include <array>\nnamespace remote_session {\n' + identity_table + identity + '\n}\n' + support + '\n'.join(parts) + checks)
-exe = output / 'linux-nvhttp-handoff-route-composition'
+"""
+cpp = output / "linux-nvhttp-handoff-route-composition.cpp"
+cpp.write_text(
+    '#include "src/remote_session.h"\n#include <array>\nnamespace remote_session {\n'
+    + identity_table
+    + identity
+    + "\n}\n"
+    + support
+    + "\n".join(parts)
+    + checks
+)
+exe = output / "linux-nvhttp-handoff-route-composition"
 includes = []
-for include in (args.json_include + ';' + args.boost_include).split(';'):
+for include in (args.json_include + ";" + args.boost_include).split(";"):
     if include:
-        includes += ['-I', str(Path(include).resolve())]
-subprocess.run([args.compiler, '-std=c++23', '-Wall', '-Wextra', '-Werror', '-pthread', '-I', str(root), *includes, str(cpp), '-o', str(exe)], check=True)
+        includes += ["-I", str(Path(include).resolve())]
+subprocess.run(
+    [
+        args.compiler,
+        "-std=c++23",
+        "-Wall",
+        "-Wextra",
+        "-Werror",
+        "-pthread",
+        "-I",
+        str(root),
+        *includes,
+        str(cpp),
+        "-o",
+        str(exe),
+    ],
+    check=True,
+)
 subprocess.run([str(exe)], check=True)

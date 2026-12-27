@@ -8,7 +8,7 @@
 #include <string_view>
 
 namespace logging::policy {
-  enum class level: int {
+  enum class level : int {
     verbose = 0,
     debug = 1,
     info = 2,

@@ -3,18 +3,17 @@
  * @brief Core keyboard (`0xE0`-extended + `utf8_carry.reset()`), mouse, scroll, gamepad state,
  *        queue ingress, and disconnect cleanup compilation unit (zero mid-file `#include`s, < 720 lines).
  */
+#include "config.h"
 #include "input_internal.h"
+#include "input_scroll_policy.h"
+#include "logging.h"
+#include "utility.h"
 
 #include <bitset>
 #include <chrono>
 #include <cmath>
 #include <thread>
 #include <unordered_map>
-
-#include "config.h"
-#include "input_scroll_policy.h"
-#include "logging.h"
-#include "utility.h"
 
 using namespace std::literals;
 
@@ -56,7 +55,9 @@ namespace input {
 
   void send_gamepad_state(const gamepad_t &gamepad) {
     auto state = gamepad.gamepad_state;
-    if (gamepad.guide_key_down) state.buttonFlags |= platf::HOME;
+    if (gamepad.guide_key_down) {
+      state.buttonFlags |= platf::HOME;
+    }
     platf::gamepad_update(platf_input, gamepad.id, state);
   }
 
@@ -79,7 +80,9 @@ namespace input {
   }
 
   void passthrough(std::shared_ptr<input_t> &input, PNV_REL_MOUSE_MOVE_PACKET packet) {
-    if (!config::input.mouse) return;
+    if (!config::input.mouse) {
+      return;
+    }
     input->mouse_left_button_delay = false;
     mouse_controller->move_relative({util::endian::big(packet->deltaX), util::endian::big(packet->deltaY)});
   }
@@ -114,18 +117,28 @@ namespace input {
 
   void passthrough(std::shared_ptr<input_t> &input, PNV_MOUSE_BUTTON_PACKET packet) {
     auto release = util::endian::little(packet->header.magic) == MOUSE_BUTTON_UP_EVENT_MAGIC_GEN5;
-    if (!config::input.mouse && !release) return;
+    if (!config::input.mouse && !release) {
+      return;
+    }
     auto button = util::endian::big(packet->button);
-    if (button <= 0 || button >= static_cast<int>(mouse_press.size())) return;
+    if (button <= 0 || button >= static_cast<int>(mouse_press.size())) {
+      return;
+    }
     if (button > 0 && button < static_cast<int>(mouse_press.size())) {
-      if (release && mouse_press_owner[button] != input.get()) return;
-      if (mouse_press[button] != release) return;
+      if (release && mouse_press_owner[button] != input.get()) {
+        return;
+      }
+      if (mouse_press[button] != release) {
+        return;
+      }
       mouse_press[button] = !release;
     }
     if (button == BUTTON_LEFT && release && input->mouse_left_button_delay && !input->mouse_left_button_timeout) {
       auto f = [input]() {
         input->mouse_left_button_timeout = nullptr;
-        if (mouse_press[BUTTON_LEFT] || mouse_press_owner[BUTTON_LEFT] != input.get()) return;
+        if (mouse_press[BUTTON_LEFT] || mouse_press_owner[BUTTON_LEFT] != input.get()) {
+          return;
+        }
         platf::button_mouse(platf_input, BUTTON_LEFT, true);
         mouse_press_owner[BUTTON_LEFT] = nullptr;
       };
@@ -152,23 +165,47 @@ namespace input {
 
   inline void update_shortcutFlags(int *flags, short keyCode, bool release) {
     switch (keyCode) {
-      case VKEY_SHIFT: case VKEY_LSHIFT: case VKEY_RSHIFT:
-        if (release) *flags &= ~input_t::SHIFT; else *flags |= input_t::SHIFT;
+      case VKEY_SHIFT:
+      case VKEY_LSHIFT:
+      case VKEY_RSHIFT:
+        if (release) {
+          *flags &= ~input_t::SHIFT;
+        } else {
+          *flags |= input_t::SHIFT;
+        }
         break;
-      case VKEY_CONTROL: case VKEY_LCONTROL: case VKEY_RCONTROL:
-        if (release) *flags &= ~input_t::CTRL; else *flags |= input_t::CTRL;
+      case VKEY_CONTROL:
+      case VKEY_LCONTROL:
+      case VKEY_RCONTROL:
+        if (release) {
+          *flags &= ~input_t::CTRL;
+        } else {
+          *flags |= input_t::CTRL;
+        }
         break;
-      case VKEY_MENU: case VKEY_LMENU: case VKEY_RMENU:
-        if (release) *flags &= ~input_t::ALT; else *flags |= input_t::ALT;
+      case VKEY_MENU:
+      case VKEY_LMENU:
+      case VKEY_RMENU:
+        if (release) {
+          *flags &= ~input_t::ALT;
+        } else {
+          *flags |= input_t::ALT;
+        }
         break;
     }
   }
 
   bool is_modifier(uint16_t keyCode) {
     switch (keyCode) {
-      case VKEY_SHIFT: case VKEY_LSHIFT: case VKEY_RSHIFT:
-      case VKEY_CONTROL: case VKEY_LCONTROL: case VKEY_RCONTROL:
-      case VKEY_MENU: case VKEY_LMENU: case VKEY_RMENU:
+      case VKEY_SHIFT:
+      case VKEY_LSHIFT:
+      case VKEY_RSHIFT:
+      case VKEY_CONTROL:
+      case VKEY_LCONTROL:
+      case VKEY_RCONTROL:
+      case VKEY_MENU:
+      case VKEY_LMENU:
+      case VKEY_RMENU:
         return true;
       default:
         return false;
@@ -177,10 +214,14 @@ namespace input {
 
   uint16_t host_keycode(uint16_t key) {
     switch (key) {
-      case VKEY_SHIFT: return VKEY_LSHIFT;
-      case VKEY_CONTROL: return VKEY_LCONTROL;
-      case VKEY_MENU: return VKEY_LMENU;
-      default: return key;
+      case VKEY_SHIFT:
+        return VKEY_LSHIFT;
+      case VKEY_CONTROL:
+        return VKEY_LCONTROL;
+      case VKEY_MENU:
+        return VKEY_LMENU;
+      default:
+        return key;
     }
   }
 
@@ -212,9 +253,15 @@ namespace input {
     inject(MODIFIER_CTRL, input_t::CTRL, VKEY_CONTROL, VKEY_LCONTROL, VKEY_RCONTROL);
     inject(MODIFIER_ALT, input_t::ALT, VKEY_MENU, VKEY_LMENU, VKEY_RMENU);
     platf::keyboard_update(platf_input, key.host_key, false, key.flags);
-    if (synthetic & MODIFIER_SHIFT) platf::keyboard_update(platf_input, VKEY_SHIFT, true, key.flags);
-    if (synthetic & MODIFIER_CTRL) platf::keyboard_update(platf_input, VKEY_CONTROL, true, key.flags);
-    if (synthetic & MODIFIER_ALT) platf::keyboard_update(platf_input, VKEY_MENU, true, key.flags);
+    if (synthetic & MODIFIER_SHIFT) {
+      platf::keyboard_update(platf_input, VKEY_SHIFT, true, key.flags);
+    }
+    if (synthetic & MODIFIER_CTRL) {
+      platf::keyboard_update(platf_input, VKEY_CONTROL, true, key.flags);
+    }
+    if (synthetic & MODIFIER_ALT) {
+      platf::keyboard_update(platf_input, VKEY_MENU, true, key.flags);
+    }
   }
 
   void repeat_key(std::shared_ptr<input_t> input, uint16_t key_code) {
@@ -231,13 +278,19 @@ namespace input {
 #ifdef _WIN32
     native_repeat = platf::keyboard_uses_native_repeat(platf_input, host.key);
 #endif
-    if (!native_repeat) send_key_and_modifiers(held, input->shortcutFlags);
+    if (!native_repeat) {
+      send_key_and_modifiers(held, input->shortcutFlags);
+    }
     input->key_press_repeat_id = task_pool.pushDelayed(repeat_key, config::input.key_repeat_period, input, key_code).task_id;
   }
 
   bool passthrough_guide_key(input_t &input, uint16_t key_code, bool release, bool guide_press_allowed = true) {
-    if (input.guide_button_key == 0 || key_code != input.guide_button_key) return false;
-    if (input.guide_key_pressed == !release) return true;
+    if (input.guide_button_key == 0 || key_code != input.guide_button_key) {
+      return false;
+    }
+    if (input.guide_key_pressed == !release) {
+      return true;
+    }
     input.guide_key_pressed = !release;
     if (input.guide_button_controller < 0 ||
         input.guide_button_controller >= static_cast<int>(input.gamepads.size())) {
@@ -272,15 +325,17 @@ namespace input {
       (((packet->flags & kSsKbeFlagExtended) != 0) ||
        (is_clean_edge_high && ((raw_high & 0x0100U) != 0U)) ||
        (raw_high == 0xE000U));
-    const uint8_t effective_kbe_flags = is_extended_key
-      ? static_cast<uint8_t>(packet->flags | kSsKbeFlagExtended)
-      : static_cast<uint8_t>(packet->flags & ~kSsKbeFlagExtended);
+    const uint8_t effective_kbe_flags = is_extended_key ? static_cast<uint8_t>(packet->flags | kSsKbeFlagExtended) : static_cast<uint8_t>(packet->flags & ~kSsKbeFlagExtended);
     const uint16_t key_code =
       (base_vk == 0x000DU && is_extended_key) ? static_cast<uint16_t>(0x0100U | base_vk) : base_vk;
-    if (passthrough_guide_key(*input, key_code, release, guide_press_allowed)) return;
+    if (passthrough_guide_key(*input, key_code, release, guide_press_allowed)) {
+      return;
+    }
     auto it = input->keys.find(key_code);
     if (release) {
-      if (it == input->keys.end()) return;
+      if (it == input->keys.end()) {
+        return;
+      }
       if (input->repeating_key == key_code) {
         task_pool.cancel(input->key_press_repeat_id);
         input->key_press_repeat_id = nullptr;
@@ -290,22 +345,34 @@ namespace input {
       refresh_shortcut_flags(*input);
       return;
     }
-    if (!config::input.keyboard || it != input->keys.end()) return;
-    if (input->shortcutFlags == input_t::SHORTCUT && apply_shortcut(key_code) > 0) return;
+    if (!config::input.keyboard || it != input->keys.end()) {
+      return;
+    }
+    if (input->shortcutFlags == input_t::SHORTCUT && apply_shortcut(key_code) > 0) {
+      return;
+    }
 
     uint8_t synthetic_modifiers = 0;
     if (!is_modifier(key_code)) {
       int client_modifier_flags = 0;
-      for (const auto &[client_key, held] : input->keys) update_shortcutFlags(&client_modifier_flags, client_key, false);
-      if (input->guide_key_pressed) update_shortcutFlags(&client_modifier_flags, input->guide_button_key, false);
-      if ((packet->modifiers & MODIFIER_SHIFT) && !(client_modifier_flags & input_t::SHIFT)) synthetic_modifiers |= MODIFIER_SHIFT;
-      if ((packet->modifiers & MODIFIER_CTRL) && !(client_modifier_flags & input_t::CTRL)) synthetic_modifiers |= MODIFIER_CTRL;
-      if ((packet->modifiers & MODIFIER_ALT) && !(client_modifier_flags & input_t::ALT)) synthetic_modifiers |= MODIFIER_ALT;
+      for (const auto &[client_key, held] : input->keys) {
+        update_shortcutFlags(&client_modifier_flags, client_key, false);
+      }
+      if (input->guide_key_pressed) {
+        update_shortcutFlags(&client_modifier_flags, input->guide_button_key, false);
+      }
+      if ((packet->modifiers & MODIFIER_SHIFT) && !(client_modifier_flags & input_t::SHIFT)) {
+        synthetic_modifiers |= MODIFIER_SHIFT;
+      }
+      if ((packet->modifiers & MODIFIER_CTRL) && !(client_modifier_flags & input_t::CTRL)) {
+        synthetic_modifiers |= MODIFIER_CTRL;
+      }
+      if ((packet->modifiers & MODIFIER_ALT) && !(client_modifier_flags & input_t::ALT)) {
+        synthetic_modifiers |= MODIFIER_ALT;
+      }
     }
     const uint16_t mapped_host_key =
-      (key_code == 0x010DU && config::input.keybindings.find(0x010D) == std::end(config::input.keybindings))
-        ? static_cast<uint16_t>(0x0100U | (static_cast<uint16_t>(map_keycode(0x000D)) & 0x00FFU))
-        : static_cast<uint16_t>(map_keycode(static_cast<short>(key_code)));
+      (key_code == 0x010DU && config::input.keybindings.find(0x010D) == std::end(config::input.keybindings)) ? static_cast<uint16_t>(0x0100U | (static_cast<uint16_t>(map_keycode(0x000D)) & 0x00FFU)) : static_cast<uint16_t>(map_keycode(static_cast<short>(key_code)));
     held_key_t held {mapped_host_key, effective_kbe_flags, synthetic_modifiers};
     input->keys.emplace(key_code, held);
     auto &host = host_keys[host_keycode(held.host_key)];
@@ -328,7 +395,9 @@ namespace input {
   }
 
   void passthrough(std::shared_ptr<input_t> &input, PNV_SCROLL_PACKET packet) {
-    if (!config::input.mouse) return;
+    if (!config::input.mouse) {
+      return;
+    }
     bool full_ticks_only = !config::input.high_resolution_scrolling;
 #ifdef _WIN32
     full_ticks_only = full_ticks_only || platf::mouse_requires_scroll_ticks(platf_input);
@@ -338,12 +407,16 @@ namespace input {
       platf::scroll(platf_input, delta);
     } else {
       const auto full_ticks = scroll_policy::accumulate(input->accumulated_vscroll_delta, util::endian::big(packet->scrollAmt1));
-      if (full_ticks) platf::scroll(platf_input, full_ticks);
+      if (full_ticks) {
+        platf::scroll(platf_input, full_ticks);
+      }
     }
   }
 
   void passthrough(std::shared_ptr<input_t> &input, PSS_HSCROLL_PACKET packet) {
-    if (!config::input.mouse) return;
+    if (!config::input.mouse) {
+      return;
+    }
     bool full_ticks_only = !config::input.high_resolution_scrolling;
 #ifdef _WIN32
     full_ticks_only = full_ticks_only || platf::mouse_requires_scroll_ticks(platf_input);
@@ -353,7 +426,9 @@ namespace input {
       platf::hscroll(platf_input, delta);
     } else {
       const auto full_ticks = scroll_policy::accumulate(input->accumulated_hscroll_delta, util::endian::big(packet->scrollAmount));
-      if (full_ticks) platf::hscroll(platf_input, full_ticks);
+      if (full_ticks) {
+        platf::hscroll(platf_input, full_ticks);
+      }
     }
   }
 
@@ -369,7 +444,9 @@ namespace input {
   }
 
   void passthrough(std::shared_ptr<input_t> &input, PSS_CONTROLLER_ARRIVAL_PACKET packet) {
-    if (!config::input.controller) return;
+    if (!config::input.controller) {
+      return;
+    }
     if (packet->controllerNumber >= input->gamepads.size()) {
       BOOST_LOG(warning) << "ControllerNumber out of range ["sv << packet->controllerNumber << ']';
       return;
@@ -422,7 +499,9 @@ namespace input {
   }
 
   void passthrough(std::shared_ptr<input_t> &input, PSS_STEAM_CONTROLLER_ATTRIBUTES_PACKET packet) {
-    if (!config::input.controller) return;
+    if (!config::input.controller) {
+      return;
+    }
     if (packet->controllerNumber >= input->gamepads.size()) {
       BOOST_LOG(warning) << "ControllerNumber out of range ["sv << static_cast<std::uint32_t>(packet->controllerNumber) << ']';
       return;
@@ -443,7 +522,9 @@ namespace input {
     copy_steam_attribute_string(attributes.board_serial, packet->boardSerial);
 
     if (gamepad.id < 0) {
-      if (!gamepad.alloc_failed) gamepad.pending_steam_attributes = attributes;
+      if (!gamepad.alloc_failed) {
+        gamepad.pending_steam_attributes = attributes;
+      }
       return;
     }
     forward_steam_attributes(gamepad, attributes);
@@ -463,7 +544,9 @@ namespace input {
         input->allocated_gamepads.fetch_and(~(1u << i), std::memory_order_relaxed);
       }
     }
-    if (!config::input.controller) return;
+    if (!config::input.controller) {
+      return;
+    }
 
     auto &gamepad = input->gamepads[packet->controllerNumber];
     if ((packet->activeGamepadMask & (1 << packet->controllerNumber)) && gamepad.id < 0 && !gamepad.alloc_failed) {
@@ -477,7 +560,8 @@ namespace input {
             platf_input,
             {id, static_cast<uint8_t>(packet->controllerNumber)},
             {0, 0, 0, input->persist_gamepads},
-            input->feedback_queue)) {
+            input->feedback_queue
+          )) {
         free_id(gamepadMask, id);
         gamepad.alloc_failed = true;
         gamepad.pending_steam_attributes.reset();
@@ -498,18 +582,27 @@ namespace input {
     std::uint16_t bf = packet->buttonFlags;
     std::uint32_t bf2 = static_cast<std::uint16_t>(packet->buttonFlags2);
     platf::gamepad_state_t gamepad_state {
-      bf | (bf2 << 16), packet->leftTrigger, packet->rightTrigger,
-      packet->leftStickX, packet->leftStickY, packet->rightStickX, packet->rightStickY
+      bf | (bf2 << 16),
+      packet->leftTrigger,
+      packet->rightTrigger,
+      packet->leftStickX,
+      packet->leftStickY,
+      packet->rightStickX,
+      packet->rightStickY
     };
 
     auto bf_new = gamepad_state.buttonFlags;
     switch (gamepad.back_button_state) {
       case button_state_e::UP:
-        if (!(platf::BACK & bf_new)) gamepad.back_button_state = button_state_e::NONE;
+        if (!(platf::BACK & bf_new)) {
+          gamepad.back_button_state = button_state_e::NONE;
+        }
         gamepad_state.buttonFlags &= ~platf::BACK;
         break;
       case button_state_e::DOWN:
-        if (platf::BACK & bf_new) gamepad.back_button_state = button_state_e::NONE;
+        if (platf::BACK & bf_new) {
+          gamepad.back_button_state = button_state_e::NONE;
+        }
         gamepad_state.buttonFlags |= platf::BACK;
         break;
       case button_state_e::NONE:
@@ -548,9 +641,13 @@ namespace input {
 
   void passthrough(std::shared_ptr<input_t> &input, std::vector<std::uint8_t> &&input_data, const crypto::PERM &permission) {
     bool schedule_input_task = false;
-    if (!(permission & crypto::PERM::_all_inputs)) return;
+    if (!(permission & crypto::PERM::_all_inputs)) {
+      return;
+    }
     const auto packet = validate_packet(input_data);
-    if (!packet) return;
+    if (!packet) {
+      return;
+    }
 
     if ((permission & crypto::PERM::_all_inputs) != crypto::PERM::_all_inputs) {
       switch (packet->magic) {
@@ -560,7 +657,9 @@ namespace input {
         case SS_CONTROLLER_MOTION_MAGIC:
         case SS_CONTROLLER_BATTERY_MAGIC:
         case SS_STEAM_CONTROLLER_ATTRIBUTES_MAGIC:
-          if (!(permission & crypto::PERM::input_controller)) return;
+          if (!(permission & crypto::PERM::input_controller)) {
+            return;
+          }
           break;
         case MOUSE_MOVE_REL_MAGIC_GEN5:
         case MOUSE_MOVE_ABS_MAGIC:
@@ -568,18 +667,26 @@ namespace input {
         case MOUSE_BUTTON_UP_EVENT_MAGIC_GEN5:
         case SCROLL_MAGIC_GEN5:
         case SS_HSCROLL_MAGIC:
-          if (!(permission & crypto::PERM::input_mouse)) return;
+          if (!(permission & crypto::PERM::input_mouse)) {
+            return;
+          }
           break;
         case KEY_DOWN_EVENT_MAGIC:
         case KEY_UP_EVENT_MAGIC:
         case UTF8_TEXT_EVENT_MAGIC:
-          if (!(permission & crypto::PERM::input_kbd)) return;
+          if (!(permission & crypto::PERM::input_kbd)) {
+            return;
+          }
           break;
         case SS_TOUCH_MAGIC:
-          if (!(permission & crypto::PERM::input_touch)) return;
+          if (!(permission & crypto::PERM::input_touch)) {
+            return;
+          }
           break;
         case SS_PEN_MAGIC:
-          if (!(permission & crypto::PERM::input_pen)) return;
+          if (!(permission & crypto::PERM::input_pen)) {
+            return;
+          }
           break;
         default:
           return;
@@ -587,7 +694,9 @@ namespace input {
     }
     {
       std::lock_guard<std::mutex> lg(input->input_queue_lock);
-      if (input->input_closed) return;
+      if (input->input_closed) {
+        return;
+      }
       input->input_queue.push_back({
         std::move(input_data),
         input->guide_permission_state.load(std::memory_order_acquire),
@@ -595,14 +704,20 @@ namespace input {
       });
       schedule_input_task = geometry::request_serialized_worker_wake(input->input_queue_task_scheduled);
     }
-    if (schedule_input_task) task_pool.push(passthrough_next_message, input);
+    if (schedule_input_task) {
+      task_pool.push(passthrough_next_message, input);
+    }
   }
 
   void reset(std::shared_ptr<input_t> &input) {
-    if (!input) return;
+    if (!input) {
+      return;
+    }
     {
       std::lock_guard<std::mutex> lg(input->input_queue_lock);
-      if (input->input_closed) return;
+      if (input->input_closed) {
+        return;
+      }
       input->input_closed = true;
       input->input_queue.clear();
     }
@@ -619,11 +734,15 @@ namespace input {
           mouse_press_owner[x] = nullptr;
         }
       }
-      for (const auto &[client_key, held] : input->keys) release_key(held);
+      for (const auto &[client_key, held] : input->keys) {
+        release_key(held);
+      }
       input->keys.clear();
       input->shortcutFlags = 0;
       input->guide_key_pressed = false;
-      for (auto &gamepad : input->gamepads) reset_gamepad(gamepad);
+      for (auto &gamepad : input->gamepads) {
+        reset_gamepad(gamepad);
+      }
       input->allocated_gamepads.store(0, std::memory_order_relaxed);
       if (input->client_context) {
         platf::touch_input_t touch {};

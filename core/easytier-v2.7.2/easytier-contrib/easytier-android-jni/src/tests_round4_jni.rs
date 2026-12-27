@@ -13,8 +13,8 @@ use std::time::{Duration, Instant};
 use jni::JNIEnv;
 use jni::objects::{JByteArray, JClass, JIntArray, JString};
 use jni::sys::{
-    JNI_FALSE, JNI_TRUE, JNI_VERSION_1_6, JNINativeInterface_, jarray, jboolean, jbyte,
-    jbyteArray, jclass, jint, jintArray, jlong, jobject, jsize, jstring, jthrowable,
+    JNI_FALSE, JNI_TRUE, JNI_VERSION_1_6, JNINativeInterface_, jarray, jboolean, jbyte, jbyteArray,
+    jclass, jint, jintArray, jlong, jobject, jsize, jstring, jthrowable,
 };
 use vibe_quic_core::audio_duplex::{
     MIC_FLAG_CLIENT_HW_AEC_ACTIVE, MIC_FLAG_CODEC_G711_VM, MIC_FLAG_VAD_SPEECH,
@@ -648,7 +648,10 @@ fn test_abi_r4_01_native_send_touch_frame_and_native_pop_video_frame_end_to_end(
             std::thread::sleep(Duration::from_millis(5));
         }
     }
-    assert!(got_32, "server must receive 32-contact 1552B aligned touch frame");
+    assert!(
+        got_32,
+        "server must receive 32-contact 1552B aligned touch frame"
+    );
     assert_eq!((tf_info.contact_count, tf_info.frame_seq), (32, 777));
     assert_eq!(popped_32[31].pointer_id, 31);
     assert!(got_vm_mic, "server must receive 164B VM G.711 mic packet");
@@ -669,19 +672,20 @@ fn test_abi_r4_01_native_send_touch_frame_and_native_pop_video_frame_end_to_end(
     let mut j_wrong_pin_obj = MockStringObj {
         cstr: CString::new(wrong_hex).unwrap(),
     };
-    let rc_pin_mismatch = Java_com_limelight_vibe_VibeQuicNativeBridge_nativeConnectAndLaunchWithCatalog(
-        jni_harness.env(),
-        JClass::default(),
-        unsafe { JString::from_raw((&mut j_addr_obj as *mut MockStringObj).cast()) },
-        cli_id as jlong,
-        unsafe { JString::from_raw((&mut j_wrong_pin_obj as *mut MockStringObj).cast()) },
-        1,
-        1920,
-        1080,
-        6_000,
-        25_000,
-        JString::default(),
-    );
+    let rc_pin_mismatch =
+        Java_com_limelight_vibe_VibeQuicNativeBridge_nativeConnectAndLaunchWithCatalog(
+            jni_harness.env(),
+            JClass::default(),
+            unsafe { JString::from_raw((&mut j_addr_obj as *mut MockStringObj).cast()) },
+            cli_id as jlong,
+            unsafe { JString::from_raw((&mut j_wrong_pin_obj as *mut MockStringObj).cast()) },
+            1,
+            1920,
+            1080,
+            6_000,
+            25_000,
+            JString::default(),
+        );
     assert_eq!(
         rc_pin_mismatch, -403,
         "nativeConnectAndLaunchWithCatalog must return -403L on Ed25519 pin mismatch (fail-closed)!"
@@ -732,8 +736,10 @@ fn exercise_live_display_capability(capable: bool) {
     assert_ne!(srv_h, 0);
     // The test server advertises the simulated host, independently of the
     // OS running the JVM. Real hosts still publish platform capabilities.
-    assert_eq!(vibe_quic_core::ffi::vibe_server_set_virtual_display_capable(
-        srv_h, u8::from(capable)), 0);
+    assert_eq!(
+        vibe_quic_core::ffi::vibe_server_set_virtual_display_capable(srv_h, u8::from(capable)),
+        0
+    );
     let addr_c = CString::new(format!("127.0.0.1:{}", port)).unwrap();
     let srv_c = CString::new(srv_hex).unwrap();
     let cli_c = CString::new(cli_hex).unwrap();
@@ -753,7 +759,10 @@ fn exercise_live_display_capability(capable: bool) {
         0,
         500,
     );
-    assert!(stun_rtt_us >= 1, "JNI STUN probe must return microsecond RTT >= 1");
+    assert!(
+        stun_rtt_us >= 1,
+        "JNI STUN probe must return microsecond RTT >= 1"
+    );
 
     // 2. JNI self-loopback anti-avalanche sentinel (`-409L`)
     let mut j_addr_self = MockStringObj {
@@ -793,16 +802,24 @@ fn exercise_live_display_capability(capable: bool) {
         )
     };
     assert!((cli_h as i64) > 0);
-    let read_mode = |jni_harness: &mut MockJniHarness| crate::vibe_jni::Java_com_limelight_vibe_VibeQuicNativeBridge_nativeHostDisplayMode(
-        jni_harness.env(), JClass::default(), cli_h as jlong,
-    ) as u64;
+    let read_mode = |jni_harness: &mut MockJniHarness| {
+        crate::vibe_jni::Java_com_limelight_vibe_VibeQuicNativeBridge_nativeHostDisplayMode(
+            jni_harness.env(),
+            JClass::default(),
+            cli_h as jlong,
+        ) as u64
+    };
     let before = read_mode(&mut jni_harness);
     assert_eq!(before >> 48, u64::from(!capable) << 1);
     let result = Java_com_limelight_vibe_VibeQuicNativeBridge_nativeSetHostPrivacyCurtain(
-        jni_harness.env(), JClass::default(), cli_h as jlong, JNI_TRUE,
+        jni_harness.env(),
+        JClass::default(),
+        cli_h as jlong,
+        JNI_TRUE,
     );
     let mut curtain = 99u8;
-    let set_screen = |enabled| vibe_quic_core::ffi::vibe_client_set_privacy_screen(cli_h, enabled, false);
+    let set_screen =
+        |enabled| vibe_quic_core::ffi::vibe_client_set_privacy_screen(cli_h, enabled, false);
     if capable {
         assert_eq!(result, 0);
         for _ in 0..40 {
@@ -820,7 +837,10 @@ fn exercise_live_display_capability(capable: bool) {
         assert_eq!(result, -1);
         assert_eq!(set_screen(true), -1);
         assert_eq!(read_mode(&mut jni_harness), before);
-        assert_eq!(unsafe { vibe_server_pop_privacy_curtain_event(srv_h, &mut curtain) }, 0);
+        assert_eq!(
+            unsafe { vibe_server_pop_privacy_curtain_event(srv_h, &mut curtain) },
+            0
+        );
     }
 
     vibe_client_close(cli_h);

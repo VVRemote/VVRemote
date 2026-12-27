@@ -6,21 +6,21 @@ import subprocess
 import tempfile
 
 ROOT = Path(__file__).resolve().parents[2]
-source = (ROOT / 'src/input.cpp').read_text(encoding='utf-8')
+source = (ROOT / "src/input.cpp").read_text(encoding="utf-8")
 
 
 def block(marker):
     start = source.index(marker)
-    brace = source.index('{', start)
+    brace = source.index("{", start)
     depth = 1
     end = brace + 1
     while depth:
-        depth += (source[end] == '{') - (source[end] == '}')
+        depth += (source[end] == "{") - (source[end] == "}")
         end += 1
     return source[start:end]
 
 
-prefix = r'''
+prefix = r"""
 #ifndef _WIN32
 #define _WIN32 1
 #endif
@@ -44,9 +44,9 @@ namespace platf {
 }
 platf::input_t platf_input;
 namespace scroll_policy = input::scroll_policy;
-'''
+"""
 
-main = r'''
+main = r"""
 int main() {
   auto first = std::make_shared<input_t>();
   auto second = std::make_shared<input_t>();
@@ -74,13 +74,22 @@ int main() {
   v.scrollAmt1 = 70; passthrough(first, &v);
   assert((platf::vertical == std::vector<int>{75, 120, 5, 120}));
 }
-'''
+"""
 
-program = prefix + block('  void passthrough(std::shared_ptr<input_t> &input, PNV_SCROLL_PACKET packet)') + '\n' + block('  void passthrough(std::shared_ptr<input_t> &input, PSS_HSCROLL_PACKET packet)') + '\n' + main
+program = (
+    prefix
+    + block("  void passthrough(std::shared_ptr<input_t> &input, PNV_SCROLL_PACKET packet)")
+    + "\n"
+    + block("  void passthrough(std::shared_ptr<input_t> &input, PSS_HSCROLL_PACKET packet)")
+    + "\n"
+    + main
+)
 with tempfile.TemporaryDirectory() as tmp:
-    src = Path(tmp) / 'test.cpp'
-    exe = Path(tmp) / 'test.exe'
-    src.write_text(program, encoding='utf-8')
-    subprocess.run(['g++', '-std=c++20', '-Wall', '-Wextra', '-Werror', '-I', str(ROOT), str(src), '-o', str(exe)], check=True)
+    src = Path(tmp) / "test.cpp"
+    exe = Path(tmp) / "test.exe"
+    src.write_text(program, encoding="utf-8")
+    subprocess.run(
+        ["g++", "-std=c++20", "-Wall", "-Wextra", "-Werror", "-I", str(ROOT), str(src), "-o", str(exe)], check=True
+    )
     subprocess.run([str(exe)], check=True)
-print('Scroll backend fallback tests passed')
+print("Scroll backend fallback tests passed")

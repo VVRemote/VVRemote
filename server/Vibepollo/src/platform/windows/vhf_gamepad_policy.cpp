@@ -3,8 +3,9 @@
  * @brief Definitions for translating normalized gamepad state into the VHF driver protocol.
  */
 // local includes
-#include "src/steam_controller_protocol.h"
 #include "vhf_gamepad_policy.h"
+
+#include "src/steam_controller_protocol.h"
 
 // standard includes
 #include <algorithm>
@@ -22,7 +23,10 @@ namespace platf::vhf_gamepad {
 
   std::optional<std::uint8_t> map_steam_touch(
     std::map<std::uint64_t, std::uint8_t> &pointers,
-    std::uint8_t event, std::uint64_t pointer, float x) {
+    std::uint8_t event,
+    std::uint64_t pointer,
+    float x
+  ) {
     const auto kind = static_cast<lvg::touch_event>(event);
     if (kind == lvg::touch_event::cancel_all) {
       pointers.clear();
@@ -35,7 +39,9 @@ namespace platf::vhf_gamepad {
       }
       const std::uint8_t contact = x >= 0.5f ? 1 : 0;
       for (const auto &[id, occupied] : pointers) {
-        if (occupied == contact) return std::nullopt;
+        if (occupied == contact) {
+          return std::nullopt;
+        }
       }
       existing = pointers.emplace(pointer, contact).first;
     }
@@ -55,7 +61,8 @@ namespace platf::vhf_gamepad {
     for (const auto candidate : {
            lvg::profile::xbox_series,
            lvg::profile::dualsense,
-           lvg::profile::dualshock_4}) {
+           lvg::profile::dualshock_4
+         }) {
       if ((available_profiles & lvg::profile_bit(candidate)) != 0) {
         return candidate;
       }
@@ -250,8 +257,8 @@ namespace platf::vhf_gamepad {
                          (!have_previous ||
                           previous.low_frequency != feedback.low_frequency ||
                           previous.high_frequency != feedback.high_frequency) ?
-                           rumble_poll_outcome_e::raise_attempted :
-                           rumble_poll_outcome_e::deduplicated;
+                                          rumble_poll_outcome_e::raise_attempted :
+                                          rumble_poll_outcome_e::deduplicated;
 
     return {
       driver_slot,
@@ -354,10 +361,8 @@ namespace platf::vhf_gamepad {
       if (payload.valid & lvg::ps_output_triggers_valid) {
         feedback.left_effect.mode = payload.left_trigger.mode;
         feedback.right_effect.mode = payload.right_trigger.mode;
-        std::memcpy(feedback.left_effect.parameters.data(), payload.left_trigger.parameters,
-                    feedback.left_effect.parameters.size());
-        std::memcpy(feedback.right_effect.parameters.data(), payload.right_trigger.parameters,
-                    feedback.right_effect.parameters.size());
+        std::memcpy(feedback.left_effect.parameters.data(), payload.left_trigger.parameters, feedback.left_effect.parameters.size());
+        std::memcpy(feedback.right_effect.parameters.data(), payload.right_trigger.parameters, feedback.right_effect.parameters.size());
         // Both triggers travel in one report, so both are always current.
         feedback.trigger_event_flags = DS_EFFECT_LEFT_TRIGGER | DS_EFFECT_RIGHT_TRIGGER;
         feedback.has_trigger_effects = true;
@@ -492,53 +497,56 @@ namespace platf::vhf_gamepad {
   std::uint8_t synthesize_steam_rumble(const steam_haptic_t &haptic, synthesized_rumble_t &rumble) noexcept {
     const auto &report = haptic.report;
     switch (report[0]) {
-      case 0x80: {
-        // Rumble: type u8, intensity u16, left {speed u16, gain s8}, right {speed u16, gain s8}.
-        // The speeds are already the client's motor range. Steam keeps re-sending while it
-        // rumbles (every <= 50 ms) and sends zeros to stop; the hold is the safety timeout
-        // the real unit applies when those re-sends stop coming.
-        if (haptic.length < 10) {
-          return 0;
+      case 0x80:
+        {
+          // Rumble: type u8, intensity u16, left {speed u16, gain s8}, right {speed u16, gain s8}.
+          // The speeds are already the client's motor range. Steam keeps re-sending while it
+          // rumbles (every <= 50 ms) and sends zeros to stop; the hold is the safety timeout
+          // the real unit applies when those re-sends stop coming.
+          if (haptic.length < 10) {
+            return 0;
+          }
+          rumble.left = read_le16(&report[4]);
+          rumble.right = read_le16(&report[7]);
+          rumble.left_hold_ms = STEAM_HAPTIC_RUMBLE_TIMEOUT_MS;
+          rumble.right_hold_ms = STEAM_HAPTIC_RUMBLE_TIMEOUT_MS;
+          return STEAM_HAPTIC_LEFT | STEAM_HAPTIC_RIGHT;
         }
-        rumble.left = read_le16(&report[4]);
-        rumble.right = read_le16(&report[7]);
-        rumble.left_hold_ms = STEAM_HAPTIC_RUMBLE_TIMEOUT_MS;
-        rumble.right_hold_ms = STEAM_HAPTIC_RUMBLE_TIMEOUT_MS;
-        return STEAM_HAPTIC_LEFT | STEAM_HAPTIC_RIGHT;
-      }
-      case 0x81: {
-        // Pulse: side u8, on_us u16, off_us u16, repeat u16. The duty cycle is the magnitude
-        // and the train's length the hold (never shorter than a motor can show), and a
-        // zero-repeat pulse (Steam's stop) silences the side.
-        if (haptic.length < 8) {
-          return 0;
+      case 0x81:
+        {
+          // Pulse: side u8, on_us u16, off_us u16, repeat u16. The duty cycle is the magnitude
+          // and the train's length the hold (never shorter than a motor can show), and a
+          // zero-repeat pulse (Steam's stop) silences the side.
+          if (haptic.length < 8) {
+            return 0;
+          }
+          const std::uint64_t on_us = read_le16(&report[2]);
+          const std::uint64_t off_us = read_le16(&report[4]);
+          const std::uint64_t repeat = read_le16(&report[6]);
+          std::uint16_t magnitude = 0;
+          std::uint32_t hold_ms = 0;
+          if (repeat != 0 && on_us != 0) {
+            const std::uint64_t period_us = on_us + off_us;
+            magnitude = static_cast<std::uint16_t>(on_us * 65535u / period_us);
+            const std::uint64_t train_ms = (repeat * period_us + 999) / 1000;
+            hold_ms = static_cast<std::uint32_t>(std::clamp<std::uint64_t>(train_ms, STEAM_HAPTIC_MIN_HOLD_MS, 10'000));
+          }
+          return set_sides(rumble, sides_of(0x81, report[1]), magnitude, hold_ms);
         }
-        const std::uint64_t on_us = read_le16(&report[2]);
-        const std::uint64_t off_us = read_le16(&report[4]);
-        const std::uint64_t repeat = read_le16(&report[6]);
-        std::uint16_t magnitude = 0;
-        std::uint32_t hold_ms = 0;
-        if (repeat != 0 && on_us != 0) {
-          const std::uint64_t period_us = on_us + off_us;
-          magnitude = static_cast<std::uint16_t>(on_us * 65535u / period_us);
-          const std::uint64_t train_ms = (repeat * period_us + 999) / 1000;
-          hold_ms = static_cast<std::uint32_t>(std::clamp<std::uint64_t>(train_ms, STEAM_HAPTIC_MIN_HOLD_MS, 10'000));
+      case 0x82:
+        {
+          // Command: side u8, command u8 (0 off, 1 tick, 2 click, 3 tone, 4 rumble, 5 noise,
+          // 6 script, 7 sweep), gain_db s8. Steam's test screen re-sends a click every 100 ms
+          // for as long as it wants the pad to buzz and never sends an off, so a tick or click
+          // holds a little longer than that interval; the continuous effects run until their off.
+          if (haptic.length < 4) {
+            return 0;
+          }
+          const std::uint8_t command = report[2];
+          const std::uint16_t magnitude = command == 0 ? 0 : magnitude_from_db(static_cast<std::int8_t>(report[3]));
+          const std::uint32_t hold_ms = (command == 1 || command == 2) ? STEAM_HAPTIC_CLICK_HOLD_MS : 0;
+          return set_sides(rumble, sides_of(0x82, report[1]), magnitude, hold_ms);
         }
-        return set_sides(rumble, sides_of(0x81, report[1]), magnitude, hold_ms);
-      }
-      case 0x82: {
-        // Command: side u8, command u8 (0 off, 1 tick, 2 click, 3 tone, 4 rumble, 5 noise,
-        // 6 script, 7 sweep), gain_db s8. Steam's test screen re-sends a click every 100 ms
-        // for as long as it wants the pad to buzz and never sends an off, so a tick or click
-        // holds a little longer than that interval; the continuous effects run until their off.
-        if (haptic.length < 4) {
-          return 0;
-        }
-        const std::uint8_t command = report[2];
-        const std::uint16_t magnitude = command == 0 ? 0 : magnitude_from_db(static_cast<std::int8_t>(report[3]));
-        const std::uint32_t hold_ms = (command == 1 || command == 2) ? STEAM_HAPTIC_CLICK_HOLD_MS : 0;
-        return set_sides(rumble, sides_of(0x82, report[1]), magnitude, hold_ms);
-      }
       default:
         // LFO tone, log sweep, script: nothing a rumble motor can stand in for.
         return 0;
@@ -603,8 +611,7 @@ namespace platf::vhf_gamepad {
     const std::uint32_t month = mp < 10 ? mp + 3 : mp - 9;
     const std::uint32_t year = yoe + era * 400 + (month <= 2 ? 1 : 0);
     char text[32];
-    std::snprintf(text, sizeof(text), "%04u-%02u-%02u %02u:%02u:%02u UTC", year, month, day,
-                  second_of_day / 3600, (second_of_day / 60) % 60, second_of_day % 60);
+    std::snprintf(text, sizeof(text), "%04u-%02u-%02u %02u:%02u:%02u UTC", year, month, day, second_of_day / 3600, (second_of_day / 60) % 60, second_of_day % 60);
     return text;
   }
 

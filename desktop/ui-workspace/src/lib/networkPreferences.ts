@@ -1,12 +1,7 @@
 import { tr } from '@/i18n';
-export type StreamRoute =
-  | { mode: 'system' }
-  | { mode: 'direct'; interface_index: number }
-  | { mode: 'socks5'; server: string; bypass_private: boolean };
+export type StreamRoute = { mode: 'system' } | { mode: 'direct'; interface_index: number } | { mode: 'socks5'; server: string; bypass_private: boolean };
 
-export type WebRoute =
-  | { mode: 'system' | 'direct' }
-  | { mode: 'http' | 'socks5'; server: string };
+export type WebRoute = { mode: 'system' | 'direct' } | { mode: 'http' | 'socks5'; server: string };
 
 export interface NetworkPreferences {
   stream: StreamRoute;
@@ -34,10 +29,7 @@ export function normalizeProxyAddress(raw: string): string {
   if (match && Number(match[2]) > 0 && Number(match[2]) <= 65535) {
     try {
       const host = new URL(`http://${match[1]}/`).hostname;
-      if (
-        (match[1].startsWith('[') || host === match[1]) &&
-        !['[::]', '0.0.0.0', '255.255.255.255'].includes(host)
-      ) return `${host}:${Number(match[2])}`;
+      if ((match[1].startsWith('[') || host === match[1]) && !['[::]', '0.0.0.0', '255.255.255.255'].includes(host)) return `${host}:${Number(match[2])}`;
     } catch {
       // Invalid IPv4 octets or malformed IPv6.
     }
@@ -56,8 +48,16 @@ export function streamLabel(snapshot: NetworkSnapshot) {
 }
 
 export const webLabels: Record<WebRoute['mode'], string> = {
-  get system() { return tr('routing.system'); },
-  get direct() { return tr('routing.none'); },
-  get http() { return tr('routing.http'); },
-  get socks5() { return tr('devices.proxy'); },
+  get system() {
+    return tr('routing.system');
+  },
+  get direct() {
+    return tr('routing.none');
+  },
+  get http() {
+    return tr('routing.http');
+  },
+  get socks5() {
+    return tr('devices.proxy');
+  },
 };

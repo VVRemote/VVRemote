@@ -360,7 +360,9 @@ namespace platf::dxgi {
 
     auto anon_connector = std::make_unique<AnonymousPipeFactory>();
 
-    auto control_pipe = anon_connector->create_server(pipe_guid, [this]() { return stop_requested(); });
+    auto control_pipe = anon_connector->create_server(pipe_guid, [this]() {
+      return stop_requested();
+    });
     if (!control_pipe) {
       BOOST_LOG(error) << "IPC pipe setup failed for WGC session; aborting";
       return;

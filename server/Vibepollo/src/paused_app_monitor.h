@@ -46,8 +46,12 @@ namespace proc {
         worker_([this](std::stop_token stop) {
           std::unique_lock lock(mutex_);
           while (!stop.stop_requested()) {
-            cv_.wait_for(lock, stop, interval_, [] { return false; });
-            if (stop.stop_requested()) break;
+            cv_.wait_for(lock, stop, interval_, [] {
+              return false;
+            });
+            if (stop.stop_requested()) {
+              break;
+            }
             lock.unlock();
             poll_();
             lock.lock();
@@ -65,7 +69,9 @@ namespace proc {
     void stop() {
       worker_.request_stop();
       cv_.notify_all();
-      if (worker_.joinable()) worker_.join();
+      if (worker_.joinable()) {
+        worker_.join();
+      }
     }
 
   private:

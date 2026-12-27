@@ -53,7 +53,7 @@ namespace stream {
     if (demand.fec_percentage != 0) {
       const auto max_data_per_block = 255 * 100 / (100 + demand.fec_percentage);
       const auto blocks = demand.independent_fec_blocks ? 4 * fps :
-                          std::min(4 * fps, ceil_div(data, max_data_per_block) + fps - 1);
+                                                          std::min(4 * fps, ceil_div(data, max_data_per_block) + fps - 1);
       // Each protected block has at least one parity shard. Bound its ceil
       // and any client minimum separately, including uneven frame sizes.
       parity = ceil_div(data * demand.fec_percentage, 100) +

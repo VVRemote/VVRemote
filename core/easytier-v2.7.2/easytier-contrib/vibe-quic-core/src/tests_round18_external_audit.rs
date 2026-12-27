@@ -16,6 +16,7 @@ use std::net::{IpAddr, Ipv4Addr, SocketAddr};
 use std::sync::Arc;
 use std::time::Duration;
 
+use crate::VibeQuicClient;
 use crate::crypto_pair::VibeIdentity;
 use crate::net_policy::{
     VspEpochRingPolicy, VspMigrationPolicy, VspMtuPolicy, VspSyntheticFirewallPolicy,
@@ -30,7 +31,6 @@ use crate::stun_mux::{
     encode_vsp_zero_amp_stun_request_stack, try_handle_inbound_stun_packet,
 };
 use crate::tw_arrival_tracker::TwSeqArrivalTracker;
-use crate::{VibeQuicClient};
 
 #[test]
 fn test_r18_p0_probe_376b_epoch_zero_sentinel_and_198_19_254_isolation() {
@@ -61,13 +61,19 @@ fn test_r18_p0_probe_376b_epoch_zero_sentinel_and_198_19_254_isolation() {
     }
     for valid_ep in 1u8..=253u8 {
         let wire = [0x56, 0x53, 0x01, valid_ep, 0x43];
-        assert_eq!(VspEpochRingPolicy::decode_tunnel_wire_prefix(&wire), Some(valid_ep));
+        assert_eq!(
+            VspEpochRingPolicy::decode_tunnel_wire_prefix(&wire),
+            Some(valid_ep)
+        );
     }
     assert_eq!(VspEpochRingPolicy::next_tunnel_epoch(252), 253);
     assert_eq!(VspEpochRingPolicy::next_tunnel_epoch(253), 1);
 
     // 3. 198.19.254.0/24 synthetic test bus leaves ALL of Clash's default 198.18.0.0/16 Fake-IP pool routable!
-    assert_eq!(VspSyntheticFirewallPolicy::INPROC_OVERLAY_V4_PREFIX, [198, 19, 254]);
+    assert_eq!(
+        VspSyntheticFirewallPolicy::INPROC_OVERLAY_V4_PREFIX,
+        [198, 19, 254]
+    );
     let clash_default_hi = IpAddr::V4(Ipv4Addr::new(198, 18, 254, 1));
     assert!(
         VspSyntheticFirewallPolicy::is_fake_ip_tun_allowed(clash_default_hi)
@@ -75,7 +81,9 @@ fn test_r18_p0_probe_376b_epoch_zero_sentinel_and_198_19_254_isolation() {
         "198.18.254.1 inside Clash default 198.18.0.1/16 must remain routable as Fake-IP TUN"
     );
     let upper_bus = IpAddr::V4(Ipv4Addr::new(198, 19, 254, 1));
-    assert!(VspSyntheticFirewallPolicy::is_os_forbidden_synthetic_ip(upper_bus));
+    assert!(VspSyntheticFirewallPolicy::is_os_forbidden_synthetic_ip(
+        upper_bus
+    ));
 }
 
 #[test]
@@ -96,14 +104,18 @@ fn test_r18_p1_dns_domestic_only_and_strict_qname_qtype_echo() {
     forged[3] = 0x80; // RA=1, RCODE=0
     forged[6..8].copy_from_slice(&1u16.to_be_bytes()); // ANCOUNT = 1
     // Append compressed RR pointing to 0xC00C, TYPE=A(1), CLASS=IN(1), TTL=60, RDLEN=4, IP=93.184.216.34
-    forged.extend_from_slice(&[0xC0, 0x0C, 0x00, 0x01, 0x00, 0x01, 0, 0, 0, 60, 0, 4, 93, 184, 216, 34]);
+    forged.extend_from_slice(&[
+        0xC0, 0x0C, 0x00, 0x01, 0x00, 0x01, 0, 0, 0, 60, 0, 4, 93, 184, 216, 34,
+    ]);
 
     assert!(
-        parse_rfc1035_dns_response_for_query(&forged, 0x4242, Some("stun.vibepollo.org"), Some(1)).is_err(),
+        parse_rfc1035_dns_response_for_query(&forged, 0x4242, Some("stun.vibepollo.org"), Some(1))
+            .is_err(),
         "mismatched QNAME echo MUST be rejected"
     );
     assert!(
-        parse_rfc1035_dns_response_for_query(&forged, 0x4242, Some("EVIL.Example.COM."), Some(28)).is_err(),
+        parse_rfc1035_dns_response_for_query(&forged, 0x4242, Some("EVIL.Example.COM."), Some(28))
+            .is_err(),
         "mismatched QTYPE (AAAA vs A) echo MUST be rejected"
     );
     let ok_ips =
@@ -151,8 +163,10 @@ fn test_r18_p1_stun_bare_20b_scanner_drop_zero_amp_and_hmac_vp01() {
     );
 
     // 3. Offline 0-RTT HMAC-SHA256 token in slot-1 (clock skew tolerance) -> accepted with <= 1.00x amplification!
-    let valid_token =
-        derive_prflx_punch_token(&host_id.ed25519_pubkey, current_vp01_time_slot().saturating_sub(1));
+    let valid_token = derive_prflx_punch_token(
+        &host_id.ed25519_pubkey,
+        current_vp01_time_slot().saturating_sub(1),
+    );
     let valid_len = encode_vsp_zero_amp_stun_request_stack(
         &tx_id,
         PrflxProbePayload {
@@ -163,9 +177,15 @@ fn test_r18_p1_stun_bare_20b_scanner_drop_zero_amp_and_hmac_vp01() {
         },
         &mut req_76b,
     );
-    let resp_len = try_handle_inbound_stun_packet(&req_76b[..valid_len], peer_v6, &limiter, &filter, &mut out_resp)
-        .flatten()
-        .expect("HMAC-authenticated 76B VP01 probe must succeed");
+    let resp_len = try_handle_inbound_stun_packet(
+        &req_76b[..valid_len],
+        peer_v6,
+        &limiter,
+        &filter,
+        &mut out_resp,
+    )
+    .flatten()
+    .expect("HMAC-authenticated 76B VP01 probe must succeed");
     assert!(
         resp_len <= valid_len,
         "strict <= 1.00x zero-amplification violated: resp {} > req {}",
@@ -180,14 +200,20 @@ fn test_r18_p1_unified_tw_seq_audio_video_reorder_tolerant_tracker() {
     // Interleave 0x01 video shards and 0x02 audio frames with minor 4-packet UDP reordering (no real loss):
     // True emitted sequence: 100(V), 101(A), 102(V), 103(V), 104(A), 105(V), 106(V), 107(A), 108(V)
     // Arrival order on wire: 100, 103, 101, 102, 105, 104, 106, 108, 107
-    for (idx, seq) in [100u32, 103, 101, 102, 105, 104, 106, 108, 107].into_iter().enumerate() {
+    for (idx, seq) in [100u32, 103, 101, 102, 105, 104, 106, 108, 107]
+        .into_iter()
+        .enumerate()
+    {
         let send_us = (seq as u64) * 1_000;
         let recv_us = 10_000 + (idx as u64) * 1_000;
         tracker.record_arrival(seq, send_us, recv_us, if seq % 3 == 1 { 120 } else { 1144 });
     }
     let (recv_cnt, lost_cnt, samples) = tracker.drain_window_snapshot(48);
     assert_eq!(recv_cnt, 9);
-    assert_eq!(lost_cnt, 0, "interleaved audio/video + 4-pkt reordering must report 0 lost packets");
+    assert_eq!(
+        lost_cnt, 0,
+        "interleaved audio/video + 4-pkt reordering must report 0 lost packets"
+    );
     assert_eq!(samples.len(), 9);
 
     // Now drop packet 110 and advance past the 8-packet reorder horizon (111..=120):
@@ -197,7 +223,10 @@ fn test_r18_p1_unified_tw_seq_audio_video_reorder_tolerant_tracker() {
     }
     let (recv2, lost2, _) = tracker.drain_window_snapshot(48);
     assert_eq!(recv2, 11);
-    assert_eq!(lost2, 1, "genuine drop at tw_seq=110 beyond 8-pkt horizon must report exact 1 loss");
+    assert_eq!(
+        lost2, 1,
+        "genuine drop at tw_seq=110 beyond 8-pkt horizon must report exact 1 loss"
+    );
 }
 
 #[tokio::test]
@@ -213,13 +242,9 @@ async fn test_r18_p1_passive_viewer_sub_rtt_post_migration_unclamp() {
     server.authorize_ed25519_pubkey(cli_id.ed25519_pubkey, PERM_ALL_DEFAULT);
 
     let client = Arc::new(
-        VibeQuicClient::connect_pinned(
-            server.local_addr(),
-            &cli_id,
-            srv_id.ed25519_pubkey,
-        )
-        .await
-        .unwrap(),
+        VibeQuicClient::connect_pinned(server.local_addr(), &cli_id, srv_id.ed25519_pubkey)
+            .await
+            .unwrap(),
     );
     let mut sreq = StartSessionRequest::default();
     sreq.app_id = 1;
@@ -244,10 +269,21 @@ async fn test_r18_p1_passive_viewer_sub_rtt_post_migration_unclamp() {
     let _ = client.notify_path_handover(1).unwrap();
     for fid in 2..=5u32 {
         tokio::time::sleep(Duration::from_millis(12)).await;
-        let _ = server.send_video_frame_packetized(0, fid, 0, false, Some(0), 0, None, &[], &[&dummy_slice]);
+        let _ = server.send_video_frame_packetized(
+            0,
+            fid,
+            0,
+            false,
+            Some(0),
+            0,
+            None,
+            &[],
+            &[&dummy_slice],
+        );
     }
     tokio::time::sleep(Duration::from_millis(30)).await;
-    let _ = server.send_video_frame_packetized(0, 6, 0, false, Some(0), 0, None, &[], &[&dummy_slice]);
+    let _ =
+        server.send_video_frame_packetized(0, 6, 0, false, Some(0), 0, None, &[], &[&dummy_slice]);
 
     assert!(
         !server.state.pacing_handle.is_migration_clamp_active(),
@@ -273,7 +309,10 @@ fn test_r19_vp01_paired_secret_blocks_public_host_pubkey_harvester() {
     let srv_sec = host_id
         .derive_static_pair_punch_secret(&cli_id.ed25519_pubkey)
         .expect("server static DH secret");
-    assert_eq!(cli_sec, srv_sec, "client and server static DH pair_punch_secret must match 1:1");
+    assert_eq!(
+        cli_sec, srv_sec,
+        "client and server static DH pair_punch_secret must match 1:1"
+    );
     let atk_sec = attacker_id
         .derive_static_pair_punch_secret(&host_id.ed25519_pubkey)
         .unwrap();
@@ -334,7 +373,10 @@ fn test_r19_vp01_paired_secret_blocks_public_host_pubkey_harvester() {
     )
     .flatten()
     .expect("Paired secret VP01 token must succeed in steady state");
-    assert_eq!(resp_len, 64, "IPv4 VP01 response with 4B SOFTWARE(0) + 20B VP01 + 8B CRC must be 64B");
+    assert_eq!(
+        resp_len, 64,
+        "IPv4 VP01 response with 4B SOFTWARE(0) + 20B VP01 + 8B CRC must be 64B"
+    );
 
     // Temporarily opening pairing window enables public PK_host token, and closing disables it again:
     filter.set_pairing_window_open(true);

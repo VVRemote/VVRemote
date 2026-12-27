@@ -3,6 +3,7 @@
 These compile the production methods with deterministic collaborators. Native
 Windows IPC and display qualification remain separate.
 """
+
 import pathlib
 import re
 import subprocess
@@ -33,7 +34,8 @@ legacy_notify = function(legacy, "void notify_recovery_status_locked()")
 legacy_publish = function(legacy, "void publish_recovery_status(")
 legacy_heartbeat = function(legacy, "bool check_heartbeat_timeout()")
 
-program = r'''
+program = (
+    r"""
 #include <atomic>
 #include <cassert>
 #include <chrono>
@@ -61,7 +63,11 @@ struct StateMachine {
   std::optional<std::tuple<std::uint64_t, RecoveryStatus, std::uint64_t, std::uint64_t>> last_recovery_notification_;
   void notify_recovery_status();
 };
-''' + wire + "\n" + notify + r'''
+"""
+    + wire
+    + "\n"
+    + notify
+    + r"""
 struct ServiceState {
   recovery_status::policy recovery_status;
   std::mutex recovery_status_mutex;
@@ -76,7 +82,13 @@ struct ServiceState {
   std::atomic<std::int64_t> heartbeat_optional_until_ms {0}, last_heartbeat_ms {0}, heartbeat_revert_deadline_ms {0};
   static constexpr auto kHeartbeatMissWindow = std::chrono::seconds {30};
   static constexpr auto kHeartbeatRecoveryWindow = std::chrono::minutes {2};
-''' + legacy_notify + "\n" + legacy_publish + "\n" + legacy_heartbeat + r'''
+"""
+    + legacy_notify
+    + "\n"
+    + legacy_publish
+    + "\n"
+    + legacy_heartbeat
+    + r"""
 };
 
 int main() {
@@ -137,12 +149,27 @@ int main() {
   legacy.notify_recovery_status_locked();
   assert(sent == 1); // Cleared callback cannot use a destroyed pipe.
 }
-'''
+"""
+)
 
 with tempfile.TemporaryDirectory(prefix="recovery-event-notifications-") as temporary:
     source = pathlib.Path(temporary) / "test.cpp"
     binary = pathlib.Path(temporary) / "test"
     source.write_text(program)
-    subprocess.run([compiler, "-std=c++20", "-Wall", "-Wextra", "-Werror", "-pthread",
-                    "-I", str(root), str(source), "-o", str(binary)], check=True)
+    subprocess.run(
+        [
+            compiler,
+            "-std=c++20",
+            "-Wall",
+            "-Wextra",
+            "-Werror",
+            "-pthread",
+            "-I",
+            str(root),
+            str(source),
+            "-o",
+            str(binary),
+        ],
+        check=True,
+    )
     subprocess.run([str(binary)], check=True)

@@ -38,10 +38,15 @@ def require_force_guard(text: str, label: str) -> None:
     if not match or text.count(command) != match.group().count(command):
         raise AssertionError(f"{label} forceful termination escaped the exact host helper")
     shutdown = match.group()
-    for guard in ("VIBEPOLLO_PACKAGE_FORCE", "vibepollo_package_backup_for_force",
-                  "vibepollo_original_invocation", "vibepollo_original_cgroup",
-                  "vibepollo_original_pid", "vibepollo_host_stop_deadline",
-                  "unit_is_quiescent vibepollo.service"):
+    for guard in (
+        "VIBEPOLLO_PACKAGE_FORCE",
+        "vibepollo_package_backup_for_force",
+        "vibepollo_original_invocation",
+        "vibepollo_original_cgroup",
+        "vibepollo_original_pid",
+        "vibepollo_host_stop_deadline",
+        "unit_is_quiescent vibepollo.service",
+    ):
         require(shutdown, guard, label)
     kill_at = shutdown.index(command)
     if not shutdown.index("VIBEPOLLO_PACKAGE_FORCE") < shutdown.index("vibepollo_package_backup_for_force") < kill_at:
@@ -101,9 +106,7 @@ rpm_preun = rpm.split("\n%preun\n", 1)[1].split("\n%files\n", 1)[0]
 controller_unit_directives = "\n".join(
     line for line in controller_unit.splitlines() if not line.lstrip().startswith("#")
 )
-host_unit_directives = "\n".join(
-    line for line in host_unit.splitlines() if not line.lstrip().startswith("#")
-)
+host_unit_directives = "\n".join(line for line in host_unit.splitlines() if not line.lstrip().startswith("#"))
 
 obsolete = (
     "pam_vibepollo_session.c",
@@ -120,8 +123,16 @@ for name in obsolete:
 
 # The controller is the only boot authority. It observes supported session
 # state continuously and is deliberately not a dependency of Plasma/login.
-require(controller_unit, "Wants=display-manager.service systemd-logind.service systemd-user-sessions.service vibeshine-vkms.service", "controller unit")
-require(controller_unit, "After=display-manager.service systemd-logind.service systemd-user-sessions.service vibeshine-vkms.service", "controller unit")
+require(
+    controller_unit,
+    "Wants=display-manager.service systemd-logind.service systemd-user-sessions.service vibeshine-vkms.service",
+    "controller unit",
+)
+require(
+    controller_unit,
+    "After=display-manager.service systemd-logind.service systemd-user-sessions.service vibeshine-vkms.service",
+    "controller unit",
+)
 require(controller_unit, "ExecStart=/usr/libexec/vibeshine/vibepollo-session-controller run", "controller unit")
 require(controller_unit, "ExecStopPost=/usr/libexec/vibeshine/vibepollo-session-controller cleanup", "controller unit")
 require(controller_unit, "Restart=always", "controller unit")
@@ -165,7 +176,11 @@ for readiness in (
 ):
     require(controller, readiness, "controller compositor readiness")
 forbid(controller, "plasma-ksmserver.service", "controller compositor readiness")
-require(controller, '*.target) [[ "$active" == active && "$substate" == active ]]', "target readiness without a synthetic PID")
+require(
+    controller,
+    '*.target) [[ "$active" == active && "$substate" == active ]]',
+    "target readiness without a synthetic PID",
+)
 require(controller, "readonly maximum_bytes=1048576", "bounded target-user KScreen parsing")
 require(controller, '/usr/bin/head -c "$((maximum_bytes + 1))"', "bounded target-user KScreen parsing")
 require(controller, "size <= maximum_bytes", "bounded target-user KScreen parsing")
@@ -185,35 +200,35 @@ for mutation in (
 # autostart, without granting the root controller authority over user state.
 for invariant in (
     '"/usr/bin/kwin_wayland"',
-    'read_unified_cgroup(getpid()',
-    'read_file_at_bounded',
-    'process_is_session_kwin',
-    'readlinkat(process_directory',
-    'O_DIRECTORY | O_CLOEXEC | O_NOFOLLOW',
+    "read_unified_cgroup(getpid()",
+    "read_file_at_bounded",
+    "process_is_session_kwin",
+    "readlinkat(process_directory",
+    "O_DIRECTORY | O_CLOEXEC | O_NOFOLLOW",
     '"--socket"',
     '"--xwayland-display"',
     '"--xwayland-xauthority"',
-    'discover_wayland_socket',
-    'session_kind_from_cgroup',
-    'KWIN_SESSION_GREETER',
-    'KWIN_SESSION_DESKTOP',
-    'canonical_runtime_is_safe',
+    "discover_wayland_socket",
+    "session_kind_from_cgroup",
+    "KWIN_SESSION_GREETER",
+    "KWIN_SESSION_DESKTOP",
+    "canonical_runtime_is_safe",
     '"/run/user/%lu"',
     'root_runtime_parent_is_safe("/run")',
     'root_runtime_parent_is_safe("/run/user")',
-    'AT_SYMLINK_NOFOLLOW',
-    '!S_ISSOCK(attributes.st_mode)',
-    'has_x_display == has_xauthority',
-    'xauthority_path_is_confined',
-    'S_ISSOCK(wayland_attributes.st_mode)',
-    'S_ISREG(xauth_attributes.st_mode)',
-    '(xauth_attributes.st_mode & 0077)',
-    'PR_SET_NO_NEW_PRIVS',
+    "AT_SYMLINK_NOFOLLOW",
+    "!S_ISSOCK(attributes.st_mode)",
+    "has_x_display == has_xauthority",
+    "xauthority_path_is_confined",
+    "S_ISSOCK(wayland_attributes.st_mode)",
+    "S_ISREG(xauth_attributes.st_mode)",
+    "(xauth_attributes.st_mode & 0077)",
+    "PR_SET_NO_NEW_PRIVS",
     '"/usr/bin/dbus-update-activation-environment"',
     '"--systemd"',
     '"WAYLAND_DISPLAY", "DISPLAY", "XAUTHORITY"',
     '"WAYLAND_DISPLAY", (char *) NULL',
-    'alarm(5)',
+    "alarm(5)",
 ):
     require(kwin_environment, invariant, "KWin session environment publication")
 for forbidden in ("setuid(", "setgid(", "sudo", "systemctl"):
@@ -249,9 +264,11 @@ forbid(controller, '[[ -S "$candidate_runtime/bus" ]]', "capability-bounded runt
 # privilege expansion is the existing KMS binary plus the narrow session shim.
 require(sysusers, 'u vibepollo - "Vibepollo machine host" /var/lib/vibepollo /usr/bin/nologin', "machine account")
 require(sysusers, "g vibepollo-uinput - -", "virtual input group the host unit joins")
-require(host_unit, "SupplementaryGroups=video render vibepollo-uinput vibeshine-vkms", "restricted virtual input membership")
-require(host, 'profile=$home/.config/vibepollo', "canonical pairing profile discovery")
-require(host, 'profile=$home/.config/sunshine', "legacy pairing profile discovery")
+require(
+    host_unit, "SupplementaryGroups=video render vibepollo-uinput vibeshine-vkms", "restricted virtual input membership"
+)
+require(host, "profile=$home/.config/vibepollo", "canonical pairing profile discovery")
+require(host, "profile=$home/.config/sunshine", "legacy pairing profile discovery")
 require(host, '"$profile/vibeshine_state.json"', "existing Vibepollo pairing profile discovery")
 require(host, '"$profile/sunshine_state.json"', "legacy pairing state discovery")
 uinput_rules = (linux / "70-vibepollo-uinput.rules").read_text()
@@ -269,7 +286,11 @@ for native_asset in (
     require(rpm, native_asset, "RPM native setup asset manifest")
 require(host_unit, "Requires=vibepollo-session-exec.socket", "broker-loss host revocation")
 require(host_unit, "Wants=vibeshine-vkms.service", "machine host unit")
-require(host_unit, "After=vibepollo-session-controller.service vibepollo-session-exec.socket", "ordered machine-host startup")
+require(
+    host_unit,
+    "After=vibepollo-session-controller.service vibepollo-session-exec.socket",
+    "ordered machine-host startup",
+)
 for unit_text, label in (
     (broker_socket_unit, "session broker socket"),
     (broker_unit, "session broker connection"),
@@ -278,8 +299,11 @@ for unit_text, label in (
     require(unit_text, "Before=vibepollo.service", f"{label} shutdown drain ordering")
     forbid(unit_text, "BindsTo=vibepollo-session-controller.service", f"{label} ordered controller cleanup")
     forbid(unit_text, "PartOf=vibepollo-session-controller.service", f"{label} ordered controller cleanup")
-require(broker_unit.split("[Service]", 1)[0], "CollectMode=inactive-or-failed",
-        "completed rejected broker requests must not exhaust handoff inventory")
+require(
+    broker_unit.split("[Service]", 1)[0],
+    "CollectMode=inactive-or-failed",
+    "completed rejected broker requests must not exhaust handoff inventory",
+)
 require(host_unit, "KillMode=mixed", "supervisor-owned host shutdown")
 require(host_unit, "SendSIGKILL=no", "GPU-owner graceful shutdown")
 require(host_unit, "Type=notify", "encoder-gated machine host readiness")
@@ -297,7 +321,12 @@ require(host_unit, "ProtectHome=yes", "machine host unit")
 require(host_unit, "PrivateTmp=yes", "machine host unit")
 require(host_unit, "RestrictSUIDSGID=yes", "machine host unit")
 for forbidden in (
-    "User=root", "CAP_DAC_OVERRIDE", "machine-prepare", "ExecStopPost=", "WantedBy=", "KillMode=control-group",
+    "User=root",
+    "CAP_DAC_OVERRIDE",
+    "machine-prepare",
+    "ExecStopPost=",
+    "WantedBy=",
+    "KillMode=control-group",
     "BindsTo=vibepollo-session-controller.service",
 ):
     forbid(host_unit_directives, forbidden, "machine host unit")
@@ -309,26 +338,18 @@ forbid(host, "trap 'forward_host_signal", "duplicate service signal delivery")
 # the state transitions with explicit contexts; this boundary catches a broken
 # production adapter that would leave those tests green while handoff metadata
 # is never recorded.
-handoff_function_start = private_display.find(
-    "handoff_policy::context_t snapshot_handoff_context()"
-)
+handoff_function_start = private_display.find("handoff_policy::context_t snapshot_handoff_context()")
 handoff_function_end_marker = "\n    }\n\n    std::map<std::string, std::string> physical_connector_identities"
-handoff_function_end = private_display.find(
-    handoff_function_end_marker, handoff_function_start
-)
+handoff_function_end = private_display.find(handoff_function_end_marker, handoff_function_start)
 if handoff_function_start < 0 or handoff_function_end < 0:
     raise AssertionError("production greeter-handoff context function is missing")
-handoff_function = private_display[
-    handoff_function_start : handoff_function_end + len("\n    }")
-]
+handoff_function = private_display[handoff_function_start : handoff_function_end + len("\n    }")]
 
 # Source the production launcher and execute its environment builder with
 # controlled session fields. Comparing expanded entries catches additional or
 # duplicate assignments created through valid Bash parameter expansion.
 require(host, "build_machine_host_environment() {", "machine-host environment builder")
-environment_builder_calls = list(
-    re.finditer(r"(?m)^[ \t]*build_machine_host_environment[ \t]*$", host)
-)
+environment_builder_calls = list(re.finditer(r"(?m)^[ \t]*build_machine_host_environment[ \t]*$", host))
 if len(environment_builder_calls) != 1:
     raise AssertionError("machine-host environment builder must be called exactly once")
 environment_builder_call = environment_builder_calls[0]
@@ -356,7 +377,7 @@ shell_program = "\n".join(
         "session_home=/home/fixture-session-user",
         "environment=()",
         "build_machine_host_environment",
-        'printf \'%s\\0\' "${environment[@]}"',
+        "printf '%s\\0' \"${environment[@]}\"",
     )
 )
 expanded = subprocess.run(
@@ -394,14 +415,14 @@ expected_environment = [
 ]
 if actual_environment != expected_environment:
     raise AssertionError(
-        "machine-host environment expansion changed or duplicated a delivered value: "
-        f"{actual_environment!r}"
+        f"machine-host environment expansion changed or duplicated a delivered value: {actual_environment!r}"
     )
 
 # Compile and execute the exact production context function. The C++ compiler
 # handles line splicing, comments, and raw strings, and behavior assertions
 # prove the getenv values reach the expected context fields.
-context_test = '''#include <charconv>
+context_test = (
+    """#include <charconv>
 #include <cstdint>
 #include <cstdlib>
 #include <fstream>
@@ -418,7 +439,9 @@ namespace platf::linux_private_display::handoff_policy {
 }
 namespace platf::linux_private_display {
   namespace {
-''' + handoff_function + '''
+"""
+    + handoff_function
+    + """
   }
 }
 int main() {
@@ -435,7 +458,8 @@ int main() {
   if (standalone.machine_host || standalone.role != "desktop" ||
       standalone.generation != 0 || !standalone.boot_id.empty()) return 5;
 }
-'''
+"""
+)
 with tempfile.TemporaryDirectory(prefix="vibepollo-handoff-contract-") as temporary:
     source_file = pathlib.Path(temporary) / "handoff_context_contract.cpp"
     executable = pathlib.Path(temporary) / "handoff_context_contract"
@@ -455,8 +479,7 @@ with tempfile.TemporaryDirectory(prefix="vibepollo-handoff-contract-") as tempor
     executed = subprocess.run([str(executable)], check=False, capture_output=True, text=True)
     if executed.returncode:
         raise AssertionError(
-            f"production handoff context behavior failed with exit {executed.returncode}: "
-            f"{executed.stderr}"
+            f"production handoff context behavior failed with exit {executed.returncode}: {executed.stderr}"
         )
 
 for variable in (
@@ -465,8 +488,11 @@ for variable in (
     "VIBESHINE_SESSION_GENERATION",
 ):
     forbid(handoff_function, variable, "greeter-handoff source-only environment")
-require(host, 'capability_clean_exec /usr/bin/env -i "${environment[@]}"',
-        "machine-host greeter-handoff environment delivery")
+require(
+    host,
+    'capability_clean_exec /usr/bin/env -i "${environment[@]}"',
+    "machine-host greeter-handoff environment delivery",
+)
 
 for variable in ("VIBEPOLLO_MACHINE_HOST", "VIBEPOLLO_SESSION_ROLE"):
     require(host, variable, "machine-host provider scan environment")
@@ -474,8 +500,11 @@ for variable in ("VIBEPOLLO_MACHINE_HOST", "VIBEPOLLO_SESSION_ROLE"):
 for variable in ("VIBESHINE_MACHINE_HOST", "VIBESHINE_SESSION_ROLE"):
     forbid(provider_scan_protocol, variable, "provider scan source-only environment")
 require(frame_limiter, 'std::getenv("VIBEPOLLO_MACHINE_HOST")', "machine-host global limiter routing")
-require(frame_limiter, '"/usr/libexec/vibeshine/vibepollo-session-exec", "global-limiter"',
-        "machine-host global limiter broker")
+require(
+    frame_limiter,
+    '"/usr/libexec/vibeshine/vibepollo-session-exec", "global-limiter"',
+    "machine-host global limiter broker",
+)
 forbid(frame_limiter, "VIBESHINE_MACHINE_HOST", "global limiter source-only environment")
 require(host, '"VIBEPOLLO_SESSION_TYPE=wayland"', "managed Wayland session type")
 require(wayland_hdr_policy, 'std::getenv("VIBEPOLLO_SESSION_TYPE")', "managed Wayland HDR policy")
@@ -518,15 +547,11 @@ forbid(main_source, "std::_Exit(EXIT_FAILURE);", "supervised machine-host shutdo
 require(private_display, "process_shutdown_preserve_requested()", "shutdown display handoff fence")
 require(nvhttp, "process_shutdown_preserve_requested()", "shutdown display handoff fence")
 require(private_display, "std::shared_mutex topology_mutation_gate", "shutdown topology mutation barrier")
-request_shutdown_body = private_display.split(
-    "void request_process_shutdown_preserve() noexcept {", 1
-)[1].split("\n  bool process_shutdown_preserve_requested()", 1)[0]
-shutdown_store_at = request_shutdown_body.index(
-    "preserve_for_process_shutdown.store(true, std::memory_order_release)"
-)
-shutdown_barrier_at = request_shutdown_body.index(
-    "std::unique_lock mutation_barrier {topology_mutation_gate}"
-)
+request_shutdown_body = private_display.split("void request_process_shutdown_preserve() noexcept {", 1)[1].split(
+    "\n  bool process_shutdown_preserve_requested()", 1
+)[0]
+shutdown_store_at = request_shutdown_body.index("preserve_for_process_shutdown.store(true, std::memory_order_release)")
+shutdown_barrier_at = request_shutdown_body.index("std::unique_lock mutation_barrier {topology_mutation_gate}")
 if shutdown_store_at >= shutdown_barrier_at:
     raise AssertionError("shutdown must close topology admission before draining an admitted mutation")
 for mutation_name, end_marker, preserved_result in (
@@ -535,9 +560,7 @@ for mutation_name, end_marker, preserved_result in (
 ):
     mutation_body = private_display.split(f"bool {mutation_name}", 1)[1].split(end_marker, 1)[0]
     if mutation_body.count("process_shutdown_preserve_requested()") < 2:
-        raise AssertionError(
-            f"{mutation_name} must check shutdown before and after entering the shared mutation gate"
-        )
+        raise AssertionError(f"{mutation_name} must check shutdown before and after entering the shared mutation gate")
     first_fence_at = mutation_body.index("process_shutdown_preserve_requested()")
     shared_gate_at = mutation_body.index("std::shared_lock")
     require(mutation_body, "topology_mutation_gate", f"{mutation_name} shared mutation gate")
@@ -564,9 +587,7 @@ if not (
     < doctor_body.index("helper_process::communicate_until(process, deadline,")
 ):
     raise AssertionError("KScreen mutation admission remains held across its helper response")
-execute_body = private_display.split("bool execute_configuration", 1)[1].split(
-    "double floating_point", 1
-)[0]
+execute_body = private_display.split("bool execute_configuration", 1)[1].split("double floating_point", 1)[0]
 require(execute_body, "run_doctor(arguments, true)", "fenced KScreen mutation spawn")
 forbid(execute_body, "std::shared_lock", "KScreen response outside mutation admission")
 for operation, end_marker in (
@@ -574,14 +595,18 @@ for operation, end_marker in (
     ("reset_persistence", "void schedule_revert"),
     ("schedule_revert", "void cancel_scheduled_revert"),
 ):
-    body = private_display.split(f"\n  {'void' if operation == 'schedule_revert' else 'bool'} {operation}(", 1)[1].split(end_marker, 1)[0]
+    body = private_display.split(f"\n  {'void' if operation == 'schedule_revert' else 'bool'} {operation}(", 1)[
+        1
+    ].split(end_marker, 1)[0]
     require(body, "dispatch_restore(", f"asynchronous {operation} admission")
     forbid(body, "revert_locked(", f"no inline restoration in {operation}")
     forbid(body, "manager.mutex", f"no display transaction lock in {operation}")
 forbid(private_display, ").detach()", "owned restore worker lifetime")
 require(doctor_body, "helper_budget_available(helper_reply_timeout)", "full helper drain budget")
 require(doctor_body, "helper_completion_unknown.store(true", "uncertain completion fences later mutations")
-if not doctor_body.index("helper_completion_unknown.store(true") < doctor_body.index("std::unique_lock mutation_barrier"):
+if not doctor_body.index("helper_completion_unknown.store(true") < doctor_body.index(
+    "std::unique_lock mutation_barrier"
+):
     raise AssertionError("standalone helper uncertainty must publish before draining the mutation gate")
 require(doctor_body, 'std::getenv("VIBEPOLLO_MACHINE_HOST") != nullptr', "Apollo broker completion classification")
 require(private_display, "helper_budget_available(connector_reply_timeout)", "full connector drain budget")
@@ -590,22 +615,48 @@ require(display_borrow, "DISPLAY_BORROW_FDATASYNC(fd)==0", "marker sync before n
 require(display_borrow, "flock(fd,LOCK_EX|LOCK_NB)", "single exclusive borrow/mutation admission")
 require(display_borrow, "st.st_size==0", "empty-only clean marker state")
 require(display_borrow_relay, "display_borrow_clear_uncertainty(mutation_lock)", "clean release clears durable marker")
-require(display_power, "if(result && !display_borrow_clear_uncertainty(lock))result=false", "wake marker-clear failure propagates as failure")
+require(
+    display_power,
+    "if(result && !display_borrow_clear_uncertainty(lock))result=false",
+    "wake marker-clear failure propagates as failure",
+)
 require(controller, "recover-display-fence", "explicit manual marker recovery")
 require(controller, "--acknowledge-display-state-inspected", "operator display-state acknowledgment")
-require(controller, 'system_unit_is_stopped "$controller_service"', "controller cannot restart admission during manual recovery")
+require(
+    controller,
+    'system_unit_is_stopped "$controller_service"',
+    "controller cannot restart admission during manual recovery",
+)
 require(controller, "collect_stopped_broker_instances", "recovery waits for every broker instance to stop")
 require(controller, "/usr/bin/flock --exclusive --nonblock", "recovery requires an unowned lock file")
 require(broker, "now >= display_deadline", "broker-owned display request deadline")
-relay_worker = broker.split("static int relay_worker(", 1)[1].split("\n#include \"vibepollo-display-borrow-relay.h\"", 1)[0]
-require(relay_worker, "if(!display_borrow_clear_uncertainty(mutation_lock))", "marker clear failure reports unknown completion")
+relay_worker = broker.split("static int relay_worker(", 1)[1].split('\n#include "vibepollo-display-borrow-relay.h"', 1)[
+    0
+]
+require(
+    relay_worker,
+    "if(!display_borrow_clear_uncertainty(mutation_lock))",
+    "marker clear failure reports unknown completion",
+)
 if relay_worker.index("display_borrow_clear_uncertainty(mutation_lock)") > relay_worker.index("VIBEPOLLO_SESSION_EXIT"):
     raise AssertionError("durable mutation marker must be retired before clean completion is acknowledged")
 require(broker, "if (!worker_exited) return VIBEPOLLO_SESSION_COMPLETION_UNKNOWN", "no acknowledgement before reap")
-require(broker, "terminate_display_worker(worker, worker_exited, status, signal_cross_uid_worker)", "display cancellation before acknowledgement")
-require(broker, "display_mutating && (cancelled || WIFSIGNALED(status))", "interrupted compositor mutations remain uncertain")
+require(
+    broker,
+    "terminate_display_worker(worker, worker_exited, status, signal_cross_uid_worker)",
+    "display cancellation before acknowledgement",
+)
+require(
+    broker,
+    "display_mutating && (cancelled || WIFSIGNALED(status))",
+    "interrupted compositor mutations remain uncertain",
+)
 for method, handler in (("GET", "getClientDisplayLayout"), ("PUT", "putClientDisplayLayout")):
-    require(confighttp, f'register_blocking_api_route("^/api/clients/display-layout$", "{method}", {handler})', "display queries outside HTTPS loop")
+    require(
+        confighttp,
+        f'register_blocking_api_route("^/api/clients/display-layout$", "{method}", {handler})',
+        "display queries outside HTTPS loop",
+    )
 initialize_body = private_display.split("\n  bool initialize() {", 1)[1].split(
     "\n  prepare_result_t prepare_session", 1
 )[0]
@@ -617,14 +668,16 @@ require(kmsgrab, "if (drmIsMaster(fd.el) && drmDropMaster(fd.el) != 0)", "all-GP
 forbid(kmsgrab, 'driver_name == "vibeshine_drm" && drmIsMaster', "physical GPU resume ownership")
 require(broker, '!strcmp(argv[1], "display-power") && argc == 2', "fixed power operation")
 execute_request = broker.split("static int execute_request(", 1)[1]
-if execute_request.index("drop_to_session(identity)") > execute_request.index('execv("/usr/libexec/vibeshine/vibepollo-display-power"'):
+if execute_request.index("drop_to_session(identity)") > execute_request.index(
+    'execv("/usr/libexec/vibeshine/vibepollo-display-power"'
+):
     raise AssertionError("display power must execute only after permanent capability/UID drop")
 for forbidden in ("chvt", "ActivateSession", "SwitchTo", "RestartUnit", "SetBrightness"):
     forbid(display_power, forbidden, "passive display power recovery")
 require(display_power, 'setenv("QT_QPA_PLATFORM", "wayland", 1)', "Wayland DPMS transport")
 display_power_compact = re.sub(r"\s+", "", display_power)
 require(display_power_compact, 'write(STDOUT_FILENO,"R",1)==1', "power readiness handshake")
-require(display_power_client, 'token == \'R\'', "power readiness consumption")
+require(display_power_client, "token == 'R'", "power readiness consumption")
 require(display_power_client, "std::chrono::seconds(8)", "bounded power readiness")
 require(display_power_client, "std::weak_ptr<lease_t> shared_lease", "shared power broker admission")
 require(display_power_client, 'start_ready("display-wake")', "new launch wakes retained display")
@@ -636,9 +689,17 @@ if prepare.index("display_power::acquire()") > prepare.index("session.virtual_di
 if prepare.index("return result;") > prepare.index("cancel_scheduled_revert()"):
     raise AssertionError("failed power admission must preserve scheduled display cleanup")
 pending_handoff = rtsp.split("bool retain_pending_runtime_holds(", 1)[1].split("\n    void session_clear", 1)[0]
-require(pending_handoff, "entry.session->unique_id == snapshot->unique_id", "pending-to-startup power handoff identity guard")
+require(
+    pending_handoff,
+    "entry.session->unique_id == snapshot->unique_id",
+    "pending-to-startup power handoff identity guard",
+)
 require(pending_handoff, "entry.expires_at > now", "pending-to-startup power handoff freshness guard")
-require(pending_handoff, "snapshot->display_power_guard = entry.session->display_power_guard", "pending-to-startup power handoff")
+require(
+    pending_handoff,
+    "snapshot->display_power_guard = entry.session->display_power_guard",
+    "pending-to-startup power handoff",
+)
 require(stream, "session->display_power_guard = launch_session.display_power_guard", "active capture power ownership")
 require(stream, "session.display_power_guard.reset()", "capture teardown releases display power")
 forbid(linux_misc, "display_power::acquire()", "retained shared runtime must not inhibit sleep")
@@ -658,7 +719,14 @@ require(host, '/usr/bin/grep -Fqx -- "$authorization_command" "$command_manifest
 require(host, "split_authorization_line", "lossless authorization field parsing")
 require(host, "extract_desktop_authorizations", "desktop-only command authorization")
 require(host, "remove_pam_hook", "exact PAM cleanup migration")
-for forbidden in ("install-pam", "activate_greeter", "systemctl --user", "/usr/bin/runuser", "session-handoffs", "session-restores"):
+for forbidden in (
+    "install-pam",
+    "activate_greeter",
+    "systemctl --user",
+    "/usr/bin/runuser",
+    "session-handoffs",
+    "session-restores",
+):
     forbid(host, forbidden, "machine host")
 
 if len(prelogin_apps.get("apps", [])) != 1:
@@ -700,18 +768,18 @@ for invariant in (
     '"--expand-environment=no"',
     '"--property=KillMode=control-group"',
     '"--property=TimeoutStopSec=5s"',
-    'const uid_t service_uid',
-    'const gid_t service_gid',
-    'supervise_user_service',
-    'stop_user_service',
-    'waitpid(',
-    'SIGTERM',
-    'SIGINT',
-    'SIGHUP',
+    "const uid_t service_uid",
+    "const gid_t service_gid",
+    "supervise_user_service",
+    "stop_user_service",
+    "waitpid(",
+    "SIGTERM",
+    "SIGINT",
+    "SIGHUP",
     '"stop", (char *) unit',
-    'parse_first_shell_word',
-    'executable_parent_directory',
-    'fixed_path',
+    "parse_first_shell_word",
+    "executable_parent_directory",
+    "fixed_path",
     '"USER=%s"',
     '"LOGNAME=%s"',
     '"PATH=%s"',
@@ -720,8 +788,8 @@ for invariant in (
     '"PIPEWIRE_RUNTIME_DIR=%s"',
     '"DBUS_SESSION_BUS_ADDRESS=unix:path=%s/bus"',
     '"XDG_SESSION_TYPE=wayland"',
-    'parse_channel_mapping',
-    'format_channel_mapping',
+    "parse_channel_mapping",
+    "format_channel_mapping",
 ):
     require(session_execution, invariant, "session execution path")
 for forbidden in ("execvp(", "execlp(", '"kscreen" &&', '"pactl" &&', '"parec" &&'):
@@ -732,7 +800,14 @@ require(broker, 'execv("/usr/bin/steam", arguments);', "direct desktop Steam han
 require(private_display, '? "display-query" : "display-apply"', "KScreen semantic routing")
 forbidden_broker_poll = "query_connector(output_name)"
 forbid(private_display, forbidden_broker_poll, "passive display readiness")
-for verb in ("audio-set-default", "audio-list-sinks", "audio-get-default", "audio-create-null", "audio-remove-null", "audio-capture"):
+for verb in (
+    "audio-set-default",
+    "audio-list-sinks",
+    "audio-get-default",
+    "audio-create-null",
+    "audio-remove-null",
+    "audio-capture",
+):
     require(audio, verb, "audio semantic routing")
 forbid(audio, 'arguments.insert(arguments.begin(), "pactl")', "audio semantic routing")
 # Pairing itself is the client authorization decision. Every enabled paired
@@ -770,8 +845,12 @@ for invariant in (
 # Apollo represents enabled authority with its permission bitmask. Inspect the
 # permission-edit overload, retaining fail-closed persistence and revocation.
 disable_body = nvhttp.rsplit("bool update_device_info(", 1)[1].split("bool unpair_client", 1)[0]
-require(disable_body, "if (!effective || (previous->perm & effective) != previous->perm)", "partial permission revocation")
-require(tls_identity_native, "(*record)->perm == expected_permissions", "pending admission permission snapshot revalidation")
+require(
+    disable_body, "if (!effective || (previous->perm & effective) != previous->perm)", "partial permission revocation"
+)
+require(
+    tls_identity_native, "(*record)->perm == expected_permissions", "pending admission permission snapshot revalidation"
+)
 require(disable_body, "revoke_paired_client_access(uuid)", "paired-client disable revocation")
 enable_fresh_state_position = disable_body.index("config::flag::FRESH_STATE")
 enable_migration_position = disable_body.index("statefile::migrate_recent_state_keys()")
@@ -793,7 +872,13 @@ unpair_body = nvhttp.split("bool unpair_client", 1)[1].split("}  // namespace nv
 require(unpair_body, "revoke_paired_client_access(uuid)", "paired-client removal revocation")
 forbid(unpair_body, "load_state()", "paired-client removal durability")
 # Wiring guard only: behavior of layout cleanup is tested in the topology unit.
-for needle in ("display_layout_mutex", "remove_client_from_layout", "client_root.remote_display_layout_json = layout.dump()", "instance().set_layout(std::move(layout))", "save_state()"):
+for needle in (
+    "display_layout_mutex",
+    "remove_client_from_layout",
+    "client_root.remote_display_layout_json = layout.dump()",
+    "instance().set_layout(std::move(layout))",
+    "save_state()",
+):
     require(unpair_body, needle, "paired-client layout cleanup")
 layout_put_body = nvhttp.split("bool set_remote_display_layout", 1)[1].split("void mark_client_last_seen", 1)[0]
 require(layout_put_body, "display_layout_mutex", "layout PUT serialization")
@@ -806,12 +891,7 @@ fresh_state_position = save_body.index("config::flag::FRESH_STATE")
 migration_position = save_body.index("statefile::migrate_recent_state_keys()")
 state_lock_position = save_body.index("statefile::state_mutex()")
 client_snapshot_position = save_body.index("client_root_snapshot()")
-if not (
-    fresh_state_position
-    < migration_position
-    < state_lock_position
-    < client_snapshot_position
-):
+if not (fresh_state_position < migration_position < state_lock_position < client_snapshot_position):
     raise AssertionError("pairing persistence must lock state before taking the client snapshot")
 
 load_body = nvhttp.split("bool load_state()", 1)[1].split("bool add_authorized_client", 1)[0]
@@ -821,18 +901,22 @@ require(load_body, "primary == statefile::json_load_result_e::failed", "pairing 
 require(load_body, "refusing to create a replacement identity", "durable pairing-state recovery")
 require(load_body, "http::credentials_created_this_run", "durable fresh-profile detection")
 require(state_storage, "const auto old_load_result = load_tree_for_update", "validated primary-state migration")
-primary_update_body = state_storage.split("policy_load_result_e load_tree_for_update", 1)[1].split("bool load_tree_if_exists", 1)[0]
+primary_update_body = state_storage.split("policy_load_result_e load_tree_for_update", 1)[1].split(
+    "bool load_tree_if_exists", 1
+)[0]
 require(primary_update_body, "policy::load_primary_state_for_update", "primary recovery before metadata migration")
 require(state_storage, "const auto new_load_result = load_tree_for_read", "non-destructive state migration")
 save_snapshot_body = nvhttp.split("bool save_state_snapshot_locked", 1)[1].split("bool load_state()", 1)[0]
-require(save_snapshot_body, "const auto primary = statefile::load_primary_state(root)", "authoritative pairing save recovery")
+require(
+    save_snapshot_body,
+    "const auto primary = statefile::load_primary_state(root)",
+    "authoritative pairing save recovery",
+)
 require(save_snapshot_body, "Refusing to replace unavailable Vibepollo pairing state", "pairing save recovery refusal")
 require(save_body, "authorization_state_ready", "pairing persistence load gate")
 require(nvhttp, "durable pairing state could not be loaded", "pairing persistence load gate")
 
-add_client_body = nvhttp.split("bool add_authorized_client", 1)[1].split(
-    "struct resolved_client_identity_t", 1
-)[0]
+add_client_body = nvhttp.split("bool add_authorized_client", 1)[1].split("struct resolved_client_identity_t", 1)[0]
 add_fresh_state_position = add_client_body.index("config::flag::FRESH_STATE")
 add_migration_position = add_client_body.index("statefile::migrate_recent_state_keys()")
 add_state_lock_position = add_client_body.index("statefile::state_mutex()")
@@ -915,9 +999,7 @@ for deb_arch_contract in (
     'set(CPACK_DEBIAN_PACKAGE_ARCHITECTURE "arm64")',
 ):
     require(packaging, deb_arch_contract, "deterministic DEB architecture")
-rpm_filelist_match = re.search(
-    r"set\(CPACK_RPM_USER_FILELIST\s+(.*?)\n\s*\)", packaging, re.DOTALL
-)
+rpm_filelist_match = re.search(r"set\(CPACK_RPM_USER_FILELIST\s+(.*?)\n\s*\)", packaging, re.DOTALL)
 if rpm_filelist_match is None:
     raise AssertionError("native packaging is missing the deterministic CPack RPM file list")
 rpm_filelist = rpm_filelist_match.group(1)
@@ -943,9 +1025,18 @@ for capability_free_path in (
 ):
     filelist_line = next(line for line in rpm_filelist.splitlines() if capability_free_path in line)
     forbid(filelist_line, "%caps(", f"capability-free RPM file {capability_free_path}")
-for forbidden in ("pam_vibepollo", "vibepollo-machine-prepare", "vibepollo-session-handoff", "vibepollo-session-restore"):
+for forbidden in (
+    "pam_vibepollo",
+    "vibepollo-machine-prepare",
+    "vibepollo-session-handoff",
+    "vibepollo-session-restore",
+):
     forbid(packaging, forbidden, "native packaging")
-for dependency_file, label in ((arch_pkgbuild, "Arch dependencies"), (rpm, "RPM dependencies"), (packaging, "native dependencies")):
+for dependency_file, label in (
+    (arch_pkgbuild, "Arch dependencies"),
+    (rpm, "RPM dependencies"),
+    (packaging, "native dependencies"),
+):
     forbid(dependency_file, "pam-devel", label)
     forbid(dependency_file, "libpam0g", label)
 for lifecycle, label in ((arch_install, "Arch lifecycle"), (rpm, "RPM lifecycle"), (postinst, "native lifecycle")):
@@ -1107,7 +1198,9 @@ for lifecycle, label in (
         < thaw_at
         < controller_stop_at
     ):
-        raise AssertionError(f"{label} does not fence the old controller/host and drain GPU ownership in fail-closed order")
+        raise AssertionError(
+            f"{label} does not fence the old controller/host and drain GPU ownership in fail-closed order"
+        )
     if not remove_pam_at < last_restore_stop < legacy_cleanup_at:
         raise AssertionError(f"{label} does not finish legacy admission and state cleanup in fail-closed order")
     if "loaded | masked" not in lifecycle and "loaded|masked" not in lifecycle:
@@ -1135,8 +1228,8 @@ for invariant in (
     "vibepollo_control_instances_are_quiescent",
     "vibepollo_brokers_are_quiescent",
     "vibepollo_restore_instances_are_quiescent",
-    "! -e \"$vibepollo_broker_socket\"",
-    "! -e \"$vibepollo_control_socket\"",
+    '! -e "$vibepollo_broker_socket"',
+    '! -e "$vibepollo_control_socket"',
 ):
     require(arch_pre, invariant, "Arch preserved quiesce detection")
 arch_quiesce = arch_pre.rsplit("\ndo_quiesce_machine_host() {\n", 1)[1].split("\n}\n", 1)[0]
@@ -1205,7 +1298,7 @@ for invariant in (
     "--property=ControlGroup",
     "cgroup.events",
     "populated 0",
-    "systemctl mask --runtime \"$unit\"",
+    'systemctl mask --runtime "$unit"',
     "head -c 65537",
 ):
     require(host, invariant, "machine-host reset quiescence")
@@ -1216,11 +1309,25 @@ for unsafe_stop in (
     forbid(host, unsafe_stop, "machine-host reset quiescence")
 
 require(rpm, "%{_bindir}/vibepollo-mangohud", "RPM deterministic manifest")
-require(rpm, "%attr(0755,root,root) %{_prefix}/libexec/vibeshine/vibepollo-app-supervisor", "RPM deterministic manifest")
+require(
+    rpm, "%attr(0755,root,root) %{_prefix}/libexec/vibeshine/vibepollo-app-supervisor", "RPM deterministic manifest"
+)
 require(rpm, "%attr(0755,root,root) %{_prefix}/libexec/vibeshine/vibepollo-steam-launch", "RPM deterministic manifest")
-require(rpm, "%attr(0755,root,root) %{_prefix}/libexec/vibeshine/vibepollo-kwin-session-environment", "RPM deterministic manifest")
-require(rpm, "%attr(0750,root,vibepollo) %caps(cap_sys_admin,cap_sys_nice+p) %{_prefix}/libexec/vibeshine/vibepollo-host", "RPM deterministic manifest")
-require(rpm, "%attr(0700,root,root) %caps(cap_kill,cap_setgid,cap_setuid+p) %{_prefix}/libexec/vibeshine/vibepollo-session-broker", "RPM deterministic manifest")
+require(
+    rpm,
+    "%attr(0755,root,root) %{_prefix}/libexec/vibeshine/vibepollo-kwin-session-environment",
+    "RPM deterministic manifest",
+)
+require(
+    rpm,
+    "%attr(0750,root,vibepollo) %caps(cap_sys_admin,cap_sys_nice+p) %{_prefix}/libexec/vibeshine/vibepollo-host",
+    "RPM deterministic manifest",
+)
+require(
+    rpm,
+    "%attr(0700,root,root) %caps(cap_kill,cap_setgid,cap_setuid+p) %{_prefix}/libexec/vibeshine/vibepollo-session-broker",
+    "RPM deterministic manifest",
+)
 require(rpm, "%global build_semver %{lua:", "RPM application SemVer")
 require(rpm, "%global rpm_version %{lua:", "RPM native version normalization")
 require(rpm, "Version: %{rpm_version}", "RPM native version normalization")

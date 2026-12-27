@@ -1,4 +1,5 @@
 #include "src/platform/windows/display_helper_v2/win_event_pump.h"
+
 #include "src/color_profile_policy.h"
 #include "src/logging.h"
 
@@ -99,7 +100,9 @@ namespace display_helper::v2 {
   void WinEventPump::log_device_event(WPARAM event, LPARAM payload) noexcept {
     try {
       const auto admitted = device_diagnostics_.admit(device_diagnostics::context_t::clock::now());
-      if (!admitted) return;
+      if (!admitted) {
+        return;
+      }
       const char *type = "missing", *state = "missing", *interface_class = "n/a", *family = "unknown";
       std::string model = "unknown";
       unsigned identity = 0;
@@ -113,10 +116,16 @@ namespace display_helper::v2 {
           state = "valid";
           type_id = header->dbch_devicetype;
           const auto bounded_name = [&](const wchar_t *name, std::size_t offset) -> std::wstring_view {
-            if (header->dbch_size < offset + sizeof(wchar_t)) { state = "invalid"; return {}; }
+            if (header->dbch_size < offset + sizeof(wchar_t)) {
+              state = "invalid";
+              return {};
+            }
             const auto count = std::min<std::size_t>((header->dbch_size - offset) / sizeof(wchar_t), device_diagnostics::context_t::max_name + 1);
             const auto end = std::find(name, name + count, L'\0');
-            if (end == name + count) { state = "unterminated-or-long"; return {}; }
+            if (end == name + count) {
+              state = "unterminated-or-long";
+              return {};
+            }
             return {name, static_cast<std::size_t>(end - name)};
           };
           switch (header->dbch_devicetype) {
@@ -132,21 +141,27 @@ namespace display_helper::v2 {
                   model = device_diagnostics::monitor_model(name);
                   family = color_profile_policy::is_sunshine_driver_monitor_path(name) ? "managed-virtual" : "other";
                 }
-              } else { state = "invalid"; }
+              } else {
+                state = "invalid";
+              }
               break;
             case DBT_DEVTYP_PORT:
               type = "port";
               if (header->dbch_size >= offsetof(DEV_BROADCAST_PORT_W, dbcp_name) + sizeof(wchar_t)) {
                 const auto *item = reinterpret_cast<const DEV_BROADCAST_PORT_W *>(header);
                 identity = device_diagnostics_.identity(L'P', bounded_name(item->dbcp_name, offsetof(DEV_BROADCAST_PORT_W, dbcp_name)));
-              } else { state = "invalid"; }
+              } else {
+                state = "invalid";
+              }
               break;
             case DBT_DEVTYP_VOLUME:
               type = "volume";
               if (header->dbch_size >= sizeof(DEV_BROADCAST_VOLUME)) {
                 const auto *item = reinterpret_cast<const DEV_BROADCAST_VOLUME *>(header);
                 identity = device_diagnostics_.identity(L'V', std::to_wstring(item->dbcv_unitmask));
-              } else { state = "invalid"; }
+              } else {
+                state = "invalid";
+              }
               break;
             default:
               type = "other";
@@ -200,7 +215,8 @@ namespace display_helper::v2 {
       nullptr,
       nullptr,
       instance,
-      this);
+      this
+    );
     if (!hwnd) {
       return;
     }

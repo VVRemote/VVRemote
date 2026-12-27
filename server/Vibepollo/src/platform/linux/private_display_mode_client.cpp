@@ -21,15 +21,21 @@ namespace platf::linux_private_display {
     bool wait_ready(int fd, short events, std::chrono::steady_clock::time_point deadline) {
       while (true) {
         const auto remaining = std::chrono::duration_cast<std::chrono::milliseconds>(deadline - std::chrono::steady_clock::now());
-        if (remaining.count() <= 0) return false;
+        if (remaining.count() <= 0) {
+          return false;
+        }
         pollfd descriptor {.fd = fd, .events = events, .revents = 0};
         const auto status = poll(&descriptor, 1, static_cast<int>(std::min<long long>(remaining.count(), INT_MAX)));
-        if (status < 0 && errno == EINTR) continue;
-        if (status <= 0 || (descriptor.revents & (POLLERR | POLLNVAL))) return false;
+        if (status < 0 && errno == EINTR) {
+          continue;
+        }
+        if (status <= 0 || (descriptor.revents & (POLLERR | POLLNVAL))) {
+          return false;
+        }
         return (descriptor.revents & events) || (events == POLLIN && (descriptor.revents & POLLHUP));
       }
     }
-  }
+  }  // namespace
 
   mode_admission_result_t detail::transact_requested_mode(
     int fd,
@@ -51,27 +57,45 @@ namespace platf::linux_private_display {
                                 std::to_string(mode.height) + " " + std::to_string(mode.refresh_millihz);
     const std::string request = "mode " + payload + "\n";
     for (std::size_t offset = 0; offset < request.size();) {
-      if (!wait_ready(fd, POLLOUT, deadline)) return {false, "requested-mode broker write timed out or failed"};
+      if (!wait_ready(fd, POLLOUT, deadline)) {
+        return {false, "requested-mode broker write timed out or failed"};
+      }
       const auto count = send(fd, request.data() + offset, request.size() - offset, MSG_NOSIGNAL | MSG_DONTWAIT);
-      if (count < 0 && (errno == EINTR || errno == EAGAIN || errno == EWOULDBLOCK)) continue;
-      if (count <= 0) return {false, "requested-mode broker connection closed while writing"};
+      if (count < 0 && (errno == EINTR || errno == EAGAIN || errno == EWOULDBLOCK)) {
+        continue;
+      }
+      if (count <= 0) {
+        return {false, "requested-mode broker connection closed while writing"};
+      }
       offset += static_cast<std::size_t>(count);
     }
     std::string reply;
     while (reply.size() <= 128) {
-      if (!wait_ready(fd, POLLIN, deadline)) return {false, "requested-mode broker reply timed out or failed"};
+      if (!wait_ready(fd, POLLIN, deadline)) {
+        return {false, "requested-mode broker reply timed out or failed"};
+      }
       char buffer[64];
       const auto count = recv(fd, buffer, sizeof(buffer), MSG_DONTWAIT);
-      if (count < 0 && (errno == EINTR || errno == EAGAIN || errno == EWOULDBLOCK)) continue;
-      if (count <= 0) return {false, "requested-mode broker closed without a complete reply"};
+      if (count < 0 && (errno == EINTR || errno == EAGAIN || errno == EWOULDBLOCK)) {
+        continue;
+      }
+      if (count <= 0) {
+        return {false, "requested-mode broker closed without a complete reply"};
+      }
       reply.append(buffer, static_cast<std::size_t>(count));
-      if (reply.size() > 128) break;
+      if (reply.size() > 128) {
+        break;
+      }
       const auto newline = reply.find('\n');
-      if (newline == std::string::npos) continue;
+      if (newline == std::string::npos) {
+        continue;
+      }
       if (newline != reply.size() - 1 || reply.find('\r') != std::string::npos) {
         return {false, "malformed requested-mode broker reply"};
       }
-      if (reply == "OK mode " + payload + "\n") return {true, {}};
+      if (reply == "OK mode " + payload + "\n") {
+        return {true, {}};
+      }
       reply.pop_back();
       return {false, "requested-mode admission rejected: " + reply};
     }
@@ -88,11 +112,18 @@ namespace platf::linux_private_display {
       return {false, "root-owned requested-mode broker socket is unavailable"};
     }
     const int fd = socket(AF_UNIX, SOCK_STREAM | SOCK_CLOEXEC | SOCK_NONBLOCK, 0);
-    if (fd < 0) return {false, "could not create requested-mode broker connection"};
+    if (fd < 0) {
+      return {false, "could not create requested-mode broker connection"};
+    }
+
     struct close_t {
       int fd;
-      ~close_t() { close(fd); }
+
+      ~close_t() {
+        close(fd);
+      }
     } close_fd {fd};
+
     sockaddr_un address {};
     address.sun_family = AF_UNIX;
     std::memcpy(address.sun_path, control_socket, sizeof(control_socket));

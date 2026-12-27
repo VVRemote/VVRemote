@@ -4,7 +4,6 @@
 import argparse
 import pathlib
 import subprocess
-import sys
 import tempfile
 
 
@@ -19,7 +18,7 @@ start = source.index("  void getSessionStatus(resp_https_t response, req_https_t
 end = source.index("\n  }", start) + len("\n  }")
 handler = source[start:end]
 
-prefix = r'''#include <cassert>
+prefix = r"""#include <cassert>
 #include <string>
 #include <nlohmann/json.hpp>
 
@@ -49,9 +48,9 @@ struct process_t {
 static process_t proc_instance;
 namespace proc { process_t &proc = proc_instance; }
 namespace video { bool last_encoder_probe_failed() { return false; } }
-'''
+"""
 
-main = r'''
+main = r"""
 int main() {
   int response = 0;
   authenticated = false;
@@ -70,7 +69,7 @@ int main() {
   assert(response_body.at("appName") == "Example");
   assert(response_body.at("paused") == false);
 }
-'''
+"""
 
 
 def run(handler_text: str, should_pass: bool) -> None:

@@ -67,7 +67,10 @@ impl LanBeaconResponder {
         let _ = sock.join_multicast_v4(&VSP_LAN_MULTICAST_V4, &Ipv4Addr::UNSPECIFIED);
         let mut joined_ifaces: HashSet<Ipv4Addr> = HashSet::new();
         for lan_ip in enumerate_local_lan_ipv4s() {
-            if sock.join_multicast_v4(&VSP_LAN_MULTICAST_V4, &lan_ip).is_ok() {
+            if sock
+                .join_multicast_v4(&VSP_LAN_MULTICAST_V4, &lan_ip)
+                .is_ok()
+            {
                 joined_ifaces.insert(lan_ip);
             }
         }
@@ -87,7 +90,9 @@ impl LanBeaconResponder {
                         last_mcast_sync = Instant::now();
                         for lan_ip in enumerate_local_lan_ipv4s() {
                             if !joined_ifaces.contains(&lan_ip)
-                                && sock.join_multicast_v4(&VSP_LAN_MULTICAST_V4, &lan_ip).is_ok()
+                                && sock
+                                    .join_multicast_v4(&VSP_LAN_MULTICAST_V4, &lan_ip)
+                                    .is_ok()
                             {
                                 joined_ifaces.insert(lan_ip);
                             }
@@ -350,7 +355,12 @@ fn collect_os_lan_ipv4_subnets(mut push: impl FnMut(Ipv4Addr, u8)) {
     }
 }
 
-#[cfg(not(any(windows, target_os = "linux", target_os = "android", target_vendor = "apple")))]
+#[cfg(not(any(
+    windows,
+    target_os = "linux",
+    target_os = "android",
+    target_vendor = "apple"
+)))]
 fn collect_os_lan_ipv4_subnets(_push: impl FnMut(Ipv4Addr, u8)) {}
 
 /// Enumerates physical non-TUN LAN `(Ipv4Addr, prefix_len)` subnets sorted best-first,
@@ -397,8 +407,11 @@ pub fn enumerate_local_lan_ipv4_subnets() -> Vec<(Ipv4Addr, u8)> {
         }
     }
 
-    candidates.sort_by(|a, b| b.0.cmp(&a.0));
-    candidates.into_iter().map(|(_, ip, pfx)| (ip, pfx)).collect()
+    candidates.sort_by_key(|a| std::cmp::Reverse(a.0));
+    candidates
+        .into_iter()
+        .map(|(_, ip, pfx)| (ip, pfx))
+        .collect()
 }
 
 /// Returns `true` iff `peer_ip` belongs to any active physical local LAN / hotspot IPv4 subnet.
@@ -494,10 +507,8 @@ pub fn discover_lan_hosts_on_port(beacon_port: u16, timeout: Duration) -> Vec<Di
         let o = lan_ip.octets();
         let bcast24 = SocketAddr::from((Ipv4Addr::new(o[0], o[1], o[2], 255), beacon_port));
         let mask = u32::MAX << (32 - pfx.clamp(8, 30));
-        let exact_bcast = SocketAddr::from((
-            Ipv4Addr::from(u32::from_be_bytes(o) | !mask),
-            beacon_port,
-        ));
+        let exact_bcast =
+            SocketAddr::from((Ipv4Addr::from(u32::from_be_bytes(o) | !mask), beacon_port));
         let self_sa = SocketAddr::from((lan_ip, beacon_port));
         if !targets.contains(&self_sa) {
             targets.push(self_sa);
@@ -538,7 +549,10 @@ pub fn discover_lan_hosts_on_port(beacon_port: u16, timeout: Duration) -> Vec<Di
         };
         if ann.magic != VSP_ANNOUNCE_MAGIC
             || ann.ed25519_pubkey_hex.len() != 64
-            || !ann.ed25519_pubkey_hex.chars().all(|c| c.is_ascii_hexdigit())
+            || !ann
+                .ed25519_pubkey_hex
+                .chars()
+                .all(|c| c.is_ascii_hexdigit())
             || !(1024..=65534).contains(&ann.quic_port)
         {
             return;
@@ -580,7 +594,11 @@ pub fn discover_lan_hosts_on_port(beacon_port: u16, timeout: Duration) -> Vec<Di
     }
 
     let mut out: Vec<DiscoveredLanHost> = by_fp.into_values().collect();
-    out.sort_by(|a, b| a.rtt_ms.cmp(&b.rtt_ms).then_with(|| a.endpoint.cmp(&b.endpoint)));
+    out.sort_by(|a, b| {
+        a.rtt_ms
+            .cmp(&b.rtt_ms)
+            .then_with(|| a.endpoint.cmp(&b.endpoint))
+    });
     out
 }
 
@@ -613,7 +631,8 @@ mod tests {
         assert!(
             found
                 .iter()
-                .any(|h| h.announcement.ed25519_pubkey_hex == fp && h.announcement.quic_port == 47999)
+                .any(|h| h.announcement.ed25519_pubkey_hex == fp
+                    && h.announcement.quic_port == 47999)
         );
     }
 

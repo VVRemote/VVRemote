@@ -118,7 +118,9 @@ fn test_dual_track_24b_headers_k64_u64_bitmask_rs_fec_and_k65_uni_stream_promoti
         assert!(s.len() <= VideoShardHeader::WIRE_LEN + SAFE_DGRAM_STRIPE_CAP);
     }
 
-    let erased_indices = [0usize, 1, 5, 9, 13, 19, 24, 29, 33, 38, 42, 47, 51, 56, 60, 63];
+    let erased_indices = [
+        0usize, 1, 5, 9, 13, 19, 24, 29, 33, 38, 42, 47, 51, 56, 60, 63,
+    ];
     let mut reasm = VideoFrameReassembler::new();
     let mut recovered = None;
     for (idx, pkt) in wire_shards.into_iter().enumerate() {
@@ -129,8 +131,16 @@ fn test_dual_track_24b_headers_k64_u64_bitmask_rs_fec_and_k65_uni_stream_promoti
             recovered = Some(f);
         }
     }
-    let frame_k64 = recovered.expect("u64 + u16 bitmask RS-FEC must recover 16 erased shards at k=64");
-    assert_eq!((frame_k64.frame_id, frame_k64.mark_slot, frame_k64.media_epoch_low4), (42, 1, 5));
+    let frame_k64 =
+        recovered.expect("u64 + u16 bitmask RS-FEC must recover 16 erased shards at k=64");
+    assert_eq!(
+        (
+            frame_k64.frame_id,
+            frame_k64.mark_slot,
+            frame_k64.media_epoch_low4
+        ),
+        (42, 1, 5)
+    );
     assert_eq!(frame_k64.sideband_tlvs, sideband);
     assert_eq!(frame_k64.payload.as_ref(), k64_payload.as_slice());
 
@@ -184,7 +194,9 @@ fn test_dual_track_24b_headers_k64_u64_bitmask_rs_fec_and_k65_uni_stream_promoti
         );
     }
     assert_eq!(
-        pacing.compute_scavenger_cwnd_bytes(20_000).max(MIN_CWND_BYTES),
+        pacing
+            .compute_scavenger_cwnd_bytes(20_000)
+            .max(MIN_CWND_BYTES),
         scavenger_cwnd,
         "dropping VVF1 guard must snap cwnd back to Scavenger residual floor"
     );
@@ -196,12 +208,8 @@ async fn test_live_quic_vvf1_512kib_idr_cross_track_convergence_preemption_and_s
     let client_id = VibeIdentity::generate("vvf1-dual-track-client").unwrap();
     let server_pub = server_id.ed25519_pubkey;
 
-    let server = VibeQuicServer::bind(
-        "127.0.0.1:0".parse().unwrap(),
-        server_id,
-        v12_bootstrap(),
-    )
-    .unwrap();
+    let server =
+        VibeQuicServer::bind("127.0.0.1:0".parse().unwrap(), server_id, v12_bootstrap()).unwrap();
     server.authorize_ed25519_pubkey(client_id.ed25519_pubkey, PERM_ALL_DEFAULT);
 
     let client = VibeQuicClient::connect_pinned(server.local_addr(), &client_id, server_pub)
@@ -382,10 +390,11 @@ async fn test_live_quic_vvf1_512kib_idr_cross_track_convergence_preemption_and_s
         };
         bad_hdr.write_into_slice(&mut hdr_buf);
         bad_oversized.write_all(&hdr_buf).await.unwrap();
-        let stopped_code = tokio::time::timeout(Duration::from_millis(300), bad_oversized.stopped())
-            .await
-            .expect("client must immediately issue STOP_SENDING on > 4 MiB VVF1 header")
-            .unwrap();
+        let stopped_code =
+            tokio::time::timeout(Duration::from_millis(300), bad_oversized.stopped())
+                .await
+                .expect("client must immediately issue STOP_SENDING on > 4 MiB VVF1 header")
+                .unwrap();
         assert_eq!(
             stopped_code,
             Some(quinn::VarInt::from_u32(ERR_VIDEO_STREAM_OVERSIZED))
@@ -423,12 +432,8 @@ async fn test_live_quic_vvf1_512kib_idr_cross_track_convergence_preemption_and_s
 }
 
 #[tokio::test]
-async fn test_round8_audit_71676_budget_cid8_gcc_stream_stats_causal_100_101_102_weak_retry_and_lan_upgrade() {
-    use std::io::IoSliceMut;
-    use std::net::SocketAddr;
-    use std::sync::Mutex;
-    use std::task::{Context, Poll};
-    use quinn::udp::RecvMeta;
+async fn test_round8_audit_71676_budget_cid8_gcc_stream_stats_causal_100_101_102_weak_retry_and_lan_upgrade()
+ {
     use crate::congestion::{
         KeepAliveTier, MAX_CONCURRENT_UNI_STREAMS, SharedGccPacingHandle, VSP_QUIC_CID_LEN,
     };
@@ -438,8 +443,13 @@ async fn test_round8_audit_71676_budget_cid8_gcc_stream_stats_causal_100_101_102
         InMemoryTunnelPair, InProcessTunnelEndpoint, TransportLinkClass, TunnelTrafficClass,
         encode_stateless_tunnel_ula,
     };
-    use crate::transport_ula::ensure_v6_socket_addr;
     use crate::transport_overlay::filter_and_normalize_os_recv_batch;
+    use crate::transport_ula::ensure_v6_socket_addr;
+    use quinn::udp::RecvMeta;
+    use std::io::IoSliceMut;
+    use std::net::SocketAddr;
+    use std::sync::Mutex;
+    use std::task::{Context, Poll};
 
     assert_eq!(MAX_DGRAM_FEC_ENVELOPE_BYTES, 71_680);
     assert_eq!(MAX_DGRAM_RAW_PAYLOAD_NO_SIDEBAND, 71_676);
@@ -480,7 +490,10 @@ async fn test_round8_audit_71676_budget_cid8_gcc_stream_stats_causal_100_101_102
     assert!(!st_71676.used_uni_stream && st_71676.total_data_shards == 64);
     let mut reasm = VideoFrameReassembler::new();
     let mut got_71676 = None;
-    for (idx, pkt) in std::mem::take(&mut *sink.dgrams.lock().unwrap()).into_iter().enumerate() {
+    for (idx, pkt) in std::mem::take(&mut *sink.dgrams.lock().unwrap())
+        .into_iter()
+        .enumerate()
+    {
         if idx == 0 || idx == 63 {
             continue;
         }
@@ -582,13 +595,25 @@ async fn test_round8_audit_71676_budget_cid8_gcc_stream_stats_causal_100_101_102
         .unwrap();
         s.dgrams.lock().unwrap().remove(0)
     };
-    assert!(gate_reasm.push_wire_datagram_ordered_at(mk_dgram_p(1000, b"gap"), t0).is_empty());
+    assert!(
+        gate_reasm
+            .push_wire_datagram_ordered_at(mk_dgram_p(1000, b"gap"), t0)
+            .is_empty()
+    );
     gate_reasm.flush_expired_holds_at(t0 + Duration::from_millis(10));
     assert!(gate_reasm.needs_ltr_repair(0));
 
     let t1 = t0 + Duration::from_millis(15);
-    assert!(gate_reasm.push_wire_datagram_ordered_at(mk_dgram_p(101, b"p101"), t1).is_empty());
-    assert!(gate_reasm.push_wire_datagram_ordered_at(mk_dgram_p(102, b"p102"), t1).is_empty());
+    assert!(
+        gate_reasm
+            .push_wire_datagram_ordered_at(mk_dgram_p(101, b"p101"), t1)
+            .is_empty()
+    );
+    assert!(
+        gate_reasm
+            .push_wire_datagram_ordered_at(mk_dgram_p(102, b"p102"), t1)
+            .is_empty()
+    );
 
     let idr100 = VideoStreamFrameHeader {
         flags: VIDEO_FLAG_KEYFRAME,
@@ -601,7 +626,8 @@ async fn test_round8_audit_71676_budget_cid8_gcc_stream_stats_causal_100_101_102
     }
     .encode_frame_slices(&[], &[b"idr100"])
     .unwrap();
-    let batch_100 = gate_reasm.push_wire_uni_stream_frame_at(idr100, t1 + Duration::from_millis(25));
+    let batch_100 =
+        gate_reasm.push_wire_uni_stream_frame_at(idr100, t1 + Duration::from_millis(25));
     let fids_100: Vec<u32> = batch_100.iter().map(|f| f.frame_id).collect();
     assert_eq!(
         fids_100,
@@ -610,7 +636,9 @@ async fn test_round8_audit_71676_budget_cid8_gcc_stream_stats_causal_100_101_102
     );
 
     let t2 = t1 + Duration::from_millis(30);
-    gate_reasm.notify_stream_frame_started(0, 103, 0, 1, t2).unwrap();
+    gate_reasm
+        .notify_stream_frame_started(0, 103, 0, 1, t2)
+        .unwrap();
     assert!(
         gate_reasm
             .push_wire_datagram_ordered_at(mk_dgram_p(104, b"p104"), t2 + Duration::from_millis(1))
@@ -632,7 +660,8 @@ async fn test_round8_audit_71676_budget_cid8_gcc_stream_stats_causal_100_101_102
     }
     .encode_frame_slices(&[], &[&vec![0x33u8; 80_000]])
     .unwrap();
-    let batch_103 = gate_reasm.push_wire_uni_stream_frame_at(big_p103, t2 + Duration::from_millis(18));
+    let batch_103 =
+        gate_reasm.push_wire_uni_stream_frame_at(big_p103, t2 + Duration::from_millis(18));
     let fids_103: Vec<u32> = batch_103.iter().map(|f| f.frame_id).collect();
     assert_eq!(fids_103, vec![103, 104]);
 
@@ -660,7 +689,8 @@ async fn test_round8_audit_71676_budget_cid8_gcc_stream_stats_causal_100_101_102
                     return Ok(());
                 }
             }
-            self.inner.try_send_datagram(dst_peer_id, wire_path_epoch, tc, payload)
+            self.inner
+                .try_send_datagram(dst_peer_id, wire_path_epoch, tc, payload)
         }
         fn poll_recv_datagram(&self, cx: &mut Context<'_>) -> Poll<Option<(u32, u8, Bytes)>> {
             self.inner.poll_recv_datagram(cx)
@@ -675,7 +705,8 @@ async fn test_round8_audit_71676_budget_cid8_gcc_stream_stats_causal_100_101_102
 
     let srv_id = VibeIdentity::generate("srv-r8-retry").unwrap();
     let cli_id = VibeIdentity::generate("cli-r8-retry").unwrap();
-    let (tun_s, tun_c_raw) = InMemoryTunnelPair::new_pair(9101, 9102, TransportLinkClass::PunchedP2p);
+    let (tun_s, tun_c_raw) =
+        InMemoryTunnelPair::new_pair(9101, 9102, TransportLinkClass::PunchedP2p);
     let tun_c = Arc::new(DropFirst64ProbeTunnel {
         inner: tun_c_raw,
         dropped_once: Mutex::new(false),
@@ -736,11 +767,29 @@ async fn test_round8_audit_71676_budget_cid8_gcc_stream_stats_causal_100_101_102
     let mut b1 = [0x22u8; 64];
     let mut bufs_pure = [IoSliceMut::new(&mut b0), IoSliceMut::new(&mut b1)];
     let mut meta_pure = [
-        RecvMeta { addr: lan_host, len: 64, stride: 64, ecn: None, dst_ip: None },
-        RecvMeta { addr: stray_lan, len: 64, stride: 64, ecn: None, dst_ip: None },
+        RecvMeta {
+            addr: lan_host,
+            len: 64,
+            stride: 64,
+            ecn: None,
+            dst_ip: None,
+        },
+        RecvMeta {
+            addr: stray_lan,
+            len: 64,
+            stride: 64,
+            ecn: None,
+            dst_ip: None,
+        },
     ];
     assert_eq!(
-        filter_and_normalize_os_recv_batch(&mut bufs_pure, &mut meta_pure, 2, Some(canon_ula), None),
+        filter_and_normalize_os_recv_batch(
+            &mut bufs_pure,
+            &mut meta_pure,
+            2,
+            Some(canon_ula),
+            None
+        ),
         0,
         "Pure tunnel client (`override_pair == None`) must reject physical UDP packets"
     );
@@ -749,8 +798,20 @@ async fn test_round8_audit_71676_budget_cid8_gcc_stream_stats_causal_100_101_102
     let mut c1 = [0x44u8; 64];
     let mut bufs_hybrid = [IoSliceMut::new(&mut c0), IoSliceMut::new(&mut c1)];
     let mut meta_hybrid = [
-        RecvMeta { addr: stray_lan, len: 64, stride: 64, ecn: None, dst_ip: None },
-        RecvMeta { addr: lan_host, len: 64, stride: 64, ecn: None, dst_ip: None },
+        RecvMeta {
+            addr: stray_lan,
+            len: 64,
+            stride: 64,
+            ecn: None,
+            dst_ip: None,
+        },
+        RecvMeta {
+            addr: lan_host,
+            len: 64,
+            stride: 64,
+            ecn: None,
+            dst_ip: None,
+        },
     ];
     let kept = filter_and_normalize_os_recv_batch(
         &mut bufs_hybrid,

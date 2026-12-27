@@ -3,9 +3,9 @@
 #include <algorithm>
 #include <cstdint>
 #include <cstdlib>
+#include <nlohmann/json.hpp>
 #include <string>
 #include <string_view>
-#include <nlohmann/json.hpp>
 
 namespace vibe::stage {
 
@@ -14,24 +14,34 @@ namespace vibe::stage {
   constexpr int kRouteTierRelay = 2;
 
   inline int route_cost_to_tier(int route_cost) noexcept {
-    if (route_cost >= 2) return kRouteTierRelay;
+    if (route_cost >= 2) {
+      return kRouteTierRelay;
+    }
     // ffi_abr uses the P2P offer while a tunnel peer is still resolving (-2).
     // A missing connection (-1) keeps the ordinary LAN fallback.
-    if (route_cost == 1 || route_cost == -2) return kRouteTierP2p;
+    if (route_cost == 1 || route_cost == -2) {
+      return kRouteTierP2p;
+    }
     return kRouteTierLan;
   }
 
   inline bool parse_w_x_h(std::string_view spec, uint32_t &out_w, uint32_t &out_h) noexcept {
     const auto x_pos = spec.find('x');
-    if (x_pos == std::string_view::npos || x_pos == 0 || x_pos + 1 >= spec.size()) return false;
+    if (x_pos == std::string_view::npos || x_pos == 0 || x_pos + 1 >= spec.size()) {
+      return false;
+    }
     char *end_w = nullptr;
     char *end_h = nullptr;
     const std::string w_str(spec.substr(0, x_pos));
     const std::string h_str(spec.substr(x_pos + 1));
     const unsigned long w = std::strtoul(w_str.c_str(), &end_w, 10);
     const unsigned long h = std::strtoul(h_str.c_str(), &end_h, 10);
-    if (end_w == w_str.c_str() || end_h == h_str.c_str()) return false;
-    if (w < 320UL || w > 7680UL || h < 240UL || h > 4320UL) return false;
+    if (end_w == w_str.c_str() || end_h == h_str.c_str()) {
+      return false;
+    }
+    if (w < 320UL || w > 7680UL || h < 240UL || h > 4320UL) {
+      return false;
+    }
     out_w = static_cast<uint32_t>(w) & ~1U;
     out_h = static_cast<uint32_t>(h) & ~1U;
     return true;

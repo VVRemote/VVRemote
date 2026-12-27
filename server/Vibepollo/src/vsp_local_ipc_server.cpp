@@ -4,7 +4,12 @@
  *        (`unified-desktop-ui-fusion-architecture.md` §5.1).
  */
 #include "vsp_local_ipc_server.h"
+
+#include "config_easytier.h"
+#include "vibe_quic/vibe_quic_ffi.h"
+#include "vsp_host_coordinator.h"
 #include "vsp_local_ipc_server_io.h"
+#include "vsp_network_policy.h"
 
 #include <algorithm>
 #include <array>
@@ -13,11 +18,6 @@
 #include <filesystem>
 #include <random>
 #include <utility>
-
-#include "config_easytier.h"
-#include "vibe_quic/vibe_quic_ffi.h"
-#include "vsp_host_coordinator.h"
-#include "vsp_network_policy.h"
 
 namespace vibe::local_ipc {
 
@@ -50,7 +50,7 @@ namespace vibe::local_ipc {
       return out;
     }
 
-    class CoordinatorLocalIpcBackend final : public IVspLocalHostControlBackend {
+    class CoordinatorLocalIpcBackend final: public IVspLocalHostControlBackend {
     public:
       CoordinatorLocalIpcBackend() {
         apps_.push_back(HostAppEntry {
@@ -105,9 +105,7 @@ namespace vibe::local_ipc {
           {"easytier_enabled", config::easytier_vsp.easytier_enabled},
           {"easytier_network_name", config::easytier_vsp.easytier_network_name},
           {"easytier_network_secret", config::easytier_vsp.easytier_network_secret},
-          {"easytier_peers", config::easytier_vsp.easytier_peers.empty()
-                               ? std::string(policy::kDefaultEasyTierBootstrapPeer)
-                               : config::easytier_vsp.easytier_peers},
+          {"easytier_peers", config::easytier_vsp.easytier_peers.empty() ? std::string(policy::kDefaultEasyTierBootstrapPeer) : config::easytier_vsp.easytier_peers},
           {"easytier_listener_port", config::easytier_vsp.easytier_listener_port},
           {"easytier_need_p2p", config::easytier_vsp.easytier_need_p2p},
           {"easytier_enable_upnp", config::easytier_vsp.easytier_enable_upnp},
@@ -141,8 +139,7 @@ namespace vibe::local_ipc {
           {"protocol_version", kIpcProtocolVersion},
           {"host_enabled", host_enabled_},
           {"quic_running", snap.quic_running || host_enabled_},
-          {"quic_bound_port", snap.quic_bound_port != 0 ? snap.quic_bound_port
-                                                        : static_cast<uint16_t>(config_store_.value("vsp_quic_port", 47999))},
+          {"quic_bound_port", snap.quic_bound_port != 0 ? snap.quic_bound_port : static_cast<uint16_t>(config_store_.value("vsp_quic_port", 47999))},
           {"host_ed25519_pubkey_hex", pubkey},
           {"host_name", config_store_.value("sunshine_name", std::string("Vibepollo-PC"))},
           {"gateway_port_mapper_active", snap.gateway_port_mapper_active},
@@ -183,7 +180,9 @@ namespace vibe::local_ipc {
           return config_store_;
         }
         for (auto it = patch.begin(); it != patch.end(); ++it) {
-          if (it.key() != "vsp_allow_winlogon_secure_desktop") config_store_[it.key()] = it.value();
+          if (it.key() != "vsp_allow_winlogon_secure_desktop") {
+            config_store_[it.key()] = it.value();
+          }
         }
         if (config_store_.contains("vsp_quic_port") && config_store_["vsp_quic_port"].is_number_integer()) {
           const int clamped = policy::clamp_vsp_quic_port(config_store_["vsp_quic_port"].get<int>());
@@ -226,9 +225,7 @@ namespace vibe::local_ipc {
         }
         const std::string pin = random_decimal_pin6();
         const std::string host_target =
-          host_hint.empty()
-            ? ("127.0.0.1:" + std::to_string(config_store_.value("vsp_quic_port", 47999)))
-            : host_hint;
+          host_hint.empty() ? ("127.0.0.1:" + std::to_string(config_store_.value("vsp_quic_port", 47999))) : host_hint;
         const std::string token = high_entropy_qr ? random_hex_token(16U) : pin;
         const std::string uri =
           "vsp://pair?host=" + host_target + "&fp=" + pubkey + "&token=" + token;
@@ -323,7 +320,9 @@ namespace vibe::local_ipc {
       bool delete_app(const std::string &app_id) override {
         std::lock_guard<std::mutex> lock(mu_);
         const auto before = apps_.size();
-        std::erase_if(apps_, [&](const HostAppEntry &a) { return a.id == app_id; });
+        std::erase_if(apps_, [&](const HostAppEntry &a) {
+          return a.id == app_id;
+        });
         return apps_.size() != before;
       }
 
@@ -456,8 +455,12 @@ namespace vibe::local_ipc {
           }
         }
       }
-      if (client_tok != nullptr) CloseHandle(client_tok);
-      if (self_tok != nullptr) CloseHandle(self_tok);
+      if (client_tok != nullptr) {
+        CloseHandle(client_tok);
+      }
+      if (self_tok != nullptr) {
+        CloseHandle(self_tok);
+      }
       CloseHandle(client_proc);
       return same_sid;
     }
@@ -472,9 +475,9 @@ namespace vibe::local_ipc {
   VspLocalIpcServer::VspLocalIpcServer(
     std::shared_ptr<IVspLocalHostControlBackend> backend,
     LocalIpcServerOptions options
-  )
-      : backend_(std::move(backend)),
-        options_(std::move(options)) {
+  ):
+      backend_(std::move(backend)),
+      options_(std::move(options)) {
     if (!backend_) {
       backend_ = make_coordinator_local_ipc_backend();
     }
@@ -597,8 +600,7 @@ namespace vibe::local_ipc {
         if (!params.contains("paused") || !params["paused"].is_boolean()) {
           return make_err(kRpcErrInvalidParams, "Missing boolean 'paused'");
         }
-        return make_ok({{"paused", backend_->set_pause_remote_input(params["paused"].get<bool>()) &&
-                                     params["paused"].get<bool>()}});
+        return make_ok({{"paused", backend_->set_pause_remote_input(params["paused"].get<bool>()) && params["paused"].get<bool>()}});
       }
       if (method == kMethodSetPrivacyCurtain) {
         if (!params.contains("enabled") || !params["enabled"].is_boolean()) {
@@ -654,14 +656,20 @@ namespace vibe::local_ipc {
 
   bool VspLocalIpcServer::start() {
     std::lock_guard lock(lifecycle_mutex_);
-    if (is_running()) return true;
+    if (is_running()) {
+      return true;
+    }
     try {
       auto io = std::make_unique<Io>();
-      if (!io->open(options_.endpoint_path)) return false;
+      if (!io->open(options_.endpoint_path)) {
+        return false;
+      }
       io_ = std::move(io);
       running_.store(true, std::memory_order_release);
       for (std::size_t i = 0; i < io_->slots.size(); ++i) {
-        io_->slots[i].worker = std::thread([this, i] { serve(i); });
+        io_->slots[i].worker = std::thread([this, i] {
+          serve(i);
+        });
       }
       return true;
     } catch (...) {
@@ -676,11 +684,15 @@ namespace vibe::local_ipc {
   }
 
   void VspLocalIpcServer::stop_locked() noexcept {
-    if (!io_) return;
+    if (!io_) {
+      return;
+    }
     running_.store(false, std::memory_order_release);
     io_->interrupt();
     for (auto &slot : io_->slots) {
-      if (slot.worker.joinable()) slot.worker.join();
+      if (slot.worker.joinable()) {
+        slot.worker.join();
+      }
     }
     io_.reset();
   }
@@ -690,7 +702,9 @@ namespace vibe::local_ipc {
     while (is_running()) {
       if (!io_->connect(slot)) {
         io_->disconnect(slot, is_running());
-        if (is_running()) std::this_thread::sleep_for(std::chrono::milliseconds(5));
+        if (is_running()) {
+          std::this_thread::sleep_for(std::chrono::milliseconds(5));
+        }
         continue;
       }
       try {
@@ -702,23 +716,32 @@ namespace vibe::local_ipc {
         while (verified && is_running()) {
           const auto read_by = Io::Clock::now() + Io::frame_timeout;
           std::array<uint8_t, 4> hdr {};
-          if (!io_->transfer(slot, hdr.data(), hdr.size(), false, read_by)) break;
+          if (!io_->transfer(slot, hdr.data(), hdr.size(), false, read_by)) {
+            break;
+          }
           const auto len = decode_frame_length_le(hdr);
-          if (!is_valid_frame_length(len)) break;
+          if (!is_valid_frame_length(len)) {
+            break;
+          }
           std::string body(len, '\0');
-          if (!io_->transfer(slot, body.data(), body.size(), false, read_by) || !is_running()) break;
+          if (!io_->transfer(slot, body.data(), body.size(), false, read_by) || !is_running()) {
+            break;
+          }
 
           const auto request = nlohmann::json::parse(body, nullptr, false);
           const auto response = request.is_discarded() ? nlohmann::json {
-            {"jsonrpc", "2.0"},
-            {"id", nullptr},
-            {"error", {{"code", kRpcErrParseError}, {"message", "Malformed UTF-8 JSON frame"}}},
-          } : dispatch_json_rpc(request);
+                                                           {"jsonrpc", "2.0"},
+                                                           {"id", nullptr},
+                                                           {"error", {{"code", kRpcErrParseError}, {"message", "Malformed UTF-8 JSON frame"}}},
+                                                         } :
+                                                         dispatch_json_rpc(request);
           auto bytes = response.dump();
           auto out_hdr = encode_frame_length_le(static_cast<uint32_t>(bytes.size()));
           const auto write_by = Io::Clock::now() + Io::frame_timeout;
           if (!io_->transfer(slot, out_hdr.data(), out_hdr.size(), true, write_by) ||
-              !io_->transfer(slot, bytes.data(), bytes.size(), true, write_by)) break;
+              !io_->transfer(slot, bytes.data(), bytes.size(), true, write_by)) {
+            break;
+          }
         }
       } catch (...) {
         // A bad peer path or unencodable response only closes its connection.

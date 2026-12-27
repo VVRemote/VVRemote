@@ -1,11 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { onLanguageRefresh } from '@/i18n';
 import { useAppUpdaterStore } from '@/features/update/useAppUpdater';
-import {
-  hasTauriInternals,
-  type AppUpdateCheckReport,
-  type AppUpdateDownloadStatus,
-} from '@/lib/tauriBridge';
+import { hasTauriInternals, type AppUpdateCheckReport, type AppUpdateDownloadStatus } from '@/lib/tauriBridge';
 import { useWorkbenchStore } from '@/store/useWorkbenchStore';
 
 /**
@@ -14,9 +10,7 @@ import { useWorkbenchStore } from '@/store/useWorkbenchStore';
  */
 export function useActiveVisibility(): boolean {
   const activeWorkerPid = useWorkbenchStore((s) => s.stageStatus?.active_worker_pid ?? null);
-  const [visible, setVisible] = useState(
-    () => typeof document === 'undefined' || document.visibilityState === 'visible',
-  );
+  const [visible, setVisible] = useState(() => typeof document === 'undefined' || document.visibilityState === 'visible');
 
   useEffect(() => {
     if (typeof document === 'undefined') return;
@@ -53,26 +47,26 @@ function repeat(delay: number, last: { current: number }, task: () => Promise<un
     if (!disposed) schedule();
   };
   schedule();
-  return () => { disposed = true; window.clearTimeout(timer); };
+  return () => {
+    disposed = true;
+    window.clearTimeout(timer);
+  };
 }
 
 async function refreshFleet() {
   const st = useWorkbenchStore.getState();
-  await Promise.all([
-    st.refreshControllerNetwork(),
-    st.activeSection === 'network' ? st.refreshControllerAdapterSnapshot().catch(() => null) : null,
-  ]);
+  await Promise.all([st.refreshControllerNetwork(), st.activeSection === 'network' ? st.refreshControllerAdapterSnapshot().catch(() => null) : null]);
 }
 
 // Each schedule is independent. A tab changes fleet cadence, never focus.
 export function useRuntimeSync() {
   const ready = useWorkbenchStore((s) => s.ready);
-  const fastFleet = useWorkbenchStore(s => s.activeSection === 'controller' || s.activeSection === 'network');
+  const fastFleet = useWorkbenchStore((s) => s.activeSection === 'controller' || s.activeSection === 'network');
   const autoCheck = useAppUpdaterStore((s) => s.autoCheck);
   const previews = useAppUpdaterStore((s) => s.previews);
-  const installing = useAppUpdaterStore(s => s.installing);
+  const installing = useAppUpdaterStore((s) => s.installing);
   const active = useActiveVisibility() && ready && hasTauriInternals();
-  const pairing = useWorkbenchStore(s => !!s.pairingTicket);
+  const pairing = useWorkbenchStore((s) => !!s.pairingTicket);
   const lastHost = useRef(0);
   const lastFleet = useRef(0);
   const lastDownload = useRef(0);

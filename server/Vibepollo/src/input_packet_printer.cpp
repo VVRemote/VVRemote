@@ -3,15 +3,13 @@
  * @brief Standalone compilation unit for verbose input packet diagnostic logging (< 235 lines).
  */
 #include "input_internal.h"
-
-#include <algorithm>
-#include <cstdint>
-#include <string>
-
-#include <boost/endian/buffers.hpp>
-
 #include "logging.h"
 #include "utility.h"
+
+#include <algorithm>
+#include <boost/endian/buffers.hpp>
+#include <cstdint>
+#include <string>
 
 namespace input {
 
@@ -205,23 +203,53 @@ namespace input {
   void print(void *payload) {
     auto header = static_cast<PNV_INPUT_HEADER>(payload);
     switch (util::endian::little(header->magic)) {
-      case MOUSE_MOVE_REL_MAGIC_GEN5: print_pkt((PNV_REL_MOUSE_MOVE_PACKET) payload); break;
-      case MOUSE_MOVE_ABS_MAGIC: print_pkt((PNV_ABS_MOUSE_MOVE_PACKET) payload); break;
+      case MOUSE_MOVE_REL_MAGIC_GEN5:
+        print_pkt((PNV_REL_MOUSE_MOVE_PACKET) payload);
+        break;
+      case MOUSE_MOVE_ABS_MAGIC:
+        print_pkt((PNV_ABS_MOUSE_MOVE_PACKET) payload);
+        break;
       case MOUSE_BUTTON_DOWN_EVENT_MAGIC_GEN5:
-      case MOUSE_BUTTON_UP_EVENT_MAGIC_GEN5: print_pkt((PNV_MOUSE_BUTTON_PACKET) payload); break;
-      case SCROLL_MAGIC_GEN5: print_pkt((PNV_SCROLL_PACKET) payload); break;
-      case SS_HSCROLL_MAGIC: print_pkt((PSS_HSCROLL_PACKET) payload); break;
+      case MOUSE_BUTTON_UP_EVENT_MAGIC_GEN5:
+        print_pkt((PNV_MOUSE_BUTTON_PACKET) payload);
+        break;
+      case SCROLL_MAGIC_GEN5:
+        print_pkt((PNV_SCROLL_PACKET) payload);
+        break;
+      case SS_HSCROLL_MAGIC:
+        print_pkt((PSS_HSCROLL_PACKET) payload);
+        break;
       case KEY_DOWN_EVENT_MAGIC:
-      case KEY_UP_EVENT_MAGIC: print_pkt((PNV_KEYBOARD_PACKET) payload); break;
-      case UTF8_TEXT_EVENT_MAGIC: print_pkt((PNV_UNICODE_PACKET) payload); break;
-      case MULTI_CONTROLLER_MAGIC_GEN5: print_pkt((PNV_MULTI_CONTROLLER_PACKET) payload); break;
-      case SS_TOUCH_MAGIC: print_pkt((PSS_TOUCH_PACKET) payload); break;
-      case SS_PEN_MAGIC: print_pkt((PSS_PEN_PACKET) payload); break;
-      case SS_CONTROLLER_ARRIVAL_MAGIC: print_pkt((PSS_CONTROLLER_ARRIVAL_PACKET) payload); break;
-      case SS_CONTROLLER_TOUCH_MAGIC: print_pkt((PSS_CONTROLLER_TOUCH_PACKET) payload); break;
-      case SS_CONTROLLER_MOTION_MAGIC: print_pkt((PSS_CONTROLLER_MOTION_PACKET) payload); break;
-      case SS_CONTROLLER_BATTERY_MAGIC: print_pkt((PSS_CONTROLLER_BATTERY_PACKET) payload); break;
-      case SS_STEAM_CONTROLLER_ATTRIBUTES_MAGIC: print_pkt((PSS_STEAM_CONTROLLER_ATTRIBUTES_PACKET) payload); break;
+      case KEY_UP_EVENT_MAGIC:
+        print_pkt((PNV_KEYBOARD_PACKET) payload);
+        break;
+      case UTF8_TEXT_EVENT_MAGIC:
+        print_pkt((PNV_UNICODE_PACKET) payload);
+        break;
+      case MULTI_CONTROLLER_MAGIC_GEN5:
+        print_pkt((PNV_MULTI_CONTROLLER_PACKET) payload);
+        break;
+      case SS_TOUCH_MAGIC:
+        print_pkt((PSS_TOUCH_PACKET) payload);
+        break;
+      case SS_PEN_MAGIC:
+        print_pkt((PSS_PEN_PACKET) payload);
+        break;
+      case SS_CONTROLLER_ARRIVAL_MAGIC:
+        print_pkt((PSS_CONTROLLER_ARRIVAL_PACKET) payload);
+        break;
+      case SS_CONTROLLER_TOUCH_MAGIC:
+        print_pkt((PSS_CONTROLLER_TOUCH_PACKET) payload);
+        break;
+      case SS_CONTROLLER_MOTION_MAGIC:
+        print_pkt((PSS_CONTROLLER_MOTION_PACKET) payload);
+        break;
+      case SS_CONTROLLER_BATTERY_MAGIC:
+        print_pkt((PSS_CONTROLLER_BATTERY_PACKET) payload);
+        break;
+      case SS_STEAM_CONTROLLER_ATTRIBUTES_MAGIC:
+        print_pkt((PSS_STEAM_CONTROLLER_ATTRIBUTES_PACKET) payload);
+        break;
     }
   }
 

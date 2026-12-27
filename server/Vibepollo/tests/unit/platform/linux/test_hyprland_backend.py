@@ -1,18 +1,19 @@
 """Execute the complete production backend selector with inert capture/session edges."""
+
 import pathlib
 import subprocess
 import sys
 import tempfile
 
 root = pathlib.Path(sys.argv[1]).resolve()
-compiler = sys.argv[2] if len(sys.argv) > 2 else 'g++'
-source = (root / 'src/platform/linux/display_backend.cpp').read_text()
-source = '\n'.join(line for line in source.splitlines() if not line.lstrip().startswith('#include'))
+compiler = sys.argv[2] if len(sys.argv) > 2 else "g++"
+source = (root / "src/platform/linux/display_backend.cpp").read_text()
+source = "\n".join(line for line in source.splitlines() if not line.lstrip().startswith("#include"))
 # Keep the production virtual interface and capability shape; only external
 # data structures/capture discovery and KScreen manager are deterministic.
-interface = (root / 'src/platform/linux/display_backend.h').read_text()
-interface = '\n'.join(line for line in interface.splitlines() if not line.lstrip().startswith(('#include', '#pragma')))
-program = r'''
+interface = (root / "src/platform/linux/display_backend.h").read_text()
+interface = "\n".join(line for line in interface.splitlines() if not line.lstrip().startswith(("#include", "#pragma")))
+program = r"""
 #include <algorithm>
 #include <cassert>
 #include <chrono>
@@ -78,9 +79,15 @@ void schedule_revert(std::chrono::milliseconds,std::string) { ++mutations; }
 void cancel_scheduled_revert() { ++mutations; }
 }
 }
-'''
-program += interface + '\n' + (root / 'src/platform/linux/session_backend.h').read_text().replace('#pragma once', '') + '\n' + source
-program += r'''
+"""
+program += (
+    interface
+    + "\n"
+    + (root / "src/platform/linux/session_backend.h").read_text().replace("#pragma once", "")
+    + "\n"
+    + source
+)
+program += r"""
 int main() {
  using namespace platf;
  unsetenv("VIBEPOLLO_MACHINE_HOST");
@@ -137,10 +144,23 @@ int main() {
  assert(linux_display::backend().initialize() && linux_private_display::mutations==1);
  std::cout << "PASS: production Hyprland physical output selection, unsupported requests, no topology mutation and KWin fallback\n";
 }
-'''
+"""
 with tempfile.TemporaryDirectory() as directory:
     path = pathlib.Path(directory)
-    (path / 'backend.cpp').write_text(program)
-    subprocess.run([compiler, '-std=c++23', '-Wall', '-Wextra', '-Werror', '-I', str(root),
-                    str(path / 'backend.cpp'), '-o', str(path / 'backend')], check=True)
-    subprocess.run([str(path / 'backend')], check=True)
+    (path / "backend.cpp").write_text(program)
+    subprocess.run(
+        [
+            compiler,
+            "-std=c++23",
+            "-Wall",
+            "-Wextra",
+            "-Werror",
+            "-I",
+            str(root),
+            str(path / "backend.cpp"),
+            "-o",
+            str(path / "backend"),
+        ],
+        check=True,
+    )
+    subprocess.run([str(path / "backend")], check=True)

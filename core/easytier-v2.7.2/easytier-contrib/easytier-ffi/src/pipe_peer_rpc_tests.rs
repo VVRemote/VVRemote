@@ -295,7 +295,10 @@ async fn paired_vsp_bootstraps_over_physical_udp_without_overlay_data_or_direct_
         .expect("bootstrap deadline")
         .unwrap();
     assert_eq!(received.server_uuid, uuid);
-    let report = connection.hybrid_socket().startup_report().expect("per-link timing");
+    let report = connection
+        .hybrid_socket()
+        .startup_report()
+        .expect("per-link timing");
     assert_eq!(report.outcome, 1);
     assert!(report.handshake_us.is_some() && report.prepare_us.is_some());
     assert_eq!(connection.effective_server_addr(), server.local_addr());
@@ -448,8 +451,11 @@ async fn easytier_udp_wins_while_native_candidate_rpc_is_pending() {
         // Interrupt the pending offer with a real route generation change.
         // The retried RPC must use the same peer and cannot create a second session.
         a.updates.network_changed();
-        let (retry,_) = timeout(Duration::from_millis(550),offers.recv()).await.unwrap().unwrap();
-        assert_eq!(retry,peer);
+        let (retry, _) = timeout(Duration::from_millis(550), offers.recv())
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(retry, peer);
         assert_indirect(&a, &b);
         let (incoming, outgoing) = tokio::try_join!(listener.accept(), dialer.connect()).unwrap();
         let (joined, admitted) = tokio::join!(
@@ -480,9 +486,9 @@ async fn easytier_udp_wins_while_native_candidate_rpc_is_pending() {
     .await
     .expect("pending RPC or direct link did not progress");
     let connection = connection.expect("VSP must use the completed EasyTier UDP path");
-    let trace=connection.hybrid_socket().startup_report().unwrap();
+    let trace = connection.hybrid_socket().startup_report().unwrap();
     assert!(trace.network_retry);
-    assert_eq!(trace.outcome,2);
+    assert_eq!(trace.outcome, 2);
     let logical = connection.effective_server_addr();
     assert_eq!(
         decode_stateless_tunnel_ula(logical).unwrap().0,

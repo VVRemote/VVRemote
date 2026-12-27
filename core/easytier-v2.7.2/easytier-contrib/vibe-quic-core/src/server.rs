@@ -39,15 +39,13 @@ use crate::gcc::{LossRecoveryAction, LtrSlotTracker, VibeAbrDecision, VibeGccCon
 use crate::media_caps::{CHROMA_420, CODEC_HEVC, MediaCapabilityCatalog};
 use crate::net_policy::{VspEpochRingPolicy, VspMigrationPolicy};
 use crate::protocol::{
-    ALPN_VIBE_PAIR, ALPN_VIBE_STREAM, FRAME_SESSION_CONTROL, HostCapabilities, PERM_LAUNCH,
+    ALPN_VIBE_PAIR, ALPN_VIBE_STREAM, FRAME_SESSION_CONTROL, HostCapabilities,
     HostPresencePushEvent, InputSnapshotPacket, KeyStateSyncMessage, NOTICE_PATH_MIGRATED,
-    PathMigratedNoticePayload, SessionControlNotice, write_control_frame,
+    PERM_LAUNCH, PathMigratedNoticePayload, SessionControlNotice, write_control_frame,
 };
 use crate::relay_gate::RelayCircuitBreaker;
 use crate::server_input::{ServerInputEventQueue, TrackInputAccumulator};
-use crate::transport::{
-    InProcessTunnelEndpoint, VibeHybridUdpSocket, decode_stateless_tunnel_ula,
-};
+use crate::transport::{InProcessTunnelEndpoint, VibeHybridUdpSocket, decode_stateless_tunnel_ula};
 
 #[derive(Clone)]
 pub struct HostBootstrapSnapshot {
@@ -196,8 +194,12 @@ impl ServerClient {
     }
 
     pub fn permissions(&self, state: &VibeServerState) -> u32 {
-        state.authorized_ed25519.get(&self.pubkey)
-            .map_or(0, |current| current.permissions_mask & self.grant.permissions_mask)
+        state
+            .authorized_ed25519
+            .get(&self.pubkey)
+            .map_or(0, |current| {
+                current.permissions_mask & self.grant.permissions_mask
+            })
     }
 }
 
@@ -278,17 +280,21 @@ impl VibeServerState {
     // Presence, discovery and enrollment do not constitute a desktop or file visit.
     pub(crate) fn note_device_access(&self, key: [u8; 32]) {
         if let Some(_grant) = self.authorized_ed25519.get(&key) {
-            self.device_activity.entry(key).or_default().last_access_unix_sec =
-                std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH)
-                    .unwrap_or_default().as_secs();
+            self.device_activity
+                .entry(key)
+                .or_default()
+                .last_access_unix_sec = std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap_or_default()
+                .as_secs();
         }
     }
 
     #[inline]
     pub fn live_permissions(&self, pubkey: &[u8; 32], handshake_grant: DeviceGrant) -> u32 {
-        self.authorized_ed25519
-            .get(pubkey)
-            .map_or(0, |current| current.permissions_mask & handshake_grant.permissions_mask)
+        self.authorized_ed25519.get(pubkey).map_or(0, |current| {
+            current.permissions_mask & handshake_grant.permissions_mask
+        })
     }
 
     pub(crate) fn streaming_client(&self) -> Option<Arc<ServerClient>> {
@@ -359,11 +365,15 @@ impl VibeServerState {
     pub fn sync_migration_path_validation(&self, conn: &Connection) -> bool {
         let migration = self.pacing_handle.migration_generation();
         if !self.pacing_handle.is_migration_path_validated() {
-            let base_pr = self.migration_baseline_path_responses.load(Ordering::Acquire);
+            let base_pr = self
+                .migration_baseline_path_responses
+                .load(Ordering::Acquire);
             if conn.stats().frame_rx.path_response > base_pr {
                 self.pacing_handle.mark_validated_for_generation(migration);
                 if let Ok(mut g) = self.gcc.try_lock() {
-                    g.set_migration_path_validated(self.pacing_handle.is_migration_path_validated());
+                    g.set_migration_path_validated(
+                        self.pacing_handle.is_migration_path_validated(),
+                    );
                 }
             }
         }
@@ -497,15 +507,19 @@ impl VibeServerState {
         let tun_opt = self.hybrid_socket.tunnel_endpoint();
         if let Some(peer_id) = decode_stateless_tunnel_ula(cur_remote)
             .map(|(p, _)| p)
-            .or_else(|| tun_opt.as_ref().and_then(|t| t.resolve_virtual_ip(canon_ip)))
+            .or_else(|| {
+                tun_opt
+                    .as_ref()
+                    .and_then(|t| t.resolve_virtual_ip(canon_ip))
+            })
         {
             return tun_opt
                 .and_then(|t| t.classify_peer_link(peer_id))
                 .map(|(lc, _)| lc);
         }
-        if crate::transport_ula::is_inproc_overlay_addr(
-            crate::transport_ula::unmap_v4_socket_addr(cur_remote),
-        ) {
+        if crate::transport_ula::is_inproc_overlay_addr(crate::transport_ula::unmap_v4_socket_addr(
+            cur_remote,
+        )) {
             return None;
         }
         Some(if crate::ffi_vsp_ext::is_physical_lan_peer(cur_remote) {
@@ -560,7 +574,9 @@ impl VibeQuicServer {
             .with_single_cert(identity.cert_chain(), identity.private_key())
             .map_err(|e| format!("server single_cert failed: {}", e))?;
         tls_server.alpn_protocols = vec![
-            ALPN_VIBE_STREAM.to_vec(), ALPN_VIBE_PAIR.to_vec(), crate::protocol::ALPN_VIBE_STATUS.to_vec(),
+            ALPN_VIBE_STREAM.to_vec(),
+            ALPN_VIBE_PAIR.to_vec(),
+            crate::protocol::ALPN_VIBE_STATUS.to_vec(),
             crate::protocol::ALPN_VIBE_CLIPBOARD.to_vec(),
             crate::protocol::ALPN_VIBE_FILE.to_vec(),
         ];

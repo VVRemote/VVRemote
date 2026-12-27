@@ -32,9 +32,13 @@ namespace platf::lutris::autosync {
 
       void start() {
         std::lock_guard lock {mutex_};
-        if (worker_.joinable()) return;
+        if (worker_.joinable()) {
+          return;
+        }
         stopping_ = false;
-        worker_ = std::thread {[this] { run(); }};
+        worker_ = std::thread {[this] {
+          run();
+        }};
       }
 
       void stop() {
@@ -43,7 +47,9 @@ namespace platf::lutris::autosync {
           stopping_ = true;
         }
         condition_.notify_all();
-        if (worker_.joinable()) worker_.join();
+        if (worker_.joinable()) {
+          worker_.join();
+        }
       }
 
     private:
@@ -57,7 +63,9 @@ namespace platf::lutris::autosync {
           std::uint64_t epoch = 0;
           {
             std::lock_guard lock {mutex_};
-            if (stopping_) return;
+            if (stopping_) {
+              return;
+            }
             settings = settings_;
             epoch = epoch_;
           }
@@ -77,7 +85,12 @@ namespace platf::lutris::autosync {
                 if (!contents.empty()) {
                   auto root = nlohmann::json::parse(contents);
                   const auto changed = sync::policy::reconcile(
-                    root, games, settings.remove_uninstalled, settings.exclusions, settings.include_steam);
+                    root,
+                    games,
+                    settings.remove_uninstalled,
+                    settings.exclusions,
+                    settings.include_steam
+                  );
                   if (changed && !confighttp::refresh_client_apps_cache(root)) {
                     BOOST_LOG(warning) << "Lutris auto-sync could not save applications";
                   } else {
@@ -99,7 +112,9 @@ namespace platf::lutris::autosync {
           condition_.wait_for(lock, poll_interval, [this, wake_epoch] {
             return stopping_ || epoch_ != wake_epoch;
           });
-          if (stopping_) return;
+          if (stopping_) {
+            return;
+          }
         }
       }
 
@@ -117,7 +132,15 @@ namespace platf::lutris::autosync {
     }
   }  // namespace
 
-  void configure(settings_t settings) { manager().configure(std::move(settings)); }
-  void start() { manager().start(); }
-  void stop() { manager().stop(); }
+  void configure(settings_t settings) {
+    manager().configure(std::move(settings));
+  }
+
+  void start() {
+    manager().start();
+  }
+
+  void stop() {
+    manager().stop();
+  }
 }  // namespace platf::lutris::autosync

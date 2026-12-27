@@ -3,10 +3,20 @@
 //! and decoder briefly contend with the QUIC reactor.
 use std::net::UdpSocket;
 
-#[cfg(any(windows, target_os = "linux", target_os = "android", target_vendor = "apple"))]
+#[cfg(any(
+    windows,
+    target_os = "linux",
+    target_os = "android",
+    target_vendor = "apple"
+))]
 use socket2::SockRef;
 
-#[cfg(any(windows, target_os = "linux", target_os = "android", target_vendor = "apple"))]
+#[cfg(any(
+    windows,
+    target_os = "linux",
+    target_os = "android",
+    target_vendor = "apple"
+))]
 #[derive(Default)]
 struct State {
     bytes: usize,
@@ -17,20 +27,40 @@ struct State {
 
 #[derive(Default)]
 pub(crate) struct ReceiveWindow {
-    #[cfg(any(windows, target_os = "linux", target_os = "android", target_vendor = "apple"))]
+    #[cfg(any(
+        windows,
+        target_os = "linux",
+        target_os = "android",
+        target_vendor = "apple"
+    ))]
     state: std::sync::Mutex<State>,
 }
 
 impl ReceiveWindow {
-    #[cfg(any(windows, target_os = "linux", target_os = "android", target_vendor = "apple"))]
+    #[cfg(any(
+        windows,
+        target_os = "linux",
+        target_os = "android",
+        target_vendor = "apple"
+    ))]
     const CAPACITY: usize = 512 * 1024;
     // A single maximum data/parity train can exceed a default 64 KiB
     // Winsock queue before the user-mode QUIC reactor gets scheduled.
-    #[cfg(any(windows, target_os = "linux", target_os = "android", target_vendor = "apple"))]
+    #[cfg(any(
+        windows,
+        target_os = "linux",
+        target_os = "android",
+        target_vendor = "apple"
+    ))]
     const MEDIA: usize = 256 * 1024;
 
     pub(crate) fn attach(&self, socket: &UdpSocket) {
-        #[cfg(any(windows, target_os = "linux", target_os = "android", target_vendor = "apple"))]
+        #[cfg(any(
+            windows,
+            target_os = "linux",
+            target_os = "android",
+            target_vendor = "apple"
+        ))]
         {
             let Ok(addr) = socket.local_addr() else {
                 return;
@@ -45,10 +75,10 @@ impl ReceiveWindow {
             let bytes = bytes.div_ceil(2);
             let mut guard = self.state.lock().unwrap();
             let index = usize::from(addr.is_ipv6());
-            if let Some((old, bytes)) = guard.controls[index].take() {
-                if guard.bytes > bytes {
-                    let _ = SockRef::from(&old).set_recv_buffer_size(bytes);
-                }
+            if let Some((old, bytes)) = guard.controls[index].take()
+                && guard.bytes > bytes
+            {
+                let _ = SockRef::from(&old).set_recv_buffer_size(bytes);
             }
             if bytes >= Self::CAPACITY {
                 return;
@@ -60,12 +90,22 @@ impl ReceiveWindow {
                 guard.controls[index] = Some((control, bytes));
             }
         }
-        #[cfg(not(any(windows, target_os = "linux", target_os = "android", target_vendor = "apple")))]
+        #[cfg(not(any(
+            windows,
+            target_os = "linux",
+            target_os = "android",
+            target_vendor = "apple"
+        )))]
         let _ = socket;
     }
 
     pub(crate) fn select(&self, video: bool, moves: bool) {
-        #[cfg(any(windows, target_os = "linux", target_os = "android", target_vendor = "apple"))]
+        #[cfg(any(
+            windows,
+            target_os = "linux",
+            target_os = "android",
+            target_vendor = "apple"
+        ))]
         {
             let mut guard = self.state.lock().unwrap();
             let wanted = if !video {
@@ -83,7 +123,12 @@ impl ReceiveWindow {
             }
             guard.bytes = wanted;
         }
-        #[cfg(not(any(windows, target_os = "linux", target_os = "android", target_vendor = "apple")))]
+        #[cfg(not(any(
+            windows,
+            target_os = "linux",
+            target_os = "android",
+            target_vendor = "apple"
+        )))]
         let _ = (video, moves);
     }
 }

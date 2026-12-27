@@ -46,11 +46,15 @@ namespace platf::win32_uipi {
   }
 
   constexpr bool wcscasecmp_desktop_name(const wchar_t *a, const wchar_t *b) noexcept {
-    if (!a || !b) return false;
+    if (!a || !b) {
+      return false;
+    }
     while (*a && *b) {
       wchar_t ca = (*a >= L'A' && *a <= L'Z') ? static_cast<wchar_t>(*a - L'A' + L'a') : *a;
       wchar_t cb = (*b >= L'A' && *b <= L'Z') ? static_cast<wchar_t>(*b - L'A' + L'a') : *b;
-      if (ca != cb) return false;
+      if (ca != cb) {
+        return false;
+      }
       ++a;
       ++b;
     }
@@ -106,7 +110,9 @@ namespace platf::win32_uipi {
   inline void invalidate_all_uipi_caches() noexcept {
     uint32_t &ep = tl_uipi_cache_epoch();
     ++ep;
-    if (ep == 0U) ep = 1U;
+    if (ep == 0U) {
+      ep = 1U;
+    }
   }
 
   inline void invalidate_desktop_access_cache() noexcept {
@@ -114,35 +120,46 @@ namespace platf::win32_uipi {
   }
 
   inline bool is_current_process_session_wts_active() noexcept {
-#ifdef _MSC_VER
+  #ifdef _MSC_VER
     static const DWORD s_my_sid = []() noexcept {
       DWORD sid = 0;
       return ProcessIdToSessionId(GetCurrentProcessId(), &sid) ? sid : 0U;
     }();
-    if (s_my_sid == 0U) return true;
+    if (s_my_sid == 0U) {
+      return true;
+    }
     LPWSTR state_buf = nullptr;
     DWORD bytes = 0;
     if (WTSQuerySessionInformationW(
-          WTS_CURRENT_SERVER_HANDLE, s_my_sid, WTSConnectState, &state_buf, &bytes) &&
+          WTS_CURRENT_SERVER_HANDLE,
+          s_my_sid,
+          WTSConnectState,
+          &state_buf,
+          &bytes
+        ) &&
         state_buf != nullptr) {
       const auto st = *reinterpret_cast<const WTS_CONNECTSTATE_CLASS *>(state_buf);
       WTSFreeMemory(state_buf);
       return st == WTSActive;
     }
     return WTSGetActiveConsoleSessionId() == s_my_sid;
-#else
+  #else
     return true;
-#endif
+  #endif
   }
 
   inline bool is_input_desktop_accessible(bool *out_is_secure_desktop = nullptr) noexcept {
     if (!is_current_process_session_wts_active()) {
-      if (out_is_secure_desktop) *out_is_secure_desktop = true;
+      if (out_is_secure_desktop) {
+        *out_is_secure_desktop = true;
+      }
       return false;
     }
     HDESK d = OpenInputDesktop(0, FALSE, 0x0001U /*DESKTOP_READOBJECTS*/);
     if (!d) {
-      if (out_is_secure_desktop) *out_is_secure_desktop = true;
+      if (out_is_secure_desktop) {
+        *out_is_secure_desktop = true;
+      }
       return false;
     }
     bool is_wl = false;
@@ -152,7 +169,9 @@ namespace platf::win32_uipi {
       is_wl = wcscasecmp_desktop_name(name, L"Winlogon") || wcscasecmp_desktop_name(name, L"SAD");
     }
     CloseDesktop(d);
-    if (out_is_secure_desktop) *out_is_secure_desktop = is_wl;
+    if (out_is_secure_desktop) {
+      *out_is_secure_desktop = is_wl;
+    }
     return !is_wl;
   }
 
@@ -171,13 +190,17 @@ namespace platf::win32_uipi {
     const uint32_t cur_epoch = tl_uipi_cache_epoch();
     const ULONGLONG now = GetTickCount64();
     if (allow_fast_cache && tl_desk.epoch == cur_epoch && now < tl_desk.expires_tick) {
-      if (out_is_secure_desktop) *out_is_secure_desktop = tl_desk.is_secure;
+      if (out_is_secure_desktop) {
+        *out_is_secure_desktop = tl_desk.is_secure;
+      }
       return tl_desk.accessible;
     }
     bool sec = false;
     const bool acc = is_input_desktop_accessible(&sec);
     tl_desk = DesktopAccessCacheState {now + 8ULL, cur_epoch, acc, sec};
-    if (out_is_secure_desktop) *out_is_secure_desktop = sec;
+    if (out_is_secure_desktop) {
+      *out_is_secure_desktop = sec;
+    }
     return acc;
   }
 
@@ -196,28 +219,34 @@ namespace platf::win32_uipi {
     }
     tl_sm.vx = GetSystemMetrics(SM_XVIRTUALSCREEN);
     tl_sm.vy = GetSystemMetrics(SM_YVIRTUALSCREEN);
-    tl_sm.vw = (std::max)(1, GetSystemMetrics(SM_CXVIRTUALSCREEN));
-    tl_sm.vh = (std::max)(1, GetSystemMetrics(SM_CYVIRTUALSCREEN));
-    tl_sm.pw = (std::max)(1, GetSystemMetrics(SM_CXSCREEN));
-    tl_sm.ph = (std::max)(1, GetSystemMetrics(SM_CYSCREEN));
+    tl_sm.vw = (std::max) (1, GetSystemMetrics(SM_CXVIRTUALSCREEN));
+    tl_sm.vh = (std::max) (1, GetSystemMetrics(SM_CYVIRTUALSCREEN));
+    tl_sm.pw = (std::max) (1, GetSystemMetrics(SM_CXSCREEN));
+    tl_sm.ph = (std::max) (1, GetSystemMetrics(SM_CYSCREEN));
     tl_sm.expires_tick = now + 100ULL;
     tl_sm.epoch = cur_epoch;
     return tl_sm;
   }
 
   inline winlogon_broker::WindowUipiProfile query_process_uipi_profile_uncached(DWORD pid) noexcept {
-    if (pid == 0) return {kIntegrityMediumRid, false};
+    if (pid == 0) {
+      return {kIntegrityMediumRid, false};
+    }
     auto read_token_profile = [](HANDLE proc, uint32_t fallback_rid) noexcept -> winlogon_broker::WindowUipiProfile {
       winlogon_broker::WindowUipiProfile prof {fallback_rid, false};
       HANDLE tok = nullptr;
-      if (!OpenProcessToken(proc, TOKEN_QUERY, &tok)) return prof;
+      if (!OpenProcessToken(proc, TOKEN_QUERY, &tok)) {
+        return prof;
+      }
       std::array<uint8_t, 128> buf {};
       DWORD len = 0;
       if (GetTokenInformation(tok, TokenIntegrityLevel, buf.data(), static_cast<DWORD>(buf.size()), &len)) {
         const auto *tml = reinterpret_cast<const TOKEN_MANDATORY_LABEL *>(buf.data());
         if (tml->Label.Sid && IsValidSid(tml->Label.Sid)) {
           const UCHAR n = *GetSidSubAuthorityCount(tml->Label.Sid);
-          if (n > 0) prof.integrity_rid = *GetSidSubAuthority(tml->Label.Sid, static_cast<DWORD>(n - 1));
+          if (n > 0) {
+            prof.integrity_rid = *GetSidSubAuthority(tml->Label.Sid, static_cast<DWORD>(n - 1));
+          }
         }
       }
       DWORD ui_acc = 0;
@@ -236,7 +265,9 @@ namespace platf::win32_uipi {
     }
 
     HANDLE proc = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, FALSE, pid);
-    if (!proc) return {kIntegritySystemRid, true};
+    if (!proc) {
+      return {kIntegritySystemRid, true};
+    }
     const auto prof = read_token_profile(proc, kIntegrityHighRid);
     CloseHandle(proc);
     return prof;
@@ -247,7 +278,9 @@ namespace platf::win32_uipi {
     HWND hwnd,
     bool allow_l1_cache = true
   ) noexcept {
-    if (!hwnd) return {kIntegrityMediumRid, false};
+    if (!hwnd) {
+      return {kIntegrityMediumRid, false};
+    }
 
     HWND root = GetAncestor(hwnd, GA_ROOT);
     const HWND target_hwnd = root ? root : hwnd;
@@ -258,6 +291,7 @@ namespace platf::win32_uipi {
       uint32_t epoch = 0;
       winlogon_broker::WindowUipiProfile profile {};
     };
+
     thread_local std::array<HwndL1Slot, 2> tl_hwnd_l1 {};
     thread_local uint8_t tl_hwnd_victim = 0;
     const uint32_t cur_epoch = tl_uipi_cache_epoch();
@@ -272,7 +306,9 @@ namespace platf::win32_uipi {
 
     DWORD pid = 0;
     GetWindowThreadProcessId(target_hwnd, &pid);
-    if (pid == 0) return {kIntegrityMediumRid, false};
+    if (pid == 0) {
+      return {kIntegrityMediumRid, false};
+    }
 
     struct PidCacheSlot {
       DWORD pid = 0;
@@ -280,6 +316,7 @@ namespace platf::win32_uipi {
       uint32_t epoch = 0;
       winlogon_broker::WindowUipiProfile profile {};
     };
+
     thread_local std::array<PidCacheSlot, 64> tl_cache {};
     auto &slot = tl_cache[pid_cache_slot_index(pid)];
     winlogon_broker::WindowUipiProfile resolved {};
@@ -313,8 +350,18 @@ namespace platf::win32_uipi {
     }
     int32_t tx = cur.x, ty = cur.y;
     map_mouse_target_pixel(
-      is_mouse, flags, is_mouse ? opt_in->mi.dx : 0, is_mouse ? opt_in->mi.dy : 0,
-      cur.x, cur.y, origin_x, origin_y, span_w, span_h, tx, ty
+      is_mouse,
+      flags,
+      is_mouse ? opt_in->mi.dx : 0,
+      is_mouse ? opt_in->mi.dy : 0,
+      cur.x,
+      cur.y,
+      origin_x,
+      origin_y,
+      span_w,
+      span_h,
+      tx,
+      ty
     );
     return POINT {tx, ty};
   }
@@ -328,6 +375,7 @@ namespace platf::win32_uipi {
       uint32_t epoch = 0;
       HWND hit = nullptr;
     };
+
     thread_local MoveHitCache tl_hit {};
     const uint32_t cur_epoch = tl_uipi_cache_epoch();
     const ULONGLONG now = GetTickCount64();

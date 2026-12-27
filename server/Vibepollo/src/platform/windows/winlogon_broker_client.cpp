@@ -10,11 +10,11 @@
 
 #ifdef _WIN32
 
+  #include "win32_desktop_uipi.h"
+
   #include <algorithm>
   #include <array>
   #include <cwchar>
-
-  #include "win32_desktop_uipi.h"
 
 namespace platf::winlogon_broker {
 
@@ -73,16 +73,24 @@ namespace platf::winlogon_broker {
 
   bool WinlogonBrokerClient::try_wake_installed_broker_service_unprivileged() noexcept {
     SC_HANDLE scm = OpenSCManagerW(nullptr, nullptr, SC_MANAGER_CONNECT);
-    if (!scm) return false;
+    if (!scm) {
+      return false;
+    }
 
     static constexpr const wchar_t *kCandidateServiceNames[] = {
-      L"VVRemoteHostService", L"ApolloService", L"VibepolloService", L"SunshineService", L"VibeshineService"
+      L"VVRemoteHostService",
+      L"ApolloService",
+      L"VibepolloService",
+      L"SunshineService",
+      L"VibeshineService"
     };
     bool running_or_started = false;
     bool any_installed = false;
     for (const wchar_t *svc_name : kCandidateServiceNames) {
       SC_HANDLE svc = OpenServiceW(scm, svc_name, SERVICE_QUERY_STATUS | SERVICE_START);
-      if (!svc) continue;
+      if (!svc) {
+        continue;
+      }
       any_installed = true;
       SERVICE_STATUS st {};
       if (QueryServiceStatus(svc, &st)) {
@@ -93,7 +101,9 @@ namespace platf::winlogon_broker {
         }
       }
       CloseServiceHandle(svc);
-      if (running_or_started) break;
+      if (running_or_started) {
+        break;
+      }
     }
     CloseServiceHandle(scm);
 
@@ -152,11 +162,15 @@ namespace platf::winlogon_broker {
     const wchar_t *pipe_path,
     bool is_input_channel
   ) noexcept {
-    if (pipe_slot != INVALID_HANDLE_VALUE) return true;
+    if (pipe_slot != INVALID_HANDLE_VALUE) {
+      return true;
+    }
 
     const ULONGLONG now = GetTickCount64();
     const ULONGLONG neg_until = portable_no_service_until_tick_.load(std::memory_order_acquire);
-    if (neg_until != 0 && now < neg_until) return false;
+    if (neg_until != 0 && now < neg_until) {
+      return false;
+    }
 
     auto try_open = [&]() noexcept -> HANDLE {
       return CreateFileW(
@@ -172,7 +186,9 @@ namespace platf::winlogon_broker {
 
     pipe_slot = try_open();
     if (pipe_slot == INVALID_HANDLE_VALUE && GetLastError() == ERROR_PIPE_BUSY) {
-      if (WaitNamedPipeW(pipe_path, 15)) pipe_slot = try_open();
+      if (WaitNamedPipeW(pipe_path, 15)) {
+        pipe_slot = try_open();
+      }
     }
 
     if (pipe_slot == INVALID_HANDLE_VALUE) {
@@ -191,8 +207,12 @@ namespace platf::winlogon_broker {
     }
 
     const bool ok = (pipe_slot != INVALID_HANDLE_VALUE);
-    if (ok) portable_no_service_until_tick_.store(0, std::memory_order_release);
-    if (is_input_channel) has_live_input_pipe_.store(ok, std::memory_order_release);
+    if (ok) {
+      portable_no_service_until_tick_.store(0, std::memory_order_release);
+    }
+    if (is_input_channel) {
+      has_live_input_pipe_.store(ok, std::memory_order_release);
+    }
     return ok;
   }
 
@@ -204,7 +224,9 @@ namespace platf::winlogon_broker {
     BrokerResponsePacket &out_resp,
     bool *out_switched_back_to_default
   ) noexcept {
-    if (out_switched_back_to_default) *out_switched_back_to_default = false;
+    if (out_switched_back_to_default) {
+      *out_switched_back_to_default = false;
+    }
     const DWORD sid = cached_process_session_id();
     const uint64_t secret = auth_secret_.load(std::memory_order_acquire);
     req.magic = kBrokerWireMagic;
@@ -213,7 +235,9 @@ namespace platf::winlogon_broker {
     req.request_seq = req_seq_.fetch_add(1, std::memory_order_relaxed);
 
     for (int attempt = 0; attempt < 2; ++attempt) {
-      if (!ensure_pipe_locked(pipe_slot, pipe_path, is_input_channel)) return false;
+      if (!ensure_pipe_locked(pipe_slot, pipe_path, is_input_channel)) {
+        return false;
+      }
 
       if (write_broker_request(pipe_slot, req, sid, secret) &&
           read_exact_sync(pipe_slot, &out_resp, sizeof(out_resp)) &&
@@ -238,8 +262,11 @@ namespace platf::winlogon_broker {
         return true;
       }
 
-      if (is_input_channel) close_input_pipe_locked();
-      else close_vram_pipe_locked();
+      if (is_input_channel) {
+        close_input_pipe_locked();
+      } else {
+        close_vram_pipe_locked();
+      }
     }
     return false;
   }
@@ -306,7 +333,10 @@ namespace platf::winlogon_broker {
     uint32_t wait_timeout_ms
   ) noexcept {
     SharedWinlogonFrameResult res {};
-    if (!encoder_device) { res.status = BrokerStatus::InvalidRequest; return res; }
+    if (!encoder_device) {
+      res.status = BrokerStatus::InvalidRequest;
+      return res;
+    }
 
     std::lock_guard<std::mutex> lk(vram_mutex_);
     if (cached_device_identity_ != nullptr && cached_device_identity_ != encoder_device) {
@@ -316,9 +346,13 @@ namespace platf::winlogon_broker {
     }
 
     auto try_open_nt_handle_on_device = [&](HANDLE nt_h) noexcept -> bool {
-      if (!nt_h) return false;
+      if (!nt_h) {
+        return false;
+      }
       Microsoft::WRL::ComPtr<ID3D11Device1> dev1;
-      if (FAILED(encoder_device->QueryInterface(IID_PPV_ARGS(&dev1))) || !dev1) return false;
+      if (FAILED(encoder_device->QueryInterface(IID_PPV_ARGS(&dev1))) || !dev1) {
+        return false;
+      }
       Microsoft::WRL::ComPtr<ID3D11Texture2D> new_tex;
       Microsoft::WRL::ComPtr<IDXGIKeyedMutex> new_mtx;
       if (FAILED(dev1->OpenSharedResource1(nt_h, IID_PPV_ARGS(&new_tex))) ||
@@ -344,7 +378,7 @@ namespace platf::winlogon_broker {
     req.target_adapter_luid_high = target_adapter_luid.HighPart;
     req.target_adapter_luid_low = target_adapter_luid.LowPart;
     req.output_index = output_index;
-    req.wait_timeout_ms = (std::clamp<uint32_t>)(wait_timeout_ms, 1U, 100U);
+    req.wait_timeout_ms = (std::clamp<uint32_t>) (wait_timeout_ms, 1U, 100U);
     req.client_known_generation = (cached_shared_tex_ && cached_nt_handle_) ? cached_texture_generation_ : 0ULL;
 
     wchar_t vram_pipe_path[96] {};
@@ -369,13 +403,17 @@ namespace platf::winlogon_broker {
       res.keyed_mutex = cached_keyed_mutex_;
       return res;
     }
-    if (res.status != BrokerStatus::Ok) return res;
+    if (res.status != BrokerStatus::Ok) {
+      return res;
+    }
 
     if (resp.duplicated_nt_texture_handle != 0) {
       HANDLE new_nt = reinterpret_cast<HANDLE>(static_cast<uintptr_t>(resp.duplicated_nt_texture_handle));
       cached_keyed_mutex_.Reset();
       cached_shared_tex_.Reset();
-      if (cached_nt_handle_ && cached_nt_handle_ != new_nt) CloseHandle(cached_nt_handle_);
+      if (cached_nt_handle_ && cached_nt_handle_ != new_nt) {
+        CloseHandle(cached_nt_handle_);
+      }
       cached_nt_handle_ = new_nt;
       cached_texture_generation_ = resp.texture_generation;
       if (!try_open_nt_handle_on_device(cached_nt_handle_)) {
@@ -400,9 +438,13 @@ namespace platf::winlogon_broker {
       std::array<INPUT, kMaxInputBatchRecords> fallback {};
       PendingLocalReleaseTxn txn {};
       const uint32_t n = tracker_.try_local_or_peek_pending_releases(
-        fallback.data(), kMaxInputBatchRecords, &txn
+        fallback.data(),
+        kMaxInputBatchRecords,
+        &txn
       );
-      if (n == 0) break;
+      if (n == 0) {
+        break;
+      }
       bool all_on_default = false;
       if (!send_input_records_locked(pipe_path, fallback.data(), n, &all_on_default, false) ||
           !all_on_default || !win32_uipi::is_current_process_session_wts_active()) {
@@ -415,8 +457,12 @@ namespace platf::winlogon_broker {
   void WinlogonBrokerClient::flush_pending_local_releases_if_possible(
     bool on_default_desktop_allow_broker
   ) noexcept {
-    if (!tracker_.has_pending_local_releases()) return;
-    if (!win32_uipi::is_current_process_session_wts_active()) return;
+    if (!tracker_.has_pending_local_releases()) {
+      return;
+    }
+    if (!win32_uipi::is_current_process_session_wts_active()) {
+      return;
+    }
     if (!on_default_desktop_allow_broker) {
       (void) tracker_.try_local_or_peek_pending_releases(nullptr, 0, nullptr);
       return;
@@ -424,9 +470,13 @@ namespace platf::winlogon_broker {
     std::array<INPUT, kMaxInputBatchRecords> fallback {};
     PendingLocalReleaseTxn txn {};
     const uint32_t n = tracker_.try_local_or_peek_pending_releases(
-      fallback.data(), kMaxInputBatchRecords, &txn
+      fallback.data(),
+      kMaxInputBatchRecords,
+      &txn
     );
-    if (n == 0) return;
+    if (n == 0) {
+      return;
+    }
 
     wchar_t pipe_path[96] {};
     format_broker_input_pipe_path(cached_process_session_id(), pipe_path);
@@ -446,7 +496,9 @@ namespace platf::winlogon_broker {
     bool *out_all_injected_on_default,
     bool allow_recursive_flush
   ) noexcept {
-    if (out_all_injected_on_default) *out_all_injected_on_default = false;
+    if (out_all_injected_on_default) {
+      *out_all_injected_on_default = false;
+    }
     const uint32_t wl_flag = is_winlogon_desktop_input_authorized() ? kBrokerReqFlagAllowWinlogonDesktop : 0U;
     uint32_t offset = 0;
     bool pending_default_flush = false;
@@ -457,21 +509,27 @@ namespace platf::winlogon_broker {
       req.output_index = wl_flag;
       const uint32_t slice_start = offset;
       const uint32_t valid = pack_wire_input_slice(inputs, count, offset, req.payload.inputs);
-      if (valid == 0) continue;
+      if (valid == 0) {
+        continue;
+      }
 
       req.input_count = valid;
       BrokerResponsePacket resp {};
       bool switched_default = false;
       const bool tx_ok = transact_locked(input_pipe_, pipe_path, true, req, resp, &switched_default);
-      if (switched_default) pending_default_flush = true;
+      if (switched_default) {
+        pending_default_flush = true;
+      }
       if (!tx_ok ||
           resp.status != static_cast<uint16_t>(BrokerStatus::Ok) ||
           resp.injected_count == 0) {
         tracker_.clear_broker_held_for_release_inputs_locked(inputs + slice_start, count - slice_start);
         return false;
       }
-      if (resp.on_winlogon_desktop != 0) all_on_default = false;
-      const uint32_t actual_sent = (std::min<uint32_t>)(valid, resp.injected_count);
+      if (resp.on_winlogon_desktop != 0) {
+        all_on_default = false;
+      }
+      const uint32_t actual_sent = (std::min<uint32_t>) (valid, resp.injected_count);
       tracker_.record_broker_injected_km_locked(inputs + slice_start, actual_sent);
       if (actual_sent < valid) {
         tracker_.clear_broker_held_for_release_inputs_locked(
@@ -482,7 +540,9 @@ namespace platf::winlogon_broker {
       }
     }
 
-    if (out_all_injected_on_default) *out_all_injected_on_default = all_on_default;
+    if (out_all_injected_on_default) {
+      *out_all_injected_on_default = all_on_default;
+    }
     if (allow_recursive_flush && pending_default_flush && tracker_.has_pending_local_releases()) {
       flush_pending_local_releases_locked(pipe_path);
     }
@@ -490,7 +550,9 @@ namespace platf::winlogon_broker {
   }
 
   bool WinlogonBrokerClient::inject_inputs(const INPUT *inputs, uint32_t count) noexcept {
-    if (!inputs || count == 0) return false;
+    if (!inputs || count == 0) {
+      return false;
+    }
 
     reconcile_local_held_on_broker_dispatch(inputs, count);
 
@@ -509,7 +571,9 @@ namespace platf::winlogon_broker {
   }
 
   bool WinlogonBrokerClient::inject_pointers(const POINTER_TYPE_INFO *pointers, uint32_t count) noexcept {
-    if (!pointers || count == 0) return false;
+    if (!pointers || count == 0) {
+      return false;
+    }
 
     const uint32_t wl_flag = is_winlogon_desktop_input_authorized() ? kBrokerReqFlagAllowWinlogonDesktop : 0U;
     wchar_t pipe_path[96] {};
@@ -518,7 +582,7 @@ namespace platf::winlogon_broker {
     uint32_t offset = 0;
     bool pending_default_flush = false;
     while (offset < count) {
-      const uint32_t chunk = (std::min)(count - offset, kMaxPointerBatchRecords);
+      const uint32_t chunk = (std::min) (count - offset, kMaxPointerBatchRecords);
       BrokerRequestPacket req {};
       req.op = static_cast<uint16_t>(BrokerOp::InjectPointerBatch);
       req.output_index = wl_flag;
@@ -528,14 +592,16 @@ namespace platf::winlogon_broker {
       BrokerResponsePacket resp {};
       bool switched_default = false;
       const bool tx_ok = transact_locked(input_pipe_, pipe_path, true, req, resp, &switched_default);
-      if (switched_default) pending_default_flush = true;
+      if (switched_default) {
+        pending_default_flush = true;
+      }
       if (!tx_ok ||
           resp.status != static_cast<uint16_t>(BrokerStatus::Ok) ||
           resp.injected_count == 0) {
         tracker_.clear_broker_held_for_release_pointers_locked(pointers + offset, count - offset);
         return false;
       }
-      const uint32_t actual_sent = (std::min<uint32_t>)(chunk, resp.injected_count);
+      const uint32_t actual_sent = (std::min<uint32_t>) (chunk, resp.injected_count);
       tracker_.record_broker_injected_ptr_locked(pointers + offset, actual_sent);
       if (actual_sent < chunk) {
         tracker_.clear_broker_held_for_release_pointers_locked(
@@ -556,16 +622,22 @@ namespace platf::winlogon_broker {
     const INPUT *optional_input,
     bool *out_is_secure_desktop
   ) noexcept {
-    if (out_is_secure_desktop) *out_is_secure_desktop = false;
+    if (out_is_secure_desktop) {
+      *out_is_secure_desktop = false;
+    }
     const WindowUipiProfile self_prof =
       win32_uipi::query_process_uipi_profile_uncached(cached_process_pid());
-    if (self_prof.integrity_rid >= win32_uipi::kIntegritySystemRid) return false;
+    if (self_prof.integrity_rid >= win32_uipi::kIntegritySystemRid) {
+      return false;
+    }
 
     const bool pure_move = is_pure_mouse_move_event(optional_input);
     const bool allow_desk_cache = pure_move && !WinlogonBrokerClient::instance().has_pending_local_releases();
     bool secure_desk = false;
     if (!win32_uipi::is_input_desktop_accessible_fast(allow_desk_cache, &secure_desk) || secure_desk) {
-      if (out_is_secure_desktop) *out_is_secure_desktop = true;
+      if (out_is_secure_desktop) {
+        *out_is_secure_desktop = true;
+      }
       return true;
     }
     const HWND raw_fg = GetForegroundWindow();
@@ -582,7 +654,9 @@ namespace platf::winlogon_broker {
   }
 
   bool dispatch_inputs_uipi_safe(const INPUT *inputs, uint32_t count) noexcept {
-    if (!inputs || count == 0) return false;
+    if (!inputs || count == 0) {
+      return false;
+    }
     auto &broker = WinlogonBrokerClient::instance();
 
     bool secure_desk = false;
@@ -600,14 +674,20 @@ namespace platf::winlogon_broker {
 
     if (!broker.has_broker_held_keys_or_buttons() && !needs_broker_target) {
       const UINT sent = SendInput(count, const_cast<INPUT *>(inputs), sizeof(INPUT));
-      if (sent > 0) broker.record_local_injected_inputs(inputs, sent);
-      if (sent == count) return true;
+      if (sent > 0) {
+        broker.record_local_injected_inputs(inputs, sent);
+      }
+      if (sent == count) {
+        return true;
+      }
       win32_uipi::invalidate_all_uipi_caches();
       const uint32_t aligned_offset = align_unicode_fallback_offset(inputs, count, static_cast<uint32_t>(sent));
       return broker.inject_inputs(inputs + aligned_offset, count - aligned_offset);
     }
 
-    if (broker.inject_inputs(inputs, count)) return true;
+    if (broker.inject_inputs(inputs, count)) {
+      return true;
+    }
 
     broker.note_portable_uipi_blocked();
     uint32_t local_released = 0;
@@ -628,7 +708,9 @@ namespace platf::winlogon_broker {
   }
 
   bool dispatch_pointer_uipi_safe(const POINTER_TYPE_INFO *pointers, uint32_t count) noexcept {
-    if (!pointers || count == 0) return false;
+    if (!pointers || count == 0) {
+      return false;
+    }
     auto &broker = WinlogonBrokerClient::instance();
     bool secure_desk = false;
     const bool needs_broker = does_input_target_require_broker(nullptr, &secure_desk);
@@ -639,8 +721,12 @@ namespace platf::winlogon_broker {
       broker.note_portable_uipi_blocked();
       return false;
     }
-    if (!broker.has_broker_held_pointers() && !needs_broker) return false;
-    if (broker.inject_pointers(pointers, count)) return true;
+    if (!broker.has_broker_held_pointers() && !needs_broker) {
+      return false;
+    }
+    if (broker.inject_pointers(pointers, count)) {
+      return true;
+    }
     broker.note_portable_uipi_blocked();
     return false;
   }

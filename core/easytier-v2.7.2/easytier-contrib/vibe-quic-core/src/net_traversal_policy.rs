@@ -57,10 +57,7 @@ impl VspTraversalPolicy {
     /// Mainland-safe bare UDP/53 public recursive resolvers queried on the physical NIC (`18 ms` staggered
     /// single-socket multiplex). Overseas bare-UDP resolvers (`1.1.1.1:53`, `8.8.8.8:53`) are strictly
     /// excluded from unencrypted UDP/53 to prevent sub-5ms middlebox DNS race injection!
-    pub const CLEAN_PUBLIC_DNS_SERVERS: [&'static str; 2] = [
-        "223.5.5.5:53",
-        "119.29.29.29:53",
-    ];
+    pub const CLEAN_PUBLIC_DNS_SERVERS: [&'static str; 2] = ["223.5.5.5:53", "119.29.29.29:53"];
     /// Encrypted RFC 7858 DNS-over-TLS (`TCP/853`, TLS 1.3 SNI-verified) physical-NIC fallback endpoints
     /// engaged automatically whenever bare UDP/53 times out, sets `TC=1`, or is filtered.
     pub const ENCRYPTED_DOT_DNS_SERVERS: [(&'static str, &'static str); 2] = [

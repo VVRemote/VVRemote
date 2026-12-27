@@ -12,11 +12,11 @@
 #include <cstdint>
 #include <drm_fourcc.h>
 #include <limits>
-#include <span>
-#include <sys/stat.h>
 #include <linux/dma-buf.h>
+#include <span>
 #include <sys/ioctl.h>
 #include <sys/mman.h>
+#include <sys/stat.h>
 #include <vector>
 
 namespace egl::linear_upload {

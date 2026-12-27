@@ -45,12 +45,15 @@ namespace platf {
   class input_geometry_snapshot_store_t {
   public:
     input_geometry_snapshot_store_t() = default;
+
     explicit input_geometry_snapshot_store_t(input_geometry_snapshot_t initial):
         snapshot_ {std::move(initial)} {}
 
     void initialize(input_geometry_snapshot_t initial) {
       std::lock_guard lock {mutex_};
-      if (!terminal_ && !snapshot_) snapshot_ = std::move(initial);
+      if (!terminal_ && !snapshot_) {
+        snapshot_ = std::move(initial);
+      }
     }
 
     std::optional<input_geometry_snapshot_t> snapshot() const {
@@ -60,7 +63,9 @@ namespace platf {
 
     bool publish_mapping(const int offset_x, const int offset_y, const int desktop_width, const int desktop_height) {
       std::lock_guard lock {mutex_};
-      if (terminal_ || !snapshot_) return false;
+      if (terminal_ || !snapshot_) {
+        return false;
+      }
       ++snapshot_->geometry_sequence;
       snapshot_->valid = true;
       snapshot_->offset_x = offset_x;
@@ -72,14 +77,18 @@ namespace platf {
 
     bool invalidate() {
       std::lock_guard lock {mutex_};
-      if (terminal_ || !snapshot_ || !snapshot_->valid) return false;
+      if (terminal_ || !snapshot_ || !snapshot_->valid) {
+        return false;
+      }
       invalidate_locked();
       return true;
     }
 
     bool terminate_generation() {
       std::lock_guard lock {mutex_};
-      if (terminal_) return false;
+      if (terminal_) {
+        return false;
+      }
       terminal_ = true;
       invalidate_locked();
       return true;
@@ -92,7 +101,9 @@ namespace platf {
 
   private:
     void invalidate_locked() {
-      if (!snapshot_ || !snapshot_->valid) return;
+      if (!snapshot_ || !snapshot_->valid) {
+        return;
+      }
       ++snapshot_->geometry_sequence;
       snapshot_->valid = false;
     }

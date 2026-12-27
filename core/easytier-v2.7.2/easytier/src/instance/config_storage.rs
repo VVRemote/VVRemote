@@ -36,7 +36,9 @@ impl ConfigFileStorage for NativeConfigFileStorage {
         let path = path.to_owned();
         let contents = contents.to_owned();
         tokio::task::spawn_blocking(move || {
-            let options = OpenOptions::new();            #[cfg(unix)]            let mut options = options;
+            let options = OpenOptions::new();
+            #[cfg(unix)]
+            let mut options = options;
             #[cfg(unix)]
             {
                 atomic_write_file::unix::OpenOptionsExt::preserve_mode(&mut options, false);

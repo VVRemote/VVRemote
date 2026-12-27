@@ -85,15 +85,14 @@ pub fn parse_mac_address_6(raw_mac: &str) -> Result<[u8; 6], String> {
         .filter(|s| !s.is_empty())
         .collect();
     if cleaned.len() != 6 {
-        return Err(crate::ui_language::bad_mac(&raw_mac));
+        return Err(crate::ui_language::bad_mac(raw_mac));
     }
     let mut mac = [0u8; 6];
     for (idx, part) in cleaned.iter().enumerate() {
         if part.len() != 2 {
-            return Err(crate::ui_language::bad_segment(&part));
+            return Err(crate::ui_language::bad_segment(part));
         }
-        mac[idx] = u8::from_str_radix(part, 16)
-            .map_err(|_| crate::ui_language::bad_hex(&part))?;
+        mac[idx] = u8::from_str_radix(part, 16).map_err(|_| crate::ui_language::bad_hex(part))?;
     }
     Ok(mac)
 }
@@ -145,7 +144,7 @@ pub fn broadcast_wake_on_lan_magic_packet(raw_mac: &str, udp_port: u16) -> WakeO
     match sock.send_to(&packet, &target) {
         Ok(sent) => WakeOnLanDispatchResult {
             ok: true,
-            message: crate::ui_language::wol_sent(&target, &sent, &normalized_mac),
+            message: crate::ui_language::wol_sent(&target, sent, &normalized_mac),
             normalized_mac,
             bytes_sent: sent,
             broadcast_target: target,
@@ -170,7 +169,10 @@ pub fn fold_self_host_in_fleet(
         .into_iter()
         .map(|mut card| {
             let is_self = !normalized_self.is_empty()
-                && card.ed25519_pubkey_hex.trim().eq_ignore_ascii_case(&normalized_self);
+                && card
+                    .ed25519_pubkey_hex
+                    .trim()
+                    .eq_ignore_ascii_case(&normalized_self);
             if is_self {
                 card.is_self_host = true;
                 card.connectable = false;
@@ -202,8 +204,7 @@ fn is_forbidden_loopback_or_synthetic_ip(ip: IpAddr) -> bool {
                 && segs[1] == 0xff9b
                 && segs[2..6] == [0, 0, 0, 0]
                 && (segs[6] >> 8) == 127;
-            let is_synthetic_ula =
-                segs[0] == 0xfd56 && segs[1] == 0x5350 && segs[2] == 0x0100;
+            let is_synthetic_ula = segs[0] == 0xfd56 && segs[1] == 0x5350 && segs[2] == 0x0100;
             is_nat64_loop || is_synthetic_ula
         }
     }
@@ -216,7 +217,11 @@ pub fn validate_easytier_bootstrap_uris(raw_input: &str) -> EasyTierUriValidatio
     let mut stripped_loopback_or_synthetic = Vec::new();
     let mut rejected_entries = Vec::new();
 
-    for token in raw_input.split([',', '\n', ';']).map(str::trim).filter(|s| !s.is_empty()) {
+    for token in raw_input
+        .split([',', '\n', ';'])
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+    {
         let candidate = if token.contains("://") {
             token.to_string()
         } else {
@@ -283,7 +288,7 @@ pub fn merge_discovered_and_saved_fleet(
     if !local_host_ed25519_hex.trim().is_empty() {
         raw.push(FleetDeviceCard {
             device_id: "host-self-local".into(),
-            display_name: crate::ui_language::this_host(&local_host_name),
+            display_name: crate::ui_language::this_host(local_host_name),
             os_family: std::env::consts::OS.into(),
             endpoint: format!("127.0.0.1:{DEFAULT_VSP_QUIC_PORT}"),
             ed25519_pubkey_hex: local_host_ed25519_hex.to_string(),
@@ -302,7 +307,10 @@ pub fn merge_discovered_and_saved_fleet(
     fold_self_host_in_fleet(raw, local_host_ed25519_hex)
 }
 
-pub fn sample_discovered_fleet(local_host_ed25519_hex: &str, local_host_name: &str) -> Vec<FleetDeviceCard> {
+pub fn sample_discovered_fleet(
+    local_host_ed25519_hex: &str,
+    local_host_name: &str,
+) -> Vec<FleetDeviceCard> {
     merge_discovered_and_saved_fleet(local_host_ed25519_hex, local_host_name, &[])
 }
 
@@ -310,7 +318,7 @@ pub fn build_nat_diagnostics_report(mapped_wan_endpoint: &str) -> NatDiagnostics
     let upnp_status = if mapped_wan_endpoint.is_empty() {
         crate::ui_language::gateway_wait().to_string()
     } else {
-        crate::ui_language::pcp_mapping(&mapped_wan_endpoint)
+        crate::ui_language::pcp_mapping(mapped_wan_endpoint)
     };
     NatDiagnosticsReport {
         nat_tier_code: 2,

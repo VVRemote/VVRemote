@@ -8,20 +8,6 @@
 
 #define WINVER 0x0A00
 
-#include <WinSock2.h>
-#include <Windows.h>
-
-#include <array>
-#include <atomic>
-#include <chrono>
-#include <cstdint>
-#include <map>
-#include <memory>
-#include <mutex>
-#include <vector>
-
-#include <ViGEm/Client.h>
-
 #include "dualsense_usbip_gamepad.h"
 #include "dualsense_usbip_gamepad_policy.h"
 #include "misc.h"
@@ -34,6 +20,18 @@
 #include "vhf_gamepad_policy.h"
 #include "vhf_keyboard_mouse_policy.h"
 #include "winlogon_broker_client.h"
+
+#include <array>
+#include <atomic>
+#include <chrono>
+#include <cstdint>
+#include <map>
+#include <memory>
+#include <mutex>
+#include <vector>
+#include <ViGEm/Client.h>
+#include <Windows.h>
+#include <WinSock2.h>
 
 #ifdef __MINGW32__
 WINUSERAPI HSYNTHETICPOINTERDEVICE WINAPI CreateSyntheticPointerDevice(POINTER_INPUT_TYPE pointerType, ULONG maxCount, POINTER_FEEDBACK_MODE mode);

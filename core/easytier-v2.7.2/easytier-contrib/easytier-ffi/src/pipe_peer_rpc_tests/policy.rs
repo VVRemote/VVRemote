@@ -106,60 +106,111 @@ async fn connector_edits_do_not_replace_the_peer_or_listener() {
     use easytier::common::config::PeerConfig;
     let mut guard = RpcFixture {
         handles: Vec::new(),
-        _lock: FFI_TEST_LOCK.lock().unwrap_or_else(|e|e.into_inner()),
+        _lock: FFI_TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner()),
     };
-    let open=|name:&str, labels:Vec<String>, endpoints:Vec<url::Url>| {
-        let is_seed=labels.is_empty();
+    let open = |name: &str, labels: Vec<String>, endpoints: Vec<url::Url>| {
+        let is_seed = labels.is_empty();
         let config = PeerPipeConfig {
-            instance_name:name.into(),hostname:name.into(),
-            network_name:if is_seed {name.into()}else{"hot-test-room".into()},
-            network_secret:"local-hot-test".into(), enable_upnp:false,enable_ipv6:false,
-            bootstrap_peers:labels,relay_peers:Some(vec![]),..Default::default()
+            instance_name: name.into(),
+            hostname: name.into(),
+            network_name: if is_seed {
+                name.into()
+            } else {
+                "hot-test-room".into()
+            },
+            network_secret: "local-hot-test".into(),
+            enable_upnp: false,
+            enable_ipv6: false,
+            bootstrap_peers: labels,
+            relay_peers: Some(vec![]),
+            ..Default::default()
         };
-        start_raw_pipe_with(config, |c|{
-            c.set_peers(endpoints.into_iter().map(|uri|PeerConfig{uri,peer_public_key:None}).collect());
+        start_raw_pipe_with(config, |c| {
+            c.set_peers(
+                endpoints
+                    .into_iter()
+                    .map(|uri| PeerConfig {
+                        uri,
+                        peer_public_key: None,
+                    })
+                    .collect(),
+            );
             c.set_listeners(vec!["udp://127.0.0.1:0".parse().unwrap()]);
             c.set_stun_servers(Some(vec![]));
             c.set_stun_servers_v6(Some(vec![]));
             c.set_tcp_stun_servers(Some(vec![]));
-            let mut flags=c.get_flags();
-            flags.bind_device=false;
-            flags.relay_all_peer_rpc=is_seed;
-            flags.need_p2p=false;
-            flags.disable_p2p=true;
+            let mut flags = c.get_flags();
+            flags.bind_device = false;
+            flags.relay_all_peer_rpc = is_seed;
+            flags.need_p2p = false;
+            flags.disable_p2p = true;
             c.set_flags(flags);
-        }).unwrap()
+        })
+        .unwrap()
     };
-    let (ha, a) = open("seed-a",vec![],vec![]);
+    let (ha, a) = open("seed-a", vec![], vec![]);
     guard.handles.push(ha);
-    let (hb, b) = open("seed-b",vec![],vec![]);
+    let (hb, b) = open("seed-b", vec![], vec![]);
     guard.handles.push(hb);
-    let a_url:url::Url=format!("udp://127.0.0.1:{}",a.local_udp_port()).parse().unwrap();
-    let b_url:url::Url=format!("udp://127.0.0.1:{}",b.local_udp_port()).parse().unwrap();
-    let (h, first) = open("hot-update",vec!["udp://a.invalid:11010".into()],vec![a_url.clone()]);
+    let a_url: url::Url = format!("udp://127.0.0.1:{}", a.local_udp_port())
+        .parse()
+        .unwrap();
+    let b_url: url::Url = format!("udp://127.0.0.1:{}", b.local_udp_port())
+        .parse()
+        .unwrap();
+    let (h, first) = open(
+        "hot-update",
+        vec!["udp://a.invalid:11010".into()],
+        vec![a_url.clone()],
+    );
     guard.handles.push(h);
-    let original=(first.my_peer_id(),first.local_udp_port());
+    let original = (first.my_peer_id(), first.local_udp_port());
     let client = &first;
-    let wait_for=|n|async move {
-        timeout(Duration::from_secs(8),async {
+    let wait_for = |n| async move {
+        timeout(Duration::from_secs(8), async {
             loop {
-                let s=client.status_report();
-                if s.connected_server_count==n && s.server_rtt_us.len()==n { break }
+                let s = client.status_report();
+                if s.connected_server_count == n && s.server_rtt_us.len() == n {
+                    break;
+                }
                 client.refresh_topology();
                 sleep(Duration::from_millis(50)).await;
             }
-        }).await.expect("expected live connector count");
+        })
+        .await
+        .expect("expected live connector count");
     };
     wait_for(1).await;
-    let (next,second)=open("hot-update",vec!["udp://a.invalid:11010".into(),"udp://b.invalid:11010".into()],vec![a_url.clone(), b_url.clone()]);
-    assert_eq!(h,next);
+    let (next, second) = open(
+        "hot-update",
+        vec![
+            "udp://a.invalid:11010".into(),
+            "udp://b.invalid:11010".into(),
+        ],
+        vec![a_url.clone(), b_url.clone()],
+    );
+    assert_eq!(h, next);
     wait_for(2).await;
-    let (after,third)=open("hot-update",vec!["udp://b.invalid:11010".into()],vec![b_url.clone()]);
-    assert_eq!(h,after);
+    let (after, third) = open(
+        "hot-update",
+        vec!["udp://b.invalid:11010".into()],
+        vec![b_url.clone()],
+    );
+    assert_eq!(h, after);
     wait_for(1).await;
     sleep(Duration::from_millis(450)).await;
-    assert!(!first.peer_manager().get_foreign_network_client().is_client_url_alive(&a_url));
-    assert!(first.peer_manager().get_foreign_network_client().is_client_url_alive(&b_url));
-    assert!(Arc::ptr_eq(&first,&second)&&Arc::ptr_eq(&second,&third));
-    assert_eq!(original,(third.my_peer_id(),third.local_udp_port()));
+    assert!(
+        !first
+            .peer_manager()
+            .get_foreign_network_client()
+            .is_client_url_alive(&a_url)
+    );
+    assert!(
+        first
+            .peer_manager()
+            .get_foreign_network_client()
+            .is_client_url_alive(&b_url)
+    );
+    assert!(Arc::ptr_eq(&first, &second) && Arc::ptr_eq(&second, &third));
+    assert_eq!(original, (third.my_peer_id(), third.local_udp_port()));
 }

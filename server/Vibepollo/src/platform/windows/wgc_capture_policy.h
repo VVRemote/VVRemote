@@ -144,8 +144,12 @@ namespace platf::dxgi::wgc_policy {
     bool &mapping_valid,
     Invalidate &&invalidate
   ) {
-    if (!input_geometry_transport_active) return false;
-    if (mapping_valid) std::forward<Invalidate>(invalidate)();
+    if (!input_geometry_transport_active) {
+      return false;
+    }
+    if (mapping_valid) {
+      std::forward<Invalidate>(invalidate)();
+    }
     mapping_valid = false;
     return true;
   }
@@ -156,8 +160,12 @@ namespace platf::dxgi::wgc_policy {
     bool &mapping_valid,
     Invalidate &&invalidate
   ) {
-    if (!input_geometry_transport_active) return false;
-    if (mapping_valid) std::forward<Invalidate>(invalidate)();
+    if (!input_geometry_transport_active) {
+      return false;
+    }
+    if (mapping_valid) {
+      std::forward<Invalidate>(invalidate)();
+    }
     mapping_valid = false;
     return true;
   }
@@ -247,8 +255,8 @@ namespace platf::dxgi::wgc_policy {
     const bool advanced_color_capture
   ) noexcept {
     return config_received &&
-             !force_sdr_capture &&
-             (dynamic_range || advanced_color_capture) ?
+               !force_sdr_capture &&
+               (dynamic_range || advanced_color_capture) ?
              capture_surface_format::rgba16_float :
              capture_surface_format::bgra8;
   }

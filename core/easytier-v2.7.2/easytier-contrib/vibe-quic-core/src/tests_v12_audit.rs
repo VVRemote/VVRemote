@@ -73,7 +73,11 @@ fn test_v12_512kib_whole_frame_vvf1_uni_stream_routing_and_stale_epoch_evict() {
         parity_shards: 0,
         reserved: 0,
     };
-    assert!(reasm.push_wire_datagram(stale_hdr.encode_raw(&[0u8; 80])).is_none());
+    assert!(
+        reasm
+            .push_wire_datagram(stale_hdr.encode_raw(&[0u8; 80]))
+            .is_none()
+    );
 
     let frame = reasm
         .push_wire_datagram(wire_pkts[0].clone())
@@ -95,7 +99,7 @@ fn test_v12_scavenger_residual_cwnd_bulk_headroom_and_0fps_idle_full_speed() {
     let ctrl_active = VibePacedCeilingController::new(handle.clone(), 1400);
     let cwnd_active = handle.compute_scavenger_cwnd_bytes(20_000);
     // Background residual stays bounded while media shares Quinn's actual path.
-    let srtt = ctrl_active.current_srtt_us().clamp(8_000,300_000);
+    let srtt = ctrl_active.current_srtt_us().clamp(8_000, 300_000);
     let bdp = 80_000 * srtt / 8000;
     assert!(ctrl_active.window() >= bdp);
     assert!(ctrl_active.window() <= bdp * 2 + 64 * 1024);
@@ -121,7 +125,6 @@ fn test_v12_scavenger_residual_cwnd_bulk_headroom_and_0fps_idle_full_speed() {
         cwnd_idle
     );
 }
-
 
 #[tokio::test]
 async fn test_v12_stateless_ipv6_ula_hkdf_blinding_multitrack_feedback_and_migration_train() {
@@ -154,13 +157,17 @@ async fn test_v12_stateless_ipv6_ula_hkdf_blinding_multitrack_feedback_and_migra
     let pacing = SharedGccPacingHandle::new(85_000);
     assert_eq!(pacing.effective_encoder_bitrate_kbps(), 85_000);
     pacing.enter_migration_unvalidated_clamp(30_000);
-    assert_eq!(pacing.effective_encoder_bitrate_kbps(), MIGRATION_UNVALIDATED_CAP_KBPS as u32);
+    assert_eq!(
+        pacing.effective_encoder_bitrate_kbps(),
+        MIGRATION_UNVALIDATED_CAP_KBPS as u32
+    );
     pacing.clear_migration_unvalidated_clamp();
     assert_eq!(pacing.effective_encoder_bitrate_kbps(), 85_000);
 
     // 4. Orthogonal Multi-Track `TransportFeedbackPacket` (`track_id = 0` static code desktop +
     //    `track_id = 1` dynamic secondary monitor) over an active tunnel with 4-probe migration train:
-    let (tun_srv, tun_cli) = InMemoryTunnelPair::new_pair(3001, 4002, TransportLinkClass::PunchedP2p);
+    let (tun_srv, tun_cli) =
+        InMemoryTunnelPair::new_pair(3001, 4002, TransportLinkClass::PunchedP2p);
     let (srv_id, cli_id) = (
         VibeIdentity::generate("mt-srv").unwrap(),
         VibeIdentity::generate("mt-cli").unwrap(),
@@ -214,10 +221,30 @@ async fn test_v12_stateless_ipv6_ula_hkdf_blinding_multitrack_feedback_and_migra
     // Emit LTR frames on both track 0 (`frame_id = 42` -> slot 0) and track 1 (`frame_id = 700` -> slot 0, `701` -> slot 1):
     let dummy_idr = vec![0x42u8; 600];
     let (slot_t0, _) = server
-        .send_video_frame_packetized(0, 42, VIDEO_FLAG_KEYFRAME, true, None, 1, None, &[], &[&dummy_idr])
+        .send_video_frame_packetized(
+            0,
+            42,
+            VIDEO_FLAG_KEYFRAME,
+            true,
+            None,
+            1,
+            None,
+            &[],
+            &[&dummy_idr],
+        )
         .unwrap();
     let _ = server
-        .send_video_frame_packetized(1, 700, VIDEO_FLAG_KEYFRAME, true, None, 1, None, &[], &[&dummy_idr])
+        .send_video_frame_packetized(
+            1,
+            700,
+            VIDEO_FLAG_KEYFRAME,
+            true,
+            None,
+            1,
+            None,
+            &[],
+            &[&dummy_idr],
+        )
         .unwrap();
     let (slot_t1, _) = server
         .send_video_frame_packetized(1, 701, 0, true, None, 1, None, &[], &[&dummy_idr])
@@ -272,10 +299,11 @@ async fn test_v12_stateless_ipv6_ula_hkdf_blinding_multitrack_feedback_and_migra
     server.shutdown();
 }
 
-
 #[tokio::test]
 async fn test_v12_inter_frame_reference_dependency_gate_uac_privilege_guard_and_4lane_file_pool() {
-    use crate::channels::{ClipboardMessage, CursorShapeMessage, FileTransferMessage, ImeTextMessage};
+    use crate::channels::{
+        ClipboardMessage, CursorShapeMessage, FileTransferMessage, ImeTextMessage,
+    };
     use crate::desktop_abr::{DesktopCaptureHealth, DesktopIdleGate, DesktopIdlePhase};
     use crate::protocol::{
         NOTICE_PRIVILEGE_DESKTOP_BLOCKED, PRIV_BLOCK_UIPI_ELEVATED_FOREGROUND,
@@ -286,7 +314,13 @@ async fn test_v12_inter_frame_reference_dependency_gate_uac_privilege_guard_and_
     // ------------------------------------------------------------------
     // A. Item 6: Inter-Frame Reference Dependency Gate (`expected_decode_frame_id` + 4-slot hold + verified LTR_REPAIR bypass)
     // ------------------------------------------------------------------
-    let encode_test_frame = |frame_id: u32, flags: u8, mark_slot: u8, ref_slot: u8, payload: &[u8], min_parity: usize| -> Vec<Bytes> {
+    let encode_test_frame = |frame_id: u32,
+                             flags: u8,
+                             mark_slot: u8,
+                             ref_slot: u8,
+                             payload: &[u8],
+                             min_parity: usize|
+     -> Vec<Bytes> {
         let chan = MockShrinkingChannel {
             cur_max: AtomicUsize::new(400),
             shrink_after_sends: usize::MAX,
@@ -314,15 +348,22 @@ async fn test_v12_inter_frame_reference_dependency_gate_uac_privilege_guard_and_
             },
         )
         .unwrap();
-        let pkts = chan.wire_packets.lock().unwrap().clone();
-        pkts
+
+        chan.wire_packets.lock().unwrap().clone()
     };
 
     let mut reasm = VideoFrameReassembler::new();
     let t0 = std::time::Instant::now();
 
     // 1. Frame 100: KEYFRAME + LTR_MARK (marks slot 0 valid locally!) -> delivered immediately:
-    let f100_pkts = encode_test_frame(100, VIDEO_FLAG_KEYFRAME | VIDEO_FLAG_LTR_MARK, 0, 0, &[0x10; 200], 0);
+    let f100_pkts = encode_test_frame(
+        100,
+        VIDEO_FLAG_KEYFRAME | VIDEO_FLAG_LTR_MARK,
+        0,
+        0,
+        &[0x10; 200],
+        0,
+    );
     let mut out100 = Vec::new();
     for p in f100_pkts {
         out100.extend(reasm.push_wire_datagram_ordered_at(p, t0));
@@ -338,13 +379,20 @@ async fn test_v12_inter_frame_reference_dependency_gate_uac_privilege_guard_and_
 
     // Push incomplete shards `1..(len-1)` of Frame 101 (missing shard 0 and parity shard):
     for p in &f101_pkts[1..f101_pkts.len() - 1] {
-        assert!(reasm.push_wire_datagram_ordered_at(p.clone(), t0).is_empty());
+        assert!(
+            reasm
+                .push_wire_datagram_ordered_at(p.clone(), t0)
+                .is_empty()
+        );
     }
     // Now Frame 102 (short-term P-frame) arrives completely BEFORE Frame 101 finishes:
     // MUST BE HELD in micro-reorder buffer (`0` frames released to AMediaCodec, zero macroblock corruption!):
     for p in f102_pkts {
         let early = reasm.push_wire_datagram_ordered_at(p, t0 + Duration::from_millis(1));
-        assert!(early.is_empty(), "early short-term P-frame 102 must NOT bypass incomplete predecessor 101");
+        assert!(
+            early.is_empty(),
+            "early short-term P-frame 102 must NOT bypass incomplete predecessor 101"
+        );
     }
     assert_eq!(reasm.held_reorder_count(0), 1);
 
@@ -364,13 +412,20 @@ async fn test_v12_inter_frame_reference_dependency_gate_uac_privilege_guard_and_
     // 3. Permanent loss of Frame 103: Frame 104 (short-term P) holds, Frame 105 (`LTR_REPAIR` on UNACKED `ref_slot = 2`)
     //    cannot jump, then Frame 106 (`LTR_REPAIR` on VALID `ref_slot = 0`) jumps immediately in 0 ms and evicts stale buckets!
     let f103_pkts = encode_test_frame(103, 0, 0, 0, &[0x33; 900], 0);
-    let _ = reasm.push_wire_datagram_ordered_at(f103_pkts[0].clone(), t0 + Duration::from_millis(3));
+    let _ =
+        reasm.push_wire_datagram_ordered_at(f103_pkts[0].clone(), t0 + Duration::from_millis(3));
     for p in encode_test_frame(104, 0, 0, 0, &[0x34; 180], 0) {
-        assert!(reasm.push_wire_datagram_ordered_at(p, t0 + Duration::from_millis(3)).is_empty());
+        assert!(
+            reasm
+                .push_wire_datagram_ordered_at(p, t0 + Duration::from_millis(3))
+                .is_empty()
+        );
     }
     for p in encode_test_frame(105, VIDEO_FLAG_LTR_REPAIR, 0, 2, &[0x35; 180], 0) {
         assert!(
-            reasm.push_wire_datagram_ordered_at(p, t0 + Duration::from_millis(3)).is_empty(),
+            reasm
+                .push_wire_datagram_ordered_at(p, t0 + Duration::from_millis(3))
+                .is_empty(),
             "LTR_REPAIR referencing unverified ref_slot=2 must not bypass gap"
         );
     }
@@ -378,7 +433,10 @@ async fn test_v12_inter_frame_reference_dependency_gate_uac_privilege_guard_and_
     for p in encode_test_frame(106, VIDEO_FLAG_LTR_REPAIR, 1, 0, &[0x36; 200], 0) {
         repair_out.extend(reasm.push_wire_datagram_ordered_at(p, t0 + Duration::from_millis(3)));
     }
-    assert_eq!(repair_out.iter().map(|f| f.frame_id).collect::<Vec<_>>(), vec![106]);
+    assert_eq!(
+        repair_out.iter().map(|f| f.frame_id).collect::<Vec<_>>(),
+        vec![106]
+    );
     assert_eq!(reasm.expected_decode_frame_id(0), Some(107));
     assert_eq!(reasm.held_reorder_count(0), 0);
 
@@ -400,7 +458,10 @@ async fn test_v12_inter_frame_reference_dependency_gate_uac_privilege_guard_and_
             capture_health: DesktopCaptureHealth::AccessLostSecureDesktop,
         });
         assert_eq!(out.phase, DesktopIdlePhase::ActiveStream);
-        assert_eq!(out.privilege_blocked_kind, PRIV_BLOCK_WINLOGON_SECURE_DESKTOP);
+        assert_eq!(
+            out.privilege_blocked_kind,
+            PRIV_BLOCK_WINLOGON_SECURE_DESKTOP
+        );
     }
     let uipi_out = gate.step(IdleGateTickInput {
         now_us: 650_000,
@@ -414,13 +475,17 @@ async fn test_v12_inter_frame_reference_dependency_gate_uac_privilege_guard_and_
     });
     assert_eq!(uipi_out.phase, DesktopIdlePhase::ActiveStream);
     assert!(uipi_out.should_encode_frame);
-    assert_eq!(uipi_out.privilege_blocked_kind, PRIV_BLOCK_UIPI_ELEVATED_FOREGROUND);
+    assert_eq!(
+        uipi_out.privilege_blocked_kind,
+        PRIV_BLOCK_UIPI_ELEVATED_FOREGROUND
+    );
 
     // ------------------------------------------------------------------
     // C. Item 8: Pre-Opened Resident Interactive Streams (`control`, `ime`, `cursor`, `clipboard`)
     //            + 4-Lane Pooled `vsp.file.v1` Multiplexer under 120-File Burst + Privilege Notice
     // ------------------------------------------------------------------
-    let (tun_srv, tun_cli) = InMemoryTunnelPair::new_pair(5001, 6002, TransportLinkClass::DirectPhysical);
+    let (tun_srv, tun_cli) =
+        InMemoryTunnelPair::new_pair(5001, 6002, TransportLinkClass::DirectPhysical);
     let (srv_id, cli_id) = (
         VibeIdentity::generate("pool-srv").unwrap(),
         VibeIdentity::generate("pool-cli").unwrap(),
@@ -447,10 +512,20 @@ async fn test_v12_inter_frame_reference_dependency_gate_uac_privilege_guard_and_
         client.are_interactive_streams_preopened().await,
         "control, vsp.ime.v1, and vsp.clipboard.v1 must be pre-opened immediately on 1-RTT connect"
     );
-    assert!(client.start_session(&StartSessionRequest {
-        app_id: 1, width: 1920, height: 1080, fps_x100: 6000,
-        target_max_bitrate_kbps: 25_000, ..Default::default()
-    }).await.unwrap().accepted);
+    assert!(
+        client
+            .start_session(&StartSessionRequest {
+                app_id: 1,
+                width: 1920,
+                height: 1080,
+                fps_x100: 6000,
+                target_max_bitrate_kbps: 25_000,
+                ..Default::default()
+            })
+            .await
+            .unwrap()
+            .accepted
+    );
 
     // Blast 120 small files (`transfer_id = 1..=120`) while interleaved with IME, Clipboard, Cursor & Control RPC!
     for fid in 1..=120u64 {
@@ -539,7 +614,10 @@ async fn test_v12_inter_frame_reference_dependency_gate_uac_privilege_guard_and_
         .unwrap();
 
     tokio::time::sleep(Duration::from_millis(60)).await;
-    assert_eq!(server.pop_latest_ime().unwrap().text_utf8, "零饥饿输入法提交");
+    assert_eq!(
+        server.pop_latest_ime().unwrap().text_utf8,
+        "零饥饿输入法提交"
+    );
     assert_eq!(server.pop_latest_clipboard().unwrap().data, b"clipboard-ok");
     assert!(server.pop_latest_file_msg().is_some());
     assert_eq!(client.received_cursors.lock().unwrap().len(), 1);

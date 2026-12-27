@@ -7,10 +7,10 @@
 #include <algorithm>
 #include <array>
 #include <cerrno>
-#include <poll.h>
 #include <cstddef>
 #include <cstdint>
 #include <iterator>
+#include <poll.h>
 #include <sstream>
 #include <string>
 #include <unistd.h>
@@ -87,7 +87,7 @@ namespace egl {
     // Managed imports retain the exporter's layout. An implicit modifier is
     // unknown, so those bytes cannot safely be read as linear pixels.
     return surface.modifier == 0 ||
-      (surface.modifier == IMPLICIT_DMA_BUF_MODIFIER && !surface.direct_import_required);
+           (surface.modifier == IMPLICIT_DMA_BUF_MODIFIER && !surface.direct_import_required);
   }
 
   // Keep the producer's descriptor intact for all three attempts. CPU access

@@ -1,0 +1,64 @@
+repos:
+  - repo: https://github.com/pre-commit/mirrors-clang-format
+    rev: v20.1.8
+    hooks:
+      - id: clang-format
+        name: clang-format (Vibepollo & stage-worker)
+        files: ^(server/Vibepollo/src|desktop/stage-worker/src)/.*\.(c|cc|cpp|h|hpp)$
+        args:
+          - --style=file:server/Vibepollo/.clang-format
+          - --dry-run
+          - --Werror
+
+  - repo: https://github.com/pycqa/flake8
+    rev: 7.3.0
+    hooks:
+      - id: flake8
+        name: flake8 (.github/ci)
+        files: ^\.github/ci/.*\.py$
+        args:
+          - --config=server/Vibepollo/.flake8
+      - id: flake8
+        name: flake8 (server/Vibepollo)
+        files: ^server/Vibepollo/.*\.py$
+        exclude: (^|/)(\.venv|venv)/
+        args:
+          - --config=server/Vibepollo/.flake8
+          - --extend-ignore=E203,E501
+
+  - repo: https://github.com/shellcheck-py/shellcheck-py
+    rev: v0.10.0.1
+    hooks:
+      - id: shellcheck
+        name: shellcheck (.github/ci/*.sh)
+        files: ^\.github/ci/.*\.sh$
+
+  - repo: local
+    hooks:
+      - id: verify-contracts
+        name: verify_contracts.py (contracts & secret scan)
+        entry: python3 .github/ci/verify_contracts.py
+        language: system
+        pass_filenames: false
+        always_run: true
+
+      - id: cargo-fmt-easytier
+        name: cargo fmt --check (core/easytier-v2.7.2)
+        entry: cargo fmt --manifest-path core/easytier-v2.7.2/Cargo.toml -- --check
+        language: system
+        files: ^core/easytier-v2\.7\.2/.*\.rs$
+        pass_filenames: false
+
+      - id: cargo-fmt-tauri
+        name: cargo fmt --check (desktop/src-tauri)
+        entry: cargo fmt --manifest-path desktop/src-tauri/Cargo.toml -- --check
+        language: system
+        files: ^desktop/src-tauri/.*\.rs$
+        pass_filenames: false
+
+      - id: biome-check-ui
+        name: Biome lint & format check (desktop/ui-workspace)
+        entry: bash -c 'cd desktop/ui-workspace && npm run lint && npm run format:check'
+        language: system
+        files: ^desktop/ui-workspace/.*\.(ts|tsx|js|jsx|json)$
+        pass_filenames: false

@@ -16,12 +16,11 @@
 #include <cstdio>
 #include <cstdlib>
 #include <iostream>
+#include <nlohmann/json.hpp>
 #include <sstream>
 #include <string>
 #include <string_view>
 #include <thread>
-
-#include <nlohmann/json.hpp>
 #if defined(VIBE_HAS_SDL2) && !defined(_WIN32)
   #include <SDL.h>
 #endif
@@ -31,7 +30,7 @@
 #include "stage_ffmpeg_decoder.h"
 #include "stage_live_window.h"
 #if defined(__APPLE__)
-#include "stage_media_catalog.h"
+  #include "stage_media_catalog.h"
 #endif
 #include "vsp_stream_transport.h"
 
@@ -91,7 +90,9 @@ namespace {
       out_cfg.enable_duplex_mic = j.value("enable_duplex_mic", false);
       out_cfg.target_supports_vsp1 = j.value("target_supports_vsp1", true);
       out_cfg.easytier_pipe_json = j.value("easytier_pipe_json", std::string {});
-      if (j.contains("controller")) out_cfg.preferences = vibe::stage::StagePreferences::parse(j.at("controller"));
+      if (j.contains("controller")) {
+        out_cfg.preferences = vibe::stage::StagePreferences::parse(j.at("controller"));
+      }
       out_cfg.preferences.theme = vibe::stage::parse_theme(j.value("theme", std::string("system")));
       out_cfg.preferences.download_dir = j.value("download_dir", out_cfg.preferences.download_dir);
       out_cfg.preferences.default_experiments = j.value("default_experiments", 0);
@@ -99,17 +100,16 @@ namespace {
       SDL_SetMainReady();
       vibe::stage::configure_stage_display();
       const bool native = out_cfg.preferences.resolution == "native";
-      bool probe_display = native || out_cfg.preferences.p2p_resolution == "native"
-          || out_cfg.preferences.relay_resolution == "native";
-#if defined(__APPLE__) && defined(VIBE_HAS_FFMPEG)
+      bool probe_display = native || out_cfg.preferences.p2p_resolution == "native" || out_cfg.preferences.relay_resolution == "native";
+  #if defined(__APPLE__) && defined(VIBE_HAS_FFMPEG)
       probe_display |= request_hdr;
-#endif
+  #endif
       if (probe_display && SDL_InitSubSystem(SDL_INIT_VIDEO) == 0) {
         out_cfg.set_monitor(vibe::stage::monitor_pixels(int(out_cfg.display_index)));
-#if defined(__APPLE__) && defined(VIBE_HAS_FFMPEG)
+  #if defined(__APPLE__) && defined(VIBE_HAS_FFMPEG)
         out_cfg.enable_hdr10 = request_hdr &&
-          vibe::stage::mac_hdr10_supported(out_cfg.display_index, out_cfg.preferences.codec);
-#endif
+                               vibe::stage::mac_hdr10_supported(out_cfg.display_index, out_cfg.preferences.codec);
+  #endif
         SDL_QuitSubSystem(SDL_INIT_VIDEO);
       }
 #endif
@@ -169,7 +169,8 @@ int main(int argc, char **argv) {
       {"code", VIBE_ERR_EINVAL},
       {"reason", "invalid_launch_pipe_payload"},
     };
-    std::cout << err_msg.dump() << "\n" << std::flush;
+    std::cout << err_msg.dump() << "\n"
+              << std::flush;
     return VIBE_ERR_EINVAL;
   }
 
@@ -179,7 +180,8 @@ int main(int argc, char **argv) {
     [&video_decoder](const vibe::stage::VibeCSliceView &slice) {
       return video_decoder.decode_annex_b_slice(slice);
     },
-    [](const vibe::stage::VideoSidebandMetadata & /*hdr_meta*/) {}
+    [](const vibe::stage::VideoSidebandMetadata & /*hdr_meta*/) {
+    }
   );
   const int connect_rc = transport.connect_preflight_and_start(launch_cfg, live_network);
   vibe::stage::secure_zero_memory(launch_cfg.client_pkcs8_hex.data(), launch_cfg.client_pkcs8_hex.size());
@@ -194,12 +196,11 @@ int main(int argc, char **argv) {
     const nlohmann::json abort_msg = {
       {"event", "STAGE_ABORT"},
       {"code", connect_rc},
-      {"reason", connect_rc == VSP_CONNECT_ERR_SECURITY_PIN_REJECTED
-                   ? "security_pin_rejected"
-                   : connect_rc == VSP_ERR_PRIVACY_UNAVAILABLE ? "privacy_unavailable"
-                   : (connect_rc == VSP_CONNECT_ERR_SELF_LOOPBACK ? "self_loopback_blocked" : "connect_failed")},
+      {"reason", connect_rc == VSP_CONNECT_ERR_SECURITY_PIN_REJECTED ? "security_pin_rejected" : connect_rc == VSP_ERR_PRIVACY_UNAVAILABLE ? "privacy_unavailable" :
+                                                                                                                                             (connect_rc == VSP_CONNECT_ERR_SELF_LOOPBACK ? "self_loopback_blocked" : "connect_failed")},
     };
-    std::cout << abort_msg.dump() << "\n" << std::flush;
+    std::cout << abort_msg.dump() << "\n"
+              << std::flush;
     return map_connect_error_to_process_exit(connect_rc);
   }
 
@@ -210,8 +211,7 @@ int main(int argc, char **argv) {
   vibe::stage::ImGuiStageHud hud;
   hud.set_theme_mode(launch_cfg.preferences.theme);
   hud.set_swapchain_color_space(
-    launch_cfg.enable_hdr10 ? vibe::stage::SwapChainColorSpace::Hdr10Pq1010102
-                            : vibe::stage::SwapChainColorSpace::SdrSrgb8,
+    launch_cfg.enable_hdr10 ? vibe::stage::SwapChainColorSpace::Hdr10Pq1010102 : vibe::stage::SwapChainColorSpace::SdrSrgb8,
     vibe::stage::kDefaultHdrSdrWhiteNits
   );
   vibe::stage::HudTelemetryModel hud_model {
@@ -231,9 +231,13 @@ int main(int argc, char **argv) {
     {"protocol", "vsp1"},
     {"display_index", launch_cfg.display_index},
   };
-  if (transport.plan() & (1ULL<<56))
-    ready_msg["experimentCapabilities"] = static_cast<unsigned>((transport.plan()>>48)&255);
-  const auto ready = [&] { std::cout << ready_msg.dump() << "\n" << std::flush; };
+  if (transport.plan() & (1ULL << 56)) {
+    ready_msg["experimentCapabilities"] = static_cast<unsigned>((transport.plan() >> 48) & 255);
+  }
+  const auto ready = [&] {
+    std::cout << ready_msg.dump() << "\n"
+              << std::flush;
+  };
   vibe::video::BudgetMetrics metrics {};
   if (!live_network) {
     clear_mesh_secret();
@@ -245,7 +249,14 @@ int main(int argc, char **argv) {
     (void) hud.handle_hotkey(true, true, true, 'Q');
   } else {
     const int rc = vibe::stage::run_live_stage_session_window(
-      launch_cfg, transport, hud, video_decoder, g_terminate_requested, ready, metrics, max_live_ticks
+      launch_cfg,
+      transport,
+      hud,
+      video_decoder,
+      g_terminate_requested,
+      ready,
+      metrics,
+      max_live_ticks
     );
     clear_mesh_secret();
     if (rc != 0) {
@@ -254,14 +265,11 @@ int main(int argc, char **argv) {
       } else {
         transport.teardown();
       }
-      const char *reason = rc == VSP_ERR_HOST_DISCONNECTED
-        ? "host_disconnected"
-        : rc == VSP_ERR_PRIVACY_UNAVAILABLE ? "privacy_unavailable"
-        : (rc == VSP_ERR_CONNECTION_TIMED_OUT
-             ? "connection_timed_out"
-             : (rc == VSP_CONNECT_ERR_SECURITY_PIN_REJECTED ? "security_pin_rejected" : "presentation_failed"));
+      const char *reason = rc == VSP_ERR_HOST_DISCONNECTED ? "host_disconnected" : rc == VSP_ERR_PRIVACY_UNAVAILABLE ? "privacy_unavailable" :
+                                                                                                                       (rc == VSP_ERR_CONNECTION_TIMED_OUT ? "connection_timed_out" : (rc == VSP_CONNECT_ERR_SECURITY_PIN_REJECTED ? "security_pin_rejected" : "presentation_failed"));
       const nlohmann::json error {{"event", "STAGE_ABORT"}, {"code", rc}, {"reason", reason}};
-      std::cout << error.dump() << "\n" << std::flush;
+      std::cout << error.dump() << "\n"
+                << std::flush;
       return rc;
     }
   }
@@ -277,6 +285,7 @@ int main(int argc, char **argv) {
     {"zero_draw_fastpath_frames", hud.zero_draw_fastpath_frames()},
     {"zero_copy_frames_submitted", transport.zero_copy_frames_submitted()},
   };
-  std::cout << exit_msg.dump() << "\n" << std::flush;
+  std::cout << exit_msg.dump() << "\n"
+            << std::flush;
   return 0;
 }

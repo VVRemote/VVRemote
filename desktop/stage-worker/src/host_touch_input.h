@@ -1,12 +1,12 @@
 #pragma once
 
+#include "src/vibe_quic/vibe_quic_ffi.h"
+
 #include <algorithm>
 #include <array>
 #include <chrono>
 #include <cmath>
 #include <vector>
-
-#include "src/vibe_quic/vibe_quic_ffi.h"
 
 namespace vibe::host_daemon {
   // Android sends deltas on POINTER_DOWN/UP. Windows needs all fingers in
@@ -17,6 +17,7 @@ namespace vibe::host_daemon {
       uint32_t remote_id = 0, phase = 0;
       float x = 0, y = 0, pressure = 0;
     };
+
     using Contacts = std::array<Slot, VSP_MAX_TOUCH_CONTACTS_PER_FRAME>;
 
     template<class Emit>
@@ -27,23 +28,37 @@ namespace vibe::host_daemon {
           cancel_all(emit);
           return;
         }
-        if (c.tool_type != VSP_TOUCH_TOOL_FINGER) continue;
+        if (c.tool_type != VSP_TOUCH_TOOL_FINGER) {
+          continue;
+        }
         auto it = std::find_if(slots_.begin(), slots_.end(), [&](const Slot &s) {
           return s.phase && s.remote_id == c.pointer_id;
         });
         if (c.phase == VSP_TOUCH_PHASE_UP || c.phase == VSP_TOUCH_PHASE_CANCEL) {
-          if (it == slots_.end()) continue;
+          if (it == slots_.end()) {
+            continue;
+          }
           // Windows requires an UP at the last successfully injected position.
           it->phase = c.phase;
           changed = true;
           continue;
         }
-        if (c.phase != VSP_TOUCH_PHASE_DOWN && c.phase != VSP_TOUCH_PHASE_MOVE) continue;
-        if (!std::isfinite(c.norm_x) || !std::isfinite(c.norm_y)) continue;
+        if (c.phase != VSP_TOUCH_PHASE_DOWN && c.phase != VSP_TOUCH_PHASE_MOVE) {
+          continue;
+        }
+        if (!std::isfinite(c.norm_x) || !std::isfinite(c.norm_y)) {
+          continue;
+        }
         if (it == slots_.end()) {
-          if (c.phase != VSP_TOUCH_PHASE_DOWN) continue;
-          it = std::find_if(slots_.begin(), slots_.end(), [](const Slot &s) { return !s.phase; });
-          if (it == slots_.end()) continue;
+          if (c.phase != VSP_TOUCH_PHASE_DOWN) {
+            continue;
+          }
+          it = std::find_if(slots_.begin(), slots_.end(), [](const Slot &s) {
+            return !s.phase;
+          });
+          if (it == slots_.end()) {
+            continue;
+          }
           it->remote_id = c.pointer_id;
           it->phase = VSP_TOUCH_PHASE_DOWN;
         }
@@ -52,15 +67,20 @@ namespace vibe::host_daemon {
         it->pressure = std::isfinite(c.pressure) ? std::clamp(c.pressure, 0.f, 1.f) : 0.f;
         changed = true;
       }
-      if (!changed) return;
+      if (!changed) {
+        return;
+      }
       if (!emit(slots_)) {
         cancel_all(emit);
         return;
       }
       last_emit_tp_ = std::chrono::steady_clock::now();
       for (auto &s : slots_) {
-        if (s.phase == VSP_TOUCH_PHASE_UP || s.phase == VSP_TOUCH_PHASE_CANCEL) s = {};
-        else if (s.phase) s.phase = VSP_TOUCH_PHASE_MOVE;
+        if (s.phase == VSP_TOUCH_PHASE_UP || s.phase == VSP_TOUCH_PHASE_CANCEL) {
+          s = {};
+        } else if (s.phase) {
+          s.phase = VSP_TOUCH_PHASE_MOVE;
+        }
       }
     }
 
@@ -90,7 +110,9 @@ namespace vibe::host_daemon {
           any = true;
         }
       }
-      if (any) emit(slots_);
+      if (any) {
+        emit(slots_);
+      }
       slots_ = {};
       last_emit_tp_ = {};
     }
@@ -99,4 +121,4 @@ namespace vibe::host_daemon {
     Contacts slots_ {};
     std::chrono::steady_clock::time_point last_emit_tp_ {};
   };
-}
+}  // namespace vibe::host_daemon

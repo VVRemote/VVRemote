@@ -18,10 +18,15 @@ namespace vibe::video {
     inline constexpr uint32_t fixed_center = 1u << 7;
     inline constexpr uint32_t all = 0xffu;
     inline constexpr std::array<const char *, 8> keys {
-        "vsp_perf_parallel_damage", "vsp_perf_frame_reuse",  "vsp_perf_fused_color",
-        "vsp_perf_multi_rect",      "vsp_perf_codec_auto",   "vsp_perf_move_rect",
-        "vsp_perf_detail_refine",   "vsp_perf_fixed_center",
+      "vsp_perf_parallel_damage",
+      "vsp_perf_frame_reuse",
+      "vsp_perf_fused_color",
+      "vsp_perf_multi_rect",
+      "vsp_perf_codec_auto",
+      "vsp_perf_move_rect",
+      "vsp_perf_detail_refine",
+      "vsp_perf_fixed_center",
     };
-  } // namespace experiment
+  }  // namespace experiment
 
-} // namespace vibe::video
+}  // namespace vibe::video

@@ -22,8 +22,10 @@ static IFADDRS: std::sync::LazyLock<Option<(Get, Free)>> = std::sync::LazyLock::
         if get.is_null() || free.is_null() {
             return None;
         }
-        Some((std::mem::transmute::<*mut libc::c_void, Get>(get),
-              std::mem::transmute::<*mut libc::c_void, Free>(free)))
+        Some((
+            std::mem::transmute::<*mut libc::c_void, Get>(get),
+            std::mem::transmute::<*mut libc::c_void, Free>(free),
+        ))
     }
 });
 

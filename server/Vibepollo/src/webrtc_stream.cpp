@@ -33,8 +33,9 @@
 #include <utility>
 
 #ifdef _WIN32
-  #include <winsock2.h>
   #include "platform/windows/display.h"
+
+  #include <winsock2.h>
 #endif
 
 // lib includes
@@ -55,13 +56,13 @@
 #include "crypto.h"
 #include "file_handler.h"
 #include "globals.h"
-#include "host_stats.h"
 #include "hdr_request_policy.h"
+#include "host_stats.h"
+#include "host_stream_control.h"
 #include "httpcommon.h"
 #include "input.h"
 #include "logging.h"
 #include "nvhttp.h"
-#include "host_stream_control.h"
 #include "process.h"
 #include "rtsp.h"
 #include "session_display_policy.h"
@@ -69,17 +70,17 @@
 #include "stream.h"
 #include "utility.h"
 #include "uuid.h"
-#include "webrtc_capture_owner.h"
 #include "video.h"
 #include "video_colorspace.h"
+#include "webrtc_capture_owner.h"
 #include "webrtc_stream.h"
 
 #ifdef _WIN32
   #include "remote_display_topology.h"
   #include "src/platform/common.h"
   #include "src/platform/windows/display_helper_integration.h"
-  #include "src/platform/windows/display_helper_request_policy.h"
   #include "src/platform/windows/display_helper_request_helpers.h"
+  #include "src/platform/windows/display_helper_request_policy.h"
   #include "src/platform/windows/display_vram.h"
   #include "src/platform/windows/frame_limiter.h"
   #include "src/platform/windows/misc.h"
@@ -93,12 +94,12 @@
     #define SUNSHINE_SHADERS_DIR SUNSHINE_ASSETS_DIR "/shaders/directx"
   #endif
 #elif defined(__linux__)
-  #include "src/platform/linux/frame_limiter.h"
-  #include "src/platform/linux/misc.h"
   #include "src/display_helper_integration.h"
-  #include "src/platform/linux/private_display.h"
   #include "src/platform/linux/display_backend.h"
   #include "src/platform/linux/display_power.h"
+  #include "src/platform/linux/frame_limiter.h"
+  #include "src/platform/linux/misc.h"
+  #include "src/platform/linux/private_display.h"
   #include "src/platform/linux/wayland_hdr_compatibility.h"
 #endif
 
@@ -251,7 +252,7 @@ namespace webrtc_stream {
       const bool shared_virtual_display_mode =
         requested_virtual_display_mode == config::video_t::virtual_display_mode_e::shared;
       auto shared_virtual_display_uuid = VDISPLAY::persistentVirtualDisplayUuid();
-      const auto shared_guid_snapshot=http::shared_virtual_display_guid_snapshot();
+      const auto shared_guid_snapshot = http::shared_virtual_display_guid_snapshot();
       if (shared_virtual_display_mode && !shared_guid_snapshot.empty()) {
         try {
           shared_virtual_display_uuid =
@@ -575,11 +576,11 @@ namespace webrtc_stream {
         base_vd_fps_millihz,
         framegen_refresh_active,
         refresh_multiplier,
-          virtual_display_hdr_requested,
-          false,
-          !shared_mode,
-          !remote_display_topology::instance().protected_remote_monitor_client_ids().empty()
-        );
+        virtual_display_hdr_requested,
+        false,
+        !shared_mode,
+        !remote_display_topology::instance().protected_remote_monitor_client_ids().empty()
+      );
 
       if (display_info) {
         session->virtual_display = true;
@@ -632,113 +633,114 @@ namespace webrtc_stream {
           display_helper_integration::helpers::make_display_request_session_snapshot(*session)
         );
         recovery_params.on_recovery_success = [recovery_session](const VDISPLAY::VirtualDisplayCreationResult &result, std::stop_token stop_token) -> std::function<void()> {
-            const auto cancelled = [&] {
-              return stop_token.stop_requested();
-            };
-            std::optional<config::runtime_output_override_lease_t> recovery_output_override_lease;
-            auto clear_recovery_output_override = util::fail_guard([&] {
-              if (recovery_output_override_lease) {
-                (void) config::clear_runtime_output_name_override_if_lease(*recovery_output_override_lease);
+          const auto cancelled = [&] {
+            return stop_token.stop_requested();
+          };
+          std::optional<config::runtime_output_override_lease_t> recovery_output_override_lease;
+          auto clear_recovery_output_override = util::fail_guard([&] {
+            if (recovery_output_override_lease) {
+              (void) config::clear_runtime_output_name_override_if_lease(*recovery_output_override_lease);
+            }
+          });
+          const auto wait_or_cancel = [&](std::chrono::milliseconds delay) {
+            const auto deadline = std::chrono::steady_clock::now() + delay;
+            while (!cancelled()) {
+              const auto now = std::chrono::steady_clock::now();
+              if (now >= deadline) {
+                return false;
               }
-            });
-            const auto wait_or_cancel = [&](std::chrono::milliseconds delay) {
-              const auto deadline = std::chrono::steady_clock::now() + delay;
-              while (!cancelled()) {
-                const auto now = std::chrono::steady_clock::now();
-                if (now >= deadline) {
-                  return false;
-                }
-                const auto remaining = std::chrono::duration_cast<std::chrono::milliseconds>(deadline - now);
-                std::this_thread::sleep_for(std::min(std::max(remaining, std::chrono::milliseconds(1)), std::chrono::milliseconds(50)));
-              }
-              return true;
-            };
+              const auto remaining = std::chrono::duration_cast<std::chrono::milliseconds>(deadline - now);
+              std::this_thread::sleep_for(std::min(std::max(remaining, std::chrono::milliseconds(1)), std::chrono::milliseconds(50)));
+            }
+            return true;
+          };
 
+          if (cancelled()) {
+            return {};
+          }
+          if (result.device_id && !result.device_id->empty()) {
+            recovery_session->virtual_display_device_id = *result.device_id;
             if (cancelled()) {
               return {};
             }
-            if (result.device_id && !result.device_id->empty()) {
-              recovery_session->virtual_display_device_id = *result.device_id;
+            recovery_output_override_lease = config::set_runtime_output_name_override_with_lease(
+              recovery_session->virtual_display_device_id
+            );
+          }
+          if (cancelled()) {
+            return {};
+          }
+          recovery_session->virtual_display_ready_since = result.ready_since;
+          recovery_session->virtual_display_hdr_enabled = result.hdr_enabled;
+          if (recovery_session->virtual_display) {
+            constexpr int kMaxApplyAttempts = 5;
+            bool applied = false;
+
+            for (int attempt = 1; attempt <= kMaxApplyAttempts; ++attempt) {
               if (cancelled()) {
                 return {};
               }
-              recovery_output_override_lease = config::set_runtime_output_name_override_with_lease(
-                recovery_session->virtual_display_device_id
-              );
-            }
-            if (cancelled()) {
-              return {};
-            }
-            recovery_session->virtual_display_ready_since = result.ready_since;
-            recovery_session->virtual_display_hdr_enabled = result.hdr_enabled;
-            if (recovery_session->virtual_display) {
-              constexpr int kMaxApplyAttempts = 5;
-              bool applied = false;
+              (void) display_helper_integration::disarm_pending_restore(cancelled);
+              if (cancelled()) {
+                return {};
+              }
 
-              for (int attempt = 1; attempt <= kMaxApplyAttempts; ++attempt) {
-                if (cancelled()) {
-                  return {};
-                }
-                (void) display_helper_integration::disarm_pending_restore(cancelled);
-                if (cancelled()) {
-                  return {};
-                }
-
-                auto request = display_helper_integration::helpers::build_request_from_session(config::video, *recovery_session);
-                if (!request) {
-                  BOOST_LOG(warning) << "Virtual display recovery: failed to rebuild WebRTC display request after recreation (attempt "
-                                     << attempt << "/" << kMaxApplyAttempts << ").";
-                  if (wait_or_cancel(std::chrono::milliseconds(250 + (attempt - 1) * 250))) {
-                    return {};
-                  }
-                  continue;
-                }
-
-                if (cancelled()) {
-                  return {};
-                }
-                // This recovery worker is torn down with the session, so it
-                // keeps the short shutdown-class helper IPC timeouts.
-                if (display_helper_integration::apply(
-                      *request,
-                      nullptr,
-                      cancelled,
-                      display_helper_integration::ApplyRetryPolicy::Full,
-                      {},
-                      true)) {
-                  BOOST_LOG(info) << "Virtual display recovery: re-applied WebRTC display configuration after recreation.";
-                  applied = true;
-                  break;
-                }
-                if (cancelled()) {
-                  return {};
-                }
-
-                BOOST_LOG(warning) << "Virtual display recovery: WebRTC display helper apply failed after recreation (attempt "
+              auto request = display_helper_integration::helpers::build_request_from_session(config::video, *recovery_session);
+              if (!request) {
+                BOOST_LOG(warning) << "Virtual display recovery: failed to rebuild WebRTC display request after recreation (attempt "
                                    << attempt << "/" << kMaxApplyAttempts << ").";
                 if (wait_or_cancel(std::chrono::milliseconds(250 + (attempt - 1) * 250))) {
                   return {};
                 }
+                continue;
               }
 
-              if (!cancelled() && mail::man) {
-                mail::man->event<int>(mail::switch_display)->raise(-1);
+              if (cancelled()) {
+                return {};
+              }
+              // This recovery worker is torn down with the session, so it
+              // keeps the short shutdown-class helper IPC timeouts.
+              if (display_helper_integration::apply(
+                    *request,
+                    nullptr,
+                    cancelled,
+                    display_helper_integration::ApplyRetryPolicy::Full,
+                    {},
+                    true
+                  )) {
+                BOOST_LOG(info) << "Virtual display recovery: re-applied WebRTC display configuration after recreation.";
+                applied = true;
+                break;
               }
               if (cancelled()) {
                 return {};
               }
-              BOOST_LOG(info) << "Virtual display recovery: requested WebRTC capture reinit to pick up recreated display"
-                              << (applied ? "." : " (apply did not succeed).");
+
+              BOOST_LOG(warning) << "Virtual display recovery: WebRTC display helper apply failed after recreation (attempt "
+                                 << attempt << "/" << kMaxApplyAttempts << ").";
+              if (wait_or_cancel(std::chrono::milliseconds(250 + (attempt - 1) * 250))) {
+                return {};
+              }
             }
-            std::function<void()> rollback_output_override;
-            if (recovery_output_override_lease) {
-              const auto lease = *recovery_output_override_lease;
-              rollback_output_override = [lease] {
-                (void) config::clear_runtime_output_name_override_if_lease(lease);
-              };
+
+            if (!cancelled() && mail::man) {
+              mail::man->event<int>(mail::switch_display)->raise(-1);
             }
-            clear_recovery_output_override.disable();
-            return rollback_output_override;
+            if (cancelled()) {
+              return {};
+            }
+            BOOST_LOG(info) << "Virtual display recovery: requested WebRTC capture reinit to pick up recreated display"
+                            << (applied ? "." : " (apply did not succeed).");
+          }
+          std::function<void()> rollback_output_override;
+          if (recovery_output_override_lease) {
+            const auto lease = *recovery_output_override_lease;
+            rollback_output_override = [lease] {
+              (void) config::clear_runtime_output_name_override_if_lease(lease);
+            };
+          }
+          clear_recovery_output_override.disable();
+          return rollback_output_override;
         };
 
         VDISPLAY::schedule_virtual_display_recovery_monitor(recovery_params);
@@ -1043,10 +1045,12 @@ namespace webrtc_stream {
       std::mutex gamepad_mutex;
       std::bitset<16> gamepads;
     };
+
     struct BrowserInputRegistration {
       input::guide_button_config_t guide_button;
       std::shared_ptr<BrowserInput> state;
     };
+
     std::mutex input_mutex;
     // Entries are registered with sessions; a late callback cannot recreate a
     // disconnected session's input context.
@@ -1806,16 +1810,28 @@ namespace webrtc_stream {
       // may synchronously dispatch its completion on another thread and wait.
       class call_t {
         std::shared_ptr<SessionPeerLifetime> lifetime;
+
       public:
         explicit call_t(const std::shared_ptr<SessionPeerLifetime> &owner) {
           std::lock_guard lock {owner->mutex};
-          if (owner->retired) return;
+          if (owner->retired) {
+            return;
+          }
           ++owner->calls;
           lifetime = owner;
         }
+
         call_t(const call_t &) = delete;
-        explicit operator bool() const { return static_cast<bool>(lifetime); }
-        ~call_t() { if (lifetime) lifetime->finish_call(); }
+
+        explicit operator bool() const {
+          return static_cast<bool>(lifetime);
+        }
+
+        ~call_t() {
+          if (lifetime) {
+            lifetime->finish_call();
+          }
+        }
       };
 
       void finish_call() {
@@ -1824,7 +1840,9 @@ namespace webrtc_stream {
           std::lock_guard lock {mutex};
           close = --calls == 0 && retired && !std::exchange(closed, true);
         }
-        if (close) close_native();
+        if (close) {
+          close_native();
+        }
       }
 
       void retire() {
@@ -1834,19 +1852,31 @@ namespace webrtc_stream {
           retired = true;
           close = calls == 0 && !std::exchange(closed, true);
         }
-        if (close) close_native();
+        if (close) {
+          close_native();
+        }
       }
 
       void close_native() {
-        if (ice_context) ice_context->active.store(false, std::memory_order_release);
-        if (data_channel_context) data_channel_context->active.store(false, std::memory_order_release);
-        if (keyframe_context) keyframe_context->active.store(false, std::memory_order_release);
-        if (rate_context) rate_context->active.store(false, std::memory_order_release);
+        if (ice_context) {
+          ice_context->active.store(false, std::memory_order_release);
+        }
+        if (data_channel_context) {
+          data_channel_context->active.store(false, std::memory_order_release);
+        }
+        if (keyframe_context) {
+          keyframe_context->active.store(false, std::memory_order_release);
+        }
+        if (rate_context) {
+          rate_context->active.store(false, std::memory_order_release);
+        }
         if (encoded_video_source) {
           lwrtc_encoded_video_source_set_keyframe_callback(encoded_video_source.get(), nullptr, nullptr);
           lwrtc_encoded_video_source_set_rate_callback(encoded_video_source.get(), nullptr, nullptr);
         }
-        if (peer) lwrtc_peer_close(peer);
+        if (peer) {
+          lwrtc_peer_close(peer);
+        }
         if (input_channel) {
           lwrtc_data_channel_unregister_observer(input_channel.get());
           lwrtc_data_channel_close(input_channel.get());
@@ -1855,10 +1885,16 @@ namespace webrtc_stream {
 
       ~SessionPeerLifetime() {
         retire();
-        if (peer) lwrtc_peer_release(peer);
+        if (peer) {
+          lwrtc_peer_release(peer);
+        }
         input_channel.reset();
-        if (audio_track) lwrtc_audio_track_release(audio_track);
-        if (video_track) lwrtc_video_track_release(video_track);
+        if (audio_track) {
+          lwrtc_audio_track_release(audio_track);
+        }
+        if (video_track) {
+          lwrtc_video_track_release(video_track);
+        }
         encoded_video_source.reset();
         video_source.reset();
         audio_source.reset();
@@ -2043,9 +2079,7 @@ namespace webrtc_stream {
           1,
           configured
         );
-        aggregate_bitrate_kbps = aggregate_bitrate_kbps
-          ? std::min(*aggregate_bitrate_kbps, target)
-          : target;
+        aggregate_bitrate_kbps = aggregate_bitrate_kbps ? std::min(*aggregate_bitrate_kbps, target) : target;
       }
       return aggregate_bitrate_kbps;
     }
@@ -2064,12 +2098,11 @@ namespace webrtc_stream {
 
         const auto previous = webrtc_capture.published_bitrate_kbps;
         const bool decreasing = previous && target_bitrate_kbps < *previous;
-        const int minimum_change = previous
-          ? std::max(
-              decreasing ? kWebrtcBitrateDecreaseMinimumKbps : kWebrtcBitrateIncreaseMinimumKbps,
-              *previous * kWebrtcBitrateChangePercent / 100
-            )
-          : 0;
+        const int minimum_change = previous ? std::max(
+                                                decreasing ? kWebrtcBitrateDecreaseMinimumKbps : kWebrtcBitrateIncreaseMinimumKbps,
+                                                *previous * kWebrtcBitrateChangePercent / 100
+                                              ) :
+                                              0;
         const int change = previous ? std::abs(target_bitrate_kbps - *previous) : 0;
         if (previous && change < minimum_change) {
           return;
@@ -2094,7 +2127,9 @@ namespace webrtc_stream {
       uint32_t /*framerate_fps*/
     ) {
       host_stream_control::activity_guard_t activity;
-      if (!activity) return;
+      if (!activity) {
+        return;
+      }
       auto *context = static_cast<SessionRateContext *>(user);
       if (!context || !context->active.load(std::memory_order_acquire) || bitrate_bps == 0) {
         return;
@@ -2161,10 +2196,12 @@ namespace webrtc_stream {
       return payload.dump();
     }
 
-    #ifdef SUNSHINE_ENABLE_WEBRTC
+#ifdef SUNSHINE_ENABLE_WEBRTC
     void send_gamepad_feedback_payload(const std::string &payload) {
       host_stream_control::activity_guard_t activity;
-      if (!activity) return;
+      if (!activity) {
+        return;
+      }
       std::vector<std::pair<std::shared_ptr<SessionPeerLifetime>, std::shared_ptr<lwrtc_data_channel_t>>> channels;
       {
         std::lock_guard lg {session_mutex};
@@ -2176,14 +2213,16 @@ namespace webrtc_stream {
       }
       for (auto &[lifetime, channel] : channels) {
         SessionPeerLifetime::call_t peer_call {lifetime};
-        if (!peer_call || lwrtc_data_channel_state(channel.get()) != LWRTC_DATA_CHANNEL_OPEN) continue;
+        if (!peer_call || lwrtc_data_channel_state(channel.get()) != LWRTC_DATA_CHANNEL_OPEN) {
+          continue;
+        }
         lwrtc_data_channel_send(channel.get(), reinterpret_cast<const uint8_t *>(payload.data()), payload.size(), 0);
       }
     }
 
 #endif
 
-    #ifdef SUNSHINE_ENABLE_WEBRTC
+#ifdef SUNSHINE_ENABLE_WEBRTC
     void feedback_thread_main(safe::mail_raw_t::queue_t<platf::gamepad_feedback_msg_t> queue) {
       using namespace std::chrono_literals;
       while (!webrtc_capture.feedback_shutdown.load(std::memory_order_acquire)) {
@@ -2850,9 +2889,7 @@ namespace webrtc_stream {
 #endif
 
       if (codec != "h264"sv && codec_mode < 2) {
-        return std::string {codec == "hevc"sv ?
-                               "HEVC is not available on the selected capture adapter." :
-                               "AV1 is not available on the selected capture adapter."};
+        return std::string {codec == "hevc"sv ? "HEVC is not available on the selected capture adapter." : "AV1 is not available on the selected capture adapter."};
       }
 
       if (!hdr_requested) {
@@ -3205,21 +3242,21 @@ namespace webrtc_stream {
         .frame_generation_provider = start_params.frame_generation_provider,
         .uses_virtual_display = start_params.uses_virtual_display,
         .capture_mode = config::video.capture,
-#ifdef _WIN32
+  #ifdef _WIN32
         .auto_capture_uses_wgc = platf::dxgi::should_use_wgc_default(),
-#else
+  #else
         .auto_capture_uses_wgc = false,
-#endif
+  #endif
         .auto_virtual_framegen_limiter = config::frame_limiter.virtual_display_limiter_enabled(),
         .virtual_display_refresh_multiplier = config::frame_limiter.fixed_virtual_display_refresh_multiplier(),
         .virtual_display_fixed_refresh_millihz = config::frame_limiter.fixed_virtual_display_refresh_millihz(),
       });
-#ifdef _WIN32
+  #ifdef _WIN32
       platf::frame_limiter_streaming_start(platf::frame_limiter_owner::webrtc, policy);
-#else
-      const auto color_mode = start_params.hdr ? platf::proton_color_mode::hdr :
+  #else
+      const auto color_mode = start_params.hdr              ? platf::proton_color_mode::hdr :
                               start_params.prefer_sdr_10bit ? platf::proton_color_mode::sdr10 :
-                                                             platf::proton_color_mode::sdr;
+                                                              platf::proton_color_mode::sdr;
       const auto wayland_hdr_compatibility = platf::wayland_hdr_compatibility::resolve(
         config::video.dd.wayland_hdr_compatibility,
         platf::wayland_hdr_compatibility::selected_session_is_wayland(
@@ -3245,7 +3282,7 @@ namespace webrtc_stream {
         {.color_mode = color_mode,
          .wayland_hdr_compatibility = wayland_hdr_compatibility.enabled}
       );
-#endif
+  #endif
     }
 #endif
 
@@ -3343,7 +3380,9 @@ namespace webrtc_stream {
       // An existing capture owns the process-wide runtime config, so additional
       // WebRTC sessions must reuse it rather than mutating the active stream.
       // Outlive runtime rollback and pending metadata on every failed start.
-      audio::display_change_hold_t request_audio_hold {[] { return audio::capture_before_display_change(); }};
+      audio::display_change_hold_t request_audio_hold {[] {
+        return audio::capture_before_display_change();
+      }};
       bool runtime_overrides_applied = false;
       bool keep_runtime_overrides = false;
       auto runtime_overrides_guard = util::fail_guard([&]() {
@@ -3478,16 +3517,20 @@ namespace webrtc_stream {
             launch_session->virtual_display_needs_resume_apply) {
           BOOST_LOG(debug) << "Display helper: applying WebRTC display request on "
                            << (allow_display_changes ? "normal start" :
-                                                         (launch_session->virtual_display_recreated_on_demand ?
-                                                            "resume virtual-display recreation" :
-                                                            "resume virtual-display refresh"))
+                                                       (launch_session->virtual_display_recreated_on_demand ?
+                                                          "resume virtual-display recreation" :
+                                                          "resume virtual-display refresh"))
                            << " for client '" << launch_session->client_name << "'.";
           (void) display_helper_integration::disarm_pending_restore();
           auto request = display_helper_integration::helpers::build_request_from_session(config::video, *launch_session);
           if (!request) {
             BOOST_LOG(warning) << "Display helper: no display configuration request; using the existing display.";
           } else if (!display_helper_integration::apply(
-                       *request, nullptr, {}, display_helper_integration::ApplyRetryPolicy::StreamStart)) {
+                       *request,
+                       nullptr,
+                       {},
+                       display_helper_integration::ApplyRetryPolicy::StreamStart
+                     )) {
             BOOST_LOG(warning) << "Display helper: display setup did not complete; continuing WebRTC stream startup with the existing display.";
           }
         }
@@ -3830,8 +3873,10 @@ namespace webrtc_stream {
     }
 
     void stop_webrtc_capture_if_idle(bool *teardown_reserved = nullptr) {
-    host_stream_control::activity_guard_t activity;
-    if (!activity) return;
+      host_stream_control::activity_guard_t activity;
+      if (!activity) {
+        return;
+      }
       std::unique_lock<std::mutex> lifecycle_lock(nvhttp::stream_lifecycle_mutex());
       (void) stop_webrtc_capture_if_idle_with_lifecycle_lock(
         lifecycle_lock,
@@ -3840,8 +3885,10 @@ namespace webrtc_stream {
     }
 
     void cancel_pending_webrtc_session_creation() {
-    host_stream_control::activity_guard_t activity;
-    if (!activity) return;
+      host_stream_control::activity_guard_t activity;
+      if (!activity) {
+        return;
+      }
       stream::session::cleanup_reservation_t cleanup_reservation;
       std::unique_lock<std::mutex> lifecycle_lock(nvhttp::stream_lifecycle_mutex());
       {
@@ -3861,7 +3908,9 @@ namespace webrtc_stream {
       const char *candidate
     ) {
       host_stream_control::activity_guard_t activity;
-      if (!activity) return;
+      if (!activity) {
+        return;
+      }
       auto *ctx = static_cast<SessionIceContext *>(user);
       if (!ctx || !ctx->active.load(std::memory_order_acquire)) {
         return;
@@ -3939,7 +3988,9 @@ namespace webrtc_stream {
 
     void on_data_channel_message(void *user, const char *buffer, int length, int binary) {
       host_stream_control::activity_guard_t activity;
-      if (!activity) return;
+      if (!activity) {
+        return;
+      }
       if (!buffer || length <= 0) {
         return;
       }
@@ -3963,7 +4014,9 @@ namespace webrtc_stream {
 
     void on_peer_state(void *user, int state) {
       host_stream_control::activity_guard_t activity;
-      if (!activity) return;
+      if (!activity) {
+        return;
+      }
       auto *ctx = static_cast<SessionDataChannelContext *>(user);
       if (!ctx || !ctx->active.load(std::memory_order_acquire)) {
         return;
@@ -3984,7 +4037,9 @@ namespace webrtc_stream {
 
     void on_data_channel_state(void *user, int state) {
       host_stream_control::activity_guard_t activity;
-      if (!activity) return;
+      if (!activity) {
+        return;
+      }
       auto *ctx = static_cast<SessionDataChannelContext *>(user);
       if (!ctx || !ctx->active.load(std::memory_order_acquire) ||
           state != LWRTC_DATA_CHANNEL_CLOSED) {
@@ -4001,43 +4056,64 @@ namespace webrtc_stream {
 
     void on_data_channel(void *user, lwrtc_data_channel_t *channel) {
       host_stream_control::activity_guard_t activity;
-      if (!activity) { if (channel) lwrtc_data_channel_release(channel); return; }
+      if (!activity) {
+        if (channel) {
+          lwrtc_data_channel_release(channel);
+        }
+        return;
+      }
       auto incoming = make_lwrtc_ptr<lwrtc_data_channel_t, lwrtc_data_channel_release>(channel);
       auto *ctx = static_cast<SessionDataChannelContext *>(user);
-      if (!ctx || !ctx->active.load(std::memory_order_acquire) || !incoming) return;
+      if (!ctx || !ctx->active.load(std::memory_order_acquire) || !incoming) {
+        return;
+      }
       std::shared_ptr<SessionPeerLifetime> lifetime;
       {
         std::lock_guard lg {session_mutex};
         auto it = sessions.find(ctx->id);
-        if (it == sessions.end() || it->second.data_channel_context.get() != ctx) return;
+        if (it == sessions.end() || it->second.data_channel_context.get() != ctx) {
+          return;
+        }
         lifetime = it->second.peer_lifetime;
       }
       SessionPeerLifetime::call_t peer_call {lifetime};
-      if (!peer_call) return;
+      if (!peer_call) {
+        return;
+      }
       const char *label = lwrtc_data_channel_label(channel);
-      if (!label || std::string_view {label} != "input") return;
+      if (!label || std::string_view {label} != "input") {
+        return;
+      }
       std::shared_ptr<lwrtc_data_channel_t> previous;
       {
         std::lock_guard lg {session_mutex};
         auto it = sessions.find(ctx->id);
-        if (it == sessions.end() || it->second.peer_lifetime != lifetime) return;
+        if (it == sessions.end() || it->second.peer_lifetime != lifetime) {
+          return;
+        }
         previous = std::exchange(lifetime->input_channel, incoming);
         it->second.input_channel = channel;
         ctx->mouse_move_seq_initialized.store(false, std::memory_order_release);
         ctx->last_mouse_move_seq.store(0, std::memory_order_release);
         ctx->last_mouse_move_at_ms.store(0, std::memory_order_release);
       }
-      if (previous) lwrtc_data_channel_unregister_observer(previous.get());
+      if (previous) {
+        lwrtc_data_channel_unregister_observer(previous.get());
+      }
       lwrtc_data_channel_register_observer(channel, &on_data_channel_state, &on_data_channel_message, ctx);
     }
 
     void on_set_local_success(void *user) {
       auto *incoming = static_cast<LocalDescriptionContext *>(user);
-      if (!incoming) return;
+      if (!incoming) {
+        return;
+      }
       SessionSdpCallbackScope<LocalDescriptionContext> callback {incoming};
       auto &ctx = callback.context;
       [[maybe_unused]] auto &lifetime = callback.lifetime;
-      if (!callback.peer_call) return;
+      if (!callback.peer_call) {
+        return;
+      }
       if (!set_local_answer(ctx->session_id, ctx->sdp, ctx->type)) {
         BOOST_LOG(error) << "WebRTC: failed to store local description for " << ctx->session_id;
       }
@@ -4059,11 +4135,15 @@ namespace webrtc_stream {
 
     void on_set_local_failure(void *user, const char *err) {
       auto *incoming = static_cast<LocalDescriptionContext *>(user);
-      if (!incoming) return;
+      if (!incoming) {
+        return;
+      }
       SessionSdpCallbackScope<LocalDescriptionContext> callback {incoming};
       auto &ctx = callback.context;
       [[maybe_unused]] auto &lifetime = callback.lifetime;
-      if (!callback.peer_call) return;
+      if (!callback.peer_call) {
+        return;
+      }
       BOOST_LOG(error) << "WebRTC: failed to set local description for " << ctx->session_id
                        << ": " << (err ? err : "unknown");
       store_negotiation_error(ctx->session_id, std::string {"Failed to set local description: "} + (err ? err : "unknown"));
@@ -4071,11 +4151,15 @@ namespace webrtc_stream {
 
     void on_create_answer_success(void *user, const char *sdp, const char *type) {
       auto *incoming = static_cast<SessionPeerContext *>(user);
-      if (!incoming) return;
+      if (!incoming) {
+        return;
+      }
       SessionSdpCallbackScope<SessionPeerContext> callback {incoming};
       auto &ctx = callback.context;
       [[maybe_unused]] auto &lifetime = callback.lifetime;
-      if (!callback.peer_call) return;
+      if (!callback.peer_call) {
+        return;
+      }
       if (!lifetime->peer) {
         BOOST_LOG(error) << "WebRTC: missing peer connection for " << ctx->session_id;
         return;
@@ -4108,11 +4192,15 @@ namespace webrtc_stream {
 
     void on_create_answer_failure(void *user, const char *err) {
       auto *incoming = static_cast<SessionPeerContext *>(user);
-      if (!incoming) return;
+      if (!incoming) {
+        return;
+      }
       SessionSdpCallbackScope<SessionPeerContext> callback {incoming};
       auto &ctx = callback.context;
       [[maybe_unused]] auto &lifetime = callback.lifetime;
-      if (!callback.peer_call) return;
+      if (!callback.peer_call) {
+        return;
+      }
       BOOST_LOG(error) << "WebRTC: failed to create answer for " << ctx->session_id
                        << ": " << (err ? err : "unknown");
       store_negotiation_error(ctx->session_id, std::string {"Failed to create answer: "} + (err ? err : "unknown"));
@@ -4120,11 +4208,15 @@ namespace webrtc_stream {
 
     void on_set_remote_success(void *user) {
       auto *incoming = static_cast<SessionPeerContext *>(user);
-      if (!incoming) return;
+      if (!incoming) {
+        return;
+      }
       SessionSdpCallbackScope<SessionPeerContext> callback {incoming};
       auto &ctx = callback.context;
       [[maybe_unused]] auto &lifetime = callback.lifetime;
-      if (!callback.peer_call) return;
+      if (!callback.peer_call) {
+        return;
+      }
       if (!lifetime->peer) {
         BOOST_LOG(error) << "WebRTC: missing peer connection for " << ctx->session_id;
         return;
@@ -4146,11 +4238,15 @@ namespace webrtc_stream {
 
     void on_set_remote_failure(void *user, const char *err) {
       auto *incoming = static_cast<SessionPeerContext *>(user);
-      if (!incoming) return;
+      if (!incoming) {
+        return;
+      }
       SessionSdpCallbackScope<SessionPeerContext> callback {incoming};
       auto &ctx = callback.context;
       [[maybe_unused]] auto &lifetime = callback.lifetime;
-      if (!callback.peer_call) return;
+      if (!callback.peer_call) {
+        return;
+      }
       BOOST_LOG(error) << "WebRTC: failed to set remote description for " << ctx->session_id
                        << ": " << (err ? err : "unknown");
       std::string offer_sdp;
@@ -4956,6 +5052,7 @@ namespace webrtc_stream {
   #endif
 
     void ensure_media_thread();
+
     void media_thread_main() {
       using namespace std::chrono_literals;
       platf::adjust_thread_priority(platf::thread_priority_e::high);
@@ -5573,7 +5670,9 @@ namespace webrtc_stream {
           session.encoded_video_source.get(),
           [](void *user) {
             host_stream_control::activity_guard_t activity;
-            if (!activity) return;
+            if (!activity) {
+              return;
+            }
             auto *ctx = static_cast<SessionKeyframeContext *>(user);
             if (!ctx || !ctx->active.load(std::memory_order_acquire)) {
               return;
@@ -5890,7 +5989,9 @@ namespace webrtc_stream {
 
   bool close_session(std::string_view id) {
     host_stream_control::activity_guard_t activity;
-    if (!activity) return false;
+    if (!activity) {
+      return false;
+    }
     // Input release must not wait for the lifecycle gate, peer teardown or
     // the last browser viewer to disconnect.
     reset_session_input(id);
@@ -5954,10 +6055,18 @@ namespace webrtc_stream {
     // an already-admitted callback may still invoke its next SDP SDK stage.
     // Close waits for admitted calls, and wrapper/resource release waits
     // for every already-running operation/callback to drop its shared owner.
-    if (ice_context) ice_context->active.store(false, std::memory_order_release);
-    if (data_channel_context) data_channel_context->active.store(false, std::memory_order_release);
-    if (keyframe_context) keyframe_context->active.store(false, std::memory_order_release);
-    if (rate_context) rate_context->active.store(false, std::memory_order_release);
+    if (ice_context) {
+      ice_context->active.store(false, std::memory_order_release);
+    }
+    if (data_channel_context) {
+      data_channel_context->active.store(false, std::memory_order_release);
+    }
+    if (keyframe_context) {
+      keyframe_context->active.store(false, std::memory_order_release);
+    }
+    if (rate_context) {
+      rate_context->active.store(false, std::memory_order_release);
+    }
     peer_lifetime->retire();
     peer_lifetime.reset();
     if (!last_session && remaining_bitrate_kbps) {
@@ -6016,7 +6125,9 @@ namespace webrtc_stream {
 
   void shutdown_all_sessions() {
     host_stream_control::activity_guard_t activity;
-    if (!activity) return;
+    if (!activity) {
+      return;
+    }
     stream::session::cleanup_reservation_t cleanup_reservation;
     std::vector<std::string> ids;
     {
@@ -6278,7 +6389,9 @@ namespace webrtc_stream {
 
   bool set_remote_offer(std::string_view id, const std::string &sdp, const std::string &type) {
     host_stream_control::callback_guard_t operation;
-    if (!operation) return false;
+    if (!operation) {
+      return false;
+    }
     std::string session_id {id};
 #ifdef SUNSHINE_ENABLE_WEBRTC
     BOOST_LOG(debug) << "WebRTC: set_remote_offer enter id=" << session_id;
@@ -6286,14 +6399,18 @@ namespace webrtc_stream {
     {
       std::lock_guard lg {session_mutex};
       auto it = sessions.find(session_id);
-      if (it == sessions.end()) return false;
+      if (it == sessions.end()) {
+        return false;
+      }
       lifetime = it->second.peer_lifetime;
     }
     // Only offer setup is serialized. Neither close nor SDK callbacks acquire
     // this mutex. Retirement cancels publication without waiting for the SDK.
     std::unique_lock setup_lock {lifetime->setup_mutex};
     SessionPeerLifetime::call_t peer_call {lifetime};
-    if (!peer_call) return false;
+    if (!peer_call) {
+      return false;
+    }
     Session staged;
     bool created_peer = false;
     int audio_channels = kDefaultAudioChannels;
@@ -6303,9 +6420,13 @@ namespace webrtc_stream {
     {
       std::lock_guard lg {session_mutex};
       auto it = sessions.find(session_id);
-      if (it == sessions.end()) return false;
+      if (it == sessions.end()) {
+        return false;
+      }
 #ifdef SUNSHINE_ENABLE_WEBRTC
-      if (it->second.peer_lifetime != lifetime) return false;
+      if (it->second.peer_lifetime != lifetime) {
+        return false;
+      }
 #endif
       it->second.remote_offer_sdp = sdp;
       it->second.remote_offer_type = type;
@@ -6411,11 +6532,15 @@ namespace webrtc_stream {
       lifetime->encoded_video_source = staged.encoded_video_source;
       lifetime->audio_track = staged.audio_track;
       lifetime->video_track = staged.video_track;
-      if (!attached) return false;
+      if (!attached) {
+        return false;
+      }
       {
         std::lock_guard lg {session_mutex};
         auto it = sessions.find(session_id);
-        if (it == sessions.end() || it->second.peer_lifetime != lifetime) return false;
+        if (it == sessions.end() || it->second.peer_lifetime != lifetime) {
+          return false;
+        }
         auto &session = it->second;
         session.peer = staged.peer;
         session.factory = staged.factory;
@@ -6435,7 +6560,9 @@ namespace webrtc_stream {
           session.state.audio_dropped += queued_audio - 1;
         }
         const auto queued_video = session.video_frames.size();
-        while (!session.video_frames.empty()) session.video_frames.drop_oldest();
+        while (!session.video_frames.empty()) {
+          session.video_frames.drop_oldest();
+        }
         session.state.video_dropped += queued_video;
         session.video_pacing_state = staged.video_pacing_state;
         session.last_video_push.reset();
@@ -6447,9 +6574,7 @@ namespace webrtc_stream {
       }
       abandon_setup.disable();
       if (staged.audio_source && latest_audio.samples && !latest_audio.samples->empty()) {
-        lwrtc_audio_source_push(staged.audio_source.get(), latest_audio.samples->data(),
-                               static_cast<int>(sizeof(int16_t) * 8), latest_audio.sample_rate,
-                               latest_audio.channels, latest_audio.frames);
+        lwrtc_audio_source_push(staged.audio_source.get(), latest_audio.samples->data(), static_cast<int>(sizeof(int16_t) * 8), latest_audio.sample_rate, latest_audio.channels, latest_audio.frames);
       }
     }
     // The call reservation keeps Close deferred even if DELETE removes the
@@ -6459,8 +6584,12 @@ namespace webrtc_stream {
     }
     auto *ctx = new SessionPeerContext {session_id, operation, lifetime, audio_channels};
     lwrtc_peer_set_remote_description(
-      lifetime->peer, sdp.c_str(), type.c_str(),
-      &on_set_remote_success, &on_set_remote_failure, ctx
+      lifetime->peer,
+      sdp.c_str(),
+      type.c_str(),
+      &on_set_remote_success,
+      &on_set_remote_failure,
+      ctx
     );
     BOOST_LOG(debug) << "WebRTC: set_remote_offer exit id=" << session_id;
     return true;
@@ -6472,7 +6601,9 @@ namespace webrtc_stream {
 
   bool add_ice_candidate(std::string_view id, std::string mid, int mline_index, std::string candidate) {
     host_stream_control::activity_guard_t activity;
-    if (!activity) return false;
+    if (!activity) {
+      return false;
+    }
 #ifdef SUNSHINE_ENABLE_WEBRTC
     std::shared_ptr<SessionPeerLifetime> lifetime;
     lwrtc_peer_t *peer = nullptr;
@@ -6506,7 +6637,9 @@ namespace webrtc_stream {
     }
 #ifdef SUNSHINE_ENABLE_WEBRTC
     SessionPeerLifetime::call_t peer_call {lifetime};
-    if (!peer_call) return false;
+    if (!peer_call) {
+      return false;
+    }
     if (peer && !stored_candidate.empty()) {
       lwrtc_peer_add_candidate(peer, stored_mid.c_str(), stored_mline_index, stored_candidate.c_str());
     }

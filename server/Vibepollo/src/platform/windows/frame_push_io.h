@@ -1,11 +1,12 @@
 #pragma once
 #include "frame_push_transport.h"
+
 #include <atomic>
 #include <condition_variable>
 #include <functional>
 #include <mutex>
-#include <vector>
 #include <utility>
+#include <vector>
 
 namespace platf::frame_push {
   class PendingTransaction {
@@ -19,6 +20,7 @@ namespace platf::frame_push {
     std::uint32_t code {};
     std::vector<std::byte> input, output;
     std::shared_ptr<vdd::FrameRingResources> resources;
+
   private:
     PendingTransaction() = default;
     mutable std::mutex mutex_;
@@ -30,6 +32,7 @@ namespace platf::frame_push {
     std::atomic<bool> permit_ {true};
     void release_permit();
   };
+
   class AsyncIo {
   public:
     virtual ~AsyncIo() = default;
@@ -38,6 +41,7 @@ namespace platf::frame_push {
     virtual bool begin(std::shared_ptr<PendingTransaction> transaction, std::uint32_t &error) = 0;
     virtual void cancel(const std::shared_ptr<PendingTransaction> &transaction) = 0;
   };
+
   // Production portable transport state machine. One serial control caller,
   // one unresolved operation per endpoint, and eight globally. Timeout never
   // frees input/output/OVERLAPPED-owned resources still referenced by native IO.
@@ -45,17 +49,13 @@ namespace platf::frame_push {
   public:
     explicit BoundedTransactionTransport(std::shared_ptr<AsyncIo> io);
     ~BoundedTransactionTransport() override;
-    bool exchange(std::uint32_t code, const void *input, std::size_t input_size,
-                  void *output, std::size_t output_size, std::size_t &bytes_returned,
-                  std::uint32_t &native_error, std::uint32_t timeout_ms,
-                  std::shared_ptr<vdd::FrameRingResources> keep_alive) override;
-    void best_effort_after_pending(std::uint32_t code, const void *input,
-                                   std::size_t input_size, std::uint32_t timeout_ms,
-                                   std::shared_ptr<vdd::FrameRingResources> keep_alive) override;
+    bool exchange(std::uint32_t code, const void *input, std::size_t input_size, void *output, std::size_t output_size, std::size_t &bytes_returned, std::uint32_t &native_error, std::uint32_t timeout_ms, std::shared_ptr<vdd::FrameRingResources> keep_alive) override;
+    void best_effort_after_pending(std::uint32_t code, const void *input, std::size_t input_size, std::uint32_t timeout_ms, std::shared_ptr<vdd::FrameRingResources> keep_alive) override;
+
   private:
     struct DeferredCleanup;
     std::shared_ptr<AsyncIo> io_;
     std::shared_ptr<PendingTransaction> pending_;
     std::shared_ptr<DeferredCleanup> deferred_cleanup_;
   };
-}
+}  // namespace platf::frame_push

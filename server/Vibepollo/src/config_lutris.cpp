@@ -27,8 +27,12 @@ namespace config {
       std::transform(value.begin(), value.end(), value.begin(), [](unsigned char character) {
         return static_cast<char>(std::tolower(character));
       });
-      if (value == "1" || value == "true" || value == "yes" || value == "on") return true;
-      if (value == "0" || value == "false" || value == "no" || value == "off") return false;
+      if (value == "1" || value == "true" || value == "yes" || value == "on") {
+        return true;
+      }
+      if (value == "0" || value == "false" || value == "no" || value == "off") {
+        return false;
+      }
       return fallback;
     }
 
@@ -41,10 +45,14 @@ namespace config {
 
     void parse_exclusions(std::unordered_map<std::string, std::string> &vars, lutris_t &result) {
       const auto iterator = vars.find("lutris_exclude_games");
-      if (iterator == vars.end()) return;
+      if (iterator == vars.end()) {
+        return;
+      }
       const auto raw = iterator->second;
       vars.erase(iterator);
-      if (raw.empty()) return;
+      if (raw.empty()) {
+        return;
+      }
       try {
         const auto json = nlohmann::json::parse(raw);
         if (json.is_array()) {
@@ -69,7 +77,9 @@ namespace config {
       for (std::string item; std::getline(stream, item, ',');) {
         const auto first = item.find_first_not_of(" \t\r\n");
         const auto last = item.find_last_not_of(" \t\r\n");
-        if (first == std::string::npos) continue;
+        if (first == std::string::npos) {
+          continue;
+        }
         item = item.substr(first, last - first + 1);
         result.exclude_games.push_back(item);
         result.exclude_games_meta.push_back({item, {}});
@@ -78,7 +88,9 @@ namespace config {
   }  // namespace
 
   lutris_t normalize_lutris_policy(lutris_t value, bool linux_host) {
-    if (!linux_host) value.enabled = false;
+    if (!linux_host) {
+      value.enabled = false;
+    }
     return value;
   }
 
@@ -106,17 +118,22 @@ namespace config {
       .include_steam = lutris.include_steam,
       .exclusions = lutris.exclude_games_meta,
     });
-    if (!lutris.enabled || !lutris.auto_sync) return;
+    if (!lutris.enabled || !lutris.auto_sync) {
+      return;
+    }
     try {
-      if (!platf::lutris::discovery_ready()) return;
+      if (!platf::lutris::discovery_ready()) {
+        return;
+      }
       auto games = platf::lutris::discover();
       platf::lutris::artwork::prepare(games, platf::appdata());
       std::lock_guard apps_lock {confighttp::apps_file_mutex()};
       const auto contents = file_handler::read_file(stream.file_apps.c_str());
-      if (contents.empty()) return;
+      if (contents.empty()) {
+        return;
+      }
       auto root = nlohmann::json::parse(contents);
-      if (platf::lutris::sync::policy::reconcile(root, games, lutris.autosync_remove_uninstalled,
-                                                  lutris.exclude_games_meta, lutris.include_steam)) {
+      if (platf::lutris::sync::policy::reconcile(root, games, lutris.autosync_remove_uninstalled, lutris.exclude_games_meta, lutris.include_steam)) {
         confighttp::refresh_client_apps_cache(root);
       }
     } catch (...) {

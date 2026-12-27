@@ -1,6 +1,7 @@
 #pragma once
 
 #include "frame_budget.h"
+
 #include <optional>
 
 namespace vibe::video {
@@ -44,23 +45,59 @@ namespace vibe::video {
     bool settled_ = false;
 
   public:
-    enum class Action { Unchanged, Coalesce, Send, Refresh, Settle, Refine };
+    enum class Action {
+      Unchanged,
+      Coalesce,
+      Send,
+      Refresh,
+      Settle,
+      Refine
+    };
 
-    [[nodiscard]] bool idle() const noexcept { return idle_; }
-    [[nodiscard]] bool may_coalesce(Time now) const noexcept { return have_frame_ && now < local_due_; }
-    void discard_duplicate() noexcept { pending_area_ = 0; motion_ = false; }
-    [[nodiscard]] bool motion() const noexcept { return motion_; }
-    [[nodiscard]] uint32_t video_fps_x100() const noexcept { return video_fps_x100_; }
-    [[nodiscard]] uint32_t patch_fps_x100() const noexcept { return patch_fps_x100_; }
-    [[nodiscard]] uint32_t cost_us() const noexcept { return cost_us_; }
-    [[nodiscard]] uint64_t coalesced() const noexcept { return coalesced_; }
+    [[nodiscard]] bool idle() const noexcept {
+      return idle_;
+    }
+
+    [[nodiscard]] bool may_coalesce(Time now) const noexcept {
+      return have_frame_ && now < local_due_;
+    }
+
+    void discard_duplicate() noexcept {
+      pending_area_ = 0;
+      motion_ = false;
+    }
+
+    [[nodiscard]] bool motion() const noexcept {
+      return motion_;
+    }
+
+    [[nodiscard]] uint32_t video_fps_x100() const noexcept {
+      return video_fps_x100_;
+    }
+
+    [[nodiscard]] uint32_t patch_fps_x100() const noexcept {
+      return patch_fps_x100_;
+    }
+
+    [[nodiscard]] uint32_t cost_us() const noexcept {
+      return cost_us_;
+    }
+
+    [[nodiscard]] uint64_t coalesced() const noexcept {
+      return coalesced_;
+    }
+
     [[nodiscard]] std::optional<uint32_t> busy_permille() const noexcept {
-      if (!sampled_) return {};
+      if (!sampled_) {
+        return {};
+      }
       return busy_permille_;
     }
 
-    Action select(Time now, uint32_t changed_permille, bool recovery, bool interactive=false) {
-      if (window_start_ == Time {}) window_start_ = now;
+    Action select(Time now, uint32_t changed_permille, bool recovery, bool interactive = false) {
+      if (window_start_ == Time {}) {
+        window_start_ = now;
+      }
       if (now - window_start_ >= sample_window) {
         const auto elapsed = std::chrono::duration_cast<Us>(now - window_start_).count();
         if (measured_frames_ || sampled_) {
@@ -85,20 +122,25 @@ namespace vibe::video {
           gesture_until_ = {};
         } else if (changed_permille >= 4) {
           const bool adjacent = region_streak_ && now >= last_region_ &&
-              now-last_region_ <= std::chrono::milliseconds(46);
-          region_streak_ = adjacent ? std::min(3U,region_streak_+1) : 1;
+                                now - last_region_ <= std::chrono::milliseconds(46);
+          region_streak_ = adjacent ? std::min(3U, region_streak_ + 1) : 1;
           last_region_ = now;
-          if (region_streak_ >= (changed_permille >= 16 ? 2U : 3U))
+          if (region_streak_ >= (changed_permille >= 16 ? 2U : 3U)) {
             motion_until_ = now + std::chrono::milliseconds(90);
+          }
         }
         // The last finger/wheel event can precede the inertial tail. Preserve
         // tiny text changes through that tail without encoding a still screen.
-        if (interactive) gesture_until_ = now + std::chrono::milliseconds(220);
+        if (interactive) {
+          gesture_until_ = now + std::chrono::milliseconds(220);
+        }
         motion_ = now < gesture_until_ || changed_permille >= motion_threshold_permille ||
                   (region_streak_ && now < motion_until_);
         idle_ = false;
       }
-      if (recovery || !have_frame_) return Action::Refresh;
+      if (recovery || !have_frame_) {
+        return Action::Refresh;
+      }
       // A caret or an acknowledged lossless rectangle cannot repair the
       // surrounding video. Keep its deadline independent of last_change_.
       if (refinements_left_ && pending_area_ < 4 && now >= refine_due_ && now >= local_due_) {
@@ -106,19 +148,25 @@ namespace vibe::video {
         return Action::Refine;
       }
       if (!pending_area_) {
-        if (refinements_left_) return Action::Unchanged;
+        if (refinements_left_) {
+          return Action::Unchanged;
+        }
         if (now - last_change_ >= settle_after) {
           // A predictive refinement preserves high-frequency text detail.
           // Never replace a clear still image with a bitrate-starved IDR.
-          if (!settled_) return Action::Settle;
+          if (!settled_) {
+            return Action::Settle;
+          }
           idle_ = true;
           motion_ = false;
-          local_due_ = {}; // The first edit after idle gets an immediate slot.
+          local_due_ = {};  // The first edit after idle gets an immediate slot.
         }
         return Action::Unchanged;
       }
       if (!motion_ && now < local_due_) {
-        if (changed_permille) ++coalesced_;
+        if (changed_permille) {
+          ++coalesced_;
+        }
         return Action::Coalesce;
       }
       return Action::Send;
@@ -129,23 +177,32 @@ namespace vibe::video {
       // without trustworthy counters uses wall time as a conservative estimate.
       // Some WDDM drivers return a reset or a negative duration. Never let
       // that wrap the rolling busy-time sum or displace a valid cost sample.
-      if (measured_us && (*measured_us == 0 || *measured_us > 1'000'000ULL)) measured_us.reset();
+      if (measured_us && (*measured_us == 0 || *measured_us > 1'000'000ULL)) {
+        measured_us.reset();
+      }
       if (measured_us) {
         engine_us_ += *measured_us;
         ++measured_frames_;
       }
       const auto us = static_cast<uint32_t>(std::clamp<uint64_t>(
-        measured_us.value_or(0) ? *measured_us : elapsed_us, 100, 160'000));
+        measured_us.value_or(0) ? *measured_us : elapsed_us,
+        100,
+        160'000
+      ));
       cost_us_ = cost_us_ == 0 ? us : (7 * cost_us_ + us + 4) / 8;
       // Preserve the phase with quantized acquisition intervals. Never bank
       // unused credit during idle time or delay the first update after idle.
       const auto period = Us {std::min(200'000U, cost_us_ * 100 / local_target_percent)};
       local_due_ = local_due_ == Time {} || start >= local_due_ + period ||
-                   start < local_due_ ? start + period : local_due_ + period;
+                       start < local_due_ ?
+                     start + period :
+                     local_due_ + period;
     }
 
     // Only the covered rectangles are final. The video base has its own schedule.
-    void confirm_detail() noexcept { settled_ = true; }
+    void confirm_detail() noexcept {
+      settled_ = true;
+    }
 
     void submitted_patch() noexcept {
       ++sent_patches_;
@@ -162,7 +219,7 @@ namespace vibe::video {
       if (pending_area_ >= 16) {
         // Even one short scroll can displace text across the entire window.
         if (have_frame_ && (pending_area_ >= motion_threshold_permille ||
-            (last_large_video_ && now - *last_large_video_ < motion_pause))) {
+                            (last_large_video_ && now - *last_large_video_ < motion_pause))) {
           refinements_left_ = max_refinements;
           small_residuals_ = 0;
           residual_bytes_ = 0;
@@ -175,9 +232,10 @@ namespace vibe::video {
         small_residuals_ = bytes <= 2048 ? small_residuals_ + 1 : 0;
         residual_bytes_ += bytes;
         if (small_residuals_ >= 2 || residual_bytes_ >= refinement_bytes ||
-            now - *last_large_video_ >= std::chrono::milliseconds(1400))
+            now - *last_large_video_ >= std::chrono::milliseconds(1400)) {
           refinements_left_ = 0;
-        refine_due_ = std::max(refine_due_, now + Us{std::max(32'000U, cost_us_ * 100 / local_target_percent)});
+        }
+        refine_due_ = std::max(refine_due_, now + Us {std::max(32'000U, cost_us_ * 100 / local_target_percent)});
       }
       have_frame_ = true;
       pending_area_ = 0;

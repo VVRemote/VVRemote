@@ -28,12 +28,16 @@ impl From<vibe_quic_core::protocol::GetHostBootstrapResponse> for Catalog {
         Self {
             name: boot.host_name,
             running_app_id: boot.running_app_id,
-            apps: boot.apps.into_iter().map(|app| RemoteAppTile {
-                app_id: app.app_id,
-                title: app.title,
-                supports_hdr10: app.hdr_supported,
-                category: if app.app_id == 1 { "desktop" } else { "app" }.into(),
-            }).collect(),
+            apps: boot
+                .apps
+                .into_iter()
+                .map(|app| RemoteAppTile {
+                    app_id: app.app_id,
+                    title: app.title,
+                    supports_hdr10: app.hdr_supported,
+                    category: if app.app_id == 1 { "desktop" } else { "app" }.into(),
+                })
+                .collect(),
         }
     }
 }
@@ -81,9 +85,17 @@ impl PeerCache {
     // Discovery is a UI hint only. Never adopt the endpoint, authorization,
     // or public key of an unverified beacon during enrollment.
     pub fn apply_discovered_platform(&self, card: &mut FleetDeviceCard) {
-        if !card.paired || card.ed25519_pubkey_hex.len() != 64 { return; }
-        if let Some(host) = self.cached_lan().into_iter().map(|peer| peer.announcement)
-            .find(|h| h.ed25519_pubkey_hex.eq_ignore_ascii_case(&card.ed25519_pubkey_hex))
+        if !card.paired || card.ed25519_pubkey_hex.len() != 64 {
+            return;
+        }
+        if let Some(host) = self
+            .cached_lan()
+            .into_iter()
+            .map(|peer| peer.announcement)
+            .find(|h| {
+                h.ed25519_pubkey_hex
+                    .eq_ignore_ascii_case(&card.ed25519_pubkey_hex)
+            })
             && matches!(host.os_family.as_str(), "macos" | "windows" | "linux")
         {
             card.os_family = host.os_family;
@@ -130,7 +142,11 @@ impl PeerCache {
         self.cache
             .lock()
             .ok()
-            .filter(|c| c.et_probe.as_ref().is_some_and(|(at, _)| at.elapsed() < Duration::from_secs(30)))
+            .filter(|c| {
+                c.et_probe
+                    .as_ref()
+                    .is_some_and(|(at, _)| at.elapsed() < Duration::from_secs(30))
+            })
             .and_then(|c| c.et_endpoint_keys.get(endpoint.trim()).cloned())
     }
 
@@ -168,10 +184,16 @@ impl PeerCache {
         let store = store.clone();
         tokio::task::spawn_blocking(move || {
             peers.fleet(&store.saved_hosts(), store.controller_identity())
-        }).await.map_err(|e| e.to_string())
+        })
+        .await
+        .map_err(|e| e.to_string())
     }
 
-    pub fn fleet(&self, saved: &[FleetDeviceCard], identity: &VibeIdentity) -> Vec<FleetDeviceCard> {
+    pub fn fleet(
+        &self,
+        saved: &[FleetDeviceCard],
+        identity: &VibeIdentity,
+    ) -> Vec<FleetDeviceCard> {
         let (key, port, et_cached) = {
             let cache = self.cache.lock().unwrap();
             let et = cache
@@ -190,13 +212,8 @@ impl PeerCache {
                 read_persisted_local_host_pubkey_fallback()
             };
             let ctrl_fp = identity.ed25519_pubkey_hex();
-            let ep_map = merge_easytier_probed_peers(
-                &mut cards,
-                &et_probe,
-                &live_lan,
-                &local_fp,
-                &ctrl_fp,
-            );
+            let ep_map =
+                merge_easytier_probed_peers(&mut cards, &et_probe, &live_lan, &local_fp, &ctrl_fp);
             if let Ok(mut cache) = self.cache.lock()
                 && cache.et_probe.as_ref().is_some_and(|(at, _)| *at == stamp)
             {
@@ -432,7 +449,10 @@ pub(crate) fn merge_easytier_probed_peers(
             .map(str::trim)
             .filter(|s| !s.is_empty())
             .unwrap_or(ep);
-        let rtt_ms = p.get("rtt_ms").and_then(serde_json::Value::as_u64).unwrap_or(0) as u32;
+        let rtt_ms = p
+            .get("rtt_ms")
+            .and_then(serde_json::Value::as_u64)
+            .unwrap_or(0) as u32;
         let et_badge = match p.get("route_kind").and_then(serde_json::Value::as_str) {
             Some("Direct") => FleetRouteBadge::P2pHolePunched,
             Some("Relay") => FleetRouteBadge::RelayPendingAuth,
@@ -445,9 +465,11 @@ pub(crate) fn merge_easytier_probed_peers(
         let existing_idx = cards
             .iter()
             .position(|c| valid_fp && c.ed25519_pubkey_hex.eq_ignore_ascii_case(&fp))
-            .or_else(|| cards.iter().position(|c| {
-                c.endpoint == ep && (c.ed25519_pubkey_hex.is_empty() || !valid_fp)
-            }));
+            .or_else(|| {
+                cards.iter().position(|c| {
+                    c.endpoint == ep && (c.ed25519_pubkey_hex.is_empty() || !valid_fp)
+                })
+            });
 
         if let Some(idx) = existing_idx {
             let is_live_on_lan = live_lan.iter().any(|h| {
@@ -517,22 +539,32 @@ pub(crate) fn merge_easytier_probed_peers(
 #[cfg(feature = "desktop-shell")]
 #[tauri::command]
 pub async fn refresh_device_apps(
-    device_id: String, state: tauri::State<'_, crate::AppDaemonState>,
+    device_id: String,
+    state: tauri::State<'_, crate::AppDaemonState>,
 ) -> Result<Catalog, String> {
     let peers = &state.stage_sup.peers;
     let id = state.store.controller_identity();
-    let card = peers.fleet_for_store(&state.store).await?.into_iter()
+    let card = peers
+        .fleet_for_store(&state.store)
+        .await?
+        .into_iter()
         .find(|c| c.device_id == device_id && c.paired && !c.is_self_host)
         .ok_or(crate::ui_language::missing_device())?;
-    let pin = hex_decode_32(&card.ed25519_pubkey_hex).map_err(|_| crate::ui_language::invalid_identity())?;
+    let pin = hex_decode_32(&card.ed25519_pubkey_hex)
+        .map_err(|_| crate::ui_language::invalid_identity())?;
     let route = ControllerRoute::current()?;
     let address = crate::controller_net::resolve_endpoint(&card.endpoint).await?;
-    let reply = tokio::time::timeout(Duration::from_millis(2200),
-        VibeQuicClient::query_status(address, id, pin, route))
-        .await.map_err(|_| crate::ui_language::apps_timeout())??;
+    let reply = tokio::time::timeout(
+        Duration::from_millis(2200),
+        VibeQuicClient::query_status(address, id, pin, route),
+    )
+    .await
+    .map_err(|_| crate::ui_language::apps_timeout())??;
     let catalog = Catalog::from(reply);
     peers.cache.lock().unwrap().catalogs.insert(
-        card.ed25519_pubkey_hex.to_ascii_lowercase(), (Instant::now(), catalog.clone()));
+        card.ed25519_pubkey_hex.to_ascii_lowercase(),
+        (Instant::now(), catalog.clone()),
+    );
     Ok(catalog)
 }
 
@@ -547,15 +579,24 @@ pub async fn refresh_controller_fleet(
         peers.refresh_lan(),
         async {
             if peers.local_public_key().is_empty() {
-                Some(state.host_ipc.call_or_shadow("host.get_status", serde_json::json!({})).await)
+                Some(
+                    state
+                        .host_ipc
+                        .call_or_shadow("host.get_status", serde_json::json!({}))
+                        .await,
+                )
             } else {
                 None
             }
         },
-        state.host_ipc.call_raw_ipc("host.easytier_probe_peers", serde_json::json!({})),
+        state
+            .host_ipc
+            .call_raw_ipc("host.easytier_probe_peers", serde_json::json!({})),
     );
     if let Some(host_st) = status
-        && let Some(key) = host_st["host_ed25519_pubkey_hex"].as_str().filter(|s| !s.is_empty())
+        && let Some(key) = host_st["host_ed25519_pubkey_hex"]
+            .as_str()
+            .filter(|s| !s.is_empty())
         && peers.local_public_key().is_empty()
     {
         peers.note_host(key, host_st["quic_bound_port"].as_u64().unwrap_or(0) as u16);
@@ -820,19 +861,20 @@ mod tests {
 
         // 2. Off-LAN (`live_lan` empty) + EasyTier reachable -> 1 card, fails over to EasyTier IP!
         let mut off_lan_cards = vec![saved_paired];
-        let ep_map = merge_easytier_probed_peers(
-            &mut off_lan_cards,
-            &et_probe,
-            &[],
-            self_fp,
-            ctrl_fp,
-        );
+        let ep_map =
+            merge_easytier_probed_peers(&mut off_lan_cards, &et_probe, &[], self_fp, ctrl_fp);
         assert_eq!(off_lan_cards.len(), 1);
         assert_eq!(off_lan_cards[0].endpoint, "10.144.0.2:47999");
         assert_eq!(off_lan_cards[0].rtt_ms, 18);
-        assert_eq!(off_lan_cards[0].route_badge, FleetRouteBadge::P2pHolePunched);
+        assert_eq!(
+            off_lan_cards[0].route_badge,
+            FleetRouteBadge::P2pHolePunched
+        );
         assert!(off_lan_cards[0].paired && off_lan_cards[0].connectable);
-        assert_eq!(ep_map.get("10.144.0.2:47999").map(String::as_str), Some(remote_fp));
+        assert_eq!(
+            ep_map.get("10.144.0.2:47999").map(String::as_str),
+            Some(remote_fp)
+        );
 
         // A reassigned virtual IP is not proof that two PCs share an identity.
         let mut changed = et_probe.clone();
@@ -843,10 +885,22 @@ mod tests {
         let peers = PeerCache::default();
         peers.note_easytier_probe(0, et_probe);
         peers.cache.lock().unwrap().et_endpoint_keys = ep_map;
-        assert!(peers.resolve_known_pubkey_by_endpoint("10.144.0.2:47999").is_some());
+        assert!(
+            peers
+                .resolve_known_pubkey_by_endpoint("10.144.0.2:47999")
+                .is_some()
+        );
         peers.note_easytier_probe(0, changed);
-        assert!(peers.resolve_known_pubkey_by_endpoint("10.144.0.2:47999").is_none());
+        assert!(
+            peers
+                .resolve_known_pubkey_by_endpoint("10.144.0.2:47999")
+                .is_none()
+        );
         peers.invalidate();
-        assert!(peers.resolve_known_pubkey_by_endpoint("10.144.0.2:47999").is_none());
+        assert!(
+            peers
+                .resolve_known_pubkey_by_endpoint("10.144.0.2:47999")
+                .is_none()
+        );
     }
 }

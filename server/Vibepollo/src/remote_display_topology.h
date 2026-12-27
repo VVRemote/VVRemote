@@ -18,7 +18,14 @@ namespace remote_display_topology {
   inline constexpr std::size_t default_client_identities = virtual_display_capacity::default_clients;
   inline constexpr std::size_t max_client_identities = virtual_display_capacity::max_clients;
 
-  enum class lifecycle_e { desired, leased, applying, ready, retryable, released };
+  enum class lifecycle_e {
+    desired,
+    leased,
+    applying,
+    ready,
+    retryable,
+    released
+  };
 
   struct mode_t {
     int width = 1920;
@@ -231,7 +238,7 @@ namespace remote_display_topology {
     mutable std::mutex mutex_;
     runtime_callbacks_t callbacks_;
     std::function<std::string(const std::string &)> plaintext_rtsp_warning_provider_;
-    nlohmann::json layout_ { {"version", layout_version}, {"placements", nlohmann::json::object()} };
+    nlohmann::json layout_ {{"version", layout_version}, {"placements", nlohmann::json::object()}};
     std::vector<node_t> physical_baseline_;
     std::unordered_map<std::string, client_state_t> clients_;
     std::unordered_map<std::string, std::uint64_t> observed_monitor_generations_;

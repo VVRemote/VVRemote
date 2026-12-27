@@ -5,11 +5,12 @@
 #define BOOST_BIND_GLOBAL_PLACEHOLDERS
 
 // standard includes
+#include "display_target_lease.h"
+
 #include <cstdlib>
 #include <filesystem>
 #include <fstream>
 #include <mutex>
-#include "display_target_lease.h"
 #include <optional>
 #include <string>
 #include <utility>
@@ -28,8 +29,8 @@
 #include "config.h"
 #include "crypto.h"
 #include "file_handler.h"
-#include "httpcommon.h"
 #include "http_policy.h"
+#include "httpcommon.h"
 #include "logging.h"
 #include "network.h"
 #include "nvhttp.h"
@@ -210,16 +211,27 @@ namespace http {
   net::net_e origin_web_ui_allowed;
 
 #ifdef _WIN32
-  namespace { std::mutex shared_guid_mutex; std::string shared_virtual_display_guid; }
+  namespace {
+    std::mutex shared_guid_mutex;
+    std::string shared_virtual_display_guid;
+  }  // namespace
+
   std::string shared_virtual_display_guid_snapshot() {
-    std::lock_guard lock{shared_guid_mutex};return shared_virtual_display_guid;
+    std::lock_guard lock {shared_guid_mutex};
+    return shared_virtual_display_guid;
   }
+
   bool set_shared_virtual_display_guid(std::string value) {
     // The provisional core borrower is installed before its native probe. This
     // same admission gate excludes A-to-B and equal-string ABA owner changes
     // throughout observation, publication and every retained capture reference.
-    auto mutation=display_target::leases().begin_mutation();if(!mutation)return false;
-    std::lock_guard lock{shared_guid_mutex};shared_virtual_display_guid=std::move(value);return true;
+    auto mutation = display_target::leases().begin_mutation();
+    if (!mutation) {
+      return false;
+    }
+    std::lock_guard lock {shared_guid_mutex};
+    shared_virtual_display_guid = std::move(value);
+    return true;
   }
 #endif
 

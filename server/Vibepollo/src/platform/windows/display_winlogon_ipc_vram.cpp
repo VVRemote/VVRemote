@@ -8,11 +8,12 @@
 
 #ifdef _WIN32
 
-  #include <algorithm>
   #include "ipc/misc_utils.h"
   #include "misc.h"
   #include "src/logging.h"
   #include "winlogon_broker_client.h"
+
+  #include <algorithm>
 
 namespace platf::dxgi {
 
@@ -73,9 +74,7 @@ namespace platf::dxgi {
         probe.status != winlogon_broker::BrokerStatus::TimeoutNoFrame) {
       return -1;
     }
-    capture_format = (probe.status == winlogon_broker::BrokerStatus::Ok)
-                       ? probe.format
-                       : DXGI_FORMAT_B8G8R8A8_UNORM;
+    capture_format = (probe.status == winlogon_broker::BrokerStatus::Ok) ? probe.format : DXGI_FORMAT_B8G8R8A8_UNORM;
     BOOST_LOG(info) << "Initialized privilege-separated zero-copy Winlogon VRAM capture (UAC / Login / Lock screen ready).";
     return 0;
   }
@@ -158,9 +157,7 @@ namespace platf::dxgi {
     }
 
     image->blank = false;
-    img_out->frame_timestamp = (shared.acquired_qpc > 0)
-                                 ? (host_ts - qpc_time_difference(now_qpc, static_cast<int64_t>(shared.acquired_qpc)))
-                                 : host_ts;
+    img_out->frame_timestamp = (shared.acquired_qpc > 0) ? (host_ts - qpc_time_difference(now_qpc, static_cast<int64_t>(shared.acquired_qpc))) : host_ts;
     img_out->host_processing_timestamp = host_ts;
     img_out->capture_pacing_timestamp = host_ts;
     return capture_e::ok;

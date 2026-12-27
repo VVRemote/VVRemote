@@ -1,4 +1,5 @@
 """Bind the typed packaging expectation to the explicitly audited producer lock."""
+
 import json
 from pathlib import Path
 import re
@@ -23,8 +24,16 @@ class DisplayPackagingReleaseLock(unittest.TestCase):
 
     def test_checkout_keeps_the_windows_producer_and_linux_bridge_pins_separate(self):
         tracked = subprocess.check_output(
-            ["git", "ls-files", "--stage", "--", "third-party/libvirtualdisplay", "third-party/libvirtualdisplay-linux"],
-            cwd=ROOT, text=True,
+            [
+                "git",
+                "ls-files",
+                "--stage",
+                "--",
+                "third-party/libvirtualdisplay",
+                "third-party/libvirtualdisplay-linux",
+            ],
+            cwd=ROOT,
+            text=True,
         )
         pins = {}
         for row in tracked.splitlines():
@@ -53,15 +62,22 @@ class DisplayPackagingReleaseLock(unittest.TestCase):
                 "function(add_library)\nendfunction()\n"
                 "function(target_include_directories)\nendfunction()\n"
                 f'include("{module.as_posix()}")\n'
-                'if(NOT SUNSHINE_LIBVIRTUALDISPLAY_SOURCE_DIR STREQUAL EXPECTED_SOURCE)\n'
+                "if(NOT SUNSHINE_LIBVIRTUALDISPLAY_SOURCE_DIR STREQUAL EXPECTED_SOURCE)\n"
                 '  message(FATAL_ERROR "Wrong libvirtualdisplay checkout: ${SUNSHINE_LIBVIRTUALDISPLAY_SOURCE_DIR}")\n'
-                'endif()\n'
+                "endif()\n"
             )
             for system, source in (("Windows", windows_source), ("Linux", linux_source)):
                 with self.subTest(system=system):
                     subprocess.run(
-                        ["cmake", f"-DCMAKE_SYSTEM_NAME={system}", f"-DEXPECTED_SOURCE={source.as_posix()}",
-                         "-P", str(script)], cwd=checkout, check=True,
+                        [
+                            "cmake",
+                            f"-DCMAKE_SYSTEM_NAME={system}",
+                            f"-DEXPECTED_SOURCE={source.as_posix()}",
+                            "-P",
+                            str(script),
+                        ],
+                        cwd=checkout,
+                        check=True,
                     )
 
     def test_actual_cmake_contract_consumes_the_audited_lock(self):
@@ -72,7 +88,8 @@ class DisplayPackagingReleaseLock(unittest.TestCase):
                 'if(NOT SUNSHINE_VDD_LIBVIRTUALDISPLAY_REPOSITORY STREQUAL "Nonary/libvirtualdisplay" OR '
                 'NOT SUNSHINE_VDD_LIBVIRTUALDISPLAY_RELEASE_TAG STREQUAL "v1.6.5")\n'
                 '  message(FATAL_ERROR "Packaging contract does not consume audited v1.6.5")\n'
-                'endif()\n')
+                "endif()\n"
+            )
             subprocess.run(["cmake", "-P", str(script)], check=True)
 
 

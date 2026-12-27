@@ -11,7 +11,9 @@ use crate::tw_arrival_tracker::TwSeqArrivalTracker;
 impl VideoFrameReassembler {
     /// Returns the most recently confirmed `(ltr_slot, frame_id)` pair on `track_id`, if any.
     pub fn confirmed_ltr_for_track(&self, track_id: u8) -> Option<(u8, u32)> {
-        self.track_gates.get(&track_id).and_then(|g| g.last_acked_ltr)
+        self.track_gates
+            .get(&track_id)
+            .and_then(|g| g.last_acked_ltr)
     }
 
     /// Returns the 4-bit valid hardware-decoded DPB LTR slot mask (`bit s == 1` iff slot `s` is intact).
@@ -90,7 +92,11 @@ impl VideoFrameReassembler {
         alloc_seq: impl FnOnce() -> u32,
         now: Instant,
     ) -> Option<TransportFeedbackPacket> {
-        if !self.track_gates.values().any(|g| g.should_emit_repair_feedback(now)) {
+        if !self
+            .track_gates
+            .values()
+            .any(|g| g.should_emit_repair_feedback(now))
+        {
             return None;
         }
         let mut blocks = Vec::new();
@@ -148,8 +154,11 @@ impl VideoFrameReassembler {
     ) -> Option<TransportFeedbackPacket> {
         let mut fb = self.take_repair_feedback_with_seq_at(alloc_seq, now)?;
         let cap = VspMtuPolicy::compute_feedback_sample_cap(1 + fb.extra_track_blocks.len(), mtu);
-        (fb.received_packets_window, fb.lost_packets_window, fb.samples) =
-            tracker.lock().unwrap().drain_window_snapshot(cap);
+        (
+            fb.received_packets_window,
+            fb.lost_packets_window,
+            fb.samples,
+        ) = tracker.lock().unwrap().drain_window_snapshot(cap);
         Some(fb)
     }
 

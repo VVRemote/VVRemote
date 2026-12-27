@@ -1,21 +1,21 @@
 #pragma once
 
+#include "src/platform/windows/virtual_display_policy.h"
 #include "src/utility.h"
 #include "src/uuid.h"
-#include "src/platform/windows/virtual_display_policy.h"
 
-#include <chrono>
 #include <array>
+#include <chrono>
 #include <cstdint>
 #include <functional>
-#include <optional>
 #include <memory>
+#include <optional>
 #include <stop_token>
 #include <string>
 #include <string_view>
 #include <vector>
-#include <winsock2.h>
 #include <windows.h>
+#include <winsock2.h>
 
 namespace VDISPLAY {
   // Snapshot/duplicate already-open control resources after host writers have
@@ -35,6 +35,7 @@ namespace VDISPLAY {
     std::array<std::uint8_t, 32> owner_capability {};
     std::wstring control_device_path {};
   };
+
   std::optional<FramePushTarget> frame_push_target_for_output(const std::string &output_identifier);
 
   inline constexpr const char *VIRTUAL_DISPLAY_SELECTION = "sunshine:virtual_display";
@@ -331,7 +332,6 @@ namespace VDISPLAY {
     [[nodiscard]] bool owns_temporary_probe_request() const {
       return tracks_temporary_for_probe && temporary_generation != 0;
     }
-
   };
 
   /**

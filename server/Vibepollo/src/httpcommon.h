@@ -8,8 +8,8 @@
 #include <curl/curl.h>
 
 // local includes
-#include "network.h"
 #include "http_policy.h"
+#include "network.h"
 #include "thread_safe.h"
 #include "uuid.h"
 

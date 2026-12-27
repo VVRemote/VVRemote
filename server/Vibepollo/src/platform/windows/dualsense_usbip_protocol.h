@@ -34,8 +34,7 @@ namespace platf::dualsense_usbip {
     // The transport captures before its nonblocking receive, preserving provenance
     // if ownership changes between recv() and parsing. No kernel-buffer claim.
     std::uint64_t capture_receive_incarnation() const;
-    bool feed(std::span<const std::uint8_t> bytes, std::uint64_t incarnation,
-              std::chrono::steady_clock::time_point now = std::chrono::steady_clock::now());
+    bool feed(std::span<const std::uint8_t> bytes, std::uint64_t incarnation, std::chrono::steady_clock::time_point now = std::chrono::steady_clock::now());
     void poll(std::chrono::steady_clock::time_point now = std::chrono::steady_clock::now());
     std::vector<std::uint8_t> take_output();
     bool imported() const noexcept;

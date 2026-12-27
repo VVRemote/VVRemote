@@ -43,9 +43,12 @@ def fake_detached_client(directory: pathlib.Path) -> None:
         # Model the fresh kernel membership snapshot after this client exits;
         # the deliberately stale, migrated outsider is no longer listed either.
         members = (directory / "cgroup.procs").read_text().split()
-        retained = [member for member in members if member != str(os.getpid()) and
-                    (directory / "proc" / member / "cgroup").read_text() ==
-                    "0::/system.slice/vibepollo.service\n"]
+        retained = [
+            member
+            for member in members
+            if member != str(os.getpid())
+            and (directory / "proc" / member / "cgroup").read_text() == "0::/system.slice/vibepollo.service\n"
+        ]
         (directory / "cgroup.procs").write_text("\n".join(retained) + "\n")
         record(directory, "detached-client-term")
         raise SystemExit(0)
@@ -231,7 +234,9 @@ run_host
                 output, error = supervisor.communicate(timeout=3)
                 assert supervisor.returncode == 1, error.decode()
                 assert (directory / "events").read_text().splitlines() == [
-                    "broker-disconnected", "host-exited", "detached-client-term"
+                    "broker-disconnected",
+                    "host-exited",
+                    "detached-client-term",
                 ]
                 assert outsider.poll() is None
                 print(f"PASS: supervisor ordered shutdown ({scenario})")
@@ -246,7 +251,9 @@ run_host
                 wait_for(lambda: (directory / marker).exists(), marker)
                 supervisor.send_signal(signal.SIGTERM)
 
-            events = lambda: (directory / "events").read_text().splitlines() if (directory / "events").exists() else []
+            def events():
+                return (directory / "events").read_text().splitlines() if (directory / "events").exists() else []
+
             wait_for(lambda: "host-term" in events(), "forwarded host TERM")
             # Wait remains interruptible while the host deliberately holds its
             # subordinate broker connection open to finish the GPU drain.
@@ -261,12 +268,18 @@ run_host
             assert outsider.poll() is None, "an unrelated process was signalled"
             (directory / "finish-drain").touch()
             output, error = supervisor.communicate(timeout=3)
-            expected_status = 17 if scenario == "supervisor-error" else (
-                1 if scenario in ("readiness-timeout", "notify-failure") else 0
+            expected_status = (
+                17
+                if scenario == "supervisor-error"
+                else (1 if scenario in ("readiness-timeout", "notify-failure") else 0)
             )
             assert supervisor.returncode == expected_status, error.decode()
             assert events() == [
-                "host-term", "host-drained", "broker-disconnected", "host-exited", "detached-client-term"
+                "host-term",
+                "host-drained",
+                "broker-disconnected",
+                "host-exited",
+                "detached-client-term",
             ], events()
             assert outsider.poll() is None, "cleanup signalled a process outside its own cgroup"
         finally:
@@ -291,7 +304,14 @@ if __name__ == "__main__":
         fake_detached_client(pathlib.Path(sys.argv[2]))
     else:
         for case in (
-            "before-launch", "before-assignment", "readiness", "ready", "supervisor-error",
-            "readiness-timeout", "notify-failure", "early-exit", "preflight-outside-group",
+            "before-launch",
+            "before-assignment",
+            "readiness",
+            "ready",
+            "supervisor-error",
+            "readiness-timeout",
+            "notify-failure",
+            "early-exit",
+            "preflight-outside-group",
         ):
             run_case(pathlib.Path(sys.argv[1]).resolve(), case)

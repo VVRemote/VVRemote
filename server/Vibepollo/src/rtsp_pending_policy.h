@@ -20,7 +20,11 @@ namespace rtsp_stream::pending_policy {
   std::optional<normalized_framerate_t> normalize_requested_framerate(std::int64_t requested_framerate);
   std::optional<normalized_framerate_t> parse_requested_framerate(std::string_view requested_framerate);
 
-  enum class initial_route_e { reject, plaintext, encrypted };
+  enum class initial_route_e {
+    reject,
+    plaintext,
+    encrypted
+  };
 
   struct pending_owner_t {
     remote_session::role_e role {remote_session::role_e::game};

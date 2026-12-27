@@ -1,4 +1,5 @@
 """Check resource IDs and format arguments before starting native builds."""
+
 from collections import Counter
 import json
 from pathlib import Path
@@ -44,7 +45,11 @@ for key, source in en.items():
     assert Counter(re.findall(r"\{\d+\}", source)) == Counter(re.findall(r"\{\d+\}", zh[key])), key
 
 native = root / "desktop/stage-worker/src/ui_messages.h"
-pairs = re.findall(r'^VV_TRANSLATE\((\w+), L?"(.*?)", L?"(.*?)"\)', native.read_text(encoding="utf-8").replace("VV_TRANSLATE_WIDE(", "VV_TRANSLATE(wide_"), re.M)
+pairs = re.findall(
+    r'^VV_TRANSLATE\((\w+), L?"(.*?)", L?"(.*?)"\)',
+    native.read_text(encoding="utf-8").replace("VV_TRANSLATE_WIDE(", "VV_TRANSLATE(wide_"),
+    re.M,
+)
 assert pairs and len({key for key, _, _ in pairs}) == len(pairs)
 for key, chinese, english in pairs:
     fmt = r"%[-+0-9.*hlz]*[a-zA-Z%]"
@@ -87,15 +92,19 @@ for folder, table in [
     apple_zh = apple_strings(f"{folder}/zh-Hans.lproj", table)
     assert apple_en.keys() == apple_zh.keys(), f"Apple {table}.strings locale keys differ"
     for key, source in apple_en.items():
-        assert apple_placeholders(source) == apple_placeholders(apple_zh[key]), f"Apple placeholder drift in {table}:{key}"
+        assert apple_placeholders(source) == apple_placeholders(apple_zh[key]), (
+            f"Apple placeholder drift in {table}:{key}"
+        )
     apple_total += len(apple_en)
     apple_keys[table] = set(apple_en)
 
 # Scope literal checks to localization calls, excluding preferences, account IDs
 # and dispatch-queue labels even when they share a UI namespace.
 ui_calls = re.compile(
-    r'(?:\b(?:Text|Button|Toggle|Label|Menu|Section|TextField|SecureField|Picker|Link|LabeledContent|accessibilityLabel|LocalizedStringKey|navigationTitle|alert|confirmationDialog)\(\s*'
-    r'|\bString\(\s*localized:\s*|\bNSLocalizedString\(\s*|\b(?:VVAppLocale|store)\.(?:string|format|tr)\(\s*)'
+    r"(?:\b(?:Text|Button|Toggle|Label|Menu|Section|TextField|SecureField|Picker|Link|"
+    r"LabeledContent|accessibilityLabel|LocalizedStringKey|navigationTitle|alert|"
+    r"confirmationDialog)\(\s*"
+    r"|\bString\(\s*localized:\s*|\bNSLocalizedString\(\s*|\b(?:VVAppLocale|store)\.(?:string|format|tr)\(\s*)"
     r'"([a-z][A-Za-z0-9_]*(?:\.[A-Za-z0-9_]+)+)"'
 )
 for path in sorted((apple_root / "Sources").rglob("*.swift")):

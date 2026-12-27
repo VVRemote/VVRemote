@@ -1,12 +1,11 @@
 #include "src/platform/windows/display_helper_v2/operations.h"
+
+#include "src/platform/windows/display_helper_v2/diagnostics.h"
 #include "src/platform/windows/display_helper_v2/topology_policy.h"
 
 #include <algorithm>
-#include <sstream>
-
 #include <boost/algorithm/string/predicate.hpp>
-
-#include "src/platform/windows/display_helper_v2/diagnostics.h"
+#include <sstream>
 
 namespace display_helper::v2 {
   namespace {
@@ -42,7 +41,8 @@ namespace display_helper::v2 {
 
     std::optional<ResolvedConfigurationTarget> resolve_configuration_target(
       const TopologyActivationTarget &activation_target,
-      const ActiveTopology &planned_topology) {
+      const ActiveTopology &planned_topology
+    ) {
       if (activation_target.kind == DeviceTargetKind::None ||
           activation_target.acceptable_device_ids.empty()) {
         return std::nullopt;
@@ -55,7 +55,8 @@ namespace display_helper::v2 {
             activation_target.acceptable_device_ids.end(),
             [&](const std::string &candidate) {
               return boost::iequals(active_id, candidate);
-            });
+            }
+          );
         });
         if (matching == group.end()) {
           continue;
@@ -73,12 +74,13 @@ namespace display_helper::v2 {
 
   }  // namespace
 
-  TopologyTransition::TopologyTransition(IDisplaySettings &display, IClock &clock)
-    : display_(display),
+  TopologyTransition::TopologyTransition(IDisplaySettings &display, IClock &clock):
+      display_(display),
       clock_(clock) {}
 
   std::optional<ActiveTopology> TopologyTransition::topology_ready(
-    const ActiveTopology &requested_topology) {
+    const ActiveTopology &requested_topology
+  ) {
     const auto current = display_.capture_topology();
     if (!display_.topology_is_valid(current)) {
       return std::nullopt;
@@ -93,7 +95,8 @@ namespace display_helper::v2 {
       required_device_ids.insert(
         required_device_ids.end(),
         group.begin(),
-        group.end());
+        group.end()
+      );
     }
     if (required_device_ids.empty()) {
       return std::nullopt;
@@ -118,7 +121,8 @@ namespace display_helper::v2 {
 
   bool TopologyTransition::wait_with_cancel(
     std::chrono::milliseconds duration,
-    const CancellationToken &token) {
+    const CancellationToken &token
+  ) {
     auto remaining = duration;
     while (remaining > std::chrono::milliseconds::zero()) {
       if (token.is_cancelled()) {
@@ -133,7 +137,8 @@ namespace display_helper::v2 {
 
   std::optional<ActiveTopology> TopologyTransition::wait_until_ready(
     const ActiveTopology &requested_topology,
-    const CancellationToken &token) {
+    const CancellationToken &token
+  ) {
     const auto deadline = clock_.now() + kActivationTimeout;
     while (!token.is_cancelled()) {
       if (auto ready = topology_ready(requested_topology)) {
@@ -164,7 +169,8 @@ namespace display_helper::v2 {
   TopologyTransitionOutcome TopologyTransition::run(
     const ActiveTopology &topology,
     const CancellationToken &token,
-    const MutationBoundary &mutation_boundary) {
+    const MutationBoundary &mutation_boundary
+  ) {
     TopologyTransitionOutcome outcome;
     if (token.is_cancelled()) {
       outcome.status = ApplyStatus::Fatal;
@@ -244,8 +250,8 @@ namespace display_helper::v2 {
     return outcome;
   }
 
-  ApplyPolicy::ApplyPolicy(IClock &clock)
-    : clock_(clock) {}
+  ApplyPolicy::ApplyPolicy(IClock &clock):
+      clock_(clock) {}
 
   PolicyDecision ApplyPolicy::maybe_reset_virtual_display(ApplyStatus status, bool virtual_display_requested) {
     if (status != ApplyStatus::NeedsVirtualDisplayReset || !virtual_display_requested) {
@@ -267,8 +273,10 @@ namespace display_helper::v2 {
   ApplyOperation::ApplyOperation(
     IDisplaySettings &display,
     IClock &clock,
-    MutationBoundary mutation_boundary)
-    : display_(display), clock_(clock),
+    MutationBoundary mutation_boundary
+  ):
+      display_(display),
+      clock_(clock),
       mutation_boundary_(std::move(mutation_boundary)) {}
 
   bool ApplyOperation::arm_durable_recovery_boundary() {
@@ -279,7 +287,8 @@ namespace display_helper::v2 {
     const ApplyRequest &request,
     const CancellationToken &token,
     bool durable_recovery_already_armed,
-    bool durable_recovery_already_attempted) {
+    bool durable_recovery_already_attempted
+  ) {
     ApplyOutcome outcome;
     outcome.virtual_display_requested = request.virtual_layout.has_value();
     outcome.exclusive_pre_apply_topology = request.exclusive_pre_apply_topology;
@@ -486,12 +495,16 @@ namespace display_helper::v2 {
     }
 
     if (outcome.status == ApplyStatus::Ok && request.hdr_blank && !request.settings_only_repair) {
-      const auto cancelled = [&] { return token.is_cancelled() || clock_.now() >= request.deadline; };
+      const auto cancelled = [&] {
+        return token.is_cancelled() || clock_.now() >= request.deadline;
+      };
       if (cancelled() || !display_.blank_hdr_states(std::chrono::milliseconds(1000), cancelled)) {
         outcome.status = cancelled() ? ApplyStatus::Fatal : ApplyStatus::HdrStateFailed;
       }
     }
-    if (clock_.now() >= request.deadline) outcome.status = ApplyStatus::Fatal;
+    if (clock_.now() >= request.deadline) {
+      outcome.status = ApplyStatus::Fatal;
+    }
 
     if (exclusive && outcome.status != ApplyStatus::Ok && !restore_exclusive_topology(display_, *outcome.exclusive_pre_apply_topology)) {
       BOOST_LOG(error) << "Display helper v2: failed to restore pre-APPLY Exclusive topology after apply failure.";
@@ -657,15 +670,16 @@ namespace display_helper::v2 {
     return display_.reset_staged_apply_state();
   }
 
-  VerificationOperation::VerificationOperation(IDisplaySettings &display, IClock &clock)
-    : display_(display),
+  VerificationOperation::VerificationOperation(IDisplaySettings &display, IClock &clock):
+      display_(display),
       clock_(clock) {}
 
   bool VerificationOperation::run(
     const ApplyRequest &request,
     const std::optional<ActiveTopology> &expected_topology,
     const std::optional<ResolvedConfigurationTarget> &resolved_target,
-    const CancellationToken &token) {
+    const CancellationToken &token
+  ) {
     if ((token.is_cancelled() || clock_.now() >= request.deadline)) {
       return false;
     }
@@ -725,8 +739,9 @@ namespace display_helper::v2 {
     ISnapshotStorage &storage,
     GoldenHealth &golden_health,
     RestoreState &state,
-    IClock &clock)
-    : display_(display),
+    IClock &clock
+  ):
+      display_(display),
       storage_(storage),
       golden_health_(golden_health),
       state_(state),
@@ -753,7 +768,8 @@ namespace display_helper::v2 {
     Snapshot &out,
     std::chrono::milliseconds deadline,
     std::chrono::milliseconds interval,
-    const CancellationToken &token) {
+    const CancellationToken &token
+  ) {
     const auto t0 = clock_.now();
     bool have_last = false;
     Snapshot last;
@@ -781,7 +797,8 @@ namespace display_helper::v2 {
   bool RecoveryOperation::quiet_period(
     std::chrono::milliseconds duration,
     std::chrono::milliseconds interval,
-    const CancellationToken &token) {
+    const CancellationToken &token
+  ) {
     Snapshot base;
     if (!read_stable_snapshot(base, std::chrono::milliseconds(2000), std::chrono::milliseconds(150), token)) {
       return false;
@@ -840,7 +857,8 @@ namespace display_helper::v2 {
         after_quiet,
         std::chrono::milliseconds(2000),
         std::chrono::milliseconds(150),
-        token);
+        token
+      );
       state_ok = got_after_quiet && !token.is_cancelled() &&
                  codec::recovery_snapshot_matches(after_quiet, loaded.snapshot);
       if (state_ok) {
@@ -883,7 +901,8 @@ namespace display_helper::v2 {
     auto apply_once = [&]() -> bool {
       const auto topology_outcome = topology_transition_.run(
         base.m_topology,
-        token);
+        token
+      );
       if (topology_outcome.status != ApplyStatus::Ok) {
         BOOST_LOG(warning) << "Restore (" << label << "): topology activation stage failed with status="
                            << static_cast<int>(topology_outcome.status);
@@ -930,7 +949,8 @@ namespace display_helper::v2 {
           after_quiet,
           std::chrono::milliseconds(2000),
           std::chrono::milliseconds(150),
-          token);
+          token
+        );
         state_ok = got_after_quiet && !token.is_cancelled() &&
                    codec::recovery_snapshot_matches(after_quiet, base);
         if (state_ok) {
@@ -1074,7 +1094,8 @@ namespace display_helper::v2 {
           *loaded,
           devices,
           state_.exclusions(),
-          "golden-pending-check")) {
+          "golden-pending-check"
+        )) {
       return true;
     }
 
@@ -1356,8 +1377,9 @@ namespace display_helper::v2 {
 
   RecoveryValidationOperation::RecoveryValidationOperation(
     SnapshotService &snapshot_service,
-    IClock &clock)
-    : snapshot_service_(snapshot_service),
+    IClock &clock
+  ):
+      snapshot_service_(snapshot_service),
       clock_(clock) {}
 
   bool RecoveryValidationOperation::run(const Snapshot &snapshot, const CancellationToken &token) {

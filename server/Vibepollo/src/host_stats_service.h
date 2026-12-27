@@ -35,11 +35,7 @@ namespace host_stats {
       std::uint64_t _generation;
     };
 
-    service_t(provider_factory_t provider_factory,
-              enabled_provider_t enabled_provider,
-              interval_provider_t interval_provider,
-              diagnostic_t diagnostic = {},
-              consumer_grace_provider_t consumer_grace_provider = {});
+    service_t(provider_factory_t provider_factory, enabled_provider_t enabled_provider, interval_provider_t interval_provider, diagnostic_t diagnostic = {}, consumer_grace_provider_t consumer_grace_provider = {});
     ~service_t();
 
     service_t(const service_t &) = delete;

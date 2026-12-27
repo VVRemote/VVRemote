@@ -3,6 +3,7 @@
 Exercise descriptor initialization and its locking through the real factory and
 Linux routing functions, without opening GPUs, changing outputs or permissions.
 """
+
 import pathlib
 import subprocess
 import sys
@@ -31,7 +32,9 @@ initialize = function(misc, "  std::unique_ptr<deinit_t> init()")
 verify = function(misc, "  bool verify_kms()")
 policy = (root / "src/platform/linux/private_display_capture_policy.h").read_text()
 
-program = policy.replace("#pragma once", "") + r'''
+program = (
+    policy.replace("#pragma once", "")
+    + r"""
 #include <algorithm>
 #include <atomic>
 #include <cassert>
@@ -131,8 +134,15 @@ static std::vector<std::string> kms_display_names_unlocked(mem_type_e type) {
   fake::desktop_width=type==mem_type_e::cuda ? 800 : 2560;
   return {"DP-1", "Virtual-1"};
 }
-'''
-program += query + "\n" + factory + "\n" + verify + r'''
+"""
+)
+program += (
+    query
+    + "\n"
+    + factory
+    + "\n"
+    + verify
+    + r"""
 std::vector<std::string> wl_display_names() { return {}; }
 bool verify_wl() { return false; }
 std::shared_ptr<display_t> wl_display(mem_type_e, const std::string&, const video::config_t&) { return {}; }
@@ -144,8 +154,13 @@ bool drop_effective_elevated_privileges(bool) { return true; }
 void set_env(const char*, const char*) {}
 namespace gbm { void init() {} }
 namespace egl { bool ensure_loader() { return true; } }
-'''
-program += route + "\n" + initialize + r'''
+"""
+)
+program += (
+    route
+    + "\n"
+    + initialize
+    + r"""
 }
 int main() {
   using namespace platf;
@@ -236,7 +251,8 @@ int main() {
   for (auto& worker : workers) worker.join();
   std::cout << "KMS initialization, routing, fallback and concurrency checks passed\n";
 }
-'''
+"""
+)
 with tempfile.TemporaryDirectory(prefix="kmsgrab-initialization-") as work:
     work = pathlib.Path(work)
     cpp, binary = work / "fixture.cpp", work / "fixture"

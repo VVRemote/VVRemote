@@ -187,6 +187,7 @@ pub(crate) fn string_to_c_ptr(s: &str) -> *mut c_char {
 }
 
 #[unsafe(no_mangle)]
+#[allow(clippy::not_unsafe_ptr_arg_deref)]
 pub extern "C" fn vibe_free_string(ptr: *mut c_char) {
     if ptr.is_null() {
         return;

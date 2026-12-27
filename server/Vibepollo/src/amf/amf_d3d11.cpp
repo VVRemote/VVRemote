@@ -4,13 +4,13 @@
  */
 
 #include "amf_d3d11.h"
+
 #include "amf_config_policy.h"
+#include "src/config.h"
+#include "src/logging.h"
+#include "src/utility.h"
 
 #include <algorithm>
-#include <chrono>
-#include <exception>
-#include <thread>
-
 #include <AMF/components/ColorSpace.h>
 #include <AMF/components/ComponentCaps.h>
 #include <AMF/components/PreAnalysis.h>
@@ -18,10 +18,9 @@
 #include <AMF/components/VideoEncoderHEVC.h>
 #include <AMF/components/VideoEncoderVCE.h>
 #include <AMF/core/Surface.h>
-
-#include "src/config.h"
-#include "src/logging.h"
-#include "src/utility.h"
+#include <chrono>
+#include <exception>
+#include <thread>
 
 namespace amf {
 
@@ -47,7 +46,7 @@ namespace amf {
   static const wchar_t *const kSlotGenerationProperty = L"VibepolloSlotGeneration";
 
   void AMF_STD_CALL
-  amf_d3d11::input_surface_release_observer_t::OnSurfaceDataRelease(::amf::AMFSurface *surface) {
+    amf_d3d11::input_surface_release_observer_t::OnSurfaceDataRelease(::amf::AMFSurface *surface) {
     amf_int64 generation = 0;
     if (surface) {
       surface->GetProperty(kSlotGenerationProperty, &generation);
@@ -58,7 +57,7 @@ namespace amf {
   }
 
   void
-  amf_d3d11::on_input_surface_released(std::size_t slot_index, uint64_t generation) noexcept {
+    amf_d3d11::on_input_surface_released(std::size_t slot_index, uint64_t generation) noexcept {
     std::lock_guard lock(state_mutex);
     if (slot_index >= input_surface_ring.size()) {
       return;
@@ -78,15 +77,16 @@ namespace amf {
   }
 
   Microsoft::WRL::ComPtr<ID3D11Texture2D>
-  amf_d3d11::create_input_surface_texture() {
-    static const GUID AMFTextureArrayIndexGUID = { 0x28115527, 0xe7c3, 0x4b66, { 0x99, 0xd3, 0x4f, 0x2a, 0xe6, 0xb4, 0x7f, 0xaf } };
+    amf_d3d11::create_input_surface_texture() {
+    static const GUID AMFTextureArrayIndexGUID = {0x28115527, 0xe7c3, 0x4b66, {0x99, 0xd3, 0x4f, 0x2a, 0xe6, 0xb4, 0x7f, 0xaf}};
     int array_index = 0;
 
     Microsoft::WRL::ComPtr<ID3D11Texture2D> texture;
     const auto hr = device->CreateTexture2D(
       &input_surface_desc,
       nullptr,
-      texture.ReleaseAndGetAddressOf());
+      texture.ReleaseAndGetAddressOf()
+    );
     if (FAILED(hr)) {
       BOOST_LOG(error) << "AMF: failed to create direct-render input texture"
                        << ", HRESULT: 0x" << std::hex << hr;
@@ -97,7 +97,7 @@ namespace amf {
   }
 
   bool
-  amf_d3d11::ensure_input_surface_count(std::size_t count) {
+    amf_d3d11::ensure_input_surface_count(std::size_t count) {
     count = std::min(count, input_surface_ring.size());
     for (std::size_t index = 0; index < count; ++index) {
       auto &slot = input_surface_ring[index];
@@ -113,8 +113,10 @@ namespace amf {
   }
 
   bool
-  amf_d3d11::init_amf_library() {
-    if (factory) return true;
+    amf_d3d11::init_amf_library() {
+    if (factory) {
+      return true;
+    }
 
     amf_dll = LoadLibraryA(AMF_DLL_NAMEA);
     if (!amf_dll) {
@@ -169,7 +171,7 @@ namespace amf {
   }
 
   const wchar_t *
-  amf_d3d11::get_codec_id() {
+    amf_d3d11::get_codec_id() {
     switch (video_format) {
       case 0:
         return AMFVideoEncoderVCE_AVC;
@@ -183,9 +185,7 @@ namespace amf {
   }
 
   bool
-  amf_d3d11::configure_encoder(const amf_config &config,
-    const video::config_t &client_config,
-    const video::sunshine_colorspace_t &colorspace) {
+    amf_d3d11::configure_encoder(const amf_config &config, const video::config_t &client_config, const video::sunshine_colorspace_t &colorspace) {
     auto bitrate = static_cast<int64_t>(client_config.bitrate) * 1000;
     AVRational fps {client_config.framerate > 0 ? client_config.framerate : 60, 1};
     if (client_config.framerateX100 > 0) {
@@ -234,7 +234,8 @@ namespace amf {
     // untouched because the suppression only triggers at bit_depth == 10.
     const auto effective_rc_mode = lifecycle::effective_rate_control(
       config.rc_mode,
-      suppress_preanalysis_for_10bit);
+      suppress_preanalysis_for_10bit
+    );
     if (config.rc_mode && effective_rc_mode != config.rc_mode) {
       BOOST_LOG(warning) << "AMF: rate-control mode " << *config.rc_mode
                          << " requires PreAnalysis, which cannot run on a 10-bit (P010) pipeline;"
@@ -244,7 +245,8 @@ namespace amf {
     const auto preanalysis_plan = lifecycle::resolve_preanalysis(
       config.rc_mode,
       config.preanalysis,
-      suppress_preanalysis_for_10bit);
+      suppress_preanalysis_for_10bit
+    );
     // PreAnalysis needs shader-readable inputs and lookahead surface headroom,
     // not a deeper submission queue, so the user's low-latency queue choice is
     // used as-is; the surface pool expands on its own if a runtime retains more.
@@ -387,7 +389,8 @@ namespace amf {
     auto configure_reference_frames = [&](const wchar_t *property) {
       const auto requested_limit = lifecycle::effective_reference_frame_limit(
         client_config.numRefFrames,
-        config.intra_refresh_minimum_reference_frames);
+        config.intra_refresh_minimum_reference_frames
+      );
       if (!requested_limit) {
         return true;
       }
@@ -413,10 +416,7 @@ namespace amf {
       return true;
     };
 
-    auto configure_ltr = [&](const wchar_t *max_frames_property,
-                             const wchar_t *mode_property,
-                             amf_int64 reset_unused_mode,
-                             const wchar_t *max_frames_capability) {
+    auto configure_ltr = [&](const wchar_t *max_frames_property, const wchar_t *mode_property, amf_int64 reset_unused_mode, const wchar_t *max_frames_capability) {
       if (config.max_ltr_frames <= 0) {
         return;
       }
@@ -466,9 +466,10 @@ namespace amf {
       }
     };
 
-    auto configure_smart_access_video = [&](const wchar_t *sav_property,
-                                            const wchar_t *sav_support_cap) {
-      if (!config.smart_access_video) return true;
+    auto configure_smart_access_video = [&](const wchar_t *sav_property, const wchar_t *sav_support_cap) {
+      if (!config.smart_access_video) {
+        return true;
+      }
 
       const bool enabled = *config.smart_access_video;
       amf_bool sav_supported = false;
@@ -494,13 +495,21 @@ namespace amf {
 
     if (video_format == 0) {
       // H.264
-      if (config.usage && !set_verified_int64(AMF_VIDEO_ENCODER_USAGE, *config.usage, "H.264 usage preset")) return false;
-      if (config.quality_preset && !set_verified_int64(AMF_VIDEO_ENCODER_QUALITY_PRESET, *config.quality_preset, "H.264 quality preset")) return false;
+      if (config.usage && !set_verified_int64(AMF_VIDEO_ENCODER_USAGE, *config.usage, "H.264 usage preset")) {
+        return false;
+      }
+      if (config.quality_preset && !set_verified_int64(AMF_VIDEO_ENCODER_QUALITY_PRESET, *config.quality_preset, "H.264 quality preset")) {
+        return false;
+      }
       // Sunshine's FFmpeg path requests High profile for H.264. Apply it after
       // USAGE (which resets the preset parameter set) so native and legacy have
       // the same compression tools and client-visible stream contract.
-      if (!set_verified_int64(AMF_VIDEO_ENCODER_PROFILE, AMF_VIDEO_ENCODER_PROFILE_HIGH, "H.264 profile")) return false;
-      if (!configure_reference_frames(AMF_VIDEO_ENCODER_MAX_NUM_REFRAMES)) return false;
+      if (!set_verified_int64(AMF_VIDEO_ENCODER_PROFILE, AMF_VIDEO_ENCODER_PROFILE_HIGH, "H.264 profile")) {
+        return false;
+      }
+      if (!configure_reference_frames(AMF_VIDEO_ENCODER_MAX_NUM_REFRAMES)) {
+        return false;
+      }
       encoder->SetProperty(AMF_VIDEO_ENCODER_TARGET_BITRATE, bitrate);
       if (true) {
         encoder->SetProperty(AMF_VIDEO_ENCODER_PEAK_BITRATE, bitrate);
@@ -508,7 +517,9 @@ namespace amf {
       }
       encoder->SetProperty(AMF_VIDEO_ENCODER_FRAMERATE, framerate);
       if (config.enforce_hrd) {
-        if (!set_verified_bool(AMF_VIDEO_ENCODER_ENFORCE_HRD, !!(*config.enforce_hrd), "H.264 HRD enforcement")) return false;
+        if (!set_verified_bool(AMF_VIDEO_ENCODER_ENFORCE_HRD, !!(*config.enforce_hrd), "H.264 HRD enforcement")) {
+          return false;
+        }
         // Belt-and-braces with HRD: hard-cap the peak access-unit size so no single frame
         // (IDR / scene change) can overrun the stream FEC budget at high bitrate. ~4x the
         // per-frame VBV budget leaves normal IDRs intact while stopping the runaway frames
@@ -524,7 +535,8 @@ namespace amf {
         if (!set_verified_int64(
               AMF_VIDEO_ENCODER_CABAC_ENABLE,
               static_cast<amf_int64>(*config.h264_cabac ? AMF_VIDEO_ENCODER_CABAC : AMF_VIDEO_ENCODER_CALV),
-              "H.264 entropy coder")) {
+              "H.264 entropy coder"
+            )) {
           return false;
         }
       }
@@ -532,17 +544,25 @@ namespace amf {
           !set_verified_bool(
             AMF_VIDEO_ENCODER_ENABLE_VBAQ,
             adaptive_quantization_supported && config.vbaq && !!(*config.vbaq),
-            "H.264 VBAQ")) return false;
+            "H.264 VBAQ"
+          )) {
+        return false;
+      }
       encoder->SetProperty(AMF_VIDEO_ENCODER_B_PIC_PATTERN, (amf_int64) 0);
       // LOWLATENCY_MODE and INPUT_QUEUE_SIZE: only set when user opts in.
       // Matches FFmpeg amfenc behavior (FFmpeg never forces these properties).
       // Forcing them to true/1 has been observed to expose latent AMD driver
       // bugs (see AlkaidLab/foundation-sunshine#666 freeze on RDNA4 26.5.x).
-      if (config.lowlatency_mode && !set_verified_bool(AMF_VIDEO_ENCODER_LOWLATENCY_MODE, *config.lowlatency_mode, "H.264 low-latency mode")) return false;
-      if (effective_input_queue_size && !set_verified_int64(AMF_VIDEO_ENCODER_INPUT_QUEUE_SIZE, *effective_input_queue_size, "H.264 input queue size")) return false;
+      if (config.lowlatency_mode && !set_verified_bool(AMF_VIDEO_ENCODER_LOWLATENCY_MODE, *config.lowlatency_mode, "H.264 low-latency mode")) {
+        return false;
+      }
+      if (effective_input_queue_size && !set_verified_int64(AMF_VIDEO_ENCODER_INPUT_QUEUE_SIZE, *effective_input_queue_size, "H.264 input queue size")) {
+        return false;
+      }
       if (!configure_smart_access_video(
             AMF_VIDEO_ENCODER_ENABLE_SMART_ACCESS_VIDEO,
-            AMF_VIDEO_ENCODER_CAP_SUPPORT_SMART_ACCESS_VIDEO)) {
+            AMF_VIDEO_ENCODER_CAP_SUPPORT_SMART_ACCESS_VIDEO
+          )) {
         return false;
       }
       encoder->SetProperty(AMF_VIDEO_ENCODER_QUERY_TIMEOUT, (amf_int64) 1);
@@ -568,7 +588,8 @@ namespace amf {
         AMF_VIDEO_ENCODER_MAX_LTR_FRAMES,
         AMF_VIDEO_ENCODER_LTR_MODE,
         AMF_VIDEO_ENCODER_LTR_MODE_RESET_UNUSED,
-        nullptr);
+        nullptr
+      );
 
       // High motion quality boost
       if (config.high_motion_quality_boost_enable) {
@@ -588,19 +609,27 @@ namespace amf {
           !set_verified_int64(
             AMF_VIDEO_ENCODER_INTRA_REFRESH_NUM_MBS_PER_SLOT,
             *config.intra_refresh_mbs,
-            "H.264 intra-refresh macroblocks")) return false;
+            "H.264 intra-refresh macroblocks"
+          )) {
+        return false;
+      }
 
       // Slices per frame
       request_client_slices(AMF_VIDEO_ENCODER_SLICES_PER_FRAME, "H.264 slices per frame");
 
       // Statistics feedback is a per-submission surface property. It is applied to
       // sampled input surfaces in encode_frame(), never to the encoder component.
-    }
-    else if (video_format == 1) {
+    } else if (video_format == 1) {
       // HEVC
-      if (config.usage && !set_verified_int64(AMF_VIDEO_ENCODER_HEVC_USAGE, *config.usage, "HEVC usage preset")) return false;
-      if (config.quality_preset && !set_verified_int64(AMF_VIDEO_ENCODER_HEVC_QUALITY_PRESET, *config.quality_preset, "HEVC quality preset")) return false;
-      if (!configure_reference_frames(AMF_VIDEO_ENCODER_HEVC_MAX_NUM_REFRAMES)) return false;
+      if (config.usage && !set_verified_int64(AMF_VIDEO_ENCODER_HEVC_USAGE, *config.usage, "HEVC usage preset")) {
+        return false;
+      }
+      if (config.quality_preset && !set_verified_int64(AMF_VIDEO_ENCODER_HEVC_QUALITY_PRESET, *config.quality_preset, "HEVC quality preset")) {
+        return false;
+      }
+      if (!configure_reference_frames(AMF_VIDEO_ENCODER_HEVC_MAX_NUM_REFRAMES)) {
+        return false;
+      }
       encoder->SetProperty(AMF_VIDEO_ENCODER_HEVC_TARGET_BITRATE, bitrate);
       if (true) {
         encoder->SetProperty(AMF_VIDEO_ENCODER_HEVC_PEAK_BITRATE, bitrate);
@@ -608,7 +637,9 @@ namespace amf {
       }
       encoder->SetProperty(AMF_VIDEO_ENCODER_HEVC_FRAMERATE, framerate);
       if (config.enforce_hrd) {
-        if (!set_verified_bool(AMF_VIDEO_ENCODER_HEVC_ENFORCE_HRD, !!(*config.enforce_hrd), "HEVC HRD enforcement")) return false;
+        if (!set_verified_bool(AMF_VIDEO_ENCODER_HEVC_ENFORCE_HRD, !!(*config.enforce_hrd), "HEVC HRD enforcement")) {
+          return false;
+        }
         // See H.264 above: cap the peak AU size (~4x per-frame VBV) so no frame overruns FEC.
         if (*config.enforce_hrd &&
             !set_optional_max_au_size(AMF_VIDEO_ENCODER_HEVC_MAX_AU_SIZE, (vbv_buffer_size * 135) / 100, "HEVC maximum access-unit size")) {
@@ -644,22 +675,29 @@ namespace amf {
           !set_verified_bool(
             AMF_VIDEO_ENCODER_HEVC_ENABLE_VBAQ,
             adaptive_quantization_supported && config.vbaq && !!(*config.vbaq),
-            "HEVC VBAQ")) return false;
+            "HEVC VBAQ"
+          )) {
+        return false;
+      }
       // LOWLATENCY_MODE and INPUT_QUEUE_SIZE: only set when user opts in.
       // See H.264 block above for rationale (FFmpeg-aligned default behavior).
-      if (config.lowlatency_mode && !set_verified_bool(AMF_VIDEO_ENCODER_HEVC_LOWLATENCY_MODE, *config.lowlatency_mode, "HEVC low-latency mode")) return false;
-      if (effective_input_queue_size && !set_verified_int64(AMF_VIDEO_ENCODER_HEVC_INPUT_QUEUE_SIZE, *effective_input_queue_size, "HEVC input queue size")) return false;
+      if (config.lowlatency_mode && !set_verified_bool(AMF_VIDEO_ENCODER_HEVC_LOWLATENCY_MODE, *config.lowlatency_mode, "HEVC low-latency mode")) {
+        return false;
+      }
+      if (effective_input_queue_size && !set_verified_int64(AMF_VIDEO_ENCODER_HEVC_INPUT_QUEUE_SIZE, *effective_input_queue_size, "HEVC input queue size")) {
+        return false;
+      }
       if (!configure_smart_access_video(
             AMF_VIDEO_ENCODER_HEVC_ENABLE_SMART_ACCESS_VIDEO,
-            AMF_VIDEO_ENCODER_HEVC_CAP_SUPPORT_SMART_ACCESS_VIDEO)) {
+            AMF_VIDEO_ENCODER_HEVC_CAP_SUPPORT_SMART_ACCESS_VIDEO
+          )) {
         return false;
       }
       encoder->SetProperty(AMF_VIDEO_ENCODER_HEVC_QUERY_TIMEOUT, (amf_int64) 1);
 
       if (colorspace.bit_depth == 10) {
         encoder->SetProperty(AMF_VIDEO_ENCODER_HEVC_PROFILE, (amf_int64) AMF_VIDEO_ENCODER_HEVC_PROFILE_MAIN_10);
-      }
-      else {
+      } else {
         encoder->SetProperty(AMF_VIDEO_ENCODER_HEVC_PROFILE, (amf_int64) AMF_VIDEO_ENCODER_HEVC_PROFILE_MAIN);
       }
 
@@ -669,7 +707,8 @@ namespace amf {
         AMF_VIDEO_ENCODER_HEVC_MAX_LTR_FRAMES,
         AMF_VIDEO_ENCODER_HEVC_LTR_MODE,
         AMF_VIDEO_ENCODER_HEVC_LTR_MODE_RESET_UNUSED,
-        nullptr);
+        nullptr
+      );
 
       // High motion quality boost
       if (config.high_motion_quality_boost_enable) {
@@ -689,18 +728,26 @@ namespace amf {
           !set_verified_int64(
             AMF_VIDEO_ENCODER_HEVC_INTRA_REFRESH_NUM_CTBS_PER_SLOT,
             *config.intra_refresh_mbs,
-            "HEVC intra-refresh CTBs")) return false;
+            "HEVC intra-refresh CTBs"
+          )) {
+        return false;
+      }
 
       // Slices per frame
       request_client_slices(AMF_VIDEO_ENCODER_HEVC_SLICES_PER_FRAME, "HEVC slices per frame");
 
       // Statistics feedback is applied per input surface in encode_frame().
-    }
-    else {
+    } else {
       // AV1
-      if (config.usage && !set_verified_int64(AMF_VIDEO_ENCODER_AV1_USAGE, *config.usage, "AV1 usage preset")) return false;
-      if (config.quality_preset && !set_verified_int64(AMF_VIDEO_ENCODER_AV1_QUALITY_PRESET, *config.quality_preset, "AV1 quality preset")) return false;
-      if (!configure_reference_frames(AMF_VIDEO_ENCODER_AV1_MAX_NUM_REFRAMES)) return false;
+      if (config.usage && !set_verified_int64(AMF_VIDEO_ENCODER_AV1_USAGE, *config.usage, "AV1 usage preset")) {
+        return false;
+      }
+      if (config.quality_preset && !set_verified_int64(AMF_VIDEO_ENCODER_AV1_QUALITY_PRESET, *config.quality_preset, "AV1 quality preset")) {
+        return false;
+      }
+      if (!configure_reference_frames(AMF_VIDEO_ENCODER_AV1_MAX_NUM_REFRAMES)) {
+        return false;
+      }
       encoder->SetProperty(AMF_VIDEO_ENCODER_AV1_TARGET_BITRATE, bitrate);
       if (true) {
         encoder->SetProperty(AMF_VIDEO_ENCODER_AV1_PEAK_BITRATE, bitrate);
@@ -708,13 +755,16 @@ namespace amf {
       }
       encoder->SetProperty(AMF_VIDEO_ENCODER_AV1_FRAMERATE, framerate);
       if (config.enforce_hrd) {
-        if (!set_verified_bool(AMF_VIDEO_ENCODER_AV1_ENFORCE_HRD, !!(*config.enforce_hrd), "AV1 HRD enforcement")) return false;
+        if (!set_verified_bool(AMF_VIDEO_ENCODER_AV1_ENFORCE_HRD, !!(*config.enforce_hrd), "AV1 HRD enforcement")) {
+          return false;
+        }
         // See H.264 above: cap the peak compressed frame size (~4x per-frame VBV) to fit FEC.
         if (*config.enforce_hrd &&
             !set_optional_max_au_size(
               AMF_VIDEO_ENCODER_AV1_MAX_COMPRESSED_FRAME_SIZE,
               (vbv_buffer_size * 135) / 100,
-              "AV1 maximum compressed-frame size")) {
+              "AV1 maximum compressed-frame size"
+            )) {
           return false;
         }
       }
@@ -724,10 +774,13 @@ namespace amf {
       // Matches FFmpeg amfenc behavior (never auto-forces LOWEST_LATENCY).
       // See AlkaidLab/foundation-sunshine#666 for the RDNA4 freeze that
       // motivated stopping aggressive defaults.
-      if (effective_input_queue_size && !set_verified_int64(AMF_VIDEO_ENCODER_AV1_INPUT_QUEUE_SIZE, *effective_input_queue_size, "AV1 input queue size")) return false;
+      if (effective_input_queue_size && !set_verified_int64(AMF_VIDEO_ENCODER_AV1_INPUT_QUEUE_SIZE, *effective_input_queue_size, "AV1 input queue size")) {
+        return false;
+      }
       if (!configure_smart_access_video(
             AMF_VIDEO_ENCODER_AV1_ENABLE_SMART_ACCESS_VIDEO,
-            AMF_VIDEO_ENCODER_AV1_CAP_SUPPORT_SMART_ACCESS_VIDEO)) {
+            AMF_VIDEO_ENCODER_AV1_CAP_SUPPORT_SMART_ACCESS_VIDEO
+          )) {
         return false;
       }
       encoder->SetProperty(AMF_VIDEO_ENCODER_AV1_QUERY_TIMEOUT, (amf_int64) 1);
@@ -735,7 +788,10 @@ namespace amf {
         if (!set_verified_int64(
               AMF_VIDEO_ENCODER_AV1_ENCODING_LATENCY_MODE,
               *config.av1_encoding_latency_mode,
-              "AV1 encoding latency mode")) return false;
+              "AV1 encoding latency mode"
+            )) {
+          return false;
+        }
       }
 
       // AV1 Screen Content Tools
@@ -743,11 +799,18 @@ namespace amf {
           !set_verified_bool(
             AMF_VIDEO_ENCODER_AV1_SCREEN_CONTENT_TOOLS,
             *config.av1_screen_content_tools,
-            "AV1 screen-content tools")) return false;
+            "AV1 screen-content tools"
+          )) {
+        return false;
+      }
       if (config.av1_palette_mode &&
-          !set_verified_bool(AMF_VIDEO_ENCODER_AV1_PALETTE_MODE, *config.av1_palette_mode, "AV1 palette mode")) return false;
+          !set_verified_bool(AMF_VIDEO_ENCODER_AV1_PALETTE_MODE, *config.av1_palette_mode, "AV1 palette mode")) {
+        return false;
+      }
       if (config.av1_force_integer_mv &&
-          !set_verified_bool(AMF_VIDEO_ENCODER_AV1_FORCE_INTEGER_MV, *config.av1_force_integer_mv, "AV1 integer motion vectors")) return false;
+          !set_verified_bool(AMF_VIDEO_ENCODER_AV1_FORCE_INTEGER_MV, *config.av1_force_integer_mv, "AV1 integer motion vectors")) {
+        return false;
+      }
 
       // AV1 high motion quality boost
       if (config.high_motion_quality_boost_enable) {
@@ -769,14 +832,22 @@ namespace amf {
         if (!set_verified_int64(
               AMF_VIDEO_ENCODER_AV1_AQ_MODE,
               AMF_VIDEO_ENCODER_AV1_AQ_MODE_NONE,
-              "AV1 adaptive quantization")) return false;
+              "AV1 adaptive quantization"
+            )) {
+          return false;
+        }
       } else if (config.vbaq) {
         if (!set_verified_int64(
               AMF_VIDEO_ENCODER_AV1_AQ_MODE,
               static_cast<amf_int64>(*config.vbaq ? AMF_VIDEO_ENCODER_AV1_AQ_MODE_CAQ : AMF_VIDEO_ENCODER_AV1_AQ_MODE_NONE),
-              "AV1 adaptive quantization")) return false;
+              "AV1 adaptive quantization"
+            )) {
+          return false;
+        }
       } else if (config.pa_paq_mode) {
-        if (!set_verified_int64(AMF_VIDEO_ENCODER_AV1_AQ_MODE, *config.pa_paq_mode, "AV1 PAQ mode")) return false;
+        if (!set_verified_int64(AMF_VIDEO_ENCODER_AV1_AQ_MODE, *config.pa_paq_mode, "AV1 PAQ mode")) {
+          return false;
+        }
       }
 
       // LTR for RFI - see H.264 block above for detailed trade-off rationale.
@@ -785,19 +856,26 @@ namespace amf {
         AMF_VIDEO_ENCODER_AV1_MAX_LTR_FRAMES,
         AMF_VIDEO_ENCODER_AV1_LTR_MODE,
         AMF_VIDEO_ENCODER_AV1_LTR_MODE_RESET_UNUSED,
-        AMF_VIDEO_ENCODER_AV1_CAP_MAX_NUM_LTR_FRAMES);
+        AMF_VIDEO_ENCODER_AV1_CAP_MAX_NUM_LTR_FRAMES
+      );
 
       // Intra refresh
       if (config.av1_intra_refresh_mode) {
         if (!set_verified_int64(
               AMF_VIDEO_ENCODER_AV1_INTRA_REFRESH_MODE,
               *config.av1_intra_refresh_mode,
-              "AV1 intra-refresh mode")) return false;
+              "AV1 intra-refresh mode"
+            )) {
+          return false;
+        }
         if (config.av1_intra_refresh_stripes &&
             !set_verified_int64(
               AMF_VIDEO_ENCODER_AV1_INTRAREFRESH_STRIPES,
               *config.av1_intra_refresh_stripes,
-              "AV1 intra-refresh stripes")) return false;
+              "AV1 intra-refresh stripes"
+            )) {
+          return false;
+        }
       }
 
       const auto tiles = config_policy::av1_tiles_request(config.av1_tiles, client_config.slicesPerFrame);
@@ -869,8 +947,8 @@ namespace amf {
     // Keep native packet/PTS semantics identical and do not let ULL usage presets
     // silently discard a frame when the bitrate controller is under pressure.
     const wchar_t *skip_frame_property = video_format == 0 ? AMF_VIDEO_ENCODER_RATE_CONTROL_SKIP_FRAME_ENABLE :
-                                           video_format == 1 ? AMF_VIDEO_ENCODER_HEVC_RATE_CONTROL_SKIP_FRAME_ENABLE :
-                                                               AMF_VIDEO_ENCODER_AV1_RATE_CONTROL_SKIP_FRAME;
+                                         video_format == 1 ? AMF_VIDEO_ENCODER_HEVC_RATE_CONTROL_SKIP_FRAME_ENABLE :
+                                                             AMF_VIDEO_ENCODER_AV1_RATE_CONTROL_SKIP_FRAME;
     const auto skip_frame_result = set_optional_property(
       skip_frame_property,
       static_cast<amf_bool>(false),
@@ -886,12 +964,13 @@ namespace amf {
     // QVBR makes the quality level meaningless and some runtimes reject it.
     if (config.qvbr_quality_level && configured_rate_control_mode && *configured_rate_control_mode == 4) {
       const wchar_t *qvbr_quality_property = video_format == 0 ? AMF_VIDEO_ENCODER_QVBR_QUALITY_LEVEL :
-                                               video_format == 1 ? AMF_VIDEO_ENCODER_HEVC_QVBR_QUALITY_LEVEL :
-                                                                   AMF_VIDEO_ENCODER_AV1_QVBR_QUALITY_LEVEL;
+                                             video_format == 1 ? AMF_VIDEO_ENCODER_HEVC_QVBR_QUALITY_LEVEL :
+                                                                 AMF_VIDEO_ENCODER_AV1_QVBR_QUALITY_LEVEL;
       if (!set_verified_int64(
             qvbr_quality_property,
             static_cast<amf_int64>(*config.qvbr_quality_level),
-            "QVBR quality level")) {
+            "QVBR quality level"
+          )) {
         return false;
       }
     }
@@ -899,11 +978,9 @@ namespace amf {
     // Color space properties
     if (video_format == 0) {
       encoder->SetProperty(AMF_VIDEO_ENCODER_FULL_RANGE_COLOR, colorspace.full_range);
-    }
-    else if (video_format == 1) {
-      encoder->SetProperty(AMF_VIDEO_ENCODER_HEVC_NOMINAL_RANGE, (amf_int64)(colorspace.full_range ? AMF_VIDEO_ENCODER_HEVC_NOMINAL_RANGE_FULL : AMF_VIDEO_ENCODER_HEVC_NOMINAL_RANGE_STUDIO));
-    }
-    else {
+    } else if (video_format == 1) {
+      encoder->SetProperty(AMF_VIDEO_ENCODER_HEVC_NOMINAL_RANGE, (amf_int64) (colorspace.full_range ? AMF_VIDEO_ENCODER_HEVC_NOMINAL_RANGE_FULL : AMF_VIDEO_ENCODER_HEVC_NOMINAL_RANGE_STUDIO));
+    } else {
       // AV1: amf_bool type
       encoder->SetProperty(AMF_VIDEO_ENCODER_AV1_OUTPUT_FULL_RANGE_COLOR, colorspace.full_range);
     }
@@ -943,21 +1020,19 @@ namespace amf {
         break;
     }
 
-    auto amf_bit_depth = (amf_int64)((colorspace.bit_depth == 10) ? AMF_COLOR_BIT_DEPTH_10 : AMF_COLOR_BIT_DEPTH_8);
+    auto amf_bit_depth = (amf_int64) ((colorspace.bit_depth == 10) ? AMF_COLOR_BIT_DEPTH_10 : AMF_COLOR_BIT_DEPTH_8);
 
     if (video_format == 0) {
       encoder->SetProperty(AMF_VIDEO_ENCODER_COLOR_BIT_DEPTH, amf_bit_depth);
       encoder->SetProperty(AMF_VIDEO_ENCODER_OUTPUT_COLOR_PROFILE, amf_color_profile);
       encoder->SetProperty(AMF_VIDEO_ENCODER_OUTPUT_TRANSFER_CHARACTERISTIC, amf_transfer);
       encoder->SetProperty(AMF_VIDEO_ENCODER_OUTPUT_COLOR_PRIMARIES, amf_primaries);
-    }
-    else if (video_format == 1) {
+    } else if (video_format == 1) {
       encoder->SetProperty(AMF_VIDEO_ENCODER_HEVC_COLOR_BIT_DEPTH, amf_bit_depth);
       encoder->SetProperty(AMF_VIDEO_ENCODER_HEVC_OUTPUT_COLOR_PROFILE, amf_color_profile);
       encoder->SetProperty(AMF_VIDEO_ENCODER_HEVC_OUTPUT_TRANSFER_CHARACTERISTIC, amf_transfer);
       encoder->SetProperty(AMF_VIDEO_ENCODER_HEVC_OUTPUT_COLOR_PRIMARIES, amf_primaries);
-    }
-    else {
+    } else {
       encoder->SetProperty(AMF_VIDEO_ENCODER_AV1_COLOR_BIT_DEPTH, amf_bit_depth);
       encoder->SetProperty(AMF_VIDEO_ENCODER_AV1_OUTPUT_COLOR_PROFILE, amf_color_profile);
       encoder->SetProperty(AMF_VIDEO_ENCODER_AV1_OUTPUT_TRANSFER_CHARACTERISTIC, amf_transfer);
@@ -971,25 +1046,42 @@ namespace amf {
 
     // Pre-Analysis sub-system properties (set on encoder when PA is enabled)
     if (preanalysis_plan.enabled) {
-      if (config.pa_paq_mode && !set_verified_int64(AMF_PA_PAQ_MODE, *config.pa_paq_mode, "PAQ mode")) return false;
-      if (config.pa_taq_mode && !set_verified_int64(AMF_PA_TAQ_MODE, *config.pa_taq_mode, "TAQ mode")) return false;
-      if (config.pa_caq_strength && !set_verified_int64(AMF_PA_CAQ_STRENGTH, *config.pa_caq_strength, "CAQ strength")) return false;
+      if (config.pa_paq_mode && !set_verified_int64(AMF_PA_PAQ_MODE, *config.pa_paq_mode, "PAQ mode")) {
+        return false;
+      }
+      if (config.pa_taq_mode && !set_verified_int64(AMF_PA_TAQ_MODE, *config.pa_taq_mode, "TAQ mode")) {
+        return false;
+      }
+      if (config.pa_caq_strength && !set_verified_int64(AMF_PA_CAQ_STRENGTH, *config.pa_caq_strength, "CAQ strength")) {
+        return false;
+      }
       if (config.pa_scene_change_sensitivity &&
           !set_verified_int64(
             AMF_PA_SCENE_CHANGE_DETECTION_SENSITIVITY,
             *config.pa_scene_change_sensitivity,
-            "PA scene-change sensitivity")) return false;
+            "PA scene-change sensitivity"
+          )) {
+        return false;
+      }
       if (config.pa_high_motion_quality_boost &&
           !set_verified_int64(
             AMF_PA_HIGH_MOTION_QUALITY_BOOST_MODE,
             *config.pa_high_motion_quality_boost,
-            "PA high-motion quality boost")) return false;
+            "PA high-motion quality boost"
+          )) {
+        return false;
+      }
       if (config.pa_initial_qp_after_scene_change &&
           !set_verified_int64(
             AMF_PA_INITIAL_QP_AFTER_SCENE_CHANGE,
             *config.pa_initial_qp_after_scene_change,
-            "PA initial scene-change QP")) return false;
-      if (config.pa_activity_type && !set_verified_int64(AMF_PA_ACTIVITY_TYPE, *config.pa_activity_type, "PA activity type")) return false;
+            "PA initial scene-change QP"
+          )) {
+        return false;
+      }
+      if (config.pa_activity_type && !set_verified_int64(AMF_PA_ACTIVITY_TYPE, *config.pa_activity_type, "PA activity type")) {
+        return false;
+      }
     }
 
     // Preserve the finite GOP used by the Xbox HEVC workaround. Select the
@@ -998,7 +1090,8 @@ namespace amf {
       client_config.enableIntraRefresh == 1,
       video_format,
       client_config.width,
-      client_config.height);
+      client_config.height
+    );
     if (gdr_ctbs) {
       if (!set_verified_int64(AMF_VIDEO_ENCODER_HEVC_GOP_SIZE, lifecycle::hevc_gdr_gop_frames, "HEVC GDR GOP size") ||
           !set_verified_int64(AMF_VIDEO_ENCODER_HEVC_INTRA_REFRESH_NUM_CTBS_PER_SLOT, *gdr_ctbs, "HEVC GDR CTBs per slot")) {
@@ -1051,17 +1144,16 @@ namespace amf {
   }
 
   bool
-  amf_d3d11::create_encoder(const amf_config &config,
-    const video::config_t &client_config,
-    const video::sunshine_colorspace_t &colorspace,
-    platf::pix_fmt_e buffer_format) {
+    amf_d3d11::create_encoder(const amf_config &config, const video::config_t &client_config, const video::sunshine_colorspace_t &colorspace, platf::pix_fmt_e buffer_format) {
     // Determine video format from client config
     video_format = client_config.videoFormat;
     current_config = client_config;
 
     initialization_failure = lifecycle::initialization_failure_e::encoder_create;
     // Initialize AMF library
-    if (!init_amf_library()) return false;
+    if (!init_amf_library()) {
+      return false;
+    }
     // Context/D3D setup is distinct from the codec component boundary.
     initialization_failure = lifecycle::initialization_failure_e::device_or_capture;
 
@@ -1093,7 +1185,6 @@ namespace amf {
     const bool allow_h264_usage_fallback =
       video_format == 0 && (!config.usage || *config.usage != kUsageLowLatency);
     const int max_attempts = allow_h264_usage_fallback ? 2 : 1;
- 
 
     amf_config attempt_config = config;
     auto amf_format = get_amf_format(buffer_format, colorspace.bit_depth);
@@ -1109,10 +1200,12 @@ namespace amf {
       res = factory->CreateComponent(context, get_codec_id(), &encoder);
       if (res != AMF_OK || !encoder) {
         initialization_failure = device->GetDeviceRemovedReason() != S_OK ? lifecycle::initialization_failure_e::device_or_capture :
-                                 res == AMF_NOT_SUPPORTED ? lifecycle::initialization_failure_e::unsupported_format :
-                                                            lifecycle::initialization_failure_e::encoder_create;
+                                 res == AMF_NOT_SUPPORTED                 ? lifecycle::initialization_failure_e::unsupported_format :
+                                                                            lifecycle::initialization_failure_e::encoder_create;
         BOOST_LOG(error) << "AMF: CreateComponent failed for codec " << video_format << ", error: " << res;
-        if (attempt + 1 < max_attempts) continue;
+        if (attempt + 1 < max_attempts) {
+          continue;
+        }
         return false;
       }
 
@@ -1121,7 +1214,9 @@ namespace amf {
         initialization_failure = lifecycle::initialization_failure_e::unsupported_format;
         encoder->Terminate();
         encoder = nullptr;
-        if (attempt + 1 < max_attempts) continue;
+        if (attempt + 1 < max_attempts) {
+          continue;
+        }
         return false;
       }
 
@@ -1134,12 +1229,14 @@ namespace amf {
       if (res != AMF_OK) {
         initialization_failure = device->GetDeviceRemovedReason() != S_OK ? lifecycle::initialization_failure_e::device_or_capture :
                                  (res == AMF_NOT_SUPPORTED || res == AMF_INVALID_ARG) ?
-                                   lifecycle::initialization_failure_e::unsupported_format :
-                                   lifecycle::initialization_failure_e::encoder_init;
+                                                                            lifecycle::initialization_failure_e::unsupported_format :
+                                                                            lifecycle::initialization_failure_e::encoder_init;
         BOOST_LOG(error) << "AMF: encoder Init failed with the requested encode settings, error: " << res;
         encoder->Terminate();
         encoder = nullptr;
-        if (attempt + 1 < max_attempts) continue;
+        if (attempt + 1 < max_attempts) {
+          continue;
+        }
         return false;
       }
 
@@ -1238,10 +1335,11 @@ namespace amf {
     // intra-refresh raise is ours, not a driver change (see effective_reference_frame_limit).
     if (const auto effective_reference_frames = lifecycle::effective_reference_frame_limit(
           client_config.numRefFrames,
-          config.intra_refresh_minimum_reference_frames)) {
+          config.intra_refresh_minimum_reference_frames
+        )) {
       const wchar_t *reference_frames_property = video_format == 0 ? AMF_VIDEO_ENCODER_MAX_NUM_REFRAMES :
-                                                   video_format == 1 ? AMF_VIDEO_ENCODER_HEVC_MAX_NUM_REFRAMES :
-                                                                       AMF_VIDEO_ENCODER_AV1_MAX_NUM_REFRAMES;
+                                                 video_format == 1 ? AMF_VIDEO_ENCODER_HEVC_MAX_NUM_REFRAMES :
+                                                                     AMF_VIDEO_ENCODER_AV1_MAX_NUM_REFRAMES;
       const auto requested_reference_frames = static_cast<amf_int64>(*effective_reference_frames);
       amf_int64 applied_reference_frames = 0;
       const auto reference_frames_result = encoder->GetProperty(reference_frames_property, &applied_reference_frames);
@@ -1267,7 +1365,7 @@ namespace amf {
         }
       } else {
         const wchar_t *vbaq_property = video_format == 0 ? AMF_VIDEO_ENCODER_ENABLE_VBAQ :
-                                                          AMF_VIDEO_ENCODER_HEVC_ENABLE_VBAQ;
+                                                           AMF_VIDEO_ENCODER_HEVC_ENABLE_VBAQ;
         amf_bool applied_vbaq = true;
         const auto vbaq_result = encoder->GetProperty(vbaq_property, &applied_vbaq);
         if (vbaq_result != AMF_OK || static_cast<bool>(applied_vbaq)) {
@@ -1281,8 +1379,8 @@ namespace amf {
 
     if (skip_frame_control_verified) {
       const wchar_t *skip_frame_property = video_format == 0 ? AMF_VIDEO_ENCODER_RATE_CONTROL_SKIP_FRAME_ENABLE :
-                                             video_format == 1 ? AMF_VIDEO_ENCODER_HEVC_RATE_CONTROL_SKIP_FRAME_ENABLE :
-                                                                 AMF_VIDEO_ENCODER_AV1_RATE_CONTROL_SKIP_FRAME;
+                                           video_format == 1 ? AMF_VIDEO_ENCODER_HEVC_RATE_CONTROL_SKIP_FRAME_ENABLE :
+                                                               AMF_VIDEO_ENCODER_AV1_RATE_CONTROL_SKIP_FRAME;
       amf_bool applied_skip_frame = true;
       const auto skip_frame_result = encoder->GetProperty(skip_frame_property, &applied_skip_frame);
       if (skip_frame_result != AMF_OK || static_cast<bool>(applied_skip_frame)) {
@@ -1297,8 +1395,8 @@ namespace amf {
     // and therefore only verifiable, when QVBR survived the 10-bit demotion.
     if (config.qvbr_quality_level && configured_rate_control_mode && *configured_rate_control_mode == 4) {
       const wchar_t *qvbr_quality_property = video_format == 0 ? AMF_VIDEO_ENCODER_QVBR_QUALITY_LEVEL :
-                                               video_format == 1 ? AMF_VIDEO_ENCODER_HEVC_QVBR_QUALITY_LEVEL :
-                                                                   AMF_VIDEO_ENCODER_AV1_QVBR_QUALITY_LEVEL;
+                                             video_format == 1 ? AMF_VIDEO_ENCODER_HEVC_QVBR_QUALITY_LEVEL :
+                                                                 AMF_VIDEO_ENCODER_AV1_QVBR_QUALITY_LEVEL;
       amf_int64 applied_qvbr_quality = 0;
       const auto qvbr_result = encoder->GetProperty(qvbr_quality_property, &applied_qvbr_quality);
       if (qvbr_result != AMF_OK || applied_qvbr_quality != *config.qvbr_quality_level) {
@@ -1315,8 +1413,8 @@ namespace amf {
     // applied value to size the lazy direct-render pool accurately.
     {
       const wchar_t *input_queue_property = video_format == 0 ? AMF_VIDEO_ENCODER_INPUT_QUEUE_SIZE :
-                                              video_format == 1 ? AMF_VIDEO_ENCODER_HEVC_INPUT_QUEUE_SIZE :
-                                                                  AMF_VIDEO_ENCODER_AV1_INPUT_QUEUE_SIZE;
+                                            video_format == 1 ? AMF_VIDEO_ENCODER_HEVC_INPUT_QUEUE_SIZE :
+                                                                AMF_VIDEO_ENCODER_AV1_INPUT_QUEUE_SIZE;
       amf_int64 applied_input_queue_size = 0;
       const auto queue_result = encoder->GetProperty(input_queue_property, &applied_input_queue_size);
       const bool valid_queue_size = queue_result == AMF_OK &&
@@ -1363,7 +1461,8 @@ namespace amf {
       amf_int64 applied_latency_mode = -1;
       const auto latency_result = encoder->GetProperty(
         AMF_VIDEO_ENCODER_AV1_ENCODING_LATENCY_MODE,
-        &applied_latency_mode);
+        &applied_latency_mode
+      );
       BOOST_LOG(debug) << "AMF: applied AV1 encoding latency mode=" << applied_latency_mode
                        << " (result=" << latency_result << ')';
     }
@@ -1409,8 +1508,6 @@ namespace amf {
     prepared_input_surface_slot.reset();
     last_rendered_input_surface_slot.reset();
 
-
-
     // Clamp effective LTR slots to what the encoder actually reserves.
     // When max_ltr_frames == 0 (default), the entire LTR/RFI subsystem becomes
     // a no-op: the IDR baseline marking, slot rotation, and invalidate handling
@@ -1419,8 +1516,12 @@ namespace amf {
     effective_ltr_slots = (max_ltr_frames > 0) ? std::min(max_ltr_frames, MAX_LTR_SLOTS) : 0;
 
     // Reset LTR state
-    for (auto &valid : ltr_slots_valid) valid = false;
-    for (auto &fi : ltr_slot_frame_index) fi = 0;
+    for (auto &valid : ltr_slots_valid) {
+      valid = false;
+    }
+    for (auto &fi : ltr_slot_frame_index) {
+      fi = 0;
+    }
     current_ltr_slot = 0;
     rfi_pending = false;
     input_surfaces_in_flight = 0;
@@ -1453,7 +1554,8 @@ namespace amf {
 
     auto codec_name = (video_format == 0) ? "H.264" :
                       (video_format == 1) ? "HEVC" :
-                      (video_format == 2) ? "AV1" : "Unknown";
+                      (video_format == 2) ? "AV1" :
+                                            "Unknown";
     BOOST_LOG(info) << "AMF: standalone " << codec_name << " encoder created ("
                     << client_config.width << "x" << client_config.height << " @ "
                     << client_config.framerate << "fps, LTR=" << max_ltr_frames
@@ -1467,7 +1569,7 @@ namespace amf {
   }
 
   void
-  amf_d3d11::destroy_encoder() {
+    amf_d3d11::destroy_encoder() {
     if (output_thread.joinable()) {
       // Synchronize the stop request with the pump's predicate check. Requesting
       // stop and notifying without this mutex permits the pump to check false,
@@ -1534,7 +1636,7 @@ namespace amf {
   }
 
   amf_encoded_frame
-  amf_d3d11::extract_encoded_frame(const ::amf::AMFDataPtr &output_data) {
+    amf_d3d11::extract_encoded_frame(const ::amf::AMFDataPtr &output_data) {
     amf_encoded_frame result;
     if (!output_data) {
       return result;
@@ -1567,13 +1669,11 @@ namespace amf {
       if (output_data->GetProperty(AMF_VIDEO_ENCODER_OUTPUT_DATA_TYPE, &output_type) == AMF_OK) {
         result.idr = (output_type == AMF_VIDEO_ENCODER_OUTPUT_DATA_TYPE_IDR);
       }
-    }
-    else if (video_format == 1) {
+    } else if (video_format == 1) {
       if (output_data->GetProperty(AMF_VIDEO_ENCODER_HEVC_OUTPUT_DATA_TYPE, &output_type) == AMF_OK) {
         result.idr = (output_type == AMF_VIDEO_ENCODER_HEVC_OUTPUT_DATA_TYPE_IDR);
       }
-    }
-    else {
+    } else {
       if (output_data->GetProperty(AMF_VIDEO_ENCODER_AV1_OUTPUT_FRAME_TYPE, &output_type) == AMF_OK) {
         result.idr = (output_type == AMF_VIDEO_ENCODER_AV1_OUTPUT_FRAME_TYPE_KEY);
       }
@@ -1611,7 +1711,7 @@ namespace amf {
   }
 
   amf_d3d11::output_query_outcome_t
-  amf_d3d11::query_output_once_locked() {
+    amf_d3d11::query_output_once_locked() {
     output_query_outcome_t outcome;
     uint64_t queried_through_input = 0;
     {
@@ -1660,7 +1760,8 @@ namespace amf {
             low_latency_pipeline_depth,
             accepted_input_count,
             completed_output_count,
-            preanalysis_enabled ? preanalysis_lookahead_depth : 0);
+            preanalysis_enabled ? preanalysis_lookahead_depth : 0
+          );
           last_completed_frame_index = std::max(last_completed_frame_index, encoded_frame.frame_index);
           last_output_progress = std::chrono::steady_clock::now();
           consecutive_query_failures = 0;
@@ -1709,7 +1810,8 @@ namespace amf {
               queried_through_input,
               accepted_input_count,
               drain_requested,
-              active_output_poll_waiters)) {
+              active_output_poll_waiters
+            )) {
           // No bounded waiter remains for this accepted generation. Sleep until
           // a new input explicitly re-arms polling; do not clear a re-arm from a
           // SubmitInput that raced this query.
@@ -1742,7 +1844,7 @@ namespace amf {
   }
 
   amf_d3d11::output_query_outcome_t
-  amf_d3d11::query_output_once() {
+    amf_d3d11::query_output_once() {
     std::lock_guard query_lock(output_query_mutex);
     {
       std::lock_guard lock(state_mutex);
@@ -1760,9 +1862,10 @@ namespace amf {
   }
 
   std::optional<amf_d3d11::output_query_outcome_t>
-  amf_d3d11::try_query_output_until(
-    uint64_t required_frame_index,
-    std::chrono::steady_clock::time_point deadline) noexcept {
+    amf_d3d11::try_query_output_until(
+      uint64_t required_frame_index,
+      std::chrono::steady_clock::time_point deadline
+    ) noexcept {
     try {
       std::unique_lock query_lock(output_query_mutex, std::try_to_lock);
       if (!query_lock.owns_lock()) {
@@ -1815,7 +1918,7 @@ namespace amf {
   }
 
   void
-  amf_d3d11::output_pump(std::stop_token stop_token) noexcept {
+    amf_d3d11::output_pump(std::stop_token stop_token) noexcept {
     // Match Sunshine's encode thread. This is the highest priority in the normal
     // process class, not realtime, and avoids paying a lower-priority wakeup on
     // every completed frame.
@@ -1856,7 +1959,8 @@ namespace amf {
             } else if (lifecycle::output_poll_requires_fixed_backoff(
                          outcome.latency_waiter_active ? 1 : 0,
                          outcome.result == AMF_NEED_MORE_INPUT,
-                         query_timeout_supported)) {
+                         query_timeout_supported
+                       )) {
               std::unique_lock lock(state_mutex);
               state_cv.wait_for(lock, std::chrono::milliseconds(1), [&]() {
                 return stop_token.stop_requested() || output_fatal || drain_requested;
@@ -1887,7 +1991,7 @@ namespace amf {
   }
 
   amf_encode_result
-  amf_d3d11::encode_frame(uint64_t frame_index, bool force_idr) {
+    amf_d3d11::encode_frame(uint64_t frame_index, bool force_idr) {
     amf_encode_result result;
     auto &results = result.frames;
     const int effective_lookahead_depth = preanalysis_enabled ? preanalysis_lookahead_depth : 0;
@@ -1901,7 +2005,10 @@ namespace amf {
     };
     auto release_prepared_input_locked = [&]() {
       lifecycle::release_unsubmitted_capture(
-        input_surface_ring, prepared_input_surface_slot, last_rendered_input_surface_slot);
+        input_surface_ring,
+        prepared_input_surface_slot,
+        last_rendered_input_surface_slot
+      );
       state_cv.notify_all();
     };
 
@@ -1936,7 +2043,8 @@ namespace amf {
           completed_output_count,
           effective_lookahead_depth,
           cold_start_submission_limit,
-          low_latency_pipeline_depth);
+          low_latency_pipeline_depth
+        );
       };
       if (!low_latency_capacity_available()) {
         // If a ready packet was found, return it immediately instead of holding
@@ -2004,7 +2112,8 @@ namespace amf {
             input_surface_ring,
             source_slot,
             next_input_surface_slot,
-            active_input_surface_count);
+            active_input_surface_count
+          );
         };
         auto repeat_slot = find_repeat_slot();
         if (!repeat_slot && !output_fatal && active_input_surface_count < input_surface_ring.size()) {
@@ -2031,7 +2140,8 @@ namespace amf {
         if (!repeat_slot) {
           const auto repeat_deadline = std::min(
             encode_deadline,
-            std::chrono::steady_clock::now() + lifecycle::driver_wait_budget(current_config.framerate));
+            std::chrono::steady_clock::now() + lifecycle::driver_wait_budget(current_config.framerate)
+          );
           state_cv.wait_until(lock, repeat_deadline, [&]() {
             return output_fatal || !completed_outputs.empty() || find_repeat_slot().has_value();
           });
@@ -2087,7 +2197,8 @@ namespace amf {
       }
       immediate_context->CopyResource(
         input_slot.texture.Get(),
-        input_surface_ring[*duplicate_source_slot].texture.Get());
+        input_surface_ring[*duplicate_source_slot].texture.Get()
+      );
     }
     if (const auto removed_reason = device->GetDeviceRemovedReason(); removed_reason != S_OK) {
       BOOST_LOG(error) << "AMF: D3D11 device lost before native input submission, reason: 0x"
@@ -2103,7 +2214,8 @@ namespace amf {
     auto res = context->CreateSurfaceFromDX11Native(
       input_slot.texture.Get(),
       &surface,
-      &input_surface_release_observers[slot_index]);
+      &input_surface_release_observers[slot_index]
+    );
     if (res != AMF_OK || !surface) {
       BOOST_LOG(error) << "AMF: CreateSurfaceFromDX11Native failed, error: " << res;
       const auto removed_reason = device->GetDeviceRemovedReason();
@@ -2171,8 +2283,12 @@ namespace amf {
       max_ltr_frames = 0;
       effective_ltr_slots = 0;
       rfi_pending = false;
-      for (auto &valid : ltr_slots_valid) valid = false;
-      for (auto &marked_frame : ltr_slot_frame_index) marked_frame = 0;
+      for (auto &valid : ltr_slots_valid) {
+        valid = false;
+      }
+      for (auto &marked_frame : ltr_slot_frame_index) {
+        marked_frame = 0;
+      }
     };
 
     auto set_ltr_surface_property = [&](const wchar_t *property, amf_int64 value, const char *label) {
@@ -2188,7 +2304,9 @@ namespace amf {
     // the client. Apply only the negotiated codec's per-frame properties.
     auto set_forced_idr_properties = [&]() {
       auto check = [&](AMF_RESULT property_result, const char *label) {
-        if (property_result == AMF_OK) return true;
+        if (property_result == AMF_OK) {
+          return true;
+        }
         BOOST_LOG(error) << "AMF: failed to set " << label << " on recovery frame, error=" << property_result;
         return false;
       };
@@ -2220,13 +2338,12 @@ namespace amf {
           ltr_slot_to_commit = -1;
         }
       }
-    }
-    else if (ltr_reference_slot >= 0) {
+    } else if (ltr_reference_slot >= 0) {
       // After RFI: force reference to the saved LTR frame
       const auto ltr_bitfield = static_cast<amf_int64>(1LL << ltr_reference_slot);
       const wchar_t *reference_property = video_format == 0 ? AMF_VIDEO_ENCODER_FORCE_LTR_REFERENCE_BITFIELD :
-                                            video_format == 1 ? AMF_VIDEO_ENCODER_HEVC_FORCE_LTR_REFERENCE_BITFIELD :
-                                                                AMF_VIDEO_ENCODER_AV1_FORCE_LTR_REFERENCE_BITFIELD;
+                                          video_format == 1 ? AMF_VIDEO_ENCODER_HEVC_FORCE_LTR_REFERENCE_BITFIELD :
+                                                              AMF_VIDEO_ENCODER_AV1_FORCE_LTR_REFERENCE_BITFIELD;
       if (!set_ltr_surface_property(reference_property, ltr_bitfield, "forced LTR reference")) {
         // Do not claim RFI recovery if the driver rejected the reference. Make
         // this same submission an IDR so the caller's recovery is not suppressed.
@@ -2239,8 +2356,7 @@ namespace amf {
           return result;
         }
       }
-    }
-    else if (ltr_slot_to_commit >= 0) {
+    } else if (ltr_slot_to_commit >= 0) {
       // Periodically mark current frame as LTR for future RFI use.
       // Rotate through slots 1..N-1 so the IDR baseline in slot 0 stays valid
       // even if every recent periodic anchor lands inside a loss burst. With a
@@ -2254,19 +2370,19 @@ namespace amf {
     }
 
     if (statistics_enabled) {
-      surface->SetProperty(video_format == 0 ? AMF_VIDEO_ENCODER_STATISTICS_FEEDBACK :
-                           video_format == 1 ? AMF_VIDEO_ENCODER_HEVC_STATISTICS_FEEDBACK :
-                                               AMF_VIDEO_ENCODER_AV1_STATISTICS_FEEDBACK, true);
+      surface->SetProperty(video_format == 0 ? AMF_VIDEO_ENCODER_STATISTICS_FEEDBACK : video_format == 1 ? AMF_VIDEO_ENCODER_HEVC_STATISTICS_FEEDBACK :
+                                                                                                           AMF_VIDEO_ENCODER_AV1_STATISTICS_FEEDBACK,
+                           true);
     }
     if (psnr_enabled) {
-      surface->SetProperty(video_format == 0 ? AMF_VIDEO_ENCODER_PSNR_FEEDBACK :
-                           video_format == 1 ? AMF_VIDEO_ENCODER_HEVC_PSNR_FEEDBACK :
-                                               AMF_VIDEO_ENCODER_AV1_PSNR_FEEDBACK, true);
+      surface->SetProperty(video_format == 0 ? AMF_VIDEO_ENCODER_PSNR_FEEDBACK : video_format == 1 ? AMF_VIDEO_ENCODER_HEVC_PSNR_FEEDBACK :
+                                                                                                     AMF_VIDEO_ENCODER_AV1_PSNR_FEEDBACK,
+                           true);
     }
     if (ssim_enabled) {
-      surface->SetProperty(video_format == 0 ? AMF_VIDEO_ENCODER_SSIM_FEEDBACK :
-                           video_format == 1 ? AMF_VIDEO_ENCODER_HEVC_SSIM_FEEDBACK :
-                                               AMF_VIDEO_ENCODER_AV1_SSIM_FEEDBACK, true);
+      surface->SetProperty(video_format == 0 ? AMF_VIDEO_ENCODER_SSIM_FEEDBACK : video_format == 1 ? AMF_VIDEO_ENCODER_HEVC_SSIM_FEEDBACK :
+                                                                                                     AMF_VIDEO_ENCODER_AV1_SSIM_FEEDBACK,
+                           true);
     }
 
     // SubmitInput can block inside the AMD runtime once a PA pipeline has retained
@@ -2279,7 +2395,8 @@ namespace amf {
       auto capacity_available = [&]() {
         return lifecycle::driver_submit_capacity_available(
           input_surfaces_in_flight,
-          encoder_input_queue_size);
+          encoder_input_queue_size
+        );
       };
       if (!capacity_available()) {
         drain_completed_outputs_locked();
@@ -2325,7 +2442,8 @@ namespace amf {
                 exhausted_submissions,
                 max_consecutive_failures,
                 true,
-                now - submit_backpressure_started)) {
+                now - submit_backpressure_started
+              )) {
             BOOST_LOG(error) << "AMF: saturated input queue made no bounded progress; signaling reinit";
             result.fatal = true;
           }
@@ -2384,9 +2502,7 @@ namespace amf {
         ++active_output_poll_waiters;
         output_poll_requested = true;
         state_cv.notify_all();
-        state_cv.wait_until(lock, std::min(
-          submission_deadline,
-          std::chrono::steady_clock::now() + std::chrono::milliseconds(1)), [&]() {
+        state_cv.wait_until(lock, std::min(submission_deadline, std::chrono::steady_clock::now() + std::chrono::milliseconds(1)), [&]() {
           return output_fatal || !completed_outputs.empty() ||
                  completed_output_count > completion_generation ||
                  input_surfaces_in_flight < owned_surface_generation;
@@ -2397,7 +2513,8 @@ namespace amf {
                std::chrono::steady_clock::now() >= submission_deadline;
       },
       retryable_submit,
-      20);
+      20
+    );
     if (retryable_submit(res)) {
       int in_flight = 0;
       {
@@ -2430,7 +2547,8 @@ namespace amf {
             exhausted_submissions,
             max_consecutive_failures,
             backpressure_start_known,
-            backpressure_duration)) {
+            backpressure_duration
+          )) {
         BOOST_LOG(error) << "AMF: submit backpressure made no bounded progress; signaling reinit"
                          << " (consecutive=" << exhausted_submissions
                          << ", in_flight=" << in_flight << ')';
@@ -2483,7 +2601,8 @@ namespace amf {
     const auto required_output_frame_index = lifecycle::record_accepted_frame(
       accepted_frame_indices,
       frame_index,
-      effective_lookahead_depth);
+      effective_lookahead_depth
+    );
     if (!synchronously_released) {
       ++input_surfaces_in_flight;
     }
@@ -2493,10 +2612,12 @@ namespace amf {
     release_reserved_slot.disable();
     const bool output_was_expected = lifecycle::delayed_output_is_expected(
       accepted_input_count - 1,
-      effective_lookahead_depth);
+      effective_lookahead_depth
+    );
     const bool output_is_expected = lifecycle::delayed_output_is_expected(
       accepted_input_count,
-      effective_lookahead_depth);
+      effective_lookahead_depth
+    );
     if (!output_was_expected && output_is_expected) {
       // Start the watchdog only after the PA lookahead is primed. At low minimum
       // FPS, measuring from the first buffered frame would falsely treat the
@@ -2519,7 +2640,8 @@ namespace amf {
       rfi_pending,
       [&](uint64_t recovered_frame_index) {
         frame_rfi_flags.emplace(recovered_frame_index, true);
-      });
+      }
+    );
     accepted_input_publication_lock.unlock();
 
     // FFmpeg's depth-one path calls QueryOutput synchronously until it gets the
@@ -2529,10 +2651,11 @@ namespace amf {
     // retains ownership for the bounded follow-up wait.
     drain_completed_outputs_locked();
     bool coalesce_target_reached = required_output_frame_index && lifecycle::output_coalesce_target_reached(
-      *required_output_frame_index,
-      completed_before_submission,
-      completed_output_count,
-      last_completed_frame_index);
+                                                                    *required_output_frame_index,
+                                                                    completed_before_submission,
+                                                                    completed_output_count,
+                                                                    last_completed_frame_index
+                                                                  );
     const bool direct_query_candidate = !preanalysis_enabled && output_is_expected &&
                                         !coalesce_target_reached && results.empty();
     bool poll_lease_held = false;
@@ -2547,7 +2670,8 @@ namespace amf {
         *required_output_frame_index,
         completed_before_submission,
         completed_output_count,
-        last_completed_frame_index);
+        last_completed_frame_index
+      );
     }
 
     // PA priming and any direct-query miss are completed by the pump. Register a
@@ -2567,17 +2691,14 @@ namespace amf {
         state_cv.notify_all();
       }
       state_cv.wait_until(state_lock, encode_deadline, [&]() {
-        return output_fatal || !completed_outputs.empty() || lifecycle::output_coalesce_target_reached(
-                                 *required_output_frame_index,
-                                 completed_before_submission,
-                                 completed_output_count,
-                                 last_completed_frame_index);
+        return output_fatal || !completed_outputs.empty() || lifecycle::output_coalesce_target_reached(*required_output_frame_index, completed_before_submission, completed_output_count, last_completed_frame_index);
       });
       coalesce_target_reached = lifecycle::output_coalesce_target_reached(
         *required_output_frame_index,
         completed_before_submission,
         completed_output_count,
-        last_completed_frame_index);
+        last_completed_frame_index
+      );
     }
     if (poll_lease_held) {
       --active_output_poll_waiters;
@@ -2603,7 +2724,8 @@ namespace amf {
     const auto now = std::chrono::steady_clock::now();
     const bool output_still_expected = lifecycle::delayed_output_is_expected(
       accepted_input_count,
-      effective_lookahead_depth);
+      effective_lookahead_depth
+    );
     if (output_still_expected && last_output_progress.time_since_epoch().count() != 0 &&
         now - last_output_progress >= std::chrono::seconds(2)) {
       BOOST_LOG(error) << "AMF: accepted input but produced no output for 2 seconds; signaling reinit";
@@ -2620,7 +2742,7 @@ namespace amf {
   }
 
   amf_encode_result
-  amf_d3d11::drain_output(std::chrono::milliseconds timeout) {
+    amf_d3d11::drain_output(std::chrono::milliseconds timeout) {
     amf_encode_result result;
     std::unique_lock lock(state_mutex);
     // Never wait while packets are ready, or rearm an encoder with no work.
@@ -2651,32 +2773,34 @@ namespace amf {
   }
 
   bool
-  amf_d3d11::has_output_due() {
+    amf_d3d11::has_output_due() {
     std::lock_guard lock(state_mutex);
     return lifecycle::output_delivery_is_due(
       accepted_input_count,
       completed_output_count,
       preanalysis_lookahead_depth,
-      !completed_outputs.empty());
+      !completed_outputs.empty()
+    );
   }
 
   bool
-  amf_d3d11::has_completed_output() {
+    amf_d3d11::has_completed_output() {
     std::lock_guard lock(state_mutex);
     return !completed_outputs.empty();
   }
 
   bool
-  amf_d3d11::has_retained_preanalysis_tail() {
+    amf_d3d11::has_retained_preanalysis_tail() {
     std::lock_guard lock(state_mutex);
     return lifecycle::retained_preanalysis_tail_exists(
       accepted_input_count,
       completed_output_count,
-      preanalysis_lookahead_depth);
+      preanalysis_lookahead_depth
+    );
   }
 
   bool
-  amf_d3d11::begin_drain() {
+    amf_d3d11::begin_drain() {
     if (!encoder) {
       return false;
     }
@@ -2705,7 +2829,8 @@ namespace amf {
         return output_fatal;
       },
       retryable_drain,
-      100);
+      100
+    );
 
     if (drain_result == AMF_OK || drain_result == AMF_EOF) {
       return true;
@@ -2722,9 +2847,11 @@ namespace amf {
   }
 
   bool
-  amf_d3d11::invalidate_ref_frames(uint64_t first_frame, uint64_t last_frame) {
+    amf_d3d11::invalidate_ref_frames(uint64_t first_frame, uint64_t last_frame) {
     std::lock_guard lock(state_mutex);
-    if (!encoder || !rfi_enabled || effective_ltr_slots <= 0) return false;
+    if (!encoder || !rfi_enabled || effective_ltr_slots <= 0) {
+      return false;
+    }
 
     // Find a valid LTR slot whose frame was marked BEFORE the invalidation range.
     // This ensures we reference a frame that predates the corrupted frames.
@@ -2763,8 +2890,10 @@ namespace amf {
   }
 
   bool
-  amf_d3d11::set_bitrate(int bitrate_kbps) {
-    if (!encoder || bitrate_kbps <= 0) return false;
+    amf_d3d11::set_bitrate(int bitrate_kbps) {
+    if (!encoder || bitrate_kbps <= 0) {
+      return false;
+    }
 
     auto bitrate = static_cast<int64_t>(bitrate_kbps) * 1000;
     // Keep the VBV at ~1 frame of bits on dynamic bitrate changes too, so a raised
@@ -2792,8 +2921,7 @@ namespace amf {
       if (enforce_hrd_enabled && max_au_size_supported) {
         set_runtime_property(AMF_VIDEO_ENCODER_MAX_AU_SIZE, (vbv_buffer_size * 135) / 100, "maximum access-unit size");
       }
-    }
-    else if (video_format == 1) {
+    } else if (video_format == 1) {
       set_runtime_property(AMF_VIDEO_ENCODER_HEVC_TARGET_BITRATE, bitrate, "target bitrate");
       if (true) {
         set_runtime_property(AMF_VIDEO_ENCODER_HEVC_PEAK_BITRATE, bitrate, "peak bitrate");
@@ -2802,8 +2930,7 @@ namespace amf {
       if (enforce_hrd_enabled && max_au_size_supported) {
         set_runtime_property(AMF_VIDEO_ENCODER_HEVC_MAX_AU_SIZE, (vbv_buffer_size * 135) / 100, "maximum access-unit size");
       }
-    }
-    else {
+    } else {
       set_runtime_property(AMF_VIDEO_ENCODER_AV1_TARGET_BITRATE, bitrate, "target bitrate");
       if (true) {
         set_runtime_property(AMF_VIDEO_ENCODER_AV1_PEAK_BITRATE, bitrate, "peak bitrate");
@@ -2817,16 +2944,17 @@ namespace amf {
     if (success) {
       current_config.bitrate = bitrate_kbps;
       BOOST_LOG(info) << "AMF: bitrate dynamically changed to " << bitrate_kbps << " Kbps";
-    }
-    else {
+    } else {
       BOOST_LOG(warning) << "AMF: live bitrate update was incomplete; encoder rebuild required";
     }
     return success;
   }
 
   bool
-  amf_d3d11::set_hdr_metadata(const std::optional<amf_hdr_metadata> &metadata) {
-    if (!encoder || !context || video_format < 0 || video_format > 2) return false;
+    amf_d3d11::set_hdr_metadata(const std::optional<amf_hdr_metadata> &metadata) {
+    if (!encoder || !context || video_format < 0 || video_format > 2) {
+      return false;
+    }
 
     const wchar_t *property = video_format == 0 ? AMF_VIDEO_ENCODER_INPUT_HDR_METADATA :
                               video_format == 1 ? AMF_VIDEO_ENCODER_HEVC_INPUT_HDR_METADATA :
@@ -2880,12 +3008,12 @@ namespace amf {
   }
 
   void *
-  amf_d3d11::get_input_texture() {
+    amf_d3d11::get_input_texture() {
     return input_surface_ring[0].texture.Get();
   }
 
   ID3D11Texture2D *
-  amf_d3d11::acquire_input_texture_for_render() {
+    amf_d3d11::acquire_input_texture_for_render() {
     std::unique_lock lock(state_mutex);
     if (prepared_input_surface_slot) {
       return input_surface_ring[*prepared_input_surface_slot].texture.Get();
@@ -2944,7 +3072,7 @@ namespace amf {
   }
 
   void
-  amf_d3d11::cancel_input_texture_for_render() {
+    amf_d3d11::cancel_input_texture_for_render() {
     std::lock_guard lock(state_mutex);
     if (!prepared_input_surface_slot) {
       return;
@@ -2959,8 +3087,10 @@ namespace amf {
   }
 
   std::unique_ptr<amf_d3d11>
-  create_amf_d3d11(ID3D11Device *d3d_device) {
-    if (!d3d_device) return nullptr;
+    create_amf_d3d11(ID3D11Device *d3d_device) {
+    if (!d3d_device) {
+      return nullptr;
+    }
 
     auto enc = std::make_unique<amf_d3d11>(d3d_device);
     return enc;

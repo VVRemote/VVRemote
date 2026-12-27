@@ -29,20 +29,22 @@
   #include <vector>
 
   // libdisplaydevice
+  #include "src/platform/windows/display_restore_policy.h"
+
   #include <display_device/json.h>
   #include <display_device/windows/win_api_layer.h>
   #include <display_device/windows/win_api_recovery.h>
   #include <display_device/windows/win_api_utils.h>
   #include <display_device/windows/win_display_device.h>
   #include <nlohmann/json.hpp>
-  #include "src/platform/windows/display_restore_policy.h"
 
   // sunshine
   #include "display_helper_integration.h"
-  #include "src/platform/windows/display_helper_reactivation.h"
   #include "src/globals.h"
   #include "src/logging.h"
+  #include "src/nvhttp.h"
   #include "src/platform/windows/display_helper_coordinator.h"
+  #include "src/platform/windows/display_helper_reactivation.h"
   #include "src/platform/windows/display_helper_request_helpers.h"
   #include "src/platform/windows/frame_limiter_nvcp.h"
   #include "src/platform/windows/impersonating_display_device.h"
@@ -53,13 +55,12 @@
   #include "src/platform/windows/misc.h"
   #include "src/platform/windows/virtual_display.h"
   #include "src/platform/windows/virtual_display_cleanup.h"
+  #include "src/platform/windows/wake_recovery_cleanup_policy.h"
   #include "src/process.h"
   #include "src/remote_display_topology.h"
   #include "src/state_storage.h"
   #include "src/stream.h"
   #include "src/webrtc_stream.h"
-  #include "src/nvhttp.h"
-  #include "src/platform/windows/wake_recovery_cleanup_policy.h"
 
   #include <display_device/noop_audio_context.h>
   #include <display_device/noop_settings_persistence.h>
@@ -294,19 +295,22 @@ namespace {
   constexpr int kShutdownHelperPingTimeoutMs {250};
 
   bool operation_deadline_expired(
-    const std::chrono::steady_clock::time_point operation_deadline) {
+    const std::chrono::steady_clock::time_point operation_deadline
+  ) {
     return operation_deadline != std::chrono::steady_clock::time_point::max() &&
            std::chrono::steady_clock::now() >= operation_deadline;
   }
 
   std::chrono::milliseconds operation_wait_slice(
     const std::chrono::milliseconds requested,
-    const std::chrono::steady_clock::time_point operation_deadline) {
+    const std::chrono::steady_clock::time_point operation_deadline
+  ) {
     if (operation_deadline == std::chrono::steady_clock::time_point::max()) {
       return requested;
     }
     const auto remaining = std::chrono::duration_cast<std::chrono::milliseconds>(
-      operation_deadline - std::chrono::steady_clock::now());
+      operation_deadline - std::chrono::steady_clock::now()
+    );
     return std::max(
       std::chrono::milliseconds::zero(),
       std::min(requested, remaining)
@@ -320,13 +324,15 @@ namespace {
     const std::function<bool()> &cancellation_predicate = {},
     std::chrono::steady_clock::time_point operation_deadline =
       std::chrono::steady_clock::time_point::max(),
-    bool shutdown_class_caller = false);
+    bool shutdown_class_caller = false
+  );
   const char *virtual_layout_to_string(const display_helper_integration::VirtualDisplayArrangement layout);
 
   bool helper_process_running(
     const std::function<bool()> &cancellation_predicate = {},
     const std::chrono::steady_clock::time_point operation_deadline =
-      std::chrono::steady_clock::time_point::max()) {
+      std::chrono::steady_clock::time_point::max()
+  ) {
     std::unique_lock<std::mutex> lg(helper_mutex(), std::defer_lock);
     while (!lg.try_lock()) {
       if ((cancellation_predicate && cancellation_predicate()) ||
@@ -355,7 +361,8 @@ namespace {
   bool restore_expected_with_live_helper(
     const std::function<bool()> &cancellation_predicate = {},
     std::chrono::steady_clock::time_point operation_deadline =
-      std::chrono::steady_clock::time_point::max());
+      std::chrono::steady_clock::time_point::max()
+  );
 
   std::chrono::milliseconds deferred_apply_retry_delay(int attempts) {
     if (attempts <= 0) {
@@ -538,7 +545,9 @@ namespace {
     const char *label
   ) {
     auto borrowed_output_mutation = display_helper::borrow::native_mutation_scope_t::enter(false);
-    if (!borrowed_output_mutation) return false;
+    if (!borrowed_output_mutation) {
+      return false;
+    }
     if (topology.topology.empty() && topology.monitor_positions.empty()) {
       return true;
     }
@@ -598,7 +607,9 @@ namespace {
     const display_helper_integration::DisplayApplyRequest &request
   ) {
     auto borrowed_output_mutation = display_helper::borrow::native_mutation_scope_t::enter(false);
-    if (!borrowed_output_mutation) return display_device::SettingsManagerInterface::ApplyResult::DevicePrepFailed;
+    if (!borrowed_output_mutation) {
+      return display_device::SettingsManagerInterface::ApplyResult::DevicePrepFailed;
+    }
     if (!request.configuration) {
       BOOST_LOG(error) << "Display helper (in-process): no configuration provided for APPLY request.";
       return display_device::SettingsManagerInterface::ApplyResult::DevicePrepFailed;
@@ -640,7 +651,8 @@ namespace {
     std::chrono::milliseconds duration,
     const std::function<bool()> &cancellation_predicate,
     const std::chrono::steady_clock::time_point operation_deadline =
-      std::chrono::steady_clock::time_point::max()) {
+      std::chrono::steady_clock::time_point::max()
+  ) {
     constexpr auto slice = std::chrono::milliseconds(50);
     for (auto elapsed = std::chrono::milliseconds::zero(); elapsed < duration; elapsed += slice) {
       if (cancellation_requested(cancellation_predicate) ||
@@ -668,7 +680,8 @@ namespace {
     std::unique_lock<std::mutex> &lock,
     const std::function<bool()> &cancellation_predicate,
     const std::chrono::steady_clock::time_point operation_deadline =
-      std::chrono::steady_clock::time_point::max()) {
+      std::chrono::steady_clock::time_point::max()
+  ) {
     if (!cancellation_predicate &&
         operation_deadline == std::chrono::steady_clock::time_point::max()) {
       lock.lock();
@@ -678,7 +691,8 @@ namespace {
       if (!sleep_with_cancellation(
             std::chrono::milliseconds(25),
             cancellation_predicate,
-            operation_deadline)) {
+            operation_deadline
+          )) {
         return false;
       }
     }
@@ -692,7 +706,8 @@ namespace {
     const std::function<bool()> &cancellation_predicate,
     DWORD &wait_result,
     const std::chrono::steady_clock::time_point operation_deadline =
-      std::chrono::steady_clock::time_point::max()) {
+      std::chrono::steady_clock::time_point::max()
+  ) {
     const auto deadline = std::min(
       std::chrono::steady_clock::now() + std::chrono::milliseconds(timeout_ms),
       operation_deadline
@@ -702,7 +717,8 @@ namespace {
         return false;
       }
       const auto remaining = std::chrono::duration_cast<std::chrono::milliseconds>(
-        deadline - std::chrono::steady_clock::now());
+        deadline - std::chrono::steady_clock::now()
+      );
       if (remaining <= std::chrono::milliseconds::zero()) {
         wait_result = WAIT_TIMEOUT;
         return true;
@@ -718,7 +734,8 @@ namespace {
     const std::function<bool()> &cancellation_predicate = {},
     const std::chrono::steady_clock::time_point operation_deadline =
       std::chrono::steady_clock::time_point::max(),
-    const bool shutdown_class_caller = false) {
+    const bool shutdown_class_caller = false
+  ) {
     const auto deadline = std::min(
       std::chrono::steady_clock::now() + kHelperIpcReadyTimeout,
       operation_deadline
@@ -729,7 +746,8 @@ namespace {
         operation_deadline_expired(deadline) ||
         !platf::display_helper_client::reset_connection_cancellable(
           cancellation_predicate,
-          deadline)) {
+          deadline
+        )) {
       return false;
     }
     while (std::chrono::steady_clock::now() < deadline) {
@@ -740,7 +758,8 @@ namespace {
                              platf::display_helper_client::send_ping_cancellable(
                                shutdown_class_caller ? kShutdownHelperPingTimeoutMs : kHelperPingTimeoutMs,
                                cancellation_predicate,
-                               deadline) :
+                               deadline
+                             ) :
                              platf::display_helper_client::send_ping();
       if (ping_ok) {
         if (attempts > 0) {
@@ -752,10 +771,12 @@ namespace {
       if (!sleep_with_cancellation(
             kHelperIpcReadyPoll,
             cancellation_predicate,
-            deadline) ||
+            deadline
+          ) ||
           !platf::display_helper_client::reset_connection_cancellable(
             cancellation_predicate,
-            deadline)) {
+            deadline
+          )) {
         return false;
       }
     }
@@ -785,7 +806,8 @@ namespace {
   bool kill_all_helper_processes(
     const std::function<bool()> &cancellation_predicate = {},
     const std::chrono::steady_clock::time_point operation_deadline =
-      std::chrono::steady_clock::time_point::max()) {
+      std::chrono::steady_clock::time_point::max()
+  ) {
     if (cancellation_requested(cancellation_predicate) ||
         operation_deadline_expired(operation_deadline)) {
       return false;
@@ -849,7 +871,8 @@ namespace {
                 kHelperForceKillWaitMs,
                 cancellation_predicate,
                 wait_res,
-                operation_deadline)) {
+                operation_deadline
+              )) {
             CloseHandle(h);
             return false;
           }
@@ -908,12 +931,13 @@ namespace {
       default:
         break;
     }
-#ifdef PROJECT_VERSION_PRERELEASE
+  #ifdef PROJECT_VERSION_PRERELEASE
     return std::string_view(PROJECT_VERSION_PRERELEASE).empty();
-#else
+  #else
     return true;
-#endif
+  #endif
   }
+
   static std::atomic<std::uint64_t> g_restore_generation {0};
   static std::atomic<std::uint64_t> g_final_restore_cleanup_generation {0};
   static std::atomic<std::uint64_t> g_disarm_generation_sent {0};
@@ -946,14 +970,22 @@ namespace {
     try {
       auto api = std::make_shared<display_device::WinApiLayer>();
       const auto topology_data = api->queryDisplayConfig(display_device::QueryType::All);
-      if (!topology_data) return {};
+      if (!topology_data) {
+        return {};
+      }
       std::set<std::string> result;
       for (const auto &path : topology_data->m_paths) {
         const auto device_id = api->getDeviceId(path);
-        if (device_id.empty()) return {};
+        if (device_id.empty()) {
+          return {};
+        }
         const auto managed = VDISPLAY::is_any_managed_virtual_display_output(device_id);
-        if (!managed) return {};
-        if (!*managed) result.insert(device_id);
+        if (!managed) {
+          return {};
+        }
+        if (!*managed) {
+          result.insert(device_id);
+        }
       }
       return result;
     } catch (...) {
@@ -974,30 +1006,50 @@ namespace {
         physical_group.reserve(group.size());
         for (const auto &id : group) {
           const auto managed = VDISPLAY::is_any_managed_virtual_display_output(id);
-          if (!managed) return std::nullopt;
-          if (*managed) continue;
+          if (!managed) {
+            return std::nullopt;
+          }
+          if (*managed) {
+            continue;
+          }
           physical_group.push_back(id);
           physical_ids.insert(id);
         }
         group = std::move(physical_group);
       }
-      std::erase_if(result.settings.m_topology, [](const auto &group) { return group.empty(); });
-      if (physical_ids.empty()) return std::nullopt;
+      std::erase_if(result.settings.m_topology, [](const auto &group) {
+        return group.empty();
+      });
+      if (physical_ids.empty()) {
+        return std::nullopt;
+      }
 
       result.settings.m_modes = dd->getCurrentDisplayModes(physical_ids);
-      if (result.settings.m_modes.size() != physical_ids.size()) return std::nullopt;
+      if (result.settings.m_modes.size() != physical_ids.size()) {
+        return std::nullopt;
+      }
       result.settings.m_hdr_states = dd->getCurrentHdrStates(physical_ids);
       result.settings.m_primary_device = display_device::win_utils::getPrimaryDevice(*dd, result.settings.m_topology);
-      if (result.settings.m_primary_device.empty()) return std::nullopt;
+      if (result.settings.m_primary_device.empty()) {
+        return std::nullopt;
+      }
 
       const auto topology_data = api->queryDisplayConfig(display_device::QueryType::Active);
-      if (!topology_data) return std::nullopt;
+      if (!topology_data) {
+        return std::nullopt;
+      }
       for (const auto &path : topology_data->m_paths) {
         const auto device_id = api->getDeviceId(path);
-        if (device_id.empty()) return std::nullopt;
+        if (device_id.empty()) {
+          return std::nullopt;
+        }
         const auto managed = VDISPLAY::is_any_managed_virtual_display_output(device_id);
-        if (!managed) return std::nullopt;
-        if (*managed || !physical_ids.contains(device_id)) continue;
+        if (!managed) {
+          return std::nullopt;
+        }
+        if (*managed || !physical_ids.contains(device_id)) {
+          continue;
+        }
         const auto mode = std::find_if(
           topology_data->m_modes.begin(),
           topology_data->m_modes.end(),
@@ -1006,12 +1058,17 @@ namespace {
                    candidate.id == path.sourceInfo.id &&
                    candidate.adapterId.HighPart == path.sourceInfo.adapterId.HighPart &&
                    candidate.adapterId.LowPart == path.sourceInfo.adapterId.LowPart;
-          });
-        if (mode == topology_data->m_modes.end()) continue;
+          }
+        );
+        if (mode == topology_data->m_modes.end()) {
+          continue;
+        }
         const auto &source = mode->sourceMode;
         result.settings.m_origins[device_id] = {source.position.x, source.position.y};
       }
-      if (result.settings.m_origins.size() != physical_ids.size()) return std::nullopt;
+      if (result.settings.m_origins.size() != physical_ids.size()) {
+        return std::nullopt;
+      }
       return result;
     } catch (...) {
       return std::nullopt;
@@ -1020,7 +1077,8 @@ namespace {
 
   static bool physical_settings_match(
     const physical_settings_snapshot_t &expected,
-    const physical_settings_snapshot_t &actual) {
+    const physical_settings_snapshot_t &actual
+  ) {
     return expected.settings.m_topology == actual.settings.m_topology &&
            expected.settings.m_modes == actual.settings.m_modes &&
            expected.settings.m_hdr_states == actual.settings.m_hdr_states &&
@@ -1030,18 +1088,30 @@ namespace {
 
   static bool restore_physical_settings_snapshot(const physical_settings_snapshot_t &snapshot) {
     auto borrowed_output_mutation = display_helper::borrow::native_mutation_scope_t::enter(false);
-    if (!borrowed_output_mutation) return false;
+    if (!borrowed_output_mutation) {
+      return false;
+    }
     try {
       auto api = std::make_shared<display_device::WinApiLayer>();
       auto win_dd = std::make_shared<display_device::WinDisplayDevice>(api);
       display_device::ImpersonatingDisplayDevice dd(win_dd);
-      if (!dd.setTopology(snapshot.settings.m_topology)) return false;
-      if (!dd.setDisplayModesTemporary(snapshot.settings.m_modes)) return false;
-      for (const auto &[device_id, origin] : snapshot.settings.m_origins) {
-        if (!dd.setDisplayOrigin(device_id, origin)) return false;
+      if (!dd.setTopology(snapshot.settings.m_topology)) {
+        return false;
       }
-      if (!dd.setAsPrimary(snapshot.settings.m_primary_device)) return false;
-      if (!snapshot.settings.m_hdr_states.empty() && !dd.setHdrStates(snapshot.settings.m_hdr_states)) return false;
+      if (!dd.setDisplayModesTemporary(snapshot.settings.m_modes)) {
+        return false;
+      }
+      for (const auto &[device_id, origin] : snapshot.settings.m_origins) {
+        if (!dd.setDisplayOrigin(device_id, origin)) {
+          return false;
+        }
+      }
+      if (!dd.setAsPrimary(snapshot.settings.m_primary_device)) {
+        return false;
+      }
+      if (!snapshot.settings.m_hdr_states.empty() && !dd.setHdrStates(snapshot.settings.m_hdr_states)) {
+        return false;
+      }
       const auto verified = capture_physical_settings_snapshot();
       return verified && physical_settings_match(snapshot, *verified);
     } catch (...) {
@@ -1062,10 +1132,10 @@ namespace {
     return key;
   }
 
-  using display_helper_integration::RecoveryTicket;
+  using display_helper_integration::has_pending_apply;
   using display_helper_integration::RecoveryStatus;
   using display_helper_integration::RecoveryStatusSnapshot;
-  using display_helper_integration::has_pending_apply;
+  using display_helper_integration::RecoveryTicket;
 
   class OrphanRecoveryMonitor {
   public:
@@ -1080,16 +1150,24 @@ namespace {
 
     void start() {
       std::lock_guard lock(mutex_);
-      if (started_ || stopping_) return;
+      if (started_ || stopping_) {
+        return;
+      }
       started_ = true;
-      worker_ = std::jthread([this](std::stop_token stop) { run(stop); });
+      worker_ = std::jthread([this](std::stop_token stop) {
+        run(stop);
+      });
     }
 
     void publish(incident_t incident) {
       if (incident.ticket.id == 0 || incident.ticket.connection_generation == 0 || incident.targets.empty() ||
-          incident.known_physical_output_ids.empty()) return;
+          incident.known_physical_output_ids.empty()) {
+        return;
+      }
       std::lock_guard lock(mutex_);
-      if (!started_ || stopping_) return;
+      if (!started_ || stopping_) {
+        return;
+      }
       incident_ = std::move(incident);
       ++incident_revision_;
       cv_.notify_all();
@@ -1099,14 +1177,18 @@ namespace {
       std::jthread worker;
       {
         std::lock_guard lock(mutex_);
-        if (!started_ || stopping_) return;
+        if (!started_ || stopping_) {
+          return;
+        }
         stopping_ = true;
         incident_.reset();
         worker_.request_stop();
         worker = std::move(worker_);
         cv_.notify_all();
       }
-      if (worker.joinable() && worker.get_id() != std::this_thread::get_id()) worker.join();
+      if (worker.joinable() && worker.get_id() != std::this_thread::get_id()) {
+        worker.join();
+      }
     }
 
   private:
@@ -1139,9 +1221,15 @@ namespace {
       bool event_hint_pending = false;
       platf::wake_recovery_cleanup_policy::state_t policy;
       std::set<std::string> target_ids;
-      for (const auto &target : incident.targets) target_ids.insert(cleanup_target_key(target));
-      if (!policy.begin(incident.ticket.id, std::move(target_ids))) return;
-      if (!policy.set_event_baseline(incident.ticket.id, 0)) return;
+      for (const auto &target : incident.targets) {
+        target_ids.insert(cleanup_target_key(target));
+      }
+      if (!policy.begin(incident.ticket.id, std::move(target_ids))) {
+        return;
+      }
+      if (!policy.set_event_baseline(incident.ticket.id, 0)) {
+        return;
+      }
 
       std::optional<RecoveryStatusSnapshot> restored_acknowledgement;
       const auto completion_current = [&] {
@@ -1150,15 +1238,19 @@ namespace {
                 g_last_apply_generation.load(std::memory_order_acquire) == incident.control_generation);
       };
       while (!stop.stop_requested() && current_incident(revision, stop)) {
-        if (!completion_current()) return;
+        if (!completion_current()) {
+          return;
+        }
         if (!g_restore_expected.load(std::memory_order_acquire) ||
-            g_restore_generation.load(std::memory_order_acquire) != incident.ticket.id) return;
+            g_restore_generation.load(std::memory_order_acquire) != incident.ticket.id) {
+          return;
+        }
         // The existing helper event handler publishes changes. Wait for those
         // messages instead of polling its recovery state or expiring failures.
         // Keep an exact terminal acknowledgement while stream teardown drains.
         // Successful helpers may exit immediately after sending this result.
         const auto status = restored_acknowledgement ? restored_acknowledgement :
-          query_recovery_status(incident.ticket, false, kStatusTimeout, true);
+                                                       query_recovery_status(incident.ticket, false, kStatusTimeout, true);
         if (!status || status->ticket != incident.ticket.id ||
             status->connection_generation != incident.ticket.connection_generation ||
             status->status == RecoveryStatus::Unknown) {
@@ -1170,14 +1262,18 @@ namespace {
         }
         if (status->event_revision != 0) {
           event_hint_pending = policy.note_external_event(
-            incident.ticket.id,
-            status->event_revision,
-            false) || event_hint_pending;
+                                 incident.ticket.id,
+                                 status->event_revision,
+                                 false
+                               ) ||
+                               event_hint_pending;
         }
 
         switch (status->status) {
           case RecoveryStatus::Restored:
-            if (!incident.remove_after_restore) return;
+            if (!incident.remove_after_restore) {
+              return;
+            }
             restored_acknowledgement = *status;
             break;
           case RecoveryStatus::Active:
@@ -1231,7 +1327,9 @@ namespace {
         if (!restored_acknowledgement) {
           const auto parked = query_recovery_status(incident.ticket, true, kStatusTimeout);
           if (!parked || parked->status != RecoveryStatus::Failed || !parked->parked) {
-            if (parked && parked->status == RecoveryStatus::Restored) return;
+            if (parked && parked->status == RecoveryStatus::Restored) {
+              return;
+            }
             execution_lock.unlock();
             lifecycle_lock.unlock();
             std::this_thread::sleep_for(kRetryPause);
@@ -1247,20 +1345,26 @@ namespace {
               g_restore_generation.load(std::memory_order_acquire) != incident.ticket.id) {
             return;
           }
-          if (!owners_clear_under_lifecycle()) return;
+          if (!owners_clear_under_lifecycle()) {
+            return;
+          }
           const bool tracked = VDISPLAY::tracked_display_cleanup_target_matches(target);
           const auto id = cleanup_target_key(target);
           const auto physical_before = capture_physical_settings_snapshot();
           const bool required_physical_output_active = physical_before &&
-            std::any_of(
-              incident.known_physical_output_ids.begin(),
-              incident.known_physical_output_ids.end(),
-              [&](const auto &required_id) {
-                return std::any_of(
-                  physical_before->settings.m_modes.begin(),
-                  physical_before->settings.m_modes.end(),
-                  [&](const auto &active) { return boost::iequals(required_id, active.first); });
-              });
+                                                       std::any_of(
+                                                         incident.known_physical_output_ids.begin(),
+                                                         incident.known_physical_output_ids.end(),
+                                                         [&](const auto &required_id) {
+                                                           return std::any_of(
+                                                             physical_before->settings.m_modes.begin(),
+                                                             physical_before->settings.m_modes.end(),
+                                                             [&](const auto &active) {
+                                                               return boost::iequals(required_id, active.first);
+                                                             }
+                                                           );
+                                                         }
+                                                       );
           if (!physical_before || physical_before->settings.m_topology.empty() ||
               physical_before->settings.m_modes.empty() || physical_before->settings.m_origins.empty() ||
               !required_physical_output_active) {
@@ -1272,12 +1376,13 @@ namespace {
             break;
           }
           if (!restored_acknowledgement && !policy.authorize_target(
-                incident.ticket.id,
-                status->event_revision,
-                id,
-                true,
-                owners_clear_under_lifecycle(),
-                tracked)) {
+                                             incident.ticket.id,
+                                             status->event_revision,
+                                             id,
+                                             true,
+                                             owners_clear_under_lifecycle(),
+                                             tracked
+                                           )) {
             continue;
           }
           if (!current_incident(revision, stop) || !completion_current() ||
@@ -1287,7 +1392,9 @@ namespace {
               !VDISPLAY::tracked_display_cleanup_target_matches(target)) {
             return;
           }
-          if (!restored_acknowledgement) policy.record_attempt(incident.ticket.id, id);
+          if (!restored_acknowledgement) {
+            policy.record_attempt(incident.ticket.id, id);
+          }
           BOOST_LOG(info) << (restored_acknowledgement ? "Final restore cleanup" : "Wake recovery cleanup")
                           << ": removing one captured managed virtual display after verified physical recovery.";
           const bool removed = VDISPLAY::remove_tracked_display_cleanup_target(target);
@@ -1310,7 +1417,9 @@ namespace {
               return;
             }
           }
-          if (!identity_gone && restored_acknowledgement) return;
+          if (!identity_gone && restored_acknowledgement) {
+            return;
+          }
         }
         if (retry_physical_verification) {
           continue;
@@ -1326,8 +1435,12 @@ namespace {
         std::uint64_t revision = 0;
         {
           std::unique_lock lock(mutex_);
-          cv_.wait(lock, [&] { return stop.stop_requested() || stopping_ || (incident_ && incident_revision_ != handled_revision); });
-          if (stop.stop_requested() || stopping_) return;
+          cv_.wait(lock, [&] {
+            return stop.stop_requested() || stopping_ || (incident_ && incident_revision_ != handled_revision);
+          });
+          if (stop.stop_requested() || stopping_) {
+            return;
+          }
           incident = incident_;
           revision = incident_revision_;
           handled_revision = revision;
@@ -1373,6 +1486,7 @@ namespace {
   static void invalidate_apply_verification() {
     g_last_apply_generation.fetch_add(1, std::memory_order_acq_rel);
   }
+
   bool helper_start_failure_cooldown_active() {
     const auto last_us = g_last_helper_start_failure_us.load(std::memory_order_relaxed);
     if (last_us <= 0) {
@@ -1410,7 +1524,8 @@ namespace {
 
   bool restore_expected_with_live_helper(
     const std::function<bool()> &cancellation_predicate,
-    const std::chrono::steady_clock::time_point operation_deadline) {
+    const std::chrono::steady_clock::time_point operation_deadline
+  ) {
     if (!g_restore_expected.load(std::memory_order_relaxed)) {
       return false;
     }
@@ -1570,7 +1685,8 @@ namespace {
           if (!sleep_with_cancellation(
                 std::chrono::milliseconds(25),
                 cancellation_predicate,
-                operation_deadline)) {
+                operation_deadline
+              )) {
             return false;
           }
         }
@@ -1591,7 +1707,8 @@ namespace {
     bool force_enable,
     const std::function<bool()> &cancellation_predicate,
     const std::chrono::steady_clock::time_point operation_deadline,
-    const bool shutdown_class_caller) {
+    const bool shutdown_class_caller
+  ) {
     if (!force_enable && !dd_feature_enabled()) {
       return false;
     }
@@ -1601,7 +1718,8 @@ namespace {
       if (!sleep_with_cancellation(
             std::chrono::milliseconds(25),
             cancellation_predicate,
-            operation_deadline)) {
+            operation_deadline
+          )) {
         return false;
       }
     }
@@ -1619,16 +1737,18 @@ namespace {
         platf::display_helper_client::set_expected_helper_process_id(pid);
         BOOST_LOG(debug) << "Display helper already running (pid=" << pid << ")";
         const bool engine_matches = g_running_helper_legacy.has_value() &&
-                                     *g_running_helper_legacy == legacy_engine;
+                                    *g_running_helper_legacy == legacy_engine;
         if (!engine_matches) {
           BOOST_LOG(info) << "Display helper engine mismatch: running="
                           << (g_running_helper_legacy.has_value() ?
-                                (*g_running_helper_legacy ? "legacy" : "v2") : "unknown")
+                                (*g_running_helper_legacy ? "legacy" : "v2") :
+                                "unknown")
                           << ", selected=" << (legacy_engine ? "legacy" : "v2")
                           << "; terminating and relaunching.";
           if (!platf::display_helper_client::reset_connection_cancellable(
                 cancellation_predicate,
-                operation_deadline)) {
+                operation_deadline
+              )) {
             return false;
           }
           terminate_helper_process();
@@ -1639,7 +1759,8 @@ namespace {
                 kHelperForceKillWaitMs,
                 cancellation_predicate,
                 wait_result,
-                operation_deadline)) {
+                operation_deadline
+              )) {
             return false;
           }
           if (wait_result == WAIT_OBJECT_0) {
@@ -1666,7 +1787,8 @@ namespace {
           if (!sleep_with_cancellation(
                 std::chrono::milliseconds(100),
                 cancellation_predicate,
-                operation_deadline)) {
+                operation_deadline
+              )) {
             return false;
           }
         } else if (!force_restart) {
@@ -1681,13 +1803,15 @@ namespace {
                         platf::display_helper_client::send_ping_cancellable(
                           shutdown_class_caller ? kShutdownHelperPingTimeoutMs : kHelperPingTimeoutMs,
                           cancellation_predicate,
-                          operation_deadline) :
+                          operation_deadline
+                        ) :
                         platf::display_helper_client::send_ping();
             if (!ping_ok &&
                 !sleep_with_cancellation(
                   std::chrono::milliseconds(200),
                   cancellation_predicate,
-                  operation_deadline)) {
+                  operation_deadline
+                )) {
               return false;
             }
           }
@@ -1696,7 +1820,8 @@ namespace {
           }
           if (!platf::display_helper_client::reset_connection_cancellable(
                 cancellation_predicate,
-                operation_deadline)) {
+                operation_deadline
+              )) {
             return false;
           }
           BOOST_LOG(warning) << "Display helper process ping failed; keeping existing instance and deferring restart.";
@@ -1707,13 +1832,15 @@ namespace {
         if (engine_matches) {
           if (platf::display_helper_client::send_ping_fast(
                 100,
-                operation_deadline)) {
+                operation_deadline
+              )) {
             BOOST_LOG(debug) << "Display helper hard restart skipped because existing helper accepted a fast ping.";
             return true;
           }
           if (!platf::display_helper_client::reset_connection_cancellable(
                 cancellation_predicate,
-                operation_deadline)) {
+                operation_deadline
+              )) {
             return false;
           }
           BOOST_LOG(warning) << "Display helper hard restart requested because existing helper did not accept a fast ping.";
@@ -1722,7 +1849,8 @@ namespace {
                              << ") with no grace period.";
           if (!platf::display_helper_client::reset_connection_cancellable(
                 cancellation_predicate,
-                operation_deadline)) {
+                operation_deadline
+              )) {
             return false;
           }
           terminate_helper_process();
@@ -1733,7 +1861,8 @@ namespace {
                 kHelperForceKillWaitMs,
                 cancellation_predicate,
                 wait_result,
-                operation_deadline)) {
+                operation_deadline
+              )) {
             return false;
           }
           if (wait_result == WAIT_OBJECT_0) {
@@ -1753,7 +1882,8 @@ namespace {
           if (!sleep_with_cancellation(
                 std::chrono::milliseconds(100),
                 cancellation_predicate,
-                operation_deadline)) {
+                operation_deadline
+              )) {
             return false;
           }
         }
@@ -1779,7 +1909,8 @@ namespace {
 
     if (!kill_all_helper_processes(
           cancellation_predicate,
-          operation_deadline)) {
+          operation_deadline
+        )) {
       return false;
     }
 
@@ -1826,7 +1957,8 @@ namespace {
     helper_args += L" --log-level=";
     helper_args += std::to_wstring(std::clamp(config::sunshine.min_log_level, 0, 6));
     helper_args += L" " + display_helper::restore_state_file_argument(
-      std::filesystem::path(platf::from_utf8(config::nvhttp.vibeshine_file_state)));
+                            std::filesystem::path(platf::from_utf8(config::nvhttp.vibeshine_file_state))
+                          );
     helper_args += L" --ipc-pipe=" + platf::from_utf8(private_pipe_name);
     helper_args += L" --ipc-parent=" + std::to_wstring(GetCurrentProcessId());
     statefile::save_display_helper_engine(legacy_engine ? "legacy" : "v2");
@@ -1845,7 +1977,8 @@ namespace {
         if (!sleep_with_cancellation(
               std::chrono::milliseconds(150),
               cancellation_predicate,
-              operation_deadline)) {
+              operation_deadline
+            )) {
           platf::display_helper_client::set_private_control_pipe_name({});
           return false;
         }
@@ -1906,7 +2039,8 @@ namespace {
           if (!sleep_with_cancellation(
                 std::chrono::milliseconds(1000),
                 cancellation_predicate,
-                operation_deadline)) {
+                operation_deadline
+              )) {
             platf::display_helper_client::set_expected_helper_process_id(0);
             platf::display_helper_client::set_private_control_pipe_name({});
             return false;
@@ -1939,7 +2073,8 @@ namespace {
           if (!sleep_with_cancellation(
                 std::chrono::milliseconds(300),
                 cancellation_predicate,
-                operation_deadline)) {
+                operation_deadline
+              )) {
             return false;
           }
           break;
@@ -1957,7 +2092,8 @@ namespace {
     if (!sleep_with_cancellation(
           std::chrono::milliseconds(200),
           cancellation_predicate,
-          operation_deadline)) {
+          operation_deadline
+        )) {
       return false;
     }
     const bool ipc_ready = wait_for_helper_ipc_ready_locked(
@@ -2082,10 +2218,7 @@ namespace {
                      g_active_session_dd->generation :
                      ++g_next_active_session_generation;
       const auto refresh_millihz = rtsp_stream::effective_display_refresh_millihz(session);
-      const int effective_fps = fps_override ? *fps_override : static_cast<int>(std::min<std::uint32_t>(
-        refresh_millihz,
-        static_cast<std::uint32_t>(std::numeric_limits<int>::max())
-      ));
+      const int effective_fps = fps_override ? *fps_override : static_cast<int>(std::min<std::uint32_t>(refresh_millihz, static_cast<std::uint32_t>(std::numeric_limits<int>::max())));
       g_active_session_dd = session_dd_fields_t {
         .generation = generation,
         .launch_session_id = session.id,
@@ -2178,7 +2311,8 @@ namespace {
 
   std::optional<std::string> build_helper_apply_payload(
     const display_helper_integration::DisplayApplyRequest &request,
-    display_helper_integration::ApplyRetryPolicy retry_policy) {
+    display_helper_integration::ApplyRetryPolicy retry_policy
+  ) {
     if (!request.configuration) {
       BOOST_LOG(error) << "Display helper: no configuration provided for APPLY payload.";
       return std::nullopt;
@@ -2257,7 +2391,8 @@ namespace {
 
   std::string build_revert_payload(
     bool prefer_golden_if_current_missing,
-    std::optional<std::uint64_t> restore_ticket = std::nullopt) {
+    std::optional<std::uint64_t> restore_ticket = std::nullopt
+  ) {
     nlohmann::json j = nlohmann::json::object();
     j["sunshine_prefer_golden_if_current_missing"] = prefer_golden_if_current_missing;
     j["sunshine_always_restore_from_golden"] = config::video.dd.always_restore_from_golden;
@@ -2361,7 +2496,8 @@ namespace display_helper_integration {
       const std::function<bool()> &cancellation_predicate = {},
       ApplyRetryPolicy retry_policy = ApplyRetryPolicy::Full,
       std::chrono::steady_clock::time_point startup_deadline = {},
-      bool shutdown_class_caller = false) {
+      bool shutdown_class_caller = false
+    ) {
       const auto verification_timeout =
         retry_policy == ApplyRetryPolicy::StreamStart ?
           kStreamStartApplyVerificationTimeout :
@@ -2512,7 +2648,8 @@ namespace display_helper_integration {
         std::uint64_t client_wait_generation = 0;
         std::uint64_t connection_generation = 0;
         const auto remaining_apply_budget = std::chrono::duration_cast<std::chrono::milliseconds>(
-          startup_deadline - std::chrono::steady_clock::now());
+          startup_deadline - std::chrono::steady_clock::now()
+        );
         if (remaining_apply_budget <= std::chrono::milliseconds::zero()) {
           BOOST_LOG(warning) << "Display helper: APPLY budget expired before dispatch.";
           return false;
@@ -2524,7 +2661,8 @@ namespace display_helper_integration {
           &connection_generation,
           startup_cancellation_predicate,
           static_cast<int>(remaining_apply_budget.count()),
-          shutdown_class_caller);
+          shutdown_class_caller
+        );
         BOOST_LOG(info) << "Display helper: APPLY dispatch result=" << (ok ? "true" : "false");
         if (ok && startup_cancellation_predicate()) {
           BOOST_LOG(debug) << "Display helper: APPLY completion was cancelled before its session state was published.";
@@ -2627,7 +2765,8 @@ namespace display_helper_integration {
 
   ApplyVerificationStatus wait_for_apply_verification(
     const ApplyVerificationTicket &ticket,
-    std::chrono::milliseconds timeout) {
+    std::chrono::milliseconds timeout
+  ) {
     // Legacy success is acknowledged only after its synchronous verification,
     // but it does not emit a separately attributable VerificationResult frame.
     if (!ticket.uses_v2_helper || ticket.generation == 0 || ticket.helper_request_id == 0 ||
@@ -2638,7 +2777,8 @@ namespace display_helper_integration {
     auto effective_timeout = std::max(timeout, std::chrono::milliseconds::zero());
     if (ticket.startup_deadline != std::chrono::steady_clock::time_point {}) {
       const auto remaining = std::chrono::duration_cast<std::chrono::milliseconds>(
-        ticket.startup_deadline - std::chrono::steady_clock::now());
+        ticket.startup_deadline - std::chrono::steady_clock::now()
+      );
       if (remaining <= std::chrono::milliseconds::zero()) {
         BOOST_LOG(warning) << "Display helper: verification skipped because the shared stream-start budget expired.";
         return ApplyVerificationStatus::Unknown;
@@ -2712,9 +2852,12 @@ namespace display_helper_integration {
     std::function<bool()> cancellation_predicate,
     ApplyRetryPolicy retry_policy,
     std::chrono::steady_clock::time_point startup_deadline,
-    const bool shutdown_class_caller) {
+    const bool shutdown_class_caller
+  ) {
     auto borrowed_output_mutation = display_helper::borrow::native_mutation_scope_t::enter(false);
-    if (!borrowed_output_mutation) return false;
+    if (!borrowed_output_mutation) {
+      return false;
+    }
     const auto verification_timeout =
       retry_policy == ApplyRetryPolicy::StreamStart ?
         kStreamStartApplyVerificationTimeout :
@@ -2734,7 +2877,8 @@ namespace display_helper_integration {
     if (!lock_pending_apply_execution(
           execution_lock,
           startup_cancellation_predicate,
-          startup_deadline)) {
+          startup_deadline
+        )) {
       return false;
     }
     clear_pending_apply_queue_locked();
@@ -2760,7 +2904,9 @@ namespace display_helper_integration {
       startup_deadline,
       shutdown_class_caller
     );
-    if (!applied) return false;
+    if (!applied) {
+      return false;
+    }
     if (retry_policy == ApplyRetryPolicy::StreamStart) {
       // Legacy APPLY success already includes verification. V2 also returns a
       // correlated verification result; wait before returning setup success.
@@ -2770,8 +2916,12 @@ namespace display_helper_integration {
         BOOST_LOG(warning) << "Display helper: display setup was not verified before stream startup.";
         return false;
       }
-      if (startup_cancellation_predicate()) return false;
-      if (verification_ticket) *verification_ticket = *ticket;
+      if (startup_cancellation_predicate()) {
+        return false;
+      }
+      if (verification_ticket) {
+        *verification_ticket = *ticket;
+      }
     }
     return true;
   }
@@ -2782,10 +2932,15 @@ namespace display_helper_integration {
     const bool allow_disabled_recovery,
     RecoveryTicket *recovery_ticket,
     const RevertOwnershipPolicy ownership_policy,
-    const FinalRestoreDisplayPolicy display_policy) {
+    const FinalRestoreDisplayPolicy display_policy
+  ) {
     auto borrowed_output_mutation = display_helper::borrow::native_mutation_scope_t::enter(false);
-    if (!borrowed_output_mutation) return false;
-    if (recovery_ticket) *recovery_ticket = {};
+    if (!borrowed_output_mutation) {
+      return false;
+    }
+    if (recovery_ticket) {
+      *recovery_ticket = {};
+    }
     const bool managed_cleanup_allowed = remote_display_topology::instance().generic_virtual_display_cleanup_allowed();
     const bool retained_normal_restore_allowed =
       ownership_policy == RevertOwnershipPolicy::RetainPausedNormalGame &&
@@ -2830,7 +2985,8 @@ namespace display_helper_integration {
     std::uint64_t connection_generation = 0;
     const bool ok = platf::display_helper_client::send_revert(
       build_revert_payload(prefer_golden_if_current_missing, ticket_id),
-      &connection_generation);
+      &connection_generation
+    );
     BOOST_LOG(info) << "Display helper: REVERT dispatch result=" << (ok ? "true" : "false");
     if (ok) {
       g_restore_expected.store(true, std::memory_order_relaxed);
@@ -2858,7 +3014,8 @@ namespace display_helper_integration {
     const RecoveryTicket &ticket,
     const bool park,
     const std::chrono::milliseconds timeout,
-    const bool receive_only) {
+    const bool receive_only
+  ) {
     if (ticket.id == 0 || ticket.connection_generation == 0 ||
         !g_restore_expected.load(std::memory_order_acquire) ||
         g_restore_generation.load(std::memory_order_acquire) != ticket.id) {
@@ -2869,7 +3026,8 @@ namespace display_helper_integration {
       ticket.connection_generation,
       park,
       timeout,
-      receive_only);
+      receive_only
+    );
     if (!result || result->ticket != ticket.id ||
         result->connection_generation != ticket.connection_generation ||
         !g_restore_expected.load(std::memory_order_acquire) ||
@@ -2878,10 +3036,18 @@ namespace display_helper_integration {
     }
     RecoveryStatus status = RecoveryStatus::Unknown;
     switch (result->status) {
-      case platf::display_helper_client::RecoveryStatus::Active: status = RecoveryStatus::Active; break;
-      case platf::display_helper_client::RecoveryStatus::Failed: status = RecoveryStatus::Failed; break;
-      case platf::display_helper_client::RecoveryStatus::Restored: status = RecoveryStatus::Restored; break;
-      case platf::display_helper_client::RecoveryStatus::Unknown: status = RecoveryStatus::Unknown; break;
+      case platf::display_helper_client::RecoveryStatus::Active:
+        status = RecoveryStatus::Active;
+        break;
+      case platf::display_helper_client::RecoveryStatus::Failed:
+        status = RecoveryStatus::Failed;
+        break;
+      case platf::display_helper_client::RecoveryStatus::Restored:
+        status = RecoveryStatus::Restored;
+        break;
+      case platf::display_helper_client::RecoveryStatus::Unknown:
+        status = RecoveryStatus::Unknown;
+        break;
     }
     return RecoveryStatusSnapshot {result->ticket, result->connection_generation, status, result->event_revision, result->parked};
   }
@@ -2900,7 +3066,9 @@ namespace display_helper_integration {
 
   bool run_terminal_physical_recovery(const std::function<bool()> &recover) {
     auto borrowed_output_mutation = display_helper::borrow::native_mutation_scope_t::enter(false);
-    if (!borrowed_output_mutation) return false;
+    if (!borrowed_output_mutation) {
+      return false;
+    }
     std::unique_lock execution_lock(pending_apply_execution_mutex());
     invalidate_apply_verification();
     clear_pending_apply_queue_locked();
@@ -2914,7 +3082,9 @@ namespace display_helper_integration {
         if (wait == WAIT_TIMEOUT) {
           terminate_helper_process();
           DWORD exit_code {};
-          if (!helper_proc().wait_for(exit_code, 5000)) return false;
+          if (!helper_proc().wait_for(exit_code, 5000)) {
+            return false;
+          }
         } else if (wait == WAIT_OBJECT_0) {
           platf::display_helper_client::set_expected_helper_process_id(0);
           platf::display_helper_client::set_private_control_pipe_name({});
@@ -2957,7 +3127,8 @@ namespace display_helper_integration {
 
   bool restore_in_progress(
     std::function<bool()> cancellation_predicate,
-    const std::chrono::steady_clock::time_point operation_deadline) {
+    const std::chrono::steady_clock::time_point operation_deadline
+  ) {
     if (shutdown_requested()) {
       return true;
     }
@@ -3009,7 +3180,8 @@ namespace display_helper_integration {
 
   bool snapshot_current_display_state(
     std::function<bool()> cancellation_predicate,
-    const std::chrono::steady_clock::time_point operation_deadline) {
+    const std::chrono::steady_clock::time_point operation_deadline
+  ) {
     std::unique_lock<std::mutex> execution_lock(pending_apply_execution_mutex(), std::defer_lock);
     if (!lock_pending_apply_execution(execution_lock, cancellation_predicate, operation_deadline)) {
       return false;
@@ -3020,7 +3192,8 @@ namespace display_helper_integration {
     }
     if (restore_expected_with_live_helper(
           cancellation_predicate,
-          operation_deadline)) {
+          operation_deadline
+        )) {
       BOOST_LOG(info) << "Display helper: skipping SNAPSHOT_CURRENT while an unconfirmed restore is pending.";
       return false;
     }
@@ -3029,7 +3202,8 @@ namespace display_helper_integration {
           false,
           false,
           cancellation_predicate,
-          operation_deadline)) {
+          operation_deadline
+        )) {
       BOOST_LOG(info) << "Display helper unavailable; cannot snapshot current display state.";
       return false;
     }
@@ -3062,7 +3236,9 @@ namespace display_helper_integration {
 
   bool apply_pending_if_ready(std::function<bool()> cancellation_predicate) {
     auto borrowed_output_mutation = display_helper::borrow::native_mutation_scope_t::enter(false);
-    if (!borrowed_output_mutation) return false;
+    if (!borrowed_output_mutation) {
+      return false;
+    }
     const auto cancelled = [&] {
       return cancellation_predicate && cancellation_predicate();
     };
@@ -3534,7 +3710,9 @@ namespace display_helper_integration {
 
   bool apply_remote_composed_topology(const DisplayTopologyDefinition &topology) {
     auto borrowed_output_mutation = display_helper::borrow::native_mutation_scope_t::enter(false);
-    if (!borrowed_output_mutation) return false;
+    if (!borrowed_output_mutation) {
+      return false;
+    }
     return apply_topology_definition(topology, "remote-monitor coordinator");
   }
 
@@ -3544,6 +3722,7 @@ namespace display_helper_integration {
   std::optional<bool> remote_monitor_hdr_unsupported_inner(const std::string &device_id) {
     struct AdvancedColorInfo2 {
       DISPLAYCONFIG_DEVICE_INFO_HEADER header;
+
       union {
         struct {
           UINT32 advanced_color_supported : 1;
@@ -3556,39 +3735,56 @@ namespace display_helper_integration {
           UINT32 wide_color_user_enabled : 1;
           UINT32 reserved : 24;
         };
+
         UINT32 value;
       };
+
       DISPLAYCONFIG_COLOR_ENCODING color_encoding;
       UINT32 bits_per_color_channel;
       UINT32 active_color_mode;
     };
+
     display_device::DisplayRecoveryBehaviorGuard guard(display_device::DisplayRecoveryBehavior::Skip);
     display_device::WinApiLayer api;
     const auto data = api.queryDisplayConfig(display_device::QueryType::Active);
-    if (!data) return std::nullopt;
+    if (!data) {
+      return std::nullopt;
+    }
     const auto *path = display_device::win_utils::getActivePath(api, device_id, data->m_paths);
-    if (!path) return std::nullopt;
+    if (!path) {
+      return std::nullopt;
+    }
     AdvancedColorInfo2 info {};
     info.header.type = DISPLAYCONFIG_DEVICE_INFO_GET_ADVANCED_COLOR_INFO_2;
     info.header.size = sizeof(info);
     info.header.adapterId = path->targetInfo.adapterId;
     info.header.id = path->targetInfo.id;
     const LONG result = DisplayConfigGetDeviceInfo(&info.header);
-    if (result == ERROR_SUCCESS) return info.hdr_supported == 0;
-    if (result != ERROR_INVALID_FUNCTION && result != ERROR_INVALID_PARAMETER && result != ERROR_NOT_SUPPORTED) return std::nullopt;
+    if (result == ERROR_SUCCESS) {
+      return info.hdr_supported == 0;
+    }
+    if (result != ERROR_INVALID_FUNCTION && result != ERROR_INVALID_PARAMETER && result != ERROR_NOT_SUPPORTED) {
+      return std::nullopt;
+    }
     DISPLAYCONFIG_GET_ADVANCED_COLOR_INFO legacy {};
     legacy.header.type = DISPLAYCONFIG_DEVICE_INFO_GET_ADVANCED_COLOR_INFO;
     legacy.header.size = sizeof(legacy);
     legacy.header.adapterId = path->targetInfo.adapterId;
     legacy.header.id = path->targetInfo.id;
-    if (DisplayConfigGetDeviceInfo(&legacy.header) != ERROR_SUCCESS) return std::nullopt;
+    if (DisplayConfigGetDeviceInfo(&legacy.header) != ERROR_SUCCESS) {
+      return std::nullopt;
+    }
     return legacy.advancedColorSupported == 0;
   }
 
   std::optional<bool> remote_monitor_hdr_unsupported(const std::string &device_id) {
-    if (auto result = remote_monitor_hdr_unsupported_inner(device_id)) return result;
+    if (auto result = remote_monitor_hdr_unsupported_inner(device_id)) {
+      return result;
+    }
     HANDLE token = platf::retrieve_users_token(false);
-    if (!token) return std::nullopt;
+    if (!token) {
+      return std::nullopt;
+    }
     std::optional<bool> result;
     const auto error = platf::impersonate_current_user(token, [&] {
       result = remote_monitor_hdr_unsupported_inner(device_id);
@@ -3598,25 +3794,41 @@ namespace display_helper_integration {
   }
 
   bool apply_remote_monitor_hdr_state(const std::string &device_id, bool enabled, bool allow_mutation) {
-    if (device_id.empty()) return false;
+    if (device_id.empty()) {
+      return false;
+    }
     auto borrowed_output_mutation = display_helper::borrow::native_mutation_scope_t::enter(false);
-    if (!borrowed_output_mutation) return false;
+    if (!borrowed_output_mutation) {
+      return false;
+    }
     auto ctx = make_settings_manager();
-    if (!ctx) return false;
+    if (!ctx) {
+      return false;
+    }
     const auto desired = enabled ? display_device::HdrState::Enabled : display_device::HdrState::Disabled;
     try {
       auto states = ctx->display->getCurrentHdrStates({device_id});
       auto current = states.find(device_id);
-      if (current == states.end()) return false;
-      if (!current->second) return !enabled && remote_monitor_hdr_unsupported(device_id).value_or(false);
+      if (current == states.end()) {
+        return false;
+      }
+      if (!current->second) {
+        return !enabled && remote_monitor_hdr_unsupported(device_id).value_or(false);
+      }
       if (current == states.end() || current->second != desired) {
-        if (!allow_mutation) return false;
-        if (!ctx->display->setHdrStates({{device_id, desired}})) return false;
+        if (!allow_mutation) {
+          return false;
+        }
+        if (!ctx->display->setHdrStates({{device_id, desired}})) {
+          return false;
+        }
         // Windows may acknowledge the request before advanced color settles.
         for (int attempt = 0; attempt < 30; ++attempt) {
           states = ctx->display->getCurrentHdrStates({device_id});
           current = states.find(device_id);
-          if (current != states.end() && current->second == desired) return true;
+          if (current != states.end() && current->second == desired) {
+            return true;
+          }
           std::this_thread::sleep_for(std::chrono::milliseconds(100));
         }
       }

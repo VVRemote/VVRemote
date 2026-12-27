@@ -139,6 +139,7 @@ extern "C" {
     int32_t gamma_x1000;
     uint32_t loss_permille;
   };
+
   static_assert(sizeof(VibeCAbrDecision) == 44, "VibeCAbrDecision must match Rust #[repr(C)] 44B layout");
 
   struct VibeCE2eDiagnostic {
@@ -156,6 +157,7 @@ extern "C" {
     uint8_t bottleneck_origin;
     uint8_t reserved_pad[3];
   };
+
   static_assert(sizeof(VibeCE2eDiagnostic) == 48, "VibeCE2eDiagnostic must match Rust #[repr(C)] 48B layout");
 
   struct VibeCUplinkMicInfo {
@@ -169,6 +171,7 @@ extern "C" {
     uint32_t effective_filter_tail_us;
     uint32_t opus_len;
   };
+
   static_assert(sizeof(VibeCUplinkMicInfo) == 20, "VibeCUplinkMicInfo must match Rust #[repr(C)] 20B layout");
 
   struct VibeCServerInputEvent {
@@ -184,6 +187,7 @@ extern "C" {
     uint8_t edge_is_down;
     uint16_t reserved_pad;
   };
+
   static_assert(sizeof(VibeCServerInputEvent) == 24, "VibeCServerInputEvent must match Rust #[repr(C)] 24B layout");
 
   struct VibeCServerGamepadEvent {
@@ -198,6 +202,7 @@ extern "C" {
     uint8_t track_id;
     uint32_t reserved;
   };
+
   static_assert(sizeof(VibeCServerGamepadEvent) == 20, "VibeCServerGamepadEvent must match Rust #[repr(C)] 20B layout");
 
   struct VibeCReconfigureEvent {
@@ -215,6 +220,7 @@ extern "C" {
     uint8_t refresh_tier;
     uint8_t reserved;
   };
+
   static_assert(sizeof(VibeCReconfigureEvent) == 40, "VibeCReconfigureEvent must match Rust #[repr(C)] 40B layout");
 
   struct VibeCImeEvent {
@@ -223,6 +229,7 @@ extern "C" {
     int32_t cursor_char_offset;
     uint32_t delete_before_chars;
   };
+
   static_assert(sizeof(VibeCImeEvent) == 16, "VibeCImeEvent must match Rust #[repr(C)] 16B layout");
 
   struct VibeCKeyStateSync {
@@ -233,6 +240,7 @@ extern "C" {
     uint32_t modifiers_mask;
     uint32_t pressed_vk_count;
   };
+
   static_assert(sizeof(VibeCKeyStateSync) == 20, "VibeCKeyStateSync must match Rust #[repr(C)] 20B layout");
 
   struct VibeCTouchContact {
@@ -247,6 +255,7 @@ extern "C" {
     uint32_t twist_deg;
     uint32_t barrel_buttons;
   };
+
   static_assert(sizeof(VibeCTouchContact) == 40, "VibeCTouchContact must match Rust #[repr(C)] 40B layout");
 
   struct VibeCTouchFrameInfo {
@@ -256,6 +265,7 @@ extern "C" {
     uint32_t contact_count;
     uint32_t reserved_pad;
   };
+
   static_assert(sizeof(VibeCTouchFrameInfo) == 24, "VibeCTouchFrameInfo must match Rust #[repr(C)] 24B layout");
 
   struct VibeCIdleGateDecision {
@@ -270,6 +280,7 @@ extern "C" {
     uint32_t anchor_still_frame_id;
     uint32_t latest_emitted_frame_id;
   };
+
   static_assert(sizeof(VibeCIdleGateDecision) == 16, "VibeCIdleGateDecision must match Rust #[repr(C)] 16B layout");
 
   struct VibeCRoiDirtyRect {
@@ -278,6 +289,7 @@ extern "C" {
     uint32_t width;
     uint32_t height;
   };
+
   static_assert(sizeof(VibeCRoiDirtyRect) == 16, "VibeCRoiDirtyRect must match Rust #[repr(C)] 16B layout");
 
   struct VibeCSpsVuiLowLatencyParams {
@@ -290,21 +302,31 @@ extern "C" {
     uint8_t num_reorder_frames;
     uint8_t max_dec_frame_buffering;
   };
+
   static_assert(sizeof(VibeCSpsVuiLowLatencyParams) == 8, "VibeCSpsVuiLowLatencyParams must match Rust #[repr(C)] 8B layout");
 
   void vibe_free_string(char *ptr);
   uint64_t vibe_identity_generate(const char *common_name, char **out_ed25519_pubkey_hex);
   uint64_t vibe_identity_generate_or_load(
-    const char *common_name, const char *saved_pkcs8_hex, char **out_ed25519_pubkey_hex, char **out_pkcs8_hex
+    const char *common_name,
+    const char *saved_pkcs8_hex,
+    char **out_ed25519_pubkey_hex,
+    char **out_pkcs8_hex
   );
   void vibe_identity_destroy(uint64_t handle);
 
   uint64_t vibe_server_start(
-    const char *bind_addr_str, uint64_t identity_handle, const char *host_name_str, uint16_t *out_bound_port
+    const char *bind_addr_str,
+    uint64_t identity_handle,
+    const char *host_name_str,
+    uint16_t *out_bound_port
   );
   // Desktop encoder path without encoder-managed LTR slots.
   uint64_t vibe_server_start_desktop(
-    const char *bind_addr_str, uint64_t identity_handle, const char *host_name_str, uint16_t *out_bound_port
+    const char *bind_addr_str,
+    uint64_t identity_handle,
+    const char *host_name_str,
+    uint16_t *out_bound_port
   );
   int vibe_server_authorize_ed25519(uint64_t server_handle, const char *ed25519_line_or_hex, uint32_t permissions_mask);
   int vibe_server_clear_authorized_ed25519(uint64_t server_handle);
@@ -332,7 +354,9 @@ extern "C" {
   int vibe_server_active_client_permissions(uint64_t server_handle, uint32_t *out_perms_mask);
   int vibe_server_pop_privacy_curtain_event(uint64_t server_handle, uint8_t *out_enabled);
   int vibe_server_active_client_ed25519_hex(
-    uint64_t server_handle, char *out_hex65, uint8_t *out_last_disconnect_was_graceful
+    uint64_t server_handle,
+    char *out_hex65,
+    uint8_t *out_last_disconnect_was_graceful
   );
   int vibe_server_start_gateway_port_mapper(uint16_t udp_port, uint32_t lease_secs);
   int vibe_server_query_mapped_wan_endpoint(char *out_buf, std::size_t buf_cap);
@@ -355,8 +379,7 @@ extern "C" {
   // Cursor metadata: track, kind, visible, hotX, hotY, width, height, hashLo, hashHi, x16, y16.
   int32_t vibe_client_set_cursor_mode(uint64_t client, int32_t local);
   int32_t vibe_server_cursor_mode(uint64_t server, uint64_t session);
-  int vibe_server_cursor_event(uint64_t server, uint64_t session, const int32_t *metadata,
-                               const uint8_t *rgba, size_t length);
+  int vibe_server_cursor_event(uint64_t server, uint64_t session, const int32_t *metadata, const uint8_t *rgba, size_t length);
   ptrdiff_t vibe_client_take_cursor(uint64_t client, int32_t *metadata, uint8_t *rgba, size_t capacity);
   int64_t vibe_client_network_timing(uint64_t client);
   // Release returned strings with vibe_free_string. Full exports are bounded JSONL.
@@ -368,49 +391,103 @@ extern "C" {
   uint64_t vibe_client_host_display_mode(uint64_t client);
   uint64_t vibe_client_display_scale(uint64_t client, int32_t percent, uint32_t output);
   int vibe_server_push_cursor_shape(
-    uint64_t server_handle, uint64_t shape_hash, uint32_t standard_kind, bool visible,
-    uint32_t width, uint32_t height, int32_t hotspot_x, int32_t hotspot_y,
-    const uint8_t *rgba_ptr, std::size_t rgba_len
+    uint64_t server_handle,
+    uint64_t shape_hash,
+    uint32_t standard_kind,
+    bool visible,
+    uint32_t width,
+    uint32_t height,
+    int32_t hotspot_x,
+    int32_t hotspot_y,
+    const uint8_t *rgba_ptr,
+    std::size_t rgba_len
   );
   int vibe_server_pop_key_sync(
-    uint64_t server_handle, VibeCKeyStateSync *out_meta, uint32_t *out_pressed_vks, std::size_t pressed_vks_cap
+    uint64_t server_handle,
+    VibeCKeyStateSync *out_meta,
+    uint32_t *out_pressed_vks,
+    std::size_t pressed_vks_cap
   );
   int vibe_server_pop_touch_frame(
-    uint64_t server_handle, VibeCTouchFrameInfo *out_info, VibeCTouchContact *out_contacts, std::size_t contacts_cap
+    uint64_t server_handle,
+    VibeCTouchFrameInfo *out_info,
+    VibeCTouchContact *out_contacts,
+    std::size_t contacts_cap
   );
   int vibe_parse_easytier_min_route_cost(const char *network_info_json);
 
   int vibe_server_publish_presence(uint64_t server_handle, uint32_t event_kind);
   int vibe_server_is_wire_observability_enabled(uint64_t server_handle);
   int vibe_server_set_observability(
-    uint64_t server_handle, uint8_t enable_wire_timestamps, uint32_t sample_interval_frames
+    uint64_t server_handle,
+    uint8_t enable_wire_timestamps,
+    uint32_t sample_interval_frames
   );
   int vibe_server_send_video_frame_packetized(
-    uint64_t server_handle, uint8_t track_id, uint32_t frame_id, uint8_t frame_flags,
-    uint8_t fec_pct, const uint8_t *frame_ptr, std::size_t frame_len
+    uint64_t server_handle,
+    uint8_t track_id,
+    uint32_t frame_id,
+    uint8_t frame_flags,
+    uint8_t fec_pct,
+    const uint8_t *frame_ptr,
+    std::size_t frame_len
   );
   int vibe_server_send_video_frame_packetized_ex(
-    uint64_t server_handle, uint8_t track_id, uint32_t frame_id, uint8_t frame_flags,
-    uint8_t has_explicit_ref_slot, uint8_t explicit_ref_slot, uint8_t fec_pct, uint8_t min_parity_shards,
-    uint32_t capture_dur_us, uint32_t encode_queue_us, uint32_t encode_dur_us, uint32_t pacer_hold_us,
-    const uint8_t *frame_ptr, std::size_t frame_len
+    uint64_t server_handle,
+    uint8_t track_id,
+    uint32_t frame_id,
+    uint8_t frame_flags,
+    uint8_t has_explicit_ref_slot,
+    uint8_t explicit_ref_slot,
+    uint8_t fec_pct,
+    uint8_t min_parity_shards,
+    uint32_t capture_dur_us,
+    uint32_t encode_queue_us,
+    uint32_t encode_dur_us,
+    uint32_t pacer_hold_us,
+    const uint8_t *frame_ptr,
+    std::size_t frame_len
   );
   int vibe_server_send_video_shard(
-    uint64_t server_handle, uint32_t frame_id, uint16_t shard_idx, uint16_t data_shards,
-    uint8_t flags, uint8_t mark_as_ltr, const uint8_t *payload_ptr, std::size_t payload_len
+    uint64_t server_handle,
+    uint32_t frame_id,
+    uint16_t shard_idx,
+    uint16_t data_shards,
+    uint8_t flags,
+    uint8_t mark_as_ltr,
+    const uint8_t *payload_ptr,
+    std::size_t payload_len
   );
   int vibe_server_send_video_shard_timed(
-    uint64_t server_handle, uint32_t frame_id, uint16_t shard_idx, uint16_t data_shards,
-    uint8_t flags, uint8_t mark_as_ltr, uint32_t capture_dur_us, uint32_t encode_queue_us,
-    uint32_t encode_dur_us, uint32_t pacer_hold_us, const uint8_t *payload_ptr, std::size_t payload_len
+    uint64_t server_handle,
+    uint32_t frame_id,
+    uint16_t shard_idx,
+    uint16_t data_shards,
+    uint8_t flags,
+    uint8_t mark_as_ltr,
+    uint32_t capture_dur_us,
+    uint32_t encode_queue_us,
+    uint32_t encode_dur_us,
+    uint32_t pacer_hold_us,
+    const uint8_t *payload_ptr,
+    std::size_t payload_len
   );
   int64_t vibe_server_send_audio_spatial(
-    uint64_t server_handle, uint16_t channels_mask, uint16_t rms_energy_q15, uint32_t frame_duration_us,
-    int16_t azimuth_cdeg, int16_t elevation_cdeg, uint8_t has_spatial_obj,
-    const uint8_t *opus_ptr, std::size_t opus_len
+    uint64_t server_handle,
+    uint16_t channels_mask,
+    uint16_t rms_energy_q15,
+    uint32_t frame_duration_us,
+    int16_t azimuth_cdeg,
+    int16_t elevation_cdeg,
+    uint8_t has_spatial_obj,
+    const uint8_t *opus_ptr,
+    std::size_t opus_len
   );
   int vibe_server_pop_uplink_mic(
-    uint64_t server_handle, VibeCUplinkMicInfo *out_info, uint8_t *out_opus_buf, std::size_t opus_buf_cap
+    uint64_t server_handle,
+    VibeCUplinkMicInfo *out_info,
+    uint8_t *out_opus_buf,
+    std::size_t opus_buf_cap
   );
   int vibe_server_pop_ime_event(uint64_t server_handle, VibeCImeEvent *out_meta, char **out_utf8);
   int vibe_server_pop_ime_utf8(uint64_t server_handle, char **out_utf8);
@@ -418,31 +495,60 @@ extern "C" {
   void vibe_server_stop(uint64_t server_handle);
 
   int vibe_client_pair(
-    const char *server_addr_str, uint64_t client_identity_handle, const char *device_uuid_str,
-    const char *pin_str, char **out_server_ed25519_hex
+    const char *server_addr_str,
+    uint64_t client_identity_handle,
+    const char *device_uuid_str,
+    const char *pin_str,
+    char **out_server_ed25519_hex
   );
   int vibe_client_pair_enrollment_uri(
-    const char *enrollment_uri_str, uint64_t client_identity_handle, const char *device_uuid_str,
+    const char *enrollment_uri_str,
+    uint64_t client_identity_handle,
+    const char *device_uuid_str,
     char **out_server_ed25519_hex
   );
   uint64_t vibe_client_connect_and_launch(
-    const char *server_addr_str, uint64_t client_identity_handle, const char *pinned_server_ed25519_hex,
-    uint32_t app_id, uint32_t width, uint32_t height, uint32_t fps_x100,
-    uint32_t target_max_bitrate_kbps, uint32_t *out_initial_bitrate_kbps
+    const char *server_addr_str,
+    uint64_t client_identity_handle,
+    const char *pinned_server_ed25519_hex,
+    uint32_t app_id,
+    uint32_t width,
+    uint32_t height,
+    uint32_t fps_x100,
+    uint32_t target_max_bitrate_kbps,
+    uint32_t *out_initial_bitrate_kbps
   );
   uint64_t vibe_client_connect_and_launch_with_catalog(
-    const char *server_addr_str, uint64_t client_identity_handle, const char *pinned_server_ed25519_hex,
-    uint32_t app_id, uint32_t width, uint32_t height, uint32_t fps_x100,
-    uint32_t target_max_bitrate_kbps, const char *catalog_json, uint32_t *out_initial_bitrate_kbps
+    const char *server_addr_str,
+    uint64_t client_identity_handle,
+    const char *pinned_server_ed25519_hex,
+    uint32_t app_id,
+    uint32_t width,
+    uint32_t height,
+    uint32_t fps_x100,
+    uint32_t target_max_bitrate_kbps,
+    const char *catalog_json,
+    uint32_t *out_initial_bitrate_kbps
   );
   int32_t vibe_client_reconfigure_session_ex(
-    uint64_t client_handle, uint32_t track_id, uint32_t width, uint32_t height, uint32_t fps_x100,
-    uint32_t codec, uint8_t enable_hdr10, uint32_t chroma_subsampling, uint32_t host_dpi_scale_percent,
-    uint32_t target_max_bitrate_kbps, uint32_t reason, uint32_t *out_refresh_tier
+    uint64_t client_handle,
+    uint32_t track_id,
+    uint32_t width,
+    uint32_t height,
+    uint32_t fps_x100,
+    uint32_t codec,
+    uint8_t enable_hdr10,
+    uint32_t chroma_subsampling,
+    uint32_t host_dpi_scale_percent,
+    uint32_t target_max_bitrate_kbps,
+    uint32_t reason,
+    uint32_t *out_refresh_tier
   );
   int vibe_client_set_relay_policy(
-    uint64_t client_handle, uint8_t allow_single_session_relay,
-    uint32_t relay_max_bitrate_kbps, uint32_t *out_effective_cap_kbps
+    uint64_t client_handle,
+    uint8_t allow_single_session_relay,
+    uint32_t relay_max_bitrate_kbps,
+    uint32_t *out_effective_cap_kbps
   );
   int vibe_client_set_privacy_curtain(uint64_t client_handle, bool enabled);
   int vibe_client_set_privacy_screen(uint64_t client_handle, bool enabled, bool restore_curtain);
@@ -453,72 +559,135 @@ extern "C" {
   int vibe_server_restore_update_privacy(uint64_t server_handle);
   int vibe_client_notify_path_handover(uint64_t client_handle, uint64_t network_generation_hint);
   int vibe_client_notify_path_handover_ex(
-    uint64_t client_handle, uint64_t network_generation_hint, uint32_t handover_epoch, const char *new_server_addr_str
+    uint64_t client_handle,
+    uint64_t network_generation_hint,
+    uint32_t handover_epoch,
+    const char *new_server_addr_str
   );
   // Returns 0 on local queue admission. Never waits for the network on an input thread.
   int vibe_client_send_touch_frame(
-    uint64_t client_handle, const VibeCTouchFrameInfo *info_ptr,
-    const VibeCTouchContact *contacts_ptr, std::size_t contacts_len
+    uint64_t client_handle,
+    const VibeCTouchFrameInfo *info_ptr,
+    const VibeCTouchContact *contacts_ptr,
+    std::size_t contacts_len
   );
   int32_t vibe_client_wait_video(uint64_t client_handle, uint32_t timeout_ms);
   int32_t vibe_client_request_video_repair(uint64_t client_handle);
   std::ptrdiff_t vibe_client_pop_video_frame(
-    uint64_t client_handle, uint8_t *out_track_id, uint32_t *out_frame_id,
-    uint8_t *out_flags, int8_t *out_ltr_slot, uint8_t *out_buf, std::size_t buf_cap
+    uint64_t client_handle,
+    uint8_t *out_track_id,
+    uint32_t *out_frame_id,
+    uint8_t *out_flags,
+    int8_t *out_ltr_slot,
+    uint8_t *out_buf,
+    std::size_t buf_cap
   );
   int vibe_client_confirm_ltr_decoded(
-    uint64_t client_handle, uint8_t track_id, uint8_t ltr_slot, uint32_t frame_id
+    uint64_t client_handle,
+    uint8_t track_id,
+    uint8_t ltr_slot,
+    uint32_t frame_id
   );
   int vibe_client_set_observability(
-    uint64_t client_handle, uint8_t enable_wire_timestamps, uint32_t sample_interval_frames
+    uint64_t client_handle,
+    uint8_t enable_wire_timestamps,
+    uint32_t sample_interval_frames
   );
   int vibe_client_send_uplink_mic(
-    uint64_t client_handle, uint16_t mic_seq, uint8_t client_hw_aec_active,
-    uint32_t render_ref_audio_seq, uint32_t acoustic_echo_delay_us,
-    const uint8_t *opus_ptr, std::size_t opus_len
+    uint64_t client_handle,
+    uint16_t mic_seq,
+    uint8_t client_hw_aec_active,
+    uint32_t render_ref_audio_seq,
+    uint32_t acoustic_echo_delay_us,
+    const uint8_t *opus_ptr,
+    std::size_t opus_len
   );
   int vibe_client_send_uplink_mic_with_flags(
-    uint64_t client_handle, uint16_t mic_seq, uint8_t mic_flags,
-    uint32_t render_ref_audio_seq, uint32_t acoustic_echo_delay_us,
-    const uint8_t *payload_ptr, std::size_t payload_len
+    uint64_t client_handle,
+    uint16_t mic_seq,
+    uint8_t mic_flags,
+    uint32_t render_ref_audio_seq,
+    uint32_t acoustic_echo_delay_us,
+    const uint8_t *payload_ptr,
+    std::size_t payload_len
   );
+
   struct VibeDeliveryMetrics {
     uint32_t present_us, p50_us, p95_us, p99_us, max_submit_gap_us, video_gap_ppm, samples;
     uint32_t input_to_submit_us, input_to_capture_host_us, receive_drops, presentation_drops;
     uint32_t peak_pending, stale_repairs, max_queue_us, unmatched, observed_frames;
   };
+
   static_assert(sizeof(VibeDeliveryMetrics) == 64);
   int64_t vibe_client_video_stage(uint64_t client, uint8_t track, uint32_t frame, uint8_t phase, uint32_t duration_us);
   int vibe_client_live_delivery(uint64_t client, VibeCE2eDiagnostic *diag, VibeDeliveryMetrics *metrics);
   int vibe_client_analyze_e2e_frame(
-    uint64_t client_handle, uint8_t track_id, uint32_t frame_id, uint32_t client_decode_queue_us, uint32_t client_decode_dur_us,
-    uint32_t target_frame_budget_us, VibeCE2eDiagnostic *out_diag
+    uint64_t client_handle,
+    uint8_t track_id,
+    uint32_t frame_id,
+    uint32_t client_decode_queue_us,
+    uint32_t client_decode_dur_us,
+    uint32_t target_frame_budget_us,
+    VibeCE2eDiagnostic *out_diag
   );
   int vibe_client_send_ime_commit(uint64_t client_handle, const char *utf8_text);
   int vibe_client_send_quick_input(
-    uint64_t client_handle, uint32_t seq, uint32_t buttons, int16_t lx, int16_t ly
+    uint64_t client_handle,
+    uint32_t seq,
+    uint32_t buttons,
+    int16_t lx,
+    int16_t ly
   );
   int vibe_client_send_pointer_and_key(
-    uint64_t client_handle, uint8_t track_id, uint32_t seq, int32_t accum_mouse_x, int32_t accum_mouse_y,
-    uint32_t button_flags, uint8_t edge_is_down, uint8_t edge_gen, uint16_t edge_vk_code
+    uint64_t client_handle,
+    uint8_t track_id,
+    uint32_t seq,
+    int32_t accum_mouse_x,
+    int32_t accum_mouse_y,
+    uint32_t button_flags,
+    uint8_t edge_is_down,
+    uint8_t edge_gen,
+    uint16_t edge_vk_code
   );
   int vibe_client_send_pointer_key_and_wheel(
-    uint64_t client_handle, uint8_t track_id, uint32_t seq, int32_t x_or_dx, int32_t y_or_dy,
-    uint8_t pointer_mode_flags, int16_t wheel_v_120, int16_t wheel_h_120, uint32_t button_flags,
-    uint8_t has_edge, uint8_t edge_is_down, uint8_t edge_gen, uint16_t edge_vk_code
+    uint64_t client_handle,
+    uint8_t track_id,
+    uint32_t seq,
+    int32_t x_or_dx,
+    int32_t y_or_dy,
+    uint8_t pointer_mode_flags,
+    int16_t wheel_v_120,
+    int16_t wheel_h_120,
+    uint32_t button_flags,
+    uint8_t has_edge,
+    uint8_t edge_is_down,
+    uint8_t edge_gen,
+    uint16_t edge_vk_code
   );
   // Returns 0 when the all-up request is queued, independent of outstanding control RPCs.
   int vibe_client_send_key_all_up_sync(uint64_t client_handle, uint32_t track_id, uint32_t sync_seq);
   void vibe_client_close(uint64_t client_handle);
 
   uint64_t vibe_gcc_create(
-    uint32_t target_max_bitrate_kbps, uint32_t min_floor_bitrate_kbps, uint32_t fps_x100, uint8_t baseline_fec_pct
+    uint32_t target_max_bitrate_kbps,
+    uint32_t min_floor_bitrate_kbps,
+    uint32_t fps_x100,
+    uint8_t baseline_fec_pct
   );
   int32_t vibe_gcc_mark_server_ltr(uint64_t gcc_handle, uint32_t frame_id);
   int vibe_gcc_step_burst(
-    uint64_t gcc_handle, uint32_t feedback_seq, uint64_t send_start_us, uint64_t recv_start_us,
-    uint64_t burst_send_step_us, uint64_t burst_recv_step_us, uint16_t burst_count, uint16_t bytes_per_burst,
-    uint16_t lost_packets, uint8_t decoder_pending_frames, uint8_t acked_ltr_slot, uint32_t acked_ltr_frame_id,
+    uint64_t gcc_handle,
+    uint32_t feedback_seq,
+    uint64_t send_start_us,
+    uint64_t recv_start_us,
+    uint64_t burst_send_step_us,
+    uint64_t burst_recv_step_us,
+    uint16_t burst_count,
+    uint16_t bytes_per_burst,
+    uint16_t lost_packets,
+    uint8_t decoder_pending_frames,
+    uint8_t acked_ltr_slot,
+    uint32_t acked_ltr_frame_id,
     VibeCAbrDecision *out_decision
   );
   int vibe_gcc_set_target_max_bitrate(uint64_t gcc_handle, uint32_t new_max_kbps);
@@ -526,10 +695,18 @@ extern "C" {
 
   uint64_t vibe_e2e_analyzer_create();
   int vibe_e2e_analyzer_feed(
-    uint64_t analyzer_handle, uint32_t frame_id, uint64_t server_send_ts_us,
-    uint64_t client_first_recv_us, uint64_t client_last_recv_us,
-    uint32_t capture_dur_us, uint32_t encode_queue_us, uint32_t encode_dur_us, uint32_t pacer_hold_us,
-    uint32_t client_decode_queue_us, uint32_t client_decode_dur_us, uint32_t target_budget_us,
+    uint64_t analyzer_handle,
+    uint32_t frame_id,
+    uint64_t server_send_ts_us,
+    uint64_t client_first_recv_us,
+    uint64_t client_last_recv_us,
+    uint32_t capture_dur_us,
+    uint32_t encode_queue_us,
+    uint32_t encode_dur_us,
+    uint32_t pacer_hold_us,
+    uint32_t client_decode_queue_us,
+    uint32_t client_decode_dur_us,
+    uint32_t target_budget_us,
     VibeCE2eDiagnostic *out_diag
   );
   void vibe_e2e_analyzer_destroy(uint64_t analyzer_handle);
@@ -538,21 +715,43 @@ extern "C" {
   void vibe_idle_gate_destroy(uint64_t handle);
   int vibe_idle_gate_notify_emitted(uint64_t handle, uint32_t frame_id, uint8_t is_dirty);
   int vibe_idle_gate_step(
-    uint64_t handle, uint64_t now_us, uint32_t dirty_rect_count, uint64_t srtt_us,
-    uint8_t client_has_decoded, uint32_t client_last_decoded_frame_id, uint8_t loss_repair_requested,
-    uint8_t has_acked_ltr_slot, uint8_t acked_ltr_slot, VibeCIdleGateDecision *out_decision
+    uint64_t handle,
+    uint64_t now_us,
+    uint32_t dirty_rect_count,
+    uint64_t srtt_us,
+    uint8_t client_has_decoded,
+    uint32_t client_last_decoded_frame_id,
+    uint8_t loss_repair_requested,
+    uint8_t has_acked_ltr_slot,
+    uint8_t acked_ltr_slot,
+    VibeCIdleGateDecision *out_decision
   );
   int vibe_idle_gate_step_with_capture_health(
-    uint64_t handle, uint64_t now_us, uint32_t dirty_rect_count, uint64_t srtt_us,
-    uint8_t client_has_decoded, uint32_t client_last_decoded_frame_id, uint8_t loss_repair_requested,
-    uint8_t has_acked_ltr_slot, uint8_t acked_ltr_slot, uint8_t capture_health,
-    uint8_t *out_privilege_blocked_kind, VibeCIdleGateDecision *out_decision
+    uint64_t handle,
+    uint64_t now_us,
+    uint32_t dirty_rect_count,
+    uint64_t srtt_us,
+    uint8_t client_has_decoded,
+    uint32_t client_last_decoded_frame_id,
+    uint8_t loss_repair_requested,
+    uint8_t has_acked_ltr_slot,
+    uint8_t acked_ltr_slot,
+    uint8_t capture_health,
+    uint8_t *out_privilege_blocked_kind,
+    VibeCIdleGateDecision *out_decision
   );
   std::ptrdiff_t vibe_build_roi_qp_map(
-    uint32_t frame_width, uint32_t frame_height, uint32_t block_size, uint8_t has_cursor,
-    int32_t cursor_x, int32_t cursor_y, uint32_t cursor_radius_px,
-    const VibeCRoiDirtyRect *dirty_rects_ptr, std::size_t dirty_rects_len,
-    int8_t *out_qp_map_ptr, std::size_t out_qp_map_cap
+    uint32_t frame_width,
+    uint32_t frame_height,
+    uint32_t block_size,
+    uint8_t has_cursor,
+    int32_t cursor_x,
+    int32_t cursor_y,
+    uint32_t cursor_radius_px,
+    const VibeCRoiDirtyRect *dirty_rects_ptr,
+    std::size_t dirty_rects_len,
+    int8_t *out_qp_map_ptr,
+    std::size_t out_qp_map_cap
   );
   int vibe_compute_sps_vui_low_latency(uint32_t active_ltr_slots, VibeCSpsVuiLowLatencyParams *out_params);
   uint64_t vibe_cursor_lru_create();
@@ -561,13 +760,23 @@ extern "C" {
 
   // Desktop & Native Stage Live Integration Extensions (`ffi_desktop_ext.rs`):
   uint64_t vibe_lan_beacon_start(
-    const char *host_name, const char *ed25519_hex, uint16_t quic_port,
-    const char *os_family, const char *gpu_encoder, const char *max_res,
-    uint32_t max_fps, uint8_t hdr10
+    const char *host_name,
+    const char *ed25519_hex,
+    uint16_t quic_port,
+    const char *os_family,
+    const char *gpu_encoder,
+    const char *max_res,
+    uint32_t max_fps,
+    uint8_t hdr10
   );
   int vibe_lan_beacon_update(
-    uint64_t beacon_handle, const char *host_name, uint16_t quic_port,
-    const char *gpu_encoder, const char *max_res, uint32_t max_fps, uint8_t hdr10
+    uint64_t beacon_handle,
+    const char *host_name,
+    uint16_t quic_port,
+    const char *gpu_encoder,
+    const char *max_res,
+    uint32_t max_fps,
+    uint8_t hdr10
   );
   void vibe_lan_beacon_stop(uint64_t beacon_handle);
   char *vibe_discover_lan_hosts_json(uint32_t timeout_ms);
@@ -590,16 +799,19 @@ extern "C" {
   // Low eight bits are the controller selection. 0x100 restarts video in place.
   int64_t vibe_client_apply_experiments(uint64_t handle, uint32_t requests);
   // Call from the host media owner between frames. A nonzero return commits the prepared plan.
-  uint64_t vibe_server_pump_experiments(uint64_t server, uint64_t session, void *ctx,
-                                        int32_t (*prepare)(void *ctx, uint64_t plan));
+  uint64_t vibe_server_pump_experiments(uint64_t server, uint64_t session, void *ctx, int32_t (*prepare)(void *ctx, uint64_t plan));
   int vibe_server_enable_desktop_patches(uint64_t server_handle, uint8_t enable);
   std::size_t vibe_server_desktop_patch_limit(uint64_t server_handle, uint64_t session_id);
   std::size_t vibe_server_try_desktop_patch(
-    uint64_t server_handle, uint64_t session_id, uint32_t base_frame_id, const uint16_t *geometry,
-    const uint8_t *bgra, std::size_t len, uint32_t remaining_us
+    uint64_t server_handle,
+    uint64_t session_id,
+    uint32_t base_frame_id,
+    const uint16_t *geometry,
+    const uint8_t *bgra,
+    std::size_t len,
+    uint32_t remaining_us
   );
-  std::size_t vibe_client_pop_desktop_patch(uint64_t client, uint32_t base_frame_id, uint8_t *out,
-                                          std::size_t cap, uint32_t *serial = nullptr);
+  std::size_t vibe_client_pop_desktop_patch(uint64_t client, uint32_t base_frame_id, uint8_t *out, std::size_t cap, uint32_t *serial = nullptr);
   int vibe_client_patch_presented(uint64_t client, uint32_t base_frame_id, uint32_t serial);
   int vibe_server_prediction_backed_up(uint64_t server, uint64_t session);
   int vibe_server_peer_received_anchor(uint64_t server, uint64_t session_id, uint32_t frame_id);
@@ -611,19 +823,23 @@ extern "C" {
   int vibe_server_retained_audio_output_mode(uint64_t server_handle);
   int vibe_client_set_audio_output_mode(uint64_t client_handle, uint32_t mode);
   int32_t vibe_client_wait_audio(uint64_t client_handle, uint32_t timeout_ms);
+
   struct VibeDisplayScaleInfo {
     uint32_t current, original, maximum, virtual_display, output;
   };
+
   static_assert(sizeof(VibeDisplayScaleInfo) == 20);
   // The callback runs synchronously on the display owner. No pointers are retained.
   using VibeDisplayScaleFn = int32_t (*)(void *, int32_t, uint32_t, VibeDisplayScaleInfo *);
-  int32_t vibe_server_pump_display_scale(uint64_t server_handle, uint64_t session_id,
-                                         void *context, VibeDisplayScaleFn apply);
+  int32_t vibe_server_pump_display_scale(uint64_t server_handle, uint64_t session_id, void *context, VibeDisplayScaleFn apply);
   int vibe_server_kick_active_client(uint64_t server_handle);
   int vibe_server_notify_host_updating(uint64_t server_handle);
   int vibe_server_export_authorized_clients_json(uint64_t server_handle, char **out_json);
   int vibe_server_set_bootstrap_apps_json(
-    uint64_t server_handle, const char *host_name, const char *apps_json, uint32_t running_app_id
+    uint64_t server_handle,
+    const char *host_name,
+    const char *apps_json,
+    uint32_t running_app_id
   );
   int vibe_server_pop_clipboard_utf8(uint64_t server_handle, char **out_utf8);
   using VibeClipboardRead = std::ptrdiff_t (*)(uint8_t *, std::size_t, int32_t);
@@ -632,9 +848,14 @@ extern "C" {
   int32_t vibe_server_clipboard_changed(uint64_t server_handle);
   int vibe_server_push_clipboard_utf8(uint64_t server_handle, const char *utf8_text);
   std::ptrdiff_t vibe_server_pop_file_chunk(
-    uint64_t server_handle, uint64_t *out_transfer_id, uint32_t *out_action,
-    char **out_file_name, uint64_t *out_total_bytes, uint64_t *out_chunk_offset,
-    uint8_t *out_buf, std::size_t buf_cap
+    uint64_t server_handle,
+    uint64_t *out_transfer_id,
+    uint32_t *out_action,
+    char **out_file_name,
+    uint64_t *out_total_bytes,
+    uint64_t *out_chunk_offset,
+    uint8_t *out_buf,
+    std::size_t buf_cap
   );
   int vibe_server_set_file_transfer_dir(uint64_t server_handle, const char *utf8_dir);
   char *vibe_server_pop_file_notice_json(uint64_t server_handle);
@@ -645,25 +866,38 @@ extern "C" {
   int vibe_client_enqueue_upload_path(uint64_t client_handle, const char *utf8_local_path);
   char *vibe_client_pop_file_notice_json(uint64_t client_handle);
   uint64_t vibe_file_session_connect(
-    const char *server_addr_str, uint64_t client_identity_handle, const char *pinned_server_ed25519_hex
+    const char *server_addr_str,
+    uint64_t client_identity_handle,
+    const char *pinned_server_ed25519_hex
   );
   void vibe_file_session_close(uint64_t file_session_handle);
   char *vibe_file_list_dir_json(uint64_t handle, int is_stream_client, const char *utf8_path);
   char *vibe_client_download_item_json(uint64_t client, const char *path, int folder, const char *save_dir);
   char *vibe_file_walk_dir_json(uint64_t handle, int is_stream_client, const char *utf8_spec);
   int vibe_file_mkdir(
-    uint64_t handle, int is_stream_client, const char *utf8_base_dir, const char *utf8_rel_dir
+    uint64_t handle,
+    int is_stream_client,
+    const char *utf8_base_dir,
+    const char *utf8_rel_dir
   );
   int64_t vibe_file_transfer_open(
-    uint64_t handle, int is_stream_client, int is_upload, const char *utf8_spec_json,
-    int64_t expected_bytes, const char *utf8_expected_fp_hex, char **out_meta_json
+    uint64_t handle,
+    int is_stream_client,
+    int is_upload,
+    const char *utf8_spec_json,
+    int64_t expected_bytes,
+    const char *utf8_expected_fp_hex,
+    char **out_meta_json
   );
   int64_t vibe_file_transfer_io(uint64_t stream_handle, uint8_t *buf, std::size_t len);
   char *vibe_file_transfer_end(uint64_t stream_handle, int commit, int delete_remote_part);
 
   std::ptrdiff_t vibe_client_pop_audio_frame(
-    uint64_t client_handle, uint16_t *out_channels_mask, uint32_t *out_tw_seq,
-    uint8_t *out_buf, std::size_t buf_cap
+    uint64_t client_handle,
+    uint16_t *out_channels_mask,
+    uint32_t *out_tw_seq,
+    uint8_t *out_buf,
+    std::size_t buf_cap
   );
   int vibe_client_pop_clipboard_utf8(uint64_t client_handle, char **out_utf8);
   int vibe_client_send_clipboard_utf8(uint64_t client_handle, const char *utf8_text);
@@ -671,8 +905,16 @@ extern "C" {
   // wait=0 is a one-time read. wait=1 blocks for an event until unsubscribed.
   char *vibe_client_receive_clipboard(uint64_t client_handle, int32_t wait);
   int vibe_client_send_gamepad_state(
-    uint64_t client_handle, uint8_t controller_id, uint32_t seq, uint32_t button_flags,
-    uint8_t lt, uint8_t rt, int16_t lx, int16_t ly, int16_t rx, int16_t ry
+    uint64_t client_handle,
+    uint8_t controller_id,
+    uint32_t seq,
+    uint32_t button_flags,
+    uint8_t lt,
+    uint8_t rt,
+    int16_t lx,
+    int16_t ly,
+    int16_t rx,
+    int16_t ry
   );
 
 }  // extern "C"

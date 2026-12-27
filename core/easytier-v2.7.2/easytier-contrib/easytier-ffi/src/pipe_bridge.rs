@@ -17,9 +17,7 @@ use bytes::Bytes;
 use vibe_quic_core::ffi_abr::attach_tunnel_to_server_handle;
 use vibe_quic_core::net_policy::VspMigrationPolicy;
 use vibe_quic_core::peer_rendezvous::{PeerRendezvousHandler, RpcFuture};
-use vibe_quic_core::transport::{
-    InProcessTunnelEndpoint, TransportLinkClass, TunnelTrafficClass,
-};
+use vibe_quic_core::transport::{InProcessTunnelEndpoint, TransportLinkClass, TunnelTrafficClass};
 
 use crate::android_diagnostics::guard_ffi_int;
 use crate::pipe_endpoint::{
@@ -47,24 +45,38 @@ impl InProcessTunnelEndpoint for EasyTierRawPipeBridge {
         crate::pipe_peer_rpc::exchange(self.pipe.clone(), peer, request)
     }
 
-    fn supports_peer_rendezvous(&self) -> bool { true }
-
-    fn record_rendezvous(&self, result:vibe_quic_core::peer_rendezvous::Startup) {
-        *self.pipe.last_rendezvous.lock().unwrap_or_else(|e| e.into_inner())=Some(result);
+    fn supports_peer_rendezvous(&self) -> bool {
+        true
     }
 
-    fn traversal_scope(&self) -> (u64, bool) { self.pipe.updates.scope() }
+    fn record_rendezvous(&self, result: vibe_quic_core::peer_rendezvous::Startup) {
+        *self
+            .pipe
+            .last_rendezvous
+            .lock()
+            .unwrap_or_else(|e| e.into_inner()) = Some(result);
+    }
+
+    fn traversal_scope(&self) -> (u64, bool) {
+        self.pipe.updates.scope()
+    }
 
     #[cfg(test)]
-    fn loopback_mesh(&self) -> bool { self.pipe.isolated_mesh() }
+    fn loopback_mesh(&self) -> bool {
+        self.pipe.isolated_mesh()
+    }
 
-    fn direct_only(&self) -> bool { self.pipe.strict_p2p_only() }
+    fn direct_only(&self) -> bool {
+        self.pipe.strict_p2p_only()
+    }
 
     fn allows_physical_breakout(&self) -> bool {
         self.pipe.allows_physical_breakout()
     }
 
-    fn overlay_cost(&self, peer: u32) -> Option<u32> { self.pipe.overlay_cost(peer) }
+    fn overlay_cost(&self, peer: u32) -> Option<u32> {
+        self.pipe.overlay_cost(peer)
+    }
 
     fn peer_underlay_lan_ipv4(&self, peer: u32) -> Option<std::net::Ipv4Addr> {
         self.pipe.peer_underlay_lan_ipv4(peer)
@@ -159,10 +171,7 @@ impl InProcessTunnelEndpoint for EasyTierRawPipeBridge {
 /// Binds an active `EasyTierRawPipe` (`pipe_handle`, or `0` for active default pipe) directly
 /// into a `VibeQuicServer` (`server_handle`) inside Rust memory with zero raw C pointers.
 #[unsafe(no_mangle)]
-pub extern "C" fn easytier_pipe_bind_vsp_server(
-    server_handle: u64,
-    pipe_handle: u64,
-) -> c_int {
+pub extern "C" fn easytier_pipe_bind_vsp_server(server_handle: u64, pipe_handle: u64) -> c_int {
     guard_ffi_int("easytier_pipe_bind_vsp_server", || {
         if server_handle == 0 {
             return -1;

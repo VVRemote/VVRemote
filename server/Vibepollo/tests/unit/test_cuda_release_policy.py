@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
 """Exercise release GPU target selection without requiring a CUDA GPU/toolkit."""
+
 import os
 from pathlib import Path
 import subprocess
@@ -15,15 +16,13 @@ class CudaReleasePolicy(unittest.TestCase):
         with tempfile.TemporaryDirectory() as directory:
             script = Path(directory) / "policy.cmake"
             script.write_text(
-                'cmake_minimum_required(VERSION 3.25)\n'
+                "cmake_minimum_required(VERSION 3.25)\n"
                 f'set(CMAKE_CUDA_COMPILER_VERSION "{version}")\n'
-                f'set(SUNSHINE_REQUIRE_CUDA_PASCAL {"ON" if required else "OFF"})\n'
+                f"set(SUNSHINE_REQUIRE_CUDA_PASCAL {'ON' if required else 'OFF'})\n"
                 f'include("{ROOT.as_posix()}/cmake/compile_definitions/cuda_architectures.cmake")\n'
                 'message(STATUS "TARGETS=${CMAKE_CUDA_ARCHITECTURES}")\n'
             )
-            return subprocess.run(
-                ["cmake", "-P", str(script)], capture_output=True, text=True
-            )
+            return subprocess.run(["cmake", "-P", str(script)], capture_output=True, text=True)
 
     def test_release_retains_pascal_and_modern_targets(self):
         result = self.configure("12.9.86")
@@ -51,11 +50,14 @@ class CudaReleasePolicy(unittest.TestCase):
             stage = Path(directory)
             # Load real functions without executing distro detection/install.
             functions = stage / "functions.sh"
-            functions.write_text((ROOT / "scripts/linux_build.sh").read_text().split(
-                "# Determine the OS and call the appropriate function", 1)[0])
+            functions.write_text(
+                (ROOT / "scripts/linux_build.sh")
+                .read_text()
+                .split("# Determine the OS and call the appropriate function", 1)[0]
+            )
             nvcc = stage / "build/cuda/bin/nvcc"
             nvcc.parent.mkdir(parents=True)
-            script = r'''
+            script = r"""
 source "$FUNCTIONS"
 build_dir="$PWD/build"
 gcc_version=14
@@ -64,17 +66,22 @@ check_version() { return 1; }
 # Any attempt to auto-detect a system toolkit should fail this test.
 detect_nvcc_path() { echo 'unexpected system CUDA lookup' >&2; exit 99; }
 run_step_cmake
-'''
+"""
             for release in ("12.9", "13.3"):
                 nvcc.write_text(f"#!/bin/sh\necho 'Cuda compilation tools, release {release}, V{release}.86'\n")
                 nvcc.chmod(0o755)
                 result = subprocess.run(
-                    [BASH, "-c", script], cwd=stage,
+                    [BASH, "-c", script],
+                    cwd=stage,
                     env=dict(os.environ, FUNCTIONS=functions.as_posix()),
-                    capture_output=True, text=True)
+                    capture_output=True,
+                    text=True,
+                )
                 if release == "12.9":
                     self.assertEqual(result.returncode, 0, result.stderr)
-                    shell_stage = subprocess.run([BASH, "-c", "pwd -P"], cwd=stage, capture_output=True, text=True, check=True).stdout.strip()
+                    shell_stage = subprocess.run(
+                        [BASH, "-c", "pwd -P"], cwd=stage, capture_output=True, text=True, check=True
+                    ).stdout.strip()
                     self.assertIn(f"-DCMAKE_CUDA_COMPILER:PATH={shell_stage}/build/cuda/bin/nvcc", result.stdout)
                     self.assertIn("-DSUNSHINE_REQUIRE_CUDA_PASCAL=ON", result.stdout)
                 else:
@@ -85,7 +92,7 @@ run_step_cmake
         with tempfile.TemporaryDirectory() as directory:
             # Execute the real PKGBUILD build function, stubbing only external
             # tools, to observe the arguments passed to CMake.
-            script = '''
+            script = """
 set -e
 source "$REPO/packaging/linux/Arch/PKGBUILD"
 cmake() {
@@ -102,14 +109,19 @@ appstreamcli() { :; }
 appstream-util() { :; }
 desktop-file-validate() { :; }
 build
-'''
+"""
             for enabled in ("true", "false"):
                 fixture_src = Path(directory).as_posix()
-                env = dict(os.environ, REPO=ROOT.as_posix(), srcdir=fixture_src, _build_tests="ON",
-                           _use_cuda=enabled, CUDA_PATH="/opt/cuda-13",
-                           NVCC_CCBIN="/usr/bin/g++-15")
-                result = subprocess.run([BASH, "-c", script], cwd=directory, env=env,
-                                        capture_output=True, text=True)
+                env = dict(
+                    os.environ,
+                    REPO=ROOT.as_posix(),
+                    srcdir=fixture_src,
+                    _build_tests="ON",
+                    _use_cuda=enabled,
+                    CUDA_PATH="/opt/cuda-13",
+                    NVCC_CCBIN="/usr/bin/g++-15",
+                )
+                result = subprocess.run([BASH, "-c", script], cwd=directory, env=env, capture_output=True, text=True)
                 self.assertEqual(result.returncode, 0, result.stderr)
                 gates = [line for line in result.stdout.splitlines() if line.endswith("-GATE")]
                 self.assertEqual(gates, ["CONFIGURE-GATE", "COMPONENT-GATE", "FULL-GATE"])
@@ -128,11 +140,11 @@ build
             stage = Path(directory)
             (stage / "build").mkdir()
             (stage / "cuda/bin").mkdir(parents=True)
-            (stage / "build/vibepollo").write_text(
-                '#!/bin/sh\necho version >> "$GATE_LOG"\necho fixture-version\n')
+            (stage / "build/vibepollo").write_text('#!/bin/sh\necho version >> "$GATE_LOG"\necho fixture-version\n')
             (stage / "cuda/bin/cuobjdump").write_text(
-                '#!/bin/sh\necho pascal >> "$GATE_LOG"\nprintf "%s\\n" "$DEVICE_ELF"\n')
-            script = '''
+                '#!/bin/sh\necho pascal >> "$GATE_LOG"\nprintf "%s\\n" "$DEVICE_ELF"\n'
+            )
+            script = """
 set -e
 export GATE_LOG="$PWD/gates"
 chmod +x build/vibepollo cuda/bin/cuobjdump
@@ -149,18 +161,29 @@ check
 cd "$srcdir"
 package
 [[ "$(stat -c %a "$pkgdir/usr/lib/$pkgname/kwin-bridge/libvibeshine-kwin-gpu.so")" == 644 ]]
-'''
+"""
             for name, elf, ctest_result, gates in (
-                    ("success", "fixture.sm_61.cubin", "0", ["version", "pascal", "ctest", "package"]),
-                    ("missing-pascal", "fixture.sm_89.cubin", "0", ["version", "pascal"]),
-                    ("failed-ctest", "fixture.sm_61.cubin", "1", ["version", "pascal", "ctest"])):
+                ("success", "fixture.sm_61.cubin", "0", ["version", "pascal", "ctest", "package"]),
+                ("missing-pascal", "fixture.sm_89.cubin", "0", ["version", "pascal"]),
+                ("failed-ctest", "fixture.sm_61.cubin", "1", ["version", "pascal", "ctest"]),
+            ):
                 with self.subTest(gate=name):
                     (stage / "gates").unlink(missing_ok=True)
-                    result = subprocess.run([BASH, "-c", script], cwd=stage,
-                                            env=dict(os.environ, REPO=ROOT.as_posix(), CARCH="x86_64",
-                                                     _use_cuda="true", _build_tests="ON",
-                                                     DEVICE_ELF=elf, CTEST_RESULT=ctest_result),
-                                            capture_output=True, text=True)
+                    result = subprocess.run(
+                        [BASH, "-c", script],
+                        cwd=stage,
+                        env=dict(
+                            os.environ,
+                            REPO=ROOT.as_posix(),
+                            CARCH="x86_64",
+                            _use_cuda="true",
+                            _build_tests="ON",
+                            DEVICE_ELF=elf,
+                            CTEST_RESULT=ctest_result,
+                        ),
+                        capture_output=True,
+                        text=True,
+                    )
                     self.assertEqual((stage / "gates").read_text().splitlines(), gates)
                     if name == "success":
                         self.assertEqual(result.returncode, 0, result.stderr)

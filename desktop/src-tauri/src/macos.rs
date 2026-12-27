@@ -16,7 +16,8 @@ unsafe extern "C" {
     fn vv_mac_prefers_chinese() -> bool;
     fn vv_mac_login_enabled() -> bool;
     fn vv_mac_set_login(enable: bool);
-    fn vv_mac_pick_paths(folder: bool, title: *const c_char, initial: *const c_char) -> *mut c_char;
+    fn vv_mac_pick_paths(folder: bool, title: *const c_char, initial: *const c_char)
+    -> *mut c_char;
     #[cfg(feature = "desktop-shell")]
     fn vv_mac_permissions(request: u32) -> u32;
 }
@@ -29,7 +30,11 @@ pub(super) fn prefers_chinese() -> bool {
 pub(super) fn login_status() -> AutostartStatus {
     // SAFETY: only queries SMAppService status for the calling application.
     let enabled = unsafe { vv_mac_login_enabled() };
-    AutostartStatus { enabled, service_registered: false, user_logon_registered: enabled }
+    AutostartStatus {
+        enabled,
+        service_registered: false,
+        user_logon_registered: enabled,
+    }
 }
 
 pub(super) fn set_login(enabled: bool) -> AutostartStatus {
@@ -51,29 +56,40 @@ pub(super) fn install_app_menu(app: &tauri::AppHandle) -> tauri::Result<()> {
             let _ = crate::quit::commands::ask(item.app_handle());
         })
         .build(app)?;
-    let application = Submenu::with_items(app, crate::ui_language::app_name(), true, &[
-        &PredefinedMenuItem::about(app, None, None)?,
-        &PredefinedMenuItem::separator(app)?,
-        &PredefinedMenuItem::services(app, None)?,
-        &PredefinedMenuItem::separator(app)?,
-        &PredefinedMenuItem::hide(app, None)?,
-        &PredefinedMenuItem::hide_others(app, None)?,
-        &PredefinedMenuItem::separator(app)?,
-        &quit,
-    ])?;
+    let application = Submenu::with_items(
+        app,
+        crate::ui_language::app_name(),
+        true,
+        &[
+            &PredefinedMenuItem::about(app, None, None)?,
+            &PredefinedMenuItem::separator(app)?,
+            &PredefinedMenuItem::services(app, None)?,
+            &PredefinedMenuItem::separator(app)?,
+            &PredefinedMenuItem::hide(app, None)?,
+            &PredefinedMenuItem::hide_others(app, None)?,
+            &PredefinedMenuItem::separator(app)?,
+            &quit,
+        ],
+    )?;
     menu.insert(&application, 0)?;
     app.set_menu(menu)?;
     Ok(())
 }
 
 pub(super) fn pick_paths(folder: bool, initial: &str) -> Vec<String> {
-    let title = if folder { crate::ui_language::download_dialog() } else { crate::ui_language::upload_dialog() };
+    let title = if folder {
+        crate::ui_language::download_dialog()
+    } else {
+        crate::ui_language::upload_dialog()
+    };
     let (Ok(title), Ok(initial)) = (CString::new(title), CString::new(initial)) else {
         return Vec::new();
     };
     // SAFETY: both NUL-terminated inputs live through the synchronous call.
     let ptr = unsafe { vv_mac_pick_paths(folder, title.as_ptr(), initial.as_ptr()) };
-    if ptr.is_null() { return Vec::new(); }
+    if ptr.is_null() {
+        return Vec::new();
+    }
     // SAFETY: the bridge returns a private strndup allocation. Deserialize owned
     // strings before freeing it, including when decoding fails.
     let paths = serde_json::from_slice(unsafe { CStr::from_ptr(ptr) }.to_bytes());
@@ -84,11 +100,16 @@ pub(super) fn pick_paths(folder: bool, initial: &str) -> Vec<String> {
 #[cfg(feature = "desktop-shell")]
 #[derive(serde::Deserialize)]
 #[serde(rename_all = "lowercase")]
-pub enum Permission { Screen, Input }
+pub enum Permission {
+    Screen,
+    Input,
+}
 
 #[cfg(feature = "desktop-shell")]
 #[tauri::command]
-pub async fn macos_host_permissions(request: Option<Permission>) -> Result<serde_json::Value, String> {
+pub async fn macos_host_permissions(
+    request: Option<Permission>,
+) -> Result<serde_json::Value, String> {
     let requested = match request {
         None => 0,
         Some(Permission::Screen) => 1,
@@ -98,7 +119,9 @@ pub async fn macos_host_permissions(request: Option<Permission>) -> Result<serde
         // SAFETY: the native side receives only this validated request id.
         let flags = unsafe { vv_mac_permissions(requested) };
         serde_json::json!({ "screen": flags & 1 != 0, "input": flags & 2 != 0 })
-    }).await.map_err(|error| error.to_string())
+    })
+    .await
+    .map_err(|error| error.to_string())
 }
 
 #[test]
@@ -127,9 +150,15 @@ fn resolves_real_bundled_sidecars_only() {
 #[cfg(test)]
 fn test_home(label: &str) -> PathBuf {
     use std::os::unix::fs::DirBuilderExt;
-    let nonce = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_nanos();
+    let nonce = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap()
+        .as_nanos();
     let home = PathBuf::from(format!("/tmp/vv-{label}-{}-{nonce}", std::process::id()));
-    std::fs::DirBuilder::new().mode(0o700).create(&home).unwrap();
+    std::fs::DirBuilder::new()
+        .mode(0o700)
+        .create(&home)
+        .unwrap();
     home
 }
 
@@ -160,13 +189,27 @@ async fn staged_mac_processes_accept_workbench_protocols() {
     let worker = sidecar(&exe, "vv-stage-worker").expect("stage worker must ship beside the app");
     let supervisor = StageSupervisor::new(Some(worker));
     let mut ready = 0;
-    let launch = supervisor.launch_stage_session(StageLaunchRequest {
-        target_endpoint: "127.0.0.1:47999".into(), client_ed25519_pubkey_hex: "a".repeat(64),
-        pinned_server_ed25519_hex: "b".repeat(64), app_id: 1, width: 1280, height: 720,
-        fps_x100: 6000, target_max_bitrate_kbps: 8000, display_index: 0, enable_hdr10: false,
-        enable_duplex_mic: false, target_supports_vsp1: true, client_pkcs8_hex: String::new(),
-        easytier_pipe_json: String::new(),
-    }, "", true, || ready += 1);
+    let launch = supervisor.launch_stage_session(
+        StageLaunchRequest {
+            target_endpoint: "127.0.0.1:47999".into(),
+            client_ed25519_pubkey_hex: "a".repeat(64),
+            pinned_server_ed25519_hex: "b".repeat(64),
+            app_id: 1,
+            width: 1280,
+            height: 720,
+            fps_x100: 6000,
+            target_max_bitrate_kbps: 8000,
+            display_index: 0,
+            enable_hdr10: false,
+            enable_duplex_mic: false,
+            target_supports_vsp1: true,
+            client_pkcs8_hex: String::new(),
+            easytier_pipe_json: String::new(),
+        },
+        "",
+        true,
+        || ready += 1,
+    );
     let status = timeout(Duration::from_secs(10), launch).await.unwrap();
     assert_eq!(status.phase, StageLifecyclePhase::ExitedCleanly);
     assert_eq!(ready, 1);
@@ -181,21 +224,35 @@ async fn staged_mac_processes_accept_workbench_protocols() {
     let socket = home.join("ipc/ctrl.sock");
     let ipc = HostIpcClient::new(socket.to_str().unwrap());
     let mut child = tokio::process::Command::new(daemon)
-        .env("HOME", &home).arg("--ipc-endpoint").arg(&socket)
-        .kill_on_drop(true).spawn().unwrap();
+        .env("HOME", &home)
+        .arg("--ipc-endpoint")
+        .arg(&socket)
+        .kill_on_drop(true)
+        .spawn()
+        .unwrap();
     timeout(Duration::from_secs(15), async {
         loop {
-            assert!(child.try_wait().unwrap().is_none(), "Mac daemon exited at startup");
-            if ipc.call_raw_ipc("host.ping", json!({})).await.is_ok() { break; }
+            assert!(
+                child.try_wait().unwrap().is_none(),
+                "Mac daemon exited at startup"
+            );
+            if ipc.call_raw_ipc("host.ping", json!({})).await.is_ok() {
+                break;
+            }
             sleep(Duration::from_millis(25)).await;
         }
-        let status = ipc.call_raw_ipc("host.get_status", json!({})).await.unwrap();
+        let status = ipc
+            .call_raw_ipc("host.get_status", json!({}))
+            .await
+            .unwrap();
         assert_eq!(status["host_name"], "Mac IPC test");
         assert_eq!(status["os_family"], "macos");
         assert_eq!(status["quic_running"], false);
         let result = ipc.call_raw_ipc("host.shutdown", json!({})).await.unwrap();
         assert_eq!(result["shutting_down"], true);
         assert!(child.wait().await.unwrap().success());
-    }).await.expect("Mac daemon startup/IPC/shutdown timed out");
+    })
+    .await
+    .expect("Mac daemon startup/IPC/shutdown timed out");
     fs::remove_dir_all(home).unwrap();
 }

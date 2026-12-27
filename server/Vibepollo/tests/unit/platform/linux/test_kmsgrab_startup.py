@@ -5,6 +5,7 @@ immutable distinct payloads: cached PQ 10 remains readable while current SDR is
 zero or EOTF0 blob 11. This does not test a native codec, RTSP transaction, whole
 KMS initialization or atomic metadata-to-scanout behavior.
 """
+
 from pathlib import Path
 import argparse
 import os
@@ -15,15 +16,15 @@ import tempfile
 
 def function(source, marker, last=False):
     start = source.rindex(marker) if last else source.index(marker)
-    brace = source.index('{', start)
+    brace = source.index("{", start)
     depth, end = 1, brace + 1
     while depth:
-        depth += (source[end] == '{') - (source[end] == '}')
+        depth += (source[end] == "{") - (source[end] == "}")
         end += 1
     return source[start:end]
 
 
-PRELUDE = r'''
+PRELUDE = r"""
 #include "src/platform/linux/kmsgrab_hdr.h"
 #include "src/platform/linux/session_backend.h"
 #include <algorithm>
@@ -161,8 +162,8 @@ namespace video {
  namespace logging {auto bracket(auto value){return value;}}
 @@MAKE_ENCODE_DEVICE@@
 }
-'''
-POSTLUDE=r'''
+"""
+POSTLUDE = r"""
 void startup(probe::observation_t initial,probe::observation_t current,bool admitted,bool backend_hyprland,bool expected_hdr) {
  using namespace platf;
  for(auto type:{mem_type_e::system,mem_type_e::vaapi,mem_type_e::cuda,mem_type_e::vulkan})
@@ -214,57 +215,90 @@ int main(){
  startup(observation_t{11},observation_t{0},true,false,false);
  std::cout<<"PASS: "<<probe::cases<<" production startup sequences; immutable cached PQ/current zero or EOTF0; initial getters + encoder selection before captures; concurrent getter/unknown/rejection/KWin controls\n";
 }
-'''
+"""
 
 
 def main():
-    parser=argparse.ArgumentParser(description=__doc__)
-    parser.add_argument('source',type=Path)
-    parser.add_argument('compiler',nargs='?',default='c++')
-    parser.add_argument('--output-dir',type=Path)
-    parser.add_argument('--sanitizers',action='store_true')
-    args=parser.parse_args()
-    root=args.source.resolve()
-    kms=(root/'src/platform/linux/kmsgrab.cpp').read_text()
-    video=(root/'src/video.cpp').read_text()
-    types=(root/'src/video_colorspace.h').read_text()
-    colors=(root/'src/video_colorspace.cpp').read_text()
-    marker='                auto connector_props = card.connector_props(*connector_id);\n'
-    start=kms.index(marker)
-    end=kms.index('\n',kms.index('hdr_metadata_blob_id = card.prop_value_by_name',start))
-    properties='\n'.join(function(kms,marker)for marker in (
-        '      std::vector<std::pair<prop_t, std::uint64_t>> props(',
-        '      std::vector<std::pair<prop_t, std::uint64_t>> connector_props(',
-        '      std::optional<std::uint64_t> prop_value_by_name(',
-    ))
-    replacements={
-        '@@COLOR_TYPES@@':function(types,'  enum class colorspace_e {')+';\n'+function(types,'  struct sunshine_colorspace_t {')+';',
-        '@@COLOR_FUNCTIONS@@':function(colors,'  bool colorspace_is_hdr(')+'\n'+function(colors,'  sunshine_colorspace_t colorspace_from_client_config('),
-        '@@PROPERTY_METHODS@@':properties,
-        '@@INIT_LOOKUP@@':kms[start:end],
-        '@@STRICT@@':function(kms,'      bool sdr_capture_allowed('),
-        '@@GETTERS@@':function(kms,'      bool is_hdr() {')+'\n'+function(kms,'      bool get_hdr_metadata(SS_HDR_METADATA &metadata) {'),
-        '@@FACTORY@@':function(kms,'  std::shared_ptr<display_t> kms_display('),
-        '@@MAKE_ENCODE_DEVICE@@':function(video,'  std::unique_ptr<platf::encode_device_t> make_encode_device(',last=True),
-        '@@BRAND@@':'VIBEPOLLO' if 'VIBEPOLLO_MACHINE_HOST' in (root/'src/platform/linux/session_backend.h').read_text() else 'VIBESHINE',
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("source", type=Path)
+    parser.add_argument("compiler", nargs="?", default="c++")
+    parser.add_argument("--output-dir", type=Path)
+    parser.add_argument("--sanitizers", action="store_true")
+    args = parser.parse_args()
+    root = args.source.resolve()
+    kms = (root / "src/platform/linux/kmsgrab.cpp").read_text()
+    video = (root / "src/video.cpp").read_text()
+    types = (root / "src/video_colorspace.h").read_text()
+    colors = (root / "src/video_colorspace.cpp").read_text()
+    marker = "                auto connector_props = card.connector_props(*connector_id);\n"
+    start = kms.index(marker)
+    end = kms.index("\n", kms.index("hdr_metadata_blob_id = card.prop_value_by_name", start))
+    properties = "\n".join(
+        function(kms, marker)
+        for marker in (
+            "      std::vector<std::pair<prop_t, std::uint64_t>> props(",
+            "      std::vector<std::pair<prop_t, std::uint64_t>> connector_props(",
+            "      std::optional<std::uint64_t> prop_value_by_name(",
+        )
+    )
+    replacements = {
+        "@@COLOR_TYPES@@": function(types, "  enum class colorspace_e {")
+        + ";\n"
+        + function(types, "  struct sunshine_colorspace_t {")
+        + ";",
+        "@@COLOR_FUNCTIONS@@": function(colors, "  bool colorspace_is_hdr(")
+        + "\n"
+        + function(colors, "  sunshine_colorspace_t colorspace_from_client_config("),
+        "@@PROPERTY_METHODS@@": properties,
+        "@@INIT_LOOKUP@@": kms[start:end],
+        "@@STRICT@@": function(kms, "      bool sdr_capture_allowed("),
+        "@@GETTERS@@": function(kms, "      bool is_hdr() {")
+        + "\n"
+        + function(kms, "      bool get_hdr_metadata(SS_HDR_METADATA &metadata) {"),
+        "@@FACTORY@@": function(kms, "  std::shared_ptr<display_t> kms_display("),
+        "@@MAKE_ENCODE_DEVICE@@": function(
+            video, "  std::unique_ptr<platf::encode_device_t> make_encode_device(", last=True
+        ),
+        "@@BRAND@@": "VIBEPOLLO"
+        if "VIBEPOLLO_MACHINE_HOST" in (root / "src/platform/linux/session_backend.h").read_text()
+        else "VIBESHINE",
     }
-    program=PRELUDE+POSTLUDE
-    for marker,body in replacements.items():program=program.replace(marker,body)
-    with tempfile.TemporaryDirectory(prefix='kms-startup-')as temporary:
-        output=args.output_dir.resolve()if args.output_dir else Path(temporary)
-        output.mkdir(parents=True,exist_ok=True)
-        cpp,binary=output/'startup.cpp',output/'startup'
+    program = PRELUDE + POSTLUDE
+    for marker, body in replacements.items():
+        program = program.replace(marker, body)
+    with tempfile.TemporaryDirectory(prefix="kms-startup-") as temporary:
+        output = args.output_dir.resolve() if args.output_dir else Path(temporary)
+        output.mkdir(parents=True, exist_ok=True)
+        cpp, binary = output / "startup.cpp", output / "startup"
         cpp.write_text(program)
-        flags=shlex.split(subprocess.check_output(['pkg-config','--cflags','libdrm'],text=True))
-        command=[args.compiler,'-std=c++23','-pthread','-Wall','-Wextra','-Werror','-Wno-sign-compare','-I',str(root),str(cpp),*flags,'-o',str(binary)]
-        if args.sanitizers:command[1:1]=['-O1','-g','-fsanitize=address,undefined','-fno-omit-frame-pointer']
-        result=subprocess.run(command,capture_output=True,text=True)
-        (output/'compile.log').write_text(result.stdout+result.stderr)
-        if result.returncode:print(result.stdout+result.stderr);return result.returncode
-        result=subprocess.run([str(binary)],capture_output=True,text=True,timeout=30,env=os.environ.copy())
-        (output/'result.log').write_text(result.stdout+result.stderr)
-        print(result.stdout+result.stderr,end='')
+        flags = shlex.split(subprocess.check_output(["pkg-config", "--cflags", "libdrm"], text=True))
+        command = [
+            args.compiler,
+            "-std=c++23",
+            "-pthread",
+            "-Wall",
+            "-Wextra",
+            "-Werror",
+            "-Wno-sign-compare",
+            "-I",
+            str(root),
+            str(cpp),
+            *flags,
+            "-o",
+            str(binary),
+        ]
+        if args.sanitizers:
+            command[1:1] = ["-O1", "-g", "-fsanitize=address,undefined", "-fno-omit-frame-pointer"]
+        result = subprocess.run(command, capture_output=True, text=True)
+        (output / "compile.log").write_text(result.stdout + result.stderr)
+        if result.returncode:
+            print(result.stdout + result.stderr)
+            return result.returncode
+        result = subprocess.run([str(binary)], capture_output=True, text=True, timeout=30, env=os.environ.copy())
+        (output / "result.log").write_text(result.stdout + result.stderr)
+        print(result.stdout + result.stderr, end="")
         return result.returncode
 
 
-if __name__=='__main__':raise SystemExit(main())
+if __name__ == "__main__":
+    raise SystemExit(main())

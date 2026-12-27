@@ -6,8 +6,8 @@
 
 #ifdef _WIN32
 
-  #include "src/platform/windows/rtss_integration.h"
   #include "src/framegen_policy.h"
+  #include "src/platform/windows/rtss_integration.h"
 
   #include <cstdint>
   #include <optional>

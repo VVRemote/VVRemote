@@ -15,11 +15,7 @@
 namespace host_stats {
   class service_t::impl_t {
   public:
-    impl_t(provider_factory_t provider_factory,
-           enabled_provider_t enabled_provider,
-           interval_provider_t interval_provider,
-           diagnostic_t diagnostic,
-           consumer_grace_provider_t consumer_grace_provider):
+    impl_t(provider_factory_t provider_factory, enabled_provider_t enabled_provider, interval_provider_t interval_provider, diagnostic_t diagnostic, consumer_grace_provider_t consumer_grace_provider):
         provider_factory(std::move(provider_factory)),
         enabled_provider(std::move(enabled_provider)),
         interval_provider(std::move(interval_provider)),
@@ -167,18 +163,8 @@ namespace host_stats {
     }
   }
 
-  service_t::service_t(provider_factory_t provider_factory,
-                       enabled_provider_t enabled_provider,
-                       interval_provider_t interval_provider,
-                       diagnostic_t diagnostic,
-                       consumer_grace_provider_t consumer_grace_provider):
-      _impl(std::make_unique<impl_t>(
-        std::move(provider_factory),
-        std::move(enabled_provider),
-        std::move(interval_provider),
-        std::move(diagnostic),
-        std::move(consumer_grace_provider)
-      )) {}
+  service_t::service_t(provider_factory_t provider_factory, enabled_provider_t enabled_provider, interval_provider_t interval_provider, diagnostic_t diagnostic, consumer_grace_provider_t consumer_grace_provider):
+      _impl(std::make_unique<impl_t>(std::move(provider_factory), std::move(enabled_provider), std::move(interval_provider), std::move(diagnostic), std::move(consumer_grace_provider))) {}
 
   service_t::~service_t() {
     std::uint64_t generation = 0;

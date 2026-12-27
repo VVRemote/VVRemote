@@ -1,15 +1,13 @@
 #pragma once
 
 #include "src/platform/windows/display_helper_borrow_native.h"
-
 #include "src/platform/windows/display_helper_v2/interfaces.h"
 
 #include <boost/algorithm/string/predicate.hpp>
-#include <winioctl.h>
-
 #include <display_device/windows/win_api_layer.h>
 #include <display_device/windows/win_api_recovery.h>
 #include <display_device/windows/win_display_device.h>
+#include <winioctl.h>
 
 #if defined(__GNUC__)
   #pragma GCC diagnostic push
@@ -22,7 +20,7 @@
 #endif
 
 namespace display_helper::v2 {
-  class WinVirtualDisplayDriver final : public IVirtualDisplayDriver {
+  class WinVirtualDisplayDriver final: public IVirtualDisplayDriver {
   public:
     ~WinVirtualDisplayDriver() override {
       close_handle();
@@ -30,14 +28,18 @@ namespace display_helper::v2 {
 
     bool disable() override {
       auto borrow_mutation = display_helper::borrow::native_mutation_scope_t::enter(true);
-      if (!borrow_mutation) return false;
+      if (!borrow_mutation) {
+        return false;
+      }
       close_handle();
       return true;
     }
 
     bool enable() override {
       auto borrow_mutation = display_helper::borrow::native_mutation_scope_t::enter(true);
-      if (!borrow_mutation) return false;
+      if (!borrow_mutation) {
+        return false;
+      }
       if (handle_ != INVALID_HANDLE_VALUE && handle_ != nullptr) {
         return true;
       }
@@ -47,7 +49,9 @@ namespace display_helper::v2 {
 
     bool is_available() override {
       auto borrow_mutation = display_helper::borrow::native_mutation_scope_t::enter(true);
-      if (!borrow_mutation) return false;
+      if (!borrow_mutation) {
+        return false;
+      }
       HANDLE h = SUDOVDA::OpenDevice(&SUDOVDA::SUVDA_INTERFACE_GUID);
       if (h == INVALID_HANDLE_VALUE || h == nullptr) {
         return false;
@@ -59,7 +63,8 @@ namespace display_helper::v2 {
     // Called only after the producer mutation gate is closed and drained.
     std::uint64_t control_handle_for_borrow() const {
       return handle_ != INVALID_HANDLE_VALUE && handle_ != nullptr ?
-        static_cast<std::uint64_t>(reinterpret_cast<std::uintptr_t>(handle_)) : 0;
+               static_cast<std::uint64_t>(reinterpret_cast<std::uintptr_t>(handle_)) :
+               0;
     }
 
     std::string device_id() override {
@@ -123,7 +128,9 @@ namespace display_helper::v2 {
   private:
     void close_handle() {
       auto borrow_mutation = display_helper::borrow::native_mutation_scope_t::enter(true);
-      if (!borrow_mutation) return ;
+      if (!borrow_mutation) {
+        return;
+      }
       if (handle_ != INVALID_HANDLE_VALUE && handle_ != nullptr) {
         CloseHandle(handle_);
         handle_ = INVALID_HANDLE_VALUE;

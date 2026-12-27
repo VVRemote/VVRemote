@@ -42,7 +42,9 @@ namespace vibe::local_ipc {
     std::array<Slot, 4> slots {};
 
     static int remaining_ms(Deadline deadline) noexcept {
-      if (deadline == Deadline::max()) return -1;
+      if (deadline == Deadline::max()) {
+        return -1;
+      }
       const auto left = std::chrono::ceil<std::chrono::milliseconds>(deadline - Clock::now()).count();
       return left > 0 ? static_cast<int>(left) : 0;
     }
@@ -52,15 +54,23 @@ namespace vibe::local_ipc {
 
     ~Io() {
       for (auto &slot : slots) {
-        if (slot.client != INVALID_HANDLE_VALUE) CloseHandle(slot.client);
-        if (slot.ready) CloseHandle(slot.ready);
+        if (slot.client != INVALID_HANDLE_VALUE) {
+          CloseHandle(slot.client);
+        }
+        if (slot.ready) {
+          CloseHandle(slot.ready);
+        }
       }
-      if (stopping) CloseHandle(stopping);
+      if (stopping) {
+        CloseHandle(stopping);
+      }
     }
 
     bool open(const std::string &path) {
       stopping = CreateEventW(nullptr, TRUE, FALSE, nullptr);
-      if (!stopping) return false;
+      if (!stopping) {
+        return false;
+      }
       const std::wstring wpath(path.begin(), path.end());
       std::wstring sddl = L"D:P(A;;GA;;;SY)(A;;GA;;;BA)(A;;GRGW;;;IU)";
       HANDLE tok = nullptr;
@@ -93,10 +103,10 @@ namespace vibe::local_ipc {
       for (auto &slot : slots) {
         slot.ready = CreateEventW(nullptr, TRUE, FALSE, nullptr);
         DWORD mode = PIPE_ACCESS_DUPLEX | FILE_FLAG_OVERLAPPED;
-        if (&slot == &slots.front()) mode |= FILE_FLAG_FIRST_PIPE_INSTANCE;
-        slot.client = CreateNamedPipeW(wpath.c_str(), mode,
-          PIPE_TYPE_BYTE | PIPE_READMODE_BYTE | PIPE_WAIT | PIPE_REJECT_REMOTE_CLIENTS,
-          static_cast<DWORD>(slots.size()), 65536, 65536, 0, &sa);
+        if (&slot == &slots.front()) {
+          mode |= FILE_FLAG_FIRST_PIPE_INSTANCE;
+        }
+        slot.client = CreateNamedPipeW(wpath.c_str(), mode, PIPE_TYPE_BYTE | PIPE_READMODE_BYTE | PIPE_WAIT | PIPE_REJECT_REMOTE_CLIENTS, static_cast<DWORD>(slots.size()), 65536, 65536, 0, &sa);
         if (!slot.ready || slot.client == INVALID_HANDLE_VALUE) {
           ok = false;
           break;
@@ -127,7 +137,9 @@ namespace vibe::local_ipc {
       OVERLAPPED op {};
       op.hEvent = slot.ready;
       ResetEvent(slot.ready);
-      if (ConnectNamedPipe(slot.client, &op)) return true;
+      if (ConnectNamedPipe(slot.client, &op)) {
+        return true;
+      }
       const DWORD err = GetLastError();
       DWORD n = 0;
       return err == ERROR_PIPE_CONNECTED ||
@@ -137,22 +149,29 @@ namespace vibe::local_ipc {
     void disconnect(Slot &slot, bool reuse) noexcept {
       // Disconnect discards unread bytes. During shutdown let CloseHandle
       // retire the pipe after join so a queued host.shutdown reply survives.
-      if (reuse) DisconnectNamedPipe(slot.client);
+      if (reuse) {
+        DisconnectNamedPipe(slot.client);
+      }
     }
 
     bool transfer(Slot &slot, void *buffer, std::size_t len, bool writing, Deadline deadline) noexcept {
       auto *p = static_cast<uint8_t *>(buffer);
       while (len) {
-        if (!remaining_ms(deadline)) return false;
+        if (!remaining_ms(deadline)) {
+          return false;
+        }
         OVERLAPPED op {};
         op.hEvent = slot.ready;
         ResetEvent(slot.ready);
         DWORD n = 0;
         const auto size = static_cast<DWORD>(len);
-        const BOOL done = writing ? WriteFile(slot.client, p, size, &n, &op)
-                                  : ReadFile(slot.client, p, size, &n, &op);
-        if (!done && (GetLastError() != ERROR_IO_PENDING || !finish_pending(slot, op, n, deadline))) return false;
-        if (!n) return false;
+        const BOOL done = writing ? WriteFile(slot.client, p, size, &n, &op) : ReadFile(slot.client, p, size, &n, &op);
+        if (!done && (GetLastError() != ERROR_IO_PENDING || !finish_pending(slot, op, n, deadline))) {
+          return false;
+        }
+        if (!n) {
+          return false;
+        }
         p += n;
         len -= n;
       }
@@ -165,33 +184,53 @@ namespace vibe::local_ipc {
     std::string socket_path;
 
     ~Io() {
-      if (wake[0] >= 0) ::close(wake[0]);
-      if (wake[1] >= 0) ::close(wake[1]);
-      if (listener >= 0) ::close(listener);
-      if (!socket_path.empty()) ::unlink(socket_path.c_str());
+      if (wake[0] >= 0) {
+        ::close(wake[0]);
+      }
+      if (wake[1] >= 0) {
+        ::close(wake[1]);
+      }
+      if (listener >= 0) {
+        ::close(listener);
+      }
+      if (!socket_path.empty()) {
+        ::unlink(socket_path.c_str());
+      }
     }
 
     bool open(const std::string &path) {
       sockaddr_un addr {};
-      if (path.empty() || path.size() >= sizeof(addr.sun_path)) return false;
+      if (path.empty() || path.size() >= sizeof(addr.sun_path)) {
+        return false;
+      }
       const auto parent = std::filesystem::path(path).parent_path();
       std::error_code ec;
       std::filesystem::create_directories(parent, ec);
       struct stat st {};
       if (ec || ::lstat(parent.c_str(), &st) != 0 || !S_ISDIR(st.st_mode) ||
-          st.st_uid != ::geteuid() || ::chmod(parent.c_str(), 0700) != 0) return false;
+          st.st_uid != ::geteuid() || ::chmod(parent.c_str(), 0700) != 0) {
+        return false;
+      }
 
-      if (::pipe(wake) != 0) return false;
+      if (::pipe(wake) != 0) {
+        return false;
+      }
       listener = ::socket(AF_UNIX, SOCK_STREAM, 0);
-      if (listener < 0 || ::fcntl(listener, F_SETFL, O_NONBLOCK) == -1) return false;
+      if (listener < 0 || ::fcntl(listener, F_SETFL, O_NONBLOCK) == -1) {
+        return false;
+      }
       for (int fd : {listener, wake[0], wake[1]}) {
-        if (::fcntl(fd, F_SETFD, FD_CLOEXEC) == -1) return false;
+        if (::fcntl(fd, F_SETFD, FD_CLOEXEC) == -1) {
+          return false;
+        }
       }
       (void) ::fchmod(listener, 0600);
       addr.sun_family = AF_UNIX;
       std::memcpy(addr.sun_path, path.c_str(), path.size() + 1U);
       ::unlink(path.c_str());
-      if (::bind(listener, reinterpret_cast<const sockaddr *>(&addr), sizeof(addr)) != 0) return false;
+      if (::bind(listener, reinterpret_cast<const sockaddr *>(&addr), sizeof(addr)) != 0) {
+        return false;
+      }
       socket_path = path;
       return ::chmod(path.c_str(), 0600) == 0 && ::listen(listener, 16) == 0;
     }
@@ -215,18 +254,26 @@ namespace vibe::local_ipc {
     bool connect(Slot &slot) noexcept {
       // One accept waiter avoids waking all workers for a single connection.
       std::lock_guard lock(accept_mutex);
-      if (!wait_ready(listener, POLLIN, Deadline::max())) return false;
+      if (!wait_ready(listener, POLLIN, Deadline::max())) {
+        return false;
+      }
       slot.client = ::accept(listener, nullptr, nullptr);
-      if (slot.client < 0 || ::fcntl(slot.client, F_SETFD, FD_CLOEXEC) == -1) return false;
+      if (slot.client < 0 || ::fcntl(slot.client, F_SETFD, FD_CLOEXEC) == -1) {
+        return false;
+      }
   #if defined(SO_NOSIGPIPE)
       int enabled = 1;
-      if (::setsockopt(slot.client, SOL_SOCKET, SO_NOSIGPIPE, &enabled, sizeof(enabled)) != 0) return false;
+      if (::setsockopt(slot.client, SOL_SOCKET, SO_NOSIGPIPE, &enabled, sizeof(enabled)) != 0) {
+        return false;
+      }
   #endif
       return true;
     }
 
     void disconnect(Slot &slot, bool /*reuse*/) noexcept {
-      if (slot.client >= 0) ::close(slot.client);
+      if (slot.client >= 0) {
+        ::close(slot.client);
+      }
       slot.client = -1;
     }
 
@@ -237,15 +284,23 @@ namespace vibe::local_ipc {
       flags |= MSG_NOSIGNAL;
   #endif
       while (len) {
-        if (!remaining_ms(deadline)) return false;
-        const auto n = writing ? ::send(slot.client, p, len, flags) : ::recv(slot.client, p, len, MSG_DONTWAIT);
-        if (n < 0) {
-          if (errno == EINTR) continue;
-          if ((errno == EAGAIN || errno == EWOULDBLOCK) &&
-              wait_ready(slot.client, writing ? POLLOUT : POLLIN, deadline)) continue;
+        if (!remaining_ms(deadline)) {
           return false;
         }
-        if (!n) return false;
+        const auto n = writing ? ::send(slot.client, p, len, flags) : ::recv(slot.client, p, len, MSG_DONTWAIT);
+        if (n < 0) {
+          if (errno == EINTR) {
+            continue;
+          }
+          if ((errno == EAGAIN || errno == EWOULDBLOCK) &&
+              wait_ready(slot.client, writing ? POLLOUT : POLLIN, deadline)) {
+            continue;
+          }
+          return false;
+        }
+        if (!n) {
+          return false;
+        }
         p += n;
         len -= static_cast<std::size_t>(n);
       }

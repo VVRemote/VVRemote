@@ -10,8 +10,7 @@ use serde::Serialize;
 use crate::vibe_jni_input::jint_to_u32_bits;
 use vibe_quic_core::protocol::VIDEO_FLAG_LTR_MARK;
 use vibe_quic_core::{
-    VIBE_ERR_EINVAL, VIBE_ERR_ENOSPC, get_client,
-    vibe_client_confirm_ltr_decoded,
+    VIBE_ERR_EINVAL, VIBE_ERR_ENOSPC, get_client, vibe_client_confirm_ltr_decoded,
     vibe_client_send_uplink_mic_with_flags, vibe_client_set_observability,
 };
 
@@ -40,16 +39,28 @@ struct JniE2eDiagnosticSnapshot {
 
 #[unsafe(no_mangle)]
 pub extern "system" fn Java_com_limelight_vibe_VibeQuicNativeBridge_nativeWaitVideo(
-    _env: JNIEnv, _class: JClass, client_handle: jlong, timeout_ms: jint,
+    _env: JNIEnv,
+    _class: JClass,
+    client_handle: jlong,
+    timeout_ms: jint,
 ) -> jint {
-    vibe_quic_core::ffi::vibe_client_wait_video(client_handle as u64, timeout_ms.clamp(0, 50) as u32)
+    vibe_quic_core::ffi::vibe_client_wait_video(
+        client_handle as u64,
+        timeout_ms.clamp(0, 50) as u32,
+    )
 }
 
 #[unsafe(no_mangle)]
 pub extern "system" fn Java_com_limelight_vibe_VibeQuicNativeBridge_nativeWaitAudio(
-    _env: JNIEnv, _class: JClass, client_handle: jlong, timeout_ms: jint,
+    _env: JNIEnv,
+    _class: JClass,
+    client_handle: jlong,
+    timeout_ms: jint,
 ) -> jint {
-    vibe_quic_core::ffi::vibe_client_wait_audio(client_handle as u64, timeout_ms.clamp(0, 50) as u32)
+    vibe_quic_core::ffi::vibe_client_wait_audio(
+        client_handle as u64,
+        timeout_ms.clamp(0, 50) as u32,
+    )
 }
 
 #[unsafe(no_mangle)]
@@ -89,7 +100,9 @@ pub extern "system" fn Java_com_limelight_vibe_VibeQuicNativeBridge_nativePopAud
         }
         let data = unsafe { std::slice::from_raw_parts(opus.as_ptr().cast::<jbyte>(), opus.len()) };
         let meta = [i32::from(hdr.channels_mask), hdr.tw_seq as i32];
-        if env.set_byte_array_region(&out_payload_buf, 0, data).is_err()
+        if env
+            .set_byte_array_region(&out_payload_buf, 0, data)
+            .is_err()
             || env.set_int_array_region(&out_meta2, 0, &meta).is_err()
         {
             let _ = env.exception_clear();
@@ -136,9 +149,20 @@ pub extern "system" fn Java_com_limelight_vibe_VibeQuicNativeBridge_nativePopVid
         let next = match client.next_video(buf_len) {
             Ok(frame) => frame,
             Err(need) => {
-                if need.bytes > i32::MAX as usize { return VIBE_ERR_EINVAL; }
-                let slot = if need.flags & VIDEO_FLAG_LTR_MARK != 0 { i32::from(need.slot & 3) } else { -1 };
-                let required = [need.bytes as i32, need.id as i32, i32::from(need.flags), slot];
+                if need.bytes > i32::MAX as usize {
+                    return VIBE_ERR_EINVAL;
+                }
+                let slot = if need.flags & VIDEO_FLAG_LTR_MARK != 0 {
+                    i32::from(need.slot & 3)
+                } else {
+                    -1
+                };
+                let required = [
+                    need.bytes as i32,
+                    need.id as i32,
+                    i32::from(need.flags),
+                    slot,
+                ];
                 if env.set_int_array_region(&out_meta4, 0, &required).is_err() {
                     let _ = env.exception_clear();
                     return -1;
@@ -147,18 +171,31 @@ pub extern "system" fn Java_com_limelight_vibe_VibeQuicNativeBridge_nativePopVid
             }
         };
         let Some(frame) = next else {
-            if let Some(code @ (vibe_quic_core::protocol::VSP_ERR_HOST_DISCONNECTED |
-                               vibe_quic_core::protocol::VSP_ERR_HOST_UPDATING)) = client.terminal_close_code() {
+            if let Some(
+                code @ (vibe_quic_core::protocol::VSP_ERR_HOST_DISCONNECTED
+                | vibe_quic_core::protocol::VSP_ERR_HOST_UPDATING),
+            ) = client.terminal_close_code()
+            {
                 return code;
             }
             // Negative tracks are reserved to the JNI boundary. VDP1 data
             // must never reach the Annex-B splitter or hardware codec.
-            let Some((base, serial, patch)) = client.desktop_patches.take_current() else { return 0; };
-            if patch.len() > buf_len { return 0; }
+            let Some((base, serial, patch)) = client.desktop_patches.take_current() else {
+                return 0;
+            };
+            if patch.len() > buf_len {
+                return 0;
+            }
             // SAFETY: the owned patch is live until the JNI copy returns.
-            let data = unsafe { std::slice::from_raw_parts(patch.as_ptr().cast::<jbyte>(), patch.len()) };
-            if env.set_byte_array_region(&out_payload_buf, 0, data).is_err() ||
-                env.set_int_array_region(&out_meta4, 0, &[-1, base as i32, serial as i32, -1]).is_err() {
+            let data =
+                unsafe { std::slice::from_raw_parts(patch.as_ptr().cast::<jbyte>(), patch.len()) };
+            if env
+                .set_byte_array_region(&out_payload_buf, 0, data)
+                .is_err()
+                || env
+                    .set_int_array_region(&out_meta4, 0, &[-1, base as i32, serial as i32, -1])
+                    .is_err()
+            {
                 let _ = env.exception_clear();
                 return -1;
             }
@@ -191,7 +228,9 @@ pub extern "system" fn Java_com_limelight_vibe_VibeQuicNativeBridge_nativePopVid
             let _ = env.exception_clear();
             return -1;
         }
-        if frame.track_id == 0 { client.desktop_patches.note_video_base(frame.frame_id); }
+        if frame.track_id == 0 {
+            client.desktop_patches.note_video_base(frame.frame_id);
+        }
         payload_len as jint
     }))
     .unwrap_or(-1)
@@ -352,8 +391,11 @@ pub extern "system" fn Java_com_limelight_vibe_VibeQuicNativeBridge_nativePollE2
         if client_handle <= 0 {
             return ptr::null_mut();
         }
-        let Some((diag, delivery)) = get_client(client_handle as u64)
-            .and_then(|client| client.live_delivery_diagnostic()) else { return ptr::null_mut() };
+        let Some((diag, delivery)) =
+            get_client(client_handle as u64).and_then(|client| client.live_delivery_diagnostic())
+        else {
+            return ptr::null_mut();
+        };
         let dominant_bottleneck = match diag.bottleneck_origin {
             1 => "HostGpuCapture",
             2 => "HostEncoderSaturated",

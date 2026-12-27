@@ -3,9 +3,13 @@
 
 Deterministic app/config adapters; no server, TLS, RTSP or physical display.
 """
+
 from pathlib import Path
-import argparse, subprocess, tempfile
+import argparse
+import subprocess
+import tempfile
 from test_delayed_mouse_release import function
+
 PREAMBLE = r"""
 #include "src/remote_session.h"
 #include "src/app_catalog_policy.h"
@@ -167,17 +171,36 @@ int main() {
  std::cout<<"PASS all six legacy fresh/persisted IDs, aliases/cached IDs, actual dynamic current/alias collision, projection uniqueness, UUID/numeric selection, dispatch, retained profile and unambiguous running compatibility\n";
 }
 """
+
+
 def fixture(root):
- s=(root/'src/nvhttp.cpp').read_text()
- a=s.index('      const auto retained_profile = retained_monitor_profile(');z=s.index('      if (!no_active_sessions &&',a);block=s[a:z]
- a=s.index('auto synthetic_control =',s.index('auto appid_str ='));z=s.index('if (selected_monitor_profile)',a);z=s.index(';',z)+1;routing=s[a:z]
- struct=function(s,'struct remote_role_owner_t {')+';'
- funcs='\n'.join(function(s,x) for x in ['std::string remote_role_owner_key(','std::optional<remote_session::monitor_profile_t> retained_monitor_profile(','void remember_remote_owner(','bool forget_remote_owner(','std::vector<remote_session::app_t> remote_configured_catalogue('])
- fn="""
+    s = (root / "src/nvhttp.cpp").read_text()
+    a = s.index("      const auto retained_profile = retained_monitor_profile(")
+    z = s.index("      if (!no_active_sessions &&", a)
+    block = s[a:z]
+    a = s.index("auto synthetic_control =", s.index("auto appid_str ="))
+    z = s.index("if (selected_monitor_profile)", a)
+    z = s.index(";", z) + 1
+    routing = s[a:z]
+    struct = function(s, "struct remote_role_owner_t {") + ";"
+    funcs = "\n".join(
+        function(s, x)
+        for x in [
+            "std::string remote_role_owner_key(",
+            "std::optional<remote_session::monitor_profile_t> retained_monitor_profile(",
+            "void remember_remote_owner(",
+            "bool forget_remote_owner(",
+            "std::vector<remote_session::app_t> remote_configured_catalogue(",
+        ]
+    )
+    fn = (
+        """
 std::optional<remote_session::monitor_profile_t> selected; overrides_t merged;
 void admit_id(const std::string& appid_str,const std::string& appuuid_str,int current_appid=0) {
  status=0;merge_calls=0;tail_reached=0;selected.reset();merged.clear();
-"""+routing+"""
+"""
+        + routing
+        + """
  last_control=synthetic_control;
  if(synthetic_control==remote_session::control_e::none) { status=299;return; }
  remote_session::caller_t caller{.uuid="paired-owner",.paired=true,.may_view=true,.may_launch=true,.may_terminate=true};
@@ -186,28 +209,75 @@ void admit_id(const std::string& appid_str,const std::string& appuuid_str,int cu
  last_decision=remote_session::dispatch(caller,game,owner,synthetic_control);
  if(!last_decision.allowed){status=409;return;}
  if(synthetic_control==remote_session::control_e::running_game){status=298;return;}
-"""+block+"""
+"""
+        + block
+        + """
  selected=monitor_profile;merged=requested_runtime_overrides;++tail_reached;status=200;
 }
 """
- a=s.index('const auto synthetic_control =',s.index('void appasset('));z=s.index('    std::string app_image;',a)
- asset=s[a:z]
- a=s.index('const auto launch_identity_control =');z=s.index('launch_session->client_display_warning_requested',a)
- launch=s[a:z]
- adapters='std::optional<proc::ctx_t> asset_context(const std::string& appid,const std::string& appuuid,int current_appid) {'+asset+'return app_ctx;}\n'
- adapters+='std::optional<proc::ctx_t> launch_context(const std::string& launch_appid_arg,const std::string& launch_appuuid_arg) {'+launch+'return launch_app_ctx;}\n'
- if 'std::vector<const proc::ctx_t *> visible_apps;' in s:
-  a=s.index('        std::vector<const proc::ctx_t *> visible_apps;',s.index('void applist('));z=s.index('        const auto current_app =',a)
-  adapters+='std::vector<remote_session::app_t> projected_configured(int current_appid,bool should_hide_inactive_apps=false) {const auto app_list=proc::proc.get_apps();const bool show_terminate_entry=should_hide_inactive_apps;'+s[a:z]+'return configured_apps;}\n'
- else:
-  adapters+='std::vector<remote_session::app_t> projected_configured(int,bool=false) {return remote_configured_catalogue(proc::proc.get_apps());}\n'
- return PREAMBLE+struct+'\nstd::mutex remote_role_owners_mutex;std::unordered_map<std::string,remote_role_owner_t> remote_role_owners;\n'+funcs+adapters+fn+TESTS
-if __name__=='__main__':
- parser=argparse.ArgumentParser();parser.add_argument('--save-cpp',type=Path);args=parser.parse_args()
- root=Path(__file__).resolve().parents[2]
- with tempfile.TemporaryDirectory() as tmp:
-  cpp=Path(tmp)/'identity.cpp';cpp.write_text(fixture(root))
-  if args.save_cpp:args.save_cpp.write_text(cpp.read_text())
-  exe=Path(tmp)/'identity'
-  subprocess.run(['g++','-std=c++23','-O0','-pthread','-I'+str(root),'-I'+str(root/'src'),str(root/'src/app_catalog_policy.cpp'),str(root/'src/remote_session.cpp'),str(cpp),'-o',str(exe)],check=True)
-  subprocess.run([str(exe)],check=True)
+    )
+    a = s.index("const auto synthetic_control =", s.index("void appasset("))
+    z = s.index("    std::string app_image;", a)
+    asset = s[a:z]
+    a = s.index("const auto launch_identity_control =")
+    z = s.index("launch_session->client_display_warning_requested", a)
+    launch = s[a:z]
+    adapters = (
+        "std::optional<proc::ctx_t> asset_context(const std::string& appid,const std::string& appuuid,int current_appid) {"
+        + asset
+        + "return app_ctx;}\n"
+    )
+    adapters += (
+        "std::optional<proc::ctx_t> launch_context(const std::string& launch_appid_arg,const std::string& launch_appuuid_arg) {"
+        + launch
+        + "return launch_app_ctx;}\n"
+    )
+    if "std::vector<const proc::ctx_t *> visible_apps;" in s:
+        a = s.index("        std::vector<const proc::ctx_t *> visible_apps;", s.index("void applist("))
+        z = s.index("        const auto current_app =", a)
+        adapters += (
+            "std::vector<remote_session::app_t> projected_configured(int current_appid,bool should_hide_inactive_apps=false) {const auto app_list=proc::proc.get_apps();const bool show_terminate_entry=should_hide_inactive_apps;"
+            + s[a:z]
+            + "return configured_apps;}\n"
+        )
+    else:
+        adapters += "std::vector<remote_session::app_t> projected_configured(int,bool=false) {return remote_configured_catalogue(proc::proc.get_apps());}\n"
+    return (
+        PREAMBLE
+        + struct
+        + "\nstd::mutex remote_role_owners_mutex;std::unordered_map<std::string,remote_role_owner_t> remote_role_owners;\n"
+        + funcs
+        + adapters
+        + fn
+        + TESTS
+    )
+
+
+if __name__ == "__main__":
+    parser = argparse.ArgumentParser()
+    parser.add_argument("--save-cpp", type=Path)
+    args = parser.parse_args()
+    root = Path(__file__).resolve().parents[2]
+    with tempfile.TemporaryDirectory() as tmp:
+        cpp = Path(tmp) / "identity.cpp"
+        cpp.write_text(fixture(root))
+        if args.save_cpp:
+            args.save_cpp.write_text(cpp.read_text())
+        exe = Path(tmp) / "identity"
+        subprocess.run(
+            [
+                "g++",
+                "-std=c++23",
+                "-O0",
+                "-pthread",
+                "-I" + str(root),
+                "-I" + str(root / "src"),
+                str(root / "src/app_catalog_policy.cpp"),
+                str(root / "src/remote_session.cpp"),
+                str(cpp),
+                "-o",
+                str(exe),
+            ],
+            check=True,
+        )
+        subprocess.run([str(exe)], check=True)

@@ -2,13 +2,14 @@
  * @file desktop/stage-worker/src/stage_live_window.cpp
  * @brief Implementation of `run_live_stage_session_window` (SDL2 + FFmpeg YUV/NV12 GPU texture + Dear ImGui).
  */
-#include "ui_messages.h"
 #include "stage_live_window.h"
-#include "stage_video_output.h"
+
 #include "stage_controls.h"
-#include "stage_relay_consent.h"
-#include "stage_drawer_layout.h"
 #include "stage_display_transition.h"
+#include "stage_drawer_layout.h"
+#include "stage_relay_consent.h"
+#include "stage_video_output.h"
+#include "ui_messages.h"
 
 #include <algorithm>
 #include <array>
@@ -29,16 +30,17 @@
   #if defined(_WIN32)
     #include <SDL_syswm.h>
   #endif
-  #include "stage_window_icon.h"
   #include "stage_keymap.h"
+  #include "stage_window_icon.h"
 #endif
 
 #if defined(VIBE_HAS_SDL2) && defined(VIBE_HAS_DEAR_IMGUI)
-  #include <imgui.h>
-  #include <backends/imgui_impl_sdl2.h>
   #include "stage_hud_style.h"
-  #include "stage_theme_menu.h"
   #include "stage_session_panel.h"
+  #include "stage_theme_menu.h"
+
+  #include <backends/imgui_impl_sdl2.h>
+  #include <imgui.h>
 #endif
 
 namespace vibe::stage {
@@ -47,15 +49,21 @@ namespace vibe::stage {
   namespace {
     uint32_t sdl_mouse_button_bit(uint8_t sdl_btn) noexcept {
       switch (sdl_btn) {
-        case SDL_BUTTON_LEFT: return (1U << 0U);
-        case SDL_BUTTON_RIGHT: return (1U << 1U);
-        case SDL_BUTTON_MIDDLE: return (1U << 2U);
-        case SDL_BUTTON_X1: return (1U << 3U);
-        case SDL_BUTTON_X2: return (1U << 4U);
-        default: return 0U;
+        case SDL_BUTTON_LEFT:
+          return (1U << 0U);
+        case SDL_BUTTON_RIGHT:
+          return (1U << 1U);
+        case SDL_BUTTON_MIDDLE:
+          return (1U << 2U);
+        case SDL_BUTTON_X1:
+          return (1U << 3U);
+        case SDL_BUTTON_X2:
+          return (1U << 4U);
+        default:
+          return 0U;
       }
     }
-  }
+  }  // namespace
 #endif
 
   int run_live_stage_session_window(
@@ -69,17 +77,23 @@ namespace vibe::stage {
     uint64_t max_live_ticks
   ) {
 #if !defined(VIBE_HAS_SDL2) || !defined(VIBE_HAS_FFMPEG)
-    (void) launch_cfg; (void)transport; (void)hud; (void)video_decoder; (void)terminate_flag;
-    (void)on_first_present; (void)metrics; (void)max_live_ticks;
+    (void) launch_cfg;
+    (void) transport;
+    (void) hud;
+    (void) video_decoder;
+    (void) terminate_flag;
+    (void) on_first_present;
+    (void) metrics;
+    (void) max_live_ticks;
     return VIBE_ERR_EINVAL;
 #else
     SDL_SetMainReady();
     configure_stage_display();
-#if defined(__APPLE__)
+  #if defined(__APPLE__)
     // Forward Control-click to the remote desktop without generating a
     // second, locally synthesized right-button click.
     SDL_SetHint(SDL_HINT_MAC_CTRL_CLICK_EMULATE_RIGHT_CLICK, "0");
-#endif
+  #endif
     if (SDL_Init(SDL_INIT_VIDEO | SDL_INIT_GAMECONTROLLER) != 0) {
       return VIBE_ERR_EINVAL;
     }
@@ -99,12 +113,13 @@ namespace vibe::stage {
     }
 
     auto monitor = monitor_pixels(int(launch_cfg.display_index)).stream_size();
-    if (!monitor.valid()) monitor = {launch_cfg.width, launch_cfg.height};
+    if (!monitor.valid()) {
+      monitor = {launch_cfg.width, launch_cfg.height};
+    }
     auto &[monitor_w, monitor_h] = monitor;
     SDL_Rect usable {};
     SDL_GetDisplayUsableBounds(int(launch_cfg.display_index), &usable);
-    const auto initial = initial_video_window({launch_cfg.width,launch_cfg.height},
-        {uint32_t(std::max(0,usable.w)), uint32_t(std::max(0,usable.h))});
+    const auto initial = initial_video_window({launch_cfg.width, launch_cfg.height}, {uint32_t(std::max(0, usable.w)), uint32_t(std::max(0, usable.h))});
     const int init_win_w = int(initial.width), init_win_h = int(initial.height);
 
     const std::string title = ::vv::ui::stage_title() + launch_cfg.target_endpoint + ::vv::ui::stage_shortcut();
@@ -117,7 +132,9 @@ namespace vibe::stage {
       SDL_WINDOW_RESIZABLE | SDL_WINDOW_ALLOW_HIGHDPI
     );
     if (window == nullptr) {
-      if (audio_dev != 0U) SDL_CloseAudioDevice(audio_dev);
+      if (audio_dev != 0U) {
+        SDL_CloseAudioDevice(audio_dev);
+      }
       SDL_Quit();
       return VIBE_ERR_EINVAL;
     }
@@ -125,7 +142,7 @@ namespace vibe::stage {
     SDL_EventState(SDL_DROPFILE, SDL_ENABLE);
     StageVideoOutput output;
 
-#if defined(VIBE_HAS_DEAR_IMGUI)
+  #if defined(VIBE_HAS_DEAR_IMGUI)
     IMGUI_CHECKVERSION();
     ImGui::CreateContext();
     ImGuiIO &io = ImGui::GetIO();
@@ -136,11 +153,11 @@ namespace vibe::stage {
       int logical_w = init_win_w, logical_h = init_win_h;
       SDL_GetWindowSize(window, &logical_w, &logical_h);
       int out_rw = logical_w, out_rh = logical_h;
-#if SDL_VERSION_ATLEAST(2, 26, 0)
+    #if SDL_VERSION_ATLEAST(2, 26, 0)
       SDL_GetWindowSizeInPixels(window, &out_rw, &out_rh);
-#endif
+    #endif
       float os_scale = (logical_w > 0) ? (static_cast<float>(out_rw) / static_cast<float>(logical_w)) : 1.0f;
-#if defined(_WIN32)
+    #if defined(_WIN32)
       SDL_SysWMinfo wm {};
       SDL_VERSION(&wm.version);
       if (SDL_GetWindowWMInfo(window, &wm) && wm.subsystem == SDL_SYSWM_WINDOWS)
@@ -157,28 +174,28 @@ namespace vibe::stage {
         load_system_cjk_font_if_present(io, std::round(16.f * atlas_dpi));
       }
       io.FontGlobalScale = 1.f;
-#else
-      hud.set_dpi_scale(ImGuiStageHud::compute_recommended_dpi_scale(
-        static_cast<uint32_t>(std::max(1, out_rw)), static_cast<uint32_t>(std::max(1, out_rh)), os_scale));
+    #else
+      hud.set_dpi_scale(ImGuiStageHud::compute_recommended_dpi_scale(static_cast<uint32_t>(std::max(1, out_rw)), static_cast<uint32_t>(std::max(1, out_rh)), os_scale));
       if (load_font) {
         atlas_dpi = hud.dpi_scale();
         load_system_cjk_font_if_present(io, std::round(16.f * atlas_dpi));
       }
-#if defined(__APPLE__)
+      #if defined(__APPLE__)
       hud.set_dpi_scale(hud.dpi_scale() / std::max(1.f, os_scale));
-#endif
+      #endif
       io.FontGlobalScale = hud.dpi_scale() / atlas_dpi;
-#endif
+    #endif
     };
     refresh_window_dpi_scale(true);
-#endif
+  #endif
 
-    if (!output.open(window, video_decoder, launch_cfg.enable_hdr10 ? 0U : launch_cfg.width,
-                     launch_cfg.height)) {
+    if (!output.open(window, video_decoder, launch_cfg.enable_hdr10 ? 0U : launch_cfg.width, launch_cfg.height)) {
       output.close();
       ImGui::DestroyContext();
       SDL_DestroyWindow(window);
-      if (audio_dev != 0U) SDL_CloseAudioDevice(audio_dev);
+      if (audio_dev != 0U) {
+        SDL_CloseAudioDevice(audio_dev);
+      }
       SDL_Quit();
       return VIBE_ERR_EINVAL;
     }
@@ -203,7 +220,8 @@ namespace vibe::stage {
       next_theme_check = {};
       redraw = true;
       std::cout << "{\"event\":\"APPEARANCE\",\"theme\":\"" << theme_id(hud.theme_mode())
-                << "\"}\n" << std::flush;
+                << "\"}\n"
+                << std::flush;
     };
     bool drew_hud = false;
     int result = 0;
@@ -217,21 +235,21 @@ namespace vibe::stage {
     bool was_playing_local_audio = true;
 
     HudTelemetryModel hud_model = hud.telemetry();
-#if defined(VIBE_WITH_VSP_QUIC_FFI)
+  #if defined(VIBE_WITH_VSP_QUIC_FFI)
     StageControls controls(transport, launch_cfg);
     io.ConfigFlags |= ImGuiConfigFlags_NoMouseCursorChange;
-#endif
+  #endif
     hud_model.privacy_curtain_active = transport.remote_privacy_curtain_enabled();
     hud_model.host_display_name = launch_cfg.target_endpoint;
     hud.update_telemetry(hud_model);
 
     bool is_fullscreen = false;
-#if defined(VIBE_HAS_DEAR_IMGUI)
+  #if defined(VIBE_HAS_DEAR_IMGUI)
     StageSessionPanel menu;
     panel::Picture picture;
     bool resume_capture = false, menu_was_open = false;
     uint64_t presented_frames = 0;
-#endif
+  #endif
     bool relative_mouse_locked = false;
     bool was_window_paused = false;
     bool top_hover = false;
@@ -248,12 +266,14 @@ namespace vibe::stage {
     float wheel_x = 0.f, wheel_y = 0.f;
 
     const auto video_rect = [&](int w, int h) {
-#if defined(VIBE_WITH_VSP_QUIC_FFI)
-      if (controls.stretch()) return SDL_Rect{0,0,w,h};
-#else
-      if (launch_cfg.preferences.stretch) return SDL_Rect{0,0,w,h};
-#endif
-      return compute_letterbox_rect(w,h,tex_w ? tex_w : hud_model.width, tex_h ? tex_h : hud_model.height);
+  #if defined(VIBE_WITH_VSP_QUIC_FFI)
+      if (controls.stretch())
+        return SDL_Rect {0, 0, w, h};
+  #else
+      if (launch_cfg.preferences.stretch)
+        return SDL_Rect {0, 0, w, h};
+  #endif
+      return compute_letterbox_rect(w, h, tex_w ? tex_w : hud_model.width, tex_h ? tex_h : hud_model.height);
     };
 
     auto emit_key_edge = [&](uint16_t vk, bool is_down) {
@@ -262,8 +282,18 @@ namespace vibe::stage {
       const int32_t mx = relative_mouse_locked ? cum_rel_x : last_abs_x;
       const int32_t my = relative_mouse_locked ? cum_rel_y : last_abs_y;
       (void) transport.send_pointer_key_wheel(
-        0U, input_seq++, mx, my, pflags, cum_wheel_v, cum_wheel_h,
-        mouse_buttons, true, is_down, key_edge_gen, vk
+        0U,
+        input_seq++,
+        mx,
+        my,
+        pflags,
+        cum_wheel_v,
+        cum_wheel_h,
+        mouse_buttons,
+        true,
+        is_down,
+        key_edge_gen,
+        vk
       );
     };
 
@@ -282,7 +312,9 @@ namespace vibe::stage {
 
     while (!terminate_flag && !hud.teardown_requested()) {
       const auto now_tp = Clock::now();
-      if (max_live_ticks && ticks >= max_live_ticks) break;
+      if (max_live_ticks && ticks >= max_live_ticks) {
+        break;
+      }
       ++ticks;
       const bool had_choice = relay_choice.visible();
       redraw |= relay_choice.tick(transport, now_tp, reconnecting);
@@ -290,12 +322,14 @@ namespace vibe::stage {
         relay_choice.defer_timeout(now_tp, connect_deadline, retry_at, first_frame_retries);
         if (!had_choice) {
           mouse_buttons = 0;
-          (void)transport.send_key_all_up(key_sync_seq++);
-#if defined(VIBE_WITH_VSP_QUIC_FFI)
+          (void) transport.send_key_all_up(key_sync_seq++);
+  #if defined(VIBE_WITH_VSP_QUIC_FFI)
           controls.input.cancel(transport);
-#endif
+  #endif
           relay_choice.release_cursor(relative_mouse_locked);
-        } else if (!relay_choice.visible()) relay_choice.restore_cursor(relative_mouse_locked);
+        } else if (!relay_choice.visible()) {
+          relay_choice.restore_cursor(relative_mouse_locked);
+        }
       }
       if (awaiting_picture && !reconnecting && now_tp > connect_deadline) {
         result = VSP_ERR_CONNECTION_TIMED_OUT;
@@ -314,10 +348,10 @@ namespace vibe::stage {
         relative_mouse_locked = (SDL_GetRelativeMouseMode() == SDL_TRUE);
         if (hud.is_expanded() && !menu_was_open) {
           mouse_buttons = 0;
-          (void)transport.send_key_all_up(key_sync_seq++);
-#if defined(VIBE_WITH_VSP_QUIC_FFI)
+          (void) transport.send_key_all_up(key_sync_seq++);
+  #if defined(VIBE_WITH_VSP_QUIC_FFI)
           controls.input.cancel(transport);
-#endif
+  #endif
           if (relative_mouse_locked) {
             resume_capture = true;
             SDL_SetRelativeMouseMode(SDL_FALSE);
@@ -329,61 +363,72 @@ namespace vibe::stage {
         }
         menu_was_open = hud.is_expanded();
       }
-      const SDL_Rect dst_rect = video_rect(win_w,win_h);
+      const SDL_Rect dst_rect = video_rect(win_w, win_h);
 
       SDL_Event ev {};
       bool quit_loop = false;
       while (SDL_PollEvent(&ev)) {
-#if defined(VIBE_HAS_DEAR_IMGUI)
+  #if defined(VIBE_HAS_DEAR_IMGUI)
         ImGui_ImplSDL2_ProcessEvent(&ev);
-        const bool imgui_captures_mouse = menu.capture_pointer(ev,hud,win_w,
-            !relative_mouse_locked && !relay_choice.visible(),mouse_buttons != 0);
+        const bool imgui_captures_mouse = menu.capture_pointer(ev, hud, win_w, !relative_mouse_locked && !relay_choice.visible(), mouse_buttons != 0);
         top_hover = menu.toolbar_visible();
         const bool imgui_captures_kbd = hud.is_expanded();
         if (hud.is_expanded() && !relay_choice.visible()) {
           const bool escape = ev.type == SDL_KEYDOWN && ev.key.keysym.scancode == SDL_SCANCODE_ESCAPE;
-          const bool dismiss = ev.type == SDL_MOUSEBUTTONDOWN && !menu.contains(ev.button.x,ev.button.y);
+          const bool dismiss = ev.type == SDL_MOUSEBUTTONDOWN && !menu.contains(ev.button.x, ev.button.y);
           if ((escape || dismiss) && !ImGui::IsPopupOpen(nullptr, ImGuiPopupFlags_AnyPopup)) {
             menu.close(hud);
             redraw = true;
             continue;
           }
         }
-#else
+  #else
         const bool imgui_captures_mouse = false;
         const bool imgui_captures_kbd = false;
-#endif
-        if (ev.type == SDL_WINDOWEVENT) redraw = true;
-        if (relay_choice.consume(ev, quit_loop)) { redraw = true; continue; }
-#if defined(VIBE_WITH_VSP_QUIC_FFI)
-        if (ready && !awaiting_picture && (ev.type == SDL_MOUSEBUTTONDOWN || ev.type == SDL_KEYDOWN ||
-            ev.type == SDL_FINGERDOWN || ev.type == SDL_CONTROLLERBUTTONDOWN)) controls.display_transition.cancel();
-        if (controls.input.on_event(transport, controls.preferences(), ev, win_w, win_h, dst_rect,
-                                    ready && !reconnecting && !hud.is_expanded() && !imgui_captures_mouse)) continue;
-#endif
-#if SDL_VERSION_ATLEAST(2, 0, 18)
+  #endif
+        if (ev.type == SDL_WINDOWEVENT) {
+          redraw = true;
+        }
+        if (relay_choice.consume(ev, quit_loop)) {
+          redraw = true;
+          continue;
+        }
+  #if defined(VIBE_WITH_VSP_QUIC_FFI)
+        if (ready && !awaiting_picture && (ev.type == SDL_MOUSEBUTTONDOWN || ev.type == SDL_KEYDOWN || ev.type == SDL_FINGERDOWN || ev.type == SDL_CONTROLLERBUTTONDOWN)) {
+          controls.display_transition.cancel();
+        }
+        if (controls.input.on_event(transport, controls.preferences(), ev, win_w, win_h, dst_rect, ready && !reconnecting && !hud.is_expanded() && !imgui_captures_mouse)) {
+          continue;
+        }
+  #endif
+  #if SDL_VERSION_ATLEAST(2, 0, 18)
         if (ev.type == SDL_WINDOWEVENT && ev.window.event == SDL_WINDOWEVENT_DISPLAY_CHANGED) {
           apply_stage_icon(window);
           const auto next = monitor_pixels(ev.window.data1).stream_size();
           if (next.valid() && (next.width != monitor_w || next.height != monitor_h)) {
             monitor = next;
-#if defined(VIBE_WITH_VSP_QUIC_FFI)
+    #if defined(VIBE_WITH_VSP_QUIC_FFI)
             controls.monitor_changed();
-#endif
+    #endif
           }
-#if defined(VIBE_HAS_DEAR_IMGUI)
+    #if defined(VIBE_HAS_DEAR_IMGUI)
           refresh_window_dpi_scale(false);
-#endif
+    #endif
         }
-#endif
-#if defined(VIBE_HAS_DEAR_IMGUI)
-        if (ev.type == SDL_WINDOWEVENT && ev.window.event == SDL_WINDOWEVENT_SIZE_CHANGED) refresh_window_dpi_scale(false);
-#endif
-        if (ev.type == SDL_QUIT) { quit_loop = true; break; }
+  #endif
+  #if defined(VIBE_HAS_DEAR_IMGUI)
+        if (ev.type == SDL_WINDOWEVENT && ev.window.event == SDL_WINDOWEVENT_SIZE_CHANGED) {
+          refresh_window_dpi_scale(false);
+        }
+  #endif
+        if (ev.type == SDL_QUIT) {
+          quit_loop = true;
+          break;
+        }
         if (ev.type == SDL_WINDOWEVENT && ev.window.event == SDL_WINDOWEVENT_FOCUS_LOST) {
-#if defined(VIBE_WITH_VSP_QUIC_FFI)
+  #if defined(VIBE_WITH_VSP_QUIC_FFI)
           controls.microphone.close();
-#endif
+  #endif
           mouse_buttons = 0U;
           wheel_x = wheel_y = 0;
           (void) transport.send_key_all_up(key_sync_seq++);
@@ -419,16 +464,18 @@ namespace vibe::stage {
               const char ch = static_cast<char>('A' + (ev.key.keysym.scancode - SDL_SCANCODE_A));
               const auto act = hud.handle_hotkey(ctrl, alt, shift, ch);
               if (act == HudUserActionKind::TogglePrivacyCurtain) {
-#if defined(VIBE_WITH_VSP_QUIC_FFI)
+  #if defined(VIBE_WITH_VSP_QUIC_FFI)
                 controls.save_curtain(hud.telemetry().privacy_curtain_active);
-#else
+  #else
                 (void) transport.set_remote_privacy_curtain(hud.telemetry().privacy_curtain_active);
-#endif
+  #endif
                 hud_model.privacy_curtain_active = transport.remote_privacy_curtain_enabled();
                 hud.update_telemetry(hud_model);
                 continue;
               }
-              if (act == HudUserActionKind::ToggleThemeMode) publish_appearance();
+              if (act == HudUserActionKind::ToggleThemeMode) {
+                publish_appearance();
+              }
               if (act != HudUserActionKind::None) {
                 continue;
               }
@@ -452,9 +499,11 @@ namespace vibe::stage {
         }
         if (ev.type == SDL_DROPFILE) {
           if (ev.drop.file != nullptr) {
-#if defined(VIBE_WITH_VSP_QUIC_FFI)
-            if (!reconnecting) controls.send_dropped_path(ev.drop.file);
-#endif
+  #if defined(VIBE_WITH_VSP_QUIC_FFI)
+            if (!reconnecting) {
+              controls.send_dropped_path(ev.drop.file);
+            }
+  #endif
             SDL_free(ev.drop.file);
           }
           continue;
@@ -465,8 +514,18 @@ namespace vibe::stage {
               cum_rel_x += ev.motion.xrel;
               cum_rel_y += ev.motion.yrel;
               (void) transport.send_pointer_key_wheel(
-                0U, input_seq++, cum_rel_x, cum_rel_y, 0x00U,
-                cum_wheel_v, cum_wheel_h, mouse_buttons, false, false, 0U, 0U
+                0U,
+                input_seq++,
+                cum_rel_x,
+                cum_rel_y,
+                0x00U,
+                cum_wheel_v,
+                cum_wheel_h,
+                mouse_buttons,
+                false,
+                false,
+                0U,
+                0U
               );
             } else if (dst_rect.w > 0 && dst_rect.h > 0) {
               const int rel_x = std::clamp(ev.motion.x - dst_rect.x, 0, dst_rect.w);
@@ -474,8 +533,18 @@ namespace vibe::stage {
               last_abs_x = (rel_x * 65535) / std::max(1, dst_rect.w);
               last_abs_y = (rel_y * 65535) / std::max(1, dst_rect.h);
               (void) transport.send_pointer_key_wheel(
-                0U, input_seq++, last_abs_x, last_abs_y, 0x01U,
-                cum_wheel_v, cum_wheel_h, mouse_buttons, false, false, 0U, 0U
+                0U,
+                input_seq++,
+                last_abs_x,
+                last_abs_y,
+                0x01U,
+                cum_wheel_v,
+                cum_wheel_h,
+                mouse_buttons,
+                false,
+                false,
+                0U,
+                0U
               );
             }
           }
@@ -484,45 +553,71 @@ namespace vibe::stage {
         if ((ev.type == SDL_MOUSEBUTTONDOWN || ev.type == SDL_MOUSEBUTTONUP) && !imgui_captures_mouse) {
           const uint32_t bit = sdl_mouse_button_bit(ev.button.button);
           if (bit != 0U) {
-#if defined(__APPLE__)
+  #if defined(__APPLE__)
             // A click that activates the window may have no prior motion event.
-            if (!relative_mouse_locked && dst_rect.w>0 && dst_rect.h>0) {
-              last_abs_x = std::clamp(ev.button.x-dst_rect.x,0,dst_rect.w)*65535/dst_rect.w;
-              last_abs_y = std::clamp(ev.button.y-dst_rect.y,0,dst_rect.h)*65535/dst_rect.h;
+            if (!relative_mouse_locked && dst_rect.w > 0 && dst_rect.h > 0) {
+              last_abs_x = std::clamp(ev.button.x - dst_rect.x, 0, dst_rect.w) * 65535 / dst_rect.w;
+              last_abs_y = std::clamp(ev.button.y - dst_rect.y, 0, dst_rect.h) * 65535 / dst_rect.h;
             }
-#endif
-            if (ev.type == SDL_MOUSEBUTTONDOWN) mouse_buttons |= bit;
-            else mouse_buttons &= ~bit;
+  #endif
+            if (ev.type == SDL_MOUSEBUTTONDOWN) {
+              mouse_buttons |= bit;
+            } else {
+              mouse_buttons &= ~bit;
+            }
             const uint8_t pflags = relative_mouse_locked ? 0x00U : 0x01U;
             const int32_t mx = relative_mouse_locked ? cum_rel_x : last_abs_x;
             const int32_t my = relative_mouse_locked ? cum_rel_y : last_abs_y;
             (void) transport.send_pointer_key_wheel(
-              0U, input_seq++, mx, my, pflags, cum_wheel_v, cum_wheel_h,
-              mouse_buttons, false, false, 0U, 0U
+              0U,
+              input_seq++,
+              mx,
+              my,
+              pflags,
+              cum_wheel_v,
+              cum_wheel_h,
+              mouse_buttons,
+              false,
+              false,
+              0U,
+              0U
             );
           }
           continue;
         }
         if (ev.type == SDL_MOUSEWHEEL && !imgui_captures_mouse) {
           const float step = wheel_unit(ev.wheel.direction);
-#if SDL_VERSION_ATLEAST(2,0,18)
+  #if SDL_VERSION_ATLEAST(2, 0, 18)
           wheel_x += (ev.wheel.preciseX ? ev.wheel.preciseX : float(ev.wheel.x)) * step;
           wheel_y += (ev.wheel.preciseY ? ev.wheel.preciseY : float(ev.wheel.y)) * step;
-#else
+  #else
           wheel_x += ev.wheel.x * step;
           wheel_y += ev.wheel.y * step;
-#endif
+  #endif
           const auto horizontal = std::lround(wheel_x), vertical = std::lround(wheel_y);
-          if (!horizontal && !vertical) continue;
-          wheel_x -= float(horizontal); wheel_y -= float(vertical);
+          if (!horizontal && !vertical) {
+            continue;
+          }
+          wheel_x -= float(horizontal);
+          wheel_y -= float(vertical);
           cum_wheel_v = static_cast<int16_t>(cum_wheel_v + vertical);
           cum_wheel_h = static_cast<int16_t>(cum_wheel_h + horizontal);
           const uint8_t pflags = static_cast<uint8_t>((relative_mouse_locked ? 0x00U : 0x01U) | 0x02U);
           const int32_t mx = relative_mouse_locked ? cum_rel_x : last_abs_x;
           const int32_t my = relative_mouse_locked ? cum_rel_y : last_abs_y;
           (void) transport.send_pointer_key_wheel(
-            0U, input_seq++, mx, my, pflags, cum_wheel_v, cum_wheel_h,
-            mouse_buttons, false, false, 0U, 0U
+            0U,
+            input_seq++,
+            mx,
+            my,
+            pflags,
+            cum_wheel_v,
+            cum_wheel_h,
+            mouse_buttons,
+            false,
+            false,
+            0U,
+            0U
           );
           continue;
         }
@@ -531,25 +626,38 @@ namespace vibe::stage {
         break;
       }
 
-#if defined(VIBE_WITH_VSP_QUIC_FFI)
+  #if defined(VIBE_WITH_VSP_QUIC_FFI)
       if (const uint64_t cli_h = transport.raw_client_handle(); cli_h != 0U) {
         if (audio_dev != 0U) {
           const bool play_local = controls.should_play_local_audio();
           if (!play_local) {
-            if (SDL_GetQueuedAudioSize(audio_dev) > 0U) SDL_ClearQueuedAudio(audio_dev);
-            if (was_playing_local_audio) audio_decoder.reset();
+            if (SDL_GetQueuedAudioSize(audio_dev) > 0U) {
+              SDL_ClearQueuedAudio(audio_dev);
+            }
+            if (was_playing_local_audio) {
+              audio_decoder.reset();
+            }
           }
           was_playing_local_audio = play_local;
           for (int a = 0; a < 24; ++a) {
             uint16_t ch_mask = 0;
             uint32_t aseq = 0;
             const std::ptrdiff_t alen = vibe_client_pop_audio_frame(
-              cli_h, &ch_mask, &aseq, opus_buf.data(), opus_buf.size()
+              cli_h,
+              &ch_mask,
+              &aseq,
+              opus_buf.data(),
+              opus_buf.size()
             );
-            if (alen <= 0) break;
+            if (alen <= 0) {
+              break;
+            }
             if (play_local &&
                 audio_decoder.decode_opus_packet(
-                  opus_buf.data(), static_cast<std::size_t>(alen), pcm_stereo)) {
+                  opus_buf.data(),
+                  static_cast<std::size_t>(alen),
+                  pcm_stereo
+                )) {
               // Allow normal jitter bursts without underruns while capping stale stall backlog (~180 ms).
               if (SDL_GetQueuedAudioSize(audio_dev) > (48000U * 2U * sizeof(float) * 180U) / 1000U) {
                 SDL_ClearQueuedAudio(audio_dev);
@@ -563,7 +671,7 @@ namespace vibe::stage {
           }
         }
       }
-#endif
+  #endif
 
       const auto begin_reconnect = [&](int reason) {
         if (!ready) {
@@ -574,15 +682,17 @@ namespace vibe::stage {
           reconnecting = true;
           link_stalled = false;
           mouse_buttons = 0U;
-          if (audio_dev != 0U) SDL_ClearQueuedAudio(audio_dev);
+          if (audio_dev != 0U) {
+            SDL_ClearQueuedAudio(audio_dev);
+          }
           audio_decoder.reset();
           host_updating = reason == VSP_ERR_HOST_UPDATING;
           reconnect_deadline = Clock::now() + std::chrono::seconds(host_updating ? 90 : 12);
           next_reconnect_attempt_at = Clock::now() + std::chrono::seconds(host_updating ? 3 : 0);
-#if defined(VIBE_WITH_VSP_QUIC_FFI)
+  #if defined(VIBE_WITH_VSP_QUIC_FFI)
           controls.input.cancel(transport);
           controls.suspend_for_reconnect();
-#endif
+  #endif
           transport.drop_client_for_reconnect();
           redraw = true;
         }
@@ -605,9 +715,9 @@ namespace vibe::stage {
             hud_model.privacy_curtain_active = transport.remote_privacy_curtain_enabled();
             frame_budget.reset(hud_model.fps_x100 / 100U);
             hud.update_telemetry(hud_model);
-#if defined(VIBE_WITH_VSP_QUIC_FFI)
+  #if defined(VIBE_WITH_VSP_QUIC_FFI)
             controls.rebind_client(transport.raw_client_handle());
-#endif
+  #endif
             reconnecting = false;
             host_updating = false;
             link_stalled = false;
@@ -633,28 +743,27 @@ namespace vibe::stage {
             break;
           }
           if (now_tp >= next_reconnect_attempt_at) {
-#if defined(VIBE_WITH_VSP_QUIC_FFI)
+  #if defined(VIBE_WITH_VSP_QUIC_FFI)
             reconnect_dial = transport.start_async_reconnect(launch_cfg, controls.preferences(), monitor);
-#else
+  #else
             reconnect_dial = transport.start_async_reconnect(launch_cfg, launch_cfg.preferences, monitor);
-#endif
+  #endif
           }
         }
       }
 
       bool local_overlay = reconnecting || link_stalled, switching_video = reconnecting;
-#if defined(VIBE_WITH_VSP_QUIC_FFI)
+  #if defined(VIBE_WITH_VSP_QUIC_FFI)
       if (ready && !reconnecting) {
         if (controls.update_experiments()) {
           surface = nullptr;
           output.clear_patch();
           video_decoder.restart_stream();
-          frame_budget.reset(hud_model.fps_x100/100U);
+          frame_budget.reset(hud_model.fps_x100 / 100U);
           redraw = true;
         }
         switching_video = controls.pause_video();
-        redraw |= controls.cursor.update(transport.raw_client_handle(), output, relay_choice.visible() || top_hover || hud.is_expanded(),
-                                         relative_mouse_locked, window, dst_rect);
+        redraw |= controls.cursor.update(transport.raw_client_handle(), output, relay_choice.visible() || top_hover || hud.is_expanded(), relative_mouse_locked, window, dst_rect);
         redraw |= controls.tick(presented_frames, video_decoder.last_decode_dur_us(), hud_model.latest_e2e, hud.is_expanded());
         if (controls.sync_route_tier_profile(hud_model, monitor_w, monitor_h)) {
           frame_budget.reset(hud_model.fps_x100 / 100U);
@@ -662,10 +771,13 @@ namespace vibe::stage {
           redraw = true;
         }
         local_overlay |= controls.stats() || controls.has_quality_hint() || controls.cursor.visible() || controls.microphone.active();
-        if (!controls.debug()) hud_model.latest_e2e = {};
-        else if (redraw) hud.update_telemetry(hud_model);
+        if (!controls.debug()) {
+          hud_model.latest_e2e = {};
+        } else if (redraw) {
+          hud.update_telemetry(hud_model);
+        }
       }
-#endif
+  #endif
       // One decode per iteration keeps input responsive. Never destroy
       // reference order just to catch up with the display.
       auto deadline = frame_budget.begin(Clock::now(), awaiting_picture);
@@ -679,9 +791,11 @@ namespace vibe::stage {
           result = VSP_ERR_HOST_DISCONNECTED;
           break;
         }
-#if defined(VIBE_WITH_VSP_QUIC_FFI)
-        if (controls.rollback()) continue;
-#endif
+  #if defined(VIBE_WITH_VSP_QUIC_FFI)
+        if (controls.rollback()) {
+          continue;
+        }
+  #endif
         if (pump_rc != VIBE_ERR_ENOSPC && pump_rc != VIBE_ERR_EINVAL && begin_reconnect(pump_rc)) {
           continue;
         }
@@ -689,49 +803,57 @@ namespace vibe::stage {
         break;
       }
       const bool fresh = video_decoder.has_new_frame();
-#if defined(VIBE_WITH_VSP_QUIC_FFI)
+  #if defined(VIBE_WITH_VSP_QUIC_FFI)
       if (awaiting_picture && !switching_video && !fresh && now_tp >= retry_at && first_frame_retries < 3) {
         // An idle host may have sent just one IDR before the renderer was ready.
         ++first_frame_retries;
         retry_at = now_tp + std::chrono::milliseconds(first_frame_retries == 1 ? 1400 : 2200);
-        (void)vibe_client_request_video_repair(transport.raw_client_handle());
-        if (first_frame_retries == 1) redraw = true;
+        (void) vibe_client_request_video_repair(transport.raw_client_handle());
+        if (first_frame_retries == 1) {
+          redraw = true;
+        }
       }
-#endif
+  #endif
       if (fresh) {
         output.clear_patch();
         surface = &video_decoder.consume_latest_surface();
-#if defined(VIBE_WITH_VSP_QUIC_FFI)
+  #if defined(VIBE_WITH_VSP_QUIC_FFI)
         if (surface->decode_us) {
           const auto age = surface->queue_us;
-          if (age >= 0) deadline.start = std::min(deadline.start,
-              Clock::now() - std::chrono::duration_cast<Clock::duration>(
-                std::chrono::microseconds(age + surface->decode_us)));
+          if (age >= 0) {
+            deadline.start = std::min(deadline.start, Clock::now() - std::chrono::duration_cast<Clock::duration>(std::chrono::microseconds(age + surface->decode_us)));
+          }
         }
-#endif
-        picture.width=surface->width;
-        picture.height=surface->height;
-        picture.compressed=surface->logical_width!=0;
-        picture.decode_us=surface->decode_us;
+  #endif
+        picture.width = surface->width;
+        picture.height = surface->height;
+        picture.compressed = surface->logical_width != 0;
+        picture.decode_us = surface->decode_us;
         tex_w = surface->logical_width ? surface->logical_width : surface->width;
         tex_h = surface->logical_height ? surface->logical_height : surface->height;
       }
       const auto finish_picture = [&](bool submitted) {
-#if defined(VIBE_WITH_VSP_QUIC_FFI)
+  #if defined(VIBE_WITH_VSP_QUIC_FFI)
         if (fresh && surface && surface->decode_us)
-          (void)vibe_client_video_stage(transport.raw_client_handle(),surface->track_id,
-            surface->frame_id,submitted ? 2 : 3,0);
-#else
-        (void)submitted;
-#endif
-        if (!submitted && fresh) surface = nullptr;
+          (void) vibe_client_video_stage(transport.raw_client_handle(), surface->track_id, surface->frame_id, submitted ? 2 : 3, 0);
+  #else
+        (void) submitted;
+  #endif
+        if (!submitted && fresh)
+          surface = nullptr;
       };
       const bool patch = !switching_video && !fresh && ready && surface && !launch_cfg.enable_hdr10 &&
-        output.poll_patch(transport.raw_client_handle(), surface->frame_id);
+                         output.poll_patch(transport.raw_client_handle(), surface->frame_id);
       const auto wait_media = [&]() {
-        if (reconnecting) { SDL_Delay(16); return true; }
-        if (switching_video) { SDL_Delay(4); return true; }
-#if defined(VIBE_WITH_VSP_QUIC_FFI)
+        if (reconnecting) {
+          SDL_Delay(16);
+          return true;
+        }
+        if (switching_video) {
+          SDL_Delay(4);
+          return true;
+        }
+  #if defined(VIBE_WITH_VSP_QUIC_FFI)
         if (transport.raw_client_handle()) {
           const int wrc = vibe_client_wait_video(transport.raw_client_handle(), 5);
           if (wrc == VSP_ERR_HOST_DISCONNECTED) {
@@ -748,19 +870,20 @@ namespace vibe::stage {
           }
           return true;
         }
-#endif
+  #endif
         SDL_Delay(2);
         return true;
       };
       auto display_phase = StageDisplayTransition::Off;
-#if defined(VIBE_WITH_VSP_QUIC_FFI)
-      if (!reconnecting && !link_stalled && !hud.is_expanded())
+  #if defined(VIBE_WITH_VSP_QUIC_FFI)
+      if (!reconnecting && !link_stalled && !hud.is_expanded()) {
         display_phase = controls.display_transition.phase(now_tp);
-#endif
+      }
+  #endif
       redraw |= display_phase != last_display_phase;
       last_display_phase = display_phase;
       const bool show_connection = relay_choice.visible() || display_phase != StageDisplayTransition::Off ||
-          (!fresh && (awaiting_picture || reconnecting || link_stalled));
+                                   (!fresh && (awaiting_picture || reconnecting || link_stalled));
       if (reconnecting) {
         const auto ms = std::chrono::duration_cast<std::chrono::milliseconds>(reconnect_deadline - now_tp);
         const int remaining = std::max(1, static_cast<int>((ms.count() + 999) / 1000));
@@ -774,55 +897,66 @@ namespace vibe::stage {
       if (window_paused) {
         was_window_paused = true;
         finish_picture(false);
-        if (patch) output.clear_patch();
+        if (patch) {
+          output.clear_patch();
+        }
         redraw = false;
-        if (!wait_media()) break;
+        if (!wait_media()) {
+          break;
+        }
         continue;
       }
       if (was_window_paused) {
         was_window_paused = false;
         redraw = true;
-#if defined(VIBE_WITH_VSP_QUIC_FFI)
+  #if defined(VIBE_WITH_VSP_QUIC_FFI)
         if (ready && !reconnecting && !surface && transport.raw_client_handle()) {
-          (void)vibe_client_request_video_repair(transport.raw_client_handle());
+          (void) vibe_client_request_video_repair(transport.raw_client_handle());
         }
-#endif
+  #endif
       }
       if (!fresh && !surface && ready && !show_connection) {
-        if (!wait_media()) break;
+        if (!wait_media()) {
+          break;
+        }
         continue;
       }
       // The connecting message is static. Don't redraw it at the input
       // polling rate when neither video nor an interactive HUD is present.
       if (show_connection && !fresh && !patch && drew_hud && !redraw && !top_hover && !hud.is_expanded()) {
-        if (!wait_media()) break;
+        if (!wait_media()) {
+          break;
+        }
         continue;
       }
       // SDL does not always send a resize when Windows changes only the DPI.
-#if defined(_WIN32) && defined(VIBE_HAS_DEAR_IMGUI)
+  #if defined(_WIN32) && defined(VIBE_HAS_DEAR_IMGUI)
       if ((hud.is_expanded() || top_hover || show_connection || local_overlay) && now_tp >= next_dpi_check) {
         refresh_window_dpi_scale(false);
-        next_dpi_check=now_tp+std::chrono::milliseconds(500);
+        next_dpi_check = now_tp + std::chrono::milliseconds(500);
       }
-#endif
+  #endif
       // The operating system is only queried while a themed surface is visible.
       // No registry or desktop settings calls run on the normal video path.
-      if ((hud.is_expanded() || top_hover || show_connection)
-          && hud.theme_mode() == HudThemeMode::System && now_tp >= next_theme_check) {
+      if ((hud.is_expanded() || top_hover || show_connection) && hud.theme_mode() == HudThemeMode::System && now_tp >= next_theme_check) {
         hud.set_system_palette(system_palette());
         next_theme_check = now_tp + std::chrono::seconds(1);
       }
       const HudPassOutput pass = hud.begin_and_record_same_swapchain_pass(static_cast<uint32_t>(win_w));
       const bool show_hud = pass.gpu_pass_recorded || top_hover || show_connection;
       if (!fresh && !patch && !redraw && !show_hud && !drew_hud) {
-        if (!pump_rc && !wait_media()) break;
+        if (!pump_rc && !wait_media()) {
+          break;
+        }
         continue;
       }
       const auto before_draw = Clock::now();
       if ((fresh || patch) && !deadline.admits(before_draw)) {
         frame_budget.observe(deadline, before_draw);
         finish_picture(false);
-        if (patch) output.clear_patch();
+        if (patch) {
+          output.clear_patch();
+        }
         continue;
       }
       const SDL_Rect dst = video_rect(win_w, win_h);
@@ -834,147 +968,14 @@ namespace vibe::stage {
       if (draw == StageVideoOutput::Result::Busy) {
         finish_picture(false);
         redraw = false;
-        if (!wait_media()) break;
+        if (!wait_media()) {
+          break;
+        }
         continue;
       }
       redraw = false;
       drew_hud = show_hud;
-#if defined(VIBE_HAS_DEAR_IMGUI)
-      if (show_hud || local_overlay || output.has_patch()) {
-        apply_stitch_hud_style(hud, static_cast<uint32_t>(win_w));
-        output.new_hud_frame();
-        ImGui::NewFrame();
-        output.draw_patch(dst);
-#if defined(VIBE_WITH_VSP_QUIC_FFI)
-        if (ready) {
-          controls.cursor.draw(output, dst, hud.dpi_scale(), tex_w, tex_h);
-          controls.draw_summary(win_w, win_h, !show_connection && !hud.is_expanded() && !top_hover);
-        }
-#endif
-
-        if (relay_choice.visible()) {
-          if (relay_choice.draw(win_w, win_h, hud.dpi_scale(),
-              launch_cfg.preferences.effective_bitrate_for_tier(kRouteTierRelay))) (void)hud.handle_hotkey(true, true, true, 'Q');
-        } else if (show_connection) {
-          draw_connection_status(hud, win_w, win_h, retry_seconds, link_stalled,
-                                 ready && awaiting_picture, first_frame_retries > 0, host_updating, display_phase);
-        }
-
-        if (!relay_choice.visible() && (hud.is_expanded() || top_hover || pass.alert_badge_visible)) {
-#if defined(VIBE_WITH_VSP_QUIC_FFI)
-          const panel::RouteBadge route{reconnecting ? ::vv::ui::resuming() : controls.route_label(),
-                                        ready && !reconnecting && !link_stalled && controls.route_known()};
-          const bool muted = controls.muted();
-          const bool stretch = controls.stretch();
-#else
-          const panel::RouteBadge route{::vv::ui::direct(),ready && !reconnecting && !link_stalled};
-          const bool muted = false;
-          const bool stretch = false;
-#endif
-          panel::Changes changes;
-          bool toggle_lock=false;
-          if (!hud.is_expanded()) {
-            menu.toolbar(hud,pass,route,picture.width ? picture.width : hud_model.width,
-                         picture.height ? picture.height : hud_model.height,is_fullscreen,changes,muted);
-          } else {
-            const auto fb = ImGui::GetIO().DisplayFramebufferScale;
-            picture.output_width = uint32_t(std::round(dst.w*fb.x));
-            picture.output_height = uint32_t(std::round(dst.h*fb.y));
-            changes = menu.draw(hud,route,is_fullscreen,relative_mouse_locked || resume_capture,
-                ready && !reconnecting,emit_key_edge,[&](panel::Page page) {
-              if (page == panel::Page::Controls) {
-#if defined(VIBE_WITH_VSP_QUIC_FFI)
-                toggle_lock=panel::control_page(hud,controls,transport,hud_model,picture,monitor,
-                    relative_mouse_locked || resume_capture,[&] {
-                      frame_budget.reset(hud_model.fps_x100 / 100U);
-                      hud.update_telemetry(hud_model);
-                    });
-              } else if (page == panel::Page::Network) {
-                panel::network_page(controls,transport,relay_choice,picture,hud_model,
-                                    video_decoder.active_decoder_label().c_str());
-#else
-                panel::image_details(picture,video_decoder.active_decoder_label().c_str());
-#endif
-              } else if (page == panel::Page::Shortcuts) {
-                if (ImGui::Button("Ctrl + Alt + Del",{-1,0})) {
-                  (void)hud.trigger_send_ctrl_alt_del();
-                  send_ctrl_alt_del_combo();
-                }
-              }
-#if defined(VIBE_WITH_VSP_QUIC_FFI)
-              controls.draw_notice();
-#endif
-            },muted,stretch);
-          }
-#if defined(VIBE_WITH_VSP_QUIC_FFI)
-          if (changes.mute) controls.toggle_mute();
-          if (changes.fit) controls.toggle_fit();
-#endif
-          if (changes.theme) publish_appearance();
-          if (changes.fullscreen)
-            (void) SDL_SetWindowFullscreen(window,is_fullscreen ? 0U : Uint32(SDL_WINDOW_FULLSCREEN_DESKTOP));
-          if (changes.capture || toggle_lock) {
-            resume_capture = !(relative_mouse_locked || resume_capture);
-            menu.close(hud);
-          }
-        }
-        ImGui::Render();
-        output.draw_hud();
-      }
-#endif
-
-      auto admission = Clock::now();
-      const auto presented = output.present((fresh || patch) ? &deadline : nullptr, admission);
-      if (fresh || patch) {
-        if (presented == StageVideoOutput::Result::Ready || !deadline.admits(admission)) {
-          frame_budget.observe(deadline, admission);
-        }
-        if (presented != StageVideoOutput::Result::Ready) {
-          finish_picture(false);
-          if (patch) output.clear_patch();
-        } else {
-#if defined(VIBE_WITH_VSP_QUIC_FFI)
-          if (fresh) { finish_picture(true); controls.new_picture(); }
-          if (fresh || patch) controls.display_transition.presented(Clock::now());
-#endif
-          if (fresh) { awaiting_picture = false; ++presented_frames; }
-          if (!ready) {
-            ready = true;
-            on_first_present();
-          }
-        }
-      }
-      if (presented == StageVideoOutput::Result::Failed) {
-        result = VIBE_ERR_EINVAL;
-        break;
-      }
-      if (!fresh && !patch && !wait_media()) break;
-    }
-
-    if (reconnect_dial.valid()) {
-      const auto leftover = reconnect_dial.get();
-#if defined(VIBE_WITH_VSP_QUIC_FFI)
-      if (leftover.client_handle != 0U) vibe_client_drop_abrupt(leftover.client_handle);
-#else
-      (void) leftover;
-#endif
-    }
-#if defined(VIBE_WITH_VSP_QUIC_FFI)
-    controls.input.close(transport);
-    controls.microphone.close();
-    controls.cursor.release();
-    if (result == VSP_ERR_CONNECTION_TIMED_OUT || result == VSP_ERR_HOST_DISCONNECTED || link_stalled) transport.teardown_abrupt();
-    else transport.teardown();
-#endif
-    SDL_StopTextInput();
-    if (relative_mouse_locked) (void) SDL_SetRelativeMouseMode(SDL_FALSE);
-    metrics = frame_budget.metrics();
-    output.close();
-    ImGui::DestroyContext();
-    SDL_DestroyWindow(window);
-    if (audio_dev != 0U) SDL_CloseAudioDevice(audio_dev);
-    SDL_Quit();
-    return result;
+  #include "stage_live_window_present.h"
 #endif
   }
 

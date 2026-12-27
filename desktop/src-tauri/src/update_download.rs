@@ -78,8 +78,8 @@ pub fn copy_stream_with_progress_and_cancel(
         writer
             .write_all(&buf[..n])
             .map_err(|_| StreamCopyError::IoOrSizeExceeded)?;
-        if expected_size > 0 {
-            let pct = ((written.saturating_mul(100)) / expected_size).min(99) as u8;
+        if let Some(pct) = written.saturating_mul(100).checked_div(expected_size) {
+            let pct = pct.min(99) as u8;
             if i16::from(pct) != last_pct {
                 last_pct = i16::from(pct);
                 on_progress(written, expected_size, pct);
@@ -116,6 +116,7 @@ impl UpdaterDownloadTracker {
             .unwrap_or_default()
     }
 
+    #[allow(clippy::result_large_err)]
     pub fn begin_or_existing(
         &self,
         version: &str,
@@ -146,9 +147,17 @@ impl UpdaterDownloadTracker {
 
     // A retry can have the exact same asset and build as the cancelled request.
     // The worker keeps its own Arc alive, so its identity cannot be reused.
-    fn change(&self, owner: &Arc<AtomicBool>, f: impl FnOnce(&mut AppUpdateDownloadStatus)) -> bool {
+    fn change(
+        &self,
+        owner: &Arc<AtomicBool>,
+        f: impl FnOnce(&mut AppUpdateDownloadStatus),
+    ) -> bool {
         let mut state = self.state.lock().expect("updater status mutex");
-        if !state.owner.as_ref().is_some_and(|active| Arc::ptr_eq(active, owner)) {
+        if !state
+            .owner
+            .as_ref()
+            .is_some_and(|active| Arc::ptr_eq(active, owner))
+        {
             return false;
         }
         state.status.revision += 1;
@@ -159,7 +168,13 @@ impl UpdaterDownloadTracker {
         true
     }
 
-    fn update_progress(&self, owner: &Arc<AtomicBool>, downloaded: u64, total: u64, percent: u8) -> bool {
+    fn update_progress(
+        &self,
+        owner: &Arc<AtomicBool>,
+        downloaded: u64,
+        total: u64,
+        percent: u8,
+    ) -> bool {
         self.change(owner, |s| {
             s.downloaded_bytes = downloaded;
             s.total_bytes = total;
@@ -239,7 +254,8 @@ fn download_and_launch_background(
     } else {
         Some(crate::app_updater::fetch_metadata(&client, &report.sha256_url).map_err(map_msg)?)
     };
-    let expected = crate::app_updater::verified_checksum(&report, sums.as_deref()).map_err(map_msg)?;
+    let expected =
+        crate::app_updater::verified_checksum(&report, sums.as_deref()).map_err(map_msg)?;
     let st = app.state::<crate::AppDaemonState>();
     let path = crate::app_updater::stage_installer_with_progress(
         cache,
@@ -329,7 +345,9 @@ pub mod commands {
             Ok(dir) => dir,
             Err(_) => {
                 let msg = crate::ui_language::update_download_failed().to_string();
-                state.update_download.finish(&cancel_flag, "failed", msg.clone());
+                state
+                    .update_download
+                    .finish(&cancel_flag, "failed", msg.clone());
                 return Err(msg);
             }
         };
@@ -355,7 +373,9 @@ pub mod commands {
             let st = app_bg.state::<AppDaemonState>();
             let (phase, message) = match outcome {
                 Ok(Ok(msg)) => ("launched", msg),
-                Ok(Err(BgUpdateOutcomeErr::Cancelled)) => ("cancelled", crate::ui_language::update_cancelled().into()),
+                Ok(Err(BgUpdateOutcomeErr::Cancelled)) => {
+                    ("cancelled", crate::ui_language::update_cancelled().into())
+                }
                 Ok(Err(BgUpdateOutcomeErr::Message(err))) => ("failed", err),
                 Err(join_err) => ("failed", join_err.to_string()),
             };

@@ -464,12 +464,13 @@ mod tests {
             .unwrap()
             .unwrap();
         next.fetch_bootstrap("").await.unwrap();
-        let active = server.state.active_connection.read().unwrap();
-        assert_eq!(
-            active.as_ref().unwrap().conn.remote_address().port(),
-            hint.local_port
-        );
-        drop(active);
+        {
+            let active = server.state.active_connection.read().unwrap();
+            assert_eq!(
+                active.as_ref().unwrap().conn.remote_address().port(),
+                hint.local_port
+            );
+        }
         next.send_graceful_teardown().await.unwrap();
     }
 }

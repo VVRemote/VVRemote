@@ -20,7 +20,9 @@ use std::ptr;
 use std::sync::atomic::Ordering;
 use std::time::{Duration, Instant};
 
-use crate::audio_duplex::{MIC_FLAG_CLIENT_HW_AEC_ACTIVE, MIC_FLAG_CODEC_G711_VM, MIC_FLAG_VAD_SPEECH};
+use crate::audio_duplex::{
+    MIC_FLAG_CLIENT_HW_AEC_ACTIVE, MIC_FLAG_CODEC_G711_VM, MIC_FLAG_VAD_SPEECH,
+};
 use crate::channels::{CURSOR_KIND_HAND, default_supported_channels};
 use crate::client::WEAK_NET_MIGRATION_PROBE_BYTES;
 use crate::congestion::{
@@ -41,8 +43,8 @@ use crate::media_caps::{
     VideoAuxShardHeader,
 };
 use crate::protocol::{
-    AppSummary, DGRAM_VIDEO_SHARD, HostCapabilities, PERM_INPUT, PERM_LAUNCH,
-    PERM_MIC_UPLINK, PERM_PRESENCE, RECONFIG_TIER_SURFACE_CODEC_REINIT,
+    AppSummary, DGRAM_VIDEO_SHARD, HostCapabilities, PERM_INPUT, PERM_LAUNCH, PERM_MIC_UPLINK,
+    PERM_PRESENCE, RECONFIG_TIER_SURFACE_CODEC_REINIT,
 };
 use crate::transport_overlay::AtomicPeerEpochFilter;
 use crate::transport_ula::{is_tunnel_control_sentinel_epoch, normalize_tunnel_epoch};
@@ -216,9 +218,18 @@ fn test_p0_3_epoch_filter_256_slots_readonly_miss_sentinels_and_cross_half_ring_
 
 #[test]
 fn test_p1_1_feedback_16_tracks_mtu_budget_saturating_decode_time_and_p1_5_bounds() {
-    assert_eq!(TrackDecodeFeedbackBlock::saturating_decode_time_u16(12_345), 12_345);
-    assert_eq!(TrackDecodeFeedbackBlock::saturating_decode_time_u16(90_000), u16::MAX);
-    assert_eq!(TrackDecodeFeedbackBlock::saturating_decode_time_u16(u32::MAX), u16::MAX);
+    assert_eq!(
+        TrackDecodeFeedbackBlock::saturating_decode_time_u16(12_345),
+        12_345
+    );
+    assert_eq!(
+        TrackDecodeFeedbackBlock::saturating_decode_time_u16(90_000),
+        u16::MAX
+    );
+    assert_eq!(
+        TrackDecodeFeedbackBlock::saturating_decode_time_u16(u32::MAX),
+        u16::MAX
+    );
 
     let mut extra_tracks = Vec::new();
     for tid in 1..20u8 {
@@ -321,7 +332,11 @@ fn test_p1_1_feedback_16_tracks_mtu_budget_saturating_decode_time_and_p1_5_bound
     // 2 stripes of 16B = 32B total -> avail_after_len = 28B; exact_len = 8B -> pad_len = 20B >= stripe_len (16B)!
     let mut s0_bytes = [0u8; 16];
     s0_bytes[0..4].copy_from_slice(&8u32.to_le_bytes());
-    assert!(reasm.push_wire_datagram(hdr_s0.encode_raw(&s0_bytes)).is_none());
+    assert!(
+        reasm
+            .push_wire_datagram(hdr_s0.encode_raw(&s0_bytes))
+            .is_none()
+    );
     assert!(
         reasm
             .push_wire_datagram(hdr_s1.encode_raw(&[0u8; 16]))
@@ -337,19 +352,26 @@ fn test_p1_1_feedback_16_tracks_mtu_budget_saturating_decode_time_and_p1_5_bound
         frame_id: 1,
         aux_idx: 0,
         aux_total: 2,
-        uncompressed_len: (MAX_VIDEO_AUX_UNCOMPRESSED_BYTES as u32) + 1,
+        uncompressed_len: MAX_VIDEO_AUX_UNCOMPRESSED_BYTES + 1,
     };
     assert!(!bad_aux.is_valid_bounds());
-    assert!(aux_reasm.push_shard(bad_aux, bytes::Bytes::from_static(&[1; 64])).is_none());
+    assert!(
+        aux_reasm
+            .push_shard(bad_aux, bytes::Bytes::from_static(&[1; 64]))
+            .is_none()
+    );
 }
 
 #[tokio::test]
 async fn test_p1_4_cpace_short_pin_vs_128bit_token_burn_and_phase2_c_abi_exports() {
     let srv_id = VibeIdentity::generate("p14-host").unwrap();
     let cli_id = VibeIdentity::generate("p14-cli").unwrap();
-    let server =
-        VibeQuicServer::bind("127.0.0.1:0".parse().unwrap(), srv_id, build_r10_bootstrap())
-            .unwrap();
+    let server = VibeQuicServer::bind(
+        "127.0.0.1:0".parse().unwrap(),
+        srv_id,
+        build_r10_bootstrap(),
+    )
+    .unwrap();
 
     // 1. Short PIN (`< 32` chars) burns on the VERY FIRST failed `PairConfirm` attempt:
     server.set_pairing_pin(Some("123456".into()));
@@ -463,7 +485,18 @@ async fn test_p1_4_cpace_short_pin_vs_128bit_token_burn_and_phase2_c_abi_exports
     assert!(
         unsafe {
             vibe_client_reconfigure_session_ex(
-                cli_h, 0, 2560, 1440, 12_000, CODEC_HEVC, 1, 1, 150, 40_000, 1, &mut tier_out,
+                cli_h,
+                0,
+                2560,
+                1440,
+                12_000,
+                CODEC_HEVC,
+                1,
+                1,
+                150,
+                40_000,
+                1,
+                &mut tier_out,
             )
         } >= 1
     );
@@ -480,10 +513,16 @@ async fn test_p1_4_cpace_short_pin_vs_128bit_token_burn_and_phase2_c_abi_exports
         unsafe { vibe_server_pop_reconfigure_event(srv_h, &mut rcfg) },
         1
     );
-    assert_eq!((rcfg.width, rcfg.height, rcfg.host_dpi_scale_percent), (2560, 1440, 150));
+    assert_eq!(
+        (rcfg.width, rcfg.height, rcfg.host_dpi_scale_percent),
+        (2560, 1440, 150)
+    );
 
     // Gamepad event + Cursor shape push + VM G.711 mic flag:
-    assert_eq!(vibe_client_send_quick_input(cli_h, 1, 0x0010, -1234, 5678), 0);
+    assert_eq!(
+        vibe_client_send_quick_input(cli_h, 1, 0x0010, -1234, 5678),
+        0
+    );
     assert_eq!(
         unsafe {
             vibe_server_push_cursor_shape(
@@ -553,8 +592,9 @@ async fn test_p1_4_cpace_short_pin_vs_128bit_token_burn_and_phase2_c_abi_exports
             got_gp = true;
         }
         if !got_mic
-            && unsafe { vibe_server_pop_uplink_mic(srv_h, &mut mic_info, mic_buf.as_mut_ptr(), 256) }
-                == 1
+            && unsafe {
+                vibe_server_pop_uplink_mic(srv_h, &mut mic_info, mic_buf.as_mut_ptr(), 256)
+            } == 1
         {
             got_mic = true;
         }
@@ -563,7 +603,10 @@ async fn test_p1_4_cpace_short_pin_vs_128bit_token_burn_and_phase2_c_abi_exports
         }
     }
     assert!(got_gp);
-    assert_eq!((gp.button_flags, gp.lx, gp.ly, gp.controller_id), (0x0010, -1234, 5678, 0));
+    assert_eq!(
+        (gp.button_flags, gp.lx, gp.ly, gp.controller_id),
+        (0x0010, -1234, 5678, 0)
+    );
     assert!(got_mic);
     assert_eq!(
         mic_info.flags,

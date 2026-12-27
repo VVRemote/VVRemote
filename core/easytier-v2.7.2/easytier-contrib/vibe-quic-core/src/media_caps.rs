@@ -257,11 +257,56 @@ impl MediaCapabilityCatalog {
                     4320,
                     1,
                 ),
-                mk_vp(CODEC_AV1, 10, CHROMA_420, hdr_transfers.clone(), wide_primaries.clone(), 7680, 4320, 2),
-                mk_vp(CODEC_HEVC, 10, CHROMA_444, hdr_transfers.clone(), wide_primaries.clone(), 7680, 4320, 3),
-                mk_vp(CODEC_HEVC, 10, CHROMA_420, hdr_transfers, wide_primaries, 7680, 4320, 4),
-                mk_vp(CODEC_HEVC, 8, CHROMA_420, vec![TRANSFER_BT709_SDR], vec![PRIMARIES_BT709], 7680, 4320, 5),
-                mk_vp(CODEC_H264, 8, CHROMA_420, vec![TRANSFER_BT709_SDR], vec![PRIMARIES_BT709], 4096, 2160, 10),
+                mk_vp(
+                    CODEC_AV1,
+                    10,
+                    CHROMA_420,
+                    hdr_transfers.clone(),
+                    wide_primaries.clone(),
+                    7680,
+                    4320,
+                    2,
+                ),
+                mk_vp(
+                    CODEC_HEVC,
+                    10,
+                    CHROMA_444,
+                    hdr_transfers.clone(),
+                    wide_primaries.clone(),
+                    7680,
+                    4320,
+                    3,
+                ),
+                mk_vp(
+                    CODEC_HEVC,
+                    10,
+                    CHROMA_420,
+                    hdr_transfers,
+                    wide_primaries,
+                    7680,
+                    4320,
+                    4,
+                ),
+                mk_vp(
+                    CODEC_HEVC,
+                    8,
+                    CHROMA_420,
+                    vec![TRANSFER_BT709_SDR],
+                    vec![PRIMARIES_BT709],
+                    7680,
+                    4320,
+                    5,
+                ),
+                mk_vp(
+                    CODEC_H264,
+                    8,
+                    CHROMA_420,
+                    vec![TRANSFER_BT709_SDR],
+                    vec![PRIMARIES_BT709],
+                    4096,
+                    2160,
+                    10,
+                ),
             ],
             slice_caps: [CODEC_HEVC, CODEC_AV1]
                 .into_iter()
@@ -328,8 +373,16 @@ pub fn negotiate_media_capabilities(
                 codec: fallback_codec.max(CODEC_H264),
                 bit_depth: if prefer_hdr { 10 } else { 8 },
                 chroma_subsampling: CHROMA_420,
-                color_transfer: if prefer_hdr { TRANSFER_ST2084_PQ } else { TRANSFER_BT709_SDR },
-                color_primaries: if prefer_hdr { PRIMARIES_BT2020 } else { PRIMARIES_BT709 },
+                color_transfer: if prefer_hdr {
+                    TRANSFER_ST2084_PQ
+                } else {
+                    TRANSFER_BT709_SDR
+                },
+                color_primaries: if prefer_hdr {
+                    PRIMARIES_BT2020
+                } else {
+                    PRIMARIES_BT709
+                },
                 active_slices_per_frame: 1,
                 sub_frame_delivery: false,
                 hdr10_plus_dynamic_active: false,
@@ -354,11 +407,16 @@ pub fn negotiate_media_capabilities(
     let active_ltr_slots = host_ltr.min(client.max_ltr_slots.min(MAX_PROTOCOL_LTR_SLOTS));
     let mut sorted_client = client.video_profiles.clone();
     sorted_client.sort_by_key(|p| p.preference_rank);
-    let desired_transfer = if prefer_hdr { TRANSFER_ST2084_PQ } else { TRANSFER_BT709_SDR };
+    let desired_transfer = if prefer_hdr {
+        TRANSFER_ST2084_PQ
+    } else {
+        TRANSFER_BT709_SDR
+    };
 
     let mut chosen_video: Option<(&VideoFormatProfile, u32, u32)> = None;
     for cp in &sorted_client {
-        if cp.max_width < req_width || cp.max_height < req_height || cp.max_fps_x100 < req_fps_x100 {
+        if cp.max_width < req_width || cp.max_height < req_height || cp.max_fps_x100 < req_fps_x100
+        {
             continue;
         }
         for hp in &host.video_profiles {
@@ -399,7 +457,13 @@ pub fn negotiate_media_capabilities(
 
     let (codec, bit_depth, chroma, transfer, primaries) = match chosen_video {
         Some((cp, tr, pr)) => (cp.codec, cp.bit_depth, cp.chroma_subsampling, tr, pr),
-        None => (fallback_codec.max(CODEC_H264), 8, CHROMA_420, TRANSFER_BT709_SDR, PRIMARIES_BT709),
+        None => (
+            fallback_codec.max(CODEC_H264),
+            8,
+            CHROMA_420,
+            TRANSFER_BT709_SDR,
+            PRIMARIES_BT709,
+        ),
     };
 
     let (active_slices, sub_frame_delivery) = client
@@ -407,15 +471,18 @@ pub fn negotiate_media_capabilities(
         .iter()
         .find(|s| s.codec == codec)
         .and_then(|cs| {
-            host.slice_caps.iter().find(|hs| hs.codec == codec).map(|hs| {
-                let slices = cs.max_slices_per_frame.min(hs.max_slices_per_frame).max(1);
-                let sub_frame = cs.sub_frame_delivery
-                    && hs.sub_frame_delivery
-                    && cs.per_slice_micro_header
-                    && hs.per_slice_micro_header
-                    && slices > 1;
-                (slices, sub_frame)
-            })
+            host.slice_caps
+                .iter()
+                .find(|hs| hs.codec == codec)
+                .map(|hs| {
+                    let slices = cs.max_slices_per_frame.min(hs.max_slices_per_frame).max(1);
+                    let sub_frame = cs.sub_frame_delivery
+                        && hs.sub_frame_delivery
+                        && cs.per_slice_micro_header
+                        && hs.per_slice_micro_header
+                        && slices > 1;
+                    (slices, sub_frame)
+                })
         })
         .unwrap_or((1, false));
 
@@ -439,7 +506,8 @@ pub fn negotiate_media_capabilities(
         (false, 0)
     };
 
-    let (npu_mv_active, npu_block_size) = match (&client.npu_motion_assist, &host.npu_motion_assist) {
+    let (npu_mv_active, npu_block_size) = match (&client.npu_motion_assist, &host.npu_motion_assist)
+    {
         (Some(cn), Some(hn)) if cn.mv_grid_8x8 && hn.mv_grid_8x8 => (true, 8),
         (Some(cn), Some(hn)) if cn.mv_grid_16x16 && hn.mv_grid_16x16 => (true, 16),
         _ => (false, 0),
@@ -485,7 +553,10 @@ pub fn negotiate_media_capabilities(
             mic_active = true;
             mic_rate = [48_000u32, 24_000, 16_000]
                 .into_iter()
-                .find(|r| cu.supported_sample_rates_hz.contains(r) && hu.supported_sample_rates_hz.contains(r))
+                .find(|r| {
+                    cu.supported_sample_rates_hz.contains(r)
+                        && hu.supported_sample_rates_hz.contains(r)
+                })
                 .unwrap_or(48_000);
             if cu.client_hw_aec_available && !cu.requires_host_software_aec_alignment {
                 client_hw_aec = true;

@@ -60,9 +60,7 @@ def release_notes(notes_dir: Path, release_version: str) -> list[tuple[tuple[int
     notes.sort(key=lambda note: note[0])
     if previous:
         previous_line = max(note[0][:3] for note in previous)
-        notes += sorted(
-            (note for note in previous if note[0][:3] == previous_line), key=lambda note: note[0]
-        )
+        notes += sorted((note for note in previous if note[0][:3] == previous_line), key=lambda note: note[0])
     return notes
 
 
@@ -102,12 +100,12 @@ def content_blocks(content: str) -> list[str]:
     bullet: list[str] = []
 
     def flush_prose() -> None:
-        if (block := "\n".join(prose).strip()):
+        if block := "\n".join(prose).strip():
             blocks.append(block)
         prose.clear()
 
     def flush_bullet() -> None:
-        if (block := "\n".join(bullet).strip()):
+        if block := "\n".join(bullet).strip():
             blocks.append(block)
         bullet.clear()
 
@@ -195,13 +193,16 @@ def main() -> None:
     else:
         summary = f"These release notes cover the {release_version} prerelease."
 
-    public_body = "\n\n".join(
-        (
-            f"# {args.product_name} {release_version}",
-            summary,
-            "\n\n".join(rendered_notes),
-        )
-    ).strip() + "\n"
+    public_body = (
+        "\n\n".join(
+            (
+                f"# {args.product_name} {release_version}",
+                summary,
+                "\n\n".join(rendered_notes),
+            )
+        ).strip()
+        + "\n"
+    )
     args.output.write_text(public_body, encoding="utf-8")
 
 

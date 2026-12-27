@@ -8,10 +8,10 @@
  */
 #include "vsp_session_bridge.h"
 
+#include "vsp_host_input_mapping.h"
+
 #include <algorithm>
 #include <utility>
-
-#include "vsp_host_input_mapping.h"
 
 namespace vibe::bridge {
 
@@ -70,17 +70,24 @@ namespace vibe::bridge {
                                            std::size_t frame_len
                                          ) {
       return rt.send_video_frame_packetized_ex(
-        track_id, frame_id, frame_flags, explicit_ref_slot, fec_pct, min_parity_shards, frame_ptr, frame_len
+        track_id,
+        frame_id,
+        frame_flags,
+        explicit_ref_slot,
+        fec_pct,
+        min_parity_shards,
+        frame_ptr,
+        frame_len
       );
     };
     return ops;
   }
 
-  VspSessionBridge::VspSessionBridge(VspTransportSourceOps transport_ops, VspHostInputSinks host_sinks) :
+  VspSessionBridge::VspSessionBridge(VspTransportSourceOps transport_ops, VspHostInputSinks host_sinks):
       transport_(std::move(transport_ops)),
       sinks_(std::move(host_sinks)) {}
 
-  VspSessionBridge::VspSessionBridge(vibe::quic::VspServerRuntime &runtime, VspHostInputSinks host_sinks) :
+  VspSessionBridge::VspSessionBridge(vibe::quic::VspServerRuntime &runtime, VspHostInputSinks host_sinks):
       VspSessionBridge(VspTransportSourceOps::from_runtime(runtime), std::move(host_sinks)) {}
 
   VspSessionBridge::~VspSessionBridge() {
@@ -167,11 +174,14 @@ namespace vibe::bridge {
           break;
         }
         ++stats.touch_frames_drained;
-        if (pending && sinks_.on_touch_frame && !can_coalesce_finger_move(*pending, *tf_opt))
+        if (pending && sinks_.on_touch_frame && !can_coalesce_finger_move(*pending, *tf_opt)) {
           sinks_.on_touch_frame(*pending);
+        }
         pending = std::move(tf_opt);
       }
-      if (pending && sinks_.on_touch_frame) sinks_.on_touch_frame(*pending);
+      if (pending && sinks_.on_touch_frame) {
+        sinks_.on_touch_frame(*pending);
+      }
     }
 
     if (transport_.pop_ime_event) {
@@ -240,7 +250,14 @@ namespace vibe::bridge {
     if (transport_.send_video_frame_packetized_ex) {
       const uint8_t min_parity = (fec_pct > 0 && (is_keyframe || is_ltr_repair)) ? 1U : 0U;
       return transport_.send_video_frame_packetized_ex(
-        track_id, frame_id, flags, explicit_ref_slot, fec_pct, min_parity, frame_bytes, frame_len
+        track_id,
+        frame_id,
+        flags,
+        explicit_ref_slot,
+        fec_pct,
+        min_parity,
+        frame_bytes,
+        frame_len
       );
     }
     return transport_.send_video_frame_packetized(track_id, frame_id, flags, fec_pct, frame_bytes, frame_len);
@@ -348,7 +365,7 @@ namespace vibe::bridge {
     if (!sinks_.on_keyboard_key || count == 0) {
       return;
     }
-    const uint32_t capped = (std::min)(count, kMaxSurroundingDeleteChars);
+    const uint32_t capped = (std::min) (count, kMaxSurroundingDeleteChars);
     for (uint32_t i = 0; i < capped; ++i) {
       sinks_.on_keyboard_key(track_id, kVkBack, false, 0U);
       sinks_.on_keyboard_key(track_id, kVkBack, true, 0U);

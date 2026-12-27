@@ -49,13 +49,12 @@ impl Playback {
         if track == 0 {
             self.quality.received(epoch, id, queued, pulled);
         }
-        if self.frames.len() == 64 {
-            if let Some(old) = self.frames.pop_front()
-                && !old.discarded
-                && old.submitted.is_none()
-            {
-                self.dropped += 1;
-            }
+        if self.frames.len() == 64
+            && let Some(old) = self.frames.pop_front()
+            && !old.discarded
+            && old.submitted.is_none()
+        {
+            self.dropped += 1;
         }
         self.frames.push_back(PlayFrame {
             track,
@@ -225,8 +224,11 @@ impl VibeQuicClient {
         // Serialize with repair / migration / LTR feedback, never hold the
         // playback mutex while acquiring the decoder dependency gate.
         let mut reasm = self.reassembler.lock().unwrap();
-        let Some(confirmed) = reasm.track_gates.get_mut(&frame.track)
-            .and_then(|g| g.decoded_output(frame.epoch, frame.id)) else {
+        let Some(confirmed) = reasm
+            .track_gates
+            .get_mut(&frame.track)
+            .and_then(|g| g.decoded_output(frame.epoch, frame.id))
+        else {
             return;
         };
         if !periodic || reasm.needs_ltr_repair(frame.track) {
@@ -248,7 +250,10 @@ impl VibeQuicClient {
             .drain_window_snapshot(cap);
         let mut fb = reasm.build_periodic_feedback_with_seq(
             || self.feedback_seq_counter.fetch_add(1, Ordering::AcqRel),
-            received, missing, pending, samples,
+            received,
+            missing,
+            pending,
+            samples,
         );
         fb.avg_decode_time_us = avg;
         let _ = self.connection.send_datagram(fb.encode_bounded(mtu));

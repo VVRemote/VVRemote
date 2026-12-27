@@ -4,44 +4,66 @@ Actual Arch retry and postinstall callers run with private paths and modeled
 unit/process probes. No native package entrypoint, service, or live scope runs.
 Success verifies preserved masks, deferred activation and completed recovery.
 """
+
 from pathlib import Path
-import os, re, subprocess, tempfile, sys, itertools
+import os
+import re
+import subprocess
+import tempfile
+import sys
+import itertools
 
-ROOT=Path(sys.argv[1]).resolve()
-BRAND=sys.argv[2]
-assert BRAND in ('vibeshine', 'vibepollo')
-TIPS={BRAND:'current'}
-failures=[]
+ROOT = Path(sys.argv[1]).resolve()
+BRAND = sys.argv[2]
+assert BRAND in ("vibeshine", "vibepollo")
+TIPS = {BRAND: "current"}
+failures = []
 
-def function(source,name):
-    match=re.search(r'^'+name+r'\(\) ([{(])\n',source,re.M)
-    assert match,name
-    end=re.search(r'^'+re.escape('}' if match[1]=='{' else ')')+r'\s*$',source[match.end():],re.M)
-    assert end,name
-    return source[match.start():match.end()+end.end()]+'\n'
 
-results=[]
-for brand,tip in TIPS.items():
-  relative=f'packaging/linux/Arch/{brand}.install'
-  text=(ROOT/relative).read_text()
-  package_names=list(dict.fromkeys(re.findall(r'^('+brand+r'_package_\w+)\(\)',text,re.M)))
-  extras=['prepare_host_upgrade_fence','activate_host_upgrade_fence','quiesce_or_abort','abort_quiesce','unmask_host_for_controller','preserved_quiesce_is_safe']
-  code='\n'.join(function(text,n) for n in package_names)
-  code+='\n'.join(function(text,brand+'_'+n) for n in extras)
-  code+='\n'.join(function(text,n) for n in ('vq','do_quiesce_machine_host','do_install_prelogin'))
-  code=code.replace('vibeshine-vkms','product-vkms').replace(brand,'product').replace(brand.upper(),'PRODUCT')
-  for unit,cut in itertools.product(('product.service','product-session-exec.socket','product-vkms-control.socket'),('none','before-baseline','after-baseline')):
-    with tempfile.TemporaryDirectory(prefix='kept-record-unowned-mask-') as tmp:
-      stage=Path(tmp)
-      for name in ('systemd','etc-systemd','runtime','fence-dir'):(stage/name).mkdir()
-      helper=stage/'machine-host'
-      helper.write_text('#!/bin/sh\nexit 0\n');helper.chmod(0o755)
-      body=code.replace('0:0:',f'{os.getuid()}:{os.getgid()}:')
-      body=body.replace('/run/systemd/system',str(stage/'systemd')).replace('/etc/systemd/system',str(stage/'etc-systemd'))
-      body=body.replace('/run/product',str(stage/'runtime'))
-      body=body.replace('/usr/libexec/vibeshine/product-machine-host',str(helper))
-      body=body.replace('/usr/libexec/product/product-machine-host',str(helper))
-      body+='''
+def function(source, name):
+    match = re.search(r"^" + name + r"\(\) ([{(])\n", source, re.M)
+    assert match, name
+    end = re.search(r"^" + re.escape("}" if match[1] == "{" else ")") + r"\s*$", source[match.end() :], re.M)
+    assert end, name
+    return source[match.start() : match.end() + end.end()] + "\n"
+
+
+results = []
+for brand, tip in TIPS.items():
+    relative = f"packaging/linux/Arch/{brand}.install"
+    text = (ROOT / relative).read_text()
+    package_names = list(dict.fromkeys(re.findall(r"^(" + brand + r"_package_\w+)\(\)", text, re.M)))
+    extras = [
+        "prepare_host_upgrade_fence",
+        "activate_host_upgrade_fence",
+        "quiesce_or_abort",
+        "abort_quiesce",
+        "unmask_host_for_controller",
+        "preserved_quiesce_is_safe",
+    ]
+    code = "\n".join(function(text, n) for n in package_names)
+    code += "\n".join(function(text, brand + "_" + n) for n in extras)
+    code += "\n".join(function(text, n) for n in ("vq", "do_quiesce_machine_host", "do_install_prelogin"))
+    code = code.replace("vibeshine-vkms", "product-vkms").replace(brand, "product").replace(brand.upper(), "PRODUCT")
+    for unit, cut in itertools.product(
+        ("product.service", "product-session-exec.socket", "product-vkms-control.socket"),
+        ("none", "before-baseline", "after-baseline"),
+    ):
+        with tempfile.TemporaryDirectory(prefix="kept-record-unowned-mask-") as tmp:
+            stage = Path(tmp)
+            for name in ("systemd", "etc-systemd", "runtime", "fence-dir"):
+                (stage / name).mkdir()
+            helper = stage / "machine-host"
+            helper.write_text("#!/bin/sh\nexit 0\n")
+            helper.chmod(0o755)
+            body = code.replace("0:0:", f"{os.getuid()}:{os.getgid()}:")
+            body = body.replace("/run/systemd/system", str(stage / "systemd")).replace(
+                "/etc/systemd/system", str(stage / "etc-systemd")
+            )
+            body = body.replace("/run/product", str(stage / "runtime"))
+            body = body.replace("/usr/libexec/vibeshine/product-machine-host", str(helper))
+            body = body.replace("/usr/libexec/product/product-machine-host", str(helper))
+            body += """
 product_package_transaction="$stage/transaction"
 product_package_lock_held=0
 product_host_upgrade_dropin_dir="$stage/fence-dir"
@@ -174,12 +196,27 @@ for retired in product.service product-session-exec.socket product-vkms-control.
 done
 [ ! -e "$product_host_upgrade_dropin" ] || exit 129
 printf 'PASS external mask preserved, deferred postinstall succeeded: %s\\n' "$external_unit"
-'''
-      result=subprocess.run(['bash','-c',body],env=dict(os.environ,stage=tmp,external_unit=unit,cut=cut),text=True,capture_output=True,timeout=15)
-      if result.returncode:
-        line=f'{brand} {tip} {unit} {cut}: FAIL {result.returncode} {result.stderr.strip()}'
-        print(line,flush=True); failures.append(line); continue
-      line=f'{brand} {tip} {unit} {cut}: {result.stdout.strip()}'
-      print(line,flush=True);results.append(line)
-print('SUMMARY',len(results),'PASS',len(failures),'FAIL; actual idle preserved path and full postinstall; private only')
+"""
+            result = subprocess.run(
+                ["bash", "-c", body],
+                env=dict(os.environ, stage=tmp, external_unit=unit, cut=cut),
+                text=True,
+                capture_output=True,
+                timeout=15,
+            )
+            if result.returncode:
+                line = f"{brand} {tip} {unit} {cut}: FAIL {result.returncode} {result.stderr.strip()}"
+                print(line, flush=True)
+                failures.append(line)
+                continue
+            line = f"{brand} {tip} {unit} {cut}: {result.stdout.strip()}"
+            print(line, flush=True)
+            results.append(line)
+print(
+    "SUMMARY",
+    len(results),
+    "PASS",
+    len(failures),
+    "FAIL; actual idle preserved path and full postinstall; private only",
+)
 raise SystemExit(bool(failures))

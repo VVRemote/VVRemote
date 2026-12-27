@@ -291,17 +291,17 @@ impl VideoShardHeader {
 
     pub fn decode_with_extensions(raw: Bytes) -> Option<DecodedVideoShard> {
         let (hdr, mut rest) = Self::decode_raw(raw)?;
-        let sideband_tlvs =
-            if (hdr.flags & VIDEO_FLAG_HAS_SIDEBAND_EXT) != 0 && hdr.shard_idx == 0 {
-                if let Some((tlvs, tail)) = decode_video_sideband_block(rest.clone()) {
-                    rest = tail;
-                    tlvs
-                } else {
-                    Vec::new()
-                }
+        let sideband_tlvs = if (hdr.flags & VIDEO_FLAG_HAS_SIDEBAND_EXT) != 0 && hdr.shard_idx == 0
+        {
+            if let Some((tlvs, tail)) = decode_video_sideband_block(rest.clone()) {
+                rest = tail;
+                tlvs
             } else {
                 Vec::new()
-            };
+            }
+        } else {
+            Vec::new()
+        };
         Some(DecodedVideoShard {
             header: hdr,
             sideband_tlvs,

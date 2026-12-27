@@ -3,16 +3,18 @@
 #include <cstring>
 
 namespace vibe::host_daemon {
-  const CapturedDesktopFrame *SpatialInput::map(const CapturedDesktopFrame &frame, unsigned width,
-                                                unsigned height) {
+  const CapturedDesktopFrame *SpatialInput::map(const CapturedDesktopFrame &frame, unsigned width, unsigned height) {
     if (!frame.width || !frame.height || frame.width > 16384 || frame.height > 16384 || width > 8192 ||
-        height > 8192 || width < 320 || height < 240)
+        height > 8192 || width < 320 || height < 240) {
       return nullptr;
+    }
     StreamViewport v {0, 0, int(frame.width), int(frame.height)};
     v.fit(int(width), int(height), frame.stretch_to_fit);
     const video::SpatialAxis x {width, frame.width, unsigned(v.left), unsigned(v.content_w)};
     const video::SpatialAxis y {height, frame.height, unsigned(v.top), unsigned(v.content_h)};
-    if (!x.valid() || !y.valid()) return nullptr;
+    if (!x.valid() || !y.valid()) {
+      return nullptr;
+    }
     coded_.width = x.size();
     coded_.height = y.size();
     coded_.stride_bytes = x.size() * 4;
@@ -26,8 +28,9 @@ namespace vibe::host_daemon {
       frame.gpu_bgra->GetDesc(&d);
       if (d.Format != DXGI_FORMAT_B8G8R8A8_UNORM || d.Width != frame.width || d.Height != frame.height ||
           !output_.ensure(device.Get(), x.size(), y.size()) ||
-          !filter_.draw(frame.gpu_bgra, output_.target(), x, y))
+          !filter_.draw(frame.gpu_bgra, output_.target(), x, y)) {
         return nullptr;
+      }
       coded_.gpu_bgra = output_.get();
       return &coded_;
     }
@@ -37,7 +40,9 @@ namespace vibe::host_daemon {
   }
 
   void SpatialInput::Axis::set(video::SpatialAxis next) {
-    if (next == spec) return;
+    if (next == spec) {
+      return;
+    }
     spec = next;
     const auto point = [&](float pos) {
       const double t = std::clamp(double(pos) * spec.extent - .5, 0., spec.extent - 1.);
@@ -47,15 +52,15 @@ namespace vibe::host_daemon {
     table.resize(spec.size());
     for (unsigned i = 0; i < spec.size(); ++i) {
       const auto tap = spec.tap(i);
-      table[i] = {point(tap.first), point(tap.second), unsigned(std::lround(256 * tap.mix)),
-                  unsigned(std::lround(256 * tap.coverage))};
+      table[i] = {point(tap.first), point(tap.second), unsigned(std::lround(256 * tap.mix)), unsigned(std::lround(256 * tap.coverage))};
     }
   }
 
   bool SpatialInput::cpu(const CapturedDesktopFrame &frame, video::SpatialAxis x, video::SpatialAxis y) {
     const auto src = frame.pixels();
-    if (frame.stride_bytes < x.extent * 4 || src.size() < size_t(frame.stride_bytes) * y.extent)
+    if (frame.stride_bytes < x.extent * 4 || src.size() < size_t(frame.stride_bytes) * y.extent) {
       return false;
+    }
     x_.set(x);
     y_.set(y);
     coded_.bgra_pixels.resize(size_t(coded_.stride_bytes) * coded_.height);
@@ -90,8 +95,12 @@ namespace vibe::host_daemon {
         uint32_t value = 0xff000000;
         if (weight) {
           value = sample(v.first);
-          if (v.mix) value = blend(value, sample(v.second), v.mix);
-          if (weight != 256) value = blend(0, value, weight);
+          if (v.mix) {
+            value = blend(value, sample(v.second), v.mix);
+          }
+          if (weight != 256) {
+            value = blend(0, value, weight);
+          }
           value |= 0xff000000;
         }
         std::memcpy(out, &value, 4);
@@ -100,4 +109,4 @@ namespace vibe::host_daemon {
     }
     return true;
   }
-} // namespace vibe::host_daemon
+}  // namespace vibe::host_daemon

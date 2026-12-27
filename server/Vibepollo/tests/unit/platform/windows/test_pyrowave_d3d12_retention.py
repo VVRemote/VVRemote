@@ -5,6 +5,7 @@ The generated C++ includes the production registry, completion, release, and
 destructor bodies verbatim. API leaves replace only D3D/COM interfaces; this
 does not execute Windows, COM, D3D, or GPU code.
 """
+
 import argparse
 import hashlib
 import json
@@ -71,7 +72,7 @@ def struct_block(text, signature):
         end += 1
     if end >= len(text) or text[end] != ";":
         raise ValueError(f"expected semicolon after {signature}")
-    return text[start:end + 1]
+    return text[start : end + 1]
 
 
 def production_bodies(path):
@@ -80,8 +81,7 @@ def production_bodies(path):
     # Keep this small test seam tied to the real lifecycle functions. In
     # particular, do not include source staging or shader/command setup here.
     nested_types = "\n\n".join(
-        struct_block(impl_type, signature)
-        for signature in ("    struct luid_state_t {", "    struct retained_t {")
+        struct_block(impl_type, signature) for signature in ("    struct luid_state_t {", "    struct retained_t {")
     )
     methods = "\n\n".join(
         block(impl_type, signature)
@@ -105,7 +105,7 @@ def production_bodies(path):
     return owner, destructor
 
 
-PREFIX = r'''
+PREFIX = r"""
 #include <atomic>
 #include <cstdint>
 #include <cstdio>
@@ -225,9 +225,9 @@ struct d3d12_conversion_t::impl_t {
   bool conversion_admitted = false;
   bool quarantined = false;
   impl_t *registry_next = nullptr;
-'''
+"""
 
-SUFFIX = r'''
+SUFFIX = r"""
 static void require(bool value, const char *message) {
   if (!value) {
     std::fprintf(stderr, "%s\n", message);
@@ -416,7 +416,7 @@ int main(int argc, char **argv) {
   }
   return 0;
 }
-'''
+"""
 
 
 def generated(owner, destructor):
@@ -431,7 +431,18 @@ def run_variant(name, owner, destructor, cases, expected_red=None, evidence_dir=
         source = scratch / (name + ".cpp")
         source.write_text(generated(owner, destructor))
         binary = scratch / name
-        command = [compiler, "-std=c++23", "-O0", "-Wall", "-Wextra", "-Werror", "-pthread", str(source), "-o", str(binary)]
+        command = [
+            compiler,
+            "-std=c++23",
+            "-O0",
+            "-Wall",
+            "-Wextra",
+            "-Werror",
+            "-pthread",
+            str(source),
+            "-o",
+            str(binary),
+        ]
         compiled = subprocess.run(command, capture_output=True, text=True)
         if compiled.returncode != 0:
             raise AssertionError(f"{name} compile failed:\n{compiled.stderr}")
@@ -441,15 +452,16 @@ def run_variant(name, owner, destructor, cases, expected_red=None, evidence_dir=
             try:
                 proc = subprocess.run([str(binary), case], capture_output=True, text=True, timeout=3)
                 status, stderr, timed_out = proc.returncode, proc.stderr, False
-            except subprocess.TimeoutExpired as error:
+            except subprocess.TimeoutExpired:
                 status, stderr, timed_out = None, "bounded timeout (possible lock reentry deadlock)", True
             expected = expected_red.get(case)
             if expected is None:
                 assert not timed_out and status == 0, (name, case, status, stderr)
             else:
                 assert not timed_out and status == 91 and expected in stderr, (name, case, status, stderr)
-            variant["cases"].append({"case": case, "exit": status, "timed_out": timed_out,
-                                     "expected_failure": expected, "stderr": stderr})
+            variant["cases"].append(
+                {"case": case, "exit": status, "timed_out": timed_out, "expected_failure": expected, "stderr": stderr}
+            )
         if evidence_dir:
             shutil.copy2(source, evidence_dir / source.name)
             (evidence_dir / (name + "-compile.log")).write_text(compiled.stdout + compiled.stderr)
@@ -464,35 +476,68 @@ def main():
     args = parser.parse_args()
     path = args.repository / "src/platform/windows/pyrowave_d3d12_conversion.cpp"
     owner, destructor = production_bodies(path)
-    cases = ["normal-finished", "unknown-quarantine", "known-quarantine", "producer-tail",
-             "release-poison", "collection-allocation", "collection-reentry", "active-admission"]
+    cases = [
+        "normal-finished",
+        "unknown-quarantine",
+        "known-quarantine",
+        "producer-tail",
+        "release-poison",
+        "collection-allocation",
+        "collection-reentry",
+        "active-admission",
+    ]
     if args.evidence_dir:
         args.evidence_dir.mkdir(parents=True, exist_ok=True)
-    variants = [run_variant("production", owner, destructor, cases, evidence_dir=args.evidence_dir,
-                            compiler=args.compiler)]
+    variants = [
+        run_variant("production", owner, destructor, cases, evidence_dir=args.evidence_dir, compiler=args.compiler)
+    ]
 
     # Negative controls mutate executable production bodies, then require the
     # relevant behavioral assertion to fail (not merely source matching).
     detach_marker = "        impl.release();  // Existing node/owners, no post-copy allocation or release."
     assert destructor.count(detach_marker) == 1
     detached = destructor.replace(detach_marker, "        // regression control: unique_ptr destroys quarantined owner")
-    variants.append(run_variant("drop-quarantine-owner", owner, detached, ["unknown-quarantine"],
-                                {"unknown-quarantine": "unknown work released resources"}, args.evidence_dir,
-                                args.compiler))
+    variants.append(
+        run_variant(
+            "drop-quarantine-owner",
+            owner,
+            detached,
+            ["unknown-quarantine"],
+            {"unknown-quarantine": "unknown work released resources"},
+            args.evidence_dir,
+            args.compiler,
+        )
+    )
 
     unknown_guard = "      if (unknown_completion) return false;"
     assert owner.count(unknown_guard) == 1
     unguarded = owner.replace(unknown_guard, "      // regression control: treat unknown completion as queryable")
-    variants.append(run_variant("trust-unknown-completion", unguarded, destructor, ["unknown-quarantine"],
-                                {"unknown-quarantine": "unknown work released resources"}, args.evidence_dir,
-                                args.compiler))
+    variants.append(
+        run_variant(
+            "trust-unknown-completion",
+            unguarded,
+            destructor,
+            ["unknown-quarantine"],
+            {"unknown-quarantine": "unknown work released resources"},
+            args.evidence_dir,
+            args.compiler,
+        )
+    )
 
     producer_marker = "producer_finished() && "
     assert owner.count(producer_marker) == 1
     ignore_producer = owner.replace(producer_marker, "")
-    variants.append(run_variant("ignore-producer-tail", ignore_producer, destructor, ["producer-tail"],
-                                {"producer-tail": "pending producer copy released source owners"},
-                                args.evidence_dir, args.compiler))
+    variants.append(
+        run_variant(
+            "ignore-producer-tail",
+            ignore_producer,
+            destructor,
+            ["producer-tail"],
+            {"producer-tail": "pending producer copy released source owners"},
+            args.evidence_dir,
+            args.compiler,
+        )
+    )
 
     evidence = {
         "source": path.relative_to(args.repository).as_posix(),
@@ -504,9 +549,16 @@ def main():
     }
     if args.evidence_dir:
         (args.evidence_dir / "results.json").write_text(json.dumps(evidence, indent=2) + "\n")
-    print(json.dumps({"production_cases_passed": len(cases),
-                      "negative_controls_detected": len(variants) - 1,
-                      "source_sha256": evidence["source_sha256"]}, sort_keys=True))
+    print(
+        json.dumps(
+            {
+                "production_cases_passed": len(cases),
+                "negative_controls_detected": len(variants) - 1,
+                "source_sha256": evidence["source_sha256"],
+            },
+            sort_keys=True,
+        )
+    )
 
 
 if __name__ == "__main__":

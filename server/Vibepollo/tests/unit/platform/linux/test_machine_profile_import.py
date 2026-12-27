@@ -34,8 +34,10 @@ class ProfileImport(unittest.TestCase):
         cls.build = tempfile.TemporaryDirectory(prefix="vibepollo-profile-test-")
         directory = pathlib.Path(cls.build.name)
         harness = directory / "import.c"
-        harness.write_text("#define main production_import_main\n#include " +
-                           json.dumps(str(importer_path)) + r'''
+        harness.write_text(
+            "#define main production_import_main\n#include "
+            + json.dumps(str(importer_path))
+            + r"""
 #undef main
 int main(int argc, char **argv) {
   if (argc != 3) return 2;
@@ -64,10 +66,24 @@ int main(int argc, char **argv) {
   close(home);
   return success ? 0 : 6;
 }
-''')
+"""
+        )
         cls.importer = directory / "import"
-        subprocess.run([shutil.which("cc"), "-std=c11", "-Wall", "-Wextra", "-Werror",
-                        "-O2", str(harness), "-lcap", "-o", str(cls.importer)], check=True)
+        subprocess.run(
+            [
+                shutil.which("cc"),
+                "-std=c11",
+                "-Wall",
+                "-Wextra",
+                "-Werror",
+                "-O2",
+                str(harness),
+                "-lcap",
+                "-o",
+                str(cls.importer),
+            ],
+            check=True,
+        )
 
     @classmethod
     def tearDownClass(cls):
@@ -96,10 +112,12 @@ int main(int argc, char **argv) {
 
     def test_legacy_config_pairings_apps_and_covers_survive(self):
         legacy = self.profile("sunshine")
-        contents = {"sunshine.conf": "capture = kms\nfps = 144\n",
-                    "sunshine_state.json": '{"uniqueid":"paired-host","cert":"credential"}\n',
-                    "apps.json": '{"apps":[{"name":"Game"}]}\n',
-                    "covers/game.png": "cover bytes\n"}
+        contents = {
+            "sunshine.conf": "capture = kms\nfps = 144\n",
+            "sunshine_state.json": '{"uniqueid":"paired-host","cert":"credential"}\n',
+            "apps.json": '{"apps":[{"name":"Game"}]}\n',
+            "covers/game.png": "cover bytes\n",
+        }
         for name, value in contents.items():
             target = legacy / name
             target.parent.mkdir(exist_ok=True)
@@ -182,21 +200,32 @@ int main(int argc, char **argv) {
     def test_privilege_and_confinement_contract(self):
         source = importer_path.read_text()
         main = source.split("int main(int argc, char **argv) {", 1)[1]
-        self.assertLess(main.index("if (!drop_to_user(account))"),
-                        main.index("const int source = open_desktop_profile(home)"))
-        for invariant in ("RESOLVE_BENEATH | RESOLVE_NO_MAGICLINKS | RESOLVE_NO_SYMLINKS | RESOLVE_NO_XDEV",
-                          "source_attributes.st_uid != account->pw_uid",
-                          "PR_SET_NO_NEW_PRIVS", "maximum_file_bytes", "maximum_total_bytes",
-                          "same_snapshot(&before, &after)"):
+        self.assertLess(
+            main.index("if (!drop_to_user(account))"), main.index("const int source = open_desktop_profile(home)")
+        )
+        for invariant in (
+            "RESOLVE_BENEATH | RESOLVE_NO_MAGICLINKS | RESOLVE_NO_SYMLINKS | RESOLVE_NO_XDEV",
+            "source_attributes.st_uid != account->pw_uid",
+            "PR_SET_NO_NEW_PRIVS",
+            "maximum_file_bytes",
+            "maximum_total_bytes",
+            "same_snapshot(&before, &after)",
+        ):
             self.assertIn(invariant, source)
 
     def test_legacy_and_canonical_cover_paths_use_safe_suffixes(self):
         canonical = self.home / ".config/vibepollo/covers"
         legacy = self.home / ".config/sunshine/covers"
-        paths = [str(canonical / "game.png"), str(legacy / "folder/game.png"),
-                 str(legacy) + "/../secret.png", str(legacy) + "//game.png",
-                 str(canonical) + "/./game.png", str(legacy) + "/",
-                 str(self.home / "other/game.png"), "box.png"]
+        paths = [
+            str(canonical / "game.png"),
+            str(legacy / "folder/game.png"),
+            str(legacy) + "/../secret.png",
+            str(legacy) + "//game.png",
+            str(canonical) + "/./game.png",
+            str(legacy) + "/",
+            str(self.home / "other/game.png"),
+            "box.png",
+        ]
         apps = self.incoming / "apps.json"
         apps.write_text(json.dumps({"apps": [{"image-path": value} for value in paths]}))
         apps.chmod(0o600)
@@ -209,15 +238,17 @@ service_user={shlex.quote(pwd.getpwuid(os.getuid()).pw_name)}
 machine_profile={shlex.quote(str(self.incoming))}
 profile_marker=$machine_profile/.machine-profile
 fail() {{ printf '%s\\n' "$*" >&2; return 1; }}
-function /usr/bin/getent() {{ printf '%s\\n' {shlex.quote('alice:x:1000:1000::' + str(self.home) + ':/bin/bash')}; }}
-{host_function('capability_free_exec')}
-{host_function('rewrite_machine_cover_paths')}
+function /usr/bin/getent() {{ printf '%s\\n' {shlex.quote("alice:x:1000:1000::" + str(self.home) + ":/bin/bash")}; }}
+{host_function("capability_free_exec")}
+{host_function("rewrite_machine_cover_paths")}
 rewrite_machine_cover_paths
 """
         subprocess.run([shutil.which("bash"), "-c", script], check=True)
         rewritten = [app["image-path"] for app in json.loads(apps.read_text())["apps"]]
-        self.assertEqual(rewritten, [str(self.incoming / "covers/game.png"),
-                                     str(self.incoming / "covers/folder/game.png")] + ["box.png"] * 6)
+        self.assertEqual(
+            rewritten,
+            [str(self.incoming / "covers/game.png"), str(self.incoming / "covers/folder/game.png")] + ["box.png"] * 6,
+        )
 
     def test_discovery_selects_legacy_owner_and_respects_source_priority(self):
         homes = {name: self.fixture / name for name in ("alice", "bob")}
@@ -230,8 +261,8 @@ rewrite_machine_cover_paths
         accounts = "\n".join(f"{name}:x:1000:1000::{home}:/bin/bash" for name, home in homes.items())
         script = f"""
 set -euo pipefail
-settings_file={shlex.quote(str(self.fixture / 'machine.conf'))}
-legacy_settings_file={shlex.quote(str(self.fixture / 'prelogin.conf'))}
+settings_file={shlex.quote(str(self.fixture / "machine.conf"))}
+legacy_settings_file={shlex.quote(str(self.fixture / "prelogin.conf"))}
 fail() {{ printf '%s\\n' "$*" >&2; return 1; }}
 require_root() {{ return 0; }}
 valid_user() {{ [[ "$1" =~ ^[a-z_][a-z0-9_-]*$ ]]; }}
@@ -239,7 +270,7 @@ user_exec() {{ shift; "$@"; }}
 function /usr/bin/getent() {{ printf '%s\\n' {shlex.quote(accounts)}; }}
 write_settings() {{ printf '%s' "$1"; }}
 prepare_upgrade_profile() {{ return 0; }}
-{host_function('configure_automatically')}
+{host_function("configure_automatically")}
 configure_automatically
 """
 

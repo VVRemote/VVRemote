@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
 """Compile browser input lifetime helpers and shared touch-port reads with fake devices."""
+
 from pathlib import Path
 import subprocess
 import tempfile
@@ -7,7 +8,7 @@ import tempfile
 from test_delayed_mouse_release import ROOT, function
 from test_guide_session_config import config_code
 
-PRELUDE = r'''
+PRELUDE = r"""
 #include "src/input_session_config.h"
 #include "src/utility.h"
 #include <algorithm>
@@ -67,8 +68,8 @@ namespace input {
 }
 std::shared_ptr<safe::mail_raw_t> capture_mail;
 std::shared_ptr<safe::mail_raw_t> current_capture_mail() { return capture_mail; }
-'''
-CLIENT_STUBS = r'''
+"""
+CLIENT_STUBS = r"""
 using vars_t = std::unordered_map<std::string, std::string>;
 namespace config { struct { int guide_button_key = 124, guide_button_controller = 0; } input; }
 namespace proc {
@@ -86,8 +87,8 @@ namespace nvhttp {
   vars_t get_client_config_overrides(const std::string &uuid) { return clients[uuid]; }
 }
 struct SessionOptions { std::optional<int> app_id; std::optional<std::string> client_uuid; };
-'''
-CALLBACK_STUBS = r'''
+"""
+CALLBACK_STUBS = r"""
 struct SessionDataChannelContext { std::string id; std::atomic_bool active {true}; };
 struct worker_t {
   std::vector<std::function<void()>> tasks;
@@ -95,8 +96,8 @@ struct worker_t {
 } task_pool;
 std::vector<std::string> closed_sessions;
 void close_session(const std::string &id) { closed_sessions.push_back(id); }
-'''
-TESTS = r'''
+"""
+TESTS = r"""
 int main() {
   capture_mail = std::make_shared<safe::mail_raw_t>();
   assert(!current_input_context("unknown"));
@@ -161,40 +162,89 @@ int main() {
   reset_session_input("fallback"); assert(fallback->context->closed);
   std::cout << "PASS: independent browser input, gamepad slots, late callbacks, capture replacement, shared coordinates, connection loss/recovery and fallback\n";
 }
-'''
+"""
 
 
 def main():
-    source = (ROOT / 'src/webrtc_stream.cpp').read_text()
-    definitions = source[source.index('    struct BrowserInput {'):source.index('    std::shared_ptr<safe::mail_raw_t> current_capture_mail();')]
-    helpers = '\n'.join(function(source, signature) for signature in (
-        'void register_session_input(const std::string &session_id, input::guide_button_config_t guide_button)',
-        'input::guide_button_config_t guide_button_config_for_client(const SessionOptions &options)',
-        'std::shared_ptr<BrowserInput> current_input_context(std::string_view session_id)',
-        'void reset_session_input(std::string_view session_id)',
-        '[[maybe_unused]] void suspend_session_input(std::string_view session_id)',
-        '[[maybe_unused]] void resume_session_input(std::string_view session_id)',
-        '[[maybe_unused]] void reset_input_context()',
-    ))
-    input_source = (ROOT / 'src/input.cpp').read_text()
-    port_helper = function(input_source, 'std::optional<std::pair<float, float>> client_to_touchport(')
-    with tempfile.TemporaryDirectory(prefix='browser-input-') as temp:
-        cpp, binary = Path(temp) / 'test.cpp', Path(temp) / 'test'
-        header = (ROOT / 'third-party/libwebrtc/include/libwebrtc_c.h').read_text()
-        peer_enum = header[header.index('typedef enum lwrtc_peer_state {'):header.index('} lwrtc_peer_state_t;') + len('} lwrtc_peer_state_t;')]
-        callback = function(source, 'void on_peer_state(void *user, int state)')
-        cpp.write_text(PRELUDE + config_code((ROOT / 'src/config.cpp').read_text()) + CLIENT_STUBS + peer_enum + '\nnamespace input {\n' + port_helper + '\n}\n' + definitions + helpers + CALLBACK_STUBS + callback + TESTS)
-        subprocess.run(['c++', '-I', str(ROOT), '-std=c++20', '-Wall', '-Wextra', str(cpp), '-o', str(binary)], check=True)
+    source = (ROOT / "src/webrtc_stream.cpp").read_text()
+    definitions = source[
+        source.index("    struct BrowserInput {") : source.index(
+            "    std::shared_ptr<safe::mail_raw_t> current_capture_mail();"
+        )
+    ]
+    helpers = "\n".join(
+        function(source, signature)
+        for signature in (
+            "void register_session_input(const std::string &session_id, input::guide_button_config_t guide_button)",
+            "input::guide_button_config_t guide_button_config_for_client(const SessionOptions &options)",
+            "std::shared_ptr<BrowserInput> current_input_context(std::string_view session_id)",
+            "void reset_session_input(std::string_view session_id)",
+            "[[maybe_unused]] void suspend_session_input(std::string_view session_id)",
+            "[[maybe_unused]] void resume_session_input(std::string_view session_id)",
+            "[[maybe_unused]] void reset_input_context()",
+        )
+    )
+    input_source = (ROOT / "src/input.cpp").read_text()
+    port_helper = function(input_source, "std::optional<std::pair<float, float>> client_to_touchport(")
+    with tempfile.TemporaryDirectory(prefix="browser-input-") as temp:
+        cpp, binary = Path(temp) / "test.cpp", Path(temp) / "test"
+        header = (ROOT / "third-party/libwebrtc/include/libwebrtc_c.h").read_text()
+        peer_enum = header[
+            header.index("typedef enum lwrtc_peer_state {") : header.index("} lwrtc_peer_state_t;")
+            + len("} lwrtc_peer_state_t;")
+        ]
+        callback = function(source, "void on_peer_state(void *user, int state)")
+        cpp.write_text(
+            PRELUDE
+            + config_code((ROOT / "src/config.cpp").read_text())
+            + CLIENT_STUBS
+            + peer_enum
+            + "\nnamespace input {\n"
+            + port_helper
+            + "\n}\n"
+            + definitions
+            + helpers
+            + CALLBACK_STUBS
+            + callback
+            + TESTS
+        )
+        subprocess.run(
+            ["c++", "-I", str(ROOT), "-std=c++20", "-Wall", "-Wextra", str(cpp), "-o", str(binary)], check=True
+        )
         subprocess.run([str(binary)], check=True)
         # Arch disables WebRTC, leaving these anonymous-namespace helpers
         # without callback callers. Keep that configuration warning-clean.
         disabled_helpers = helpers
-        for name in ('suspend_session_input', 'resume_session_input'):
-            helper = function(source, f'[[maybe_unused]] void {name}(std::string_view session_id)')
-            disabled_helpers = disabled_helpers.replace(helper, '\nnamespace {\n' + helper + '\n}\n')
-        cpp.write_text(PRELUDE + config_code((ROOT / 'src/config.cpp').read_text()) + CLIENT_STUBS + '\nnamespace input {\n' + port_helper + '\n}\n' + definitions + disabled_helpers)
-        subprocess.run(['c++', '-I', str(ROOT), '-std=c++20', '-Wall', '-Wextra', '-Werror=unused-function', '-c', str(cpp), '-o', str(Path(temp) / 'disabled.o')], check=True)
+        for name in ("suspend_session_input", "resume_session_input"):
+            helper = function(source, f"[[maybe_unused]] void {name}(std::string_view session_id)")
+            disabled_helpers = disabled_helpers.replace(helper, "\nnamespace {\n" + helper + "\n}\n")
+        cpp.write_text(
+            PRELUDE
+            + config_code((ROOT / "src/config.cpp").read_text())
+            + CLIENT_STUBS
+            + "\nnamespace input {\n"
+            + port_helper
+            + "\n}\n"
+            + definitions
+            + disabled_helpers
+        )
+        subprocess.run(
+            [
+                "c++",
+                "-I",
+                str(ROOT),
+                "-std=c++20",
+                "-Wall",
+                "-Wextra",
+                "-Werror=unused-function",
+                "-c",
+                str(cpp),
+                "-o",
+                str(Path(temp) / "disabled.o"),
+            ],
+            check=True,
+        )
 
 
-if __name__ == '__main__':
+if __name__ == "__main__":
     main()

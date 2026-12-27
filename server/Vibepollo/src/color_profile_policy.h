@@ -43,4 +43,4 @@ namespace color_profile_policy {
     const auto result = native();
     return result.api_available ? result.success : legacy();
   }
-}
+}  // namespace color_profile_policy

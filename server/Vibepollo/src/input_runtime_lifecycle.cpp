@@ -4,16 +4,15 @@
  *        serialized worker message pump (`passthrough_next_message`), guide permission transitions,
  *        and global `input::init` / `probe_gamepads` / `alloc` lifecycle (< 320 lines).
  */
+#include "config.h"
 #include "input_internal.h"
+#include "input_validation_policy.h"
+#include "logging.h"
+#include "utility.h"
 
 #include <chrono>
 #include <string>
 #include <string_view>
-
-#include "config.h"
-#include "input_validation_policy.h"
-#include "logging.h"
-#include "utility.h"
 
 using namespace std::literals;
 
@@ -21,9 +20,9 @@ namespace input {
 
   namespace {
 
-    class platform_mouse_backend_t : public mouse_input::backend_t {
+    class platform_mouse_backend_t: public mouse_input::backend_t {
     public:
-      explicit platform_mouse_backend_t(platf::input_t &input) :
+      explicit platform_mouse_backend_t(platf::input_t &input):
           _input(input) {}
 
       mouse_input::point_t position() const override {
@@ -47,7 +46,7 @@ namespace input {
 
     std::unique_ptr<platform_mouse_backend_t> g_mouse_backend;
 
-    class deinit_t : public platf::deinit_t {
+    class deinit_t: public platf::deinit_t {
     public:
       ~deinit_t() override {
         mouse_controller.reset();
@@ -58,14 +57,20 @@ namespace input {
 
     void input_geometry_refresh_tick(std::weak_ptr<input_t> weak_input) {
       auto input = weak_input.lock();
-      if (!input) return;
+      if (!input) {
+        return;
+      }
       bool schedule_worker = false;
       {
         std::lock_guard<std::mutex> lock(input->input_queue_lock);
-        if (input->input_closed) return;
+        if (input->input_closed) {
+          return;
+        }
         schedule_worker = geometry::request_serialized_worker_wake(input->input_queue_task_scheduled);
       }
-      if (schedule_worker) task_pool.push(passthrough_next_message, input);
+      if (schedule_worker) {
+        task_pool.push(passthrough_next_message, input);
+      }
       task_pool.pushDelayed(input_geometry_refresh_tick, 50ms, weak_input);
     }
 
@@ -73,24 +78,40 @@ namespace input {
 
   std::optional<packet_size_bounds_t> packet_size_bounds(std::uint32_t magic) {
     switch (magic) {
-      case MOUSE_MOVE_REL_MAGIC_GEN5: return packet_size_bounds_t {sizeof(NV_REL_MOUSE_MOVE_PACKET), sizeof(NV_REL_MOUSE_MOVE_PACKET)};
-      case MOUSE_MOVE_ABS_MAGIC: return packet_size_bounds_t {sizeof(NV_ABS_MOUSE_MOVE_PACKET), sizeof(NV_ABS_MOUSE_MOVE_PACKET)};
+      case MOUSE_MOVE_REL_MAGIC_GEN5:
+        return packet_size_bounds_t {sizeof(NV_REL_MOUSE_MOVE_PACKET), sizeof(NV_REL_MOUSE_MOVE_PACKET)};
+      case MOUSE_MOVE_ABS_MAGIC:
+        return packet_size_bounds_t {sizeof(NV_ABS_MOUSE_MOVE_PACKET), sizeof(NV_ABS_MOUSE_MOVE_PACKET)};
       case MOUSE_BUTTON_DOWN_EVENT_MAGIC_GEN5:
-      case MOUSE_BUTTON_UP_EVENT_MAGIC_GEN5: return packet_size_bounds_t {sizeof(NV_MOUSE_BUTTON_PACKET), sizeof(NV_MOUSE_BUTTON_PACKET)};
-      case SCROLL_MAGIC_GEN5: return packet_size_bounds_t {sizeof(NV_SCROLL_PACKET), sizeof(NV_SCROLL_PACKET)};
-      case SS_HSCROLL_MAGIC: return packet_size_bounds_t {sizeof(SS_HSCROLL_PACKET), sizeof(SS_HSCROLL_PACKET)};
+      case MOUSE_BUTTON_UP_EVENT_MAGIC_GEN5:
+        return packet_size_bounds_t {sizeof(NV_MOUSE_BUTTON_PACKET), sizeof(NV_MOUSE_BUTTON_PACKET)};
+      case SCROLL_MAGIC_GEN5:
+        return packet_size_bounds_t {sizeof(NV_SCROLL_PACKET), sizeof(NV_SCROLL_PACKET)};
+      case SS_HSCROLL_MAGIC:
+        return packet_size_bounds_t {sizeof(SS_HSCROLL_PACKET), sizeof(SS_HSCROLL_PACKET)};
       case KEY_DOWN_EVENT_MAGIC:
-      case KEY_UP_EVENT_MAGIC: return packet_size_bounds_t {sizeof(NV_KEYBOARD_PACKET), sizeof(NV_KEYBOARD_PACKET)};
-      case UTF8_TEXT_EVENT_MAGIC: return packet_size_bounds_t {sizeof(NV_INPUT_HEADER), sizeof(NV_UNICODE_PACKET)};
-      case MULTI_CONTROLLER_MAGIC_GEN5: return packet_size_bounds_t {sizeof(NV_MULTI_CONTROLLER_PACKET), sizeof(NV_MULTI_CONTROLLER_PACKET)};
-      case SS_TOUCH_MAGIC: return packet_size_bounds_t {sizeof(SS_TOUCH_PACKET), sizeof(SS_TOUCH_PACKET)};
-      case SS_PEN_MAGIC: return packet_size_bounds_t {sizeof(SS_PEN_PACKET), sizeof(SS_PEN_PACKET)};
-      case SS_CONTROLLER_ARRIVAL_MAGIC: return packet_size_bounds_t {sizeof(SS_CONTROLLER_ARRIVAL_PACKET), sizeof(SS_CONTROLLER_ARRIVAL_PACKET)};
-      case SS_CONTROLLER_TOUCH_MAGIC: return packet_size_bounds_t {sizeof(SS_CONTROLLER_TOUCH_PACKET), sizeof(SS_CONTROLLER_TOUCH_PACKET)};
-      case SS_CONTROLLER_MOTION_MAGIC: return packet_size_bounds_t {sizeof(SS_CONTROLLER_MOTION_PACKET), sizeof(SS_CONTROLLER_MOTION_PACKET)};
-      case SS_CONTROLLER_BATTERY_MAGIC: return packet_size_bounds_t {sizeof(SS_CONTROLLER_BATTERY_PACKET), sizeof(SS_CONTROLLER_BATTERY_PACKET)};
-      case SS_STEAM_CONTROLLER_ATTRIBUTES_MAGIC: return packet_size_bounds_t {sizeof(SS_STEAM_CONTROLLER_ATTRIBUTES_PACKET), sizeof(SS_STEAM_CONTROLLER_ATTRIBUTES_PACKET)};
-      default: return std::nullopt;
+      case KEY_UP_EVENT_MAGIC:
+        return packet_size_bounds_t {sizeof(NV_KEYBOARD_PACKET), sizeof(NV_KEYBOARD_PACKET)};
+      case UTF8_TEXT_EVENT_MAGIC:
+        return packet_size_bounds_t {sizeof(NV_INPUT_HEADER), sizeof(NV_UNICODE_PACKET)};
+      case MULTI_CONTROLLER_MAGIC_GEN5:
+        return packet_size_bounds_t {sizeof(NV_MULTI_CONTROLLER_PACKET), sizeof(NV_MULTI_CONTROLLER_PACKET)};
+      case SS_TOUCH_MAGIC:
+        return packet_size_bounds_t {sizeof(SS_TOUCH_PACKET), sizeof(SS_TOUCH_PACKET)};
+      case SS_PEN_MAGIC:
+        return packet_size_bounds_t {sizeof(SS_PEN_PACKET), sizeof(SS_PEN_PACKET)};
+      case SS_CONTROLLER_ARRIVAL_MAGIC:
+        return packet_size_bounds_t {sizeof(SS_CONTROLLER_ARRIVAL_PACKET), sizeof(SS_CONTROLLER_ARRIVAL_PACKET)};
+      case SS_CONTROLLER_TOUCH_MAGIC:
+        return packet_size_bounds_t {sizeof(SS_CONTROLLER_TOUCH_PACKET), sizeof(SS_CONTROLLER_TOUCH_PACKET)};
+      case SS_CONTROLLER_MOTION_MAGIC:
+        return packet_size_bounds_t {sizeof(SS_CONTROLLER_MOTION_PACKET), sizeof(SS_CONTROLLER_MOTION_PACKET)};
+      case SS_CONTROLLER_BATTERY_MAGIC:
+        return packet_size_bounds_t {sizeof(SS_CONTROLLER_BATTERY_PACKET), sizeof(SS_CONTROLLER_BATTERY_PACKET)};
+      case SS_STEAM_CONTROLLER_ATTRIBUTES_MAGIC:
+        return packet_size_bounds_t {sizeof(SS_STEAM_CONTROLLER_ATTRIBUTES_PACKET), sizeof(SS_STEAM_CONTROLLER_ATTRIBUTES_PACKET)};
+      default:
+        return std::nullopt;
     }
   }
 
@@ -180,11 +201,18 @@ namespace input {
       auto i = input->input_queue.begin();
       while (!entry.data.empty() && i != input->input_queue.end()) {
         const auto &batchable_entry = *i;
-        if (batchable_entry.data.empty()) break;
+        if (batchable_entry.data.empty()) {
+          break;
+        }
         auto batch_result = batch(payload, (PNV_INPUT_HEADER) batchable_entry.data.data());
-        if (batch_result == batch_result_e::terminate_batch) break;
-        if (batch_result == batch_result_e::batched) i = input->input_queue.erase(i);
-        else ++i;
+        if (batch_result == batch_result_e::terminate_batch) {
+          break;
+        }
+        if (batch_result == batch_result_e::batched) {
+          i = input->input_queue.erase(i);
+        } else {
+          ++i;
+        }
       }
     }
 
@@ -198,25 +226,44 @@ namespace input {
     } else {
       input::print(static_cast<void *>(payload));
       switch (util::endian::little(payload->magic)) {
-        case MOUSE_MOVE_REL_MAGIC_GEN5: passthrough(input, (PNV_REL_MOUSE_MOVE_PACKET) payload); break;
-        case MOUSE_MOVE_ABS_MAGIC: passthrough(input, (PNV_ABS_MOUSE_MOVE_PACKET) payload); break;
-        case MOUSE_BUTTON_DOWN_EVENT_MAGIC_GEN5:
-        case MOUSE_BUTTON_UP_EVENT_MAGIC_GEN5: passthrough(input, (PNV_MOUSE_BUTTON_PACKET) payload); break;
-        case SCROLL_MAGIC_GEN5: passthrough(input, (PNV_SCROLL_PACKET) payload); break;
-        case SS_HSCROLL_MAGIC: passthrough(input, (PSS_HSCROLL_PACKET) payload); break;
-        case KEY_DOWN_EVENT_MAGIC:
-        case KEY_UP_EVENT_MAGIC: {
-          const auto permission_state = input->guide_permission_state.load(std::memory_order_acquire);
-          const bool guide_press_allowed = entry.guide_press_allowed &&
-                                           (permission_state & 1) != 0 &&
-                                           entry.guide_permission_state == permission_state;
-          passthrough(input, (PNV_KEYBOARD_PACKET) payload, guide_press_allowed);
+        case MOUSE_MOVE_REL_MAGIC_GEN5:
+          passthrough(input, (PNV_REL_MOUSE_MOVE_PACKET) payload);
           break;
-        }
-        case UTF8_TEXT_EVENT_MAGIC: passthrough(input, (PNV_UNICODE_PACKET) payload); break;
-        case MULTI_CONTROLLER_MAGIC_GEN5: passthrough(input, (PNV_MULTI_CONTROLLER_PACKET) payload); break;
-        case SS_TOUCH_MAGIC: passthrough(input, (PSS_TOUCH_PACKET) payload); break;
-        case SS_PEN_MAGIC: passthrough(input, (PSS_PEN_PACKET) payload); break;
+        case MOUSE_MOVE_ABS_MAGIC:
+          passthrough(input, (PNV_ABS_MOUSE_MOVE_PACKET) payload);
+          break;
+        case MOUSE_BUTTON_DOWN_EVENT_MAGIC_GEN5:
+        case MOUSE_BUTTON_UP_EVENT_MAGIC_GEN5:
+          passthrough(input, (PNV_MOUSE_BUTTON_PACKET) payload);
+          break;
+        case SCROLL_MAGIC_GEN5:
+          passthrough(input, (PNV_SCROLL_PACKET) payload);
+          break;
+        case SS_HSCROLL_MAGIC:
+          passthrough(input, (PSS_HSCROLL_PACKET) payload);
+          break;
+        case KEY_DOWN_EVENT_MAGIC:
+        case KEY_UP_EVENT_MAGIC:
+          {
+            const auto permission_state = input->guide_permission_state.load(std::memory_order_acquire);
+            const bool guide_press_allowed = entry.guide_press_allowed &&
+                                             (permission_state & 1) != 0 &&
+                                             entry.guide_permission_state == permission_state;
+            passthrough(input, (PNV_KEYBOARD_PACKET) payload, guide_press_allowed);
+            break;
+          }
+        case UTF8_TEXT_EVENT_MAGIC:
+          passthrough(input, (PNV_UNICODE_PACKET) payload);
+          break;
+        case MULTI_CONTROLLER_MAGIC_GEN5:
+          passthrough(input, (PNV_MULTI_CONTROLLER_PACKET) payload);
+          break;
+        case SS_TOUCH_MAGIC:
+          passthrough(input, (PSS_TOUCH_PACKET) payload);
+          break;
+        case SS_PEN_MAGIC:
+          passthrough(input, (PSS_PEN_PACKET) payload);
+          break;
         case controller_speaker_pcm::binding_magic:
           if (config::input.controller) {
             input->speaker_bindings.bind(entry.data, [&](std::uint16_t slot) {
@@ -224,33 +271,54 @@ namespace input {
             });
           }
           break;
-        case SS_CONTROLLER_ARRIVAL_MAGIC: passthrough(input, (PSS_CONTROLLER_ARRIVAL_PACKET) payload); break;
-        case SS_CONTROLLER_TOUCH_MAGIC: passthrough(input, (PSS_CONTROLLER_TOUCH_PACKET) payload); break;
-        case SS_CONTROLLER_MOTION_MAGIC: passthrough(input, (PSS_CONTROLLER_MOTION_PACKET) payload); break;
-        case SS_CONTROLLER_BATTERY_MAGIC: passthrough(input, (PSS_CONTROLLER_BATTERY_PACKET) payload); break;
-        case SS_STEAM_CONTROLLER_ATTRIBUTES_MAGIC: passthrough(input, (PSS_STEAM_CONTROLLER_ATTRIBUTES_PACKET) payload); break;
+        case SS_CONTROLLER_ARRIVAL_MAGIC:
+          passthrough(input, (PSS_CONTROLLER_ARRIVAL_PACKET) payload);
+          break;
+        case SS_CONTROLLER_TOUCH_MAGIC:
+          passthrough(input, (PSS_CONTROLLER_TOUCH_PACKET) payload);
+          break;
+        case SS_CONTROLLER_MOTION_MAGIC:
+          passthrough(input, (PSS_CONTROLLER_MOTION_PACKET) payload);
+          break;
+        case SS_CONTROLLER_BATTERY_MAGIC:
+          passthrough(input, (PSS_CONTROLLER_BATTERY_PACKET) payload);
+          break;
+        case SS_STEAM_CONTROLLER_ATTRIBUTES_MAGIC:
+          passthrough(input, (PSS_STEAM_CONTROLLER_ATTRIBUTES_PACKET) payload);
+          break;
       }
     }
 
     bool schedule_next = false;
     {
       std::lock_guard<std::mutex> lg(input->input_queue_lock);
-      if (!input->input_queue.empty()) schedule_next = true;
-      else input->input_queue_task_scheduled.store(false, std::memory_order_release);
+      if (!input->input_queue.empty()) {
+        schedule_next = true;
+      } else {
+        input->input_queue_task_scheduled.store(false, std::memory_order_release);
+      }
     }
-    if (schedule_next) task_pool.push(passthrough_next_message, std::move(input));
+    if (schedule_next) {
+      task_pool.push(passthrough_next_message, std::move(input));
+    }
   }
 
   void update_guide_button_permissions(const std::shared_ptr<input_t> &input, const crypto::PERM &permission) {
-    if (!input || input->guide_button_key == 0) return;
+    if (!input || input->guide_button_key == 0) {
+      return;
+    }
     const bool allowed = (permission & crypto::PERM::input_kbd) != crypto::PERM::_no &&
                          (permission & crypto::PERM::input_controller) != crypto::PERM::_no;
     bool schedule_input_task = false;
     {
       std::lock_guard<std::mutex> lg(input->input_queue_lock);
-      if (input->input_closed) return;
+      if (input->input_closed) {
+        return;
+      }
       const auto previous = input->guide_permission_state.load(std::memory_order_relaxed);
-      if (((previous & 1) != 0) == allowed) return;
+      if (((previous & 1) != 0) == allowed) {
+        return;
+      }
       const uint64_t current = ((previous + 2) & ~uint64_t {1}) | uint64_t {allowed};
       input->guide_permission_state.store(current, std::memory_order_release);
       if (!allowed) {
@@ -258,7 +326,9 @@ namespace input {
         schedule_input_task = !input->input_queue_task_scheduled.exchange(true, std::memory_order_acq_rel);
       }
     }
-    if (schedule_input_task) task_pool.push(passthrough_next_message, input);
+    if (schedule_input_task) {
+      task_pool.push(passthrough_next_message, input);
+    }
   }
 
 #ifdef SUNSHINE_TESTS
@@ -299,7 +369,8 @@ namespace input {
         mouse_controller->move_relative({1, 1});
         mouse_controller->move_relative({-1, -1});
       }
-    }, 100ms);
+    },
+                          100ms);
     return input;
   }
 

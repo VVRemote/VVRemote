@@ -17,7 +17,7 @@ namespace display_helper::v2 {
     virtual bool exists(const std::string &key) = 0;
   };
 
-  class InMemoryTextStorage final : public ITextStorage {
+  class InMemoryTextStorage final: public ITextStorage {
   public:
     std::optional<std::string> read(const std::string &key) override;
     bool write_atomically(const std::string &key, const std::string &text) override;

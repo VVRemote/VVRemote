@@ -5,6 +5,7 @@
   intentional shutdown exemption, split-trust (`online != cold_root`) enforcement, non-canonical `S >= L` rejection,
   tampered `.prev` SHA-256 rejection, and atomic `.prev` rollback swap under `-O2` and `-fsanitize=address,undefined`.
 """
+
 import argparse
 import os
 from pathlib import Path
@@ -13,7 +14,7 @@ import tempfile
 
 ROOT = Path(__file__).resolve().parents[2]
 
-HARNESS_CPP = r'''
+HARNESS_CPP = r"""
 #include <array>
 #include <cassert>
 #include <cstdint>
@@ -213,7 +214,7 @@ int main(int argc, char **argv) {
   std::cout << "[PASS] 8s Startup Anti-Brick Watchdog & OpenSSL-Interop Dual-Ed25519 Atomic .prev Rollback Verified!\n";
   return 0;
 }
-'''
+"""
 
 
 def main() -> None:
@@ -235,9 +236,17 @@ def main() -> None:
             run_dir.mkdir(parents=True, exist_ok=True)
             subprocess.run(
                 [
-                    args.compiler, "-std=c++23", *extra_flags,
-                    "-Wall", "-Wextra", "-Werror",
-                    f"-I{ROOT}", str(src), "-lcrypto", "-o", str(exe),
+                    args.compiler,
+                    "-std=c++23",
+                    *extra_flags,
+                    "-Wall",
+                    "-Wextra",
+                    "-Werror",
+                    f"-I{ROOT}",
+                    str(src),
+                    "-lcrypto",
+                    "-o",
+                    str(exe),
                 ],
                 check=True,
             )

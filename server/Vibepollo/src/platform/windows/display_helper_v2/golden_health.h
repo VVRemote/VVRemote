@@ -1,11 +1,11 @@
 #pragma once
 
+#include "src/platform/windows/display_helper_v2/text_storage.h"
+
 #include <chrono>
 #include <functional>
 #include <mutex>
 #include <string>
-
-#include "src/platform/windows/display_helper_v2/text_storage.h"
 
 /**
  * @file golden_health.h

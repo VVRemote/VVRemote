@@ -9,6 +9,7 @@ constants remain unchanged. Full slangmosh regeneration is also supported.
 Use --shaders PATH to update a host's vendored bank without replacing its other
 programs with the client's variants.
 """
+
 import argparse
 from pathlib import Path
 import re
@@ -45,8 +46,20 @@ def main():
     with tempfile.TemporaryDirectory(prefix="pyrowave-block-packing-") as directory:
         binary = Path(directory) / "block-packing.spv"
         unoptimized = Path(directory) / "block-packing-unoptimized.spv"
-        subprocess.run(["glslangValidator", "-V", "--target-env", "vulkan1.1", "-g0",
-                        f"-I{shaders}", str(shaders / "block_packing.comp"), "-o", str(unoptimized)], check=True)
+        subprocess.run(
+            [
+                "glslangValidator",
+                "-V",
+                "--target-env",
+                "vulkan1.1",
+                "-g0",
+                f"-I{shaders}",
+                str(shaders / "block_packing.comp"),
+                "-o",
+                str(unoptimized),
+            ],
+            check=True,
+        )
         # glslang -Os currently folds the tail's uint8_t(0) to OpConstant uchar
         # without Int8 capability, which is illegal with storage8 alone. These
         # passes inline and remove local temporaries while retaining the valid
@@ -54,13 +67,27 @@ def main():
         # Some glslang builds without integrated SPIRV-Tools leave debug metadata
         # even with -g0. Strip it explicitly before assigning final IDs so those
         # builds produce the same embedded program as optimizer-enabled glslang.
-        subprocess.run(["spirv-opt", "--target-env=vulkan1.1",
-                        "--inline-entry-points-exhaustive", "--eliminate-dead-functions",
-                        "--eliminate-local-single-block", "--eliminate-local-single-store",
-                        "--eliminate-dead-code-aggressive", "--scalar-replacement=0",
-                        "--ssa-rewrite", "--combine-access-chains",
-                        "--eliminate-dead-code-aggressive", "--strip-debug", "--compact-ids",
-                        str(unoptimized), "-o", str(binary)], check=True)
+        subprocess.run(
+            [
+                "spirv-opt",
+                "--target-env=vulkan1.1",
+                "--inline-entry-points-exhaustive",
+                "--eliminate-dead-functions",
+                "--eliminate-local-single-block",
+                "--eliminate-local-single-store",
+                "--eliminate-dead-code-aggressive",
+                "--scalar-replacement=0",
+                "--ssa-rewrite",
+                "--combine-access-chains",
+                "--eliminate-dead-code-aggressive",
+                "--strip-debug",
+                "--compact-ids",
+                str(unoptimized),
+                "-o",
+                str(binary),
+            ],
+            check=True,
+        )
         subprocess.run(["spirv-val", "--target-env", "vulkan1.1", str(binary)], check=True)
         data = binary.read_bytes()
     shader_words = struct.unpack(f"<{len(data) // 4}I", data)
@@ -83,8 +110,8 @@ def main():
         elif offset < end and offset + size // 4 > begin:
             raise RuntimeError("Another shader overlaps the block-packing bank range")
     rows = "\n" + "\n".join(
-        "\t" + ", ".join(f"0x{x:08x}u" for x in words[i:i + 8]) + ","
-        for i in range(0, len(words), 8))
+        "\t" + ", ".join(f"0x{x:08x}u" for x in words[i : i + 8]) + "," for i in range(0, len(words), 8)
+    )
     replacements.append((bank_match.start(1), bank_match.end(1), rows))
     for start, stop, replacement in sorted(replacements, reverse=True):
         text = text[:start] + replacement + text[stop:]

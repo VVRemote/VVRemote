@@ -4,6 +4,7 @@
 No Windows aliases, native process, device, display or helper execution is used.
 The SDK-dependent branches are excluded; these are protocol/lifetime witnesses.
 """
+
 import argparse
 import hashlib
 import json
@@ -24,7 +25,7 @@ def definition(text, marker):
         elif text[end] == "}":
             depth -= 1
             if depth == 0:
-                return text[start:end + 1]
+                return text[start : end + 1]
     raise RuntimeError(f"unterminated actual definition: {marker}")
 
 
@@ -48,16 +49,31 @@ def main():
     }
     client = sources["client"].read_text()
     worker = sources["worker"].read_text()
-    (output / "actual-client.inc").write_text("\n".join(definition(client, marker) for marker in [
-        "    std::optional<display_helper::borrow::result_t> exchange_borrow_control(",
-        "  bool release_borrow_quiescence(",
-        "  std::optional<display_helper::borrow::result_t> acquire_borrow_quiescence(",
-    ]) + "\n")
-    (output / "actual-worker.inc").write_text("\n".join(definition(worker, marker) for marker in [
-        "  void AsyncDispatcher::enqueue_task(", "  void AsyncDispatcher::worker_loop(",
-    ]) + "\n")
-    inputs = list(sources.values()) + [core / "src/display_target_lease.h",
-        repo / "tests/unit/test_display_helper_borrow_quiescence.cpp"]
+    (output / "actual-client.inc").write_text(
+        "\n".join(
+            definition(client, marker)
+            for marker in [
+                "    std::optional<display_helper::borrow::result_t> exchange_borrow_control(",
+                "  bool release_borrow_quiescence(",
+                "  std::optional<display_helper::borrow::result_t> acquire_borrow_quiescence(",
+            ]
+        )
+        + "\n"
+    )
+    (output / "actual-worker.inc").write_text(
+        "\n".join(
+            definition(worker, marker)
+            for marker in [
+                "  void AsyncDispatcher::enqueue_task(",
+                "  void AsyncDispatcher::worker_loop(",
+            ]
+        )
+        + "\n"
+    )
+    inputs = list(sources.values()) + [
+        core / "src/display_target_lease.h",
+        repo / "tests/unit/test_display_helper_borrow_quiescence.cpp",
+    ]
     inputs += list((repo / "src/platform/windows").glob("display_helper_borrow_*.h"))
     inputs += [output / "actual-client.inc", output / "actual-worker.inc"]
     records = {str(path): hashlib.sha256(path.read_bytes()).hexdigest() for path in inputs}
@@ -65,9 +81,24 @@ def main():
     if args.prepare_only:
         print(output)
         return
-    command = [args.cxx, "-std=c++20", "-O0", "-g0", "-pthread", f"-I{repo}", f"-I{core}", f"-I{output}",
-        str(repo / "tests/unit/test_display_helper_borrow_quiescence.cpp"), "-o", str(output / "borrow-witness")]
-    print(json.dumps({"compile": command, "scope": "controlled CPU leaves only; no whole Windows TU/native runtime claim"}))
+    command = [
+        args.cxx,
+        "-std=c++20",
+        "-O0",
+        "-g0",
+        "-pthread",
+        f"-I{repo}",
+        f"-I{core}",
+        f"-I{output}",
+        str(repo / "tests/unit/test_display_helper_borrow_quiescence.cpp"),
+        "-o",
+        str(output / "borrow-witness"),
+    ]
+    print(
+        json.dumps(
+            {"compile": command, "scope": "controlled CPU leaves only; no whole Windows TU/native runtime claim"}
+        )
+    )
     subprocess.run(command, check=True)
     subprocess.run([str(output / "borrow-witness")], check=True, timeout=20)
 

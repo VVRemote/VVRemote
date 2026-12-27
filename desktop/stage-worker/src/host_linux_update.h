@@ -1,10 +1,10 @@
 #pragma once
 
 #if defined(__linux__)
-#include <chrono>
-#include <filesystem>
-#include <sys/stat.h>
-#include <unistd.h>
+  #include <chrono>
+  #include <filesystem>
+  #include <sys/stat.h>
+  #include <unistd.h>
 
 namespace vibe::host_daemon {
   // deb/rpm atomically replace the sidecar on disk. The existing user
@@ -13,13 +13,15 @@ namespace vibe::host_daemon {
     std::string path_;
     struct stat running_ {};
     ino_t observed_ = 0;
+
   public:
     InstalledHost() {
       std::error_code ec;
       auto path = std::filesystem::read_symlink("/proc/self/exe", ec);
       if (!ec && path.is_absolute() && path.filename() == "vv-host-daemon" &&
-          ::stat("/proc/self/exe", &running_) == 0 && ::geteuid() != 0)
+          ::stat("/proc/self/exe", &running_) == 0 && ::geteuid() != 0) {
         path_ = path.string();
+      }
     }
 
     bool replaced() noexcept {
@@ -32,15 +34,19 @@ namespace vibe::host_daemon {
         return false;
       }
       // Wait for the replacement to settle across two maintenance ticks.
-      if (next.st_ino == observed_) return true;
+      if (next.st_ino == observed_) {
+        return true;
+      }
       observed_ = next.st_ino;
       return false;
     }
 
     int restart(char **argv) noexcept {
-      if (replaced()) ::execv(path_.c_str(), argv);
+      if (replaced()) {
+        ::execv(path_.c_str(), argv);
+      }
       return 1;
     }
   };
-}
+}  // namespace vibe::host_daemon
 #endif

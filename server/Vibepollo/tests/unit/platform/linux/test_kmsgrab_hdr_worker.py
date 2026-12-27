@@ -5,6 +5,7 @@ actual worker generation replacement and image delivery, with a bounded factory
 so a no-frame reinit storm fails rather than hanging. --source also accepts the
 preserved FIX5 tree as a failure control; no source-presence assertions are used.
 """
+
 from pathlib import Path
 import argparse
 import os
@@ -15,15 +16,15 @@ import tempfile
 
 def function(source, marker, last=False):
     start = source.rindex(marker) if last else source.index(marker)
-    brace = source.index('{', start)
+    brace = source.index("{", start)
     depth, end = 1, brace + 1
     while depth:
-        depth += (source[end] == '{') - (source[end] == '}')
+        depth += (source[end] == "{") - (source[end] == "}")
         end += 1
     return source[start:end]
 
 
-PRELUDE = r'''
+PRELUDE = r"""
 #include "src/platform/linux/kmsgrab_hdr.h"
 #include "src/platform/linux/session_backend.h"
 #include "src/capture_recovery.h"
@@ -446,78 +447,126 @@ int main(int argc,char **argv) {
   }
   return 0;
 }
-'''
+"""
 
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument('source', type=Path)
-    parser.add_argument('compiler', nargs='?', default='c++')
-    parser.add_argument('--output-dir', type=Path)
-    parser.add_argument('--sanitizers', action='store_true')
-    parser.add_argument('--nonpq-controls', action='store_true', help='Run ignored-field churn and genuine HDR transition controls alone')
-    parser.add_argument('--persistent-selected-faults', action='store_true', help='Run the repeated real-selection fault schedule alone')
+    parser.add_argument("source", type=Path)
+    parser.add_argument("compiler", nargs="?", default="c++")
+    parser.add_argument("--output-dir", type=Path)
+    parser.add_argument("--sanitizers", action="store_true")
+    parser.add_argument(
+        "--nonpq-controls",
+        action="store_true",
+        help="Run ignored-field churn and genuine HDR transition controls alone",
+    )
+    parser.add_argument(
+        "--persistent-selected-faults", action="store_true", help="Run the repeated real-selection fault schedule alone"
+    )
     args = parser.parse_args()
     root = args.source.resolve()
-    kms = (root / 'src/platform/linux/kmsgrab.cpp').read_text()
-    video = (root / 'src/video.cpp').read_text()
-    color = (root / 'src/video_colorspace.cpp').read_text()
-    types = (root / 'src/video_colorspace.h').read_text()
-    init = function(kms, '            for (auto &connector : card.monitors()) {')
-    after_label = kms.index('      break_loop:') + len('      break_loop:')
-    init += kms[after_label:kms.index('        // Look for the cursor plane', after_label)]
-    members_start = kms.index('      std::optional<uint32_t> connector_id;')
-    members = kms[members_start:kms.index('      bool direct_import_required', members_start)]
-    refresh = function(kms, '      inline capture_e refresh(')
-    refresh = refresh[refresh.index('        // Recheck current connector state'):refresh.index('        if (pending_exported_frame)')]
-    sync_function = function(video, '  encode_e encode_run_sync(')
-    sync_start = sync_function.index('      auto status = disp->capture(')
-    sync_recovery = sync_function[sync_start:sync_function.rindex('    return encode_e::ok;')]
-    sync_recovery = sync_recovery[:sync_recovery.rfind('    }')]
+    kms = (root / "src/platform/linux/kmsgrab.cpp").read_text()
+    video = (root / "src/video.cpp").read_text()
+    color = (root / "src/video_colorspace.cpp").read_text()
+    types = (root / "src/video_colorspace.h").read_text()
+    init = function(kms, "            for (auto &connector : card.monitors()) {")
+    after_label = kms.index("      break_loop:") + len("      break_loop:")
+    init += kms[after_label : kms.index("        // Look for the cursor plane", after_label)]
+    members_start = kms.index("      std::optional<uint32_t> connector_id;")
+    members = kms[members_start : kms.index("      bool direct_import_required", members_start)]
+    refresh = function(kms, "      inline capture_e refresh(")
+    refresh = refresh[
+        refresh.index("        // Recheck current connector state") : refresh.index(
+            "        if (pending_exported_frame)"
+        )
+    ]
+    sync_function = function(video, "  encode_e encode_run_sync(")
+    sync_start = sync_function.index("      auto status = disp->capture(")
+    sync_recovery = sync_function[sync_start : sync_function.rindex("    return encode_e::ok;")]
+    sync_recovery = sync_recovery[: sync_recovery.rfind("    }")]
     replacements = {
-        '@@COLOR_TYPES@@': function(types, '  enum class colorspace_e {') + ';\n' + function(types, '  struct sunshine_colorspace_t {') + ';',
-        '@@COLOR_FUNCTIONS@@': function(color, '  bool colorspace_is_hdr(') + '\n' + function(color, '  sunshine_colorspace_t colorspace_from_client_config('),
-        '@@KMS_MEMBERS@@': members,
-        '@@KMS_STRICT@@': function(kms, '      bool sdr_capture_allowed('),
-        '@@KMS_INITIALIZE@@': init,
-        '@@KMS_GETTERS@@': function(kms, '      bool is_hdr() {') + '\n' + function(kms, '      bool get_hdr_metadata(SS_HDR_METADATA &metadata) {'),
-        '@@KMS_REFRESH@@': refresh,
-        '@@KMS_COMMIT@@': function(kms, '      bool commit_pending_capture_metadata() override {') if '      bool commit_pending_capture_metadata() override {' in kms else '',
-        '@@KMS_FIXED_CAPTURE@@': function(kms, '      capture_e capture_fixed_rate('),
-        '@@MAKE_ENCODE_DEVICE@@': function(video, '  std::unique_ptr<platf::encode_device_t> make_encode_device(', last=True),
-        '@@RESET_DISPLAY@@': function(video, '  void reset_display('),
-        '@@CAPTURE_THREAD@@': function(video, '  void captureThread('),
-        '@@SYNC_RECOVERY@@': sync_recovery,
+        "@@COLOR_TYPES@@": function(types, "  enum class colorspace_e {")
+        + ";\n"
+        + function(types, "  struct sunshine_colorspace_t {")
+        + ";",
+        "@@COLOR_FUNCTIONS@@": function(color, "  bool colorspace_is_hdr(")
+        + "\n"
+        + function(color, "  sunshine_colorspace_t colorspace_from_client_config("),
+        "@@KMS_MEMBERS@@": members,
+        "@@KMS_STRICT@@": function(kms, "      bool sdr_capture_allowed("),
+        "@@KMS_INITIALIZE@@": init,
+        "@@KMS_GETTERS@@": function(kms, "      bool is_hdr() {")
+        + "\n"
+        + function(kms, "      bool get_hdr_metadata(SS_HDR_METADATA &metadata) {"),
+        "@@KMS_REFRESH@@": refresh,
+        "@@KMS_COMMIT@@": function(kms, "      bool commit_pending_capture_metadata() override {")
+        if "      bool commit_pending_capture_metadata() override {" in kms
+        else "",
+        "@@KMS_FIXED_CAPTURE@@": function(kms, "      capture_e capture_fixed_rate("),
+        "@@MAKE_ENCODE_DEVICE@@": function(
+            video, "  std::unique_ptr<platf::encode_device_t> make_encode_device(", last=True
+        ),
+        "@@RESET_DISPLAY@@": function(video, "  void reset_display("),
+        "@@CAPTURE_THREAD@@": function(video, "  void captureThread("),
+        "@@SYNC_RECOVERY@@": sync_recovery,
     }
     program = PRELUDE
     for marker, body in replacements.items():
         program = program.replace(marker, body)
-    with tempfile.TemporaryDirectory(prefix='kms-hdr-worker-') as temporary:
+    with tempfile.TemporaryDirectory(prefix="kms-hdr-worker-") as temporary:
         output = args.output_dir.resolve() if args.output_dir else Path(temporary)
         output.mkdir(parents=True, exist_ok=True)
-        cpp, binary = output / 'worker.cpp', output / 'worker'
+        cpp, binary = output / "worker.cpp", output / "worker"
         cpp.write_text(program)
-        flags = shlex.split(subprocess.check_output(['pkg-config', '--cflags', '--libs', 'libdrm'], text=True))
-        command = [args.compiler, '-std=c++23', '-pthread', '-I', str(root), str(cpp), *flags, '-o', str(binary)]
+        flags = shlex.split(subprocess.check_output(["pkg-config", "--cflags", "--libs", "libdrm"], text=True))
+        command = [args.compiler, "-std=c++23", "-pthread", "-I", str(root), str(cpp), *flags, "-o", str(binary)]
         if args.sanitizers:
-            command[1:1] = ['-O1', '-g', '-fsanitize=address,undefined', '-fno-omit-frame-pointer']
+            command[1:1] = ["-O1", "-g", "-fsanitize=address,undefined", "-fno-omit-frame-pointer"]
         compiled = subprocess.run(command, capture_output=True, text=True)
-        (output / 'compile.log').write_text(compiled.stdout + compiled.stderr)
+        (output / "compile.log").write_text(compiled.stdout + compiled.stderr)
         if compiled.returncode:
             print(compiled.stdout + compiled.stderr)
             return compiled.returncode
         failed = False
         results = []
-        nonpq = ['nonpq-churn-0', 'nonpq-churn-1', 'nonpq-churn-3', 'nonpq-hdr-transitions']
-        scenarios = nonpq if args.nonpq_controls else ['persistent-selected-faults'] if args.persistent_selected_faults else ['initial-faults', 'selected-recovery', 'persistent-selected-faults', 'unreadable-recovery', 'equivalent-churn', 'replacement-aba', 'initial-aba', 'changed-during-drain', 'new-identity', 'recycled-identity', 'sdr', *nonpq, 'hyprland-sdr', 'hyprland-second-pq', 'hyprland-second-gamma', 'hyprland-second-hlg', 'hyprland-second-unknown']
+        nonpq = ["nonpq-churn-0", "nonpq-churn-1", "nonpq-churn-3", "nonpq-hdr-transitions"]
+        scenarios = (
+            nonpq
+            if args.nonpq_controls
+            else ["persistent-selected-faults"]
+            if args.persistent_selected_faults
+            else [
+                "initial-faults",
+                "selected-recovery",
+                "persistent-selected-faults",
+                "unreadable-recovery",
+                "equivalent-churn",
+                "replacement-aba",
+                "initial-aba",
+                "changed-during-drain",
+                "new-identity",
+                "recycled-identity",
+                "sdr",
+                *nonpq,
+                "hyprland-sdr",
+                "hyprland-second-pq",
+                "hyprland-second-gamma",
+                "hyprland-second-hlg",
+                "hyprland-second-unknown",
+            ]
+        )
         for scenario in scenarios:
             for mode in [[], ["sync"]]:
-                result = subprocess.run([str(binary), scenario, *mode], capture_output=True, text=True, timeout=10, env=os.environ.copy())
+                result = subprocess.run(
+                    [str(binary), scenario, *mode], capture_output=True, text=True, timeout=10, env=os.environ.copy()
+                )
                 results.append(result.stdout + result.stderr)
                 failed |= result.returncode != 0
-        (output / 'result.log').write_text(''.join(results))
-        print(''.join(results), end='')
+        (output / "result.log").write_text("".join(results))
+        print("".join(results), end="")
         return int(failed)
 
-if __name__ == '__main__':
+
+if __name__ == "__main__":
     raise SystemExit(main())

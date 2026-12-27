@@ -20,14 +20,22 @@ namespace display_helper::borrow {
   struct process_context_t {
     std::uint32_t pid = 0;
     std::uint64_t creation_time = 0;
-    bool valid() const { return pid != 0 && creation_time != 0; }
+
+    bool valid() const {
+      return pid != 0 && creation_time != 0;
+    }
+
     auto operator<=>(const process_context_t &) const = default;
   };
 
   struct request_t {
     process_context_t controller;
     std::uint64_t id = 0;
-    bool valid() const { return controller.valid() && id != 0; }
+
+    bool valid() const {
+      return controller.valid() && id != 0;
+    }
+
     auto operator<=>(const request_t &) const = default;
   };
 
@@ -35,7 +43,11 @@ namespace display_helper::borrow {
     request_t request;
     process_context_t helper;
     std::uint64_t connection_epoch = 0;
-    bool valid() const { return request.valid() && helper.valid() && connection_epoch != 0; }
+
+    bool valid() const {
+      return request.valid() && helper.valid() && connection_epoch != 0;
+    }
+
     auto operator<=>(const token_t &) const = default;
   };
 
@@ -50,25 +62,34 @@ namespace display_helper::borrow {
 
   namespace wire {
     inline void append(std::vector<std::uint8_t> &bytes, std::uint64_t value, unsigned count) {
-      for (unsigned n = 0; n < count; ++n) bytes.push_back(static_cast<std::uint8_t>(value >> (n * 8)));
+      for (unsigned n = 0; n < count; ++n) {
+        bytes.push_back(static_cast<std::uint8_t>(value >> (n * 8)));
+      }
     }
+
     inline std::uint64_t read(std::span<const std::uint8_t> bytes, std::size_t offset, unsigned count) {
       std::uint64_t value = 0;
-      for (unsigned n = 0; n < count; ++n) value |= static_cast<std::uint64_t>(bytes[offset + n]) << (n * 8);
+      for (unsigned n = 0; n < count; ++n) {
+        value |= static_cast<std::uint64_t>(bytes[offset + n]) << (n * 8);
+      }
       return value;
     }
+
     inline void append_request(std::vector<std::uint8_t> &bytes, const request_t &request) {
       append(bytes, protocol_version, 4);
       append(bytes, request.controller.pid, 4);
       append(bytes, request.controller.creation_time, 8);
       append(bytes, request.id, 8);
     }
+
     inline std::optional<request_t> request_prefix(std::span<const std::uint8_t> bytes) {
-      if (bytes.size() < 24 || read(bytes, 0, 4) != protocol_version) return std::nullopt;
+      if (bytes.size() < 24 || read(bytes, 0, 4) != protocol_version) {
+        return std::nullopt;
+      }
       request_t request {{static_cast<std::uint32_t>(read(bytes, 4, 4)), read(bytes, 8, 8)}, read(bytes, 16, 8)};
       return request.valid() ? std::optional<request_t>(request) : std::nullopt;
     }
-  }
+  }  // namespace wire
 
   inline std::vector<std::uint8_t> encode_acquire(const request_t &request) {
     std::vector<std::uint8_t> bytes;
@@ -90,9 +111,10 @@ namespace display_helper::borrow {
 
   inline std::optional<token_t> decode_release(std::span<const std::uint8_t> bytes) {
     const auto request = wire::request_prefix(bytes);
-    if (bytes.size() != 44 || !request) return std::nullopt;
-    token_t token {*request,
-      {static_cast<std::uint32_t>(wire::read(bytes, 24, 4)), wire::read(bytes, 28, 8)}, wire::read(bytes, 36, 8)};
+    if (bytes.size() != 44 || !request) {
+      return std::nullopt;
+    }
+    token_t token {*request, {static_cast<std::uint32_t>(wire::read(bytes, 24, 4)), wire::read(bytes, 28, 8)}, wire::read(bytes, 36, 8)};
     // A zero helper/epoch is the exact-request cancellation sent after an
     // unacknowledged acquire. It cannot release any other request/context.
     const bool cancellation = token.helper.pid == 0 && token.helper.creation_time == 0 && token.connection_epoch == 0;
@@ -107,9 +129,13 @@ namespace display_helper::borrow {
   }
 
   inline std::optional<result_t> decode_result(std::span<const std::uint8_t> bytes) {
-    if (bytes.size() != 53 || bytes.back() > 1) return std::nullopt;
+    if (bytes.size() != 53 || bytes.back() > 1) {
+      return std::nullopt;
+    }
     const auto token = decode_release(bytes.first(44));
-    if (!token || !token->valid()) return std::nullopt;
+    if (!token || !token->valid()) {
+      return std::nullopt;
+    }
     return result_t {*token, bytes.back() != 0, wire::read(bytes, 44, 8)};
   }
-}
+}  // namespace display_helper::borrow

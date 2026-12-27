@@ -6,6 +6,9 @@
  */
 #pragma once
 
+#include "../../vsp_crypto_sha256.h"
+#include "../../vsp_network_policy.h"
+
 #include <atomic>
 #include <cctype>
 #include <cstdint>
@@ -15,9 +18,6 @@
 #include <string>
 #include <string_view>
 #include <thread>
-
-#include "../../vsp_crypto_sha256.h"
-#include "../../vsp_network_policy.h"
 
 #ifdef _WIN32
   #ifndef WIN32_LEAN_AND_MEAN
@@ -44,10 +44,11 @@ namespace platf::privacy_curtain {
     (void) minor;
     return (major > 10U) || (major == 10U && build >= kMinWindows10BuildForWdaExclude);
   }
+
   static_assert(!is_windows_build_wda_exclude_capable(10U, 0U, 17763U));  // Win10 1809 LTSC -> blocked!
   static_assert(!is_windows_build_wda_exclude_capable(10U, 0U, 18363U));  // Win10 1909 -> blocked!
-  static_assert(is_windows_build_wda_exclude_capable(10U, 0U, 19041U));   // Win10 2004+ -> safe!
-  static_assert(is_windows_build_wda_exclude_capable(10U, 0U, 22631U));   // Win11 23H2 -> safe!
+  static_assert(is_windows_build_wda_exclude_capable(10U, 0U, 19041U));  // Win10 2004+ -> safe!
+  static_assert(is_windows_build_wda_exclude_capable(10U, 0U, 22631U));  // Win11 23H2 -> safe!
 
 #ifdef _WIN32
   [[nodiscard]] inline bool query_nt_wda_exclude_from_capture_supported() noexcept {
@@ -56,6 +57,7 @@ namespace platf::privacy_curtain {
     if (cur >= 0) {
       return cur != 0;
     }
+
     struct NtOsVersionInfoW {
       ULONG dwOSVersionInfoSize;
       ULONG dwMajorVersion;
@@ -64,6 +66,7 @@ namespace platf::privacy_curtain {
       ULONG dwPlatformId;
       WCHAR szCSDVersion[128];
     };
+
     using FnRtlGetVersion = LONG(WINAPI *)(NtOsVersionInfoW *);
     bool supported = false;
     if (HMODULE ntdll = GetModuleHandleW(L"ntdll.dll")) {
@@ -72,7 +75,9 @@ namespace platf::privacy_curtain {
         osvi.dwOSVersionInfoSize = sizeof(osvi);
         if (rtl_get_ver(&osvi) == 0) {
           supported = is_windows_build_wda_exclude_capable(
-            osvi.dwMajorVersion, osvi.dwMinorVersion, osvi.dwBuildNumber
+            osvi.dwMajorVersion,
+            osvi.dwMinorVersion,
+            osvi.dwBuildNumber
           );
         }
       }
@@ -123,11 +128,15 @@ namespace platf::privacy_curtain {
     auto ascii_ieq_trimmed = [](std::string_view a, std::string_view b) noexcept {
       a = vibe::policy::trim_ascii_sv(a);
       b = vibe::policy::trim_ascii_sv(b);
-      if (a.empty() || a.size() != b.size()) return false;
+      if (a.empty() || a.size() != b.size()) {
+        return false;
+      }
       for (std::size_t i = 0; i < a.size(); ++i) {
         const auto ca = std::tolower(static_cast<unsigned char>(a[i]));
         const auto cb = std::tolower(static_cast<unsigned char>(b[i]));
-        if (ca != cb) return false;
+        if (ca != cb) {
+          return false;
+        }
       }
       return true;
     };
@@ -158,6 +167,7 @@ namespace platf::privacy_curtain {
   class HostPrivacyCurtainController {
   public:
     HostPrivacyCurtainController() noexcept = default;
+
     ~HostPrivacyCurtainController() {
       shutdown_overlay_worker();
     }
@@ -198,7 +208,9 @@ namespace platf::privacy_curtain {
     // Do not turn this into a saved preference or a persistent virtual display.
     void hold_for_update() noexcept {
       std::lock_guard<std::mutex> lk(mutex_);
-      if (local_hotkey_latched_off_.load() || session_active_.load()) return;
+      if (local_hotkey_latched_off_.load() || session_active_.load()) {
+        return;
+      }
       has_client_override_ = true;
       client_requested_override_ = true;
       grace_hold_active_.store(true, std::memory_order_release);
@@ -226,7 +238,10 @@ namespace platf::privacy_curtain {
       std::string_view client_tag = {}
     ) noexcept {
       const auto guard = evaluate_self_loopback_avalanche_guard(
-        host_ed25519_hex, client_ed25519_hex, host_uuid, client_tag
+        host_ed25519_hex,
+        client_ed25519_hex,
+        host_uuid,
+        client_tag
       );
       std::lock_guard<std::mutex> lk(mutex_);
       if (guard.is_self_loopback) {
@@ -352,8 +367,7 @@ namespace platf::privacy_curtain {
       last_source_.store(src, std::memory_order_release);
       const bool locked = privacy_screen_locked_.load(std::memory_order_relaxed);
       const bool desired_by_policy =
-        locked || (has_client_override_ ? client_requested_override_
-                                        : configured_enabled_.load(std::memory_order_relaxed));
+        locked || (has_client_override_ ? client_requested_override_ : configured_enabled_.load(std::memory_order_relaxed));
       const bool active_or_held =
         locked ||
         session_active_.load(std::memory_order_relaxed) ||
@@ -372,8 +386,12 @@ namespace platf::privacy_curtain {
 
     void sync_os_overlay_window_locked(bool show) noexcept {
 #if defined(_WIN32) && !defined(VIBE_TEST_CURTAIN_POLICY_ONLY)
-      if (show) ensure_win32_worker_locked();
-      if (worker_tid_) PostThreadMessageW(worker_tid_, CurtainOverlay::kApply, 0, 0);
+      if (show) {
+        ensure_win32_worker_locked();
+      }
+      if (worker_tid_) {
+        PostThreadMessageW(worker_tid_, CurtainOverlay::kApply, 0, 0);
+      }
 #else
       curtain_visible_.store(show, std::memory_order_release);
 #endif
@@ -412,7 +430,9 @@ namespace platf::privacy_curtain {
         ready.set_value(GetCurrentThreadId());
 
         CurtainOverlay overlay(curtain_requested_, curtain_visible_, privacy_screen_locked_);
-        overlay.run([this] { trigger_local_emergency_hotkey_dismiss(); });
+        overlay.run([this] {
+          trigger_local_emergency_hotkey_dismiss();
+        });
       });
       worker_tid_ = thread_id.get();
     }

@@ -45,7 +45,9 @@ namespace display_helper::recovery_status {
     }
 
     void restart(std::uint64_t generation, std::uint64_t epoch) {
-      if (ticket_ == 0) return;
+      if (ticket_ == 0) {
+        return;
+      }
       generation_ = generation;
       epoch_ = epoch;
       status_ = status::active;

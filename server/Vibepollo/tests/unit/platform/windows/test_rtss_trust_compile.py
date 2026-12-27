@@ -3,6 +3,7 @@
 This exercises the production function bodies and API argument types without
 loading modules, opening files, or performing real signature verification.
 """
+
 import argparse
 import pathlib
 import subprocess
@@ -27,7 +28,7 @@ def extract(signature):
     return SOURCE[start:end]
 
 
-PROGRAM = r'''
+PROGRAM = r"""
 #include <array>
 #include <cassert>
 #include <cstdint>
@@ -112,10 +113,10 @@ bool same_file_identity(HANDLE a, HANDLE b) {
   assert(a == reinterpret_cast<HANDLE>(42) && b == reinterpret_cast<HANDLE>(17)); return identity_ok;
 }
 bool CloseHandle(HANDLE h) { assert(h == reinterpret_cast<HANDLE>(17)); ++handle_closes; return true; }
-'''
+"""
 PROGRAM += "\n" + extract("std::optional<signer_fingerprint_t> verify_authenticode_signature(")
 PROGRAM += "\n" + extract("bool loaded_module_matches_verified_file(")
-PROGRAM += r'''
+PROGRAM += r"""
 int main() {
   fs::path p;
   auto signed_file = reinterpret_cast<HANDLE>(42);
@@ -140,12 +141,14 @@ int main() {
   expected_path.assign(32767, L'x'); reported_length = expected_path.size();
   assert(loaded_module_matches_verified_file(nullptr, verified) && handle_closes == 3);
 }
-'''
+"""
 
 with tempfile.TemporaryDirectory() as tmp:
     source = pathlib.Path(tmp) / "rtss_test.cpp"
     binary = pathlib.Path(tmp) / "rtss_test"
     source.write_text(PROGRAM)
-    subprocess.run([args.compiler, "-std=c++20", "-Wall", "-Wextra", "-Werror", str(source), "-o", str(binary)], check=True)
+    subprocess.run(
+        [args.compiler, "-std=c++20", "-Wall", "-Wextra", "-Werror", str(source), "-o", str(binary)], check=True
+    )
     subprocess.run([str(binary)], check=True)
 print("RTSS trust call-site fixture passed")

@@ -16,9 +16,8 @@
 #include <optional>
 #include <string>
 #include <thread>
-
-#include <winsock2.h>
 #include <windows.h>
+#include <winsock2.h>
 
 namespace platf::rtx_hdr {
 

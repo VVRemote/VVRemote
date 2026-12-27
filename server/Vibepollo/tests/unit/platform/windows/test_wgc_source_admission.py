@@ -35,8 +35,8 @@ def main():
     source = (args.source_file or args.repository / "tools/sunshine_wgc_capture.cpp").read_text()
     state_start = source.index("  uint32_t _activity_admission_generation =")
     state_end = source.index("  std::mutex _delivery_mutex;", state_start)
-    ipc = source[source.index("void handle_ipc_message("):]
-    code = r'''
+    ipc = source[source.index("void handle_ipc_message(") :]
+    code = r"""
 #include <algorithm>
 #include <atomic>
 #include <chrono>
@@ -289,7 +289,7 @@ int main() {
   std::cout << checks << " checks, " << failures << " failures\n";
   return failures ? 1 : 0;
 }
-'''
+"""
     replacements = {
         "// ADMISSION_STATE": source[state_start:state_end],
         "// DRAIN_POLICY": block(source, "  bool drain_to_latest() const"),
@@ -307,7 +307,21 @@ int main() {
         cpp = Path(directory) / "replay.cpp"
         executable = Path(directory) / "replay"
         cpp.write_text(code)
-        subprocess.run([args.compiler, "-std=c++20", "-Wall", "-Wextra", "-Werror", "-I", str(args.repository), str(cpp), "-o", str(executable)], check=True)
+        subprocess.run(
+            [
+                args.compiler,
+                "-std=c++20",
+                "-Wall",
+                "-Wextra",
+                "-Werror",
+                "-I",
+                str(args.repository),
+                str(cpp),
+                "-o",
+                str(executable),
+            ],
+            check=True,
+        )
         subprocess.run([str(executable)], check=True)
 
 

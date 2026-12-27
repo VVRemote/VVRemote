@@ -1,16 +1,16 @@
 #include "src/platform/windows/display_helper_v2/snapshot_codec.h"
+
 #include "src/platform/windows/display_helper_v2/topology_policy.h"
 
 #if defined(_WIN32) || defined(SUNSHINE_TEST_PORTABLE_WINDOWS_TYPES)
+
+  #include "src/platform/windows/display_helper_v2/diagnostics.h"
 
   #include <algorithm>
   #include <cctype>
   #include <cstdio>
   #include <memory>
-
   #include <nlohmann/json.hpp>
-
-#include "src/platform/windows/display_helper_v2/diagnostics.h"
 
 namespace display_helper::v2::codec {
   namespace {
@@ -265,7 +265,8 @@ namespace display_helper::v2::codec {
     void parse_layouts_field(
       const nlohmann::json &root,
       layout_rotation_map_t &layout_rotations,
-      bool &has_layout_data) {
+      bool &has_layout_data
+    ) {
       layout_rotations.clear();
       has_layout_data = false;
       auto it_layouts = root.find("layouts");
@@ -634,7 +635,8 @@ namespace display_helper::v2::codec {
     Snapshot snap,
     const EnumeratedDeviceList &devices,
     const std::vector<std::string> &exclusions,
-    std::string &reject_reason) {
+    std::string &reject_reason
+  ) {
     reject_reason.clear();
 
     std::vector<std::string> exclusions_norm;
@@ -792,7 +794,8 @@ namespace display_helper::v2::codec {
     ParsedSnapshot loaded,
     const EnumeratedDeviceList &devices,
     const std::vector<std::string> &exclusions,
-    const std::string &source_label) {
+    const std::string &source_label
+  ) {
     auto &snap = loaded.snapshot;
 
     // Filter snapshot using current exclusion list and currently enumerated devices.

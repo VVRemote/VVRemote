@@ -4,8 +4,8 @@
  */
 // standard includes
 #include <algorithm>
-#include <atomic>
 #include <array>
+#include <atomic>
 #include <chrono>
 #include <cmath>
 #include <cstdint>
@@ -13,9 +13,9 @@
 #include <optional>
 
 // platform includes
-#include <winsock2.h>
 #include <d3dcompiler.h>
 #include <DirectXMath.h>
+#include <winsock2.h>
 
 extern "C" {
 #include <libavcodec/avcodec.h>
@@ -1082,9 +1082,7 @@ namespace platf::dxgi {
                       << ", saturation=" << request->saturation
                       << ", range=" << (truehdr_output_full_range ? "full" : "limited")
                       << ", maxCode=" << maximum_code
-                      << ", maxLuma=" << pq_to_nits(truehdr_output_full_range ?
-                                           static_cast<double>(maximum_code) / 1023.0 :
-                                           std::clamp((static_cast<double>(maximum_code) - 64.0) / 876.0, 0.0, 1.0))
+                      << ", maxLuma=" << pq_to_nits(truehdr_output_full_range ? static_cast<double>(maximum_code) / 1023.0 : std::clamp((static_cast<double>(maximum_code) - 64.0) / 876.0, 0.0, 1.0))
                       << " nits, p99.99Luma=" << p010_luma_code_to_nits(p9999_code, truehdr_output_full_range)
                       << " nits, pixelsAbove1000=" << over_1000 << '/' << pixel_count
                       << " [" << over_1000_percent << "%]"
@@ -1190,7 +1188,6 @@ namespace platf::dxgi {
     }
 
     int init_output(ID3D11Texture2D *frame_texture, int width, int height, const ::video::sunshine_colorspace_t &colorspace) {
-
       HRESULT status = S_OK;
 
 #define create_vertex_shader_helper(x, y) \
@@ -2001,17 +1998,22 @@ namespace platf::dxgi {
   bool is_codec_supported_for_adapter(
     const DXGI_ADAPTER_DESC &adapter_desc,
     std::string_view name,
-    const ::video::config_t &config);
+    const ::video::config_t &config
+  );
 
   class d3d_avcodec_encode_device_t: public avcodec_encode_device_t {
   public:
     int init(std::shared_ptr<platf::display_t> display, adapter_t::pointer adapter_p, pix_fmt_e pix_fmt) {
-      if (!prepare_device(std::move(display), adapter_p, pix_fmt)) return -1;
+      if (!prepare_device(std::move(display), adapter_p, pix_fmt)) {
+        return -1;
+      }
       return initialize_hardware_device() ? 0 : -1;
     }
 
     bool prepare_device(std::shared_ptr<platf::display_t> display, adapter_t::pointer adapter_p, pix_fmt_e pix_fmt) {
-      if (!adapter_p || !base.prepare_display_lease(std::move(display))) return false;
+      if (!adapter_p || !base.prepare_display_lease(std::move(display))) {
+        return false;
+      }
       adapter_p->GetDesc(&adapter_desc);
       adapter_p->AddRef();
       initialization_adapter.reset(adapter_p);
@@ -2020,7 +2022,9 @@ namespace platf::dxgi {
     }
 
     bool initialize_hardware_device() override {
-      if (data) return true;
+      if (data) {
+        return true;
+      }
       if (!initialization_adapter || base.init(nullptr, initialization_adapter.get(), buffer_format) != 0) {
         return false;
       }
@@ -2035,7 +2039,8 @@ namespace platf::dxgi {
 
     void restore_display_lease_after_initialization(std::shared_ptr<platf::display_t> display) override {
       base.restore_display_lease_after_initialization(
-        std::dynamic_pointer_cast<display_base_t>(std::move(display)));
+        std::dynamic_pointer_cast<display_base_t>(std::move(display))
+      );
     }
 
     bool is_codec_supported(std::string_view name, const ::video::config_t &config) override {
@@ -2249,7 +2254,8 @@ namespace platf::dxgi {
 
     void restore_display_lease_after_initialization(std::shared_ptr<platf::display_t> display) override {
       base.restore_display_lease_after_initialization(
-        std::dynamic_pointer_cast<display_base_t>(std::move(display)));
+        std::dynamic_pointer_cast<display_base_t>(std::move(display))
+      );
     }
 
     bool init_encoder(const ::video::config_t &client_config, const ::video::sunshine_colorspace_t &colorspace) override {
@@ -2292,7 +2298,8 @@ namespace platf::dxgi {
       // the much deeper transcoding/high-quality lookahead defaults.
       const auto preanalysis_plan = ::amf::lifecycle::resolve_preanalysis(
         amf_cfg.rc_mode,
-        config::video.amd.amd_preanalysis);
+        config::video.amd.amd_preanalysis
+      );
       amf_cfg.preanalysis = preanalysis_plan.enabled ? 1 : 0;
       if (preanalysis_plan.enabled) {
         amf_cfg.pa_lookahead_depth = preanalysis_plan.lookahead_depth;
@@ -2334,7 +2341,8 @@ namespace platf::dxgi {
         client_config.enableIntraRefresh == 1,
         client_config.videoFormat,
         client_config.width,
-        client_config.height);
+        client_config.height
+      );
       amf_cfg.intra_refresh_mbs = intra_refresh_plan.blocks_per_slot;
       amf_cfg.intra_refresh_minimum_reference_frames = intra_refresh_plan.minimum_reference_frames;
       amf_cfg.av1_intra_refresh_mode = intra_refresh_plan.av1_mode;
@@ -2370,7 +2378,8 @@ namespace platf::dxgi {
       const auto concurrent_feature_plan = ::amf::lifecycle::resolve_concurrent_session_features(
         active_encoder_count,
         amf_cfg.lowlatency_mode,
-        amf_cfg.high_motion_quality_boost_enable);
+        amf_cfg.high_motion_quality_boost_enable
+      );
       amf_cfg.lowlatency_mode = concurrent_feature_plan.low_latency_mode;
       amf_cfg.high_motion_quality_boost_enable = concurrent_feature_plan.high_motion_quality_boost;
       if (concurrent_feature_plan.overrides_suppressed) {
@@ -2384,7 +2393,8 @@ namespace platf::dxgi {
       // lose an explicit SAV opt-in based on the stale pre-suppression value.
       const auto smart_access_video_plan = ::amf::lifecycle::resolve_smart_access_video(
         amf_tristate(config::video.amd.amd_smart_access_video),
-        amf_cfg.lowlatency_mode);
+        amf_cfg.lowlatency_mode
+      );
       amf_cfg.smart_access_video = smart_access_video_plan.enabled;
       if (smart_access_video_plan.disabled_for_low_latency) {
         BOOST_LOG(warning) << "AMF: disabling Smart Access Video because AMF Low Latency Mode is enabled;"
@@ -2410,7 +2420,8 @@ namespace platf::dxgi {
                static_cast<ID3D11Texture2D *>(amf_d3d->get_input_texture()),
                client_config.width,
                client_config.height,
-               colorspace) == 0;
+               colorspace
+             ) == 0;
     }
 
     int convert(platf::img_t &img_base) override {
@@ -3128,7 +3139,8 @@ namespace platf::dxgi {
   bool is_codec_supported_for_adapter(
     const DXGI_ADAPTER_DESC &adapter_desc,
     std::string_view name,
-    const ::video::config_t &config) {
+    const ::video::config_t &config
+  ) {
     if (adapter_desc.VendorId == 0x1002) {  // AMD
       // If it's not an AMF encoder, it's not compatible with an AMD GPU
       if (!boost::algorithm::ends_with(name, "_amf")) {

@@ -14,8 +14,7 @@ export function buildPairingQrCells(payloadText: string): QrMatrixModel | null {
     code.addData(payloadText, 'Byte');
     code.make();
     const size = code.getModuleCount();
-    return { size, cells: Array.from({ length: size }, (_, y) =>
-      Array.from({ length: size }, (_, x) => code.isDark(y, x))) };
+    return { size, cells: Array.from({ length: size }, (_, y) => Array.from({ length: size }, (_, x) => code.isDark(y, x))) };
   } catch {
     return null;
   }

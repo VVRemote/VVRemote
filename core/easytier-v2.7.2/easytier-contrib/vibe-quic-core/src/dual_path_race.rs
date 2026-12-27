@@ -38,7 +38,12 @@ impl ProbeTiming {
         let first_ms = (ms * 3 + 30).clamp(110, 420);
         let spacing_ms = (ms + ms / 2 + 10).clamp(40, 240);
         let cutover_ms = first_ms + 2 * spacing_ms;
-        Self { first_ms, spacing_ms, cutover_ms, hard_ms: (cutover_ms + 3 * ms).clamp(500, 1500) }
+        Self {
+            first_ms,
+            spacing_ms,
+            cutover_ms,
+            hard_ms: (cutover_ms + 3 * ms).clamp(500, 1500),
+        }
     }
 }
 
@@ -96,7 +101,13 @@ impl DualPathRaceInner {
     // The initial stream response may precede the first topology snapshot.
     // Arm on the first usable relay observation as well as a P2P downgrade.
     // Missing samples never cancel a retry already subject to backoff.
-    fn observe_overlay(&mut self, link: Option<TransportLinkClass>, same_lan_overlay: bool, now: u64, busy: bool) -> bool {
+    fn observe_overlay(
+        &mut self,
+        link: Option<TransportLinkClass>,
+        same_lan_overlay: bool,
+        now: u64,
+        busy: bool,
+    ) -> bool {
         match link {
             Some(TransportLinkClass::PunchedP2p) if same_lan_overlay => {
                 if !self.relay_seen && !busy && self.next_breakout_allowed_ns == 0 {
@@ -115,7 +126,8 @@ impl DualPathRaceInner {
             }
             Some(TransportLinkClass::MeteredRelay { .. }) => {
                 if !self.relay_seen && !busy && self.next_breakout_allowed_ns == 0 {
-                    self.next_breakout_allowed_ns = now.saturating_add(REBREAKOUT_BASE_BACKOFF_MS * 1_000_000);
+                    self.next_breakout_allowed_ns =
+                        now.saturating_add(REBREAKOUT_BASE_BACKOFF_MS * 1_000_000);
                 }
                 if !busy {
                     self.relay_seen = true;
@@ -226,7 +238,9 @@ impl DualPathRaceController {
 
     pub fn allows_breakout(&self) -> bool {
         self.rendezvous_enabled.load(Ordering::Acquire)
-            && self.hybrid_socket.needs_physical_upgrade(self.tunnel_server_peer_id.load(Ordering::Acquire))
+            && self
+                .hybrid_socket
+                .needs_physical_upgrade(self.tunnel_server_peer_id.load(Ordering::Acquire))
     }
 
     fn spawn_monitor_task(weak: Weak<Self>, conn: Connection) {
@@ -286,8 +300,12 @@ impl DualPathRaceController {
 
     pub(crate) fn warm_token(&self) -> Option<u64> {
         let armed = self.hybrid_socket.armed_prflx_punch_token();
-        if armed != 0 { Some(armed) } else {
-            self.pair_punch_secret.as_ref().map(derive_current_prflx_punch_token)
+        if armed != 0 {
+            Some(armed)
+        } else {
+            self.pair_punch_secret
+                .as_ref()
+                .map(derive_current_prflx_punch_token)
         }
     }
 
@@ -317,7 +335,10 @@ impl DualPathRaceController {
 
     /// Rebinds local physical UDP sockets onto the new OS default interface when switching between
     /// two external networks (`Hotspot A -> Wi-Fi B`) and fires an anti-amplification QUIC probe.
-    pub(crate) fn rebind_for_external_route_change(&self, attempt: crate::lan_handover::LanAttempt) {
+    pub(crate) fn rebind_for_external_route_change(
+        &self,
+        attempt: crate::lan_handover::LanAttempt,
+    ) {
         let _transition = self.hybrid_socket.route_change.lock().unwrap();
         if !attempt.still_current(self) {
             return;
@@ -429,9 +450,9 @@ impl DualPathRaceController {
             peer_id = decode_stateless_tunnel_ula(self.logical_server_addr)
                 .map(|(p, _)| p)
                 .or_else(|| {
-                    self.hybrid_socket
-                        .tunnel_endpoint()
-                        .and_then(|t| t.resolve_virtual_ip(self.logical_server_addr.ip().to_canonical()))
+                    self.hybrid_socket.tunnel_endpoint().and_then(|t| {
+                        t.resolve_virtual_ip(self.logical_server_addr.ip().to_canonical())
+                    })
                 })
                 .unwrap_or(0);
             if peer_id != 0 {
@@ -442,7 +463,10 @@ impl DualPathRaceController {
             return None;
         }
         if let Some(pipe) = default_client_tunnel()
-            && !self.hybrid_socket.tunnel_endpoint().is_some_and(|t| Arc::ptr_eq(&pipe, &t))
+            && !self
+                .hybrid_socket
+                .tunnel_endpoint()
+                .is_some_and(|t| Arc::ptr_eq(&pipe, &t))
             && pipe.classify_peer_link(peer_id).is_some()
         {
             self.hybrid_socket.attach_tunnel(Some(pipe));
@@ -489,16 +513,21 @@ impl DualPathRaceController {
                 if won && generation == handle.initial_generation.wrapping_add(1) {
                     inner.missed_attempts = 0;
                     inner.next_breakout_allowed_ns = 0;
-                } else if !won && generation == handle.initial_generation
-                    && race.connection.close_reason().is_none() && race.allows_breakout()
+                } else if !won
+                    && generation == handle.initial_generation
+                    && race.connection.close_reason().is_none()
+                    && race.allows_breakout()
                 {
                     inner.note_miss(VibeHybridUdpSocket::now_mono_ns());
                 }
             }
             handle.breakout_in_flight.store(false, Ordering::Release);
         };
-        if let Ok(rt) = tokio::runtime::Handle::try_current() { rt.spawn(fut); }
-        else { crate::vibe_runtime().spawn(fut); }
+        if let Ok(rt) = tokio::runtime::Handle::try_current() {
+            rt.spawn(fut);
+        } else {
+            crate::vibe_runtime().spawn(fut);
+        }
     }
 
     fn maybe_spawn_scheduled_rebreakout(self: &Arc<Self>, now_ns: u64) {
@@ -510,7 +539,9 @@ impl DualPathRaceController {
         }
         let peer = self.tunnel_server_peer_id.load(Ordering::Acquire);
         let same_lan_overlay = self.hybrid_socket.peer_is_same_lan_overlay(peer);
-        let link = self.hybrid_socket.tunnel_endpoint()
+        let link = self
+            .hybrid_socket
+            .tunnel_endpoint()
             .filter(|pipe| pipe.allows_physical_breakout())
             .and_then(|pipe| pipe.classify_peer_link(peer));
         {
@@ -519,11 +550,19 @@ impl DualPathRaceController {
             g.probed_phys_addr = None;
             g.waves_sent = 0;
             g.race_started_ns = 0;
-            if !g.observe_overlay(link.map(|(class, _)| class), same_lan_overlay, now_ns,
-                    self.breakout_in_flight.load(Ordering::Acquire)) {
+            if !g.observe_overlay(
+                link.map(|(class, _)| class),
+                same_lan_overlay,
+                now_ns,
+                self.breakout_in_flight.load(Ordering::Acquire),
+            ) {
                 return;
             }
-            if self.breakout_in_flight.compare_exchange(false, true, Ordering::AcqRel, Ordering::Acquire).is_err() {
+            if self
+                .breakout_in_flight
+                .compare_exchange(false, true, Ordering::AcqRel, Ordering::Acquire)
+                .is_err()
+            {
                 return;
             }
             g.next_breakout_allowed_ns = 0;
@@ -553,7 +592,9 @@ impl DualPathRaceController {
     /// Executes one non-blocking watchdog step (invoked by the background monitor
     /// task and synchronously on `VibeQuicClient::check_peer_liveness()`).
     pub fn step_tick(self: &Arc<Self>) {
-        if !self.rendezvous_enabled.load(Ordering::Acquire) { return; }
+        if !self.rendezvous_enabled.load(Ordering::Acquire) {
+            return;
+        }
         if self.via_socks5 || self.connection.close_reason().is_some() {
             let mut g = self.inner.lock().unwrap();
             self.cancel_pending_probes(&mut g);
@@ -596,11 +637,18 @@ impl DualPathRaceController {
                 g.last_wave_sent_ns = 0;
                 g.waves_sent = 0;
             }
-            let replied = g.physical_replies.iter_mut().any(|rx| rx.try_recv().is_ok());
-            if replied || g.waves_sent > 0 || g.round_trip.sampled_ns == 0
-                || now_ns.saturating_sub(g.round_trip.sampled_ns) >= DUAL_RACE_MONITOR_TICK.as_nanos() as u64
+            let replied = g
+                .physical_replies
+                .iter_mut()
+                .any(|rx| rx.try_recv().is_ok());
+            if replied
+                || g.waves_sent > 0
+                || g.round_trip.sampled_ns == 0
+                || now_ns.saturating_sub(g.round_trip.sampled_ns)
+                    >= DUAL_RACE_MONITOR_TICK.as_nanos() as u64
             {
-                g.round_trip.observe(now_ns, self.connection.stats().frame_rx.acks, replied);
+                g.round_trip
+                    .observe(now_ns, self.connection.stats().frame_rx.acks, replied);
             }
             let last_phys_ns = self.hybrid_socket.last_physical_rx_ns();
             let rx_silence_ms = now_ns.saturating_sub(last_phys_ns) / 1_000_000;
@@ -613,7 +661,8 @@ impl DualPathRaceController {
             }
             if silent_ms < timing.first_ms {
                 if now_ns.saturating_sub(g.hint_refreshed_ns) > BREAKOUT_STABLE_RESET_NS {
-                    crate::nat_rendezvous::GLOBAL_BREAKOUT_COORDINATOR.route_cache
+                    crate::nat_rendezvous::GLOBAL_BREAKOUT_COORDINATOR
+                        .route_cache
                         .touch_active_route(&self.pinned_server_ed25519, active_phys);
                     g.hint_refreshed_ns = now_ns;
                 }
@@ -643,10 +692,12 @@ impl DualPathRaceController {
                 self.fire_simultaneous_dual_probes(&mut g, active_phys, peer_id, now_ns);
                 return;
             }
-            let wave2_settled =
-                g.waves_sent >= 2 && now_ns.saturating_sub(g.last_wave_sent_ns) >= timing.spacing_ms * 1_000_000;
-            let tunnel_proven_alive = self.hybrid_socket.last_tunnel_probe_reply_ns() >= g.race_started_ns;
-            if !tunnel_proven_alive && wave2_settled
+            let wave2_settled = g.waves_sent >= 2
+                && now_ns.saturating_sub(g.last_wave_sent_ns) >= timing.spacing_ms * 1_000_000;
+            let tunnel_proven_alive =
+                self.hybrid_socket.last_tunnel_probe_reply_ns() >= g.race_started_ns;
+            if !tunnel_proven_alive
+                && wave2_settled
                 && now_ns.saturating_sub(g.race_started_ns) >= timing.hard_ms * 1_000_000
             {
                 // A silent primary and an unresponsive backup are not a
@@ -656,7 +707,9 @@ impl DualPathRaceController {
                 g.race_started_ns = 0;
                 return;
             }
-            if !wave2_settled || silent_ms < timing.cutover_ms || !tunnel_proven_alive
+            if !wave2_settled
+                || silent_ms < timing.cutover_ms
+                || !tunnel_proven_alive
                 || self.breakout_in_flight.load(Ordering::Acquire)
                 || self.hybrid_socket.active_client_physical_peer() != Some(active_phys)
             {
@@ -679,7 +732,8 @@ impl DualPathRaceController {
             let _transition = self.hybrid_socket.route_change.lock().unwrap();
             if self.handover_gen.load(Ordering::Acquire) == observed_generation
                 && self.hybrid_socket.active_client_physical_peer() == Some(active_phys)
-                && self.hybrid_socket.last_physical_rx_ns() <= now_ns {
+                && self.hybrid_socket.last_physical_rx_ns() <= now_ns
+            {
                 self.execute_atomic_tunnel_cutover(peer_id);
             }
         } else if self.inner.lock().unwrap().waves_sent > 0 {
@@ -706,7 +760,10 @@ impl DualPathRaceController {
         let target = if logical_is_tunnel {
             None
         } else if self.hybrid_socket.tunnel_endpoint().is_some() {
-            Some(encode_stateless_tunnel_ula(peer_id, self.hybrid_socket.current_tunnel_epoch()))
+            Some(encode_stateless_tunnel_ula(
+                peer_id,
+                self.hybrid_socket.current_tunnel_epoch(),
+            ))
         } else {
             return;
         };
@@ -719,7 +776,8 @@ impl DualPathRaceController {
             // Observers that see the new route must see its matching count
             // even if telemetry or the follow-up probe train is delayed.
             let mut state = self.inner.lock().unwrap();
-            self.hybrid_socket.set_peer_route_override(self.logical_server_addr, target);
+            self.hybrid_socket
+                .set_peer_route_override(self.logical_server_addr, target);
             state.cutovers_executed = state.cutovers_executed.saturating_add(1);
         }
         self.rx_wakeup_notify.notify_one();

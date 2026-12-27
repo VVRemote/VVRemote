@@ -45,10 +45,12 @@ namespace display_helper::v2 {
 
   private:
     std::optional<ActiveTopology> topology_ready(
-      const ActiveTopology &requested_topology);
+      const ActiveTopology &requested_topology
+    );
     std::optional<ActiveTopology> wait_until_ready(
       const ActiveTopology &requested_topology,
-      const CancellationToken &token);
+      const CancellationToken &token
+    );
     bool recover_and_settle(const CancellationToken &token);
     bool wait_with_cancel(std::chrono::milliseconds duration, const CancellationToken &token);
 
@@ -163,13 +165,15 @@ namespace display_helper::v2 {
     ApplyOperation(
       IDisplaySettings &display,
       IClock &clock,
-      MutationBoundary mutation_boundary = {});
+      MutationBoundary mutation_boundary = {}
+    );
 
     ApplyOutcome run(
       const ApplyRequest &request,
       const CancellationToken &token,
       bool durable_recovery_already_armed = false,
-      bool durable_recovery_already_attempted = false);
+      bool durable_recovery_already_attempted = false
+    );
     /// Arms the same durable recovery boundary used by topology/settings
     /// work. AsyncDispatcher uses this before a virtual-display reset, which
     /// can change the desktop before ApplyOperation::run begins.
@@ -194,7 +198,8 @@ namespace display_helper::v2 {
       const ApplyRequest &request,
       const std::optional<ActiveTopology> &expected_topology,
       const std::optional<ResolvedConfigurationTarget> &resolved_target,
-      const CancellationToken &token);
+      const CancellationToken &token
+    );
 
   private:
     IDisplaySettings &display_;
@@ -215,7 +220,8 @@ namespace display_helper::v2 {
       ISnapshotStorage &storage,
       GoldenHealth &golden_health,
       RestoreState &state,
-      IClock &clock);
+      IClock &clock
+    );
 
     RecoveryOutcome run(const CancellationToken &token);
 

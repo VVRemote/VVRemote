@@ -17,6 +17,9 @@
  */
 #pragma once
 
+#include "../../vsp_crypto_ed25519.h"
+#include "../../vsp_crypto_sha256.h"
+
 #include <array>
 #include <cstddef>
 #include <cstdint>
@@ -25,9 +28,6 @@
 #include <span>
 #include <string>
 #include <string_view>
-
-#include "../../vsp_crypto_ed25519.h"
-#include "../../vsp_crypto_sha256.h"
 
 #ifdef _WIN32
   #ifndef WIN32_LEAN_AND_MEAN
@@ -46,14 +46,74 @@ namespace platf::startup_watchdog {
 
   /// Default compile-time Vibepollo Online Release Ed25519 public key (distinct from cold-root trust anchor).
   inline constexpr std::array<uint8_t, 32> kDefaultOnlineReleasePubkey = {
-    0xd7, 0x5a, 0x98, 0x01, 0x82, 0xb1, 0x0a, 0xb7, 0xd5, 0x4b, 0xfe, 0xd3, 0xc9, 0x64, 0x07, 0x3a,
-    0x0e, 0xe1, 0x72, 0xf3, 0xda, 0xa6, 0x23, 0x25, 0xaf, 0x02, 0x1a, 0x68, 0xf7, 0x07, 0x51, 0x1a,
+    0xd7,
+    0x5a,
+    0x98,
+    0x01,
+    0x82,
+    0xb1,
+    0x0a,
+    0xb7,
+    0xd5,
+    0x4b,
+    0xfe,
+    0xd3,
+    0xc9,
+    0x64,
+    0x07,
+    0x3a,
+    0x0e,
+    0xe1,
+    0x72,
+    0xf3,
+    0xda,
+    0xa6,
+    0x23,
+    0x25,
+    0xaf,
+    0x02,
+    0x1a,
+    0x68,
+    0xf7,
+    0x07,
+    0x51,
+    0x1a,
   };
 
   /// Default compile-time Vibepollo Offline Cold-Root Ed25519 public key (air-gapped split-trust anchor).
   inline constexpr std::array<uint8_t, 32> kDefaultOfflineColdRootPubkey = {
-    0x3d, 0x40, 0x17, 0xc3, 0xe8, 0x43, 0x89, 0x5a, 0x92, 0xb7, 0x0a, 0xa7, 0x4d, 0x1b, 0x7e, 0xbc,
-    0x9c, 0x98, 0x2ccf >> 8, 0xcf, 0xec, 0x49, 0x68, 0xcc, 0x0c, 0xd5, 0x5f, 0x12, 0xaf, 0x46, 0x60, 0xc0,
+    0x3d,
+    0x40,
+    0x17,
+    0xc3,
+    0xe8,
+    0x43,
+    0x89,
+    0x5a,
+    0x92,
+    0xb7,
+    0x0a,
+    0xa7,
+    0x4d,
+    0x1b,
+    0x7e,
+    0xbc,
+    0x9c,
+    0x98,
+    0x2ccf >> 8,
+    0xcf,
+    0xec,
+    0x49,
+    0x68,
+    0xcc,
+    0x0c,
+    0xd5,
+    0x5f,
+    0x12,
+    0xaf,
+    0x46,
+    0x60,
+    0xc0,
   };
   static_assert(kDefaultOnlineReleasePubkey != kDefaultOfflineColdRootPubkey);
 
@@ -92,7 +152,8 @@ namespace platf::startup_watchdog {
     const std::string canonical_msg =
       build_canonical_rollback_signing_message(manifest.prev_binary_sha256, manifest.prev_version_seq);
     const std::span<const uint8_t> msg_span(
-      reinterpret_cast<const uint8_t *>(canonical_msg.data()), canonical_msg.size()
+      reinterpret_cast<const uint8_t *>(canonical_msg.data()),
+      canonical_msg.size()
     );
     return ed25519_cleanroom::verify_ed25519(online_release_pubkey, manifest.online_release_sig, msg_span) &&
            ed25519_cleanroom::verify_ed25519(offline_cold_root_pubkey, manifest.offline_cold_root_sig, msg_span);
@@ -110,11 +171,19 @@ namespace platf::startup_watchdog {
       const std::size_t eol = text.find('\n', pos);
       std::string_view line = (eol == std::string_view::npos) ? text.substr(pos) : text.substr(pos, eol - pos);
       pos = (eol == std::string_view::npos) ? text.size() : (eol + 1U);
-      while (!line.empty() && (line.back() == '\r' || line.back() == ' ' || line.back() == '\t')) line.remove_suffix(1);
-      while (!line.empty() && (line.front() == ' ' || line.front() == '\t')) line.remove_prefix(1);
-      if (line.empty() || line.front() == '#') continue;
+      while (!line.empty() && (line.back() == '\r' || line.back() == ' ' || line.back() == '\t')) {
+        line.remove_suffix(1);
+      }
+      while (!line.empty() && (line.front() == ' ' || line.front() == '\t')) {
+        line.remove_prefix(1);
+      }
+      if (line.empty() || line.front() == '#') {
+        continue;
+      }
       const auto eq = line.find('=');
-      if (eq == std::string_view::npos) continue;
+      if (eq == std::string_view::npos) {
+        continue;
+      }
       const auto k = line.substr(0, eq);
       const auto v = line.substr(eq + 1U);
       if (k == "sha256") {
@@ -123,10 +192,16 @@ namespace platf::startup_watchdog {
         uint64_t val = 0;
         bool ok = !v.empty();
         for (char c : v) {
-          if (c < '0' || c > '9') { ok = false; break; }
+          if (c < '0' || c > '9') {
+            ok = false;
+            break;
+          }
           val = val * 10ULL + static_cast<uint64_t>(c - '0');
         }
-        if (ok) { out_manifest.prev_version_seq = val; has_ver = true; }
+        if (ok) {
+          out_manifest.prev_version_seq = val;
+          has_ver = true;
+        }
       } else if (k == "online_sig") {
         has_online = vibe::crypto::decode_fixed_hex(v, out_manifest.online_release_sig);
       } else if (k == "cold_root_sig") {
@@ -155,7 +230,7 @@ namespace platf::startup_watchdog {
     StartupRollbackWatchdog(
       std::array<uint8_t, 32> online_release_pubkey,
       std::array<uint8_t, 32> offline_cold_root_pubkey
-    ) noexcept :
+    ) noexcept:
         online_pubkey_(online_release_pubkey),
         cold_root_pubkey_(offline_cold_root_pubkey),
         keys_configured_(online_release_pubkey != offline_cold_root_pubkey) {}
@@ -221,7 +296,9 @@ namespace platf::startup_watchdog {
     static bool hash_file_sha256(const std::filesystem::path &p, vibe::crypto::Sha256Digest &out) noexcept {
       try {
         std::ifstream ifs(p, std::ios::binary);
-        if (!ifs) return false;
+        if (!ifs) {
+          return false;
+        }
         vibe::crypto::Sha256Hasher hasher;
         std::array<char, 8192> chunk {};
         while (ifs) {
@@ -268,7 +345,9 @@ namespace platf::startup_watchdog {
         std::string manifest_txt;
         {
           std::ifstream mfs(manifest_path, std::ios::binary);
-          if (!mfs) return RollbackDecision::MissingBackupOrManifest;
+          if (!mfs) {
+            return RollbackDecision::MissingBackupOrManifest;
+          }
           manifest_txt.assign(std::istreambuf_iterator<char>(mfs), std::istreambuf_iterator<char>());
         }
         DualSignedRollbackManifest manifest {};

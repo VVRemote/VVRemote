@@ -1,16 +1,6 @@
 import { tr, useI18n } from '@/i18n';
 import { useEffect, useMemo, useState } from 'react';
-import {
-  Box,
-  Code2,
-  Film,
-  Gamepad2,
-  Monitor,
-  Play,
-  Plus,
-  Search,
-  Terminal,
-} from 'lucide-react';
+import { Box, Code2, Film, Gamepad2, Monitor, Play, Plus, Search, Terminal } from 'lucide-react';
 import { Button, Card, Input, ModalDialog } from '@/components/ui/Primitives';
 import { hasTauriInternals, invokeDesktopCommand, type RemoteAppTile } from '@/lib/tauriBridge';
 import { useActiveVisibility } from '@/store/useRuntimeSync';
@@ -25,8 +15,7 @@ function readApps(deviceId: string, pin: string, endpoint: string) {
   const key = JSON.stringify([deviceId, pin, endpoint]);
   const pending = loading.get(key);
   if (pending) return pending;
-  const result = invokeDesktopCommand<AppCatalog>('refresh_device_apps', { deviceId, device_id: deviceId })
-    .finally(() => loading.delete(key));
+  const result = invokeDesktopCommand<AppCatalog>('refresh_device_apps', { deviceId, device_id: deviceId }).finally(() => loading.delete(key));
   loading.set(key, result);
   return result;
 }
@@ -40,10 +29,7 @@ interface RichRemoteAppCard {
   kind: 'desktop' | '3d' | 'video' | 'code' | 'terminal' | 'game';
 }
 
-function getAppMetadataCatalog(): Record<
-  string,
-  { subtitle: string; statusNote: string; kind: RichRemoteAppCard['kind']; activeRunning?: boolean }
-> {
+function getAppMetadataCatalog(): Record<string, { subtitle: string; statusNote: string; kind: RichRemoteAppCard['kind']; activeRunning?: boolean }> {
   return {
     'Blender 4.3': {
       subtitle: tr('applications.blenderDescription'),
@@ -115,17 +101,13 @@ function mapCategoryToKind(category: string): RichRemoteAppCard['kind'] {
   }
 }
 
-function mapTileToCard(
-  tile: RemoteAppTile,
-  _osFamily: string,
-  runningAppId?: number,
-): RichRemoteAppCard {
+function mapTileToCard(tile: RemoteAppTile, _osFamily: string, runningAppId?: number): RichRemoteAppCard {
   const kind = mapCategoryToKind(tile.category);
   const isRunning = runningAppId === tile.app_id;
   if (kind === 'desktop' || tile.app_id === 1) {
     return {
       appId: tile.app_id,
-      title: tile.app_id === 1 ? tr('applications.desktop') : (tile.title || tr('applications.desktop')),
+      title: tile.app_id === 1 ? tr('applications.desktop') : tile.title || tr('applications.desktop'),
       subtitle: tr('applications.desktopImage'),
       statusNote: isRunning ? tr('applications.running') : tr('applications.ready'),
       activeRunning: isRunning,
@@ -163,30 +145,20 @@ function AppKindIcon({ kind }: { kind: RichRemoteAppCard['kind'] }) {
     );
   }
   if (kind === 'terminal' || kind === 'game') {
-    return (
-      <div className="flex h-11 w-11 shrink-0 items-center justify-center rounded-[6px] border border-vd-border bg-vd-high text-vd-fg">
-        {kind === 'terminal' ? <Terminal className="h-5 w-5" /> : <Gamepad2 className="h-5 w-5" />}
-      </div>
-    );
+    return <div className="flex h-11 w-11 shrink-0 items-center justify-center rounded-[6px] border border-vd-border bg-vd-high text-vd-fg">{kind === 'terminal' ? <Terminal className="h-5 w-5" /> : <Gamepad2 className="h-5 w-5" />}</div>;
   }
   return (
     <div className="flex h-11 w-11 shrink-0 items-center justify-center rounded-[6px] border border-vd-primary/35 bg-vd-primary/12 text-vd-primary">
-      {kind === 'code' ? (
-        <Code2 className="h-5 w-5" />
-      ) : kind === 'desktop' ? (
-        <Monitor className="h-5 w-5" />
-      ) : (
-        <Box className="h-5 w-5" />
-      )}
+      {kind === 'code' ? <Code2 className="h-5 w-5" /> : kind === 'desktop' ? <Monitor className="h-5 w-5" /> : <Box className="h-5 w-5" />}
     </div>
   );
 }
 
 export function DeviceAppListView() {
   const { locale } = useI18n();
-  const device = useWorkbenchStore(s => s.fleet.find(d => d.device_id === s.deviceSubView.deviceId));
-  const customAppsByHost = useWorkbenchStore(s => s.customAppsByHost);
-  const runningAppIds = useWorkbenchStore(s => s.runningAppIds);
+  const device = useWorkbenchStore((s) => s.fleet.find((d) => d.device_id === s.deviceSubView.deviceId));
+  const customAppsByHost = useWorkbenchStore((s) => s.customAppsByHost);
+  const runningAppIds = useWorkbenchStore((s) => s.runningAppIds);
   const { connectToRemoteDevice, addCustomRemoteApp, syncDeviceCatalog } = useWorkbenchStore.getState();
   const uiActive = useActiveVisibility();
   const deviceId = device?.device_id;
@@ -201,11 +173,13 @@ export function DeviceAppListView() {
       try {
         const result = await readApps(deviceId, pin, device.endpoint);
         if (!disposed) {
-          setCatalog(previous => retainSnapshot(previous, { ...result, pin }));
+          setCatalog((previous) => retainSnapshot(previous, { ...result, pin }));
           syncDeviceCatalog(deviceId, pin, result.apps, result.running_app_id);
           setSyncFailed(false);
         }
-      } catch { if (!disposed) setSyncFailed(true); }
+      } catch {
+        if (!disposed) setSyncFailed(true);
+      }
       if (!disposed) timer = window.setTimeout(refresh, 5000);
     };
     timer = window.setTimeout(refresh, 150);
@@ -225,12 +199,7 @@ export function DeviceAppListView() {
     const current = catalog?.pin === device.ed25519_pubkey_hex ? catalog : undefined;
     const baseTiles: RemoteAppTile[] = current?.apps ?? device.apps ?? [];
     const hasDesktop = baseTiles.some((t) => t.app_id === 1 || t.category === 'desktop');
-    const normalizedTiles = hasDesktop
-      ? baseTiles
-      : [
-          { app_id: 1, title: tr('applications.desktop'), category: 'desktop', supports_hdr10: device.hdr10_capable },
-          ...baseTiles,
-        ];
+    const normalizedTiles = hasDesktop ? baseTiles : [{ app_id: 1, title: tr('applications.desktop'), category: 'desktop', supports_hdr10: device.hdr10_capable }, ...baseTiles];
     const hostCustom: RichRemoteAppCard[] = (customAppsByHost[device.device_id] ?? []).map((entry) => ({
       appId: entry.appId,
       title: entry.title,
@@ -239,82 +208,53 @@ export function DeviceAppListView() {
       kind: 'code',
     }));
     const runningId = current?.running_app_id ?? runningAppIds[device.device_id];
-    const merged: RichRemoteAppCard[] = [
-      ...normalizedTiles.map((t) => mapTileToCard(t, device.os_family, runningId)),
-      ...hostCustom.filter(item => !baseTiles.some(t => t.app_id === item.appId)),
-    ];
+    const merged: RichRemoteAppCard[] = [...normalizedTiles.map((t) => mapTileToCard(t, device.os_family, runningId)), ...hostCustom.filter((item) => !baseTiles.some((t) => t.app_id === item.appId))];
     const q = query.trim().toLowerCase();
     if (!q) return merged;
-    return merged.filter(
-      (a) => a.title.toLowerCase().includes(q) || a.subtitle.toLowerCase().includes(q),
-    );
+    return merged.filter((a) => a.title.toLowerCase().includes(q) || a.subtitle.toLowerCase().includes(q));
   }, [device, query, customAppsByHost, runningAppIds, catalog, locale]);
 
   if (!device) return null;
 
-  const cmdPlaceholder =
-    device.os_family === 'macos'
-      ? tr('applications.macPath')
-      : device.os_family === 'linux'
-        ? tr('applications.linuxPath')
-        : tr('applications.windowsPath');
+  const cmdPlaceholder = device.os_family === 'macos' ? tr('applications.macPath') : device.os_family === 'linux' ? tr('applications.linuxPath') : tr('applications.windowsPath');
 
   return (
     <div className="flex flex-col gap-5">
       <div className="flex flex-wrap items-center justify-between gap-3">
-        {syncFailed && <span role="status" className="text-xs text-vd-muted">{tr('applications.syncRetry')}</span>}
+        {syncFailed && (
+          <span role="status" className="text-xs text-vd-muted">
+            {tr('applications.syncRetry')}
+          </span>
+        )}
         <label className="relative flex-1 min-w-[220px] max-w-md">
           <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-vd-muted" />
-          <Input
-            value={query}
-            onChange={(e) => setQuery(e.target.value)}
-            placeholder={tr('applications.search')}
-            aria-label={tr('applications.search')}
-            className="pl-9"
-          />
+          <Input value={query} onChange={(e) => setQuery(e.target.value)} placeholder={tr('applications.search')} aria-label={tr('applications.search')} className="pl-9" />
         </label>
         <Button variant="secondary" size="md" onClick={() => setCustomModalOpen(true)}>
-          <Plus className="h-4 w-4" />{tr('applications.addCustom')}</Button>
+          <Plus className="h-4 w-4" />
+          {tr('applications.addCustom')}
+        </Button>
       </div>
 
-      <section
-        aria-label={tr('applications.available')}
-        className="grid grid-cols-1 gap-4 md:grid-cols-2 xl:grid-cols-3 items-stretch"
-      >
+      <section aria-label={tr('applications.available')} className="grid grid-cols-1 gap-4 md:grid-cols-2 xl:grid-cols-3 items-stretch">
         {allApps.map((app) => (
           <Card
             key={`${app.appId}-${app.title}`}
-            className={
-              app.kind === 'desktop'
-                ? 'border-vd-primary/45 p-4 flex flex-col justify-between gap-4 hover:border-vd-primary transition-colors'
-                : 'p-4 flex flex-col justify-between gap-4 hover:border-vd-outline transition-colors'
-            }
+            className={app.kind === 'desktop' ? 'border-vd-primary/45 p-4 flex flex-col justify-between gap-4 hover:border-vd-primary transition-colors' : 'p-4 flex flex-col justify-between gap-4 hover:border-vd-outline transition-colors'}
           >
             <div className="flex items-start justify-between gap-3">
               <div className="flex items-center gap-3 min-w-0">
                 <AppKindIcon kind={app.kind} />
                 <div className="min-w-0">
-                  <h2 className="truncate font-display text-sm font-semibold text-vd-fg">
-                    {app.title}
-                  </h2>
+                  <h2 className="truncate font-display text-sm font-semibold text-vd-fg">{app.title}</h2>
                   <p className="truncate text-xs text-vd-muted">{app.subtitle}</p>
                 </div>
               </div>
-              {app.kind === 'desktop' && (
-                <span className="shrink-0 text-xs font-medium text-vd-primary">{tr('applications.mainDisplay')}</span>
-              )}
+              {app.kind === 'desktop' && <span className="shrink-0 text-xs font-medium text-vd-primary">{tr('applications.mainDisplay')}</span>}
             </div>
 
             <div className="flex items-center justify-between gap-2 border-t border-vd-border pt-3">
-              <span
-                className={
-                  app.activeRunning
-                    ? 'font-mono text-xs text-vd-secondary tabular-nums'
-                    : 'font-mono text-xs text-vd-muted tabular-nums'
-                }
-              >
-                {app.statusNote}
-              </span>
+              <span className={app.activeRunning ? 'font-mono text-xs text-vd-secondary tabular-nums' : 'font-mono text-xs text-vd-muted tabular-nums'}>{app.statusNote}</span>
               <Button
                 variant={app.kind === 'desktop' ? 'primary' : 'secondary'}
                 aria-label={app.kind === 'desktop' ? undefined : tr('applications.launchNamed', app.title)}
@@ -335,43 +275,32 @@ export function DeviceAppListView() {
         onClose={() => setCustomModalOpen(false)}
         footer={
           <>
-            <Button variant="outline" size="sm" onClick={() => setCustomModalOpen(false)}>{tr('stream.cancel')}</Button>
+            <Button variant="outline" size="sm" onClick={() => setCustomModalOpen(false)}>
+              {tr('stream.cancel')}
+            </Button>
             <Button
               variant="primary"
               size="sm"
               disabled={!customName.trim()}
               onClick={() => {
-                void addCustomRemoteApp(
-                  device.device_id,
-                  device.endpoint,
-                  customName.trim(),
-                  customDesc.trim(),
-                );
+                void addCustomRemoteApp(device.device_id, device.endpoint, customName.trim(), customDesc.trim());
                 setCustomName('');
                 setCustomDesc('');
                 setCustomModalOpen(false);
               }}
-            >{tr('applications.add')}</Button>
+            >
+              {tr('applications.add')}
+            </Button>
           </>
         }
       >
         <label className="flex flex-col gap-1">
           <span className="text-xs text-vd-muted">{tr('applications.name')}</span>
-          <Input
-            value={customName}
-            required
-            onChange={(e) => setCustomName(e.target.value)}
-            placeholder={tr('applications.example')}
-          />
+          <Input value={customName} required onChange={(e) => setCustomName(e.target.value)} placeholder={tr('applications.example')} />
         </label>
         <label className="flex flex-col gap-1">
           <span className="text-xs text-vd-muted">{tr('applications.path')}</span>
-          <Input
-            value={customDesc}
-            onChange={(e) => setCustomDesc(e.target.value)}
-            placeholder={cmdPlaceholder}
-            className="font-mono text-xs"
-          />
+          <Input value={customDesc} onChange={(e) => setCustomDesc(e.target.value)} placeholder={cmdPlaceholder} className="font-mono text-xs" />
         </label>
       </ModalDialog>
     </div>

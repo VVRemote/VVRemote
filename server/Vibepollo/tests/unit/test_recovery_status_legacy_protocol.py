@@ -4,6 +4,7 @@ This harness extracts production enums, JSON parsers, IPC branches, and the
 v2 result callback. It uses deterministic pipe/queue/thread collaborators at
 the OS boundary, while running the production statements unchanged.
 """
+
 import argparse
 import os
 import pathlib
@@ -50,7 +51,7 @@ def function(source, signature):
     while depth:
         depth += (source[end] == "{") - (source[end] == "}")
         end += 1
-    return source[match.start():end]
+    return source[match.start() : end]
 
 
 def declaration(source, marker):
@@ -75,10 +76,13 @@ v2_append = function(v2, "void append_u64_le(")
 v2_json_parser = function(v2, "void parse_revert_payload(")
 v2_status_case = block_after(v2, "case MsgType::RecoveryStatus:")
 legacy_status_branch = block_after(legacy, "if (type == MsgType::RecoveryStatus)")
-v2_result_callback = block_after(v2, "[&response_pipe](std::uint64_t ticket, display_helper::v2::RecoveryStatus status,")
+v2_result_callback = block_after(
+    v2, "[&response_pipe](std::uint64_t ticket, display_helper::v2::RecoveryStatus status,"
+)
 
 
-program = r'''
+program = (
+    r"""
 #include <algorithm>
 #include <atomic>
 #include <cassert>
@@ -108,7 +112,19 @@ namespace platf::dxgi {
 
 namespace legacy {
   using std::uint8_t;
-''' + legacy_enum + ";\n" + legacy_read + "\n" + legacy_append + "\n" + legacy_send + "\n" + legacy_json_type + ";\n" + legacy_json_parser + r'''
+"""
+    + legacy_enum
+    + ";\n"
+    + legacy_read
+    + "\n"
+    + legacy_append
+    + "\n"
+    + legacy_send
+    + "\n"
+    + legacy_json_type
+    + ";\n"
+    + legacy_json_parser
+    + r"""
   using display_helper::recovery_status::status;
   struct Joiner {
     bool can_join = true;
@@ -132,12 +148,20 @@ namespace legacy {
   };
   void run_status_request(ServiceState &state, platf::dxgi::AsyncNamedPipe &async_pipe,
                           MsgType type, std::span<const std::uint8_t> payload, std::uint64_t worker_epoch) {
-''' + legacy_status_branch + r'''
+"""
+    + legacy_status_branch
+    + r"""
   }
 }
 
 namespace display_helper::v2 {
-''' + v2_enum + ";\n" + v2_read + "\n" + v2_append + r'''
+"""
+    + v2_enum
+    + ";\n"
+    + v2_read
+    + "\n"
+    + v2_append
+    + r"""
   enum class RecoveryStatus : std::uint8_t { Unknown = 0, Active = 1, Failed = 2, Restored = 3 };
   struct RevertCommand {
     bool prefer_golden_if_current_missing = true;
@@ -150,14 +174,18 @@ namespace display_helper::v2 {
     std::uint64_t ticket = 0, generation = 0, connection_epoch = 0;
     bool park = false;
   };
-''' + v2_json_parser + r'''
+"""
+    + v2_json_parser
+    + r"""
   struct Cancellation { std::uint64_t current_generation() const { return 44; } };
   struct Queue { std::vector<RecoveryStatusCommand> commands; void push(RecoveryStatusCommand command) { commands.push_back(command); } };
   void parse_status_request(std::span<const std::uint8_t> payload, std::uint64_t epoch, Queue &queue) {
     const MsgType type = MsgType::RecoveryStatus;
     const Cancellation cancellation;
     switch (type) {
-''' + v2_status_case + r'''
+"""
+    + v2_status_case
+    + r"""
     default: break;
     }
   }
@@ -171,7 +199,9 @@ namespace display_helper::v2 {
   };
   void send_status_result(ResponsePipe &response_pipe, std::uint64_t ticket, RecoveryStatus status,
                           std::uint64_t event_revision, bool parked, std::uint64_t origin_epoch) {
-    auto callback = ''' + v2_result_callback + r''';
+    auto callback = """
+    + v2_result_callback
+    + r""";
     callback(ticket, status, event_revision, parked, origin_epoch);
   }
 }
@@ -279,7 +309,8 @@ int main() {
   test_legacy_status_branch_queries_joins_and_serializes();
   test_v2_result_callback_serializes_status_and_parked_bit();
 }
-'''
+"""
+)
 
 with tempfile.TemporaryDirectory(prefix="recovery-status-protocol-") as temporary:
     source = pathlib.Path(temporary) / "recovery_status_protocol.cpp"

@@ -29,19 +29,21 @@ type Report = {
 };
 function query(controller = false, full = false, session?: string, enabled?: boolean) {
   return invokeDesktopCommand<Report>('stream_network_report', {
-    controller, full, session: session ?? null, enabled: enabled ?? null,
+    controller,
+    full,
+    session: session ?? null,
+    enabled: enabled ?? null,
   });
 }
 const readHost = sharedRefresh(() => query());
 const readController = sharedRefresh(() => query(true));
 
-const fmt = (v?: number | null, divisor = 1) => v == null ? '—' :
-  divisor === 1 ? String(v) : (v / divisor).toFixed(2);
-const hops = (v?: number | null, delta?: number | null) =>
-  fmt(v) + (v == null || !delta ? '' : ' (' + (delta > 0 ? '+' : '') + delta + ')');
+const fmt = (v?: number | null, divisor = 1) => (v == null ? '—' : divisor === 1 ? String(v) : (v / divisor).toFixed(2));
+const hops = (v?: number | null, delta?: number | null) => fmt(v) + (v == null || !delta ? '' : ' (' + (delta > 0 ? '+' : '') + delta + ')');
 
 export function TraceMetrics({ pair }: { pair: Pair }) {
-  const h = pair.host, c = pair.controller;
+  const h = pair.host;
+  const c = pair.controller;
   const rows = [
     [tr('trace.speed'), fmt(h.tx_kbps, 1000) + ' / ' + fmt(c?.rx_kbps, 1000)],
     [tr('trace.peak'), fmt(h.peak_tx_10ms_kbps, 1000) + ' / ' + fmt(h.peak_tx_100ms_kbps, 1000)],
@@ -56,7 +58,7 @@ export function TraceMetrics({ pair }: { pair: Pair }) {
     [tr('trace.hops'), hops(pair.down_hops, pair.down_change) + ' / ' + hops(pair.up_hops, pair.up_change)],
     [tr('trace.overlay'), fmt(h.overlay_cost) + ' / ' + fmt(c?.overlay_cost)],
     [tr('trace.hold'), fmt(c?.frames_held) + ' / ' + fmt(c?.reorder_timeouts)],
-    [tr('trace.tail'), [fmt(c?.p50_us,1000),fmt(c?.p95_us,1000),fmt(c?.p99_us,1000)].join(' / ')],
+    [tr('trace.tail'), [fmt(c?.p50_us, 1000), fmt(c?.p95_us, 1000), fmt(c?.p99_us, 1000)].join(' / ')],
   ];
   return (
     <div className="space-y-3">
@@ -92,7 +94,7 @@ export function NetworkReportCard() {
       const ticket = generation.current;
       try {
         const r = await readHost();
-        if (!disposed && ticket === generation.current) setReport(previous => retainSnapshot(previous, r));
+        if (!disposed && ticket === generation.current) setReport((previous) => retainSnapshot(previous, r));
       } catch {
         if (!disposed && ticket === generation.current) setReport({});
       }
@@ -100,9 +102,16 @@ export function NetworkReportCard() {
     };
     timer = setTimeout(() => {
       void refresh();
-      void readController().then(r => { if (!disposed) setSaved(Boolean(r.count)); }).catch(() => {});
+      void readController()
+        .then((r) => {
+          if (!disposed) setSaved(Boolean(r.count));
+        })
+        .catch(() => {});
     }, 150);
-    return () => { disposed = true; clearTimeout(timer); };
+    return () => {
+      disposed = true;
+      clearTimeout(timer);
+    };
   }, [live, uiActive]);
 
   async function toggle() {
@@ -134,13 +143,14 @@ export function NetworkReportCard() {
       } catch {
         setManual(text);
       }
-    } catch { setFeedback({ id: 'trace.error' }); }
+    } catch {
+      setFeedback({ id: 'trace.error' });
+    }
   }
 
   const canArm = report.session === '0000000000000000';
   const on = report.active || report.armed;
-  const state = report.armed ? 'trace.armed' : report.active ? 'trace.active' :
-    report.available ? 'trace.details' : canArm ? 'trace.armHint' : 'trace.offline';
+  const state = report.armed ? 'trace.armed' : report.active ? 'trace.active' : report.available ? 'trace.details' : canArm ? 'trace.armHint' : 'trace.offline';
   return (
     <Card className="space-y-4 p-4">
       <div className="flex flex-wrap items-center justify-between gap-3">
@@ -149,28 +159,31 @@ export function NetworkReportCard() {
             <Activity aria-hidden className="size-4 text-vd-primary" />
             {tr('trace.title')}
           </h2>
-          <p role="status" className="mt-1 text-xs text-vd-muted">{tr(state)}</p>
+          <p role="status" className="mt-1 text-xs text-vd-muted">
+            {tr(state)}
+          </p>
         </div>
         <div className="flex flex-wrap gap-2">
-          {saved && <Button size="sm" variant="outline" onClick={() => void copy(true)}>
-            <Copy className="size-3.5" />{tr('trace.controllerCopy')}
-          </Button>}
-          {!!report.count && <Button size="sm" variant="outline" onClick={() => void copy(false)}>
-            <Copy className="size-3.5" />{tr('trace.hostCopy')}
-          </Button>}
-          <Button size="sm" variant={on ? 'secondary' : 'primary'} disabled={pending || !(canArm || report.available)}
-            onClick={() => void toggle()}>
+          {saved && (
+            <Button size="sm" variant="outline" onClick={() => void copy(true)}>
+              <Copy className="size-3.5" />
+              {tr('trace.controllerCopy')}
+            </Button>
+          )}
+          {!!report.count && (
+            <Button size="sm" variant="outline" onClick={() => void copy(false)}>
+              <Copy className="size-3.5" />
+              {tr('trace.hostCopy')}
+            </Button>
+          )}
+          <Button size="sm" variant={on ? 'secondary' : 'primary'} disabled={pending || !(canArm || report.available)} onClick={() => void toggle()}>
             {tr(on ? 'trace.stop' : canArm ? 'trace.arm' : 'trace.start')}
           </Button>
         </div>
       </div>
       {report.latest && <TraceMetrics pair={report.latest} />}
-      <LiveNotice isError={!!feedback && 'id' in feedback && feedback.id === 'trace.error'}>
-        {renderUiText(feedback)}
-      </LiveNotice>
-      {manual && <textarea readOnly value={manual} onFocus={e => e.currentTarget.select()}
-        className="h-32 w-full rounded border border-vd-outline bg-vd-container p-2 font-mono text-xs text-vd-fg"
-        aria-label={tr('trace.title')} />}
+      <LiveNotice isError={!!feedback && 'id' in feedback && feedback.id === 'trace.error'}>{renderUiText(feedback)}</LiveNotice>
+      {manual && <textarea readOnly value={manual} onFocus={(e) => e.currentTarget.select()} className="h-32 w-full rounded border border-vd-outline bg-vd-container p-2 font-mono text-xs text-vd-fg" aria-label={tr('trace.title')} />}
     </Card>
   );
 }

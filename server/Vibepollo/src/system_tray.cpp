@@ -9,9 +9,9 @@
     #define WIN32_LEAN_AND_MEAN
     #include "platform/windows/utils.h"
 
-    #include <Windows.h>
     #include <accctrl.h>
     #include <aclapi.h>
+    #include <Windows.h>
     #define TRAY_ICON WEB_DIR "images/apollo.ico"
     #define TRAY_ICON_PLAYING WEB_DIR "images/apollo-playing.ico"
     #define TRAY_ICON_PAUSING WEB_DIR "images/apollo-pausing.ico"
@@ -65,16 +65,16 @@ using namespace std::literals;
 // system_tray namespace
 namespace system_tray {
   static std::atomic<bool> tray_initialized = false;
-#ifdef _WIN32
+  #ifdef _WIN32
   static std::mutex tray_action_mutex;
   static std::condition_variable tray_action_cv;
   static std::queue<std::function<void()>> tray_actions;
   static detail::worker_t tray_worker;
-#else
+  #else
   static std::atomic<bool> tray_thread_running = false;
   static std::atomic<bool> tray_thread_should_exit = false;
   static std::thread tray_thread;
-#endif
+  #endif
 
   static int init_tray();
 
@@ -166,7 +166,7 @@ namespace system_tray {
     .allIconPaths = {TRAY_ICON, TRAY_ICON_LOCKED, TRAY_ICON_PLAYING, TRAY_ICON_PAUSING},
   };
 
-#ifdef _WIN32
+  #ifdef _WIN32
   static void clear_pending_quit_messages() {
     MSG msg {};
     while (PeekMessageA(&msg, nullptr, WM_QUIT, WM_QUIT, PM_REMOVE)) {}
@@ -185,7 +185,7 @@ namespace system_tray {
       action();
     }
   }
-#endif
+  #endif
 
   template<typename Fn>
   static void run_on_tray_thread(Fn &&fn) {
@@ -193,7 +193,7 @@ namespace system_tray {
       return;
     }
 
-#ifdef _WIN32
+  #ifdef _WIN32
     {
       std::lock_guard lock(tray_action_mutex);
       if (!tray_initialized.load() || tray_worker.stop_requested()) {
@@ -202,9 +202,9 @@ namespace system_tray {
       tray_actions.emplace(std::forward<Fn>(fn));
     }
     tray_action_cv.notify_one();
-#else
+  #else
     fn();
-#endif
+  #endif
   }
 
   static int init_tray() {
@@ -314,26 +314,26 @@ namespace system_tray {
     int attempt = 0;
     int tray_init_result = -1;
     while (tray_init_result < 0 && attempt < 30) {
-#ifdef _WIN32
+  #ifdef _WIN32
       if (tray_worker.stop_requested()) {
         return 1;
       }
-#endif
+  #endif
       tray_init_result = tray_init(&tray);
       if (tray_init_result >= 0) {
         break;
       }
-#ifdef _WIN32
+  #ifdef _WIN32
       clear_pending_quit_messages();
-#endif
+  #endif
       BOOST_LOG(warning) << "Failed to create system tray (attempt "sv << attempt + 1 << ')';
-#ifdef _WIN32
+  #ifdef _WIN32
       if (tray_worker.wait_for_stop(2s)) {
         return 1;
       }
-#else
+  #else
       std::this_thread::sleep_for(2s);
-#endif
+  #endif
       ++attempt;
     }
 
@@ -352,7 +352,7 @@ namespace system_tray {
       return 1;
     }
 
-#ifdef _WIN32
+  #ifdef _WIN32
     while (!tray_worker.stop_requested()) {
       run_pending_tray_actions();
       if (tray_loop(0) < 0) {
@@ -367,13 +367,13 @@ namespace system_tray {
 
     tray_exit();
     clear_pending_quit_messages();
-#else
+  #else
     while (tray_loop(1) == 0) {
       BOOST_LOG(debug) << "System tray loop"sv;
     }
 
     tray_exit();
-#endif
+  #endif
 
     tray_initialized = false;
     return 0;
@@ -390,27 +390,27 @@ namespace system_tray {
 
     BOOST_LOG(info) << "system_tray() is not yet implemented for this platform."sv;
   #else  // Windows, Linux
-#ifdef _WIN32
+    #ifdef _WIN32
     tray_worker.start([]() {
       tray_set_log_callback(&tray_log_bridge);
       system_tray();
     });
-#else
+    #else
     if (tray_thread.joinable()) {
       return;
     }
     tray_set_log_callback(&tray_log_bridge);
     tray_thread = std::thread(system_tray);
-#endif
+    #endif
   #endif
   }
 
   int end_tray() {
     tray_initialized = false;
-#ifdef _WIN32
+  #ifdef _WIN32
     tray_worker.stop();
     tray_action_cv.notify_all();
-#else
+  #else
     if (tray_thread.joinable()) {
       tray_exit();
     }
@@ -426,12 +426,12 @@ namespace system_tray {
         tray_thread.join();
       }
     }
-#endif
-#ifdef _WIN32
+  #endif
+  #ifdef _WIN32
     std::lock_guard lock(tray_action_mutex);
     std::queue<std::function<void()>> empty;
     tray_actions.swap(empty);
-#endif
+  #endif
     return 0;
   }
 
@@ -646,7 +646,7 @@ namespace system_tray {
   }
 
   // Threading functions available on all platforms
-#ifndef _WIN32
+  #ifndef _WIN32
   static void tray_thread_worker() {
     BOOST_LOG(info) << "System tray thread started"sv;
 
@@ -670,10 +670,10 @@ namespace system_tray {
     tray_thread_running = false;
     BOOST_LOG(info) << "System tray thread ended"sv;
   }
-#endif
+  #endif
 
   int init_tray_threaded() {
-#ifdef _WIN32
+  #ifdef _WIN32
     bool started = false;
     try {
       started = tray_worker.start([]() {
@@ -756,9 +756,9 @@ namespace system_tray {
   }
 
   int end_tray_threaded() {
-#ifdef _WIN32
+  #ifdef _WIN32
     return end_tray();
-#else
+  #else
     if (!tray_thread_running) {
       return 0;
     }
@@ -771,7 +771,7 @@ namespace system_tray {
     }
 
     return 0;
-#endif
+  #endif
   }
 
   void tray_notify(const char *title, const char *text, void (*cb)()) {

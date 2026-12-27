@@ -1,20 +1,21 @@
 #!/usr/bin/env python3
 """Compile the production WASAPI sample/drain methods against fake device edges."""
+
 import argparse
 from pathlib import Path
 import subprocess
 import tempfile
 
 parser = argparse.ArgumentParser()
-parser.add_argument('--compiler', default='c++')
+parser.add_argument("--compiler", default="c++")
 args = parser.parse_args()
 root = Path(__file__).resolve().parents[2]
-source = (root / 'src/platform/windows/audio.cpp').read_text()
-sample_start = source.index('    capture_e sample(', source.index('class mic_wasapi_t'))
-sample = source[sample_start:source.index('    int init(', sample_start)]
-fill_start = source.index('    static std::int64_t qpc_time()', sample_start)
-fill = source[fill_start:source.index('  public:\n    handle_t audio_event;', fill_start)]
-code = r'''
+source = (root / "src/platform/windows/audio.cpp").read_text()
+sample_start = source.index("    capture_e sample(", source.index("class mic_wasapi_t"))
+sample = source[sample_start : source.index("    int init(", sample_start)]
+fill_start = source.index("    static std::int64_t qpc_time()", sample_start)
+fill = source[fill_start : source.index("  public:\n    handle_t audio_event;", fill_start)]
+code = r"""
 #include "src/platform/windows/audio_continuous_buffer.h"
 #include <array>
 #include <cstdint>
@@ -163,10 +164,26 @@ int main() {
   CHECK(jittered.capture.releases==8);
   std::cout << "production WASAPI adapter tests passed\n";
 }
-'''.replace('SAMPLE', sample).replace('FILL', fill)
-code = '#include <utility>\n' + code
-with tempfile.TemporaryDirectory(prefix='windows-audio-adapter-') as tmp:
-    path=Path(tmp)
-    (path/'adapter.cpp').write_text(code)
-    subprocess.run([args.compiler,'-std=c++23','-DNDEBUG','-O2','-Wall','-Wextra','-Werror','-I',str(root),str(path/'adapter.cpp'),'-o',str(path/'adapter')],check=True)
-    subprocess.run([str(path/'adapter')],check=True)
+""".replace("SAMPLE", sample).replace("FILL", fill)
+code = "#include <utility>\n" + code
+with tempfile.TemporaryDirectory(prefix="windows-audio-adapter-") as tmp:
+    path = Path(tmp)
+    (path / "adapter.cpp").write_text(code)
+    subprocess.run(
+        [
+            args.compiler,
+            "-std=c++23",
+            "-DNDEBUG",
+            "-O2",
+            "-Wall",
+            "-Wextra",
+            "-Werror",
+            "-I",
+            str(root),
+            str(path / "adapter.cpp"),
+            "-o",
+            str(path / "adapter"),
+        ],
+        check=True,
+    )
+    subprocess.run([str(path / "adapter")], check=True)

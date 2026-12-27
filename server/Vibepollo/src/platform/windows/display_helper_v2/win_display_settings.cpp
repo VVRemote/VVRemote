@@ -1,29 +1,27 @@
-#include "src/platform/windows/display_helper_borrow_native.h"
-#include "src/platform/windows/display_helper_v2/enumeration_status.h"
 #include "src/platform/windows/display_helper_v2/win_display_settings.h"
 
 #include "src/logging.h"
-#include "src/utility.h"
+#include "src/platform/windows/display_helper_borrow_native.h"
+#include "src/platform/windows/display_helper_v2/enumeration_status.h"
 #include "src/platform/windows/display_helper_v2/snapshot_codec.h"
 #include "src/platform/windows/display_helper_v2/topology_policy.h"
 #include "src/platform/windows/display_snapshot_restore.h"
+#include "src/utility.h"
 
-
-#include <thread>
 #include <algorithm>
 #include <boost/algorithm/string/predicate.hpp>
 #include <climits>
 #include <cmath>
 #include <cstdint>
+#include <display_device/windows/persistent_state.h>
+#include <display_device/windows/win_api_recovery.h>
 #include <limits>
 #include <map>
 #include <sstream>
+#include <thread>
 #include <tuple>
 #include <unordered_map>
 #include <vector>
-#include <display_device/windows/persistent_state.h>
-#include <display_device/windows/win_api_recovery.h>
-
 #include <windows.h>
 
 namespace display_helper::v2 {
@@ -65,7 +63,7 @@ namespace display_helper::v2 {
       return utf16_path;
     }
 
-    template <typename MapType>
+    template<typename MapType>
     std::string format_map_keys(const MapType &map) {
       std::ostringstream oss;
       oss << "[";
@@ -105,10 +103,14 @@ namespace display_helper::v2 {
       return oss.str();
     }
   }  // namespace
+
   ApplyStatus WinDisplaySettings::apply(const SingleDisplayConfiguration &config) {
     auto borrow_mutation = display_helper::borrow::native_mutation_scope_t::enter(
-      display_helper::borrow::helper_process().load(std::memory_order_acquire));
-    if (!borrow_mutation) return ApplyStatus::HelperUnavailable;
+      display_helper::borrow::helper_process().load(std::memory_order_acquire)
+    );
+    if (!borrow_mutation) {
+      return ApplyStatus::HelperUnavailable;
+    }
     if (!ensure_initialized()) {
       return ApplyStatus::HelperUnavailable;
     }
@@ -263,10 +265,8 @@ namespace display_helper::v2 {
           return true;
         }
         const auto &peer = query->m_modes.at(*index).sourceMode;
-        return static_cast<std::int64_t>(origin.x) < static_cast<std::int64_t>(peer.position.x) + peer.width &&
-               static_cast<std::int64_t>(origin.x) + source.sourceMode.width > peer.position.x &&
-               static_cast<std::int64_t>(origin.y) < static_cast<std::int64_t>(peer.position.y) + peer.height &&
-               static_cast<std::int64_t>(origin.y) + source.sourceMode.height > peer.position.y;
+        return static_cast<std::int64_t>(origin.x)<static_cast<std::int64_t>(peer.position.x) + peer.width &&static_cast<std::int64_t>(origin.x) + source.sourceMode.width> peer.position.x &&
+               static_cast<std::int64_t>(origin.y)<static_cast<std::int64_t>(peer.position.y) + peer.height &&static_cast<std::int64_t>(origin.y) + source.sourceMode.height> peer.position.y;
       });
     };
     // Windows can promote a peer to (0,0) after losing a virtual primary.
@@ -296,7 +296,7 @@ namespace display_helper::v2 {
     // activation. In either case only the current peer paths plus this target
     // are supplied; no topology reset or saved layout is replayed.
     const auto refresh_millihz = (static_cast<std::uint64_t>(rate.Numerator) * 1000u + rate.Denominator / 2u) /
-                                rate.Denominator;
+                                 rate.Denominator;
     if (resolution->m_width == 0 || resolution->m_height == 0 ||
         resolution->m_width > static_cast<unsigned int>(LONG_MAX) ||
         resolution->m_height > static_cast<unsigned int>(LONG_MAX) || refresh_millihz == 0 ||
@@ -414,13 +414,20 @@ namespace display_helper::v2 {
 
   bool WinDisplaySettings::blank_hdr_states(std::chrono::milliseconds delay, const std::function<bool()> &cancelled) {
     auto borrow_mutation = display_helper::borrow::native_mutation_scope_t::enter(
-      display_helper::borrow::helper_process().load(std::memory_order_acquire));
-    if (!borrow_mutation) return false;
-    if (!ensure_initialized() || cancelled()) return false;
+      display_helper::borrow::helper_process().load(std::memory_order_acquire)
+    );
+    if (!borrow_mutation) {
+      return false;
+    }
+    if (!ensure_initialized() || cancelled()) {
+      return false;
+    }
     std::lock_guard lock(settings_mutex_);
     const auto topology = display_device_->getCurrentTopology();
     std::set<std::string> ids;
-    for (const auto &group : topology) ids.insert(group.begin(), group.end());
+    for (const auto &group : topology) {
+      ids.insert(group.begin(), group.end());
+    }
     const auto states = display_device_->getCurrentHdrStates(ids);
     display_device::HdrStateMap disabled, original;
     for (const auto &[id, state] : states) {
@@ -429,16 +436,24 @@ namespace display_helper::v2 {
         original[id] = display_device::HdrState::Enabled;
       }
     }
-    if (original.empty()) return true;
-    if (cancelled()) return false;
+    if (original.empty()) {
+      return true;
+    }
+    if (cancelled()) {
+      return false;
+    }
     // Even a failing disable can partially mutate the outputs. Restore before
     // leaving this worker, including cancellation and exception paths.
     auto restore = util::fail_guard([&]() noexcept {
-      try { display_device_->setHdrStates(original); } catch (...) {
+      try {
+        display_device_->setHdrStates(original);
+      } catch (...) {
         BOOST_LOG(error) << "Display helper: failed to restore HDR after cancelled blank";
       }
     });
-    if (!display_device_->setHdrStates(disabled)) return false;
+    if (!display_device_->setHdrStates(disabled)) {
+      return false;
+    }
     const auto end = std::chrono::steady_clock::now() + delay;
     while (!cancelled() && std::chrono::steady_clock::now() < end) {
       std::this_thread::sleep_for(std::chrono::milliseconds(25));
@@ -450,8 +465,11 @@ namespace display_helper::v2 {
 
   ApplyStatus WinDisplaySettings::apply_topology(const ActiveTopology &topology) {
     auto borrow_mutation = display_helper::borrow::native_mutation_scope_t::enter(
-      display_helper::borrow::helper_process().load(std::memory_order_acquire));
-    if (!borrow_mutation) return ApplyStatus::HelperUnavailable;
+      display_helper::borrow::helper_process().load(std::memory_order_acquire)
+    );
+    if (!borrow_mutation) {
+      return ApplyStatus::HelperUnavailable;
+    }
     if (!ensure_initialized()) {
       return ApplyStatus::HelperUnavailable;
     }
@@ -482,7 +500,8 @@ namespace display_helper::v2 {
   }
 
   std::optional<EnumeratedDeviceList> WinDisplaySettings::try_enumerate(
-    display_device::DeviceEnumerationDetail detail) {
+    display_device::DeviceEnumerationDetail detail
+  ) {
     if (!ensure_initialized()) {
       return std::nullopt;
     }
@@ -523,7 +542,8 @@ namespace display_helper::v2 {
         }
 
         std::optional<display_device::PathAndModeData> queryDisplayConfig(
-          display_device::QueryType type) const override {
+          display_device::QueryType type
+        ) const override {
           auto result = WinApiLayer::queryDisplayConfig(type);
           query_available = result.has_value();
           query_has_available_paths = false;
@@ -531,10 +551,12 @@ namespace display_helper::v2 {
           path_observations.clear();
           available_paths.clear();
           query_has_available_paths = result && std::any_of(
-            result->m_paths.begin(),
-            result->m_paths.end(),
-            [](const auto &path) { return display_device::win_utils::isAvailable(path); }
-          );
+                                                  result->m_paths.begin(),
+                                                  result->m_paths.end(),
+                                                  [](const auto &path) {
+                                                    return display_device::win_utils::isAvailable(path);
+                                                  }
+                                                );
           if (result) {
             for (const auto &path : result->m_paths) {
               if (display_device::win_utils::isAvailable(path)) {
@@ -603,6 +625,7 @@ namespace display_helper::v2 {
           return value;
         }
       };
+
       auto api = std::make_shared<EnumerationApi>();
       display_device::WinDisplayDevice enumeration_device(api);
       const auto devices = enumeration_device.enumAvailableDevices(detail);
@@ -716,15 +739,21 @@ namespace display_helper::v2 {
 
   bool WinDisplaySettings::apply_snapshot(const Snapshot &snapshot) {
     auto borrow_mutation = display_helper::borrow::native_mutation_scope_t::enter(
-      display_helper::borrow::helper_process().load(std::memory_order_acquire));
-    if (!borrow_mutation) return false;
+      display_helper::borrow::helper_process().load(std::memory_order_acquire)
+    );
+    if (!borrow_mutation) {
+      return false;
+    }
     return apply_snapshot_with_layouts(snapshot, nullptr);
   }
 
   bool WinDisplaySettings::apply_snapshot_settings(const Snapshot &snapshot) {
     auto borrow_mutation = display_helper::borrow::native_mutation_scope_t::enter(
-      display_helper::borrow::helper_process().load(std::memory_order_acquire));
-    if (!borrow_mutation) return false;
+      display_helper::borrow::helper_process().load(std::memory_order_acquire)
+    );
+    if (!borrow_mutation) {
+      return false;
+    }
     if (!ensure_initialized()) {
       BOOST_LOG(error) << "apply_snapshot_settings: display device not initialized";
       return false;
@@ -752,8 +781,11 @@ namespace display_helper::v2 {
 
   bool WinDisplaySettings::apply_snapshot_hdr_states(const Snapshot &snapshot) {
     auto borrow_mutation = display_helper::borrow::native_mutation_scope_t::enter(
-      display_helper::borrow::helper_process().load(std::memory_order_acquire));
-    if (!borrow_mutation) return false;
+      display_helper::borrow::helper_process().load(std::memory_order_acquire)
+    );
+    if (!borrow_mutation) {
+      return false;
+    }
     if (!ensure_initialized()) {
       return false;
     }
@@ -767,8 +799,11 @@ namespace display_helper::v2 {
 
   bool WinDisplaySettings::apply_snapshot_with_layouts(const Snapshot &snapshot, const codec::layout_rotation_map_t *layout_rotations) {
     auto borrow_mutation = display_helper::borrow::native_mutation_scope_t::enter(
-      display_helper::borrow::helper_process().load(std::memory_order_acquire));
-    if (!borrow_mutation) return false;
+      display_helper::borrow::helper_process().load(std::memory_order_acquire)
+    );
+    if (!borrow_mutation) {
+      return false;
+    }
     if (!ensure_initialized()) {
       BOOST_LOG(error) << "apply_snapshot: display device not initialized";
       return false;
@@ -839,12 +874,14 @@ namespace display_helper::v2 {
         .kind = DeviceTargetKind::ExplicitDevice,
         .representative_device_id = config.m_device_id,
         .duplicate_device_ids = {config.m_device_id},
-      });
+      }
+    );
   }
 
   bool WinDisplaySettings::configuration_matches(
     const SingleDisplayConfiguration &config,
-    const ResolvedConfigurationTarget &target) {
+    const ResolvedConfigurationTarget &target
+  ) {
     if (!ensure_initialized()) {
       return false;
     }
@@ -916,8 +953,11 @@ namespace display_helper::v2 {
 
   bool WinDisplaySettings::set_display_origin(const std::string &device_id, const display_device::Point &origin) {
     auto borrow_mutation = display_helper::borrow::native_mutation_scope_t::enter(
-      display_helper::borrow::helper_process().load(std::memory_order_acquire));
-    if (!borrow_mutation) return false;
+      display_helper::borrow::helper_process().load(std::memory_order_acquire)
+    );
+    if (!borrow_mutation) {
+      return false;
+    }
     if (!ensure_initialized()) {
       return false;
     }
@@ -951,8 +991,11 @@ namespace display_helper::v2 {
 
   bool WinDisplaySettings::recover_display_stack() {
     auto borrow_mutation = display_helper::borrow::native_mutation_scope_t::enter(
-      display_helper::borrow::helper_process().load(std::memory_order_acquire));
-    if (!borrow_mutation) return false;
+      display_helper::borrow::helper_process().load(std::memory_order_acquire)
+    );
+    if (!borrow_mutation) {
+      return false;
+    }
     if (!ensure_initialized()) {
       return false;
     }
@@ -966,7 +1009,8 @@ namespace display_helper::v2 {
 
   ApplyPreflightOutcome WinDisplaySettings::preflight_apply(
     const SingleDisplayConfiguration &config,
-    const std::optional<ActiveTopology> &base_topology) {
+    const std::optional<ActiveTopology> &base_topology
+  ) {
     if (!ensure_initialized()) {
       return {.status = ApplyStatus::Retryable};
     }
@@ -986,7 +1030,8 @@ namespace display_helper::v2 {
       auto initial = topology::compute_initial_state(
         std::nullopt,
         topology_before,
-        devices);
+        devices
+      );
       if (!initial) {
         return {.status = ApplyStatus::Retryable};
       }
@@ -994,7 +1039,8 @@ namespace display_helper::v2 {
       auto [new_topology, device_to_configure, additional_devices] = topology::compute_new_topology_and_metadata(
         config.m_device_prep,
         config.m_device_id,
-        *initial);
+        *initial
+      );
       const auto validation_status = display_device_->isTopologyTheSame(topology_before, new_topology) ?
                                        ApplyStatus::Ok :
                                        validate_topology_with_os(new_topology);
@@ -1026,8 +1072,11 @@ namespace display_helper::v2 {
 
   bool WinDisplaySettings::reset_staged_apply_state() {
     auto borrow_mutation = display_helper::borrow::native_mutation_scope_t::enter(
-      display_helper::borrow::helper_process().load(std::memory_order_acquire));
-    if (!borrow_mutation) return false;
+      display_helper::borrow::helper_process().load(std::memory_order_acquire)
+    );
+    if (!borrow_mutation) {
+      return false;
+    }
     if (!ensure_initialized()) {
       return false;
     }
@@ -1041,8 +1090,11 @@ namespace display_helper::v2 {
 
   bool WinDisplaySettings::set_device_refresh_rate(const std::string &device_id, unsigned int num, unsigned int den) {
     auto borrow_mutation = display_helper::borrow::native_mutation_scope_t::enter(
-      display_helper::borrow::helper_process().load(std::memory_order_acquire));
-    if (!borrow_mutation) return false;
+      display_helper::borrow::helper_process().load(std::memory_order_acquire)
+    );
+    if (!borrow_mutation) {
+      return false;
+    }
     if (device_id.empty() || !ensure_initialized()) {
       return false;
     }
@@ -1066,10 +1118,14 @@ namespace display_helper::v2 {
   }
 
   std::set<std::string> WinDisplaySettings::set_device_refresh_rates(
-    const std::vector<std::pair<std::string, std::pair<unsigned int, unsigned int>>> &overrides) {
+    const std::vector<std::pair<std::string, std::pair<unsigned int, unsigned int>>> &overrides
+  ) {
     auto borrow_mutation = display_helper::borrow::native_mutation_scope_t::enter(
-      display_helper::borrow::helper_process().load(std::memory_order_acquire));
-    if (!borrow_mutation) return {};
+      display_helper::borrow::helper_process().load(std::memory_order_acquire)
+    );
+    if (!borrow_mutation) {
+      return {};
+    }
     std::set<std::string> applied;
     if (overrides.empty() || !ensure_initialized()) {
       return applied;
@@ -1141,7 +1197,7 @@ namespace display_helper::v2 {
   }
 
   std::unordered_map<std::string, std::optional<display_device::Resolution>>
-  WinDisplaySettings::get_repositionable_display_resolutions(const std::set<std::string> &device_ids) {
+    WinDisplaySettings::get_repositionable_display_resolutions(const std::set<std::string> &device_ids) {
     std::unordered_map<std::string, std::optional<display_device::Resolution>> result;
     if (device_ids.empty() || !ensure_initialized()) {
       return result;
@@ -1216,7 +1272,8 @@ namespace display_helper::v2 {
         auto win_api = std::make_shared<display_device::WinApiLayer>();
         auto display = std::make_shared<display_device::WinDisplayDevice>(win_api);
         auto persistent_state = std::make_unique<display_device::PersistentState>(
-          std::make_shared<display_device::NoopSettingsPersistence>());
+          std::make_shared<display_device::NoopSettingsPersistence>()
+        );
         auto settings = std::make_unique<display_device::SettingsManager>(
           display,
           std::make_shared<display_device::NoopAudioContext>(),
@@ -1515,8 +1572,11 @@ namespace display_helper::v2 {
 
   bool WinDisplaySettings::apply_layout_rotations(const codec::layout_rotation_map_t &layout_rotations) {
     auto borrow_mutation = display_helper::borrow::native_mutation_scope_t::enter(
-      display_helper::borrow::helper_process().load(std::memory_order_acquire));
-    if (!borrow_mutation) return false;
+      display_helper::borrow::helper_process().load(std::memory_order_acquire)
+    );
+    if (!borrow_mutation) {
+      return false;
+    }
     if (layout_rotations.empty()) {
       return true;
     }
@@ -1577,8 +1637,11 @@ namespace display_helper::v2 {
     for (auto &prep : pending) {
       auto *request = reinterpret_cast<DEVMODEW *>(prep.devmode_buffer.data());
       LONG result = ChangeDisplaySettingsExW(
-        prep.display_name.c_str(), request, nullptr,
-        CDS_UPDATEREGISTRY | CDS_NORESET, nullptr
+        prep.display_name.c_str(),
+        request,
+        nullptr,
+        CDS_UPDATEREGISTRY | CDS_NORESET,
+        nullptr
       );
       if (result != DISP_CHANGE_SUCCESSFUL) {
         BOOST_LOG(warning) << "Layout restore: CDS_NORESET batch failed for display "
@@ -1601,8 +1664,11 @@ namespace display_helper::v2 {
 
   bool WinDisplaySettings::reassert_layout_rotations(const codec::layout_rotation_map_t &layout_rotations) {
     auto borrow_mutation = display_helper::borrow::native_mutation_scope_t::enter(
-      display_helper::borrow::helper_process().load(std::memory_order_acquire));
-    if (!borrow_mutation) return false;
+      display_helper::borrow::helper_process().load(std::memory_order_acquire)
+    );
+    if (!borrow_mutation) {
+      return false;
+    }
     if (layout_rotations.empty()) {
       return true;
     }

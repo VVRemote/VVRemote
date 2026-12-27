@@ -30,7 +30,7 @@ namespace platf::linux_truehdr {
       // only the remaining range; both segments are continuous and monotonic.
       if (requested.middle_gray < 10.0 * scale) {
         corrected = nits <= native.middle_gray ? nits * requested.middle_gray / native.middle_gray :
-          requested.middle_gray + (nits - native.middle_gray) * (requested.peak - requested.middle_gray) / (1000.0 - native.middle_gray);
+                                                 requested.middle_gray + (nits - native.middle_gray) * (requested.peak - requested.middle_gray) / (1000.0 - native.middle_gray);
       }
       const double x = std::pow(std::clamp(corrected / 10000.0, 0.0, 1.0), 2610.0 / 16384.0);
       const double pq = std::pow((3424.0 / 4096.0 + 2413.0 / 128.0 * x) / (1.0 + 2392.0 / 128.0 * x), 2523.0 / 32.0);

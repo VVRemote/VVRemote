@@ -3,6 +3,7 @@
 Only OS delivery, config and persistence are mocked; the production method and
 system_tray.h/update.h are compiled with SUNSHINE_TRAY=1. No UI is opened.
 """
+
 import pathlib
 import subprocess
 import sys
@@ -15,7 +16,7 @@ start = source.index("  static void notify_new_version(")
 end = source.index("\n  static void perform_check()", start)
 method = source[start:end]
 
-program = r'''
+program = r"""
 #include <algorithm>
 #include <cassert>
 #include <mutex>
@@ -84,13 +85,12 @@ int main() {
   assert(notices.back().body == "Version 2.0.3" && notices.back().callback == nullptr);
   assert(nvhttp::saves == 4);
 }
-'''.replace("PRODUCTION_METHOD", method)
+""".replace("PRODUCTION_METHOD", method)
 
 with tempfile.TemporaryDirectory(prefix="update-tray-interface-") as temp:
     path = pathlib.Path(temp)
     cpp, exe = path / "test.cpp", path / "test.exe"
     cpp.write_text(program)
-    subprocess.run([compiler, "-std=c++20", "-DSUNSHINE_TRAY=1", "-I", str(root),
-                    str(cpp), "-o", str(exe)], check=True)
+    subprocess.run([compiler, "-std=c++20", "-DSUNSHINE_TRAY=1", "-I", str(root), str(cpp), "-o", str(exe)], check=True)
     subprocess.run([str(exe)], check=True)
 print("Production updater/tray ABI, exact URL, suppression and persistence tests passed")

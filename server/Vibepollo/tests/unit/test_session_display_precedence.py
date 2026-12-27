@@ -3,6 +3,7 @@
 Windows and Linux preparation fragments run with client/app lookup and platform APIs replaced. --source-dir supports a
 red/green comparison against an untouched source snapshot.
 """
+
 import argparse
 import pathlib
 import subprocess
@@ -10,62 +11,67 @@ import tempfile
 import sys
 
 root = pathlib.Path(__file__).resolve().parents[2]
-sys.path.insert(0, str(root / 'tests/input'))
-from test_delayed_mouse_release import function as production_function
-parser = argparse.ArgumentParser(description=__doc__)
-parser.add_argument('--source-dir', type=pathlib.Path, default=root / 'src')
-parser.add_argument('--compiler', default='g++')
-parser.add_argument('--include-dir', action='append', default=[],
-                    help='Dependency include path, repeatable; accepts CMake semicolon lists')
-args = parser.parse_args()
-dependency_includes = [flag for group in args.include_dir for path in group.split(';')
-                       if path for flag in ('-I', path)]
-source = args.source_dir
-launch = (source / 'nvhttp.cpp').read_text()
-helpers = (source / 'platform/windows/display_helper_request_helpers.cpp').read_text()
-# Wiring guard: the builder behavior is exercised by test_component_display_helper_saved_placement.
-assert 'apply_saved_stream_layout(builder, saved, target->device_id, layout_flags.isolated)' in helpers
-webrtc = (source / 'webrtc_stream.cpp').read_text()
-linux = (source / 'platform/linux/private_display.cpp').read_text()
-start = linux.index('    auto effective_video = config::video;')
-linux_fields = linux[start:linux.index('    const auto parsed = display_device::parse_configuration', start)]
+sys.path.insert(0, str(root / "tests/input"))
+from test_delayed_mouse_release import function as production_function  # noqa: E402
 
-client_start = launch.index('      if (!verified_client->virtual_display_mode_override.empty())')
-client_end = launch.index('      launch_session->unique_id =', client_start)
-output_start = launch.index('      if (!verified_client->output_name_override.empty())', client_end)
-output_end = launch.index('      const auto original_client_name', output_start)
+parser = argparse.ArgumentParser(description=__doc__)
+parser.add_argument("--source-dir", type=pathlib.Path, default=root / "src")
+parser.add_argument("--compiler", default="g++")
+parser.add_argument(
+    "--include-dir",
+    action="append",
+    default=[],
+    help="Dependency include path, repeatable; accepts CMake semicolon lists",
+)
+args = parser.parse_args()
+dependency_includes = [flag for group in args.include_dir for path in group.split(";") if path for flag in ("-I", path)]
+source = args.source_dir
+launch = (source / "nvhttp.cpp").read_text()
+helpers = (source / "platform/windows/display_helper_request_helpers.cpp").read_text()
+# Wiring guard: the builder behavior is exercised by test_component_display_helper_saved_placement.
+assert "apply_saved_stream_layout(builder, saved, target->device_id, layout_flags.isolated)" in helpers
+webrtc = (source / "webrtc_stream.cpp").read_text()
+linux = (source / "platform/linux/private_display.cpp").read_text()
+start = linux.index("    auto effective_video = config::video;")
+linux_fields = linux[start : linux.index("    const auto parsed = display_device::parse_configuration", start)]
+
+client_start = launch.index("      if (!verified_client->virtual_display_mode_override.empty())")
+client_end = launch.index("      launch_session->unique_id =", client_start)
+output_start = launch.index("      if (!verified_client->output_name_override.empty())", client_end)
+output_end = launch.index("      const auto original_client_name", output_start)
 client_fields = launch[client_start:client_end] + launch[output_start:output_end]
-app_start = launch.index('          launch_session->virtual_display = app_ctx->virtual_screen;')
-app_end = launch.index('          launch_session->app_metadata = std::move(metadata);', app_start)
-app_fields = launch[app_start:app_end] + '          launch_session->app_metadata = std::move(metadata);\n'
-web_start = webrtc.index('            launch_session->virtual_display = app_ctx->virtual_screen;')
-web_end = webrtc.index('            launch_session->app_metadata = std::move(metadata);', web_start)
+app_start = launch.index("          launch_session->virtual_display = app_ctx->virtual_screen;")
+app_end = launch.index("          launch_session->app_metadata = std::move(metadata);", app_start)
+app_fields = launch[app_start:app_end] + "          launch_session->app_metadata = std::move(metadata);\n"
+web_start = webrtc.index("            launch_session->virtual_display = app_ctx->virtual_screen;")
+web_end = webrtc.index("            launch_session->app_metadata = std::move(metadata);", web_start)
 web_fields = webrtc[web_start:web_end]
-web_finalizer = ''
-web_marker = '      // Resolve display preparation after client and application fields.'
+web_finalizer = ""
+web_marker = "      // Resolve display preparation after client and application fields."
 if web_marker in webrtc:
     start = webrtc.index(web_marker)
-    web_finalizer = webrtc[start:webrtc.index('      auto key = crypto::rand(16);', start)]
+    web_finalizer = webrtc[start : webrtc.index("      auto key = crypto::rand(16);", start)]
 # The assembly finalizer belongs after both representations have been merged.
-finalizer = ''
-marker = '    // Resolve display preparation after client and application fields.'
+finalizer = ""
+marker = "    // Resolve display preparation after client and application fields."
 if marker in launch:
     start = launch.index(marker)
-    finalizer = launch[start:launch.index('    launch_session->framegen_refresh_rate.reset();', start)]
-start = helpers.index('  SessionDisplayConfigurationHelper::SessionDisplayConfigurationHelper(')
-constructor = helpers[start:helpers.index('  std::optional<display_device::Resolution>', start)]
-finalize_function = ''
-resume_finalize = ''
-if '    void finalize_display_preparation(' in launch:
-    start = launch.index('    void finalize_display_preparation(')
-    finalize_function = production_function(launch, 'void finalize_display_preparation(')
-    resume_finalize = ' finalize_display_preparation(*launch_session, verified_client);'
-start = launch.index('    // A resume request carries no appid or appuuid')
-start = launch.index('          // launch_session->virtual_display is deliberately left alone:', start)
-end = launch.index('          launch_session->app_metadata = std::move(metadata);', start)
-resume_fields = launch[start:end] + '          launch_session->app_metadata = std::move(metadata);\n'
-policy_include = '#include "src/session_display_policy.h"' if (source / 'session_display_policy.h').exists() else ''
-program = r"""
+    finalizer = launch[start : launch.index("    launch_session->framegen_refresh_rate.reset();", start)]
+start = helpers.index("  SessionDisplayConfigurationHelper::SessionDisplayConfigurationHelper(")
+constructor = helpers[start : helpers.index("  std::optional<display_device::Resolution>", start)]
+finalize_function = ""
+resume_finalize = ""
+if "    void finalize_display_preparation(" in launch:
+    start = launch.index("    void finalize_display_preparation(")
+    finalize_function = production_function(launch, "void finalize_display_preparation(")
+    resume_finalize = " finalize_display_preparation(*launch_session, verified_client);"
+start = launch.index("    // A resume request carries no appid or appuuid")
+start = launch.index("          // launch_session->virtual_display is deliberately left alone:", start)
+end = launch.index("          launch_session->app_metadata = std::move(metadata);", start)
+resume_fields = launch[start:end] + "          launch_session->app_metadata = std::move(metadata);\n"
+policy_include = '#include "src/session_display_policy.h"' if (source / "session_display_policy.h").exists() else ""
+program = (
+    r"""
 #include "src/config.h"
 #include "src/platform/windows/display_helper_request_policy.h"
 #include <boost/algorithm/string.hpp>
@@ -75,7 +81,9 @@ program = r"""
 #include <string>
 #include <unordered_map>
 #include <vector>
-""" + policy_include + r"""
+"""
+    + policy_include
+    + r"""
 namespace config {
 video_t video {};
 std::optional<std::string> runtime_output_name_override() { return std::nullopt; }
@@ -131,14 +139,20 @@ struct SessionOptions { std::optional<std::string> client_uuid; };
 namespace util { int from_view(const std::string &v) { return std::stoi(v); } }
 namespace proc { namespace display_policy {} }
 using verified_client_t = std::optional<Client>;
-""" + finalize_function + r"""
+"""
+    + finalize_function
+    + r"""
 auto assemble(Client client, App app, const std::unordered_map<std::string, std::string> &args) {
  auto launch_session = std::make_shared<rtsp_stream::launch_session_t>();
  verified_client_t verified_client {client};
  (void) args;
  rtsp_stream::launch_session_t::app_metadata_t metadata {app.virtual_screen || app.virtual_display};
  auto app_ctx = std::make_shared<App>(app);
-""" + client_fields + app_fields + finalizer + r"""
+"""
+    + client_fields
+    + app_fields
+    + finalizer
+    + r"""
  return launch_session;
 }
 auto assemble_resume(Client client, App app, const std::unordered_map<std::string, std::string> &args) {
@@ -147,7 +161,10 @@ auto assemble_resume(Client client, App app, const std::unordered_map<std::strin
  verified_client_t verified_client {client};
  rtsp_stream::launch_session_t::app_metadata_t metadata {app.virtual_screen || app.virtual_display};
  (void) verified_client;
-""" + resume_fields + resume_finalize + r"""
+"""
+    + resume_fields
+    + resume_finalize
+    + r"""
  return launch_session;
 }
 auto assemble_webrtc(Client client, App app) {
@@ -156,11 +173,16 @@ auto assemble_webrtc(Client client, App app) {
  SessionOptions options {"paired-client"};
  nvhttp::client_overrides = client.config_overrides;
  (void) options;
-""" + web_fields + web_finalizer + r"""
+"""
+    + web_fields
+    + web_finalizer
+    + r"""
  return launch_session;
 }
 auto linux_preparation(const rtsp_stream::launch_session_t &session) {
-""" + linux_fields + r"""
+"""
+    + linux_fields
+    + r"""
  return effective_video.dd.configuration_option;
 }
 namespace display_helper_integration::helpers {
@@ -171,7 +193,9 @@ public:
  bool include_request_detail_log_fields_;
  SessionDisplayConfigurationHelper(const config::video_t &, const rtsp_stream::launch_session_t &, bool = false, bool = true);
 };
-""" + constructor + r"""
+"""
+    + constructor
+    + r"""
 }
 int main() {
  using Prep = config::video_t::dd_t::config_option_e;
@@ -313,10 +337,28 @@ int main() {
  return failed ? 1 : 0;
 }
 """
-with tempfile.TemporaryDirectory(prefix='session-display-precedence-') as temporary:
+)
+with tempfile.TemporaryDirectory(prefix="session-display-precedence-") as temporary:
     directory = pathlib.Path(temporary)
-    cpp = directory / 'test.cpp'
+    cpp = directory / "test.cpp"
     cpp.write_text(program)
-    binary = directory / 'test'
-    subprocess.run([args.compiler, '-std=c++20', '-Wall', '-Wextra', '-Werror', '-Wno-missing-field-initializers', '-I', str(source.parent), *dependency_includes, str(cpp), str(source / 'platform/windows/display_helper_request_policy.cpp'), '-o', str(binary)], check=True)
+    binary = directory / "test"
+    subprocess.run(
+        [
+            args.compiler,
+            "-std=c++20",
+            "-Wall",
+            "-Wextra",
+            "-Werror",
+            "-Wno-missing-field-initializers",
+            "-I",
+            str(source.parent),
+            *dependency_includes,
+            str(cpp),
+            str(source / "platform/windows/display_helper_request_policy.cpp"),
+            "-o",
+            str(binary),
+        ],
+        check=True,
+    )
     subprocess.run([str(binary)], check=True)

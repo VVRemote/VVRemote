@@ -10,22 +10,18 @@ use std::ffi::{c_char, c_int};
 use std::time::Duration;
 
 use crate::net_traversal_policy::VspTraversalPolicy;
-use crate::portmap_gateway::{
-    query_global_mapped_wan_endpoint, start_global_gateway_port_mapper,
-};
+use crate::portmap_gateway::{query_global_mapped_wan_endpoint, start_global_gateway_port_mapper};
 use crate::stun_mux::probe_stun_binding_sync;
 use crate::{cstr_to_string, ffi_block_on, ffi_catch, get_client, get_server};
 
+pub use crate::display_scale::{VibeDisplayScaleInfo, vibe_server_pump_display_scale};
+pub use crate::experiment_control::{vibe_client_apply_experiments, vibe_server_pump_experiments};
 pub use crate::ffi_abr::*;
+pub use crate::ffi_analytics::*;
 pub use crate::ffi_clipboard::*;
 pub use crate::ffi_cursor::*;
-pub use crate::display_scale::{VibeDisplayScaleInfo, vibe_server_pump_display_scale};
-pub use crate::ffi_analytics::*;
 pub use crate::ffi_desktop_ext::*;
 pub use crate::ffi_patch::*;
-pub use crate::experiment_control::{
-    vibe_client_apply_experiments, vibe_server_pump_experiments,
-};
 pub use crate::ffi_phase2_ext::*;
 pub use crate::ffi_server_io::*;
 pub use crate::ffi_touch_video::*;
@@ -35,11 +31,10 @@ pub use crate::host_pin::{vibe_server_controller_pin_status, vibe_server_submit_
 pub use crate::server_input::VibeCServerInputEvent;
 pub use crate::{
     vibe_client_close, vibe_client_connect_and_launch, vibe_client_pair,
-    vibe_client_send_uplink_mic, vibe_client_set_observability,
-    vibe_server_authorize_ed25519, vibe_server_clear_authorized_ed25519,
-    vibe_server_is_wire_observability_enabled, vibe_server_publish_presence,
-    vibe_server_set_observability, vibe_server_set_pin, vibe_server_start, vibe_server_start_desktop,
-    vibe_server_stop,
+    vibe_client_send_uplink_mic, vibe_client_set_observability, vibe_server_authorize_ed25519,
+    vibe_server_clear_authorized_ed25519, vibe_server_is_wire_observability_enabled,
+    vibe_server_publish_presence, vibe_server_set_observability, vibe_server_set_pin,
+    vibe_server_start, vibe_server_start_desktop, vibe_server_stop,
 };
 
 /// Toggles Windows host `WDA_EXCLUDEFROMCAPTURE` privacy curtain live (`NOTICE_SET_PRIVACY_CURTAIN = 7`).
@@ -106,7 +101,11 @@ pub extern "C" fn vibe_client_drop_abrupt(client_handle: u64) {
 pub extern "C" fn vibe_server_is_privacy_screen_locked(server_handle: u64) -> c_int {
     ffi_catch!(0, || {
         get_server(server_handle).map_or(0, |srv| {
-            c_int::from(srv.state.privacy_screen_locked.load(std::sync::atomic::Ordering::Acquire))
+            c_int::from(
+                srv.state
+                    .privacy_screen_locked
+                    .load(std::sync::atomic::Ordering::Acquire),
+            )
         })
     })
 }
@@ -117,12 +116,21 @@ pub extern "C" fn vibe_server_is_privacy_screen_locked(server_handle: u64) -> c_
 pub extern "C" fn vibe_server_restore_update_privacy(server_handle: u64) -> c_int {
     ffi_catch!(0, || {
         use std::sync::atomic::Ordering;
-        let Some(srv) = get_server(server_handle) else { return 0 };
-        let Ok(active) = srv.state.active_connection.write() else { return 0 };
-        if active.as_ref().is_some_and(|c| c.media_session_id.load(Ordering::Acquire) != 0) {
+        let Some(srv) = get_server(server_handle) else {
+            return 0;
+        };
+        let Ok(active) = srv.state.active_connection.write() else {
+            return 0;
+        };
+        if active
+            .as_ref()
+            .is_some_and(|c| c.media_session_id.load(Ordering::Acquire) != 0)
+        {
             return i32::from(srv.state.privacy_screen_locked.load(Ordering::Acquire));
         }
-        srv.state.privacy_screen_locked.store(true, Ordering::Release);
+        srv.state
+            .privacy_screen_locked
+            .store(true, Ordering::Release);
         srv.state.host_pump.notify();
         1
     })
@@ -173,8 +181,15 @@ pub extern "C" fn vibe_server_audio_output_mode(server_handle: u64, session_id: 
     ffi_catch!(-1, || {
         get_server(server_handle)
             .and_then(|srv| srv.state.streaming_client())
-            .filter(|c| session_id != 0 && c.media_session_id.load(std::sync::atomic::Ordering::Acquire) == session_id)
-            .map_or(-1, |c| c.audio_mode.load(std::sync::atomic::Ordering::Acquire) as c_int)
+            .filter(|c| {
+                session_id != 0
+                    && c.media_session_id
+                        .load(std::sync::atomic::Ordering::Acquire)
+                        == session_id
+            })
+            .map_or(-1, |c| {
+                c.audio_mode.load(std::sync::atomic::Ordering::Acquire) as c_int
+            })
     })
 }
 
@@ -186,7 +201,11 @@ pub extern "C" fn vibe_server_retained_audio_output_mode(server_handle: u64) -> 
         let Some(srv) = get_server(server_handle) else {
             return crate::protocol::AUDIO_OUTPUT_HOST as c_int;
         };
-        if srv.state.privacy_screen_locked.load(std::sync::atomic::Ordering::Acquire) {
+        if srv
+            .state
+            .privacy_screen_locked
+            .load(std::sync::atomic::Ordering::Acquire)
+        {
             return crate::protocol::AUDIO_OUTPUT_CONTROLLER as c_int;
         }
         srv.state
@@ -333,7 +352,7 @@ pub unsafe extern "C" fn vibe_probe_direct_stun_endpoint(
         };
         if !out_mapped_buf.is_null() && mapped_buf_cap >= 8 {
             let mapped_str = outcome.mapped_addr.to_string();
-            if mapped_str.len() + 1 <= mapped_buf_cap {
+            if mapped_str.len() < mapped_buf_cap {
                 unsafe {
                     std::ptr::copy_nonoverlapping(
                         mapped_str.as_ptr() as *const c_char,
@@ -388,7 +407,11 @@ pub unsafe extern "C" fn vibe_probe_stun_endpoint_identity(
             let hex = crate::crypto_pair::hex_encode(&pk);
             if hex.len() == 64 {
                 unsafe {
-                    std::ptr::copy_nonoverlapping(hex.as_ptr() as *const c_char, out_ed25519_hex65, 64);
+                    std::ptr::copy_nonoverlapping(
+                        hex.as_ptr() as *const c_char,
+                        out_ed25519_hex65,
+                        64,
+                    );
                     *out_ed25519_hex65.add(64) = 0;
                 }
             }
@@ -397,17 +420,21 @@ pub unsafe extern "C" fn vibe_probe_stun_endpoint_identity(
     })
 }
 
-
 /// Queue a bounded STUN warm-up. No identity or session is established.
 /// # Safety
 /// Both strings must remain valid NUL-terminated UTF-8 for this call.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn vibe_client_prewarm_mesh(
-    endpoint: *const c_char, pinned_key:*const c_char,
+    endpoint: *const c_char,
+    pinned_key: *const c_char,
 ) -> c_int {
     ffi_catch!(0, || {
-        let Some(target) = cstr_to_string(endpoint) else { return 0; };
-        let Some(key) = cstr_to_string(pinned_key) else { return 0; };
-        i32::from(crate::peer_rendezvous::prewarm_paired_mesh(&target,&key))
+        let Some(target) = cstr_to_string(endpoint) else {
+            return 0;
+        };
+        let Some(key) = cstr_to_string(pinned_key) else {
+            return 0;
+        };
+        i32::from(crate::peer_rendezvous::prewarm_paired_mesh(&target, &key))
     })
 }

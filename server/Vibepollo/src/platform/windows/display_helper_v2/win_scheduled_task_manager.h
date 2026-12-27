@@ -4,7 +4,7 @@
 #include "src/platform/windows/display_restore_task.h"
 
 namespace display_helper::v2 {
-  class WinScheduledTaskManager final : public IScheduledTaskManager {
+  class WinScheduledTaskManager final: public IScheduledTaskManager {
   public:
     bool create_restore_task(const std::wstring &username) override;
     bool delete_restore_task() override;

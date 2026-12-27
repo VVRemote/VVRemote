@@ -297,7 +297,12 @@ fn test_udp_socket_df_options_and_dual_raw_pipe_1350b_vsp_and_emsgsize() {
 
     let mut tx_buf = frame_a_to_b.clone();
     EasyTierRawPipeBridge::new(pipe_a.clone())
-        .try_send_datagram_slice(peer_id_b, 17, TunnelTrafficClass::RealtimeControlOrAudio, &tx_buf)
+        .try_send_datagram_slice(
+            peer_id_b,
+            17,
+            TunnelTrafficClass::RealtimeControlOrAudio,
+            &tx_buf,
+        )
         .unwrap();
     // Quinn can reuse this segment immediately, before the pipe drains it.
     tx_buf.fill(0);

@@ -12,8 +12,8 @@ use crate::congestion::{
     KeepAliveTier, SharedGccPacingHandle, build_vsp_endpoint_config, build_vsp_transport_config,
 };
 use crate::crypto_pair::{
-    PinnedServerCertVerifier, VibeIdentity, constant_time_eq_32, derive_exporter_pair_punch_secret, export_pairing_ekm,
-    generate_nonce_16, ring_crypto_provider,
+    PinnedServerCertVerifier, VibeIdentity, constant_time_eq_32, derive_exporter_pair_punch_secret,
+    export_pairing_ekm, generate_nonce_16, ring_crypto_provider,
 };
 use crate::pake_pair::{CpacePakeState, EnrollmentUri};
 use crate::protocol::{
@@ -49,7 +49,14 @@ impl VibeQuicClient {
         device_uuid: &str,
         device_name: &str,
     ) -> Result<([u8; 32], SocketAddr), String> {
-        Self::pair_uri_on_network(enrollment_uri, client_identity, device_uuid, device_name, None).await
+        Self::pair_uri_on_network(
+            enrollment_uri,
+            client_identity,
+            device_uuid,
+            device_name,
+            None,
+        )
+        .await
     }
 
     pub(crate) async fn pair_uri_on_network(
@@ -106,11 +113,13 @@ impl VibeQuicClient {
             Ok(pk) => Ok((pk, server_addr)),
             // An authenticated answer is final. Only a transport failure can
             // justify trying a different route to the same pinned host.
-            Err(primary_err) if !tun_peers.is_empty()
-                && primary_err.starts_with("QUIC ")
-                && !primary_err.contains("(409)")
-                && !primary_err.contains("pairing-busy")
-                && !crate::ffi_abr::is_connect_error_security_rejection(&primary_err) => {
+            Err(primary_err)
+                if !tun_peers.is_empty()
+                    && primary_err.starts_with("QUIC ")
+                    && !primary_err.contains("(409)")
+                    && !primary_err.contains("pairing-busy")
+                    && !crate::ffi_abr::is_connect_error_security_rejection(&primary_err) =>
+            {
                 for peer_id in tun_peers {
                     let ula_addr = encode_stateless_tunnel_ula(peer_id, 1);
                     if let Ok(Ok(pk)) = tokio::time::timeout(
@@ -161,8 +170,16 @@ impl VibeQuicClient {
         token_or_pin: &str,
         expected_server_ed25519: Option<[u8; 32]>,
     ) -> Result<[u8; 32], String> {
-        Self::pair_on_network(server_addr, client_identity, device_uuid, device_name,
-                              token_or_pin, expected_server_ed25519, None).await
+        Self::pair_on_network(
+            server_addr,
+            client_identity,
+            device_uuid,
+            device_name,
+            token_or_pin,
+            expected_server_ed25519,
+            None,
+        )
+        .await
     }
 
     pub(crate) async fn pair_on_network(
@@ -208,10 +225,13 @@ impl VibeQuicClient {
         let route_value = token_or_pin.strip_prefix("wait:").unwrap_or(token_or_pin);
         let short_pin = route_value.len() == 6 && route_value.bytes().all(|b| b.is_ascii_digit());
         let (outbound, via_socks5) = crate::controller_route::ControllerRoute::current()?
-            .socket(hybrid_sock, server_addr, short_pin).await?;
+            .socket(hybrid_sock, server_addr, short_pin)
+            .await?;
         let mtu_class = if via_socks5 {
             crate::congestion::PathMtuClass::OverlayTunnel
-        } else { classify_path_mtu(server_addr) };
+        } else {
+            classify_path_mtu(server_addr)
+        };
         let quic_crypto = quinn::crypto::rustls::QuicClientConfig::try_from(tls_client)
             .map_err(|e| e.to_string())?;
         let mut client_cfg = ClientConfig::new(Arc::new(quic_crypto));
@@ -257,15 +277,15 @@ impl VibeQuicClient {
             Some(rest) => (rest.trim(), true),
             None => (token_or_pin.trim(), false),
         };
-        let clean_secret: String = if raw_secret.len() < crate::pake_pair::MIN_HIGH_ENTROPY_TOKEN_LEN
-        {
-            raw_secret
-                .chars()
-                .filter(|c| !c.is_whitespace() && *c != '-')
-                .collect()
-        } else {
-            raw_secret.to_string()
-        };
+        let clean_secret: String =
+            if raw_secret.len() < crate::pake_pair::MIN_HIGH_ENTROPY_TOKEN_LEN {
+                raw_secret
+                    .chars()
+                    .filter(|c| !c.is_whitespace() && *c != '-')
+                    .collect()
+            } else {
+                raw_secret.to_string()
+            };
         if clean_secret.is_empty() {
             return Err("empty pairing PIN or enrollment token".to_string());
         }
@@ -278,7 +298,8 @@ impl VibeQuicClient {
             client_nonce: client_nonce.to_vec(),
             ed25519_pubkey: client_identity.ed25519_pubkey.to_vec(),
             requested_permissions: PERM_ALL_DEFAULT,
-            use_enrollment_token: clean_secret.len() >= crate::pake_pair::MIN_HIGH_ENTROPY_TOKEN_LEN,
+            use_enrollment_token: clean_secret.len()
+                >= crate::pake_pair::MIN_HIGH_ENTROPY_TOKEN_LEN,
             wait_for_host_pin,
         };
         write_control_frame(&mut send, FRAME_PAIR_REQUEST, &pair_req).await?;
@@ -321,7 +342,11 @@ impl VibeQuicClient {
             return Err("server CPace PAKE MAC verification failed (potential MITM)".to_string());
         }
         if let Some(sec) = client_identity.derive_static_pair_punch_secret(&server_ed25519) {
-            crate::stun_mux::register_client_pair_punch_secret(Some(server_addr), server_ed25519, sec);
+            crate::stun_mux::register_client_pair_punch_secret(
+                Some(server_addr),
+                server_ed25519,
+                sec,
+            );
         }
         crate::stun_mux::register_client_pair_punch_secret(
             Some(server_addr),

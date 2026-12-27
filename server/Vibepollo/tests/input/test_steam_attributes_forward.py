@@ -9,6 +9,7 @@ the relay and the policy are the production functions; only the driver client, t
 and the log are faked. Requires the moonlight-common-c and libvirtualgamepad submodules.
 --baseline reads HEAD.
 """
+
 import os
 from pathlib import Path
 import subprocess
@@ -16,54 +17,58 @@ import sys
 import tempfile
 
 ROOT = Path(__file__).resolve().parents[2]
-DRIVER = ROOT / 'third-party/libvirtualgamepad'
-WARNING = 'Do not start a Steam Controller firmware update from Steam while streaming'
+DRIVER = ROOT / "third-party/libvirtualgamepad"
+WARNING = "Do not start a Steam Controller firmware update from Steam while streaming"
 
 
 def read(name):
-    if '--baseline' in sys.argv:
-        return subprocess.check_output(['git', 'show', 'HEAD:' + name], cwd=ROOT, text=True)
-    text = (ROOT / name).read_text(encoding='utf-8')
-    if name == 'src/input.cpp':
-        for rel in ('src/input_internal.h', 'src/input_runtime_lifecycle.cpp', 'src/input_touch_sensor_handlers.cpp'):
+    if "--baseline" in sys.argv:
+        return subprocess.check_output(["git", "show", "HEAD:" + name], cwd=ROOT, text=True)
+    text = (ROOT / name).read_text(encoding="utf-8")
+    if name == "src/input.cpp":
+        for rel in ("src/input_internal.h", "src/input_runtime_lifecycle.cpp", "src/input_touch_sensor_handlers.cpp"):
             if (ROOT / rel).exists():
-                text += '\n' + (ROOT / rel).read_text(encoding='utf-8')
+                text += "\n" + (ROOT / rel).read_text(encoding="utf-8")
     return text
 
 
 def block(text, marker):
     start = text.index(marker)
-    pos = text.index('{', start)
+    pos = text.index("{", start)
     depth = 1
     end = pos + 1
     while depth:
-        depth += (text[end] == '{') - (text[end] == '}')
+        depth += (text[end] == "{") - (text[end] == "}")
         end += 1
     return text[start:end]
 
 
 def struct(text, name):
-    return block(text, f'  struct {name} {{') + ';\n'
+    return block(text, f"  struct {name} {{") + ";\n"
 
 
-inp = read('src/input.cpp')
-common = read('src/platform/common.h')
-vhf = read('src/platform/windows/vhf_gamepad.cpp')
-client_h = (DRIVER / 'include/libvirtualgamepad/client.h').read_text(encoding='utf-8')
+inp = read("src/input.cpp")
+common = read("src/platform/common.h")
+vhf = read("src/platform/windows/vhf_gamepad.cpp")
+client_h = (DRIVER / "include/libvirtualgamepad/client.h").read_text(encoding="utf-8")
 
-platf_types = ''.join(struct(common, n) for n in ('gamepad_id_t', 'gamepad_arrival_t', 'steam_controller_attributes_t'))
-lvg_attrs = block(client_h, 'struct steam_controller_attributes {') + ';\n'
-relay = block(vhf, '  void vhf_gamepad_t::attributes(').replace('vhf_gamepad_t::', '')
-decode = '\n'.join(block(inp, m) for m in (
-    '  std::optional<packet_size_bounds_t> packet_size_bounds(',
-    '  void copy_steam_attribute_string(',
-    '  void forward_steam_attributes(',
-    '  void passthrough(std::shared_ptr<input_t> &input, PSS_CONTROLLER_ARRIVAL_PACKET packet)',
-    '  void passthrough(std::shared_ptr<input_t> &input, PSS_STEAM_CONTROLLER_ATTRIBUTES_PACKET packet)',
-))
-size_types = struct(inp, 'validated_input_packet_t') + struct(inp, 'packet_size_bounds_t')
+platf_types = "".join(struct(common, n) for n in ("gamepad_id_t", "gamepad_arrival_t", "steam_controller_attributes_t"))
+lvg_attrs = block(client_h, "struct steam_controller_attributes {") + ";\n"
+relay = block(vhf, "  void vhf_gamepad_t::attributes(").replace("vhf_gamepad_t::", "")
+decode = "\n".join(
+    block(inp, m)
+    for m in (
+        "  std::optional<packet_size_bounds_t> packet_size_bounds(",
+        "  void copy_steam_attribute_string(",
+        "  void forward_steam_attributes(",
+        "  void passthrough(std::shared_ptr<input_t> &input, PSS_CONTROLLER_ARRIVAL_PACKET packet)",
+        "  void passthrough(std::shared_ptr<input_t> &input, PSS_STEAM_CONTROLLER_ATTRIBUTES_PACKET packet)",
+    )
+)
+size_types = struct(inp, "validated_input_packet_t") + struct(inp, "packet_size_bounds_t")
 
-code = r'''
+code = (
+    r"""
 #include <algorithm>
 #include <array>
 #include <atomic>
@@ -327,30 +332,58 @@ int main() {
   check(platf::forwarded.empty() && platf::alloc_calls == 1, "nothing is decoded while controller input is disabled");
   return failures != 0;
 }
-'''.replace('@PLATF_TYPES@', platf_types).replace('@RELAY@', relay).replace('@SIZE_TYPES@', size_types).replace('@DECODE@', decode)
-code = code.replace('@LVG_ATTRS@', 'namespace lvg {\n' + lvg_attrs + '}\n')
+""".replace("@PLATF_TYPES@", platf_types)
+    .replace("@RELAY@", relay)
+    .replace("@SIZE_TYPES@", size_types)
+    .replace("@DECODE@", decode)
+)
+code = code.replace("@LVG_ATTRS@", "namespace lvg {\n" + lvg_attrs + "}\n")
 
 # The user-facing warning is one sentence everywhere it appears.
-for name in ('src/platform/windows/vhf_gamepad.cpp', 'docs/configuration.md', 'docs/steam_controller.md',
-             'src_assets/common/assets/web/public/assets/locale/en.json',
-             'src_assets/common/assets/web-legacy/public/assets/locale/en.json'):
+for name in (
+    "src/platform/windows/vhf_gamepad.cpp",
+    "docs/configuration.md",
+    "docs/steam_controller.md",
+    "src_assets/common/assets/web/public/assets/locale/en.json",
+    "src_assets/common/assets/web-legacy/public/assets/locale/en.json",
+):
     present = WARNING in read(name)
-    print(('PASS ' if present else 'FAIL ') + f'firmware-update warning present in {name}')
+    print(("PASS " if present else "FAIL ") + f"firmware-update warning present in {name}")
     if not present:
         raise SystemExit(1)
 
-with tempfile.TemporaryDirectory(prefix='steam-attrs-') as directory:
+with tempfile.TemporaryDirectory(prefix="steam-attrs-") as directory:
     work = Path(directory)
-    (work / 'windows.h').write_text('#pragma once\n#include <cstdint>\nusing DWORD=std::uint32_t;\nstruct GUID {std::uint32_t Data1; std::uint16_t Data2,Data3; std::uint8_t Data4[8];};\n'
-                                    'constexpr DWORD ERROR_SUCCESS=0, ERROR_NOT_FOUND=1168, ERROR_REVISION_MISMATCH=1306;\n')
-    (work / 'winioctl.h').write_text('#pragma once\n#define FILE_DEVICE_UNKNOWN 0x22\n#define METHOD_BUFFERED 0\n#define FILE_READ_DATA 1\n#define FILE_WRITE_DATA 2\n#define CTL_CODE(d,f,m,a) (((d)<<16)|((a)<<14)|((f)<<2)|(m))\n')
-    (work / 'test.cpp').write_text(code)
-    subprocess.run(['g++', '-std=c++20', '-g', '-fsanitize=address,undefined', '-fno-omit-frame-pointer',
-                    f'-I{work}', f'-I{ROOT}', f'-I{ROOT / "third-party"}', f'-I{DRIVER / "include"}',
-                    str(work / 'test.cpp'), str(ROOT / 'src/platform/windows/vhf_gamepad_policy.cpp'),
-                    '-o', str(work / 'test')], check=True)
-    result = subprocess.run([str(work / 'test')], capture_output=True, text=True, env=dict(os.environ, ASAN_OPTIONS='detect_leaks=0'))
-    print(result.stdout, end='')
+    (work / "windows.h").write_text(
+        "#pragma once\n#include <cstdint>\nusing DWORD=std::uint32_t;\nstruct GUID {std::uint32_t Data1; std::uint16_t Data2,Data3; std::uint8_t Data4[8];};\n"
+        "constexpr DWORD ERROR_SUCCESS=0, ERROR_NOT_FOUND=1168, ERROR_REVISION_MISMATCH=1306;\n"
+    )
+    (work / "winioctl.h").write_text(
+        "#pragma once\n#define FILE_DEVICE_UNKNOWN 0x22\n#define METHOD_BUFFERED 0\n#define FILE_READ_DATA 1\n#define FILE_WRITE_DATA 2\n#define CTL_CODE(d,f,m,a) (((d)<<16)|((a)<<14)|((f)<<2)|(m))\n"
+    )
+    (work / "test.cpp").write_text(code)
+    subprocess.run(
+        [
+            "g++",
+            "-std=c++20",
+            "-g",
+            "-fsanitize=address,undefined",
+            "-fno-omit-frame-pointer",
+            f"-I{work}",
+            f"-I{ROOT}",
+            f"-I{ROOT / 'third-party'}",
+            f"-I{DRIVER / 'include'}",
+            str(work / "test.cpp"),
+            str(ROOT / "src/platform/windows/vhf_gamepad_policy.cpp"),
+            "-o",
+            str(work / "test"),
+        ],
+        check=True,
+    )
+    result = subprocess.run(
+        [str(work / "test")], capture_output=True, text=True, env=dict(os.environ, ASAN_OPTIONS="detect_leaks=0")
+    )
+    print(result.stdout, end="")
     if result.returncode:
         print(result.stderr[:4000], file=sys.stderr)
     raise SystemExit(result.returncode)

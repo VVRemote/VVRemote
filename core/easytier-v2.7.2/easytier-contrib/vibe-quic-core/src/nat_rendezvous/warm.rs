@@ -47,10 +47,9 @@ impl Preparation {
     fn begin(&mut self, session: u64) -> Option<Arc<OnceCell<Observation>>> {
         if session == 0
             || self.recently_requested()
-            || self
-                .pending
-                .as_ref()
-                .is_some_and(|p| p.session == session || p.started.elapsed() < Duration::from_secs(1))
+            || self.pending.as_ref().is_some_and(|p| {
+                p.session == session || p.started.elapsed() < Duration::from_secs(1)
+            })
         {
             return None;
         }

@@ -480,23 +480,23 @@ The EDID DTD (Detailed Timing Descriptor) is an 18-byte structure. Replace the `
 # Patch EDID: replace 2560x1440@120 with 2560x1600@120 (CVT-RB)
 # CVT-RB modeline: 552.75 2560 2608 2640 2720 1600 1603 1609 1694 +hsync -vsync
 
-old_dtd = bytes.fromhex('6fc200a0a0a0555030203500501d7400001a')  # 2560x1440@120
-new_dtd = bytes.fromhex('ebd700a0a0405e6030203600501d7400001a')  # 2560x1600@120 RB
+old_dtd = bytes.fromhex("6fc200a0a0a0555030203500501d7400001a")  # 2560x1440@120
+new_dtd = bytes.fromhex("ebd700a0a0405e6030203600501d7400001a")  # 2560x1600@120 RB
 
-data = bytearray(open('/usr/lib/firmware/edid/samsung-q800t-hdmi2.1', 'rb').read())
+data = bytearray(open("/usr/lib/firmware/edid/samsung-q800t-hdmi2.1", "rb").read())
 i = 0
 while i <= len(data) - 18:
-    if data[i:i+18] == old_dtd:
-        data[i:i+18] = new_dtd
+    if data[i : i + 18] == old_dtd:
+        data[i : i + 18] = new_dtd
     i += 1
 
 # Recalculate checksums for each 128-byte block
 for block in range(len(data) // 128):
     offset = block * 128
-    s = sum(data[offset:offset+127]) % 256
-    data[offset+127] = (256 - s) % 256
+    s = sum(data[offset : offset + 127]) % 256
+    data[offset + 127] = (256 - s) % 256
 
-open('/usr/lib/firmware/edid/samsung-q800t-hdmi2.1', 'wb').write(data)
+open("/usr/lib/firmware/edid/samsung-q800t-hdmi2.1", "wb").write(data)
 ```
 
 After patching, regenerate initramfs: `sudo mkinitcpio -P`

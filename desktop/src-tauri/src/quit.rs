@@ -12,12 +12,18 @@ struct ExitState {
 }
 
 #[derive(PartialEq, Eq, Debug)]
-enum Action { None, RestoreTray, Quit }
+enum Action {
+    None,
+    RestoreTray,
+    Quit,
+}
 
 impl ExitRequests {
     fn ask(&self, from_tray_only: bool) -> u32 {
         let mut state = self.0.lock().expect("exit request mutex");
-        if let Some((id, _)) = state.pending { return id; }
+        if let Some((id, _)) = state.pending {
+            return id;
+        }
         state.sequence = state.sequence.wrapping_add(1).max(1);
         let id = state.sequence;
         state.pending = Some((id, from_tray_only));
@@ -25,7 +31,11 @@ impl ExitRequests {
     }
 
     fn current(&self) -> Option<u32> {
-        self.0.lock().expect("exit request mutex").pending.map(|(id, _)| id)
+        self.0
+            .lock()
+            .expect("exit request mutex")
+            .pending
+            .map(|(id, _)| id)
     }
 
     pub fn clear(&self) {
@@ -34,12 +44,20 @@ impl ExitRequests {
 
     fn answer(&self, token: u32, confirmed: bool) -> Action {
         let mut state = self.0.lock().expect("exit request mutex");
-        let Some((id, from_tray_only)) = state.pending else { return Action::None };
-        if token != id { return Action::None; }
+        let Some((id, from_tray_only)) = state.pending else {
+            return Action::None;
+        };
+        if token != id {
+            return Action::None;
+        }
         state.pending = None;
-        if confirmed { Action::Quit }
-        else if from_tray_only { Action::RestoreTray }
-        else { Action::None }
+        if confirmed {
+            Action::Quit
+        } else if from_tray_only {
+            Action::RestoreTray
+        } else {
+            Action::None
+        }
     }
 }
 
@@ -47,13 +65,19 @@ impl ExitRequests {
 pub mod commands {
     use super::Action;
     use crate::AppDaemonState;
-    use crate::win_gate::tauri_shell::{open_or_focus_lobby_webview, destroy_lobby_webview_to_zero_ram, LOBBY_WINDOW_LABEL};
+    use crate::win_gate::tauri_shell::{
+        LOBBY_WINDOW_LABEL, destroy_lobby_webview_to_zero_ram, open_or_focus_lobby_webview,
+    };
     use tauri::{AppHandle, Emitter, Manager, State};
 
     pub fn ask(app: &AppHandle) -> Result<u32, String> {
         let state = app.state::<AppDaemonState>();
-        if state.win_gate.is_explicit_quit_requested() { return Ok(0); }
-        let token = state.exit_requests.ask(app.get_webview_window(LOBBY_WINDOW_LABEL).is_none());
+        if state.win_gate.is_explicit_quit_requested() {
+            return Ok(0);
+        }
+        let token = state
+            .exit_requests
+            .ask(app.get_webview_window(LOBBY_WINDOW_LABEL).is_none());
         if let Err(error) = open_or_focus_lobby_webview(app) {
             state.exit_requests.clear();
             return Err(error);
@@ -65,7 +89,9 @@ pub mod commands {
     }
 
     #[tauri::command]
-    pub fn request_desktop_exit(app: AppHandle) -> Result<u32, String> { ask(&app) }
+    pub fn request_desktop_exit(app: AppHandle) -> Result<u32, String> {
+        ask(&app)
+    }
 
     #[tauri::command]
     pub fn pending_desktop_exit(state: State<'_, AppDaemonState>) -> Option<u32> {
@@ -74,10 +100,15 @@ pub mod commands {
 
     #[tauri::command]
     pub fn answer_desktop_exit(
-        window: tauri::WebviewWindow, app: AppHandle, state: State<'_, AppDaemonState>,
-        token: u32, confirmed: bool,
+        window: tauri::WebviewWindow,
+        app: AppHandle,
+        state: State<'_, AppDaemonState>,
+        token: u32,
+        confirmed: bool,
     ) {
-        if window.label() != LOBBY_WINDOW_LABEL || state.win_gate.is_explicit_quit_requested() { return; }
+        if window.label() != LOBBY_WINDOW_LABEL || state.win_gate.is_explicit_quit_requested() {
+            return;
+        }
         match state.exit_requests.answer(token, confirmed) {
             Action::None => {}
             Action::RestoreTray => destroy_lobby_webview_to_zero_ram(&app),

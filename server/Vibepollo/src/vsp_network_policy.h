@@ -72,7 +72,7 @@ namespace vibe::policy {
   inline constexpr uint16_t kVspSyntheticUlaSeg2 = 0x0100U;
   inline constexpr std::array<uint8_t, 3> kVspSyntheticOverlayIpv4Prefix {198U, 19U, 254U};
   inline constexpr uint32_t kVspSyntheticOverlayIpv4NetHost = 0xC613'FE00U;  // 198.19.254.0/24
-  inline constexpr uint32_t kClashFakeIpBenchmarkNetHost = 0xC612'0000U;     // 198.18.0.0/15
+  inline constexpr uint32_t kClashFakeIpBenchmarkNetHost = 0xC612'0000U;  // 198.18.0.0/15
 
   [[nodiscard]] constexpr bool is_vsp_synthetic_overlay_bus_ipv4_host(uint32_t ip_host_order) noexcept {
     return (ip_host_order & 0xFFFF'FF00U) == kVspSyntheticOverlayIpv4NetHost;
@@ -93,12 +93,19 @@ namespace vibe::policy {
   /// Authoritative 8-scheme Route A+ bootstrap whitelist matching `easytier-ffi/src/pipe_config.rs` & Android.
   inline constexpr std::string_view kDefaultEasyTierPeerScheme = "udp";
   inline constexpr std::array<std::string_view, 8> kSupportedEasyTierPipeSchemes {
-    "udp", "tcp", "ws", "wss", "http", "https", "txt", "srv"
+    "udp",
+    "tcp",
+    "ws",
+    "wss",
+    "http",
+    "https",
+    "txt",
+    "srv"
   };
 
   inline constexpr std::string_view kDefaultEasyTierBootstrapPeer =
 #include "../../../core/easytier-v2.7.2/easytier-contrib/vv_mesh_seed.inc"
-  ;
+    ;
   inline constexpr std::string_view kDefaultEasyTierInstanceName = "vibepollo-host";
   inline constexpr std::string_view kDefaultEasyTierHostname = "Vibepollo-PC";
   inline constexpr std::string_view kDefaultEasyTierDataPlaneMode = "inproc-raw-pipe";
@@ -156,10 +163,10 @@ namespace vibe::policy {
   inline constexpr uint32_t kDefaultRuntimeFloorBitrateKbps = 4'000U;
   inline constexpr uint32_t kAbsoluteMinBitrateFloorKbps = 1'500U;
 
-  inline constexpr uint32_t kDefaultFpsX100 = 12'000U;              // 120.00 Hz
-  inline constexpr uint32_t kFallbackReconfigureFpsX100 = 6'000U;   // 60.00 Hz
-  inline constexpr uint32_t kMinCoordinatorFpsX100 = 3'000U;        // 30.00 Hz
-  inline constexpr uint32_t kMinVbvFpsX100 = 2'400U;                // 24.00 Hz
+  inline constexpr uint32_t kDefaultFpsX100 = 12'000U;  // 120.00 Hz
+  inline constexpr uint32_t kFallbackReconfigureFpsX100 = 6'000U;  // 60.00 Hz
+  inline constexpr uint32_t kMinCoordinatorFpsX100 = 3'000U;  // 30.00 Hz
+  inline constexpr uint32_t kMinVbvFpsX100 = 2'400U;  // 24.00 Hz
 
   inline constexpr uint64_t kSingleFrameVbvHeadroomPct = 115ULL;
   inline constexpr uint64_t kMinSingleFrameVbvBits = 64'000ULL;
@@ -203,7 +210,9 @@ namespace vibe::policy {
 
   [[nodiscard]] constexpr bool is_supported_easytier_pipe_scheme(std::string_view lowered_scheme) noexcept {
     for (std::string_view allowed : kSupportedEasyTierPipeSchemes) {
-      if (lowered_scheme == allowed) return true;
+      if (lowered_scheme == allowed) {
+        return true;
+      }
     }
     return false;
   }

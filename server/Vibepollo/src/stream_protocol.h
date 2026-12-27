@@ -71,9 +71,15 @@ namespace stream {
         ch = static_cast<char>(ch - 'A' + 'a');
       }
     }
-    if (lowered == "h264" || lowered == "h.264") return "H.264";
-    if (lowered == "h265" || lowered == "hevc") return "HEVC";
-    if (lowered == "av1") return "AV1";
+    if (lowered == "h264" || lowered == "h.264") {
+      return "H.264";
+    }
+    if (lowered == "h265" || lowered == "hevc") {
+      return "HEVC";
+    }
+    if (lowered == "av1") {
+      return "AV1";
+    }
     return std::string(codec);
   }
 

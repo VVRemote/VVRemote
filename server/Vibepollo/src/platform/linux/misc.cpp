@@ -54,16 +54,17 @@
 // local includes
 #include "graphics.h"
 #include "misc.h"
+#include "packaging/linux/vibepollo-session-stream-environment.h"
 #include "render_device.h"
-#include "src/platform/common_services.h"
 #include "src/boost_process_shim.h"
 #include "src/config.h"
 #include "src/entry_handler.h"
 #include "src/logging.h"
 #include "src/platform/common.h"
+#include "src/platform/common_services.h"
 #include "src/video.h"
-#include "packaging/linux/vibepollo-session-stream-environment.h"
 #ifdef __linux__
+  #include "src/lutris_integration.h"
   #include "src/platform/linux/display_backend.h"
   #include "src/platform/linux/display_restore_capture.h"
   #include "src/platform/linux/private_display.h"
@@ -71,7 +72,6 @@
   #include "src/platform/linux/process_group.h"
   #include "src/platform/linux/scoped_capability.h"
   #include "src/steam_integration.h"
-  #include "src/lutris_integration.h"
 #endif
 #include "vaapi.h"
 #ifdef SUNSHINE_BUILD_STEAMOS
@@ -460,11 +460,15 @@ namespace platf {
           const auto it = std::find_if(env.cbegin(), env.cend(), [&field](const auto &entry) {
             return entry.get_name() == field.name;
           });
-          if (it == env.cend()) continue;
+          if (it == env.cend()) {
+            continue;
+          }
           const auto value = it->to_string();
           // Empty optional toggles/numeric settings must not turn a bootstrap
           // request into a failed launch. Text fields preserve empty values.
-          if (value.empty() && field.type != VIBEPOLLO_STREAM_TEXT) continue;
+          if (value.empty() && field.type != VIBEPOLLO_STREAM_TEXT) {
+            continue;
+          }
           auto assignment = std::string {field.name} + '=' + value;
           if (!vibepollo_stream_environment_entry_is_safe(assignment.c_str(), nullptr) ||
               assignment.size() + 1 > VIBEPOLLO_STREAM_ENVIRONMENT_MAX_BYTES - stream_environment_bytes) {
@@ -494,7 +498,9 @@ namespace platf {
         ec = std::make_error_code(std::errc::no_such_file_or_directory);
         return bp::child();
       }
-      if (parts.size() > 1) args.assign(parts.begin() + 1, parts.end());
+      if (parts.size() > 1) {
+        args.assign(parts.begin() + 1, parts.end());
+      }
     }
 
     v2::process_stdio stdio {};
@@ -649,7 +655,8 @@ namespace platf {
           BOOST_LOG(warning) << "Cannot raise thread priority to nice "sv << linux_nice
                              << " because CAP_SYS_NICE "sv
                              << (capability_state == linux_security::scoped_effective_capability::state_e::unavailable ?
-                                   "is not permitted"sv : "could not be raised safely"sv);
+                                   "is not permitted"sv :
+                                   "could not be raised safely"sv);
         } else if (setpriority_result == -1) {
           BOOST_LOG(warning) << "setpriority failed for nice "sv << linux_nice << ": "sv << strerror(setpriority_error);
         } else {
@@ -1382,12 +1389,18 @@ namespace platf {
     const auto valid = [&] {
       return std::chrono::steady_clock::now() < deadline && (!allowed || allowed());
     };
-    if (!valid()) return {};
+    if (!valid()) {
+      return {};
+    }
 #ifdef SUNSHINE_BUILD_GAMESCOPE
-    if (sources[source::GAMESCOPE]) return {};
+    if (sources[source::GAMESCOPE]) {
+      return {};
+    }
 #endif
 #ifdef SUNSHINE_BUILD_CUDA
-    if (sources[source::NVFBC] && hwdevice_type == mem_type_e::cuda) return {};
+    if (sources[source::NVFBC] && hwdevice_type == mem_type_e::cuda) {
+      return {};
+    }
 #endif
     std::vector<std::string> outputs;
 #ifdef SUNSHINE_BUILD_WAYLAND
@@ -1396,17 +1409,17 @@ namespace platf {
     } else
 #endif
 #ifdef SUNSHINE_BUILD_DRM
-    if (sources[source::KMS]) {
+      if (sources[source::KMS]) {
       outputs = kms_display_names(hwdevice_type);
     } else
 #endif
 #ifdef SUNSHINE_BUILD_X11
-    if (sources[source::X11]) {
+      if (sources[source::X11]) {
       outputs = x11_display_names();
     } else
 #endif
 #ifdef SUNSHINE_BUILD_PORTAL
-    if (sources[source::PORTAL]) {
+      if (sources[source::PORTAL]) {
       // Preserve backend precedence without opening an interactive session.
       static std::atomic_bool warned {false};
       if (!warned.exchange(true, std::memory_order_relaxed)) {
@@ -1416,7 +1429,7 @@ namespace platf {
     } else
 #endif
 #ifdef SUNSHINE_BUILD_KWIN
-    if (sources[source::KWIN]) {
+      if (sources[source::KWIN]) {
       outputs = kwin_display_names_for_restore(deadline, allowed);
     } else
 #endif
@@ -1459,12 +1472,15 @@ namespace platf {
       }
       return result;
     };
-#ifdef SUNSHINE_BUILD_DRM
-    if (auto result = try_backend("KMS", [&] { return kms_display_names(hwdevice_type); }, kms_display)) {
+  #ifdef SUNSHINE_BUILD_DRM
+    if (auto result = try_backend("KMS", [&] {
+          return kms_display_names(hwdevice_type);
+        },
+                                  kms_display)) {
       return result;
     }
-#endif
-#ifdef SUNSHINE_BUILD_X11
+  #endif
+  #ifdef SUNSHINE_BUILD_X11
     // Verified Gamescope discovery imports its Xwayland DISPLAY at startup.
     // X11 supplies the ordinary SDR path on rootless SteamOS installations.
     if (!hdr_required && std::getenv("DISPLAY")) {
@@ -1472,7 +1488,7 @@ namespace platf {
         return result;
       }
     }
-#endif
+  #endif
     BOOST_LOG(error) << "Gamescope and regular display capture are unavailable for the requested format.";
     return nullptr;
   }
@@ -1494,8 +1510,9 @@ namespace platf {
     const bool private_output = linux_private_display::is_private_output(display_name);
     const bool prefer_private_kms =
       !sources[source::KMS] && linux_private_display_capture::prefer_kms(
-        config::video.capture.empty(), private_output
-      );
+                                 config::video.capture.empty(),
+                                 private_output
+                               );
     if (private_output && !config::video.capture.empty() && config::video.capture != "kms") {
       BOOST_LOG(warning) << "Using explicitly selected capture method [" << config::video.capture
                          << "] for a virtual display. KMS is recommended for maximum compatibility; "
@@ -1685,14 +1702,16 @@ namespace platf {
 #endif
 #ifdef SUNSHINE_BUILD_PORTAL
     if (linux_private_display_capture::probe_portal(
-          config::video.capture.empty(), config::video.capture == "portal",
+          config::video.capture.empty(),
+          config::video.capture == "portal",
           native_compositor_selected,
-#ifdef SUNSHINE_BUILD_DRM
+  #ifdef SUNSHINE_BUILD_DRM
           sources[source::KMS]
-#else
+  #else
           false
-#endif
-        ) && verify_portal()) {
+  #endif
+        ) &&
+        verify_portal()) {
       sources[source::PORTAL] = true;
     }
 #endif

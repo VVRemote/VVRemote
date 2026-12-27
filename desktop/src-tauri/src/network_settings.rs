@@ -137,7 +137,10 @@ impl NetworkSettings {
     }
 
     fn snapshot(&self) -> Result<NetworkSnapshot, String> {
-        let preferences = *self.saved.lock().map_err(|_| crate::ui_language::network_unavailable())?;
+        let preferences = *self
+            .saved
+            .lock()
+            .map_err(|_| crate::ui_language::network_unavailable())?;
         Ok(NetworkSnapshot {
             preferences,
             adapters: adapters(),
@@ -149,7 +152,10 @@ impl NetworkSettings {
     fn save(&self, next: NetworkPreferences) -> Result<(), String> {
         next.validate()?;
         persist(&self.file, next)?;
-        let mut saved = self.saved.lock().map_err(|_| crate::ui_language::network_unavailable())?;
+        let mut saved = self
+            .saved
+            .lock()
+            .map_err(|_| crate::ui_language::network_unavailable())?;
         next.stream.install()?;
         *saved = next;
         Ok(())
@@ -174,7 +180,9 @@ impl NetworkSettings {
 }
 
 fn persist(path: &Path, value: NetworkPreferences) -> Result<(), String> {
-    let parent = path.parent().ok_or(crate::ui_language::network_location())?;
+    let parent = path
+        .parent()
+        .ok_or(crate::ui_language::network_location())?;
     fs::create_dir_all(parent).map_err(|e| crate::ui_language::network_directory(&e))?;
     let temp = path.with_extension(format!("{}.tmp", std::process::id()));
     let data = serde_json::to_vec_pretty(&value).map_err(|e| e.to_string())?;
@@ -197,7 +205,9 @@ pub async fn get_controller_network(
     state: tauri::State<'_, crate::AppDaemonState>,
 ) -> Result<NetworkSnapshot, String> {
     let network = state.network.clone();
-    tokio::task::spawn_blocking(move || network.snapshot()).await.map_err(|e| e.to_string())?
+    tokio::task::spawn_blocking(move || network.snapshot())
+        .await
+        .map_err(|e| e.to_string())?
 }
 
 #[cfg(feature = "desktop-shell")]
@@ -215,9 +225,13 @@ pub async fn save_controller_network(
         let _guard = permit;
         network.save(preferences)?;
         peers.invalidate();
-        if let Ok(mut cached) = nat.lock() { *cached = None; }
+        if let Ok(mut cached) = nat.lock() {
+            *cached = None;
+        }
         network.snapshot()
-    }).await.map_err(|e| e.to_string())??;
+    })
+    .await
+    .map_err(|e| e.to_string())??;
     state.host_ipc.invalidate_reads();
     Ok(snapshot)
 }
@@ -225,7 +239,9 @@ pub async fn save_controller_network(
 #[cfg(feature = "desktop-shell")]
 #[tauri::command]
 pub async fn test_controller_network(preferences: NetworkPreferences) -> Result<String, String> {
-    tokio::task::spawn_blocking(move || preferences.validate()).await.map_err(|e| e.to_string())??;
+    tokio::task::spawn_blocking(move || preferences.validate())
+        .await
+        .map_err(|e| e.to_string())??;
     let mut report = Vec::new();
     preferences.stream.check().await?;
     report.push(match preferences.stream {

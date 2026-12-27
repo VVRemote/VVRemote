@@ -27,7 +27,9 @@ impl CredentialStorage for FileCredentialStorage {
 }
 
 fn restricted_atomic_file(path: &std::path::Path) -> std::io::Result<AtomicWriteFile> {
-    let options = OpenOptions::new();    #[cfg(unix)]    let mut options = options;
+    let options = OpenOptions::new();
+    #[cfg(unix)]
+    let mut options = options;
     #[cfg(unix)]
     {
         atomic_write_file::unix::OpenOptionsExt::preserve_mode(&mut options, false);

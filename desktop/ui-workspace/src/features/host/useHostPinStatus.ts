@@ -18,21 +18,20 @@ const errors = {
 } as const;
 
 export function useHostPinStatus() {
-  const hostStatus = useWorkbenchStore(s => s.hostStatus);
-  const pairedClients = useWorkbenchStore(s => s.pairedClients);
-  const pollHostRuntimeState = useWorkbenchStore(s => s.pollHostRuntimeState);
-  const submitControllerPin = useWorkbenchStore(s => s.submitControllerPin);
-  const captureLocalHostPreview = useWorkbenchStore(s => s.captureLocalHostPreview);
+  const hostStatus = useWorkbenchStore((s) => s.hostStatus);
+  const pairedClients = useWorkbenchStore((s) => s.pairedClients);
+  const pollHostRuntimeState = useWorkbenchStore((s) => s.pollHostRuntimeState);
+  const submitControllerPin = useWorkbenchStore((s) => s.submitControllerPin);
+  const captureLocalHostPreview = useWorkbenchStore((s) => s.captureLocalHostPreview);
   const [controllerPin, setInput] = useState('');
   const [notice, setNotice] = useState<Notice | null>(null);
   const [pending, setPending] = useState<Submission | null>(null);
   const active = useRef<Submission | null>(null);
   const status = hostStatus?.pin_pairing;
-  const offline = hostStatus?.ipc_connected === false || hostStatus?.host_enabled === false ||
-    hostStatus?.quic_running === false;
+  const offline = hostStatus?.ipc_connected === false || hostStatus?.host_enabled === false || hostStatus?.quic_running === false;
   const waiting = !offline && status?.state === 'waiting' ? status.attempt_id : undefined;
   const connected = !!hostStatus?.client_connected;
-  const keys = pairedClients.map(c => c.ed25519_pubkey_hex.toLowerCase());
+  const keys = pairedClients.map((c) => c.ed25519_pubkey_hex.toLowerCase());
   const previous = useRef({ connected, keys: new Set(keys) });
 
   // Connection and list changes refresh the preview only. They may belong
@@ -40,7 +39,7 @@ export function useHostPinStatus() {
   useEffect(() => {
     const was = previous.current;
     const justConnected = connected && !was.connected;
-    const added = keys.some(key => !was.keys.has(key));
+    const added = keys.some((key) => !was.keys.has(key));
     previous.current = { connected, keys: new Set(keys) };
     if (!justConnected && !added) return;
     if (hasTauriInternals() && hostStatus?.ipc_connected && hostStatus.os_family !== 'macos') {
@@ -56,14 +55,22 @@ export function useHostPinStatus() {
     setNotice({ id, isError: id !== 'pair.paired' });
   }, []);
 
-  useEffect(() => () => { active.current = null; }, []);
+  useEffect(
+    () => () => {
+      active.current = null;
+    },
+    [],
+  );
   useEffect(() => {
     if (waiting) setNotice(null);
   }, [waiting]);
 
   useEffect(() => {
     if (!pending || hostStatus === pending.before) return;
-    if (offline) { finish('pair.pinUnavailable'); return; }
+    if (offline) {
+      finish('pair.pinUnavailable');
+      return;
+    }
     // A status poll can finish before the submission response. Wait for
     // the response's ID and compare it with the latest snapshot.
     if (!pending.attempt || !status) return;
@@ -90,12 +97,16 @@ export function useHostPinStatus() {
       if (active.current !== pending) return;
       finish('pair.pinUnconfirmed');
     }, 15000);
-    const polls = pending.attempt ? [300, 950].map(ms => window.setTimeout(() => {
-      if (document.visibilityState === 'visible') void pollHostRuntimeState();
-    }, ms)) : [];
+    const polls = pending.attempt
+      ? [300, 950].map((ms) =>
+          window.setTimeout(() => {
+            if (document.visibilityState === 'visible') void pollHostRuntimeState();
+          }, ms),
+        )
+      : [];
     return () => {
       window.clearTimeout(timeout);
-      polls.forEach(id => window.clearTimeout(id));
+      for (const id of polls) window.clearTimeout(id);
     };
   }, [pending, pollHostRuntimeState, finish]);
 
@@ -125,7 +136,10 @@ export function useHostPinStatus() {
         return;
       }
       setInput('');
-      if (typeof result.attempt_id !== 'string' || !result.attempt_id) { finish('pair.pinUnconfirmed'); return; }
+      if (typeof result.attempt_id !== 'string' || !result.attempt_id) {
+        finish('pair.pinUnconfirmed');
+        return;
+      }
       const submitted = { ...request, attempt: result.attempt_id };
       active.current = submitted;
       setPending(submitted);
@@ -135,11 +149,14 @@ export function useHostPinStatus() {
     }
   }
 
-  const message = pending ? (pending.attempt ? 'pair.pinSubmitted' : 'pair.pinSending')
-    : notice?.id ?? (waiting ? 'pair.pinWaiting' : null);
-  const pinNotice = message ? {
-    text: tr(message), isError: !!notice?.isError, pending: !!pending,
-    invalid: message === 'errors.invalidPin' || message === 'pair.pinFailed',
-  } : null;
+  const message = pending ? (pending.attempt ? 'pair.pinSubmitted' : 'pair.pinSending') : (notice?.id ?? (waiting ? 'pair.pinWaiting' : null));
+  const pinNotice = message
+    ? {
+        text: tr(message),
+        isError: !!notice?.isError,
+        pending: !!pending,
+        invalid: message === 'errors.invalidPin' || message === 'pair.pinFailed',
+      }
+    : null;
   return { controllerPin, setControllerPin, submitting: !!pending, pinNotice, submit };
 }

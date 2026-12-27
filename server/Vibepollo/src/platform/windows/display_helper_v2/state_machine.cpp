@@ -134,6 +134,7 @@ namespace display_helper::v2 {
       }
     }
   }  // namespace
+
   std::optional<std::pair<Snapshot, codec::layout_rotation_map_t>> SnapshotLedger::capture_filtered(const std::vector<std::string> &exclusions, const char *reason) {
     auto snap = service_.capture();
     if (!service_.topology_is_valid(snap.m_topology)) {
@@ -221,7 +222,8 @@ namespace display_helper::v2 {
     const std::string &virtual_device_id,
     const std::vector<std::string> &exclusions,
     std::set<std::string> &observed_absent_devices,
-    std::set<std::string> &observed_disabled_devices) {
+    std::set<std::string> &observed_disabled_devices
+  ) {
     display_device::EnumeratedDeviceList devices;
     ActiveTopology active_topology;
     try {
@@ -335,7 +337,8 @@ namespace display_helper::v2 {
         std::back_inserter(missing_group),
         [&topology_contains, &active_topology](const std::string &device_id) {
           return !topology_contains(active_topology, device_id);
-        });
+        }
+      );
       if (missing_group.empty()) {
         continue;
       }
@@ -419,8 +422,9 @@ namespace display_helper::v2 {
     SystemPorts &system,
     IVirtualDisplayDriver &virtual_display,
     GoldenHealth &golden_health,
-    RestoreState &restore_state)
-    : apply_(apply),
+    RestoreState &restore_state
+  ):
+      apply_(apply),
       recovery_(recovery),
       snapshots_(snapshots),
       system_(system),
@@ -504,10 +508,12 @@ namespace display_helper::v2 {
   void StateMachine::apply_recovery_policy_from_current_request() {
     restore_state_.always_restore_from_golden.store(
       current_request_.prefer_golden_first,
-      std::memory_order_release);
+      std::memory_order_release
+    );
     restore_state_.restore_on_disconnect.store(
       current_request_.restore_on_disconnect,
-      std::memory_order_release);
+      std::memory_order_release
+    );
     snapshots_.set_prefer_golden_first(current_request_.prefer_golden_first);
   }
 
@@ -548,7 +554,8 @@ namespace display_helper::v2 {
           current_request_.configuration->m_device_id,
           exclusions_vector(),
           observed_absent_baseline_devices_,
-          observed_disabled_baseline_devices_);
+          observed_disabled_baseline_devices_
+        );
       }
       transition(State::VirtualDisplayMonitoring, ApplyAction::Apply, ApplyStatus::Ok);
     } else {
@@ -742,7 +749,8 @@ namespace display_helper::v2 {
   void StateMachine::dispatch_apply_worker(
     const ApplyRequest &request,
     std::chrono::milliseconds delay,
-    bool reset_virtual_display) {
+    bool reset_virtual_display
+  ) {
     active_mutation_worker_ = ActiveMutationWorker {
       .kind = MutationWorkerKind::Apply,
       .generation = apply_.dispatch_apply(request, delay, reset_virtual_display),
@@ -769,7 +777,8 @@ namespace display_helper::v2 {
                resolved_target_->duplicate_device_ids.end(),
                [&device_id](const std::string &candidate) {
                  return boost::iequals(candidate, device_id);
-               })));
+               }
+             )));
   }
 
   bool StateMachine::virtual_identity_repair_available() const {
@@ -795,7 +804,8 @@ namespace display_helper::v2 {
   void StateMachine::queue_after_active_mutation(
     DeferredMutationCommand command,
     const char *label,
-    bool cancel_active_mutation) {
+    bool cancel_active_mutation
+  ) {
     // Cancellation is cooperative, but the active worker owns the durable
     // recovery boundary. Queue all commands that can replace or destroy that
     // state until its completion reports whether Windows was touched.
@@ -807,7 +817,8 @@ namespace display_helper::v2 {
 
   void StateMachine::enqueue_deferred_mutation_command(
     DeferredMutationCommand command,
-    const char *label) {
+    const char *label
+  ) {
     if (std::holds_alternative<VirtualDisplayRepairIntent>(command)) {
       const bool explicit_session_intent_waiting = std::any_of(
         deferred_mutation_commands_.begin(),
@@ -816,7 +827,8 @@ namespace display_helper::v2 {
           return std::holds_alternative<ApplyCommand>(queued) ||
                  std::holds_alternative<RevertCommand>(queued) ||
                  std::holds_alternative<DisarmCommand>(queued);
-        });
+        }
+      );
       if (explicit_session_intent_waiting) {
         // Device notifications are autonomous observations. They must never
         // overwrite a client command already waiting on the same mutation
@@ -832,7 +844,8 @@ namespace display_helper::v2 {
         old_end,
         [](const DeferredMutationCommand &queued) {
           return std::holds_alternative<VirtualDisplayRepairIntent>(queued);
-        });
+        }
+      );
       deferred_mutation_commands_.erase(new_end, old_end);
     } else if (!std::holds_alternative<ResetCommand>(command)) {
       // The queue is a recovery/mutation fence, not a historical command log.
@@ -847,7 +860,8 @@ namespace display_helper::v2 {
         old_end,
         [](const DeferredMutationCommand &queued) {
           return !std::holds_alternative<ResetCommand>(queued);
-        });
+        }
+      );
       const bool superseded = new_end != old_end;
       deferred_mutation_commands_.erase(new_end, old_end);
       if (superseded) {
@@ -872,7 +886,8 @@ namespace display_helper::v2 {
           return !is_stale_connection(repair->connection_epoch);
         }
         return false;
-      });
+      }
+    );
   }
 
   void StateMachine::drain_deferred_mutation_commands() {
@@ -892,7 +907,8 @@ namespace display_helper::v2 {
         } else {
           handle_reset_command(deferred);
         }
-      }, command);
+      },
+                 command);
     }
   }
 
@@ -1030,7 +1046,8 @@ namespace display_helper::v2 {
   }
 
   void StateMachine::set_recovery_status_result_callback(
-    std::function<void(std::uint64_t, RecoveryStatus, std::uint64_t, bool, std::uint64_t)> callback) {
+    std::function<void(std::uint64_t, RecoveryStatus, std::uint64_t, bool, std::uint64_t)> callback
+  ) {
     recovery_status_result_callback_ = std::move(callback);
   }
 
@@ -1111,9 +1128,7 @@ namespace display_helper::v2 {
   }
 
   void StateMachine::handle_message(const Message &message) {
-    std::visit([
-      this
-    ](const auto &payload) {
+    std::visit([this](const auto &payload) {
       using T = std::decay_t<decltype(payload)>;
       if constexpr (std::is_same_v<T, ApplyCommand>) {
         handle_apply_command(payload);
@@ -1152,21 +1167,32 @@ namespace display_helper::v2 {
       } else if constexpr (std::is_same_v<T, HelperEventMessage>) {
         handle_helper_event(payload);
       }
-    }, message);
+    },
+               message);
     notify_recovery_status();
   }
 
   void StateMachine::notify_recovery_status() {
     const auto ticket = recovery_status_policy_.ticket();
-    if (!ticket || !recovery_status_result_callback_) return;
+    if (!ticket || !recovery_status_result_callback_) {
+      return;
+    }
     const auto epoch = connection_epoch_provider_ ? connection_epoch_provider_() : current_connection_epoch_;
     const auto status = to_wire_status(recovery_status_policy_.query(
-      ticket, recovery_status_policy_.generation(), recovery_status_policy_.epoch(),
-      system_.current_generation(), epoch, mutation_worker_active(),
-      staged_state_reset_pending_ || !deferred_mutation_commands_.empty(), false));
+      ticket,
+      recovery_status_policy_.generation(),
+      recovery_status_policy_.epoch(),
+      system_.current_generation(),
+      epoch,
+      mutation_worker_active(),
+      staged_state_reset_pending_ || !deferred_mutation_commands_.empty(),
+      false
+    ));
     const auto event = recovery_status_policy_.event_revision();
     const auto notification = std::make_tuple(ticket, status, event, epoch);
-    if (last_recovery_notification_ == notification) return;
+    if (last_recovery_notification_ == notification) {
+      return;
+    }
     last_recovery_notification_ = notification;
     // A failed update is a hint; only a requested park ACK confirms failed
     // recovery is quiescent. Restored is terminal success with no active or
@@ -1366,7 +1392,8 @@ namespace display_helper::v2 {
       recovery_status_policy_.begin(
         command.restore_ticket,
         system_.current_generation(),
-        command.connection_epoch);
+        command.connection_epoch
+      );
     }
     system_.clear_pending_hdr_blank();
     // Latch explicit restore intent at ingress, before it can be deferred
@@ -1636,7 +1663,8 @@ namespace display_helper::v2 {
       current_epoch,
       mutation_worker_active(),
       operation_queued,
-      false);
+      false
+    );
 
     // This poll proves only that the controller is alive. It deliberately
     // does not assert a stream owner or move recovery backoff/grace state.
@@ -1656,7 +1684,8 @@ namespace display_helper::v2 {
         current_epoch,
         false,
         false,
-        true);
+        true
+      );
       if (result == recovery_status::status::failed && recovery_status_policy_.parked()) {
         scheduler_.disarm();
         deferred_recovery_display_event_.reset();
@@ -1681,7 +1710,8 @@ namespace display_helper::v2 {
         to_wire_status(result),
         recovery_status_policy_.event_revision(),
         parked_ack,
-        command.connection_epoch);
+        command.connection_epoch
+      );
     }
   }
 
@@ -1893,7 +1923,8 @@ namespace display_helper::v2 {
     if (completed.status == ApplyStatus::NeedsVirtualDisplayReset) {
       const auto decision = apply_.maybe_reset_virtual_display(
         completed.status,
-        completed.virtual_display_requested);
+        completed.virtual_display_requested
+      );
       if (decision == PolicyDecision::ResetVirtualDisplay) {
         dispatch_apply_worker(current_request_, std::chrono::milliseconds(0), true);
         return;
@@ -2158,7 +2189,8 @@ namespace display_helper::v2 {
       deferred_mutation_commands_.end(),
       [](const DeferredMutationCommand &command) {
         return !std::holds_alternative<ResetCommand>(command);
-      });
+      }
+    );
     if (exit_after_staged_state_reset_ && !completed.success) {
       // Do not drain a queued APPLY into a backend whose stale state could not
       // be cleared. Retire this helper first; the next connection receives a
@@ -2274,7 +2306,8 @@ namespace display_helper::v2 {
       completed.display_may_have_changed ? recovery_status::status::failed : recovery_status::status::unknown,
       recovery_status_policy_.ticket(),
       completed.generation,
-      recovery_status_policy_.epoch());
+      recovery_status_policy_.epoch()
+    );
     const auto failed_at = system_.now();
     scheduler_.on_attempt_failed(failed_at);
     recovery_event_feedback_quiet_until_ = failed_at + kRecoveryFeedbackQuietPeriod;
@@ -2305,7 +2338,8 @@ namespace display_helper::v2 {
         recovery_status::status::restored,
         recovery_status_policy_.ticket(),
         completed.generation,
-        recovery_status_policy_.epoch());
+        recovery_status_policy_.epoch()
+      );
       BOOST_LOG(info) << "Display helper: recovery validation succeeded, display settings restored.";
       recovery_armed_ = false;
       display_changes_pending_recovery_ = false;
@@ -2339,7 +2373,8 @@ namespace display_helper::v2 {
         deferred_mutation_commands_.end(),
         [](const DeferredMutationCommand &command) {
           return !std::holds_alternative<ResetCommand>(command);
-        });
+        }
+      );
       const bool reset_queued_after_recovery =
         staged_state_reset_pending_ ||
         std::any_of(
@@ -2347,7 +2382,8 @@ namespace display_helper::v2 {
           deferred_mutation_commands_.end(),
           [](const DeferredMutationCommand &command) {
             return std::holds_alternative<ResetCommand>(command);
-          });
+          }
+        );
       exit_after_staged_state_reset_ = reset_queued_after_recovery;
       drain_deferred_mutation_commands();
       if (deferred_followup_mutation && !staged_state_reset_failed) {
@@ -2376,7 +2412,8 @@ namespace display_helper::v2 {
       recovery_status::status::failed,
       recovery_status_policy_.ticket(),
       completed.generation,
-      recovery_status_policy_.epoch());
+      recovery_status_policy_.epoch()
+    );
     const auto failed_at = system_.now();
     scheduler_.on_attempt_failed(failed_at);
     recovery_event_feedback_quiet_until_ = failed_at + kRecoveryFeedbackQuietPeriod;
@@ -2422,7 +2459,8 @@ namespace display_helper::v2 {
             current_request_.configuration->m_device_id,
             exclusions_vector(),
             observed_absent_baseline_devices_,
-            observed_disabled_baseline_devices_)) {
+            observed_disabled_baseline_devices_
+          )) {
         BOOST_LOG(info) << "Display helper: a returned physical baseline device is missing from the live topology; admitting one bounded topology repair.";
         // The exact virtual configuration remains the capture target. Only the
         // live topology contract is extended, and one admission per explicit
@@ -2437,7 +2475,8 @@ namespace display_helper::v2 {
           expected_topology_,
           resolved_target_,
           std::chrono::milliseconds(0),
-          VerificationPurpose::BaselineTopologyReturn);
+          VerificationPurpose::BaselineTopologyReturn
+        );
         return;
       }
     }
@@ -2492,7 +2531,8 @@ namespace display_helper::v2 {
               .connection_epoch = current_connection_epoch_,
             },
             "virtual-display repair after mutation",
-            false);
+            false
+          );
         } else {
           BOOST_LOG(debug) << "Display helper: same-id virtual display event deferred while a display mutation is active.";
         }
@@ -2553,7 +2593,8 @@ namespace display_helper::v2 {
             .connection_epoch = current_connection_epoch_,
           },
           "virtual-display repair follow-up",
-          false);
+          false
+        );
         return;
       }
 
@@ -2667,7 +2708,8 @@ namespace display_helper::v2 {
           DisarmCommand {
             .connection_epoch = event.connection_epoch,
           },
-          "heartbeat DISARM");
+          "heartbeat DISARM"
+        );
       } else {
         queue_after_active_mutation(
           RevertCommand {
@@ -2675,7 +2717,8 @@ namespace display_helper::v2 {
             .immediate = true,
             .from_disconnect = true,
           },
-          "heartbeat REVERT");
+          "heartbeat REVERT"
+        );
       }
       return;
     }

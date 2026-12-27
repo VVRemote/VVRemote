@@ -4,14 +4,13 @@
  */
 #pragma once
 
+#include <boost/property_tree/json_parser.hpp>
+#include <boost/property_tree/ptree.hpp>
 #include <filesystem>
 #include <fstream>
 #include <optional>
 #include <string>
 #include <vector>
-
-#include <boost/property_tree/json_parser.hpp>
-#include <boost/property_tree/ptree.hpp>
 
 namespace display_helper {
   inline std::wstring restore_state_file_argument(const std::filesystem::path &path) {
@@ -25,7 +24,9 @@ namespace display_helper {
         continue;
       }
       quoted.append(backslashes * (ch == L'\"' ? 2 : 1), L'\\');
-      if (ch == L'\"') quoted += L'\\';
+      if (ch == L'\"') {
+        quoted += L'\\';
+      }
       quoted += ch;
       backslashes = 0;
     }
@@ -40,24 +41,36 @@ namespace display_helper {
     for (const auto &path : {state_file, backup_file}) {
       try {
         std::ifstream file(path, std::ios::binary);
-        if (!file) continue;
+        if (!file) {
+          continue;
+        }
         boost::property_tree::ptree state;
         boost::property_tree::read_json(file, state);
         const auto state_root = state.get_child_optional("root");
         const auto object = [](const boost::property_tree::ptree &node) {
-          if (!node.data().empty()) return false;
+          if (!node.data().empty()) {
+            return false;
+          }
           for (const auto &[key, value] : node) {
-            if (key.empty() || node.count(key) != 1) return false;
+            if (key.empty() || node.count(key) != 1) {
+              return false;
+            }
           }
           return true;
         };
-        if (!object(state) || !state_root || !object(*state_root)) continue;
+        if (!object(state) || !state_root || !object(*state_root)) {
+          continue;
+        }
         const auto value = state_root->get_child_optional("display_restore_prefer_golden");
         // Property_tree reads native JSON booleans and its own serialized boolean
         // strings identically. Accept only those scalars, never arrays or objects.
         if (value && value->empty()) {
-          if (value->data() == "true") return true;
-          if (value->data() == "false") return false;
+          if (value->data() == "true") {
+            return true;
+          }
+          if (value->data() == "false") {
+            return false;
+          }
         }
         // A valid primary is authoritative, including default/invalid policy.
         // Never revive an old preference from backup or another directory.
@@ -72,7 +85,8 @@ namespace display_helper {
   inline bool load_boot_restore_prefer_golden(
     const std::vector<std::filesystem::path> &config_roots,
     const std::vector<std::filesystem::path> &snapshot_roots,
-    const std::optional<std::filesystem::path> &state_file = std::nullopt) {
+    const std::optional<std::filesystem::path> &state_file = std::nullopt
+  ) {
     if (state_file) {
       // An explicit custom state path must never read another host's policy.
       return read_boot_restore_prefer_golden(*state_file).value_or(true);

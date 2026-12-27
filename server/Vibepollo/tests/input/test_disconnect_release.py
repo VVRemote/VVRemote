@@ -3,6 +3,7 @@
 
 No live keyboard, mouse, touch, or gamepad devices are used.
 """
+
 import argparse
 import os
 from pathlib import Path
@@ -11,7 +12,7 @@ import tempfile
 
 from test_delayed_mouse_release import ROOT, production_prelude, function
 
-EXTRA = r'''
+EXTRA = r"""
 using namespace std::literals;
 struct controller_packet {
   short controllerNumber;
@@ -89,9 +90,9 @@ namespace geometry {
   }
 }
 
-'''
+"""
 
-TESTS = r'''
+TESTS = r"""
 void key(std::shared_ptr<input_t> &input, short code, bool release = false, int mods = 0, int flags = 0) {
   keyboard_packet p {{release ? KEY_UP_EVENT_MAGIC : 0}, static_cast<char>(flags), code, static_cast<char>(mods)};
   passthrough(input, &p);
@@ -554,67 +555,96 @@ int main(int argc, char **argv) {
     } else return 2;
   } else { return 2; }
 }
-'''
+"""
 
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument('--source', type=Path, default=ROOT / 'src/input.cpp')
-    parser.add_argument('--compiler', choices=('c++', 'msvc'), default='c++')
+    parser.add_argument("--source", type=Path, default=ROOT / "src/input.cpp")
+    parser.add_argument("--compiler", choices=("c++", "msvc"), default="c++")
     args = parser.parse_args()
     source = args.source.read_text()
-    prelude = production_prelude(source).replace('std::list<int> input_queue;', 'std::list<std::vector<uint8_t>> input_queue;\n  std::atomic_bool input_queue_task_scheduled {false};\n  int feedback_queue = 0;\n  bool persist_gamepads = false;')
-    prelude = prelude.replace('void push(std::function<void()> f) { tasks.push_back(std::move(f)); }',
-                              'template<class F, class... A> void push(F f, A... a) { tasks.push_back([=] { f(a...); }); }')
-    prelude = prelude.replace('constexpr int KEY_UP_EVENT_MAGIC = 2;', 'constexpr int KEY_UP_EVENT_MAGIC = 0x04;')
-    prelude = prelude.replace('constexpr int MOUSE_BUTTON_UP_EVENT_MAGIC_GEN5 = 1;', 'constexpr int MOUSE_BUTTON_UP_EVENT_MAGIC_GEN5 = 0x09;')
-    crypto_source = (ROOT / 'src/crypto.h').read_text()
-    permissions = crypto_source[crypto_source.index('  enum class PERM :'):crypto_source.index('  struct command_entry_t')]
-    prelude += '\nnamespace crypto {\n' + permissions + '\n}\n'
-    signatures = (
-        'void send_gamepad_state(const gamepad_t &gamepad)',
-        'short map_keycode(short keycode)',
-        'bool passthrough_guide_key(input_t &input, uint16_t key_code, bool release',
-        'inline void update_shortcutFlags(int *flags, short keyCode, bool release)',
-        'bool is_modifier(uint16_t keyCode)',
-        'uint16_t host_keycode(uint16_t key)',
-        'void refresh_shortcut_flags(input_t &input)',
-        'void release_key(const held_key_t &key)',
-        'void send_key_and_modifiers(const held_key_t &key, int shortcut_flags)',
-        'void repeat_key(std::shared_ptr<input_t> input, uint16_t key_code)',
-        'void passthrough(std::shared_ptr<input_t> &input, PNV_KEYBOARD_PACKET packet',
-        'void passthrough(std::shared_ptr<input_t> &input, PNV_MOUSE_BUTTON_PACKET packet)',
-        'void free_gamepad(platf::input_t &platf_input, int id)',
-        'void reset_gamepad(gamepad_t &gamepad)',
-        'void passthrough(std::shared_ptr<input_t> &input, PSS_CONTROLLER_ARRIVAL_PACKET packet)',
-        'void passthrough(std::shared_ptr<input_t> &input, PNV_MULTI_CONTROLLER_PACKET packet)',
-        'void passthrough(std::shared_ptr<input_t> &input, std::vector<std::uint8_t> &&input_data, const crypto::PERM &permission)',
-        'void reset(std::shared_ptr<input_t> &input)',
+    prelude = production_prelude(source).replace(
+        "std::list<int> input_queue;",
+        "std::list<std::vector<uint8_t>> input_queue;\n  std::atomic_bool input_queue_task_scheduled {false};\n  int feedback_queue = 0;\n  bool persist_gamepads = false;",
     )
-    handlers = '\n'.join(function(source, signature) for signature in signatures if signature in source)
+    prelude = prelude.replace(
+        "void push(std::function<void()> f) { tasks.push_back(std::move(f)); }",
+        "template<class F, class... A> void push(F f, A... a) { tasks.push_back([=] { f(a...); }); }",
+    )
+    prelude = prelude.replace("constexpr int KEY_UP_EVENT_MAGIC = 2;", "constexpr int KEY_UP_EVENT_MAGIC = 0x04;")
+    prelude = prelude.replace(
+        "constexpr int MOUSE_BUTTON_UP_EVENT_MAGIC_GEN5 = 1;", "constexpr int MOUSE_BUTTON_UP_EVENT_MAGIC_GEN5 = 0x09;"
+    )
+    crypto_source = (ROOT / "src/crypto.h").read_text()
+    permissions = crypto_source[
+        crypto_source.index("  enum class PERM :") : crypto_source.index("  struct command_entry_t")
+    ]
+    prelude += "\nnamespace crypto {\n" + permissions + "\n}\n"
+    signatures = (
+        "void send_gamepad_state(const gamepad_t &gamepad)",
+        "short map_keycode(short keycode)",
+        "bool passthrough_guide_key(input_t &input, uint16_t key_code, bool release",
+        "inline void update_shortcutFlags(int *flags, short keyCode, bool release)",
+        "bool is_modifier(uint16_t keyCode)",
+        "uint16_t host_keycode(uint16_t key)",
+        "void refresh_shortcut_flags(input_t &input)",
+        "void release_key(const held_key_t &key)",
+        "void send_key_and_modifiers(const held_key_t &key, int shortcut_flags)",
+        "void repeat_key(std::shared_ptr<input_t> input, uint16_t key_code)",
+        "void passthrough(std::shared_ptr<input_t> &input, PNV_KEYBOARD_PACKET packet",
+        "void passthrough(std::shared_ptr<input_t> &input, PNV_MOUSE_BUTTON_PACKET packet)",
+        "void free_gamepad(platf::input_t &platf_input, int id)",
+        "void reset_gamepad(gamepad_t &gamepad)",
+        "void passthrough(std::shared_ptr<input_t> &input, PSS_CONTROLLER_ARRIVAL_PACKET packet)",
+        "void passthrough(std::shared_ptr<input_t> &input, PNV_MULTI_CONTROLLER_PACKET packet)",
+        "void passthrough(std::shared_ptr<input_t> &input, std::vector<std::uint8_t> &&input_data, const crypto::PERM &permission)",
+        "void reset(std::shared_ptr<input_t> &input)",
+    )
+    handlers = "\n".join(function(source, signature) for signature in signatures if signature in source)
     import re
+
     cases = list(dict.fromkeys(re.findall(r'test == "([^"]+)"', TESTS)))
     failed = []
-    with tempfile.TemporaryDirectory(prefix='input-disconnect-') as temp:
-        cpp, binary = Path(temp) / 'test.cpp', Path(temp) / ('test.exe' if os.name == 'nt' else 'test')
+    with tempfile.TemporaryDirectory(prefix="input-disconnect-") as temp:
+        cpp, binary = Path(temp) / "test.cpp", Path(temp) / ("test.exe" if os.name == "nt" else "test")
         cpp.write_text(prelude + EXTRA + handlers + TESTS)
-        if args.compiler == 'msvc':
-            command = ['cl', '/nologo', '/std:c++20', '/EHsc', f'/I{ROOT}',
-                       str(cpp), f'/Fe:{binary}', f'/Fo:{Path(temp) / "test.obj"}']
+        if args.compiler == "msvc":
+            command = [
+                "cl",
+                "/nologo",
+                "/std:c++20",
+                "/EHsc",
+                f"/I{ROOT}",
+                str(cpp),
+                f"/Fe:{binary}",
+                f"/Fo:{Path(temp) / 'test.obj'}",
+            ]
         else:
-            command = ['c++', '-I', str(ROOT), '-std=c++20', '-Wall', '-Wextra', '-Wno-sign-compare',
-                       '-Wno-unused-const-variable', '-Wno-missing-field-initializers',
-                       str(cpp), '-o', str(binary)]
+            command = [
+                "c++",
+                "-I",
+                str(ROOT),
+                "-std=c++20",
+                "-Wall",
+                "-Wextra",
+                "-Wno-sign-compare",
+                "-Wno-unused-const-variable",
+                "-Wno-missing-field-initializers",
+                str(cpp),
+                "-o",
+                str(binary),
+            ]
         subprocess.run(command, check=True)
         for case in cases:
             result = subprocess.run([str(binary), case], capture_output=True, text=True)
-            print(f'{"PASS" if result.returncode == 0 else "FAIL"}: {case}')
+            print(f"{'PASS' if result.returncode == 0 else 'FAIL'}: {case}")
             if result.returncode:
                 failed.append(case)
                 print(result.stderr)
-    print(f'{len(cases) - len(failed)}/{len(cases)} passed')
+    print(f"{len(cases) - len(failed)}/{len(cases)} passed")
     return bool(failed)
 
 
-if __name__ == '__main__':
+if __name__ == "__main__":
     raise SystemExit(main())

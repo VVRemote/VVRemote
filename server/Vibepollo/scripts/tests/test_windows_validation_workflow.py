@@ -1,4 +1,5 @@
 """Validate signing-independent Windows compilation and CTest dispatch contracts."""
+
 from pathlib import Path
 import re
 import unittest
@@ -20,11 +21,16 @@ class WindowsValidationWorkflow(unittest.TestCase):
         cls.reusable = (ROOT / ".github/workflows/ci-windows.yml").read_text()
 
     def test_opt_in_tests_preserve_artifact_only_dispatch(self):
-        self.assertRegex(self.wrapper, r"build_tests:\n        description: [^\n]+\n        type: boolean\n        default: false")
+        self.assertRegex(
+            self.wrapper, r"build_tests:\n        description: [^\n]+\n        type: boolean\n        default: false"
+        )
         self.assertIn("build_tests: ${{ inputs.build_tests }}", self.wrapper)
         self.assertIn("build_only: true", self.wrapper)
         self.assertIn("release_commit: ${{ github.sha }}", self.wrapper)
-        self.assertRegex(self.wrapper, r"use_self_hosted:\n        description: [^\n]+\n        type: boolean\n        default: false")
+        self.assertRegex(
+            self.wrapper,
+            r"use_self_hosted:\n        description: [^\n]+\n        type: boolean\n        default: false",
+        )
         self.assertNotIn("daily_unsigned:", self.wrapper)
         self.assertNotIn("secrets:", self.wrapper)
         self.assertNotIn("write", self.wrapper)
@@ -42,7 +48,10 @@ class WindowsValidationWorkflow(unittest.TestCase):
         self.assertLess(self.reusable.index(build), self.reusable.index(execute))
 
     def test_artifact_signing_remains_daily_only(self):
-        for name in ("Locate OpenSSL for artifact-only daily signing", "Self-sign only the daily gamepad catalog and setup tool"):
+        for name in (
+            "Locate OpenSSL for artifact-only daily signing",
+            "Self-sign only the daily gamepad catalog and setup tool",
+        ):
             signing = step(self.reusable, name)
             self.assertIn("if: inputs.daily_unsigned", signing)
             self.assertNotIn("if: inputs.build_tests", signing)

@@ -15,15 +15,15 @@ from test_build_api_compatibility import function
 
 def main():
     parser = argparse.ArgumentParser()
-    parser.add_argument('--compiler', default='c++')
-    parser.add_argument('--root', type=Path, default=Path(__file__).resolve().parents[4])
+    parser.add_argument("--compiler", default="c++")
+    parser.add_argument("--root", type=Path, default=Path(__file__).resolve().parents[4])
     args = parser.parse_args()
     root = args.root
-    provider = (root / 'src/provider_scan_protocol.cpp').read_text()
-    lutris = (root / 'src/lutris_integration.cpp').read_text()
-    autosync = (root / 'src/steam_auto_sync_policy.cpp').read_text()
-    artwork = (root / 'src/steam_artwork.cpp').read_text()
-    code = r'''
+    provider = (root / "src/provider_scan_protocol.cpp").read_text()
+    lutris = (root / "src/lutris_integration.cpp").read_text()
+    autosync = (root / "src/steam_auto_sync_policy.cpp").read_text()
+    artwork = (root / "src/steam_artwork.cpp").read_text()
+    code = r"""
 #include "src/steam_artwork.h"
 #include "src/file_clock.h"
 #include <fstream>
@@ -60,17 +60,17 @@ clock_time last_write_time(const path &, std::error_code &ec) {
 }
 }
 namespace fs = testfs;
-'''
-    code += function(provider, 'std::string artwork_revision(')
-    code += function(lutris, 'void hash_bytes(')
-    code += function(lutris, 'void hash_path(').replace('std::filesystem', 'testfs')
+"""
+    code += function(provider, "std::string artwork_revision(")
+    code += function(lutris, "void hash_bytes(")
+    code += function(lutris, "void hash_path(").replace("std::filesystem", "testfs")
     code += 'constexpr std::string_view separator {"\\x1f", 1};\n'
-    code += function(autosync, 'void mix(')
-    code += function(autosync, 'template<typename T>')
-    code += function(autosync, 'void mix_path(').replace('std::filesystem', 'testfs')
-    code += function(artwork, 'std::optional<platf::steam::artwork::source_fingerprint_t> fingerprint(')
-    code += function(artwork, 'bool read_meta(')
-    code += r'''
+    code += function(autosync, "void mix(")
+    code += function(autosync, "template<typename T>")
+    code += function(autosync, "void mix_path(").replace("std::filesystem", "testfs")
+    code += function(artwork, "std::optional<platf::steam::artwork::source_fingerprint_t> fingerprint(")
+    code += function(artwork, "bool read_meta(")
+    code += r"""
 std::string unique_suffix() { return "fixture"; }
 bool replace_atomically(const fs::path &temporary, const fs::path &target) {
   std::error_code ec;
@@ -78,9 +78,9 @@ bool replace_atomically(const fs::path &temporary, const fs::path &target) {
   std::filesystem::rename(temporary, target, ec);
   return !ec;
 }
-'''
-    code += function(artwork, 'bool write_meta(')
-    code += r'''
+"""
+    code += function(artwork, "bool write_meta(")
+    code += r"""
 int main(int argc, char **argv) {
   assert(argc == 2);
   const fs::path metadata(argv[1]);
@@ -164,16 +164,29 @@ int main(int argc, char **argv) {
   actual = 123; hash_path(actual, {}); expected = 123; hash_bytes(expected, ""); assert(actual == expected);
   actual = 123; mix_path(actual, {}); expected = 123; mix(expected, ""); mix(expected, separator); assert(actual == expected);
 }
-'''
+"""
     with tempfile.TemporaryDirectory() as temp:
-        source = Path(temp) / 'file_clock.cpp'
-        binary = Path(temp) / 'file_clock'
+        source = Path(temp) / "file_clock.cpp"
+        binary = Path(temp) / "file_clock"
         source.write_text(code)
-        subprocess.run([args.compiler, '-std=c++23', '-Wall', '-Wextra', '-Werror',
-                        '-I', str(root), str(source), '-o', str(binary)], check=True)
+        subprocess.run(
+            [
+                args.compiler,
+                "-std=c++23",
+                "-Wall",
+                "-Wextra",
+                "-Werror",
+                "-I",
+                str(root),
+                str(source),
+                "-o",
+                str(binary),
+            ],
+            check=True,
+        )
         subprocess.run([str(binary), str(Path(temp) / "artwork.meta")], check=True)
-    print('Four production fingerprint functions passed with signed 128-bit clock counts')
+    print("Four production fingerprint functions passed with signed 128-bit clock counts")
 
 
-if __name__ == '__main__':
+if __name__ == "__main__":
     main()

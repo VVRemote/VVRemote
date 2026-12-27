@@ -17,7 +17,7 @@ namespace display_helper::v2::diagnostics {
       static SinkState state;
       return state;
     }
-  }
+  }  // namespace
 
   void set_sink(Sink next_sink) {
     auto &state = sink_state();

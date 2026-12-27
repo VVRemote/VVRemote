@@ -412,14 +412,15 @@ namespace platf::dualsense_usbip {
     return feed(bytes, capture_receive_incarnation(), now);
   }
 
-  bool session::feed(std::span<const std::uint8_t> bytes, std::uint64_t incarnation,
-                     std::chrono::steady_clock::time_point now) {
+  bool session::feed(std::span<const std::uint8_t> bytes, std::uint64_t incarnation, std::chrono::steady_clock::time_point now) {
     if (failed_ || finished_ || bytes.size() > max_buffer - receive_.size()) {
       fail();
       return false;
     }
     feed_incarnation_ = incarnation;
-    if (receive_.empty()) receive_incarnation_ = incarnation;
+    if (receive_.empty()) {
+      receive_incarnation_ = incarnation;
+    }
     receive_time_ = now;
     receive_.insert(receive_.end(), bytes.begin(), bytes.end());
     while (!failed_ && !finished_ && parse_one()) {

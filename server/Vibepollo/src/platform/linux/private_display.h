@@ -4,8 +4,8 @@
  */
 #pragma once
 
-#include "src/remote_display_topology.h"
 #include "src/display_target_lease.h"
+#include "src/remote_display_topology.h"
 
 #include <chrono>
 #include <display_device/types.h>

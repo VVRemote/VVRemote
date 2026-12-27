@@ -1,7 +1,7 @@
 #pragma once
 
-#include <cstdint>
 #include <chrono>
+#include <cstdint>
 #include <string_view>
 
 namespace platf::frame_push::policy {
@@ -31,10 +31,14 @@ namespace platf::frame_push::policy {
   }
 
   constexpr bool target_matches_capture_output(
-    std::uint32_t target_width, std::uint32_t target_height,
-    std::uint32_t target_luid_low, std::int32_t target_luid_high,
-    std::uint32_t capture_width, std::uint32_t capture_height,
-    std::uint32_t capture_luid_low, std::int32_t capture_luid_high
+    std::uint32_t target_width,
+    std::uint32_t target_height,
+    std::uint32_t target_luid_low,
+    std::int32_t target_luid_high,
+    std::uint32_t capture_width,
+    std::uint32_t capture_height,
+    std::uint32_t capture_luid_low,
+    std::int32_t capture_luid_high
   ) noexcept {
     return target_width != 0 && target_height != 0 &&
            (target_luid_low != 0 || target_luid_high != 0) &&
@@ -46,8 +50,10 @@ namespace platf::frame_push::policy {
   // protocol can describe FP16/scRGB, but the current Sunshine display path
   // does not yet carry enough color metadata to map that mode safely.
   constexpr bool supports_capture_color_mode(
-    std::uint32_t format, std::uint32_t transport_color_space,
-    bool output_color_space_known, std::uint32_t output_color_space
+    std::uint32_t format,
+    std::uint32_t transport_color_space,
+    bool output_color_space_known,
+    std::uint32_t output_color_space
   ) noexcept {
     constexpr std::uint32_t kBgra8Unorm = 87;
     constexpr std::uint32_t kSdrP709 = 0;

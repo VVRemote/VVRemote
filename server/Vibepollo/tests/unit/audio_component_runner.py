@@ -1,4 +1,5 @@
 """Compile complete production translation units; never extract/generate C++."""
+
 from pathlib import Path
 import os
 import subprocess
@@ -15,10 +16,20 @@ def run(repository, compiler, sanitize, group):
             flags += ["-I", json_include]
         if sanitize:
             flags += ["-fsanitize=address,undefined", "-fno-omit-frame-pointer"]
-        subprocess.run([compiler, *flags, "-I", str(repository),
-                        str(repository / "tests/unit/test_audio_context.cpp"),
-                        str(repository / "src/audio_context.cpp"), "-o", str(binary)],
-                       check=True, timeout=120)
+        subprocess.run(
+            [
+                compiler,
+                *flags,
+                "-I",
+                str(repository),
+                str(repository / "tests/unit/test_audio_context.cpp"),
+                str(repository / "src/audio_context.cpp"),
+                "-o",
+                str(binary),
+            ],
+            check=True,
+            timeout=120,
+        )
         subprocess.run([str(binary), group], check=True, timeout=30)
         if group == "context.":
             subprocess.run([str(binary), "transition."], check=True, timeout=30)

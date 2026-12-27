@@ -10,21 +10,19 @@ import { useRuntimeSync } from '@/store/useRuntimeSync';
 import { useWorkbenchStore } from '@/store/useWorkbenchStore';
 import { paintTheme } from '@/store/workbenchTypes';
 
-const DeviceAppListView = lazy(() => import('@/features/controller/DeviceDetailViews')
-  .then(m => ({ default: m.DeviceAppListView })));
-const DeviceTransferView = lazy(() => import('@/features/controller/ScreenWallAndToolsView')
-  .then(m => ({ default: m.DeviceTransferView })));
-const ControllerSettingsCard = lazy(() => import('@/features/controller/ControllerSettingsCard')
-  .then(m => ({ default: m.ControllerSettingsCard })));
-const HostCenterView = lazy(() => import('@/features/host/HostCenterView')
-  .then(m => ({ default: m.HostCenterView })));
-const NetworkDiagnosticsView = lazy(() => import('@/features/network/NetworkDiagnosticsView')
-  .then(m => ({ default: m.NetworkDiagnosticsView })));
-const HostSettingsCenterView = lazy(() => import('@/features/host/HostSettingsCenterView')
-  .then(m => ({ default: m.HostSettingsCenterView })));
+const DeviceAppListView = lazy(() => import('@/features/controller/DeviceDetailViews').then((m) => ({ default: m.DeviceAppListView })));
+const DeviceTransferView = lazy(() => import('@/features/controller/ScreenWallAndToolsView').then((m) => ({ default: m.DeviceTransferView })));
+const ControllerSettingsCard = lazy(() => import('@/features/controller/ControllerSettingsCard').then((m) => ({ default: m.ControllerSettingsCard })));
+const HostCenterView = lazy(() => import('@/features/host/HostCenterView').then((m) => ({ default: m.HostCenterView })));
+const NetworkDiagnosticsView = lazy(() => import('@/features/network/NetworkDiagnosticsView').then((m) => ({ default: m.NetworkDiagnosticsView })));
+const HostSettingsCenterView = lazy(() => import('@/features/host/HostSettingsCenterView').then((m) => ({ default: m.HostSettingsCenterView })));
 
 function Loading() {
-  return <div role="status" className="rounded-[8px] border border-vd-border bg-vd-low p-8 text-center text-xs text-vd-muted">{tr('common.loading')}</div>;
+  return (
+    <div role="status" className="rounded-[8px] border border-vd-border bg-vd-low p-8 text-center text-xs text-vd-muted">
+      {tr('common.loading')}
+    </div>
+  );
 }
 
 function RuntimeSync() {
@@ -34,11 +32,11 @@ function RuntimeSync() {
 
 export function App() {
   useI18n();
-  const ready = useWorkbenchStore(s => s.ready);
-  const controllerReady = useWorkbenchStore(s => s.controllerReady);
-  const activeSection = useWorkbenchStore(s => s.activeSection);
-  const deviceSubView = useWorkbenchStore(s => s.deviceSubView);
-  const theme = useWorkbenchStore(s => s.theme);
+  const ready = useWorkbenchStore((s) => s.ready);
+  const controllerReady = useWorkbenchStore((s) => s.controllerReady);
+  const activeSection = useWorkbenchStore((s) => s.activeSection);
+  const deviceSubView = useWorkbenchStore((s) => s.deviceSubView);
+  const theme = useWorkbenchStore((s) => s.theme);
   const { hydratePreferences, setSidebarCollapsed, bootstrap } = useWorkbenchStore.getState();
   const autoCollapsedRef = useRef(false);
   const mainRef = useRef<HTMLElement>(null);
@@ -92,9 +90,15 @@ export function App() {
   return (
     <div className="relative flex h-screen w-screen overflow-hidden bg-vd-surface text-vd-fg">
       <RuntimeSync />
-      <a href="#workspace-main"
+      {/* biome-ignore lint/a11y/useValidAnchor: skip-to-main anchor link */}
+      <a
+        href="#workspace-main"
         className="fixed left-3 top-3 z-50 -translate-y-[200%] rounded-md bg-vd-primary px-3 py-2 text-sm text-vd-on-primary focus:translate-y-0"
-        onClick={event => { event.preventDefault(); mainRef.current?.focus(); }}>
+        onClick={(event) => {
+          event.preventDefault();
+          mainRef.current?.focus();
+        }}
+      >
         {tr('nav.skipToMain')}
       </a>
       {dragging && (
@@ -107,9 +111,7 @@ export function App() {
       <div
         role={banner?.isError ? 'alert' : 'status'}
         className={`fixed bottom-4 right-4 z-50 max-w-[90vw] break-words rounded-[6px] border px-3.5 py-2 text-xs shadow-md empty:sr-only ${
-          banner?.isError
-            ? 'border-vd-error/45 bg-vd-high text-vd-error'
-            : 'border-vd-secondary/45 bg-vd-high text-vd-secondary'
+          banner?.isError ? 'border-vd-error/45 bg-vd-high text-vd-error' : 'border-vd-secondary/45 bg-vd-high text-vd-secondary'
         }`}
       >
         {banner?.text}
@@ -118,25 +120,16 @@ export function App() {
       <div className="flex min-w-0 flex-1 flex-col">
         <WorkspaceTopbar />
         <AppUpdateBanner />
-        <main id="workspace-main" aria-labelledby="workspace-heading" ref={mainRef} tabIndex={0}
-          className="vd-scroll flex-1 scroll-pb-16 overflow-y-auto p-4 pb-20 sm:p-6 sm:pb-20 md:scroll-pb-0 md:pb-6">
+        <main id="workspace-main" aria-labelledby="workspace-heading" ref={mainRef} tabIndex={0} className="vd-scroll flex-1 scroll-pb-16 overflow-y-auto p-4 pb-20 sm:p-6 sm:pb-20 md:scroll-pb-0 md:pb-6">
           <div className="mx-auto max-w-6xl">
             {!ready && !(controllerReady && activeSection === 'controller') ? (
               <Loading />
             ) : (
               <Suspense fallback={<Loading />}>
-                {activeSection === 'controller' && deviceSubView.mode === 'none' && (
-                  <ControllerWorkbenchView />
-                )}
-                {activeSection === 'controller' && deviceSubView.mode === 'apps' && (
-                  <DeviceAppListView />
-                )}
-                {activeSection === 'controller' && deviceSubView.mode === 'transfer' && (
-                  <DeviceTransferView />
-                )}
-                {activeSection === 'controller' && deviceSubView.mode === 'settings' && (
-                  <ControllerSettingsCard key={deviceSubView.deviceId} />
-                )}
+                {activeSection === 'controller' && deviceSubView.mode === 'none' && <ControllerWorkbenchView />}
+                {activeSection === 'controller' && deviceSubView.mode === 'apps' && <DeviceAppListView />}
+                {activeSection === 'controller' && deviceSubView.mode === 'transfer' && <DeviceTransferView />}
+                {activeSection === 'controller' && deviceSubView.mode === 'settings' && <ControllerSettingsCard key={deviceSubView.deviceId} />}
                 {activeSection === 'host' && <HostCenterView />}
                 {activeSection === 'network' && <NetworkDiagnosticsView />}
                 {activeSection === 'settings' && <HostSettingsCenterView />}

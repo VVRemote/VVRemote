@@ -1,4 +1,5 @@
 """Compile production diagnostic branches with inert Windows boundary fakes."""
+
 import pathlib
 import subprocess
 import sys
@@ -20,7 +21,7 @@ def block(source, marker):
 
 pump = (root / "src/platform/windows/display_helper_v2/win_event_pump.cpp").read_text()
 monitor = (root / "src/platform/windows/display_output_monitor.cpp").read_text()
-program = r'''
+program = r"""
 #include <algorithm>
 #include <atomic>
 #include <cassert>
@@ -82,11 +83,13 @@ namespace display_helper::v2 {
     void log_device_event(WPARAM, LPARAM) noexcept;
     void cleanup_notifications() {}
   };
-'''
+"""
 program += block(pump, "  LRESULT CALLBACK WinEventPump::wnd_proc")
 program += block(pump, "  void WinEventPump::signal")
-program += block(pump, "  void WinEventPump::log_device_event").replace("device_diagnostics::context_t::clock::now()", "fake_now")
-program += r'''
+program += block(pump, "  void WinEventPump::log_device_event").replace(
+    "device_diagnostics::context_t::clock::now()", "fake_now"
+)
+program += r"""
 }
 namespace winrt::Windows::Graphics::Display {
   enum class AdvancedColorKind { StandardDynamicRange, WideColorGamut, HighDynamicRange };
@@ -104,13 +107,13 @@ struct Sender {
 };
 auto make_callback(std::shared_ptr<Notifications> notifications, bool captured_hdr) {
   const std::uint64_t observation_id = 7;
-'''
+"""
 program += block(monitor, "const auto color_changed =") + "; return color_changed; }\n"
 program += "void initial_color(std::shared_ptr<Notifications> notifications, bool captured_hdr, Kind initial_kind) {\n"
 program += "const bool initial_hdr = initial_kind == Kind::HighDynamicRange;\n"
 program += "const std::uint64_t observation_id = 7;\n"
 program += block(monitor, "if (initial_hdr != captured_hdr") + "\n}\n"
-program += r'''
+program += r"""
 enum class capture_e { ok, timeout, reinit, error, interrupted };
 namespace platf { using ::capture_e; }
 struct Ipc {
@@ -123,29 +126,39 @@ struct Ipc {
   void initialize_if_needed() {}
   bool peek_shared_texture_desc(int &) { return descriptor; }
 };
-'''
+"""
 wgc = (root / "src/platform/windows/display_wgc.cpp").read_text()
-for mode, end_marker in (("vram", "    timeout = effective_wgc_timeout"), ("ram", "    winrt::com_ptr<ID3D11Texture2D> gpu_tex;")):
+for mode, end_marker in (
+    ("vram", "    timeout = effective_wgc_timeout"),
+    ("ram", "    winrt::com_ptr<ID3D11Texture2D> gpu_tex;"),
+):
     start = wgc.index(f"  capture_e display_wgc_ipc_{mode}_t::snapshot(")
     start = wgc.index("    if (!_ipc_session)", start)
     end = wgc.index(end_marker, start)
-    program += f"capture_e {mode}_preamble(Ipc *_ipc_session) {{\nconst bool cursor_visible = true;\n" + wgc[start:end] + "return capture_e::ok; }\n"
+    program += (
+        f"capture_e {mode}_preamble(Ipc *_ipc_session) {{\nconst bool cursor_visible = true;\n"
+        + wgc[start:end]
+        + "return capture_e::ok; }\n"
+    )
 program += "capture_e descriptor(Ipc *_ipc_session) { int desc;\n"
 program += block(wgc, "if (!_ipc_session->peek_shared_texture_desc(desc))") + " return capture_e::ok; }\n"
 base = (root / "src/platform/windows/display_base.cpp").read_text()
 before = block(base, "if (output_monitor && output_monitor->reinit_requested())")
-after = block(base[base.index(before) + len(before):], "if (output_monitor && output_monitor->reinit_requested())")
-program += r'''
+after = block(base[base.index(before) + len(before) :], "if (output_monitor && output_monitor->reinit_requested())")
+program += r"""
 struct Monitor { bool requested; bool reinit_requested() { return requested; } unsigned diagnostic_id() { return 7; } };
 unsigned releases = 0;
 void release_snapshot() { ++releases; }
-'''
+"""
 program += "capture_e before_snapshot(Monitor *output_monitor) {\n" + before + "return capture_e::ok; }\n"
 program += "capture_e after_snapshot(Monitor *output_monitor, capture_e status) {\n" + after + "return status; }\n"
 video = (root / "src/video.cpp").read_text()
 program += "std::pair<capture_e, bool> manual_switch(capture_e status, bool artificial_reinit) {\n"
-program += block(video, "if (artificial_reinit && status != platf::capture_e::error)") + "return {status, artificial_reinit}; }\n"
-program += r'''
+program += (
+    block(video, "if (artificial_reinit && status != platf::capture_e::error)")
+    + "return {status, artificial_reinit}; }\n"
+)
+program += r"""
 bool contains(const std::string &value) {
   return std::any_of(logs.begin(), logs.end(), [&](const auto &line) { return line.find(value) != std::string::npos; });
 }
@@ -266,12 +279,15 @@ int main() {
   assert(identities.identity(L'M', L"1") == 1);
   assert(identities.identity(L'M', std::wstring(513, L'x')) == 0);
 }
-'''
+"""
 
 with tempfile.TemporaryDirectory(prefix="capture-restart-diagnostics-") as temp:
     path = pathlib.Path(temp)
     source, binary = path / "diagnostics.cpp", path / "diagnostics"
     source.write_text(program)
-    subprocess.run([compiler, "-std=c++23", "-Wall", "-Wextra", "-Werror", "-I", str(root), str(source), "-o", str(binary)], check=True)
+    subprocess.run(
+        [compiler, "-std=c++23", "-Wall", "-Wextra", "-Werror", "-I", str(root), str(source), "-o", str(binary)],
+        check=True,
+    )
     subprocess.run([str(binary)], check=True)
 print("Production WinRT/device diagnostics: routing, privacy, bounds and rate-limit scenarios passed")

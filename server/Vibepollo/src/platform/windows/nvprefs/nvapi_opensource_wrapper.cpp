@@ -22,9 +22,9 @@ namespace {
   constexpr NvU32 NVAPI_DRS_GETSETTING_NEW_ID = 0xEA99498D;
   constexpr NvU32 NVAPI_DRS_ENUMSETTINGS_NEW_ID = 0xCFD6983E;
 
-  using drs_set_setting_new_fn = NvAPI_Status(__cdecl *) (NvDRSSessionHandle, NvDRSProfileHandle, NVDRS_SETTING *, NvU32, NvU32);
-  using drs_get_setting_new_fn = NvAPI_Status(__cdecl *) (NvDRSSessionHandle, NvDRSProfileHandle, NvU32, NVDRS_SETTING *, NvU32 *);
-  using drs_enum_settings_fn = NvAPI_Status(__cdecl *) (NvDRSSessionHandle, NvDRSProfileHandle, NvU32, NvU32 *, NVDRS_SETTING *);
+  using drs_set_setting_new_fn = NvAPI_Status(__cdecl *)(NvDRSSessionHandle, NvDRSProfileHandle, NVDRS_SETTING *, NvU32, NvU32);
+  using drs_get_setting_new_fn = NvAPI_Status(__cdecl *)(NvDRSSessionHandle, NvDRSProfileHandle, NvU32, NVDRS_SETTING *, NvU32 *);
+  using drs_enum_settings_fn = NvAPI_Status(__cdecl *)(NvDRSSessionHandle, NvDRSProfileHandle, NvU32, NvU32 *, NVDRS_SETTING *);
 
   drs_set_setting_new_fn drs_set_setting_new = nullptr;
   drs_get_setting_new_fn drs_get_setting_new = nullptr;

@@ -14,9 +14,21 @@
 #include <utility>
 
 namespace nvhttp::handoff {
-  enum class operation_e { start, cancel, other };
-  enum class result_e { admitted, waiting, busy };
-  enum class end_e { disconnected, expired, stopping };
+  enum class operation_e {
+    start,
+    cancel,
+    other
+  };
+  enum class result_e {
+    admitted,
+    waiting,
+    busy
+  };
+  enum class end_e {
+    disconnected,
+    expired,
+    stopping
+  };
 
   using task_t = std::function<void()>;
   using submit_t = std::function<void(task_t)>;
@@ -24,6 +36,7 @@ namespace nvhttp::handoff {
 
   class admission_t {
     struct job_t;
+
     struct state_t: std::enable_shared_from_this<state_t> {
       std::mutex mutex;
       bool stopping = false;
@@ -40,7 +53,12 @@ namespace nvhttp::handoff {
     };
 
     struct job_t {
-      enum class phase_e { pending, reserved, running, done };
+      enum class phase_e {
+        pending,
+        reserved,
+        running,
+        done
+      };
       phase_e phase = phase_e::pending;  // protected by state_t::mutex
       std::uint64_t id = 0;
       clock_t::time_point deadline;
@@ -53,18 +71,21 @@ namespace nvhttp::handoff {
     struct lease_t {
       std::shared_ptr<state_t> state;
       std::uint64_t id;
-      ~lease_t() { state->finish(id); }
+
+      ~lease_t() {
+        state->finish(id);
+      }
     };
 
     std::shared_ptr<state_t> state_ = std::make_shared<state_t>();
 
   public:
-    result_e submit(operation_e operation, submit_t submit, task_t task,
-                    pending_peer_factory_t make_peer = {}, std::function<void(end_e)> on_end = {},
-                    clock_t::time_point deadline = {}) {
+    result_e submit(operation_e operation, submit_t submit, task_t task, pending_peer_factory_t make_peer = {}, std::function<void(end_e)> on_end = {}, clock_t::time_point deadline = {}) {
       auto state = state_;
       std::unique_lock lock(state->mutex);
-      if (state->stopping) return result_e::busy;
+      if (state->stopping) {
+        return result_e::busy;
+      }
       if (state->active_id == 0) {
         const auto id = ++state->next_id;
         state->active_id = id;
@@ -87,7 +108,9 @@ namespace nvhttp::handoff {
         return result_e::busy;
       }
       auto peer = make_peer();
-      if (!peer) return result_e::busy;
+      if (!peer) {
+        return result_e::busy;
+      }
       auto job = std::make_shared<job_t>();
       job->deadline = deadline;
       job->submit = std::move(submit);
@@ -121,8 +144,12 @@ namespace nvhttp::handoff {
         pending = state->pending;
         reserved = state->reserved;
       }
-      if (pending) state->abort(pending, end_e::stopping);
-      if (reserved) state->abort(reserved, end_e::stopping);
+      if (pending) {
+        state->abort(pending, end_e::stopping);
+      }
+      if (reserved) {
+        state->abort(reserved, end_e::stopping);
+      }
     }
   };
 
@@ -130,7 +157,9 @@ namespace nvhttp::handoff {
     std::shared_ptr<job_t> next;
     {
       std::lock_guard lock(mutex);
-      if (active_id != id) return;
+      if (active_id != id) {
+        return;
+      }
       active_id = 0;
       if (!stopping && pending) {
         next = std::move(pending);
@@ -143,7 +172,9 @@ namespace nvhttp::handoff {
     }
     if (next) {
       try {
-        next->peer->prepare([state = shared_from_this(), next](bool ready) { state->prepared(next, ready); });
+        next->peer->prepare([state = shared_from_this(), next](bool ready) {
+          state->prepared(next, ready);
+        });
       } catch (...) {
         abort(next, end_e::stopping);
       }
@@ -168,7 +199,9 @@ namespace nvhttp::handoff {
       on_end = std::move(job->on_end);
     }
     job->peer->stop();
-    if (on_end) on_end(reason);
+    if (on_end) {
+      on_end(reason);
+    }
   }
 
   inline void admission_t::state_t::prepared(const std::shared_ptr<job_t> &job, bool ready) {
@@ -178,10 +211,14 @@ namespace nvhttp::handoff {
     }
     {
       std::lock_guard lock(mutex);
-      if (job->phase != job_t::phase_e::reserved || reserved != job || stopping) return;
+      if (job->phase != job_t::phase_e::reserved || reserved != job || stopping) {
+        return;
+      }
     }
     try {
-      job->submit([state = shared_from_this(), job] { state->run(job); });
+      job->submit([state = shared_from_this(), job] {
+        state->run(job);
+      });
     } catch (...) {
       abort(job, end_e::stopping);
     }
@@ -193,7 +230,9 @@ namespace nvhttp::handoff {
     bool rejected = false;
     {
       std::lock_guard lock(mutex);
-      if (job->phase != job_t::phase_e::reserved || reserved != job || active_id != job->id) return;
+      if (job->phase != job_t::phase_e::reserved || reserved != job || active_id != job->id) {
+        return;
+      }
       if (stopping) {
         rejected = true;
         rejection = end_e::stopping;
@@ -202,7 +241,9 @@ namespace nvhttp::handoff {
         rejection = end_e::expired;
       } else if (!job->peer->connected()) {
         rejected = true;
-        if (clock_t::now() >= job->deadline) rejection = end_e::expired;
+        if (clock_t::now() >= job->deadline) {
+          rejection = end_e::expired;
+        }
       } else if (clock_t::now() >= job->deadline) {
         rejected = true;
         rejection = end_e::expired;

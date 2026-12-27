@@ -20,10 +20,8 @@ use vibe_quic_core::{
 };
 
 use crate::{
-    DEFAULT_ANDROID_LOG_FILTER, LOGGER_INIT,
-    platform_media_sink::default_platform_media_sink,
-    vibe_jni::*,
-    vibe_jni_input::jint_to_u32_bits,
+    DEFAULT_ANDROID_LOG_FILTER, LOGGER_INIT, platform_media_sink::default_platform_media_sink,
+    vibe_jni::*, vibe_jni_input::jint_to_u32_bits,
 };
 
 /// `ABI-R4-01` Static JNI method descriptor table paired 1-to-1 with Android
@@ -51,8 +49,14 @@ pub(crate) const DESCRIPTOR_CHECKS: &[(&str, &str)] = &[
     ("nativeHostDisplayMode", "(J)J"),
     ("nativeNetworkDebugJson", "(JZ)Ljava/lang/String;"),
     ("nativeActiveRoute", "(J)Ljava/lang/String;"),
-    ("nativePrewarmMesh", "(Ljava/lang/String;Ljava/lang/String;)I"),
-    ("nativeQueryApps", "(Ljava/lang/String;JLjava/lang/String;)Ljava/lang/String;"),
+    (
+        "nativePrewarmMesh",
+        "(Ljava/lang/String;Ljava/lang/String;)I",
+    ),
+    (
+        "nativeQueryApps",
+        "(Ljava/lang/String;JLjava/lang/String;)Ljava/lang/String;",
+    ),
     ("nativeDisplayScale", "(JII)J"),
     ("nativeNetworkTiming", "(J)J"),
     ("nativeMediaLoss", "(J)J"),
@@ -69,7 +73,10 @@ pub(crate) const DESCRIPTOR_CHECKS: &[(&str, &str)] = &[
     ("nativeSetHostPrivacyScreen", "(JZZ)I"),
     ("nativeSetHostAudioOutputMode", "(JI)I"),
     ("nativeProbeDirectStunEndpoint", "(Ljava/lang/String;II)I"),
-    ("nativeProbeHostEndpointIdentity", "(Ljava/lang/String;II)Ljava/lang/String;"),
+    (
+        "nativeProbeHostEndpointIdentity",
+        "(Ljava/lang/String;II)Ljava/lang/String;",
+    ),
     ("nativeNotifyPathHandover", "(JJILjava/lang/String;)I"),
     ("nativeConfirmHardwareLtrDecoded", "(JIII)I"),
     ("nativeSetWireObservability", "(JZI)I"),
@@ -86,11 +93,23 @@ pub(crate) const DESCRIPTOR_CHECKS: &[(&str, &str)] = &[
     ("nativeSendControllerSnapshot", "(JIIIIISSSS)I"),
     ("nativeSendPointerKeyAndWheel", "(JIIIIIIIIZZII)I"),
     ("nativeSendKeyAllUpSync", "(JII)I"),
-    ("nativeFileSessionConnect", "(Ljava/lang/String;JLjava/lang/String;)J"),
+    (
+        "nativeFileSessionConnect",
+        "(Ljava/lang/String;JLjava/lang/String;)J",
+    ),
     ("nativeFileSessionClose", "(J)V"),
-    ("nativeFileListDirJson", "(JZLjava/lang/String;)Ljava/lang/String;"),
-    ("nativeFileWalkDirJson", "(JZLjava/lang/String;)Ljava/lang/String;"),
-    ("nativeFileMkdir", "(JZLjava/lang/String;Ljava/lang/String;)I"),
+    (
+        "nativeFileListDirJson",
+        "(JZLjava/lang/String;)Ljava/lang/String;",
+    ),
+    (
+        "nativeFileWalkDirJson",
+        "(JZLjava/lang/String;)Ljava/lang/String;",
+    ),
+    (
+        "nativeFileMkdir",
+        "(JZLjava/lang/String;Ljava/lang/String;)I",
+    ),
     (
         "nativeFileTransferOpen",
         "(JZZLjava/lang/String;JLjava/lang/String;)Ljava/lang/String;",
@@ -326,7 +345,19 @@ fn test_jni_round3_cumulative_wheel_273_notch_wrap_14arg_video_and_hw_ltr_confir
     let neg_seq_5: jint = 0xFFFF_FFF4u32 as jint;
     assert_eq!(
         vibe_client_send_pointer_key_and_wheel(
-            cli_h, 0, jint_to_u32_bits(neg_seq_1), 100, 100, 0, 0, 0, 0, 0, 0, 0, 0,
+            cli_h,
+            0,
+            jint_to_u32_bits(neg_seq_1),
+            100,
+            100,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
         ),
         0
     );
@@ -465,8 +496,11 @@ fn test_jni_round3_cumulative_wheel_273_notch_wrap_14arg_video_and_hw_ltr_confir
             std::thread::sleep(Duration::from_millis(5));
         }
     }
-    let keys: Vec<_> = popped_events.iter().filter(|e| e.has_key_edge != 0)
-        .map(|e| (e.edge_vk_code, e.edge_is_down)).collect();
+    let keys: Vec<_> = popped_events
+        .iter()
+        .filter(|e| e.has_key_edge != 0)
+        .map(|e| (e.edge_vk_code, e.edge_is_down))
+        .collect();
     let left = 0x25 | KEY_EDGE_EXTENDED_E0;
     assert_eq!(keys, [(left, 1), (left, 0)]);
     popped_events.retain(|e| e.has_key_edge == 0);
@@ -530,7 +564,15 @@ fn test_r6_d1_jni_pause_e1_0x0213_bare_0x0200_and_extended_e0_end_to_end_unmaske
     let mut init_kbps = 0u32;
     let cli_h = unsafe {
         vibe_client_connect_and_launch(
-            addr_c.as_ptr(), cli_id, srv_c.as_ptr(), 1, 1920, 1080, 6_000, 20_000, &mut init_kbps,
+            addr_c.as_ptr(),
+            cli_id,
+            srv_c.as_ptr(),
+            1,
+            1920,
+            1080,
+            6_000,
+            20_000,
+            &mut init_kbps,
         )
     };
     assert!(cli_h > 0);

@@ -6,12 +6,13 @@
 
 #ifdef _WIN32
 
-  #include <cstdint>
+  #include "src/platform/windows/display_helper_borrow_protocol.h"
+
   #include <chrono>
+  #include <cstdint>
   #include <functional>
   #include <optional>
   #include <string>
-  #include "src/platform/windows/display_helper_borrow_protocol.h"
 
 namespace platf::display_helper_client {
   // Bind future IPC connections to the exact helper process launched by the
@@ -28,10 +29,12 @@ namespace platf::display_helper_client {
     const ::display_helper::borrow::request_t &request,
     std::chrono::steady_clock::time_point deadline,
     const std::function<bool()> &cancelled,
-    bool &completion_unknown);
+    bool &completion_unknown
+  );
   bool release_borrow_quiescence(
     const ::display_helper::borrow::token_t &token,
-    std::chrono::steady_clock::time_point deadline);
+    std::chrono::steady_clock::time_point deadline
+  );
 
   enum class RecoveryStatus : std::uint8_t {
     Unknown = 0,
@@ -39,6 +42,7 @@ namespace platf::display_helper_client {
     Failed = 2,
     Restored = 3,
   };
+
   struct RecoveryStatusResult {
     std::uint64_t ticket {0};
     std::uint64_t connection_generation {0};
@@ -46,6 +50,7 @@ namespace platf::display_helper_client {
     std::uint64_t event_revision {0};
     bool parked {false};
   };
+
   // Send APPLY with JSON payload (SingleDisplayConfiguration). Every request
   // carries a backward-compatible token: v2 echoes it for a later verification
   // acknowledgement, while legacy helpers reply in their original untagged
@@ -60,7 +65,8 @@ namespace platf::display_helper_client {
     // Shutdown-class callers (owned recovery/teardown workers) collapse the
     // connect and send caps to kShutdownIpcTimeoutMs. Ordinary applies always
     // carry a cancellation predicate now, so it cannot imply this by itself.
-    bool shutdown_class_caller = false);
+    bool shutdown_class_caller = false
+  );
 
   // Wait for helper verification result after APPLY (v2 engine only).
   // Returns nullopt on timeout/unavailable.
@@ -99,7 +105,8 @@ namespace platf::display_helper_client {
   bool send_revert_within(
     const std::string &json_payload,
     std::chrono::steady_clock::time_point operation_deadline,
-    std::function<bool()> cancellation_predicate = {});
+    std::function<bool()> cancellation_predicate = {}
+  );
 
   // Ask the already-connected helper for the outcome of one exact restore
   // ticket. With park=true, a Failed reply also confirms the helper has parked
@@ -112,7 +119,8 @@ namespace platf::display_helper_client {
     std::uint64_t expected_connection_generation,
     bool park,
     std::chrono::milliseconds timeout,
-    bool receive_only = false);
+    bool receive_only = false
+  );
 
   // Update helper log level to match Sunshine's minimum log level (v2 engine only).
   bool send_log_level(int min_log_level);
@@ -130,7 +138,8 @@ namespace platf::display_helper_client {
   bool send_disarm_restore_fast(
     int timeout_ms,
     std::chrono::steady_clock::time_point operation_deadline =
-      std::chrono::steady_clock::time_point::max());
+      std::chrono::steady_clock::time_point::max()
+  );
 
   // Save the current OS display state to session_current (rotate current->previous) without applying config.
   bool send_snapshot_current(const std::string &json_payload = {});
@@ -145,7 +154,8 @@ namespace platf::display_helper_client {
   bool send_snapshot_current_within(
     const std::string &json_payload,
     std::chrono::steady_clock::time_point operation_deadline,
-    std::function<bool()> cancellation_predicate = {});
+    std::function<bool()> cancellation_predicate = {}
+  );
 
   // Reset helper-side persistence/state (best-effort)
   bool send_reset();
@@ -165,13 +175,15 @@ namespace platf::display_helper_client {
     int timeout_ms,
     std::function<bool()> cancellation_predicate,
     std::chrono::steady_clock::time_point operation_deadline =
-      std::chrono::steady_clock::time_point::max());
+      std::chrono::steady_clock::time_point::max()
+  );
 
   // Fast liveness probe using only an already-connected cached pipe.
   bool send_ping_fast(
     int timeout_ms,
     std::chrono::steady_clock::time_point operation_deadline =
-      std::chrono::steady_clock::time_point::max());
+      std::chrono::steady_clock::time_point::max()
+  );
 
   // Reset the cached connection so the next send will reconnect.
   void reset_connection();
@@ -180,7 +192,8 @@ namespace platf::display_helper_client {
   bool reset_connection_cancellable(
     std::function<bool()> cancellation_predicate,
     std::chrono::steady_clock::time_point operation_deadline =
-      std::chrono::steady_clock::time_point::max());
+      std::chrono::steady_clock::time_point::max()
+  );
 }  // namespace platf::display_helper_client
 
 #endif

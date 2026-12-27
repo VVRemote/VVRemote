@@ -52,7 +52,7 @@ fn a_light_desktop_does_not_collapse_on_a_delay_excursion() {
         );
     }
     println!("sparse desktop (kbps): {rates:?}");
-    assert!(rates.iter().all(|&r| r >= 85_000 && r <= 100_000));
+    assert!(rates.iter().all(|&r| (85_000..=100_000).contains(&r)));
     assert_eq!(rates[3], 100_000);
 }
 

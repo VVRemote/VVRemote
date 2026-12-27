@@ -87,8 +87,7 @@ where
 
 pub fn refresh_network_routes_internal() -> c_int {
     refresh_network_routes_with_hook(|| {
-        let observed_handle =
-            vibe_quic_core::phys_net::current_android_active_network_handle();
+        let observed_handle = vibe_quic_core::phys_net::current_android_active_network_handle();
         let active_mgr_count = INSTANCE_MANAGER.instance_ids().len();
         if active_mgr_count > 0 {
             let _ = ffi_helper_block_on(async {
@@ -105,9 +104,7 @@ pub fn refresh_network_routes_internal() -> c_int {
             pipe.peer_manager().invalidate_stun_info();
             pipe.refresh_topology();
         }
-        vibe_quic_core::peer_rendezvous::network_changed_preserving_fresh_handle(
-            observed_handle,
-        );
+        vibe_quic_core::peer_rendezvous::network_changed_preserving_fresh_handle(observed_handle);
         DIAGNOSTIC_RING.push(
             DIAG_LEVEL_INFO,
             "INFO",

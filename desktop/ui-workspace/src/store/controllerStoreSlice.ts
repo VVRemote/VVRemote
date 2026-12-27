@@ -13,11 +13,7 @@ import {
   type WakeOnLanDispatchResult,
 } from '@/lib/tauriBridge';
 import { markProbeTimestampRecorded } from '@/store/useWorkbenchStore';
-import {
-  buildStageRequest,
-  type CustomRemoteAppEntry,
-  type WorkbenchStore,
-} from '@/store/workbenchTypes';
+import { buildStageRequest, type CustomRemoteAppEntry, type WorkbenchStore } from '@/store/workbenchTypes';
 
 export type ControllerActionsSlice = Pick<
   WorkbenchStore,
@@ -53,17 +49,11 @@ export function stageResult(stageStatus: StageSupervisorStatus, fleet: FleetDevi
     settingsTarget: null,
     fleetViewMode: 'cards',
     deviceSubView: { mode: 'none', deviceId: null },
-    fleet: fleet.map(host => key && host.ed25519_pubkey_hex.toLowerCase() === key
-      ? { ...host, paired: false, connectable: false, apps: [] } : host),
+    fleet: fleet.map((host) => (key && host.ed25519_pubkey_hex.toLowerCase() === key ? { ...host, paired: false, connectable: false, apps: [] } : host)),
   };
 }
 
-export const createControllerActionsSlice: StateCreator<
-  WorkbenchStore,
-  [],
-  [],
-  ControllerActionsSlice
-> = (set, get) => ({
+export const createControllerActionsSlice: StateCreator<WorkbenchStore, [], [], ControllerActionsSlice> = (set, get) => ({
   validateBootstrapUris: async (rawUris) => {
     const report = await invokeDesktopCommand<EasyTierUriValidationReport>('validate_easytier_uris', {
       rawUris,
@@ -96,12 +86,15 @@ export const createControllerActionsSlice: StateCreator<
     await pendingPreferences();
     const pair = (address: string, key: string, meshOnly = false) =>
       invokeDesktopCommand<{ ok: boolean; message: string }>('pair_remote_host', {
-        deviceId, device_id: deviceId, endpoint: address, pinCode: key, pin_code: key, meshOnly,
+        deviceId,
+        device_id: deviceId,
+        endpoint: address,
+        pinCode: key,
+        pin_code: key,
+        meshOnly,
       });
     const invite = hasMeshInvite(pinCode) ? pinCode : endpoint;
-    const res = hasMeshInvite(invite)
-      ? await pairMeshInvitation(get, invite, clean => pair(clean, clean, true))
-      : await pair(endpoint, pinCode);
+    const res = hasMeshInvite(invite) ? await pairMeshInvitation(get, invite, (clean) => pair(clean, clean, true)) : await pair(endpoint, pinCode);
     if (res.ok) await get().bootstrap('changed');
     return res;
   },
@@ -110,9 +103,14 @@ export const createControllerActionsSlice: StateCreator<
     const res = await invokeDesktopCommand<MeshProbeResponse>('probe_mesh_nodes', {
       deviceId: deviceId ?? null,
       device_id: deviceId ?? null,
-    }).catch((error): MeshProbeResponse => ({
-      ok: false, note: String(error), nodes: [], probed_count: 0,
-    }));
+    }).catch(
+      (error): MeshProbeResponse => ({
+        ok: false,
+        note: String(error),
+        nodes: [],
+        probed_count: 0,
+      }),
+    );
     if (res.note) return res;
     const nowLabel = new Date().toTimeString().slice(0, 8);
     markProbeTimestampRecorded();
@@ -123,22 +121,15 @@ export const createControllerActionsSlice: StateCreator<
         nextMetrics[m.device_id] = m;
         rttById.set(m.device_id, m.rtt_ms);
       }
-      const nextFleet = s.fleet.map((f) =>
-        rttById.has(f.device_id) ? { ...f, rtt_ms: rttById.get(f.device_id)! } : f,
-      );
-        return { nodeProbeMetrics: nextMetrics, fleet: nextFleet, lastProbeLabel: nowLabel, natDiagnostics: res.nat ?? s.natDiagnostics };
+      const nextFleet = s.fleet.map((f) => (rttById.has(f.device_id) ? { ...f, rtt_ms: rttById.get(f.device_id)! } : f));
+      return { nodeProbeMetrics: nextMetrics, fleet: nextFleet, lastProbeLabel: nowLabel, natDiagnostics: res.nat ?? s.natDiagnostics };
     });
     return res;
   },
 
-  pickTransferDirectory: async (currentDir) =>
-    invokeDesktopCommand<{ ok: boolean; cancelled: boolean; path: string }>(
-      'pick_transfer_directory',
-      { currentDir, current_dir: currentDir },
-    ),
+  pickTransferDirectory: async (currentDir) => invokeDesktopCommand<{ ok: boolean; cancelled: boolean; path: string }>('pick_transfer_directory', { currentDir, current_dir: currentDir }),
 
-  pickTransferFiles: async () =>
-    invokeDesktopCommand<PickedFileEntry[]>('pick_transfer_files'),
+  pickTransferFiles: async () => invokeDesktopCommand<PickedFileEntry[]>('pick_transfer_files'),
 
   saveDeviceWolMac: async (deviceId, macAddress) => {
     await invokeDesktopCommand('save_device_wol_mac', {
@@ -178,27 +169,21 @@ export const createControllerActionsSlice: StateCreator<
   },
 
   pushRemoteClipboard: async (endpoint, text, pinnedHex) => {
-    const res = await invokeDesktopCommand<{ ok: boolean; text?: string; message?: string }>(
-      'push_remote_clipboard',
-      {
-        endpoint,
-        text,
-        pinnedEd25519Hex: pinnedHex ?? null,
-        pinned_ed25519_hex: pinnedHex ?? null,
-      },
-    );
+    const res = await invokeDesktopCommand<{ ok: boolean; text?: string; message?: string }>('push_remote_clipboard', {
+      endpoint,
+      text,
+      pinnedEd25519Hex: pinnedHex ?? null,
+      pinned_ed25519_hex: pinnedHex ?? null,
+    });
     return { ok: Boolean(res.ok), text: res.text ?? text, message: res.message };
   },
 
   pullRemoteClipboard: async (endpoint, pinnedHex) => {
-    const res = await invokeDesktopCommand<{ ok: boolean; text?: string; message?: string }>(
-      'pull_remote_clipboard',
-      {
-        endpoint,
-        pinnedEd25519Hex: pinnedHex ?? null,
-        pinned_ed25519_hex: pinnedHex ?? null,
-      },
-    );
+    const res = await invokeDesktopCommand<{ ok: boolean; text?: string; message?: string }>('pull_remote_clipboard', {
+      endpoint,
+      pinnedEd25519Hex: pinnedHex ?? null,
+      pinned_ed25519_hex: pinnedHex ?? null,
+    });
     return { ok: Boolean(res.ok), text: String(res.text ?? ''), message: res.message };
   },
 
@@ -229,24 +214,16 @@ export const createControllerActionsSlice: StateCreator<
       set({ activeSection: 'host', settingsTarget: null, deviceSubView: { mode: 'none', deviceId: null } });
       return;
     }
-    const request = buildStageRequest(
-      get().devicePresets[device.ed25519_pubkey_hex.toLowerCase()] ?? get().streamPreset,
-      device.endpoint,
-      device.paired ? device.ed25519_pubkey_hex : '',
-      appId,
-      device.hdr10_capable,
-      device.route_badge,
-    );
+    const request = buildStageRequest(get().devicePresets[device.ed25519_pubkey_hex.toLowerCase()] ?? get().streamPreset, device.endpoint, device.paired ? device.ed25519_pubkey_hex : '', appId, device.hdr10_capable, device.route_badge);
     const stageStatus = await invokeDesktopCommand<StageSupervisorStatus>('launch_controller_stage', { request });
-    set(state => stageResult(stageStatus, state.fleet));
+    set((state) => stageResult(stageStatus, state.fleet));
   },
 
   connectManualEndpoint: async (endpoint, pinnedEd25519Hex) => {
     await pendingPreferences();
-    const request = buildStageRequest(get().devicePresets[pinnedEd25519Hex.toLowerCase()] ?? get().streamPreset,
-      endpoint, pinnedEd25519Hex, 1);
+    const request = buildStageRequest(get().devicePresets[pinnedEd25519Hex.toLowerCase()] ?? get().streamPreset, endpoint, pinnedEd25519Hex, 1);
     const stageStatus = await invokeDesktopCommand<StageSupervisorStatus>('launch_controller_stage', { request });
-    set(state => stageResult(stageStatus, state.fleet));
+    set((state) => stageResult(stageStatus, state.fleet));
   },
 
   buildShortcutCommand: async (device, appId = 1) => {

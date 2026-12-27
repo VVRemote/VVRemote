@@ -6,6 +6,7 @@ method bodies unchanged; it does not run capture or synthesize input. Use
 --source-tree for negative controls and --emit-only while CPU slots are held.
 The Windows wire layout is checked with GCC/Clang's -fshort-wchar.
 """
+
 import argparse
 from pathlib import Path
 import re
@@ -17,17 +18,19 @@ def function(source, marker):
     start = source.index(marker)
     # All selected definitions end at their original indentation.
     indent = re.match(r" *", marker).group()
-    return source[start:source.index("\n" + indent + "}", start) + len(indent) + 2]
+    return source[start : source.index("\n" + indent + "}", start) + len(indent) + 2]
 
 
 def declaration(source, marker):
     start = source.index(marker)
     indent = re.match(r" *", marker).group()
-    return source[start:source.index("\n" + indent + "};", start) + len(indent) + 3]
+    return source[start : source.index("\n" + indent + "};", start) + len(indent) + 3]
 
 
 def generate(root):
-    read = lambda path: (root / path).read_text()
+    def read(path):
+        return (root / path).read_text()
+
     header = read("src/platform/windows/ipc/pipes.h")
     pipes = read("src/platform/windows/ipc/pipes.cpp")
     ipc = read("src/platform/windows/ipc/ipc_session.cpp")
@@ -37,12 +40,29 @@ def generate(root):
     if "WGC_IPC_FLAG_HIDE_CURSOR" not in wire:
         wire += "\nconstexpr uint32_t WGC_IPC_FLAG_HIDE_CURSOR = 1u << 3;"
     wire += "\n" + declaration(header, "  struct config_data_t")
-    wire += "\n" + header[header.index("  constexpr uint32_t WGC_ACTIVITY_ADMISSION_MESSAGE_MAGIC"):header.index("  /**\n   * @brief Result codes")]
+    wire += (
+        "\n"
+        + header[
+            header.index("  constexpr uint32_t WGC_ACTIVITY_ADMISSION_MESSAGE_MAGIC") : header.index(
+                "  /**\n   * @brief Result codes"
+            )
+        ]
+    )
     if "struct cursor_visibility_data_t" not in wire:
         wire += "\nconstexpr uint32_t WGC_CURSOR_VISIBILITY_MESSAGE_MAGIC=0x57474343; struct cursor_visibility_data_t {uint32_t magic;uint32_t visible;};"
-    setter = function(ipc, "  bool ipc_session_t::set_cursor_visible(") if "ipc_session_t::set_cursor_visible(" in ipc else "bool ipc_session_t::set_cursor_visible(bool){return true;}"
-    admission_setter = function(ipc, "  bool ipc_session_t::set_activity_admission_fps(") if "ipc_session_t::set_activity_admission_fps(" in ipc else "bool ipc_session_t::set_activity_admission_fps(int){return true;}"
-    send_marker = "  bool AsyncNamedPipe::send(" if "  bool AsyncNamedPipe::send(" in pipes else "  void AsyncNamedPipe::send("
+    setter = (
+        function(ipc, "  bool ipc_session_t::set_cursor_visible(")
+        if "ipc_session_t::set_cursor_visible(" in ipc
+        else "bool ipc_session_t::set_cursor_visible(bool){return true;}"
+    )
+    admission_setter = (
+        function(ipc, "  bool ipc_session_t::set_activity_admission_fps(")
+        if "ipc_session_t::set_activity_admission_fps(" in ipc
+        else "bool ipc_session_t::set_activity_admission_fps(int){return true;}"
+    )
+    send_marker = (
+        "  bool AsyncNamedPipe::send(" if "  bool AsyncNamedPipe::send(" in pipes else "  void AsyncNamedPipe::send("
+    )
     send = function(pipes, send_marker)
     # Keep historical void send callable in the baseline host fixture. Its
     # inability to expose a failed write remains visible as a behavioral failure.
@@ -51,7 +71,7 @@ def generate(root):
         send = send.replace("void AsyncNamedPipe::send", "void AsyncNamedPipe::legacy_send", 1)
         send += "\nbool AsyncNamedPipe::send(std::span<const uint8_t> data){legacy_send(data);return true;}"
     flag_start = ipc.index("    config_data.flags = wgc_ipc_flags(_config);")
-    flags = ipc[flag_start:ipc.index("    config_data.initial_frame_buffer_size", flag_start)]
+    flags = ipc[flag_start : ipc.index("    config_data.initial_frame_buffer_size", flag_start)]
     reconcile_start = ipc.index("    _sent_cursor_visible = (config_data.flags")
     reconcile_end = ipc.index("\n  }\n\n  bool ipc_session_t::set_cursor_visible", reconcile_start)
     reconcile = ipc[reconcile_start:reconcile_end]
@@ -59,22 +79,33 @@ def generate(root):
     snapshots = []
     for cls in ("display_wgc_ipc_vram_t", "display_wgc_ipc_ram_t"):
         start = display.index("  capture_e " + cls + "::snapshot(")
-        boundary = "    timeout = effective_wgc_timeout" if "vram" in cls else "    winrt::com_ptr<ID3D11Texture2D> gpu_tex"
-        snapshots.append(display[start:display.index(boundary, start)] + "    return capture_e::ok;\n  }")
+        boundary = (
+            "    timeout = effective_wgc_timeout" if "vram" in cls else "    winrt::com_ptr<ID3D11Texture2D> gpu_tex"
+        )
+        snapshots.append(display[start : display.index(boundary, start)] + "    return capture_e::ok;\n  }")
     start = display.index("  capture_e display_wgc_ipc_vram_t::acquire_next_frame(")
-    snapshots.append(display[start:display.index("    winrt::com_ptr<ID3D11Texture2D> gpu_tex", start)] + "    return capture_e::ok;\n  }")
-    update = function(helper, "  void update_cursor_capture()") if "  void update_cursor_capture()" in helper else "void update_cursor_capture() {}"
+    snapshots.append(
+        display[start : display.index("    winrt::com_ptr<ID3D11Texture2D> gpu_tex", start)]
+        + "    return capture_e::ok;\n  }"
+    )
+    update = (
+        function(helper, "  void update_cursor_capture()")
+        if "  void update_cursor_capture()" in helper
+        else "void update_cursor_capture() {}"
+    )
     dispatch = function(helper, "void handle_ipc_message(")
     stream = declaration(helper, "class WgcControlStream") if "class WgcControlStream" in helper else ""
     callbacks = function(helper, "bool setup_pipe_callbacks(")
     # Creation and live-loop hooks are tested as production source boundaries;
     # session creation itself requires WinRT/D3D and is outside this fixture.
     creation = function(helper, "  bool create_capture_session()")
-    loop = helper[helper.index("  // Main message loop"):]
-    hooks = ('update_cursor_capture();' in creation and
-             creation.index('update_cursor_capture();') > creation.index('_frame_pool.CreateCaptureSession') and
-             'wgc_capture_manager.update_cursor_capture();' in loop)
-    code = r'''
+    loop = helper[helper.index("  // Main message loop") :]
+    hooks = (
+        "update_cursor_capture();" in creation
+        and creation.index("update_cursor_capture();") > creation.index("_frame_pool.CreateCaptureSession")
+        and "wgc_capture_manager.update_cursor_capture();" in loop
+    )
+    code = r"""
 #include <algorithm>
 #include <array>
 #include <atomic>
@@ -240,7 +271,7 @@ int main(){
  test_control_stream();
  std::cout<<"Production cursor ownership/startup/live/restart/IPC/optional-API contract: failures="<<failures<<", checks="<<checks<<'\n';return failures?1:0;
 }
-'''
+"""
     replacements = {
         "WIRE": wire,
         "INTERFACE": declaration(header, "  enum class PipeResult") + "\n" + declaration(header, "  class INamedPipe"),
@@ -277,7 +308,21 @@ def main():
         source = Path(temp) / "test.cpp"
         exe = Path(temp) / "test"
         source.write_text(code)
-        subprocess.run([args.compiler, "-std=c++23", "-O0", "-fshort-wchar", "-pthread", "-Wall", "-Wextra", str(source), "-o", str(exe)], check=True)
+        subprocess.run(
+            [
+                args.compiler,
+                "-std=c++23",
+                "-O0",
+                "-fshort-wchar",
+                "-pthread",
+                "-Wall",
+                "-Wextra",
+                str(source),
+                "-o",
+                str(exe),
+            ],
+            check=True,
+        )
         subprocess.run([str(exe)], check=True, timeout=8)
 
 

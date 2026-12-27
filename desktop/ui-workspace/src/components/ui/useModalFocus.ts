@@ -7,8 +7,7 @@ const fields = 'input, select, textarea';
 const candidates = fields + ', button, a[href], summary, [contenteditable=true], [tabindex]';
 
 function isTabStop(el: HTMLElement) {
-  if (el.tabIndex < 0 || el.matches(':disabled, input[type=hidden]') ||
-      el.closest('[hidden], [inert], [aria-hidden=true]')) return false;
+  if (el.tabIndex < 0 || el.matches(':disabled, input[type=hidden]') || el.closest('[hidden], [inert], [aria-hidden=true]')) return false;
   if (typeof el.checkVisibility === 'function') return el.checkVisibility({ checkVisibilityCSS: true });
   if (getComputedStyle(el).visibility !== 'visible') return false;
   for (let node: HTMLElement | null = el; node; node = node.parentElement) {
@@ -26,9 +25,7 @@ function edge(items: NodeListOf<HTMLElement>, last = false) {
 }
 
 function focusInside(dialog: HTMLDialogElement) {
-  const first = edge(dialog.querySelectorAll<HTMLElement>(fields))
-    ?? edge(dialog.querySelectorAll<HTMLElement>(candidates))
-    ?? dialog.querySelector<HTMLElement>('[tabindex="-1"]');
+  const first = edge(dialog.querySelectorAll<HTMLElement>(fields)) ?? edge(dialog.querySelectorAll<HTMLElement>(candidates)) ?? dialog.querySelector<HTMLElement>('[tabindex="-1"]');
   first?.focus();
 }
 
@@ -61,8 +58,7 @@ export function useModalFocus(open: boolean, dismiss: () => void) {
       } else if (event.key === 'Tab') {
         const items = dialog.querySelectorAll<HTMLElement>(candidates);
         const active = document.activeElement;
-        if (!(active instanceof HTMLElement) || !dialog.contains(active) ||
-            !isTabStop(active) || active === edge(items, !event.shiftKey)) {
+        if (!(active instanceof HTMLElement) || !dialog.contains(active) || !isTabStop(active) || active === edge(items, !event.shiftKey)) {
           event.preventDefault();
           const next = edge(items, event.shiftKey);
           if (next) next.focus();
@@ -92,8 +88,7 @@ export function useModalFocus(open: boolean, dismiss: () => void) {
   // A pending operation may disable or remove the focused control.
   useLayoutEffect(() => {
     const dialog = ref.current;
-    if (dialog && dialog === layers.at(-1) &&
-        (!dialog.contains(document.activeElement) || document.activeElement?.matches(':disabled'))) {
+    if (dialog && dialog === layers.at(-1) && (!dialog.contains(document.activeElement) || document.activeElement?.matches(':disabled'))) {
       focusInside(dialog);
     }
   });

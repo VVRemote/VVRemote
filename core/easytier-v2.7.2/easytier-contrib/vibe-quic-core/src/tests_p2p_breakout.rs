@@ -133,9 +133,12 @@ async fn overlay_relay_session_breaks_out_to_native_udp_and_survives_tunnel_blac
     let (s2_addr, s2_stop, s2_join) = spawn_mock_stun_responder(server.local_addr().port(), 0);
     set_test_stun_servers(Some(vec![s1_addr, s2_addr]));
 
-    let cli_hybrid =
-        VibeHybridUdpSocket::bind_with_tunnel("127.0.0.1:0".parse().unwrap(), 2, Some(cli_tun.clone()))
-            .unwrap();
+    let cli_hybrid = VibeHybridUdpSocket::bind_with_tunnel(
+        "127.0.0.1:0".parse().unwrap(),
+        2,
+        Some(cli_tun.clone()),
+    )
+    .unwrap();
     let ula_server_addr = encode_stateless_tunnel_ula(0x1101, 1);
     let client = VibeQuicClient::connect_with_hybrid_socket(
         cli_hybrid,
@@ -148,7 +151,13 @@ async fn overlay_relay_session_breaks_out_to_native_udp_and_survives_tunnel_blac
     .expect("connect over MeteredRelay ULA tunnel");
 
     assert!(!client.dual_path_race.allows_breakout());
-    assert!(client.attempt_physical_p2p_breakout().await.unwrap().is_none());
+    assert!(
+        client
+            .attempt_physical_p2p_breakout()
+            .await
+            .unwrap()
+            .is_none()
+    );
     let start_resp = client
         .start_session(&default_relay_session_request())
         .await
@@ -185,7 +194,10 @@ async fn overlay_relay_session_breaks_out_to_native_udp_and_survives_tunnel_blac
                 break;
             }
             let remaining = until.saturating_duration_since(std::time::Instant::now());
-            assert!(!remaining.is_zero(), "timed out waiting for the initial relay frame");
+            assert!(
+                !remaining.is_zero(),
+                "timed out waiting for the initial relay frame"
+            );
             client.video_ready.wait(remaining);
         }
     });
@@ -209,7 +221,9 @@ async fn overlay_relay_session_breaks_out_to_native_udp_and_survives_tunnel_blac
         {
             break;
         }
-        let _ = client.connection.send_datagram(bytes::Bytes::from_static(&[0x09, 1]));
+        let _ = client
+            .connection
+            .send_datagram(bytes::Bytes::from_static(&[0x09, 1]));
         tokio::time::sleep(Duration::from_millis(10)).await;
     }
 
@@ -307,9 +321,12 @@ async fn overlay_relay_session_executes_symmetric_stride_multi_wave_vp01_hole_pu
     let (s2_addr, s2_stop, s2_join) = spawn_mock_stun_responder(real_host_port, -3);
     set_test_stun_servers(Some(vec![s1_addr, s2_addr]));
 
-    let cli_hybrid =
-        VibeHybridUdpSocket::bind_with_tunnel("127.0.0.1:0".parse().unwrap(), 2, Some(cli_tun.clone()))
-            .unwrap();
+    let cli_hybrid = VibeHybridUdpSocket::bind_with_tunnel(
+        "127.0.0.1:0".parse().unwrap(),
+        2,
+        Some(cli_tun.clone()),
+    )
+    .unwrap();
     let client = VibeQuicClient::connect_with_hybrid_socket(
         cli_hybrid,
         encode_stateless_tunnel_ula(0x3303, 1),
@@ -340,7 +357,9 @@ async fn overlay_relay_session_executes_symmetric_stride_multi_wave_vp01_hole_pu
         {
             break;
         }
-        let _ = client.connection.send_datagram(bytes::Bytes::from_static(&[0x09, 1]));
+        let _ = client
+            .connection
+            .send_datagram(bytes::Bytes::from_static(&[0x09, 1]));
         tokio::time::sleep(Duration::from_millis(10)).await;
     }
 
@@ -384,7 +403,8 @@ async fn overlay_relay_session_executes_symmetric_stride_multi_wave_vp01_hole_pu
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn unspecified_ipv4_server_bind_enables_dual_stack_ipv6_and_dead_pinhole_falls_back_to_tunnel() {
+async fn unspecified_ipv4_server_bind_enables_dual_stack_ipv6_and_dead_pinhole_falls_back_to_tunnel()
+ {
     let server_id = VibeIdentity::generate("host-dualstack-audit").unwrap();
     let client_id = VibeIdentity::generate("ctrl-dualstack-audit").unwrap();
 
@@ -443,9 +463,12 @@ async fn unspecified_ipv4_server_bind_enables_dual_stack_ipv6_and_dead_pinhole_f
     }
 
     // 2. Verify initial MeteredRelay enforcement from frame 0 WITHOUT any manual `update_peer_route_cost(2)`!
-    let cli_hybrid =
-        VibeHybridUdpSocket::bind_with_tunnel("127.0.0.1:0".parse().unwrap(), 2, Some(cli_tun.clone()))
-            .unwrap();
+    let cli_hybrid = VibeHybridUdpSocket::bind_with_tunnel(
+        "127.0.0.1:0".parse().unwrap(),
+        2,
+        Some(cli_tun.clone()),
+    )
+    .unwrap();
     let client = VibeQuicClient::connect_with_hybrid_socket(
         cli_hybrid,
         encode_stateless_tunnel_ula(0x5505, 1),
@@ -481,13 +504,20 @@ async fn unspecified_ipv4_server_bind_enables_dual_stack_ipv6_and_dead_pinhole_f
     let cutover_t0 = std::time::Instant::now();
     for _ in 0..25 {
         tokio::time::sleep(Duration::from_millis(30)).await;
-        if client.hybrid_socket().current_peer_override_target().is_none() {
+        if client
+            .hybrid_socket()
+            .current_peer_override_target()
+            .is_none()
+        {
             break;
         }
     }
     let cutover_elapsed = cutover_t0.elapsed();
     assert!(
-        client.hybrid_socket().current_peer_override_target().is_none(),
+        client
+            .hybrid_socket()
+            .current_peer_override_target()
+            .is_none(),
         "Dead physical NAT pinhole must automatically cut over to live overlay tunnel via silent dual-channel race"
     );
     assert!(
@@ -525,7 +555,10 @@ async fn unspecified_ipv4_server_bind_enables_dual_stack_ipv6_and_dead_pinhole_f
         }
         tokio::time::sleep(Duration::from_millis(10)).await;
     }
-    assert!(recovered, "Video stream must resume over overlay tunnel after dead-pinhole fallback");
+    assert!(
+        recovered,
+        "Video stream must resume over overlay tunnel after dead-pinhole fallback"
+    );
 
     // 4. Verify `classify_path_mtu` recognizes both `10.144.0.0/16` AND `10.126.0.0/16` as OverlayTunnel!
     assert_eq!(
@@ -660,7 +693,9 @@ async fn silent_dual_channel_race_preserves_zero_fps_idle_desktop_without_false_
     // or replacing the local port. Invalidate the primary and disable discovery.
     let before = client.hybrid_socket.physical_rebind_count();
     let local = client.hybrid_socket.os_local_addr();
-    client.hybrid_socket.set_peer_route_override(client.logical_server_addr, None);
+    client
+        .hybrid_socket
+        .set_peer_route_override(client.logical_server_addr, None);
     assert!(client.is_currently_overlay_routed());
     set_test_stun_servers(Some(vec![]));
     let started = std::time::Instant::now();
@@ -669,7 +704,10 @@ async fn silent_dual_channel_race_preserves_zero_fps_idle_desktop_without_false_
     assert_eq!(client.hybrid_socket.os_local_addr(), local);
     assert_eq!(client.hybrid_socket.physical_rebind_count(), before);
     assert!(!client.is_currently_overlay_routed());
-    println!("revalidated cached direct path on the existing UDP port in {:?}", started.elapsed());
+    println!(
+        "revalidated cached direct path on the existing UDP port in {:?}",
+        started.elapsed()
+    );
 
     s1_stop.store(true, Ordering::Release);
     s2_stop.store(true, Ordering::Release);
@@ -680,7 +718,7 @@ async fn silent_dual_channel_race_preserves_zero_fps_idle_desktop_without_false_
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn dual_channel_simultaneous_arrival_fences_stale_relay_tail_and_delivers_inflight_frames_in_order()
-{
+ {
     let server_id = VibeIdentity::generate("host-dual-race-hazards").unwrap();
     let client_id = VibeIdentity::generate("ctrl-dual-race-hazards").unwrap();
 
@@ -743,7 +781,12 @@ async fn dual_channel_simultaneous_arrival_fences_stale_relay_tail_and_delivers_
     }
     assert_eq!(
         crate::transport_ula::unmap_v4_socket_addr(
-            server.state.streaming_client().unwrap().conn.remote_address()
+            server
+                .state
+                .streaming_client()
+                .unwrap()
+                .conn
+                .remote_address()
         ),
         proxy_addr
     );
@@ -781,7 +824,12 @@ async fn dual_channel_simultaneous_arrival_fences_stale_relay_tail_and_delivers_
     );
     assert_eq!(
         crate::transport_ula::unmap_v4_socket_addr(
-            server.state.streaming_client().unwrap().conn.remote_address()
+            server
+                .state
+                .streaming_client()
+                .unwrap()
+                .conn
+                .remote_address()
         ),
         proxy_addr,
         "Server must remain pinned to Physical UDP despite late slow-relay tail arrival"
@@ -922,7 +970,12 @@ async fn dual_channel_simultaneous_arrival_fences_stale_relay_tail_and_delivers_
     }
     assert!(
         decode_stateless_tunnel_ula(
-            server.state.streaming_client().unwrap().conn.remote_address()
+            server
+                .state
+                .streaming_client()
+                .unwrap()
+                .conn
+                .remote_address()
         )
         .is_some(),
         "Server must migrate cleanly onto fenced Tunnel epoch >= 3"
@@ -976,11 +1029,8 @@ async fn direct_overlay_does_not_start_a_second_punch_but_relay_can_upgrade() {
     let server_id = VibeIdentity::generate("host-stable-overlay").unwrap();
     let client_id = VibeIdentity::generate("ctrl-stable-overlay").unwrap();
 
-    let (srv_tun, cli_tun) = InMemoryTunnelPair::new_pair(
-        0x7707,
-        0x7808,
-        TransportLinkClass::PunchedP2p,
-    );
+    let (srv_tun, cli_tun) =
+        InMemoryTunnelPair::new_pair(0x7707, 0x7808, TransportLinkClass::PunchedP2p);
     let server = VibeQuicServer::bind_with_tunnel(
         "127.0.0.1:0".parse().unwrap(),
         server_id.clone(),
@@ -991,9 +1041,12 @@ async fn direct_overlay_does_not_start_a_second_punch_but_relay_can_upgrade() {
     server.authorize_ed25519_pubkey(client_id.ed25519_pubkey, PERM_ALL_DEFAULT);
 
     set_test_stun_servers(Some(vec![]));
-    let cli_hybrid =
-        VibeHybridUdpSocket::bind_with_tunnel("127.0.0.1:0".parse().unwrap(), 2, Some(cli_tun.clone()))
-            .unwrap();
+    let cli_hybrid = VibeHybridUdpSocket::bind_with_tunnel(
+        "127.0.0.1:0".parse().unwrap(),
+        2,
+        Some(cli_tun.clone()),
+    )
+    .unwrap();
     let client = VibeQuicClient::connect_with_hybrid_socket(
         cli_hybrid,
         encode_stateless_tunnel_ula(0x7707, 1),
@@ -1009,10 +1062,19 @@ async fn direct_overlay_does_not_start_a_second_punch_but_relay_can_upgrade() {
         .unwrap();
 
     assert!(client.is_currently_overlay_routed());
-    assert!(!client.dual_path_race.allows_breakout(), "a live P2P route already exists");
-    cli_tun.set_link_profile(TransportLinkClass::MeteredRelay { ceiling_kbps: None }, None);
+    assert!(
+        !client.dual_path_race.allows_breakout(),
+        "a live P2P route already exists"
+    );
+    cli_tun.set_link_profile(
+        TransportLinkClass::MeteredRelay { ceiling_kbps: None },
+        None,
+    );
     assert!(client.dual_path_race.allows_breakout());
-    cli_tun.set_link_profile(TransportLinkClass::PunchedP2p, Some(Duration::from_millis(17)));
+    cli_tun.set_link_profile(
+        TransportLinkClass::PunchedP2p,
+        Some(Duration::from_millis(17)),
+    );
     assert!(!client.dual_path_race.allows_breakout());
     assert_eq!(client.dual_race_cutovers(), 0);
 
@@ -1020,7 +1082,10 @@ async fn direct_overlay_does_not_start_a_second_punch_but_relay_can_upgrade() {
 
     // A result generated on the old network can finish after the new
     // network has already reset its backoff. It must not consume a retry.
-    cli_tun.set_link_profile(TransportLinkClass::MeteredRelay { ceiling_kbps: None }, None);
+    cli_tun.set_link_profile(
+        TransportLinkClass::MeteredRelay { ceiling_kbps: None },
+        None,
+    );
     let stale = crate::nat_rendezvous::ClientBreakoutHandle::from_client(&client);
     client.breakout_in_flight.store(true, Ordering::Release);
     client.notify_path_handover_with_addr(101, 1, None).unwrap();
@@ -1029,9 +1094,13 @@ async fn direct_overlay_does_not_start_a_second_punch_but_relay_can_upgrade() {
         while client.breakout_in_flight.load(Ordering::Acquire) {
             tokio::task::yield_now().await;
         }
-    }).await.expect("obsolete attempt did not exit");
-    assert!(client.dual_path_race.allow_background_breakout_now(),
-        "obsolete probe imposed its backoff on the replacement network");
+    })
+    .await
+    .expect("obsolete attempt did not exit");
+    assert!(
+        client.dual_path_race.allow_background_breakout_now(),
+        "obsolete probe imposed its backoff on the replacement network"
+    );
 
     // The migration control stream can finish after another handover.
     // A late completion must not replace the newer network's cache entry.
@@ -1040,13 +1109,17 @@ async fn direct_overlay_does_not_start_a_second_punch_but_relay_can_upgrade() {
     client.notify_path_handover_with_addr(103, 3, None).unwrap();
     let cache = &crate::nat_rendezvous::GLOBAL_BREAKOUT_COORDINATOR.route_cache;
     let addr = |port| crate::nat_candidates::DirectCandidate {
-        addr: SocketAddr::from(([192,168,1,50], port)),
-        kind: crate::nat_candidates::CandidateKind::LanDirect, route_cost: 0, probe_budget_ms: 80,
+        addr: SocketAddr::from(([192, 168, 1, 50], port)),
+        kind: crate::nat_candidates::CandidateKind::LanDirect,
+        route_cost: 0,
+        probe_budget_ms: 80,
     };
     assert!(cache.remember(server_id.ed25519_pubkey, addr(47999), 900, 1, 103));
     retired.cache_path(addr(48000), 800, 101);
-    assert!(cache.on_network(&server_id.ed25519_pubkey,103).is_some(),
-        "late migration completion evicted the newer route");
+    assert!(
+        cache.on_network(&server_id.ed25519_pubkey, 103).is_some(),
+        "late migration completion evicted the newer route"
+    );
     cache.invalidate(&server_id.ed25519_pubkey);
     server.shutdown();
 }
@@ -1059,29 +1132,35 @@ async fn check_superseded_probe(
     // Let a fresh session publish a verified route while the previous
     // session's cached endpoint is still waiting for a probe response.
     client.dual_path_race.configure_stream(false);
-    cli_tun.set_link_profile(TransportLinkClass::MeteredRelay { ceiling_kbps: None }, None);
+    cli_tun.set_link_profile(
+        TransportLinkClass::MeteredRelay { ceiling_kbps: None },
+        None,
+    );
     let prior = crate::nat_rendezvous::ClientBreakoutHandle::from_client(client);
     let hints = &crate::nat_rendezvous::GLOBAL_BREAKOUT_COORDINATOR.route_cache;
     let silent = tokio::net::UdpSocket::bind("127.0.0.1:0").await.unwrap();
     let cand = crate::nat_candidates::DirectCandidate {
         addr: silent.local_addr().unwrap(),
-        kind: crate::nat_candidates::CandidateKind::LanDirect, route_cost: 0, probe_budget_ms: 80,
+        kind: crate::nat_candidates::CandidateKind::LanDirect,
+        route_cost: 0,
+        probe_budget_ms: 80,
     };
     let network = crate::nat_rendezvous::route_hint_scope(None, prior.last_network_hint);
     assert!(hints.remember(peer, cand, 60_000, 1, network));
-    let (failed, ()) = tokio::join!(
-        prior.run_breakout_inner(true, false),
-        async {
-            let mut msg = [0; 128];
-            tokio::time::timeout(Duration::from_secs(2), silent.recv_from(&mut msg))
-                .await.expect("warm route was never probed").unwrap();
-            assert!(hints.remember(peer, cand, 500, 2, network.wrapping_add(1)));
-            cli_tun.set_link_profile(TransportLinkClass::PunchedP2p, None);
-        }
-    );
+    let (failed, ()) = tokio::join!(prior.run_breakout_inner(true, false), async {
+        let mut msg = [0; 128];
+        tokio::time::timeout(Duration::from_secs(2), silent.recv_from(&mut msg))
+            .await
+            .expect("warm route was never probed")
+            .unwrap();
+        assert!(hints.remember(peer, cand, 500, 2, network.wrapping_add(1)));
+        cli_tun.set_link_profile(TransportLinkClass::PunchedP2p, None);
+    });
     assert!(failed.unwrap().is_none());
-    assert!(hints.on_network(&peer, network.wrapping_add(1)).is_some(),
-        "late probe timeout evicted the replacement network's verified route");
+    assert!(
+        hints.on_network(&peer, network.wrapping_add(1)).is_some(),
+        "late probe timeout evicted the replacement network's verified route"
+    );
     hints.invalidate(&peer);
     client.dual_path_race.configure_stream(true);
 }

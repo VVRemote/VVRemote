@@ -29,7 +29,9 @@ namespace nvhttp {
 #if defined(__linux__) && !defined(_WIN32)
       lowest_layer().non_blocking(true, ec);
 #endif
-      if (!ec) shutdown(ec);
+      if (!ec) {
+        shutdown(ec);
+      }
     }
   };
 
@@ -68,18 +70,26 @@ namespace nvhttp {
           std::function<void(pending_peer_end_e)> ended;
           {
             std::lock_guard lock(self->mutex_);
-            if (self->stopped_) return;
+            if (self->stopped_) {
+              return;
+            }
             self->on_end_ = std::move(on_end);
             self->deadline_ = deadline;
             auto &socket = self->connection_->socket->lowest_layer();
             self->previous_nonblocking_ = socket.non_blocking();
             SimpleWeb::error_code ec;
             socket.non_blocking(true, ec);
-            if (ec) ended = self->end_locked();
-            else self->nonblocking_changed_ = true;
+            if (ec) {
+              ended = self->end_locked();
+            } else {
+              self->nonblocking_changed_ = true;
+            }
           }
-          if (ended) ended(pending_peer_end_e::disconnected);
-          else self->poll_peer();
+          if (ended) {
+            ended(pending_peer_end_e::disconnected);
+          } else {
+            self->poll_peer();
+          }
         });
       }
 
@@ -102,7 +112,9 @@ namespace nvhttp {
               }
             }
           }
-          if (ended) ended(reason);
+          if (ended) {
+            ended(reason);
+          }
           on_ready(ready);
         });
       }
@@ -111,7 +123,9 @@ namespace nvhttp {
         // Serialize the worker's final TLS probe with the I/O thread. A
         // successful claim prevents further probes before the response writes.
         std::lock_guard lock(mutex_);
-        if (stopped_ || claimed_ || std::chrono::steady_clock::now() >= deadline_ || !probe()) return false;
+        if (stopped_ || claimed_ || std::chrono::steady_clock::now() >= deadline_ || !probe()) {
+          return false;
+        }
         claimed_ = true;
         return restore_blocking() && std::chrono::steady_clock::now() < deadline_;
       }
@@ -138,7 +152,9 @@ namespace nvhttp {
         auto reason = pending_peer_end_e::disconnected;
         {
           std::lock_guard lock(mutex_);
-          if (stopped_ || claimed_) return;
+          if (stopped_ || claimed_) {
+            return;
+          }
           if (std::chrono::steady_clock::now() >= deadline_) {
             reason = pending_peer_end_e::expired;
             ended = end_locked();
@@ -148,15 +164,21 @@ namespace nvhttp {
             timer_.expires_at(std::min(deadline_, std::chrono::steady_clock::now() + std::chrono::milliseconds(25)));
             auto self = shared_from_this();
             timer_.async_wait(boost::asio::bind_executor(connection_->write_strand, [self](const auto &ec) {
-              if (!ec) self->poll_peer();
+              if (!ec) {
+                self->poll_peer();
+              }
             }));
           }
         }
-        if (ended) ended(reason);
+        if (ended) {
+          ended(reason);
+        }
       }
 
       bool restore_blocking() {
-        if (!nonblocking_changed_) return true;
+        if (!nonblocking_changed_) {
+          return true;
+        }
         SimpleWeb::error_code ec;
         connection_->socket->lowest_layer().non_blocking(previous_nonblocking_, ec);
         nonblocking_changed_ = false;
@@ -166,7 +188,9 @@ namespace nvhttp {
       // Called on the I/O strand with mutex_ held. The callback is invoked
       // after unlocking so it cannot invert the admission/transport lock order.
       std::function<void(pending_peer_end_e)> end_locked() {
-        if (stopped_) return {};
+        if (stopped_) {
+          return {};
+        }
         stopped_ = true;
         timer_.cancel();
         restore_blocking();
@@ -237,7 +261,8 @@ namespace nvhttp {
               pending_peer_factory_t make_pending_peer;
 #if defined(__linux__) && !defined(_WIN32)
               make_pending_peer = [weak = std::weak_ptr<Connection>(session->connection)]() -> std::shared_ptr<pending_peer_t> {
-                if (auto connection = weak.lock()) return std::make_shared<pending_peer_watch_t>(std::move(connection));
+                if (auto connection = weak.lock())
+                  return std::make_shared<pending_peer_watch_t>(std::move(connection));
                 return {};
               };
 #endif

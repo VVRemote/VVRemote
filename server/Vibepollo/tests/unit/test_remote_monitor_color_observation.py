@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
 """Compile exact production HDR capability and DXGI observation with fake APIs."""
+
 import argparse
 from pathlib import Path
 import subprocess
@@ -8,32 +9,33 @@ import tempfile
 
 def function(source, signature):
     start = source.index(signature)
-    brace = source.index('{', start)
+    brace = source.index("{", start)
     depth, end = 1, brace + 1
     while depth:
-        depth += (source[end] == '{') - (source[end] == '}')
+        depth += (source[end] == "{") - (source[end] == "}")
         end += 1
     return source[start:end]
 
 
 def compile_run(compiler, root, name, code):
-    source = root / (name + '.cpp')
+    source = root / (name + ".cpp")
     binary = root / name
     source.write_text(code)
-    subprocess.run([compiler, '-std=c++20', str(source), '-o', str(binary)], check=True)
+    subprocess.run([compiler, "-std=c++20", str(source), "-o", str(binary)], check=True)
     subprocess.run([str(binary)], check=True)
 
 
 def main():
     parser = argparse.ArgumentParser()
-    parser.add_argument('--compiler', default='g++')
-    parser.add_argument('--source-dir', type=Path, default=Path(__file__).resolve().parents[2] / 'src')
+    parser.add_argument("--compiler", default="g++")
+    parser.add_argument("--source-dir", type=Path, default=Path(__file__).resolve().parents[2] / "src")
     args = parser.parse_args()
-    support = (args.source_dir / 'platform/windows/display_helper_integration.cpp').read_text()
-    dxgi = (args.source_dir / 'platform/windows/display_base.cpp').read_text()
-    nvhttp = (args.source_dir / 'nvhttp.cpp').read_text()
-    assert 'capture_output_hdr_state(*output)' in nvhttp
-    support_code = r'''
+    support = (args.source_dir / "platform/windows/display_helper_integration.cpp").read_text()
+    dxgi = (args.source_dir / "platform/windows/display_base.cpp").read_text()
+    nvhttp = (args.source_dir / "nvhttp.cpp").read_text()
+    assert "capture_output_hdr_state(*output)" in nvhttp
+    support_code = (
+        r"""
 #include <cassert>
 #include <cstdint>
 #include <cstring>
@@ -71,7 +73,11 @@ namespace display_device {
  struct WinApiLayer { std::optional<Data> queryDisplayConfig(QueryType) { if (!query_ok) return std::nullopt; return Data{}; } };
  namespace win_utils { const DISPLAYCONFIG_PATH_INFO *getActivePath(WinApiLayer &, const std::string &, const std::vector<DISPLAYCONFIG_PATH_INFO> &paths) { return path_ok ? &paths.front() : nullptr; } }
 }
-''' + function(support, '  std::optional<bool> remote_monitor_hdr_unsupported_inner(') + '\n' + function(support, '  std::optional<bool> remote_monitor_hdr_unsupported(') + r'''
+"""
+        + function(support, "  std::optional<bool> remote_monitor_hdr_unsupported_inner(")
+        + "\n"
+        + function(support, "  std::optional<bool> remote_monitor_hdr_unsupported(")
+        + r"""
 int main() {
  assert(remote_monitor_hdr_unsupported("x") == true); support2=true; assert(remote_monitor_hdr_unsupported("x") == false);
  result2=ERROR_NOT_SUPPORTED; support1=false; assert(remote_monitor_hdr_unsupported("x") == true);
@@ -83,8 +89,10 @@ int main() {
  path_ok=true; result2=ERROR_ACCESS_DENIED; token_available=true; fix_query_after_impersonation=true; support2=false;
  assert(remote_monitor_hdr_unsupported("x") == true);
 }
-'''
-    dxgi_code = r'''
+"""
+    )
+    dxgi_code = (
+        r"""
 #include <cassert>
 #include <cctype>
 #include <optional>
@@ -114,7 +122,9 @@ namespace platf { namespace dxgi {
  std::optional<bool> capture_output_hdr_state(const std::string &);
 }
 void syncThreadDesktop() {}
-''' + function(dxgi, '  std::optional<bool> dxgi::capture_output_hdr_state(') + r'''
+"""
+        + function(dxgi, "  std::optional<bool> dxgi::capture_output_hdr_state(")
+        + r"""
 }
 int main() {
  FakeOutput sdr{L"DISPLAY1",0}, hdr{L"DISPLAY2",10}; FakeAdapter adapter{{&sdr,&hdr}}; factory.adapters={&adapter};
@@ -127,8 +137,10 @@ int main() {
  FakeOutput duplicate{L"DISPLAY2",10}; adapter.outputs.push_back(&duplicate); assert(!platf::dxgi::capture_output_hdr_state("DISPLAY2"));
  factory_ok=false; assert(!platf::dxgi::capture_output_hdr_state("DISPLAY1"));
 }
-'''
-    readiness_code = r'''
+"""
+    )
+    readiness_code = (
+        r"""
 #include <algorithm>
 #include <cassert>
 #include <chrono>
@@ -151,7 +163,11 @@ namespace platf { enum class mem_type_e { dxgi }; std::vector<std::string> displ
 }
 bool remote_device_id_equals(const std::string &a,const std::string &b) { return a==b; }
 int remote_refresh_hz(int v) { return v; }
-''' + function(nvhttp, '    std::optional<remote_display_topology::mode_t> remote_monitor_observed_geometry(') + '\n' + function(nvhttp, '    std::optional<std::string> remote_monitor_exact_capture_output(') + r'''
+"""
+        + function(nvhttp, "    std::optional<remote_display_topology::mode_t> remote_monitor_observed_geometry(")
+        + "\n"
+        + function(nvhttp, "    std::optional<std::string> remote_monitor_exact_capture_output(")
+        + r"""
 int main() {
  auto observed=remote_monitor_observed_geometry("client"); assert(observed && observed->width==3840 && observed->height==2160 && observed->refresh_hz==120);
  duplicate_devices=true; assert(!remote_monitor_observed_geometry("client")); duplicate_devices=false;
@@ -162,14 +178,15 @@ int main() {
  observation_unknown=false; queries=0; hdr_after=100; hdr.hdr=false; assert(remote_monitor_exact_capture_output("client",hdr)=="DISPLAY1");
  valid_device=false; assert(!remote_monitor_exact_capture_output("client",hdr));
 }
-'''
+"""
+    )
     with tempfile.TemporaryDirectory() as tmp:
         root = Path(tmp)
-        compile_run(args.compiler, root, 'capability', support_code)
-        compile_run(args.compiler, root, 'dxgi', dxgi_code)
-        compile_run(args.compiler, root, 'readiness', readiness_code)
-    print('Remote Monitor capability and effective DXGI color observation regressions passed')
+        compile_run(args.compiler, root, "capability", support_code)
+        compile_run(args.compiler, root, "dxgi", dxgi_code)
+        compile_run(args.compiler, root, "readiness", readiness_code)
+    print("Remote Monitor capability and effective DXGI color observation regressions passed")
 
 
-if __name__ == '__main__':
+if __name__ == "__main__":
     main()

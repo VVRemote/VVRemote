@@ -588,18 +588,24 @@ namespace pyrowave::d3d11 {
       if (!blank && source.mutex) {
         IDXGIKeyedMutex *acquire_mutex = source.mutex;
 #ifdef SUNSHINE_EXPERIMENTAL_PYROWAVE_D3D12
-        if (d3d12_conversion) acquire_mutex = d3d12_conversion->capture_mutex();
+        if (d3d12_conversion) {
+          acquire_mutex = d3d12_conversion->capture_mutex();
+        }
 #endif
         if (!acquire_mutex) {
 #ifdef SUNSHINE_EXPERIMENTAL_PYROWAVE_D3D12
-          if (d3d12_conversion) d3d12_conversion->cancel_capture();
+          if (d3d12_conversion) {
+            d3d12_conversion->cancel_capture();
+          }
 #endif
           return result_e::failed;
         }
         const HRESULT status = acquire_mutex->AcquireSync(0, static_cast<DWORD>(config.capture_wait.count()));
         if (status == static_cast<HRESULT>(WAIT_TIMEOUT)) {
 #ifdef SUNSHINE_EXPERIMENTAL_PYROWAVE_D3D12
-          if (d3d12_conversion) d3d12_conversion->cancel_capture();
+          if (d3d12_conversion) {
+            d3d12_conversion->cancel_capture();
+          }
 #endif
           warning("timed out acquiring the capture mutex; skipping the frame");
           return result_e::skipped;
@@ -609,21 +615,28 @@ namespace pyrowave::d3d11 {
           // WAIT_ABANDONED does not prove keyed-mutex ownership. Keep the
           // pre-acquired source pins in the retained sink and poison this
           // adapter instead of releasing or publishing an inconsistent image.
-          if (d3d12_conversion) d3d12_conversion->abandon_capture();
+          if (d3d12_conversion) {
+            d3d12_conversion->abandon_capture();
+          }
 #endif
           error("the capture mutex was abandoned; its texture must be recreated");
           return result_e::failed;
         }
         if (status != S_OK) {
 #ifdef SUNSHINE_EXPERIMENTAL_PYROWAVE_D3D12
-          if (d3d12_conversion) d3d12_conversion->cancel_capture();
+          if (d3d12_conversion) {
+            d3d12_conversion->cancel_capture();
+          }
 #endif
           warning("acquiring the capture mutex failed [" + hresult_string(status) + "]; skipping the frame");
           return result_e::skipped;
         }
 #ifdef SUNSHINE_EXPERIMENTAL_PYROWAVE_D3D12
-        if (d3d12_conversion) d3d12_conversion->arm_capture();
-        else capture_guard.arm();
+        if (d3d12_conversion) {
+          d3d12_conversion->arm_capture();
+        } else {
+          capture_guard.arm();
+        }
 #else
         capture_guard.arm();
 #endif
@@ -652,7 +665,9 @@ namespace pyrowave::d3d11 {
           try {
             warning("the D3D12 conversion prototype cannot handle this source; using D3D11");
           } catch (...) {
-            if (d3d12_conversion->release_fallback()) d3d12_conversion->disable_conversion();
+            if (d3d12_conversion->release_fallback()) {
+              d3d12_conversion->disable_conversion();
+            }
             return result_e::failed;
           }
           d3d12_fallback = true;
@@ -686,11 +701,11 @@ namespace pyrowave::d3d11 {
       } catch (...) {
 #ifdef SUNSHINE_EXPERIMENTAL_PYROWAVE_D3D12
         if (d3d12_conversion) {
-          (void)d3d12_conversion->release_fallback();
+          (void) d3d12_conversion->release_fallback();
           d3d12_conversion->disable_conversion();
         } else
 #endif
-        (void)capture_guard.release();
+          (void) capture_guard.release();
         return result_e::failed;
       }
 
@@ -699,15 +714,19 @@ namespace pyrowave::d3d11 {
       // full-LUID sink and ends the session before signal/flush publication.
 #ifdef SUNSHINE_EXPERIMENTAL_PYROWAVE_D3D12
       if (d3d12_conversion) {
-        if (!d3d12_conversion->release_fallback()) return result_e::failed;
-        if (d3d12_fallback) d3d12_conversion->disable_conversion();
+        if (!d3d12_conversion->release_fallback()) {
+          return result_e::failed;
+        }
+        if (d3d12_fallback) {
+          d3d12_conversion->disable_conversion();
+        }
       } else {
         // The experimental OFF path keeps its preexisting local guard and
         // release behavior; only the opted-in sink can retain/poison owners.
-        (void)capture_guard.release();
+        (void) capture_guard.release();
       }
 #else
-      (void)capture_guard.release();
+      (void) capture_guard.release();
 #endif
 
       const HRESULT hr = context11->Signal(convert_fence.Get(), ++convert_value);

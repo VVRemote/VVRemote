@@ -9,9 +9,7 @@ use prost::Message;
 use serde::{Deserialize, Serialize};
 use tokio::io::{AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt};
 
-pub use crate::media_caps::{
-    MAX_VIDEO_AUX_SHARDS_PER_FRAME, MAX_VIDEO_AUX_UNCOMPRESSED_BYTES,
-};
+pub use crate::media_caps::{MAX_VIDEO_AUX_SHARDS_PER_FRAME, MAX_VIDEO_AUX_UNCOMPRESSED_BYTES};
 use crate::media_caps::{MediaCapabilityCatalog, NegotiatedAudioFormat, NegotiatedVideoFormat};
 pub use crate::protocol_dgram::{
     AudioFrameHeader, CONTROLLER_ID_KEYBOARD_MOUSE, DecodedVideoShard,
@@ -24,8 +22,7 @@ pub use crate::protocol_dgram::{
     MIN_DGRAM_STRIPE_CAP, POINTER_HAS_WHEEL_RX_RY, POINTER_MODE_ABSOLUTE, PacketArrivalSample,
     RollingKeyEdgeRing, SAFE_DGRAM_STRIPE_CAP, TrackDecodeFeedbackBlock, TransportFeedbackPacket,
     VK_PAUSE, VK_RSHIFT, VM_MULAW_UPLINK_PACKET_BYTES, VSP_UNI_VIDEO_MAGIC, VideoShardHeader,
-    VideoStreamFrameHeader,
-    compute_dynamic_dgram_stripe_cap, is_vm_mulaw_uplink_packet,
+    VideoStreamFrameHeader, compute_dynamic_dgram_stripe_cap, is_vm_mulaw_uplink_packet,
 };
 
 pub const ALPN_VIBE_PAIR: &[u8] = b"vibe-pair/1";
@@ -72,7 +69,10 @@ impl fmt::Display for VibeError {
         match self {
             Self::SecurityPinRejected(msg) => write!(f, "security-pin-rejected (403): {}", msg),
             Self::SelfLoopbackForbidden => {
-                write!(f, "self-loopback-forbidden (409): client_ed25519 == server_ed25519")
+                write!(
+                    f,
+                    "self-loopback-forbidden (409): client_ed25519 == server_ed25519"
+                )
             }
             Self::InvalidArgument(msg) => write!(f, "invalid-argument: {}", msg),
             Self::Transport(msg) => write!(f, "transport-error: {}", msg),
@@ -356,7 +356,11 @@ pub struct GetHostBootstrapResponse {
     pub desktop_fps_x100: u32,
     /// Installed host capabilities only. No controller settings or session status.
     #[prost(uint32, optional, tag = "12")]
-    #[serde(default, rename = "experimentCapabilities", skip_serializing_if = "Option::is_none")]
+    #[serde(
+        default,
+        rename = "experimentCapabilities",
+        skip_serializing_if = "Option::is_none"
+    )]
     pub experiment_capabilities: Option<u32>,
     #[prost(bool, tag = "13")]
     #[serde(default)]
@@ -449,7 +453,11 @@ pub struct StartSessionResponse {
     pub performance_flags: u32,
     // Tag 14 is reserved. Experiment preferences are controller-owned.
     #[prost(uint32, optional, tag = "15")]
-    #[serde(default, rename = "experimentCapabilities", skip_serializing_if = "Option::is_none")]
+    #[serde(
+        default,
+        rename = "experimentCapabilities",
+        skip_serializing_if = "Option::is_none"
+    )]
     pub experiment_capabilities: Option<u32>,
     #[prost(bool, tag = "16")]
     #[serde(default)]

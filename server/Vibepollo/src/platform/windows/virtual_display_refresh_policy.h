@@ -16,6 +16,7 @@ namespace VDISPLAY::policy {
     std::uint32_t requested_millihz;
     std::uint32_t descriptor_millihz;
   };
+
   inline std::uint32_t maximum_refresh_millihz(
     std::uint32_t total_height,
     std::optional<std::uint32_t> windows_build

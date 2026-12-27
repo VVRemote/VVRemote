@@ -95,21 +95,11 @@ fn test_vsp_migration_policy_rfc9000_3x_amplification_and_probe_plan_tiers() {
     assert_eq!(strong.follow_up_delays_ms.as_slice(), &[4, 6, 8]);
 
     // Respect tighter negotiated max_dgram without ever dropping below 376 B RFC 9000 floor.
-    let clamped_strong = ProbePlan::select_with_max_dgram(
-        50_000,
-        false,
-        false,
-        Duration::from_millis(8),
-        Some(900),
-    );
+    let clamped_strong =
+        ProbePlan::select_with_max_dgram(50_000, false, false, Duration::from_millis(8), Some(900));
     assert_eq!(clamped_strong.probe_payload_bytes, 900);
-    let tiny_dgram = ProbePlan::select_with_max_dgram(
-        50_000,
-        false,
-        false,
-        Duration::from_millis(8),
-        Some(200),
-    );
+    let tiny_dgram =
+        ProbePlan::select_with_max_dgram(50_000, false, false, Duration::from_millis(8), Some(200));
     assert_eq!(tiny_dgram.probe_payload_bytes, 376);
 }
 
@@ -137,7 +127,10 @@ fn test_vsp_epoch_ring_policy_piecewise_and_wire_sentinels() {
     // Wire header encode/decode + sentinel detection before filter.
     let hdr = VspEpochRingPolicy::encode_tunnel_wire_header(42);
     assert_eq!(hdr, [0x56, 0x53, 0x01, 42]);
-    assert_eq!(VspEpochRingPolicy::decode_tunnel_wire_prefix(&hdr), Some(42));
+    assert_eq!(
+        VspEpochRingPolicy::decode_tunnel_wire_prefix(&hdr),
+        Some(42)
+    );
     assert!(!VspEpochRingPolicy::is_tunnel_wire_control_sentinel(&hdr));
     assert!(VspEpochRingPolicy::is_tunnel_wire_control_sentinel(&[
         0x56, 0x53, 0x01, 254
@@ -171,9 +164,15 @@ fn test_vsp_synthetic_firewall_policy_ula_nat64_and_fake_ip_allowlist() {
     let syn_v4 = IpAddr::V4(Ipv4Addr::new(198, 19, 254, 9));
     let syn_mapped = IpAddr::V6(Ipv4Addr::new(198, 19, 254, 9).to_ipv6_mapped());
     let syn_nat64: IpAddr = "64:ff9b::198.19.254.9".parse().unwrap();
-    assert!(VspSyntheticFirewallPolicy::is_os_forbidden_synthetic_ip(syn_v4));
-    assert!(VspSyntheticFirewallPolicy::is_os_forbidden_synthetic_ip(syn_mapped));
-    assert!(VspSyntheticFirewallPolicy::is_os_forbidden_synthetic_ip(syn_nat64));
+    assert!(VspSyntheticFirewallPolicy::is_os_forbidden_synthetic_ip(
+        syn_v4
+    ));
+    assert!(VspSyntheticFirewallPolicy::is_os_forbidden_synthetic_ip(
+        syn_mapped
+    ));
+    assert!(VspSyntheticFirewallPolicy::is_os_forbidden_synthetic_ip(
+        syn_nat64
+    ));
 
     // Fake-IP TUN 198.18.0.0/15 outside 198.19.254.0/24 MUST remain allowed on OS sockets!
     for allowed in [
@@ -182,7 +181,9 @@ fn test_vsp_synthetic_firewall_policy_ula_nat64_and_fake_ip_allowlist() {
         "198.19.1.42".parse::<IpAddr>().unwrap(),
         "64:ff9b::198.18.0.10".parse::<IpAddr>().unwrap(),
     ] {
-        assert!(!VspSyntheticFirewallPolicy::is_os_forbidden_synthetic_ip(allowed));
+        assert!(!VspSyntheticFirewallPolicy::is_os_forbidden_synthetic_ip(
+            allowed
+        ));
         assert!(VspSyntheticFirewallPolicy::is_fake_ip_tun_allowed(allowed));
     }
     let _ = SocketAddr::new(IpAddr::V6(Ipv6Addr::LOCALHOST), 47_999);

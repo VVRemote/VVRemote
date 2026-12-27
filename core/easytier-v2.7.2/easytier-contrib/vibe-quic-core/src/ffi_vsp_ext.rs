@@ -13,8 +13,8 @@ use crate::protocol::{
     POINTER_HAS_WHEEL_RX_RY, ReconfigureSessionRequest,
 };
 use crate::{
-    IDENTITIES, ffi_block_on, VibeCE2eDiagnostic, cstr_to_string,
-    ffi_catch, get_client, get_server, string_to_c_ptr,
+    IDENTITIES, VibeCE2eDiagnostic, cstr_to_string, ffi_block_on, ffi_catch, get_client,
+    get_server, string_to_c_ptr,
 };
 
 #[unsafe(no_mangle)]
@@ -56,20 +56,31 @@ pub extern "C" fn vibe_server_update_route_cost(server_handle: u64, route_cost: 
 
 // Only the active QUIC peer determines the media policy. Other mesh devices
 // may have unrelated costs, including while this connection uses a LAN IP.
-pub(crate) fn route_cost(socket: &crate::transport::VibeHybridUdpSocket, addr: std::net::SocketAddr) -> i32 {
+pub(crate) fn route_cost(
+    socket: &crate::transport::VibeHybridUdpSocket,
+    addr: std::net::SocketAddr,
+) -> i32 {
     let tunnel = socket.tunnel_endpoint();
     let ip = addr.ip().to_canonical();
-    let peer = crate::transport::decode_stateless_tunnel_ula(addr).map(|(peer, _)| peer)
+    let peer = crate::transport::decode_stateless_tunnel_ula(addr)
+        .map(|(peer, _)| peer)
         .or_else(|| tunnel.as_ref().and_then(|t| t.resolve_virtual_ip(ip)));
-    let Some(peer) = peer else { return 0; };
-    tunnel.and_then(|t| t.classify_peer_link(peer))
-        .map_or(-2, |(class, _)| crate::relay_gate::legacy_hops_indicator(class) as i32)
+    let Some(peer) = peer else {
+        return 0;
+    };
+    tunnel
+        .and_then(|t| t.classify_peer_link(peer))
+        .map_or(-2, |(class, _)| {
+            crate::relay_gate::legacy_hops_indicator(class) as i32
+        })
 }
 
 #[unsafe(no_mangle)]
 pub extern "C" fn vibe_server_waiting_for_relay_consent(server_handle: u64) -> c_int {
     ffi_catch!(-1, || {
-        let Some(server) = get_server(server_handle) else { return -1; };
+        let Some(server) = get_server(server_handle) else {
+            return -1;
+        };
         i32::from(server.state.relay_breaker.waiting_for_consent())
     })
 }
@@ -77,21 +88,33 @@ pub extern "C" fn vibe_server_waiting_for_relay_consent(server_handle: u64) -> c
 #[unsafe(no_mangle)]
 pub extern "C" fn vibe_server_active_route_cost(server_handle: u64) -> c_int {
     ffi_catch!(-1, || {
-        let Some(server) = get_server(server_handle) else { return -1; };
-        let Some(peer) = server.state.streaming_client() else { return -1; };
+        let Some(server) = get_server(server_handle) else {
+            return -1;
+        };
+        let Some(peer) = server.state.streaming_client() else {
+            return -1;
+        };
         let remote = peer.conn.remote_address();
         let raw_cost = route_cost(server.hybrid_socket(), remote);
         classify_live_route_tier(raw_cost, remote)
     })
 }
 
-pub(crate) fn live_path(client: &crate::client::VibeQuicClient) -> Option<(i32, std::net::SocketAddr)> {
-    if client.connection.close_reason().is_some() { return None; }
+pub(crate) fn live_path(
+    client: &crate::client::VibeQuicClient,
+) -> Option<(i32, std::net::SocketAddr)> {
+    if client.connection.close_reason().is_some() {
+        return None;
+    }
     let remote = client.effective_server_addr();
     let mut cost = route_cost(client.hybrid_socket(), remote);
     // The active session owns consent. A trip notice from an old path must
     // not keep reporting "blocked" after the host has acknowledged this grant.
-    if cost == 2 && client.relay_consent_pending.load(std::sync::atomic::Ordering::Acquire) {
+    if cost == 2
+        && client
+            .relay_consent_pending
+            .load(std::sync::atomic::Ordering::Acquire)
+    {
         cost = 3;
     }
     let endpoint = std::net::SocketAddr::new(remote.ip().to_canonical(), remote.port());
@@ -143,7 +166,10 @@ pub extern "C" fn vibe_client_active_route_cost(handle: u64) -> c_int {
 pub extern "C" fn vibe_client_mic_uplink_active(handle: u64) -> c_int {
     ffi_catch!(0, || {
         i32::from(get_client(handle).is_some_and(|client| {
-            client.mic_uplink_active.load(std::sync::atomic::Ordering::Acquire) && client.connection.close_reason().is_none()
+            client
+                .mic_uplink_active
+                .load(std::sync::atomic::Ordering::Acquire)
+                && client.connection.close_reason().is_none()
         }))
     })
 }
@@ -154,7 +180,10 @@ pub fn client_active_route(handle: u64) -> Option<String> {
     let (cost, endpoint) = live_path(&client)?;
     // Take a passive snapshot. The Android handover debounce compares two
     // observations from the same connection, without sending more probes.
-    Some(format!("{cost}|{endpoint}|{}", client.connection.stats().udp_rx.datagrams))
+    Some(format!(
+        "{cost}|{endpoint}|{}",
+        client.connection.stats().udp_rx.datagrams
+    ))
 }
 
 #[unsafe(no_mangle)]
@@ -225,7 +254,11 @@ pub(crate) fn enrollment_failure(error: &str) -> c_int {
         || e.contains("wrong pin")
     {
         PAIR_DENIED
-    } else if e.contains("connect") || e.contains("timed out") || e.contains("unreachable") || e.contains("endpoint") {
+    } else if e.contains("connect")
+        || e.contains("timed out")
+        || e.contains("unreachable")
+        || e.contains("endpoint")
+    {
         PAIR_UNREACHABLE
     } else {
         -1
@@ -239,8 +272,15 @@ pub unsafe extern "C" fn vibe_client_pair_enrollment_uri(
     device_uuid_str: *const c_char,
     out_server_ed25519_hex: *mut *mut c_char,
 ) -> c_int {
-    unsafe { vibe_client_pair_enrollment_on_network(enrollment_uri_str, client_identity_handle,
-        device_uuid_str, out_server_ed25519_hex, None) }
+    unsafe {
+        vibe_client_pair_enrollment_on_network(
+            enrollment_uri_str,
+            client_identity_handle,
+            device_uuid_str,
+            out_server_ed25519_hex,
+            None,
+        )
+    }
 }
 
 /// # Safety
@@ -343,7 +383,9 @@ pub unsafe extern "C" fn vibe_client_set_relay_policy(
             c.set_relay_policy(allow_single_session_relay != 0, relay_max_bitrate_kbps),
         ) {
             Ok(resp) => {
-                if resp.relay_allowed != (allow_single_session_relay != 0) { return -1; }
+                if resp.relay_allowed != (allow_single_session_relay != 0) {
+                    return -1;
+                }
                 if !out_effective_cap_kbps.is_null() {
                     unsafe {
                         *out_effective_cap_kbps = resp.effective_cap_kbps;
@@ -508,11 +550,7 @@ pub extern "C" fn vibe_client_send_key_all_up_sync(
             modifiers_mask: 0,
             pressed_vk_codes: Vec::new(),
         };
-        if c.enqueue_release(msg) {
-            0
-        } else {
-            -1
-        }
+        if c.enqueue_release(msg) { 0 } else { -1 }
     })
 }
 
@@ -549,12 +587,10 @@ pub unsafe extern "C" fn vibe_parse_easytier_min_route_cost(
                                 .get("cost")
                                 .and_then(|x| x.as_u64())
                                 .filter(|&x| x > 0)
-                                .or_else(|| {
-                                    match peer.get("link_kind").and_then(|x| x.as_str()) {
-                                        Some("PunchedP2p") => Some(1),
-                                        Some("MeteredRelay") => Some(2),
-                                        _ => None,
-                                    }
+                                .or_else(|| match peer.get("link_kind").and_then(|x| x.as_str()) {
+                                    Some("PunchedP2p") => Some(1),
+                                    Some("MeteredRelay") => Some(2),
+                                    _ => None,
                                 });
                             if let Some(c) = c {
                                 *min_cost = Some(min_cost.map_or(c, |m| m.min(c)));
@@ -595,7 +631,9 @@ pub unsafe extern "C" fn vibe_client_analyze_e2e_frame(
         let Some(c) = get_client(client_handle) else {
             return -1;
         };
-        let Some(d) = c.analyze_timed_video_shard(track_id, frame_id,
+        let Some(d) = c.analyze_timed_video_shard(
+            track_id,
+            frame_id,
             client_decode_queue_us,
             client_decode_dur_us,
             target_frame_budget_us,
@@ -622,7 +660,9 @@ pub unsafe extern "C" fn vibe_client_send_ime_commit(
         let Some(c) = get_client(client_handle) else {
             return -1;
         };
-        if utf8_text.is_null() { return -1; }
+        if utf8_text.is_null() {
+            return -1;
+        }
         let text = unsafe { std::ffi::CStr::from_ptr(utf8_text) };
         if text.to_bytes().len() > crate::protocol::MAX_CONTROL_FRAME_BYTES {
             return crate::ffi_server_io::VIBE_ERR_ENOSPC;

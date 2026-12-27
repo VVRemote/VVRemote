@@ -14,7 +14,11 @@ namespace confighttp::policy {
 
   std::vector<std::string> ordered_methods_for_catalog(const std::set<std::string, std::less<>> &methods) {
     static constexpr std::array<std::string_view, 5> preferred_order = {
-      "GET", "POST", "PUT", "PATCH", "DELETE"
+      "GET",
+      "POST",
+      "PUT",
+      "PATCH",
+      "DELETE"
     };
 
     std::vector<std::string> ordered;
@@ -35,7 +39,7 @@ namespace confighttp::policy {
   std::string get_web_ui_host_for_local_open(std::string_view bind_address, bool prefer_ipv4_loopback) {
     const auto first = bind_address.find_first_not_of(" \t\r\n");
     const auto trimmed = first == std::string_view::npos ? std::string_view {} :
-      bind_address.substr(first, bind_address.find_last_not_of(" \t\r\n") - first + 1);
+                                                           bind_address.substr(first, bind_address.find_last_not_of(" \t\r\n") - first + 1);
     if (trimmed.empty()) {
       return prefer_ipv4_loopback ? "127.0.0.1" : "localhost";
     }

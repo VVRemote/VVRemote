@@ -30,13 +30,27 @@ namespace vibe::easytier {
       os.put('"');
       for (unsigned char ch : s) {
         switch (ch) {
-          case '\b': os.write("\\b", 2); break;
-          case '\t': os.write("\\t", 2); break;
-          case '\n': os.write("\\n", 2); break;
-          case '\f': os.write("\\f", 2); break;
-          case '\r': os.write("\\r", 2); break;
-          case '"': os.write("\\\"", 2); break;
-          case '\\': os.write("\\\\", 2); break;
+          case '\b':
+            os.write("\\b", 2);
+            break;
+          case '\t':
+            os.write("\\t", 2);
+            break;
+          case '\n':
+            os.write("\\n", 2);
+            break;
+          case '\f':
+            os.write("\\f", 2);
+            break;
+          case '\r':
+            os.write("\\r", 2);
+            break;
+          case '"':
+            os.write("\\\"", 2);
+            break;
+          case '\\':
+            os.write("\\\\", 2);
+            break;
           default:
             if (ch < 0x20 || ch == 0x7F) {
               std::array<char, 6> seq {'\\', 'u', '0', '0', '0', '0'};
@@ -57,7 +71,12 @@ namespace vibe::easytier {
     class JsonAstObject {
     public:
       struct Value {
-        enum class Kind { Bool, Uint, Str, Arr };
+        enum class Kind {
+          Bool,
+          Uint,
+          Str,
+          Arr
+        };
         Kind kind = Kind::Bool;
         bool b = false;
         uint64_t u = 0;
@@ -68,12 +87,15 @@ namespace vibe::easytier {
       void set_bool(std::string key, bool val) {
         fields_.emplace_back(std::move(key), Value {Value::Kind::Bool, val, 0, {}, {}});
       }
+
       void set_uint(std::string key, uint64_t val) {
         fields_.emplace_back(std::move(key), Value {Value::Kind::Uint, false, val, {}, {}});
       }
+
       void set_string(std::string key, std::string val) {
         fields_.emplace_back(std::move(key), Value {Value::Kind::Str, false, 0, std::move(val), {}});
       }
+
       void set_string_array(std::string key, std::vector<std::string> vals) {
         fields_.emplace_back(std::move(key), Value {Value::Kind::Arr, false, 0, {}, std::move(vals)});
       }
@@ -82,18 +104,28 @@ namespace vibe::easytier {
         std::ostringstream os;
         os.put('{');
         for (std::size_t i = 0; i < fields_.size(); ++i) {
-          if (i > 0) os.put(',');
+          if (i > 0) {
+            os.put(',');
+          }
           write_escaped_quoted_string(os, fields_[i].first);
           os.put(':');
           const Value &v = fields_[i].second;
           switch (v.kind) {
-            case Value::Kind::Bool: os << (v.b ? "true" : "false"); break;
-            case Value::Kind::Uint: os << v.u; break;
-            case Value::Kind::Str: write_escaped_quoted_string(os, v.s); break;
+            case Value::Kind::Bool:
+              os << (v.b ? "true" : "false");
+              break;
+            case Value::Kind::Uint:
+              os << v.u;
+              break;
+            case Value::Kind::Str:
+              write_escaped_quoted_string(os, v.s);
+              break;
             case Value::Kind::Arr:
               os.put('[');
               for (std::size_t j = 0; j < v.arr.size(); ++j) {
-                if (j > 0) os.put(',');
+                if (j > 0) {
+                  os.put(',');
+                }
                 write_escaped_quoted_string(os, v.arr[j]);
               }
               os.put(']');

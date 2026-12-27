@@ -1,4 +1,5 @@
 """Run the whole JNI test suite and locate the non-test cdylib built for doctests."""
+
 import json
 import shutil
 import subprocess
@@ -25,7 +26,9 @@ def main():
     shared = None
     with subprocess.Popen(
         ["cargo", "test", *args, "--message-format=json-render-diagnostics"],
-        stdout=subprocess.PIPE, text=True, encoding="utf-8",
+        stdout=subprocess.PIPE,
+        text=True,
+        encoding="utf-8",
     ) as proc:
         for line in proc.stdout:
             try:

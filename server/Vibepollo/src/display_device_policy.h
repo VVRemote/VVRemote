@@ -4,8 +4,8 @@
  */
 #pragma once
 
-#include <cstdint>
 #include <compare>
+#include <cstdint>
 #include <optional>
 #include <string>
 #include <variant>
@@ -34,8 +34,16 @@ namespace display_device::policy {
     }
   };
 
-  enum class device_preparation_e { VerifyOnly, EnsureActive, EnsurePrimary, EnsureOnlyDisplay };
-  enum class hdr_state_e { Disabled, Enabled };
+  enum class device_preparation_e {
+    VerifyOnly,
+    EnsureActive,
+    EnsurePrimary,
+    EnsureOnlyDisplay
+  };
+  enum class hdr_state_e {
+    Disabled,
+    Enabled
+  };
 
   struct configuration_t {
     std::string m_device_id;
@@ -46,26 +54,51 @@ namespace display_device::policy {
   };
 
   struct failed_to_parse_tag_t {};
+
   struct configuration_disabled_tag_t {};
 
   struct video_config_t {
     struct dd_t {
-      enum class config_option_e { disabled, verify_only, ensure_active, ensure_primary, ensure_only_display };
-      enum class resolution_option_e { disabled, automatic, manual };
-      enum class refresh_rate_option_e { disabled, automatic, manual, prefer_highest };
-      enum class hdr_option_e { disabled, automatic };
+      enum class config_option_e {
+        disabled,
+        verify_only,
+        ensure_active,
+        ensure_primary,
+        ensure_only_display
+      };
+      enum class resolution_option_e {
+        disabled,
+        automatic,
+        manual
+      };
+      enum class refresh_rate_option_e {
+        disabled,
+        automatic,
+        manual,
+        prefer_highest
+      };
+      enum class hdr_option_e {
+        disabled,
+        automatic
+      };
+
       struct mode_remapping_entry_t {
         std::string requested_resolution;
         std::string requested_fps;
         std::string final_resolution;
         std::string final_refresh_rate;
       };
+
       struct mode_remapping_t {
         std::vector<mode_remapping_entry_t> mixed;
         std::vector<mode_remapping_entry_t> resolution_only;
         std::vector<mode_remapping_entry_t> refresh_rate_only;
       };
-      struct workarounds_t { bool dummy_plug_hdr10 {}; } wa;
+
+      struct workarounds_t {
+        bool dummy_plug_hdr10 {};
+      } wa;
+
       config_option_e configuration_option {};
       resolution_option_e resolution_option {};
       std::string manual_resolution;
@@ -74,12 +107,17 @@ namespace display_device::policy {
       hdr_option_e hdr_option {};
       mode_remapping_t mode_remapping;
     } dd;
+
     std::string output_name;
     bool rtx_hdr_enabled {};
   };
 
   struct session_t {
-    struct resolution_override_t { int width; int height; };
+    struct resolution_override_t {
+      int width;
+      int height;
+    };
+
     int width {};
     int height {};
     int fps {};

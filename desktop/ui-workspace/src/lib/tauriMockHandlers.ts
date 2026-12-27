@@ -1,17 +1,7 @@
 import { version as appVersion } from '../../package.json';
 import { tr } from '@/i18n';
-import {
-  EASYTIER_LISTENER_PORT_MAX,
-  VDD_GRACE_MAX_SEC,
-  VSP_CONNECT_ERR_SECURITY_PIN_REJECTED,
-  VSP_CONNECT_ERR_SELF_LOOPBACK,
-  VSP_PERM_ALL_DEFAULT,
-  VSP_PORT_MIN,
-  VSP_QUIC_PORT_MAX,
-} from '@/generated/vspConstants';
-import type {
-  FleetDeviceCard, HostAppEntry, MeshNodeProbeMetric, StageLaunchRequest, WorkbenchBootstrapPayload,
-} from '@/lib/tauriBridge';
+import { EASYTIER_LISTENER_PORT_MAX, VDD_GRACE_MAX_SEC, VSP_CONNECT_ERR_SECURITY_PIN_REJECTED, VSP_CONNECT_ERR_SELF_LOOPBACK, VSP_PERM_ALL_DEFAULT, VSP_PORT_MIN, VSP_QUIC_PORT_MAX } from '@/generated/vspConstants';
+import type { FleetDeviceCard, HostAppEntry, MeshNodeProbeMetric, StageLaunchRequest, WorkbenchBootstrapPayload } from '@/lib/tauriBridge';
 import { validateEasyTierUrisLocal } from '@/lib/tauriBridge';
 import { initialMockBootstrap, LOCAL_MOCK_HOST_FP } from '@/lib/tauriMockFixture';
 import { defaultNetworkPreferences, type NetworkPreferences, type NetworkSnapshot } from '@/lib/networkPreferences';
@@ -26,17 +16,12 @@ let previewNetwork: NetworkSnapshot = {
   web_restart: false,
 };
 
-const mockMemory: WorkbenchBootstrapPayload & { remote_clipboard?: string } =
-  structuredClone(initialMockBootstrap);
+const mockMemory: WorkbenchBootstrapPayload & { remote_clipboard?: string } = structuredClone(initialMockBootstrap);
 
 function deriveNodeProbeMetric(card: FleetDeviceCard): MeshNodeProbeMetric {
   const isLan = card.route_badge === 'lan_direct' || card.route_badge === 'self_local_host';
   const isP2p = card.route_badge === 'p2p_hole_punched';
-  const jitter = isLan
-    ? 0.2
-    : isP2p
-      ? Math.round(Math.min(3.2, Math.max(0.4, card.rtt_ms * 0.08)) * 10) / 10
-      : Math.round(Math.min(6.5, Math.max(1.5, card.rtt_ms * 0.11)) * 10) / 10;
+  const jitter = isLan ? 0.2 : isP2p ? Math.round(Math.min(3.2, Math.max(0.4, card.rtt_ms * 0.08)) * 10) / 10 : Math.round(Math.min(6.5, Math.max(1.5, card.rtt_ms * 0.11)) * 10) / 10;
   return {
     device_id: card.device_id,
     display_name: card.display_name,
@@ -47,14 +32,10 @@ function deriveNodeProbeMetric(card: FleetDeviceCard): MeshNodeProbeMetric {
   };
 }
 
-export function invokeMockDesktopCommand<T>(
-  cmd: string,
-  args: Record<string, unknown> = {},
-): T {
+export function invokeMockDesktopCommand<T>(cmd: string, args: Record<string, unknown> = {}): T {
   switch (cmd) {
     case 'list_remote_files':
-      return (args.path ? { ok: true, path: args.path, parent: '', entries: [] } :
-        { ok: true, quick_dirs: [tr('demo.desktopFolder'), tr('demo.downloads'), tr('demo.documents')].map(label => ({ label, path: '/' + label })) }) as T;
+      return (args.path ? { ok: true, path: args.path, parent: '', entries: [] } : { ok: true, quick_dirs: [tr('demo.desktopFolder'), tr('demo.downloads'), tr('demo.documents')].map((label) => ({ label, path: '/' + label })) }) as T;
     case 'get_controller_network':
       return structuredClone(previewNetwork) as T;
     case 'save_controller_network': {
@@ -107,9 +88,7 @@ export function invokeMockDesktopCommand<T>(
           },
         ],
       };
-      const idx = mockMemory.fleet.findIndex(
-        (c) => c.ed25519_pubkey_hex.toLowerCase() === fp || c.device_id === card.device_id,
-      );
+      const idx = mockMemory.fleet.findIndex((c) => c.ed25519_pubkey_hex.toLowerCase() === fp || c.device_id === card.device_id);
       if (idx >= 0) mockMemory.fleet[idx] = card;
       else mockMemory.fleet.unshift(card);
       return structuredClone(card) as T;
@@ -134,9 +113,7 @@ export function invokeMockDesktopCommand<T>(
         normalized_mac: norm,
         bytes_sent: ok ? 102 : 0,
         broadcast_target: '255.255.255.255:9',
-        message: ok
-          ? tr('errors.wake', norm)
-          : tr('errors.invalidMac', raw),
+        message: ok ? tr('errors.wake', norm) : tr('errors.invalidMac', raw),
       } as T;
     }
     case 'host_set_enabled': {
@@ -150,22 +127,13 @@ export function invokeMockDesktopCommand<T>(
       const patch = (args.patch ?? {}) as Record<string, unknown>;
       Object.assign(mockMemory.host_config, patch);
       if (typeof mockMemory.host_config.vsp_quic_port === 'number') {
-        mockMemory.host_config.vsp_quic_port = Math.min(
-          VSP_QUIC_PORT_MAX,
-          Math.max(VSP_PORT_MIN, Math.trunc(mockMemory.host_config.vsp_quic_port)),
-        );
+        mockMemory.host_config.vsp_quic_port = Math.min(VSP_QUIC_PORT_MAX, Math.max(VSP_PORT_MIN, Math.trunc(mockMemory.host_config.vsp_quic_port)));
       }
       if (typeof mockMemory.host_config.easytier_listener_port === 'number') {
-        mockMemory.host_config.easytier_listener_port = Math.min(
-          EASYTIER_LISTENER_PORT_MAX,
-          Math.max(VSP_PORT_MIN, Math.trunc(mockMemory.host_config.easytier_listener_port)),
-        );
+        mockMemory.host_config.easytier_listener_port = Math.min(EASYTIER_LISTENER_PORT_MAX, Math.max(VSP_PORT_MIN, Math.trunc(mockMemory.host_config.easytier_listener_port)));
       }
       if (typeof mockMemory.host_config.vsp_vdd_disconnect_grace_sec === 'number') {
-        mockMemory.host_config.vsp_vdd_disconnect_grace_sec = Math.min(
-          VDD_GRACE_MAX_SEC,
-          Math.max(0, Math.trunc(mockMemory.host_config.vsp_vdd_disconnect_grace_sec)),
-        );
+        mockMemory.host_config.vsp_vdd_disconnect_grace_sec = Math.min(VDD_GRACE_MAX_SEC, Math.max(0, Math.trunc(mockMemory.host_config.vsp_vdd_disconnect_grace_sec)));
       }
       return structuredClone(mockMemory.host_config) as T;
     }
@@ -182,7 +150,7 @@ export function invokeMockDesktopCommand<T>(
       return { ok, attempt_id: ok ? 'demo' : undefined, error: ok ? undefined : tr('errors.pin') } as T;
     }
     case 'host_rename_client': {
-      const target = mockMemory.paired_clients.find(c => c.ed25519_pubkey_hex === args.ed25519PubkeyHex);
+      const target = mockMemory.paired_clients.find((c) => c.ed25519_pubkey_hex === args.ed25519PubkeyHex);
       if (!target) return { ok: false } as T;
       target.display_name = String(args.deviceName);
       return { ok: true } as T;
@@ -196,9 +164,7 @@ export function invokeMockDesktopCommand<T>(
     }
     case 'host_revoke_client': {
       const fp = String(args.ed25519PubkeyHex ?? args.ed25519_pubkey_hex ?? '');
-      mockMemory.paired_clients = mockMemory.paired_clients.filter(
-        (c) => c.ed25519_pubkey_hex !== fp,
-      );
+      mockMemory.paired_clients = mockMemory.paired_clients.filter((c) => c.ed25519_pubkey_hex !== fp);
       return { revoked: true, ed25519_pubkey_hex: fp } as T;
     }
     case 'host_kick_active_session':
@@ -271,9 +237,7 @@ export function invokeMockDesktopCommand<T>(
       const pin = String(args.pinCode ?? args.pin_code ?? '').trim();
       const isUri = pin.startsWith('vsp://pair') || ep.startsWith('vsp://pair');
       const validPin = isUri || /^\d{6}$/.test(pin);
-      const target = mockMemory.fleet.find(
-        (f) => f.endpoint === ep || f.device_id === (args.deviceId ?? args.device_id),
-      );
+      const target = mockMemory.fleet.find((f) => f.endpoint === ep || f.device_id === (args.deviceId ?? args.device_id));
       if (validPin && target) {
         target.paired = true;
         target.connectable = !target.is_self_host;
@@ -284,9 +248,7 @@ export function invokeMockDesktopCommand<T>(
       return {
         ok: validPin,
         endpoint: ep,
-        message: validPin
-          ? tr('errors.paired', ep)
-          : tr('errors.invalidPin'),
+        message: validPin ? tr('errors.paired', ep) : tr('errors.invalidPin'),
       } as T;
     }
     case 'push_remote_clipboard': {
@@ -327,9 +289,7 @@ export function invokeMockDesktopCommand<T>(
       return { ok: true, offer_id: 1 } as T;
     case 'probe_mesh_nodes': {
       const targetId = String(args.deviceId ?? args.device_id ?? '').trim();
-      const nodes = mockMemory.fleet
-        .filter((c) => !c.is_self_host && (!targetId || c.device_id === targetId))
-        .map(deriveNodeProbeMetric);
+      const nodes = mockMemory.fleet.filter((c) => !c.is_self_host && (!targetId || c.device_id === targetId)).map(deriveNodeProbeMetric);
       return {
         ok: true,
         probed_count: nodes.length,
@@ -390,9 +350,27 @@ export function invokeMockDesktopCommand<T>(
       } as T;
     }
     default:
-      if (cmd === 'check_app_update') return { current_build: 0, latest_build: 0, preview: false, current_version: appVersion, latest_version: appVersion, has_update: false, release_notes: '', published_at: '', release_url: 'https://github.com/VVRemote/VVRemote/releases/latest', asset_name: '', asset_url: '', asset_size_bytes: 0, sha256_url: '', expected_sha256: '', can_in_app_install: false } as T;
+      if (cmd === 'check_app_update')
+        return {
+          current_build: 0,
+          latest_build: 0,
+          preview: false,
+          current_version: appVersion,
+          latest_version: appVersion,
+          has_update: false,
+          release_notes: '',
+          published_at: '',
+          release_url: 'https://github.com/VVRemote/VVRemote/releases/latest',
+          asset_name: '',
+          asset_url: '',
+          asset_size_bytes: 0,
+          sha256_url: '',
+          expected_sha256: '',
+          can_in_app_install: false,
+        } as T;
       if (cmd === 'download_and_install_app_update') return { ok: true, verified_sha256: '0'.repeat(64), installer_path: '', message: '' } as T;
-      if (cmd === 'start_app_update_download' || cmd === 'get_app_update_download_status' || cmd === 'cancel_app_update_download') return { active: false, phase: 'idle', version: appVersion, build: 0, asset_name: '', downloaded_bytes: 0, total_bytes: 0, percent: 0, message: '', is_error: false } as T;
+      if (cmd === 'start_app_update_download' || cmd === 'get_app_update_download_status' || cmd === 'cancel_app_update_download')
+        return { active: false, phase: 'idle', version: appVersion, build: 0, asset_name: '', downloaded_bytes: 0, total_bytes: 0, percent: 0, message: '', is_error: false } as T;
       if (cmd === 'open_release_download_page' || cmd === 'sync_updater_preferences') return true as T;
       throw new Error(`Unregistered desktop command in mock bridge: ${cmd}`);
   }

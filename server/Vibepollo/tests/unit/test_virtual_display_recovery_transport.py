@@ -77,7 +77,8 @@ production_catalog_preflight = "\n".join(
 )
 
 
-PROGRAM = r'''
+PROGRAM = (
+    r"""
 #include <algorithm>
 #include <atomic>
 #include <cassert>
@@ -367,7 +368,11 @@ namespace VDISPLAY_SUNSHINE {
     return VirtualDisplayCreationResult {};
   }
 
-''' + production_control_snapshot + production_replace_transport + production_clear_transport + r'''
+"""
+    + production_control_snapshot
+    + production_replace_transport
+    + production_clear_transport
+    + r"""
   void closeVDisplayDevice() {
     std::lock_guard<std::recursive_mutex> lifecycle_lock(g_watchdog_lifecycle_mutex);
     stop_watchdog_thread();
@@ -375,9 +380,18 @@ namespace VDISPLAY_SUNSHINE {
     g_watchdog_grace_deadline_ns.store(0);
     clear_control_transport();
   }
-''' + production_ensure_declaration + r'''
+"""
+    + production_ensure_declaration
+    + r"""
   static bool start_ping_thread_impl(std::function<void()>, std::stop_token, OpenRecoveryBehavior);
-''' + production_attempt + production_ensure + production_catalog_preflight + production_luid_equal + production_provenance_match + production_ping_start + r'''
+"""
+    + production_attempt
+    + production_ensure
+    + production_catalog_preflight
+    + production_luid_equal
+    + production_provenance_match
+    + production_ping_start
+    + r"""
 
   void reset_fixture() {
     stop_watchdog_thread();
@@ -656,7 +670,8 @@ namespace sunshine_driver {
 }
 
 int main() { return VDISPLAY_SUNSHINE::run(); }
-'''
+"""
+)
 
 
 with tempfile.TemporaryDirectory(prefix="virtual-display-recovery-") as temporary:
@@ -666,8 +681,18 @@ with tempfile.TemporaryDirectory(prefix="virtual-display-recovery-") as temporar
     cpp.write_text(PROGRAM)
     subprocess.run(
         [
-            "g++", "-std=c++20", "-pthread", "-Wall", "-Wextra", "-Werror",
-            "-Wno-missing-field-initializers", "-I", str(ROOT), str(cpp), "-o", str(binary),
+            "g++",
+            "-std=c++20",
+            "-pthread",
+            "-Wall",
+            "-Wextra",
+            "-Werror",
+            "-Wno-missing-field-initializers",
+            "-I",
+            str(ROOT),
+            str(cpp),
+            "-o",
+            str(binary),
         ],
         check=True,
     )

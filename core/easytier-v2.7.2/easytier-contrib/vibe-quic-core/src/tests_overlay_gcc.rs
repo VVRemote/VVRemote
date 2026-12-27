@@ -13,9 +13,9 @@ use crate::media_caps::{
 };
 use crate::pake_pair::check_pairing_source_policy;
 use crate::protocol::{
-    NOTICE_RELAY_CIRCUIT_TRIPPED, PERM_ALL_DEFAULT, PacketArrivalSample,
-    StartSessionRequest, TransportFeedbackPacket, VIDEO_FLAG_END_OF_FRAME,
-    VIDEO_FLAG_HAS_SIDEBAND_EXT, VideoShardHeader,
+    NOTICE_RELAY_CIRCUIT_TRIPPED, PERM_ALL_DEFAULT, PacketArrivalSample, StartSessionRequest,
+    TransportFeedbackPacket, VIDEO_FLAG_END_OF_FRAME, VIDEO_FLAG_HAS_SIDEBAND_EXT,
+    VideoShardHeader,
 };
 use crate::seq_arith::{CumulativePointerTracker, seq_gt_u16, seq_gt_u32};
 use crate::tests::build_test_bootstrap;
@@ -78,8 +78,21 @@ async fn test_hybrid_inproc_overlay_zero_syscall_stream_path_migration_and_relay
     let _ = client.subscribe_presence().await.unwrap();
     server.update_peer_route_cost(2);
     server.publish_presence_event(9);
-    let blocked = server.send_video_frame_packetized(0, 100, VIDEO_FLAG_END_OF_FRAME, false, None, 0, None, &[], &[&[0x55; 200]]);
-    assert!(blocked.is_err(), "RelayCircuitBreaker must block video on unauthorized relay");
+    let blocked = server.send_video_frame_packetized(
+        0,
+        100,
+        VIDEO_FLAG_END_OF_FRAME,
+        false,
+        None,
+        0,
+        None,
+        &[],
+        &[&[0x55; 200]],
+    );
+    assert!(
+        blocked.is_err(),
+        "RelayCircuitBreaker must block video on unauthorized relay"
+    );
     assert_eq!(server.state.relay_breaker.dropped_video_shards(), 1);
 
     tokio::time::sleep(Duration::from_millis(50)).await;
@@ -93,15 +106,33 @@ async fn test_hybrid_inproc_overlay_zero_syscall_stream_path_migration_and_relay
     );
 
     assert!(server.state.relay_breaker.waiting_for_consent());
-    assert!(client.relay_consent_pending.load(std::sync::atomic::Ordering::Acquire));
+    assert!(
+        client
+            .relay_consent_pending
+            .load(std::sync::atomic::Ordering::Acquire)
+    );
     let pol_resp = client.set_relay_policy(true, 10_000).await.unwrap();
-    assert!(!client.relay_consent_pending.load(std::sync::atomic::Ordering::Acquire));
+    assert!(
+        !client
+            .relay_consent_pending
+            .load(std::sync::atomic::Ordering::Acquire)
+    );
     assert!(!server.state.relay_breaker.waiting_for_consent());
     assert!(pol_resp.relay_allowed && pol_resp.effective_cap_kbps == 10_000);
     assert!(server.poll_abr_decision().recommended_encoder_bitrate_kbps <= 10_000);
     assert!(
         server
-            .send_video_frame_packetized(0, 101, VIDEO_FLAG_END_OF_FRAME, false, None, 0, None, &[], &[&[0x66; 200]])
+            .send_video_frame_packetized(
+                0,
+                101,
+                VIDEO_FLAG_END_OF_FRAME,
+                false,
+                None,
+                0,
+                None,
+                &[],
+                &[&[0x66; 200]]
+            )
             .is_ok()
     );
 
@@ -113,7 +144,17 @@ async fn test_hybrid_inproc_overlay_zero_syscall_stream_path_migration_and_relay
     tokio::time::sleep(Duration::from_millis(50)).await;
     assert!(
         server
-            .send_video_frame_packetized(0, 102, VIDEO_FLAG_END_OF_FRAME, false, None, 0, None, &[], &[&[0x77; 200]])
+            .send_video_frame_packetized(
+                0,
+                102,
+                VIDEO_FLAG_END_OF_FRAME,
+                false,
+                None,
+                0,
+                None,
+                &[],
+                &[&[0x77; 200]]
+            )
             .is_ok()
     );
     tokio::time::sleep(Duration::from_millis(50)).await;
@@ -133,9 +174,11 @@ async fn test_hybrid_inproc_overlay_zero_syscall_stream_path_migration_and_relay
 
 #[test]
 fn test_vibe_gcc_zero_ltr_intra_refresh_0fps_desktop_idle_freeze_wan_pin_policy_and_4mib_cursor_lru()
-{
+ {
     assert!(check_pairing_source_policy("8.8.8.8:54321".parse().unwrap(), "1234", false).is_err());
-    assert!(check_pairing_source_policy("10.144.144.2:54321".parse().unwrap(), "1234", false).is_ok());
+    assert!(
+        check_pairing_source_policy("10.144.144.2:54321".parse().unwrap(), "1234", false).is_ok()
+    );
     assert!(
         check_pairing_source_policy(
             "8.8.8.8:54321".parse().unwrap(),
@@ -219,7 +262,9 @@ fn test_vibe_gcc_zero_ltr_intra_refresh_0fps_desktop_idle_freeze_wan_pin_policy_
             lost_packets_window: 0,
             decoder_pending_frames: 0,
             track_id: 0,
-            ltr_control_byte: TransportFeedbackPacket::pack_ltr_control_v12_auth(true, false, false, 0),
+            ltr_control_byte: TransportFeedbackPacket::pack_ltr_control_v12_auth(
+                true, false, false, 0,
+            ),
             avg_decode_time_us: 0,
             last_acked_ltr_frame_id: 0,
             last_decoded_frame_id: 0,
@@ -238,7 +283,9 @@ fn test_vibe_gcc_zero_ltr_intra_refresh_0fps_desktop_idle_freeze_wan_pin_policy_
             lost_packets_window: 1,
             decoder_pending_frames: 0,
             track_id: 0,
-            ltr_control_byte: TransportFeedbackPacket::pack_ltr_control_v12_auth(true, false, false, 0),
+            ltr_control_byte: TransportFeedbackPacket::pack_ltr_control_v12_auth(
+                true, false, false, 0,
+            ),
             avg_decode_time_us: 2_000,
             last_acked_ltr_frame_id: 0,
             last_decoded_frame_id: 0,
@@ -293,13 +340,15 @@ fn test_vibe_gcc_zero_ltr_intra_refresh_0fps_desktop_idle_freeze_wan_pin_policy_
 fn test_tunnel_stun_carries_host_ed25519_while_physical_stays_zero_amp() {
     use crate::net_policy::VspTraversalPolicy;
     use crate::stun_mux::{
-        PrflxProbeFilter, PrflxProbePayload, StunRateLimiter, encode_tunnel_stun_binding_response_stack,
-        encode_vsp_zero_amp_stun_request_stack, parse_stun_binding_response_full,
-        try_handle_inbound_stun_packet,
+        PrflxProbeFilter, PrflxProbePayload, StunRateLimiter,
+        encode_tunnel_stun_binding_response_stack, encode_vsp_zero_amp_stun_request_stack,
+        parse_stun_binding_response_full, try_handle_inbound_stun_packet,
     };
     use std::net::SocketAddr;
 
-    let tx_id = [0x11, 0x22, 0x33, 0x44, 0x55, 0x66, 0x77, 0x88, 0x99, 0xAA, 0xBB, 0xCC];
+    let tx_id = [
+        0x11, 0x22, 0x33, 0x44, 0x55, 0x66, 0x77, 0x88, 0x99, 0xAA, 0xBB, 0xCC,
+    ];
     let peer_v6: SocketAddr = "[fd56:5350:0100:0001::1]:47999".parse().unwrap();
     let host_pk = [0x5Au8; 32];
     let echo = PrflxProbePayload {
@@ -350,7 +399,6 @@ fn test_tunnel_stun_carries_host_ed25519_while_physical_stays_zero_amp() {
     .unwrap()
     .unwrap();
     assert!(phys_len <= req_len);
-    let (_, _, phys_pk) =
-        parse_stun_binding_response_full(&phys_resp[..phys_len], &tx_id).unwrap();
+    let (_, _, phys_pk) = parse_stun_binding_response_full(&phys_resp[..phys_len], &tx_id).unwrap();
     assert_eq!(phys_pk, None);
 }

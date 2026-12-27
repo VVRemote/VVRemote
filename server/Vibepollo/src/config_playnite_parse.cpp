@@ -35,7 +35,8 @@ namespace config {
       const std::string &name,
       std::vector<id_name_t> &metadata,
       std::vector<std::string> &values,
-      bool strings_are_ids) {
+      bool strings_are_ids
+    ) {
       auto raw = erase_take(vars, name);
       metadata.clear();
       values.clear();
@@ -73,8 +74,13 @@ namespace config {
 
       std::stringstream stream {raw};
       for (std::string item; std::getline(stream, item, ',');) {
-        item.erase(item.begin(), std::find_if(item.begin(), item.end(), [](unsigned char c) { return !std::isspace(c); }));
-        item.erase(std::find_if(item.rbegin(), item.rend(), [](unsigned char c) { return !std::isspace(c); }).base(), item.end());
+        item.erase(item.begin(), std::find_if(item.begin(), item.end(), [](unsigned char c) {
+                     return !std::isspace(c);
+                   }));
+        item.erase(std::find_if(item.rbegin(), item.rend(), [](unsigned char c) {
+                     return !std::isspace(c);
+                   }).base(),
+                   item.end());
         if (item.empty()) {
           continue;
         }
@@ -100,7 +106,8 @@ namespace config {
       std::unordered_map<std::string, std::string> &vars,
       const char *name,
       int &target,
-      bool clamp_nonnegative) {
+      bool clamp_nonnegative
+    ) {
       auto value = erase_take(vars, name);
       if (value.empty()) {
         return;

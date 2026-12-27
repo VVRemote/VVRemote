@@ -56,12 +56,9 @@ fn test_ula_tunnel_peer_id_auto_extract_and_all_ssot_c_abi_exports() {
         .unwrap();
         srv.authorize_ed25519_pubkey(cli_id.ed25519_pubkey, PERM_ALL_DEFAULT);
 
-        let cli_sock = VibeHybridUdpSocket::bind_with_tunnel(
-            "127.0.0.1:0".parse().unwrap(),
-            2,
-            Some(cli_tun),
-        )
-        .unwrap();
+        let cli_sock =
+            VibeHybridUdpSocket::bind_with_tunnel("127.0.0.1:0".parse().unwrap(), 2, Some(cli_tun))
+                .unwrap();
         let ula_addr = encode_stateless_tunnel_ula(0xCAFE_1234, 5);
         let cli = VibeQuicClient::connect_with_hybrid_socket(
             cli_sock,
@@ -167,7 +164,11 @@ fn test_ula_tunnel_peer_id_auto_extract_and_all_ssot_c_abi_exports() {
                     srv_h,
                     0,
                     id,
-                    if id == 0 { VIDEO_FLAG_KEYFRAME } else { VIDEO_FLAG_KEYFRAME | VIDEO_FLAG_LTR_MARK },
+                    if id == 0 {
+                        VIDEO_FLAG_KEYFRAME
+                    } else {
+                        VIDEO_FLAG_KEYFRAME | VIDEO_FLAG_LTR_MARK
+                    },
                     0,
                     0,
                     10,
@@ -184,8 +185,18 @@ fn test_ula_tunnel_peer_id_auto_extract_and_all_ssot_c_abi_exports() {
     };
     let wait_ready = || {
         let end = std::time::Instant::now() + Duration::from_millis(500);
-        while CLIENTS.get(&cli_h).unwrap().received_reassembled_frames.lock().unwrap().is_empty() {
-            assert!(std::time::Instant::now() < end, "video did not reach the ready queue");
+        while CLIENTS
+            .get(&cli_h)
+            .unwrap()
+            .received_reassembled_frames
+            .lock()
+            .unwrap()
+            .is_empty()
+        {
+            assert!(
+                std::time::Instant::now() < end,
+                "video did not reach the ready queue"
+            );
             std::thread::sleep(Duration::from_millis(1));
         }
     };
@@ -310,12 +321,28 @@ fn test_ula_tunnel_peer_id_auto_extract_and_all_ssot_c_abi_exports() {
 
     // A delayed probe from a previous Android network must not point this
     // connection back at the old address, even during rebind coalescing.
-    let generation = cli_arc.handover_gen.load(std::sync::atomic::Ordering::Acquire);
+    let generation = cli_arc
+        .handover_gen
+        .load(std::sync::atomic::Ordering::Acquire);
     for epoch in [3, 4] {
         let _ = unsafe { vibe_client_notify_path_handover_ex(cli_h, 888, epoch, alt_c.as_ptr()) };
-        assert_eq!(cli_arc.effective_server_addr(), override_sa, "stale endpoint epoch {epoch}");
-        assert_eq!(cli_arc.last_network_hint.load(std::sync::atomic::Ordering::Acquire), 889);
-        assert_eq!(cli_arc.handover_gen.load(std::sync::atomic::Ordering::Acquire), generation);
+        assert_eq!(
+            cli_arc.effective_server_addr(),
+            override_sa,
+            "stale endpoint epoch {epoch}"
+        );
+        assert_eq!(
+            cli_arc
+                .last_network_hint
+                .load(std::sync::atomic::Ordering::Acquire),
+            889
+        );
+        assert_eq!(
+            cli_arc
+                .handover_gen
+                .load(std::sync::atomic::Ordering::Acquire),
+            generation
+        );
     }
     std::thread::sleep(Duration::from_millis(40));
 
@@ -410,7 +437,13 @@ fn test_ula_tunnel_peer_id_auto_extract_and_all_ssot_c_abi_exports() {
         1
     );
     assert_eq!(
-        (ks_meta.track_id, ks_meta.sync_seq, ks_meta.all_keys_up, ks_meta.modifiers_mask, ks_meta.pressed_vk_count),
+        (
+            ks_meta.track_id,
+            ks_meta.sync_seq,
+            ks_meta.all_keys_up,
+            ks_meta.modifiers_mask,
+            ks_meta.pressed_vk_count
+        ),
         (1, 55, 0, 0x05, 3)
     );
     assert_eq!(&full_vks[..3], &[0x11, 0x57, 0x10]);
@@ -432,7 +465,12 @@ fn test_ula_tunnel_peer_id_auto_extract_and_all_ssot_c_abi_exports() {
         1
     );
     assert_eq!(
-        (tf_info.track_id, tf_info.frame_seq, tf_info.client_ts_us, tf_info.contact_count),
+        (
+            tf_info.track_id,
+            tf_info.frame_seq,
+            tf_info.client_ts_us,
+            tf_info.contact_count
+        ),
         (2, 901, 123_456_789, 2)
     );
     assert_eq!(out_contacts[0], contacts_in[0]);
@@ -446,7 +484,10 @@ fn test_ula_tunnel_peer_id_auto_extract_and_all_ssot_c_abi_exports() {
     }
     assert!(!wheel_events.is_empty());
     assert_eq!(wheel_events[0].1, 0x04);
-    assert_eq!(wheel_events.iter().map(|(w, _)| *w as i32).sum::<i32>(), 120);
+    assert_eq!(
+        wheel_events.iter().map(|(w, _)| *w as i32).sum::<i32>(),
+        120
+    );
     assert!(SERVERS.get(&srv_h).is_some());
 
     // Reproduce both control-stream and touch-uni-stream locks held during a
@@ -456,34 +497,56 @@ fn test_ula_tunnel_peer_id_auto_extract_and_all_ssot_c_abi_exports() {
     let cli_for_touch = cli_arc.clone();
     let (done, result) = std::sync::mpsc::channel();
     let worker = std::thread::spawn(move || {
-        assert!(cli_for_touch.enqueue_touch(crate::channels::TouchPenContactFrame {
+        assert!(
+            cli_for_touch.enqueue_touch(crate::channels::TouchPenContactFrame {
+                track_id: 2,
+                frame_seq: 901,
+                client_ts_us: 1,
+                contacts: vec![crate::channels::TouchPenContact {
+                    pointer_id: 0,
+                    phase: 2,
+                    tool_type: 1,
+                    ..Default::default()
+                }],
+            })
+        );
+        let cancel = VibeCTouchContact {
+            tool_type: 1,
+            phase: 8,
+            ..Default::default()
+        };
+        let touch = VibeCTouchFrameInfo {
             track_id: 2,
-            frame_seq: 901,
-            client_ts_us: 1,
-            contacts: vec![crate::channels::TouchPenContact {
-                pointer_id: 0,
-                phase: 2,
-                tool_type: 1,
-                ..Default::default()
-            }],
-        }));
-        let cancel=VibeCTouchContact { tool_type: 1, phase: 8, ..Default::default() };
-        let touch = VibeCTouchFrameInfo {track_id:2,frame_seq:902,contact_count:1,..Default::default()};
-        assert_eq!(unsafe{vibe_client_send_touch_frame(cli_h,&touch,&cancel,1)},0);
-        let status=crate::ffi_vsp_ext::vibe_client_send_key_all_up_sync(cli_h, 1, 56);
-        let _=done.send(status);
+            frame_seq: 902,
+            contact_count: 1,
+            ..Default::default()
+        };
+        assert_eq!(
+            unsafe { vibe_client_send_touch_frame(cli_h, &touch, &cancel, 1) },
+            0
+        );
+        let status = crate::ffi_vsp_ext::vibe_client_send_key_all_up_sync(cli_h, 1, 56);
+        let _ = done.send(status);
     });
     let ui_returned = result.recv_timeout(Duration::from_millis(200));
     drop(stalled_touch);
     drop(stalled);
     worker.join().unwrap();
-    assert_eq!(ui_returned,Ok(0),"focus loss or touch waited for stalled QUIC streams");
-    let deadline=std::time::Instant::now()+Duration::from_secs(2);
-    let host=crate::get_server(srv_h).unwrap();
-    let (mut up,mut cancel)=(false,false);
-    while !(up && cancel) && std::time::Instant::now()<deadline {
-        up |= host.pop_latest_key_sync().is_some_and(|m|m.all_keys_up && m.sync_seq==56);
-        cancel |= host.pop_latest_touch_frame().is_some_and(|f|f.frame_seq==902 && f.contacts[0].phase==8);
+    assert_eq!(
+        ui_returned,
+        Ok(0),
+        "focus loss or touch waited for stalled QUIC streams"
+    );
+    let deadline = std::time::Instant::now() + Duration::from_secs(2);
+    let host = crate::get_server(srv_h).unwrap();
+    let (mut up, mut cancel) = (false, false);
+    while !(up && cancel) && std::time::Instant::now() < deadline {
+        up |= host
+            .pop_latest_key_sync()
+            .is_some_and(|m| m.all_keys_up && m.sync_seq == 56);
+        cancel |= host
+            .pop_latest_touch_frame()
+            .is_some_and(|f| f.frame_seq == 902 && f.contacts[0].phase == 8);
         std::thread::sleep(Duration::from_millis(2));
     }
     assert!(up && cancel);
@@ -492,10 +555,16 @@ fn test_ula_tunnel_peer_id_auto_extract_and_all_ssot_c_abi_exports() {
     unsafe {
         let cli_pk = crate::IDENTITIES.get(&cli_id_h).unwrap().ed25519_pubkey;
         let cli_hex = std::ffi::CString::new(crate::crypto_pair::hex_encode(&cli_pk)).unwrap();
-        assert_eq!(vibe_server_authorize_ed25519(srv_h, cli_hex.as_ptr(), crate::protocol::PERM_LAUNCH), 0);
+        assert_eq!(
+            vibe_server_authorize_ed25519(srv_h, cli_hex.as_ptr(), crate::protocol::PERM_LAUNCH),
+            0
+        );
     }
     assert!(host.pop_latest_key_sync().is_some_and(|m| m.all_keys_up));
-    assert!(host.pop_latest_touch_frame().is_some_and(|f| f.contacts[0].phase == 8));
+    assert!(
+        host.pop_latest_touch_frame()
+            .is_some_and(|f| f.contacts[0].phase == 8)
+    );
 
     vibe_client_close(cli_h);
     vibe_server_stop(srv_h);

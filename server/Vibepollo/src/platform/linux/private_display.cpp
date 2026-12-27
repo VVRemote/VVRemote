@@ -4,26 +4,26 @@
  */
 
 #include "private_display.h"
-#include "session_backend.h"
-#include "private_display_capacity.h"
-#include "display_restore_capture.h"
 
 #include "display_helper_process.h"
 #include "display_power.h"
+#include "display_restore_capture.h"
 #include "display_restore_dispatcher.h"
 #include "hdr_policy.h"
+#include "private_display_capacity.h"
 #include "private_display_cleanup_policy.h"
 #include "private_display_configuration_policy.h"
 #include "private_display_diagnostic_policy.h"
 #include "private_display_emergency_policy.h"
 #include "private_display_handoff_policy.h"
-#include "private_display_recovery_policy.h"
 #include "private_display_mode_client.h"
 #include "private_display_mode_policy.h"
+#include "private_display_recovery_policy.h"
 #include "private_display_restore_policy.h"
 #include "private_display_restore_transaction.h"
 #include "private_display_resume_policy.h"
 #include "private_display_snapshot_policy.h"
+#include "session_backend.h"
 #include "src/config.h"
 #include "src/display_device.h"
 #include "src/logging.h"
@@ -78,6 +78,7 @@ namespace platf::linux_private_display {
       std::chrono::steady_clock::time_point deadline;
       std::function<bool()> valid;
     };
+
     thread_local const restore_context_t *restore_context = nullptr;
 
     bool restore_allowed() {
@@ -88,7 +89,9 @@ namespace platf::linux_private_display {
 
     std::vector<std::string> capture_output_names() {
       auto deadline = std::chrono::steady_clock::now() + output_verification_timeout;
-      if (restore_context) deadline = std::min(deadline, restore_context->deadline);
+      if (restore_context) {
+        deadline = std::min(deadline, restore_context->deadline);
+      }
       return platf::display_names_for_restore(platf::mem_type_e::unknown, deadline, [] {
         return !process_shutdown_preserve_requested() && restore_allowed();
       });
@@ -96,7 +99,7 @@ namespace platf::linux_private_display {
 
     bool helper_budget_available(std::chrono::steady_clock::duration budget) {
       return restore_allowed() && (!restore_context ||
-             restore_context->deadline - std::chrono::steady_clock::now() >= budget);
+                                   restore_context->deadline - std::chrono::steady_clock::now() >= budget);
     }
 
     struct state_t {
@@ -138,13 +141,21 @@ namespace platf::linux_private_display {
 
     bool broker_set_connected(const std::string &output_name, const bool connected) {
       auto target_mutation = display_target::leases().begin_mutation();
-      if (!target_mutation) return false;
-      if (linux_display::hyprland_kms_session()) return false;
+      if (!target_mutation) {
+        return false;
+      }
+      if (linux_display::hyprland_kms_session()) {
+        return false;
+      }
       // The control client waits longer than the broker's mutation/stop bound.
       // Reserve that entire interval rather than shortening its safe drain.
-      if (!helper_budget_available(connector_reply_timeout)) return false;
+      if (!helper_budget_available(connector_reply_timeout)) {
+        return false;
+      }
       const auto producer_mutation = display_power::acquire_broker_mutation();
-      if (!producer_mutation) return false;
+      if (!producer_mutation) {
+        return false;
+      }
       static const virtual_display::driver::LinuxControlClient client;
       const auto result = client.set_connector(output_name, connected);
       if (!result.ok()) {
@@ -172,7 +183,10 @@ namespace platf::linux_private_display {
     command_result_t run_doctor(const std::vector<std::string> &arguments, const bool mutating = false) {
       command_result_t result;
       auto target_mutation = mutating ? display_target::leases().begin_mutation() : display_target::registry_t::mutation_t {};
-      if (mutating && !target_mutation) { result.stderr_text = "Exact target borrowers still hold display leases."; return result; }
+      if (mutating && !target_mutation) {
+        result.stderr_text = "Exact target borrowers still hold display leases.";
+        return result;
+      }
       if (linux_display::hyprland_kms_session()) {
         result.stderr_text = "KScreen operations are unsupported by the Hyprland KMS backend";
         return result;
@@ -281,7 +295,9 @@ namespace platf::linux_private_display {
       const auto deadline = std::chrono::steady_clock::now() + output_verification_timeout;
       linux_hdr::output_state_stabilizer_t stabilizer;
       do {
-        if (!restore_allowed()) return false;
+        if (!restore_allowed()) {
+          return false;
+        }
         const auto configuration = query_configuration();
         const bool matches = configuration && predicate(*configuration);
         if (matches && (!require_stability || stabilizer.observe(true))) {
@@ -315,16 +331,26 @@ namespace platf::linux_private_display {
     json physical_topology_signature(const json &configuration) {
       std::vector<std::pair<std::string, json>> outputs;
       const auto values = configuration.find("outputs");
-      if (values == configuration.end() || !values->is_array()) return nullptr;
+      if (values == configuration.end() || !values->is_array()) {
+        return nullptr;
+      }
       for (const auto &output : *values) {
-        if (!output.is_object()) continue;
+        if (!output.is_object()) {
+          continue;
+        }
         const auto name = output.value("name", std::string {});
-        if (name.empty() || mode_policy::managed_connector_name(name)) continue;
+        if (name.empty() || mode_policy::managed_connector_name(name)) {
+          continue;
+        }
         outputs.emplace_back(name, output);
       }
-      std::ranges::sort(outputs, [](const auto &left, const auto &right) { return left.first < right.first; });
+      std::ranges::sort(outputs, [](const auto &left, const auto &right) {
+        return left.first < right.first;
+      });
       json result = json::array();
-      for (const auto &[_, output] : outputs) result.push_back(output);
+      for (const auto &[_, output] : outputs) {
+        result.push_back(output);
+      }
       return result;
     }
 
@@ -358,7 +384,9 @@ namespace platf::linux_private_display {
     }
 
     std::vector<std::string> configured_outputs() {
-      if (linux_display::hyprland_kms_session()) return {};
+      if (linux_display::hyprland_kms_session()) {
+        return {};
+      }
       if (!config::video.dd.virtual_display_outputs.empty()) {
         return config::video.dd.virtual_display_outputs;
       }
@@ -422,7 +450,9 @@ namespace platf::linux_private_display {
         }
         const auto card_name = filename.substr(0, filename.size() - suffix.size());
         if (!card_name.starts_with("card") || card_name.size() == 4 ||
-            !std::ranges::all_of(card_name.substr(4), [](const unsigned char value) { return std::isdigit(value); })) {
+            !std::ranges::all_of(card_name.substr(4), [](const unsigned char value) {
+              return std::isdigit(value);
+            })) {
           continue;
         }
         const auto resolved = std::filesystem::canonical(it->path(), error);
@@ -458,11 +488,15 @@ namespace platf::linux_private_display {
       const std::map<std::string, display_power::dpms_state_t> &dpms_states
     ) {
       const auto path = connector_sysfs_path(name);
-      if (path.empty() || is_managed_output(name)) return {};
+      if (path.empty() || is_managed_output(name)) {
+        return {};
+      }
       recovery_policy::connector_state_t result;
       std::ifstream status {std::filesystem::path {path} / "status"};
       std::string value;
-      if (!(status >> value) || (value != "connected" && value != "disconnected")) return result;
+      if (!(status >> value) || (value != "connected" && value != "disconnected")) {
+        return result;
+      }
       result.known = true;
       result.connected = value == "connected";
       std::ifstream enabled {std::filesystem::path {path} / "enabled"};
@@ -497,7 +531,9 @@ namespace platf::linux_private_display {
       std::map<std::string, std::string> result;
       for (const auto &name : discover_managed_outputs()) {
         const auto path = connector_sysfs_path(name);
-        if (path.empty()) continue;
+        if (path.empty()) {
+          continue;
+        }
         std::error_code error;
         const auto resolved = std::filesystem::canonical(path, error);
         if (!error && resolved.string().find("/devices/faux/vibeshine/") != std::string::npos) {
@@ -509,7 +545,9 @@ namespace platf::linux_private_display {
 
     bool managed_connector_identity_matches(const std::string &name, const std::string &identity) {
       const auto path = connector_sysfs_path(name);
-      if (path.empty()) return false;
+      if (path.empty()) {
+        return false;
+      }
       std::error_code error;
       const auto resolved = std::filesystem::canonical(path, error);
       return !error && resolved.string() == identity &&
@@ -523,27 +561,43 @@ namespace platf::linux_private_display {
       std::optional<std::filesystem::path> exact_node;
       for (std::filesystem::directory_iterator it {drm_class, error}, end; !error && it != end; it.increment(error)) {
         const auto filename = it->path().filename().string();
-        if (!filename.starts_with("card") || !filename.ends_with(suffix)) continue;
+        if (!filename.starts_with("card") || !filename.ends_with(suffix)) {
+          continue;
+        }
         const auto resolved = std::filesystem::canonical(it->path(), error);
-        if (error) return false;
+        if (error) {
+          return false;
+        }
         if (resolved.string() == identity &&
             resolved.string().find("/devices/faux/vibeshine/") != std::string::npos) {
           exact_node = it->path();
           break;
         }
       }
-      if (error) return false;
-      if (!exact_node) return true;
+      if (error) {
+        return false;
+      }
+      if (!exact_node) {
+        return true;
+      }
       std::ifstream status {*exact_node / "status"};
       std::string value;
-      if (!(status >> value) || (value != "connected" && value != "disconnected")) return false;
+      if (!(status >> value) || (value != "connected" && value != "disconnected")) {
+        return false;
+      }
       const bool kernel_disconnected = value == "disconnected";
       const auto configuration = query_configuration();
-      if (!configuration) return false;
+      if (!configuration) {
+        return false;
+      }
       const auto *output = find_output(*configuration, name);
       const bool compositor_inactive = !output || !connected(*output);
       return recovery_policy::managed_connector_retired(
-        true, true, kernel_disconnected, compositor_inactive);
+        true,
+        true,
+        kernel_disconnected,
+        compositor_inactive
+      );
     }
 
     bool connector_hdr_capable(const std::string &name) {
@@ -708,14 +762,17 @@ namespace platf::linux_private_display {
         return false;
       }
       const mode_policy::requested_mode_t request {
-        resolution.m_width, resolution.m_height,
+        resolution.m_width,
+        resolution.m_height,
         static_cast<std::uint32_t>(std::lround(hz * 1000.0)),
       };
       BOOST_LOG(info) << "Linux private display: requesting " << request.width << 'x' << request.height
                       << '@' << request.refresh_millihz << " mHz on " << name << '.';
       {
         std::shared_lock mutation_admission {topology_mutation_gate};
-        if (process_shutdown_preserve_requested() || !restore_allowed()) return false;
+        if (process_shutdown_preserve_requested() || !restore_allowed()) {
+          return false;
+        }
         const auto admitted = request_managed_mode(name, request);
         if (!admitted.success) {
           BOOST_LOG(error) << "Linux private display: " << admitted.detail;
@@ -726,7 +783,9 @@ namespace platf::linux_private_display {
       // preset or reuse a stale mode id while the exact request is publishing.
       const auto deadline = std::chrono::steady_clock::now() + output_publication_timeout;
       do {
-        if (process_shutdown_preserve_requested()) return false;
+        if (process_shutdown_preserve_requested()) {
+          return false;
+        }
         auto current = query_configuration();
         const auto *output = current ? find_output(*current, name) : nullptr;
         if (output && connected(*output)) {
@@ -774,8 +833,14 @@ namespace platf::linux_private_display {
       std::vector<std::string> arguments {prefix + "enable", prefix + "mode." + *mode};
       // KScreen serializes Output::Rotation as flags, while the doctor takes names.
       static const std::map<int, std::string> rotations {
-        {1, "none"}, {2, "left"}, {4, "inverted"}, {8, "right"},
-        {16, "flipped"}, {32, "flipped90"}, {64, "flipped180"}, {128, "flipped270"},
+        {1, "none"},
+        {2, "left"},
+        {4, "inverted"},
+        {8, "right"},
+        {16, "flipped"},
+        {32, "flipped90"},
+        {64, "flipped180"},
+        {128, "flipped270"},
       };
       if (const auto rotation = rotations.find(saved.value("rotation", 1)); rotation != rotations.end()) {
         arguments.push_back(prefix + "rotation." + rotation->second);
@@ -814,7 +879,9 @@ namespace platf::linux_private_display {
           continue;
         }
         snapshot_names.insert(name);
-        if (mode_policy::managed_connector_name(name)) continue;
+        if (mode_policy::managed_connector_name(name)) {
+          continue;
+        }
         const auto *present = find_output(current, name);
         const bool is_connected = present && connected(*present);
         if (!is_connected) {
@@ -826,7 +893,9 @@ namespace platf::linux_private_display {
           continue;
         }
         auto activation = output_activation_arguments(saved, present, name);
-        if (activation.empty()) continue;
+        if (activation.empty()) {
+          continue;
+        }
         guard_candidates.push_back({name, true, true, false, retiring_outputs.contains(name)});
         restored_non_private = true;
         arguments.activate.insert(arguments.activate.end(), activation.begin(), activation.end());
@@ -860,13 +929,16 @@ namespace platf::linux_private_display {
     bool wait_for_snapshot_activation(const json &snapshot, const bool final = false) {
       return wait_for_configuration([&](const json &current) {
         return restore_policy::snapshot_matches(snapshot, current, final);
-      }, final);
+      },
+                                    final);
     }
 
     bool wait_for_capture_publication(const std::string &name) {
       const auto deadline = std::chrono::steady_clock::now() + output_verification_timeout;
       do {
-        if (!restore_allowed()) return false;
+        if (!restore_allowed()) {
+          return false;
+        }
         const auto capture_outputs = capture_output_names();
         if (std::find(capture_outputs.begin(), capture_outputs.end(), name) != capture_outputs.end()) {
           return true;
@@ -938,10 +1010,14 @@ namespace platf::linux_private_display {
       const auto *generation = std::getenv("VIBEPOLLO_SESSION_GENERATION");
       context.machine_host = machine && std::string_view {machine} == "1";
       context.role = role ? role : "";
-      if (!context.machine_host || !generation) return context;
+      if (!context.machine_host || !generation) {
+        return context;
+      }
       const std::string_view text {generation};
       const auto parsed = std::from_chars(text.data(), text.data() + text.size(), context.generation);
-      if (parsed.ec != std::errc {} || parsed.ptr != text.data() + text.size()) context.generation = 0;
+      if (parsed.ec != std::errc {} || parsed.ptr != text.data() + text.size()) {
+        context.generation = 0;
+      }
       std::ifstream boot {"/proc/sys/kernel/random/boot_id"};
       boot >> context.boot_id;
       return context;
@@ -951,12 +1027,18 @@ namespace platf::linux_private_display {
       std::map<std::string, std::string> result;
       for (const auto &output : configuration["outputs"]) {
         const auto name = output.value("name", std::string {});
-        if (!connected(output) || mode_policy::managed_connector_name(name)) continue;
+        if (!connected(output) || mode_policy::managed_connector_name(name)) {
+          continue;
+        }
         const auto path = connector_sysfs_path(name);
-        if (path.empty()) continue;
+        if (path.empty()) {
+          continue;
+        }
         std::error_code error;
         const auto resolved = std::filesystem::canonical(path, error);
-        if (error) continue;
+        if (error) {
+          continue;
+        }
         std::ifstream edid {std::filesystem::path {path} / "edid", std::ios::binary};
         std::string bytes;
         char value;
@@ -966,22 +1048,23 @@ namespace platf::linux_private_display {
           bytes.push_back(hex[byte >> 4]);
           bytes.push_back(hex[byte & 15]);
         }
-        if (!edid.eof() || bytes.size() < 256 || bytes.size() > 8192) continue;
+        if (!edid.eof() || bytes.size() < 256 || bytes.size() > 8192) {
+          continue;
+        }
         result.emplace(name, resolved.string() + ":" + bytes);
       }
       return result;
     }
 
-    bool persist_snapshot(const json &snapshot, const bool restore_pending = true, const bool greeter_handoff = false,
-                          const std::map<std::string, std::string> *handoff_identities = nullptr) {
+    bool persist_snapshot(const json &snapshot, const bool restore_pending = true, const bool greeter_handoff = false, const std::map<std::string, std::string> *handoff_identities = nullptr) {
       json record {{"version", 1}, {"owner", snapshot_owner()}, {"restore_pending", restore_pending}, {"topology", snapshot}};
       const auto context = snapshot_handoff_context();
       if (context.machine_host && context.generation && !context.boot_id.empty()) {
-        record["machine_handoff"] = {{"boot_id", context.boot_id}, {"generation", context.generation},
-                                     {"role", context.role}, {"physical_identities", handoff_identities ?
-                                       *handoff_identities : physical_connector_identities(snapshot)}};
+        record["machine_handoff"] = {{"boot_id", context.boot_id}, {"generation", context.generation}, {"role", context.role}, {"physical_identities", handoff_identities ? *handoff_identities : physical_connector_identities(snapshot)}};
       }
-      if (greeter_handoff) record["greeter_handoff"] = true;
+      if (greeter_handoff) {
+        record["greeter_handoff"] = true;
+      }
       return statefile::save_linux_display_snapshot(record.dump());
     }
 
@@ -996,8 +1079,7 @@ namespace platf::linux_private_display {
         if (!snapshot) {
           const auto current = query_configuration();
           if (current) {
-            snapshot = handoff_policy::adopt(*saved, snapshot_owner(), snapshot_handoff_context(), *current,
-                                             physical_connector_identities(*current));
+            snapshot = handoff_policy::adopt(*saved, snapshot_owner(), snapshot_handoff_context(), *current, physical_connector_identities(*current));
           }
           if (snapshot) {
             const auto identities = json::parse(*saved).at("machine_handoff").at("physical_identities").get<std::map<std::string, std::string>>();
@@ -1021,7 +1103,13 @@ namespace platf::linux_private_display {
           if (context.machine_host && context.role == "greeter") {
             const auto current = query_configuration();
             const auto refreshed = current ? handoff_policy::refresh_greeter_generation(
-              *saved, snapshot_owner(), context, *current, physical_connector_identities(*current)) : std::nullopt;
+                                               *saved,
+                                               snapshot_owner(),
+                                               context,
+                                               *current,
+                                               physical_connector_identities(*current)
+                                             ) :
+                                             std::nullopt;
             if (refreshed && !statefile::save_linux_display_snapshot(refreshed->dump())) {
               manager.snapshot_loaded = false;
               BOOST_LOG(error) << "Linux private display: cannot persist the rebound greeter generation; refusing display acquisition.";
@@ -1050,7 +1138,9 @@ namespace platf::linux_private_display {
     }
 
     bool snapshot_configuration_if_needed(state_t &manager, const json &configuration) {
-      if (!load_snapshot_if_needed(manager)) return false;
+      if (!load_snapshot_if_needed(manager)) {
+        return false;
+      }
       bool refreshed = false;
       if (!handoff_policy::capture(manager.snapshot, configuration, private_output_set(), !manager.reservations.empty(), manager.snapshot_greeter_handoff, [&](const json &snapshot) {
             refreshed = persist_snapshot(snapshot);
@@ -1071,8 +1161,11 @@ namespace platf::linux_private_display {
         proc::proc.current_app_id() > 0,
         config::video.dd.config_revert_on_disconnect,
         config::video.dd.paused_virtual_display_timeout_secs,
-        config::video.dd.config_revert_delay);
-      if (delay) schedule_revert(*delay, "failed display preparation");
+        config::video.dd.config_revert_delay
+      );
+      if (delay) {
+        schedule_revert(*delay, "failed display preparation");
+      }
     }
 
     std::optional<std::string> reserve_output(
@@ -1090,14 +1183,18 @@ namespace platf::linux_private_display {
         }
         return restore_policy::connect_with_snapshot_and_publication(manager.snapshot, [&]() {
           return manager.snapshot;
-        }, [&] {
-          return connect_managed_output(name);
-        }, [&] {
-          if (wait_for_output_publication(name)) return true;
-          BOOST_LOG(error) << "Linux private display: " << name
-                           << " did not publish in KScreen after broker connection; preserving the admitted connector and saved topology for guarded restoration.";
-          return false;
-        });
+        },
+                                                                     [&] {
+                                                                       return connect_managed_output(name);
+                                                                     },
+                                                                     [&] {
+                                                                       if (wait_for_output_publication(name)) {
+                                                                         return true;
+                                                                       }
+                                                                       BOOST_LOG(error) << "Linux private display: " << name
+                                                                                        << " did not publish in KScreen after broker connection; preserving the admitted connector and saved topology for guarded restoration.";
+                                                                       return false;
+                                                                     });
       };
       if (const auto existing = manager.reservations.find(identity); existing != manager.reservations.end()) {
         if (const auto configuration = query_configuration()) {
@@ -1109,7 +1206,9 @@ namespace platf::linux_private_display {
           const auto connection = connect(existing->second);
           if (connection != restore_policy::connection_result_e::failed) {
             manager.newly_connected_reservations.insert(identity);
-            if (connection == restore_policy::connection_result_e::published) return existing->second;
+            if (connection == restore_policy::connection_result_e::published) {
+              return existing->second;
+            }
             // Acknowledged hotplug may already be the only live scanout. Keep
             // ownership for guarded recovery and stop trying other connectors.
             return std::nullopt;
@@ -1144,7 +1243,9 @@ namespace platf::linux_private_display {
           if (connection != restore_policy::connection_result_e::failed) {
             manager.reservations.emplace(identity, candidate);
             manager.newly_connected_reservations.insert(identity);
-            if (connection == restore_policy::connection_result_e::published) return candidate;
+            if (connection == restore_policy::connection_result_e::published) {
+              return candidate;
+            }
             return std::nullopt;
           }
           continue;
@@ -1162,7 +1263,9 @@ namespace platf::linux_private_display {
 
   bool initialize() {
     auto target_mutation = display_target::leases().begin_mutation();
-    if (!target_mutation) return false;
+    if (!target_mutation) {
+      return false;
+    }
     if (process_shutdown_preserve_requested()) {
       return false;
     }
@@ -1179,10 +1282,13 @@ namespace platf::linux_private_display {
 
     auto &manager = state();
     std::lock_guard lock {manager.mutex};
-    if (!load_snapshot_if_needed(manager)) return false;
+    if (!load_snapshot_if_needed(manager)) {
+      return false;
+    }
     const auto startup = snapshot_policy::prepare_startup(manager.snapshot, *configuration, private_names, [](const json &snapshot) {
       return persist_snapshot(snapshot, false);
-    }, manager.snapshot_legacy_record);
+    },
+                                                          manager.snapshot_legacy_record);
     if (startup == snapshot_policy::startup_action_e::recover) {
       // Hot-unplug can precede KWin's final baseline reapply. The durable
       // marker owns that unfinished restore even after every private output
@@ -1205,14 +1311,20 @@ namespace platf::linux_private_display {
       // Each hotplug may load a different remembered KWin topology. Never
       // reuse the previous connector's guard observation for another unplug.
       configuration = query_configuration();
-      if (!configuration) return false;
+      if (!configuration) {
+        return false;
+      }
       const auto *output = find_output(*configuration, name);
-      if (!output || !connected(*output)) continue;
+      if (!output || !connected(*output)) {
+        continue;
+      }
       const auto capture_outputs = capture_output_names();
       std::set<std::string> physical_names;
       for (const auto &present : (*configuration)["outputs"]) {
         const auto physical_name = present.value("name", std::string {});
-        if (connected(present) && enabled(present) && !private_names.contains(physical_name)) physical_names.insert(physical_name);
+        if (connected(present) && enabled(present) && !private_names.contains(physical_name)) {
+          physical_names.insert(physical_name);
+        }
       }
       const auto guard = restore_policy::select_capture_ready_guard(*configuration, physical_names, capture_outputs);
       if (!guard) {
@@ -1221,20 +1333,28 @@ namespace platf::linux_private_display {
                            << " during startup because no physical capture output is ready.";
         continue;
       }
-      if (!restore_policy::retire_with_capture_guard(true, [&] { return guard; }, [&](const std::string &guard_name) {
-            const auto current = query_configuration();
-            const auto *physical = current ? find_output(*current, guard_name) : nullptr;
-            return physical && connected(*physical) && enabled(*physical);
-          }, [] {
-            return !process_shutdown_preserve_requested() && restore_allowed();
-          }, [&] { return disconnect_managed_output(name); })) {
+      if (!restore_policy::retire_with_capture_guard(true, [&] {
+            return guard;
+          },
+                                                     [&](const std::string &guard_name) {
+                                                       const auto current = query_configuration();
+                                                       const auto *physical = current ? find_output(*current, guard_name) : nullptr;
+                                                       return physical && connected(*physical) && enabled(*physical);
+                                                     },
+                                                     [] {
+                                                       return !process_shutdown_preserve_requested() && restore_allowed();
+                                                     },
+                                                     [&] {
+                                                       return disconnect_managed_output(name);
+                                                     })) {
         BOOST_LOG(error) << "Linux private display: could not safely disconnect stale pool output " << name << '.';
         return false;
       }
       if (!wait_for_configuration([&](const json &current) {
             const auto *present = find_output(current, name);
             return !present || !connected(*present);
-          }, true)) {
+          },
+                                  true)) {
         BOOST_LOG(error) << "Linux private display: startup hotplug did not settle for " << name << "; preserving remaining connectors.";
         return false;
       }
@@ -1248,7 +1368,9 @@ namespace platf::linux_private_display {
     std::set<std::string> physical_names;
     for (const auto &output : (*configuration)["outputs"]) {
       const auto name = output.value("name", std::string {});
-      if (connected(output) && enabled(output) && !private_names.contains(name)) physical_names.insert(name);
+      if (connected(output) && enabled(output) && !private_names.contains(name)) {
+        physical_names.insert(name);
+      }
     }
     if (!physical_names.empty()) {
       std::vector<std::string> disable_stale;
@@ -1268,18 +1390,23 @@ namespace platf::linux_private_display {
       }
       if (!disable_stale.empty() && !restore_policy::retire_with_capture_guard(true, [&]() -> std::optional<std::string> {
             const auto current = query_configuration();
-            if (!current) return std::nullopt;
+            if (!current) {
+              return std::nullopt;
+            }
             const auto capture_outputs = capture_output_names();
             return restore_policy::select_capture_ready_guard(*current, physical_names, capture_outputs);
-          }, [&](const std::string &guard) {
-            const auto current = query_configuration();
-            const auto *output = current ? find_output(*current, guard) : nullptr;
-            return output && connected(*output) && enabled(*output);
-          }, [] {
-            return !process_shutdown_preserve_requested() && restore_allowed();
-          }, [&] {
-            return execute_configuration(disable_stale, "startup cleanup");
-          })) {
+          },
+                                                                               [&](const std::string &guard) {
+                                                                                 const auto current = query_configuration();
+                                                                                 const auto *output = current ? find_output(*current, guard) : nullptr;
+                                                                                 return output && connected(*output) && enabled(*output);
+                                                                               },
+                                                                               [] {
+                                                                                 return !process_shutdown_preserve_requested() && restore_allowed();
+                                                                               },
+                                                                               [&] {
+                                                                                 return execute_configuration(disable_stale, "startup cleanup");
+                                                                               })) {
         return false;
       }
     }
@@ -1294,7 +1421,9 @@ namespace platf::linux_private_display {
     const bool allow_display_changes
   ) {
     auto target_mutation = display_target::leases().begin_mutation();
-    if (!target_mutation) return {.requested = true, .error = "Exact target borrowers still hold display leases."};
+    if (!target_mutation) {
+      return {.requested = true, .error = "Exact target borrowers still hold display leases."};
+    }
     prepare_result_t result;
 
     if (!session.display_power_guard) {
@@ -1367,13 +1496,16 @@ namespace platf::linux_private_display {
         if (enabled(*output) && capture_available && (!allow_display_changes || shared)) {
           const bool requested_hdr = rtsp_stream::effective_hdr_requested(session);
           const bool current_hdr = output_hdr_capable(output, *output_name) && output->value("hdr", false);
-          if (rtsp_stream::hdr_capture_required(session, config::video) && !current_hdr) session.force_sdr = true;
+          if (rtsp_stream::hdr_capture_required(session, config::video) && !current_hdr) {
+            session.force_sdr = true;
+          }
           session.virtual_display_hdr_enabled = requested_hdr && current_hdr;
           session.virtual_display_ready_since = std::chrono::steady_clock::now();
         }
       }
       return result.active;
-    }, restore_after_failed_preparation);
+    },
+                                                    restore_after_failed_preparation);
 
     if (!result.active) {
       session.virtual_display_failed = true;
@@ -1387,7 +1519,9 @@ namespace platf::linux_private_display {
 
   bool apply_session(rtsp_stream::launch_session_t &session) {
     auto target_mutation = display_target::leases().begin_mutation();
-    if (!target_mutation) return false;
+    if (!target_mutation) {
+      return false;
+    }
     if (!session.virtual_display || session.virtual_display_device_id.empty()) {
       return true;
     }
@@ -1498,9 +1632,10 @@ namespace platf::linux_private_display {
                                            std::to_string(diagnostic_selected_mode_size->m_height) :
                                          "unavailable";
       const auto requested_refresh_hz = diagnostic_refresh_selection == "prefer_highest" ?
-                                          "highest" : diagnostic_requested_refresh_hz ?
-                                            std::to_string(*diagnostic_requested_refresh_hz) :
-                                            "unspecified";
+                                          "highest" :
+                                        diagnostic_requested_refresh_hz ?
+                                          std::to_string(*diagnostic_requested_refresh_hz) :
+                                          "unspecified";
       const auto selected_refresh_hz = diagnostic_selected_mode_refresh_hz ?
                                          std::to_string(*diagnostic_selected_mode_refresh_hz) :
                                          "unavailable";
@@ -1644,11 +1779,11 @@ namespace platf::linux_private_display {
       }
     }
 
-
     auto effective_video = config::video;
     effective_video.output_name = session.virtual_display_device_id;
     effective_video.dd.configuration_option = proc::display_policy::effective_preparation(
-      config::video.dd.configuration_option, session
+      config::video.dd.configuration_option,
+      session
     );
     const auto parsed = display_device::parse_configuration(effective_video, session);
     if (std::holds_alternative<display_device::failed_to_parse_tag_t>(parsed)) {
@@ -1678,7 +1813,8 @@ namespace platf::linux_private_display {
     if (refresh && !prefer_highest) {
       diagnostic_requested_refresh_hz = floating_point(*refresh);
     }
-    diagnostic_refresh_selection = prefer_highest ? "prefer_highest" : refresh ? "requested" : "unspecified";
+    diagnostic_refresh_selection = prefer_highest ? "prefer_highest" : refresh ? "requested" :
+                                                                                 "unspecified";
 
     auto mode_id = best_mode_id(*target_before, resolution, refresh);
     if (mode_policy::should_admit_requested_mode(
@@ -1820,11 +1956,11 @@ namespace platf::linux_private_display {
       arguments.push_back(target_prefix + "hdr.disable");
     }
     const std::vector<std::string> hdr_arguments = separate_hdr ?
-      std::vector<std::string> {target_prefix + "hdr." + std::string(*hdr_policy.command ? "enable" : "disable")} :
-      std::vector<std::string> {};
+                                                     std::vector<std::string> {target_prefix + "hdr." + std::string(*hdr_policy.command ? "enable" : "disable")} :
+                                                     std::vector<std::string> {};
     const std::vector<std::string> hdr_rearm_arguments = linux_hdr::requires_hdr_rearm(hdr_policy.command, newly_connected) ?
-      std::vector<std::string> {target_prefix + "hdr.disable"} :
-      std::vector<std::string> {};
+                                                           std::vector<std::string> {target_prefix + "hdr.disable"} :
+                                                           std::vector<std::string> {};
     const bool require_hdr_stability = !hdr_rearm_arguments.empty();
     arguments.insert(arguments.end(), hdr_rearm_arguments.begin(), hdr_rearm_arguments.end());
     if (!hdr_policy.command && parsed_hdr_state.value_or(false) && !hdr_capable) {
@@ -1871,7 +2007,10 @@ namespace platf::linux_private_display {
     if (separate_hdr && !wait_for_configuration([&](const json &current) {
           const auto *output = find_output(current, session.virtual_display_device_id);
           return output && linux_hdr::ready_for_hdr_activation(
-                             base_matches(current), require_hdr_stability, output->value("hdr", false));
+                             base_matches(current),
+                             require_hdr_stability,
+                             output->value("hdr", false)
+                           );
         })) {
       BOOST_LOG(error) << "Linux private display: timed out stabilizing mode/scale state on "
                        << session.virtual_display_device_id << '.';
@@ -1892,7 +2031,8 @@ namespace platf::linux_private_display {
       }
       verified_hdr_enabled = hdr_capable && output->value("hdr", false);
       return true;
-    }, require_hdr_stability);
+    },
+                                                 require_hdr_stability);
 
     if (!verified || !wait_for_capture_publication(session.virtual_display_device_id)) {
       BOOST_LOG(error) << "Linux private display: timed out verifying mode/HDR/scale or capture state on "
@@ -1913,7 +2053,9 @@ namespace platf::linux_private_display {
       std::lock_guard lock {manager.mutex};
       manager.newly_connected_reservations.erase(identity);
       // A lit physical screen keeps normal idle behavior.
-      if (physical_output_lit) manager.retained_screen_hold.reset();
+      if (physical_output_lit) {
+        manager.retained_screen_hold.reset();
+      }
       needs_screen_hold = !physical_output_lit && !manager.retained_screen_hold;
     }
     if (needs_screen_hold) {
@@ -1941,7 +2083,9 @@ namespace platf::linux_private_display {
     }
     const bool requested_hdr = rtsp_stream::effective_hdr_requested(session);
     const bool current_hdr = output_hdr_capable(output, session.virtual_display_device_id) && output->value("hdr", false);
-    if (rtsp_stream::hdr_capture_required(session, config::video) && !current_hdr) session.force_sdr = true;
+    if (rtsp_stream::hdr_capture_required(session, config::video) && !current_hdr) {
+      session.force_sdr = true;
+    }
     session.virtual_display_hdr_enabled = requested_hdr && current_hdr;
     session.virtual_display_ready_since = std::chrono::steady_clock::now();
     return true;
@@ -1964,7 +2108,9 @@ namespace platf::linux_private_display {
     const remote_display_topology::mode_t &mode
   ) {
     auto target_mutation = display_target::leases().begin_mutation();
-    if (!target_mutation) return false;
+    if (!target_mutation) {
+      return false;
+    }
     (void) mode;
     if (client_uuid.empty()) {
       return false;
@@ -2023,7 +2169,9 @@ namespace platf::linux_private_display {
     const std::vector<remote_display_topology::node_t> &nodes
   ) {
     auto target_mutation = display_target::leases().begin_mutation();
-    if (!target_mutation) return false;
+    if (!target_mutation) {
+      return false;
+    }
     if (process_shutdown_preserve_requested()) {
       return true;
     }
@@ -2121,7 +2269,9 @@ namespace platf::linux_private_display {
           return false;
         }
         output = find_output(*configuration, entry.name);
-        if (!output) return false;
+        if (!output) {
+          return false;
+        }
         entry.mode_id = best_mode_id(*output, resolution, refresh);
         if (entry.mode_id.empty() || !mode_matches_refresh(*output, entry.mode_id, refresh)) {
           BOOST_LOG(error) << "Linux Remote Monitor: custom mode was not accepted on " << entry.name;
@@ -2246,15 +2396,15 @@ namespace platf::linux_private_display {
     // final verification below is the phase that must remain stable.
     if (!hdr_arguments.empty() && !wait_for_configuration([&](const json &current) {
           return topology_matches(current) && std::ranges::all_of(desired, [&](const auto &entry) {
-            if (!entry.owned_client || !linux_hdr::requires_hdr_rearm(
-                                         entry.node.configured_mode.hdr,
-                                         manager.newly_connected_reservations.contains(entry.identity)
-                                       )) {
-              return true;
-            }
-            const auto *output = find_output(current, entry.name);
-            return output && !output->value("hdr", false);
-          });
+                   if (!entry.owned_client || !linux_hdr::requires_hdr_rearm(
+                                                entry.node.configured_mode.hdr,
+                                                manager.newly_connected_reservations.contains(entry.identity)
+                                              )) {
+                     return true;
+                   }
+                   const auto *output = find_output(current, entry.name);
+                   return output && !output->value("hdr", false);
+                 });
         })) {
       BOOST_LOG(error) << "Linux Remote Monitor: timed out stabilizing the pre-HDR output state.";
       return false;
@@ -2270,14 +2420,15 @@ namespace platf::linux_private_display {
                std::ranges::find(deactivate_arguments, "output." + output.value("name", std::string {}) + ".disable") != deactivate_arguments.end();
       });
       return topology_matches(current) && std::ranges::all_of(desired, [&](const auto &entry) {
-        if (!entry.owned_client) {
-          return true;
-        }
-        const auto *output = find_output(current, entry.name);
-        return !output_hdr_capable(output, entry.name) ||
-               output->value("hdr", false) == entry.node.configured_mode.hdr;
-      });
-    }, !hdr_rearm_arguments.empty());
+               if (!entry.owned_client) {
+                 return true;
+               }
+               const auto *output = find_output(current, entry.name);
+               return !output_hdr_capable(output, entry.name) ||
+                      output->value("hdr", false) == entry.node.configured_mode.hdr;
+             });
+    },
+                                                 !hdr_rearm_arguments.empty());
     if (!verified) {
       BOOST_LOG(error) << "Linux Remote Monitor: timed out verifying the composed mode/HDR/scale state.";
       return false;
@@ -2290,17 +2441,20 @@ namespace platf::linux_private_display {
         return guard.has_value();
       });
       return published ? guard : std::nullopt;
-    }, [&](const std::string &guard) {
-      // Capture publication can take time. Reread KScreen immediately before
-      // retiring the previous scanout rather than trusting the earlier modeset.
-      const auto current = query_configuration();
-      const auto *output = current ? find_output(*current, guard) : nullptr;
-      return output && connected(*output) && enabled(*output);
-    }, [] {
-      return !process_shutdown_preserve_requested() && restore_allowed();
-    }, [&] {
-      return execute_configuration(deactivate_arguments, "Remote Monitor topology retirement");
-    });
+    },
+                                                                   [&](const std::string &guard) {
+                                                                     // Capture publication can take time. Reread KScreen immediately before
+                                                                     // retiring the previous scanout rather than trusting the earlier modeset.
+                                                                     const auto current = query_configuration();
+                                                                     const auto *output = current ? find_output(*current, guard) : nullptr;
+                                                                     return output && connected(*output) && enabled(*output);
+                                                                   },
+                                                                   [] {
+                                                                     return !process_shutdown_preserve_requested() && restore_allowed();
+                                                                   },
+                                                                   [&] {
+                                                                     return execute_configuration(deactivate_arguments, "Remote Monitor topology retirement");
+                                                                   });
     if (!retired) {
       BOOST_LOG(error) << "Linux Remote Monitor: capture-ready topology retirement was not confirmed; preserving the previous outputs.";
       return false;
@@ -2353,39 +2507,56 @@ namespace platf::linux_private_display {
   }
 
   std::optional<display_target::observation_t> observe_exact_target(const display_target::descriptor_t &target) {
-    if (target.platform != display_target::platform_e::linux_drm || helper_completion_unknown.load(std::memory_order_acquire)) return std::nullopt;
+    if (target.platform != display_target::platform_e::linux_drm || helper_completion_unknown.load(std::memory_order_acquire)) {
+      return std::nullopt;
+    }
     const auto power_hold = display_power::acquire_borrow_inhibit();
-    if (!power_hold) return std::nullopt;
+    if (!power_hold) {
+      return std::nullopt;
+    }
     const auto configuration = query_configuration();
-    if (!configuration) return std::nullopt;
+    if (!configuration) {
+      return std::nullopt;
+    }
     const auto captures = capture_output_names();
     auto &manager = state();
     std::lock_guard lock {manager.mutex};
     std::optional<display_target::observation_t> match;
     for (const auto &output : (*configuration)["outputs"]) {
       const auto name = output.value("name", std::string {});
-      if (name.empty() || !connected(output) || !enabled(output)) continue;
+      if (name.empty() || !connected(output) || !enabled(output)) {
+        continue;
+      }
       const auto path = connector_sysfs_path(name);
       std::error_code error;
       const auto canonical = path.empty() ? std::filesystem::path {} : std::filesystem::canonical(path, error);
-      if (error || canonical.empty() || canonical.string() != target.exact_id) continue;
+      if (error || canonical.empty() || canonical.string() != target.exact_id) {
+        continue;
+      }
       const bool managed = is_managed_output(name);
       if ((target.kind == display_target::kind_e::physical && managed) ||
           (target.kind == display_target::kind_e::shared_virtual &&
-           (!managed || !manager.reservations.contains("shared") || manager.reservations.at("shared") != name))) return std::nullopt;
-      if (std::ranges::find(captures, name) == captures.end() || match) return std::nullopt;
+           (!managed || !manager.reservations.contains("shared") || manager.reservations.at("shared") != name))) {
+        return std::nullopt;
+      }
+      if (std::ranges::find(captures, name) == captures.end() || match) {
+        return std::nullopt;
+      }
       const auto size = output.value("size", json::object());
       const auto refresh = output_refresh(output) * 1000.0;
-      if (!std::isfinite(refresh) || refresh <= 0 || refresh > 1000000) return std::nullopt;
-      match = display_target::observation_t {target,
-        {size.value("width", 0), size.value("height", 0), static_cast<std::uint32_t>(std::llround(refresh)), output.value("hdr", false)}, name, power_hold};
+      if (!std::isfinite(refresh) || refresh <= 0 || refresh > 1000000) {
+        return std::nullopt;
+      }
+      match = display_target::observation_t {target, {size.value("width", 0), size.value("height", 0), static_cast<std::uint32_t>(std::llround(refresh)), output.value("hdr", false)}, name, power_hold};
     }
     return match;
   }
 
   bool remote_remove_owned_display(const std::string &client_uuid) {
     auto target_mutation = display_target::leases().begin_mutation();
-    if (!target_mutation) return false;
+    if (!target_mutation) {
+      return false;
+    }
     if (process_shutdown_preserve_requested()) {
       return true;
     }
@@ -2450,12 +2621,18 @@ namespace platf::linux_private_display {
     json *verified_physical_topology_before_retirement = nullptr
   ) {
     auto target_mutation = display_target::leases().begin_mutation();
-    if (!target_mutation) return false;
-    if (failure_result) *failure_result = restore_transaction::result_e::cancelled;
+    if (!target_mutation) {
+      return false;
+    }
+    if (failure_result) {
+      *failure_result = restore_transaction::result_e::cancelled;
+    }
     if (process_shutdown_preserve_requested()) {
       return false;
     }
-    if (!restore_allowed()) return false;
+    if (!restore_allowed()) {
+      return false;
+    }
     const auto private_names = private_output_set();
     if (!manager.snapshot && manager.reservations.empty() && private_names.empty()) {
       return true;
@@ -2466,22 +2643,29 @@ namespace platf::linux_private_display {
     }
     const auto current = query_configuration();
     if (current) {
-      if (observed_topology) *observed_topology = *current;
+      if (observed_topology) {
+        *observed_topology = *current;
+      }
       remember_reserved_scales(manager, *current);
     }
     if (!current || !restore_allowed()) {
       return false;
     }
-    if (!load_snapshot_if_needed(manager)) return false;
+    if (!load_snapshot_if_needed(manager)) {
+      return false;
+    }
     auto restore_snapshot = manager.snapshot;
     const bool has_enabled_physical_output = std::ranges::any_of((*current)["outputs"], [](const auto &output) {
       return output.value("connected", false) && output.value("enabled", false) &&
              !mode_policy::managed_connector_name(output.value("name", std::string {}));
     });
     const auto effective_target_policy = manager.snapshot_greeter_handoff ?
-      recovery_policy::target_policy_e::automatic_recovery : target_policy;
+                                           recovery_policy::target_policy_e::automatic_recovery :
+                                           target_policy;
     const bool preserve_live_physical_layout = recovery_policy::select_target(
-      effective_target_policy, has_enabled_physical_output) == recovery_policy::target_e::live_physical_layout;
+                                                 effective_target_policy,
+                                                 has_enabled_physical_output
+                                               ) == recovery_policy::target_e::live_physical_layout;
     if (preserve_live_physical_layout) {
       // Automatic recovery must respect physical choices made while an older
       // snapshot was stranded. Keep the durable intent untouched until this
@@ -2493,9 +2677,7 @@ namespace platf::linux_private_display {
       }
     }
     if (manager.snapshot_greeter_handoff && !preserve_live_physical_layout && restore_snapshot &&
-        !handoff_policy::physical_identities_match(*restore_snapshot, *current,
-                                                  manager.snapshot_physical_identities,
-                                                  physical_connector_identities(*current))) {
+        !handoff_policy::physical_identities_match(*restore_snapshot, *current, manager.snapshot_physical_identities, physical_connector_identities(*current))) {
       BOOST_LOG(warning) << "Linux private display: physical monitor identity changed after greeter handoff; preserving saved topology.";
       return false;
     }
@@ -2548,13 +2730,18 @@ namespace platf::linux_private_display {
       arguments = restore_arguments(*restore_snapshot, *current, reserved_outputs);
     }
     if (!arguments.guard_output) {
-      if (!restore_allowed()) return false;
-      if (failure_result) *failure_result = restore_transaction::result_e::no_guard;
+      if (!restore_allowed()) {
+        return false;
+      }
+      if (failure_result) {
+        *failure_result = restore_transaction::result_e::no_guard;
+      }
       BOOST_LOG(warning) << "Linux private display: no distinct connected saved output can guard topology restore; preserving the current private scanout and saved topology.";
       manager.reservations.clear();
       manager.newly_connected_reservations.clear();
       return false;
     }
+
     struct operations_t {
       const std::map<std::string, std::string> *allowed_managed_identities;
       bool automatic_recovery;
@@ -2568,6 +2755,7 @@ namespace platf::linux_private_display {
       phased_configuration_t plan(const json &snapshot, const json &current, const std::set<std::string> &retiring) {
         return restore_arguments(snapshot, current, retiring);
       }
+
       bool configure(const std::vector<std::string> &arguments, const char *phase) {
         const bool configured = execute_configuration(arguments, phase);
         if (configured && std::string_view {phase} == "topology restore deactivation") {
@@ -2575,14 +2763,20 @@ namespace platf::linux_private_display {
         }
         return configured;
       }
+
       bool wait_snapshot(const json &snapshot, const bool final) {
         return wait_for_snapshot_activation(snapshot, final);
       }
+
       bool wait_capture(const std::string &name) {
-        if (!wait_for_capture_publication(name)) return false;
+        if (!wait_for_capture_publication(name)) {
+          return false;
+        }
         if (automatic_recovery && topology_deactivation_applied && verified_physical_topology.is_null()) {
           const auto fresh = query_configuration();
-          if (!fresh) return false;
+          if (!fresh) {
+            return false;
+          }
           verified_physical_topology = physical_topology_signature(*fresh);
           if (verified_physical_topology_before_retirement) {
             *verified_physical_topology_before_retirement = verified_physical_topology;
@@ -2590,58 +2784,86 @@ namespace platf::linux_private_display {
         }
         return true;
       }
+
       bool disconnect(const std::string &name) {
         if (automatic_recovery) {
-          if (!restore_allowed()) return false;
+          if (!restore_allowed()) {
+            return false;
+          }
           const auto fresh = query_configuration();
           if (!fresh || verified_physical_topology.is_null() ||
-              !recovery_policy::topology_still_matches(verified_physical_topology,
-                                                        physical_topology_signature(*fresh))) return false;
-          if (!guard_output || !wait_for_capture_publication(*guard_output) || !restore_allowed()) return false;
+              !recovery_policy::topology_still_matches(verified_physical_topology, physical_topology_signature(*fresh))) {
+            return false;
+          }
+          if (!guard_output || !wait_for_capture_publication(*guard_output) || !restore_allowed()) {
+            return false;
+          }
           const auto power_deadline = restore_context ? restore_context->deadline :
-            std::chrono::steady_clock::now() + helper_reply_timeout;
+                                                        std::chrono::steady_clock::now() + helper_reply_timeout;
           const auto dpms_states = display_power::query_dpms_states(power_deadline);
           const auto no_dpms_states = std::map<std::string, display_power::dpms_state_t> {};
           bool guard_power_known_on = false;
           for (const auto &output : verified_physical_topology) {
-            if (!output.is_object() || !output.value("connected", false) || !output.value("enabled", false)) continue;
+            if (!output.is_object() || !output.value("connected", false) || !output.value("enabled", false)) {
+              continue;
+            }
             const auto physical_name = output.value("name", std::string {});
-            if (physical_name.empty() || mode_policy::managed_connector_name(physical_name)) continue;
+            if (physical_name.empty() || mode_policy::managed_connector_name(physical_name)) {
+              continue;
+            }
             const auto observed_power = recovery_connector_state(
-              physical_name, dpms_states ? *dpms_states : no_dpms_states);
-            if (!observed_power.dpms_known) continue;
-            if (!observed_power.dpms_on) return false;
-            if (physical_name == *guard_output) guard_power_known_on = true;
+              physical_name,
+              dpms_states ? *dpms_states : no_dpms_states
+            );
+            if (!observed_power.dpms_known) {
+              continue;
+            }
+            if (!observed_power.dpms_on) {
+              return false;
+            }
+            if (physical_name == *guard_output) {
+              guard_power_known_on = true;
+            }
           }
-          if (require_dpms_on_before_retirement && !guard_power_known_on) return false;
+          if (require_dpms_on_before_retirement && !guard_power_known_on) {
+            return false;
+          }
         }
         if (allowed_managed_identities) {
           const auto expected = allowed_managed_identities->find(name);
           if (expected == allowed_managed_identities->end() ||
               !managed_connector_identity_matches(name, expected->second)) {
-            if (failed_managed_retirements) failed_managed_retirements->push_back(name);
+            if (failed_managed_retirements) {
+              failed_managed_retirements->push_back(name);
+            }
             return false;
           }
         }
         const bool disconnected = disconnect_managed_output(name);
-        if (!disconnected && failed_managed_retirements) failed_managed_retirements->push_back(name);
+        if (!disconnected && failed_managed_retirements) {
+          failed_managed_retirements->push_back(name);
+        }
         return disconnected;
       }
+
       bool wait_disconnected(const std::set<std::string> &names) {
         const bool gone = wait_for_configuration([&](const json &configuration) {
           return std::ranges::all_of(names, [&](const auto &name) {
             const auto *output = find_output(configuration, name);
             return !output || !connected(*output);
           });
-        }, true);
+        },
+                                                 true);
         if (!gone && failed_managed_retirements) {
           failed_managed_retirements->insert(failed_managed_retirements->end(), names.begin(), names.end());
         }
         return gone;
       }
+
       std::optional<json> query() {
         return query_configuration();
       }
+
       bool allowed() {
         return !process_shutdown_preserve_requested() && restore_allowed();
       }
@@ -2653,9 +2875,12 @@ namespace platf::linux_private_display {
       failed_managed_retirements,
       verified_physical_topology_before_retirement,
     };
+
     const auto result = restore_transaction::perform_guarded_restore(*restore_snapshot, *current, reserved_outputs, operations);
     if (result != restore_transaction::result_e::restored) {
-      if (failure_result) *failure_result = result;
+      if (failure_result) {
+        *failure_result = result;
+      }
       BOOST_LOG(warning) << "Linux private display: " << restore_transaction::result_name(result)
                          << "; preserving the saved topology and remaining connector ownership for recovery.";
       return false;
@@ -2680,8 +2905,16 @@ namespace platf::linux_private_display {
       std::map<std::string, std::string> managed_connector_identities;
     };
 
-    enum class recovery_check_e { current, busy, stale };
-    enum class recovery_enqueue_e { queued, busy, stale };
+    enum class recovery_check_e {
+      current,
+      busy,
+      stale
+    };
+    enum class recovery_enqueue_e {
+      queued,
+      busy,
+      stale
+    };
 
     bool recovery_owner_active() {
       // The stream query covers pending launches, startup, active capture and
@@ -2697,11 +2930,17 @@ namespace platf::linux_private_display {
     std::vector<std::string> recovery_physical_outputs(const json &snapshot, const json &observed) {
       std::vector<std::string> result;
       auto append = [&](const json &configuration, const bool enabled_only) {
-        if (!configuration.is_object()) return;
+        if (!configuration.is_object()) {
+          return;
+        }
         const auto outputs = configuration.find("outputs");
-        if (outputs == configuration.end() || !outputs->is_array()) return;
+        if (outputs == configuration.end() || !outputs->is_array()) {
+          return;
+        }
         for (const auto &output : *outputs) {
-          if (!output.is_object()) continue;
+          if (!output.is_object()) {
+            continue;
+          }
           const auto name = output.value("name", std::string {});
           if (!name.empty() && (!enabled_only || output.value("enabled", false)) &&
               !mode_policy::managed_connector_name(name)) {
@@ -2726,7 +2965,9 @@ namespace platf::linux_private_display {
           worker = std::move(manager.recovery_monitor);
         }
       }
-      if (worker.joinable()) worker.join();
+      if (worker.joinable()) {
+        worker.join();
+      }
     }
 
     recovery_check_e recovery_incident_current(state_t &manager, const failed_restore_incident_t &incident) {
@@ -2737,10 +2978,10 @@ namespace platf::linux_private_display {
         return recovery_check_e::stale;
       }
       std::unique_lock lock {manager.mutex, std::try_to_lock};
-      if (!lock.owns_lock()) return recovery_check_e::busy;
-      return manager.snapshot && manager.snapshot->dump() == incident.policy.snapshot_identity
-               ? recovery_check_e::current
-               : recovery_check_e::stale;
+      if (!lock.owns_lock()) {
+        return recovery_check_e::busy;
+      }
+      return manager.snapshot && manager.snapshot->dump() == incident.policy.snapshot_identity ? recovery_check_e::current : recovery_check_e::stale;
     }
 
     recovery_enqueue_e enqueue_failed_restore_recovery(
@@ -2753,11 +2994,19 @@ namespace platf::linux_private_display {
       // under the display mutex. A launch after this point must acquire the
       // lifecycle gate before applying its display plan.
       std::unique_lock lifecycle_lock {nvhttp::stream_lifecycle_mutex(), std::try_to_lock};
-      if (!lifecycle_lock.owns_lock()) return recovery_enqueue_e::busy;
-      if (recovery_owner_active()) return recovery_enqueue_e::stale;
+      if (!lifecycle_lock.owns_lock()) {
+        return recovery_enqueue_e::busy;
+      }
+      if (recovery_owner_active()) {
+        return recovery_enqueue_e::stale;
+      }
       std::unique_lock display_lock {manager.mutex, std::try_to_lock};
-      if (!display_lock.owns_lock()) return recovery_enqueue_e::busy;
-      if (!manager.snapshot || manager.snapshot->dump() != incident.policy.snapshot_identity) return recovery_enqueue_e::stale;
+      if (!display_lock.owns_lock()) {
+        return recovery_enqueue_e::busy;
+      }
+      if (!manager.snapshot || manager.snapshot->dump() != incident.policy.snapshot_identity) {
+        return recovery_enqueue_e::stale;
+      }
       if (!recovery_policy::may_start(
             incident.policy,
             manager.cleanup_generation.load(std::memory_order_acquire),
@@ -2766,7 +3015,8 @@ namespace platf::linux_private_display {
             !helper_completion_unknown.load(std::memory_order_acquire),
             false,
             false,
-            process_shutdown_preserve_requested())) {
+            process_shutdown_preserve_requested()
+          )) {
         return recovery_enqueue_e::stale;
       }
       incident.policy.attempted = true;
@@ -2774,133 +3024,172 @@ namespace platf::linux_private_display {
       const auto expected_owner = incident.policy.session_owner;
       const auto expected_snapshot = incident.policy.snapshot_identity;
       const auto managed_identities = incident.managed_connector_identities;
-      const bool accepted = manager.restore_dispatcher.submit(generation,
-        [generation, expected_owner, expected_snapshot, managed_identities, dpms_wake_observed](std::stop_token stop) {
-          auto &manager = state();
-          stream::session::cleanup_reservation_t cleanup_reservation;
-          static constexpr std::array<std::chrono::milliseconds, 0> no_retry_delays {};
-          const auto result = cleanup_policy::run_delayed_restore_with_retries(
-            nvhttp::stream_lifecycle_mutex(), manager.mutex, manager.cleanup_generation, generation,
-            [] { return recovery_owner_active(); },
-            [&](const std::uint64_t claimed_generation, const auto deadline) {
-              const restore_context_t context {deadline, [&] {
-                return !stop.stop_requested() && !process_shutdown_preserve_requested() &&
-                       manager.cleanup_generation.load(std::memory_order_acquire) == claimed_generation;
-              }};
-              restore_context = &context;
-              auto context_guard = util::fail_guard([] { restore_context = nullptr; });
-              if (snapshot_owner() != expected_owner || !manager.snapshot ||
-                  manager.snapshot->dump() != expected_snapshot) {
+      const bool accepted = manager.restore_dispatcher.submit(generation, [generation, expected_owner, expected_snapshot, managed_identities, dpms_wake_observed](std::stop_token stop) {
+        auto &manager = state();
+        stream::session::cleanup_reservation_t cleanup_reservation;
+        static constexpr std::array<std::chrono::milliseconds, 0> no_retry_delays {};
+        const auto result = cleanup_policy::run_delayed_restore_with_retries(
+          nvhttp::stream_lifecycle_mutex(),
+          manager.mutex,
+          manager.cleanup_generation,
+          generation,
+          [] {
+            return recovery_owner_active();
+          },
+          [&](const std::uint64_t claimed_generation, const auto deadline) {
+            const restore_context_t context {deadline, [&] {
+                                               return !stop.stop_requested() && !process_shutdown_preserve_requested() &&
+                                                      manager.cleanup_generation.load(std::memory_order_acquire) == claimed_generation;
+                                             }};
+            restore_context = &context;
+            auto context_guard = util::fail_guard([] {
+              restore_context = nullptr;
+            });
+            if (snapshot_owner() != expected_owner || !manager.snapshot ||
+                manager.snapshot->dump() != expected_snapshot) {
+              return false;
+            }
+            restore_transaction::result_e failure = restore_transaction::result_e::cancelled;
+            json observed_before_restore;
+            json verified_physical_layout;
+            std::vector<std::string> failed_retirements;
+            const auto power_deadline = deadline;
+            if (!revert_locked(manager, &failure, recovery_policy::target_policy_e::automatic_recovery, &observed_before_restore, &managed_identities, dpms_wake_observed, &failed_retirements, &verified_physical_layout)) {
+              const bool connector_cleanup_failure =
+                recovery_policy::solely_virtual_cleanup_failed(
+                  failure == restore_transaction::result_e::connector_disconnect_failed,
+                  failure == restore_transaction::result_e::connector_disappearance_failed
+                );
+              std::ranges::sort(failed_retirements);
+              failed_retirements.erase(std::unique(failed_retirements.begin(), failed_retirements.end()), failed_retirements.end());
+              if (!connector_cleanup_failure || failed_retirements.empty() ||
+                  !observed_before_restore.contains("outputs") || verified_physical_layout.is_null() || recovery_owner_active() ||
+                  !restore_allowed()) {
                 return false;
               }
-              restore_transaction::result_e failure = restore_transaction::result_e::cancelled;
-              json observed_before_restore;
-              json verified_physical_layout;
-              std::vector<std::string> failed_retirements;
-              const auto power_deadline = deadline;
-              if (!revert_locked(manager, &failure,
-                                 recovery_policy::target_policy_e::automatic_recovery,
-                                 &observed_before_restore,
-                                 &managed_identities,
-                                 dpms_wake_observed,
-                                 &failed_retirements,
-                                 &verified_physical_layout)) {
-                const bool connector_cleanup_failure =
-                  recovery_policy::solely_virtual_cleanup_failed(
-                    failure == restore_transaction::result_e::connector_disconnect_failed,
-                    failure == restore_transaction::result_e::connector_disappearance_failed);
-                std::ranges::sort(failed_retirements);
-                failed_retirements.erase(std::unique(failed_retirements.begin(), failed_retirements.end()),
-                                         failed_retirements.end());
-                if (!connector_cleanup_failure || failed_retirements.empty() ||
-                    !observed_before_restore.contains("outputs") || verified_physical_layout.is_null() || recovery_owner_active() ||
-                    !restore_allowed()) return false;
 
-                // The fallback is limited to connectors whose exact retirement
-                // failed in the guarded transaction. It is allowed only while
-                // KScreen still reports the same verified physical layout.
-                auto fresh = query_configuration();
-                if (!fresh || !recovery_policy::topology_still_matches(
-                                verified_physical_layout, physical_topology_signature(*fresh))) return false;
-                const auto guard = std::find_if(verified_physical_layout.begin(),
-                  verified_physical_layout.end(), [](const auto &output) {
-                    return output.is_object() && output.value("connected", false) &&
-                           output.value("enabled", false) &&
-                           !mode_policy::managed_connector_name(output.value("name", std::string {}));
-                  });
-                if (guard == verified_physical_layout.end()) return false;
-                const auto guard_name = guard->value("name", std::string {});
-                if (guard_name.empty() || !wait_for_capture_publication(guard_name) || !restore_allowed()) return false;
-                auto power = display_power::query_dpms_states(power_deadline);
-                const auto no_dpms_states = std::map<std::string, display_power::dpms_state_t> {};
-                auto guard_power = recovery_connector_state(guard_name, power ? *power : no_dpms_states);
-                if (guard_power.dpms_known && !guard_power.dpms_on) return false;
+              // The fallback is limited to connectors whose exact retirement
+              // failed in the guarded transaction. It is allowed only while
+              // KScreen still reports the same verified physical layout.
+              auto fresh = query_configuration();
+              if (!fresh || !recovery_policy::topology_still_matches(
+                              verified_physical_layout,
+                              physical_topology_signature(*fresh)
+                            )) {
+                return false;
+              }
+              const auto guard = std::find_if(verified_physical_layout.begin(), verified_physical_layout.end(), [](const auto &output) {
+                return output.is_object() && output.value("connected", false) &&
+                       output.value("enabled", false) &&
+                       !mode_policy::managed_connector_name(output.value("name", std::string {}));
+              });
+              if (guard == verified_physical_layout.end()) {
+                return false;
+              }
+              const auto guard_name = guard->value("name", std::string {});
+              if (guard_name.empty() || !wait_for_capture_publication(guard_name) || !restore_allowed()) {
+                return false;
+              }
+              auto power = display_power::query_dpms_states(power_deadline);
+              const auto no_dpms_states = std::map<std::string, display_power::dpms_state_t> {};
+              auto guard_power = recovery_connector_state(guard_name, power ? *power : no_dpms_states);
+              if (guard_power.dpms_known && !guard_power.dpms_on) {
+                return false;
+              }
+              if (dpms_wake_observed && (!guard_power.dpms_known || !guard_power.dpms_on)) {
+                return false;
+              }
+
+              for (const auto &name : failed_retirements) {
+                if (!restore_allowed() || recovery_owner_active()) {
+                  return false;
+                }
+                const auto identity = managed_identities.find(name);
+                if (identity == managed_identities.end() ||
+                    !managed_connector_identity_matches(name, identity->second)) {
+                  return false;
+                }
+                fresh = query_configuration();
+                if (!fresh || !recovery_policy::topology_still_matches(verified_physical_layout, physical_topology_signature(*fresh)) ||
+                    !wait_for_capture_publication(guard_name) || !restore_allowed()) {
+                  return false;
+                }
+                power = display_power::query_dpms_states(power_deadline);
+                guard_power = recovery_connector_state(guard_name, power ? *power : no_dpms_states);
+                if (guard_power.dpms_known && !guard_power.dpms_on) {
+                  return false;
+                }
                 if (dpms_wake_observed && (!guard_power.dpms_known || !guard_power.dpms_on)) {
                   return false;
                 }
-
-                for (const auto &name : failed_retirements) {
-                  if (!restore_allowed() || recovery_owner_active()) return false;
-                  const auto identity = managed_identities.find(name);
-                  if (identity == managed_identities.end() ||
-                      !managed_connector_identity_matches(name, identity->second)) return false;
-                  fresh = query_configuration();
-                  if (!fresh || !recovery_policy::topology_still_matches(
-                                  verified_physical_layout, physical_topology_signature(*fresh)) ||
-                      !wait_for_capture_publication(guard_name) || !restore_allowed()) return false;
-                  power = display_power::query_dpms_states(power_deadline);
-                  guard_power = recovery_connector_state(guard_name, power ? *power : no_dpms_states);
-                  if (guard_power.dpms_known && !guard_power.dpms_on) return false;
-                  if (dpms_wake_observed && (!guard_power.dpms_known || !guard_power.dpms_on)) {
-                    return false;
-                  }
-                  if (!disconnect_managed_output(name)) return false;
-                  const auto verify_deadline = std::chrono::steady_clock::now() + output_verification_timeout;
-                  if (!wait_for_configuration([&](const json &configuration) {
-                        const auto *output = find_output(configuration, name);
-                        return !output || !connected(*output);
-                      }, true) || std::chrono::steady_clock::now() > verify_deadline) return false;
-                  if (!managed_connector_verified_disconnected(name, identity->second)) return false;
-                  fresh = query_configuration();
-                  if (!fresh || !recovery_policy::topology_still_matches(
-                                  verified_physical_layout, physical_topology_signature(*fresh)) || !restore_allowed()) return false;
+                if (!disconnect_managed_output(name)) {
+                  return false;
                 }
-                for (const auto &name : failed_retirements) {
-                  const auto identity = managed_identities.find(name);
-                  if (identity == managed_identities.end() ||
-                      !managed_connector_verified_disconnected(name, identity->second)) return false;
+                const auto verify_deadline = std::chrono::steady_clock::now() + output_verification_timeout;
+                if (!wait_for_configuration([&](const json &configuration) {
+                      const auto *output = find_output(configuration, name);
+                      return !output || !connected(*output);
+                    },
+                                            true) ||
+                    std::chrono::steady_clock::now() > verify_deadline) {
+                  return false;
                 }
-                if (!wait_for_capture_publication(guard_name) || !restore_allowed() || recovery_owner_active() ||
-                    !statefile::save_linux_display_snapshot(std::nullopt)) return false;
-                manager.snapshot.reset();
-                manager.snapshot_greeter_handoff = false;
-                manager.snapshot_physical_identities.clear();
-                manager.reservations.clear();
-                manager.newly_connected_reservations.clear();
-                manager.retained_screen_hold.reset();
+                if (!managed_connector_verified_disconnected(name, identity->second)) {
+                  return false;
+                }
+                fresh = query_configuration();
+                if (!fresh || !recovery_policy::topology_still_matches(verified_physical_layout, physical_topology_signature(*fresh)) || !restore_allowed()) {
+                  return false;
+                }
               }
-              auto reset_generation = manager.reset_generation.load(std::memory_order_acquire);
-              if (reset_generation && reset_generation <= claimed_generation && restore_allowed()) {
-                if (!statefile::save_linux_display_snapshot(std::nullopt)) return false;
-                manager.retained_scales.clear();
-                statefile::clear_virtual_display_scales();
-                (void) manager.reset_generation.compare_exchange_strong(reset_generation, 0, std::memory_order_acq_rel);
+              for (const auto &name : failed_retirements) {
+                const auto identity = managed_identities.find(name);
+                if (identity == managed_identities.end() ||
+                    !managed_connector_verified_disconnected(name, identity->second)) {
+                  return false;
+                }
               }
-              return true;
-            }, [] {
-              return !process_shutdown_preserve_requested() &&
-                     !helper_completion_unknown.load(std::memory_order_acquire);
-            }, no_retry_delays, stop, restore_operation_timeout, [](const std::uint64_t) {
-              if (!process_shutdown_preserve_requested() && !stream::session::has_capture_runtime_owner()) {
-                remote_display_topology::instance().complete_restored_normal_game_cleanup();
+              if (!wait_for_capture_publication(guard_name) || !restore_allowed() || recovery_owner_active() ||
+                  !statefile::save_linux_display_snapshot(std::nullopt)) {
+                return false;
               }
-            });
-          if (result == cleanup_policy::result_e::restored) {
-            BOOST_LOG(info) << "Linux display helper: one-shot guarded recovery completed.";
-          } else {
-            BOOST_LOG(warning) << "Linux display helper: one-shot guarded recovery did not complete; preserving the saved topology.";
+              manager.snapshot.reset();
+              manager.snapshot_greeter_handoff = false;
+              manager.snapshot_physical_identities.clear();
+              manager.reservations.clear();
+              manager.newly_connected_reservations.clear();
+              manager.retained_screen_hold.reset();
+            }
+            auto reset_generation = manager.reset_generation.load(std::memory_order_acquire);
+            if (reset_generation && reset_generation <= claimed_generation && restore_allowed()) {
+              if (!statefile::save_linux_display_snapshot(std::nullopt)) {
+                return false;
+              }
+              manager.retained_scales.clear();
+              statefile::clear_virtual_display_scales();
+              (void) manager.reset_generation.compare_exchange_strong(reset_generation, 0, std::memory_order_acq_rel);
+            }
+            return true;
+          },
+          [] {
+            return !process_shutdown_preserve_requested() &&
+                   !helper_completion_unknown.load(std::memory_order_acquire);
+          },
+          no_retry_delays,
+          stop,
+          restore_operation_timeout,
+          [](const std::uint64_t) {
+            if (!process_shutdown_preserve_requested() && !stream::session::has_capture_runtime_owner()) {
+              remote_display_topology::instance().complete_restored_normal_game_cleanup();
+            }
           }
-        });
+        );
+        if (result == cleanup_policy::result_e::restored) {
+          BOOST_LOG(info) << "Linux display helper: one-shot guarded recovery completed.";
+        } else {
+          BOOST_LOG(warning) << "Linux display helper: one-shot guarded recovery did not complete; preserving the saved topology.";
+        }
+      });
       if (!accepted) {
         incident.policy.attempted = false;
         return recovery_enqueue_e::busy;
@@ -2912,16 +3201,22 @@ namespace platf::linux_private_display {
       std::jthread previous;
       {
         std::lock_guard lock {manager.recovery_monitor_mutex};
-        if (manager.recovery_monitor_stopping || process_shutdown_preserve_requested()) return;
+        if (manager.recovery_monitor_stopping || process_shutdown_preserve_requested()) {
+          return;
+        }
         if (manager.recovery_monitor.joinable()) {
           manager.recovery_monitor.request_stop();
           previous = std::move(manager.recovery_monitor);
         }
       }
-      if (previous.joinable()) previous.join();
+      if (previous.joinable()) {
+        previous.join();
+      }
 
       std::lock_guard lock {manager.recovery_monitor_mutex};
-      if (manager.recovery_monitor_stopping || process_shutdown_preserve_requested()) return;
+      if (manager.recovery_monitor_stopping || process_shutdown_preserve_requested()) {
+        return;
+      }
       manager.recovery_monitor = std::jthread([&manager, incident = std::move(incident)](std::stop_token stop) mutable {
         recovery_policy::run_monitor_safely([&] {
           recovery_policy::wake_event_tracker_t events;
@@ -2931,7 +3226,9 @@ namespace platf::linux_private_display {
           bool dpms_wake_observed = false;
           display_power::observe_events([&](const display_power::observation_t &event) {
             const auto incident_state = recovery_incident_current(manager, incident);
-            if (incident_state == recovery_check_e::stale) return false;
+            if (incident_state == recovery_check_e::stale) {
+              return false;
+            }
             if (event.kind == display_power::observation_t::kind_e::power) {
               sampled_dpms[event.output] = event.power;
               const auto sample = recovery_connector_state(event.output, sampled_dpms);
@@ -2940,24 +3237,34 @@ namespace platf::linux_private_display {
                 return true;
               }
               const auto edge = events.observe(event.output, sample);
-              if (!edge) return true;
+              if (!edge) {
+                return true;
+              }
               dpms_wake_observed = dpms_wake_observed || edge.dpms_woke;
             } else if (event.kind == display_power::observation_t::kind_e::topology) {
-              if (!ready || mode_policy::managed_connector_name(event.output)) return true;
+              if (!ready || mode_policy::managed_connector_name(event.output)) {
+                return true;
+              }
             }
             const auto observed_topology = query_configuration();
             std::optional<json> observed_physical_signature;
             if (observed_topology) {
               auto signature = physical_topology_signature(*observed_topology);
-              if (!signature.is_null()) observed_physical_signature = std::move(signature);
+              if (!signature.is_null()) {
+                observed_physical_signature = std::move(signature);
+              }
             }
             if (event.kind == display_power::observation_t::kind_e::baseline_ready) {
               ready = true;
-              if (observed_physical_signature) physical_topology_events.prime(*observed_physical_signature);
+              if (observed_physical_signature) {
+                physical_topology_events.prime(*observed_physical_signature);
+              }
               return true;
             }
             const bool topology_changed = physical_topology_events.observe(observed_physical_signature);
-            if (incident_state == recovery_check_e::busy || (!dpms_wake_observed && !topology_changed)) return true;
+            if (incident_state == recovery_check_e::busy || (!dpms_wake_observed && !topology_changed)) {
+              return true;
+            }
             {
               const restore_context_t context {
                 std::chrono::steady_clock::now() + helper_reply_timeout + output_verification_timeout,
@@ -2967,37 +3274,49 @@ namespace platf::linux_private_display {
                 }
               };
               restore_context = &context;
-              auto context_guard = util::fail_guard([] { restore_context = nullptr; });
+              auto context_guard = util::fail_guard([] {
+                restore_context = nullptr;
+              });
               const auto &current = observed_topology;
               if (current) {
                 const bool physical_target_verified = std::ranges::any_of(
-                  current->value("outputs", json::array()), [&](const auto &output) {
+                  current->value("outputs", json::array()),
+                  [&](const auto &output) {
                     if (!output.is_object() || !output.value("connected", false) ||
-                        mode_policy::managed_connector_name(output.value("name", std::string {}))) return false;
+                        mode_policy::managed_connector_name(output.value("name", std::string {}))) {
+                      return false;
+                    }
                     const auto name = output.value("name", std::string {});
                     const auto connector = recovery_connector_state(name, sampled_dpms);
                     if (!connector.present() ||
-                        (connector.dpms_known && !connector.dpms_on)) return false;
+                        (connector.dpms_known && !connector.dpms_on)) {
+                      return false;
+                    }
                     return !dpms_wake_observed || connector.dpms_known;
-                  });
+                  }
+                );
                 if (physical_target_verified) {
                   const auto queued = enqueue_failed_restore_recovery(manager, incident, dpms_wake_observed);
-                  if (queued == recovery_enqueue_e::queued || queued == recovery_enqueue_e::stale) return false;
+                  if (queued == recovery_enqueue_e::queued || queued == recovery_enqueue_e::stale) {
+                    return false;
+                  }
                 }
               }
             }
             return true;
-          }, [&] {
-            return !stop.stop_requested() && !process_shutdown_preserve_requested() &&
-                   manager.cleanup_generation.load(std::memory_order_acquire) == incident.policy.cleanup_generation;
-          });
-        }, [](const std::string_view detail) {
-          if (detail.empty()) {
-            BOOST_LOG(error) << "Linux display recovery monitor stopped after an unknown exception; saved topology is retained.";
-          } else {
-            BOOST_LOG(error) << "Linux display recovery monitor stopped: " << detail << "; saved topology is retained.";
-          }
-        });
+          },
+                                        [&] {
+                                          return !stop.stop_requested() && !process_shutdown_preserve_requested() &&
+                                                 manager.cleanup_generation.load(std::memory_order_acquire) == incident.policy.cleanup_generation;
+                                        });
+        },
+                                            [](const std::string_view detail) {
+                                              if (detail.empty()) {
+                                                BOOST_LOG(error) << "Linux display recovery monitor stopped after an unknown exception; saved topology is retained.";
+                                              } else {
+                                                BOOST_LOG(error) << "Linux display recovery monitor stopped: " << detail << "; saved topology is retained.";
+                                              }
+                                            });
       });
     }
   }  // namespace
@@ -3014,105 +3333,116 @@ namespace platf::linux_private_display {
       while (previous < generation &&
              !manager.reset_generation.compare_exchange_weak(previous, generation, std::memory_order_acq_rel)) {}
     }
-    const bool accepted = manager.restore_dispatcher.submit(generation,
-      [generation, reason = std::move(reason)](std::stop_token stop) {
-        auto &manager = state();
-        stream::session::cleanup_reservation_t cleanup_reservation;
-        constexpr std::array retry_delays {std::chrono::milliseconds(250), std::chrono::milliseconds(1000)};
-        unsigned attempt = 0;
-        std::optional<restore_transaction::result_e> last_transaction_failure;
-        std::optional<failed_restore_incident_t> failed_incident;
-        std::uint64_t last_claimed_generation = 0;
-        json last_observed_topology;
-        const auto result = cleanup_policy::run_delayed_restore_with_retries(
-          nvhttp::stream_lifecycle_mutex(), manager.mutex, manager.cleanup_generation, generation,
-          [] {
-            // Normal paused apps may reach their display timeout. Retained
-            // Remote Monitors remain owners even without an active transport.
-            return stream::session::has_capture_runtime_owner() ||
-                   !remote_display_topology::instance().protected_remote_monitor_client_ids().empty();
-          },
-          [&](const std::uint64_t claimed_generation, const auto deadline) {
-            ++attempt;
-            last_claimed_generation = claimed_generation;
-            last_transaction_failure.reset();
-            failed_incident.reset();
-            last_observed_topology = json {};
-            const restore_context_t context {deadline, [&] {
-              return !stop.stop_requested() && !process_shutdown_preserve_requested() &&
-                     manager.cleanup_generation.load(std::memory_order_acquire) == claimed_generation;
-            }};
-            restore_context = &context;
-            auto context_guard = util::fail_guard([] { restore_context = nullptr; });
-            BOOST_LOG(info) << "Linux display helper: restoring outputs (reason=" << reason << ", attempt=" << attempt << ").";
-            restore_transaction::result_e failure_result = restore_transaction::result_e::cancelled;
-            json observed_topology;
-            if (!revert_locked(manager, &failure_result,
-                               recovery_policy::target_policy_e::saved_baseline,
-                               &observed_topology)) {
-              if (failure_result != restore_transaction::result_e::cancelled) {
-                last_transaction_failure = failure_result;
-                if (observed_topology.contains("outputs")) {
-                  last_observed_topology = std::move(observed_topology);
-                }
-                if (!helper_completion_unknown.load(std::memory_order_acquire) &&
-                    manager.snapshot && snapshot_policy::valid(*manager.snapshot)) {
-                  failed_restore_incident_t candidate;
-                  candidate.policy.cleanup_generation = claimed_generation;
-                  candidate.policy.session_owner = snapshot_owner();
-                  candidate.policy.snapshot_identity = manager.snapshot->dump();
-                  candidate.policy.restore_callback_claimed = true;
-                  candidate.policy.transaction_failed = true;
-                  candidate.policy.helper_completion_known = true;
-                  candidate.physical_outputs = recovery_physical_outputs(*manager.snapshot, last_observed_topology);
-                  candidate.managed_connector_identities = managed_connector_identities();
-                  if (!candidate.physical_outputs.empty() && !candidate.managed_connector_identities.empty()) {
-                    failed_incident = std::move(candidate);
-                  }
+    const bool accepted = manager.restore_dispatcher.submit(generation, [generation, reason = std::move(reason)](std::stop_token stop) {
+      auto &manager = state();
+      stream::session::cleanup_reservation_t cleanup_reservation;
+      constexpr std::array retry_delays {std::chrono::milliseconds(250), std::chrono::milliseconds(1000)};
+      unsigned attempt = 0;
+      std::optional<restore_transaction::result_e> last_transaction_failure;
+      std::optional<failed_restore_incident_t> failed_incident;
+      std::uint64_t last_claimed_generation = 0;
+      json last_observed_topology;
+      const auto result = cleanup_policy::run_delayed_restore_with_retries(
+        nvhttp::stream_lifecycle_mutex(),
+        manager.mutex,
+        manager.cleanup_generation,
+        generation,
+        [] {
+          // Normal paused apps may reach their display timeout. Retained
+          // Remote Monitors remain owners even without an active transport.
+          return stream::session::has_capture_runtime_owner() ||
+                 !remote_display_topology::instance().protected_remote_monitor_client_ids().empty();
+        },
+        [&](const std::uint64_t claimed_generation, const auto deadline) {
+          ++attempt;
+          last_claimed_generation = claimed_generation;
+          last_transaction_failure.reset();
+          failed_incident.reset();
+          last_observed_topology = json {};
+          const restore_context_t context {deadline, [&] {
+                                             return !stop.stop_requested() && !process_shutdown_preserve_requested() &&
+                                                    manager.cleanup_generation.load(std::memory_order_acquire) == claimed_generation;
+                                           }};
+          restore_context = &context;
+          auto context_guard = util::fail_guard([] {
+            restore_context = nullptr;
+          });
+          BOOST_LOG(info) << "Linux display helper: restoring outputs (reason=" << reason << ", attempt=" << attempt << ").";
+          restore_transaction::result_e failure_result = restore_transaction::result_e::cancelled;
+          json observed_topology;
+          if (!revert_locked(manager, &failure_result, recovery_policy::target_policy_e::saved_baseline, &observed_topology)) {
+            if (failure_result != restore_transaction::result_e::cancelled) {
+              last_transaction_failure = failure_result;
+              if (observed_topology.contains("outputs")) {
+                last_observed_topology = std::move(observed_topology);
+              }
+              if (!helper_completion_unknown.load(std::memory_order_acquire) &&
+                  manager.snapshot && snapshot_policy::valid(*manager.snapshot)) {
+                failed_restore_incident_t candidate;
+                candidate.policy.cleanup_generation = claimed_generation;
+                candidate.policy.session_owner = snapshot_owner();
+                candidate.policy.snapshot_identity = manager.snapshot->dump();
+                candidate.policy.restore_callback_claimed = true;
+                candidate.policy.transaction_failed = true;
+                candidate.policy.helper_completion_known = true;
+                candidate.physical_outputs = recovery_physical_outputs(*manager.snapshot, last_observed_topology);
+                candidate.managed_connector_identities = managed_connector_identities();
+                if (!candidate.physical_outputs.empty() && !candidate.managed_connector_identities.empty()) {
+                  failed_incident = std::move(candidate);
                 }
               }
+            }
+            return false;
+          }
+          auto reset_generation = manager.reset_generation.load(std::memory_order_acquire);
+          if (reset_generation && reset_generation <= claimed_generation && restore_allowed()) {
+            if (!statefile::save_linux_display_snapshot(std::nullopt)) {
               return false;
             }
-            auto reset_generation = manager.reset_generation.load(std::memory_order_acquire);
-            if (reset_generation && reset_generation <= claimed_generation && restore_allowed()) {
-              if (!statefile::save_linux_display_snapshot(std::nullopt)) {
-                return false;
-              }
-              manager.retained_scales.clear();
-              statefile::clear_virtual_display_scales();
-              (void) manager.reset_generation.compare_exchange_strong(reset_generation, 0, std::memory_order_acq_rel);
-            }
-            return true;
-          }, [] {
-            return !process_shutdown_preserve_requested() &&
-                   !helper_completion_unknown.load(std::memory_order_acquire);
-          }, retry_delays, stop, restore_operation_timeout, [](const std::uint64_t) {
-            // The lifecycle gate is still held and the display mutex released.
-            // Only a verified restore can retire ended logical roles; live
-            // capture and retained Remote Monitors remain protected.
-            if (!process_shutdown_preserve_requested() && !stream::session::has_capture_runtime_owner()) {
-              remote_display_topology::instance().complete_restored_normal_game_cleanup();
-            }
-          });
-        if (result == cleanup_policy::result_e::failed) {
-          BOOST_LOG(error) << "Linux display helper: restore failed; preserving saved topology (reason=" << reason << ").";
-          const auto current_generation = manager.cleanup_generation.load(std::memory_order_acquire);
-          if (last_transaction_failure && failed_incident && last_claimed_generation != 0 &&
-              recovery_policy::failed_claim_is_current(last_claimed_generation, current_generation) &&
-              !helper_completion_unknown.load(std::memory_order_acquire) &&
-              !process_shutdown_preserve_requested()) {
-            // The incident was bound while the claimed callback held both
-            // lifecycle and display gates; avoid a second lock race that could
-            // silently discard a valid recovery ticket.
-            start_failed_restore_monitor(manager, std::move(*failed_incident));
+            manager.retained_scales.clear();
+            statefile::clear_virtual_display_scales();
+            (void) manager.reset_generation.compare_exchange_strong(reset_generation, 0, std::memory_order_acq_rel);
           }
-        } else if (result == cleanup_policy::result_e::restored) {
-          BOOST_LOG(info) << "Linux display helper: restore completed (reason=" << reason << ").";
-        } else {
-          BOOST_LOG(debug) << "Linux display helper: restore superseded or still owned (reason=" << reason << ").";
+          return true;
+        },
+        [] {
+          return !process_shutdown_preserve_requested() &&
+                 !helper_completion_unknown.load(std::memory_order_acquire);
+        },
+        retry_delays,
+        stop,
+        restore_operation_timeout,
+        [](const std::uint64_t) {
+          // The lifecycle gate is still held and the display mutex released.
+          // Only a verified restore can retire ended logical roles; live
+          // capture and retained Remote Monitors remain protected.
+          if (!process_shutdown_preserve_requested() && !stream::session::has_capture_runtime_owner()) {
+            remote_display_topology::instance().complete_restored_normal_game_cleanup();
+          }
         }
-      }, std::max(delay, std::chrono::milliseconds::zero()));
-    if (!accepted) BOOST_LOG(warning) << "Linux display helper: restore request was not accepted.";
+      );
+      if (result == cleanup_policy::result_e::failed) {
+        BOOST_LOG(error) << "Linux display helper: restore failed; preserving saved topology (reason=" << reason << ").";
+        const auto current_generation = manager.cleanup_generation.load(std::memory_order_acquire);
+        if (last_transaction_failure && failed_incident && last_claimed_generation != 0 &&
+            recovery_policy::failed_claim_is_current(last_claimed_generation, current_generation) &&
+            !helper_completion_unknown.load(std::memory_order_acquire) &&
+            !process_shutdown_preserve_requested()) {
+          // The incident was bound while the claimed callback held both
+          // lifecycle and display gates; avoid a second lock race that could
+          // silently discard a valid recovery ticket.
+          start_failed_restore_monitor(manager, std::move(*failed_incident));
+        }
+      } else if (result == cleanup_policy::result_e::restored) {
+        BOOST_LOG(info) << "Linux display helper: restore completed (reason=" << reason << ").";
+      } else {
+        BOOST_LOG(debug) << "Linux display helper: restore superseded or still owned (reason=" << reason << ").";
+      }
+    },
+                                                            std::max(delay, std::chrono::milliseconds::zero()));
+    if (!accepted) {
+      BOOST_LOG(warning) << "Linux display helper: restore request was not accepted.";
+    }
     return accepted;
   }
 
@@ -3140,27 +3470,45 @@ namespace platf::linux_private_display {
     // alive. Sysfs polling checks stop every two seconds; a single in-flight
     // KScreen query can delay the join by at most its ten-second reply bound.
     stop_recovery_monitor(manager);
-    if (drain) manager.restore_dispatcher.drain();
+    if (drain) {
+      manager.restore_dispatcher.drain();
+    }
     manager.restore_dispatcher.stop();
   }
 
   static bool recover_emergency_physical_display() {
-    if (!restore_allowed()) return false;
+    if (!restore_allowed()) {
+      return false;
+    }
     auto current = query_configuration();
-    if (!current || !restore_allowed()) return false;
-    if (emergency_policy::physical_active(*current)) return true;
+    if (!current || !restore_allowed()) {
+      return false;
+    }
+    if (emergency_policy::physical_active(*current)) {
+      return true;
+    }
     // The explicit emergency action authorizes activating a disabled monitor.
     // Keep failed saved intent intact; this is a temporary usable desktop.
     for (const auto &candidate : emergency_policy::physical_candidates(*current)) {
-      if (!restore_allowed()) return false;
+      if (!restore_allowed()) {
+        return false;
+      }
       current = query_configuration();
-      if (!current || !restore_allowed()) return false;
-      if (emergency_policy::physical_active(*current)) return true;
+      if (!current || !restore_allowed()) {
+        return false;
+      }
+      if (emergency_policy::physical_active(*current)) {
+        return true;
+      }
       const auto name = candidate.value("name", std::string {});
       const auto *present = find_output(*current, name);
-      if (!present || !connected(*present)) continue;
+      if (!present || !connected(*present)) {
+        continue;
+      }
       const auto arguments = output_activation_arguments(candidate, present, name);
-      if (arguments.empty() || !execute_configuration(arguments, "emergency physical recovery")) continue;
+      if (arguments.empty() || !execute_configuration(arguments, "emergency physical recovery")) {
+        continue;
+      }
       if (wait_for_snapshot_activation(json {{"outputs", json::array({candidate})}})) {
         BOOST_LOG(info) << "Linux private display: emergency recovery activated physical output " << name << '.';
         return true;
@@ -3172,8 +3520,12 @@ namespace platf::linux_private_display {
 
   termination_result_t terminate_all() {
     auto target_mutation = display_target::leases().begin_mutation();
-    if (!target_mutation) return {};
-    if (linux_display::hyprland_kms_session()) return {};
+    if (!target_mutation) {
+      return {};
+    }
+    if (linux_display::hyprland_kms_session()) {
+      return {};
+    }
     auto &manager = state();
     stream::session::cleanup_reservation_t cleanup_reservation;
     const auto generation = manager.cleanup_generation.fetch_add(1, std::memory_order_acq_rel) + 1;
@@ -3181,8 +3533,13 @@ namespace platf::linux_private_display {
     termination_result_t result;
     const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds {90};
     const auto outcome = cleanup_policy::run_delayed_restore(
-      nvhttp::stream_lifecycle_mutex(), manager.mutex, manager.cleanup_generation, generation,
-      [] { return true; },
+      nvhttp::stream_lifecycle_mutex(),
+      manager.mutex,
+      manager.cleanup_generation,
+      generation,
+      [] {
+        return true;
+      },
       [&] {
         const auto claimed_generation = generation + 1;
         auto valid = [&] {
@@ -3191,35 +3548,47 @@ namespace platf::linux_private_display {
         };
         restore_context_t context {std::min(deadline, std::chrono::steady_clock::now() + restore_operation_timeout), valid};
         restore_context = &context;
-        auto context_guard = util::fail_guard([] { restore_context = nullptr; });
+        auto context_guard = util::fail_guard([] {
+          restore_context = nullptr;
+        });
         manager.reset_generation.store(0, std::memory_order_release);
         // Discover the entire driver pool, not only configured or reserved slots.
         // Never send disconnect commands for physical or other drivers' outputs.
         const auto outputs = discover_managed_outputs();
-        const auto terminated = cleanup_policy::terminate_outputs(outputs,
-          [&] {
-            context.deadline = std::min(deadline, std::chrono::steady_clock::now() + restore_operation_timeout);
-            const bool restored = revert_locked(manager);
-            context.deadline = deadline;
-            return restored;
-          },
-          [](const std::string &name) { return disconnect_managed_output(name); },
-          [&](const auto &names) {
-            const auto verify_deadline = std::min(deadline, std::chrono::steady_clock::now() + output_verification_timeout);
-            do {
-              if (!restore_allowed()) return false;
-              const bool disconnected = std::ranges::all_of(names, [](const auto &name) {
-                const auto path = connector_sysfs_path(name);
-                if (path.empty()) return false;
-                std::ifstream status {std::filesystem::path {path} / "status"};
-                std::string value;
-                return status >> value && value == "disconnected";
-              });
-              if (disconnected) return true;
-              std::this_thread::sleep_for(std::chrono::milliseconds {50});
-            } while (std::chrono::steady_clock::now() < verify_deadline);
-            return false;
-          }, [&] { return valid() && restore_allowed(); });
+        const auto terminated = cleanup_policy::terminate_outputs(outputs, [&] {
+          context.deadline = std::min(deadline, std::chrono::steady_clock::now() + restore_operation_timeout);
+          const bool restored = revert_locked(manager);
+          context.deadline = deadline;
+          return restored;
+        },
+                                                                  [](const std::string &name) {
+                                                                    return disconnect_managed_output(name);
+                                                                  },
+                                                                  [&](const auto &names) {
+                                                                    const auto verify_deadline = std::min(deadline, std::chrono::steady_clock::now() + output_verification_timeout);
+                                                                    do {
+                                                                      if (!restore_allowed()) {
+                                                                        return false;
+                                                                      }
+                                                                      const bool disconnected = std::ranges::all_of(names, [](const auto &name) {
+                                                                        const auto path = connector_sysfs_path(name);
+                                                                        if (path.empty()) {
+                                                                          return false;
+                                                                        }
+                                                                        std::ifstream status {std::filesystem::path {path} / "status"};
+                                                                        std::string value;
+                                                                        return status >> value && value == "disconnected";
+                                                                      });
+                                                                      if (disconnected) {
+                                                                        return true;
+                                                                      }
+                                                                      std::this_thread::sleep_for(std::chrono::milliseconds {50});
+                                                                    } while (std::chrono::steady_clock::now() < verify_deadline);
+                                                                    return false;
+                                                                  },
+                                                                  [&] {
+                                                                    return valid() && restore_allowed();
+                                                                  });
         result = {terminated.topology_restored, terminated.virtual_displays_removed};
         if (result.virtual_displays_removed) {
           result.physical_display_recovered = recover_emergency_physical_display();
@@ -3227,11 +3596,16 @@ namespace platf::linux_private_display {
           manager.newly_connected_reservations.clear();
         }
         return result.virtual_displays_removed;
-      }, {}, deadline, [](const std::uint64_t) {
+      },
+      {},
+      deadline,
+      [](const std::uint64_t) {
         // Drop logical owners only after verified removal and outside the display
         // lock. This avoids compositor callbacks recreating a terminated output.
         remote_display_topology::instance().shutdown(true);
-      }, cleanup_policy::admission_e::override_owners);
+      },
+      cleanup_policy::admission_e::override_owners
+    );
     result.virtual_displays_removed = outcome == cleanup_policy::result_e::restored;
     BOOST_LOG(info) << "Linux private display: terminal cleanup removed=" << result.virtual_displays_removed
                     << ", restored=" << result.topology_restored << '.';
@@ -3272,7 +3646,9 @@ namespace platf::linux_private_display {
   }
 
   bool kernel_pool_available() {
-    if (linux_display::hyprland_kms_session()) return false;
+    if (linux_display::hyprland_kms_session()) {
+      return false;
+    }
     return !discover_managed_outputs().empty();
   }
 

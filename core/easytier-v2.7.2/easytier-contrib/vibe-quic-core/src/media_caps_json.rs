@@ -9,8 +9,8 @@ use crate::media_caps::{
     CODEC_HEVC, CODEC_PYROWAVE, CODEC_VVC_H266, CapabilityExtension, DEFAULT_PING_PONG_LTR_SLOTS,
     DownlinkAudioCap, DynamicHdrCap, EXT_URI_CLIENT_GPU_UPSCALE_GSR, MAX_PROTOCOL_LTR_SLOTS,
     MediaCapabilityCatalog, PRIMARIES_BT709, PRIMARIES_BT2020, SliceLowLatencyCap,
-    TRANSFER_ARIB_HLG, TRANSFER_BT709_SDR, TRANSFER_LINEAR_FP16, TRANSFER_ST2084_PQ,
-    UplinkMicCap, VideoFormatProfile,
+    TRANSFER_ARIB_HLG, TRANSFER_BT709_SDR, TRANSFER_LINEAR_FP16, TRANSFER_ST2084_PQ, UplinkMicCap,
+    VideoFormatProfile,
 };
 
 #[derive(Deserialize)]
@@ -198,11 +198,17 @@ impl MediaCapabilityCatalog {
         let val: serde_json::Value = serde_json::from_str(trimmed)
             .map_err(|e| format!("invalid media catalog JSON: {}", e))?;
 
-        let requested = val.get("experimentRequests").map(|mask| {
-            mask.as_u64().and_then(|n| u8::try_from(n).ok())
-                .map(crate::performance_options::requests)
-                .ok_or_else(|| "experimentRequests must be an integer from 0 through 255".to_string())
-        }).transpose()?;
+        let requested = val
+            .get("experimentRequests")
+            .map(|mask| {
+                mask.as_u64()
+                    .and_then(|n| u8::try_from(n).ok())
+                    .map(crate::performance_options::requests)
+                    .ok_or_else(|| {
+                        "experimentRequests must be an integer from 0 through 255".to_string()
+                    })
+            })
+            .transpose()?;
         if val.get("video_profiles").is_some() {
             let mut catalog: Self = serde_json::from_value(val)
                 .map_err(|e| format!("native MediaCapabilityCatalog parse error: {}", e))?;
@@ -214,8 +220,16 @@ impl MediaCapabilityCatalog {
         let snap: AndroidCatalogSnapshotJson = serde_json::from_value(val)
             .map_err(|e| format!("Android camelCase VibeMediaCapCatalog parse error: {}", e))?;
 
-        let global_w = if snap.max_width > 0 { snap.max_width } else { 3840 };
-        let global_h = if snap.max_height > 0 { snap.max_height } else { 2160 };
+        let global_w = if snap.max_width > 0 {
+            snap.max_width
+        } else {
+            3840
+        };
+        let global_h = if snap.max_height > 0 {
+            snap.max_height
+        } else {
+            2160
+        };
         let global_fps_x100 = if snap.max_fps > 300 {
             snap.max_fps
         } else if snap.max_fps > 0 {
@@ -284,8 +298,15 @@ impl MediaCapabilityCatalog {
         let mut extensions = Vec::new();
         extensions.extend(requested);
         if snap.desktop_options != 0 {
-            let preferred = if named_codec == 0 { snap.preferred_desktop_codec } else { named_codec as u8 };
-            extensions.push(crate::performance_options::offer(snap.desktop_options, preferred));
+            let preferred = if named_codec == 0 {
+                snap.preferred_desktop_codec
+            } else {
+                named_codec as u8
+            };
+            extensions.push(crate::performance_options::offer(
+                snap.desktop_options,
+                preferred,
+            ));
         }
         if snap.supports_desktop_patches {
             extensions.push(crate::desktop_patch::capability());

@@ -2,7 +2,8 @@
 //! Low-Latency SPS VUI Calculator (`SpsVuiLowLatencyParams`), and Unified `CursorLruByteTracker` Re-export.
 
 pub use crate::channels::{
-    CursorShapeLruTracker as CursorLruByteTracker, MAX_CURSOR_LRU_BYTES as CURSOR_LRU_RAW_CAP_BYTES,
+    CursorShapeLruTracker as CursorLruByteTracker,
+    MAX_CURSOR_LRU_BYTES as CURSOR_LRU_RAW_CAP_BYTES,
     MAX_CURSOR_LRU_ENTRIES as CURSOR_LRU_MAX_SLOTS,
 };
 use crate::seq_arith::{seq_ge_u32, seq_gt_u32};
@@ -172,9 +173,9 @@ impl DesktopIdleGate {
             self.phase = DesktopIdlePhase::ActiveStream;
             self.pto_retry_count = 0;
             self.pto_deadline_us = 0;
-            let can_encode =
-                input.capture_health == DesktopCaptureHealth::ElevatedForegroundUipiBlocked
-                    && (input.dirty_rect_count > 0 || input.loss_repair_requested);
+            let can_encode = input.capture_health
+                == DesktopCaptureHealth::ElevatedForegroundUipiBlocked
+                && (input.dirty_rect_count > 0 || input.loss_repair_requested);
             let mut out = self.make_out(can_encode, was_sleep, false, None, false, 0);
             out.privilege_blocked_kind = input.capture_health as u8;
             return out;
@@ -296,7 +297,11 @@ impl RoiQpMapBuilder {
             .checked_mul(rows)
             .ok_or_else(|| "ROI grid overflow".to_string())?;
         if out_map.len() < total {
-            return Err(format!("ROI buffer too small: {} < {}", out_map.len(), total));
+            return Err(format!(
+                "ROI buffer too small: {} < {}",
+                out_map.len(),
+                total
+            ));
         }
         out_map[..total].fill(Self::QP_DELTA_STATIC_BG);
 

@@ -2,16 +2,15 @@
 
 #include <chrono>
 #include <cstdint>
+#include <display_device/json.h>
+#include <display_device/types.h>
+#include <display_device/windows/types.h>
 #include <optional>
 #include <set>
 #include <string>
 #include <utility>
 #include <variant>
 #include <vector>
-
-#include <display_device/json.h>
-#include <display_device/types.h>
-#include <display_device/windows/types.h>
 
 namespace display_helper::v2 {
   enum class ApplyAction {

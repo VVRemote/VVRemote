@@ -7,7 +7,7 @@
 #include <thread>
 
 namespace display_helper::v2 {
-  class WinPlatformWorkarounds final : public IPlatformWorkarounds {
+  class WinPlatformWorkarounds final: public IPlatformWorkarounds {
   public:
     WinPlatformWorkarounds();
     ~WinPlatformWorkarounds() override;

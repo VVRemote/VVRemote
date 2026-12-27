@@ -3,10 +3,11 @@
  * @brief Implementation of `StageFfmpegVideoDecoder` and `StageFfmpegAudioDecoder`.
  */
 #include "stage_ffmpeg_decoder.h"
-#include "stage_videotoolbox.h"
+
 #include "d3d11_video.h"
 #include "fixed_center.h"
 #include "performance_features.h"
+#include "stage_videotoolbox.h"
 
 #include <algorithm>
 #include <array>
@@ -69,7 +70,13 @@ namespace vibe::stage {
     DecodedVideoSurface surface {};
     bool fresh_frame = false;
     uint32_t last_dur_us = 0;
-    struct InputTime { uint64_t start_us = 0, client = 0; uint32_t id = 0; uint8_t track = 0; };
+
+    struct InputTime {
+      uint64_t start_us = 0, client = 0;
+      uint32_t id = 0;
+      uint8_t track = 0;
+    };
+
     std::array<InputTime, 64> inputs {};
     uint64_t decoded_count = 0;
     std::string label = "standby";
@@ -83,14 +90,14 @@ namespace vibe::stage {
     AVPacket *pkt = nullptr;
     SwsContext *sws_ctx = nullptr;
     bool using_hw = false;
-#if defined(_WIN32)
+  #if defined(_WIN32)
     Microsoft::WRL::ComPtr<ID3D11Device> render_device;
-#elif defined(__APPLE__)
+  #elif defined(__APPLE__)
     bool metal_output = false;
-#endif
-#if defined(_WIN32) || defined(__APPLE__)
+  #endif
+  #if defined(_WIN32) || defined(__APPLE__)
     AVFrame *retained = nullptr;
-#endif
+  #endif
 
     void close() noexcept {
       inputs = {};
@@ -100,19 +107,29 @@ namespace vibe::stage {
       }
       fresh_frame = false;
       surface.format = DecodedSurfaceFormat::None;
-#if defined(_WIN32)
+  #if defined(_WIN32)
       surface.texture = nullptr;
-#elif defined(__APPLE__)
+  #elif defined(__APPLE__)
       surface.pixel_buffer = nullptr;
-#endif
-#if defined(_WIN32) || defined(__APPLE__)
+  #endif
+  #if defined(_WIN32) || defined(__APPLE__)
       av_frame_free(&retained);
-#endif
-      if (pkt != nullptr) av_packet_free(&pkt);
-      if (sw_frame != nullptr) av_frame_free(&sw_frame);
-      if (dec_frame != nullptr) av_frame_free(&dec_frame);
-      if (codec_ctx != nullptr) avcodec_free_context(&codec_ctx);
-      if (hw_device_ctx != nullptr) av_buffer_unref(&hw_device_ctx);
+  #endif
+      if (pkt != nullptr) {
+        av_packet_free(&pkt);
+      }
+      if (sw_frame != nullptr) {
+        av_frame_free(&sw_frame);
+      }
+      if (dec_frame != nullptr) {
+        av_frame_free(&dec_frame);
+      }
+      if (codec_ctx != nullptr) {
+        avcodec_free_context(&codec_ctx);
+      }
+      if (hw_device_ctx != nullptr) {
+        av_buffer_unref(&hw_device_ctx);
+      }
       active_codec_id = AV_CODEC_ID_NONE;
       using_hw = false;
     }
@@ -123,13 +140,15 @@ namespace vibe::stage {
 
     bool open_decoder(AVCodecID codec_id, bool allow_hw) {
       close();
-      const AVCodec *codec = codec_id == AV_CODEC_ID_AV1
-        ? avcodec_find_decoder_by_name(allow_hw ? "av1" : "libdav1d")
-        : avcodec_find_decoder(codec_id);
-      if (!codec) codec = avcodec_find_decoder(codec_id);
-#if defined(__APPLE__)
-      if (allow_hw && !videotoolbox_supported(codec)) return open_decoder(codec_id, false);
-#endif
+      const AVCodec *codec = codec_id == AV_CODEC_ID_AV1 ? avcodec_find_decoder_by_name(allow_hw ? "av1" : "libdav1d") : avcodec_find_decoder(codec_id);
+      if (!codec) {
+        codec = avcodec_find_decoder(codec_id);
+      }
+  #if defined(__APPLE__)
+      if (allow_hw && !videotoolbox_supported(codec)) {
+        return open_decoder(codec_id, false);
+      }
+  #endif
       if (codec == nullptr) {
         return false;
       }
@@ -142,25 +161,29 @@ namespace vibe::stage {
 
       std::string hw_tag = "sw";
       if (allow_hw) {
-#if defined(_WIN32)
+  #if defined(_WIN32)
         static constexpr std::array<AVHWDeviceType, 2> kHwTypes {
-          AV_HWDEVICE_TYPE_D3D11VA, AV_HWDEVICE_TYPE_DXVA2
+          AV_HWDEVICE_TYPE_D3D11VA,
+          AV_HWDEVICE_TYPE_DXVA2
         };
-#elif defined(__APPLE__)
+  #elif defined(__APPLE__)
         static constexpr std::array<AVHWDeviceType, 1> kHwTypes {AV_HWDEVICE_TYPE_VIDEOTOOLBOX};
-#else
+  #else
         static constexpr std::array<AVHWDeviceType, 2> kHwTypes {
-          AV_HWDEVICE_TYPE_VAAPI, AV_HWDEVICE_TYPE_DRM
+          AV_HWDEVICE_TYPE_VAAPI,
+          AV_HWDEVICE_TYPE_DRM
         };
-#endif
+  #endif
         for (AVHWDeviceType hwt : kHwTypes) {
           AVBufferRef *hw_ref = nullptr;
-#if defined(_WIN32)
+  #if defined(_WIN32)
           if (hwt == AV_HWDEVICE_TYPE_D3D11VA && render_device) {
             hw_ref = video::share_device(render_device.Get());
           }
-#endif
-          if (!hw_ref && av_hwdevice_ctx_create(&hw_ref, hwt, nullptr, nullptr, 0) < 0) continue;
+  #endif
+          if (!hw_ref && av_hwdevice_ctx_create(&hw_ref, hwt, nullptr, nullptr, 0) < 0) {
+            continue;
+          }
           if (hw_ref) {
             ctx->hw_device_ctx = av_buffer_ref(hw_ref);
             hw_device_ctx = hw_ref;
@@ -176,13 +199,13 @@ namespace vibe::stage {
         ctx->thread_count = 4;
         ctx->thread_type = FF_THREAD_SLICE;
       }
-#if defined(__APPLE__)
+  #if defined(__APPLE__)
       else {
         // No frame-thread queue in front of VideoToolbox. FFmpeg's default
         // format selector uses the hw_device_ctx and retries in software.
         ctx->thread_count = 1;
       }
-#endif
+  #endif
 
       if (avcodec_open2(ctx, codec, nullptr) < 0) {
         avcodec_free_context(&ctx);
@@ -215,14 +238,18 @@ namespace vibe::stage {
                       (dec_frame->colorspace == AVCOL_SPC_UNSPECIFIED && dec_frame->height >= 720);
       surface.full_range = dec_frame->color_range == AVCOL_RANGE_JPEG ||
                            dec_frame->format == AV_PIX_FMT_YUVJ420P;
-#if defined(_WIN32)
+  #if defined(_WIN32)
       if (render_device && dec_frame->format == AV_PIX_FMT_D3D11 && dec_frame->data[0]) {
         auto *texture = reinterpret_cast<ID3D11Texture2D *>(dec_frame->data[0]);
         Microsoft::WRL::ComPtr<ID3D11Device> device;
         texture->GetDevice(&device);
         if (device.Get() == render_device.Get()) {
-          if (!retained) retained = av_frame_alloc();
-          if (!retained) return false;
+          if (!retained) {
+            retained = av_frame_alloc();
+          }
+          if (!retained) {
+            return false;
+          }
           av_frame_unref(retained);
           av_frame_move_ref(retained, dec_frame);
           surface.format = DecodedSurfaceFormat::D3d11;
@@ -233,18 +260,22 @@ namespace vibe::stage {
           return true;
         }
       }
-#elif defined(__APPLE__)
+  #elif defined(__APPLE__)
       if (metal_output && dec_frame->format == AV_PIX_FMT_VIDEOTOOLBOX && dec_frame->data[3]) {
-        if (!retained) retained = av_frame_alloc();
-        if (!retained) return false;
+        if (!retained) {
+          retained = av_frame_alloc();
+        }
+        if (!retained) {
+          return false;
+        }
         av_frame_unref(retained);
         av_frame_move_ref(retained, dec_frame);
         // Only the Metal path consumes PQ surfaces. Keep swscale's
         // existing conversion for software and non-Apple P010 frames.
         surface.hdr_pq = retained->color_trc == AVCOL_TRC_SMPTE2084;
         surface.bt2020 = retained->colorspace == AVCOL_SPC_BT2020_NCL ||
-          (retained->colorspace == AVCOL_SPC_UNSPECIFIED &&
-            (retained->color_primaries == AVCOL_PRI_BT2020 || surface.hdr_pq));
+                         (retained->colorspace == AVCOL_SPC_UNSPECIFIED &&
+                          (retained->color_primaries == AVCOL_PRI_BT2020 || surface.hdr_pq));
         surface.format = DecodedSurfaceFormat::VideoToolbox;
         surface.pixel_buffer = retained->data[3];
         surface.width = static_cast<uint32_t>(retained->width);
@@ -255,10 +286,12 @@ namespace vibe::stage {
         using_hw = false;
         label = std::string(codec_ctx->codec->name) + " (sw)";
       }
-#endif
+  #endif
       if (dec_frame->hw_frames_ctx) {
         av_frame_unref(sw_frame);
-        if (av_hwframe_transfer_data(sw_frame, dec_frame, 0) < 0) return false;
+        if (av_hwframe_transfer_data(sw_frame, dec_frame, 0) < 0) {
+          return false;
+        }
         return copy_avframe_to_surface(sw_frame);
       }
       return copy_avframe_to_surface(dec_frame);
@@ -360,7 +393,10 @@ namespace vibe::stage {
       surface.v_plane.resize(static_cast<std::size_t>(chroma_w) * chroma_h);
 
       uint8_t *dst_planes[4] = {
-        surface.y_plane.data(), surface.u_plane.data(), surface.v_plane.data(), nullptr
+        surface.y_plane.data(),
+        surface.u_plane.data(),
+        surface.v_plane.data(),
+        nullptr
       };
       int dst_strides[4] = {
         static_cast<int>(surface.y_stride),
@@ -373,7 +409,9 @@ namespace vibe::stage {
 #endif
   };
 
-  StageFfmpegVideoDecoder::StageFfmpegVideoDecoder() : impl_(std::make_unique<Impl>()) {}
+  StageFfmpegVideoDecoder::StageFfmpegVideoDecoder():
+      impl_(std::make_unique<Impl>()) {}
+
   StageFfmpegVideoDecoder::~StageFfmpegVideoDecoder() = default;
 
   void StageFfmpegVideoDecoder::restart_stream() {
@@ -389,51 +427,55 @@ namespace vibe::stage {
 
 #if defined(_WIN32)
   void StageFfmpegVideoDecoder::set_render_device(ID3D11Device *device) {
-#if defined(VIBE_HAS_FFMPEG)
+  #if defined(VIBE_HAS_FFMPEG)
     impl_->render_device = device;
-#else
-    (void)device;
-#endif
+  #else
+    (void) device;
+  #endif
   }
 #elif defined(__APPLE__)
   void StageFfmpegVideoDecoder::set_metal_output(bool enabled) noexcept {
-#if defined(VIBE_HAS_FFMPEG)
+  #if defined(VIBE_HAS_FFMPEG)
     impl_->metal_output = enabled;
-#else
-    (void)enabled;
-#endif
+  #else
+    (void) enabled;
+  #endif
   }
 #endif
 
 #if defined(_WIN32) || defined(__APPLE__)
   bool StageFfmpegVideoDecoder::fallback_to_cpu_surfaces() {
-#if defined(VIBE_HAS_FFMPEG)
-#if defined(_WIN32)
+  #if defined(VIBE_HAS_FFMPEG)
+    #if defined(_WIN32)
     impl_->render_device.Reset();
-    if (impl_->surface.format != DecodedSurfaceFormat::D3d11) return true;
-#else
+    if (impl_->surface.format != DecodedSurfaceFormat::D3d11) {
+      return true;
+    }
+    #else
     impl_->metal_output = false;
-    if (impl_->surface.format != DecodedSurfaceFormat::VideoToolbox) return true;
-#endif
+    if (impl_->surface.format != DecodedSurfaceFormat::VideoToolbox) {
+      return true;
+    }
+    #endif
     av_frame_unref(impl_->sw_frame);
-    const auto w=impl_->surface.width, h=impl_->surface.height;
+    const auto w = impl_->surface.width, h = impl_->surface.height;
     const bool copied = impl_->retained &&
-      av_hwframe_transfer_data(impl_->sw_frame, impl_->retained, 0) >= 0 &&
-      impl_->copy_avframe_to_surface(impl_->sw_frame);
+                        av_hwframe_transfer_data(impl_->sw_frame, impl_->retained, 0) >= 0 &&
+                        impl_->copy_avframe_to_surface(impl_->sw_frame);
     av_frame_free(&impl_->retained);
-#if defined(_WIN32)
+    #if defined(_WIN32)
     impl_->surface.texture = nullptr;
-#else
+    #else
     impl_->surface.pixel_buffer = nullptr;
-#endif
-    if (copied && w<=impl_->surface.width && h<=impl_->surface.height) {
-      impl_->surface.width=w;
-      impl_->surface.height=h;
+    #endif
+    if (copied && w <= impl_->surface.width && h <= impl_->surface.height) {
+      impl_->surface.width = w;
+      impl_->surface.height = h;
     }
     return copied;
-#else
+  #else
     return false;
-#endif
+  #endif
   }
 #endif
 
@@ -466,7 +508,8 @@ namespace vibe::stage {
     const uint64_t t0 = now_steady_us();
     const auto agreed = (slice.performance_plan >> 8) & 255U;
     const AVCodecID target_codec = agreed == 3 ? AV_CODEC_ID_AV1 : agreed == 2 ? AV_CODEC_ID_HEVC :
-      agreed == 1 ? AV_CODEC_ID_H264 : sniff_annex_b_codec(slice.data, slice.len, impl_->active_codec_id);
+                                                                 agreed == 1   ? AV_CODEC_ID_H264 :
+                                                                                 sniff_annex_b_codec(slice.data, slice.len, impl_->active_codec_id);
     if (impl_->codec_ctx == nullptr || impl_->active_codec_id != target_codec) {
       if (!impl_->open_decoder(target_codec, true)) {
         return VIBE_ERR_EINVAL;
@@ -477,12 +520,16 @@ namespace vibe::stage {
       av_packet_unref(impl_->pkt);
       if (slice.buffer) {
         impl_->pkt->buf = av_buffer_ref(slice.buffer);
-        if (!impl_->pkt->buf) return AVERROR(ENOMEM);
+        if (!impl_->pkt->buf) {
+          return AVERROR(ENOMEM);
+        }
       }
       impl_->pkt->data = const_cast<uint8_t *>(slice.data);
       impl_->pkt->size = static_cast<int>(slice.len);
       impl_->pkt->pts = slice.frame_id;
-      if ((slice.frame_flags & VSP_VIDEO_FLAG_KEYFRAME) != 0U) impl_->pkt->flags |= AV_PKT_FLAG_KEY;
+      if ((slice.frame_flags & VSP_VIDEO_FLAG_KEYFRAME) != 0U) {
+        impl_->pkt->flags |= AV_PKT_FLAG_KEY;
+      }
       const int rc = avcodec_send_packet(impl_->codec_ctx, impl_->pkt);
       av_packet_unref(impl_->pkt);
       return rc;
@@ -490,8 +537,12 @@ namespace vibe::stage {
 
     int send_rc = submit();
     if (send_rc < 0 && impl_->using_hw && send_rc != AVERROR(EAGAIN) &&
-        impl_->open_decoder(target_codec, false)) send_rc = submit();
-    if (send_rc < 0) return -1;
+        impl_->open_decoder(target_codec, false)) {
+      send_rc = submit();
+    }
+    if (send_rc < 0) {
+      return -1;
+    }
 
     impl_->inputs[slice.frame_id % impl_->inputs.size()] = {t0, slice.client_handle, slice.frame_id, slice.track_id};
     bool matching_output = false;
@@ -510,10 +561,10 @@ namespace vibe::stage {
         // Keep hardware alignment separate from the logical input plane.
         const auto logical_w = uint32_t(slice.performance_plan >> 16) & 65535U;
         const auto logical_h = uint32_t(slice.performance_plan >> 32) & 65535U;
-        const auto w = center ? video::FixedAxis{logical_w}.coded() : logical_w;
-        const auto h = center ? video::FixedAxis{logical_h}.coded() : logical_h;
+        const auto w = center ? video::FixedAxis {logical_w}.coded() : logical_w;
+        const auto h = center ? video::FixedAxis {logical_h}.coded() : logical_h;
         if (w && h && w <= surface.width && h <= surface.height &&
-            surface.width-w < 64 && surface.height-h < 16) {
+            surface.width - w < 64 && surface.height - h < 16) {
           surface.width = w;
           surface.height = h;
           if (center) {
@@ -534,13 +585,23 @@ namespace vibe::stage {
         if (intact) {
           impl_->surface.track_id = stamp.track;
           impl_->surface.decode_us = static_cast<uint32_t>(std::clamp<uint64_t>(
-              now_steady_us() - stamp.start_us, 1, UINT32_MAX));
-#if defined(VIBE_WITH_VSP_QUIC_FFI)
+            now_steady_us() - stamp.start_us,
+            1,
+            UINT32_MAX
+          ));
+  #if defined(VIBE_WITH_VSP_QUIC_FFI)
           // Report every decoded reference, even if a newer output from
           // this receive loop replaces it before the next presentation.
-          if (stamp.client) impl_->surface.queue_us = vibe_client_video_stage(
-              stamp.client, stamp.track, stamp.id, 1, impl_->surface.decode_us);
-#endif
+          if (stamp.client) {
+            impl_->surface.queue_us = vibe_client_video_stage(
+              stamp.client,
+              stamp.track,
+              stamp.id,
+              1,
+              impl_->surface.decode_us
+            );
+          }
+  #endif
         }
         stamp = {};
       }
@@ -563,17 +624,29 @@ namespace vibe::stage {
     AVPacket *pkt = nullptr;
 
     ~Impl() {
-      if (pkt != nullptr) av_packet_free(&pkt);
-      if (frm != nullptr) av_frame_free(&frm);
-      if (ctx != nullptr) avcodec_free_context(&ctx);
+      if (pkt != nullptr) {
+        av_packet_free(&pkt);
+      }
+      if (frm != nullptr) {
+        av_frame_free(&frm);
+      }
+      if (ctx != nullptr) {
+        avcodec_free_context(&ctx);
+      }
     }
 
     bool ensure_open() {
-      if (ctx != nullptr) return true;
+      if (ctx != nullptr) {
+        return true;
+      }
       const AVCodec *codec = avcodec_find_decoder(AV_CODEC_ID_OPUS);
-      if (codec == nullptr) return false;
+      if (codec == nullptr) {
+        return false;
+      }
       ctx = avcodec_alloc_context3(codec);
-      if (ctx == nullptr) return false;
+      if (ctx == nullptr) {
+        return false;
+      }
       ctx->sample_rate = 48000;
       av_channel_layout_default(&ctx->ch_layout, 2);
       if (avcodec_open2(ctx, codec, nullptr) < 0) {
@@ -587,7 +660,9 @@ namespace vibe::stage {
 #endif
   };
 
-  StageFfmpegAudioDecoder::StageFfmpegAudioDecoder() : impl_(std::make_unique<Impl>()) {}
+  StageFfmpegAudioDecoder::StageFfmpegAudioDecoder():
+      impl_(std::make_unique<Impl>()) {}
+
   StageFfmpegAudioDecoder::~StageFfmpegAudioDecoder() = default;
 
   void StageFfmpegAudioDecoder::reset() noexcept {
@@ -604,9 +679,13 @@ namespace vibe::stage {
     std::vector<float> &out_stereo_f32
   ) {
     out_stereo_f32.clear();
-    if (opus_data == nullptr || opus_len == 0U) return false;
+    if (opus_data == nullptr || opus_len == 0U) {
+      return false;
+    }
 #if defined(VIBE_HAS_FFMPEG)
-    if (!impl_->ensure_open()) return false;
+    if (!impl_->ensure_open()) {
+      return false;
+    }
     av_packet_unref(impl_->pkt);
     impl_->pkt->data = const_cast<uint8_t *>(opus_data);
     impl_->pkt->size = static_cast<int>(opus_len);
@@ -621,9 +700,7 @@ namespace vibe::stage {
 
       if (impl_->frm->format == AV_SAMPLE_FMT_FLTP) {
         const auto *l = reinterpret_cast<const float *>(impl_->frm->data[0]);
-        const auto *r = (ch >= 2 && impl_->frm->data[1] != nullptr)
-          ? reinterpret_cast<const float *>(impl_->frm->data[1])
-          : l;
+        const auto *r = (ch >= 2 && impl_->frm->data[1] != nullptr) ? reinterpret_cast<const float *>(impl_->frm->data[1]) : l;
         for (int i = 0; i < samples; ++i) {
           out_stereo_f32[base + static_cast<std::size_t>(i) * 2U + 0U] = l[i];
           out_stereo_f32[base + static_cast<std::size_t>(i) * 2U + 1U] = r[i];
@@ -638,9 +715,7 @@ namespace vibe::stage {
       } else if (impl_->frm->format == AV_SAMPLE_FMT_S16 || impl_->frm->format == AV_SAMPLE_FMT_S16P) {
         const bool planar = (impl_->frm->format == AV_SAMPLE_FMT_S16P);
         const auto *s0 = reinterpret_cast<const int16_t *>(impl_->frm->data[0]);
-        const auto *s1 = (planar && ch >= 2 && impl_->frm->data[1] != nullptr)
-          ? reinterpret_cast<const int16_t *>(impl_->frm->data[1])
-          : s0;
+        const auto *s1 = (planar && ch >= 2 && impl_->frm->data[1] != nullptr) ? reinterpret_cast<const int16_t *>(impl_->frm->data[1]) : s0;
         for (int i = 0; i < samples; ++i) {
           const int16_t lv = planar ? s0[i] : s0[i * ch];
           const int16_t rv = planar ? s1[i] : s0[i * ch + (ch >= 2 ? 1 : 0)];

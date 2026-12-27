@@ -18,15 +18,23 @@ namespace vibe::video {
     Clock::time_point previous_ {};
 #if defined(_WIN32)
     HANDLE timer_ = CreateWaitableTimerExW(
-      nullptr, nullptr, CREATE_WAITABLE_TIMER_HIGH_RESOLUTION, TIMER_MODIFY_STATE | SYNCHRONIZE);
+      nullptr,
+      nullptr,
+      CREATE_WAITABLE_TIMER_HIGH_RESOLUTION,
+      TIMER_MODIFY_STATE | SYNCHRONIZE
+    );
 #endif
+
   public:
     FramePacer() = default;
     FramePacer(const FramePacer &) = delete;
     FramePacer &operator=(const FramePacer &) = delete;
+
     ~FramePacer() {
 #if defined(_WIN32)
-      if (timer_) CloseHandle(timer_);
+      if (timer_) {
+        CloseHandle(timer_);
+      }
 #endif
     }
 
@@ -55,26 +63,40 @@ namespace vibe::video {
   private:
     bool wait_until(Clock::time_point target, void *signal, void *interaction = nullptr) noexcept {
       const auto now = Clock::now();
-      if (now >= target) return false;
+      if (now >= target) {
+        return false;
+      }
 #if defined(_WIN32)
       LARGE_INTEGER delay {};
       delay.QuadPart = -std::chrono::ceil<std::chrono::duration<int64_t, std::ratio<1, 10'000'000>>>(
-        target - now).count();
+                          target - now
+      )
+                          .count();
       if (timer_ && SetWaitableTimer(timer_, &delay, 0, nullptr, nullptr, FALSE)) {
-          HANDLE handles[] {timer_, nullptr, nullptr};
-          DWORD count = 1;
-          if (signal) handles[count++] = signal;
-          if (interaction) handles[count++] = interaction;
-          const auto rc = WaitForMultipleObjects(count, handles, FALSE, 250);
-          if (rc > WAIT_OBJECT_0 && rc < WAIT_OBJECT_0 + count) return true;
-        if (rc == WAIT_OBJECT_0) return false;
+        HANDLE handles[] {timer_, nullptr, nullptr};
+        DWORD count = 1;
+        if (signal) {
+          handles[count++] = signal;
+        }
+        if (interaction) {
+          handles[count++] = interaction;
+        }
+        const auto rc = WaitForMultipleObjects(count, handles, FALSE, 250);
+        if (rc > WAIT_OBJECT_0 && rc < WAIT_OBJECT_0 + count) {
+          return true;
+        }
+        if (rc == WAIT_OBJECT_0) {
+          return false;
+        }
       }
 #elif defined(__APPLE__)
-      (void)interaction;
-      if (signal) return static_cast<AppleFrameWake *>(signal)->wait_until(target);
+      (void) interaction;
+      if (signal) {
+        return static_cast<AppleFrameWake *>(signal)->wait_until(target);
+      }
 #else
-      (void)signal;
-      (void)interaction;
+      (void) signal;
+      (void) interaction;
 #endif
       std::this_thread::sleep_until(target);
       return false;

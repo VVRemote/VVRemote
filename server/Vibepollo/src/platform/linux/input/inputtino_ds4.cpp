@@ -16,8 +16,8 @@
 #include <fcntl.h>
 #include <filesystem>
 #include <fstream>
-#include <iomanip>
 #include <inputtino/ds4_usb.hpp>
+#include <iomanip>
 #include <linux/input.h>
 #include <linux/uhid.h>
 #include <mutex>
@@ -360,8 +360,11 @@ namespace platf::gamepad {
       std::reverse_copy(state->mac.begin(), state->mac.end(), state->features.address.begin());
       if (request.u.get_report.rtype == UHID_FEATURE_REPORT) {
         reply.u.get_report_reply.size = inputtino::ds4_usb::get_feature(
-          request.u.get_report.rnum, reply.u.get_report_reply.data,
-          sizeof(reply.u.get_report_reply.data), state->features);
+          request.u.get_report.rnum,
+          reply.u.get_report_reply.data,
+          sizeof(reply.u.get_report_reply.data),
+          state->features
+        );
       }
       if (!reply.u.get_report_reply.size) {
         reply.u.get_report_reply.err = EINVAL;
@@ -384,8 +387,7 @@ namespace platf::gamepad {
             reply.type = UHID_SET_REPORT_REPLY;
             reply.u.set_report_reply.id = event.u.set_report.id;
             if (event.u.set_report.rtype == UHID_FEATURE_REPORT) {
-              if (!inputtino::ds4_usb::set_feature(event.u.set_report.rnum, event.u.set_report.data,
-                                                event.u.set_report.size, state->features)) {
+              if (!inputtino::ds4_usb::set_feature(event.u.set_report.rnum, event.u.set_report.data, event.u.set_report.size, state->features)) {
                 reply.u.set_report_reply.err = EINVAL;
               }
             } else if (event.u.set_report.rtype == UHID_OUTPUT_REPORT &&

@@ -62,7 +62,10 @@ impl EnrollmentUri {
     pub fn parse(uri_str: &str) -> Result<Self, String> {
         let u = Url::parse(uri_str.trim()).map_err(|e| format!("invalid enrollment URI: {}", e))?;
         if u.scheme() != "vsp" {
-            return Err(format!("unsupported URI scheme '{}', expected 'vsp'", u.scheme()));
+            return Err(format!(
+                "unsupported URI scheme '{}', expected 'vsp'",
+                u.scheme()
+            ));
         }
         let mut host_addr = String::new();
         let mut fp_hex = String::new();
@@ -142,7 +145,9 @@ pub fn check_pairing_source_policy(
     if is_lan_or_overlay_source(peer_addr) {
         Ok(())
     } else {
-        Err("Short PIN pairing rejected from public WAN IP; use high-entropy vsp:// enrollment URI or EasyTier/LAN")
+        Err(
+            "Short PIN pairing rejected from public WAN IP; use high-entropy vsp:// enrollment URI or EasyTier/LAN",
+        )
     }
 }
 
@@ -169,7 +174,8 @@ impl CpacePakeState {
             scalar = Scalar::ONE;
         }
 
-        let generator = derive_cpace_generator(secret_pin_or_token, ekm, client_nonce, server_nonce);
+        let generator =
+            derive_cpace_generator(secret_pin_or_token, ekm, client_nonce, server_nonce);
         let pub_point = scalar * generator;
         Ok(Self {
             scalar,
@@ -207,8 +213,8 @@ impl CpacePakeState {
 
         let mut isk_hasher = Sha512::new();
         isk_hasher.update(b"VSP1-CPACE-SHARED-ISK-v1:");
-        isk_hasher.update(&self.ekm);
-        isk_hasher.update(&shared_bytes);
+        isk_hasher.update(self.ekm);
+        isk_hasher.update(shared_bytes);
         isk_hasher.update(client_pub);
         isk_hasher.update(server_pub);
         let isk = isk_hasher.finalize();
@@ -241,7 +247,7 @@ fn derive_cpace_generator(
     let mut h = Sha512::new();
     h.update(b"VSP1-CPACE-RISTRETTO255-GEN-v1:");
     h.update(ekm);
-    h.update(&(secret.trim().len() as u32).to_le_bytes());
+    h.update((secret.trim().len() as u32).to_le_bytes());
     h.update(secret.trim().as_bytes());
     h.update(client_nonce);
     h.update(server_nonce);

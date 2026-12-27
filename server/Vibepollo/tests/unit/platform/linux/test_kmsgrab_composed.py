@@ -4,6 +4,7 @@ The extracted production boundaries run in sequence. Only the DRM APIs,
 connector/encoder topology and frame-consumption edge are inert; this is not a
 native KMS pipeline, physical ioctl failure or read-to-frame atomicity test.
 """
+
 from pathlib import Path
 import subprocess
 import sys
@@ -32,7 +33,7 @@ refresh_start = source.index("      inline capture_e refresh(")
 refresh_end = source.index("        if (pending_exported_frame) {", refresh_start)
 refresh_prefix = source[refresh_start:refresh_end]
 
-program = r'''
+program = r"""
 #include "src/platform/linux/kmsgrab_hdr.h"
 #include <algorithm>
 #include <cassert>
@@ -131,7 +132,7 @@ struct card_t {
   struct encoder_t { unsigned crtc_id=7; };
   std::optional<connector_t> connector(unsigned id) { assert(id==1); return connector_t{}; }
   std::optional<encoder_t> encoder(unsigned id) { assert(id==4); return encoder_t{}; }
-'''
+"""
 for marker in (
     "      std::vector<std::pair<prop_t, std::uint64_t>> props(",
     "      std::vector<std::pair<prop_t, std::uint64_t>> connector_props(",
@@ -140,7 +141,7 @@ for marker in (
     program += function(marker) + "\n"
 program += "};\n}\n}\n"
 program += (root / "src/platform/linux/session_backend.h").read_text().replace("#pragma once", "")
-program += r'''
+program += r"""
 namespace platf::kms {
 struct display_vram_t : display_t {
   card_t card;
@@ -152,10 +153,12 @@ struct display_vram_t : display_t {
   int init(const std::string& name, const video::config_t&) {
     assert(name=="DP-1");
     if (fake::direct_fails) return -1;
-'''
+"""
 program += init_lookup + "\n    return 0;\n  }\n"
 program += function("      bool sdr_capture_allowed(") + "\n" + function("      bool is_hdr() {") + "\n"
-program += refresh_prefix + r'''
+program += (
+    refresh_prefix
+    + r"""
     (void)sd;
     (void)frame_timestamp;
     ++fake::frame_boundaries;
@@ -175,9 +178,10 @@ struct display_ram_t : display_vram_t {
 }
 namespace platf {
 static std::vector<std::string> kms_display_names_unlocked(mem_type_e) { return {"DP-1"}; }
-'''
+"""
+)
 program += function("  std::shared_ptr<display_t> kms_display(")
-program += r'''
+program += r"""
 }
 extern "C" drmModePropertyBlobPtr drmModeGetPropertyBlob(int fd,uint32_t id) {
   auto value=platf::kms::drmModeGetPropertyBlob(fd,id);
@@ -290,7 +294,7 @@ int main(int argc, char **argv) {
   }
   std::cout << "PASS: production property boundary " << boundary << "\n";
 }
-'''
+"""
 
 with tempfile.TemporaryDirectory(prefix="hyprland-property-") as directory:
     cpp = Path(directory) / "boundary.cpp"
@@ -298,12 +302,28 @@ with tempfile.TemporaryDirectory(prefix="hyprland-property-") as directory:
     cpp.write_text(program)
     flags = subprocess.check_output(["pkg-config", "--cflags", "libdrm"], text=True).split()
     subprocess.run(
-        [compiler, "-std=c++23", "-Wall", "-Wextra", "-Werror", "-Wno-sign-compare",
-         "-fsanitize=undefined", "-fno-sanitize-recover=undefined", *flags,
-         "-I",str(root),str(cpp), "-o", str(binary)], check=True
+        [
+            compiler,
+            "-std=c++23",
+            "-Wall",
+            "-Wextra",
+            "-Werror",
+            "-Wno-sign-compare",
+            "-fsanitize=undefined",
+            "-fno-sanitize-recover=undefined",
+            *flags,
+            "-I",
+            str(root),
+            str(cpp),
+            "-o",
+            str(binary),
+        ],
+        check=True,
     )
-    boundaries = (sys.argv[3],) if len(sys.argv) > 3 else (
-        "init", "refresh", "second-list", "second-missing", "second-state", "healthy", "kwin"
+    boundaries = (
+        (sys.argv[3],)
+        if len(sys.argv) > 3
+        else ("init", "refresh", "second-list", "second-missing", "second-state", "healthy", "kwin")
     )
     for boundary in boundaries:
         subprocess.run([str(binary), boundary], check=True)

@@ -4,8 +4,8 @@
  *        Direct Vulkan import, GPU snapshot, then a synchronized linear CPU upload.
  */
 #include <array>
-#include <cstring>
 #include <cstdint>
+#include <cstring>
 #include <drm_fourcc.h>
 #include <limits>
 #include <optional>
@@ -520,13 +520,9 @@ namespace vk {
         // Little-endian RA24/BA24 put alpha first in memory. Sample them
         // as RGBA bytes and restore the actual RGB channels in the image view.
         case DRM_FORMAT_RGBA8888:
-          return {VK_FORMAT_R8G8B8A8_UNORM, {
-            VK_COMPONENT_SWIZZLE_A, VK_COMPONENT_SWIZZLE_B,
-            VK_COMPONENT_SWIZZLE_G, VK_COMPONENT_SWIZZLE_R}};
+          return {VK_FORMAT_R8G8B8A8_UNORM, {VK_COMPONENT_SWIZZLE_A, VK_COMPONENT_SWIZZLE_B, VK_COMPONENT_SWIZZLE_G, VK_COMPONENT_SWIZZLE_R}};
         case DRM_FORMAT_BGRA8888:
-          return {VK_FORMAT_R8G8B8A8_UNORM, {
-            VK_COMPONENT_SWIZZLE_G, VK_COMPONENT_SWIZZLE_B,
-            VK_COMPONENT_SWIZZLE_A, VK_COMPONENT_SWIZZLE_R}};
+          return {VK_FORMAT_R8G8B8A8_UNORM, {VK_COMPONENT_SWIZZLE_G, VK_COMPONENT_SWIZZLE_B, VK_COMPONENT_SWIZZLE_A, VK_COMPONENT_SWIZZLE_R}};
         case DRM_FORMAT_XRGB2101010:
         case DRM_FORMAT_ARGB2101010:
           return {VK_FORMAT_A2R10G10B10_UNORM_PACK32, identity};
@@ -628,10 +624,15 @@ namespace vk {
       if (!egl::wait_for_source(surface)) {
         return false;
       }
-      auto import = [&](const auto &candidate) { return import_dmabuf(candidate, output); };
-      return egl::import_source_with_fallbacks(surface, import,
-        [&](const auto &input) { return snapshot_device.copy(snapshots[slot], snapshot_node, input, import); },
-        [&](const auto &input) { return upload_source(input, output); });
+      auto import = [&](const auto &candidate) {
+        return import_dmabuf(candidate, output);
+      };
+      return egl::import_source_with_fallbacks(surface, import, [&](const auto &input) {
+        return snapshot_device.copy(snapshots[slot], snapshot_node, input, import);
+      },
+                                               [&](const auto &input) {
+                                                 return upload_source(input, output);
+                                               });
 #else
       return import_dmabuf(surface, output);
 #endif
@@ -647,15 +648,16 @@ namespace vk {
         return false;
       }
       src_image_t candidate;
-      auto cleanup = util::fail_guard([&] { destroy_src_image(candidate); });
+      auto cleanup = util::fail_guard([&] {
+        destroy_src_image(candidate);
+      });
       VkBufferCreateInfo buffer {VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO};
       buffer.size = pixels.size();
       buffer.usage = VK_BUFFER_USAGE_TRANSFER_SRC_BIT;
       VK_CHECK_BOOL(vkCreateBuffer(vk_dev.dev, &buffer, nullptr, &candidate.staging));
       VkMemoryRequirements requirements;
       vkGetBufferMemoryRequirements(vk_dev.dev, candidate.staging, &requirements);
-      const auto host = find_memory_type(requirements.memoryTypeBits,
-        VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT | VK_MEMORY_PROPERTY_HOST_COHERENT_BIT, false);
+      const auto host = find_memory_type(requirements.memoryTypeBits, VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT | VK_MEMORY_PROPERTY_HOST_COHERENT_BIT, false);
       if (!host) {
         return false;
       }

@@ -19,7 +19,9 @@ with tempfile.TemporaryDirectory(prefix="frame-limiter-vsync-test-") as director
         path.parent.mkdir(parents=True, exist_ok=True)
         path.write_text(text)
 
-    put('src/config.h',r'''
+    put(
+        "src/config.h",
+        r"""
 #pragma once
 #include <cstdint>
 #include <string>
@@ -34,13 +36,19 @@ namespace config {
   return std::string(key)=="rtss_frame_limit_type" ? sync_override : provider_override;
  }
 }
-''')
-    put('src/logging.h',r'''
+""",
+    )
+    put(
+        "src/logging.h",
+        r"""
 #pragma once
 struct null_log { template<class T> null_log& operator<<(const T&) { return *this; } };
 #define BOOST_LOG(level) null_log{}
-''')
-    put('src/platform/windows/misc.h',r'''
+""",
+    )
+    put(
+        "src/platform/windows/misc.h",
+        r"""
 #pragma once
 #include <algorithm>
 #include <cstdint>
@@ -81,13 +89,19 @@ namespace platf {
   return {adapter_resolution_status_e::resolved,item.name,item.vendor_id};
  }
 }
-''')
-    put('src/display_device.h',r'''
+""",
+    )
+    put(
+        "src/display_device.h",
+        r"""
 #pragma once
 #include <string>
 namespace display_device { inline std::string map_output_name(const std::string& output) { return output; } }
-''')
-    put('src/platform/windows/display.h',r'''
+""",
+    )
+    put(
+        "src/platform/windows/display.h",
+        r"""
 #pragma once
 #include <optional>
 #include <string>
@@ -102,8 +116,11 @@ namespace platf {
   }
  }
 }
-''')
-    put('test.cpp',r'''
+""",
+    )
+    put(
+        "test.cpp",
+        r"""
 #include <cassert>
 #include <cstdlib>
 #include <iostream>
@@ -277,19 +294,22 @@ int main() {
  assert(calls.size()==1 && calls.back().disable_limit);
  std::cout << adapter_scenarios << " selected-adapter and explicit-option lifecycle scenarios passed\n";
 }
-''')
-    source = (
-        pathlib.Path(sys.argv[2])
-        if len(sys.argv) > 2
-        else root / "src/platform/windows/frame_limiter.cpp"
+""",
     )
+    source = pathlib.Path(sys.argv[2]) if len(sys.argv) > 2 else root / "src/platform/windows/frame_limiter.cpp"
     subprocess.run(
         [
-            "g++", "-std=c++20", "-D_WIN32", "-pthread",
-            "-I" + str(directory_path), "-I" + str(root),
+            "g++",
+            "-std=c++20",
+            "-D_WIN32",
+            "-pthread",
+            "-I" + str(directory_path),
+            "-I" + str(root),
             "-I" + str(root / "src/platform/windows"),
-            str(source), str(directory_path / "test.cpp"),
-            "-o", str(directory_path / "test"),
+            str(source),
+            str(directory_path / "test.cpp"),
+            "-o",
+            str(directory_path / "test"),
         ],
         check=True,
     )

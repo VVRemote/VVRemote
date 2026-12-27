@@ -21,6 +21,7 @@ namespace display_helper::v2 {
     /// may set their supplied base topology once immediately before this call;
     /// the backend must still receive the original device-preparation request.
     virtual ApplyStatus apply(const SingleDisplayConfiguration &config) = 0;
+
     /// Reactivate one verified virtual target in place, without replaying the
     /// session topology or resetting restore state. Other backends may decline.
     virtual ApplyStatus reactivate_virtual_target(
@@ -29,19 +30,24 @@ namespace display_helper::v2 {
     ) {
       return ApplyStatus::HelperUnavailable;
     }
+
     virtual bool blank_hdr_states(std::chrono::milliseconds, const std::function<bool()> &) {
       return true;
     }
+
     virtual ApplyStatus apply_topology(const ActiveTopology &topology) = 0;
     virtual EnumeratedDeviceList enumerate(display_device::DeviceEnumerationDetail detail) = 0;
+
     /// Return nullopt when an enumeration observation could not be obtained.
     /// A successful empty list remains distinguishable from an unavailable
     /// observation. The default adapts existing implementations that expose
     /// only the legacy list-returning API.
     virtual std::optional<EnumeratedDeviceList> try_enumerate(
-      display_device::DeviceEnumerationDetail detail) {
+      display_device::DeviceEnumerationDetail detail
+    ) {
       return enumerate(detail);
     }
+
     virtual ActiveTopology capture_topology() = 0;
     /// Validate a topology stored in a restore snapshot. Structurally invalid
     /// snapshots must be rejected; transient OS validation failures should be
@@ -65,13 +71,15 @@ namespace display_helper::v2 {
 
     virtual bool snapshot_matches_current(const Snapshot &snapshot) = 0;
     virtual bool configuration_matches(const SingleDisplayConfiguration &config) = 0;
+
     /// Verify configuration fields using the target scope resolved by the
     /// single Apply preflight. The default keeps small test/alternate
     /// backends compatible while preserving empty-id primary-group semantics
     /// for callers that implement the richer overload.
     virtual bool configuration_matches(
       const SingleDisplayConfiguration &config,
-      const ResolvedConfigurationTarget &target) {
+      const ResolvedConfigurationTarget &target
+    ) {
       if (target.duplicate_device_ids.empty()) {
         return configuration_matches(config);
       }
@@ -84,6 +92,7 @@ namespace display_helper::v2 {
       }
       return true;
     }
+
     virtual bool set_display_origin(const std::string &device_id, const display_device::Point &origin) = 0;
     virtual bool is_topology_same(const ActiveTopology &lhs, const ActiveTopology &rhs) = 0;
 
@@ -104,7 +113,8 @@ namespace display_helper::v2 {
     /// or recover the global display stack.
     virtual ApplyPreflightOutcome preflight_apply(
       const SingleDisplayConfiguration &config,
-      const std::optional<ActiveTopology> &base_topology) {
+      const std::optional<ActiveTopology> &base_topology
+    ) {
       return ApplyPreflightOutcome {
         .status = ApplyStatus::Ok,
         .plan = ApplyTopologyPlan {
@@ -159,7 +169,8 @@ namespace display_helper::v2 {
     /// default preserves alternate backends; Windows overrides it so ordinary
     /// Apply does not perform one QueryDisplayConfig/set cycle per monitor.
     virtual std::set<std::string> set_device_refresh_rates(
-      const std::vector<std::pair<std::string, std::pair<unsigned int, unsigned int>>> &overrides) {
+      const std::vector<std::pair<std::string, std::pair<unsigned int, unsigned int>>> &overrides
+    ) {
       std::set<std::string> applied;
       for (const auto &[device_id, rate] : overrides) {
         if (set_device_refresh_rate(device_id, rate.first, rate.second)) {
@@ -183,7 +194,7 @@ namespace display_helper::v2 {
     /// requested monitors in one enumeration. Presence means active; the
     /// optional resolution controls only GDI-bound clamping.
     virtual std::unordered_map<std::string, std::optional<display_device::Resolution>>
-    get_repositionable_display_resolutions(const std::set<std::string> &device_ids) {
+      get_repositionable_display_resolutions(const std::set<std::string> &device_ids) {
       std::unordered_map<std::string, std::optional<display_device::Resolution>> result;
       for (const auto &device_id : device_ids) {
         if (can_reposition_device(device_id)) {
@@ -203,7 +214,8 @@ namespace display_helper::v2 {
     virtual bool remove(SnapshotTier tier) = 0;
     virtual std::vector<std::string> missing_devices(
       const Snapshot &snapshot,
-      const std::set<std::string> &available) = 0;
+      const std::set<std::string> &available
+    ) = 0;
 
     /// Load including schema version and display layout (rotation) metadata.
     virtual std::optional<codec::ParsedSnapshot> load_with_metadata(SnapshotTier tier) {

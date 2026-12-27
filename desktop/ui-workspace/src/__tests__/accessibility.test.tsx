@@ -17,16 +17,20 @@ beforeEach(async () => {
   localStorage.clear();
   await syncLanguageFromBackend('zh-CN');
   useWorkbenchStore.setState({
-    activeSection: 'controller', fleetViewMode: 'cards',
-    deviceSubView: { mode: 'none', deviceId: null }, settingsTarget: null,
-    streamPreset: { ...DEFAULT_STREAM_PRESET }, hostConfig: {}, dirtyConfigPatch: {},
+    activeSection: 'controller',
+    fleetViewMode: 'cards',
+    deviceSubView: { mode: 'none', deviceId: null },
+    settingsTarget: null,
+    streamPreset: { ...DEFAULT_STREAM_PRESET },
+    hostConfig: {},
+    dirtyConfigPatch: {},
   });
 });
 
 it('keeps one tab stop per group, links tabs to panels and skips locked audio modes', async () => {
   render(<ControllerSettingsCard />);
   const tabs = screen.getAllByRole('tab');
-  expect(tabs.map(tab => tab.tabIndex)).toEqual([0, -1, -1]);
+  expect(tabs.map((tab) => tab.tabIndex)).toEqual([0, -1, -1]);
   expect(screen.getByRole('tablist')).toHaveAccessibleName();
   const bitrate = screen.getByRole('spinbutton', { name: tr('stream.bitrate') });
   bitrate.focus();
@@ -53,34 +57,54 @@ it('keeps one tab stop per group, links tabs to panels and skips locked audio mo
   fireEvent.keyDown(radios[0], { key: 'ArrowUp' });
   expect(radios[2]).toHaveFocus();
   expect(radios[2]).toBeChecked();
-  expect(radios.map(radio => radio.tabIndex)).toEqual([-1, -1, 0]);
+  expect(radios.map((radio) => radio.tabIndex)).toEqual([-1, -1, 0]);
   fireEvent.click(screen.getByRole('switch', { name: tr('stream.privacy') }));
   radios[0].focus();
   fireEvent.keyDown(radios[0], { key: 'ArrowDown' });
   expect(radios[0]).toHaveFocus();
   expect(useWorkbenchStore.getState().streamPreset.audioOutputMode).toBe('both');
-  await act(async () => { await pendingPreferences(); });
+  await act(async () => {
+    await pendingPreferences();
+  });
 });
 
 function StackedDialogs() {
   const [outer, setOuter] = useState(false);
   const [inner, setInner] = useState(false);
-  return <>
-    <button onClick={() => setOuter(true)}>Open</button>
-    <ModalDialog open={outer} title="Outer" onClose={() => setOuter(false)}>
-      <button onClick={() => setInner(true)}>Next</button>
-      <input hidden /><fieldset disabled><input /></fieldset>
-    </ModalDialog>
-    <ModalDialog open={inner} title="Inner" onClose={() => setInner(false)}>
-      <input aria-label="First" />
-      <a href="#help">Help</a>
-      <button hidden>Hidden</button><button tabIndex={-1}>Excluded</button>
-    </ModalDialog>
-  </>;
+  return (
+    <>
+      <button type="button" onClick={() => setOuter(true)}>
+        Open
+      </button>
+      <ModalDialog open={outer} title="Outer" onClose={() => setOuter(false)}>
+        <button type="button" onClick={() => setInner(true)}>
+          Next
+        </button>
+        <input hidden />
+        <fieldset disabled>
+          <input />
+        </fieldset>
+      </ModalDialog>
+      <ModalDialog open={inner} title="Inner" onClose={() => setInner(false)}>
+        <input aria-label="First" />
+        <a href="#help">Help</a>
+        <button type="button" hidden>
+          Hidden
+        </button>
+        <button type="button" tabIndex={-1}>
+          Excluded
+        </button>
+      </ModalDialog>
+    </>
+  );
 }
 
 it('confines focus to the top dialog, handles reverse Tab and restores both openers', () => {
-  render(<StrictMode><StackedDialogs /></StrictMode>);
+  render(
+    <StrictMode>
+      <StackedDialogs />
+    </StrictMode>,
+  );
   const opener = screen.getByText('Open');
   opener.focus();
   fireEvent.click(opener);
@@ -146,8 +170,7 @@ it('names the settings search and connects numeric validation to the field', () 
 });
 
 it('connects address and port errors in the mesh dialog without losing the original invoker', () => {
-  render(<JoinMeshNetworkModal open initialMeshName="Demo" initialPeers={DEFAULT_EASYTIER_BOOTSTRAP_PEER}
-    onClose={() => {}} />);
+  render(<JoinMeshNetworkModal open initialMeshName="Demo" initialPeers={DEFAULT_EASYTIER_BOOTSTRAP_PEER} onClose={() => {}} />);
   const add = screen.getByRole('button', { name: tr('join.add') });
   act(() => add.focus());
   fireEvent.click(add);
@@ -169,9 +192,12 @@ it('directs proxy validation to the failing field when both routes have a proxy'
     controllerNetwork: {
       preferences: {
         stream: { mode: 'socks5', server: '', bypass_private: true },
-        web: { mode: 'http', server: '' }, background_checks: false,
+        web: { mode: 'http', server: '' },
+        background_checks: false,
       },
-      adapters: [], web_restart: false, can_disable_web_proxy: true,
+      adapters: [],
+      web_restart: false,
+      can_disable_web_proxy: true,
     },
   });
   render(<ControllerNetworkCard />);
@@ -245,9 +271,13 @@ it('skips navigation and updates the main landmark and document title across rou
   const latency = await screen.findByRole('region', { name: tr('diagnostics.latency') });
   expect(latency.tabIndex).toBe(0);
   expect(main).toHaveFocus();
-  await act(async () => { await syncLanguageFromBackend('en'); });
+  await act(async () => {
+    await syncLanguageFromBackend('en');
+  });
   expect(document.title).toContain('Network');
   expect(main).toHaveAccessibleName('Network');
   expect(screen.getByRole('heading', { level: 1 })).toHaveAccessibleName('Network');
-  await act(async () => { await syncLanguageFromBackend('zh-CN'); });
+  await act(async () => {
+    await syncLanguageFromBackend('zh-CN');
+  });
 });

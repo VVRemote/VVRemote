@@ -3,8 +3,9 @@
  * @brief Implementation of `HostOpusAudioEncoder` and `HostAudioStreamer`.
  */
 #include "host_audio_streamer.h"
-#include "host_win_audio_router.h"
+
 #include "host_pulse_audio.h"
+#include "host_win_audio_router.h"
 #if defined(__APPLE__)
   #include "host_audio_macos.h"
 #endif
@@ -30,7 +31,9 @@ namespace vibe::host_daemon {
 
 #if defined(VIBE_HAS_FFMPEG)
     uint16_t compute_rms_q15(const float *samples, std::size_t total_floats) noexcept {
-      if (samples == nullptr || total_floats == 0U) return 0U;
+      if (samples == nullptr || total_floats == 0U) {
+        return 0U;
+      }
       double sum_sq = 0.0;
       for (std::size_t i = 0; i < total_floats; ++i) {
         const double v = std::clamp(static_cast<double>(samples[i]), -1.0, 1.0);
@@ -52,24 +55,40 @@ namespace vibe::host_daemon {
     uint32_t frame_size = 960U;
     std::vector<float> pending_interleaved;
 
-    ~Impl() { close(); }
+    ~Impl() {
+      close();
+    }
 
     void close() noexcept {
-      if (pkt != nullptr) av_packet_free(&pkt);
-      if (frm != nullptr) av_frame_free(&frm);
-      if (ctx != nullptr) avcodec_free_context(&ctx);
+      if (pkt != nullptr) {
+        av_packet_free(&pkt);
+      }
+      if (frm != nullptr) {
+        av_frame_free(&frm);
+      }
+      if (ctx != nullptr) {
+        avcodec_free_context(&ctx);
+      }
       next_pts = 0;
       pending_interleaved.clear();
     }
 
     bool ensure_open() {
-      if (ctx != nullptr) return true;
+      if (ctx != nullptr) {
+        return true;
+      }
       const AVCodec *codec = avcodec_find_encoder_by_name("libopus");
       const bool is_libopus = (codec != nullptr);
-      if (codec == nullptr) codec = avcodec_find_encoder(AV_CODEC_ID_OPUS);
-      if (codec == nullptr) return false;
+      if (codec == nullptr) {
+        codec = avcodec_find_encoder(AV_CODEC_ID_OPUS);
+      }
+      if (codec == nullptr) {
+        return false;
+      }
       ctx = avcodec_alloc_context3(codec);
-      if (ctx == nullptr) return false;
+      if (ctx == nullptr) {
+        return false;
+      }
       ctx->sample_rate = 48000;
       ctx->bit_rate = 128000;
       ctx->time_base = AVRational {1, 48000};
@@ -78,7 +97,7 @@ namespace vibe::host_daemon {
       AVSampleFormat chosen_fmt = is_libopus ? AV_SAMPLE_FMT_FLT : AV_SAMPLE_FMT_FLTP;
       const AVSampleFormat *fmts = nullptr;
       int num_fmts = 0;
-#if LIBAVCODEC_VERSION_INT >= AV_VERSION_INT(61, 13, 100)
+  #if LIBAVCODEC_VERSION_INT >= AV_VERSION_INT(61, 13, 100)
       (void) avcodec_get_supported_config(
         ctx,
         codec,
@@ -87,12 +106,14 @@ namespace vibe::host_daemon {
         reinterpret_cast<const void **>(&fmts),
         &num_fmts
       );
-#else
+  #else
       fmts = codec->sample_fmts;
       if (fmts != nullptr) {
-        while (fmts[num_fmts] != AV_SAMPLE_FMT_NONE) ++num_fmts;
+        while (fmts[num_fmts] != AV_SAMPLE_FMT_NONE) {
+          ++num_fmts;
+        }
       }
-#endif
+  #endif
       if (fmts != nullptr && num_fmts > 0) {
         bool supported = false;
         for (int i = 0; i < num_fmts && fmts[i] != AV_SAMPLE_FMT_NONE; ++i) {
@@ -101,10 +122,14 @@ namespace vibe::host_daemon {
               f == AV_SAMPLE_FMT_S16 || f == AV_SAMPLE_FMT_S16P) {
             chosen_fmt = f;
             supported = true;
-            if (f == AV_SAMPLE_FMT_FLT || f == AV_SAMPLE_FMT_FLTP) break;
+            if (f == AV_SAMPLE_FMT_FLT || f == AV_SAMPLE_FMT_FLTP) {
+              break;
+            }
           }
         }
-        if (!supported) chosen_fmt = fmts[0];
+        if (!supported) {
+          chosen_fmt = fmts[0];
+        }
       }
       ctx->sample_fmt = chosen_fmt;
       if (is_libopus && ctx->priv_data != nullptr) {
@@ -128,7 +153,9 @@ namespace vibe::host_daemon {
 #endif
   };
 
-  HostOpusAudioEncoder::HostOpusAudioEncoder() : impl_(std::make_unique<Impl>()) {}
+  HostOpusAudioEncoder::HostOpusAudioEncoder():
+      impl_(std::make_unique<Impl>()) {}
+
   HostOpusAudioEncoder::~HostOpusAudioEncoder() = default;
 
   void HostOpusAudioEncoder::reset() noexcept {
@@ -150,9 +177,13 @@ namespace vibe::host_daemon {
     std::size_t stereo_frames,
     const EncodedAudioPacketCallback &on_packet
   ) {
-    if (interleaved_stereo == nullptr || stereo_frames == 0U || !on_packet) return false;
+    if (interleaved_stereo == nullptr || stereo_frames == 0U || !on_packet) {
+      return false;
+    }
 #if defined(VIBE_HAS_FFMPEG)
-    if (!impl_->ensure_open()) return false;
+    if (!impl_->ensure_open()) {
+      return false;
+    }
     const std::size_t prev_len = impl_->pending_interleaved.size();
     const std::size_t add_len = stereo_frames * 2U;
     impl_->pending_interleaved.resize(prev_len + add_len);
@@ -176,7 +207,9 @@ namespace vibe::host_daemon {
       impl_->frm->format = impl_->ctx->sample_fmt;
       impl_->frm->sample_rate = 48000;
       (void) av_channel_layout_copy(&impl_->frm->ch_layout, &impl_->ctx->ch_layout);
-      if (av_frame_get_buffer(impl_->frm, 0) < 0 || av_frame_make_writable(impl_->frm) < 0) break;
+      if (av_frame_get_buffer(impl_->frm, 0) < 0 || av_frame_make_writable(impl_->frm) < 0) {
+        break;
+      }
 
       if (impl_->ctx->sample_fmt == AV_SAMPLE_FMT_FLT) {
         std::memcpy(impl_->frm->data[0], src, chunk_floats * sizeof(float));
@@ -234,19 +267,28 @@ namespace vibe::host_daemon {
     std::atomic<bool> stop {false};
     std::thread worker;
 
-    Impl(std::filesystem::path dir, EncodedAudioPacketCallback cb)
-        : config_dir(std::move(dir)), send_cb(std::move(cb)) {
-      worker = std::thread([this]() { run_loop(); });
+    Impl(std::filesystem::path dir, EncodedAudioPacketCallback cb):
+        config_dir(std::move(dir)),
+        send_cb(std::move(cb)) {
+      worker = std::thread([this]() {
+        run_loop();
+      });
     }
 
-    ~Impl() { shutdown(); }
+    ~Impl() {
+      shutdown();
+    }
 
     void shutdown() noexcept {
       stop.store(true, std::memory_order_release);
 #if defined(__APPLE__)
-      if (worker.joinable()) mac_audio::stop();
+      if (worker.joinable()) {
+        mac_audio::stop();
+      }
 #endif
-      if (worker.joinable()) worker.join();
+      if (worker.joinable()) {
+        worker.join();
+      }
     }
 
     void run_loop() {
@@ -267,8 +309,7 @@ namespace vibe::host_daemon {
           const auto target = static_cast<HostAudioRoutingTarget>(target_raw.load(std::memory_order_acquire));
           router.apply_target(target);
 
-          const bool want_capture = (target == HostAudioRoutingTarget::ActiveControllerOnly ||
-                                     target == HostAudioRoutingTarget::ActiveBoth);
+          const bool want_capture = (target == HostAudioRoutingTarget::ActiveControllerOnly || target == HostAudioRoutingTarget::ActiveBoth);
           if (!want_capture) {
             if (cap.client) {
               cap.close();
@@ -281,7 +322,9 @@ namespace vibe::host_daemon {
 
           if (cap.client && !cap.is_process_loopback) {
             const std::wstring desired_id = router.desired_fallback_capture_endpoint_id();
-            if (!desired_id.empty() && cap.bound_endpoint_id != desired_id) cap.close();
+            if (!desired_id.empty() && cap.bound_endpoint_id != desired_id) {
+              cap.close();
+            }
           }
 
           if (!cap.client) {
@@ -289,8 +332,12 @@ namespace vibe::host_daemon {
             if (!opened) {
               Microsoft::WRL::ComPtr<IMMDeviceEnumerator> enum_dev;
               if (SUCCEEDED(CoCreateInstance(
-                    __uuidof(MMDeviceEnumerator), nullptr, CLSCTX_ALL,
-                    __uuidof(IMMDeviceEnumerator), reinterpret_cast<void **>(enum_dev.GetAddressOf())))) {
+                    __uuidof(MMDeviceEnumerator),
+                    nullptr,
+                    CLSCTX_ALL,
+                    __uuidof(IMMDeviceEnumerator),
+                    reinterpret_cast<void **>(enum_dev.GetAddressOf())
+                  ))) {
                 opened = cap.open_endpoint_loopback(enum_dev.Get(), router.active_virtual_sink_id());
               }
             }
@@ -322,7 +369,9 @@ namespace vibe::host_daemon {
               invalidated = true;
               break;
             }
-            if (FAILED(ghr)) break;
+            if (FAILED(ghr)) {
+              break;
+            }
             if (num_frames > 0U) {
               bool pkt_non_silent = false;
               const std::size_t n_floats = static_cast<std::size_t>(num_frames) * 2U;
@@ -347,7 +396,9 @@ namespace vibe::host_daemon {
                 if (!pkt_non_silent && silent_tail_remaining > 0U) {
                   if (--silent_tail_remaining == 0U) {
                     (void) encoder.encode_interleaved_stereo_f32(
-                      zero_chunk.data(), encoder.frame_samples(), send_cb
+                      zero_chunk.data(),
+                      encoder.frame_samples(),
+                      send_cb
                     );
                     encoder.reset();
                   }
@@ -368,7 +419,9 @@ namespace vibe::host_daemon {
           } else if (silent_tail_remaining > 0U && now - last_silence_tick >= std::chrono::milliseconds(10)) {
             last_silence_tick = now;
             (void) encoder.encode_interleaved_stereo_f32(
-              zero_chunk.data(), encoder.frame_samples(), send_cb
+              zero_chunk.data(),
+              encoder.frame_samples(),
+              send_cb
             );
             if (--silent_tail_remaining == 0U) {
               encoder.reset();
@@ -379,7 +432,9 @@ namespace vibe::host_daemon {
         cap.close();
         router.restore_all(true);
       }
-      if (com_init) CoUninitialize();
+      if (com_init) {
+        CoUninitialize();
+      }
 #elif defined(__APPLE__)
       mac_audio::run(stop, config_dir, send_cb);
 #elif defined(VIBE_HAS_PULSE)
@@ -393,8 +448,8 @@ namespace vibe::host_daemon {
     }
   };
 
-  HostAudioStreamer::HostAudioStreamer(std::filesystem::path config_dir, EncodedAudioPacketCallback send_cb)
-      : impl_(std::make_unique<Impl>(std::move(config_dir), std::move(send_cb))) {}
+  HostAudioStreamer::HostAudioStreamer(std::filesystem::path config_dir, EncodedAudioPacketCallback send_cb):
+      impl_(std::make_unique<Impl>(std::move(config_dir), std::move(send_cb))) {}
 
   HostAudioStreamer::~HostAudioStreamer() = default;
 
@@ -419,7 +474,9 @@ namespace vibe::host_daemon {
 #if defined(_WIN32)
     res.supported_os = true;
     win_audio::probe_audio_environment(
-      res.physical_render_count, res.virtual_sink_installed, res.virtual_sink_name
+      res.physical_render_count,
+      res.virtual_sink_installed,
+      res.virtual_sink_name
     );
 #endif
     return res;

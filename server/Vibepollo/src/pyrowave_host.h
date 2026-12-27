@@ -52,8 +52,7 @@ namespace pyrowave::host {
 
   /// Maximum native bitstream size allowed by the negotiated transport.
   inline std::size_t bitstream_capacity(const session_params_t &params) {
-    return policy::max_bitstream_bytes(params.packetsize,
-      params.framing == policy::framing_e::length_prefixed, params.critical_fec);
+    return policy::max_bitstream_bytes(params.packetsize, params.framing == policy::framing_e::length_prefixed, params.critical_fec);
   }
 
   class encoder_t {

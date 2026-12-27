@@ -115,8 +115,7 @@ namespace file_handler {
 #endif
       }
 
-      replace_result_e replace(const std::filesystem::path &temporary,
-                               const std::filesystem::path &target) override {
+      replace_result_e replace(const std::filesystem::path &temporary, const std::filesystem::path &target) override {
 #ifdef _WIN32
         if (MoveFileExW(
               temporary.c_str(),
@@ -181,8 +180,8 @@ namespace file_handler {
     handler_t &default_handler() {
       static native_filesystem_t filesystem;
       static handler_t handler {filesystem, [](std::string_view message) {
-        BOOST_LOG(error) << message;
-      }};
+                                  BOOST_LOG(error) << message;
+                                }};
       return handler;
     }
   }  // namespace

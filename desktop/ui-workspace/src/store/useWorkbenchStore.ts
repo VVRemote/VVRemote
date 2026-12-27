@@ -3,16 +3,7 @@ import { create } from 'zustand';
 import type { NetworkSnapshot } from '@/lib/networkPreferences';
 import { createProfileActions, pendingPreferences, restoreProfiles } from './controllerPreferences';
 import { retainSnapshot, sharedRefresh } from './refresh';
-import {
-  type FleetDeviceCard,
-  type RemoteAppTile,
-  type NatDiagnosticsReport,
-  hasTauriInternals,
-  type HostRuntimePollPayload,
-  invokeDesktopCommand,
-  validateEasyTierUrisLocal,
-  type WorkbenchBootstrapPayload,
-} from '@/lib/tauriBridge';
+import { type FleetDeviceCard, type RemoteAppTile, type NatDiagnosticsReport, hasTauriInternals, type HostRuntimePollPayload, invokeDesktopCommand, validateEasyTierUrisLocal, type WorkbenchBootstrapPayload } from '@/lib/tauriBridge';
 import { createControllerActionsSlice, stageResult } from '@/store/controllerStoreSlice';
 import { createHostActionsSlice } from '@/store/hostStoreSlice';
 import {
@@ -31,13 +22,7 @@ import {
   type WorkbenchStore,
 } from '@/store/workbenchTypes';
 
-export type {
-  DeviceSubViewState,
-  FleetViewMode,
-  StreamPresetState,
-  UiScalePreset,
-  WorkbenchSection,
-};
+export type { DeviceSubViewState, FleetViewMode, StreamPresetState, UiScalePreset, WorkbenchSection };
 
 let networkGeneration = 0;
 let discovery: Promise<void> | undefined;
@@ -49,9 +34,8 @@ function mayPoll(s: WorkbenchStore) {
 }
 
 function reconcileFleet(previous: FleetDeviceCard[], next: FleetDeviceCard[]) {
-  const cards = next.map((card, i) => previous[i] ? retainSnapshot(previous[i], card) : card);
-  return cards.length === previous.length && cards.every((card, i) => card === previous[i])
-    ? previous : cards;
+  const cards = next.map((card, i) => (previous[i] ? retainSnapshot(previous[i], card) : card));
+  return cards.length === previous.length && cards.every((card, i) => card === previous[i]) ? previous : cards;
 }
 
 function invitationResult(s: WorkbenchStore, host: WorkbenchStore['hostStatus']): Partial<WorkbenchStore> {
@@ -67,10 +51,7 @@ function invitationResult(s: WorkbenchStore, host: WorkbenchStore['hostStatus'])
   };
 }
 
-function pruneCommittedDirtyPatch(
-  dirty: Record<string, unknown>,
-  saved: Record<string, unknown>,
-): Record<string, unknown> {
+function pruneCommittedDirtyPatch(dirty: Record<string, unknown>, saved: Record<string, unknown>): Record<string, unknown> {
   const next: Record<string, unknown> = {};
   for (const [k, v] of Object.entries(dirty)) {
     if (saved[k] !== v) next[k] = v;
@@ -122,11 +103,9 @@ export const useWorkbenchStore = create<WorkbenchStore>((set, get, api) => ({
   shortcutPreview: null,
   customAppsByHost: {},
 
-  setActiveSection: (activeSection) =>
-    set({ activeSection, settingsTarget: null, deviceSubView: { mode: 'none', deviceId: null } }),
+  setActiveSection: (activeSection) => set({ activeSection, settingsTarget: null, deviceSubView: { mode: 'none', deviceId: null } }),
   setFleetViewMode: (fleetViewMode) => set({ fleetViewMode }),
-  openDeviceSubView: (deviceId, mode) =>
-    set({ activeSection: 'controller', settingsTarget: null, deviceSubView: { mode, deviceId } }),
+  openDeviceSubView: (deviceId, mode) => set({ activeSection: 'controller', settingsTarget: null, deviceSubView: { mode, deviceId } }),
   closeDeviceSubView: () => set({ settingsTarget: null, deviceSubView: { mode: 'none', deviceId: null } }),
   setSidebarCollapsed: (sidebarCollapsed) => set({ sidebarCollapsed }),
 
@@ -135,8 +114,8 @@ export const useWorkbenchStore = create<WorkbenchStore>((set, get, api) => ({
     if (previous === choice) return;
     applyThemeToDom(choice);
     set({ theme: choice });
-    if (hasTauriInternals()) void invokeDesktopCommand('set_desktop_theme', { theme: choice })
-      .catch((error) => {
+    if (hasTauriInternals())
+      void invokeDesktopCommand('set_desktop_theme', { theme: choice }).catch((error) => {
         if (get().theme !== choice) return;
         applyThemeToDom(previous);
         set({ theme: previous, settingsError: String(error) });
@@ -187,11 +166,10 @@ export const useWorkbenchStore = create<WorkbenchStore>((set, get, api) => ({
       if (runningAppId > 0) nextRunning[deviceId] = runningAppId;
       else delete nextRunning[deviceId];
       return {
-        fleet: reconcileFleet(s.fleet, s.fleet.map((card) =>
-          card.device_id === deviceId || (lowerPin && card.ed25519_pubkey_hex.toLowerCase() === lowerPin)
-            ? { ...card, apps }
-            : card,
-        )),
+        fleet: reconcileFleet(
+          s.fleet,
+          s.fleet.map((card) => (card.device_id === deviceId || (lowerPin && card.ed25519_pubkey_hex.toLowerCase() === lowerPin) ? { ...card, apps } : card)),
+        ),
         runningAppIds: retainSnapshot(s.runningAppIds, nextRunning),
       };
     });
@@ -199,12 +177,7 @@ export const useWorkbenchStore = create<WorkbenchStore>((set, get, api) => ({
 
   refreshDynamicLocaleState: async () => {
     set((s) => ({
-      lastProbeLabel:
-        lastProbeKind === 'unchecked'
-          ? tr('errors.notChecked')
-          : lastProbeKind === 'error'
-            ? tr('errors.network')
-            : s.lastProbeLabel,
+      lastProbeLabel: lastProbeKind === 'unchecked' ? tr('errors.notChecked') : lastProbeKind === 'error' ? tr('errors.network') : s.lastProbeLabel,
     }));
     if (hasTauriInternals() && get().ready) {
       await get().bootstrap();
@@ -221,7 +194,10 @@ export const useWorkbenchStore = create<WorkbenchStore>((set, get, api) => ({
     const discover = async () => {
       const devices = await invokeDesktopCommand<FleetDeviceCard[]>('refresh_controller_fleet');
       if (generation !== networkGeneration) return;
-      const fleet = reconcileFleet(get().fleet, devices.filter((card) => !card.is_self_host));
+      const fleet = reconcileFleet(
+        get().fleet,
+        devices.filter((card) => !card.is_self_host),
+      );
       if (fleet !== get().fleet) set({ fleet });
       if (!get().prewarmEnabled || !mayPoll(get())) return;
       const report = await invokeDesktopCommand<{
@@ -231,26 +207,39 @@ export const useWorkbenchStore = create<WorkbenchStore>((set, get, api) => ({
       }>('prewarm_controller_peers');
       if (generation !== networkGeneration || !get().prewarmEnabled) return;
       set((s) => ({
-        fleet: reconcileFleet(s.fleet, s.fleet.map((card) => {
-          const catalog = report.catalogs[card.device_id];
-          return {
-            ...card,
-            rtt_ms: report.rtt_ms[card.device_id] ?? card.rtt_ms,
-            display_name: catalog?.name || card.display_name,
-            apps: catalog?.apps ?? card.apps,
-          };
-        })),
-        runningAppIds: retainSnapshot(s.runningAppIds, Object.fromEntries(Object.entries(report.catalogs)
-          .filter(([, c]) => c.running_app_id > 0).map(([key, c]) => [key, c.running_app_id]))),
+        fleet: reconcileFleet(
+          s.fleet,
+          s.fleet.map((card) => {
+            const catalog = report.catalogs[card.device_id];
+            return {
+              ...card,
+              rtt_ms: report.rtt_ms[card.device_id] ?? card.rtt_ms,
+              display_name: catalog?.name || card.display_name,
+              apps: catalog?.apps ?? card.apps,
+            };
+          }),
+        ),
+        runningAppIds: retainSnapshot(
+          s.runningAppIds,
+          Object.fromEntries(
+            Object.entries(report.catalogs)
+              .filter(([, c]) => c.running_app_id > 0)
+              .map(([key, c]) => [key, c.running_app_id]),
+          ),
+        ),
         natDiagnostics: retainSnapshot(s.natDiagnostics, report.nat ?? s.natDiagnostics),
       }));
     };
-    const task = discover().catch(() => {
-      if (generation === networkGeneration) {
-        lastProbeKind = 'error';
-        set({ lastProbeLabel: tr('errors.network') });
-      }
-    }).finally(() => { if (discovery === task) discovery = undefined; });
+    const task = discover()
+      .catch(() => {
+        if (generation === networkGeneration) {
+          lastProbeKind = 'error';
+          set({ lastProbeLabel: tr('errors.network') });
+        }
+      })
+      .finally(() => {
+        if (discovery === task) discovery = undefined;
+      });
     discovery = task;
     return task;
   },
@@ -268,7 +257,9 @@ export const useWorkbenchStore = create<WorkbenchStore>((set, get, api) => ({
           set({ controllerReady: true, fleet: cache.fleet.filter((c) => !c.is_self_host) });
           void get().refreshControllerNetwork(Boolean(cache.p2p_prewarm));
         })
-        .catch(() => { /* The complete bootstrap can still populate the workbench. */ });
+        .catch(() => {
+          /* The complete bootstrap can still populate the workbench. */
+        });
     }
     const preferences = pendingPreferences();
     await preferences;
@@ -279,16 +270,10 @@ export const useWorkbenchStore = create<WorkbenchStore>((set, get, api) => ({
       void get().bootstrap('changed');
       return;
     }
-    const savedDir =
-      String(data.host_config.vsp_file_transfer_dir ?? data.host_config.download_dir ?? '').trim() ||
-      String(data.default_download_dir ?? '').trim() ||
-      String(data.host_diagnostics?.download_dir ?? '').trim();
+    const savedDir = String(data.host_config.vsp_file_transfer_dir ?? data.host_config.download_dir ?? '').trim() || String(data.default_download_dir ?? '').trim() || String(data.host_diagnostics?.download_dir ?? '').trim();
     set((s) => {
-      const nextDirty = wasReady
-        ? pruneCommittedDirtyPatch(s.dirtyConfigPatch, data.host_config)
-        : {};
-      const peersSource =
-        'easytier_peers' in nextDirty ? nextDirty.easytier_peers : data.host_config.easytier_peers;
+      const nextDirty = wasReady ? pruneCommittedDirtyPatch(s.dirtyConfigPatch, data.host_config) : {};
+      const peersSource = 'easytier_peers' in nextDirty ? nextDirty.easytier_peers : data.host_config.easytier_peers;
       const baseFleet = paintedCache ? s.fleet : data.fleet.filter((c) => !c.is_self_host);
       return {
         ready: true,
@@ -303,7 +288,7 @@ export const useWorkbenchStore = create<WorkbenchStore>((set, get, api) => ({
         hostApps: data.host_apps,
         telemetry: data.telemetry,
         fleet: baseFleet,
-        runningAppIds: paintedCache ? s.runningAppIds : data.running_app_ids ?? {},
+        runningAppIds: paintedCache ? s.runningAppIds : (data.running_app_ids ?? {}),
         wolMacs: data.wol_macs ?? s.wolMacs,
         nodeProbeMetrics: { ...buildInitialProbeMap(data.fleet), ...s.nodeProbeMetrics },
         natDiagnostics: paintedCache && s.natDiagnostics ? s.natDiagnostics : data.nat_diagnostics,
@@ -314,7 +299,10 @@ export const useWorkbenchStore = create<WorkbenchStore>((set, get, api) => ({
         ...stageResult(data.stage_status, baseFleet),
       };
     });
-    if (mayPoll(get())) void get().refreshControllerAdapterSnapshot().catch(() => null);
+    if (mayPoll(get()))
+      void get()
+        .refreshControllerAdapterSnapshot()
+        .catch(() => null);
     if (!paintedCache) void get().refreshControllerNetwork(Boolean(data.p2p_prewarm));
   }),
 
@@ -331,20 +319,17 @@ export const useWorkbenchStore = create<WorkbenchStore>((set, get, api) => ({
       });
       if (superseded() || generation !== bootstrapGeneration || get().hostConfig !== before.hostConfig) return;
       set((s) => {
-        const nextHost = s.hostStatus === before.hostStatus
-          ? retainSnapshot(s.hostStatus, snap.host_status ?? s.hostStatus) : s.hostStatus;
-        const stage = s.stageStatus === before.stageStatus
-          ? retainSnapshot(s.stageStatus, snap.stage_status ?? s.stageStatus) : s.stageStatus;
+        const nextHost = s.hostStatus === before.hostStatus ? retainSnapshot(s.hostStatus, snap.host_status ?? s.hostStatus) : s.hostStatus;
+        const stage = s.stageStatus === before.stageStatus ? retainSnapshot(s.stageStatus, snap.stage_status ?? s.stageStatus) : s.stageStatus;
         const patch: Partial<WorkbenchStore> = {
           hostStatus: nextHost,
-          pairedClients: s.pairedClients === before.pairedClients
-            ? retainSnapshot(s.pairedClients, snap.paired_clients ?? s.pairedClients) : s.pairedClients,
+          pairedClients: s.pairedClients === before.pairedClients ? retainSnapshot(s.pairedClients, snap.paired_clients ?? s.pairedClients) : s.pairedClients,
           hostDiagnostics: retainSnapshot(s.hostDiagnostics, snap.host_diagnostics ?? s.hostDiagnostics),
           telemetry: retainSnapshot(s.telemetry, snap.telemetry ?? s.telemetry),
           ...invitationResult(s, nextHost),
           ...(stage && stage !== s.stageStatus ? stageResult(stage, s.fleet) : {}),
         };
-        return (Object.keys(patch) as (keyof WorkbenchStore)[]).some(k => patch[k] !== s[k]) ? patch : s;
+        return (Object.keys(patch) as (keyof WorkbenchStore)[]).some((k) => patch[k] !== s[k]) ? patch : s;
       });
     } catch {
       // Ignore transient background poll errors

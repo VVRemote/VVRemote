@@ -10,7 +10,11 @@ function secondsLeft(deadline: number) {
   return Math.max(0, Math.ceil((deadline - Date.now()) / 1000));
 }
 
-export function HostPairingInvitation({ ticket, mesh, active }: {
+export function HostPairingInvitation({
+  ticket,
+  mesh,
+  active,
+}: {
   ticket: ArmedPairingTicket;
   mesh: MeshInvite | null;
   active: boolean;
@@ -35,11 +39,12 @@ export function HostPairingInvitation({ ticket, mesh, active }: {
   const qrMatrix = useMemo(() => {
     const matrix = buildPairingQrCells(invitation);
     if (!matrix) return null;
-    const path = matrix.cells.map((row, y) =>
-      row.map((filled, x) => filled ? 'M' + x + ' ' + y + 'h1v1h-1z' : '').join('')).join('');
+    const path = matrix.cells.map((row, y) => row.map((filled, x) => (filled ? 'M' + x + ' ' + y + 'h1v1h-1z' : '')).join('')).join('');
     return { size: matrix.size, path };
   }, [invitation]);
-  useEffect(() => { setKeyCopy(null); }, [invitation]);
+  useEffect(() => {
+    setKeyCopy(null);
+  }, [invitation]);
   useEffect(() => {
     if (keyCopy !== 'copied') return;
     const timer = window.setTimeout(() => setKeyCopy(null), 1800);
@@ -49,15 +54,8 @@ export function HostPairingInvitation({ ticket, mesh, active }: {
   return (
     <div className="rounded-[6px] border border-vd-border bg-vd-lowest p-3.5 flex flex-wrap items-center gap-4">
       {qrMatrix && (
-        <div
-          className={`${mesh ? 'w-60' : 'w-40'} aspect-square max-w-full shrink-0 rounded-[6px] border border-vd-border bg-white p-1`}
-        >
-          <svg
-            shapeRendering="crispEdges"
-            viewBox={`-4 -4 ${qrMatrix.size + 8} ${qrMatrix.size + 8}`}
-            className="h-full w-full"
-            role="img" aria-label={tr('host.qrCode')}
-          >
+        <div className={`${mesh ? 'w-60' : 'w-40'} aspect-square max-w-full shrink-0 rounded-[6px] border border-vd-border bg-white p-1`}>
+          <svg shapeRendering="crispEdges" viewBox={`-4 -4 ${qrMatrix.size + 8} ${qrMatrix.size + 8}`} className="h-full w-full" role="img" aria-label={tr('host.qrCode')}>
             <path d={qrMatrix.path} fill="#111319" />
           </svg>
         </div>
@@ -67,11 +65,17 @@ export function HostPairingInvitation({ ticket, mesh, active }: {
           <span className="text-xs font-medium text-vd-fg">{tr('host.scanOrCopy')}</span>
           <Badge tone={remainingTtl > 0 ? 'emerald' : 'amber'} className="font-mono">
             {remainingTtl > 0 && <span role="timer">{tr('host.remaining', remainingTtl)}</span>}
-            <span role="status" className="empty:sr-only">{remainingTtl === 0 && tr('host.expired')}</span>
+            <span role="status" className="empty:sr-only">
+              {remainingTtl === 0 && tr('host.expired')}
+            </span>
           </Badge>
         </div>
         <div>
-          {remainingTtl > 0 && !qrMatrix && <p role="alert" className="mb-2 text-xs text-vd-muted">{tr('host.copyInstead')}</p>}
+          {remainingTtl > 0 && !qrMatrix && (
+            <p role="alert" className="mb-2 text-xs text-vd-muted">
+              {tr('host.copyInstead')}
+            </p>
+          )}
           <Button
             variant="secondary"
             size="sm"
@@ -93,7 +97,11 @@ export function HostPairingInvitation({ ticket, mesh, active }: {
             {keyCopy === 'copied' ? <Check className="h-3.5 w-3.5" /> : <Copy className="h-3.5 w-3.5" />}
             {keyCopy === 'copied' ? tr('host.copied') : tr('host.copyKey')}
           </Button>
-          {keyCopy === 'failed' && <p role="alert" className="mt-2 text-xs text-vd-error">{tr('host.copyFailed')}</p>}
+          {keyCopy === 'failed' && (
+            <p role="alert" className="mt-2 text-xs text-vd-error">
+              {tr('host.copyFailed')}
+            </p>
+          )}
         </div>
       </div>
     </div>

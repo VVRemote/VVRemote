@@ -180,7 +180,11 @@ pub(crate) async fn before_connect(
     let same_lan_underlay = pipe
         .peer_underlay_lan_ipv4(peer)
         .is_some_and(crate::lan_discovery::local_lan_contains_ipv4);
-    if direct(&*pipe, peer) && (!same_lan_underlay || !pipe.supports_peer_rendezvous() || !pipe.allows_physical_breakout()) {
+    if direct(&*pipe, peer)
+        && (!same_lan_underlay
+            || !pipe.supports_peer_rendezvous()
+            || !pipe.allows_physical_breakout())
+    {
         socket
             .startup
             .finish(&*pipe, telemetry::Times::default(), telemetry::EXISTING);

@@ -21,7 +21,9 @@ namespace file_clock {
       result.push_back(static_cast<char>('0' + (digit < 0 ? -digit : digit)));
       value /= 10;
     } while (value != 0);
-    if (negative) result.push_back('-');
+    if (negative) {
+      result.push_back('-');
+    }
     std::reverse(result.begin(), result.end());
     return result;
   }

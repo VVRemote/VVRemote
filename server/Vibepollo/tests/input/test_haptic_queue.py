@@ -4,31 +4,56 @@
 Set AUDIT_JSON_INCLUDE to nlohmann/json's include directory. --baseline reads HEAD.
 The synthesized rumble path is covered by test_vhf_gamepad_policy.cpp separately.
 """
+
 import os
 from pathlib import Path
 import subprocess
 import sys
 import tempfile
-ROOT=Path(__file__).resolve().parents[2]
+
+ROOT = Path(__file__).resolve().parents[2]
+
+
 def read(name):
-    return subprocess.check_output(['git','show','HEAD:'+name],cwd=ROOT,text=True) if '--baseline' in sys.argv else (ROOT/name).read_text()
-s=read('src/platform/windows/vhf_gamepad.cpp')
-start=s.index('  void vhf_gamepad_t::impl_t::raise_steam_haptic(')
-end=s.index('    const std::uint8_t sides =',start)
-body=s[start:end].replace('vhf_gamepad_t::impl_t::','')+'  }\n'
-common=(ROOT/'src/platform/common.h').read_text()
-types=common[common.index('  enum class gamepad_feedback_e'):common.index('  using feedback_queue_t')]
-policy=common
-def block(text,start):
-    pos=text.index('{',start);depth=1;end=pos+1
+    return (
+        subprocess.check_output(["git", "show", "HEAD:" + name], cwd=ROOT, text=True)
+        if "--baseline" in sys.argv
+        else (ROOT / name).read_text()
+    )
+
+
+s = read("src/platform/windows/vhf_gamepad.cpp")
+start = s.index("  void vhf_gamepad_t::impl_t::raise_steam_haptic(")
+end = s.index("    const std::uint8_t sides =", start)
+body = s[start:end].replace("vhf_gamepad_t::impl_t::", "") + "  }\n"
+common = (ROOT / "src/platform/common.h").read_text()
+types = common[common.index("  enum class gamepad_feedback_e") : common.index("  using feedback_queue_t")]
+policy = common
+
+
+def block(text, start):
+    pos = text.index("{", start)
+    depth = 1
+    end = pos + 1
     while depth:
-        depth+=(text[end]=='{')-(text[end]=='}');end+=1
+        depth += (text[end] == "{") - (text[end] == "}")
+        end += 1
     return text[start:end]
-parser=block(policy,policy.index('inline unsigned steam_haptic_stop_key'))
-helpers=block(common,common.index('  inline unsigned gamepad_feedback_state_key'))+'\n'+block(common,common.index('  inline bool raise_gamepad_feedback'))
-if '--baseline' in sys.argv:
-    helpers=block(common,common.index('  inline unsigned gamepad_feedback_state_key'))+'''\ninline bool raise_gamepad_feedback(safe::queue_t<gamepad_feedback_msg_t>& q,gamepad_feedback_msg_t m){q.raise(std::move(m));return true;}\n'''
-code=r'''
+
+
+parser = block(policy, policy.index("inline unsigned steam_haptic_stop_key"))
+helpers = (
+    block(common, common.index("  inline unsigned gamepad_feedback_state_key"))
+    + "\n"
+    + block(common, common.index("  inline bool raise_gamepad_feedback"))
+)
+if "--baseline" in sys.argv:
+    helpers = (
+        block(common, common.index("  inline unsigned gamepad_feedback_state_key"))
+        + """\ninline bool raise_gamepad_feedback(safe::queue_t<gamepad_feedback_msg_t>& q,gamepad_feedback_msg_t m){q.raise(std::move(m));return true;}\n"""
+    )
+code = (
+    r"""
 #include <array>
 #include <chrono>
 #include <cstdint>
@@ -93,13 +118,21 @@ int main(){int failures=0;
  check(states.size()==240 && events<=32 && total<=256,"mixed traffic retains every controller state with a bounded fresh event backlog");
  return failures!=0;
 }
-'''.replace('TYPES',types).replace('PARSER',parser).replace('HELPERS',helpers).replace('BODY',body)
-with tempfile.TemporaryDirectory(prefix='host-haptics-') as directory:
-    work=Path(directory);(work/'thread_safe_test.h').write_text(read('src/thread_safe.h'));(work/'test.cpp').write_text(code)
-    args=['g++','-std=c++20','-fsanitize=address,undefined','-g','-I'+str(ROOT/'src')]
-    if os.getenv('AUDIT_JSON_INCLUDE'):args+=['-I'+os.environ['AUDIT_JSON_INCLUDE']]
-    subprocess.run(args+[str(work/'test.cpp'),'-pthread','-o',str(work/'test')],check=True)
-    result=subprocess.run([str(work/'test')],capture_output=True,text=True)
-    print(result.stdout,end='')
-    if result.returncode:print(result.stderr[:4000],file=sys.stderr)
+""".replace("TYPES", types)
+    .replace("PARSER", parser)
+    .replace("HELPERS", helpers)
+    .replace("BODY", body)
+)
+with tempfile.TemporaryDirectory(prefix="host-haptics-") as directory:
+    work = Path(directory)
+    (work / "thread_safe_test.h").write_text(read("src/thread_safe.h"))
+    (work / "test.cpp").write_text(code)
+    args = ["g++", "-std=c++20", "-fsanitize=address,undefined", "-g", "-I" + str(ROOT / "src")]
+    if os.getenv("AUDIT_JSON_INCLUDE"):
+        args += ["-I" + os.environ["AUDIT_JSON_INCLUDE"]]
+    subprocess.run(args + [str(work / "test.cpp"), "-pthread", "-o", str(work / "test")], check=True)
+    result = subprocess.run([str(work / "test")], capture_output=True, text=True)
+    print(result.stdout, end="")
+    if result.returncode:
+        print(result.stderr[:4000], file=sys.stderr)
     raise SystemExit(result.returncode)

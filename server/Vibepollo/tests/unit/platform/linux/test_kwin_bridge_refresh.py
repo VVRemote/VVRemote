@@ -53,9 +53,12 @@ class BridgeRefreshTest(unittest.TestCase):
 
     def test_compatible_bridge_uses_only_verified_package_bytes(self):
         self.establish_old_preloads()
-        with patch.dict(HELPER, trusted_path=lambda *args: None,
-                        verify_native_abi=lambda kwin, header, *_: self.assertEqual((kwin, header), (self.kwin, self.header)),
-                        exports=lambda *_: HELPER["BRIDGE_EXPORTS"]):
+        with patch.dict(
+            HELPER,
+            trusted_path=lambda *args: None,
+            verify_native_abi=lambda kwin, header, *_: self.assertEqual((kwin, header), (self.kwin, self.header)),
+            exports=lambda *_: HELPER["BRIDGE_EXPORTS"],
+        ):
             HELPER["activate"](self.libdir, self.candidate, self.header, self.kwin, None)
         for alias in self.aliases:
             self.assertEqual(alias.read_bytes(), self.candidate.read_bytes())
@@ -71,25 +74,43 @@ class BridgeRefreshTest(unittest.TestCase):
 
     def test_signature_mismatch_clears_both_aliases(self):
         self.establish_old_preloads()
+
         def bad_signature(*_):
             raise ValueError("installed signature is incompatible")
-        with patch.dict(HELPER, LIBDIR=self.libdir, trusted_path=lambda *_, **__: None,
-                        pwd=SimpleNamespace(getpwnam=lambda _: SimpleNamespace(pw_uid=100, pw_gid=100)),
-                        verify_native_abi=bad_signature), patch.object(HELPER["os"], "chown"):
+
+        with (
+            patch.dict(
+                HELPER,
+                LIBDIR=self.libdir,
+                trusted_path=lambda *_, **__: None,
+                pwd=SimpleNamespace(getpwnam=lambda _: SimpleNamespace(pw_uid=100, pw_gid=100)),
+                verify_native_abi=bad_signature,
+            ),
+            patch.object(HELPER["os"], "chown"),
+        ):
             with self.assertRaisesRegex(ValueError, "signature is incompatible"):
                 HELPER["update_installed_bridge"]()
         self.assert_inactive()
 
     def test_same_soname_replacement_stays_inactive(self):
         self.establish_old_preloads()
+
         def replace_kwin(*_):
             staged = self.kwin.with_suffix(".new")
             staged.write_bytes(b"replacement")
             staged.replace(self.kwin)
-        with patch.dict(HELPER, LIBDIR=self.libdir, trusted_path=lambda *_, **__: None,
-                        pwd=SimpleNamespace(getpwnam=lambda _: SimpleNamespace(pw_uid=100, pw_gid=100)),
-                        verify_native_abi=replace_kwin,
-                        exports=lambda *_: HELPER["BRIDGE_EXPORTS"]), patch.object(HELPER["os"], "chown"):
+
+        with (
+            patch.dict(
+                HELPER,
+                LIBDIR=self.libdir,
+                trusted_path=lambda *_, **__: None,
+                pwd=SimpleNamespace(getpwnam=lambda _: SimpleNamespace(pw_uid=100, pw_gid=100)),
+                verify_native_abi=replace_kwin,
+                exports=lambda *_: HELPER["BRIDGE_EXPORTS"],
+            ),
+            patch.object(HELPER["os"], "chown"),
+        ):
             with self.assertRaisesRegex(ValueError, "changed during bridge verification"):
                 HELPER["update_installed_bridge"]()
         self.assert_inactive()
@@ -117,8 +138,9 @@ class BridgeRefreshTest(unittest.TestCase):
         self.assertIn("When = PostTransaction\n", post)
         dropin = ARCH / "vibeshine-kwin-local-gpu.conf"
         self.assertGreater(dropin.name, "vibeshine-kwin-gpu.conf")
-        self.assertIn(f"Environment=LD_PRELOAD=\nEnvironmentFile=-/usr/lib/{HELPER['ACTIVATION']}\n",
-                      dropin.read_text())
+        self.assertIn(
+            f"Environment=LD_PRELOAD=\nEnvironmentFile=-/usr/lib/{HELPER['ACTIVATION']}\n", dropin.read_text()
+        )
 
 
 if __name__ == "__main__":

@@ -73,11 +73,7 @@ pub fn is_valid_forward_dst_ip(raw_dst_ip: IpAddr, local_ctx: &LocalVipContext) 
     match canonicalize_embedded_ip(raw_dst_ip) {
         IpAddr::V4(v4) => {
             let oct = v4.octets();
-            if oct[0] == 0
-                || oct[0] == 127
-                || (oct[0] == 169 && oct[1] == 254)
-                || oct[0] >= 224
-            {
+            if oct[0] == 0 || oct[0] == 127 || (oct[0] == 169 && oct[1] == 254) || oct[0] >= 224 {
                 return false;
             }
             if local_ctx.static_v4 == Some(v4)
@@ -124,7 +120,9 @@ pub fn sanitize_config_loopback_forwards(
     let orig_len = existing.len();
     let mut safe_forwards = Vec::with_capacity(orig_len);
     for pf in existing {
-        if is_valid_forward_dst_socket_addr(pf.rule.dst_addr, &local_ctx) && pf.rule.bind_addr.port() != 0 {
+        if is_valid_forward_dst_socket_addr(pf.rule.dst_addr, &local_ctx)
+            && pf.rule.bind_addr.port() != 0
+        {
             safe_forwards.push(pf);
         } else {
             DIAGNOSTIC_RING.push(

@@ -4,42 +4,59 @@ Actual Arch retry and postinstall callers run with private paths and modeled
 unit/process probes. No native package entrypoint, service, or live scope runs.
 Success verifies preserved masks, deferred activation and completed recovery.
 """
+
 from pathlib import Path
-import os, re, subprocess, tempfile, sys
+import os
+import re
+import subprocess
+import tempfile
+import sys
 
-ROOT=Path(sys.argv[1]).resolve()
-BRAND=sys.argv[2]
-assert BRAND in ('vibeshine', 'vibepollo')
-TIPS={BRAND:'current-source'}
+ROOT = Path(sys.argv[1]).resolve()
+BRAND = sys.argv[2]
+assert BRAND in ("vibeshine", "vibepollo")
+TIPS = {BRAND: "current-source"}
 
-def function(source,name):
-    match=re.search(r'^'+name+r'\(\) ([{(])\n',source,re.M)
-    assert match,name
-    end=re.search(r'^'+re.escape('}' if match[1]=='{' else ')')+r'\s*$',source[match.end():],re.M)
-    assert end,name
-    return source[match.start():match.end()+end.end()]+'\n'
 
-results=[]
-for brand,tip in TIPS.items():
-  text=(ROOT/f'packaging/linux/Arch/{brand}.install').read_text()
-  package_names=list(dict.fromkeys(re.findall(r'^('+brand+r'_package_\w+)\(\)',text,re.M)))
-  extras=['prepare_host_upgrade_fence','activate_host_upgrade_fence','quiesce_or_abort','abort_quiesce','unmask_host_for_controller']
-  code='\n'.join(function(text,n) for n in package_names)
-  code+='\n'.join(function(text,brand+'_'+n) for n in extras)
-  code+='\n'.join(function(text,n) for n in ('vq','do_quiesce_machine_host','do_install_prelogin'))
-  code=code.replace('vibeshine-vkms','product-vkms').replace(brand,'product').replace(brand.upper(),'PRODUCT')
-  for unit in ('product.service','product-session-exec.socket','product-vkms-control.socket'):
-    with tempfile.TemporaryDirectory(prefix='kept-record-unowned-mask-') as tmp:
-      stage=Path(tmp)
-      for name in ('systemd','etc-systemd','runtime','fence-dir'):(stage/name).mkdir()
-      helper=stage/'machine-host'
-      helper.write_text('#!/bin/sh\nexit 0\n');helper.chmod(0o755)
-      body=code.replace('0:0:',f'{os.getuid()}:{os.getgid()}:')
-      body=body.replace('/run/systemd/system',str(stage/'systemd')).replace('/etc/systemd/system',str(stage/'etc-systemd'))
-      body=body.replace('/run/product',str(stage/'runtime'))
-      body=body.replace('/usr/libexec/vibeshine/product-machine-host',str(helper))
-      body=body.replace('/usr/libexec/product/product-machine-host',str(helper))
-      body+='''
+def function(source, name):
+    match = re.search(r"^" + name + r"\(\) ([{(])\n", source, re.M)
+    assert match, name
+    end = re.search(r"^" + re.escape("}" if match[1] == "{" else ")") + r"\s*$", source[match.end() :], re.M)
+    assert end, name
+    return source[match.start() : match.end() + end.end()] + "\n"
+
+
+results = []
+for brand, tip in TIPS.items():
+    text = (ROOT / f"packaging/linux/Arch/{brand}.install").read_text()
+    package_names = list(dict.fromkeys(re.findall(r"^(" + brand + r"_package_\w+)\(\)", text, re.M)))
+    extras = [
+        "prepare_host_upgrade_fence",
+        "activate_host_upgrade_fence",
+        "quiesce_or_abort",
+        "abort_quiesce",
+        "unmask_host_for_controller",
+    ]
+    code = "\n".join(function(text, n) for n in package_names)
+    code += "\n".join(function(text, brand + "_" + n) for n in extras)
+    code += "\n".join(function(text, n) for n in ("vq", "do_quiesce_machine_host", "do_install_prelogin"))
+    code = code.replace("vibeshine-vkms", "product-vkms").replace(brand, "product").replace(brand.upper(), "PRODUCT")
+    for unit in ("product.service", "product-session-exec.socket", "product-vkms-control.socket"):
+        with tempfile.TemporaryDirectory(prefix="kept-record-unowned-mask-") as tmp:
+            stage = Path(tmp)
+            for name in ("systemd", "etc-systemd", "runtime", "fence-dir"):
+                (stage / name).mkdir()
+            helper = stage / "machine-host"
+            helper.write_text("#!/bin/sh\nexit 0\n")
+            helper.chmod(0o755)
+            body = code.replace("0:0:", f"{os.getuid()}:{os.getgid()}:")
+            body = body.replace("/run/systemd/system", str(stage / "systemd")).replace(
+                "/etc/systemd/system", str(stage / "etc-systemd")
+            )
+            body = body.replace("/run/product", str(stage / "runtime"))
+            body = body.replace("/usr/libexec/vibeshine/product-machine-host", str(helper))
+            body = body.replace("/usr/libexec/product/product-machine-host", str(helper))
+            body += """
 product_package_transaction="$stage/transaction"
 product_package_lock_held=0
 product_host_upgrade_dropin_dir="$stage/fence-dir"
@@ -141,9 +158,17 @@ do_install_prelogin || exit 104
 ! grep -Eq '^(enable|start) ' "$stage/events" || exit 106
 [ ! -d "$stage/transaction" ] || exit 107
 printf 'PASS external mask preserved, deferred postinstall succeeded: %s\\n' "$external_unit"
-'''
-      result=subprocess.run(['bash','-c',body],env=dict(os.environ,stage=tmp,external_unit=unit),text=True,capture_output=True,timeout=15)
-      if result.returncode:raise SystemExit(f'{brand} {unit}: FAIL {result.returncode}\n{result.stderr}\n{result.stdout}')
-      line=f'{brand} {unit}: {result.stdout.strip()}'
-      print(line,flush=True);results.append(line)
-print('PASS',len(results),'current-source private real retry/postinstall cases; no live actions')
+"""
+            result = subprocess.run(
+                ["bash", "-c", body],
+                env=dict(os.environ, stage=tmp, external_unit=unit),
+                text=True,
+                capture_output=True,
+                timeout=15,
+            )
+            if result.returncode:
+                raise SystemExit(f"{brand} {unit}: FAIL {result.returncode}\n{result.stderr}\n{result.stdout}")
+            line = f"{brand} {unit}: {result.stdout.strip()}"
+            print(line, flush=True)
+            results.append(line)
+print("PASS", len(results), "current-source private real retry/postinstall cases; no live actions")

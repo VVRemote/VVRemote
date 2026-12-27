@@ -1,31 +1,38 @@
 #pragma once
 
 #if defined(_WIN32)
-#include <windows.h>
-#include <wtsapi32.h>
-
-#include <atomic>
+  #include <atomic>
+  #include <windows.h>
+  #include <wtsapi32.h>
 
 namespace vibe::host_daemon::win_session {
   // WM_POWERBROADCAST and WM_ENDSESSION require a top-level window. Use the
   // existing agent stop watcher; the clipboard's HWND_MESSAGE cannot receive them.
   class DesktopEvents {
   public:
-    DesktopEvents(std::atomic<bool> &stop, std::atomic<bool> &refresh) noexcept :
-        stop_(stop), refresh_(refresh) {
+    DesktopEvents(std::atomic<bool> &stop, std::atomic<bool> &refresh) noexcept:
+        stop_(stop),
+        refresh_(refresh) {
       WNDCLASSW wc {};
       wc.lpfnWndProc = on_message;
       wc.hInstance = GetModuleHandleW(nullptr);
       wc.lpszClassName = L"VVRemoteHostDesktopEvents";
-      if (!RegisterClassW(&wc) && GetLastError() != ERROR_CLASS_ALREADY_EXISTS) return;
-      window_ = CreateWindowExW(WS_EX_NOACTIVATE | WS_EX_TOOLWINDOW, wc.lpszClassName, L"",
-        WS_POPUP, 0, 0, 0, 0, nullptr, nullptr, wc.hInstance, this);
-      if (window_) subscribed_ = WTSRegisterSessionNotification(window_, NOTIFY_FOR_THIS_SESSION) != FALSE;
+      if (!RegisterClassW(&wc) && GetLastError() != ERROR_CLASS_ALREADY_EXISTS) {
+        return;
+      }
+      window_ = CreateWindowExW(WS_EX_NOACTIVATE | WS_EX_TOOLWINDOW, wc.lpszClassName, L"", WS_POPUP, 0, 0, 0, 0, nullptr, nullptr, wc.hInstance, this);
+      if (window_) {
+        subscribed_ = WTSRegisterSessionNotification(window_, NOTIFY_FOR_THIS_SESSION) != FALSE;
+      }
     }
 
     ~DesktopEvents() {
-      if (subscribed_) WTSUnRegisterSessionNotification(window_);
-      if (window_) DestroyWindow(window_);
+      if (subscribed_) {
+        WTSUnRegisterSessionNotification(window_);
+      }
+      if (window_) {
+        DestroyWindow(window_);
+      }
     }
 
     DesktopEvents(const DesktopEvents &) = delete;
@@ -33,7 +40,9 @@ namespace vibe::host_daemon::win_session {
 
     void dispatch() const noexcept {
       MSG msg {};
-      while (PeekMessageW(&msg, nullptr, 0, 0, PM_REMOVE)) DispatchMessageW(&msg);
+      while (PeekMessageW(&msg, nullptr, 0, 0, PM_REMOVE)) {
+        DispatchMessageW(&msg);
+      }
     }
 
   private:
@@ -44,7 +53,9 @@ namespace vibe::host_daemon::win_session {
       }
       auto *self = reinterpret_cast<DesktopEvents *>(GetWindowLongPtrW(hwnd, GWLP_USERDATA));
       if (self) {
-        if (msg == WM_QUERYENDSESSION) return TRUE;
+        if (msg == WM_QUERYENDSESSION) {
+          return TRUE;
+        }
         if ((msg == WM_ENDSESSION && wp) ||
             (msg == WM_WTSSESSION_CHANGE && wp == WTS_SESSION_LOGOFF)) {
           self->stop_.store(true, std::memory_order_release);
@@ -52,11 +63,13 @@ namespace vibe::host_daemon::win_session {
         }
         if ((msg == WM_POWERBROADCAST && (wp == PBT_APMRESUMEAUTOMATIC || wp == PBT_APMRESUMESUSPEND)) ||
             (msg == WM_WTSSESSION_CHANGE && (wp == WTS_SESSION_UNLOCK ||
-              wp == WTS_CONSOLE_CONNECT || wp == WTS_REMOTE_CONNECT))) {
+                                             wp == WTS_CONSOLE_CONNECT || wp == WTS_REMOTE_CONNECT))) {
           self->refresh_.store(true, std::memory_order_release);
           return TRUE;
         }
-        if (msg == WM_CLOSE) return 0;
+        if (msg == WM_CLOSE) {
+          return 0;
+        }
       }
       return DefWindowProcW(hwnd, msg, wp, lp);
     }

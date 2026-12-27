@@ -5,6 +5,7 @@ The full allocation/selection functions are extracted unchanged; fake VHF and
 ViGEm objects expose configurable availability and profile-allocation results.
 --baseline reads input.cpp from HEAD. No kernel driver or controller is required.
 """
+
 from pathlib import Path
 import os
 import subprocess
@@ -12,25 +13,32 @@ import sys
 import tempfile
 
 ROOT = Path(__file__).resolve().parents[2]
-PATH = 'src/platform/windows/input.cpp'
-source = (subprocess.check_output(['git', 'show', 'HEAD:' + PATH], cwd=ROOT, text=True)
-          if '--baseline' in sys.argv else '\n'.join((ROOT / r).read_text() for r in (
-              PATH, 'src/platform/windows/input_context_types.h', 'src/platform/windows/input_gamepad.cpp'
-          ) if (ROOT / r).exists()))
+PATH = "src/platform/windows/input.cpp"
+source = (
+    subprocess.check_output(["git", "show", "HEAD:" + PATH], cwd=ROOT, text=True)
+    if "--baseline" in sys.argv
+    else "\n".join(
+        (ROOT / r).read_text()
+        for r in (PATH, "src/platform/windows/input_context_types.h", "src/platform/windows/input_gamepad.cpp")
+        if (ROOT / r).exists()
+    )
+)
+
 
 def block(text, marker):
     start = text.index(marker)
-    end = text.index('{', start)
+    end = text.index("{", start)
     depth = 1
     while depth:
         end += 1
-        depth += (text[end] == '{') - (text[end] == '}')
-    return text[start:end + 1]
+        depth += (text[end] == "{") - (text[end] == "}")
+    return text[start : end + 1]
 
-policy = (ROOT/'src/platform/windows/vhf_gamepad_policy.h').read_text()
+
+policy = (ROOT / "src/platform/windows/vhf_gamepad_policy.h").read_text()
 # vhf_profile_e moved into the policy header upstream; keep both texts searchable.
-header = policy + '\n' + (ROOT/'src/platform/windows/vhf_gamepad.h').read_text()
-prefix = r'''
+header = policy + "\n" + (ROOT / "src/platform/windows/vhf_gamepad.h").read_text()
+prefix = r"""
 #include <cstdint>
 #include <iostream>
 #include <memory>
@@ -85,17 +93,17 @@ struct input_raw_t {
  gamepad_backend_e gamepad_backend[MAX_GAMEPADS]{};
 };
 using input_t=std::shared_ptr<input_raw_t>;
-'''.replace('PROFILE_ENUM',block(header,'enum class vhf_profile_e'))
-prefix=prefix.replace('BACKEND_ENUM',block(policy,'enum class backend_e'))
-prefix=prefix.replace('BACKEND_SELECT',block(policy,'[[nodiscard]] constexpr backend_e select_automatic_backend('))
+""".replace("PROFILE_ENUM", block(header, "enum class vhf_profile_e"))
+prefix = prefix.replace("BACKEND_ENUM", block(policy, "enum class backend_e"))
+prefix = prefix.replace("BACKEND_SELECT", block(policy, "[[nodiscard]] constexpr backend_e select_automatic_backend("))
 # The production profile-selection policy (upstream moved it out of input.cpp).
-policy_cpp=(ROOT/'src/platform/windows/vhf_gamepad_policy.cpp').read_text()
-prefix=prefix.replace('IS_STEAM_CLIENT',block(policy_cpp,'bool is_steam_controller_client('))
-prefix=prefix.replace('SELECT_DESIRED',block(policy_cpp,'vhf_profile_e select_desired_profile('))
+policy_cpp = (ROOT / "src/platform/windows/vhf_gamepad_policy.cpp").read_text()
+prefix = prefix.replace("IS_STEAM_CLIENT", block(policy_cpp, "bool is_steam_controller_client("))
+prefix = prefix.replace("SELECT_DESIRED", block(policy_cpp, "vhf_profile_e select_desired_profile("))
 # get_capabilities() asks the policy whether the selection can yield a touchpad (upstream
 # moved that decision out of input.cpp too); use the production function.
-prefix=prefix.replace('SUPPORTS_TOUCH',block(policy_cpp,'bool supports_controller_touch('))
-suffix = r'''
+prefix = prefix.replace("SUPPORTS_TOUCH", block(policy_cpp, "bool supports_controller_touch("))
+suffix = r"""
 }
 int main(){
  using namespace platf;
@@ -164,13 +172,36 @@ int main(){
  }
  std::cout<<checks<<" checks; "<<errors<<" failures\n";return errors?1:0;
 }
-'''
-code=prefix+'\n'.join(block(source,m) for m in [
-    'static bool vhf_gamepad_selected(', 'static vhf_profile_e vhf_desired_profile(',
-    'int alloc_gamepad(input_t &', 'platform_caps::caps_t get_capabilities('])+suffix
-with tempfile.TemporaryDirectory(prefix='vhf-fallback-') as directory:
-    work=Path(directory)
-    (work/'test.cpp').write_text(code)
-    subprocess.run(['g++','-std=c++20','-g','-fsanitize=address,undefined','-fno-omit-frame-pointer',
-                    str(work/'test.cpp'),'-o',str(work/'test')],check=True)
-    raise SystemExit(subprocess.run([str(work/'test')],env=dict(os.environ,ASAN_OPTIONS='detect_leaks=0')).returncode)
+"""
+code = (
+    prefix
+    + "\n".join(
+        block(source, m)
+        for m in [
+            "static bool vhf_gamepad_selected(",
+            "static vhf_profile_e vhf_desired_profile(",
+            "int alloc_gamepad(input_t &",
+            "platform_caps::caps_t get_capabilities(",
+        ]
+    )
+    + suffix
+)
+with tempfile.TemporaryDirectory(prefix="vhf-fallback-") as directory:
+    work = Path(directory)
+    (work / "test.cpp").write_text(code)
+    subprocess.run(
+        [
+            "g++",
+            "-std=c++20",
+            "-g",
+            "-fsanitize=address,undefined",
+            "-fno-omit-frame-pointer",
+            str(work / "test.cpp"),
+            "-o",
+            str(work / "test"),
+        ],
+        check=True,
+    )
+    raise SystemExit(
+        subprocess.run([str(work / "test")], env=dict(os.environ, ASAN_OPTIONS="detect_leaks=0")).returncode
+    )

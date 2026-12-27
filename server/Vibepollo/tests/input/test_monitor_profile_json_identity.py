@@ -7,12 +7,15 @@ blocks and source environment/UUID decoding execute actual production helpers;
 name/config fields and external HTTP/file/cache operations use narrow adapters. This is not
 a TLS handler, full process parser, native host or device integration test.
 """
+
 from pathlib import Path
-import argparse, subprocess, tempfile
+import argparse
+import subprocess
+import tempfile
 from test_monitor_profile_catalog_identity import fixture as catalog_fixture
 from test_delayed_mouse_release import function
 
-ADAPTERS=r"""
+ADAPTERS = r"""
 #include "src/boost_process_shim.h"
 #include <boost/property_tree/json_parser.hpp>
 #include <boost/algorithm/string.hpp>
@@ -44,7 +47,7 @@ namespace confighttp {
 std::recursive_mutex& apps_file_mutex(){static std::recursive_mutex value;return value;}
 bool refresh_client_apps_cache(json& value,bool=true){++fixture_writes;fixture_disk=value;return true;}
 """
-TESTS=r"""
+TESTS = r"""
 json save_json(json input,json apps) {
  fixture_disk={{"env",fixture_environment},{"apps",apps}};fixture_writes=0;fixture_response={};fixture_http=0;
  auto request=std::make_shared<request_t>();request->content<<input.dump();
@@ -199,36 +202,73 @@ int main(int argc,char**argv) {
  old_catalog_main();return json_main();
 }
 """
-def fixture(root, windows=False):
- s=(root/'src/confighttp.cpp').read_text();p=(root/'src/process.cpp').read_text()
- base=catalog_fixture(root).replace('int main() {','int old_catalog_main() {').replace('\n}\n', '\n}\n',1)
- # old catalog main needs a return now that it is an ordinary function.
- end=base.rfind('\n}');base=base[:end]+'\n return 0;'+base[end:]
- helper='\n'.join(function(s,x) for x in ['std::optional<size_t> find_app_index_by_uuid(','remote_session::control_e configurable_remote_session(','bool ensure_remote_session_apps(','void saveApp('])
- migration='namespace proc {'+function(p,'void migrate_apps(')+function(p,'void migration_v2(')+'}\n' if 'void migrate_apps(' in p else ''
- # Run the production environment and UUID decoder, not a literal adapter.
- signatures=['std::string_view::iterator find_match(', 'std::string parse_env_val(']
- if 'configured_app_environment(' in p:
-  signatures=['bool is_valid_env_key(']+signatures+['bp::native_environment configured_app_environment(',
-   'std::string configured_app_uuid(',
-   'std::vector<std::string> configured_app_uuids(bp::native_environment &env,',
-   'std::vector<std::string> configured_app_uuids_from_text(',
-   'std::vector<std::string> configured_app_uuids(const nlohmann::json &file_tree)']
- else:
-  signatures+=['std::vector<std::string> configured_app_uuids(const nlohmann::json &file_tree)']
- signatures+=['std::string_view configured_monitor_profile_error_from_file(', 'std::string_view configured_monitor_profile_error(', 'std::string_view monitor_profile_changes_error(']
- bodies=[]
- for signature in signatures:
-  body=function(p,signature)
-  if windows and signature=='std::string parse_env_val(': body='#define _WIN32\n'+body+'\n#undef _WIN32\n'
-  bodies.append(body)
- production='namespace proc {\n'+'\n'.join(bodies)+'\n}\n'
- production+='constexpr bool source_uuid_expansion='+str('configured_app_environment(' in p).lower()+';\nconstexpr bool windows_save_path='+str(windows).lower()+';\n'
 
- if 'configured_app_environment(' in p:
-  a=p.index('        const int json_index = i++;');z=p.index('        proc::ctx_t ctx;',a);guard=p[a:z]
-  a=p.index('ctx.remote_monitor_profile =');z=p.index(';',a)+1;marker=p[a:z]
-  setup=r"""
+
+def fixture(root, windows=False):
+    s = (root / "src/confighttp.cpp").read_text()
+    p = (root / "src/process.cpp").read_text()
+    base = catalog_fixture(root).replace("int main() {", "int old_catalog_main() {").replace("\n}\n", "\n}\n", 1)
+    # old catalog main needs a return now that it is an ordinary function.
+    end = base.rfind("\n}")
+    base = base[:end] + "\n return 0;" + base[end:]
+    helper = "\n".join(
+        function(s, x)
+        for x in [
+            "std::optional<size_t> find_app_index_by_uuid(",
+            "remote_session::control_e configurable_remote_session(",
+            "bool ensure_remote_session_apps(",
+            "void saveApp(",
+        ]
+    )
+    migration = (
+        "namespace proc {" + function(p, "void migrate_apps(") + function(p, "void migration_v2(") + "}\n"
+        if "void migrate_apps(" in p
+        else ""
+    )
+    # Run the production environment and UUID decoder, not a literal adapter.
+    signatures = ["std::string_view::iterator find_match(", "std::string parse_env_val("]
+    if "configured_app_environment(" in p:
+        signatures = (
+            ["bool is_valid_env_key("]
+            + signatures
+            + [
+                "bp::native_environment configured_app_environment(",
+                "std::string configured_app_uuid(",
+                "std::vector<std::string> configured_app_uuids(bp::native_environment &env,",
+                "std::vector<std::string> configured_app_uuids_from_text(",
+                "std::vector<std::string> configured_app_uuids(const nlohmann::json &file_tree)",
+            ]
+        )
+    else:
+        signatures += ["std::vector<std::string> configured_app_uuids(const nlohmann::json &file_tree)"]
+    signatures += [
+        "std::string_view configured_monitor_profile_error_from_file(",
+        "std::string_view configured_monitor_profile_error(",
+        "std::string_view monitor_profile_changes_error(",
+    ]
+    bodies = []
+    for signature in signatures:
+        body = function(p, signature)
+        if windows and signature == "std::string parse_env_val(":
+            body = "#define _WIN32\n" + body + "\n#undef _WIN32\n"
+        bodies.append(body)
+    production = "namespace proc {\n" + "\n".join(bodies) + "\n}\n"
+    production += (
+        "constexpr bool source_uuid_expansion="
+        + str("configured_app_environment(" in p).lower()
+        + ";\nconstexpr bool windows_save_path="
+        + str(windows).lower()
+        + ";\n"
+    )
+
+    if "configured_app_environment(" in p:
+        a = p.index("        const int json_index = i++;")
+        z = p.index("        proc::ctx_t ctx;", a)
+        guard = p[a:z]
+        a = p.index("ctx.remote_monitor_profile =")
+        z = p.index(";", a) + 1
+        marker = p[a:z]
+        setup = r"""
  const json json_tree={{"env",fixture_environment},{"apps",rows}};
  pt::ptree tree;std::stringstream input(json_tree.dump());pt::read_json(input,tree);
  auto &apps_node=tree.get_child("apps");auto &env_vars=tree.get_child("env");
@@ -237,29 +277,49 @@ def fixture(root, windows=False):
  std::vector<std::string_view> configured_uuid_views;for(const auto& uuid:configured_uuids)configured_uuid_views.push_back(uuid);
  for(auto& [_,app_node]:apps_node) {
 """
-  uuid_decode='ctx.uuid = proc::configured_app_uuid(this_env, app_node);'
- else:
-  a=p.index('          const int json_index = i++;');z=p.index('          proc::ctx_t ctx {};',a);guard=p[a:z]
-  a=p.index('ctx.remote_monitor_profile =');z=p.index(';',a)+1;marker=p[a:z]
-  setup=r"""
+        uuid_decode = "ctx.uuid = proc::configured_app_uuid(this_env, app_node);"
+    else:
+        a = p.index("          const int json_index = i++;")
+        z = p.index("          proc::ctx_t ctx {};", a)
+        guard = p[a:z]
+        a = p.index("ctx.remote_monitor_profile =")
+        z = p.index(";", a) + 1
+        marker = p[a:z]
+        setup = r"""
  const json tree={{"env",fixture_environment},{"apps",rows}};const auto& json_tree=tree;
 """
-  # Exact target environment seed and configured override statements.
-  a=p.index('    auto this_env = bp::this_process::env();',p.index('std::optional<proc::proc_t> parse('));z=p.index('    std::set<std::string> ids;',a)
-  seed=p[a:z]
-  a=p.index('        if (tree.contains("env")',p.index('std::optional<proc::proc_t> parse('));z=p.index('\n\n        // Ensure',a)
-  setup+=seed+p[a:z]+'\n for(auto& app_node:tree["apps"]) {\n'
-  production=production.replace('namespace proc {\n','namespace proc {\n'+function(p,'bool is_valid_env_key(')+'\n',1)
-  uuid_decode='ctx.uuid = app_node.at("uuid");'
-  guard=guard.replace('configured_monitor_profile_error(app_node, tree)','proc::configured_monitor_profile_error(app_node, tree)')
-  setup=setup.replace('is_valid_env_key(', 'proc::is_valid_env_key(').replace(' = parse_env_val(', ' = proc::parse_env_val(')
- parser=r"""
+        # Exact target environment seed and configured override statements.
+        a = p.index("    auto this_env = bp::this_process::env();", p.index("std::optional<proc::proc_t> parse("))
+        z = p.index("    std::set<std::string> ids;", a)
+        seed = p[a:z]
+        a = p.index('        if (tree.contains("env")', p.index("std::optional<proc::proc_t> parse("))
+        z = p.index("\n\n        // Ensure", a)
+        setup += seed + p[a:z] + '\n for(auto& app_node:tree["apps"]) {\n'
+        production = production.replace(
+            "namespace proc {\n", "namespace proc {\n" + function(p, "bool is_valid_env_key(") + "\n", 1
+        )
+        uuid_decode = 'ctx.uuid = app_node.at("uuid");'
+        guard = guard.replace(
+            "configured_monitor_profile_error(app_node, tree)", "proc::configured_monitor_profile_error(app_node, tree)"
+        )
+        setup = setup.replace("is_valid_env_key(", "proc::is_valid_env_key(").replace(
+            " = parse_env_val(", " = proc::parse_env_val("
+        )
+    parser = (
+        r"""
 std::vector<proc::ctx_t> parse_profile_rows(const json& rows) {
  int i=0;std::vector<proc::ctx_t> result;
  std::set<std::string> ids,active;std::map<std::string,proc::catalog::alias_state_t> state;bool changed=false;
-"""+setup+guard+r"""
+"""
+        + setup
+        + guard
+        + r"""
   const auto& japp=json_tree["apps"][json_index];proc::ctx_t ctx;ctx.configured_index=static_cast<std::size_t>(json_index);
-"""+marker+'\n'+uuid_decode+r"""
+"""
+        + marker
+        + "\n"
+        + uuid_decode
+        + r"""
   ctx.name=japp.value("name",std::string{});
   if(japp.contains("config-overrides"))for(const auto& [key,value]:japp["config-overrides"].items())ctx.config_overrides[key]=value.is_string()?value.get<std::string>():value.dump();
   proc::catalog::app_identity_t app{.name=ctx.name,.uuid=ctx.uuid,.art_version="default"};
@@ -269,28 +329,45 @@ std::vector<proc::ctx_t> parse_profile_rows(const json& rows) {
  return result;
 }
 """
+    )
 
- a=s.index('        if (const auto error = proc::monitor_profile_changes_error(original_file_tree, file_tree, content);',s.index('  void getApps('))
- guard_body=function(s,s[a:s.index('{',a)+1])
- publication='void get_normalization_guard(const std::string& content,json file_tree) {const auto original_file_tree=json::parse(content);fixture_http=0;fixture_writes=0;fixture_response={};int response=0;auto request=std::make_shared<request_t>();\n'+guard_body+'\n++fixture_writes;}\n'
- # Extract the actual GET UUID normalization and snapshot ID annotation blocks.
- a=s.index('// Ensure each app has a UUID');a=s.index('if (',a)
- get_normalization=function(s,s[a:s.index('{',a)+1])
- a=s.index('          const auto apps_snapshot = proc::proc.get_apps();',s.index('// Add computed app ids'))
- z=s.index('        } catch (...) {',a);get_ids=s[a:z]
- get_tests=r"""
+    a = s.index(
+        "        if (const auto error = proc::monitor_profile_changes_error(original_file_tree, file_tree, content);",
+        s.index("  void getApps("),
+    )
+    guard_body = function(s, s[a : s.index("{", a) + 1])
+    publication = (
+        "void get_normalization_guard(const std::string& content,json file_tree) {const auto original_file_tree=json::parse(content);fixture_http=0;fixture_writes=0;fixture_response={};int response=0;auto request=std::make_shared<request_t>();\n"
+        + guard_body
+        + "\n++fixture_writes;}\n"
+    )
+    # Extract the actual GET UUID normalization and snapshot ID annotation blocks.
+    a = s.index("// Ensure each app has a UUID")
+    a = s.index("if (", a)
+    get_normalization = function(s, s[a : s.index("{", a) + 1])
+    a = s.index("          const auto apps_snapshot = proc::proc.get_apps();", s.index("// Add computed app ids"))
+    z = s.index("        } catch (...) {", a)
+    get_ids = s[a:z]
+    get_tests = (
+        r"""
 void get_apps_regressions() {
  const std::string fresh="a1234567-1234-4234-8234-123456789abc";
  json bad={{"name","Invalid marked"},{"remote-monitor-profile",true}};
  json normal={{"name","Normal"},{"uuid","normal"}};json file_tree={{"apps",json::array({bad,normal,normal})}};
  auto original_file_tree=file_tree;std::string content=file_tree.dump();
  bool mutated=false;for(auto &app:file_tree["apps"]) {
-"""+get_normalization+r"""
+"""
+        + get_normalization
+        + r"""
  }
  assert(!file_tree["apps"][0].contains("uuid"));assert(!mutated);
  clear_admission();proc::proc.apps.push_back({"normal",false,{},"123","Normal"});proc::proc.apps.push_back({"normal",false,{},"456","Normal duplicate"});
  proc::proc.apps[0].configured_index=1;proc::proc.apps[1].configured_index=2;
-"""+"{\n"+get_ids+"}\n"+r"""
+"""
+        + "{\n"
+        + get_ids
+        + "}\n"
+        + r"""
  assert(!file_tree["apps"][0].contains("id"));assert(file_tree["apps"][0]["index"]==0);
  assert(file_tree["apps"][1]["id"]=="123" && file_tree["apps"][1]["index"]==1);
  assert(file_tree["apps"][2]["id"]=="456" && file_tree["apps"][2]["index"]==2);
@@ -300,7 +377,11 @@ void get_apps_regressions() {
  file_tree={{"env",fixture_environment},{"apps",json::array({profile,ordinary_env,ordinary_env})}};
  original_file_tree=file_tree;content=file_tree.dump();
  proc::proc.apps=parse_profile_rows(file_tree["apps"]);
-"""+"{\n"+get_ids+"}\n"+r"""
+"""
+        + "{\n"
+        + get_ids
+        + "}\n"
+        + r"""
  assert(file_tree["apps"][0].contains("id")==!source_uuid_expansion);
  assert(file_tree["apps"][1]["id"]!=file_tree["apps"][2]["id"]);
  fixture_environment=json::object();
@@ -308,7 +389,11 @@ void get_apps_regressions() {
  original_file_tree=file_tree;content=file_tree.dump();
  clear_admission();proc::proc.apps.push_back({"stale",false,{},"123","Old ordinary"});proc::proc.apps[0].configured_index=0;
  proc::proc.apps.push_back({fresh,false,{},"456","Old ordinary same uuid"});proc::proc.apps[1].configured_index=1;
-"""+"{\n"+get_ids+"}\n"+r"""
+"""
+        + "{\n"
+        + get_ids
+        + "}\n"
+        + r"""
  assert(!file_tree["apps"][0].contains("id")&&!file_tree["apps"][1].contains("id"));
  fixture_environment=json::object();
  const auto builtin=remote_session::synthetic(remote_session::control_e::monitor);
@@ -318,9 +403,10 @@ void get_apps_regressions() {
  assert(std::count_if(file_tree["apps"].begin(),file_tree["apps"].end(),[&](const auto& row){return row.value("uuid",std::string{})==builtin.uuid&&!remote_session::marked_monitor_profile(row);})==1);
 }
 """
- migration_tests='void migration_regressions() {}\n'
- if migration:
-  migration_tests=r"""
+    )
+    migration_tests = "void migration_regressions() {}\n"
+    if migration:
+        migration_tests = r"""
 void migration_regressions() {
  for(const json value:{json(""),json(nullptr),json(12),json(false),json("not-a-uuid"),json("9a1c5a25-58fe-40e0-b9aa-7d3f00000005")}) {
   json bad={{"name","Invalid"},{"remote-monitor-profile",true},{"uuid",value}};
@@ -331,17 +417,22 @@ void migration_regressions() {
  json tree={{"apps",json::array({missing})}};proc::migration_v2(tree);assert(tree["apps"][0]==missing);
 }
 """
- native_tests='void native_identity_regressions() {}\n'
- if (root/'src/legacy_generated_app_identities.h').exists():
-  # The fallback desktop is no longer created on failed loads, but its old
-  # identity remains reserved for existing clients and saved state.
-  generated=['ctx.uuid = FALLBACK_DESKTOP_UUID;']
-  for token in ['REMOTE_INPUT_UUID','TERMINATE_APP_UUID']:
-   a=p.index('ctx.uuid = '+token+';');generated.append(p[a:p.index(';',a)+1])
-  virtual=(root/'src/builtin_virtual_display.h').read_text();a=virtual.index('ctx.uuid = VIRTUAL_DISPLAY_UUID;');generated.append(virtual[a:virtual.index(';',a)+1])
-  native_tests='#include "src/legacy_generated_app_identities.h"\nvoid native_identity_regressions() {std::vector<proc::ctx_t> generated;\n'
-  native_tests+='\n'.join('{proc::ctx_t ctx;'+assignment+'generated.push_back(ctx);}' for assignment in generated)
-  native_tests+=r"""
+    native_tests = "void native_identity_regressions() {}\n"
+    if (root / "src/legacy_generated_app_identities.h").exists():
+        # The fallback desktop is no longer created on failed loads, but its old
+        # identity remains reserved for existing clients and saved state.
+        generated = ["ctx.uuid = FALLBACK_DESKTOP_UUID;"]
+        for token in ["REMOTE_INPUT_UUID", "TERMINATE_APP_UUID"]:
+            a = p.index("ctx.uuid = " + token + ";")
+            generated.append(p[a : p.index(";", a) + 1])
+        virtual = (root / "src/builtin_virtual_display.h").read_text()
+        a = virtual.index("ctx.uuid = VIRTUAL_DISPLAY_UUID;")
+        generated.append(virtual[a : virtual.index(";", a) + 1])
+        native_tests = '#include "src/legacy_generated_app_identities.h"\nvoid native_identity_regressions() {std::vector<proc::ctx_t> generated;\n'
+        native_tests += "\n".join(
+            "{proc::ctx_t ctx;" + assignment + "generated.push_back(ctx);}" for assignment in generated
+        )
+        native_tests += r"""
   for(const auto& native:generated) {
    for(bool lower:{false,true}) {
     auto uuid=native.uuid;if(lower)std::transform(uuid.begin(),uuid.end(),uuid.begin(),[](unsigned char c){return std::tolower(c);});
@@ -357,22 +448,64 @@ void migration_regressions() {
   std::cout<<"PASS active generated UUID assignments and reserved legacy fallback Desktop, both cases; marked API/load/projection rejection and unchanged ordinary identity routing\n";
  }
 """
- windows_prelude=''
- if windows:
-  playnite=(root/'src/platform/windows/playnite_sync_policy.cpp').read_text()
-  windows_prelude='namespace platf::playnite::sync::policy {\n'+function(playnite,'std::string canonical_playnite_app_uuid(')+'\n}\n'
-  windows_prelude+='namespace confighttp {void enhance_app_with_playnite_cover(json&){} void enhance_app_with_playnite_icon(json&){} }\n'
-  helper='#define _WIN32\n'+helper+'\n#undef _WIN32\n'
- return base+ADAPTERS+'}\n'+production+migration+windows_prelude+'namespace confighttp {\n'+helper+'}\n'+parser+get_tests+migration_tests+publication+TESTS.replace('int json_main() {',native_tests+'int json_main() {')
+    windows_prelude = ""
+    if windows:
+        playnite = (root / "src/platform/windows/playnite_sync_policy.cpp").read_text()
+        windows_prelude = (
+            "namespace platf::playnite::sync::policy {\n"
+            + function(playnite, "std::string canonical_playnite_app_uuid(")
+            + "\n}\n"
+        )
+        windows_prelude += "namespace confighttp {void enhance_app_with_playnite_cover(json&){} void enhance_app_with_playnite_icon(json&){} }\n"
+        helper = "#define _WIN32\n" + helper + "\n#undef _WIN32\n"
+    return (
+        base
+        + ADAPTERS
+        + "}\n"
+        + production
+        + migration
+        + windows_prelude
+        + "namespace confighttp {\n"
+        + helper
+        + "}\n"
+        + parser
+        + get_tests
+        + migration_tests
+        + publication
+        + TESTS.replace("int json_main() {", native_tests + "int json_main() {")
+    )
 
 
-
-if __name__=='__main__':
- parser=argparse.ArgumentParser();parser.add_argument('--save-cpp',type=Path);parser.add_argument('--save-exe',type=Path);parser.add_argument('--json-include',type=Path);parser.add_argument('--windows',action='store_true');args=parser.parse_args()
- root=Path(__file__).resolve().parents[2]
- with tempfile.TemporaryDirectory() as tmp:
-  cpp=Path(tmp)/'json.cpp';cpp.write_text(fixture(root,args.windows))
-  if args.save_cpp:args.save_cpp.write_text(cpp.read_text())
-  exe=args.save_exe or Path(tmp)/'json'
-  subprocess.run(['g++','-std=c++23','-O0','-pthread','-I'+str(root),'-I'+str(root/'src'),*(['-I'+str(args.json_include)] if args.json_include else []),str(root/'src/app_catalog_policy.cpp'),str(root/'src/remote_session.cpp'),str(cpp),'-lboost_process','-o',str(exe)],check=True)
-  subprocess.run([str(exe)],check=True)
+if __name__ == "__main__":
+    parser = argparse.ArgumentParser()
+    parser.add_argument("--save-cpp", type=Path)
+    parser.add_argument("--save-exe", type=Path)
+    parser.add_argument("--json-include", type=Path)
+    parser.add_argument("--windows", action="store_true")
+    args = parser.parse_args()
+    root = Path(__file__).resolve().parents[2]
+    with tempfile.TemporaryDirectory() as tmp:
+        cpp = Path(tmp) / "json.cpp"
+        cpp.write_text(fixture(root, args.windows))
+        if args.save_cpp:
+            args.save_cpp.write_text(cpp.read_text())
+        exe = args.save_exe or Path(tmp) / "json"
+        subprocess.run(
+            [
+                "g++",
+                "-std=c++23",
+                "-O0",
+                "-pthread",
+                "-I" + str(root),
+                "-I" + str(root / "src"),
+                *(["-I" + str(args.json_include)] if args.json_include else []),
+                str(root / "src/app_catalog_policy.cpp"),
+                str(root / "src/remote_session.cpp"),
+                str(cpp),
+                "-lboost_process",
+                "-o",
+                str(exe),
+            ],
+            check=True,
+        )
+        subprocess.run([str(exe)], check=True)

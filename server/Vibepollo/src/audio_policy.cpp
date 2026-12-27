@@ -23,10 +23,7 @@ namespace audio::policy {
     return custom.value_or(base);
   }
 
-  std::string select_sink(const sink_catalog_t &catalog,
-                          const std::string &configured_sink,
-                          int channels,
-                          bool host_audio_enabled) {
+  std::string select_sink(const sink_catalog_t &catalog, const std::string &configured_sink, int channels, bool host_audio_enabled) {
     std::string selected = configured_sink.empty() ? catalog.host : configured_sink;
     if (!host_audio_enabled || selected.empty()) {
       const std::optional<std::string> *virtual_sink = nullptr;
@@ -48,11 +45,7 @@ namespace audio::policy {
     return selected;
   }
 
-  std::string select_stream_sink(const sink_catalog_t &catalog,
-                                 const std::string &configured_sink,
-                                 const std::string &configured_virtual_sink,
-                                 int channels,
-                                 bool host_audio_enabled) {
+  std::string select_stream_sink(const sink_catalog_t &catalog, const std::string &configured_sink, const std::string &configured_virtual_sink, int channels, bool host_audio_enabled) {
     const bool managed_virtual_sink = !configured_virtual_sink.empty();
     return select_sink(
       catalog,

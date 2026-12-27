@@ -36,6 +36,7 @@ namespace proc::catalog {
     environment_t environment;
     std::vector<ctx_t> apps;
   };
+
   using replace_idle_process_t = std::function<void(snapshot_t &&)>;
 
   // Caller owns both state mutexes, as proc_t's move assignment does.
@@ -61,17 +62,16 @@ namespace proc::catalog {
     std::shared_mutex &configuration;
     std::recursive_mutex &apps_file;
   };
+
   using read_snapshot_t = std::function<std::optional<snapshot_t>(const std::string &)>;
   using schedule_t = std::function<void(std::function<void()>, std::chrono::milliseconds)>;
 
   // A termination caller can already own lifecycle/configuration admission.
   // Queue its refresh request with an owned path; never reenter those gates on
   // the same stack. The scheduled worker uses normal nonblocking admission.
-  void defer_refresh(std::string file_name,
-    std::function<void(const std::string &)> request_refresh, schedule_t schedule);
+  void defer_refresh(std::string file_name, std::function<void(const std::string &)> request_refresh, schedule_t schedule);
 
   // Only parsing, OS process replacement and task/time scheduling are external
   // boundaries. Admission, publication and retries live in this implementation.
-  void refresh(std::string file_name, refresh_gates_t gates, state_view_t target,
-    read_snapshot_t read_snapshot, replace_idle_process_t replace_idle_process, schedule_t schedule);
+  void refresh(std::string file_name, refresh_gates_t gates, state_view_t target, read_snapshot_t read_snapshot, replace_idle_process_t replace_idle_process, schedule_t schedule);
 }  // namespace proc::catalog

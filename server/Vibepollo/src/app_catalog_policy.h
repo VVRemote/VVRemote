@@ -26,19 +26,22 @@ namespace proc::catalog {
   bool machine_image_path_is_confined(
     const std::string &image_path,
     const std::string &assets_root,
-    const std::string &covers_root);
+    const std::string &covers_root
+  );
   std::string validate_image_path(
     std::string image_path,
     const std::string &assets_root,
     const std::string &default_image,
-    const image_reader_t &read_image);
+    const image_reader_t &read_image
+  );
   // Read configured artwork without substituting a placeholder. Both callbacks
   // retain the runtime's platform-specific filesystem restrictions.
   std::optional<std::string> read_configured_image(
     const std::string &image_path,
     const std::string &assets_root,
     const image_reader_t &read_header,
-    const image_content_reader_t &read_content);
+    const image_content_reader_t &read_content
+  );
 
   using image_stamp_reader_t = std::function<std::optional<std::string>(const std::string &)>;
   // A web preview key belongs to the parsed path and its current file stamp,
@@ -48,17 +51,20 @@ namespace proc::catalog {
     const std::string &assets_root,
     const std::string &art_version,
     const image_reader_t &read_header,
-    const image_stamp_reader_t &read_stamp);
+    const image_stamp_reader_t &read_stamp
+  );
 
   std::tuple<std::string, std::string> calculate_ids(
     const std::string &app_name,
     const std::string &app_uuid,
     const std::string &legacy_image_identity,
-    int index);
+    int index
+  );
   std::tuple<std::string, std::string> calculate_versioned_ids(
     const std::string &app_uuid,
     const std::string &cover_fingerprint,
-    int index);
+    int index
+  );
 
   struct alias_state_t {
     std::string current_id;
@@ -81,14 +87,17 @@ namespace proc::catalog {
     std::set<std::string> &occupied_ids,
     std::map<std::string, alias_state_t> &persisted,
     std::set<std::string> &active_uuids,
-    bool &state_changed);
+    bool &state_changed
+  );
   void prune_and_filter_aliases(
     std::vector<app_identity_t> &apps,
     std::map<std::string, alias_state_t> &persisted,
     const std::set<std::string> &active_uuids,
-    bool &state_changed);
+    bool &state_changed
+  );
   std::optional<std::size_t> resolve_app(
     const std::vector<app_identity_t> &apps,
     std::string app_id,
-    const std::string &app_uuid = {});
+    const std::string &app_uuid = {}
+  );
 }  // namespace proc::catalog

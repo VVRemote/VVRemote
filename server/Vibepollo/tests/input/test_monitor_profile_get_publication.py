@@ -6,13 +6,14 @@ and the product process environment/identity validation bodies. It does not star
 TLS/the HTTP server or link the full process parser. Runtime snapshots and refresh
 are controlled leaves. The same fixture can point at an older source tree.
 """
+
 from pathlib import Path
 import argparse
 import subprocess
 import sys
 import tempfile
 
-PRELUDE = r'''
+PRELUDE = r"""
 #include "src/boost_process_shim.h"
 #include "src/remote_monitor_profile_policy.h"
 #include "src/utility.h"
@@ -74,8 +75,8 @@ void send_response(resp_https_t,const json& response,std::string_view cache_cont
 // Artwork I/O is outside the identity/publication boundary under test.
 void attach_configured_cover_versions(json& apps){for(auto& app:apps)app["cover-version"]="controlled-cover-version";}
 }
-'''
-TESTS = r'''
+"""
+TESTS = r"""
 const std::string profile_uuid="a1234567-1234-4234-8234-123456789abc";
 json good_profile(){return {{"name","Profile"},{"uuid",profile_uuid},{"remote-monitor-profile",true}};}
 void reset(const std::string& raw){
@@ -258,61 +259,98 @@ int main(int argc,char**argv){
  catch(const std::exception& error){std::cerr<<"FAIL HTTP="<<fixture_http<<" writes="<<fixture_writes.size()<<" refreshes="<<fixture_refreshes<<": "<<error.what()<<'\n';return 1;}
  return 0;
 }
-'''
+"""
 
 
 def fixture(root, http_source=None):
-    sys.path.insert(0,str(root/'tests/input'))
+    sys.path.insert(0, str(root / "tests/input"))
     from test_delayed_mouse_release import function
-    source=(http_source or root/'src/confighttp.cpp').read_text()
-    process=(root/'src/process.cpp').read_text()
-    signatures=[
-        'bool is_valid_env_key(', 'std::string_view::iterator find_match(',
-        'std::string parse_env_val(', 'bp::native_environment configured_app_environment(',
-        'std::string configured_app_uuid(',
-        'std::vector<std::string> configured_app_uuids(bp::native_environment &env,',
-        'std::vector<std::string> configured_app_uuids_from_text(',
-        'std::vector<std::string> configured_app_uuids(const nlohmann::json &file_tree)',
-        'std::string_view configured_monitor_profile_error_from_file(',
-        'std::string_view configured_monitor_profile_error(',
-        'std::string_view monitor_profile_changes_error(',
+
+    source = (http_source or root / "src/confighttp.cpp").read_text()
+    process = (root / "src/process.cpp").read_text()
+    signatures = [
+        "bool is_valid_env_key(",
+        "std::string_view::iterator find_match(",
+        "std::string parse_env_val(",
+        "bp::native_environment configured_app_environment(",
+        "std::string configured_app_uuid(",
+        "std::vector<std::string> configured_app_uuids(bp::native_environment &env,",
+        "std::vector<std::string> configured_app_uuids_from_text(",
+        "std::vector<std::string> configured_app_uuids(const nlohmann::json &file_tree)",
+        "std::string_view configured_monitor_profile_error_from_file(",
+        "std::string_view configured_monitor_profile_error(",
+        "std::string_view monitor_profile_changes_error(",
     ]
-    source_uuid_expansion='configured_app_environment(' in process
+    source_uuid_expansion = "configured_app_environment(" in process
     if not source_uuid_expansion:
-        signatures=['std::vector<std::string> configured_app_uuids(const nlohmann::json &file_tree)',
-                    'std::string_view configured_monitor_profile_error_from_file(',
-                    'std::string_view configured_monitor_profile_error(',
-                    'std::string_view monitor_profile_changes_error(',
-                    'void migrate_apps(']
-    production='constexpr bool source_uuid_expansion='+str(source_uuid_expansion).lower()+';\n'
-    production+='namespace proc {\n'+'\n'.join(function(process,s) for s in signatures)+'\n}\n'
-    production+='namespace confighttp {\n'+'\n'.join(function(source,s) for s in [
-        'std::optional<size_t> find_app_index_by_uuid(',
-        'remote_session::control_e configurable_remote_session(',
-        'bool ensure_remote_session_apps(', 'void getApps(', 'void saveApp(',
-    ])+'\n'
-    route=next(line.strip() for line in source.splitlines() if 'register_api_route("^/api/apps$", "GET", getApps);' in line)
-    production+='std::map<std::pair<std::string,std::string>,std::function<void(resp_https_t,req_https_t)>> fixture_routes;\n'
-    production+='void register_api_route(const std::string& path,const std::string& method,std::function<void(resp_https_t,req_https_t)> callback){fixture_routes[{path,method}]=callback;}\n'
-    production+='void install_fixture_route(){'+route+'}\n}\n'
-    return PRELUDE+production+TESTS
+        signatures = [
+            "std::vector<std::string> configured_app_uuids(const nlohmann::json &file_tree)",
+            "std::string_view configured_monitor_profile_error_from_file(",
+            "std::string_view configured_monitor_profile_error(",
+            "std::string_view monitor_profile_changes_error(",
+            "void migrate_apps(",
+        ]
+    production = "constexpr bool source_uuid_expansion=" + str(source_uuid_expansion).lower() + ";\n"
+    production += "namespace proc {\n" + "\n".join(function(process, s) for s in signatures) + "\n}\n"
+    production += (
+        "namespace confighttp {\n"
+        + "\n".join(
+            function(source, s)
+            for s in [
+                "std::optional<size_t> find_app_index_by_uuid(",
+                "remote_session::control_e configurable_remote_session(",
+                "bool ensure_remote_session_apps(",
+                "void getApps(",
+                "void saveApp(",
+            ]
+        )
+        + "\n"
+    )
+    route = next(
+        line.strip() for line in source.splitlines() if 'register_api_route("^/api/apps$", "GET", getApps);' in line
+    )
+    production += (
+        "std::map<std::pair<std::string,std::string>,std::function<void(resp_https_t,req_https_t)>> fixture_routes;\n"
+    )
+    production += "void register_api_route(const std::string& path,const std::string& method,std::function<void(resp_https_t,req_https_t)> callback){fixture_routes[{path,method}]=callback;}\n"
+    production += "void install_fixture_route(){" + route + "}\n}\n"
+    return PRELUDE + production + TESTS
 
 
 def main():
-    parser=argparse.ArgumentParser(description=__doc__)
-    parser.add_argument('--root',type=Path,default=Path(__file__).resolve().parents[2])
-    parser.add_argument('--save-cpp',type=Path)
-    parser.add_argument('--http-source',type=Path)
-    parser.add_argument('--save-exe',type=Path)
-    parser.add_argument('--json-include',type=Path)
-    parser.add_argument('--generate-only',action='store_true')
-    args=parser.parse_args()
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--root", type=Path, default=Path(__file__).resolve().parents[2])
+    parser.add_argument("--save-cpp", type=Path)
+    parser.add_argument("--http-source", type=Path)
+    parser.add_argument("--save-exe", type=Path)
+    parser.add_argument("--json-include", type=Path)
+    parser.add_argument("--generate-only", action="store_true")
+    args = parser.parse_args()
     with tempfile.TemporaryDirectory() as tmp:
-        cpp=args.save_cpp or Path(tmp)/'get.cpp'
-        cpp.write_text(fixture(args.root,args.http_source))
-        if args.generate_only:return
-        exe=args.save_exe or Path(tmp)/'get'
-        subprocess.run(['g++','-std=c++23','-O0','-pthread','-I'+str(args.root),'-I'+str(args.root/'src'),*(['-I'+str(args.json_include)] if args.json_include else []),str(args.root/'src/remote_session.cpp'),str(cpp),'-lboost_process','-o',str(exe)],check=True)
-        subprocess.run([str(exe)],check=True)
+        cpp = args.save_cpp or Path(tmp) / "get.cpp"
+        cpp.write_text(fixture(args.root, args.http_source))
+        if args.generate_only:
+            return
+        exe = args.save_exe or Path(tmp) / "get"
+        subprocess.run(
+            [
+                "g++",
+                "-std=c++23",
+                "-O0",
+                "-pthread",
+                "-I" + str(args.root),
+                "-I" + str(args.root / "src"),
+                *(["-I" + str(args.json_include)] if args.json_include else []),
+                str(args.root / "src/remote_session.cpp"),
+                str(cpp),
+                "-lboost_process",
+                "-o",
+                str(exe),
+            ],
+            check=True,
+        )
+        subprocess.run([str(exe)], check=True)
 
-if __name__=='__main__':main()
+
+if __name__ == "__main__":
+    main()

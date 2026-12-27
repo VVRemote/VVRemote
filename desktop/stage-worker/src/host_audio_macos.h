@@ -20,4 +20,4 @@ namespace vibe::host_daemon::mac_audio {
   void attach(SCStream *stream) noexcept;
   void detach(SCStream *stream) noexcept;
 #endif
-}
+}  // namespace vibe::host_daemon::mac_audio

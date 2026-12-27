@@ -1,10 +1,11 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #pragma once
+#include "third-party/moonlight-common-c/src/ControllerHaptics.h"
+
 #include <array>
 #include <chrono>
 #include <cstdint>
 #include <cstring>
-#include "third-party/moonlight-common-c/src/ControllerHaptics.h"
 
 namespace platf::gamepad {
   // Preserve signed waveform samples. Never mix controller speaker channels
@@ -13,10 +14,14 @@ namespace platf::gamepad {
   public:
     template<class Emit>
     void push(const unsigned char *pcm, std::size_t bytes, Emit emit) {
-      if (!pcm || bytes % 8) return;
+      if (!pcm || bytes % 8) {
+        return;
+      }
       const auto now = std::chrono::steady_clock::now();
       if (now - last_input > std::chrono::milliseconds(20)) {
-        if (frames) ++sequence;
+        if (frames) {
+          ++sequence;
+        }
         frames = 0;
       }
       last_input = now;
@@ -28,10 +33,11 @@ namespace platf::gamepad {
         }
       }
     }
+
   private:
     std::array<std::uint8_t, ML_HAPTICS_MAX_FRAMES * ML_HAPTICS_FRAME_BYTES> samples {};
     std::size_t frames = 0;
     std::uint32_t sequence = 0;
     std::chrono::steady_clock::time_point last_input {};
   };
-}
+}  // namespace platf::gamepad

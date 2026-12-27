@@ -1,4 +1,5 @@
 """Execute the production Windows VDISPLAY recovery facade with fake backends."""
+
 import pathlib
 import subprocess
 import sys
@@ -14,7 +15,11 @@ if len(sys.argv) > 3:
         if include:
             include_arguments.extend(["-I", include])
 source = (root / "src/platform/windows/virtual_display.cpp").read_text()
-facade_start = source.index("  std::vector<TrackedDisplayCleanupTarget> tracked_display_cleanup_targets() {", source.index("namespace VDISPLAY {", source.index("namespace {")))
+facade_start = source.index(
+    "  std::vector<TrackedDisplayCleanupTarget> tracked_display_cleanup_targets() {",
+    source.index("namespace VDISPLAY {", source.index("namespace {")),
+)
+
 
 def extract(signature, start):
     begin = source.index(signature, start)
@@ -37,12 +42,17 @@ def extract_backend_function(path, signature):
         end += 1
     return backend_source[begin:end]
 
+
 functions = [
     extract("  std::vector<TrackedDisplayCleanupTarget> tracked_display_cleanup_targets() {", facade_start),
     extract("  bool tracked_display_cleanup_target_matches(const TrackedDisplayCleanupTarget &target) {", facade_start),
     extract("  bool remove_tracked_display_cleanup_target(const TrackedDisplayCleanupTarget &target) {", facade_start),
-    extract("  std::optional<bool> is_any_managed_virtual_display_output(const std::string &output_identifier) {", facade_start),
+    extract(
+        "  std::optional<bool> is_any_managed_virtual_display_output(const std::string &output_identifier) {",
+        facade_start,
+    ),
 ]
+
 
 def run_backend_remove_behavior(path, backend, backend_enum):
     matcher = extract_backend_function(
@@ -53,7 +63,7 @@ def run_backend_remove_behavior(path, backend, backend_enum):
         path,
         "bool remove_tracked_display_cleanup_target(const VDISPLAY::TrackedDisplayCleanupTarget &target)",
     )
-    backend_helpers = r'''
+    backend_helpers = r"""
 #include <array>
 #include <cassert>
 #include <cstdint>
@@ -100,9 +110,9 @@ namespace backend_fake {
     return !acquired;
   }
 }
-'''
+"""
     if backend == "sunshine":
-        backend_helpers += r'''
+        backend_helpers += r"""
 namespace VDISPLAY_SUNSHINE {
   using backend_fake::tracker;
   struct Lease { std::optional<std::string> device_id; };
@@ -121,9 +131,9 @@ namespace VDISPLAY_SUNSHINE {
     ++backend_fake::removals;
     return backend_fake::remove_result;
   }
-'''
+"""
     else:
-        backend_helpers += r'''
+        backend_helpers += r"""
 namespace VDISPLAY_SUDOVDA {
   using backend_fake::tracker;
   struct Identity { std::string device_id; };
@@ -135,8 +145,12 @@ namespace VDISPLAY_SUDOVDA {
     ++backend_fake::removals;
     return backend_fake::remove_result;
   }
-'''
-    backend_helpers += matcher + "\n" + remover + r'''
+"""
+    backend_helpers += (
+        matcher
+        + "\n"
+        + remover
+        + r"""
 }
 int main() {
   using namespace backend_fake;
@@ -146,16 +160,17 @@ int main() {
   target.guid_bytes[0] = 42;
   target.device_id = "DISPLAY-ID";
   target.backend = ensure_display_backend_e::BACKEND_ENUM;
-'''.replace("BACKEND_ENUM", backend_enum)
+""".replace("BACKEND_ENUM", backend_enum)
+    )
     if backend == "sunshine":
-        backend_helpers += r'''
+        backend_helpers += r"""
   VDISPLAY_SUNSHINE::leases.leases[42].device_id = "display-id";
-'''
+"""
     else:
-        backend_helpers += r'''
+        backend_helpers += r"""
   VDISPLAY_SUDOVDA::g_owned_display_identities["42"].device_id = "display-id";
-'''
-    backend_helpers += r'''
+"""
+    backend_helpers += r"""
   assert(VDISPLAY_BACKEND::tracked_display_cleanup_target_matches(target.guid_bytes, target.device_id));
   assert(VDISPLAY_BACKEND::remove_tracked_display_cleanup_target(target));
   assert(removals == 1 && lock_was_held);
@@ -175,20 +190,36 @@ int main() {
   assert(!VDISPLAY_BACKEND::remove_tracked_display_cleanup_target(target));
   assert(removals == 2 && lock_was_held);
 }
-'''.replace("VDISPLAY_BACKEND", "VDISPLAY_" + backend.upper()).replace("BACKEND_ENUM", backend_enum)
+""".replace("VDISPLAY_BACKEND", "VDISPLAY_" + backend.upper()).replace("BACKEND_ENUM", backend_enum)
     with tempfile.TemporaryDirectory(prefix=f"wake-recovery-{backend}-remove-") as directory:
         generated = pathlib.Path(directory) / "test.cpp"
         binary = pathlib.Path(directory) / "test"
         generated.write_text(backend_helpers)
-        subprocess.run([compiler, "-std=c++20", "-Wall", "-Wextra", "-Werror", "-pthread",
-                        "-I", str(root), *include_arguments, str(generated), "-o", str(binary)], check=True)
+        subprocess.run(
+            [
+                compiler,
+                "-std=c++20",
+                "-Wall",
+                "-Wextra",
+                "-Werror",
+                "-pthread",
+                "-I",
+                str(root),
+                *include_arguments,
+                str(generated),
+                "-o",
+                str(binary),
+            ],
+            check=True,
+        )
         subprocess.run([str(binary)], check=True, timeout=10)
 
 
 run_backend_remove_behavior("src/platform/windows/virtual_display_sunshine.cpp", "sunshine", "sunshine")
 run_backend_remove_behavior("src/platform/windows/virtual_display_sudovda.cpp", "sudovda", "sudovda")
 
-program = r'''
+program = (
+    r"""
 #include <array>
 #include <algorithm>
 #include <cassert>
@@ -243,7 +274,9 @@ namespace VDISPLAY_SUDOVDA {
   std::optional<bool> classify_virtual_display_output(const std::string &) { return fake::sudovda_classification; }
 }
 namespace VDISPLAY {
-''' + "\n".join(functions) + r'''
+"""
+    + "\n".join(functions)
+    + r"""
 }
 int main() {
   TrackedDisplayCleanupTarget sunshine, sudovda;
@@ -287,13 +320,29 @@ int main() {
   fake::sunshine_classification = std::nullopt;
   assert(!VDISPLAY::is_any_managed_virtual_display_output("unresolved").has_value());
 }
-'''
+"""
+)
 with tempfile.TemporaryDirectory(prefix="wake-recovery-backend-") as directory:
     generated = pathlib.Path(directory) / "test.cpp"
     binary = pathlib.Path(directory) / "test"
     generated.write_text(program)
-    subprocess.run([compiler, "-std=c++20", "-Wall", "-Wextra", "-Werror", "-pthread",
-                    "-I", str(root), *include_arguments, str(generated), "-o", str(binary)], check=True)
+    subprocess.run(
+        [
+            compiler,
+            "-std=c++20",
+            "-Wall",
+            "-Wextra",
+            "-Werror",
+            "-pthread",
+            "-I",
+            str(root),
+            *include_arguments,
+            str(generated),
+            "-o",
+            str(binary),
+        ],
+        check=True,
+    )
     subprocess.run([str(binary)], check=True, timeout=10)
 
 
@@ -311,7 +360,8 @@ def extract_backend_classifier(path):
 
 sunshine_classifier = extract_backend_classifier("src/platform/windows/virtual_display_sunshine.cpp")
 sudovda_classifier = extract_backend_classifier("src/platform/windows/virtual_display_sudovda.cpp")
-classifier_program = r'''
+classifier_program = (
+    r"""
 #include <cassert>
 #include <optional>
 #include <string>
@@ -339,12 +389,16 @@ namespace platf::display_helper {
 namespace VDISPLAY_SUNSHINE {
   bool equals_ci(const std::string &left, const std::string &right) { return left == right; }
   bool is_virtual_display_device(const display_device::Device &device) { return device.sunshine_managed; }
-''' + sunshine_classifier + r'''
+"""
+    + sunshine_classifier
+    + r"""
 }
 namespace VDISPLAY_SUDOVDA {
   bool equals_ci(const std::string &left, const std::string &right) { return left == right; }
   bool is_virtual_display_device(const display_device::Device &device) { return device.sudovda_managed; }
-''' + sudovda_classifier + r'''
+"""
+    + sudovda_classifier
+    + r"""
 }
 int main() {
   using display_device::Device;
@@ -379,13 +433,29 @@ int main() {
   assert(!VDISPLAY_SUNSHINE::classify_virtual_display_output("physical-a").has_value());
   assert(!VDISPLAY_SUDOVDA::classify_virtual_display_output("physical-a").has_value());
 }
-'''
+"""
+)
 with tempfile.TemporaryDirectory(prefix="wake-recovery-classifier-") as directory:
     generated = pathlib.Path(directory) / "test.cpp"
     binary = pathlib.Path(directory) / "test"
     generated.write_text(classifier_program)
-    subprocess.run([compiler, "-std=c++20", "-Wall", "-Wextra", "-Werror", "-pthread",
-                    "-I", str(root), *include_arguments, str(generated), "-o", str(binary)], check=True)
+    subprocess.run(
+        [
+            compiler,
+            "-std=c++20",
+            "-Wall",
+            "-Wextra",
+            "-Werror",
+            "-pthread",
+            "-I",
+            str(root),
+            *include_arguments,
+            str(generated),
+            "-o",
+            str(binary),
+        ],
+        check=True,
+    )
     subprocess.run([str(binary)], check=True, timeout=10)
 
 
@@ -403,7 +473,8 @@ while depth:
     depth += (backend_source[open_end] == "{") - (backend_source[open_end] == "}")
     open_end += 1
 open_impl = backend_source[open_begin:open_end]
-open_program = r'''
+open_program = (
+    r"""
 #include <cassert>
 #include <chrono>
 #include <cstdint>
@@ -434,7 +505,9 @@ namespace VDISPLAY_SUDOVDA {
     return true;
   }
   bool CheckProtocolCompatible(HANDLE) { return true; }
-''' + open_impl + r'''
+"""
+    + open_impl
+    + r"""
 }
 int main() {
   using namespace VDISPLAY_SUDOVDA;
@@ -451,11 +524,14 @@ int main() {
   assert(open_vdisplay_device_impl({}, true, true) == DRIVER_STATUS::OK);
   assert(repair_calls == 1 && open_calls == 7);
 }
-'''
+"""
+)
 with tempfile.TemporaryDirectory(prefix="wake-recovery-sudovda-open-") as directory:
     generated = pathlib.Path(directory) / "test.cpp"
     binary = pathlib.Path(directory) / "test"
     generated.write_text(open_program)
-    subprocess.run([compiler, "-std=c++20", "-Wall", "-Wextra", "-Werror", "-pthread",
-                    str(generated), "-o", str(binary)], check=True)
+    subprocess.run(
+        [compiler, "-std=c++20", "-Wall", "-Wextra", "-Werror", "-pthread", str(generated), "-o", str(binary)],
+        check=True,
+    )
     subprocess.run([str(binary)], check=True, timeout=10)

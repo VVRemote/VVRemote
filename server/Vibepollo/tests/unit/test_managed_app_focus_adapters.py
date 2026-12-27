@@ -3,6 +3,7 @@
 The platform effects are stubbed; the timing, branch bodies, and KWin selection
 code are read verbatim from production. This is not a Windows/macOS runtime test.
 """
+
 import argparse
 import json
 from pathlib import Path
@@ -13,22 +14,30 @@ import tempfile
 
 def block(source, marker):
     begin = source.index(marker)
-    brace = source.index('{', begin)
+    brace = source.index("{", begin)
     depth = 1
     end = brace + 1
     while depth:
-        depth += (source[end] == '{') - (source[end] == '}')
+        depth += (source[end] == "{") - (source[end] == "}")
         end += 1
     return source[begin:end]
 
 
 def windows_helpers(root, compiler):
-    source = (root / 'tools/playnite_launcher/focus_utils.cpp').read_text()
-    production = '\n'.join(block(source, marker) + (';' if marker.startswith('struct ') else '') for marker in (
-        'bool is_candidate_window(', 'struct window_search', 'BOOL CALLBACK collect_window_proc(',
-        'std::wstring normalize_path(', 'std::vector<HWND> discover_game_windows(',
-        'std::string window_identity(', 'bool focus_game_window('))
-    harness = r'''
+    source = (root / "tools/playnite_launcher/focus_utils.cpp").read_text()
+    production = "\n".join(
+        block(source, marker) + (";" if marker.startswith("struct ") else "")
+        for marker in (
+            "bool is_candidate_window(",
+            "struct window_search",
+            "BOOL CALLBACK collect_window_proc(",
+            "std::wstring normalize_path(",
+            "std::vector<HWND> discover_game_windows(",
+            "std::string window_identity(",
+            "bool focus_game_window(",
+        )
+    )
+    harness = r"""
 #include <algorithm>
 #include <cassert>
 #include <chrono>
@@ -77,18 +86,18 @@ assert(!focus_game_window(handle(13),{})&&activations==0);assert(!focus_game_win
 bool stopped=false;during_activate=[&]{stopped=true;};assert(!focus_game_window(handle(11),[&]{return stopped;})&&activations==1);
 std::cout<<"production Windows discovery/focus helpers with OS ports: passed\n";
 }
-'''.replace('PRODUCTION', production)
-    with tempfile.TemporaryDirectory(prefix='managed-focus-helpers-') as directory:
+""".replace("PRODUCTION", production)
+    with tempfile.TemporaryDirectory(prefix="managed-focus-helpers-") as directory:
         directory = Path(directory)
-        cpp = directory / 'helpers.cpp'
+        cpp = directory / "helpers.cpp"
         cpp.write_text(harness)
-        subprocess.run([compiler, '-std=c++23', '-pthread', str(cpp), '-o', str(directory / 'helpers')], check=True)
-        subprocess.run([str(directory / 'helpers')], check=True)
+        subprocess.run([compiler, "-std=c++23", "-pthread", str(cpp), "-o", str(directory / "helpers")], check=True)
+        subprocess.run([str(directory / "helpers")], check=True)
 
 
 def linux_rtx_hdr_foreground(root, compiler):
-    source = (root / 'packaging/linux/vibepollo-session-broker.c').read_text()
-    route = block(source, 'case RTX_HDR_FOREGROUND:')
+    source = (root / "packaging/linux/vibepollo-session-broker.c").read_text()
+    route = block(source, "case RTX_HDR_FOREGROUND:")
     harness = r"""
 #include <cassert>
 #include <cstring>
@@ -118,27 +127,35 @@ int main() {
   assert(route(&identity,args)==37);
   assert(user_calls==1 && direct_calls==0);
 }
-""".replace('PRODUCTION', route)
-    with tempfile.TemporaryDirectory(prefix='rtx-hdr-foreground-route-') as directory:
+""".replace("PRODUCTION", route)
+    with tempfile.TemporaryDirectory(prefix="rtx-hdr-foreground-route-") as directory:
         directory = Path(directory)
-        cpp = directory / 'route.cpp'
+        cpp = directory / "route.cpp"
         cpp.write_text(harness)
-        subprocess.run([compiler, '-std=c++23', str(cpp), '-o', str(directory / 'route')], check=True)
-        subprocess.run([str(directory / 'route')], check=True)
+        subprocess.run([compiler, "-std=c++23", str(cpp), "-o", str(directory / "route")], check=True)
+        subprocess.run([str(directory / "route")], check=True)
 
 
 def windows_adapter_harness(root):
-    launcher = (root / 'tools/playnite_launcher/launcher.cpp').read_text()
-    direct = block(launcher, 'auto focus_game_after_start = [&]()') + ';\nfocus_game_after_start();'
-    fullscreen = '\n'.join(block(launcher, marker) for marker in (
-        'if (game_start_signal.exchange(false))', 'if (game_stop_signal.exchange(false))',
-        'if (active_game_now && game_focus_budget_active'))
+    launcher = (root / "tools/playnite_launcher/launcher.cpp").read_text()
+    direct = block(launcher, "auto focus_game_after_start = [&]()") + ";\nfocus_game_after_start();"
+    fullscreen = "\n".join(
+        block(launcher, marker)
+        for marker in (
+            "if (game_start_signal.exchange(false))",
+            "if (game_stop_signal.exchange(false))",
+            "if (active_game_now && game_focus_budget_active",
+        )
+    )
     # Inject the clock at the production effect boundary, not a parallel model.
-    direct = direct.replace('std::chrono::steady_clock::now()', 'test_now')
-    schedule = block(launcher, 'auto schedule_focus_retry = [&]()').replace('std::chrono::steady_clock::now()', 'test_now') + ';schedule_focus_retry();'
-    stop = block(launcher, 'const auto cancel_game_focus = [&]') + ';cancel_game_focus();'
-    fullscreen = fullscreen.replace('std::chrono::steady_clock::now()', 'test_now')
-    harness = r'''
+    direct = direct.replace("std::chrono::steady_clock::now()", "test_now")
+    schedule = (
+        block(launcher, "auto schedule_focus_retry = [&]()").replace("std::chrono::steady_clock::now()", "test_now")
+        + ";schedule_focus_retry();"
+    )
+    stop = block(launcher, "const auto cancel_game_focus = [&]") + ";cancel_game_focus();"
+    fullscreen = fullscreen.replace("std::chrono::steady_clock::now()", "test_now")
+    harness = r"""
 #include "src/managed_app_focus.h"
 #include <algorithm>
 #include <atomic>
@@ -238,32 +255,43 @@ int main(){
  reset();Fullscreen zero;zero.config.focus_attempts=0;zero.tick();test_now=start+25s;offered={11};zero.tick();assert(focus_calls==0);
  std::cout<<"production Playnite branches: passed\n";
 }
-'''
-    harness = harness.replace('auto_type_placeholder', '''managed_app_focus::budget::clock::time_point next_game_focus_check=start,next_fullscreen_focus_check=start,fullscreen_focus_deadline=start;''')
-    harness = harness.replace('DIRECT_BODY', direct).replace('FULLSCREEN_BODY', fullscreen).replace('SCHEDULE_BODY', schedule).replace('STOP_BODY', stop)
+"""
+    harness = harness.replace(
+        "auto_type_placeholder",
+        """managed_app_focus::budget::clock::time_point next_game_focus_check=start,next_fullscreen_focus_check=start,fullscreen_focus_deadline=start;""",
+    )
+    harness = (
+        harness.replace("DIRECT_BODY", direct)
+        .replace("FULLSCREEN_BODY", fullscreen)
+        .replace("SCHEDULE_BODY", schedule)
+        .replace("STOP_BODY", stop)
+    )
     return harness
 
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument('--compiler', default='g++')
-    parser.add_argument('--node', default='node')
-    parser.add_argument('--repo', type=Path, default=Path(__file__).resolve().parents[2])
+    parser.add_argument("--compiler", default="g++")
+    parser.add_argument("--node", default="node")
+    parser.add_argument("--repo", type=Path, default=Path(__file__).resolve().parents[2])
     args = parser.parse_args()
     root = args.repo.resolve()
     harness = windows_adapter_harness(root)
-    with tempfile.TemporaryDirectory(prefix='managed-focus-paths-') as directory:
+    with tempfile.TemporaryDirectory(prefix="managed-focus-paths-") as directory:
         directory = Path(directory)
-        cpp = directory / 'production.cpp'
+        cpp = directory / "production.cpp"
         cpp.write_text(harness)
-        subprocess.run([args.compiler, '-std=c++23', '-pthread', '-I', str(root), str(cpp), '-o', str(directory / 'paths')], check=True)
-        subprocess.run([str(directory / 'paths')], check=True)
+        subprocess.run(
+            [args.compiler, "-std=c++23", "-pthread", "-I", str(root), str(cpp), "-o", str(directory / "paths")],
+            check=True,
+        )
+        subprocess.run([str(directory / "paths")], check=True)
     linux_rtx_hdr_foreground(root, args.compiler)
     windows_helpers(root, args.compiler)
-    header = (root / 'packaging/linux/managed_app_focus_kwin.h').read_text()
+    header = (root / "packaging/linux/managed_app_focus_kwin.h").read_text()
     script = re.search(r'R"JS\((.*?)\)JS"', header, re.S).group(1)
-    script = script[:script.index('callDBus(')]
-    js = r'''
+    script = script[: script.index("callDBus(")]
+    js = r"""
 const assert=require('assert'),vm=require('vm');
 const production=PRODUCTION;
 function run(windows,pids,activate,accept=()=>true,initial=null) {
@@ -290,9 +318,9 @@ assert.strictEqual(observe.result.foreground_pid,7);assert.strictEqual(observe.a
 assert.strictEqual(run([native],[1],[],()=>true,{pid:99,normalWindow:false}).result.foreground_pid,0);
 assert.strictEqual(run([native],[1],[],()=>true,{pid:7,normalWindow:true,minimized:true}).result.foreground_pid,0);
 console.log('production KWin script: passed');
-'''.replace('PRODUCTION', json.dumps(script))
-    subprocess.run([args.node, '-e', js], check=True)
+""".replace("PRODUCTION", json.dumps(script))
+    subprocess.run([args.node, "-e", js], check=True)
 
 
-if __name__ == '__main__':
+if __name__ == "__main__":
     main()

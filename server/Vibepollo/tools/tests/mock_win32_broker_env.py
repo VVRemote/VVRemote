@@ -1,7 +1,7 @@
 """Deterministic Win32 / D3D11 / DXGI C++23 mock headers for `test_winlogon_uipi_broker.py` (< 580 lines)."""
 
 MOCK_WIN_HEADERS = {
-    "windows.h": r'''#pragma once
+    "windows.h": r"""#pragma once
 #include <algorithm>
 #include <cstddef>
 #include <cstdint>
@@ -353,16 +353,16 @@ BOOL SetThreadDesktop(HDESK);
 BOOL CloseDesktop(HDESK);
 BOOL GetUserObjectInformationW(HANDLE, int, void *, DWORD, DWORD *);
 BOOL OpenClipboard(HWND);
-''',
+""",
     "Windows.h": '#pragma once\n#include "windows.h"\n',
     "WtsApi32.h": '#pragma once\n#include "windows.h"\nBOOL WTSQueryUserToken(ULONG session_id, HANDLE *phToken);\n',
-    "sddl.h": r'''#pragma once
+    "sddl.h": r"""#pragma once
 #include "windows.h"
 inline constexpr DWORD SDDL_REVISION_1 = 1;
 BOOL ConvertStringSecurityDescriptorToSecurityDescriptorW(LPCWSTR, DWORD, PSECURITY_DESCRIPTOR *out, ULONG *);
 BOOL ConvertStringSidToSidW(LPCWSTR, PSID *out);
-''',
-    "shellapi.h": r'''#pragma once
+""",
+    "shellapi.h": r"""#pragma once
 #include "windows.h"
 inline constexpr ULONG SEE_MASK_NOCLOSEPROCESS = 0x00000040U;
 inline constexpr ULONG SEE_MASK_NOASYNC = 0x00000100U;
@@ -371,8 +371,8 @@ struct SHELLEXECUTEINFOW {
   LPCWSTR lpParameters; LPCWSTR lpDirectory; int nShow; HANDLE hProcess;
 };
 BOOL ShellExecuteExW(SHELLEXECUTEINFOW *sei);
-''',
-    "dxgi1_2.h": r'''#pragma once
+""",
+    "dxgi1_2.h": r"""#pragma once
 #include "windows.h"
 enum DXGI_FORMAT : uint32_t { DXGI_FORMAT_B8G8R8A8_UNORM = 87 };
 inline constexpr HRESULT DXGI_ERROR_INVALID_CALL = static_cast<HRESULT>(0x887A0001U);
@@ -396,8 +396,8 @@ struct IDXGIResource1 : IDXGIResource {
     return S_OK;
   }
 };
-''',
-    "d3d11_1.h": r'''#pragma once
+""",
+    "d3d11_1.h": r"""#pragma once
 #include "dxgi1_2.h"
 struct GUID { uint32_t a; };
 #define IID_PPV_ARGS(pp) (GUID{1}), reinterpret_cast<void **>(pp)
@@ -510,8 +510,8 @@ inline HRESULT D3D11CreateDevice(IDXGIAdapter1 *, D3D_DRIVER_TYPE, HMODULE, UINT
   if (ctx) *ctx = &s_ctx;
   return S_OK;
 }
-''',
-    "wrl/client.h": r'''#pragma once
+""",
+    "wrl/client.h": r"""#pragma once
 #include "d3d11_1.h"
 #include <memory>
 namespace Microsoft::WRL {
@@ -549,12 +549,12 @@ namespace Microsoft::WRL {
     T *p_ = nullptr;
   };
 }
-''',
-    "ipc/misc_utils.h": r'''#pragma once
+""",
+    "ipc/misc_utils.h": r"""#pragma once
 #include "windows.h"
 extern bool g_mock_secure_desktop;
 namespace platf::dxgi {
   inline bool is_secure_desktop_active() { return g_mock_secure_desktop; }
 }
-''',
+""",
 }

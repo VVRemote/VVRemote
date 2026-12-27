@@ -25,9 +25,10 @@
 #include "process.h"
 #include "rtsp.h"  // for session_count
 #include "system_tray.h"
+#include "update_release.h"
 #include "utility.h"
 #include "version_compare.h"
-#include "update_release.h"
+
 #include <mutex>
 
 using namespace std::literals;
@@ -110,26 +111,38 @@ namespace update {
     nlohmann::json releases = nlohmann::json::array();
     for (int page = 1; page <= 10; ++page) {
       std::string data;
-      if (!download_json("https://api.github.com/repos/" + owner + "/" + repo + "/releases?per_page=100&page=" + std::to_string(page), data)) return false;
+      if (!download_json("https://api.github.com/repos/" + owner + "/" + repo + "/releases?per_page=100&page=" + std::to_string(page), data)) {
+        return false;
+      }
       auto batch = nlohmann::json::parse(data, nullptr, false);
-      if (!batch.is_array()) return false;
-      for (const auto &release : batch) releases.push_back(release);
+      if (!batch.is_array()) {
+        return false;
+      }
+      for (const auto &release : batch) {
+        releases.push_back(release);
+      }
       if (batch.size() < 100) {
         out_json = releases.dump();
         return true;
       }
     }
-    return false; // Bounded pagination exhausted: retry rather than infer a winner.
+    return false;  // Bounded pagination exhausted: retry rather than infer a winner.
   }
 
   bool download_nightly_metadata(const std::string &tag, std::string &out_json) {
-    if (!release_selection::daily_tag(tag)) return false;
+    if (!release_selection::daily_tag(tag)) {
+      return false;
+    }
     // Kept for API compatibility; availability checks never fetch assets.
     std::string data;
-    if (!download_json("https://api.github.com/repos/" SUNSHINE_REPO_OWNER "/" SUNSHINE_REPO_NAME "/releases/tags/" + tag, data)) return false;
+    if (!download_json("https://api.github.com/repos/" SUNSHINE_REPO_OWNER "/" SUNSHINE_REPO_NAME "/releases/tags/" + tag, data)) {
+      return false;
+    }
     const auto release = nlohmann::json::parse(data, nullptr, false);
     const auto metadata = release_selection::api_metadata(release);
-    if (metadata.is_null()) return false;
+    if (metadata.is_null()) {
+      return false;
+    }
     out_json = metadata.dump();
     return true;
   }
@@ -175,14 +188,20 @@ namespace update {
       BOOST_LOG(info) << "Update check: querying GitHub releases from repo "sv
                       << SUNSHINE_REPO_OWNER << '/' << SUNSHINE_REPO_NAME;
       std::string releases_json;
-      if (!download_github_release_data(SUNSHINE_REPO_OWNER, SUNSHINE_REPO_NAME, releases_json)) return;
+      if (!download_github_release_data(SUNSHINE_REPO_OWNER, SUNSHINE_REPO_NAME, releases_json)) {
+        return;
+      }
       auto j = nlohmann::json::parse(releases_json);
-      if (!j.is_array()) return;
+      if (!j.is_array()) {
+        return;
+      }
       const auto stable = release_selection::select(j, PROJECT_VERSION, false);
       const auto any = release_selection::select(j, PROJECT_VERSION, config::sunshine.notify_pre_releases);
       auto info = [](const nlohmann::json &rel) {
         release_info_t result {};
-        if (rel.is_null()) return result;
+        if (rel.is_null()) {
+          return result;
+        }
         result.version = rel.value("tag_name", "");
         result.url = "https://github.com/" SUNSHINE_REPO_OWNER "/" SUNSHINE_REPO_NAME "/releases/tag/" + result.version;
         auto text = [](const nlohmann::json &object, const char *key) {
@@ -193,7 +212,9 @@ namespace update {
         result.published_at = text(rel, "published_at");
         result.is_prerelease = rel.value("prerelease", false);
         for (const auto &asset : rel["assets"]) {
-          if (!asset.is_object()) continue;
+          if (!asset.is_object()) {
+            continue;
+          }
           asset_info_t item {};
           item.name = text(asset, "name");
           item.download_url = text(asset, "browser_download_url");
@@ -221,7 +242,9 @@ namespace update {
       BOOST_LOG(info) << "Update check trigger skipped: another check is in progress (force="sv << (force ? "true"sv : "false"sv) << ')';
       return;
     }
-    auto trigger_guard = util::fail_guard([]() { state.check_in_progress = false; });
+    auto trigger_guard = util::fail_guard([]() {
+      state.check_in_progress = false;
+    });
     if (!force && config::sunshine.update_check_interval_seconds == 0) {
       BOOST_LOG(info) << "Update check trigger skipped: checks are disabled by config (interval=0)"sv;
       return;
@@ -261,7 +284,10 @@ namespace update {
   void open_last_notified_release_page() {
     try {
       std::string url;
-      { std::lock_guard<std::mutex> lock(state.notification_mutex); url = state.last_notified_url; }
+      {
+        std::lock_guard<std::mutex> lock(state.notification_mutex);
+        url = state.last_notified_url;
+      }
       if (!url.empty()) {
         platf::open_url(url);
       }

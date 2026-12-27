@@ -253,7 +253,12 @@ fn test_touch_r5_01_ssot_enums_empty_video_filter_clear_ed25519_and_ltr_r5_01_ca
         } >= 1
     );
     let wait_dl = Instant::now() + Duration::from_millis(400);
-    while Instant::now() < wait_dl && cli_arc.received_reassembled_frames.lock().unwrap().is_empty()
+    while Instant::now() < wait_dl
+        && cli_arc
+            .received_reassembled_frames
+            .lock()
+            .unwrap()
+            .is_empty()
     {
         std::thread::sleep(Duration::from_millis(4));
     }

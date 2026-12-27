@@ -60,7 +60,10 @@ fn test_cumulative_wheel_delta_gamepad_isolation_inp_r2_01_and_1000hz_mouse_coal
     };
 
     let (_, ev1) = acc.ingest_snapshot(&mk_kbm(1, 120, -120, true, 0x01));
-    assert_eq!((ev1[0].wheel_v_120, ev1[0].wheel_h_120, ev1[0].button_flags), (120, -120, 0x01));
+    assert_eq!(
+        (ev1[0].wheel_v_120, ev1[0].wheel_h_120, ev1[0].button_flags),
+        (120, -120, 0x01)
+    );
     let (_, ev2) = acc.ingest_snapshot(&mk_kbm(2, 120, -120, true, 0x01));
     assert_eq!((ev2[0].wheel_v_120, ev2[0].wheel_h_120), (0, 0));
     let (_, ev3) = acc.ingest_snapshot(&mk_kbm(3, 360, -240, true, 0x01));
@@ -89,7 +92,10 @@ fn test_cumulative_wheel_delta_gamepad_isolation_inp_r2_01_and_1000hz_mouse_coal
     p_after_blackout.edges[0] = InputEdgeEvent::new(false, (10 + 45) & 0x3F, 0x41);
     let (_, recovered_evs) = acc_loss.ingest_snapshot(&p_after_blackout);
     assert_eq!(recovered_evs.len(), 1);
-    assert_eq!((recovered_evs[0].edge_vk_code, recovered_evs[0].edge_is_down), (0x41, 0));
+    assert_eq!(
+        (recovered_evs[0].edge_vk_code, recovered_evs[0].edge_is_down),
+        (0x41, 0)
+    );
 
     let mut q = ServerInputEventQueue::with_capacity(512);
     q.push(VibeCServerInputEvent {
@@ -116,11 +122,26 @@ fn test_cumulative_wheel_delta_gamepad_isolation_inp_r2_01_and_1000hz_mouse_coal
     });
 
     let first = q.pop_front().expect("key down preserved");
-    assert_eq!((first.has_key_edge, first.edge_is_down, first.edge_vk_code), (1, 1, 0x57));
-    let coalesced_move = q.pop_front().expect("coalesced 1500 mouse moves in causal order");
-    assert_eq!((coalesced_move.has_key_edge, coalesced_move.dx_or_abs_x, coalesced_move.dy_or_abs_y), (0, 3_000, 0));
+    assert_eq!(
+        (first.has_key_edge, first.edge_is_down, first.edge_vk_code),
+        (1, 1, 0x57)
+    );
+    let coalesced_move = q
+        .pop_front()
+        .expect("coalesced 1500 mouse moves in causal order");
+    assert_eq!(
+        (
+            coalesced_move.has_key_edge,
+            coalesced_move.dx_or_abs_x,
+            coalesced_move.dy_or_abs_y
+        ),
+        (0, 3_000, 0)
+    );
     let third = q.pop_front().expect("key up preserved without eviction");
-    assert_eq!((third.has_key_edge, third.edge_is_down, third.edge_vk_code), (1, 0, 0x57));
+    assert_eq!(
+        (third.has_key_edge, third.edge_is_down, third.edge_vk_code),
+        (1, 0, 0x57)
+    );
     assert!(q.pop_front().is_none());
 }
 
@@ -189,7 +210,14 @@ fn test_gate_r2_01_02_03_hw_ltr_confirm_zero_loss_repair_feedback_and_multitrack
     let fb1 = reasm
         .take_repair_feedback_packet_at(50, t_4ms)
         .expect("4ms initial REQUEST_REPAIR");
-    assert_eq!((fb1.track_id, fb1.received_packets_window, fb1.lost_packets_window), (1, 0, 0));
+    assert_eq!(
+        (
+            fb1.track_id,
+            fb1.received_packets_window,
+            fb1.lost_packets_window
+        ),
+        (1, 0, 0)
+    );
     assert!(fb1.requests_ltr_repair() && !fb1.has_acked_ltr());
 
     assert!(

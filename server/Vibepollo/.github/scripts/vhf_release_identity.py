@@ -1,4 +1,5 @@
 """Select an audited VHF release for the exact consumer source; never download it."""
+
 import argparse
 import json
 from pathlib import Path
@@ -8,17 +9,26 @@ import subprocess
 
 RELEASES = {
     "7b000a2b060b4daeb0b5c6aa7b77ae1d81857e7a": (
-        "Nonary/libvirtualgamepad", "v0.1.0-beta.9",
+        "Nonary/libvirtualgamepad",
+        "v0.1.0-beta.9",
         "59e89ab90c6e360e3e23bb4717b43339c4ec0050aedc52fe05e4f3ef306d62ee",
-        "10/16/2026,0.1.0.53", "2"),
+        "10/16/2026,0.1.0.53",
+        "2",
+    ),
     "09e635cc3570268e7cd2cbda2a6a39d4efa6e174": (
-        "jlobue10/libvirtualgamepad", "v0.1.0-beta.155",
+        "jlobue10/libvirtualgamepad",
+        "v0.1.0-beta.155",
         "56be2b6c18162f88c38db65b062c86d6d7eb596b6eb77dd19da721a24cb19b08",
-        "10/24/2026,0.1.0.86", "2"),
+        "10/24/2026,0.1.0.86",
+        "2",
+    ),
     "5a3e4d222dd0b87556d4c564eb58b450ab579fb0": (
-        "Nonary/libvirtualgamepad", "v0.1.0-beta.10",
+        "Nonary/libvirtualgamepad",
+        "v0.1.0-beta.10",
         "650cf8281d95d1fb9388f8117cadeab195727e3dcb4105607df45080b15d312c",
-        "10/29/2026,0.1.0.92", "2"),
+        "10/29/2026,0.1.0.92",
+        "2",
+    ),
 }
 FIELDS = {
     "REPOSITORY": "VHF_REPOSITORY",
@@ -37,8 +47,8 @@ def select_identity(gitlink, contract):
     for field, name in FIELDS.items():
         # Read only literal defaults. Do not execute CMake or accept interpolated pins.
         values = re.findall(
-            rf'^set\(SUNSHINE_VHF_GAMEPAD_{field}\s+(?:"([^"\r\n]*)"|([^\s)]+))',
-            contract, re.MULTILINE)
+            rf'^set\(SUNSHINE_VHF_GAMEPAD_{field}\s+(?:"([^"\r\n]*)"|([^\s)]+))', contract, re.MULTILINE
+        )
         if len(values) != 1 or (values[0][0] or values[0][1]) != expected[name]:
             raise ValueError(f"Source packaging contract disagrees with audited {name}")
     expected["VHF_ASSET_NAME"] = f"libvirtualgamepad-{expected['VHF_TAG'][1:]}-windows-x64.zip"

@@ -68,7 +68,11 @@ namespace video::policy {
     return false;
   }
 
-  enum class capture_selection_e : std::uint8_t { process_preferred, exact_output, synthetic_black };
+  enum class capture_selection_e : std::uint8_t {
+    process_preferred,
+    exact_output,
+    synthetic_black
+  };
 
   [[nodiscard]] bool may_apply_process_display_preference(capture_selection_e selection);
 
@@ -101,11 +105,13 @@ namespace video::policy {
     bool hdr = false;
     bool yuv444 = false;
   };
+
   struct encoder_capabilities_t {
     bool available = false;
     bool hdr = false;
     bool yuv444 = false;
   };
+
   class encoder_capability_provider_t {
   public:
     virtual ~encoder_capability_provider_t() = default;

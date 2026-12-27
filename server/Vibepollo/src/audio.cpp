@@ -19,11 +19,11 @@ extern "C" {
 
 // local includes
 #include "audio.h"
-#include "dolby_session_worker.h"
 #include "audio_lifecycle_policy.h"
 #include "audio_lifecycle_state.h"
 #include "audio_policy.h"
 #include "config.h"
+#include "dolby_session_worker.h"
 #include "globals.h"
 #include "logging.h"
 #include "platform/common.h"
@@ -43,12 +43,21 @@ namespace audio {
   namespace {
     context_manager_t &context_manager() {
       static context_manager_t manager {{
-        [] { return platf::audio_control(); },
-        [] { return proc::proc.current_app_id() > 0; },
-        [] { return config::audio.sink; },
+        [] {
+          return platf::audio_control();
+        },
+        [] {
+          return proc::proc.current_app_id() > 0;
+        },
+        [] {
+          return config::audio.sink;
+        },
         [](std::string_view message) {
-          if (message == "There will be no audio") BOOST_LOG(warning) << message;
-          else BOOST_LOG(info) << message;
+          if (message == "There will be no audio") {
+            BOOST_LOG(warning) << message;
+          } else {
+            BOOST_LOG(info) << message;
+          }
         },
 #if defined(_WIN32) || defined(__linux__)
         true,
@@ -338,9 +347,7 @@ namespace audio {
           )
         );
         const uint16_t rms_q15 = vibe::audio::compute_float_pcm_rms_q15(pcm_view);
-        const uint16_t ch_mask = (stream.channelCount >= 16)
-                                   ? uint16_t {0xFFFFU}
-                                   : static_cast<uint16_t>((1U << stream.channelCount) - 1U);
+        const uint16_t ch_mask = (stream.channelCount >= 16) ? uint16_t {0xFFFFU} : static_cast<uint16_t>((1U << stream.channelCount) - 1U);
         (void) vibe::coordinator::VspHostCoordinator::instance().on_encoded_audio_packet(
           ch_mask,
           rms_q15,
@@ -412,7 +419,9 @@ namespace audio {
 #ifdef _WIN32
     capture_only = policy::capture_sink_without_routing(config::audio.sink_capture_only, config::audio.sink, config::audio.virtual_sink, sink);
 #endif
-    if (context_manager().assign(*ref.get(), sink, capture_only)) return;
+    if (context_manager().assign(*ref.get(), sink, capture_only)) {
+      return;
+    }
 
     auto frame_size = config.packetDuration * stream.sampleRate / 1000;
     bool host_audio = config.flags[config_t::HOST_AUDIO];
@@ -439,8 +448,12 @@ namespace audio {
       dolby::finish_capture_session(
         samples,
         thread,
-        [&]() { shutdown_event->view(); },
-        [&]() { mic.reset(); }
+        [&]() {
+          shutdown_event->view();
+        },
+        [&]() {
+          mic.reset();
+        }
       );
     });
 
@@ -514,10 +527,21 @@ namespace audio {
 #endif
   }
 
-  void app_termination_requested() { context_manager().app_termination_requested(); }
-  void app_started() { context_manager().app_started(); }
-  void audio_owner_acquired() { context_manager().owner_acquired(); }
-  void audio_owner_released() { context_manager().owner_released(); }
+  void app_termination_requested() {
+    context_manager().app_termination_requested();
+  }
+
+  void app_started() {
+    context_manager().app_started();
+  }
+
+  void audio_owner_acquired() {
+    context_manager().owner_acquired();
+  }
+
+  void audio_owner_released() {
+    context_manager().owner_released();
+  }
 
   bool ac3_available() {
     return avcodec_find_encoder(AV_CODEC_ID_AC3) != nullptr;
@@ -528,9 +552,13 @@ namespace audio {
   }
 
   int dolby_bitrate_kbps(bool eac3, bool high_quality, int channels) {
-    if (channels == 2) return high_quality ? 192 : 128;
+    if (channels == 2) {
+      return high_quality ? 192 : 128;
+    }
     if (channels == 6) {
-      if (eac3) return high_quality ? 384 : 192;
+      if (eac3) {
+        return high_quality ? 384 : 192;
+      }
       return high_quality ? 640 : 384;
     }
     return 0;
@@ -569,10 +597,13 @@ namespace audio {
   std::string_view dolby_codec_name(dolby_codec_e codec) {
     using enum audio::dolby_codec_e;
     switch (codec) {
-      case ac3: return "AC3";
-      case eac3: return "EAC3";
+      case ac3:
+        return "AC3";
+      case eac3:
+        return "EAC3";
       case opus:
-      default: return "Opus";
+      default:
+        return "Opus";
     }
   }
 

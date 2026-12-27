@@ -5,8 +5,8 @@
 #pragma once
 
 #include <cerrno>
-#include <filesystem>
 #include <fcntl.h>
+#include <filesystem>
 #include <string>
 #include <string_view>
 
@@ -42,7 +42,8 @@ namespace cuda {
     std::filesystem::path renderer;
     const auto drm_directory = pci_devices / address / "drm";
     for (std::filesystem::directory_iterator it(drm_directory, error), end;
-         !error && it != end; it.increment(error)) {
+         !error && it != end;
+         it.increment(error)) {
       const auto name = it->path().filename().string();
       constexpr std::string_view prefix = "renderD";
       if (!name.starts_with(prefix) || name.size() == prefix.size() ||

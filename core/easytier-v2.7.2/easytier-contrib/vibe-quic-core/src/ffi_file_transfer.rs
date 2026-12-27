@@ -11,13 +11,15 @@ use once_cell::sync::Lazy;
 use quinn::Connection;
 use serde_json::json;
 
-use crate::channels::{EXT_FRAME_FILE, FileTransferMessage, recv_extension_message_raw, send_extension_message};
+use crate::channels::{
+    EXT_FRAME_FILE, FileTransferMessage, recv_extension_message_raw, send_extension_message,
+};
 use crate::congestion::SharedGccPacingHandle;
 use crate::controller_route::ControllerRoute;
 use crate::crypto_pair::{hex_decode_32, hex_encode};
 use crate::file_transfer::{
-    ACTION_DOWNLOAD_CHUNK, ACTION_DOWNLOAD_EOF, ACTION_ERROR, ACTION_OK,
-    ACTION_UPLOAD_CHUNK, ACTION_UPLOAD_COMMIT, ActiveClientFileStream, ERR_CODE_SOURCE_DELETED,
+    ACTION_DOWNLOAD_CHUNK, ACTION_DOWNLOAD_EOF, ACTION_ERROR, ACTION_OK, ACTION_UPLOAD_CHUNK,
+    ACTION_UPLOAD_COMMIT, ActiveClientFileStream, ERR_CODE_SOURCE_DELETED,
     ERR_CODE_SOURCE_MODIFIED, StandaloneFileSession, client_list_dir_json, client_mkdir_remote,
     client_open_download_stream, client_open_upload_stream, client_walk_dir_json,
     close_uncommitted_upload, pull_host_offer_to_local_dir, upload_local_path_resumable,
@@ -30,9 +32,8 @@ use crate::{
 use prost::Message;
 
 static FILE_SESSIONS: Lazy<DashMap<u64, Arc<StandaloneFileSession>>> = Lazy::new(DashMap::new);
-static ACTIVE_FILE_STREAMS: Lazy<
-    DashMap<u64, (bool, tokio::sync::Mutex<ActiveClientFileStream>)>,
-> = Lazy::new(DashMap::new);
+static ACTIVE_FILE_STREAMS: Lazy<DashMap<u64, (bool, tokio::sync::Mutex<ActiveClientFileStream>)>> =
+    Lazy::new(DashMap::new);
 static NEXT_FILE_STREAM_ID: AtomicU64 = AtomicU64::new(1);
 
 pub const FFI_ERR_GENERIC: i64 = -1;
@@ -179,7 +180,12 @@ pub unsafe extern "C" fn vibe_client_poll_host_offers_into_dir(
         let Some(client) = get_client(client_handle) else {
             return -1;
         };
-        let offers: Vec<String> = client.host_file_offers_q.lock().unwrap().drain(..).collect();
+        let offers: Vec<String> = client
+            .host_file_offers_q
+            .lock()
+            .unwrap()
+            .drain(..)
+            .collect();
         if offers.is_empty() {
             return 0;
         }
@@ -259,8 +265,8 @@ pub unsafe extern "C" fn vibe_file_session_connect(
         let Some(cid) = IDENTITIES.get(&client_identity_handle).map(|v| v.clone()) else {
             return 0;
         };
-        let Some(ed_pub) = cstr_to_string(pinned_server_ed25519_hex)
-            .and_then(|h| hex_decode_32(&h).ok())
+        let Some(ed_pub) =
+            cstr_to_string(pinned_server_ed25519_hex).and_then(|h| hex_decode_32(&h).ok())
         else {
             return 0;
         };
@@ -274,7 +280,9 @@ pub unsafe extern "C" fn vibe_file_session_connect(
         let session = match ffi_block_on(async {
             let mut last_err = String::new();
             for addr in addrs {
-                match StandaloneFileSession::connect(addr, &cid, ed_pub, ControllerRoute::System).await {
+                match StandaloneFileSession::connect(addr, &cid, ed_pub, ControllerRoute::System)
+                    .await
+                {
                     Ok(s) => return Ok(s),
                     Err(e) => last_err = e,
                 }
@@ -292,7 +300,7 @@ pub unsafe extern "C" fn vibe_file_session_connect(
 
 #[unsafe(no_mangle)]
 pub extern "C" fn vibe_file_session_close(file_session_handle: u64) {
-    let _ = ffi_catch!((), || {
+    ffi_catch!((), || {
         if let Some((_, s)) = FILE_SESSIONS.remove(&file_session_handle) {
             s.close();
         }
@@ -301,14 +309,25 @@ pub extern "C" fn vibe_file_session_close(file_session_handle: u64) {
 
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn vibe_client_download_item_json(
-    handle: u64, path: *const c_char, folder: c_int, save: *const c_char
+    handle: u64,
+    path: *const c_char,
+    folder: c_int,
+    save: *const c_char,
 ) -> *mut c_char {
     ffi_catch!(ptr::null_mut(), || {
-        let Some(c) = get_client(handle) else { return ptr::null_mut(); };
-        let Some(remote) = cstr_to_string(path) else { return ptr::null_mut(); };
+        let Some(c) = get_client(handle) else {
+            return ptr::null_mut();
+        };
+        let Some(remote) = cstr_to_string(path) else {
+            return ptr::null_mut();
+        };
         let dir = std::path::PathBuf::from(cstr_to_string(save).unwrap_or_default());
         let result = ffi_block_on(crate::file_transfer::download_remote_item(
-            &c.connection, c.pinned_server_ed25519, &remote, folder != 0, &dir,
+            &c.connection,
+            c.pinned_server_ed25519,
+            &remote,
+            folder != 0,
+            &dir,
             c.client_file_notices_q.clone(),
         ));
         let reply = match result {
@@ -402,14 +421,21 @@ pub unsafe extern "C" fn vibe_file_transfer_open(
             .unwrap_or_default();
 
         let opened = if is_upload != 0 {
-            ffi_block_on(client_open_upload_stream(&conn, pacing, &spec, expected_bytes))
+            ffi_block_on(client_open_upload_stream(
+                &conn,
+                pacing,
+                &spec,
+                expected_bytes,
+            ))
         } else {
             let exp_u64 = if expected_bytes > 0 {
                 expected_bytes as u64
             } else {
                 0
             };
-            ffi_block_on(client_open_download_stream(&conn, &spec, exp_u64, &fp_bytes))
+            ffi_block_on(client_open_download_stream(
+                &conn, &spec, exp_u64, &fp_bytes,
+            ))
         };
 
         match opened {
@@ -641,9 +667,9 @@ pub extern "C" fn vibe_file_transfer_end(
                         }
                         None
                     } else {
-                        let _ = close_uncommitted_upload(
-                            tx, rx, *transfer_id, delete_remote_part != 0,
-                        ).await;
+                        let _ =
+                            close_uncommitted_upload(tx, rx, *transfer_id, delete_remote_part != 0)
+                                .await;
                         None
                     }
                 }

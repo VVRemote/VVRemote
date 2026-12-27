@@ -4,11 +4,11 @@
  */
 #pragma once
 
+#include "dmabuf_surface.h"
+
 #include <chrono>
 #include <functional>
 #include <memory>
-
-#include "dmabuf_surface.h"
 
 namespace gbm {
   struct device;
@@ -31,4 +31,4 @@ namespace egl {
     struct impl_t;
     std::unique_ptr<impl_t> impl;
   };
-}
+}  // namespace egl

@@ -52,8 +52,17 @@ async fn expired_idr_discards_dependents_and_rearms_recovery_without_a_new_captu
     let w = writer(&server);
     w.disp.queue.lock().unwrap()[0].queued_at -= Duration::from_secs(1);
     drain(&w).await;
-    assert!(client.received_reassembled_frames.lock().unwrap().is_empty());
-    assert_eq!(server.state.network_debug.expired.load(Ordering::Relaxed), 1);
+    assert!(
+        client
+            .received_reassembled_frames
+            .lock()
+            .unwrap()
+            .is_empty()
+    );
+    assert_eq!(
+        server.state.network_debug.expired.load(Ordering::Relaxed),
+        1
+    );
     assert_eq!(server.uni_video_preempt_reset_count(), 2);
     assert_eq!(
         server.poll_track_recovery_action(0),
@@ -61,7 +70,10 @@ async fn expired_idr_discards_dependents_and_rearms_recovery_without_a_new_captu
     );
     enqueue(&server, 13, true);
     drain(&w).await;
-    assert_eq!(server.poll_track_recovery_action(0), LossRecoveryAction::None);
+    assert_eq!(
+        server.poll_track_recovery_action(0),
+        LossRecoveryAction::None
+    );
 }
 
 #[tokio::test]
@@ -77,7 +89,10 @@ async fn old_epoch_and_reused_connection_never_emit_queued_frames_or_repair_the_
     drain(&w).await;
     peer.media_session_id.store(sid, Ordering::Release);
     assert_eq!(server.uni_video_preempt_reset_count(), 2);
-    assert_eq!(server.poll_track_recovery_action(0), LossRecoveryAction::None);
+    assert_eq!(
+        server.poll_track_recovery_action(0),
+        LossRecoveryAction::None
+    );
 }
 
 #[tokio::test]
@@ -115,5 +130,8 @@ async fn one_replacement_wakes_at_grace_and_preserves_its_own_predictions() {
             .collect::<Vec<_>>(),
         vec![33, 34]
     );
-    assert_eq!(server.poll_track_recovery_action(0), LossRecoveryAction::None);
+    assert_eq!(
+        server.poll_track_recovery_action(0),
+        LossRecoveryAction::None
+    );
 }

@@ -1,9 +1,8 @@
 #pragma once
 
+#include <boost/algorithm/string.hpp>
 #include <string>
 #include <string_view>
-
-#include <boost/algorithm/string.hpp>
 
 namespace confighttp::policy {
   inline bool is_sensitive_http_field(std::string_view name) {

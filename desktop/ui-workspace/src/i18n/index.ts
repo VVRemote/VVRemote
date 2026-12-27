@@ -7,9 +7,7 @@ const catalogs: Partial<Record<Locale, Record<Message, string>>> = {};
 
 export async function loadCatalog(lang: Locale) {
   if (catalogs[lang]) return;
-  catalogs[lang] = lang === 'en'
-    ? (await import('./en.json')).default
-    : (await import('./zh-CN.json')).default;
+  catalogs[lang] = lang === 'en' ? (await import('./en.json')).default : (await import('./zh-CN.json')).default;
 }
 
 declare global {
@@ -19,9 +17,7 @@ declare global {
   }
 }
 
-export type UiText =
-  | { id: Message; args?: unknown[] }
-  | { raw: string };
+export type UiText = { id: Message; args?: unknown[] } | { raw: string };
 
 const preferenceKey = 'vvremote-language';
 const settingsKey = 'vvremote-open-language';
@@ -43,10 +39,7 @@ function readChoice(): Language {
 }
 
 export let language: Language = readChoice();
-export let locale: Locale = resolveLocale(
-  language,
-  window.__VV_SYSTEM_LANGUAGE__ ?? navigator.language,
-);
+export let locale: Locale = resolveLocale(language, window.__VV_SYSTEM_LANGUAGE__ ?? navigator.language);
 // Several stores translate their initial snapshot when their modules evaluate.
 // Load only the selected language before any of those modules can run.
 await loadCatalog(locale);
@@ -87,8 +80,7 @@ export function useI18n(): { language: Language; locale: Locale } {
 export function message(lang: Locale, id: Message, ...values: unknown[]) {
   const template = catalogs[lang]![id];
   // User-provided names and addresses are always opaque interpolation arguments.
-  return values.length ? template.replace(/\{(\d+)\}/g, (key, n) =>
-    Number(n) < values.length ? String(values[Number(n)]) : key) : template;
+  return values.length ? template.replace(/\{(\d+)\}/g, (key, n) => (Number(n) < values.length ? String(values[Number(n)]) : key)) : template;
 }
 
 export function tr(id: Message, ...values: unknown[]) {
@@ -115,10 +107,7 @@ let pendingLanguage = 0;
 export async function syncLanguageFromBackend(choice: Language, systemHint?: string) {
   const generation = ++pendingLanguage;
   const normalized = normalizeLanguage(choice);
-  const nextLocale = resolveLocale(
-    normalized,
-    systemHint ?? navigator.language ?? window.__VV_SYSTEM_LANGUAGE__ ?? 'en',
-  );
+  const nextLocale = resolveLocale(normalized, systemHint ?? navigator.language ?? window.__VV_SYSTEM_LANGUAGE__ ?? 'en');
   if (normalized === language && nextLocale === locale) return;
   await loadCatalog(nextLocale);
   if (generation !== pendingLanguage) return;

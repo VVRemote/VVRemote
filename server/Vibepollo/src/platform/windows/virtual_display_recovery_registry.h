@@ -97,12 +97,10 @@ namespace vdisplay_recovery {
               continue;
             }
             try {
-              entry->worker = std::jthread([
-                                             this,
-                                             key,
-                                           entry,
-                                           worker = std::move(worker)
-                                           ](std::stop_token stop_token) mutable {
+              entry->worker = std::jthread([this,
+                                            key,
+                                            entry,
+                                            worker = std::move(worker)](std::stop_token stop_token) mutable {
                 try {
                   worker(stop_token);
                 } catch (...) {

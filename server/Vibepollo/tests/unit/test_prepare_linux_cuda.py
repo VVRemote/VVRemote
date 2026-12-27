@@ -1,4 +1,5 @@
 """Exercise cache reuse and rejection without downloading/installing CUDA."""
+
 import os
 import hashlib
 from pathlib import Path
@@ -17,7 +18,7 @@ class CudaCacheTests(unittest.TestCase):
         self.addCleanup(self.temp.cleanup)
         self.root = Path(self.temp.name)
         shutil.copyfile(SCRIPT, self.root / "prepare.sh")
-        (self.root / "installer.sh").write_text('''#!/bin/bash
+        (self.root / "installer.sh").write_text("""#!/bin/bash
 set -e
 for arg; do
   case "$arg" in --toolkitpath=*) target=${arg#*=};; esac
@@ -26,7 +27,7 @@ mkdir -p "$target/bin"
 printf '#!/bin/bash\necho "release 12.9, V12.9.86"\n' > "$target/bin/nvcc"
 chmod +x "$target/bin/nvcc"
 echo install >> installs
-''')
+""")
         (self.root / "headers.patch").write_text("test patch\n")
         (self.root / "bin").mkdir()
         (self.root / "bin" / "patch").write_text("#!/bin/bash\ncat >/dev/null\necho patch >> patches\n")
@@ -36,7 +37,10 @@ echo install >> installs
         env = dict(os.environ, CUDA_CACHE_DIR="cache")
         return subprocess.run(
             [BASH, "-c", 'export PATH="$PWD/bin:$PATH"; bash prepare.sh installer.sh destination headers.patch'],
-            cwd=self.root, env=env, capture_output=True, text=True,
+            cwd=self.root,
+            env=env,
+            capture_output=True,
+            text=True,
         )
 
     def test_cold_then_warm_reuses_verified_toolkit(self):
@@ -77,7 +81,8 @@ class InstallerOnlyJobTests(unittest.TestCase):
         self.addCleanup(self.temp.cleanup)
         self.root = Path(self.temp.name)
         self.archive = self.root / "shared-installer.run"
-        self.archive.write_text('''#!/bin/sh
+        self.archive.write_text(
+            """#!/bin/sh
 set -eu
 printf '%s\\n' "$@" > installer-arguments
 for arg; do
@@ -90,7 +95,10 @@ printf 'unpatched\\n' > "$target/include/header.h"
 printf 'runtime fixture\\n' > "$target/lib64/libcudart.so"
 printf 'device compiler fixture\\n' > "$target/nvvm/bin/cicc"
 echo install >> installs
-''', encoding="utf-8", newline="\n")
+""",
+            encoding="utf-8",
+            newline="\n",
+        )
         self.expected = hashlib.sha256(self.archive.read_bytes()).hexdigest()
 
     def job(self, name, archive=None):
@@ -100,12 +108,22 @@ echo install >> installs
         shutil.copyfile(SCRIPT, job / "prepare.sh")
         (job / "installer.sha256").write_text(f"{self.expected}  cuda-x86_64.run\n", encoding="utf-8", newline="\n")
         (job / "headers.patch").write_text(
-            "--- a/cuda/include/header.h\n+++ b/cuda/include/header.h\n"
-            "@@ -1 +1 @@\n-unpatched\n+patched\n", encoding="utf-8", newline="\n")
+            "--- a/cuda/include/header.h\n+++ b/cuda/include/header.h\n@@ -1 +1 @@\n-unpatched\n+patched\n",
+            encoding="utf-8",
+            newline="\n",
+        )
         # This is the makepkg archive verification boundary, before prepare().
         result = subprocess.run(
-            [BASH, "-c", "set -e; sha256sum --check installer.sha256; bash prepare.sh cuda-x86_64.run destination headers.patch"],
-            cwd=job, env=dict(os.environ, CUDA_CACHE_DIR="scratch"), capture_output=True, text=True)
+            [
+                BASH,
+                "-c",
+                "set -e; sha256sum --check installer.sha256; bash prepare.sh cuda-x86_64.run destination headers.patch",
+            ],
+            cwd=job,
+            env=dict(os.environ, CUDA_CACHE_DIR="scratch"),
+            capture_output=True,
+            text=True,
+        )
         return job, result
 
     def test_two_fresh_jobs_verify_installer_and_install_patch_complete_toolkit(self):

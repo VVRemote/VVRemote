@@ -2,8 +2,8 @@
 
 use serde_json::json;
 use vibe_desktop_lib::fleet_discovery::{
-    build_wake_on_lan_magic_packet, merge_discovered_and_saved_fleet,
-    validate_easytier_bootstrap_uris, FleetDeviceCard, FleetRouteBadge,
+    FleetDeviceCard, FleetRouteBadge, build_wake_on_lan_magic_packet,
+    merge_discovered_and_saved_fleet, validate_easytier_bootstrap_uris,
 };
 use vibe_desktop_lib::host_ipc_client::HostIpcClient;
 use vibe_desktop_lib::ssot_constants::{VSP_PERM_ALL_DEFAULT, VSP_PERM_RESERVED};
@@ -71,9 +71,11 @@ fn multi_nic_fleet_folds_self_host_aliases() {
     let merged = merge_discovered_and_saved_fleet(local_fp, "Local-Studio", &custom_hosts);
     let self_folded: Vec<_> = merged.iter().filter(|c| c.is_self_host).collect();
     assert_eq!(self_folded.len(), 2);
-    assert!(self_folded
-        .iter()
-        .all(|c| !c.connectable && c.route_badge == FleetRouteBadge::SelfLocalHost));
+    assert!(
+        self_folded
+            .iter()
+            .all(|c| !c.connectable && c.route_badge == FleetRouteBadge::SelfLocalHost)
+    );
 
     let relay = merged
         .iter()
@@ -112,9 +114,11 @@ fn easytier_uri_and_wol_validation() {
 
     let report = validate_easytier_bootstrap_uris(&corpus);
     assert_eq!(report.valid_uris.len(), 6);
-    assert!(report
-        .valid_uris
-        .contains(&"udp://198.18.0.10:11010".to_string()));
+    assert!(
+        report
+            .valid_uris
+            .contains(&"udp://198.18.0.10:11010".to_string())
+    );
     assert_eq!(report.stripped_loopback_or_synthetic.len(), 7);
     assert_eq!(report.rejected_entries.len(), 3);
 
@@ -150,10 +154,12 @@ async fn ipc_range_clamping_and_loopback_guard() {
         )
         .await;
     assert_eq!(perms["permissions_mask"], VSP_PERM_ALL_DEFAULT);
-    let retired_only = ipc.call_or_shadow(
-        "host.update_client_permissions",
-        json!({"ed25519_pubkey_hex": "33".repeat(32), "permissions_mask": VSP_PERM_RESERVED}),
-    ).await;
+    let retired_only = ipc
+        .call_or_shadow(
+            "host.update_client_permissions",
+            json!({"ed25519_pubkey_hex": "33".repeat(32), "permissions_mask": VSP_PERM_RESERVED}),
+        )
+        .await;
     assert_eq!(retired_only["permissions_mask"], 0);
 
     let sup = StageSupervisor::default();

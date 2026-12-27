@@ -12,8 +12,8 @@
  * proprietary NVIDIA bits.
  */
 // standard includes
-#include <array>
 #include <algorithm>
+#include <array>
 #include <cerrno>
 #include <chrono>
 #include <cstdint>
@@ -62,13 +62,19 @@ namespace {
 
   std::optional<cpu_jiffies_t> read_cpu_jiffies() {
     std::ifstream f("/proc/stat");
-    if (!f.is_open()) return std::nullopt;
+    if (!f.is_open()) {
+      return std::nullopt;
+    }
     std::string label;
     cpu_jiffies_t j;
     f >> label;
-    if (label != "cpu") return std::nullopt;
+    if (label != "cpu") {
+      return std::nullopt;
+    }
     f >> j.user >> j.nice >> j.system >> j.idle >> j.iowait >> j.irq >> j.softirq >> j.steal;
-    if (!f) return std::nullopt;
+    if (!f) {
+      return std::nullopt;
+    }
     return j;
   }
 
@@ -81,7 +87,9 @@ namespace {
 
   std::optional<meminfo_t> read_meminfo() {
     std::ifstream f("/proc/meminfo");
-    if (!f.is_open()) return std::nullopt;
+    if (!f.is_open()) {
+      return std::nullopt;
+    }
     meminfo_t m;
     std::string line;
     while (std::getline(f, line)) {
@@ -91,9 +99,13 @@ namespace {
       } else if (std::sscanf(line.c_str(), "MemAvailable: %lu kB", &kib) == 1) {
         m.available_bytes = kib * 1024ull;
       }
-      if (m.total_bytes && m.available_bytes) break;
+      if (m.total_bytes && m.available_bytes) {
+        break;
+      }
     }
-    if (!m.total_bytes) return std::nullopt;
+    if (!m.total_bytes) {
+      return std::nullopt;
+    }
     return m;
   }
 
@@ -101,18 +113,26 @@ namespace {
 
   std::string read_cpu_model() {
     std::ifstream f("/proc/cpuinfo");
-    if (!f.is_open()) return {};
+    if (!f.is_open()) {
+      return {};
+    }
     std::string line;
     while (std::getline(f, line)) {
       auto colon = line.find(':');
-      if (colon == std::string::npos) continue;
+      if (colon == std::string::npos) {
+        continue;
+      }
       auto key = line.substr(0, colon);
       // strip trailing whitespace from key
-      while (!key.empty() && (key.back() == ' ' || key.back() == '\t')) key.pop_back();
+      while (!key.empty() && (key.back() == ' ' || key.back() == '\t')) {
+        key.pop_back();
+      }
       if (key == "model name" || key == "Hardware" || key == "Processor") {
         auto val = line.substr(colon + 1);
         size_t i = 0;
-        while (i < val.size() && (val[i] == ' ' || val[i] == '\t')) ++i;
+        while (i < val.size() && (val[i] == ' ' || val[i] == '\t')) {
+          ++i;
+        }
         return val.substr(i);
       }
     }
@@ -129,26 +149,35 @@ namespace {
   float read_cpu_temp() {
     namespace fs = std::filesystem;
     std::error_code ec;
-    if (!fs::exists("/sys/class/thermal", ec)) return -1.f;
+    if (!fs::exists("/sys/class/thermal", ec)) {
+      return -1.f;
+    }
     float best = -1.f;
     for (auto &entry : fs::directory_iterator("/sys/class/thermal", ec)) {
-      if (ec) break;
+      if (ec) {
+        break;
+      }
       auto name = entry.path().filename().string();
-      if (name.rfind("thermal_zone", 0) != 0) continue;
+      if (name.rfind("thermal_zone", 0) != 0) {
+        continue;
+      }
       std::ifstream type_f(entry.path() / "type");
       std::string type;
-      if (type_f.is_open()) std::getline(type_f, type);
+      if (type_f.is_open()) {
+        std::getline(type_f, type);
+      }
       // x86_pkg_temp / coretemp / cpu-thermal / k10temp etc are CPU
-      bool is_cpu = type.find("cpu") != std::string::npos
-                    || type.find("x86_pkg_temp") != std::string::npos
-                    || type.find("coretemp") != std::string::npos
-                    || type.find("k10temp") != std::string::npos;
-      if (!is_cpu) continue;
+      bool is_cpu = type.find("cpu") != std::string::npos || type.find("x86_pkg_temp") != std::string::npos || type.find("coretemp") != std::string::npos || type.find("k10temp") != std::string::npos;
+      if (!is_cpu) {
+        continue;
+      }
       std::ifstream temp_f(entry.path() / "temp");
       long milli = 0;
       if (temp_f >> milli) {
         float c = static_cast<float>(milli) / 1000.f;
-        if (c > best) best = c;
+        if (c > best) {
+          best = c;
+        }
       }
     }
     return best;
@@ -158,14 +187,18 @@ namespace {
 
   std::string default_route_iface() {
     std::ifstream f("/proc/net/route");
-    if (!f.is_open()) return {};
+    if (!f.is_open()) {
+      return {};
+    }
     std::string line;
     std::getline(f, line);  // header
     while (std::getline(f, line)) {
       std::istringstream ss(line);
       std::string iface, dest;
       ss >> iface >> dest;
-      if (dest == "00000000") return iface;  // default route
+      if (dest == "00000000") {
+        return iface;  // default route
+      }
     }
     return {};
   }
@@ -176,37 +209,55 @@ namespace {
   };
 
   std::optional<net_counters_t> read_net_counters(const std::string &iface) {
-    if (iface.empty()) return std::nullopt;
+    if (iface.empty()) {
+      return std::nullopt;
+    }
     std::ifstream f("/proc/net/dev");
-    if (!f.is_open()) return std::nullopt;
+    if (!f.is_open()) {
+      return std::nullopt;
+    }
     std::string line;
     std::getline(f, line);  // header
     std::getline(f, line);  // header
     while (std::getline(f, line)) {
       auto colon = line.find(':');
-      if (colon == std::string::npos) continue;
+      if (colon == std::string::npos) {
+        continue;
+      }
       auto name = line.substr(0, colon);
       // strip whitespace
       size_t s = 0;
-      while (s < name.size() && (name[s] == ' ' || name[s] == '\t')) ++s;
+      while (s < name.size() && (name[s] == ' ' || name[s] == '\t')) {
+        ++s;
+      }
       name = name.substr(s);
-      if (name != iface) continue;
+      if (name != iface) {
+        continue;
+      }
       std::istringstream ss(line.substr(colon + 1));
       net_counters_t c;
       std::uint64_t skip;
       ss >> c.rx_bytes;
-      for (int i = 0; i < 7; ++i) ss >> skip;
+      for (int i = 0; i < 7; ++i) {
+        ss >> skip;
+      }
       ss >> c.tx_bytes;
-      if (!ss) return std::nullopt;
+      if (!ss) {
+        return std::nullopt;
+      }
       return c;
     }
     return std::nullopt;
   }
 
   std::uint64_t read_iface_link_speed_mbps(const std::string &iface) {
-    if (iface.empty()) return 0;
+    if (iface.empty()) {
+      return 0;
+    }
     std::ifstream f("/sys/class/net/" + iface + "/speed");
-    if (!f.is_open()) return 0;
+    if (!f.is_open()) {
+      return 0;
+    }
     long mbps = 0;
     f >> mbps;
     return mbps > 0 ? static_cast<std::uint64_t>(mbps) : 0;
@@ -277,7 +328,9 @@ namespace {
           break;
         }
       }
-      if (!_handle) return false;
+      if (!_handle) {
+        return false;
+      }
 
 #define LOAD(name) name = reinterpret_cast<name##_t>(dlsym(_handle, #name))
       LOAD(nvmlInit_v2);
@@ -309,7 +362,9 @@ namespace {
       return true;
     }
 
-    void *device() const { return _dev; }
+    void *device() const {
+      return _dev;
+    }
 
     nvmlDeviceGetUtilizationRates_t nvmlDeviceGetUtilizationRates = nullptr;
     nvmlDeviceGetEncoderUtilization_t nvmlDeviceGetEncoderUtilization = nullptr;
@@ -373,7 +428,9 @@ namespace {
       platf::host_info_t out;
       out.cpu_model = read_cpu_model();
       out.cpu_logical_cores = read_logical_cores();
-      if (auto m = read_meminfo()) out.ram_total_bytes = m->total_bytes;
+      if (auto m = read_meminfo()) {
+        out.ram_total_bytes = m->total_bytes;
+      }
       auto iface = pick_iface();
       out.net_interface = iface;
       out.net_link_speed_mbps = read_iface_link_speed_mbps(iface);
@@ -400,7 +457,9 @@ namespace {
   private:
     void sample_cpu(platf::host_stats_t &out) {
       auto j = read_cpu_jiffies();
-      if (!j) return;
+      if (!j) {
+        return;
+      }
       if (_have_cpu_baseline) {
         auto dt = j->total() - _last_cpu.total();
         auto db = j->busy() - _last_cpu.busy();
@@ -414,7 +473,9 @@ namespace {
 
     void sample_memory(platf::host_stats_t &out) {
       auto m = read_meminfo();
-      if (!m) return;
+      if (!m) {
+        return;
+      }
       out.ram_total_bytes = m->total_bytes;
       if (m->available_bytes <= m->total_bytes) {
         out.ram_used_bytes = m->total_bytes - m->available_bytes;
@@ -440,9 +501,13 @@ namespace {
 
     void sample_network(platf::host_stats_t &out) {
       auto iface = pick_iface();
-      if (iface.empty()) return;
+      if (iface.empty()) {
+        return;
+      }
       auto c = read_net_counters(iface);
-      if (!c) return;
+      if (!c) {
+        return;
+      }
       auto now = steady_clock::now();
       if (_have_net_baseline && _last_net_iface == iface) {
         auto dt = std::chrono::duration<double>(now - _last_net_at).count();
@@ -472,7 +537,9 @@ namespace {
     }
 
     void sample_gpu(platf::host_stats_t &out) {
-      if (!_have_nvml || !_nvml.device()) return;
+      if (!_have_nvml || !_nvml.device()) {
+        return;
+      }
       void *dev = _nvml.device();
       platf::client_gpu_stats_t gpu;
       gpu.id = 1;  // Provider-local NVML device identity, not a display/encoder index.

@@ -44,7 +44,8 @@ namespace statefile::policy {
     const std::string &path,
     boost::property_tree::ptree &tree,
     const read_file_t &read_file,
-    const quarantine_file_t &quarantine_file);
+    const quarantine_file_t &quarantine_file
+  );
 
   /**
    * @brief Reads JSON without changing the source file. An existing blank file is
@@ -58,7 +59,8 @@ namespace statefile::policy {
   load_result_e load_json_for_read(
     const std::string &path,
     boost::property_tree::ptree &tree,
-    const read_file_t &read_file);
+    const read_file_t &read_file
+  );
 
   /** Read the auxiliary state, recovering and restoring a validated .bak snapshot.
    * Both files missing means a new profile. Unrecoverable or inaccessible state
@@ -131,7 +133,8 @@ namespace statefile::policy {
     const boost::property_tree::ptree &tree,
     load_result_e backup_status,
     const boost::property_tree::ptree &backup,
-    const validate_primary_t &validate);
+    const validate_primary_t &validate
+  );
 
   /** Recover the configured credential file before startup inspects credentials.
    * A valid primary always wins, including an explicit empty credential state.
@@ -141,7 +144,8 @@ namespace statefile::policy {
     const std::string &path,
     const read_file_t &read_file,
     const write_file_t &write_file,
-    bool refresh_backup = true);
+    bool refresh_backup = true
+  );
 
   /** Validate auxiliary state before publishing it and refreshing its backup. */
   void write_vibeshine_state(
@@ -158,5 +162,6 @@ namespace statefile::policy {
     const std::string &path,
     const boost::property_tree::ptree &tree,
     const write_file_t &write_file,
-    const read_file_t &read_file);
+    const read_file_t &read_file
+  );
 }  // namespace statefile::policy

@@ -5,25 +5,24 @@
 //! Zero-Alloc Stack Audio/Touch/Video Fast Paths, and `AMediaCodec` / `AAudio` Native Media Sinks.
 
 pub mod platform_media_sink;
+#[cfg(test)]
+mod tests;
+#[cfg(test)]
+mod tests_round4_jni;
 pub mod vibe_jni;
 mod vibe_jni_file;
 mod vibe_jni_input;
 mod vibe_jni_media_obs;
 mod vibe_jni_touch;
-#[cfg(test)]
-mod tests;
-#[cfg(test)]
-mod tests_round4_jni;
 
 pub use easytier_ffi::{
     DIAG_LEVEL_INFO, KeyValuePair, clear_diagnostic_events, collect_diagnostic_events,
     collect_network_infos, easytier_pipe_bind_vsp_server, easytier_pipe_start_json,
     easytier_pipe_status_json, easytier_pipe_stop, easytier_pipe_validate_json, free_string,
-    get_error_msg, get_last_error_json, init_native_diagnostics, parse_config,
-    patch_port_forwards, refresh_network_routes, retain_network_instance, run_network_instance,
-    set_error_msg, set_system_dns_servers, set_tun_fd,
+    get_error_msg, get_last_error_json, init_native_diagnostics, parse_config, patch_port_forwards,
+    refresh_network_routes, retain_network_instance, run_network_instance, set_error_msg,
+    set_system_dns_servers, set_tun_fd,
 };
-pub use vibe_quic_core::ffi::*;
 use jni::JNIEnv;
 use jni::objects::{JClass, JObjectArray, JString};
 use jni::sys::{JNI_VERSION_1_6, JavaVM, jint, jlong, jstring};
@@ -31,6 +30,7 @@ use once_cell::sync::Lazy;
 use std::ffi::{CStr, CString, c_void};
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::ptr;
+pub use vibe_quic_core::ffi::*;
 
 /// Default Android Logcat forwarding threshold (`Warn` + `Error` enabled; never `LevelFilter::Off`).
 pub const DEFAULT_ANDROID_LOG_FILTER: log::LevelFilter = log::LevelFilter::Warn;
@@ -123,10 +123,7 @@ fn panic_to_string(payload: Box<dyn std::any::Any + Send>) -> String {
     }
 }
 
-fn jstring_array_to_cstrings(
-    env: &mut JNIEnv,
-    arr: &JObjectArray,
-) -> Result<Vec<CString>, String> {
+fn jstring_array_to_cstrings(env: &mut JNIEnv, arr: &JObjectArray) -> Result<Vec<CString>, String> {
     if arr.is_null() {
         return Ok(Vec::new());
     }

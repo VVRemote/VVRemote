@@ -6,25 +6,41 @@
 #include <cstdint>
 
 namespace vibe::host_daemon::mac_audio {
-  enum class PcmRead { Ok, NotReady, BadFormat, WrongRate, WrongStride, BufferError, BadLayout };
+  enum class PcmRead {
+    Ok,
+    NotReady,
+    BadFormat,
+    WrongRate,
+    WrongStride,
+    BufferError,
+    BadLayout
+  };
 
   // Pointers are only valid inside the callback, while the sample or
   // temporary AudioBufferList backing is retained.
   template<class Consumer>
   PcmRead with_stereo_pcm(CMSampleBufferRef sample, Consumer consume) {
-    if (!sample || !CMSampleBufferIsValid(sample) || !CMSampleBufferDataIsReady(sample)) return PcmRead::NotReady;
+    if (!sample || !CMSampleBufferIsValid(sample) || !CMSampleBufferDataIsReady(sample)) {
+      return PcmRead::NotReady;
+    }
     const auto desc = CMSampleBufferGetFormatDescription(sample);
     const auto *fmt = desc ? CMAudioFormatDescriptionGetStreamBasicDescription(desc) : nullptr;
     const auto n = CMSampleBufferGetNumSamples(sample);
     if (!fmt || n <= 0 || n > 48000 || fmt->mFormatID != kAudioFormatLinearPCM ||
         fmt->mChannelsPerFrame != 2 || fmt->mBitsPerChannel != 32 ||
         !(fmt->mFormatFlags & kAudioFormatFlagIsFloat) ||
-        (fmt->mFormatFlags & kAudioFormatFlagIsBigEndian)) return PcmRead::BadFormat;
-    if (fmt->mSampleRate != 48000) return PcmRead::WrongRate;
+        (fmt->mFormatFlags & kAudioFormatFlagIsBigEndian)) {
+      return PcmRead::BadFormat;
+    }
+    if (fmt->mSampleRate != 48000) {
+      return PcmRead::WrongRate;
+    }
     const bool planar = (fmt->mFormatFlags & kAudioFormatFlagIsNonInterleaved) != 0;
     const auto frames = static_cast<std::size_t>(n);
     const auto channels = planar ? 1U : 2U;
-    if (fmt->mBytesPerFrame != channels * sizeof(float)) return PcmRead::WrongStride;
+    if (fmt->mBytesPerFrame != channels * sizeof(float)) {
+      return PcmRead::WrongStride;
+    }
 
     // A single CMBlockBuffer can contain both planar channels. Its number
     // of memory blocks is not a channel count. Only infer the plane offset
@@ -54,13 +70,22 @@ namespace vibe::host_daemon::mac_audio {
     auto *list = reinterpret_cast<AudioBufferList *>(storage);
     CMBlockBufferRef backing = nullptr;
     if (CMSampleBufferGetAudioBufferListWithRetainedBlockBuffer(
-          sample, nullptr, list, sizeof(storage), nullptr, nullptr,
-          kCMSampleBufferFlag_AudioBufferList_Assure16ByteAlignment, &backing) != noErr)
+          sample,
+          nullptr,
+          list,
+          sizeof(storage),
+          nullptr,
+          nullptr,
+          kCMSampleBufferFlag_AudioBufferList_Assure16ByteAlignment,
+          &backing
+        ) != noErr) {
       return PcmRead::BufferError;
+    }
     auto data = [&](unsigned index) -> const float * {
       const auto &buffer = list->mBuffers[index];
-      if (buffer.mNumberChannels != channels || buffer.mDataByteSize < frames * channels * sizeof(float))
+      if (buffer.mNumberChannels != channels || buffer.mDataByteSize < frames * channels * sizeof(float)) {
         return nullptr;
+      }
       return static_cast<const float *>(buffer.mData);
     };
     auto result = PcmRead::BadLayout;
@@ -72,7 +97,9 @@ namespace vibe::host_daemon::mac_audio {
         result = PcmRead::Ok;
       }
     }
-    if (backing) CFRelease(backing);
+    if (backing) {
+      CFRelease(backing);
+    }
     return result;
   }
-}
+}  // namespace vibe::host_daemon::mac_audio

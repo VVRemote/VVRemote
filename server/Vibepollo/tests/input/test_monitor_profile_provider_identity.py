@@ -7,27 +7,46 @@ and parser admission fields. Discovery/artwork, HTTP/file/cache and settings
 parsing are controlled leaves. No provider discovery, full parser/server, native
 host or client/device qualification is claimed.
 """
+
 from pathlib import Path
-import sys, argparse, subprocess
-sys.dont_write_bytecode=True
+import sys
+import argparse
+import subprocess
+
+sys.dont_write_bytecode = True
+
 
 def fixture(root):
- sys.path.insert(0,str(root/'tests/input'))
- for name in ['test_monitor_profile_json_identity','test_monitor_profile_catalog_identity','test_delayed_mouse_release']:
-  sys.modules.pop(name,None)
- import test_monitor_profile_json_identity as api
- from test_delayed_mouse_release import function
- code=api.fixture(root).replace('int main(int argc,char**argv)','int original_json_main(int argc,char**argv)',1)
- code=code.replace('json fixture_disk; int fixture_writes=0;', 'std::string fixture_raw; int fixture_refreshes=0; json fixture_disk; int fixture_writes=0;')
- code=code.replace('namespace file_handler {std::string read_file(const char*) {return fixture_disk.dump();}}',r'''namespace file_handler {std::string read_file(const char*) {return fixture_raw.empty()?fixture_disk.dump():fixture_raw;}
+    sys.path.insert(0, str(root / "tests/input"))
+    for name in [
+        "test_monitor_profile_json_identity",
+        "test_monitor_profile_catalog_identity",
+        "test_delayed_mouse_release",
+    ]:
+        sys.modules.pop(name, None)
+    import test_monitor_profile_json_identity as api
+    from test_delayed_mouse_release import function
+
+    code = api.fixture(root).replace("int main(int argc,char**argv)", "int original_json_main(int argc,char**argv)", 1)
+    code = code.replace(
+        "json fixture_disk; int fixture_writes=0;",
+        "std::string fixture_raw; int fixture_refreshes=0; json fixture_disk; int fixture_writes=0;",
+    )
+    code = code.replace(
+        "namespace file_handler {std::string read_file(const char*) {return fixture_disk.dump();}}",
+        r"""namespace file_handler {std::string read_file(const char*) {return fixture_raw.empty()?fixture_disk.dump():fixture_raw;}
  int write_file(const char*,const std::string& value){++fixture_writes;fixture_raw=value;fixture_disk=json::parse(value);return 0;}}
  namespace proc {void refresh(const std::string&,bool=false){++fixture_refreshes;}}
- ''')
- http=(root/'src/confighttp.cpp').read_text()
- refresh=function(http,'bool refresh_client_apps_cache(')
- predecl='bool refresh_client_apps_cache(json&,bool=true);\n' if 'bool sort_by_name' in refresh else ''
- code=code.replace('bool refresh_client_apps_cache(json& value,bool=true){++fixture_writes;fixture_disk=value;return true;}',predecl+function(http,'static void sort_apps_by_name(')+'\n'+refresh)
- providers=r'''
+ """,
+    )
+    http = (root / "src/confighttp.cpp").read_text()
+    refresh = function(http, "bool refresh_client_apps_cache(")
+    predecl = "bool refresh_client_apps_cache(json&,bool=true);\n" if "bool sort_by_name" in refresh else ""
+    code = code.replace(
+        "bool refresh_client_apps_cache(json& value,bool=true){++fixture_writes;fixture_disk=value;return true;}",
+        predecl + function(http, "static void sort_apps_by_name(") + "\n" + refresh,
+    )
+    providers = r"""
 #include "src/steam_sync_policy.h"
 #include "src/lutris_sync_policy.h"
 #include "src/config_steam.h"
@@ -59,18 +78,49 @@ namespace config {
  steam_t parse_steam(std::unordered_map<std::string,std::string>&){return steam;}
  lutris_t parse_lutris(std::unordered_map<std::string,std::string>&){return lutris;}
 }
-'''
- providers+='namespace confighttp {\n'+function((root/'src/confighttp_steam.cpp').read_text(),'void postSteamForceSync(')+'\n'+function((root/'src/confighttp_lutris.cpp').read_text(),'void postLutrisForceSync(')+'\n}\n'
- providers+='namespace config {\n'+function((root/'src/config_steam.cpp').read_text(),'void apply_steam(')+'\n'+function((root/'src/config_lutris.cpp').read_text(),'void apply_lutris(')+'\n}\n'
- for name,raw,settings in [('steam','const auto text = file_handler::read_file(config::stream.file_apps.c_str());','platf::steam::autosync::settings_t'),('lutris','const auto contents = file_handler::read_file(config::stream.file_apps.c_str());','platf::lutris::autosync::settings_t')]:
-  s=(root/f'src/{name}_auto_sync.cpp').read_text();start=s.index(raw);a=s.index('if (!'+('text' if name=='steam' else 'contents')+'.empty())',start)
-  block=function(s,s[a:s.index('{',a)+1])
-  if name=='lutris': block=block.replace('sync::policy::reconcile','platf::lutris::sync::policy::reconcile')
-  providers+=f'void {name}_autosync_transaction() {{ {settings} settings;settings.remove_uninstalled=false;settings.'+('include_tools=true;settings.sync_all_installed=true;' if name=='steam' else 'include_steam=true;')+f'auto games={name}_found;std::uint64_t fingerprint=9,previous_fingerprint=0;bool have_fingerprint=false;auto next_artwork_retry=std::chrono::steady_clock::time_point{{}};\n{raw}\n{block}\n}}\n'
- sys.path.pop(0)
- return code+providers+TESTS
+"""
+    providers += (
+        "namespace confighttp {\n"
+        + function((root / "src/confighttp_steam.cpp").read_text(), "void postSteamForceSync(")
+        + "\n"
+        + function((root / "src/confighttp_lutris.cpp").read_text(), "void postLutrisForceSync(")
+        + "\n}\n"
+    )
+    providers += (
+        "namespace config {\n"
+        + function((root / "src/config_steam.cpp").read_text(), "void apply_steam(")
+        + "\n"
+        + function((root / "src/config_lutris.cpp").read_text(), "void apply_lutris(")
+        + "\n}\n"
+    )
+    for name, raw, settings in [
+        (
+            "steam",
+            "const auto text = file_handler::read_file(config::stream.file_apps.c_str());",
+            "platf::steam::autosync::settings_t",
+        ),
+        (
+            "lutris",
+            "const auto contents = file_handler::read_file(config::stream.file_apps.c_str());",
+            "platf::lutris::autosync::settings_t",
+        ),
+    ]:
+        s = (root / f"src/{name}_auto_sync.cpp").read_text()
+        start = s.index(raw)
+        a = s.index("if (!" + ("text" if name == "steam" else "contents") + ".empty())", start)
+        block = function(s, s[a : s.index("{", a) + 1])
+        if name == "lutris":
+            block = block.replace("sync::policy::reconcile", "platf::lutris::sync::policy::reconcile")
+        providers += (
+            f"void {name}_autosync_transaction() {{ {settings} settings;settings.remove_uninstalled=false;settings."
+            + ("include_tools=true;settings.sync_all_installed=true;" if name == "steam" else "include_steam=true;")
+            + f"auto games={name}_found;std::uint64_t fingerprint=9,previous_fingerprint=0;bool have_fingerprint=false;auto next_artwork_retry=std::chrono::steady_clock::time_point{{}};\n{raw}\n{block}\n}}\n"
+        )
+    sys.path.pop(0)
+    return code + providers + TESTS
 
-TESTS=r'''
+
+TESTS = r"""
 void reset(const json& root,const std::string& raw={}) {
  fixture_disk=root;fixture_raw=raw;fixture_writes=fixture_refreshes=0;fixture_http=0;fixture_response={};profile_log.str("");
  fixture_environment=root.value("env",json::object());
@@ -187,14 +237,41 @@ int main(int argc,char**argv) {
  if(which=="all"||which=="environment")environment_boundary();
  return 0;
 }
-'''
-if __name__=='__main__':
- import tempfile
- p=argparse.ArgumentParser();p.add_argument('--root',type=Path,default=Path(__file__).resolve().parents[2]);p.add_argument('--out',type=Path);p.add_argument('--json-include',type=Path);p.add_argument('--save-exe',type=Path);a=p.parse_args();root=a.root.resolve()
- code=fixture(root)
- if a.out:a.out.write_text(code)
- else:
-  with tempfile.TemporaryDirectory() as temporary:
-   cpp=Path(temporary)/'provider.cpp';cpp.write_text(code);exe=a.save_exe or Path(temporary)/'provider'
-   command=['g++','-std=c++23','-O0','-pthread','-I'+str(root),'-I'+str(root/'src'),*(['-I'+str(a.json_include)] if a.json_include else []),str(root/'src/app_catalog_policy.cpp'),str(root/'src/remote_session.cpp'),str(root/'src/steam_sync_policy.cpp'),str(root/'src/lutris_sync_policy.cpp'),str(cpp),'-lboost_process','-o',str(exe)]
-   subprocess.run(command,check=True);subprocess.run([str(exe)],check=True)
+"""
+if __name__ == "__main__":
+    import tempfile
+
+    p = argparse.ArgumentParser()
+    p.add_argument("--root", type=Path, default=Path(__file__).resolve().parents[2])
+    p.add_argument("--out", type=Path)
+    p.add_argument("--json-include", type=Path)
+    p.add_argument("--save-exe", type=Path)
+    a = p.parse_args()
+    root = a.root.resolve()
+    code = fixture(root)
+    if a.out:
+        a.out.write_text(code)
+    else:
+        with tempfile.TemporaryDirectory() as temporary:
+            cpp = Path(temporary) / "provider.cpp"
+            cpp.write_text(code)
+            exe = a.save_exe or Path(temporary) / "provider"
+            command = [
+                "g++",
+                "-std=c++23",
+                "-O0",
+                "-pthread",
+                "-I" + str(root),
+                "-I" + str(root / "src"),
+                *(["-I" + str(a.json_include)] if a.json_include else []),
+                str(root / "src/app_catalog_policy.cpp"),
+                str(root / "src/remote_session.cpp"),
+                str(root / "src/steam_sync_policy.cpp"),
+                str(root / "src/lutris_sync_policy.cpp"),
+                str(cpp),
+                "-lboost_process",
+                "-o",
+                str(exe),
+            ]
+            subprocess.run(command, check=True)
+            subprocess.run([str(exe)], check=True)

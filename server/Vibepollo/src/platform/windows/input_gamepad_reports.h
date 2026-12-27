@@ -113,21 +113,51 @@ namespace platf::gamepad_reports {
   inline XUSB_BUTTON x360_buttons(const gamepad_state_t &gamepad_state) noexcept {
     int buttons {};
     const auto flags = gamepad_state.buttonFlags;
-    if (flags & DPAD_UP) buttons |= XUSB_GAMEPAD_DPAD_UP;
-    if (flags & DPAD_DOWN) buttons |= XUSB_GAMEPAD_DPAD_DOWN;
-    if (flags & DPAD_LEFT) buttons |= XUSB_GAMEPAD_DPAD_LEFT;
-    if (flags & DPAD_RIGHT) buttons |= XUSB_GAMEPAD_DPAD_RIGHT;
-    if (flags & START) buttons |= XUSB_GAMEPAD_START;
-    if (flags & BACK) buttons |= XUSB_GAMEPAD_BACK;
-    if (flags & LEFT_STICK) buttons |= XUSB_GAMEPAD_LEFT_THUMB;
-    if (flags & RIGHT_STICK) buttons |= XUSB_GAMEPAD_RIGHT_THUMB;
-    if (flags & LEFT_BUTTON) buttons |= XUSB_GAMEPAD_LEFT_SHOULDER;
-    if (flags & RIGHT_BUTTON) buttons |= XUSB_GAMEPAD_RIGHT_SHOULDER;
-    if (flags & (HOME | MISC_BUTTON)) buttons |= XUSB_GAMEPAD_GUIDE;
-    if (flags & A) buttons |= XUSB_GAMEPAD_A;
-    if (flags & B) buttons |= XUSB_GAMEPAD_B;
-    if (flags & X) buttons |= XUSB_GAMEPAD_X;
-    if (flags & Y) buttons |= XUSB_GAMEPAD_Y;
+    if (flags & DPAD_UP) {
+      buttons |= XUSB_GAMEPAD_DPAD_UP;
+    }
+    if (flags & DPAD_DOWN) {
+      buttons |= XUSB_GAMEPAD_DPAD_DOWN;
+    }
+    if (flags & DPAD_LEFT) {
+      buttons |= XUSB_GAMEPAD_DPAD_LEFT;
+    }
+    if (flags & DPAD_RIGHT) {
+      buttons |= XUSB_GAMEPAD_DPAD_RIGHT;
+    }
+    if (flags & START) {
+      buttons |= XUSB_GAMEPAD_START;
+    }
+    if (flags & BACK) {
+      buttons |= XUSB_GAMEPAD_BACK;
+    }
+    if (flags & LEFT_STICK) {
+      buttons |= XUSB_GAMEPAD_LEFT_THUMB;
+    }
+    if (flags & RIGHT_STICK) {
+      buttons |= XUSB_GAMEPAD_RIGHT_THUMB;
+    }
+    if (flags & LEFT_BUTTON) {
+      buttons |= XUSB_GAMEPAD_LEFT_SHOULDER;
+    }
+    if (flags & RIGHT_BUTTON) {
+      buttons |= XUSB_GAMEPAD_RIGHT_SHOULDER;
+    }
+    if (flags & (HOME | MISC_BUTTON)) {
+      buttons |= XUSB_GAMEPAD_GUIDE;
+    }
+    if (flags & A) {
+      buttons |= XUSB_GAMEPAD_A;
+    }
+    if (flags & B) {
+      buttons |= XUSB_GAMEPAD_B;
+    }
+    if (flags & X) {
+      buttons |= XUSB_GAMEPAD_X;
+    }
+    if (flags & Y) {
+      buttons |= XUSB_GAMEPAD_Y;
+    }
     return static_cast<XUSB_BUTTON>(buttons);
   }
 
@@ -145,42 +175,82 @@ namespace platf::gamepad_reports {
   inline DS4_DPAD_DIRECTIONS ds4_dpad(const gamepad_state_t &gamepad_state) noexcept {
     const auto flags = gamepad_state.buttonFlags;
     if (flags & DPAD_UP) {
-      if (flags & DPAD_RIGHT) return DS4_BUTTON_DPAD_NORTHEAST;
-      if (flags & DPAD_LEFT) return DS4_BUTTON_DPAD_NORTHWEST;
+      if (flags & DPAD_RIGHT) {
+        return DS4_BUTTON_DPAD_NORTHEAST;
+      }
+      if (flags & DPAD_LEFT) {
+        return DS4_BUTTON_DPAD_NORTHWEST;
+      }
       return DS4_BUTTON_DPAD_NORTH;
     }
     if (flags & DPAD_DOWN) {
-      if (flags & DPAD_RIGHT) return DS4_BUTTON_DPAD_SOUTHEAST;
-      if (flags & DPAD_LEFT) return DS4_BUTTON_DPAD_SOUTHWEST;
+      if (flags & DPAD_RIGHT) {
+        return DS4_BUTTON_DPAD_SOUTHEAST;
+      }
+      if (flags & DPAD_LEFT) {
+        return DS4_BUTTON_DPAD_SOUTHWEST;
+      }
       return DS4_BUTTON_DPAD_SOUTH;
     }
-    if (flags & DPAD_RIGHT) return DS4_BUTTON_DPAD_EAST;
-    if (flags & DPAD_LEFT) return DS4_BUTTON_DPAD_WEST;
+    if (flags & DPAD_RIGHT) {
+      return DS4_BUTTON_DPAD_EAST;
+    }
+    if (flags & DPAD_LEFT) {
+      return DS4_BUTTON_DPAD_WEST;
+    }
     return DS4_BUTTON_DPAD_NONE;
   }
 
   inline DS4_BUTTONS ds4_buttons(const gamepad_state_t &gamepad_state) noexcept {
     int buttons {};
     const auto flags = gamepad_state.buttonFlags;
-    if (flags & LEFT_STICK) buttons |= DS4_BUTTON_THUMB_LEFT;
-    if (flags & RIGHT_STICK) buttons |= DS4_BUTTON_THUMB_RIGHT;
-    if (flags & LEFT_BUTTON) buttons |= DS4_BUTTON_SHOULDER_LEFT;
-    if (flags & RIGHT_BUTTON) buttons |= DS4_BUTTON_SHOULDER_RIGHT;
-    if (flags & START) buttons |= DS4_BUTTON_OPTIONS;
-    if (flags & BACK) buttons |= DS4_BUTTON_SHARE;
-    if (flags & A) buttons |= DS4_BUTTON_CROSS;
-    if (flags & B) buttons |= DS4_BUTTON_CIRCLE;
-    if (flags & X) buttons |= DS4_BUTTON_SQUARE;
-    if (flags & Y) buttons |= DS4_BUTTON_TRIANGLE;
-    if (gamepad_state.lt > 0) buttons |= DS4_BUTTON_TRIGGER_LEFT;
-    if (gamepad_state.rt > 0) buttons |= DS4_BUTTON_TRIGGER_RIGHT;
+    if (flags & LEFT_STICK) {
+      buttons |= DS4_BUTTON_THUMB_LEFT;
+    }
+    if (flags & RIGHT_STICK) {
+      buttons |= DS4_BUTTON_THUMB_RIGHT;
+    }
+    if (flags & LEFT_BUTTON) {
+      buttons |= DS4_BUTTON_SHOULDER_LEFT;
+    }
+    if (flags & RIGHT_BUTTON) {
+      buttons |= DS4_BUTTON_SHOULDER_RIGHT;
+    }
+    if (flags & START) {
+      buttons |= DS4_BUTTON_OPTIONS;
+    }
+    if (flags & BACK) {
+      buttons |= DS4_BUTTON_SHARE;
+    }
+    if (flags & A) {
+      buttons |= DS4_BUTTON_CROSS;
+    }
+    if (flags & B) {
+      buttons |= DS4_BUTTON_CIRCLE;
+    }
+    if (flags & X) {
+      buttons |= DS4_BUTTON_SQUARE;
+    }
+    if (flags & Y) {
+      buttons |= DS4_BUTTON_TRIANGLE;
+    }
+    if (gamepad_state.lt > 0) {
+      buttons |= DS4_BUTTON_TRIGGER_LEFT;
+    }
+    if (gamepad_state.rt > 0) {
+      buttons |= DS4_BUTTON_TRIGGER_RIGHT;
+    }
     return static_cast<DS4_BUTTONS>(buttons);
   }
 
   inline DS4_SPECIAL_BUTTONS ds4_special_buttons(const gamepad_state_t &gamepad_state) {
     int buttons {};
-    if (gamepad_state.buttonFlags & HOME) buttons |= DS4_SPECIAL_BUTTON_PS;
-    if (gamepad_state.buttonFlags & (TOUCHPAD_BUTTON | MISC_BUTTON)) buttons |= DS4_SPECIAL_BUTTON_TOUCHPAD;
+    if (gamepad_state.buttonFlags & HOME) {
+      buttons |= DS4_SPECIAL_BUTTON_PS;
+    }
+    if (gamepad_state.buttonFlags & (TOUCHPAD_BUTTON | MISC_BUTTON)) {
+      buttons |= DS4_SPECIAL_BUTTON_TOUCHPAD;
+    }
     if (config::input.gamepad == "ds4"sv && config::input.ds4_back_as_touchpad_click && (gamepad_state.buttonFlags & BACK)) {
       buttons |= DS4_SPECIAL_BUTTON_TOUCHPAD;
     }

@@ -5,6 +5,7 @@ Only Windows/DXGI and driver calls at their boundaries are deterministic stubs.
 The display_base.cpp capture diagnostic strings remain weak source guards because
 its native DXGI initialization path cannot be isolated in this portable harness.
 """
+
 import pathlib
 import subprocess
 import sys
@@ -54,7 +55,7 @@ def extract_function(source, signature):
         elif char == "}":
             depth -= 1
             if depth == 0:
-                return source[start:index + 1]
+                return source[start : index + 1]
         index += 1
     raise ValueError(f"Unterminated function: {signature}")
 
@@ -71,7 +72,8 @@ sudovda_wrapper = extract_function(sudovda, "bool apply_configured_render_adapte
 sunshine_detection = extract_function(sunshine, "bool VDISPLAY_SUNSHINE::has_active_physical_display() {")
 sudovda_detection = extract_function(sudovda, "bool VDISPLAY_SUDOVDA::has_active_physical_display() {")
 
-program = r'''
+program = (
+    r"""
 #include <cassert>
 #include <algorithm>
 #include <atomic>
@@ -148,7 +150,9 @@ namespace platf {
 }
 
 namespace platf {
-''' + capture_function + r'''
+"""
+    + capture_function
+    + r"""
 }
 
 namespace VDISPLAY {
@@ -163,7 +167,9 @@ namespace VDISPLAY {
   }
   inline bool setRenderAdapterWithMostDedicatedMemory() { ++fallback_calls; return true; }
   inline std::string_view adapter_resolution_status_name(adapter_resolution_status_e) { return "test-status"; }
-''' + render_function + r'''
+"""
+    + render_function
+    + r"""
 }
 
 namespace VDISPLAY_SUNSHINE {
@@ -171,16 +177,24 @@ namespace VDISPLAY_SUNSHINE {
   inline physical_displays_t physical;
   physical_displays_t active_physical_displays() { return physical; }
   bool has_active_physical_display();
-''' + sunshine_wrapper + r'''
+"""
+    + sunshine_wrapper
+    + r"""
 }
 namespace VDISPLAY_SUDOVDA {
   using physical_displays_t = VDISPLAY_SUNSHINE::physical_displays_t;
   inline physical_displays_t physical;
   physical_displays_t active_physical_displays() { return physical; }
   bool has_active_physical_display();
-''' + sudovda_wrapper + r'''
+"""
+    + sudovda_wrapper
+    + r"""
 }
-''' + sunshine_detection + "\n" + sudovda_detection + r'''
+"""
+    + sunshine_detection
+    + "\n"
+    + sudovda_detection
+    + r"""
 
 int main() {
   using platf::adapter_output_match_e;
@@ -256,7 +270,8 @@ int main() {
   assert_error_log_contains("could not be resolved for sudovda unresolved");
   assert_error_log_contains("No fallback adapter will be used.");
 }
-'''
+"""
+)
 
 with tempfile.TemporaryDirectory(prefix="configured-adapter-boundary-") as temporary:
     source = pathlib.Path(temporary) / "test.cpp"

@@ -20,7 +20,8 @@ namespace platf::dualsense_usbip_gamepad {
     std::string_view configured_gamepad,
     vhf_profile_e selected_profile,
     bool application_requested,
-    bool transport_available) {
+    bool transport_available
+  ) {
     return configured_gamepad == "usbip_ds5" || application_requested ||
            (transport_available && selected_profile == vhf_profile_e::dualsense &&
             configured_gamepad != "x360" && configured_gamepad != "ds4");
@@ -39,10 +40,18 @@ namespace platf::dualsense_usbip_gamepad {
   };
 
   inline std::optional<pcm_event> pcm_block_reason(bool active, bool ready, bool waveform_capable, bool has_queue) {
-    if (!active) return pcm_event::inactive;
-    if (!ready) return pcm_event::not_ready;
-    if (!waveform_capable) return pcm_event::incapable;
-    if (!has_queue) return pcm_event::missing_queue;
+    if (!active) {
+      return pcm_event::inactive;
+    }
+    if (!ready) {
+      return pcm_event::not_ready;
+    }
+    if (!waveform_capable) {
+      return pcm_event::incapable;
+    }
+    if (!has_queue) {
+      return pcm_event::missing_queue;
+    }
     return std::nullopt;
   }
 

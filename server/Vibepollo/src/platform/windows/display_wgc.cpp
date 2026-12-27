@@ -7,16 +7,16 @@
 #include <algorithm>
 #include <atomic>
 #include <chrono>
-#include <limits>
-#include <winsock2.h>
 #include <dxgi1_2.h>
+#include <limits>
 #include <optional>
+#include <winsock2.h>
 #include <wrl/client.h>
 
 // local includes
-#include "src/config.h"
 #include "ipc/ipc_session.h"
 #include "ipc/misc_utils.h"
+#include "src/config.h"
 #include "src/logging.h"
 #include "src/platform/windows/display.h"
 #include "src/platform/windows/display_vram.h"
@@ -233,7 +233,8 @@ namespace platf::dxgi {
           display_name,
           true /* skip_dd_test: WGC doesn't use Desktop Duplication */,
           required_adapter_luid,
-          true /* allow the output monitor's geometry-only WGC policy */)) {
+          true /* allow the output monitor's geometry-only WGC policy */
+        )) {
       return -1;
     }
 
@@ -615,7 +616,8 @@ namespace platf::dxgi {
           display_name,
           true /* skip_dd_test: WGC doesn't use Desktop Duplication */,
           required_adapter_luid,
-          true /* allow the output monitor's geometry-only WGC policy */)) {
+          true /* allow the output monitor's geometry-only WGC policy */
+        )) {
       return -1;
     }
 

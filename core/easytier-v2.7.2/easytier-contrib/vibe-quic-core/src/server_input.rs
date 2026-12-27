@@ -385,7 +385,11 @@ impl ServerInputEventQueue {
     pub(crate) fn push_keyboard(&mut self, track_id: u8, code: u16, down: bool) {
         self.push(VibeCServerInputEvent {
             track_id,
-            button_flags: self.last_queued_buttons.get(&track_id).copied().unwrap_or(0),
+            button_flags: self
+                .last_queued_buttons
+                .get(&track_id)
+                .copied()
+                .unwrap_or(0),
             edge_vk_code: code,
             has_key_edge: 1,
             edge_is_down: u8::from(down),

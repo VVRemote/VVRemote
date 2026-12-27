@@ -18,7 +18,7 @@
 
 namespace platf::dxgi {
 
-  class display_winlogon_ipc_vram_t final : public display_vram_t {
+  class display_winlogon_ipc_vram_t final: public display_vram_t {
   public:
     ~display_winlogon_ipc_vram_t() override;
 

@@ -1,12 +1,19 @@
 """Compile the production pipe access policy and accept loop against controlled edges."""
+
 from pathlib import Path
-import subprocess, tempfile, argparse
-p=argparse.ArgumentParser();p.add_argument('--compiler',default='g++');a=p.parse_args()
-r=Path(__file__).resolve().parents[2]
-s=(r/'src/platform/windows/ipc/pipes.cpp').read_text()
-start=s.index('  std::unique_ptr<INamedPipe> accept_server_pipe_client(')
-end=s.index('\n  std::unique_ptr<INamedPipe> NamedPipeFactory::create_client',start)
-code=r'''
+import subprocess
+import tempfile
+import argparse
+
+p = argparse.ArgumentParser()
+p.add_argument("--compiler", default="g++")
+a = p.parse_args()
+r = Path(__file__).resolve().parents[2]
+s = (r / "src/platform/windows/ipc/pipes.cpp").read_text()
+start = s.index("  std::unique_ptr<INamedPipe> accept_server_pipe_client(")
+end = s.index("\n  std::unique_ptr<INamedPipe> NamedPipeFactory::create_client", start)
+code = (
+    r"""
 #include <algorithm>
 #include <chrono>
 #include <cstdint>
@@ -27,7 +34,9 @@ std::unique_ptr<INamedPipe> duplicate_server_pipe(HANDLE){
  ++opened;if(duplicate_failure)return {};
  require(!edges.empty());auto e=edges.front();edges.erase(edges.begin());return std::make_unique<INamedPipe>(e);
 }
-''' + s[start:end] + r'''
+"""
+    + s[start:end]
+    + r"""
 int main(){
  auto deadline=[] {return std::chrono::steady_clock::now()+std::chrono::seconds(1);};
  edges={{true,9},{true,42}};
@@ -45,18 +54,25 @@ int main(){
  require(!accept_server_pipe_client(nullptr,42,stale,deadline()) && opened==1); // rotation stops retry
  std::cout<<"production host pipe accept: exact peer, wrong/missing peer, cancellation, deadline, duplicate failure and rotation passed\n";
 }
-'''
+"""
+)
 with tempfile.TemporaryDirectory() as tmp:
- cpp=Path(tmp)/'authority.cpp';exe=Path(tmp)/'authority';cpp.write_text(code)
- subprocess.run([a.compiler,'-std=c++23','-O2','-DNDEBUG','-Wall','-Wextra','-Werror',str(cpp),'-o',str(exe)],check=True)
- subprocess.run([str(exe)],check=True,timeout=5)
+    cpp = Path(tmp) / "authority.cpp"
+    exe = Path(tmp) / "authority"
+    cpp.write_text(code)
+    subprocess.run(
+        [a.compiler, "-std=c++23", "-O2", "-DNDEBUG", "-Wall", "-Wextra", "-Werror", str(cpp), "-o", str(exe)],
+        check=True,
+    )
+    subprocess.run([str(exe)], check=True, timeout=5)
 
- # Windows adds FILE_READ_ATTRIBUTES to a pipe client's CreateFile request.
- # Check the production grant against that complete access requirement on every
- # host, including the absence of rights that would change pipe authority.
- policy=(r/'src/platform/windows/ipc/pipe_client_access.h').read_text()
- policy=policy.replace('#pragma once','').replace('#include <windows.h>','')
- source=r'''
+    # Windows adds FILE_READ_ATTRIBUTES to a pipe client's CreateFile request.
+    # Check the production grant against that complete access requirement on every
+    # host, including the absence of rights that would change pipe authority.
+    policy = (r / "src/platform/windows/ipc/pipe_client_access.h").read_text()
+    policy = policy.replace("#pragma once", "").replace("#include <windows.h>", "")
+    source = (
+        r"""
 #include <cstdint>
 #include <iostream>
 #include <stdexcept>
@@ -64,7 +80,9 @@ using DWORD=std::uint32_t;
 constexpr DWORD FILE_READ_DATA=1, FILE_WRITE_DATA=2, FILE_READ_ATTRIBUTES=0x80,
                 SYNCHRONIZE=0x100000, FILE_CREATE_PIPE_INSTANCE=4,
                 WRITE_DAC=0x40000, WRITE_OWNER=0x80000;
-''' + policy + r'''
+"""
+        + policy
+        + r"""
 int main() {
  using namespace platf::dxgi::pipe_security;
  constexpr auto required=FILE_READ_DATA|FILE_WRITE_DATA|FILE_READ_ATTRIBUTES|SYNCHRONIZE;
@@ -74,7 +92,13 @@ int main() {
    throw std::runtime_error("pipe grant must satisfy CreateFile without granting pipe authority");
  std::cout << "pipe access policy satisfies implicit read-attributes and excludes authority rights\n";
 }
-'''
- cpp=Path(tmp)/'access.cpp';exe=Path(tmp)/'access';cpp.write_text(source)
- subprocess.run([a.compiler,'-std=c++23','-O2','-DNDEBUG','-Wall','-Wextra','-Werror',str(cpp),'-o',str(exe)],check=True)
- subprocess.run([str(exe)],check=True,timeout=5)
+"""
+    )
+    cpp = Path(tmp) / "access.cpp"
+    exe = Path(tmp) / "access"
+    cpp.write_text(source)
+    subprocess.run(
+        [a.compiler, "-std=c++23", "-O2", "-DNDEBUG", "-Wall", "-Wextra", "-Werror", str(cpp), "-o", str(exe)],
+        check=True,
+    )
+    subprocess.run([str(exe)], check=True, timeout=5)

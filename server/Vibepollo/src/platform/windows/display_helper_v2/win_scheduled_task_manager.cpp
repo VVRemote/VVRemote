@@ -1,22 +1,21 @@
-#include "tools/display_helper_paths.h"
 #include "src/platform/windows/display_helper_v2/win_scheduled_task_manager.h"
 
 #include "src/logging.h"
+#include "tools/display_helper_paths.h"
 
 #ifndef SECURITY_WIN32
   #define SECURITY_WIN32
 #endif
 
 #include <comdef.h>
+#include <cstddef>
 #include <lmcons.h>
+#include <memory>
 #include <sddl.h>
 #include <secext.h>
 #include <taskschd.h>
-#include <wtsapi32.h>
-
-#include <cstddef>
-#include <memory>
 #include <vector>
+#include <wtsapi32.h>
 
 namespace display_helper::v2 {
   namespace {
@@ -128,7 +127,8 @@ namespace display_helper::v2 {
         &sid_size,
         nullptr,
         &domain_size,
-        &sid_type);
+        &sid_type
+      );
       if (sid_size == 0 || GetLastError() != ERROR_INSUFFICIENT_BUFFER) {
         return {};
       }
@@ -142,7 +142,8 @@ namespace display_helper::v2 {
             &sid_size,
             domain_buffer.data(),
             &domain_size,
-            &sid_type)) {
+            &sid_type
+          )) {
         return {};
       }
       return sid_to_string(sid_buffer.data());
@@ -543,6 +544,7 @@ namespace display_helper::v2 {
 
     return state;
   }
+
   bool WinScheduledTaskManager::is_task_present() {
     const auto state = restore_task_state();
     return state == display_helper::restore_task_state_e::enabled ||

@@ -1,7 +1,7 @@
 #pragma once
 
-#include "virtual_display_capacity.h"
 #include "display_target_lease.h"
+#include "virtual_display_capacity.h"
 
 #include <chrono>
 #include <cstdint>
@@ -31,9 +31,27 @@ namespace remote_session {
   inline constexpr std::int32_t secondary_input_id = 2147483516;
   inline constexpr std::size_t max_client_vdds = virtual_display_capacity::max_clients;
 
-  enum class role_e : std::uint8_t { none, input, monitor, game };
-  enum class control_e : std::uint8_t { none, resume, disconnect_monitor, disconnect_input, terminate, monitor, input, running_game };
-  enum class permission_e : std::uint8_t { view, launch, terminate };
+  enum class role_e : std::uint8_t {
+    none,
+    input,
+    monitor,
+    game
+  };
+  enum class control_e : std::uint8_t {
+    none,
+    resume,
+    disconnect_monitor,
+    disconnect_input,
+    terminate,
+    monitor,
+    input,
+    running_game
+  };
+  enum class permission_e : std::uint8_t {
+    view,
+    launch,
+    terminate
+  };
 
   struct app_t {
     std::int32_t id {};
@@ -76,7 +94,11 @@ namespace remote_session {
     std::vector<app_t> catalogue;
   };
 
-  enum class cached_game_status_e : std::uint8_t { unknown, resolved, unavailable };
+  enum class cached_game_status_e : std::uint8_t {
+    unknown,
+    resolved,
+    unavailable
+  };
 
   struct cached_game_resolution_t {
     cached_game_status_e status {cached_game_status_e::unknown};
@@ -100,6 +122,7 @@ namespace remote_session {
       std::int32_t tile_id;
       app_t game;
     };
+
     mutable std::mutex mutex_;
     std::unordered_map<std::string, std::vector<entry_t>> clients_;
   };
@@ -119,8 +142,14 @@ namespace remote_session {
     std::string_view status_message;
   };
 
-  enum class terminate_confirmation_e : std::uint8_t { prompt, confirmed };
-  enum class app_replacement_confirmation_e : std::uint8_t { prompt, confirmed };
+  enum class terminate_confirmation_e : std::uint8_t {
+    prompt,
+    confirmed
+  };
+  enum class app_replacement_confirmation_e : std::uint8_t {
+    prompt,
+    confirmed
+  };
 
   [[nodiscard]] bool requires_termination_confirmation(bool terminate_on_first_request, bool caller_owns_active_game);
 
@@ -193,7 +222,12 @@ namespace remote_session {
     std::function<void()> shutdown;
   };
 
-  enum class capture_source_e : std::uint8_t { active_output, exact_output, synthetic_black, invalid };
+  enum class capture_source_e : std::uint8_t {
+    active_output,
+    exact_output,
+    synthetic_black,
+    invalid
+  };
 
   struct capture_plan_t {
     capture_source_e source {capture_source_e::active_output};
@@ -258,9 +292,17 @@ namespace remote_session {
 
   class normal_app_transition_gate_t {
   public:
-    void lock() { mutex_.lock(); }
-    bool try_lock() { return mutex_.try_lock(); }
-    void unlock() { mutex_.unlock(); }
+    void lock() {
+      mutex_.lock();
+    }
+
+    bool try_lock() {
+      return mutex_.try_lock();
+    }
+
+    void unlock() {
+      mutex_.unlock();
+    }
 
   private:
     std::mutex mutex_;
@@ -286,10 +328,11 @@ namespace remote_session {
     void expire(std::chrono::steady_clock::time_point now);
     void clear();
     [[nodiscard]] std::string warning() const;
+
   private:
     std::unordered_map<std::uint32_t, pending_t> pending_;
     std::string warning_;
   };
 
   [[nodiscard]] bool validate_layout(const std::vector<placement_t> &placements, const std::vector<std::string> &known_clients, const std::vector<std::string> &physical_ids, std::string *error);
-}
+}  // namespace remote_session

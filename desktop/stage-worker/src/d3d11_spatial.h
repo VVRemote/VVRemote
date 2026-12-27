@@ -1,14 +1,15 @@
 #pragma once
 
-#include "fixed_center.h"
 #include "d3d11_video.h"
+#include "fixed_center.h"
 
 #if defined(_WIN32) && defined(VIBE_HAS_FFMPEG)
 namespace vibe::video {
   // Both directions share the same sampling kernel. The presenter builds an
   // inverse table for the actual window, so letterboxing retains input geometry.
   class SpatialFilter {
-    template <class T> using ComPtr = Microsoft::WRL::ComPtr<T>;
+    template<class T>
+    using ComPtr = Microsoft::WRL::ComPtr<T>;
     ComPtr<ID3D11Device> device_;
     ComPtr<ID3D11DeviceContext> context_;
     ComPtr<ID3D11VertexShader> vs_;
@@ -40,8 +41,14 @@ namespace vibe::video {
 
   public:
     bool ensure(ID3D11Device *device, unsigned width, unsigned height);
-    ID3D11Texture2D *get() const noexcept { return texture_.Get(); }
-    ID3D11RenderTargetView *target() const noexcept { return rtv_.Get(); }
+
+    ID3D11Texture2D *get() const noexcept {
+      return texture_.Get();
+    }
+
+    ID3D11RenderTargetView *target() const noexcept {
+      return rtv_.Get();
+    }
   };
-} // namespace vibe::video
+}  // namespace vibe::video
 #endif

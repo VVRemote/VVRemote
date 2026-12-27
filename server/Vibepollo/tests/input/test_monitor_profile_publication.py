@@ -6,31 +6,73 @@ leaves. Executes complete DELETE, purge, target reorder, Playnite runtime
 publisher/config reconciliation and target runtime/retry migration bodies.
 No server, full process parse, native provider/driver or device claim.
 """
+
 from pathlib import Path
-import argparse,subprocess,tempfile,sys
-sys.dont_write_bytecode=True
+import argparse
+import subprocess
+import tempfile
+import sys
+
+sys.dont_write_bytecode = True
+
 
 def fixture(root):
- sys.path.insert(0,str(root/'tests/input'))
- for n in ['test_monitor_profile_provider_identity','test_monitor_profile_json_identity','test_monitor_profile_catalog_identity','test_delayed_mouse_release']:
-  sys.modules.pop(n,None)
- import test_monitor_profile_provider_identity as provider
- from test_delayed_mouse_release import function
- code=provider.fixture(root).replace('int main(int argc,char**argv) {','int original_provider_main(int argc,char**argv) {',1)
- code=code.replace('struct request_t { std::stringstream content; };','struct request_t { std::stringstream content; std::vector<std::string> path_match; std::string method="DELETE"; };')
- http=(root/'src/confighttp.cpp').read_text();process=(root/'src/process.cpp').read_text()
- code+='\n#include <format>\nnamespace confighttp {\n'+function(http,'std::optional<size_t> resolve_app_index_token(')+'\n'
- for name in ['void deleteApp(','void purgeAutoSyncedApps(']+(['void reorderApps('] if 'void reorderApps(' in http else []):code+=function(http,name)+'\n'
- code+='}\nnamespace platf::playnite {void force_sync(bool){}}\n'
- code+='namespace config {playnite_t playnite; playnite_t parse_playnite(std::unordered_map<std::string,std::string>&){return playnite;}\n#define _WIN32\n'+function((root/'src/config_playnite.cpp').read_text(),'void apply_playnite(')+'\n#undef _WIN32\n}\n'
- code+='namespace platf::playnite::sync {\n'+function((root/'src/platform/windows/playnite_sync.cpp').read_text(),'void write_and_refresh_apps(')+'\n}\n'
- if 'void migrate(' in process:code+='namespace proc {\n'+function(process,'void migrate(')+'\n}\n'
- code+=TESTS
- if 'void reorderApps(' in http:code+=TARGET_TESTS
- code+='\nint main(int argc,char**argv){std::string which=argc>1?argv[1]:"all";\n'
- for test in ['purge','deletion','runtime','fullscreen']+(['reorder','migration','repair'] if 'void reorderApps(' in http else []):code+='if(which=="all"||which=="'+test+'")'+test+'_witness();\n'
- code+='}\n';sys.path.pop(0);return code
-TESTS=r'''
+    sys.path.insert(0, str(root / "tests/input"))
+    for n in [
+        "test_monitor_profile_provider_identity",
+        "test_monitor_profile_json_identity",
+        "test_monitor_profile_catalog_identity",
+        "test_delayed_mouse_release",
+    ]:
+        sys.modules.pop(n, None)
+    import test_monitor_profile_provider_identity as provider
+    from test_delayed_mouse_release import function
+
+    code = provider.fixture(root).replace(
+        "int main(int argc,char**argv) {", "int original_provider_main(int argc,char**argv) {", 1
+    )
+    code = code.replace(
+        "struct request_t { std::stringstream content; };",
+        'struct request_t { std::stringstream content; std::vector<std::string> path_match; std::string method="DELETE"; };',
+    )
+    http = (root / "src/confighttp.cpp").read_text()
+    process = (root / "src/process.cpp").read_text()
+    code += (
+        "\n#include <format>\nnamespace confighttp {\n"
+        + function(http, "std::optional<size_t> resolve_app_index_token(")
+        + "\n"
+    )
+    for name in ["void deleteApp(", "void purgeAutoSyncedApps("] + (
+        ["void reorderApps("] if "void reorderApps(" in http else []
+    ):
+        code += function(http, name) + "\n"
+    code += "}\nnamespace platf::playnite {void force_sync(bool){}}\n"
+    code += (
+        "namespace config {playnite_t playnite; playnite_t parse_playnite(std::unordered_map<std::string,std::string>&){return playnite;}\n#define _WIN32\n"
+        + function((root / "src/config_playnite.cpp").read_text(), "void apply_playnite(")
+        + "\n#undef _WIN32\n}\n"
+    )
+    code += (
+        "namespace platf::playnite::sync {\n"
+        + function((root / "src/platform/windows/playnite_sync.cpp").read_text(), "void write_and_refresh_apps(")
+        + "\n}\n"
+    )
+    if "void migrate(" in process:
+        code += "namespace proc {\n" + function(process, "void migrate(") + "\n}\n"
+    code += TESTS
+    if "void reorderApps(" in http:
+        code += TARGET_TESTS
+    code += '\nint main(int argc,char**argv){std::string which=argc>1?argv[1]:"all";\n'
+    for test in ["purge", "deletion", "runtime", "fullscreen"] + (
+        ["reorder", "migration", "repair"] if "void reorderApps(" in http else []
+    ):
+        code += 'if(which=="all"||which=="' + test + '")' + test + "_witness();\n"
+    code += "}\n"
+    sys.path.pop(0)
+    return code
+
+
+TESTS = r"""
 const std::string profile_id="a1234567-1234-4234-8234-123456789abc";
 const std::string ordinary_id="b1234567-1234-4234-8234-123456789abc";
 const std::string spare_id="c1234567-1234-4234-8234-123456789abc";
@@ -94,8 +136,8 @@ void fullscreen_witness(){
  }
  std::cout<<"PASS complete Windows config Playnite reconciliation: fullscreen metadata cannot remove marked profiles; ordinary fullscreen cleanup continues\n";
 }
-'''
-TARGET_TESTS=r'''
+"""
+TARGET_TESTS = r"""
 void reorder_witness(){
  auto profile=profile_json(profile_id);auto normal=json{{"name","ordinary"},{"uuid",ordinary_id}};
  auto duplicate=normal;duplicate["name"]="duplicate";
@@ -135,11 +177,41 @@ void repair_witness(){
  }
  std::cout<<"PASS complete target save: explicit invalid marked index repair replaces one row; no appended duplicate or retained broken row\n";
 }
-'''
-if __name__=='__main__':
- p=argparse.ArgumentParser();p.add_argument('--root',type=Path,default=Path(__file__).resolve().parents[2]);p.add_argument('--out',type=Path);p.add_argument('--json-include',type=Path);p.add_argument('--save-exe',type=Path);a=p.parse_args();root=a.root.resolve();code=fixture(root)
- if a.out:a.out.write_text(code)
- else:
-  with tempfile.TemporaryDirectory() as temporary:
-   cpp=Path(temporary)/'publication.cpp';cpp.write_text(code);exe=a.save_exe or Path(temporary)/'publication'
-   subprocess.run(['g++','-std=c++23','-O0','-pthread','-I'+str(root),'-I'+str(root/'src'),*(['-I'+str(a.json_include)] if a.json_include else []),str(root/'src/app_catalog_policy.cpp'),str(root/'src/remote_session.cpp'),str(root/'src/steam_sync_policy.cpp'),str(root/'src/lutris_sync_policy.cpp'),str(cpp),'-lboost_process','-o',str(exe)],check=True);subprocess.run([str(exe)],check=True)
+"""
+if __name__ == "__main__":
+    p = argparse.ArgumentParser()
+    p.add_argument("--root", type=Path, default=Path(__file__).resolve().parents[2])
+    p.add_argument("--out", type=Path)
+    p.add_argument("--json-include", type=Path)
+    p.add_argument("--save-exe", type=Path)
+    a = p.parse_args()
+    root = a.root.resolve()
+    code = fixture(root)
+    if a.out:
+        a.out.write_text(code)
+    else:
+        with tempfile.TemporaryDirectory() as temporary:
+            cpp = Path(temporary) / "publication.cpp"
+            cpp.write_text(code)
+            exe = a.save_exe or Path(temporary) / "publication"
+            subprocess.run(
+                [
+                    "g++",
+                    "-std=c++23",
+                    "-O0",
+                    "-pthread",
+                    "-I" + str(root),
+                    "-I" + str(root / "src"),
+                    *(["-I" + str(a.json_include)] if a.json_include else []),
+                    str(root / "src/app_catalog_policy.cpp"),
+                    str(root / "src/remote_session.cpp"),
+                    str(root / "src/steam_sync_policy.cpp"),
+                    str(root / "src/lutris_sync_policy.cpp"),
+                    str(cpp),
+                    "-lboost_process",
+                    "-o",
+                    str(exe),
+                ],
+                check=True,
+            )
+            subprocess.run([str(exe)], check=True)

@@ -6,6 +6,7 @@ No Windows SDK or service is required. Live driver/CCD activation still needs
 Windows integration testing; these regressions exercise the actual source,
 not a duplicate implementation of its DPI arithmetic or identity selection.
 """
+
 import pathlib
 import re
 import subprocess
@@ -26,8 +27,12 @@ def function(source, name):
 
 
 result_struct = re.search(r"  struct display_scale_result_t \{[\s\S]*?^  \};", header, re.M).group()
-protocol = scale[scale.index("  constexpr std::array<std::uint32_t, 12> kWindowsScalePercentages"):scale.index("  std::optional<std::wstring> utf8_to_wide")]
-harness = r'''
+protocol = scale[
+    scale.index("  constexpr std::array<std::uint32_t, 12> kWindowsScalePercentages") : scale.index(
+        "  std::optional<std::wstring> utf8_to_wide"
+    )
+]
+harness = r"""
 #include <algorithm>
 #include <array>
 #include <atomic>
@@ -162,7 +167,7 @@ int main() {
   assert(!resolve_monitor_device_path_for_device_id("{wanted}"));
   std::cout << "Windows DPI sentinel, bounds, write failures, session retries, and stable identity regressions passed.\n";
 }
-'''
+"""
 harness = harness.replace("// PROTOCOL", protocol).replace("// RESULT", result_struct)
 harness = harness.replace("// SETTER", function(scale, "set_display_scale_percent"))
 harness = harness.replace("// RESOLVER", function(identity, "resolve_monitor_device_path_for_device_id"))
@@ -170,9 +175,22 @@ with tempfile.TemporaryDirectory(prefix="vdisplay-scale-") as directory:
     source = pathlib.Path(directory) / "test.cpp"
     binary = pathlib.Path(directory) / "test"
     source.write_text(harness)
-    command = [sys.argv[1] if len(sys.argv)>1 else "c++", "-std=c++20", "-Wall", "-Wextra", "-Werror", "-I", str(root)]
+    command = [
+        sys.argv[1] if len(sys.argv) > 1 else "c++",
+        "-std=c++20",
+        "-Wall",
+        "-Wextra",
+        "-Werror",
+        "-I",
+        str(root),
+    ]
     try:
-        subprocess.run(command + ["-fsanitize=undefined", "-fno-sanitize-recover=undefined", str(source), "-o", str(binary)], check=True, capture_output=True, text=True)
+        subprocess.run(
+            command + ["-fsanitize=undefined", "-fno-sanitize-recover=undefined", str(source), "-o", str(binary)],
+            check=True,
+            capture_output=True,
+            text=True,
+        )
     except subprocess.CalledProcessError as error:
         if "cannot find -lubsan" not in error.stderr:
             print(error.stderr, file=sys.stderr)

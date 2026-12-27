@@ -41,17 +41,34 @@ pub struct ControllerSettings {
 impl Default for ControllerSettings {
     fn default() -> Self {
         Self {
-            resolution: "native".into(), fps: 240, bitrate_kbps: 80000,
-            p2p_resolution: "lan".into(), p2p_fps: -1, p2p_bitrate_kbps: 0,
-            relay_resolution: "lan".into(), relay_fps: -1, relay_bitrate_kbps: 0,
-            codec: "auto".into(), enable_hdr10: false, enable_duplex_mic: false,
-            auto_sync_clipboard: true, drag_drop_transfer: true,
-            render_cursor: true, show_stats: false, display_mode: "virtual".into(),
-            direct_touch: true, gamepad_input: true, stream_warnings: true,
+            resolution: "native".into(),
+            fps: 240,
+            bitrate_kbps: 80000,
+            p2p_resolution: "lan".into(),
+            p2p_fps: -1,
+            p2p_bitrate_kbps: 0,
+            relay_resolution: "lan".into(),
+            relay_fps: -1,
+            relay_bitrate_kbps: 0,
+            codec: "auto".into(),
+            enable_hdr10: false,
+            enable_duplex_mic: false,
+            auto_sync_clipboard: true,
+            drag_drop_transfer: true,
+            render_cursor: true,
+            show_stats: false,
+            display_mode: "virtual".into(),
+            direct_touch: true,
+            gamepad_input: true,
+            stream_warnings: true,
             audio_output_mode: "controller".into(),
-            as_secondary: false, stretch_to_fit: false, privacy_curtain: false,
+            as_secondary: false,
+            stretch_to_fit: false,
+            privacy_curtain: false,
             privacy_screen: false,
-            virtual_scale: 0, physical_scale: 0, experiment_requests: 0,
+            virtual_scale: 0,
+            physical_scale: 0,
+            experiment_requests: 0,
         }
     }
 }
@@ -59,12 +76,17 @@ impl Default for ControllerSettings {
 impl ControllerSettings {
     fn validate(&self) -> Result<(), String> {
         let valid_tier_res = |s: &str| {
-            matches!(s, "lan"|"3840x2160"|"2560x1440"|"1920x1080"|"1280x720"|"native"|"host")
+            matches!(
+                s,
+                "lan" | "3840x2160" | "2560x1440" | "1920x1080" | "1280x720" | "native" | "host"
+            )
         };
-        let valid_tier_fps = |f: i32| matches!(f, -1|0|30|60|90|120|144|165|240);
+        let valid_tier_fps = |f: i32| matches!(f, -1 | 0 | 30 | 60 | 90 | 120 | 144 | 165 | 240);
         let valid_tier_br = |b: u32| b == 0 || (1500..=250000).contains(&b);
-        if !matches!(self.resolution.as_str(), "3840x2160"|"2560x1440"|"1920x1080"|"1280x720"|"native"|"host")
-            || !matches!(self.fps, 0|30|60|90|120|144|165|240)
+        if !matches!(
+            self.resolution.as_str(),
+            "3840x2160" | "2560x1440" | "1920x1080" | "1280x720" | "native" | "host"
+        ) || !matches!(self.fps, 0 | 30 | 60 | 90 | 120 | 144 | 165 | 240)
             || !valid_tier_res(self.p2p_resolution.as_str())
             || !valid_tier_res(self.relay_resolution.as_str())
             || !valid_tier_fps(self.p2p_fps)
@@ -73,11 +95,22 @@ impl ControllerSettings {
             || !valid_tier_br(self.relay_bitrate_kbps)
             || !(-1..=255).contains(&self.experiment_requests)
             || !(1500..=250000).contains(&self.bitrate_kbps)
-            || !matches!(self.codec.as_str(), "auto"|"h264"|"hevc"|"av1")
-            || !matches!(self.display_mode.as_str(), "virtual"|"physical"|"mirror")
-            || !matches!(self.audio_output_mode.as_str(), "controller"|"host"|"both")
-            || [self.physical_scale, self.virtual_scale].iter().any(|s| *s != 0 &&
-                !matches!(s, 100|125|150|175|200|225|250|300|350|400|450|500))
+            || !matches!(self.codec.as_str(), "auto" | "h264" | "hevc" | "av1")
+            || !matches!(
+                self.display_mode.as_str(),
+                "virtual" | "physical" | "mirror"
+            )
+            || !matches!(
+                self.audio_output_mode.as_str(),
+                "controller" | "host" | "both"
+            )
+            || [self.physical_scale, self.virtual_scale].iter().any(|s| {
+                *s != 0
+                    && !matches!(
+                        s,
+                        100 | 125 | 150 | 175 | 200 | 225 | 250 | 300 | 350 | 400 | 450 | 500
+                    )
+            })
         {
             return Err(crate::ui_language::out_of_range().into());
         }
@@ -104,11 +137,13 @@ impl ControllerSettings {
         } else {
             self.bitrate_kbps
         };
-        if let Some((w,h)) = eff_res.split_once('x') {
+        if let Some((w, h)) = eff_res.split_once('x') {
             req.width = w.parse().unwrap_or(req.width);
             req.height = h.parse().unwrap_or(req.height);
         }
-        if eff_fps != 0 { req.fps_x100 = eff_fps * 100; }
+        if eff_fps != 0 {
+            req.fps_x100 = eff_fps * 100;
+        }
         req.target_max_bitrate_kbps = eff_br;
         req.enable_duplex_mic = self.enable_duplex_mic;
         req.enable_hdr10 = self.enable_hdr10 && self.codec != "h264";
@@ -125,7 +160,9 @@ fn is_strict_lan_endpoint(endpoint: &str) -> bool {
     match host.parse::<std::net::IpAddr>() {
         Ok(std::net::IpAddr::V4(v4)) => {
             let o = v4.octets();
-            if (o[0] == 10 && (o[1] == 144 || o[1] == 126)) || (o[0] == 198 && (o[1] == 18 || o[1] == 19)) {
+            if (o[0] == 10 && (o[1] == 144 || o[1] == 126))
+                || (o[0] == 198 && (o[1] == 18 || o[1] == 19))
+            {
                 return false;
             }
             v4.is_private() || v4.is_loopback() || v4.is_link_local()
@@ -133,7 +170,9 @@ fn is_strict_lan_endpoint(endpoint: &str) -> bool {
         Ok(std::net::IpAddr::V6(v6)) => {
             if let Some(v4) = v6.to_ipv4_mapped() {
                 let o = v4.octets();
-                if (o[0] == 10 && (o[1] == 144 || o[1] == 126)) || (o[0] == 198 && (o[1] == 18 || o[1] == 19)) {
+                if (o[0] == 10 && (o[1] == 144 || o[1] == 126))
+                    || (o[0] == 198 && (o[1] == 18 || o[1] == 19))
+                {
                     return false;
                 }
                 return v4.is_private() || v4.is_loopback() || v4.is_link_local();
@@ -203,11 +242,15 @@ struct StoredProfiles {
 impl From<StoredProfiles> for ControllerProfiles {
     fn from(stored: StoredProfiles) -> Self {
         let mut defaults = stored.defaults;
-        if defaults.validate().is_err() { defaults = ControllerSettings::default(); }
+        if defaults.validate().is_err() {
+            defaults = ControllerSettings::default();
+        }
         let inherited = defaults.inherited().fields();
         let mut devices = HashMap::new();
         for (key, raw) in stored.devices {
-            let Some(fields) = raw.as_object() else { continue };
+            let Some(fields) = raw.as_object() else {
+                continue;
+            };
             let pinned = stored.overrides.get(&key);
             let mut merged = inherited.clone();
             for (field, value) in fields {
@@ -222,8 +265,12 @@ impl From<StoredProfiles> for ControllerProfiles {
             }
         }
         Self {
-            theme: stored.theme, language: stored.language, defaults, devices,
-            overrides: stored.overrides, capabilities: stored.capabilities,
+            theme: stored.theme,
+            language: stored.language,
+            defaults,
+            devices,
+            overrides: stored.overrides,
+            capabilities: stored.capabilities,
         }
     }
 }
@@ -258,24 +305,35 @@ impl ControllerSettings {
 
 impl ControllerProfiles {
     pub fn reconcile(&mut self, hosts: &[FleetDeviceCard]) {
-        let keys: std::collections::HashSet<_> = hosts.iter()
+        let keys: std::collections::HashSet<_> = hosts
+            .iter()
             .filter(|h| h.paired && !h.is_self_host)
             .map(|h| h.ed25519_pubkey_hex.trim().to_ascii_lowercase())
             .filter(|k| k.len() == 64 && k.bytes().all(|c| c.is_ascii_hexdigit()))
             .collect();
-        if self.defaults.validate().is_err() { self.defaults = ControllerSettings::default(); }
+        if self.defaults.validate().is_err() {
+            self.defaults = ControllerSettings::default();
+        }
         self.defaults.experiment_requests = self.defaults.experiment_requests.max(0);
-        self.devices.retain(|k,s| keys.contains(k) && s.validate().is_ok());
+        self.devices
+            .retain(|k, s| keys.contains(k) && s.validate().is_ok());
         self.overrides.retain(|k, _| self.devices.contains_key(k));
-        self.capabilities.retain(|k,_| keys.contains(k));
+        self.capabilities.retain(|k, _| keys.contains(k));
         let inherited = self.defaults.inherited();
         for key in keys {
-            let profile = self.devices.entry(key.clone()).or_insert_with(|| inherited.clone());
+            let profile = self
+                .devices
+                .entry(key.clone())
+                .or_insert_with(|| inherited.clone());
             self.overrides.entry(key).or_insert_with(|| {
                 // Older snapshots did not record which fields were edited.
                 // Preserve differences, including explicit experiment masks.
                 let baseline = inherited.fields();
-                profile.fields().as_object().unwrap().iter()
+                profile
+                    .fields()
+                    .as_object()
+                    .unwrap()
+                    .iter()
                     .filter(|(field, value)| !player_scale(field) && baseline[*field] != **value)
                     .map(|(field, _)| field.clone())
                     .collect()
@@ -290,7 +348,9 @@ impl ControllerProfiles {
     // The workbench submits just the fields it changed. A null value resumes
     // following the current default, even when the displayed values match.
     pub fn set(&mut self, key: Option<&str>, patch: &Value) -> Result<(), String> {
-        let changes = patch.as_object().ok_or(crate::ui_language::invalid_settings())?;
+        let changes = patch
+            .as_object()
+            .ok_or(crate::ui_language::invalid_settings())?;
         if changes.keys().any(|field| player_scale(field)) {
             return Err(crate::ui_language::unsupported_settings().into());
         }
@@ -308,7 +368,10 @@ impl ControllerProfiles {
         defaults.experiment_requests = defaults.experiment_requests.max(0);
         let inherited = defaults.inherited().fields();
         for (key, device) in &mut self.devices {
-            let pinned = self.overrides.get(key).ok_or(crate::ui_language::no_profile())?;
+            let pinned = self
+                .overrides
+                .get(key)
+                .ok_or(crate::ui_language::no_profile())?;
             let mut effective = device.fields();
             for field in changes.keys().filter(|field| !pinned.contains(*field)) {
                 effective[field] = inherited[field].clone();
@@ -319,11 +382,22 @@ impl ControllerProfiles {
         Ok(())
     }
 
-    fn patch_device(&mut self, key: &str, changes: &serde_json::Map<String, Value>) -> Result<(), String> {
+    fn patch_device(
+        &mut self,
+        key: &str,
+        changes: &serde_json::Map<String, Value>,
+    ) -> Result<(), String> {
         let key = key.trim().to_ascii_lowercase();
-        let device = self.devices.get_mut(&key).ok_or(crate::ui_language::no_profile())?;
+        let device = self
+            .devices
+            .get_mut(&key)
+            .ok_or(crate::ui_language::no_profile())?;
         let mut merged = device.fields();
-        let mut pinned = self.overrides.get(&key).ok_or(crate::ui_language::no_profile())?.clone();
+        let mut pinned = self
+            .overrides
+            .get(&key)
+            .ok_or(crate::ui_language::no_profile())?
+            .clone();
         let inherited = self.defaults.inherited().fields();
         for (field, value) in changes {
             if merged.get(field).is_none() {
@@ -333,7 +407,9 @@ impl ControllerProfiles {
                 pinned.remove(field);
                 merged[field] = inherited[field].clone();
             } else {
-                if !player_scale(field) { pinned.insert(field.clone()); }
+                if !player_scale(field) {
+                    pinned.insert(field.clone());
+                }
                 merged[field] = value.clone();
             }
         }
@@ -345,15 +421,38 @@ impl ControllerProfiles {
     // The pipe never chooses a device or modifies the default template. A launch can
     // only update its own confirmed settings. Diagnostic sessions are deliberately absent.
     pub(crate) fn apply_live(&mut self, key: &str, patch: &Value) -> Result<(), String> {
-        let changes = patch.as_object().ok_or(crate::ui_language::invalid_settings())?;
+        let changes = patch
+            .as_object()
+            .ok_or(crate::ui_language::invalid_settings())?;
         for (field, value) in changes {
-            if value.is_null() || !matches!(field.as_str(), "resolution"|"fps"|"bitrateKbps"
-                |"p2pResolution"|"p2pFps"|"p2pBitrateKbps"
-                |"relayResolution"|"relayFps"|"relayBitrateKbps"
-                |"autoSyncClipboard"
-                |"renderCursor"|"showStats"|"privacyCurtain"|"privacyScreen"|"audioOutputMode"
-                |"physicalScale"|"virtualScale"|"experimentRequests"
-                |"directTouch"|"gamepadInput"|"streamWarnings"|"dragDropTransfer"|"stretchToFit") {
+            if value.is_null()
+                || !matches!(
+                    field.as_str(),
+                    "resolution"
+                        | "fps"
+                        | "bitrateKbps"
+                        | "p2pResolution"
+                        | "p2pFps"
+                        | "p2pBitrateKbps"
+                        | "relayResolution"
+                        | "relayFps"
+                        | "relayBitrateKbps"
+                        | "autoSyncClipboard"
+                        | "renderCursor"
+                        | "showStats"
+                        | "privacyCurtain"
+                        | "privacyScreen"
+                        | "audioOutputMode"
+                        | "physicalScale"
+                        | "virtualScale"
+                        | "experimentRequests"
+                        | "directTouch"
+                        | "gamepadInput"
+                        | "streamWarnings"
+                        | "dragDropTransfer"
+                        | "stretchToFit"
+                )
+            {
                 return Err(crate::ui_language::unsupported_settings().into());
             }
         }
@@ -375,15 +474,18 @@ mod tests {
     #[test]
     fn new_clipboard_default_preserves_explicit_opt_out() {
         let fresh: ControllerSettings = serde_json::from_value(json!({})).unwrap();
-        let opted_out: ControllerSettings = serde_json::from_value(json!({"autoSyncClipboard":false})).unwrap();
+        let opted_out: ControllerSettings =
+            serde_json::from_value(json!({"autoSyncClipboard":false})).unwrap();
         assert!(fresh.auto_sync_clipboard);
         assert!(!opted_out.auto_sync_clipboard);
         let mut profiles = ControllerProfiles::default();
         let id = "cd".repeat(32);
-        profiles.reconcile(&[device(&id,true)]);
+        profiles.reconcile(&[device(&id, true)]);
         assert!(profiles.get(&id).unwrap().auto_sync_clipboard);
-        profiles.apply_live(&id, &json!({"autoSyncClipboard":false})).unwrap();
-        profiles.reconcile(&[device(&id,true)]);
+        profiles
+            .apply_live(&id, &json!({"autoSyncClipboard":false}))
+            .unwrap();
+        profiles.reconcile(&[device(&id, true)]);
         assert!(!profiles.get(&id).unwrap().auto_sync_clipboard);
         assert!(profiles.defaults.auto_sync_clipboard);
     }
@@ -393,32 +495,42 @@ mod tests {
         let a = "AB".repeat(32);
         let b = "12".repeat(32);
         let mut profiles = ControllerProfiles::default();
-        profiles.reconcile(&[device(&a,true), device(&b,false)]);
+        profiles.reconcile(&[device(&a, true), device(&b, false)]);
         assert_eq!(profiles.devices.len(), 1);
         profiles.set(None, &json!({"fps":60})).unwrap();
-        profiles.reconcile(&[device(&a,true), device(&b,true)]);
+        profiles.reconcile(&[device(&a, true), device(&b, true)]);
         assert_eq!(profiles.get(&a).unwrap().fps, 60);
         assert_eq!(profiles.get(&b).unwrap().fps, 60);
-        profiles.apply_live(&a, &json!({"showStats":true,"bitrateKbps":47000,"fps":0,"privacyScreen":true})).unwrap();
+        profiles
+            .apply_live(
+                &a,
+                &json!({"showStats":true,"bitrateKbps":47000,"fps":0,"privacyScreen":true}),
+            )
+            .unwrap();
         assert!(!profiles.defaults.show_stats);
         assert!(!profiles.defaults.privacy_screen);
         assert!(profiles.get(&a).unwrap().privacy_screen);
         assert!(!profiles.get(&a).unwrap().privacy_curtain);
         assert_eq!(profiles.get(&b).unwrap().bitrate_kbps, 80000);
         assert_eq!(profiles.get(&a).unwrap().fps, 0);
-        let copy: ControllerProfiles = serde_json::from_str(&serde_json::to_string(&profiles).unwrap()).unwrap();
+        let copy: ControllerProfiles =
+            serde_json::from_str(&serde_json::to_string(&profiles).unwrap()).unwrap();
         assert_eq!(copy, profiles);
         assert!(profiles.apply_live(&a, &json!({"fps":999})).is_err());
-        assert!(profiles.apply_live(&a, &json!({"networkDebug":true})).is_err());
+        assert!(
+            profiles
+                .apply_live(&a, &json!({"networkDebug":true}))
+                .is_err()
+        );
         assert_eq!(profiles, copy);
         profiles.capabilities.insert(a.to_ascii_lowercase(), 0);
         profiles.capabilities.insert(b.to_ascii_lowercase(), 7);
-        profiles.reconcile(&[device(&b,true)]);
+        profiles.reconcile(&[device(&b, true)]);
         assert!(!profiles.overrides.contains_key(&a.to_ascii_lowercase()));
-        assert_eq!(profiles.capabilities.get(&b),Some(&7));
+        assert_eq!(profiles.capabilities.get(&b), Some(&7));
         assert!(!profiles.capabilities.contains_key(&a.to_ascii_lowercase()));
         assert!(profiles.apply_live(&a, &json!({"fps":90})).is_err());
-        profiles.reconcile(&[device(&a,true)]);
+        profiles.reconcile(&[device(&a, true)]);
         let mut inherited = profiles.defaults.clone();
         inherited.experiment_requests = -1;
         assert_eq!(profiles.get(&a).unwrap(), &inherited);
@@ -432,44 +544,103 @@ mod tests {
         let hosts = [device(&a, true), device(&b, true)];
         let mut profiles = ControllerProfiles::default();
         profiles.reconcile(&hosts);
-        profiles.set(Some(&a), &json!({"codec":"hevc", "p2pBitrateKbps":24000})).unwrap();
-        profiles.apply_live(&a, &json!({"relayFps":60, "virtualScale":175, "physicalScale":150})).unwrap();
-        profiles.set(None, &json!({"codec":"hevc", "fps":144, "relayFps":60})).unwrap();
-        let mut profiles: ControllerProfiles = serde_json::from_value(serde_json::to_value(profiles).unwrap()).unwrap();
+        profiles
+            .set(Some(&a), &json!({"codec":"hevc", "p2pBitrateKbps":24000}))
+            .unwrap();
+        profiles
+            .apply_live(
+                &a,
+                &json!({"relayFps":60, "virtualScale":175, "physicalScale":150}),
+            )
+            .unwrap();
+        profiles
+            .set(None, &json!({"codec":"hevc", "fps":144, "relayFps":60}))
+            .unwrap();
+        let mut profiles: ControllerProfiles =
+            serde_json::from_value(serde_json::to_value(profiles).unwrap()).unwrap();
         profiles.reconcile(&hosts);
-        profiles.set(None, &json!({"codec":"av1", "fps":120, "relayFps":30, "p2pBitrateKbps":32000})).unwrap();
+        profiles
+            .set(
+                None,
+                &json!({"codec":"av1", "fps":120, "relayFps":30, "p2pBitrateKbps":32000}),
+            )
+            .unwrap();
         let saved = profiles.get(&a).unwrap();
-        assert_eq!((saved.codec.as_str(), saved.fps, saved.relay_fps, saved.p2p_bitrate_kbps),
-                   ("hevc", 120, 60, 24000));
+        assert_eq!(
+            (
+                saved.codec.as_str(),
+                saved.fps,
+                saved.relay_fps,
+                saved.p2p_bitrate_kbps
+            ),
+            ("hevc", 120, 60, 24000)
+        );
         assert_eq!(profiles.get(&b).unwrap(), &profiles.defaults.inherited());
         assert_eq!(profiles.overrides[&a].len(), 3);
-        profiles.set(Some(&a), &json!({"relayFps":null, "codec":null})).unwrap();
-        profiles.set(None, &json!({"relayFps":-1, "p2pBitrateKbps":0})).unwrap();
+        profiles
+            .set(Some(&a), &json!({"relayFps":null, "codec":null}))
+            .unwrap();
+        profiles
+            .set(None, &json!({"relayFps":-1, "p2pBitrateKbps":0}))
+            .unwrap();
         let saved = profiles.get(&a).unwrap();
-        assert_eq!((saved.codec.as_str(), saved.relay_fps, saved.p2p_bitrate_kbps), ("av1", -1, 24000));
+        assert_eq!(
+            (
+                saved.codec.as_str(),
+                saved.relay_fps,
+                saved.p2p_bitrate_kbps
+            ),
+            ("av1", -1, 24000)
+        );
         assert_eq!((saved.virtual_scale, saved.physical_scale), (175, 150));
-        assert_eq!(profiles.overrides[&a], BTreeSet::from(["p2pBitrateKbps".into()]));
+        assert_eq!(
+            profiles.overrides[&a],
+            BTreeSet::from(["p2pBitrateKbps".into()])
+        );
     }
 
     #[test]
     fn migrate_snapshots_preserves_differences_and_explicit_experiment_zero() {
         let id = "12".repeat(32);
         let old = ControllerSettings {
-            bitrate_kbps: 65000, experiment_requests: 0, physical_scale: 150, ..Default::default()
+            bitrate_kbps: 65000,
+            experiment_requests: 0,
+            physical_scale: 150,
+            ..Default::default()
         };
         let mut profiles: ControllerProfiles = serde_json::from_value(json!({
             "defaults": ControllerSettings::default(), "devices": { (id.clone()): old }
-        })).unwrap();
+        }))
+        .unwrap();
         profiles.reconcile(&[device(&id, true)]);
-        assert_eq!(profiles.overrides[&id], BTreeSet::from(["bitrateKbps".into(), "experimentRequests".into()]));
-        profiles.set(None, &json!({"fps":60, "bitrateKbps":50000, "experimentRequests":127})).unwrap();
+        assert_eq!(
+            profiles.overrides[&id],
+            BTreeSet::from(["bitrateKbps".into(), "experimentRequests".into()])
+        );
+        profiles
+            .set(
+                None,
+                &json!({"fps":60, "bitrateKbps":50000, "experimentRequests":127}),
+            )
+            .unwrap();
         let saved = profiles.get(&id).unwrap();
-        assert_eq!((saved.fps, saved.bitrate_kbps, saved.experiment_requests), (60, 65000, 0));
-        profiles.set(Some(&id), &json!({"experimentRequests":null})).unwrap();
-        profiles.apply_live(&id, &json!({"experimentRequests":127})).unwrap();
-        profiles.set(None, &json!({"experimentRequests":8})).unwrap();
+        assert_eq!(
+            (saved.fps, saved.bitrate_kbps, saved.experiment_requests),
+            (60, 65000, 0)
+        );
+        profiles
+            .set(Some(&id), &json!({"experimentRequests":null}))
+            .unwrap();
+        profiles
+            .apply_live(&id, &json!({"experimentRequests":127}))
+            .unwrap();
+        profiles
+            .set(None, &json!({"experimentRequests":8}))
+            .unwrap();
         assert_eq!(profiles.get(&id).unwrap().experiment_requests, 127);
-        profiles.apply_live(&id, &json!({"experimentRequests":-1})).unwrap();
+        profiles
+            .apply_live(&id, &json!({"experimentRequests":-1}))
+            .unwrap();
         assert_eq!(profiles.get(&id).unwrap().experiment_requests, -1);
         assert!(!profiles.overrides[&id].contains("experimentRequests"));
         assert_eq!(profiles.get(&id).unwrap().physical_scale, 150);
@@ -481,7 +652,8 @@ mod tests {
         let mut profiles: ControllerProfiles = serde_json::from_value(json!({
             "defaults":{"fps":120,"autoSyncClipboard":false,"experimentRequests":127},
             "devices":{ (id.clone()): {"fps":60} }
-        })).unwrap();
+        }))
+        .unwrap();
         profiles.reconcile(&[device(&id, true)]);
         let saved = profiles.get(&id).unwrap();
         assert_eq!(saved.experiment_requests, -1);
@@ -494,14 +666,36 @@ mod tests {
         let id = "56".repeat(32);
         let mut profiles = ControllerProfiles::default();
         profiles.reconcile(&[device(&id, true)]);
-        profiles.set(Some(&id), &json!({"resolution":"host"})).unwrap();
+        profiles
+            .set(Some(&id), &json!({"resolution":"host"}))
+            .unwrap();
         let before = profiles.clone();
-        assert!(profiles.set(Some(&id), &json!({"resolution":null, "fps":999})).is_err());
+        assert!(
+            profiles
+                .set(Some(&id), &json!({"resolution":null, "fps":999}))
+                .is_err()
+        );
         assert!(profiles.set(None, &json!({"fps":null})).is_err());
-        assert!(profiles.set(Some(&id), &json!({"physicalScale":150})).is_err());
-        assert!(profiles.set(Some(&id), &json!({"networkDebug":true})).is_err());
-        assert!(profiles.set(Some("removed"), &json!({"showStats":true})).is_err());
-        assert!(profiles.apply_live(&id, &json!({"resolution":null})).is_err());
+        assert!(
+            profiles
+                .set(Some(&id), &json!({"physicalScale":150}))
+                .is_err()
+        );
+        assert!(
+            profiles
+                .set(Some(&id), &json!({"networkDebug":true}))
+                .is_err()
+        );
+        assert!(
+            profiles
+                .set(Some("removed"), &json!({"showStats":true}))
+                .is_err()
+        );
+        assert!(
+            profiles
+                .apply_live(&id, &json!({"resolution":null}))
+                .is_err()
+        );
         assert_eq!(profiles, before);
     }
 
@@ -535,8 +729,13 @@ mod tests {
         off_lan_inherited.width = 2560;
         off_lan_inherited.height = 1440;
         profiles.get(&id).unwrap().apply(&mut off_lan_inherited);
-        assert_eq!((off_lan_inherited.width, off_lan_inherited.height), (2560, 1440));
-        profiles.apply_live(&id, &json!({"resolution":"3840x2160"})).unwrap();
+        assert_eq!(
+            (off_lan_inherited.width, off_lan_inherited.height),
+            (2560, 1440)
+        );
+        profiles
+            .apply_live(&id, &json!({"resolution":"3840x2160"}))
+            .unwrap();
         profiles.get(&id).unwrap().apply(&mut off_lan_inherited);
         assert_eq!(off_lan_inherited.width, 3840);
         assert_eq!(profiles.defaults.resolution, "native");
@@ -577,8 +776,16 @@ mod tests {
         assert_eq!(p2p_req.target_max_bitrate_kbps, 32000);
 
         // Out-of-range P2P/Relay bitrates (neither 0 nor 1500..=250000) are rejected.
-        assert!(profiles.apply_live(&id, &json!({"p2pBitrateKbps": 500})).is_err());
-        assert!(profiles.apply_live(&id, &json!({"relayBitrateKbps": 300000})).is_err());
+        assert!(
+            profiles
+                .apply_live(&id, &json!({"p2pBitrateKbps": 500}))
+                .is_err()
+        );
+        assert!(
+            profiles
+                .apply_live(&id, &json!({"relayBitrateKbps": 300000}))
+                .is_err()
+        );
     }
 }
 
@@ -586,10 +793,16 @@ mod tests {
 fn appearance_is_a_choice_not_the_current_palette() {
     assert_eq!(ControllerProfiles::default().theme, ThemeChoice::System);
     for theme in [ThemeChoice::System, ThemeChoice::Light, ThemeChoice::Dark] {
-        let profiles = ControllerProfiles { theme, ..Default::default() };
+        let profiles = ControllerProfiles {
+            theme,
+            ..Default::default()
+        };
         let stored = serde_json::to_value(&profiles).unwrap();
         assert_eq!(stored["theme"], theme.tag());
-        assert_eq!(serde_json::from_value::<ControllerProfiles>(stored).unwrap(), profiles);
+        assert_eq!(
+            serde_json::from_value::<ControllerProfiles>(stored).unwrap(),
+            profiles
+        );
     }
     assert!(serde_json::from_str::<ThemeChoice>("true").is_err());
     assert!(serde_json::from_str::<ThemeChoice>("\"unknown\"").is_err());

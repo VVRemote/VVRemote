@@ -1,15 +1,6 @@
-import {
-  DEFAULT_EASYTIER_LISTENER_PORT,
-  SUPPORTED_EASYTIER_PIPE_SCHEMES,
-} from '@/generated/vspConstants';
+import { DEFAULT_EASYTIER_LISTENER_PORT, SUPPORTED_EASYTIER_PIPE_SCHEMES } from '@/generated/vspConstants';
 
-export type FleetRouteBadge =
-  | 'lan_direct'
-  | 'socks5'
-  | 'p2p_hole_punched'
-  | 'mesh_pending'
-  | 'relay_pending_auth'
-  | 'self_local_host';
+export type FleetRouteBadge = 'lan_direct' | 'socks5' | 'p2p_hole_punched' | 'mesh_pending' | 'relay_pending_auth' | 'self_local_host';
 
 export interface RemoteAppTile {
   app_id: number;
@@ -205,14 +196,7 @@ export interface WakeOnLanDispatchResult {
 }
 
 export interface StageSupervisorStatus {
-  phase:
-    | 'idle'
-    | 'handshaking'
-    | 'streaming_zero_webview'
-    | 'exited_cleanly'
-    | 'security_pin_rejected'
-    | 'self_loopback_blocked'
-    | 'failed';
+  phase: 'idle' | 'handshaking' | 'streaming_zero_webview' | 'exited_cleanly' | 'security_pin_rejected' | 'self_loopback_blocked' | 'failed';
   active_worker_pid: number | null;
   last_exit_code: number;
   security_alert_banner: string | null;
@@ -331,7 +315,10 @@ export function validateEasyTierUrisLocal(rawInput: string): EasyTierUriValidati
   const rejected_entries: string[] = [];
   const allowed = new Set<string>(SUPPORTED_EASYTIER_PIPE_SCHEMES);
 
-  for (const tok of rawInput.split(/[,\n;]+/).map((s) => s.trim()).filter(Boolean)) {
+  for (const tok of rawInput
+    .split(/[,\n;]+/)
+    .map((s) => s.trim())
+    .filter(Boolean)) {
     const candidate = tok.includes('://') ? tok : `udp://${tok}`;
     const m = /^([a-zA-Z0-9+.-]+):\/\/(\[[^\]]+\]|[^/:?#]+)(?::(\d+))?$/.exec(candidate);
     if (!m) {
@@ -345,15 +332,7 @@ export function validateEasyTierUrisLocal(rawInput: string): EasyTierUriValidati
     }
     const host = m[2].toLowerCase();
     const clean = host.replace(/^\[|\]$/g, '');
-    if (
-      clean === 'localhost' ||
-      clean.startsWith('127.') ||
-      clean === '::1' ||
-      clean === '0.0.0.0' ||
-      clean.startsWith('198.19.254.') ||
-      clean.startsWith('fd56:5350:0100:') ||
-      clean.startsWith('fd56:5350:100:')
-    ) {
+    if (clean === 'localhost' || clean.startsWith('127.') || clean === '::1' || clean === '0.0.0.0' || clean.startsWith('198.19.254.') || clean.startsWith('fd56:5350:0100:') || clean.startsWith('fd56:5350:100:')) {
       stripped_loopback_or_synthetic.push(tok);
       continue;
     }
@@ -361,12 +340,7 @@ export function validateEasyTierUrisLocal(rawInput: string): EasyTierUriValidati
       valid_uris.push(`${scheme}://${host}`);
       continue;
     }
-    const defPort =
-      scheme === 'ws' || scheme === 'http'
-        ? 80
-        : scheme === 'wss' || scheme === 'https'
-          ? 443
-          : DEFAULT_EASYTIER_LISTENER_PORT;
+    const defPort = scheme === 'ws' || scheme === 'http' ? 80 : scheme === 'wss' || scheme === 'https' ? 443 : DEFAULT_EASYTIER_LISTENER_PORT;
     const port = m[3] ? Number(m[3]) : defPort;
     if ((port < 1024 || port > 65534) && port !== 80 && port !== 443) {
       rejected_entries.push(tok);
@@ -377,10 +351,7 @@ export function validateEasyTierUrisLocal(rawInput: string): EasyTierUriValidati
   return { valid_uris, stripped_loopback_or_synthetic, rejected_entries };
 }
 
-export async function invokeDesktopCommand<T>(
-  cmd: string,
-  args: Record<string, unknown> = {},
-): Promise<T> {
+export async function invokeDesktopCommand<T>(cmd: string, args: Record<string, unknown> = {}): Promise<T> {
   if (hasTauriInternals()) {
     const { invoke } = await import('@tauri-apps/api/core');
     return invoke<T>(cmd, args);

@@ -5,6 +5,7 @@ The candidate archive, incoming compatibility hook, runtime paths, systemd
 command, and existing fence symlink are private fixtures. No native ALPM or
 systemd operation is performed.
 """
+
 import os
 import pathlib
 import shlex
@@ -36,7 +37,7 @@ with tempfile.TemporaryDirectory(prefix="vibepollo-installer-fence-failure-") as
 
     # Install's root ownership flags are mapped to the temporary fixture owner;
     # the production metadata checks still run against the resulting files.
-    guard += r'''
+    guard += r"""
 install() {
   local -a arguments=()
   while (($#)); do
@@ -44,7 +45,7 @@ install() {
   done
   command install "${arguments[@]}"
 }
-'''
+"""
 
     package_systemd = fixture / "run/systemd/system"
     package_systemd.mkdir(parents=True)
@@ -55,7 +56,7 @@ install() {
     fake_bin.mkdir()
     trace = fixture / "systemctl.trace"
     systemctl = fake_bin / "systemctl"
-    systemctl.write_text(f'''#!/usr/bin/env python3
+    systemctl.write_text(f"""#!/usr/bin/env python3
 import pathlib
 import sys
 
@@ -88,7 +89,7 @@ if args and args[0] == "show" and len(args) >= 2:
 if args == ["daemon-reload"]:
     raise SystemExit(0)
 raise SystemExit(92)
-''')
+""")
     systemctl.chmod(0o755)
 
     # A test-user-owned directory symlink occupies the private runtime
@@ -116,13 +117,10 @@ raise SystemExit(92)
     # that makes stage_upgrade_guard choose the incoming same-name override.
     old_selector = (root / "tests/unit/platform/linux/fixtures/package-2.0.0/arch-selector.sh").read_text()
     outgoing = fixture / "outgoing-2.0.0"
-    outgoing.write_text(
-        old_selector
-        + "\n# historical locale-sensitive root metadata comparison: %F regular file\n"
-    )
+    outgoing.write_text(old_selector + "\n# historical locale-sensitive root metadata comparison: %F regular file\n")
 
     replacement = fixture / "package-replaced"
-    body = f'''
+    body = f"""
 source {shlex.quote(str(root / "scripts/linux_install.sh"))}
 workdir={shlex.quote(str(fixture / "installer-stage"))}
 pacman() {{ [ "$*" = '-Q {brand}' ] && printf '%s\\n' '{brand} 2.0.0-1'; }}
@@ -132,7 +130,7 @@ stage_upgrade_guard {shlex.quote(str(candidate))} {shlex.quote(str(outgoing))}
 grep -Fxq AbortOnFail "$workdir/hooks/00-{brand}-quiesce.hook"
 preflight=$(sed -n 's/^Exec = //p' "$workdir/hooks/00-{brand}-quiesce.hook")
 if "$preflight"; then touch {shlex.quote(str(replacement))}; fi
-'''
+"""
     environment = dict(os.environ, PATH=f"{fake_bin}:{os.environ['PATH']}")
     completed = subprocess.run(["bash", "-c", body], env=environment, capture_output=True, text=True)
     assert completed.returncode == 0, completed.stdout + completed.stderr
@@ -141,7 +139,9 @@ if "$preflight"; then touch {shlex.quote(str(replacement))}; fi
     assert sentinel.read_text() == "keep\n", "private runtime fence target was modified"
     output = completed.stdout + completed.stderr
     assert f"failed step: {brand}_prepare_host_upgrade_fence" in output, output
-    assert f"error: {brand} host-upgrade fence preparation failed at phase: reject-dropin-directory-symlink" in output, output
+    assert (
+        f"error: {brand} host-upgrade fence preparation failed at phase: reject-dropin-directory-symlink" in output
+    ), output
     calls = trace.read_text().splitlines()
     assert calls, "the private systemd shim should observe the inactive host/controller proof"
     assert not any(call.split()[0] in {"freeze", "stop", "start", "kill"} for call in calls), calls

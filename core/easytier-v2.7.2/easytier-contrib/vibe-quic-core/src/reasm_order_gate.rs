@@ -81,14 +81,23 @@ impl TrackDecodeOrderGate {
     }
 
     pub fn begin_stream(&mut self, id: u32, epoch: u8, now: Instant, recovery: bool) {
-        self.flights.retain(|f| f.0 != id && now.saturating_duration_since(f.2) < INFLIGHT_UNI_STREAM_SUPPRESS_WINDOW);
-        if self.flights.len() >= crate::reassembler::MAX_REORDER_HOLD_FRAMES { self.flights.remove(0); }
+        self.flights.retain(|f| {
+            f.0 != id && now.saturating_duration_since(f.2) < INFLIGHT_UNI_STREAM_SUPPRESS_WINDOW
+        });
+        if self.flights.len() >= crate::reassembler::MAX_REORDER_HOLD_FRAMES {
+            self.flights.remove(0);
+        }
         self.flights.push((id, epoch, now, recovery));
     }
 
     fn anchor_started(&self, now: Instant) -> Option<Instant> {
-        self.flights.iter().filter(|f| f.3 && now.saturating_duration_since(f.2)
-            < INFLIGHT_UNI_STREAM_SUPPRESS_WINDOW).map(|f| f.2).min()
+        self.flights
+            .iter()
+            .filter(|f| {
+                f.3 && now.saturating_duration_since(f.2) < INFLIGHT_UNI_STREAM_SUPPRESS_WINDOW
+            })
+            .map(|f| f.2)
+            .min()
     }
 
     #[inline]
@@ -98,8 +107,10 @@ impl TrackDecodeOrderGate {
 
     #[inline]
     pub fn is_uni_stream_active(&self, now: Instant) -> bool {
-        self.flights.iter().any(|f| self.expected_decode_frame_id.is_none_or(|id| f.0 == id)
-            && now.saturating_duration_since(f.2) < INFLIGHT_UNI_STREAM_SUPPRESS_WINDOW)
+        self.flights.iter().any(|f| {
+            self.expected_decode_frame_id.is_none_or(|id| f.0 == id)
+                && now.saturating_duration_since(f.2) < INFLIGHT_UNI_STREAM_SUPPRESS_WINDOW
+        })
     }
 
     #[inline]
@@ -227,9 +238,9 @@ impl TrackDecodeOrderGate {
             return true;
         }
         if self.repair_retry_count >= MAX_REPAIR_FEEDBACK_RETRIES {
-            let fresh_shard_since_fb = self.last_downlink_shard_at.is_some_and(|st| {
-                self.last_repair_feedback_at.is_none_or(|ft| st > ft)
-            });
+            let fresh_shard_since_fb = self
+                .last_downlink_shard_at
+                .is_some_and(|st| self.last_repair_feedback_at.is_none_or(|ft| st > ft));
             return fresh_shard_since_fb
                 && self.last_repair_feedback_at.is_none_or(|ft| {
                     now.saturating_duration_since(ft) >= REPAIR_STEADY_STATE_COOLDOWN
@@ -378,10 +389,17 @@ impl TrackDecodeOrderGate {
         if self.last_media_epoch_low4 != Some(epoch) || !self.was_recently_delivered(id) {
             return None;
         }
-        if self.last_decoded_frame_id.is_none_or(|prev| seq_gt_u32(id, prev)) {
+        if self
+            .last_decoded_frame_id
+            .is_none_or(|prev| seq_gt_u32(id, prev))
+        {
             self.last_decoded_frame_id = Some(id);
         }
-        let Some(slot) = self.delivered_pending_ltr.iter().position(|&pending| pending == Some(id)) else {
+        let Some(slot) = self
+            .delivered_pending_ltr
+            .iter()
+            .position(|&pending| pending == Some(id))
+        else {
             return Some(false);
         };
         if self.confirmed_is_hw[slot] && self.confirmed_ltr_slots[slot] == Some(id) {

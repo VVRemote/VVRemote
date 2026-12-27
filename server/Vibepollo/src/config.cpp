@@ -4,6 +4,7 @@
  */
 // standard includes
 #include "managed_app_focus.h"
+
 #include <algorithm>
 #include <array>
 #include <atomic>
@@ -26,8 +27,8 @@
 #include <utility>
 
 // lib includes
-#include <boost/asio.hpp>
 #include <boost/algorithm/string.hpp>
+#include <boost/asio.hpp>
 #include <boost/filesystem.hpp>
 #include <boost/property_tree/json_parser.hpp>
 #include <boost/property_tree/ptree.hpp>
@@ -37,14 +38,13 @@
 #include "amf/amf_config_policy.h"
 #include "amf/amf_lifecycle.h"
 #include "config.h"
-#include "control_peer_timeout.h"
-#include "virtual_display_scale.h"
 #include "config_key.h"
-#include "config_playnite.h"
 #include "config_lutris.h"
+#include "config_playnite.h"
+#include "config_steam.h"
+#include "control_peer_timeout.h"
 #include "display_device.h"
 #include "display_helper_integration.h"
-#include "config_steam.h"
 #include "entry_handler.h"
 #include "file_handler.h"
 #include "globals.h"
@@ -62,6 +62,7 @@
 #include "utility.h"
 #include "version_compare.h"
 #include "video.h"
+#include "virtual_display_scale.h"
 #include "vsp_host_coordinator.h"
 #include "webrtc_stream.h"
 
@@ -71,13 +72,10 @@
 #endif
 
 #ifdef _WIN32
-  #include "platform/windows/utils.h"
-
-  #include <shellapi.h>
-  #include <Windows.h>
   #include "platform/windows/hotkey_manager.h"
   #include "platform/windows/misc.h"
   #include "platform/windows/rtx_hdr_runtime.h"
+  #include "platform/windows/utils.h"
 
   #include <shellapi.h>
   #include <Windows.h>
@@ -120,7 +118,7 @@ namespace config {
     void update_base_adapter_config_snapshot(
       const std::unordered_map<std::string, std::string> &vars
     );
-  }
+  }  // namespace
 
   namespace nv {
     constexpr std::string_view split_encode_key = "nvenc_split_encode"sv;
@@ -1088,13 +1086,13 @@ namespace config {
   };
 
   namespace {
-    #ifdef __linux__
+#ifdef __linux__
     constexpr std::string_view default_config_filename = "vibepollo.conf";
     constexpr std::string_view default_log_filename = "vibepollo.log";
-    #else
+#else
     constexpr std::string_view default_config_filename = "sunshine.conf";
     constexpr std::string_view default_log_filename = "sunshine.log";
-    #endif
+#endif
 
     int default_min_log_level() {
       if (version_compare::is_prerelease_channel(PROJECT_VERSION)) {
@@ -1548,7 +1546,8 @@ namespace config {
         BOOST_LOG(warning) << "Ignoring invalid frame_limiter_fps_limit '" << value << "'; use 0 to 1000 with up to three decimal places.";
         return;
       }
-      const auto scale = fractional.size() == 1 ? 100u : fractional.size() == 2 ? 10u : 1u;
+      const auto scale = fractional.size() == 1 ? 100u : fractional.size() == 2 ? 10u :
+                                                                                  1u;
       millihz = whole_hertz * 1000 + fractional_millihz * scale;
     }
 
@@ -1822,9 +1821,9 @@ namespace config {
     video.nv_legacy.h264_coder = video.nv.h264_cavlc ? NV_ENC_H264_ENTROPY_CODING_MODE_CAVLC : NV_ENC_H264_ENTROPY_CODING_MODE_CABAC;
     video.nv_legacy.aq = video.nv.adaptive_quantization;
     video.nv_legacy.vbv_percentage_increase = video.nv.vbv_percentage_increase;
-    video.nv_legacy.split_encode_mode = video.nv.split_encode_mode == nvenc::split_encode_mode::enabled ? NV_ENC_SPLIT_AUTO_FORCED_MODE :
+    video.nv_legacy.split_encode_mode = video.nv.split_encode_mode == nvenc::split_encode_mode::enabled  ? NV_ENC_SPLIT_AUTO_FORCED_MODE :
                                         video.nv.split_encode_mode == nvenc::split_encode_mode::disabled ? NV_ENC_SPLIT_DISABLE_MODE :
-                                                                                                          NV_ENC_SPLIT_AUTO_MODE;
+                                                                                                           NV_ENC_SPLIT_AUTO_MODE;
 #endif
 
     int_f(vars, "qsv_preset", video.qsv.qsv_preset, qsv::preset_from_view);
@@ -3452,7 +3451,9 @@ namespace config {
       };
       display_transition::apply(
         install_effective_configuration,
-        [] { return has_active_stream_sessions(); },
+        [] {
+          return has_active_stream_sessions();
+        },
         before_display_mutation,
         revert_after_configuration
       );

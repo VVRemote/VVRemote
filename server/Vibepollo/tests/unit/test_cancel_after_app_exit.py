@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
 """Compile the production cancel admission path with isolated transport stubs."""
+
 import pathlib
 import subprocess
 import sys
@@ -23,7 +24,8 @@ remote = (root / "src/remote_session.cpp").read_text()
 a = remote.index("  bool allows_normal_game_cancel(")
 b = remote.index("\n  }", a) + 4
 policy = "namespace remote_session {" + remote[a:b] + "}"
-program = r'''
+program = (
+    r"""
 #include <cassert>
 #include <chrono>
 #include <condition_variable>
@@ -75,7 +77,10 @@ struct game_t { bool running; std::string owner_uuid; std::uint64_t generation; 
 bool owns_game(const caller_t &caller, const game_t &game) { return caller.uuid == game.owner_uuid; }
 void clear_app_replacement_confirmation(const std::string &) {}
 }
-''' + policy + body + r'''
+"""
+    + policy
+    + body
+    + r"""
 void check(bool app, bool authenticated, bool permission, bool other, bool remote, int expected_status, bool teardown) {
   running = app; paired = authenticated; permitted = permission; remote_active = remote;
   requesting_uuid = "caller"; owner_uuid = other ? "peer" : "caller";
@@ -135,7 +140,8 @@ int main() {
   check(true, true, true, false, false, 200, true);
   check(true, true, true, false, true, 200, true);
   check(true, false, true, false, false, 403, false);
-'''
+"""
+)
 if downstream:
     program += "check(false, true, false, false, false, 403, false);\ncheck(true, true, false, false, false, 403, false);\ncheck(true, true, true, true, false, 200, true);\ncheck(true, true, true, true, true, 403, false);\n"
 else:
@@ -145,7 +151,23 @@ with tempfile.TemporaryDirectory(prefix="cancel-after-exit-") as directory:
     src = pathlib.Path(directory) / "test.cpp"
     binary = pathlib.Path(directory) / "test"
     src.write_text(program)
-    subprocess.run(["g++", "-std=c++20", "-Wall", "-Wextra", "-Werror", "-pthread",
-                    "-I", str(root), "-iquote", str(root / "src"), str(src), "-o", str(binary)], check=True)
+    subprocess.run(
+        [
+            "g++",
+            "-std=c++20",
+            "-Wall",
+            "-Wextra",
+            "-Werror",
+            "-pthread",
+            "-I",
+            str(root),
+            "-iquote",
+            str(root / "src"),
+            str(src),
+            "-o",
+            str(binary),
+        ],
+        check=True,
+    )
     subprocess.run([str(binary)], check=True)
 print("Production cancel admission: exited-app, repeated cancel, authentication, ownership and teardown checks passed")

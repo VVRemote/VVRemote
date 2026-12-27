@@ -9,8 +9,8 @@
 #include <mutex>
 
 // local includes
-#include "graphics.h"
 #include "dmabuf_egl.h"
+#include "graphics.h"
 #include "src/file_handler.h"
 #include "src/logging.h"
 #include "src/video.h"
@@ -714,19 +714,20 @@ namespace egl {
 #endif
       return std::nullopt;
     };
-    return import_source_with_fallbacks(surface,
-      [&](const auto &input) {
-        auto direct = import_source(display, input);
+    return import_source_with_fallbacks(surface, [&](const auto &input) {
+      auto direct = import_source(display, input);
 #if defined(__linux__)
-        if (direct && input.direct_import_required && !direct_logged) {
-          BOOST_LOG(info) << "Using direct KMS framebuffer DMA-BUF import";
-          direct_logged = true;
-        }
+      if (direct && input.direct_import_required && !direct_logged) {
+        BOOST_LOG(info) << "Using direct KMS framebuffer DMA-BUF import";
+        direct_logged = true;
+      }
 #endif
-        return direct;
-      },
-      copy_source,
-      [&](const auto &input) { return context_restored ? upload_source(display, input) : std::nullopt; });
+      return direct;
+    },
+                                        copy_source,
+                                        [&](const auto &input) {
+                                          return context_restored ? upload_source(display, input) : std::nullopt;
+                                        });
   }
 
   std::optional<rgb_t> upload_source(display_t::pointer egl_display, const surface_descriptor_t &xrgb) {
@@ -814,7 +815,9 @@ namespace egl {
       return std::nullopt;
     }
 
-    auto unmap = util::fail_guard([&] { munmap(mapped, mapped_size); });
+    auto unmap = util::fail_guard([&] {
+      munmap(mapped, mapped_size);
+    });
     auto sync_access = [&](std::uint64_t flags) {
       dma_buf_sync sync {.flags = flags | DMA_BUF_SYNC_READ};
       int status;
@@ -826,7 +829,9 @@ namespace egl {
     if (!sync_access(DMA_BUF_SYNC_START)) {
       return std::nullopt;
     }
-    auto finish_read = util::fail_guard([&] { sync_access(DMA_BUF_SYNC_END); });
+    auto finish_read = util::fail_guard([&] {
+      sync_access(DMA_BUF_SYNC_END);
+    });
     auto cleanup = util::fail_guard([&]() {
       gl::ctx.PixelStorei(GL_UNPACK_ROW_LENGTH, 0);
       gl::ctx.BindTexture(GL_TEXTURE_2D, 0);

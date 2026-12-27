@@ -59,7 +59,9 @@ namespace platf::steam::lifecycle {
     std::filesystem::path install_dir;
     std::map<process_id_t, tracked_process> processes;
 
-    bool empty() const { return processes.empty(); }
+    bool empty() const {
+      return processes.empty();
+    }
   };
 
   struct association_result {
@@ -67,7 +69,9 @@ namespace platf::steam::lifecycle {
     tracked_tree tree;
     std::string reason;
 
-    bool associated() const { return outcome == association_outcome::associated; }
+    bool associated() const {
+      return outcome == association_outcome::associated;
+    }
   };
 
   // A process id in this list is never selected as a game process.  Steam
@@ -79,15 +83,10 @@ namespace platf::steam::lifecycle {
 
   // Pure policy: compare the post-launch snapshot with the pre-launch
   // baseline and associate only new processes belonging to install_dir.
-  association_result associate(const process_snapshot &baseline,
-                               const process_snapshot &after,
-                               const std::filesystem::path &install_dir,
-                               const association_options &options = {});
+  association_result associate(const process_snapshot &baseline, const process_snapshot &after, const std::filesystem::path &install_dir, const association_options &options = {});
 
-  bool path_is_within(const std::filesystem::path &path,
-                      const std::filesystem::path &directory);
-  bool is_protected_steam_process(const process_info &process,
-                                  const association_options &options = {});
+  bool path_is_within(const std::filesystem::path &path, const std::filesystem::path &directory);
+  bool is_protected_steam_process(const process_info &process, const association_options &options = {});
 
   class process_snapshot_provider {
   public:
@@ -104,14 +103,17 @@ namespace platf::steam::lifecycle {
     explicit tracker(std::shared_ptr<process_snapshot_provider> provider = {});
 
     // The baseline must be captured immediately before Steam is launched.
-    bool begin(const std::filesystem::path &install_dir,
-              const association_options &options = {});
+    bool begin(const std::filesystem::path &install_dir, const association_options &options = {});
     association_result finish();
     association_result finish(const process_snapshot &after);
     // Whether any retained PID is present in a current snapshot. Incomplete
     // snapshots conservatively retain the prior running state.
     bool has_live_processes(const process_snapshot &current) const;
-    const tracked_tree &tree() const { return tree_; }
+
+    const tracked_tree &tree() const {
+      return tree_;
+    }
+
     void clear();
 
   private:
@@ -123,18 +125,23 @@ namespace platf::steam::lifecycle {
     bool begun_ = false;
   };
 
-  enum class signal_kind { terminate, kill };
+  enum class signal_kind {
+    terminate,
+    kill
+  };
 
   class process_controller {
   public:
     virtual ~process_controller() = default;
     virtual bool signal(process_id_t pid, signal_kind signal) = 0;
     virtual bool alive(process_id_t pid) = 0;
+
     virtual bool identity_matches(process_id_t pid, const process_info &expected) {
       (void) pid;
       (void) expected;
       return true;
     }
+
     virtual void sleep_for(std::chrono::milliseconds duration) = 0;
   };
 
@@ -154,9 +161,7 @@ namespace platf::steam::lifecycle {
   // parents and every PID is checked as alive by the injectable controller;
   // callers can therefore reject PID reuse or a changed executable.  The
   // implementation never sends a process-group signal.
-  stop_result stop_tree(const tracked_tree &tree,
-                        process_controller &controller,
-                        const stop_options &options = {});
+  stop_result stop_tree(const tracked_tree &tree, process_controller &controller, const stop_options &options = {});
 
   // Native controller used by production integration.
   std::shared_ptr<process_controller> native_process_controller();

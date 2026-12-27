@@ -4,6 +4,7 @@
 No Windows, COM or GPU API executes. Complete real-header COFF qualification is
 separate, and producer Signal failure/lifetime remains an explicit native gate.
 """
+
 import argparse
 import hashlib
 import json
@@ -15,11 +16,11 @@ import tempfile
 
 def function(text, name):
     start = text.index(name)
-    position = text.index('{', start)
+    position = text.index("{", start)
     depth = 1
     end = position + 1
     while depth:
-        depth += (text[end] == '{') - (text[end] == '}')
+        depth += (text[end] == "{") - (text[end] == "}")
         end += 1
     return text[start:end]
 
@@ -27,17 +28,17 @@ def function(text, name):
 def bodies(path):
     text = path.read_text()
     names = [
-        '    bool check(HRESULT hr, const char *operation) const',
-        '    bool prepare_source(const source_t &source',
-        '    bool producer_finished() const',
-        '    bool consumer_finished() const',
-        '    bool finished() const',
-        '    result_e convert(const source_t &source, const void *params, std::uint64_t value)',
+        "    bool check(HRESULT hr, const char *operation) const",
+        "    bool prepare_source(const source_t &source",
+        "    bool producer_finished() const",
+        "    bool consumer_finished() const",
+        "    bool finished() const",
+        "    result_e convert(const source_t &source, const void *params, std::uint64_t value)",
     ]
     return [function(text, name) for name in names]
 
 
-PREFIX = r'''
+PREFIX = r"""
 #include <array>
 #include <atomic>
 #include <cstdint>
@@ -255,9 +256,9 @@ struct core_leaf_t {
   bool open_texture(ID3D11Texture2D *, ComPtr<ID3D12Resource> &resource) { resource.value = &bridge_resource; return true; }
   bool submitted_check(HRESULT status, const char *) noexcept { return SUCCEEDED(status); }
   bool release_source() noexcept { capture_staged = false; producer_pending = false; return true; }
-'''
+"""
 
-SUFFIX = r'''
+SUFFIX = r"""
 int main(int argc, char **argv) {
   require(argc == 2, "expected one case"); state.mode = argv[1];
   device11_leaf_t device11; device_leaf_t device; context_leaf_t context;
@@ -331,89 +332,176 @@ int main(int argc, char **argv) {
     require(!core.finished(), "unknown producer work was treated as complete");
   return 0;
 }
-'''
+"""
 
-CASES = ['source-normal', 'blank-normal', 'after-copy-deny', 'deny-after-reset', 'pipeline-alloc',
-         'allocator-failed', 'close-failed', 'allocator-log-alloc', 'list-reset-log-alloc', 'close-log-alloc',
-         'source-unsupported', 'source-create-failed', 'producer-overflow', 'producer-signal-failed',
-         'producer-signal-log-alloc', 'copy-throw', 'pool-pin', 'producer-incomplete', 'producer-sentinel',
-         'producer-unknown-removed', 'producer-unknown-tail', 'producer-unknown-sentinel',
-         'queue-wait-failed', 'queue-wait-log-alloc', 'execute-throw', 'consumer-signal-failed',
-         'consumer-incomplete', 'consumer-sentinel', 'consumer-removed']
+CASES = [
+    "source-normal",
+    "blank-normal",
+    "after-copy-deny",
+    "deny-after-reset",
+    "pipeline-alloc",
+    "allocator-failed",
+    "close-failed",
+    "allocator-log-alloc",
+    "list-reset-log-alloc",
+    "close-log-alloc",
+    "source-unsupported",
+    "source-create-failed",
+    "producer-overflow",
+    "producer-signal-failed",
+    "producer-signal-log-alloc",
+    "copy-throw",
+    "pool-pin",
+    "producer-incomplete",
+    "producer-sentinel",
+    "producer-unknown-removed",
+    "producer-unknown-tail",
+    "producer-unknown-sentinel",
+    "queue-wait-failed",
+    "queue-wait-log-alloc",
+    "execute-throw",
+    "consumer-signal-failed",
+    "consumer-incomplete",
+    "consumer-sentinel",
+    "consumer-removed",
+]
 
 
 def main():
     parser = argparse.ArgumentParser()
-    parser.add_argument('repository', type=Path)
-    parser.add_argument('compiler')
-    parser.add_argument('--evidence-dir', type=Path)
-    parser.add_argument('--prepare-only', action='store_true',
-                        help='extract and record source cases without compiling or running them')
+    parser.add_argument("repository", type=Path)
+    parser.add_argument("compiler")
+    parser.add_argument("--evidence-dir", type=Path)
+    parser.add_argument(
+        "--prepare-only", action="store_true", help="extract and record source cases without compiling or running them"
+    )
     args = parser.parse_args()
-    path = args.repository / 'src/platform/windows/pyrowave_d3d12_conversion.cpp'
+    path = args.repository / "src/platform/windows/pyrowave_d3d12_conversion.cpp"
     check, prepare, producer_finished, consumer_finished, finished, convert = bodies(path)
     source_bodies = [check, prepare, producer_finished, consumer_finished, finished, convert]
-    variants = [('corrected', source_bodies, CASES, [])]
-    copy = '    if (source.srv) context11->CopyResource(bridge11.Get(), opened_source.Get());'
-    early = convert.replace(copy, '').replace('        if (!check(allocator->Reset()', copy + '\n        if (!check(allocator->Reset()', 1)
-    heap = convert.replace('std::array<D3D12_RESOURCE_BARRIER, 1 + std::tuple_size<decltype(planes)>::value> barriers {};', 'std::vector<D3D12_RESOURCE_BARRIER> barriers(4);')
-    omit_close = convert.replace('        if (!check(list->Close(), "close conversion commands")) {\n          return result_e::unsupported;\n        }', '        list->Close();')
-    short_count = convert.replace('      list->ResourceBarrier(barrier_count, barriers.data());', '      list->ResourceBarrier(barrier_count - 1, barriers.data());', 1)
-    for name, changed, cases in [('early-copy', early, ['close-failed']), ('heap-barriers', heap, ['deny-after-reset']),
-                                 ('omit-close-validation', omit_close, ['close-failed']), ('omit-one-barrier', short_count, ['source-normal', 'blank-normal'])]:
+    variants = [("corrected", source_bodies, CASES, [])]
+    copy = "    if (source.srv) context11->CopyResource(bridge11.Get(), opened_source.Get());"
+    early = convert.replace(copy, "").replace(
+        "        if (!check(allocator->Reset()", copy + "\n        if (!check(allocator->Reset()", 1
+    )
+    heap = convert.replace(
+        "std::array<D3D12_RESOURCE_BARRIER, 1 + std::tuple_size<decltype(planes)>::value> barriers {};",
+        "std::vector<D3D12_RESOURCE_BARRIER> barriers(4);",
+    )
+    omit_close = convert.replace(
+        '        if (!check(list->Close(), "close conversion commands")) {\n          return result_e::unsupported;\n        }',
+        "        list->Close();",
+    )
+    short_count = convert.replace(
+        "      list->ResourceBarrier(barrier_count, barriers.data());",
+        "      list->ResourceBarrier(barrier_count - 1, barriers.data());",
+        1,
+    )
+    for name, changed, cases in [
+        ("early-copy", early, ["close-failed"]),
+        ("heap-barriers", heap, ["deny-after-reset"]),
+        ("omit-close-validation", omit_close, ["close-failed"]),
+        ("omit-one-barrier", short_count, ["source-normal", "blank-normal"]),
+    ]:
         assert changed != convert, name
         variants.append((name, [check, prepare, producer_finished, consumer_finished, finished, changed], cases, cases))
-    evidence = {'source': str(path.resolve()), 'source_sha256': hashlib.sha256(path.read_bytes()).hexdigest(),
-                'body_sha256': {name: hashlib.sha256(value.encode()).hexdigest() for name, value in zip(
-                    ['check', 'prepare_source', 'producer_finished', 'consumer_finished', 'finished', 'convert'], source_bodies)},
-                'scope': 'Exact actual check, prepare_source, producer_finished, consumer_finished, finished and convert bodies with controlled native CPU leaves. No Windows/COM/GPU execution.',
-                'compiler_or_test_executed': False, 'variants': []}
+    evidence = {
+        "source": str(path.resolve()),
+        "source_sha256": hashlib.sha256(path.read_bytes()).hexdigest(),
+        "body_sha256": {
+            name: hashlib.sha256(value.encode()).hexdigest()
+            for name, value in zip(
+                ["check", "prepare_source", "producer_finished", "consumer_finished", "finished", "convert"],
+                source_bodies,
+            )
+        },
+        "scope": "Exact actual check, prepare_source, producer_finished, consumer_finished, finished and convert bodies with controlled native CPU leaves. No Windows/COM/GPU execution.",
+        "compiler_or_test_executed": False,
+        "variants": [],
+    }
     if args.prepare_only and not args.evidence_dir:
-        parser.error('--prepare-only requires --evidence-dir so the generated inputs are reviewable')
+        parser.error("--prepare-only requires --evidence-dir so the generated inputs are reviewable")
     if args.evidence_dir:
         args.evidence_dir.mkdir(parents=True, exist_ok=True)
-    with tempfile.TemporaryDirectory(prefix='pyrowave-pre-copy-', dir='/tmp') as temporary:
+    with tempfile.TemporaryDirectory(prefix="pyrowave-pre-copy-", dir="/tmp") as temporary:
         temporary = Path(temporary)
         for name, extracted, cases, expected_red in variants:
             checking, preparing, producer_body, consumer_body, finished_body, converting = extracted
-            source_text = PREFIX + '\n'.join([checking, preparing, producer_body, consumer_body, finished_body,
-                                                converting]) + '\n};\n' + SUFFIX
-            source = (args.evidence_dir / (name + '.cpp') if args.prepare_only else temporary / (name + '.cpp'))
+            source_text = (
+                PREFIX
+                + "\n".join([checking, preparing, producer_body, consumer_body, finished_body, converting])
+                + "\n};\n"
+                + SUFFIX
+            )
+            source = args.evidence_dir / (name + ".cpp") if args.prepare_only else temporary / (name + ".cpp")
             source.write_text(source_text)
-            binary = Path('/tmp') / ('pyrowave-v6-pre-copy-' + name) if args.prepare_only else temporary / name
-            command = [args.compiler, '-std=c++23', '-O0', '-Wall', '-Wextra', '-Werror', '-pthread', str(source), '-o', str(binary)]
+            binary = Path("/tmp") / ("pyrowave-v6-pre-copy-" + name) if args.prepare_only else temporary / name
+            command = [
+                args.compiler,
+                "-std=c++23",
+                "-O0",
+                "-Wall",
+                "-Wextra",
+                "-Werror",
+                "-pthread",
+                str(source),
+                "-o",
+                str(binary),
+            ]
             if args.prepare_only:
-                evidence['variants'].append({
-                    'variant': name,
-                    'compile_command': command,
-                    'generated_source_sha256': hashlib.sha256(source.read_bytes()).hexdigest(),
-                    'cases': [{'case': case, 'expected_red': case in expected_red} for case in cases],
-                    'compile_and_run_pending_root_go': True,
-                })
+                evidence["variants"].append(
+                    {
+                        "variant": name,
+                        "compile_command": command,
+                        "generated_source_sha256": hashlib.sha256(source.read_bytes()).hexdigest(),
+                        "cases": [{"case": case, "expected_red": case in expected_red} for case in cases],
+                        "compile_and_run_pending_root_go": True,
+                    }
+                )
                 continue
             compiled = subprocess.run(command, capture_output=True, text=True)
             if args.evidence_dir:
                 shutil.copy2(source, args.evidence_dir / source.name)
-                (args.evidence_dir / (name + '-compile.log')).write_text(compiled.stdout + compiled.stderr)
+                (args.evidence_dir / (name + "-compile.log")).write_text(compiled.stdout + compiled.stderr)
             assert compiled.returncode == 0, compiled.stderr
-            record = {'variant': name, 'command': command, 'generated_source_sha256': hashlib.sha256(source.read_bytes()).hexdigest(), 'compile_exit': compiled.returncode, 'cases': []}
+            record = {
+                "variant": name,
+                "command": command,
+                "generated_source_sha256": hashlib.sha256(source.read_bytes()).hexdigest(),
+                "compile_exit": compiled.returncode,
+                "cases": [],
+            }
             for case in cases:
                 proc = subprocess.run([str(binary), case], capture_output=True, text=True, timeout=2)
                 red = case in expected_red
-                assert (proc.returncode != 0) if red else proc.returncode == 0, (name, case, proc.returncode, proc.stderr)
-                record['cases'].append({'case': case, 'exit': proc.returncode, 'expected_red': red, 'stderr': proc.stderr})
-            evidence['variants'].append(record)
+                assert (proc.returncode != 0) if red else proc.returncode == 0, (
+                    name,
+                    case,
+                    proc.returncode,
+                    proc.stderr,
+                )
+                record["cases"].append(
+                    {"case": case, "exit": proc.returncode, "expected_red": red, "stderr": proc.stderr}
+                )
+            evidence["variants"].append(record)
     if args.prepare_only:
-        evidence['mode'] = 'prepared; compile and execution pending root authorization'
-        evidence['pending_run_commands'] = [
-            f"/tmp/pyrowave-v6-pre-copy-{variant[0]} {case}"
-            for variant in variants for case in variant[2]
+        evidence["mode"] = "prepared; compile and execution pending root authorization"
+        evidence["pending_run_commands"] = [
+            f"/tmp/pyrowave-v6-pre-copy-{variant[0]} {case}" for variant in variants for case in variant[2]
         ]
     if args.evidence_dir:
-        (args.evidence_dir / 'results.json').write_text(json.dumps(evidence, indent=2) + '\n')
-    print(json.dumps({'corrected_cases': len(CASES), 'omission_variants': 4, 'omission_probes': 5,
-                      'compile_pending_root_go': args.prepare_only}))
+        (args.evidence_dir / "results.json").write_text(json.dumps(evidence, indent=2) + "\n")
+    print(
+        json.dumps(
+            {
+                "corrected_cases": len(CASES),
+                "omission_variants": 4,
+                "omission_probes": 5,
+                "compile_pending_root_go": args.prepare_only,
+            }
+        )
+    )
 
 
-if __name__ == '__main__':
+if __name__ == "__main__":
     main()

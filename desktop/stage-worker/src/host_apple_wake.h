@@ -20,10 +20,16 @@ namespace vibe::video {
         changed_.notify_one();
       }
     }
-    void drain_locked() noexcept { pending_ = false; }
+
+    void drain_locked() noexcept {
+      pending_ = false;
+    }
+
     bool wait_until(std::chrono::steady_clock::time_point deadline) {
       std::unique_lock guard(lock);
-      return changed_.wait_until(guard, deadline, [this] { return pending_; });
+      return changed_.wait_until(guard, deadline, [this] {
+        return pending_;
+      });
     }
   };
-}
+}  // namespace vibe::video

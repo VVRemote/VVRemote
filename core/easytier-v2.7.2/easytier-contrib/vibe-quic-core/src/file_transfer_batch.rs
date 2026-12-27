@@ -16,15 +16,15 @@ use crate::crypto_pair::{hex_decode_32, hex_encode};
 use crate::file_transfer::source::{SendFailure, Source};
 use crate::file_transfer::staging::StagedFile;
 use crate::file_transfer::{
-    ACTION_DOWNLOAD_CHUNK, ACTION_DOWNLOAD_EOF, ACTION_ERROR, ACTION_OK,
-    ACTION_UPLOAD_CHUNK, ACTION_UPLOAD_COMMIT, ActiveClientFileStream, ERR_CODE_SOURCE_DELETED,
-    ERR_CODE_SOURCE_MODIFIED, NOTICE_KIND_COMPLETED, NOTICE_KIND_FAILED,
-    NOTICE_KIND_PROGRESS, client_mkdir_remote, client_open_download_stream,
-    client_open_upload_stream, client_walk_dir_json, close_uncommitted_upload, recv_file_msg, send_file_msg,
+    ACTION_DOWNLOAD_CHUNK, ACTION_DOWNLOAD_EOF, ACTION_ERROR, ACTION_OK, ACTION_UPLOAD_CHUNK,
+    ACTION_UPLOAD_COMMIT, ActiveClientFileStream, ERR_CODE_SOURCE_DELETED,
+    ERR_CODE_SOURCE_MODIFIED, NOTICE_KIND_COMPLETED, NOTICE_KIND_FAILED, NOTICE_KIND_PROGRESS,
+    client_mkdir_remote, client_open_download_stream, client_open_upload_stream,
+    client_walk_dir_json, close_uncommitted_upload, recv_file_msg, send_file_msg,
 };
 use crate::file_transfer_fs::{
-    HostFileNotice, now_unix_ms,
-    os_default_downloads_dir, sanitize_relative_transfer_path, staging_paths, walk_tree_recursive,
+    HostFileNotice, now_unix_ms, os_default_downloads_dir, sanitize_relative_transfer_path,
+    staging_paths, walk_tree_recursive,
 };
 
 fn push_client_notice(q: &Mutex<VecDeque<HostFileNotice>>, notice: HostFileNotice) {
@@ -135,13 +135,16 @@ pub async fn upload_local_path_resumable(
                 return Err("unexpected download stream state".into());
             };
 
-            if let Err(failure) = source.send(
-                &mut tx,
-                &pacing,
-                ACTION_UPLOAD_CHUNK,
-                transfer_id,
-                accepted_offset,
-            ).await {
+            if let Err(failure) = source
+                .send(
+                    &mut tx,
+                    &pacing,
+                    ACTION_UPLOAD_CHUNK,
+                    transfer_id,
+                    accepted_offset,
+                )
+                .await
+            {
                 let code = match failure {
                     // A transport interruption keeps the partial file for resume.
                     SendFailure::Stream(message) => return Err(message),
@@ -207,7 +210,16 @@ pub async fn pull_host_offer_to_local_dir(
     let walk_raw = client_walk_dir_json(conn, &format!("offer:{offer_id}")).await?;
     let walk: serde_json::Value =
         serde_json::from_str(&walk_raw).map_err(|e| format!("invalid offer walk: {e}"))?;
-    save_manifest(conn, save_dir, notices, walk, offer_id, fallback_title, [0xA5u8; 32]).await
+    save_manifest(
+        conn,
+        save_dir,
+        notices,
+        walk,
+        offer_id,
+        fallback_title,
+        [0xA5u8; 32],
+    )
+    .await
 }
 
 fn download_dir(dir: PathBuf) -> PathBuf {
@@ -234,7 +246,11 @@ async fn select_download_target(
         };
         let (stem, ext) = name.split_at(split);
         for n in 0..=10000 {
-            let leaf = if n == 0 { name.clone() } else { format!("{stem} ({n}){ext}") };
+            let leaf = if n == 0 {
+                name.clone()
+            } else {
+                format!("{stem} ({n}){ext}")
+            };
             match fs::symlink_metadata(base.join(&leaf)) {
                 Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok((base, leaf)),
                 Err(e) => return Err(e.to_string()),
@@ -250,14 +266,24 @@ async fn select_download_target(
 /// Fetch a selected item via the authenticated file channel. The local target
 /// is always rooted in the controller's receive directory.
 pub async fn download_remote_item(
-    conn: &Connection, peer: [u8;32], remote: &str, directory: bool, save_dir: &Path,
+    conn: &Connection,
+    peer: [u8; 32],
+    remote: &str,
+    directory: bool,
+    save_dir: &Path,
     notices: Arc<Mutex<VecDeque<HostFileNotice>>>,
-) -> Result<PathBuf,String> {
-    let name = remote.trim_end_matches(['/', '\\']).rsplit(['/', '\\']).next().unwrap_or("");
+) -> Result<PathBuf, String> {
+    let name = remote
+        .trim_end_matches(['/', '\\'])
+        .rsplit(['/', '\\'])
+        .next()
+        .unwrap_or("");
     let valid = sanitize_relative_transfer_path(name).ok_or("无效的远端文件名")?;
-    if remote.starts_with("offer:") || valid.components().count() != 1 { return Err("无效的文件选择".into()); }
+    if remote.starts_with("offer:") || valid.components().count() != 1 {
+        return Err("无效的文件选择".into());
+    }
     let mut walk = if directory {
-        let json = client_walk_dir_json(conn,remote).await?;
+        let json = client_walk_dir_json(conn, remote).await?;
         serde_json::from_str::<serde_json::Value>(&json).map_err(|e| e.to_string())?
     } else {
         json!({"ok":true,"is_folder":false,"root_name":name,
@@ -266,26 +292,44 @@ pub async fn download_remote_item(
     if walk["ok"] != true || walk["root_name"] != name || !walk["files"].is_array() {
         return Err("远端目录已变更，请刷新后重试".into());
     }
-    let (base, root) = select_download_target(save_dir.to_owned(), name.to_owned(), directory).await?;
-    let remap = |value: &mut serde_json::Value| -> Result<(),String> {
+    let (base, root) =
+        select_download_target(save_dir.to_owned(), name.to_owned(), directory).await?;
+    let remap = |value: &mut serde_json::Value| -> Result<(), String> {
         let raw = value.as_str().ok_or("缺少相对路径")?;
         let checked = sanitize_relative_transfer_path(raw).ok_or("无效的目录项")?;
-        let tail = checked.strip_prefix(&valid).map_err(|_|"目录项超出所选目录")?;
-        if !directory && !tail.as_os_str().is_empty() { return Err("无效的文件路径".into()); }
-        let mapped = if tail.as_os_str().is_empty() { PathBuf::from(&root) } else { Path::new(&root).join(tail) };
+        let tail = checked
+            .strip_prefix(&valid)
+            .map_err(|_| "目录项超出所选目录")?;
+        if !directory && !tail.as_os_str().is_empty() {
+            return Err("无效的文件路径".into());
+        }
+        let mapped = if tail.as_os_str().is_empty() {
+            PathBuf::from(&root)
+        } else {
+            Path::new(&root).join(tail)
+        };
         *value = json!(mapped.to_string_lossy());
         Ok(())
     };
-    for dir in walk["dirs"].as_array_mut().ok_or("缺少目录清单")? { remap(dir)?; }
-    for file in walk["files"].as_array_mut().ok_or("缺少文件清单")? { remap(&mut file["rel"])?; }
-    walk["root_name"]=json!(root);
+    for dir in walk["dirs"].as_array_mut().ok_or("缺少目录清单")? {
+        remap(dir)?;
+    }
+    for file in walk["files"].as_array_mut().ok_or("缺少文件清单")? {
+        remap(&mut file["rel"])?;
+    }
+    walk["root_name"] = json!(root);
     save_manifest(conn, &base, notices, walk, 0, root, peer).await
 }
 
 async fn save_manifest(
-    conn:&Connection, save_dir:&Path, notices:Arc<Mutex<VecDeque<HostFileNotice>>>,
-    walk:serde_json::Value, offer_id:u64, fallback_title:String, peer_tag:[u8;32],
-) -> Result<PathBuf,String> {
+    conn: &Connection,
+    save_dir: &Path,
+    notices: Arc<Mutex<VecDeque<HostFileNotice>>>,
+    walk: serde_json::Value,
+    offer_id: u64,
+    fallback_title: String,
+    peer_tag: [u8; 32],
+) -> Result<PathBuf, String> {
     let title = walk["root_name"]
         .as_str()
         .filter(|s| !s.is_empty())

@@ -18,15 +18,21 @@ namespace platf::linux_private_display {
 
     explicit restore_dispatcher_t(std::function<void()> report_failure = {}):
         report_failure_(std::move(report_failure)) {}
-    ~restore_dispatcher_t() { stop(); }
 
-    bool submit(std::uint64_t generation, task_t task,
-                std::chrono::milliseconds delay = {}) {
+    ~restore_dispatcher_t() {
+      stop();
+    }
+
+    bool submit(std::uint64_t generation, task_t task, std::chrono::milliseconds delay = {}) {
       std::lock_guard lock {mutex_};
-      if (stopping_ || generation <= last_generation_) return false;
+      if (stopping_ || generation <= last_generation_) {
+        return false;
+      }
       if (!worker_.joinable()) {
         try {
-          worker_ = std::jthread([this](std::stop_token stop) { run(stop); });
+          worker_ = std::jthread([this](std::stop_token stop) {
+            run(stop);
+          });
         } catch (...) {
           return false;
         }
@@ -40,13 +46,17 @@ namespace platf::linux_private_display {
     void cancel(std::uint64_t generation) {
       std::lock_guard lock {mutex_};
       last_generation_ = std::max(last_generation_, generation);
-      if (pending_ && pending_->generation <= generation) pending_.reset();
+      if (pending_ && pending_->generation <= generation) {
+        pending_.reset();
+      }
       cv_.notify_all();
     }
 
     void drain() {
       std::unique_lock lock {mutex_};
-      cv_.wait(lock, [&] { return !pending_ && !executing_; });
+      cv_.wait(lock, [&] {
+        return !pending_ && !executing_;
+      });
     }
 
     // Called by the owning host shutdown thread, after closing mutation admission.
@@ -56,10 +66,14 @@ namespace platf::linux_private_display {
         std::lock_guard lock {mutex_};
         stopping_ = true;
         pending_.reset();
-        if (worker_.joinable()) worker_.request_stop();
+        if (worker_.joinable()) {
+          worker_.request_stop();
+        }
       }
       cv_.notify_all();
-      if (worker_.joinable()) worker_.join();
+      if (worker_.joinable()) {
+        worker_.join();
+      }
     }
 
   private:
@@ -72,13 +86,19 @@ namespace platf::linux_private_display {
     void run(std::stop_token stop) {
       std::unique_lock lock {mutex_};
       while (!stop.stop_requested()) {
-        cv_.wait(lock, [&] { return stop.stop_requested() || pending_.has_value(); });
-        if (stop.stop_requested()) break;
+        cv_.wait(lock, [&] {
+          return stop.stop_requested() || pending_.has_value();
+        });
+        if (stop.stop_requested()) {
+          break;
+        }
         const auto generation = pending_->generation;
         const auto due = pending_->due;
         if (cv_.wait_until(lock, due, [&] {
               return stop.stop_requested() || !pending_ || pending_->generation != generation;
-            })) continue;
+            })) {
+          continue;
+        }
         auto task = std::move(pending_->task);
         pending_.reset();
         executing_ = true;
@@ -87,7 +107,9 @@ namespace platf::linux_private_display {
           task(stop);
         } catch (...) {
           try {
-            if (report_failure_) report_failure_();
+            if (report_failure_) {
+              report_failure_();
+            }
           } catch (...) {}
         }
         lock.lock();

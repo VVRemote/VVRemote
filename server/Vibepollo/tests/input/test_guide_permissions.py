@@ -7,6 +7,7 @@ packet classes, OS backend, mail and worker scheduler are fakes. Keyboard packet
 use the harness's deterministic struct layout. Keyboard packets do not batch;
 the batch boundary returns the production terminate result. No live I/O runs.
 """
+
 import argparse
 from pathlib import Path
 import re
@@ -16,7 +17,7 @@ import tempfile
 from test_delayed_mouse_release import read_input_sources, ROOT, function
 from test_guide_session_config import input_harness
 
-DISPATCH = r'''
+DISPATCH = r"""
 struct input_header { int magic; };
 using PNV_INPUT_HEADER = input_header *;
 template<int N> struct unused_packet {};
@@ -39,8 +40,8 @@ namespace input {
   using ::update_guide_button_permissions;
   void print(void *) {}
 }
-'''
-SESSION = r'''
+"""
+SESSION = r"""
 namespace stream {
   struct session_t {
     std::shared_ptr<input::input_t> input;
@@ -51,8 +52,8 @@ namespace stream {
   };
   namespace session { void graceful_stop(session_t &session) { session.stopped = true; } }
 }
-'''
-TESTS = r'''
+"""
+TESTS = r"""
 crypto::PERM rights(crypto::PERM input) {
   return static_cast<crypto::PERM>(static_cast<uint32_t>(input) | static_cast<uint32_t>(crypto::PERM::view));
 }
@@ -129,45 +130,79 @@ int main(int argc, char **argv) {
     assert(!guide(input) && platf::keyboard_events.size() == 2 && !input->guide_key_pressed);
   } else return 2;
 }
-'''
+"""
 
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument('--input-source', type=Path, default=ROOT / 'src/input.cpp')
-    parser.add_argument('--stream-source', type=Path, default=ROOT / 'src/stream.cpp')
-    parser.add_argument('--save-cpp', type=Path)
+    parser.add_argument("--input-source", type=Path, default=ROOT / "src/input.cpp")
+    parser.add_argument("--stream-source", type=Path, default=ROOT / "src/stream.cpp")
+    parser.add_argument("--save-cpp", type=Path)
     args = parser.parse_args()
     source = read_input_sources(args.input_source)
-    code = input_harness(source).replace('void passthrough_next_message(std::shared_ptr<input_t>) {}',
-                                         'void passthrough_next_message(std::shared_ptr<input_t>);')
-    code = code.replace('if (data.size() != sizeof(uint32_t)) return std::nullopt;',
-                        'if (data.size() < sizeof(uint32_t)) return std::nullopt;')
-    if 'void update_guide_button_permissions(' not in source:
-        code += '\nvoid update_guide_button_permissions(const std::shared_ptr<input_t> &, const crypto::PERM &) {}\n'
-    batch_enum = source[source.index('  enum class batch_result_e {'):source.index('  };', source.index('  enum class batch_result_e {')) + len('  };')]
-    dispatch = function(source, 'void passthrough_next_message(std::shared_ptr<input_t> input)')
-    enqueue = function(source, 'void passthrough(std::shared_ptr<input_t> &input, std::vector<std::uint8_t> &&input_data, const crypto::PERM &permission)')
-    update = function(args.stream_source.read_text(), 'bool update_device_info(session_t &session, const std::string &name, const crypto::PERM &newPerm)')
-    code += DISPATCH + batch_enum + '\nbatch_result_e batch(PNV_INPUT_HEADER, PNV_INPUT_HEADER) { return batch_result_e::terminate_batch; }\n'
-    code += dispatch + enqueue + SESSION + '\nnamespace stream::session {\n' + update + '\n}\n' + TESTS
+    code = input_harness(source).replace(
+        "void passthrough_next_message(std::shared_ptr<input_t>) {}",
+        "void passthrough_next_message(std::shared_ptr<input_t>);",
+    )
+    code = code.replace(
+        "if (data.size() != sizeof(uint32_t)) return std::nullopt;",
+        "if (data.size() < sizeof(uint32_t)) return std::nullopt;",
+    )
+    if "void update_guide_button_permissions(" not in source:
+        code += "\nvoid update_guide_button_permissions(const std::shared_ptr<input_t> &, const crypto::PERM &) {}\n"
+    batch_enum = source[
+        source.index("  enum class batch_result_e {") : source.index(
+            "  };", source.index("  enum class batch_result_e {")
+        )
+        + len("  };")
+    ]
+    dispatch = function(source, "void passthrough_next_message(std::shared_ptr<input_t> input)")
+    enqueue = function(
+        source,
+        "void passthrough(std::shared_ptr<input_t> &input, std::vector<std::uint8_t> &&input_data, const crypto::PERM &permission)",
+    )
+    update = function(
+        args.stream_source.read_text(),
+        "bool update_device_info(session_t &session, const std::string &name, const crypto::PERM &newPerm)",
+    )
+    code += (
+        DISPATCH
+        + batch_enum
+        + "\nbatch_result_e batch(PNV_INPUT_HEADER, PNV_INPUT_HEADER) { return batch_result_e::terminate_batch; }\n"
+    )
+    code += dispatch + enqueue + SESSION + "\nnamespace stream::session {\n" + update + "\n}\n" + TESTS
     if args.save_cpp:
         args.save_cpp.write_text(code)
     cases = re.findall(r'test == "([^"]+)"', TESTS)
     failed = []
-    with tempfile.TemporaryDirectory(prefix='guide-permissions-') as temp:
-        cpp, binary = Path(temp) / 'test.cpp', Path(temp) / 'test'
+    with tempfile.TemporaryDirectory(prefix="guide-permissions-") as temp:
+        cpp, binary = Path(temp) / "test.cpp", Path(temp) / "test"
         cpp.write_text(code)
-        subprocess.run(['c++', '-I', str(ROOT), '-std=c++20', '-Wall', '-Wextra', '-Wno-sign-compare', '-Wno-missing-field-initializers', str(cpp), '-o', str(binary)], check=True)
+        subprocess.run(
+            [
+                "c++",
+                "-I",
+                str(ROOT),
+                "-std=c++20",
+                "-Wall",
+                "-Wextra",
+                "-Wno-sign-compare",
+                "-Wno-missing-field-initializers",
+                str(cpp),
+                "-o",
+                str(binary),
+            ],
+            check=True,
+        )
         for case in cases:
             result = subprocess.run([str(binary), case], capture_output=True, text=True)
-            print(f'{"PASS" if result.returncode == 0 else "FAIL"}: {case}', flush=True)
+            print(f"{'PASS' if result.returncode == 0 else 'FAIL'}: {case}", flush=True)
             if result.returncode:
                 failed.append(case)
                 print(result.stderr)
-    print(f'{len(cases) - len(failed)}/{len(cases)} passed')
+    print(f"{len(cases) - len(failed)}/{len(cases)} passed")
     return bool(failed)
 
 
-if __name__ == '__main__':
+if __name__ == "__main__":
     raise SystemExit(main())

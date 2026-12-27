@@ -4,6 +4,7 @@
  */
 // this include
 #include "nvenc_base.h"
+
 #include "nvenc_api.h"
 
 // standard includes
@@ -549,43 +550,43 @@ namespace nvenc {
       vui_config.bitstreamRestrictionFlag = 1;
     };
 
-      const auto set_hevc_10bit_format = [&](auto &format_config) {
+    const auto set_hevc_10bit_format = [&](auto &format_config) {
 #if NVENCAPI_MAJOR_VERSION > 12 || (NVENCAPI_MAJOR_VERSION == 12 && NVENCAPI_MINOR_VERSION >= 2)
-        if (api::supports_separate_bit_depth_fields(selected_api_version)) {
-          format_config.inputBitDepth = NV_ENC_BIT_DEPTH_10;
-          format_config.outputBitDepth = NV_ENC_BIT_DEPTH_10;
-        } else {
-          // SDK 12.2 removed the old HEVC bit-depth field names, but the v11/v12.1
-          // layout still occupies these reserved bits.
-          format_config.reserved3 = 2;
-        }
+      if (api::supports_separate_bit_depth_fields(selected_api_version)) {
+        format_config.inputBitDepth = NV_ENC_BIT_DEPTH_10;
+        format_config.outputBitDepth = NV_ENC_BIT_DEPTH_10;
+      } else {
+        // SDK 12.2 removed the old HEVC bit-depth field names, but the v11/v12.1
+        // layout still occupies these reserved bits.
+        format_config.reserved3 = 2;
+      }
 #else
-        format_config.pixelBitDepthMinus8 = 2;
+      format_config.pixelBitDepthMinus8 = 2;
 #endif
-      };
+    };
 
-      const auto set_av1_10bit_format = [&](auto &format_config) {
+    const auto set_av1_10bit_format = [&](auto &format_config) {
 #if NVENCAPI_MAJOR_VERSION > 12 || (NVENCAPI_MAJOR_VERSION == 12 && NVENCAPI_MINOR_VERSION >= 2)
-        if (api::supports_separate_bit_depth_fields(selected_api_version)) {
-          format_config.inputBitDepth = NV_ENC_BIT_DEPTH_10;
-          format_config.outputBitDepth = NV_ENC_BIT_DEPTH_10;
-        } else {
-          // SDK 12.2 moved AV1 bit depth out of the packed bitfield, but API
-          // 12.1 drivers still read the original input/output bit-depth bits.
-#if NVENCAPI_MAJOR_VERSION > 12
-          format_config.enableTemporalSVC = 1;
-          format_config.reserved4 = 1;
+      if (api::supports_separate_bit_depth_fields(selected_api_version)) {
+        format_config.inputBitDepth = NV_ENC_BIT_DEPTH_10;
+        format_config.outputBitDepth = NV_ENC_BIT_DEPTH_10;
+      } else {
+        // SDK 12.2 moved AV1 bit depth out of the packed bitfield, but API
+        // 12.1 drivers still read the original input/output bit-depth bits.
+  #if NVENCAPI_MAJOR_VERSION > 12
+        format_config.enableTemporalSVC = 1;
+        format_config.reserved4 = 1;
+  #else
+        format_config.reserved4 = 18;
+  #endif
+      }
 #else
-          format_config.reserved4 = 18;
+      format_config.inputPixelBitDepthMinus8 = 2;
+      format_config.pixelBitDepthMinus8 = 2;
 #endif
-        }
-#else
-        format_config.inputPixelBitDepthMinus8 = 2;
-        format_config.pixelBitDepthMinus8 = 2;
-#endif
-      };
+    };
 
-      switch (client_config.videoFormat) {
+    switch (client_config.videoFormat) {
       case 0:
         {
           // H.264

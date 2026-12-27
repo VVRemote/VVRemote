@@ -8,6 +8,7 @@ Usage: python3 tests/unit/test_display_helper_recovery.py [repo]
 Source overrides allow each production side of the recovery behavior to be
 checked independently against a before/after file. Windows APIs are not used.
 """
+
 import pathlib
 import re
 import subprocess
@@ -21,13 +22,15 @@ retained_source = None
 if "--compiler" in args:
     compiler_index = args.index("--compiler")
     compiler = args[compiler_index + 1]
-    del args[compiler_index:compiler_index + 2]
+    del args[compiler_index : compiler_index + 2]
 if "--retain-source" in args:
     retain_index = args.index("--retain-source")
     retained_source = pathlib.Path(args[retain_index + 1])
-    del args[retain_index:retain_index + 2]
+    del args[retain_index : retain_index + 2]
 root = pathlib.Path(args[0]).resolve() if args else pathlib.Path(__file__).resolve().parents[2]
-integration_path = pathlib.Path(args[1]) if len(args) > 1 else root / "src/platform/windows/display_helper_integration.cpp"
+integration_path = (
+    pathlib.Path(args[1]) if len(args) > 1 else root / "src/platform/windows/display_helper_integration.cpp"
+)
 legacy_path = pathlib.Path(args[2]) if len(args) > 2 else root / "tools/display_settings_helper.cpp"
 ipc_path = pathlib.Path(args[3]) if len(args) > 3 else root / "src/platform/windows/ipc/display_settings_client.cpp"
 
@@ -49,8 +52,13 @@ def function(source, signature):
 
 
 integration_source = integration_path.read_text()
-integration = function(integration_source, "bool revert(const bool prefer_golden_if_current_missing, const bool override_managed_ownership")
-legacy = function(legacy_path.read_text(), "void attempt_revert_after_disconnect(ServiceState &state, std::atomic<bool> &running, uint64_t connection_epoch)")
+integration = function(
+    integration_source, "bool revert(const bool prefer_golden_if_current_missing, const bool override_managed_ownership"
+)
+legacy = function(
+    legacy_path.read_text(),
+    "void attempt_revert_after_disconnect(ServiceState &state, std::atomic<bool> &running, uint64_t connection_epoch)",
+)
 legacy_source = legacy_path.read_text()
 heartbeat_ping = function(legacy_source, "void record_heartbeat_ping()")
 settlement_signatures = (
@@ -62,31 +70,56 @@ settlement_signatures = (
 has_settlement = all(signature in legacy_source for signature in settlement_signatures)
 # APPLY and MISC retain weak caller guards because their full paths depend on the
 # display controller and asynchronous pipe. REVERT is exercised as an actual handler below.
-handle_apply = function(legacy_source, "bool handle_apply(ServiceState &state, std::span<const uint8_t> payload, std::string &error_msg)")
+handle_apply = function(
+    legacy_source, "bool handle_apply(ServiceState &state, std::span<const uint8_t> payload, std::string &error_msg)"
+)
 assert "state.stop_restore_polling();" in handle_apply, "APPLY caller must stop restore polling"
-handle_revert = function(legacy_source, "void handle_revert(ServiceState &state, std::atomic<bool> &running, std::span<const uint8_t> payload)")
+handle_revert = function(
+    legacy_source,
+    "void handle_revert(ServiceState &state, std::atomic<bool> &running, std::span<const uint8_t> payload)",
+)
 if has_settlement:
     handle_misc = function(legacy_source, "void handle_misc(")
-    assert "state.handle_stream_owner_ping(payload, worker_epoch);" in handle_misc, "MISC owner-PING caller must pass its worker epoch"
-settlement_methods = "\n".join(function(legacy_source, signature) for signature in settlement_signatures) if has_settlement else ""
-settlement_wait = function(legacy_source, "int disconnect_settlement_wait_ms() const") if "int disconnect_settlement_wait_ms() const" in legacy_source else ""
+    assert "state.handle_stream_owner_ping(payload, worker_epoch);" in handle_misc, (
+        "MISC owner-PING caller must pass its worker epoch"
+    )
+settlement_methods = (
+    "\n".join(function(legacy_source, signature) for signature in settlement_signatures) if has_settlement else ""
+)
+settlement_wait = (
+    function(legacy_source, "int disconnect_settlement_wait_ms() const")
+    if "int disconnect_settlement_wait_ms() const" in legacy_source
+    else ""
+)
 preserve_signature = "bool preserve_pending_disconnect_settlement(uint64_t connection_epoch)"
 has_preserve = preserve_signature in legacy_source
 preserve_settlement = function(legacy_source, preserve_signature) if has_preserve else ""
-clear_settlement = function(legacy_source, "void clear_disconnect_settlement()") if "void clear_disconnect_settlement()" in legacy_source else ""
+clear_settlement = (
+    function(legacy_source, "void clear_disconnect_settlement()")
+    if "void clear_disconnect_settlement()" in legacy_source
+    else ""
+)
 stop_restore_polling = function(legacy_source, "void stop_restore_polling()")
 ping_send = function(ipc_path.read_text(), "bool send_ping(std::optional<bool> stream_owner_active)")
 config_source = (root / "src/config.cpp").read_text()
 # The caller sits inside native apply_config_now; retain its wiring guard while the
 # disabled-recovery behavior is checked through the production integration function.
-assert "display_helper_integration::revert(true, false, state.allow_disabled_recovery());" in config_source, \
+assert "display_helper_integration::revert(true, false, state.allow_disabled_recovery());" in config_source, (
     "configuration disable transition must be the explicit disabled-recovery caller"
-has_disabled_recovery_parameter = "allow_disabled_recovery" in integration[:integration.index("{")]
-has_recovery_ticket_parameter = "RecoveryTicket" in integration[:integration.index("{")]
-has_ownership_policy_parameter = "RevertOwnershipPolicy" in integration[:integration.index("{")]
-has_final_restore_policy_parameter = "FinalRestoreDisplayPolicy" in integration[:integration.index("{")]
-integration_wrapper = "" if has_disabled_recovery_parameter else "\n  bool revert(bool prefer, bool override_owner, bool) { return revert(prefer, override_owner); }\n"
-ticket_declaration = "" if not has_recovery_ticket_parameter else r'''
+)
+has_disabled_recovery_parameter = "allow_disabled_recovery" in integration[: integration.index("{")]
+has_recovery_ticket_parameter = "RecoveryTicket" in integration[: integration.index("{")]
+has_ownership_policy_parameter = "RevertOwnershipPolicy" in integration[: integration.index("{")]
+has_final_restore_policy_parameter = "FinalRestoreDisplayPolicy" in integration[: integration.index("{")]
+integration_wrapper = (
+    ""
+    if has_disabled_recovery_parameter
+    else "\n  bool revert(bool prefer, bool override_owner, bool) { return revert(prefer, override_owner); }\n"
+)
+ticket_declaration = (
+    ""
+    if not has_recovery_ticket_parameter
+    else r"""
   struct RecoveryTicket {
     std::uint64_t id = 0;
     std::uint64_t connection_generation = 0;
@@ -110,12 +143,20 @@ ticket_declaration = "" if not has_recovery_ticket_parameter else r'''
     static FakeOrphanRecoveryMonitor monitor;
     return monitor;
   }
-'''
+"""
+)
 
-ticket_declaration = ticket_declaration.replace("OWNERSHIP_DEFAULT", ", RevertOwnershipPolicy = RevertOwnershipPolicy::AllOwnersMustRelease" if has_ownership_policy_parameter else "")
-ticket_declaration = ticket_declaration.replace("FINAL_RESTORE_DEFAULT", ", FinalRestoreDisplayPolicy = FinalRestoreDisplayPolicy::Retain" if has_final_restore_policy_parameter else "")
+ticket_declaration = ticket_declaration.replace(
+    "OWNERSHIP_DEFAULT",
+    ", RevertOwnershipPolicy = RevertOwnershipPolicy::AllOwnersMustRelease" if has_ownership_policy_parameter else "",
+)
+ticket_declaration = ticket_declaration.replace(
+    "FINAL_RESTORE_DEFAULT",
+    ", FinalRestoreDisplayPolicy = FinalRestoreDisplayPolicy::Retain" if has_final_restore_policy_parameter else "",
+)
 
-program = r'''
+program = (
+    r"""
 #include <atomic>
 #include <array>
 #include <cassert>
@@ -230,8 +271,13 @@ namespace {
   void clear_active_session() { ++integration_fake::active_clears; }
 }
 namespace display_helper_integration {
-''' + ticket_declaration + integration + r'''
-''' + integration_wrapper + r'''
+"""
+    + ticket_declaration
+    + integration
+    + r"""
+"""
+    + integration_wrapper
+    + r"""
 }
 
 #if HAS_OWNERSHIP_POLICY
@@ -419,18 +465,32 @@ struct ServiceState {
   void ensure_restore_polling(RestoreWindow) {
     if (!disconnect_settlement_pending.load()) ++polling_starts;
   }
-''' + heartbeat_ping + r'''
-''' + clear_settlement + r'''
-''' + stop_restore_polling + r'''
-''' + settlement_methods + r'''
-''' + settlement_wait + r'''
-''' + preserve_settlement + r'''
+"""
+    + heartbeat_ping
+    + r"""
+"""
+    + clear_settlement
+    + r"""
+"""
+    + stop_restore_polling
+    + r"""
+"""
+    + settlement_methods
+    + r"""
+"""
+    + settlement_wait
+    + r"""
+"""
+    + preserve_settlement
+    + r"""
 };
 constexpr std::chrono::milliseconds kApplyDisconnectGrace {5000};
 namespace {
   std::atomic<bool> running {true};
 }
-''' + legacy + r'''
+"""
+    + legacy
+    + r"""
 
 struct RevertOptions {
   bool prefer_golden_if_current_missing = true;
@@ -439,7 +499,9 @@ struct RevertOptions {
 };
 static RevertOptions fake_revert_options;
 RevertOptions parse_revert_payload(std::span<const uint8_t>) { return fake_revert_options; }
-''' + handle_revert + r'''
+"""
+    + handle_revert
+    + r"""
 
 static long long now_ms() {
   return std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now().time_since_epoch()).count();
@@ -626,7 +688,9 @@ namespace platf::display_helper_client {
   using ping_wire_fake::Session;
   using ping_wire_fake::connected_session;
   using ping_wire_fake::send_serialized;
-''' + ping_send + r'''
+"""
+    + ping_send
+    + r"""
 }
 
 static void test_ping_wire_format_keeps_plain_probes_unowned() {
@@ -676,7 +740,8 @@ int main() {
   test_ping_wire_format_keeps_plain_probes_unowned();
   std::cout << "display-helper recovery cases passed\n";
 }
-'''
+"""
+)
 
 with tempfile.TemporaryDirectory(prefix="display-helper-recovery-") as temporary:
     directory = pathlib.Path(temporary)
@@ -686,5 +751,26 @@ with tempfile.TemporaryDirectory(prefix="display-helper-recovery-") as temporary
         retained_source.parent.mkdir(parents=True, exist_ok=True)
         retained_source.write_text(program)
     binary = directory / "test"
-    subprocess.run([compiler, "-std=c++20", "-Wall", "-Wextra", "-Werror", "-Wno-unused-parameter", f"-DHAS_SETTLEMENT={int(has_settlement)}", f"-DHAS_OWNERSHIP_POLICY={int(has_ownership_policy_parameter)}", f"-DHAS_FINAL_RESTORE_POLICY={int(has_final_restore_policy_parameter)}", f"-DHAS_DISABLED_RECOVERY={int(has_disabled_recovery_parameter)}", f"-DHAS_RECOVERY_TICKET={int(has_recovery_ticket_parameter)}", f"-DHAS_PRESERVE={int(has_preserve)}", "-I", str(root), str(source), "-o", str(binary)], check=True)
+    subprocess.run(
+        [
+            compiler,
+            "-std=c++20",
+            "-Wall",
+            "-Wextra",
+            "-Werror",
+            "-Wno-unused-parameter",
+            f"-DHAS_SETTLEMENT={int(has_settlement)}",
+            f"-DHAS_OWNERSHIP_POLICY={int(has_ownership_policy_parameter)}",
+            f"-DHAS_FINAL_RESTORE_POLICY={int(has_final_restore_policy_parameter)}",
+            f"-DHAS_DISABLED_RECOVERY={int(has_disabled_recovery_parameter)}",
+            f"-DHAS_RECOVERY_TICKET={int(has_recovery_ticket_parameter)}",
+            f"-DHAS_PRESERVE={int(has_preserve)}",
+            "-I",
+            str(root),
+            str(source),
+            "-o",
+            str(binary),
+        ],
+        check=True,
+    )
     subprocess.run([str(binary)], check=True)

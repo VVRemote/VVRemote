@@ -5,19 +5,40 @@ Deterministic HTTP/auth/file/cache leaves; actual source ordered effective UUID
 policy and target literal identity helpers. Not a real HTTP/TLS host, full
 process parser, provider discovery or native device test.
 """
+
 from pathlib import Path
-import argparse,subprocess,tempfile,sys
-sys.dont_write_bytecode=True
+import argparse
+import subprocess
+import tempfile
+import sys
+
+sys.dont_write_bytecode = True
+
 
 def fixture(root):
- sys.path.insert(0,str(root/'tests/input'))
- for name in ['test_monitor_profile_publication','test_monitor_profile_provider_identity','test_monitor_profile_json_identity','test_monitor_profile_catalog_identity','test_delayed_mouse_release']:sys.modules.pop(name,None)
- import test_monitor_profile_publication as publication
- code=publication.fixture(root).replace('int main(int argc,char**argv){','int old_publication_main(int argc,char**argv){',1)
- code=code.replace('bool authenticate(int,req_https_t){return true;}','bool fixture_authenticated=true; bool authenticate(int,req_https_t){return fixture_authenticated;}')
- sys.path.pop(0)
- return code+TESTS
-TESTS=r'''
+    sys.path.insert(0, str(root / "tests/input"))
+    for name in [
+        "test_monitor_profile_publication",
+        "test_monitor_profile_provider_identity",
+        "test_monitor_profile_json_identity",
+        "test_monitor_profile_catalog_identity",
+        "test_delayed_mouse_release",
+    ]:
+        sys.modules.pop(name, None)
+    import test_monitor_profile_publication as publication
+
+    code = publication.fixture(root).replace(
+        "int main(int argc,char**argv){", "int old_publication_main(int argc,char**argv){", 1
+    )
+    code = code.replace(
+        "bool authenticate(int,req_https_t){return true;}",
+        "bool fixture_authenticated=true; bool authenticate(int,req_https_t){return fixture_authenticated;}",
+    )
+    sys.path.pop(0)
+    return code + TESTS
+
+
+TESTS = r"""
 auto maintenance_request(const std::string& uuid,const json& flag=true){
  auto req=deletion_request(uuid);req->content<<json{{"provider-maintenance",flag}}.dump();return req;
 }
@@ -104,10 +125,41 @@ int main(int argc,char**argv){std::string which=argc>1?argv[1]:"all";
  if(which=="all"||which=="controls")maintenance_controls();
  if(which=="all"||which=="raw")maintenance_raw_order();
 }
-'''
-if __name__=='__main__':
- p=argparse.ArgumentParser();p.add_argument('--root',type=Path,default=Path(__file__).resolve().parents[2]);p.add_argument('--out',type=Path);p.add_argument('--json-include',type=Path);p.add_argument('--save-exe',type=Path);a=p.parse_args();root=a.root.resolve();code=fixture(root)
- if a.out:a.out.write_text(code)
- else:
-  with tempfile.TemporaryDirectory() as tmp:
-   cpp=Path(tmp)/'maintenance.cpp';cpp.write_text(code);exe=a.save_exe or Path(tmp)/'maintenance';subprocess.run(['g++','-std=c++23','-O0','-pthread','-I'+str(root),'-I'+str(root/'src'),*(['-I'+str(a.json_include)] if a.json_include else []),str(root/'src/app_catalog_policy.cpp'),str(root/'src/remote_session.cpp'),str(root/'src/steam_sync_policy.cpp'),str(root/'src/lutris_sync_policy.cpp'),str(cpp),'-lboost_process','-o',str(exe)],check=True);subprocess.run([str(exe)],check=True)
+"""
+if __name__ == "__main__":
+    p = argparse.ArgumentParser()
+    p.add_argument("--root", type=Path, default=Path(__file__).resolve().parents[2])
+    p.add_argument("--out", type=Path)
+    p.add_argument("--json-include", type=Path)
+    p.add_argument("--save-exe", type=Path)
+    a = p.parse_args()
+    root = a.root.resolve()
+    code = fixture(root)
+    if a.out:
+        a.out.write_text(code)
+    else:
+        with tempfile.TemporaryDirectory() as tmp:
+            cpp = Path(tmp) / "maintenance.cpp"
+            cpp.write_text(code)
+            exe = a.save_exe or Path(tmp) / "maintenance"
+            subprocess.run(
+                [
+                    "g++",
+                    "-std=c++23",
+                    "-O0",
+                    "-pthread",
+                    "-I" + str(root),
+                    "-I" + str(root / "src"),
+                    *(["-I" + str(a.json_include)] if a.json_include else []),
+                    str(root / "src/app_catalog_policy.cpp"),
+                    str(root / "src/remote_session.cpp"),
+                    str(root / "src/steam_sync_policy.cpp"),
+                    str(root / "src/lutris_sync_policy.cpp"),
+                    str(cpp),
+                    "-lboost_process",
+                    "-o",
+                    str(exe),
+                ],
+                check=True,
+            )
+            subprocess.run([str(exe)], check=True)

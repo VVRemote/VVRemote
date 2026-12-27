@@ -1,16 +1,17 @@
 #include "http_auth.h"
+
 #include "http_auth_request_policy.h"
 
 #ifndef SUNSHINE_HTTP_AUTH_POLICY_ONLY
-#include "config.h"
-#include "confighttp.h"
-#include "crypto.h"
-#include "httpcommon.h"
-#include "logging.h"
-#include "network.h"
-#include "nvhttp.h"
-#include "state_storage.h"
-#include "utility.h"
+  #include "config.h"
+  #include "confighttp.h"
+  #include "crypto.h"
+  #include "httpcommon.h"
+  #include "logging.h"
+  #include "network.h"
+  #include "nvhttp.h"
+  #include "state_storage.h"
+  #include "utility.h"
 #endif
 
 #include <algorithm>
@@ -1290,16 +1291,30 @@ namespace confighttp {
   namespace {
     policy::RequestAuthPolicy make_request_auth_policy() {
       policy::RequestAuthDependencies dependencies;
-      dependencies.remote_allowed = [](const std::string &address) { return net::from_address(address) <= http::origin_web_ui_allowed; };
-      dependencies.credentials_configured = [] { return !config::sunshine.username.empty(); };
+      dependencies.remote_allowed = [](const std::string &address) {
+        return net::from_address(address) <= http::origin_web_ui_allowed;
+      };
+      dependencies.credentials_configured = [] {
+        return !config::sunshine.username.empty();
+      };
       dependencies.credentials_valid = [](const std::string &username, const std::string &password) {
         return boost::iequals(username, config::sunshine.username) && util::hex(crypto::hash(password + config::sunshine.salt)).to_string() == config::sunshine.password;
       };
-      dependencies.bearer_valid = [](const std::string &raw, const std::string &path, const std::string &method) { return api_token_manager.authenticate_bearer(raw, path, method); };
-      dependencies.session_valid = [](const std::string &token) { return session_token_api.validate_session(token).status_code == StatusCode::success_ok; };
-      dependencies.decode_base64 = [](const std::string &encoded) { return SimpleWeb::Crypto::Base64::decode(encoded); };
-      dependencies.cookie_unescape = [](const std::string &value) { return http::cookie_unescape(value); };
-      dependencies.https_port = [] { return net::map_port(confighttp::PORT_HTTPS); };
+      dependencies.bearer_valid = [](const std::string &raw, const std::string &path, const std::string &method) {
+        return api_token_manager.authenticate_bearer(raw, path, method);
+      };
+      dependencies.session_valid = [](const std::string &token) {
+        return session_token_api.validate_session(token).status_code == StatusCode::success_ok;
+      };
+      dependencies.decode_base64 = [](const std::string &encoded) {
+        return SimpleWeb::Crypto::Base64::decode(encoded);
+      };
+      dependencies.cookie_unescape = [](const std::string &value) {
+        return http::cookie_unescape(value);
+      };
+      dependencies.https_port = [] {
+        return net::map_port(confighttp::PORT_HTTPS);
+      };
       return policy::RequestAuthPolicy(std::move(dependencies));
     }
 
@@ -1333,7 +1348,7 @@ namespace confighttp {
 
   AuthResult make_auth_error(StatusCode code, const std::string &error) {
     return make_request_auth_policy().make_error(code, error);
-#if 0
+  #if 0
     AuthResult result {false, code, {}, {}};
     // Always add CORS origin header for auth errors (and redirects) to satisfy UI expectations
     {
@@ -1349,7 +1364,7 @@ namespace confighttp {
       result.headers.emplace("Content-Type", "application/json");
     }
     return result;
-#endif
+  #endif
   }
 
   AuthResult make_basic_auth_error(const std::string &error_message = "Unauthorized") {
@@ -1403,17 +1418,17 @@ namespace confighttp {
 
   AuthResult check_bearer_auth(const std::string &raw_auth, const std::string &path, const std::string &method) {
     return make_request_auth_policy().check_bearer(raw_auth, path, method);
-#if 0
+  #if 0
     if (!api_token_manager.authenticate_bearer(raw_auth, path, method)) {
       return make_auth_error(StatusCode::client_error_forbidden, "Forbidden: Token does not have permission for this path/method.");
     }
     return {true, StatusCode::success_ok, {}, {}};
-#endif
+  #endif
   }
 
   AuthResult check_session_auth(const std::string &raw_auth) {
     return make_request_auth_policy().check_session(raw_auth);
-#if 0
+  #if 0
     if (raw_auth.rfind("Session ", 0) != 0) {
       return make_auth_error(StatusCode::client_error_unauthorized, "Invalid session token format");
     }
@@ -1425,12 +1440,12 @@ namespace confighttp {
     }
 
     return make_auth_error(StatusCode::client_error_unauthorized, "Invalid or expired session token");
-#endif
+  #endif
   }
 
   bool is_html_request(const std::string &path) {
     return make_request_auth_policy().is_html_request(path);
-#if 0
+  #if 0
     // API requests start with /api/
     if (path.rfind("/api/", 0) == 0) {
       return false;
@@ -1453,12 +1468,12 @@ namespace confighttp {
 
     // Everything else is likely an HTML page request
     return true;
-#endif
+  #endif
   }
 
   AuthResult check_auth(const std::string &remote_address, const std::string &auth_header, const std::string &path, const std::string &method) {
     return make_request_auth_policy().check(remote_address, auth_header, path, method);
-#if 0
+  #if 0
     // Strip query string from path for matching
     auto base_path = path;
     if (auto qpos = base_path.find('?'); qpos != std::string::npos) {
@@ -1518,7 +1533,7 @@ namespace confighttp {
 
     // Default: unauthorized
     return make_auth_error(StatusCode::client_error_unauthorized, "Unauthorized");
-#endif
+  #endif
   }
 
   AuthResult check_remote_access(const std::string &remote_address) {

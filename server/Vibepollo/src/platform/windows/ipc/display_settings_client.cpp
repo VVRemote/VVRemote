@@ -10,24 +10,23 @@
   #include <chrono>
   #include <cstdint>
   #include <deque>
+  #include <display_device/json.h>
   #include <functional>
   #include <limits>
   #include <memory>
   #include <mutex>
+  #include <nlohmann/json.hpp>
   #include <optional>
   #include <span>
   #include <string>
   #include <utility>
   #include <vector>
 
-  #include <nlohmann/json.hpp>
-  #include <display_device/json.h>
-
   // local
   #include "display_settings_client.h"
-  #include "src/platform/windows/display_helper_borrow_native.h"
   #include "src/globals.h"
   #include "src/logging.h"
+  #include "src/platform/windows/display_helper_borrow_native.h"
   #include "src/platform/windows/display_helper_v2/timing.h"
   #include "src/platform/windows/ipc/pipes.h"
 
@@ -39,7 +38,10 @@ namespace platf::display_helper_client {
     constexpr int kShutdownIpcTimeoutMs = 500;
     constexpr int kV2ApplyResultTimeoutMs = static_cast<int>(
       std::chrono::duration_cast<std::chrono::milliseconds>(
-        display_helper::v2::timing::kApplyStartupBudget).count());
+        display_helper::v2::timing::kApplyStartupBudget
+      )
+        .count()
+    );
     constexpr int kLegacyApplyResultTimeoutMs = 5000;
     // A refresh-only mode set on a virtual display serializes against the OS display
     // stack. While an alt-tab is already changing modes, the helper has been measured
@@ -169,8 +171,10 @@ namespace platf::display_helper_client {
     // finishing a short receive slice, but it can never clear or reclassify
     // the reply state of the connection that replaced it.
     struct ConnectionSession {
-      ConnectionSession(PipePtr pipe_in, std::uint64_t generation_in, std::uint64_t endpoint_generation_in)
-        : pipe(std::move(pipe_in)), generation(generation_in), endpoint_generation(endpoint_generation_in) {}
+      ConnectionSession(PipePtr pipe_in, std::uint64_t generation_in, std::uint64_t endpoint_generation_in):
+          pipe(std::move(pipe_in)),
+          generation(generation_in),
+          endpoint_generation(endpoint_generation_in) {}
 
       PipePtr pipe;
       const std::uint64_t generation;
@@ -252,13 +256,15 @@ namespace platf::display_helper_client {
         expected,
         protocol,
         std::memory_order_acq_rel,
-        std::memory_order_acquire);
+        std::memory_order_acquire
+      );
     }
 
     std::optional<std::vector<uint8_t>> take_buffered_response(
       const SessionPtr &session,
       MsgType type,
-      const std::function<bool(std::span<const uint8_t>)> &matches) {
+      const std::function<bool(std::span<const uint8_t>)> &matches
+    ) {
       if (!session) {
         return std::nullopt;
       }
@@ -291,7 +297,8 @@ namespace platf::display_helper_client {
     std::optional<ApplyResult> decode_apply_response(
       std::span<const uint8_t> bytes,
       std::uint64_t expected_request_id,
-      ApplyResponseProtocol protocol) {
+      ApplyResponseProtocol protocol
+    ) {
       if (bytes.size() < 2) {
         return std::nullopt;
       }
@@ -361,11 +368,13 @@ namespace platf::display_helper_client {
               MsgType::ApplyResult,
               [expected_request_id, protocol](std::span<const uint8_t> bytes) {
                 return decode_apply_response(bytes, expected_request_id, protocol).has_value();
-              })) {
+              }
+            )) {
           const auto result = decode_apply_response(
             std::span<const uint8_t>(buffered->data(), buffered->size()),
             expected_request_id,
-            protocol);
+            protocol
+          );
           if (!result) {
             continue;
           }
@@ -375,7 +384,8 @@ namespace platf::display_helper_client {
           if (!result->success && buffered->size() > message_offset) {
             std::string helper_msg(
               reinterpret_cast<const char *>(buffered->data() + message_offset),
-              reinterpret_cast<const char *>(buffered->data() + buffered->size()));
+              reinterpret_cast<const char *>(buffered->data() + buffered->size())
+            );
             BOOST_LOG(error) << "Display helper reported APPLY failure: " << helper_msg;
           }
           return result;
@@ -422,7 +432,8 @@ namespace platf::display_helper_client {
           if (!decoded->success && bytes_read > message_offset) {
             std::string helper_msg(
               reinterpret_cast<const char *>(buffer.data() + message_offset),
-              reinterpret_cast<const char *>(buffer.data() + bytes_read));
+              reinterpret_cast<const char *>(buffer.data() + bytes_read)
+            );
             BOOST_LOG(error) << "Display helper reported APPLY failure: " << helper_msg;
           }
           return decoded;
@@ -473,7 +484,8 @@ namespace platf::display_helper_client {
               MsgType::VerificationResult,
               [expected_request_id](std::span<const uint8_t> bytes) {
                 return matches_verification_response(bytes, expected_request_id);
-              })) {
+              }
+            )) {
           if (cancellation_predicate && cancellation_predicate()) {
             return std::nullopt;
           }
@@ -567,7 +579,8 @@ namespace platf::display_helper_client {
                 }
                 const auto response_id = response_request_id(bytes);
                 return expected_request_id ? response_id && *response_id == *expected_request_id : !response_id;
-              })) {
+              }
+            )) {
           if (cancellation_predicate && cancellation_predicate()) {
             return std::nullopt;
           }
@@ -644,7 +657,8 @@ namespace platf::display_helper_client {
               [expected_request_id](std::span<const uint8_t> bytes) {
                 const auto response_id = response_request_id(bytes);
                 return bytes.size() >= 2 && response_id && *response_id == expected_request_id;
-              })) {
+              }
+            )) {
           if (cancellation_predicate && cancellation_predicate()) {
             return std::nullopt;
           }
@@ -726,10 +740,12 @@ namespace platf::display_helper_client {
   ) {
     display_helper::borrow::gate_t::scope_t borrow_mutation;
     const bool borrow_observer = type == MsgType::BorrowAcquire || type == MsgType::BorrowRelease ||
-      type == MsgType::Ping || type == MsgType::LogLevel || type == MsgType::RecoveryStatus;
+                                 type == MsgType::Ping || type == MsgType::LogLevel || type == MsgType::RecoveryStatus;
     if (!borrow_observer) {
       borrow_mutation = display_helper::borrow::process_gate().try_enter();
-      if (!borrow_mutation) return false;
+      if (!borrow_mutation) {
+        return false;
+      }
     }
     const bool is_ping = (type == MsgType::Ping || type == MsgType::LogLevel);
     if (!is_ping) {
@@ -852,8 +868,9 @@ namespace platf::display_helper_client {
 
   void set_private_control_pipe_name(std::string pipe_name, void *server_handle) {
     HANDLE duplicate = nullptr;
-    if (server_handle && !DuplicateHandle(GetCurrentProcess(), server_handle, GetCurrentProcess(), &duplicate,
-                                         0, FALSE, DUPLICATE_SAME_ACCESS)) pipe_name.clear();
+    if (server_handle && !DuplicateHandle(GetCurrentProcess(), server_handle, GetCurrentProcess(), &duplicate, 0, FALSE, DUPLICATE_SAME_ACCESS)) {
+      pipe_name.clear();
+    }
     auto server = duplicate ? std::make_shared<winrt::file_handle>(duplicate) : nullptr;
     // Endpoint rotation follows the command path's write -> connection lock
     // order, so a frame cannot be written after the old endpoint is retired.
@@ -920,7 +937,8 @@ namespace platf::display_helper_client {
     std::optional<int> connect_timeout_override_ms = std::nullopt,
     const std::function<bool()> &cancelled = {},
     const std::chrono::steady_clock::time_point operation_deadline =
-      std::chrono::steady_clock::time_point::max()) {
+      std::chrono::steady_clock::time_point::max()
+  ) {
     if (shutdown_requested() || (cancelled && cancelled())) {
       return false;
     }
@@ -989,14 +1007,17 @@ namespace platf::display_helper_client {
           };
           auto pipe = platf::dxgi::accept_server_pipe_client(server->get(), expected_pid, current, connect_deadline);
           return pipe ? std::make_unique<platf::dxgi::FramedPipe>(std::move(pipe)) : nullptr;
-        })) return true;
+        })) {
+      return true;
+    }
     BOOST_LOG(warning) << "Display helper IPC: connection failed";
     return false;
   }
 
   static SessionPtr connected_session(
     std::optional<int> connect_timeout_override_ms = std::nullopt,
-    const std::function<bool()> &cancelled = {}) {
+    const std::function<bool()> &cancelled = {}
+  ) {
     std::unique_lock<std::timed_mutex> lock(connection_mutex(), std::defer_lock);
     while (!lock.try_lock_for(std::chrono::milliseconds(100))) {
       if (cancelled && cancelled()) {
@@ -1038,7 +1059,8 @@ namespace platf::display_helper_client {
         !ensure_connected_locked(
           std::min(connect_timeout_cap_ms, remaining),
           cancelled,
-          deadline)) {
+          deadline
+        )) {
       return {};
     }
     return session_singleton();
@@ -1077,7 +1099,8 @@ namespace platf::display_helper_client {
     const SessionPtr &session,
     std::unique_lock<std::timed_mutex> &lock,
     const std::chrono::steady_clock::time_point &deadline,
-    const std::function<bool()> &cancelled = {}) {
+    const std::function<bool()> &cancelled = {}
+  ) {
     if (!session) {
       return false;
     }
@@ -1102,7 +1125,8 @@ namespace platf::display_helper_client {
 
   static std::optional<std::uint64_t> cancel_or_begin_apply_wait_within(
     const std::chrono::steady_clock::time_point &deadline,
-    const std::function<bool()> &cancelled = {}) {
+    const std::function<bool()> &cancelled = {}
+  ) {
     std::unique_lock<std::timed_mutex> write_lock(write_mutex(), std::defer_lock);
     while (true) {
       if (cancelled && cancelled()) {
@@ -1187,7 +1211,7 @@ namespace platf::display_helper_client {
     }
 
     const bool reserve_untagged = begins_untagged_response &&
-                                   session->protocol.load(std::memory_order_acquire) == ApplyResponseProtocol::Unknown;
+                                  session->protocol.load(std::memory_order_acquire) == ApplyResponseProtocol::Unknown;
     if (reserve_untagged) {
       // Set this before the write while the control/send ordering lease is
       // held; a successor cannot slip between the frame and this marker.
@@ -1215,7 +1239,9 @@ namespace platf::display_helper_client {
     const std::function<bool()> &cancelled = {},
     bool *write_attempted_out = nullptr
   ) {
-    if (write_attempted_out) *write_attempted_out = false;
+    if (write_attempted_out) {
+      *write_attempted_out = false;
+    }
     if (!session || !session->pipe) {
       return false;
     }
@@ -1266,7 +1292,9 @@ namespace platf::display_helper_client {
     if (send_timeout_cap_ms) {
       send_timeout_ms = std::min(send_timeout_ms, *send_timeout_cap_ms);
     }
-    if (write_attempted_out && send_timeout_ms > 0) *write_attempted_out = true;
+    if (write_attempted_out && send_timeout_ms > 0) {
+      *write_attempted_out = true;
+    }
     const bool sent =
       send_timeout_ms > 0 &&
       send_message(*session->pipe, type, payload, send_timeout_ms);
@@ -1332,7 +1360,8 @@ namespace platf::display_helper_client {
 
   bool reset_connection_cancellable(
     std::function<bool()> cancellation_predicate,
-    const std::chrono::steady_clock::time_point operation_deadline) {
+    const std::chrono::steady_clock::time_point operation_deadline
+  ) {
     SessionPtr retired;
     {
       // The wait-generation change and retirement are one ordered control
@@ -1387,12 +1416,14 @@ namespace platf::display_helper_client {
   void reset_connection() {
     (void) reset_connection_cancellable({});
   }
+
   std::optional<bool> wait_for_verification_result(
     int timeout_ms,
     std::function<bool()> cancellation_predicate,
     std::uint64_t expected_request_id,
     std::uint64_t expected_wait_generation,
-    std::uint64_t expected_connection_generation) {
+    std::uint64_t expected_connection_generation
+  ) {
     if (expected_request_id == 0 || expected_wait_generation == 0 || expected_connection_generation == 0) {
       return std::nullopt;
     }
@@ -1401,11 +1432,9 @@ namespace platf::display_helper_client {
       return std::nullopt;
     }
     const auto deadline = std::chrono::steady_clock::now() + std::chrono::milliseconds(timeout_ms);
-    const auto cancelled = [
-      expected_wait_generation,
-      expected_connection_generation,
-      cancellation_predicate = std::move(cancellation_predicate)
-    ] {
+    const auto cancelled = [expected_wait_generation,
+                            expected_connection_generation,
+                            cancellation_predicate = std::move(cancellation_predicate)] {
       return (cancellation_predicate && cancellation_predicate()) ||
              apply_wait_generation().load(std::memory_order_acquire) != expected_wait_generation ||
              connection_generation().load(std::memory_order_acquire) != expected_connection_generation;
@@ -1441,7 +1470,8 @@ namespace platf::display_helper_client {
       expected_request_id,
       [session, cancelled] {
         return cancelled() || !session_is_current(session);
-      });
+      }
+    );
   }
 
   bool send_log_level(int min_log_level) {
@@ -1507,14 +1537,12 @@ namespace platf::display_helper_client {
     if (apply_timeout <= 0) {
       return false;
     }
-    if (!send_apply_json(payload.dump(), &request_id, &wait_generation, &connection_generation, cancelled,
-                         apply_timeout, true) || connection_generation != owner_connection) {
+    if (!send_apply_json(payload.dump(), &request_id, &wait_generation, &connection_generation, cancelled, apply_timeout, true) || connection_generation != owner_connection) {
       return false;
     }
     const auto verification_timeout = remaining_timeout();
     return verification_timeout > 0 &&
-           wait_for_verification_result(verification_timeout, std::move(cancelled), request_id, wait_generation,
-                                        connection_generation).value_or(false);
+           wait_for_verification_result(verification_timeout, std::move(cancelled), request_id, wait_generation, connection_generation).value_or(false);
   }
 
   bool send_apply_json(
@@ -1524,7 +1552,8 @@ namespace platf::display_helper_client {
     std::uint64_t *connection_generation_out,
     std::function<bool()> cancellation_predicate,
     int operation_timeout_ms,
-    bool shutdown_class_caller) {
+    bool shutdown_class_caller
+  ) {
     BOOST_LOG(debug) << "Display helper IPC: APPLY request queued (json_len=" << json.size() << ")";
     const bool operation_is_bounded = operation_timeout_ms > 0;
     const auto operation_deadline =
@@ -1572,7 +1601,9 @@ namespace platf::display_helper_client {
         return false;
       }
       apply_json["sunshine_apply_id"] = request_id;
-      if (operation_is_bounded) apply_json["sunshine_apply_budget_ms"] = remaining_timeout_ms(operation_deadline);
+      if (operation_is_bounded) {
+        apply_json["sunshine_apply_budget_ms"] = remaining_timeout_ms(operation_deadline);
+      }
       const auto serialized = apply_json.dump();
       payload.assign(serialized.begin(), serialized.end());
     } catch (...) {
@@ -1635,7 +1666,8 @@ namespace platf::display_helper_client {
             return response_cancelled() ||
                    !session_is_current(session) ||
                    apply_wait_generation().load(std::memory_order_acquire) != wait_generation;
-          })) {
+          }
+        )) {
       return false;
     }
     if (operation_is_bounded) {
@@ -1655,7 +1687,8 @@ namespace platf::display_helper_client {
           send_cap,
           &sent_connection_generation,
           true,
-          response_cancelled)) {
+          response_cancelled
+        )) {
       return false;
     }
     remember_issued_apply_request_id(request_id);
@@ -1724,8 +1757,8 @@ namespace platf::display_helper_client {
     const auto protocol = current_apply_response_protocol(session);
     const bool v2 = protocol == ApplyResponseProtocol::V2;
     const std::optional<std::uint64_t> request_id = v2 ?
-      std::optional<std::uint64_t> {next_auxiliary_request_id().fetch_add(1, std::memory_order_relaxed)} :
-      std::nullopt;
+                                                      std::optional<std::uint64_t> {next_auxiliary_request_id().fetch_add(1, std::memory_order_relaxed)} :
+                                                      std::nullopt;
     const auto deadline = std::chrono::steady_clock::now() + std::chrono::milliseconds(kRefreshRateResultTimeoutMs);
     const auto cancelled = [session, wait_generation, v2] {
       return !session_is_current(session) ||
@@ -1755,7 +1788,8 @@ namespace platf::display_helper_client {
           std::nullopt,
           wait_generation,
           nullptr,
-          !v2)) {
+          !v2
+        )) {
       return false;
     }
     if (auto result = wait_for_refresh_rate_result_locked(
@@ -1791,13 +1825,15 @@ namespace platf::display_helper_client {
       payload,
       std::nullopt,
       wait_generation,
-      connection_generation_out);
+      connection_generation_out
+    );
   }
 
   bool send_revert_within(
     const std::string &json_payload,
     const std::chrono::steady_clock::time_point operation_deadline,
-    std::function<bool()> cancellation_predicate) {
+    std::function<bool()> cancellation_predicate
+  ) {
     BOOST_LOG(debug) << "Display helper IPC: bounded REVERT request queued";
     const auto operation_cancelled = [&] {
       return (cancellation_predicate && cancellation_predicate()) ||
@@ -1843,7 +1879,8 @@ namespace platf::display_helper_client {
     const std::uint64_t expected_connection_generation,
     const bool park,
     const std::chrono::milliseconds timeout,
-    const bool receive_only) {
+    const bool receive_only
+  ) {
     if (ticket == 0 || timeout <= std::chrono::milliseconds::zero() || (park && receive_only)) {
       return std::nullopt;
     }
@@ -1853,7 +1890,9 @@ namespace platf::display_helper_client {
         session->generation != expected_connection_generation) {
       return std::nullopt;
     }
-    const auto cancelled = [session] { return !session_is_current(session); };
+    const auto cancelled = [session] {
+      return !session_is_current(session);
+    };
     std::unique_lock<std::timed_mutex> response_lock;
     if (!lock_response_reader_until(session, response_lock, deadline, cancelled)) {
       return std::nullopt;
@@ -1864,15 +1903,16 @@ namespace platf::display_helper_client {
       append_u64_le(payload, ticket);
       payload.push_back(park ? 1u : 0u);
       if (!send_serialized_within(
-          session,
-          MsgType::RecoveryStatus,
-          payload,
-          deadline,
-          std::nullopt,
-          remaining_timeout_ms(deadline),
-          nullptr,
-          false,
-          cancelled)) {
+            session,
+            MsgType::RecoveryStatus,
+            payload,
+            deadline,
+            std::nullopt,
+            remaining_timeout_ms(deadline),
+            nullptr,
+            false,
+            cancelled
+          )) {
         return std::nullopt;
       }
     }
@@ -1883,15 +1923,20 @@ namespace platf::display_helper_client {
             session,
             MsgType::RecoveryStatusResult,
             [ticket, park](const std::span<const std::uint8_t> bytes) {
-              if (bytes.size() < 19) return false;
+              if (bytes.size() < 19) {
+                return false;
+              }
               std::uint64_t response_ticket = 0;
               for (unsigned int index = 0; index < 8; ++index) {
                 response_ticket |= static_cast<std::uint64_t>(bytes[index + 1]) << (index * 8);
               }
-              if (response_ticket != ticket) return false;
+              if (response_ticket != ticket) {
+                return false;
+              }
               const auto status = bytes[9];
               return !park || status != static_cast<std::uint8_t>(RecoveryStatus::Failed) || bytes[18] == 1u;
-            })) {
+            }
+          )) {
         const auto raw_status = (*buffered)[9];
         if (raw_status <= static_cast<std::uint8_t>(RecoveryStatus::Restored) && (*buffered)[18] <= 1u) {
           std::uint64_t event_revision = 0;
@@ -1907,18 +1952,25 @@ namespace platf::display_helper_client {
       }
 
       const int remaining = remaining_timeout_ms(deadline);
-      if (remaining <= 0) break;
+      if (remaining <= 0) {
+        break;
+      }
       std::size_t bytes_read = 0;
       const auto received = session->pipe->receive(
         buffer,
         bytes_read,
-        std::clamp(remaining, 1, 100));
-      if (received == platf::dxgi::PipeResult::Timeout) continue;
+        std::clamp(remaining, 1, 100)
+      );
+      if (received == platf::dxgi::PipeResult::Timeout) {
+        continue;
+      }
       if (received != platf::dxgi::PipeResult::Success || bytes_read == 0 || cancelled()) {
         return std::nullopt;
       }
       if (buffer[0] == static_cast<std::uint8_t>(MsgType::RecoveryStatusResult)) {
-        if (bytes_read < 19) continue;
+        if (bytes_read < 19) {
+          continue;
+        }
         std::uint64_t response_ticket = 0;
         for (unsigned int index = 0; index < 8; ++index) {
           response_ticket |= static_cast<std::uint64_t>(buffer[index + 1]) << (index * 8);
@@ -1942,7 +1994,9 @@ namespace platf::display_helper_client {
         buffer_response(session, std::span<const std::uint8_t>(buffer.data(), bytes_read));
         continue;
       }
-      if (buffer[0] == static_cast<std::uint8_t>(MsgType::Ping)) continue;
+      if (buffer[0] == static_cast<std::uint8_t>(MsgType::Ping)) {
+        continue;
+      }
       if (is_bufferable_response(buffer[0])) {
         buffer_response(session, std::span<const std::uint8_t>(buffer.data(), bytes_read));
       }
@@ -1988,7 +2042,8 @@ namespace platf::display_helper_client {
 
   bool send_disarm_restore_fast(
     int timeout_ms,
-    const std::chrono::steady_clock::time_point operation_deadline) {
+    const std::chrono::steady_clock::time_point operation_deadline
+  ) {
     BOOST_LOG(debug) << "Display helper IPC: DISARM (fast) request queued (timeout_ms=" << timeout_ms << ")";
     if (timeout_ms <= 0) {
       return false;
@@ -2089,7 +2144,8 @@ namespace platf::display_helper_client {
   bool send_snapshot_current_within(
     const std::string &json_payload,
     const std::chrono::steady_clock::time_point operation_deadline,
-    std::function<bool()> cancellation_predicate) {
+    std::function<bool()> cancellation_predicate
+  ) {
     BOOST_LOG(debug) << "Display helper IPC: bounded SNAPSHOT_CURRENT request queued";
     // The snapshot shares the caller's stream-start budget while holding the
     // single response reader, so it keeps the same per-stage cap the unbounded
@@ -2159,7 +2215,8 @@ namespace platf::display_helper_client {
           session,
           response_lock,
           stage_deadline,
-          cancelled)) {
+          cancelled
+        )) {
       return false;
     }
     if (!send_serialized_within(
@@ -2171,7 +2228,8 @@ namespace platf::display_helper_client {
           kSendTimeoutMs,
           nullptr,
           false,
-          cancelled)) {
+          cancelled
+        )) {
       return false;
     }
     if (!request_id) {
@@ -2229,7 +2287,8 @@ namespace platf::display_helper_client {
   bool send_ping_cancellable(
     int timeout_ms,
     std::function<bool()> cancellation_predicate,
-    const std::chrono::steady_clock::time_point operation_deadline) {
+    const std::chrono::steady_clock::time_point operation_deadline
+  ) {
     if (timeout_ms <= 0 || (cancellation_predicate && cancellation_predicate())) {
       return false;
     }
@@ -2252,12 +2311,14 @@ namespace platf::display_helper_client {
       timeout_ms,
       nullptr,
       false,
-      cancellation_predicate);
+      cancellation_predicate
+    );
   }
 
   bool send_ping_fast(
     int timeout_ms,
-    const std::chrono::steady_clock::time_point operation_deadline) {
+    const std::chrono::steady_clock::time_point operation_deadline
+  ) {
     if (timeout_ms <= 0) {
       return false;
     }
@@ -2269,72 +2330,103 @@ namespace platf::display_helper_client {
     std::vector<uint8_t> payload;
     return send_serialized_within(session, MsgType::Ping, payload, deadline);
   }
+
   namespace {
     std::optional<display_helper::borrow::result_t> exchange_borrow_control(
-      MsgType command, MsgType result_type, const std::vector<std::uint8_t> &payload,
+      MsgType command,
+      MsgType result_type,
+      const std::vector<std::uint8_t> &payload,
       const display_helper::borrow::request_t &request,
       std::chrono::steady_clock::time_point deadline,
-      const std::function<bool()> &cancelled = {}, bool *write_attempted_out = nullptr) {
-      if (write_attempted_out) *write_attempted_out = false;
+      const std::function<bool()> &cancelled = {},
+      bool *write_attempted_out = nullptr
+    ) {
+      if (write_attempted_out) {
+        *write_attempted_out = false;
+      }
       const auto session = connected_session_within(deadline, kConnectTimeoutMs, cancelled);
-      if (!session) return std::nullopt;
-      const auto stopped = [&] { return !session_is_current(session) || (cancelled && cancelled()); };
+      if (!session) {
+        return std::nullopt;
+      }
+      const auto stopped = [&] {
+        return !session_is_current(session) || (cancelled && cancelled());
+      };
       std::unique_lock<std::timed_mutex> reader;
-      if (!lock_response_reader_until(session, reader, deadline, stopped)) return std::nullopt;
-      if (!send_serialized_within(session, command, payload, deadline, std::nullopt,
-            remaining_timeout_ms(deadline), nullptr, false, stopped, write_attempted_out)) return std::nullopt;
+      if (!lock_response_reader_until(session, reader, deadline, stopped)) {
+        return std::nullopt;
+      }
+      if (!send_serialized_within(session, command, payload, deadline, std::nullopt, remaining_timeout_ms(deadline), nullptr, false, stopped, write_attempted_out)) {
+        return std::nullopt;
+      }
       const auto decode = [&](std::span<const std::uint8_t> bytes)
-          -> std::optional<display_helper::borrow::result_t> {
-        if (bytes.empty() || bytes.front() != static_cast<std::uint8_t>(result_type)) return std::nullopt;
+        -> std::optional<display_helper::borrow::result_t> {
+        if (bytes.empty() || bytes.front() != static_cast<std::uint8_t>(result_type)) {
+          return std::nullopt;
+        }
         auto result = display_helper::borrow::decode_result(bytes.subspan(1));
         const auto peer = session->pipe->peer_process_id();
-        if (!result || result->token.request != request || !peer || *peer != result->token.helper.pid) return std::nullopt;
+        if (!result || result->token.request != request || !peer || *peer != result->token.helper.pid) {
+          return std::nullopt;
+        }
         return result;
       };
       std::array<std::uint8_t, 65536> buffer {};
       while (std::chrono::steady_clock::now() < deadline && !stopped()) {
-        if (auto buffered = take_buffered_response(session, result_type,
-              [&](auto bytes) { return decode(bytes).has_value(); })) return decode(*buffered);
+        if (auto buffered = take_buffered_response(session, result_type, [&](auto bytes) {
+              return decode(bytes).has_value();
+            })) {
+          return decode(*buffered);
+        }
         std::size_t received = 0;
-        const auto status = session->pipe->receive(buffer, received,
-          std::clamp(remaining_timeout_ms(deadline), 1, 100));
-        if (status == platf::dxgi::PipeResult::Timeout) continue;
-        if (status != platf::dxgi::PipeResult::Success || received == 0 || stopped()) return std::nullopt;
+        const auto status = session->pipe->receive(buffer, received, std::clamp(remaining_timeout_ms(deadline), 1, 100));
+        if (status == platf::dxgi::PipeResult::Timeout) {
+          continue;
+        }
+        if (status != platf::dxgi::PipeResult::Success || received == 0 || stopped()) {
+          return std::nullopt;
+        }
         const std::span<const std::uint8_t> bytes(buffer.data(), received);
-        if (auto result = decode(bytes)) return result;
+        if (auto result = decode(bytes)) {
+          return result;
+        }
         buffer_response(session, bytes);
       }
       return std::nullopt;
     }
-  }
+  }  // namespace
 
-  bool release_borrow_quiescence(const display_helper::borrow::token_t &token,
-      std::chrono::steady_clock::time_point deadline) {
-    const auto result = exchange_borrow_control(MsgType::BorrowRelease, MsgType::BorrowReleaseResult,
-      display_helper::borrow::encode_release(token), token.request, deadline);
-    if (!result || !result->success) return false;
+  bool release_borrow_quiescence(const display_helper::borrow::token_t &token, std::chrono::steady_clock::time_point deadline) {
+    const auto result = exchange_borrow_control(MsgType::BorrowRelease, MsgType::BorrowReleaseResult, display_helper::borrow::encode_release(token), token.request, deadline);
+    if (!result || !result->success) {
+      return false;
+    }
     const bool cancellation = !token.helper.valid() && token.connection_epoch == 0;
     return cancellation || result->token == token;
   }
 
   std::optional<display_helper::borrow::result_t> acquire_borrow_quiescence(
-      const display_helper::borrow::request_t &request,
-      std::chrono::steady_clock::time_point deadline,
-      const std::function<bool()> &cancelled, bool &completion_unknown) {
+    const display_helper::borrow::request_t &request,
+    std::chrono::steady_clock::time_point deadline,
+    const std::function<bool()> &cancelled,
+    bool &completion_unknown
+  ) {
     completion_unknown = false;
-    if (!request.valid() || (cancelled && cancelled()) || std::chrono::steady_clock::now() >= deadline)
+    if (!request.valid() || (cancelled && cancelled()) || std::chrono::steady_clock::now() >= deadline) {
       return std::nullopt;
+    }
     bool write_attempted = false;
-    const auto result = exchange_borrow_control(MsgType::BorrowAcquire, MsgType::BorrowAcquireResult,
-      display_helper::borrow::encode_acquire(request), request, deadline, cancelled, &write_attempted);
-    if (result && result->success && !(cancelled && cancelled())) return result;
-    if (!write_attempted || (result && !result->success)) return std::nullopt;
+    const auto result = exchange_borrow_control(MsgType::BorrowAcquire, MsgType::BorrowAcquireResult, display_helper::borrow::encode_acquire(request), request, deadline, cancelled, &write_attempted);
+    if (result && result->success && !(cancelled && cancelled())) {
+      return result;
+    }
+    if (!write_attempted || (result && !result->success)) {
+      return std::nullopt;
+    }
     // A cancelled/late acquire cannot linger and unexpectedly park a later
     // transaction. Only an exact cancellation ACK proves its queue retirement.
     const display_helper::borrow::token_t cancel = result ? result->token :
-      display_helper::borrow::token_t {request, {}, 0};
-    completion_unknown = !release_borrow_quiescence(cancel,
-      std::chrono::steady_clock::now() + std::chrono::milliseconds(500));
+                                                            display_helper::borrow::token_t {request, {}, 0};
+    completion_unknown = !release_borrow_quiescence(cancel, std::chrono::steady_clock::now() + std::chrono::milliseconds(500));
     return std::nullopt;
   }
 

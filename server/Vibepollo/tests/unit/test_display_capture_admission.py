@@ -3,6 +3,7 @@
 Compile the actual apply wrapper with deterministic helper/transport fakes so
 Windows startup ordering and failure behavior can also be checked on Linux.
 """
+
 import pathlib
 import subprocess
 import sys
@@ -39,7 +40,7 @@ skip_start = process.index("    const bool skip_display_revert = launch_session"
 skip_end = process.index(";", skip_start) + 1
 skip_revert = process[skip_start:skip_end]
 
-program = r'''
+program = r"""
 #include <cassert>
 #include <chrono>
 #include <functional>
@@ -138,22 +139,25 @@ namespace display_helper_integration {
   }
   bool apply(const DisplayApplyRequest &, ApplyVerificationTicket *, std::function<bool()>,
       ApplyRetryPolicy, std::chrono::steady_clock::time_point = {}, bool = false);
-'''
-program += apply + r'''
+"""
+program += (
+    apply
+    + r"""
 }
 namespace config { int video = 0; }
 struct Tree {
   template<class T> void put(const char *, const T &) { assert(false && "display setup rejected the stream"); }
 };
-'''
+"""
+)
 for name, block in (("launch", launch_block), ("resume", resume_block), ("webrtc", webrtc_block)):
     result_type = "std::optional<std::string>" if name == "webrtc" else "void"
     program += f"{result_type} {name}_startup(display_helper_integration::Session *launch_session) {{\n"
-    program += r'''
+    program += r"""
   Tree tree;
   const auto display_startup_deadline = std::chrono::steady_clock::now() + 100ms;
   const std::function<bool()> display_startup_cancelled = [] { return display_helper_integration::fake::cancelled; };
-'''
+"""
     program += block
     program += '  display_helper_integration::fake::events.emplace_back("capture");\n'
     if name == "webrtc":
@@ -161,7 +165,7 @@ for name, block in (("launch", launch_block), ("resume", resume_block), ("webrtc
     program += "}\n"
 program += "bool preserves_startup_setup(display_helper_integration::Session *launch_session) {\n"
 program += skip_revert + "\nreturn skip_display_revert;\n}\n"
-program += r'''
+program += r"""
 int main() {
   using namespace display_helper_integration;
   const DisplayApplyRequest request;
@@ -233,7 +237,7 @@ int main() {
   assert(!preserves_startup_setup(&idle_session));
   assert(!preserves_startup_setup(nullptr));
 }
-'''
+"""
 with tempfile.TemporaryDirectory(prefix="vibeshine-capture-admission-") as temp:
     path = pathlib.Path(temp)
     fixture = path / "admission.cpp"
@@ -250,15 +254,16 @@ monitor_header = monitor_header.replace("#pragma once\n", "")
 monitor_header = monitor_header.replace("#include <windows.h>\n", "").replace("#include <dxgi1_6.h>\n", "")
 monitor_source = (root / "src/platform/windows/display_output_monitor.cpp").read_text()
 monitor_helpers = monitor_source[
-    monitor_source.index("    wgc_policy::output_target_identity_t target_identity("):
-    monitor_source.index("    std::optional<output_sample_t> sample_output(")
+    monitor_source.index("    wgc_policy::output_target_identity_t target_identity(") : monitor_source.index(
+        "    std::optional<output_sample_t> sample_output("
+    )
 ]
-monitor_methods = monitor_source[monitor_source.index("  display_output_monitor_t::display_output_monitor_t"):]
+monitor_methods = monitor_source[monitor_source.index("  display_output_monitor_t::display_output_monitor_t") :]
 # Advance only the monitor's observation clock; keep the actual worker, waits,
 # stop token and reinit flag so transient faults exercise production behavior.
 monitor_methods = monitor_methods.replace("std::chrono::steady_clock::now()", "MonitorClock::now()")
 monitor_methods = monitor_methods.replace("bool subscribed = false;", "bool subscribed = fake::event_subscription;")
-monitor_program = r'''
+monitor_program = r"""
 #include <atomic>
 #include <cassert>
 #include <chrono>
@@ -300,11 +305,15 @@ int GetSystemMetrics(int metric) {
   if (metric == SM_CYVIRTUALSCREEN) return 1080;
   return 0;
 }
-'''
-monitor_program += monitor_header + r'''
+"""
+monitor_program += (
+    monitor_header
+    + r"""
 namespace platf::dxgi {
 namespace {
-''' + monitor_helpers + r'''
+"""
+    + monitor_helpers
+    + r"""
 }
   std::atomic_uint64_t next_monitor_id {1};
   struct Factory {
@@ -329,8 +338,11 @@ namespace {
     ++fake::samples; // Publish after sampling the boundaries, before returning the immutable result.
     return result;
   }
-'''
-monitor_program += monitor_methods + r'''
+"""
+)
+monitor_program += (
+    monitor_methods
+    + r"""
 template<class Predicate> void await(Predicate predicate) {
   const auto deadline = std::chrono::steady_clock::now() + 2s;
   while (!predicate() && std::chrono::steady_clock::now() < deadline) std::this_thread::sleep_for(1ms);
@@ -418,7 +430,8 @@ int main() {
     await([&] { return monitor.reinit_requested(); });
   }
 }
-'''
+"""
+)
 with tempfile.TemporaryDirectory(prefix="vibeshine-color-monitor-") as temp:
     path = pathlib.Path(temp)
     fixture = path / "monitor.cpp"
@@ -426,8 +439,16 @@ with tempfile.TemporaryDirectory(prefix="vibeshine-color-monitor-") as temp:
     fixture.write_text(monitor_program)
     subprocess.run([compiler, "-std=c++23", "-pthread", "-I", str(root), str(fixture), "-o", str(binary)], check=True)
     result = subprocess.run([str(binary)], check=True, capture_output=True, text=True)
-    for diagnostic in ("reason=observation-timeout", "reason=input-geometry", "reason=output-state",
-                       "monitor_changed=1", "rotation=0->1", "attached=0", "hdr_valid=1->0", "hdr=0->1"):
+    for diagnostic in (
+        "reason=observation-timeout",
+        "reason=input-geometry",
+        "reason=output-state",
+        "monitor_changed=1",
+        "rotation=0->1",
+        "attached=0",
+        "hdr_valid=1->0",
+        "hdr=0->1",
+    ):
         assert diagnostic in result.stderr, diagnostic
     print(result.stderr, end="")
 print("Display monitor HDR/SDR reinitialization scenarios passed")

@@ -50,7 +50,9 @@ namespace platf::lutris {
   // Only the canonical fixed-operation command is semantic. Arbitrary Lutris
   // commands still use the administrator-authorized application path.
   std::optional<std::vector<std::string>> session_launch_arguments(
-    std::string_view command, bool wayland_hdr_compatibility = false);
+    std::string_view command,
+    bool wayland_hdr_compatibility = false
+  );
   bool launch(std::int64_t id);
   bool executable_available();
 }  // namespace platf::lutris

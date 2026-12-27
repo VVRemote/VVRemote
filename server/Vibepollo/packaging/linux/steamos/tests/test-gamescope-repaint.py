@@ -4,19 +4,21 @@
 Usage: python3 test-gamescope-repaint.py /path/to/patched/gamescope
 Only a C++20 compiler is required; no compositor or live session is started.
 """
+
 import os
 import pathlib
 import subprocess
 import sys
 import tempfile
 
-source = (pathlib.Path(sys.argv[1]) / 'src/steamcompmgr.cpp').read_text()
-start = source.index('\t// Capture includes Steam\'s overlay')
-end = source.index('\n\tconst uint32_t uCompositeDebugBackup', start)
-gate = source[start:end].replace('\t\treturn;', '\t\treturn false;')
-assert source.index('s_LastPipewireState = pipewireState;') > source.index('if ( oPipewireSequence )', end)
+source = (pathlib.Path(sys.argv[1]) / "src/steamcompmgr.cpp").read_text()
+start = source.index("\t// Capture includes Steam's overlay")
+end = source.index("\n\tconst uint32_t uCompositeDebugBackup", start)
+gate = source[start:end].replace("\t\treturn;", "\t\treturn false;")
+assert source.index("s_LastPipewireState = pipewireState;") > source.index("if ( oPipewireSequence )", end)
 
-harness = r'''
+harness = (
+    r"""
 #include <array>
 #include <optional>
 #include <cstdint>
@@ -32,7 +34,9 @@ struct Buffer { Texture *texture; struct { uint32_t format = 0; } video_info; };
 uint64_t window_last_done_commit_id(Window *w) { return w ? w->commit : 0; }
 bool capture(Focus *pFocus, Buffer *s_pPipewireBuffer, uint64_t ulFocusAppId,
              bool bHDRCapture, bool renderSucceeded = true) {
-''' + gate + r'''
+"""
+    + gate
+    + r"""
     (void)bHDRCapture;
     if (!renderSucceeded) return false;
     s_LastPipewireState = pipewireState;
@@ -72,11 +76,23 @@ int main() {
     assert(frame(42)); // Retry the same unsubmitted content.
     assert(!frame(42));
 }
-'''
-with tempfile.TemporaryDirectory(prefix='vibeshine-repaint-') as directory:
+"""
+)
+with tempfile.TemporaryDirectory(prefix="vibeshine-repaint-") as directory:
     root = pathlib.Path(directory)
-    (root / 'test.cpp').write_text(harness)
-    subprocess.run([os.environ.get('CXX', 'c++'), '-std=c++20', '-Wall', '-Wextra',
-                    '-Werror', str(root / 'test.cpp'), '-o', str(root / 'test')], check=True)
-    subprocess.run([str(root / 'test')], check=True)
-print('Gamescope capture repaint regression checks passed')
+    (root / "test.cpp").write_text(harness)
+    subprocess.run(
+        [
+            os.environ.get("CXX", "c++"),
+            "-std=c++20",
+            "-Wall",
+            "-Wextra",
+            "-Werror",
+            str(root / "test.cpp"),
+            "-o",
+            str(root / "test"),
+        ],
+        check=True,
+    )
+    subprocess.run([str(root / "test")], check=True)
+print("Gamescope capture repaint regression checks passed")

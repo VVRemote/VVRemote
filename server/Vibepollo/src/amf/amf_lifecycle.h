@@ -39,9 +39,9 @@ namespace amf::lifecycle {
    * its output-pump thread.
    */
   enum class teardown_admission_e {
-    granted,      ///< Fence acquired; the caller owes a matching finish_teardown().
+    granted,  ///< Fence acquired; the caller owes a matching finish_teardown().
     quarantined,  ///< The AMD runtime has an abandoned vendor call; never re-enter it.
-    contended,    ///< The fence was still held by a healthy peer at the deadline.
+    contended,  ///< The fence was still held by a healthy peer at the deadline.
   };
 
   class native_runtime_gate_t {
@@ -53,7 +53,8 @@ namespace amf::lifecycle {
             return quarantined || (!initialization_in_progress &&
                                    pending_teardowns == 0 &&
                                    teardowns_in_progress == 0);
-          }) || quarantined) {
+          }) ||
+          quarantined) {
         return false;
       }
       initialization_in_progress = true;
@@ -161,11 +162,15 @@ namespace amf::lifecycle {
   public:
     bool publish(T value) {
       std::unique_lock lock(mutex);
-      if (abandoned) return false;
+      if (abandoned) {
+        return false;
+      }
       candidate.emplace(std::move(value));
       ready = true;
       changed.notify_all();
-      changed.wait(lock, [&]() { return accepted || abandoned; });
+      changed.wait(lock, [&]() {
+        return accepted || abandoned;
+      });
       if (abandoned) {
         // Explicitly destroy on the producer before it can drop its shared state
         // reference; otherwise the caller may become the last handoff owner at
@@ -180,12 +185,17 @@ namespace amf::lifecycle {
     std::optional<T> accept_until(
       const std::chrono::time_point<Clock, Duration> &deadline,
       Cancelled &&cancelled,
-      bool *was_cancelled = nullptr) {
-      if (was_cancelled) *was_cancelled = false;
+      bool *was_cancelled = nullptr
+    ) {
+      if (was_cancelled) {
+        *was_cancelled = false;
+      }
       std::unique_lock lock(mutex);
       while (!ready && !abandoned) {
         if (cancelled()) {
-          if (was_cancelled) *was_cancelled = true;
+          if (was_cancelled) {
+            *was_cancelled = true;
+          }
           abandoned = true;
           changed.notify_all();
           return std::nullopt;
@@ -196,17 +206,22 @@ namespace amf::lifecycle {
           return std::nullopt;
         }
         const auto poll_interval = std::chrono::duration_cast<typename Clock::duration>(
-          std::chrono::milliseconds(50));
+          std::chrono::milliseconds(50)
+        );
         changed.wait_until(lock, std::min(deadline, Clock::now() + poll_interval));
       }
-      if (!ready || abandoned) return std::nullopt;
+      if (!ready || abandoned) {
+        return std::nullopt;
+      }
       // A condition-variable wait can wake late (notably with coarse Windows
       // timers), or cancellation can race publication. Ready is not permission
       // to accept after the caller's budget/session has ended. The producer
       // still owns the candidate and must perform its destruction.
       const bool cancelled_after_publication = cancelled();
       if (cancelled_after_publication || Clock::now() >= deadline) {
-        if (was_cancelled) *was_cancelled = cancelled_after_publication;
+        if (was_cancelled) {
+          *was_cancelled = cancelled_after_publication;
+        }
         abandoned = true;
         changed.notify_all();
         return std::nullopt;
@@ -245,7 +260,8 @@ namespace amf::lifecycle {
   };
 
   inline constexpr std::string_view canonical_encoder_name(
-    std::string_view requested_encoder) noexcept {
+    std::string_view requested_encoder
+  ) noexcept {
     if (requested_encoder == "amdvce_legacy") {
       return "amdvce_ffmpeg";
     }
@@ -256,7 +272,8 @@ namespace amf::lifecycle {
   }
 
   inline constexpr encoder_selection_policy_t encoder_selection_policy(
-    std::string_view requested_encoder) noexcept {
+    std::string_view requested_encoder
+  ) noexcept {
     // Automatic selection prefers native AMF. Preserve explicit implementation
     // choices, including both historical aliases.
     const auto canonical_encoder = canonical_encoder_name(requested_encoder);
@@ -272,7 +289,8 @@ namespace amf::lifecycle {
     bool requested,
     int video_format,
     int width,
-    int height) noexcept {
+    int height
+  ) noexcept {
     if (!requested || video_format != 1 || width <= 0 || height <= 0) {
       return std::nullopt;
     }
@@ -302,7 +320,8 @@ namespace amf::lifecycle {
     bool requested,
     int video_format,
     int width,
-    int height) noexcept {
+    int height
+  ) noexcept {
     if (!requested || width <= 0 || height <= 0) {
       return {};
     }
@@ -356,7 +375,8 @@ namespace amf::lifecycle {
   // default untouched (no limit requested and no minimum required).
   inline constexpr std::optional<int64_t> effective_reference_frame_limit(
     int client_num_ref_frames,
-    int intra_refresh_minimum_reference_frames) noexcept {
+    int intra_refresh_minimum_reference_frames
+  ) noexcept {
     if (client_num_ref_frames <= 0) {
       if (intra_refresh_minimum_reference_frames <= 0) {
         return std::nullopt;
@@ -397,7 +417,8 @@ namespace amf::lifecycle {
   // nullopt == no demotion required; keep the requested mode.
   inline std::optional<int> demoted_rate_control_for_10bit(
     const std::optional<int> &rate_control,
-    bool suppress_preanalysis) noexcept {
+    bool suppress_preanalysis
+  ) noexcept {
     if (!suppress_preanalysis || !rate_control ||
         !rate_control_requires_preanalysis(*rate_control)) {
       return std::nullopt;
@@ -411,7 +432,8 @@ namespace amf::lifecycle {
   // session closed on our own substitution.
   inline std::optional<int> effective_rate_control(
     const std::optional<int> &rate_control,
-    bool suppress_preanalysis) noexcept {
+    bool suppress_preanalysis
+  ) noexcept {
     if (const auto demoted = demoted_rate_control_for_10bit(rate_control, suppress_preanalysis)) {
       return demoted;
     }
@@ -458,7 +480,8 @@ namespace amf::lifecycle {
 
   inline constexpr bool driver_submit_capacity_available(
     std::size_t input_surfaces_in_flight,
-    std::size_t encoder_input_queue_size) noexcept {
+    std::size_t encoder_input_queue_size
+  ) noexcept {
     // Current AMF runtimes can retain one wrapper beyond the configured queue.
     // Do not enter SubmitInput again once ownership has already crossed that
     // boundary: on a stalled PA pipeline the call itself can block for tens of
@@ -478,13 +501,15 @@ namespace amf::lifecycle {
     std::optional<std::size_t> previous_depth,
     uint64_t accepted_input_count,
     uint64_t completed_output_count,
-    int lookahead_depth) noexcept {
+    int lookahead_depth
+  ) noexcept {
     const auto outstanding = accepted_input_count > completed_output_count ?
                                accepted_input_count - completed_output_count :
                                0;
     const auto observed_depth = std::max<std::size_t>(
       static_cast<std::size_t>(std::max(0, lookahead_depth)),
-      static_cast<std::size_t>(outstanding));
+      static_cast<std::size_t>(outstanding)
+    );
     return previous_depth ? std::min(*previous_depth, observed_depth) : observed_depth;
   }
 
@@ -493,7 +518,8 @@ namespace amf::lifecycle {
     uint64_t completed_output_count,
     int lookahead_depth,
     std::size_t cold_start_submission_limit,
-    std::optional<std::size_t> learned_pipeline_depth) noexcept {
+    std::optional<std::size_t> learned_pipeline_depth
+  ) noexcept {
     if (accepted_input_count <= completed_output_count) {
       return true;
     }
@@ -505,7 +531,8 @@ namespace amf::lifecycle {
     const auto outstanding = accepted_input_count - completed_output_count;
     const auto permitted_depth = std::max<std::size_t>(
       *learned_pipeline_depth,
-      static_cast<std::size_t>(std::max(0, lookahead_depth)));
+      static_cast<std::size_t>(std::max(0, lookahead_depth))
+    );
     return outstanding <= static_cast<uint64_t>(permitted_depth);
   }
 
@@ -514,9 +541,13 @@ namespace amf::lifecycle {
   // needs the newest pixels. Retain only its slot index, without queueing input.
   template<typename Slots>
   void release_unsubmitted_capture(
-    Slots &slots, std::optional<std::size_t> &prepared,
-    std::optional<std::size_t> &last_rendered) {
-    if (!prepared) return;
+    Slots &slots,
+    std::optional<std::size_t> &prepared,
+    std::optional<std::size_t> &last_rendered
+  ) {
+    if (!prepared) {
+      return;
+    }
     auto &slot = slots[*prepared];
     if (slot.state == input_surface_state_e::reserved) {
       last_rendered = *prepared;
@@ -526,8 +557,7 @@ namespace amf::lifecycle {
     prepared.reset();
   }
 
-  inline constexpr bool saturation_wait_should_finish(bool output_fatal,
-                                                       bool capacity_available) noexcept {
+  inline constexpr bool saturation_wait_should_finish(bool output_fatal, bool capacity_available) noexcept {
     return output_fatal || capacity_available;
   }
 
@@ -537,9 +567,7 @@ namespace amf::lifecycle {
     bool enabled_for_rate_control = false;
   };
 
-  inline preanalysis_plan_t resolve_preanalysis(const std::optional<int> &rate_control,
-                                                const std::optional<int> &explicit_preanalysis,
-                                                bool suppress_preanalysis = false) noexcept {
+  inline preanalysis_plan_t resolve_preanalysis(const std::optional<int> &rate_control, const std::optional<int> &explicit_preanalysis, bool suppress_preanalysis = false) noexcept {
     const bool required_by_rate_control = rate_control && rate_control_requires_preanalysis(*rate_control);
     // AMF cannot run PreAnalysis on a 10-bit pipeline: the PA component consumes
     // NV12 (AMF_Video_PreAnalysis_API.md:71). Force PA off regardless of whether
@@ -569,7 +597,8 @@ namespace amf::lifecycle {
     int lookahead_depth,
     ApplyRateControl &&apply_rate_control,
     ApplyPreanalysis &&apply_preanalysis,
-    ApplyLookahead &&apply_lookahead) {
+    ApplyLookahead &&apply_lookahead
+  ) {
     if (rate_control && !apply_rate_control(*rate_control)) {
       return false;
     }
@@ -589,10 +618,7 @@ namespace amf::lifecycle {
     return accepted_input_count > static_cast<uint64_t>(std::max(0, lookahead_depth));
   }
 
-  inline constexpr bool should_disarm_output_poll(uint64_t queried_through_input,
-                                                  uint64_t accepted_input_count,
-                                                  bool drain_requested,
-                                                  std::size_t active_poll_waiters) noexcept {
+  inline constexpr bool should_disarm_output_poll(uint64_t queried_through_input, uint64_t accepted_input_count, bool drain_requested, std::size_t active_poll_waiters) noexcept {
     // A no-data QueryOutput result only describes that call. It does not guarantee
     // that an already-submitted hardware job cannot complete a moment later. A
     // bounded encode-side waiter therefore owns a polling lease; disarming
@@ -610,7 +636,9 @@ namespace amf::lifecycle {
       return true;
     }
     auto ready = session->drain_frames(std::chrono::milliseconds::zero());
-    if (ready.fatal || std::any_of(ready.frames.begin(), ready.frames.end(), [](const auto &frame) { return frame.fatal; })) {
+    if (ready.fatal || std::any_of(ready.frames.begin(), ready.frames.end(), [](const auto &frame) {
+          return frame.fatal;
+        })) {
       return false;
     }
     deliver(ready.frames);
@@ -620,7 +648,8 @@ namespace amf::lifecycle {
   inline constexpr bool output_poll_requires_fixed_backoff(
     std::size_t active_poll_waiters,
     bool immediate_no_output_result,
-    bool query_timeout_supported) noexcept {
+    bool query_timeout_supported
+  ) noexcept {
     // A latency waiter has a short absolute deadline and should re-query after a
     // scheduler yield. Fixed 1 ms sleeps are reserved for idle/drain polling where
     // they cannot add directly to capture-to-packet latency.
@@ -644,20 +673,19 @@ namespace amf::lifecycle {
     return std::clamp(
       frame_period * 2 - std::chrono::milliseconds(1),
       std::chrono::milliseconds(2),
-      std::chrono::milliseconds(50));
+      std::chrono::milliseconds(50)
+    );
   }
 
   inline constexpr std::chrono::milliseconds driver_wait_budget(int framerate) noexcept {
     const auto frame_period = negotiated_frame_period(framerate);
     return std::min(
       std::chrono::milliseconds(20),
-      std::max(std::chrono::milliseconds(1), frame_period - std::chrono::milliseconds(1)));
+      std::max(std::chrono::milliseconds(1), frame_period - std::chrono::milliseconds(1))
+    );
   }
 
-  inline constexpr bool output_delivery_is_due(uint64_t accepted_input_count,
-                                                uint64_t completed_output_count,
-                                                int lookahead_depth,
-                                                bool completed_output_queued) noexcept {
+  inline constexpr bool output_delivery_is_due(uint64_t accepted_input_count, uint64_t completed_output_count, int lookahead_depth, bool completed_output_queued) noexcept {
     const auto delay = static_cast<uint64_t>(std::max(0, lookahead_depth));
     const auto expected_output_count = accepted_input_count > delay ?
                                          accepted_input_count - delay :
@@ -665,9 +693,7 @@ namespace amf::lifecycle {
     return completed_output_queued || completed_output_count < expected_output_count;
   }
 
-  inline constexpr bool retained_preanalysis_tail_exists(uint64_t accepted_input_count,
-                                                         uint64_t completed_output_count,
-                                                         int lookahead_depth) noexcept {
+  inline constexpr bool retained_preanalysis_tail_exists(uint64_t accepted_input_count, uint64_t completed_output_count, int lookahead_depth) noexcept {
     const auto depth = static_cast<uint64_t>(std::max(0, lookahead_depth));
     if (depth == 0 || accepted_input_count <= completed_output_count) {
       return false;
@@ -675,8 +701,7 @@ namespace amf::lifecycle {
     return accepted_input_count - completed_output_count <= depth;
   }
 
-  inline constexpr bool preanalysis_tail_flush_is_due(bool retained_tail_exists,
-                                                       bool suppressed_until_fresh_conversion) noexcept {
+  inline constexpr bool preanalysis_tail_flush_is_due(bool retained_tail_exists, bool suppressed_until_fresh_conversion) noexcept {
     return retained_tail_exists && !suppressed_until_fresh_conversion;
   }
 
@@ -684,22 +709,24 @@ namespace amf::lifecycle {
     int consecutive_exhaustions,
     int failure_threshold,
     bool sequence_start_known,
-    std::chrono::steady_clock::duration time_since_sequence_start) noexcept {
+    std::chrono::steady_clock::duration time_since_sequence_start
+  ) noexcept {
     return consecutive_exhaustions >= std::max(1, failure_threshold) ||
            (sequence_start_known && time_since_sequence_start >= std::chrono::seconds(2));
   }
 
-  inline constexpr bool output_coalesce_target_reached(uint64_t required_frame_index,
-                                                        uint64_t completed_before_submission,
-                                                        uint64_t completed_after_submission,
-                                                        uint64_t last_completed_frame_index) noexcept {
+  inline constexpr bool output_coalesce_target_reached(uint64_t required_frame_index, uint64_t completed_before_submission, uint64_t completed_after_submission, uint64_t last_completed_frame_index) noexcept {
     // encode_frame drains the completed queue before taking its completion-count
     // snapshot. The packet required by this submission may therefore already be
     // in the caller's result even though the count cannot increase again. Frame
     // generation, rather than count movement, is the authoritative condition.
-    if (last_completed_frame_index >= required_frame_index) return true;
+    if (last_completed_frame_index >= required_frame_index) {
+      return true;
+    }
 
-    if (completed_after_submission <= completed_before_submission) return false;
+    if (completed_after_submission <= completed_before_submission) {
+      return false;
+    }
 
     // Require progress from the generation that became due with this input. A PA
     // completion observed during surface preparation may be newer than the count
@@ -711,7 +738,8 @@ namespace amf::lifecycle {
   inline std::optional<uint64_t> record_accepted_frame(
     std::deque<uint64_t> &accepted_frame_indices,
     uint64_t frame_index,
-    int lookahead_depth) {
+    int lookahead_depth
+  ) {
     const auto retained_depth = static_cast<std::size_t>(std::max(0, lookahead_depth));
     accepted_frame_indices.push_back(frame_index);
     while (accepted_frame_indices.size() > retained_depth + 1) {
@@ -724,8 +752,12 @@ namespace amf::lifecycle {
   }
 
   inline std::optional<int> resolve_h264_cabac(int coder_mode) noexcept {
-    if (coder_mode == 1) return 1;  // CABAC
-    if (coder_mode == 2) return 0;  // CAVLC
+    if (coder_mode == 1) {
+      return 1;  // CABAC
+    }
+    if (coder_mode == 2) {
+      return 0;  // CAVLC
+    }
     return std::nullopt;  // auto: preserve the driver default
   }
 
@@ -734,7 +766,8 @@ namespace amf::lifecycle {
     const std::array<Slot, SlotCount> &slots,
     std::size_t source_slot,
     std::size_t next_slot,
-    std::size_t active_slot_count = SlotCount) noexcept {
+    std::size_t active_slot_count = SlotCount
+  ) noexcept {
     static_assert(SlotCount > 0);
     const auto bounded_slot_count = std::clamp<std::size_t>(active_slot_count, 1, SlotCount);
     if (source_slot >= bounded_slot_count) {
@@ -780,20 +813,7 @@ namespace amf::lifecycle {
   }
 
   template<std::size_t SlotCount, typename FlagRecoveredFrame>
-  void commit_recovery_state(bool input_accepted,
-                             int effective_slots,
-                             bool reset_cache,
-                             int slot_to_preserve,
-                             int slot_to_mark,
-                             int next_mark_slot,
-                             bool consume_pending_rfi,
-                             bool frame_after_rfi,
-                             uint64_t frame_index,
-                             std::array<bool, SlotCount> &slots_valid,
-                             std::array<uint64_t, SlotCount> &slot_frame_indices,
-                             int &current_mark_slot,
-                             bool &rfi_pending,
-                             FlagRecoveredFrame &&flag_recovered_frame) {
+  void commit_recovery_state(bool input_accepted, int effective_slots, bool reset_cache, int slot_to_preserve, int slot_to_mark, int next_mark_slot, bool consume_pending_rfi, bool frame_after_rfi, uint64_t frame_index, std::array<bool, SlotCount> &slots_valid, std::array<uint64_t, SlotCount> &slot_frame_indices, int &current_mark_slot, bool &rfi_pending, FlagRecoveredFrame &&flag_recovered_frame) {
     if (!input_accepted) {
       return;
     }
@@ -821,10 +841,7 @@ namespace amf::lifecycle {
   }
 
   template<typename Submit, typename WaitForProgress, typename Retryable>
-  auto submit_with_bounded_retry(Submit &&submit,
-                                 WaitForProgress &&wait_for_progress,
-                                 Retryable &&retryable,
-                                 int max_retries) {
+  auto submit_with_bounded_retry(Submit &&submit, WaitForProgress &&wait_for_progress, Retryable &&retryable, int max_retries) {
     auto result = submit();
     for (int retry = 0; retry < max_retries && retryable(result); ++retry) {
       // A true result asks us to abort (fatal state/shutdown). The caller owns
@@ -850,7 +867,8 @@ namespace amf::lifecycle {
   // streaming-oriented low-latency setting.
   inline smart_access_video_plan_t resolve_smart_access_video(
     std::optional<bool> smart_access_video,
-    std::optional<bool> low_latency_mode) {
+    std::optional<bool> low_latency_mode
+  ) {
     if (smart_access_video && *smart_access_video &&
         low_latency_mode && *low_latency_mode) {
       return {false, true};
@@ -872,7 +890,8 @@ namespace amf::lifecycle {
   inline concurrent_session_feature_plan_t resolve_concurrent_session_features(
     int active_encoder_count,
     std::optional<bool> low_latency_mode,
-    std::optional<bool> high_motion_quality_boost) noexcept {
+    std::optional<bool> high_motion_quality_boost
+  ) noexcept {
     const bool suppress_low_latency = active_encoder_count > 1 &&
                                       low_latency_mode && *low_latency_mode;
     const bool suppress_high_motion = active_encoder_count > 1 &&

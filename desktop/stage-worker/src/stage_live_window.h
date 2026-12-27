@@ -5,13 +5,13 @@
  */
 #pragma once
 
-#include <cstdint>
-#include <functional>
 #include "frame_budget.h"
-
 #include "imgui_stage_hud.h"
 #include "stage_ffmpeg_decoder.h"
 #include "vsp_stream_transport.h"
+
+#include <cstdint>
+#include <functional>
 
 namespace vibe::stage {
 

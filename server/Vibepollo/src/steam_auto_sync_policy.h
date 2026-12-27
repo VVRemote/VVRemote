@@ -11,4 +11,4 @@ namespace platf::steam::autosync {
   // selected artwork sources. It is intentionally independent of apps.json,
   // so a failed write can be retried without treating catalog writes as input.
   std::uint64_t source_fingerprint(const std::vector<game_t> &games);
-}
+}  // namespace platf::steam::autosync

@@ -7,6 +7,10 @@
 #include "amf_encoder.h"
 #include "amf_lifecycle.h"
 
+#include <AMF/components/Component.h>
+#include <AMF/core/Context.h>
+#include <AMF/core/Data.h>
+#include <AMF/core/Factory.h>
 #include <array>
 #include <chrono>
 #include <condition_variable>
@@ -19,11 +23,6 @@
 #include <thread>
 #include <unordered_map>
 #include <wrl/client.h>
-
-#include <AMF/components/Component.h>
-#include <AMF/core/Context.h>
-#include <AMF/core/Data.h>
-#include <AMF/core/Factory.h>
 
 namespace amf {
 
@@ -38,67 +37,62 @@ namespace amf {
     ~amf_d3d11();
 
     bool
-    create_encoder(const amf_config &config,
-      const video::config_t &client_config,
-      const video::sunshine_colorspace_t &colorspace,
-      platf::pix_fmt_e buffer_format) override;
+      create_encoder(const amf_config &config, const video::config_t &client_config, const video::sunshine_colorspace_t &colorspace, platf::pix_fmt_e buffer_format) override;
 
     void
-    destroy_encoder() override;
+      destroy_encoder() override;
 
     amf_encode_result
-    encode_frame(uint64_t frame_index, bool force_idr) override;
+      encode_frame(uint64_t frame_index, bool force_idr) override;
 
     amf_encode_result
-    drain_output(std::chrono::milliseconds timeout) override;
+      drain_output(std::chrono::milliseconds timeout) override;
 
     bool
-    has_output_due() override;
+      has_output_due() override;
 
     bool
-    has_completed_output() override;
+      has_completed_output() override;
 
     bool
-    has_retained_preanalysis_tail() override;
+      has_retained_preanalysis_tail() override;
 
     bool
-    begin_drain() override;
+      begin_drain() override;
 
     bool
-    invalidate_ref_frames(uint64_t first_frame, uint64_t last_frame) override;
+      invalidate_ref_frames(uint64_t first_frame, uint64_t last_frame) override;
 
     bool
-    set_bitrate(int bitrate_kbps) override;
+      set_bitrate(int bitrate_kbps) override;
 
     bool
-    set_hdr_metadata(const std::optional<amf_hdr_metadata> &metadata) override;
+      set_hdr_metadata(const std::optional<amf_hdr_metadata> &metadata) override;
 
     void *
-    get_input_texture() override;
+      get_input_texture() override;
 
     ID3D11Texture2D *
-    acquire_input_texture_for_render();
+      acquire_input_texture_for_render();
 
     void
-    cancel_input_texture_for_render();
+      cancel_input_texture_for_render();
 
   private:
     bool
-    init_amf_library();
+      init_amf_library();
 
     bool
-    configure_encoder(const amf_config &config,
-      const video::config_t &client_config,
-      const video::sunshine_colorspace_t &colorspace);
+      configure_encoder(const amf_config &config, const video::config_t &client_config, const video::sunshine_colorspace_t &colorspace);
 
     AMF_SURFACE_FORMAT
     get_amf_format(platf::pix_fmt_e buffer_format, int bit_depth);
 
     const wchar_t *
-    get_codec_id();
+      get_codec_id();
 
     amf_encoded_frame
-    extract_encoded_frame(const ::amf::AMFDataPtr &output_data);
+      extract_encoded_frame(const ::amf::AMFDataPtr &output_data);
 
     enum class output_query_kind_e {
       produced,
@@ -116,31 +110,32 @@ namespace amf {
     };
 
     output_query_outcome_t
-    query_output_once();
+      query_output_once();
 
     std::optional<output_query_outcome_t>
-    try_query_output_until(
-      uint64_t required_frame_index,
-      std::chrono::steady_clock::time_point deadline) noexcept;
+      try_query_output_until(
+        uint64_t required_frame_index,
+        std::chrono::steady_clock::time_point deadline
+      ) noexcept;
 
     output_query_outcome_t
-    query_output_once_locked();
+      query_output_once_locked();
 
     void
-    output_pump(std::stop_token stop_token) noexcept;
+      output_pump(std::stop_token stop_token) noexcept;
 
     void
-    on_input_surface_released(std::size_t slot_index, uint64_t generation) noexcept;
+      on_input_surface_released(std::size_t slot_index, uint64_t generation) noexcept;
 
     bool
-    ensure_input_surface_count(std::size_t count);
+      ensure_input_surface_count(std::size_t count);
 
     // Safe to call with state_mutex released: device and input_surface_desc are
     // immutable while the encode thread runs. Pool expansion allocates through
     // this so a multi-MB CreateTexture2D never stalls the pump or AMF's
     // release observers behind the lock.
     Microsoft::WRL::ComPtr<ID3D11Texture2D>
-    create_input_surface_texture();
+      create_input_surface_texture();
 
     ID3D11Device *device = nullptr;
     ::amf::AMFFactory *factory = nullptr;
@@ -161,6 +156,7 @@ namespace amf {
 
       void AMF_STD_CALL OnSurfaceDataRelease(::amf::AMFSurface *surface) override;
     };
+
     struct input_surface_slot_t: lifecycle::input_surface_state_t {
       Microsoft::WRL::ComPtr<ID3D11Texture2D> texture;
       // Bumped on every reservation; each AMF wrapper is stamped with the value
@@ -168,6 +164,7 @@ namespace amf {
       // wrapper can never recycle the slot's next occupant.
       uint64_t generation = 0;
     };
+
     std::array<input_surface_slot_t, INPUT_SURFACE_RING_SIZE> input_surface_ring;
     std::array<input_surface_release_observer_t, INPUT_SURFACE_RING_SIZE> input_surface_release_observers;
     std::size_t active_input_surface_count = lifecycle::minimum_input_surface_count;
@@ -195,8 +192,8 @@ namespace amf {
     // sliding window of more recent anchors.
     static constexpr int MAX_LTR_SLOTS = 4;
     static constexpr uint64_t LTR_MARK_INTERVAL = 4;  // Mark LTR every N frames
-    int effective_ltr_slots = 0;    // Clamped to min(max_ltr_frames, MAX_LTR_SLOTS)
-    int current_ltr_slot = 0;      // Which LTR slot to mark next
+    int effective_ltr_slots = 0;  // Clamped to min(max_ltr_frames, MAX_LTR_SLOTS)
+    int current_ltr_slot = 0;  // Which LTR slot to mark next
     std::array<bool, MAX_LTR_SLOTS> ltr_slots_valid {};
     std::array<uint64_t, MAX_LTR_SLOTS> ltr_slot_frame_index {};  // Frame index when each LTR slot was marked
 
@@ -268,6 +265,6 @@ namespace amf {
    * @return AMF encoder or nullptr on failure.
    */
   std::unique_ptr<amf_d3d11>
-  create_amf_d3d11(ID3D11Device *d3d_device);
+    create_amf_d3d11(ID3D11Device *d3d_device);
 
 }  // namespace amf

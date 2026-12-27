@@ -5,9 +5,6 @@
 #ifdef _WIN32
 
   #include "display_helper_request_helpers.h"
-  #include "src/session_display_policy.h"
-
-  #include "src/platform/windows/display_helper_request_policy.h"
 
   #include "src/display_device.h"
   #include "src/display_helper_saved_placement.h"
@@ -16,6 +13,7 @@
   #include "src/platform/common.h"
   #include "src/platform/windows/display_helper_coordinator.h"
   #include "src/platform/windows/display_helper_integration.h"
+  #include "src/platform/windows/display_helper_request_policy.h"
   #include "src/platform/windows/frame_limiter_nvcp.h"
   #include "src/platform/windows/misc.h"
   #include "src/platform/windows/virtual_display.h"
@@ -23,6 +21,7 @@
   #include "src/process.h"
   #include "src/remote_display_topology.h"
   #include "src/rtsp.h"
+  #include "src/session_display_policy.h"
 
   #include <algorithm>
   #include <boost/algorithm/string/predicate.hpp>
@@ -250,7 +249,8 @@ namespace display_helper_integration::helpers {
                             cfg.m_resolution->m_height :
                           session.resolution_override && session.resolution_override->height > 0 ?
                             static_cast<unsigned int>(session.resolution_override->height) :
-                          session.height > 0 ? static_cast<unsigned int>(session.height) : 1080u;
+                          session.height > 0 ? static_cast<unsigned int>(session.height) :
+                                               1080u;
       static const auto windows_build = platf::query_windows_version().build_number;
       const auto maximum = VDISPLAY::policy::maximum_refresh_millihz(height, windows_build);
       if (get_refresh_rate_value(*cfg.m_refresh_rate) * 1000.0 > maximum) {
@@ -306,7 +306,9 @@ namespace display_helper_integration::helpers {
       session_ {session},
       include_request_detail_log_fields_ {include_request_detail_log_fields} {
     effective_video_config_.dd.configuration_option = proc::display_policy::effective_preparation(
-      video_config.dd.configuration_option, session, virtual_display_intended
+      video_config.dd.configuration_option,
+      session,
+      virtual_display_intended
     );
     if (session.virtual_display_mode_override) {
       effective_video_config_.virtual_display_mode = *session.virtual_display_mode_override;
@@ -651,7 +653,8 @@ namespace display_helper_integration::helpers {
       session_ {session},
       include_request_detail_log_fields_ {include_request_detail_log_fields} {
     effective_video_config_.dd.configuration_option = proc::display_policy::effective_preparation(
-      video_config.dd.configuration_option, session
+      video_config.dd.configuration_option,
+      session
     );
     if (session.virtual_display_mode_override) {
       effective_video_config_.virtual_display_mode = *session.virtual_display_mode_override;
@@ -722,7 +725,9 @@ namespace display_helper_integration::helpers {
         // or it can drop a returned physical output again during APPLY.
         if (const auto active_physical = capture_physical_topology()) {
           topology.refresh_settings_baseline = request_policy::physical_topology_extends_baseline(
-            *session_.virtual_display_topology_snapshot, *active_physical);
+            *session_.virtual_display_topology_snapshot,
+            *active_physical
+          );
         }
         // Keep live client outputs when adding the stream to its physical
         // baseline. A physical-only snapshot must never retire another owner.
@@ -794,7 +799,9 @@ namespace display_helper_integration::helpers {
     const auto saved = target && effective_video_config_.virtual_display_mode != config::video_t::virtual_display_mode_e::shared ?
                          remote_display_topology::instance().saved_stream_placement(*target, live_nodes) :
                          remote_display_topology::saved_stream_layout_t {};
-    if (target) apply_saved_stream_layout(builder, saved, target->device_id, layout_flags.isolated);
+    if (target) {
+      apply_saved_stream_layout(builder, saved, target->device_id, layout_flags.isolated);
+    }
     const auto &placement = saved.position;
     const auto request = builder.build();
     if (target && request.configuration && request.configuration->m_device_prep == display_device::SingleDisplayConfiguration::DevicePreparation::EnsurePrimary && (!layout_flags.isolated || placement)) {

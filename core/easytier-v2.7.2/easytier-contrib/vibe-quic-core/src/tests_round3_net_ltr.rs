@@ -157,7 +157,10 @@ fn test_net_r3_01_02_epollet_drain_dead_nic_breaker_3s_prune_and_rebind_poller()
     let waker = Waker::from(cw);
     let mut cx = Context::from_waker(&waker);
 
-    assert!(matches!(poller.as_mut().poll_writable(&mut cx), Poll::Pending));
+    assert!(matches!(
+        poller.as_mut().poll_writable(&mut cx),
+        Poll::Pending
+    ));
     assert_eq!(p4_polls.load(Ordering::Relaxed), 1);
     assert_eq!(p6_polls.load(Ordering::Relaxed), 1);
 

@@ -167,8 +167,11 @@ impl PeerRpcManagerTransport for RpcTransport {
             false
         };
         let bootstrap = self.bootstrap_links.get(&dst_peer_id).map(|id| *id);
-        let same_link = bootstrap.is_some_and(|id| peers.get_peer_by_id(dst_peer_id)
-            .is_some_and(|p| p.get_directly_connections().contains(&id)));
+        let same_link = bootstrap.is_some_and(|id| {
+            peers
+                .get_peer_by_id(dst_peer_id)
+                .is_some_and(|p| p.get_directly_connections().contains(&id))
+        });
         if !public && !same_link && !self.is_secure_mode_enabled {
             msg.try_for_each_packet_mut(|packet| self.encryptor.encrypt(packet))
                 .with_context(|| "encrypt failed")?;
@@ -1010,7 +1013,9 @@ impl PeerManagerCore {
             packet_send,
             my_peer_id,
         ));
-        let _ = rpc_tspt.foreign_peers.set(Arc::downgrade(&foreign_network_client));
+        let _ = rpc_tspt
+            .foreign_peers
+            .set(Arc::downgrade(&foreign_network_client));
 
         let network_name = context.network_name();
         let traffic_tx_metrics = Arc::new(LogicalTrafficMetrics::new(
@@ -3262,7 +3267,8 @@ impl PeerPacketRouter {
             let _ = self.relay_peer_map.handle_handshake_packet(ret).await;
             return;
         }
-        if self.require_encryption && !is_encrypted
+        if self.require_encryption
+            && !is_encrypted
             && !self.allow_local_plaintext(&ret, ingress).await
         {
             return;

@@ -4,6 +4,7 @@
 Usage: python test_legacy_uninstall.py [path/to/dotnet] (requires .NET 8 SDK)
 The process boundary is stubbed; a Windows migration remains an integration test.
 """
+
 import pathlib
 import re
 import subprocess
@@ -18,7 +19,7 @@ for name in ("RunUninstallCommand", "IsNsisUninstaller", "TrySplitExecutableAndA
         raise RuntimeError("Cannot locate method " + name)
     methods.append(match.group())
 
-harness = r'''
+harness = r"""
 using System;
 using System.IO;
 class Test {
@@ -97,10 +98,14 @@ class Test {
       Console.WriteLine("NSIS detection, synchronous launch, custom paths, cleanup, and fallback checks passed.");
     } finally { Directory.Delete(root, true); }
   }
-'''
+"""
 with tempfile.TemporaryDirectory(prefix="vibeshine-nsis-test-") as directory:
     path = pathlib.Path(directory)
-    (path / "Test.csproj").write_text('<Project Sdk="Microsoft.NET.Sdk"><PropertyGroup><OutputType>Exe</OutputType><TargetFramework>net8.0</TargetFramework></PropertyGroup></Project>')
-    (path / "NuGet.Config").write_text('<configuration><packageSources><clear /></packageSources></configuration>')
+    (path / "Test.csproj").write_text(
+        '<Project Sdk="Microsoft.NET.Sdk"><PropertyGroup><OutputType>Exe</OutputType><TargetFramework>net8.0</TargetFramework></PropertyGroup></Project>'
+    )
+    (path / "NuGet.Config").write_text("<configuration><packageSources><clear /></packageSources></configuration>")
     (path / "Test.cs").write_text(harness + "\n".join(methods) + "\n}")
-    subprocess.run([sys.argv[1] if len(sys.argv) > 1 else "dotnet", "run", "--project", str(path / "Test.csproj")], check=True)
+    subprocess.run(
+        [sys.argv[1] if len(sys.argv) > 1 else "dotnet", "run", "--project", str(path / "Test.csproj")], check=True
+    )

@@ -20,29 +20,28 @@ describe('Mac host', () => {
     const preview = vi.fn().mockResolvedValue(undefined);
     const autostart = vi.fn().mockResolvedValue(undefined);
     const save = vi.fn().mockResolvedValue(undefined);
-    useWorkbenchStore.setState({ hostStatus, captureLocalHostPreview: preview, toggleAutostart: autostart,
-      commitScopedConfigPatch: save });
+    useWorkbenchStore.setState({ hostStatus, captureLocalHostPreview: preview, toggleAutostart: autostart, commitScopedConfigPatch: save });
     vi.spyOn(bridge, 'hasTauriInternals').mockReturnValue(true);
-    const invoke = vi.spyOn(bridge, 'invokeDesktopCommand').mockResolvedValue({screen: false, input: false});
+    const invoke = vi.spyOn(bridge, 'invokeDesktopCommand').mockResolvedValue({ screen: false, input: false });
     render(<HostCenterView />);
-    expect(invoke).toHaveBeenCalledWith('macos_host_permissions', {request: null});
+    expect(invoke).toHaveBeenCalledWith('macos_host_permissions', { request: null });
     expect(preview).not.toHaveBeenCalled();
-    expect(screen.queryByRole('switch', {name: '隐私黑屏'})).toBeNull();
-    const allow = screen.getByRole('button', {name:'授权屏幕与系统录音'});
+    expect(screen.queryByRole('switch', { name: '隐私黑屏' })).toBeNull();
+    const allow = screen.getByRole('button', { name: '授权屏幕与系统录音' });
     await waitFor(() => expect(allow).toBeEnabled());
-    invoke.mockResolvedValue({screen: true, input: false});
+    invoke.mockResolvedValue({ screen: true, input: false });
     fireEvent.click(allow);
-    expect(invoke).toHaveBeenLastCalledWith('macos_host_permissions', {request: 'screen'});
+    expect(invoke).toHaveBeenLastCalledWith('macos_host_permissions', { request: 'screen' });
     expect(await screen.findByText('已授权')).toBeVisible();
-    const input = screen.getByRole('button', {name:'授权辅助功能'});
+    const input = screen.getByRole('button', { name: '授权辅助功能' });
     fireEvent.click(input);
-    expect(invoke).toHaveBeenLastCalledWith('macos_host_permissions', {request: 'input'});
-    invoke.mockResolvedValue({screen: true, input: true});
+    expect(invoke).toHaveBeenLastCalledWith('macos_host_permissions', { request: 'input' });
+    invoke.mockResolvedValue({ screen: true, input: true });
     fireEvent.focus(window);
     await waitFor(() => expect(screen.getAllByText('已授权')).toHaveLength(2));
-    expect(invoke).toHaveBeenLastCalledWith('macos_host_permissions', {request: null});
+    expect(invoke).toHaveBeenLastCalledWith('macos_host_permissions', { request: null });
     expect(preview).not.toHaveBeenCalled();
-    fireEvent.click(screen.getByRole('switch', {name:'登录后自动启动'}));
+    fireEvent.click(screen.getByRole('switch', { name: '登录后自动启动' }));
     expect(autostart).toHaveBeenCalledWith(true);
     expect(save).not.toHaveBeenCalled();
   });
@@ -51,13 +50,13 @@ describe('Mac host', () => {
     useWorkbenchStore.setState({ hostStatus });
     render(<HostAdvancedCatalogPanel />);
     expect(screen.getByText('max_bitrate')).toBeVisible();
-    expect(screen.queryByRole('button', {name:'画面采集'})).toBeNull();
+    expect(screen.queryByRole('button', { name: '画面采集' })).toBeNull();
     const search = screen.getByRole('textbox');
-    fireEvent.change(search, {target:{value:'winlogon'}});
+    fireEvent.change(search, { target: { value: 'winlogon' } });
     expect(screen.queryByText('vsp_allow_winlogon_secure_desktop')).toBeNull();
-    fireEvent.change(search, {target:{value:'easytier_listener_port'}});
+    fireEvent.change(search, { target: { value: 'easytier_listener_port' } });
     expect(screen.getByText('easytier_listener_port')).toBeVisible();
-    fireEvent.change(search, {target:{value:'vsp_'}});
+    fireEvent.change(search, { target: { value: 'vsp_' } });
     expect(screen.getByText('vsp_zero_tax_dynamic_fec')).toBeVisible();
     expect(screen.queryByText('vsp_ltr_frame_repair')).toBeNull();
   });
@@ -67,28 +66,29 @@ it('keeps Windows startup independent of stream permissions and removes the reti
   const toggleAutostart = vi.fn().mockResolvedValue(undefined);
   const save = vi.fn().mockResolvedValue(undefined);
   useWorkbenchStore.setState({
-    hostStatus: {...initialMockBootstrap.host_status, os_family: 'windows'},
-    hostConfig: {vsp_allow_winlogon_secure_desktop: true},
-    pairedClients: [{ed25519_pubkey_hex:'ac'.repeat(32),display_name:'Tablet',
-      permissions_mask:0xff,currently_connected:true,last_seen_unix_sec:1}],
-    autostartStatus: null, toggleAutostart, commitScopedConfigPatch:save,
+    hostStatus: { ...initialMockBootstrap.host_status, os_family: 'windows' },
+    hostConfig: { vsp_allow_winlogon_secure_desktop: true },
+    pairedClients: [{ ed25519_pubkey_hex: 'ac'.repeat(32), display_name: 'Tablet', permissions_mask: 0xff, currently_connected: true, last_seen_unix_sec: 1 }],
+    autostartStatus: null,
+    toggleAutostart,
+    commitScopedConfigPatch: save,
   });
-  const {unmount}=render(<HostCenterView/>);
-  const startup=screen.getByRole('switch',{name:'开机自启动'});
+  const { unmount } = render(<HostCenterView />);
+  const startup = screen.getByRole('switch', { name: '开机自启动' });
   expect(startup).not.toBeChecked();
   fireEvent.click(startup);
   expect(toggleAutostart).toHaveBeenCalledWith(true);
   expect(save).not.toHaveBeenCalled();
   unmount();
-  const devices=render(<HostClientsAndAppsPanel/>);
+  const devices = render(<HostClientsAndAppsPanel />);
   expect(screen.getByText('Tablet')).toBeVisible();
   expect(screen.queryByText('管理员权限')).toBeNull();
   devices.unmount();
-  render(<HostAdvancedCatalogPanel/>);
-  fireEvent.change(screen.getByRole('textbox'),{target:{value:'winlogon'}});
+  render(<HostAdvancedCatalogPanel />);
+  fireEvent.change(screen.getByRole('textbox'), { target: { value: 'winlogon' } });
   expect(screen.queryByText('vsp_allow_winlogon_secure_desktop')).toBeNull();
   expect(screen.queryByText(/允许操作 UAC/)).toBeNull();
-  fireEvent.change(screen.getByRole('textbox'), {target: {value: 'vsp_'}});
+  fireEvent.change(screen.getByRole('textbox'), { target: { value: 'vsp_' } });
   expect(screen.getByText('vsp_zero_tax_dynamic_fec')).toBeVisible();
   expect(screen.queryByText('vsp_ltr_frame_repair')).toBeNull();
 });

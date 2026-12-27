@@ -45,7 +45,8 @@ namespace session_history::writer {
     std::size_t priority_limit,
     std::size_t regular_limit,
     std::size_t sample_limit,
-    std::size_t sample_batch_size);
+    std::size_t sample_batch_size
+  );
   void reset_queue_limits_for_tests();
 #endif
 

@@ -13,8 +13,8 @@
 //!   exclusively inside `transport_overlay.rs` memory queues.
 
 use std::net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr};
-use std::sync::{Mutex, RwLock};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::{Mutex, RwLock};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use ring::hmac;
@@ -62,9 +62,9 @@ pub fn crc32_ieee(bytes: &[u8]) -> u32 {
 /// Returns the current `300 s` (`5 min`) rolling UNIX time slot for `0-RTT` offline `VP01` token derivation.
 #[inline]
 pub fn current_vp01_time_slot() -> u64 {
-    SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .map_or(0, |d| d.as_secs() / VspTraversalPolicy::VP01_TOKEN_WINDOW_SECS)
+    SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |d| {
+        d.as_secs() / VspTraversalPolicy::VP01_TOKEN_WINDOW_SECS
+    })
 }
 
 /// Derives a deterministic, non-zero `64-bit` `VP01` `punch_token` offline from the target host's
@@ -249,20 +249,28 @@ impl PrflxProbeFilter {
     }
 
     pub(crate) fn register_probe(
-        &self, tx_id: [u8; 12], peer: Option<(SocketAddr, u64)>,
+        &self,
+        tx_id: [u8; 12],
+        peer: Option<(SocketAddr, u64)>,
     ) -> tokio::sync::oneshot::Receiver<SocketAddr> {
-        self.register_waiter(tx_id,peer.map(|(addr,token)|(addr,Some(token))))
+        self.register_waiter(tx_id, peer.map(|(addr, token)| (addr, Some(token))))
     }
 
     pub(crate) fn register_waiter(
-        &self, tx_id: [u8; 12], peer: Option<(SocketAddr, Option<u64>)>,
+        &self,
+        tx_id: [u8; 12],
+        peer: Option<(SocketAddr, Option<u64>)>,
     ) -> tokio::sync::oneshot::Receiver<SocketAddr> {
         let (tx, rx) = tokio::sync::oneshot::channel();
         if let Ok(mut guard) = self.pending_outbound.lock() {
             if guard.len() >= 16 {
                 guard.remove(0);
             }
-            guard.push(ProbeWaiter { id: tx_id, peer, tx });
+            guard.push(ProbeWaiter {
+                id: tx_id,
+                peer,
+                tx,
+            });
             self.has_pending_outbound.store(true, Ordering::Release);
         }
         rx
@@ -300,10 +308,14 @@ impl PrflxProbeFilter {
             && let Some(pos) = guard.iter().position(|wait| wait.id == tx_id)
         {
             if let Some((peer, token)) = guard[pos].peer {
-                let matches = from.is_some_and(|src| src.port() == peer.port()
-                    && src.ip().to_canonical() == peer.ip().to_canonical())
-                    && token.is_none_or(|t| echo.is_some_and(|e| e.punch_token == t && e.flags & 0x80 != 0));
-                if !matches { return false; }
+                let matches = from.is_some_and(|src| {
+                    src.port() == peer.port() && src.ip().to_canonical() == peer.ip().to_canonical()
+                }) && token.is_none_or(|t| {
+                    echo.is_some_and(|e| e.punch_token == t && e.flags & 0x80 != 0)
+                });
+                if !matches {
+                    return false;
+                }
             }
             let tx = guard.swap_remove(pos).tx;
             self.has_pending_outbound
@@ -324,7 +336,9 @@ impl PrflxProbeFilter {
     /// static ECDH) for an authorized `client_ed25519_pubkey`.
     pub fn register_paired_secret(&self, client_ed25519_pubkey: [u8; 32], secret: [u8; 32]) {
         if let Ok(mut guard) = self.paired_secrets.write()
-            && !guard.iter().any(|(pk, sec)| *pk == client_ed25519_pubkey && *sec == secret)
+            && !guard
+                .iter()
+                .any(|(pk, sec)| *pk == client_ed25519_pubkey && *sec == secret)
         {
             guard.push((client_ed25519_pubkey, secret));
         }
@@ -423,7 +437,11 @@ impl PrflxProbeFilter {
     pub fn evaluate_echo(&self, incoming: Option<PrflxProbePayload>) -> Option<PrflxProbePayload> {
         let req = incoming?;
         let now_slot = current_vp01_time_slot();
-        let slots = [now_slot.saturating_sub(1), now_slot, now_slot.saturating_add(1)];
+        let slots = [
+            now_slot.saturating_sub(1),
+            now_slot,
+            now_slot.saturating_add(1),
+        ];
 
         let exp = self.expected_token.load(Ordering::Acquire);
         if exp != 0 && (req.punch_token ^ exp) == 0 {
@@ -513,8 +531,7 @@ pub fn parse_stun_binding_request(pkt: &[u8]) -> Option<([u8; 12], Option<PrflxP
         } else if atype == VspTraversalPolicy::STUN_ATTR_FINGERPRINT && alen == 4 {
             let expected_fp =
                 crc32_ieee(&pkt[..pos - 4]) ^ VspTraversalPolicy::STUN_FINGERPRINT_XOR;
-            let wire_fp =
-                u32::from_be_bytes([pkt[pos], pkt[pos + 1], pkt[pos + 2], pkt[pos + 3]]);
+            let wire_fp = u32::from_be_bytes([pkt[pos], pkt[pos + 1], pkt[pos + 2], pkt[pos + 3]]);
             if wire_fp != expected_fp {
                 return None;
             }
@@ -548,7 +565,7 @@ pub fn encode_stun_binding_request_stack(
 
 /// Builds a **`76 B` strict zero-amplification (`resp_len <= req_len` across both IPv4 & IPv6)**
 /// RFC 5389 STUN Binding Request carrying comprehension-optional `0x8056 ("VP01")` + `0x8022` pad
-/// + IEEE CRC-32 `0x8028 FINGERPRINT` (100% interoperable with public STUN servers AND accepted
+/// and IEEE CRC-32 `0x8028 FINGERPRINT` (100% interoperable with public STUN servers AND accepted
 /// by VSP `47999/udp`'s zero-amplification gate).
 pub fn encode_vsp_zero_amp_stun_request_stack(
     tx_id: &[u8; 12],
@@ -640,8 +657,7 @@ pub fn encode_stun_binding_response_stack(
     out_buf[2..4].copy_from_slice(&total_msg_len.to_be_bytes());
 
     let fp = crc32_ieee(&out_buf[..pos]) ^ VspTraversalPolicy::STUN_FINGERPRINT_XOR;
-    out_buf[pos..pos + 2]
-        .copy_from_slice(&VspTraversalPolicy::STUN_ATTR_FINGERPRINT.to_be_bytes());
+    out_buf[pos..pos + 2].copy_from_slice(&VspTraversalPolicy::STUN_ATTR_FINGERPRINT.to_be_bytes());
     out_buf[pos + 2..pos + 4].copy_from_slice(&4u16.to_be_bytes());
     out_buf[pos + 4..pos + 8].copy_from_slice(&fp.to_be_bytes());
     pos + 8
@@ -674,8 +690,7 @@ pub fn encode_tunnel_stun_binding_response_stack(
     let total_msg_len = (pos - 20 + 8) as u16;
     out_buf[2..4].copy_from_slice(&total_msg_len.to_be_bytes());
     let fp = crc32_ieee(&out_buf[..pos]) ^ VspTraversalPolicy::STUN_FINGERPRINT_XOR;
-    out_buf[pos..pos + 2]
-        .copy_from_slice(&VspTraversalPolicy::STUN_ATTR_FINGERPRINT.to_be_bytes());
+    out_buf[pos..pos + 2].copy_from_slice(&VspTraversalPolicy::STUN_ATTR_FINGERPRINT.to_be_bytes());
     out_buf[pos + 2..pos + 4].copy_from_slice(&4u16.to_be_bytes());
     out_buf[pos + 4..pos + 8].copy_from_slice(&fp.to_be_bytes());
     pos + 8
@@ -706,7 +721,8 @@ pub fn parse_stun_binding_response_full(
         return None;
     }
     let msg_type = u16::from_be_bytes([pkt[0], pkt[1]]);
-    if msg_type != VspTraversalPolicy::STUN_BINDING_SUCCESS_RESPONSE || &pkt[8..20] != expected_tx_id
+    if msg_type != VspTraversalPolicy::STUN_BINDING_SUCCESS_RESPONSE
+        || &pkt[8..20] != expected_tx_id
     {
         return None;
     }
@@ -859,7 +875,8 @@ pub fn try_handle_inbound_stun_packet_ex(
 
 #[inline]
 pub(crate) fn ensure_physical_stun_target_allowed(target: SocketAddr) -> Result<(), String> {
-    if target.port() == 0 || VspSyntheticFirewallPolicy::is_forbidden_physical_stun_ip(target.ip()) {
+    if target.port() == 0 || VspSyntheticFirewallPolicy::is_forbidden_physical_stun_ip(target.ip())
+    {
         return Err(format!(
             "synthetic, unspecified, or multicast STUN target rejected: {}",
             target
@@ -882,7 +899,8 @@ pub fn register_client_pair_punch_secret(
     secret: [u8; 32],
 ) {
     if let Ok(mut guard) = CLIENT_PAIRED_PUNCH_SECRETS.write() {
-        guard.retain(|(sa, pk, sec)| !(*sa == server_addr && *pk == host_ed25519 && *sec == secret));
+        guard
+            .retain(|(sa, pk, sec)| !(*sa == server_addr && *pk == host_ed25519 && *sec == secret));
         guard.push((server_addr, host_ed25519, secret));
         if guard.len() > 64 {
             let drain_n = guard.len() - 64;
@@ -929,12 +947,8 @@ fn resolve_client_vp01_token_for_target(
     if let Some((host_pk, auth_map, pin_open)) = crate::SERVERS.iter().find_map(|entry| {
         let srv = entry.value();
         (srv.local_addr() == target).then(|| {
-            let open = srv.state.active_pin.read().map_or(false, |g| g.is_some())
-                || srv
-                    .state
-                    .invitation
-                    .read()
-                    .is_ok_and(|g| g.active());
+            let open = srv.state.active_pin.read().is_ok_and(|g| g.is_some())
+                || srv.state.invitation.read().is_ok_and(|g| g.active());
             (
                 srv.state.identity.ed25519_pubkey,
                 srv.state.authorized_ed25519.clone(),
@@ -1043,8 +1057,9 @@ fn probe_stun_over_tunnel(
             bounded_timeout,
         )
         .ok_or_else(|| "tunnel STUN probe timed out".to_string())?;
-    let (mapped_addr, prflx_echo, host_ed25519) = parse_stun_binding_response_full(&resp, &tx_id)
-        .ok_or_else(|| "invalid tunnel STUN response".to_string())?;
+    let (mapped_addr, prflx_echo, host_ed25519) =
+        parse_stun_binding_response_full(&resp, &tx_id)
+            .ok_or_else(|| "invalid tunnel STUN response".to_string())?;
     Ok(StunProbeOutcome {
         mapped_addr,
         rtt_us: rtt_us.max(1),

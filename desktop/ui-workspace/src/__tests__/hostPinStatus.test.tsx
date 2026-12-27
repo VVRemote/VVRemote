@@ -33,15 +33,22 @@ afterEach(() => {
 describe('Host PIN feedback', () => {
   it('accepts a matching completion before the submit response, even for the same controller', async () => {
     let complete!: (reply: bridge.HostPinSubmitResult) => void;
-    const response = new Promise<bridge.HostPinSubmitResult>(resolve => { complete = resolve; });
+    const response = new Promise<bridge.HostPinSubmitResult>((resolve) => {
+      complete = resolve;
+    });
     const { result } = setup();
     act(() => store.setState({ submitControllerPin: () => response }));
     expect(result.current.pinNotice?.text).toContain('已收到配对请求');
     let request!: Promise<void>;
-    act(() => { request = result.current.submit(); });
+    act(() => {
+      request = result.current.submit();
+    });
     act(() => store.setState({ hostStatus: status('paired') }));
     expect(result.current.pinNotice?.text).toContain('正在提交');
-    await act(async () => { complete(accepted); await request; });
+    await act(async () => {
+      complete(accepted);
+      await request;
+    });
     expect(result.current.pinNotice?.text).toBe('设备配对成功');
     expect(result.current.controllerPin).toBe('');
   });
@@ -52,11 +59,12 @@ describe('Host PIN feedback', () => {
     store.setState({ captureLocalHostPreview: preview });
     const { result } = setup();
     await act(() => result.current.submit());
-    act(() => store.setState({
-      pairedClients: [{ ed25519_pubkey_hex: 'b'.repeat(64), display_name: 'other', permissions_mask: 1,
-        currently_connected: true, last_seen_unix_sec: 0 }],
-      hostStatus: { ...status('verifying'), client_connected: true },
-    }));
+    act(() =>
+      store.setState({
+        pairedClients: [{ ed25519_pubkey_hex: 'b'.repeat(64), display_name: 'other', permissions_mask: 1, currently_connected: true, last_seen_unix_sec: 0 }],
+        hostStatus: { ...status('verifying'), client_connected: true },
+      }),
+    );
     expect(preview).toHaveBeenCalledOnce();
     expect(result.current.pinNotice?.pending).toBe(true);
     act(() => store.setState({ hostStatus: status('paired', 'another') }));
@@ -66,11 +74,13 @@ describe('Host PIN feedback', () => {
 
   it('ignores a delayed poll for the preceding attempt and submits only once', async () => {
     const { result, submit } = setup({ ok: true, attempt_id: 'second' });
-    await act(async () => { await Promise.all([result.current.submit(), result.current.submit()]); });
+    await act(async () => {
+      await Promise.all([result.current.submit(), result.current.submit()]);
+    });
     expect(submit).toHaveBeenCalledOnce();
     act(() => store.setState({ hostStatus: status('paired') }));
     expect(result.current.pinNotice?.pending).toBe(true);
-    act(() => store.setState({ hostStatus: status('paired','second') }));
+    act(() => store.setState({ hostStatus: status('paired', 'second') }));
     expect(result.current.pinNotice?.text).toBe('设备配对成功');
   });
 
@@ -87,18 +97,18 @@ describe('Host PIN feedback', () => {
     expect(submit).toHaveBeenCalledTimes(2);
   });
 
-  it.each(['failed', 'cancelled', 'expired', 'idle'] as const)('stops waiting on %s', async state => {
+  it.each(['failed', 'cancelled', 'expired', 'idle'] as const)('stops waiting on %s', async (state) => {
     const { result } = setup();
     await act(() => result.current.submit());
     act(() => store.setState({ hostStatus: status(state) }));
     expect(result.current.pinNotice?.isError).toBe(true);
     expect(result.current.submitting).toBe(false);
-    act(() => store.setState({ hostStatus: status('waiting','next') }));
+    act(() => store.setState({ hostStatus: status('waiting', 'next') }));
     expect(result.current.pinNotice?.text).toContain('已收到配对请求');
     expect(result.current.controllerPin).toBe('');
   });
 
-  it.each(['busy','unavailable'] as const)('handles %s without retaining a pending request', async reason => {
+  it.each(['busy', 'unavailable'] as const)('handles %s without retaining a pending request', async (reason) => {
     const { result } = setup({ ok: false, reason });
     await act(() => result.current.submit());
     expect(result.current.pinNotice?.isError).toBe(true);
@@ -123,13 +133,20 @@ describe('Host PIN feedback', () => {
     vi.useFakeTimers();
     const { result } = setup();
     let done!: (r: bridge.HostPinSubmitResult) => void;
-    const response = new Promise<bridge.HostPinSubmitResult>(resolve => { done = resolve; });
+    const response = new Promise<bridge.HostPinSubmitResult>((resolve) => {
+      done = resolve;
+    });
     act(() => store.setState({ submitControllerPin: () => response }));
     let request!: Promise<void>;
-    act(() => { request = result.current.submit(); });
+    act(() => {
+      request = result.current.submit();
+    });
     act(() => vi.advanceTimersByTime(15001));
     expect(result.current.submitting).toBe(false);
-    await act(async () => { done(accepted); await request; });
+    await act(async () => {
+      done(accepted);
+      await request;
+    });
     expect(result.current.pinNotice?.text).toContain('未能确认');
     act(() => {
       store.setState({ hostStatus: host, submitControllerPin: async () => accepted });
@@ -148,11 +165,13 @@ describe('Host PIN feedback', () => {
     const input = screen.getByLabelText('控制端 6 位 PIN 码');
     expect(input).not.toHaveAttribute('maxlength');
     fireEvent.change(input, { target: { value: '123 4567' } });
-    const button = screen.getByRole('button',{ name: '确认' });
+    const button = screen.getByRole('button', { name: '确认' });
     expect(button).toBeDisabled();
     fireEvent.change(input, { target: { value: '123 456' } });
     expect(input).toHaveValue(pin);
-    await act(async () => { fireEvent.click(button); });
+    await act(async () => {
+      fireEvent.click(button);
+    });
     expect(submit).toHaveBeenCalledOnce();
     expect(submit).toHaveBeenCalledWith(pin);
     const ipc = vi.spyOn(bridge, 'invokeDesktopCommand');
@@ -164,14 +183,12 @@ describe('Host PIN feedback', () => {
     const ipc = vi.spyOn(bridge, 'invokeDesktopCommand').mockResolvedValue({ ttl_seconds: 0 });
     store.setState({
       hostStatus: { ...host, os_family: 'windows' },
-      hostDiagnostics: { udp_quic_listening: true, quic_bound_port: 47999, lan_ip: '192.0.2.5',
-        mapped_wan_endpoint: '', hw_encoder: '', capture_backend: '', easytier_running: false,
-        download_dir: '', received_files: [] },
+      hostDiagnostics: { udp_quic_listening: true, quic_bound_port: 47999, lan_ip: '192.0.2.5', mapped_wan_endpoint: '', hw_encoder: '', capture_backend: '', easytier_running: false, download_dir: '', received_files: [] },
     });
     await store.getState().armCpacePairing();
-    expect(ipc).toHaveBeenLastCalledWith('host_arm_pairing',expect.objectContaining({ hostHint: host.mapped_wan_endpoint }));
+    expect(ipc).toHaveBeenLastCalledWith('host_arm_pairing', expect.objectContaining({ hostHint: host.mapped_wan_endpoint }));
     store.setState({ hostStatus: { ...host, os_family: 'linux' } });
     await store.getState().armCpacePairing();
-    expect(ipc).toHaveBeenLastCalledWith('host_arm_pairing',expect.objectContaining({ hostHint: '192.0.2.5:47999' }));
+    expect(ipc).toHaveBeenLastCalledWith('host_arm_pairing', expect.objectContaining({ hostHint: '192.0.2.5:47999' }));
   });
 });

@@ -2,8 +2,9 @@
  * @file desktop/stage-worker/src/imgui_stage_hud.cpp
  * @brief Implementation of `ImGuiStageHud` (`imgui.md` §1-§3 & `unified-desktop-ui-fusion-architecture.md` §5.2).
  */
-#include "ui_messages.h"
 #include "imgui_stage_hud.h"
+
+#include "ui_messages.h"
 
 #include <algorithm>
 #include <cmath>
@@ -15,32 +16,32 @@ namespace vibe::stage {
 
     // Exact Dark Mode sRGB palette from `imgui.md` §1.1
     constexpr VibeHudTheme kDarkTheme {
-      .window_bg = {0.043f, 0.055f, 0.075f, 0.95f},      // #0B0E13 @ 95%
-      .card_bg = {0.098f, 0.110f, 0.129f, 1.00f},        // #191C21
-      .control_bg = {0.114f, 0.125f, 0.145f, 1.00f},     // #1D2025
+      .window_bg = {0.043f, 0.055f, 0.075f, 0.95f},  // #0B0E13 @ 95%
+      .card_bg = {0.098f, 0.110f, 0.129f, 1.00f},  // #191C21
+      .control_bg = {0.114f, 0.125f, 0.145f, 1.00f},  // #1D2025
       .control_hover = {0.153f, 0.165f, 0.188f, 1.00f},  // #272A30
-      .text = {0.882f, 0.886f, 0.914f, 1.00f},           // #E1E2E9
-      .text_muted = {0.741f, 0.784f, 0.820f, 1.00f},     // #BDC8D1
-      .border = {0.243f, 0.282f, 0.310f, 1.00f},         // #3E484F
-      .primary = {0.345f, 0.651f, 1.000f, 1.00f},        // #58A6FF
-      .secondary = {0.184f, 0.816f, 0.549f, 1.00f},      // #2FD08C
-      .tertiary = {1.000f, 0.757f, 0.463f, 1.00f},       // #FFC176
-      .error = {1.000f, 0.706f, 0.671f, 1.00f},          // #FFB4AB
+      .text = {0.882f, 0.886f, 0.914f, 1.00f},  // #E1E2E9
+      .text_muted = {0.741f, 0.784f, 0.820f, 1.00f},  // #BDC8D1
+      .border = {0.243f, 0.282f, 0.310f, 1.00f},  // #3E484F
+      .primary = {0.345f, 0.651f, 1.000f, 1.00f},  // #58A6FF
+      .secondary = {0.184f, 0.816f, 0.549f, 1.00f},  // #2FD08C
+      .tertiary = {1.000f, 0.757f, 0.463f, 1.00f},  // #FFC176
+      .error = {1.000f, 0.706f, 0.671f, 1.00f},  // #FFB4AB
     };
 
     // Exact Light Mode sRGB palette from `imgui.md` §1.2
     constexpr VibeHudTheme kLightTheme {
-      .window_bg = {1.000f, 1.000f, 1.000f, 0.95f},      // #FFFFFF @ 95%
-      .card_bg = {1.000f, 1.000f, 1.000f, 1.00f},        // #FFFFFF
-      .control_bg = {1.000f, 1.000f, 1.000f, 1.00f},     // #FFFFFF
+      .window_bg = {1.000f, 1.000f, 1.000f, 0.95f},  // #FFFFFF @ 95%
+      .card_bg = {1.000f, 1.000f, 1.000f, 1.00f},  // #FFFFFF
+      .control_bg = {1.000f, 1.000f, 1.000f, 1.00f},  // #FFFFFF
       .control_hover = {0.957f, 0.965f, 0.976f, 1.00f},  // #F4F6F9
-      .text = {0.078f, 0.086f, 0.102f, 1.00f},           // #14161A
-      .text_muted = {0.306f, 0.337f, 0.392f, 1.00f},     // #4E5664
-      .border = {0.882f, 0.898f, 0.925f, 1.00f},         // #E1E5EC
-      .primary = {0.000f, 0.361f, 0.773f, 1.00f},        // #005CC5
-      .secondary = {0.016f, 0.424f, 0.259f, 1.00f},      // #046C42
-      .tertiary = {0.561f, 0.318f, 0.000f, 1.00f},       // #8F5100
-      .error = {0.729f, 0.102f, 0.102f, 1.00f},          // #BA1A1A
+      .text = {0.078f, 0.086f, 0.102f, 1.00f},  // #14161A
+      .text_muted = {0.306f, 0.337f, 0.392f, 1.00f},  // #4E5664
+      .border = {0.882f, 0.898f, 0.925f, 1.00f},  // #E1E5EC
+      .primary = {0.000f, 0.361f, 0.773f, 1.00f},  // #005CC5
+      .secondary = {0.016f, 0.424f, 0.259f, 1.00f},  // #046C42
+      .tertiary = {0.561f, 0.318f, 0.000f, 1.00f},  // #8F5100
+      .error = {0.729f, 0.102f, 0.102f, 1.00f},  // #BA1A1A
     };
 
   }  // namespace
@@ -60,7 +61,8 @@ namespace vibe::stage {
 
   HudUserActionKind ImGuiStageHud::toggle_theme_mode() noexcept {
     theme_mode_ = theme_mode_ == HudThemeMode::System ? HudThemeMode::Light :
-      theme_mode_ == HudThemeMode::Light ? HudThemeMode::Dark : HudThemeMode::System;
+                  theme_mode_ == HudThemeMode::Light  ? HudThemeMode::Dark :
+                                                        HudThemeMode::System;
     return HudUserActionKind::ToggleThemeMode;
   }
 
@@ -315,22 +317,24 @@ namespace vibe::stage {
       case SwapChainColorSpace::SdrSrgb8:
         return HudColorRgbaFloat {r, g, b, a};
 
-      case SwapChainColorSpace::HdrScRgbFp16: {
-        const float gain = sdr_white_nits_ / 80.0f;
-        return HudColorRgbaFloat {r * gain, g * gain, b * gain, a};
-      }
+      case SwapChainColorSpace::HdrScRgbFp16:
+        {
+          const float gain = sdr_white_nits_ / 80.0f;
+          return HudColorRgbaFloat {r * gain, g * gain, b * gain, a};
+        }
 
-      case SwapChainColorSpace::Hdr10Pq1010102: {
-        const float r2020 = 0.627404f * r + 0.329283f * g + 0.043313f * b;
-        const float g2020 = 0.069097f * r + 0.919540f * g + 0.011362f * b;
-        const float b2020 = 0.016391f * r + 0.088013f * g + 0.895595f * b;
-        return HudColorRgbaFloat {
-          linear_nits_to_st2084_pq(r2020 * sdr_white_nits_),
-          linear_nits_to_st2084_pq(g2020 * sdr_white_nits_),
-          linear_nits_to_st2084_pq(b2020 * sdr_white_nits_),
-          a,
-        };
-      }
+      case SwapChainColorSpace::Hdr10Pq1010102:
+        {
+          const float r2020 = 0.627404f * r + 0.329283f * g + 0.043313f * b;
+          const float g2020 = 0.069097f * r + 0.919540f * g + 0.011362f * b;
+          const float b2020 = 0.016391f * r + 0.088013f * g + 0.895595f * b;
+          return HudColorRgbaFloat {
+            linear_nits_to_st2084_pq(r2020 * sdr_white_nits_),
+            linear_nits_to_st2084_pq(g2020 * sdr_white_nits_),
+            linear_nits_to_st2084_pq(b2020 * sdr_white_nits_),
+            a,
+          };
+        }
     }
     return HudColorRgbaFloat {r, g, b, a};
   }

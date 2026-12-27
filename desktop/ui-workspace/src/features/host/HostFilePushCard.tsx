@@ -65,19 +65,23 @@ export function HostFilePushCard() {
       <div className="flex items-center gap-2.5 min-w-0">
         <CloudUpload className="h-4 w-4 text-vd-primary shrink-0" />
         <div className="min-w-0">
-          <span className="block text-xs font-medium text-vd-fg">{tr('push.sendTo')} {clientName}
+          <span className="block text-xs font-medium text-vd-fg">
+            {tr('push.sendTo')} {clientName}
           </span>
-          <span role={notice?.isError ? 'alert' : 'status'}
-            className={`block break-words text-xs ${notice ? (notice.isError ? 'text-vd-error' : 'text-vd-secondary') : 'text-vd-muted'}`}>
+          <span role={notice?.isError ? 'alert' : 'status'} className={`block break-words text-xs ${notice ? (notice.isError ? 'text-vd-error' : 'text-vd-secondary') : 'text-vd-muted'}`}>
             {notice ? notice.text : tr('push.hint')}
           </span>
         </div>
       </div>
       <div className="flex flex-wrap items-center gap-2">
         <Button variant="secondary" size="xs" disabled={busy} onClick={() => void handlePickFolder()}>
-          <FolderPlus className="h-3.5 w-3.5" />{tr('transfer.sendFolder')}</Button>
+          <FolderPlus className="h-3.5 w-3.5" />
+          {tr('transfer.sendFolder')}
+        </Button>
         <Button variant="primary" size="xs" disabled={busy} onClick={() => void handlePickFiles()}>
-          <Upload className="h-3.5 w-3.5" />{tr('push.send')}</Button>
+          <Upload className="h-3.5 w-3.5" />
+          {tr('push.send')}
+        </Button>
       </div>
     </div>
   );

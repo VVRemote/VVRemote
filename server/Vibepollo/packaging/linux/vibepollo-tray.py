@@ -53,8 +53,7 @@ def certificate_fingerprint(port):
 
 class PinnedConnection(http.client.HTTPSConnection):
     def __init__(self, port, fingerprint):
-        super().__init__("127.0.0.1", port, timeout=5,
-                         context=ssl._create_unverified_context())
+        super().__init__("127.0.0.1", port, timeout=5, context=ssl._create_unverified_context())
         self.fingerprint = fingerprint
 
     def connect(self):
@@ -74,9 +73,12 @@ def api_request(port, fingerprint, token, path, method="GET"):
         raise ApiError("Connect an API token to use stream controls")
     connection = PinnedConnection(port, fingerprint)
     try:
-        connection.request(method, path, body="{}" if method == "POST" else None,
-                           headers={"Authorization": "Bearer " + token,
-                                    "Content-Type": "application/json"})
+        connection.request(
+            method,
+            path,
+            body="{}" if method == "POST" else None,
+            headers={"Authorization": "Bearer " + token, "Content-Type": "application/json"},
+        )
         response = connection.getresponse()
         # http.client does not follow redirects, keeping credentials on loopback.
         if response.status in (401, 403):
@@ -103,9 +105,19 @@ def api_request(port, fingerprint, token, path, method="GET"):
 
 def read_services():
     result = subprocess.run(
-        ["/usr/bin/systemctl", "show", HOST, CONTROLLER,
-         "--property=Id", "--property=ActiveState", "--property=SubState"],
-        capture_output=True, text=True, timeout=5, check=True,
+        [
+            "/usr/bin/systemctl",
+            "show",
+            HOST,
+            CONTROLLER,
+            "--property=Id",
+            "--property=ActiveState",
+            "--property=SubState",
+        ],
+        capture_output=True,
+        text=True,
+        timeout=5,
+        check=True,
     )
     services = {}
     for block in result.stdout.strip().split("\n\n"):
@@ -124,8 +136,7 @@ def service_command(action):
 
 
 def run_service_action(action):
-    result = subprocess.run(service_command(action), capture_output=True,
-                            text=True, timeout=90)
+    result = subprocess.run(service_command(action), capture_output=True, text=True, timeout=90)
     if result.returncode:
         raise ApiError(result.stderr.strip() or "Service operation failed")
 
@@ -133,31 +144,37 @@ def run_service_action(action):
 def select_releases(data):
     if not isinstance(data, list):
         raise ApiError("Invalid release metadata")
-    releases = [release for release in data if isinstance(release, dict)
-                and not release.get("draft")
-                and isinstance(release.get("tag_name"), str)
-                and isinstance(release.get("published_at"), str)]
+    releases = [
+        release
+        for release in data
+        if isinstance(release, dict)
+        and not release.get("draft")
+        and isinstance(release.get("tag_name"), str)
+        and isinstance(release.get("published_at"), str)
+    ]
     selected = []
     for prerelease in (False, True):
-        candidates = [release for release in releases
-                      if bool(release.get("prerelease")) == prerelease]
+        candidates = [release for release in releases if bool(release.get("prerelease")) == prerelease]
         if candidates:
             selected.append(max(candidates, key=lambda release: release["published_at"]))
     return selected
 
 
 def check_updates():
-    request = urllib.request.Request(RELEASES_API, headers={
-        "Accept": "application/vnd.github+json", "User-Agent": "Vibepollo-Desktop-Tray",
-    })
+    request = urllib.request.Request(
+        RELEASES_API,
+        headers={
+            "Accept": "application/vnd.github+json",
+            "User-Agent": "Vibepollo-Desktop-Tray",
+        },
+    )
     # Public metadata uses the system CA store and carries no local API token.
     with urllib.request.urlopen(request, timeout=10) as response:
         payload = response.read(2 * 1024 * 1024 + 1)
     if len(payload) > 2 * 1024 * 1024:
         raise ApiError("Release metadata is too large")
     releases = select_releases(json.loads(payload))
-    version = subprocess.run(["/usr/bin/vibepollo", "--version"],
-                             capture_output=True, text=True, timeout=5)
+    version = subprocess.run(["/usr/bin/vibepollo", "--version"], capture_output=True, text=True, timeout=5)
     return version.stdout.strip()[:500] or "Installed version unknown", releases
 
 
@@ -191,8 +208,7 @@ def poll_status(port, settings):
     session, error = None, ""
     if services.get(HOST) == "active" and settings.get("token"):
         try:
-            session = api_request(port, settings.get("fingerprint"),
-                                  settings["token"], "/api/session/status")
+            session = api_request(port, settings.get("fingerprint"), settings["token"], "/api/session/status")
         except Exception as exception:
             error = str(exception)
     return services, session, error
@@ -216,8 +232,9 @@ class Settings:
                         os.mkdir(component, mode=0o700, dir_fd=descriptor)
                     except FileExistsError:
                         pass
-                child = os.open(component, os.O_RDONLY | os.O_DIRECTORY |
-                                os.O_NOFOLLOW | os.O_CLOEXEC, dir_fd=descriptor)
+                child = os.open(
+                    component, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW | os.O_CLOEXEC, dir_fd=descriptor
+                )
                 os.close(descriptor)
                 descriptor = child
                 attributes = os.fstat(descriptor)
@@ -240,14 +257,19 @@ class Settings:
             return {}
         try:
             try:
-                descriptor = os.open("settings.json", os.O_RDONLY | os.O_NOFOLLOW |
-                                     os.O_NONBLOCK | os.O_CLOEXEC, dir_fd=directory)
+                descriptor = os.open(
+                    "settings.json", os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK | os.O_CLOEXEC, dir_fd=directory
+                )
             except FileNotFoundError:
                 return {}
             with os.fdopen(descriptor) as stream:
                 attributes = os.fstat(stream.fileno())
-                if (not stat.S_ISREG(attributes.st_mode) or attributes.st_uid != os.getuid()
-                        or stat.S_IMODE(attributes.st_mode) != 0o600 or attributes.st_nlink != 1):
+                if (
+                    not stat.S_ISREG(attributes.st_mode)
+                    or attributes.st_uid != os.getuid()
+                    or stat.S_IMODE(attributes.st_mode) != 0o600
+                    or attributes.st_nlink != 1
+                ):
                     raise OSError("Unsafe tray settings file")
                 contents = stream.read(16385)
                 if len(contents) > 16384:
@@ -264,8 +286,9 @@ class Settings:
         directory = self._open_directory(create=True)
         temporary = ".settings-" + secrets.token_hex(16)
         try:
-            descriptor = os.open(temporary, os.O_WRONLY | os.O_CREAT | os.O_EXCL |
-                                 os.O_NOFOLLOW | os.O_CLOEXEC, 0o600, dir_fd=directory)
+            descriptor = os.open(
+                temporary, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW | os.O_CLOEXEC, 0o600, dir_fd=directory
+            )
             with os.fdopen(descriptor, "w") as stream:
                 json.dump(data, stream)
                 stream.flush()
@@ -291,7 +314,6 @@ class RequestEpoch:
 
     def accepts(self, value):
         return value == self.value
-
 
 
 class BackgroundRequests(RequestEpoch):
@@ -348,15 +370,24 @@ def main(argv=None):
         print("Run the tray as an ordinary desktop user.", file=sys.stderr)
         return 1
     if not os.environ.get("DBUS_SESSION_BUS_ADDRESS") or not (
-            os.environ.get("WAYLAND_DISPLAY") or os.environ.get("DISPLAY")):
+        os.environ.get("WAYLAND_DISPLAY") or os.environ.get("DISPLAY")
+    ):
         print("Run the tray inside a graphical desktop session.", file=sys.stderr)
         return 1
     try:
         from PySide6.QtCore import QLockFile, QObject, QStandardPaths, QTimer, QUrl, Signal
         from PySide6.QtGui import QAction, QColor, QDesktopServices, QIcon, QPainter, QPixmap
-        from PySide6.QtWidgets import (QApplication, QDialog, QDialogButtonBox,
-                                      QFormLayout, QLabel, QLineEdit, QMenu,
-                                      QMessageBox, QSystemTrayIcon)
+        from PySide6.QtWidgets import (
+            QApplication,
+            QDialog,
+            QDialogButtonBox,
+            QFormLayout,
+            QLabel,
+            QLineEdit,
+            QMenu,
+            QMessageBox,
+            QSystemTrayIcon,
+        )
     except ImportError:
         print("Vibepollo tray requires PySide6 (QtWidgets).", file=sys.stderr)
         return 1
@@ -441,8 +472,12 @@ def main(argv=None):
             return
         if action in ("restart", "stop"):
             verb = "Restart" if action == "restart" else "Quit"
-            if QMessageBox.question(None, f"{verb} Vibepollo?",
-                                    "This ends active streams and the running application.") != QMessageBox.StandardButton.Yes:
+            if (
+                QMessageBox.question(
+                    None, f"{verb} Vibepollo?", "This ends active streams and the running application."
+                )
+                != QMessageBox.StandardButton.Yes
+            ):
                 return
         start_action.setEnabled(False)
         restart_action.setEnabled(False)
@@ -454,14 +489,20 @@ def main(argv=None):
         if not settings.get("token"):
             connect_token()
             return
-        if QMessageBox.question(None, "Stop current application?",
-                                "This ends the running application and its active streams.") != QMessageBox.StandardButton.Yes:
+        if (
+            QMessageBox.question(
+                None, "Stop current application?", "This ends the running application and its active streams."
+            )
+            != QMessageBox.StandardButton.Yes
+        ):
             return
         snapshot = dict(settings)
         epoch.advance()
         close_action.setEnabled(False)
-        submit("close", lambda: api_request(args.port, snapshot.get("fingerprint"),
-                                            snapshot["token"], "/api/apps/close", "POST"))
+        submit(
+            "close",
+            lambda: api_request(args.port, snapshot.get("fingerprint"), snapshot["token"], "/api/apps/close", "POST"),
+        )
 
     def connect_token():
         submit("certificate", lambda: certificate_fingerprint(args.port))
@@ -482,16 +523,25 @@ def main(argv=None):
 
     def token_dialog(fingerprint):
         if settings.get("fingerprint") != fingerprint:
-            formatted = ":".join(fingerprint[i:i + 2] for i in range(0, len(fingerprint), 2))
-            if QMessageBox.question(None, "Trust local Vibepollo certificate?",
-                                    "Verify this SHA-256 fingerprint against the certificate in your local Web UI before connecting:\n\n" + formatted) != QMessageBox.StandardButton.Yes:
+            formatted = ":".join(fingerprint[i : i + 2] for i in range(0, len(fingerprint), 2))
+            if (
+                QMessageBox.question(
+                    None,
+                    "Trust local Vibepollo certificate?",
+                    "Verify this SHA-256 fingerprint against the certificate in your local Web UI before connecting:\n\n"
+                    + formatted,
+                )
+                != QMessageBox.StandardButton.Yes
+            ):
                 return
         dialog = QDialog()
         dialog.setWindowTitle("Connect Vibepollo tray")
         form = QFormLayout(dialog)
-        instructions = QLabel("Create a token in Vibepollo → API Tokens with:\n"
-                              "GET /api/session/status\nPOST /api/apps/close\n\n"
-                              "The token is saved privately for automatic login startup.")
+        instructions = QLabel(
+            "Create a token in Vibepollo → API Tokens with:\n"
+            "GET /api/session/status\nPOST /api/apps/close\n\n"
+            "The token is saved privately for automatic login startup."
+        )
         form.addRow(instructions)
         open_tokens = QDialogButtonBox()
         tokens_button = open_tokens.addButton("Open API Tokens", QDialogButtonBox.ButtonRole.ActionRole)
@@ -511,8 +561,9 @@ def main(argv=None):
             QMessageBox.warning(None, "Invalid token", "Enter a valid API token without whitespace.")
             return
         # Validate before replacing a working token or trusting a new certificate.
-        submit("connect", lambda: (fingerprint, token,
-                                    api_request(args.port, fingerprint, token, "/api/session/status")))
+        submit(
+            "connect", lambda: (fingerprint, token, api_request(args.port, fingerprint, token, "/api/session/status"))
+        )
 
     def completed(kind, result, error):
         nonlocal last_state
@@ -541,8 +592,10 @@ def main(argv=None):
             version, releases = result
             dialog = QMessageBox()
             dialog.setWindowTitle("Vibepollo updates")
-            labels = ["Latest " + ("prerelease" if release.get("prerelease") else "stable")
-                      + ": " + release["tag_name"] for release in releases]
+            labels = [
+                "Latest " + ("prerelease" if release.get("prerelease") else "stable") + ": " + release["tag_name"]
+                for release in releases
+            ]
             dialog.setText(version + "\n\n" + ("\n".join(labels) or "No published releases found"))
             # Show the actual tags rather than claiming a nightly/stable ordering
             # that may not match the host's installed release channel.
@@ -561,7 +614,9 @@ def main(argv=None):
             try:
                 store.save(settings)
             except OSError as error:
-                QMessageBox.warning(None, "Vibepollo", "Connected for this session, but could not save the token: " + str(error))
+                QMessageBox.warning(
+                    None, "Vibepollo", "Connected for this session, but could not save the token: " + str(error)
+                )
             epoch.advance()
             poll()
         elif kind == "poll":
@@ -578,10 +633,15 @@ def main(argv=None):
             stop_action.setEnabled(controller_state == "active")
             can_close = bool(session and session.get("appRunning"))
             close_action.setEnabled(can_close and "close" not in busy)
-            close_action.setText("Stop " + str(session.get("appName") or "current application")[:160]
-                                 if can_close else "No application running" if session is not None
-                                 else "Connect token for application controls" if host_active
-                                 else "No application running")
+            close_action.setText(
+                "Stop " + str(session.get("appName") or "current application")[:160]
+                if can_close
+                else "No application running"
+                if session is not None
+                else "Connect token for application controls"
+                if host_active
+                else "No application running"
+            )
             forget_action.setEnabled(bool(settings.get("token")))
             state = icon, label, services.get(HOST), services.get(CONTROLLER)
             if last_state is not None and state != last_state and not args.no_notifications:

@@ -2,6 +2,7 @@
 
 No live compositor, session broker, or display is changed by these fixtures.
 """
+
 import pathlib
 import re
 import shlex
@@ -26,7 +27,7 @@ def function(source, signature):
     return source[start:end]
 
 
-c_program = r'''
+c_program = r"""
 #define main observer_program_main
 #include "packaging/linux/vibepollo-display-observer.c"
 #undef main
@@ -73,13 +74,14 @@ int main(void) {
   fclose(capture);
   return 0;
 }
-'''
+"""
 
 power = (root / "src/platform/linux/display_power.cpp").read_text()
 subscription = function(power, "void observe_events(")
 # Advance the clock deterministically between READY and the next real event.
 subscription = subscription.replace("std::chrono::steady_clock", "TestClock")
-cpp_program = r'''
+cpp_program = (
+    r"""
 #include <algorithm>
 #include <cassert>
 #include <cerrno>
@@ -131,7 +133,9 @@ struct lease_t {
   }
 };
 namespace platf::display_power {
-''' + subscription + r'''
+"""
+    + subscription
+    + r"""
 }
 void reset(bool broker, const std::string &frames) {
   expected_broker = broker;
@@ -174,13 +178,17 @@ int main() {
   observe_events([&](const auto &) { current = false; return true; }, [&] { return current; });
   assert(starts == 1 && stops == 1); // A retired generation closes its subscription.
 }
-'''
+"""
+)
 
 private_display = (root / "src/platform/linux/private_display.cpp").read_text()
-event_callback = function(private_display, "display_power::observe_events([&](const display_power::observation_t &event)")
+event_callback = function(
+    private_display, "display_power::observe_events([&](const display_power::observation_t &event)"
+)
 event_callback = event_callback.replace("display_power::observe_events(", "auto on_event = ", 1) + ";"
 physical_signature = function(private_display, "json physical_topology_signature(const json &configuration)")
-pipeline_program = r'''
+pipeline_program = (
+    r"""
 #include <algorithm>
 #include <atomic>
 #include <cassert>
@@ -234,7 +242,9 @@ recovery_enqueue_e enqueue_failed_restore_recovery(state_t &, failed_restore_inc
   ++fake::queued; fake::dpms_required = dpms_required;
   return recovery_enqueue_e::queued;
 }
-''' + physical_signature + r'''
+"""
+    + physical_signature
+    + r"""
 using Event = display_power::observation_t;
 Event power(bool known, bool on) { return {Event::kind_e::power, "HDMI-A-1", {known, on}}; }
 Event ready() { return {Event::kind_e::baseline_ready, {}, {}}; }
@@ -254,7 +264,9 @@ void run(const std::vector<Event> &script, const std::function<void(unsigned)> &
   recovery_policy::topology_change_tracker_t<json> physical_topology_events;
   std::map<std::string, display_power::dpms_state_t> sampled_dpms;
   bool ready = false, dpms_wake_observed = false;
-''' + event_callback + r'''
+"""
+    + event_callback
+    + r"""
   unsigned index = 0;
   for (const auto &event : script) {
     if (before) before(index);
@@ -296,26 +308,70 @@ int main() {
   });
   assert(fake::queued == 0 && fake::reads == 1);
 }
-'''
+"""
+)
 
 with tempfile.TemporaryDirectory(prefix="linux-display-events-") as temporary:
     temporary = pathlib.Path(temporary)
     c_source, c_binary = temporary / "events.c", temporary / "events"
     c_source.write_text(c_program)
     flags = shlex.split(subprocess.check_output(["pkg-config", "--cflags", "--libs", "wayland-client"], text=True))
-    subprocess.run([c_compiler, "-std=gnu11", "-Wall", "-Wextra", "-Werror", "-I", str(root),
-                    "-I", str(generated), str(c_source), str(generated / "dpms.c"), *flags,
-                    "-o", str(c_binary)], check=True)
+    subprocess.run(
+        [
+            c_compiler,
+            "-std=gnu11",
+            "-Wall",
+            "-Wextra",
+            "-Werror",
+            "-I",
+            str(root),
+            "-I",
+            str(generated),
+            str(c_source),
+            str(generated / "dpms.c"),
+            *flags,
+            "-o",
+            str(c_binary),
+        ],
+        check=True,
+    )
     subprocess.run([str(c_binary)], check=True)
     cpp_source, cpp_binary = temporary / "subscription.cpp", temporary / "subscription"
     cpp_source.write_text(cpp_program)
-    subprocess.run([compiler, "-std=c++20", "-Wall", "-Wextra", "-Werror", "-I", str(root),
-                    str(cpp_source), "-o", str(cpp_binary)], check=True)
+    subprocess.run(
+        [
+            compiler,
+            "-std=c++20",
+            "-Wall",
+            "-Wextra",
+            "-Werror",
+            "-I",
+            str(root),
+            str(cpp_source),
+            "-o",
+            str(cpp_binary),
+        ],
+        check=True,
+    )
     subprocess.run([str(cpp_binary)], check=True, timeout=10)
     pipeline_source, pipeline_binary = temporary / "pipeline.cpp", temporary / "pipeline"
     pipeline_source.write_text(pipeline_program)
     json_include = generated.parent / "_deps/json-src/include"
     json_flags = ["-I", str(json_include)] if json_include.is_dir() else []
-    subprocess.run([compiler, "-std=c++20", "-Wall", "-Wextra", "-Werror", "-I", str(root),
-                    *json_flags, str(pipeline_source), "-o", str(pipeline_binary)], check=True)
+    subprocess.run(
+        [
+            compiler,
+            "-std=c++20",
+            "-Wall",
+            "-Wextra",
+            "-Werror",
+            "-I",
+            str(root),
+            *json_flags,
+            str(pipeline_source),
+            "-o",
+            str(pipeline_binary),
+        ],
+        check=True,
+    )
     subprocess.run([str(pipeline_binary)], check=True, timeout=10)

@@ -5,6 +5,7 @@ app/config state, and topology ownership are controlled boundaries. Coordinator
 role/refcount behavior is separately exercised by test_remote_display_topology.
 --stream-source permits a before-fix negative control without changing files.
 """
+
 import argparse
 from pathlib import Path
 import re
@@ -30,7 +31,7 @@ def function(source, signature):
     while depth:
         # Alternate platform branches may each open the same enclosing block.
         # Count one branch's braces while retaining both for the C++ compiler.
-        if source[end] == "#" and not source[source.rfind("\n", 0, end) + 1:end].strip():
+        if source[end] == "#" and not source[source.rfind("\n", 0, end) + 1 : end].strip():
             line_end = source.find("\n", end)
             directive = source[end:line_end].split()[0]
             if directive in ("#if", "#ifdef", "#ifndef"):
@@ -50,13 +51,17 @@ def function(source, signature):
 
 
 source = (args.stream_source or args.repo / "src/stream.cpp").read_text()
-functions = "\n".join(function(source, signature) for signature in [
-    "bool has_capture_runtime_owner(const shared_runtime_finalize_context_t &context)",
-    "void start_shared_platform_if_needed()",
-    "bool finalize_shared_runtime_if_idle(",
-])
+functions = "\n".join(
+    function(source, signature)
+    for signature in [
+        "bool has_capture_runtime_owner(const shared_runtime_finalize_context_t &context)",
+        "void start_shared_platform_if_needed()",
+        "bool finalize_shared_runtime_if_idle(",
+    ]
+)
 retry = function((args.repo / "src/nvhttp.cpp").read_text(), "void cleanup_virtual_display_if_idle_locked()")
-program = r'''
+program = (
+    r"""
 #include <algorithm>
 #include <array>
 #include <atomic>
@@ -173,14 +178,18 @@ namespace stream::session {
   void schedule_paused_display_cleanup(std::chrono::seconds, std::string_view, bool,
                                       std::optional<std::array<std::uint8_t,16>>) { ++fake::removals; }
   bool finalize_shared_runtime_if_idle(std::string_view, const shared_runtime_finalize_context_t & = {});
-''' + functions + r'''
+"""
+    + functions
+    + r"""
 }
 namespace nvhttp {
   bool has_stream_session_activity_or_display_cleanup() {
     return stream::session::has_capture_runtime_owner({});
   }
   void cleanup_virtual_display_state(bool) { ++fake::removals; }
-''' + retry + r'''
+"""
+    + retry
+    + r"""
 
 }
 void reset() {
@@ -279,11 +288,26 @@ int main() {
   assert(fake::dispatches == 1 && fake::platform_stops == 1 && !shared_runtime_cleanup_armed);
   std::cout << "paused physical restore: production finalizer cases passed\n";
 }
-'''
+"""
+)
 with tempfile.TemporaryDirectory(prefix="paused-display-restore-") as tmp:
     path = Path(tmp)
     (path / "test.cpp").write_text(program)
-    subprocess.run([args.compiler, "-std=c++20", "-Wall", "-Wextra", "-Werror", "-UNDEBUG",
-                    "-pthread", "-I", str(args.repo),
-                    str(path / "test.cpp"), "-o", str(path / "test")], check=True)
+    subprocess.run(
+        [
+            args.compiler,
+            "-std=c++20",
+            "-Wall",
+            "-Wextra",
+            "-Werror",
+            "-UNDEBUG",
+            "-pthread",
+            "-I",
+            str(args.repo),
+            str(path / "test.cpp"),
+            "-o",
+            str(path / "test"),
+        ],
+        check=True,
+    )
     subprocess.run([str(path / "test")], check=True)

@@ -20,14 +20,16 @@ namespace display_helper::v2 {
       const CancellationToken &token,
       std::chrono::milliseconds delay,
       bool reset_virtual_display,
-      std::function<void(const ApplyOutcome &)> completion) = 0;
+      std::function<void(const ApplyOutcome &)> completion
+    ) = 0;
 
     virtual void dispatch_verification(
       const ApplyRequest &request,
       const std::optional<ActiveTopology> &expected_topology,
       const std::optional<ResolvedConfigurationTarget> &resolved_target,
       const CancellationToken &token,
-      std::function<void(bool)> completion) = 0;
+      std::function<void(bool)> completion
+    ) = 0;
 
     /// Queue a delayed health verification without blocking the state-machine
     /// thread. Simple test dispatchers can use the default immediate behavior.
@@ -37,7 +39,8 @@ namespace display_helper::v2 {
       const std::optional<ResolvedConfigurationTarget> &resolved_target,
       const CancellationToken &token,
       std::chrono::milliseconds delay,
-      std::function<void(bool)> completion) {
+      std::function<void(bool)> completion
+    ) {
       (void) delay;
       dispatch_verification(request, expected_topology, resolved_target, token, std::move(completion));
     }
@@ -46,7 +49,8 @@ namespace display_helper::v2 {
     /// in the dispatcher has reached a cancellation point. RESET is a barrier:
     /// a following APPLY must not be allowed to cancel it.
     virtual void dispatch_reset_staged_apply_state(
-      std::function<void(bool)> completion) {
+      std::function<void(bool)> completion
+    ) {
       completion(false);
     }
 
@@ -55,22 +59,25 @@ namespace display_helper::v2 {
       unsigned int,
       unsigned int,
       const CancellationToken &,
-      std::function<void(bool)> completion) {
+      std::function<void(bool)> completion
+    ) {
       completion(false);
     }
 
     virtual void dispatch_recovery(
       const CancellationToken &token,
       std::chrono::milliseconds delay,
-      std::function<void(const RecoveryOutcome &)> completion) = 0;
+      std::function<void(const RecoveryOutcome &)> completion
+    ) = 0;
 
     virtual void dispatch_recovery_validation(
       const Snapshot &snapshot,
       const CancellationToken &token,
-      std::function<void(bool)> completion) = 0;
+      std::function<void(bool)> completion
+    ) = 0;
   };
 
-  class AsyncDispatcher final : public IAsyncDispatcher {
+  class AsyncDispatcher final: public IAsyncDispatcher {
   public:
     AsyncDispatcher(
       ApplyOperation &apply_operation,
@@ -78,7 +85,8 @@ namespace display_helper::v2 {
       RecoveryOperation &recovery_operation,
       RecoveryValidationOperation &recovery_validation_operation,
       IVirtualDisplayDriver &virtual_display,
-      IClock &clock);
+      IClock &clock
+    );
 
     ~AsyncDispatcher();
 
@@ -87,14 +95,16 @@ namespace display_helper::v2 {
       const CancellationToken &token,
       std::chrono::milliseconds delay,
       bool reset_virtual_display,
-      std::function<void(const ApplyOutcome &)> completion) override;
+      std::function<void(const ApplyOutcome &)> completion
+    ) override;
 
     void dispatch_verification(
       const ApplyRequest &request,
       const std::optional<ActiveTopology> &expected_topology,
       const std::optional<ResolvedConfigurationTarget> &resolved_target,
       const CancellationToken &token,
-      std::function<void(bool)> completion) override;
+      std::function<void(bool)> completion
+    ) override;
 
     void dispatch_verification_after(
       const ApplyRequest &request,
@@ -102,27 +112,32 @@ namespace display_helper::v2 {
       const std::optional<ResolvedConfigurationTarget> &resolved_target,
       const CancellationToken &token,
       std::chrono::milliseconds delay,
-      std::function<void(bool)> completion) override;
+      std::function<void(bool)> completion
+    ) override;
 
     void dispatch_reset_staged_apply_state(
-      std::function<void(bool)> completion) override;
+      std::function<void(bool)> completion
+    ) override;
 
     void dispatch_refresh_rate(
       std::string device_id,
       unsigned int numerator,
       unsigned int denominator,
       const CancellationToken &token,
-      std::function<void(bool)> completion) override;
+      std::function<void(bool)> completion
+    ) override;
 
     void dispatch_recovery(
       const CancellationToken &token,
       std::chrono::milliseconds delay,
-      std::function<void(const RecoveryOutcome &)> completion) override;
+      std::function<void(const RecoveryOutcome &)> completion
+    ) override;
 
     void dispatch_recovery_validation(
       const Snapshot &snapshot,
       const CancellationToken &token,
-      std::function<void(bool)> completion) override;
+      std::function<void(bool)> completion
+    ) override;
 
   private:
     void enqueue_task(std::function<void()> task);

@@ -49,6 +49,5 @@ namespace platf::services {
 
   std::string host_name_or(const host_name_provider_t &provider, std::string fallback = "Vibepollo");
 
-  std::filesystem::path home_config_root(const std::optional<std::filesystem::path> &home,
-                                         const std::filesystem::path &fallback_home);
+  std::filesystem::path home_config_root(const std::optional<std::filesystem::path> &home, const std::filesystem::path &fallback_home);
 }  // namespace platf::services

@@ -3,7 +3,6 @@
  * @brief Standalone compilation unit for input queue packet coalescing (`batch(...)`) (< 160 lines).
  */
 #include "input_internal.h"
-
 #include "utility.h"
 
 namespace input {
@@ -132,16 +131,26 @@ namespace input {
       return batch_result_e::terminate_batch;
     }
     switch (util::endian::little(dest->magic)) {
-      case MOUSE_MOVE_REL_MAGIC_GEN5: return batch_pkt((PNV_REL_MOUSE_MOVE_PACKET) dest, (PNV_REL_MOUSE_MOVE_PACKET) src);
-      case MOUSE_MOVE_ABS_MAGIC: return batch_pkt((PNV_ABS_MOUSE_MOVE_PACKET) dest, (PNV_ABS_MOUSE_MOVE_PACKET) src);
-      case SCROLL_MAGIC_GEN5: return batch_pkt((PNV_SCROLL_PACKET) dest, (PNV_SCROLL_PACKET) src);
-      case SS_HSCROLL_MAGIC: return batch_pkt((PSS_HSCROLL_PACKET) dest, (PSS_HSCROLL_PACKET) src);
-      case MULTI_CONTROLLER_MAGIC_GEN5: return batch_pkt((PNV_MULTI_CONTROLLER_PACKET) dest, (PNV_MULTI_CONTROLLER_PACKET) src);
-      case SS_TOUCH_MAGIC: return batch_pkt((PSS_TOUCH_PACKET) dest, (PSS_TOUCH_PACKET) src);
-      case SS_PEN_MAGIC: return batch_pkt((PSS_PEN_PACKET) dest, (PSS_PEN_PACKET) src);
-      case SS_CONTROLLER_TOUCH_MAGIC: return batch_pkt((PSS_CONTROLLER_TOUCH_PACKET) dest, (PSS_CONTROLLER_TOUCH_PACKET) src);
-      case SS_CONTROLLER_MOTION_MAGIC: return batch_pkt((PSS_CONTROLLER_MOTION_PACKET) dest, (PSS_CONTROLLER_MOTION_PACKET) src);
-      default: return batch_result_e::terminate_batch;
+      case MOUSE_MOVE_REL_MAGIC_GEN5:
+        return batch_pkt((PNV_REL_MOUSE_MOVE_PACKET) dest, (PNV_REL_MOUSE_MOVE_PACKET) src);
+      case MOUSE_MOVE_ABS_MAGIC:
+        return batch_pkt((PNV_ABS_MOUSE_MOVE_PACKET) dest, (PNV_ABS_MOUSE_MOVE_PACKET) src);
+      case SCROLL_MAGIC_GEN5:
+        return batch_pkt((PNV_SCROLL_PACKET) dest, (PNV_SCROLL_PACKET) src);
+      case SS_HSCROLL_MAGIC:
+        return batch_pkt((PSS_HSCROLL_PACKET) dest, (PSS_HSCROLL_PACKET) src);
+      case MULTI_CONTROLLER_MAGIC_GEN5:
+        return batch_pkt((PNV_MULTI_CONTROLLER_PACKET) dest, (PNV_MULTI_CONTROLLER_PACKET) src);
+      case SS_TOUCH_MAGIC:
+        return batch_pkt((PSS_TOUCH_PACKET) dest, (PSS_TOUCH_PACKET) src);
+      case SS_PEN_MAGIC:
+        return batch_pkt((PSS_PEN_PACKET) dest, (PSS_PEN_PACKET) src);
+      case SS_CONTROLLER_TOUCH_MAGIC:
+        return batch_pkt((PSS_CONTROLLER_TOUCH_PACKET) dest, (PSS_CONTROLLER_TOUCH_PACKET) src);
+      case SS_CONTROLLER_MOTION_MAGIC:
+        return batch_pkt((PSS_CONTROLLER_MOTION_PACKET) dest, (PSS_CONTROLLER_MOTION_PACKET) src);
+      default:
+        return batch_result_e::terminate_batch;
     }
   }
 

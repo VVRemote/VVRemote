@@ -1,12 +1,5 @@
 import { tr } from '@/i18n';
-import {
-  useId,
-  type ButtonHTMLAttributes,
-  type HTMLAttributes,
-  type InputHTMLAttributes,
-  type ReactNode,
-  type TextareaHTMLAttributes,
-} from 'react';
+import { useId, type ButtonHTMLAttributes, type HTMLAttributes, type InputHTMLAttributes, type ReactNode, type TextareaHTMLAttributes } from 'react';
 import { createPortal } from 'react-dom';
 import { useModalFocus } from './useModalFocus';
 import { X } from 'lucide-react';
@@ -15,26 +8,14 @@ import { cn } from '@/lib/utils';
 type ButtonVariant = 'primary' | 'secondary' | 'outline' | 'ghost' | 'danger' | 'amber';
 type ButtonSize = 'xs' | 'sm' | 'md' | 'lg' | 'icon';
 
-export function Button({
-  variant = 'secondary',
-  size = 'md',
-  className,
-  children,
-  ...props
-}: ButtonHTMLAttributes<HTMLButtonElement> & { variant?: ButtonVariant; size?: ButtonSize }) {
+export function Button({ variant = 'secondary', size = 'md', className, children, ...props }: ButtonHTMLAttributes<HTMLButtonElement> & { variant?: ButtonVariant; size?: ButtonSize }) {
   const variants: Record<ButtonVariant, string> = {
-    primary:
-      'bg-vd-primary text-vd-on-primary hover:brightness-108 active:brightness-95 border border-vd-primary font-medium',
-    secondary:
-      'bg-vd-high text-vd-fg hover:bg-vd-highest border border-vd-outline font-medium',
-    outline:
-      'bg-vd-container text-vd-fg hover:bg-vd-high border border-vd-outline font-medium',
-    ghost:
-      'bg-transparent text-vd-muted hover:bg-vd-high hover:text-vd-fg border border-transparent',
-    danger:
-      'bg-vd-error-box text-vd-on-error-box hover:bg-vd-error hover:text-vd-on-error border border-vd-error font-medium',
-    amber:
-      'bg-vd-tertiary-box text-vd-on-tertiary-box hover:bg-vd-tertiary hover:text-vd-on-tertiary border border-vd-tertiary font-medium',
+    primary: 'bg-vd-primary text-vd-on-primary hover:brightness-108 active:brightness-95 border border-vd-primary font-medium',
+    secondary: 'bg-vd-high text-vd-fg hover:bg-vd-highest border border-vd-outline font-medium',
+    outline: 'bg-vd-container text-vd-fg hover:bg-vd-high border border-vd-outline font-medium',
+    ghost: 'bg-transparent text-vd-muted hover:bg-vd-high hover:text-vd-fg border border-transparent',
+    danger: 'bg-vd-error-box text-vd-on-error-box hover:bg-vd-error hover:text-vd-on-error border border-vd-error font-medium',
+    amber: 'bg-vd-tertiary-box text-vd-on-tertiary-box hover:bg-vd-tertiary hover:text-vd-on-tertiary border border-vd-tertiary font-medium',
   };
   const sizes: Record<ButtonSize, string> = {
     xs: 'h-7 px-2.5 text-xs rounded-[6px] gap-1',
@@ -46,12 +27,7 @@ export function Button({
   return (
     <button
       type="button"
-      className={cn(
-        'inline-flex items-center justify-center transition-all duration-120 ease-out cursor-pointer disabled:opacity-45 disabled:pointer-events-none select-none whitespace-nowrap',
-        variants[variant],
-        sizes[size],
-        className,
-      )}
+      className={cn('inline-flex items-center justify-center transition-all duration-120 ease-out cursor-pointer disabled:opacity-45 disabled:pointer-events-none select-none whitespace-nowrap', variants[variant], sizes[size], className)}
       {...props}
     >
       {children}
@@ -59,16 +35,7 @@ export function Button({
   );
 }
 
-export type BadgeTone =
-  | 'neutral'
-  | 'primary'
-  | 'secondary'
-  | 'tertiary'
-  | 'error'
-  | 'sky'
-  | 'emerald'
-  | 'amber'
-  | 'rose';
+export type BadgeTone = 'neutral' | 'primary' | 'secondary' | 'tertiary' | 'error' | 'sky' | 'emerald' | 'amber' | 'rose';
 
 export function Badge({
   tone = 'neutral',
@@ -90,28 +57,12 @@ export function Badge({
     error: 'bg-vd-error-box text-vd-on-error-box border-vd-error/40',
     rose: 'bg-vd-error-box text-vd-on-error-box border-vd-error/40',
   };
-  return (
-    <span
-      className={cn(
-        'inline-flex items-center gap-1 rounded-full border px-2.5 py-0.5 text-xs font-medium whitespace-nowrap tabular-nums',
-        tones[tone],
-        className,
-      )}
-    >
-      {children}
-    </span>
-  );
+  return <span className={cn('inline-flex items-center gap-1 rounded-full border px-2.5 py-0.5 text-xs font-medium whitespace-nowrap tabular-nums', tones[tone], className)}>{children}</span>;
 }
 
 export function Card({ className, children, ...props }: HTMLAttributes<HTMLDivElement>) {
   return (
-    <div
-      className={cn(
-        'rounded-[8px] border border-vd-border bg-vd-low text-vd-fg transition-colors duration-120',
-        className,
-      )}
-      {...props}
-    >
+    <div className={cn('rounded-[8px] border border-vd-border bg-vd-low text-vd-fg transition-colors duration-120', className)} {...props}>
       {children}
     </div>
   );
@@ -119,7 +70,12 @@ export function Card({ className, children, ...props }: HTMLAttributes<HTMLDivEl
 
 // A polite region must exist before a result arrives. Mount urgent failures
 // separately so the change is announced even when a modal stays open.
-export function LiveNotice({ id, isError, children, className }: {
+export function LiveNotice({
+  id,
+  isError,
+  children,
+  className,
+}: {
   id?: string;
   isError?: boolean;
   children?: string;
@@ -127,11 +83,14 @@ export function LiveNotice({ id, isError, children, className }: {
 }) {
   return (
     <>
-      <p id={isError ? undefined : id} role="status"
-        className={cn('empty:sr-only break-words text-xs text-vd-secondary', className)}>
+      <p id={isError ? undefined : id} role="status" className={cn('empty:sr-only break-words text-xs text-vd-secondary', className)}>
         {!isError && children}
       </p>
-      {isError && children && <p id={id} role="alert" className="break-words text-xs text-vd-error">{children}</p>}
+      {isError && children && (
+        <p id={id} role="alert" className="break-words text-xs text-vd-error">
+          {children}
+        </p>
+      )}
     </>
   );
 }
@@ -174,10 +133,7 @@ export function Switch({
   ariaLabel: string;
   tone?: 'primary' | 'secondary';
 } & Pick<HTMLAttributes<HTMLButtonElement>, 'aria-describedby'>) {
-  const activeTrack =
-    tone === 'primary'
-      ? 'border-vd-primary bg-vd-primary'
-      : 'border-vd-secondary bg-vd-secondary';
+  const activeTrack = tone === 'primary' ? 'border-vd-primary bg-vd-primary' : 'border-vd-secondary bg-vd-secondary';
   const activeKnob = tone === 'primary' ? 'bg-vd-on-primary' : 'bg-vd-on-secondary';
 
   return (
@@ -189,17 +145,9 @@ export function Switch({
       {...description}
       disabled={disabled}
       onClick={() => onCheckedChange(!checked)}
-      className={cn(
-        'relative inline-flex h-6 w-11 shrink-0 cursor-pointer items-center rounded-full border transition-colors duration-120 ease-out disabled:opacity-45',
-        checked ? activeTrack : 'border-vd-outline bg-vd-highest',
-      )}
+      className={cn('relative inline-flex h-6 w-11 shrink-0 cursor-pointer items-center rounded-full border transition-colors duration-120 ease-out disabled:opacity-45', checked ? activeTrack : 'border-vd-outline bg-vd-highest')}
     >
-      <span
-        className={cn(
-          'inline-block h-4 w-4 transform rounded-full transition-transform duration-120 ease-out',
-          checked ? cn('translate-x-5.5', activeKnob) : 'translate-x-1 bg-vd-muted',
-        )}
-      />
+      <span className={cn('inline-block h-4 w-4 transform rounded-full transition-transform duration-120 ease-out', checked ? cn('translate-x-5.5', activeKnob) : 'translate-x-1 bg-vd-muted')} />
     </button>
   );
 }
@@ -256,7 +204,9 @@ export function ModalDialog({
   maxWidthClass?: string;
 }) {
   const titleId = useId();
-  const dismiss = () => { if (!closeDisabled) onClose(); };
+  const dismiss = () => {
+    if (!closeDisabled) onClose();
+  };
   const dialogRef = useModalFocus(open, dismiss);
   if (!open) return null;
   return createPortal(
@@ -265,22 +215,20 @@ export function ModalDialog({
       aria-modal="true"
       aria-labelledby={titleId}
       className="vd-animate-backdrop fixed inset-0 z-50 m-0 h-full max-h-none w-full max-w-none items-center justify-center bg-black/50 p-4 text-vd-fg backdrop-blur-[2px] open:flex backdrop:bg-transparent"
-      onClick={e => { if (e.target === e.currentTarget) dismiss(); }}
-      onCancel={e => {
+      onClick={(e) => {
+        if (e.target === e.currentTarget) dismiss();
+      }}
+      onCancel={(e) => {
         if (e.target !== e.currentTarget) return;
         e.preventDefault();
         dismiss();
       }}
     >
-      <div
-        tabIndex={-1}
-        className={cn(
-          'vd-animate-modal vd-scroll max-h-[88vh] w-full overflow-y-auto rounded-[8px] border border-vd-border bg-vd-low p-4 shadow-xl flex flex-col gap-3',
-          maxWidthClass,
-        )}
-      >
+      <div tabIndex={-1} className={cn('vd-animate-modal vd-scroll max-h-[88vh] w-full overflow-y-auto rounded-[8px] border border-vd-border bg-vd-low p-4 shadow-xl flex flex-col gap-3', maxWidthClass)}>
         <div className="flex items-center justify-between gap-2">
-          <h2 id={titleId} className="font-display text-sm font-semibold text-vd-fg">{title}</h2>
+          <h2 id={titleId} className="font-display text-sm font-semibold text-vd-fg">
+            {title}
+          </h2>
           <button
             type="button"
             aria-label={tr('nav.closeDialog')}

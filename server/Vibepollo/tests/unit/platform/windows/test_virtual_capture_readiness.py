@@ -6,6 +6,7 @@ The optional source path permits running the same regressions against an older
 revision. Windows display enumeration and the monotonic clock are boundaries;
 the readiness decision, timeout, state reset, and index selection are unmodified.
 """
+
 from pathlib import Path
 import re
 import subprocess
@@ -23,12 +24,13 @@ shutdown_match = re.search(
     r"    while \(encode_session_ctx_queue.running\(\)\) \{\n"
     r"([\s\S]*?^      if \(synced_session_ctxs.empty\(\)\) \{\n"
     r"        return encode_e::ok;\n      \})",
-    source.read_text(), re.M,
+    source.read_text(),
+    re.M,
 )
 # Old revisions have no readiness-loop shutdown handling: tests still exercise
 # their absence by leaving the wrapper body empty.
 shutdown = shutdown_match.group(1) if shutdown_match else ""
-harness = r'''
+harness = r"""
 #include <algorithm>
 #include <chrono>
 #include <cctype>
@@ -191,12 +193,26 @@ int main() {
         "queued live client is retained when all previously admitted clients stop");
   return failures ? 1 : 0;
 }
-'''.replace("// PRODUCTION", function).replace("// SHUTDOWN", shutdown)
+""".replace("// PRODUCTION", function).replace("// SHUTDOWN", shutdown)
 with tempfile.TemporaryDirectory(prefix="virtual-capture-readiness-") as temporary:
     cpp = Path(temporary) / "test.cpp"
     cpp.write_text(harness)
     for platform, flags in [("Windows", ["-D_WIN32"]), ("non-Windows", [])]:
         exe = Path(temporary) / platform
-        subprocess.run(["g++", "-std=c++20", "-Wall", "-Wextra", "-Werror", "-Wno-unused-parameter", *flags, str(cpp), "-o", str(exe)], check=True)
+        subprocess.run(
+            [
+                "g++",
+                "-std=c++20",
+                "-Wall",
+                "-Wextra",
+                "-Werror",
+                "-Wno-unused-parameter",
+                *flags,
+                str(cpp),
+                "-o",
+                str(exe),
+            ],
+            check=True,
+        )
         subprocess.run([str(exe)], check=True)
         print(f"{platform} production virtual capture readiness regressions passed")

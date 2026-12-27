@@ -40,8 +40,10 @@ namespace nvhttp::tls_identity {
   }
 
   authentication_result_t native_store_t::authenticate_certificate(
-    const request_t &request, crypto::x509_t &certificate,
-    crypto::cert_chain_t &chain, std::span<const crypto::p_named_cert_t> clients,
+    const request_t &request,
+    crypto::x509_t &certificate,
+    crypto::cert_chain_t &chain,
+    std::span<const crypto::p_named_cert_t> clients,
     pending_peer_factory_t pending_peer
   ) {
     const auto views = native_client_views(clients);
@@ -53,7 +55,8 @@ namespace nvhttp::tls_identity {
   }
 
   std::optional<crypto::named_cert_t> native_store_t::resolve_snapshot(
-    const request_t &request, std::span<const crypto::p_named_cert_t> clients
+    const request_t &request,
+    std::span<const crypto::p_named_cert_t> clients
   ) {
     const auto views = native_client_views(clients);
     if (!views) {

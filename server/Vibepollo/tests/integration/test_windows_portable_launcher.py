@@ -1,4 +1,5 @@
 """Execute the production launcher with an SDK-free PE child, on Windows or Wine."""
+
 import argparse
 import os
 import shutil
@@ -8,7 +9,7 @@ import tempfile
 from pathlib import Path
 
 
-CHILD = r'''
+CHILD = r"""
 __declspec(dllimport) unsigned long __stdcall GetCurrentDirectoryA(unsigned long, char *);
 __declspec(dllimport) char *__stdcall GetCommandLineA(void);
 __declspec(dllimport) unsigned long __stdcall GetEnvironmentVariableA(const char *, char *, unsigned long);
@@ -28,12 +29,11 @@ void entry(void) {
     line(file, cwd); line(file, GetCommandLineA()); line(file, path); CloseHandle(file);
     ExitProcess((unsigned int)(code[0] - '0'));
 }
-'''
+"""
 
 
 def run(command, **kwargs):
-    result = subprocess.run(command, text=True, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
-                            timeout=60, **kwargs)
+    result = subprocess.run(command, text=True, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, timeout=60, **kwargs)
     if result.returncode:
         raise AssertionError(f"{command}: {result.returncode}\n{result.stdout}")
     return result
@@ -57,8 +57,18 @@ def main():
         source.write_text(CHILD)
         obj = fixture / "child.obj"
         run([args.clang, "--target=x86_64-pc-windows-msvc", "-c", str(source), "-o", str(obj)])
-        run([args.link, "/entry:entry", "/subsystem:console", "/nodefaultlib", "/machine:x64",
-             f"/out:{fixture / 'child.exe'}", str(obj), args.kernel32])
+        run(
+            [
+                args.link,
+                "/entry:entry",
+                "/subsystem:console",
+                "/nodefaultlib",
+                "/machine:x64",
+                f"/out:{fixture / 'child.exe'}",
+                str(obj),
+                args.kernel32,
+            ]
+        )
         shutil.copyfile(fixture / "child.exe", package / "sunshine.exe")
         portable = args.repository.resolve() / "packaging/windows/portable"
         shutil.copyfile(portable / "start-portable.cmd", package / "start-portable.cmd")
@@ -70,22 +80,43 @@ def main():
         observed = package / "launcher-observed.txt"
         env = {**os.environ, "PORTABLE_TEST_EXIT": "0"}
         prefix = [args.wine] if args.wine else []
+
         def windows_path(path):
             return "Z:" + str(path).replace("/", "\\") if args.wine else str(path)
-        (fixture / "external-launch.cmd").write_text('@echo off\n"' + windows_path(package / "start-portable.cmd").replace("%", "%%") + '"\n')
+
+        (fixture / "external-launch.cmd").write_text(
+            '@echo off\n"' + windows_path(package / "start-portable.cmd").replace("%", "%%") + '"\n'
+        )
+
         def launch(*, external=False, code=0):
             env["PORTABLE_TEST_EXIT"] = str(code)
             # An external invocation proves that the launcher changes directory.
             # An inherited /v:on invocation checks literal ! characters in its path.
             command = "external-launch.cmd" if external else "start-portable.cmd"
-            result = subprocess.run([*prefix, "cmd.exe", "/d", "/v:off" if external else "/v:on", "/c", command],
-                                    cwd=fixture if external else package, env=env, input="\n", text=True,
-                                    stdout=subprocess.PIPE, stderr=subprocess.STDOUT, timeout=60)
+            result = subprocess.run(
+                [*prefix, "cmd.exe", "/d", "/v:off" if external else "/v:on", "/c", command],
+                cwd=fixture if external else package,
+                env=env,
+                input="\n",
+                text=True,
+                stdout=subprocess.PIPE,
+                stderr=subprocess.STDOUT,
+                timeout=60,
+            )
             if result.returncode != code:
-                raise AssertionError(f"Launcher external={external} expected {code}, got {result.returncode}:\n{result.stdout}")
+                raise AssertionError(
+                    f"Launcher external={external} expected {code}, got {result.returncode}:\n{result.stdout}"
+                )
             return result
-        for external, code, inherited in ((True, 0, None), (False, 0, None), (False, 7, None),
-                                           (True, 7, "0"), (False, 7, "0"), (False, 0, "7")):
+
+        for external, code, inherited in (
+            (True, 0, None),
+            (False, 0, None),
+            (False, 7, None),
+            (True, 7, "0"),
+            (False, 7, "0"),
+            (False, 0, "7"),
+        ):
             if inherited is None:
                 env.pop("ERRORLEVEL", None)
             else:
@@ -98,7 +129,9 @@ def main():
             assert path.lower().startswith((expected + "\\;" + expected + "\\tools;").lower()), path
             assert {p.name: p.read_bytes() for p in config.iterdir()} == originals
             observed.unlink()
-        print("PASS: actual launcher changes cwd, passes config, finds bundled DLL paths, preserves private state, handles inherited delayed expansion and propagates host exit status despite inherited ERRORLEVEL=0/7")
+        print(
+            "PASS: actual launcher changes cwd, passes config, finds bundled DLL paths, preserves private state, handles inherited delayed expansion and propagates host exit status despite inherited ERRORLEVEL=0/7"
+        )
         for missing in (package / "sunshine.exe", config / "sunshine.conf"):
             saved = missing.read_bytes()
             missing.unlink()
@@ -112,7 +145,9 @@ def main():
         collision = config / ".portable-write-write-probe-write-probe.tmp"
         collision.mkdir()
         denied = launch(code=1)
-        assert not observed.exists(), "Failed write probe launched the child: " + denied.stdout + repr(list(config.iterdir()))
+        assert not observed.exists(), (
+            "Failed write probe launched the child: " + denied.stdout + repr(list(config.iterdir()))
+        )
         collision.rmdir()
         assert {p.name: p.read_bytes() for p in config.iterdir()} == originals
         if args.wine:

@@ -4,19 +4,39 @@
 TLS authority, sockets, native sleep and physical recovery are controlled endpoints.
 No native power, stream, display or device operation is performed.
 """
+
 import argparse
 from pathlib import Path
 import subprocess
-p=argparse.ArgumentParser();p.add_argument('--source',type=Path,required=True);p.add_argument('--build-dir',type=Path,required=True);p.add_argument('--compiler',default='g++');p.add_argument('--json-include',default='');p.add_argument('--boost-include',default='');a=p.parse_args();root=a.source.resolve();out=a.build_dir.resolve();out.mkdir(parents=True,exist_ok=True)
-nv=(root/'src/nvhttp.cpp').read_text()
+
+p = argparse.ArgumentParser()
+p.add_argument("--source", type=Path, required=True)
+p.add_argument("--build-dir", type=Path, required=True)
+p.add_argument("--compiler", default="g++")
+p.add_argument("--json-include", default="")
+p.add_argument("--boost-include", default="")
+a = p.parse_args()
+root = a.source.resolve()
+out = a.build_dir.resolve()
+out.mkdir(parents=True, exist_ok=True)
+nv = (root / "src/nvhttp.cpp").read_text()
+
+
 def body(signature):
- s=nv.index(signature);return nv[s:nv.index('\n  }',s)+len('\n  }')]
+    s = nv.index(signature)
+    return nv[s : nv.index("\n  }", s) + len("\n  }")]
+
+
 def statement(signature):
- s=nv.index(signature);return nv[s:nv.index('\n    };',s)+len('\n    };')]
-terminal=body('  void terminate_all_streams_from_host(');post=body('  void post_sleep(')
-adapter=statement('    auto run_on_blocking_pool =')+'\n'+statement('    auto run_blocking_nvhttp =')
-route=statement('    https_server.resource["^/power-actions/v1/sleep$"]')
-support=r'''
+    s = nv.index(signature)
+    return nv[s : nv.index("\n    };", s) + len("\n    };")]
+
+
+terminal = body("  void terminate_all_streams_from_host(")
+post = body("  void post_sleep(")
+adapter = statement("    auto run_on_blocking_pool =") + "\n" + statement("    auto run_blocking_nvhttp =")
+route = statement('    https_server.resource["^/power-actions/v1/sleep$"]')
+support = r"""
 #include "src/host_stream_control.h"
 #include "src/nvhttp_dispatch.h"
 #include "src/power_action_http.h"
@@ -63,8 +83,8 @@ namespace nvhttp {
   .suspend_if_authorized=[] {++native_calls;if(native_endpoint)native_endpoint();return true;},
   .respond=[response](const auto&value){return power_action::write_response(response,value);}
  };}
-'''
-common=r'''
+"""
+common = r"""
 }
 int failures=0;void check(bool ok,const char*label){std::cout<<(ok?"PASS ":"FAIL ")<<label<<'\n';if(!ok)++failures;}
 struct Gate {std::promise<void>arrived,release;std::shared_future<void>go=release.get_future();std::future<void>entered=arrived.get_future();void block(){arrived.set_value();go.wait();}bool wait(){return entered.wait_for(2s)==std::future_status::ready;}void open(){release.set_value();}};
@@ -74,8 +94,8 @@ req_https_t request(){auto q=std::make_shared<Request>();auto hooks=nvhttp::powe
 struct Routes {thread_pool_util::ThreadPool pool;Server https_server;
  Routes(){auto &blocking_route_pool=pool;namespace dispatch=nvhttp::dispatch;auto mutation_admission=std::make_shared<single_flight::admission_t>();using nvhttp::post_sleep;
 #define _WIN32
-'''
-checks=r'''
+"""
+checks = r"""
 #undef _WIN32
  }
  void submit(resp_https_t r,req_https_t q){https_server.resource.at("^/power-actions/v1/sleep$").at("POST")(r,q);}
@@ -110,21 +130,41 @@ void late(){
  physical.open();terminal.get();
 }
 int main(int argc,char**argv){if(argc!=2)return 2;std::string name=argv[1];if(name=="queued")queued();else if(name=="flush")admitted(true);else if(name=="native")admitted(false);else if(name=="late")late();else return 2;return failures?1:0;}
-'''
-cpp=out/'production-power-terminal-composition.cpp';cpp.write_text(support+terminal+post+common+adapter+'\n'+route+checks)
-exe=out/'production-power-terminal-composition';cmd=[a.compiler,'-std=c++23','-Wall','-Wextra','-Werror','-pthread','-I',str(root),'-I',str(root/'third-party')]
-for include in (a.json_include+';'+a.boost_include).split(';'):
- if include:cmd+=['-I',str(Path(include).resolve())]
-power_object=out/'power_action.o'
+"""
+cpp = out / "production-power-terminal-composition.cpp"
+cpp.write_text(support + terminal + post + common + adapter + "\n" + route + checks)
+exe = out / "production-power-terminal-composition"
+cmd = [
+    a.compiler,
+    "-std=c++23",
+    "-Wall",
+    "-Wextra",
+    "-Werror",
+    "-pthread",
+    "-I",
+    str(root),
+    "-I",
+    str(root / "third-party"),
+]
+for include in (a.json_include + ";" + a.boost_include).split(";"):
+    if include:
+        cmd += ["-I", str(Path(include).resolve())]
+power_object = out / "power_action.o"
 # The existing service uses defaulted aggregate members. Compile its complete
 # body with normal warning flags; keep the extracted new fixture under Werror.
-subprocess.run([arg for arg in cmd if arg!='-Werror']+['-c',str(root/'src/power_action.cpp'),'-o',str(power_object)],check=True)
-subprocess.run(cmd+[str(cpp),str(power_object),'-lcrypto','-o',str(exe)],check=True)
-failed=[]
-for case in ['queued','flush','native','late']:
- print('CASE',case,flush=True)
- try:
-  result=subprocess.run([str(exe),case],timeout=12)
-  if result.returncode:failed.append(case)
- except subprocess.TimeoutExpired:failed.append(case+': timeout')
-if failed:raise SystemExit('Failed cases: '+', '.join(failed))
+subprocess.run(
+    [arg for arg in cmd if arg != "-Werror"] + ["-c", str(root / "src/power_action.cpp"), "-o", str(power_object)],
+    check=True,
+)
+subprocess.run(cmd + [str(cpp), str(power_object), "-lcrypto", "-o", str(exe)], check=True)
+failed = []
+for case in ["queued", "flush", "native", "late"]:
+    print("CASE", case, flush=True)
+    try:
+        result = subprocess.run([str(exe), case], timeout=12)
+        if result.returncode:
+            failed.append(case)
+    except subprocess.TimeoutExpired:
+        failed.append(case + ": timeout")
+if failed:
+    raise SystemExit("Failed cases: " + ", ".join(failed))

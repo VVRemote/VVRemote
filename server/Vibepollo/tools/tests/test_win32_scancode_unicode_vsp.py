@@ -9,6 +9,7 @@
 4. `VspServerRuntime::tick()` lock-free external callback dispatch (`stop()` inside `on_ime_utf8` without deadlock),
    `clear_authorized_ed25519_keys()` hot-reload revocation, and active capture monitor viewport sync (< 480 lines).
 """
+
 import argparse
 import os
 import subprocess
@@ -28,7 +29,7 @@ def extract_function(source: str, signature: str) -> str:
     return source[start:end]
 
 
-HARNESS_CPP = r'''
+HARNESS_CPP = r"""
 #if defined(__MINGW32__)
 // Prime the MinGW standard library before selecting the portable Win32 test doubles.
 #define _USE_MATH_DEFINES
@@ -974,7 +975,7 @@ int main() {
   std::cout << "[PASS] Round-4 & Round-5 Full Suite: Gateway Port-Mapper FFI, rc==0 Ed25519 Retention, Disconnect Race & Held-Input Auto-Release Verified!\n";
   return 0;
 }
-'''
+"""
 
 
 def main() -> None:
@@ -983,8 +984,14 @@ def main() -> None:
     args, _ = parser.parse_known_args()
 
     win_input_src = (ROOT / "src/platform/windows/input.cpp").read_text(encoding="utf-8")
-    scroll_funcs = extract_function(win_input_src, "void scroll(") + "\n" + extract_function(win_input_src, "void hscroll(")
-    ptr_src = (ROOT / "src/platform/windows/input_pointer.cpp").read_text(encoding="utf-8").replace('#include "input_context_types.h"', "")
+    scroll_funcs = (
+        extract_function(win_input_src, "void scroll(") + "\n" + extract_function(win_input_src, "void hscroll(")
+    )
+    ptr_src = (
+        (ROOT / "src/platform/windows/input_pointer.cpp")
+        .read_text(encoding="utf-8")
+        .replace('#include "input_context_types.h"', "")
+    )
     cpp_src = HARNESS_CPP.replace("__SCROLL_FUNCS__", scroll_funcs).replace("__INPUT_POINTER_CPP__", ptr_src)
     stub_hdr = (ROOT / "tools/tests/mock_vsp_win32_input_env.h").read_text(encoding="utf-8")
 
@@ -997,10 +1004,21 @@ def main() -> None:
 
         subprocess.run(
             [
-                args.compiler, "-std=c++23", "-O2", "-Wall", "-Wextra", "-Werror",
-                "-DVIBE_WITH_VSP_QUIC_FFI=1", "-DVIBE_VSP_COORDINATOR_STANDALONE_TEST=1",
-                f"-I{tmp_dir}", f"-I{ROOT}", f"-iquote{ROOT / 'src'}", "-pthread",
-                str(harness_path), "-o", str(exe_path),
+                args.compiler,
+                "-std=c++23",
+                "-O2",
+                "-Wall",
+                "-Wextra",
+                "-Werror",
+                "-DVIBE_WITH_VSP_QUIC_FFI=1",
+                "-DVIBE_VSP_COORDINATOR_STANDALONE_TEST=1",
+                f"-I{tmp_dir}",
+                f"-I{ROOT}",
+                f"-iquote{ROOT / 'src'}",
+                "-pthread",
+                str(harness_path),
+                "-o",
+                str(exe_path),
             ],
             check=True,
         )

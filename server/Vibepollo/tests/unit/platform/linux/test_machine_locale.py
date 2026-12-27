@@ -35,17 +35,16 @@ def function(source, name):
         raise AssertionError(f"missing function: {name}")
     closing = "}" if match[1] == "{" else ")"
     if source[match.end()] != "\n":
-        return source[match.start():source.index("\n", match.end())]
+        return source[match.start() : source.index("\n", match.end())]
     end = source.index("\n" + closing + "\n", match.end()) + 2
-    return source[match.start():end]
+    return source[match.start() : end]
 
 
 def prologue(source):
     """Execute the actual entrypoint header, stopping before any host actions."""
     lines = []
     for line in source.splitlines():
-        if (not line.strip() or line.lstrip().startswith("#")
-                or line.startswith(("set ", "export ", "umask "))):
+        if not line.strip() or line.lstrip().startswith("#") or line.startswith(("set ", "export ", "umask ")):
             lines.append(line)
         else:
             break
@@ -55,7 +54,9 @@ def prologue(source):
 with tempfile.TemporaryDirectory(prefix=f"{brand}-locale-test-") as directory:
     fixture = pathlib.Path(directory)
     stat_helper = fixture / "stat"
-    stat_helper.write_text(f"#!{sys.executable}\n" + r'''
+    stat_helper.write_text(
+        f"#!{sys.executable}\n"
+        + r"""
 import os, pathlib, stat, sys
 fmt = sys.argv[sys.argv.index('-c') + 1]
 metadata = pathlib.Path(sys.argv[-1]).lstat()
@@ -70,10 +71,10 @@ values = {'U': 'root', 'G': 'root', 'u': os.environ.get('FIXTURE_UID', '0'),
 for key, value in values.items():
     fmt = fmt.replace('%' + key, value)
 print(fmt)
-''')
+"""
+    )
     stat_helper.chmod(0o755)
-    env = dict(os.environ, LC_ALL="C.UTF-8", LANG="es_ES.UTF-8", LANGUAGE="es",
-               STAT_HELPER=str(stat_helper))
+    env = dict(os.environ, LC_ALL="C.UTF-8", LANG="es_ES.UTF-8", LANGUAGE="es", STAT_HELPER=str(stat_helper))
     # Confirm the fixture really reproduces the translated output that broke
     # production, rather than silently supplying English on every invocation.
     probe = subprocess.check_output([str(stat_helper), "-c", "%F", str(stat_helper)], env=env, text=True)
@@ -87,12 +88,18 @@ print(fmt)
     policy = fixture / "machine.conf"
     policy.write_text("desktop_user=alice\n")
     policy.chmod(0o600)
-    script = prologue(controller) + fixture_stat + "\n".join(
-        function(controller, name).replace("/usr/bin/stat", "fixture_stat")
-        .replace("/usr/bin/getent", "fixture_getent")
-        for name in ("valid_user", "valid_uid", "read_settings"))
+    script = (
+        prologue(controller)
+        + fixture_stat
+        + "\n".join(
+            function(controller, name)
+            .replace("/usr/bin/stat", "fixture_stat")
+            .replace("/usr/bin/getent", "fixture_getent")
+            for name in ("valid_user", "valid_uid", "read_settings")
+        )
+    )
     script += f"\nsettings_file={shlex.quote(str(policy))}\n"
-    script += r'''
+    script += r"""
 fixture_getent() { printf 'alice:x:1000:1000:Alice:/home/alice:/bin/bash\n'; }
 read_settings
 [[ "$desktop_user:$desktop_uid" == alice:1000 ]]
@@ -106,14 +113,13 @@ printf 'desktop_user=alice\n' >"$settings_file"
 mv "$settings_file" "$settings_file.real"
 ln -s "$settings_file.real" "$settings_file"
 if read_settings; then exit 83; fi
-'''
+"""
     run(script)
     print("PASS: controller accepts translated-locale policy and rejects unsafe policy")
 
     rpm = (linux / "copr/Sunshine.spec").read_text()
     lifecycle_sources = [("Arch install/upgrade/remove", (linux / f"Arch/{brand}.install").read_text())]
-    lifecycle_sources += [(name, (linux / hook_paths[name]).read_text())
-                          for name in ("preinst", "postinst", "prerm")]
+    lifecycle_sources += [(name, (linux / hook_paths[name]).read_text()) for name in ("preinst", "postinst", "prerm")]
     for section, following in (("pre", "post"), ("post", "preun"), ("preun", "files")):
         source = rpm.split(f"\n%{section}\n", 1)[1].split(f"\n%{following}\n", 1)[0]
         lifecycle_sources.append((f"RPM {section}", source.replace("%%", "%")))
@@ -127,7 +133,7 @@ if read_settings; then exit 83; fi
         script = prologue(source) + fixture_stat
         script += function(source, name).replace("stat -c", "fixture_stat -c")
         script += f"\nhelper={shlex.quote(str(helper))}\n"
-        script += f'''
+        script += f"""
 {name} "$helper"
 chmod 777 "$helper"
 if {name} "$helper"; then exit 84; fi
@@ -141,7 +147,7 @@ rm "$helper.link"
 ln "$helper" "$helper.hardlink"
 if {name} "$helper"; then exit 87; fi
 rm "$helper.hardlink"
-'''
+"""
         run(script)
         print(f"PASS: {label} helper guard accepts localized install and rejects unsafe files")
 
@@ -172,15 +178,17 @@ rm "$helper.hardlink"
         (boot_links / unit).symlink_to(expected)
     retirement = "vibepollo_retire_obsolete_boot_links || return 1"
     assert arch.count(retirement) == 1
-    arch = arch.replace(retirement,
-                        f"vibepollo_retire_obsolete_boot_links {shlex.quote(str(boot_root))} || return 1")
+    arch = arch.replace(retirement, f"vibepollo_retire_obsolete_boot_links {shlex.quote(str(boot_root))} || return 1")
     arch = arch.replace("stat -c", "fixture_stat -c")
     trace = fixture / "lifecycle-trace"
     env["TRACE"] = str(trace)
-    script = fixture_stat + arch + f'''
+    script = (
+        fixture_stat
+        + arch
+        + f"""
 systemctl() {{ printf 'systemctl %s\\n' "$*" >>"$TRACE"; }}
 {brand}_quiesce_or_abort() {{
-  {brand}_privileged_helper_is_safe {shlex.quote(str(helpers / (brand + '-machine-host')))} || return 1
+  {brand}_privileged_helper_is_safe {shlex.quote(str(helpers / (brand + "-machine-host")))} || return 1
   printf 'quiesce\\n' >>"$TRACE"
 }}
 {brand}_unmask_host_for_controller() {{ printf 'unmask\\n' >>"$TRACE"; }}
@@ -200,7 +208,8 @@ pre_remove
 pre_install
 post_install
 [[ $(cat pairings) == existing-pairings ]]
-'''
+"""
+    )
     run(script)
     calls = trace.read_text().splitlines()
     assert not any(boot_links.iterdir()), "obsolete fixture boot links survived retirement"
@@ -233,7 +242,10 @@ post_install
     # than /. This catches the reported failure without privileged syscalls.
     user_exec = function(host, "user_exec").replace("/usr/bin/id", "fixture_id")
     user_exec = user_exec.replace("/usr/bin/setpriv", "fixture_setpriv")
-    run(prologue(host) + user_exec + r'''
+    run(
+        prologue(host)
+        + user_exec
+        + r"""
 fixture_id() { printf '1000\n'; }
 fixture_setpriv() {
   [[ "$PWD" == / ]] || { echo 'inaccessible inherited working directory' >&2; return 1; }
@@ -247,7 +259,8 @@ user_exec alice /usr/bin/find "$original" -maxdepth 0 >/dev/null
 # Preserve pipe input, arguments and failure status across the cwd isolation.
 [[ $(printf 'input\n' | user_exec alice /usr/bin/cat) == input ]]
 if user_exec alice /usr/bin/false; then exit 88; fi
-''')
+"""
+    )
     print("PASS: dropped-UID helper uses / and preserves caller cwd, stdin and failure status")
 
     # Reproduce GNU find's actual cwd failure without requiring root: remove
@@ -258,7 +271,10 @@ if user_exec alice /usr/bin/false; then exit 88; fi
         private.mkdir(mode=0o700)
         real_wrapper = function(host, "user_exec").replace("/usr/bin/setpriv", "fixture_setpriv")
         current_user = pwd.getpwuid(os.getuid()).pw_name
-        cwd_script = prologue(host) + real_wrapper + r'''
+        cwd_script = (
+            prologue(host)
+            + real_wrapper
+            + r"""
 fixture_setpriv() {
   [[ "$1:$2:$3:$4:$5:$6:$7" == "--reuid:$(id -u):--regid:$(id -g):--init-groups:--no-new-privs:--" ]] || return 90
   shift 7
@@ -272,11 +288,16 @@ trap 'chmod 700 "$original"' EXIT
 if /usr/bin/find "$STAT_HELPER" -maxdepth 0 >/dev/null 2>&3; then exit 91; fi
 user_exec "$FIXTURE_CURRENT_USER" /usr/bin/find "$STAT_HELPER" -maxdepth 0
 [[ "$PWD" == "$original" ]]
-'''
+"""
+        )
         try:
-            result = subprocess.run([bash, "-eu", "-c", cwd_script], cwd=private,
-                                    env=dict(env, FIXTURE_CURRENT_USER=current_user),
-                                    capture_output=True, text=True)
+            result = subprocess.run(
+                [bash, "-eu", "-c", cwd_script],
+                cwd=private,
+                env=dict(env, FIXTURE_CURRENT_USER=current_user),
+                capture_output=True,
+                text=True,
+            )
             assert result.returncode == 0, result.stderr
             assert result.stdout == str(stat_helper) + "\n", result.stdout
             assert result.stderr == "", result.stderr

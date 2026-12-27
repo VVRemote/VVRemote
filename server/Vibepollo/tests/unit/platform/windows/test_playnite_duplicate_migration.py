@@ -1,4 +1,5 @@
 """Exercise the production migration on real temporary extension directories."""
+
 from pathlib import Path
 import os
 import shutil
@@ -12,7 +13,7 @@ if not compiler:
 with tempfile.TemporaryDirectory(prefix="playnite-duplicate-") as temporary:
     root = Path(temporary)
     cpp = root / "migration.cpp"
-    cpp.write_text(r'''
+    cpp.write_text(r"""
 #include "src/platform/windows/playnite_plugin_migration.h"
 #include <cassert>
 #include <iostream>
@@ -122,9 +123,11 @@ int main(int, char **argv) {
   assert(disable_duplicate(active, old, error));
   std::cout << "PASS: two-root migration, partial deployment, retry, preservation, ownership and path safety\n";
 }
-''')
+""")
     executable = root / "migration"
-    subprocess.run([compiler, "-std=c++17", "-Wall", "-Wextra", "-I", str(repo), str(cpp), "-o", str(executable)], check=True)
+    subprocess.run(
+        [compiler, "-std=c++17", "-Wall", "-Wextra", "-I", str(repo), str(cpp), "-o", str(executable)], check=True
+    )
     subprocess.run([str(executable), str(root)], check=True, timeout=10)
 
     # Compile the installer's actual discovery/marker guard against simulated
@@ -133,7 +136,8 @@ int main(int, char **argv) {
     start = source.index("      const auto alternate = alternate_connector_dir(destDir);")
     end = source.index("      std::wstring playniteExe;", start)
     guard = source[start:end]
-    cpp.write_text(r'''
+    cpp.write_text(
+        r"""
 #include "src/platform/windows/playnite_plugin_migration.h"
 #include <cassert>
 #include <fstream>
@@ -145,7 +149,9 @@ std::optional<fs::path> alternate_connector_dir(const fs::path &) { return alter
 bool resolve_extensions_dir_via_per_user_install(fs::path &out) { out = installed_fixture; return !out.empty(); }
 bool guard(const fs::path &destDir, std::string &error_out) {
   std::error_code ec;
-''' + guard + r'''
+"""
+        + guard
+        + r"""
   return true;
 }
 int main(int, char **argv) {
@@ -168,7 +174,10 @@ int main(int, char **argv) {
     assert(fs::exists(profile / "new-version"));
   }
 }
-''')
-    subprocess.run([compiler, "-std=c++17", "-Wall", "-Wextra", "-I", str(repo), str(cpp), "-o", str(executable)], check=True)
+"""
+    )
+    subprocess.run(
+        [compiler, "-std=c++17", "-Wall", "-Wextra", "-I", str(repo), str(cpp), "-o", str(executable)], check=True
+    )
     subprocess.run([str(executable), str(root)], check=True, timeout=10)
     print("PASS: unresolved installed target and absent-alternate deployment guards")

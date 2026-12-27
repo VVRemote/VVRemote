@@ -286,6 +286,7 @@ jobs:
             -PabiFilter="$ABI_LIST" \
             :app:testNonRoot_gameDebugUnitTest \
             :app:testNonRoot_gameReleaseUnitTest \
+            :app:lintNonRoot_gameRelease \
             :app:packageNonRoot_gameRelease
           sccache -s || true
 

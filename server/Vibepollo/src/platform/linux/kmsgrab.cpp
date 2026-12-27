@@ -16,10 +16,9 @@
 #include <linux/dma-buf.h>
 #include <sys/ioctl.h>
 #include <sys/mman.h>
+#include <vibeshine_drm_uapi.h>
 #include <xf86drm.h>
 #include <xf86drmMode.h>
-
-#include <vibeshine_drm_uapi.h>
 
 // local includes
 #include "capture_status.h"
@@ -398,7 +397,7 @@ namespace platf {
           }
         }
         BOOST_LOG(info) << path << " -> "sv << driver_name << " "sv
-                         << ver->version_major << '.' << ver->version_minor << '.' << ver->version_patchlevel;
+                        << ver->version_major << '.' << ver->version_minor << '.' << ver->version_patchlevel;
 
         if (drmSetClientCap(fd.el, DRM_CLIENT_CAP_UNIVERSAL_PLANES, 1)) {
           BOOST_LOG(error) << "GPU driver doesn't support universal planes: "sv << path;
@@ -439,7 +438,9 @@ namespace platf {
           auto *owned = static_cast<drmModeFB2 *>(std::calloc(1, sizeof(drmModeFB2)));
           if (!owned) {
             for (const auto buffer : buffers) {
-              if (buffer >= 0) close(buffer);
+              if (buffer >= 0) {
+                close(buffer);
+              }
             }
             return nullptr;
           }
@@ -992,7 +993,9 @@ namespace platf {
                 // than whichever connector was enumerated last for that CRTC.
                 if (linux_display::hyprland_kms_session() &&
                     (!selected_monitor || !connector.connected ||
-                     connector.name != selected_monitor->connector_name)) continue;
+                     connector.name != selected_monitor->connector_name)) {
+                  continue;
+                }
                 BOOST_LOG(info) << "Found connector ID ["sv << connector.connector_id << ']';
 
                 connector_id = connector.connector_id;
@@ -1108,24 +1111,42 @@ namespace platf {
       // connector's current DRM state to explicitly establish SDR. No output
       // mutation or SDR conversion is implied by an SDR client request.
       bool sdr_capture_allowed(bool initialize_metadata = false) {
-        if (!linux_display::hyprland_kms_session()) return true;
-        if (!connector_id) return false;
+        if (!linux_display::hyprland_kms_session()) {
+          return true;
+        }
+        if (!connector_id) {
+          return false;
+        }
         const auto connector = card.connector(*connector_id);
-        if (!connector || connector->connection != DRM_MODE_CONNECTED || !connector->encoder_id) return false;
+        if (!connector || connector->connection != DRM_MODE_CONNECTED || !connector->encoder_id) {
+          return false;
+        }
         const auto encoder = card.encoder(connector->encoder_id);
-        if (!encoder || encoder->crtc_id != crtc_id) return false;
+        if (!encoder || encoder->crtc_id != crtc_id) {
+          return false;
+        }
         const auto properties = card.connector_props(*connector_id);
-        if (std::ranges::any_of(properties, [](const auto &property) { return !property.first; })) return false;
+        if (std::ranges::any_of(properties, [](const auto &property) {
+              return !property.first;
+            })) {
+          return false;
+        }
         const auto blob_id = card.prop_value_by_name(properties, "HDR_OUTPUT_METADATA"sv);
-        if (!blob_id) return false;
+        if (!blob_id) {
+          return false;
+        }
         std::optional<hdr::state_t> state;
         if (*blob_id == 0) {
           state = hdr::state_t {};
         } else {
           prop_blob_t blob = drmModeGetPropertyBlob(card.fd.el, *blob_id);
-          if (!blob || !blob->data || blob->length < sizeof(hdr_output_metadata)) return false;
+          if (!blob || !blob->data || blob->length < sizeof(hdr_output_metadata)) {
+            return false;
+          }
           state = hdr::parse_blob(blob->data, blob->length);
-          if (!state || state->eotf != 0) return false;
+          if (!state || state->eotf != 0) {
+            return false;
+          }
         }
         // The factory owns this new display exclusively. Seed the exact
         // validated SDR observation before publishing it to encoder getters;
@@ -1357,12 +1378,13 @@ namespace platf {
           // the preceding read was complete. A present zero value is SDR.
           if (linux_display::hyprland_kms_session() &&
               (!current_hdr_metadata_blob_id ||
-               std::ranges::any_of(connector_props, [](const auto &property) { return !property.first; }))) {
+               std::ranges::any_of(connector_props, [](const auto &property) {
+                 return !property.first;
+               }))) {
             BOOST_LOG(error) << "Hyprland KMS connector properties became unreadable"sv;
             return capture_e::reinit;
           }
-          if (hdr_metadata_generation.refresh(card.fd.el, hdr_metadata_blob_id,
-                current_hdr_metadata_blob_id, linux_display::hyprland_kms_session()) == capture_e::reinit) {
+          if (hdr_metadata_generation.refresh(card.fd.el, hdr_metadata_blob_id, current_hdr_metadata_blob_id, linux_display::hyprland_kms_session()) == capture_e::reinit) {
             BOOST_LOG(info) << "Reinitializing capture after HDR metadata change"sv;
             return capture_e::reinit;
           }
@@ -1528,7 +1550,9 @@ namespace platf {
           request.abi_version == VIBESHINE_DRM_FRAME_ABI_VERSION &&
           request.crtc_id == static_cast<std::uint32_t>(crtc_id) &&
           request.reserved_u32 == 0 &&
-          std::ranges::all_of(request.reserved, [](std::uint64_t value) { return value == 0; });
+          std::ranges::all_of(request.reserved, [](std::uint64_t value) {
+            return value == 0;
+          });
         if (!common_fields_valid) {
           BOOST_LOG(error) << "Vibepollo DRM returned an invalid frame ABI response."sv;
           return frame_export_e::unsupported;
@@ -1538,10 +1562,18 @@ namespace platf {
           const bool empty_descriptor = request.width == 0 && request.height == 0 &&
                                         request.fourcc == 0 && request.modifier == 0 &&
                                         request.plane_count == 0 &&
-                                        std::ranges::all_of(request.dma_buf_fds, [](std::int32_t fd) { return fd == -1; }) &&
-                                        std::ranges::all_of(request.sync_file_fds, [](std::int32_t fd) { return fd == -1; }) &&
-                                        std::ranges::all_of(request.pitches, [](std::uint32_t value) { return value == 0; }) &&
-                                        std::ranges::all_of(request.offsets, [](std::uint32_t value) { return value == 0; });
+                                        std::ranges::all_of(request.dma_buf_fds, [](std::int32_t fd) {
+                                          return fd == -1;
+                                        }) &&
+                                        std::ranges::all_of(request.sync_file_fds, [](std::int32_t fd) {
+                                          return fd == -1;
+                                        }) &&
+                                        std::ranges::all_of(request.pitches, [](std::uint32_t value) {
+                                          return value == 0;
+                                        }) &&
+                                        std::ranges::all_of(request.offsets, [](std::uint32_t value) {
+                                          return value == 0;
+                                        });
           if (!empty_descriptor) {
             BOOST_LOG(error) << "Vibepollo DRM returned a malformed empty frame."sv;
             return frame_export_e::unsupported;
@@ -1622,7 +1654,8 @@ namespace platf {
         const auto trace_start_timestamp = std::chrono::steady_clock::now();
         const auto trace_start_wall_ns = std::chrono::duration_cast<std::chrono::nanoseconds>(
                                            std::chrono::system_clock::now().time_since_epoch()
-        ).count();
+        )
+                                           .count();
         drm_timing_trace::write([&](auto &trace) {
           trace << "kind=trace_start crtc=" << crtc_id
                 << " seq=" << presentation_sequence
@@ -1932,7 +1965,8 @@ namespace platf {
                 source_presentation_interval_logger.collect_and_log(
                   std::chrono::duration<double, std::milli>(
                     *captured_timestamp - *last_source_presentation_timestamp
-                  ).count()
+                  )
+                    .count()
                 );
               }
               last_source_presentation_timestamp = captured_timestamp;
@@ -1947,14 +1981,16 @@ namespace platf {
                 capture_delivery_interval_logger.collect_and_log(
                   std::chrono::duration<double, std::milli>(
                     *capture_delivery_timestamp - *last_capture_delivery_timestamp
-                  ).count()
+                  )
+                    .count()
                 );
               }
               last_capture_delivery_timestamp = capture_delivery_timestamp;
               presentation_to_capture_latency_logger.collect_and_log(
                 std::chrono::duration<double, std::milli>(
                   *capture_delivery_timestamp - *captured_timestamp
-                ).count()
+                )
+                  .count()
               );
 
               // Presentation time remains source metadata. Actual pacing is

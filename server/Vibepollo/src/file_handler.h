@@ -27,8 +27,7 @@ namespace file_handler {
     virtual bool create_directories(const std::filesystem::path &path) = 0;
     virtual std::string read(const std::filesystem::path &path) const = 0;
     virtual bool write(const std::filesystem::path &path, std::string_view contents) = 0;
-    virtual replace_result_e replace(const std::filesystem::path &temporary,
-                                     const std::filesystem::path &target) = 0;
+    virtual replace_result_e replace(const std::filesystem::path &temporary, const std::filesystem::path &target) = 0;
     virtual std::optional<bool> read_only(const std::filesystem::path &path) const = 0;
     virtual bool set_read_only(const std::filesystem::path &path, bool read_only) = 0;
     virtual void remove(const std::filesystem::path &path) = 0;

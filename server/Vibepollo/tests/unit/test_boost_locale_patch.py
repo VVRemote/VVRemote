@@ -1,4 +1,5 @@
 """Exercise the pinned Boost.Locale source-group correction with real CMake."""
+
 import os
 from pathlib import Path
 import shutil
@@ -21,11 +22,21 @@ class BoostLocalePatch(unittest.TestCase):
             (locale / "include/boost/locale").mkdir(parents=True)
             (locale / "include/boost/locale.hpp").touch()
             (locale / "include/boost/locale/generator.hpp").touch()
-            (root / "CMakeLists.txt").write_text('cmake_minimum_required(VERSION 3.16)\nproject(probe NONE)\nadd_subdirectory(libs/locale)\n')
+            (root / "CMakeLists.txt").write_text(
+                "cmake_minimum_required(VERSION 3.16)\nproject(probe NONE)\nadd_subdirectory(libs/locale)\n"
+            )
             cmake_file = locale / "CMakeLists.txt"
-            cmake_file.write_text('set(sources_inc include/boost/locale.hpp include/boost/locale/generator.hpp)\n' + ORIGINAL + '\nsource_group("headers" FILES "include/boost/locale.hpp")\n')
+            cmake_file.write_text(
+                "set(sources_inc include/boost/locale.hpp include/boost/locale/generator.hpp)\n"
+                + ORIGINAL
+                + '\nsource_group("headers" FILES "include/boost/locale.hpp")\n'
+            )
+
             def configure():
-                return subprocess.run([CMAKE, "-S", str(root), "-B", str(root / "build")], capture_output=True, text=True)
+                return subprocess.run(
+                    [CMAKE, "-S", str(root), "-B", str(root / "build")], capture_output=True, text=True
+                )
+
             before = configure()
             if before.returncode != 0:
                 self.assertIn("is not a prefix of file", " ".join(before.stderr.split()))
@@ -48,7 +59,9 @@ class BoostLocalePatch(unittest.TestCase):
             target = root / "libs/locale/CMakeLists.txt"
             target.parent.mkdir(parents=True)
             target.write_text("# Different upstream dependency\n")
-            result = subprocess.run([CMAKE, "-DBOOST_SOURCE_DIR=" + str(root), "-P", str(PATCH)], capture_output=True, text=True)
+            result = subprocess.run(
+                [CMAKE, "-DBOOST_SOURCE_DIR=" + str(root), "-P", str(PATCH)], capture_output=True, text=True
+            )
             self.assertNotEqual(result.returncode, 0)
             self.assertIn("Unexpected Boost.Locale source grouping", result.stderr)
             self.assertEqual(target.read_text(), "# Different upstream dependency\n")

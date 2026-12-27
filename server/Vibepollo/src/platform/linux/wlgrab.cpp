@@ -3,8 +3,8 @@
  * @brief Definitions for wlgrab capture.
  */
 // standard includes
-#include <thread>
 #include <optional>
+#include <thread>
 
 // local includes
 #include "cuda.h"
@@ -448,7 +448,9 @@ namespace platf {
     }
 
     const auto roundtrip = [&] {
-      if (deadline) return display.roundtrip_until(*deadline, allowed);
+      if (deadline) {
+        return display.roundtrip_until(*deadline, allowed);
+      }
       display.roundtrip();
       return true;
     };
@@ -456,7 +458,9 @@ namespace platf {
     wl::interface_t interface;
     interface.listen(display.registry());
 
-    if (!roundtrip()) return {};
+    if (!roundtrip()) {
+      return {};
+    }
 
     if (!interface[wl::interface_t::XDG_OUTPUT]) {
       BOOST_LOG(warning) << "[wlgrab] Missing Wayland wire for xdg_output"sv;
@@ -475,7 +479,9 @@ namespace platf {
       monitor->listen(interface.output_manager);
     }
 
-    if (!roundtrip()) return {};
+    if (!roundtrip()) {
+      return {};
+    }
 
     BOOST_LOG(info) << "[wlgrab] -------- Start of Wayland monitor list --------"sv;
 

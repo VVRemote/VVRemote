@@ -1,12 +1,11 @@
 #include "src/platform/windows/display_helper_v2/snapshot.h"
 
+#include "src/platform/windows/display_helper_v2/diagnostics.h"
+
 #include <algorithm>
+#include <nlohmann/json.hpp>
 #include <sstream>
 #include <utility>
-
-#include <nlohmann/json.hpp>
-
-#include "src/platform/windows/display_helper_v2/diagnostics.h"
 
 namespace display_helper::v2 {
   namespace {
@@ -38,8 +37,9 @@ namespace display_helper::v2 {
       return oss.str();
     }
   }  // namespace
-  TextSnapshotStorage::TextSnapshotStorage(SnapshotStorageKeys keys, ITextStorage &text_storage)
-    : keys_(std::move(keys)),
+
+  TextSnapshotStorage::TextSnapshotStorage(SnapshotStorageKeys keys, ITextStorage &text_storage):
+      keys_(std::move(keys)),
       text_storage_(text_storage) {}
 
   std::optional<Snapshot> TextSnapshotStorage::load(SnapshotTier tier) {
@@ -82,7 +82,8 @@ namespace display_helper::v2 {
 
   std::vector<std::string> TextSnapshotStorage::missing_devices(
     const Snapshot &snapshot,
-    const std::set<std::string> &available) {
+    const std::set<std::string> &available
+  ) {
     std::set<std::string> devices;
     for (const auto &group : snapshot.m_topology) {
       for (const auto &id : group) {
@@ -138,7 +139,8 @@ namespace display_helper::v2 {
 
   std::vector<std::string> InMemorySnapshotStorage::missing_devices(
     const Snapshot &snapshot,
-    const std::set<std::string> &available) {
+    const std::set<std::string> &available
+  ) {
     std::set<std::string> devices;
     for (const auto &group : snapshot.m_topology) {
       for (const auto &id : group) {
@@ -162,8 +164,8 @@ namespace display_helper::v2 {
     return missing;
   }
 
-  SnapshotService::SnapshotService(IDisplaySettings &display)
-    : display_(display) {}
+  SnapshotService::SnapshotService(IDisplaySettings &display):
+      display_(display) {}
 
   Snapshot SnapshotService::capture() const {
     return display_.capture_snapshot();
@@ -209,8 +211,8 @@ namespace display_helper::v2 {
     return display_.topology_is_valid(topology);
   }
 
-  SnapshotPersistence::SnapshotPersistence(ISnapshotStorage &storage)
-    : storage_(storage) {}
+  SnapshotPersistence::SnapshotPersistence(ISnapshotStorage &storage):
+      storage_(storage) {}
 
   void SnapshotPersistence::set_prefer_golden_first(bool prefer) {
     prefer_golden_first_ = prefer;
@@ -226,7 +228,8 @@ namespace display_helper::v2 {
   bool SnapshotPersistence::save(
     SnapshotTier tier,
     Snapshot snapshot,
-    const std::set<std::string> &blacklist) {
+    const std::set<std::string> &blacklist
+  ) {
     if (!filter_snapshot_devices(snapshot, blacklist)) {
       return false;
     }
@@ -235,7 +238,8 @@ namespace display_helper::v2 {
 
   std::optional<Snapshot> SnapshotPersistence::load(
     SnapshotTier tier,
-    const std::set<std::string> &available) {
+    const std::set<std::string> &available
+  ) {
     BOOST_LOG(debug) << "Snapshot: attempting to load tier '" << tier_to_string(tier) << "'";
 
     auto snapshot = storage_.load(tier);
@@ -269,7 +273,8 @@ namespace display_helper::v2 {
 
   bool SnapshotPersistence::filter_snapshot_devices(
     Snapshot &snapshot,
-    const std::set<std::string> &blacklist) {
+    const std::set<std::string> &blacklist
+  ) {
     if (blacklist.empty()) {
       return true;
     }

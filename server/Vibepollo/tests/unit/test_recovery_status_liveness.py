@@ -1,4 +1,5 @@
 """Compile and exercise the production HeartbeatMonitor class in isolation."""
+
 import pathlib
 import subprocess
 import sys
@@ -23,7 +24,8 @@ for index in range(open_brace, len(runtime)):
 assert end is not None, "could not extract the production HeartbeatMonitor class"
 heartbeat_class = runtime[start:end]
 
-test_source = r"""
+test_source = (
+    r"""
 #include <chrono>
 #include <mutex>
 #include <optional>
@@ -34,7 +36,9 @@ namespace display_helper::v2 {
     virtual ~IClock() = default;
     virtual std::chrono::steady_clock::time_point now() = 0;
   };
-""" + heartbeat_class + r"""
+"""
+    + heartbeat_class
+    + r"""
   class FakeClock final : public IClock {
   public:
     std::chrono::steady_clock::time_point now() override { return now_; }
@@ -60,6 +64,7 @@ int main() {
   return 0;
 }
 """
+)
 
 with tempfile.TemporaryDirectory(prefix="vibeshine-recovery-liveness-") as temporary:
     source = pathlib.Path(temporary) / "heartbeat_test.cpp"

@@ -53,7 +53,9 @@ impl LanAttempt {
     ) -> bool {
         generation == self.generation
             && physical == self.physical
-            && self.acks_before.is_none_or(|acks| connection.stats().frame_rx.acks == acks)
+            && self
+                .acks_before
+                .is_none_or(|acks| connection.stats().frame_rx.acks == acks)
     }
 
     pub(crate) fn still_current(&self, ctrl: &DualPathRaceController) -> bool {
@@ -231,8 +233,15 @@ pub(crate) async fn run_lan_direct_upgrade_attempt(
     let pinned = ctrl.pinned_server_ed25519;
     let token = ctrl.probe_punch_token();
     let Ok(hit_opt) = tokio::task::spawn_blocking(move || {
-        probe_verified_lan_socket(pinned, token, current_phys, allow_same_addr_rebind || route_changed)
-    }).await else {
+        probe_verified_lan_socket(
+            pinned,
+            token,
+            current_phys,
+            allow_same_addr_rebind || route_changed,
+        )
+    })
+    .await
+    else {
         return;
     };
     // A late ACK may arrive while discovery or endpoint verification runs.
@@ -319,10 +328,13 @@ mod tests {
             "127.0.0.1:0".parse().unwrap(),
             host.clone(),
             crate::tests::build_test_bootstrap(),
-        ).unwrap();
+        )
+        .unwrap();
         server.authorize_ed25519_pubkey(viewer.ed25519_pubkey, PERM_ALL_DEFAULT);
-        let client = VibeQuicClient::connect_pinned(server.local_addr(), &viewer, host.ed25519_pubkey)
-            .await.unwrap();
+        let client =
+            VibeQuicClient::connect_pinned(server.local_addr(), &viewer, host.ed25519_pubkey)
+                .await
+                .unwrap();
         let ctrl = &client.dual_path_race;
         let peer = ctrl.hybrid_socket.active_client_physical_peer();
         assert!(peer.is_some_and(is_physical_lan_peer));

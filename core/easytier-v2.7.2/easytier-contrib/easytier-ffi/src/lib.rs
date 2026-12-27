@@ -1,9 +1,9 @@
 #![deny(warnings)]
 pub mod pipe_bridge;
 mod pipe_peer_rpc;
-mod pipe_servers;
 #[cfg(test)]
 mod pipe_peer_rpc_tests;
+mod pipe_servers;
 pub use pipe_bridge::{EasyTierRawPipeBridge, easytier_pipe_bind_vsp_server};
 pub use vibe_quic_core::ffi::*;
 pub use vibe_quic_core::*;
@@ -74,7 +74,9 @@ pub unsafe extern "C" fn init_native_diagnostics(min_level: c_int) -> c_int {
 /// Set the tun fd on a running instance (retained for C-ABI symbol compatibility).
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn set_tun_fd(inst_name: *const c_char, fd: c_int) -> c_int {
-    guard_ffi_int("set_tun_fd", || unsafe { set_tun_fd_internal(inst_name, fd) })
+    guard_ffi_int("set_tun_fd", || unsafe {
+        set_tun_fd_internal(inst_name, fd)
+    })
 }
 
 /// # Safety

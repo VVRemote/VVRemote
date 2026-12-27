@@ -51,7 +51,10 @@ namespace platf::vhf_gamepad {
   // additional fingers on an occupied pad must not affect the existing owner.
   [[nodiscard]] std::optional<std::uint8_t> map_steam_touch(
     std::map<std::uint64_t, std::uint8_t> &pointers,
-    std::uint8_t event, std::uint64_t pointer, float x);
+    std::uint8_t event,
+    std::uint64_t pointer,
+    float x
+  );
 
   enum class backend_e {
     unavailable,
@@ -310,11 +313,7 @@ namespace platf::vhf_gamepad {
       return false;
     }
 
-    return std::forward<Admit>(admit)(*queue, std::forward<MakeRumble>(make_rumble)(
-      observation.client_relative_index,
-      observation.low_frequency,
-      observation.high_frequency
-    ));
+    return std::forward<Admit>(admit)(*queue, std::forward<MakeRumble>(make_rumble)(observation.client_relative_index, observation.low_frequency, observation.high_frequency));
   }
 
   /**

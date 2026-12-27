@@ -4,6 +4,7 @@
 Compile just the platform-independent callback against process/task seams so the
 Windows handler's session identity and lock handoff can be checked on any host.
 """
+
 import argparse
 from pathlib import Path
 import subprocess
@@ -17,7 +18,7 @@ text = (args.repo / "src/platform/windows/playnite_integration.cpp").read_text()
 start = text.index("task_pool.push([expected_guard = std::move(guard)]() {")
 end = text.index("          });", start) + len("          });")
 callback = text[start:end]
-prefix = r'''
+prefix = r"""
 #include <atomic>
 #include <functional>
 #include <future>
@@ -75,8 +76,8 @@ struct Process {
 } proc;
 }
 void dispatch(Guard guard) {
-'''
-suffix = r'''
+"""
+suffix = r"""
 }
 int main(int argc, char **argv) {
   const int scenario = std::stoi(argv[1]);
@@ -113,7 +114,7 @@ int main(int argc, char **argv) {
             << " result=" << (ok ? "PASS" : "FAIL") << '\n';
   return ok ? 0 : 1;
 }
-'''
+"""
 with tempfile.TemporaryDirectory(prefix="playnite-stop-") as directory:
     directory = Path(directory)
     source = directory / "test.cpp"

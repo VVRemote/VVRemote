@@ -20,11 +20,11 @@ use crate::protocol::{
     VIDEO_FLAG_LTR_REPAIR,
 };
 use crate::reasm_frame_bucket::FrameBucketTable;
+use crate::reasm_order_gate::TrackDecodeOrderGate;
 pub use crate::reasm_order_gate::{
     INFLIGHT_UNI_STREAM_HOLD_TIMEOUT, INFLIGHT_UNI_STREAM_SUPPRESS_WINDOW,
     RECENT_DELIVERED_DEDUP_WINDOW, REPAIR_QUIESCENT_WAKEUP_GAP, REPAIR_STEADY_STATE_COOLDOWN,
 };
-use crate::reasm_order_gate::TrackDecodeOrderGate;
 use crate::seq_arith::{epoch4_is_newer, seq_gt_u32};
 
 pub const MAX_REORDER_HOLD_FRAMES: usize = 32;
@@ -206,7 +206,12 @@ impl VideoFrameReassembler {
             }
         }
         gate.notify_downlink_shard_arrived(now);
-        gate.begin_stream(frame_id, epoch_low4, now, (flags & (VIDEO_FLAG_KEYFRAME | VIDEO_FLAG_LTR_REPAIR)) != 0);
+        gate.begin_stream(
+            frame_id,
+            epoch_low4,
+            now,
+            (flags & (VIDEO_FLAG_KEYFRAME | VIDEO_FLAG_LTR_REPAIR)) != 0,
+        );
         Ok(())
     }
 
@@ -243,8 +248,11 @@ impl VideoFrameReassembler {
         let out = self.apply_inter_frame_dependency_gate(frame, now);
         if let Some(gate) = self.track_gates.get_mut(&hdr.track_id) {
             gate.flights.retain(|entry| {
-                entry.1 != hdr.media_epoch_low4() ||
-                (entry.0 != hdr.frame_id && out.last().is_none_or(|delivered| seq_gt_u32(entry.0, delivered.frame_id)))
+                entry.1 != hdr.media_epoch_low4()
+                    || (entry.0 != hdr.frame_id
+                        && out
+                            .last()
+                            .is_none_or(|delivered| seq_gt_u32(entry.0, delivered.frame_id)))
             });
         }
         out
@@ -355,15 +363,23 @@ impl VideoFrameReassembler {
             // One short reorder timeout is a repair hint. Keep the prefix
             // until the existing bounded recovery hold expires; a late
             // predecessor may still unlock the entire intact sequence.
-            if self.defer_auto_confirm_to_queue && timed_out && !force_overflow
-                && !gate.needs_ltr_repair && !gate.queue_chain_broken
+            if self.defer_auto_confirm_to_queue
+                && timed_out
+                && !force_overflow
+                && !gate.needs_ltr_repair
+                && !gate.queue_chain_broken
                 && gate.expected_decode_frame_id.is_some()
-                && eff_timeout < crate::reasm_order_gate::INFLIGHT_UNI_STREAM_HOLD_TIMEOUT {
+                && eff_timeout < crate::reasm_order_gate::INFLIGHT_UNI_STREAM_HOLD_TIMEOUT
+            {
                 gate.trigger_repair();
                 return;
             }
             if timed_out || (force_overflow && gate.hold_len >= MAX_REORDER_HOLD_FRAMES) {
-                if timed_out { self.reorder_timeouts += 1; } else { self.reorder_overflows += 1; }
+                if timed_out {
+                    self.reorder_timeouts += 1;
+                } else {
+                    self.reorder_overflows += 1;
+                }
                 evict_before = gate.earliest_fid();
                 gate.clear_holds();
                 if !gate.needs_ltr_repair {
@@ -465,13 +481,23 @@ impl VideoFrameReassembler {
                         && !gate.needs_ltr_repair
                         && !gate.is_uni_anchor_active(now) =>
                     {
-                        Self::deliver_and_drain_consecutive(gate, frame, auto_confirm_now, &mut out);
+                        Self::deliver_and_drain_consecutive(
+                            gate,
+                            frame,
+                            auto_confirm_now,
+                            &mut out,
+                        );
                     }
                     Some(exp) if frame.frame_id == exp && !gate.queue_chain_broken => {
                         if gate.needs_ltr_repair {
                             gate.clear_repair_state();
                         }
-                        Self::deliver_and_drain_consecutive(gate, frame, auto_confirm_now, &mut out);
+                        Self::deliver_and_drain_consecutive(
+                            gate,
+                            frame,
+                            auto_confirm_now,
+                            &mut out,
+                        );
                     }
                     Some(exp) if seq_gt_u32(exp, frame.frame_id) => {}
                     _ => {

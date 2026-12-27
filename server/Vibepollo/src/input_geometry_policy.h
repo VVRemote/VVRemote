@@ -144,7 +144,9 @@ namespace input::geometry {
       Cancel &&cancel_old_contacts
     ) {
       const auto result = refresh(snapshot, port, cancel_old_contacts);
-      if (result == snapshot_result_e::stale) return result;
+      if (result == snapshot_result_e::stale) {
+        return result;
+      }
 
       // refresh() intentionally preserves the old absolute mapping when an
       // observation becomes invalid. Retain that behavior across the complete
@@ -172,22 +174,28 @@ namespace input::geometry {
         return contact_result_e::accept;
       }
       if (event == contact_event_e::down) {
-        if (!mapping_valid) return contact_result_e::suppress;
+        if (!mapping_valid) {
+          return contact_result_e::suppress;
+        }
         _quarantined_touches.erase(pointer_id);
         _active_touches.insert(pointer_id);
         return contact_result_e::accept;
       }
       if (event == contact_event_e::move) {
         return mapping_valid && _active_touches.contains(pointer_id) && !_quarantined_touches.contains(pointer_id) ?
-                 contact_result_e::accept : contact_result_e::suppress;
+                 contact_result_e::accept :
+                 contact_result_e::suppress;
       }
       if (event == contact_event_e::up || event == contact_event_e::cancel) {
-        if (_quarantined_touches.erase(pointer_id)) return contact_result_e::suppress;
+        if (_quarantined_touches.erase(pointer_id)) {
+          return contact_result_e::suppress;
+        }
         _active_touches.erase(pointer_id);
         return mapping_valid ? contact_result_e::accept : contact_result_e::suppress;
       }
       return mapping_valid && !_quarantined_touches.contains(pointer_id) ?
-               contact_result_e::accept : contact_result_e::suppress;
+               contact_result_e::accept :
+               contact_result_e::suppress;
     }
 
     contact_result_e pen(contact_event_e event, bool mapping_valid) {
@@ -197,14 +205,17 @@ namespace input::geometry {
         return contact_result_e::accept;
       }
       if (event == contact_event_e::down) {
-        if (!mapping_valid) return contact_result_e::suppress;
+        if (!mapping_valid) {
+          return contact_result_e::suppress;
+        }
         _pen_quarantined = false;
         _pen_active = true;
         return contact_result_e::accept;
       }
       if (event == contact_event_e::move) {
         return mapping_valid && _pen_active && !_pen_quarantined ?
-                 contact_result_e::accept : contact_result_e::suppress;
+                 contact_result_e::accept :
+                 contact_result_e::suppress;
       }
       if (event == contact_event_e::up || event == contact_event_e::cancel) {
         if (_pen_quarantined) {
@@ -216,11 +227,17 @@ namespace input::geometry {
         return mapping_valid ? contact_result_e::accept : contact_result_e::suppress;
       }
       return mapping_valid && !_pen_quarantined ?
-               contact_result_e::accept : contact_result_e::suppress;
+               contact_result_e::accept :
+               contact_result_e::suppress;
     }
 
-    bool has_snapshot() const noexcept { return _has_snapshot; }
-    const platf::input_geometry_snapshot_t &current() const noexcept { return _current; }
+    bool has_snapshot() const noexcept {
+      return _has_snapshot;
+    }
+
+    const platf::input_geometry_snapshot_t &current() const noexcept {
+      return _current;
+    }
 
   private:
     bool _has_snapshot = false;

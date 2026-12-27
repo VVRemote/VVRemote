@@ -2,28 +2,65 @@
 
 Usage: package-idle-mask-faults.py REPOSITORY_ROOT BRAND
 BRAND is vibeshine or vibepollo; no native services or package actions run."""
-from pathlib import Path
-import os,re,subprocess,tempfile,sys
 
-ROOT=Path(sys.argv[1]).resolve()
-BRAND=sys.argv[2]
-assert BRAND in ('vibeshine','vibepollo')
-source=(ROOT/f'packaging/linux/Arch/{BRAND}.install').read_text()
-source=source.replace('vibeshine-vkms','product-vkms').replace(BRAND,'product').replace(BRAND.upper(),'PRODUCT')
+from pathlib import Path
+import os
+import re
+import subprocess
+import tempfile
+import sys
+
+ROOT = Path(sys.argv[1]).resolve()
+BRAND = sys.argv[2]
+assert BRAND in ("vibeshine", "vibepollo")
+source = (ROOT / f"packaging/linux/Arch/{BRAND}.install").read_text()
+source = source.replace("vibeshine-vkms", "product-vkms").replace(BRAND, "product").replace(BRAND.upper(), "PRODUCT")
+
+
 def function(name):
- m=re.search(r'^'+name+r'\(\) ([{(])\n',source,re.M);assert m,name
- e=re.search(r'^'+re.escape('}' if m[1]=='{' else ')')+r'\s*$',source[m.end():],re.M);assert e
- return source[m.start():m.end()+e.end()]+'\n'
-names=list(dict.fromkeys(re.findall(r'^(product_package_\w+)\(\)',source,re.M)))
-helpers='\n'.join(function(n) for n in names)
-writer=function('product_package_write_record').replace('product_package_write_record()','product_real_write_record()',1)
-count=0
-for unit in ('product.service','product-session-exec.socket','product-vkms-control.socket','product-session-restore@.service'):
- for scenario in ('ok','uncertain','changed-proof','changed-publish','owned-corrupt','owned-symlink','lock-unavailable','wrong-path','fence-unowned','owned-during-proof','baseline-during-proof'):
-  with tempfile.TemporaryDirectory(prefix='idle-mask-reconcile-') as tmp:
-   stage=Path(tmp);(stage/'systemd').mkdir();(stage/'runtime').mkdir()
-   code=(helpers+writer).replace('0:0:',f'{os.getuid()}:{os.getgid()}:').replace('/run/systemd/system',str(stage/'systemd')).replace('/run/product/session.env',str(stage/'runtime/session.env'))
-   code+='''
+    m = re.search(r"^" + name + r"\(\) ([{(])\n", source, re.M)
+    assert m, name
+    e = re.search(r"^" + re.escape("}" if m[1] == "{" else ")") + r"\s*$", source[m.end() :], re.M)
+    assert e
+    return source[m.start() : m.end() + e.end()] + "\n"
+
+
+names = list(dict.fromkeys(re.findall(r"^(product_package_\w+)\(\)", source, re.M)))
+helpers = "\n".join(function(n) for n in names)
+writer = function("product_package_write_record").replace(
+    "product_package_write_record()", "product_real_write_record()", 1
+)
+count = 0
+for unit in (
+    "product.service",
+    "product-session-exec.socket",
+    "product-vkms-control.socket",
+    "product-session-restore@.service",
+):
+    for scenario in (
+        "ok",
+        "uncertain",
+        "changed-proof",
+        "changed-publish",
+        "owned-corrupt",
+        "owned-symlink",
+        "lock-unavailable",
+        "wrong-path",
+        "fence-unowned",
+        "owned-during-proof",
+        "baseline-during-proof",
+    ):
+        with tempfile.TemporaryDirectory(prefix="idle-mask-reconcile-") as tmp:
+            stage = Path(tmp)
+            (stage / "systemd").mkdir()
+            (stage / "runtime").mkdir()
+            code = (
+                (helpers + writer)
+                .replace("0:0:", f"{os.getuid()}:{os.getgid()}:")
+                .replace("/run/systemd/system", str(stage / "systemd"))
+                .replace("/run/product/session.env", str(stage / "runtime/session.env"))
+            )
+            code += """
 product_package_transaction="$stage/transaction"
 product_package_lock_held=0
 product_host_upgrade_dropin="$stage/fence"
@@ -114,8 +151,15 @@ case "$scenario" in
     [ "$(cat "$stage/owned-target")" = 'unchanged private sentinel' ] || exit 103 ;;
   *) [ ! -e "$stage/transaction/$unit.owned" ] && [ ! -L "$stage/transaction/$unit.owned" ] || exit 104 ;;
 esac
-'''
-   r=subprocess.run(['bash','-c',code],env=dict(os.environ,stage=tmp,unit=unit,scenario=scenario),capture_output=True,text=True,timeout=10)
-   assert r.returncode==0,(unit,scenario,r.returncode,r.stderr)
-   print('PASS',unit,scenario,flush=True);count+=1
-print(BRAND, 'PASS',count,'actual Arch reconcile fault cases; private only')
+"""
+            r = subprocess.run(
+                ["bash", "-c", code],
+                env=dict(os.environ, stage=tmp, unit=unit, scenario=scenario),
+                capture_output=True,
+                text=True,
+                timeout=10,
+            )
+            assert r.returncode == 0, (unit, scenario, r.returncode, r.stderr)
+            print("PASS", unit, scenario, flush=True)
+            count += 1
+print(BRAND, "PASS", count, "actual Arch reconcile fault cases; private only")

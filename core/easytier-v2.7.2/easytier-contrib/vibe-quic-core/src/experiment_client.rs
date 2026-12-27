@@ -138,7 +138,9 @@ impl VibeQuicClient {
             key |= f.flags & VIDEO_FLAG_KEYFRAME != 0;
             key
         });
-        self.video_limits.depth.store(queue.len(), std::sync::atomic::Ordering::Release);
+        self.video_limits
+            .depth
+            .store(queue.len(), std::sync::atomic::Ordering::Release);
         *self.video_limits.playback.lock().unwrap() = Default::default();
     }
 }

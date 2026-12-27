@@ -1,4 +1,5 @@
 """Exercise production undo-command teardown with deterministic process/time seams."""
+
 import pathlib
 import subprocess
 import sys
@@ -20,15 +21,19 @@ main_source = (root / "src/main.cpp").read_text()
 signal_start = main_source.index("  on_signal(SIGINT,")
 signal_end = main_source.index("\n#endif", main_source.index("  on_signal(SIGTERM,", signal_start))
 handlers = main_source[signal_start:signal_end]
-signal_state = next(line for line in main_source.splitlines()
-                    if line.startswith("  ") and "shutdown_signal_requested" in line
-                    and ("std::atomic_bool shutdown_signal_requested" in line
-                         or "auto &shutdown_signal_requested" in line))
+signal_state = next(
+    line
+    for line in main_source.splitlines()
+    if line.startswith("  ")
+    and "shutdown_signal_requested" in line
+    and ("std::atomic_bool shutdown_signal_requested" in line or "auto &shutdown_signal_requested" in line)
+)
 entry_source = (root / "src/entry_handler.cpp").read_text()
 exit_start = entry_source.index("  void exit_sunshine(")
 exit_end = entry_source.index("\n  void debug_trap()", exit_start)
 exit_request = entry_source[exit_start:exit_end]
-program = r'''
+program = (
+    r"""
 #include "src/prep_command_lifetime.h"
 #include "src/shutdown_signal.h"
 #include "src/thread_safe.h"
@@ -252,29 +257,41 @@ PRODUCTION_SIGNAL_HANDLERS
     assert(launched.size() == 2 && waits == 2 && detaches == 0);
   }
 }
-'''.replace("PRODUCTION_UNDO", body).replace("PRODUCTION_SIGNAL_STATE", signal_state).replace(
-    "PRODUCTION_SIGNAL_HANDLERS", handlers).replace("PRODUCTION_EXIT_REQUEST", exit_request)
+""".replace("PRODUCTION_UNDO", body)
+    .replace("PRODUCTION_SIGNAL_STATE", signal_state)
+    .replace("PRODUCTION_SIGNAL_HANDLERS", handlers)
+    .replace("PRODUCTION_EXIT_REQUEST", exit_request)
+)
 controls = []
 if negative_controls:
     # Each mutation must compile and fail its specific runtime invariant. Keep
     # these opt-in so ordinary CTest retains its single-compile cost.
     for name, before, after, assertion in (
-        ("mailbox-only undo",
-         "return lifetime::shutdown_signal_requested.load(std::memory_order_relaxed) ||\n"
-         "             (shutdown_event && shutdown_event->peek());",
-         "return shutdown_event && shutdown_event->peek();",
-         "detaches == 1 && waits == 0 && fake_clock::elapsed == 0ms"),
-        ("private main flag", signal_state,
-         "  std::atomic_bool shutdown_signal_requested {false};",
-         "detaches == 1 && waits == 0 && fake_clock::elapsed == 0ms"),
-        ("early mailbox publication",
-         "proc::proc.terminate();\n    // Break out of the main loop\n    shutdown_event->raise(true);",
-         "shutdown_event->raise(true);\n    // Break out of the main loop\n    proc::proc.terminate();",
-         "terminations == 1 && !event_at_terminate"),
-        ("ordinary app-stop cancellation",
-         "return lifetime::shutdown_signal_requested.load(std::memory_order_relaxed) ||",
-         "return true || lifetime::shutdown_signal_requested.load(std::memory_order_relaxed) ||",
-         "launched.size() == 1 && waits == 1 && detaches == 0"),
+        (
+            "mailbox-only undo",
+            "return lifetime::shutdown_signal_requested.load(std::memory_order_relaxed) ||\n"
+            "             (shutdown_event && shutdown_event->peek());",
+            "return shutdown_event && shutdown_event->peek();",
+            "detaches == 1 && waits == 0 && fake_clock::elapsed == 0ms",
+        ),
+        (
+            "private main flag",
+            signal_state,
+            "  std::atomic_bool shutdown_signal_requested {false};",
+            "detaches == 1 && waits == 0 && fake_clock::elapsed == 0ms",
+        ),
+        (
+            "early mailbox publication",
+            "proc::proc.terminate();\n    // Break out of the main loop\n    shutdown_event->raise(true);",
+            "shutdown_event->raise(true);\n    // Break out of the main loop\n    proc::proc.terminate();",
+            "terminations == 1 && !event_at_terminate",
+        ),
+        (
+            "ordinary app-stop cancellation",
+            "return lifetime::shutdown_signal_requested.load(std::memory_order_relaxed) ||",
+            "return true || lifetime::shutdown_signal_requested.load(std::memory_order_relaxed) ||",
+            "launched.size() == 1 && waits == 1 && detaches == 0",
+        ),
     ):
         assert program.count(before) == 1, name
         controls.append((name, program.replace(before, after), assertion))
@@ -283,14 +300,27 @@ with tempfile.TemporaryDirectory(prefix="undo-shutdown-") as temporary:
     cpp, exe = path / "test.cpp", path / "test"
     cpp.write_text(program)
     signal_cpp = path / "signal.cpp"
-    signal_cpp.write_text('''#include "src/shutdown_signal.h"
+    signal_cpp.write_text("""#include "src/shutdown_signal.h"
 void publish_signal_for_test() {
   lifetime::shutdown_signal_requested.store(true, std::memory_order_relaxed);
 }
-''')
-    compile_command = [compiler, "-std=c++20", "-O2", "-Wall", "-Wextra", "-Werror",
-                       "-pthread", "-I", str(root), *compiler_arguments,
-                       str(cpp), str(signal_cpp), "-o", str(exe)]
+""")
+    compile_command = [
+        compiler,
+        "-std=c++20",
+        "-O2",
+        "-Wall",
+        "-Wextra",
+        "-Werror",
+        "-pthread",
+        "-I",
+        str(root),
+        *compiler_arguments,
+        str(cpp),
+        str(signal_cpp),
+        "-o",
+        str(exe),
+    ]
     subprocess.run(compile_command, check=True)
     subprocess.run([str(exe)], check=True, timeout=10)
     for name, mutant, assertion in controls:

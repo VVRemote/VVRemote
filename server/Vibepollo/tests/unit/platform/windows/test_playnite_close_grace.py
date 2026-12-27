@@ -1,4 +1,5 @@
 """Compile the actual close helper against deterministic Win32 process seams."""
+
 import os
 from pathlib import Path
 import shutil
@@ -14,7 +15,7 @@ compiler = shutil.which(os.environ.get("CXX", "g++"))
 if not compiler:
     print("SKIP: C++ compiler unavailable")
     raise SystemExit(77)
-prefix = r'''
+prefix = r"""
 #include <algorithm>
 #include <chrono>
 #include <cstdint>
@@ -78,8 +79,8 @@ BOOL TerminateProcess(int handle, int) {
   ++kills;
   return scenario!=7;
 }
-'''
-suffix = r'''
+"""
+suffix = r"""
 int main(int argc, char **argv) {
   scenario=std::stoi(argv[1]);
   bool result=close_then_kill_by_name(L"Playnite.DesktopApp.exe");
@@ -93,7 +94,7 @@ int main(int argc, char **argv) {
   if ((scenario==5 || scenario==6 || scenario==8) && kills) return 7;
   std::cout << "PASS: graceful close scenario " << scenario << '\n';
 }
-'''
+"""
 with tempfile.TemporaryDirectory(prefix="playnite-close-") as temporary:
     directory = Path(temporary)
     cpp = directory / "close.cpp"

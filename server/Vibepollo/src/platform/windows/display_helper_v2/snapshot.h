@@ -17,7 +17,7 @@ namespace display_helper::v2 {
 
   /// Snapshot serialization/persistence policy.  Text I/O is injected so the
   /// recovery core remains deterministic and portable.
-  class TextSnapshotStorage final : public ISnapshotStorage {
+  class TextSnapshotStorage final: public ISnapshotStorage {
   public:
     TextSnapshotStorage(SnapshotStorageKeys keys, ITextStorage &text_storage);
 
@@ -29,7 +29,8 @@ namespace display_helper::v2 {
     bool exists(SnapshotTier tier) override;
     std::vector<std::string> missing_devices(
       const Snapshot &snapshot,
-      const std::set<std::string> &available) override;
+      const std::set<std::string> &available
+    ) override;
 
     const std::string &key_for(SnapshotTier tier) const;
 
@@ -38,14 +39,15 @@ namespace display_helper::v2 {
     ITextStorage &text_storage_;
   };
 
-  class InMemorySnapshotStorage : public ISnapshotStorage {
+  class InMemorySnapshotStorage: public ISnapshotStorage {
   public:
     std::optional<Snapshot> load(SnapshotTier tier) override;
     bool save(SnapshotTier tier, const Snapshot &snapshot) override;
     bool remove(SnapshotTier tier) override;
     std::vector<std::string> missing_devices(
       const Snapshot &snapshot,
-      const std::set<std::string> &available) override;
+      const std::set<std::string> &available
+    ) override;
 
   private:
     std::map<SnapshotTier, Snapshot> snapshots_;

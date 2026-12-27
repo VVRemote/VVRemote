@@ -56,21 +56,27 @@ _Static_assert(sizeof(struct vibeshine_kms_capture_response) == 216, "fixed resp
 #endif
 
 /* Shared parser also supports malformed-request tests without capabilities. */
-static inline int vibeshine_kms_capture_request_valid(const struct vibeshine_kms_capture_request *r,
-                                                     int device_open) {
+static inline int vibeshine_kms_capture_request_valid(const struct vibeshine_kms_capture_request *r, int device_open) {
   if (!r || r->magic != VIBESHINE_KMS_CAPTURE_MAGIC ||
-      r->version != VIBESHINE_KMS_CAPTURE_VERSION || r->reserved[0] || r->reserved[1]) return 0;
+      r->version != VIBESHINE_KMS_CAPTURE_VERSION || r->reserved[0] || r->reserved[1]) {
+    return 0;
+  }
   if (r->operation == VIBESHINE_KMS_CAPTURE_OPEN) {
     return !device_open && r->card_major && !r->crtc_id && !r->plane_id &&
            !r->fb_id && !r->timeout_ms && !r->sequence;
   }
-  if (!device_open || r->card_major || r->card_minor || !r->crtc_id) return 0;
-  if (r->operation == VIBESHINE_KMS_CAPTURE_FB)
+  if (!device_open || r->card_major || r->card_minor || !r->crtc_id) {
+    return 0;
+  }
+  if (r->operation == VIBESHINE_KMS_CAPTURE_FB) {
     return r->plane_id && r->fb_id && !r->timeout_ms && !r->sequence;
-  if (r->operation == VIBESHINE_KMS_CAPTURE_WAIT)
+  }
+  if (r->operation == VIBESHINE_KMS_CAPTURE_WAIT) {
     return !r->plane_id && !r->fb_id && r->timeout_ms <= VIBESHINE_DRM_PRESENT_MAX_TIMEOUT_MS;
-  if (r->operation == VIBESHINE_KMS_CAPTURE_FRAME)
+  }
+  if (r->operation == VIBESHINE_KMS_CAPTURE_FRAME) {
     return !r->plane_id && !r->fb_id && !r->timeout_ms && !r->sequence;
+  }
   return 0;
 }
 

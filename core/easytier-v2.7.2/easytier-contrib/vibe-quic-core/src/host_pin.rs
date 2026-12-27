@@ -191,7 +191,11 @@ mod tests {
             // A direct request with no active PIN exercises the same rejection
             // as an expired controller wait, without sleeping for 90 seconds.
             let result = crate::vibe_client_pair(
-                addr.as_ptr(), pad, c"pad".as_ptr(), c"123456".as_ptr(), null_mut(),
+                addr.as_ptr(),
+                pad,
+                c"pad".as_ptr(),
+                c"123456".as_ptr(),
+                null_mut(),
             );
             crate::vibe_server_stop(server);
             crate::vibe_identity_destroy(pad);

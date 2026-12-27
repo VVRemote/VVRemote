@@ -25,19 +25,19 @@
  */
 #pragma once
 
+#include "platform/windows/win32_privacy_curtain.h"
+#include "vsp_crypto_sha256.h"
+#include "vsp_network_policy.h"
+
 #include <array>
-#include <cstdio>
 #include <cstdint>
+#include <cstdio>
 #include <cstring>
 #include <functional>
 #include <mutex>
 #include <optional>
 #include <string>
 #include <string_view>
-
-#include "platform/windows/win32_privacy_curtain.h"
-#include "vsp_crypto_sha256.h"
-#include "vsp_network_policy.h"
 
 namespace vibe::vdd {
 
@@ -52,6 +52,7 @@ namespace vibe::vdd {
 
     [[nodiscard]] constexpr bool operator==(const SudoVdaGuid &) const noexcept = default;
   };
+
   static_assert(sizeof(SudoVdaGuid) == 16, "SudoVdaGuid must match 16-byte Win32 GUID layout");
 
   struct SudoVdaClientIdentity {
@@ -116,8 +117,14 @@ namespace vibe::vdd {
       guid.data1,
       guid.data2,
       guid.data3,
-      guid.data4[0], guid.data4[1],
-      guid.data4[2], guid.data4[3], guid.data4[4], guid.data4[5], guid.data4[6], guid.data4[7]
+      guid.data4[0],
+      guid.data4[1],
+      guid.data4[2],
+      guid.data4[3],
+      guid.data4[4],
+      guid.data4[5],
+      guid.data4[6],
+      guid.data4[7]
     );
 
     return SudoVdaClientIdentity {
@@ -170,6 +177,7 @@ namespace vibe::vdd {
   class VspVirtualDisplayLifecycleManager {
   public:
     VspVirtualDisplayLifecycleManager() noexcept = default;
+
     ~VspVirtualDisplayLifecycleManager() {
       force_teardown_all();
     }
@@ -217,7 +225,8 @@ namespace vibe::vdd {
       uint64_t now_us
     ) {
       const auto loop_chk = platf::privacy_curtain::evaluate_self_loopback_avalanche_guard(
-        host_ed25519_pubkey_hex, client_ed25519_pubkey_hex
+        host_ed25519_pubkey_hex,
+        client_ed25519_pubkey_hex
       );
       if (loop_chk.is_self_loopback) {
         std::lock_guard<std::mutex> lk(mutex_);
@@ -273,8 +282,7 @@ namespace vibe::vdd {
         set_speakers_muted_locked(true);
       }
 
-      return same_held_client ? VddConnectOutcome::ReboundGraceHeldVirtualDisplay
-                              : VddConnectOutcome::AcquiredFreshVirtualDisplay;
+      return same_held_client ? VddConnectOutcome::ReboundGraceHeldVirtualDisplay : VddConnectOutcome::AcquiredFreshVirtualDisplay;
     }
 
     /**

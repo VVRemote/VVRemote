@@ -152,10 +152,9 @@ pub(crate) fn filter_and_normalize_os_recv_batch_ex(
         let mut addr_v6 = ensure_v6_socket_addr(raw_addr);
         if let Some(canon) = canonical {
             let gate = resolved_gate.unwrap();
-            if !gate.canon_is_tunnel && override_pair.is_none() {
-                stamped_active_phys = true;
-                addr_v6 = canon;
-            } else if Some(addr_v6) == gate.active_phys_v6 {
+            if (!gate.canon_is_tunnel && override_pair.is_none())
+                || Some(addr_v6) == gate.active_phys_v6
+            {
                 stamped_active_phys = true;
                 addr_v6 = canon;
             } else if Some(addr_v6) == gate.grace_phys_v6 {
@@ -185,9 +184,7 @@ pub(crate) fn filter_and_normalize_os_recv_batch_ex(
         meta_slice[write_idx] = m;
         write_idx += 1;
     }
-    if stamped_active_phys
-        && let Some(ts) = last_physical_rx_ns
-    {
+    if stamped_active_phys && let Some(ts) = last_physical_rx_ns {
         ts.store(now_ns, Ordering::Release);
     }
     write_idx
@@ -507,12 +504,7 @@ impl AtomicPeerEpochFilter {
                 || now_ns.saturating_sub(last_probe)
                     >= VspMigrationPolicy::CROSS_RING_PROBE_COOLDOWN_NS)
                 && self.last_resync_probe_ns[slot_idx]
-                    .compare_exchange(
-                        last_probe,
-                        now_ns,
-                        Ordering::AcqRel,
-                        Ordering::Relaxed,
-                    )
+                    .compare_exchange(last_probe, now_ns, Ordering::AcqRel, Ordering::Relaxed)
                     .is_ok()
             {
                 return true;

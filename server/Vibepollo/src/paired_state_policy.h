@@ -1,15 +1,15 @@
 #pragma once
 
-#include "state_storage_policy.h"
 #include "crypto.h"
+#include "state_storage_policy.h"
 
 #include <algorithm>
 #include <boost/property_tree/json_parser.hpp>
-#include <sstream>
-#include <charconv>
 #include <cctype>
+#include <charconv>
 #include <limits>
 #include <nlohmann/json.hpp>
+#include <sstream>
 #include <string>
 #include <unordered_map>
 #include <unordered_set>
@@ -17,11 +17,17 @@
 
 namespace nvhttp::state_policy {
   inline bool valid_uuid(const std::string &value) {
-    if (value.size() != 36) return false;
+    if (value.size() != 36) {
+      return false;
+    }
     for (std::size_t i = 0; i < value.size(); ++i) {
       if (i == 8 || i == 13 || i == 18 || i == 23) {
-        if (value[i] != '-') return false;
-      } else if (!std::isxdigit(static_cast<unsigned char>(value[i]))) return false;
+        if (value[i] != '-') {
+          return false;
+        }
+      } else if (!std::isxdigit(static_cast<unsigned char>(value[i]))) {
+        return false;
+      }
     }
     return true;
   }
@@ -32,9 +38,15 @@ namespace nvhttp::state_policy {
   }
 
   inline bool permission(const nlohmann::json &value) {
-    if (value.is_number_unsigned()) return value.get<std::uint64_t>() <= std::numeric_limits<std::uint32_t>::max();
-    if (value.is_number_integer()) return value.get<std::int64_t>() >= 0 && value.get<std::int64_t>() <= std::numeric_limits<std::uint32_t>::max();
-    if (!value.is_string()) return false;
+    if (value.is_number_unsigned()) {
+      return value.get<std::uint64_t>() <= std::numeric_limits<std::uint32_t>::max();
+    }
+    if (value.is_number_integer()) {
+      return value.get<std::int64_t>() >= 0 && value.get<std::int64_t>() <= std::numeric_limits<std::uint32_t>::max();
+    }
+    if (!value.is_string()) {
+      return false;
+    }
     const auto &text = value.get_ref<const std::string &>();
     std::uint32_t parsed;
     const auto result = std::from_chars(text.data(), text.data() + text.size(), parsed);
@@ -42,17 +54,31 @@ namespace nvhttp::state_policy {
   }
 
   inline bool normalize_last_seen(nlohmann::json &value) {
-    if (value.is_null()) return true;
-    if (value.is_number_unsigned()) return value.get<std::uint64_t>() <= std::numeric_limits<std::int64_t>::max();
-    if (value.is_number_integer()) return true;
-    if (!value.is_string()) return false;
+    if (value.is_null()) {
+      return true;
+    }
+    if (value.is_number_unsigned()) {
+      return value.get<std::uint64_t>() <= std::numeric_limits<std::int64_t>::max();
+    }
+    if (value.is_number_integer()) {
+      return true;
+    }
+    if (!value.is_string()) {
+      return false;
+    }
     const auto &text = value.get_ref<const std::string &>();
-    if (text.empty()) return false;
+    if (text.empty()) {
+      return false;
+    }
     const auto digits = text.front() == '-' ? 1U : 0U;
-    if (digits == text.size() || (text[digits] == '0' && text.size() - digits > 1)) return false;
+    if (digits == text.size() || (text[digits] == '0' && text.size() - digits > 1)) {
+      return false;
+    }
     std::int64_t parsed;
     const auto result = std::from_chars(text.data(), text.data() + text.size(), parsed);
-    if (result.ec != std::errc {} || result.ptr != text.data() + text.size()) return false;
+    if (result.ec != std::errc {} || result.ptr != text.data() + text.size()) {
+      return false;
+    }
     // Older property-tree writers persisted timestamps as decimal strings.
     value = parsed;
     return true;
@@ -62,17 +88,26 @@ namespace nvhttp::state_policy {
   // known containers; preserve every Apollo permission, command and unknown key.
   // Offline duplicate inspection may retain repeated certificates. Normal
   // loading collapses 1.x duplicates into the first record that 1.x used.
-  inline bool normalize_snapshot(nlohmann::json &tree, const statefile::policy::certificate_identity_t &certificate_identity = {}, bool allow_duplicate_certificates = false,
-                                 std::vector<statefile::policy::collapsed_pairing_record_t> *collapsed = nullptr) {
-    if (collapsed) collapsed->clear();
-    if (!tree.is_object() || !tree.contains("root") || !tree["root"].is_object()) return false;
+  inline bool normalize_snapshot(nlohmann::json &tree, const statefile::policy::certificate_identity_t &certificate_identity = {}, bool allow_duplicate_certificates = false, std::vector<statefile::policy::collapsed_pairing_record_t> *collapsed = nullptr) {
+    if (collapsed) {
+      collapsed->clear();
+    }
+    if (!tree.is_object() || !tree.contains("root") || !tree["root"].is_object()) {
+      return false;
+    }
     auto &root = tree["root"];
-    if (!root.contains("uniqueid") || !root["uniqueid"].is_string() || !valid_uuid(root["uniqueid"])) return false;
+    if (!root.contains("uniqueid") || !root["uniqueid"].is_string() || !valid_uuid(root["uniqueid"])) {
+      return false;
+    }
     for (const auto key : {"remote_display_layout", "last_notified_version"}) {
-      if (root.contains(key) && !root[key].is_string()) return false;
+      if (root.contains(key) && !root[key].is_string()) {
+        return false;
+      }
     }
     const auto array = [](nlohmann::json &node) {
-      if (node == "") node = nlohmann::json::array();
+      if (node == "") {
+        node = nlohmann::json::array();
+      }
       return node.is_array();
     };
     std::unordered_set<std::string> uuids;
@@ -84,7 +119,9 @@ namespace nvhttp::state_policy {
     };
     if (root.contains("named_devices")) {
       auto &devices = root["named_devices"];
-      if (!array(devices) || devices.size() > 256) return false;
+      if (!array(devices) || devices.size() > 256) {
+        return false;
+      }
       nlohmann::json survivors = nlohmann::json::array();
       std::unordered_map<std::string, std::pair<std::size_t, std::size_t>> first_by_cert;
       std::size_t index = 0;
@@ -96,31 +133,59 @@ namespace nvhttp::state_policy {
         if (!certificate || certificate->empty()) {
           return false;
         }
-        if (device.contains("perm") && !permission(device["perm"])) return false;
-        if (device.contains("enabled") && !boolean(device["enabled"])) return false;
-        if (device.contains("enabled") && device["enabled"].is_number_integer()) device["enabled"] = device["enabled"] == 1;
-        if (device.contains("last_seen") && !normalize_last_seen(device["last_seen"])) return false;
+        if (device.contains("perm") && !permission(device["perm"])) {
+          return false;
+        }
+        if (device.contains("enabled") && !boolean(device["enabled"])) {
+          return false;
+        }
+        if (device.contains("enabled") && device["enabled"].is_number_integer()) {
+          device["enabled"] = device["enabled"] == 1;
+        }
+        if (device.contains("last_seen") && !normalize_last_seen(device["last_seen"])) {
+          return false;
+        }
         for (const auto key : {"name", "display_mode", "hdr_profile", "output_name_override", "virtual_display_mode", "virtual_display_layout"}) {
-          if (device.contains(key) && !device[key].is_string()) return false;
-        }
-        for (const auto key : {"enable_legacy_ordering", "allow_client_commands", "always_use_virtual_display", "prefer_10bit_sdr"}) {
-          if (device.contains(key) && !device[key].is_null() && !boolean(device[key])) return false;
-          if (device.contains(key) && device[key].is_number_integer()) device[key] = device[key] == 1;
-        }
-        for (const auto key : {"do", "undo"}) {
-          if (!device.contains(key)) continue;
-          if (!array(device[key])) return false;
-          for (auto &command : device[key]) {
-            if (!command.is_object() || !command.contains("cmd") || !command["cmd"].is_string() ||
-                (command.contains("elevated") && !boolean(command["elevated"]))) return false;
-            if (command.contains("elevated") && command["elevated"].is_number_integer()) command["elevated"] = command["elevated"] == 1;
+          if (device.contains(key) && !device[key].is_string()) {
+            return false;
           }
         }
-        if (device.contains("config_overrides") && device["config_overrides"] == "") device["config_overrides"] = nlohmann::json::object();
-        if (device.contains("config_overrides") && !device["config_overrides"].is_object()) return false;
+        for (const auto key : {"enable_legacy_ordering", "allow_client_commands", "always_use_virtual_display", "prefer_10bit_sdr"}) {
+          if (device.contains(key) && !device[key].is_null() && !boolean(device[key])) {
+            return false;
+          }
+          if (device.contains(key) && device[key].is_number_integer()) {
+            device[key] = device[key] == 1;
+          }
+        }
+        for (const auto key : {"do", "undo"}) {
+          if (!device.contains(key)) {
+            continue;
+          }
+          if (!array(device[key])) {
+            return false;
+          }
+          for (auto &command : device[key]) {
+            if (!command.is_object() || !command.contains("cmd") || !command["cmd"].is_string() ||
+                (command.contains("elevated") && !boolean(command["elevated"]))) {
+              return false;
+            }
+            if (command.contains("elevated") && command["elevated"].is_number_integer()) {
+              command["elevated"] = command["elevated"] == 1;
+            }
+          }
+        }
+        if (device.contains("config_overrides") && device["config_overrides"] == "") {
+          device["config_overrides"] = nlohmann::json::object();
+        }
+        if (device.contains("config_overrides") && !device["config_overrides"].is_object()) {
+          return false;
+        }
         if (device.contains("config_overrides")) {
           for (const auto &entry : device["config_overrides"].items()) {
-            if (!entry.key().empty() && !entry.value().is_string()) return false;
+            if (!entry.key().empty() && !entry.value().is_string()) {
+              return false;
+            }
           }
         }
         certs.insert(*certificate);
@@ -129,8 +194,12 @@ namespace nvhttp::state_policy {
           // Either a revoked Apollo permission or a disabled imported Shine
           // record revokes the survivor. Never gain access by deduplicating.
           const auto denied = [](const nlohmann::json &record) {
-            if (record.contains("enabled") && (record["enabled"] == false || record["enabled"] == "false" || record["enabled"] == "0")) return true;
-            if (!record.contains("perm")) return false;
+            if (record.contains("enabled") && (record["enabled"] == false || record["enabled"] == "false" || record["enabled"] == "0")) {
+              return true;
+            }
+            if (!record.contains("perm")) {
+              return false;
+            }
             std::uint32_t mask = 0;
             if (record["perm"].is_string()) {
               const auto &text = record["perm"].get_ref<const std::string &>();
@@ -151,16 +220,26 @@ namespace nvhttp::state_policy {
         }
         ++index;
       }
-      if (!allow_duplicate_certificates && !collapsed_records.empty()) devices = std::move(survivors);
+      if (!allow_duplicate_certificates && !collapsed_records.empty()) {
+        devices = std::move(survivors);
+      }
     }
     if (root.contains("devices")) {
-      if (!array(root["devices"])) return false;
+      if (!array(root["devices"])) {
+        return false;
+      }
       std::size_t legacy_count = uuids.size();
       std::unordered_set<std::string> legacy_certs;
       for (auto &device : root["devices"]) {
-        if (!device.is_object()) return false;
-        if (!device.contains("certs")) continue;
-        if (!array(device["certs"])) return false;
+        if (!device.is_object()) {
+          return false;
+        }
+        if (!device.contains("certs")) {
+          continue;
+        }
+        if (!array(device["certs"])) {
+          return false;
+        }
         for (auto it = device["certs"].begin(); it != device["certs"].end();) {
           if (!it->is_string() || it->get_ref<const std::string &>().empty() || it->get_ref<const std::string &>().size() > 65536) {
             return false;
@@ -186,7 +265,9 @@ namespace nvhttp::state_policy {
         }
       }
     }
-    if (collapsed) *collapsed = std::move(collapsed_records);
+    if (collapsed) {
+      *collapsed = std::move(collapsed_records);
+    }
     return true;
   }
 
@@ -196,8 +277,12 @@ namespace nvhttp::state_policy {
   inline bool valid_primary_json_with_certificates(const std::string &contents, const statefile::policy::certificate_identity_t &certificate_identity) {
     try {
       auto typed = nlohmann::json::parse(contents);
-      if (!typed.is_object()) return false;
-      if (!typed.contains("root") || !typed["root"].is_object() || !typed["root"].contains("uniqueid")) return true;
+      if (!typed.is_object()) {
+        return false;
+      }
+      if (!typed.contains("root") || !typed["root"].is_object() || !typed["root"].contains("uniqueid")) {
+        return true;
+      }
       return normalize_snapshot(typed, certificate_identity);
     } catch (...) {
       return false;
@@ -217,15 +302,27 @@ namespace nvhttp::state_policy {
       boost::property_tree::write_json(serialized, tree);
       typed = nlohmann::json::parse(serialized.str());
       const auto root = typed.find("root");
-      if (root == typed.end() || !root->is_object()) return true;
+      if (root == typed.end() || !root->is_object()) {
+        return true;
+      }
       const auto devices = root->find("named_devices");
-      if (devices == root->end() || !devices->is_array()) return true;
+      if (devices == root->end() || !devices->is_array()) {
+        return true;
+      }
       for (auto &device : *devices) {
-        if (!device.is_object()) continue;
+        if (!device.is_object()) {
+          continue;
+        }
         const auto last_seen = device.find("last_seen");
-        if (last_seen == device.end()) continue;
-        if (*last_seen == "null") *last_seen = nullptr;
-        if (!normalize_last_seen(*last_seen)) return false;
+        if (last_seen == device.end()) {
+          continue;
+        }
+        if (*last_seen == "null") {
+          *last_seen = nullptr;
+        }
+        if (!normalize_last_seen(*last_seen)) {
+          return false;
+        }
       }
       return true;
     } catch (...) {
@@ -234,8 +331,12 @@ namespace nvhttp::state_policy {
   }
 
   inline bool valid_primary_tree(const boost::property_tree::ptree &tree, bool allow_bootstrap) {
-    if (!statefile::policy::valid_primary_state(tree, allow_bootstrap)) return false;
-    if (!statefile::policy::valid_primary_state(tree, false)) return true;
+    if (!statefile::policy::valid_primary_state(tree, allow_bootstrap)) {
+      return false;
+    }
+    if (!statefile::policy::valid_primary_state(tree, false)) {
+      return true;
+    }
     nlohmann::json typed;
     return primary_tree_json(tree, typed) && normalize_snapshot(typed);
   }
