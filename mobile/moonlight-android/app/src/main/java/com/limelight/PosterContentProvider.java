@@ -12,7 +12,9 @@ import com.limelight.grid.assets.DiskAssetLoader;
 
 import java.io.File;
 import java.io.FileNotFoundException;
+import java.io.IOException;
 import java.util.List;
+import java.util.regex.Pattern;
 
 public class PosterContentProvider extends ContentProvider {
 
@@ -21,6 +23,8 @@ public class PosterContentProvider extends ContentProvider {
     public static final String PNG_MIME_TYPE = "image/png";
     public static final int APP_ID_PATH_INDEX = 2;
     public static final int COMPUTER_UUID_PATH_INDEX = 1;
+    private static final int BOXART_SEGMENT_INDEX = 0;
+    private static final Pattern VALID_UUID_SEGMENT = Pattern.compile("^[A-Za-z0-9_-]{1,128}$");
     private DiskAssetLoader mDiskAssetLoader;
 
     private static final UriMatcher sUriMatcher;
@@ -29,35 +33,67 @@ public class PosterContentProvider extends ContentProvider {
 
     static {
         sUriMatcher = new UriMatcher(UriMatcher.NO_MATCH);
-        sUriMatcher.addURI(AUTHORITY, BOXART_PATH, BOXART_URI_ID);
+        sUriMatcher.addURI(AUTHORITY, BOXART_PATH + "/*/*", BOXART_URI_ID);
     }
 
     @Override
     public ParcelFileDescriptor openFile(Uri uri, String mode) throws FileNotFoundException {
-        int match = sUriMatcher.match(uri);
-        if (match == BOXART_URI_ID) {
-            return openBoxArtFile(uri, mode);
+        if (uri == null || sUriMatcher.match(uri) != BOXART_URI_ID) {
+            throw new FileNotFoundException("Invalid poster URI");
         }
         return openBoxArtFile(uri, mode);
-
     }
 
     public ParcelFileDescriptor openBoxArtFile(Uri uri, String mode) throws FileNotFoundException {
         if (!"r".equals(mode)) {
             throw new UnsupportedOperationException("This provider is only for read mode");
         }
+        if (uri == null) {
+            throw new FileNotFoundException("Invalid poster URI");
+        }
 
         List<String> segments = uri.getPathSegments();
-        if (segments.size() != 3) {
-            throw new FileNotFoundException();
+        if (segments == null || segments.size() != 3 || !BOXART_PATH.equals(segments.get(BOXART_SEGMENT_INDEX))) {
+            throw new FileNotFoundException("Invalid poster URI path");
         }
-        String appId = segments.get(APP_ID_PATH_INDEX);
+
         String uuid = segments.get(COMPUTER_UUID_PATH_INDEX);
-        File file = mDiskAssetLoader.getFile(uuid, Integer.parseInt(appId));
-        if (file.exists()) {
-            return ParcelFileDescriptor.open(file, ParcelFileDescriptor.MODE_READ_ONLY);
+        if (!isValidUuidSegment(uuid)) {
+            throw new FileNotFoundException("Invalid computer UUID");
+        }
+
+        int appId;
+        try {
+            appId = Integer.parseInt(segments.get(APP_ID_PATH_INDEX));
+        } catch (NumberFormatException e) {
+            throw new FileNotFoundException("Invalid app ID");
+        }
+
+        File file = mDiskAssetLoader.getFile(uuid, appId);
+        File canonicalFile;
+        try {
+            File boxArtRoot = mDiskAssetLoader.getBoxArtRoot().getCanonicalFile();
+            String boxArtRootPrefix = boxArtRoot.getPath().endsWith(File.separator)
+                    ? boxArtRoot.getPath()
+                    : boxArtRoot.getPath() + File.separator;
+            canonicalFile = file.getCanonicalFile();
+            if (!canonicalFile.getPath().startsWith(boxArtRootPrefix)) {
+                throw new SecurityException("Boxart path escapes cache directory");
+            }
+        } catch (IOException e) {
+            throw new FileNotFoundException("Unable to resolve boxart file");
+        }
+
+        if (canonicalFile.isFile()) {
+            return ParcelFileDescriptor.open(canonicalFile, ParcelFileDescriptor.MODE_READ_ONLY);
         }
         throw new FileNotFoundException();
+    }
+
+    private static boolean isValidUuidSegment(String uuid) {
+        return uuid != null
+                && !uuid.isEmpty()
+                && VALID_UUID_SEGMENT.matcher(uuid).matches();
     }
 
     @Override

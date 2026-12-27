@@ -32,8 +32,12 @@ public class DiskAssetLoader {
                 ((ActivityManager) context.getSystemService(Context.ACTIVITY_SERVICE)).isLowRamDevice();
     }
 
+    public File getBoxArtRoot() {
+        return new File(cacheDir, "boxart");
+    }
+
     public boolean checkCacheExists(CachedAppAssetLoader.LoaderTuple tuple) {
-        return CacheHelper.cacheFileExists(cacheDir, "boxart", tuple.computer.uuid, tuple.app.getAppId() + ".png");
+        return CacheHelper.cacheFileExists(getBoxArtRoot(), tuple.computer.uuid, tuple.app.getAppId() + ".png");
     }
 
     // https://developer.android.com/topic/performance/graphics/load-bitmap.html
@@ -144,11 +148,11 @@ public class DiskAssetLoader {
     }
 
     public File getFile(String computerUuid, int appId) {
-        return CacheHelper.openPath(false, cacheDir, "boxart", computerUuid, appId + ".png");
+        return CacheHelper.openPath(false, getBoxArtRoot(), computerUuid, appId + ".png");
     }
 
     public void deleteAssetsForComputer(String computerUuid) {
-        File dir = CacheHelper.openPath(false, cacheDir, "boxart", computerUuid);
+        File dir = CacheHelper.openPath(false, getBoxArtRoot(), computerUuid);
         File[] files = dir.listFiles();
         if (files != null) {
             for (File f : files) {
@@ -160,7 +164,7 @@ public class DiskAssetLoader {
     public void populateCacheWithStream(CachedAppAssetLoader.LoaderTuple tuple, InputStream input) {
         boolean success = false;
         try (final OutputStream out = CacheHelper.openCacheFileForOutput(
-                cacheDir, "boxart", tuple.computer.uuid, tuple.app.getAppId() + ".png")
+                getBoxArtRoot(), tuple.computer.uuid, tuple.app.getAppId() + ".png")
         ) {
             CacheHelper.writeInputStreamToOutputStream(input, out, MAX_ASSET_SIZE);
             success = true;
@@ -169,7 +173,7 @@ public class DiskAssetLoader {
         } finally {
             if (!success) {
                 LimeLog.warning("Unable to populate cache with tuple: "+tuple);
-                CacheHelper.deleteCacheFile(cacheDir, "boxart", tuple.computer.uuid, tuple.app.getAppId() + ".png");
+                CacheHelper.deleteCacheFile(getBoxArtRoot(), tuple.computer.uuid, tuple.app.getAppId() + ".png");
             }
         }
     }

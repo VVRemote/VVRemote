@@ -15,19 +15,58 @@ import java.nio.charset.StandardCharsets;
 
 public class CacheHelper {
     public static File openPath(boolean createPath, File root, String... path) {
+        if (root == null) {
+            throw new SecurityException("Cache root directory must not be null");
+        }
+        if (path == null) {
+            throw new SecurityException("Cache path must not be null");
+        }
+
+        String canonicalRoot;
+        try {
+            canonicalRoot = root.getCanonicalPath();
+        } catch (IOException e) {
+            throw new SecurityException("Unable to resolve canonical cache root", e);
+        }
+        String canonicalRootPrefix = canonicalRoot.endsWith(File.separator)
+                ? canonicalRoot
+                : canonicalRoot + File.separator;
+
         File f = root;
         for (int i = 0; i < path.length; i++) {
             String component = path[i];
-
-            if (i == path.length - 1) {
-                if (createPath) {
-                    f.mkdirs();
-                }
+            if (!isSafePathComponent(component)) {
+                throw new SecurityException("Invalid cache path component");
             }
 
-            f = new File(f, component);
+            File next = new File(f, component);
+            String canonicalNext;
+            try {
+                canonicalNext = next.getCanonicalPath();
+            } catch (IOException e) {
+                throw new SecurityException("Unable to resolve canonical cache path", e);
+            }
+            if (!canonicalNext.startsWith(canonicalRootPrefix)) {
+                throw new SecurityException("Cache path escapes root directory");
+            }
+
+            if (i == path.length - 1 && createPath) {
+                f.mkdirs();
+            }
+
+            f = next;
         }
         return f;
+    }
+
+    private static boolean isSafePathComponent(String component) {
+        return component != null
+                && !component.isEmpty()
+                && !".".equals(component)
+                && !"..".equals(component)
+                && component.indexOf('/') < 0
+                && component.indexOf('\\') < 0
+                && component.indexOf('\0') < 0;
     }
 
     public static long getFileSize(File root, String... path) {
