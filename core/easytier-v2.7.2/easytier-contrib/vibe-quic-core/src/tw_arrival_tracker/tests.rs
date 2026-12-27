@@ -97,3 +97,30 @@ fn timer_repair_drains_once_and_preserves_newest_samples_in_multitrack_mtu() {
         (0, 0, vec![])
     );
 }
+
+#[test]
+fn reset_clears_pre_migration_loss_and_handles_post_reset_stragglers() {
+    let mut t = TwSeqArrivalTracker::new();
+    assert!(!t.has_observed_media());
+
+    // Pre-migration arrivals with both matured and unmatured gaps plus evicted gaps.
+    feed(&mut t, [100, 120, 260, 265]);
+    assert!(t.has_observed_media());
+    // reset_media_stats preserves observed-media flag even though unique_datagrams resets to 0.
+    t.reset_media_stats();
+    assert!(t.has_observed_media());
+
+    // Full reset clears all pre-migration loss, pending counts, samples, and observed flag.
+    t.reset();
+    assert!(!t.has_observed_media());
+    assert_eq!(t.pending_received_count(), 0);
+    assert_eq!(t.drain_window_snapshot(16), (0, 0, vec![]));
+
+    // New-path packets followed by an old-path straggler (within 128 and beyond 128) must not
+    // underflow or fabricate loss.
+    feed(&mut t, [500, 501, 502, 495, 300]);
+    let (recv, lost, samples) = t.drain_window_snapshot(16);
+    assert_eq!(recv, 4); // 500, 501, 502, 495 (300 is beyond_window)
+    assert_eq!(lost, 0);
+    assert_eq!(samples.len(), 4);
+}

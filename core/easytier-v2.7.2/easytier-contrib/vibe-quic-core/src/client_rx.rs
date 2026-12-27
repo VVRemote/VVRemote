@@ -24,7 +24,6 @@ use crate::protocol::{
     NOTICE_PATH_MIGRATED, PathMigratedNoticePayload, SessionControlNotice, TransportFeedbackPacket,
     VIDEO_FLAG_KEYFRAME, VIDEO_FLAG_LTR_REPAIR, read_control_frame_raw,
 };
-use crate::net_policy::VspMtuPolicy;
 use crate::transport::VibeHybridUdpSocket;
 use crate::tw_arrival_tracker::TwSeqArrivalTracker;
 
@@ -568,23 +567,11 @@ pub(crate) fn spawn_client_rx_tasks(ctx: ClientRxContext) {
                             let maybe_fb = {
                                 let reasm = reasm_bi_in.lock().unwrap();
                                 let mut tw = tw_bi_in.lock().unwrap();
-                                tw.reset_media_stats();
-                                if tw.pending_received_count() > 0 {
-                                    let cap = VspMtuPolicy::compute_feedback_sample_cap(1, max_fb);
-                                    let (rcnt, lcnt, smps) = tw.drain_window_snapshot(cap);
-                                    let (pending, decode_us) = reasm.pressure(Instant::now());
-                                    let mut fb = reasm.build_periodic_feedback_with_seq(
-                                        || fb_seq_in.fetch_add(1, Ordering::AcqRel),
-                                        rcnt, lcnt, pending, smps,
-                                    );
-                                    fb.avg_decode_time_us = decode_us;
-                                    if reasm.needs_ltr_repair(0) {
-                                        fb.ltr_control_byte |= TransportFeedbackPacket::LTR_CTRL_REQUEST_REPAIR;
-                                    }
-                                    Some(fb)
-                                } else {
-                                    None
-                                }
+                                take_post_migration_confirmation_feedback(
+                                    &reasm,
+                                    &mut tw,
+                                    || fb_seq_in.fetch_add(1, Ordering::AcqRel),
+                                )
                             };
                             if let Some(fb) = maybe_fb {
                                 let _ = c_for_rtt.send_datagram(fb.encode_bounded(max_fb));
@@ -602,4 +589,25 @@ pub(crate) fn spawn_client_rx_tasks(ctx: ClientRxContext) {
         vr_close.notify();
         ar_close.notify();
     });
+}
+
+/// Resets arrival tracker state on path migration and builds a zero-window `0x04`
+/// confirmation feedback packet when media had been observed on the previous path.
+pub(crate) fn take_post_migration_confirmation_feedback(
+    reasm: &VideoFrameReassembler,
+    tw: &mut TwSeqArrivalTracker,
+    alloc_seq: impl FnOnce() -> u32,
+) -> Option<TransportFeedbackPacket> {
+    let had_media = tw.has_observed_media();
+    tw.reset();
+    if !had_media {
+        return None;
+    }
+    let (pending, decode_us) = reasm.pressure(Instant::now());
+    let mut fb = reasm.build_periodic_feedback_with_seq(alloc_seq, 0, 0, pending, Vec::new());
+    fb.avg_decode_time_us = decode_us;
+    if reasm.needs_ltr_repair(0) {
+        fb.ltr_control_byte |= TransportFeedbackPacket::LTR_CTRL_REQUEST_REPAIR;
+    }
+    Some(fb)
 }
