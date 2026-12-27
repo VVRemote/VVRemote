@@ -89,6 +89,8 @@ struct DualPathRaceInner {
     stream_armed_ns: u64,
     last_lan_check_ns: u64,
     known_lan_sig: u64,
+    desktop_route_epoch: u32,
+    pending_overlay_repair: Option<crate::lan_handover::LanAttempt>,
     initial_lan_probed: bool,
 }
 
@@ -155,6 +157,7 @@ pub(crate) struct DualPathRaceController {
     pub tunnel_server_peer_id: Arc<AtomicU32>,
     pub last_network_hint: Arc<AtomicU64>,
     pub breakout_in_flight: Arc<AtomicBool>,
+    pub(crate) desktop_ticket_issued: AtomicBool,
     lan_upgrade_in_flight: AtomicBool,
     rendezvous_enabled: AtomicBool,
     monitor_started: AtomicBool,
@@ -202,6 +205,7 @@ impl DualPathRaceController {
             tunnel_server_peer_id,
             last_network_hint,
             breakout_in_flight,
+            desktop_ticket_issued: AtomicBool::new(false),
             lan_upgrade_in_flight: AtomicBool::new(false),
             rendezvous_enabled: AtomicBool::new(false),
             monitor_started: AtomicBool::new(false),
@@ -269,6 +273,7 @@ impl DualPathRaceController {
         g.next_breakout_allowed_ns = 0;
         g.last_lan_check_ns = 0;
         g.known_lan_sig = 0;
+        g.pending_overlay_repair = None;
         g.initial_lan_probed = false;
     }
 
@@ -300,7 +305,35 @@ impl DualPathRaceController {
     }
 
     pub(crate) fn record_lan_signature(&self, sig: u64) {
-        self.inner.lock().unwrap().known_lan_sig = sig;
+        let mut g = self.inner.lock().unwrap();
+        if g.known_lan_sig != sig {
+            g.pending_overlay_repair = None;
+            g.known_lan_sig = sig;
+        }
+    }
+
+    /// The Stage session samples this with route telemetry. No OS query or
+    /// network work in the getter. Late ACKs and route changes retire the ticket.
+    pub(crate) fn pending_overlay_repair(&self, consume: Option<u32>) -> u32 {
+        let Ok(mut g) = self.inner.try_lock() else { return 0; };
+        let Some(attempt) = g.pending_overlay_repair else { return 0; };
+        if !self.rendezvous_enabled.load(Ordering::Acquire) || !attempt.still_current(self) {
+            g.pending_overlay_repair = None;
+            return 0;
+        }
+        if self.breakout_in_flight.load(Ordering::Acquire)
+            || consume.is_some_and(|epoch| epoch != g.desktop_route_epoch)
+        {
+            return 0;
+        }
+        if consume.is_some() {
+            g.pending_overlay_repair = None;
+        } else {
+            // Keep the original _ex semantics for callers that never poll
+            // desktop tickets, including Android and iPad.
+            self.desktop_ticket_issued.store(true, Ordering::Release);
+        }
+        g.desktop_route_epoch
     }
 
     pub(crate) fn note_lan_cutover_succeeded(&self) {
@@ -331,21 +364,28 @@ impl DualPathRaceController {
             g.consecutive_fallbacks = 0;
             g.missed_attempts = 0;
             g.next_breakout_allowed_ns = 0;
+            // Native physical sockets are repaired below. Only a tunnel
+            // awaiting recovery needs a new QUIC path epoch from Stage.
+            if self.hybrid_socket.active_client_physical_peer().is_none() {
+                if cfg!(any(target_os = "windows", target_os = "linux", target_os = "macos")) {
+                    g.desktop_route_epoch = g.desktop_route_epoch.wrapping_add(1).max(1);
+                    g.pending_overlay_repair = Some(attempt);
+                }
+                return;
+            }
         }
-        if self.hybrid_socket.active_client_physical_peer().is_some() {
-            let _ = self.hybrid_socket.rebind_physical_sockets();
-            self.reassembler
-                .lock()
-                .unwrap()
-                .arm_cross_path_reorder_window(Instant::now());
-            let _ = self.handover_gen.fetch_add(1, Ordering::AcqRel);
-            let probe = build_migration_probe_datagram(
-                VspMigrationPolicy::WEAK_NET_MIGRATION_PROBE_BYTES,
-                self.hybrid_socket.current_tunnel_epoch(),
-            );
-            let _ = self.connection.send_datagram(probe);
-            let _ = self.endpoint.rebind_abstract(self.hybrid_socket.clone());
-        }
+        let _ = self.hybrid_socket.rebind_physical_sockets();
+        self.reassembler
+            .lock()
+            .unwrap()
+            .arm_cross_path_reorder_window(Instant::now());
+        let _ = self.handover_gen.fetch_add(1, Ordering::AcqRel);
+        let probe = build_migration_probe_datagram(
+            VspMigrationPolicy::WEAK_NET_MIGRATION_PROBE_BYTES,
+            self.hybrid_socket.current_tunnel_epoch(),
+        );
+        let _ = self.connection.send_datagram(probe);
+        let _ = self.endpoint.rebind_abstract(self.hybrid_socket.clone());
     }
 
     fn maybe_spawn_lan_direct_upgrade(

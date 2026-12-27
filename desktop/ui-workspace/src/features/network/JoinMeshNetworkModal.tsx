@@ -167,7 +167,7 @@ function MeshForm({ onClose, initialMeshName, initialPeers }: MeshFormProps) {
             variant="primary"
             size="sm"
             disabled={!canSubmit}
-            onClick={() => void handleConfirmJoin()}
+            onClick={() => void handleConfirmJoin().catch(() => setSubmitError(tr('advanced.saveFailed')))}
           >{tr(disabling ? 'join.disableMesh' : 'join.join')}</Button>
         </>
       }

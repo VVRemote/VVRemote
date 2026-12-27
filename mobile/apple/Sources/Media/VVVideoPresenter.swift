@@ -9,13 +9,30 @@ final class VVVideoPresenter {
         let image: CVPixelBuffer
         let pts: CMTime
         let id: UInt32
+        let ticket: UInt64
+        let layout: VVDesktopLayout?
         let stage: VVVideoDecoder.Stage
+    }
+
+    private struct Overlay {
+        let patch: VVDesktopPatch
+        let ticket: UInt64
+        let confirm: () -> Void
     }
 
     private let renderer: AVSampleBufferVideoRenderer
     private let queue = DispatchQueue(label: "VVRemote.present", qos: .userInteractive)
     private var pending: Frame?
     private var newest: UInt64 = 0
+    private var compositor: VVMetalDesktop?
+    private var reference: Frame?
+    private var overlay: Overlay?
+    private var latestReceipt: (ticket: UInt64, serial: UInt32)?
+    private var epoch: UInt64 = 0
+    private var busy = false
+    private var centerMisses = 0
+    private var centerFailure: (() -> Void)?
+    private var desktopWorkUs: UInt32 = 0
     private var waiting = false
     private var stopped = false
     private var paused = false
@@ -33,6 +50,20 @@ final class VVVideoPresenter {
 
     init(renderer: AVSampleBufferVideoRenderer) { self.renderer = renderer }
 
+    func prepareDesktop() -> Bool {
+        queue.sync {
+            guard !stopped else { return false }
+            if compositor == nil { compositor = VVMetalDesktop() }
+            return compositor != nil
+        }
+    }
+
+    func setCenterFailure(_ handler: @escaping () -> Void) {
+        queue.sync { centerFailure = handler }
+    }
+
+    var compositionUs: UInt32 { statsLock.withLock { desktopWorkUs } }
+
     func currentStats() -> (fps: Double, hdr: Bool) {
         statsLock.withLock {
             let idle = DispatchTime.now().uptimeNanoseconds - lastSubmittedNs >= 1_000_000_000
@@ -41,15 +72,32 @@ final class VVVideoPresenter {
     }
 
     func show(_ image: CVPixelBuffer, pts: CMTime, frameID: UInt32, serial: UInt64,
-              stage: @escaping VVVideoDecoder.Stage) {
+              layout: VVDesktopLayout? = nil, stage: @escaping VVVideoDecoder.Stage) {
         queue.sync {
             guard !stopped, serial > newest else {
                 stage(frameID, .discarded)
                 return
             }
             newest = serial
+            // Never source a move from the result of a previous patch. A patch may
+            // reach us while the matching access unit is still in VideoToolbox.
+            reference = nil
+            if let overlay, overlay.ticket < serial { self.overlay = nil }
             if let pending { pending.stage(pending.id, .discarded) }
-            pending = Frame(image: image, pts: pts, id: frameID, stage: stage)
+            pending = Frame(image: image, pts: pts, id: frameID, ticket: serial, layout: layout, stage: stage)
+            drain()
+        }
+    }
+
+    func offer(_ patch: VVDesktopPatch, ticket: UInt64, confirm: @escaping () -> Void) {
+        queue.sync {
+            guard !stopped, ticket >= newest, compositor != nil else { return }
+            if patch.serial != 0 {
+                if let prev = latestReceipt, prev.ticket == ticket,
+                   !VVDesktopPatch.isNewer(patch.serial, than: prev.serial) { return }
+                latestReceipt = (ticket, patch.serial)
+            }
+            overlay = Overlay(patch: patch, ticket: ticket, confirm: confirm)
             drain()
         }
     }
@@ -63,7 +111,10 @@ final class VVVideoPresenter {
     }
 
     private func drain() {
-        guard !paused, let frame = pending, !stopped else { return }
+        guard !paused, !stopped, pending != nil || (overlay != nil && reference != nil) else { return }
+        // A stale patch may still be using the GPU. A new ordinary IOSurface
+        // supersedes it immediately without waiting for its completion callback.
+        if busy && (pending == nil || pending?.layout?.centered == true) { return }
         if renderer.status == .failed || renderer.requiresFlushToResumeDecoding {
             renderer.flush()
         }
@@ -78,20 +129,94 @@ final class VVVideoPresenter {
             }
             return
         }
-        pending = nil
-        guard let sample = sample(for: frame.image, at: frame.pts) else {
-            frame.stage(frame.id, .discarded)
-            onFailure?()
-            return
+        if let frame = pending {
+            pending = nil
+            if let layout = frame.layout, layout.centered {
+                compose(frame, layout: layout, update: nil)
+            } else if enqueue(frame.image, pts: frame.pts, deadline: nil) {
+                if frame.layout != nil { reference = frame }
+                frame.stage(frame.id, .submitted)
+                if overlay != nil { drain() }
+            } else {
+                frame.stage(frame.id, .discarded)
+                onFailure?()
+            }
+        } else if let frame = reference, let layout = frame.layout,
+                  let update = overlay, update.ticket == frame.ticket {
+            overlay = nil
+            guard frame.id == update.patch.base, !layout.centered else { return }
+            compose(frame, layout: layout, update: update)
+        }
+    }
+
+    private func compose(_ frame: Frame, layout: VVDesktopLayout, update: Overlay?) {
+        let generation = epoch
+        let deadline = update?.patch.deadline ?? layout.deadline
+        busy = true
+        let submitted = compositor?.render(frame.image, layout: layout, patch: update?.patch,
+                                           deadline: deadline) { [weak self] image in
+            self?.queue.async { [weak self] in
+                guard let self, self.epoch == generation, !self.stopped else { return }
+                self.finish(image, frame: frame, update: update, deadline: deadline)
+            }
+        }
+        if submitted != true { finish(nil, frame: frame, update: update, deadline: deadline) }
+    }
+
+    private func finish(_ result: CVPixelBuffer?, frame: Frame, update: Overlay?, deadline: VVDesktopDeadline) {
+        busy = false
+        defer { drain() }
+        let now = DispatchTime.now().uptimeNanoseconds
+        let current = newest == frame.ticket && !paused
+        if current && result == nil { recordWork(deadline, now: now) }
+        if let update {
+            // A superseding cumulative update wins even if Metal finishes the old one first.
+            guard current, overlay == nil, reference?.ticket == update.ticket else { return }
+            let pts = CMClockGetTime(CMClockGetHostTimeClock())
+            guard let result, enqueue(result, pts: pts, deadline: deadline) else {
+                onFailure?()
+                return
+            }
+            if update.patch.serial != 0 { update.confirm() }
+        } else {
+            guard current, let result, enqueue(result, pts: frame.pts, deadline: deadline) else {
+                frame.stage(frame.id, .discarded)
+                if !paused && (current || !deadline.admits()) {
+                    centerMisses += 1
+                    if centerMisses >= 3 {
+                        centerMisses = 0
+                        centerFailure?()
+                    } else if current { onFailure?() }
+                }
+                return
+            }
+            centerMisses = 0
+            frame.stage(frame.id, .submitted)
+        }
+    }
+
+    private func recordWork(_ deadline: VVDesktopDeadline, now: UInt64) {
+        let microseconds = UInt32(clamping: (now - deadline.start + 999) / 1_000)
+        statsLock.withLock { desktopWorkUs = microseconds }
+    }
+
+    private func enqueue(_ image: CVPixelBuffer, pts: CMTime, deadline: VVDesktopDeadline?) -> Bool {
+        guard let sample = sample(for: image, at: pts), renderer.isReadyForMoreMediaData else { return false }
+        let admission = DispatchTime.now().uptimeNanoseconds
+        if let deadline, !deadline.admits(admission) {
+            recordWork(deadline, now: admission)
+            return false
         }
         renderer.enqueue(sample)
-        recordSubmittedFrame(frame.image)
-        frame.stage(frame.id, .submitted)
-        let size = frameSize(sample, image: frame.image)
+        if let deadline { recordWork(deadline, now: admission) }
+        guard renderer.status != .failed else { return false }
+        recordSubmittedFrame(image, direct: deadline == nil)
+        let size = frameSize(sample, image: image)
         if previousSize != size {
             previousSize = size
             onResize?(size)
         }
+        return true
     }
 
     static func carriesPQ(_ image: CVPixelBuffer) -> Bool {
@@ -101,11 +226,12 @@ final class VVVideoPresenter {
         return CFEqual(transfer, kCVImageBufferTransferFunction_SMPTE_ST_2084_PQ)
     }
 
-    private func recordSubmittedFrame(_ image: CVPixelBuffer) {
+    private func recordSubmittedFrame(_ image: CVPixelBuffer, direct: Bool) {
         let now = DispatchTime.now().uptimeNanoseconds
         let hdr = Self.carriesPQ(image)
         statsLock.withLock {
             isHDR10Active = hdr
+            if direct { desktopWorkUs = 0 }
             defer { lastSubmittedNs = now }
             if windowStartNs == 0 || now - lastSubmittedNs >= 1_000_000_000 {
                 windowStartNs = now
@@ -155,19 +281,27 @@ final class VVVideoPresenter {
 
     func stop() { flush(permanent: true) }
 
-    func resetForReconnect() { flush(permanent: false) }
+    func resetForReconnect(keepImage: Bool = false) { flush(permanent: false, keepImage: keepImage) }
 
-    private func flush(permanent: Bool) {
+    private func flush(permanent: Bool, keepImage: Bool = false) {
         queue.sync {
             guard !stopped else { return }
             stopped = permanent
+            epoch &+= 1
+            busy = false
+            centerMisses = 0
+            reference = nil
+            overlay = nil
+            latestReceipt = nil
+            if permanent { compositor = nil; centerFailure = nil }
             format = nil
-            previousSize = .zero
+            if !keepImage { previousSize = .zero }
             statsLock.withLock {
                 windowStartNs = 0
                 lastSubmittedNs = 0
                 measuredFPS = 0
                 isHDR10Active = false
+                desktopWorkUs = 0
             }
             if waiting {
                 renderer.stopRequestingMediaData()
@@ -175,7 +309,7 @@ final class VVVideoPresenter {
             }
             if let pending { pending.stage(pending.id, .discarded) }
             pending = nil
-            renderer.flush(removingDisplayedImage: true, completionHandler: nil)
+            renderer.flush(removingDisplayedImage: !keepImage, completionHandler: nil)
         }
     }
 }

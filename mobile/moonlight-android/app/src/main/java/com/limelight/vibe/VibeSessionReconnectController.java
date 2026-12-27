@@ -221,7 +221,7 @@ final class VibeSessionReconnectController {
                         return;
                     }
                     if (newHandle == VibeProtocolConstants.CONNECT_ERR_SECURITY_PIN_REJECTED
-                            || newHandle == VibeProtocolConstants.ERR_PRIVACY_UNAVAILABLE
+                            || VibeProtocolConstants.hostActionUnavailable(newHandle)
                             || newHandle == VibeProtocolConstants.CONNECT_ERR_SELF_LOOPBACK) {
                         return;
                     }

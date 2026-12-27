@@ -12,36 +12,21 @@ import {
 import { cn } from '@/lib/utils';
 import { useWorkbenchStore } from '@/store/useWorkbenchStore';
 
-// Filter the source of both the category list and search results to settings
-// that the Mac host actually consumes.
-const macHostKeys = new Set([
-  'max_bitrate', 'stream_audio', 'vsp_quic_port', 'vsp_zero_tax_dynamic_fec',
-  'easytier_enabled', 'easytier_network_name', 'easytier_listener_port', 'easytier_peers', 'sunshine_name',
-]);
-
-function buildSettingsCatalog(mac: boolean): DesktopSettingCategory[] {
-  const base = getVibepolloDesktopSettingsCatalog();
-  if (!mac) return base;
-  return base.map((category) => ({
-    ...category,
-    groups: category.groups.map((group) => ({
-      ...group,
-      fields: group.fields.filter((field) => macHostKeys.has(field.key))
-        .map(field => field.key === 'max_bitrate' ? { ...field, max: 250000 } : field),
-    })).filter(group => group.fields.length),
-  })).filter(category => category.groups.length);
-}
-
 export function HostAdvancedCatalogPanel() {
   const { locale } = useI18n();
   const id = useId();
   const hostConfig = useWorkbenchStore(s => s.hostConfig);
   const dirtyConfigPatch = useWorkbenchStore(s => s.dirtyConfigPatch);
-  const mac = useWorkbenchStore(s => s.hostStatus?.os_family === 'macos');
+  const platform = useWorkbenchStore(s => s.hostStatus?.os_family);
+  const offline = useWorkbenchStore(s => s.hostStatus?.ipc_connected === false) || hostConfig.ipc_connected === false;
+  const [saving, setSaving] = useState(false);
+  const [saveFailed, setSaveFailed] = useState(false);
   const { stageConfigField, resetDirtyConfig, commitConfigPatch } = useWorkbenchStore.getState();
-  const catalog = useMemo(() => buildSettingsCatalog(mac), [mac, locale]);
+  const catalog = useMemo(
+    () => getVibepolloDesktopSettingsCatalog(hostConfig, platform), [hostConfig, platform, locale],
+  );
   const [selectedCategory, setActiveCatId] = useState<DesktopSettingCategory['id']>('display');
-  const activeCatId = catalog.some(c => c.id === selectedCategory) ? selectedCategory : catalog[0].id;
+  const activeCatId = catalog.some(c => c.id === selectedCategory) ? selectedCategory : catalog[0]?.id;
   const [meshOpen, setMeshOpen] = useState(false);
   const [searchQuery, setSearchQuery] = useState('');
   const [numberDrafts, setNumberDrafts] = useState<Record<string, string>>({});
@@ -68,7 +53,8 @@ export function HostAdvancedCatalogPanel() {
               f.label.toLowerCase().includes(q) ||
               f.description.toLowerCase().includes(q) ||
               f.key.toLowerCase().includes(q) ||
-              f.keywords.toLowerCase().includes(q),
+              f.keywords.toLowerCase().includes(q) ||
+              f.options?.some(opt => opt.label.toLowerCase().includes(q)),
           ),
         }))
         .filter((grp) => grp.fields.length > 0),
@@ -78,7 +64,7 @@ export function HostAdvancedCatalogPanel() {
   const handleNumberChange = (field: DesktopSettingField, raw: string) => {
     setNumberDrafts((prev) => ({ ...prev, [field.key]: raw }));
     const trimmed = raw.trim();
-    if (!trimmed || Number.isNaN(Number(trimmed))) {
+    if (!trimmed || !Number.isSafeInteger(Number(trimmed))) {
       setRangeErrors((prev) => ({ ...prev, [field.key]: { id: 'advanced.invalidNumber' } }));
       return;
     }
@@ -179,26 +165,39 @@ export function HostAdvancedCatalogPanel() {
           <Button
             variant="outline"
             size="sm"
-            disabled={dirtyCount === 0 && !hasRangeError}
+            disabled={saving || (dirtyCount === 0 && !hasRangeError)}
             onClick={() => {
               setNumberDrafts({});
               setRangeErrors({});
               resetDirtyConfig();
+              setSaveFailed(false);
             }}
           >
             <RotateCcw className="h-3.5 w-3.5" />{tr('advanced.undo')}</Button>
           <Button
             variant="primary"
             size="sm"
-            disabled={dirtyCount === 0 || hasRangeError}
-            onClick={() => {
-              setNumberDrafts({});
-              void commitConfigPatch();
+            disabled={dirtyCount === 0 || hasRangeError || saving || offline}
+            onClick={async () => {
+              setSaving(true);
+              setSaveFailed(false);
+              try {
+                await commitConfigPatch();
+                setNumberDrafts({});
+              } catch {
+                setSaveFailed(true);
+              } finally {
+                setSaving(false);
+              }
             }}
           >
             <Save className="h-3.5 w-3.5" />{tr('advanced.save')}</Button>
         </div>
       </div>
+
+      {(offline || saveFailed) && (
+        <p role="alert" className="text-xs text-vd-error">{tr(offline ? 'advanced.offline' : 'advanced.saveFailed')}</p>
+      )}
 
       <div className="relative">
         <Search className="pointer-events-none absolute top-1/2 left-3 h-4 w-4 -translate-y-1/2 text-vd-muted" />
@@ -232,7 +231,7 @@ export function HostAdvancedCatalogPanel() {
         </div>
       )}
 
-      <div className="flex flex-col gap-3">
+      <fieldset disabled={saving || offline} className="flex min-w-0 flex-col gap-3">
         {visibleGroups.map((group) => (
           <div
             key={group.id}
@@ -240,8 +239,7 @@ export function HostAdvancedCatalogPanel() {
           >
             <div className="border-b border-vd-border/70 pb-2">
               <h3 className="text-xs font-semibold text-vd-fg">{group.title}</h3>
-              {(!mac || group.id === 'sec-net-easytier') &&
-                <p className="text-xs text-vd-muted">{group.subtitle}</p>}
+              <p className="text-xs text-vd-muted">{group.subtitle}</p>
             </div>
             <div className="divide-y divide-vd-border/50">
               {group.fields.map((field) => {
@@ -273,7 +271,7 @@ export function HostAdvancedCatalogPanel() {
         <p role="status" className="p-4 text-center text-xs text-vd-muted empty:sr-only">
           {visibleGroups.length === 0 && tr('advanced.noResults')}
         </p>
-      </div>
+      </fieldset>
       <JoinMeshNetworkModal
         open={meshOpen}
         onClose={() => setMeshOpen(false)}

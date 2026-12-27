@@ -67,16 +67,26 @@ cargo test --locked -p easytier-ffi --lib pipe_peer_rpc_tests::deployed::deploye
 3. 安装包任务取得同一次运行测试过的前端、主机和播放器，验证文件哈希并强制使用真实的配套程序。运行完整 Release 工作台测试，检查生成常量未漂移，分别核对 NSIS、deb 和 rpm 文件。独立协议测试与打包可以重叠。只有两者成功后，发布任务才会下载该平台安装包、再次核对 SHA-256 并上传正式产物。
 4. Android 根据手动 ABI 列表或默认的 `arm64-v8a` 创建矩阵。宿主运行完整 JNI 测试。若 Cargo 同时生成正常 Release 动态库，直接取其明确报告的非测试文件，否则补一次正式构建。每个 ABI 均逐项比对 Java 的原生声明和 ELF 导出。手动指定其他架构时依然保留 ARM64 ELF 校验。发布前执行完整 Release 单元测试、资源检查和签名、包名、版本、架构及 16 KiB 对齐校验。
 
+## 构建输入与检查
+
+所有外部 GitHub Actions 使用审核过的完整提交 SHA。维护时在 [pin_actions.py](../.github/ci/pin_actions.py) 更新版本及对应的提交，运行 `python3 -B .github/ci/pin_actions.py --write` 后检查差异，再用 `--check` 验证。Windows 的 SDL2、FFmpeg 和 CMake 外部归档均按固定版本和 SHA-256 验证，缓存仅保留下载归档。其他本地检查及可选提交钩子见[源码检查](QUALITY.md)。
+
+三个平台只自动取消同一拉取请求中过时的构建。主线连续推送分别执行，多提交推送会补取变更前的提交。无法取得基线时保留完整构建。
+
 ## 缓存与异常
 
 - 静态库按操作系统、架构、Rust 工具链、优化档和完整 Rust 源码树标识精确匹配。Android 额外区分目标 ABI、NDK 与对齐方式。编译依赖可复用，测试结果不缓存为通过。
+- 最终库未命中时，Windows、Linux、各 Android ABI、macOS 和 iPadOS 分开复用 EasyTier 编译依赖。缓存键覆盖 EasyTier 源文件、依赖清单、目标平台、构建配置与工具链。只恢复匹配过的上游文件时间，排除 VV 自身的协议、FFI 和 JNI 产物。查看 Cargo 日志，确认上游是否真正跳过编译，不能只按归档下载成功判断。
+- Linux 还单独保存两份通过验证的上游测试程序，匹配前述完整依赖指纹和测试脚本。命中后核对摘要并重新运行原有测试，至少应通过 39 项核心、7 项 UDP 和 1 项三节点回归。VV 侧的 FFI 测试仍从本次检出源码编译。
+- 构建号只写入 Windows 的版本资源。CI 汇总 C++ 编译请求数、对象复用数和直接命中数。Android 按 NDK 版本和 ABI 查找本地代码缓存。只修改 Rust 时，Gradle 仍执行测试与打包，避免重复保存没变化的项目缓存。
+- 苹果端普通主线按改动范围运行。桥接、公共依赖、版本、许可证、标签、手动触发或无法确认差异时运行两个平台。macOS 复用 npm、CMake 源码与校验过的 FFmpeg 压缩包，解压前重新核对 SHA-256。
 - 两个平台共用一次前端输出。Tauri 的依赖缓存排除本项目的协议库，当前工作台和协议代码从检出源码编译。原生构建缓存依赖下载、工具包和可复用对象。缓存失效时由正常构建重新生成文件。
 - 相同分支有更新时取消已过时的运行。不同平台出错互不取消，便于同时收集诊断。正常发布保留完整的测试门槛。
 - 如出现 `google/protobuf/duration.proto` 或 `timestamp.proto` 缺失，检查编译器和标准定义包是否同时安装。Android 资源检查报告旧翻译时，先核对对应默认资源是否已删除，避免屏蔽其他翻译错误。
 
 ## 正式签名
 
-只有 VVRemote/VVRemote 的主线推送、主线手动构建和发布标签推送能触发 Android 正式签名。拉取请求、其他分支和其他仓库只做构建与临时验签，不分发临时证书签名的 APK。签名作业在新的运行器上获取未签名、已对齐的 APK，核对包名、版本号、目标架构和签名证书，并再次检查 16 KiB 对齐。正式包的签名证书 SHA-256 指纹为 `A52B9E32D2A28239D39302E179B945E27E417CC513777F3539CA84A09965F5F3`。该指纹标识证书，安装包本身的文件校验值随版本变化。
+Android 签名作业使用受保护的 `android-signing` 环境，允许 `main` 分支和版本标签。正式发布的人工审批单独使用 `stable-release`。只有 VVRemote/VVRemote 的主线推送、主线手动构建和发布标签推送能触发 Android 正式签名。拉取请求、其他分支和其他仓库只做构建与临时验签，不分发临时证书签名的 APK。签名作业在新的运行器上获取未签名、已对齐的 APK，核对包名、版本号、目标架构和签名证书，并再次检查 16 KiB 对齐。正式包的签名证书 SHA-256 指纹为 `A52B9E32D2A28239D39302E179B945E27E417CC513777F3539CA84A09965F5F3`。该指纹标识证书，安装包本身的文件校验值随版本变化。
 
 具体构建目标、缓存键、工具链版本及平台测试记录见 [GitHub Actions](https://github.com/VVRemote/VVRemote/actions)。查看单次构建时，需区分通过、跳过和仅复用编译依赖的任务。
 
@@ -92,7 +102,7 @@ Windows、Linux、macOS 和 Android 的更新器读取官方仓库最近 30 个 
 
 ## 预览与正式发布
 
-[发布工作流](../.github/workflows/publish.yml)使用已经合入主线的提交。三条平台构建都成功后，它核对已签名标签、提交、各自的构建号、归档摘要以及每个安装包的校验清单。
+各平台只在版本标签构建成功后[通知主线](../.github/workflows/notify-publish.yml)。通知附带构建运行编号和尝试序号。[发布工作流](../.github/workflows/publish.yml)使用已经合入主线的提交。三条平台构建都成功后，它核对已签名标签、提交、各自的构建号、归档摘要以及每个安装包的校验清单。
 
 | 标签格式 | 发布方式 |
 | --- | --- |
@@ -100,5 +110,11 @@ Windows、Linux、macOS 和 Android 的更新器读取官方仓库最近 30 个 
 | `vX.Y.Z` | 重新构建。管理员在 GitHub Actions 的 **Publish signed release → Review deployments** 中确认版本、提交和更新说明，选择 **stable-release** 并批准后才会发布。 |
 
 主线和普通测试分支的构建不会发布。正式发布还会核对 GitHub 的人工批准记录。审批前后若标签或构建产物变化，将停止发布。确认需要的标签后，在 **Publish signed release → Run workflow** 输入原标签，默认仅校验。只有取消 `dry_run` 才会重新发起发布流程，正式版仍需人工批准。
+
+发布前，工作流为六个安装文件及 `SHA256SUMS.txt` 签发 GitHub 来源证明，并复验签发身份和每个文件的摘要。证明标识主线的发布工作流。发布脚本另外核对版本标签和三条平台构建的源码提交。此流程启用之前的版本没有追补证明。验证新版本的下载文件时，把下面的文件名替换为实际文件名。
+
+```sh
+gh attestation verify ./VVRemote-setup.exe --repo VVRemote/VVRemote --signer-workflow VVRemote/VVRemote/.github/workflows/publish.yml --source-ref refs/heads/main --deny-self-hosted-runners
+```
 
 在 `release-notes/` 下按 `vX.Y.Z-简短英文主题.json` 维护中英文更新条目，文件名主题使用小写英文字母、数字和连字符。每项依次填写中文和英文，示例见 [1.1.1 更新条目](../release-notes/v1.1.1-apple-and-desktop.json)。同版本上一份公开预览的日志会附在本次更新之后。文案只描述用户可见的变化。

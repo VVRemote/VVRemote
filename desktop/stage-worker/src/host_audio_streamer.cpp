@@ -131,6 +131,25 @@ namespace vibe::host_daemon {
   HostOpusAudioEncoder::HostOpusAudioEncoder() : impl_(std::make_unique<Impl>()) {}
   HostOpusAudioEncoder::~HostOpusAudioEncoder() = default;
 
+  uint32_t HostOpusAudioEncoder::probe_frame_duration_us() {
+#if defined(VIBE_HAS_FFMPEG) && (defined(_WIN32) || defined(__APPLE__) || defined(VIBE_HAS_PULSE))
+    // The codec and its frame size are fixed for this build. No capture,
+    // permission prompt, sink change or microphone access during this probe.
+    static const uint32_t duration = [] {
+      Impl probe;
+      if (!probe.ensure_open()) return 0U;
+      switch (probe.frame_size) {
+        case 120: case 240: case 480: case 960: case 1920: case 2880:
+          return static_cast<uint32_t>(probe.frame_size * 1000000ULL / 48000ULL);
+        default: return 0U;
+      }
+    }();
+    return duration;
+#else
+    return 0U;
+#endif
+  }
+
   void HostOpusAudioEncoder::reset() noexcept {
 #if defined(VIBE_HAS_FFMPEG)
     impl_->pending_interleaved.clear();
@@ -231,6 +250,7 @@ namespace vibe::host_daemon {
     std::filesystem::path config_dir;
     EncodedAudioPacketCallback send_cb;
     std::atomic<uint8_t> target_raw {static_cast<uint8_t>(HostAudioRoutingTarget::StandbyRestore)};
+    std::atomic<bool> owner {false};
     std::atomic<bool> stop {false};
     std::thread worker;
 
@@ -254,7 +274,7 @@ namespace vibe::host_daemon {
       const HRESULT com_hr = CoInitializeEx(nullptr, COINIT_MULTITHREADED);
       const bool com_init = SUCCEEDED(com_hr);
       {
-        win_audio::WinHostAudioRouter router(config_dir);
+        std::unique_ptr<win_audio::WinHostAudioRouter> owned_router;
         win_audio::WasapiCaptureStream cap;
         HostOpusAudioEncoder encoder;
         std::vector<float> zero_chunk(960U * 2U, 0.0f);
@@ -264,6 +284,16 @@ namespace vibe::host_daemon {
         auto last_silence_tick = std::chrono::steady_clock::now();
 
         while (!stop.load(std::memory_order_acquire)) {
+          // Only the session owner may consume the recovery journal. An idle
+          // daemon in a second Windows session cannot unmute the active one.
+          if (!owner.load(std::memory_order_acquire)) {
+            if (cap.client) cap.close();
+            owned_router.reset();
+            std::this_thread::sleep_for(std::chrono::milliseconds(30));
+            continue;
+          }
+          if (!owned_router) owned_router = std::make_unique<win_audio::WinHostAudioRouter>(config_dir);
+          auto &router = *owned_router;
           const auto target = static_cast<HostAudioRoutingTarget>(target_raw.load(std::memory_order_acquire));
           router.apply_target(target);
 
@@ -281,7 +311,7 @@ namespace vibe::host_daemon {
 
           if (cap.client && !cap.is_process_loopback) {
             const std::wstring desired_id = router.desired_fallback_capture_endpoint_id();
-            if (!desired_id.empty() && cap.bound_endpoint_id != desired_id) cap.close();
+            if (cap.bound_endpoint_id != desired_id) cap.close();
           }
 
           if (!cap.client) {
@@ -377,14 +407,19 @@ namespace vibe::host_daemon {
         }
 
         cap.close();
-        router.restore_all(true);
+        owned_router.reset();
       }
       if (com_init) CoUninitialize();
 #elif defined(__APPLE__)
       mac_audio::run(stop, config_dir, send_cb);
 #elif defined(VIBE_HAS_PULSE)
-      PulseMonitor monitor(send_cb);
-      monitor.run(stop, target_raw);
+      while (!stop.load(std::memory_order_acquire)) {
+        if (owner.load(std::memory_order_acquire)) {
+          PulseMonitor monitor(config_dir, send_cb);
+          monitor.run(stop, target_raw, owner);
+        }
+        if (!stop.load(std::memory_order_acquire)) std::this_thread::sleep_for(std::chrono::milliseconds(100));
+      }
 #else
       while (!stop.load(std::memory_order_acquire)) {
         std::this_thread::sleep_for(std::chrono::milliseconds(100));
@@ -398,8 +433,10 @@ namespace vibe::host_daemon {
 
   HostAudioStreamer::~HostAudioStreamer() = default;
 
-  void HostAudioStreamer::set_target(HostAudioRoutingTarget target, [[maybe_unused]] uint64_t session) noexcept {
+  void HostAudioStreamer::set_target(HostAudioRoutingTarget target, [[maybe_unused]] uint64_t session,
+                                     bool owner) noexcept {
     impl_->target_raw.store(static_cast<uint8_t>(target), std::memory_order_release);
+    impl_->owner.store(owner, std::memory_order_release);
 #if defined(__APPLE__)
     mac_audio::set_target(target, session);
 #endif
@@ -417,6 +454,8 @@ namespace vibe::host_daemon {
     win_audio::probe_audio_environment(
       res.physical_render_count, res.virtual_sink_installed, res.virtual_sink_name
     );
+#elif defined(__APPLE__) || defined(VIBE_HAS_PULSE)
+    res.supported_os = true;
 #endif
     return res;
   }

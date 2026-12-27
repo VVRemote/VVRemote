@@ -27,9 +27,7 @@
 #elif defined(__APPLE__)
   #include "host_apple_capture.h"
 #elif defined(VIBE_HAS_X11)
-  #include <X11/Xlib.h>
-  #include <X11/Xutil.h>
-  #include <X11/extensions/Xfixes.h>
+  #include "host_x11_capture.h"
 #endif
 
 namespace vibe::host_daemon {
@@ -82,6 +80,7 @@ namespace vibe::host_daemon {
     StreamViewport viewport {};
     std::wstring device_name;
     uint32_t synthetic_tick = 0;
+    std::string backend_label = "initializing";
 #if defined(__APPLE__)
     AppleScreenCapture apple;
     uint32_t display_id = 0;
@@ -321,7 +320,7 @@ namespace vibe::host_daemon {
         out_frame.is_duplicate_idle = true;
         if (!gpu && gpu_cache && out_frame.gpu_bgra) {
           if (!readback(gpu_cache.Get(), out_frame)) return false;
-          out_frame.backend_name = "dxgi-dd";
+          out_frame.backend_name = backend_label = "dxgi-dd";
           out_frame.is_duplicate_idle = false;
         }
         return out_frame.gpu_bgra || !out_frame.bgra_pixels.empty();
@@ -483,8 +482,9 @@ namespace vibe::host_daemon {
       out_frame.height = dupl_h;
       out_frame.stride_bytes = dupl_w * 4U;
       out_frame.is_duplicate_idle = false;
-      out_frame.backend_name = from_wgc ? (gpu ? "wgc-d3d11" : "wgc-cpu") : (gpu ? "dxgi-d3d11" : "dxgi-dd");
-      if (hdr) out_frame.backend_name += "-sdr";
+      backend_label = from_wgc ? (gpu ? "wgc-d3d11" : "wgc-cpu") : (gpu ? "dxgi-d3d11" : "dxgi-dd");
+      if (hdr) backend_label += "-sdr";
+      out_frame.backend_name = backend_label;
       return true;
     }
 
@@ -507,7 +507,7 @@ namespace vibe::host_daemon {
         out.is_duplicate_idle = true;
         if (have_snapshot && !options.allow_gpu && out.gpu_bgra) {
           if (!readback(gpu_cache.Get(), out)) return false;
-          out.backend_name = "wgc-cpu";
+          out.backend_name = backend_label = "wgc-cpu";
           out.is_duplicate_idle = false;
         }
         return true;
@@ -537,6 +537,7 @@ namespace vibe::host_daemon {
       system_retry = {};
       desktop = state;
       out = {};
+      backend_label = next == CaptureSource::Blocked ? "suspended" : "initializing";
     }
 
     bool capture_win32_gdi(CapturedDesktopFrame &out_frame, bool borrow = false) {
@@ -576,7 +577,7 @@ namespace vibe::host_daemon {
       out_frame.height = h;
       out_frame.stride_bytes = w * 4U;
       out_frame.is_duplicate_idle = out_frame.changed_permille == 0;
-      out_frame.backend_name = "win32-gdi";
+      out_frame.backend_name = backend_label = "win32-gdi";
       out_frame.gpu_bgra = nullptr;
       if (borrow) {
         if (have_snapshot) pending_reset = true;
@@ -589,95 +590,7 @@ namespace vibe::host_daemon {
       return true;
     }
 #elif defined(VIBE_HAS_X11)
-    Display *x_dpy = nullptr;
-    std::chrono::steady_clock::time_point next_open {};
-    bool pending_change = true;
-
-    ~Impl() {
-      if (x_dpy != nullptr) {
-        XCloseDisplay(x_dpy);
-        x_dpy = nullptr;
-      }
-    }
-
-    bool capture_x11(CapturedDesktopFrame &out_frame, bool composite_cursor = false) {
-      if (!x_dpy && std::chrono::steady_clock::now() >= next_open) {
-        next_open = std::chrono::steady_clock::now() + std::chrono::seconds(1);
-        x_dpy = XOpenDisplay(nullptr);
-      }
-      if (x_dpy == nullptr) {
-        return false;
-      }
-      const int screen = DefaultScreen(x_dpy);
-      const Window root = RootWindow(x_dpy, screen);
-      XWindowAttributes attrs {};
-      if (!XGetWindowAttributes(x_dpy, root, &attrs) || attrs.width <= 0 || attrs.height <= 0) {
-        return false;
-      }
-      const uint32_t w = static_cast<uint32_t>(attrs.width & ~1);
-      const uint32_t h = static_cast<uint32_t>(attrs.height & ~1);
-      XImage *img = XGetImage(x_dpy, root, 0, 0, w, h, AllPlanes, ZPixmap);
-      if (img == nullptr) {
-        return false;
-      }
-      const bool resized = w != out_frame.width || h != out_frame.height;
-      out_frame.source_changed = resized;
-      out_frame.width = w;
-      out_frame.height = h;
-      out_frame.stride_bytes = w * 4U;
-      out_frame.is_duplicate_idle = false;
-      out_frame.backend_name = "x11-root";
-      out_frame.bgra_pixels.resize(static_cast<std::size_t>(w) * h * 4U);
-
-      if (composite_cursor && img->bits_per_pixel == 32) {
-        int event, error;
-        auto *cursor = XFixesQueryExtension(x_dpy, &event, &error) ? XFixesGetCursorImage(x_dpy) : nullptr;
-        if (cursor) {
-          for (int j=0; j<cursor->height; ++j) for (int i=0; i<cursor->width; ++i) {
-            const int x=cursor->x-cursor->xhot+i, y=cursor->y-cursor->yhot+j;
-            if (x<0 || y<0 || x>=int(w) || y>=int(h)) continue;
-            const uint32_t pixel = uint32_t(cursor->pixels[j*cursor->width+i]);
-            auto *dst = reinterpret_cast<unsigned char *>(img->data + y*img->bytes_per_line + x*4);
-            for (int k=0; k<3; ++k) {
-              const auto color = ((pixel >> (k*8)) & 255u) + dst[k]*(255u-(pixel>>24))/255u;
-              dst[k]=static_cast<unsigned char>(std::min(255u,color));
-            }
-          }
-          XFree(cursor);
-        }
-      }
-      // A budget miss or a deferred frame did not update the client. Retain
-      // the change until an actual submission, even if X11 stops repainting.
-      bool changed = resized || pending_change;
-      if (img->bits_per_pixel == 32 && img->data != nullptr) {
-        for (uint32_t y = 0; y < h; ++y) {
-          auto *row = out_frame.bgra_pixels.data() + size_t(y) * out_frame.stride_bytes;
-          const auto *incoming = img->data + size_t(y) * size_t(img->bytes_per_line);
-          if (resized || std::memcmp(row,incoming,out_frame.stride_bytes) != 0) {
-            std::memcpy(row,incoming,out_frame.stride_bytes);
-            changed = true;
-          }
-        }
-      } else {
-        changed = true;
-        for (uint32_t y = 0; y < h; ++y) {
-          uint8_t *dst = out_frame.bgra_pixels.data() + static_cast<std::size_t>(y) * out_frame.stride_bytes;
-          for (uint32_t x = 0; x < w; ++x) {
-            const unsigned long px = XGetPixel(img, static_cast<int>(x), static_cast<int>(y));
-            dst[x * 4U + 0U] = static_cast<uint8_t>(px & 0xFFUL);
-            dst[x * 4U + 1U] = static_cast<uint8_t>((px >> 8U) & 0xFFUL);
-            dst[x * 4U + 2U] = static_cast<uint8_t>((px >> 16U) & 0xFFUL);
-            dst[x * 4U + 3U] = 0xFFU;
-          }
-        }
-      }
-      XDestroyImage(img);
-      pending_change = changed;
-      out_frame.changed_permille = changed ? 1000 : 0;
-      out_frame.is_duplicate_idle = !changed;
-      out_frame.changed_bounds = changed ? DesktopRect{0,0,w,h} : DesktopRect{};
-      return true;
-    }
+    X11Capture x11;
 #endif
   };
 
@@ -688,12 +601,18 @@ namespace vibe::host_daemon {
   bool HostScreenCapturer::capture_stopped_by_user() const noexcept {
     return impl_->apple.user_stopped();
   }
+#endif
 
+#if defined(__APPLE__) || defined(VIBE_HAS_X11)
   bool HostScreenCapturer::self_test_frame(CapturedDesktopFrame &out) {
     render_synthetic_fallback_bgra(0, out);
     return true;
   }
 #endif
+
+  std::string HostScreenCapturer::active_backend_name() const {
+    return impl_->backend_label;
+  }
 
   std::pair<uint32_t, uint32_t> HostScreenCapturer::query_primary_screen_extent() {
 #if defined(_WIN32)
@@ -705,13 +624,8 @@ namespace vibe::host_daemon {
 #elif defined(__APPLE__)
     return AppleScreenCapture::extent();
 #elif defined(VIBE_HAS_X11)
-    if (Display *dpy = XOpenDisplay(nullptr); dpy != nullptr) {
-      const int scr = DefaultScreen(dpy);
-      const uint32_t w = static_cast<uint32_t>(std::max(640, DisplayWidth(dpy, scr)));
-      const uint32_t h = static_cast<uint32_t>(std::max(480, DisplayHeight(dpy, scr)));
-      XCloseDisplay(dpy);
-      return {w, h};
-    }
+    const auto mode = HostSessionDisplay::physical_mode();
+    if (mode[0] && mode[1]) return {mode[0], mode[1]};
 #endif
     return {1920U, 1080U};
   }
@@ -729,18 +643,27 @@ namespace vibe::host_daemon {
 #elif defined(__APPLE__)
     ok = !display_index && AppleScreenCapture::preview(out_frame);
     if (!ok) return false;
+    impl_->backend_label = out_frame.backend_name;
 #elif defined(VIBE_HAS_X11)
-    (void) display_index;
-    ok = impl_->capture_x11(out_frame);
+    ok = impl_->x11.capture(display_index, {}, out_frame);
+    if (!ok || !impl_->x11.can_publish()) return false;
+    impl_->backend_label = out_frame.backend_name;
 #else
     (void) display_index;
 #endif
     if (!ok) {
       render_synthetic_fallback_bgra(++impl_->synthetic_tick, out_frame);
+      impl_->backend_label = out_frame.backend_name;
     }
     out_frame.capture_dur_us = static_cast<uint32_t>(std::max<uint64_t>(1U, now_steady_us() - t0));
     return true;
   }
+
+#if defined(VIBE_HAS_X11)
+  void HostScreenCapturer::set_output_name(const std::string &output) {
+    impl_->x11.bind(output);
+  }
+#endif
 
   void HostScreenCapturer::set_stream_output(const HostSessionDisplay &display) {
     impl_ = std::make_unique<Impl>();
@@ -748,6 +671,8 @@ namespace vibe::host_daemon {
     impl_->device_name = display.device();
 #if defined(__APPLE__)
     impl_->display_id = display.mac_display_id();
+#elif defined(VIBE_HAS_X11)
+    impl_->x11.bind(display.output_name(), display.viewport());
 #endif
   }
 
@@ -756,6 +681,8 @@ namespace vibe::host_daemon {
     if (impl_->desktop == DesktopState::System && impl_->winlogon.has_viewport()) {
       return impl_->winlogon.viewport();
     }
+#elif defined(VIBE_HAS_X11)
+    return impl_->x11.viewport();
 #endif
     return impl_->viewport;
   }
@@ -765,6 +692,8 @@ namespace vibe::host_daemon {
     if (!impl_->duplicate_wake) return impl_->wgc.ready_event();
 #elif defined(__APPLE__)
     return impl_->apple.frame_ready_event();
+#elif defined(VIBE_HAS_X11)
+    return impl_->x11.ready_event();
 #endif
     return nullptr;
   }
@@ -785,7 +714,7 @@ namespace vibe::host_daemon {
 #elif defined(__APPLE__)
     impl_->apple.committed();
 #elif defined(VIBE_HAS_X11)
-    impl_->pending_change = false;
+    impl_->x11.committed();
 #endif
   }
 
@@ -807,6 +736,8 @@ namespace vibe::host_daemon {
            impl_->desktop == DesktopState::Ordinary;
 #elif defined(__APPLE__)
     return frame.apple_pixel && impl_->apple.can_publish();
+#elif defined(VIBE_HAS_X11)
+    return impl_->x11.owns_input(frame);
 #else
     (void)frame;
     return false;
@@ -919,13 +850,13 @@ namespace vibe::host_daemon {
 #elif defined(__APPLE__)
     const auto start = now_steady_us();
     if (display_index || !impl_->apple.capture(impl_->display_id, impl_->viewport, options, out)) return false;
+    impl_->backend_label = out.backend_name;
     out.capture_dur_us = static_cast<uint32_t>(now_steady_us() - start);
     return true;
 #elif defined(VIBE_HAS_X11)
-    (void)display_index;
     const auto start = now_steady_us();
-    if (!impl_->capture_x11(out, options.composite_cursor)) return false;
-    out.experiments = options.experiments;
+    if (!impl_->x11.capture(display_index, options, out)) return false;
+    impl_->backend_label = out.backend_name;
     out.capture_dur_us = static_cast<uint32_t>(now_steady_us() - start);
     return true;
 #else
@@ -942,6 +873,9 @@ namespace vibe::host_daemon {
 #elif defined(__APPLE__)
     (void)frame; (void)allow_system;
     return impl_->apple.can_publish();
+#elif defined(VIBE_HAS_X11)
+    (void)allow_system;
+    return impl_->x11.owns_input(frame);
 #else
     (void)frame;
     (void)allow_system;

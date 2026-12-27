@@ -20,6 +20,7 @@ use zeroize::Zeroize;
 use crate::ssot_constants::{
     VIBE_ERR_EINVAL, VSP_CONNECT_ERR_SECURITY_PIN_REJECTED, VSP_CONNECT_ERR_SELF_LOOPBACK,
     VSP_ERR_CONNECTION_TIMED_OUT, VSP_ERR_HOST_DISCONNECTED, VSP_ERR_PRIVACY_UNAVAILABLE,
+    VSP_ERR_APP_UNAVAILABLE, VSP_ERR_DISPLAY_UNAVAILABLE,
 };
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -440,6 +441,24 @@ impl StageSupervisor {
                             st.phase = StageLifecyclePhase::StreamingZeroWebview;
                             st.webview_destroyed_for_zero_ram = true;
                         }
+                        // The locked display may prevent STAGE_READY. Accept only
+                        // this fixed patch for the same still-paired launch.
+                        Some("STARTUP_PRIVACY_RELEASED") if !dry_run_handshake => {
+                            if let Some(store) = &self.store {
+                                let key = req.pinned_server_ed25519_hex.clone();
+                                let saved = store.write(move |s| {
+                                    if !s.is_paired_pubkey(&key) || s.pairing_revision(&key) != approval {
+                                        return Ok(());
+                                    }
+                                    s.update_live(&key, &serde_json::json!({
+                                        "privacyScreen": false, "privacyCurtain": false
+                                    }))
+                                }).await;
+                                if let Err(error) = saved.and_then(|r| r) {
+                                    eprintln!("privacy settings: {error}");
+                                }
+                            }
+                        }
                         Some("CONTROLLER_SETTINGS") if saw_stage_ready => {
                             if let Some(store) = &self.store {
                                 let key = req.pinned_server_ed25519_hex.clone();
@@ -511,6 +530,14 @@ impl StageSupervisor {
                 st.security_alert_banner = Some(
                     crate::ui_language::privacy_unsupported().into(),
                 );
+            }
+            VSP_ERR_APP_UNAVAILABLE | VSP_ERR_DISPLAY_UNAVAILABLE => {
+                st.phase = StageLifecyclePhase::Failed;
+                st.security_alert_banner = Some(if final_code == VSP_ERR_APP_UNAVAILABLE {
+                    crate::ui_language::app_unavailable()
+                } else {
+                    crate::ui_language::display_unavailable()
+                }.into());
             }
             VSP_ERR_HOST_DISCONNECTED => {
                 st.phase = StageLifecyclePhase::ExitedCleanly;

@@ -3,7 +3,6 @@
  * @brief Cross-platform implementation of `HostOsBridge`.
  */
 #include "host_os_bridge.h"
-#include "clipboard_platform.h"
 
 #include <algorithm>
 #include <cstdlib>
@@ -16,10 +15,12 @@
   #include <windows.h>
   #include <iphlpapi.h>
   #include "host_lan_selection.h"
+  #include <shellapi.h>
   #include "host_win_session.h"
   #include "src/platform/windows/win32_input_builder.h"
   #include "src/platform/windows/winlogon_broker_client.h"
 #else
+  #include "host_unix_launch.h"
   #include <arpa/inet.h>
   #include <ifaddrs.h>
   #include <net/if.h>
@@ -28,9 +29,7 @@
   #include <sys/socket.h>
   #include <unistd.h>
   #if defined(VIBE_HAS_X11)
-    #include <X11/Xlib.h>
-    #include <X11/keysym.h>
-    #include <X11/extensions/XTest.h>
+    #include "host_x11_input.h"
   #endif
 #endif
 
@@ -113,18 +112,12 @@ namespace vibe::host_daemon {
     std::filesystem::create_directories(download_dir_, ec);
 #endif
 #if !defined(_WIN32) && defined(VIBE_HAS_X11)
-    x_display_ = XOpenDisplay(nullptr);
+    x_input_ = std::make_unique<HostX11Input>();
 #endif
   }
 
   HostOsBridge::~HostOsBridge() {
     cancel_touch();
-#if !defined(_WIN32) && defined(VIBE_HAS_X11)
-    if (x_display_ != nullptr) {
-      XCloseDisplay(static_cast<Display *>(x_display_));
-      x_display_ = nullptr;
-    }
-#endif
   }
 
   std::filesystem::path HostOsBridge::default_app_config_dir() {
@@ -317,6 +310,19 @@ namespace vibe::host_daemon {
     return download_dir_.string();
   }
 
+  void HostOsBridge::configure_input(bool gamepad, bool native_touch, bool smooth_scroll) {
+    std::lock_guard guard(touch_mutex_);
+    if (preferences_.gamepad && !gamepad) gamepads_.clear();
+    if (preferences_.native_touch != native_touch) {
+      // Release every contact through its original backend before switching.
+      touch_.cancel_all([this](const auto &slots) { return emit_touch(slots); });
+    }
+    if (preferences_.smooth_scroll != smooth_scroll) preferences_.reset_scroll();
+    preferences_.gamepad = gamepad;
+    preferences_.native_touch = native_touch;
+    preferences_.smooth_scroll = smooth_scroll;
+  }
+
   vibe::bridge::VspHostInputSinks HostOsBridge::make_live_input_sinks(
     std::function<void(const VibeCReconfigureEvent &)> on_reconfigure_cb
   ) {
@@ -334,11 +340,15 @@ namespace vibe::host_daemon {
       pointer_update_.store(true, std::memory_order_relaxed);
     };
     sinks.on_vertical_scroll = [this](uint8_t /*track*/, int32_t d120) {
-      inject_vertical_scroll(d120);
+      std::lock_guard guard(touch_mutex_);
+      if (is_input_paused()) return;
+      inject_vertical_scroll(preferences_.scroll(d120, false));
       pointer_update_.store(true, std::memory_order_relaxed);
     };
     sinks.on_horizontal_scroll = [this](uint8_t /*track*/, int32_t d120) {
-      inject_horizontal_scroll(d120);
+      std::lock_guard guard(touch_mutex_);
+      if (is_input_paused()) return;
+      inject_horizontal_scroll(preferences_.scroll(d120, true));
       pointer_update_.store(true, std::memory_order_relaxed);
     };
     sinks.on_keyboard_key = [this](uint8_t /*track*/, uint16_t modcode, bool rel, uint8_t flags) {
@@ -354,7 +364,7 @@ namespace vibe::host_daemon {
     };
     sinks.on_gamepad = [this](const VibeCServerGamepadEvent &event) {
       std::lock_guard<std::mutex> guard(touch_mutex_);
-      if (!is_input_paused()) gamepads_.submit(event);
+      if (preferences_.gamepad && !is_input_paused()) gamepads_.submit(event);
     };
     sinks.on_cancel_all_pointers = [this]() {
       clear_held_inputs();
@@ -372,20 +382,34 @@ namespace vibe::host_daemon {
     std::lock_guard<std::mutex> lock(touch_mutex_);
     if (viewport_ == viewport) return;
     touch_.cancel_all([this](const auto &slots) { return emit_touch(slots); });
+#if defined(VIBE_HAS_X11)
+    std::lock_guard input_lock(repeat_mutex_);
+    const bool valid = viewport.width > 0 && viewport.height > 0 &&
+                       viewport.content_w > 0 && viewport.content_h > 0;
+    if (!valid) repeat_modcode_ = 0;
+    x_input_->enable(valid);
+#endif
     std::lock_guard<std::mutex> viewport_lock(viewport_mutex_);
     viewport_ = viewport;
   }
 
   void HostOsBridge::cancel_touch() noexcept {
     std::lock_guard<std::mutex> lock(touch_mutex_);
+    preferences_.reset_scroll();
     touch_.cancel_all([this](const auto &slots) { return emit_touch(slots); });
   }
 
   void HostOsBridge::set_input_paused(bool paused) noexcept {
-    if (paused) {
-      clear_held_inputs();
-    }
+#if defined(VIBE_HAS_X11)
     std::lock_guard<std::mutex> lock(touch_mutex_);
+    // A waiting DOWN cannot enter after cleanup and before publication.
+    if (paused) input_paused_.store(true, std::memory_order_release);
+#endif
+    if (paused) clear_held_inputs();
+#if !defined(VIBE_HAS_X11)
+    std::lock_guard<std::mutex> lock(touch_mutex_);
+#endif
+    if (paused) preferences_.reset_scroll();
     if (paused) gamepads_.clear();
     if (paused) touch_.cancel_all([this](const auto &slots) { return emit_touch(slots); });
 #if defined(__APPLE__)
@@ -397,7 +421,7 @@ namespace vibe::host_daemon {
   bool HostOsBridge::emit_touch(const HostTouchInput::Contacts &contacts) noexcept {
 #if defined(_WIN32)
     static const bool ready = InitializeTouchInjection(VSP_MAX_TOUCH_CONTACTS_PER_FRAME, TOUCH_FEEDBACK_NONE) != FALSE;
-    if (viewport_.content_w > 0 && viewport_.content_h > 0) {
+    if (preferences_.native_touch && viewport_.content_w > 0 && viewport_.content_h > 0) {
       std::array<POINTER_TOUCH_INFO, VSP_MAX_TOUCH_CONTACTS_PER_FRAME> points {};
       std::array<POINTER_TYPE_INFO, VSP_MAX_TOUCH_CONTACTS_PER_FRAME> synth_points {};
       UINT32 count = 0;
@@ -469,11 +493,8 @@ namespace vibe::host_daemon {
 #elif defined(__APPLE__)
     mac_input_.move(dx, dy, nullptr);
 #elif defined(VIBE_HAS_X11)
-    if (x_display_ != nullptr) {
-      auto *dpy = static_cast<Display *>(x_display_);
-      XTestFakeRelativeMotionEvent(dpy, dx, dy, CurrentTime);
-      XFlush(dpy);
-    }
+    std::lock_guard lock(repeat_mutex_);
+    if (!is_input_paused()) x_input_->move(dx, dy, false);
 #else
     (void) dx;
     (void) dy;
@@ -507,17 +528,10 @@ namespace vibe::host_daemon {
     const auto view = stream_viewport();
     mac_input_.move(cx, cy, &view);
 #elif defined(VIBE_HAS_X11)
-    if (x_display_ != nullptr) {
-      auto *dpy = static_cast<Display *>(x_display_);
-      const int scr = DefaultScreen(dpy);
-      const auto view = stream_viewport();
-      const int px = view.content_w > 0 ? view.pixel_x(cx / 65535.f) :
-          (cx * std::max(1, DisplayWidth(dpy, scr) - 1)) / 65535;
-      const int py = view.content_h > 0 ? view.pixel_y(cy / 65535.f) :
-          (cy * std::max(1, DisplayHeight(dpy, scr) - 1)) / 65535;
-      XTestFakeMotionEvent(dpy, scr, px, py, CurrentTime);
-      XFlush(dpy);
-    }
+    std::lock_guard lock(repeat_mutex_);
+    const auto view = stream_viewport();
+    if (is_input_paused() || view.content_w <= 0 || view.content_h <= 0) return;
+    x_input_->move(view.pixel_x(cx / 65535.f), view.pixel_y(cy / 65535.f), true);
 #else
     (void) cx;
     (void) cy;
@@ -547,16 +561,8 @@ namespace vibe::host_daemon {
 #elif defined(__APPLE__)
     mac_input_.button(button_number, release);
 #elif defined(VIBE_HAS_X11)
-    if (x_display_ != nullptr) {
-      auto *dpy = static_cast<Display *>(x_display_);
-      unsigned int xbtn = 1U;
-      if (button_number == 2) xbtn = 2U;
-      else if (button_number == 3) xbtn = 3U;
-      else if (button_number == 4) xbtn = 8U;
-      else if (button_number == 5) xbtn = 9U;
-      XTestFakeButtonEvent(dpy, xbtn, release ? False : True, CurrentTime);
-      XFlush(dpy);
-    }
+    std::lock_guard lock(repeat_mutex_);
+    if (!is_input_paused() || release) x_input_->button(button_number, release);
 #else
     (void) button_number;
     (void) release;
@@ -574,19 +580,8 @@ namespace vibe::host_daemon {
 #elif defined(__APPLE__)
     mac_input_.scroll(wheel_delta_120, 0);
 #elif defined(VIBE_HAS_X11)
-    if (x_display_ != nullptr) {
-      auto *dpy = static_cast<Display *>(x_display_);
-      wheel_y_ += std::clamp(wheel_delta_120,-1920,1920);
-      const unsigned int btn = (wheel_y_ > 0) ? 4U : 5U;
-      const int clicks = std::abs(wheel_y_) / 120;
-      wheel_y_ %= 120;
-      if (!clicks) return;
-      for (int i = 0; i < clicks; ++i) {
-        XTestFakeButtonEvent(dpy, btn, True, CurrentTime);
-        XTestFakeButtonEvent(dpy, btn, False, CurrentTime);
-      }
-      XFlush(dpy);
-    }
+    std::lock_guard lock(repeat_mutex_);
+    if (!is_input_paused()) x_input_->scroll(wheel_delta_120, false);
 #else
     (void) wheel_delta_120;
 #endif
@@ -603,19 +598,8 @@ namespace vibe::host_daemon {
 #elif defined(__APPLE__)
     mac_input_.scroll(0, hwheel_delta_120);
 #elif defined(VIBE_HAS_X11)
-    if (x_display_ != nullptr) {
-      auto *dpy = static_cast<Display *>(x_display_);
-      wheel_x_ += std::clamp(hwheel_delta_120,-1920,1920);
-      const unsigned int btn = (wheel_x_ > 0) ? 7U : 6U;
-      const int clicks = std::abs(wheel_x_) / 120;
-      wheel_x_ %= 120;
-      if (!clicks) return;
-      for (int i = 0; i < clicks; ++i) {
-        XTestFakeButtonEvent(dpy, btn, True, CurrentTime);
-        XTestFakeButtonEvent(dpy, btn, False, CurrentTime);
-      }
-      XFlush(dpy);
-    }
+    std::lock_guard lock(repeat_mutex_);
+    if (!is_input_paused()) x_input_->scroll(hwheel_delta_120, true);
 #else
     (void) hwheel_delta_120;
 #endif
@@ -666,17 +650,7 @@ namespace vibe::host_daemon {
     mac_input_.key(modcode, release, !release && repeat_modcode_ == modcode);
 #elif defined(VIBE_HAS_X11)
     (void) flags;
-    if (x_display_ != nullptr) {
-      auto *dpy = static_cast<Display *>(x_display_);
-      const KeySym ks = vk_to_x11_keysym(modcode);
-      if (ks != NoSymbol) {
-        const KeyCode kc = XKeysymToKeycode(dpy, ks);
-        if (kc != 0) {
-          XTestFakeKeyEvent(dpy, kc, release ? False : True, CurrentTime);
-          XFlush(dpy);
-        }
-      }
-    }
+    x_input_->key(modcode, vk_to_x11_keysym(modcode), release);
 #else
     (void) modcode;
     (void) release;
@@ -700,6 +674,9 @@ namespace vibe::host_daemon {
       }
       return;
     }
+#if defined(VIBE_HAS_X11)
+    if (!x_input_->held(modcode)) return;
+#endif
     if (is_non_repeatable_vk(base_vk)) {
       return;
     }
@@ -719,6 +696,9 @@ namespace vibe::host_daemon {
       std::lock_guard<std::mutex> lock(repeat_mutex_);
       repeat_modcode_ = 0;
       repeat_flags_ = 0;
+#if defined(VIBE_HAS_X11)
+      x_input_->clear();
+#endif
     }
 #if defined(__APPLE__)
     mac_input_.release_all();
@@ -750,6 +730,9 @@ namespace vibe::host_daemon {
     // Decide and inject under the same lock as KEY_UP. Never emit a due
     // repeat after another thread has already released its key.
     std::lock_guard<std::mutex> lock(repeat_mutex_);
+#if defined(VIBE_HAS_X11)
+    x_input_->tick();
+#endif
     if (repeat_modcode_ != 0 && now >= next_repeat_tp_ && !is_input_paused()) {
       next_repeat_tp_ = now + repeat_interval_;
       emit_os_keyboard_key(repeat_modcode_, false, repeat_flags_);
@@ -758,8 +741,8 @@ namespace vibe::host_daemon {
 
   void HostOsBridge::inject_unicode_utf8(std::string_view utf8_text) noexcept {
     if (is_input_paused() || utf8_text.empty()) return;
-    clear_held_inputs();
 #if defined(_WIN32)
+    clear_held_inputs();
     (void) platf::win32_input::emit_utf8_unicode_batches(
       utf8_text.data(),
       static_cast<int>(utf8_text.size()),
@@ -768,18 +751,15 @@ namespace vibe::host_daemon {
       }
     );
 #elif defined(__APPLE__)
+    clear_held_inputs();
     mac_input_.text(utf8_text);
-#else
-    (void) write_clipboard_utf8(std::string(utf8_text));
+#elif defined(VIBE_HAS_X11)
+    std::lock_guard lock(repeat_mutex_);
+    if (is_input_paused()) return;
+    repeat_modcode_ = 0;
+    repeat_flags_ = 0;
+    x_input_->text(utf8_text);
 #endif
-  }
-
-  std::string HostOsBridge::read_clipboard_utf8() {
-    return clipboard::read_text(false).value_or(std::string {});
-  }
-
-  bool HostOsBridge::write_clipboard_utf8(const std::string &utf8_text) {
-    return clipboard::write_text(utf8_text, false);
   }
 
   bool HostOsBridge::ingest_file_chunk(
@@ -827,13 +807,20 @@ namespace vibe::host_daemon {
       fs.open(target_path, std::ios::binary | std::ios::out | std::ios::app);
     }
     if (!fs.is_open()) {
+      active_transfers_.erase(transfer_id);
       return false;
     }
     fs.seekp(static_cast<std::streamoff>(chunk_offset));
     if (len > 0U && data != nullptr) {
       fs.write(reinterpret_cast<const char *>(data), static_cast<std::streamsize>(len));
     }
-    fs.flush();
+    // A full disk or an ejected volume can fail only when the stream closes.
+    // Never announce completion for that chunk.
+    fs.close();
+    if (!fs) {
+      active_transfers_.erase(transfer_id);
+      return false;
+    }
 
     rec.received_bytes = std::max<uint64_t>(rec.received_bytes, chunk_offset + len);
     if (total_bytes == 0U || rec.received_bytes >= total_bytes) {
@@ -850,6 +837,38 @@ namespace vibe::host_daemon {
   std::vector<ReceivedFileRecord> HostOsBridge::recent_received_files() const {
     std::lock_guard<std::mutex> lock(mtx_);
     return completed_transfers_;
+  }
+
+  bool HostOsBridge::launch_app_command(const std::string &cmd, const std::string &working_dir) {
+    if (cmd.empty()) {
+      return true;
+    }
+#if defined(_WIN32)
+    const int wcmd_len = MultiByteToWideChar(CP_UTF8, 0, cmd.c_str(), -1, nullptr, 0);
+    if (wcmd_len <= 0) return false;
+    std::wstring wcmd(static_cast<std::size_t>(wcmd_len), L'\0');
+    MultiByteToWideChar(CP_UTF8, 0, cmd.c_str(), -1, wcmd.data(), wcmd_len);
+
+    std::wstring wdir;
+    if (!working_dir.empty()) {
+      const int wd_len = MultiByteToWideChar(CP_UTF8, 0, working_dir.c_str(), -1, nullptr, 0);
+      if (wd_len > 0) {
+        wdir.resize(static_cast<std::size_t>(wd_len));
+        MultiByteToWideChar(CP_UTF8, 0, working_dir.c_str(), -1, wdir.data(), wd_len);
+      }
+    }
+    HINSTANCE res = ShellExecuteW(
+      nullptr,
+      L"open",
+      wcmd.c_str(),
+      nullptr,
+      wdir.empty() ? nullptr : wdir.c_str(),
+      SW_SHOWNORMAL
+    );
+    return reinterpret_cast<intptr_t>(res) > 32;
+#else
+    return unix_launch::run(cmd, working_dir);
+#endif
   }
 
 }  // namespace vibe::host_daemon
