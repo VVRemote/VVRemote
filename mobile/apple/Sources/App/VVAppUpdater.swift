@@ -105,7 +105,7 @@ final class VVAppUpdater: ObservableObject {
         let info = Bundle.main.infoDictionary
         self.currentVersion = currentVersion
             ?? (info?["CFBundleShortVersionString"] as? String)
-            ?? "1.0.3"
+            ?? "1.1.0"
         self.currentBuild = currentBuild
             ?? ((info?["CFBundleVersion"] as? String).flatMap(Int.init))
             ?? 1
@@ -291,7 +291,7 @@ final class VVAppUpdater: ObservableObject {
                          currentVersion: String,
                          currentBuild: Int,
                          includePreviews: Bool) -> VVUpdateReport {
-        let installed = VVReleaseVersion(currentVersion) ?? VVReleaseVersion("1.0.3")!
+        let installed = VVReleaseVersion(currentVersion) ?? VVReleaseVersion("1.1.0")!
         struct Candidate {
             let versionString: String
             let parsed: VVReleaseVersion
