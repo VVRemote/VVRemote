@@ -46,6 +46,7 @@ if(NOT nlohmann_json_FOUND)
     FetchContent_Declare(
         nlohmann_json
         URL https://github.com/nlohmann/json/releases/download/v3.11.3/json.tar.xz
+        URL_HASH SHA256=d6c65aca6b1ed68e7a182f4757257b107ae403032760ed6ef121c9d55e81757d
         DOWNLOAD_EXTRACT_TIMESTAMP TRUE
     )
     FetchContent_MakeAvailable(nlohmann_json)
@@ -128,6 +129,7 @@ if(VIBE_SDL2_FOUND)
     FetchContent_Declare(
         dear_imgui
         URL https://github.com/ocornut/imgui/archive/refs/tags/v1.91.8.tar.gz
+        URL_HASH SHA256=db3a2e02bfd6c269adf0968950573053d002f40bdfb9ef2e4a90bce804b0f286
         SOURCE_SUBDIR __no_cmake_subdir__
         DOWNLOAD_EXTRACT_TIMESTAMP TRUE
     )

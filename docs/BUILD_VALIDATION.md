@@ -35,7 +35,19 @@ bash .github/ci/apple_tablet.sh
 - 验证 iPad 局域网发现时，分别使用有、无 [Apple 多播授权](https://developer.apple.com/documentation/bundleresources/entitlements/com.apple.developer.networking.multicast) 的签名。广播发现和局域网唤醒需要这项授权。未获授权时，用同一子网内已配对电脑的地址验证单播刷新，初次配对可输入地址或扫码。发现结果只提供连接地址，连接时仍需核验身份。
 - 实机互测至少覆盖 Mac 控制 Windows、Windows 或 Android 控制 Mac、iPad 控制 Mac 三组。检查 Retina 黑边与四角、音频和静音恢复、键盘、滚轮、拖放及 macOS 菜单栏停止共享。Mac 被控端仅共享主实体屏。模拟器和无图形设备的构建机不能代替真机检查硬件编解码、权限、色彩和持续帧率。按[性能验收](STREAMING_PERFORMANCE.md)记录数据。
 
-## Windows 更新验证
+## Windows SDK 校验与更新验证
+
+Windows 原生构建使用固定版本的 SDL2（`SDL2-devel-2.30.11-VC.zip`）与 FFmpeg 共享库（`GyanD/codexffmpeg` `8.1.2` 的 `ffmpeg-8.1.2-full_build-shared.zip`）。运行 [desktop_windows.ps1](../.github/ci/desktop_windows.ps1) 时会先用 `Get-FileHash -Algorithm SHA256` 核对缓存或新下载的压缩包摘要，再解压到临时目录并生成 `windows-sdk-provenance.txt`；若任意字节不匹配会立即中止构建。本地准备并核验 SDK 以及使用锁文件执行 Tauri CLI 打包的命令如下：
+
+```powershell
+# 仅下载并核验 Windows SDL2 / FFmpeg 压缩包摘要后解压
+pwsh -File .github/ci/desktop_windows.ps1 -PrepareSdkOnly
+
+# 通过工作台锁文件安装并调用锁定版本的 Tauri CLI
+npm --prefix desktop/ui-workspace ci --no-fund --no-audit
+Set-Location desktop/src-tauri
+node ../ui-workspace/node_modules/@tauri-apps/cli/tauri.js build --ci --bundles nsis --config '{"build":{"beforeBuildCommand":""}}' -- --locked
+```
 
 打包 NSIS 时，将 Windows 原生构建生成的 `vv-update-guard.exe` 放入 `desktop/src-tauri/binaries/`。安装器从自身解包并启动它。先运行 `test_host_privacy_curtain` 和 [更新中断测试](../desktop/stage-worker/tests/test_update_guard.ps1)，再分别验证全新安装、原位更新和隐私保护接管失败时取消安装。静默安装遇到交接失败必须退出。中断测试使用临时目录，检查程序、运行库和无关文件。它没有覆盖系统断电、驱动或注册表回滚。
 
