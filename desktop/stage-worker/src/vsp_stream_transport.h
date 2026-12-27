@@ -239,11 +239,24 @@ namespace vibe::stage {
     }
 
     [[nodiscard]] bool remote_privacy_curtain_enabled() const noexcept {
+#if defined(VIBE_WITH_VSP_QUIC_FFI)
+      if (client_handle_) {
+        const auto status = vibe_client_host_display_mode(client_handle_);
+        if (status & VSP_HOST_CURTAIN_REPORTED) return (status & VSP_HOST_CURTAIN_VISIBLE) != 0;
+      }
+#endif
       return remote_privacy_curtain_enabled_;
     }
 
     [[nodiscard]] bool remote_privacy_screen_enabled() const noexcept {
+#if defined(VIBE_WITH_VSP_QUIC_FFI)
+      if (client_handle_) return (vibe_client_host_display_mode(client_handle_) & VSP_HOST_PRIVACY_LOCKED) != 0;
+#endif
       return remote_privacy_screen_enabled_;
+    }
+
+    void startup_privacy_released() noexcept {
+      remote_privacy_screen_enabled_ = remote_privacy_curtain_enabled_ = false;
     }
 
     [[nodiscard]] uint64_t plan() const noexcept { return plan_; }

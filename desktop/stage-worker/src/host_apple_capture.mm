@@ -219,6 +219,10 @@ namespace vibe::host_daemon {
     @autoreleasepool { impl_->close(); }
   }
 
+  bool AppleScreenCapture::has_recording_permission() noexcept {
+    return CGPreflightScreenCaptureAccess();
+  }
+
   std::pair<uint32_t, uint32_t> AppleScreenCapture::extent() {
     if (auto mode = CGDisplayCopyDisplayMode(CGMainDisplayID())) {
       const auto w = CGDisplayModeGetPixelWidth(mode), h = CGDisplayModeGetPixelHeight(mode);
@@ -256,7 +260,7 @@ namespace vibe::host_daemon {
         }
       }
       if (!c.sink) {
-        if (!CGPreflightScreenCaptureAccess()) {
+        if (!has_recording_permission()) {
           static dispatch_once_t prompt;
           dispatch_once(&prompt, ^{
             dispatch_async(dispatch_get_main_queue(), ^{
@@ -332,7 +336,7 @@ namespace vibe::host_daemon {
 
   bool AppleScreenCapture::preview(CapturedDesktopFrame &out) {
     @autoreleasepool {
-      if (!CGPreflightScreenCaptureAccess()) return false;
+      if (!has_recording_permission()) return false;
       const auto selected = CGMainDisplayID();
       const auto size = extent();
       auto done = dispatch_semaphore_create(0);

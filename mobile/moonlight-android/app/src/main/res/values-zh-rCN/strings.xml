@@ -667,6 +667,7 @@
     <string name="summary_vsp_duplex_mic">自动协商硬件/自动回声消除(AEC)</string>
     <string name="sidebar_vsp_duplex_mic">使用本机麦克风</string>
     <string name="sidebar_vsp_duplex_mic_desc">自动协商硬件/自动回声消除(AEC)</string>
+    <string name="vsp_mic_unavailable">麦克风回传不可用。请在串流设置中启用麦克风，确认被控端已授权并配置虚拟麦克风后重新连接。</string>
     <string name="vsp_mic_permission_required">请先在系统应用权限中授予麦克风权限后再开启语音回传</string>
     <string name="title_vsp_wire_e2e_timestamps">通信层端到端分段时间戳探针</string>
     <string name="summary_vsp_wire_e2e_timestamps">按需开启抓屏/编码/飞行/解码四段精密时间戳；关闭时通信层 0 字节开销</string>
