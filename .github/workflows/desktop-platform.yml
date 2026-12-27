@@ -126,26 +126,41 @@ jobs:
           lane: desktop
           recipe: native-ffi-release-v1
           key: ${{ steps.et.outputs.key }}
-      - name: Test EasyTier UDP, relay policy and reconnection on Linux
+      - name: Test the installed EasyTier feature set against the current VV pipe
         if: runner.os == 'Linux' && steps.ffi.outputs.cache-hit != 'true'
         working-directory: core/easytier-v2.7.2
+        run: cargo test --locked --release -p easytier-ffi --lib -- --test-threads=2
+      - name: Identify upstream tests even when the final FFI is cached
+        id: suites
+        if: runner.os == 'Linux'
         shell: bash
+        env:
+          ARCHIVE_KEY: ${{ steps.et.outputs.key }}
+          ET_BUILD_RECIPE: native-ffi-release-v1
         run: |
-          # Run the real VV Remote pipe on the same features as the installed client.
-          cargo test --locked --release -p easytier-ffi --lib -- --test-threads=2
-          cargo test --locked --release -p easytier-core --lib -- \
-            peers::relay_permissions:: busy_producer_requeues relay_policy_skips_unneeded disabled_writer_interrupts \
-            credential_client_reconnects unverified_reconnect_ disable_relay_data_ \
-            streaming_only_shortens concurrent_tunnel_counters empty_peer_uses_relay \
-            cleanup_preserves_pending concurrent_dials_emit_once noise_commit_after_admission \
-            peers::conn::fec::tests:: peers::conn::peer_session:: --test-threads=2
-          # Only the upstream three-node fixture creates TUN interfaces and bridges.
-          suite=(test --locked --release -p easytier --lib --no-default-features
-            --features websocket,aes-gcm,management,tcp-hole-punch,endpoint-discovery,upnp,wireguard,socks5,tun,extended-services,linux-netlink)
-          cargo "${suite[@]}" -- socket::udp::tests::runtime_udp_socket_ --test-threads=2
-          test -c /dev/net/tun || sudo -n modprobe tun
-          CARGO_TARGET_X86_64_UNKNOWN_LINUX_GNU_RUNNER="sudo -n unshare --net --mount --pid --fork --mount-proc" \
-            cargo "${suite[@]}" -- --exact tests::three_node::config_patch_disable_relay_data_test
+          if [[ -n "$ARCHIVE_KEY" ]]; then
+            echo "key=$ARCHIVE_KEY" >> "$GITHUB_OUTPUT"
+          else
+            python3 .github/ci/easytier_cache.py key desktop
+          fi
+      - name: Restore exact Linux test programs
+        id: tests
+        if: runner.os == 'Linux'
+        uses: actions/cache/restore@v5
+        with:
+          path: .vv-et-tests
+          key: test-harness-${{ steps.suites.outputs.key }}-${{ hashFiles('.github/ci/desktop_easytier_tests.sh') }}
+      - name: Test EasyTier UDP, relay policy and reconnection on Linux
+        if: runner.os == 'Linux'
+        run: bash .github/ci/desktop_easytier_tests.sh
+      - name: Save the two verified test programs
+        if: >-
+          runner.os == 'Linux' && steps.tests.outputs.cache-hit != 'true' &&
+          (github.ref == 'refs/heads/main' || github.event_name == 'workflow_dispatch')
+        uses: actions/cache/save@v5
+        with:
+          path: .vv-et-tests
+          key: ${{ steps.tests.outputs.cache-primary-key }}
       - name: Check archive before linking
         shell: bash
         env:
