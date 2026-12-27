@@ -18,8 +18,7 @@ if(DEFINED ENV{VV_BUILD_NUMBER})
         message(FATAL_ERROR "Invalid Windows resource build number")
     endif()
 endif()
-add_compile_definitions(VV_BUILD_NUMBER=${VV_BUILD_NUMBER}
-    VV_PRODUCT_VERSION="${PROJECT_VERSION}"
+add_compile_definitions(VV_PRODUCT_VERSION="${PROJECT_VERSION}"
     VV_MAJOR=${PROJECT_VERSION_MAJOR} VV_MINOR=${PROJECT_VERSION_MINOR} VV_PATCH=${PROJECT_VERSION_PATCH})
 
 
@@ -383,6 +382,9 @@ endif()
 add_executable(vv-stage-worker src/stage_ipc_main.cpp)
 if(WIN32)
     enable_language(RC)
+    # Only the two Windows version resources change on every CI run.
+    # Passing the build number to C++ would invalidate every sccache direct key.
+    set_property(SOURCE src/worker.rc APPEND PROPERTY COMPILE_DEFINITIONS VV_BUILD_NUMBER=${VV_BUILD_NUMBER})
     set_property(SOURCE src/worker.rc APPEND PROPERTY OBJECT_DEPENDS
         "${CMAKE_CURRENT_SOURCE_DIR}/../src-tauri/icons/icon.ico"
         "${CMAKE_CURRENT_SOURCE_DIR}/../src-tauri/icons/interface.ico")
