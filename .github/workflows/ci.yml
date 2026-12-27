@@ -16,6 +16,7 @@ on:
       - ".github/ci/build_version.py"
       - ".github/ci/release.py"
       - ".github/ci/test_release.py"
+      - ".github/ci/preview_retention*.cjs"
       - ".github/workflows/publish.yml"
       - "release-notes/**"
       - ".github/ci/verify_contracts.py"
@@ -58,7 +59,7 @@ jobs:
       - name: Checkout
         uses: actions/checkout@v6
         with:
-          fetch-depth: 2
+          fetch-depth: 0
           persist-credentials: false
       - name: Validate layout and cross-platform contracts
         run: |
@@ -80,9 +81,14 @@ jobs:
             *) exit 2 ;;
           esac
           should_build=true
-          if [[ "${GITHUB_EVENT_NAME}" == "push" && "${GITHUB_REF_TYPE}" != "tag" && -n "${BEFORE_SHA}" && "${BEFORE_SHA}" != "0000000000000000000000000000000000000000" ]] && git cat-file -e "${BEFORE_SHA}^{commit}" 2>/dev/null; then
-            if ! git diff --name-only "${BEFORE_SHA}" "${GITHUB_SHA}" | grep -Eq '^(desktop/|server/Vibepollo/|core/easytier-v2\.7\.2/|\.github/workflows/(ci|desktop-platform)\.yml$|\.github/ci/(desktop|build_version\.py$|verify_contracts\.py$|prune\.cjs$|verify_localization\.py$)|LICENSE$|NOTICE$|TRADEMARKS\.md$|THIRD_PARTY\.md$)'; then
-              should_build=false
+          if [[ "${GITHUB_EVENT_NAME}" == "push" && "${GITHUB_REF_TYPE}" != "tag" && -n "${BEFORE_SHA}" && "${BEFORE_SHA}" != "0000000000000000000000000000000000000000" ]]; then
+            if ! git cat-file -e "${BEFORE_SHA}^{commit}" 2>/dev/null; then
+              git fetch --no-tags --depth=1 origin "${BEFORE_SHA}" || true
+            fi
+            if git cat-file -e "${BEFORE_SHA}^{commit}" 2>/dev/null; then
+              if ! git diff --name-only "${BEFORE_SHA}" "${GITHUB_SHA}" | grep -Eq '^(desktop/|server/Vibepollo/|core/easytier-v2\.7\.2/|\.github/workflows/(ci|desktop-platform)\.yml$|\.github/ci/(desktop|build_version\.py$|verify_contracts\.py$|prune\.cjs$|verify_localization\.py$)|LICENSE$|NOTICE$|TRADEMARKS\.md$|THIRD_PARTY\.md$)'; then
+                should_build=false
+              fi
             fi
           fi
           {

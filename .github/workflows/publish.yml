@@ -4,6 +4,7 @@ on:
   workflow_run:
     workflows: [Desktop CI, Android APK, Apple platforms]
     types: [completed]
+    branches: ['v*']
   workflow_dispatch:
     inputs:
       tag:
