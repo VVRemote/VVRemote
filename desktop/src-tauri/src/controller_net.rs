@@ -6,11 +6,14 @@
 //! - Authenticated `VibeQuicClient` UTF-8 IME, Bidirectional Clipboard, and Chunked File Upload (`vsp.file.v1`);
 //! - Native OS Folder & Multi-File Picker Dialogs.
 
+use std::collections::{HashMap, HashSet, VecDeque};
 use std::net::{IpAddr, SocketAddr, ToSocketAddrs, UdpSocket};
 use std::path::{Path, PathBuf};
 #[cfg(not(any(target_os = "linux", target_os = "macos")))]
 use std::process::Command;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
+
+use network_interface::{NetworkInterface, NetworkInterfaceConfig};
 
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
@@ -54,13 +57,46 @@ pub fn format_byte_size_label(bytes: u64) -> String {
     }
 }
 
+fn local_machine_ips() -> Option<HashSet<IpAddr>> {
+    NetworkInterface::show().ok().map(|ifaces| {
+        ifaces
+            .into_iter()
+            .flat_map(|iface| iface.addr.into_iter().map(|addr| addr.ip()))
+            .collect()
+    })
+}
+
+fn is_ip_owned_by_local_machine_with_ips(ip: IpAddr, local_ips: Option<&HashSet<IpAddr>>) -> bool {
+    if ip.is_loopback() || ip.is_unspecified() {
+        return true;
+    }
+    match local_ips {
+        Some(ips) => ips.contains(&ip),
+        None => UdpSocket::bind((ip, 0)).is_ok(),
+    }
+}
+
+fn is_socket_addr_owned_by_local_machine(
+    addr: SocketAddr,
+    local_quic_port: u16,
+    local_ips: Option<&HashSet<IpAddr>>,
+) -> bool {
+    let port_matches = if local_quic_port != 0 {
+        addr.port() == local_quic_port || addr.port() == 47999
+    } else {
+        addr.port() == 47999
+    };
+    port_matches && is_ip_owned_by_local_machine_with_ips(addr.ip(), local_ips)
+}
+
 /// Atomically verifies via the OS kernel whether `ip` belongs to ANY local interface on this machine
 /// (including loopback, Wi-Fi, Ethernet, WSL/Hyper-V, EasyTier, or Clash/Mihomo `198.18.0.1` TUN).
 pub fn is_ip_owned_by_local_machine(ip: IpAddr) -> bool {
     if ip.is_loopback() || ip.is_unspecified() {
         return true;
     }
-    UdpSocket::bind((ip, 0)).is_ok()
+    let local_ips = local_machine_ips();
+    is_ip_owned_by_local_machine_with_ips(ip, local_ips.as_ref())
 }
 
 pub fn is_endpoint_owned_by_local_machine(endpoint: &str, local_quic_port: u16) -> bool {
@@ -79,7 +115,25 @@ pub fn is_endpoint_owned_by_local_machine(endpoint: &str, local_quic_port: u16) 
     port_matches && is_ip_owned_by_local_machine(addr.ip())
 }
 
+#[cfg(test)]
+std::thread_local! {
+    static PERSISTED_HOST_KEY_FALLBACK_CALLS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
+#[cfg(test)]
+pub(crate) fn reset_persisted_local_host_pubkey_fallback_calls() {
+    PERSISTED_HOST_KEY_FALLBACK_CALLS.with(|c| c.set(0));
+}
+
+#[cfg(test)]
+pub(crate) fn persisted_local_host_pubkey_fallback_calls() -> usize {
+    PERSISTED_HOST_KEY_FALLBACK_CALLS.with(|c| c.get())
+}
+
 pub(crate) fn read_persisted_local_host_pubkey_fallback() -> String {
+    #[cfg(test)]
+    PERSISTED_HOST_KEY_FALLBACK_CALLS.with(|c| c.set(c.get() + 1));
+
     let candidates: Vec<PathBuf> = if cfg!(windows) {
         let mut v = Vec::new();
         if let Some(pd) = std::env::var_os("PROGRAMDATA") {
@@ -121,6 +175,15 @@ pub(crate) fn read_persisted_local_host_pubkey_fallback() -> String {
     String::new()
 }
 
+pub(crate) fn resolve_effective_local_host_fp(local_host_ed25519_hex: &str) -> String {
+    let trimmed = local_host_ed25519_hex.trim();
+    if trimmed.len() == 64 {
+        trimmed.to_ascii_lowercase()
+    } else {
+        read_persisted_local_host_pubkey_fallback()
+    }
+}
+
 pub fn assemble_fleet(
     local_host_ed25519_hex: &str,
     local_quic_port: u16,
@@ -128,18 +191,32 @@ pub fn assemble_fleet(
     controller_identity: &VibeIdentity,
     lan_found: Vec<DiscoveredLanHost>,
 ) -> Vec<FleetDeviceCard> {
-    let effective_local_fp = if local_host_ed25519_hex.trim().len() == 64 {
-        local_host_ed25519_hex.trim().to_ascii_lowercase()
-    } else {
-        read_persisted_local_host_pubkey_fallback()
-    };
+    let effective_local_fp = resolve_effective_local_host_fp(local_host_ed25519_hex);
+    assemble_fleet_with_resolved_local_fp(
+        &effective_local_fp,
+        local_quic_port,
+        saved_hosts,
+        controller_identity,
+        lan_found,
+    )
+}
+
+pub(crate) fn assemble_fleet_with_resolved_local_fp(
+    effective_local_fp: &str,
+    local_quic_port: u16,
+    saved_hosts: &[FleetDeviceCard],
+    controller_identity: &VibeIdentity,
+    lan_found: Vec<DiscoveredLanHost>,
+) -> Vec<FleetDeviceCard> {
     let ctrl_fp = hex_encode(&controller_identity.ed25519_pubkey);
+    let local_ips = local_machine_ips();
 
     let is_self_target = |fp: &str, endpoint: &str| -> bool {
-        (!effective_local_fp.is_empty() && fp.eq_ignore_ascii_case(&effective_local_fp))
+        (!effective_local_fp.is_empty() && fp.eq_ignore_ascii_case(effective_local_fp))
             || (!fp.is_empty() && fp.eq_ignore_ascii_case(&ctrl_fp))
-            || (endpoint.parse::<SocketAddr>().is_ok()
-                && is_endpoint_owned_by_local_machine(endpoint, local_quic_port))
+            || endpoint.parse::<SocketAddr>().is_ok_and(|addr| {
+                is_socket_addr_owned_by_local_machine(addr, local_quic_port, local_ips.as_ref())
+            })
     };
 
     let mut merged: Vec<FleetDeviceCard> = saved_hosts
@@ -148,15 +225,35 @@ pub fn assemble_fleet(
         .cloned()
         .collect();
 
+    let mut fp_index: HashMap<String, usize> = HashMap::with_capacity(merged.len() + lan_found.len());
+    let mut unkeyed_ep_index: HashMap<String, VecDeque<usize>> = HashMap::new();
+    for (idx, card) in merged.iter().enumerate() {
+        if card.ed25519_pubkey_hex.is_empty() {
+            unkeyed_ep_index
+                .entry(card.endpoint.clone())
+                .or_default()
+                .push_back(idx);
+        } else {
+            fp_index
+                .entry(card.ed25519_pubkey_hex.to_ascii_lowercase())
+                .or_insert(idx);
+        }
+    }
+
     for hit in lan_found {
         let fp = hit.announcement.ed25519_pubkey_hex.to_ascii_lowercase();
         // Never list this local machine itself inside the Remote Control device fleet.
         if fp.len() != 64 || !fp.bytes().all(|c| c.is_ascii_hexdigit()) || is_self_target(&fp, &hit.endpoint) {
             continue;
         }
-        let existing_idx = merged.iter()
-            .position(|c| c.ed25519_pubkey_hex.eq_ignore_ascii_case(&fp))
-            .or_else(|| merged.iter().position(|c| c.ed25519_pubkey_hex.is_empty() && c.endpoint == hit.endpoint));
+        let existing_idx = fp_index.get(&fp).copied().or_else(|| {
+            let queue = unkeyed_ep_index.get_mut(&hit.endpoint)?;
+            let idx = queue.pop_front()?;
+            if queue.is_empty() {
+                unkeyed_ep_index.remove(&hit.endpoint);
+            }
+            Some(idx)
+        });
         if let Some(idx) = existing_idx {
             merged[idx].endpoint = hit.endpoint;
             merged[idx].rtt_ms = hit.rtt_ms;
@@ -167,10 +264,13 @@ pub fn assemble_fleet(
             merged[idx].max_fps = hit.announcement.max_fps;
             merged[idx].hdr10_capable = hit.announcement.hdr10_capable;
             if merged[idx].ed25519_pubkey_hex.is_empty() {
+                fp_index.entry(fp.clone()).or_insert(idx);
                 merged[idx].ed25519_pubkey_hex = fp;
             }
             merged[idx].route_badge = FleetRouteBadge::LanDirect;
         } else {
+            let new_idx = merged.len();
+            fp_index.entry(fp.clone()).or_insert(new_idx);
             merged.push(FleetDeviceCard {
                 device_id: format!("lan-{}", &fp[..12]),
                 display_name: hit.announcement.host_name,
@@ -196,8 +296,8 @@ pub fn assemble_fleet(
         }
     }
 
-    let mut folded = fold_self_host_in_fleet(merged, &effective_local_fp);
-    folded.retain(|c| !c.is_self_host && !is_self_target(&c.ed25519_pubkey_hex, &c.endpoint));
+    let mut folded = fold_self_host_in_fleet(merged, effective_local_fp);
+    folded.retain(|c| !c.is_self_host);
     use vibe_quic_core::controller_route::ControllerRoute;
     if let Ok(proxy @ ControllerRoute::Socks5 { .. }) = ControllerRoute::current() {
         for card in &mut folded {
@@ -800,3 +900,7 @@ pub async fn pick_native_files_dialog() -> Vec<PickedFileEntry> {
     .await
     .unwrap_or_default()
 }
+
+#[cfg(test)]
+#[path = "controller_net_tests.rs"]
+mod tests;

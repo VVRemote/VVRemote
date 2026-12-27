@@ -1,5 +1,5 @@
 //! Local discovery, short-lived P2P prewarming and handoff to the stage.
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
@@ -11,7 +11,9 @@ use vibe_quic_core::endpoint::VibeQuicClient;
 use vibe_quic_core::lan_discovery::{DiscoveredLanHost, discover_lan_hosts};
 use vibe_quic_core::p2p_prewarm::{PreparedRoute, ROUTE_LIFETIME};
 
-use crate::controller_net::{assemble_fleet, read_persisted_local_host_pubkey_fallback};
+use crate::controller_net::{
+    assemble_fleet_with_resolved_local_fp, resolve_effective_local_host_fp,
+};
 use crate::fleet_discovery::{
     FleetDeviceCard, FleetRouteBadge, NatDiagnosticsReport, RemoteAppTile,
 };
@@ -181,14 +183,16 @@ impl PeerCache {
                 .cloned();
             (cache.local.0.clone(), cache.local.1, et)
         };
+        let local_fp = resolve_effective_local_host_fp(&key);
         let live_lan = self.cached_lan();
-        let mut cards = assemble_fleet(&key, port, saved, identity, live_lan.clone());
         if let Some((stamp, et_probe)) = et_cached {
-            let local_fp = if key.trim().len() == 64 {
-                key.trim().to_ascii_lowercase()
-            } else {
-                read_persisted_local_host_pubkey_fallback()
-            };
+            let mut cards = assemble_fleet_with_resolved_local_fp(
+                &local_fp,
+                port,
+                saved,
+                identity,
+                live_lan.clone(),
+            );
             let ctrl_fp = identity.ed25519_pubkey_hex();
             let ep_map = merge_easytier_probed_peers(
                 &mut cards,
@@ -202,8 +206,10 @@ impl PeerCache {
             {
                 cache.et_endpoint_keys = ep_map;
             }
+            cards
+        } else {
+            assemble_fleet_with_resolved_local_fp(&local_fp, port, saved, identity, live_lan)
         }
-        cards
     }
 
     pub fn take(&self, key: &str, endpoint: &str) -> Option<PreparedRoute> {
@@ -387,6 +393,35 @@ pub(crate) fn merge_easytier_probed_peers(
         .unwrap_or("")
         .trim();
 
+    let live_lan_fps: HashSet<String> = live_lan
+        .iter()
+        .map(|h| h.announcement.ed25519_pubkey_hex.to_ascii_lowercase())
+        .collect();
+    let live_lan_eps: HashSet<&str> = live_lan.iter().map(|h| h.endpoint.as_str()).collect();
+
+    let mut removed = vec![false; cards.len()];
+    let mut fp_index: HashMap<String, usize> = HashMap::with_capacity(cards.len() + et_peers.len());
+    let mut unkeyed_ep_index: HashMap<String, Vec<usize>> = HashMap::new();
+    let mut any_ep_index: HashMap<String, Vec<usize>> =
+        HashMap::with_capacity(cards.len() + et_peers.len());
+
+    for (idx, card) in cards.iter().enumerate() {
+        any_ep_index
+            .entry(card.endpoint.clone())
+            .or_default()
+            .push(idx);
+        if card.ed25519_pubkey_hex.is_empty() {
+            unkeyed_ep_index
+                .entry(card.endpoint.clone())
+                .or_default()
+                .push(idx);
+        } else {
+            fp_index
+                .entry(card.ed25519_pubkey_hex.to_ascii_lowercase())
+                .or_insert(idx);
+        }
+    }
+
     for p in et_peers {
         if p.get("vsp_reachable").and_then(serde_json::Value::as_bool) != Some(true) {
             continue;
@@ -442,30 +477,48 @@ pub(crate) fn merge_easytier_probed_peers(
             None => FleetRouteBadge::MeshPending,
         };
 
-        let existing_idx = cards
-            .iter()
-            .position(|c| valid_fp && c.ed25519_pubkey_hex.eq_ignore_ascii_case(&fp))
-            .or_else(|| cards.iter().position(|c| {
-                c.endpoint == ep && (c.ed25519_pubkey_hex.is_empty() || !valid_fp)
-            }));
+        let existing_idx = if valid_fp {
+            fp_index
+                .get(&fp)
+                .copied()
+                .filter(|&i| !removed[i])
+                .or_else(|| {
+                    let indices = unkeyed_ep_index.get_mut(ep)?;
+                    indices.retain(|&i| {
+                        !removed[i] && cards[i].ed25519_pubkey_hex.is_empty() && cards[i].endpoint == ep
+                    });
+                    indices.first().copied()
+                })
+        } else {
+            any_ep_index.get_mut(ep).and_then(|indices| {
+                indices.retain(|&i| !removed[i] && cards[i].endpoint == ep);
+                indices.iter().copied().min()
+            })
+        };
 
         if let Some(idx) = existing_idx {
-            let is_live_on_lan = live_lan.iter().any(|h| {
-                if valid_fp {
-                    h.announcement.ed25519_pubkey_hex.eq_ignore_ascii_case(&fp)
-                } else {
-                    h.endpoint == cards[idx].endpoint
-                }
-            });
+            let is_live_on_lan = if valid_fp {
+                live_lan_fps.contains(&fp)
+            } else {
+                live_lan_eps.contains(cards[idx].endpoint.as_str())
+            };
             if valid_fp && cards[idx].ed25519_pubkey_hex.is_empty() {
                 cards[idx].ed25519_pubkey_hex = fp.clone();
+                fp_index.entry(fp.clone()).or_insert(idx);
             }
             if is_live_on_lan {
                 cards[idx].route_badge = FleetRouteBadge::LanDirect;
             } else {
                 // An unnamed entry stores its endpoint. Localized text never identifies a device.
                 let unnamed = cards[idx].display_name == cards[idx].endpoint;
+                let endpoint_changed = cards[idx].endpoint != ep;
                 cards[idx].endpoint = ep.to_string();
+                if endpoint_changed {
+                    let bucket = any_ep_index.entry(ep.to_string()).or_default();
+                    if !bucket.contains(&idx) {
+                        bucket.push(idx);
+                    }
+                }
                 if rtt_ms > 0 {
                     cards[idx].rtt_ms = rtt_ms;
                 }
@@ -475,11 +528,23 @@ pub(crate) fn merge_easytier_probed_peers(
                 cards[idx].route_badge = et_badge;
                 cards[idx].connectable = cards[idx].paired;
             }
-            let keep_id = cards[idx].device_id.clone();
             if valid_fp {
-                cards.retain(|c| {
-                    c.device_id == keep_id || !(c.ed25519_pubkey_hex.is_empty() && c.endpoint == ep)
-                });
+                let keep_id = cards[idx].device_id.clone();
+                if let Some(indices) = unkeyed_ep_index.get_mut(ep) {
+                    indices.retain(|&j| {
+                        if removed[j]
+                            || !cards[j].ed25519_pubkey_hex.is_empty()
+                            || cards[j].endpoint != ep
+                        {
+                            return false;
+                        }
+                        if cards[j].device_id != keep_id {
+                            removed[j] = true;
+                            return false;
+                        }
+                        true
+                    });
+                }
             }
         } else {
             let dev_id = if valid_fp {
@@ -487,6 +552,20 @@ pub(crate) fn merge_easytier_probed_peers(
             } else {
                 format!("et-{}", ep.replace([':', '.'], "-"))
             };
+            let new_idx = cards.len();
+            if valid_fp {
+                fp_index.entry(fp.clone()).or_insert(new_idx);
+            } else {
+                unkeyed_ep_index
+                    .entry(ep.to_string())
+                    .or_default()
+                    .push(new_idx);
+            }
+            any_ep_index
+                .entry(ep.to_string())
+                .or_default()
+                .push(new_idx);
+            removed.push(false);
             cards.push(FleetDeviceCard {
                 device_id: dev_id,
                 display_name: hostname.to_string(),
@@ -511,6 +590,13 @@ pub(crate) fn merge_easytier_probed_peers(
             });
         }
     }
+
+    let mut idx = 0usize;
+    cards.retain(|_| {
+        let keep = !removed[idx];
+        idx += 1;
+        keep
+    });
     endpoint_to_fp
 }
 
@@ -850,3 +936,7 @@ mod tests {
         assert!(peers.resolve_known_pubkey_by_endpoint("10.144.0.2:47999").is_none());
     }
 }
+
+#[cfg(test)]
+#[path = "peer_cache_fleet_tests.rs"]
+mod fleet_tests;
