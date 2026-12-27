@@ -45,7 +45,7 @@ jobs:
       - uses: dtolnay/rust-toolchain@stable
         id: rust
         with:
-          targets: aarch64-apple-ios,aarch64-apple-ios-sim
+          targets: ${{ matrix.platform == 'ipad' && 'aarch64-apple-ios,aarch64-apple-ios-sim' || '' }}
       - name: Apple SDK
         run: |
           uname -m
@@ -63,11 +63,21 @@ jobs:
       - name: Ensure protoc
         if: steps.core.outputs.cache-hit != 'true'
         run: command -v protoc || brew install protobuf
+      - name: Cache VSP and EasyTier dependencies
+        if: steps.core.outputs.cache-hit != 'true'
+        uses: Swatinem/rust-cache@v2
+        with:
+          shared-key: apple-core-deps-v1-${{ matrix.platform }}
+          workspaces: core/easytier-v2.7.2 -> target
+          cache-bin: 'false'
+          cache-targets: 'true'
+          cache-workspace-crates: 'false'
+          save-if: ${{ github.ref == 'refs/heads/main' }}
       - name: Build VSP and EasyTier
         if: steps.core.outputs.cache-hit != 'true'
         run: bash .github/ci/apple_core.sh ${{ matrix.platform }}
       - name: Save VSP
-        if: steps.core.outputs.cache-hit != 'true'
+        if: steps.core.outputs.cache-hit != 'true' && github.ref == 'refs/heads/main'
         uses: actions/cache/save@v4
         with:
           key: ${{ steps.core.outputs.cache-primary-key }}
@@ -78,19 +88,70 @@ jobs:
         if: matrix.platform == 'macos'
         with:
           node-version: '24'
-          package-manager-cache: false
+          cache: npm
+          cache-dependency-path: desktop/ui-workspace/package-lock.json
       - uses: Swatinem/rust-cache@v2
         if: matrix.platform == 'macos'
         with:
           workspaces: desktop/src-tauri -> target
-          cache-on-failure: true
+          cache-on-failure: false
+          save-if: ${{ github.ref == 'refs/heads/main' }}
+      - name: Install C++ compiler cache
+        if: matrix.platform == 'macos'
+        uses: taiki-e/install-action@v2
+        with:
+          tool: sccache
+      - name: Restore FFmpeg archive
+        if: matrix.platform == 'macos'
+        id: ffmpeg-cache
+        uses: actions/cache/restore@v4
+        with:
+          path: build/apple/Darwin-arm64-ffmpeg.tar.gz
+          key: apple-ffmpeg-v1-${{ hashFiles('.github/ci/apple_desktop.sh') }}
+      - name: Restore CMake sources
+        if: matrix.platform == 'macos'
+        id: cmake-sources-cache
+        uses: actions/cache/restore@v4
+        with:
+          path: .cmake-fetchcontent-cache/*-src
+          key: apple-cmake-sources-v1-${{ hashFiles('desktop/stage-worker/CMakeLists.txt') }}
+      - name: Restore compiler objects
+        if: matrix.platform == 'macos'
+        id: sccache-cache
+        uses: actions/cache/restore@v4
+        with:
+          path: ${{ runner.temp }}/sccache-cpp
+          key: apple-sccache-cpp-v1-${{ hashFiles('desktop/stage-worker/**', 'server/Vibepollo/**') }}
+          restore-keys: |
+            apple-sccache-cpp-v1-
       - name: Mac host, player and workbench
         if: matrix.platform == 'macos'
         env:
           MACOSX_DEPLOYMENT_TARGET: '15.0'
+          SCCACHE_GHA_ENABLED: 'false'
+          SCCACHE_CACHE_SIZE: 512M
+          SCCACHE_DIR: ${{ runner.temp }}/sccache-cpp
         run: |
           command -v ninja || brew install ninja
           bash .github/ci/apple_desktop.sh
+      - name: Save FFmpeg archive
+        if: matrix.platform == 'macos' && steps.ffmpeg-cache.outputs.cache-hit != 'true' && github.ref == 'refs/heads/main'
+        uses: actions/cache/save@v4
+        with:
+          path: build/apple/Darwin-arm64-ffmpeg.tar.gz
+          key: ${{ steps.ffmpeg-cache.outputs.cache-primary-key }}
+      - name: Save CMake sources
+        if: matrix.platform == 'macos' && steps.cmake-sources-cache.outputs.cache-hit != 'true' && github.ref == 'refs/heads/main'
+        uses: actions/cache/save@v4
+        with:
+          path: .cmake-fetchcontent-cache/*-src
+          key: ${{ steps.cmake-sources-cache.outputs.cache-primary-key }}
+      - name: Save compiler objects
+        if: matrix.platform == 'macos' && steps.sccache-cache.outputs.cache-hit != 'true' && github.ref == 'refs/heads/main'
+        uses: actions/cache/save@v4
+        with:
+          path: ${{ runner.temp }}/sccache-cpp
+          key: ${{ steps.sccache-cache.outputs.cache-primary-key }}
       - name: iPad device build and simulator tests
         if: matrix.platform == 'ipad'
         env:
