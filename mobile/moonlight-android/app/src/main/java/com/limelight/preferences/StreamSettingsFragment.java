@@ -131,8 +131,10 @@ public class StreamSettingsFragment extends PreferenceFragmentCompat {
         }
     }
 
+    private DevicePreferenceStore deviceStore;
+
     protected SharedPreferences getPrefs() {
-        return getPreferenceManager().getSharedPreferences();
+        return deviceStore == null ? getPreferenceManager().getSharedPreferences() : deviceStore.values;
     }
 
     private void setValue(String preferenceKey, String value) {
@@ -306,6 +308,7 @@ public class StreamSettingsFragment extends PreferenceFragmentCompat {
     }
 
     private void resetBitrateToDefault(SharedPreferences prefs, String res, String fps) {
+        if (deviceStore != null) return;
         if (res == null) {
             res = prefs.getString(PreferenceConfiguration.RESOLUTION_PREF_STRING, PreferenceConfiguration.DEFAULT_RESOLUTION);
         }
@@ -361,9 +364,10 @@ public class StreamSettingsFragment extends PreferenceFragmentCompat {
 
     public void initializePreferences() {
         String pc = com.limelight.profiles.DeviceStreamSettings.deviceId(requireActivity());
-        if (pc != null) getPreferenceManager().setSharedPreferencesName(
-                com.limelight.profiles.DeviceStreamSettings.fileName(pc));
-        if (getActivity() instanceof StreamSettings)
+        if (pc != null) {
+            deviceStore = new DevicePreferenceStore(requireActivity(), pc);
+            getPreferenceManager().setPreferenceDataStore(deviceStore);
+        } else if (getActivity() instanceof StreamSettings)
             com.limelight.profiles.DeviceStreamSettings.migrateGamepadOption(getPreferenceManager().getSharedPreferences());
         addPreferencesFromResource(R.xml.preferences);
         PreferenceScreen screen = getPreferenceScreen();
@@ -452,7 +456,7 @@ public class StreamSettingsFragment extends PreferenceFragmentCompat {
             } catch (NumberFormatException e) {
                 LimeLog.warn(LogSubsystem.UI, "PREF_CUSTOM_FPS_INVALID",
                         "Removing invalid saved custom refresh rate: " + customRefreshRateStr, e);
-                getPrefs().edit().remove(PreferenceConfiguration.CUSTOM_REFRESH_RATE_PREF_STRING).apply();
+                if (deviceStore == null) getPrefs().edit().remove(PreferenceConfiguration.CUSTOM_REFRESH_RATE_PREF_STRING).apply();
             }
         }
 
@@ -674,6 +678,7 @@ public class StreamSettingsFragment extends PreferenceFragmentCompat {
             UnifiedControllerSettings.hideDuplicates(this);
             sections = new StreamSettingsSections.Index(this);
         }
+        if (deviceStore != null) deviceStore.ready = true;
     }
 
     StreamSettingsSections.Index sections;

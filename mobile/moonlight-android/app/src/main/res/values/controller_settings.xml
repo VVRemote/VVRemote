@@ -32,8 +32,12 @@
     <string name="session_debug_failure">The host did not confirm the timing probe. Network debug is off.</string>
     <string name="controller_defaults">Default settings for controlling other devices</string>
     <string name="device_stream_settings">Device stream settings</string>
-    <string name="device_copy_defaults">Copy defaults</string>
-    <string name="device_replace_confirm">Apply global stream settings to this device? This keeps pairing and shared key layouts.</string>
+    <string name="device_all_follow">Following defaults</string>
+    <string name="device_edit_overrides">Custom settings (%1$d)</string>
+    <string name="device_follow_choose">Select settings to reset to defaults</string>
+    <string name="device_follow_defaults">Follow defaults</string>
+    <string name="device_follow_explanation">This device follows your default stream settings. Only settings you change here will be saved separately.</string>
+    <string name="device_other_override">Other stream setting</string>
     <string name="device_stream_hint">Saved only for this PC. Changing resolution may briefly pause video.</string>
     <string name="session_show_performance">Show performance</string>
     <string name="keyboard_special">Special keys</string>
@@ -108,6 +112,8 @@
     <string name="gamepad_show_detail">Choose Gamepad in Keyboard → Special keys → Preset 1.</string>
     <string name="gamepad_other_layout">New button layout</string>
     <string name="settings_interface">Interface and app</string>
+    <string name="settings_app_updates">App and updates</string>
+    <string name="settings_app_version">Version %1$s (build %2$s)</string>
     <string name="settings_more_video">More display and playback settings</string>
     <string name="settings_more_input">Mouse, keyboard and touch</string>
     <string name="settings_more_buttons">Special keys and gamepad layout</string>

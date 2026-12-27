@@ -32,7 +32,7 @@
                     android:minHeight="44dp"
                     android:focusable="true"
                     android:paddingHorizontal="10dp"
-                    android:text="@string/device_copy_defaults"
+                    android:text="@string/device_all_follow"
                     android:textColor="@color/vibe_primary"
                     android:textSize="13sp"
                     android:visibility="gone" />
@@ -693,7 +693,7 @@
                 </LinearLayout>
             </LinearLayout>
 
-            <!-- 5. Expandable Full 142-Preference Professional Panel -->
+            <!-- Interface and app -->
             <LinearLayout
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
@@ -747,5 +747,7 @@
                     android:layout_marginTop="10dp"
                     android:visibility="gone" />
             </LinearLayout>
+
+            <include layout="@layout/vibe_updates_card" />
 
         </LinearLayout>

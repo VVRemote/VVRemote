@@ -270,11 +270,9 @@
 
 	<string name="category_ui_settings">介面設定</string>
 	<string name="title_checkbox_enable_pip">啟用子母畫面旁觀模式</string>
-	<string name="summary_checkbox_enable_pip">允許在多工時觀看串流（不可控制）</string>
+	<string name="summary_checkbox_enable_pip">串流時收起側欄，返回主畫面即可在小視窗中觀看。恢復全螢幕後可繼續操作。需要系統允許子母畫面，外接顯示器模式下無法使用。</string>
 	<string name="title_language_list">語言</string>
 	<string name="summary_language_list">VV遠程 使用的語言</string>
-	<string name="title_checkbox_small_icon_mode">使用小型封面圖</string>
-	<string name="summary_checkbox_small_icon_mode">在應用程式格狀檢視中使用較小封面圖，可在同一畫面顯示更多應用程式</string>
 
 	<string name="category_host_settings">主機設定</string>
 	<string name="title_checkbox_enable_sops">最佳化遊戲設定</string>
@@ -449,15 +447,9 @@
 	<string name="title_checkbox_enable_perf_overlay_lite_dialog">精簡模式點擊彈出快速選項</string>
 	<string name="summary_checkbox_enable_perf_overlay_lite_dialog">取代返回鍵邏輯，改為彈出遊戲快速選單。</string>
 
-	<string name="title_show_overlay_zoom_toggle_button">顯示覆蓋層縮放切換按鈕</string>
-	<string name="summary_show_overlay_zoom_toggle_button">在畫面頂部顯示可拖曳的按鈕，用於切換平移/縮放模式。</string>
 
 
-	<string name="title_quit_dialog">返回選單</string>
-	<string name="summary_quit_dialog">啟用後，在串流介面按下實體返回鍵會顯示相關選項！\n軟體鍵盤、效能資訊、觸控模式切換、傳送特殊按鍵</string>
 
-	<string name="title_floating_button">浮動按鈕</string>
-	<string name="summary_floating_button">啟用浮動按鈕</string>
 
 	<string name="dialog_custom_resolution">設定解析度並離開設定頁面後生效！</string>
 	<string name="summary_custom_resolution">新增自訂解析度，以 x 分隔；不常見的解析度可能無法運作。\n例如：1920x1080\n若非原生解析度，預設可能不會填滿瀏海區域。若長寬比相同，可手動設定拉伸畫面以全螢幕顯示。</string>
@@ -475,8 +467,6 @@
 	<string name="title_software_update">軟體更新</string>
 	<string name="summary_software_update">前往 GitHub 查看 VV遠程 新版本</string>
 
-	<string name="title_follow_update">追蹤更新</string>
-	<string name="summary_follow_update">使用 Obtainium 追蹤 VV遠程 更新</string>
 
 	<string name="title_special_key_layout">特殊按鍵佈局</string>
 	<string name="title_show_virtual_key">在螢幕上顯示虛擬按鍵</string>
@@ -725,8 +715,6 @@
 
 	<string name="title_enable_commit_text">啟用 commit-text 輸入（滑動/語音）</string>
 	<string name="summary_enable_commit_text">將軟體鍵盤的多字元輸入（手勢輸入、建議字詞、語音聽寫）轉送到主機。可能會影響依賴逐鍵輸入的遊戲。</string>
-	<string name="title_checkbox_remember_zoom_pan">記住縮放與平移</string>
-	<string name="summary_checkbox_remember_zoom_pan">在工作階段之間儲存縮放與平移位置</string>
 	<string name="title_checkbox_enable_perf_overlay_bottom">將效能資訊移至底部</string>
 	<string name="summary_checkbox_enable_perf_overlay_bottom">在非原生解析度串流、同時啟用「置頂置中顯示」與精簡模式時特別有用。</string>
 

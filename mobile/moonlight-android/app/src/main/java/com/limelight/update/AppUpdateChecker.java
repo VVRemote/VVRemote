@@ -42,7 +42,7 @@ public final class AppUpdateChecker {
             "https://api.github.com/repos/VVRemote/VVRemote/releases/latest";
     public static final String OFFICIAL_RELEASES_HTML_URL =
             "https://github.com/VVRemote/VVRemote/releases/latest";
-    private static final String OFFICIAL_RELEASE_PAGE_PREFIX =
+    public static final String RELEASES_PAGE =
             "https://github.com/VVRemote/VVRemote/releases";
     private static final String OFFICIAL_DOWNLOAD_PREFIX =
             "https://github.com/VVRemote/VVRemote/releases/download/";
@@ -140,7 +140,7 @@ public final class AppUpdateChecker {
     public static boolean isAllowedReleasePageUrl(@Nullable String url) {
         if (url == null) return false;
         String u = url.trim();
-        return u.equals(OFFICIAL_RELEASE_PAGE_PREFIX)
+        return u.equals(RELEASES_PAGE)
                 || u.startsWith("https://github.com/VVRemote/VVRemote/releases/");
     }
 

@@ -3,9 +3,7 @@ package com.limelight.vibe;
 import android.content.Context;
 import android.graphics.Bitmap;
 import android.graphics.Canvas;
-import android.graphics.Color;
 import android.graphics.Paint;
-import android.graphics.Path;
 import android.util.LruCache;
 import android.util.SparseArray;
 import android.view.View;
@@ -73,11 +71,8 @@ public final class VibeLocalCursorOverlayView extends View {
         @Nullable Bitmap activeCustomBitmap = null;
     }
 
-    private final Paint fillPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
-    private final Paint strokePaint = new Paint(Paint.ANTI_ALIAS_FLAG);
     private final Paint bitmapPaint = new Paint(Paint.FILTER_BITMAP_FLAG | Paint.ANTI_ALIAS_FLAG);
     private final android.graphics.RectF bitmapBounds = new android.graphics.RectF();
-    private final Path arrowPath = new Path();
     private final PointerGlyph glyph = new PointerGlyph();
     private final ResizeCursor resizeCursor = new ResizeCursor();
     private int glyphExtent;
@@ -132,16 +127,7 @@ public final class VibeLocalCursorOverlayView extends View {
         setPivotY(0);
         setTranslationZ(density);
 
-        fillPaint.setStyle(Paint.Style.FILL);
-        fillPaint.setColor(Color.WHITE);
-
-        strokePaint.setStyle(Paint.Style.STROKE);
-        strokePaint.setStrokeWidth(Math.max(1.5f, 1.35f * density));
-        strokePaint.setStrokeJoin(Paint.Join.ROUND);
-        strokePaint.setStrokeCap(Paint.Cap.ROUND);
-        strokePaint.setColor(0xDD10141C);
-
-        precomputeArrow();
+        glyph.resize(Math.min(boxPx, Math.max(20, Math.round(32f * density))));
         setDefaultHotspotForKind(CURSOR_KIND_ARROW);
         TrackCursorState primary = getOrCreateTrackState(0);
         primary.hotspotX = this.hotspotX;
@@ -210,19 +196,6 @@ public final class VibeLocalCursorOverlayView extends View {
             perTrackStates.put(normalizedTrackId, state);
         }
         return state;
-    }
-
-    private void precomputeArrow() {
-        float s = density;
-        arrowPath.reset();
-        arrowPath.moveTo(2f * s, 2f * s);
-        arrowPath.lineTo(2f * s, 19.25f * s);
-        arrowPath.lineTo(6.6f * s, 14.9f * s);
-        arrowPath.lineTo(9.9f * s, 22.35f * s);
-        arrowPath.lineTo(13.35f * s, 20.85f * s);
-        arrowPath.lineTo(10.1f * s, 13.4f * s);
-        arrowPath.lineTo(16.6f * s, 13.4f * s);
-        arrowPath.close();
     }
 
     public void setActiveTrackId(int trackId) {
@@ -298,7 +271,7 @@ public final class VibeLocalCursorOverlayView extends View {
             int physW = Math.max(1, Math.round(bw * videoScale));
             int physH = Math.max(1, Math.round(bh * videoScale));
             int fitW = Math.min(boxPx, physW);
-            int fitH = Math.min(boxPx, Math.max(1, Math.round((float) physH * fitW / physW)));
+            int fitH = Math.max(1, Math.round((float) physH * fitW / physW));
             if (fitH > boxPx) {
                 fitW = Math.max(1, Math.round((float) fitW * boxPx / fitH));
                 fitH = boxPx;
@@ -447,9 +420,9 @@ public final class VibeLocalCursorOverlayView extends View {
         if ((ResizeCursor.supports(kind) || PointerGlyph.supports(kind)) &&
                 width > 0 && height > 0 && Math.max(width, height) <= CURSOR_BOX_PX) {
             // Keep the click point fixed when a DPI/zoom change rebuilds the path.
-            float center = boxPx / 2;
-            float anchorY = kind == CURSOR_KIND_HAND ? boxPx / 8 : center;
-            applyServerCursorShape(trackId, kind, center, anchorY, shapeHash, null, Math.max(width, height));
+            float anchorX = kind == CURSOR_KIND_ARROW ? 2f : boxPx / 2f;
+            float anchorY = kind == CURSOR_KIND_HAND ? boxPx / 8f : anchorX;
+            applyServerCursorShape(trackId, kind, anchorX, anchorY, shapeHash, null, Math.max(width, height));
             return;
         }
         boolean hasExplicitHotspot = (kind != CURSOR_KIND_ARROW && width > 0 && height > 0 && hotspotX >= 0 && hotspotY >= 0)
@@ -635,11 +608,8 @@ public final class VibeLocalCursorOverlayView extends View {
         }
         if (ResizeCursor.supports(currentCursorKind)) {
             resizeCursor.draw(canvas, currentCursorKind, hotspotX, hotspotY);
-        } else if (PointerGlyph.supports(currentCursorKind)) {
-            glyph.draw(canvas, currentCursorKind, hotspotX, hotspotY);
         } else {
-            canvas.drawPath(arrowPath, fillPaint);
-            canvas.drawPath(arrowPath, strokePaint);
+            glyph.draw(canvas, currentCursorKind, hotspotX, hotspotY);
         }
     }
 }

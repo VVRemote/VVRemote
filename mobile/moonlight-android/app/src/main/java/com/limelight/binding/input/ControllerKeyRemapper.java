@@ -301,7 +301,7 @@ final class ControllerKeyRemapper {
                 context.startUpTime = event.getEventTime();
                 if ((context.inputMap & ControllerPacket.PLAY_FLAG) != 0
                         && context.startUpTime - context.startDownTime > START_DOWN_TIME_MOUSE_MODE_MS) {
-                    if (h.prefConfig.enableBackMenu && context.backMenuPending) {
+                    if (context.backMenuPending) {
                         context.backMenuPending = false;
                         h.gestures.showGameMenu(context);
                     } else if (h.prefConfig.mouseEmulation) {

@@ -48,12 +48,11 @@ namespace vibe::cursor {
   struct ResizeArrow {
     struct Shape {
       float tip, shoulder, shaft;
-      // Pixel coverage along a 45-degree edge. The narrow tent smooths
-      // staircase contrast without softening horizontal or vertical stems.
+      // A unit pixel spans [-1, 1] in x +/- y, with triangular area density.
       static float edge(float distance) {
-        if (distance >= 1.5f) return 1.f;
-        if (distance <= -1.5f) return 0.f;
-        const float t = 1.f - std::abs(distance) / 1.5f;
+        if (distance >= 1.f) return 1.f;
+        if (distance <= -1.f) return 0.f;
+        const float t = 1.f - std::abs(distance);
         return distance < 0 ? .5f*t*t : 1.f-.5f*t*t;
       }
       [[nodiscard]] float coverage(float x, float y) const {

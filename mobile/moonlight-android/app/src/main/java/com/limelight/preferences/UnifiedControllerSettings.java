@@ -13,12 +13,15 @@ import androidx.core.content.ContextCompat;
 import androidx.preference.Preference;
 import androidx.preference.PreferenceGroup;
 
+import com.limelight.BuildConfig;
 import com.limelight.R;
 import com.limelight.diagnostics.DiagnosticDialogHelper;
 import com.limelight.profiles.ProfilesManager;
 import com.limelight.profiles.DeviceStreamSettings;
 import com.limelight.ui.sidebar.PillSwitchView;
+import com.limelight.update.AppUpdateChecker;
 import com.limelight.update.AppUpdatePromptHelper;
+import com.limelight.utils.HelpLauncher;
 import com.limelight.utils.PerformanceDataTracker;
 
 import java.util.ArrayList;
@@ -123,14 +126,20 @@ final class UnifiedControllerSettings {
                 () -> com.limelight.StreamExperimentDialog.open(activity));
         action(perf, R.id.vibeRowPerfShare, R.string.perf_share,
                 () -> DiagnosticDialogHelper.shareDiagnosticReportAsync(activity, activity));
-        LinearLayout net = activity.findViewById(R.id.vibeSecNetBody);
-        if (net != null) {
-            toggle(net, R.id.vibeAutoUpdate, R.id.vibeSwitchAutoUpdate, R.string.update_auto_check,
+        if (DeviceStreamSettings.deviceId(activity) == null) {
+            activity.findViewById(R.id.vibeUpdatesCard).setVisibility(View.VISIBLE);
+            TextView version = activity.findViewById(R.id.vibeSecUpdatesVersion);
+            version.setText(activity.getString(R.string.settings_app_version,
+                    BuildConfig.VERSION_NAME, Integer.toString(BuildConfig.VERSION_CODE)));
+            LinearLayout app = activity.findViewById(R.id.vibeSecUpdatesBody);
+            toggle(app, R.id.vibeAutoUpdate, R.id.vibeSwitchAutoUpdate, R.string.update_auto_check,
                     R.string.update_auto_check_hint, KEY_AUTO_CHECK_UPDATES, true);
-            toggle(net, R.id.vibePreviewUpdate, R.id.vibeSwitchPreviewUpdate, R.string.update_preview,
+            toggle(app, R.id.vibePreviewUpdate, R.id.vibeSwitchPreviewUpdate, R.string.update_preview,
                     R.string.update_preview_hint, KEY_UPDATE_PREVIEWS, false);
-            action(net, R.id.vibeCheckUpdateNow, R.string.update_check_now,
+            action(app, R.id.vibeCheckUpdateNow, R.string.update_check_now,
                     () -> AppUpdatePromptHelper.checkManually(activity));
+            action(app, R.id.vibeSoftwareRelease, R.string.title_software_update, R.string.summary_software_update,
+                    () -> HelpLauncher.launchUrl(activity, AppUpdateChecker.RELEASES_PAGE));
         }
         activity.findViewById(R.id.vibeBitrateFine).setOnClickListener(v -> {
             int tier = tierSupplier.getAsInt();
@@ -298,7 +307,11 @@ final class UnifiedControllerSettings {
     }
 
     private void action(LinearLayout parent, int id, int title, Runnable action) {
-        LinearLayout row = row(parent, id, title, 0);
+        action(parent, id, title, 0, action);
+    }
+
+    private void action(LinearLayout parent, int id, int title, int summary, Runnable action) {
+        LinearLayout row = row(parent, id, title, summary);
         TextView caption = row.findViewById(R.id.quickOptionTitle);
         caption.setTextColor(ContextCompat.getColor(activity, R.color.vibe_primary));
         caption.setGravity(Gravity.CENTER_VERTICAL);
@@ -329,12 +342,6 @@ final class UnifiedControllerSettings {
         boolean shared = DeviceStreamSettings.deviceId(activity) == null;
         boolean logs = shared && prefs.getBoolean(KEY_ENABLE_PERF_LOGGING, false);
         activity.findViewById(R.id.vibeRowPerfLogs).setVisibility(shared ? View.VISIBLE : View.GONE);
-        View rowAutoUpdate = activity.findViewById(R.id.vibeAutoUpdate);
-        if (rowAutoUpdate != null) rowAutoUpdate.setVisibility(shared ? View.VISIBLE : View.GONE);
-        View rowPreviewUpdate = activity.findViewById(R.id.vibePreviewUpdate);
-        if (rowPreviewUpdate != null) rowPreviewUpdate.setVisibility(shared ? View.VISIBLE : View.GONE);
-        View rowCheckUpdate = activity.findViewById(R.id.vibeCheckUpdateNow);
-        if (rowCheckUpdate != null) rowCheckUpdate.setVisibility(shared ? View.VISIBLE : View.GONE);
         boolean auto = prefs.getBoolean(KEY_SMART_CLIPBOARD_SYNC, true);
         activity.findViewById(R.id.vibeSwapVirtual).setVisibility(
                 prefs.getBoolean(KEY_VIRTUAL_MOUSE, false) ? View.VISIBLE : View.GONE);

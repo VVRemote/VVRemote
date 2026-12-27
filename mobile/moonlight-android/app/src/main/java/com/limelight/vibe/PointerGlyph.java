@@ -80,19 +80,30 @@ final class PointerGlyph {
     private static final int INK = 0xff101722;
     private static final int WHITE = 0xffffffff;
     private final Paint paint = new Paint(Paint.ANTI_ALIAS_FLAG);
+    private final Path arrow = new Path();
     private final Path hand = new Path();
     private final Path fingers = new Path();
     private final RectF ring = new RectF();
     private int side;
 
     static boolean supports(int kind) {
-        return kind == VibeProtocolConstants.CURSOR_KIND_HAND ||
+        return kind == VibeProtocolConstants.CURSOR_KIND_ARROW ||
+                kind == VibeProtocolConstants.CURSOR_KIND_HAND ||
                 kind == VibeProtocolConstants.CURSOR_KIND_IBEAM ||
                 kind == VibeProtocolConstants.CURSOR_KIND_CROSSHAIR ||
                 kind == VibeProtocolConstants.CURSOR_KIND_WAIT;
     }
 
     PointerGlyph() {
+        // Coordinates share the desktop's 32 px nominal box. The tip is the origin.
+        arrow.moveTo(.65f, 1.1f);
+        arrow.lineTo(14.35f, 12.35f);
+        arrow.lineTo(8.65f, 12.35f);
+        arrow.lineTo(12.05f, 20f);
+        arrow.lineTo(8.45f, 21.5f);
+        arrow.lineTo(5f, 14f);
+        arrow.lineTo(.65f, 18.1f);
+        arrow.close();
         // A fingertip at the origin is the hotspot. Draw the entire hand as
         // one contour to avoid seams between the fingers and palm.
         hand.moveTo(-2, 11);
@@ -144,7 +155,16 @@ final class PointerGlyph {
         int save = canvas.save();
         canvas.translate(Math.round(x), Math.round(y));
         float unit = side / 32f;
-        if (kind == VibeProtocolConstants.CURSOR_KIND_HAND) {
+        if (kind == VibeProtocolConstants.CURSOR_KIND_ARROW) {
+            canvas.scale(unit, unit);
+            paint.setStyle(Paint.Style.FILL);
+            paint.setColor(WHITE);
+            canvas.drawPath(arrow, paint);
+            paint.setStyle(Paint.Style.STROKE);
+            paint.setColor(INK);
+            paint.setStrokeWidth(Math.max(1.3f, 1f / unit));
+            canvas.drawPath(arrow, paint);
+        } else if (kind == VibeProtocolConstants.CURSOR_KIND_HAND) {
             canvas.scale(unit, unit);
             paint.setStyle(Paint.Style.FILL);
             paint.setColor(WHITE);

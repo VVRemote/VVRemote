@@ -173,8 +173,6 @@
     <string name="summary_checkbox_enable_pip">Ermöglicht die Anzeige (aber nicht die Steuerung) des Streams während des Multitasking</string>
     <string name="title_language_list">Sprache</string>
     <string name="summary_language_list">Sprache die VV Remote verwenden soll</string>
-    <string name="title_checkbox_small_icon_mode">Verwende kleine Cover</string>
-    <string name="summary_checkbox_small_icon_mode">Verwende kleine Cover in der Rasteransicht, um mehr gleichzeitig anzeigen zu können</string>
     <string name="category_host_settings">Host Einstellungen</string>
     <string name="title_checkbox_enable_sops">Spieleinstellungen optimieren</string>
     <string name="summary_checkbox_enable_sops">GFE erlauben, die Spieleinstellungen für ein optimales Streaming zu ändern</string>
@@ -293,10 +291,6 @@
 
     <string name="toggle_pan_zoom_mode">Schwenk-/Zoom-Modus umschalten</string>
 
-    <string name="title_show_overlay_zoom_toggle_button">Taste zum Umschalten des Zoom-Overlays anzeigen</string>
-    <string name="summary_show_overlay_zoom_toggle_button">Zeigt eine verschiebbare Taste oben auf dem Bildschirm an, um den Schwenk-/Zoom-Modus umzuschalten.</string>
-    <string name="title_checkbox_remember_zoom_pan">Zoom &amp; Pan merken</string>
-    <string name="summary_checkbox_remember_zoom_pan">Speichert Zoom- und Schwenkposition zwischen Sitzungen.</string>
 
 
 </resources>

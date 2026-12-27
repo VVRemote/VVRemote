@@ -6,6 +6,8 @@ import android.content.Context;
 import android.content.res.Configuration;
 import android.view.View;
 import android.view.WindowInsetsController;
+import androidx.core.view.ViewCompat;
+import androidx.core.view.WindowInsetsCompat;
 import androidx.appcompat.app.AppCompatDelegate;
 import com.limelight.preferences.PreferenceConfiguration;
 import com.limelight.preferences.StreamPrefContract;
@@ -21,7 +23,53 @@ import org.robolectric.annotation.Config;
 @Config(sdk=33)
 public class LiveAppearanceTest {
     public static class FocusedGame extends Game {
+        android.app.PictureInPictureParams picture;
+        @Override public void setPictureInPictureParams(android.app.PictureInPictureParams next) { picture = next; }
         @Override public boolean hasWindowFocus() { return true; }
+    }
+
+    @Test public void navigationBarReappearingUnderAnAlreadyVisibleStatusBarIsHiddenAgain() {
+        try (var owner = Robolectric.buildActivity(Activity.class).setup()) {
+            FocusedGame game = Robolectric.buildActivity(FocusedGame.class).get();
+            game.prefConfig = new PreferenceConfiguration();
+            game.prefConfig.fullScreen = true;
+            View root = owner.get().findViewById(android.R.id.content);
+            game.immersion.install(root);
+            var ui = org.robolectric.Shadows.shadowOf(android.os.Looper.getMainLooper());
+            var controller = game.getWindow().getInsetsController();
+            var bars = new WindowInsetsCompat.Builder().setVisible(WindowInsetsCompat.Type.ime(), false)
+                    .setVisible(WindowInsetsCompat.Type.statusBars(), true);
+            ViewCompat.dispatchApplyWindowInsets(root, bars.setVisible(WindowInsetsCompat.Type.navigationBars(), false).build());
+            ui.idleFor(2, java.util.concurrent.TimeUnit.SECONDS);
+            game.immersion.cancel();
+            controller.setSystemBarsBehavior(WindowInsetsController.BEHAVIOR_DEFAULT);
+            ViewCompat.dispatchApplyWindowInsets(root, bars.setVisible(WindowInsetsCompat.Type.navigationBars(), true).build());
+            ui.idleFor(1, java.util.concurrent.TimeUnit.SECONDS);
+            assertEquals(WindowInsetsController.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE,
+                    controller.getSystemBarsBehavior());
+            game.immersion.close();
+        }
+    }
+
+    @Test public void pipAutoEnterFollowsActiveStreamAndSuppression() {
+        FocusedGame game = Robolectric.buildActivity(FocusedGame.class).get();
+        game.prefConfig = new PreferenceConfiguration();
+        game.prefConfig.videoScaleMode = PreferenceConfiguration.ScaleMode.FIT;
+        game.streamContainer = new com.limelight.ui.StreamContainer(game, null);
+        game.streamContainer.layout(0, 0, 1920, 1080);
+        game.connected = true;
+        game.updatePipAutoEnter();
+        assertNull(game.picture);
+        game.prefConfig.enablePip = true;
+        game.updatePipAutoEnter();
+        assertTrue(game.picture.isAutoEnterEnabled());
+        game.onUsbPermissionPromptStarting();
+        assertFalse(game.picture.isAutoEnterEnabled());
+        game.onUsbPermissionPromptCompleted();
+        assertTrue(game.picture.isAutoEnterEnabled());
+        game.connected = false;
+        game.updatePipAutoEnter();
+        assertFalse(game.picture.isAutoEnterEnabled());
     }
 
     @Test public void restoringFocusReassertsImmersionWithoutNeedingABackGesture() {

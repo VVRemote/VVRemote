@@ -192,8 +192,6 @@ final class GameSessionBootstrapHelper {
             prefConfig.height = game.displayHeight;
             prefConfig.fps = currentMode.getRefreshRate();
             prefConfig.videoScaleMode = PreferenceConfiguration.ScaleMode.STRETCH;
-            prefConfig.enableFloatingButton = false;
-            prefConfig.showOverlayZoomToggleButton = false;
             prefConfig.enablePip = false;
             game.currentOrientation = Configuration.ORIENTATION_LANDSCAPE;
             game.setRequestedOrientation(ActivityInfo.SCREEN_ORIENTATION_USER_LANDSCAPE);
@@ -247,7 +245,7 @@ final class GameSessionBootstrapHelper {
         game.panZoomHandler = new PanZoomHandler(
                 game.getApplicationContext(), game,
                 game.streamContainer.getSurfaceView(), game.streamContainer, prefConfig);
-        if (prefConfig.rememberZoomPan) {
+        if (prefConfig.zoomScale != 1f || prefConfig.panOffsetX != 0f || prefConfig.panOffsetY != 0f) {
             game.streamContainer.post(() -> game.panZoomHandler.setInitialZoomAndPan(
                     prefConfig.zoomScale, prefConfig.panOffsetX, prefConfig.panOffsetY));
         }
@@ -492,7 +490,7 @@ final class GameSessionBootstrapHelper {
         if (game.floatingMenuButton != null) {
             game.floatingBallController = new FloatingBallController(
                     game.floatingMenuButton,
-                    !game.onExternelDisplay && prefConfig.enableFloatingButton,
+                    !game.onExternelDisplay,
                     () -> game.showGameMenu(game.getPrimaryGamepadDevice()),
                     game.overlaySidebarHelper::shouldRequireFloatingBallWakeStep,
                     game.overlaySidebarHelper::hasAlternativeMenuTrigger);

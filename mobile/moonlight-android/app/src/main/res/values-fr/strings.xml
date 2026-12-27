@@ -251,8 +251,6 @@
     <string name="summary_checkbox_enable_pip">Permet de visualiser le flux (sans le contrôler) tout en utilisant une autre application</string>
     <string name="title_language_list">Langue</string>
     <string name="summary_language_list">Langue à utiliser pour VV Remote</string>
-    <string name="title_checkbox_small_icon_mode">Utiliser des petites icônes</string>
-    <string name="summary_checkbox_small_icon_mode">Des icônes plus petites permettent d\'afficher plus d\'applications en même temps</string>
 
     <string name="category_host_settings">Paramètres de l\'hôte</string>
     <string name="title_checkbox_enable_sops">Optimiser les paramètres du jeu</string>
@@ -392,8 +390,6 @@
     <string name="summary_checkbox_enable_perf_overlay_lite">Affiche des informations de performance simplifiées : Vitesse du réseau / Latence / Temps de décodage / Taux de perte de paquets / FPS</string>
     <string name="title_checkbox_enable_perf_overlay_lite_dialog">Mode Lite cliquer pour afficher les options rapides</string>
     <string name="summary_checkbox_enable_perf_overlay_lite_dialog">Remplace la logique du bouton retour, affiche le menu rapide du jeu.</string>
-    <string name="title_quit_dialog">Menu retour</string>
-    <string name="summary_quit_dialog">Lorsqu\'il est activé, cliquer sur le bouton retour physique de l\'interface de streaming affichera les options associées !\nClavier logiciel, informations de performance, basculement du mode tactile, envoi de touches spéciales</string>
     <string name="dialog_custom_resolution">Définissez la résolution et quittez la page des paramètres pour prendre effet !</string>
     <string name="summary_custom_resolution">Ajoutez une résolution personnalisée, séparée par x, les résolutions étranges peuvent ne pas fonctionner.\nPar exemple : 1920x1080\nSi ce n\'est pas une résolution native, elle peut ne pas remplir la zone d\'encoche par défaut. Si l\'aspect ratio est le même, vous pouvez ajuster manuellement les paramètres pour étirer l\'écran afin de remplir tout l\'écran</string>
     <string name="title_custom_resolution">Résolution personnalisée</string>
@@ -403,8 +399,6 @@
     <string name="summary_import_special_button">Disponible dans le menu Retour et les touches spéciales.\nRemarque : l\'importation écrasera la configuration actuelle, veuillez sauvegarder en conséquence.</string>
     <string name="title_software_update">Mise à jour du logiciel</string>
     <string name="summary_software_update">Voir les mises à jour de VV Remote sur GitHub</string>
-    <string name="title_follow_update">Suivre les mises à jour</string>
-    <string name="summary_follow_update">Suivre les mises à jour d\'VV Remote avec Obtainium</string>
     <string name="title_special_key_layout">Disposition des touches spéciales</string>
     <string name="title_show_virtual_key">Afficher les touches virtuelles à l\'écran</string>
     <string name="summary_show_virtual_key">Affiche une couche de touches spéciales virtuelles sur l\'écran tactile.\nL\'opacité des touches est partagée avec la manette virtuelle ci-dessus.</string>
@@ -566,8 +560,4 @@
     <string name="searchpreference_no_results">Aucun résultat</string>
     <string name="title_enable_commit_text">Activer la saisie commit-text (gestes/voix)</string>
     <string name="summary_enable_commit_text">Transfère le texte multi-caractères des claviers virtuels (saisie gestuelle, suggestions, dictée vocale). Peut perturber les jeux qui attendent des frappes une par une.</string>
-    <string name="title_show_overlay_zoom_toggle_button">Afficher le bouton de bascule du zoom de superposition</string>
-    <string name="summary_show_overlay_zoom_toggle_button">Affiche un bouton déplaçable en haut de l\'écran pour activer/désactiver le mode panoramique/zoom.</string>
-    <string name="title_checkbox_remember_zoom_pan">Mémoriser le zoom et le panoramique</string>
-    <string name="summary_checkbox_remember_zoom_pan">Enregistre la position de zoom et de panoramique entre les sessions.</string>
 </resources>

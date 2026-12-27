@@ -32,8 +32,12 @@
     <string name="session_debug_failure">被控端未確認時間戳探針，網路偵錯已關閉</string>
     <string name="controller_defaults">遠端控制其他裝置預設設定</string>
     <string name="device_stream_settings">裝置串流設定</string>
-    <string name="device_copy_defaults">套用預設設定</string>
-    <string name="device_replace_confirm">用全域設定取代這台裝置的串流設定嗎？配對和共用按鍵配置會保留。</string>
+    <string name="device_all_follow">全部跟隨預設設定</string>
+    <string name="device_edit_overrides">管理自訂項目（%1$d）</string>
+    <string name="device_follow_choose">選擇要恢復跟隨的設定</string>
+    <string name="device_follow_defaults">跟隨預設設定</string>
+    <string name="device_follow_explanation">這台裝置會自動跟隨預設串流設定。只有在這裡變更的項目會單獨儲存。</string>
+    <string name="device_other_override">其他串流設定</string>
     <string name="device_stream_hint">僅儲存到這台被控裝置。切換解析度時畫面會短暫停頓。</string>
     <string name="session_show_performance">顯示效能</string>
     <string name="keyboard_special">特殊按鍵</string>
@@ -108,6 +112,8 @@
     <string name="gamepad_show_detail">從「鍵盤 → 特殊按鍵」切換配置。預設 1 為虛擬手把。</string>
     <string name="gamepad_other_layout">新增按鍵配置</string>
     <string name="settings_interface">介面與應用程式</string>
+    <string name="settings_app_updates">應用程式與更新</string>
+    <string name="settings_app_version">目前版本 %1$s（組建編號 %2$s）</string>
     <string name="settings_more_video">更多顯示與播放選項</string>
     <string name="settings_more_input">滑鼠、鍵盤與觸控</string>
     <string name="settings_more_buttons">特殊按鍵與手把配置</string>

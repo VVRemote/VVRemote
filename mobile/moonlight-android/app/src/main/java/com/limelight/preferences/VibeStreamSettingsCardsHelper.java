@@ -57,8 +57,7 @@ public final class VibeStreamSettingsCardsHelper {
             @NonNull Runnable onQuickPrefMutated
     ) {
         this.activity = activity;
-        SharedPreferences local = DeviceStreamSettings.storage(activity, DeviceStreamSettings.deviceId(activity));
-        this.prefs = local == null ? PreferenceManager.getDefaultSharedPreferences(activity) : local;
+        this.prefs = DeviceStreamSettings.effective(activity, DeviceStreamSettings.deviceId(activity));
         this.fragmentProvider = fragmentProvider;
         this.onQuickPrefMutated = onQuickPrefMutated;
         this.prefListener = (sharedPreferences, key) -> {
@@ -78,6 +77,7 @@ public final class VibeStreamSettingsCardsHelper {
         wireCollapsibleSection(R.id.vibeSecAudioHeader, R.id.vibeSecAudioBody, R.id.vibeSecAudioChevron);
         wireCollapsibleSection(R.id.vibeSecInputHeader, R.id.vibeSecInputBody, R.id.vibeSecInputChevron);
         wireCollapsibleSection(R.id.vibeSecNetHeader, R.id.vibeSecNetBody, R.id.vibeSecNetChevron);
+        wireCollapsibleSection(R.id.vibeSecUpdatesHeader, R.id.vibeSecUpdatesBody, R.id.vibeSecUpdatesChevron);
         new StreamSettingsSections(activity, fragmentProvider).attach();
 
         bindStringArraySpinner(
@@ -145,7 +145,7 @@ public final class VibeStreamSettingsCardsHelper {
     }
 
     private SharedPreferences activePrefs() {
-        return DeviceStreamSettings.effective(activity, DeviceStreamSettings.deviceId(activity));
+        return prefs;
     }
 
     private void wireLandscapeNavigationRail() {

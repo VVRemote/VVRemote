@@ -18,7 +18,7 @@ final class StreamImmersion {
     private long due;
     private boolean applying;
     private boolean imeWasVisible;
-    private boolean barsWereVisible;
+    private int visibleBars;
     private final Runnable hide = this::run;
     private final WindowInsetsControllerCompat.OnControllableInsetsChangedListener controls =
             (source, mask) -> {
@@ -41,15 +41,20 @@ final class StreamImmersion {
         // Observe a leaf so the keyboard and sidebar retain their own insets.
         ViewCompat.setOnApplyWindowInsetsListener(listenerView, (v, insets) -> {
             boolean ime = insets.isVisible(WindowInsetsCompat.Type.ime());
-            boolean bars = insets.isVisible(WindowInsetsCompat.Type.navigationBars())
-                    || insets.isVisible(WindowInsetsCompat.Type.statusBars());
+            int bars = (insets.isVisible(WindowInsetsCompat.Type.navigationBars()) ? 1 : 0)
+                    | (insets.isVisible(WindowInsetsCompat.Type.statusBars()) ? 2 : 0);
             if (ime) cancel();
             else if (!applying && fullscreen(game) && !game.isSidebarMenuOpen()) {
                 if (imeWasVisible) restore();
-                else if (bars && !barsWereVisible) request(350);
+                else if ((bars & ~visibleBars) != 0) {
+                    // A swipe can reveal navigation independently of the status bar.
+                    // Give the gesture a chance to finish and retry once after its animation.
+                    retries = Math.max(1, retries);
+                    request(350);
+                }
             }
             imeWasVisible = ime;
-            barsWereVisible = bars;
+            visibleBars = bars;
             return insets;
         });
         if (Build.VERSION.SDK_INT >= 30) controller.addOnControllableInsetsChangedListener(controls);
@@ -103,7 +108,8 @@ final class StreamImmersion {
         if (anchor != null) ViewCompat.setOnApplyWindowInsetsListener(anchor, null);
         controller = null;
         anchor = null;
-        imeWasVisible = barsWereVisible = false;
+        imeWasVisible = false;
+        visibleBars = 0;
     }
 
     private static boolean imeVisible(Game game) {

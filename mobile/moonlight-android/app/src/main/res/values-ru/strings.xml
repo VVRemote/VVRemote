@@ -115,8 +115,6 @@
     <string name="category_ui_settings">Настройки интерфейса</string>
     <string name="title_language_list">Язык</string>
     <string name="summary_language_list">Язык, который будет использоваться в VV Remote</string>
-    <string name="title_checkbox_small_icon_mode">Использовать маленькие иконки</string>
-    <string name="summary_checkbox_small_icon_mode">Использовать маленькие иконки в сетке для отображения большего числа элементов на экране</string>
     <string name="category_host_settings">Настройки хоста</string>
     <string name="title_checkbox_enable_sops">Оптимизировать игровые настройки</string>
     <string name="summary_checkbox_enable_sops">Разрешить GFE изменять настройки игр для оптимальной трансляции</string>
@@ -387,12 +385,6 @@
     <string name="summary_checkbox_enable_perf_logging">Сохраняет данные производительности по конфигурациям (только офлайн)</string>
     <string name="title_checkbox_enable_perf_overlay_lite_dialog">В упрощенном режиме нажмите, чтобы открыть быстрые опции.</string>
     <string name="summary_checkbox_enable_perf_overlay_lite_dialog">Заменяет логику кнопки Back, открывая быстрое меню игры.</string>
-    <string name="title_show_overlay_zoom_toggle_button">Показать кнопку переключения масш. панели</string>
-    <string name="summary_show_overlay_zoom_toggle_button">Показывает перетаскиваемую кнопку вверху экрана для переключения прокрутки/масш.</string>
-    <string name="title_quit_dialog">Быстрое меню</string>
-    <string name="summary_quit_dialog">При включении нажатие физической кнопки Back в интерфейсе стрима покажет связанные опции!\nЭкранная клавиатура, инфо о производительности, переключение режима ввода, отправка спец-клавиш</string>
-    <string name="title_floating_button">Плавающая кнопка</string>
-    <string name="summary_floating_button">Включить плавающую кнопку</string>
     <string name="dialog_custom_resolution">Установите разрешение и выйдите из настроек для применения!</string>
     <string name="summary_custom_resolution">Добавьте пользовательское разрешение, разделённое знаком X, нестандартные разрешения могут не работать.\nНапример: 1920×1080\nЕсли разрешение не является нативным, оно по умолчанию может не заполнять область выреза. Если соотношение сторон совпадает, вы можете вручную настроить растягивание экрана на полный экран</string>
     <string name="title_custom_resolution">Пользовательское разрешение</string>
@@ -404,8 +396,6 @@
     <string name="title_share_performance_logs_button">Поделиться логами производительности</string>
     <string name="title_software_update">Обновление ПО</string>
     <string name="summary_software_update">Обновления VV Remote на GitHub</string>
-    <string name="title_follow_update">Следить за обновлениями</string>
-    <string name="summary_follow_update">Следите за обновлениями VV Remote через Obtainium</string>
     <string name="title_special_key_layout">Раскладка спец-клавиш</string>
     <string name="title_show_virtual_key">Показать виртуальные клавиши на экране</string>
     <string name="summary_show_virtual_key">Отобразить слой виртуальных спец-клавиш на тачскрине.\nНепрозрачность клавиш общая с виртуальным геймпадом.</string>
@@ -593,8 +583,6 @@
     <string name="file_export_cancelled">Экспорт отменён.</string>
     <string name="app_removed_from_pc">Приложение удалено с ПК</string>
     <string name="title_export_sunshine_launcher_file">Экспорт файла запуска для Sunshine</string>
-    <string name="title_checkbox_remember_zoom_pan">Запоминать прокрутку/масш.</string>
-    <string name="summary_checkbox_remember_zoom_pan">Сохранять масштаб и позицию между сессиями</string>
     <string name="title_checkbox_enable_perf_overlay_bottom">Переместить панель вниз</string>
     <string name="summary_checkbox_enable_perf_overlay_bottom">Полезно когда дисплей вверху в центре и упрощенном режиме при ненативном разрешении.</string>
     <string name="rename">Переименовать</string>

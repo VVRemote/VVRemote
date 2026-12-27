@@ -401,7 +401,7 @@ final class GameSessionControlFacade {
                 inputManager.unregisterInputDeviceListener(game.keyboardTranslator);
             }
         }
-        if (game.prefConfig != null && game.prefConfig.rememberZoomPan && game.panZoomHandler != null) {
+        if (game.panZoomHandler != null && game.panZoomHandler.hasUserChanges()) {
             SharedPreferences local = DeviceStreamSettings.storage(game, DeviceStreamSettings.deviceId(game));
             if (local != null) local.edit()
                     .putFloat(StreamPrefContract.KEY_ZOOM_SCALE, game.panZoomHandler.getScaleFactor())

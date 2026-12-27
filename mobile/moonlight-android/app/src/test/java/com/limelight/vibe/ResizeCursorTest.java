@@ -22,6 +22,34 @@ import static org.junit.Assert.*;
 @Config(sdk = 33, shadows = ShadowMoonBridge.class)
 @GraphicsMode(GraphicsMode.Mode.NATIVE)
 public class ResizeCursorTest {
+    @Test public void stockArrowUsesTheDpiSizeAndZoomWithoutResamplingTheView() {
+        VibeLocalCursorOverlayView cursor = new VibeLocalCursorOverlayView(ApplicationProvider.getApplicationContext());
+        cursor.layout(0,0,256,256);
+        cursor.setUserEnabled(true);
+        cursor.updatePointerPosition(315.25f, 182.75f);
+        cursor.applyWireCursorShapeMessage(0, 1, true, 1, 64, 64, 2, 2, null);
+        int small = 0;
+        for (float zoom : new float[]{.5f, 1f, 1.5f, 2f}) {
+            cursor.setVideoScale(zoom);
+            Bitmap buffer = Bitmap.createBitmap(256, 256, Bitmap.Config.ARGB_8888);
+            cursor.draw(new Canvas(buffer));
+            int[] data = new int[256*256];
+            buffer.getPixels(data, 0, 256, 0, 0, 256, 256);
+            int count = 0, edge = 0;
+            for (int pixel : data) {
+                int alpha = Color.alpha(pixel);
+                if (alpha > 0) count++;
+                if (alpha > 0 && alpha < 255) edge++;
+            }
+            if (zoom == .5f) small = count;
+            else assertTrue("stock arrow ignored scale " + zoom, count > small * zoom * zoom * 2);
+            assertTrue(edge > 10);
+            assertEquals(1f, cursor.getScaleX(), 0);
+            assertEquals(315.25f, cursor.getX()+cursor.getHotspotX(), .51f);
+            assertEquals(182.75f, cursor.getY()+cursor.getHotspotY(), .51f);
+            buffer.recycle();
+        }
+    }
     @Test public void allDirectionsRenderOpaqueCoresWithoutBitmapScaling() {
         ResizeCursor cursor = new ResizeCursor();
         for (int side : new int[]{24,32,40,48,56,64,72,80,96,112,128,160,256}) {
@@ -68,6 +96,7 @@ public class ResizeCursorTest {
                     if (x == 0 || y == 0 || x == side - 1 || y == side - 1) assertEquals(0, alpha);
                 }
                 assertTrue("missing antialiasing at " + side + "px, kind " + kind, partial >= side / 2);
+                assertTrue("blurred diagonal at " + side + "px, kind " + kind, partial <= side * 2);
                 bitmap.recycle();
             }
         }

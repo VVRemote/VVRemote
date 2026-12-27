@@ -129,7 +129,7 @@ public class PreferenceConfiguration implements Cloneable {
     public float convergence_ratio;
     public float balance_shift;
     public volatile boolean enablePerfOverlay, enablePerfLogging, enablePerfOverlayLite, enablePerfOverlayLiteDialog, enablePerfOverlayBottom;
-    public boolean enableLatencyToast, enableBackMenu, enableFloatingButton, keepStreamInBackground, showOverlayZoomToggleButton;
+    public boolean enableLatencyToast, keepStreamInBackground;
 
     public boolean autoInvertVideoResolution;
     public int resolutionScaleFactor;
@@ -206,7 +206,6 @@ public class PreferenceConfiguration implements Cloneable {
         return mode == 1 ? "host" : (mode == 2 ? "both" : "controller");
     }
 
-    public boolean rememberZoomPan;
     public float zoomScale;
     public float panOffsetX;
     public float panOffsetY;
@@ -504,10 +503,6 @@ public class PreferenceConfiguration implements Cloneable {
             editor.remove(StreamPrefContract.LEGACY_KEY_JOYCON_FIX)
                   .putBoolean(StreamPrefContract.KEY_ENABLE_JOYCON_FIX, joycon);
         }
-        if (!basePrefs.contains(StreamPrefContract.KEY_SMALL_ICON_MODE)) {
-            if (editor == null) editor = basePrefs.edit();
-            editor.putBoolean(StreamPrefContract.KEY_SMALL_ICON_MODE, getDefaultSmallMode(context));
-        }
         if (!basePrefs.contains(StreamPrefContract.KEY_GAMEPAD_MOTION_SENSORS)
                 && Build.VERSION.SDK_INT == Build.VERSION_CODES.S) {
             if (editor == null) editor = basePrefs.edit();
@@ -614,7 +609,7 @@ public class PreferenceConfiguration implements Cloneable {
                 ? parseAudioOutputMode(prefs.getString(StreamPrefContract.KEY_AUDIO_OUTPUT_MODE, null), legacyHostAudio)
                 : (legacyHostAudio ? 2 : 0);
         config.playHostAudio = config.audioOutputMode != 0;
-        config.smallIconMode = prefs.getBoolean(StreamPrefContract.KEY_SMALL_ICON_MODE, getDefaultSmallMode(context));
+        config.smallIconMode = getDefaultSmallMode(context);
         config.multiController = prefs.getBoolean(StreamPrefContract.KEY_MULTI_CONTROLLER, true);
         config.usbDriver = prefs.getBoolean(StreamPrefContract.KEY_USB_DRIVER, true);
         config.fullScreen = prefs.getBoolean(StreamPrefContract.KEY_FULL_SCREEN, true);
@@ -644,10 +639,7 @@ public class PreferenceConfiguration implements Cloneable {
         config.vibrateFallbackToDeviceStrength = prefs.getInt(StreamPrefContract.KEY_VIBRATE_FALLBACK_STRENGTH, 100);
         config.flipFaceButtons = prefs.getBoolean(StreamPrefContract.KEY_FLIP_FACE_BUTTONS, false);
         config.enableLatencyToast = prefs.getBoolean(StreamPrefContract.KEY_POST_STREAM_TOAST, false);
-        config.enableBackMenu = prefs.getBoolean(StreamPrefContract.KEY_ENABLE_QUIT_DIALOG, true);
-        config.enableFloatingButton = prefs.getBoolean(StreamPrefContract.KEY_ENABLE_FLOATING_BUTTON, true);
         config.keepStreamInBackground = prefs.getBoolean(CHECKBOX_KEEP_STREAM_IN_BACKGROUND, true);
-        config.showOverlayZoomToggleButton = prefs.getBoolean(StreamPrefContract.KEY_SHOW_OVERLAY_ZOOM_BUTTON, false);
         config.autoOrientation = prefs.getBoolean(StreamPrefContract.KEY_AUTO_ORIENTATION, false);
         config.autoInvertVideoResolution = prefs.getBoolean(StreamPrefContract.KEY_AUTO_INVERT_VIDEO_RES, true);
         config.resolutionScaleFactor = prefs.getInt(StreamPrefContract.KEY_RESOLUTION_SCALE_FACTOR, 100);
@@ -720,7 +712,6 @@ public class PreferenceConfiguration implements Cloneable {
         config.customResolution = prefs.getString(CUSTOM_RESOLUTION_PREF_STRING, null);
         config.customRefreshRate = prefs.getString(CUSTOM_REFRESH_RATE_PREF_STRING, null);
 
-        config.rememberZoomPan = prefs.getBoolean(StreamPrefContract.KEY_REMEMBER_ZOOM_PAN, false);
         config.zoomScale = prefs.getFloat(StreamPrefContract.KEY_ZOOM_SCALE, 1.0f);
         config.panOffsetX = prefs.getFloat(StreamPrefContract.KEY_PAN_OFFSET_X, 0.0f);
         config.panOffsetY = prefs.getFloat(StreamPrefContract.KEY_PAN_OFFSET_Y, 0.0f);

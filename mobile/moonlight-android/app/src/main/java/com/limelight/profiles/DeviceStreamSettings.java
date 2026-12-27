@@ -22,16 +22,19 @@ import com.limelight.vibe.VibeStreamProfile;
 import java.math.BigDecimal;
 import java.nio.charset.StandardCharsets;
 import java.util.Map;
+import java.util.LinkedHashSet;
+import java.util.Objects;
+import java.util.Set;
 import java.util.UUID;
 
 import static com.limelight.preferences.StreamPrefContract.*;
 
-/** Each confirmed pairing owns a typed, independent copy of the stream defaults.
- * Only global UI options and the shared special-key library bypass this store. */
+/** Each pairing stores only its overrides and device-specific session state. */
 public final class DeviceStreamSettings {
     private DeviceStreamSettings() {}
     private static final String CAPABILITIES = "_experiment_capabilities";
     private static final String GENERATION = "_pair_generation";
+    private static final String INHERIT = "_per_option_defaults";
     private static final String EXTRA_SCOPE = "com.limelight.device.settings";
     private static final String EXTRA_NAME = "com.limelight.device.label";
 
@@ -63,6 +66,7 @@ public final class DeviceStreamSettings {
         SharedPreferences local = context.getSharedPreferences(name, Context.MODE_PRIVATE);
         if (!local.contains(GENERATION)) return null;
         migrateGamepadOption(local);
+        if (!local.contains(INHERIT)) migrateSnapshot(context, local);
         return local;
     }
 
@@ -84,7 +88,8 @@ public final class DeviceStreamSettings {
         String name = fileName(pc);
         if (name == null) return;
         SharedPreferences local = context.getSharedPreferences(name, Context.MODE_PRIVATE);
-        if (!local.contains(GENERATION)) copyDefaults(context, local, true);
+        if (!local.contains(GENERATION)) local.edit().clear()
+                .putString(GENERATION, UUID.randomUUID().toString()).putBoolean(INHERIT, true).apply();
     }
 
     public static String scaleKey(boolean virtual) {
@@ -109,24 +114,45 @@ public final class DeviceStreamSettings {
         }
     }
 
-    private static void copyDefaults(Context context, SharedPreferences local, boolean newPair) {
-        Context app = context.getApplicationContext();
-        PreferenceConfiguration.readCached(app);
-        Map<String, ?> values = PreferenceManager.getDefaultSharedPreferences(app).getAll();
-        String token = newPair ? UUID.randomUUID().toString() : local.getString(GENERATION, null);
-        if (token == null) return;
-        SharedPreferences.Editor edit = local.edit().clear().putString(GENERATION, token);
-        if (!newPair && local.contains(CAPABILITIES)) edit.putInt(CAPABILITIES, local.getInt(CAPABILITIES, -1));
+    static boolean localOnly(String key) {
+        // Experiments use their own explicit -1 sentinel and capability filtering.
+        return KEY_EXPERIMENT_REQUESTS.equals(key) || KEY_ZOOM_SCALE.equals(key)
+                || KEY_PAN_OFFSET_X.equals(key) || KEY_PAN_OFFSET_Y.equals(key);
+    }
+
+    private static synchronized void migrateSnapshot(Context context, SharedPreferences local) {
+        if (local.contains(INHERIT) || !local.contains(GENERATION)) return;
+        Map<String, ?> defaults = PreferenceManager.getDefaultSharedPreferences(context.getApplicationContext()).getAll();
+        SharedPreferences.Editor edit = local.edit().putBoolean(INHERIT, true);
+        // Old snapshots didn't record intent. Preserve differences rather than lose user settings.
+        for (Map.Entry<String, ?> item : local.getAll().entrySet()) {
+            String key = item.getKey();
+            if (!isLocalKey(key) || localOnly(key)) continue;
+            Object expected = defaults.containsKey(key) ? defaults.get(key) : registry().get(key).defaultValue;
+            if (Objects.equals(item.getValue(), expected)) edit.remove(key);
+        }
+        edit.apply();
+    }
+
+    public static Set<String> overrides(Context context, String pc) {
+        Set<String> result = new LinkedHashSet<>();
+        SharedPreferences local = storage(context, pc);
+        if (local == null) return result;
+        Map<String, ?> saved = local.getAll();
         for (String key : registry().keySet()) {
-            if (!isLocalKey(key) || KEY_EXPERIMENT_REQUESTS.equals(key) || KEY_ZOOM_SCALE.equals(key) || KEY_PAN_OFFSET_X.equals(key)
-                    || KEY_PAN_OFFSET_Y.equals(key)) continue;
-            Object value = coerceValue(key, values.get(key));
-            // Absent entries use the same platform-aware factory defaults on both screens.
-            if (value instanceof Boolean) edit.putBoolean(key, (Boolean) value);
-            else if (value instanceof Integer) edit.putInt(key, (Integer) value);
-            else if (value instanceof String) edit.putString(key, (String) value);
-            else if (value instanceof Float) edit.putFloat(key, (Float) value);
-            else if (value instanceof Long) edit.putLong(key, (Long) value);
+            if (!isLocalKey(key) || !saved.containsKey(key)) continue;
+            if (!localOnly(key) || (KEY_EXPERIMENT_REQUESTS.equals(key) && local.getInt(key, -1) >= 0))
+                result.add(key);
+        }
+        return result;
+    }
+
+    public static synchronized void follow(Context context, String pc, Iterable<String> keys) {
+        SharedPreferences local = storage(context, pc);
+        if (local == null) return;
+        SharedPreferences.Editor edit = local.edit();
+        for (String key : keys) {
+            if (isLocalKey(key) && (!localOnly(key) || KEY_EXPERIMENT_REQUESTS.equals(key))) edit.remove(key);
         }
         edit.apply();
     }
@@ -226,8 +252,7 @@ public final class DeviceStreamSettings {
     }
 
     public static synchronized void reset(Context context, String pc) {
-        SharedPreferences local = storage(context, pc);
-        if (local != null) copyDefaults(context, local, false);
+        follow(context, pc, overrides(context, pc));
     }
 
     public static void open(Activity activity, String pc, String label) {
@@ -250,14 +275,6 @@ public final class DeviceStreamSettings {
         activity.setTitle(R.string.device_stream_settings);
         ((TextView)activity.findViewById(R.id.streamSettingsHeading)).setText(R.string.device_stream_settings);
         scope.setText(label == null ? id : label);
-        TextView copy = activity.findViewById(R.id.copyStreamDefaults);
-        copy.setVisibility(android.view.View.VISIBLE);
-        copy.setOnClickListener(v -> com.limelight.utils.VibeDialogs.builder(activity)
-                .setTitle(R.string.device_copy_defaults).setMessage(R.string.device_replace_confirm)
-                .setNegativeButton(android.R.string.cancel, null)
-                .setPositiveButton(R.string.device_copy_defaults, (dialog, which) -> {
-                    reset(activity, id);
-                    activity.recreate();
-                }).show());
+        DeviceDefaultsDialog.bind(activity, id);
     }
 }

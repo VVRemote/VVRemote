@@ -596,9 +596,7 @@ final class GameTouchPointerController {
                 long currentEventTime = event.getEventTime();
                 if (pointerCount >= 5 && fiveFingerDownTime > 0
                         && currentEventTime - fiveFingerDownTime < FIVE_FINGER_TAP_THRESHOLD) {
-                    if (game.prefConfig.enableBackMenu || !game.isFloatingBallVisible()) {
-                        game.showGameMenu(game.getPrimaryGamepadDevice());
-                    }
+                    game.showGameMenu(game.getPrimaryGamepadDevice());
                     fiveFingerDownTime = 0;
                     break;
                 } else if (pointerCount == 4 && fourFingerDownTime > 0

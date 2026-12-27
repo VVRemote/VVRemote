@@ -162,7 +162,7 @@
     <string name="title_checkbox_disable_warnings"> 禁用错误提示 </string>
     <string name="summary_checkbox_disable_warnings"> 串流中禁用连接错误提示 </string>
     <string name="title_checkbox_enable_pip">启用画中画观察模式</string>
-    <string name="summary_checkbox_enable_pip">允许多任务时观看串流画面（但不操作）</string>
+    <string name="summary_checkbox_enable_pip">串流时收起侧栏，返回手机或平板主屏幕即可在小窗中观看。恢复全屏后可继续操作。需要系统允许画中画，外接显示器模式下不可用。</string>
     <string name="category_audio_settings"> 音频设置 </string>
     <string name="title_audio_config_list"> 环绕声设置 </string>
     <string name="summary_audio_config_list"> 为家庭影院系统启用5.1或7.1环绕声 </string>
@@ -204,8 +204,6 @@
     <string name="category_ui_settings"> 界面设置 </string>
     <string name="title_language_list"> 语言 </string>
     <string name="summary_language_list"> 选择 VV远程 显示的语言 </string>
-    <string name="title_checkbox_small_icon_mode"> 使用小图标 </string>
-    <string name="summary_checkbox_small_icon_mode"> 使用小图标以在屏幕上显示更多项目 </string>
     <string name="category_host_settings"> 主机设置 </string>
     <string name="title_checkbox_enable_sops"> 优化游戏设置 </string>
     <string name="summary_checkbox_enable_sops"> 允许GFE为最佳串流效果自动更改游戏设置 </string>
@@ -403,10 +401,6 @@
     <string name="summary_checkbox_enable_perf_logging">存储性能记录（仅本地）</string>
     <string name="title_checkbox_enable_perf_overlay_lite_dialog">Lite精简模式点击弹出快捷选项</string>
     <string name="summary_checkbox_enable_perf_overlay_lite_dialog">代替返回键逻辑，弹出游戏快捷菜单。</string>
-    <string name="title_quit_dialog">返回菜单</string>
-    <string name="summary_quit_dialog">启用返回菜单</string>
-    <string name="title_floating_button">悬浮按钮</string>
-    <string name="summary_floating_button">启用悬浮按钮</string>
     <string name="dialog_custom_resolution">设置完分辨率后，退出设置页面 重新打开生效！</string>
     <string name="summary_custom_resolution">添加一个自定义分辨率,x号分割,比较奇怪的分辨率可能无法生效。
             \n例如：1920x1080
@@ -453,8 +447,6 @@
     <string name="title_share_performance_logs_button">分享性能统计信息</string>
     <string name="title_software_update">软件更新</string>
     <string name="summary_software_update">前往 GitHub 查看 VV远程 新版本</string>
-    <string name="title_follow_update">订阅更新</string>
-    <string name="summary_follow_update">使用 Obtainium 订阅 VV远程 的更新</string>
     <string name="title_special_key_layout">特殊按键布局</string>
     <string name="title_show_virtual_key">屏幕显示虚拟按键</string>
     <string name="summary_show_virtual_key">在触摸屏上显示一层虚拟特殊按键。\n按键透明度与上方选项中虚拟手柄共用。</string>
@@ -625,10 +617,6 @@
     <string name="message_export_sunshine_launcher_file">为 Sunsihne 导出启动文件不稳定且随时可能失效。你需要在每次修改 APP 名称或图片以后重新导出。\n使用 Apollo 可获得更稳定的体验。</string>
     <string name="title_enable_commit_text">启用 Commit-Text 输入（滑动/语音）</string>
     <string name="summary_enable_commit_text">转发来自屏幕键盘的多字符文本（输入法词组、滑动输入、词语预测、语音输入）。可能会影响依赖逐键输入的游戏。</string>
-    <string name="title_show_overlay_zoom_toggle_button">显示缩放悬浮按钮</string>
-    <string name="summary_show_overlay_zoom_toggle_button">在屏幕上显示一个悬浮按钮以切换拖拽/缩放模式</string>
-    <string name="title_checkbox_remember_zoom_pan">记住缩放及位置</string>
-    <string name="summary_checkbox_remember_zoom_pan">在不同会话间记住缩放及位置</string>
     <string name="title_checkbox_enable_perf_overlay_bottom">移动性能信息至底部</string>
     <string name="summary_checkbox_enable_perf_overlay_bottom">当串流分辨率非本地原生且启用了画面顶部居中显示时有用。</string>
     <string name="rename">重命名</string>

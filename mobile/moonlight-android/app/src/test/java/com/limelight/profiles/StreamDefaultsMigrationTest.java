@@ -49,9 +49,11 @@ public class StreamDefaultsMigrationTest {
         Files.write(archive.toPath(), new Gson().toJson(data).getBytes(StandardCharsets.UTF_8));
     }
 
-    @Test public void onlyPreviouslyActiveValuesBecomeDefaultsAndNeverOverridePairedDevices() throws Exception {
+    @Test public void onlyPreviouslyActiveValuesBecomeDefaultsAndNeverOverrideDeviceEdits() throws Exception {
         defaults.edit().putInt(KEY_BITRATE_KBPS, 24000).putBoolean(KEY_SMART_CLIPBOARD_SYNC, false).apply();
         DeviceStreamSettings.onPaired(app, "old");
+        DeviceStreamSettings.storage(app, "old").edit().putInt(KEY_BITRATE_KBPS, 24000)
+                .putBoolean(KEY_SMART_CLIPBOARD_SYNC, false).apply();
         UUID chosen = UUID.randomUUID();
         Map<String,Object> values = new HashMap<>();
         values.put(KEY_BITRATE_KBPS, 80000.0);
@@ -82,7 +84,9 @@ public class StreamDefaultsMigrationTest {
         assertTrue(manager.migrateLegacyDefaults(app));
         assertEquals(52000, PreferenceConfiguration.readPreferences(app).bitrate);
         assertFalse(PreferenceConfiguration.readPreferences(app).smartClipboardSync);
-        assertEquals(80000, DeviceStreamSettings.read(app,"new").bitrate);
+        assertEquals(52000, DeviceStreamSettings.read(app,"new").bitrate);
+        assertEquals(24000, DeviceStreamSettings.read(app,"old").bitrate);
+        assertFalse(DeviceStreamSettings.read(app,"new").smartClipboardSync);
         assertArrayEquals(original, Files.readAllBytes(archive.toPath()));
     }
 
@@ -109,14 +113,18 @@ public class StreamDefaultsMigrationTest {
         assertEquals(61000, defaults.getInt(KEY_BITRATE_KBPS, 0));
     }
 
-    @Test public void sharedKeysStayLiveAndLocalKeysDoNotInheritLaterEdits() {
+    @Test public void uneditedKeysFollowDefaultsUntilAnExplicitOverride() {
         DeviceStreamSettings.onPaired(app, "pc");
         SharedPreferences scoped = DeviceStreamSettings.effective(app,"pc");
         manager.writeScopedString(app, KEY_KEYBOARD_SCHEME, "keys");
         manager.writeScopedBoolean(app, KEY_SMART_CLIPBOARD_SYNC, false);
         assertEquals("keys", scoped.getAll().get(KEY_KEYBOARD_SCHEME));
         assertEquals("keys", scoped.getString(KEY_KEYBOARD_SCHEME, ""));
-        assertTrue(scoped.getBoolean(KEY_SMART_CLIPBOARD_SYNC, true));
+        assertFalse(scoped.getBoolean(KEY_SMART_CLIPBOARD_SYNC, true));
+        scoped.edit().putBoolean(KEY_SMART_CLIPBOARD_SYNC, true).apply();
+        assertTrue(scoped.getBoolean(KEY_SMART_CLIPBOARD_SYNC, false));
         assertFalse(defaults.getBoolean(KEY_SMART_CLIPBOARD_SYNC, true));
+        DeviceStreamSettings.follow(app, "pc", Collections.singleton(KEY_SMART_CLIPBOARD_SYNC));
+        assertFalse(scoped.getBoolean(KEY_SMART_CLIPBOARD_SYNC, true));
     }
 }

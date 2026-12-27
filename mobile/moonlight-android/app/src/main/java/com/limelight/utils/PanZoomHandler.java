@@ -20,6 +20,7 @@ public class PanZoomHandler {
     private final GestureDetector gestureDetector;
     private View parent;
     private float scaleFactor = 1.0f;
+    private boolean userChanges;
     private float childX, childY = 0;
     private float parentWidth, parentHeight = 0;
     private float childWidth, childHeight = 0;
@@ -110,6 +111,7 @@ public class PanZoomHandler {
     private class ScaleListener extends ScaleGestureDetector.SimpleOnScaleGestureListener {
         @Override
         public boolean onScale(ScaleGestureDetector detector) {
+            userChanges = true;
             float newScaleFactor = scaleFactor * detector.getScaleFactor();
             newScaleFactor = Math.max(1, Math.min(newScaleFactor, MAX_SCALE)); // Apply minimum scale
 
@@ -144,6 +146,7 @@ public class PanZoomHandler {
     private class GestureListener extends GestureDetector.SimpleOnGestureListener {
         @Override
         public boolean onScroll(MotionEvent e1, MotionEvent e2, float distanceX, float distanceY) {
+            userChanges = true;
             childX = streamView.getX() - distanceX;
             childY = streamView.getY() - distanceY;
 
@@ -156,16 +159,29 @@ public class PanZoomHandler {
     }
 
     public void setInitialZoomAndPan(float scale, float offsetX, float offsetY) {
+        if (userChanges || !(scale >= 1f && scale <= MAX_SCALE)
+                || !(Math.abs(offsetX) <= Float.MAX_VALUE && Math.abs(offsetY) <= Float.MAX_VALUE)) return;
         this.scaleFactor = scale;
-        // apply to view
         streamView.setScaleX(scaleFactor);
         streamView.setScaleY(scaleFactor);
         this.childX = offsetX;
         this.childY = offsetY;
-        streamView.setX(childX);
-        streamView.setY(childY);
+        if (parent.getWidth() > 0 && parent.getHeight() > 0
+                && streamView.getWidth() > 0 && streamView.getHeight() > 0) {
+            constrainToBounds();
+        } else {
+            streamView.addOnLayoutChangeListener(new View.OnLayoutChangeListener() {
+                @Override public void onLayoutChange(View view, int l, int t, int r, int b,
+                        int oldL, int oldT, int oldR, int oldB) {
+                    if (r <= l || b <= t) return;
+                    view.removeOnLayoutChangeListener(this);
+                    if (!userChanges) constrainToBounds();
+                }
+            });
+        }
     }
 
+    public boolean hasUserChanges() { return userChanges; }
     public float getScaleFactor() { return scaleFactor; }
     public float getChildX() { return childX; }
     public float getChildY() { return childY; }

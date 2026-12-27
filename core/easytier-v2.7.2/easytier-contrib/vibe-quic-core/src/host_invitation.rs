@@ -22,7 +22,11 @@ impl HostInvitation {
     }
 
     pub fn active(&self) -> bool {
-        self.token.is_some() && self.meta.armed_at.elapsed() < HIGH_ENTROPY_TOKEN_TTL
+        self.active_at(std::time::Instant::now())
+    }
+
+    fn active_at(&self, now: std::time::Instant) -> bool {
+        self.token.is_some() && now.duration_since(self.meta.armed_at) < HIGH_ENTROPY_TOKEN_TTL
     }
 
     pub fn selected(&self) -> Option<(String, u64)> {
@@ -42,7 +46,11 @@ impl HostInvitation {
     }
 
     pub fn status(&self) -> u64 {
-        let phase = if self.phase == Phase::Waiting && !self.active() {
+        self.status_at(std::time::Instant::now())
+    }
+
+    fn status_at(&self, now: std::time::Instant) -> u64 {
+        let phase = if self.phase == Phase::Waiting && !self.active_at(now) {
             Phase::Expired
         } else {
             self.phase
@@ -112,8 +120,10 @@ mod tests {
         invitation.finish(old, Phase::Paired);
         assert!(invitation.active());
         assert_eq!(invitation.status() & 255, Phase::Waiting as u64);
-        invitation.meta.armed_at -= HIGH_ENTROPY_TOKEN_TTL;
-        assert!(!invitation.active());
-        assert_eq!(invitation.status() & 255, Phase::Expired as u64);
+        // A Windows runner can have less uptime than the invitation's TTL.
+        let deadline = invitation.meta.armed_at + HIGH_ENTROPY_TOKEN_TTL;
+        assert!(invitation.active_at(deadline - std::time::Duration::from_nanos(1_000)));
+        assert!(!invitation.active_at(deadline));
+        assert_eq!(invitation.status_at(deadline) & 255, Phase::Expired as u64);
     }
 }

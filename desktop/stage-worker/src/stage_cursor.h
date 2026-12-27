@@ -126,7 +126,7 @@ namespace vibe::stage {
         list->PopClipRect();
         return;
       }
-      if (m_[5] > 0 && m_[1] >= 2 && m_[1] <= 9)
+      if (m_[5] > 0 && m_[1] >= 1 && m_[1] <= 9)
         scale = std::max(20.f/px, m_[5]*zoom) / 32.f;
       const auto p = [&](float dx,float dy){ return ImVec2(x+dx*scale,y+dy*scale); };
       {

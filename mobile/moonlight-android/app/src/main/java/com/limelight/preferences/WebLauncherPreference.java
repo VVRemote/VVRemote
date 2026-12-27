@@ -41,11 +41,6 @@ public class WebLauncherPreference extends Preference {
 
     @Override
     public void onClick() {
-        if (StreamPrefContract.KEY_SOFTWARE_RELEASE.equals(getKey())
-                && getContext() instanceof android.app.Activity) {
-            com.limelight.update.AppUpdatePromptHelper.checkManually((android.app.Activity) getContext());
-            return;
-        }
         HelpLauncher.launchUrl(getContext(), url);
     }
 }

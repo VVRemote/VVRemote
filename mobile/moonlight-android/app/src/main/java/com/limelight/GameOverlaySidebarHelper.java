@@ -21,8 +21,6 @@ import androidx.appcompat.app.AlertDialog;
 import com.limelight.binding.input.GameInputDevice;
 import com.limelight.utils.VibeConnectionStatus;
 import com.limelight.binding.video.VideoPerfHudFormatter;
-import com.limelight.preferences.StreamPrefContract;
-import com.limelight.profiles.ProfilesManager;
 import com.limelight.utils.ExternalDisplayControlActivity;
 import com.limelight.utils.UiHelper;
 
@@ -51,12 +49,10 @@ final class GameOverlaySidebarHelper {
     private float zoomButtonDX, zoomButtonDY;
     private boolean isZoomButtonMoving = false;
     private float zoomButtonStartX, zoomButtonStartY;
-    private boolean overlayToggleZoomButtonShown = false;
 
     private boolean sidebarInputSuspended = false;
     private boolean sidebarPipSuppressed = false;
     boolean wasInputGrabbedBeforeSidebar = true;
-    private boolean wasZoomButtonVisibleBeforeSidebar = false;
     @Nullable private AlertDialog backDisconnectDialog;
     @Nullable private View recoveryBannerView;
     private boolean recoveryBannerActive = false;
@@ -146,8 +142,7 @@ final class GameOverlaySidebarHelper {
         if (overlayToggleButton == null) {
             return;
         }
-        if (game.prefConfig.showOverlayZoomToggleButton) {
-            overlayToggleButton.setVisibility(View.VISIBLE);
+        if (!game.isOnExternalDisplay()) {
             updateZoomButtonAppearance();
             overlayToggleButton.setOnTouchListener((view, event) -> {
                 switch (event.getAction()) {
@@ -173,7 +168,6 @@ final class GameOverlaySidebarHelper {
                     case MotionEvent.ACTION_UP:
                         if (!isZoomButtonMoving) {
                             game.toggleZoomMode();
-                            updateZoomButtonAppearance();
                         }
                         isZoomButtonMoving = false;
                         return true;
@@ -189,10 +183,13 @@ final class GameOverlaySidebarHelper {
     void updateZoomButtonAppearance() {
         ImageButton btn = game.overlayToggleButton;
         if (btn != null) {
-            btn.setBackgroundResource(game.isPanZoomMode
-                    ? R.drawable.floating_menu_button_active
-                    : R.drawable.floating_menu_button);
-            btn.setAlpha(1.0f);
+            boolean visible = game.isPanZoomMode && !game.isOnExternalDisplay()
+                    && !game.isHidingOverlays && !sidebarInputSuspended;
+            btn.setVisibility(visible ? View.VISIBLE : View.GONE);
+            if (visible) {
+                btn.setBackgroundResource(R.drawable.floating_menu_button_active);
+                clampOverlayToggleButtonToBounds();
+            }
         }
     }
 
@@ -234,30 +231,9 @@ final class GameOverlaySidebarHelper {
     }
 
     boolean toggleFloatingButtonVisibility() {
-        boolean next;
-        if (game.floatingBallController != null) {
-            next = game.floatingBallController.toggleUserEnabled();
-            if (game.prefConfig != null) {
-                game.prefConfig.enableFloatingButton = next;
-            }
-            if (!game.isOnExternalDisplay()) {
-                ProfilesManager.getInstance().writeScopedBoolean(
-                        game, StreamPrefContract.KEY_ENABLE_FLOATING_BUTTON, next);
-            }
-        } else if (game.floatingMenuButton != null) {
-            next = game.floatingMenuButton.getVisibility() == View.GONE;
-            if (game.prefConfig != null) {
-                game.prefConfig.enableFloatingButton = next;
-            }
-            if (!game.isOnExternalDisplay()) {
-                ProfilesManager.getInstance().writeScopedBoolean(
-                        game, StreamPrefContract.KEY_ENABLE_FLOATING_BUTTON, next);
-            }
-            game.floatingMenuButton.setVisibility(next ? View.VISIBLE : View.GONE);
-        } else {
-            next = false;
-        }
-        return next;
+        // Hiding the ball from the drawer lasts for the current stream only.
+        return !game.isOnExternalDisplay() && game.floatingBallController != null
+                && game.floatingBallController.toggleUserEnabled();
     }
 
     void applyPictureInPictureUiState(boolean enteringPip) {
@@ -272,11 +248,6 @@ final class GameOverlaySidebarHelper {
             }
             if (game.floatingBallController != null) {
                 game.floatingBallController.setSuppressedByPip(true);
-            }
-            overlayToggleZoomButtonShown = game.overlayToggleButton != null
-                    && game.overlayToggleButton.getVisibility() == View.VISIBLE;
-            if (overlayToggleZoomButtonShown) {
-                game.overlayToggleButton.setVisibility(View.GONE);
             }
             if (game.keyBoardLayoutController != null && game.keyBoardLayoutController.isKeyboardVisible()) {
                 game.keyBoardLayoutController.hide(true);
@@ -294,10 +265,6 @@ final class GameOverlaySidebarHelper {
             if (game.floatingBallController != null) {
                 game.floatingBallController.setSuppressedByPip(false);
             }
-            if (overlayToggleZoomButtonShown && game.overlayToggleButton != null) {
-                game.overlayToggleButton.setVisibility(View.VISIBLE);
-                clampOverlayToggleButtonToBounds();
-            }
             if (game.keyBoardLayoutController != null && game.keyBoardLayoutController.shown) {
                 game.keyBoardLayoutController.showPreferred();
             }
@@ -313,6 +280,7 @@ final class GameOverlaySidebarHelper {
             }
             UiHelper.notifyStreamExitingPiP(game);
         }
+        updateZoomButtonAppearance();
     }
 
     void onSidebarVisibilityChanged(boolean open) {
@@ -333,11 +301,6 @@ final class GameOverlaySidebarHelper {
             if (!sidebarInputSuspended) {
                 sidebarInputSuspended = true;
                 wasInputGrabbedBeforeSidebar = game.grabbedInput;
-                wasZoomButtonVisibleBeforeSidebar = game.overlayToggleButton != null
-                        && game.overlayToggleButton.getVisibility() == View.VISIBLE;
-                if (wasZoomButtonVisibleBeforeSidebar) {
-                    game.overlayToggleButton.setVisibility(View.GONE);
-                }
                 if (game.grabbedInput) {
                     game.setInputGrabState(false);
                 }
@@ -354,11 +317,6 @@ final class GameOverlaySidebarHelper {
             }
             if (sidebarInputSuspended) {
                 sidebarInputSuspended = false;
-                if (wasZoomButtonVisibleBeforeSidebar
-                        && game.overlayToggleButton != null
-                        && !inPip && !game.isHidingOverlays) {
-                    game.overlayToggleButton.setVisibility(View.VISIBLE);
-                }
                 if (wasInputGrabbedBeforeSidebar && !inPip) {
                     game.setInputGrabState(true);
                     if (!game.cursorVisible) {
@@ -370,6 +328,7 @@ final class GameOverlaySidebarHelper {
                 game.hideSystemUi(100);
             }
         }
+        updateZoomButtonAppearance();
     }
 
     boolean isImeCurrentlyVisible() {

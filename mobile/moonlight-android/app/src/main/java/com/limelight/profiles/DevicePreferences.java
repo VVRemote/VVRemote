@@ -6,7 +6,7 @@ import java.util.HashMap;
 import java.util.Map;
 import java.util.Set;
 
-/** A missing per-device option uses its factory default. Only shared keys read the app store. */
+/** Device edits shadow defaults individually. Zoom and pan never cross devices. */
 final class DevicePreferences implements SharedPreferences {
     private final SharedPreferences local;
     private final SharedPreferences shared;
@@ -17,13 +17,14 @@ final class DevicePreferences implements SharedPreferences {
     }
 
     private SharedPreferences source(String key) {
-        return DeviceStreamSettings.isLocalKey(key) ? local : shared;
+        if (!DeviceStreamSettings.isLocalKey(key)) return shared;
+        return local.contains(key) || DeviceStreamSettings.localOnly(key) ? local : shared;
     }
 
     @Override public Map<String, ?> getAll() {
         Map<String, Object> result = new HashMap<>();
         for (Map.Entry<String, ?> e : shared.getAll().entrySet()) {
-            if (!DeviceStreamSettings.isLocalKey(e.getKey())) result.put(e.getKey(), e.getValue());
+            if (!DeviceStreamSettings.localOnly(e.getKey())) result.put(e.getKey(), e.getValue());
         }
         for (Map.Entry<String, ?> e : local.getAll().entrySet()) {
             if (DeviceStreamSettings.isLocalKey(e.getKey())) result.put(e.getKey(), e.getValue());

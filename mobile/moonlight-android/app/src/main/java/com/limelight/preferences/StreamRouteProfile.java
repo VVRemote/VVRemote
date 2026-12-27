@@ -313,11 +313,12 @@ public final class StreamRouteProfile {
         String resKey = resolutionKeyForTier(tier);
         String fpsKey = fpsKeyForTier(tier);
         String brKey = bitrateKeyForTier(tier);
+        SharedPreferences current = DeviceStreamSettings.effective(context, pcUuid);
         SharedPreferences.Editor edit = local.edit();
 
         if (followLanRes) {
-            edit.putString(resKey, FOLLOW_LAN);
-        } else if (isFollowLan(local.getString(resKey, FOLLOW_LAN))
+            if (!isFollowLan(current.getString(resKey, FOLLOW_LAN))) edit.putString(resKey, FOLLOW_LAN);
+        } else if (isFollowLan(current.getString(resKey, FOLLOW_LAN))
                 || before.followResolution != next.followResolution
                 || (!next.followResolution && !next.sameSize(before))) {
             int w = autoInvert ? Math.max(next.width, next.height) : next.width;
@@ -326,8 +327,8 @@ public final class StreamRouteProfile {
         }
 
         if (followLanFps) {
-            edit.putString(fpsKey, FOLLOW_LAN);
-        } else if (isFollowLan(local.getString(fpsKey, FOLLOW_LAN))
+            if (!isFollowLan(current.getString(fpsKey, FOLLOW_LAN))) edit.putString(fpsKey, FOLLOW_LAN);
+        } else if (isFollowLan(current.getString(fpsKey, FOLLOW_LAN))
                 || before.followFrameRate != next.followFrameRate
                 || (!next.followFrameRate && next.fpsX100 != before.fpsX100)) {
             edit.putString(fpsKey, next.followFrameRate ? FOLLOW_HOST
@@ -335,8 +336,8 @@ public final class StreamRouteProfile {
         }
 
         if (followLanBitrate) {
-            edit.putInt(brKey, 0);
-        } else if (local.getInt(brKey, 0) <= 0 || before.bitrateKbps != next.bitrateKbps) {
+            if (current.getInt(brKey, 0) > 0) edit.putInt(brKey, 0);
+        } else if (current.getInt(brKey, 0) <= 0 || before.bitrateKbps != next.bitrateKbps) {
             edit.putInt(brKey, next.bitrateKbps);
         }
         edit.apply();

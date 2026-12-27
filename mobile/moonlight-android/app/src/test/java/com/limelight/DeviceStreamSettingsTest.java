@@ -46,7 +46,7 @@ public class DeviceStreamSettingsTest {
                 new Intent(app, Game.class).putExtra(Game.EXTRA_PC_UUID, "alpha")).get();
     }
 
-    @Test public void pairsSnapshotOnceAndForgetEvenOffline() {
+    @Test public void pairsFollowDefaultsAndForgetEvenOffline() {
         ComputerDatabaseManager db = new ComputerDatabaseManager(app);
         ComputerDetails pc = new ComputerDetails();
         pc.name = "work";
@@ -61,9 +61,9 @@ public class DeviceStreamSettingsTest {
         pc.name = "other";
         assertTrue(db.updateComputer(pc));
         PreferenceConfiguration first = PreferenceConfiguration.readPreferences(game);
-        assertEquals(24000, first.bitrate);
-        assertEquals(90f, first.fps, 0);
-        assertTrue(first.smartClipboardSync);
+        assertEquals(9000, first.bitrate);
+        assertEquals(60f, first.fps, 0);
+        assertFalse(first.smartClipboardSync);
         DeviceStreamSettings.onPaired(app, "beta");
         assertFalse(DeviceStreamSettings.read(app, "beta").smartClipboardSync);
         assertFalse(PreferenceConfiguration.readPreferences(app).smartClipboardSync);
@@ -79,6 +79,62 @@ public class DeviceStreamSettingsTest {
         assertTrue(db.updateComputer(pc));
         assertEquals(9000, DeviceStreamSettings.read(app, "alpha").bitrate);
         db.close();
+    }
+
+    @Test public void onlyEditedOptionsOverrideAndMayFollowAgainWithoutResettingViewport() {
+        DeviceStreamSettings.onPaired(app, "alpha");
+        DeviceStreamSettings.onPaired(app, "beta");
+        SharedPreferences local = DeviceStreamSettings.storage(app, "alpha");
+        assertNotNull(local);
+        assertTrue(DeviceStreamSettings.overrides(app, "alpha").isEmpty());
+        ProfilesManager.getInstance().writeScopedInt(game, KEY_BITRATE_KBPS, 36000);
+        ProfilesManager.getInstance().writeScopedBoolean(game, KEY_DIRECT_TOUCH, false);
+        local.edit().putFloat(KEY_ZOOM_SCALE, 2f).putFloat(KEY_PAN_OFFSET_X, -120f)
+                .putInt(DeviceStreamSettings.scaleKey(true), 150).apply();
+        defaults.edit().putString(KEY_FPS, "120").putInt(KEY_BITRATE_KBPS, 48000)
+                .putFloat(KEY_ZOOM_SCALE, 3f).apply();
+        assertEquals(120f, DeviceStreamSettings.read(app, "alpha").fps, 0);
+        assertEquals(36000, DeviceStreamSettings.read(app, "alpha").bitrate);
+        assertEquals(48000, DeviceStreamSettings.read(app, "beta").bitrate);
+        assertEquals(1f, DeviceStreamSettings.read(app, "beta").zoomScale, 0);
+        DeviceStreamSettings.follow(app, "alpha", Arrays.asList(KEY_BITRATE_KBPS, KEY_ZOOM_SCALE));
+        assertFalse(DeviceStreamSettings.read(app, "alpha").enableMultiTouchScreen);
+        assertEquals(48000, DeviceStreamSettings.read(app, "alpha").bitrate);
+        defaults.edit().putInt(KEY_BITRATE_KBPS, 54000).apply();
+        assertEquals(54000, DeviceStreamSettings.read(app, "alpha").bitrate);
+        DeviceStreamSettings.reset(app, "alpha");
+        assertTrue(DeviceStreamSettings.read(app, "alpha").enableMultiTouchScreen);
+        assertTrue(DeviceStreamSettings.overrides(app, "alpha").isEmpty());
+        assertEquals(2f, DeviceStreamSettings.read(app, "alpha").zoomScale, 0);
+        assertEquals(-120f, DeviceStreamSettings.read(app, "alpha").panOffsetX, 0);
+        assertEquals(150, local.getInt(DeviceStreamSettings.scaleKey(true), 0));
+    }
+
+    @Test public void oldCopiesDropOnlyUnchangedFieldsAndKeepExplicitExperimentChoices() {
+        SharedPreferences local = app.getSharedPreferences(DeviceStreamSettings.fileName("alpha"), 0);
+        local.edit().putString("_pair_generation", "fixture").putString(KEY_FPS, "90")
+                .putInt(KEY_BITRATE_KBPS, 33000).putInt(KEY_EXPERIMENT_REQUESTS, 0).apply();
+        assertEquals(33000, DeviceStreamSettings.read(app, "alpha").bitrate);
+        defaults.edit().putString(KEY_FPS,"60").putInt(KEY_EXPERIMENT_REQUESTS, 32).apply();
+        assertEquals(60f, DeviceStreamSettings.read(app, "alpha").fps, 0);
+        assertEquals(0, DeviceStreamSettings.read(app, "alpha").experimentRequests);
+        assertFalse(local.contains(KEY_FPS));
+        assertEquals("fixture", local.getString("_pair_generation", null));
+    }
+
+    @Test public void liveBitrateEditKeepsInheritedRouteResolutionAndFps() {
+        defaults.edit().putString(KEY_P2P_RESOLUTION, "1920x1080").putString(KEY_P2P_FPS, "60").apply();
+        DeviceStreamSettings.onPaired(app, "alpha");
+        StreamRouteProfile.saveLiveEdit(game, "alpha", StreamRouteProfile.TIER_P2P,
+                new VibeStreamProfile(1920,1080,6000,24000,false,false),
+                new VibeStreamProfile(1920,1080,6000,18000,false,false),
+                false,false,false,false);
+        assertEquals(java.util.Collections.singleton(KEY_P2P_BITRATE_KBPS), DeviceStreamSettings.overrides(app,"alpha"));
+        defaults.edit().putString(KEY_P2P_RESOLUTION,"2560x1440").putString(KEY_P2P_FPS,"90").apply();
+        StreamRouteProfile selected = DeviceStreamSettings.read(game, "alpha").routeProfile;
+        assertEquals("2560x1440", selected.rawResolutionChoice(StreamRouteProfile.TIER_P2P));
+        assertEquals("90", selected.rawFpsChoice(StreamRouteProfile.TIER_P2P));
+        assertEquals(18000, selected.rawBitrateKbps(StreamRouteProfile.TIER_P2P));
     }
 
     @Test public void sidebarOnlyChangesVisibilityAndPreservesTheSelectedHud() {

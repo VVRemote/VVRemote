@@ -129,8 +129,6 @@ public final class StreamPrefContract {
     public static final String KEY_HIDE_CLIPBOARD_CONTENT = "checkbox_hide_clipboard_content";
 
     public static final String KEY_KEEP_STREAM_IN_BACKGROUND = "checkbox_keep_stream_in_background";
-    public static final String KEY_ENABLE_QUIT_DIALOG = "checkbox_enable_quit_dialog";
-    public static final String KEY_ENABLE_FLOATING_BUTTON = "checkbox_enable_floating_button";
     public static final String KEY_FULL_SCREEN = "checkbox_full_screen";
     public static final String KEY_KEYBOARD_OPACITY = "seekbar_keyboard_axi_opacity";
     public static final String KEY_KEYBOARD_AUTOFIT_DISABLED = "onscreen_keyboard_autofit";
@@ -139,10 +137,7 @@ public final class StreamPrefContract {
     public static final String KEY_KEYBOARD_ALIGN_MODE = "list_onscreen_keyboard_align_mode";
     public static final String KEY_STICKY_MODIFIER_KEY = "checkbox_enable_sticky_modifier_key_virtual_keyboard";
     public static final String KEY_DISABLE_WARNINGS = "checkbox_disable_warnings";
-    public static final String KEY_SHOW_OVERLAY_ZOOM_BUTTON = "checkbox_show_overlay_zoom_toggle_button";
-    public static final String KEY_REMEMBER_ZOOM_PAN = "checkbox_remember_zoom_pan";
     public static final String KEY_POST_STREAM_TOAST = "checkbox_enable_post_stream_toast";
-    public static final String KEY_SMALL_ICON_MODE = "checkbox_small_icon_mode";
     public static final String KEY_ENABLE_PIP = "checkbox_enable_pip";
 
     public static final String KEY_SHOW_OSC = "checkbox_show_onscreen_controls";
@@ -195,8 +190,6 @@ public final class StreamPrefContract {
     public static final String KEY_IMPORT_SPECIAL_BUTTON_FILE = "import_special_button_file";
     public static final String KEY_HELP_CUSTOM_KEYS = "option_help_custom_keys";
     public static final String KEY_DEBUG_INFO = "pref_debug_info";
-    public static final String KEY_SOFTWARE_RELEASE = "option_software_release";
-    public static final String KEY_FOLLOW_UPDATE = "option_follow_update";
     public static final String KEY_AUTO_CHECK_UPDATES = "checkbox_auto_check_updates";
     public static final String KEY_UPDATE_PREVIEWS = "include_preview_updates";
     public static final String KEY_IGNORED_UPDATE_VERSION = "ignored_update_build";
@@ -318,8 +311,6 @@ public final class StreamPrefContract {
 
         // UI
         reg(m, KEY_KEEP_STREAM_IN_BACKGROUND, ValType.BOOLEAN, PrefScope.PROFILEABLE, true);
-        reg(m, KEY_ENABLE_QUIT_DIALOG, ValType.BOOLEAN, PrefScope.PROFILEABLE, true);
-        reg(m, KEY_ENABLE_FLOATING_BUTTON, ValType.BOOLEAN, PrefScope.PROFILEABLE, true);
         reg(m, KEY_FULL_SCREEN, ValType.BOOLEAN, PrefScope.PROFILEABLE, true);
         reg(m, KEY_KEYBOARD_OPACITY, ValType.INT, PrefScope.PROFILEABLE, 90);
         reg(m, KEY_KEYBOARD_AUTOFIT_DISABLED, ValType.BOOLEAN, PrefScope.PROFILEABLE, false);
@@ -328,10 +319,7 @@ public final class StreamPrefContract {
         reg(m, KEY_KEYBOARD_ALIGN_MODE, ValType.STRING, PrefScope.PROFILEABLE, "center");
         reg(m, KEY_STICKY_MODIFIER_KEY, ValType.BOOLEAN, PrefScope.PROFILEABLE, true);
         reg(m, KEY_DISABLE_WARNINGS, ValType.BOOLEAN, PrefScope.PROFILEABLE, false);
-        reg(m, KEY_SHOW_OVERLAY_ZOOM_BUTTON, ValType.BOOLEAN, PrefScope.PROFILEABLE, false);
-        reg(m, KEY_REMEMBER_ZOOM_PAN, ValType.BOOLEAN, PrefScope.PROFILEABLE, false);
         reg(m, KEY_POST_STREAM_TOAST, ValType.BOOLEAN, PrefScope.PROFILEABLE, false);
-        reg(m, KEY_SMALL_ICON_MODE, ValType.BOOLEAN, PrefScope.GLOBAL_SETTING, false);
         reg(m, KEY_ENABLE_PIP, ValType.BOOLEAN, PrefScope.PROFILEABLE, false);
 
         // On-screen controls
@@ -388,8 +376,6 @@ public final class StreamPrefContract {
         reg(m, KEY_IMPORT_SPECIAL_BUTTON_FILE, ValType.ACTION_ONLY, PrefScope.GLOBAL_SETTING, null);
         reg(m, KEY_HELP_CUSTOM_KEYS, ValType.ACTION_ONLY, PrefScope.GLOBAL_SETTING, null);
         reg(m, KEY_DEBUG_INFO, ValType.ACTION_ONLY, PrefScope.GLOBAL_SETTING, null);
-        reg(m, KEY_SOFTWARE_RELEASE, ValType.ACTION_ONLY, PrefScope.GLOBAL_SETTING, null);
-        reg(m, KEY_FOLLOW_UPDATE, ValType.ACTION_ONLY, PrefScope.GLOBAL_SETTING, null);
         reg(m, KEY_AUTO_CHECK_UPDATES, ValType.BOOLEAN, PrefScope.GLOBAL_SETTING, true);
         reg(m, KEY_UPDATE_PREVIEWS, ValType.BOOLEAN, PrefScope.GLOBAL_SETTING, false);
 

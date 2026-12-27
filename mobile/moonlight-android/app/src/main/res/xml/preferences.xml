@@ -495,19 +495,6 @@
             android:title="@string/title_keep_stream_in_background"
             app:iconSpaceReserved="false" />
         <CheckBoxPreference
-            android:defaultValue="true"
-            android:key="checkbox_enable_quit_dialog"
-            android:summary="@string/summary_quit_dialog"
-            android:title="@string/title_quit_dialog"
-            app:iconSpaceReserved="false" />
-        <CheckBoxPreference
-            android:dependency="checkbox_enable_quit_dialog"
-            android:defaultValue="true"
-            android:key="checkbox_enable_floating_button"
-            android:summary="@string/summary_floating_button"
-            android:title="@string/title_floating_button"
-            app:iconSpaceReserved="false" />
-        <CheckBoxPreference
             android:key="checkbox_full_screen"
             android:title="@string/title_checkbox_full_screen"
             android:summary="@string/summary_checkbox_full_screen"
@@ -573,26 +560,9 @@
             app:iconSpaceReserved="false" />
         <CheckBoxPreference
             android:defaultValue="false"
-            android:key="checkbox_show_overlay_zoom_toggle_button"
-            android:summary="@string/summary_show_overlay_zoom_toggle_button"
-            android:title="@string/title_show_overlay_zoom_toggle_button"
-            app:iconSpaceReserved="false" />
-        <CheckBoxPreference
-            android:defaultValue="false"
-            android:key="checkbox_remember_zoom_pan"
-            android:summary="@string/summary_checkbox_remember_zoom_pan"
-            android:title="@string/title_checkbox_remember_zoom_pan"
-            app:iconSpaceReserved="false" />
-        <CheckBoxPreference
-            android:defaultValue="false"
             android:key="checkbox_enable_post_stream_toast"
             android:summary="@string/summary_enable_post_stream_toast"
             android:title="@string/title_enable_post_stream_toast"
-            app:iconSpaceReserved="false" />
-        <com.limelight.preferences.SmallIconCheckboxPreference
-            android:key="checkbox_small_icon_mode"
-            android:summary="@string/summary_checkbox_small_icon_mode"
-            android:title="@string/title_checkbox_small_icon_mode"
             app:iconSpaceReserved="false" />
         <CheckBoxPreference
             android:defaultValue="false"
@@ -896,18 +866,6 @@
             android:key="pref_debug_info"
             android:summary="@string/summary_debug_info"
             android:title="@string/title_debug_info"
-            app:iconSpaceReserved="false" />
-        <com.limelight.preferences.WebLauncherPreference
-            url="https://github.com/VVRemote/VVRemote/releases"
-            android:key="option_software_release"
-            android:summary="@string/summary_software_update"
-            android:title="@string/title_software_update"
-            app:iconSpaceReserved="false" />
-        <com.limelight.preferences.WebLauncherPreference
-            url="@string/obtainium_app_url"
-            android:key="option_follow_update"
-            android:summary="@string/summary_follow_update"
-            android:title="@string/title_follow_update"
             app:iconSpaceReserved="false" />
     </PreferenceCategory>
 </PreferenceScreen>

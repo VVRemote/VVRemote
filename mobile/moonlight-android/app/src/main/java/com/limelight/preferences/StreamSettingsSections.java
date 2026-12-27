@@ -14,7 +14,9 @@ import androidx.preference.Preference;
 import androidx.preference.PreferenceGroup;
 import com.limelight.R;
 import com.limelight.utils.ServerHelper;
+import java.util.ArrayList;
 import java.util.LinkedHashMap;
+import java.util.List;
 import java.util.Map;
 import static com.limelight.preferences.StreamPrefContract.*;
 
@@ -47,6 +49,7 @@ final class StreamSettingsSections {
 
     static final class Index {
         private final Map<PreferenceGroup,Map<Preference,Integer>> rows = new LinkedHashMap<>();
+        private final List<Preference> appRows = new ArrayList<>();
 
         Index(StreamSettingsFragment fragment) {
             Activity owner = fragment.requireActivity();
@@ -73,9 +76,22 @@ final class StreamSettingsSections {
                     if (KEY_ENABLE_TOUCH_SENSITIVITY.equals(key)) option.setTitle(R.string.settings_touch_action);
                     if (KEY_VIBRATE_KEYBOARD.equals(key)) option.setTitle(R.string.settings_keyboard_haptic);
                     if (KEY_VIBRATE_OSC.equals(key)) option.setTitle(R.string.settings_gamepad_haptic);
-                    entries.put(option, section(group.getKey(), key));
+                    int destination = section(group.getKey(), key);
+                    if (destination == APP) {
+                        if (KEY_LANGUAGE.equals(key)) appRows.add(0, option);
+                        else appRows.add(option);
+                    } else {
+                        entries.put(option, destination);
+                    }
                 }
                 rows.put(group, entries);
+            }
+            // Keep the original controls and dependencies, without the category headings.
+            int order = 0;
+            for (Preference option : appRows) {
+                option.getParent().removePreference(option);
+                option.setOrder(order++);
+                screen.addPreference(option);
             }
         }
         private static int section(String group, String key) {
@@ -92,15 +108,17 @@ final class StreamSettingsSections {
         }
 
         boolean contains(int section) {
+            if (section == APP) return !appRows.isEmpty();
             for (Map<Preference,Integer> group : rows.values()) if (group.containsValue(section)) return true;
             return false;
         }
         void show(int section) {
+            for (Preference option : appRows) option.setVisible(section == APP);
             for (Map.Entry<PreferenceGroup,Map<Preference,Integer>> page : rows.entrySet()) {
                 PreferenceGroup group = page.getKey();
                 for (Map.Entry<Preference,Integer> row : page.getValue().entrySet())
                     row.getKey().setVisible(row.getValue() == section);
-                if ("category_ui_settings".equals(group)) group.setTitle(section == BUTTONS
+                if ("category_ui_settings".equals(group.getKey())) group.setTitle(section == BUTTONS
                         ? R.string.keyboard_full : R.string.category_ui_settings);
                 group.setVisible(page.getValue().containsValue(section));
             }

@@ -38,7 +38,7 @@ public final class ProfilesManager {
         @SerializedName("activeProfileId") UUID activeProfileId;
     }
 
-    /** Import only effective options, in one edit with the marker. Existing devices stay independent. */
+    /** Import only effective defaults in one edit. Explicit device overrides stay independent. */
     public synchronized boolean migrateLegacyDefaults(@Nullable Context context) {
         if (context == null) return false;
         SharedPreferences defaults = PreferenceManager.getDefaultSharedPreferences(context);

@@ -29,9 +29,10 @@ final class ResizeCursor {
         }
 
         private static float edge(float d) {
-            if (d >= 1.5f) return 1f;
-            if (d <= -1.5f) return 0;
-            float t = 1f - Math.abs(d) / 1.5f;
+            // Across a unit square, x +/- y spans exactly [-1, 1] about its center.
+            if (d >= 1f) return 1f;
+            if (d <= -1f) return 0;
+            float t = 1f - Math.abs(d);
             return d < 0 ? .5f * t * t : 1f - .5f * t * t;
         }
 

@@ -66,7 +66,7 @@ int main() {
     for (auto &image : images) {
       int partial = 0;
       for (size_t p=3; p<image.size(); p+=4) partial += image[p] > 0 && image[p] < 255;
-      CHECK(partial >= side/2);
+      CHECK(partial >= side/2 && partial <= side*2);
     }
     std::vector<uint8_t> move;
     cursor::draw_resize_rgba(cursor::move_all,side,move);
@@ -101,6 +101,8 @@ int main() {
         host_daemon::load_system_cursor_at(L"aero_arrow.cur", 128, arrow128) &&
         host_daemon::SystemCursor{}.matches(live_arrow, L"aero_arrow.cur")) {
       CHECK(host_daemon::custom_cursor(arrow, a, actual, 192, host_daemon::CursorTarget::Overlay));
+      CHECK(a[1] == 1 && a[3] == 0 && a[4] == 0 && a[5] == 64 && a[6] == 64 && actual.empty());
+      CHECK(host_daemon::custom_cursor(arrow, a, actual, 192, host_daemon::CursorTarget::Bitmap));
       CHECK(a[1] == 11 && a[5] == 64 && a[6] == 64);
       std::vector<uint8_t> expected64;
       CHECK(cursor::resize(arrow128.rgba, 128, 128, 64, 64, expected64));

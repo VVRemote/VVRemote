@@ -190,11 +190,11 @@ namespace vibe::host_daemon {
     };
 
     inline StockCursor *stock_cursor(HCURSOR handle, const CursorRaster &live) {
-      // Retain genuine 128 px multi-resolution Windows `.cur`/`.ani` artwork for arrow, hand,
-      // and busy cursors, and rasterize pixel-snapped bars for 1-bit USER32 I-beam / crosshair.
+      // Only verified stock images can use the controller's native-size glyphs.
+      // Bitmap capture and custom/accessibility themes retain their original artwork.
       thread_local StockCursor stock[] = {
-        {32512,0,L"aero_arrow.cur"}, {32513,0,nullptr}, {32649,0,L"aero_link.cur"},
-        {32515,0,nullptr}, {32514,0,L"aero_busy.ani"}, {32646,0,L"aero_move.cur"},
+        {32512,1,L"aero_arrow.cur"}, {32513,0,nullptr}, {32649,3,L"aero_link.cur"},
+        {32515,4,nullptr}, {32514,9,L"aero_busy.ani"}, {32646,0,L"aero_move.cur"},
         {32648,0,L"aero_unavail.cur"}, {32650,0,L"aero_working.ani"}, {32651,0,L"aero_helpsel.cur"},
         {32516,0,L"aero_up.cur"}, {32671,0,L"aero_pin.cur"}, {32672,0,L"aero_person.cur"}
       };
@@ -203,8 +203,9 @@ namespace vibe::host_daemon {
         if (s.file ? s.pixels.matches(live,s.file) : live.system_resource) return &s;
         return nullptr;
       }
-      // Some applications copy the system hand into a private handle.
-      if (stock[2].pixels.matches(live,stock[2].file)) return &stock[2];
+      // Some applications copy stock images into private handles.
+      for (auto &s : stock)
+        if (s.vector_kind && s.file && s.pixels.matches(live,s.file)) return &s;
       return nullptr;
     }
 
@@ -224,8 +225,8 @@ namespace vibe::host_daemon {
       if (kind && target == CursorTarget::Overlay) {
         rgba.clear();
         out[1] = kind;
-        out[3] = kind == 3 ? w/4 : w/2;
-        out[4] = kind == 3 ? 0 : w/2;
+        out[3] = kind == 1 ? 0 : kind == 3 ? w/4 : w/2;
+        out[4] = kind == 1 || kind == 3 ? 0 : w/2;
         out[5] = out[6] = w;
         out[7] = (w << 8) | kind;
         out[8] = 0;

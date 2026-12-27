@@ -49,4 +49,5 @@
     <item name="vibeSwitchPreviewUpdate" type="id" />
     <item name="vibeSwitchAutoUpdate" type="id" />
     <item name="vibeCheckUpdateNow" type="id" />
+    <item name="vibeSoftwareRelease" type="id" />
 </resources>
