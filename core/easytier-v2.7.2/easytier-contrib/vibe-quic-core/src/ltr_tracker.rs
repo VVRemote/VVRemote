@@ -169,6 +169,25 @@ impl LtrSlotTracker {
             return prev_slot;
         }
         let slot = self.choose_next_writable_slot();
+        self.record_server_ltr_emitted_in_slot(slot, frame_id)
+    }
+
+    /// Records an LTR anchor emitted in the exact slot pinned by the host encoder.
+    pub fn record_server_ltr_emitted_in_slot(&mut self, slot: u8, frame_id: u32) -> u8 {
+        if self.active_slots == 0 {
+            return 0;
+        }
+        let slot = if slot < self.active_slots {
+            slot
+        } else {
+            slot % self.active_slots
+        };
+        if let Some((prev_fid, prev_slot)) = self.last_allocated_frame
+            && prev_fid == frame_id
+            && prev_slot == slot
+        {
+            return prev_slot;
+        }
         if self.confirmed_slot_frame[slot as usize].is_some_and(|fid| fid != frame_id) {
             self.confirmed_slot_frame[slot as usize] = None;
         }

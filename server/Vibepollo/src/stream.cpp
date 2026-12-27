@@ -2511,6 +2511,12 @@ namespace stream {
         vsp_stage_timings.sampled = true;
         vsp_stage_ptr = &vsp_stage_timings;
       }
+      const vibe::coordinator::EncodedVideoLtrMetadata vsp_ltr_meta {
+        packet->ltr_marked,
+        packet->ltr_slot,
+        packet->is_ltr_repair,
+        packet->repair_ltr_slot,
+      };
       (void) vibe::coordinator::VspHostCoordinator::instance().on_encoded_video_access_unit(
         0U,
         vsp_frame_id,
@@ -2518,7 +2524,8 @@ namespace stream {
         packet->after_ref_frame_invalidation,
         reinterpret_cast<const uint8_t *>(payload.data()),
         payload.size(),
-        vsp_stage_ptr
+        vsp_stage_ptr,
+        &vsp_ltr_meta
       );
 
       video_short_frame_header_t frame_header = {};

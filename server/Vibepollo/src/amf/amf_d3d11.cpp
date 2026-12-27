@@ -1648,7 +1648,12 @@ namespace amf {
         } else {
           auto rfi_flag = frame_rfi_flags.find(encoded_frame.frame_index);
           if (rfi_flag != frame_rfi_flags.end()) {
-            encoded_frame.after_ref_frame_invalidation = rfi_flag->second;
+            const auto &meta = rfi_flag->second;
+            encoded_frame.after_ref_frame_invalidation = meta.after_rfi;
+            encoded_frame.ltr_marked = meta.ltr_marked;
+            encoded_frame.ltr_slot = meta.ltr_slot;
+            encoded_frame.is_ltr_repair = !encoded_frame.idr && meta.is_ltr_repair;
+            encoded_frame.repair_ltr_slot = meta.repair_ltr_slot;
             frame_rfi_flags.erase(rfi_flag);
           }
           while (frame_rfi_flags.size() > 256) {
@@ -2518,8 +2523,18 @@ namespace amf {
       current_ltr_slot,
       rfi_pending,
       [&](uint64_t recovered_frame_index) {
-        frame_rfi_flags.emplace(recovered_frame_index, true);
+        auto &meta = frame_rfi_flags[recovered_frame_index];
+        meta.after_rfi = true;
+        if (ltr_reference_slot >= 0) {
+          meta.is_ltr_repair = true;
+          meta.repair_ltr_slot = static_cast<uint8_t>(ltr_reference_slot);
+        }
       });
+    if (result.input_accepted && ltr_slot_to_commit >= 0 && ltr_slot_to_commit < effective_ltr_slots) {
+      auto &meta = frame_rfi_flags[frame_index];
+      meta.ltr_marked = true;
+      meta.ltr_slot = static_cast<uint8_t>(ltr_slot_to_commit);
+    }
     accepted_input_publication_lock.unlock();
 
     // FFmpeg's depth-one path calls QueryOutput synchronously until it gets the
@@ -2760,6 +2775,57 @@ namespace amf {
     BOOST_LOG(info) << "AMF: RFI pending, using LTR index " << best_ltr
                     << " (frame " << best_frame << ") for invalidated frames " << first_frame << "-" << effective_last_frame;
     return true;
+  }
+
+  bool
+  amf_d3d11::request_ltr_repair(uint8_t ltr_slot, uint64_t repair_ltr_frame_id, uint64_t current_frame_nr) {
+    std::lock_guard lock(state_mutex);
+    if (!encoder || !rfi_enabled || effective_ltr_slots <= 0) return false;
+
+    int matched_slot = -1;
+    if (ltr_slot < effective_ltr_slots &&
+        ltr_slots_valid[ltr_slot] &&
+        ltr_slot_frame_index[ltr_slot] == repair_ltr_frame_id) {
+      matched_slot = static_cast<int>(ltr_slot);
+    } else {
+      for (int i = 0; i < effective_ltr_slots; ++i) {
+        if (ltr_slots_valid[i] && ltr_slot_frame_index[i] == repair_ltr_frame_id) {
+          matched_slot = i;
+          break;
+        }
+      }
+    }
+
+    if (matched_slot < 0) {
+      BOOST_LOG(warning) << "AMF: LTR repair failed, no pinned slot holds acknowledged frame " << repair_ltr_frame_id;
+      return false;
+    }
+
+    const auto effective_last_frame = std::max(current_frame_nr, last_submitted_frame_index);
+    for (int i = 0; i < effective_ltr_slots; ++i) {
+      if (i != matched_slot && ltr_slots_valid[i] &&
+          ltr_slot_frame_index[i] > repair_ltr_frame_id &&
+          ltr_slot_frame_index[i] <= effective_last_frame) {
+        ltr_slots_valid[i] = false;
+      }
+    }
+
+    last_rfi_ltr_index = static_cast<uint64_t>(matched_slot);
+    rfi_pending = true;
+    BOOST_LOG(info) << "AMF: LTR repair pending using exact pinned slot " << matched_slot
+                    << " (frame " << repair_ltr_frame_id << ")";
+    return true;
+  }
+
+  video::encoder_ltr_capability_t
+  amf_d3d11::ltr_capability() const {
+    std::lock_guard lock(state_mutex);
+    video::encoder_ltr_capability_t cap {};
+    cap.supports_explicit_ltr = rfi_enabled && effective_ltr_slots > 0;
+    cap.max_ltr_slots = cap.supports_explicit_ltr ? static_cast<uint8_t>(effective_ltr_slots) : 0U;
+    cap.supports_rfi_fallback = cap.supports_explicit_ltr;
+    cap.dpb_depth = static_cast<uint32_t>(std::max(effective_ltr_slots, 0));
+    return cap;
   }
 
   bool

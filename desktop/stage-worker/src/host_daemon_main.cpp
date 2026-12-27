@@ -196,6 +196,7 @@ namespace {
       }
       if (streaming_session != session || last_server != srv) {
         // Cached textures, references and delayed packets belong to one launch.
+        coord.register_encoder_ltr_capability({false, 0U, false, 0U});
         stream.emplace();
         backend.interaction.clear();
         const auto plan = vibe_server_performance_plan(srv, session);

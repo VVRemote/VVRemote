@@ -97,6 +97,19 @@ namespace amf {
     invalidate_ref_frames(uint64_t first_frame, uint64_t last_frame) = 0;
 
     /**
+     * @brief Perform LTR-directed repair targeting the exact acknowledged slot/frame.
+     * @return `true` when an exact pinned LTR anchor matched; `false` to fall back to IDR.
+     */
+    virtual bool
+    request_ltr_repair(uint8_t ltr_slot, uint64_t repair_ltr_frame_id, uint64_t current_frame_nr) = 0;
+
+    /**
+     * @brief Reports AMF's authoritative LTR capability for VspHostCoordinator registration.
+     */
+    virtual video::encoder_ltr_capability_t
+    ltr_capability() const = 0;
+
+    /**
      * @brief Set the bitrate for the encoder dynamically.
      * @param bitrate_kbps Bitrate in kilobits per second.
      */

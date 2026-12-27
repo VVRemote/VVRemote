@@ -19,6 +19,10 @@ namespace amf {
     uint64_t frame_index = 0;
     bool idr = false;
     bool after_ref_frame_invalidation = false;
+    bool ltr_marked = false;
+    uint8_t ltr_slot = 0;
+    bool is_ltr_repair = false;
+    uint8_t repair_ltr_slot = 0;
     bool fatal = false;  // Set when encoder is in unrecoverable state (device lost, repeated failures)
   };
 

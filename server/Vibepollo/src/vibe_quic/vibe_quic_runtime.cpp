@@ -423,6 +423,12 @@ namespace vibe::quic {
     return ok;
   }
 
+  bool VspServerRuntime::set_encoder_ltr_slots(uint8_t max_ltr_slots) noexcept {
+    std::shared_lock<std::shared_mutex> slock(ffi_rw_mutex_);
+    const uint64_t srv = server_handle_.load(std::memory_order_acquire);
+    return srv != 0 && vibe_server_set_encoder_ltr_slots(srv, max_ltr_slots) == 0;
+  }
+
   int VspServerRuntime::send_video_frame_packetized(
     uint8_t track_id, uint32_t frame_id, uint8_t frame_flags, uint8_t fec_pct,
     const uint8_t *frame_ptr, std::size_t frame_len
@@ -445,6 +451,29 @@ namespace vibe::quic {
     const bool sampled = stage_timings != nullptr && stage_timings->sampled;
     return vibe_server_send_video_frame_packetized_ex(
       srv, track_id, frame_id, frame_flags,
+      explicit_ref_slot.has_value() ? 1U : 0U, explicit_ref_slot.value_or(0U),
+      fec_pct, min_parity_shards,
+      sampled ? stage_timings->capture_dur_us : 0U,
+      sampled ? stage_timings->encode_queue_us : 0U,
+      sampled ? stage_timings->encode_dur_us : 0U,
+      sampled ? stage_timings->pacer_hold_us : 0U,
+      frame_ptr, frame_len
+    );
+  }
+
+  int VspServerRuntime::send_video_frame_packetized_ltr(
+    uint8_t track_id, uint32_t frame_id, uint8_t frame_flags,
+    std::optional<uint8_t> explicit_mark_slot, std::optional<uint8_t> explicit_ref_slot,
+    uint8_t fec_pct, uint8_t min_parity_shards, const uint8_t *frame_ptr, std::size_t frame_len,
+    const vibe::telemetry::HostFrameStageTimings *stage_timings
+  ) noexcept {
+    std::shared_lock<std::shared_mutex> slock(ffi_rw_mutex_);
+    const uint64_t srv = server_handle_.load(std::memory_order_acquire);
+    if (srv == 0) return -1;
+    const bool sampled = stage_timings != nullptr && stage_timings->sampled;
+    return vibe_server_send_video_frame_packetized_ltr(
+      srv, track_id, frame_id, frame_flags,
+      explicit_mark_slot.has_value() ? 1U : 0U, explicit_mark_slot.value_or(0U),
       explicit_ref_slot.has_value() ? 1U : 0U, explicit_ref_slot.value_or(0U),
       fec_pct, min_parity_shards,
       sampled ? stage_timings->capture_dur_us : 0U,
@@ -638,10 +667,15 @@ namespace vibe::quic {
   void VspServerRuntime::publish_presence_change(uint32_t) noexcept {}
   bool VspServerRuntime::is_wire_observability_enabled() const noexcept { return false; }
   bool VspServerRuntime::set_observability(bool, uint32_t) noexcept { return false; }
+  bool VspServerRuntime::set_encoder_ltr_slots(uint8_t) noexcept { return false; }
   int VspServerRuntime::send_video_frame_packetized(uint8_t, uint32_t, uint8_t, uint8_t, const uint8_t *, std::size_t) noexcept { return -1; }
   int VspServerRuntime::send_video_frame_packetized_ex(
     uint8_t, uint32_t, uint8_t, std::optional<uint8_t>, uint8_t, uint8_t, const uint8_t *, std::size_t,
     const vibe::telemetry::HostFrameStageTimings *
+  ) noexcept { return -1; }
+  int VspServerRuntime::send_video_frame_packetized_ltr(
+    uint8_t, uint32_t, uint8_t, std::optional<uint8_t>, std::optional<uint8_t>, uint8_t, uint8_t,
+    const uint8_t *, std::size_t, const vibe::telemetry::HostFrameStageTimings *
   ) noexcept { return -1; }
   int VspServerRuntime::send_video_datagram_shard(
     uint32_t, uint16_t, uint16_t, uint8_t, bool, const uint8_t *, std::size_t, const vibe::telemetry::HostFrameStageTimings *

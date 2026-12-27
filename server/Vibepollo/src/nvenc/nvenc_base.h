@@ -4,6 +4,9 @@
  */
 #pragma once
 
+// standard includes
+#include <array>
+
 // platform includes
 #ifdef _WIN32
   #include <winsock2.h>
@@ -79,6 +82,16 @@ namespace nvenc {
      *         After error next frame must be encoded with `force_idr = true`.
      */
     bool invalidate_ref_frames(uint64_t first_frame, uint64_t last_frame);
+
+    /**
+     * @brief Request an LTR-directed repair frame referencing an acknowledged pinned slot/frame.
+     */
+    bool request_ltr_repair(uint8_t ltr_slot, uint64_t repair_ltr_frame_id, uint64_t current_frame_nr);
+
+    /**
+     * @brief Reports NVENC's authoritative LTR capability for VspHostCoordinator registration.
+     */
+    video::encoder_ltr_capability_t ltr_capability() const noexcept;
 
     /**
      * @brief Reconfigure the live encoder with a new average/max bitrate (no rebuild).
@@ -175,6 +188,8 @@ namespace nvenc {
       int video_format = -1;
       uint32_t ref_frames_in_dpb = 0;
       bool rfi = false;
+      bool ltr_enabled = false;
+      uint8_t ltr_slots = 0;
     } encoder_params;
 
     std::string last_nvenc_error_string;
@@ -194,10 +209,19 @@ namespace nvenc {
   private:
     NV_ENC_OUTPUT_PTR output_bitstream = nullptr;
 
+    static constexpr uint8_t kMaxNvencLtrSlots = 4;
+    static constexpr uint64_t kNvencLtrMarkStrideFrames = 30;
+
     struct {
       uint64_t last_encoded_frame_index = 0;
       bool rfi_needs_confirmation = false;
       std::pair<uint64_t, uint64_t> last_rfi_range;
+      std::array<bool, kMaxNvencLtrSlots> ltr_slots_valid {};
+      std::array<uint64_t, kMaxNvencLtrSlots> ltr_slot_frame_index {};
+      uint8_t next_ltr_slot = 0;
+      bool pending_ltr_repair = false;
+      uint8_t pending_repair_ltr_slot = 0;
+      uint64_t pending_repair_ltr_frame_id = 0;
       logging::min_max_avg_periodic_logger<double> frame_size_logger = {debug, "NvEnc: encoded frame sizes in kB", ""};
       logging::min_max_avg_periodic_logger<double> encode_latency_logger = {debug, "NvEnc: native encode call latency", "ms"};
     } encoder_state;

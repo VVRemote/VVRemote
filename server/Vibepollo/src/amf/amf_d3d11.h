@@ -68,6 +68,12 @@ namespace amf {
     invalidate_ref_frames(uint64_t first_frame, uint64_t last_frame) override;
 
     bool
+    request_ltr_repair(uint8_t ltr_slot, uint64_t repair_ltr_frame_id, uint64_t current_frame_nr) override;
+
+    video::encoder_ltr_capability_t
+    ltr_capability() const override;
+
+    bool
     set_bitrate(int bitrate_kbps) override;
 
     bool
@@ -205,13 +211,20 @@ namespace amf {
     // avoiding a thread wakeup. Publication is ordered behind SubmitInput's accepted-
     // frame bookkeeping so a synchronously completed frame cannot outrun its timestamp
     // and recovery metadata.
-    std::mutex state_mutex;
+    struct frame_ltr_metadata_t {
+      bool after_rfi = false;
+      bool ltr_marked = false;
+      uint8_t ltr_slot = 0;
+      bool is_ltr_repair = false;
+      uint8_t repair_ltr_slot = 0;
+    };
+    mutable std::mutex state_mutex;
     std::mutex output_query_mutex;
     std::mutex submission_publication_mutex;
     std::condition_variable state_cv;
     std::jthread output_thread;
     std::deque<amf_encoded_frame> completed_outputs;
-    std::unordered_map<uint64_t, bool> frame_rfi_flags;
+    std::unordered_map<uint64_t, frame_ltr_metadata_t> frame_rfi_flags;
     uint64_t last_completed_frame_index = 0;
     uint64_t last_submitted_frame_index = 0;
     bool output_fatal = false;
