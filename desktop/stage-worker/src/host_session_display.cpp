@@ -14,11 +14,8 @@
 #include <objbase.h>
 #include "host_win_session.h"
 #include "src/platform/windows/win32_display_recovery.h"
-#elif defined(__APPLE__)
-#include <CoreGraphics/CoreGraphics.h>
-#elif defined(VIBE_HAS_X11)
-#include <X11/Xlib.h>
-#include <X11/extensions/Xrandr.h>
+#else
+#include "host_unix_display.h"
 #endif
 
 namespace vibe::host_daemon {
@@ -359,88 +356,84 @@ namespace vibe::host_daemon {
     }
   };
 #else
-  struct HostSessionDisplay::PhysicalOverride {};
+  struct HostSessionDisplay::PhysicalOverride : unix_display::Override {
+    using unix_display::Override::Override;
+  };
   struct HostSessionDisplay::Driver {};
 #endif
 
   HostSessionDisplay::HostSessionDisplay() = default;
   HostSessionDisplay::~HostSessionDisplay() = default;
-#if defined(__APPLE__)
-  // The stream viewport uses backing pixels. CGDisplayBounds, used by Quartz
-  // events, is in global points, which may differ on a Retina desktop.
-  static std::array<uint32_t, 3> mac_mode(CGDirectDisplayID id) {
-    if (!id || !CGDisplayIsActive(id)) return {};
-    auto *mode = CGDisplayCopyDisplayMode(id);
-    if (!mode) return {};
-    const auto width = CGDisplayModeGetPixelWidth(mode);
-    const auto height = CGDisplayModeGetPixelHeight(mode);
-    const double hz = CGDisplayModeGetRefreshRate(mode);
-    CGDisplayModeRelease(mode);
-    if (width < 2 || height < 2 || width > INT32_MAX || height > INT32_MAX) return {};
-    // Zero is a valid signal for variable refresh. Keep the controller's
-    // chosen rate in that case instead of forcing a nominal 60 Hz.
-    return {uint32_t(width), uint32_t(height),
-            hz >= 1 && hz <= 1000 ? uint32_t(std::lround(100 * hz)) : 0U};
-  }
-#endif
-  std::array<uint32_t, 3> HostSessionDisplay::physical_mode() {
+  std::array<uint32_t, 3> HostSessionDisplay::physical_mode(const std::string &name) {
 #if defined(_WIN32)
+    (void)name;
     DEVMODEW mode {};
     mode.dmSize = sizeof(mode);
     if (EnumDisplaySettingsW(nullptr, ENUM_CURRENT_SETTINGS, &mode)) {
       return {mode.dmPelsWidth, mode.dmPelsHeight, mode.dmDisplayFrequency * 100U};
     }
-#elif defined(__APPLE__)
-    return mac_mode(CGMainDisplayID());
-#elif defined(VIBE_HAS_X11)
-    // This runs on a one-second maintenance tick. Reuse the connection and
-    // query the actual root geometry so a rotation or resize is visible.
-    thread_local std::unique_ptr<Display, decltype(&XCloseDisplay)> display(nullptr, XCloseDisplay);
-    if (!display) display.reset(XOpenDisplay(nullptr));
-    if (!display) return {};
-    auto *d = display.get();
-    const auto root = DefaultRootWindow(d);
-    XWindowAttributes attrs {};
-    if (!XGetWindowAttributes(d,root,&attrs) || attrs.width < 2 || attrs.height < 2) return {};
-    uint32_t rate = 0;
-    int major, minor;
-    if (XRRQueryVersion(d,&major,&minor) && (major > 1 || (major == 1 && minor >= 3))) {
-      const auto primary = XRRGetOutputPrimary(d,root);
-      if (auto *resources = XRRGetScreenResourcesCurrent(d,root)) {
-        for (int i=0; i<resources->ncrtc; ++i) {
-          auto *crtc = XRRGetCrtcInfo(d,resources,resources->crtcs[i]);
-          if (!crtc) continue;
-          const bool preferred = primary && crtc->noutput && std::find(crtc->outputs,
-            crtc->outputs+crtc->noutput,primary) != crtc->outputs+crtc->noutput;
-          if (!rate || preferred) for (int m=0; m<resources->nmode; ++m) {
-            const auto &mode = resources->modes[m];
-            if (!crtc->mode || crtc->mode != mode.id || !mode.hTotal || !mode.vTotal) continue;
-            double hz = double(mode.dotClock) / mode.hTotal / mode.vTotal;
-            if (mode.modeFlags & RR_Interlace) hz *= 2;
-            if (mode.modeFlags & RR_DoubleScan) hz /= 2;
-            if (hz >= 1 && hz <= 1000) rate = uint32_t(std::lround(hz*100));
-          }
-          XRRFreeCrtcInfo(crtc);
-          if (preferred && rate) break;
-        }
-        XRRFreeScreenResources(resources);
-      }
-    }
-    return {uint32_t(attrs.width),uint32_t(attrs.height),rate};
-#endif
     return {};
+#else
+    auto out = unix_display::read(name, false);
+    return {out.mode.width, out.mode.height, out.mode.hz_x100};
+#endif
+  }
+
+  StreamViewport HostSessionDisplay::output_viewport(const std::string &name) {
+#if defined(_WIN32)
+    StreamViewport area;
+    (void)display_mode(name.empty() ? nullptr : std::wstring(name.begin(), name.end()).c_str(), area);
+    return area;
+#else
+    return unix_display::read(name, false).viewport();
+#endif
+  }
+
+  std::vector<std::string> HostSessionDisplay::output_names() {
+    std::vector<std::string> names;
+#if !defined(_WIN32)
+    for (const auto &out : unix_display::enumerate(false)) if (!out.name.empty()) names.push_back(out.name);
+#endif
+    return names;
   }
 
   bool HostSessionDisplay::is_virtual() const { return driver_ != nullptr; }
+
+#if !defined(_WIN32)
+  void HostSessionDisplay::set_output_name(const std::string &name) {
+    if (selected_output_ == name) return;
+    release();
+    selected_output_ = name;
+  }
+
+  bool HostSessionDisplay::resize_physical(uint32_t w, uint32_t h, uint32_t fps) {
+    auto output = unix_display::read(selected_output_);
+    if (!output.valid() || !output.id) return false;
+    if (physical_ && !physical_->original().same_target(output)) return false;
+    if (output.mode.width == w && output.mode.height == h) return true;
+    if (!output.resolution(w, h, fps)) return false;
+    // Restore any session scale first and resolve the requested native mode
+    // against the untransformed monitor. Never use a cached mode index.
+    if (scale_) {
+      scale_.reset();
+      auto current = unix_display::read(selected_output_);
+      if (!output.same_target(current)) return false;
+      output = std::move(current);
+    }
+    auto mode = output.resolution(w, h, fps);
+    if (!mode) return false;
+    if (!physical_) physical_ = std::make_unique<PhysicalOverride>(output);
+    display_refresh_at_ = {};
+    return physical_->set(output, *mode);
+  }
+#endif
 
   bool HostSessionDisplay::capture_ready() const {
 #if defined(_WIN32)
     return driver_ ? !driver_->guard.suspended() && (!force_virtual_ || driver_->isolated)
                    : !force_virtual_;
-#elif defined(__APPLE__)
-    return !force_virtual_ && mac_display_id_ && area_.content_w > 0 && area_.content_h > 0;
 #else
-    return true;
+    return !force_virtual_ && area_.content_w > 0 && area_.content_h > 0;
 #endif
   }
 
@@ -458,7 +451,7 @@ namespace vibe::host_daemon {
     driver_->next_check = {};
     // Windows can reuse the same GDI name for a different target after wake.
     if (force_virtual_) driver_->guard.revalidate(std::chrono::steady_clock::now());
-#elif defined(__APPLE__)
+#else
     display_refresh_at_ = {};
 #endif
   }
@@ -509,9 +502,13 @@ namespace vibe::host_daemon {
     requested_h_ = 0;
     requested_fps_ = 0;
     requested_mode_ = DisplayMode::Mirror;
+#if !defined(_WIN32)
+    output_id_ = 0;
+    resolved_output_.clear();
+    display_refresh_at_ = {};
 #if defined(__APPLE__)
     mac_display_id_ = 0;
-    display_refresh_at_ = {};
+#endif
 #endif
     stretch_ = false;
     force_virtual_ = false;
@@ -522,6 +519,9 @@ namespace vibe::host_daemon {
                                      const std::array<uint8_t, 16> *preferred_guid) {
     if (force_virtual) requested = DisplayMode::Exclusive;
 #if defined(_WIN32)
+    // Same mode and geometry do not authorize reuse across controllers.
+    if (driver_ && preferred_guid &&
+        std::memcmp(&driver_->guid, preferred_guid->data(), sizeof(GUID)) != 0) release();
     // A lock change alone must not briefly reactivate the physical desktop.
     // Equal-size non-private virtual sessions still return to the physical display.
     if (is_exclusive() && requested == DisplayMode::Exclusive &&
@@ -539,17 +539,53 @@ namespace vibe::host_daemon {
 #endif
     bool same_output = w == requested_w_ && h == requested_h_ && requested_mode_ == requested &&
                        force_virtual_ == force_virtual;
-#if defined(__APPLE__)
-    // Rebind ScreenCaptureKit on a main-display change even when both
-    // displays have the same size. Don't query the WindowServer per frame.
-    const auto now = std::chrono::steady_clock::now();
-    if (same_output && now >= display_refresh_at_) {
-      display_refresh_at_ = now + std::chrono::milliseconds(300);
-      const auto id = CGMainDisplayID();
-      const auto mode = mac_mode(id);
-      same_output = id == mac_display_id_ && int(mode[0]) == area_.width && int(mode[1]) == area_.height;
+#if !defined(_WIN32)
+    (void) preferred_guid;
+    if (force_virtual || w < 2 || h < 2 || w > 8192 || h > 8192) {
+      release();
+      return false;
     }
+    const auto now = std::chrono::steady_clock::now();
+    if (same_output && now < display_refresh_at_) {
+      if (stretch_ == stretch || !capture_ready()) return false;
+      stretch_ = stretch;
+      area_.fit(int(w), int(h), stretch);
+      return true;
+    }
+    // Physical mode writes occur only on an explicitly authorized request,
+    // never on a refresh timer, a monitor hotplug or a reconnect to a new output.
+    if (still_active && !still_active()) return false;
+    if (requested != DisplayMode::ResizePhysical && physical_) {
+      scale_.reset();
+      physical_.reset();
+    }
+    display_refresh_at_ = now + std::chrono::milliseconds(300);
+    const auto out = unix_display::read(selected_output_, false);
+    const bool rebind = out.id != output_id_ || out.name != resolved_output_;
+    if (rebind) {
+      scale_.reset();
+      if (physical_ && physical_->original().id != out.id) physical_.reset();
+      output_id_ = out.id;
+      resolved_output_ = out.name;
+      device_.assign(out.name.begin(), out.name.end());
+    }
+    requested_mode_ = requested;
+    requested_w_ = w;
+    requested_h_ = h;
+    requested_fps_ = fps;
+    stretch_ = stretch;
+#if defined(__APPLE__)
+    mac_display_id_ = out.id;
 #endif
+    auto next = out.viewport();
+    if (out.valid()) {
+      next.fit(int(w), int(h), stretch);
+      if (out.id && !scale_) scale_ = std::make_unique<HostDisplayScale>(device_, false);
+    }
+    const bool changed = rebind || area_ != next;
+    area_ = next;
+    return changed && capture_ready();
+#else
     bool defer_rate_change = false;
 #if defined(_WIN32)
     if (same_output && force_virtual && !driver_) {
@@ -705,30 +741,8 @@ namespace vibe::host_daemon {
     }
     area_.fit(int(w), int(h), stretch);
     scale_ = std::make_unique<HostDisplayScale>(device_, is_virtual(), bool(still_active));
-#elif defined(__APPLE__)
-    (void) preferred_guid;
-    display_refresh_at_ = now + std::chrono::milliseconds(300);
-    mac_display_id_ = CGMainDisplayID();
-    const auto mode = mac_mode(mac_display_id_);
-    // Only an active physical display can be captured. Never silently show
-    // a public desktop when a private virtual target is required.
-    if (force_virtual || !mode[0] || !mode[1] || w < 2 || h < 2) return false;
-    area_.width = int(mode[0]);
-    area_.height = int(mode[1]);
-    area_.fit(int(w), int(h), stretch);
-#else
-    (void) still_active;
-    (void) preferred_guid;
-#if defined(VIBE_HAS_X11)
-    if (auto *display = XOpenDisplay(nullptr)) {
-      const int screen = DefaultScreen(display);
-      area_.width = DisplayWidth(display, screen);
-      area_.height = DisplayHeight(display, screen);
-      XCloseDisplay(display);
-      if (area_.width > 0 && area_.height > 0) area_.fit(int(w), int(h), stretch);
-    }
-#endif
 #endif
     return true;
+#endif
   }
 }

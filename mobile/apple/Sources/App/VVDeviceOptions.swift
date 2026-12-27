@@ -5,23 +5,33 @@ import SwiftUI
 final class VVDeviceOptions: ObservableObject {
     enum Option: String, CaseIterable, Identifiable {
         case size = "video.size", rate = "video.rate", codec = "video.codec"
+        case p2pSize = "video.p2pSize", p2pRate = "video.p2pRate"
+        case relaySize = "video.relaySize", relayRate = "video.relayRate"
         case localMbps = "video.mbps", remoteMbps = "video.remoteMbps", relayMbps = "video.relayMbps"
         case display = "video.displayMode", stretch = "video.stretch", hdr = "video.hdr10"
+        case privacyScreen = "video.privacyScreen", privacyCurtain = "video.privacyCurtain"
         case cursor = "video.localCursor", audio = "audio.mode", mic = "audio.mic"
         case virtualMouse = "input.virtualMouse"
         case trackpad = "input.trackpad", relative = "input.relativeMouse", gain = "input.sensitivity"
         case accelerate = "input.accelerate", caps = "input.capsEsc", clipboard = "clipboard.sync"
+        case sendClipboard = "clipboard.autoSend"
         case hud = "stream.hud", experiments = "video.experiments", pip = "video.pip"
         var id: String { rawValue }
         var label: LocalizedStringKey {
             switch self {
-            case .size: "settings.resolution"
-            case .rate: "settings.rate"
+            case .size: "net.lanSize"
+            case .rate: "net.lanRate"
+            case .p2pSize: "net.p2pSize"
+            case .p2pRate: "net.p2pRate"
+            case .relaySize: "net.relaySize"
+            case .relayRate: "net.relayRate"
             case .codec: "settings.codec"
-            case .localMbps: "settings.bitrate"
+            case .localMbps: "net.lanBitrate"
             case .remoteMbps: "settings.remoteBitrate"
             case .relayMbps: "settings.relayLimit"
             case .display: "settings.displayMode"
+            case .privacyScreen: "stream.privacyScreen"
+            case .privacyCurtain: "live.curtain"
             case .stretch: "settings.stretch"
             case .hdr: "settings.hdr10"
             case .cursor: "settings.localCursor"
@@ -33,7 +43,8 @@ final class VVDeviceOptions: ObservableObject {
             case .gain: "settings.trackpadSensitivity"
             case .accelerate: "settings.trackpadAccel"
             case .caps: "settings.capsEsc"
-            case .clipboard: "settings.clipboardSync"
+            case .clipboard: "transfer.autoReceive"
+            case .sendClipboard: "transfer.autoSend"
             case .hud: "stream.hud"
             case .experiments: "exp.title"
             case .pip: "settings.pictureInPicture"
@@ -120,6 +131,22 @@ final class VVDeviceOptions: ObservableObject {
 
     func follow(_ options: [Option]) {
         updateLocal { values in for item in options { values.removeValue(forKey: item.rawValue) } }
+    }
+
+    func resetStreamDefaults() {
+        guard key == nil else { return }
+        // Keep device overrides, pairing, network rules and application preferences intact.
+        for item in Option.allCases { defaults.removeObject(forKey: item.rawValue) }
+        defaults.removeObject(forKey: "video.virtual")
+        defaults.removeObject(forKey: "audio.enabled")
+        revision &+= 1
+    }
+
+    func savePrivacy(screen: Bool, curtain: Bool? = nil) {
+        updateLocal { values in
+            values[Option.privacyScreen.rawValue] = screen
+            if let curtain { values[Option.privacyCurtain.rawValue] = curtain }
+        }
     }
 
     private func updateLocal(_ edit: (inout [String: Any]) -> Void) {

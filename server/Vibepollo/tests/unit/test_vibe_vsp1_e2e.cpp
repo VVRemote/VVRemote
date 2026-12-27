@@ -212,6 +212,7 @@ int main() {
     "supportsHdr10Static": true,
     "supportsZeroCopyGpuUpscale": true,
     "supportsDuplexMicOpus": true,
+    "requestMicUplink": true,
     "hasHardwareAec": true,
     "supportsMultichannelSpatializerBed": true,
     "videoProfiles": [
@@ -571,15 +572,13 @@ int main() {
     vibe_free_string(cli_pub2);
     vibe_free_string(cli_p8_2);
 
-    host_coord.uplink_mic_sink().set_custom_opus_decoder([](std::span<const uint8_t> opus, std::span<int16_t> out) -> int {
-      if (!opus.empty() && opus[0] == 0xF8U && out.size() >= 480U) {
-        for (std::size_t i = 0; i < 480U; ++i) {
-          out[i] = static_cast<int16_t>(((static_cast<int>(i % 24U) - 12) * 800));
-        }
-        return 480;
-      }
-      return -1;
-    });
+    // Model an available dedicated virtual microphone, with the same 16 kHz
+    // mono G.711 format used by production desktop, Android and Apple clients.
+    assert(vibe_server_set_desktop_media_capabilities(manual_srv, 0x10000, 0, 10000, 1) == 0);
+    auto vm = tail_pkt.opus_payload;
+    vm[2] = 0xe0;
+    vm[3] = 0x01;
+    std::fill(vm.begin() + 4, vm.end(), linear16_to_mulaw(6000));
     DecodedUplinkMicFrame observed_mic {};
     bool got_consumer_cb = false;
     host_coord.uplink_mic_sink().set_frame_consumer([&](const DecodedUplinkMicFrame &f) {
@@ -591,8 +590,9 @@ int main() {
     const std::string host_fp = host_coord.host_ed25519_pubkey_hex();
     assert(host_fp.size() == 64U);
     uint32_t init_br2 = 0;
-    uint64_t sess2 = vibe_client_connect_and_launch(
-      live_coord_addr.c_str(), cli_id2, host_fp.c_str(), 1, 1920, 1080, 6000, 30000, &init_br2
+    uint64_t sess2 = vibe_client_connect_and_launch_with_catalog(
+      live_coord_addr.c_str(), cli_id2, host_fp.c_str(), 1, 1920, 1080, 6000, 30000,
+      R"({"requestMicUplink":true,"supportsDuplexMicVm":true,"videoProfiles":[{"codec":1}]})", &init_br2
     );
     assert(sess2 != 0);
     assert(vibe_server_wait_host_pump(manual_srv, 0) == 1);
@@ -604,10 +604,10 @@ int main() {
     assert(dl_seq == 1);
 
     host_coord.notify_desktop_idle_state(true);
-    // Packet 77: Opus uplink referencing dl_seq == 1 with client_hw_aec_active = 0:
+    // Packet 77: VM uplink referencing dl_seq == 1 with client_hw_aec_active = 0:
     assert(
       vibe_client_send_uplink_mic(
-        sess2, 77, 0 /*client_hw_aec_active*/, static_cast<uint32_t>(dl_seq), 2400U, opus_pkt, sizeof(opus_pkt)
+        sess2, 77, 0 /*client_hw_aec_active*/, static_cast<uint32_t>(dl_seq), 2400U, vm.data(), vm.size()
       ) == 0
     );
     for (int iter = 0; iter < 40 && !got_consumer_cb; ++iter) {
@@ -615,17 +615,22 @@ int main() {
       host_coord.step_once(300000ULL + static_cast<uint64_t>(iter) * 5000ULL);
     }
     assert(got_consumer_cb);
-    assert(observed_mic.mic_seq == 77 && observed_mic.codec == UplinkCodecKind::Opus48k);
+    assert(observed_mic.mic_seq == 77 && observed_mic.codec == UplinkCodecKind::VmMuLaw16k);
     assert(!observed_mic.bypass_host_software_aec && observed_mic.pcm_48k_count == 480U);
     assert(observed_mic.has_matched_downlink_ref && observed_mic.matched_downlink_ref_seq == 1U);
     assert(observed_mic.matched_downlink_rms_q15 == dl_rms_q15);
+    const uint64_t mic_session = vibe_server_mic_uplink_session(manual_srv);
+    assert(mic_session && mic_session == observed_mic.session_id);
+    std::array<int16_t, 480> consumed {};
+    assert(host_coord.uplink_mic_sink().pop_pcm_48khz(consumed, mic_session) == consumed.size());
+    assert(consumed.front() == mulaw_to_linear16(linear16_to_mulaw(6000)) / 4);
     assert(!host_coord.is_desktop_idle_sleeping());
 
     // Packet 78: client_hw_aec_active = 1 -> bypass_host_software_aec == true!
     got_consumer_cb = false;
     assert(
       vibe_client_send_uplink_mic(
-        sess2, 78, 1 /*client_hw_aec_active*/, static_cast<uint32_t>(dl_seq), 2400U, opus_pkt, sizeof(opus_pkt)
+        sess2, 78, 1 /*client_hw_aec_active*/, static_cast<uint32_t>(dl_seq), 2400U, vm.data(), vm.size()
       ) == 0
     );
     for (int iter = 0; iter < 40 && !got_consumer_cb; ++iter) {
@@ -669,7 +674,6 @@ int main() {
 
     vibe_client_close(sess2);
     host_coord.uplink_mic_sink().set_frame_consumer({});
-    host_coord.uplink_mic_sink().set_custom_opus_decoder({});
     host_coord.stop();
     assert(vibe_server_wait_host_pump(manual_srv, 0) == -1);
 
@@ -697,6 +701,10 @@ int main() {
     host_coord.notify_desktop_idle_state(true);
     assert(vibe_client_send_pointer_and_key(session, 0, 1, 0, 0, 0U, 1U, 1U, 0x57U) == 0);
     await([&] { return edges.load() == 1 && !host_coord.is_desktop_idle_sleeping(); });
+    // No monitor was created by this headless transport fixture. Explicitly
+    // model the media worker's successful attachment and first submission.
+    const auto lease = host_coord.vdd_lifecycle().display_lease();
+    assert(lease && host_coord.vdd_lifecycle().report_display(*lease, true, true));
     const auto before_close = host_coord.vdd_lifecycle().snapshot();
     vibe_client_close(session);
     await([&] { return edges.load() == 3 && !host_coord.is_client_connected() && !host_coord.active_client_permissions(); });
@@ -739,6 +747,7 @@ int main() {
     const auto id2 = vibe::vdd::derive_sudovda_identity_from_ed25519_hex(host_k);
     assert(id1.has_value() && id2.has_value() && id1->client_guid != id2->client_guid && id1->client_uid != id2->client_uid);
     vibe::vdd::VspVirtualDisplayLifecycleManager vdd;
+    vdd.set_driver_hooks({[](const auto &, bool) {}, {}, [](bool) {}});
     assert(vdd.on_client_connected(host_k, host_k, 1000ULL) == vibe::vdd::VddConnectOutcome::RejectedSelfLoopback);
     assert(vdd.on_client_connected(peer_k, host_k, 2000ULL) == vibe::vdd::VddConnectOutcome::AcquiredFreshVirtualDisplay);
     assert(vdd.snapshot().host_speakers_muted && vdd.snapshot().virtual_display_allocated);

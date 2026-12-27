@@ -90,8 +90,9 @@ export function HostSettingsCenterView() {
                 ? `C:\\Users\\Studio\\Downloads\\${folder}`
                 : `/Users/Studio/Downloads/${folder}`;
               updateStreamPreset({ downloadDir: base });
-              void commitScopedConfigPatch({ vsp_file_transfer_dir: base });
-              setDirFeedback({ id: 'settings.savedFolder', args: [base] });
+              void commitScopedConfigPatch({ vsp_file_transfer_dir: base })
+                .then(() => setDirFeedback({ id: 'settings.savedFolder', args: [base] }))
+                .catch(() => setDirFeedback({ id: 'advanced.saveFailed' }));
             }
             e.currentTarget.value = '';
           }}
@@ -117,8 +118,12 @@ export function HostSettingsCenterView() {
               if (picked.ok && !picked.cancelled && picked.path.trim()) {
                 const target = picked.path.trim();
                 updateStreamPreset({ downloadDir: target });
-                await commitScopedConfigPatch({ vsp_file_transfer_dir: target });
-                setDirFeedback({ id: 'settings.savedDefault', args: [target] });
+                try {
+                  await commitScopedConfigPatch({ vsp_file_transfer_dir: target });
+                  setDirFeedback({ id: 'settings.savedDefault', args: [target] });
+                } catch {
+                  setDirFeedback({ id: 'advanced.saveFailed' });
+                }
               }
             }}
           >{tr('settings.changeFolder')}</Button>

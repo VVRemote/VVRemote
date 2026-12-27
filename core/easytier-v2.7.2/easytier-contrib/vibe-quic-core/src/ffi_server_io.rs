@@ -301,6 +301,34 @@ pub unsafe extern "C" fn vibe_server_send_audio_spatial(
     })
 }
 
+/// The native callback has process lifetime and never starts recording or playback.
+#[unsafe(no_mangle)]
+pub extern "C" fn vibe_server_set_mic_probe(
+    handle: u64, callback: Option<extern "C" fn() -> u8>,
+) -> c_int {
+    ffi_catch!(-1, || {
+        let Some(server) = get_server(handle) else { return -1 };
+        *server.state.mic_probe.callback.lock().unwrap() = callback;
+        0
+    })
+}
+
+/// Zero for a stale, closed, unnegotiated or revoked microphone session.
+#[unsafe(no_mangle)]
+pub extern "C" fn vibe_server_mic_uplink_session(server_handle: u64) -> u64 {
+    ffi_catch!(0, || get_server(server_handle).map_or(0, |srv| srv.state.live_mic_session()))
+}
+
+/// Invalidate the virtual input after a device error. A device failure from
+/// an old stream cannot retract a newer session's route.
+#[unsafe(no_mangle)]
+pub extern "C" fn vibe_server_mic_device_lost(server_handle: u64, session_id: u64) -> c_int {
+    ffi_catch!(-1, || {
+        let Some(srv) = get_server(server_handle) else { return -1 };
+        if srv.state.mic_device_lost(session_id) { 0 } else { -1 }
+    })
+}
+
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn vibe_server_pop_uplink_mic(
     server_handle: u64,
@@ -318,7 +346,9 @@ pub unsafe extern "C" fn vibe_server_pop_uplink_mic(
         let Some(srv) = get_server(server_handle) else {
             return -1;
         };
-        let mut q = srv.state.recent_uplink_mic.lock().unwrap();
+        let Some(mut q) = srv.state.mic_queue(None) else {
+            return 0;
+        };
         let Some(front) = q.front() else {
             return 0;
         };
@@ -494,30 +524,6 @@ pub unsafe extern "C" fn vibe_server_pop_ime_event(
                 }
                 0
             }
-        }
-    })
-}
-
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn vibe_server_pop_ime_utf8(
-    server_handle: u64,
-    out_utf8: *mut *mut c_char,
-) -> c_int {
-    ffi_catch!(-1, || {
-        if out_utf8.is_null() {
-            return -1;
-        }
-        let Some(srv) = get_server(server_handle) else {
-            return -1;
-        };
-        match srv.pop_latest_ime() {
-            Some(msg) => {
-                unsafe {
-                    *out_utf8 = string_to_c_ptr(&msg.text_utf8);
-                }
-                msg.action as c_int
-            }
-            None => 0,
         }
     })
 }

@@ -4,7 +4,7 @@ import XCTest
 
 final class StreamConnectionTests: XCTestCase {
     @MainActor func testLiveMetricsUpdatesDoNotPublishOnStreamConnection() {
-        let connection = StreamConnection(relayAllowed: { false })
+        let connection = StreamConnection(relayPermitted: { _ in false })
         var connectionChanges = 0
         var metricsChanges = 0
         var cancellables: Set<AnyCancellable> = []
@@ -32,7 +32,7 @@ final class StreamConnectionTests: XCTestCase {
     }
 
     @MainActor func testCapabilityTransitionsPublishOnceAndUpdateRelayConsentPrompt() {
-        let connection = StreamConnection(relayAllowed: { true })
+        let connection = StreamConnection(relayPermitted: { _ in true })
         var connectionChanges = 0
         var cancellables: Set<AnyCancellable> = []
 
@@ -96,7 +96,7 @@ final class StreamConnectionTests: XCTestCase {
         connection.handleMetrics(VVStreamMetrics())
         XCTAssertEqual(connectionChanges, 8)
 
-        let relayDisabled = StreamConnection(relayAllowed: { false })
+        let relayDisabled = StreamConnection(relayPermitted: { _ in false })
         var blocked = VVStreamMetrics()
         blocked.routeTier = .relayBlocked
         relayDisabled.handleMetrics(blocked)

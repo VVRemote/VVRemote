@@ -1,0 +1,22 @@
+[
+  [
+    "iPad 无需进入桌面就能传输文件、创建文件夹和交换剪贴板文本。串流时可查看传输进度，暂停或取消任务。",
+    "On iPad, transfer files, create folders and exchange clipboard text without opening the remote desktop. Track, pause or cancel transfers during a session."
+  ],
+  [
+    "iPad 可分别设置局域网、P2P 和中转的画质，查看两端网络状态，并在串流中切换麦克风和隐私屏。",
+    "On iPad, choose video settings for LAN, peer-to-peer and relay connections, check network conditions at both ends, and control the microphone and privacy screen during a session."
+  ],
+  [
+    "电脑只显示当前系统支持的被控设置。修复了编码格式和硬件偏好未正确生效的问题。远程麦克风需要电脑已配置兼容的虚拟音频设备。",
+    "Host settings now reflect what the computer supports. Fixed issues applying codec and hardware preferences. Remote microphone input requires a compatible virtual audio device on the host."
+  ],
+  [
+    "改善 Linux 桌面采集和多显示器选择，修复中文输入、断线后按键未松开和异常退出后扬声器静音的问题。",
+    "Improved desktop capture and monitor selection on Linux. Fixed text entry, stuck keys after disconnecting and speakers staying muted after an unexpected exit."
+  ],
+  [
+    "修复安卓应用封面的访问权限问题。",
+    "Fixed an issue with access permissions for app artwork on Android."
+  ]
+]

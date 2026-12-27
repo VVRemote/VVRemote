@@ -1,4 +1,6 @@
 import hashlib
+import json
+import subprocess
 import tempfile
 import unittest
 import zipfile
@@ -15,6 +17,13 @@ RUNS = [
          run_attempt=1, status="completed", conclusion="success", event="push")
     for i, name in enumerate(app.WORKFLOWS.values(), start=1)
 ]
+ENV = dict(GITHUB_REPOSITORY=app.REPO, GITHUB_REF="refs/heads/main", GITHUB_SHA="a"*40,
+           GITHUB_EVENT_NAME="workflow_dispatch", GITHUB_RUN_ID="7", DRY_RUN="false", RELEASE_TAG=TAG)
+
+
+def release_plan(tag=TAG):
+    return dict(tag=tag, preview=bool(app.parse_tag(tag)[3]), sha=SHA, title="Sample", body="notes",
+                builds=app.build_set(RUNS, TAG, SHA))
 
 
 class PublisherTests(unittest.TestCase):
@@ -34,6 +43,50 @@ class PublisherTests(unittest.TestCase):
                         {"status": "queued"}, {"conclusion": "cancelled"}, {"conclusion": "failure"}):
             self.assertIsNone(app.build_set([dict(RUNS[0], **changes), *RUNS[1:]], TAG, SHA))
         self.assertIsNone(app.build_set([*RUNS, dict(RUNS[1], id=10, conclusion="failure")], TAG, SHA))
+
+    def test_same_commit_tags_and_retried_build_remain_separate(self):
+        retried = [dict(RUNS[0], run_attempt=2), *RUNS[1:]]
+        other = [dict(r, head_branch="v1.1.1", id=r["id"]+10) for r in RUNS]
+        running = [dict(retried[0], status="in_progress", conclusion=None), *retried[1:]]
+        with patch.object(app, "all_pages", side_effect=[running + other, retried + other]), \
+                patch.object(app.time, "sleep") as sleep:
+            runs = app.tag_runs(TAG, SHA, "1.2")
+        sleep.assert_called_once()
+        desktop = app.build_set(runs, TAG, SHA)["desktop"]
+        self.assertEqual((desktop["run"], desktop["attempt"]), (1, 2))
+        self.assertEqual(app.build_set(runs, "v1.1.1", SHA)["desktop"]["run"], 11)
+        self.assertIsNone(app.build_set(runs[1:], TAG, SHA))
+
+    def test_bad_source_attempt_never_authorizes_a_plan(self):
+        for source in ("0.0", "1", "1.2", "1.1\n", "4.1"):
+            with patch.object(app, "all_pages", return_value=RUNS), self.assertRaises(ValueError):
+                app.tag_runs(TAG, SHA, source)
+        for changes in ({"event": "pull_request"}, {"path": ".github/workflows/unrelated.yml"},
+                        {"head_branch": "v1.1.1"}, {"head_sha": "d"*40}, {"head_repository": None},
+                        {"repository": {"full_name": "elsewhere/repo"}}, {"conclusion": "failure"}):
+            with patch.object(app, "all_pages", return_value=[dict(RUNS[0], **changes)]), \
+                    self.assertRaises(ValueError):
+                app.tag_runs(TAG, SHA, "1.1")
+        with patch.object(app, "all_pages", return_value=[dict(RUNS[0], status="in_progress")]), \
+                patch.object(app.time, "sleep"), self.assertRaisesRegex(ValueError, "did not complete"):
+            app.tag_runs(TAG, SHA, "1.1")
+
+    def test_publication_requires_an_explicit_request_from_main(self):
+        for override in ({"GITHUB_REPOSITORY": "elsewhere/repo"}, {"GITHUB_REF": "refs/tags/" + TAG},
+                         {"GITHUB_EVENT_NAME": "push"}, {"GITHUB_ACTOR": "github-actions[bot]"},
+                         {"DRY_RUN": "true"}, {"DRY_RUN": ""}):
+            with patch.dict(app.os.environ, dict(ENV, **override), clear=True), \
+                    patch("sys.argv", ["release.py", "plan"]), patch.object(app, "generate_plan") as plan, \
+                    self.assertRaises(ValueError):
+                app.main()
+            plan.assert_not_called()
+        with patch.dict(app.os.environ, ENV, clear=True), patch("sys.argv", ["release.py", "plan"]), \
+                patch.object(app, "generate_plan", return_value=None), patch.object(app, "output") as output:
+            with self.assertRaisesRegex(ValueError, "No publishable"):
+                app.main()
+            app.os.environ["SOURCE_RUN"] = "1.1"
+            app.main()  # A valid platform notification can arrive before the other two builds.
+            output.assert_not_called()
 
     def test_newer_versions_cannot_be_replaced(self):
         prev = dict(tag_name="v1.1.1-preview.5", prerelease=True, draft=False, body="earlier")
@@ -58,15 +111,30 @@ class PublisherTests(unittest.TestCase):
                         [dict(state="approved", environments=[{"name": "test"}])]]:
             self.assertFalse(app.approved(reviews))
         self.assertTrue(app.approved([dict(state="approved", environments=[env])]))
-        with patch.dict(app.os.environ, GITHUB_REPOSITORY=app.REPO, GITHUB_REF="refs/heads/main",
-                        RELEASE_TAG="v1.1.1", GITHUB_RUN_ID="7", PLAN_DIGEST="same"), \
-                patch("sys.argv", ["release.py","publish"]), \
-                patch.object(app, "generate_plan", return_value={"preview":False, "sha":SHA}), \
-                patch.object(app, "fingerprint", return_value="same"), \
-                patch.object(app, "api", return_value=[]), patch.object(app,"download") as download:
-            with self.assertRaisesRegex(ValueError, "human"):
-                app.main()
-            download.assert_not_called()
+        plan = release_plan("v1.1.1")
+        for action in ("prepare", "publish"):
+            with patch.dict(app.os.environ, dict(ENV, RELEASE_TAG=plan["tag"],
+                            PLAN_DIGEST=app.fingerprint(plan)), clear=True), \
+                    patch("sys.argv", ["release.py", action]), \
+                    patch.object(app, "generate_plan", return_value=plan), \
+                    patch.object(app, "api", return_value=[]), patch.object(app, "download") as download:
+                with self.assertRaisesRegex(ValueError, "human"):
+                    app.main()
+                download.assert_not_called()
+
+    def test_rebuild_after_review_stops_attestation_and_publication(self):
+        plan = release_plan()
+        rebuilt = release_plan()
+        rebuilt["builds"]["apple"]["attempt"] += 1
+        for action in ("prepare", "publish"):
+            with patch.dict(app.os.environ, dict(ENV, PLAN_DIGEST=app.fingerprint(plan),
+                            SOURCE_SHA=SHA), clear=True), patch("sys.argv", ["release.py", action]), \
+                    patch.object(app, "generate_plan", return_value=rebuilt), \
+                    patch.object(app, "prepare") as prepare, patch.object(app, "publish") as publish:
+                with self.assertRaisesRegex(ValueError, "Build set changed"):
+                    app.main()
+                prepare.assert_not_called()
+                publish.assert_not_called()
 
     def test_actual_package_layouts(self):
         names = {
@@ -75,9 +143,11 @@ class PublisherTests(unittest.TestCase):
             "android": "VVRemote-" + TAG + "-android-arm64-v8a.apk",
             "ipad": "VVRemote-iPadOS-resign-required.ipa", "macos": "VVRemote-macOS-arm64.dmg",
         }
+        plan = dict(release_plan(), artifacts=[])
+        archives = {}
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
-            for _, _, keys in app.expected_archives(app.build_set(RUNS, TAG, SHA), TAG):
+            for source, _, keys in app.expected_archives(plan["builds"], TAG):
                 path = root/"artifact.zip"
                 with zipfile.ZipFile(path, "w") as z:
                     sums = []
@@ -86,12 +156,38 @@ class PublisherTests(unittest.TestCase):
                         z.writestr("verified/" + names[key], data)
                         sums.append(hashlib.sha256(data).hexdigest() + "  " + names[key])
                     z.writestr("verified/SHA256SUMS.txt", "\n".join(sums))
-                arc = {"digest": "sha256:" + app.file_hash(path), "size": path.stat().st_size,
-                       "outputs": keys, "build": 10075}
+                arc = {"id": len(archives)+1, "digest": "sha256:" + app.file_hash(path),
+                       "size": path.stat().st_size, "outputs": keys,
+                       "build": app.build_number(plan["builds"][source]["number"])}
+                archives[arc["id"]] = path.read_bytes()
+                plan["artifacts"].append(arc)
                 self.assertEqual(len(list(app.unpack(path, arc, TAG, root))), len(keys))
                 with self.assertRaisesRegex(ValueError, "digest"):
                     list(app.unpack(path, dict(arc, digest="wrong"), TAG, root))
             self.assertEqual(len(list(root.glob("VVRemote-*"))), 6)
+
+            def fetch(cmd, *, stdout, check, timeout):
+                self.assertTrue(check and timeout > 0)
+                self.assertEqual(cmd[:2], ["gh", "api"])
+                stdout.write(archives[int(cmd[2].split("/")[-2])])
+
+            with patch.dict(app.os.environ, RUNNER_TEMP=tmp), patch.object(app, "output") as output, \
+                    patch.object(app.subprocess, "run", side_effect=fetch) as downloads, \
+                    patch.object(app, "generate_plan", return_value=plan) as review:
+                app.prepare(plan)
+                self.assertEqual(downloads.call_count, 5)
+                staged = output.call_args.kwargs
+                dest = staged["directory"]
+                files = app.release_files(plan)
+                self.assertCountEqual(staged["subjects"].split(","), [str(dest/name) for name in files])
+                self.assertEqual(staged["digest"], app.fingerprint(app.asset_hashes(dest, files)))
+                expected = "".join(f"{app.file_hash(root/name)}  {name}\n"
+                                   for name in sorted(files) if name != app.CHECKSUMS)
+                self.assertEqual((dest/app.CHECKSUMS).read_bytes(), expected.encode("ascii"))
+                review.return_value = dict(plan, sha="d"*40)
+                with self.assertRaisesRegex(ValueError, "changed while staging"):
+                    app.prepare(plan)
+                output.assert_called_once()
 
     def test_reject_bad_manifest_and_build_label(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -120,13 +216,88 @@ class PublisherTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "complete platform"):
             app.publish(subset, None, {})
 
+    def test_dry_run_never_prepares_signs_or_publishes(self):
+        def download(plan, root):
+            (root/app.CHECKSUMS).write_text("test")
+            return {}
+
+        with patch.dict(app.os.environ, dict(ENV, DRY_RUN="true"), clear=True), \
+                patch.object(app, "generate_plan", return_value=release_plan()), \
+                patch.object(app, "download", side_effect=download), patch.object(app, "gh") as gh, \
+                patch.object(app, "prepare") as prepare, patch.object(app, "publish") as publish, \
+                patch.object(app, "output") as output:
+            with patch("sys.argv", ["release.py", "verify"]):
+                app.main()
+            for action in ("prepare", "publish"):
+                with patch("sys.argv", ["release.py", action]), self.assertRaisesRegex(ValueError, "dry run"):
+                    app.main()
+            for forbidden in (gh, prepare, publish, output):
+                forbidden.assert_not_called()
+
+    def test_verified_bundle_must_cover_all_seven_final_files(self):
+        plan = release_plan()
+        files = app.release_files(plan)
+
+        def download(plan, root):
+            for name in files:
+                (root/name).write_bytes(name.encode())
+            return files
+
+        def verified(subjects):
+            return json.dumps([{"verificationResult": {"statement": {"subject": subjects}}}])
+
+        with tempfile.TemporaryDirectory() as tmp, patch.dict(app.os.environ, dict(ENV, RUNNER_TEMP=tmp)), \
+                patch.object(app, "download", side_effect=download), patch.object(app, "output") as output, \
+                patch.object(app, "generate_plan", return_value=plan), \
+                patch.object(app, "gh") as gh, patch.object(app, "all_pages") as releases:
+            app.prepare(plan)
+            staged = output.call_args.kwargs
+            root = staged["directory"]
+            self.assertEqual(len(files), 7)
+            self.assertIn(app.CHECKSUMS, files)
+            self.assertCountEqual(staged["subjects"].split(","), [str(root/name) for name in files])
+            app.os.environ.update(ASSET_DIGEST=staged["digest"], ATTESTATION_ID="", ATTESTATION_BUNDLE="")
+            with self.assertRaisesRegex(ValueError, "Missing GitHub"):
+                app.publish(plan, root, files)
+            gh.assert_not_called()
+            app.os.environ.update(ATTESTATION_ID="123", ATTESTATION_BUNDLE="bundle.json")
+            gh.side_effect = subprocess.CalledProcessError(1, "gh")
+            with self.assertRaises(subprocess.CalledProcessError):
+                app.publish(plan, root, files)
+            gh.side_effect = None
+            hashes = {name: app.file_hash(root/name) for name in files}
+            subjects = [dict(name=name, digest={"sha256": digest}) for name, digest in hashes.items()]
+            for bad in (subjects[:-1], subjects[1:], subjects + [subjects[0]],
+                        [dict(subjects[0], name="build.zip"), *subjects[1:]],
+                        [dict(subjects[0], digest={"sha256": "0"*64}), *subjects[1:]]):
+                gh.return_value = verified(bad)
+                with self.assertRaisesRegex(ValueError, "Provenance subjects"):
+                    app.publish(plan, root, files)
+            gh.return_value = verified(subjects[::-1])
+            self.assertEqual(app.verify_provenance(root, files), hashes)
+            call = gh.call_args.args
+            self.assertEqual(call[:3], ("attestation", "verify", str(root/app.CHECKSUMS)))
+            for flag, expected in (("--bundle", "bundle.json"), ("--source-digest", ENV["GITHUB_SHA"]),
+                                   ("--source-ref", "refs/heads/main"), ("--repo", app.REPO),
+                                   ("--signer-workflow", app.REPO + "/.github/workflows/publish.yml")):
+                self.assertEqual(call[call.index(flag)+1], expected)
+            (root/"build.zip").write_bytes(b"extra")
+            with self.assertRaisesRegex(ValueError, "directory contents"):
+                app.publish(plan, root, files)
+            (root/"build.zip").unlink()
+            (root/app.CHECKSUMS).write_bytes(b"replaced")
+            with self.assertRaisesRegex(ValueError, "changed after preparation"):
+                app.publish(plan, root, files)
+            releases.assert_not_called()
+
     def test_preview_publish_stable_publish_and_approval_pin(self):
         for tag, preview in ((TAG, True), ("v1.1.1", False)):
-            plan = {"tag":tag, "preview":preview, "sha":SHA, "title":"Sample", "body":"notes"}
+            plan = release_plan(tag)
             calls = []
             store = {}
             def api(path, payload=None, method="GET"):
                 if method == "POST":
+                    self.assertFalse(store, "Expected to resume the previous draft")
                     self.assertTrue(payload["draft"])
                     store.update(payload, id=1, assets=[])
                 if method == "PATCH":
@@ -139,11 +310,12 @@ class PublisherTests(unittest.TestCase):
                 store["assets"].append(dict(name=path.name, size=path.stat().st_size,
                     digest="sha256:" + app.file_hash(path), state="uploaded", label=label))
             with tempfile.TemporaryDirectory() as tmp, patch.object(app, "api", side_effect=api), \
-                    patch.object(app,"gh",side_effect=upload), patch.object(app,"all_pages",return_value=[]), \
-                    patch.object(app,"verified_target",return_value=SHA) as verify:
+                    patch.object(app,"gh",side_effect=upload) as upload_file, \
+                    patch.object(app,"all_pages",side_effect=lambda _: [store] if store else []), \
+                    patch.object(app,"verified_target",return_value=SHA) as verify, \
+                    patch.object(app, "verify_provenance", side_effect=app.asset_hashes):
                 root = Path(tmp)
-                files = {f"VVRemote-{tag}-{suffix}": 10076 for _, suffix in app.ASSETS.values()}
-                files["SHA256SUMS.txt"] = None
+                files = app.release_files(plan)
                 for name in files:
                     (root/name).write_bytes(b"test")
                 with self.assertRaisesRegex(ValueError, "complete platform"):
@@ -154,6 +326,7 @@ class PublisherTests(unittest.TestCase):
                 self.assertTrue(store["draft"])
                 verify.return_value = SHA
                 app.publish(plan, root, files)
+                self.assertEqual(upload_file.call_count, 7)
                 self.assertEqual(calls, [dict(draft=False, prerelease=preview,
                                               make_latest="false" if preview else "true")])
 

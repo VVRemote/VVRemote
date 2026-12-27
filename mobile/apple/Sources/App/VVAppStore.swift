@@ -90,18 +90,7 @@ final class VVAppStore: ObservableObject {
     }
 
     static func availableRoute(for device: VVDevice, discovered: [VVLanHost], mesh: VVMeshStatus) -> VVRouteTier {
-        guard !device.requiresPairing else { return .unknown }
-        if discovered.contains(where: { $0.id == device.id.lowercased() }) { return .lan }
-        guard mesh.running else { return .unknown }
-        let reachable = mesh.reachableIPv4Set
-        for address in [device.meshAddress, device.address].compactMap({ $0 }) {
-            guard let ip = address.split(separator: ":").first.map(String.init), reachable.contains(ip),
-                  let peer = mesh.reachable_peers.first(where: { $0.virtual_ipv4 == ip })
-            else { continue }
-            if peer.isRelay { return .meshRelay }
-            if peer.isDirect { return .meshP2P }
-        }
-        return .unknown
+        VVPairedRoute(device: device, discovered: discovered, mesh: mesh).tier
     }
 
     func applyWindowInterfaceStyle() {
@@ -197,8 +186,9 @@ final class VVAppStore: ObservableObject {
         }
         let found = await VVLanDiscovery.scan(timeoutMs: 320, paired: paired)
         guard lobbyPollingActive, !Task.isCancelled else { return }
-        let changed = discovered != found
-        if changed { discovered = found }
+        // Latency changes every round. Only a changed route should retrigger prewarm.
+        let changed = !discovered.elementsEqual(found, by: { $0.sameRoute(as: $1) })
+        if discovered != found { discovered = found }
         if !devices.isEmpty, !found.isEmpty,
            let updated = await session.syncPairedAddresses(with: found), !Task.isCancelled,
            devices != updated {

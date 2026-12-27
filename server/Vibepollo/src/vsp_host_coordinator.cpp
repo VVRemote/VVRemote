@@ -13,8 +13,8 @@
  *       async `SessionTeardownGuard::drop` runs on tokio).
  *     - Calls `bridge_->release_all_held_inputs()` on disconnect so keys, mouse buttons, gamepads,
  *       and multi-touch contacts never remain stuck DOWN after abrupt drop or graceful teardown.
- *     - Dismisses the physical privacy curtain in `0 ms`, and releases `SudoVDA` in `0 ms` on
- *       `NOTICE_CLIENT_TEARDOWN` (`graceful == true`) or holds layout for `300 s` on unexpected drop.
+ *     - Releases the display on teardown or after the configured reconnect period.
+ *       A persistent privacy lock requires an explicit release.
  */
 #include "vsp_host_coordinator.h"
 
@@ -121,7 +121,7 @@ namespace vibe::coordinator {
     snap.privacy_screen_locked = privacy_curtain_.is_privacy_screen_locked();
     snap.privacy_curtain_hotkey_latched_off = privacy_curtain_.is_local_hotkey_latched_off();
     snap.vdd_disconnect_grace_sec = vdd_snap.configured_grace_sec;
-    snap.vdd_phase = static_cast<uint32_t>(vdd_snap.phase);
+    snap.vdd_phase = vdd_snap.virtual_display_allocated ? static_cast<uint32_t>(vdd_snap.phase) : 0U;
     snap.uplink_mic_frames_decoded = mic_stats.vm_mulaw_frames_decoded + mic_stats.opus_frames_decoded;
     return snap;
   }
@@ -144,6 +144,9 @@ namespace vibe::coordinator {
   ) noexcept {
     privacy_curtain_.set_configured_preference(privacy_curtain_enabled);
     vdd_lifecycle_.configure_policy(vdd_disconnect_grace_sec, auto_mute_host_speakers);
+#if defined(VIBE_WITH_VSP_QUIC_FFI) || defined(VIBE_WITH_EASYTIER_FFI)
+    if (const auto rt = current_runtime()) vibe_server_wake_host_pump(rt->raw_server_handle());
+#endif
   }
 
   void VspHostCoordinator::notify_desktop_idle_state(bool is_sleeping) noexcept {
@@ -563,7 +566,7 @@ namespace vibe::coordinator {
         runtime_->set_desktop_idle(false);
       }
       dir = runtime_->tick(now_us);
-      const uint8_t rec_fec = runtime_->latest_recommended_fec_pct();
+      const uint8_t rec_fec = fec_target(runtime_->latest_recommended_fec_pct());
       vibe::abr::set_session_dynamic_fec_active(
         dynamic_fec_enabled_.load(std::memory_order_relaxed) && (live_perms != 0U),
         rec_fec
@@ -631,7 +634,6 @@ namespace vibe::coordinator {
     if (!active_.load(std::memory_order_relaxed) || !payload || len == 0) return 0;
     const auto rt = runtime_snapshot_.load(std::memory_order_acquire);
     if (!rt || !rt->is_running()) return 0;
-    const bool fec_enabled = dynamic_fec_enabled_.load(std::memory_order_relaxed);
 
     // Neither periodic frame numbers nor reference invalidation establish
     // which reference the encoder actually retained or used for prediction.
@@ -640,7 +642,7 @@ namespace vibe::coordinator {
     if (pending_idle_wake_flag_.exchange(false, std::memory_order_acq_rel)) {
       flags |= VSP_VIDEO_FLAG_DESKTOP_IDLE_WAKE;
     }
-    const uint8_t fec_pct = fec_enabled ? rt->latest_recommended_fec_pct() : 0U;
+    const uint8_t fec_pct = fec_target(rt->latest_recommended_fec_pct());
     const uint8_t min_parity = (fec_pct > 0U && is_idr) ? 1U : 0U;
     return rt->send_video_frame_packetized_ex(
       track_id, frame_id, flags, std::nullopt, fec_pct, min_parity, payload, len, stage_timings

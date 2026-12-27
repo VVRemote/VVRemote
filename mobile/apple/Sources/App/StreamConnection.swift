@@ -36,6 +36,7 @@ struct StreamCapabilities: Equatable {
     @Published private(set) var status: Status = .connecting
     @Published private(set) var size = CGSize.zero
     @Published private(set) var capabilities = StreamCapabilities()
+    @Published private(set) var diagnostics = VVNetworkDiagnostics()
     @Published private(set) var linkHealth: VVLinkHealth = .healthy
     @Published private(set) var routeIsLan = true
     @Published private(set) var routeBitrateKbps = 30_000
@@ -45,16 +46,40 @@ struct StreamCapabilities: Equatable {
     @Published var scaleState: VVHostScaleState?
     @Published var fileBanner: TransferResult?
     let metricsStore = StreamMetricsStore()
-    private let isRelayAllowed: @MainActor () -> Bool
-    var relayConsentPrompt: Bool {
-        capabilities.routeTier == .relayBlocked && isRelayAllowed()
+    @Published private(set) var live: VVLiveState?
+    @Published private(set) var failureHelp: LocalizedStringKey?
+    @Published private var relayClient: UInt64?
+    private let relayPermitted: (@MainActor (VVRouteTier) -> Bool)?
+
+    init(relayPermitted: (@MainActor (VVRouteTier) -> Bool)? = nil) {
+        self.relayPermitted = relayPermitted
     }
 
-    init(relayAllowed: @escaping @MainActor () -> Bool = { VVMeshService.shared.config.relayAllowed }) {
-        self.isRelayAllowed = relayAllowed
+    var relayGranted: Bool {
+        relayClient != nil && relayClient == session.activeClient && relayClient == live?.client
+    }
+
+    var mayGrantRelay: Bool {
+        if let relayPermitted { return relayPermitted(capabilities.routeTier) }
+        let mesh = VVMeshService.shared
+        return live != nil && live?.client == session.activeClient &&
+            mesh.config.permitsSessionRelay(on: capabilities.routeTier, status: mesh.status, busy: mesh.busy)
+    }
+
+    var relayConsentPrompt: Bool {
+        capabilities.routeTier == .relayBlocked && !relayGranted && mayGrantRelay
+    }
+
+    var recoveryClient: UInt64? {
+        guard case .waiting = status, !ended, !observing, let live,
+              let stream = session.stream, stream.client == live.client,
+              live.privacy.canRecover(awaiting: stream.awaitingFirstFrame, route: capabilities.routeTier)
+        else { return nil }
+        return live.client
     }
 
     let session = VVSession()
+    let clipboard = VVClipboardController()
     let player = VVMediaPlayer()
     let controllers = VVGameControllerManager()
     private var ended = false
@@ -75,7 +100,7 @@ struct StreamCapabilities: Equatable {
         }
     }
 
-    func open(_ device: VVDevice, options: VVDeviceOptions, clipboardSync: Bool, denied: @escaping () -> Void) async {
+    func open(_ device: VVDevice, options: VVDeviceOptions, denied: @escaping () -> Void) async {
         guard !ended, idleDisabled == nil else { return }
         idleDisabled = UIApplication.shared.isIdleTimerDisabled
         UIApplication.shared.isIdleTimerDisabled = true
@@ -89,13 +114,13 @@ struct StreamCapabilities: Equatable {
         stretch = settings.stretchToFit
         routeIsLan = VVStreamSettings.isLikelyLocalAddress(device.address)
         routeBitrateKbps = settings.effectiveBitrateKbps(forAddress: device.address)
-        player.configureDisplay(targetFPS: settings.fps, preferEDR: settings.hdr10, stretch: settings.stretchToFit)
         controllers.bind(session: session)
 
         player.onRepair = { [weak session] in session?.requestRepair() }
         player.onFirstFrame = { [weak self] size in
-            guard let self, !self.ended else { return }
+            guard let self, !self.ended, self.session.activeClient != nil else { return }
             self.size = size
+            self.live = self.session.liveState
             self.status = .displaying
             if options.value(.pip, false) { self.picture.install(self.player.displayLayer) }
             Task { await self.restoreScale(options: options) }
@@ -111,11 +136,17 @@ struct StreamCapabilities: Equatable {
             self?.session.setPresentationPaused(paused)
         }
         session.onMetrics = { [weak self] m in
-            self?.handleMetrics(m)
-        }
-        session.onClipboard = { [weak self] text in
-            guard let self, !self.ended, clipboardSync, UIApplication.shared.applicationState == .active else { return }
-            UIPasteboard.general.string = text
+            guard let self, !self.ended else { return }
+            self.handleMetrics(m)
+            let nextLive = self.session.liveState
+            if self.live != nextLive {
+                self.live = nextLive
+            }
+            var nextDiagnostics = self.diagnostics
+            nextDiagnostics.observe(client: self.session.activeClient, sample: m.networkSample)
+            if self.diagnostics != nextDiagnostics {
+                self.diagnostics = nextDiagnostics
+            }
         }
         session.onFileNotice = { [weak self] raw in
             if let notice = try? JSONDecoder().decode(TransferResult.self, from: Data(raw.utf8)),
@@ -130,26 +161,34 @@ struct StreamCapabilities: Equatable {
             try await session.connect(
                 device, settings: settings,
                 supportsAV1: VVMediaPlayer.supportsAV1,
-                clipboardSync: clipboardSync,
                 reachableMeshIPs: VVMeshService.shared.status.reachableIPv4Set,
                 sink: player,
                 onHealth: { [weak self] next in
                     guard let self, !self.ended else { return }
                     self.linkHealth = next
-                    if case .reconnecting = next { self.handleMetrics(VVStreamMetrics()) }
+                    if case .reconnecting = next {
+                        self.live = nil
+                        self.relayClient = nil
+                        self.status = .waiting
+                        self.handleMetrics(VVStreamMetrics())
+                        self.diagnostics = VVNetworkDiagnostics()
+                    }
                 },
                 onRouteTier: { [weak self] lan, kbps in
-                    self?.routeIsLan = lan
-                    self?.routeBitrateKbps = kbps
+                    guard let self, !self.ended, let fps = self.session.stream?.currentTargetFPS else { return }
+                    self.routeIsLan = lan
+                    self.routeBitrateKbps = kbps
+                    self.player.configureDisplay(targetFPS: fps, preferEDR: settings.hdr10, stretch: self.stretch)
                 }
             ) { [weak self] error in
                 guard let self, !self.ended else { return }
                 if (error as? VVSessionError) == .authorizationDenied {
                     self.end()
                     denied()
-                } else { self.end(.failed(error.localizedDescription)) }
+                } else { self.fail(error) }
             }
             guard !ended, !ready else { return }
+            live = session.liveState
             status = .waiting
         } catch is CancellationError {
             end()
@@ -158,7 +197,7 @@ struct StreamCapabilities: Equatable {
             end()
             denied()
         } catch {
-            end(.failed(error.localizedDescription))
+            fail(error)
         }
     }
 
@@ -171,6 +210,82 @@ struct StreamCapabilities: Equatable {
         }
     }
 
+    private func fail(_ error: Error) {
+        if (error as? VVSessionError) == .unavailable {
+            failureHelp = "live.privacyUnavailable"
+        } else if (error as? VVSessionError) == .firstFrame && live?.privacy.locked == true {
+            failureHelp = "live.lockedHelp"
+        }
+        end(.failed(error.localizedDescription))
+    }
+
+    func changePrivacy(_ change: VVPrivacyChange, client: UInt64, options: VVDeviceOptions) {
+        guard let peer = options.deviceID, live?.client == client, session.activeClient(for: peer) == client,
+              change == .startupRecovery ? recoveryClient == client : ready else { return }
+        apply { [self] in
+            guard !ended, UIApplication.shared.applicationState == .active,
+                  session.activeClient(for: peer) == client else { return false }
+            let ok: Bool
+            switch change {
+            case .startupRecovery:
+                guard recoveryClient == client else { return false }
+                ok = await session.setPrivacyScreen(false, client: client, startupRecovery: true)
+            case .screen(let enable):
+                ok = await session.setPrivacyScreen(enable, client: client, startupRecovery: false)
+            case .curtain(let enable):
+                ok = await session.setPrivacyCurtain(enable, client: client)
+            }
+            guard ok, !ended, session.activeClient(for: peer) == client else { return false }
+            change.save(to: options)
+            live = session.liveState
+            return true
+        }
+    }
+
+    func changeMicrophone(_ enabled: Bool, client: UInt64, options: VVDeviceOptions) {
+        guard ready, !ended, !observing, !enabled || (!applying && linkHealth == .healthy),
+              let live, live.client == client,
+              let peer = options.deviceID, session.activeClient(for: peer) == client,
+              let stream = session.stream, stream.client == client, stream.allowsLiveChange else { return }
+        if live.microphoneNegotiated || !enabled {
+            guard stream.setMicrophone(enabled) else { changeFailed = true; return }
+        }
+        // A session launched without a microphone cannot be upgraded in-place.
+        options.set(.mic, enabled)
+        self.live = session.liveState
+    }
+
+    func changeRelay(_ allowed: Bool, client: UInt64) {
+        guard client == live?.client, session.activeClient == client, allowed != relayGranted,
+              !allowed || mayGrantRelay else { return }
+        let tier = capabilities.routeTier
+        apply { [self] in
+            guard !ended, await session.setRelayConsent(allowed, client: client, tier: tier),
+                  !ended, client == session.activeClient else { return false }
+            relayClient = allowed ? client : nil
+            return true
+        }
+    }
+
+    func setNetworkDebug(_ enabled: Bool) {
+        guard !ended, let client = session.activeClient,
+              let ticket = diagnostics.request(client: client, enabled: enabled) else { return }
+        session.setObservability(enabled, client: client) { [weak self] accepted in
+            self?.diagnostics.complete(ticket, accepted: accepted)
+        }
+    }
+
+    func copyNetworkHistory() async -> Bool {
+        guard diagnostics.hasHistory, let client = session.activeClient,
+              let text = try? await session.perform({ VVNetworkSample.read(client, full: true) }),
+              !ended, session.activeClient == client, UIApplication.shared.applicationState == .active,
+              UIApplication.shared.isProtectedDataAvailable else { return false }
+        // Keep the user's local copy out of the automatic clipboard channel.
+        UIPasteboard.general.setItems([["public.utf8-plain-text": text,
+                                        VVClipboardPolicy.localOnly: Data([1])]],
+                                      options: [.localOnly: true])
+        return true
+    }
     func apply(_ operation: @escaping () async -> Bool) {
         guard !applying, !ended else { return }
         applying = true
@@ -179,11 +294,6 @@ struct StreamCapabilities: Equatable {
             applying = false
             if !ended { changeFailed = !ok }
         }
-    }
-
-    func pushLocalClipboard() {
-        guard ready, let text = UIPasteboard.general.string, !text.isEmpty else { return }
-        session.sendClipboard(text)
     }
 
     private func restoreScale(options: VVDeviceOptions) async {
@@ -212,21 +322,23 @@ struct StreamCapabilities: Equatable {
         }
     }
 
-    func changeVideo(_ edit: VVLiveVideo, options: VVDeviceOptions) async -> Bool {
-        guard ready, !applying, !ended else { return false }
+    func changeVideo(_ edit: VVLiveVideo, target: VVVideoEditTarget, options: VVDeviceOptions) async -> Bool {
+        guard ready, !applying, !ended, edit.tier == target.tier, let peer = options.deviceID,
+              session.activeClient(for: peer) == target.id else { return false }
         applying = true
         defer { applying = false }
-        guard await session.applyVideo(edit), !ended else { return false }
+        guard await session.applyVideo(edit, client: target.id), !ended else { return false }
         edit.saveChanges(to: options)
-        player.configureDisplay(targetFPS: edit.rate > 0 ? edit.rate : edit.maximumFPS,
-                                preferEDR: options.value(.hdr, false), stretch: stretch)
         return true
     }
 
     func end(_ next: Status = .closed) {
         guard !ended else { return }
         ended = true
+        diagnostics = VVNetworkDiagnostics()
         status = next
+        live = nil
+        relayClient = nil
         fileBanner = nil
         if let handoverToken { VVNetworkLifecycle.shared.removeObserver(handoverToken) }
         handoverToken = nil
@@ -236,7 +348,7 @@ struct StreamCapabilities: Equatable {
         player.onFirstFrame = nil
         session.onMetrics = nil
         session.onCursor = nil
-        session.onClipboard = nil
+        clipboard.suspend()
         session.onFileNotice = nil
         let app = UIApplication.shared
         var bgTask = UIBackgroundTaskIdentifier.invalid

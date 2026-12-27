@@ -19,9 +19,12 @@ use crate::{cstr_to_string, ffi_block_on, ffi_catch, get_client, get_server};
 pub use crate::ffi_abr::*;
 pub use crate::ffi_clipboard::*;
 pub use crate::ffi_cursor::*;
+pub use crate::privacy_state::vibe_server_report_privacy_curtain;
 pub use crate::display_scale::{VibeDisplayScaleInfo, vibe_server_pump_display_scale};
+pub use crate::host_actions::{vibe_server_enable_host_actions, vibe_server_pump_host_action};
 pub use crate::ffi_analytics::*;
 pub use crate::ffi_desktop_ext::*;
+pub use crate::desktop_media::vibe_server_set_desktop_media_capabilities;
 pub use crate::ffi_patch::*;
 pub use crate::experiment_control::{
     vibe_client_apply_experiments, vibe_server_pump_experiments,
