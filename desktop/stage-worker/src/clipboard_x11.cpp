@@ -18,7 +18,7 @@ namespace vibe::clipboard {
     struct Connection {
       xcb_connection_t *c = nullptr;
       xcb_window_t id = XCB_NONE;
-      xcb_atom_t clipboard {}, utf8 {}, targets {}, value {};
+      xcb_atom_t clipboard {}, utf8 {}, targets {}, value {}, password_hint {}, uri_list {};
       xcb_atom_t atom(const char *name) const {
         auto reply = owned(xcb_intern_atom_reply(c,
             xcb_intern_atom(c, false, uint16_t(std::strlen(name)), name), nullptr));
@@ -35,7 +35,9 @@ namespace vibe::clipboard {
         utf8 = atom("UTF8_STRING");
         targets = atom("TARGETS");
         value = atom("_VVREMOTE_TEXT");
-        if (!clipboard || !utf8 || !targets || !value) return;
+        password_hint = atom("x-kde-passwordManagerHint");
+        uri_list = atom("text/uri-list");
+        if (!clipboard || !utf8 || !targets || !value || !password_hint || !uri_list) return;
         id = xcb_generate_id(c);
         xcb_create_window(c, XCB_COPY_FROM_PARENT, id, it.data->root, 0, 0, 1, 1, 0,
                           XCB_WINDOW_CLASS_INPUT_ONLY, XCB_COPY_FROM_PARENT, 0, nullptr);
@@ -113,6 +115,29 @@ namespace vibe::clipboard {
         });
       }
     };
+    enum class NotifyStatus { Ok, Refused, Timeout };
+
+    NotifyStatus wait_selection_notify(
+        Connection &x,
+        xcb_atom_t expected_target,
+        std::chrono::steady_clock::time_point end) {
+      pollfd fd {xcb_get_file_descriptor(x.c), POLLIN, 0};
+      while (!xcb_connection_has_error(x.c)) {
+        while (auto event = owned(xcb_poll_for_event(x.c))) {
+          if ((event->response_type & 127) != XCB_SELECTION_NOTIFY) continue;
+          const auto *note = reinterpret_cast<xcb_selection_notify_event_t *>(event.get());
+          if (note->selection != x.clipboard || note->target != expected_target) continue;
+          return note->property == x.value ? NotifyStatus::Ok : NotifyStatus::Refused;
+        }
+        const auto now = std::chrono::steady_clock::now();
+        if (now >= end) break;
+        const auto remaining_ms = std::chrono::duration_cast<std::chrono::milliseconds>(end - now).count();
+        const int wait_ms = remaining_ms > 50 ? 50 : (remaining_ms > 0 ? int(remaining_ms) : 1);
+        if (poll(&fd, 1, wait_ms) < 0 && errno != EINTR) break;
+      }
+      return NotifyStatus::Timeout;
+    }
+
     Owner &local_owner() { static Owner owner; return owner; }
   }
 
@@ -126,25 +151,35 @@ namespace vibe::clipboard {
       std::lock_guard guard(own.lock);
       return own.text;
     }
-    xcb_convert_selection(x.c,x.id,x.clipboard,x.utf8,x.value,XCB_CURRENT_TIME);
-    xcb_flush(x.c);
-    pollfd fd {xcb_get_file_descriptor(x.c),POLLIN,0};
     const auto end = std::chrono::steady_clock::now() + std::chrono::milliseconds(300);
-    while (std::chrono::steady_clock::now() < end && !xcb_connection_has_error(x.c)) {
-      if (auto event = owned(xcb_poll_for_event(x.c))) {
-        if ((event->response_type & 127) != XCB_SELECTION_NOTIFY) continue;
-        const auto *note = reinterpret_cast<xcb_selection_notify_event_t *>(event.get());
-        if (note->property != x.value || note->selection != x.clipboard) return {};
-        auto reply = owned(xcb_get_property_reply(x.c, xcb_get_property(x.c,true,x.id,x.value,
-            x.utf8,0,max_text_bytes / 4),nullptr));
-        if (!reply || reply->type != x.utf8 || reply->format != 8 || reply->bytes_after) return {};
-        int n = xcb_get_property_value_length(reply.get());
-        if (n <= 0 || size_t(n) > max_text_bytes) return {};
-        return std::string(static_cast<const char *>(xcb_get_property_value(reply.get())),size_t(n));
+
+    xcb_convert_selection(x.c, x.id, x.clipboard, x.targets, x.value, XCB_CURRENT_TIME);
+    xcb_flush(x.c);
+    const auto targets_status = wait_selection_notify(x, x.targets, end);
+    if (targets_status == NotifyStatus::Timeout) return {};
+    if (targets_status == NotifyStatus::Ok) {
+      auto reply = owned(xcb_get_property_reply(x.c, xcb_get_property(x.c, true, x.id, x.value,
+          XCB_ATOM_ATOM, 0, 1024), nullptr));
+      if (!reply || reply->type != XCB_ATOM_ATOM || reply->format != 32 || reply->bytes_after) return {};
+      const auto *atoms = static_cast<const xcb_atom_t *>(xcb_get_property_value(reply.get()));
+      const auto count = size_t(xcb_get_property_value_length(reply.get())) / sizeof(xcb_atom_t);
+      bool has_utf8 = false;
+      for (size_t i = 0; i < count; ++i) {
+        if (atoms[i] == x.password_hint || atoms[i] == x.uri_list) return {};
+        if (atoms[i] == x.utf8) has_utf8 = true;
       }
-      if (poll(&fd,1,50) < 0 && errno != EINTR) break;
+      if (!has_utf8) return {};
     }
-    return {};
+
+    xcb_convert_selection(x.c, x.id, x.clipboard, x.utf8, x.value, XCB_CURRENT_TIME);
+    xcb_flush(x.c);
+    if (wait_selection_notify(x, x.utf8, end) != NotifyStatus::Ok) return {};
+    auto reply = owned(xcb_get_property_reply(x.c, xcb_get_property(x.c, true, x.id, x.value,
+        x.utf8, 0, max_text_bytes / 4), nullptr));
+    if (!reply || reply->type != x.utf8 || reply->format != 8 || reply->bytes_after) return {};
+    int n = xcb_get_property_value_length(reply.get());
+    if (n <= 0 || size_t(n) > max_text_bytes) return {};
+    return std::string(static_cast<const char *>(xcb_get_property_value(reply.get())), size_t(n));
   }
 
   bool write_text(std::string_view text, bool) {

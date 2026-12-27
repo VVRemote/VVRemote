@@ -1,4 +1,66 @@
 #pragma once
+#include <filesystem>
+#include <fstream>
+#include <string>
+#include <vector>
+
+namespace vibe::host_daemon::pulse_journal {
+  [[nodiscard]] inline std::filesystem::path recovery_path(const std::filesystem::path &config_dir) {
+    if (config_dir.empty()) return {};
+    return config_dir / "host_audio_recovery.txt";
+  }
+
+  [[nodiscard]] inline bool exists(const std::filesystem::path &path) noexcept {
+    if (path.empty()) return false;
+    std::error_code ec;
+    return std::filesystem::is_regular_file(path, ec);
+  }
+
+  inline bool write_sink(const std::filesystem::path &path, const std::string &sink_name) noexcept {
+    if (path.empty() || sink_name.empty()) return false;
+    try {
+      std::error_code ec;
+      if (const auto parent = path.parent_path(); !parent.empty()) {
+        std::filesystem::create_directories(parent, ec);
+      }
+      const auto tmp = std::filesystem::path(path.string() + ".tmp");
+      {
+        std::ofstream out(tmp, std::ios::trunc);
+        if (!out) return false;
+        out << sink_name << "\n";
+        out.flush();
+        if (!out.good()) return false;
+      }
+      std::filesystem::rename(tmp, path, ec);
+      return !ec;
+    } catch (...) {
+      return false;
+    }
+  }
+
+  [[nodiscard]] inline std::vector<std::string> read_sinks(const std::filesystem::path &path) noexcept {
+    std::vector<std::string> sinks;
+    if (!pulse_journal::exists(path)) return sinks;
+    try {
+      std::ifstream in(path);
+      std::string line;
+      while (std::getline(in, line)) {
+        while (!line.empty() && (line.back() == '\r' || line.back() == '\n')) {
+          line.pop_back();
+        }
+        if (!line.empty()) sinks.push_back(std::move(line));
+      }
+    } catch (...) {}
+    return sinks;
+  }
+
+  inline void remove(const std::filesystem::path &path) noexcept {
+    if (path.empty()) return;
+    std::error_code ec;
+    std::filesystem::remove(path, ec);
+  }
+}  // namespace vibe::host_daemon::pulse_journal
+
 #if defined(VIBE_HAS_PULSE)
 #include "host_audio_streamer.h"
 #include <pulse/pulseaudio.h>
@@ -6,7 +68,6 @@
 #include <thread>
 #include <chrono>
 #include <cstring>
-#include <string>
 
 namespace vibe::host_daemon {
   // PulseAudio and the PipeWire PulseAudio bridge both expose the monitor of
@@ -16,7 +77,9 @@ namespace vibe::host_daemon {
     pa_context *context_ = nullptr;
     pa_stream *stream_ = nullptr;
     uint32_t index_ = PA_INVALID_INDEX;
+    std::string sink_name_;
     std::string monitor_;
+    std::filesystem::path journal_path_;
     bool muted_by_us_ = false;
     bool original_mute_ = false;
     HostOpusAudioEncoder encoder_;
@@ -40,6 +103,26 @@ namespace vibe::host_daemon {
       pa_operation_unref(op);
       return done;
     }
+    void recover_previous_crash_mute() {
+      if (!context_ || pa_context_get_state(context_) != PA_CONTEXT_READY) return;
+      if (!pulse_journal::exists(journal_path_)) return;
+      const auto sinks = pulse_journal::read_sinks(journal_path_);
+      auto done = [](pa_context *, int result, void *out) { *static_cast<int *>(out) = result; };
+      for (const auto &sink : sinks) {
+        int success = 0;
+        (void)complete(pa_context_set_sink_mute_by_name(context_, sink.c_str(), 0, done, &success));
+      }
+      pulse_journal::remove(journal_path_);
+    }
+    bool connect_context() {
+      loop_ = pa_mainloop_new();
+      if (!loop_) return false;
+      context_ = pa_context_new(pa_mainloop_get_api(loop_), "VV Remote");
+      if (!context_ || pa_context_connect(context_, nullptr, PA_CONTEXT_NOAUTOSPAWN, nullptr) < 0 ||
+          !wait_for([&] { return pa_context_get_state(context_) == PA_CONTEXT_READY; })) return false;
+      recover_previous_crash_mute();
+      return true;
+    }
     bool mute(bool value) {
       if (index_ == PA_INVALID_INDEX || original_mute_ || muted_by_us_ == value) return true;
       int success=0;
@@ -47,14 +130,15 @@ namespace vibe::host_daemon {
       if (!complete(pa_context_set_sink_mute_by_index(context_, index_,value,done,&success)) || !success)
         return false;
       muted_by_us_ = value;
+      if (value) {
+        (void)pulse_journal::write_sink(journal_path_, sink_name_);
+      } else {
+        pulse_journal::remove(journal_path_);
+      }
       return true;
     }
     bool open() {
-      loop_ = pa_mainloop_new();
-      if (!loop_) return false;
-      context_ = pa_context_new(pa_mainloop_get_api(loop_),"VV Remote");
-      if (!context_ || pa_context_connect(context_,nullptr,PA_CONTEXT_NOAUTOSPAWN,nullptr)<0 ||
-          !wait_for([&]{return pa_context_get_state(context_)==PA_CONTEXT_READY;})) return false;
+      if (!connect_context()) return false;
       std::string name;
       auto find_sink = [](pa_context *, const pa_server_info *info, void *user) {
         if (info && info->default_sink_name) *static_cast<std::string *>(user)=info->default_sink_name;
@@ -64,10 +148,14 @@ namespace vibe::host_daemon {
         auto &self = *static_cast<PulseMonitor *>(user);
         if (end || !info || !info->monitor_source_name) return;
         self.index_=info->index;
+        self.sink_name_ = info->name ? info->name : "";
         self.original_mute_=info->mute!=0;
         self.monitor_=info->monitor_source_name;
       };
-      return complete(pa_context_get_sink_info_by_name(context_,name.c_str(),find_monitor,this)) && !monitor_.empty();
+      if (!complete(pa_context_get_sink_info_by_name(context_,name.c_str(),find_monitor,this)) || monitor_.empty())
+        return false;
+      if (sink_name_.empty()) sink_name_ = std::move(name);
+      return true;
     }
     void stop_recording() {
       if (!stream_) return;
@@ -87,6 +175,7 @@ namespace vibe::host_daemon {
       if (loop_) { pa_mainloop_free(loop_); loop_=nullptr; }
       index_=PA_INVALID_INDEX;
       original_mute_=muted_by_us_=false;
+      sink_name_.clear();
       monitor_.clear();
     }
     bool capture() {
@@ -112,13 +201,18 @@ namespace vibe::host_daemon {
       return true;
     }
   public:
-    explicit PulseMonitor(const EncodedAudioPacketCallback &send):send_(send) {}
+    explicit PulseMonitor(const std::filesystem::path &config_dir, const EncodedAudioPacketCallback &send)
+        : journal_path_(pulse_journal::recovery_path(config_dir)), send_(send) {}
     ~PulseMonitor() { close(); }
     void run(const std::atomic<bool> &stop, const std::atomic<uint8_t> &route) {
       using T = HostAudioRoutingTarget;
       using namespace std::chrono_literals;
       while (!stop.load(std::memory_order_acquire)) {
         const auto mode = static_cast<T>(route.load(std::memory_order_acquire));
+        if (!context_ && pulse_journal::exists(journal_path_)) {
+          (void)connect_context();
+          close();
+        }
         if (mode == T::StandbyRestore || mode == T::ActiveHostOnly) {
           if (loop_) close();
           std::this_thread::sleep_for(65ms);

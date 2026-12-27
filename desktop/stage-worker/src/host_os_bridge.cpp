@@ -30,10 +30,12 @@
   #include <unistd.h>
   #if defined(VIBE_HAS_X11)
     #include <X11/Xlib.h>
+    #include <X11/Xutil.h>
     #include <X11/keysym.h>
     #include <X11/extensions/XTest.h>
   #endif
 #endif
+#include "host_input_x11.h"
 
 #if defined(VIBE_HAS_X11)
 void initialize_host_x11() { XInitThreads(); }
@@ -120,7 +122,9 @@ namespace vibe::host_daemon {
 
   HostOsBridge::~HostOsBridge() {
     cancel_touch();
+    clear_held_inputs();
 #if !defined(_WIN32) && defined(VIBE_HAS_X11)
+    std::lock_guard<std::mutex> x_lock(x_mutex_);
     if (x_display_ != nullptr) {
       XCloseDisplay(static_cast<Display *>(x_display_));
       x_display_ = nullptr;
@@ -470,6 +474,7 @@ namespace vibe::host_daemon {
 #elif defined(__APPLE__)
     mac_input_.move(dx, dy, nullptr);
 #elif defined(VIBE_HAS_X11)
+    std::lock_guard<std::mutex> x_lock(x_mutex_);
     if (x_display_ != nullptr) {
       auto *dpy = static_cast<Display *>(x_display_);
       XTestFakeRelativeMotionEvent(dpy, dx, dy, CurrentTime);
@@ -508,10 +513,11 @@ namespace vibe::host_daemon {
     const auto view = stream_viewport();
     mac_input_.move(cx, cy, &view);
 #elif defined(VIBE_HAS_X11)
+    const auto view = stream_viewport();
+    std::lock_guard<std::mutex> x_lock(x_mutex_);
     if (x_display_ != nullptr) {
       auto *dpy = static_cast<Display *>(x_display_);
       const int scr = DefaultScreen(dpy);
-      const auto view = stream_viewport();
       const int px = view.content_w > 0 ? view.pixel_x(cx / 65535.f) :
           (cx * std::max(1, DisplayWidth(dpy, scr) - 1)) / 65535;
       const int py = view.content_h > 0 ? view.pixel_y(cy / 65535.f) :
@@ -548,14 +554,15 @@ namespace vibe::host_daemon {
 #elif defined(__APPLE__)
     mac_input_.button(button_number, release);
 #elif defined(VIBE_HAS_X11)
+    const unsigned int xbtn = x11_input::map_mouse_button(button_number);
+    if (xbtn == 0U) return;
+    std::lock_guard<std::mutex> x_lock(x_mutex_);
     if (x_display_ != nullptr) {
       auto *dpy = static_cast<Display *>(x_display_);
-      unsigned int xbtn = 1U;
-      if (button_number == 2) xbtn = 2U;
-      else if (button_number == 3) xbtn = 3U;
-      else if (button_number == 4) xbtn = 8U;
-      else if (button_number == 5) xbtn = 9U;
       XTestFakeButtonEvent(dpy, xbtn, release ? False : True, CurrentTime);
+      if (xbtn < held_x11_buttons_.size()) {
+        held_x11_buttons_[xbtn] = !release;
+      }
       XFlush(dpy);
     }
 #else
@@ -575,6 +582,7 @@ namespace vibe::host_daemon {
 #elif defined(__APPLE__)
     mac_input_.scroll(wheel_delta_120, 0);
 #elif defined(VIBE_HAS_X11)
+    std::lock_guard<std::mutex> x_lock(x_mutex_);
     if (x_display_ != nullptr) {
       auto *dpy = static_cast<Display *>(x_display_);
       wheel_y_ += std::clamp(wheel_delta_120,-1920,1920);
@@ -604,6 +612,7 @@ namespace vibe::host_daemon {
 #elif defined(__APPLE__)
     mac_input_.scroll(0, hwheel_delta_120);
 #elif defined(VIBE_HAS_X11)
+    std::lock_guard<std::mutex> x_lock(x_mutex_);
     if (x_display_ != nullptr) {
       auto *dpy = static_cast<Display *>(x_display_);
       wheel_x_ += std::clamp(hwheel_delta_120,-1920,1920);
@@ -667,6 +676,7 @@ namespace vibe::host_daemon {
     mac_input_.key(modcode, release, !release && repeat_modcode_ == modcode);
 #elif defined(VIBE_HAS_X11)
     (void) flags;
+    std::lock_guard<std::mutex> x_lock(x_mutex_);
     if (x_display_ != nullptr) {
       auto *dpy = static_cast<Display *>(x_display_);
       const KeySym ks = vk_to_x11_keysym(modcode);
@@ -674,6 +684,7 @@ namespace vibe::host_daemon {
         const KeyCode kc = XKeysymToKeycode(dpy, ks);
         if (kc != 0) {
           XTestFakeKeyEvent(dpy, kc, release ? False : True, CurrentTime);
+          held_x11_keys_[kc] = !release;
           XFlush(dpy);
         }
       }
@@ -723,6 +734,34 @@ namespace vibe::host_daemon {
     }
 #if defined(__APPLE__)
     mac_input_.release_all();
+#elif !defined(_WIN32) && defined(VIBE_HAS_X11)
+    std::lock_guard<std::mutex> x_lock(x_mutex_);
+    if (x_display_ != nullptr) {
+      auto *dpy = static_cast<Display *>(x_display_);
+      bool emitted = false;
+      for (unsigned int btn = 0; btn < held_x11_buttons_.size(); ++btn) {
+        if (held_x11_buttons_[btn]) {
+          XTestFakeButtonEvent(dpy, btn, False, CurrentTime);
+          held_x11_buttons_[btn] = false;
+          emitted = true;
+        }
+      }
+      for (unsigned int kc = 0; kc < held_x11_keys_.size(); ++kc) {
+        if (held_x11_keys_[kc]) {
+          XTestFakeKeyEvent(dpy, static_cast<KeyCode>(kc), False, CurrentTime);
+          held_x11_keys_[kc] = false;
+          emitted = true;
+        }
+      }
+      if (emitted) {
+        XFlush(dpy);
+      }
+    } else {
+      held_x11_buttons_.fill(false);
+      held_x11_keys_.fill(false);
+    }
+    wheel_x_ = 0;
+    wheel_y_ = 0;
 #endif
   }
 
@@ -770,6 +809,9 @@ namespace vibe::host_daemon {
     );
 #elif defined(__APPLE__)
     mac_input_.text(utf8_text);
+#elif defined(VIBE_HAS_X11)
+    std::lock_guard<std::mutex> x_lock(x_mutex_);
+    x11_input::inject_unicode_utf8_x11(static_cast<Display *>(x_display_), utf8_text, held_x11_keys_);
 #else
     (void) write_clipboard_utf8(std::string(utf8_text));
 #endif

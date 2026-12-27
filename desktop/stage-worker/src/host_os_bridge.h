@@ -5,6 +5,7 @@
  */
 #pragma once
 
+#include <array>
 #include <atomic>
 #include <chrono>
 #include <cstdint>
@@ -122,8 +123,11 @@ namespace vibe::host_daemon {
 #if defined(__APPLE__)
     mac::Input mac_input_;
 #elif !defined(_WIN32) && defined(VIBE_HAS_X11)
+    std::mutex x_mutex_;
     void *x_display_ = nullptr;
     int wheel_x_ = 0, wheel_y_ = 0;
+    std::array<bool, 256> held_x11_keys_ {};
+    std::array<bool, 16> held_x11_buttons_ {};
 #endif
   };
 

@@ -383,7 +383,7 @@ namespace vibe::host_daemon {
 #elif defined(__APPLE__)
       mac_audio::run(stop, config_dir, send_cb);
 #elif defined(VIBE_HAS_PULSE)
-      PulseMonitor monitor(send_cb);
+      PulseMonitor monitor(config_dir, send_cb);
       monitor.run(stop, target_raw);
 #else
       while (!stop.load(std::memory_order_acquire)) {

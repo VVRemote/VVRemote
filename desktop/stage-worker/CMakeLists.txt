@@ -478,6 +478,32 @@ if(VIBE_STAGE_BUILD_TESTS)
     target_include_directories(test_host_audio_streamer PRIVATE src)
     target_link_libraries(test_host_audio_streamer PRIVATE vibe_host_video vibe_stage_core)
     add_test(NAME test_host_audio_streamer COMMAND test_host_audio_streamer)
+    add_executable(test_host_linux_guards tests/test_host_linux_guards.cpp)
+    target_include_directories(test_host_linux_guards PRIVATE src)
+    target_link_libraries(test_host_linux_guards PRIVATE vibe_host_video)
+    if(TARGET PkgConfig::PULSE_AUDIO)
+        target_compile_definitions(test_host_linux_guards PRIVATE VIBE_HAS_PULSE=1)
+        target_link_libraries(test_host_linux_guards PRIVATE PkgConfig::PULSE_AUDIO)
+    endif()
+    add_test(NAME test_host_linux_guards COMMAND test_host_linux_guards)
+    if(VIBE_X11_FOUND AND TARGET PkgConfig::XCB_CLIP)
+        find_program(VIBE_XVFB_RUN xvfb-run)
+        find_program(VIBE_XCLIP xclip)
+        if(VIBE_XVFB_RUN AND VIBE_XCLIP)
+            add_executable(test_host_x11 tests/test_host_x11.cpp
+                src/host_os_bridge.cpp src/host_gamepad.cpp src/clipboard_platform.cpp)
+            target_include_directories(test_host_x11 PRIVATE "${VIBEPOLLO_ROOT}")
+            target_compile_definitions(test_host_x11 PRIVATE VIBE_HAS_X11=1
+                VIBE_WITH_VSP_QUIC_FFI=1 VIBE_WITH_EASYTIER_FFI=1 VIBE_VSP_COORDINATOR_STANDALONE_TEST=1)
+            vibe_enable_xcb(test_host_x11)
+            target_link_libraries(test_host_x11 PRIVATE vibe_host_video nlohmann_json::nlohmann_json
+                ${VIBE_X11_LIBS} ${VIBE_FFI_PLATFORM_LIBS})
+            # Isolate synthetic pointer, key and clipboard events from the user's own desktop.
+            add_test(NAME test_host_x11 COMMAND ${CMAKE_COMMAND} -E env VIBE_TEST_X11=1
+                "${VIBE_XVFB_RUN}" -a -s "-screen 0 640x480x24 -nolisten tcp" $<TARGET_FILE:test_host_x11>)
+            set_tests_properties(test_host_x11 PROPERTIES TIMEOUT 20)
+        endif()
+    endif()
     if(VIBE_FFMPEG_FOUND)
         add_executable(test_desktop_sdr tests/test_desktop_sdr.cpp)
         target_link_libraries(test_desktop_sdr PRIVATE vibe_host_video)
@@ -594,24 +620,6 @@ if(VIBE_BUILD_HOST_DAEMON AND DEFINED EASYTIER_FFI_STATIC_LIB AND EXISTS "${EASY
     if(VIBE_STAGE_BUILD_TESTS)
         enable_testing()
         add_test(NAME test_vibe_host_daemon_selftest COMMAND vv-host-daemon --self-test)
-        if(VIBE_X11_FOUND AND TARGET PkgConfig::XCB_CLIP)
-            find_program(VIBE_XVFB_RUN xvfb-run)
-            find_program(VIBE_XCLIP xclip)
-            if(VIBE_XVFB_RUN AND VIBE_XCLIP)
-                add_executable(test_host_x11 tests/test_host_x11.cpp
-                    src/host_os_bridge.cpp src/host_gamepad.cpp src/clipboard_platform.cpp)
-                target_include_directories(test_host_x11 PRIVATE "${VIBEPOLLO_ROOT}")
-                target_compile_definitions(test_host_x11 PRIVATE VIBE_HAS_X11=1
-                    VIBE_WITH_VSP_QUIC_FFI=1 VIBE_WITH_EASYTIER_FFI=1 VIBE_VSP_COORDINATOR_STANDALONE_TEST=1)
-                vibe_enable_xcb(test_host_x11)
-                target_link_libraries(test_host_x11 PRIVATE vibe_host_video nlohmann_json::nlohmann_json
-                    ${VIBE_X11_LIBS} ${VIBE_FFI_PLATFORM_LIBS})
-                # Isolate synthetic pointer, key and clipboard events from the user's own desktop.
-                add_test(NAME test_host_x11 COMMAND ${CMAKE_COMMAND} -E env VIBE_TEST_X11=1
-                    "${VIBE_XVFB_RUN}" -a -s "-screen 0 640x480x24 -nolisten tcp" $<TARGET_FILE:test_host_x11>)
-                set_tests_properties(test_host_x11 PROPERTIES TIMEOUT 20)
-            endif()
-        endif()
     endif()
 endif()
 
