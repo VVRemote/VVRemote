@@ -147,26 +147,27 @@ pub mod tauri_commands {
             audio_status_from_diagnostics(&host_diagnostics),
         );
 
-        Ok(json!({
-            "ipc_endpoint": state.host_ipc.endpoint_path(),
-            "host_status": host_status,
-            "host_config": host_config,
-            "host_diagnostics": host_diagnostics,
-            "host_audio_driver": host_audio_driver,
-            "paired_clients": runtime.clients,
-            "host_apps": apps.get("apps").cloned().unwrap_or_else(|| json!([])),
-            "telemetry": runtime.telemetry,
-            "fleet": fleet?,
-            "controller_profiles": state.store.profiles(),
-            "running_app_ids": {},
-            "p2p_prewarm": background_checks,
-            "wol_macs": state.store.wol_macs(),
-            "default_download_dir": default_dl_dir,
-            "controller_ed25519_pubkey_hex": state.store.controller_record().ed25519_pubkey_hex,
-            "nat_diagnostics": nat,
-            "stage_status": state.stage_sup.status(),
-            "autostart_status": autostart?,
-        }))
+        Ok(crate::bootstrap_payload::build_workbench_bootstrap_payload(
+            crate::bootstrap_payload::WorkbenchBootstrapInputs {
+                ipc_endpoint: state.host_ipc.endpoint_path().to_string(),
+                host_status,
+                host_config,
+                host_diagnostics,
+                host_audio_driver,
+                paired_clients: runtime.clients,
+                host_apps: apps.get("apps").cloned().unwrap_or_else(|| json!([])),
+                telemetry: runtime.telemetry,
+                fleet,
+                controller_profiles: json!(state.store.profiles()),
+                p2p_prewarm: background_checks,
+                wol_macs: json!(state.store.wol_macs()),
+                default_download_dir: default_dl_dir,
+                controller_ed25519_pubkey_hex: state.store.controller_record().ed25519_pubkey_hex.clone(),
+                nat_diagnostics: nat,
+                stage_status: state.stage_sup.status(),
+                autostart,
+            },
+        ))
     }
 
     #[tauri::command]

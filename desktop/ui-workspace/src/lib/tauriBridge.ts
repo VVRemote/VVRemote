@@ -302,8 +302,9 @@ export interface WorkbenchBootstrapPayload {
   controller_ed25519_pubkey_hex?: string;
   nat_diagnostics: NatDiagnosticsReport;
   stage_status: StageSupervisorStatus;
-  autostart_status?: AutostartStatus;
+  autostart_status?: AutostartStatus | null;
   host_audio_driver?: HostAudioDriverStatus;
+  bootstrap_warnings?: string[];
 }
 
 export interface StageLaunchRequest {

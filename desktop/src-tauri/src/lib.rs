@@ -2,6 +2,8 @@
 //! `vv-remote` (`L2` Unified Controller + Host Desktop Daemon, `< 8 MB` steady-state Rust 2024).
 
 pub mod app_updater;
+#[cfg(any(test, feature = "desktop-shell"))]
+pub(crate) mod bootstrap_payload;
 mod network_report;
 pub mod autostart;
 pub mod commands;

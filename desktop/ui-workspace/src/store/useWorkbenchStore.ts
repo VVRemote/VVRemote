@@ -2,7 +2,7 @@ import { tr, openLanguageSettings } from '@/i18n';
 import { create } from 'zustand';
 import type { NetworkSnapshot } from '@/lib/networkPreferences';
 import { createProfileActions, pendingPreferences, restoreProfiles } from './controllerPreferences';
-import { retainSnapshot, sharedRefresh } from './refresh';
+import { retainSnapshot, sanitizeBootstrapError, sanitizeBootstrapWarnings, sharedRefresh } from './refresh';
 import {
   type FleetDeviceCard,
   type RemoteAppTile,
@@ -81,6 +81,9 @@ function pruneCommittedDirtyPatch(
 export const useWorkbenchStore = create<WorkbenchStore>((set, get, api) => ({
   ready: false,
   controllerReady: false,
+  bootstrapping: false,
+  bootstrapError: null,
+  bootstrapWarnings: [],
   prewarmEnabled: false,
   controllerNetwork: null,
   activeSection: openLanguageSettings() ? 'settings' : 'controller',
@@ -255,10 +258,14 @@ export const useWorkbenchStore = create<WorkbenchStore>((set, get, api) => ({
     return task;
   },
 
+  dismissBootstrapWarnings: () => set({ bootstrapWarnings: [] }),
+  clearBootstrapError: () => set({ bootstrapError: null }),
+
   bootstrap: sharedRefresh(async (superseded) => {
     const generation = ++bootstrapGeneration;
     const wasReady = get().ready;
     ++networkGeneration;
+    set({ bootstrapping: true, bootstrapError: null });
     let paintedCache = false;
     if (!wasReady && hasTauriInternals()) {
       void invokeDesktopCommand<Pick<WorkbenchBootstrapPayload, 'fleet' | 'p2p_prewarm'>>('cached_controller_fleet')
@@ -270,52 +277,65 @@ export const useWorkbenchStore = create<WorkbenchStore>((set, get, api) => ({
         })
         .catch(() => { /* The complete bootstrap can still populate the workbench. */ });
     }
-    const preferences = pendingPreferences();
-    await preferences;
-    const data = await invokeDesktopCommand<WorkbenchBootstrapPayload>('get_workbench_bootstrap');
-    if (superseded()) return;
-    if (preferences !== pendingPreferences()) {
-      // Keep optimistic edits made while the snapshot was being read.
-      void get().bootstrap('changed');
-      return;
+    try {
+      const preferences = pendingPreferences();
+      await preferences;
+      const data = await invokeDesktopCommand<WorkbenchBootstrapPayload>('get_workbench_bootstrap');
+      if (superseded()) return;
+      if (preferences !== pendingPreferences()) {
+        // Keep optimistic edits made while the snapshot was being read.
+        void get().bootstrap('changed');
+        return;
+      }
+      const savedDir =
+        String(data.host_config.vsp_file_transfer_dir ?? data.host_config.download_dir ?? '').trim() ||
+        String(data.default_download_dir ?? '').trim() ||
+        String(data.host_diagnostics?.download_dir ?? '').trim();
+      const warnings = sanitizeBootstrapWarnings(data.bootstrap_warnings);
+      set((s) => {
+        const nextDirty = wasReady
+          ? pruneCommittedDirtyPatch(s.dirtyConfigPatch, data.host_config)
+          : {};
+        const peersSource =
+          'easytier_peers' in nextDirty ? nextDirty.easytier_peers : data.host_config.easytier_peers;
+        const baseFleet = paintedCache ? s.fleet : data.fleet.filter((c) => !c.is_self_host);
+        return {
+          ready: true,
+          controllerReady: true,
+          bootstrapError: null,
+          bootstrapWarnings: warnings,
+          ipcEndpoint: data.ipc_endpoint,
+          hostStatus: data.host_status,
+          ...invitationResult(s, data.host_status),
+          hostDiagnostics: data.host_diagnostics ?? null,
+          hostConfig: data.host_config,
+          dirtyConfigPatch: nextDirty,
+          pairedClients: data.paired_clients,
+          hostApps: data.host_apps,
+          telemetry: data.telemetry,
+          fleet: baseFleet,
+          runningAppIds: paintedCache ? s.runningAppIds : data.running_app_ids ?? {},
+          wolMacs: data.wol_macs ?? s.wolMacs,
+          nodeProbeMetrics: { ...buildInitialProbeMap(data.fleet), ...s.nodeProbeMetrics },
+          natDiagnostics: paintedCache && s.natDiagnostics ? s.natDiagnostics : data.nat_diagnostics,
+          autostartStatus:
+            data.autostart_status === undefined ? s.autostartStatus : data.autostart_status,
+          hostAudioDriver: data.host_audio_driver ?? s.hostAudioDriver,
+          uriReport: validateEasyTierUrisLocal(String(peersSource ?? '')),
+          ...restoreProfiles(data, s, savedDir || s.streamPreset.downloadDir),
+          ...stageResult(data.stage_status, baseFleet),
+        };
+      });
+      if (mayPoll(get())) void get().refreshControllerAdapterSnapshot().catch(() => null);
+      if (!paintedCache) void get().refreshControllerNetwork(Boolean(data.p2p_prewarm));
+    } catch (error) {
+      if (superseded() || generation !== bootstrapGeneration) return;
+      set({ bootstrapError: sanitizeBootstrapError(error, tr('bootstrap.unknownError')) });
+    } finally {
+      if (generation === bootstrapGeneration) {
+        set({ bootstrapping: false });
+      }
     }
-    const savedDir =
-      String(data.host_config.vsp_file_transfer_dir ?? data.host_config.download_dir ?? '').trim() ||
-      String(data.default_download_dir ?? '').trim() ||
-      String(data.host_diagnostics?.download_dir ?? '').trim();
-    set((s) => {
-      const nextDirty = wasReady
-        ? pruneCommittedDirtyPatch(s.dirtyConfigPatch, data.host_config)
-        : {};
-      const peersSource =
-        'easytier_peers' in nextDirty ? nextDirty.easytier_peers : data.host_config.easytier_peers;
-      const baseFleet = paintedCache ? s.fleet : data.fleet.filter((c) => !c.is_self_host);
-      return {
-        ready: true,
-        controllerReady: true,
-        ipcEndpoint: data.ipc_endpoint,
-        hostStatus: data.host_status,
-        ...invitationResult(s, data.host_status),
-        hostDiagnostics: data.host_diagnostics ?? null,
-        hostConfig: data.host_config,
-        dirtyConfigPatch: nextDirty,
-        pairedClients: data.paired_clients,
-        hostApps: data.host_apps,
-        telemetry: data.telemetry,
-        fleet: baseFleet,
-        runningAppIds: paintedCache ? s.runningAppIds : data.running_app_ids ?? {},
-        wolMacs: data.wol_macs ?? s.wolMacs,
-        nodeProbeMetrics: { ...buildInitialProbeMap(data.fleet), ...s.nodeProbeMetrics },
-        natDiagnostics: paintedCache && s.natDiagnostics ? s.natDiagnostics : data.nat_diagnostics,
-        autostartStatus: data.autostart_status ?? s.autostartStatus,
-        hostAudioDriver: data.host_audio_driver ?? s.hostAudioDriver,
-        uriReport: validateEasyTierUrisLocal(String(peersSource ?? '')),
-        ...restoreProfiles(data, s, savedDir || s.streamPreset.downloadDir),
-        ...stageResult(data.stage_status, baseFleet),
-      };
-    });
-    if (mayPoll(get())) void get().refreshControllerAdapterSnapshot().catch(() => null);
-    if (!paintedCache) void get().refreshControllerNetwork(Boolean(data.p2p_prewarm));
   }),
 
   pollHostRuntimeState: sharedRefresh(async (superseded) => {

@@ -43,3 +43,34 @@ function sameSnapshot(a: unknown, b: unknown): boolean {
 export function retainSnapshot<T>(previous: T, next: T): T {
   return sameSnapshot(previous, next) ? previous : next;
 }
+
+export function sanitizeBootstrapError(error: unknown, fallback: string): string {
+  const raw = error instanceof Error
+    ? error.message || String(error)
+    : typeof error === 'string'
+      ? error
+      : String(error ?? '');
+  const cleaned = raw
+    .replace(/[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f]/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim();
+  if (!cleaned) return fallback;
+  return cleaned.length > 500 ? `${cleaned.slice(0, 497)}...` : cleaned;
+}
+
+export function sanitizeBootstrapWarnings(warnings: unknown): string[] {
+  if (!Array.isArray(warnings)) return [];
+  const seen = new Set<string>();
+  const result: string[] = [];
+  for (const entry of warnings) {
+    if (typeof entry !== 'string') continue;
+    const cleaned = entry
+      .replace(/[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f]/g, ' ')
+      .replace(/\s+/g, ' ')
+      .trim();
+    if (!cleaned || seen.has(cleaned)) continue;
+    seen.add(cleaned);
+    result.push(cleaned);
+  }
+  return result;
+}

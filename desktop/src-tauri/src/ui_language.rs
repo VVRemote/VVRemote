@@ -229,6 +229,16 @@ text!(disconnect, "断开当前连接", "Disconnect");
 text!(restart, "重启应用", "Restart VV Remote");
 text!(quit, "退出 VV远程", "Quit VV Remote");
 text!(app_name, "VV远程", "VV Remote");
+text!(
+    bootstrap_fleet_degraded(err),
+    "设备列表加载受限，已以空列表启动: {err}",
+    "Device list unavailable during startup · {err}"
+);
+text!(
+    bootstrap_autostart_degraded(err),
+    "开机自启动状态检查失败，已跳过此项: {err}",
+    "Launch-at-login check unavailable during startup · {err}"
+);
 
 #[cfg(test)]
 mod tests {

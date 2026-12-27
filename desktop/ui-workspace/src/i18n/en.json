@@ -862,5 +862,18 @@
   "virtualAudio.valveDownload": ") to download the WHQL-signed ",
   "virtualAudio.valvePrefix": "The computer will contact Valve directly (",
   "virtualAudio.valveSuffix": " driver, verify its signature and install it.",
-  "devices.mesh": "Mesh"
+  "devices.mesh": "Mesh",
+  "bootstrap.failedTitle": "Unable to start workspace",
+  "bootstrap.failedDescription": "VV Remote could not load its startup state from the desktop service. Check that the app has permission to run and try again.",
+  "bootstrap.refreshFailed": "Background refresh failed. Your current workspace is still available.",
+  "bootstrap.diagnosticDetail": "Technical details",
+  "bootstrap.retry": "Retry",
+  "bootstrap.retrying": "Retrying…",
+  "bootstrap.unknownError": "An unexpected error occurred while initializing the desktop service.",
+  "bootstrap.warningsTitle": "Started with limited functionality",
+  "bootstrap.dismiss": "Dismiss",
+  "errorBoundary.title": "Something went wrong",
+  "errorBoundary.description": "An unexpected interface error occurred. Reload the window to restore the workspace.",
+  "errorBoundary.reload": "Reload interface",
+  "errorBoundary.diagnosticDetail": "Technical details"
 }

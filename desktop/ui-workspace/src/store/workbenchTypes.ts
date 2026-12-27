@@ -90,6 +90,9 @@ export type ThemeChoice = 'system' | 'dark' | 'light';
 export interface WorkbenchStore {
   ready: boolean;
   controllerReady: boolean;
+  bootstrapping: boolean;
+  bootstrapError: string | null;
+  bootstrapWarnings: string[];
   prewarmEnabled: boolean;
   controllerNetwork: NetworkSnapshot | null;
   refreshControllerNetwork: (prewarm?: boolean) => Promise<void>;
@@ -151,6 +154,8 @@ export interface WorkbenchStore {
   updateStreamPreset: (patch: Partial<Pick<StreamPresetState, DeviceSetting | 'downloadDir'>>) => void;
   resetStreamPresetDefaults: (fields?: DeviceSetting[]) => void;
   bootstrap: (reason?: 'changed') => Promise<void>;
+  dismissBootstrapWarnings: () => void;
+  clearBootstrapError: () => void;
   pollHostRuntimeState: (reason?: 'changed') => Promise<void>;
   ensureLocalHostDaemon: () => Promise<boolean>;
   toggleAutostart: (enabled: boolean) => Promise<void>;

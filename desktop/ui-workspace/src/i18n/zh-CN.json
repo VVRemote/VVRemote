@@ -862,5 +862,18 @@
   "virtualAudio.valveDownload": "），下载微软 WHQL 签名的",
   "virtualAudio.valvePrefix": "确认后将由本机直接连接 Valve 官方服务器（",
   "virtualAudio.valveSuffix": "驱动并完成签名校验与安装。",
-  "devices.mesh": "异地组网"
+  "devices.mesh": "异地组网",
+  "bootstrap.failedTitle": "无法初始化工作台",
+  "bootstrap.failedDescription": "VV远程未能从桌面服务加载启动状态，请确认应用运行权限后重试。",
+  "bootstrap.refreshFailed": "后台刷新失败，当前工作台仍可继续使用。",
+  "bootstrap.diagnosticDetail": "诊断详情",
+  "bootstrap.retry": "重试",
+  "bootstrap.retrying": "正在重试…",
+  "bootstrap.unknownError": "初始化桌面服务时发生未知错误。",
+  "bootstrap.warningsTitle": "部分启动项已降级",
+  "bootstrap.dismiss": "忽略",
+  "errorBoundary.title": "界面发生意外错误",
+  "errorBoundary.description": "工作台界面遇到未预期的异常，重新加载窗口即可恢复。",
+  "errorBoundary.reload": "重新加载界面",
+  "errorBoundary.diagnosticDetail": "诊断详情"
 }
