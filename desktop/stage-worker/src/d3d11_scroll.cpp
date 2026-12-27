@@ -1,6 +1,6 @@
 #include "d3d11_scroll.h"
 #if defined(_WIN32)
-#include <d3dcompiler.h>
+#include "d3d11_shader.h"
 
 namespace vibe::host_daemon {
   namespace {
@@ -19,14 +19,8 @@ namespace vibe::host_daemon {
         FAILED(device->CreateComputeShader(vibe_verify, sizeof(vibe_verify), nullptr, &verify_))) return false;
 #else
     // Toolchains without the SDK shader compiler retain the existing fallback.
-    const auto compile = [&](const char *name, ComPtr<ID3D11ComputeShader> &shader) {
-      ComPtr<ID3DBlob> code;
-      return SUCCEEDED(D3DCompile(program, sizeof(program) - 1, nullptr, nullptr, nullptr, name, "cs_5_0",
-                                  D3DCOMPILE_OPTIMIZATION_LEVEL3, 0, &code, nullptr)) &&
-             SUCCEEDED(device->CreateComputeShader(code->GetBufferPointer(), code->GetBufferSize(),
-                                                    nullptr, &shader));
-    };
-    if (!compile("search", search_) || !compile("verify", verify_)) return false;
+    if (!d3d11::create_compute_shader(device, program, "search", search_) ||
+        !d3d11::create_compute_shader(device, program, "verify", verify_)) return false;
 #endif
     D3D11_BUFFER_DESC desc {};
     desc.ByteWidth = 16;

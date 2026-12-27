@@ -2,7 +2,7 @@
 #include "desktop_cadence.h"
 
 #if defined(_WIN32)
-#include <d3dcompiler.h>
+#include "d3d11_shader.h"
 #include <algorithm>
 
 namespace vibe::host_daemon {
@@ -104,15 +104,8 @@ namespace vibe::host_daemon {
   }
 
   bool D3D11Damage::init(ID3D11Device *device, ID3D11Texture2D *last) {
-    const auto compile = [&](const auto &program) {
-      ComPtr<ID3DBlob> bytecode;
-      return SUCCEEDED(D3DCompile(program, sizeof(program) - 1, nullptr, nullptr, nullptr, "main", "cs_5_0",
-                                  D3DCOMPILE_OPTIMIZATION_LEVEL3, 0, &bytecode, nullptr)) &&
-             SUCCEEDED(device->CreateComputeShader(bytecode->GetBufferPointer(), bytecode->GetBufferSize(),
-                                                   nullptr, shader_.ReleaseAndGetAddressOf()));
-    };
-    if (parallel_) parallel_ = compile(parallel_source);
-    if ((!parallel_ && !compile(source)) ||
+    if (parallel_) parallel_ = d3d11::create_compute_shader(device, parallel_source, "main", shader_);
+    if ((!parallel_ && !d3d11::create_compute_shader(device, source, "main", shader_)) ||
         FAILED(device->CreateShaderResourceView(last, nullptr, &previous_))) return false;
     D3D11_BUFFER_DESC desc {};
     desc.Usage = D3D11_USAGE_DEFAULT;
