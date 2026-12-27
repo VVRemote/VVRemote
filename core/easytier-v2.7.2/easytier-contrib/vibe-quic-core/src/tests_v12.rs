@@ -893,4 +893,175 @@ fn test_ffi_audio_output_mode_and_privacy_screen_interlock() {
     }
 }
 
+#[test]
+fn test_v12_dynamic_host_media_capabilities_ffi_and_negotiation() {
+    use crate::media_caps::{CODEC_H264, PRIMARIES_BT709, TRANSFER_BT709_SDR};
+    unsafe {
+        let cn_s = CString::new("v12-dyn-caps-srv").unwrap();
+        let cn_c = CString::new("v12-dyn-caps-cli").unwrap();
+        let bind_c = CString::new("127.0.0.1:0").unwrap();
+        let mut out_srv_hex: *mut std::ffi::c_char = std::ptr::null_mut();
+        let mut out_cli_hex: *mut std::ffi::c_char = std::ptr::null_mut();
+        let sh_id = vibe_identity_generate(cn_s.as_ptr(), &mut out_srv_hex);
+        let ch_id = vibe_identity_generate(cn_c.as_ptr(), &mut out_cli_hex);
+        let mut port = 0u16;
+        let srv_h = crate::vibe_server_start_desktop(bind_c.as_ptr(), sh_id, cn_s.as_ptr(), &mut port);
+        assert!(srv_h != 0 && vibe_server_authorize_ed25519(srv_h, out_cli_hex, 0) == 0);
+
+        // Parameter validation checks.
+        assert_eq!(crate::ffi::vibe_server_set_host_media_capabilities(0, 0x01, 0, 0, 0, 8), -1);
+        assert_eq!(crate::ffi::vibe_server_set_host_media_capabilities(srv_h, 0, 0, 0, 0, 8), -1);
+        assert_eq!(crate::ffi::vibe_server_set_host_media_capabilities(srv_h, 0x01, 0, 2, 0, 8), -1);
+        assert_eq!(crate::ffi::vibe_server_set_host_media_capabilities(srv_h, 0x01, 0, 0, 2, 8), -1);
+        assert_eq!(crate::ffi::vibe_server_set_host_media_capabilities(srv_h, 0x01, 0, 0, 0, 12), -1);
+
+        // 1. Linux-like software H.264 SDR-only host: clears AV1/HEVC, HDR10, dynamic_hdr, slice_caps, hw_accelerated, and apps[*].hdr_supported.
+        assert_eq!(crate::ffi::vibe_server_set_host_media_capabilities(srv_h, 0x01, 0x00, 0, 0, 8), 0);
+        {
+            let srv = crate::get_server(srv_h).unwrap();
+            let boot = srv.state.bootstrap.read().unwrap();
+            assert_eq!(boot.capabilities.video_codecs_mask, 0x01);
+            assert!(!boot.capabilities.hdr10_capable);
+            assert!(boot.apps.iter().all(|a| !a.hdr_supported));
+            let cat = boot.capabilities.media_catalog.as_ref().unwrap();
+            assert_eq!(cat.video_profiles.len(), 1);
+            let p = &cat.video_profiles[0];
+            assert_eq!((p.codec, p.bit_depth, p.chroma_subsampling), (CODEC_H264, 8, CHROMA_420));
+            assert_eq!(p.color_transfers, vec![TRANSFER_BT709_SDR]);
+            assert_eq!(p.color_primaries, vec![PRIMARIES_BT709]);
+            assert!(!p.hw_accelerated);
+            assert!(cat.dynamic_hdr.is_none());
+            assert!(cat.slice_caps.is_empty());
+        }
+
+        // 2. vibe_server_set_bootstrap_apps_json must clamp force_hdr10 to false on SDR-only hosts.
+        let host_name = CString::new("Linux-Host").unwrap();
+        let hdr_apps = CString::new(r#"[{"app_id":1,"id":"desktop","name":"Desktop","force_hdr10":true}]"#).unwrap();
+        assert_eq!(crate::ffi::vibe_server_set_bootstrap_apps_json(srv_h, host_name.as_ptr(), hdr_apps.as_ptr(), 0), 0);
+        {
+            let srv = crate::get_server(srv_h).unwrap();
+            let boot = srv.state.bootstrap.read().unwrap();
+            assert_eq!(boot.apps.len(), 1);
+            assert!(!boot.apps[0].hdr_supported);
+        }
+
+        // 3. macOS-like VideoToolbox H.264 + HEVC 8-bit SDR host (0x03, hw=0x03, hdr10=0).
+        assert_eq!(crate::ffi::vibe_server_set_host_media_capabilities(srv_h, 0x03, 0x03, 0, 0, 8), 0);
+        {
+            let srv = crate::get_server(srv_h).unwrap();
+            let boot = srv.state.bootstrap.read().unwrap();
+            assert_eq!(boot.capabilities.video_codecs_mask, 0x03);
+            assert!(!boot.capabilities.hdr10_capable);
+            assert!(boot.apps.iter().all(|a| !a.hdr_supported));
+            let cat = boot.capabilities.media_catalog.as_ref().unwrap();
+            assert_eq!(cat.video_profiles.len(), 2);
+            assert!(cat.video_profiles.iter().all(|p| {
+                (p.codec == CODEC_H264 || p.codec == CODEC_HEVC)
+                    && p.bit_depth == 8
+                    && p.chroma_subsampling == CHROMA_420
+                    && p.color_transfers == vec![TRANSFER_BT709_SDR]
+                    && p.hw_accelerated
+            }));
+            assert!(cat.dynamic_hdr.is_none());
+            assert!(cat.slice_caps.is_empty());
+        }
+
+        let addr_c = CString::new(format!("127.0.0.1:{}", port)).unwrap();
+        let mut init_kbps = 0u32;
+
+        // 4. AV1-only client catalog must be rejected by the H.264+HEVC 8-bit SDR host.
+        let av1_only = CString::new(r#"{"videoProfiles":[{"codec":"AV1","bitDepth":10,"chroma":"4:2:0","colorTransfer":"ST2084_PQ"}]}"#).unwrap();
+        let rejected = vibe_client_connect_and_launch_with_catalog(
+            addr_c.as_ptr(), ch_id, out_srv_hex, 1, 1920, 1080, 6_000, 20_000, av1_only.as_ptr(), &mut init_kbps,
+        );
+        assert_eq!(rejected, 0, "AV1-only client must be rejected on H.264+HEVC host");
+        assert_eq!(crate::ffi::vibe_server_active_media_session_id(srv_h), 0);
+
+        // 5. Client requesting HDR HEVC + 8-bit SDR HEVC negotiates 8-bit SDR with enable_hdr10 == 0.
+        let hdr_hevc_client = CString::new(r#"{
+            "videoProfiles": [
+                {"codec":"HEVC","bitDepth":10,"chroma":"4:2:0","colorTransfer":"ST2084_PQ","hardwareAccelerated":true},
+                {"codec":"HEVC","bitDepth":8,"chroma":"4:2:0","colorTransfer":"BT709_SDR","hardwareAccelerated":true}
+            ]
+        }"#).unwrap();
+        let cli_h = vibe_client_connect_and_launch_with_catalog(
+            addr_c.as_ptr(), ch_id, out_srv_hex, 1, 1920, 1080, 6_000, 20_000, hdr_hevc_client.as_ptr(), &mut init_kbps,
+        );
+        assert_ne!(cli_h, 0);
+        let launch = crate::get_server(srv_h).unwrap().pop_reconfigure_event().unwrap();
+        assert_eq!((launch.codec, launch.bit_depth, launch.chroma_subsampling, launch.enable_hdr10),
+                   (CODEC_HEVC, 8, CHROMA_420, 0));
+
+        // 6. Mutations must be rejected while a client connection is active.
+        assert_eq!(crate::ffi::vibe_server_set_host_media_capabilities(srv_h, 0x07, 0x07, 1, 0, 10), -1);
+        assert_eq!(crate::ffi::vibe_server_set_avc_sdr_only(srv_h), -1);
+
+        vibe_client_close(cli_h);
+        for _ in 0..40 {
+            if crate::ffi::vibe_server_set_host_media_capabilities(srv_h, 0x07, 0x07, 1, 0, 10) == 0 {
+                break;
+            }
+            std::thread::sleep(Duration::from_millis(25));
+        }
+        {
+            let srv = crate::get_server(srv_h).unwrap();
+            let boot = srv.state.bootstrap.read().unwrap();
+            assert_eq!(boot.capabilities.video_codecs_mask, 0x07);
+            assert!(boot.capabilities.hdr10_capable);
+            let dhdr = boot.capabilities.media_catalog.as_ref().unwrap().dynamic_hdr.as_ref().unwrap();
+            assert!(dhdr.hdr10_static_st2086 && !dhdr.hdr10_plus_st2094_40 && dhdr.dolby_vision_profiles_mask == 0);
+        }
+
+        // 7. When hdr10_capable is true, force_hdr10 app entries preserve hdr_supported == true.
+        assert_eq!(crate::ffi::vibe_server_set_bootstrap_apps_json(srv_h, host_name.as_ptr(), hdr_apps.as_ptr(), 0), 0);
+        assert!(crate::get_server(srv_h).unwrap().state.bootstrap.read().unwrap().apps[0].hdr_supported);
+
+        // 8. Legacy vibe_server_set_avc_sdr_only clears apps[*].hdr_supported and aligns hw_accelerated.
+        assert_eq!(crate::ffi::vibe_server_set_avc_sdr_only(srv_h), 0);
+        {
+            let srv = crate::get_server(srv_h).unwrap();
+            let boot = srv.state.bootstrap.read().unwrap();
+            assert_eq!(boot.capabilities.video_codecs_mask, 0x01);
+            assert!(!boot.capabilities.hdr10_capable);
+            assert!(!boot.apps[0].hdr_supported);
+            let cat = boot.capabilities.media_catalog.as_ref().unwrap();
+            assert_eq!(cat.video_profiles.len(), 1);
+            assert!(!cat.video_profiles[0].hw_accelerated);
+            assert!(cat.dynamic_hdr.is_none());
+            assert!(cat.slice_caps.is_empty());
+        }
+
+        vibe_server_stop(srv_h);
+        vibe_identity_destroy(sh_id);
+        vibe_identity_destroy(ch_id);
+        crate::vibe_free_string(out_srv_hex);
+        crate::vibe_free_string(out_cli_hex);
+    }
+}
+
+#[tokio::test]
+async fn test_v12_bind_with_tunnel_respects_restricted_capabilities_without_default_fallback() {
+    use crate::media_caps::CODEC_H264;
+    let srv_id = VibeIdentity::generate("v12-restricted-bind").unwrap();
+    let mut boot = v12_bootstrap();
+    boot.capabilities.video_codecs_mask = 1 << (CODEC_H264 - 1);
+    boot.capabilities.hdr10_capable = false;
+    boot.capabilities.ltr_frame_repair_capable = false;
+    boot.capabilities.media_catalog = None;
+    boot.apps[0].hdr_supported = true;
+
+    let server = VibeQuicServer::bind("127.0.0.1:0".parse().unwrap(), srv_id, boot).unwrap();
+    let snap = server.state.bootstrap.read().unwrap().clone();
+    assert_eq!(snap.capabilities.video_codecs_mask, 0x01);
+    assert!(!snap.capabilities.hdr10_capable);
+    assert!(!snap.apps[0].hdr_supported);
+    let cat = snap.capabilities.media_catalog.as_ref().unwrap();
+    assert_eq!(cat.video_profiles.len(), 1);
+    assert_eq!(cat.video_profiles[0].codec, CODEC_H264);
+    assert_eq!(cat.video_profiles[0].bit_depth, 8);
+    assert!(cat.dynamic_hdr.is_none());
+    assert!(cat.slice_caps.is_empty());
+    server.shutdown();
+}
+
 

@@ -210,27 +210,96 @@ pub extern "C" fn vibe_server_set_desktop_mode(server_handle: u64, w: u32, h: u3
     })
 }
 
+fn apply_host_media_capabilities(
+    srv: &crate::server::VibeQuicServer,
+    supported_codecs_mask: u32,
+    hw_codecs_mask: u32,
+    hdr10_capable: u8,
+    dynamic_hdr_capable: u8,
+    max_bit_depth: u8,
+) -> c_int {
+    use crate::media_caps::{CODEC_AV1, CODEC_H264, CODEC_HEVC, MediaCapabilityCatalog};
+    const KNOWN_CODECS_MASK: u32 =
+        (1 << (CODEC_H264 - 1)) | (1 << (CODEC_HEVC - 1)) | (1 << (CODEC_AV1 - 1));
+    if hdr10_capable > 1 || dynamic_hdr_capable > 1 || (max_bit_depth != 8 && max_bit_depth != 10) {
+        return -1;
+    }
+    let eff_codecs = supported_codecs_mask & KNOWN_CODECS_MASK;
+    if eff_codecs == 0 {
+        return -1;
+    }
+    let active = srv.state.active_connection.read().unwrap();
+    if active.is_some() {
+        return -1;
+    }
+    let eff_hw = hw_codecs_mask & eff_codecs;
+    let has_hdr_codec = (eff_codecs & ((1 << (CODEC_HEVC - 1)) | (1 << (CODEC_AV1 - 1)))) != 0;
+    let eff_hdr10 = hdr10_capable != 0 && max_bit_depth >= 10 && has_hdr_codec;
+    let eff_dynamic_hdr = eff_hdr10 && dynamic_hdr_capable != 0;
+    let eff_depth = if eff_hdr10 { 10 } else { 8 };
+
+    let mut bootstrap = srv.state.bootstrap.write().unwrap();
+    let ltr_capable = bootstrap.capabilities.ltr_frame_repair_capable;
+    let catalog = MediaCapabilityCatalog::from_host_capabilities(
+        eff_codecs,
+        eff_hw,
+        eff_hdr10,
+        eff_dynamic_hdr,
+        eff_depth,
+        ltr_capable,
+        bootstrap.capabilities.media_catalog.as_ref(),
+    );
+    bootstrap.capabilities.video_codecs_mask = eff_codecs;
+    bootstrap.capabilities.hdr10_capable = eff_hdr10;
+    bootstrap.capabilities.media_catalog = Some(catalog);
+    for app in &mut bootstrap.apps {
+        app.hdr_supported &= eff_hdr10;
+    }
+    0
+}
+
+/// Atomically updates the host's advertised media capabilities before any client connects.
+/// Rejects mutations while an active client connection exists or on invalid parameters.
+#[unsafe(no_mangle)]
+pub extern "C" fn vibe_server_set_host_media_capabilities(
+    server_handle: u64,
+    supported_codecs_mask: u32,
+    hw_codecs_mask: u32,
+    hdr10_capable: u8,
+    dynamic_hdr_capable: u8,
+    max_bit_depth: u8,
+) -> c_int {
+    ffi_catch!(-1, || {
+        let Some(srv) = get_server(server_handle) else {
+            return -1;
+        };
+        apply_host_media_capabilities(
+            &srv,
+            supported_codecs_mask,
+            hw_codecs_mask,
+            hdr10_capable,
+            dynamic_hdr_capable,
+            max_bit_depth,
+        )
+    })
+}
+
 /// The standalone host's AVC encoder accepts only 8-bit 4:2:0 SDR. Do not
 /// advertise the generic desktop catalog (including AV1 and HDR) on this path.
 #[unsafe(no_mangle)]
 pub extern "C" fn vibe_server_set_avc_sdr_only(server_handle: u64) -> c_int {
     ffi_catch!(-1, || {
-        use crate::media_caps::{CHROMA_420, CODEC_H264};
+        use crate::media_caps::CODEC_H264;
         let Some(srv) = get_server(server_handle) else {
             return -1;
         };
-        let mut bootstrap = srv.state.bootstrap.write().unwrap();
-        let caps = &mut bootstrap.capabilities;
-        caps.video_codecs_mask = 1 << (CODEC_H264 - 1);
-        caps.hdr10_capable = false;
-        if let Some(catalog) = caps.media_catalog.as_mut() {
-            catalog.video_profiles.retain(|p| {
-                p.codec == CODEC_H264 && p.bit_depth == 8 && p.chroma_subsampling == CHROMA_420
-            });
-            catalog.dynamic_hdr = None;
-            catalog.slice_caps.clear();
-        }
-        0
+        let perf = srv.state.performance_options.load(Ordering::Acquire);
+        let hw_avc = if perf != 0 && ((perf >> 16) & (1 << (CODEC_H264 - 1))) != 0 {
+            1 << (CODEC_H264 - 1)
+        } else {
+            0
+        };
+        apply_host_media_capabilities(&srv, 1 << (CODEC_H264 - 1), hw_avc, 0, 0, 8)
     })
 }
 

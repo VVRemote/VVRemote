@@ -46,10 +46,40 @@ impl VibeQuicServer {
                     };
                 }
                 req.codec = CODEC_H264;
+            } else if chosen.is_none()
+                && caps.video_codecs_mask != 0
+                && req.client_media_catalog.as_ref().is_some_and(|cat| {
+                    !cat.video_profiles.is_empty()
+                        && !cat.video_profiles.iter().any(|p| {
+                            (1..=31).contains(&p.codec)
+                                && (caps.video_codecs_mask & (1u32 << (p.codec - 1))) != 0
+                        })
+                })
+            {
+                return StartSessionResponse {
+                    error_message: "no compatible video codec between host and client".into(),
+                    ..Default::default()
+                };
+            }
+            if chosen.is_none() && caps.video_codecs_mask != 0 {
+                let req_supported = (1..=31).contains(&req.codec)
+                    && (caps.video_codecs_mask & (1u32 << (req.codec - 1))) != 0;
+                if !req_supported {
+                    req.codec = if (caps.video_codecs_mask & (1 << (crate::media_caps::CODEC_HEVC - 1))) != 0
+                        && req.codec > crate::media_caps::CODEC_HEVC
+                    {
+                        crate::media_caps::CODEC_HEVC
+                    } else if (caps.video_codecs_mask & (1 << (CODEC_H264 - 1))) != 0 {
+                        CODEC_H264
+                    } else {
+                        caps.video_codecs_mask.trailing_zeros() + 1
+                    };
+                }
             }
             req.enable_hdr10 &= caps.hdr10_capable;
-            caps.media_catalog.clone()
-                .unwrap_or_else(MediaCapabilityCatalog::default_desktop_host_catalog)
+            caps.media_catalog
+                .clone()
+                .unwrap_or_else(|| MediaCapabilityCatalog::from_host_capabilities_fallback(caps))
         };
         if let Some(codec)=chosen.or_else(|| (policy >> 16 != 0).then_some(CODEC_H264)) {
             req.codec=codec;
@@ -214,11 +244,28 @@ impl VibeQuicServer {
             req.enable_hdr10 = false;
             req.bit_depth = 8;
             req.chroma_subsampling = CHROMA_420;
-        } else if state.bootstrap.read().unwrap().capabilities.video_codecs_mask == 1 << (CODEC_H264 - 1) {
-            req.codec = CODEC_H264;
-            req.enable_hdr10 = false;
-            req.bit_depth = 8;
-            req.chroma_subsampling = CHROMA_420;
+        } else {
+            let (mask, hdr10_ok) = {
+                let b = state.bootstrap.read().unwrap();
+                (b.capabilities.video_codecs_mask, b.capabilities.hdr10_capable)
+            };
+            if mask == 1 << (CODEC_H264 - 1) {
+                req.codec = CODEC_H264;
+                req.enable_hdr10 = false;
+                req.bit_depth = 8;
+                req.chroma_subsampling = CHROMA_420;
+            } else {
+                if !hdr10_ok {
+                    req.enable_hdr10 = false;
+                    req.bit_depth = 8;
+                }
+                if req.codec > 0 && mask != 0 {
+                    let supported = (1..=31).contains(&req.codec) && (mask & (1u32 << (req.codec - 1))) != 0;
+                    if !supported {
+                        req.codec = 0;
+                    }
+                }
+            }
         }
         let prev_codec = state.active_codec.load(Ordering::Acquire);
         let prev_depth = state.active_bit_depth.load(Ordering::Acquire);
@@ -475,12 +522,16 @@ impl VibeQuicServer {
     pub fn sync_bootstrap_apps_and_meta(
         &self,
         host_name: &str,
-        apps: Vec<crate::protocol::AppSummary>,
+        mut apps: Vec<crate::protocol::AppSummary>,
         running_app_id: u32,
     ) {
         if let Ok(mut b) = self.state.bootstrap.write() {
             if !host_name.trim().is_empty() {
                 b.host_name = host_name.trim().to_string();
+            }
+            let hdr10_capable = b.capabilities.hdr10_capable;
+            for app in &mut apps {
+                app.hdr_supported &= hdr10_capable;
             }
             // An explicit empty catalog means the last published app was deleted.
             b.apps = apps;

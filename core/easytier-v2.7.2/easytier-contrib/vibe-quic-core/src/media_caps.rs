@@ -308,6 +308,178 @@ impl MediaCapabilityCatalog {
             max_ltr_slots: DEFAULT_PING_PONG_LTR_SLOTS,
         }
     }
+
+    pub fn from_host_capabilities(
+        supported_codecs_mask: u32,
+        hw_codecs_mask: u32,
+        hdr10_capable: bool,
+        dynamic_hdr_capable: bool,
+        max_bit_depth: u8,
+        ltr_capable: bool,
+        existing: Option<&Self>,
+    ) -> Self {
+        let base = existing.cloned().unwrap_or_else(Self::default_desktop_host_catalog);
+        let eff_codecs = supported_codecs_mask & 0x07;
+        let eff_hw = hw_codecs_mask & eff_codecs;
+        let has_av1 = (eff_codecs & (1 << (CODEC_AV1 - 1))) != 0;
+        let has_hevc = (eff_codecs & (1 << (CODEC_HEVC - 1))) != 0;
+        let has_h264 = (eff_codecs & (1 << (CODEC_H264 - 1))) != 0;
+        let allow_10bit_hdr = hdr10_capable && max_bit_depth >= 10 && (has_av1 || has_hevc);
+
+        let mk_vp = |codec, bit_depth, chroma, transfers, primaries, max_w, max_h, hw, rank| {
+            VideoFormatProfile {
+                codec,
+                bit_depth,
+                chroma_subsampling: chroma,
+                color_transfers: transfers,
+                color_primaries: primaries,
+                max_width: max_w,
+                max_height: max_h,
+                max_fps_x100: 24_000,
+                hw_accelerated: hw,
+                preference_rank: rank,
+            }
+        };
+        let hdr_transfers = vec![TRANSFER_BT709_SDR, TRANSFER_ST2084_PQ, TRANSFER_ARIB_HLG];
+        let sdr_transfers = vec![TRANSFER_BT709_SDR];
+        let wide_primaries = vec![PRIMARIES_BT709, PRIMARIES_BT2020];
+        let sdr_primaries = vec![PRIMARIES_BT709];
+
+        let mut video_profiles = Vec::new();
+        if has_av1 {
+            let hw = (eff_hw & (1 << (CODEC_AV1 - 1))) != 0;
+            if allow_10bit_hdr {
+                video_profiles.push(mk_vp(
+                    CODEC_AV1,
+                    10,
+                    CHROMA_420,
+                    hdr_transfers.clone(),
+                    wide_primaries.clone(),
+                    7680,
+                    4320,
+                    hw,
+                    2,
+                ));
+            }
+            video_profiles.push(mk_vp(
+                CODEC_AV1,
+                8,
+                CHROMA_420,
+                sdr_transfers.clone(),
+                sdr_primaries.clone(),
+                7680,
+                4320,
+                hw,
+                3,
+            ));
+        }
+        if has_hevc {
+            let hw = (eff_hw & (1 << (CODEC_HEVC - 1))) != 0;
+            if allow_10bit_hdr {
+                video_profiles.push(mk_vp(
+                    CODEC_HEVC,
+                    10,
+                    CHROMA_420,
+                    hdr_transfers,
+                    wide_primaries,
+                    7680,
+                    4320,
+                    hw,
+                    4,
+                ));
+            }
+            video_profiles.push(mk_vp(
+                CODEC_HEVC,
+                8,
+                CHROMA_420,
+                sdr_transfers.clone(),
+                sdr_primaries.clone(),
+                7680,
+                4320,
+                hw,
+                5,
+            ));
+        }
+        if has_h264 {
+            let hw = (eff_hw & (1 << (CODEC_H264 - 1))) != 0;
+            video_profiles.push(mk_vp(
+                CODEC_H264,
+                8,
+                CHROMA_420,
+                sdr_transfers,
+                sdr_primaries,
+                4096,
+                2160,
+                hw,
+                10,
+            ));
+        }
+
+        let slice_caps = if ltr_capable {
+            [CODEC_HEVC, CODEC_AV1]
+                .into_iter()
+                .filter(|&codec| (eff_hw & (1 << (codec - 1))) != 0)
+                .map(|codec| SliceLowLatencyCap {
+                    codec,
+                    max_slices_per_frame: 8,
+                    sub_frame_delivery: true,
+                    per_slice_micro_header: true,
+                    intra_refresh_wave: true,
+                })
+                .collect()
+        } else {
+            Vec::new()
+        };
+
+        let dynamic_hdr = if !allow_10bit_hdr {
+            None
+        } else if dynamic_hdr_capable {
+            Some(DynamicHdrCap {
+                hdr10_static_st2086: true,
+                hdr10_plus_st2094_40: true,
+                dolby_vision_profiles_mask: 0b1010,
+                prefer_out_of_band_sideband: true,
+            })
+        } else {
+            Some(DynamicHdrCap {
+                hdr10_static_st2086: true,
+                hdr10_plus_st2094_40: false,
+                dolby_vision_profiles_mask: 0,
+                prefer_out_of_band_sideband: false,
+            })
+        };
+
+        Self {
+            video_profiles,
+            slice_caps,
+            dynamic_hdr,
+            npu_motion_assist: base.npu_motion_assist,
+            audio: base.audio,
+            extensions: base.extensions,
+            max_ltr_slots: if ltr_capable { base.max_ltr_slots } else { 0 },
+        }
+    }
+
+    pub fn from_host_capabilities_fallback(caps: &crate::protocol::HostCapabilities) -> Self {
+        if caps.video_codecs_mask == 0x0F && caps.hdr10_capable && caps.ltr_frame_repair_capable {
+            return Self::default_desktop_host_catalog();
+        }
+        let supported = if (caps.video_codecs_mask & 0x07) != 0 {
+            caps.video_codecs_mask & 0x07
+        } else {
+            1 << (CODEC_H264 - 1)
+        };
+        let hw_mask = supported & ((1 << (CODEC_HEVC - 1)) | (1 << (CODEC_AV1 - 1)));
+        Self::from_host_capabilities(
+            supported,
+            hw_mask,
+            caps.hdr10_capable,
+            false,
+            if caps.hdr10_capable { 10 } else { 8 },
+            caps.ltr_frame_repair_capable,
+            None,
+        )
+    }
 }
 
 #[allow(clippy::too_many_arguments)]

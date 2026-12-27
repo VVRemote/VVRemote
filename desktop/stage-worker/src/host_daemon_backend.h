@@ -28,6 +28,7 @@
 #include "host_win_session.h"
 #include "host_screen_capture.h"
 #include "host_video_encoder.h"
+#include "host_media_capabilities.h"
 #include "host_experiments.h"
 #include "host_easytier_rpc.h"
 #include "host_mesh_settings.h"
@@ -278,6 +279,7 @@ namespace vibe::host_daemon {
       std::lock_guard<std::mutex> lock(mtx_);
       const uint16_t prev_port = static_cast<uint16_t>(config_store_.value("vsp_quic_port", 47999));
       const std::string prev_name = config_store_.value("sunshine_name", std::string("VVRemote-PC"));
+      const std::string prev_encoder = config_store_.value("encoder", std::string("auto"));
 
       if (patch.is_object()) {
         for (auto it = patch.begin(); it != patch.end(); ++it) {
@@ -298,6 +300,7 @@ namespace vibe::host_daemon {
 
       const uint16_t new_port = static_cast<uint16_t>(config_store_.value("vsp_quic_port", 47999));
       const std::string new_name = config_store_.value("sunshine_name", std::string("VVRemote-PC"));
+      if (config_store_.value("encoder", std::string("auto")) != prev_encoder) media_caps_.invalidate();
       apply_runtime_configuration_locked((new_port != prev_port) || (new_name != prev_name));
       save_persisted_state_locked();
       return config_store_;
@@ -907,9 +910,7 @@ namespace vibe::host_daemon {
         (void) coord.start_or_reload(true, scfg, std::move(sinks), true);
         if (auto rt = coord.current_runtime(); rt != nullptr) {
           if (!coord.is_client_connected()) publish_physical_mode(rt->raw_server_handle());
-          if (!prefer_hevc()) {
-            (void) vibe_server_set_avc_sdr_only(rt->raw_server_handle());
-          }
+          (void) media_caps_.publish(rt->raw_server_handle(), config_store_, direct_input_.load(), probed_encoder_);
           for (const auto &c : clients_) {
             if (c.permissions_mask != 0U) {
               (void) rt->authorize_ed25519_key(c.ed25519_pubkey_hex, c.permissions_mask);
@@ -918,10 +919,12 @@ namespace vibe::host_daemon {
         }
       }
       if (auto rt = coord.current_runtime()) {
+        if (!rebind_quic && !coord.is_client_connected())
+          (void) media_caps_.publish(rt->raw_server_handle(), config_store_, direct_input_.load(), probed_encoder_);
         const bool automatic = config_store_.value("encoder", std::string("auto")) == "auto";
         (void) vibe_server_enable_desktop_patches(rt->raw_server_handle(), automatic ? 1U : 0U);
         const auto options = experiments_.offer(config_store_,automatic,direct_input_.load(),
-                                                HostVideoEncoder::probe_support);
+                                                [this] { return media_caps_.probe_hardware(); });
         (void) vibe_server_set_performance_options(rt->raw_server_handle(),options);
       }
       sync_bootstrap_apps_locked();
@@ -930,15 +933,16 @@ namespace vibe::host_daemon {
       const uint16_t actual_port = coord.bound_port() != 0 ? coord.bound_port() : quic_port;
       const std::string fp = coord.host_ed25519_pubkey_hex();
       if (discovery_on && is_hex64(fp)) {
+        const uint8_t beacon_hdr10 = media_caps_.last().hdr10_capable ? 1U : 0U;
         if (lan_beacon_handle_ == 0U) {
           lan_beacon_handle_ = vibe_lan_beacon_start(
             host_name.c_str(), fp.c_str(), actual_port, host_platform,
-            probed_encoder_.c_str(), native_res_label_.c_str(), target_fps, 0U
+            probed_encoder_.c_str(), native_res_label_.c_str(), target_fps, beacon_hdr10
           );
         } else {
           (void) vibe_lan_beacon_update(
             lan_beacon_handle_, host_name.c_str(), actual_port,
-            probed_encoder_.c_str(), native_res_label_.c_str(), target_fps, 0U
+            probed_encoder_.c_str(), native_res_label_.c_str(), target_fps, beacon_hdr10
           );
         }
       } else if (lan_beacon_handle_ != 0U) {
@@ -973,6 +977,7 @@ namespace vibe::host_daemon {
     std::atomic<uint32_t> stream_fps_ {60U};
     std::atomic<uint32_t> stream_bitrate_kbps_ {40000U};
     HostExperiments experiments_;
+    HostMediaCapabilityCache media_caps_;
     std::atomic<bool> prefer_hevc_ {false};
     std::atomic<bool> stream_audio_ {true};
     std::atomic<CapturePreference> capture_ {CapturePreference::Auto};

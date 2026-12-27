@@ -573,6 +573,10 @@ extern "C" {
   char *vibe_discover_lan_hosts_json(uint32_t timeout_ms);
 
   int vibe_server_revoke_ed25519(uint64_t server_handle, const char *ed25519_line_or_hex);
+  int vibe_server_set_host_media_capabilities(
+    uint64_t server_handle, uint32_t supported_codecs_mask, uint32_t hw_codecs_mask,
+    uint8_t hdr10_capable, uint8_t dynamic_hdr_capable, uint8_t max_bit_depth
+  );
   int vibe_server_set_avc_sdr_only(uint64_t server_handle);
   int vibe_server_set_virtual_display_capable(uint64_t server_handle, uint8_t capable);
   int vibe_server_set_desktop_mode(uint64_t server_handle, uint32_t width, uint32_t height, uint32_t fps_x100);

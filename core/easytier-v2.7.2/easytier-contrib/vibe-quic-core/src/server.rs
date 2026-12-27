@@ -540,8 +540,15 @@ impl VibeQuicServer {
         tunnel: Option<Arc<dyn InProcessTunnelEndpoint>>,
     ) -> Result<Self, String> {
         if initial_bootstrap.capabilities.media_catalog.is_none() {
-            initial_bootstrap.capabilities.media_catalog =
-                Some(MediaCapabilityCatalog::default_desktop_host_catalog());
+            initial_bootstrap.capabilities.media_catalog = Some(
+                MediaCapabilityCatalog::from_host_capabilities_fallback(
+                    &initial_bootstrap.capabilities,
+                ),
+            );
+        }
+        let hdr10_ok = initial_bootstrap.capabilities.hdr10_capable;
+        for app in &mut initial_bootstrap.apps {
+            app.hdr_supported &= hdr10_ok;
         }
         initial_bootstrap.capabilities.toggleable_e2e_observability = true;
         initial_bootstrap.capabilities.max_quic_datagram_payload =
