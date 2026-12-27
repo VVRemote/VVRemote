@@ -115,6 +115,7 @@ pub fn invalidate_observations(){
     NETWORK_GENERATION.fetch_add(1,Ordering::AcqRel);
     if let Ok(mut g)=CACHED_STUN_TARGETS.lock(){*g=None}
     if let Ok(mut g)=CACHED_HOST_STUN_OBS.lock(){*g=None}
+    crate::lan_discovery::invalidate_local_lan_subnet_cache();
 }
 
 pub(crate) fn resolve_public_stun_targets(physical_if_index: Option<u32>) -> Vec<SocketAddr> {
@@ -171,18 +172,30 @@ fn detect_local_global_ipv6(port: u16, physical_if_index: Option<u32>) -> Option
     Some(SocketAddr::new(IpAddr::V6(v6), port))
 }
 
-pub(crate) fn gather_local_direct_endpoints(port: u16, physical_if_index: Option<u32>) -> Vec<SocketAddr> {
+fn gather_local_direct_endpoints_with_subnets(
+    port: u16,
+    physical_if_index: Option<u32>,
+    subnets: &[(Ipv4Addr, u8)],
+) -> Vec<SocketAddr> {
     let mut out = Vec::with_capacity(9);
     if port == 0 {
         return out;
     }
-    for v4 in enumerate_local_lan_ipv4s().into_iter().take(8) {
+    for &(v4, _) in subnets.iter().take(8) {
         out.push(SocketAddr::new(IpAddr::V4(v4), port));
     }
     if let Some(v6_sa) = detect_local_global_ipv6(port, physical_if_index) {
         out.push(v6_sa);
     }
     out
+}
+
+pub(crate) fn gather_local_direct_endpoints(port: u16, physical_if_index: Option<u32>) -> Vec<SocketAddr> {
+    if port == 0 {
+        return Vec::new();
+    }
+    let subnets = enumerate_local_lan_ipv4_subnets();
+    gather_local_direct_endpoints_with_subnets(port, physical_if_index, &subnets)
 }
 
 struct ClientPhysicalObservation {
@@ -452,7 +465,9 @@ pub(crate) async fn handle_server_p2p_rendezvous(
 
     let os_local = state.hybrid_socket.os_local_addr();
     let host_port = os_local.port();
-    let mut direct_addrs = gather_local_direct_endpoints(host_port, None);
+    let local_subnets: Vec<(Ipv4Addr, u8)> = enumerate_local_lan_ipv4_subnets();
+    let mut direct_addrs =
+        gather_local_direct_endpoints_with_subnets(host_port, None, &local_subnets);
     if os_local.ip().is_loopback() && os_local.port() != 0 && !direct_addrs.contains(&os_local) {
         direct_addrs.insert(0, os_local);
     }
@@ -476,7 +491,6 @@ pub(crate) async fn handle_server_p2p_rendezvous(
 
     let client_wan = req.client_wan_endpoint.trim().parse::<SocketAddr>().ok();
     let client_beh = decode_nat_behavior(req.client_nat_behavior, req.client_port_stride);
-    let local_subnets: Vec<(Ipv4Addr, u8)> = enumerate_local_lan_ipv4_subnets();
     let raw_client_direct: Vec<SocketAddr> = req
         .client_direct_endpoints
         .iter()
