@@ -138,7 +138,7 @@ describe('VV Remote theme and multi-DPI workbench', () => {
     });
 
     // Host accepts 6-digit controller PIN input
-    const pinInput = screen.getByLabelText('控制端 6 位 PIN 码');
+    const pinInput = screen.getByLabelText('输入 PIN 码');
     fireEvent.change(pinInput, { target: { value: '482915' } });
     fireEvent.click(screen.getByRole('button', { name: '确认' }));
     await waitFor(() => {

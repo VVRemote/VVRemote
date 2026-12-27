@@ -28,7 +28,7 @@ describe('independent controller settings', () => {
     expect(screen.queryByText('本机文件接收')).toBeNull();
     expect(screen.getByRole('button', { name: '返回设备' })).toBeVisible();
     expect(store().devicePresets[key].autoSyncClipboard).toBe(true);
-    const bitrate = screen.getByLabelText('峰值码率（Mbps）');
+    const bitrate = screen.getByLabelText('峰值码率（1.5–250 Mbps）');
     fireEvent.change(bitrate, { target: { value: '999' } });
     fireEvent.blur(bitrate);
     expect(store().devicePresets[key].bitrateKbps).toBe(250000);

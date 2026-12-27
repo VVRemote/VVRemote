@@ -226,8 +226,7 @@ export function HostCenterView() {
                 }}
               >
                 <Input
-                  aria-label={tr('host.controllerPin')}
-                  id="controller-pin" required aria-describedby="controller-pin-status" aria-invalid={pinNotice?.invalid}
+                  id="controller-pin" required aria-describedby="controller-pin-status" aria-description={tr('host.controllerPin')} aria-invalid={pinNotice?.invalid}
                   disabled={submitting}
                   autoComplete="off"
                   inputMode="numeric"

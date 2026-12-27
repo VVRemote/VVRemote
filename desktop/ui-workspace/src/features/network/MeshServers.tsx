@@ -198,8 +198,14 @@ export function MeshServerEditor({initial, servers, done}: {
         onChange={e => set({...row,uri:e.target.value,allowRelay:normalized(e.target.value)===normalized(initial.uri) && row.allowRelay})}/></label>
     {showError && <span id={errorId} role="alert" className="text-xs text-vd-error">{error}</span>}
     {!error && <div className="flex items-center justify-between gap-3 text-xs">
-      <span>{tr('join.relay')}</span><Switch ariaLabel={tr('join.allowRelay')} checked={row.allowRelay}
-        onCheckedChange={allowRelay=>set({...row,allowRelay})}/>
+      <span id={`${errorId}-relay-label`}>{tr('join.relay')}</span>
+      <span id={`${errorId}-relay-hint`} className="sr-only">{tr('join.allowRelay')}</span>
+      <Switch
+        aria-labelledby={`${errorId}-relay-label`}
+        aria-describedby={`${errorId}-relay-hint`}
+        checked={row.allowRelay}
+        onCheckedChange={allowRelay=>set({...row,allowRelay})}
+      />
     </div>}
   </ModalDialog>;
 }

@@ -160,20 +160,24 @@ export function Textarea({ className, ...props }: TextareaHTMLAttributes<HTMLTex
   );
 }
 
+type SwitchNameProps =
+  | { ariaLabel: string; 'aria-labelledby'?: never }
+  | { ariaLabel?: never; 'aria-labelledby': string };
+
 export function Switch({
   checked,
   onCheckedChange,
   disabled,
   ariaLabel,
   tone = 'secondary',
-  ...description
+  ...attrs
 }: {
   checked: boolean;
   onCheckedChange: (next: boolean) => void;
   disabled?: boolean;
-  ariaLabel: string;
   tone?: 'primary' | 'secondary';
-} & Pick<HTMLAttributes<HTMLButtonElement>, 'aria-describedby'>) {
+} & SwitchNameProps &
+  Pick<HTMLAttributes<HTMLButtonElement>, 'id' | 'aria-describedby' | 'aria-description'>) {
   const activeTrack =
     tone === 'primary'
       ? 'border-vd-primary bg-vd-primary'
@@ -186,7 +190,7 @@ export function Switch({
       role="switch"
       aria-checked={checked}
       aria-label={ariaLabel}
-      {...description}
+      {...attrs}
       disabled={disabled}
       onClick={() => onCheckedChange(!checked)}
       className={cn(

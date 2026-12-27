@@ -237,7 +237,7 @@ export function ControllerSettingsCard() {
           </div>
           <Input
             id={`${id}-bitrate`}
-            type="number" min={1.5} max={250} step={0.5} aria-label={tr('stream.bitrate')}
+            type="number" min={1.5} max={250} step={0.5}
             className={followsLanBitrate ? 'bg-vd-high text-vd-muted' : ''}
             value={bitrateDraft ?? displayBitrateKbps / 1000}
             onChange={e => setBitrateDraft(e.currentTarget.value)}

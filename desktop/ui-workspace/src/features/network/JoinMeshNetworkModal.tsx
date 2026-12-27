@@ -258,7 +258,6 @@ function MeshForm({ onClose, initialMeshName, initialPeers }: MeshFormProps) {
                 <Input
                   id={`${id}-port`} required aria-invalid={!portValid}
                   aria-describedby={!portValid ? `${id}-port-error` : undefined}
-                  aria-label={tr('mesh.port')}
                   type="number"
                   min={VSP_PORT_MIN}
                   max={EASYTIER_LISTENER_PORT_MAX}

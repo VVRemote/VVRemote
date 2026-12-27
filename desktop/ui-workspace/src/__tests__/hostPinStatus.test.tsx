@@ -145,7 +145,7 @@ describe('Host PIN feedback', () => {
     const submit = vi.fn(async () => accepted);
     store.setState({ hostStatus: status('waiting'), submitControllerPin: submit });
     render(<HostCenterView />);
-    const input = screen.getByLabelText('控制端 6 位 PIN 码');
+    const input = screen.getByLabelText('输入 PIN 码');
     expect(input).not.toHaveAttribute('maxlength');
     fireEvent.change(input, { target: { value: '123 4567' } });
     const button = screen.getByRole('button',{ name: '确认' });
