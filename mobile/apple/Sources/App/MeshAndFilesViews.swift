@@ -248,6 +248,7 @@ struct RemoteFilesSheet: View {
     let session: VVSession
     let fallbackDevice: VVDevice?
     let inStream: Bool
+    var lanConfirmed: Bool = false
 
     @State private var currentPath = ""
     @State private var listing: VVRemoteDirectoryListing?
@@ -386,6 +387,9 @@ struct RemoteFilesSheet: View {
                 }
             }
             .task { await load("") }
+            .onDisappear {
+                if !inStream { session.closeFileSession(for: fallbackDevice?.id) }
+            }
             .fileImporter(isPresented: $importing, allowedContentTypes: [.item]) { result in
                 switch result {
                 case .success(let url): Task { await upload(url) }
@@ -415,11 +419,16 @@ struct RemoteFilesSheet: View {
         loading = true
         defer { loading = false }
         do {
+            let meshIPs = VVMeshService.shared.status.reachableIPv4Set
             let res: VVRemoteDirectoryListing
             do {
-                res = try await session.listRemoteDirectory(path: path, fallbackDevice: fallbackDevice)
+                res = try await session.listRemoteDirectory(
+                    path: path, fallbackDevice: fallbackDevice,
+                    reachableMeshIPs: meshIPs, lanConfirmed: lanConfirmed)
             } catch VVSessionError.unavailable where !path.isEmpty {
-                res = try await session.listRemoteDirectory(path: "", fallbackDevice: fallbackDevice)
+                res = try await session.listRemoteDirectory(
+                    path: "", fallbackDevice: fallbackDevice,
+                    reachableMeshIPs: meshIPs, lanConfirmed: lanConfirmed)
             }
             currentPath = res.mode == "roots" ? "" : res.currentPath
             listing = res

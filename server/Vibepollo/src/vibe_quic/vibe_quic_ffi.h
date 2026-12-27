@@ -435,6 +435,11 @@ extern "C" {
     uint32_t app_id, uint32_t width, uint32_t height, uint32_t fps_x100,
     uint32_t target_max_bitrate_kbps, const char *catalog_json, uint32_t *out_initial_bitrate_kbps
   );
+  uint64_t vibe_client_connect_and_launch_any_with_catalog(
+    const char *server_addrs_json, uint64_t client_identity_handle, const char *pinned_server_ed25519_hex,
+    uint32_t app_id, uint32_t width, uint32_t height, uint32_t fps_x100,
+    uint32_t target_max_bitrate_kbps, const char *catalog_json, uint32_t *out_initial_bitrate_kbps
+  );
   int32_t vibe_client_reconfigure_session_ex(
     uint64_t client_handle, uint32_t track_id, uint32_t width, uint32_t height, uint32_t fps_x100,
     uint32_t codec, uint8_t enable_hdr10, uint32_t chroma_subsampling, uint32_t host_dpi_scale_percent,
@@ -646,6 +651,9 @@ extern "C" {
   char *vibe_client_pop_file_notice_json(uint64_t client_handle);
   uint64_t vibe_file_session_connect(
     const char *server_addr_str, uint64_t client_identity_handle, const char *pinned_server_ed25519_hex
+  );
+  uint64_t vibe_file_session_connect_any(
+    const char *server_addrs_json, uint64_t client_identity_handle, const char *pinned_server_ed25519_hex
   );
   void vibe_file_session_close(uint64_t file_session_handle);
   char *vibe_file_list_dir_json(uint64_t handle, int is_stream_client, const char *utf8_path);

@@ -41,18 +41,20 @@ struct VVDevice: Identifiable, Equatable, Codable {
         hdrCapable = try c.decodeIfPresent(Bool.self, forKey: .hdrCapable) ?? false
     }
 
-    func candidateAddresses(reachableMeshIPs: Set<String> = []) -> [String] {
+    func candidateAddresses(reachableMeshIPs: Set<String> = [], lanConfirmed: Bool = false) -> [String] {
         var out: [String] = []
         func push(_ raw: String?) {
             guard let raw, let clean = try? VVEnrollment.endpoint(raw), !out.contains(clean) else { return }
             out.append(clean)
         }
-        push(lanAddress)
-        // A known reachable mesh is preferable to retrying a stale public endpoint.
-        if let mesh = meshAddress, let host = mesh.split(separator: ":").first,
-           reachableMeshIPs.contains(String(host)) { push(mesh) }
-        push(address)
-        push(meshAddress)
+        let meshLive = meshAddress.flatMap { $0.split(separator: ":").first }.map { reachableMeshIPs.contains(String($0)) } ?? false
+        if !lanConfirmed && meshLive {
+            push(meshAddress); push(address); push(lanAddress)
+        } else {
+            push(lanAddress)
+            if meshLive { push(meshAddress) }
+            push(address); push(meshAddress)
+        }
         return out
     }
 }

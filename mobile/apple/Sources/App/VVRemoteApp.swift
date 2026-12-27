@@ -169,7 +169,12 @@ private struct DeviceLobby: View {
             .vvAppEnvironment(store)
         }
         .sheet(item: $browsingFiles) { target in
-            RemoteFilesSheet(session: store.session, fallbackDevice: target, inStream: false)
+            RemoteFilesSheet(
+                session: store.session,
+                fallbackDevice: target,
+                inStream: false,
+                lanConfirmed: store.discovered.contains(where: { $0.id == target.id.lowercased() })
+            )
                 .vvAppEnvironment(store)
         }
         .fullScreenCover(item: $streaming, onDismiss: { adding = repair != nil }) { device in

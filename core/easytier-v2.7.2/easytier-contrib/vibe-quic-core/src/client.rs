@@ -1,8 +1,9 @@
 use std::collections::{HashMap, VecDeque};
+use std::future::Future;
 use std::net::SocketAddr;
 use std::sync::atomic::{AtomicBool, AtomicU8, AtomicU32, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
 use bytes::Bytes;
 use quinn::{ClientConfig, Connection, Endpoint, default_runtime};
@@ -43,6 +44,107 @@ pub type SpatialAudioPacket = (AudioFrameHeader, u8, Vec<SpatialAudioObject>, By
 pub type ReassembledAuxPacket = (u8, u8, u32, Bytes);
 pub const DEFAULT_CLIENT_REASSEMBLED_QUEUE_CAP: usize = 9;
 pub const VSP_WAIT_LINK_STALLED: i32 = 2;
+pub(crate) const MAX_CONCURRENT_RACE_SOCKETS: usize = 4;
+pub(crate) const CANDIDATE_STAGGER: Duration = Duration::from_millis(250);
+pub(crate) const TUNNEL_PEER_STAGGER: Duration = Duration::from_millis(150);
+pub(crate) const MAX_CONCURRENT_TUNNEL_PEERS: usize = 3;
+pub(crate) const DIRECT_BEFORE_TUNNEL_HEAD_START: Duration = Duration::from_millis(350);
+
+pub(crate) fn is_fatal_connect_error(err: &str) -> bool {
+    crate::ffi_abr::is_connect_error_self_loopback(err)
+        || crate::ffi_abr::is_connect_error_security_rejection(err)
+}
+
+/// Races ordered candidates with a Happy Eyeballs stagger and bounded concurrency.
+/// Immediately cancels all losing tasks on the first success or on any fatal
+/// `-403` (authorization/mTLS rejection) or `-409` (self-loopback) error.
+pub(crate) async fn race_staggered<C, T, F, Fut>(
+    candidates: Vec<C>,
+    stagger: Duration,
+    max_concurrent: usize,
+    mut launch: F,
+) -> Result<T, String>
+where
+    C: Send + 'static,
+    T: Send + 'static,
+    F: FnMut(C) -> Fut,
+    Fut: Future<Output = Result<T, String>> + Send + 'static,
+{
+    let cap = max_concurrent.max(1);
+    let mut iter = candidates.into_iter();
+    let Some(first) = iter.next() else {
+        return Err("no candidate addresses".to_string());
+    };
+    let mut in_flight: tokio::task::JoinSet<Result<T, String>> = tokio::task::JoinSet::new();
+    in_flight.spawn(launch(first));
+    let mut next_candidate = iter.next();
+    let mut next_launch_at = tokio::time::Instant::now() + stagger;
+    let mut last_err: Option<String> = None;
+
+    while !in_flight.is_empty() || next_candidate.is_some() {
+        if let Some(cand) = next_candidate.take() {
+            if in_flight.is_empty() {
+                in_flight.spawn(launch(cand));
+                next_candidate = iter.next();
+                next_launch_at = tokio::time::Instant::now() + stagger;
+                continue;
+            }
+            if in_flight.len() < cap {
+                tokio::select! {
+                    biased;
+                    joined = in_flight.join_next() => {
+                        next_candidate = Some(cand);
+                        match joined {
+                            Some(Ok(Ok(win))) => {
+                                in_flight.abort_all();
+                                return Ok(win);
+                            }
+                            Some(Ok(Err(err))) => {
+                                if is_fatal_connect_error(&err) {
+                                    in_flight.abort_all();
+                                    return Err(err);
+                                }
+                                last_err = Some(err);
+                            }
+                            Some(Err(join_err)) => {
+                                last_err = Some(join_err.to_string());
+                            }
+                            None => {}
+                        }
+                    }
+                    _ = tokio::time::sleep_until(next_launch_at) => {
+                        in_flight.spawn(launch(cand));
+                        next_candidate = iter.next();
+                        next_launch_at = tokio::time::Instant::now() + stagger;
+                    }
+                }
+                continue;
+            }
+            // At max concurrency: put candidate back until an active task finishes.
+            next_candidate = Some(cand);
+        }
+
+        match in_flight.join_next().await {
+            Some(Ok(Ok(win))) => {
+                in_flight.abort_all();
+                return Ok(win);
+            }
+            Some(Ok(Err(err))) => {
+                if is_fatal_connect_error(&err) {
+                    in_flight.abort_all();
+                    return Err(err);
+                }
+                last_err = Some(err);
+            }
+            Some(Err(join_err)) => {
+                last_err = Some(join_err.to_string());
+            }
+            None => break,
+        }
+    }
+
+    Err(last_err.unwrap_or_else(|| "no reachable candidates".to_string()))
+}
 
 #[derive(Default)]
 pub(crate) struct PeerLivenessTracker {
@@ -320,8 +422,8 @@ impl VibeQuicClient {
     }
 
     pub(crate) async fn connect_routed(
-        mut hybrid_socket: Arc<VibeHybridUdpSocket>,
-        mut server_addr: SocketAddr,
+        hybrid_socket: Arc<VibeHybridUdpSocket>,
+        server_addr: SocketAddr,
         client_identity: &VibeIdentity,
         pinned_server_ed25519: [u8; 32],
         keep_alive_tier: KeepAliveTier,
@@ -330,6 +432,124 @@ impl VibeQuicClient {
         if constant_time_eq_32(&client_identity.ed25519_pubkey, &pinned_server_ed25519) {
             return Err(VibeError::SelfLoopbackForbidden.to_string());
         }
+        let socket_budget = Arc::new(tokio::sync::Semaphore::new(MAX_CONCURRENT_RACE_SOCKETS));
+        let (hybrid_socket, server_addr, endpoint, connection, pacing, via_socks5) =
+            Self::connect_routed_transport(
+                Some(hybrid_socket),
+                server_addr,
+                client_identity,
+                pinned_server_ed25519,
+                keep_alive_tier,
+                route,
+                socket_budget,
+            )
+            .await?;
+        Self::finish_connect(
+            hybrid_socket,
+            server_addr,
+            client_identity,
+            pinned_server_ed25519,
+            endpoint,
+            connection,
+            pacing,
+            via_socks5,
+        )
+        .await
+    }
+
+    /// Races an ordered list of candidate addresses at the pinned mTLS QUIC transport layer
+    /// (250 ms Happy Eyeballs stagger, capped at 4 concurrent UDP sockets) before spawning
+    /// client RX tasks or launching a session. Drops all losing transport futures immediately
+    /// on first success or on any `-403` / `-409` rejection.
+    pub(crate) async fn connect_routed_any(
+        candidates: &[SocketAddr],
+        client_identity: &VibeIdentity,
+        pinned_server_ed25519: [u8; 32],
+        keep_alive_tier: KeepAliveTier,
+        route: crate::controller_route::ControllerRoute,
+    ) -> Result<Self, String> {
+        if constant_time_eq_32(&client_identity.ed25519_pubkey, &pinned_server_ed25519) {
+            return Err(VibeError::SelfLoopbackForbidden.to_string());
+        }
+        let mut unique: Vec<SocketAddr> = Vec::with_capacity(candidates.len());
+        for &addr in candidates {
+            if !unique.contains(&addr) {
+                unique.push(addr);
+            }
+        }
+        if unique.is_empty() {
+            return Err("no candidate addresses".to_string());
+        }
+        let socket_budget = Arc::new(tokio::sync::Semaphore::new(MAX_CONCURRENT_RACE_SOCKETS));
+        let (hybrid_socket, server_addr, endpoint, connection, pacing, via_socks5) =
+            if unique.len() == 1 {
+                Self::connect_routed_transport(
+                    None,
+                    unique[0],
+                    client_identity,
+                    pinned_server_ed25519,
+                    keep_alive_tier,
+                    route,
+                    socket_budget,
+                )
+                .await?
+            } else {
+                let id_owned = client_identity.clone();
+                race_staggered(
+                    unique,
+                    CANDIDATE_STAGGER,
+                    MAX_CONCURRENT_RACE_SOCKETS,
+                    move |addr| {
+                        let id = id_owned.clone();
+                        let budget = socket_budget.clone();
+                        async move {
+                            Self::connect_routed_transport(
+                                None,
+                                addr,
+                                &id,
+                                pinned_server_ed25519,
+                                keep_alive_tier,
+                                route,
+                                budget,
+                            )
+                            .await
+                        }
+                    },
+                )
+                .await?
+            };
+        Self::finish_connect(
+            hybrid_socket,
+            server_addr,
+            client_identity,
+            pinned_server_ed25519,
+            endpoint,
+            connection,
+            pacing,
+            via_socks5,
+        )
+        .await
+    }
+
+    async fn connect_routed_transport(
+        existing_socket: Option<Arc<VibeHybridUdpSocket>>,
+        server_addr: SocketAddr,
+        client_identity: &VibeIdentity,
+        pinned_server_ed25519: [u8; 32],
+        keep_alive_tier: KeepAliveTier,
+        route: crate::controller_route::ControllerRoute,
+        socket_budget: Arc<tokio::sync::Semaphore>,
+    ) -> Result<
+        (
+            Arc<VibeHybridUdpSocket>,
+            SocketAddr,
+            Endpoint,
+            Connection,
+            Arc<SharedGccPacingHandle>,
+            bool,
+        ),
+        String,
+    > {
         let tun_candidates: Vec<u32> = default_client_tunnel()
             .filter(|tun| {
                 decode_stateless_tunnel_ula(server_addr).is_none()
@@ -338,10 +558,26 @@ impl VibeQuicClient {
             .map(|tun| tun.reachable_peers())
             .unwrap_or_default();
 
+        let direct_permit = socket_budget
+            .clone()
+            .acquire_owned()
+            .await
+            .map_err(|_| "socket race closed".to_string())?;
+        let hybrid_socket = match existing_socket {
+            Some(sock) => sock,
+            None => {
+                let bind_any: SocketAddr = if server_addr.is_ipv6() {
+                    "[::]:0".parse().unwrap()
+                } else {
+                    "0.0.0.0:0".parse().unwrap()
+                };
+                VibeHybridUdpSocket::bind_hybrid(bind_any, 2).map_err(|e| e.to_string())?
+            }
+        };
         hybrid_socket.set_client_canonical_remote(Some(server_addr));
         let primary_res = if !tun_candidates.is_empty() {
             match tokio::time::timeout(
-                std::time::Duration::from_millis(1600),
+                DIRECT_BEFORE_TUNNEL_HEAD_START,
                 Self::pinned_transport(
                     hybrid_socket.clone(),
                     server_addr,
@@ -370,49 +606,81 @@ impl VibeQuicClient {
             .await
         };
 
-        let (endpoint, connection, pacing, via_socks5) = match primary_res {
-            Ok(tuple) => tuple,
-            Err(primary_err)
-                if !tun_candidates.is_empty() && !primary_err.contains("(-409)") && !primary_err.contains("(-403)") =>
-            {
-                let mut fallback_ok = None;
-                for peer_id in tun_candidates {
-                    let ula_addr = encode_stateless_tunnel_ula(peer_id, 1);
-                    let Ok(tun_sock) =
-                        // Fallback sessions can subsequently move to a physical LAN.
-                        VibeHybridUdpSocket::bind_hybrid("0.0.0.0:0".parse().unwrap(), 2)
-                    else {
-                        continue;
-                    };
-                    tun_sock.set_tunnel_epoch(1);
-                    tun_sock.set_client_canonical_remote(Some(ula_addr));
-                    if let Ok(Ok(tuple)) = tokio::time::timeout(
-                        std::time::Duration::from_millis(2400),
-                        Self::pinned_transport(
-                            tun_sock.clone(),
-                            ula_addr,
-                            client_identity,
-                            pinned_server_ed25519,
-                            keep_alive_tier,
-                            crate::controller_route::ControllerRoute::System,
-                            ALPN_VIBE_STREAM,
-                        ),
-                    )
-                    .await
-                    {
-                        hybrid_socket = tun_sock;
-                        server_addr = ula_addr;
-                        fallback_ok = Some(tuple);
-                        break;
-                    }
-                }
-                match fallback_ok {
-                    Some(tuple) => tuple,
-                    None => return Err(primary_err),
+        match primary_res {
+            Ok((endpoint, connection, pacing, via_socks5)) => Ok((
+                hybrid_socket,
+                server_addr,
+                endpoint,
+                connection,
+                pacing,
+                via_socks5,
+            )),
+            Err(primary_err) if !tun_candidates.is_empty() && !is_fatal_connect_error(&primary_err) => {
+                // Release the direct socket permit before launching bounded parallel tunnel probes.
+                drop(direct_permit);
+                drop(hybrid_socket);
+                let id_owned = client_identity.clone();
+                let tun_res = race_staggered(
+                    tun_candidates,
+                    TUNNEL_PEER_STAGGER,
+                    MAX_CONCURRENT_TUNNEL_PEERS,
+                    move |peer_id| {
+                        let id = id_owned.clone();
+                        let budget = socket_budget.clone();
+                        async move {
+                            let _permit = budget
+                                .acquire_owned()
+                                .await
+                                .map_err(|_| "socket race closed".to_string())?;
+                            let ula_addr = encode_stateless_tunnel_ula(peer_id, 1);
+                            // Fallback sessions can subsequently move to a physical LAN.
+                            let tun_sock = VibeHybridUdpSocket::bind_hybrid(
+                                "0.0.0.0:0".parse().unwrap(),
+                                2,
+                            )
+                            .map_err(|e| e.to_string())?;
+                            tun_sock.set_tunnel_epoch(1);
+                            tun_sock.set_client_canonical_remote(Some(ula_addr));
+                            let (endpoint, connection, pacing, via_socks5) = tokio::time::timeout(
+                                Duration::from_millis(2400),
+                                Self::pinned_transport(
+                                    tun_sock.clone(),
+                                    ula_addr,
+                                    &id,
+                                    pinned_server_ed25519,
+                                    keep_alive_tier,
+                                    crate::controller_route::ControllerRoute::System,
+                                    ALPN_VIBE_STREAM,
+                                ),
+                            )
+                            .await
+                            .map_err(|_| "QUIC tunnel peer connect timed out".to_string())??;
+                            Ok((tun_sock, ula_addr, endpoint, connection, pacing, via_socks5))
+                        }
+                    },
+                )
+                .await;
+                match tun_res {
+                    Ok(winner) => Ok(winner),
+                    Err(err) if is_fatal_connect_error(&err) => Err(err),
+                    Err(_) => Err(primary_err),
                 }
             }
-            Err(e) => return Err(e),
-        };
+            Err(e) => Err(e),
+        }
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    async fn finish_connect(
+        hybrid_socket: Arc<VibeHybridUdpSocket>,
+        mut server_addr: SocketAddr,
+        client_identity: &VibeIdentity,
+        pinned_server_ed25519: [u8; 32],
+        endpoint: Endpoint,
+        connection: Connection,
+        pacing: Arc<SharedGccPacingHandle>,
+        via_socks5: bool,
+    ) -> Result<Self, String> {
 
         // Peer RPC can establish a native route before the first QUIC packet.
         // Keep the overlay peer as a future handover target but report the actual path.
@@ -836,5 +1104,91 @@ impl VibeQuicClient {
         self.audio_ready.notify();
         self.endpoint
             .close(quinn::VarInt::from_u32(408), b"transport-reconnect");
+    }
+}
+
+#[cfg(test)]
+mod race_tests {
+    use super::*;
+    use std::sync::atomic::AtomicUsize;
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn race_staggered_caps_concurrency_and_cancels_losers() {
+        let active = Arc::new(AtomicUsize::new(0));
+        let peak = Arc::new(AtomicUsize::new(0));
+        let launched = Arc::new(AtomicUsize::new(0));
+
+        let a = active.clone();
+        let p = peak.clone();
+        let l = launched.clone();
+        let res = race_staggered(
+            vec![0usize, 1, 2, 3, 4, 5],
+            Duration::from_millis(20),
+            MAX_CONCURRENT_RACE_SOCKETS,
+            move |idx| {
+                let a = a.clone();
+                let p = p.clone();
+                let l = l.clone();
+                async move {
+                    l.fetch_add(1, Ordering::SeqCst);
+                    let cur = a.fetch_add(1, Ordering::SeqCst) + 1;
+                    p.fetch_max(cur, Ordering::SeqCst);
+                    struct Guard(Arc<AtomicUsize>);
+                    impl Drop for Guard {
+                        fn drop(&mut self) {
+                            self.0.fetch_sub(1, Ordering::SeqCst);
+                        }
+                    }
+                    let _g = Guard(a);
+                    if idx == 4 {
+                        tokio::time::sleep(Duration::from_millis(10)).await;
+                        Ok(idx)
+                    } else if idx == 0 {
+                        tokio::time::sleep(Duration::from_millis(50)).await;
+                        Err("timeout".to_string())
+                    } else {
+                        tokio::time::sleep(Duration::from_secs(5)).await;
+                        Err("slow".to_string())
+                    }
+                }
+            },
+        )
+        .await;
+
+        assert_eq!(res, Ok(4));
+        assert!(
+            peak.load(Ordering::SeqCst) <= MAX_CONCURRENT_RACE_SOCKETS,
+            "peak concurrency exceeded cap: {}",
+            peak.load(Ordering::SeqCst)
+        );
+        // Allow aborted tasks a brief tick to run Drop.
+        tokio::time::sleep(Duration::from_millis(20)).await;
+        assert_eq!(active.load(Ordering::SeqCst), 0);
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn race_staggered_aborts_immediately_on_403() {
+        let launched = Arc::new(AtomicUsize::new(0));
+        let l = launched.clone();
+        let res: Result<usize, String> = race_staggered(
+            vec![0usize, 1],
+            Duration::from_millis(250),
+            MAX_CONCURRENT_RACE_SOCKETS,
+            move |idx| {
+                let l = l.clone();
+                async move {
+                    l.fetch_add(1, Ordering::SeqCst);
+                    if idx == 0 {
+                        Err("QUIC mTLS certificate verification rejected (-403)".to_string())
+                    } else {
+                        Ok(1)
+                    }
+                }
+            },
+        )
+        .await;
+
+        assert!(matches!(res, Err(ref e) if is_fatal_connect_error(e)));
+        assert_eq!(launched.load(Ordering::SeqCst), 1);
     }
 }

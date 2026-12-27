@@ -45,7 +45,113 @@ private struct DirectoryReply: Decodable {
     let entries: [Entry]?
 }
 
+struct VVFileBridge {
+    var connectAny: (_ identity: UInt64, _ candidatesJSON: String, _ hostKey: String) -> UInt64
+    var listJSON: (_ handle: UInt64, _ streaming: Int32, _ path: String) -> String?
+    var close: (_ handle: UInt64) -> Void
+
+    static let live = VVFileBridge(
+        connectAny: { identity, candidatesJSON, hostKey in
+            vv_file_connect_any(identity, candidatesJSON, hostKey)
+        },
+        listJSON: { handle, streaming, path in
+            guard let ptr = vv_file_list_json(handle, streaming, path) else { return nil }
+            defer { vv_free_string(ptr) }
+            return String(cString: ptr)
+        },
+        close: { handle in
+            vv_file_close(handle)
+        }
+    )
+}
+
+final class VVStandaloneFileSessionCache: @unchecked Sendable {
+    private let lock = NSLock()
+    private var handles: [String: UInt64] = [:]
+    private let bridge: VVFileBridge
+
+    init(bridge: VVFileBridge = .live) {
+        self.bridge = bridge
+    }
+
+    deinit {
+        closeAll()
+    }
+
+    func cachedHandle(for deviceID: String) -> UInt64? {
+        lock.withLock { handles[deviceID] }
+    }
+
+    func close(deviceID: String) {
+        let old = lock.withLock { handles.removeValue(forKey: deviceID) }
+        if let old, old != 0 { bridge.close(old) }
+    }
+
+    func closeAll() {
+        let all = lock.withLock { () -> [UInt64] in
+            let values = Array(handles.values)
+            handles.removeAll()
+            return values
+        }
+        for h in all where h != 0 { bridge.close(h) }
+    }
+
+    func listDirectory(
+        deviceID: String,
+        candidates: [String],
+        path: String,
+        openIdentity: () throws -> UInt64,
+        destroyIdentity: (UInt64) -> Void
+    ) throws -> VVRemoteDirectoryListing {
+        func read(_ handle: UInt64) throws -> VVRemoteDirectoryListing {
+            guard let raw = bridge.listJSON(handle, 0, path) else { throw VVSessionError.disconnected }
+            return try VVSession.parseDirectoryJSON(raw, requestedPath: path)
+        }
+
+        if let cached = cachedHandle(for: deviceID), cached != 0 {
+            if let listing = try? read(cached) {
+                return listing
+            }
+            // Cached handle failed; invalidate and retry once with a fresh handle.
+            close(deviceID: deviceID)
+        }
+
+        guard !candidates.isEmpty else { throw VVSessionError.unreachable }
+        let id = try openIdentity()
+        defer { destroyIdentity(id) }
+        let encoded = VVSession.encodeCandidatesJSON(candidates)
+        let fresh = bridge.connectAny(id, encoded, deviceID)
+        guard fresh != 0 else { throw VVSessionError.unreachable }
+        let evicted = lock.withLock { handles.updateValue(fresh, forKey: deviceID) }
+        if let evicted, evicted != 0, evicted != fresh { bridge.close(evicted) }
+        do {
+            return try read(fresh)
+        } catch {
+            let removed = lock.withLock { () -> UInt64? in
+                guard handles[deviceID] == fresh else { return nil }
+                return handles.removeValue(forKey: deviceID)
+            }
+            if let removed, removed != 0 { bridge.close(removed) }
+            throw error
+        }
+    }
+}
+
 extension VVSession {
+    static func encodeCandidatesJSON(_ candidates: [String]) -> String {
+        guard let data = try? JSONEncoder().encode(candidates),
+              let text = String(data: data, encoding: .utf8) else { return "[]" }
+        return text
+    }
+
+    func closeFileSession(for deviceID: String? = nil) {
+        if let deviceID {
+            fileCache.close(deviceID: deviceID)
+        } else {
+            fileCache.closeAll()
+        }
+    }
+
     // Rust waits for the transfer in download_item_json. Never put that wait on
     // the input, playback, or connection queues. Bind queued work to one client.
     private func performFile<T>(for handle: UInt64?, _ operation: @escaping () throws -> T) async throws -> T {
@@ -61,30 +167,39 @@ extension VVSession {
         }
     }
 
-    func listRemoteDirectory(path: String, fallbackDevice: VVDevice? = nil) async throws -> VVRemoteDirectoryListing {
+    func listRemoteDirectory(
+        path: String,
+        fallbackDevice: VVDevice? = nil,
+        reachableMeshIPs: Set<String> = [],
+        lanConfirmed: Bool = false
+    ) async throws -> VVRemoteDirectoryListing {
         guard !path.utf8.contains(0) else { throw VVSessionError.unavailable }
         let client = activeClient
-        return try await performFile(for: client) {
-            func read(_ handle: UInt64, streaming: Int32) throws -> VVRemoteDirectoryListing {
-                guard let ptr = vv_file_list_json(handle, streaming, path) else { throw VVSessionError.disconnected }
+        return try await performFile(for: client) { [self] in
+            if let client {
+                guard let ptr = vv_file_list_json(client, 1, path) else { throw VVSessionError.disconnected }
                 defer { vv_free_string(ptr) }
                 return try Self.parseDirectoryJSON(String(cString: ptr), requestedPath: path)
             }
-            if let client { return try read(client, streaming: 1) }
             guard let fallbackDevice else { throw VVSessionError.disconnected }
             // The sheet may still hold an old device after unpairing or revocation.
             guard let stored = try VVKeychain.devices().first(where: { $0.id == fallbackDevice.id }),
                   !stored.requiresPairing, VVEnrollment.validKey(stored.id)
-            else { throw VVSessionError.authorizationDenied }
-            let id = try VVKeychain.openIdentity(allowCreation: false)
-            defer { vv_destroy_identity(id.handle) }
-            for endpoint in stored.candidateAddresses() {
-                let fs = vv_file_connect(id.handle, endpoint, stored.id)
-                guard fs != 0 else { continue }
-                defer { vv_file_close(fs) }
-                return try read(fs, streaming: 0)
+            else {
+                fileCache.close(deviceID: fallbackDevice.id)
+                throw VVSessionError.authorizationDenied
             }
-            throw VVSessionError.unreachable
+            let candidates = stored.candidateAddresses(
+                reachableMeshIPs: reachableMeshIPs,
+                lanConfirmed: lanConfirmed
+            )
+            return try fileCache.listDirectory(
+                deviceID: stored.id,
+                candidates: candidates,
+                path: path,
+                openIdentity: { try VVKeychain.openIdentity(allowCreation: false).handle },
+                destroyIdentity: { vv_destroy_identity($0) }
+            )
         }
     }
 

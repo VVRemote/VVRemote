@@ -134,7 +134,13 @@ final class VVSessionTests: XCTestCase {
         let device = VVDevice(id: "id", address: "old.local:47999", name: "test",
                               lanAddress: "new.local", meshAddress: "10.144.8.2:47999")
         XCTAssertEqual(device.candidateAddresses(), ["new.local:47999", "old.local:47999", "10.144.8.2:47999"])
+        // Off-LAN (lanConfirmed == false) with reachable mesh places meshAddress first, then address, then lanAddress.
+        XCTAssertEqual(device.candidateAddresses(reachableMeshIPs: ["10.144.8.2"], lanConfirmed: false),
+                       ["10.144.8.2:47999", "old.local:47999", "new.local:47999"])
         XCTAssertEqual(device.candidateAddresses(reachableMeshIPs: ["10.144.8.2"]),
+                       ["10.144.8.2:47999", "old.local:47999", "new.local:47999"])
+        // Confirmed LAN keeps lanAddress first even when mesh is also reachable.
+        XCTAssertEqual(device.candidateAddresses(reachableMeshIPs: ["10.144.8.2"], lanConfirmed: true),
                        ["new.local:47999", "10.144.8.2:47999", "old.local:47999"])
         var same = device
         same.address = "new.local:47999"

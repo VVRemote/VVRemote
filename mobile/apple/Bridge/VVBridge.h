@@ -17,6 +17,8 @@ int32_t vv_pair_pin(uint64_t identity, const char *device_uuid, const char *addr
 int32_t vv_pair_uri(uint64_t identity, const char *device_uuid, const char *uri, char **host_key);
 int64_t vv_connect(uint64_t identity, const char *address, const char *host_key,
                    uint32_t width, uint32_t height, uint32_t fps, uint32_t kbps, const char *catalog);
+int64_t vv_connect_any(uint64_t identity, const char *addresses_json, const char *host_key,
+                       uint32_t width, uint32_t height, uint32_t fps, uint32_t kbps, const char *catalog);
 uint8_t vv_codec(uint64_t client);
 void vv_close(uint64_t client);
 // Retire a failed transport during reconnect without asking the host to end its session.
@@ -137,6 +139,7 @@ int32_t vv_send_clipboard(uint64_t client, const char *utf8_text);
 char *vv_poll_clipboard(uint64_t client);
 
 uint64_t vv_file_connect(uint64_t identity, const char *address, const char *host_key);
+uint64_t vv_file_connect_any(uint64_t identity, const char *addresses_json, const char *host_key);
 void vv_file_close(uint64_t file_session);
 char *vv_file_list_json(uint64_t handle, int32_t is_stream_client, const char *utf8_path);
 int32_t vv_file_mkdir(uint64_t handle, int32_t is_stream_client, const char *base_dir, const char *rel_dir);

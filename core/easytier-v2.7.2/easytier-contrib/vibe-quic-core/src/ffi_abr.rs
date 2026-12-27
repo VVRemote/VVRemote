@@ -376,10 +376,26 @@ impl RouteTierOverride {
     }
 }
 
-#[unsafe(no_mangle)]
+fn parse_candidate_endpoints_json(raw: &str) -> Vec<String> {
+    let trimmed = raw.trim();
+    if trimmed.is_empty() {
+        return Vec::new();
+    }
+    if trimmed.starts_with('[')
+        && let Ok(list) = serde_json::from_str::<Vec<String>>(trimmed)
+    {
+        return list
+            .into_iter()
+            .map(|s| s.trim().to_string())
+            .filter(|s| !s.is_empty())
+            .collect();
+    }
+    vec![trimmed.to_string()]
+}
+
 #[allow(clippy::too_many_arguments)]
-pub unsafe extern "C" fn vibe_client_connect_and_launch_with_catalog(
-    server_addr_str: *const c_char,
+fn connect_and_launch_endpoints_with_catalog(
+    targets: Vec<String>,
     client_identity_handle: u64,
     pinned_server_ed25519_hex: *const c_char,
     app_id: u32,
@@ -393,9 +409,9 @@ pub unsafe extern "C" fn vibe_client_connect_and_launch_with_catalog(
     ffi_catch!(0, || {
         LAST_CONNECT_SECURITY_REJECTED.with(|c| c.set(false));
         LAST_CONNECT_SELF_LOOPBACK_REJECTED.with(|c| c.set(false));
-        let Some(target) = cstr_to_string(server_addr_str) else {
+        if targets.is_empty() {
             return 0;
-        };
+        }
         let Some(cid) = IDENTITIES.get(&client_identity_handle).map(|v| v.clone()) else {
             return 0;
         };
@@ -534,7 +550,8 @@ pub unsafe extern "C" fn vibe_client_connect_and_launch_with_catalog(
             },
         };
         let (client, init_kbps) = match ffi_block_on(async {
-            let mut client = crate::p2p_prewarm::connect_controller(&target, &cid, ed_pub).await?;
+            let mut client =
+                crate::p2p_prewarm::connect_controller_any(&targets, &cid, ed_pub).await?;
             let boot = client.fetch_bootstrap("").await?;
             let (w, h, rate) = (boot.desktop_width, boot.desktop_height, boot.desktop_fps_x100);
             client.host_display_mode = [w, h, rate];
@@ -618,6 +635,69 @@ pub unsafe extern "C" fn vibe_client_connect_and_launch_with_catalog(
         CLIENTS.insert(h, client);
         h
     })
+}
+
+#[unsafe(no_mangle)]
+#[allow(clippy::too_many_arguments)]
+pub unsafe extern "C" fn vibe_client_connect_and_launch_with_catalog(
+    server_addr_str: *const c_char,
+    client_identity_handle: u64,
+    pinned_server_ed25519_hex: *const c_char,
+    app_id: u32,
+    width: u32,
+    height: u32,
+    fps_x100: u32,
+    target_max_bitrate_kbps: u32,
+    catalog_json: *const c_char,
+    out_initial_bitrate_kbps: *mut u32,
+) -> u64 {
+    let Some(target) = cstr_to_string(server_addr_str) else {
+        return 0;
+    };
+    connect_and_launch_endpoints_with_catalog(
+        vec![target],
+        client_identity_handle,
+        pinned_server_ed25519_hex,
+        app_id,
+        width,
+        height,
+        fps_x100,
+        target_max_bitrate_kbps,
+        catalog_json,
+        out_initial_bitrate_kbps,
+    )
+}
+
+#[unsafe(no_mangle)]
+#[allow(clippy::too_many_arguments)]
+pub unsafe extern "C" fn vibe_client_connect_and_launch_any_with_catalog(
+    server_addrs_json: *const c_char,
+    client_identity_handle: u64,
+    pinned_server_ed25519_hex: *const c_char,
+    app_id: u32,
+    width: u32,
+    height: u32,
+    fps_x100: u32,
+    target_max_bitrate_kbps: u32,
+    catalog_json: *const c_char,
+    out_initial_bitrate_kbps: *mut u32,
+) -> u64 {
+    let Some(raw) = cstr_to_string(server_addrs_json) else {
+        return 0;
+    };
+    let targets = parse_candidate_endpoints_json(&raw);
+    connect_and_launch_endpoints_with_catalog(
+        targets,
+        client_identity_handle,
+        pinned_server_ed25519_hex,
+        app_id,
+        width,
+        height,
+        fps_x100,
+        target_max_bitrate_kbps,
+        catalog_json,
+        out_initial_bitrate_kbps,
+    )
 }
 
 pub fn attach_tunnel_to_server_handle(

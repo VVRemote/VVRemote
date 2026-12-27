@@ -290,6 +290,77 @@ pub unsafe extern "C" fn vibe_file_session_connect(
     })
 }
 
+/// Connects a non-evicting standalone `ALPN_VIBE_FILE` session by racing an ordered JSON array
+/// of candidate endpoints (`["10.144.8.2:47999","192.168.1.5:47999"]`) inside Rust.
+/// Returns `> 0` handle on success, `0` on failure.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn vibe_file_session_connect_any(
+    server_addrs_json: *const c_char,
+    client_identity_handle: u64,
+    pinned_server_ed25519_hex: *const c_char,
+) -> u64 {
+    ffi_catch!(0, || {
+        let Some(raw) = cstr_to_string(server_addrs_json) else {
+            return 0;
+        };
+        let trimmed = raw.trim();
+        let targets: Vec<String> = if trimmed.starts_with('[') {
+            serde_json::from_str::<Vec<String>>(trimmed)
+                .unwrap_or_default()
+                .into_iter()
+                .map(|s| s.trim().to_string())
+                .filter(|s| !s.is_empty())
+                .collect()
+        } else if !trimmed.is_empty() {
+            vec![trimmed.to_string()]
+        } else {
+            Vec::new()
+        };
+        if targets.is_empty() {
+            return 0;
+        }
+        let Some(cid) = IDENTITIES.get(&client_identity_handle).map(|v| v.clone()) else {
+            return 0;
+        };
+        let Some(ed_pub) = cstr_to_string(pinned_server_ed25519_hex)
+            .and_then(|h| hex_decode_32(&h).ok())
+        else {
+            return 0;
+        };
+        let mut addrs: Vec<std::net::SocketAddr> = Vec::with_capacity(targets.len());
+        for target in targets {
+            if let Ok(a) = target.parse::<std::net::SocketAddr>() {
+                if !addrs.contains(&a) {
+                    addrs.push(a);
+                }
+                continue;
+            }
+            if let Ok(resolved) = resolve_host_bypassing_fake_ip(&target, None) {
+                for a in resolved {
+                    if !addrs.contains(&a) {
+                        addrs.push(a);
+                    }
+                }
+            }
+        }
+        if addrs.is_empty() {
+            return 0;
+        }
+        let session = match ffi_block_on(StandaloneFileSession::connect_any(
+            &addrs,
+            &cid,
+            ed_pub,
+            ControllerRoute::System,
+        )) {
+            Ok(s) => s,
+            Err(_) => return 0,
+        };
+        let h = NEXT_HANDLE_ID.fetch_add(1, Ordering::Relaxed);
+        FILE_SESSIONS.insert(h, Arc::new(session));
+        h
+    })
+}
+
 #[unsafe(no_mangle)]
 pub extern "C" fn vibe_file_session_close(file_session_handle: u64) {
     let _ = ffi_catch!((), || {

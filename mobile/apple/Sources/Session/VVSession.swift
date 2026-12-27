@@ -4,6 +4,7 @@ import Foundation
 final class VVSession: @unchecked Sendable {
     private let worker = DispatchQueue(label: "vv.ipad.connection", qos: .userInitiated)
     let fileWorker = DispatchQueue(label: "vv.ipad.files", qos: .utility)
+    let fileCache = VVStandaloneFileSessionCache()
     private let state = NSLock()
     private var current: UUID?
     private var identity: UInt64?
@@ -131,6 +132,7 @@ final class VVSession: @unchecked Sendable {
         let supportsAV1: Bool
         let clipboardSync: Bool
         let meshIPs: Set<String>
+        let lanConfirmed: Bool
         let sink: VVMediaSink
         let health: (VVLinkHealth) -> Void
         let route: (Bool, Int) -> Void
@@ -139,7 +141,7 @@ final class VVSession: @unchecked Sendable {
 
     func connect(_ device: VVDevice, settings: VVStreamSettings,
                  supportsAV1: Bool = false, clipboardSync: Bool = false,
-                 reachableMeshIPs: Set<String> = [], sink: VVMediaSink,
+                 reachableMeshIPs: Set<String> = [], lanConfirmed: Bool = false, sink: VVMediaSink,
                  onHealth: @escaping (VVLinkHealth) -> Void = { _ in },
                  onRouteTier: @escaping (Bool, Int) -> Void = { _, _ in },
                  onDisconnect: @escaping (Error) -> Void) async throws {
@@ -147,8 +149,8 @@ final class VVSession: @unchecked Sendable {
             let catalog = try settings.catalog(supportsHEVC: VVMediaPlayer.supportsHEVC,
                                                supportsAV1: supportsAV1)
             let launch = Launch(deviceID: device.id, settings: settings, catalog: catalog, supportsAV1: supportsAV1,
-                                clipboardSync: clipboardSync, meshIPs: reachableMeshIPs, sink: sink,
-                                health: onHealth, route: onRouteTier, disconnected: onDisconnect)
+                                clipboardSync: clipboardSync, meshIPs: reachableMeshIPs, lanConfirmed: lanConfirmed,
+                                sink: sink, health: onHealth, route: onRouteTier, disconnected: onDisconnect)
             try startStream(launch, token: token, identity: identity)
         }
     }
@@ -158,26 +160,30 @@ final class VVSession: @unchecked Sendable {
               !stored.requiresPairing, VVEnrollment.validKey(stored.id)
         else { throw VVSessionError.authorizationDenied }
         let s = launch.settings
-        var candidates = stored.candidateAddresses(reachableMeshIPs: launch.meshIPs)
+        let candidates = stored.candidateAddresses(reachableMeshIPs: launch.meshIPs, lanConfirmed: launch.lanConfirmed)
         var rescanned = false
+        var selected = candidates.first ?? stored.address
         var handle: Int64 = 0
-        var selected = ""
-        while !candidates.isEmpty {
+        if !candidates.isEmpty {
             try check(token)
-            selected = candidates.removeFirst()
-            // Rust resolves p2pProfile and relayProfile *after* the path race, before launch.
-            handle = vv_connect(identity, selected, stored.id, UInt32(s.width), UInt32(s.height),
-                                UInt32(s.fps), UInt32(s.bitrateKbps), launch.catalog)
-            if handle > 0 { break }
+            // Rust races candidate transports and resolves lanProfile/p2pProfile/relayProfile before launch.
+            handle = vv_connect_any(identity, Self.encodeCandidatesJSON(candidates), stored.id,
+                                    UInt32(s.width), UInt32(s.height), UInt32(s.fps),
+                                    UInt32(s.bitrateKbps), launch.catalog)
+        }
+        if handle <= 0 {
             try check(token)
             let reason = VVSessionError.connection(handle)
-            guard reason == .unreachable || reason == .disconnected else { break }
-            if candidates.isEmpty && !rescanned {
+            if (reason == .unreachable || reason == .disconnected),
+               let hit = VVLanDiscovery.scanBlocking(timeoutMs: 320).first(where: {
+                   $0.id == stored.id && !candidates.contains($0.endpoint)
+               }) {
                 rescanned = true
-                let previous = stored.candidateAddresses()
-                if let hit = VVLanDiscovery.scanBlocking(timeoutMs: 320).first(where: {
-                    $0.id == stored.id && !previous.contains($0.endpoint)
-                }) { candidates.append(hit.endpoint) }
+                selected = hit.endpoint
+                try check(token)
+                handle = vv_connect_any(identity, Self.encodeCandidatesJSON([hit.endpoint]), stored.id,
+                                        UInt32(s.width), UInt32(s.height), UInt32(s.fps),
+                                        UInt32(s.bitrateKbps), launch.catalog)
             }
         }
         guard handle > 0 else {
@@ -295,6 +301,7 @@ final class VVSession: @unchecked Sendable {
     func close(completion: (() -> Void)? = nil) { _ = close(ifCurrent: nil, completion: completion) }
 
     private func close(ifCurrent token: UUID?, completion: (() -> Void)? = nil) -> Bool {
+        if token == nil { closeFileSession() }
         let resources: (UInt64?, VVPlayback?)? = state.withLock {
             guard let current, token == nil || token == current else { return nil }
             let old = (identity, playback)

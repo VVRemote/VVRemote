@@ -42,6 +42,17 @@ int64_t vv_connect(uint64_t identity, const char *address, const char *host_key,
     return static_cast<int64_t>(handle);
 }
 
+int64_t vv_connect_any(uint64_t identity, const char *addresses_json, const char *host_key,
+                       uint32_t width, uint32_t height, uint32_t fps, uint32_t kbps, const char *catalog) {
+    constexpr uint32_t desktop = 1;
+    const auto handle = vibe_client_connect_and_launch_any_with_catalog(
+        addresses_json, identity, host_key, desktop, width, height, fps * 100, kbps, catalog, nullptr);
+    // This flag is thread-local. Consume it before returning to the Swift executor.
+    if (!handle && vibe_take_last_connect_security_rejected() > 0)
+        return VSP_CONNECT_ERR_SECURITY_PIN_REJECTED;
+    return static_cast<int64_t>(handle);
+}
+
 uint8_t vv_codec(uint64_t client) {
     return static_cast<uint8_t>(vibe_client_performance_plan(client) >> 8);
 }
@@ -281,6 +292,10 @@ char *vv_poll_clipboard(uint64_t client) {
 
 uint64_t vv_file_connect(uint64_t identity, const char *address, const char *host_key) {
     return vibe_file_session_connect(address, identity, host_key);
+}
+
+uint64_t vv_file_connect_any(uint64_t identity, const char *addresses_json, const char *host_key) {
+    return vibe_file_session_connect_any(addresses_json, identity, host_key);
 }
 
 void vv_file_close(uint64_t file_session) { vibe_file_session_close(file_session); }

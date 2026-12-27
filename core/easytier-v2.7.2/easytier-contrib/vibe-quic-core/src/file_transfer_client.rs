@@ -58,6 +58,45 @@ impl StandaloneFileSession {
         })
     }
 
+    pub async fn connect_any(
+        candidates: &[SocketAddr],
+        identity: &VibeIdentity,
+        pinned_ed25519: [u8; 32],
+        route: ControllerRoute,
+    ) -> Result<Self, String> {
+        if crate::crypto_pair::constant_time_eq_32(&identity.ed25519_pubkey, &pinned_ed25519) {
+            return Err(crate::protocol::VibeError::SelfLoopbackForbidden.to_string());
+        }
+        let mut unique: Vec<SocketAddr> = Vec::with_capacity(candidates.len());
+        for &addr in candidates {
+            if !unique.contains(&addr) {
+                unique.push(addr);
+            }
+        }
+        if unique.is_empty() {
+            return Err("no candidate addresses".to_string());
+        }
+        tokio::time::timeout(std::time::Duration::from_millis(3_500), async {
+            if unique.len() == 1 {
+                Self::connect(unique[0], identity, pinned_ed25519, route).await
+            } else {
+                let id_owned = identity.clone();
+                crate::client::race_staggered(
+                    unique,
+                    crate::client::CANDIDATE_STAGGER,
+                    crate::client::MAX_CONCURRENT_RACE_SOCKETS,
+                    move |addr| {
+                        let id = id_owned.clone();
+                        async move { Self::connect(addr, &id, pinned_ed25519, route).await }
+                    },
+                )
+                .await
+            }
+        })
+        .await
+        .map_err(|_| "file session QUIC connect timed out".to_string())?
+    }
+
     pub fn close(&self) {
         self.connection
             .close(VarInt::from_u32(0), b"file-session-closed");
@@ -641,5 +680,59 @@ mod tests {
         let _ = stream_client.send_graceful_teardown().await;
         session.close();
         let _ = fs::remove_dir_all(&tmp);
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn standalone_file_session_connect_any_races_past_blackhole_and_reuses_handle() {
+        use std::time::{Duration, Instant};
+        use crate::endpoint::VibeQuicServer;
+        use crate::protocol::PERM_ALL_DEFAULT;
+        use crate::tests::build_test_bootstrap;
+
+        let server_id = VibeIdentity::generate("file-race-host").unwrap();
+        let client_id = VibeIdentity::generate("file-race-client").unwrap();
+        let server = VibeQuicServer::bind(
+            "127.0.0.1:0".parse().unwrap(),
+            server_id.clone(),
+            build_test_bootstrap(),
+        )
+        .unwrap();
+        server.authorize_ed25519_pubkey(client_id.ed25519_pubkey, PERM_ALL_DEFAULT);
+
+        let blackhole = std::net::UdpSocket::bind("127.0.0.1:0").unwrap();
+        let candidates = vec![blackhole.local_addr().unwrap(), server.local_addr()];
+
+        let started = Instant::now();
+        let session = StandaloneFileSession::connect_any(
+            &candidates,
+            &client_id,
+            server_id.ed25519_pubkey,
+            ControllerRoute::System,
+        )
+        .await
+        .expect("StandaloneFileSession::connect_any must connect via index-1 server");
+        let connect_elapsed = started.elapsed();
+        assert!(
+            connect_elapsed < Duration::from_millis(600),
+            "expected file session race within 600 ms, took {:?}",
+            connect_elapsed
+        );
+
+        // Reuse the single open handle across 5 consecutive directory listings.
+        for _ in 0..5 {
+            let roots_js = client_list_dir_json(&session.connection, "").await.unwrap();
+            let parsed: serde_json::Value = serde_json::from_str(&roots_js).unwrap();
+            assert_eq!(parsed["ok"], true);
+            assert_eq!(parsed["mode"], "roots");
+        }
+        let total_elapsed = started.elapsed();
+        assert!(
+            total_elapsed < Duration::from_millis(700),
+            "expected connect + 5 reused listings within 700 ms, took {:?}",
+            total_elapsed
+        );
+
+        session.close();
+        drop(blackhole);
     }
 }

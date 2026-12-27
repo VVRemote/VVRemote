@@ -41,7 +41,8 @@ import UIKit
         }
     }
 
-    func open(_ device: VVDevice, options: VVDeviceOptions, clipboardSync: Bool, denied: @escaping () -> Void) async {
+    func open(_ device: VVDevice, options: VVDeviceOptions, clipboardSync: Bool,
+              lanConfirmed: Bool = false, denied: @escaping () -> Void) async {
         guard !ended, idleDisabled == nil else { return }
         idleDisabled = UIApplication.shared.isIdleTimerDisabled
         UIApplication.shared.isIdleTimerDisabled = true
@@ -99,6 +100,7 @@ import UIKit
                 supportsAV1: VVMediaPlayer.supportsAV1,
                 clipboardSync: clipboardSync,
                 reachableMeshIPs: VVMeshService.shared.status.reachableIPv4Set,
+                lanConfirmed: lanConfirmed,
                 sink: player,
                 onHealth: { [weak self] next in
                     guard let self, !self.ended else { return }

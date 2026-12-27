@@ -124,7 +124,8 @@ struct RemoteDesktop: View {
                 connection.end()
                 exit()
             }
-            await connection.open(device, options: options, clipboardSync: clipboardSync) {
+            let lanConfirmed = store.discovered.contains(where: { $0.id == device.id.lowercased() })
+            await connection.open(device, options: options, clipboardSync: clipboardSync, lanConfirmed: lanConfirmed) {
                 denied()
                 dismiss()
             }
@@ -152,7 +153,12 @@ struct RemoteDesktop: View {
             Button("action.close", role: .cancel) {}
         }
         .sheet(isPresented: $showFiles) {
-            RemoteFilesSheet(session: connection.session, fallbackDevice: device, inStream: true)
+            RemoteFilesSheet(
+                session: connection.session,
+                fallbackDevice: device,
+                inStream: true,
+                lanConfirmed: store.discovered.contains(where: { $0.id == device.id.lowercased() })
+            )
         }
         .sheet(isPresented: $adjust) {
             VVLiveVideoEditor(options: options, tier: connection.metrics.routeTier) { edit in
