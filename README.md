@@ -14,15 +14,15 @@ Control a Windows PC, a Linux desktop or a Mac from your phone, tablet or anothe
 
 | Platform | Package | Use it to |
 | --- | --- | --- |
-| Windows x64 | [Setup (.exe)](https://github.com/VVRemote/VVRemote/releases/download/v1.0.3/VVRemote-v1.0.3-windows-x64-setup.exe) | Control other devices or host a desktop |
-| Linux x86-64 | [Debian (.deb)](https://github.com/VVRemote/VVRemote/releases/download/v1.0.3/VVRemote-v1.0.3-linux-amd64.deb) · [RPM](https://github.com/VVRemote/VVRemote/releases/download/v1.0.3/VVRemote-v1.0.3-linux-x86_64.rpm) | Control other devices or share an X11 desktop. FFmpeg is included. WebKitGTK 4.1 is required. |
-| Android ARM64 | [Signed APK](https://github.com/VVRemote/VVRemote/releases/download/v1.0.3/VVRemote-v1.0.3-android-arm64-v8a.apk) | Control a computer from a phone or tablet |
-| macOS 15+ · Apple silicon · Preview | [Disk image (.dmg)](https://github.com/VVRemote/VVRemote/releases/download/v1.0.3/VVRemote-v1.0.3-macos-arm64.dmg) | Control another computer or share your Mac’s main display. |
-| iPadOS 17+ · Preview | [iPad app (.ipa)](https://github.com/VVRemote/VVRemote/releases/download/v1.0.3/VVRemote-v1.0.3-ipados-resign-required.ipa) | Pair by PIN or QR code with a computer you can reach directly. |
+| Windows x64 | [Setup (.exe)](https://github.com/VVRemote/VVRemote/releases/download/v1.1.0/VVRemote-v1.1.0-windows-x64-setup.exe) | Control other devices or host a desktop |
+| Linux x86-64 | [Debian (.deb)](https://github.com/VVRemote/VVRemote/releases/download/v1.1.0/VVRemote-v1.1.0-linux-amd64.deb) · [RPM](https://github.com/VVRemote/VVRemote/releases/download/v1.1.0/VVRemote-v1.1.0-linux-x86_64.rpm) | Control other devices or share an X11 desktop. FFmpeg is included. WebKitGTK 4.1 is required. |
+| Android ARM64 | [Signed APK](https://github.com/VVRemote/VVRemote/releases/download/v1.1.0/VVRemote-v1.1.0-android-arm64-v8a.apk) | Control a computer from a phone or tablet |
+| macOS 15+ · Apple silicon · Preview | [Disk image (.dmg)](https://github.com/VVRemote/VVRemote/releases/download/v1.1.0/VVRemote-v1.1.0-macos-arm64.dmg) | Control another computer or share your Mac’s main display. |
+| iPadOS 17+ · Preview | [iPad app (.ipa)](https://github.com/VVRemote/VVRemote/releases/download/v1.1.0/VVRemote-v1.1.0-ipados-resign-required.ipa) | Find computers on your local network or connect over EasyTier, then stream a desktop or transfer files. |
 
 Both Apple previews are ad hoc signed. The Mac app is not notarized. You’ll need to re-sign the iPad app before installing it.
 
-Android and desktop apps check the build number for your platform. To try preview builds, turn on **Include preview updates** in Settings.
+VV Remote checks for updates using the build number for your platform. To try preview builds, turn on **Include preview updates** in Settings.
 
 [Release notes and SHA-256 checksums](https://github.com/VVRemote/VVRemote/releases/latest)
 

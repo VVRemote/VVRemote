@@ -14,15 +14,15 @@
 
 | 系统 | 安装包 | 用途 |
 | --- | --- | --- |
-| Windows x64 | [安装程序（EXE）](https://github.com/VVRemote/VVRemote/releases/download/v1.0.3/VVRemote-v1.0.3-windows-x64-setup.exe) | 控制其他电脑，或允许其他设备连接本机 |
-| Linux x86-64 | [Debian（DEB）](https://github.com/VVRemote/VVRemote/releases/download/v1.0.3/VVRemote-v1.0.3-linux-amd64.deb) · [RPM](https://github.com/VVRemote/VVRemote/releases/download/v1.0.3/VVRemote-v1.0.3-linux-x86_64.rpm) | 控制其他电脑或共享本机的 X11 桌面。安装包已包含 FFmpeg，系统需支持 WebKitGTK 4.1。 |
-| Android ARM64 | [已签名 APK](https://github.com/VVRemote/VVRemote/releases/download/v1.0.3/VVRemote-v1.0.3-android-arm64-v8a.apk) | 在手机或平板上控制电脑 |
-| macOS 15 及以上 · Apple 芯片 · 预览版 | [磁盘映像（DMG）](https://github.com/VVRemote/VVRemote/releases/download/v1.0.3/VVRemote-v1.0.3-macos-arm64.dmg) | 控制其他电脑，或共享 Mac 的主屏幕。 |
-| iPadOS 17 及以上 · 预览版 | [iPad 应用（IPA）](https://github.com/VVRemote/VVRemote/releases/download/v1.0.3/VVRemote-v1.0.3-ipados-resign-required.ipa) | 通过 PIN 码或扫码，与可直接连接的电脑配对。 |
+| Windows x64 | [安装程序（EXE）](https://github.com/VVRemote/VVRemote/releases/download/v1.1.0/VVRemote-v1.1.0-windows-x64-setup.exe) | 控制其他电脑，或允许其他设备连接本机 |
+| Linux x86-64 | [Debian（DEB）](https://github.com/VVRemote/VVRemote/releases/download/v1.1.0/VVRemote-v1.1.0-linux-amd64.deb) · [RPM](https://github.com/VVRemote/VVRemote/releases/download/v1.1.0/VVRemote-v1.1.0-linux-x86_64.rpm) | 控制其他电脑或共享本机的 X11 桌面。安装包已包含 FFmpeg，系统需支持 WebKitGTK 4.1。 |
+| Android ARM64 | [已签名 APK](https://github.com/VVRemote/VVRemote/releases/download/v1.1.0/VVRemote-v1.1.0-android-arm64-v8a.apk) | 在手机或平板上控制电脑 |
+| macOS 15 及以上 · Apple 芯片 · 预览版 | [磁盘映像（DMG）](https://github.com/VVRemote/VVRemote/releases/download/v1.1.0/VVRemote-v1.1.0-macos-arm64.dmg) | 控制其他电脑，或共享 Mac 的主屏幕。 |
+| iPadOS 17 及以上 · 预览版 | [iPad 应用（IPA）](https://github.com/VVRemote/VVRemote/releases/download/v1.1.0/VVRemote-v1.1.0-ipados-resign-required.ipa) | 通过局域网或 EasyTier 组网发现电脑，远程操作桌面或收发文件。 |
 
 两款 Apple 预览包均采用本地临时签名。Mac 版尚未公证，iPad 版安装前需自行重新签名。
 
-安卓和桌面端按当前平台的构建号检查更新。如需体验预览版，在设置中开启 **接收预览版更新**。
+VV远程按当前平台的构建号检查更新。如需体验预览版，在设置中开启 **接收预览版更新**。
 
 [更新说明与 SHA-256 校验值](https://github.com/VVRemote/VVRemote/releases/latest)
 
