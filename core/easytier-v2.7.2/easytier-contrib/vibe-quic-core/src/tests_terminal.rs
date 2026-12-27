@@ -250,7 +250,8 @@ async fn terminal_session_does_not_evict_active_stream_and_runs_pty_io_resize_cl
                 }
             })
             .next();
-        let pid = child_pid.unwrap_or_else(|| panic!("parsed remote shell PID from PTY output: {out:?}"));
+        let pid =
+            child_pid.unwrap_or_else(|| panic!("parsed remote shell PID from PTY output: {out:?}"));
 
         // Test live RESIZE propagation via `stty size`
         writer.resize(117, 37).await.expect("send resize");
@@ -278,7 +279,10 @@ async fn terminal_session_does_not_evict_active_stream_and_runs_pty_io_resize_cl
             }
             tokio::time::sleep(Duration::from_millis(50)).await;
         }
-        assert!(gone, "remote shell pid {pid} should be terminated on disconnect");
+        assert!(
+            gone,
+            "remote shell pid {pid} should be terminated on disconnect"
+        );
     }
 
     // Stream session must STILL be alive after terminal closed.

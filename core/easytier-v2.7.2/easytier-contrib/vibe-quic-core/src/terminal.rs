@@ -93,8 +93,8 @@ pub(crate) async fn serve_terminal_connection(
                 .get(&peer)
                 .is_some_and(|g| (g.value().permissions_mask & PERM_TERMINAL) != 0);
             if !live_ok {
-                let _ = send_terminal_msg(&mut tx, &error_message("terminal permission revoked"))
-                    .await;
+                let _ =
+                    send_terminal_msg(&mut tx, &error_message("terminal permission revoked")).await;
                 let _ = tx.finish();
                 return;
             }
@@ -116,7 +116,8 @@ async fn serve_terminal_stream(
 ) -> Result<(), String> {
     let open = recv_terminal_msg(rx).await?;
     if open.action != VSP_TERMINAL_ACTION_OPEN {
-        let _ = send_terminal_msg(tx, &error_message("expected OPEN as first terminal frame")).await;
+        let _ =
+            send_terminal_msg(tx, &error_message("expected OPEN as first terminal frame")).await;
         return Err("expected OPEN as first terminal frame".into());
     }
     let (cols, rows) = clamp_terminal_size(open.cols, open.rows);
@@ -327,9 +328,7 @@ mod platform {
         #[cfg(target_os = "linux")]
         {
             let mut buf = [0u8; 256];
-            let rc = unsafe {
-                libc::ptsname_r(master_fd, buf.as_mut_ptr().cast(), buf.len())
-            };
+            let rc = unsafe { libc::ptsname_r(master_fd, buf.as_mut_ptr().cast(), buf.len()) };
             if rc != 0 {
                 return Err(format!(
                     "ptsname_r failed: {}",
@@ -377,7 +376,10 @@ mod platform {
         "/bin/sh".to_string()
     }
 
-    pub fn spawn_pty(cols: u16, rows: u16) -> Result<(mpsc::Receiver<PtyOutput>, PtyHandle), String> {
+    pub fn spawn_pty(
+        cols: u16,
+        rows: u16,
+    ) -> Result<(mpsc::Receiver<PtyOutput>, PtyHandle), String> {
         let master_raw = unsafe { libc::posix_openpt(libc::O_RDWR | libc::O_NOCTTY) };
         if master_raw < 0 {
             return Err(format!(
@@ -477,7 +479,10 @@ mod platform {
                 match reader_file.read(&mut buf) {
                     Ok(0) => break,
                     Ok(n) => {
-                        if tx.blocking_send(PtyOutput::Data(buf[..n].to_vec())).is_err() {
+                        if tx
+                            .blocking_send(PtyOutput::Data(buf[..n].to_vec()))
+                            .is_err()
+                        {
                             break;
                         }
                     }
@@ -501,9 +506,7 @@ mod platform {
     use std::sync::Mutex;
     use std::sync::atomic::{AtomicBool, Ordering};
     use tokio::sync::mpsc;
-    use windows_sys::Win32::Foundation::{
-        CloseHandle, HANDLE, INVALID_HANDLE_VALUE, STILL_ACTIVE,
-    };
+    use windows_sys::Win32::Foundation::{CloseHandle, HANDLE, INVALID_HANDLE_VALUE, STILL_ACTIVE};
     use windows_sys::Win32::Security::SECURITY_ATTRIBUTES;
     use windows_sys::Win32::Storage::FileSystem::{ReadFile, WriteFile};
     use windows_sys::Win32::System::Console::{
@@ -561,7 +564,10 @@ mod platform {
         }
 
         pub fn resize(&self, cols: u16, rows: u16) -> Result<(), String> {
-            let guard = self.hpc.lock().map_err(|_| "hpc lock poisoned".to_string())?;
+            let guard = self
+                .hpc
+                .lock()
+                .map_err(|_| "hpc lock poisoned".to_string())?;
             if *guard == 0 {
                 return Err("ConPTY already closed".into());
             }
@@ -637,7 +643,10 @@ mod platform {
             .collect()
     }
 
-    pub fn spawn_pty(cols: u16, rows: u16) -> Result<(mpsc::Receiver<PtyOutput>, PtyHandle), String> {
+    pub fn spawn_pty(
+        cols: u16,
+        rows: u16,
+    ) -> Result<(mpsc::Receiver<PtyOutput>, PtyHandle), String> {
         let mut sa = SECURITY_ATTRIBUTES {
             nLength: std::mem::size_of::<SECURITY_ATTRIBUTES>() as u32,
             lpSecurityDescriptor: ptr::null_mut(),
