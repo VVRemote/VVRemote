@@ -76,17 +76,25 @@ impl fmt::Display for RelayBundleError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
             Self::EmptyPassphrase => write!(f, "passphrase must not be empty"),
-            Self::InvalidPassphrase => write!(f, "passphrase contains invalid control characters or exceeds limit"),
+            Self::InvalidPassphrase => write!(
+                f,
+                "passphrase contains invalid control characters or exceeds limit"
+            ),
             Self::InvalidPrefix => write!(f, "bundle must start with {}", RELAY_BUNDLE_PREFIX),
             Self::BundleTooLarge => write!(f, "bundle exceeds maximum allowed size"),
             Self::InvalidBase64Url => write!(f, "bundle contains invalid base64url encoding"),
             Self::TruncatedEnvelope => write!(f, "bundle envelope is truncated"),
             Self::InvalidVersion(v) => write!(f, "unsupported bundle version: {}", v),
             Self::InvalidServerPubkeyHex => {
-                write!(f, "server_pubkey_hex must be 64 lowercase hexadecimal characters")
+                write!(
+                    f,
+                    "server_pubkey_hex must be 64 lowercase hexadecimal characters"
+                )
             }
             Self::InvalidServerUri => write!(f, "server URI is empty or invalid"),
-            Self::InvalidMeshIp => write!(f, "mesh virtual IPv4 must be in 10.144.x.x or 10.126.x.x"),
+            Self::InvalidMeshIp => {
+                write!(f, "mesh virtual IPv4 must be in 10.144.x.x or 10.126.x.x")
+            }
             Self::TooManyServers => write!(f, "bundle exceeds maximum server count"),
             Self::CryptoFailure => write!(f, "failed to decrypt or authenticate relay bundle"),
             Self::InvalidJson => write!(f, "decrypted relay bundle payload is not valid JSON"),
@@ -98,7 +106,11 @@ impl std::error::Error for RelayBundleError {}
 
 /// Validates that a server Ed25519 public key is exactly 64 lowercase hexadecimal characters.
 pub fn validate_server_pubkey_hex(raw: &str) -> Result<String, RelayBundleError> {
-    if raw.len() == 64 && raw.bytes().all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b)) {
+    if raw.len() == 64
+        && raw
+            .bytes()
+            .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
+    {
         Ok(raw.to_string())
     } else {
         Err(RelayBundleError::InvalidServerPubkeyHex)
@@ -145,13 +157,19 @@ fn validate_payload(payload: &RelayBundlePayload) -> Result<(), RelayBundleError
     }
     for peer in &payload.peers {
         let trimmed = peer.trim();
-        if trimmed.is_empty() || trimmed.len() > 256 || trimmed.bytes().any(|b| b < 0x20 || b == 0x7f) {
+        if trimmed.is_empty()
+            || trimmed.len() > 256
+            || trimmed.bytes().any(|b| b < 0x20 || b == 0x7f)
+        {
             return Err(RelayBundleError::InvalidServerUri);
         }
     }
     for server in &payload.servers {
         let trimmed = server.uri.trim();
-        if trimmed.is_empty() || trimmed.len() > 256 || trimmed.bytes().any(|b| b < 0x20 || b == 0x7f) {
+        if trimmed.is_empty()
+            || trimmed.len() > 256
+            || trimmed.bytes().any(|b| b < 0x20 || b == 0x7f)
+        {
             return Err(RelayBundleError::InvalidServerUri);
         }
         if let Some(ref hex) = server.server_pubkey_hex {
@@ -176,8 +194,10 @@ pub fn encode_relay_bundle(
     let rng = SystemRandom::new();
     let mut salt = [0u8; SALT_LEN];
     let mut nonce = [0u8; NONCE_LEN];
-    rng.fill(&mut salt).map_err(|_| RelayBundleError::CryptoFailure)?;
-    rng.fill(&mut nonce).map_err(|_| RelayBundleError::CryptoFailure)?;
+    rng.fill(&mut salt)
+        .map_err(|_| RelayBundleError::CryptoFailure)?;
+    rng.fill(&mut nonce)
+        .map_err(|_| RelayBundleError::CryptoFailure)?;
     encode_relay_bundle_with_salt_nonce(payload, passphrase, salt, nonce)
 }
 
@@ -192,7 +212,8 @@ pub fn encode_relay_bundle_with_salt_nonce(
     validate_payload(payload)?;
     let mut in_out = serde_json::to_vec(payload).map_err(|_| RelayBundleError::InvalidJson)?;
     let key_bytes = derive_aes256_key(pass, &salt);
-    let unbound = UnboundKey::new(&AES_256_GCM, &key_bytes).map_err(|_| RelayBundleError::CryptoFailure)?;
+    let unbound =
+        UnboundKey::new(&AES_256_GCM, &key_bytes).map_err(|_| RelayBundleError::CryptoFailure)?;
     let key = LessSafeKey::new(unbound);
     let nonce = Nonce::assume_unique_for_key(nonce_bytes);
     key.seal_in_place_append_tag(nonce, Aad::from(RELAY_BUNDLE_AAD), &mut in_out)
@@ -234,7 +255,8 @@ pub fn decode_relay_bundle(
     let mut ciphertext = envelope[SALT_LEN + NONCE_LEN..].to_vec();
 
     let key_bytes = derive_aes256_key(pass, &salt);
-    let unbound = UnboundKey::new(&AES_256_GCM, &key_bytes).map_err(|_| RelayBundleError::CryptoFailure)?;
+    let unbound =
+        UnboundKey::new(&AES_256_GCM, &key_bytes).map_err(|_| RelayBundleError::CryptoFailure)?;
     let key = LessSafeKey::new(unbound);
     let nonce = Nonce::assume_unique_for_key(nonce_bytes);
     let plaintext = key
@@ -412,12 +434,11 @@ mod tests {
     #[test]
     fn deterministic_cross_platform_test_vector() {
         let salt = [
-            0x01, 0x02, 0x03, 0x04, 0x05, 0x06, 0x07, 0x08,
-            0x09, 0x0a, 0x0b, 0x0c, 0x0d, 0x0e, 0x0f, 0x10,
+            0x01, 0x02, 0x03, 0x04, 0x05, 0x06, 0x07, 0x08, 0x09, 0x0a, 0x0b, 0x0c, 0x0d, 0x0e,
+            0x0f, 0x10,
         ];
         let nonce = [
-            0x11, 0x12, 0x13, 0x14, 0x15, 0x16, 0x17, 0x18,
-            0x19, 0x1a, 0x1b, 0x1c,
+            0x11, 0x12, 0x13, 0x14, 0x15, 0x16, 0x17, 0x18, 0x19, 0x1a, 0x1b, 0x1c,
         ];
         let payload = sample_payload();
         let passphrase = "K7M9-P2Q4-R8T6";
@@ -436,8 +457,12 @@ mod tests {
         let key = LessSafeKey::new(UnboundKey::new(&AES_256_GCM, &key_bytes).unwrap());
         let mut ct = envelope[SALT_LEN + NONCE_LEN..].to_vec();
         assert!(
-            key.open_in_place(Nonce::assume_unique_for_key(nonce), Aad::from(b"wrong-aad"), &mut ct)
-                .is_err()
+            key.open_in_place(
+                Nonce::assume_unique_for_key(nonce),
+                Aad::from(b"wrong-aad"),
+                &mut ct
+            )
+            .is_err()
         );
         // Print vector in test output with --nocapture when needed.
         assert!(bundle.starts_with(RELAY_BUNDLE_PREFIX));
