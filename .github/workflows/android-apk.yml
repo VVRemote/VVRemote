@@ -11,6 +11,8 @@ on:
       - "core/easytier-v2.7.2/**"
       - ".github/workflows/android-apk.yml"
       - ".github/ci/android*"
+      - ".github/ci/easytier_cache.py"
+      - ".github/actions/*easytier/**"
       - ".github/ci/build_version.py"
       - ".github/ci/prune.cjs"
       - ".github/ci/verify_localization.py"
@@ -50,6 +52,7 @@ jobs:
     timeout-minutes: 5
     outputs:
       should_build: ${{ steps.meta.outputs.should_build }}
+      gradle_unchanged: ${{ steps.meta.outputs.gradle_unchanged }}
       matrix: ${{ steps.meta.outputs.matrix }}
       abi_list: ${{ steps.meta.outputs.abi_list }}
       abi_key: ${{ steps.meta.outputs.abi_key }}
@@ -72,17 +75,27 @@ jobs:
           python3 .github/ci/verify_localization.py
           python3 .github/ci/android_plan.py
           should_build=true
+          gradle_unchanged=false
           if [[ "${GITHUB_EVENT_NAME}" == "push" && "${GITHUB_REF_TYPE}" != "tag" && -n "${BEFORE_SHA}" && "${BEFORE_SHA}" != "0000000000000000000000000000000000000000" ]]; then
             if ! git cat-file -e "${BEFORE_SHA}^{commit}" 2>/dev/null; then
               git fetch --no-tags --depth=1 origin "${BEFORE_SHA}" || true
             fi
             if git cat-file -e "${BEFORE_SHA}^{commit}" 2>/dev/null; then
-              if ! git diff --name-only "${BEFORE_SHA}" "${GITHUB_SHA}" | grep -Eq '^(mobile/moonlight-android/|core/easytier-v2\.7\.2/|\.github/workflows/android-apk\.yml$|\.github/ci/(android|build_version\.py$|prune\.cjs$|verify_localization\.py$)|LICENSE$|NOTICE$|TRADEMARKS\.md$|THIRD_PARTY\.md$)'; then
+              if ! git diff --name-only "${BEFORE_SHA}" "${GITHUB_SHA}" | grep -Eq '^(mobile/moonlight-android/|core/easytier-v2\.7\.2/|\.github/workflows/android-apk\.yml$|\.github/actions/[^/]*easytier/|\.github/ci/(easytier_cache\.py$|android|build_version\.py$|prune\.cjs$|verify_localization\.py$)|LICENSE$|NOTICE$|TRADEMARKS\.md$|THIRD_PARTY\.md$)'; then
                 should_build=false
+              fi
+              # A changed Rust library still goes through both test suites and APK packaging.
+              # Skip only the Gradle cache upload when the project and its external inputs match.
+              if git diff --quiet "$BEFORE_SHA" "$GITHUB_SHA" -- mobile/moonlight-android/ \
+                  core/easytier-v2.7.2/{LICENSE,easytier-contrib/vv_mesh_seed.inc} \
+                  LICENSE NOTICE TRADEMARKS.md THIRD_PARTY.md .github/workflows/android-apk.yml \
+                  '.github/ci/android*' .github/ci/build_version.py; then
+                gradle_unchanged=true
               fi
             fi
           fi
           echo "should_build=$should_build" >> "$GITHUB_OUTPUT"
+          echo "gradle_unchanged=$gradle_unchanged" >> "$GITHUB_OUTPUT"
 
   jni:
     name: JNI (${{ matrix.abi }})
@@ -134,16 +147,13 @@ jobs:
           test -s /usr/include/google/protobuf/timestamp.proto
           echo 'PROTOC_INCLUDE=/usr/include' >> "$GITHUB_ENV"
 
-      - name: Cache compiled Rust dependencies by target
+      - name: Restore compiled EasyTier graph
         if: steps.jni.outputs.cache-hit != 'true' || matrix.abi == 'host'
-        uses: Swatinem/rust-cache@v2
+        id: et
+        uses: ./.github/actions/restore-easytier
         with:
-          shared-key: android-jni-v3-${{ matrix.target }}
-          cache-bin: 'false'
-          cache-targets: 'true'
-          cache-workspace-crates: 'false'
-          save-if: ${{ github.ref == 'refs/heads/main' }}
-          workspaces: core/easytier-v2.7.2 -> target
+          lane: android-${{ matrix.abi }}
+          recipe: jni-ndk27-api21-16k-v1
 
       - name: Run all JNI tests and stage Cargo's release library
         if: matrix.abi == 'host'
@@ -160,6 +170,16 @@ jobs:
             cargo ndk -t "$ABI" --platform 21 build --release --locked -p easytier-android-jni
           install -Dm644 "target/$TARGET/release/libeasytier_android_jni.so" \
             "$GITHUB_WORKSPACE/_jni/jniLibs/$ABI/libeasytier_android_jni.so"
+
+      - name: Save compiled EasyTier graph
+        if: >-
+          (steps.jni.outputs.cache-hit != 'true' || matrix.abi == 'host') && steps.et.outputs.hit != 'true' &&
+          (github.ref == 'refs/heads/main' || github.event_name == 'workflow_dispatch')
+        uses: ./.github/actions/save-easytier
+        with:
+          lane: android-${{ matrix.abi }}
+          recipe: jni-ndk27-api21-16k-v1
+          key: ${{ steps.et.outputs.key }}
 
       - name: Verify native exports
         shell: bash
@@ -222,13 +242,22 @@ jobs:
         with:
           tool: sccache
 
+      - name: Identify the NDK and sccache versions
+        id: ndk-cache
+        shell: bash
+        run: |
+          version="$(sccache --version)"
+          echo "prefix=sccache-ndk-c-v3-$RUNNER_OS-$RUNNER_ARCH-${ANDROID_NDK_PATH##*/}-${version##* }" >> "$GITHUB_OUTPUT"
+
       - name: Cache native C/C++ objects
         uses: actions/cache@v5
         with:
           path: ${{ runner.temp }}/sccache-ndk-c
-          key: sccache-ndk-c-v2-${{ runner.os }}-${{ needs.plan.outputs.jni_c_sha }}-${{ needs.plan.outputs.abi_key }}
+          key: ${{ steps.ndk-cache.outputs.prefix }}-${{ needs.plan.outputs.abi_key }}-${{ needs.plan.outputs.jni_c_sha }}
           restore-keys: |
-            sccache-ndk-c-v2-${{ runner.os }}-
+            ${{ steps.ndk-cache.outputs.prefix }}-${{ needs.plan.outputs.abi_key }}-
+            ${{ steps.ndk-cache.outputs.prefix }}-
+            sccache-ndk-c-v2-${{ runner.os }}-${{ needs.plan.outputs.jni_c_sha }}-${{ needs.plan.outputs.abi_key }}
 
       - name: Collect the exact JNI artifacts for this run
         uses: actions/download-artifact@v8.0.2
@@ -261,6 +290,8 @@ jobs:
 
       - name: Setup Gradle
         uses: gradle/actions/setup-gradle@v5
+        with:
+          cache-read-only: ${{ github.ref_name != github.event.repository.default_branch || needs.plan.outputs.gradle_unchanged == 'true' }}
 
       - name: Cache Robolectric Android runtimes
         uses: actions/cache@v5
@@ -484,7 +515,7 @@ jobs:
   cleanup:
     name: Retain the latest three APK releases
     if: needs.plan.outputs.should_build == 'true' && github.ref == 'refs/heads/main'
-    needs: sign-release
+    needs: [plan, sign-release]
     runs-on: ubuntu-latest
     permissions:
       actions: write

@@ -13,7 +13,11 @@ on:
       - 'desktop/stage-worker/**'
       - 'desktop/src-tauri/**'
       - 'desktop/ui-workspace/**'
-      - '.github/ci/apple_*.sh'
+      - '.github/ci/apple_*'
+      - '.github/ci/test_apple_plan.py'
+      - 'mobile/moonlight-android/app/build.gradle'
+      - '.github/ci/easytier_cache.py'
+      - '.github/actions/*easytier/**'
       - '.github/ci/build_version.py'
       - '.github/workflows/apple.yml'
       - 'LICENSE'
@@ -23,7 +27,25 @@ on:
 permissions:
   contents: read
 jobs:
+  plan:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      targets: ${{ steps.select.outputs.targets }}
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          fetch-depth: 2
+          persist-credentials: false
+      - id: select
+        env:
+          BEFORE_SHA: ${{ github.event.before }}
+        run: |
+          python3 -B .github/ci/test_apple_plan.py
+          python3 -B .github/ci/apple_plan.py
   apple:
+    needs: plan
+    if: needs.plan.outputs.targets != '[]'
     name: ${{ matrix.platform }} (Apple Silicon)
     runs-on: macos-26
     concurrency:
@@ -33,7 +55,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        platform: [macos, ipad]
+        platform: ${{ fromJSON(needs.plan.outputs.targets) }}
     env:
       CARGO_PROFILE_RELEASE_OPT_LEVEL: '2'
       CARGO_INCREMENTAL: '0'
@@ -63,11 +85,27 @@ jobs:
       - name: Ensure protoc
         if: steps.core.outputs.cache-hit != 'true'
         run: command -v protoc || brew install protobuf
+      - name: Restore compiled EasyTier graph
+        if: steps.core.outputs.cache-hit != 'true'
+        id: et
+        uses: ./.github/actions/restore-easytier
+        with:
+          lane: ${{ matrix.platform }}
+          recipe: apple-ios17-macos15-v1
       - name: Build VSP and EasyTier
         if: steps.core.outputs.cache-hit != 'true'
         run: bash .github/ci/apple_core.sh ${{ matrix.platform }}
+      - name: Save compiled EasyTier graph
+        if: >-
+          (steps.core.outputs.cache-hit != 'true') && steps.et.outputs.hit != 'true' &&
+          (github.ref == 'refs/heads/main' || github.event_name == 'workflow_dispatch')
+        uses: ./.github/actions/save-easytier
+        with:
+          lane: ${{ matrix.platform }}
+          recipe: apple-ios17-macos15-v1
+          key: ${{ steps.et.outputs.key }}
       - name: Save VSP
-        if: steps.core.outputs.cache-hit != 'true'
+        if: steps.core.outputs.cache-hit != 'true' && github.ref == 'refs/heads/main'
         uses: actions/cache/save@v4
         with:
           key: ${{ steps.core.outputs.cache-primary-key }}
@@ -78,7 +116,20 @@ jobs:
         if: matrix.platform == 'macos'
         with:
           node-version: '24'
-          package-manager-cache: false
+          cache: npm
+          cache-dependency-path: desktop/ui-workspace/package-lock.json
+      - name: Reuse checksum-verified macOS codec archive
+        if: matrix.platform == 'macos'
+        uses: actions/cache@v5
+        with:
+          path: build/apple/Darwin-arm64-ffmpeg.tar.gz
+          key: macos-ffmpeg-${{ runner.arch }}-${{ hashFiles('.github/ci/apple_desktop.sh') }}
+      - name: Reuse CMake source archives
+        if: matrix.platform == 'macos'
+        uses: actions/cache@v5
+        with:
+          path: build/apple/native/_deps/*-src
+          key: cmake-sources-v4-${{ runner.os }}-${{ hashFiles('desktop/stage-worker/CMakeLists.txt') }}
       - uses: Swatinem/rust-cache@v2
         if: matrix.platform == 'macos'
         with:

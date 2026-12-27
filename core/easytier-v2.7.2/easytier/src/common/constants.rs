@@ -11,6 +11,10 @@ pub const HMAC_SECRET_DIGEST: bool = false;
 
 pub const WIN_SERVICE_WORK_DIR_REG_KEY: &str = "SOFTWARE\\EasyTier\\Service\\WorkDir";
 
+#[cfg(vv_easytier_revision)]
+const RAW_VERSION: &str = concat!(env!("CARGO_PKG_VERSION"), "-", env!("VV_EASYTIER_REVISION"));
+
+#[cfg(not(vv_easytier_revision))]
 const RAW_VERSION: &str = git_version::git_version!(
     args = ["--abbrev=8", "--always", "--dirty=~"],
     prefix = concat!(env!("CARGO_PKG_VERSION"), "-"),
