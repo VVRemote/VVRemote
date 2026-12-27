@@ -522,9 +522,16 @@ namespace vibe::host_daemon {
                                      const std::array<uint8_t, 16> *preferred_guid) {
     if (force_virtual) requested = DisplayMode::Exclusive;
 #if defined(_WIN32)
+    static_assert(sizeof(GUID) == 16);
+    bool guid_matches = true;
+    if (driver_ && preferred_guid != nullptr) {
+      std::array<uint8_t, 16> active_guid {};
+      std::memcpy(active_guid.data(), &driver_->guid, sizeof(active_guid));
+      guid_matches = virtual_display_guid_matches(active_guid, preferred_guid);
+    }
     // A lock change alone must not briefly reactivate the physical desktop.
     // Equal-size non-private virtual sessions still return to the physical display.
-    if (is_exclusive() && requested == DisplayMode::Exclusive &&
+    if (guid_matches && is_exclusive() && requested == DisplayMode::Exclusive &&
         (force_virtual || driver_->exclusive_without_privacy)) {
       if (force_virtual_ != force_virtual) {
         platf::display_recovery::write_cross_session_display_state(
@@ -539,6 +546,11 @@ namespace vibe::host_daemon {
 #endif
     bool same_output = w == requested_w_ && h == requested_h_ && requested_mode_ == requested &&
                        force_virtual_ == force_virtual;
+#if defined(_WIN32)
+    if (!guid_matches) {
+      same_output = false;
+    }
+#endif
 #if defined(__APPLE__)
     // Rebind ScreenCaptureKit on a main-display change even when both
     // displays have the same size. Don't query the WindowServer per frame.

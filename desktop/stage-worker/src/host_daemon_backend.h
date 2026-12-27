@@ -650,6 +650,7 @@ namespace vibe::host_daemon {
         {"vsp_spatial_audio_objects", true},
         {"vsp_privacy_curtain_enabled", false},
         {"vsp_vdd_disconnect_grace_sec", 300},
+        {"vsp_auto_mute_host_speakers", vibe::policy::kDefaultVspAutoMuteHostSpeakers},
         {"vsp_wire_e2e_timestamps", true},
         {"vsp_observability_interval", 1},
         {"upnp", true},
@@ -881,7 +882,7 @@ namespace vibe::host_daemon {
       coord.configure_privacy_and_vdd_policy(
         supports_privacy_curtain && config_store_.value("vsp_privacy_curtain_enabled", false),
         config_store_.value("vsp_vdd_disconnect_grace_sec", 300U),
-        false
+        config_store_.value("vsp_auto_mute_host_speakers", vibe::policy::kDefaultVspAutoMuteHostSpeakers)
       );
       coord.configure_gateway_port_mapper(config_store_.value("upnp", true), 3600U);
 

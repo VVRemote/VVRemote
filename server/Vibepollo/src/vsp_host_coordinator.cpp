@@ -38,7 +38,13 @@
 namespace vibe::coordinator {
 
   VspHostCoordinator::VspHostCoordinator() {
-    vibe::vdd::VddDriverHooks hooks {};
+    set_vdd_platform_hooks({});
+    privacy_curtain_.set_on_emergency_hotkey_callback([this]() noexcept {
+      restore_default_display_from_host();
+    });
+  }
+
+  void VspHostCoordinator::set_vdd_platform_hooks(vibe::vdd::VddDriverHooks hooks) {
     hooks.on_force_dismiss_privacy_curtain = [this]() noexcept {
       privacy_curtain_.fail_safe_dismiss_all();
     };
@@ -46,9 +52,6 @@ namespace vibe::coordinator {
       privacy_curtain_.enter_disconnect_grace_hold();
     };
     vdd_lifecycle_.set_driver_hooks(std::move(hooks));
-    privacy_curtain_.set_on_emergency_hotkey_callback([this]() noexcept {
-      restore_default_display_from_host();
-    });
   }
 
   VspHostCoordinator &VspHostCoordinator::instance() noexcept {

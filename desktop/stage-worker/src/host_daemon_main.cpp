@@ -3,12 +3,15 @@
  * @brief `vv-host-daemon` (`L4` Host Service Sidecar entrypoint & media/sidechannel worker loop).
  */
 #include <algorithm>
+#include <array>
 #include <atomic>
 #include <chrono>
 #include <csignal>
 #include <cstdint>
+#include <cstring>
 #include <iostream>
 #include <memory>
+#include <mutex>
 #include <optional>
 #include <string>
 #include <string_view>
@@ -17,6 +20,7 @@
 
 #include "host_audio_streamer.h"
 #include "host_daemon_backend.h"
+#include "host_vdd_hooks.h"
 #include "host_desktop_events.h"
 #include "host_win_service.h"
 #include "host_linux_update.h"
@@ -62,6 +66,8 @@ namespace {
 #if defined(_WIN32)
   std::atomic<bool> g_refresh_display {false};
 #endif
+
+  using vibe::host_daemon::VddPlatformHookState;
 
   struct DesktopStream {
     vibe::host_daemon::DisplayMode display_mode = vibe::host_daemon::DisplayMode::Mirror;
@@ -125,7 +131,7 @@ namespace {
     }
   };
 
-  void run_media_loop(vibe::host_daemon::LiveHostDaemonBackend &backend) {
+  void run_media_loop(vibe::host_daemon::LiveHostDaemonBackend &backend, VddPlatformHookState &vdd_hooks) {
     using Clock = std::chrono::steady_clock;
     // Outlives transient reconnects so network drops and persistent Privacy Screen
     // retain the active virtual display without unplug/replug monitor storms.
@@ -133,6 +139,16 @@ namespace {
     std::optional<DesktopStream> stream;
     auto &coord = vibe::coordinator::VspHostCoordinator::instance();
     uint64_t streaming_session = 0, last_server = 0;
+    uint64_t observed_release_epoch = vdd_hooks.pending_release_epoch.load(std::memory_order_acquire);
+    const auto resolve_display_guid = [&]() -> std::optional<std::array<uint8_t, 16>> {
+      if (auto hooked = vdd_hooks.current_guid(); hooked.has_value()) return hooked;
+      if (const auto cg = coord.active_or_held_display_guid(); cg.has_value()) {
+        std::array<uint8_t, 16> bytes {};
+        std::memcpy(bytes.data(), &(*cg), sizeof(bytes));
+        return bytes;
+      }
+      return std::nullopt;
+    };
     while (!g_daemon_stop.load(std::memory_order_acquire)) {
 #if defined(_WIN32)
       if (g_refresh_display.load(std::memory_order_acquire) &&
@@ -153,6 +169,12 @@ namespace {
         }
       }
 #endif
+      const uint64_t release_epoch = vdd_hooks.pending_release_epoch.load(std::memory_order_acquire);
+      if (release_epoch != observed_release_epoch) {
+        observed_release_epoch = release_epoch;
+        persistent_display.release();
+        if (stream) stream->display_bound = false;
+      }
       const auto runtime = coord.current_runtime();
       const uint64_t srv = runtime ? runtime->raw_server_handle() : 0U;
       const uint64_t session = srv && backend.is_session_network_owner() && coord.is_client_connected()
@@ -165,12 +187,8 @@ namespace {
         if (backend.is_session_network_owner() && coord.should_retain_session_display()) {
           if (vibe::host_daemon::win_session::is_current_session_wts_active() &&
               coord.is_privacy_screen_locked() && !persistent_display.is_exclusive()) {
-            std::array<uint8_t, 16> guid_bytes {};
-            const std::array<uint8_t, 16> *guid_ptr = nullptr;
-            if (const auto cg = coord.active_or_held_display_guid(); cg.has_value()) {
-              std::memcpy(guid_bytes.data(), &(*cg), sizeof(guid_bytes));
-              guid_ptr = &guid_bytes;
-            }
+            const auto guid_opt = resolve_display_guid();
+            const std::array<uint8_t, 16> *guid_ptr = guid_opt ? &(*guid_opt) : nullptr;
             (void) persistent_display.configure(
               vibe::host_daemon::DisplayMode::Exclusive,
               backend.target_width(),
@@ -267,12 +285,8 @@ namespace {
           s.need_anchor = true;
         }
       } else {
-        std::array<uint8_t, 16> guid_bytes {};
-        const std::array<uint8_t, 16> *guid_ptr = nullptr;
-        if (const auto cg = coord.active_or_held_display_guid(); cg.has_value()) {
-          std::memcpy(guid_bytes.data(), &(*cg), sizeof(guid_bytes));
-          guid_ptr = &guid_bytes;
-        }
+        const auto guid_opt = resolve_display_guid();
+        const std::array<uint8_t, 16> *guid_ptr = guid_opt ? &(*guid_opt) : nullptr;
         display_changed = persistent_display.configure(
           s.display_mode, width, height, fps, s.stretch,
           [srv, session, privacy = s.force_virtual, &coord] {
@@ -584,7 +598,7 @@ namespace {
 
   // File writes and client persistence can block. Run them
   // on the otherwise idle daemon main thread, never in the capture budget.
-  void run_sidechannels(vibe::host_daemon::LiveHostDaemonBackend &backend) {
+  void run_sidechannels(vibe::host_daemon::LiveHostDaemonBackend &backend, VddPlatformHookState &vdd_hooks) {
     std::vector<uint8_t> file_chunk_buf(256U * 1024U);
     uint64_t streaming_session = 0;
     vibe::host_daemon::HostClipboard clipboard;
@@ -650,7 +664,8 @@ namespace {
         coord.is_privacy_screen_locked(),
         coord.should_retain_session_display(),
         session ? vibe_server_audio_output_mode(srv, session) : 0,
-        srv ? vibe_server_retained_audio_output_mode(srv) : 1
+        srv ? vibe_server_retained_audio_output_mode(srv) : 1,
+        vdd_hooks.host_speakers_muted.load(std::memory_order_acquire)
       ), session);
       clipboard.attach(srv);
       if (srv != 0U) {
@@ -899,14 +914,19 @@ int main(int argc, char **argv) {
     }
   }
 #endif
-  std::thread media_worker([&backend]() {
-    run_media_loop(*backend);
+  VddPlatformHookState vdd_hooks;
+  vibe::host_daemon::ScopedVddPlatformHooks vdd_hook_guard(
+    vibe::coordinator::VspHostCoordinator::instance(), vdd_hooks
+  );
+
+  std::thread media_worker([&backend, &vdd_hooks]() {
+    run_media_loop(*backend, vdd_hooks);
   });
 
 #if defined(__APPLE__)
   std::atomic<bool> channels_done {false};
   std::thread channels([&] {
-    run_sidechannels(*backend);
+    run_sidechannels(*backend, vdd_hooks);
     channels_done.store(true, std::memory_order_release);
   });
   run_mac_host_events(channels_done, [&backend]() noexcept {
@@ -914,10 +934,11 @@ int main(int argc, char **argv) {
   });
   channels.join();
 #else
-  run_sidechannels(*backend);
+  run_sidechannels(*backend, vdd_hooks);
 #endif
 
   g_daemon_stop.store(true, std::memory_order_release);
+  vdd_hook_guard.reset();
 #if defined(_WIN32)
   if (session_stop_ev != nullptr) {
     SetEvent(session_stop_ev);

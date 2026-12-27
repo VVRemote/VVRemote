@@ -980,6 +980,110 @@ int main() {
     assert(r18_json->find("198.19.254.1") == std::string::npos);
   }
 
+  // === Part 9: VspHostCoordinator::set_vdd_platform_hooks Preservation & Full Lifecycle Transitions ===
+  {
+    auto &coord = vibe::coordinator::VspHostCoordinator::instance();
+    coord.configure_privacy_and_vdd_policy(true /*curtain*/, 120U /*grace_sec*/, true /*auto_mute*/);
+
+    struct HookEvents {
+      uint32_t acquires = 0;
+      uint32_t rebinds = 0;
+      uint32_t releases = 0;
+      uint32_t grace_expiry_releases = 0;
+      vibe::vdd::SudoVdaGuid last_acquired_guid {};
+      vibe::vdd::SudoVdaGuid last_released_guid {};
+      std::vector<bool> speaker_mute_transitions;
+    } ev {};
+
+    vibe::vdd::VddDriverHooks platform_hooks {};
+    platform_hooks.on_acquire_or_rebind = [&](const vibe::vdd::SudoVdaClientIdentity &id, bool is_rebind) {
+      ev.last_acquired_guid = id.client_guid;
+      if (is_rebind) ++ev.rebinds;
+      else ++ev.acquires;
+    };
+    platform_hooks.on_release_display = [&](const vibe::vdd::SudoVdaClientIdentity &id, bool was_grace_expiry) {
+      ev.last_released_guid = id.client_guid;
+      ++ev.releases;
+      if (was_grace_expiry) ++ev.grace_expiry_releases;
+    };
+    platform_hooks.on_set_host_speakers_muted = [&](bool muted) {
+      ev.speaker_mute_transitions.push_back(muted);
+    };
+    coord.set_vdd_platform_hooks(std::move(platform_hooks));
+
+    const std::string host_key = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
+    const std::string client_a = "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb";
+    const std::string client_b = "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc";
+    const auto id_a = vibe::vdd::derive_sudovda_identity_from_ed25519_hex(client_a);
+    const auto id_b = vibe::vdd::derive_sudovda_identity_from_ed25519_hex(client_b);
+    assert(id_a.has_value() && id_b.has_value() && id_a->client_guid != id_b->client_guid);
+
+    // 1. Initial connect -> fresh acquire + speakers muted + privacy curtain visible.
+    assert(coord.vdd_lifecycle().on_client_connected(client_a, host_key, 1'000'000ULL) ==
+           vibe::vdd::VddConnectOutcome::AcquiredFreshVirtualDisplay);
+    assert(coord.privacy_curtain().on_session_started(host_key, client_a));
+    assert(coord.privacy_curtain().is_curtain_visible());
+    assert(ev.acquires == 1U && ev.rebinds == 0U && ev.releases == 0U);
+    assert(ev.last_acquired_guid == id_a->client_guid);
+    assert(ev.speaker_mute_transitions.size() == 1U && ev.speaker_mute_transitions.back() == true);
+
+    // 2. Graceful teardown -> 0ms instant release + speakers unmuted + preserved privacy curtain dismissed.
+    coord.vdd_lifecycle().on_client_disconnected(/*graceful_teardown=*/true, 2'000'000ULL);
+    assert(ev.releases == 1U && ev.grace_expiry_releases == 0U);
+    assert(ev.last_released_guid == id_a->client_guid);
+    assert(ev.speaker_mute_transitions.size() == 2U && ev.speaker_mute_transitions.back() == false);
+    assert(!coord.privacy_curtain().is_curtain_visible());
+
+    // 3. Reconnect -> unexpected drop -> grace hold (no release, speakers unmuted, curtain enters grace hold).
+    assert(coord.vdd_lifecycle().on_client_connected(client_a, host_key, 3'000'000ULL) ==
+           vibe::vdd::VddConnectOutcome::AcquiredFreshVirtualDisplay);
+    assert(coord.privacy_curtain().on_session_started(host_key, client_a));
+    assert(ev.acquires == 2U && ev.speaker_mute_transitions.back() == true);
+    coord.vdd_lifecycle().on_client_disconnected(/*graceful_teardown=*/false, 4'000'000ULL);
+    assert(ev.releases == 1U && ev.speaker_mute_transitions.back() == false);
+    assert(coord.vdd_lifecycle().snapshot().phase == vibe::vdd::VddSessionPhase::UnexpectedDisconnectGraceHold);
+    assert(coord.privacy_curtain().is_curtain_visible());
+
+    // 4. Same-client reconnect within grace window -> seamless rebind, no release.
+    assert(coord.vdd_lifecycle().on_client_connected(client_a, host_key, 50'000'000ULL) ==
+           vibe::vdd::VddConnectOutcome::ReboundGraceHeldVirtualDisplay);
+    assert(ev.acquires == 2U && ev.rebinds == 1U && ev.releases == 1U);
+    assert(ev.last_acquired_guid == id_a->client_guid && ev.speaker_mute_transitions.back() == true);
+
+    // 5. Unexpected drop + different client B connects during grace hold -> releases A, acquires B.
+    coord.vdd_lifecycle().on_client_disconnected(/*graceful_teardown=*/false, 60'000'000ULL);
+    assert(ev.releases == 1U && ev.speaker_mute_transitions.back() == false);
+    assert(coord.vdd_lifecycle().on_client_connected(client_b, host_key, 70'000'000ULL) ==
+           vibe::vdd::VddConnectOutcome::AcquiredFreshVirtualDisplay);
+    assert(ev.releases == 2U && ev.last_released_guid == id_a->client_guid);
+    assert(ev.acquires == 3U && ev.last_acquired_guid == id_b->client_guid);
+    assert(ev.speaker_mute_transitions.back() == true);
+
+    // 6. Unexpected drop + grace timeout expiry -> releases B with was_grace_expiry=true and dismisses curtain.
+    coord.vdd_lifecycle().on_client_disconnected(/*graceful_teardown=*/false, 80'000'000ULL);
+    assert(ev.releases == 2U);
+    assert(!coord.vdd_lifecycle().tick(199'000'000ULL));
+    assert(ev.releases == 2U);
+    assert(coord.vdd_lifecycle().tick(200'000'000ULL));
+    assert(ev.releases == 3U && ev.grace_expiry_releases == 1U && ev.last_released_guid == id_b->client_guid);
+    assert(!coord.privacy_curtain().is_curtain_visible());
+
+    // 7. Unregister platform hooks with set_vdd_platform_hooks({}) -> platform callbacks stop, curtain callbacks remain intact.
+    coord.set_vdd_platform_hooks({});
+    const uint32_t prev_acquires = ev.acquires;
+    const uint32_t prev_releases = ev.releases;
+    const std::size_t prev_mute_events = ev.speaker_mute_transitions.size();
+    assert(coord.vdd_lifecycle().on_client_connected(client_a, host_key, 210'000'000ULL) ==
+           vibe::vdd::VddConnectOutcome::AcquiredFreshVirtualDisplay);
+    assert(coord.privacy_curtain().on_session_started(host_key, client_a));
+    assert(coord.privacy_curtain().is_curtain_visible());
+    coord.vdd_lifecycle().on_client_disconnected(/*graceful_teardown=*/true, 211'000'000ULL);
+    assert(ev.acquires == prev_acquires && ev.releases == prev_releases &&
+           ev.speaker_mute_transitions.size() == prev_mute_events);
+    assert(!coord.privacy_curtain().is_curtain_visible());
+    coord.configure_privacy_and_vdd_policy(false, 300U, true);
+  }
+
   vibe_client_close(client_session);
   vibe_identity_destroy(client_id);
   server.stop();

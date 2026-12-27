@@ -109,6 +109,8 @@ namespace vibe::coordinator {
       bool auto_mute_host_speakers = policy::kDefaultVspAutoMuteHostSpeakers
     ) noexcept;
 
+    void set_vdd_platform_hooks(vibe::vdd::VddDriverHooks hooks);
+
     void set_privacy_curtain_from_host_ui(bool enabled) noexcept {
       if (!enabled) {
         unlock_privacy_screen_from_host();

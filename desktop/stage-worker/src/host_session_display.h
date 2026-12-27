@@ -50,6 +50,13 @@ namespace vibe::host_daemon {
     return out;
   }
 
+  [[nodiscard]] constexpr bool virtual_display_guid_matches(
+    const std::array<uint8_t, 16> &active_guid,
+    const std::array<uint8_t, 16> *preferred_guid
+  ) noexcept {
+    return preferred_guid == nullptr || active_guid == *preferred_guid;
+  }
+
   constexpr uint32_t select_best_virtual_mode_frequency(
     uint32_t target_hz, const uint32_t *candidates, std::size_t count
   ) noexcept {
