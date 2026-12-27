@@ -643,6 +643,15 @@ namespace {
         }
       }
 #endif
+      const uint16_t negotiated_audio_mask = vibe::host_daemon::audio_mask_from_vsp_layout(
+        session ? vibe_server_audio_channel_layout(srv, session) : static_cast<int>(VSP_AUDIO_LAYOUT_STEREO_2_0)
+      );
+      const uint16_t host_cap_mask = backend.max_audio_channels_mask();
+      const uint16_t audio_channels_mask =
+        (vibe::host_daemon::audio_channels_from_mask(negotiated_audio_mask) <=
+         vibe::host_daemon::audio_channels_from_mask(host_cap_mask))
+          ? negotiated_audio_mask
+          : host_cap_mask;
       audio_streamer.set_target(vibe::host_daemon::resolve_host_audio_routing_target(
         backend.is_session_network_owner(),
         backend.stream_audio_enabled(),
@@ -651,7 +660,7 @@ namespace {
         coord.should_retain_session_display(),
         session ? vibe_server_audio_output_mode(srv, session) : 0,
         srv ? vibe_server_retained_audio_output_mode(srv) : 1
-      ), session);
+      ), session, audio_channels_mask);
       clipboard.attach(srv);
       if (srv != 0U) {
         const std::string cur_dl_dir = backend.os_bridge().download_directory();

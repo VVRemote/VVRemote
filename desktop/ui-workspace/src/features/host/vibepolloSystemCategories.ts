@@ -74,8 +74,9 @@ export function getVibepolloSystemAndIoCategories(): DesktopSettingCategory[] {
             keywords: tr('audio.codecKeywords'),
             options: [
               { value: 'opus', label: tr('audio.opus') },
-              { value: 'ac3', label: 'Dolby AC-3' },
-              { value: 'eac3', label: 'Dolby E-AC-3' },
+              { value: 'opus_stereo', label: tr('audio.opusStereo') },
+              { value: 'opus_5_1', label: tr('audio.opus51') },
+              { value: 'opus_7_1', label: tr('audio.opus71') },
             ],
           },
           {

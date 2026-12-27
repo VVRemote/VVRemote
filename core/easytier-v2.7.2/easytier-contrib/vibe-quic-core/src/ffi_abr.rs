@@ -415,6 +415,7 @@ pub unsafe extern "C" fn vibe_client_connect_and_launch_with_catalog(
         let mut privacy_screen = false;
         let mut privacy_curtain = false;
         let mut audio_output_mode: u8 = crate::protocol::AUDIO_OUTPUT_CONTROLLER as u8;
+        let mut requested_audio_layouts_mask: Option<u32> = None;
         let mut follow_size = false;
         let mut follow_rate = false;
         let mut want_mic = true;
@@ -459,6 +460,24 @@ pub unsafe extern "C" fn vibe_client_connect_and_launch_with_catalog(
                             _ => crate::protocol::AUDIO_OUTPUT_CONTROLLER as u8,
                         }
                     };
+                    if let Some(layout_str) = options["audioChannelLayout"]
+                        .as_str()
+                        .or_else(|| options["audioChannels"].as_str())
+                    {
+                        let norm = layout_str.trim().to_ascii_lowercase();
+                        requested_audio_layouts_mask = Some(match norm.as_str() {
+                            "7.1" | "surround_7_1" | "7_1" => {
+                                crate::media_caps::AUDIO_LAYOUT_STEREO_2_0
+                                    | crate::media_caps::AUDIO_LAYOUT_SURROUND_5_1
+                                    | crate::media_caps::AUDIO_LAYOUT_SURROUND_7_1
+                            }
+                            "5.1" | "surround_5_1" | "5_1" => {
+                                crate::media_caps::AUDIO_LAYOUT_STEREO_2_0
+                                    | crate::media_caps::AUDIO_LAYOUT_SURROUND_5_1
+                            }
+                            _ => crate::media_caps::AUDIO_LAYOUT_STEREO_2_0,
+                        });
+                    }
                 }
                 let Ok(cat) = MediaCapabilityCatalog::from_client_json_flexible(&raw) else {
                     return 0;
@@ -467,6 +486,37 @@ pub unsafe extern "C" fn vibe_client_connect_and_launch_with_catalog(
             }
             _ => MediaCapabilityCatalog::default_desktop_host_catalog(),
         };
+        if let Some(mask) = requested_audio_layouts_mask {
+            let audio_cat = catalog
+                .audio
+                .get_or_insert_with(|| crate::media_caps::AudioCapabilityCatalog {
+                    downlink: None,
+                    uplink_mic: None,
+                });
+            let dl = audio_cat
+                .downlink
+                .get_or_insert_with(|| crate::media_caps::DownlinkAudioCap {
+                    supported_frame_durations_us: vec![2_500, 5_000, 10_000, 20_000],
+                    channel_layouts_mask: mask,
+                    spatial_object_metadata_capable: false,
+                    max_spatial_objects: 0,
+                    head_tracking_quat_uplink: false,
+                });
+            dl.channel_layouts_mask = mask;
+        }
+        let req_audio_channels = catalog
+            .audio
+            .as_ref()
+            .and_then(|a| a.downlink.as_ref())
+            .map_or(2u32, |d| {
+                if (d.channel_layouts_mask & crate::media_caps::AUDIO_LAYOUT_SURROUND_7_1) != 0 {
+                    8
+                } else if (d.channel_layouts_mask & crate::media_caps::AUDIO_LAYOUT_SURROUND_5_1) != 0 {
+                    6
+                } else {
+                    2
+                }
+            });
         if privacy_screen || privacy_curtain {
             let bits = u8::from(privacy_curtain || privacy_screen)
                 | (u8::from(privacy_screen) << 1);
@@ -511,7 +561,7 @@ pub unsafe extern "C" fn vibe_client_connect_and_launch_with_catalog(
             enable_hdr10: want_hdr && codec != CODEC_H264 && !desktop_sdr,
             target_max_bitrate_kbps,
             min_floor_bitrate_kbps: (target_max_bitrate_kbps / 12).max(1_500),
-            audio_channels: 2,
+            audio_channels: req_audio_channels,
             request_virtual_display,
             virtual_display_as_secondary,
             adjust_physical_display,

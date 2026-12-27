@@ -21,6 +21,7 @@ namespace vibe::stage {
     std::string codec = "auto";
     std::string display = "mirror";
     std::string audio_output = "controller";
+    std::string audio_channels = "stereo";
     bool follow_rate = false;
     bool secondary = false;
     bool stretch = false;
@@ -68,6 +69,12 @@ namespace vibe::stage {
       p.audio_output = j.value("audioOutputMode", "controller");
       if (p.audio_output != "controller" && p.audio_output != "host" && p.audio_output != "both") {
         p.audio_output = "controller";
+      }
+      p.audio_channels = j.contains("audioChannelLayout")
+        ? j.value("audioChannelLayout", std::string("stereo"))
+        : j.value("audioChannels", std::string("stereo"));
+      if (p.audio_channels != "stereo" && p.audio_channels != "5.1" && p.audio_channels != "7.1") {
+        p.audio_channels = "stereo";
       }
       p.follow_rate = p.lan_fps == 0;
       p.secondary = j.value("asSecondary", false);
@@ -165,6 +172,7 @@ namespace vibe::stage {
       j["privacyScreen"] = privacy_screen;
       j["privacyCurtain"] = curtain;
       j["audioOutputMode"] = audio_output;
+      j["audioChannelLayout"] = audio_channels;
       // The host applies exclusive privacy separately and needs this base mode on unlock.
       j["requestVirtualDisplay"] = secondary || display == "virtual";
       j["virtualDisplayAsSecondary"] = secondary;

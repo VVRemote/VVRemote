@@ -4,6 +4,7 @@
  */
 #include "ui_messages.h"
 #include "stage_live_window.h"
+#include "stage_audio_output.h"
 #include "stage_video_output.h"
 #include "stage_controls.h"
 #include "stage_relay_consent.h"
@@ -84,19 +85,8 @@ namespace vibe::stage {
       return VIBE_ERR_EINVAL;
     }
 
-    SDL_AudioDeviceID audio_dev = 0U;
-    if (SDL_InitSubSystem(SDL_INIT_AUDIO) == 0) {
-      SDL_AudioSpec want {};
-      SDL_AudioSpec have {};
-      want.freq = 48000;
-      want.format = AUDIO_F32SYS;
-      want.channels = 2;
-      want.samples = 480;  // 10 ms @ 48 kHz
-      audio_dev = SDL_OpenAudioDevice(nullptr, 0, &want, &have, 0);
-      if (audio_dev != 0U) {
-        SDL_PauseAudioDevice(audio_dev, 0);
-      }
-    }
+    StageAudioOutput audio_output;
+    (void) audio_output.init();
 
     auto monitor = monitor_pixels(int(launch_cfg.display_index)).stream_size();
     if (!monitor.valid()) monitor = {launch_cfg.width, launch_cfg.height};
@@ -117,7 +107,7 @@ namespace vibe::stage {
       SDL_WINDOW_RESIZABLE | SDL_WINDOW_ALLOW_HIGHDPI
     );
     if (window == nullptr) {
-      if (audio_dev != 0U) SDL_CloseAudioDevice(audio_dev);
+      audio_output.close();
       SDL_Quit();
       return VIBE_ERR_EINVAL;
     }
@@ -178,7 +168,7 @@ namespace vibe::stage {
       output.close();
       ImGui::DestroyContext();
       SDL_DestroyWindow(window);
-      if (audio_dev != 0U) SDL_CloseAudioDevice(audio_dev);
+      audio_output.close();
       SDL_Quit();
       return VIBE_ERR_EINVAL;
     }
@@ -213,8 +203,8 @@ namespace vibe::stage {
 
     StageFfmpegAudioDecoder audio_decoder;
     std::vector<uint8_t> opus_buf(4096U);
-    std::vector<float> pcm_stereo;
-    bool was_playing_local_audio = true;
+    std::vector<float> pcm_f32;
+    [[maybe_unused]] bool was_playing_local_audio = true;
 
     HudTelemetryModel hud_model = hud.telemetry();
 #if defined(VIBE_WITH_VSP_QUIC_FFI)
@@ -533,10 +523,10 @@ namespace vibe::stage {
 
 #if defined(VIBE_WITH_VSP_QUIC_FFI)
       if (const uint64_t cli_h = transport.raw_client_handle(); cli_h != 0U) {
-        if (audio_dev != 0U) {
+        if (audio_output.is_open()) {
           const bool play_local = controls.should_play_local_audio();
           if (!play_local) {
-            if (SDL_GetQueuedAudioSize(audio_dev) > 0U) SDL_ClearQueuedAudio(audio_dev);
+            audio_output.clear();
             if (was_playing_local_audio) audio_decoder.reset();
           }
           was_playing_local_audio = play_local;
@@ -549,16 +539,8 @@ namespace vibe::stage {
             if (alen <= 0) break;
             if (play_local &&
                 audio_decoder.decode_opus_packet(
-                  opus_buf.data(), static_cast<std::size_t>(alen), pcm_stereo)) {
-              // Allow normal jitter bursts without underruns while capping stale stall backlog (~180 ms).
-              if (SDL_GetQueuedAudioSize(audio_dev) > (48000U * 2U * sizeof(float) * 180U) / 1000U) {
-                SDL_ClearQueuedAudio(audio_dev);
-              }
-              (void) SDL_QueueAudio(
-                audio_dev,
-                pcm_stereo.data(),
-                static_cast<uint32_t>(pcm_stereo.size() * sizeof(float))
-              );
+                  opus_buf.data(), static_cast<std::size_t>(alen), pcm_f32, ch_mask)) {
+              audio_output.queue_pcm(pcm_f32.data(), pcm_f32.size(), audio_decoder.active_channels());
             }
           }
         }
@@ -574,7 +556,7 @@ namespace vibe::stage {
           reconnecting = true;
           link_stalled = false;
           mouse_buttons = 0U;
-          if (audio_dev != 0U) SDL_ClearQueuedAudio(audio_dev);
+          audio_output.clear();
           audio_decoder.reset();
           host_updating = reason == VSP_ERR_HOST_UPDATING;
           reconnect_deadline = Clock::now() + std::chrono::seconds(host_updating ? 90 : 12);
@@ -972,7 +954,7 @@ namespace vibe::stage {
     output.close();
     ImGui::DestroyContext();
     SDL_DestroyWindow(window);
-    if (audio_dev != 0U) SDL_CloseAudioDevice(audio_dev);
+    audio_output.close();
     SDL_Quit();
     return result;
 #endif

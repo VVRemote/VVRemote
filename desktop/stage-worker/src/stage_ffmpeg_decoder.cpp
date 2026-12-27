@@ -11,11 +11,13 @@
 #include <algorithm>
 #include <array>
 #include <chrono>
+#include <cmath>
 #include <cstring>
 
 #if defined(VIBE_HAS_FFMPEG)
 extern "C" {
   #include <libavcodec/avcodec.h>
+  #include <libavutil/channel_layout.h>
   #include <libavutil/hwcontext.h>
   #include <libavutil/imgutils.h>
   #include <libswscale/swscale.h>
@@ -561,34 +563,116 @@ namespace vibe::stage {
     AVCodecContext *ctx = nullptr;
     AVFrame *frm = nullptr;
     AVPacket *pkt = nullptr;
+    uint16_t open_mask = 0x0003U;
+    uint32_t open_channels = 2U;
 
-    ~Impl() {
+    static uint16_t normalize_mask(uint16_t mask) noexcept {
+      if (mask == 0x063FU) return 0x063FU;
+      if (mask == 0x003FU) return 0x003FU;
+      return 0x0003U;
+    }
+
+    static uint32_t channels_for_mask(uint16_t mask) noexcept {
+      if (mask == 0x063FU) return 8U;
+      if (mask == 0x003FU) return 6U;
+      return 2U;
+    }
+
+    static bool populate_opus_extradata(AVCodecContext *c, uint16_t mask) noexcept {
+      if (mask == 0x0003U) return true;
+      // RFC 7845 OpusHead for mapping_family = 1 (Vorbis channel order):
+      //  - 5.1 (6 ch): streams = 4, coupled = 2, mapping = {0, 4, 1, 2, 3, 5}
+      //  - 7.1 (8 ch): streams = 5, coupled = 3, mapping = {0, 6, 1, 2, 3, 4, 5, 7}
+      const uint8_t ch = static_cast<uint8_t>(channels_for_mask(mask));
+      const int extra_len = 21 + ch;
+      auto *extra = static_cast<uint8_t *>(av_mallocz(static_cast<std::size_t>(extra_len) + AV_INPUT_BUFFER_PADDING_SIZE));
+      if (extra == nullptr) return false;
+      std::memcpy(extra, "OpusHead", 8);
+      extra[8] = 1;       // version
+      extra[9] = ch;      // output channel count
+      extra[10] = 0;      // pre-skip LSB
+      extra[11] = 0;      // pre-skip MSB
+      extra[12] = 0x80U;  // 48000 Hz LE (0x0000BB80)
+      extra[13] = 0xBBU;
+      extra[14] = 0x00U;
+      extra[15] = 0x00U;
+      extra[16] = 0;      // output gain LSB
+      extra[17] = 0;      // output gain MSB
+      extra[18] = 1;      // mapping_family = 1 (Vorbis)
+      if (ch == 6U) {
+        extra[19] = 4;    // stream count
+        extra[20] = 2;    // coupled count
+        static constexpr uint8_t kMap51[6] = {0, 4, 1, 2, 3, 5};
+        std::memcpy(extra + 21, kMap51, sizeof(kMap51));
+      } else {
+        extra[19] = 5;    // stream count
+        extra[20] = 3;    // coupled count
+        static constexpr uint8_t kMap71[8] = {0, 6, 1, 2, 3, 4, 5, 7};
+        std::memcpy(extra + 21, kMap71, sizeof(kMap71));
+      }
+      c->extradata = extra;
+      c->extradata_size = extra_len;
+      return true;
+    }
+
+    void close() noexcept {
       if (pkt != nullptr) av_packet_free(&pkt);
       if (frm != nullptr) av_frame_free(&frm);
       if (ctx != nullptr) avcodec_free_context(&ctx);
     }
 
-    bool ensure_open() {
-      if (ctx != nullptr) return true;
+    ~Impl() { close(); }
+
+    bool ensure_open(uint16_t requested_mask) {
+      const uint16_t norm = normalize_mask(requested_mask);
+      if (ctx != nullptr && open_mask == norm) return true;
+      close();
       const AVCodec *codec = avcodec_find_decoder(AV_CODEC_ID_OPUS);
       if (codec == nullptr) return false;
       ctx = avcodec_alloc_context3(codec);
       if (ctx == nullptr) return false;
       ctx->sample_rate = 48000;
-      av_channel_layout_default(&ctx->ch_layout, 2);
+      if (norm == 0x063FU) {
+        (void) av_channel_layout_from_mask(&ctx->ch_layout, AV_CH_LAYOUT_7POINT1);
+      } else if (norm == 0x003FU) {
+        (void) av_channel_layout_from_mask(&ctx->ch_layout, AV_CH_LAYOUT_5POINT1_BACK);
+      } else {
+        (void) av_channel_layout_from_mask(&ctx->ch_layout, AV_CH_LAYOUT_STEREO);
+      }
+      if (!populate_opus_extradata(ctx, norm)) {
+        avcodec_free_context(&ctx);
+        return false;
+      }
       if (avcodec_open2(ctx, codec, nullptr) < 0) {
         avcodec_free_context(&ctx);
         return false;
       }
       frm = av_frame_alloc();
       pkt = av_packet_alloc();
-      return frm != nullptr && pkt != nullptr;
+      if (frm == nullptr || pkt == nullptr) {
+        close();
+        return false;
+      }
+      open_mask = norm;
+      open_channels = channels_for_mask(norm);
+      return true;
     }
+#else
+    uint16_t open_mask = 0x0003U;
+    uint32_t open_channels = 2U;
 #endif
   };
 
   StageFfmpegAudioDecoder::StageFfmpegAudioDecoder() : impl_(std::make_unique<Impl>()) {}
   StageFfmpegAudioDecoder::~StageFfmpegAudioDecoder() = default;
+
+  uint32_t StageFfmpegAudioDecoder::active_channels() const noexcept {
+    return impl_->open_channels;
+  }
+
+  uint16_t StageFfmpegAudioDecoder::active_channels_mask() const noexcept {
+    return impl_->open_mask;
+  }
 
   void StageFfmpegAudioDecoder::reset() noexcept {
 #if defined(VIBE_HAS_FFMPEG)
@@ -601,12 +685,13 @@ namespace vibe::stage {
   bool StageFfmpegAudioDecoder::decode_opus_packet(
     const uint8_t *opus_data,
     std::size_t opus_len,
-    std::vector<float> &out_stereo_f32
+    std::vector<float> &out_interleaved_f32,
+    uint16_t channels_mask
   ) {
-    out_stereo_f32.clear();
+    out_interleaved_f32.clear();
     if (opus_data == nullptr || opus_len == 0U) return false;
 #if defined(VIBE_HAS_FFMPEG)
-    if (!impl_->ensure_open()) return false;
+    if (!impl_->ensure_open(channels_mask)) return false;
     av_packet_unref(impl_->pkt);
     impl_->pkt->data = const_cast<uint8_t *>(opus_data);
     impl_->pkt->size = static_cast<int>(opus_len);
@@ -616,42 +701,46 @@ namespace vibe::stage {
     while (avcodec_receive_frame(impl_->ctx, impl_->frm) == 0) {
       const int samples = impl_->frm->nb_samples;
       const int ch = std::max(1, impl_->frm->ch_layout.nb_channels);
-      const std::size_t base = out_stereo_f32.size();
-      out_stereo_f32.resize(base + static_cast<std::size_t>(samples) * 2U);
+      const std::size_t uch = static_cast<std::size_t>(ch);
+      const std::size_t base = out_interleaved_f32.size();
+      out_interleaved_f32.resize(base + static_cast<std::size_t>(samples) * uch);
 
       if (impl_->frm->format == AV_SAMPLE_FMT_FLTP) {
-        const auto *l = reinterpret_cast<const float *>(impl_->frm->data[0]);
-        const auto *r = (ch >= 2 && impl_->frm->data[1] != nullptr)
-          ? reinterpret_cast<const float *>(impl_->frm->data[1])
-          : l;
-        for (int i = 0; i < samples; ++i) {
-          out_stereo_f32[base + static_cast<std::size_t>(i) * 2U + 0U] = l[i];
-          out_stereo_f32[base + static_cast<std::size_t>(i) * 2U + 1U] = r[i];
+        for (int c = 0; c < ch; ++c) {
+          const auto *plane = reinterpret_cast<const float *>(impl_->frm->extended_data[c]);
+          for (int i = 0; i < samples; ++i) {
+            const float v = (plane != nullptr) ? plane[i] : 0.0f;
+            out_interleaved_f32[base + static_cast<std::size_t>(i) * uch + static_cast<std::size_t>(c)] =
+              std::isfinite(v) ? v : 0.0f;
+          }
         }
       } else if (impl_->frm->format == AV_SAMPLE_FMT_FLT) {
         const auto *interleaved = reinterpret_cast<const float *>(impl_->frm->data[0]);
-        for (int i = 0; i < samples; ++i) {
-          out_stereo_f32[base + static_cast<std::size_t>(i) * 2U + 0U] = interleaved[i * ch];
-          out_stereo_f32[base + static_cast<std::size_t>(i) * 2U + 1U] =
-            interleaved[i * ch + (ch >= 2 ? 1 : 0)];
+        const std::size_t total = static_cast<std::size_t>(samples) * uch;
+        for (std::size_t i = 0; i < total; ++i) {
+          const float v = interleaved[i];
+          out_interleaved_f32[base + i] = std::isfinite(v) ? v : 0.0f;
         }
-      } else if (impl_->frm->format == AV_SAMPLE_FMT_S16 || impl_->frm->format == AV_SAMPLE_FMT_S16P) {
-        const bool planar = (impl_->frm->format == AV_SAMPLE_FMT_S16P);
-        const auto *s0 = reinterpret_cast<const int16_t *>(impl_->frm->data[0]);
-        const auto *s1 = (planar && ch >= 2 && impl_->frm->data[1] != nullptr)
-          ? reinterpret_cast<const int16_t *>(impl_->frm->data[1])
-          : s0;
-        for (int i = 0; i < samples; ++i) {
-          const int16_t lv = planar ? s0[i] : s0[i * ch];
-          const int16_t rv = planar ? s1[i] : s0[i * ch + (ch >= 2 ? 1 : 0)];
-          out_stereo_f32[base + static_cast<std::size_t>(i) * 2U + 0U] = static_cast<float>(lv) / 32768.0f;
-          out_stereo_f32[base + static_cast<std::size_t>(i) * 2U + 1U] = static_cast<float>(rv) / 32768.0f;
+      } else if (impl_->frm->format == AV_SAMPLE_FMT_S16) {
+        const auto *interleaved = reinterpret_cast<const int16_t *>(impl_->frm->data[0]);
+        const std::size_t total = static_cast<std::size_t>(samples) * uch;
+        for (std::size_t i = 0; i < total; ++i) {
+          out_interleaved_f32[base + i] = static_cast<float>(interleaved[i]) / 32768.0f;
+        }
+      } else if (impl_->frm->format == AV_SAMPLE_FMT_S16P) {
+        for (int c = 0; c < ch; ++c) {
+          const auto *plane = reinterpret_cast<const int16_t *>(impl_->frm->extended_data[c]);
+          for (int i = 0; i < samples; ++i) {
+            out_interleaved_f32[base + static_cast<std::size_t>(i) * uch + static_cast<std::size_t>(c)] =
+              (plane != nullptr) ? (static_cast<float>(plane[i]) / 32768.0f) : 0.0f;
+          }
         }
       }
       av_frame_unref(impl_->frm);
     }
-    return !out_stereo_f32.empty();
+    return !out_interleaved_f32.empty();
 #else
+    (void) channels_mask;
     return false;
 #endif
   }

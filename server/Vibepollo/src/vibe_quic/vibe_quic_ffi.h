@@ -37,6 +37,14 @@ inline constexpr uint32_t VSP_AUDIO_OUTPUT_CONTROLLER = 0U;
 inline constexpr uint32_t VSP_AUDIO_OUTPUT_HOST = 1U;
 inline constexpr uint32_t VSP_AUDIO_OUTPUT_BOTH = 2U;
 
+inline constexpr uint32_t VSP_AUDIO_LAYOUT_STEREO_2_0 = 1U << 0;
+inline constexpr uint32_t VSP_AUDIO_LAYOUT_SURROUND_5_1 = 1U << 1;
+inline constexpr uint32_t VSP_AUDIO_LAYOUT_SURROUND_7_1 = 1U << 2;
+
+inline constexpr uint16_t VSP_AUDIO_CHANNEL_MASK_STEREO = 0x0003U;
+inline constexpr uint16_t VSP_AUDIO_CHANNEL_MASK_5_1 = 0x003FU;
+inline constexpr uint16_t VSP_AUDIO_CHANNEL_MASK_7_1 = 0x063FU;
+
 // Capability permission bitmask (`vibe-quic-core/src/protocol.rs` `PERM_*` parity).
 inline constexpr uint32_t VSP_PERM_PRESENCE = 0x01U;
 inline constexpr uint32_t VSP_PERM_LAUNCH = 0x02U;
@@ -608,6 +616,7 @@ extern "C" {
   // Bit 8 is the opt-in stretch flag.
   int vibe_server_display_mode(uint64_t server_handle, uint64_t session_id);
   int vibe_server_audio_output_mode(uint64_t server_handle, uint64_t session_id);
+  int vibe_server_audio_channel_layout(uint64_t server_handle, uint64_t session_id);
   int vibe_server_retained_audio_output_mode(uint64_t server_handle);
   int vibe_client_set_audio_output_mode(uint64_t client_handle, uint32_t mode);
   int32_t vibe_client_wait_audio(uint64_t client_handle, uint32_t timeout_ms);

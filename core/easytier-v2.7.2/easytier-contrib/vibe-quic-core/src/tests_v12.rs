@@ -893,4 +893,62 @@ fn test_ffi_audio_output_mode_and_privacy_screen_interlock() {
     }
 }
 
+#[test]
+fn test_server_audio_channel_layout_negotiation_and_ffi_getter() {
+    use std::ffi::CString;
+    use crate::media_caps::{
+        AUDIO_LAYOUT_STEREO_2_0, AUDIO_LAYOUT_SURROUND_5_1, AUDIO_LAYOUT_SURROUND_7_1,
+    };
+
+    unsafe {
+        let cn_s = CString::new("HostLayout").unwrap();
+        let cn_c = CString::new("CliLayout").unwrap();
+        let bind_c = CString::new("127.0.0.1:0").unwrap();
+        let mut out_srv_hex: *mut std::ffi::c_char = std::ptr::null_mut();
+        let mut out_cli_hex: *mut std::ffi::c_char = std::ptr::null_mut();
+        let sh_id = vibe_identity_generate(cn_s.as_ptr(), &mut out_srv_hex);
+        let ch_id = vibe_identity_generate(cn_c.as_ptr(), &mut out_cli_hex);
+        let mut port = 0u16;
+        let srv_h = vibe_server_start(bind_c.as_ptr(), sh_id, cn_s.as_ptr(), &mut port);
+        assert!(srv_h != 0 && vibe_server_authorize_ed25519(srv_h, out_cli_hex, 0) == 0);
+        let addr_c = CString::new(format!("127.0.0.1:{}", port)).unwrap();
+        let mut init_kbps = 0u32;
+
+        // Inactive session returns -1.
+        assert_eq!(crate::ffi::vibe_server_audio_channel_layout(srv_h, 0), -1);
+        assert_eq!(crate::ffi::vibe_server_audio_channel_layout(srv_h, 999), -1);
+
+        let cases = [
+            (r#"{"videoProfiles":[{"codec":1}],"audioChannelLayout":"stereo"}"#, AUDIO_LAYOUT_STEREO_2_0 as i32),
+            (r#"{"videoProfiles":[{"codec":1}],"audioChannelLayout":"5.1"}"#, AUDIO_LAYOUT_SURROUND_5_1 as i32),
+            (r#"{"videoProfiles":[{"codec":1}],"audioChannelLayout":"7.1"}"#, AUDIO_LAYOUT_SURROUND_7_1 as i32),
+            (r#"{"videoProfiles":[{"codec":1}]}"#, AUDIO_LAYOUT_STEREO_2_0 as i32),
+        ];
+
+        for (cat_str, expected_layout) in cases {
+            let cat = CString::new(cat_str).unwrap();
+            let cli_h = vibe_client_connect_and_launch_with_catalog(
+                addr_c.as_ptr(), ch_id, out_srv_hex, 1, 1280, 720, 6000, 12000, cat.as_ptr(), &mut init_kbps,
+            );
+            assert_ne!(cli_h, 0, "connect failed for {}", cat_str);
+            let sid = crate::ffi::vibe_server_active_media_session_id(srv_h);
+            assert_ne!(sid, 0);
+            assert_eq!(
+                crate::ffi::vibe_server_audio_channel_layout(srv_h, sid),
+                expected_layout,
+                "unexpected negotiated layout for {}",
+                cat_str
+            );
+            assert_eq!(crate::ffi::vibe_server_audio_channel_layout(srv_h, sid + 1), -1);
+            vibe_client_close(cli_h);
+        }
+
+        vibe_server_stop(srv_h);
+        vibe_identity_destroy(sh_id);
+        vibe_identity_destroy(ch_id);
+        crate::vibe_free_string(out_srv_hex);
+        crate::vibe_free_string(out_cli_hex);
+    }
+}
+
 

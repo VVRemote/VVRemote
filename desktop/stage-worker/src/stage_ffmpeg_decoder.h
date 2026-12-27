@@ -99,8 +99,16 @@ namespace vibe::stage {
     StageFfmpegAudioDecoder(const StageFfmpegAudioDecoder &) = delete;
     StageFfmpegAudioDecoder &operator=(const StageFfmpegAudioDecoder &) = delete;
 
-    /// Decodes an Opus audio packet into interleaved 48 kHz stereo `float` PCM samples.
-    bool decode_opus_packet(const uint8_t *opus_data, std::size_t opus_len, std::vector<float> &out_stereo_f32);
+    /// Decodes an Opus (2.0 stereo or 5.1/7.1 multistream) audio packet into interleaved
+    /// 48 kHz `float` PCM samples matching `channels_mask` (`0x0003U`, `0x003FU`, `0x063FU`).
+    bool decode_opus_packet(
+      const uint8_t *opus_data,
+      std::size_t opus_len,
+      std::vector<float> &out_interleaved_f32,
+      uint16_t channels_mask = 0x0003U
+    );
+    [[nodiscard]] uint32_t active_channels() const noexcept;
+    [[nodiscard]] uint16_t active_channels_mask() const noexcept;
     void reset() noexcept;
 
   private:

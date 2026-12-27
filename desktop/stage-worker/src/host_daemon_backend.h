@@ -145,6 +145,7 @@ namespace vibe::host_daemon {
     [[nodiscard]] uint32_t target_bitrate_kbps() const noexcept { return stream_bitrate_kbps_.load(std::memory_order_acquire); }
     [[nodiscard]] bool prefer_hevc() const noexcept { return prefer_hevc_.load(std::memory_order_acquire); }
     [[nodiscard]] bool stream_audio_enabled() const noexcept { return stream_audio_.load(std::memory_order_acquire); }
+    [[nodiscard]] uint16_t max_audio_channels_mask() const noexcept { return max_audio_channels_mask_.load(std::memory_order_acquire); }
     [[nodiscard]] const std::filesystem::path &config_dir() const noexcept { return config_dir_; }
 
     HostInteraction interaction;
@@ -833,6 +834,8 @@ namespace vibe::host_daemon {
       prefer_hevc_.store(config_store_.value("hevc_mode", std::string("0")) != "0" &&
                          probed_encoder_.find("hevc") != std::string::npos, std::memory_order_release);
       stream_audio_.store(config_store_.value("stream_audio", true), std::memory_order_release);
+      const std::string afmt = config_store_.value("audio_format", std::string("opus"));
+      max_audio_channels_mask_.store((!config_store_.value("vsp_spatial_audio_objects", true) || afmt == "opus_stereo") ? 0x0003U : (afmt == "opus_5_1" ? 0x003FU : 0x063FU), std::memory_order_release);
 
       if (!session_network_owner_) {
         if (lan_beacon_handle_ != 0U) { vibe_lan_beacon_stop(lan_beacon_handle_); lan_beacon_handle_ = 0U; }
@@ -975,6 +978,7 @@ namespace vibe::host_daemon {
     HostExperiments experiments_;
     std::atomic<bool> prefer_hevc_ {false};
     std::atomic<bool> stream_audio_ {true};
+    std::atomic<uint16_t> max_audio_channels_mask_ {0x063FU};
     std::atomic<CapturePreference> capture_ {CapturePreference::Auto};
     std::atomic<bool> direct_input_ {true};
 
