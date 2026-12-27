@@ -7,6 +7,7 @@ import { ControllerSettingsCard } from '@/features/controller/ControllerSettings
 import { HostAdvancedCatalogPanel } from '@/features/host/HostAdvancedCatalogPanel';
 import { ControllerNetworkCard } from '@/features/network/ControllerNetworkCard';
 import { JoinMeshNetworkModal } from '@/features/network/JoinMeshNetworkModal';
+import { NetworkDiagnosticsView } from '@/features/network/NetworkDiagnosticsView';
 import { DEFAULT_EASYTIER_BOOTSTRAP_PEER } from '@/generated/vspConstants';
 import { syncLanguageFromBackend, tr } from '@/i18n';
 import { pendingPreferences } from '@/store/controllerPreferences';
@@ -244,10 +245,35 @@ it('skips navigation and updates the main landmark and document title across rou
   fireEvent.click(screen.getByRole('button', { name: tr('nav.network') }));
   const latency = await screen.findByRole('region', { name: tr('diagnostics.latency') });
   expect(latency.tabIndex).toBe(0);
+  const latencyTable = within(latency).getByRole('table', { name: tr('diagnostics.latency') });
+  const columnHeaders = within(latencyTable).getAllByRole('columnheader');
+  expect(columnHeaders).toHaveLength(6);
+  for (const header of columnHeaders) expect(header).toHaveAttribute('scope', 'col');
+  const expectedRemoteNodes = useWorkbenchStore.getState().fleet.filter(node => !node.is_self_host);
+  expect(expectedRemoteNodes.length).toBeGreaterThan(0);
+  const rowHeaders = within(latencyTable).getAllByRole('rowheader');
+  expect(rowHeaders).toHaveLength(expectedRemoteNodes.length);
+  for (const [index, header] of rowHeaders.entries()) {
+    expect(header).toHaveAttribute('scope', 'row');
+    expect(header).toHaveTextContent(expectedRemoteNodes[index].display_name);
+  }
   expect(main).toHaveFocus();
   await act(async () => { await syncLanguageFromBackend('en'); });
   expect(document.title).toContain('Network');
   expect(main).toHaveAccessibleName('Network');
   expect(screen.getByRole('heading', { level: 1 })).toHaveAccessibleName('Network');
   await act(async () => { await syncLanguageFromBackend('zh-CN'); });
+});
+
+it('keeps column scopes and renders the empty-state latency row as a spanning cell without row headers', () => {
+  useWorkbenchStore.setState({ fleet: [] });
+  render(<NetworkDiagnosticsView />);
+  const latencyTable = screen.getByRole('table', { name: tr('diagnostics.latency') });
+  const columnHeaders = within(latencyTable).getAllByRole('columnheader');
+  expect(columnHeaders).toHaveLength(6);
+  for (const header of columnHeaders) expect(header).toHaveAttribute('scope', 'col');
+  expect(within(latencyTable).queryAllByRole('rowheader')).toHaveLength(0);
+  const emptyCell = within(latencyTable).getByRole('cell', { name: tr('diagnostics.empty') });
+  expect(emptyCell.tagName).toBe('TD');
+  expect(emptyCell).toHaveAttribute('colspan', '6');
 });

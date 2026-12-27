@@ -215,12 +215,12 @@ export function NetworkDiagnosticsView() {
           <table aria-labelledby="latency-heading" className="w-full text-left border-collapse min-w-[560px]">
             <thead>
               <tr className="border-b border-vd-border bg-vd-container">
-                <th className="px-4 py-2.5 text-xs font-medium text-vd-muted">{tr('diagnostics.device')}</th>
-                <th className="px-4 py-2.5 text-xs font-medium text-vd-muted">{tr('diagnostics.method')}</th>
-                <th className="px-4 py-2.5 text-xs font-medium text-vd-muted">{tr('diagnostics.endpoint')}</th>
-                <th className="px-4 py-2.5 text-xs font-medium text-vd-muted">{tr('diagnostics.rtt')}</th>
-                <th className="px-4 py-2.5 text-xs font-medium text-vd-muted">{tr('diagnostics.jitterLoss')}</th>
-                <th className="px-4 py-2.5 text-right text-xs font-medium text-vd-muted">{tr('diagnostics.actions')}</th>
+                <th scope="col" className="px-4 py-2.5 text-xs font-medium text-vd-muted">{tr('diagnostics.device')}</th>
+                <th scope="col" className="px-4 py-2.5 text-xs font-medium text-vd-muted">{tr('diagnostics.method')}</th>
+                <th scope="col" className="px-4 py-2.5 text-xs font-medium text-vd-muted">{tr('diagnostics.endpoint')}</th>
+                <th scope="col" className="px-4 py-2.5 text-xs font-medium text-vd-muted">{tr('diagnostics.rtt')}</th>
+                <th scope="col" className="px-4 py-2.5 text-xs font-medium text-vd-muted">{tr('diagnostics.jitterLoss')}</th>
+                <th scope="col" className="px-4 py-2.5 text-right text-xs font-medium text-vd-muted">{tr('diagnostics.actions')}</th>
               </tr>
             </thead>
             <tbody className="divide-y divide-vd-border/60">
@@ -249,9 +249,9 @@ export function NetworkDiagnosticsView() {
                     : tr('diagnostics.testHint');
                   return (
                     <tr key={node.device_id} className="hover:bg-vd-container/60">
-                      <td className="px-4 py-3 text-sm font-semibold text-vd-fg">
+                      <th scope="row" className="px-4 py-3 text-left text-sm font-semibold text-vd-fg">
                         {node.display_name}
-                      </td>
+                      </th>
                       <td className="px-4 py-3 text-xs font-medium">
                         <span
                           className={cn(
