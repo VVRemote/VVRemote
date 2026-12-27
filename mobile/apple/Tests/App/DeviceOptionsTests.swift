@@ -73,7 +73,8 @@ final class DeviceOptionsTests: XCTestCase {
         try isolated { root in
             let options = VVDeviceOptions("host", defaults: root)
             var settings = VVStreamSettings()
-            let edit = VVLiveVideo(tier: .meshP2P, size: "native", rate: 0, mbps: 43,
+            settings.fps = 120
+            let edit = VVLiveVideo(tier: .meshP2P, size: VVLiveVideo.lanSize, rate: VVLiveVideo.lanRate, mbps: 43,
                                    native: CGSize(width: 1920, height: 1080), maximumFPS: 120)
             let dimensions = edit.apply(to: &settings, host: 0)
             XCTAssertTrue(options.overrides.isEmpty)

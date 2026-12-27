@@ -89,18 +89,18 @@ int main() {
     std::cerr << "AMF quality allowlist check failed\n";
     return 1;
   }
-  const auto sanitized = sanitize_encoder_tuning({99, "5", "bogus", "quality"});
+  const auto sanitized = sanitize_encoder_settings({"auto", "5", "bogus", "quality", 99});
   if (sanitized.qp != 51 || sanitized.nvenc_preset != "p5" ||
       sanitized.qsv_preset != "veryfast" || sanitized.amd_quality != "quality") {
-    std::cerr << "sanitize_encoder_tuning check failed\n";
+    std::cerr << "sanitize_encoder_settings check failed\n";
     return 1;
   }
 
   // Each independent sidebar change must take effect even if size is unchanged.
   const auto check_change = [&](uint32_t w, uint32_t h, uint32_t fps, uint32_t kbps,
-                                const EncoderTuning &tuning = {}) {
-    if (!encoder.configure(w, h, fps, kbps, false, nullptr, 0, tuning)) return false;
-    if (encoder.active_tuning() != sanitize_encoder_tuning(tuning)) return false;
+                                const HostEncoderSettings &settings = {}) {
+    if (!encoder.configure(w, h, fps, kbps, false, nullptr, 0, settings)) return false;
+    if (encoder.active_settings() != sanitize_encoder_settings(settings)) return false;
     for (int i = 0; i < 32; ++i) {
       if (encoder.encode_bgra_frame(frame, au)) {
         return au.is_keyframe && is_decodable_avc_idr(au.annex_b_bytes) &&
@@ -115,10 +115,10 @@ int main() {
   }
 
   // Tuning changes must reopen the encoder cleanly and emit an IDR keyframe.
-  const EncoderTuning base_tuning {24, "3", "faster", "balanced"};
+  const HostEncoderSettings base_tuning {"auto", "3", "faster", "balanced", 24};
   if (!check_change(1920, 1080, 30, 5000, base_tuning)) return 1;
   // Equivalent unnormalized preset ("3" vs "p3") must not force a spurious reopen.
-  if (!encoder.configure(1920, 1080, 30, 5000, false, nullptr, 0, {24, "p3", "faster", "balanced"})) {
+  if (!encoder.configure(1920, 1080, 30, 5000, false, nullptr, 0, {"auto", "p3", "faster", "balanced", 24})) {
     return 1;
   }
   if (!encoder.encode_bgra_frame(frame, au) || au.is_keyframe) {
@@ -126,10 +126,10 @@ int main() {
     return 1;
   }
   // Changing any tuning field must trigger a reopen and fresh decodable IDR.
-  if (!check_change(1920, 1080, 30, 5000, {18, "p3", "faster", "balanced"}) ||
-      !check_change(1920, 1080, 30, 5000, {18, "p7", "faster", "balanced"}) ||
-      !check_change(1920, 1080, 30, 5000, {18, "p7", "medium", "balanced"}) ||
-      !check_change(1920, 1080, 30, 5000, {18, "p7", "medium", "quality"})) {
+  if (!check_change(1920, 1080, 30, 5000, {"auto", "p3", "faster", "balanced", 18}) ||
+      !check_change(1920, 1080, 30, 5000, {"auto", "p7", "faster", "balanced", 18}) ||
+      !check_change(1920, 1080, 30, 5000, {"auto", "p7", "medium", "balanced", 18}) ||
+      !check_change(1920, 1080, 30, 5000, {"auto", "p7", "medium", "quality", 18})) {
     std::cerr << "Tuning change did not reopen with fresh IDR\n";
     return 1;
   }

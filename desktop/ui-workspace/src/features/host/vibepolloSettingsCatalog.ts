@@ -34,7 +34,7 @@ export interface DesktopSettingCategory {
   groups: DesktopSettingGroup[];
 }
 
-export function getVibepolloDesktopSettingsCatalog(): DesktopSettingCategory[] {
+function desktopFields(): DesktopSettingCategory[] {
   return [
   {
     id: 'display',
@@ -46,37 +46,6 @@ export function getVibepolloDesktopSettingsCatalog(): DesktopSettingCategory[] {
         subtitle: tr('display.headlessHint'),
         fields: [
           {
-            key: 'virtual_display_mode',
-            label: tr('display.virtualMode'),
-            description: tr('display.virtualModeHint'),
-            kind: 'select',
-            keywords: tr('display.virtualKeywords'),
-            options: [
-              { value: 'disabled', label: tr('display.existingOnly') },
-              { value: 'shared', label: tr('display.shared') },
-              { value: 'per_client', label: tr('display.perDevice') },
-            ],
-          },
-          {
-            key: 'virtual_display_layout',
-            label: tr('display.layout'),
-            description: tr('display.layoutHint'),
-            kind: 'select',
-            keywords: tr('display.layoutKeywords'),
-            options: [
-              { value: 'exclusive', label: tr('display.exclusive') },
-              { value: 'extended', label: tr('display.extend') },
-              { value: 'extended_primary', label: tr('display.extendPrimary') },
-            ],
-          },
-          {
-            key: 'dd_use_sunshine_virtual_display_driver',
-            label: tr('display.driver'),
-            description: tr('display.driverHint'),
-            kind: 'boolean',
-            keywords: 'sudovda driver windows virtual display',
-          },
-          {
             key: 'vsp_vdd_disconnect_grace_sec',
             label: tr('display.retention'),
             description: tr('display.retentionHint', DEFAULT_VDD_DISCONNECT_GRACE_SEC),
@@ -85,55 +54,6 @@ export function getVibepolloDesktopSettingsCatalog(): DesktopSettingCategory[] {
             max: VDD_GRACE_MAX_SEC,
             step: 10,
             keywords: tr('display.retentionKeywords'),
-          },
-        ],
-      },
-      {
-        id: 'sec-display-hdr',
-        title: tr('display.match'),
-        subtitle: tr('display.matchHint'),
-        fields: [
-          {
-            key: 'dd_resolution_option',
-            label: tr('display.resolution'),
-            description: tr('display.resolutionHint'),
-            kind: 'select',
-            keywords: tr('display.resolutionKeywords'),
-            options: [
-              { value: 'auto', label: tr('display.requestedResolution') },
-              { value: 'disabled', label: tr('display.currentResolution') },
-              { value: 'manual', label: tr('display.fixedResolution') },
-            ],
-          },
-          {
-            key: 'dd_refresh_rate_option',
-            label: tr('display.refreshRate'),
-            description: tr('display.refreshHint'),
-            kind: 'select',
-            keywords: tr('display.refreshKeywords'),
-            options: [
-              { value: 'auto', label: tr('display.matchRate') },
-              { value: 'prefer_highest', label: tr('display.peakRate') },
-              { value: 'disabled', label: tr('display.currentRate') },
-            ],
-          },
-          {
-            key: 'dd_hdr_option',
-            label: tr('display.hdr'),
-            description: tr('display.hdrHint'),
-            kind: 'select',
-            keywords: 'hdr hdr10 10bit',
-            options: [
-              { value: 'auto', label: tr('display.hdrFollow') },
-              { value: 'disabled', label: tr('display.hdrKeep') },
-            ],
-          },
-          {
-            key: 'dd_config_revert_on_disconnect',
-            label: tr('display.restore'),
-            description: tr('display.restoreHint'),
-            kind: 'boolean',
-            keywords: tr('display.restoreKeywords'),
           },
         ],
       },
@@ -159,9 +79,7 @@ export function getVibepolloDesktopSettingsCatalog(): DesktopSettingCategory[] {
               { value: 'nvenc', label: 'NVIDIA NVENC' },
               { value: 'qsv', label: 'Intel QuickSync (QSV)' },
               { value: 'amd', label: 'AMD AMF' },
-              { value: 'vt', label: 'Apple VideoToolbox' },
               { value: 'vaapi', label: 'Linux VAAPI' },
-              { value: 'vk', label: 'Vulkan Video' },
               { value: 'sw', label: tr('encoder.software') },
             ],
           },
@@ -170,12 +88,10 @@ export function getVibepolloDesktopSettingsCatalog(): DesktopSettingCategory[] {
             label: tr('encoder.av1'),
             description: tr('encoder.av1Hint'),
             kind: 'select',
-            keywords: 'av1 10bit hdr codec',
+            keywords: 'av1 codec',
             options: [
               { value: '0', label: tr('stream.automatic') },
               { value: '1', label: tr('encoder.disabled') },
-              { value: '2', label: tr('encoder.sdr') },
-              { value: '3', label: tr('encoder.hdr') },
             ],
           },
           {
@@ -183,12 +99,10 @@ export function getVibepolloDesktopSettingsCatalog(): DesktopSettingCategory[] {
             label: tr('encoder.hevc'),
             description: tr('encoder.hevcHint'),
             kind: 'select',
-            keywords: 'hevc h265 10bit hdr',
+            keywords: 'hevc h265',
             options: [
               { value: '0', label: tr('stream.automatic') },
               { value: '1', label: tr('encoder.disabled') },
-              { value: '2', label: tr('encoder.sdr') },
-              { value: '3', label: tr('encoder.hdr') },
             ],
           },
           {
@@ -197,8 +111,8 @@ export function getVibepolloDesktopSettingsCatalog(): DesktopSettingCategory[] {
             description: tr('encoder.maxBitrateHint'),
             kind: 'number',
             min: 1500,
-            max: 300000,
-            step: 1000,
+            max: 250000,
+            step: 1,
             keywords: tr('encoder.bitrateKeywords'),
           },
           {
@@ -232,17 +146,6 @@ export function getVibepolloDesktopSettingsCatalog(): DesktopSettingCategory[] {
             ],
           },
           {
-            key: 'nvenc_realtime_hags',
-            label: tr('encoder.highPriority'),
-            description: tr('encoder.highPriorityHint'),
-            kind: 'select',
-            keywords: tr('encoder.priorityKeywords'),
-            options: [
-              { value: 'enabled', label: tr('encoder.enabled') },
-              { value: 'disabled', label: tr('connection.close') },
-            ],
-          },
-          {
             key: 'qsv_preset',
             label: tr('encoder.qsv'),
             description: tr('encoder.qsvHint'),
@@ -266,17 +169,6 @@ export function getVibepolloDesktopSettingsCatalog(): DesktopSettingCategory[] {
               { value: 'quality', label: tr('encoder.quality') },
             ],
           },
-          {
-            key: 'vt_realtime',
-            label: tr('encoder.videotoolbox'),
-            description: tr('encoder.videotoolboxHint'),
-            kind: 'select',
-            keywords: 'apple macos videotoolbox',
-            options: [
-              { value: 'enabled', label: tr('encoder.enabled') },
-              { value: 'disabled', label: tr('connection.close') },
-            ],
-          },
         ],
       },
     ],
@@ -285,4 +177,48 @@ export function getVibepolloDesktopSettingsCatalog(): DesktopSettingCategory[] {
   ];
 }
 
-export const VIBEPOLLO_DESKTOP_SETTINGS_CATALOG = getVibepolloDesktopSettingsCatalog();
+// A pre-capability daemon cannot apply vendor or input settings. Present
+// only its existing controls until a live daemon reports its settings list.
+const legacyKeys = [
+  'max_bitrate', 'stream_audio', 'vsp_quic_port', 'vsp_zero_tax_dynamic_fec',
+  'easytier_enabled', 'easytier_network_name', 'easytier_listener_port', 'easytier_peers', 'sunshine_name',
+];
+
+function strings(value: unknown): string[] {
+  return Array.isArray(value) ? value.filter((s): s is string => typeof s === 'string') : [];
+}
+
+export function getVibepolloDesktopSettingsCatalog(
+  config: Record<string, unknown> = {},
+  platform?: string,
+): DesktopSettingCategory[] {
+  const support = config.vv_host_settings as Record<string, unknown> | undefined;
+  const legacyWindowsKeys = ['capture', 'wgc_direct_encoder_input', 'vsp_vdd_disconnect_grace_sec'];
+  const fallback = !platform || platform === 'windows' ? [...legacyKeys, ...legacyWindowsKeys] : legacyKeys;
+  const allowed = new Set(Array.isArray(support?.keys) ? strings(support.keys) : fallback);
+  const vendors = strings(support?.encoders);
+  const outputs = strings(support?.outputs);
+  const selected = String(config.output_name ?? '');
+  return desktopFields().map(category => ({
+    ...category,
+    groups: category.groups.map(group => ({
+      ...group,
+      fields: group.fields.filter(field => allowed.has(field.key)).map(field => {
+        if (field.key === 'encoder') {
+          return {...field, options: field.options?.filter(opt => opt.value === 'auto' || vendors.includes(opt.value))};
+        }
+        if (field.key === 'output_name') {
+          const options = [{value: '', label: tr('capture.primary')}];
+          if (selected && !outputs.includes(selected)) {
+            options.push({value: selected, label: tr('capture.outputUnavailable', selected)});
+          }
+          return {...field, options: [...options, ...outputs.map(value => ({value, label: value}))]};
+        }
+        if (field.key === 'controller' && platform === 'linux') {
+          return {...field, description: tr('input.gamepadLinuxHint')};
+        }
+        return field;
+      }),
+    })).filter(group => group.fields.length),
+  })).filter(category => category.groups.length);
+}

@@ -68,6 +68,12 @@ namespace vibe::stage {
       ImGui::EndDisabled();
       if (ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled))
         ImGui::SetTooltip("%s",locked ? ui::curtain_hint() : ui::curtain_short());
+      const uint64_t report = vibe_client_host_display_mode(transport.raw_client_handle());
+      const bool requested = report & VSP_HOST_CURTAIN_REQUESTED, visible = report & VSP_HOST_CURTAIN_VISIBLE;
+      if (!(report & VSP_HOST_CURTAIN_REPORTED)) ImGui::TextWrapped("%s", ui::curtain_unknown());
+      else if (!visible && (locked || requested || controls.base_curtain()))
+        ImGui::TextWrapped("%s", ui::curtain_not_visible());
+      else if (visible && !requested) ImGui::TextWrapped("%s", ui::curtain_visible());
     }
 
     inline void stream_metrics(const StageControls &controls, const Picture &image, const HudTelemetryModel &tm) {

@@ -429,7 +429,8 @@ public class Round6ZeroDefectConvergenceTest {
         Set<String> enKeys = extractMatchingKeys(resolveModuleFile("src/main/res/values/strings.xml"), p);
         Set<String> cnKeys = extractMatchingKeys(resolveModuleFile("src/main/res/values-zh-rCN/strings.xml"), p);
         Set<String> twKeys = extractMatchingKeys(resolveModuleFile("src/main/res/values-zh-rTW/strings.xml"), p);
-        assertEquals(101, enKeys.size());
+        assertEquals(102, enKeys.size());
+        assertTrue(enKeys.contains("vsp_mic_unavailable"));
         assertTrue(enKeys.contains("vsp_privacy_curtain_failed_toast"));
         assertTrue(enKeys.contains("vsp_privacy_screen_failed_toast"));
         assertTrue(enKeys.contains("vsp_stream_resuming_toast"));

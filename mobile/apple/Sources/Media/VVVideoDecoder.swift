@@ -26,7 +26,7 @@ final class VVVideoDecoder {
     var lastDecodeMicroseconds: UInt32 { callbackLock.withLock { latestDecodeUs } }
 
     func submit(_ bytes: UnsafeRawBufferPointer, codec next: VVCodec, frameID: UInt32,
-                keyframe: Bool, stage: @escaping Stage) -> Bool {
+                keyframe: Bool, layout: VVDesktopLayout? = nil, stage: @escaping Stage) -> Bool {
         inputLock.lock()
         defer { inputLock.unlock() }
         guard !stopped else { return true }
@@ -54,7 +54,7 @@ final class VVVideoDecoder {
             VTDecompressionSessionWaitForAsynchronousFrames(session)
         }
         if callbackLock.withLock({ failed }) { invalidate() }
-        if session == nil, keyframe || picture.randomAccess { configure(next) }
+        if session == nil, keyframe || picture.randomAccess { configure(next, desktop: layout != nil) }
         let now = CMClockGetTime(CMClockGetHostTimeClock())
         guard let session, let format, let sample = picture.sample(bytes, format: format, pts: now) else {
             invalidate()
@@ -82,11 +82,11 @@ final class VVVideoDecoder {
             guard accepted else { return }
             guard status == noErr, !flags.contains(.frameDropped), let image else {
                 stage(frameID, .discarded)
-                if status != noErr { self.onRepair?() }
+                if status != noErr || layout != nil { self.onRepair?() }
                 return
             }
             stage(frameID, .decoded(microseconds: elapsed))
-            self.presenter.show(image, pts: pts, frameID: frameID, serial: ticket, stage: stage)
+            self.presenter.show(image, pts: pts, frameID: frameID, serial: ticket, layout: layout, stage: stage)
         }
         if status != noErr || info.contains(.frameDropped) {
             if callbackLock.withLock({ pending.remove(ticket) != nil }) {
@@ -96,18 +96,26 @@ final class VVVideoDecoder {
                 invalidate()
                 return false
             }
+            if layout != nil { return false }
         }
         return true
     }
 
-    func resetForReconnect() {
+    func match(_ patch: VVDesktopPatch, confirm: @escaping () -> Void) {
+        inputLock.withLock {
+            guard !stopped, session != nil, serial != 0 else { return }
+            presenter.offer(patch, ticket: serial, confirm: confirm)
+        }
+    }
+
+    func resetForReconnect(keepImage: Bool = false) {
         inputLock.withLock {
             guard !stopped else { return }
             invalidate()
             codec = nil
             parameters.removeAll()
             callbackLock.withLock { latestDecodeUs = 0 }
-            presenter.resetForReconnect()
+            presenter.resetForReconnect(keepImage: keepImage)
         }
     }
 
@@ -132,13 +140,18 @@ final class VVVideoDecoder {
         }
     }
 
-    private func configure(_ codec: VVCodec) {
+    private func configure(_ codec: VVCodec, desktop: Bool) {
         guard let desc = Self.makeFormat(codec, parameters: parameters) else { return }
         var spec: [CFString: Any] = [:]
         #if !targetEnvironment(simulator)
         spec[kVTVideoDecoderSpecification_RequireHardwareAcceleratedVideoDecoder] = true
         #endif
-        let attrs: [CFString: Any] = [kCVPixelBufferIOSurfacePropertiesKey: [String: Any]()]
+        var attrs: [CFString: Any] = [kCVPixelBufferIOSurfacePropertiesKey: [String: Any]()]
+        if desktop {
+            attrs[kCVPixelBufferMetalCompatibilityKey] = true
+            attrs[kCVPixelBufferPixelFormatTypeKey] = [kCVPixelFormatType_420YpCbCr8BiPlanarVideoRange,
+                                                       kCVPixelFormatType_420YpCbCr8BiPlanarFullRange]
+        }
         var created: VTDecompressionSession?
         guard VTDecompressionSessionCreate(
             allocator: nil, formatDescription: desc, decoderSpecification: spec as CFDictionary,

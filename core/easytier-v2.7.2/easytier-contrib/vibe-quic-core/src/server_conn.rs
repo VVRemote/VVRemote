@@ -8,14 +8,14 @@ use std::sync::{Arc, Mutex};
 
 use quinn::{Connection, VarInt};
 
-use crate::audio_duplex::{AudioUplinkMicHeader, DGRAM_AUDIO_UPLINK_MIC};
+use crate::audio_duplex::DGRAM_AUDIO_UPLINK_MIC;
 use crate::channels::{CHANNEL_CURSOR, write_channel_open_header};
 use crate::crypto_pair::{constant_time_eq_32, extract_ed25519_pubkey_from_cert_der};
 use crate::ffi_types::VibeCServerGamepadEvent;
 use crate::gcc::{BandwidthUsageState, LossRecoveryAction};
 use crate::protocol::{
     ALPN_VIBE_PAIR, ALPN_VIBE_STREAM, DGRAM_INPUT_SNAPSHOT, DGRAM_PATH_MIGRATION_PROBE,
-    DGRAM_TRANSPORT_FEEDBACK, InputSnapshotPacket, PERM_INPUT, PERM_MIC_UPLINK, QUIC_CLOSE_SELF_LOOPBACK,
+    DGRAM_TRANSPORT_FEEDBACK, InputSnapshotPacket, PERM_INPUT, QUIC_CLOSE_SELF_LOOPBACK,
     TransportFeedbackPacket,
 };
 use crate::seq_arith::seq_gt_u32;
@@ -505,28 +505,8 @@ impl VibeQuicServer {
                             }
                         }
                     }
-                    DGRAM_AUDIO_UPLINK_MIC
-                        if (dgram_state.live_permissions(&client_ed25519, grant)
-                            & PERM_MIC_UPLINK)
-                            != 0 =>
-                    {
-                        if let Some((mic_hdr, opus_bytes)) = AudioUplinkMicHeader::decode(dgram) {
-                            let aligned_opt = {
-                                let mut aligner = dgram_state.aec_aligner.lock().unwrap();
-                                if aligner.accept_mic_sequence(mic_hdr.mic_seq) {
-                                    Some(aligner.align_uplink_mic(mic_hdr, &opus_bytes))
-                                } else {
-                                    None
-                                }
-                            };
-                            if let Some(aligned) = aligned_opt {
-                                let mut q = dgram_state.recent_uplink_mic.lock().unwrap();
-                                if q.len() >= 64 {
-                                    q.pop_front();
-                                }
-                                q.push_back(aligned);
-                            }
-                        }
+                    DGRAM_AUDIO_UPLINK_MIC => {
+                        dgram_state.ingest_mic(dgram_conn.stable_id(), dgram);
                     }
                     DGRAM_PATH_MIGRATION_PROBE => {
                         dgram_state

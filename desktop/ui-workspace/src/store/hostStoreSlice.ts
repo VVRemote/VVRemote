@@ -7,6 +7,7 @@ import {
   type AutostartStatus,
   type HostAudioDriverInstallResult,
   type HostPinSubmitResult,
+  hasTauriInternals,
   invokeDesktopCommand,
   normalizeControllerPin,
   validateEasyTierUrisLocal,
@@ -217,10 +218,19 @@ export const createHostActionsSlice: StateCreator<
   },
 
   togglePrivacyCurtain: async (enabled) => {
-    await invokeDesktopCommand('host_set_privacy_curtain', { enabled });
-    set((s) =>
-      s.hostStatus ? { hostStatus: { ...s.hostStatus, privacy_curtain_active: enabled } } : {},
-    );
+    const result = await invokeDesktopCommand<{ accepted?: boolean; enabled: boolean }>('host_set_privacy_curtain', { enabled });
+    if (result.accepted === false || result.enabled !== enabled) throw new Error(tr('host.curtainFailed'));
+    if (!hasTauriInternals()) { await get().bootstrap('changed'); return; }
+    await get().pollHostRuntimeState('changed');
+    const pending = () => {
+      const status = get().hostStatus;
+      return status?.client_connected && status.privacy_curtain_active !== enabled;
+    };
+    if (pending()) {
+      await new Promise(resolve => setTimeout(resolve, 400));
+      await get().pollHostRuntimeState('changed');
+      if (pending()) throw new Error(tr('host.curtainFailed'));
+    }
   },
 
   saveHostApp: async (entry) => {
@@ -234,7 +244,9 @@ export const createHostActionsSlice: StateCreator<
   },
 
   recoverVirtualDisplay: async (mode = 'golden_snapshot') => {
-    await invokeDesktopCommand('host_recover_virtual_display', { mode });
-    void get().pollHostRuntimeState('changed');
+    const result = await invokeDesktopCommand<{ recovered: boolean }>('host_recover_virtual_display', { mode });
+    if (hasTauriInternals()) await get().pollHostRuntimeState('changed');
+    else await get().bootstrap('changed');
+    if (!result?.recovered) throw new Error(tr('host.restoreFailed'));
   },
 });

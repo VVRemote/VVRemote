@@ -1,6 +1,7 @@
 import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { App } from '@/App';
+import { tr } from '@/i18n';
 import {
   DEFAULT_EASYTIER_LISTENER_PORT,
   DEFAULT_VSP_QUIC_PORT,
@@ -152,9 +153,9 @@ describe('VV Remote theme and multi-DPI workbench', () => {
     fireEvent.change(screen.getByLabelText('界面缩放'), { target: { value: '1.25' } });
     expect(document.documentElement.style.getPropertyValue('--vd-ui-scale')).toBe('1.25');
 
-    const searchBox = screen.getByPlaceholderText(/搜索设置项/);
+    const searchBox = screen.getByRole('textbox', { name: tr('advanced.search') });
     fireEvent.change(searchBox, { target: { value: 'NVENC' } });
-    expect(screen.getByText(/NVENC 质量速度预设/)).toBeInTheDocument();
+    expect(screen.getByRole('combobox', { name: tr('encoder.nvencPreset') })).toBeInTheDocument();
   });
 
   it('isolates Mesh modal draft edits on Escape/cancel and validates 8-scheme EasyTier URIs', async () => {

@@ -381,7 +381,7 @@ namespace vibe::stage {
   }
 
   int VspStreamTransport::set_remote_privacy_curtain(bool enabled) noexcept {
-    if (remote_privacy_screen_enabled_ && !enabled) {
+    if (remote_privacy_screen_enabled() && !enabled) {
       return VIBE_ERR_EINVAL;
     }
 #if defined(VIBE_WITH_VSP_QUIC_FFI)

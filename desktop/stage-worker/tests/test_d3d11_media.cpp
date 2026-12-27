@@ -253,7 +253,7 @@ namespace {
     std::cout << enc.active_encoder_name() << ", " << dec.active_decoder_label()
               << ", decoded " << dec.frames_decoded() << ", presented " << shown << "\n";
     if (dec.frames_decoded() < 28 || shown == 0) return 10;
-    const host_daemon::EncoderTuning tuned {24, "3", "faster", "balanced"};
+    const host_daemon::HostEncoderSettings tuned {"auto", "3", "faster", "balanced", 24};
     if (!enc.configure(1280, 720, 60, 12000, false, &frame, 0, tuned) || !enc.uses_gpu_input() ||
         !enc.encode_bgra_frame(frame, au) || !au.is_keyframe) return 26;
     if (!dec.fallback_to_cpu_surfaces() || dec.consume_latest_surface().y_plane.empty()) return 11;
