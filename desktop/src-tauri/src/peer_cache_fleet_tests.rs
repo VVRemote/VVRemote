@@ -204,14 +204,32 @@ fn merge_easytier_probed_peers_preserves_order_tombstones_and_endpoint_keys() {
 
     let mut cards = vec![
         // Paired card that fails over to EasyTier IP 10.144.0.10:47999
-        make_card("paired-10", "Workstation", "192.168.1.10:47999", &fp_paired, true),
+        make_card(
+            "paired-10",
+            "Workstation",
+            "192.168.1.10:47999",
+            &fp_paired,
+            true,
+        ),
         // Two unkeyed duplicates sharing endpoint 10.144.0.20:47999 (first unnamed, second duplicate)
-        make_card("unkeyed-20a", "10.144.0.20:47999", "10.144.0.20:47999", "", false),
+        make_card(
+            "unkeyed-20a",
+            "10.144.0.20:47999",
+            "10.144.0.20:47999",
+            "",
+            false,
+        ),
         make_card("unkeyed-20b", "Dup-20", "10.144.0.20:47999", "", false),
         // Unkeyed duplicate at paired-10's EasyTier endpoint -> must be tombstoned when paired-10 updates
         make_card("unkeyed-10-dup", "Dup-10", "10.144.0.10:47999", "", false),
         // Keyed card live on LAN -> LAN must win
-        make_card("lan-40", "Studio", "192.168.1.40:47999", &synthetic_fp(40), true),
+        make_card(
+            "lan-40",
+            "Studio",
+            "192.168.1.40:47999",
+            &synthetic_fp(40),
+            true,
+        ),
     ];
 
     let live_lan = vec![DiscoveredLanHost {

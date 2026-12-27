@@ -105,8 +105,14 @@ fn local_ip_ownership_matches_network_interface_and_fallback() {
 
     // Fast paths work even with an empty set or None fallback.
     let empty = HashSet::new();
-    assert!(is_ip_owned_by_local_machine_with_ips(loopback, Some(&empty)));
-    assert!(is_ip_owned_by_local_machine_with_ips(unspecified, Some(&empty)));
+    assert!(is_ip_owned_by_local_machine_with_ips(
+        loopback,
+        Some(&empty)
+    ));
+    assert!(is_ip_owned_by_local_machine_with_ips(
+        unspecified,
+        Some(&empty)
+    ));
     assert!(is_ip_owned_by_local_machine_with_ips(loopback, None));
     assert!(!is_ip_owned_by_local_machine_with_ips(remote, None));
 
@@ -127,7 +133,10 @@ fn local_ip_ownership_matches_network_interface_and_fallback() {
             "expected public is_ip_owned_by_local_machine({ip}) to be true"
         );
     }
-    assert!(!is_ip_owned_by_local_machine_with_ips(remote, Some(&ip_set)));
+    assert!(!is_ip_owned_by_local_machine_with_ips(
+        remote,
+        Some(&ip_set)
+    ));
 }
 
 #[test]
