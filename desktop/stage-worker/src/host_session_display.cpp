@@ -358,9 +358,90 @@ namespace vibe::host_daemon {
       return false;
     }
   };
+  struct HostSessionDisplay::AdvancedColorOverride {
+    LUID adapter {};
+    UINT32 target_id = 0;
+    bool original_enabled = false;
+    bool current_enabled = false;
+    bool applied = false;
+
+    static bool resolve_target(const std::wstring &device_name, LUID &out_adapter, UINT32 &out_id) {
+      Topology current;
+      if (!current.snapshot()) return false;
+      for (const auto &route : current.paths) {
+        if (!device_name.empty()) {
+          DISPLAYCONFIG_SOURCE_DEVICE_NAME name {};
+          name.header.type = DISPLAYCONFIG_DEVICE_INFO_GET_SOURCE_NAME;
+          name.header.size = sizeof(name);
+          name.header.adapterId = route.sourceInfo.adapterId;
+          name.header.id = route.sourceInfo.id;
+          if (DisplayConfigGetDeviceInfo(&name.header) != ERROR_SUCCESS ||
+              device_name != name.viewGdiDeviceName) continue;
+        }
+        out_adapter = route.targetInfo.adapterId;
+        out_id = route.targetInfo.id;
+        return true;
+      }
+      return false;
+    }
+
+    void apply(const std::wstring &device_name, bool request_hdr, bool force_sdr) noexcept {
+#if defined(DISPLAYCONFIG_DEVICE_INFO_SET_ADVANCED_COLOR_STATE)
+      if (!request_hdr && !force_sdr) {
+        restore();
+        return;
+      }
+      const bool desired = request_hdr && !force_sdr;
+      if (applied && current_enabled == desired) return;
+      if (!applied) {
+        if (!resolve_target(device_name, adapter, target_id)) return;
+        DISPLAYCONFIG_GET_ADVANCED_COLOR_INFO info {};
+        info.header.type = DISPLAYCONFIG_DEVICE_INFO_GET_ADVANCED_COLOR_INFO;
+        info.header.size = sizeof(info);
+        info.header.adapterId = adapter;
+        info.header.id = target_id;
+        if (DisplayConfigGetDeviceInfo(&info.header) != ERROR_SUCCESS ||
+            !info.advancedColorSupported) return;
+        original_enabled = info.advancedColorEnabled != 0;
+        current_enabled = original_enabled;
+        if (current_enabled == desired) return;
+      }
+      DISPLAYCONFIG_SET_ADVANCED_COLOR_STATE set {};
+      set.header.type = DISPLAYCONFIG_DEVICE_INFO_SET_ADVANCED_COLOR_STATE;
+      set.header.size = sizeof(set);
+      set.header.adapterId = adapter;
+      set.header.id = target_id;
+      set.enableAdvancedColor = desired ? 1U : 0U;
+      if (DisplayConfigSetDeviceInfo(&set.header) == ERROR_SUCCESS) {
+        current_enabled = desired;
+        applied = true;
+      }
+#else
+      (void)device_name; (void)request_hdr; (void)force_sdr;
+#endif
+    }
+
+    void restore() noexcept {
+#if defined(DISPLAYCONFIG_DEVICE_INFO_SET_ADVANCED_COLOR_STATE)
+      if (!applied) return;
+      DISPLAYCONFIG_SET_ADVANCED_COLOR_STATE set {};
+      set.header.type = DISPLAYCONFIG_DEVICE_INFO_SET_ADVANCED_COLOR_STATE;
+      set.header.size = sizeof(set);
+      set.header.adapterId = adapter;
+      set.header.id = target_id;
+      set.enableAdvancedColor = original_enabled ? 1U : 0U;
+      (void) DisplayConfigSetDeviceInfo(&set.header);
+      current_enabled = original_enabled;
+      applied = false;
+#endif
+    }
+
+    ~AdvancedColorOverride() { restore(); }
+  };
 #else
   struct HostSessionDisplay::PhysicalOverride {};
   struct HostSessionDisplay::Driver {};
+  struct HostSessionDisplay::AdvancedColorOverride {};
 #endif
 
   HostSessionDisplay::HostSessionDisplay() = default;
@@ -496,7 +577,21 @@ namespace vibe::host_daemon {
     return true;
   }
 
+  void HostSessionDisplay::set_hdr_policy(bool request_hdr, bool force_sdr) noexcept {
+#if defined(_WIN32)
+    if (!request_hdr && !force_sdr) {
+      hdr_override_.reset();
+      return;
+    }
+    if (!hdr_override_) hdr_override_ = std::make_unique<AdvancedColorOverride>();
+    hdr_override_->apply(device_, request_hdr, force_sdr);
+#else
+    (void)request_hdr; (void)force_sdr;
+#endif
+  }
+
   void HostSessionDisplay::release() noexcept {
+    hdr_override_.reset();
     if (!requested_w_ && !requested_h_ && !driver_ && !physical_) {
       return;
     }
@@ -664,6 +759,7 @@ namespace vibe::host_daemon {
     requested_mode_ = requested;
     stretch_ = stretch;
     force_virtual_ = force_virtual;
+    hdr_override_.reset();
     scale_.reset();
     physical_.reset();
     driver_.reset();

@@ -16,6 +16,14 @@ namespace vibe::host_daemon {
     target.color_trc = AVCOL_TRC_BT709;
   }
 
+  template<typename FrameOrContext>
+  inline void set_desktop_hdr10(FrameOrContext &target) noexcept {
+    target.colorspace = AVCOL_SPC_BT2020_NCL;
+    target.color_range = AVCOL_RANGE_MPEG;
+    target.color_primaries = AVCOL_PRI_BT2020;
+    target.color_trc = AVCOL_TRC_SMPTE2084;
+  }
+
   inline bool set_desktop_matrix(SwsContext *ctx) noexcept {
     const int *matrix = sws_getCoefficients(SWS_CS_ITU709);
     // BGRA input uses all 256 levels. YUV uses the video range.

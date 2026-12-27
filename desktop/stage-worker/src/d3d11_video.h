@@ -5,7 +5,7 @@
 #if defined(_WIN32) && defined(VIBE_HAS_FFMPEG)
 #include <array>
 #include <cstdint>
-#include <d3d11_1.h>
+#include <d3d11_4.h>
 #include <wrl/client.h>
 
 struct AVBufferRef;
@@ -36,7 +36,8 @@ namespace vibe::video {
 
   public:
     bool open(ID3D11Device *device, uint32_t src_w, uint32_t src_h, uint32_t dst_w, uint32_t dst_h,
-              DXGI_FORMAT src_fmt, DXGI_FORMAT dst_fmt, bool bt709 = true, bool full_range = false);
+              DXGI_FORMAT src_fmt, DXGI_FORMAT dst_fmt, bool bt709 = true, bool full_range = false,
+              bool bt2020 = false, bool hdr_pq = false);
     bool blit(ID3D11Texture2D *src, unsigned index, ID3D11Texture2D *dst, const RECT &region);
     void release_inputs() noexcept;
     void release_outputs() noexcept;

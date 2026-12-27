@@ -26,6 +26,7 @@ namespace vibe::host_daemon {
     bool find_scroll = false;
     bool composite_cursor = false;
     bool recheck_idle_source = false;
+    bool hdr10 = false;
   };
 
   // A temporary GDI picture can be taken while Windows is still switching

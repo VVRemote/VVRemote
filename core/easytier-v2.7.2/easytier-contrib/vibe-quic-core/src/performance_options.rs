@@ -2,7 +2,7 @@
 //! protocol switch. Unknown capabilities never enable a new wire format.
 use crate::media_caps::{
     CHROMA_420, CODEC_AV1, CODEC_H264, CODEC_HEVC, CapabilityExtension, MediaCapabilityCatalog,
-    PRIMARIES_BT709, TRANSFER_BT709_SDR, VideoFormatProfile,
+    PRIMARIES_BT709, PRIMARIES_BT2020, TRANSFER_BT709_SDR, TRANSFER_ST2084_PQ, VideoFormatProfile,
 };
 use crate::protocol::StartSessionRequest;
 pub const LOCAL: u32 = 7;
@@ -154,6 +154,21 @@ pub(crate) fn profile(codec: u32) -> VideoFormatProfile {
         chroma_subsampling: CHROMA_420,
         color_transfers: vec![TRANSFER_BT709_SDR],
         color_primaries: vec![PRIMARIES_BT709],
+        max_width: 8192,
+        max_height: 8192,
+        max_fps_x100: 24000,
+        hw_accelerated: true,
+        preference_rank: 1,
+    }
+}
+
+pub(crate) fn hdr10_profile(codec: u32) -> VideoFormatProfile {
+    VideoFormatProfile {
+        codec,
+        bit_depth: 10,
+        chroma_subsampling: CHROMA_420,
+        color_transfers: vec![TRANSFER_BT709_SDR, TRANSFER_ST2084_PQ],
+        color_primaries: vec![PRIMARIES_BT709, PRIMARIES_BT2020],
         max_width: 8192,
         max_height: 8192,
         max_fps_x100: 24000,

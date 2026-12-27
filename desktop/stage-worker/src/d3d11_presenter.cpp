@@ -13,7 +13,7 @@ namespace vibe::stage {
     if (completed_) CloseHandle(completed_);
   }
 
-  bool D3D11Presenter::open(HWND window) {
+  bool D3D11Presenter::open(HWND window, bool hdr10) {
     hwnd_ = window;
     if (!window || FAILED(D3D11CreateDevice(nullptr, D3D_DRIVER_TYPE_HARDWARE, nullptr,
           D3D11_CREATE_DEVICE_BGRA_SUPPORT | D3D11_CREATE_DEVICE_VIDEO_SUPPORT, nullptr, 0,
@@ -29,14 +29,45 @@ namespace vibe::stage {
       flags_ = DXGI_SWAP_CHAIN_FLAG_ALLOW_TEARING;
     }
 
+    swapchain_format_ = hdr10 ? DXGI_FORMAT_R10G10B10A2_UNORM : DXGI_FORMAT_B8G8R8A8_UNORM;
     DXGI_SWAP_CHAIN_DESC1 desc {};
     desc.BufferCount = 2;
-    desc.Format = DXGI_FORMAT_B8G8R8A8_UNORM;
+    desc.Format = swapchain_format_;
     desc.SampleDesc.Count = 1;
     desc.BufferUsage = DXGI_USAGE_RENDER_TARGET_OUTPUT;
     desc.SwapEffect = DXGI_SWAP_EFFECT_FLIP_DISCARD;
     desc.Flags = flags_;
     if (FAILED(factory->CreateSwapChainForHwnd(device_.Get(), hwnd_, &desc, nullptr, nullptr, &chain_))) return false;
+    if (hdr10) {
+      ComPtr<IDXGISwapChain3> sc3;
+      UINT support = 0;
+      if (FAILED(chain_.As(&sc3)) ||
+          FAILED(sc3->CheckColorSpaceSupport(DXGI_COLOR_SPACE_RGB_FULL_G2084_NONE_P2020, &support)) ||
+          !(support & DXGI_SWAP_CHAIN_COLOR_SPACE_SUPPORT_FLAG_PRESENT) ||
+          FAILED(sc3->SetColorSpace1(DXGI_COLOR_SPACE_RGB_FULL_G2084_NONE_P2020))) {
+        return false;
+      }
+      ComPtr<IDXGISwapChain4> sc4;
+      if (SUCCEEDED(chain_.As(&sc4))) {
+        DXGI_HDR_METADATA_HDR10 meta {};
+        meta.RedPrimary[0] = 35400;
+        meta.RedPrimary[1] = 14600;
+        meta.GreenPrimary[0] = 8500;
+        meta.GreenPrimary[1] = 39850;
+        meta.BluePrimary[0] = 6550;
+        meta.BluePrimary[1] = 2300;
+        meta.WhitePoint[0] = 15635;
+        meta.WhitePoint[1] = 16450;
+        meta.MaxMasteringLuminance = 1000;
+        meta.MinMasteringLuminance = 50;
+        meta.MaxContentLightLevel = 1000;
+        meta.MaxFrameAverageLightLevel = 400;
+        (void) sc4->SetHDRMetaData(DXGI_HDR_METADATA_TYPE_HDR10, sizeof(meta), &meta);
+      }
+      hdr10_ = true;
+    } else {
+      hdr10_ = false;
+    }
     (void) factory->MakeWindowAssociation(hwnd_, DXGI_MWA_NO_ALT_ENTER);
     (void) dxgi_->SetMaximumFrameLatency(1);
     completed_ = CreateEventW(nullptr, FALSE, FALSE, nullptr);
@@ -142,8 +173,9 @@ namespace vibe::stage {
     const UINT w = static_cast<UINT>(area.right), h = static_cast<UINT>(area.bottom);
     if ((width_ != w || height_ != h) && !resize(w, h)) return Result::Failed;
     if (!surface) {
-      constexpr float dark[4] = {0.043f, 0.055f, 0.075f, 1.0f};
-      context_->ClearRenderTargetView(rtv_.Get(), dark);
+      const auto dark = hdr10_ ? std::array<float, 4>{0.0f, 0.0f, 0.0f, 1.0f}
+                               : std::array<float, 4>{0.043f, 0.055f, 0.075f, 1.0f};
+      context_->ClearRenderTargetView(rtv_.Get(), dark.data());
     } else {
       if (surface->format != DecodedSurfaceFormat::D3d11 || !surface->texture ||
           !surface->width || !surface->height) return Result::Failed;
@@ -151,16 +183,20 @@ namespace vibe::stage {
       surface->texture->GetDesc(&desc);
       const bool center = surface->logical_width && surface->logical_height;
       if (spatial_ != center || src_w_ != surface->width || src_h_ != surface->height || src_format_ != desc.Format ||
-          bt709_ != surface->bt709 || full_range_ != surface->full_range) {
+          bt709_ != surface->bt709 || full_range_ != surface->full_range ||
+          bt2020_ != surface->bt2020 || hdr_pq_ != surface->hdr_pq) {
         src_w_ = surface->width;
         src_h_ = surface->height;
         bt709_ = surface->bt709;
         full_range_ = surface->full_range;
+        bt2020_ = surface->bt2020;
+        hdr_pq_ = surface->hdr_pq;
         src_format_ = desc.Format;
         spatial_ = center;
         if (!processor_.open(device_.Get(), src_w_, src_h_, center ? src_w_ : width_,
                              center ? src_h_ : height_, src_format_,
-                             DXGI_FORMAT_B8G8R8A8_UNORM, bt709_, full_range_)) return Result::Failed;
+                             center ? DXGI_FORMAT_B8G8R8A8_UNORM : swapchain_format_,
+                             bt709_, full_range_, bt2020_, hdr_pq_)) return Result::Failed;
       }
       const auto lw = center ? surface->logical_width : src_w_;
       const auto lh = center ? surface->logical_height : src_h_;

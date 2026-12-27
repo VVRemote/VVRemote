@@ -15,6 +15,16 @@ int main() {
       frame.colorspace != codec.colorspace || frame.color_range != codec.color_range ||
       frame.color_trc != codec.color_trc || frame.color_primaries != codec.color_primaries) return 1;
 
+  AVFrame hdr_frame {};
+  AVCodecContext hdr_codec {};
+  set_desktop_hdr10(hdr_frame);
+  set_desktop_hdr10(hdr_codec);
+  if (hdr_frame.colorspace != AVCOL_SPC_BT2020_NCL || hdr_frame.color_range != AVCOL_RANGE_MPEG ||
+      hdr_frame.color_trc != AVCOL_TRC_SMPTE2084 || hdr_frame.color_primaries != AVCOL_PRI_BT2020 ||
+      hdr_frame.colorspace != hdr_codec.colorspace || hdr_frame.color_range != hdr_codec.color_range ||
+      hdr_frame.color_trc != hdr_codec.color_trc || hdr_frame.color_primaries != hdr_codec.color_primaries)
+    return 1;
+
   constexpr int side = 64;
   std::array<uint8_t,side*side*4+64> rgb {};
   std::array<uint8_t,side*side+64> y {}, u {}, v {};

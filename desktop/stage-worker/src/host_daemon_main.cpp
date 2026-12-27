@@ -198,6 +198,7 @@ namespace {
         // Cached textures, references and delayed packets belong to one launch.
         stream.emplace();
         backend.interaction.clear();
+        backend.clear_stream_hdr10();
         const auto plan = vibe_server_performance_plan(srv, session);
         stream->features = uint32_t(plan & 255u);
         stream->codec = uint32_t((plan >> 8) & 255u);
@@ -230,6 +231,7 @@ namespace {
       }
       if (auto reconf = coord.consume_pending_session_reconfigure()) {
         backend.apply_session_reconfigure(*reconf);
+        if (reconf->codec >= 1U && reconf->codec <= 3U) s.codec = reconf->codec;
         s.need_anchor = true;
         if (s.budget.metrics().requested_fps != backend.target_fps()) s.budget.reset(backend.target_fps());
       }
@@ -302,13 +304,17 @@ namespace {
           s.need_anchor = true;
         }
       }
+      const auto hdr = backend.hdr_policy(s.codec);
+      if (s.display_bound && vibe::host_daemon::win_session::is_current_session_wts_active()) {
+        persistent_display.set_hdr_policy(hdr.request_display_hdr, hdr.force_display_sdr);
+      }
       // DisplayConfig must be called by the session that owns this output,
       // outside the video deadline. No monitor work is done without a request.
       if (const auto now = Clock::now(); now >= s.next_scale_check) {
         s.next_scale_check = now + std::chrono::milliseconds(50);
         // Only spend time searching for motion on an eligible direct path.
         // The actual send still rechecks loss, address, session and budget.
-        s.scroll_path = (s.features & vibe::video::experiment::move_rect) &&
+        s.scroll_path = !hdr.stream_hdr10 && (s.features & vibe::video::experiment::move_rect) &&
                         vibe_server_desktop_patch_limit(srv, session) > 0;
         const auto applied = vibe_server_pump_display_scale(srv, session, &persistent_display,
           [](void *context, int32_t percent, uint32_t output, VibeDisplayScaleInfo *reply) -> int32_t {
@@ -355,6 +361,7 @@ namespace {
       if (vibe_server_active_media_session_id(srv) != session) continue;
       auto deadline = s.budget.begin(Clock::now(), s.need_anchor);
       auto capture = backend.capture_options(s.gpu, coord.can_capture_system_desktop(), s.features);
+      capture.hdr10 = hdr.stream_hdr10;
       capture.recheck_idle_source = recheck_idle_source;
       capture.composite_cursor = vibe_server_cursor_mode(srv, session) == 0;
       const bool interacting = !backend.os_bridge().is_input_paused() && backend.interaction.recent(deadline.start);
@@ -447,7 +454,7 @@ namespace {
       const bool update = !fast_pan && !s.captured.system_desktop &&
                           (action == Action::Send || action == Action::Coalesce) &&
                           s.captured.changed_permille && s.patch.eligible(s.features);
-      if ((update || detail) && vibe_server_desktop_patch_limit(srv, session) &&
+      if (!hdr.stream_hdr10 && (update || detail) && vibe_server_desktop_patch_limit(srv, session) &&
           deadline.admits(Clock::now()) &&
           (detail ? s.patch.prepare_detail(s.captured, persistent_display.viewport(), s.features)
                   : s.patch.prepare(s.captured, persistent_display.viewport(), s.features)) &&
@@ -503,7 +510,7 @@ namespace {
       }
 #endif
       s.captured.stretch_to_fit = s.stretch;
-      if (!s.encoder.configure(width,height,fps,kbps,backend.prefer_hevc(),&s.captured,s.codec)) {
+      if (!s.encoder.configure(width,height,fps,kbps,backend.prefer_hevc(),&s.captured,s.codec,hdr.stream_hdr10)) {
         s.gpu = false;
         s.need_anchor = true;
         std::this_thread::sleep_for(std::chrono::milliseconds(50));

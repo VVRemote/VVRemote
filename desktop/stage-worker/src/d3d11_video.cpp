@@ -27,7 +27,8 @@ namespace vibe::video {
 
   bool VideoProcessor::open(ID3D11Device *device, uint32_t src_w, uint32_t src_h,
                             uint32_t dst_w, uint32_t dst_h, DXGI_FORMAT src_fmt,
-                            DXGI_FORMAT dst_fmt, bool bt709, bool full_range) {
+                            DXGI_FORMAT dst_fmt, bool bt709, bool full_range,
+                            bool bt2020, bool hdr_pq) {
     *this = VideoProcessor {};
     ComPtr<ID3D11DeviceContext> immediate;
     if (!device || FAILED(device->QueryInterface(IID_PPV_ARGS(&device_)))) return false;
@@ -60,14 +61,41 @@ namespace vibe::video {
     const D3D11_VIDEO_COLOR black {{0.0f, 0.0f, 0.0f, 1.0f}};
     context_->VideoProcessorSetOutputBackgroundColor(vp, FALSE, &black);
 
-    D3D11_VIDEO_PROCESSOR_COLOR_SPACE rgb {}, yuv {};
-    rgb.YCbCr_Matrix = yuv.YCbCr_Matrix = bt709 ? 1 : 0;
-    rgb.Nominal_Range = D3D11_VIDEO_PROCESSOR_NOMINAL_RANGE_0_255;
-    yuv.Nominal_Range = full_range ? D3D11_VIDEO_PROCESSOR_NOMINAL_RANGE_0_255
-                                   : D3D11_VIDEO_PROCESSOR_NOMINAL_RANGE_16_235;
-    const bool encoding = dst_fmt == DXGI_FORMAT_NV12;
-    context_->VideoProcessorSetStreamColorSpace(vp, 0, encoding ? &rgb : &yuv);
-    context_->VideoProcessorSetOutputColorSpace(vp, encoding ? &yuv : &rgb);
+    const bool encoding = dst_fmt == DXGI_FORMAT_NV12 || dst_fmt == DXGI_FORMAT_P010;
+    const bool use_cs1 = hdr_pq || bt2020 || src_fmt == DXGI_FORMAT_P010 ||
+                         dst_fmt == DXGI_FORMAT_P010 || dst_fmt == DXGI_FORMAT_R10G10B10A2_UNORM;
+    ComPtr<ID3D11VideoContext1> ctx1;
+    if (use_cs1 && SUCCEEDED(context_.As(&ctx1))) {
+      DXGI_COLOR_SPACE_TYPE yuv_cs = DXGI_COLOR_SPACE_YCBCR_STUDIO_G22_LEFT_P709;
+      if (hdr_pq) {
+        yuv_cs = DXGI_COLOR_SPACE_YCBCR_STUDIO_G2084_LEFT_P2020;
+      } else if (bt2020) {
+        yuv_cs = full_range ? DXGI_COLOR_SPACE_YCBCR_FULL_G22_LEFT_P2020
+                            : DXGI_COLOR_SPACE_YCBCR_STUDIO_G22_LEFT_P2020;
+      } else if (bt709) {
+        yuv_cs = full_range ? DXGI_COLOR_SPACE_YCBCR_FULL_G22_LEFT_P709
+                            : DXGI_COLOR_SPACE_YCBCR_STUDIO_G22_LEFT_P709;
+      } else {
+        yuv_cs = full_range ? DXGI_COLOR_SPACE_YCBCR_FULL_G22_LEFT_P601
+                            : DXGI_COLOR_SPACE_YCBCR_STUDIO_G22_LEFT_P601;
+      }
+      DXGI_COLOR_SPACE_TYPE rgb_cs = DXGI_COLOR_SPACE_RGB_FULL_G22_NONE_P709;
+      if (dst_fmt == DXGI_FORMAT_R10G10B10A2_UNORM) {
+        rgb_cs = DXGI_COLOR_SPACE_RGB_FULL_G2084_NONE_P2020;
+      } else if (src_fmt == DXGI_FORMAT_R16G16B16A16_FLOAT || dst_fmt == DXGI_FORMAT_R16G16B16A16_FLOAT) {
+        rgb_cs = DXGI_COLOR_SPACE_RGB_FULL_G10_NONE_P709;
+      }
+      ctx1->VideoProcessorSetStreamColorSpace1(vp, 0, encoding ? rgb_cs : yuv_cs);
+      ctx1->VideoProcessorSetOutputColorSpace1(vp, encoding ? yuv_cs : rgb_cs);
+    } else {
+      D3D11_VIDEO_PROCESSOR_COLOR_SPACE rgb {}, yuv {};
+      rgb.YCbCr_Matrix = yuv.YCbCr_Matrix = bt709 ? 1 : 0;
+      rgb.Nominal_Range = D3D11_VIDEO_PROCESSOR_NOMINAL_RANGE_0_255;
+      yuv.Nominal_Range = full_range ? D3D11_VIDEO_PROCESSOR_NOMINAL_RANGE_0_255
+                                     : D3D11_VIDEO_PROCESSOR_NOMINAL_RANGE_16_235;
+      context_->VideoProcessorSetStreamColorSpace(vp, 0, encoding ? &rgb : &yuv);
+      context_->VideoProcessorSetOutputColorSpace(vp, encoding ? &yuv : &rgb);
+    }
     return true;
   }
 

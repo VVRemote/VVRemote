@@ -37,13 +37,15 @@ namespace vibe::host_daemon {
       uint32_t bitrate_kbps,
       bool prefer_hevc = false,
       const CapturedDesktopFrame *source = nullptr,
-      uint32_t negotiated_codec = 0
+      uint32_t negotiated_codec = 0,
+      bool hdr10 = false
     );
 
     // VSP codec ids 1, 2 and 3 map to mask bits 0, 1 and 2 respectively.
     struct HardwareSupport {
       uint32_t codecs = 0;
       uint32_t transforms = 0;
+      uint32_t hdr10_codecs = 0;
     };
     [[nodiscard]] static HardwareSupport probe_support();
     [[nodiscard]] static uint32_t probe_hardware_codecs() { return probe_support().codecs; }

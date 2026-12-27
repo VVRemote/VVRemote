@@ -34,14 +34,19 @@ namespace vibe::stage {
   }
 
   bool StageVideoOutput::open(SDL_Window *window, StageFfmpegVideoDecoder &decoder,
-                              uint32_t video_width, uint32_t video_height) {
+                              uint32_t video_width, uint32_t video_height, bool hdr10) {
     window_ = window;
 #if defined(_WIN32) && defined(VIBE_HAS_FFMPEG)
     SDL_SysWMinfo wm {};
     SDL_VERSION(&wm.version);
     if (SDL_GetWindowWMInfo(window, &wm) && wm.subsystem == SDL_SYSWM_WINDOWS) {
       native_ = std::make_unique<D3D11Presenter>();
-      if (native_->open(wm.info.win.window) && ImGui_ImplSDL2_InitForD3D(window)) {
+      bool opened = native_->open(wm.info.win.window, hdr10);
+      if (!opened && hdr10) {
+        native_ = std::make_unique<D3D11Presenter>();
+        opened = native_->open(wm.info.win.window, false);
+      }
+      if (opened && ImGui_ImplSDL2_InitForD3D(window)) {
         if (ImGui_ImplDX11_Init(native_->device(), native_->context())) {
           (void) native_->prepare_video(video_width, video_height);
           decoder.set_render_device(native_->device());
@@ -53,7 +58,7 @@ namespace vibe::stage {
       native_.reset();
     }
 #elif defined(__APPLE__) && defined(VIBE_HAS_FFMPEG)
-    (void)video_width; (void)video_height;
+    (void)video_width; (void)video_height; (void)hdr10;
     native_ = std::make_unique<MetalPresenter>();
     if (native_->open(window)) {
       decoder.set_metal_output(true);
@@ -66,6 +71,7 @@ namespace vibe::stage {
     (void)decoder;
     (void)video_width;
     (void)video_height;
+    (void)hdr10;
 #endif
     return open_sdl();
   }

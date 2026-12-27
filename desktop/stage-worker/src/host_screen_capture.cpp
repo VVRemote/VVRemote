@@ -362,8 +362,9 @@ namespace vibe::host_daemon {
                  bool masked = false) {
       const bool hdr = desc.Format == DXGI_FORMAT_R16G16B16A16_FLOAT;
       const bool bake = previous.composite_cursor && !from_wgc;
-      const bool keep_fp16 = hdr && !bake && gpu && (previous.experiments & video::experiment::fused_color) &&
-                             !(previous.experiments & video::experiment::fixed_center);
+      const bool hdr10_stream = hdr && gpu && previous.hdr10 && !bake;
+      const bool keep_fp16 = hdr10_stream || (hdr && !bake && gpu && (previous.experiments & video::experiment::fused_color) &&
+                             !(previous.experiments & video::experiment::fixed_center));
       if (hdr && !keep_fp16) {
         texture = sdr.convert(d3d_dev.Get(), d3d_ctx.Get(), texture, color.sdr_white, out_frame.changed_bounds);
         if (!texture) return false;
@@ -371,6 +372,7 @@ namespace vibe::host_daemon {
       }
       if (desc.Format != DXGI_FORMAT_B8G8R8A8_UNORM && !keep_fp16) return false;
       out_frame.sdr_white = keep_fp16 ? color.sdr_white : 1.f;
+      out_frame.hdr10 = hdr10_stream;
       if (bake) {
         // WGC includes its own pointer. DDA supplies a separate pointer plane,
         // including cursor-only updates with LastPresentTime == 0.
@@ -434,6 +436,7 @@ namespace vibe::host_daemon {
             texture = sdr.convert(d3d_dev.Get(), d3d_ctx.Get(), texture, color.sdr_white, {});
             if (!texture) return false;
             out_frame.sdr_white = 1.f;
+            out_frame.hdr10 = false;
           }
           gpu = false;
         }
@@ -485,7 +488,7 @@ namespace vibe::host_daemon {
       out_frame.stride_bytes = dupl_w * 4U;
       out_frame.is_duplicate_idle = false;
       backend_label = from_wgc ? (gpu ? "wgc-d3d11" : "wgc-cpu") : (gpu ? "dxgi-d3d11" : "dxgi-dd");
-      if (hdr) backend_label += "-sdr";
+      if (hdr) backend_label += out_frame.hdr10 ? "-hdr10" : "-sdr";
       out_frame.backend_name = backend_label;
       return true;
     }

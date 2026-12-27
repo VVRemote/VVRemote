@@ -114,6 +114,7 @@ namespace vibe::host_daemon {
                    const std::array<uint8_t, 16> *preferred_guid = nullptr);
     bool keep_alive() noexcept;
     void revalidate_after_resume() noexcept;
+    void set_hdr_policy(bool request_hdr, bool force_sdr) noexcept;
     void release() noexcept;
     const StreamViewport &viewport() const { return area_; }
     const std::wstring &device() const { return device_; }
@@ -130,8 +131,10 @@ namespace vibe::host_daemon {
   private:
     struct Driver;
     struct PhysicalOverride;
+    struct AdvancedColorOverride;
     std::unique_ptr<PhysicalOverride> physical_;
     std::unique_ptr<Driver> driver_;
+    std::unique_ptr<AdvancedColorOverride> hdr_override_;
     StreamViewport area_;
     std::wstring device_;
     uint32_t requested_w_ = 0, requested_h_ = 0, requested_fps_ = 0;

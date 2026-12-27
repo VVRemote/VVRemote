@@ -250,13 +250,102 @@ namespace {
     if (!dec.fallback_to_cpu_surfaces() || dec.consume_latest_surface().y_plane.empty()) return 11;
     return 0;
   }
+  int run_hdr10(HWND hwnd) {
+    using DirectX::PackedVector::XMHALF4;
+    using Result = stage::D3D11Presenter::Result;
+    stage::D3D11Presenter presenter;
+    if (!presenter.open(hwnd, true)) return 77;
+    if (!presenter.hdr10_active() || presenter.swapchain_format() != DXGI_FORMAT_R10G10B10A2_UNORM)
+      return 31;
+    auto *dev = presenter.device();
+    auto *ctx = presenter.context();
+    std::vector<XMHALF4> fp16(64 * 32, XMHALF4(12.5f, 12.5f, 12.5f, 1.f)); // 1000 nits white
+    D3D11_TEXTURE2D_DESC sd {};
+    sd.Width = 64;
+    sd.Height = 32;
+    sd.MipLevels = sd.ArraySize = sd.SampleDesc.Count = 1;
+    sd.Format = DXGI_FORMAT_R16G16B16A16_FLOAT;
+    sd.BindFlags = D3D11_BIND_SHADER_RESOURCE;
+    const D3D11_SUBRESOURCE_DATA init {fp16.data(), 64U * sizeof(XMHALF4), 0};
+    ComPtr<ID3D11Texture2D> src;
+    if (FAILED(dev->CreateTexture2D(&sd, &init, &src))) return 32;
+    host_daemon::FusedColor fused;
+    if (!fused.open(dev, false, true)) return 77;
+    D3D11_TEXTURE2D_DESC pd = sd;
+    pd.Width = pd.Height = 128;
+    pd.Format = DXGI_FORMAT_P010;
+    pd.BindFlags = D3D11_BIND_UNORDERED_ACCESS | D3D11_BIND_RENDER_TARGET;
+    ComPtr<ID3D11Texture2D> p010, staging;
+    if (FAILED(dev->CreateTexture2D(&pd, nullptr, &p010))) return 33;
+    host_daemon::StreamViewport area {0, 0, 64, 32};
+    area.fit(128, 128);
+    if (!fused.convert(src.Get(), p010.Get(), area, 1.f)) return 34;
+    pd.BindFlags = 0;
+    pd.Usage = D3D11_USAGE_STAGING;
+    pd.CPUAccessFlags = D3D11_CPU_ACCESS_READ;
+    if (FAILED(dev->CreateTexture2D(&pd, nullptr, &staging))) return 35;
+    ctx->CopyResource(staging.Get(), p010.Get());
+    D3D11_MAPPED_SUBRESOURCE mapped {};
+    if (FAILED(ctx->Map(staging.Get(), 0, D3D11_MAP_READ, 0, &mapped))) return 36;
+    const auto *bytes = static_cast<const uint8_t *>(mapped.pData);
+    const uint16_t bar_y = *reinterpret_cast<const uint16_t *>(bytes);
+    const auto *bar_uv = reinterpret_cast<const uint16_t *>(bytes + 128 * mapped.RowPitch);
+    const uint16_t mid_y = reinterpret_cast<const uint16_t *>(bytes + 64 * mapped.RowPitch)[64];
+    const auto *mid_uv = reinterpret_cast<const uint16_t *>(bytes + 160 * mapped.RowPitch);
+    ctx->Unmap(staging.Get(), 0);
+    const int y10 = mid_y >> 6, u10 = mid_uv[64] >> 6, v10 = mid_uv[65] >> 6;
+    std::cout << "Fused FP16->P010 PQ 1000nit YUV10 = " << y10 << "," << u10 << "," << v10 << "\n";
+    if (bar_y != (64U << 6) || bar_uv[0] != (512U << 6) || bar_uv[1] != (512U << 6)) return 37;
+    if (std::abs(y10 - 723) > 4 || std::abs(u10 - 512) > 2 || std::abs(v10 - 512) > 2) return 38;
+
+    host_daemon::CapturedDesktopFrame frame {};
+    frame.width = 64;
+    frame.height = 32;
+    frame.hdr10 = true;
+    frame.gpu_bgra = src.Get();
+    host_daemon::HostVideoEncoder enc;
+    uint32_t codec = 0;
+    for (uint32_t c : {2U, 3U}) {
+      if (enc.configure(1280, 720, 60, 12000, false, &frame, c, true) && enc.uses_gpu_input()) {
+        codec = c;
+        break;
+      }
+    }
+    if (!codec) return 77;
+    stage::StageFfmpegVideoDecoder dec;
+    dec.set_render_device(dev);
+    host_daemon::EncodedAccessUnit au;
+    for (unsigned i = 0; i < 8U; ++i) {
+      if (!enc.encode_bgra_frame(frame, au)) continue;
+      auto &buf = au.annex_b_bytes;
+      const auto len = buf.size();
+      buf.resize(len + AV_INPUT_BUFFER_PADDING_SIZE, 0);
+      stage::VibeCSliceView slice {};
+      slice.data = buf.data();
+      slice.len = len;
+      slice.frame_id = i + 1;
+      slice.frame_flags = au.is_keyframe ? VSP_VIDEO_FLAG_KEYFRAME : 0;
+      slice.performance_plan = uint64_t(codec) << 8;
+      if (dec.decode_annex_b_slice(slice) < 0) return 39;
+      if (!dec.has_new_frame()) continue;
+      const auto &s = dec.consume_latest_surface();
+      if (s.format != stage::DecodedSurfaceFormat::D3d11 || !s.texture || !s.hdr_pq || !s.bt2020)
+        return 40;
+      if (presenter.draw(&s) == Result::Failed) return 41;
+      auto at = video::FrameDeadline::Clock::now();
+      if (presenter.present(nullptr, at) == Result::Failed) return 42;
+      return 0;
+    }
+    return 43;
+  }
 }
 
 int main(int argc, char **argv) {
   HWND window = CreateWindowExW(WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE, L"STATIC", L"", WS_POPUP,
     0, 0, 1280, 720, nullptr, nullptr, GetModuleHandleW(nullptr), nullptr);
   if (!window) return 77;
-  const int rc = run(window, argc > 1 && std::string_view(argv[1]) == "--fused");
+  const std::string_view arg = argc > 1 ? std::string_view(argv[1]) : std::string_view {};
+  const int rc = arg == "--hdr10" ? run_hdr10(window) : run(window, arg == "--fused");
   DestroyWindow(window);
   if (rc) std::cerr << "D3D11 media test status " << rc << "\n";
   return rc;

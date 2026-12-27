@@ -17,8 +17,9 @@ namespace vibe::host_daemon {
     D3D11EncoderInput(const D3D11EncoderInput &) = delete;
     D3D11EncoderInput &operator=(const D3D11EncoderInput &) = delete;
 
-    bool open(AVCodecContext &ctx, ID3D11Texture2D *src, bool fuse = false, bool spatial=false);
-    bool matches(ID3D11Texture2D *src) const noexcept;
+    bool open(AVCodecContext &ctx, ID3D11Texture2D *src, bool fuse = false, bool spatial = false,
+              bool hdr10 = false);
+    bool matches(ID3D11Texture2D *src, bool hdr10 = false) const noexcept;
     AVFrame *convert(AVCodecContext &ctx, ID3D11Texture2D *src, bool stretch, float white,
                      uint32_t logical_width,uint32_t logical_height);
     [[nodiscard]] bool used_fusion() const noexcept { return used_fusion_; }
@@ -30,6 +31,7 @@ namespace vibe::host_daemon {
     DXGI_FORMAT format_ = DXGI_FORMAT_UNKNOWN;
     bool used_fusion_ = false;
     bool spatial_ = false;
+    bool hdr10_ = false;
     video::SpatialTexture intermediate_;
     video::SpatialFilter spatial_mapper_;
     ScRgbToSdr fallback_sdr_;

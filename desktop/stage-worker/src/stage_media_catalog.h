@@ -10,6 +10,8 @@
 
 #if defined(_WIN32) && defined(VIBE_HAS_FFMPEG)
 #include <d3d11.h>
+#include <dxgi1_6.h>
+#include <string_view>
 #include <wrl/client.h>
 extern "C" {
 #include <libavcodec/avcodec.h>
@@ -24,6 +26,50 @@ namespace vibe::stage {
         videotoolbox_supported(avcodec_find_decoder(AV_CODEC_ID_HEVC))) return true;
     return (codec == "auto" || codec == "av1") &&
            videotoolbox_supported(avcodec_find_decoder_by_name("av1"));
+  }
+#elif defined(_WIN32) && defined(VIBE_HAS_FFMPEG)
+  inline bool win_hdr10_supported(uint32_t display_index, std::string_view codec) {
+    if (codec == "h264") return false;
+    Microsoft::WRL::ComPtr<IDXGIFactory1> factory;
+    if (FAILED(CreateDXGIFactory1(IID_PPV_ARGS(&factory)))) return false;
+    bool hdr_display = false;
+    uint32_t idx = 0;
+    for (UINT a = 0; !hdr_display; ++a) {
+      Microsoft::WRL::ComPtr<IDXGIAdapter1> adapter;
+      if (FAILED(factory->EnumAdapters1(a, &adapter))) break;
+      for (UINT o = 0;; ++o) {
+        Microsoft::WRL::ComPtr<IDXGIOutput> output;
+        if (FAILED(adapter->EnumOutputs(o, &output))) break;
+        if (idx++ == display_index) {
+          Microsoft::WRL::ComPtr<IDXGIOutput6> out6;
+          DXGI_OUTPUT_DESC1 desc {};
+          if (SUCCEEDED(output.As(&out6)) && SUCCEEDED(out6->GetDesc1(&desc))) {
+            hdr_display = desc.ColorSpace == DXGI_COLOR_SPACE_RGB_FULL_G2084_NONE_P2020;
+          }
+          break;
+        }
+      }
+      if (idx > display_index) break;
+    }
+    if (!hdr_display) return false;
+    Microsoft::WRL::ComPtr<ID3D11Device> device;
+    Microsoft::WRL::ComPtr<ID3D11VideoDevice> video_device;
+    if (FAILED(D3D11CreateDevice(nullptr, D3D_DRIVER_TYPE_HARDWARE, nullptr,
+                                 D3D11_CREATE_DEVICE_VIDEO_SUPPORT | D3D11_CREATE_DEVICE_BGRA_SUPPORT,
+                                 nullptr, 0, D3D11_SDK_VERSION, &device, nullptr, nullptr)) ||
+        FAILED(device.As(&video_device))) {
+      return false;
+    }
+    const auto supports_p010 = [&](const GUID &profile, const char *name) {
+      if (!avcodec_find_decoder_by_name(name)) return false;
+      D3D11_VIDEO_DECODER_DESC desc {profile, 1920, 1080, DXGI_FORMAT_P010};
+      UINT count = 0;
+      return SUCCEEDED(video_device->GetVideoDecoderConfigCount(&desc, &count)) && count > 0;
+    };
+    if ((codec == "auto" || codec == "hevc") &&
+        supports_p010(D3D11_DECODER_PROFILE_HEVC_VLD_MAIN10, "hevc")) return true;
+    return (codec == "auto" || codec == "av1") &&
+           supports_p010(D3D11_DECODER_PROFILE_AV1_VLD_PROFILE0, "av1");
   }
 #endif
   // Session setup only. Codec profiles must be available on the same

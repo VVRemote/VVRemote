@@ -8,7 +8,10 @@ use quinn::Connection;
 use crate::crypto_pair::DeviceGrant;
 use crate::ffi_types::VibeCReconfigureEvent;
 use crate::gcc::{LossRecoveryAction, VibeGccController};
-use crate::media_caps::{CHROMA_420, CODEC_H264, MediaCapabilityCatalog, negotiate_media_capabilities};
+use crate::media_caps::{
+    CHROMA_420, CODEC_H264, MediaCapabilityCatalog, TRANSFER_ST2084_PQ,
+    negotiate_media_capabilities,
+};
 use crate::net_policy::VspMtuPolicy;
 use crate::protocol::{
     HostPresencePushEvent, PERM_MIC_UPLINK, RECONFIG_TIER_ADAPTIVE_CSD_IDR,
@@ -34,7 +37,11 @@ impl VibeQuicServer {
         let mut host_cat = {
             let bootstrap = state.bootstrap.read().unwrap();
             let caps = &bootstrap.capabilities;
-            if chosen.is_none() && (caps.video_codecs_mask == 1 << (CODEC_H264 - 1) || policy >> 16 != 0) {
+            req.enable_hdr10 &= caps.hdr10_capable;
+            if !req.enable_hdr10
+                && chosen.is_none()
+                && (caps.video_codecs_mask == 1 << (CODEC_H264 - 1) || policy >> 16 != 0)
+            {
                 if req.client_media_catalog.as_ref().is_some_and(|cat| {
                     !cat.video_profiles.is_empty() && !cat.video_profiles.iter().any(|p| {
                         p.codec == CODEC_H264 && p.bit_depth == 8 && p.chroma_subsampling == CHROMA_420
@@ -47,14 +54,15 @@ impl VibeQuicServer {
                 }
                 req.codec = CODEC_H264;
             }
-            req.enable_hdr10 &= caps.hdr10_capable;
             caps.media_catalog.clone()
                 .unwrap_or_else(MediaCapabilityCatalog::default_desktop_host_catalog)
         };
-        if let Some(codec)=chosen.or_else(|| (policy >> 16 != 0).then_some(CODEC_H264)) {
-            req.codec=codec;
-            req.enable_hdr10=false;
-            host_cat.video_profiles=vec![crate::performance_options::profile(codec)];
+        if !req.enable_hdr10 {
+            if let Some(codec)=chosen.or_else(|| (policy >> 16 != 0).then_some(CODEC_H264)) {
+                req.codec=codec;
+                req.enable_hdr10=false;
+                host_cat.video_profiles=vec![crate::performance_options::profile(codec)];
+            }
         }
         let max_dgram = conn
             .max_datagram_size()
@@ -87,6 +95,8 @@ impl VibeQuicServer {
             req.enable_hdr10,
             mic_allowed,
         );
+        req.enable_hdr10 =
+            req.enable_hdr10 && neg_video.bit_depth >= 10 && neg_video.color_transfer == TRANSFER_ST2084_PQ;
 
         state.active_codec.store(neg_video.codec, Ordering::Release);
         state
@@ -208,8 +218,10 @@ impl VibeQuicServer {
              (req.width | req.height) & 1 != 0) {
             return ReconfigureSessionResponse { applied: false, ..Default::default() };
         }
+        let hdr10_capable = state.bootstrap.read().unwrap().capabilities.hdr10_capable;
         if plan & u64::from(crate::performance_options::CODEC) != 0 ||
-            (plan != 0 && state.performance_options.load(Ordering::Acquire) >> 16 != 0) {
+            (plan != 0 && state.performance_options.load(Ordering::Acquire) >> 16 != 0 &&
+             (!hdr10_capable || !req.enable_hdr10)) {
             req.codec = ((plan>>8)&255) as u32;
             req.enable_hdr10 = false;
             req.bit_depth = 8;
@@ -219,6 +231,8 @@ impl VibeQuicServer {
             req.enable_hdr10 = false;
             req.bit_depth = 8;
             req.chroma_subsampling = CHROMA_420;
+        } else {
+            req.enable_hdr10 &= hdr10_capable;
         }
         let prev_codec = state.active_codec.load(Ordering::Acquire);
         let prev_depth = state.active_bit_depth.load(Ordering::Acquire);

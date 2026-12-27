@@ -174,7 +174,7 @@ namespace vibe::stage {
 #endif
 
     if (!output.open(window, video_decoder, launch_cfg.enable_hdr10 ? 0U : launch_cfg.width,
-                     launch_cfg.height)) {
+                     launch_cfg.height, launch_cfg.enable_hdr10)) {
       output.close();
       ImGui::DestroyContext();
       SDL_DestroyWindow(window);

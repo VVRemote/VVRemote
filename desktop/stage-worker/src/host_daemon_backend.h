@@ -29,6 +29,7 @@
 #include "host_screen_capture.h"
 #include "host_video_encoder.h"
 #include "host_experiments.h"
+#include "host_hdr_policy.h"
 #include "host_easytier_rpc.h"
 #include "host_mesh_settings.h"
 #include "host_network_debug.h"
@@ -182,6 +183,13 @@ namespace vibe::host_daemon {
       if (ev.target_max_bitrate_kbps >= 1500U) {
         stream_bitrate_kbps_.store(std::min(ev.target_max_bitrate_kbps, 250000U), std::memory_order_release);
       }
+      stream_hdr10_.store(ev.enable_hdr10 != 0U, std::memory_order_release);
+    }
+    void clear_stream_hdr10() noexcept { stream_hdr10_.store(false, std::memory_order_release); }
+    [[nodiscard]] HostHdrDecision hdr_policy(uint32_t codec) const noexcept {
+      return resolve_host_hdr_policy(stream_hdr10_.load(std::memory_order_acquire),
+        hdr10_capable_.load(std::memory_order_acquire), codec,
+        dd_hdr_option_.load(std::memory_order_acquire), false);
     }
 
     void sync_authorized_clients_periodic() {
@@ -917,6 +925,8 @@ namespace vibe::host_daemon {
           }
         }
       }
+      dd_hdr_option_.store(parse_dd_hdr_option(config_store_.value("dd_hdr_option", std::string("auto"))),
+                           std::memory_order_release);
       if (auto rt = coord.current_runtime()) {
         const bool automatic = config_store_.value("encoder", std::string("auto")) == "auto";
         (void) vibe_server_enable_desktop_patches(rt->raw_server_handle(), automatic ? 1U : 0U);
@@ -924,22 +934,20 @@ namespace vibe::host_daemon {
                                                 HostVideoEncoder::probe_support);
         (void) vibe_server_set_performance_options(rt->raw_server_handle(),options);
       }
+      hdr10_capable_.store(experiments_.hdr10_capable(), std::memory_order_release);
       sync_bootstrap_apps_locked();
 
       const bool discovery_on = config_store_.value("enable_discovery", true);
       const uint16_t actual_port = coord.bound_port() != 0 ? coord.bound_port() : quic_port;
       const std::string fp = coord.host_ed25519_pubkey_hex();
+      const uint8_t hdr_flag = experiments_.hdr10_capable() ? 1U : 0U;
       if (discovery_on && is_hex64(fp)) {
         if (lan_beacon_handle_ == 0U) {
-          lan_beacon_handle_ = vibe_lan_beacon_start(
-            host_name.c_str(), fp.c_str(), actual_port, host_platform,
-            probed_encoder_.c_str(), native_res_label_.c_str(), target_fps, 0U
-          );
+          lan_beacon_handle_ = vibe_lan_beacon_start(host_name.c_str(), fp.c_str(), actual_port,
+            host_platform, probed_encoder_.c_str(), native_res_label_.c_str(), target_fps, hdr_flag);
         } else {
-          (void) vibe_lan_beacon_update(
-            lan_beacon_handle_, host_name.c_str(), actual_port,
-            probed_encoder_.c_str(), native_res_label_.c_str(), target_fps, 0U
-          );
+          (void) vibe_lan_beacon_update(lan_beacon_handle_, host_name.c_str(), actual_port,
+            probed_encoder_.c_str(), native_res_label_.c_str(), target_fps, hdr_flag);
         }
       } else if (lan_beacon_handle_ != 0U) {
         vibe_lan_beacon_stop(lan_beacon_handle_);
@@ -973,10 +981,10 @@ namespace vibe::host_daemon {
     std::atomic<uint32_t> stream_fps_ {60U};
     std::atomic<uint32_t> stream_bitrate_kbps_ {40000U};
     HostExperiments experiments_;
-    std::atomic<bool> prefer_hevc_ {false};
-    std::atomic<bool> stream_audio_ {true};
+    std::atomic<bool> prefer_hevc_ {false}, stream_audio_ {true}, direct_input_ {true};
+    std::atomic<bool> stream_hdr10_ {false}, hdr10_capable_ {false};
+    std::atomic<DdHdrOption> dd_hdr_option_ {DdHdrOption::Auto};
     std::atomic<CapturePreference> capture_ {CapturePreference::Auto};
-    std::atomic<bool> direct_input_ {true};
 
     std::atomic<uint32_t> last_capture_us_ {0U};
     std::atomic<uint32_t> last_encode_us_ {0U};

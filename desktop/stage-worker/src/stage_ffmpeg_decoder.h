@@ -33,6 +33,8 @@ namespace vibe::stage {
     // Retained by the decoder until the next decoded frame. Never CPU-map it.
     ID3D11Texture2D *texture = nullptr;
     uint32_t slice_index = 0;
+    bool bt2020 = false;
+    bool hdr_pq = false;
 #elif defined(__APPLE__)
     // Borrowed CVPixelBufferRef, backed by a retained AVFrame. The Metal
     // presenter takes a separate reference for each submitted GPU command.
