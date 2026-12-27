@@ -1,10 +1,11 @@
 <script setup lang="ts">
-import { computed, nextTick, onBeforeUnmount, ref, watch } from 'vue';
+import { computed, onBeforeUnmount, ref, useId, watch } from 'vue';
 import { useI18n } from 'vue-i18n';
 
 import { apiDelete, apiGet } from '@/api/client';
 import {
   AppButton,
+  BaseDialog,
   ConfirmDialog,
   InlineAlert,
   LoadingSkeleton,
@@ -29,8 +30,7 @@ const emit = defineEmits<{
 }>();
 
 const { locale, t } = useI18n();
-const dialog = ref<HTMLDialogElement | null>(null);
-const panel = ref<HTMLElement | null>(null);
+const titleId = `stats-detail-title-${useId()}`;
 const detail = ref<SessionDetail | null>(null);
 const loading = ref(false);
 const error = ref('');
@@ -38,7 +38,6 @@ const exportBusy = ref(false);
 const deleteBusy = ref(false);
 const deleteConfirmOpen = ref(false);
 let requestGeneration = 0;
-let restoreFocusTo: HTMLElement | null = null;
 
 const selectedMembers = computed(() =>
   (props.members?.length ?? 0) > 1 ? (props.members ?? []) : props.summary ? [props.summary] : [],
@@ -53,15 +52,6 @@ const performancePoints = computed<PerformancePoint[]>(() => {
 
 function close(): void {
   emit('update:open', false);
-}
-
-function onCancel(event: Event): void {
-  event.preventDefault();
-  close();
-}
-
-function onBackdrop(event: MouseEvent): void {
-  if (event.target === dialog.value) close();
 }
 
 async function fetchDetails(uuids: string[]): Promise<SessionDetail[]> {
@@ -171,21 +161,8 @@ async function confirmDelete(): Promise<void> {
 
 watch(
   () => props.open,
-  async (open) => {
-    const element = dialog.value;
-    if (open && element) {
-      restoreFocusTo =
-        document.activeElement instanceof HTMLElement ? document.activeElement : null;
-      if (!element.open) element.showModal();
-      await nextTick();
-      panel.value?.focus();
-      if (props.summary?.uuid) void load(props.summary.uuid);
-    } else if (!open && element?.open) {
-      element.close();
-      const focusTarget = restoreFocusTo;
-      restoreFocusTo = null;
-      if (focusTarget?.isConnected) nextTick(() => focusTarget.focus());
-    }
+  (open) => {
+    if (open && props.summary?.uuid) void load(props.summary.uuid);
   },
   { flush: 'post' },
 );
@@ -199,188 +176,189 @@ watch(
 
 onBeforeUnmount(() => {
   requestGeneration += 1;
-  if (dialog.value?.open) dialog.value.close();
 });
 </script>
 
 <template>
-  <Teleport to="body">
-    <dialog ref="dialog" class="stats-detail-dialog" @cancel="onCancel" @click="onBackdrop">
-      <section ref="panel" class="stats-detail-dialog__panel" tabindex="-1">
-        <header class="stats-detail-dialog__header">
-          <div>
-            <div class="stats-detail-dialog__eyebrow">
-              <StatusBadge
-                v-if="summary"
-                :label="
-                  isGroup
-                    ? t('sessions.history_group_title', { count: selectedMembers.length })
-                    : (summary.protocol || t('_common.unknown')).toUpperCase()
-                "
-                tone="info"
-                compact
-              />
-              <StatusBadge
-                v-if="summary?.verdict"
-                :label="t(`sessions.history_verdict_${summary.verdict}`)"
-                :tone="
-                  summary.verdict === 'healthy'
-                    ? 'success'
-                    : summary.verdict === 'failed'
-                      ? 'danger'
-                      : 'warning'
-                "
-                compact
-              />
-            </div>
-            <h2>{{ summary?.app_name || t('sessions.history_detail_title') }}</h2>
-            <p>
-              {{
-                summary?.client_name ||
-                summary?.device_name ||
-                t('ui.sessions.value.unknown_client')
-              }}
-            </p>
-          </div>
-          <div class="stats-detail-dialog__actions">
-            <template v-if="detail">
-              <AppButton
-                :label="t('sessions.history_export_json')"
-                icon="download"
-                variant="secondary"
-                :busy="exportBusy"
-                :busy-label="t('_common.loading')"
-                @click="exportJson"
-              />
-              <AppButton
-                v-if="!isGroup"
-                :label="t('sessions.history_delete')"
-                icon="trash"
-                variant="danger"
-                :disabled="deleteBusy"
-                @click="deleteConfirmOpen = true"
-              />
-            </template>
-            <AppButton
-              :label="t('_common.close')"
-              :aria-label="t('ui.stats.close_detail')"
-              icon="x"
-              icon-only
-              variant="tertiary"
-              @click="close"
-            />
-          </div>
-        </header>
-
-        <div class="stats-detail-dialog__body">
-          <InlineAlert
-            v-if="error"
-            tone="danger"
-            :title="t('ui.sessions.alert.partial_failure_title')"
-          >
-            {{ error }}
-          </InlineAlert>
-
-          <div v-if="loading" class="stats-detail-dialog__loading">
-            <LoadingSkeleton variant="block" height="8rem" />
-            <LoadingSkeleton variant="block" height="18rem" />
-          </div>
-
-          <template v-else-if="detail">
-            <dl class="detail-summary">
-              <div>
-                <dt>{{ t('sessions.history_resolution') }}</dt>
-                <dd>{{ detail.width }} × {{ detail.height }} @ {{ detail.target_fps }}</dd>
-              </div>
-              <div>
-                <dt>{{ t('sessions.codec') }}</dt>
-                <dd>{{ detail.codec || t('_common.unknown') }}</dd>
-              </div>
-              <div>
-                <dt>{{ t('sessions.bitrate') }}</dt>
-                <dd>{{ formatBitrate(detail.encoder_bitrate_kbps, locale) }}</dd>
-              </div>
-              <div>
-                <dt>{{ t('sessions.history_duration') }}</dt>
-                <dd>{{ formatDuration(detail.duration_seconds, locale) }}</dd>
-              </div>
-            </dl>
-
-            <InlineAlert
-              v-if="detail.samples_truncated || detail.events_truncated"
-              tone="warning"
-              :title="t('sessions.history_detail_title')"
-            >
-              <span v-if="detail.samples_truncated">
-                {{
-                  t('sessions.history_samples_truncated', {
-                    shown: detail.samples.length,
-                    total: detail.total_samples ?? detail.samples.length,
-                  })
-                }}
-              </span>
-              <span v-if="detail.events_truncated">
-                {{
-                  t('sessions.history_events_truncated', {
-                    shown: detail.events.length,
-                    total: detail.total_events ?? detail.events.length,
-                  })
-                }}
-              </span>
-            </InlineAlert>
-
-            <section class="detail-section">
-              <div class="detail-section__heading">
-                <div>
-                  <h3>{{ t('sessions.history_performance_title', 'Session performance') }}</h3>
-                  <p>{{ t('stats.subtitle') }}</p>
-                </div>
-                <span>{{
-                  t(
-                    'ui.stats.sample_count',
-                    { count: detail.samples.length },
-                    detail.samples.length,
-                  )
-                }}</span>
-              </div>
-              <SessionPerformanceCharts
-                v-if="performancePoints.length"
-                :points="performancePoints"
-                :protocol="detail.protocol"
-                :target-fps="detail.target_fps"
-                :host-samples="detail.samples"
-                :events="detail.events"
-                mode="history"
-              />
-              <p v-else class="detail-empty">{{ t('sessions.history_no_samples') }}</p>
-            </section>
-
-            <section class="detail-section">
-              <div class="detail-section__heading">
-                <div>
-                  <h3>{{ t('sessions.history_events') }}</h3>
-                </div>
-              </div>
-              <ol v-if="detail.events.length" class="event-list">
-                <li
-                  v-for="event in detail.events"
-                  :key="`${event.timestamp_unix}:${event.event_type}`"
-                >
-                  <span class="event-list__marker" />
-                  <div>
-                    <strong>{{ event.event_type.replaceAll('_', ' ') }}</strong>
-                    <time>{{ new Date(event.timestamp_unix * 1000).toLocaleString(locale) }}</time>
-                    <p v-if="event.payload">{{ event.payload }}</p>
-                  </div>
-                </li>
-              </ol>
-              <p v-else class="detail-empty">{{ t('sessions.history_no_events') }}</p>
-            </section>
-          </template>
+  <BaseDialog
+    :open="open"
+    :ariaLabelledby="titleId"
+    dialog-class="stats-detail-dialog"
+    panel-class="stats-detail-dialog__panel"
+    @update:open="emit('update:open', $event)"
+  >
+    <header class="stats-detail-dialog__header">
+      <div>
+        <div class="stats-detail-dialog__eyebrow">
+          <StatusBadge
+            v-if="summary"
+            :label="
+              isGroup
+                ? t('sessions.history_group_title', { count: selectedMembers.length })
+                : (summary.protocol || t('_common.unknown')).toUpperCase()
+            "
+            tone="info"
+            compact
+          />
+          <StatusBadge
+            v-if="summary?.verdict"
+            :label="t(`sessions.history_verdict_${summary.verdict}`)"
+            :tone="
+              summary.verdict === 'healthy'
+                ? 'success'
+                : summary.verdict === 'failed'
+                  ? 'danger'
+                  : 'warning'
+            "
+            compact
+          />
         </div>
-      </section>
-    </dialog>
-  </Teleport>
+        <h2 :id="titleId">{{ summary?.app_name || t('sessions.history_detail_title') }}</h2>
+        <p>
+          {{
+            summary?.client_name ||
+            summary?.device_name ||
+            t('ui.sessions.value.unknown_client')
+          }}
+        </p>
+      </div>
+      <div class="stats-detail-dialog__actions">
+        <template v-if="detail">
+          <AppButton
+            :label="t('sessions.history_export_json')"
+            icon="download"
+            variant="secondary"
+            :busy="exportBusy"
+            :busy-label="t('_common.loading')"
+            @click="exportJson"
+          />
+          <AppButton
+            v-if="!isGroup"
+            :label="t('sessions.history_delete')"
+            icon="trash"
+            variant="danger"
+            :disabled="deleteBusy"
+            @click="deleteConfirmOpen = true"
+          />
+        </template>
+        <AppButton
+          :label="t('_common.close')"
+          :aria-label="t('ui.stats.close_detail')"
+          icon="x"
+          icon-only
+          variant="tertiary"
+          @click="close"
+        />
+      </div>
+    </header>
+
+    <div class="stats-detail-dialog__body">
+      <InlineAlert
+        v-if="error"
+        tone="danger"
+        :title="t('ui.sessions.alert.partial_failure_title')"
+      >
+        {{ error }}
+      </InlineAlert>
+
+      <div v-if="loading" class="stats-detail-dialog__loading">
+        <LoadingSkeleton variant="block" height="8rem" />
+        <LoadingSkeleton variant="block" height="18rem" />
+      </div>
+
+      <template v-else-if="detail">
+        <dl class="detail-summary">
+          <div>
+            <dt>{{ t('sessions.history_resolution') }}</dt>
+            <dd>{{ detail.width }} × {{ detail.height }} @ {{ detail.target_fps }}</dd>
+          </div>
+          <div>
+            <dt>{{ t('sessions.codec') }}</dt>
+            <dd>{{ detail.codec || t('_common.unknown') }}</dd>
+          </div>
+          <div>
+            <dt>{{ t('sessions.bitrate') }}</dt>
+            <dd>{{ formatBitrate(detail.encoder_bitrate_kbps, locale) }}</dd>
+          </div>
+          <div>
+            <dt>{{ t('sessions.history_duration') }}</dt>
+            <dd>{{ formatDuration(detail.duration_seconds, locale) }}</dd>
+          </div>
+        </dl>
+
+        <InlineAlert
+          v-if="detail.samples_truncated || detail.events_truncated"
+          tone="warning"
+          :title="t('sessions.history_detail_title')"
+        >
+          <span v-if="detail.samples_truncated">
+            {{
+              t('sessions.history_samples_truncated', {
+                shown: detail.samples.length,
+                total: detail.total_samples ?? detail.samples.length,
+              })
+            }}
+          </span>
+          <span v-if="detail.events_truncated">
+            {{
+              t('sessions.history_events_truncated', {
+                shown: detail.events.length,
+                total: detail.total_events ?? detail.events.length,
+              })
+            }}
+          </span>
+        </InlineAlert>
+
+        <section class="detail-section">
+          <div class="detail-section__heading">
+            <div>
+              <h3>{{ t('sessions.history_performance_title', 'Session performance') }}</h3>
+              <p>{{ t('stats.subtitle') }}</p>
+            </div>
+            <span>{{
+              t(
+                'ui.stats.sample_count',
+                { count: detail.samples.length },
+                detail.samples.length,
+              )
+            }}</span>
+          </div>
+          <SessionPerformanceCharts
+            v-if="performancePoints.length"
+            :points="performancePoints"
+            :protocol="detail.protocol"
+            :target-fps="detail.target_fps"
+            :host-samples="detail.samples"
+            :events="detail.events"
+            mode="history"
+          />
+          <p v-else class="detail-empty">{{ t('sessions.history_no_samples') }}</p>
+        </section>
+
+        <section class="detail-section">
+          <div class="detail-section__heading">
+            <div>
+              <h3>{{ t('sessions.history_events') }}</h3>
+            </div>
+          </div>
+          <ol v-if="detail.events.length" class="event-list">
+            <li
+              v-for="event in detail.events"
+              :key="`${event.timestamp_unix}:${event.event_type}`"
+            >
+              <span class="event-list__marker" />
+              <div>
+                <strong>{{ event.event_type.replaceAll('_', ' ') }}</strong>
+                <time>{{ new Date(event.timestamp_unix * 1000).toLocaleString(locale) }}</time>
+                <p v-if="event.payload">{{ event.payload }}</p>
+              </div>
+            </li>
+          </ol>
+          <p v-else class="detail-empty">{{ t('sessions.history_no_events') }}</p>
+        </section>
+      </template>
+    </div>
+  </BaseDialog>
   <ConfirmDialog
     v-model:open="deleteConfirmOpen"
     :title="t('sessions.history_delete')"
@@ -395,7 +373,7 @@ onBeforeUnmount(() => {
 </template>
 
 <style scoped>
-.stats-detail-dialog {
+:global(.stats-detail-dialog) {
   width: min(94vw, 86rem);
   max-width: none;
   height: min(92vh, 68rem);
@@ -409,16 +387,24 @@ onBeforeUnmount(() => {
   box-shadow: var(--vs-shadow-overlay);
 }
 
-.stats-detail-dialog::backdrop {
+:global(.stats-detail-dialog::backdrop) {
   background: rgb(0 0 0 / 0.68);
   backdrop-filter: blur(3px);
 }
 
-.stats-detail-dialog__panel {
+:global(.stats-detail-dialog__panel) {
   display: grid;
   height: 100%;
   grid-template-rows: auto minmax(0, 1fr);
+}
+
+:global(.stats-detail-dialog__panel:focus:not(:focus-visible)) {
   outline: none;
+}
+
+:global(.stats-detail-dialog__panel:focus-visible) {
+  outline: var(--vs-focus-width, 2px) solid var(--vs-color-focus);
+  outline-offset: calc(var(--vs-focus-width, 2px) * -1);
 }
 
 .stats-detail-dialog__header {
@@ -589,7 +575,7 @@ onBeforeUnmount(() => {
 }
 
 @media (max-width: 639px) {
-  .stats-detail-dialog {
+  :global(.stats-detail-dialog) {
     width: 100vw;
     height: 100dvh;
     border: 0;

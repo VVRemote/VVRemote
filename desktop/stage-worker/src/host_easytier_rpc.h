@@ -16,7 +16,7 @@
 
 #include <nlohmann/json.hpp>
 
-#include "qt_free_compat.h"
+#include "secure_memory.h"
 #include "src/easytier/easytier_runtime.h"
 #include "src/vibe_quic/vibe_quic_ffi.h"
 

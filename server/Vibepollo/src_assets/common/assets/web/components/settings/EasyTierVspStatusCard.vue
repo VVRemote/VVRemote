@@ -306,14 +306,14 @@ onMounted(() => {
 
 .et-vsp-card__header h3 {
   margin: 0;
-  font-size: 16px;
-  line-height: 24px;
+  font-size: 1rem;
+  line-height: 1.5;
 }
 
 .et-vsp-card__header p {
   margin: var(--vs-space-4) 0 0;
   color: var(--vs-color-text-secondary);
-  font-size: 13px;
+  font-size: var(--vs-type-size-metadata);
 }
 
 .et-vsp-card__badges {
@@ -326,6 +326,6 @@ onMounted(() => {
 .et-vsp-card__error {
   margin: var(--vs-space-12) 0 0;
   color: var(--vs-color-status-warning);
-  font-size: 13px;
+  font-size: var(--vs-type-size-metadata);
 }
 </style>

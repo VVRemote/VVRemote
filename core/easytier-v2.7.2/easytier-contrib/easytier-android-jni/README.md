@@ -61,6 +61,8 @@
    ./build.sh
    ```
 
+   此脚本为独立 Kotlin SDK 启用 `kotlin-vpn`。手动构建该 SDK 时也需传入 `--features kotlin-vpn`，以提供 `parseConfig`、`runNetworkInstance` 和 `setTunFd`。VVRemote 使用默认构建，通过 Peer Pipe 组网。
+
 3. **构建完成后，库文件将生成在 `target/android/` 目录下**
    ```
    target/android/

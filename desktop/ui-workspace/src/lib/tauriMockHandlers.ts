@@ -19,8 +19,8 @@ import { defaultNetworkPreferences, type NetworkPreferences, type NetworkSnapsho
 let previewNetwork: NetworkSnapshot = {
   preferences: defaultNetworkPreferences,
   adapters: [
-    { name: 'Wi-Fi', index: 1, virtual_adapter: false },
-    { name: 'EasyTier', index: 2, virtual_adapter: true },
+    { name: 'Wi-Fi', index: 1, virtual_adapter: false, overlay_adapter: false },
+    { name: 'EasyTier', index: 2, virtual_adapter: true, overlay_adapter: false }, { name: 'Tailscale', index: 3, virtual_adapter: true, overlay_adapter: true },
   ],
   can_disable_web_proxy: true,
   web_restart: false,
@@ -67,16 +67,19 @@ export function invokeMockDesktopCommand<T>(
     case 'ensure_local_host_daemon':
       mockMemory.host_status.ipc_connected = true;
       return { online: true, host_status: structuredClone(mockMemory.host_status) } as T;
-    case 'save_controller_settings':
+    case 'save_controller_settings': {
+      const dir = (args.settings as Record<string, unknown> | undefined)?.downloadDir;
+      if (typeof dir === 'string') mockMemory.default_download_dir = dir.trim();
       return undefined as T;
+    }
     case 'get_workbench_bootstrap':
       return structuredClone(mockMemory) as T;
     case 'register_remote_host': {
       const ep = String(args.endpoint ?? '').trim();
-      const fp = String(args.ed25519PubkeyHex ?? args.ed25519_pubkey_hex ?? '')
+      const fp = String(args.ed25519PubkeyHex ?? '')
         .trim()
         .toLowerCase();
-      const rawName = String(args.displayName ?? args.display_name ?? '').trim();
+      const rawName = String(args.displayName ?? '').trim();
       if (!ep) throw new Error(tr('errors.address'));
       const hasPin = /^[0-9a-f]{64}$/.test(fp);
       if (fp && !hasPin) {
@@ -115,18 +118,18 @@ export function invokeMockDesktopCommand<T>(
       return structuredClone(card) as T;
     }
     case 'remove_remote_host': {
-      const id = String(args.deviceId ?? args.device_id ?? '');
+      const id = String(args.deviceId ?? '');
       mockMemory.fleet = mockMemory.fleet.filter((c) => c.device_id !== id);
       return { removed: true } as T;
     }
     case 'save_device_wol_mac': {
-      const id = String(args.deviceId ?? args.device_id ?? '');
-      const mac = String(args.macAddress ?? args.mac_address ?? '').trim();
+      const id = String(args.deviceId ?? '');
+      const mac = String(args.macAddress ?? '').trim();
       mockMemory.wol_macs = { ...(mockMemory.wol_macs ?? {}), [id]: mac };
       return { ok: true, device_id: id, mac_address: mac } as T;
     }
     case 'send_wake_on_lan': {
-      const raw = String(args.macAddress ?? args.mac_address ?? '').trim();
+      const raw = String(args.macAddress ?? '').trim();
       const ok = /^([0-9A-Fa-f]{2}[:-]){5}[0-9A-Fa-f]{2}$/.test(raw);
       const norm = ok ? raw.replace(/-/g, ':').toUpperCase() : '';
       return {
@@ -188,14 +191,14 @@ export function invokeMockDesktopCommand<T>(
       return { ok: true } as T;
     }
     case 'host_update_client_permissions': {
-      const fp = String(args.ed25519PubkeyHex ?? args.ed25519_pubkey_hex ?? '');
-      const mask = Number(args.permissionsMask ?? args.permissions_mask ?? VSP_PERM_ALL_DEFAULT) & VSP_PERM_ALL_DEFAULT;
+      const fp = String(args.ed25519PubkeyHex ?? '');
+      const mask = Number(args.permissionsMask ?? VSP_PERM_ALL_DEFAULT) & VSP_PERM_ALL_DEFAULT;
       const target = mockMemory.paired_clients.find((c) => c.ed25519_pubkey_hex === fp);
       if (target) target.permissions_mask = mask;
       return { updated: true, permissions_mask: mask } as T;
     }
     case 'host_revoke_client': {
-      const fp = String(args.ed25519PubkeyHex ?? args.ed25519_pubkey_hex ?? '');
+      const fp = String(args.ed25519PubkeyHex ?? '');
       mockMemory.paired_clients = mockMemory.paired_clients.filter(
         (c) => c.ed25519_pubkey_hex !== fp,
       );
@@ -210,10 +213,11 @@ export function invokeMockDesktopCommand<T>(
       return { paused: mockMemory.host_status.input_paused } as T;
     case 'host_set_privacy_curtain':
       mockMemory.host_status.privacy_curtain_active = Boolean(args.enabled);
+      mockMemory.host_status.privacy_curtain_configured = Boolean(args.enabled);
       mockMemory.host_config.vsp_privacy_curtain_enabled = Boolean(args.enabled);
       return { enabled: mockMemory.host_status.privacy_curtain_active } as T;
     case 'host_save_app': {
-      const entry = (args.appEntry ?? args.app_entry) as HostAppEntry;
+      const entry = args.appEntry as HostAppEntry;
       const idx = mockMemory.host_apps.findIndex((a) => a.id === entry.id);
       if (idx >= 0) mockMemory.host_apps[idx] = entry;
       else mockMemory.host_apps.push({ ...entry, id: entry.id || `app-${Date.now()}` });
@@ -223,16 +227,18 @@ export function invokeMockDesktopCommand<T>(
       mockMemory.host_apps = mockMemory.host_apps.filter((a) => a.id !== String(args.id ?? ''));
       return { deleted: true } as T;
     case 'host_recover_virtual_display':
-      mockMemory.host_status.vdd_phase = 1;
-      return { ok: true, mode: String(args.mode ?? 'golden_snapshot') } as T;
+      mockMemory.host_status.vdd_phase = 0;
+      mockMemory.host_status.privacy_curtain_active = false;
+      mockMemory.host_status.privacy_screen_locked = false;
+      return { recovered: true, mode: String(args.mode ?? 'golden_snapshot') } as T;
     case 'host_capture_preview':
       return { ok: true, width: 320, height: 180, backend: 'mock_preview', data_uri: '' } as T;
     case 'host_list_windows':
       return { ok: true, windows: structuredClone(mockCapturableWindows) } as T;
     case 'validate_easytier_uris':
-      return validateEasyTierUrisLocal(String(args.rawUris ?? args.raw_uris ?? '')) as T;
+      return validateEasyTierUrisLocal(String(args.rawUris ?? '')) as T;
     case 'generate_direct_shortcut':
-      return `"vv-remote" --connect ${String(args.targetEndpoint ?? args.target_endpoint)} --pin ${String(args.pinnedServerEd25519Hex ?? args.pinned_server_ed25519_hex)} --app ${Number(args.appId ?? args.app_id ?? 1)}` as T;
+      return `"vv-remote" --connect ${String(args.targetEndpoint)} --pin ${String(args.pinnedServerEd25519Hex)} --app ${Number(args.appId ?? 1)}` as T;
     case 'launch_controller_stage': {
       const req = args.request as StageLaunchRequest;
       if (req.pinned_server_ed25519_hex.toLowerCase() === LOCAL_MOCK_HOST_FP.toLowerCase()) {
@@ -264,11 +270,11 @@ export function invokeMockDesktopCommand<T>(
     }
     case 'pair_remote_host': {
       const ep = String(args.endpoint ?? '').trim();
-      const pin = String(args.pinCode ?? args.pin_code ?? '').trim();
+      const pin = String(args.pinCode ?? '').trim();
       const isUri = pin.startsWith('vsp://pair') || ep.startsWith('vsp://pair');
       const validPin = isUri || /^\d{6}$/.test(pin);
       const target = mockMemory.fleet.find(
-        (f) => f.endpoint === ep || f.device_id === (args.deviceId ?? args.device_id),
+        (f) => f.endpoint === ep || f.device_id === args.deviceId,
       );
       if (validPin && target) {
         target.paired = true;
@@ -279,10 +285,11 @@ export function invokeMockDesktopCommand<T>(
       }
       return {
         ok: validPin,
-        endpoint: ep,
+        endpoint: isUri ? target?.endpoint : ep,
         message: validPin
-          ? tr('errors.paired', ep)
+          ? (isUri ? tr('pair.paired') : tr('errors.paired', ep))
           : tr('errors.invalidPin'),
+        ...(validPin ? {} : { error: { code: 'pair.invalidPinOrKey' } }),
       } as T;
     }
     case 'push_remote_clipboard': {
@@ -295,18 +302,27 @@ export function invokeMockDesktopCommand<T>(
       const text = mockMemory.remote_clipboard ?? `vsp1://${ep}/clipboard/synced-snippet`;
       return { ok: true, text } as T;
     }
-    case 'register_remote_custom_app':
-      return { ok: true, app_id: Number(args.appId ?? args.app_id ?? 101) } as T;
+    case 'register_remote_custom_app': {
+      const appId = Number(args.appId ?? 101);
+      const target = mockMemory.fleet.find(f => f.device_id === args.deviceId && f.paired &&
+        f.ed25519_pubkey_hex.toLowerCase() === String(args.pinnedEd25519Hex ?? '').toLowerCase());
+      if (!target || target.apps.some(a => a.app_id === appId)) throw new Error(tr('advanced.saveFailed'));
+      const cmdText = String(args.cmd ?? '').trim();
+      target.apps.push({ app_id: appId, title: String(args.title ?? ''), category: 'custom', supports_hdr10: false, ...(cmdText ? { cmd: cmdText } : {}) });
+      return { ok: true, app_id: appId } as T;
+    }
     case 'send_remote_utf8_text': {
       const text = String(args.text ?? '');
+      const ok = text.trim().length > 0;
       return {
-        ok: text.trim().length > 0,
+        ok,
         bytes_committed: new TextEncoder().encode(text).length,
+        ...(ok ? {} : { message: tr('errors.imeEmptyText'), error: { code: 'ime.emptyText' } }),
       } as T;
     }
     case 'queue_remote_file_transfer': {
-      const fileName = String(args.fileName ?? args.file_name ?? 'transfer.bin');
-      const targetDir = String(args.targetDir ?? args.target_dir ?? '');
+      const fileName = String(args.fileName ?? 'transfer.bin');
+      const targetDir = String(args.targetDir ?? '');
       return {
         ok: true,
         transfer_id: `tx-${Date.now()}`,
@@ -322,7 +338,7 @@ export function invokeMockDesktopCommand<T>(
     case 'host_push_files_to_controller':
       return { ok: true, offer_id: 1 } as T;
     case 'probe_mesh_nodes': {
-      const targetId = String(args.deviceId ?? args.device_id ?? '').trim();
+      const targetId = String(args.deviceId ?? '').trim();
       const nodes = mockMemory.fleet
         .filter((c) => !c.is_self_host && (!targetId || c.device_id === targetId))
         .map(deriveNodeProbeMetric);
@@ -333,62 +349,31 @@ export function invokeMockDesktopCommand<T>(
       } as T;
     }
     case 'pick_transfer_directory': {
-      const current = String(args.currentDir ?? args.current_dir ?? '').trim();
+      const current = String(args.currentDir ?? '').trim();
       const path = current || 'C:\\Users\\Studio\\Downloads\\VVRemote';
       return { ok: true, cancelled: false, path } as T;
     }
+    case 'cancel_stage_launch':
+      mockMemory.stage_status = { phase: 'idle', active_worker_pid: null, last_exit_code: 0, security_alert_banner: null, webview_destroyed_for_zero_ram: false };
+      return structuredClone(mockMemory.stage_status) as T;
     case 'dismiss_stage_security_banner':
       mockMemory.stage_status.security_alert_banner = null;
       mockMemory.stage_status.phase = 'idle';
       return structuredClone(mockMemory.stage_status) as T;
-    case 'hide_workbench_to_zero_ram_tray':
-      mockMemory.stage_status.webview_destroyed_for_zero_ram = true;
-      return { ok: true } as T;
-    case 'get_autostart_status':
-      return {
-        enabled: Boolean(mockMemory.host_config.vsp_autostart_enabled ?? true),
-        service_registered: Boolean(mockMemory.host_config.vsp_autostart_enabled ?? true),
-        user_logon_registered: Boolean(mockMemory.host_config.vsp_autostart_enabled ?? true),
-      } as T;
     case 'set_autostart_enabled': {
       const en = Boolean(args.enabled);
       mockMemory.host_config.vsp_autostart_enabled = en;
-      return {
-        enabled: en,
-        service_registered: en,
-        user_logon_registered: en,
-      } as T;
+      return { enabled: en, service_registered: en, user_logon_registered: en } as T;
     }
-    case 'get_host_audio_driver_status':
-      return structuredClone(
-        mockMemory.host_audio_driver ?? {
-          supported_os: true,
-          physical_render_count: 1,
-          virtual_sink_installed: false,
-          virtual_sink_name: '',
-        },
-      ) as T;
     case 'install_host_virtual_audio_driver': {
-      if (!args.confirmed) {
-        throw new Error(tr('errors.consent'));
-      }
-      const next = {
-        supported_os: true,
-        physical_render_count: mockMemory.host_audio_driver?.physical_render_count ?? 1,
-        virtual_sink_installed: true,
-        virtual_sink_name: 'Steam Streaming Speakers',
-      };
+      if (!args.confirmed) throw new Error(tr('errors.consent'));
+      const next = { supported_os: true, physical_render_count: mockMemory.host_audio_driver?.physical_render_count ?? 1, virtual_sink_installed: true, virtual_sink_name: 'Steam Streaming Speakers' };
       mockMemory.host_audio_driver = next;
-      return {
-        ok: true,
-        status: structuredClone(next),
-        message: tr('errors.audioInstalled'),
-      } as T;
+      return { ok: true, status: structuredClone(next), message: tr('errors.audioInstalled') } as T;
     }
     default:
       if (cmd === 'check_app_update') return { current_build: 0, latest_build: 0, preview: false, current_version: appVersion, latest_version: appVersion, has_update: false, release_notes: '', published_at: '', release_url: 'https://github.com/VVRemote/VVRemote/releases/latest', asset_name: '', asset_url: '', asset_size_bytes: 0, sha256_url: '', expected_sha256: '', can_in_app_install: false } as T;
-      if (cmd === 'download_and_install_app_update') return { ok: true, verified_sha256: '0'.repeat(64), installer_path: '', message: '' } as T;
-      if (cmd === 'start_app_update_download' || cmd === 'get_app_update_download_status' || cmd === 'cancel_app_update_download') return { active: false, phase: 'idle', version: appVersion, build: 0, asset_name: '', downloaded_bytes: 0, total_bytes: 0, percent: 0, message: '', is_error: false } as T;
+      if (cmd === 'start_app_update_download' || cmd === 'get_app_update_download_status' || cmd === 'cancel_app_update_download') return { revision: 0, active: false, phase: 'idle', version: appVersion, build: 0, asset_name: '', downloaded_bytes: 0, total_bytes: 0, percent: 0, message: '', is_error: false } as T;
       if (cmd === 'open_release_download_page' || cmd === 'sync_updater_preferences') return true as T;
       throw new Error(`Unregistered desktop command in mock bridge: ${cmd}`);
   }

@@ -14,8 +14,6 @@
   #include <windows.h>
 #elif defined(__APPLE__)
   #include "host_apple_capture.h"
-#elif defined(VIBE_HAS_X11)
-  #include <X11/Xlib.h>
 #endif
 
 namespace vibe::host_daemon {
@@ -50,13 +48,8 @@ namespace vibe::host_daemon {
 #elif defined(__APPLE__)
     return AppleScreenCapture::extent();
 #elif defined(VIBE_HAS_X11)
-    if (Display *dpy = XOpenDisplay(nullptr); dpy != nullptr) {
-      const int scr = DefaultScreen(dpy);
-      const uint32_t w = static_cast<uint32_t>(std::max(640, DisplayWidth(dpy, scr)));
-      const uint32_t h = static_cast<uint32_t>(std::max(480, DisplayHeight(dpy, scr)));
-      XCloseDisplay(dpy);
-      return {w, h};
-    }
+    const auto mode = HostSessionDisplay::physical_mode();
+    if (mode[0] && mode[1]) return {mode[0], mode[1]};
 #endif
     return {1920U, 1080U};
   }

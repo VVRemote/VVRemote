@@ -1,25 +1,30 @@
 import { tr } from '@/i18n';
-import { hasMeshInvite } from '@/lib/meshInvitation';
-import { useState } from 'react';
-import { VSP_ERR_CONNECTION_TIMED_OUT } from '@/generated/vspConstants';
+import { RemovalDialog } from '@/components/ui/RemovalDialog';
+import { formatMeshJoinProgress, hasMeshInvite, type MeshJoinProgress } from '@/lib/meshInvitation';
+import { lazy, Suspense, useState } from 'react';
 import {
   LayoutGrid,
   LayoutList,
+  Loader2,
   Play,
-  ShieldAlert,
   SlidersHorizontal,
   Zap,
 } from 'lucide-react';
 import { Badge, Button, Card, Input, LiveNotice, ModalDialog } from '@/components/ui/Primitives';
+import { ErrorBanner } from '@/components/ui/ErrorBanner';
+import { fromCommandError, toDisplayError, type DisplayError } from '@/lib/uiErrors';
 import {
   FleetCardsGrid,
+  FleetCompactGrid,
   isPhysicalLanDevice,
-  FleetScreenWallGrid,
   formatResolutionShort,
 } from '@/features/controller/FleetCardsAndWall';
 import { type FleetDeviceCard } from '@/lib/tauriBridge';
 import { cn } from '@/lib/utils';
 import { useWorkbenchStore } from '@/store/useWorkbenchStore';
+
+const ControllerSettingsCard = lazy(() => import('@/features/controller/ControllerSettingsCard')
+  .then(m => ({ default: m.ControllerSettingsCard })));
 
 function generateRandomPin6(): string {
   const buf = new Uint32Array(1);
@@ -38,15 +43,14 @@ function normalizeQuickTarget(raw: string): string {
   return trimmed.includes(':') ? trimmed : `${trimmed}:47999`;
 }
 
-type PairNotice = { text: string; isError: boolean };
+type PairNotice = { text: string; isError: boolean; error?: DisplayError };
 
 export function ControllerWorkbenchView() {
   const fleet = useWorkbenchStore(s => s.fleet);
   const fleetViewMode = useWorkbenchStore(s => s.fleetViewMode);
   const streamPreset = useWorkbenchStore(s => s.streamPreset);
   const shortcutPreview = useWorkbenchStore(s => s.shortcutPreview);
-  const securityAlert = useWorkbenchStore(s => s.stageStatus?.security_alert_banner);
-  const lastExitCode = useWorkbenchStore(s => s.stageStatus?.last_exit_code);
+  const launchingSession = useWorkbenchStore(s => s.launchingSession);
   const rejected = useWorkbenchStore(s => s.stageStatus?.phase === 'security_pin_rejected'
     ? s.stageStatus.pairing_target : null);
   const {
@@ -56,7 +60,6 @@ export function ControllerWorkbenchView() {
     connectToRemoteDevice,
     buildShortcutCommand,
     dismissSecurityBanner,
-    setActiveSection,
     pairRemoteDevice,
     registerRemoteHost,
     removeRemoteHost,
@@ -64,6 +67,7 @@ export function ControllerWorkbenchView() {
   } = useWorkbenchStore.getState();
 
   const [quickInput, setQuickInput] = useState('');
+  const [defaultsOpen, setDefaultsOpen] = useState(false);
   const [keyPairTarget, setKeyPairTarget] = useState<FleetDeviceCard | null>(null);
   const [pairingKeyInput, setPairingKeyInput] = useState('');
   const [pinPairSession, setPinPairSession] = useState<{
@@ -73,24 +77,32 @@ export function ControllerWorkbenchView() {
   } | null>(null);
   const [pairStatusMsg, setPairStatusMsg] = useState<PairNotice | null>(null);
   const [manualSaveNotice, setManualSaveNotice] = useState<PairNotice | null>(null);
+  const [removeTarget, requestRemoveHost] = useState<FleetDeviceCard | null>(null);
 
   const sameKey = (d: FleetDeviceCard) => Boolean(rejected?.ed25519_pubkey_hex)
     && d.ed25519_pubkey_hex.toLowerCase() === rejected?.ed25519_pubkey_hex.toLowerCase();
   const target = rejected && (fleet.find(sameKey) ?? rejected);
   const remoteHosts = fleet.filter(d => !d.is_self_host && (d.paired || d.online !== false || sameKey(d)))
     .map(d => sameKey(d) ? { ...d, paired: false, connectable: false, apps: [] } : d);
-  const pairedWallHosts = remoteHosts.filter((d) => d.paired && d.online !== false);
 
   // Native failures can include the submitted URL. Keep invitations out of live regions.
-  const pair = (deviceId: string, endpoint: string, input: string) =>
-    pairRemoteDevice(deviceId, endpoint, input).catch(() => ({ ok: false, message: tr('connection.failed') }));
+  const pair = (
+    deviceId: string,
+    endpoint: string,
+    input: string,
+    onProgress?: (progress: MeshJoinProgress) => void,
+  ) =>
+    pairRemoteDevice(deviceId, endpoint, input, onProgress).catch(() => ({ ok: false, message: tr('connection.failed') }));
   const requestPin = (device: FleetDeviceCard) => {
     const pin = generateRandomPin6();
     setPairStatusMsg(null);
     setPinPairSession({ device, pin, waiting: true });
     void pair(device.device_id, device.endpoint, pin).then(res => {
       if (res.ok) setManualSaveNotice({ text: res.message, isError: false });
-      else setPairStatusMsg({ text: res.message, isError: true });
+      else {
+        const display = fromCommandError(res, 'pair.connectFailed');
+        setPairStatusMsg({ text: display.message, isError: true, error: display });
+      }
       setPinPairSession(cur => cur?.pin === pin ? (res.ok ? null : { ...cur, waiting: false }) : cur);
     });
   };
@@ -99,27 +111,11 @@ export function ControllerWorkbenchView() {
     setPairingKeyInput('');
     setPairStatusMsg(null);
   };
+  const FleetGrid = fleetViewMode === 'cards' ? FleetCardsGrid : FleetCompactGrid;
   const closeRejection = () => { void dismissSecurityBanner(); };
 
   return (
     <div className="flex flex-col gap-6">
-      {securityAlert && !target && (
-        <Card className="border-vd-error/45 bg-vd-error-box/40 p-4">
-          <div className="flex flex-wrap items-start justify-between gap-3">
-            <div className="flex items-start gap-2.5 min-w-0 flex-1">
-              <ShieldAlert className="mt-0.5 h-5 w-5 shrink-0 text-vd-error" />
-              <div role="alert" className="min-w-0">
-                <p className="text-sm font-semibold text-vd-fg">
-                  {lastExitCode === VSP_ERR_CONNECTION_TIMED_OUT ? tr('connection.disconnected') : tr('connection.failed')}
-                </p>
-                <p className="mt-0.5 text-xs text-vd-muted">{securityAlert}</p>
-              </div>
-            </div>
-            <Button variant="danger" size="xs" onClick={() => void dismissSecurityBanner()}>{tr('connection.close')}</Button>
-          </div>
-        </Card>
-      )}
-
       <Card className="p-4 flex flex-col gap-3">
         <div className="flex items-center gap-2">
           <Zap className="h-4 w-4 text-vd-primary" />
@@ -131,12 +127,19 @@ export function ControllerWorkbenchView() {
           onSubmit={async (e) => {
             e.preventDefault();
             const target = normalizeQuickTarget(quickInput);
-            if (!target) return;
+            if (!target || launchingSession) return;
             if (target.startsWith('vsp://')) {
               if (hasMeshInvite(target)) setManualSaveNotice({ text: tr('connection.meshJoining'), isError: false });
-              const res = await pair('', target, target);
-              setManualSaveNotice({ text: res.message, isError: !res.ok });
-              if (res.ok) setQuickInput('');
+              const res = await pair('', target, target, progress => {
+                setManualSaveNotice({ text: formatMeshJoinProgress(progress), isError: false });
+              });
+              if (res.ok) {
+                setManualSaveNotice({ text: res.message, isError: false });
+                setQuickInput('');
+              } else {
+                const display = fromCommandError(res, 'pair.connectFailed');
+                setManualSaveNotice({ text: display.message, isError: true, error: display });
+              }
               return;
             }
             const existing = remoteHosts.find((d) => d.endpoint === target);
@@ -152,7 +155,8 @@ export function ControllerWorkbenchView() {
               setPairingKeyInput('');
               setPairStatusMsg(null);
             } catch (err) {
-              setManualSaveNotice({ text: err instanceof Error ? err.message : String(err), isError: true });
+              const display = toDisplayError(err, 'pair.invalidAddress');
+              setManualSaveNotice({ text: display.message, isError: true, error: display });
             }
           }}
         >
@@ -161,21 +165,30 @@ export function ControllerWorkbenchView() {
             required aria-invalid={manualSaveNotice?.isError}
             aria-describedby={hasMeshInvite(quickInput) ? 'address-room address-result' : 'address-result'}
             value={quickInput}
-            type={hasMeshInvite(quickInput) ? 'password' : 'text'}
+            type={quickInput.trim().startsWith('vsp://') ? 'password' : 'text'}
             autoComplete="off"
             onChange={(e) => { setQuickInput(e.target.value); setManualSaveNotice(null); }}
             placeholder={tr('connection.addressHint')}
-            className="font-mono text-xs flex-1 min-w-[240px]"
+            textSize="xs"
+            widthClass="flex-1 min-w-[240px]"
+            className="font-mono"
           />
-          <Button type="submit" variant="primary" disabled={!quickInput.trim()}>
-            <Play className="h-4 w-4" />{tr('connection.connect')}</Button>
+          <Button type="submit" variant="primary" disabled={!quickInput.trim() || Boolean(launchingSession)}>
+            {launchingSession ? (
+              <><Loader2 className="h-4 w-4 animate-spin" />{tr('connection.connecting')}</>
+            ) : (
+              <><Play className="h-4 w-4" />{tr('connection.connect')}</>
+            )}</Button>
         </form>
         {hasMeshInvite(quickInput) && <p id="address-room" className="text-xs text-vd-muted">{tr('connection.meshNotice')}</p>}
-        <LiveNotice id="address-result" isError={manualSaveNotice?.isError}>{manualSaveNotice?.text}</LiveNotice>
+        <LiveNotice id={manualSaveNotice?.error ? undefined : 'address-result'} isError={manualSaveNotice?.isError}>
+          {manualSaveNotice?.error ? undefined : manualSaveNotice?.text}
+        </LiveNotice>
+        <ErrorBanner id="address-result" error={manualSaveNotice?.error} />
       </Card>
 
       {shortcutPreview && (
-        <Card className="border-vd-primary/40 bg-vd-primary/8 p-3.5">
+        <Card surfaceClass="border-vd-primary/40 bg-vd-primary/8 text-vd-fg" className="p-3.5">
           <p role="status" className="text-xs font-medium text-vd-primary">{tr('connection.command')}</p>
           <code className="mt-1 block truncate font-mono text-xs text-vd-fg">{shortcutPreview}</code>
         </Card>
@@ -187,7 +200,11 @@ export function ControllerWorkbenchView() {
             <h2 id="devices-heading" className="font-display text-base font-semibold text-vd-fg">{tr('connection.devices')}</h2>
             <button
               type="button"
-              onClick={() => setActiveSection('settings')}
+              aria-haspopup="dialog"
+              onClick={() => {
+                useWorkbenchStore.setState({ settingsTarget: null });
+                setDefaultsOpen(true);
+              }}
               className="inline-flex items-center gap-1 rounded-full border border-vd-outline bg-vd-container px-2.5 py-0.5 font-mono text-xs text-vd-muted hover:border-vd-primary hover:text-vd-fg cursor-pointer tabular-nums"
             >
               <SlidersHorizontal className="h-3 w-3" />{tr('connection.defaults')} {formatResolutionShort(streamPreset.resolution)} · {streamPreset.fps ? streamPreset.fps + 'Hz' : tr('stream.followHost')}
@@ -213,39 +230,33 @@ export function ControllerWorkbenchView() {
                 <LayoutList className="h-3.5 w-3.5" />{tr('connection.cards')}</button>
               <button
                 type="button"
-                aria-pressed={fleetViewMode === 'wall'}
-                onClick={() => setFleetViewMode('wall')}
+                aria-pressed={fleetViewMode === 'compact'}
+                onClick={() => setFleetViewMode('compact')}
                 className={cn(
                   'inline-flex items-center gap-1 rounded-[4px] px-2.5 py-1 text-xs font-medium cursor-pointer transition-colors',
-                  fleetViewMode === 'wall'
+                  fleetViewMode === 'compact'
                     ? 'bg-vd-primary text-vd-on-primary'
                     : 'text-vd-muted hover:text-vd-fg',
                 )}
               >
-                <LayoutGrid className="h-3.5 w-3.5" />{tr('connection.wall')}</button>
+                <LayoutGrid className="h-3.5 w-3.5" />{tr('connection.compact')}</button>
             </div>
           </div>
         </div>
 
-        {fleetViewMode === 'cards' ? (
-          <FleetCardsGrid
-            fleet={remoteHosts}
-            onOpenSubView={openDeviceSubView}
-            onSettings={(d) => editControllerSettings(d.ed25519_pubkey_hex)}
-            onConnect={(d) => void connectToRemoteDevice(d, 1)}
-            onBuildShortcut={(d) => void buildShortcutCommand(d, 1)}
-            onRefresh={() => void bootstrap()}
-            onRemoveCustomHost={(id) => void removeRemoteHost(id)}
-            onRequestPinPair={requestPin}
-            onRequestKeyPair={requestKey}
-          />
-        ) : (
-          <FleetScreenWallGrid
-            hosts={pairedWallHosts}
-            onOpenApps={(id) => openDeviceSubView(id, 'apps')}
-            onConnect={(h) => void connectToRemoteDevice(h, 1)}
-          />
-        )}
+        <FleetGrid
+          fleet={remoteHosts}
+          launchingDeviceId={launchingSession?.deviceId ?? null}
+          isLaunching={Boolean(launchingSession)}
+          onOpenSubView={openDeviceSubView}
+          onSettings={(d) => editControllerSettings(d.ed25519_pubkey_hex)}
+          onConnect={(d) => void connectToRemoteDevice(d, 1)}
+          onBuildShortcut={(d) => void buildShortcutCommand(d, 1)}
+          onRefresh={() => void bootstrap()}
+          onRemoveCustomHost={requestRemoveHost}
+          onRequestPinPair={requestPin}
+          onRequestKeyPair={requestKey}
+        />
       </section>
 
       {target && (
@@ -279,9 +290,13 @@ export function ControllerWorkbenchView() {
         <div className="rounded-[6px] border border-vd-border bg-vd-lowest py-4 text-center font-display text-3xl font-bold tracking-widest text-vd-primary tabular-nums">
           {pinPairSession ? `${pinPairSession.pin.slice(0, 3)} ${pinPairSession.pin.slice(3)}` : ''}
         </div>
-        <LiveNotice isError={pairStatusMsg?.isError}>
-          {pinPairSession?.waiting ? tr('connection.waiting') : pairStatusMsg?.text}
-        </LiveNotice>
+        {!pinPairSession?.waiting && pairStatusMsg?.isError && pairStatusMsg.error ? (
+          <ErrorBanner error={pairStatusMsg.error} />
+        ) : (
+          <LiveNotice isError={pairStatusMsg?.isError}>
+            {pinPairSession?.waiting ? tr('connection.waiting') : pairStatusMsg?.text}
+          </LiveNotice>
+        )}
       </ModalDialog>
 
       <ModalDialog
@@ -302,11 +317,15 @@ export function ControllerWorkbenchView() {
                   keyPairTarget.device_id,
                   keyPairTarget.endpoint,
                   pairingKeyInput.trim(),
+                  progress => setPairStatusMsg({ text: formatMeshJoinProgress(progress), isError: false }),
                 ).then((res) => {
                   if (res.ok) {
                     setManualSaveNotice({ text: res.message, isError: false });
                     setKeyPairTarget(null);
-                  } else setPairStatusMsg({ text: res.message, isError: true });
+                  } else {
+                    const display = fromCommandError(res, 'pair.connectFailed');
+                    setPairStatusMsg({ text: display.message, isError: true, error: display });
+                  }
                 });
               }}
             >{tr('connection.confirm')}</Button>
@@ -323,11 +342,52 @@ export function ControllerWorkbenchView() {
           value={pairingKeyInput}
           onChange={(e) => { setPairingKeyInput(e.target.value.trim()); setPairStatusMsg(null); }}
           placeholder={tr('connection.pasteKey')}
-          className="font-mono text-xs"
+          textSize="xs"
+          className="font-mono"
         />
         {hasMeshInvite(pairingKeyInput) && <p id="pair-room" className="text-xs text-vd-muted">{tr('connection.meshNotice')}</p>}
-        <LiveNotice id="pair-result" isError={pairStatusMsg?.isError}>{pairStatusMsg?.text}</LiveNotice>
+        {pairStatusMsg?.isError && pairStatusMsg.error ? (
+          <ErrorBanner id="pair-result" error={pairStatusMsg.error} />
+        ) : (
+          <LiveNotice id="pair-result" isError={pairStatusMsg?.isError}>{pairStatusMsg?.text}</LiveNotice>
+        )}
       </ModalDialog>
+
+      <ModalDialog
+        open={defaultsOpen}
+        title={tr('settings.tabStreaming')}
+        maxWidthClass="max-w-3xl"
+        onClose={() => setDefaultsOpen(false)}
+        footer={
+          <Button variant="primary" size="sm" onClick={() => setDefaultsOpen(false)}>
+            {tr('connection.close')}
+          </Button>
+        }
+      >
+        <Suspense fallback={<p role="status">{tr('common.loading')}</p>}>
+          <ControllerSettingsCard />
+        </Suspense>
+      </ModalDialog>
+
+      {removeTarget && (
+        <RemovalDialog
+          title={tr('devices.removeConfirmTitle')}
+          message={tr(removeTarget.paired ? 'devices.removePairedBody' : 'devices.removeUnpairedBody', removeTarget.display_name)}
+          detail={removeTarget.endpoint}
+          action={tr('devices.removeConfirmAction')}
+          error={tr('devices.removeFailed')}
+          onClose={() => requestRemoveHost(null)}
+          onConfirm={async () => {
+            // A discovery refresh must not swap the identity behind an open confirmation.
+            const current = useWorkbenchStore.getState().fleet.find(d => d.device_id === removeTarget.device_id);
+            if (!current || current.is_self_host || current.paired !== removeTarget.paired ||
+                current.ed25519_pubkey_hex.toLowerCase() !== removeTarget.ed25519_pubkey_hex.toLowerCase()) {
+              throw new Error('Device changed');
+            }
+            await removeRemoteHost(removeTarget.device_id);
+          }}
+        />
+      )}
     </div>
   );
 }

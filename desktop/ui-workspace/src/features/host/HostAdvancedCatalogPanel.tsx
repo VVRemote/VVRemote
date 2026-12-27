@@ -2,8 +2,8 @@ import { JoinMeshNetworkModal } from '@/features/network/JoinMeshNetworkModal';
 import { DEFAULT_EASYTIER_BOOTSTRAP_PEER } from '@/generated/vspConstants';
 import { renderUiText, tr, useI18n, type UiText } from '@/i18n';
 import { useCallback, useEffect, useId, useMemo, useRef, useState } from 'react';
-import { RefreshCw, RotateCcw, Save, Search, ShieldAlert } from 'lucide-react';
-import { Badge, Button, Card, Input, SelectField, Switch } from '@/components/ui/Primitives';
+import { Power, RefreshCw, RotateCcw, Save, Search, ShieldAlert } from 'lucide-react';
+import { Badge, Button, Card, Input, LiveNotice, SelectField, Switch } from '@/components/ui/Primitives';
 import {
   getVibepolloDesktopSettingsCatalog,
   type DesktopSettingCategory,
@@ -15,54 +15,37 @@ import { invokeDesktopCommand } from '@/lib/tauriBridge';
 import { cn } from '@/lib/utils';
 import { useWorkbenchStore } from '@/store/useWorkbenchStore';
 
-// Filter the source of both the category list and search results to settings
-// that the Mac host actually consumes.
-const macHostKeys = new Set([
-  'max_bitrate', 'stream_audio', 'vsp_quic_port', 'vsp_zero_tax_dynamic_fec',
-  'easytier_enabled', 'easytier_network_name', 'easytier_listener_port', 'easytier_peers', 'sunshine_name',
-]);
-
-function buildSettingsCatalog(mac: boolean): DesktopSettingCategory[] {
-  const base = getVibepolloDesktopSettingsCatalog();
-  if (!mac) return base;
-  return base.map((category) => ({
-    ...category,
-    groups: category.groups.map((group) => ({
-      ...group,
-      fields: group.fields.filter((field) => macHostKeys.has(field.key))
-        .map(field => field.key === 'max_bitrate' ? { ...field, max: 250000 } : field),
-    })).filter(group => group.fields.length),
-  })).filter(category => category.groups.length);
-}
-
 export function HostAdvancedCatalogPanel() {
   const { locale } = useI18n();
   const id = useId();
   const hostConfig = useWorkbenchStore(s => s.hostConfig);
   const dirtyConfigPatch = useWorkbenchStore(s => s.dirtyConfigPatch);
-  const mac = useWorkbenchStore(s => s.hostStatus?.os_family === 'macos');
-  const { stageConfigField, resetDirtyConfig, commitConfigPatch } = useWorkbenchStore.getState();
-  const catalog = useMemo(() => buildSettingsCatalog(mac), [mac, locale]);
+  const platform = useWorkbenchStore(s => s.hostStatus?.os_family);
+  const offline = useWorkbenchStore(s => s.hostStatus?.ipc_connected === false) || hostConfig.ipc_connected === false;
+  const savingConfig = useWorkbenchStore(s => Boolean(s.hostMutationPending.saveConfig));
+  const { stageConfigField, resetDirtyConfig, commitConfigPatch, ensureLocalHostDaemon } = useWorkbenchStore.getState();
+  const catalog = useMemo(
+    () => getVibepolloDesktopSettingsCatalog(hostConfig, platform), [hostConfig, platform, locale],
+  );
   const [selectedCategory, setActiveCatId] = useState<DesktopSettingCategory['id']>('display');
-  const activeCatId = catalog.some(c => c.id === selectedCategory) ? selectedCategory : catalog[0].id;
+  const activeCatId = catalog.some(c => c.id === selectedCategory) ? selectedCategory : catalog[0]?.id;
   const [meshOpen, setMeshOpen] = useState(false);
   const [searchQuery, setSearchQuery] = useState('');
+  const [showConfigKeys, setShowConfigKeys] = useState(false);
   const [numberDrafts, setNumberDrafts] = useState<Record<string, string>>({});
   const [rangeErrors, setRangeErrors] = useState<Record<string, UiText>>({});
   const [capturableWindows, setCapturableWindows] = useState<HostCapturableWindow[]>([]);
   const [loadingWindows, setLoadingWindows] = useState(false);
+  const [saveError, setSaveError] = useState<string | null>(null);
   const mountedRef = useRef(true);
 
   useEffect(() => {
     mountedRef.current = true;
-    return () => {
-      mountedRef.current = false;
-    };
+    return () => { mountedRef.current = false; };
   }, []);
 
   const effectiveValue = (key: string): unknown =>
     key in dirtyConfigPatch ? dirtyConfigPatch[key] : hostConfig[key];
-
   const windowModeActive = String(effectiveValue('capture_target_mode') ?? 'monitor') === 'window';
 
   const refreshCapturableWindows = useCallback(async () => {
@@ -70,9 +53,7 @@ export function HostAdvancedCatalogPanel() {
     setLoadingWindows(true);
     try {
       const res = await invokeDesktopCommand<HostWindowListResponse>('host_list_windows');
-      if (mountedRef.current) {
-        setCapturableWindows(Array.isArray(res?.windows) ? res.windows : []);
-      }
+      if (mountedRef.current) setCapturableWindows(Array.isArray(res?.windows) ? res.windows : []);
     } catch {
       if (mountedRef.current) setCapturableWindows([]);
     } finally {
@@ -81,10 +62,10 @@ export function HostAdvancedCatalogPanel() {
   }, []);
 
   useEffect(() => {
-    if (!mac && activeCatId === 'display' && windowModeActive) {
+    if ((!platform || platform === 'windows') && activeCatId === 'display' && windowModeActive) {
       void refreshCapturableWindows();
     }
-  }, [mac, activeCatId, windowModeActive, refreshCapturableWindows]);
+  }, [platform, activeCatId, windowModeActive, refreshCapturableWindows]);
 
   const dirtyCount = Object.keys(dirtyConfigPatch).length;
   const hasRangeError = Object.keys(rangeErrors).length > 0;
@@ -110,7 +91,8 @@ export function HostAdvancedCatalogPanel() {
               f.label.toLowerCase().includes(q) ||
               f.description.toLowerCase().includes(q) ||
               f.key.toLowerCase().includes(q) ||
-              f.keywords.toLowerCase().includes(q),
+              f.keywords.toLowerCase().includes(q) ||
+              f.options?.some(opt => opt.label.toLowerCase().includes(q)),
           ),
         }))
         .filter((grp) => grp.fields.length > 0),
@@ -120,12 +102,12 @@ export function HostAdvancedCatalogPanel() {
   const handleNumberChange = (field: DesktopSettingField, raw: string) => {
     setNumberDrafts((prev) => ({ ...prev, [field.key]: raw }));
     const trimmed = raw.trim();
-    if (!trimmed || Number.isNaN(Number(trimmed))) {
+    if (!trimmed || !Number.isSafeInteger(Number(trimmed))) {
       setRangeErrors((prev) => ({ ...prev, [field.key]: { id: 'advanced.invalidNumber' } }));
       return;
     }
     const num = Number(trimmed);
-    if (field.min !== undefined && num < field.min) {
+    if (!(field.allowZero && num === 0) && field.min !== undefined && num < field.min) {
       setRangeErrors((prev) => ({ ...prev, [field.key]: { id: 'advanced.minimum', args: [field.min] } }));
       return;
     }
@@ -207,7 +189,7 @@ export function HostAdvancedCatalogPanel() {
           <SelectField
             ariaLabel={field.label}
             aria-describedby={hint}
-            className="w-full sm:w-56"
+            className="w-full sm:w-auto sm:min-w-64 sm:max-w-sm"
             value={String(val ?? field.options?.[0]?.value ?? '')}
             options={field.options ?? []}
             onChange={(next) => stageConfigField(field.key, next)}
@@ -215,7 +197,7 @@ export function HostAdvancedCatalogPanel() {
         );
       case 'number': {
         const displayVal =
-          field.key in numberDrafts ? numberDrafts[field.key] : String(val ?? field.min ?? 0);
+          field.key in numberDrafts ? numberDrafts[field.key] : String(val ?? (field.allowZero ? 0 : field.min ?? 0));
         const err = rangeErrors[field.key];
         const errorId = `${id}-error-${field.key}`;
         return (
@@ -225,13 +207,11 @@ export function HostAdvancedCatalogPanel() {
               aria-invalid={!!err}
               aria-describedby={err ? `${errorId} ${hint}` : hint}
               type="number"
-              min={field.min}
+              min={field.allowZero ? 0 : field.min}
               max={field.max}
               step={field.step ?? 1}
-              className={cn(
-                'w-full sm:w-36 font-mono text-right tabular-nums',
-                err && 'border-vd-error focus:border-vd-error focus:ring-vd-error',
-              )}
+              widthClass="w-full sm:w-36"
+              className="font-mono text-right tabular-nums"
               value={displayVal}
               onChange={(e) => handleNumberChange(field, e.target.value)}
             />
@@ -244,7 +224,9 @@ export function HostAdvancedCatalogPanel() {
           <Input
             aria-label={field.label}
             aria-describedby={hint}
-            className={cn('w-full sm:w-64', field.monospace && 'font-mono text-xs')}
+            widthClass="w-full sm:w-64"
+            textSize={field.monospace ? 'xs' : undefined}
+            className={field.monospace ? 'font-mono' : undefined}
             value={String(val ?? '')}
             onChange={(e) => stageConfigField(field.key, e.target.value)}
           />
@@ -266,10 +248,11 @@ export function HostAdvancedCatalogPanel() {
           <Button
             variant="outline"
             size="sm"
-            disabled={dirtyCount === 0 && !hasRangeError}
+            disabled={(dirtyCount === 0 && !hasRangeError) || savingConfig}
             onClick={() => {
               setNumberDrafts({});
               setRangeErrors({});
+              setSaveError(null);
               resetDirtyConfig();
             }}
           >
@@ -277,25 +260,65 @@ export function HostAdvancedCatalogPanel() {
           <Button
             variant="primary"
             size="sm"
-            disabled={dirtyCount === 0 || hasRangeError}
-            onClick={() => {
-              setNumberDrafts({});
-              void commitConfigPatch();
+            disabled={dirtyCount === 0 || hasRangeError || savingConfig || offline}
+            onClick={async () => {
+              setSaveError(null);
+              const submittedSnapshot = { ...useWorkbenchStore.getState().dirtyConfigPatch };
+              try {
+                await commitConfigPatch();
+                setNumberDrafts((prev) => {
+                  const next = { ...prev };
+                  const stillDirty = useWorkbenchStore.getState().dirtyConfigPatch;
+                  for (const k of Object.keys(submittedSnapshot)) {
+                    if (!(k in stillDirty)) delete next[k];
+                  }
+                  return next;
+                });
+              } catch {
+                setSaveError(
+                  tr('advanced.saveFailed'),
+                );
+              }
             }}
           >
-            <Save className="h-3.5 w-3.5" />{tr('advanced.save')}</Button>
+            <Save className="h-3.5 w-3.5" />{savingConfig ? tr('network.saving') : tr('advanced.save')}</Button>
         </div>
       </div>
 
-      <div className="relative">
-        <Search className="pointer-events-none absolute top-1/2 left-3 h-4 w-4 -translate-y-1/2 text-vd-muted" />
-        <Input
-          placeholder={tr('advanced.search')}
-          aria-label={tr('advanced.search')}
-          className="pl-9"
-          value={searchQuery}
-          onChange={(e) => setSearchQuery(e.target.value)}
-        />
+      {(offline || saveError) && (
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <LiveNotice isError>{offline ? tr('advanced.offline') : saveError ?? undefined}</LiveNotice>
+          {offline && (
+            <Button
+              variant="amber"
+              size="xs"
+              onClick={() => void ensureLocalHostDaemon().then((online) => { if (online) setSaveError(null); })}
+            >
+              <Power className="h-3.5 w-3.5" />{tr('host.startService')}
+            </Button>
+          )}
+        </div>
+      )}
+
+      <div className="flex flex-wrap items-center gap-3">
+        <div className="relative min-w-[200px] flex-1">
+          <Search className="pointer-events-none absolute top-1/2 left-3 h-4 w-4 -translate-y-1/2 text-vd-muted" />
+          <Input
+            placeholder={tr('advanced.search')}
+            aria-label={tr('advanced.search')}
+            className="pl-9"
+            value={searchQuery}
+            onChange={(e) => setSearchQuery(e.target.value)}
+          />
+        </div>
+        <label className="inline-flex shrink-0 cursor-pointer items-center gap-2 text-xs text-vd-muted">
+          <span>{tr('advanced.showConfigKeys')}</span>
+          <Switch
+            ariaLabel={tr('advanced.showConfigKeys')}
+            checked={showConfigKeys}
+            onCheckedChange={setShowConfigKeys}
+          />
+        </label>
       </div>
 
       {!searchQuery.trim() && (
@@ -319,7 +342,7 @@ export function HostAdvancedCatalogPanel() {
         </div>
       )}
 
-      <div className="flex flex-col gap-3">
+      <fieldset disabled={savingConfig || offline} className="flex min-w-0 flex-col gap-3">
         {visibleGroups.map((group) => (
           <div
             key={group.id}
@@ -327,8 +350,7 @@ export function HostAdvancedCatalogPanel() {
           >
             <div className="border-b border-vd-border/70 pb-2">
               <h3 className="text-xs font-semibold text-vd-fg">{group.title}</h3>
-              {(!mac || group.id === 'sec-net-easytier') &&
-                <p className="text-xs text-vd-muted">{group.subtitle}</p>}
+              <p className="text-xs text-vd-muted">{group.subtitle}</p>
             </div>
             <div className="divide-y divide-vd-border/50">
               {group.fields.map((field) => {
@@ -341,7 +363,9 @@ export function HostAdvancedCatalogPanel() {
                     <div className="min-w-0 flex-1">
                       <div className="flex flex-wrap items-center gap-1.5">
                         <span className="text-xs font-medium text-vd-fg">{field.label}</span>
-                        <code className="break-all font-mono text-xs text-vd-muted">{field.key}</code>
+                        {showConfigKeys && (
+                          <code className="break-all font-mono text-xs text-vd-muted">{field.key}</code>
+                        )}
                         {field.highRisk && (
                           <Badge tone="error">
                             <ShieldAlert className="h-3 w-3" />{tr('advanced.elevated')}</Badge>
@@ -360,7 +384,7 @@ export function HostAdvancedCatalogPanel() {
         <p role="status" className="p-4 text-center text-xs text-vd-muted empty:sr-only">
           {visibleGroups.length === 0 && tr('advanced.noResults')}
         </p>
-      </div>
+      </fieldset>
       <JoinMeshNetworkModal
         open={meshOpen}
         onClose={() => setMeshOpen(false)}

@@ -306,20 +306,7 @@ fn list_windows_drives_json() -> Vec<serde_json::Value> {
 }
 
 #[cfg(not(windows))]
-fn list_unix_roots_json() -> Vec<serde_json::Value> {
-    let mut out = Vec::new();
-    for (label, path) in [("/", PathBuf::from("/")), ("Home", os_user_home_dir())] {
-        if path.is_dir() {
-            out.push(json!({
-                "label": label,
-                "path": path.to_string_lossy(),
-                "total_bytes": 0u64,
-                "free_bytes": 0u64,
-            }));
-        }
-    }
-    out
-}
+mod volumes;
 
 fn build_roots_overview_json(hub: &HostFileHub) -> String {
     let recv_dir = hub.effective_default_dir();
@@ -341,7 +328,7 @@ fn build_roots_overview_json(hub: &HostFileHub) -> String {
     #[cfg(windows)]
     let drives = list_windows_drives_json();
     #[cfg(not(windows))]
-    let drives = list_unix_roots_json();
+    let drives = volumes::list_unix_roots_json(os_user_home_dir());
 
     json!({
         "ok": true,

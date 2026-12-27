@@ -30,7 +30,7 @@ import java.util.function.Supplier;
  * <h3>Exact {@code 80 ms} Trailing-Edge Handover Sequence</h3>
  * <p>Android emits bursts of {@code onAvailable}, {@code onCapabilitiesChanged}, and
  * {@code onLinkPropertiesChanged} callbacks during dual-radio Wi-Fi &lt;-&gt; Cellular transitions.
- * Coalescing across an {@value #DEFAULT_DEBOUNCE_MS} ms quiet window prevents evicting an
+ * Coalescing across an {@value VibeProtocolConstants#DEFAULT_HANDOVER_DEBOUNCE_MS} ms quiet window prevents evicting an
  * unvalidated {@code quinn-proto} path ({@code quinn} tracks only {@code path} and {@code prev_path})
  * and executes three strictly ordered background steps once the target link stabilizes:</p>
  * <ol>
@@ -47,8 +47,6 @@ import java.util.function.Supplier;
  * </ol>
  */
 public final class NetworkHandoverCoordinator {
-
-    public static final long DEFAULT_DEBOUNCE_MS = VibeProtocolConstants.DEFAULT_HANDOVER_DEBOUNCE_MS;
 
     /** Ordered execution backend invoked on the dedicated handover worker thread after debounce. */
     public interface HandoverBackend {
@@ -109,7 +107,7 @@ public final class NetworkHandoverCoordinator {
     ) {
         this(
                 context.getApplicationContext(),
-                DEFAULT_DEBOUNCE_MS,
+                VibeProtocolConstants.DEFAULT_HANDOVER_DEBOUNCE_MS,
                 vspClientHandleSupplier,
                 serverEndpointSupplier,
                 createDefaultBackend(context.getApplicationContext(), postHandoverIdrRequester),
