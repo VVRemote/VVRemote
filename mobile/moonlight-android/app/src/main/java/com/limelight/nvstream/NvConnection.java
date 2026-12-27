@@ -31,6 +31,7 @@ import javax.crypto.SecretKey;
 import org.xmlpull.v1.XmlPullParserException;
 
 import com.limelight.LimeLog;
+import com.limelight.R;
 import com.limelight.diagnostics.LogSubsystem;
 import com.limelight.easytier.EasyTierController;
 import com.limelight.easytier.EasyTierLoopbackRegistry;
@@ -311,7 +312,7 @@ public class NvConnection {
 
         context.negotiatedHdr = (context.streamConfig.getSupportedVideoFormats() & MoonBridge.VIDEO_FORMAT_MASK_10BIT) != 0;
         if ((context.serverCodecModeSupport & 0x20200) == 0 && context.negotiatedHdr) {
-            context.connListener.displayTransientMessage("Your PC GPU does not support streaming HDR. The stream will be SDR.");
+            context.connListener.displayTransientMessage(appContext.getString(R.string.vv_host_hdr_unavailable));
             context.negotiatedHdr = false;
         }
 
@@ -324,7 +325,7 @@ public class NvConnection {
             context.connListener.displayMessage("Your streaming device must support HEVC or AV1 to stream at resolutions above 4K.");
             return false;
         } else if (context.streamConfig.getHeight() >= 2160 && !snap.supports4K()) {
-            context.connListener.displayTransientMessage("You must update GeForce Experience to stream in 4K. The stream will be 1080p.");
+            context.connListener.displayTransientMessage(appContext.getString(R.string.vv_host_update_for_4k));
             context.negotiatedWidth = 1920;
             context.negotiatedHeight = 1080;
         } else {
@@ -355,7 +356,8 @@ public class NvConnection {
             LimeLog.info("Using deprecated app lookup method - Please specify an app ID in your StreamConfiguration instead");
             app = h.getAppByName(context.streamConfig.getApp().getAppName());
             if (app == null) {
-                context.connListener.displayMessage("The app " + context.streamConfig.getApp().getAppName() + " is not in GFE app list");
+                context.connListener.displayMessage(appContext.getString(R.string.vv_host_app_missing,
+                        context.streamConfig.getApp().getAppName()));
                 return false;
             }
         }
@@ -466,7 +468,9 @@ public class NvConnection {
                         } catch (HostHttpResponseException e) {
                             LimeLog.warn(LogSubsystem.NET_HTTP, "NV_HOST_HTTP_ERROR",
                                     "Host HTTP error during startApp (code=" + e.getErrorCode() + ")", e);
-                            context.connListener.displayMessage(e.getMessage());
+                            context.connListener.displayMessage(e.getErrorCode() == 418
+                                    ? appContext.getString(R.string.vv_host_audio_capture_unavailable)
+                                    : e.getMessage());
                             retry = context.connListener.stageFailed(appName, 0, e.getErrorCode());
                             if (!retry) {
                                 return;

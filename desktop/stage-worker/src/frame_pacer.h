@@ -7,6 +7,8 @@
   #include <windows.h>
 #elif defined(__APPLE__)
   #include "host_apple_wake.h"
+#elif defined(VIBE_HAS_X11)
+  #include "host_x11_wake.h"
 #endif
 
 namespace vibe::video {
@@ -72,6 +74,9 @@ namespace vibe::video {
 #elif defined(__APPLE__)
       (void)interaction;
       if (signal) return static_cast<AppleFrameWake *>(signal)->wait_until(target);
+#elif defined(VIBE_HAS_X11)
+      (void)interaction;
+      if (signal && static_cast<X11FrameWake *>(signal)->wait_until(target)) return true;
 #else
       (void)signal;
       (void)interaction;

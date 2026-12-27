@@ -74,7 +74,6 @@ struct MigrationGate {
     owner: Option<Arc<()>>,
     feedback: bool,
     credit: u64,
-    acknowledged: u64,
 }
 
 /// Lock-free steady-state pacing. Only migration transitions and their first
@@ -526,18 +525,14 @@ impl VibePacedCeilingController {
         self.srtt_us = (rtt.as_micros() as u64).max(1_000);
         if self.pacing.is_migration_clamp_active() {
             self.srtt_us = self.srtt_us.max(POST_HANDOVER_MIN_FLOOR_SRTT_US);
-            self.pacing.update_gate(self.observed_migration_gen, |gate| {
-                if gate.owner.as_ref().is_some_and(|owner| !Arc::ptr_eq(owner, &self.path_token)) {
-                    return;
-                }
-                gate.credit = gate.credit.saturating_add(bytes);
-                gate.acknowledged = gate.acknowledged.saturating_add(bytes);
-                // An actual post-switch round trip on this connection also
-                // provides downstream evidence for a passive viewer.
-                if gate.acknowledged >= MIGRATION_VERIFIED_CREDIT_MIN_BYTES {
-                    gate.feedback = true;
-                }
-            });
+            if !self.pacing.is_migration_path_validated() {
+                self.pacing.update_gate(self.observed_migration_gen, |gate| {
+                    if gate.owner.as_ref().is_some_and(|owner| !Arc::ptr_eq(owner, &self.path_token)) {
+                        return;
+                    }
+                    gate.credit = gate.credit.saturating_add(bytes);
+                });
+            }
         }
         if self.backoff.as_ref().is_some_and(|b| sent > b.began && now >= b.until) {
             self.backoff = None;

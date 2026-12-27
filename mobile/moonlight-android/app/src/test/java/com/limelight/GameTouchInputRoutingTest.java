@@ -13,6 +13,7 @@ import com.limelight.binding.input.KeyboardTranslator;
 import com.limelight.preferences.PreferenceConfiguration;
 import com.limelight.shadows.ShadowMoonBridge;
 import com.limelight.ui.StreamContainer;
+import com.limelight.vibe.VibeProtocolConstants;
 import com.limelight.vibe.VibeQuicNativeBridge;
 import com.limelight.vibe.VibeMouseButtons;
 import com.limelight.vibe.VibeSessionCoordinator;
@@ -124,7 +125,7 @@ public class GameTouchInputRoutingTest {
         game.touchPointerController.initMouseMode();
         assertEquals(1, root.getChildCount());
         tap(InputDevice.SOURCE_TOUCHSCREEN);
-        assertEquals(Arrays.asList(VibeTouchPacketEncoder.PHASE_DOWN, VibeTouchPacketEncoder.PHASE_UP), touchPhases);
+        assertEquals(Arrays.asList(VibeProtocolConstants.TOUCH_PHASE_DOWN, VibeProtocolConstants.TOUCH_PHASE_UP), touchPhases);
         assertTrue(buttons.isEmpty());
         tap(InputDevice.SOURCE_TOUCHPAD);
         assertEquals(Arrays.asList(1, 0), buttons);
@@ -421,8 +422,8 @@ public class GameTouchInputRoutingTest {
         assertEquals(View.GONE, fallback.getVisibility());
         finger(MotionEvent.ACTION_MOVE, 350, 800);
         finger(MotionEvent.ACTION_UP, 380, 960);
-        assertEquals(Arrays.asList(VibeTouchPacketEncoder.PHASE_DOWN,
-                VibeTouchPacketEncoder.PHASE_CANCEL_ALL), touchPhases);
+        assertEquals(Arrays.asList(VibeProtocolConstants.TOUCH_PHASE_DOWN,
+                VibeProtocolConstants.TOUCH_PHASE_CANCEL_ALL), touchPhases);
         assertEquals(Arrays.asList(1, 1, 1, 0), buttons);
         assertEquals(Arrays.asList(16384, 32768, 40959, 49151), absolutePositions);
         assertEquals(0, game.vibeSessionCoordinator.getLastButtonFlags());
@@ -439,7 +440,7 @@ public class GameTouchInputRoutingTest {
         finger(MotionEvent.ACTION_UP, 900, 501);
         assertTrue(buttons.isEmpty());
         assertEquals(7, touchPhases.size());
-        assertFalse(touchPhases.contains(VibeTouchPacketEncoder.PHASE_CANCEL_ALL));
+        assertFalse(touchPhases.contains(VibeProtocolConstants.TOUCH_PHASE_CANCEL_ALL));
     }
 
     @Test public void directDragCancelAndFocusLossReleaseOnce() {
@@ -468,15 +469,15 @@ public class GameTouchInputRoutingTest {
         finger(MotionEvent.ACTION_DOWN, 0, 110);
         VibeQuicNativeBridge.setTouchFrameInterceptorForTest((handle, track, seq, ts, count, data) -> {
             int phase = VibeTouchPacketEncoder.readIntLe(data, VibeTouchPacketEncoder.contactOffset(0) + 8);
-            if (phase == VibeTouchPacketEncoder.PHASE_CANCEL_ALL) return -1;
+            if (phase == VibeProtocolConstants.TOUCH_PHASE_CANCEL_ALL) return -1;
             touchPhases.add(phase);
             return 0;
         });
         finger(MotionEvent.ACTION_MOVE, 410, 380);
         finger(MotionEvent.ACTION_UP, 530, 440);
         assertTrue(buttons.isEmpty());
-        assertEquals(Arrays.asList(VibeTouchPacketEncoder.PHASE_DOWN, VibeTouchPacketEncoder.PHASE_MOVE,
-                VibeTouchPacketEncoder.PHASE_UP), touchPhases);
+        assertEquals(Arrays.asList(VibeProtocolConstants.TOUCH_PHASE_DOWN, VibeProtocolConstants.TOUCH_PHASE_MOVE,
+                VibeProtocolConstants.TOUCH_PHASE_UP), touchPhases);
     }
 
     @Test public void mouseToolClickpadDownIsImmediateAndDeviceRemovalReleases() {
@@ -646,8 +647,8 @@ public class GameTouchInputRoutingTest {
             assertEquals(Long.valueOf(148000), timestamps.get(1));
         } finally { event.recycle(); }
         dispatch(InputDevice.SOURCE_TOUCHSCREEN, MotionEvent.ACTION_UP, 50);
-        assertEquals(Arrays.asList(VibeTouchPacketEncoder.PHASE_DOWN, VibeTouchPacketEncoder.PHASE_MOVE,
-                VibeTouchPacketEncoder.PHASE_UP), touchPhases);
+        assertEquals(Arrays.asList(VibeProtocolConstants.TOUCH_PHASE_DOWN, VibeProtocolConstants.TOUCH_PHASE_MOVE,
+                VibeProtocolConstants.TOUCH_PHASE_UP), touchPhases);
     }
 
     @Test public void qualityWarningsAreIndependentOfHudAndRespectCurrentSessionAndVisibility() {

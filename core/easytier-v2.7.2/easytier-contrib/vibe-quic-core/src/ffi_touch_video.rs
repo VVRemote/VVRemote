@@ -312,6 +312,14 @@ pub extern "C" fn vibe_client_confirm_ltr_decoded(
     })
 }
 
+/// Desktop only. Zero means the current session needs no tunnel repair.
+#[unsafe(no_mangle)]
+pub extern "C" fn vibe_client_pending_network_handover(client_handle: u64) -> u32 {
+    ffi_catch!(0, || {
+        get_client(client_handle).map_or(0, |c| c.dual_path_race.pending_overlay_repair(None))
+    })
+}
+
 /// Extended non-blocking path handover accepting `(network_generation_hint, handover_epoch, new_server_addr_str)`.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn vibe_client_notify_path_handover_ex(
@@ -331,8 +339,10 @@ pub unsafe extern "C" fn vibe_client_notify_path_handover_ex(
                     .then(|| crate::phys_net::resolve_first_endpoint_addr(trimmed).ok())
                     .flatten()
             });
-        if c.notify_path_handover_with_addr(network_generation_hint, handover_epoch, parsed_addr)
-            .is_ok()
+        let desktop_repair = network_generation_hint == 0 && handover_epoch != 0
+            && new_server_addr_str.is_null()
+            && c.dual_path_race.desktop_ticket_issued.load(std::sync::atomic::Ordering::Acquire);
+        if c.apply_handover(network_generation_hint, handover_epoch, parsed_addr, desktop_repair).is_ok()
         {
             0
         } else {

@@ -10,7 +10,7 @@
 | 桌面串流 | [播放器和被控服务](desktop/stage-worker/src)，[会话和本地 IPC](server/Vibepollo/src) |
 | 安卓 | [Java 客户端](mobile/moonlight-android/app/src/main/java/com/limelight)，[JNI 桥接](core/easytier-v2.7.2/easytier-contrib/easytier-android-jni) |
 | 组网与媒体 | [VSP 传输](core/easytier-v2.7.2/easytier-contrib/vibe-quic-core)，[EasyTier](core/easytier-v2.7.2) |
-| 验证与打包 | [构建说明](docs/BUILD_VALIDATION.md)，[桌面 CI](.github/workflows/ci.yml)，[平台构建](.github/workflows/desktop-platform.yml)，[安卓 CI](.github/workflows/android-apk.yml) |
+| 验证与打包 | [构建说明](docs/BUILD_VALIDATION.md)，[桌面 CI](.github/workflows/ci.yml)，[平台构建](.github/workflows/desktop-platform.yml)，[安卓 CI](.github/workflows/android-apk.yml)，[苹果 CI](.github/workflows/apple.yml) |
 
 ## 架构与运行行为
 
@@ -41,7 +41,8 @@
 
 - 版本标签沿用已验证的签名。新增功能在 `release-notes/vX.Y.Z-主题.json` 中追加面向用户的中英文条目，保留已发布的更新内容。检查 `.github/ci/test_release.py` 和 `.github/ci/preview_retention.test.cjs`。预览自动发布，正式版由 `stable-release` 的指定人员在 GitHub 手动批准。审计和试跑用 `dry_run`，不创建测试发布。
 
-- 保留已有工作树中的用户改动。提交前排查本机路径、配对材料、访问令牌、账户信息、测试网络参数、签名密钥和私有配置。安卓主线和正式版本使用同一包名与签名。仅允许 VVRemote/VVRemote 主线和发布标签的隔离任务读取签名机密。
-- 工作台使用 Node.js 24。在 `desktop/ui-workspace` 执行 `npm ci`、`npm test`、`npm run build`。在系统中英文、手动切换与深浅配色下检查主要页面。README 使用与语言匹配的截图及演示设备，避免暴露真实设备。
+- 保留已有工作树中的用户改动。提交前排查本机路径、配对材料、访问令牌、账户信息、测试网络参数、签名密钥和私有配置。安卓主线和正式版本使用同一包名与签名。仅允许 VVRemote/VVRemote 的 `main` 分支和 `v*` 发布标签通过隔离的 `sign-release` 任务读取 `android-signing` 环境中的签名机密。
+- [Dependabot](.github/dependabot.yml) 每周汇总 GitHub Actions 更新。核对上游提交后同步 [pin_actions.py](.github/ci/pin_actions.py) 的 `PINS` 并运行 `--check`。工作流和组合动作均使用审核过的完整提交 SHA。Windows SDK 可用 `pwsh -File .github/ci/desktop_windows.ps1 -PrepareSdkOnly` 单独校验。CMake 下载外部归档时指定 `URL_HASH SHA256`。
+- 工作台使用 Node.js 24。在 `desktop/ui-workspace` 执行 `npm ci`、`npm test`、`npm run build`。打包时从 `desktop/src-tauri` 调用工作台锁文件安装的 `node ../ui-workspace/node_modules/@tauri-apps/cli/tauri.js`。在系统中英文、手动切换与深浅配色下检查主要页面。README 使用与语言匹配的截图及演示设备，避免暴露真实设备。
 - 验证原生程序和协议时，使用实际构建的库与配套程序。Windows 和 Linux 分别执行 CTest、Rust 测试与安装包核验。Linux 用 [desktop_linux_deps.py](.github/ci/desktop_linux_deps.py) 从实际二进制生成依赖清单，检查 DEB、RPM 与安装模拟结果。安卓执行 Debug、Release 单元测试、资源检查、ABI 和签名校验。首次安装要与保留数据的升级分开验证。
 - 重要改动同步更新对应测试。按仓库检查约束拆分过长文件。失败、跳过、未实测和通过应分别说明。发布前确认安装包来自目标源码、版本与签名一致、校验值可复算。[第三方许可](THIRD_PARTY.md)与[品牌声明](TRADEMARKS.md)和代码一起维护。

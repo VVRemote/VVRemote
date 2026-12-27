@@ -27,12 +27,12 @@ install -d \
   "$test_root/fakebin" \
   "$test_root/home" \
   "$test_root/payload/bin" \
-  "$test_root/payload/share/vibepollo/web/v2" \
+  "$test_root/payload/share/vibepollo/web/classic" \
   "$test_root/runtime"
 install -m 0755 /usr/bin/env "$test_root/payload/bin/vibepollo"
 touch "$test_root/payload/share/vibepollo/apps.json" \
   "$test_root/payload/share/vibepollo/web/index.html" \
-  "$test_root/payload/share/vibepollo/web/v2/index.html"
+  "$test_root/payload/share/vibepollo/web/classic/index.html"
 cat > "$test_root/fakebin/systemctl" <<'EOF'
 #!/usr/bin/env bash
 printf '%s\n' "$*" >> "$STEAMOS_TEST_LOG"

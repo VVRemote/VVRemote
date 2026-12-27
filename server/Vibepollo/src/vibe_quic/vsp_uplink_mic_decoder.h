@@ -141,6 +141,7 @@ namespace vibe::audio {
   }
 
   struct DecodedUplinkMicFrame {
+    uint64_t session_id = 0;
     uint16_t mic_seq = 0;
     uint8_t wire_flags = 0;
     UplinkCodecKind codec = UplinkCodecKind::Opus48k;
@@ -199,13 +200,13 @@ namespace vibe::audio {
 
     void reset() noexcept {
       std::lock_guard<std::mutex> lk(mutex_);
-      ring_head_ = 0;
-      ring_count_ = 0;
-      has_prev_16k_ = false;
-      prev_16k_sample_ = 0;
-      has_last_seq_ = false;
-      last_seq_ = 0;
+      bind_locked(0);
       stats_ = {};
+    }
+
+    void discard_session(uint64_t session) noexcept {
+      std::lock_guard<std::mutex> lk(mutex_);
+      if (session_id_ == session) bind_locked(0);
     }
 
     /// Decodes a VSP/1 `UplinkMicPacket`:
@@ -217,12 +218,14 @@ namespace vibe::audio {
 
       {
         std::lock_guard<std::mutex> lk(mutex_);
+        if (session_id_ != pkt.session_id) bind_locked(pkt.session_id);
         const std::span<const uint8_t> payload(pkt.opus_payload.data(), pkt.opus_payload.size());
         if (payload.empty()) {
           ++stats_.undecodable_packets_dropped;
           return false;
         }
 
+        frame.session_id = pkt.session_id;
         frame.mic_seq = pkt.info.mic_seq;
         frame.wire_flags = pkt.info.flags;
         frame.bypass_host_software_aec = (pkt.info.bypass_host_software_aec != 0U);
@@ -315,8 +318,16 @@ namespace vibe::audio {
       return true;
     }
 
-    std::size_t pop_pcm_48khz(std::span<int16_t> out_pcm_48k) noexcept {
+    std::size_t pop_pcm_48khz(std::span<int16_t> out_pcm_48k, uint64_t session = 0) noexcept {
       std::lock_guard<std::mutex> lk(mutex_);
+      if (session != session_id_) return 0;
+      // Keep at most 60 ms of live voice after a slow device open.
+      if (session && ring_count_ > kMaxDecoded48kFrameSamples) {
+        const auto stale = ring_count_ - kMaxDecoded48kFrameSamples;
+        ring_head_ = (ring_head_ + stale) % ring_cap_;
+        ring_count_ -= stale;
+        stats_.ring_overflow_samples_dropped += stale;
+      }
       const std::size_t to_read = std::min(out_pcm_48k.size(), ring_count_);
       for (std::size_t i = 0; i < to_read; ++i) {
         out_pcm_48k[i] = ring_[(ring_head_ + i) % ring_cap_];
@@ -337,6 +348,19 @@ namespace vibe::audio {
     }
 
   private:
+    void bind_locked(uint64_t session) noexcept {
+      session_id_ = session;
+      ring_head_ = 0;
+      ring_count_ = 0;
+      has_prev_16k_ = false;
+      prev_16k_sample_ = 0;
+      has_last_seq_ = false;
+      last_seq_ = 0;
+#if defined(VIBE_HAS_NATIVE_LIBOPUS_DECODER)
+      if (opus_decoder_) opus_decoder_ctl(opus_decoder_, OPUS_RESET_STATE);
+#endif
+    }
+
     int decode_opus_locked(
       std::span<const uint8_t> opus_payload,
       std::array<int16_t, kMaxDecoded48kFrameSamples> &out_buf
@@ -381,6 +405,7 @@ namespace vibe::audio {
     }
 
     mutable std::mutex mutex_;
+    uint64_t session_id_ = 0;
     std::size_t ring_cap_ = kDefaultMicRingCapacitySamples;
     std::vector<int16_t> ring_;
     std::size_t ring_head_ = 0;

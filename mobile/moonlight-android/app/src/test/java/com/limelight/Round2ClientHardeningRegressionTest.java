@@ -36,6 +36,7 @@ import com.limelight.utils.WindowsVkConstants;
 import com.limelight.vibe.NetworkHandoverCoordinator;
 import com.limelight.vibe.VibeDuplexMicController;
 import com.limelight.vibe.VibeEd25519IdentityManager;
+import com.limelight.vibe.VibeProtocolConstants;
 import com.limelight.vibe.VibeQuicNativeBridge;
 import com.limelight.vibe.VibeSessionCoordinator;
 import com.limelight.vibe.VibeVsyncFramePacer;
@@ -130,7 +131,7 @@ public class Round2ClientHardeningRegressionTest {
         // Live invocation into Rust JNI exports with both 0L and non-zero clientHandle > 0L (traversing full 13-arg stack frame)
         for (long h : new long[]{0L, 0x7FFF_0099L}) {
             assertTrue(VibeQuicNativeBridge.nativeSendPointerKeyAndWheel(
-                    h, 0, 7, 120, -45, VibeQuicNativeBridge.POINTER_MODE_ABSOLUTE_NORM,
+                    h, 0, 7, 120, -45, VibeProtocolConstants.POINTER_MODE_ABSOLUTE_NORM,
                     120, -120, 1, true, true, 3,
                     VibeQuicNativeBridge.packEdgeVkCode(WindowsVkConstants.VK_RETURN, true)) < 0);
             assertTrue(VibeQuicNativeBridge.nativeNotifyPathHandover(h, 1001L, 1, "10.144.144.1:48443") < 0);

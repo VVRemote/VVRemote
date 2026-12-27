@@ -1,10 +1,21 @@
 package com.limelight.utils;
 
 import android.app.Activity;
-import androidx.appcompat.app.AlertDialog;
+import android.content.ClipData;
+import android.content.ClipboardManager;
+import android.content.Context;
 import android.content.DialogInterface;
 import android.os.Build;
+import android.text.TextUtils;
+import android.view.LayoutInflater;
+import android.view.View;
 import android.widget.Button;
+import android.widget.ImageView;
+import android.widget.TextView;
+import android.widget.Toast;
+
+import androidx.annotation.Nullable;
+import androidx.appcompat.app.AlertDialog;
 
 import com.limelight.LimeLog;
 import com.limelight.R;
@@ -15,18 +26,39 @@ import java.util.ArrayList;
 public class Dialog implements Runnable {
     private final String title;
     private final String message;
+    @Nullable
+    private final String diagnostics;
     private final Activity activity;
+    @Nullable
     private final Runnable runOnDismiss;
+    @Nullable
+    private final Runnable onReconnect;
+    private final boolean recoveryMode;
 
     private AlertDialog alert;
 
     private static final ArrayList<Dialog> rundownDialogs = new ArrayList<>();
 
-    private Dialog(Activity activity, String title, String message, Runnable runOnDismiss) {
+    private Dialog(Activity activity, String title, String message, @Nullable Runnable runOnDismiss) {
+        this(activity, title, message, null, runOnDismiss, null, false);
+    }
+
+    private Dialog(
+            Activity activity,
+            String title,
+            String message,
+            @Nullable String diagnostics,
+            @Nullable Runnable runOnDismiss,
+            @Nullable Runnable onReconnect,
+            boolean recoveryMode
+    ) {
         this.activity = activity;
         this.title = title;
         this.message = message;
+        this.diagnostics = diagnostics;
         this.runOnDismiss = runOnDismiss;
+        this.onReconnect = onReconnect;
+        this.recoveryMode = recoveryMode;
     }
 
     private static boolean isActivityDead(Activity activity) {
@@ -85,41 +117,140 @@ public class Dialog implements Runnable {
         activity.runOnUiThread(new Dialog(activity, title, message, runOnDismiss));
     }
 
+    public static void displayRecoveryDialog(
+            Activity activity,
+            String title,
+            String summary,
+            @Nullable String diagnostics,
+            @Nullable Runnable onReconnect,
+            @Nullable Runnable onClose
+    ) {
+        if (isActivityDead(activity)) {
+            return;
+        }
+        activity.runOnUiThread(new Dialog(
+                activity, title, summary, diagnostics, onClose, onReconnect, true));
+    }
+
+    private void dismissTracked() {
+        synchronized (rundownDialogs) {
+            rundownDialogs.remove(Dialog.this);
+            safeDismiss(alert);
+        }
+    }
+
+    private View buildRecoveryContentView() {
+        Context themed = VibeDialogs.themed(activity);
+        View content = LayoutInflater.from(themed)
+                .inflate(R.layout.dialog_stream_recovery, null, false);
+
+        View detailsSection = content.findViewById(R.id.streamRecoveryDetailsSection);
+        if (TextUtils.isEmpty(diagnostics)) {
+            detailsSection.setVisibility(View.GONE);
+        } else {
+            View toggle = content.findViewById(R.id.streamRecoveryDetailsToggle);
+            ImageView chevron = content.findViewById(R.id.streamRecoveryDetailsChevron);
+            View detailsContainer = content.findViewById(R.id.streamRecoveryDetailsContainer);
+            TextView diagnosticsText = content.findViewById(R.id.streamRecoveryDiagnosticsText);
+            View copyButton = content.findViewById(R.id.streamRecoveryCopyDetailsBtn);
+
+            diagnosticsText.setText(diagnostics);
+            detailsContainer.setVisibility(View.GONE);
+            toggle.setOnClickListener(v -> {
+                boolean expand = detailsContainer.getVisibility() != View.VISIBLE;
+                detailsContainer.setVisibility(expand ? View.VISIBLE : View.GONE);
+                chevron.setImageResource(expand
+                        ? R.drawable.ic_vibe_chevron_up
+                        : R.drawable.ic_vibe_chevron_down);
+            });
+            copyButton.setOnClickListener(v -> {
+                ClipboardManager cm = (ClipboardManager) activity.getSystemService(Context.CLIPBOARD_SERVICE);
+                if (cm != null) {
+                    cm.setPrimaryClip(ClipData.newPlainText(
+                            activity.getString(R.string.stream_recovery_technical_details),
+                            diagnostics));
+                    Toast.makeText(activity, R.string.stream_recovery_details_copied, Toast.LENGTH_SHORT).show();
+                }
+            });
+        }
+        return content;
+    }
+
     @Override
     public void run() {
         if (isActivityDead(activity)) {
             return;
         }
 
-        alert = com.limelight.utils.VibeDialogs.builder(activity).create();
-        alert.setTitle(title);
-        alert.setMessage(message);
-        alert.setCancelable(false);
-        alert.setCanceledOnTouchOutside(false);
+        if (recoveryMode) {
+            alert = VibeDialogs.builder(activity)
+                    .setTitle(title)
+                    .setMessage(message)
+                    .setView(buildRecoveryContentView())
+                    .create();
+            alert.setCancelable(false);
+            alert.setCanceledOnTouchOutside(false);
 
-        alert.setButton(AlertDialog.BUTTON_POSITIVE, activity.getResources().getText(android.R.string.ok), new DialogInterface.OnClickListener() {
-            public void onClick(DialogInterface dialog, int which) {
-                synchronized (rundownDialogs) {
-                    rundownDialogs.remove(Dialog.this);
-                    safeDismiss(alert);
-                }
-                if (runOnDismiss != null) {
-                    runOnDismiss.run();
-                }
+            if (onReconnect != null) {
+                alert.setButton(AlertDialog.BUTTON_POSITIVE,
+                        activity.getResources().getText(R.string.stream_recovery_reconnect),
+                        (dialog, which) -> {
+                            dismissTracked();
+                            onReconnect.run();
+                        });
+                alert.setButton(AlertDialog.BUTTON_NEGATIVE,
+                        activity.getResources().getText(R.string.stream_recovery_close),
+                        (dialog, which) -> {
+                            dismissTracked();
+                            if (runOnDismiss != null) {
+                                runOnDismiss.run();
+                            }
+                        });
+            } else {
+                alert.setButton(AlertDialog.BUTTON_POSITIVE,
+                        activity.getResources().getText(R.string.stream_recovery_close),
+                        (dialog, which) -> {
+                            dismissTracked();
+                            if (runOnDismiss != null) {
+                                runOnDismiss.run();
+                            }
+                        });
             }
-        });
-        alert.setButton(AlertDialog.BUTTON_NEUTRAL, activity.getResources().getText(R.string.help), new DialogInterface.OnClickListener() {
-            public void onClick(DialogInterface dialog, int which) {
-                synchronized (rundownDialogs) {
-                    rundownDialogs.remove(Dialog.this);
-                    safeDismiss(alert);
+            alert.setButton(AlertDialog.BUTTON_NEUTRAL,
+                    activity.getResources().getText(R.string.help),
+                    (dialog, which) -> {
+                        dismissTracked();
+                        if (runOnDismiss != null) {
+                            runOnDismiss.run();
+                        }
+                        HelpLauncher.launchTroubleshooting(activity);
+                    });
+        } else {
+            alert = com.limelight.utils.VibeDialogs.builder(activity).create();
+            alert.setTitle(title);
+            alert.setMessage(message);
+            alert.setCancelable(false);
+            alert.setCanceledOnTouchOutside(false);
+
+            alert.setButton(AlertDialog.BUTTON_POSITIVE, activity.getResources().getText(android.R.string.ok), new DialogInterface.OnClickListener() {
+                public void onClick(DialogInterface dialog, int which) {
+                    dismissTracked();
+                    if (runOnDismiss != null) {
+                        runOnDismiss.run();
+                    }
                 }
-                if (runOnDismiss != null) {
-                    runOnDismiss.run();
+            });
+            alert.setButton(AlertDialog.BUTTON_NEUTRAL, activity.getResources().getText(R.string.help), new DialogInterface.OnClickListener() {
+                public void onClick(DialogInterface dialog, int which) {
+                    dismissTracked();
+                    if (runOnDismiss != null) {
+                        runOnDismiss.run();
+                    }
+                    HelpLauncher.launchTroubleshooting(activity);
                 }
-                HelpLauncher.launchTroubleshooting(activity);
-            }
-        });
+            });
+        }
+
         alert.setOnShowListener(new DialogInterface.OnShowListener() {
             @Override
             public void onShow(DialogInterface dialog) {

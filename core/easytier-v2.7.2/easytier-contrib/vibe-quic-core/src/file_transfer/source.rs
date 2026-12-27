@@ -30,6 +30,7 @@ pub(crate) struct Source {
 pub(crate) enum SendFailure {
     Source(u64),
     Stream(String),
+    Stopped { discard: bool },
 }
 
 impl Source {
@@ -127,6 +128,7 @@ impl Source {
         action: u32,
         transfer_id: u64,
         start: u64,
+        progress: &(dyn Fn(u64) -> i32 + Sync),
     ) -> Result<(), SendFailure> {
         if start > self.size {
             return Err(SendFailure::Source(ERR_CODE_SOURCE_MODIFIED));
@@ -142,6 +144,10 @@ impl Source {
         ];
         let mut offset = start;
         while offset < self.size {
+            let stop = progress(offset);
+            if stop != 0 {
+                return Err(SendFailure::Stopped { discard: stop == 1 });
+            }
             (self, frames) = self
                 .next_batch(offset, offset == start, frames)
                 .await
@@ -155,66 +161,12 @@ impl Source {
             }
         }
         drop(frames);
-        self.verify().await.map_err(SendFailure::Source)
-    }
-
-    /// Cooperative-cancellation variant of `send`. Only cancels around network
-    /// `send_file_msg` awaits, never while a `spawn_blocking` disk read or
-    /// verification holds `self.file`, so the OS file handle is guaranteed
-    /// closed before the worker returns `Ok(false)`.
-    pub(crate) async fn send_cancellable(
-        mut self,
-        tx: &mut SendStream,
-        pacing: &SharedGccPacingHandle,
-        action: u32,
-        transfer_id: u64,
-        start: u64,
-        cancel_rx: &mut tokio::sync::watch::Receiver<bool>,
-    ) -> Result<bool, SendFailure> {
-        if start > self.size {
-            return Err(SendFailure::Source(ERR_CODE_SOURCE_MODIFIED));
-        }
-        let mut frames = vec![
-            FileTransferMessage {
-                action,
-                transfer_id,
-                total_bytes: self.size,
-                ..Default::default()
-            };
-            CHUNKS_PER_READ
-        ];
-        let mut offset = start;
-        while offset < self.size {
-            if *cancel_rx.borrow() {
-                return Ok(false);
-            }
-            (self, frames) = self
-                .next_batch(offset, offset == start, frames)
-                .await
-                .map_err(SendFailure::Source)?;
-            for frame in &frames {
-                if *cancel_rx.borrow() {
-                    return Ok(false);
-                }
-                pacing.notify_bulk_stream_activity(frame.chunk_bytes.len());
-                tokio::select! {
-                    biased;
-                    _ = cancel_rx.wait_for(|&c| c) => {
-                        return Ok(false);
-                    }
-                    res = send_file_msg(tx, frame) => {
-                        res.map_err(SendFailure::Stream)?;
-                    }
-                }
-                offset += frame.chunk_bytes.len() as u64;
-            }
-        }
-        drop(frames);
-        if *cancel_rx.borrow() {
-            return Ok(false);
-        }
         self.verify().await.map_err(SendFailure::Source)?;
-        Ok(true)
+        let stop = progress(offset);
+        if stop != 0 {
+            return Err(SendFailure::Stopped { discard: stop == 1 });
+        }
+        Ok(())
     }
 }
 

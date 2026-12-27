@@ -24,16 +24,16 @@ function findRepoRoot(startDir: string): string {
   return startDir;
 }
 
-// Legacy is the default interface and builds at the web root.
+// Classic legacy fallback builds under assets/web/classic so v2 owns the web root.
 function resolveAssetsDstPath(): string {
   const repoRoot = findRepoRoot(CONFIG_DIR);
   const dst = process.env.SUNSHINE_LEGACY_WEB_OUTPUT_DIR
     ? resolve(process.env.SUNSHINE_LEGACY_WEB_OUTPUT_DIR)
-    : resolve(repoRoot, 'build/assets/web');
-  const v2Output = resolve(repoRoot, 'build/assets/web/v2');
+    : resolve(repoRoot, 'build/assets/web/classic');
+  const rootWebOutput = resolve(repoRoot, 'build/assets/web');
 
-  if (dst.toLowerCase() === v2Output.toLowerCase()) {
-    throw new Error('SUNSHINE_LEGACY_WEB_OUTPUT_DIR must not overwrite the v2 web output.');
+  if (dst.toLowerCase() === rootWebOutput.toLowerCase()) {
+    throw new Error('SUNSHINE_LEGACY_WEB_OUTPUT_DIR must not overwrite the root v2 web output.');
   }
 
   return dst;
@@ -127,7 +127,7 @@ export default defineConfig(({ mode }) => {
 
   return {
     root: resolve(assetsSrcPath),
-    base: '/',
+    base: '/classic/',
     resolve: {
       alias: { '@': resolve(assetsSrcPath) },
     },

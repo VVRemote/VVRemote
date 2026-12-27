@@ -2,7 +2,7 @@ import { act, cleanup, fireEvent, render, screen } from '@testing-library/react'
 import { afterEach, expect, it } from 'vitest';
 import { DEFAULT_EASYTIER_BOOTSTRAP_PEER as seed } from '@/generated/vspConstants';
 import { NetworkDiagnosticsView } from '@/features/network/NetworkDiagnosticsView';
-import { type HostDiagnosticsSnapshot, validateEasyTierUrisLocal } from '@/lib/tauriBridge';
+import { type HostDiagnosticsSnapshot } from '@/lib/tauriBridge';
 import { initialMockBootstrap } from '@/lib/tauriMockFixture';
 import { useWorkbenchStore } from '@/store/useWorkbenchStore';
 
@@ -22,7 +22,6 @@ it('keeps bootstrap latency separate until an actual remote route arrives', asyn
   useWorkbenchStore.setState({
     hostStatus: { ...initialMockBootstrap.host_status, easytier_enabled: true },
     hostConfig: { easytier_peers: 'wss://test.invalid:4443' },
-    uriReport: validateEasyTierUrisLocal('wss://test.invalid:4443'),
     hostDiagnostics: diag,
   });
   render(<NetworkDiagnosticsView />);
@@ -67,7 +66,7 @@ it('renders each server RTT beside its own address and never assigns the fastest
   };
   useWorkbenchStore.setState({
     hostStatus: {...initialMockBootstrap.host_status, easytier_enabled: true},
-    hostConfig: {easytier_peers: peers}, uriReport: validateEasyTierUrisLocal(peers), hostDiagnostics: diag,
+    hostConfig: {easytier_peers: peers}, hostDiagnostics: diag,
   });
   render(<NetworkDiagnosticsView />);
   await screen.findByText(/P2P 预热/);
@@ -78,7 +77,7 @@ it('renders each server RTT beside its own address and never assigns the fastest
   expect(screen.getByText(custom).parentElement).toHaveTextContent('—');
   act(() => useWorkbenchStore.setState({
     hostConfig: {easytier_peers: seed, easytier_saved_servers: [{uri: custom, enabled: false}]},
-    uriReport: validateEasyTierUrisLocal(seed), hostDiagnostics: diag,
+    hostDiagnostics: diag,
   }));
   expect(screen.queryByText(custom)).not.toBeInTheDocument();
   expect(screen.queryByText(/37.8 ms/)).not.toBeInTheDocument();

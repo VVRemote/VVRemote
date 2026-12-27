@@ -36,7 +36,7 @@ import java.util.concurrent.atomic.AtomicInteger;
  *         prior to {@code 3:1} decimation ({@code 48 kHz -> 16 kHz});</li>
  *     <li>Continuous {@code firHistory46} persistence across consecutive 480-sample 10 ms frames,
  *         resetting ONLY on session start/restart or after an explicit VAD silence gap;</li>
- *     <li>Explicit {@link #MIC_FLAG_CODEC_G711_VM} ({@code 0x10}) wire codec discriminator sent via
+ *     <li>Explicit {@link VibeProtocolConstants#MIC_FLAG_CODEC_G711_VM} ({@code 0x10}) wire codec discriminator sent via
  *         {@link VibeQuicNativeBridge#sendUplinkMicWithFlags} on {@code "VM"} 164 B G.711
  *         mu-law envelopes (and {@code 0} on real Opus bitstreams).</li>
  * </ul>
@@ -57,12 +57,6 @@ public final class VibeDuplexMicController {
     public static final int FIR_TAP_COUNT = FIR_TAPS;
     public static final int FIR_HISTORY_LEN = FIR_TAPS - 1; // 46 history samples
     private static final int FIR_CENTER_INDEX = FIR_HISTORY_LEN / 2; // 23
-
-    public static final int MIC_FLAG_CLIENT_HW_AEC_ACTIVE = VibeProtocolConstants.MIC_FLAG_CLIENT_HW_AEC_ACTIVE;
-    public static final int MIC_FLAG_VAD_SPEECH = VibeProtocolConstants.MIC_FLAG_VAD_SPEECH;
-    public static final int MIC_FLAG_OPUS_INBAND_FEC = VibeProtocolConstants.MIC_FLAG_OPUS_INBAND_FEC;
-    public static final int MIC_FLAG_STEREO = VibeProtocolConstants.MIC_FLAG_STEREO;
-    public static final int MIC_FLAG_CODEC_G711_VM = VibeProtocolConstants.MIC_FLAG_CODEC_G711_VM;
 
     // 47-tap Type-I symmetric Blackman-Harris windowed-sinc Q15 low-pass FIR (fc = 6025 Hz @ 48 kHz):
     // exact unity DC gain sum(FIR_Q15_TAPS) == 32768 (0.000 dB), < 0.21 dB ripple across 0..4.5 kHz,
@@ -111,14 +105,13 @@ public final class VibeDuplexMicController {
     private final short[] pcmFrameScratch = new short[SAMPLES_PER_10MS_FRAME];
     private final short[] firHistory46 = new short[FIR_HISTORY_LEN];
     private final byte[] encodedPayloadScratch = new byte[COMPACT_SPEECH_FRAME_BYTES];
-    private final AssembledFrameConsumer liveUplinkConsumer =
-            (pcm480, encoded164) -> sendAssembledG711VmFrame(encoded164);
     private int pcmAccumSamples = 0;
 
     private volatile long activeClientHandle = 0L;
     private volatile AndroidAudioRenderer downlinkRenderer;
     private volatile boolean hwAecEngaged = false;
-    private Thread captureThread;
+    private volatile Thread captureThread;
+    private volatile long captureHandle;
 
     public VibeDuplexMicController(@NonNull Context context) {
         this.appContext = context.getApplicationContext();
@@ -228,19 +221,19 @@ public final class VibeDuplexMicController {
     ) {
         int flags = 0;
         if (clientHwAecActive) {
-            flags |= MIC_FLAG_CLIENT_HW_AEC_ACTIVE;
+            flags |= VibeProtocolConstants.MIC_FLAG_CLIENT_HW_AEC_ACTIVE;
         }
         if (vadSpeech) {
-            flags |= MIC_FLAG_VAD_SPEECH;
+            flags |= VibeProtocolConstants.MIC_FLAG_VAD_SPEECH;
         }
         if (opusInbandFec && !g711VmEnvelope) {
-            flags |= MIC_FLAG_OPUS_INBAND_FEC;
+            flags |= VibeProtocolConstants.MIC_FLAG_OPUS_INBAND_FEC;
         }
         if (stereo) {
-            flags |= MIC_FLAG_STEREO;
+            flags |= VibeProtocolConstants.MIC_FLAG_STEREO;
         }
         if (g711VmEnvelope) {
-            flags |= MIC_FLAG_CODEC_G711_VM;
+            flags |= VibeProtocolConstants.MIC_FLAG_CODEC_G711_VM;
         }
         return flags;
     }
@@ -268,22 +261,24 @@ public final class VibeDuplexMicController {
                 computeAcousticEchoDelayUs(hwAecActive, estimatedOutputPathDelayUs));
     }
 
+    public boolean negotiated() {
+        long handle = activeClientHandle;
+        return handle > 0 && VibeQuicNativeBridge.isNativeLoaded()
+                && VibeQuicNativeBridge.nativeMicUplinkActive(handle);
+    }
+
     public boolean start() {
-        if (activeClientHandle <= 0L) {
-            LimeLog.warning("VibeDuplexMicController: refusing to start AudioRecord when activeClientHandle <= 0L");
-            return false;
-        }
+        if (!negotiated()) return false;
         if (!hasRecordAudioPermission()) {
             LimeLog.warning("VibeDuplexMicController: RECORD_AUDIO permission not granted");
             return false;
         }
         synchronized (lifecycleLock) {
-            if (activeClientHandle <= 0L) {
-                return false;
-            }
-            if (running.get()) {
-                return true;
-            }
+            long handle = activeClientHandle;
+            if (!negotiated() || handle != activeClientHandle) return false;
+            if (running.get()) return captureHandle == handle;
+            if (captureThread != null && captureThread.isAlive()) return false;
+            captureHandle = handle;
             resetAccumulatorState();
             running.set(true);
             captureThread = new Thread(this::runCaptureLoop, "VspDuplexMicUplink");
@@ -300,7 +295,6 @@ public final class VibeDuplexMicController {
                 return;
             }
             t = captureThread;
-            captureThread = null;
             hwAecEngaged = false;
         }
         if (t != null && t != Thread.currentThread()) {
@@ -319,14 +313,14 @@ public final class VibeDuplexMicController {
 
     /**
      * Dispatches a 164-byte {@code "VM"} G.711 mu-law speech envelope with explicit
-     * {@link #MIC_FLAG_CODEC_G711_VM} ({@code 0x10}) set.
+     * {@link VibeProtocolConstants#MIC_FLAG_CODEC_G711_VM} ({@code 0x10}) set.
      */
     public int sendAssembledG711VmFrame(@NonNull byte[] encoded164) {
         return dispatchUplinkPayload(encoded164, true, false, false, true);
     }
 
     /**
-     * Dispatches a real Opus microphone bitstream with {@link #MIC_FLAG_CODEC_G711_VM} cleared
+     * Dispatches a real Opus microphone bitstream with {@link VibeProtocolConstants#MIC_FLAG_CODEC_G711_VM} cleared
      * ({@code 0}), even if the Opus TOC/frame header happens to begin with {@code 0x56 0x4D}.
      */
     public int sendOpusUplinkFrame(
@@ -345,8 +339,8 @@ public final class VibeDuplexMicController {
             boolean stereo,
             boolean g711VmEnvelope
     ) {
-        long handle = activeClientHandle;
-        if (handle <= 0L) {
+        long handle = Thread.currentThread() == captureThread ? captureHandle : activeClientHandle;
+        if (handle <= 0L || handle != activeClientHandle) {
             return -1;
         }
         AndroidAudioRenderer renderer = downlinkRenderer;
@@ -369,7 +363,16 @@ public final class VibeDuplexMicController {
                 payloadBytes);
     }
 
+    private boolean canCapture(long handle) {
+        return running.get() && Thread.currentThread() == captureThread && handle == activeClientHandle
+                && !Thread.currentThread().isInterrupted() && negotiated();
+    }
+
     private void runCaptureLoop() {
+        final long handle = captureHandle;
+        final AssembledFrameConsumer send = (pcm480, encoded164) -> {
+            if (canCapture(handle)) sendAssembledG711VmFrame(encoded164);
+        };
         Process.setThreadPriority(Process.THREAD_PRIORITY_URGENT_AUDIO);
         int minBuf = AudioRecord.getMinBufferSize(
                 SAMPLE_RATE_HZ,
@@ -385,10 +388,7 @@ public final class VibeDuplexMicController {
         NoiseSuppressor ns = null;
 
         try {
-            if (activeClientHandle <= 0L) {
-                running.set(false);
-                return;
-            }
+            if (!canCapture(handle)) return;
             record = new AudioRecord(
                     MediaRecorder.AudioSource.VOICE_COMMUNICATION,
                     SAMPLE_RATE_HZ,
@@ -417,12 +417,10 @@ public final class VibeDuplexMicController {
 
             final ShortBuffer directShortView = directPcmReadBuffer.asShortBuffer();
             resetAccumulatorState();
+            if (!canCapture(handle)) return;
             record.startRecording();
 
-            while (running.get() && !Thread.currentThread().isInterrupted()) {
-                if (activeClientHandle <= 0L) {
-                    break;
-                }
+            while (canCapture(handle)) {
                 int neededSamples = SAMPLES_PER_10MS_FRAME - pcmAccumSamples;
                 directPcmReadBuffer.clear();
                 int bytesRead = record.read(directPcmReadBuffer, neededSamples * 2);
@@ -434,12 +432,7 @@ public final class VibeDuplexMicController {
                 int toCopy = Math.min(samplesRead, captureReadScratch.length);
                 directShortView.position(0);
                 directShortView.get(captureReadScratch, 0, toCopy);
-                boolean canTransmit = activeClientHandle > 0L && VibeQuicNativeBridge.isNativeLoaded();
-                ingestCapturedPcmSamples(
-                        captureReadScratch,
-                        0,
-                        toCopy,
-                        canTransmit ? liveUplinkConsumer : null);
+                ingestCapturedPcmSamples(captureReadScratch, 0, toCopy, send);
             }
         } catch (Throwable t) {
             LimeLog.warning("VibeDuplexMicController loop terminated: " + t.getMessage());

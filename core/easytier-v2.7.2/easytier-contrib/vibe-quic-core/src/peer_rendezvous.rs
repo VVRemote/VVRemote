@@ -205,8 +205,10 @@ impl PeerRendezvousHandler for Service {
                 {
                     return Err(DENIED.into());
                 }
+                append_wan_candidate(&mut addresses,
+                    crate::portmap_gateway::query_global_effective_wan_endpoint(local_addr.port()));
                 if let Some(a) = mapped.filter(|a| race::valid_public(*a)) {
-                    addresses.push(a);
+                    append_wan_candidate(&mut addresses, Some(a));
                 }
                 // One outbound opening packet on the listening socket. Never
                 // overwrite an active stream's token or start a background wave.
@@ -245,11 +247,6 @@ impl PeerRendezvousHandler for Service {
                 })
                 .await
                 .map_err(|_| DENIED)?;
-                if let Some(mapped) = crate::portmap_gateway::query_global_mapped_wan_endpoint()
-                    && race::valid_public(mapped.into())
-                {
-                    addresses.push(mapped.into())
-                }
             }
             if !current(socket, &pipe) || !allowed() {
                 return Err(DENIED.into());
@@ -265,6 +262,18 @@ impl PeerRendezvousHandler for Service {
                 .encode_to_vec(),
             )
         })
+    }
+}
+
+fn append_wan_candidate(addresses: &mut Vec<SocketAddr>, wan: Option<SocketAddr>) {
+    if let Some(mapped) = wan
+        && race::valid_public(mapped)
+        && !addresses.contains(&mapped)
+    {
+        if addresses.len() >= 6 {
+            addresses.truncate(5);
+        }
+        addresses.push(mapped);
     }
 }
 
@@ -336,5 +345,28 @@ mod timing_tests {
         assert!(Arc::ptr_eq(&next, &service.sample((1, 0)).0));
         assert!(service.sample((2, 0)).1);
         assert!(service.sample((2, 1)).1);
+    }
+
+    #[test]
+    fn wan_candidate_preserves_six_entry_cap_and_rejects_non_public_addresses() {
+        let mut addrs: Vec<SocketAddr> = (1..=6)
+            .map(|i| format!("192.168.1.{i}:47999").parse().unwrap())
+            .collect();
+        // CGNAT and RFC 1918 candidates must be rejected.
+        append_wan_candidate(&mut addrs, Some("100.64.1.2:48001".parse().unwrap()));
+        append_wan_candidate(&mut addrs, Some("10.0.0.5:48001".parse().unwrap()));
+        append_wan_candidate(&mut addrs, Some("1.1.1.1:80".parse().unwrap()));
+        assert_eq!(addrs.len(), 6);
+        assert!(!addrs.iter().any(|a| a.port() == 48001 || a.port() == 80));
+
+        // Valid public WAN with asymmetric port must be included without exceeding 6 entries.
+        let manual_wan: SocketAddr = "8.8.8.8:48001".parse().unwrap();
+        append_wan_candidate(&mut addrs, Some(manual_wan));
+        assert_eq!(addrs.len(), 6);
+        assert!(addrs.contains(&manual_wan));
+
+        // Duplicate insertion is a no-op.
+        append_wan_candidate(&mut addrs, Some(manual_wan));
+        assert_eq!(addrs.len(), 6);
     }
 }

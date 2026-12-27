@@ -52,7 +52,7 @@ runtime_file="$install_root/local-runtime.env"
 [[ -n "$payload" && -d "$payload" && ! -L "$payload" ]] || die '--payload must name a real directory'
 payload=$(CDPATH= cd -- "$payload" && pwd -P)
 [[ -f "$payload/bin/vibepollo" && -x "$payload/bin/vibepollo" && ! -L "$payload/bin/vibepollo" ]] || die 'payload executable is missing'
-for asset in apps.json web/index.html web/v2/index.html; do
+for asset in apps.json web/index.html web/classic/index.html; do
   [[ -f "$payload/share/vibepollo/$asset" ]] || die "payload is missing $asset"
 done
 for command in python3 systemctl journalctl curl timeout flock ss readlink; do
