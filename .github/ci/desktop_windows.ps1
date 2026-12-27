@@ -1,4 +1,13 @@
+param([switch]$CompilerKey)
 $ErrorActionPreference = "Stop"
+$VsWhere = "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe"
+$VsPath = & $VsWhere -latest -products * -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -property installationPath
+if (-not $VsPath) { throw "Missing the Visual Studio C++ toolchain" }
+if ($CompilerKey) {
+  $version = Get-Content -Raw -LiteralPath "$VsPath\VC\Auxiliary\Build\Microsoft.VCToolsVersion.default.txt"
+  return "msvc-$($version.Trim())"
+}
+
 $FfiLib = "$env:GITHUB_WORKSPACE/core/easytier-v2.7.2/target/release/easytier_ffi.lib"
 if (-not (Test-Path $FfiLib)) { throw "Missing $FfiLib" }
 
@@ -29,8 +38,6 @@ if (-not $AvHeader) {
 if (-not $AvHeader) { throw "Failed to locate avcodec.h in $SdkCache" }
 $FfmpegRoot = ($AvHeader.Directory.Parent.Parent.FullName -replace '\\', '/')
 
-$VsWhere = "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe"
-$VsPath = & $VsWhere -latest -products * -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -property installationPath
 & "$VsPath\Common7\Tools\Launch-VsDevShell.ps1" -Arch amd64 -HostArch amd64 -SkipAutomaticLocation
 cmake -S desktop/stage-worker -B desktop/stage-worker/build -G Ninja `
   -DCMAKE_BUILD_TYPE=Release `
@@ -54,8 +61,8 @@ Get-ChildItem "$FfmpegRoot/bin" -Filter "*.dll" | ForEach-Object {
   }
 }
 
-sccache -s
-try { sccache --stop-server 2>$null } catch {}
+sccache --show-stats --stats-format=json > desktop/stage-worker/build/sccache.json
+sccache --stop-server
 ctest --test-dir desktop/stage-worker/build --output-on-failure --verbose --no-tests=error
 if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 

@@ -161,14 +161,31 @@ jobs:
         uses: taiki-e/install-action@v2
         with:
           tool: sccache
+      - name: Identify the C++ compiler and cache format
+        id: cpp
+        shell: pwsh
+        run: |
+          if ($IsWindows) {
+            $compiler = ./.github/ci/desktop_windows.ps1 -CompilerKey
+            $scripts = 'HEAD:.github/ci/desktop_windows.ps1'
+          } else {
+            $compiler = "gcc-$(g++ -dumpfullversion -dumpversion)"
+            $scripts = 'HEAD:.github/ci/desktop_linux.sh', 'HEAD:.github/ci/desktop_linux_ffmpeg.sh', 'HEAD:.github/ci/desktop_packages.sh'
+          }
+          $recipe = git rev-parse HEAD:core/easytier-v2.7.2/easytier-contrib/vv_mesh_seed.inc $scripts
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          "recipe=$($recipe -join '-')" >> $env:GITHUB_OUTPUT
+          $version = (sccache --version).Split(' ')[-1]
+          "family=sccache-cpp-v4-$env:RUNNER_OS-$env:RUNNER_ARCH-$compiler-$version" >> $env:GITHUB_OUTPUT
       - name: Restore compiler objects
-        uses: actions/cache@v5
+        id: cpp_restore
+        uses: actions/cache/restore@v5
         with:
           path: ${{ runner.temp }}/sccache-cpp
-          key: sccache-cpp-v3-${{ runner.os }}-${{ inputs.cpp_tree }}
+          key: ${{ steps.cpp.outputs.family }}-${{ inputs.cpp_tree }}-${{ steps.cpp.outputs.recipe }}
           restore-keys: |
+            ${{ steps.cpp.outputs.family }}-
             sccache-cpp-v3-${{ runner.os }}-
-            sccache-cpp-v2-${{ runner.os }}-
       - name: Cache CMake sources only
         uses: actions/cache@v5
         with:
@@ -194,6 +211,31 @@ jobs:
         if: runner.os == 'Windows'
         shell: pwsh
         run: ./.github/ci/desktop_windows.ps1
+      - name: Check C++ cache inputs and report object reuse
+        id: cpp_stats
+        shell: python
+        run: |
+          import json, os
+          from pathlib import Path
+          build = Path("desktop/stage-worker/build")
+          commands = json.loads((build / "compile_commands.json").read_text(encoding="utf-8"))
+          cpp = [c["command"] for c in commands if c["file"].endswith(".cpp")]
+          if not cpp or any("VV_BUILD_NUMBER=" in command for command in cpp):
+              raise SystemExit("Expected stable C++ compiler flags. Only worker.rc uses the build number.")
+          if os.environ["RUNNER_OS"] == "Windows":
+              resources = [c["command"] for c in commands if Path(c["file"]).name == "worker.rc"]
+              stamp = "VV_BUILD_NUMBER=" + os.environ["VV_BUILD_NUMBER"]
+              if len(resources) != 2 or any(stamp not in command for command in resources):
+                  raise SystemExit("Expected the current build number in both Windows resources")
+          stats = json.loads((build / "sccache.json").read_text(encoding="utf-8-sig"))["stats"]
+          if not stats["compile_requests"]:
+              raise SystemExit("No compile requests reached sccache")
+          hits = sum(stats["cache_hits"]["counts"].values())
+          direct = sum(stats["direct_cache_hits"]["counts"].values())
+          with open(os.environ["GITHUB_STEP_SUMMARY"], "a", encoding="utf-8") as summary:
+              print(f"C++ sccache reused {hits}/{stats['compile_requests']} objects ({direct} direct hits).", file=summary)
+          with open(os.environ["GITHUB_OUTPUT"], "a", encoding="utf-8") as output:
+              print(f"writes={stats['cache_writes']}", file=output)
       - name: Record tested native file hashes
         shell: bash
         working-directory: _native
@@ -207,6 +249,15 @@ jobs:
           compression-level: 1
           overwrite: true
           if-no-files-found: error
+      - name: Save tested compiler objects
+        if: >-
+          steps.cpp_restore.outputs.cache-hit != 'true' &&
+          (steps.cpp_stats.outputs.writes != '0' || startsWith(steps.cpp_restore.outputs.cache-matched-key, 'sccache-cpp-v3-')) &&
+          (github.ref == 'refs/heads/main' || github.event_name == 'workflow_dispatch')
+        uses: actions/cache/save@v5
+        with:
+          path: ${{ runner.temp }}/sccache-cpp
+          key: ${{ steps.cpp_restore.outputs.cache-primary-key }}
 
   shell-deps:
     name: Tauri dependencies
@@ -228,6 +279,14 @@ jobs:
           lookup-only: true
           path: ${{ env.TAURI_DEPS }}
           key: tauri-libs-v3-${{ runner.os }}-${{ runner.arch }}-${{ steps.rust.outputs.cachekey }}-o1-${{ hashFiles('desktop/src-tauri/Cargo.lock', 'desktop/src-tauri/Cargo.toml', 'core/easytier-v2.7.2/easytier-contrib/vibe-quic-core/Cargo.toml') }}
+      - name: Seed changed dependencies from the same Tauri toolchain
+        if: steps.check.outputs.cache-hit != 'true'
+        uses: actions/cache/restore@v5
+        with:
+          path: ${{ env.TAURI_DEPS }}
+          key: ${{ steps.check.outputs.cache-primary-key }}
+          restore-keys: |
+            tauri-libs-v3-${{ runner.os }}-${{ runner.arch }}-${{ steps.rust.outputs.cachekey }}-o1-
       - name: Install Linux build dependencies
         if: runner.os == 'Linux' && steps.check.outputs.cache-hit != 'true'
         run: bash .github/ci/desktop_packages.sh shell

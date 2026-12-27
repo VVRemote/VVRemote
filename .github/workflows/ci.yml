@@ -68,6 +68,7 @@ jobs:
           python3 .github/ci/verify_localization.py
           python3 -B .github/ci/test_release.py
           python3 -B .github/ci/test_easytier_cache.py
+          python3 -B .github/ci/test_apple_plan.py
           node --test .github/ci/preview_retention.test.cjs
           python3 -B desktop/stage-worker/tests/test_benchmark_report.py
       - name: Select platforms and fingerprint inputs

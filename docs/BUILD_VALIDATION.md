@@ -70,6 +70,9 @@ cargo test --locked -p easytier-ffi --lib pipe_peer_rpc_tests::deployed::deploye
 ## 缓存与异常
 
 - 静态库按操作系统、架构、Rust 工具链、优化档和完整 Rust 源码树标识精确匹配。Android 额外区分目标 ABI、NDK 与对齐方式。编译依赖可复用，测试结果不缓存为通过。
+- 最终库未命中时，Windows、Linux、各 Android ABI、macOS 和 iPadOS 分开复用 EasyTier 编译依赖。缓存键覆盖 EasyTier 源文件、依赖清单、目标平台、构建配置与工具链。只恢复匹配过的上游文件时间，排除 VV 自身的协议、FFI 和 JNI 产物。查看 Cargo 日志，确认上游是否真正跳过编译，不能只按归档下载成功判断。
+- 构建号只写入 Windows 的版本资源。CI 汇总 C++ 编译请求数、对象复用数和直接命中数。Android 按 NDK 版本和 ABI 查找本地代码缓存。只修改 Rust 时，Gradle 仍执行测试与打包，避免重复保存没变化的项目缓存。
+- 苹果端普通主线按改动范围运行。桥接、公共依赖、版本、许可证、标签、手动触发或无法确认差异时运行两个平台。macOS 复用 npm、CMake 源码与校验过的 FFmpeg 压缩包，解压前重新核对 SHA-256。
 - 两个平台共用一次前端输出。Tauri 的依赖缓存排除本项目的协议库，当前工作台和协议代码从检出源码编译。原生构建缓存依赖下载、工具包和可复用对象。缓存失效时由正常构建重新生成文件。
 - 相同分支有更新时取消已过时的运行。不同平台出错互不取消，便于同时收集诊断。正常发布保留完整的测试门槛。
 - 如出现 `google/protobuf/duration.proto` 或 `timestamp.proto` 缺失，检查编译器和标准定义包是否同时安装。Android 资源检查报告旧翻译时，先核对对应默认资源是否已删除，避免屏蔽其他翻译错误。
