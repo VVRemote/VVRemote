@@ -23,14 +23,16 @@ pub enum CandidateKind {
     CachedDirectHint = 0,
     /// Tier 1a (`0..25 ms` stagger): Same-subnet physical LAN IPv4 or link-reachable LAN IPv6.
     LanDirect = 1,
-    /// Tier 1b (`0..25 ms` stagger): Globally routable end-to-end IPv6 (`2000::/3`).
-    PublicIpv6Direct = 2,
+    /// Tier 1b (`0..25 ms` stagger): Opted-in third-party overlay direct endpoint (Tailscale / ZeroTier / WireGuard).
+    OverlayDirect = 2,
+    /// Tier 1c (`0..25 ms` stagger): Globally routable end-to-end IPv6 (`2000::/3`).
+    PublicIpv6Direct = 3,
     /// Tier 2a (`25..50 ms` stagger): Gateway-mapped WAN IPv4 (`NAT-PMP / PCP / UPnP` `47999/udp`).
-    MappedGatewayWan = 3,
+    MappedGatewayWan = 4,
     /// Tier 2b (`25..50 ms` stagger, `<= 2` candidates, `45 ms` cap): Same-WAN cross-VLAN RFC 1918.
-    SameWanCrossVlan = 4,
+    SameWanCrossVlan = 5,
     /// Tier 3 (`50 ms+` stagger): Direct P2P hole-punched endpoint (`cost <= 1`, zero relay!).
-    P2pHolePunch = 5,
+    P2pHolePunch = 6,
     /// Excluded from `DirectRaceCoordinator`: metered relay (`cost >= 2`), gated behind 100% direct failure + opt-in.
     MeteredRelayFallback = 99,
 }
@@ -47,7 +49,7 @@ impl CandidateKind {
     pub const fn stagger_delay_ms(self) -> u64 {
         match self {
             Self::CachedDirectHint => 0,
-            Self::LanDirect | Self::PublicIpv6Direct => 0,
+            Self::LanDirect | Self::OverlayDirect | Self::PublicIpv6Direct => 0,
             Self::MappedGatewayWan | Self::SameWanCrossVlan => {
                 VspTraversalPolicy::HAPPY_EYEBALLS_STAGGER_MS
             }
@@ -91,13 +93,19 @@ fn ipv4_matches_subnet(ip: Ipv4Addr, net: Ipv4Addr, prefix_len: u8) -> bool {
 }
 
 /// Sanitizes peer-advertised socket candidates:
-/// - Strips synthetic (`fd56:5350:0100::/48`, `198.18.254.0/24`), Fake-IP (`198.18.0.0/15`), CGNAT (`100.64.0.0/10`),
-///   loopback, unspecified, link-local, and multicast addresses;
+/// - Strips synthetic (`fd56:5350:0100::/48`, `198.19.254.0/24`), Fake-IP (`198.18.0.0/15`),
+///   EasyTier virtual subnets (`10.144.0.0/16`, `10.126.0.0/16`), loopback, unspecified,
+///   link-local, and multicast addresses;
 /// - Keeps same-subnet RFC 1918 IPs as `LanDirect`;
-/// - Strips cross-subnet RFC 1918 IPs on different WANs, while exempting `<= 2` cross-VLAN private candidates
-///   (`probe_budget_ms = 45`) when `local_wan_ip == remote_wan_ip` (both `Some` and non-unspecified).
+/// - When `local_overlay_subnets` is non-empty (opt-in third-party overlay routing enabled),
+///   keeps peer candidates matching an active local overlay subnet (including RFC 6598
+///   `100.64.0.0/10`, WireGuard, or ZeroTier subnets) as `OverlayDirect` (`route_cost = 0`);
+/// - Strips unmatched CGNAT (`100.64.0.0/10`) and cross-subnet RFC 1918 IPs on different WANs,
+///   while exempting `<= 2` cross-VLAN private candidates (`probe_budget_ms = 45`) when
+///   `local_wan_ip == remote_wan_ip` (both `Some` and non-unspecified).
 pub fn sanitize_peer_lan_candidates(
     local_lan_subnets: &[(Ipv4Addr, u8)],
+    local_overlay_subnets: &[(Ipv4Addr, u8)],
     local_wan_ip: Option<IpAddr>,
     remote_wan_ip: Option<IpAddr>,
     raw_candidates: &[SocketAddr],
@@ -118,6 +126,7 @@ pub fn sanitize_peer_lan_candidates(
         if raw_sa.port() == 0
             || VspSyntheticFirewallPolicy::is_os_forbidden_synthetic_ip(raw_sa.ip())
             || VspSyntheticFirewallPolicy::is_synthetic_tunnel_ip(raw_sa.ip())
+            || VspSyntheticFirewallPolicy::is_rfc2544_fake_ip(raw_sa.ip())
         {
             continue;
         }
@@ -129,26 +138,40 @@ pub fn sanitize_peer_lan_candidates(
 
         match canon_ip {
             IpAddr::V4(v4) => {
+                let o = v4.octets();
                 if v4.is_loopback()
                     || v4.is_unspecified()
                     || v4.is_link_local()
                     || v4.is_multicast()
                     || v4.is_broadcast()
+                    || (o[0] == 10 && (o[1] == 144 || o[1] == 126))
                 {
                     continue;
                 }
-                if is_rfc1918_private_ipv4(v4) {
-                    let on_local_lan = local_lan_subnets
+                let on_local_lan = is_rfc1918_private_ipv4(v4)
+                    && local_lan_subnets
                         .iter()
                         .any(|&(net, pfx)| ipv4_matches_subnet(v4, net, pfx));
-                    if on_local_lan {
-                        out.push(DirectCandidate {
-                            addr: norm_sa,
-                            kind: CandidateKind::LanDirect,
-                            route_cost: 0,
-                            probe_budget_ms: VspTraversalPolicy::DIRECT_RACE_DEFAULT_TIMEOUT_MS,
-                        });
-                    } else if same_wan
+                let on_local_overlay = !local_overlay_subnets.is_empty()
+                    && local_overlay_subnets
+                        .iter()
+                        .any(|&(net, pfx)| ipv4_matches_subnet(v4, net, pfx));
+                if on_local_lan {
+                    out.push(DirectCandidate {
+                        addr: norm_sa,
+                        kind: CandidateKind::LanDirect,
+                        route_cost: 0,
+                        probe_budget_ms: VspTraversalPolicy::DIRECT_RACE_DEFAULT_TIMEOUT_MS,
+                    });
+                } else if on_local_overlay {
+                    out.push(DirectCandidate {
+                        addr: norm_sa,
+                        kind: CandidateKind::OverlayDirect,
+                        route_cost: 0,
+                        probe_budget_ms: VspTraversalPolicy::DIRECT_RACE_DEFAULT_TIMEOUT_MS,
+                    });
+                } else if is_rfc1918_private_ipv4(v4) {
+                    if same_wan
                         && cross_vlan_kept < VspTraversalPolicy::MAX_SAME_WAN_CROSS_VLAN_CANDIDATES
                     {
                         cross_vlan_kept += 1;
@@ -192,4 +215,46 @@ pub fn sanitize_peer_lan_candidates(
 
     out.sort_by_key(|c| c.kind);
     out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn overlay_candidates_require_matching_local_overlay_subnet_and_block_fake_ip() {
+        let lan = [(Ipv4Addr::new(192, 168, 1, 0), 24)];
+        let overlays = [
+            (Ipv4Addr::new(100, 64, 0, 1), 10),
+            (Ipv4Addr::new(10, 8, 0, 1), 24),
+        ];
+        let raw: Vec<SocketAddr> = [
+            "100.64.12.34:47999",
+            "10.8.0.42:47999",
+            "198.18.0.1:47999",
+            "198.19.254.1:47999",
+            "10.144.8.5:47999",
+            "[fd56:5350:0100::1]:47999",
+        ]
+        .iter()
+        .map(|s| s.parse().unwrap())
+        .collect();
+
+        // Opt-in disabled (empty overlay list): overlay candidates must be dropped.
+        let disabled = sanitize_peer_lan_candidates(&lan, &[], None, None, &raw);
+        assert!(disabled.is_empty(), "expected no candidates when overlay opt-in is off");
+
+        // Opt-in enabled: matching Tailscale & WireGuard candidates kept as OverlayDirect (cost 0),
+        // while Clash Fake-IP, synthetic tunnel, and EasyTier subnets remain strictly rejected.
+        let enabled = sanitize_peer_lan_candidates(&lan, &overlays, None, None, &raw);
+        assert_eq!(enabled.len(), 2);
+        for cand in &enabled {
+            assert_eq!(cand.kind, CandidateKind::OverlayDirect);
+            assert_eq!(cand.route_cost, 0);
+            assert!(cand.is_zero_relay());
+            assert_eq!(cand.kind.stagger_delay_ms(), 0);
+        }
+        assert!(enabled.iter().any(|c| c.addr == "100.64.12.34:47999".parse().unwrap()));
+        assert!(enabled.iter().any(|c| c.addr == "10.8.0.42:47999".parse().unwrap()));
+    }
 }

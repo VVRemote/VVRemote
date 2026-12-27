@@ -422,7 +422,17 @@ pub async fn pair_with_remote_vsp_host(
         }
         let addr = resolve_endpoint(ep_trim).await
             .map_err(|e| crate::ui_language::bad_address(&e))?;
-        if !vibe_quic_core::pake_pair::is_strict_physical_lan_source(addr) {
+        let allow_overlay = vibe_quic_core::phys_net::allow_overlay_adapters();
+        let overlay_subnets = if allow_overlay {
+            vibe_quic_core::lan_discovery::enumerate_local_overlay_ipv4_subnets()
+        } else {
+            Vec::new()
+        };
+        if !vibe_quic_core::pake_pair::is_allowed_short_pin_source(
+            addr,
+            allow_overlay,
+            &overlay_subnets,
+        ) {
             return Err(crate::ui_language::remote_requires_key().into());
         }
         let wait_pin = format!("wait:{digits}");

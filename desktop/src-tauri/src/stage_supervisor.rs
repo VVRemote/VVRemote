@@ -346,6 +346,14 @@ impl StageSupervisor {
         };
         cmd.env("VVREMOTE_UI_LANGUAGE", crate::ui_language::current().tag());
         cmd.env(vibe_quic_core::controller_route::STAGE_ROUTE_ENV, snapshot);
+        cmd.env(
+            vibe_quic_core::phys_net::STAGE_ALLOW_OVERLAY_ENV,
+            if vibe_quic_core::phys_net::allow_overlay_adapters() {
+                "1"
+            } else {
+                "0"
+            },
+        );
         let hint_env = vibe_quic_core::p2p_prewarm::STAGE_HINT_ENV;
         cmd.env_remove(hint_env);
         let prepared = self.peers.take(&req.pinned_server_ed25519_hex, &req.target_endpoint);

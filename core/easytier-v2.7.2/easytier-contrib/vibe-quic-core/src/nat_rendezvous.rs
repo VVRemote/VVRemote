@@ -18,7 +18,10 @@ use ring::rand::{SecureRandom, SystemRandom};
 
 use crate::client::VibeQuicClient;
 use crate::controller_route::ControllerRoute;
-use crate::lan_discovery::{enumerate_local_lan_ipv4_subnets, enumerate_local_lan_ipv4s};
+use crate::lan_discovery::{
+    enumerate_local_lan_ipv4_subnets, enumerate_local_lan_ipv4s,
+    enumerate_local_overlay_ipv4_subnets,
+};
 use crate::nat_candidates::{CandidateKind, DirectCandidate, sanitize_peer_lan_candidates};
 use crate::nat_classify::{
     NatMappingBehavior, NatStunSample, classify_nat_samples, predict_stride_target_ports,
@@ -172,12 +175,20 @@ fn detect_local_global_ipv6(port: u16, physical_if_index: Option<u32>) -> Option
 }
 
 pub(crate) fn gather_local_direct_endpoints(port: u16, physical_if_index: Option<u32>) -> Vec<SocketAddr> {
-    let mut out = Vec::with_capacity(9);
+    let mut out = Vec::with_capacity(11);
     if port == 0 {
         return out;
     }
     for v4 in enumerate_local_lan_ipv4s().into_iter().take(8) {
         out.push(SocketAddr::new(IpAddr::V4(v4), port));
+    }
+    if crate::phys_net::allow_overlay_adapters() {
+        for (v4, _) in enumerate_local_overlay_ipv4_subnets().into_iter().take(2) {
+            let sa = SocketAddr::new(IpAddr::V4(v4), port);
+            if !out.contains(&sa) {
+                out.push(sa);
+            }
+        }
     }
     if let Some(v6_sa) = detect_local_global_ipv6(port, physical_if_index) {
         out.push(v6_sa);
@@ -477,6 +488,11 @@ pub(crate) async fn handle_server_p2p_rendezvous(
     let client_wan = req.client_wan_endpoint.trim().parse::<SocketAddr>().ok();
     let client_beh = decode_nat_behavior(req.client_nat_behavior, req.client_port_stride);
     let local_subnets: Vec<(Ipv4Addr, u8)> = enumerate_local_lan_ipv4_subnets();
+    let overlay_subnets: Vec<(Ipv4Addr, u8)> = if crate::phys_net::allow_overlay_adapters() {
+        enumerate_local_overlay_ipv4_subnets()
+    } else {
+        Vec::new()
+    };
     let raw_client_direct: Vec<SocketAddr> = req
         .client_direct_endpoints
         .iter()
@@ -485,6 +501,7 @@ pub(crate) async fn handle_server_p2p_rendezvous(
         .collect();
     let sanitized_client_direct: Vec<SocketAddr> = sanitize_peer_lan_candidates(
         &local_subnets,
+        &overlay_subnets,
         host_wan_opt.map(|a| a.ip()),
         client_wan.map(|a| a.ip()),
         &raw_client_direct,
@@ -802,8 +819,14 @@ impl ClientBreakoutHandle {
         }
 
         let local_subnets: Vec<(Ipv4Addr, u8)> = enumerate_local_lan_ipv4_subnets();
+        let overlay_subnets: Vec<(Ipv4Addr, u8)> = if crate::phys_net::allow_overlay_adapters() {
+            enumerate_local_overlay_ipv4_subnets()
+        } else {
+            Vec::new()
+        };
         let mut sanitized = sanitize_peer_lan_candidates(
             &local_subnets,
+            &overlay_subnets,
             obs.wan_addr.map(|a| a.ip()),
             host_wan.map(|a| a.ip()),
             &raw_direct,

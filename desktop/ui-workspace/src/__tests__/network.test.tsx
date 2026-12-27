@@ -62,6 +62,22 @@ describe('Controller network routes', () => {
     expect(screen.getByText(/Wi-Fi 直连/)).toHaveTextContent('P2P 预热已开启');
   });
 
+  it('hides third-party overlay adapters by default and lets opted-in users bind Tailscale while keeping EasyTier blocked', async () => {
+    render(<ControllerNetworkCard />);
+    await screen.findByText(/串流 跟随系统路由/);
+    fireEvent.click(screen.getByText('网络设置'));
+    fireEvent.change(screen.getByLabelText('串流连接'), { target: { value: 'direct' } });
+    expect(screen.queryByRole('option', { name: 'Tailscale' })).toBeNull();
+    expect(screen.queryByRole('option', { name: 'EasyTier' })).toBeNull();
+    fireEvent.click(screen.getByLabelText('允许第三方组网网卡'));
+    expect(screen.getByRole('option', { name: 'Tailscale' })).toBeInTheDocument();
+    expect(screen.queryByRole('option', { name: 'EasyTier' })).toBeNull();
+    fireEvent.change(screen.getByLabelText('直连网卡'), { target: { value: '3' } });
+    fireEvent.click(screen.getByText('保存'));
+    await screen.findByText('已保存');
+    expect(screen.getByText(/Tailscale 直连/)).toBeInTheDocument();
+  });
+
   it('publishes cached devices before discovery and discards a delayed previous refresh', async () => {
     vi.spyOn(bridge, 'hasTauriInternals').mockReturnValue(true);
     let complete: (v: bridge.FleetDeviceCard[]) => void = () => {};

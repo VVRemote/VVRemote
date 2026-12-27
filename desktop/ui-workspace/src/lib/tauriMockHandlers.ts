@@ -19,8 +19,8 @@ import { defaultNetworkPreferences, type NetworkPreferences, type NetworkSnapsho
 let previewNetwork: NetworkSnapshot = {
   preferences: defaultNetworkPreferences,
   adapters: [
-    { name: 'Wi-Fi', index: 1, virtual_adapter: false },
-    { name: 'EasyTier', index: 2, virtual_adapter: true },
+    { name: 'Wi-Fi', index: 1, virtual_adapter: false, overlay_adapter: false },
+    { name: 'EasyTier', index: 2, virtual_adapter: true, overlay_adapter: false }, { name: 'Tailscale', index: 3, virtual_adapter: true, overlay_adapter: true },
   ],
   can_disable_web_proxy: true,
   web_restart: false,

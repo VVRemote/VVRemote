@@ -353,6 +353,164 @@ fn collect_os_lan_ipv4_subnets(mut push: impl FnMut(Ipv4Addr, u8)) {
 #[cfg(not(any(windows, target_os = "linux", target_os = "android", target_vendor = "apple")))]
 fn collect_os_lan_ipv4_subnets(_push: impl FnMut(Ipv4Addr, u8)) {}
 
+#[cfg(any(target_os = "linux", target_vendor = "apple"))]
+fn collect_os_overlay_ipv4_subnets(mut push: impl FnMut(Ipv4Addr, u8)) {
+    unsafe {
+        let mut head: *mut libc::ifaddrs = std::ptr::null_mut();
+        if libc::getifaddrs(&mut head) != 0 || head.is_null() {
+            return;
+        }
+        let mut cur = head;
+        while !cur.is_null() {
+            let ifa = &*cur;
+            let flags = ifa.ifa_flags as i32;
+            if (flags & libc::IFF_UP) != 0
+                && (flags & libc::IFF_LOOPBACK) == 0
+                && !ifa.ifa_addr.is_null()
+                && i32::from((*ifa.ifa_addr).sa_family) == libc::AF_INET
+            {
+                let is_overlay = !ifa.ifa_name.is_null()
+                    && std::ffi::CStr::from_ptr(ifa.ifa_name)
+                        .to_str()
+                        .is_ok_and(|name| {
+                            crate::phys_net::is_overlay_interface_name(name)
+                                && !crate::phys_net::is_blocked_virtual_interface_name(name)
+                        });
+                if is_overlay {
+                    let sin = &*(ifa.ifa_addr as *const libc::sockaddr_in);
+                    let ip = Ipv4Addr::from(u32::from_be(sin.sin_addr.s_addr));
+                    let pfx = if !ifa.ifa_netmask.is_null()
+                        && i32::from((*ifa.ifa_netmask).sa_family) == libc::AF_INET
+                    {
+                        let msin = &*(ifa.ifa_netmask as *const libc::sockaddr_in);
+                        netmask_to_prefix_len(Ipv4Addr::from(u32::from_be(msin.sin_addr.s_addr)))
+                    } else {
+                        24
+                    };
+                    push(ip, pfx);
+                }
+            }
+            cur = ifa.ifa_next;
+        }
+        libc::freeifaddrs(head);
+    }
+}
+
+#[cfg(target_os = "android")]
+fn collect_os_overlay_ipv4_subnets(mut push: impl FnMut(Ipv4Addr, u8)) {
+    unsafe {
+        unsafe extern "C" {
+            fn dlsym(
+                handle: *mut std::ffi::c_void,
+                symbol: *const std::ffi::c_char,
+            ) -> *mut std::ffi::c_void;
+        }
+        #[cfg(target_pointer_width = "64")]
+        let rtld_default = std::ptr::null_mut();
+        #[cfg(target_pointer_width = "32")]
+        let rtld_default = usize::MAX as *mut std::ffi::c_void;
+
+        let get_sym = dlsym(rtld_default, c"getifaddrs".as_ptr());
+        let free_sym = dlsym(rtld_default, c"freeifaddrs".as_ptr());
+        if get_sym.is_null() || free_sym.is_null() {
+            return;
+        }
+        type GetIfAddrsFn = unsafe extern "C" fn(*mut *mut libc::ifaddrs) -> libc::c_int;
+        type FreeIfAddrsFn = unsafe extern "C" fn(*mut libc::ifaddrs);
+        let get_fn: GetIfAddrsFn = std::mem::transmute(get_sym);
+        let free_fn: FreeIfAddrsFn = std::mem::transmute(free_sym);
+
+        let mut head: *mut libc::ifaddrs = std::ptr::null_mut();
+        if get_fn(&mut head) != 0 || head.is_null() {
+            return;
+        }
+        let mut cur = head;
+        while !cur.is_null() {
+            let ifa = &*cur;
+            let flags = ifa.ifa_flags as i32;
+            if (flags & libc::IFF_UP) != 0
+                && (flags & libc::IFF_LOOPBACK) == 0
+                && !ifa.ifa_addr.is_null()
+                && i32::from((*ifa.ifa_addr).sa_family) == libc::AF_INET
+            {
+                let is_overlay = !ifa.ifa_name.is_null()
+                    && std::ffi::CStr::from_ptr(ifa.ifa_name)
+                        .to_str()
+                        .is_ok_and(|name| {
+                            crate::phys_net::is_overlay_interface_name(name)
+                                && !crate::phys_net::is_blocked_virtual_interface_name(name)
+                        });
+                if is_overlay {
+                    let sin = &*(ifa.ifa_addr as *const libc::sockaddr_in);
+                    let ip = Ipv4Addr::from(u32::from_be(sin.sin_addr.s_addr));
+                    let pfx = if !ifa.ifa_netmask.is_null()
+                        && i32::from((*ifa.ifa_netmask).sa_family) == libc::AF_INET
+                    {
+                        let msin = &*(ifa.ifa_netmask as *const libc::sockaddr_in);
+                        netmask_to_prefix_len(Ipv4Addr::from(u32::from_be(msin.sin_addr.s_addr)))
+                    } else {
+                        24
+                    };
+                    push(ip, pfx);
+                }
+            }
+            cur = ifa.ifa_next;
+        }
+        free_fn(head);
+    }
+}
+
+#[cfg(windows)]
+fn collect_os_overlay_ipv4_subnets(mut push: impl FnMut(Ipv4Addr, u8)) {
+    // On Windows, SIO_GET_INTERFACE_LIST does not expose interface names; collect
+    // RFC 6598 100.64.0.0/10 Tailscale/overlay addresses while excluding Fake-IP & EasyTier.
+    collect_os_lan_ipv4_subnets(|ip, pfx| {
+        let o = ip.octets();
+        if o[0] == 100 && (64..=127).contains(&o[1]) {
+            push(ip, pfx.min(10));
+        }
+    });
+}
+
+#[cfg(not(any(windows, target_os = "linux", target_os = "android", target_vendor = "apple")))]
+fn collect_os_overlay_ipv4_subnets(_push: impl FnMut(Ipv4Addr, u8)) {}
+
+/// Enumerates active local third-party overlay IPv4 `(Ipv4Addr, prefix_len)` subnets
+/// (e.g., Tailscale `100.64.0.0/10`, WireGuard, ZeroTier) while excluding Clash Fake-IP
+/// (`198.18.0.0/15`), synthetic tunnels (`198.19.254.0/24`), and EasyTier (`10.144/16`, `10.126/16`).
+pub fn enumerate_local_overlay_ipv4_subnets() -> Vec<(Ipv4Addr, u8)> {
+    let mut out: Vec<(Ipv4Addr, u8)> = Vec::new();
+    collect_os_overlay_ipv4_subnets(|v4, pfx| {
+        let o = v4.octets();
+        if v4.is_loopback()
+            || v4.is_unspecified()
+            || v4.is_link_local()
+            || v4.is_multicast()
+            || v4.is_broadcast()
+            || crate::net_policy::VspSyntheticFirewallPolicy::is_rfc2544_fake_ip(IpAddr::V4(v4))
+            || crate::net_policy::VspSyntheticFirewallPolicy::is_os_forbidden_synthetic_ip(
+                IpAddr::V4(v4),
+            )
+            || crate::net_policy::VspSyntheticFirewallPolicy::is_synthetic_tunnel_ip(IpAddr::V4(
+                v4,
+            ))
+            || (o[0] == 10 && (o[1] == 144 || o[1] == 126))
+        {
+            return;
+        }
+        // Tailscale commonly assigns /32 to tailscale0/utun* even though tailnet peers share 100.64.0.0/10.
+        let norm_pfx = if o[0] == 100 && (64..=127).contains(&o[1]) {
+            pfx.min(10)
+        } else {
+            pfx.clamp(8, 30)
+        };
+        if !out.iter().any(|&(existing, _)| existing == v4) {
+            out.push((v4, norm_pfx));
+        }
+    });
+    out
+}
+
 /// Enumerates physical non-TUN LAN `(Ipv4Addr, prefix_len)` subnets sorted best-first,
 /// discovering active hotspot subnets (`172.16..31.x.x`, `172.20.10.x/28`, `192.168.43/137.x`)
 /// even when Clash/Mihomo TUN (`198.18.0.0/15`) or Android VPN owns the system default route.

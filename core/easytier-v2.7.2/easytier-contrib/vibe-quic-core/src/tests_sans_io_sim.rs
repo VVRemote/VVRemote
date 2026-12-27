@@ -217,6 +217,7 @@ fn test_round4_deterministic_5000_step_sans_io_multi_fault_simulation() {
             ];
             let diff_wan = sanitize_peer_lan_candidates(
                 &local_subnets,
+                &[],
                 Some(IpAddr::V4(Ipv4Addr::new(58, 213, 1, 1))),
                 Some(IpAddr::V4(Ipv4Addr::new(114, 222, 9, 9))),
                 &raw_cands,
@@ -224,8 +225,21 @@ fn test_round4_deterministic_5000_step_sans_io_multi_fault_simulation() {
             assert_eq!(diff_wan.len(), 1);
             assert_eq!(diff_wan[0].kind, CandidateKind::LanDirect);
 
+            let with_overlay = sanitize_peer_lan_candidates(
+                &local_subnets,
+                &[(Ipv4Addr::new(100, 64, 0, 1), 10)],
+                Some(IpAddr::V4(Ipv4Addr::new(58, 213, 1, 1))),
+                Some(IpAddr::V4(Ipv4Addr::new(114, 222, 9, 9))),
+                &raw_cands,
+            );
+            assert_eq!(with_overlay.len(), 2);
+            assert_eq!(with_overlay[0].kind, CandidateKind::LanDirect);
+            assert_eq!(with_overlay[1].kind, CandidateKind::OverlayDirect);
+            assert_eq!(with_overlay[1].route_cost, 0);
+
             let same_wan = sanitize_peer_lan_candidates(
                 &local_subnets,
+                &[],
                 Some(IpAddr::V4(Ipv4Addr::new(58, 213, 1, 1))),
                 Some(IpAddr::V4(Ipv4Addr::new(58, 213, 1, 1))),
                 &raw_cands,

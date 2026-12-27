@@ -1,5 +1,13 @@
 import { describe, expect, it, vi } from 'vitest';
-import { currentMesh, parseMeshInvite, withMesh, pairMeshInvitation } from '@/lib/meshInvitation';
+import {
+  currentMesh,
+  isOverlayIpv4,
+  parseDirectOverlayInvite,
+  parseMeshInvite,
+  withMesh,
+  withOverlayHost,
+  pairMeshInvitation,
+} from '@/lib/meshInvitation';
 import { DEFAULT_EASYTIER_BOOTSTRAP_PEER as seed } from '@/generated/vspConstants';
 import { buildPairingQrCells } from '@/lib/qrMatrixSvg';
 import { type HostDiagnosticsSnapshot } from '@/lib/tauriBridge';
@@ -79,4 +87,37 @@ it('imports only active addresses and never inherits a grant from a different ro
   expect(cfg.easytier_server_relay_rules).toEqual({});
   expect(cfg.easytier_p2p_only).toBe(true);
   expect(cfg.easytier_enable_relay).toBe(false);
+});
+
+describe('Direct third-party overlay invitations', () => {
+  const fp = 'a2'.repeat(32);
+  const token = '3c'.repeat(16);
+
+  it('validates Tailscale 100.64.0.0/10, ZeroTier, and WireGuard host invitations without EasyTier room fields', () => {
+    for (const ip of ['100.64.12.34', '100.127.255.1', '10.8.0.2', '10.147.20.5', '172.25.0.4', '192.168.192.9']) {
+      expect(isOverlayIpv4(ip)).toBe(true);
+      const rewritten = withOverlayHost(plain, ip);
+      expect(rewritten).not.toBe('');
+      const parsed = parseDirectOverlayInvite(rewritten);
+      expect(parsed).not.toBeNull();
+      expect(parsed!.host).toBe(`${ip}:48019`);
+      expect(parsed!.fp).toBe(fp);
+      expect(parsed!.token).toBe(token);
+      expect(parseMeshInvite(rewritten)).toBeNull();
+      const query = new URL(parsed!.request).searchParams;
+      expect(Array.from(query.keys())).toEqual(['host', 'fp', 'token']);
+      expect(query.get('host')).toBe(`${ip}:48019`);
+    }
+  });
+
+  it('rejects Fake-IP, loopback, EasyTier subnets, and public WAN in direct overlay invitations', () => {
+    for (const badIp of ['198.18.0.1', '198.19.254.1', '127.0.0.1', '10.144.8.5', '10.126.1.2', '58.213.44.9']) {
+      expect(isOverlayIpv4(badIp)).toBe(false);
+      expect(withOverlayHost(plain, badIp)).toBe('');
+      const directUri = `vsp://pair?host=${badIp}%3A48019&fp=${fp}&token=${token}`;
+      expect(parseDirectOverlayInvite(directUri)).toBeNull();
+    }
+    // EasyTier room invitations are handled by parseMeshInvite, not parseDirectOverlayInvite.
+    expect(parseDirectOverlayInvite(full)).toBeNull();
+  });
 });

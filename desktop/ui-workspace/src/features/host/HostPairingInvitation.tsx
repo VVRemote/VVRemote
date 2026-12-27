@@ -2,7 +2,7 @@ import { useEffect, useMemo, useState } from 'react';
 import { Check, Copy } from 'lucide-react';
 import { Badge, Button } from '@/components/ui/Primitives';
 import { tr } from '@/i18n';
-import { type MeshInvite, withMesh } from '@/lib/meshInvitation';
+import { type MeshInvite, withMesh, withOverlayHost } from '@/lib/meshInvitation';
 import { buildPairingQrCells } from '@/lib/qrMatrixSvg';
 import type { ArmedPairingTicket } from '@/lib/tauriBridge';
 
@@ -10,9 +10,10 @@ function secondsLeft(deadline: number) {
   return Math.max(0, Math.ceil((deadline - Date.now()) / 1000));
 }
 
-export function HostPairingInvitation({ ticket, mesh, active }: {
+export function HostPairingInvitation({ ticket, mesh, overlayHost = null, active }: {
   ticket: ArmedPairingTicket;
   mesh: MeshInvite | null;
+  overlayHost?: string | null;
   active: boolean;
 }) {
   const deadline = useMemo(() => ticket.expiresAt ?? Date.now() + ticket.ttl_seconds * 1000, [ticket]);
@@ -31,7 +32,10 @@ export function HostPairingInvitation({ ticket, mesh, active }: {
     return () => window.clearInterval(timer);
   }, [deadline, active]);
 
-  const invitation = remainingTtl > 0 ? withMesh(ticket.enrollment_uri, mesh) : '';
+  const baseInvitation = overlayHost && !mesh
+    ? withOverlayHost(ticket.enrollment_uri, overlayHost)
+    : withMesh(ticket.enrollment_uri, mesh);
+  const invitation = remainingTtl > 0 ? baseInvitation : '';
   const qrMatrix = useMemo(() => {
     const matrix = buildPairingQrCells(invitation);
     if (!matrix) return null;

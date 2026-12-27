@@ -130,6 +130,59 @@ pub fn is_strict_physical_lan_source(peer_addr: SocketAddr) -> bool {
     }
 }
 
+/// Returns `true` iff `peer_addr` matches an active local third-party overlay subnet
+/// (such as Tailscale `100.64.0.0/10`, WireGuard, or ZeroTier), strictly rejecting
+/// EasyTier virtual subnets (`10.144.0.0/16`, `10.126.0.0/16`), Clash Fake-IP
+/// (`198.18.0.0/15`), synthetic tunnel ranges, and globally routable public WAN IPs.
+pub fn is_trusted_overlay_source(
+    peer_addr: SocketAddr,
+    local_overlay_subnets: &[(std::net::Ipv4Addr, u8)],
+) -> bool {
+    if local_overlay_subnets.is_empty()
+        || VspSyntheticFirewallPolicy::is_os_forbidden_synthetic_ip(peer_addr.ip())
+        || VspSyntheticFirewallPolicy::is_synthetic_tunnel_ip(peer_addr.ip())
+        || VspSyntheticFirewallPolicy::is_rfc2544_fake_ip(peer_addr.ip())
+    {
+        return false;
+    }
+    let canon = VspSyntheticFirewallPolicy::canonicalize_embedded_ip(peer_addr.ip());
+    let std::net::IpAddr::V4(v4) = canon else {
+        return false;
+    };
+    let o = v4.octets();
+    if v4.is_loopback()
+        || v4.is_unspecified()
+        || v4.is_link_local()
+        || v4.is_multicast()
+        || v4.is_broadcast()
+        || (o[0] == 10 && (o[1] == 144 || o[1] == 126))
+        || crate::portmap_gateway::is_globally_routable_wan_ipv4(v4)
+    {
+        return false;
+    }
+    let ip_u32 = u32::from_be_bytes(o);
+    local_overlay_subnets.iter().any(|&(net, pfx)| {
+        let p = pfx.min(32);
+        if p == 0 {
+            return false;
+        }
+        let mask = u32::MAX << (32 - p);
+        (ip_u32 & mask) == (u32::from_be_bytes(net.octets()) & mask)
+    })
+}
+
+/// Validates whether a controller-initiated short-PIN request from `peer_addr` is permitted:
+/// always accepts strict physical LAN / loopback sources, and accepts matching local overlay
+/// sources only when `allow_overlay` is explicitly opted in.
+pub fn is_allowed_short_pin_source(
+    peer_addr: SocketAddr,
+    allow_overlay: bool,
+    local_overlay_subnets: &[(std::net::Ipv4Addr, u8)],
+) -> bool {
+    is_strict_physical_lan_source(peer_addr)
+        || (allow_overlay && is_trusted_overlay_source(peer_addr, local_overlay_subnets))
+}
+
 /// Validates whether a pairing attempt from `peer_addr` is permitted for the armed secret length.
 pub fn check_pairing_source_policy(
     peer_addr: SocketAddr,
@@ -249,4 +302,40 @@ fn derive_cpace_generator(
     let mut uniform = [0u8; 64];
     uniform.copy_from_slice(&digest);
     RistrettoPoint::from_uniform_bytes(&uniform)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::net::Ipv4Addr;
+
+    #[test]
+    fn short_pin_overlay_source_requires_opt_in_and_matching_subnet() {
+        let overlays = [
+            (Ipv4Addr::new(100, 64, 0, 1), 10),
+            (Ipv4Addr::new(10, 8, 0, 1), 24),
+        ];
+        let tailscale_peer: SocketAddr = "100.64.25.10:47999".parse().unwrap();
+        let wg_peer: SocketAddr = "10.8.0.12:47999".parse().unwrap();
+        let easytier_peer: SocketAddr = "10.144.8.5:47999".parse().unwrap();
+        let fake_ip_peer: SocketAddr = "198.18.0.1:47999".parse().unwrap();
+        let wan_peer: SocketAddr = "58.213.44.9:47999".parse().unwrap();
+
+        // Physical LAN check still strictly rejects 100.64.0.0/10 and EasyTier.
+        assert!(!is_strict_physical_lan_source(tailscale_peer));
+        assert!(!is_strict_physical_lan_source(easytier_peer));
+
+        // With opt-in OFF, Tailscale 100.64.x.y is rejected.
+        assert!(!is_allowed_short_pin_source(tailscale_peer, false, &overlays));
+        assert!(!is_allowed_short_pin_source(wan_peer, false, &overlays));
+        assert!(!is_allowed_short_pin_source(easytier_peer, false, &overlays));
+
+        // With opt-in ON, matching Tailscale and WireGuard peers are accepted,
+        // while EasyTier, Clash Fake-IP, and public WAN remain rejected.
+        assert!(is_allowed_short_pin_source(tailscale_peer, true, &overlays));
+        assert!(is_allowed_short_pin_source(wg_peer, true, &overlays));
+        assert!(!is_allowed_short_pin_source(easytier_peer, true, &overlays));
+        assert!(!is_allowed_short_pin_source(fake_ip_peer, true, &overlays));
+        assert!(!is_allowed_short_pin_source(wan_peer, true, &overlays));
+    }
 }

@@ -80,15 +80,23 @@ impl Attempt<'_> {
                     .collect(),
             );
         }
-        let nets = if mapped {
+        let (nets, overlays) = if mapped {
             raw.retain(|a| valid_public(*a));
-            Vec::new()
+            (Vec::new(), Vec::new())
         } else {
-            tokio::task::spawn_blocking(crate::lan_discovery::enumerate_local_lan_ipv4_subnets)
-                .await
-                .ok()?
+            tokio::task::spawn_blocking(|| {
+                let lan = crate::lan_discovery::enumerate_local_lan_ipv4_subnets();
+                let overlay = if crate::phys_net::allow_overlay_adapters() {
+                    crate::lan_discovery::enumerate_local_overlay_ipv4_subnets()
+                } else {
+                    Vec::new()
+                };
+                (lan, overlay)
+            })
+            .await
+            .ok()?
         };
-        Some(sanitize_peer_lan_candidates(&nets, None, None, &raw))
+        Some(sanitize_peer_lan_candidates(&nets, &overlays, None, None, &raw))
     }
 
     async fn prepare(&self) -> Option<PunchedSocketWinner> {

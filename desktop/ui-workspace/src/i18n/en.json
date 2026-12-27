@@ -622,6 +622,8 @@
   "nav.workspace": "Workspace navigation",
   "network.adapter": "Proxy & network adapter",
   "network.adapterHint": "Use this adapter only. Select it again if the connection fails after a network change.",
+  "network.allowOverlay": "Allow third-party overlay adapters",
+  "network.allowOverlayHint": "Include Tailscale, ZeroTier, and WireGuard interfaces in direct binding, candidate negotiation, and PIN pairing. Proxy TUN and container bridges stay blocked.",
   "network.autoHint": "Let the system choose the adapter for QUIC.",
   "network.browser": "App proxy",
   "network.bypassHint": "Required for PIN pairing and direct LAN connections.",

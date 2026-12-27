@@ -11,11 +11,33 @@ export interface MeshInvite {
 
 const validText = (value: string, limit: number) =>
   value.length <= limit && !/[\u0000-\u001f\u007f]/.test(value);
+
+function parseCanonicalIpv4(ip: string): number[] | null {
+  const octets = ip.trim().split('.');
+  if (octets.length !== 4 || !octets.every(v => /^(0|[1-9]\d{0,2})$/.test(v) && +v < 256)) return null;
+  return octets.map(Number);
+}
+
+export function isOverlayIpv4(ip: string): boolean {
+  const o = parseCanonicalIpv4(ip);
+  if (!o) return false;
+  // Reject loopback, unspecified, link-local, multicast/reserved, Clash Fake-IP, and EasyTier subnets.
+  if (o[0] === 0 || o[0] === 127 || o[0] >= 224) return false;
+  if (o[0] === 169 && o[1] === 254) return false;
+  if (o[0] === 198 && (o[1] === 18 || o[1] === 19)) return false;
+  if (o[0] === 10 && (o[1] === 144 || o[1] === 126)) return false;
+  // Accept RFC 6598 CGNAT / Tailscale (100.64.0.0/10) and RFC 1918 WireGuard / ZeroTier subnets.
+  if (o[0] === 100 && o[1] >= 64 && o[1] <= 127) return true;
+  if (o[0] === 10) return true;
+  if (o[0] === 172 && o[1] >= 16 && o[1] <= 31) return true;
+  if (o[0] === 192 && o[1] === 168) return true;
+  return false;
+}
+
 function normalize(settings: MeshInvite): MeshInvite | null {
   const { mesh, room, secret, peers } = settings;
-  const octets = mesh.split('.');
-  if (octets.length !== 4 || !octets.every(v => /^(0|[1-9]\d{0,2})$/.test(v) && +v < 256)
-    || !(mesh.startsWith('10.144.') || mesh.startsWith('10.126.'))) return null;
+  const octets = parseCanonicalIpv4(mesh);
+  if (!octets || !(mesh.startsWith('10.144.') || mesh.startsWith('10.126.'))) return null;
   if (!room.trim() || !validText(room, 128) || !validText(secret, 512) || !peers || peers.length > 1400
     || /[@\\#\u0000]/.test(peers)) return null;
   const report = validateEasyTierUrisLocal(peers);
@@ -41,6 +63,58 @@ export function withMesh(invitation: string, settings: MeshInvite | null) {
     return '';
   for (const [key, value] of Object.entries(settings)) url.searchParams.set(key, value);
   return url.toString();
+}
+
+export function withOverlayHost(invitation: string, overlayHost: string | null | undefined): string {
+  const target = overlayHost?.trim() ?? '';
+  if (!target) return invitation;
+  let url: URL;
+  try { url = new URL(invitation); } catch { return ''; }
+  if (url.protocol !== 'vsp:' || url.host !== 'pair' || (url.searchParams.get('token')?.length ?? 0) < 16)
+    return '';
+  const match = /^([^:]+)(?::(\d{1,5}))?$/.exec(target);
+  if (!match || !isOverlayIpv4(match[1])) return '';
+  const existingHost = url.searchParams.get('host') ?? '';
+  const existingPort = Number(existingHost.match(/:(\d{1,5})$/)?.[1]);
+  const port = match[2] ? Number(match[2]) : existingPort;
+  if (!port || port > 65535) return '';
+  url.searchParams.set('host', `${match[1]}:${port}`);
+  for (const key of ['mesh', 'room', 'secret', 'peers']) url.searchParams.delete(key);
+  return url.toString();
+}
+
+export interface DirectOverlayInvite {
+  host: string;
+  fp: string;
+  token: string;
+  request: string;
+}
+
+export function parseDirectOverlayInvite(raw: string): DirectOverlayInvite | null {
+  const trimmed = raw.trim();
+  if (!trimmed.startsWith('vsp://')) return null;
+  let url: URL;
+  try { url = new URL(trimmed); } catch { return null; }
+  const q = url.searchParams;
+  if (['room', 'secret', 'peers'].some(key => q.has(key))) return null;
+  if (trimmed.length > 8192 || url.host !== 'pair' || url.hash || url.username || url.password) return null;
+  if (['host', 'fp', 'token'].some(key => q.getAll(key).length !== 1)) return null;
+  const fp = q.get('fp')!;
+  const token = q.get('token')!;
+  if (!/^[a-f0-9]{64}$/i.test(fp) || !/^[a-f0-9]{32}$/i.test(token)) return null;
+  const host = q.get('host')!;
+  const hostMatch = /^([^:]+):(\d{1,5})$/.exec(host);
+  if (!hostMatch) return null;
+  const port = Number(hostMatch[2]);
+  if (!port || port > 65535) return null;
+  const candidateIp = q.has('mesh') ? (q.getAll('mesh').length === 1 ? q.get('mesh')! : '') : hostMatch[1];
+  if (!isOverlayIpv4(candidateIp)) return null;
+  const address = `${candidateIp}:${port}`;
+  const request = new URL('vsp://pair');
+  request.searchParams.set('host', address);
+  request.searchParams.set('fp', fp);
+  request.searchParams.set('token', token);
+  return { host: address, fp, token, request: request.toString() };
 }
 
 // Use only the pinned host and the one-time token for the actual pairing RPC.

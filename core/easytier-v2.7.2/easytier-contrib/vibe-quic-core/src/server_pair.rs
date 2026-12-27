@@ -16,7 +16,7 @@ use crate::crypto_pair::{
     generate_nonce_16,
 };
 use crate::pake_pair::{
-    CpacePakeState, EnrollmentUri, check_pairing_source_policy, is_strict_physical_lan_source,
+    CpacePakeState, EnrollmentUri, check_pairing_source_policy, is_allowed_short_pin_source,
 };
 use crate::protocol::{
     FRAME_PAIR_CHALLENGE, FRAME_PAIR_COMPLETE, FRAME_PAIR_CONFIRM, FRAME_PAIR_REQUEST,
@@ -295,10 +295,18 @@ impl VibeQuicServer {
             return Err("invalid client_nonce".to_string());
         }
 
-        // Reject controller-initiated short PIN wait requests from non-physical-LAN sources (mesh/WAN anti-spam).
+        // Reject controller-initiated short PIN wait requests from non-physical-LAN sources (mesh/WAN anti-spam),
+        // unless the peer is on an explicitly opted-in local third-party overlay subnet.
+        let allow_overlay = state.allow_overlay_short_pin.load(Ordering::Relaxed)
+            || crate::phys_net::allow_overlay_adapters();
+        let overlay_subnets = if allow_overlay {
+            crate::lan_discovery::enumerate_local_overlay_ipv4_subnets()
+        } else {
+            Vec::new()
+        };
         if req.wait_for_host_pin
             && !state.allow_wan_short_pin.load(Ordering::Relaxed)
-            && !is_strict_physical_lan_source(conn.remote_address())
+            && !is_allowed_short_pin_source(conn.remote_address(), allow_overlay, &overlay_subnets)
         {
             let fail_resp = PairComplete {
                 paired: false,
@@ -562,5 +570,28 @@ impl VibeQuicServer {
         }
         let _ = send.stopped().await;
         Ok(())
+    }
+
+    pub fn set_allow_overlay_short_pin(&self, allow: bool) {
+        self.state.allow_overlay_short_pin.store(allow, Ordering::Relaxed);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::net::{Ipv4Addr, SocketAddr};
+
+    #[test]
+    fn server_pair_short_pin_gate_accepts_overlay_only_when_opted_in() {
+        let tailscale_subnets = [(Ipv4Addr::new(100, 64, 0, 1), 10)];
+        let tailscale_peer: SocketAddr = "100.64.10.2:47999".parse().unwrap();
+        let easytier_peer: SocketAddr = "10.144.8.5:47999".parse().unwrap();
+        let wan_peer: SocketAddr = "203.0.113.42:47999".parse().unwrap();
+
+        assert!(!is_allowed_short_pin_source(tailscale_peer, false, &tailscale_subnets));
+        assert!(is_allowed_short_pin_source(tailscale_peer, true, &tailscale_subnets));
+        assert!(!is_allowed_short_pin_source(easytier_peer, true, &tailscale_subnets));
+        assert!(!is_allowed_short_pin_source(wan_peer, true, &tailscale_subnets));
     }
 }

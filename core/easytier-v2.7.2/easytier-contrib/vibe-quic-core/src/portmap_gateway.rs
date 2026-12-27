@@ -556,3 +556,17 @@ pub fn query_global_mapped_wan_endpoint() -> Option<SocketAddrV4> {
         })
         .filter(|sa| is_globally_routable_wan_ipv4(*sa.ip()) && sa.port() != 0)
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn cgnat_and_fake_ip_remain_rejected_for_wan_portmap() {
+        assert!(!is_globally_routable_wan_ipv4(Ipv4Addr::new(100, 64, 0, 1)));
+        assert!(!is_globally_routable_wan_ipv4(Ipv4Addr::new(100, 127, 255, 254)));
+        assert!(!is_globally_routable_wan_ipv4(Ipv4Addr::new(198, 18, 0, 1)));
+        assert!(!is_globally_routable_wan_ipv4(Ipv4Addr::new(198, 19, 254, 1)));
+        assert!(is_globally_routable_wan_ipv4(Ipv4Addr::new(58, 213, 44, 9)));
+    }
+}

@@ -5,10 +5,39 @@
 
 use std::io;
 use std::net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr, TcpStream, UdpSocket};
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::atomic::{AtomicU64, AtomicU8, Ordering};
 use std::time::Duration;
 
 static ANDROID_ACTIVE_NET_HANDLE: AtomicU64 = AtomicU64::new(0);
+pub const STAGE_ALLOW_OVERLAY_ENV: &str = "VVREMOTE_ALLOW_OVERLAY_ADAPTERS";
+// 0 = unset (fall back to STAGE_ALLOW_OVERLAY_ENV), 1 = false, 2 = true.
+static ALLOW_OVERLAY_ADAPTERS: AtomicU8 = AtomicU8::new(0);
+
+/// Sets the process-local opt-in flag allowing user-managed third-party overlay
+/// adapters (Tailscale, ZeroTier, WireGuard) for direct binding, candidate
+/// negotiation, and short-PIN pairing. Disabled (`false`) by default.
+#[inline]
+pub fn set_allow_overlay_adapters(allow: bool) {
+    ALLOW_OVERLAY_ADAPTERS.store(if allow { 2 } else { 1 }, Ordering::Release);
+}
+
+/// Returns `true` iff third-party overlay adapter routing has been explicitly
+/// opted into in this process (or propagated via `STAGE_ALLOW_OVERLAY_ENV`).
+#[inline]
+pub fn allow_overlay_adapters() -> bool {
+    match ALLOW_OVERLAY_ADAPTERS.load(Ordering::Acquire) {
+        2 => true,
+        1 => false,
+        _ => {
+            #[cfg(not(target_os = "android"))]
+            if let Ok(val) = std::env::var(STAGE_ALLOW_OVERLAY_ENV) {
+                let v = val.trim();
+                return v == "1" || v.eq_ignore_ascii_case("true");
+            }
+            false
+        }
+    }
+}
 
 /// Records the Android Network handle used for new streaming sockets.
 /// Pairing uses its own per-request selection.
@@ -110,11 +139,33 @@ pub use crate::phys_dns::{
     resolve_first_endpoint_addr, resolve_host_bypassing_fake_ip,
 };
 
-/// Returns `true` iff `if_name` identifies a virtual TUN/TAP/VPN/overlay interface (`tun*`, `utun*`,
-/// `tap*`, `ppp*`, `pptp*`, `l2tp*`, `ipsec*`, `wg*`, `tailscale*`, `zerotier*`, `easytier*`, `vti*`),
-/// including Apple peer-only interfaces and container networks.
+/// Returns `true` iff `if_name` identifies a user-managed third-party overlay interface
+/// (`tailscale*`, `zerotier*`, `zt*`, `wg*`, `wireguard*`, `tun*`, `utun*`) that may be
+/// bound when overlay adapters are explicitly opted in.
 #[inline]
-pub fn is_tunnel_or_vpn_interface_name(if_name: &str) -> bool {
+pub fn is_overlay_interface_name(if_name: &str) -> bool {
+    let lower = if_name.trim().trim_matches('\0').to_ascii_lowercase();
+    if lower.is_empty() {
+        return false;
+    }
+    [
+        "tailscale",
+        "zerotier",
+        "zt",
+        "wg",
+        "wireguard",
+        "tun",
+        "utun",
+    ]
+    .iter()
+    .any(|prefix| lower.starts_with(prefix))
+}
+
+/// Returns `true` iff `if_name` identifies an always-blocked proxy TUN, container bridge,
+/// EasyTier virtual adapter, or system peer-only interface (`clash*`, `mihomo*`, `sing*`,
+/// `docker*`, `br-*`, `veth*`, `easytier*`, etc.) that must never be selected for direct binding.
+#[inline]
+pub fn is_blocked_virtual_interface_name(if_name: &str) -> bool {
     let lower = if_name.trim().trim_matches('\0').to_ascii_lowercase();
     if lower.is_empty() {
         return false;
@@ -123,8 +174,6 @@ pub fn is_tunnel_or_vpn_interface_name(if_name: &str) -> bool {
         return true;
     }
     [
-        "tun",
-        "utun",
         "tap",
         "ppp",
         "pptp",
@@ -132,10 +181,6 @@ pub fn is_tunnel_or_vpn_interface_name(if_name: &str) -> bool {
         "ipsec",
         "gif",
         "stf",
-        "wg",
-        "wireguard",
-        "tailscale",
-        "zerotier",
         "easytier",
         "clash",
         "mihomo",
@@ -158,6 +203,13 @@ pub fn is_tunnel_or_vpn_interface_name(if_name: &str) -> bool {
     ]
     .iter()
     .any(|prefix| lower.starts_with(prefix))
+}
+
+/// Returns `true` iff `if_name` identifies any virtual TUN/TAP/VPN/overlay interface
+/// (either an opt-in third-party overlay or an always-blocked proxy/container/EasyTier interface).
+#[inline]
+pub fn is_tunnel_or_vpn_interface_name(if_name: &str) -> bool {
+    is_overlay_interface_name(if_name) || is_blocked_virtual_interface_name(if_name)
 }
 
 /// Encodes `if_index` for Linux / Android `setsockopt(IPPROTO_IP, IP_UNICAST_IF = 50)` and
@@ -236,7 +288,7 @@ pub fn suppress_windows_udp_connreset(sock: &UdpSocket) {
 }
 
 #[cfg(any(target_os = "linux", target_os = "android", target_os = "macos", target_os = "ios"))]
-fn bind_physical_fd(fd: i32, if_index: u32, is_ipv6: bool) -> io::Result<()> {
+fn bind_direct_fd(fd: i32, if_index: u32, is_ipv6: bool, allow_overlay: bool) -> io::Result<()> {
     let mut buf = [0 as libc::c_char; libc::IF_NAMESIZE];
     // SAFETY: if_indextoname writes a NUL-terminated name in IF_NAMESIZE bytes
     // on success. The name never outlives the buffer.
@@ -245,7 +297,8 @@ fn bind_physical_fd(fd: i32, if_index: u32, is_ipv6: bool) -> io::Result<()> {
             .then(|| std::ffi::CStr::from_ptr(buf.as_ptr()))
     };
     if let Some(name) = name.and_then(|n| n.to_str().ok())
-        && is_tunnel_or_vpn_interface_name(name)
+        && (is_blocked_virtual_interface_name(name)
+            || (!allow_overlay && is_overlay_interface_name(name)))
     {
         return Err(io::Error::new(
             io::ErrorKind::InvalidInput,
@@ -290,6 +343,17 @@ fn bind_physical_fd(fd: i32, if_index: u32, is_ipv6: bool) -> io::Result<()> {
 
 /// Binds `sock` to a physical OS interface index (`if_index > 0`) without requiring root/`CAP_NET_RAW`.
 pub fn bind_socket_to_physical_if(sock: &UdpSocket, if_index: u32, is_ipv6: bool) -> io::Result<()> {
+    bind_socket_to_direct_if(sock, if_index, is_ipv6, false)
+}
+
+/// Binds `sock` to a direct OS interface index (`if_index > 0`), permitting opted-in third-party
+/// overlay interfaces when `allow_overlay` is `true` while always refusing blocked proxy/container/EasyTier adapters.
+pub fn bind_socket_to_direct_if(
+    sock: &UdpSocket,
+    if_index: u32,
+    is_ipv6: bool,
+    allow_overlay: bool,
+) -> io::Result<()> {
     if if_index == 0 {
         return Ok(());
     }
@@ -297,11 +361,12 @@ pub fn bind_socket_to_physical_if(sock: &UdpSocket, if_index: u32, is_ipv6: bool
     #[cfg(any(target_os = "linux", target_os = "android", target_os = "macos", target_os = "ios"))]
     {
         use std::os::fd::AsRawFd;
-        return bind_physical_fd(sock.as_raw_fd(), if_index, is_ipv6);
+        return bind_direct_fd(sock.as_raw_fd(), if_index, is_ipv6, allow_overlay);
     }
 
     #[cfg(windows)]
     unsafe {
+        let _ = allow_overlay;
         use std::os::windows::io::AsRawSocket;
         unsafe extern "system" {
             fn setsockopt(s: usize, level: i32, optname: i32, optval: *const u8, optlen: i32) -> i32;
@@ -378,7 +443,7 @@ pub fn connect_physical_tcp_stream(
         let socket = Socket::new(Domain::for_address(target), Type::STREAM, Some(Protocol::TCP))?;
         #[cfg(target_os = "android")]
         let _ = bind_raw_fd_to_android_net_handle(socket.as_raw_fd(), current_android_active_network_handle());
-        if let Err(e) = bind_physical_fd(socket.as_raw_fd(), if_idx, target.is_ipv6())
+        if let Err(e) = bind_direct_fd(socket.as_raw_fd(), if_idx, target.is_ipv6(), false)
             && e.kind() == io::ErrorKind::InvalidInput
             && e.raw_os_error().is_none()
         {
@@ -462,6 +527,27 @@ fn physical_interface_filter_handles_apple_and_cellular_names() {
     }
     for name in ["en0", "en12", "pdp_ip0", "bridge100", "rmnet_data0", "eth0"] {
         assert!(!is_tunnel_or_vpn_interface_name(name), "{name}");
+    }
+}
+
+#[test]
+fn overlay_and_blocked_virtual_interface_classification() {
+    for overlay in ["tailscale0", "Tailscale1", "wg0", "wireguard0", "utun4", "tun0", "zt0", "zerotier0"] {
+        assert!(is_overlay_interface_name(overlay), "{overlay} must be an opt-in overlay");
+        assert!(!is_blocked_virtual_interface_name(overlay), "{overlay} must not be hard-blocked");
+        assert!(is_tunnel_or_vpn_interface_name(overlay), "{overlay} remains virtual");
+    }
+    for blocked in [
+        "clash0", "mihomo0", "sing-box", "docker0", "br-1234abcd", "veth0", "easytier0", "bridge0",
+    ] {
+        assert!(!is_overlay_interface_name(blocked), "{blocked} must not be an opt-in overlay");
+        assert!(is_blocked_virtual_interface_name(blocked), "{blocked} must remain blocked");
+        assert!(is_tunnel_or_vpn_interface_name(blocked), "{blocked} remains virtual");
+    }
+    for physical in ["eth0", "en0", "wlan0", "rmnet_data0"] {
+        assert!(!is_overlay_interface_name(physical), "{physical}");
+        assert!(!is_blocked_virtual_interface_name(physical), "{physical}");
+        assert!(!is_tunnel_or_vpn_interface_name(physical), "{physical}");
     }
 }
 

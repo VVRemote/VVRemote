@@ -622,6 +622,8 @@
   "nav.workspace": "主工作区导航",
   "network.adapter": "代理与网卡",
   "network.adapterHint": "仅绑定所选网卡。切换网络后如无法连接，请重新选择网卡。",
+  "network.allowOverlay": "允许第三方组网网卡",
+  "network.allowOverlayHint": "在直连绑定、候选地址协商与短码配对中启用 Tailscale、ZeroTier 和 WireGuard 网卡。代理 TUN 与容器网桥仍保持拦截。",
   "network.autoHint": "由系统决定 QUIC 流量使用的网卡。",
   "network.browser": "应用代理",
   "network.bypassHint": "短码配对和局域网直连需要开启此项。",
