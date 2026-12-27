@@ -21,7 +21,7 @@ final class VVPlayback {
     private let feedback = DispatchQueue(label: "vv.ipad.feedback", qos: .userInitiated)
     private let sideband = DispatchQueue(label: "vv.ipad.sideband", qos: .utility)
     private let sidebandWake = DispatchSemaphore(value: 0)
-    private let cursorWake = DispatchSemaphore(value: 0)
+    private let cursor: VVCursorReader
     private let readers = DispatchGroup()
     private let clipboard = DispatchQueue(label: "vv.ipad.clipboard", qos: .utility)
     private let state = NSLock()
@@ -29,9 +29,6 @@ final class VVPlayback {
     private var submitted = false
     private var lastRepair: UInt64?
     private var repairScheduled = false
-    private let cursorCache = VVCursorShapeCache()
-    private var cursorX: CGFloat?
-    private var cursorY: CGFloat?
     private var health: VVLinkHealth?
 
     var onHealth: ((VVLinkHealth) -> Void)?
@@ -45,6 +42,7 @@ final class VVPlayback {
          clipboardSync: Bool = false, sink: VVMediaSink) {
         self.client = client
         self.input = VVInput(client: client)
+        self.cursor = VVCursorReader(client: client, enabled: settings.localCursor)
         self.codec = codec
         self.settings = settings
         self.address = address
@@ -111,7 +109,7 @@ final class VVPlayback {
         }
         guard close else { completion?(); return }
         sidebandWake.signal()
-        cursorWake.signal()
+        cursor.stop()
         readers.notify(queue: feedback) { [self] in
             if micRequested { (sink as? VVMediaPlayer)?.setMicUplink(enabled: false, onFrame: nil) }
             if clipboardSync { _ = vv_clipboard_subscribe(client, 0) }
@@ -252,23 +250,6 @@ final class VVPlayback {
         }
     }
 
-    private func readCursor() {
-        let rgbaCap = 256 * 256 * 4
-        let rgba = UnsafeMutablePointer<UInt8>.allocate(capacity: rgbaCap)
-        defer { rgba.deallocate() }
-        while active {
-            guard state.withLock({ settings.localCursor }) else {
-                cursorWake.wait()
-                continue
-            }
-            let drained = drainCursor(rgba: rgba, capacity: rgbaCap)
-            guard active else { break }
-            if drained && state.withLock({ settings.localCursor }) {
-                if vv_wait_cursor(client, 250) < 0 { return }
-            }
-        }
-    }
-
     private func pollSideband() {
         let downloadsDir = Self.downloadsDirectoryPath()
         var nextMetrics: UInt64 = 0
@@ -293,51 +274,15 @@ final class VVPlayback {
         }
     }
 
-    @discardableResult
-    private func drainCursor(rgba: UnsafeMutablePointer<UInt8>, capacity: Int) -> Bool {
-        var meta = VVCursorPacket()
-        var latestUpdate: VVCursorUpdate?
-        var drained = false
-        for _ in 0..<32 where active {
-            let bytes = vv_take_cursor(client, &meta, rgba, capacity)
-            if bytes < 0 {
-                drained = true
-                break
-            }
-            if (0...65535).contains(meta.x16) { cursorX = CGFloat(meta.x16) / 65535 }
-            if (0...65535).contains(meta.y16) { cursorY = CGFloat(meta.y16) / 65535 }
-            let width = Int(meta.width), height = Int(meta.height)
-            var cached: VVCursorCachedShape?
-            if meta.kind == 11 {
-                if bytes > 0, bytes <= capacity {
-                    cached = cursorCache.record(hash: meta.shape_hash, width: width, height: height,
-                                                straightRGBA: UnsafeBufferPointer(start: rgba, count: bytes))
-                } else if bytes == 0 {
-                    cached = cursorCache.lookup(hash: meta.shape_hash, width: width, height: height)
-                }
-            }
-            latestUpdate = VVCursorUpdate(
-                kind: meta.kind, visible: meta.visible != 0 && meta.kind != 10,
-                normalizedX: cursorX, normalizedY: cursorY,
-                hotX: CGFloat(meta.hot_x), hotY: CGFloat(meta.hot_y),
-                width: CGFloat(cached?.width ?? max(16, width)),
-                height: CGFloat(cached?.height ?? max(16, height)),
-                shapeHash: meta.shape_hash, image: cached?.image
-            )
-        }
-        if active, let latestUpdate { onCursor?(latestUpdate) }
-        return drained
+    private func readCursor() {
+        cursor.run(isActive: { self.active }, onCursor: { self.onCursor?($0) })
     }
 
     var currentSettings: VVStreamSettings { state.withLock { settings } }
 
     func setCursorEnabled(_ enabled: Bool) {
-        let shouldWake = state.withLock { () -> Bool in
-            let changed = settings.localCursor != enabled
-            settings.localCursor = enabled
-            return changed && enabled
-        }
-        if shouldWake { cursorWake.signal() }
+        state.withLock { settings.localCursor = enabled }
+        cursor.setEnabled(enabled)
     }
 
     func setAcceptedExperiments(_ mask: UInt32) {
