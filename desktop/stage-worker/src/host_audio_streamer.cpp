@@ -12,6 +12,7 @@
 #include <algorithm>
 #include <chrono>
 #include <cmath>
+#include <cstdint>
 #include <cstring>
 #include <thread>
 
@@ -29,13 +30,8 @@ namespace vibe::host_daemon {
   namespace {
 
 #if defined(VIBE_HAS_FFMPEG)
-    uint16_t compute_rms_q15(const float *samples, std::size_t total_floats) noexcept {
-      if (samples == nullptr || total_floats == 0U) return 0U;
-      double sum_sq = 0.0;
-      for (std::size_t i = 0; i < total_floats; ++i) {
-        const double v = std::clamp(static_cast<double>(samples[i]), -1.0, 1.0);
-        sum_sq += v * v;
-      }
+    uint16_t finalize_rms_q15(double sum_sq, std::size_t total_floats) noexcept {
+      if (total_floats == 0U) return 0U;
       const double rms = std::sqrt(sum_sq / static_cast<double>(total_floats));
       return static_cast<uint16_t>(std::clamp(std::lround(rms * 32767.0), 0L, 32767L));
     }
@@ -51,6 +47,7 @@ namespace vibe::host_daemon {
     int64_t next_pts = 0;
     uint32_t frame_size = 960U;
     std::vector<float> pending_interleaved;
+    std::size_t pending_read_offset = 0U;
 
     ~Impl() { close(); }
 
@@ -60,6 +57,7 @@ namespace vibe::host_daemon {
       if (ctx != nullptr) avcodec_free_context(&ctx);
       next_pts = 0;
       pending_interleaved.clear();
+      pending_read_offset = 0U;
     }
 
     bool ensure_open() {
@@ -122,7 +120,15 @@ namespace vibe::host_daemon {
         close();
         return false;
       }
-      pending_interleaved.reserve(static_cast<std::size_t>(frame_size) * 4U);
+      frm->nb_samples = static_cast<int>(frame_size);
+      frm->format = ctx->sample_fmt;
+      frm->sample_rate = 48000;
+      if (av_channel_layout_copy(&frm->ch_layout, &ctx->ch_layout) < 0 ||
+          av_frame_get_buffer(frm, 0) < 0) {
+        close();
+        return false;
+      }
+      pending_interleaved.reserve(static_cast<std::size_t>(frame_size) * 10U);
       return true;
     }
 #endif
@@ -134,6 +140,7 @@ namespace vibe::host_daemon {
   void HostOpusAudioEncoder::reset() noexcept {
 #if defined(VIBE_HAS_FFMPEG)
     impl_->pending_interleaved.clear();
+    impl_->pending_read_offset = 0U;
 #endif
   }
 
@@ -153,53 +160,91 @@ namespace vibe::host_daemon {
     if (interleaved_stereo == nullptr || stereo_frames == 0U || !on_packet) return false;
 #if defined(VIBE_HAS_FFMPEG)
     if (!impl_->ensure_open()) return false;
-    const std::size_t prev_len = impl_->pending_interleaved.size();
-    const std::size_t add_len = stereo_frames * 2U;
-    impl_->pending_interleaved.resize(prev_len + add_len);
-    for (std::size_t i = 0U; i < add_len; ++i) {
-      const float v = interleaved_stereo[i];
-      impl_->pending_interleaved[prev_len + i] = std::isfinite(v) ? std::clamp(v, -1.0f, 1.0f) : 0.0f;
-    }
-
     const std::size_t chunk_frames = impl_->frame_size;
     const std::size_t chunk_floats = chunk_frames * 2U;
+    const std::size_t add_len = stereo_frames * 2U;
+
+    if (impl_->pending_read_offset > 0U &&
+        (impl_->pending_read_offset > chunk_floats * 4U ||
+         impl_->pending_interleaved.size() + add_len > impl_->pending_interleaved.capacity())) {
+      const std::size_t unread = impl_->pending_interleaved.size() - impl_->pending_read_offset;
+      if (unread > 0U) {
+        std::memmove(
+          impl_->pending_interleaved.data(),
+          impl_->pending_interleaved.data() + impl_->pending_read_offset,
+          unread * sizeof(float)
+        );
+      }
+      impl_->pending_interleaved.resize(unread);
+      impl_->pending_read_offset = 0U;
+    }
+
+    const std::size_t prev_len = impl_->pending_interleaved.size();
+    impl_->pending_interleaved.resize(prev_len + add_len);
+    float *dst_pending = impl_->pending_interleaved.data() + prev_len;
+    for (std::size_t i = 0U; i < add_len; ++i) {
+      const float v = interleaved_stereo[i];
+      dst_pending[i] = std::isfinite(v) ? std::clamp(v, -1.0f, 1.0f) : 0.0f;
+    }
+
     const uint32_t dur_us = static_cast<uint32_t>((chunk_frames * 1000000ULL) / 48000ULL);
     bool emitted = false;
-    std::size_t offset = 0U;
 
-    while (offset + chunk_floats <= impl_->pending_interleaved.size()) {
-      const float *src = impl_->pending_interleaved.data() + offset;
-      const uint16_t rms_q15 = compute_rms_q15(src, chunk_floats);
+    while (impl_->pending_read_offset + chunk_floats <= impl_->pending_interleaved.size()) {
+      if (av_frame_make_writable(impl_->frm) < 0) break;
 
-      av_frame_unref(impl_->frm);
-      impl_->frm->nb_samples = static_cast<int>(chunk_frames);
-      impl_->frm->format = impl_->ctx->sample_fmt;
-      impl_->frm->sample_rate = 48000;
-      (void) av_channel_layout_copy(&impl_->frm->ch_layout, &impl_->ctx->ch_layout);
-      if (av_frame_get_buffer(impl_->frm, 0) < 0 || av_frame_make_writable(impl_->frm) < 0) break;
+      const float *src = impl_->pending_interleaved.data() + impl_->pending_read_offset;
+      double sum_sq = 0.0;
 
       if (impl_->ctx->sample_fmt == AV_SAMPLE_FMT_FLT) {
-        std::memcpy(impl_->frm->data[0], src, chunk_floats * sizeof(float));
+        auto *dst = reinterpret_cast<float *>(impl_->frm->data[0]);
+        for (std::size_t i = 0U; i < chunk_floats; ++i) {
+          const float s = src[i];
+          dst[i] = s;
+          const double v = static_cast<double>(s);
+          sum_sq += v * v;
+        }
       } else if (impl_->ctx->sample_fmt == AV_SAMPLE_FMT_FLTP) {
         auto *l = reinterpret_cast<float *>(impl_->frm->data[0]);
         auto *r = reinterpret_cast<float *>(impl_->frm->data[1]);
-        for (std::size_t i = 0; i < chunk_frames; ++i) {
-          l[i] = src[i * 2U + 0U];
-          r[i] = src[i * 2U + 1U];
+        for (std::size_t i = 0U; i < chunk_frames; ++i) {
+          const float sl = src[i * 2U + 0U];
+          const float sr = src[i * 2U + 1U];
+          l[i] = sl;
+          r[i] = sr;
+          const double vl = static_cast<double>(sl);
+          const double vr = static_cast<double>(sr);
+          sum_sq += vl * vl;
+          sum_sq += vr * vr;
         }
       } else if (impl_->ctx->sample_fmt == AV_SAMPLE_FMT_S16) {
         auto *dst = reinterpret_cast<int16_t *>(impl_->frm->data[0]);
-        for (std::size_t i = 0; i < chunk_floats; ++i) {
-          dst[i] = static_cast<int16_t>(std::lround(std::clamp(src[i], -1.0f, 1.0f) * 32767.0f));
+        for (std::size_t i = 0U; i < chunk_floats; ++i) {
+          const float s = src[i];
+          dst[i] = static_cast<int16_t>(std::lround(s * 32767.0f));
+          const double v = static_cast<double>(s);
+          sum_sq += v * v;
         }
       } else if (impl_->ctx->sample_fmt == AV_SAMPLE_FMT_S16P) {
         auto *l = reinterpret_cast<int16_t *>(impl_->frm->data[0]);
         auto *r = reinterpret_cast<int16_t *>(impl_->frm->data[1]);
-        for (std::size_t i = 0; i < chunk_frames; ++i) {
-          l[i] = static_cast<int16_t>(std::lround(std::clamp(src[i * 2U + 0U], -1.0f, 1.0f) * 32767.0f));
-          r[i] = static_cast<int16_t>(std::lround(std::clamp(src[i * 2U + 1U], -1.0f, 1.0f) * 32767.0f));
+        for (std::size_t i = 0U; i < chunk_frames; ++i) {
+          const float sl = src[i * 2U + 0U];
+          const float sr = src[i * 2U + 1U];
+          l[i] = static_cast<int16_t>(std::lround(sl * 32767.0f));
+          r[i] = static_cast<int16_t>(std::lround(sr * 32767.0f));
+          const double vl = static_cast<double>(sl);
+          const double vr = static_cast<double>(sr);
+          sum_sq += vl * vl;
+          sum_sq += vr * vr;
+        }
+      } else {
+        for (std::size_t i = 0U; i < chunk_floats; ++i) {
+          const double v = static_cast<double>(src[i]);
+          sum_sq += v * v;
         }
       }
+      const uint16_t rms_q15 = finalize_rms_q15(sum_sq, chunk_floats);
       impl_->frm->pts = impl_->next_pts;
       impl_->next_pts += static_cast<int64_t>(chunk_frames);
 
@@ -212,14 +257,21 @@ namespace vibe::host_daemon {
           av_packet_unref(impl_->pkt);
         }
       }
-      offset += chunk_floats;
+      impl_->pending_read_offset += chunk_floats;
     }
 
-    if (offset > 0U) {
-      impl_->pending_interleaved.erase(
-        impl_->pending_interleaved.begin(),
-        impl_->pending_interleaved.begin() + static_cast<std::ptrdiff_t>(offset)
+    if (impl_->pending_read_offset == impl_->pending_interleaved.size()) {
+      impl_->pending_interleaved.clear();
+      impl_->pending_read_offset = 0U;
+    } else if (impl_->pending_read_offset > chunk_floats * 4U) {
+      const std::size_t unread = impl_->pending_interleaved.size() - impl_->pending_read_offset;
+      std::memmove(
+        impl_->pending_interleaved.data(),
+        impl_->pending_interleaved.data() + impl_->pending_read_offset,
+        unread * sizeof(float)
       );
+      impl_->pending_interleaved.resize(unread);
+      impl_->pending_read_offset = 0U;
     }
     return emitted;
 #else
@@ -324,32 +376,54 @@ namespace vibe::host_daemon {
             }
             if (FAILED(ghr)) break;
             if (num_frames > 0U) {
-              bool pkt_non_silent = false;
-              const std::size_t n_floats = static_cast<std::size_t>(num_frames) * 2U;
-              pcm_scratch.assign(n_floats, 0.0f);
               const bool buf_silent = (flags & AUDCLNT_BUFFERFLAGS_SILENT) != 0 || data == nullptr;
-              if (!buf_silent) {
-                std::memcpy(pcm_scratch.data(), data, n_floats * sizeof(float));
-                for (float &sample : pcm_scratch) {
-                  if (!std::isfinite(sample)) {
-                    sample = 0.0f;
-                  } else if (std::fabs(sample) > 1.0e-5f) {
-                    pkt_non_silent = true;
+              if (buf_silent) {
+                if (silent_tail_remaining > 0U) {
+                  std::size_t rem_frames = static_cast<std::size_t>(num_frames);
+                  const std::size_t max_zero_frames = zero_chunk.size() / 2U;
+                  while (rem_frames > 0U) {
+                    const std::size_t slice = std::min(rem_frames, max_zero_frames);
+                    (void) encoder.encode_interleaved_stereo_f32(zero_chunk.data(), slice, send_cb);
+                    rem_frames -= slice;
                   }
-                }
-              }
-              if (pkt_non_silent) {
-                any_non_silent = true;
-                silent_tail_remaining = 25U;
-              }
-              if (pkt_non_silent || silent_tail_remaining > 0U) {
-                (void) encoder.encode_interleaved_stereo_f32(pcm_scratch.data(), num_frames, send_cb);
-                if (!pkt_non_silent && silent_tail_remaining > 0U) {
                   if (--silent_tail_remaining == 0U) {
                     (void) encoder.encode_interleaved_stereo_f32(
                       zero_chunk.data(), encoder.frame_samples(), send_cb
                     );
                     encoder.reset();
+                  }
+                }
+              } else {
+                const std::size_t n_floats = static_cast<std::size_t>(num_frames) * 2U;
+                const float *pcm_ptr = nullptr;
+                if ((reinterpret_cast<std::uintptr_t>(data) % alignof(float)) == 0U) {
+                  pcm_ptr = reinterpret_cast<const float *>(data);
+                } else {
+                  pcm_scratch.resize(n_floats);
+                  std::memcpy(pcm_scratch.data(), data, n_floats * sizeof(float));
+                  pcm_ptr = pcm_scratch.data();
+                }
+                bool pkt_non_silent = false;
+                for (std::size_t i = 0U; i < n_floats; ++i) {
+                  const float sample = pcm_ptr[i];
+                  if (std::isfinite(sample) && std::fabs(sample) > 1.0e-5f) {
+                    pkt_non_silent = true;
+                    break;
+                  }
+                }
+                if (pkt_non_silent) {
+                  any_non_silent = true;
+                  silent_tail_remaining = 25U;
+                }
+                if (pkt_non_silent || silent_tail_remaining > 0U) {
+                  (void) encoder.encode_interleaved_stereo_f32(pcm_ptr, num_frames, send_cb);
+                  if (!pkt_non_silent && silent_tail_remaining > 0U) {
+                    if (--silent_tail_remaining == 0U) {
+                      (void) encoder.encode_interleaved_stereo_f32(
+                        zero_chunk.data(), encoder.frame_samples(), send_cb
+                      );
+                      encoder.reset();
+                    }
                   }
                 }
               }

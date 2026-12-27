@@ -1,8 +1,12 @@
+#include <algorithm>
+#include <atomic>
+#include <chrono>
 #include <cmath>
 #include <cstdint>
 #include <cstdio>
 #include <cstdlib>
 #include <limits>
+#include <new>
 #include <vector>
 
 #include "host_audio_streamer.h"
@@ -11,6 +15,29 @@
 #if defined(VIBE_WITH_VSP_QUIC_FFI)
   #include "src/vibe_quic/vibe_quic_ffi.h"
 #endif
+
+namespace {
+  std::atomic<bool> g_track_cpp_allocs {false};
+  std::atomic<std::uint64_t> g_cpp_alloc_count {0U};
+}  // namespace
+
+void *operator new(std::size_t size) {
+  if (g_track_cpp_allocs.load(std::memory_order_relaxed)) {
+    g_cpp_alloc_count.fetch_add(1U, std::memory_order_relaxed);
+  }
+  if (size == 0U) size = 1U;
+  void *ptr = std::malloc(size);
+  if (ptr == nullptr) throw std::bad_alloc();
+  return ptr;
+}
+
+void operator delete(void *ptr) noexcept {
+  std::free(ptr);
+}
+
+void operator delete(void *ptr, std::size_t) noexcept {
+  std::free(ptr);
+}
 
 namespace {
 
@@ -111,6 +138,21 @@ namespace {
     require_true(launch.at("privacyScreen") == true, "launch catalog must carry privacyScreen=true");
   }
 
+#if defined(VIBE_HAS_FFMPEG)
+  uint16_t reference_rms_q15(const float *raw_samples, std::size_t total_floats) noexcept {
+    if (raw_samples == nullptr || total_floats == 0U) return 0U;
+    double sum_sq = 0.0;
+    for (std::size_t i = 0U; i < total_floats; ++i) {
+      const float raw = raw_samples[i];
+      const float sanitized = std::isfinite(raw) ? std::clamp(raw, -1.0f, 1.0f) : 0.0f;
+      const double v = static_cast<double>(sanitized);
+      sum_sq += v * v;
+    }
+    const double rms = std::sqrt(sum_sq / static_cast<double>(total_floats));
+    return static_cast<uint16_t>(std::clamp(std::lround(rms * 32767.0), 0L, 32767L));
+  }
+#endif
+
   void test_opus_encode_decode_roundtrip() {
 #if defined(VIBE_HAS_FFMPEG)
     vibe::host_daemon::HostOpusAudioEncoder encoder;
@@ -130,6 +172,7 @@ namespace {
     std::size_t packets = 0;
     float peak_decoded = 0.0F;
     std::size_t decoded_samples = 0;
+    std::vector<uint16_t> observed_rms;
     const bool ok = encoder.encode_interleaved_stereo_f32(
       pcm_in.data(),
       kTotalFrames,
@@ -138,11 +181,13 @@ namespace {
         require_true(rms_q15 > 0U, "sine wave RMS energy must be > 0");
         require_true(dur_us >= 10000U && dur_us <= 60000U, "Opus frame duration must be 10..60 ms");
         require_true(opus != nullptr && len > 0U, "Opus packet must be non-empty");
+        observed_rms.push_back(rms_q15);
         ++packets;
         std::vector<float> out_pcm;
         require_true(decoder.decode_opus_packet(opus, len, out_pcm), "StageFfmpegAudioDecoder must decode Opus packet");
         decoded_samples += out_pcm.size();
         for (float v : out_pcm) {
+          require_true(std::isfinite(v), "decoded PCM sample must be finite");
           const float av = std::fabs(v);
           if (av > peak_decoded) {
             peak_decoded = av;
@@ -151,9 +196,196 @@ namespace {
       }
     );
     require_true(ok, "HostOpusAudioEncoder must initialize and encode 48 kHz stereo");
+    const std::size_t chunk_frames = encoder.frame_samples();
+    const std::size_t chunk_floats = chunk_frames * 2U;
+    require_true(chunk_frames > 0U, "encoder frame_samples() must be > 0");
     require_true(packets >= 4U, "120 ms input must emit >= 4 Opus packets");
     require_true(decoded_samples >= 960U * 4U * 2U, "decoded stereo samples must cover >= 4 frames");
     require_true(peak_decoded > 0.15F, "decoded sine wave peak amplitude must exceed 0.15");
+    for (std::size_t p = 0U; p < observed_rms.size(); ++p) {
+      const uint16_t expected = reference_rms_q15(pcm_in.data() + p * chunk_floats, chunk_floats);
+      require_true(observed_rms[p] == expected, "roundtrip rms_q15 must match reference formula exactly");
+    }
+
+    // 1. Unaligned packet sizes (448 and 512 frames) exercising cursor advancement & compaction.
+    {
+      vibe::host_daemon::HostOpusAudioEncoder unaligned_enc;
+      vibe::stage::StageFfmpegAudioDecoder unaligned_dec;
+      const std::size_t pattern[] = {448U, 512U, 448U, 512U, 448U, 512U, 448U, 512U, 448U, 512U, 448U, 512U};
+      std::size_t total_unaligned_frames = 0U;
+      for (std::size_t n : pattern) total_unaligned_frames += n;
+
+      std::vector<float> stream_pcm(total_unaligned_frames * 2U, 0.0F);
+      for (std::size_t i = 0U; i < total_unaligned_frames; ++i) {
+        const float s = 0.55F * std::sin(2.0F * 3.14159265F * 660.0F * static_cast<float>(i) / 48000.0F);
+        stream_pcm[i * 2U] = s;
+        stream_pcm[i * 2U + 1U] = 0.5F * s;
+      }
+
+      std::vector<uint16_t> unaligned_rms;
+      float unaligned_peak = 0.0F;
+      std::size_t feed_offset_frames = 0U;
+      for (std::size_t burst : pattern) {
+        (void) unaligned_enc.encode_interleaved_stereo_f32(
+          stream_pcm.data() + feed_offset_frames * 2U,
+          burst,
+          [&](uint16_t ch, uint16_t rms_q15, uint32_t, const uint8_t *opus, std::size_t len) {
+            require_true(ch == 0x0003U, "unaligned stereo mask must be 0x0003");
+            unaligned_rms.push_back(rms_q15);
+            std::vector<float> dec_pcm;
+            require_true(unaligned_dec.decode_opus_packet(opus, len, dec_pcm), "unaligned Opus packet must decode");
+            for (float v : dec_pcm) {
+              unaligned_peak = std::fmax(unaligned_peak, std::fabs(v));
+            }
+          }
+        );
+        feed_offset_frames += burst;
+      }
+      const std::size_t u_chunk = unaligned_enc.frame_samples();
+      const std::size_t expected_packets = total_unaligned_frames / u_chunk;
+      require_true(unaligned_rms.size() == expected_packets, "unaligned stream must emit exact expected packet count");
+      require_true(unaligned_peak > 0.15F, "unaligned decoded sine peak must exceed 0.15");
+      for (std::size_t p = 0U; p < unaligned_rms.size(); ++p) {
+        const uint16_t expected = reference_rms_q15(stream_pcm.data() + p * u_chunk * 2U, u_chunk * 2U);
+        require_true(unaligned_rms[p] == expected, "unaligned rms_q15 must match reference formula exactly");
+      }
+    }
+
+    // 2. Mid-stream reset() drops unread partial samples cleanly.
+    {
+      vibe::host_daemon::HostOpusAudioEncoder reset_enc;
+      std::vector<float> loud_partial(200U * 2U, 0.9F);
+      std::size_t partial_packets = 0U;
+      (void) reset_enc.encode_interleaved_stereo_f32(
+        loud_partial.data(),
+        200U,
+        [&](uint16_t, uint16_t, uint32_t, const uint8_t *, std::size_t) { ++partial_packets; }
+      );
+      require_true(partial_packets == 0U, "partial chunk < frame_samples() must not emit packet");
+
+      reset_enc.reset();
+
+      const std::size_t r_chunk = reset_enc.frame_samples();
+      std::vector<float> clean_silence(r_chunk * 2U, 0.0F);
+      std::vector<uint16_t> post_reset_rms;
+      const bool silence_ok = reset_enc.encode_interleaved_stereo_f32(
+        clean_silence.data(),
+        r_chunk,
+        [&](uint16_t, uint16_t rms_q15, uint32_t, const uint8_t *, std::size_t) {
+          post_reset_rms.push_back(rms_q15);
+        }
+      );
+      require_true(silence_ok && post_reset_rms.size() == 1U, "post-reset full chunk must emit 1 packet");
+      require_true(post_reset_rms[0] == 0U, "post-reset silence chunk must have rms_q15 == 0 (no stale tail)");
+    }
+
+    // 3. NaN, +Inf, -Inf, and out-of-range (>1.0 / <-1.0) clamping + exact rms_q15 parity.
+    {
+      vibe::host_daemon::HostOpusAudioEncoder sanitize_enc;
+      vibe::stage::StageFfmpegAudioDecoder sanitize_dec;
+      // Prime encoder so frame_samples() reflects actual codec frame size.
+      std::vector<float> prime(960U * 2U, 0.0F);
+      (void) sanitize_enc.encode_interleaved_stereo_f32(
+        prime.data(), 960U, [](uint16_t, uint16_t, uint32_t, const uint8_t *, std::size_t) {}
+      );
+      sanitize_enc.reset();
+
+      const std::size_t s_chunk = sanitize_enc.frame_samples();
+      std::vector<float> dirty(s_chunk * 2U, 0.25F);
+      dirty[0] = std::numeric_limits<float>::quiet_NaN();
+      dirty[1] = std::numeric_limits<float>::infinity();
+      dirty[2] = -std::numeric_limits<float>::infinity();
+      dirty[3] = 2.75F;
+      dirty[4] = -3.50F;
+      dirty[5] = 1.0F;
+      dirty[6] = -1.0F;
+
+      const uint16_t expected_dirty_rms = reference_rms_q15(dirty.data(), dirty.size());
+      std::size_t dirty_packets = 0U;
+      const bool dirty_ok = sanitize_enc.encode_interleaved_stereo_f32(
+        dirty.data(),
+        s_chunk,
+        [&](uint16_t, uint16_t rms_q15, uint32_t, const uint8_t *opus, std::size_t len) {
+          require_true(rms_q15 == expected_dirty_rms, "NaN/Inf/clamped rms_q15 must match reference exactly");
+          std::vector<float> dec_pcm;
+          require_true(sanitize_dec.decode_opus_packet(opus, len, dec_pcm), "sanitized Opus packet must decode");
+          for (float v : dec_pcm) {
+            require_true(std::isfinite(v), "decoded PCM from sanitized input must be finite");
+          }
+          ++dirty_packets;
+        }
+      );
+      require_true(dirty_ok && dirty_packets == 1U, "dirty chunk must emit 1 valid packet");
+    }
+#endif
+  }
+
+  void test_opus_encode_benchmark_10k_frames() {
+#if defined(VIBE_HAS_FFMPEG)
+    vibe::host_daemon::HostOpusAudioEncoder encoder;
+    // Warm up 1 call to initialize codec and allocate persistent buffers.
+    std::vector<float> warmup(480U * 2U, 0.0F);
+    const vibe::host_daemon::EncodedAudioPacketCallback noop_cb =
+      [](uint16_t, uint16_t, uint32_t, const uint8_t *, std::size_t) {};
+    (void) encoder.encode_interleaved_stereo_f32(warmup.data(), 480U, noop_cb);
+    encoder.reset();
+
+    const std::size_t frame_samples = encoder.frame_samples();
+    std::vector<float> frame_pcm(frame_samples * 2U, 0.0F);
+    for (std::size_t i = 0U; i < frame_samples; ++i) {
+      const float s = 0.35F * std::sin(2.0F * 3.14159265F * 440.0F * static_cast<float>(i) / 48000.0F);
+      frame_pcm[i * 2U] = s;
+      frame_pcm[i * 2U + 1U] = -s;
+    }
+
+    constexpr std::size_t kBenchFrames = 10000U;  // 100 s @ 10 ms/frame
+    std::size_t emitted_packets = 0U;
+    std::uint64_t total_opus_bytes = 0U;
+    const vibe::host_daemon::EncodedAudioPacketCallback count_cb =
+      [&](uint16_t, uint16_t, uint32_t, const uint8_t *, std::size_t len) {
+        ++emitted_packets;
+        total_opus_bytes += len;
+      };
+
+    g_cpp_alloc_count.store(0U, std::memory_order_relaxed);
+    g_track_cpp_allocs.store(true, std::memory_order_release);
+    const auto t0 = std::chrono::steady_clock::now();
+    for (std::size_t i = 0U; i < kBenchFrames; ++i) {
+      (void) encoder.encode_interleaved_stereo_f32(frame_pcm.data(), frame_samples, count_cb);
+    }
+    const auto t1 = std::chrono::steady_clock::now();
+    g_track_cpp_allocs.store(false, std::memory_order_release);
+    const std::uint64_t steady_cpp_allocs = g_cpp_alloc_count.load(std::memory_order_relaxed);
+    const auto elapsed_us = std::chrono::duration_cast<std::chrono::microseconds>(t1 - t0).count();
+
+    require_true(emitted_packets == kBenchFrames, "10,000 aligned frames must emit 10,000 Opus packets");
+    require_true(total_opus_bytes > 0U, "benchmark must produce non-empty Opus payload");
+    require_true(steady_cpp_allocs == 0U, "steady-state aligned 10k-frame encode must perform 0 C++ heap allocations");
+
+    // Also verify steady-state unaligned (512-frame) stream performs 0 C++ heap allocations after warmup.
+    encoder.reset();
+    std::vector<float> unaligned_pcm(512U * 2U, 0.2F);
+    (void) encoder.encode_interleaved_stereo_f32(unaligned_pcm.data(), 512U, noop_cb);
+    g_cpp_alloc_count.store(0U, std::memory_order_relaxed);
+    g_track_cpp_allocs.store(true, std::memory_order_release);
+    for (std::size_t i = 0U; i < 1000U; ++i) {
+      (void) encoder.encode_interleaved_stereo_f32(unaligned_pcm.data(), 512U, noop_cb);
+    }
+    g_track_cpp_allocs.store(false, std::memory_order_release);
+    const std::uint64_t unaligned_cpp_allocs = g_cpp_alloc_count.load(std::memory_order_relaxed);
+    require_true(unaligned_cpp_allocs == 0U, "steady-state unaligned 512-frame encode must perform 0 C++ heap allocations");
+
+    std::printf(
+      "benchmark_10k_frames: frames=%zu frame_samples=%zu elapsed_us=%lld us_per_frame=%.2f "
+      "opus_bytes=%llu steady_cpp_allocs=%llu unaligned_cpp_allocs=%llu\n",
+      kBenchFrames,
+      frame_samples,
+      static_cast<long long>(elapsed_us),
+      static_cast<double>(elapsed_us) / static_cast<double>(kBenchFrames),
+      static_cast<unsigned long long>(total_opus_bytes),
+      static_cast<unsigned long long>(steady_cpp_allocs),
+      static_cast<unsigned long long>(unaligned_cpp_allocs)
+    );
 #endif
   }
 
@@ -241,10 +473,15 @@ namespace {
 
 }  // namespace
 
-int main() {
+int main(int argc, char **argv) {
+  if (argc > 1 && std::string(argv[1]) == "--bench-only") {
+    test_opus_encode_benchmark_10k_frames();
+    return 0;
+  }
   test_routing_policy();
   test_stage_preferences_audio_mode();
   test_opus_encode_decode_roundtrip();
+  test_opus_encode_benchmark_10k_frames();
   test_quic_opus_e2e_over_vsp1();
   std::puts("test_host_audio_streamer: OK");
   return 0;
