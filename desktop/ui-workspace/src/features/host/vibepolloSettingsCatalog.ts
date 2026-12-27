@@ -16,6 +16,7 @@ export interface DesktopSettingField {
   min?: number;
   max?: number;
   step?: number;
+  allowZero?: boolean;
   monospace?: boolean;
   highRisk?: boolean;
   options?: Array<{ value: string; label: string }>;

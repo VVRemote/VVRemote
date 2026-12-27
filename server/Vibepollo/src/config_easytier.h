@@ -41,6 +41,8 @@ namespace config {
     // VSP/1 v1.2 Single-Port QUIC Streaming, Privacy Curtain, SudoVDA & Security Policy Settings
     bool vsp_quic_enabled = vibe::policy::kDefaultVspQuicEnabled;
     int vsp_quic_port = static_cast<int>(vibe::policy::kDefaultVspQuicUdpPort);
+    std::string vsp_external_wan_host;
+    int vsp_external_wan_port = static_cast<int>(vibe::policy::kDefaultVspExternalWanPort);
     std::string vsp_authorized_keys;
     bool vsp_zero_tax_dynamic_fec = vibe::policy::kDefaultVspZeroTaxDynamicFec;
     bool vsp_dynamic_hdr_sideband = vibe::policy::kDefaultVspDynamicHdrSideband;

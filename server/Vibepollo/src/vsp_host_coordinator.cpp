@@ -78,6 +78,18 @@ namespace vibe::coordinator {
     gateway_port_mapper_active_.store(started, std::memory_order_release);
   }
 
+  void VspHostCoordinator::sync_manual_wan_endpoint_for_port(uint16_t udp_port) noexcept {
+    std::string host;
+    uint16_t external_port = policy::kDefaultVspExternalWanPort;
+    {
+      std::lock_guard<std::mutex> lk(manual_wan_mutex_);
+      host = manual_wan_host_;
+      external_port = manual_wan_port_;
+    }
+    manual_wan_override_configured_.store(!host.empty(), std::memory_order_release);
+    (void) vibe::quic::VspServerRuntime::set_manual_wan_endpoint(host, external_port, udp_port);
+  }
+
   void VspHostCoordinator::configure_gateway_port_mapper(
     bool enable_gateway_mapper,
     uint32_t lease_secs
@@ -89,6 +101,7 @@ namespace vibe::coordinator {
     gateway_port_mapper_enabled_.store(enable_gateway_mapper, std::memory_order_release);
     if (!enable_gateway_mapper) {
       gateway_port_mapper_active_.store(false, std::memory_order_release);
+      (void) vibe::quic::VspServerRuntime::stop_gateway_port_mapper();
       return;
     }
     if (is_active()) {
@@ -96,8 +109,33 @@ namespace vibe::coordinator {
     }
   }
 
+  void VspHostCoordinator::configure_manual_wan_endpoint(
+    std::string host,
+    uint16_t external_port
+  ) noexcept {
+    try {
+      const auto first = host.find_first_not_of(" \t\r\n");
+      if (first == std::string::npos) {
+        host.clear();
+      } else {
+        const auto last = host.find_last_not_of(" \t\r\n");
+        host = host.substr(first, last - first + 1U);
+      }
+      const uint16_t clamped_port = policy::clamp_vsp_external_wan_port(external_port);
+      {
+        std::lock_guard<std::mutex> lk(manual_wan_mutex_);
+        manual_wan_host_ = std::move(host);
+        manual_wan_port_ = clamped_port;
+      }
+      sync_manual_wan_endpoint_for_port(bound_port());
+    } catch (...) {
+    }
+  }
+
   std::string VspHostCoordinator::mapped_wan_endpoint() const noexcept {
-    if (!is_active() || !gateway_port_mapper_active_.load(std::memory_order_acquire)) {
+    if (!is_active() ||
+        (!gateway_port_mapper_active_.load(std::memory_order_acquire) &&
+         !manual_wan_override_configured_.load(std::memory_order_acquire))) {
       return {};
     }
     return vibe::quic::VspServerRuntime::query_mapped_wan_endpoint();
@@ -111,7 +149,9 @@ namespace vibe::coordinator {
     snap.quic_bound_port = bound_port();
     snap.gateway_port_mapper_active =
       snap.quic_running && gateway_port_mapper_active_.load(std::memory_order_acquire);
-    if (snap.gateway_port_mapper_active) {
+    if (snap.quic_running &&
+        (snap.gateway_port_mapper_active ||
+         manual_wan_override_configured_.load(std::memory_order_acquire))) {
       snap.mapped_wan_endpoint = vibe::quic::VspServerRuntime::query_mapped_wan_endpoint();
     }
     snap.client_connected = client_connected_.load(std::memory_order_acquire);
@@ -277,6 +317,7 @@ namespace vibe::coordinator {
           }
         }
         sync_gateway_port_mapper_for_port(runtime_->bound_port());
+        sync_manual_wan_endpoint_for_port(runtime_->bound_port());
         return true;
       }
     }
@@ -296,6 +337,7 @@ namespace vibe::coordinator {
       worker_stop_.store(false, std::memory_order_release);
       active_.store(true, std::memory_order_release);
       sync_gateway_port_mapper_for_port(rt->bound_port());
+      sync_manual_wan_endpoint_for_port(rt->bound_port());
 
       if (spawn_background_pump) {
         pump_thread_ = std::thread([this]() {
@@ -347,9 +389,12 @@ namespace vibe::coordinator {
       config::easytier_vsp.vsp_privacy_curtain_enabled,
       policy::clamp_vdd_disconnect_grace_sec(config::easytier_vsp.vsp_vdd_disconnect_grace_sec)
     );
-    const bool enable_gateway_mapper =
-      config::easytier_vsp.easytier_enable_upnp || config::sunshine.flags[config::flag::UPNP];
+    const bool enable_gateway_mapper = config::easytier_vsp.easytier_enable_upnp;
     configure_gateway_port_mapper(enable_gateway_mapper, policy::kDefaultGatewayPortMapLeaseSec);
+    configure_manual_wan_endpoint(
+      config::easytier_vsp.vsp_external_wan_host,
+      policy::clamp_vsp_external_wan_port(config::easytier_vsp.vsp_external_wan_port)
+    );
 
     const uint16_t clamped_port = policy::clamp_vsp_quic_port(config::easytier_vsp.vsp_quic_port);
     vibe::quic::VspServerConfig cfg {};

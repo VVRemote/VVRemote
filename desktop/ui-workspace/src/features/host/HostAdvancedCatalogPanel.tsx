@@ -15,8 +15,9 @@ import { useWorkbenchStore } from '@/store/useWorkbenchStore';
 // Filter the source of both the category list and search results to settings
 // that the Mac host actually consumes.
 const macHostKeys = new Set([
-  'max_bitrate', 'stream_audio', 'vsp_quic_port', 'vsp_zero_tax_dynamic_fec',
-  'easytier_enabled', 'easytier_network_name', 'easytier_listener_port', 'easytier_peers', 'sunshine_name',
+  'max_bitrate', 'stream_audio', 'vsp_quic_port', 'vsp_external_wan_host', 'vsp_external_wan_port',
+  'vsp_zero_tax_dynamic_fec', 'easytier_enabled', 'easytier_network_name', 'easytier_listener_port',
+  'easytier_peers', 'sunshine_name',
 ]);
 
 function buildSettingsCatalog(mac: boolean): DesktopSettingCategory[] {
@@ -83,11 +84,12 @@ export function HostAdvancedCatalogPanel() {
       return;
     }
     const num = Number(trimmed);
-    if (field.min !== undefined && num < field.min) {
+    const allowedZero = Boolean(field.allowZero && num === 0);
+    if (!allowedZero && field.min !== undefined && num < field.min) {
       setRangeErrors((prev) => ({ ...prev, [field.key]: { id: 'advanced.minimum', args: [field.min] } }));
       return;
     }
-    if (field.max !== undefined && num > field.max) {
+    if (!allowedZero && field.max !== undefined && num > field.max) {
       setRangeErrors((prev) => ({ ...prev, [field.key]: { id: 'advanced.maximum', args: [field.max] } }));
       return;
     }
@@ -128,7 +130,9 @@ export function HostAdvancedCatalogPanel() {
         );
       case 'number': {
         const displayVal =
-          field.key in numberDrafts ? numberDrafts[field.key] : String(val ?? field.min ?? 0);
+          field.key in numberDrafts
+            ? numberDrafts[field.key]
+            : String(val ?? (field.allowZero ? 0 : (field.min ?? 0)));
         const err = rangeErrors[field.key];
         const errorId = `${id}-error-${field.key}`;
         return (
@@ -138,7 +142,7 @@ export function HostAdvancedCatalogPanel() {
               aria-invalid={!!err}
               aria-describedby={err ? `${errorId} ${hint}` : hint}
               type="number"
-              min={field.min}
+              min={field.allowZero ? 0 : field.min}
               max={field.max}
               step={field.step ?? 1}
               className={cn(

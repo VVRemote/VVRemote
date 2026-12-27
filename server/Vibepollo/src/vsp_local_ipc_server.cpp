@@ -117,6 +117,8 @@ namespace vibe::local_ipc {
           {"easytier_latency_first", config::easytier_vsp.easytier_latency_first},
           {"vsp_quic_enabled", config::easytier_vsp.vsp_quic_enabled},
           {"vsp_quic_port", config::easytier_vsp.vsp_quic_port},
+          {"vsp_external_wan_host", config::easytier_vsp.vsp_external_wan_host},
+          {"vsp_external_wan_port", config::easytier_vsp.vsp_external_wan_port},
           {"vsp_zero_tax_dynamic_fec", config::easytier_vsp.vsp_zero_tax_dynamic_fec},
           {"vsp_dynamic_hdr_sideband", config::easytier_vsp.vsp_dynamic_hdr_sideband},
           {"vsp_npu_mv_assist", config::easytier_vsp.vsp_npu_mv_assist},
@@ -204,7 +206,27 @@ namespace vibe::local_ipc {
           config_store_["vsp_vdd_disconnect_grace_sec"] = clamped;
           config::easytier_vsp.vsp_vdd_disconnect_grace_sec = static_cast<int>(clamped);
         }
+        if (config_store_.contains("vsp_external_wan_host") && config_store_["vsp_external_wan_host"].is_string()) {
+          config::easytier_vsp.vsp_external_wan_host = config_store_["vsp_external_wan_host"].get<std::string>();
+        }
+        if (config_store_.contains("vsp_external_wan_port") && config_store_["vsp_external_wan_port"].is_number_integer()) {
+          const int clamped =
+            static_cast<int>(policy::clamp_vsp_external_wan_port(config_store_["vsp_external_wan_port"].get<int>()));
+          config_store_["vsp_external_wan_port"] = clamped;
+          config::easytier_vsp.vsp_external_wan_port = clamped;
+        }
+        if (config_store_.contains("easytier_enable_upnp") && config_store_["easytier_enable_upnp"].is_boolean()) {
+          config::easytier_vsp.easytier_enable_upnp = config_store_["easytier_enable_upnp"].get<bool>();
+        }
         auto &coord = coordinator::VspHostCoordinator::instance();
+        coord.configure_gateway_port_mapper(
+          config_store_.value("easytier_enable_upnp", true),
+          policy::kDefaultGatewayPortMapLeaseSec
+        );
+        coord.configure_manual_wan_endpoint(
+          config_store_.value("vsp_external_wan_host", std::string {}),
+          policy::clamp_vsp_external_wan_port(config_store_.value("vsp_external_wan_port", 0))
+        );
         coord.configure_feature_flags(
           config_store_.value("vsp_zero_tax_dynamic_fec", true),
           config_store_.value("vsp_duplex_mic_aec", true),

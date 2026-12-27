@@ -57,6 +57,7 @@ function MeshForm({ onClose, initialMeshName, initialPeers }: MeshFormProps) {
     hostConfig.easytier_sym_hole_punching !== false,
   );
   const [enableIpv6Draft, setEnableIpv6Draft] = useState(hostConfig.easytier_enable_ipv6 !== false);
+  const [enableUpnpDraft, setEnableUpnpDraft] = useState(hostConfig.easytier_enable_upnp !== false);
   const [latencyFirstDraft, setLatencyFirstDraft] = useState(
     hostConfig.easytier_latency_first !== false,
   );
@@ -100,6 +101,7 @@ function MeshForm({ onClose, initialMeshName, initialPeers }: MeshFormProps) {
       needP2pDraft === (hostConfig.easytier_need_p2p !== false) &&
       symHolePunchDraft === (hostConfig.easytier_sym_hole_punching !== false) &&
       enableIpv6Draft === (hostConfig.easytier_enable_ipv6 !== false) &&
+      enableUpnpDraft === (hostConfig.easytier_enable_upnp !== false) &&
       latencyFirstDraft === (hostConfig.easytier_latency_first !== false);
     if (metadataOnly) {
       await commitScopedConfigPatch({easytier_saved_servers: saved});
@@ -146,6 +148,7 @@ function MeshForm({ onClose, initialMeshName, initialPeers }: MeshFormProps) {
       easytier_need_p2p: !anyRelayEnabled || needP2pDraft,
       easytier_sym_hole_punching: symHolePunchDraft,
       easytier_enable_ipv6: enableIpv6Draft,
+      easytier_enable_upnp: enableUpnpDraft,
       easytier_latency_first: latencyFirstDraft,
     };
     if (secretTouched) {
@@ -278,6 +281,10 @@ function MeshForm({ onClose, initialMeshName, initialPeers }: MeshFormProps) {
               <div className="flex items-center justify-between gap-3">
                 <span className="text-xs text-vd-muted">{tr('join.ipv6')}</span>
                 <Switch ariaLabel={tr('join.ipv6')} checked={enableIpv6Draft} onCheckedChange={setEnableIpv6Draft} />
+              </div>
+              <div className="flex items-center justify-between gap-3">
+                <span className="text-xs text-vd-muted">{tr('join.upnp')}</span>
+                <Switch ariaLabel={tr('join.upnp')} checked={enableUpnpDraft} onCheckedChange={setEnableUpnpDraft} />
               </div>
               <div className="flex items-center justify-between gap-3">
                 <span className="text-xs text-vd-muted">{tr('join.lowLatency')}</span>

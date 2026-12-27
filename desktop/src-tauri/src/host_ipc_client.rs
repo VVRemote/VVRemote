@@ -174,6 +174,8 @@ impl Default for OfflineHostShadowState {
                 "easytier_latency_first": true,
                 "vsp_quic_enabled": true,
                 "vsp_quic_port": DEFAULT_VSP_QUIC_PORT,
+                "vsp_external_wan_host": "",
+                "vsp_external_wan_port": 0,
                 "vsp_zero_tax_dynamic_fec": true,
                 "vsp_dynamic_hdr_sideband": true,
                 "vsp_npu_mv_assist": false,

@@ -89,6 +89,11 @@ namespace vibe::coordinator {
       uint32_t lease_secs = policy::kDefaultGatewayPortMapLeaseSec
     ) noexcept;
 
+    void configure_manual_wan_endpoint(
+      std::string host,
+      uint16_t external_port = policy::kDefaultVspExternalWanPort
+    ) noexcept;
+
     [[nodiscard]] bool is_gateway_port_mapper_active() const noexcept {
       return gateway_port_mapper_active_.load(std::memory_order_acquire);
     }
@@ -219,15 +224,20 @@ namespace vibe::coordinator {
     void clear_privacy_lock_locked() noexcept;
     void sync_win32_secure_desktop_broker_gate() noexcept;
     void sync_gateway_port_mapper_for_port(uint16_t udp_port) noexcept;
+    void sync_manual_wan_endpoint_for_port(uint16_t udp_port) noexcept;
     void reconcile_client_identity_and_curtain_locked(uint32_t &inout_live_perms, uint64_t now_us) noexcept;
 
     mutable std::mutex lifecycle_mutex_;
     mutable std::mutex step_mutex_;
+    mutable std::mutex manual_wan_mutex_;
     std::atomic<bool> active_ {false};
     std::atomic<bool> worker_stop_ {false};
     std::atomic<bool> gateway_port_mapper_enabled_ {false};
     std::atomic<bool> gateway_port_mapper_active_ {false};
+    std::atomic<bool> manual_wan_override_configured_ {false};
     std::atomic<uint32_t> gateway_port_map_lease_sec_ {policy::kDefaultGatewayPortMapLeaseSec};
+    std::string manual_wan_host_;
+    uint16_t manual_wan_port_ = policy::kDefaultVspExternalWanPort;
     std::atomic<bool> dynamic_fec_enabled_ {policy::kDefaultVspZeroTaxDynamicFec};
     std::atomic<bool> duplex_mic_aec_enabled_ {policy::kDefaultVspDuplexMicAec};
     std::atomic<bool> spatial_audio_enabled_ {policy::kDefaultVspSpatialAudioObjects};

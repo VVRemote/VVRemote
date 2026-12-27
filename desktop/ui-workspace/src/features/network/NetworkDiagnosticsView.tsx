@@ -73,6 +73,7 @@ export function NetworkDiagnosticsView() {
     ? tr(hostDiagnostics.easytier_route_sync_stalled ? 'diagnostics.routeTimeout' : 'diagnostics.syncing')
     : tr('diagnostics.waiting');
   const lanIpDisplay = hostDiagnostics?.lan_ip || (isLiveTauri ? '127.0.0.1' : '100.64.0.11');
+  const mappedWanEndpoint = hostStatus?.mapped_wan_endpoint || hostDiagnostics?.mapped_wan_endpoint || '';
   const udpOk = Boolean(hostDiagnostics?.udp_quic_listening ?? hostStatus?.quic_running);
   const encoderLabel = hostDiagnostics?.hw_encoder || (isLiveTauri ? tr('diagnostics.pending') : 'NVENC AV1 / HEVC');
   const captureLabel = hostDiagnostics?.capture_backend || 'dxgi_duplication';
@@ -108,8 +109,10 @@ export function NetworkDiagnosticsView() {
           <span className="font-mono text-base font-semibold text-vd-fg tabular-nums">
             {String(hostStatus?.quic_bound_port || hostConfig.vsp_quic_port || 47999)}/udp
           </span>
-          <span className="truncate text-xs text-vd-muted">
-            {udpOk ? tr('diagnostics.listening') : tr('diagnostics.hostOff')}
+          <span className="truncate text-xs text-vd-muted" title={mappedWanEndpoint || undefined}>
+            {mappedWanEndpoint
+              ? tr('diagnostics.wanMapped', mappedWanEndpoint)
+              : (udpOk ? tr('diagnostics.listening') : tr('diagnostics.hostOff'))}
           </span>
         </Card>
 

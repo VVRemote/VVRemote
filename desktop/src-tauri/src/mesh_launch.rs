@@ -93,4 +93,25 @@ mod tests {
         config["easytier_peers"] = json!("");
         assert!(stage_mesh(&config, "stage").is_empty());
     }
+
+    #[test]
+    fn stage_mesh_propagates_upnp_toggle() {
+        let official = crate::ssot_constants::DEFAULT_EASYTIER_BOOTSTRAP_PEER;
+        let disabled_cfg = json!({
+            "easytier_enabled": true,
+            "easytier_network_name": "unit",
+            "easytier_peers": official,
+            "easytier_enable_upnp": false
+        });
+        let wire: Value = serde_json::from_str(&stage_mesh(&disabled_cfg, "stage")).unwrap();
+        assert_eq!(wire["enable_upnp"], false);
+
+        let default_cfg = json!({
+            "easytier_enabled": true,
+            "easytier_network_name": "unit",
+            "easytier_peers": official
+        });
+        let wire_default: Value = serde_json::from_str(&stage_mesh(&default_cfg, "stage")).unwrap();
+        assert_eq!(wire_default["enable_upnp"], true);
+    }
 }

@@ -335,6 +335,10 @@ extern "C" {
     uint64_t server_handle, char *out_hex65, uint8_t *out_last_disconnect_was_graceful
   );
   int vibe_server_start_gateway_port_mapper(uint16_t udp_port, uint32_t lease_secs);
+  int vibe_server_stop_gateway_port_mapper();
+  int vibe_server_set_manual_wan_endpoint(
+    const char *host_str, uint16_t external_port, uint16_t fallback_internal_port
+  );
   int vibe_server_query_mapped_wan_endpoint(char *out_buf, std::size_t buf_cap);
   int vibe_probe_direct_stun_endpoint(
     const char *target_endpoint,

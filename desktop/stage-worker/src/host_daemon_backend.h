@@ -287,6 +287,8 @@ namespace vibe::host_daemon {
       config_store_["vsp_quic_port"] = std::clamp(config_store_.value("vsp_quic_port", 47999), 1024, 65534);
       config_store_["easytier_listener_port"] = std::clamp(config_store_.value("easytier_listener_port", 11010), 1024, 65534);
       config_store_["vsp_vdd_disconnect_grace_sec"] = std::clamp(config_store_.value("vsp_vdd_disconnect_grace_sec", 300), 0, 3600);
+      config_store_["vsp_external_wan_host"] = config_store_.contains("vsp_external_wan_host") && config_store_["vsp_external_wan_host"].is_string() ? config_store_["vsp_external_wan_host"].get<std::string>() : std::string {};
+      config_store_["vsp_external_wan_port"] = static_cast<int>(vibe::policy::clamp_vsp_external_wan_port(config_store_.contains("vsp_external_wan_port") && config_store_["vsp_external_wan_port"].is_number_integer() ? config_store_["vsp_external_wan_port"].get<int>() : 0));
 
       if (config_store_.contains("vsp_quic_enabled") && config_store_["vsp_quic_enabled"].is_boolean()) {
         host_enabled_ = config_store_["vsp_quic_enabled"].get<bool>();
@@ -644,6 +646,8 @@ namespace vibe::host_daemon {
         {"easytier_latency_first", true},
         {"vsp_quic_enabled", true},
         {"vsp_quic_port", 47999},
+        {"vsp_external_wan_host", ""},
+        {"vsp_external_wan_port", 0},
         {"vsp_zero_tax_dynamic_fec", true},
         {"vsp_dynamic_hdr_sideband", true},
         {"vsp_duplex_mic_aec", true},
@@ -883,7 +887,8 @@ namespace vibe::host_daemon {
         config_store_.value("vsp_vdd_disconnect_grace_sec", 300U),
         false
       );
-      coord.configure_gateway_port_mapper(config_store_.value("upnp", true), 3600U);
+      coord.configure_gateway_port_mapper(config_store_.value("easytier_enable_upnp", true), 3600U);
+      coord.configure_manual_wan_endpoint(config_store_.value("vsp_external_wan_host", std::string {}), vibe::policy::clamp_vsp_external_wan_port(config_store_.value("vsp_external_wan_port", 0)));
 
       if (rebind_quic || !coord.is_active()) {
         vibe::quic::VspServerConfig scfg {};

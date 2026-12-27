@@ -29,7 +29,7 @@ use crate::nat_punch::{
 use crate::net_policy::{VspSyntheticFirewallPolicy, VspTraversalPolicy};
 use crate::phys_dns::resolve_host_bypassing_fake_ip;
 use crate::phys_net::{bind_physical_udp_socket, preflight_physical_route};
-use crate::portmap_gateway::query_global_mapped_wan_endpoint;
+use crate::portmap_gateway::resolve_effective_wan_endpoint_blocking;
 use crate::protocol::{
     FRAME_P2P_RENDEZVOUS_REQUEST, FRAME_P2P_RENDEZVOUS_RESPONSE, P2pRendezvousRequest,
     P2pRendezvousResponse, read_control_frame_raw, write_control_frame,
@@ -457,7 +457,12 @@ pub(crate) async fn handle_server_p2p_rendezvous(
         direct_addrs.insert(0, os_local);
     }
 
-    let mapped_wan = query_global_mapped_wan_endpoint();
+    let mapped_wan = tokio::task::spawn_blocking(move || {
+        resolve_effective_wan_endpoint_blocking(host_port)
+    })
+    .await
+    .ok()
+    .flatten();
     let (host_wan_opt, host_beh, host_stride) = *observation
         .get_or_init(|| observe_host_47999_stun(&state.hybrid_socket)).await;
     if !state.streaming_client().is_some_and(|c| Arc::ptr_eq(&c, &active)
