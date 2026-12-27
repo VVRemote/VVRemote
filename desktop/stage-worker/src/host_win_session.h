@@ -227,7 +227,27 @@ namespace vibe::host_daemon::win_session {
     return WTSGetActiveConsoleSessionId();
   }
 
-  inline bool is_this_daemon_active_session_owner() noexcept {
+  inline bool is_current_session_wts_active() noexcept {
+    const DWORD my_sid = current_session_id();
+    if (my_sid == 0U) {
+      return true;
+    }
+    LPWSTR state_buf = nullptr;
+    DWORD bytes = 0;
+    if (WTSQuerySessionInformationW(
+          WTS_CURRENT_SERVER_HANDLE, my_sid, WTSConnectState, &state_buf, &bytes) &&
+        state_buf != nullptr) {
+      const auto st = *reinterpret_cast<const WTS_CONNECTSTATE_CLASS *>(state_buf);
+      WTSFreeMemory(state_buf);
+      return st == WTSActive;
+    }
+    return WTSGetActiveConsoleSessionId() == my_sid;
+  }
+
+  inline bool is_this_daemon_active_session_owner(bool preserve_active_stream = false) noexcept {
+    if (preserve_active_stream) {
+      return true;
+    }
     const DWORD my_sid = current_session_id();
     if (my_sid == 0U) {
       return true;
@@ -236,18 +256,21 @@ namespace vibe::host_daemon::win_session {
     DWORD count = 0;
     if (WTSEnumerateSessionsW(WTS_CURRENT_SERVER_HANDLE, 0, 1, &sessions, &count) && sessions != nullptr) {
       bool self_active = false;
-      bool other_active = false;
+      bool other_logged_in_active = false;
       for (DWORD i = 0; i < count; ++i) {
         const DWORD sid = sessions[i].SessionId;
         if (sid == 0U || sid == 0xFFFFFFFFU || sessions[i].State != WTSActive) {
           continue;
         }
-        if (sid == my_sid) self_active = true;
-        else other_active = true;
+        if (sid == my_sid) {
+          self_active = true;
+        } else if (session_has_logged_in_user(sid)) {
+          other_logged_in_active = true;
+        }
       }
       WTSFreeMemory(sessions);
       if (self_active) return true;
-      if (other_active) return false;
+      if (other_logged_in_active) return false;
     }
     const DWORD console_sid = WTSGetActiveConsoleSessionId();
     if (console_sid == my_sid) {
@@ -257,6 +280,44 @@ namespace vibe::host_daemon::win_session {
       return false;
     }
     return true;
+  }
+
+  inline std::wstring session_active_stream_event_name(DWORD session_id, bool global_ns) {
+    return (global_ns ? L"Global\\VVRemoteActiveStream_s" : L"Local\\VVRemoteActiveStream_s") +
+           std::to_wstring(session_id);
+  }
+
+  inline HANDLE create_session_active_stream_event(DWORD session_id) noexcept {
+    SECURITY_ATTRIBUTES sa {};
+    sa.nLength = sizeof(sa);
+    PSECURITY_DESCRIPTOR sd = nullptr;
+    if (ConvertStringSecurityDescriptorToSecurityDescriptorW(
+          L"D:P(A;;GA;;;SY)(A;;GA;;;BA)(A;;GA;;;OW)(A;;0x00100000;;;AU)", SDDL_REVISION_1, &sd, nullptr)) {
+      sa.lpSecurityDescriptor = sd;
+    }
+    HANDLE ev = CreateEventW(
+      sd != nullptr ? &sa : nullptr, TRUE, FALSE, session_active_stream_event_name(session_id, true).c_str()
+    );
+    if (ev == nullptr) {
+      ev = CreateEventW(
+        sd != nullptr ? &sa : nullptr, TRUE, FALSE, session_active_stream_event_name(session_id, false).c_str()
+      );
+    }
+    if (sd != nullptr) LocalFree(sd);
+    return ev;
+  }
+
+  inline bool is_session_stream_active(DWORD session_id) noexcept {
+    if (session_id == 0U || session_id == 0xFFFFFFFFU) return false;
+    for (bool global_ns : {true, false}) {
+      HANDLE ev = OpenEventW(SYNCHRONIZE, FALSE, session_active_stream_event_name(session_id, global_ns).c_str());
+      if (ev != nullptr) {
+        const bool signaled = (WaitForSingleObject(ev, 0) == WAIT_OBJECT_0);
+        CloseHandle(ev);
+        if (signaled) return true;
+      }
+    }
+    return false;
   }
 
   inline std::wstring session_stop_event_name(DWORD session_id, bool global_ns) {
@@ -311,8 +372,29 @@ namespace vibe::host_daemon::win_session {
     }
     return false;
   }
+#elif defined(__APPLE__)
+  }  // namespace vibe::host_daemon::win_session
+  #include <CoreGraphics/CoreGraphics.h>
+  namespace vibe::host_daemon::win_session {
+  inline bool is_current_session_wts_active() noexcept {
+    CFDictionaryRef dict = CGSessionCopyCurrentDictionary();
+    if (!dict) return true;
+    bool on_console = true;
+    if (const void *val = CFDictionaryGetValue(dict, kCGSessionOnConsoleKey);
+        val && CFGetTypeID(val) == CFBooleanGetTypeID()) {
+      on_console = CFBooleanGetValue(static_cast<CFBooleanRef>(val));
+    }
+    CFRelease(dict);
+    return on_console;
+  }
+  inline bool is_this_daemon_active_session_owner(bool = false) noexcept {
+    return is_current_session_wts_active();
+  }
 #else
-  inline bool is_this_daemon_active_session_owner() noexcept {
+  inline bool is_current_session_wts_active() noexcept {
+    return true;
+  }
+  inline bool is_this_daemon_active_session_owner(bool = false) noexcept {
     return true;
   }
 #endif

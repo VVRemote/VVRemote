@@ -269,6 +269,27 @@ public class UiHelper {
         com.limelight.preferences.LanguagePreference.restore(activity);
     }
 
+    public static Context localizedContext(Context context) {
+        if (context == null || Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            return context;
+        }
+        androidx.core.os.LocaleListCompat locales = AppCompatDelegate.getApplicationLocales();
+        if (locales.isEmpty()) {
+            return context;
+        }
+        java.util.Locale chosen = locales.get(0);
+        if (chosen == null) {
+            return context;
+        }
+        Configuration cfg = new Configuration(context.getResources().getConfiguration());
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N) {
+            cfg.setLocale(chosen);
+        } else {
+            cfg.locale = chosen;
+        }
+        return context.createConfigurationContext(cfg);
+    }
+
     /** Gesture navigation can report zero tappable pixels even with a visible home bar. */
     @androidx.annotation.RequiresApi(Build.VERSION_CODES.Q)
     public static Insets navigationSpace(WindowInsets insets) {

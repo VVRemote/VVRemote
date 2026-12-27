@@ -349,8 +349,17 @@ impl DirectRaceCoordinator {
         peer_ed25519: &[u8; 32],
         candidates: &[DirectCandidate],
     ) -> Vec<DirectCandidate> {
+        self.build_zero_relay_race_plan_on_network(peer_ed25519, 0, candidates)
+    }
+
+    pub fn build_zero_relay_race_plan_on_network(
+        &self,
+        peer_ed25519: &[u8; 32],
+        network: u64,
+        candidates: &[DirectCandidate],
+    ) -> Vec<DirectCandidate> {
         let mut plan = Vec::with_capacity(candidates.len() + 1);
-        if let Some(cached) = self.route_cache.lookup(peer_ed25519)
+        if let Some(cached) = self.route_cache.on_network(peer_ed25519, network)
             && cached.kind.is_zero_relay()
         {
             plan.push(DirectCandidate {

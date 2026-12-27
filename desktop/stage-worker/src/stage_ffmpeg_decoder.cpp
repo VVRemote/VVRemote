@@ -238,6 +238,12 @@ namespace vibe::stage {
         if (!retained) return false;
         av_frame_unref(retained);
         av_frame_move_ref(retained, dec_frame);
+        // Only the Metal path consumes PQ surfaces. Keep swscale's
+        // existing conversion for software and non-Apple P010 frames.
+        surface.hdr_pq = retained->color_trc == AVCOL_TRC_SMPTE2084;
+        surface.bt2020 = retained->colorspace == AVCOL_SPC_BT2020_NCL ||
+          (retained->colorspace == AVCOL_SPC_UNSPECIFIED &&
+            (retained->color_primaries == AVCOL_PRI_BT2020 || surface.hdr_pq));
         surface.format = DecodedSurfaceFormat::VideoToolbox;
         surface.pixel_buffer = retained->data[3];
         surface.width = static_cast<uint32_t>(retained->width);

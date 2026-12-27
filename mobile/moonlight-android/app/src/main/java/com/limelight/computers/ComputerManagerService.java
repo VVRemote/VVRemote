@@ -54,13 +54,12 @@ public class ComputerManagerService extends Service {
     private IdentityManager idManager;
     private final LinkedList<PollingTuple> pollingTuples = new LinkedList<>();
     private final ComputerMeshRoutes meshRoutes = new ComputerMeshRoutes(pollingTuples);
-    private volatile ComputerManagerListener listener = null;
+    private final ComputerStateHub stateHub = new ComputerStateHub(
+            this, pollingTuples, meshRoutes, this::triggerImmediateDiscoveryScan);
     private final AtomicInteger activePolls = new AtomicInteger(0);
     private volatile boolean pollingActive = false;
     private volatile Thread discoveryLoopThread = null;
     private final Lock defaultNetworkLock = new ReentrantLock();
-
-    private ConnectivityManager.NetworkCallback networkCallback;
 
     private final Object discoveryReadyMonitor = new Object();
     private volatile DiscoveryService.DiscoveryBinder discoveryBinder;
@@ -100,8 +99,7 @@ public class ComputerManagerService extends Service {
 
         @Override
         public void notifyComputerUpdated(@NonNull ComputerDetails details) {
-            ComputerManagerListener l = listener;
-            if (l != null) l.notifyComputerUpdated(details);
+            stateHub.broadcast(details);
         }
     };
 
@@ -188,9 +186,8 @@ public class ComputerManagerService extends Service {
             }
         }
 
-        ComputerManagerListener l = listener;
-        if ((!newPc || details.state == ComputerDetails.State.ONLINE) && l != null) {
-            l.notifyComputerUpdated(details);
+        if (!newPc || details.state == ComputerDetails.State.ONLINE) {
+            stateHub.broadcast(details);
         }
         return true;
     }
@@ -200,7 +197,8 @@ public class ComputerManagerService extends Service {
             int offlineCount = 0;
             while (!Thread.currentThread().isInterrupted() && pollingActive && tuple.thread == Thread.currentThread()) {
                 try {
-                    if (!tuple.vspPresencePushSubscribed || tuple.computer.state == ComputerDetails.State.UNKNOWN) {
+                    if (stateHub.shouldRunBackgroundProbes()
+                            && (!tuple.vspPresencePushSubscribed || tuple.computer.state == ComputerDetails.State.UNKNOWN)) {
                         synchronized (tuple.networkLock) {
                             if (!runPoll(tuple, offlineCount)) {
                                 LimeLog.warning(tuple.computer.name + " is offline (try " + offlineCount + ")");
@@ -220,7 +218,8 @@ public class ComputerManagerService extends Service {
     }
 
     private void triggerImmediateDiscoveryScan() {
-        if (pollingActive) meshRoutes.refresh(EasyTierController.getInstance(this), listener);
+        if (!stateHub.shouldRunBackgroundProbes()) return;
+        if (pollingActive) meshRoutes.refresh(EasyTierController.getInstance(this), stateHub.asBroadcaster());
         EasyTierPollHelper.triggerAutoDiscovery(ComputerManagerService.this);
         VibeHostDiscoveryBridge.triggerAsyncLanDiscovery(ComputerManagerService.this, d -> {
             try {
@@ -253,10 +252,10 @@ public class ComputerManagerService extends Service {
     public class ComputerManagerBinder extends Binder {
         public void startPolling(ComputerManagerListener listener) {
             meshRoutes.invalidate();
+            stateHub.addSubscriber(listener);
             pollingActive = true;
-            ComputerManagerService.this.listener = listener;
             DiscoveryService.DiscoveryBinder disc = discoveryBinder;
-            if (disc != null) {
+            if (disc != null && stateHub.shouldRunBackgroundProbes()) {
                 disc.startDiscovery(MDNS_QUERY_PERIOD_MS);
             }
             EasyTierController controller = EasyTierController.getInstance(ComputerManagerService.this);
@@ -271,7 +270,9 @@ public class ComputerManagerService extends Service {
                         tuple.recheck(SystemClock.elapsedRealtime(), true, meshEnabled);
                     }
 
-                    listener.notifyComputerUpdated(tuple.computer);
+                    if (listener != null) {
+                        listener.notifyComputerUpdated(tuple.computer);
+                    }
 
                     if (tuple.thread == null || !tuple.thread.isAlive()) {
                         tuple.thread = createPollingThread(tuple);
@@ -281,6 +282,11 @@ public class ComputerManagerService extends Service {
             }
             triggerImmediateDiscoveryScan();
             ensureDiscoveryLoopRunning();
+        }
+
+        @NonNull
+        public java.util.List<ComputerDetails> snapshotComputers() {
+            return stateHub.snapshotComputers();
         }
 
         public void waitForReady() {
@@ -311,7 +317,15 @@ public class ComputerManagerService extends Service {
 
         public void removeComputer(ComputerDetails computer) { ComputerManagerService.this.removeComputer(computer); }
 
-        public void stopPolling() { ComputerManagerService.this.onUnbind(null); }
+        public void stopPolling() {
+            stopPolling(null);
+        }
+
+        public void stopPolling(@Nullable ComputerManagerListener target) {
+            if (stateHub.removeSubscriber(target)) {
+                stopAllPollingWorkers();
+            }
+        }
 
         public ApplistPoller createAppListPoller(ComputerDetails computer) { return new ApplistPoller(computer, appListHostBridge); }
 
@@ -353,8 +367,7 @@ public class ComputerManagerService extends Service {
                     releaseLocalDatabaseReference();
                 }
             }
-            ComputerManagerListener l = listener;
-            if (l != null) l.notifyComputerUpdated(paired);
+            stateHub.broadcast(paired);
         }
 
         public void unpairVspComputer(@NonNull ComputerDetails target) {
@@ -377,8 +390,7 @@ public class ComputerManagerService extends Service {
                     }
                 }
             }
-            ComputerManagerListener l = listener;
-            if (l != null) l.notifyComputerUpdated(updated != null ? updated : target);
+            stateHub.broadcast(updated != null ? updated : target);
         }
 
         /** Event-driven VSP/1 Presence push ingress (`vsp.presence.v1`). */
@@ -409,10 +421,7 @@ public class ComputerManagerService extends Service {
                     }
                 }
             }
-            ComputerManagerListener l = listener;
-            if (updated != null && l != null) {
-                l.notifyComputerUpdated(updated);
-            }
+            stateHub.broadcast(updated);
         }
 
         public void updateComputerEasyTierAddress(final String uuid, final ComputerDetails.AddressTuple rawEasyTierAddress) {
@@ -458,13 +467,11 @@ public class ComputerManagerService extends Service {
         }
     }
 
-    @Override
-    public boolean onUnbind(Intent intent) {
+    private void stopAllPollingWorkers() {
         DiscoveryService.DiscoveryBinder disc = discoveryBinder;
         if (disc != null) {
             disc.stopDiscovery();
         }
-
         pollingActive = false;
         meshRoutes.invalidate();
         Thread discLoop = discoveryLoopThread;
@@ -480,7 +487,12 @@ public class ComputerManagerService extends Service {
                 }
             }
         }
-        listener = null;
+    }
+
+    @Override
+    public boolean onUnbind(Intent intent) {
+        stateHub.clearAllSubscribers();
+        stopAllPollingWorkers();
         return false;
     }
 
@@ -671,82 +683,12 @@ public class ComputerManagerService extends Service {
             addTuple(computer);
         }
         releaseLocalDatabaseReference();
-
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N) {
-            final ConnectivityManager connMgr = (ConnectivityManager) getSystemService(Context.CONNECTIVITY_SERVICE);
-            networkCallback = new ConnectivityManager.NetworkCallback() {
-                private Network current;
-                @Override
-                public void onAvailable(Network network) {
-                    if (network.equals(current)) return;
-                    current = network;
-                    meshRoutes.invalidate();
-                    LimeLog.info("Resetting PC state for new available network");
-                    LinkProperties lp = connMgr != null ? connMgr.getLinkProperties(network) : null;
-                    long handle = network.getNetworkHandle();
-                    EasyTierController controller = EasyTierController.getInstance(ComputerManagerService.this);
-                    controller.onDefaultNetworkAvailable(handle, lp);
-                    boolean meshEnabled = controller.getConfig().isReadyToStart();
-                    ComputerManagerListener l = listener;
-                    synchronized (pollingTuples) {
-                        for (PollingTuple tuple : pollingTuples) {
-                            tuple.revision++;
-                            tuple.recheck(SystemClock.elapsedRealtime(), false, meshEnabled);
-                            tuple.vspPresencePushSubscribed = false;
-                            if (l != null) {
-                                l.notifyComputerUpdated(tuple.computer);
-                            }
-                        }
-                    }
-                    EasyTierPollHelper.refreshRoutesSoon();
-                    if (pollingActive) triggerImmediateDiscoveryScan();
-                }
-                @Override
-                public void onLinkPropertiesChanged(Network network, LinkProperties linkProperties) {
-                    if (!network.equals(current)) return;
-                    EasyTierController.getInstance(ComputerManagerService.this)
-                            .onDefaultLinkPropertiesChanged(linkProperties);
-                }
-
-                @Override
-                public void onLost(Network network) {
-                    if (!network.equals(current)) return;
-                    current = null;
-                    meshRoutes.invalidate();
-                    LimeLog.info("Offlining PCs due to network loss");
-                    ComputerManagerListener l = listener;
-                    synchronized (pollingTuples) {
-                        for (PollingTuple tuple : pollingTuples) {
-                            tuple.revision++;
-                            tuple.computer.state = ComputerDetails.State.OFFLINE;
-                            tuple.computer.meshRouteCost = 0;
-                            tuple.computer.meshStage = ComputerDetails.MeshStage.NONE;
-                            if (l != null) {
-                                l.notifyComputerUpdated(tuple.computer);
-                            }
-                        }
-                    }
-                }
-            };
-
-            if (connMgr != null) {
-                connMgr.registerDefaultNetworkCallback(networkCallback);
-            }
-        }
+        stateHub.installSystemObservers();
     }
 
     @Override
     public void onDestroy() {
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N && networkCallback != null) {
-            ConnectivityManager connMgr = (ConnectivityManager) getSystemService(Context.CONNECTIVITY_SERVICE);
-            if (connMgr != null) {
-                try {
-                    connMgr.unregisterNetworkCallback(networkCallback);
-                } catch (IllegalArgumentException ignored) {
-                }
-            }
-        }
-
+        stateHub.teardownSystemObservers();
         discoveryServiceBinder.unbind(this);
         discoveryBinder = null;
         releaseLocalDatabaseReference();

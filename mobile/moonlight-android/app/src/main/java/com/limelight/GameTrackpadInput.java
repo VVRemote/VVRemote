@@ -98,9 +98,9 @@ final class GameTrackpadInput {
             if (raw == 0 && edge == 0 && buttons == 0) buttons = VibeMouseButtons.LEFT;
         } else if (release) {
             if (edge != 0) buttons = (buttons | hardwareButtons) & ~changed;
-        } else if (raw == 0 && (action == MotionEvent.ACTION_MOVE || action == MotionEvent.ACTION_DOWN
-                || action == MotionEvent.ACTION_POINTER_DOWN || action == MotionEvent.ACTION_POINTER_UP)) {
-            // Captured movement may omit buttonState for the entire drag.
+        } else if (raw == 0) {
+            // A clickpad can alternate between hover and captured moves, both
+            // without a button mask. Only an explicit release or UP ends it.
             return;
         }
         cancelHoldTimer();
@@ -188,7 +188,13 @@ final class GameTrackpadInput {
         if (action == MotionEvent.ACTION_CANCEL) { cancel(); return true; }
         beginEvent(event, action);
         if (action == MotionEvent.ACTION_SCROLL) return scroll(event);
-        updateHardwareButtons(event, action, event.getToolType(0) == MotionEvent.TOOL_TYPE_MOUSE);
+        // DOWN on a mouse source represents a press even if the clickpad
+        // identifies the tool as a finger. Raw TOUCHPAD contacts remain taps.
+        boolean mouseDown = action == MotionEvent.ACTION_DOWN && event.getPointerCount() == 1
+                && !isSwipe(event) && (event.getToolType(0) == MotionEvent.TOOL_TYPE_MOUSE
+                || event.isFromSource(InputDevice.SOURCE_MOUSE)
+                || event.isFromSource(InputDevice.SOURCE_MOUSE_RELATIVE));
+        updateHardwareButtons(event, action, mouseDown);
         if (action == MotionEvent.ACTION_HOVER_EXIT) { tracking = false; return true; }
         if (action == MotionEvent.ACTION_DOWN) {
             fingers = 1;
@@ -209,15 +215,13 @@ final class GameTrackpadInput {
             boolean captured = event.isFromSource(InputDevice.SOURCE_MOUSE_RELATIVE);
             float rx = relative(event, captured ? MotionEvent.AXIS_X : MotionEvent.AXIS_RELATIVE_X);
             float ry = relative(event, captured ? MotionEvent.AXIS_Y : MotionEvent.AXIS_RELATIVE_Y);
-            boolean swipe = Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q
-                    && event.getClassification() == MotionEvent.CLASSIFICATION_TWO_FINGER_SWIPE;
+            boolean swipe = isSwipe(event);
             // A thumb pressing the clickpad while another finger moves is
             // a drag. Only unpressed two-finger motion is a scroll gesture.
             boolean scrollGesture = hardwareButtons == 0 && !dragging && (swipe || event.getPointerCount() == 2);
             if (captured || rx != 0 || ry != 0) {
                 if (rx != 0 || ry != 0) {
-                    moved = true;
-                    cancelHoldTimer();
+                    startMotion(event, scrollGesture);
                     move(rx, ry, scrollGesture);
                 }
                 x = nx; y = ny; tracking = true;
@@ -227,16 +231,11 @@ final class GameTrackpadInput {
                 x = startX = nx; y = startY = ny; tracking = true;
                 return true;
             }
-            if (!moved && fingers > 0 && Math.hypot(nx - startX, ny - startY) < ViewConfiguration.get(game).getScaledTouchSlop()) {
+            if (!moved && fingers > 0 && !dragging && hardwareButtons == 0 &&
+                    Math.hypot(nx - startX, ny - startY) < ViewConfiguration.get(game).getScaledTouchSlop()) {
                 return true;
             }
-            cancelHoldTimer();
-            if (!hardwareClick && !moved && !dragging && fingers == 1 && event.getEventTime() - event.getDownTime()
-                    >= game.prefConfig.trackpadDragDropThreshold) {
-                dragging = true;
-                GameMouseModeSwitcher.sendMouseButtonPreferConnOrVsp(game, MouseButtonPacket.BUTTON_LEFT, true);
-            }
-            moved = true;
+            startMotion(event, scrollGesture);
             if (hardwareButtons != 0 || fingers < 2 || (fingers == 2 && event.getPointerCount() == 2))
                 move(nx - x, ny - y, scrollGesture);
             x = nx;
@@ -251,5 +250,21 @@ final class GameTrackpadInput {
             cancel();
         }
         return true;
+    }
+
+    private static boolean isSwipe(MotionEvent event) {
+        return Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q
+                && event.getClassification() == MotionEvent.CLASSIFICATION_TWO_FINGER_SWIPE;
+    }
+
+    private void startMotion(MotionEvent event, boolean scrollGesture) {
+        if (moved) return;
+        cancelHoldTimer();
+        // A batched relative move can arrive before the delayed hold callback.
+        if (!scrollGesture && !hardwareClick && !dragging && fingers == 1
+                && event.getEventTime() - event.getDownTime() >= Math.max(150, game.prefConfig.trackpadDragDropThreshold)) {
+            holdPressRunnable.run();
+        }
+        moved = true;
     }
 }

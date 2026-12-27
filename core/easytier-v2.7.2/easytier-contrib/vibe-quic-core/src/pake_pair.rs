@@ -107,7 +107,7 @@ pub fn is_strict_physical_lan_source(peer_addr: SocketAddr) -> bool {
             if v4.is_loopback() {
                 return true;
             }
-            if o[0] == 10 && o[1] == 144 {
+            if o[0] == 10 && (o[1] == 144 || o[1] == 126) {
                 return false;
             }
             (o[0] == 192 && o[1] == 168)

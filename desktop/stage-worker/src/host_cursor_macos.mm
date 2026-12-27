@@ -9,20 +9,37 @@ namespace vibe::host_daemon {
     using Meta = std::array<int32_t, 11>;
     using Clock = std::chrono::steady_clock;
 
+    struct CursorSnapshot {
+      bool ok = false;
+      Meta meta {};
+      std::vector<uint8_t> rgba;
+    };
+
     // Preserve the actual image and hotspot supplied by an arbitrary app.
     // VSP clients expect straight-alpha RGBA, not premultiplied AppKit colors.
-    bool cursor_bitmap(double scale, Meta &meta, std::vector<uint8_t> &rgba) {
+    // NSCursor / NSImage must be queried on the main thread.
+    bool cursor_bitmap_on_main(double scale, Meta &meta, std::vector<uint8_t> &rgba) {
       @autoreleasepool {
         @try {
+          if (!CGCursorIsVisible()) {
+            meta = {};
+            meta[1] = 10;
+            rgba.clear();
+            return true;
+          }
           NSCursor *current = [NSCursor currentSystemCursor];
           NSImage *image = current.image;
           const NSSize size = image.size;
           if (!image || !(size.width > 0 && size.width <= 1024 &&
                           size.height > 0 && size.height <= 1024)) return false;
-          const int w = std::clamp(int(std::lround(size.width * scale)), 1, cursor::max_side);
-          const int h = std::clamp(int(std::lround(size.height * scale)), 1, cursor::max_side);
-          NSRect proposal = NSMakeRect(0, 0, w, h);
-          CGImageRef bitmap = [image CGImageForProposedRect:&proposal context:nil hints:nil];
+          const double raster_scale = std::clamp(std::max(scale, 2.0), 1.0, 4.0);
+          const int w = std::clamp(int(std::lround(size.width * raster_scale)), 1, cursor::max_side);
+          const int h = std::clamp(int(std::lround(size.height * raster_scale)), 1, cursor::max_side);
+          NSRect proposal = NSMakeRect(0, 0, size.width, size.height);
+          NSAffineTransform *ctm = [NSAffineTransform transform];
+          [ctm scaleXBy:(double(w) / size.width) yBy:(double(h) / size.height)];
+          NSDictionary<NSImageHintKey, id> *hints = @{NSImageHintCTM : ctm};
+          CGImageRef bitmap = [image CGImageForProposedRect:&proposal context:nil hints:hints];
           if (!bitmap) return false;
           auto *space = CGColorSpaceCreateWithName(kCGColorSpaceSRGB);
           if (!space) return false;
@@ -63,6 +80,24 @@ namespace vibe::host_daemon {
           return true;
         } @catch (NSException *) { return false; }
       }
+    }
+
+    bool cursor_bitmap(double scale, Meta &meta, std::vector<uint8_t> &rgba) {
+      if (NSThread.isMainThread) {
+        return cursor_bitmap_on_main(scale, meta, rgba);
+      }
+      auto snap = std::make_shared<CursorSnapshot>();
+      dispatch_semaphore_t done = dispatch_semaphore_create(0);
+      dispatch_async(dispatch_get_main_queue(), ^{
+        snap->ok = cursor_bitmap_on_main(scale, snap->meta, snap->rgba);
+        dispatch_semaphore_signal(done);
+      });
+      if (dispatch_semaphore_wait(done, dispatch_time(DISPATCH_TIME_NOW, 45 * NSEC_PER_MSEC)) != 0 || !snap->ok) {
+        return false;
+      }
+      meta = snap->meta;
+      rgba = std::move(snap->rgba);
+      return true;
     }
   }
 

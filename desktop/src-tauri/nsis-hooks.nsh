@@ -114,8 +114,33 @@ vv_prepare_ok:
 vv_prepared:
   !insertmacro VIBE_NOTIFY_UPGRADE
   Push $0
+  Push $1
+  Push $2
   nsExec::ExecToLog 'sc.exe stop VVRemoteHostService'
   Pop $0
+  System::Call 'kernel32::WTSGetActiveConsoleSessionId() i.r0'
+  System::Call 'kernel32::OpenEventW(i 2, i 0, w "Global\VVRemoteHostStop_s$0") p.r1'
+  ${If} $1 <> 0
+    System::Call 'kernel32::SetEvent(p r1)'
+    System::Call 'kernel32::CloseHandle(p r1)'
+  ${EndIf}
+  ; Allow vv-host-daemon up to ~2 s to run destructors (restoring monitor DPI and virtual display).
+  StrCpy $2 0
+  _vv_wait_host_exit:
+    nsExec::ExecToStack 'cmd.exe /C tasklist /FI "IMAGENAME eq vv-host-daemon.exe" /NH | findstr /I "vv-host-daemon.exe" >nul && exit 0 || exit 1'
+    Pop $0
+    Pop $1
+    ${If} $0 <> 0
+      Goto _vv_host_exited
+    ${EndIf}
+    IntOp $2 $2 + 1
+    ${If} $2 < 8
+      Sleep 250
+      Goto _vv_wait_host_exit
+    ${EndIf}
+  _vv_host_exited:
+  Pop $2
+  Pop $1
   nsExec::ExecToLog 'taskkill /F /IM vv-host-daemon.exe /T'
   Pop $0
   nsExec::ExecToLog 'taskkill /F /IM vv-stage-worker.exe /T'
@@ -163,6 +188,50 @@ vv_prepared:
   Pop $0
 !macroend
 
+!macro VV_CLEANUP_STALE_HKCU_DUPLICATE
+  Push $0
+  Push $1
+  Push $2
+  ReadRegStr $0 HKCU "${UNINSTKEY}" "Publisher"
+  ${If} $0 == "${MANUFACTURER}"
+    ReadRegStr $1 HKCU "${UNINSTKEY}" "InstallLocation"
+    StrCpy $0 $1 1
+    ${If} $0 == '"'
+      StrCpy $1 $1 -1 1
+    ${EndIf}
+    ${If} $1 != ""
+    ${AndIf} $1 != "$INSTDIR"
+      IfFileExists "$1\${MAINBINARYNAME}.exe" 0 _vv_hkcu_clean_reg
+      IfFileExists "$1\uninstall.exe" 0 _vv_hkcu_clean_reg
+      SetShellVarContext current
+      StrCpy $2 "0"
+      !insertmacro IsShortcutTarget "$DESKTOP\${PRODUCTNAME}.lnk" "$1\${MAINBINARYNAME}.exe"
+      Pop $0
+      ${If} $0 = 1
+        Delete "$DESKTOP\${PRODUCTNAME}.lnk"
+        StrCpy $2 "1"
+      ${EndIf}
+      !insertmacro IsShortcutTarget "$SMPROGRAMS\${PRODUCTNAME}.lnk" "$1\${MAINBINARYNAME}.exe"
+      Pop $0
+      ${If} $0 = 1
+        Delete "$SMPROGRAMS\${PRODUCTNAME}.lnk"
+      ${EndIf}
+      SetShellVarContext all
+      Call CreateOrUpdateStartMenuShortcut
+      ${If} $2 == "1"
+        Call CreateOrUpdateDesktopShortcut
+      ${EndIf}
+      RMDir /r "$1"
+    _vv_hkcu_clean_reg:
+      SetShellVarContext all
+      DeleteRegKey HKCU "${UNINSTKEY}"
+    ${EndIf}
+  ${EndIf}
+  Pop $2
+  Pop $1
+  Pop $0
+!macroend
+
 !macro NSIS_HOOK_POSTINSTALL
   !insertmacro VV_REFRESH_SHORTCUT "$SMPROGRAMS\${PRODUCTNAME}.lnk"
   !insertmacro VV_REFRESH_SHORTCUT "$DESKTOP\${PRODUCTNAME}.lnk"
@@ -185,6 +254,7 @@ _vd_post_write_run:
 _vd_post_hklm_ok:
   StrCpy $2 "1"
   DeleteRegValue HKCU "Software\Microsoft\Windows\CurrentVersion\Run" "VVRemote"
+  !insertmacro VV_CLEANUP_STALE_HKCU_DUPLICATE
 _vd_post_reg_done:
   ; Install MIT-licensed SudoVDA virtual display adapter when elevated (64-bit PowerShell required for DISM/PnP).
   StrCmp $2 "1" 0 _vd_skip_sudovda
@@ -195,6 +265,21 @@ _vd_post_reg_done:
   nsExec::ExecToLog '"$1" -NoLogo -NoProfile -NonInteractive -ExecutionPolicy Bypass -File "$INSTDIR\drivers\sudovda\install.ps1" -InstallerBestEffort'
   Pop $0
 _vd_skip_sudovda:
+  ; Register Windows Firewall allow rules across Private/Public/Domain profiles (including Windows Mobile Hotspot) when elevated.
+  StrCmp $2 "1" 0 _vd_skip_fw
+  nsExec::ExecToLog 'netsh advfirewall firewall delete rule name="VVRemote Host Daemon"'
+  Pop $0
+  nsExec::ExecToLog 'netsh advfirewall firewall delete rule name="VVRemote Desktop"'
+  Pop $0
+  nsExec::ExecToLog 'netsh advfirewall firewall delete rule name="VVRemote Stage Worker"'
+  Pop $0
+  nsExec::ExecToLog 'netsh advfirewall firewall add rule name="VVRemote Host Daemon" dir=in action=allow program="$INSTDIR\vv-host-daemon.exe" enable=yes profile=any'
+  Pop $0
+  nsExec::ExecToLog 'netsh advfirewall firewall add rule name="VVRemote Desktop" dir=in action=allow program="$INSTDIR\vv-remote.exe" enable=yes profile=any'
+  Pop $0
+  nsExec::ExecToLog 'netsh advfirewall firewall add rule name="VVRemote Stage Worker" dir=in action=allow program="$INSTDIR\vv-stage-worker.exe" enable=yes profile=any'
+  Pop $0
+_vd_skip_fw:
   ; Only register the LocalSystem Session-0 service when installed outside a private per-user AppData folder.
   nsExec::ExecToStack 'cmd.exe /C echo "$INSTDIR" | findstr /I "\\AppData\\" >nul && exit 1 || exit 0'
   Pop $0
@@ -231,6 +316,12 @@ vv_post_done:
   nsExec::ExecToLog 'sc.exe stop VVRemoteHostService'
   Pop $0
   nsExec::ExecToLog 'sc.exe delete VVRemoteHostService'
+  Pop $0
+  nsExec::ExecToLog 'netsh advfirewall firewall delete rule name="VVRemote Host Daemon"'
+  Pop $0
+  nsExec::ExecToLog 'netsh advfirewall firewall delete rule name="VVRemote Desktop"'
+  Pop $0
+  nsExec::ExecToLog 'netsh advfirewall firewall delete rule name="VVRemote Stage Worker"'
   Pop $0
   DeleteRegValue HKLM "Software\Microsoft\Windows\CurrentVersion\Run" "VVRemote"
   DeleteRegValue HKCU "Software\Microsoft\Windows\CurrentVersion\Run" "VVRemote"

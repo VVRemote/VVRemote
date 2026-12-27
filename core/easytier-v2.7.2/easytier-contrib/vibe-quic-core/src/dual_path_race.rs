@@ -86,14 +86,27 @@ struct DualPathRaceInner {
     next_breakout_allowed_ns: u64,
     relay_seen: bool,
     cutovers_executed: u64,
+    stream_armed_ns: u64,
+    last_lan_check_ns: u64,
+    known_lan_sig: u64,
+    initial_lan_probed: bool,
 }
 
 impl DualPathRaceInner {
     // The initial stream response may precede the first topology snapshot.
     // Arm on the first usable relay observation as well as a P2P downgrade.
     // Missing samples never cancel a retry already subject to backoff.
-    fn observe_overlay(&mut self, link: Option<TransportLinkClass>, now: u64, busy: bool) -> bool {
+    fn observe_overlay(&mut self, link: Option<TransportLinkClass>, same_lan_overlay: bool, now: u64, busy: bool) -> bool {
         match link {
+            Some(TransportLinkClass::PunchedP2p) if same_lan_overlay => {
+                if !self.relay_seen && !busy && self.next_breakout_allowed_ns == 0 {
+                    self.next_breakout_allowed_ns = now.saturating_add(120 * 1_000_000);
+                }
+                if !busy {
+                    self.relay_seen = true;
+                }
+                !busy && self.next_breakout_allowed_ns != 0 && now >= self.next_breakout_allowed_ns
+            }
             Some(TransportLinkClass::PunchedP2p | TransportLinkClass::DirectPhysical) => {
                 self.relay_seen = false;
                 self.missed_attempts = 0;
@@ -142,6 +155,7 @@ pub(crate) struct DualPathRaceController {
     pub tunnel_server_peer_id: Arc<AtomicU32>,
     pub last_network_hint: Arc<AtomicU64>,
     pub breakout_in_flight: Arc<AtomicBool>,
+    lan_upgrade_in_flight: AtomicBool,
     rendezvous_enabled: AtomicBool,
     monitor_started: AtomicBool,
     inner: Mutex<DualPathRaceInner>,
@@ -188,6 +202,7 @@ impl DualPathRaceController {
             tunnel_server_peer_id,
             last_network_hint,
             breakout_in_flight,
+            lan_upgrade_in_flight: AtomicBool::new(false),
             rendezvous_enabled: AtomicBool::new(false),
             monitor_started: AtomicBool::new(false),
             inner: Mutex::new(DualPathRaceInner::default()),
@@ -197,6 +212,12 @@ impl DualPathRaceController {
     pub fn configure_stream(self: &Arc<Self>, enabled: bool) {
         let enabled = enabled && !self.via_socks5;
         self.rendezvous_enabled.store(enabled, Ordering::Release);
+        if enabled {
+            let mut g = self.inner.lock().unwrap();
+            if g.stream_armed_ns == 0 {
+                g.stream_armed_ns = VibeHybridUdpSocket::now_mono_ns();
+            }
+        }
         // Status, file transfer and prewarmed connections need no periodic watchdog.
         if enabled && !self.monitor_started.swap(true, Ordering::AcqRel) {
             Self::spawn_monitor_task(Arc::downgrade(self), self.connection.clone());
@@ -246,6 +267,9 @@ impl DualPathRaceController {
         g.consecutive_fallbacks = 0;
         g.missed_attempts = 0;
         g.next_breakout_allowed_ns = 0;
+        g.last_lan_check_ns = 0;
+        g.known_lan_sig = 0;
+        g.initial_lan_probed = false;
     }
 
     pub fn allow_background_breakout_now(&self) -> bool {
@@ -264,6 +288,126 @@ impl DualPathRaceController {
         let armed = self.hybrid_socket.armed_prflx_punch_token();
         if armed != 0 { Some(armed) } else {
             self.pair_punch_secret.as_ref().map(derive_current_prflx_punch_token)
+        }
+    }
+
+    pub(crate) fn probe_punch_token(&self) -> u64 {
+        self.resolve_probe_punch_token()
+    }
+
+    pub(crate) fn known_lan_signature(&self) -> u64 {
+        self.inner.lock().unwrap().known_lan_sig
+    }
+
+    pub(crate) fn record_lan_signature(&self, sig: u64) {
+        self.inner.lock().unwrap().known_lan_sig = sig;
+    }
+
+    pub(crate) fn note_lan_cutover_succeeded(&self) {
+        let mut g = self.inner.lock().unwrap();
+        self.cancel_pending_probes(&mut g);
+        g.probed_phys_addr = None;
+        g.waves_sent = 0;
+        g.race_started_ns = 0;
+        g.consecutive_fallbacks = 0;
+        g.missed_attempts = 0;
+        g.next_breakout_allowed_ns = 0;
+        g.cutovers_executed = g.cutovers_executed.saturating_add(1);
+    }
+
+    /// Rebinds local physical UDP sockets onto the new OS default interface when switching between
+    /// two external networks (`Hotspot A -> Wi-Fi B`) and fires an anti-amplification QUIC probe.
+    pub(crate) fn rebind_for_external_route_change(&self) {
+        let _transition = self.hybrid_socket.route_change.lock().unwrap();
+        if self.connection.close_reason().is_some() {
+            return;
+        }
+        {
+            let mut g = self.inner.lock().unwrap();
+            self.cancel_pending_probes(&mut g);
+            g.probed_phys_addr = None;
+            g.waves_sent = 0;
+            g.race_started_ns = 0;
+            g.consecutive_fallbacks = 0;
+            g.missed_attempts = 0;
+            g.next_breakout_allowed_ns = 0;
+        }
+        if self.hybrid_socket.active_client_physical_peer().is_some() {
+            let _ = self.hybrid_socket.rebind_physical_sockets();
+            self.reassembler
+                .lock()
+                .unwrap()
+                .arm_cross_path_reorder_window(Instant::now());
+            let _ = self.handover_gen.fetch_add(1, Ordering::AcqRel);
+            let probe = build_migration_probe_datagram(
+                VspMigrationPolicy::WEAK_NET_MIGRATION_PROBE_BYTES,
+                self.hybrid_socket.current_tunnel_epoch(),
+            );
+            let _ = self.connection.send_datagram(probe);
+            let _ = self.endpoint.rebind_abstract(self.hybrid_socket.clone());
+        }
+    }
+
+    fn maybe_spawn_lan_direct_upgrade(
+        self: &Arc<Self>,
+        now_ns: u64,
+        active_phys: Option<SocketAddr>,
+        link_stalled: bool,
+    ) {
+        if self.via_socks5
+            || self.connection.close_reason().is_some()
+            || self.lan_upgrade_in_flight.load(Ordering::Acquire)
+            || self.breakout_in_flight.load(Ordering::Acquire)
+        {
+            return;
+        }
+        let force_probe = {
+            let mut g = self.inner.lock().unwrap();
+            let armed_ns = if g.stream_armed_ns == 0 {
+                g.stream_armed_ns = now_ns;
+                now_ns
+            } else {
+                g.stream_armed_ns
+            };
+            let settle_elapsed = now_ns.saturating_sub(armed_ns);
+            if !link_stalled && settle_elapsed < crate::lan_handover::LAN_INITIAL_CHECK_DELAY_NS {
+                return;
+            }
+            let interval = if link_stalled {
+                crate::lan_handover::LAN_STALL_RETRY_INTERVAL_NS
+            } else {
+                crate::lan_handover::LAN_SIG_POLL_INTERVAL_NS
+            };
+            if g.last_lan_check_ns != 0 && now_ns.saturating_sub(g.last_lan_check_ns) < interval {
+                return;
+            }
+            if self
+                .lan_upgrade_in_flight
+                .compare_exchange(false, true, Ordering::AcqRel, Ordering::Acquire)
+                .is_err()
+            {
+                return;
+            }
+            let force = !g.initial_lan_probed || link_stalled;
+            g.initial_lan_probed = true;
+            g.last_lan_check_ns = now_ns;
+            force
+        };
+        let ctrl = Arc::clone(self);
+        let fut = async move {
+            crate::lan_handover::run_lan_direct_upgrade_attempt(
+                Arc::clone(&ctrl),
+                active_phys,
+                link_stalled,
+                force_probe,
+            )
+            .await;
+            ctrl.lan_upgrade_in_flight.store(false, Ordering::Release);
+        };
+        if let Ok(rt) = tokio::runtime::Handle::try_current() {
+            rt.spawn(fut);
+        } else {
+            crate::vibe_runtime().spawn(fut);
         }
     }
 
@@ -364,6 +508,7 @@ impl DualPathRaceController {
             return;
         }
         let peer = self.tunnel_server_peer_id.load(Ordering::Acquire);
+        let same_lan_overlay = self.hybrid_socket.peer_is_same_lan_overlay(peer);
         let link = self.hybrid_socket.tunnel_endpoint()
             .filter(|pipe| pipe.allows_physical_breakout())
             .and_then(|pipe| pipe.classify_peer_link(peer));
@@ -373,7 +518,7 @@ impl DualPathRaceController {
             g.probed_phys_addr = None;
             g.waves_sent = 0;
             g.race_started_ns = 0;
-            if !g.observe_overlay(link.map(|(class, _)| class), now_ns,
+            if !g.observe_overlay(link.map(|(class, _)| class), same_lan_overlay, now_ns,
                     self.breakout_in_flight.load(Ordering::Acquire)) {
                 return;
             }
@@ -415,9 +560,18 @@ impl DualPathRaceController {
         }
         let now_ns = VibeHybridUdpSocket::now_mono_ns();
         let Some(active_phys) = self.hybrid_socket.active_client_physical_peer() else {
+            self.maybe_spawn_lan_direct_upgrade(now_ns, None, false);
             self.maybe_spawn_scheduled_rebreakout(now_ns);
             return;
         };
+        let last_phys_ns = self.hybrid_socket.last_physical_rx_ns();
+        let rx_silence_ms = now_ns.saturating_sub(last_phys_ns) / 1_000_000;
+        let pre_timing = ProbeTiming::for_rtt(self.connection.rtt());
+        self.maybe_spawn_lan_direct_upgrade(
+            now_ns,
+            Some(active_phys),
+            rx_silence_ms >= pre_timing.first_ms,
+        );
         let Some(peer_id) = self.resolve_backup_tunnel_peer_id() else {
             let mut g = self.inner.lock().unwrap();
             self.cancel_pending_probes(&mut g);
@@ -527,6 +681,8 @@ impl DualPathRaceController {
                 && self.hybrid_socket.last_physical_rx_ns() <= now_ns {
                 self.execute_atomic_tunnel_cutover(peer_id);
             }
+        } else if self.inner.lock().unwrap().waves_sent > 0 {
+            self.maybe_spawn_lan_direct_upgrade(now_ns, Some(active_phys), true);
         }
     }
 
@@ -658,21 +814,28 @@ fn delayed_relay_discovery_arms_once_and_never_replaces_a_punched_path() {
     let mut state = DualPathRaceInner::default();
     let relay = Some(TransportLinkClass::MeteredRelay { ceiling_kbps: None });
     let udp = Some(TransportLinkClass::PunchedP2p);
-    assert!(!state.observe_overlay(None, 0, false));
-    assert!(!state.observe_overlay(relay, 10, false));
-    assert!(!state.observe_overlay(relay, 300_000_010, false));
-    assert!(state.observe_overlay(relay, 350_000_010, false));
+    assert!(!state.observe_overlay(None, false, 0, false));
+    assert!(!state.observe_overlay(relay, false, 10, false));
+    assert!(!state.observe_overlay(relay, false, 300_000_010, false));
+    assert!(state.observe_overlay(relay, false, 350_000_010, false));
     state.note_miss(350_000_010);
-    assert!(!state.observe_overlay(None, 500_000_010, false));
-    assert!(!state.observe_overlay(relay, 950_000_010, false));
-    assert!(state.observe_overlay(relay, 1_350_000_010, false));
-    assert!(!state.observe_overlay(udp, 1_360_000_010, false));
-    assert!(!state.observe_overlay(udp, 2_360_000_010, false));
-    assert!(!state.observe_overlay(relay, 3_000_000_010, false));
-    assert!(state.observe_overlay(relay, 3_350_000_010, false));
-    assert!(!state.observe_overlay(relay, 4_000_000_010, true));
+    assert!(!state.observe_overlay(None, false, 500_000_010, false));
+    assert!(!state.observe_overlay(relay, false, 950_000_010, false));
+    assert!(state.observe_overlay(relay, false, 1_350_000_010, false));
+    assert!(!state.observe_overlay(udp, false, 1_360_000_010, false));
+    assert!(!state.observe_overlay(udp, false, 2_360_000_010, false));
+    assert!(!state.observe_overlay(relay, false, 3_000_000_010, false));
+    assert!(state.observe_overlay(relay, false, 3_350_000_010, false));
+    assert!(!state.observe_overlay(relay, false, 4_000_000_010, true));
     let mut replacement = DualPathRaceInner::default();
-    assert!(!replacement.observe_overlay(relay, 0, true));
-    assert!(!replacement.observe_overlay(relay, 10, false));
-    assert!(replacement.observe_overlay(relay, 350_000_010, false));
+    assert!(!replacement.observe_overlay(relay, false, 0, true));
+    assert!(!replacement.observe_overlay(relay, false, 10, false));
+    assert!(replacement.observe_overlay(relay, false, 350_000_010, false));
+    // Same-LAN / same-hotspot PunchedP2p upgrades once to native LAN with miss backoff.
+    let mut hotspot = DualPathRaceInner::default();
+    assert!(!hotspot.observe_overlay(udp, true, 10, false));
+    assert!(hotspot.observe_overlay(udp, true, 120_000_010, false));
+    hotspot.note_miss(120_000_010);
+    assert!(!hotspot.observe_overlay(udp, true, 500_000_010, false));
+    assert!(hotspot.observe_overlay(udp, true, 1_120_000_010, false));
 }

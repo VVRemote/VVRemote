@@ -85,7 +85,7 @@ public final class StreamExperimentDialog {
         addText(content, activity.getString(R.string.experiment_default_hint), 12, false);
         addText(content, activity.getString(R.string.experiment_live_hint), 12, false);
         status = addText(content, "", 13, true);
-        status.setTextColor(ContextCompat.getColor(activity,R.color.vibe_primary));
+        status.setTextColor(ContextCompat.getColor(builder.getContext(), R.color.vibe_primary));
         status.setVisibility(live != null ? View.VISIBLE : View.GONE);
         if (device) addRow(INHERIT, activity.getString(R.string.experiment_follows));
         for (int i = 0; i < BITS.length; i++) addRow(i, (i+1) + ". " + activity.getString(TITLES[i]) + " · bate");
@@ -102,7 +102,7 @@ public final class StreamExperimentDialog {
         TextView label = new TextView(parent.getContext());
         label.setText(text);
         label.setTextSize(sp);
-        label.setTextColor(ContextCompat.getColor(activity, bold ? R.color.vibe_on_surface : R.color.vibe_on_surface_variant));
+        label.setTextColor(ContextCompat.getColor(parent.getContext(), bold ? R.color.vibe_on_surface : R.color.vibe_on_surface_variant));
         label.setPadding(0,dp(2),dp(6),dp(2));
         if (bold) label.setTypeface(Typeface.DEFAULT_BOLD);
         parent.addView(label);

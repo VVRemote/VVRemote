@@ -802,6 +802,10 @@
   "update.checking": "正在检查…",
   "update.downloadInstall": "下载并安装",
   "update.downloading": "正在下载并校验…",
+  "update.downloadingPct": "正在下载… {0}%",
+  "update.verifying": "正在校验 SHA-256…",
+  "update.cancelDownload": "取消",
+  "update.cancelled": "已取消下载更新",
   "update.ignore": "忽略此版本",
   "update.openGithub": "前往 GitHub",
   "update.upToDate": "当前已是最新版本（v{0}）",
@@ -819,5 +823,6 @@
   "virtualAudio.title": "虚拟声卡",
   "virtualAudio.valveDownload": "），下载微软 WHQL 签名的",
   "virtualAudio.valvePrefix": "确认后将由本机直接连接 Valve 官方服务器（",
-  "virtualAudio.valveSuffix": "驱动并完成签名校验与安装。"
+  "virtualAudio.valveSuffix": "驱动并完成签名校验与安装。",
+  "devices.mesh": "异地组网"
 }

@@ -19,6 +19,7 @@ public class VVRemoteApplication extends Application {
         super.onCreate();
         com.limelight.preferences.LanguagePreference.restore(this);
         UiHelper.applySavedNightMode(this);
+        com.limelight.utils.VibeUiLifecycle.install(this);
         CrashBreadcrumbInstaller.install(this);
         StartupCircuitBreaker.checkAndApplyStartupGuard(this);
 
@@ -28,5 +29,6 @@ public class VVRemoteApplication extends Application {
         }
         MeshConnectionService.install(this);
         EasyTierController.getInstance(this).syncAsync(false);
+        com.limelight.update.AppUpdatePromptHelper.install(this);
     }
 }

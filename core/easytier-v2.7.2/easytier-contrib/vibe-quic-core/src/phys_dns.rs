@@ -571,6 +571,30 @@ fn query_encrypted_dot_fallback(
     resolved
 }
 
+fn is_private_or_local_only_hostname(host: &str) -> bool {
+    let clean = host.trim_end_matches('.');
+    if !clean.contains('.') {
+        return true;
+    }
+    let lower = clean.to_ascii_lowercase();
+    [
+        ".local",
+        ".localhost",
+        ".localdomain",
+        ".lan",
+        ".home",
+        ".home.arpa",
+        ".internal",
+        ".intranet",
+        ".corp",
+        ".invalid",
+        ".test",
+        ".example",
+    ]
+    .iter()
+    .any(|suffix| lower.ends_with(suffix))
+}
+
 /// Resolves `host_port` (`"host:port"` or `"ip:port"`), engaging the physical-NIC domestic UDP/53
 /// Happy-Eyeballs multiplexer (`223.5.5.5`, `119.29.29.29`) + TLS 1.3 DoT (`TCP/853`) fallback
 /// **ONLY** when the OS resolver returns a `198.18.0.0/15` Fake-IP TUN placeholder!
@@ -607,13 +631,19 @@ pub fn resolve_host_bypassing_fake_ip(
         .map(|it| it.collect())
         .unwrap_or_default();
     let has_fake_ip = sys_addrs.iter().any(|a| is_fake_ip_range(a.ip()));
-    if !sys_addrs.is_empty() && !has_fake_ip {
-        return Ok(sys_addrs);
-    }
-    if clean_host.parse::<IpAddr>().is_ok() {
+    if !has_fake_ip {
         return (!sys_addrs.is_empty())
             .then_some(sys_addrs)
-            .ok_or_else(|| "failed to parse IP literal".to_string());
+            .ok_or_else(|| format!("OS DNS resolution returned no addresses for '{}'", trimmed));
+    }
+    if clean_host.parse::<IpAddr>().is_ok() || is_private_or_local_only_hostname(clean_host) {
+        let non_fake: Vec<SocketAddr> = sys_addrs
+            .into_iter()
+            .filter(|a| !is_fake_ip_range(a.ip()))
+            .collect();
+        return (!non_fake.is_empty())
+            .then_some(non_fake)
+            .ok_or_else(|| format!("refusing external DNS leak for local/IP host '{}'", trimmed));
     }
 
     let resolved_udp = race_domestic_physical_udp_dns(clean_host, port, physical_if_index);

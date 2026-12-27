@@ -200,3 +200,41 @@ it.each([false, true])('edits a disabled server’s saved relay setting from %s 
     easytier_server_relay_rules:{[seed]:false,[uri]:!initial},
   });
 });
+
+it('matches default-port wss latency, mixed-case 1.0.2 relay rules, and wss/user@ official aliases', async () => {
+  const wss = 'wss://Relay.Example.com:443';
+  const normWss = 'wss://relay.example.com:443';
+  const commit = vi.fn(async (_patch: Record<string,unknown>)=>{});
+  useWorkbenchStore.setState({
+    hostConfig:{
+      easytier_peers: seed + ', ' + wss,
+      easytier_server_relay_rules:{ [wss]: true },
+    },
+    hostDiagnostics:{
+      udp_quic_listening:true, quic_bound_port:47999, lan_ip:'', mapped_wan_endpoint:'',
+      hw_encoder:'', capture_backend:'', download_dir:'', received_files:[],
+      easytier_running:true, easytier_server_rtt_us:{ 'wss://relay.example.com': 12400 },
+    },
+    validateBootstrapUris: async raw => validateEasyTierUrisLocal(raw),
+    commitScopedConfigPatch: commit,
+  });
+  render(<JoinMeshNetworkModal open {...props} initialPeers={seed + ', ' + wss}/>);
+  expect(screen.getByText('已连接 · 12.4 ms')).toBeInTheDocument();
+  fireEvent.click(screen.getByRole('button',{name:'编辑 '+wss}));
+  expect(screen.getByRole('switch',{name:'允许该服务器中转'})).toHaveAttribute('aria-checked', 'true');
+  fireEvent.click(screen.getByRole('button',{name:'取消'}));
+  fireEvent.click(screen.getByRole('button',{name:'添加服务器'}));
+  const input = screen.getByLabelText('EasyTier 服务器地址');
+  const seedHost = seed.replace(/^\w+:\/\//, '');
+  for (const alias of [`wss://${seedHost}`, `udp://user@${seedHost}`]) {
+    fireEvent.change(input, {target:{value: alias}});
+    expect(screen.queryByLabelText('允许该服务器中转')).not.toBeInTheDocument();
+    expect(screen.getByRole('button',{name:'保存'})).toBeDisabled();
+  }
+  fireEvent.click(screen.getByRole('button',{name:'取消'}));
+  fireEvent.click(screen.getByRole('button',{name:'加入组网'}));
+  await waitFor(()=>expect(commit).toHaveBeenCalledTimes(1));
+  expect(commit.mock.calls[0][0]).toMatchObject({
+    easytier_server_relay_rules: { [seed]: false, [normWss]: true },
+  });
+});

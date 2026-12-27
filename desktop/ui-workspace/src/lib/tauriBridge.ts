@@ -244,6 +244,19 @@ export interface AppUpdateInstallResult {
   message: string;
 }
 
+export interface AppUpdateDownloadStatus {
+  active: boolean;
+  phase: string;
+  version: string;
+  build: number;
+  asset_name: string;
+  downloaded_bytes: number;
+  total_bytes: number;
+  percent: number;
+  message: string;
+  is_error: boolean;
+}
+
 export type SavedControllerProfile = Omit<import('@/store/workbenchTypes').StreamPresetState, 'downloadDir'>;
 
 export interface WorkbenchBootstrapPayload {
@@ -308,8 +321,8 @@ export function validateEasyTierUrisLocal(rawInput: string): EasyTierUriValidati
       rejected_entries.push(tok);
       continue;
     }
-    const host = m[2];
-    const clean = host.replace(/^\[|\]$/g, '').toLowerCase();
+    const host = m[2].toLowerCase();
+    const clean = host.replace(/^\[|\]$/g, '');
     if (
       clean === 'localhost' ||
       clean.startsWith('127.') ||

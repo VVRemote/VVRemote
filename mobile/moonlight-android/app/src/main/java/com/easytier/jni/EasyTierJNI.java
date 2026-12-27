@@ -78,7 +78,8 @@ public final class EasyTierJNI {
             String msg = err.getMessage();
             if (msg != null && msg.contains("already loaded in another classloader")) {
                 try {
-                    File isolated = File.createTempFile(isolatedTempPrefix, ".so");
+                    String suffix = hostSo.getName().endsWith(".dll") ? ".dll" : ".so";
+                    File isolated = File.createTempFile(isolatedTempPrefix, suffix);
                     isolated.deleteOnExit();
                     Files.copy(hostSo.toPath(), isolated.toPath(), StandardCopyOption.REPLACE_EXISTING);
                     System.load(isolated.getAbsolutePath());

@@ -125,7 +125,7 @@ fn is_strict_lan_endpoint(endpoint: &str) -> bool {
     match host.parse::<std::net::IpAddr>() {
         Ok(std::net::IpAddr::V4(v4)) => {
             let o = v4.octets();
-            if (o[0] == 10 && o[1] == 144) || (o[0] == 198 && (o[1] == 18 || o[1] == 19)) {
+            if (o[0] == 10 && (o[1] == 144 || o[1] == 126)) || (o[0] == 198 && (o[1] == 18 || o[1] == 19)) {
                 return false;
             }
             v4.is_private() || v4.is_loopback() || v4.is_link_local()
@@ -133,7 +133,7 @@ fn is_strict_lan_endpoint(endpoint: &str) -> bool {
         Ok(std::net::IpAddr::V6(v6)) => {
             if let Some(v4) = v6.to_ipv4_mapped() {
                 let o = v4.octets();
-                if (o[0] == 10 && o[1] == 144) || (o[0] == 198 && (o[1] == 18 || o[1] == 19)) {
+                if (o[0] == 10 && (o[1] == 144 || o[1] == 126)) || (o[0] == 198 && (o[1] == 18 || o[1] == 19)) {
                     return false;
                 }
                 return v4.is_private() || v4.is_loopback() || v4.is_link_local();
@@ -210,7 +210,7 @@ impl ControllerProfiles {
     pub fn set(&mut self, key: Option<&str>, settings: ControllerSettings) -> Result<(), String> {
         settings.validate()?;
         if let Some(k) = key {
-            *self.devices.get_mut(&k.trim().to_ascii_lowercase()).ok_or("设备不存在或已解除配对")? = settings;
+            *self.devices.get_mut(&k.trim().to_ascii_lowercase()).ok_or(crate::ui_language::no_profile())? = settings;
         } else {
             self.defaults = settings;
             self.defaults.experiment_requests = self.defaults.experiment_requests.max(0);

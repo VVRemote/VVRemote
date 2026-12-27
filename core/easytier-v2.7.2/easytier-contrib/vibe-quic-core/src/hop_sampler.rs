@@ -96,7 +96,7 @@ impl Drop for HopSampler {
     }
 }
 
-#[cfg(any(windows, target_os = "linux", target_os = "android"))]
+#[cfg(any(windows, target_os = "linux", target_os = "android", target_vendor = "apple"))]
 fn matches(addr: socket2::SockAddr, peer: SocketAddr, ttl: u32) -> Option<u32> {
     let src = addr.as_socket()?;
     (src.ip().to_canonical() == peer.ip().to_canonical()
@@ -105,7 +105,7 @@ fn matches(addr: socket2::SockAddr, peer: SocketAddr, ttl: u32) -> Option<u32> {
     .then_some(ttl)
 }
 
-#[cfg(any(target_os = "linux", target_os = "android"))]
+#[cfg(any(target_os = "linux", target_os = "android", target_vendor = "apple"))]
 mod os {
     use super::*;
     use std::mem::{self, size_of};
@@ -157,10 +157,25 @@ mod os {
                 let mut p = libc::CMSG_FIRSTHDR(&msg);
                 while !p.is_null() {
                     let header = &*p;
-                    if ((header.cmsg_level, header.cmsg_type) == (libc::IPPROTO_IP, libc::IP_TTL)
-                        || (header.cmsg_level, header.cmsg_type)
-                            == (libc::IPPROTO_IPV6, libc::IPV6_HOPLIMIT))
-                        && header.cmsg_len as usize >= libc::CMSG_LEN(4) as usize
+                    let len = header.cmsg_len as usize;
+                    let remaining = (msg.msg_control as usize + msg.msg_controllen as usize)
+                        .saturating_sub(p as usize);
+                    if len < libc::CMSG_LEN(0) as usize || len > remaining {
+                        break;
+                    }
+                    let kind = (header.cmsg_level, header.cmsg_type);
+                    // Darwin delivers IPv4 TTL as a byte under IP_RECVTTL.
+                    // Linux and Android return IP_TTL as an integer.
+                    #[cfg(target_vendor = "apple")]
+                    if kind.0 == libc::IPPROTO_IP
+                        && matches!(kind.1, libc::IP_RECVTTL | libc::IP_TTL)
+                        && len >= libc::CMSG_LEN(1) as usize
+                    {
+                        return Ok(u32::from(*libc::CMSG_DATA(p)));
+                    }
+                    if (kind == (libc::IPPROTO_IP, libc::IP_TTL)
+                        || kind == (libc::IPPROTO_IPV6, libc::IPV6_HOPLIMIT))
+                        && len >= libc::CMSG_LEN(4) as usize
                     {
                         return Ok(libc::CMSG_DATA(p).cast::<u32>().read_unaligned());
                     }
@@ -278,7 +293,7 @@ mod os {
     }
 }
 
-#[cfg(not(any(windows, target_os = "android", target_os = "linux")))]
+#[cfg(not(any(windows, target_os = "android", target_os = "linux", target_vendor = "apple")))]
 mod os {
     use super::*;
     pub fn set_recv(_: &UdpSocket, _: bool, _: bool) -> bool {
@@ -289,7 +304,7 @@ mod os {
     }
 }
 
-#[cfg(all(test, any(windows, target_os = "linux")))]
+#[cfg(all(test, any(windows, target_os = "linux", target_vendor = "apple")))]
 #[test]
 fn loopback_uses_real_limits_and_never_consumes_the_packet() {
     for ip in ["127.0.0.1:0", "[::1]:0"] {

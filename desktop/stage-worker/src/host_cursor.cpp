@@ -3,6 +3,8 @@
 #include "src/vibe_quic/vibe_quic_ffi.h"
 #if defined(_WIN32)
   #include <windows.h>
+  #include "host_win_session.h"
+  #include "src/platform/windows/winlogon_broker_client.h"
   #include <atomic>
   #include <future>
   #include <mutex>
@@ -133,10 +135,21 @@ namespace vibe::host_daemon {
       Meta next {};
       rgba.clear();
       POINT pos {};
-      if (!GetPhysicalCursorPos(&pos)) return;
-      const bool valid = GetCursorInfo(&c) != FALSE;
+      bool valid = false;
+      bool from_winlogon_broker = false;
+      if (!win_session::is_current_session_wts_active() &&
+          platf::winlogon_broker::WinlogonBrokerClient::instance().latest_winlogon_cursor_pos(pos)) {
+        from_winlogon_broker = true;
+      } else if (GetPhysicalCursorPos(&pos)) {
+        valid = GetCursorInfo(&c) != FALSE;
+      } else if (platf::winlogon_broker::WinlogonBrokerClient::instance().latest_winlogon_cursor_pos(pos)) {
+        from_winlogon_broker = true;
+      } else {
+        return;
+      }
       // An unreadable or transiently null HCURSOR is not a hide instruction.
-      const bool hidden = valid && ((c.flags & CURSOR_SHOWING) == 0 || (c.flags & CURSOR_SUPPRESSED));
+      const bool hidden = !from_winlogon_broker && valid &&
+                          ((c.flags & CURSOR_SHOWING) == 0 || (c.flags & CURSOR_SUPPRESSED));
       if (!hidden && project_cursor(t.viewport, pos.x, pos.y, next[9], next[10])) {
         if (!valid || !c.hCursor) c.hCursor = shape ? shape : LoadCursorW(nullptr, MAKEINTRESOURCEW(32512));
         auto now = GetTickCount64();

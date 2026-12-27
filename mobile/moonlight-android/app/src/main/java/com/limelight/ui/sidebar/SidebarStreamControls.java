@@ -89,27 +89,28 @@ final class SidebarStreamControls {
         PreferenceConfiguration prefs = game.getPrefConfig();
         if (prefs == null) return;
 
+        android.content.Context themeCtx = card.getContext();
         int tier = currentRouteTier();
         if (routeBadge != null) {
             routeBadge.setText(tierNameRes(tier));
             routeBadge.setBackgroundResource(tierBadgeBg(tier));
-            routeBadge.setTextColor(ContextCompat.getColor(game, tierBadgeFg(tier)));
+            routeBadge.setTextColor(ContextCompat.getColor(themeCtx, tierBadgeFg(tier)));
         }
 
         VibeStreamProfile profile = standalone ? coord.getStreamProfile()
                 : new VibeStreamProfile(prefs.width, prefs.height, Math.round(prefs.fps * 100), prefs.bitrate);
         LocalDisplayOptions display = new LocalDisplayOptions(game);
-        resolutionTitle.setText(display.label(game, game.getString(R.string.vibe_sidebar_display_res),
+        resolutionTitle.setText(display.label(themeCtx, themeCtx.getString(R.string.vibe_sidebar_display_res),
                 display.matches(profile.width, profile.height)));
-        frameRateTitle.setText(display.label(game, game.getString(R.string.vibe_sidebar_display_fps),
+        frameRateTitle.setText(display.label(themeCtx, themeCtx.getString(R.string.vibe_sidebar_display_fps),
                 profile.fpsX100 == display.fpsX100));
         resolution.setText(new Size(profile.width, profile.height).toString());
         frameRate.setText(fpsLabel(profile.fpsX100));
         bitrate.setText(bitrateLabel(profile.bitrateKbps));
 
         StreamRouteProfile rp = prefs.routeProfile;
-        int secColor = ContextCompat.getColor(game, R.color.sidebar_text_secondary);
-        int priColor = ContextCompat.getColor(game, R.color.sidebar_text_primary);
+        int secColor = ContextCompat.getColor(themeCtx, R.color.sidebar_text_secondary);
+        int priColor = ContextCompat.getColor(themeCtx, R.color.sidebar_text_primary);
         if (tier == StreamRouteProfile.TIER_LAN) {
             if (bitrateTitle != null) {
                 bitrateTitle.setText(R.string.bitrate_short);
@@ -119,7 +120,7 @@ final class SidebarStreamControls {
         } else {
             boolean customBr = rp != null && (rp.hasIndependentBitrate(tier)
                     || profile.bitrateKbps != rp.lanBitrateKbps);
-            int accent = ContextCompat.getColor(game, tierBadgeFg(tier));
+            int accent = ContextCompat.getColor(themeCtx, tierBadgeFg(tier));
             if (bitrateTitle != null) {
                 bitrateTitle.setText(customBr
                         ? (tier == StreamRouteProfile.TIER_RELAY
@@ -160,23 +161,24 @@ final class SidebarStreamControls {
     }
 
     private void bindRouteChips(View body, int activeTier) {
+        android.content.Context ctx = body.getContext();
         int[] chipIds = {R.id.liveRouteChipLan, R.id.liveRouteChipP2p, R.id.liveRouteChipRelay};
-        int mutedFg = ContextCompat.getColor(game, R.color.sidebar_text_secondary);
+        int mutedFg = ContextCompat.getColor(ctx, R.color.sidebar_text_secondary);
         for (int i = 0; i < 3; i++) {
             TextView chip = body.findViewById(chipIds[i]);
             if (chip == null) continue;
             boolean active = (i == activeTier);
             chip.setBackgroundResource(active ? tierBadgeBg(i) : R.drawable.sidebar_bg_segment_track);
-            chip.setTextColor(active ? ContextCompat.getColor(game, tierBadgeFg(i)) : mutedFg);
+            chip.setTextColor(active ? ContextCompat.getColor(ctx, tierBadgeFg(i)) : mutedFg);
             chip.setTypeface(active ? Typeface.DEFAULT_BOLD : Typeface.DEFAULT);
             chip.setAlpha(active ? 1.0f : 0.48f);
         }
         TextView hint = body.findViewById(R.id.liveRouteHint);
         if (hint != null) {
             hint.setText(activeTier == StreamRouteProfile.TIER_LAN
-                    ? game.getString(R.string.device_stream_hint)
-                    : game.getString(R.string.sidebar_route_save_tier_hint,
-                            game.getString(tierNameRes(activeTier))));
+                    ? ctx.getString(R.string.device_stream_hint)
+                    : ctx.getString(R.string.sidebar_route_save_tier_hint,
+                            ctx.getString(tierNameRes(activeTier))));
         }
     }
 
@@ -198,7 +200,7 @@ final class SidebarStreamControls {
                         StreamPrefContract.FOLLOW_HOST.equals(rp.lanResolution),
                         StreamPrefContract.FOLLOW_HOST.equals(rp.lanFps));
 
-        AlertDialog.Builder builder = com.limelight.utils.VibeDialogs.builder(game);
+        AlertDialog.Builder builder = com.limelight.utils.VibeDialogs.builder(card.getContext());
         View body = LayoutInflater.from(builder.getContext()).inflate(R.layout.dialog_live_stream, null);
         bindRouteChips(body, activeTier);
 
@@ -259,7 +261,7 @@ final class SidebarStreamControls {
             Runnable syncChip = () -> {
                 followChip.setBackgroundResource(followLanBr[0]
                         ? tierBadgeBg(activeTier) : R.drawable.sidebar_bg_segment_track);
-                followChip.setTextColor(ContextCompat.getColor(game, followLanBr[0]
+                followChip.setTextColor(ContextCompat.getColor(body.getContext(), followLanBr[0]
                         ? tierBadgeFg(activeTier) : R.color.sidebar_text_secondary));
                 followChip.setTypeface(followLanBr[0] ? Typeface.DEFAULT_BOLD : Typeface.DEFAULT);
             };

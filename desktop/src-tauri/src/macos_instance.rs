@@ -1,20 +1,27 @@
 //! LaunchServices delivers Dock opens to an existing app. This socket also
 //! covers terminal launches and a restart while the old workbench is exiting.
+#[cfg(any(test, feature = "desktop-shell"))]
 use std::fs::{self, File, OpenOptions, TryLockError};
+#[cfg(any(test, feature = "desktop-shell"))]
 use std::io;
+#[cfg(any(test, feature = "desktop-shell"))]
 use std::os::fd::AsRawFd;
+#[cfg(any(test, feature = "desktop-shell"))]
 use std::os::unix::{
     fs::{DirBuilderExt, FileTypeExt, MetadataExt, OpenOptionsExt},
     net::{UnixListener, UnixStream},
 };
+#[cfg(any(test, feature = "desktop-shell"))]
 use std::path::Path;
 
+#[cfg(any(test, feature = "desktop-shell"))]
 pub(super) fn is_local_user(peer: &UnixStream) -> bool {
     let (mut uid, mut gid) = (0, 0);
     // SAFETY: the stream remains open and both output slots live for the call.
     unsafe { libc::getpeereid(peer.as_raw_fd(), &mut uid, &mut gid) == 0 && uid == libc::geteuid() }
 }
 
+#[cfg(any(test, feature = "desktop-shell"))]
 fn bind(dir: &Path, wake: bool) -> io::Result<(File, UnixListener)> {
     match fs::DirBuilder::new().mode(0o700).create(dir) {
         Err(error) if error.kind() == io::ErrorKind::AlreadyExists => {}
@@ -46,9 +53,31 @@ fn bind(dir: &Path, wake: bool) -> io::Result<(File, UnixListener)> {
     Ok((guard, UnixListener::bind(address)?))
 }
 
+pub(crate) fn darwin_user_temp_dir() -> Option<String> {
+    const CS_DARWIN_USER_TEMP_DIR: libc::c_int = 65537;
+    let mut buf = [0u8; 256];
+    // SAFETY: `buf` is valid writable memory of `buf.len()` bytes for `confstr`.
+    let len = unsafe {
+        libc::confstr(
+            CS_DARWIN_USER_TEMP_DIR,
+            buf.as_mut_ptr().cast(),
+            buf.len(),
+        )
+    };
+    if len == 0 || len >= buf.len() {
+        return None;
+    }
+    let nul = buf[..len].iter().position(|&b| b == 0).unwrap_or(len);
+    let s = std::str::from_utf8(&buf[..nul]).ok()?.trim_end_matches('/');
+    (s.starts_with('/') && s.len() <= 76).then(|| s.to_string())
+}
+
+#[cfg(feature = "desktop-shell")]
 pub(super) fn acquire(wake: bool) -> Option<(File, UnixListener)> {
     let uid = unsafe { libc::geteuid() };
-    let dir = format!("/tmp/vvremote-lobby-{uid}");
+    let dir = darwin_user_temp_dir()
+        .map(|base| format!("{base}/vvremote-lobby"))
+        .unwrap_or_else(|| format!("/tmp/vvremote-lobby-{uid}"));
     match bind(Path::new(&dir), wake) {
         Ok(owner) => Some(owner),
         Err(e) => {

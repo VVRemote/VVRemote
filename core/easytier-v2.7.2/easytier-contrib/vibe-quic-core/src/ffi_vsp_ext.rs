@@ -207,15 +207,23 @@ pub const PAIR_IDENTITY: c_int = -4;
 pub const PAIR_UNREACHABLE: c_int = -5;
 pub const PAIR_DENIED: c_int = -6;
 
-fn enrollment_failure(error: &str) -> c_int {
+pub(crate) fn enrollment_failure(error: &str) -> c_int {
     let e = error.to_ascii_lowercase();
     if e.contains("pairing-busy") || e.contains("cooldown") || e.contains("another pairing") {
         PAIR_BUSY
-    } else if e.contains("enrollment-not-active") || e.contains("token expired") {
+    } else if e.contains("enrollment-not-active")
+        || e.contains("pin-not-active")
+        || e.contains("token expired")
+        || e.contains("pin expired")
+    {
         PAIR_EXPIRED
     } else if e.contains("certificate") || e.contains("ed25519") || e.contains("self-loopback") {
         PAIR_IDENTITY
-    } else if e.contains("pairing rejected") || e.contains("verification failed") {
+    } else if e.contains("pairing rejected")
+        || e.contains("verification failed")
+        || e.contains("invalid pin")
+        || e.contains("wrong pin")
+    {
         PAIR_DENIED
     } else if e.contains("connect") || e.contains("timed out") || e.contains("unreachable") || e.contains("endpoint") {
         PAIR_UNREACHABLE

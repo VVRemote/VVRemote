@@ -84,4 +84,5 @@ if [[ "${GITHUB_REF_TYPE:-}" == tag ]]; then
   image="$build/VVRemote-macOS-arm64.dmg"
   hdiutil create -volname "VV Remote" -srcfolder "$staging" -format UDZO -fs HFS+ "$image"
   hdiutil verify "$image"
+  (cd "$build" && shasum -a 256 "VVRemote-macOS-arm64.dmg" > SHA256SUMS-macos.txt && shasum -a 256 -c SHA256SUMS-macos.txt)
 fi

@@ -1,5 +1,19 @@
 #include "VVBridge.h"
+
+#ifndef VIBE_WITH_EASYTIER_FFI
+#define VIBE_WITH_EASYTIER_FFI 1
+#endif
+
+#include "../../../server/Vibepollo/src/easytier/easytier_ffi.h"
 #include "../../../server/Vibepollo/src/vibe_quic/vibe_quic_ffi.h"
+
+#include <cstring>
+
+namespace {
+constexpr const char *kDefaultMeshSeed =
+#include "../../../core/easytier-v2.7.2/easytier-contrib/vv_mesh_seed.inc"
+    ;
+}  // namespace
 
 uint64_t vv_identity(const char *saved, char **private_key) {
     return vibe_identity_generate_or_load("vv-remote-ipad", saved, nullptr, private_key);
@@ -33,11 +47,13 @@ uint8_t vv_codec(uint64_t client) {
 }
 
 void vv_close(uint64_t client) { vibe_client_close(client); }
+void vv_drop_abrupt(uint64_t client) { vibe_client_drop_abrupt(client); }
 
 int32_t vv_wait_video(uint64_t client) { return vibe_client_wait_video(client, 50); }
 int32_t vv_wait_audio(uint64_t client) { return vibe_client_wait_audio(client, 50); }
 
 ptrdiff_t vv_pop_video(uint64_t client, uint8_t *bytes, size_t capacity, VVVideoUnit *unit) {
+    if (!unit) return VIBE_ERR_EINVAL;
     uint8_t flags = 0;
     const auto size = vibe_client_pop_video_frame(
         client, &unit->track, &unit->id, &flags, &unit->slot, bytes, capacity);
@@ -46,6 +62,7 @@ ptrdiff_t vv_pop_video(uint64_t client, uint8_t *bytes, size_t capacity, VVVideo
 }
 
 ptrdiff_t vv_pop_audio(uint64_t client, uint8_t *bytes, size_t capacity, uint16_t *channels) {
+    if (!channels) return VIBE_ERR_EINVAL;
     uint16_t mask = 0;
     const auto size = vibe_client_pop_audio_frame(client, &mask, nullptr, bytes, capacity);
     // The host emits a stereo FL | FR mask. Never interpret a mask as a channel count.
@@ -90,4 +107,242 @@ void vv_touch(uint64_t client, uint32_t seq, uint32_t id, uint32_t phase, float 
     point.norm_y = y;
     point.pressure = phase == VSP_TOUCH_PHASE_DOWN || phase == VSP_TOUCH_PHASE_MOVE ? 1.f : 0.f;
     (void)vibe_client_send_touch_frame(client, &frame, &point, 1);
+}
+
+int32_t vv_touch_contacts(uint64_t client, uint32_t seq, uint64_t client_ts_us,
+                          const VVTouchPoint *points, size_t count) {
+    // Never silently drop a trailing up/cancel edge from an oversized frame.
+    if (!points || count == 0 || count > VSP_MAX_TOUCH_CONTACTS_PER_FRAME) return VIBE_ERR_EINVAL;
+    VibeCTouchContact contacts[VSP_MAX_TOUCH_CONTACTS_PER_FRAME]{};
+    for (size_t i = 0; i < count; ++i) {
+        contacts[i].pointer_id = points[i].id;
+        contacts[i].tool_type = points[i].tool ? points[i].tool : VSP_TOUCH_TOOL_FINGER;
+        contacts[i].phase = points[i].phase;
+        contacts[i].norm_x = points[i].x;
+        contacts[i].norm_y = points[i].y;
+        contacts[i].pressure = points[i].pressure;
+        contacts[i].tilt_x_deg = points[i].tilt_x_deg;
+        contacts[i].tilt_y_deg = points[i].tilt_y_deg;
+        contacts[i].twist_deg = points[i].twist_deg;
+        contacts[i].barrel_buttons = points[i].buttons;
+    }
+    VibeCTouchFrameInfo frame{};
+    frame.track_id = 0;
+    frame.frame_seq = seq;
+    frame.client_ts_us = client_ts_us;
+    frame.contact_count = static_cast<uint32_t>(count);
+    return vibe_client_send_touch_frame(client, &frame, contacts, count);
+}
+
+int32_t vv_gamepad(uint64_t client, uint8_t controller_id, uint32_t seq, uint32_t buttons,
+                   uint8_t lt, uint8_t rt, int16_t lx, int16_t ly, int16_t rx, int16_t ry) {
+    return vibe_client_send_gamepad_state(client, controller_id, seq, buttons, lt, rt, lx, ly, rx, ry);
+}
+
+int32_t vv_mic_active(uint64_t client) {
+    return vibe_client_mic_uplink_active(client);
+}
+
+int32_t vv_send_mic_vm(uint64_t client, uint16_t seq, uint8_t vad_speech, uint8_t hw_aec,
+                       const uint8_t *vm164, size_t length) {
+    if (!vm164 || length != 164 || vm164[0] != 'V' || vm164[1] != 'M') return VIBE_ERR_EINVAL;
+    const uint16_t valid_48k =
+        static_cast<uint16_t>(vm164[2]) | (static_cast<uint16_t>(vm164[3]) << 8);
+    if (valid_48k > 480) return VIBE_ERR_EINVAL;
+    uint8_t flags = VSP_MIC_FLAG_CODEC_G711_VM;
+    if (vad_speech) flags |= VSP_MIC_FLAG_VAD_SPEECH;
+    if (hw_aec) flags |= VSP_MIC_FLAG_CLIENT_HW_AEC_ACTIVE;
+    return vibe_client_send_uplink_mic_with_flags(client, seq, flags, 0, 0, vm164, length);
+}
+
+int32_t vv_set_cursor_mode(uint64_t client, int32_t local) {
+    return vibe_client_set_cursor_mode(client, local);
+}
+
+ptrdiff_t vv_take_cursor(uint64_t client, VVCursorPacket *meta, uint8_t *rgba, size_t capacity) {
+    if (!meta) return VIBE_ERR_EINVAL;
+    int32_t raw[11]{};
+    const auto bytes = vibe_client_take_cursor(client, raw, rgba, capacity);
+    if (bytes < 0) return bytes;
+    meta->kind = raw[1];
+    meta->visible = raw[2];
+    meta->hot_x = raw[3];
+    meta->hot_y = raw[4];
+    meta->width = raw[5];
+    meta->height = raw[6];
+    const uint64_t lo = static_cast<uint32_t>(raw[7]);
+    const uint64_t hi = static_cast<uint32_t>(raw[8]);
+    meta->shape_hash = (hi << 32) | lo;
+    meta->x16 = raw[9];
+    meta->y16 = raw[10];
+    return bytes;
+}
+
+int32_t vv_set_observability(uint64_t client, uint8_t enable, uint32_t interval_frames) {
+    return vibe_client_set_observability(client, enable, interval_frames);
+}
+
+int32_t vv_live_stats(uint64_t client, VVLiveStats *stats) {
+    if (!stats) return VIBE_ERR_EINVAL;
+    std::memset(stats, 0, sizeof(*stats));
+    VibeCE2eDiagnostic diag{};
+    VibeDeliveryMetrics metrics{};
+    const int rc = vibe_client_live_delivery(client, &diag, &metrics);
+    // Rust returns 1 for a matched sample, 0 while waiting and -1 on error.
+    if (rc < 0) return rc;
+    if (rc == 1) {
+        stats->has_delivery = 1;
+        stats->frame_id = diag.frame_id;
+        stats->host_capture_us = diag.host_capture_dur_us;
+        stats->host_encode_us = diag.host_encode_queue_us + diag.host_encode_dur_us;
+        stats->net_flight_us = diag.calibrated_net_flight_us;
+        stats->net_jitter_us = diag.net_jitter_above_min_us;
+        stats->client_reassembly_us = diag.client_reassembly_us;
+        stats->client_decode_us = diag.client_decode_queue_us + diag.client_decode_dur_us;
+        stats->total_g2g_us = diag.total_glass_to_glass_us;
+        stats->present_us = metrics.present_us;
+        stats->p95_us = metrics.p95_us;
+        stats->receive_drops = metrics.receive_drops;
+        stats->presentation_drops = metrics.presentation_drops;
+        stats->observed_frames = metrics.observed_frames;
+    }
+    const int64_t timing = vibe_client_network_timing(client);
+    if (timing >= 0) {
+        stats->rtt_us = static_cast<int32_t>(timing >> 32);
+        const uint32_t raw_jitter = static_cast<uint32_t>(timing & 0xFFFFFFFFULL);
+        stats->jitter_us = raw_jitter == 0xFFFFFFFFU ? -1 : static_cast<int32_t>(raw_jitter);
+    } else {
+        stats->rtt_us = -1;
+        stats->jitter_us = -1;
+    }
+    stats->route_cost = vibe_client_active_route_cost(client);
+    stats->quality = vibe_client_stream_quality(client);
+    stats->performance_plan = vibe_client_performance_plan(client);
+    return stats->route_cost >= 0 ? 0 : -1;
+}
+
+uint64_t vv_performance_plan(uint64_t client) { return vibe_client_performance_plan(client); }
+
+int64_t vv_apply_experiments(uint64_t client, uint32_t requests) {
+    return vibe_client_apply_experiments(client, requests);
+}
+
+int32_t vv_reconfigure(uint64_t client, uint32_t width, uint32_t height, uint32_t fps,
+                       uint32_t codec, uint8_t hdr10, uint32_t scale_pct, uint32_t max_kbps) {
+    uint32_t tier = 0;
+    return vibe_client_reconfigure_session_ex(
+        client, 0, width, height, fps * 100, codec, hdr10, 1, scale_pct, max_kbps, 1, &tier);
+}
+
+uint64_t vv_host_display_mode(uint64_t client) { return vibe_client_host_display_mode(client); }
+
+uint64_t vv_display_scale(uint64_t client, int32_t percent, uint32_t output) {
+    return vibe_client_display_scale(client, percent, output);
+}
+
+int32_t vv_set_audio_output_mode(uint64_t client, uint32_t mode) {
+    return vibe_client_set_audio_output_mode(client, mode);
+}
+
+int32_t vv_set_privacy_curtain(uint64_t client, uint8_t enabled) {
+    return vibe_client_set_privacy_curtain(client, enabled != 0);
+}
+
+int32_t vv_set_privacy_screen(uint64_t client, uint8_t enabled, uint8_t restore_curtain) {
+    return vibe_client_set_privacy_screen(client, enabled != 0, restore_curtain != 0);
+}
+
+int32_t vv_prewarm_mesh(const char *endpoint, const char *pinned_key) {
+    return vibe_client_prewarm_mesh(endpoint, pinned_key);
+}
+
+int32_t vv_notify_handover(uint64_t client, uint64_t generation, uint32_t epoch, const char *new_address) {
+    return vibe_client_notify_path_handover_ex(client, generation, epoch, new_address);
+}
+
+int32_t vv_route_cost(uint64_t client) { return vibe_client_active_route_cost(client); }
+
+int32_t vv_set_relay_policy(uint64_t client, uint8_t allow_relay, uint32_t max_kbps, uint32_t *effective_kbps) {
+    uint32_t cap = 0;
+    const int rc = vibe_client_set_relay_policy(client, allow_relay, max_kbps, &cap);
+    if (effective_kbps) *effective_kbps = cap;
+    return rc;
+}
+
+int32_t vv_clipboard_subscribe(uint64_t client, int32_t enable) {
+    return vibe_client_clipboard_subscribe(client, enable);
+}
+
+int32_t vv_send_clipboard(uint64_t client, const char *utf8_text) {
+    return vibe_client_send_clipboard_utf8(client, utf8_text);
+}
+
+char *vv_poll_clipboard(uint64_t client) {
+    // Only consume subscribed change events. A zero flag requests an explicit
+    // read of the current host clipboard, even without a change notification.
+    return vibe_client_receive_clipboard(client, 1);
+}
+
+uint64_t vv_file_connect(uint64_t identity, const char *address, const char *host_key) {
+    return vibe_file_session_connect(address, identity, host_key);
+}
+
+void vv_file_close(uint64_t file_session) { vibe_file_session_close(file_session); }
+
+char *vv_file_list_json(uint64_t handle, int32_t is_stream_client, const char *utf8_path) {
+    return vibe_file_list_dir_json(handle, is_stream_client, utf8_path);
+}
+
+int32_t vv_file_mkdir(uint64_t handle, int32_t is_stream_client, const char *base_dir, const char *rel_dir) {
+    return vibe_file_mkdir(handle, is_stream_client, base_dir, rel_dir);
+}
+
+char *vv_client_download_json(uint64_t client, const char *remote_path, int32_t is_folder, const char *save_dir) {
+    return vibe_client_download_item_json(client, remote_path, is_folder, save_dir);
+}
+
+int32_t vv_client_upload_path(uint64_t client, const char *local_path) {
+    return vibe_client_enqueue_upload_path(client, local_path);
+}
+
+char *vv_client_pop_file_notice_json(uint64_t client) {
+    return vibe_client_pop_file_notice_json(client);
+}
+
+int32_t vv_client_poll_host_offers(uint64_t client, const char *save_dir) {
+    return vibe_client_poll_host_offers_into_dir(client, save_dir);
+}
+
+const char *vv_mesh_default_seed(void) { return kDefaultMeshSeed; }
+
+int32_t vv_mesh_init_diagnostics(int32_t min_level) {
+    return init_native_diagnostics(min_level);
+}
+
+int32_t vv_mesh_validate_json(const char *cfg_json) {
+    return easytier_pipe_validate_json(cfg_json);
+}
+
+int64_t vv_mesh_start_json(const char *cfg_json) {
+    return easytier_pipe_start_json(cfg_json);
+}
+
+int32_t vv_mesh_stop(uint64_t pipe_handle) {
+    return easytier_pipe_stop(pipe_handle);
+}
+
+int32_t vv_mesh_status_json(uint64_t pipe_handle, const char **out_json) {
+    return easytier_pipe_status_json(pipe_handle, out_json);
+}
+
+void vv_mesh_last_error(const char **out_err) { get_error_msg(out_err); }
+
+void vv_mesh_free_string(const char *value) {
+    if (value) free_string(value);
+}
+
+int32_t vv_mesh_refresh_routes(void) { return refresh_network_routes(); }
+
+int32_t vv_mesh_min_route_cost(const char *status_json) {
+    return vibe_parse_easytier_min_route_cost(status_json);
 }

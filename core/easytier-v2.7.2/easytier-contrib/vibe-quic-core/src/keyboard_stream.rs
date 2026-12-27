@@ -160,11 +160,14 @@ pub(crate) async fn receive(
         if vk == 0 || !matches!(action, UP | DOWN) {
             break;
         }
-        let current = state.active_connection.read().unwrap();
-        if !current
-            .as_ref()
-            .is_some_and(|c| c.conn.stable_id() == owner)
-        {
+        let allowed = {
+            let current = state.active_connection.read().unwrap();
+            current.as_ref().is_some_and(|c| {
+                c.conn.stable_id() == owner
+                    && (c.permissions(state) & crate::protocol::PERM_INPUT) != 0
+            })
+        };
+        if !allowed {
             break;
         }
         if action == DOWN {

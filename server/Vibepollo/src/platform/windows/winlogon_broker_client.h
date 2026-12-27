@@ -34,6 +34,7 @@ namespace platf::winlogon_broker {
     uint32_t width = 0;
     uint32_t height = 0;
     DXGI_FORMAT format = DXGI_FORMAT_B8G8R8A8_UNORM;
+    LUID adapter_luid {};
     Microsoft::WRL::ComPtr<ID3D11Texture2D> shared_texture;
     Microsoft::WRL::ComPtr<IDXGIKeyedMutex> keyed_mutex;
   };
@@ -76,6 +77,9 @@ namespace platf::winlogon_broker {
     }
 
     [[nodiscard]] bool is_broker_reachable() noexcept;
+    [[nodiscard]] bool query_secure_desktop_active_fast() noexcept;
+    [[nodiscard]] bool query_broker_desktop_available_fast() noexcept;
+    [[nodiscard]] bool latest_winlogon_cursor_pos(POINT &out_pt) const noexcept;
     [[nodiscard]] bool has_live_pipe() const noexcept {
       return has_live_input_pipe_.load(std::memory_order_acquire);
     }
@@ -157,6 +161,9 @@ namespace platf::winlogon_broker {
     std::atomic<uint64_t> req_seq_ {1};
     std::atomic<ULONGLONG> last_service_wake_tick_ {0};
     std::atomic<ULONGLONG> portable_no_service_until_tick_ {0};
+    std::atomic<ULONGLONG> last_secure_desktop_probe_tick_ {0};
+    std::atomic<int8_t> observed_on_winlogon_ {-1};
+    std::atomic<int32_t> latest_cursor_packed_ {static_cast<int32_t>(0x80008000U)};
     int8_t last_broker_on_winlogon_ = -1;
     ClientCrossDesktopInputTracker tracker_;
 

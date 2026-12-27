@@ -48,7 +48,8 @@ public final class EasyTierConfig {
     public static final int DEFAULT_PEER_PORT_WS_HTTP = 80;
     public static final int DEFAULT_PEER_PORT_WSS_HTTPS = 443;
     public static final String DEFAULT_PUBLIC_SERVER = com.limelight.BuildConfig.VV_MESH_SEED;
-    private static final String DEFAULT_TCP_SERVER = "tcp://" + DEFAULT_PUBLIC_SERVER.substring(6);
+    private static final String DEFAULT_TCP_SERVER = deriveTcpVariant(DEFAULT_PUBLIC_SERVER);
+    private static final String OFFICIAL_SEED_HOST = extractServerHost(DEFAULT_PUBLIC_SERVER);
     private static final String OLD_PUBLIC_SERVER = "tcp://public.easytier.cn:11010";
     static final String KEY_SEED_VERSION = "et_vv_seed_version";
     public static final String DEFAULT_PROTOCOL = "udp";
@@ -232,10 +233,50 @@ public final class EasyTierConfig {
         this.serverRelayRules = Collections.unmodifiableMap(new LinkedHashMap<>(serverRelayRules));
     }
 
+    private static String deriveTcpVariant(@Nullable String seed) {
+        if (seed == null) return "";
+        int idx = seed.indexOf("://");
+        return "tcp://" + (idx >= 0 ? seed.substring(idx + 3) : seed);
+    }
+
+    @NonNull
+    private static String extractServerHost(@Nullable String rawUri) {
+        if (rawUri == null) return "";
+        String s = cleanTrim(rawUri);
+        while (s.endsWith("/")) s = s.substring(0, s.length() - 1);
+        int schemeIdx = s.indexOf("://");
+        String authority = schemeIdx >= 0 ? s.substring(schemeIdx + 3) : s;
+        int slash = authority.length();
+        for (int i = 0; i < authority.length(); i++) {
+            char c = authority.charAt(i);
+            if (c == '/' || c == '?' || c == '#') {
+                slash = i;
+                break;
+            }
+        }
+        authority = authority.substring(0, slash);
+        int at = authority.lastIndexOf('@');
+        if (at >= 0) authority = authority.substring(at + 1);
+        String host;
+        if (authority.startsWith("[")) {
+            int close = authority.indexOf(']');
+            host = close > 1 ? authority.substring(1, close) : authority;
+        } else {
+            int colon = authority.lastIndexOf(':');
+            host = colon > 0 ? authority.substring(0, colon) : authority;
+        }
+        while (host.endsWith(".")) host = host.substring(0, host.length() - 1);
+        return host.toLowerCase(java.util.Locale.ROOT);
+    }
+
     // Per-server eligibility is independent of the currently selected transport policy.
     public static boolean isOfficialServer(@Nullable String uri) {
         if (uri == null) return false;
-        String address = uri.replace(".:11010", ":11010");
+        String host = extractServerHost(uri);
+        if (!OFFICIAL_SEED_HOST.isEmpty() && OFFICIAL_SEED_HOST.equals(host)) {
+            return true;
+        }
+        String address = uri.trim().replace(".:11010", ":11010");
         return DEFAULT_PUBLIC_SERVER.equalsIgnoreCase(address) || DEFAULT_TCP_SERVER.equalsIgnoreCase(address);
     }
 
@@ -253,11 +294,17 @@ public final class EasyTierConfig {
         if (isOfficialServer(serverUri)) return false;
         List<String> norm = EasyTierInputNormalizer.normalizePeerUriList(serverUri, DEFAULT_PROTOCOL);
         if (!norm.isEmpty()) {
-            if (isOfficialServer(norm.get(0))) return false;
+            String canonical = norm.get(0);
+            if (isOfficialServer(canonical)) return false;
             Boolean explicit = serverRelayRules.get(serverUri);
             if (explicit != null) return explicit;
-            Boolean normExplicit = serverRelayRules.get(norm.get(0));
+            Boolean normExplicit = serverRelayRules.get(canonical);
             if (normExplicit != null) return normExplicit;
+            for (Map.Entry<String, Boolean> entry : serverRelayRules.entrySet()) {
+                if (canonical.equalsIgnoreCase(entry.getKey())) {
+                    return Boolean.TRUE.equals(entry.getValue());
+                }
+            }
         }
         return serverRelayRules.isEmpty() && resolvedPeerUrls().contains(serverUri);
     }

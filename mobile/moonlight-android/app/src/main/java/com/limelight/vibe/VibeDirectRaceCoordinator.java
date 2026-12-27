@@ -253,8 +253,11 @@ public final class VibeDirectRaceCoordinator {
                     if (c.staggerDelayMs > 0L) Thread.sleep(c.staggerDelayMs);
                     if (cancelled || Thread.currentThread().isInterrupted()) return null;
                     long rttUs = prober.probeRttUs(c.endpoint, nicSnapshot, timeoutMs, serverEd25519Hex);
+                    long winnerHandle = (nicSnapshot != null && nicSnapshot.cellularOrMetered
+                            && VibePhysicalNicStunProber.findOnLinkLocalIpv4(c.endpoint) != null)
+                            ? 0L : hintedHandle;
                     return (!cancelled && rttUs >= 0L)
-                            ? DirectRaceResult.winner(c.endpoint, c.tier, rttUs, hintedHandle) : null;
+                            ? DirectRaceResult.winner(c.endpoint, c.tier, rttUs, winnerHandle) : null;
                 }));
             }
             long maxWaitMs = timeoutMs + (candidates.size() * VibeProtocolConstants.HAPPY_EYEBALLS_STAGGER_MS) + 60L;

@@ -17,7 +17,7 @@ use vibe_quic_core::channels::{
     VSP_TOUCH_TOOL_PEN_ERASER,
 };
 use vibe_quic_core::{
-    VIBE_ERR_EINVAL, VibeCTouchContact, VibeCTouchFrameInfo, ffi_block_on, get_client,
+    VIBE_ERR_EINVAL, VibeCTouchContact, VibeCTouchFrameInfo, get_client,
     vibe_client_send_touch_frame,
 };
 
@@ -181,7 +181,7 @@ pub extern "system" fn Java_com_limelight_vibe_VibeQuicNativeBridge_nativeSendTo
                 client_ts_us: eff_ts,
                 contacts,
             };
-            return if ffi_block_on(client.send_touch_pen_frame(&frame)).is_ok() {
+            return if client.enqueue_touch(frame) {
                 0
             } else {
                 -1

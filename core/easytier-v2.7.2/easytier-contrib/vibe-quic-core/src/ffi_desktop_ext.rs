@@ -155,6 +155,18 @@ pub extern "C" fn vibe_lan_beacon_stop(beacon_handle: u64) {
 }
 
 #[unsafe(no_mangle)]
+pub extern "C" fn vibe_discover_lan_hosts_json(timeout_ms: u32) -> *mut c_char {
+    ffi_catch!(std::ptr::null_mut(), || {
+        let wait = std::time::Duration::from_millis(u64::from(timeout_ms.clamp(80, 3000)));
+        let found = crate::lan_discovery::discover_lan_hosts(wait);
+        let Ok(json) = serde_json::to_string(&found) else {
+            return std::ptr::null_mut();
+        };
+        string_to_c_ptr(&json)
+    })
+}
+
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn vibe_server_revoke_ed25519(
     server_handle: u64,
     ed25519_line_or_hex: *const c_char,

@@ -15,7 +15,9 @@
   #include <ws2tcpip.h>
   #include <windows.h>
   #include <shellapi.h>
+  #include "host_win_session.h"
   #include "src/platform/windows/win32_input_builder.h"
+  #include "src/platform/windows/winlogon_broker_client.h"
 #else
   #include <arpa/inet.h>
   #include <ifaddrs.h>
@@ -151,7 +153,22 @@ namespace vibe::host_daemon {
     wchar_t buf[MAX_PATH] = {};
     const DWORD n = GetEnvironmentVariableW(L"USERPROFILE", buf, MAX_PATH);
     if (n > 0 && n < MAX_PATH) {
-      return std::filesystem::path(buf) / "Downloads" / "VVRemote";
+      std::wstring prof(buf, n);
+      std::wstring lower = prof;
+      std::transform(lower.begin(), lower.end(), lower.begin(), [](wchar_t ch) {
+        return static_cast<wchar_t>(::towlower(ch));
+      });
+      if (lower.find(L"\\systemprofile") == std::wstring::npos) {
+        const auto candidate = std::filesystem::path(prof) / "Downloads" / "VVRemote";
+        std::error_code ec;
+        if (std::filesystem::exists(candidate, ec) || std::filesystem::create_directories(candidate, ec)) {
+          return candidate;
+        }
+      }
+    }
+    const DWORD pd = GetEnvironmentVariableW(L"PROGRAMDATA", buf, MAX_PATH);
+    if (pd > 0 && pd < MAX_PATH) {
+      return std::filesystem::path(std::wstring(buf, pd)) / "VVRemote" / "Downloads";
     }
 #else
     if (const char *home = std::getenv("HOME"); home != nullptr && home[0] != '\0') {
@@ -163,18 +180,17 @@ namespace vibe::host_daemon {
 
   namespace {
 
-    int score_candidate_lan_ipv4(uint8_t a, uint8_t b, uint8_t /*c*/, uint8_t d) noexcept {
+    int score_candidate_lan_ipv4(uint8_t a, uint8_t b, uint8_t c, uint8_t d) noexcept {
       if (a == 0U || a == 127U || a >= 224U || d == 255U) return 0;
       if (a == 169U && b == 254U) return 0;
-      // Clash / Mihomo / Sing-box Fake-IP TUN virtual adapter (`198.18.0.0/15`): lowest fallback only
-      if (a == 198U && (b == 18U || b == 19U)) return 5;
-      // EasyTier default virtual overlay (`10.144.0.0/16`) & Tailscale/CGNAT (`100.64.0.0/10`)
-      if (a == 10U && b == 144U) return 40;
-      if (a == 100U && b >= 64U && b <= 127U) return 45;
-      // Physical RFC1918 LAN ranges (192.168.x.x > 10.x.x.x > 172.16-31.x.x)
-      if (a == 192U && b == 168U) return 100;
+      // Reject Clash/Mihomo/Sing-box Fake-IP TUN (`198.18.0.0/15`), EasyTier (`10.144/16`, `10.126/16`), and CGNAT (`100.64/10`).
+      if (a == 198U && (b == 18U || b == 19U)) return 0;
+      if (a == 10U && (b == 144U || b == 126U)) return 0;
+      if (a == 100U && b >= 64U && b <= 127U) return 0;
+      if (a == 192U && b == 168U) return c == 56U ? 55 : 100;
+      if (a == 172U && b == 20U && c == 10U) return 98;
       if (a == 10U) return 90;
-      if (a == 172U && b >= 16U && b <= 31U) return 75;
+      if (a == 172U && b >= 16U && b <= 31U) return (b >= 17U && b <= 19U) ? 50 : 75;
       return 60;
     }
 
@@ -207,22 +223,9 @@ namespace vibe::host_daemon {
     if (WSAStartup(MAKEWORD(2, 2), &wsa) != 0) {
       return "127.0.0.1";
     }
-    char host_buf[256] = {};
-    if (::gethostname(host_buf, sizeof(host_buf) - 1) == 0) {
-      addrinfo hints {};
-      hints.ai_family = AF_INET;
-      hints.ai_socktype = SOCK_DGRAM;
-      addrinfo *res = nullptr;
-      if (::getaddrinfo(host_buf, nullptr, &hints, &res) == 0 && res != nullptr) {
-        for (const addrinfo *p = res; p != nullptr; p = p->ai_next) {
-          if (p->ai_addr != nullptr && p->ai_family == AF_INET) {
-            consider_sin(*reinterpret_cast<const sockaddr_in *>(p->ai_addr), 10);
-          }
-        }
-        ::freeaddrinfo(res);
-      }
-    }
-    for (const char *probe_dst : {"192.168.1.1", "10.0.0.1", "223.5.5.5"}) {
+    for (const char *probe_dst : {
+           "192.168.137.1", "192.168.43.1", "172.20.10.1", "192.168.1.1", "192.168.0.1", "10.0.0.1", "223.5.5.5"
+         }) {
       SOCKET s = ::socket(AF_INET, SOCK_DGRAM, IPPROTO_UDP);
       if (s == INVALID_SOCKET) continue;
       sockaddr_in dst {};
@@ -233,10 +236,25 @@ namespace vibe::host_daemon {
         sockaddr_in local {};
         int namelen = sizeof(local);
         if (::getsockname(s, reinterpret_cast<sockaddr *>(&local), &namelen) == 0) {
-          consider_sin(local, 0);
+          consider_sin(local, 12);
         }
       }
       closesocket(s);
+    }
+    char host_buf[256] = {};
+    if (::gethostname(host_buf, sizeof(host_buf) - 1) == 0) {
+      addrinfo hints {};
+      hints.ai_family = AF_INET;
+      hints.ai_socktype = SOCK_DGRAM;
+      addrinfo *res = nullptr;
+      if (::getaddrinfo(host_buf, nullptr, &hints, &res) == 0 && res != nullptr) {
+        for (const addrinfo *p = res; p != nullptr; p = p->ai_next) {
+          if (p->ai_addr != nullptr && p->ai_family == AF_INET) {
+            consider_sin(*reinterpret_cast<const sockaddr_in *>(p->ai_addr), 0);
+          }
+        }
+        ::freeaddrinfo(res);
+      }
     }
     return best_ip;
 #else
@@ -246,17 +264,19 @@ namespace vibe::host_daemon {
         if (ifa->ifa_addr == nullptr || ifa->ifa_addr->sa_family != AF_INET) continue;
         if ((ifa->ifa_flags & IFF_UP) == 0 || (ifa->ifa_flags & IFF_LOOPBACK) != 0) continue;
         const std::string ifname = ifa->ifa_name != nullptr ? ifa->ifa_name : "";
-        if (ifname.rfind("tun", 0) == 0 || ifname.rfind("utun", 0) == 0 ||
-            ifname.rfind("docker", 0) == 0 || ifname.rfind("veth", 0) == 0 ||
-            ifname.rfind("virbr", 0) == 0) {
-          consider_sin(*reinterpret_cast<const sockaddr_in *>(ifa->ifa_addr), -30);
-        } else {
-          consider_sin(*reinterpret_cast<const sockaddr_in *>(ifa->ifa_addr), 15);
+        if (ifname == "bridge0" || ifname.rfind("tun", 0) == 0 || ifname.rfind("utun", 0) == 0 ||
+            ifname.rfind("docker", 0) == 0 || ifname.rfind("br-", 0) == 0 ||
+            ifname.rfind("veth", 0) == 0 || ifname.rfind("virbr", 0) == 0 ||
+            ifname.rfind("vboxnet", 0) == 0 || ifname.rfind("vmnet", 0) == 0 ||
+            ifname.rfind("awdl", 0) == 0 || ifname.rfind("llw", 0) == 0 ||
+            ifname.rfind("anpi", 0) == 0) {
+          continue;
         }
+        consider_sin(*reinterpret_cast<const sockaddr_in *>(ifa->ifa_addr), 15);
       }
       ::freeifaddrs(ifa_list);
     }
-    for (const char *probe_dst : {"192.168.1.1", "10.0.0.1", "223.5.5.5"}) {
+    for (const char *probe_dst : {"192.168.43.1", "172.20.10.1", "192.168.1.1", "10.0.0.1", "223.5.5.5"}) {
       const int s = ::socket(AF_INET, SOCK_DGRAM, 0);
       if (s < 0) continue;
       sockaddr_in dst {};
@@ -373,32 +393,53 @@ namespace vibe::host_daemon {
   bool HostOsBridge::emit_touch(const HostTouchInput::Contacts &contacts) noexcept {
 #if defined(_WIN32)
     static const bool ready = InitializeTouchInjection(VSP_MAX_TOUCH_CONTACTS_PER_FRAME, TOUCH_FEEDBACK_NONE) != FALSE;
-    if (ready) {
+    if (viewport_.content_w > 0 && viewport_.content_h > 0) {
       std::array<POINTER_TOUCH_INFO, VSP_MAX_TOUCH_CONTACTS_PER_FRAME> points {};
+      std::array<POINTER_TYPE_INFO, VSP_MAX_TOUCH_CONTACTS_PER_FRAME> synth_points {};
       UINT32 count = 0;
-      if (viewport_.content_w <= 0 || viewport_.content_h <= 0) return false;
       for (std::size_t i = 0; i < contacts.size(); ++i) {
         const auto &s = contacts[i];
         if (!s.phase) continue;
-        auto &p = points[count++];
+        const LONG px = viewport_.pixel_x(s.x);
+        const LONG py = viewport_.pixel_y(s.y);
+        auto &p = points[count];
         p.pointerInfo.pointerType = PT_TOUCH;
         p.pointerInfo.pointerId = static_cast<UINT32>(i + 1);
-        p.pointerInfo.ptPixelLocation.x = viewport_.pixel_x(s.x);
-        p.pointerInfo.ptPixelLocation.y = viewport_.pixel_y(s.y);
+        p.pointerInfo.ptPixelLocation.x = px;
+        p.pointerInfo.ptPixelLocation.y = py;
         if (s.phase == VSP_TOUCH_PHASE_UP || s.phase == VSP_TOUCH_PHASE_CANCEL) {
           p.pointerInfo.pointerFlags = POINTER_FLAG_UP;
           if (s.phase == VSP_TOUCH_PHASE_CANCEL) p.pointerInfo.pointerFlags |= POINTER_FLAG_CANCELED;
         } else {
           p.pointerInfo.pointerFlags = POINTER_FLAG_INRANGE | POINTER_FLAG_INCONTACT |
               (s.phase == VSP_TOUCH_PHASE_DOWN ? POINTER_FLAG_DOWN : POINTER_FLAG_UPDATE);
-          p.touchMask = TOUCH_MASK_PRESSURE;
+          p.touchMask = TOUCH_MASK_PRESSURE | TOUCH_MASK_CONTACTAREA;
+          p.rcContact = RECT {px - 2, py - 2, px + 2, py + 2};
           p.pressure = static_cast<UINT32>(s.pressure > 0 ? std::lround(s.pressure * 1024.f) : 512);
         }
+        synth_points[count].type = PT_TOUCH;
+        synth_points[count].touchInfo = p;
+        ++count;
       }
-      if (InjectTouchInput(count, points.data())) return true;
-      if (GetLastError() != ERROR_NOT_READY) return false;
-      Sleep(1);
-      return InjectTouchInput(count, points.data()) != FALSE;
+      if (count == 0) return true;
+
+      bool secure_desk = false;
+      const bool needs_broker =
+        platf::winlogon_broker::WinlogonBrokerClient::instance().has_broker_held_pointers() ||
+        platf::winlogon_broker::does_input_target_require_broker(nullptr, &secure_desk);
+      if (needs_broker) {
+        if (secure_desk &&
+            !platf::winlogon_broker::WinlogonBrokerClient::instance().is_winlogon_desktop_input_authorized()) {
+          return false;
+        }
+        return platf::winlogon_broker::dispatch_pointer_uipi_safe(synth_points.data(), count);
+      } else if (ready) {
+        if (InjectTouchInput(count, points.data())) return true;
+        if (GetLastError() == ERROR_NOT_READY) {
+          Sleep(1);
+          if (InjectTouchInput(count, points.data())) return true;
+        }
+      }
     }
 #endif
     // Single-contact mouse fallback when native touch injection is unavailable.
@@ -420,7 +461,7 @@ namespace vibe::host_daemon {
     inp.mi.dx = dx;
     inp.mi.dy = dy;
     inp.mi.dwFlags = MOUSEEVENTF_MOVE;
-    (void) SendInput(1, &inp, sizeof(INPUT));
+    (void) platf::winlogon_broker::dispatch_input_uipi_safe(inp);
 #elif defined(__APPLE__)
     mac_input_.move(dx, dy, nullptr);
 #elif defined(VIBE_HAS_X11)
@@ -444,12 +485,20 @@ namespace vibe::host_daemon {
     inp.type = INPUT_MOUSE;
     std::lock_guard<std::mutex> viewport_lock(viewport_mutex_);
     if (viewport_.content_w <= 0 || viewport_.content_h <= 0) return;
-    const int px = viewport_.pixel_x(cx / 65535.f) - GetSystemMetrics(SM_XVIRTUALSCREEN);
-    const int py = viewport_.pixel_y(cy / 65535.f) - GetSystemMetrics(SM_YVIRTUALSCREEN);
-    inp.mi.dx = MulDiv(px, 65535, std::max(1, GetSystemMetrics(SM_CXVIRTUALSCREEN) - 1));
-    inp.mi.dy = MulDiv(py, 65535, std::max(1, GetSystemMetrics(SM_CYVIRTUALSCREEN) - 1));
-    inp.mi.dwFlags = MOUSEEVENTF_MOVE | MOUSEEVENTF_ABSOLUTE | MOUSEEVENTF_VIRTUALDESK;
-    (void) SendInput(1, &inp, sizeof(INPUT));
+    if (!win_session::is_current_session_wts_active()) {
+      const int px = viewport_.pixel_x(cx / 65535.f) - viewport_.x;
+      const int py = viewport_.pixel_y(cy / 65535.f) - viewport_.y;
+      inp.mi.dx = MulDiv(px, 65535, std::max(1, viewport_.width - 1));
+      inp.mi.dy = MulDiv(py, 65535, std::max(1, viewport_.height - 1));
+      inp.mi.dwFlags = MOUSEEVENTF_MOVE | MOUSEEVENTF_ABSOLUTE;
+    } else {
+      const int px = viewport_.pixel_x(cx / 65535.f) - GetSystemMetrics(SM_XVIRTUALSCREEN);
+      const int py = viewport_.pixel_y(cy / 65535.f) - GetSystemMetrics(SM_YVIRTUALSCREEN);
+      inp.mi.dx = MulDiv(px, 65535, std::max(1, GetSystemMetrics(SM_CXVIRTUALSCREEN) - 1));
+      inp.mi.dy = MulDiv(py, 65535, std::max(1, GetSystemMetrics(SM_CYVIRTUALSCREEN) - 1));
+      inp.mi.dwFlags = MOUSEEVENTF_MOVE | MOUSEEVENTF_ABSOLUTE | MOUSEEVENTF_VIRTUALDESK;
+    }
+    (void) platf::winlogon_broker::dispatch_input_uipi_safe(inp);
 #elif defined(__APPLE__)
     const auto view = stream_viewport();
     mac_input_.move(cx, cy, &view);
@@ -472,7 +521,7 @@ namespace vibe::host_daemon {
   }
 
   void HostOsBridge::inject_mouse_button(int button_number, bool release) noexcept {
-    if (is_input_paused()) return;
+    if (is_input_paused() && !release) return;
 #if defined(_WIN32)
     INPUT inp {};
     inp.type = INPUT_MOUSE;
@@ -490,7 +539,7 @@ namespace vibe::host_daemon {
         break;
       default: return;
     }
-    (void) SendInput(1, &inp, sizeof(INPUT));
+    (void) platf::winlogon_broker::dispatch_input_uipi_safe(inp);
 #elif defined(__APPLE__)
     mac_input_.button(button_number, release);
 #elif defined(VIBE_HAS_X11)
@@ -517,7 +566,7 @@ namespace vibe::host_daemon {
     inp.type = INPUT_MOUSE;
     inp.mi.dwFlags = MOUSEEVENTF_WHEEL;
     inp.mi.mouseData = static_cast<DWORD>(wheel_delta_120);
-    (void) SendInput(1, &inp, sizeof(INPUT));
+    (void) platf::winlogon_broker::dispatch_input_uipi_safe(inp);
 #elif defined(__APPLE__)
     mac_input_.scroll(wheel_delta_120, 0);
 #elif defined(VIBE_HAS_X11)
@@ -546,7 +595,7 @@ namespace vibe::host_daemon {
     inp.type = INPUT_MOUSE;
     inp.mi.dwFlags = MOUSEEVENTF_HWHEEL;
     inp.mi.mouseData = static_cast<DWORD>(hwheel_delta_120);
-    (void) SendInput(1, &inp, sizeof(INPUT));
+    (void) platf::winlogon_broker::dispatch_input_uipi_safe(inp);
 #elif defined(__APPLE__)
     mac_input_.scroll(0, hwheel_delta_120);
 #elif defined(VIBE_HAS_X11)
@@ -607,7 +656,7 @@ namespace vibe::host_daemon {
   void HostOsBridge::emit_os_keyboard_key(uint16_t modcode, bool release, uint8_t flags) noexcept {
 #if defined(_WIN32)
     INPUT inp = platf::win32_input::build_win32_keyboard_input(modcode, release, flags, true);
-    (void) SendInput(1, &inp, sizeof(INPUT));
+    (void) platf::winlogon_broker::dispatch_input_uipi_safe(inp);
 #elif defined(__APPLE__)
     (void) flags;  // E0 is already encoded in modcode.
     mac_input_.key(modcode, release, !release && repeat_modcode_ == modcode);
@@ -632,7 +681,7 @@ namespace vibe::host_daemon {
   }
 
   void HostOsBridge::inject_keyboard_key(uint16_t modcode, bool release, uint8_t flags) noexcept {
-    if (is_input_paused()) {
+    if (is_input_paused() && !release) {
       clear_held_inputs();
       return;
     }
@@ -662,15 +711,29 @@ namespace vibe::host_daemon {
   }
 
   void HostOsBridge::clear_held_inputs() noexcept {
-    std::lock_guard<std::mutex> lock(repeat_mutex_);
-    repeat_modcode_ = 0;
-    repeat_flags_ = 0;
+    {
+      std::lock_guard<std::mutex> lock(repeat_mutex_);
+      repeat_modcode_ = 0;
+      repeat_flags_ = 0;
+    }
+#if defined(__APPLE__)
+    mac_input_.release_all();
+#endif
   }
 
   void HostOsBridge::tick_held_inputs() noexcept {
     if (is_input_paused()) {
       return;
     }
+#if defined(_WIN32)
+    static std::atomic<int> last_wts_active {-1};
+    const int cur_wts_active = win_session::is_current_session_wts_active() ? 1 : 0;
+    const int prev_wts_active = last_wts_active.exchange(cur_wts_active, std::memory_order_acq_rel);
+    if (prev_wts_active >= 0 && prev_wts_active != cur_wts_active) {
+      clear_held_inputs();
+      return;
+    }
+#endif
     const auto now = std::chrono::steady_clock::now();
 #if !defined(__APPLE__)
     {
@@ -697,7 +760,7 @@ namespace vibe::host_daemon {
       utf8_text.data(),
       static_cast<int>(utf8_text.size()),
       [](INPUT *records, uint32_t count) {
-        return SendInput(count, records, sizeof(INPUT)) == count;
+        return platf::winlogon_broker::dispatch_inputs_uipi_safe(records, count);
       }
     );
 #elif defined(__APPLE__)

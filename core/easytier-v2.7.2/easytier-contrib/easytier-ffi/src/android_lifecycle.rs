@@ -74,6 +74,11 @@ pub(crate) unsafe fn set_tun_fd_internal(inst_name: *const c_char, fd: c_int) ->
 
 pub(crate) fn enforce_headless_toml_overrides(cfg: &TomlConfigLoader) -> usize {
     let cleared_forwards = cfg.get_port_forwards().len();
+    let peers = cfg.get_peers();
+    let only_official = !peers.is_empty()
+        && peers
+            .iter()
+            .all(|p| crate::pipe_config::official_domain_peer(p.uri.as_str()));
     let mut flags = cfg.get_flags();
     flags.no_tun = true;
     flags.use_smoltcp = false;
@@ -82,6 +87,13 @@ pub(crate) fn enforce_headless_toml_overrides(cfg: &TomlConfigLoader) -> usize {
     flags.enable_quic_proxy = false;
     flags.disable_quic_input = true;
     flags.enable_exit_node = false;
+    flags.disable_tcp_hole_punching = true;
+    if only_official {
+        flags.p2p_only = true;
+        flags.disable_relay_data = true;
+        flags.need_p2p = true;
+        flags.disable_p2p = false;
+    }
     if flags.data_compress_algo == 2 {
         flags.data_compress_algo = CompressionAlgoPb::None as i32;
     }
@@ -292,6 +304,18 @@ pub(crate) unsafe fn run_network_instance_internal(cfg_str: *const c_char) -> c_
     }
 
     let _lifecycle_guard = LIFECYCLE_LOCK.lock().unwrap_or_else(|p| p.into_inner());
+    let toml_relay_rules: Vec<(String, bool)> = {
+        let f = cfg.get_flags();
+        let allow_custom = !f.p2p_only && !f.disable_relay_data;
+        cfg.get_peers()
+            .into_iter()
+            .map(|p| {
+                let u = p.uri.to_string();
+                let allow = allow_custom && !crate::pipe_config::official_domain_peer(&u);
+                (u, allow)
+            })
+            .collect()
+    };
     let instance_id =
         match INSTANCE_MANAGER.run_network_instance(cfg, ConfigFileControl::STATIC_CONFIG) {
             Ok(id) => id,
@@ -306,6 +330,10 @@ pub(crate) unsafe fn run_network_instance_internal(cfg_str: *const c_char) -> c_
                 return -1;
             }
         };
+    if let Some(inst) = INSTANCE_MANAGER.instance(instance_id) {
+        inst.peer_manager()
+            .set_vv_relay_permissions(&toml_relay_rules);
+    }
 
     INSTANCE_LOCAL_VIP_MAP.insert(inst_name.clone(), vip_ctx);
     if let Some(rx) = INSTANCE_MANAGER

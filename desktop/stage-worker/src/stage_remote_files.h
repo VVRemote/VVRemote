@@ -7,16 +7,19 @@
 #include <chrono>
 #include <memory>
 #include <mutex>
+#include <string>
 #include <thread>
 
 namespace vibe::stage {
   // Directory enumeration and resumable downloads never run on the present thread.
   class StageRemoteFiles {
     using Json = nlohmann::json;
+    enum class StatusKind { None, Receiving, ReadDirectory, AccessDenied, SavedTo };
     struct Job { std::mutex lock; Json reply; bool complete=false, download=false; };
     std::shared_ptr<Job> pending_;
     Json listing_;
-    std::string status_;
+    StatusKind status_kind_ = StatusKind::None;
+    std::string saved_path_;
     uint64_t client_ = 0;
     std::string save_dir_, last_folder_;
     ImVec2 position_ {}, extent_ {};
@@ -45,7 +48,8 @@ namespace vibe::stage {
       if (pending_ || !client_) return;
       pending_ = std::make_shared<Job>();
       pending_->download = download;
-      status_ = download ? ::vv::ui::receiving() : ::vv::ui::read_directory();
+      status_kind_ = download ? StatusKind::Receiving : StatusKind::ReadDirectory;
+      saved_path_.clear();
       std::thread([job=pending_, client=client_, path=std::move(path), download, folder, dir=save_dir_] {
         std::unique_ptr<char, decltype(&vibe_free_string)> raw(
             download ? vibe_client_download_item_json(client,path.c_str(),folder,dir.c_str())
@@ -73,13 +77,26 @@ namespace vibe::stage {
           request("");
           return;
         }
-        status_ = ::vv::ui::access_denied();
+        status_kind_ = StatusKind::AccessDenied;
+        saved_path_.clear();
       } else if (job->download) {
-        status_ = ::vv::ui::saved_to() + r.value("saved",save_dir_);
+        status_kind_ = StatusKind::SavedTo;
+        saved_path_ = r.value("saved",save_dir_);
       } else {
         last_folder_ = r.value("path","");
         listing_ = std::move(r);
-        status_.clear();
+        status_kind_ = StatusKind::None;
+        saved_path_.clear();
+      }
+    }
+
+    std::string render_status() const {
+      switch (status_kind_) {
+        case StatusKind::Receiving: return ::vv::ui::receiving();
+        case StatusKind::ReadDirectory: return ::vv::ui::read_directory();
+        case StatusKind::AccessDenied: return ::vv::ui::access_denied();
+        case StatusKind::SavedTo: return std::string(::vv::ui::saved_to()) + saved_path_;
+        case StatusKind::None: default: return {};
       }
     }
   public:
@@ -88,19 +105,21 @@ namespace vibe::stage {
       restore_folder_ = false;
       client_ = 0;
       listing_.clear();
-      status_.clear();
+      status_kind_ = StatusKind::None;
+      saved_path_.clear();
     }
     void show(uint64_t client, const std::string &dir) {
       if (client_ != client) { reset(); client_ = client; save_dir_ = dir; }
       take_ready();
       if (ImGui::Button(::vv::ui::get_files())) {
-        ImGui::OpenPopup(::vv::ui::host_files());
+        ImGui::OpenPopup("###host_files");
         reopen();
       }
-      if (!ImGui::IsPopupOpen(::vv::ui::host_files())) return;
+      if (!ImGui::IsPopupOpen("###host_files")) return;
       const auto display = ImGui::GetIO().DisplaySize;
       place(display);
-      if (!ImGui::BeginPopup(::vv::ui::host_files(), ImGuiWindowFlags_NoMove)) return;
+      const std::string popup_id = std::string(::vv::ui::host_files()) + "###host_files";
+      if (!ImGui::BeginPopup(popup_id.c_str(), ImGuiWindowFlags_NoMove)) return;
       extent_ = ImGui::GetWindowSize();
       ImGui::Button(::vv::ui::host_files(), ImVec2(-1, 0));
       if (ImGui::IsItemHovered() || ImGui::IsItemActive()) ImGui::SetMouseCursor(ImGuiMouseCursor_ResizeAll);
@@ -151,7 +170,8 @@ namespace vibe::stage {
       }
       ImGui::EndChild();
       ImGui::EndDisabled();
-      if (!status_.empty()) ImGui::TextWrapped("%s",status_.c_str());
+      const std::string status_text = render_status();
+      if (!status_text.empty()) ImGui::TextWrapped("%s",status_text.c_str());
       ImGui::TextDisabled(::vv::ui::drop_files());
       if (ImGui::Button(::vv::ui::close())) ImGui::CloseCurrentPopup();
       ImGui::EndPopup();

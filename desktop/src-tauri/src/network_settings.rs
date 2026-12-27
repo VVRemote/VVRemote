@@ -132,6 +132,10 @@ impl NetworkSettings {
             .unwrap_or(false)
     }
 
+    pub fn web_route(&self) -> WebRoute {
+        self.saved.lock().map(|s| s.web).unwrap_or(self.active_web)
+    }
+
     fn snapshot(&self) -> Result<NetworkSnapshot, String> {
         let preferences = *self.saved.lock().map_err(|_| crate::ui_language::network_unavailable())?;
         Ok(NetworkSnapshot {
@@ -230,7 +234,7 @@ pub async fn test_controller_network(preferences: NetworkPreferences) -> Result<
         .map_err(|e| crate::ui_language::web_proxy_failed(&e))?;
         report.push(crate::ui_language::web_proxy_open());
     }
-    Ok(report.join("。"))
+    Ok(crate::ui_language::join_sentences(&report))
 }
 
 #[cfg(test)]

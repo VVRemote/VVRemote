@@ -64,7 +64,7 @@ namespace platf::dxgi {
       return coord.on_cursor_shape(0ULL, VSP_CURSOR_KIND_HIDDEN, false, 0U, 0U, 0, 0, nullptr, 0U);
     }
     const uint32_t out_h = (dxgi_type == kDxgiPtrTypeMonochrome) ? (raw_height / 2U) : raw_height;
-    if (!buf || raw_width == 0U || out_h == 0U || raw_width > 512U || out_h > 512U || pitch == 0U) {
+    if (!buf || raw_width == 0U || out_h == 0U || raw_width > 256U || out_h > 256U || pitch == 0U) {
       return false;
     }
 
@@ -77,12 +77,22 @@ namespace platf::dxgi {
           const uint8_t *row = buf + static_cast<std::size_t>(y) * pitch;
           uint8_t *dst = rgba.data() + static_cast<std::size_t>(y) * raw_width * 4U;
           for (uint32_t x = 0; x < raw_width; ++x) {
-            const uint8_t b = row[x * 4U + 0U];
-            const uint8_t g = row[x * 4U + 1U];
-            const uint8_t r = row[x * 4U + 2U];
+            uint8_t b = row[x * 4U + 0U];
+            uint8_t g = row[x * 4U + 1U];
+            uint8_t r = row[x * 4U + 2U];
             const uint8_t a = (dxgi_type == kDxgiPtrTypeMaskedColor)
                                 ? ((row[x * 4U + 3U] == 0xFFU) ? ((r | g | b) ? 0xFFU : 0x00U) : 0xFFU)
                                 : row[x * 4U + 3U];
+            if (dxgi_type == kDxgiPtrTypeColor) {
+              if (a == 0U) {
+                r = g = b = 0U;
+              } else if (a < 255U) {
+                const uint32_t ua = a;
+                r = static_cast<uint8_t>((std::min)(255U, (static_cast<uint32_t>(r) * 255U + ua / 2U) / ua));
+                g = static_cast<uint8_t>((std::min)(255U, (static_cast<uint32_t>(g) * 255U + ua / 2U) / ua));
+                b = static_cast<uint8_t>((std::min)(255U, (static_cast<uint32_t>(b) * 255U + ua / 2U) / ua));
+              }
+            }
             dst[x * 4U + 0U] = r;
             dst[x * 4U + 1U] = g;
             dst[x * 4U + 2U] = b;

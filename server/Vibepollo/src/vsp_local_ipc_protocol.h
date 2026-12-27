@@ -114,6 +114,21 @@ namespace vibe::local_ipc {
       }
       return base + "/vibepollo/ctrl.sock";
     }
+#if defined(__APPLE__) && defined(_CS_DARWIN_USER_TEMP_DIR)
+    {
+      char buf[256] {};
+      const std::size_t n = ::confstr(_CS_DARWIN_USER_TEMP_DIR, buf, sizeof(buf));
+      if (n > 0U && n < sizeof(buf) && buf[0] == '/') {
+        std::string base(buf);
+        while (base.size() > 1U && base.back() == '/') {
+          base.pop_back();
+        }
+        if (base.size() <= 76U) {
+          return base + "/vibepollo/ctrl.sock";
+        }
+      }
+    }
+#endif
     const auto uid = static_cast<unsigned long>(::geteuid());
     return "/tmp/vibepollo-uid-" + std::to_string(uid) + "/ctrl.sock";
 #endif

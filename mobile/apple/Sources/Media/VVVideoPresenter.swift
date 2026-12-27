@@ -1,4 +1,5 @@
 import AVFoundation
+import CoreVideo
 import UIKit
 
 /// AVSampleBufferVideoRenderer can consume the decoder's IOSurface off the UI thread.
@@ -19,10 +20,24 @@ final class VVVideoPresenter {
     private var stopped = false
     private var previousSize: CGSize = .zero
     private var format: CMVideoFormatDescription?
+    private let statsLock = NSLock()
+    private var windowStartNs: UInt64 = 0
+    private var windowFrames: UInt32 = 0
+    private var lastSubmittedNs: UInt64 = 0
+    private var measuredFPS: Double = 0
+    private var isHDR10Active = false
+
     var onResize: ((CGSize) -> Void)?
     var onFailure: (() -> Void)?
 
     init(renderer: AVSampleBufferVideoRenderer) { self.renderer = renderer }
+
+    func currentStats() -> (fps: Double, hdr: Bool) {
+        statsLock.withLock {
+            let idle = DispatchTime.now().uptimeNanoseconds - lastSubmittedNs >= 1_000_000_000
+            return (idle ? 0 : measuredFPS, isHDR10Active)
+        }
+    }
 
     func show(_ image: CVPixelBuffer, pts: CMTime, frameID: UInt32, serial: UInt64,
               stage: @escaping VVVideoDecoder.Stage) {
@@ -61,11 +76,41 @@ final class VVVideoPresenter {
             return
         }
         renderer.enqueue(sample)
+        recordSubmittedFrame(frame.image)
         frame.stage(frame.id, .submitted)
         let size = frameSize(sample, image: frame.image)
         if previousSize != size {
             previousSize = size
             onResize?(size)
+        }
+    }
+
+    static func carriesPQ(_ image: CVPixelBuffer) -> Bool {
+        guard let transfer = CVBufferCopyAttachment(image, kCVImageBufferTransferFunctionKey, nil) else {
+            return false
+        }
+        return CFEqual(transfer, kCVImageBufferTransferFunction_SMPTE_ST_2084_PQ)
+    }
+
+    private func recordSubmittedFrame(_ image: CVPixelBuffer) {
+        let now = DispatchTime.now().uptimeNanoseconds
+        let hdr = Self.carriesPQ(image)
+        statsLock.withLock {
+            isHDR10Active = hdr
+            defer { lastSubmittedNs = now }
+            if windowStartNs == 0 || now - lastSubmittedNs >= 1_000_000_000 {
+                windowStartNs = now
+                windowFrames = 0
+                measuredFPS = 0
+                return
+            }
+            windowFrames &+= 1
+            let elapsed = now - windowStartNs
+            if elapsed >= 500_000_000 {
+                measuredFPS = Double(windowFrames) * 1_000_000_000.0 / Double(elapsed)
+                windowStartNs = now
+                windowFrames = 0
+            }
         }
     }
 
@@ -99,9 +144,22 @@ final class VVVideoPresenter {
         return sample
     }
 
-    func stop() {
+    func stop() { flush(permanent: true) }
+
+    func resetForReconnect() { flush(permanent: false) }
+
+    private func flush(permanent: Bool) {
         queue.sync {
-            stopped = true
+            guard !stopped else { return }
+            stopped = permanent
+            format = nil
+            previousSize = .zero
+            statsLock.withLock {
+                windowStartNs = 0
+                lastSubmittedNs = 0
+                measuredFPS = 0
+                isHDR10Active = false
+            }
             if waiting {
                 renderer.stopRequestingMediaData()
                 waiting = false

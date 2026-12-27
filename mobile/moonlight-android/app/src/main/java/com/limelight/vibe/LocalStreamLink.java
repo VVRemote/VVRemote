@@ -35,16 +35,19 @@ final class LocalStreamLink {
             ConnectivityManager cm = (ConnectivityManager)context.getSystemService(Context.CONNECTIVITY_SERVICE);
             Network active = cm != null ? cm.getActiveNetwork() : null;
             LinkProperties main = active != null ? cm.getLinkProperties(active) : null;
-            if (main == null || main.getInterfaceName() == null
-                    || VibeNetworkPolicy.isTunnelOrVpnInterfaceName(main.getInterfaceName())) return false;
+            String mainIfName = (main != null && main.getInterfaceName() != null
+                    && !VibeNetworkPolicy.isTunnelOrVpnInterfaceName(main.getInterfaceName()))
+                    ? main.getInterfaceName() : null;
             InetAddress peer = InetAddress.getByName(ip); // canonical dotted IPv4 only
-            for (android.net.LinkAddress address : main.getLinkAddresses()) {
-                if (sameSubnet(peer,address.getAddress(),address.getPrefixLength())) return false;
+            if (mainIfName != null) {
+                for (android.net.LinkAddress address : main.getLinkAddresses()) {
+                    if (sameSubnet(peer,address.getAddress(),address.getPrefixLength())) return false;
+                }
             }
             Enumeration<NetworkInterface> interfaces = NetworkInterface.getNetworkInterfaces();
             while (interfaces != null && interfaces.hasMoreElements()) {
                 NetworkInterface nic = interfaces.nextElement();
-                if (main.getInterfaceName().equals(nic.getName()) || !nic.isUp() || nic.isLoopback()
+                if ((mainIfName != null && mainIfName.equals(nic.getName())) || !nic.isUp() || nic.isLoopback()
                         || nic.isPointToPoint() || VibeNetworkPolicy.isTunnelOrVpnInterfaceName(nic.getName())) continue;
                 for (InterfaceAddress address : nic.getInterfaceAddresses()) {
                     if (!peer.equals(address.getAddress()) && sameSubnet(peer,address.getAddress(),

@@ -395,6 +395,10 @@ impl PeerStunInfoSource for CoreStunPeerInfoSource {
     fn stun_info(&self) -> crate::proto::common::StunInfo {
         self.0.get_stun_info()
     }
+
+    fn update_stun_info(&self) {
+        self.0.update_stun_info();
+    }
 }
 
 /// Owns the portable peer and connectivity runtime for one EasyTier instance.

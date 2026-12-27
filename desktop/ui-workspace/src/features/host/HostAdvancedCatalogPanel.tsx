@@ -1,11 +1,11 @@
 import { JoinMeshNetworkModal } from '@/features/network/JoinMeshNetworkModal';
 import { DEFAULT_EASYTIER_BOOTSTRAP_PEER } from '@/generated/vspConstants';
-import { tr } from '@/i18n';
+import { renderUiText, tr, useI18n, type UiText } from '@/i18n';
 import { useMemo, useState } from 'react';
 import { RotateCcw, Save, Search, ShieldAlert } from 'lucide-react';
 import { Badge, Button, Card, Input, SelectField, Switch } from '@/components/ui/Primitives';
 import {
-  VIBEPOLLO_DESKTOP_SETTINGS_CATALOG,
+  getVibepolloDesktopSettingsCatalog,
   type DesktopSettingCategory,
   type DesktopSettingField,
 } from '@/features/host/vibepolloSettingsCatalog';
@@ -18,27 +18,33 @@ const macHostKeys = new Set([
   'max_bitrate', 'stream_audio', 'vsp_quic_port', 'vsp_zero_tax_dynamic_fec', 'vsp_ltr_frame_repair',
   'easytier_enabled', 'easytier_network_name', 'easytier_listener_port', 'easytier_peers', 'sunshine_name',
 ]);
-const macCatalog = VIBEPOLLO_DESKTOP_SETTINGS_CATALOG.map((category) => ({
-  ...category,
-  groups: category.groups.map((group) => ({
-    ...group,
-    fields: group.fields.filter((field) => macHostKeys.has(field.key))
-      .map(field => field.key === 'max_bitrate' ? { ...field, max: 250000 } : field),
-  })).filter(group => group.fields.length),
-})).filter(category => category.groups.length);
+
+function buildSettingsCatalog(mac: boolean): DesktopSettingCategory[] {
+  const base = getVibepolloDesktopSettingsCatalog();
+  if (!mac) return base;
+  return base.map((category) => ({
+    ...category,
+    groups: category.groups.map((group) => ({
+      ...group,
+      fields: group.fields.filter((field) => macHostKeys.has(field.key))
+        .map(field => field.key === 'max_bitrate' ? { ...field, max: 250000 } : field),
+    })).filter(group => group.fields.length),
+  })).filter(category => category.groups.length);
+}
 
 export function HostAdvancedCatalogPanel() {
+  const { locale } = useI18n();
   const { hostStatus, hostConfig, dirtyConfigPatch, stageConfigField, resetDirtyConfig, commitConfigPatch } =
     useWorkbenchStore();
 
   const mac = hostStatus?.os_family === 'macos';
-  const catalog = mac ? macCatalog : VIBEPOLLO_DESKTOP_SETTINGS_CATALOG;
+  const catalog = useMemo(() => buildSettingsCatalog(mac), [mac, locale]);
   const [selectedCategory, setActiveCatId] = useState<DesktopSettingCategory['id']>('display');
   const activeCatId = catalog.some(c => c.id === selectedCategory) ? selectedCategory : catalog[0].id;
   const [meshOpen, setMeshOpen] = useState(false);
   const [searchQuery, setSearchQuery] = useState('');
   const [numberDrafts, setNumberDrafts] = useState<Record<string, string>>({});
-  const [rangeErrors, setRangeErrors] = useState<Record<string, string>>({});
+  const [rangeErrors, setRangeErrors] = useState<Record<string, UiText>>({});
 
   const effectiveValue = (key: string): unknown =>
     key in dirtyConfigPatch ? dirtyConfigPatch[key] : hostConfig[key];
@@ -72,16 +78,16 @@ export function HostAdvancedCatalogPanel() {
     setNumberDrafts((prev) => ({ ...prev, [field.key]: raw }));
     const trimmed = raw.trim();
     if (!trimmed || Number.isNaN(Number(trimmed))) {
-      setRangeErrors((prev) => ({ ...prev, [field.key]: tr('advanced.invalidNumber') }));
+      setRangeErrors((prev) => ({ ...prev, [field.key]: { id: 'advanced.invalidNumber' } }));
       return;
     }
     const num = Number(trimmed);
     if (field.min !== undefined && num < field.min) {
-      setRangeErrors((prev) => ({ ...prev, [field.key]: tr('advanced.minimum', field.min) }));
+      setRangeErrors((prev) => ({ ...prev, [field.key]: { id: 'advanced.minimum', args: [field.min] } }));
       return;
     }
     if (field.max !== undefined && num > field.max) {
-      setRangeErrors((prev) => ({ ...prev, [field.key]: tr('advanced.maximum', field.max) }));
+      setRangeErrors((prev) => ({ ...prev, [field.key]: { id: 'advanced.maximum', args: [field.max] } }));
       return;
     }
     setRangeErrors((prev) => {
@@ -135,7 +141,7 @@ export function HostAdvancedCatalogPanel() {
               value={displayVal}
               onChange={(e) => handleNumberChange(field, e.target.value)}
             />
-            {err && <span className="text-[11px] text-vd-error">{err}</span>}
+            {err && <span className="text-[11px] text-vd-error">{renderUiText(err)}</span>}
           </div>
         );
       }

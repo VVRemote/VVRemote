@@ -449,11 +449,24 @@ fn test_ula_tunnel_peer_id_auto_extract_and_all_ssot_c_abi_exports() {
     assert_eq!(wheel_events.iter().map(|(w, _)| *w as i32).sum::<i32>(), 120);
     assert!(SERVERS.get(&srv_h).is_some());
 
-    // Reproduce a route change holding the control-stream lock while an
-    // Android FocusEvent requests input release. UI delivery cannot wait for it.
+    // Reproduce both control-stream and touch-uni-stream locks held during a
+    // route stall while Android UI thread dispatches touch + focus-loss release.
     let stalled = cli_arc.persistent_ctrl_bi.blocking_lock();
+    let stalled_touch = cli_arc.persistent_touch_uni.stream.blocking_lock();
+    let cli_for_touch = cli_arc.clone();
     let (done, result) = std::sync::mpsc::channel();
     let worker = std::thread::spawn(move || {
+        assert!(cli_for_touch.enqueue_touch(crate::channels::TouchPenContactFrame {
+            track_id: 2,
+            frame_seq: 901,
+            client_ts_us: 1,
+            contacts: vec![crate::channels::TouchPenContact {
+                pointer_id: 0,
+                phase: 2,
+                tool_type: 1,
+                ..Default::default()
+            }],
+        }));
         let cancel=VibeCTouchContact { tool_type: 1, phase: 8, ..Default::default() };
         let touch = VibeCTouchFrameInfo {track_id:2,frame_seq:902,contact_count:1,..Default::default()};
         assert_eq!(unsafe{vibe_client_send_touch_frame(cli_h,&touch,&cancel,1)},0);
@@ -461,9 +474,10 @@ fn test_ula_tunnel_peer_id_auto_extract_and_all_ssot_c_abi_exports() {
         let _=done.send(status);
     });
     let ui_returned = result.recv_timeout(Duration::from_millis(200));
+    drop(stalled_touch);
     drop(stalled);
     worker.join().unwrap();
-    assert_eq!(ui_returned,Ok(0),"focus loss waited for the stalled control stream");
+    assert_eq!(ui_returned,Ok(0),"focus loss or touch waited for stalled QUIC streams");
     let deadline=std::time::Instant::now()+Duration::from_secs(2);
     let host=crate::get_server(srv_h).unwrap();
     let (mut up,mut cancel)=(false,false);
@@ -473,6 +487,15 @@ fn test_ula_tunnel_peer_id_auto_extract_and_all_ssot_c_abi_exports() {
         std::thread::sleep(Duration::from_millis(2));
     }
     assert!(up && cancel);
+
+    // Live input-permission revocation must immediately block further snapshots and emit releases.
+    unsafe {
+        let cli_pk = crate::IDENTITIES.get(&cli_id_h).unwrap().ed25519_pubkey;
+        let cli_hex = std::ffi::CString::new(crate::crypto_pair::hex_encode(&cli_pk)).unwrap();
+        assert_eq!(vibe_server_authorize_ed25519(srv_h, cli_hex.as_ptr(), crate::protocol::PERM_LAUNCH), 0);
+    }
+    assert!(host.pop_latest_key_sync().is_some_and(|m| m.all_keys_up));
+    assert!(host.pop_latest_touch_frame().is_some_and(|f| f.contacts[0].phase == 8));
 
     vibe_client_close(cli_h);
     vibe_server_stop(srv_h);

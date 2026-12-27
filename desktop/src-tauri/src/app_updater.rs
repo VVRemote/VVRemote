@@ -11,6 +11,8 @@ use sha2::{Digest, Sha256};
 pub const CURRENT_APP_VERSION: &str = env!("CARGO_PKG_VERSION");
 pub const OFFICIAL_RELEASE_LIST_API: &str =
     "https://api.github.com/repos/VVRemote/VVRemote/releases?per_page=30";
+pub const OFFICIAL_LATEST_RELEASE_API: &str =
+    "https://api.github.com/repos/VVRemote/VVRemote/releases/latest";
 pub const OFFICIAL_RELEASES_HTML_URL: &str =
     "https://github.com/VVRemote/VVRemote/releases/latest";
 const OFFICIAL_RELEASE_PAGE_PREFIX: &str = "https://github.com/VVRemote/VVRemote/releases";
@@ -110,7 +112,9 @@ pub fn parse_sha256sums_for_asset(sums_text: &str, target_asset_name: &str) -> O
             .next()
             .unwrap_or(file_part)
             .trim();
-        if base_name.eq_ignore_ascii_case(target) {
+        if base_name.eq_ignore_ascii_case(target)
+            || base_name.replace(' ', ".").eq_ignore_ascii_case(&target.replace(' ', "."))
+        {
             return Some(hash_tok.to_ascii_lowercase());
         }
     }
@@ -379,9 +383,16 @@ fn trusted_download_host(url: &url::Url) -> bool {
             | "objects.githubusercontent.com" | "release-assets.githubusercontent.com"))
 }
 
+#[cfg(test)]
 fn update_client() -> Result<reqwest::blocking::Client, String> {
+    update_client_with_route(crate::network_settings::WebRoute::System)
+}
+
+pub(crate) fn update_client_with_route(
+    route: crate::network_settings::WebRoute,
+) -> Result<reqwest::blocking::Client, String> {
     use reqwest::redirect::Policy;
-    reqwest::blocking::Client::builder()
+    let mut builder = reqwest::blocking::Client::builder()
         .https_only(true)
         .user_agent(concat!("VVRemote-Desktop-Updater/", env!("CARGO_PKG_VERSION")))
         .connect_timeout(std::time::Duration::from_secs(10))
@@ -391,34 +402,57 @@ fn update_client() -> Result<reqwest::blocking::Client, String> {
             } else {
                 attempt.follow()
             }
-        }))
+        }));
+    match route {
+        crate::network_settings::WebRoute::Direct => {
+            builder = builder.no_proxy();
+        }
+        crate::network_settings::WebRoute::Http { server } => {
+            let proxy = reqwest::Proxy::all(format!("http://{server}"))
+                .map_err(|_| crate::ui_language::web_proxy_invalid().to_string())?;
+            builder = builder.proxy(proxy);
+        }
+        crate::network_settings::WebRoute::System
+        | crate::network_settings::WebRoute::Socks5 { .. } => {}
+    }
+    builder
         .build()
         .map_err(|_| crate::ui_language::update_offline().to_string())
 }
 
-fn fetch_metadata(client: &reqwest::blocking::Client, url: &str) -> Result<String, String> {
-    if url != OFFICIAL_RELEASE_LIST_API && !is_allowed_asset_download_url(url) {
-        return Err(crate::ui_language::update_bad_url().into());
-    }
-    const MAX_TEXT: u64 = 2 * 1024 * 1024;
-    let err = || crate::ui_language::update_offline().to_string();
-    let mut text = String::new();
-    let response = client.get(url).timeout(std::time::Duration::from_secs(15))
-        .send().and_then(|r| r.error_for_status()).map_err(|_| err())?;
-    response.take(MAX_TEXT + 1).read_to_string(&mut text).map_err(|_| err())?;
-    if text.is_empty() || text.len() as u64 > MAX_TEXT { return Err(err()); }
-    Ok(text)
+pub(crate) fn fetch_metadata(client: &reqwest::blocking::Client, url: &str) -> Result<String, String> {
+    crate::update_precheck::fetch_metadata_cached(client, url)
 }
 
-fn latest_report(client: &reqwest::blocking::Client, previews: bool) -> Result<AppUpdateCheckReport, String> {
+#[cfg(feature = "desktop-shell")]
+pub(crate) fn check_release_with_route(
+    route: crate::network_settings::WebRoute,
+    previews: bool,
+) -> Result<AppUpdateCheckReport, String> {
+    latest_report(&update_client_with_route(route)?, previews)
+}
+
+pub(crate) fn latest_report(client: &reqwest::blocking::Client, previews: bool) -> Result<AppUpdateCheckReport, String> {
     let body = fetch_metadata(client, OFFICIAL_RELEASE_LIST_API)?;
-    let releases: Vec<Value> = serde_json::from_str(&body)
+    let mut releases: Vec<Value> = serde_json::from_str(&body)
         .map_err(|_| crate::ui_language::update_offline().to_string())?;
+    if !previews
+        && releases.len() >= 30
+        && !releases.iter().any(|r| {
+            r.get("draft") == Some(&Value::Bool(false))
+                && r.get("prerelease") == Some(&Value::Bool(false))
+                && !r.get("tag_name").and_then(Value::as_str).unwrap_or("").contains('-')
+        })
+        && let Ok(latest_body) = fetch_metadata(client, OFFICIAL_LATEST_RELEASE_API)
+        && let Ok(latest_val) = serde_json::from_str::<Value>(&latest_body)
+    {
+        releases.push(latest_val);
+    }
     Ok(builds::select(&releases, builds::current(), previews, current_os_family(),
         std::env::consts::ARCH, linux_prefers_rpm()))
 }
 
-fn validate_selection(report: &AppUpdateCheckReport, version: &str, name: &str) -> Result<(), String> {
+pub(crate) fn validate_selection(report: &AppUpdateCheckReport, version: &str, name: &str) -> Result<(), String> {
     if !report.has_update || !report.can_in_app_install || version != report.latest_version
         || name != report.asset_name || !is_safe_installer_asset_name(name, current_os_family())
         || report.asset_size_bytes > MAX_UPDATE_BYTES
@@ -434,7 +468,7 @@ fn validate_selection(report: &AppUpdateCheckReport, version: &str, name: &str) 
     Ok(())
 }
 
-fn verified_checksum(report: &AppUpdateCheckReport, sums: Option<&str>) -> Result<String, String> {
+pub(crate) fn verified_checksum(report: &AppUpdateCheckReport, sums: Option<&str>) -> Result<String, String> {
     let api = extract_digest_hex(Some(&report.expected_sha256));
     let Some(text) = sums else {
         return if api.is_empty() { Err(crate::ui_language::update_missing_sha256().into()) }
@@ -473,29 +507,55 @@ fn stage_installer(
     cache: &Path, report: &AppUpdateCheckReport, expected: &str,
     download: impl FnOnce() -> Result<Box<dyn Read>, String>,
 ) -> Result<PathBuf, String> {
-    let dir = prepare_desktop_update_dir(cache)?;
-    let err = || crate::ui_language::update_download_failed().to_string();
+    stage_installer_with_progress(cache, report, expected, None, download, |_, _, _| {}, || {})
+        .map_err(|e| e.unwrap_or_else(|| crate::ui_language::update_cancelled().to_string()))
+}
+
+pub(crate) fn stage_installer_with_progress(
+    cache: &Path,
+    report: &AppUpdateCheckReport,
+    expected: &str,
+    cancel: Option<&std::sync::atomic::AtomicBool>,
+    download: impl FnOnce() -> Result<Box<dyn Read>, String>,
+    on_progress: impl FnMut(u64, u64, u8),
+    on_verifying: impl FnOnce(),
+) -> Result<PathBuf, Option<String>> {
+    let dir = prepare_desktop_update_dir(cache).map_err(Some)?;
+    let err = || Some(crate::ui_language::update_download_failed().to_string());
     // One private cache slot per package format. Never enumerate the system temp directory.
     let extension = Path::new(&report.asset_name).extension().ok_or_else(err)?;
     let path = dir.join("VVRemote-update").with_extension(extension);
     let part = dir.join("pending.part");
     if let Ok(meta) = path.symlink_metadata() {
         if !meta.is_file() { return Err(err()); }
-        if compute_file_sha256_hex(&path)? == expected { return Ok(path); }
+        if compute_file_sha256_hex(&path).map_err(Some)? == expected { return Ok(path); }
         std::fs::remove_file(&path).map_err(|_| err())?;
     }
     let _ = std::fs::remove_file(&part);
     let mut file = std::fs::OpenOptions::new().write(true).create_new(true).open(&part)
         .map_err(|_| err())?;
     let result = (|| {
-        let size = report.asset_size_bytes;
-        let max = if size == 0 { MAX_UPDATE_BYTES } else { size.min(MAX_UPDATE_BYTES) };
-        let count = std::io::copy(&mut download()?.take(max + 1), &mut file).map_err(|_| err())?;
-        if count == 0 || count > max || (size != 0 && count != size) { return Err(err()); }
+        let mut reader = download().map_err(Some)?;
+        crate::update_download::copy_stream_with_progress_and_cancel(
+            &mut *reader,
+            &mut file,
+            report.asset_size_bytes,
+            MAX_UPDATE_BYTES,
+            cancel,
+            on_progress,
+        )
+        .map_err(|copy_err| match copy_err {
+            crate::update_download::StreamCopyError::Cancelled => None,
+            crate::update_download::StreamCopyError::IoOrSizeExceeded => err(),
+        })?;
         file.sync_all().map_err(|_| err())?;
         drop(file);
-        if compute_file_sha256_hex(&part)? != expected {
-            return Err(crate::ui_language::update_sha256_mismatch().to_string());
+        on_verifying();
+        if cancel.is_some_and(|f| f.load(std::sync::atomic::Ordering::Acquire)) {
+            return Err(None);
+        }
+        if compute_file_sha256_hex(&part).map_err(Some)? != expected {
+            return Err(Some(crate::ui_language::update_sha256_mismatch().to_string()));
         }
         std::fs::rename(&part, &path).map_err(|_| err())?;
         Ok(path)
@@ -504,9 +564,16 @@ fn stage_installer(
     result
 }
 
-fn fetch_installer(cache: &Path, version: &str, name: &str, build: u32, previews: bool) -> Result<(PathBuf, String), String> {
+fn fetch_installer(
+    cache: &Path,
+    version: &str,
+    name: &str,
+    build: u32,
+    previews: bool,
+    route: crate::network_settings::WebRoute,
+) -> Result<(PathBuf, String), String> {
     // WebView input identifies the selection only. Resolve all URLs and checksums again in Rust.
-    let client = update_client()?;
+    let client = update_client_with_route(route)?;
     let report = latest_report(&client, previews)?;
     if report.latest_build != build {
         return Err(crate::ui_language::update_bad_name().into());
@@ -524,7 +591,7 @@ fn fetch_installer(cache: &Path, version: &str, name: &str, build: u32, previews
     Ok((path, expected))
 }
 
-fn launch_verified_installer(installer_path: &Path) -> Result<(), String> {
+pub(crate) fn launch_verified_installer(installer_path: &Path) -> Result<(), String> {
     #[cfg(target_os = "windows")]
     {
         use std::os::windows::ffi::OsStrExt;
@@ -601,6 +668,7 @@ pub mod commands {
 
     #[tauri::command]
     pub async fn check_app_update(
+        app: tauri::AppHandle,
         manual: Option<bool>,
         previews: Option<bool>,
         state: State<'_, AppDaemonState>,
@@ -628,9 +696,29 @@ pub mod commands {
                 can_in_app_install: false,
             });
         }
-        tokio::task::spawn_blocking(move || latest_report(&update_client()?, previews.unwrap_or(false)))
-            .await
-            .map_err(|e| e.to_string())?
+        crate::update_precheck::refresh_once(&app, is_manual, previews).await
+    }
+
+    #[tauri::command]
+    pub fn sync_updater_preferences(
+        app: tauri::AppHandle,
+        auto_check: bool,
+        previews: bool,
+        ignored_build: Option<u32>,
+        state: State<'_, AppDaemonState>,
+    ) -> Result<bool, String> {
+        let prev = state.store.updater_preferences();
+        let next = crate::update_precheck::UpdaterPreferences {
+            auto_check,
+            previews,
+            ignored_build: ignored_build.unwrap_or(prev.ignored_build),
+        };
+        if prev.previews != next.previews {
+            state.update_cache.clear();
+        }
+        state.store.save_updater_preferences(next);
+        let _ = crate::tray::tauri_tray::refresh_labels(&app);
+        Ok(true)
     }
 
     static INSTALL: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
@@ -652,8 +740,11 @@ pub mod commands {
         }
         let root = app.path().app_cache_dir()
             .map_err(|_| crate::ui_language::update_download_failed().to_string())?;
+        let route = state.network.web_route();
         let name = asset_name.clone();
-        let (path, digest) = tokio::task::spawn_blocking(move || fetch_installer(&root, &version, &name, build, previews))
+        let (path, digest) = tokio::task::spawn_blocking(move || {
+            fetch_installer(&root, &version, &name, build, previews, route)
+        })
             .await.map_err(|e| e.to_string())??;
         if state.stage_sup.status().active_worker_pid.is_some() {
             return Err(crate::ui_language::update_busy().into());
@@ -691,6 +782,10 @@ mod tests {
         let client = update_client().expect("HTTPS client");
         let error = client.get("http://127.0.0.1/").send().unwrap_err();
         assert!(error.is_builder());
+        assert!(update_client_with_route(crate::network_settings::WebRoute::Direct).is_ok());
+        assert!(update_client_with_route(crate::network_settings::WebRoute::Http {
+            server: "127.0.0.1:7890".parse().unwrap()
+        }).is_ok());
     }
 
     #[test]

@@ -261,6 +261,13 @@ pub struct VibeServerState {
 }
 
 impl VibeServerState {
+    #[inline]
+    pub fn live_permissions(&self, pubkey: &[u8; 32], handshake_grant: DeviceGrant) -> u32 {
+        self.authorized_ed25519
+            .get(pubkey)
+            .map_or(0, |current| current.permissions_mask & handshake_grant.permissions_mask)
+    }
+
     pub(crate) fn streaming_client(&self) -> Option<Arc<ServerClient>> {
         let active = self.active_connection.read().ok()?;
         let client = active.as_ref()?;

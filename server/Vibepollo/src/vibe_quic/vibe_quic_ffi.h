@@ -561,6 +561,7 @@ extern "C" {
     const char *gpu_encoder, const char *max_res, uint32_t max_fps, uint8_t hdr10
   );
   void vibe_lan_beacon_stop(uint64_t beacon_handle);
+  char *vibe_discover_lan_hosts_json(uint32_t timeout_ms);
 
   int vibe_server_revoke_ed25519(uint64_t server_handle, const char *ed25519_line_or_hex);
   int vibe_server_set_avc_sdr_only(uint64_t server_handle);

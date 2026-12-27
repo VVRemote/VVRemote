@@ -18,6 +18,7 @@
 #include "host_audio_streamer.h"
 #include "host_daemon_backend.h"
 #include "host_desktop_events.h"
+#include "host_win_service.h"
 #include "host_linux_update.h"
 #include "host_update_handoff.h"
 #include "host_experiment_switch.h"
@@ -30,8 +31,9 @@
 #include "video_engine_meter.h"
 
 #if defined(__APPLE__)
+#include <functional>
 #include <sys/stat.h>
-void run_mac_host_events(const std::atomic<bool> &stop);
+void run_mac_host_events(const std::atomic<bool> &stop, const std::function<void()> &on_session_deactivate);
 #endif
 
 #if defined(_WIN32)
@@ -42,6 +44,7 @@ void run_mac_host_events(const std::atomic<bool> &stop);
   #include <winsvc.h>
   #include <userenv.h>
   #include <wtsapi32.h>
+  #include "src/platform/windows/winlogon_broker_client.h"
 #endif
 
 namespace {
@@ -58,132 +61,6 @@ namespace {
 
 #if defined(_WIN32)
   std::atomic<bool> g_refresh_display {false};
-  SERVICE_STATUS_HANDLE g_svc_status_handle = nullptr;
-  HANDLE g_svc_stop_event = nullptr;
-
-  void report_win_service_status(DWORD current_state, DWORD win32_exit_code, DWORD wait_hint_ms) noexcept {
-    if (g_svc_status_handle == nullptr) return;
-    static DWORD check_point = 1;
-    SERVICE_STATUS st {};
-    st.dwServiceType = SERVICE_WIN32_OWN_PROCESS;
-    st.dwCurrentState = current_state;
-    st.dwControlsAccepted = current_state == SERVICE_RUNNING
-      ? (SERVICE_ACCEPT_STOP | SERVICE_ACCEPT_SHUTDOWN | SERVICE_ACCEPT_SESSIONCHANGE) : 0;
-    st.dwWin32ExitCode = win32_exit_code;
-    st.dwWaitHint = wait_hint_ms;
-    st.dwCheckPoint = (current_state == SERVICE_RUNNING || current_state == SERVICE_STOPPED) ? 0 : check_point++;
-    SetServiceStatus(g_svc_status_handle, &st);
-  }
-
-  DWORD WINAPI win_service_ctrl_handler(DWORD ctrl, DWORD ev_type, LPVOID ev_data, LPVOID /*ctx*/) {
-    if (ctrl == SERVICE_CONTROL_SESSIONCHANGE && ev_type == WTS_SESSION_LOGOFF && ev_data) {
-      const auto sid = static_cast<WTSSESSION_NOTIFICATION *>(ev_data)->dwSessionId;
-      if (sid && sid != 0xFFFFFFFFU) (void) vibe::host_daemon::win_session::signal_session_stop_event(sid);
-      return NO_ERROR;
-    }
-    if (ctrl == SERVICE_CONTROL_STOP || ctrl == SERVICE_CONTROL_SHUTDOWN) {
-      report_win_service_status(SERVICE_STOP_PENDING, NO_ERROR, 3000);
-      g_daemon_stop.store(true, std::memory_order_release);
-      if (g_svc_stop_event != nullptr) SetEvent(g_svc_stop_event);
-      return NO_ERROR;
-    }
-    return NO_ERROR;
-  }
-
-  HANDLE spawn_session_agent_in_console(DWORD session_id) noexcept {
-    HANDLE user_tok = nullptr;
-    if (!WTSQueryUserToken(session_id, &user_tok) || user_tok == nullptr) {
-      return nullptr;
-    }
-    HANDLE primary_tok = nullptr;
-    if (!DuplicateTokenEx(user_tok, MAXIMUM_ALLOWED, nullptr, SecurityIdentification, TokenPrimary, &primary_tok)) {
-      CloseHandle(user_tok);
-      return nullptr;
-    }
-    CloseHandle(user_tok);
-
-    wchar_t exe_path[MAX_PATH] = {};
-    if (GetModuleFileNameW(nullptr, exe_path, MAX_PATH) == 0) {
-      CloseHandle(primary_tok);
-      return nullptr;
-    }
-    std::wstring cmd_line = L"\"";
-    cmd_line += exe_path;
-    cmd_line += L"\"";
-
-    LPVOID env_block = nullptr;
-    (void) CreateEnvironmentBlock(&env_block, primary_tok, FALSE);
-
-    STARTUPINFOW si {};
-    si.cb = sizeof(si);
-    si.lpDesktop = const_cast<LPWSTR>(L"winsta0\\default");
-    PROCESS_INFORMATION pi {};
-    DWORD flags = CREATE_NO_WINDOW | (env_block != nullptr ? CREATE_UNICODE_ENVIRONMENT : 0);
-    const BOOL ok = CreateProcessAsUserW(
-      primary_tok, exe_path, cmd_line.data(), nullptr, nullptr, FALSE,
-      flags, env_block, nullptr, &si, &pi
-    );
-    if (env_block != nullptr) DestroyEnvironmentBlock(env_block);
-    CloseHandle(primary_tok);
-    if (!ok) return nullptr;
-    CloseHandle(pi.hThread);
-    return pi.hProcess;
-  }
-
-  VOID WINAPI win_service_main(DWORD /*argc*/, LPWSTR * /*argv*/) {
-    g_svc_status_handle = RegisterServiceCtrlHandlerExW(L"VVRemoteHostService", &win_service_ctrl_handler, nullptr);
-    if (g_svc_status_handle == nullptr) return;
-    report_win_service_status(SERVICE_START_PENDING, NO_ERROR, 3000);
-    g_svc_stop_event = CreateEventW(nullptr, TRUE, FALSE, nullptr);
-    report_win_service_status(SERVICE_RUNNING, NO_ERROR, 0);
-
-    HANDLE child_proc = nullptr;
-    DWORD child_session = 0xFFFFFFFFU;
-    DWORD last_active_sid = 0xFFFFFFFFU;
-    auto stop_session_child = [&](HANDLE &proc, DWORD sid) noexcept {
-      if (sid != 0xFFFFFFFFU && sid != 0U) {
-        (void) vibe::host_daemon::win_session::signal_session_stop_event(sid);
-      }
-      if (proc != nullptr) {
-        if (WaitForSingleObject(proc, 2500) == WAIT_TIMEOUT) {
-          TerminateProcess(proc, 0);
-        }
-        CloseHandle(proc);
-        proc = nullptr;
-      }
-    };
-    while (!g_daemon_stop.load(std::memory_order_acquire)) {
-      if (child_proc != nullptr && WaitForSingleObject(child_proc, 0) != WAIT_TIMEOUT) {
-        CloseHandle(child_proc);
-        child_proc = nullptr;
-        child_session = 0xFFFFFFFFU;
-      }
-      const DWORD active_sid = vibe::host_daemon::win_session::resolve_active_interactive_session_id();
-      if (vibe::host_daemon::win_session::session_has_logged_in_user(active_sid)) {
-        if (last_active_sid != 0xFFFFFFFFU && last_active_sid != active_sid) {
-          stop_session_child(child_proc, child_proc != nullptr ? child_session : last_active_sid);
-          child_session = 0xFFFFFFFFU;
-        }
-        last_active_sid = active_sid;
-        if (child_proc == nullptr) {
-          const std::string pipe_name = "\\\\.\\pipe\\vibepollo_local_ctrl_s" + std::to_string(active_sid);
-          if (!WaitNamedPipeA(pipe_name.c_str(), 20)) {
-            child_proc = spawn_session_agent_in_console(active_sid);
-            if (child_proc != nullptr) child_session = active_sid;
-          }
-        }
-      }
-      if (g_svc_stop_event != nullptr && WaitForSingleObject(g_svc_stop_event, 1500) == WAIT_OBJECT_0) {
-        break;
-      }
-    }
-    stop_session_child(child_proc, child_session != 0xFFFFFFFFU ? child_session : last_active_sid);
-    if (g_svc_stop_event != nullptr) {
-      CloseHandle(g_svc_stop_event);
-      g_svc_stop_event = nullptr;
-    }
-    report_win_service_status(SERVICE_STOPPED, NO_ERROR, 0);
-  }
 #endif
 
   struct DesktopStream {
@@ -260,6 +137,12 @@ namespace {
 #if defined(_WIN32)
       if (g_refresh_display.load(std::memory_order_acquire) &&
           g_refresh_display.exchange(false, std::memory_order_acq_rel)) {
+        if (vibe::host_daemon::win_session::is_current_session_wts_active()) {
+          if (!coord.is_privacy_screen_locked()) {
+            (void) platf::display_recovery::reconcile_console_session_display();
+          }
+          platf::winlogon_broker::WinlogonBrokerClient::instance().flush_pending_local_releases_if_possible(true);
+        }
         persistent_display.revalidate_after_resume();
         if (stream) {
           // The monitor name can survive a lost D3D device. Reopen both sides
@@ -280,7 +163,8 @@ namespace {
           backend.record_live_frame_metrics(0, 0, "standby", "standby", {}, false);
         }
         if (backend.is_session_network_owner() && coord.should_retain_session_display()) {
-          if (coord.is_privacy_screen_locked() && !persistent_display.is_exclusive()) {
+          if (vibe::host_daemon::win_session::is_current_session_wts_active() &&
+              coord.is_privacy_screen_locked() && !persistent_display.is_exclusive()) {
             std::array<uint8_t, 16> guid_bytes {};
             const std::array<uint8_t, 16> *guid_ptr = nullptr;
             if (const auto cg = coord.active_or_held_display_guid(); cg.has_value()) {
@@ -300,7 +184,9 @@ namespace {
               guid_ptr
             );
           }
-          persistent_display.keep_alive();
+          if (!persistent_display.keep_alive()) {
+            coord.restore_default_display_from_host();
+          }
         } else {
           persistent_display.release();
         }
@@ -366,39 +252,55 @@ namespace {
 
       const auto fps = backend.target_fps();
       const auto width = backend.target_width(), height = backend.target_height();
-      std::array<uint8_t, 16> guid_bytes {};
-      const std::array<uint8_t, 16> *guid_ptr = nullptr;
-      if (const auto cg = coord.active_or_held_display_guid(); cg.has_value()) {
-        std::memcpy(guid_bytes.data(), &(*cg), sizeof(guid_bytes));
-        guid_ptr = &guid_bytes;
-      }
-      const bool display_changed = persistent_display.configure(
-        s.display_mode, width, height, fps, s.stretch,
-        [srv, session, privacy = s.force_virtual, &coord] {
-          return !g_daemon_stop.load(std::memory_order_acquire) &&
-                 (!privacy || vibe_server_is_privacy_screen_locked(srv) == 1) &&
-                 (vibe_server_active_media_session_id(srv) == session || coord.is_privacy_screen_locked());
-        },
-        s.force_virtual,
-        guid_ptr
-      );
-      if (!persistent_display.capture_ready() || (s.force_virtual && !persistent_display.is_exclusive())) {
-        s.display_bound = false;
-        std::this_thread::sleep_for(std::chrono::milliseconds(35));
-        continue;
-      }
-      if (display_changed || !s.display_bound) {
-        s.display_bound = true;
-        s.captured = {};
-        s.gpu = true;
-        s.encode_failures = 0;
-        s.meter_bound = false;
-        s.engine = {};
-        s.cadence = {};
-        s.patch.invalidate();
-        s.capturer.set_stream_output(persistent_display);
-        backend.os_bridge().set_stream_viewport(persistent_display.viewport());
-        s.need_anchor = true;
+      bool display_changed = false;
+      if (!vibe::host_daemon::win_session::is_current_session_wts_active()) {
+        if (!s.force_virtual) {
+          if (persistent_display.is_virtual() || persistent_display.is_exclusive() ||
+              !coord.should_retain_session_display()) {
+            persistent_display.release();
+          }
+        } else if (!persistent_display.keep_alive()) {
+          coord.restore_default_display_from_host();
+        }
+        if (!s.display_bound) {
+          s.display_bound = true;
+          s.need_anchor = true;
+        }
+      } else {
+        std::array<uint8_t, 16> guid_bytes {};
+        const std::array<uint8_t, 16> *guid_ptr = nullptr;
+        if (const auto cg = coord.active_or_held_display_guid(); cg.has_value()) {
+          std::memcpy(guid_bytes.data(), &(*cg), sizeof(guid_bytes));
+          guid_ptr = &guid_bytes;
+        }
+        display_changed = persistent_display.configure(
+          s.display_mode, width, height, fps, s.stretch,
+          [srv, session, privacy = s.force_virtual, &coord] {
+            return !g_daemon_stop.load(std::memory_order_acquire) &&
+                   (!privacy || vibe_server_is_privacy_screen_locked(srv) == 1) &&
+                   (vibe_server_active_media_session_id(srv) == session || coord.is_privacy_screen_locked());
+          },
+          s.force_virtual,
+          guid_ptr
+        );
+        if (!persistent_display.capture_ready() || (s.force_virtual && !persistent_display.is_exclusive())) {
+          s.display_bound = false;
+          std::this_thread::sleep_for(std::chrono::milliseconds(35));
+          continue;
+        }
+        if (display_changed || !s.display_bound) {
+          s.display_bound = true;
+          s.captured = {};
+          s.gpu = true;
+          s.encode_failures = 0;
+          s.meter_bound = false;
+          s.engine = {};
+          s.cadence = {};
+          s.patch.invalidate();
+          s.capturer.set_stream_output(persistent_display);
+          backend.os_bridge().set_stream_viewport(persistent_display.viewport());
+          s.need_anchor = true;
+        }
       }
       // DisplayConfig must be called by the session that owns this output,
       // outside the video deadline. No monitor work is done without a request.
@@ -475,7 +377,13 @@ namespace {
       s.reduced_full_damage += s.captured.reduced_full_damage;
       if (s.captured.source_changed) {
         s.budget.source_changed(deadline);
-#if defined(VIBE_HAS_X11)
+#if defined(_WIN32)
+        auto active_vp = s.captured.system_desktop
+          ? s.capturer.active_capture_viewport()
+          : persistent_display.viewport();
+        active_vp.fit(int(width), int(height), s.stretch);
+        backend.os_bridge().set_stream_viewport(active_vp);
+#elif defined(VIBE_HAS_X11)
         // XRandR can change root geometry during a stream without changing
         // the requested output. Align subsequent input and cursor updates.
         vibe::host_daemon::StreamViewport current {0,0,int(s.captured.width),int(s.captured.height)};
@@ -685,6 +593,14 @@ namespace {
     std::string bound_transfer_dir;
     uint64_t bound_transfer_srv = 0;
     auto &coord = vibe::coordinator::VspHostCoordinator::instance();
+#if defined(_WIN32)
+    HANDLE active_stream_ev = backend.is_self_test()
+      ? nullptr
+      : vibe::host_daemon::win_session::create_session_active_stream_event(
+          vibe::host_daemon::win_session::current_session_id()
+        );
+    bool last_stream_signaled = false;
+#endif
     vibe::host_daemon::HostAudioStreamer audio_streamer(
       backend.config_dir(),
       [&coord](uint16_t ch_mask, uint16_t rms_q15, uint32_t dur_us, const uint8_t *opus, std::size_t len) {
@@ -716,6 +632,17 @@ namespace {
       const uint64_t srv = runtime ? runtime->raw_server_handle() : 0U;
       const uint64_t session = srv && backend.is_session_network_owner() && coord.is_client_connected()
         ? vibe_server_active_media_session_id(srv) : 0U;
+#if defined(_WIN32)
+      if (active_stream_ev != nullptr) {
+        const bool should_signal = backend.is_session_network_owner() &&
+                                   (coord.is_client_connected() || coord.should_retain_session_display());
+        if (should_signal != last_stream_signaled) {
+          if (should_signal) SetEvent(active_stream_ev);
+          else ResetEvent(active_stream_ev);
+          last_stream_signaled = should_signal;
+        }
+      }
+#endif
       audio_streamer.set_target(vibe::host_daemon::resolve_host_audio_routing_target(
         backend.is_session_network_owner(),
         backend.stream_audio_enabled(),
@@ -806,6 +733,12 @@ namespace {
       std::this_thread::sleep_for(std::chrono::milliseconds(8));
     }
     audio_streamer.stop_and_restore();
+#if defined(_WIN32)
+    if (active_stream_ev != nullptr) {
+      ResetEvent(active_stream_ev);
+      CloseHandle(active_stream_ev);
+    }
+#endif
   }
 
 }  // namespace
@@ -827,6 +760,8 @@ int main(int argc, char **argv) {
   bool self_test = false;
   bool allow_any_peer = false;
   bool run_as_service = false;
+  bool run_as_winlogon_agent = false;
+  bool grant_service_dacl = false;
   std::string custom_ipc_endpoint;
 
   for (int i = 1; i < argc; ++i) {
@@ -837,6 +772,10 @@ int main(int argc, char **argv) {
     }
     if (arg == "--service") {
       run_as_service = true;
+    } else if (arg == "--winlogon-agent") {
+      run_as_winlogon_agent = true;
+    } else if (arg == "--grant-service-start-dacl") {
+      grant_service_dacl = true;
     } else if (arg == "--self-test") {
       self_test = true;
       allow_any_peer = true;
@@ -847,20 +786,17 @@ int main(int argc, char **argv) {
     }
   }
 
-#if defined(_WIN32)
-  if (run_as_service) {
-    wchar_t svc_name[] = L"VVRemoteHostService";
-    SERVICE_TABLE_ENTRYW table[] = {
-      {svc_name, &win_service_main},
-      {nullptr, nullptr},
-    };
-    if (StartServiceCtrlDispatcherW(table)) {
-      return 0;
-    }
+  if (run_as_winlogon_agent) {
+    return vibe::host_daemon::win_service::run_winlogon_agent_cli();
   }
-#else
-  (void) run_as_service;
-#endif
+  if (grant_service_dacl) {
+    return vibe::host_daemon::win_service::grant_service_user_start_dacl_cli();
+  }
+  if (run_as_service && vibe::host_daemon::win_service::try_run_windows_host_service(g_daemon_stop)) {
+    return 0;
+  }
+
+  vibe::host_daemon::win_service::register_host_daemon_with_winlogon_broker(self_test);
 
   auto backend = std::make_shared<vibe::host_daemon::LiveHostDaemonBackend>(self_test);
   backend->set_shutdown_callback([]() noexcept {
@@ -951,6 +887,10 @@ int main(int argc, char **argv) {
         coordinator.privacy_curtain().hold_for_update();
       }
     }
+    if (!coordinator.is_privacy_screen_locked() &&
+        vibe::host_daemon::win_session::is_current_session_wts_active()) {
+      (void) platf::display_recovery::reconcile_console_session_display(true);
+    }
   }
 #endif
   std::thread media_worker([&backend]() {
@@ -958,8 +898,14 @@ int main(int argc, char **argv) {
   });
 
 #if defined(__APPLE__)
-  std::thread channels([&] { run_sidechannels(*backend); });
-  run_mac_host_events(g_daemon_stop);
+  std::atomic<bool> channels_done {false};
+  std::thread channels([&] {
+    run_sidechannels(*backend);
+    channels_done.store(true, std::memory_order_release);
+  });
+  run_mac_host_events(channels_done, [&backend]() noexcept {
+    backend->os_bridge().clear_held_inputs();
+  });
   channels.join();
 #else
   run_sidechannels(*backend);

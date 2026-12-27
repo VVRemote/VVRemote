@@ -1,4 +1,4 @@
-import { tr } from '@/i18n';
+import { renderUiText, tr, type UiText } from '@/i18n';
 import { useEffect, useRef, useState } from 'react';
 import { CloudUpload, Download, FolderPlus, Power, Send, Upload } from 'lucide-react';
 import { Badge, Button, Card, Input, ModalDialog, Textarea } from '@/components/ui/Primitives';
@@ -8,8 +8,8 @@ import { useWorkbenchStore } from '@/store/useWorkbenchStore';
 import { formatBytesLabel, RemoteFilePicker } from './RemoteFilePicker';
 interface TransferQueueItem {
   id: string;
-  name: string;
-  detail: string;
+  name: string | UiText;
+  detail: UiText;
   progressPct: number;
   done: boolean;
   failed?: boolean;
@@ -28,8 +28,8 @@ export function DeviceTransferView() {
   const [clipboardSnippet, setClipboardSnippet] = useState(
     isLiveTauri ? '' : 'https://vvremote.local/join?room=studio-mesh-prod',
   );
-  const [syncDirectionNote, setSyncDirectionNote] = useState(
-    isLiveTauri ? tr('transfer.clipboardHint') : tr('transfer.exampleLastSync'),
+  const [syncDirectionNote, setSyncDirectionNote] = useState<UiText>(() =>
+    isLiveTauri ? { id: 'transfer.clipboardHint' } : { id: 'transfer.exampleLastSync' },
   );
   const [cursorTextModal, setCursorTextModal] = useState(false);
   const [cursorText, setCursorText] = useState('');
@@ -42,7 +42,7 @@ export function DeviceTransferView() {
     isLiveTauri
       ? []
       : [
-          { id: 'q-2', name: tr('transfer.exampleFile'), detail: tr('transfer.exampleStatus'), progressPct: 100, done: true },
+          { id: 'q-2', name: { id: 'transfer.exampleFile' }, detail: { id: 'transfer.exampleStatus' }, progressPct: 100, done: true },
         ],
   );
 
@@ -69,7 +69,7 @@ export function DeviceTransferView() {
   const enqueueTransfer = async (label: string, sizeLabel: string, sourcePath?: string) => {
     const txId = `q-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
     setQueue((prev) => [
-      { id: txId, name: label, detail: tr('transfer.sending', sizeLabel), progressPct: 35, done: false },
+      { id: txId, name: label, detail: { id: 'transfer.sending', args: [sizeLabel] }, progressPct: 35, done: false },
       ...prev,
     ]);
     const res = await queueRemoteFileTransfer(
@@ -91,8 +91,8 @@ export function DeviceTransferView() {
               done: res.ok,
               failed: !res.ok,
               detail: res.ok
-                ? tr('transfer.sent', res.size_label ?? sizeLabel, res.throughput_mb_s ? ` (${res.throughput_mb_s.toFixed(1)} MB/s)` : '')
-                : (res.message ?? tr('transfer.failed', sizeLabel)),
+                ? { id: 'transfer.sent', args: [res.size_label ?? sizeLabel, res.throughput_mb_s ? ` (${res.throughput_mb_s.toFixed(1)} MB/s)` : ''] }
+                : (res.message ? { raw: res.message } : { id: 'transfer.failed', args: [sizeLabel] }),
             }
           : item,
       ),
@@ -126,38 +126,38 @@ export function DeviceTransferView() {
         if (sysText.length > 0) localText = sysText;
       }
     } catch {
-      setSyncDirectionNote(tr('transfer.cannotRead'));
+      setSyncDirectionNote({ id: 'transfer.cannotRead' });
       return;
     }
     if (!localText) {
-      setSyncDirectionNote(tr('transfer.noText'));
+      setSyncDirectionNote({ id: 'transfer.noText' });
       return;
     }
     const res = await pushRemoteClipboard(device.endpoint, localText, device.ed25519_pubkey_hex)
-      .catch(() => ({ ok: false, text: '', message: tr('transfer.pushFailure') }));
+      .catch(() => ({ ok: false, text: '', message: '' }));
     if (res.ok) {
       setClipboardSnippet(res.text);
-      setSyncDirectionNote(tr('transfer.clipboardSent', device.display_name));
+      setSyncDirectionNote({ id: 'transfer.clipboardSent', args: [device.display_name] });
     } else {
-      setSyncDirectionNote(res.message ?? tr('transfer.pushFailure'));
+      setSyncDirectionNote(res.message ? { raw: res.message } : { id: 'transfer.pushFailure' });
     }
   };
 
   const handlePullClipboard = async () => {
     const res = await pullRemoteClipboard(device.endpoint, device.ed25519_pubkey_hex)
-      .catch(() => ({ ok: false, text: '', message: tr('transfer.getFailure') }));
+      .catch(() => ({ ok: false, text: '', message: '' }));
     if (res.ok) {
       setClipboardSnippet(res.text);
       try {
         if (!navigator.clipboard?.writeText) throw new Error('Clipboard unavailable');
         await navigator.clipboard.writeText(res.text);
       } catch {
-        setSyncDirectionNote(tr('transfer.writeFailure'));
+        setSyncDirectionNote({ id: 'transfer.writeFailure' });
         return;
       }
-      setSyncDirectionNote(tr('transfer.justReceived'));
+      setSyncDirectionNote({ id: 'transfer.justReceived' });
     } else {
-      setSyncDirectionNote(res.message ?? tr('transfer.pullFailure'));
+      setSyncDirectionNote(res.message ? { raw: res.message } : { id: 'transfer.pullFailure' });
     }
   };
 
@@ -167,7 +167,7 @@ export function DeviceTransferView() {
     const ok = await sendRemoteUtf8Text(device.endpoint, payload, device.ed25519_pubkey_hex);
     setClipboardSnippet(payload);
     setSyncDirectionNote(
-      ok ? tr('transfer.textSent') : tr('transfer.offline'),
+      ok ? { id: 'transfer.textSent' } : { id: 'transfer.offline' },
     );
     setCursorText('');
     setCursorTextModal(false);
@@ -184,7 +184,7 @@ export function DeviceTransferView() {
         <Card className="p-4 flex flex-col gap-4">
           <h2 className="font-display text-sm font-semibold text-vd-fg">{tr('transfer.clipboard')}</h2>
           <div className="rounded-[6px] border border-vd-border bg-vd-lowest p-3 flex flex-col gap-2">
-            <span className="text-xs text-vd-muted">{syncDirectionNote}</span>
+            <span className="text-xs text-vd-muted">{renderUiText(syncDirectionNote)}</span>
             <pre className="font-mono text-xs text-vd-fg whitespace-pre-wrap break-all m-0">
               {clipboardSnippet || tr('transfer.empty')}
             </pre>
@@ -320,8 +320,8 @@ export function DeviceTransferView() {
             >
               <div className="flex items-center justify-between gap-2">
                 <div className="min-w-0">
-                  <span className="block truncate text-sm font-semibold text-vd-fg">{item.name}</span>
-                  <span className="font-mono text-xs text-vd-muted tabular-nums">{item.detail}</span>
+                  <span className="block truncate text-sm font-semibold text-vd-fg">{typeof item.name === 'string' ? item.name : renderUiText(item.name)}</span>
+                  <span className="font-mono text-xs text-vd-muted tabular-nums">{renderUiText(item.detail)}</span>
                 </div>
                 {item.failed ? (
                   <span className="shrink-0 text-xs font-medium text-vd-error">{tr('transfer.failure')}</span>

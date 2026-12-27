@@ -14,14 +14,10 @@ import com.google.gson.JsonObject;
 import com.google.gson.JsonParser;
 import com.limelight.BuildConfig;
 
-import java.io.ByteArrayOutputStream;
 import java.io.File;
 import java.io.FileOutputStream;
 import java.io.IOException;
 import java.io.InputStream;
-import java.net.HttpURLConnection;
-import java.net.URL;
-import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
 import java.security.NoSuchAlgorithmException;
 import java.util.ArrayList;
@@ -42,6 +38,8 @@ public final class AppUpdateChecker {
 
     public static final String OFFICIAL_RELEASE_LIST_API =
             "https://api.github.com/repos/VVRemote/VVRemote/releases?per_page=30";
+    public static final String OFFICIAL_LATEST_RELEASE_API =
+            "https://api.github.com/repos/VVRemote/VVRemote/releases/latest";
     public static final String OFFICIAL_RELEASES_HTML_URL =
             "https://github.com/VVRemote/VVRemote/releases/latest";
     private static final String OFFICIAL_RELEASE_PAGE_PREFIX =
@@ -425,7 +423,19 @@ public final class AppUpdateChecker {
         String[] abis = Build.SUPPORTED_ABIS != null && Build.SUPPORTED_ABIS.length > 0
                 ? Build.SUPPORTED_ABIS
                 : new String[]{"arm64-v8a"};
-        return selectUpdate(BuildConfig.VERSION_NAME, BuildConfig.VERSION_CODE, json, abis, BuildConfig.ROOT_BUILD, previews);
+        ReleaseReport report = selectUpdate(
+                BuildConfig.VERSION_NAME, BuildConfig.VERSION_CODE, json, abis, BuildConfig.ROOT_BUILD, previews);
+        if (!previews && !report.hasUpdate) {
+            try {
+                String latestObj = fetchHttpsTextBlocking(OFFICIAL_LATEST_RELEASE_API, true);
+                ReleaseReport fallback = selectUpdate(
+                        BuildConfig.VERSION_NAME, BuildConfig.VERSION_CODE,
+                        "[" + latestObj + "]", abis, BuildConfig.ROOT_BUILD, false);
+                if (fallback.hasUpdate) return fallback;
+            } catch (IOException ignored) {
+            }
+        }
+        return report;
     }
 
     @NonNull
@@ -505,7 +515,8 @@ public final class AppUpdateChecker {
             finalFile.delete();
         }
 
-        HttpsURLConnection conn = openTrustedHttpsConnection(report.assetUrl, false, 15_000, 30_000);
+        HttpsURLConnection conn = AppUpdateHttpCache.openTrustedHttpsConnection(
+                report.assetUrl, false, 15_000, 30_000, null);
         if (activeConnectionRef != null) activeConnectionRef.set(conn);
         try {
             throwIfCancelled(cancelled);
@@ -628,69 +639,7 @@ public final class AppUpdateChecker {
     @NonNull
     private static String fetchHttpsTextBlocking(@NonNull String url, boolean githubJsonAccept)
             throws IOException {
-        HttpsURLConnection conn = openTrustedHttpsConnection(url, githubJsonAccept, 10_000, 15_000);
-        try (InputStream in = conn.getInputStream();
-             ByteArrayOutputStream bos = new ByteArrayOutputStream()) {
-            byte[] buf = new byte[8192];
-            int n;
-            while ((n = in.read(buf)) != -1) {
-                bos.write(buf, 0, n);
-                if (bos.size() > 2 * 1024 * 1024) {
-                    throw new IOException("Response exceeded 2 MiB metadata ceiling");
-                }
-            }
-            return new String(bos.toByteArray(), StandardCharsets.UTF_8);
-        } finally {
-            conn.disconnect();
-        }
-    }
-
-    @NonNull
-    private static HttpsURLConnection openTrustedHttpsConnection(
-            @NonNull String initialUrl,
-            boolean githubJsonAccept,
-            int connectTimeoutMs,
-            int readTimeoutMs
-    ) throws IOException {
-        String current = initialUrl;
-        for (int hop = 0; hop < 6; hop++) {
-            URL parsed = new URL(current);
-            if (!"https".equalsIgnoreCase(parsed.getProtocol()) || !isTrustedGithubHost(parsed.getHost())) {
-                throw new SecurityException("Blocked untrusted update host: " + parsed.getHost());
-            }
-            HttpURLConnection raw = (HttpURLConnection) parsed.openConnection();
-            if (!(raw instanceof HttpsURLConnection)) {
-                raw.disconnect();
-                throw new SecurityException("HTTPS connection required");
-            }
-            HttpsURLConnection conn = (HttpsURLConnection) raw;
-            conn.setInstanceFollowRedirects(false);
-            conn.setConnectTimeout(connectTimeoutMs);
-            conn.setReadTimeout(readTimeoutMs);
-            conn.setRequestProperty("User-Agent", "VVRemote-Android-Updater/1.0");
-            if (githubJsonAccept) {
-                conn.setRequestProperty("Accept", "application/vnd.github+json");
-            }
-            int code = conn.getResponseCode();
-            if (code == HttpURLConnection.HTTP_MOVED_PERM
-                    || code == HttpURLConnection.HTTP_MOVED_TEMP
-                    || code == HttpURLConnection.HTTP_SEE_OTHER
-                    || code == 307 || code == 308) {
-                String loc = conn.getHeaderField("Location");
-                conn.disconnect();
-                if (loc == null || loc.trim().isEmpty()) {
-                    throw new IOException("Empty redirect Location");
-                }
-                current = new URL(parsed, loc.trim()).toString();
-                continue;
-            }
-            if (code < 200 || code >= 300) {
-                conn.disconnect();
-                throw new IOException("HTTP " + code);
-            }
-            return conn;
-        }
-        throw new IOException("Too many redirects");
+        return AppUpdateHttpCache.fetchHttpsTextBlocking(url, githubJsonAccept);
     }
 
     static boolean isTrustedGithubHost(@Nullable String host) {

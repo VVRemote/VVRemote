@@ -38,6 +38,7 @@ public class GameTouchInputRoutingTest {
     private Game game;
     private final List<Integer> touchPhases = new ArrayList<>();
     private final List<Integer> buttons = new ArrayList<>();
+    private final List<Integer> absolutePositions = new ArrayList<>();
     private final List<Integer> keys = new ArrayList<>();
     private int mouseX, mouseY, wheel, horizontalWheel, absoluteX;
     private FrameLayout root;
@@ -71,7 +72,10 @@ public class GameTouchInputRoutingTest {
                     mouseX = x;
                     mouseY = y;
                     horizontalWheel = h;
-                    if (flags != 0) absoluteX = x;
+                    if (flags != 0) {
+                        absoluteX = x;
+                        absolutePositions.add(x);
+                    }
                     wheel = v;
                     buttons.add(button);
                     return 0;
@@ -371,6 +375,108 @@ public class GameTouchInputRoutingTest {
         padMotion(pad, MotionEvent.ACTION_UP, finger, 0, 0, 0);
         padMotion(pad, MotionEvent.ACTION_BUTTON_RELEASE, finger, 0, 0, 0, MotionEvent.BUTTON_PRIMARY);
         assertEquals(Arrays.asList(1,1,0),buttons);
+    }
+
+    @Test public void clickpadKeepsLeftWhenHoverMovesHaveNoButtonMask() {
+        int pad = InputDevice.SOURCE_TOUCHPAD, finger = MotionEvent.TOOL_TYPE_FINGER;
+        padMotion(pad, MotionEvent.ACTION_BUTTON_PRESS, finger, 0, 0, 0, MotionEvent.BUTTON_PRIMARY);
+        padMotion(pad, MotionEvent.ACTION_HOVER_EXIT, finger, 0, 0, 0);
+        padMotion(pad, MotionEvent.ACTION_HOVER_ENTER, finger, 0, 0, 0);
+        padMotion(pad, MotionEvent.ACTION_HOVER_MOVE, finger, 32, 0, 0);
+        padMotion(pad, MotionEvent.ACTION_MOVE, finger, 24, 0, 0);
+        padMotion(pad, MotionEvent.ACTION_BUTTON_RELEASE, finger, 0, 0, 0, MotionEvent.BUTTON_PRIMARY);
+        assertEquals(56, mouseX);
+        assertEquals(Arrays.asList(1, 1, 1, 0), buttons);
+    }
+
+    @Test public void mouseSourceClickpadDownIsAPressEvenWithFingerToolAndNoMask() {
+        int mouse = InputDevice.SOURCE_MOUSE, finger = MotionEvent.TOOL_TYPE_FINGER;
+        padMotion(mouse, MotionEvent.ACTION_DOWN, finger, 0, 0, 0);
+        padMotion(InputDevice.SOURCE_MOUSE_RELATIVE, MotionEvent.ACTION_MOVE, finger, 50, 0, 0);
+        padMotion(mouse, MotionEvent.ACTION_UP, finger, 0, 0, 0);
+        assertEquals(Arrays.asList(1, 1, 0), buttons);
+        assertEquals(50, mouseX);
+    }
+
+    private void finger(int action, long elapsedMs, int x) {
+        MotionEvent.PointerProperties p = new MotionEvent.PointerProperties();
+        p.id = 3;
+        p.toolType = MotionEvent.TOOL_TYPE_FINGER;
+        MotionEvent.PointerCoords c = new MotionEvent.PointerCoords();
+        c.x = x; c.y = 220; c.pressure = 1;
+        MotionEvent e = MotionEvent.obtain(100, 100 + elapsedMs, action, 1,
+                new MotionEvent.PointerProperties[]{p}, new MotionEvent.PointerCoords[]{c},
+                0, 0, 1, 1, 1, 0, InputDevice.SOURCE_TOUCHSCREEN, 0);
+        try { assertTrue(game.handleMotionEvent(game.streamContainer, e)); }
+        finally { e.recycle(); }
+    }
+
+    @Test public void directHoldThenDragUsesLeftFromOriginalPointAndReleasesAtLift() {
+        game.prefConfig.enableVspLocalHwCursor = true;
+        showMouse(true);
+        View fallback = ((ViewGroup) root.getChildAt(1)).getChildAt(0);
+        game.prefConfig.trackpadDragDropThreshold = 250;
+        finger(MotionEvent.ACTION_DOWN, 0, 320);
+        finger(MotionEvent.ACTION_MOVE, 310, 640);
+        assertEquals(View.GONE, fallback.getVisibility());
+        finger(MotionEvent.ACTION_MOVE, 350, 800);
+        finger(MotionEvent.ACTION_UP, 380, 960);
+        assertEquals(Arrays.asList(VibeTouchPacketEncoder.PHASE_DOWN,
+                VibeTouchPacketEncoder.PHASE_CANCEL_ALL), touchPhases);
+        assertEquals(Arrays.asList(1, 1, 1, 0), buttons);
+        assertEquals(Arrays.asList(16384, 32768, 40959, 49151), absolutePositions);
+        assertEquals(0, game.vibeSessionCoordinator.getLastButtonFlags());
+        assertFalse(game.inputDrainCoordinator.hasActiveNativeTouchOrPen());
+    }
+
+    @Test public void directScrollAndStationaryLongPressStayNative() {
+        finger(MotionEvent.ACTION_DOWN, 0, 120);
+        finger(MotionEvent.ACTION_MOVE, 30, 200);
+        finger(MotionEvent.ACTION_MOVE, 700, 440);
+        finger(MotionEvent.ACTION_UP, 740, 480);
+        finger(MotionEvent.ACTION_DOWN, 0, 500);
+        finger(MotionEvent.ACTION_MOVE, 800, 501);
+        finger(MotionEvent.ACTION_UP, 900, 501);
+        assertTrue(buttons.isEmpty());
+        assertEquals(7, touchPhases.size());
+        assertFalse(touchPhases.contains(VibeTouchPacketEncoder.PHASE_CANCEL_ALL));
+    }
+
+    @Test public void directDragCancelAndFocusLossReleaseOnce() {
+        for (boolean lostFocus : new boolean[]{false, true}) {
+            buttons.clear();
+            finger(MotionEvent.ACTION_DOWN, 0, 120);
+            finger(MotionEvent.ACTION_MOVE, 450, 310);
+            assertEquals(1, game.vibeSessionCoordinator.getLastButtonFlags());
+            if (lostFocus) game.drainAllActiveInputs(true);
+            finger(MotionEvent.ACTION_CANCEL, 460, 0);
+            assertEquals(Arrays.asList(1, 1, 0), buttons);
+            assertEquals(0, game.vibeSessionCoordinator.getLastButtonFlags());
+        }
+    }
+
+    @Test public void reconnectedTransportDoesNotInheritHeldLeftButton() {
+        finger(MotionEvent.ACTION_DOWN, 0, 110);
+        finger(MotionEvent.ACTION_MOVE, 410, 380);
+        assertEquals(1, game.vibeSessionCoordinator.getLastButtonFlags());
+        game.vibeSessionCoordinator.bindActiveTransportHandle(4060L, null);
+        game.mouseMove(1, 0);
+        assertEquals(0, (int) buttons.get(buttons.size() - 1));
+    }
+
+    @Test public void failedTouchCancellationDoesNotAlsoStartMouseDrag() {
+        finger(MotionEvent.ACTION_DOWN, 0, 110);
+        VibeQuicNativeBridge.setTouchFrameInterceptorForTest((handle, track, seq, ts, count, data) -> {
+            int phase = VibeTouchPacketEncoder.readIntLe(data, VibeTouchPacketEncoder.contactOffset(0) + 8);
+            if (phase == VibeTouchPacketEncoder.PHASE_CANCEL_ALL) return -1;
+            touchPhases.add(phase);
+            return 0;
+        });
+        finger(MotionEvent.ACTION_MOVE, 410, 380);
+        finger(MotionEvent.ACTION_UP, 530, 440);
+        assertTrue(buttons.isEmpty());
+        assertEquals(Arrays.asList(VibeTouchPacketEncoder.PHASE_DOWN, VibeTouchPacketEncoder.PHASE_MOVE,
+                VibeTouchPacketEncoder.PHASE_UP), touchPhases);
     }
 
     @Test public void mouseToolClickpadDownIsImmediateAndDeviceRemovalReleases() {

@@ -119,6 +119,44 @@ impl HostDaemonSupervisor {
             .is_some_and(|status_opt| status_opt.is_none())
     }
 
+    #[cfg(windows)]
+    async fn try_start_via_windows_service(ipc: &HostIpcClient) -> bool {
+        use std::os::windows::process::CommandExt;
+        const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+        let query = Command::new("sc.exe")
+            .args(["query", crate::autostart::WIN_SERVICE_NAME])
+            .stdin(Stdio::null())
+            .stderr(Stdio::null())
+            .creation_flags(CREATE_NO_WINDOW)
+            .output()
+            .ok();
+        let Some(out) = query else {
+            return false;
+        };
+        if !out.status.success() {
+            return false;
+        }
+        let text = String::from_utf8_lossy(&out.stdout);
+        if !text.contains("RUNNING") && !text.contains("START_PENDING") {
+            let _ = Command::new("sc.exe")
+                .args(["start", crate::autostart::WIN_SERVICE_NAME])
+                .stdin(Stdio::null())
+                .stdout(Stdio::null())
+                .stderr(Stdio::null())
+                .creation_flags(CREATE_NO_WINDOW)
+                .status();
+        }
+        for _ in 0..24 {
+            tokio::time::sleep(Duration::from_millis(45)).await;
+            if let Ok(resp) = ipc.call_raw_ipc("host.ping", json!({})).await
+                && Self::is_up_to_date_ping(&resp)
+            {
+                return true;
+            }
+        }
+        false
+    }
+
     async fn start_internal(&self, ipc: &HostIpcClient, bypass_cooldown: bool) -> bool {
         let _serial = self.start_gate.lock().await;
 
@@ -129,6 +167,14 @@ impl HostDaemonSupervisor {
             let _ = ipc.call_raw_ipc("host.shutdown", json!({})).await;
             tokio::time::sleep(Duration::from_millis(240)).await;
             self.shutdown_owned_daemon();
+        }
+
+        #[cfg(windows)]
+        if !self.is_owned_child_alive() && Self::try_start_via_windows_service(ipc).await {
+            if let Ok(mut ts) = self.last_failed_spawn.lock() {
+                *ts = None;
+            }
+            return true;
         }
 
         if !self.is_owned_child_alive() {
@@ -204,15 +250,17 @@ impl HostDaemonSupervisor {
 
     #[cfg(all(target_os = "macos", feature = "desktop-shell"))]
     pub async fn stop_macos_host(&self, ipc: &HostIpcClient) {
-        // A workbench restart inherits an already running host via IPC, with
-        // no Child handle. Only a confirmed quit should end that session.
-        if self.is_owned_child_alive() || std::env::args().nth(1).as_deref() == Some("--relaunch-workbench") {
-            let _ = tokio::time::timeout(Duration::from_secs(1),
-                ipc.call_raw_ipc("host.shutdown", json!({}))).await;
-            for _ in 0..40 {
-                if !self.is_owned_child_alive() { break; }
-                tokio::time::sleep(Duration::from_millis(25)).await;
+        // An explicit confirmed quit ends the user's host daemon even when a
+        // prior launch or workbench restart adopted it via IPC (`owned_child == None`).
+        let _ = tokio::time::timeout(Duration::from_secs(1),
+            ipc.call_raw_ipc("host.shutdown", json!({}))).await;
+        for _ in 0..40 {
+            if !self.is_owned_child_alive()
+                && ipc.call_raw_ipc("host.ping", json!({})).await.is_err()
+            {
+                break;
             }
+            tokio::time::sleep(Duration::from_millis(25)).await;
         }
     }
 

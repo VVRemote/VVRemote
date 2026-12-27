@@ -60,4 +60,39 @@ final class RouteProfileSync {
             game.prefConfig.followHostFrameRate = target.followFrameRate;
         });
     }
+
+    static void syncReconnectedSession(Game game) {
+        if (!game.connected || game.sessionTornDown || game.isFinishing() || game.isDestroyed()) return;
+        game.clipboardSyncHelper.rebindIfNeeded();
+        if (game.vibeSessionCoordinator != null && Game.getActiveSession() == game) {
+            com.limelight.vibe.files.VibeFileTransferManager.watchCurrentStream();
+        }
+        VibeSessionCoordinator coord = game.vibeSessionCoordinator;
+        if (coord == null || coord.isClosed() || game.conn != null || game.decoderRenderer == null) return;
+        VibeStreamProfile actual = coord.getStreamProfile();
+        if (actual == null || actual.width <= 0 || actual.height <= 0) return;
+        boolean geomChanged = actual.width != game.displayWidth || actual.height != game.displayHeight;
+        boolean rateChanged = game.prefConfig != null && Math.round(game.prefConfig.fps * 100f) != actual.fpsX100;
+        if (!geomChanged && !rateChanged) return;
+        if (game.prefConfig != null) {
+            game.prefConfig.fps = actual.fpsX100 / 100f;
+            game.prefConfig.bitrate = actual.bitrateKbps;
+        }
+        if (geomChanged) {
+            game.displayWidth = actual.width;
+            game.displayHeight = actual.height;
+            if (game.streamContainer != null && !game.streamContainer.is3DMode()) {
+                android.view.SurfaceView sv = game.streamContainer.getSurfaceView();
+                if (sv != null) {
+                    try { sv.getHolder().setFixedSize(actual.width, actual.height); } catch (Throwable ignored) { }
+                }
+            }
+            if (game.prefConfig != null) {
+                game.controlFacade.applyVideoScaleMode(game.prefConfig.videoScaleMode);
+            }
+        }
+        game.displayModeHelper.refreshDisplayRequest();
+        coord.videoPlan.resize(game.decoderRenderer, actual);
+        game.displayScale.onOutputChanging();
+    }
 }

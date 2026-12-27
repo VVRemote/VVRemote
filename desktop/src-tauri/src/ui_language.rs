@@ -59,6 +59,10 @@ pub fn current() -> Language {
     if chinese() { Language::Chinese } else { Language::English }
 }
 
+pub fn join_sentences(parts: &[&str]) -> String {
+    parts.join(if chinese() { "。" } else { " · " })
+}
+
 // Use named arguments in both branches. The compiler rejects missing, extra
 // or misspelled placeholders, and different languages can change their order.
 macro_rules! text {
@@ -168,6 +172,7 @@ text!(update_bad_name, "安装包文件名校验未通过", "Invalid installer p
 text!(update_missing_sha256, "未找到该安装包对应的 SHA-256 校验值，已中止安装", "Missing official SHA-256 checksum for this package. Update aborted.");
 text!(update_sha256_mismatch, "安装包 SHA-256 校验未通过，已删除临时文件并中止安装", "SHA-256 checksum mismatch. Temporary package deleted and update aborted.");
 text!(update_download_failed, "下载更新安装包失败", "Failed to download the update package.");
+text!(update_cancelled, "已取消下载更新", "Update download cancelled.");
 text!(update_launch_failed(e), "启动安装程序失败：{e}", "Could not launch the installer · {e}");
 text!(update_launched(name), "SHA-256 校验通过，已启动安装程序：{name}", "SHA-256 verified. Launched installer · {name}");
 text!(driver_stopped(e), "后台安装任务异常终止: {e}", "Background installation stopped · {e}");
@@ -216,6 +221,8 @@ text!(closed_by_host, "被控端已断开连接。", "The host disconnected.");
 text!(reconnect_timeout, "远端设备长时间无响应，自动重连超时，已断开连接。", "The host stopped responding. Reconnection timed out.");
 text!(player_exit(final_code), "串流舞台异常退出 (代码 {final_code})", "The player exited unexpectedly (code {final_code}).");
 text!(open_window, "打开主界面", "Open VV Remote");
+text!(tray_check_update, "检查更新", "Check for updates");
+text!(tray_update_ready(version), "发现新版本 v{version}（点击查看）", "Update available · v{version}");
 text!(toggle_curtain, "开启 / 关闭隐私黑屏", "Toggle privacy curtain");
 text!(toggle_input, "暂停 / 恢复远程键鼠", "Pause or resume remote input");
 text!(disconnect, "断开当前连接", "Disconnect");

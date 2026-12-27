@@ -34,8 +34,13 @@ namespace vibe::host_daemon::mac {
       Clock::time_point when {};
     };
 
+    constexpr CGEventFlags kPreservedIntrinsicEventFlags =
+      kCGEventFlagMaskSecondaryFn | kCGEventFlagMaskNumericPad |
+      kCGEventFlagMaskHelp | kCGEventFlagMaskNonCoalesced;
+
     void post(CGEventRef event, CGEventFlags flags) noexcept {
-      CGEventSetFlags(event, flags);
+      const CGEventFlags intrinsic = CGEventGetFlags(event) & kPreservedIntrinsicEventFlags;
+      CGEventSetFlags(event, intrinsic | flags);
       CGEventPost(kCGHIDEventTap, event);
       CFRelease(event);
     }
@@ -83,6 +88,7 @@ namespace vibe::host_daemon::mac {
         CGEventSourceSetLocalEventsSuppressionInterval(source, 0);
         const double pixels = CGEventSourceGetPixelsPerLine(source);
         if (pixels >= 1 && pixels <= 100) pixels_per_detent = int(std::lround(5 * pixels));
+        flags = CGEventSourceFlagsState(kCGEventSourceStateHIDSystemState) & kCGEventFlagMaskAlphaShift;
       }
       return true;
     }
@@ -144,7 +150,7 @@ namespace vibe::host_daemon::mac {
         for (int i = 0; i < int(clicks.size()); ++i) if (clicks[i].down) button(i, true);
         for (int i = 0; i < int(keys.size()); ++i) if (keys[i]) key(i, true, false);
       }
-      flags = 0;
+      flags &= kCGEventFlagMaskAlphaShift;
       clicks = {};
       keys = {};
       wheel_x = wheel_y = {};

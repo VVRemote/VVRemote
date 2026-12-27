@@ -1,0 +1,117 @@
+/**
+ * @file desktop/stage-worker/tests/test_winlogon_uac.cpp
+ * @brief Windows UAC / Winlogon broker protocol, capture policy, and viewport/cursor contract tests.
+ */
+#include "capture_policy.h"
+#include "host_screen_capture.h"
+#include "host_win_session.h"
+#include "host_winlogon_capture.h"
+#include "src/platform/windows/win32_display_recovery.h"
+#include "src/platform/windows/winlogon_broker_client.h"
+#include "src/platform/windows/winlogon_broker_protocol.h"
+
+#include <cassert>
+#include <chrono>
+#include <cstdint>
+#include <filesystem>
+
+int main() {
+  using namespace platf::winlogon_broker;
+  using namespace vibe::host_daemon;
+
+  // 1. Wire protocol invariants (`sizeof == 64`, cursor sentinel, daemon allowlist):
+  static_assert(sizeof(BrokerResponsePacket) == 64, "BrokerResponsePacket must stay 64 bytes");
+  static_assert(kInvalidWinlogonCursorCoord == -32768, "Winlogon invalid cursor sentinel mismatch");
+
+  BrokerResponsePacket pkt {};
+  pkt.cursor_x = kInvalidWinlogonCursorCoord;
+  pkt.cursor_y = kInvalidWinlogonCursorCoord;
+  assert(pkt.cursor_x == kInvalidWinlogonCursorCoord && pkt.cursor_y == kInvalidWinlogonCursorCoord);
+
+  assert(is_trusted_client_exe_filename(L"vv-host-daemon.exe"));
+  assert(is_trusted_client_exe_filename(L"VV-HOST-DAEMON.EXE"));
+  assert(is_trusted_client_exe_filename(L"vibe-host-daemon.exe"));
+  assert(is_trusted_client_exe_filename(L"vibepollo.exe"));
+  assert(!is_trusted_client_exe_filename(L"vv-stage-worker.exe"));
+  assert(!is_trusted_client_exe_filename(L"vv-remote.exe"));
+  assert(!is_trusted_client_exe_filename(L"cmd.exe"));
+  assert(!is_trusted_client_exe_filename(L""));
+
+  // 2. CapturePolicy must always select Dda (routing into WinlogonSharedCapturer) on System desktop
+  // when `allow_system` is enabled, even if the user explicitly configured `CapturePreference::Wgc`,
+  // and must block System desktop when `allow_system` is false:
+  {
+    CapturePolicy policy;
+    const auto t0 = std::chrono::steady_clock::now();
+    StreamCaptureOptions opts {};
+    opts.preference = CapturePreference::Wgc;
+    opts.allow_system = true;
+    assert(policy.select(DesktopState::Ordinary, opts, t0) == CaptureSource::Wgc);
+    assert(policy.select(DesktopState::System, opts, t0) == CaptureSource::Dda);
+
+    opts.allow_system = false;
+    assert(policy.select(DesktopState::System, opts, t0) == CaptureSource::Blocked);
+  }
+
+  // 3. WinlogonSharedCapturer initial/reset viewport & non-elevated broker fallback safety:
+  {
+    WinlogonSharedCapturer wl;
+    assert(!wl.has_viewport());
+    wl.reset();
+    assert(!wl.has_viewport());
+
+    HostScreenCapturer capturer;
+    const auto vp = capturer.active_capture_viewport();
+    assert(vp.width == 0 && vp.height == 0);
+  }
+
+  // 4. Cross-session active-stream ownership & physical display recovery state round-trip:
+  {
+    assert(win_session::is_this_daemon_active_session_owner(true));
+    const DWORD fake_sid = 987654U;
+    assert(!win_session::is_session_stream_active(fake_sid));
+    HANDLE stream_ev = win_session::create_session_active_stream_event(fake_sid);
+    assert(stream_ev != nullptr);
+    assert(!win_session::is_session_stream_active(fake_sid));
+    SetEvent(stream_ev);
+    assert(win_session::is_session_stream_active(fake_sid));
+    ResetEvent(stream_ev);
+    assert(!win_session::is_session_stream_active(fake_sid));
+    CloseHandle(stream_ev);
+
+    assert(platf::display_recovery::wcs_icontains_ascii(
+      L"\\\\?\\DISPLAY#SUDOVDA#4&1a2b3c&0&UID256", L"sudovda"
+    ));
+    assert(!platf::display_recovery::wcs_icontains_ascii(
+      L"\\\\?\\DISPLAY#DELA1B2#5&9f8e7d&0&UID4352", L"sudovda"
+    ));
+
+    const auto temp_dir = std::filesystem::temp_directory_path() /
+      ("vv_disp_rec_test_" + std::to_string(GetCurrentProcessId()));
+    std::error_code ec;
+    std::filesystem::create_directories(temp_dir, ec);
+    const std::string temp_u8 = temp_dir.string();
+    SetEnvironmentVariableA("VIBE_HOST_CONFIG_DIR", temp_u8.c_str());
+    _putenv_s("VIBE_HOST_CONFIG_DIR", temp_u8.c_str());
+
+    GUID g {0x11223344, 0x5566, 0x7788, {1, 2, 3, 4, 5, 6, 7, 8}};
+    LUID luid {0xABCDU, 1};
+    platf::display_recovery::write_cross_session_display_state(
+      platf::display_recovery::CrossSessionDisplayMode::IsolateVirtual, luid, 77U, g
+    );
+    const auto st = platf::display_recovery::read_cross_session_display_state();
+    assert(st.magic == platf::display_recovery::kCrossSessionStateMagic);
+    assert(st.mode == static_cast<uint32_t>(platf::display_recovery::CrossSessionDisplayMode::IsolateVirtual));
+    assert(st.adapter.LowPart == 0xABCDU && st.adapter.HighPart == 1 && st.target_id == 77U);
+
+    platf::display_recovery::write_cross_session_display_state(
+      platf::display_recovery::CrossSessionDisplayMode::Clean
+    );
+    assert(platf::display_recovery::read_cross_session_display_state().mode ==
+           static_cast<uint32_t>(platf::display_recovery::CrossSessionDisplayMode::Clean));
+    _putenv_s("VIBE_HOST_CONFIG_DIR", "");
+    std::filesystem::remove_all(temp_dir, ec);
+  }
+
+  return 0;
+}

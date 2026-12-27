@@ -604,10 +604,16 @@ namespace vibe::easytier {
         continue;
       }
       std::string normalized = format_compiled_pipe_peer_uri(uri, parsed);
+      const bool matches_relay =
+        !cfg.p2p_only &&
+        (std::find(cfg.relay_peers.begin(), cfg.relay_peers.end(), peer_raw) != cfg.relay_peers.end() ||
+         std::find(cfg.relay_peers.begin(), cfg.relay_peers.end(), normalized) != cfg.relay_peers.end());
+      if (matches_relay &&
+          std::find(res.spec.relay_peers.begin(), res.spec.relay_peers.end(), normalized) ==
+            res.spec.relay_peers.end()) {
+        res.spec.relay_peers.push_back(normalized);
+      }
       if (seen_peers.insert(normalized).second) {
-        if (!cfg.p2p_only && std::find(cfg.relay_peers.begin(), cfg.relay_peers.end(), peer_raw) != cfg.relay_peers.end()) {
-          res.spec.relay_peers.push_back(normalized);
-        }
         res.spec.bootstrap_peers.push_back(std::move(normalized));
       }
     }

@@ -98,6 +98,91 @@ final class VVOpusDecoder {
     }
 }
 
+/// Encodes 48 kHz mono PCM into VSP/1 v1.2 164-byte `"VM"` 16 kHz G.711 mu-law speech frames
+/// using the shared 47-tap Type-I Blackman-Harris Q15 anti-aliasing FIR (`sum == 32768`, `> 56.6 dB` stopband).
+enum VVMicEncoder {
+    static let firTaps = 47
+    static let firHistoryLen = 46
+    static let frameBytes = 164
+    private static let halfAndCenterQ15: [Int32] = [
+        -11, -19, -19, -2, 35, 74, 77, 7, -124, -239, -226, -15,
+        330, 603, 543, 24, -792, -1436, -1314, -31, 2324, 5111, 7367, 8234
+    ]
+    static let firQ15: [Int32] = {
+        var taps = [Int32](repeating: 0, count: firTaps)
+        for i in 0..<23 {
+            taps[i] = halfAndCenterQ15[i]
+            taps[firTaps - 1 - i] = halfAndCenterQ15[i]
+        }
+        taps[23] = halfAndCenterQ15[23]
+        return taps
+    }()
+
+    static func linear16ToMuLaw(_ sample: Int16) -> UInt8 {
+        let bias: Int32 = 0x84
+        let clip: Int32 = 32635
+        var pcm = Int32(sample)
+        var sign: Int32 = 0
+        if pcm < 0 {
+            sign = 0x80
+            pcm = -pcm
+        }
+        if pcm > clip { pcm = clip }
+        pcm += bias
+        var exponent: Int32 = 7
+        var mask: Int32 = 0x4000
+        while exponent > 0 && (pcm & mask) == 0 {
+            exponent -= 1
+            mask >>= 1
+        }
+        let mantissa = (pcm >> (exponent + 3)) & 0x0F
+        return UInt8(truncatingIfNeeded: ~(sign | (exponent << 4) | mantissa))
+    }
+
+    static func packVm164(pcm480: [Int16], validSamples: Int = 480,
+                          history46: inout [Int16]) -> (packet: [UInt8], vadSpeech: Bool) {
+        if history46.count != firHistoryLen {
+            history46 = [Int16](repeating: 0, count: firHistoryLen)
+        }
+        let clampedValid = max(0, min(validSamples, min(pcm480.count, 480)))
+        let valid16k = min(160, (clampedValid + 2) / 3)
+        var out = [UInt8](repeating: 0, count: frameBytes)
+        out[0] = 0x56 // 'V'
+        out[1] = 0x4D // 'M'
+        out[2] = UInt8(clampedValid & 0xFF)
+        out[3] = UInt8((clampedValid >> 8) & 0xFF)
+
+        var energyAcc: Int64 = 0
+        for i in 0..<valid16k {
+            let centerIdx = i * 3
+            var sum: Int64 = 0
+            for tap in 0..<firTaps {
+                let srcIdx = centerIdx - (firTaps - 1) + tap
+                let s: Int32
+                if srcIdx >= 0 {
+                    s = srcIdx < clampedValid ? Int32(pcm480[srcIdx]) : 0
+                } else {
+                    let histIdx = firHistoryLen + srcIdx
+                    s = (histIdx >= 0 && histIdx < firHistoryLen) ? Int32(history46[histIdx]) : 0
+                }
+                sum += Int64(s) * Int64(firQ15[tap])
+            }
+            let filtered = Int16(clamping: (sum + 16384) >> 15)
+            energyAcc += Int64(filtered) * Int64(filtered)
+            out[4 + i] = linear16ToMuLaw(filtered)
+        }
+
+        if clampedValid >= firHistoryLen {
+            history46 = Array(pcm480[(clampedValid - firHistoryLen)..<clampedValid])
+        } else if clampedValid > 0 {
+            let keep = firHistoryLen - clampedValid
+            history46 = Array(history46.suffix(keep)) + Array(pcm480.prefix(clampedValid))
+        }
+        let meanSq = valid16k > 0 ? energyAcc / Int64(valid16k) : 0
+        return (out, meanSq > 45_000)
+    }
+}
+
 final class VVOpusAudio {
     // Serialize session teardown with the next player's startup on an immediate reconnect.
     private static let queue = DispatchQueue(label: "VVRemote.audio", qos: .userInteractive)
@@ -108,6 +193,16 @@ final class VVOpusAudio {
     private var free: [AVAudioPCMBuffer] = []
     private var queuedFrames: UInt32 = 0
     private var retryAfter: UInt64 = 0
+
+    private var permissionRequest: UInt64 = 0
+    private var micGeneration: UInt64 = 0
+    private var micWanted = false
+    private var micInstalled = false
+    private var micConverter: AVAudioConverter?
+    private var micAccum: [Int16] = []
+    private var micFirHistory = [Int16](repeating: 0, count: VVMicEncoder.firHistoryLen)
+    private var micSeq: UInt16 = 0
+    private var micCallback: ((UInt16, Bool, Bool, [UInt8]) -> Void)?
 
     func play(_ bytes: UnsafeRawBufferPointer, channels: UInt16) {
         guard channels == 2, let frames = VVOpusDecoder.samples(bytes) else { return }
@@ -145,30 +240,128 @@ final class VVOpusAudio {
         }
     }
 
+    func setMicUplink(enabled: Bool, onFrame: ((UInt16, Bool, Bool, [UInt8]) -> Void)?) {
+        Self.queue.async { [weak self] in
+            guard let self, !self.stopped else { return }
+            self.permissionRequest &+= 1
+            guard enabled, let onFrame else {
+                self.micWanted = false
+                self.micCallback = nil
+                self.reconcileMicTap()
+                return
+            }
+            let request = self.permissionRequest
+            AVAudioApplication.requestRecordPermission { [weak self] granted in
+                Self.queue.async { [weak self] in
+                    guard let self, !self.stopped, self.permissionRequest == request else { return }
+                    self.micWanted = granted
+                    self.micCallback = granted ? onFrame : nil
+                    self.reconcileMicTap()
+                }
+            }
+        }
+    }
+
+    private func reconcileMicTap() {
+        let format = decoder?.pcm ?? AVAudioFormat(standardFormatWithSampleRate: 48_000, channels: 2)
+        guard let format else { return }
+        if micWanted != micInstalled {
+            shutdown()
+            _ = start(format)
+        }
+    }
+
     private func start(_ format: AVAudioFormat) -> Bool {
         let audio = AVAudioSession.sharedInstance()
         do {
-            try audio.setCategory(.playback, mode: .default)
+            if micWanted {
+                try audio.setCategory(.playAndRecord, mode: .voiceChat,
+                                      options: [.defaultToSpeaker, .allowBluetooth, .allowBluetoothA2DP])
+            } else {
+                try audio.setCategory(.playback, mode: .default)
+            }
             try? audio.setPreferredSampleRate(48_000)
             try? audio.setPreferredIOBufferDuration(0.005)
             try audio.setActive(true)
             let engine = AVAudioEngine()
+            // .voiceChat alone does not enable echo cancellation. Use the actual
+            // voice processing state for this input route in the packet flags.
+            if micWanted { try? engine.inputNode.setVoiceProcessingEnabled(true) }
             let player = AVAudioPlayerNode()
             engine.attach(player)
             engine.connect(player, to: engine.mainMixerNode, format: format)
+
+            if micWanted {
+                let input = engine.inputNode
+                let hwFormat = input.outputFormat(forBus: 0)
+                if hwFormat.sampleRate > 0, hwFormat.channelCount > 0,
+                   let targetMono = AVAudioFormat(commonFormat: .pcmFormatInt16, sampleRate: 48_000,
+                                                  channels: 1, interleaved: true),
+                   let conv = AVAudioConverter(from: hwFormat, to: targetMono) {
+                    micConverter = conv
+                    micAccum.removeAll(keepingCapacity: true)
+                    micFirHistory = [Int16](repeating: 0, count: VVMicEncoder.firHistoryLen)
+                    let aec = input.isVoiceProcessingEnabled
+                    let generation = micGeneration
+                    input.installTap(onBus: 0, bufferSize: 480, format: hwFormat) { [weak self] buf, _ in
+                        self?.consumeMicBuffer(buf, targetFormat: targetMono, generation: generation, aec: aec)
+                    }
+                    micInstalled = true
+                }
+            }
+
             engine.prepare()
             try engine.start()
             self.player = player
             self.engine = engine
             return true
         } catch {
+            micGeneration &+= 1
+            micConverter = nil
+            micInstalled = false
             try? audio.setActive(false, options: .notifyOthersOnDeactivation)
             return false
         }
     }
 
+    private func consumeMicBuffer(_ input: AVAudioPCMBuffer, targetFormat: AVAudioFormat,
+                                  generation: UInt64, aec: Bool) {
+        Self.queue.async { [weak self] in
+            guard let self, !self.stopped, self.micWanted, self.micGeneration == generation,
+                  let converter = self.micConverter, let callback = self.micCallback else { return }
+            let cap = AVAudioFrameCount(max(480, Double(input.frameLength) * 48_000.0 / max(1.0, input.format.sampleRate) + 32))
+            guard let outBuf = AVAudioPCMBuffer(pcmFormat: targetFormat, frameCapacity: cap) else { return }
+            var supplied = false
+            var err: NSError?
+            let status = converter.convert(to: outBuf, error: &err) { _, state in
+                if supplied {
+                    state.pointee = .noDataNow
+                    return nil
+                }
+                supplied = true
+                state.pointee = .haveData
+                return input
+            }
+            guard status != .error, outBuf.frameLength > 0, let channel = outBuf.int16ChannelData?[0] else { return }
+            self.micAccum.append(contentsOf: UnsafeBufferPointer(start: channel, count: Int(outBuf.frameLength)))
+            while self.micAccum.count >= 480 {
+                let chunk = Array(self.micAccum.prefix(480))
+                self.micAccum.removeFirst(480)
+                let (vm164, speech) = VVMicEncoder.packVm164(pcm480: chunk, history46: &self.micFirHistory)
+                self.micSeq &+= 1
+                callback(self.micSeq, speech, aec, vm164)
+            }
+        }
+    }
+
     private func shutdown() {
+        micGeneration &+= 1
         guard let engine else { return }
+        if micInstalled {
+            engine.inputNode.removeTap(onBus: 0)
+            micInstalled = false
+            micConverter = nil
+        }
         player?.stop()
         engine.stop()
         self.engine = nil
@@ -177,12 +370,26 @@ final class VVOpusAudio {
         try? AVAudioSession.sharedInstance().setActive(false, options: .notifyOthersOnDeactivation)
     }
 
-    func stop() {
+    func resetForReconnect() {
+        // Enqueued before the next play or mic subscription on the same serial queue.
+        reset(permanent: false)
+    }
+
+    func stop() { reset(permanent: true) }
+
+    private func reset(permanent: Bool) {
         Self.queue.async { [self] in
-            stopped = true
+            guard !stopped else { return }
+            stopped = permanent
+            permissionRequest &+= 1
+            micSeq = 0
+            retryAfter = 0
+            micWanted = false
+            micCallback = nil
             shutdown()
             decoder = nil
             free.removeAll()
+            micAccum.removeAll()
         }
     }
 }

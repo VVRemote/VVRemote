@@ -240,6 +240,8 @@ pub(crate) trait PeerStunInfoSource: Send + Sync {
     fn stun_info(&self) -> StunInfo {
         StunInfo::default()
     }
+
+    fn update_stun_info(&self) {}
 }
 
 impl PeerStunInfoSource for () {}
@@ -625,6 +627,8 @@ pub(crate) trait PeerContext: Send + Sync {
         StunInfo::default()
     }
 
+    fn update_stun_info(&self) {}
+
     fn instance_id(&self) -> uuid::Uuid {
         uuid::Uuid::nil()
     }
@@ -847,6 +851,12 @@ impl PeerContext for CorePeerContext {
             .as_ref()
             .map(|source| source.stun_info())
             .unwrap_or_else(|| self.snapshot().runtime.stun_info.clone())
+    }
+
+    fn update_stun_info(&self) {
+        if let Some(source) = self.stun_info_source.as_ref() {
+            source.update_stun_info();
+        }
     }
 
     fn instance_id(&self) -> uuid::Uuid {

@@ -1,6 +1,8 @@
 #include "dda_cursor.h"
 #if defined(_WIN32)
 #include "host_cursor_bitmap.h"
+#include "host_win_session.h"
+#include "src/platform/windows/winlogon_broker_client.h"
 #include <d3dcompiler.h>
 
 namespace vibe::host_daemon {
@@ -71,7 +73,16 @@ namespace vibe::host_daemon {
       DesktopRect &bounds, DirtyRegions &regions, bool pointer_only) {
     CURSORINFO c {};
     c.cbSize = sizeof(c);
-    bool show = GetCursorInfo(&c) && c.flags == CURSOR_SHOWING && c.hCursor;
+    bool show = win_session::is_current_session_wts_active() &&
+                GetCursorInfo(&c) && c.flags == CURSOR_SHOWING && c.hCursor;
+    if (!show) {
+      POINT wl_pt {};
+      if (platf::winlogon_broker::WinlogonBrokerClient::instance().latest_winlogon_cursor_pos(wl_pt)) {
+        c.ptScreenPos = wl_pt;
+        c.hCursor = LoadCursorW(nullptr, MAKEINTRESOURCEW(32512));
+        show = c.hCursor != nullptr;
+      }
+    }
     const int x = c.ptScreenPos.x-origin_x, y = c.ptScreenPos.y-origin_y;
     show = show && x>=0 && y>=0 && x<int(desc.Width) && y<int(desc.Height);
     if (pointer_only) { bounds = {}; regions.clear(); }

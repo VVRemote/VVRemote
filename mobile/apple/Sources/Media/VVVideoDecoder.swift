@@ -17,10 +17,13 @@ final class VVVideoDecoder {
     private let callbackLock = NSLock()
     private var pending: Set<UInt64> = []
     private var failed = false
+    private var latestDecodeUs: UInt32 = 0
     private let presenter: VVVideoPresenter
     var onRepair: (() -> Void)?
 
     init(presenter: VVVideoPresenter) { self.presenter = presenter }
+
+    var lastDecodeMicroseconds: UInt32 { callbackLock.withLock { latestDecodeUs } }
 
     func submit(_ bytes: UnsafeRawBufferPointer, codec next: VVCodec, frameID: UInt32,
                 keyframe: Bool, stage: @escaping Stage) -> Bool {
@@ -69,9 +72,11 @@ final class VVVideoDecoder {
             infoFlagsOut: &info
         ) { [weak self] status, flags, image, pts, _ in
             guard let self else { return }
+            let elapsed = UInt32(clamping: (DispatchTime.now().uptimeNanoseconds - started) / 1000)
             let accepted = self.callbackLock.withLock {
                 guard self.pending.remove(ticket) != nil else { return false }
                 if status != noErr { self.failed = true }
+                else { self.latestDecodeUs = elapsed }
                 return true
             }
             guard accepted else { return }
@@ -80,8 +85,7 @@ final class VVVideoDecoder {
                 if status != noErr { self.onRepair?() }
                 return
             }
-            let elapsed = (DispatchTime.now().uptimeNanoseconds - started) / 1000
-            stage(frameID, .decoded(microseconds: UInt32(clamping: elapsed)))
+            stage(frameID, .decoded(microseconds: elapsed))
             self.presenter.show(image, pts: pts, frameID: frameID, serial: ticket, stage: stage)
         }
         if status != noErr || info.contains(.frameDropped) {
@@ -94,6 +98,17 @@ final class VVVideoDecoder {
             }
         }
         return true
+    }
+
+    func resetForReconnect() {
+        inputLock.withLock {
+            guard !stopped else { return }
+            invalidate()
+            codec = nil
+            parameters.removeAll()
+            callbackLock.withLock { latestDecodeUs = 0 }
+            presenter.resetForReconnect()
+        }
     }
 
     func stop() {
@@ -136,6 +151,38 @@ final class VVVideoDecoder {
     }
 
     static func makeFormat(_ codec: VVCodec, parameters: [Int: Data]) -> CMVideoFormatDescription? {
+        if codec == .av1 {
+            guard let seqObu = parameters[0],
+                  let seq = VVAv1Parser.parseSequenceHeader(obu: seqObu) else { return nil }
+            var extensions: [CFString: Any] = [
+                kCMFormatDescriptionExtension_SampleDescriptionExtensionAtoms: [
+                    "av1C" as CFString: seq.av1CRecord as CFData
+                ],
+                kCMFormatDescriptionExtension_FullRangeVideo: seq.fullRange
+            ]
+            if seq.isHdr10PQ {
+                extensions[kCMFormatDescriptionExtension_ColorPrimaries] =
+                    kCMFormatDescriptionColorPrimaries_ITU_R_2020
+                extensions[kCMFormatDescriptionExtension_TransferFunction] =
+                    kCMFormatDescriptionTransferFunction_SMPTE_ST_2084_PQ
+                extensions[kCMFormatDescriptionExtension_YCbCrMatrix] =
+                    kCMFormatDescriptionYCbCrMatrix_ITU_R_2020
+            } else {
+                extensions[kCMFormatDescriptionExtension_ColorPrimaries] =
+                    kCMFormatDescriptionColorPrimaries_ITU_R_709_2
+                extensions[kCMFormatDescriptionExtension_TransferFunction] =
+                    kCMFormatDescriptionTransferFunction_ITU_R_709_2
+                extensions[kCMFormatDescriptionExtension_YCbCrMatrix] =
+                    kCMFormatDescriptionYCbCrMatrix_ITU_R_709_2
+            }
+            var desc: CMVideoFormatDescription?
+            let status = CMVideoFormatDescriptionCreate(
+                allocator: nil, codecType: kCMVideoCodecType_AV1,
+                width: seq.width, height: seq.height,
+                extensions: extensions as CFDictionary, formatDescriptionOut: &desc)
+            return status == noErr ? desc : nil
+        }
+
         let expected = codec == .hevc ? [0, 1, 2] : [1, 2]
         let sets = expected.compactMap { parameters[$0] }.map { $0 as NSData }
         guard sets.count == expected.count, sets.allSatisfy({ $0.length > 0 }) else { return nil }

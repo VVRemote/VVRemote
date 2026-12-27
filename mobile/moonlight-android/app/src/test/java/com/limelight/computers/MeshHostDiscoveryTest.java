@@ -167,7 +167,8 @@ public class MeshHostDiscoveryTest {
                     (ComputerManagerService.ComputerManagerBinder) service.onBind(null);
             binder.upsertPairedVspComputer(card);
             AtomicReference<ComputerDetails> published = new AtomicReference<>();
-            ReflectionHelpers.setField(service, "listener", (ComputerManagerListener) published::set);
+            ComputerStateHub stateHub = ReflectionHelpers.getField(service, "stateHub");
+            stateHub.addSubscriber(published::set);
             AtomicInteger attempts = new AtomicInteger();
             AtomicInteger stale = new AtomicInteger();
             VibeQuicNativeBridge.setHostEndpointIdentityInterceptorForTest((endpoint, ifIndex, timeout) -> {

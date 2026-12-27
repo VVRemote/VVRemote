@@ -634,6 +634,7 @@ final class GameOverlaySidebarHelper {
         }
         // A reconnect can replace the QUIC handle without recreating Game.
         // Retire the previous cursor waiter and attach to the replacement.
+        RouteProfileSync.syncReconnectedSession(game);
         if (game.connected && !game.sessionTornDown && !game.streamBackgrounded &&
                 game.vibeSessionCoordinator != null && game.cursorRenderer.start()) {
             game.displayTransition.prepare(game.vibeSessionCoordinator);

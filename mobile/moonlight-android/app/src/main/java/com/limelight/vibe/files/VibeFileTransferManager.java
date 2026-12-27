@@ -273,12 +273,13 @@ public final class VibeFileTransferManager {
     public void pollActiveStreamHostOffers() {
         try {
             Game live = Game.getActiveSession();
-            if (live == null || live.isFinishing()) return;
+            if (live == null || live.isFinishing() || live.streamBackgrounded) return;
             VibeSessionCoordinator coord = live.getVibeSessionCoordinator();
             if (coord == null || coord.isClosed()) return;
             long clientHandle = coord.getActiveClientHandle();
             if (clientHandle <= 0L) return;
 
+            Context localized = com.limelight.utils.UiHelper.localizedContext(appContext);
             VibeFileSessionPool.TransportBackend backend = VibeFileSessionPool.backend();
             String offerJson;
             while ((offerJson = backend.popHostOfferJson(clientHandle)) != null) {
@@ -286,7 +287,7 @@ public final class VibeFileTransferManager {
                 JSONObject obj = new JSONObject(offerJson);
                 long offerId = obj.optLong("offer_id", 0L);
                 if (offerId <= 0L) continue;
-                final String title = obj.optString("title", appContext.getString(R.string.vv_file));
+                final String title = obj.optString("title", localized.getString(R.string.vv_file));
                 boolean isFolder = obj.optBoolean("is_folder", false);
                 long totalBytes = obj.optLong("total_bytes", 0L);
 
@@ -294,9 +295,10 @@ public final class VibeFileTransferManager {
                 if (source == null || !VibeFileSessionPool.matchesStream(coord, clientHandle, source.pinnedServerHex)) return;
                 enqueueHostOffer(source.displayName, source.pcUuid, source.pinnedServerHex,
                         source.primaryEndpoint(), offerId, title, isFolder, totalBytes);
+                final String toastMsg = localized.getString(R.string.vsp_ft_toast_host_incoming, title);
                 mainHandler.post(() -> Toast.makeText(
-                        appContext,
-                        appContext.getString(R.string.vsp_ft_toast_host_incoming, title),
+                        localized,
+                        toastMsg,
                         Toast.LENGTH_SHORT).show());
             }
         } catch (Throwable ignored) {

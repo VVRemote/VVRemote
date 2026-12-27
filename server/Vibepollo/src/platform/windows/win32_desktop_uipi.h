@@ -17,6 +17,9 @@
     #define WIN32_LEAN_AND_MEAN
   #endif
   #include <windows.h>
+  #ifdef _MSC_VER
+    #include <wtsapi32.h>
+  #endif
 #endif
 
 #include "winlogon_broker_protocol.h"
@@ -110,7 +113,33 @@ namespace platf::win32_uipi {
     invalidate_all_uipi_caches();
   }
 
+  inline bool is_current_process_session_wts_active() noexcept {
+#ifdef _MSC_VER
+    static const DWORD s_my_sid = []() noexcept {
+      DWORD sid = 0;
+      return ProcessIdToSessionId(GetCurrentProcessId(), &sid) ? sid : 0U;
+    }();
+    if (s_my_sid == 0U) return true;
+    LPWSTR state_buf = nullptr;
+    DWORD bytes = 0;
+    if (WTSQuerySessionInformationW(
+          WTS_CURRENT_SERVER_HANDLE, s_my_sid, WTSConnectState, &state_buf, &bytes) &&
+        state_buf != nullptr) {
+      const auto st = *reinterpret_cast<const WTS_CONNECTSTATE_CLASS *>(state_buf);
+      WTSFreeMemory(state_buf);
+      return st == WTSActive;
+    }
+    return WTSGetActiveConsoleSessionId() == s_my_sid;
+#else
+    return true;
+#endif
+  }
+
   inline bool is_input_desktop_accessible(bool *out_is_secure_desktop = nullptr) noexcept {
+    if (!is_current_process_session_wts_active()) {
+      if (out_is_secure_desktop) *out_is_secure_desktop = true;
+      return false;
+    }
     HDESK d = OpenInputDesktop(0, FALSE, 0x0001U /*DESKTOP_READOBJECTS*/);
     if (!d) {
       if (out_is_secure_desktop) *out_is_secure_desktop = true;

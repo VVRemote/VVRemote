@@ -22,7 +22,18 @@ for f in "${INSTALLERS[@]}"; do
   test -s "${f}"
   cp -f "${f}" "${PKG_DIR}/"
 done
-(cd "${PKG_DIR}" && sha256sum -- * > SHA256SUMS.txt && sha256sum -c SHA256SUMS.txt)
+if [ "${RUNNER_OS}" = "Windows" ]; then
+  PLATFORM_SUMS="SHA256SUMS-windows.txt"
+else
+  PLATFORM_SUMS="SHA256SUMS-linux.txt"
+fi
+rm -f "${PKG_DIR}"/SHA256SUMS*.txt
+(
+  cd "${PKG_DIR}"
+  sha256sum -- * > SHA256SUMS.txt
+  sha256sum -c SHA256SUMS.txt
+  cp -f SHA256SUMS.txt "${PLATFORM_SUMS}"
+)
 {
   echo '```'
   cat "${PKG_DIR}/SHA256SUMS.txt"

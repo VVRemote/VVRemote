@@ -221,12 +221,43 @@ pub(crate) async fn connect_controller(
             .next()
             .ok_or("无法解析远端主机")?
     };
-    tokio::time::timeout(
+    let primary = tokio::time::timeout(
         Duration::from_millis(3_500),
         VibeQuicClient::connect_pinned(server, client, host),
     )
     .await
-    .map_err(|_| "QUIC 连接超时".to_string())?
+    .map_err(|_| "QUIC 连接超时".to_string())
+    .and_then(|res| res);
+    match primary {
+        Ok(connected) => Ok(connected),
+        Err(err)
+            if !matches!(route, ControllerRoute::Socks5 { .. })
+                && !crate::ffi_vsp_ext::is_physical_lan_peer(server)
+                && !err.contains("(-403)")
+                && !err.contains("(-409)") =>
+        {
+            let lan_opt = tokio::task::spawn_blocking(move || {
+                crate::lan_handover::discover_pinned_lan_socket_addr(
+                    host,
+                    Duration::from_millis(200),
+                )
+            })
+            .await
+            .ok()
+            .flatten();
+            if let Some(lan_addr) = lan_opt
+                && let Ok(Ok(connected)) = tokio::time::timeout(
+                    Duration::from_millis(2_000),
+                    VibeQuicClient::connect_pinned(lan_addr, client, host),
+                )
+                .await
+            {
+                return Ok(connected);
+            }
+            Err(err)
+        }
+        Err(err) => Err(err),
+    }
 }
 
 #[cfg(test)]

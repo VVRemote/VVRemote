@@ -83,6 +83,11 @@ int main() {
       }
     }
     CHECK(transitions == 3);
+    std::vector<uint8_t> ibeam_img, cross_img;
+    cursor::draw_bar_cursor_rgba(true, side, ibeam_img);
+    cursor::draw_bar_cursor_rgba(false, side, cross_img);
+    CHECK(ibeam_img.size() == size_t(side*side*4) && cross_img.size() == size_t(side*side*4));
+    CHECK(cross_img[((side/2)*side + side/2)*4 + 3] == 255);
   }
 #ifdef _WIN32
   SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
@@ -90,6 +95,23 @@ int main() {
   CHECK(arrow);
   std::array<int32_t,11> a {}, b {};
   std::vector<uint8_t> actual, duplicate;
+  {
+    host_daemon::CursorRaster live_arrow, arrow128;
+    if (host_daemon::read_cursor_pixels(arrow, live_arrow) &&
+        host_daemon::load_system_cursor_at(L"aero_arrow.cur", 128, arrow128) &&
+        host_daemon::SystemCursor{}.matches(live_arrow, L"aero_arrow.cur")) {
+      CHECK(host_daemon::custom_cursor(arrow, a, actual, 192, host_daemon::CursorTarget::Overlay));
+      CHECK(a[1] == 11 && a[5] == 64 && a[6] == 64);
+      std::vector<uint8_t> expected64;
+      CHECK(cursor::resize(arrow128.rgba, 128, 128, 64, 64, expected64));
+      CHECK(actual == expected64);
+      int partial_aa = 0;
+      for (size_t p = 3; p < actual.size(); p += 4) {
+        partial_aa += (actual[p] > 0 && actual[p] < 255);
+      }
+      CHECK(partial_aa >= 100);
+    }
+  }
   for (unsigned dpi : {96,120,144,192,216,240,288,384,480}) {
     CHECK(host_daemon::custom_cursor(arrow,a,actual,dpi));
     CHECK(a[5] > 0 && a[5] <= 256 && a[6] > 0 && a[6] <= 256);

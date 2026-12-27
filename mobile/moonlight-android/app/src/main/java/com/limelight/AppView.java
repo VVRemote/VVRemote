@@ -91,6 +91,7 @@ public class AppView extends AppCompatActivity implements AdapterFragmentCallbac
     public final static String SHOW_HIDDEN_APPS_EXTRA = "ShowHiddenApps";
 
     private volatile ComputerManagerService.ComputerManagerBinder managerBinder;
+    private ComputerManagerListener activeComputerListener;
     private final SafeServiceBinder<ComputerManagerService.ComputerManagerBinder> serviceBinder =
             new SafeServiceBinder<>(
                     ComputerManagerService.ComputerManagerBinder.class,
@@ -116,8 +117,9 @@ public class AppView extends AppCompatActivity implements AdapterFragmentCallbac
                                     shortcutHelper.reportComputerShortcutUsed(computer);
 
                                     try {
+                                        prefConfig = com.limelight.profiles.DeviceStreamSettings.read(AppView.this, uuidString);
                                         appGridAdapter = new AppGridAdapter(AppView.this,
-                                                PreferenceConfiguration.readPreferences(AppView.this),
+                                                prefConfig,
                                                 computer, localBinder.getUniqueId(),
                                                 showHiddenApps);
                                     } catch (Exception e) {
@@ -187,7 +189,7 @@ public class AppView extends AppCompatActivity implements AdapterFragmentCallbac
             return;
         }
 
-        managerBinder.startPolling(new ComputerManagerListener() {
+        activeComputerListener = new ComputerManagerListener() {
             @Override
             public void notifyComputerUpdated(final ComputerDetails details) {
                 if (suspendGridUpdates) {
@@ -247,7 +249,8 @@ public class AppView extends AppCompatActivity implements AdapterFragmentCallbac
                     e.printStackTrace();
                 }
             }
-        });
+        };
+        managerBinder.startPolling(activeComputerListener);
 
         if (poller == null) {
             poller = managerBinder.createAppListPoller(computer);
@@ -261,7 +264,9 @@ public class AppView extends AppCompatActivity implements AdapterFragmentCallbac
         }
 
         if (managerBinder != null) {
-            managerBinder.stopPolling();
+            ComputerManagerListener old = activeComputerListener;
+            activeComputerListener = null;
+            managerBinder.stopPolling(old);
         }
 
         if (appGridAdapter != null) {
@@ -386,6 +391,12 @@ public class AppView extends AppCompatActivity implements AdapterFragmentCallbac
 
         UiHelper.showDecoderCrashDialog(this);
 
+        if (uuidString != null) {
+            prefConfig = com.limelight.profiles.DeviceStreamSettings.read(this, uuidString);
+            if (appGridAdapter != null) {
+                appGridAdapter.updateLayoutWithPreferences(this, prefConfig);
+            }
+        }
         inForeground = true;
         startComputerUpdates();
 
@@ -667,8 +678,10 @@ public class AppView extends AppCompatActivity implements AdapterFragmentCallbac
 
     @Override
     public int getAdapterFragmentLayoutId() {
-        return PreferenceConfiguration.readPreferences(AppView.this).smallIconMode ?
-                    R.layout.app_grid_view_small : R.layout.app_grid_view;
+        PreferenceConfiguration effective = uuidString != null
+                ? com.limelight.profiles.DeviceStreamSettings.read(AppView.this, uuidString)
+                : PreferenceConfiguration.readPreferences(AppView.this);
+        return effective.smallIconMode ? R.layout.app_grid_view_small : R.layout.app_grid_view;
     }
 
     @Override

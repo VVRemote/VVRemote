@@ -4,18 +4,6 @@ on:
   push:
     branches: ["main"]
     tags: ["v*"]
-    paths:
-      - "mobile/moonlight-android/**"
-      - "core/easytier-v2.7.2/**"
-      - ".github/workflows/android-apk.yml"
-      - ".github/ci/android*"
-      - ".github/ci/build_version.py"
-      - ".github/ci/prune.cjs"
-      - ".github/ci/verify_localization.py"
-      - "LICENSE"
-      - "NOTICE"
-      - "TRADEMARKS.md"
-      - "THIRD_PARTY.md"
   pull_request:
     branches: ["main"]
     paths:
@@ -61,6 +49,7 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 5
     outputs:
+      should_build: ${{ steps.meta.outputs.should_build }}
       matrix: ${{ steps.meta.outputs.matrix }}
       abi_list: ${{ steps.meta.outputs.abi_list }}
       abi_key: ${{ steps.meta.outputs.abi_key }}
@@ -72,18 +61,28 @@ jobs:
       - name: Checkout
         uses: actions/checkout@v6
         with:
+          fetch-depth: 2
           persist-credentials: false
       - name: Validate ABI selection and compute version
         id: meta
         env:
           ABI_FILTER: ${{ inputs.abi_filter || 'arm64-v8a' }}
+          BEFORE_SHA: ${{ github.event.before || '' }}
         run: |
           python3 .github/ci/verify_localization.py
           python3 .github/ci/android_plan.py
+          should_build=true
+          if [[ "${GITHUB_EVENT_NAME}" == "push" && "${GITHUB_REF_TYPE}" != "tag" && -n "${BEFORE_SHA}" && "${BEFORE_SHA}" != "0000000000000000000000000000000000000000" ]] && git cat-file -e "${BEFORE_SHA}^{commit}" 2>/dev/null; then
+            if ! git diff --name-only "${BEFORE_SHA}" "${GITHUB_SHA}" | grep -Eq '^(mobile/moonlight-android/|core/easytier-v2\.7\.2/|\.github/workflows/android-apk\.yml$|\.github/ci/(android|build_version\.py$|prune\.cjs$|verify_localization\.py$)|LICENSE$|NOTICE$|TRADEMARKS\.md$|THIRD_PARTY\.md$)'; then
+              should_build=false
+            fi
+          fi
+          echo "should_build=$should_build" >> "$GITHUB_OUTPUT"
 
   jni:
     name: JNI (${{ matrix.abi }})
     needs: plan
+    if: needs.plan.outputs.should_build == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 60
     strategy:
@@ -188,6 +187,7 @@ jobs:
   apk:
     name: Release APK
     needs: [plan, jni]
+    if: needs.plan.outputs.should_build == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 45
     permissions:
@@ -376,6 +376,7 @@ jobs:
   sign-release:
     name: Sign main and release APKs
     if: >-
+      needs.plan.outputs.should_build == 'true' &&
       github.repository == 'VVRemote/VVRemote' &&
       ((github.ref == 'refs/heads/main' && (github.event_name == 'push' || github.event_name == 'workflow_dispatch')) ||
        (github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')))
@@ -454,6 +455,7 @@ jobs:
           done
           cd signed
           sha256sum -- *.apk > SHA256SUMS.txt
+          cp -f SHA256SUMS.txt SHA256SUMS-android.txt
           cat SHA256SUMS.txt >> "$GITHUB_STEP_SUMMARY"
       - name: Upload verified APKs
         uses: actions/upload-artifact@v7.0.2
@@ -466,7 +468,7 @@ jobs:
 
   cleanup:
     name: Retain the latest three APK releases
-    if: github.ref == 'refs/heads/main'
+    if: needs.plan.outputs.should_build == 'true' && github.ref == 'refs/heads/main'
     needs: sign-release
     runs-on: ubuntu-latest
     permissions:

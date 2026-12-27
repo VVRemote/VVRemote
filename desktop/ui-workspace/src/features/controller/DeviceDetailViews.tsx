@@ -13,6 +13,7 @@ import {
 } from 'lucide-react';
 import { Button, Card, Input, ModalDialog } from '@/components/ui/Primitives';
 import { hasTauriInternals, invokeDesktopCommand, type RemoteAppTile } from '@/lib/tauriBridge';
+import { useActiveVisibility } from '@/store/useRuntimeSync';
 import { useWorkbenchStore } from '@/store/useWorkbenchStore';
 
 export { DeviceTransferView } from '@/features/controller/ScreenWallAndToolsView';
@@ -26,61 +27,63 @@ interface RichRemoteAppCard {
   kind: 'desktop' | '3d' | 'video' | 'code' | 'terminal' | 'game';
 }
 
-const APP_METADATA_CATALOG: Record<
+function getAppMetadataCatalog(): Record<
   string,
   { subtitle: string; statusNote: string; kind: RichRemoteAppCard['kind']; activeRunning?: boolean }
-> = {
-  'Blender 4.3': {
-    subtitle: tr('applications.blenderDescription'),
-    statusNote: tr('applications.dedicatedReady'),
-    kind: '3d',
-  },
-  'Unreal Engine 5.5': {
-    subtitle: tr('applications.unrealDescription'),
-    statusNote: tr('applications.fullscreen'),
-    kind: '3d',
-  },
-  'DaVinci Resolve Studio': {
-    subtitle: tr('applications.resolveDescription'),
-    statusNote: tr('applications.chroma444'),
-    kind: 'video',
-  },
-  'Final Cut Pro': {
-    subtitle: tr('applications.finalCutDescription'),
-    statusNote: tr('applications.edr'),
-    kind: 'video',
-  },
-  'VS Code': {
-    subtitle: tr('applications.codeDescription'),
-    statusNote: tr('applications.lowLatency'),
-    kind: 'code',
-  },
-  'Xcode 16': {
-    subtitle: tr('applications.xcodeDescription'),
-    statusNote: tr('applications.hidpi'),
-    kind: 'code',
-  },
-  'Windows Terminal': {
-    subtitle: tr('applications.windowsTerminalDescription'),
-    statusNote: tr('applications.shellReady'),
-    kind: 'terminal',
-  },
-  'Terminal (zsh)': {
-    subtitle: tr('applications.macTerminalDescription'),
-    statusNote: tr('applications.shellReady'),
-    kind: 'terminal',
-  },
-  [tr('demo.konsole')]: {
-    subtitle: tr('applications.konsoleDescription'),
-    statusNote: tr('applications.shellReady'),
-    kind: 'terminal',
-  },
-  [tr('demo.steam')]: {
-    subtitle: tr('applications.gameDescription'),
-    statusNote: tr('applications.gamepadPriority'),
-    kind: 'game',
-  },
-};
+> {
+  return {
+    'Blender 4.3': {
+      subtitle: tr('applications.blenderDescription'),
+      statusNote: tr('applications.dedicatedReady'),
+      kind: '3d',
+    },
+    'Unreal Engine 5.5': {
+      subtitle: tr('applications.unrealDescription'),
+      statusNote: tr('applications.fullscreen'),
+      kind: '3d',
+    },
+    'DaVinci Resolve Studio': {
+      subtitle: tr('applications.resolveDescription'),
+      statusNote: tr('applications.chroma444'),
+      kind: 'video',
+    },
+    'Final Cut Pro': {
+      subtitle: tr('applications.finalCutDescription'),
+      statusNote: tr('applications.edr'),
+      kind: 'video',
+    },
+    'VS Code': {
+      subtitle: tr('applications.codeDescription'),
+      statusNote: tr('applications.lowLatency'),
+      kind: 'code',
+    },
+    'Xcode 16': {
+      subtitle: tr('applications.xcodeDescription'),
+      statusNote: tr('applications.hidpi'),
+      kind: 'code',
+    },
+    'Windows Terminal': {
+      subtitle: tr('applications.windowsTerminalDescription'),
+      statusNote: tr('applications.shellReady'),
+      kind: 'terminal',
+    },
+    'Terminal (zsh)': {
+      subtitle: tr('applications.macTerminalDescription'),
+      statusNote: tr('applications.shellReady'),
+      kind: 'terminal',
+    },
+    [tr('demo.konsole')]: {
+      subtitle: tr('applications.konsoleDescription'),
+      statusNote: tr('applications.shellReady'),
+      kind: 'terminal',
+    },
+    [tr('demo.steam')]: {
+      subtitle: tr('applications.gameDescription'),
+      statusNote: tr('applications.gamepadPriority'),
+      kind: 'game',
+    },
+  };
+}
 
 function mapCategoryToKind(category: string): RichRemoteAppCard['kind'] {
   switch (category.toLowerCase()) {
@@ -116,7 +119,8 @@ function mapTileToCard(
       kind: 'desktop',
     };
   }
-  const preset = Object.hasOwn(APP_METADATA_CATALOG, tile.title) ? APP_METADATA_CATALOG[tile.title] : undefined;
+  const metadataCatalog = getAppMetadataCatalog();
+  const preset = Object.hasOwn(metadataCatalog, tile.title) ? metadataCatalog[tile.title] : undefined;
   if (preset) {
     return {
       appId: tile.app_id,
@@ -173,34 +177,38 @@ export function DeviceAppListView() {
     customAppsByHost,
     addCustomRemoteApp,
     runningAppIds,
+    syncDeviceCatalog,
   } = useWorkbenchStore();
+  const uiActive = useActiveVisibility();
   const device = fleet.find(d => d.device_id === deviceSubView.deviceId);
   const deviceId = device?.device_id;
   const pin = device?.ed25519_pubkey_hex;
   const [catalog, setCatalog] = useState<{ pin: string; apps: RemoteAppTile[]; running_app_id: number }>();
   const [syncFailed, setSyncFailed] = useState(false);
   useEffect(() => {
-    if (!deviceId || !pin || !device?.paired || !hasTauriInternals()) return;
+    if (!uiActive || !deviceId || !pin || !device?.paired || !hasTauriInternals()) return;
     let disposed = false, busy = false;
     const refresh = async () => {
-      if (busy || disposed || document.visibilityState !== 'visible') return;
+      if (busy || disposed) return;
       busy = true;
       try {
         const result = await invokeDesktopCommand<{ apps: RemoteAppTile[]; running_app_id: number }>(
           'refresh_device_apps', { deviceId, device_id: deviceId });
-        if (!disposed) { setCatalog({ ...result, pin }); setSyncFailed(false); }
+        if (!disposed) {
+          setCatalog({ ...result, pin });
+          syncDeviceCatalog(deviceId, pin, result.apps, result.running_app_id);
+          setSyncFailed(false);
+        }
       } catch { if (!disposed) setSyncFailed(true); }
       finally { busy = false; }
     };
     void refresh();
     const timer = window.setInterval(refresh, 5000);
-    document.addEventListener('visibilitychange', refresh);
     return () => {
       disposed = true;
       window.clearInterval(timer);
-      document.removeEventListener('visibilitychange', refresh);
     };
-  }, [deviceId, pin, device?.paired, device?.endpoint]);
+  }, [uiActive, deviceId, pin, device?.paired, device?.endpoint, syncDeviceCatalog]);
 
   const [query, setQuery] = useState('');
   const [customModalOpen, setCustomModalOpen] = useState(false);

@@ -125,6 +125,8 @@ namespace platf::privacy_curtain {
           return TRUE;
         case WM_WTSSESSION_CHANGE:
           if (wp == WTS_SESSION_LOGOFF) self->end_session();
+          else if (wp == WTS_SESSION_LOCK || wp == WTS_CONSOLE_DISCONNECT || wp == WTS_REMOTE_DISCONNECT)
+            self->visible_.store(false, std::memory_order_release);
           else if (wp == WTS_SESSION_UNLOCK || wp == WTS_CONSOLE_CONNECT || wp == WTS_REMOTE_CONNECT)
             self->schedule(true);
           return 0;

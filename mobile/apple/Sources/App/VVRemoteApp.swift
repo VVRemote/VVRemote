@@ -2,56 +2,104 @@ import SwiftUI
 
 @main
 struct VVRemoteApp: App {
-    @AppStorage("appearance") private var appearance = "system"
+    @StateObject private var store = VVAppStore()
 
     var body: some Scene {
         WindowGroup {
             DeviceLobby()
-                .preferredColorScheme(appearance == "dark" ? .dark : appearance == "light" ? .light : nil)
+                .vvAppEnvironment(store)
         }
     }
 }
 
 private struct DeviceLobby: View {
-    @State private var library = VVSession()
-    @State private var devices: [VVDevice] = []
-    @State private var loading = true
-    @State private var error: String?
+    @Environment(\.scenePhase) private var scenePhase
+    @Environment(\.openURL) private var openURL
+    @EnvironmentObject private var store: VVAppStore
+    @ObservedObject private var updater = VVAppUpdater.shared
     @State private var forgotten: VVDevice?
     @State private var streaming: VVDevice?
     @State private var repair: VVDevice?
-    @State private var rejected = Set<String>()
     @State private var adding = false
     @State private var settings = false
+
+    private var isLobbyActive: Bool {
+        scenePhase == .active && streaming == nil && !adding && !settings
+            && !showMesh && editing == nil && browsingFiles == nil
+    }
+
+    private var opportunisticUpdate: VVUpdateReport? {
+        guard !store.loading, isLobbyActive, forgotten == nil, store.lastError == nil else {
+            return nil
+        }
+        return updater.promptCandidate
+    }
+
+    @ObservedObject private var mesh = VVMeshService.shared
+    @State private var editing: VVDevice?
+    @State private var browsingFiles: VVDevice?
+    @State private var prefillAddress = ""
+    @State private var prefillName = ""
+    @State private var showMesh = false
+    @State private var wasInBackground = false
+
+    private var unpairedLanHosts: [VVLanHost] {
+        let pairedIDs = Set(store.devices.map { $0.id.lowercased() })
+        return store.discovered.filter { !pairedIDs.contains($0.id) }
+    }
 
     var body: some View {
         NavigationStack {
             Group {
-                if loading {
+                if store.loading {
                     ProgressView()
-                } else if devices.isEmpty {
+                } else if store.devices.isEmpty && unpairedLanHosts.isEmpty {
                     ContentUnavailableView {
                         Label("devices.empty", systemImage: "desktopcomputer")
                     } description: {
                         Text("devices.help")
                     } actions: {
-                        Button("devices.pair") { adding = true }
-                            .buttonStyle(.borderedProminent)
-                            .controlSize(.large)
+                        HStack(spacing: 14) {
+                            Button("devices.pair") { adding = true }
+                                .buttonStyle(.borderedProminent)
+                                .controlSize(.large)
+                            Button("mesh.title") { showMesh = true }
+                                .buttonStyle(.bordered)
+                                .controlSize(.large)
+                        }
                     }
                 } else {
                     ScrollView {
-                        LazyVGrid(columns: [GridItem(.adaptive(minimum: 288), spacing: 18)], spacing: 18) {
-                            ForEach(devices) { device in
-                                card(device)
+                        VStack(alignment: .leading, spacing: 24) {
+                            if !store.devices.isEmpty {
+                                LazyVGrid(columns: [GridItem(.adaptive(minimum: 288), spacing: 18)], spacing: 18) {
+                                    ForEach(store.devices) { device in
+                                        card(device)
+                                    }
+                                }
+                            }
+                            if !unpairedLanHosts.isEmpty {
+                                VStack(alignment: .leading, spacing: 12) {
+                                    Text("devices.discovered").font(.headline).foregroundStyle(.secondary)
+                                    LazyVGrid(columns: [GridItem(.adaptive(minimum: 288), spacing: 18)], spacing: 18) {
+                                        ForEach(unpairedLanHosts) { host in
+                                            lanCard(host)
+                                        }
+                                    }
+                                }
                             }
                         }
                         .padding(24)
                     }
-                    .refreshable { await reload() }
+                    .refreshable { await store.manualRefresh() }
                 }
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
+            .safeAreaInset(edge: .top, spacing: 0) {
+                if let candidate = opportunisticUpdate {
+                    updateBanner(candidate).padding(.horizontal, 24).padding(.top, 12)
+                }
+            }
             .background(Color(uiColor: .systemGroupedBackground))
             .navigationTitle("devices.title")
             .toolbar {
@@ -62,44 +110,125 @@ private struct DeviceLobby: View {
                     }
                 }
                 ToolbarItemGroup(placement: .topBarTrailing) {
+                    Button {
+                        showMesh = true
+                    } label: {
+                        HStack(spacing: 6) {
+                            Circle()
+                                .fill(mesh.status.running && mesh.status.bootstrap_connected ? Color.green : Color.secondary.opacity(0.4))
+                                .frame(width: 8, height: 8)
+                            Text("mesh.short")
+                        }
+                    }
                     Button("settings.title", systemImage: "gearshape") { settings = true }
                     Button("devices.pair", systemImage: "plus") { adding = true }
                 }
             }
         }
-        .task { await reload() }
-        .sheet(isPresented: $settings) { StreamSettingsView() }
-        .sheet(isPresented: $adding, onDismiss: { repair = nil }) {
-            PairComputer(existing: repair) { paired in
-                rejected.remove(paired.id)
-                Task { await reload() }
+        .onAppear {
+            _ = VVNetworkLifecycle.shared
+            store.applyWindowInterfaceStyle()
+            store.setLobbyActive(isLobbyActive)
+        }
+        .onChange(of: isLobbyActive) { store.setLobbyActive(isLobbyActive) }
+        .onChange(of: scenePhase) {
+            if scenePhase == .background {
+                wasInBackground = true
+            } else if scenePhase == .active && wasInBackground {
+                wasInBackground = false
+                VVNetworkLifecycle.shared.notifyForegroundResume()
             }
+        }
+        .sheet(isPresented: $showMesh, onDismiss: {
+            if !prefillAddress.isEmpty { adding = true }
+        }) {
+            MeshSettingsSheet(mesh: mesh) { peerIP in
+                prefillAddress = "\(peerIP):47999"
+            }
+            .vvAppEnvironment(store)
+        }
+        .sheet(isPresented: $settings) { StreamSettingsView().vvAppEnvironment(store) }
+        .sheet(isPresented: $adding, onDismiss: {
+            repair = nil
+            prefillName = ""
+            prefillAddress = ""
+        }) {
+            PairComputer(existing: repair, prefillAddress: prefillAddress, prefillName: prefillName) { _ in
+                Task { await store.reloadDevices() }
+            }
+            .vvAppEnvironment(store)
+        }
+        .sheet(item: $editing) { target in
+            EditDeviceSheet(device: target) { updated in
+                Task { await store.edit(updated) }
+            }
+            .vvAppEnvironment(store)
+        }
+        .sheet(item: $browsingFiles) { target in
+            RemoteFilesSheet(session: store.session, fallbackDevice: target, inStream: false)
+                .vvAppEnvironment(store)
         }
         .fullScreenCover(item: $streaming, onDismiss: { adding = repair != nil }) { device in
             RemoteDesktop(device: device) {
-                rejected.insert(device.id)
                 repair = device
             }
+            .vvAppEnvironment(store)
         }
         .confirmationDialog("devices.forget", isPresented: .init(
             get: { forgotten != nil }, set: { if !$0 { forgotten = nil } }
         ), presenting: forgotten) { device in
             Button("devices.forget", role: .destructive) {
-                Task {
-                    do {
-                        try await library.forget(device)
-                        rejected.remove(device.id)
-                        await reload()
-                    } catch { self.error = error.localizedDescription }
-                }
+                Task { await store.forget(device) }
             }
         } message: { _ in Text("devices.forgetHelp") }
         .alert("error.devices", isPresented: .init(
-            get: { error != nil }, set: { if !$0 { error = nil } }
-        )) {
-            Button("action.retry") { Task { await reload() } }
-            Button("action.cancel", role: .cancel) {}
-        } message: { Text(verbatim: error ?? "") }
+            get: { store.lastError != nil },
+            set: { if !$0 { store.lastError = nil } }
+        ), presenting: store.lastError) { _ in
+            Button("action.retry") { Task { await store.manualRefresh() } }
+            Button("action.cancel", role: .cancel) { store.lastError = nil }
+        } message: { err in
+            Text(err.localizedKey, tableName: "Session")
+        }
+    }
+
+    private func updateBanner(_ candidate: VVUpdateReport) -> some View {
+        let title = store.format("update.availableTitle", candidate.displayVersion)
+        let firstNote = candidate.releaseNotes
+            .split(whereSeparator: \.isNewline)
+            .map { $0.trimmingCharacters(in: .whitespaces) }
+            .first { !$0.isEmpty }
+        return HStack(spacing: 14) {
+            Image(systemName: "arrow.down.circle.fill")
+                .font(.title2)
+                .foregroundStyle(.tint)
+            VStack(alignment: .leading, spacing: 3) {
+                Text(verbatim: title).font(.subheadline.bold())
+                if let firstNote {
+                    Text(verbatim: firstNote).font(.footnote).foregroundStyle(.secondary).lineLimit(1)
+                } else {
+                    Text("update.availableBody").font(.footnote).foregroundStyle(.secondary).lineLimit(1)
+                }
+            }
+            Spacer()
+            Button("update.skip") { updater.skip(candidate) }
+                .buttonStyle(.bordered)
+                .controlSize(.small)
+            Button("update.openRelease") { openURL(candidate.releaseURL) }
+                .buttonStyle(.borderedProminent)
+                .controlSize(.small)
+        }
+        .padding(14)
+        .background(Color(uiColor: .secondarySystemGroupedBackground), in: RoundedRectangle(cornerRadius: 16))
+    }
+
+    private func routeBadge(for device: VVDevice) -> (LocalizedStringKey, Color)? {
+        switch VVAppStore.availableRoute(for: device, discovered: store.discovered, mesh: mesh.status) {
+        case .lan: return ("route.lan", .green)
+        case .meshRelay: return ("route.relay", .orange)
+        case .meshP2P: return ("route.p2p", .cyan)
+        default: return nil
+        }
     }
 
     private func card(_ device: VVDevice) -> some View {
@@ -107,8 +236,23 @@ private struct DeviceLobby: View {
             HStack {
                 Image(systemName: "desktopcomputer")
                     .font(.largeTitle).foregroundStyle(.tint)
+                if let badge = routeBadge(for: device) {
+                    Text(badge.0)
+                        .font(.caption.bold())
+                        .padding(.horizontal, 8).padding(.vertical, 3)
+                        .background(badge.1.opacity(0.18), in: Capsule())
+                        .foregroundStyle(badge.1)
+                }
                 Spacer()
                 Menu {
+                    Button("devices.edit", systemImage: "pencil") { editing = device }
+                    if let mac = device.macAddress, !mac.isEmpty {
+                        Button("devices.wake", systemImage: "bolt.horizontal") {
+                            _ = VVLanDiscovery.sendWakeOnLan(macAddress: mac)
+                        }
+                    }
+                    Button("files.title", systemImage: "folder") { browsingFiles = device }
+                        .disabled(device.requiresPairing)
                     Button("devices.repair", systemImage: "link") {
                         repair = device
                         adding = true
@@ -126,7 +270,7 @@ private struct DeviceLobby: View {
                 Text(verbatim: device.address).foregroundStyle(.secondary).lineLimit(1)
             }
             Button {
-                if rejected.contains(device.id) {
+                if device.requiresPairing {
                     repair = device
                     adding = true
                 } else {
@@ -134,7 +278,7 @@ private struct DeviceLobby: View {
                 }
             } label: {
                 Group {
-                    if rejected.contains(device.id) {
+                    if device.requiresPairing {
                         Label("devices.repair", systemImage: "link")
                     } else {
                         Label("devices.connect", systemImage: "play.fill")
@@ -148,13 +292,29 @@ private struct DeviceLobby: View {
         .background(Color(uiColor: .secondarySystemGroupedBackground), in: RoundedRectangle(cornerRadius: 22))
     }
 
-    @MainActor private func reload() async {
-        defer { loading = false }
-        do {
-            devices = try await library.devices()
-            rejected = Set(devices.filter(\.requiresPairing).map(\.id))
+    private func lanCard(_ host: VVLanHost) -> some View {
+        VStack(alignment: .leading, spacing: 14) {
+            HStack {
+                Image(systemName: "desktopcomputer.and.arrow.down")
+                    .font(.title).foregroundStyle(.green)
+                Spacer()
+                Text("route.lan").font(.caption.bold()).foregroundStyle(.green)
+            }
+            VStack(alignment: .leading, spacing: 4) {
+                Text(verbatim: host.name).font(.headline).lineLimit(1)
+                Text(verbatim: host.endpoint).font(.subheadline).foregroundStyle(.secondary).lineLimit(1)
+            }
+            Button {
+                prefillAddress = host.endpoint
+                prefillName = host.name
+                adding = true
+            } label: {
+                Label("devices.pair", systemImage: "link").frame(maxWidth: .infinity)
+            }
+            .buttonStyle(.bordered)
+            .controlSize(.large)
         }
-        catch is CancellationError {}
-        catch { self.error = error.localizedDescription }
+        .padding(20)
+        .background(Color(uiColor: .secondarySystemGroupedBackground), in: RoundedRectangle(cornerRadius: 22))
     }
 }

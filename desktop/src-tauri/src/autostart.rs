@@ -134,12 +134,16 @@ pub fn apply_autostart_enabled(enabled: bool) -> AutostartStatus {
                         "sc.exe",
                         &["config", WIN_SERVICE_NAME, "binPath=", &svc_bin, "start=", "auto", "DisplayName=", crate::ui_language::host_service()],
                     );
+                    let _ = run_hidden_cmd(&bin_str, &["--grant-service-start-dacl"]);
                     let _ = run_hidden_cmd("sc.exe", &["start", WIN_SERVICE_NAME]);
                 }
             }
         } else {
             let _ = run_hidden_cmd("reg", &["delete", WIN_RUN_KEY, "/v", WIN_RUN_VALUE_NAME, "/f"]);
             let _ = run_hidden_cmd("reg", &["delete", WIN_MACHINE_RUN_KEY, "/v", WIN_RUN_VALUE_NAME, "/f"]);
+            if let Some(daemon_bin) = HostDaemonSupervisor::resolve_daemon_binary() {
+                let _ = run_hidden_cmd(&daemon_bin.to_string_lossy(), &["--grant-service-start-dacl"]);
+            }
             let _ = run_hidden_cmd("sc.exe", &["config", WIN_SERVICE_NAME, "start=", "demand"]);
             let _ = run_hidden_cmd(
                 "reg",

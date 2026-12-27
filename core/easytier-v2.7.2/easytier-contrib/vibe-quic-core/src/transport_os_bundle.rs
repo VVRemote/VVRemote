@@ -569,45 +569,106 @@ fn process_os_recv_batch(
     let mut stun_resp = [0u8; VspTraversalPolicy::STUN_MAX_PRFLX_RESPONSE_BYTES];
     let mut write_idx = 0usize;
     for read_idx in 0..n {
-        let pkt_len = meta[read_idx].len.min(bufs[read_idx].len());
+        let mut pkt_len = meta[read_idx].len.min(bufs[read_idx].len());
         let peer_unmapped = unmap_v4_socket_addr(meta[read_idx].addr);
-        let mut matched_outbound_stun = false;
-        if pkt_len >= VspTraversalPolicy::STUN_HEADER_BYTES
-            && (bufs[read_idx][0] & 0xC0) == 0x00
-            && let Some(resp_opt) = try_handle_inbound_stun_packet_ex(
-                &bufs[read_idx][..pkt_len],
-                peer_unmapped,
-                stun_limiter,
-                prflx_filter,
-                &mut stun_resp,
-                &mut matched_outbound_stun,
-            )
-        {
-            if matched_outbound_stun {
-                let peer_v6 = ensure_v6_socket_addr(peer_unmapped);
-                let matches_active_host = match client_gate {
-                    Some(g) => g.active_phys_v6 == Some(peer_v6),
-                    None => true,
-                };
-                if matches_active_host {
-                    last_physical_rx_ns.store(filter_mono_ns(), Ordering::Release);
+        let stride = meta[read_idx].stride;
+        if stride > 0 && pkt_len > stride {
+            let mut seg_start = 0usize;
+            let mut kept_len = 0usize;
+            while seg_start < pkt_len {
+                let seg_end = (seg_start + stride).min(pkt_len);
+                let seg_len = seg_end - seg_start;
+                let mut matched_outbound_stun = false;
+                if seg_len >= VspTraversalPolicy::STUN_HEADER_BYTES
+                    && (bufs[read_idx][seg_start] & 0xC0) == 0x00
+                    && let Some(resp_opt) = try_handle_inbound_stun_packet_ex(
+                        &bufs[read_idx][seg_start..seg_end],
+                        peer_unmapped,
+                        stun_limiter,
+                        prflx_filter,
+                        &mut stun_resp,
+                        &mut matched_outbound_stun,
+                    )
+                {
+                    if matched_outbound_stun {
+                        let peer_v6 = ensure_v6_socket_addr(peer_unmapped);
+                        let matches_active_host = match client_gate {
+                            Some(g) => g.active_phys_v6 == Some(peer_v6),
+                            None => true,
+                        };
+                        if matches_active_host {
+                            last_physical_rx_ns.store(filter_mono_ns(), Ordering::Release);
+                        }
+                    }
+                    if let Some(resp_len) = resp_opt {
+                        let dst_v6 = ensure_v6_socket_addr(peer_unmapped);
+                        let _ = tx_bundle.try_send_os(
+                            &Transmit {
+                                destination: dst_v6,
+                                ecn: None,
+                                contents: &stun_resp[..resp_len],
+                                segment_size: None,
+                                src_ip: meta[read_idx].dst_ip,
+                            },
+                            dst_v6,
+                            peer_unmapped,
+                        );
+                    }
+                } else {
+                    if kept_len != seg_start {
+                        bufs[read_idx].copy_within(seg_start..seg_end, kept_len);
+                    }
+                    kept_len += seg_len;
                 }
+                seg_start = seg_end;
             }
-            if let Some(resp_len) = resp_opt {
-                let dst_v6 = ensure_v6_socket_addr(peer_unmapped);
-                let _ = tx_bundle.try_send_os(
-                    &Transmit {
-                        destination: dst_v6,
-                        ecn: None,
-                        contents: &stun_resp[..resp_len],
-                        segment_size: None,
-                        src_ip: meta[read_idx].dst_ip,
-                    },
-                    dst_v6,
+            if kept_len == 0 {
+                continue;
+            }
+            pkt_len = kept_len;
+            meta[read_idx].len = kept_len;
+            if kept_len <= stride {
+                meta[read_idx].stride = kept_len;
+            }
+        } else {
+            let mut matched_outbound_stun = false;
+            if pkt_len >= VspTraversalPolicy::STUN_HEADER_BYTES
+                && (bufs[read_idx][0] & 0xC0) == 0x00
+                && let Some(resp_opt) = try_handle_inbound_stun_packet_ex(
+                    &bufs[read_idx][..pkt_len],
                     peer_unmapped,
-                );
+                    stun_limiter,
+                    prflx_filter,
+                    &mut stun_resp,
+                    &mut matched_outbound_stun,
+                )
+            {
+                if matched_outbound_stun {
+                    let peer_v6 = ensure_v6_socket_addr(peer_unmapped);
+                    let matches_active_host = match client_gate {
+                        Some(g) => g.active_phys_v6 == Some(peer_v6),
+                        None => true,
+                    };
+                    if matches_active_host {
+                        last_physical_rx_ns.store(filter_mono_ns(), Ordering::Release);
+                    }
+                }
+                if let Some(resp_len) = resp_opt {
+                    let dst_v6 = ensure_v6_socket_addr(peer_unmapped);
+                    let _ = tx_bundle.try_send_os(
+                        &Transmit {
+                            destination: dst_v6,
+                            ecn: None,
+                            contents: &stun_resp[..resp_len],
+                            segment_size: None,
+                            src_ip: meta[read_idx].dst_ip,
+                        },
+                        dst_v6,
+                        peer_unmapped,
+                    );
+                }
+                continue;
             }
-            continue;
         }
         if write_idx != read_idx {
             let copy_len = pkt_len.min(bufs[write_idx].len());

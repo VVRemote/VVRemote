@@ -43,10 +43,22 @@ export function formatResolutionShort(res: string): string {
 }
 
 export function formatEncoderShort(raw: string): string {
+  if (!raw || raw === '待握手探测' || raw === 'Awaiting handshake') return tr('devices.pending');
+  if (raw === '硬件编码' || raw === 'Hardware encoder') return tr('devices.hardwareEncoder');
+  if (raw === '异地组网' || raw === 'Mesh') return tr('devices.mesh');
   if (raw.includes('NVENC')) return 'NVENC AV1';
   if (raw.includes('VideoToolbox')) return 'VT HEVC';
   if (raw.includes('VAAPI')) return 'VAAPI AV1';
   return raw;
+}
+
+function formatPrimaryAppTitle(host: FleetDeviceCard): string {
+  const first = host.apps[0];
+  if (!first) return tr('devices.livePreview');
+  if (first.app_id === 1 || first.title === '完整桌面' || first.title === 'Full desktop') {
+    return tr('applications.desktop');
+  }
+  return first.title;
 }
 
 function renderRouteBadge(route: FleetRouteBadge, paired = false) {
@@ -304,7 +316,7 @@ export function FleetScreenWallGrid({
             </header>
             <div className="aspect-video w-full rounded-[6px] border border-vd-border bg-vd-lowest p-3.5 flex flex-col justify-between">
               <span className="font-mono text-xs text-vd-muted">
-                {host.apps[0]?.title ?? tr('devices.livePreview')}
+                {formatPrimaryAppTitle(host)}
               </span>
               <div
                 className={cn(

@@ -61,6 +61,7 @@ public class PcView extends AppCompatActivity implements AdapterFragmentCallback
     private PcGridAdapter pcGridAdapter;
     private ShortcutHelper shortcutHelper;
     private ComputerManagerService.ComputerManagerBinder managerBinder;
+    private ComputerManagerListener activeComputerListener;
     private boolean freezeUpdates, runningPolling, inForeground, completeOnCreateCalled;
     private ComputerDetails.AddressTuple pendingPairingAddress;
     private String pendingPairingPin, pendingPairingPassphrase;
@@ -242,7 +243,11 @@ public class PcView extends AppCompatActivity implements AdapterFragmentCallback
     private void startComputerUpdates() {
         if (managerBinder != null && !runningPolling && inForeground) {
             freezeUpdates = false;
-            managerBinder.startPolling(new ComputerManagerListener() {
+            if (pcGridAdapter != null) {
+                PcViewRenderSync.reconcileSnapshot(
+                        this, pcGridAdapter, noPcFoundLayout, managerBinder.snapshotComputers());
+            }
+            activeComputerListener = new ComputerManagerListener() {
                 @Override
                 public void notifyComputerUpdated(final ComputerDetails details) {
                     if (!freezeUpdates) {
@@ -275,7 +280,8 @@ public class PcView extends AppCompatActivity implements AdapterFragmentCallback
                         }
                     }
                 }
-            });
+            };
+            managerBinder.startPolling(activeComputerListener);
             runningPolling = true;
         }
         if (inForeground && pcGridAdapter != null) {
@@ -290,7 +296,9 @@ public class PcView extends AppCompatActivity implements AdapterFragmentCallback
                 return;
             }
             freezeUpdates = true;
-            managerBinder.stopPolling();
+            ComputerManagerListener old = activeComputerListener;
+            activeComputerListener = null;
+            managerBinder.stopPolling(old);
             if (wait) {
                 managerBinder.waitForPollingStopped();
             }
@@ -544,7 +552,9 @@ public class PcView extends AppCompatActivity implements AdapterFragmentCallback
                             b.invalidateStateForComputer(targetUuid);
                         });
                     }
-                    computer.captureRenderSnapshot(computer.details);
+                    computer.captureRenderSnapshot(computer.details,
+                            PcViewRenderSync.computeExternalFlags(PcView.this, computer.details),
+                            PcViewRenderSync.computeAddressHash(computer.details));
                     pcGridAdapter.notifyDataSetChanged();
                 });
                 return true;
@@ -604,53 +614,7 @@ public class PcView extends AppCompatActivity implements AdapterFragmentCallback
     }
 
     private void updateComputer(ComputerDetails details) {
-        if (details == null || details.uuid == null) {
-            return;
-        }
-        PairingRecovery.enforce(this, details);
-        ComputerObject existingEntry = null;
-        for (int i = pcGridAdapter.getCount() - 1; i >= 0; i--) {
-            ComputerObject computer = (ComputerObject) pcGridAdapter.getItem(i);
-            boolean sameRefOrUuid = (computer.details == details)
-                    || details.uuid.equals(computer.details.uuid);
-            boolean sameIp = !sameRefOrUuid
-                    && VibeHostDiscoveryBridge.matchesDiscoveredComputer(computer.details, details);
-            if (sameRefOrUuid || sameIp) {
-                boolean legacyGhost = !VibeHostDiscoveryBridge.isVspNativeOnlyComputer(details)
-                        || !VibeHostDiscoveryBridge.isVspNativeOnlyComputer(computer.details);
-                if (sameIp && legacyGhost && VibeHostDiscoveryBridge.isComputerPaired(this, computer.details)
-                        && !VibeHostDiscoveryBridge.isComputerPaired(this, details)) {
-                    return;
-                }
-                if (existingEntry == null) {
-                    existingEntry = computer;
-                } else {
-                    pcGridAdapter.removeComputer(computer);
-                }
-            }
-        }
-
-        if (existingEntry != null) {
-            boolean nameChanged = !Objects.equals(existingEntry.renderedName, details.name);
-            boolean visualChanged = existingEntry.hasRenderDiff(details)
-                    || !Objects.equals(existingEntry.details.uuid, details.uuid);
-            existingEntry.details = details;
-            existingEntry.captureRenderSnapshot(details);
-            if (nameChanged) {
-                pcGridAdapter.sortList();
-            }
-            if (visualChanged) {
-                pcGridAdapter.notifyDataSetChanged();
-                VibePcViewUiHelper.updateOnlineCounter(this, pcGridAdapter);
-            }
-        } else {
-            pcGridAdapter.addComputer(new ComputerObject(details));
-            if (noPcFoundLayout != null) {
-                noPcFoundLayout.setVisibility(View.INVISIBLE);
-            }
-            pcGridAdapter.notifyDataSetChanged();
-            VibePcViewUiHelper.updateOnlineCounter(this, pcGridAdapter);
-        }
+        PcViewRenderSync.updateComputer(this, pcGridAdapter, noPcFoundLayout, details);
     }
 
     @Override
@@ -688,43 +652,41 @@ public class PcView extends AppCompatActivity implements AdapterFragmentCallback
         String renderedName;
         ComputerDetails.State renderedState;
         PairState renderedPairState;
-        ComputerDetails.AddressTuple renderedActiveAddress;
-        ComputerDetails.AddressTuple renderedEasyTierAddress;
-        ComputerDetails.AddressTuple renderedLocalAddress;
         int renderedRunningGameId;
         int renderedMeshCost;
         ComputerDetails.MeshStage renderedMeshStage;
+        int renderedExternalFlags;
+        int renderedAddressHash;
 
         public ComputerObject(ComputerDetails details) {
             if (details == null) {
                 throw new IllegalArgumentException("details must not be null");
             }
             this.details = details;
-            captureRenderSnapshot(details);
+            captureRenderSnapshot(details, PcViewRenderSync.computeExternalFlags(null, details),
+                    PcViewRenderSync.computeAddressHash(details));
         }
 
-        boolean hasRenderDiff(ComputerDetails next) {
+        boolean hasRenderDiff(ComputerDetails next, int nextFlags, int nextAddrHash) {
             return renderedState != next.state
                     || renderedPairState != next.pairState
                     || renderedRunningGameId != next.runningGameId
                     || renderedMeshCost != next.meshRouteCost
                     || renderedMeshStage != next.meshStage
-                    || !Objects.equals(renderedName, next.name)
-                    || !Objects.equals(renderedActiveAddress, next.activeAddress)
-                    || !Objects.equals(renderedEasyTierAddress, next.easyTierAddress)
-                    || !Objects.equals(renderedLocalAddress, next.localAddress);
+                    || renderedExternalFlags != nextFlags
+                    || renderedAddressHash != nextAddrHash
+                    || !Objects.equals(renderedName, next.name);
         }
 
-        void captureRenderSnapshot(ComputerDetails snap) {
+        void captureRenderSnapshot(ComputerDetails snap, int extFlags, int addrHash) {
             this.renderedName = snap.name;
             this.renderedState = snap.state;
             this.renderedMeshCost = snap.meshRouteCost;
             this.renderedMeshStage = snap.meshStage;
             this.renderedPairState = snap.pairState;
-            this.renderedActiveAddress = snap.activeAddress;
-            this.renderedEasyTierAddress = snap.easyTierAddress;
-            this.renderedLocalAddress = snap.localAddress;
             this.renderedRunningGameId = snap.runningGameId;
+            this.renderedExternalFlags = extFlags;
+            this.renderedAddressHash = addrHash;
         }
 
         @Override

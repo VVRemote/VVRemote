@@ -296,7 +296,10 @@ impl VibeQuicServer {
                             }
                         }
                     }
-                    DGRAM_INPUT_SNAPSHOT if (grant.permissions_mask & PERM_INPUT) != 0 => {
+                    DGRAM_INPUT_SNAPSHOT
+                        if (dgram_state.live_permissions(&client_ed25519, grant) & PERM_INPUT)
+                            != 0 =>
+                    {
                         if let Some(pkt) = InputSnapshotPacket::decode(dgram) {
                             let accum_legacy =
                                 !dgram_state.event_queue_mode.load(Ordering::Acquire);
@@ -488,7 +491,11 @@ impl VibeQuicServer {
                             }
                         }
                     }
-                    DGRAM_AUDIO_UPLINK_MIC if (grant.permissions_mask & PERM_MIC_UPLINK) != 0 => {
+                    DGRAM_AUDIO_UPLINK_MIC
+                        if (dgram_state.live_permissions(&client_ed25519, grant)
+                            & PERM_MIC_UPLINK)
+                            != 0 =>
+                    {
                         if let Some((mic_hdr, opus_bytes)) = AudioUplinkMicHeader::decode(dgram) {
                             let aligned_opt = {
                                 let mut aligner = dgram_state.aec_aligner.lock().unwrap();
@@ -541,7 +548,15 @@ impl VibeQuicServer {
                 let history = touch_timing.clone();
                 let owner = uni_conn.stable_id();
                 tokio::spawn(async move {
-                    let _ = Self::handle_extension_uni_stream(&mut recv, st, grant, history, owner).await;
+                    let _ = Self::handle_extension_uni_stream(
+                        &mut recv,
+                        st,
+                        client_ed25519,
+                        grant,
+                        history,
+                        owner,
+                    )
+                    .await;
                 });
             }
         });
@@ -552,9 +567,16 @@ impl VibeQuicServer {
             let c_ref = conn.clone();
             let tracker_ref = teardown_tracker.clone();
             tokio::spawn(async move {
-                let _ =
-                    Self::handle_bi_stream(&mut send, &mut recv, &c_ref, st, grant, tracker_ref)
-                        .await;
+                let _ = Self::handle_bi_stream(
+                    &mut send,
+                    &mut recv,
+                    &c_ref,
+                    st,
+                    client_ed25519,
+                    grant,
+                    tracker_ref,
+                )
+                .await;
             });
         }
     }

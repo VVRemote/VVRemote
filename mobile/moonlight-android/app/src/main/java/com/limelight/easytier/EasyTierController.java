@@ -743,7 +743,7 @@ public final class EasyTierController {
         lastError = null;
         underlayTracker.clearDnsCache();
         peerProbes.clear();
-        if (changed) {
+        if (changed || !getConfig().enabled) {
             notifyListeners();
         }
     }

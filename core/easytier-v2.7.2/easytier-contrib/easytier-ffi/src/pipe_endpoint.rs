@@ -302,6 +302,17 @@ impl EasyTierRawPipe {
             .overlay_cost
     }
 
+    pub(crate) fn peer_underlay_lan_ipv4(&self, peer_id: u32) -> Option<std::net::Ipv4Addr> {
+        self.topology_cache
+            .read()
+            .ok()?
+            .by_peer
+            .get(&peer_id)?
+            .underlay_lan_ipv4
+            .parse::<std::net::Ipv4Addr>()
+            .ok()
+    }
+
     pub fn reachable_peer_ids(&self) -> Vec<u32> {
         let guard = self
             .topology_cache
@@ -476,6 +487,7 @@ pub(crate) fn start_raw_pipe_with(
     };
     if let Some(old_pipe) = evicted_old_pipe {
         old_pipe.shutdown();
+        vibe_quic_core::nat_rendezvous::invalidate_observations();
     }
 
     let handle = NEXT_PIPE_HANDLE.fetch_add(1, Ordering::Relaxed);
@@ -736,6 +748,7 @@ fn detach_raw_pipe(handle: u64) -> Option<Arc<EasyTierRawPipe>> {
 pub(crate) fn finish_stop_raw_pipe(pipe: Arc<EasyTierRawPipe>) {
     let handle = pipe.handle();
     pipe.shutdown();
+    vibe_quic_core::nat_rendezvous::invalidate_observations();
     push_pipe_diag(
         DIAG_LEVEL_INFO,
         "INFO",

@@ -35,7 +35,11 @@ import java.util.function.Supplier;
  * Unified VSP/1 pairing (6-digit LAN-only PIN + QR/key scanner), unpairing, and Wake-on-LAN
  * actions for {@link PcView}.
  */
-final class PcViewPairingAndActionsHelper {
+public final class PcViewPairingAndActionsHelper {
+
+    public static boolean hasActivePinPairing() {
+        return ACTIVE_PIN_SESSION.get() != null;
+    }
 
     interface PairingHostCallbacks {
         void stopUpdatesForPairing();

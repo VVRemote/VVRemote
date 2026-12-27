@@ -41,6 +41,8 @@ namespace platf::winlogon_agent {
       }
       width_ = 0;
       height_ = 0;
+      frame_seq_ = 0;
+      output_desktop_rect_ = {};
       last_sent_client_pid_ = 0;
     }
 
@@ -95,17 +97,42 @@ namespace platf::winlogon_agent {
           if (client_pid != last_sent_client_pid_ || client_gen32 != generation_) {
             return publish_response_handle(client_pid, client_gen32, on_winlogon, last_qpc_, resp);
           }
+          populate_frame_metadata(on_winlogon, last_qpc_, resp);
           return BrokerStatus::TimeoutNoFrame;
         }
+#ifdef _MSC_VER
+        if (seed_initial_static_frame_via_gdi()) {
+          return publish_response_handle(client_pid, client_gen32, on_winlogon, last_qpc_, resp);
+        }
+#endif
         return BrokerStatus::TimeoutNoFrame;
       }
       if (hr == DXGI_ERROR_ACCESS_LOST || hr == DXGI_ERROR_ACCESS_DENIED || hr == DXGI_ERROR_INVALID_CALL) {
         reset_duplication();
         return BrokerStatus::DesktopSwitchReinit;
       }
-      if (FAILED(hr) || !desktop_res) {
+      if (FAILED(hr)) {
         reset_duplication();
         return BrokerStatus::DeviceOrDuplicationError;
+      }
+      struct ScopedFrameRelease {
+        IDXGIOutputDuplication *dup = nullptr;
+        ~ScopedFrameRelease() {
+          if (dup) (void) dup->ReleaseFrame();
+        }
+      } release_guard {duplication_.Get()};
+
+      // Pointer-only updates (`LastPresentTime == 0`) legitimately return `S_OK` with `desktop_res == nullptr`.
+      // Never reset the D3D11 duplicator on cursor movement; reuse the last captured desktop surface.
+      if (fi.LastPresentTime.QuadPart == 0 || !desktop_res) {
+        if (frame_seq_ > 0 && shared_read_nt_handle_ != nullptr) {
+          if (client_pid != last_sent_client_pid_ || client_gen32 != generation_) {
+            return publish_response_handle(client_pid, client_gen32, on_winlogon, last_qpc_, resp);
+          }
+          populate_frame_metadata(on_winlogon, last_qpc_, resp);
+          return BrokerStatus::TimeoutNoFrame;
+        }
+        return BrokerStatus::TimeoutNoFrame;
       }
 
       Microsoft::WRL::ComPtr<ID3D11Texture2D> src_tex;
@@ -114,7 +141,6 @@ namespace platf::winlogon_agent {
         src_tex->GetDesc(&desc);
         if (!shared_tex_ || desc.Width != width_ || desc.Height != height_ || desc.Format != format_) {
           if (!allocate_shared_read_only_texture(desc.Width, desc.Height, desc.Format)) {
-            duplication_->ReleaseFrame();
             return BrokerStatus::DeviceOrDuplicationError;
           }
         }
@@ -132,7 +158,6 @@ namespace platf::winlogon_agent {
                         : static_cast<uint64_t>(qpc.QuadPart);
         }
       }
-      duplication_->ReleaseFrame();
       return publish_response_handle(client_pid, client_gen32, on_winlogon, last_qpc_, resp);
     }
 
@@ -143,23 +168,55 @@ namespace platf::winlogon_agent {
       if (FAILED(CreateDXGIFactory1(IID_PPV_ARGS(&factory)))) return false;
 
       Microsoft::WRL::ComPtr<IDXGIAdapter1> chosen_adapter;
+      Microsoft::WRL::ComPtr<IDXGIOutput> chosen_output;
       const bool want_specific_luid = (target_luid.LowPart != 0 || target_luid.HighPart != 0);
-      for (UINT idx = 0;; ++idx) {
-        Microsoft::WRL::ComPtr<IDXGIAdapter1> ad;
-        if (factory->EnumAdapters1(idx, &ad) == DXGI_ERROR_NOT_FOUND) break;
-        DXGI_ADAPTER_DESC1 adesc {};
-        if (SUCCEEDED(ad->GetDesc1(&adesc))) {
-          if (!want_specific_luid && !chosen_adapter) {
-            chosen_adapter = ad;
-            active_luid_ = adesc.AdapterLuid;
-            break;
+#ifdef _MSC_VER
+      if (!want_specific_luid) {
+        for (UINT idx = 0;; ++idx) {
+          Microsoft::WRL::ComPtr<IDXGIAdapter1> ad;
+          if (factory->EnumAdapters1(idx, &ad) == DXGI_ERROR_NOT_FOUND || !ad) break;
+          DXGI_ADAPTER_DESC1 adesc {};
+          if (FAILED(ad->GetDesc1(&adesc))) continue;
+          for (UINT oidx = 0;; ++oidx) {
+            Microsoft::WRL::ComPtr<IDXGIOutput> out;
+            if (ad->EnumOutputs(oidx, &out) == DXGI_ERROR_NOT_FOUND || !out) break;
+            DXGI_OUTPUT_DESC odesc {};
+            if (FAILED(out->GetDesc(&odesc)) || !odesc.AttachedToDesktop) continue;
+            MONITORINFOEXW mi {};
+            mi.cbSize = sizeof(mi);
+            const bool is_prim = (odesc.Monitor && GetMonitorInfoW(odesc.Monitor, &mi))
+              ? ((mi.dwFlags & MONITORINFOF_PRIMARY) != 0)
+              : (odesc.DesktopCoordinates.left == 0 && odesc.DesktopCoordinates.top == 0);
+            if (!chosen_output || is_prim) {
+              chosen_adapter = ad;
+              chosen_output = out;
+              active_luid_ = adesc.AdapterLuid;
+              output_idx = oidx;
+              if (is_prim) break;
+            }
           }
-          if (want_specific_luid &&
-              adesc.AdapterLuid.LowPart == target_luid.LowPart &&
-              adesc.AdapterLuid.HighPart == target_luid.HighPart) {
-            chosen_adapter = ad;
-            active_luid_ = adesc.AdapterLuid;
-            break;
+          if (chosen_output) break;
+        }
+      }
+#endif
+      if (!chosen_adapter) {
+        for (UINT idx = 0;; ++idx) {
+          Microsoft::WRL::ComPtr<IDXGIAdapter1> ad;
+          if (factory->EnumAdapters1(idx, &ad) == DXGI_ERROR_NOT_FOUND) break;
+          DXGI_ADAPTER_DESC1 adesc {};
+          if (SUCCEEDED(ad->GetDesc1(&adesc))) {
+            if (!want_specific_luid && !chosen_adapter) {
+              chosen_adapter = ad;
+              active_luid_ = adesc.AdapterLuid;
+              break;
+            }
+            if (want_specific_luid &&
+                adesc.AdapterLuid.LowPart == target_luid.LowPart &&
+                adesc.AdapterLuid.HighPart == target_luid.HighPart) {
+              chosen_adapter = ad;
+              active_luid_ = adesc.AdapterLuid;
+              break;
+            }
           }
         }
       }
@@ -181,16 +238,91 @@ namespace platf::winlogon_agent {
         return false;
       }
 
-      // Strictly bind ONLY requested `output_idx` (never silently substitute monitor 0 with mismatched dimensions!):
-      Microsoft::WRL::ComPtr<IDXGIOutput> out0;
-      if (FAILED(chosen_adapter->EnumOutputs(output_idx, &out0)) || !out0) {
+      // Strictly bind ONLY requested `output_idx` when `want_specific_luid` is true:
+      Microsoft::WRL::ComPtr<IDXGIOutput> out0 = chosen_output;
+      if (!out0 && (FAILED(chosen_adapter->EnumOutputs(output_idx, &out0)) || !out0)) {
         return false;
       }
       active_output_idx_ = output_idx;
+#ifdef _MSC_VER
+      DXGI_OUTPUT_DESC odesc {};
+      if (SUCCEEDED(out0->GetDesc(&odesc))) {
+        output_desktop_rect_ = odesc.DesktopCoordinates;
+      }
+#endif
 
       Microsoft::WRL::ComPtr<IDXGIOutput1> out1;
       return SUCCEEDED(out0.As(&out1)) && SUCCEEDED(out1->DuplicateOutput(dev_.Get(), &duplication_));
     }
+
+#ifdef _MSC_VER
+    bool seed_initial_static_frame_via_gdi() noexcept {
+      if (!dev_ || !ctx_) return false;
+      const int w = output_desktop_rect_.right - output_desktop_rect_.left;
+      const int h = output_desktop_rect_.bottom - output_desktop_rect_.top;
+      if (w <= 0 || h <= 0) return false;
+      HDC screen_dc = GetDC(nullptr);
+      if (!screen_dc) return false;
+      HDC mem_dc = CreateCompatibleDC(screen_dc);
+      if (!mem_dc) {
+        ReleaseDC(nullptr, screen_dc);
+        return false;
+      }
+      BITMAPINFO bmi {};
+      bmi.bmiHeader.biSize = sizeof(BITMAPINFOHEADER);
+      bmi.bmiHeader.biWidth = w;
+      bmi.bmiHeader.biHeight = -h;
+      bmi.bmiHeader.biPlanes = 1;
+      bmi.bmiHeader.biBitCount = 32;
+      bmi.bmiHeader.biCompression = BI_RGB;
+      void *bits = nullptr;
+      HBITMAP dib = CreateDIBSection(screen_dc, &bmi, DIB_RGB_COLORS, &bits, nullptr, 0);
+      if (!dib || !bits) {
+        if (dib) DeleteObject(dib);
+        DeleteDC(mem_dc);
+        ReleaseDC(nullptr, screen_dc);
+        return false;
+      }
+      HGDIOBJ old_obj = SelectObject(mem_dc, dib);
+      const BOOL blt_ok = BitBlt(
+        mem_dc, 0, 0, w, h, screen_dc, output_desktop_rect_.left, output_desktop_rect_.top, SRCCOPY);
+      SelectObject(mem_dc, old_obj);
+      DeleteDC(mem_dc);
+      ReleaseDC(nullptr, screen_dc);
+      if (!blt_ok) {
+        DeleteObject(dib);
+        return false;
+      }
+      auto *px = static_cast<uint8_t *>(bits);
+      const std::size_t total_bytes = static_cast<std::size_t>(w) * static_cast<std::size_t>(h) * 4U;
+      for (std::size_t off = 3; off < total_bytes; off += 4U) {
+        px[off] = 0xFFU;
+      }
+      const UINT uw = static_cast<UINT>(w);
+      const UINT uh = static_cast<UINT>(h);
+      bool uploaded = (shared_tex_ && uw == width_ && uh == height_ && format_ == DXGI_FORMAT_B8G8R8A8_UNORM)
+                        ? true
+                        : allocate_shared_read_only_texture(uw, uh, DXGI_FORMAT_B8G8R8A8_UNORM);
+      if (uploaded && keyed_mutex_) {
+        const HRESULT lock_hr = keyed_mutex_->AcquireSync(0, 100);
+        if (lock_hr == S_OK || lock_hr == static_cast<HRESULT>(WAIT_ABANDONED)) {
+          ctx_->UpdateSubresource(shared_tex_.Get(), 0, nullptr, bits, uw * 4U, 0U);
+          ctx_->Flush();
+          (void) keyed_mutex_->ReleaseSync(0);
+          ++frame_seq_;
+          LARGE_INTEGER qpc {};
+          QueryPerformanceCounter(&qpc);
+          last_qpc_ = static_cast<uint64_t>(qpc.QuadPart);
+        } else {
+          uploaded = false;
+        }
+      } else {
+        uploaded = false;
+      }
+      DeleteObject(dib);
+      return uploaded;
+    }
+#endif
 
     bool allocate_shared_read_only_texture(UINT w, UINT h, DXGI_FORMAT fmt) noexcept {
       keyed_mutex_.Reset();
@@ -230,14 +362,11 @@ namespace platf::winlogon_agent {
       return true;
     }
 
-    winlogon_broker::BrokerStatus publish_response_handle(
-      DWORD client_pid,
-      uint32_t client_known_generation,
+    void populate_frame_metadata(
       bool on_winlogon,
       uint64_t qpc,
       winlogon_broker::BrokerResponsePacket &resp
-    ) noexcept {
-      using winlogon_broker::BrokerStatus;
+    ) const noexcept {
       resp.frame_id = frame_seq_;
       resp.acquired_qpc = qpc;
       resp.width = width_;
@@ -247,6 +376,17 @@ namespace platf::winlogon_agent {
       resp.adapter_luid_low = active_luid_.LowPart;
       resp.on_winlogon_desktop = on_winlogon ? 1 : 0;
       resp.texture_generation = generation_;
+    }
+
+    winlogon_broker::BrokerStatus publish_response_handle(
+      DWORD client_pid,
+      uint32_t client_known_generation,
+      bool on_winlogon,
+      uint64_t qpc,
+      winlogon_broker::BrokerResponsePacket &resp
+    ) noexcept {
+      using winlogon_broker::BrokerStatus;
+      populate_frame_metadata(on_winlogon, qpc, resp);
 
       const bool needs_dup_handle =
         (client_pid != last_sent_client_pid_) || (client_known_generation != generation_);
@@ -280,6 +420,7 @@ namespace platf::winlogon_agent {
     HANDLE shared_read_nt_handle_ = nullptr;
     LUID active_luid_ {};
     uint32_t active_output_idx_ = 0;
+    RECT output_desktop_rect_ {};
     UINT width_ = 0;
     UINT height_ = 0;
     DXGI_FORMAT format_ = DXGI_FORMAT_B8G8R8A8_UNORM;

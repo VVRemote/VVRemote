@@ -98,7 +98,7 @@ fn default_machine_id_state_dir() -> anyhow::Result<PathBuf> {
             env::var_os("XDG_DATA_HOME"),
             env::var_os("HOME"),
         )),
-        all(target_os = "macos", not(feature = "macos-ne")) => {
+        any(all(target_os = "macos", not(feature = "macos-ne")), target_os = "ios") => {
             let home = non_empty_os_string(env::var_os("HOME"))
                 .ok_or_else(|| anyhow::anyhow!("HOME is not set, cannot resolve machine id state directory"))?;
             Ok(PathBuf::from(home)

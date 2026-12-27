@@ -3,6 +3,7 @@
 #if defined(_WIN32)
   #include <windows.h>
   #include <atomic>
+  #include <utility>
   #include <vector>
 #endif
 
@@ -70,6 +71,58 @@ namespace vibe::host_daemon {
       return range.valid();
     }
     std::atomic_uint32_t next_output {1};
+    constexpr wchar_t kScaleRecoveryKeyW[] = L"Software\\VVRemote\\DisplayScaleRecovery";
+
+    void save_scale_recovery(const std::wstring &device, int original_percent) noexcept {
+      if (device.empty() || original_percent <= 0) return;
+      HKEY key = nullptr;
+      if (RegCreateKeyExW(HKEY_CURRENT_USER, kScaleRecoveryKeyW, 0, nullptr, 0, KEY_WRITE, nullptr, &key, nullptr) == ERROR_SUCCESS) {
+        const DWORD val = static_cast<DWORD>(original_percent);
+        (void) RegSetValueExW(key, device.c_str(), 0, REG_DWORD, reinterpret_cast<const BYTE *>(&val), sizeof(val));
+        RegCloseKey(key);
+      }
+    }
+
+    void clear_scale_recovery(const std::wstring &device) noexcept {
+      if (device.empty()) return;
+      HKEY key = nullptr;
+      if (RegOpenKeyExW(HKEY_CURRENT_USER, kScaleRecoveryKeyW, 0, KEY_SET_VALUE, &key) == ERROR_SUCCESS) {
+        (void) RegDeleteValueW(key, device.c_str());
+        RegCloseKey(key);
+      }
+    }
+
+    void restore_pending_scale_recovery() noexcept {
+      HKEY key = nullptr;
+      if (RegOpenKeyExW(HKEY_CURRENT_USER, kScaleRecoveryKeyW, 0, KEY_READ | KEY_SET_VALUE, &key) != ERROR_SUCCESS)
+        return;
+      std::vector<std::pair<std::wstring, int>> pending;
+      for (DWORD idx = 0;; ++idx) {
+        wchar_t name[128] {};
+        DWORD name_cch = static_cast<DWORD>(std::size(name));
+        DWORD type = 0, val = 0, val_cb = sizeof(val);
+        const LONG rc = RegEnumValueW(key, idx, name, &name_cch, nullptr, &type, reinterpret_cast<BYTE *>(&val), &val_cb);
+        if (rc != ERROR_SUCCESS) break;
+        if (type == REG_DWORD && val >= 100 && val <= 500) pending.emplace_back(name, static_cast<int>(val));
+      }
+      for (const auto &[dev, orig_pct] : pending) {
+        Output out {};
+        DisplayScaleRange cur {};
+        int rel = 0;
+        if (resolve(dev, out) && read_scale(out, cur)) {
+          if (cur.percent() == orig_pct) {
+            (void) RegDeleteValueW(key, dev.c_str());
+          } else if (cur.relative(orig_pct, rel)) {
+            ScaleChange chg {};
+            chg.header = {static_cast<DISPLAYCONFIG_DEVICE_INFO_TYPE>(-4), sizeof(chg), out.adapter, out.source};
+            chg.relative = rel;
+            if (DisplayConfigSetDeviceInfo(&chg.header) == ERROR_SUCCESS)
+              (void) RegDeleteValueW(key, dev.c_str());
+          }
+        }
+      }
+      RegCloseKey(key);
+    }
   }
 
   struct HostDisplayScale::Impl {
@@ -95,10 +148,14 @@ namespace vibe::host_daemon {
       int relative = 0;
       if (!range.relative(desired, relative)) return false;
       if (desired == range.percent()) return true;
+      if (!is_virtual && desired != original) save_scale_recovery(device, original);
       ScaleChange change {};
       change.header = {static_cast<DISPLAYCONFIG_DEVICE_INFO_TYPE>(-4), sizeof(change), output.adapter, output.source};
       change.relative = relative;
-      if (DisplayConfigSetDeviceInfo(&change.header) != ERROR_SUCCESS) return false;
+      if (DisplayConfigSetDeviceInfo(&change.header) != ERROR_SUCCESS) {
+        if (!changed && !is_virtual) clear_scale_recovery(device);
+        return false;
+      }
       changed = true;
       for (int i = 0; i < 5; ++i) {
         if (i) Sleep(25);
@@ -107,6 +164,7 @@ namespace vibe::host_daemon {
         range = now;
         if (range.percent() == desired) {
           changed = desired != original;
+          if (!changed && !is_virtual) clear_scale_recovery(device);
           return true;
         }
       }
@@ -116,6 +174,7 @@ namespace vibe::host_daemon {
 
   HostDisplayScale::HostDisplayScale(const std::wstring &device, bool is_virtual)
       : impl_(std::make_unique<Impl>()) {
+    restore_pending_scale_recovery();
     impl_->device = device;
     impl_->is_virtual = is_virtual;
     if (device.empty() && !is_virtual) {

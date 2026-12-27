@@ -156,6 +156,9 @@ namespace vibe::stage {
       const bool any_tier_custom = (!p2p_resolution.empty() && p2p_resolution != "lan") || p2p_fps >= 0 || p2p_bitrate_kbps >= 1500
         || (!relay_resolution.empty() && relay_resolution != "lan") || relay_fps >= 0 || relay_bitrate_kbps >= 1500;
       if (any_tier_custom) {
+        j["lanProfile"] = build_route_tier_catalog_json(
+          effective_resolution_for_tier(kRouteTierLan), effective_fps_for_tier(kRouteTierLan),
+          effective_bitrate_for_tier(kRouteTierLan), monitor_w, monitor_h);
         j["p2pProfile"] = build_route_tier_catalog_json(
           effective_resolution_for_tier(kRouteTierP2p), effective_fps_for_tier(kRouteTierP2p),
           effective_bitrate_for_tier(kRouteTierP2p), monitor_w, monitor_h);

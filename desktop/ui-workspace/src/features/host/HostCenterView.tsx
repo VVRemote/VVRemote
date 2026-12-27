@@ -14,6 +14,7 @@ import { currentMesh, withMesh } from '@/lib/meshInvitation';
 import { buildPairingQrCells } from '@/lib/qrMatrixSvg';
 import { hasTauriInternals } from '@/lib/tauriBridge';
 import { formatBitrateMbps, formatEd25519Fingerprint } from '@/lib/utils';
+import { useActiveVisibility } from '@/store/useRuntimeSync';
 import { useWorkbenchStore } from '@/store/useWorkbenchStore';
 
 function summarizeActivePermissions(mask: number): string {
@@ -33,6 +34,7 @@ export function HostCenterView() {
     recoverVirtualDisplay,
   } = useWorkbenchStore();
 
+  const uiActive = useActiveVisibility();
   const [remainingTtl, setRemainingTtl] = useState<number>(() => pairingTicket?.ttl_seconds ?? 0);
   const [copiedKey, setCopiedKey] = useState(false);
   const [shareMesh, setShareMesh] = useState(false);
@@ -57,10 +59,10 @@ export function HostCenterView() {
   }, [hostStatus?.ipc_connected, hostStatus?.host_enabled, ensureLocalHostDaemon]);
 
   useEffect(() => {
-    if (hasTauriInternals() && hostStatus?.ipc_connected && !mac) {
+    if (uiActive && hasTauriInternals() && hostStatus?.ipc_connected && !mac) {
       void captureLocalHostPreview();
     }
-  }, [hostStatus?.ipc_connected, mac, captureLocalHostPreview]);
+  }, [uiActive, hostStatus?.ipc_connected, hostStatus?.privacy_curtain_active, hostStatus?.client_connected, mac, captureLocalHostPreview]);
 
   useEffect(() => {
     if (!pairingTicket) {
@@ -68,7 +70,9 @@ export function HostCenterView() {
       return;
     }
     const deadlineMs = pairingTicket.expiresAt ?? Date.now() + pairingTicket.ttl_seconds * 1000;
-    setRemainingTtl(Math.max(0, Math.ceil((deadlineMs - Date.now()) / 1000)));
+    const syncTtl = () => setRemainingTtl(Math.max(0, Math.ceil((deadlineMs - Date.now()) / 1000)));
+    syncTtl();
+    if (!uiActive) return;
     const timer = window.setInterval(() => {
       const next = Math.max(0, Math.ceil((deadlineMs - Date.now()) / 1000));
       setRemainingTtl(next);
@@ -77,7 +81,7 @@ export function HostCenterView() {
       }
     }, 1000);
     return () => window.clearInterval(timer);
-  }, [pairingTicket]);
+  }, [pairingTicket, uiActive]);
 
   const mesh = currentMesh(hostConfig, hostDiagnostics);
   const invitation = pairingTicket && remainingTtl > 0

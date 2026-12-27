@@ -7,7 +7,8 @@
 //!   `lobby_window.close()`, causing WebView2 / WebKit renderer subprocesses to exit completely
 //!   (`0 MB` resident browser RAM during idle tray standby or 4K 240Hz fullscreen streaming!).
 
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::time::{SystemTime, UNIX_EPOCH};
 
 /// Computes `(init_w, init_h, min_w, min_h)` in **logical pixels** for a monitor with physical pixel
 /// size `(phys_w, phys_h)` and OS DPI `scale_factor` (e.g. `1.0`, `1.25`, `1.5`, `1.75`, `2.0`).
@@ -38,6 +39,7 @@ pub fn compute_dpi_safe_window_geometry(
 pub struct WinGateTracker {
     explicit_quit_requested: AtomicBool,
     webview_currently_alive: AtomicBool,
+    window_closing_until_ms: AtomicU64,
 }
 
 /// A normal second launch wakes the existing window immediately. A deliberate
@@ -69,7 +71,24 @@ impl WinGateTracker {
         Self {
             explicit_quit_requested: AtomicBool::new(false),
             webview_currently_alive: AtomicBool::new(false),
+            window_closing_until_ms: AtomicU64::new(0),
         }
+    }
+
+    fn now_epoch_ms() -> u64 {
+        SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .map_or(0, |d| d.as_millis() as u64)
+    }
+
+    pub fn note_window_closing_to_tray(&self) {
+        self.window_closing_until_ms
+            .store(Self::now_epoch_ms().saturating_add(650), Ordering::Release);
+    }
+
+    pub fn is_window_closing_to_tray(&self) -> bool {
+        let deadline = self.window_closing_until_ms.load(Ordering::Acquire);
+        deadline != 0 && Self::now_epoch_ms() <= deadline
     }
 
     pub fn request_explicit_quit(&self) {
@@ -212,8 +231,12 @@ pub mod tauri_shell {
                     _ => {}
                 }
             }
+            if matches!(event, tauri::WindowEvent::CloseRequested { .. }) {
+                app_for_ev.state::<AppDaemonState>().win_gate.note_window_closing_to_tray();
+            }
             if matches!(event, tauri::WindowEvent::Destroyed) {
                 let st = app_for_ev.state::<AppDaemonState>();
+                st.win_gate.note_window_closing_to_tray();
                 st.exit_requests.clear();
                 st.win_gate.mark_webview_destroyed_zero_ram();
             }
@@ -224,6 +247,7 @@ pub mod tauri_shell {
     /// Destroys the WebView window (`close()`) so browser subprocess RAM drops to `0 MB`.
     pub fn destroy_lobby_webview_to_zero_ram(app: &AppHandle) {
         let state = app.state::<AppDaemonState>();
+        state.win_gate.note_window_closing_to_tray();
         if let Some(existing) = app.get_webview_window(LOBBY_WINDOW_LABEL) {
             let _ = existing.close();
         }

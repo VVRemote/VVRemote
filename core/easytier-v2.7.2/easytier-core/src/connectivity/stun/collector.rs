@@ -405,9 +405,7 @@ where
                     )
                     .await;
                 }
-                if let Some(ip) = ip {
-                    *public_ipv6.write().unwrap() = Some(ip);
-                }
+                *public_ipv6.write().unwrap() = ip;
 
                 let sleep_sec = if public_ipv6.read().unwrap().is_none() {
                     60
@@ -533,6 +531,9 @@ where
     }
 
     fn update_stun_info(&self) {
+        *self.udp_nat_test_result.write().unwrap() = None;
+        *self.tcp_nat_test_result.write().unwrap() = None;
+        *self.public_ipv6.write().unwrap() = None;
         self.redetect_notify.notify_waiters();
     }
 }

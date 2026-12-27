@@ -241,7 +241,9 @@ enum JOBOBJECTINFOCLASS { JobObjectExtendedLimitInformation = 9 };
 struct STARTUPINFOW { DWORD cb; LPWSTR lpDesktop; };
 struct PROCESS_INFORMATION { HANDLE hProcess; HANDLE hThread; DWORD dwProcessId; DWORD dwThreadId; };
 
+#ifndef _TRUNCATE
 inline constexpr std::size_t _TRUNCATE = static_cast<std::size_t>(-1);
+#endif
 inline int _wcsicmp(const wchar_t *a, const wchar_t *b) {
   while (*a && *b) {
     wchar_t ca = (*a >= L'A' && *a <= L'Z') ? static_cast<wchar_t>(*a - L'A' + L'a') : *a;
@@ -251,6 +253,7 @@ inline int _wcsicmp(const wchar_t *a, const wchar_t *b) {
   }
   return static_cast<int>(*a) - static_cast<int>(*b);
 }
+#ifndef __MINGW32__
 template <std::size_t N>
 inline int wcsncpy_s(wchar_t (&dst)[N], const wchar_t *src, std::size_t) {
   std::size_t i = 0;
@@ -258,6 +261,7 @@ inline int wcsncpy_s(wchar_t (&dst)[N], const wchar_t *src, std::size_t) {
   dst[i] = L'\0';
   return 0;
 }
+#endif
 
 DWORD GetLastError();
 ULONGLONG GetTickCount64();
@@ -450,8 +454,15 @@ struct ID3D11Device : ID3D11Device1 {
     return S_OK;
   }
 };
+extern bool g_mock_pointer_only_frame;
+extern uint32_t g_mock_duplicate_output_calls;
 struct IDXGIOutputDuplication {
   HRESULT AcquireNextFrame(UINT, DXGI_OUTDUPL_FRAME_INFO *fi, IDXGIResource **res) {
+    if (g_mock_pointer_only_frame) {
+      fi->LastPresentTime.QuadPart = 0;
+      *res = nullptr;
+      return S_OK;
+    }
     fi->LastPresentTime.QuadPart = 9999;
     static ID3D11Texture2D s_desk;
     *res = &s_desk;
@@ -462,6 +473,7 @@ struct IDXGIOutputDuplication {
 struct IDXGIOutput { virtual ~IDXGIOutput() = default; };
 struct IDXGIOutput1 : IDXGIOutput {
   HRESULT DuplicateOutput(ID3D11Device *, IDXGIOutputDuplication **out) {
+    ++g_mock_duplicate_output_calls;
     static IDXGIOutputDuplication s_dupl;
     *out = &s_dupl;
     return S_OK;

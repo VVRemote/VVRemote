@@ -5,11 +5,24 @@ import Foundation
 struct VVAccessUnit {
     private(set) var parameters: [Int: Data] = [:]
     private var slices: [Range<Int>] = []
+    private let lengthPrefixed: Bool
     private(set) var byteCount = 0
     private(set) var randomAccess = false
     private(set) var hasPicture = false
 
     init?(_ bytes: UnsafeRawBufferPointer, codec: VVCodec) {
+        if codec == .av1 {
+            guard let av1 = VVAv1Parser.scan(bytes) else { return nil }
+            lengthPrefixed = false
+            if let seq = av1.sequenceHeaderObu { parameters[0] = seq }
+            slices = av1.spans
+            byteCount = av1.byteCount
+            randomAccess = av1.randomAccess
+            hasPicture = av1.hasPicture
+            return
+        }
+
+        lengthPrefixed = true
         guard let base = bytes.baseAddress, bytes.count >= 4, bytes.count <= 4 << 20 else { return nil }
         var start: Int?
         var cursor = 2
@@ -64,20 +77,25 @@ struct VVAccessUnit {
         return true
     }
 
-    /// CoreMedia consumes a 4-byte big-endian length before each NAL, including SEI.
+    /// CoreMedia consumes a 4-byte big-endian length before each H.264/HEVC NAL, or raw low-overhead OBUs for AV1.
     func write(_ bytes: UnsafeRawBufferPointer, to target: UnsafeMutableRawBufferPointer) -> Bool {
         guard byteCount > 0, target.count == byteCount,
               let output = target.baseAddress, let input = bytes.baseAddress else { return false }
         var offset = 0
         for span in slices {
             guard span.upperBound <= bytes.count else { return false }
-            var size = UInt32(span.count).bigEndian
             let destination = output.advanced(by: offset)
-            withUnsafeBytes(of: &size) { destination.copyMemory(from: $0.baseAddress!, byteCount: 4) }
-            destination.advanced(by: 4).copyMemory(from: input.advanced(by: span.lowerBound),
-                                                   byteCount: span.count)
-            offset += 4 + span.count
+            if lengthPrefixed {
+                var size = UInt32(span.count).bigEndian
+                withUnsafeBytes(of: &size) { destination.copyMemory(from: $0.baseAddress!, byteCount: 4) }
+                destination.advanced(by: 4).copyMemory(from: input.advanced(by: span.lowerBound),
+                                                       byteCount: span.count)
+                offset += 4 + span.count
+            } else {
+                destination.copyMemory(from: input.advanced(by: span.lowerBound), byteCount: span.count)
+                offset += span.count
+            }
         }
-        return true
+        return offset == byteCount
     }
 }

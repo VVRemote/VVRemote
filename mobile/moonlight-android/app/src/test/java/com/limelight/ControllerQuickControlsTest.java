@@ -196,6 +196,14 @@ public class ControllerQuickControlsTest {
             clipboard.setPrimaryClip(ClipData.newPlainText("test","after-stop"));
             assertNull(uploads.poll(80,TimeUnit.MILLISECONDS));
             assertEquals(3,waits.get());
+            sync.toggle();
+            await(() -> waits.get() == 4);
+            game.vibeSessionCoordinator.bindActiveTransportHandle(3099L,null);
+            sync.rebindIfNeeded();
+            pushes.offer(stop);
+            await(() -> waits.get() == 5);
+            pushes.offer("after-rebind".getBytes(StandardCharsets.UTF_8));
+            await(() -> "after-rebind".contentEquals(clipboard.getPrimaryClip().getItemAt(0).getText()));
         } finally {
             sync.close();
             game.vibeSessionCoordinator.destroy();

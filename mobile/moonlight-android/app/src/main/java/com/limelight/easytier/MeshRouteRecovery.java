@@ -56,6 +56,9 @@ final class MeshRouteRecovery {
         return worker.scheduleWithFixedDelay(() -> {
             try {
                 boolean active = inUse(busy);
+                if (!active && !com.limelight.utils.VibeUiLifecycle.hasVisibleActivity()) {
+                    return;
+                }
                 EasyTierPeerInspector.NetworkSnapshot snapshot = active ? null : read.get();
                 if (recovery.due(SystemClock.elapsedRealtime(), snapshot, active) && !inUse(busy)) {
                     LimeLog.info(LogSubsystem.EASYTIER, "ET_IDLE_ROUTE_REJOIN",

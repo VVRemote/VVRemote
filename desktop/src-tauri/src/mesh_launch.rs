@@ -29,10 +29,17 @@ pub(crate) fn stage_mesh(host_cfg: &Value, name: &str) -> String {
             .iter()
             .filter(|uri| {
                 !crate::ssot_constants::official_mesh_only(std::slice::from_ref(*uri))
-                    && grants
-                        .and_then(|map| map.get(uri.as_str()))
-                        .and_then(Value::as_bool)
-                        == Some(true)
+                    && !crate::ssot_constants::is_official_mesh_domain(uri)
+                    && grants.is_some_and(|map| {
+                        map.get(uri.as_str()).and_then(Value::as_bool) == Some(true)
+                            || map.iter().any(|(k, v)| {
+                                v.as_bool() == Some(true)
+                                    && validate_easytier_bootstrap_uris(k)
+                                        .valid_uris
+                                        .first()
+                                        .is_some_and(|norm| norm == *uri)
+                            })
+                    })
             })
             .cloned()
             .collect();

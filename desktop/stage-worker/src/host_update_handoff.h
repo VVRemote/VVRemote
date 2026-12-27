@@ -8,12 +8,14 @@
 namespace vv::update {
   constexpr wchar_t screen[] = L"Local\\VVRemote.Update.Screen";
   constexpr wchar_t curtain[] = L"Local\\VVRemote.Update.Curtain";
+  constexpr wchar_t global_screen[] = L"Global\\VVRemote.Update.Screen";
+  constexpr wchar_t global_curtain[] = L"Global\\VVRemote.Update.Curtain";
   enum class Mode { none, cover, lock };
 
   inline HANDLE create_event(const wchar_t *name, bool signalled = false) {
     PSECURITY_DESCRIPTOR sd = nullptr;
     if (!ConvertStringSecurityDescriptorToSecurityDescriptorW(
-          L"D:P(A;;GA;;;SY)(A;;GA;;;BA)(A;;GA;;;OW)", SDDL_REVISION_1, &sd, nullptr)) return nullptr;
+          L"D:P(A;;GA;;;SY)(A;;GA;;;BA)(A;;GA;;;OW)(A;;GA;;;IU)", SDDL_REVISION_1, &sd, nullptr)) return nullptr;
     SECURITY_ATTRIBUTES attrs {sizeof(attrs), sd, FALSE};
     HANDLE event = CreateEventW(&attrs, TRUE, signalled, name);
     if (event && GetLastError() == ERROR_ALREADY_EXISTS) {
@@ -47,8 +49,8 @@ namespace vv::update {
   }
 
   inline Mode take_protection() {
-    if (take(screen)) return Mode::lock;
-    return take(curtain) ? Mode::cover : Mode::none;
+    if (take(global_screen) || take(screen)) return Mode::lock;
+    return (take(global_curtain) || take(curtain)) ? Mode::cover : Mode::none;
   }
 }
 #endif

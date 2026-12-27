@@ -1,4 +1,5 @@
 import { DEFAULT_TARGET_MAX_BITRATE_KBPS } from '@/generated/vspConstants';
+import type { NetworkSnapshot } from '@/lib/networkPreferences';
 import {
   type ArmedPairingTicket,
   type AutostartStatus,
@@ -16,6 +17,7 @@ import {
   type NatDiagnosticsReport,
   type PairedClientRecord,
   type PickedFileEntry,
+  type RemoteAppTile,
   type StageLaunchRequest,
   type StageSupervisorStatus,
   type WakeOnLanDispatchResult,
@@ -84,7 +86,16 @@ export interface WorkbenchStore {
   ready: boolean;
   controllerReady: boolean;
   prewarmEnabled: boolean;
+  controllerNetwork: NetworkSnapshot | null;
   refreshControllerNetwork: (prewarm?: boolean) => Promise<void>;
+  refreshControllerAdapterSnapshot: () => Promise<NetworkSnapshot | null>;
+  syncDeviceCatalog: (
+    deviceId: string,
+    pin: string,
+    apps: RemoteAppTile[],
+    runningAppId: number,
+  ) => void;
+  refreshDynamicLocaleState: () => Promise<void>;
   activeSection: WorkbenchSection;
   fleetViewMode: FleetViewMode;
   deviceSubView: DeviceSubViewState;

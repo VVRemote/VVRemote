@@ -6,10 +6,11 @@ import * as bridge from '@/lib/tauriBridge';
 import { initialMockBootstrap } from '@/lib/tauriMockFixture';
 import { useWorkbenchStore } from '@/store/useWorkbenchStore';
 
-afterEach(() => {
+afterEach(async () => {
   vi.restoreAllMocks();
   cleanup();
-  void bridge.invokeDesktopCommand('save_controller_network', { preferences: defaultNetworkPreferences });
+  useWorkbenchStore.setState({ controllerNetwork: null });
+  await bridge.invokeDesktopCommand('save_controller_network', { preferences: defaultNetworkPreferences });
 });
 
 describe('Controller network routes', () => {

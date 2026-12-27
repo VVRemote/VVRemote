@@ -8,7 +8,8 @@ import {
 } from '@/generated/vspConstants';
 import type { DesktopSettingCategory } from '@/features/host/vibepolloSettingsCatalog';
 
-export const VIBEPOLLO_SYSTEM_AND_IO_CATEGORIES: DesktopSettingCategory[] = [
+export function getVibepolloSystemAndIoCategories(): DesktopSettingCategory[] {
+  return [
   {
     id: 'pacing',
     label: tr('capture.section'),
@@ -257,4 +258,7 @@ export const VIBEPOLLO_SYSTEM_AND_IO_CATEGORIES: DesktopSettingCategory[] = [
       },
     ],
   },
-];
+  ];
+}
+
+export const VIBEPOLLO_SYSTEM_AND_IO_CATEGORIES = getVibepolloSystemAndIoCategories();

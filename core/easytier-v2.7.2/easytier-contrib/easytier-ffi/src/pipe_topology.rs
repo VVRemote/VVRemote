@@ -94,6 +94,8 @@ pub struct RawPeerPathSnapshot {
     pub rtt_us: Option<u64>,
     #[serde(default)]
     pub tunnel_proto: String,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub underlay_lan_ipv4: String,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -178,6 +180,7 @@ fn direct_wake_is_edge_triggered_and_does_not_follow_rtt_noise() {
             overlay_cost: Some(2),
             rtt_us: Some(latency),
             tunnel_proto: String::new(),
+            underlay_lan_ipv4: String::new(),
         };
         TopologyCache {
             by_peer: HashMap::from([(24, peer.clone())]),
@@ -418,6 +421,23 @@ pub(crate) async fn build_topology_snapshot(
             route_map.insert(r.peer_id, r);
         }
     }
+    for &epid in &excluded_public {
+        if !foreign_public.contains(&epid)
+            && let Some(econns) = peer_map.list_peer_conns(epid).await
+        {
+            for ec in econns.into_iter().filter(|c| !c.is_closed) {
+                let remote = ec.tunnel.as_ref().and_then(|t| t.remote_addr.as_ref()).map(|a| a.url.as_str());
+                let rtt = ec.stats.as_ref().map(|s| s.latency_us).filter(|&u| u > 0);
+                if ec.is_client && configured.iter().any(|p| Some(p.uri.as_str()) == remote) {
+                    record_seed(remote, rtt);
+                    if let Some(us) = rtt {
+                        bootstrap_rtt_us = Some(bootstrap_rtt_us.map_or(us, |cur| cur.min(us)));
+                    }
+                }
+            }
+        }
+    }
+
     for pid in direct_peers {
         if pid != 0
             && pid != my_peer_id
@@ -444,6 +464,7 @@ pub(crate) async fn build_topology_snapshot(
         let mut has_active_direct_udp = false;
         let mut best_non_udp_proto = String::new();
         let (mut best_udp_rtt_us, mut best_any_rtt_us) = (None::<u64>, None::<u64>);
+        let mut best_direct_lan_ipv4: Option<Ipv4Addr> = None;
         if let Some(conns) = peer_map.list_peer_conns(peer_id).await {
             for conn in conns.into_iter().filter(|c| !c.is_closed) {
                 connected = true;
@@ -475,9 +496,31 @@ pub(crate) async fn build_topology_snapshot(
                     }
                 }
                 if is_direct_udp_tunnel(&tunnel.tunnel_type, remote) {
+                    let is_better_udp = best_udp_rtt_us.is_none()
+                        || rtt.is_some_and(|us| best_udp_rtt_us.is_none_or(|cur| us <= cur));
                     has_active_direct_udp = true;
                     if let Some(us) = rtt {
                         best_udp_rtt_us = Some(best_udp_rtt_us.map_or(us, |cur| cur.min(us)));
+                    }
+                    if (best_direct_lan_ipv4.is_none() || is_better_udp)
+                        && let Some(raw_url) = remote
+                        && let Ok(parsed_url) = Url::parse(raw_url)
+                        && let Some(host_str) = parsed_url.host_str()
+                    {
+                        let trimmed = host_str.trim_matches(['[', ']']);
+                        let v4_opt = trimmed
+                            .parse::<Ipv4Addr>()
+                            .ok()
+                            .or_else(|| match trimmed.parse::<IpAddr>().ok()? {
+                                IpAddr::V4(v4) => Some(v4),
+                                IpAddr::V6(v6) => v6.to_ipv4_mapped(),
+                            });
+                        if let Some(v4) = v4_opt
+                            && vibe_quic_core::nat_candidates::is_rfc1918_private_ipv4(v4)
+                            && !vibe_quic_core::transport_ula::is_easytier_virtual_ipv4(IpAddr::V4(v4))
+                        {
+                            best_direct_lan_ipv4 = Some(v4);
+                        }
                     }
                 } else if !tunnel.tunnel_type.is_empty()
                     && (best_non_udp_proto.is_empty() || is_better_any)
@@ -605,6 +648,11 @@ pub(crate) async fn build_topology_snapshot(
                 .filter(|&n| n > 0),
             rtt_us,
             tunnel_proto,
+            underlay_lan_ipv4: if !route_is_multihop {
+                best_direct_lan_ipv4.map_or_else(String::new, |ip| ip.to_string())
+            } else {
+                String::new()
+            },
         };
         by_peer.insert(peer_id, snap.clone());
         ordered.push(snap);
@@ -668,6 +716,10 @@ pub(crate) async fn run_topology_and_event_loop(mut args: TopologyLoopArgs) {
     let mut retry = BootstrapRetry::default();
     let mut ticker = tokio::time::interval(TOPOLOGY_REFRESH_INTERVAL);
     ticker.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
+    #[cfg(not(target_os = "android"))]
+    let mut last_os_route_sig: u64 = 0;
+    #[cfg(not(target_os = "android"))]
+    let mut last_os_route_check = Instant::now();
 
     loop {
         let should_refresh = tokio::select! {
@@ -718,6 +770,28 @@ pub(crate) async fn run_topology_and_event_loop(mut args: TopologyLoopArgs) {
             }
         }
         if should_refresh {
+            #[cfg(not(target_os = "android"))]
+            if last_os_route_check.elapsed() >= Duration::from_millis(1_800) {
+                last_os_route_check = Instant::now();
+                let cur_sig = tokio::task::spawn_blocking(
+                    vibe_quic_core::lan_discovery::outbound_route_signature,
+                )
+                .await
+                .unwrap_or(0);
+                if last_os_route_sig != 0 && cur_sig != 0 && cur_sig != last_os_route_sig {
+                    let _ = tokio::task::spawn_blocking(
+                        crate::android_events::refresh_network_routes_internal,
+                    )
+                    .await;
+                    let p2p_flags = args.peer_manager.p2p_policy_flags();
+                    if p2p_flags.need_p2p && !p2p_flags.disable_p2p {
+                        args.peer_manager.p2p_demand_notify().notify();
+                    }
+                }
+                if cur_sig != 0 {
+                    last_os_route_sig = cur_sig;
+                }
+            }
             let active = args.seeds.load_full();
             let mut snapshot =
                 build_topology_snapshot(&args.peer_manager, &active, args.has_bootstrap_peers)

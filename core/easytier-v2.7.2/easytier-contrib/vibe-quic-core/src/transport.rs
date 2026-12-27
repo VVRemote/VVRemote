@@ -681,6 +681,18 @@ impl VibeHybridUdpSocket {
         self.tunnel_epoch.load(Ordering::Acquire)
     }
 
+    pub fn bind_client_tunnel_peer(&self, peer_id: u32) {
+        if peer_id == 0 {
+            return;
+        }
+        let sub_id = self.client_tunnel_sub_id.load(Ordering::Acquire);
+        if sub_id != 0
+            && let Some(tun) = self.tunnel_endpoint()
+        {
+            tun.bind_client_subscriber_peer(sub_id, peer_id);
+        }
+    }
+
     pub fn set_client_canonical_remote(&self, canonical: Option<SocketAddr>) {
         if let Some(sa) = canonical
             && let Some(tun) = self.tunnel_endpoint()
@@ -758,15 +770,35 @@ impl VibeHybridUdpSocket {
         (!self.is_tunnel_or_virtual_v6(eff_v6)).then(|| unmap_v4_socket_addr(eff_v6))
     }
 
-    /// EasyTier may finish its own UDP punch during a rendezvous. Replacing
-    /// that working path changes the socket, MTU and congestion state for no
-    /// reduction in hop count. Keep looking only while a relay carries data.
+    /// EasyTier may finish its own cross-WAN UDP punch during a rendezvous. Keep
+    /// cross-WAN P2P stable, while allowing relayed links AND same-subnet LAN/hotspot
+    /// EasyTier overlays to break out onto zero-encapsulation native physical LAN UDP.
     pub(crate) fn needs_physical_upgrade(&self, peer_id: u32) -> bool {
         peer_id != 0 && self.tunnel_endpoint().is_some_and(|pipe| {
             pipe.allows_physical_breakout()
-                && matches!(pipe.classify_peer_link(peer_id),
-                    Some((TransportLinkClass::MeteredRelay { .. }, _)))
+                && match pipe.classify_peer_link(peer_id) {
+                    Some((TransportLinkClass::MeteredRelay { .. }, _)) => true,
+                    Some((TransportLinkClass::PunchedP2p, _)) => pipe
+                        .peer_underlay_lan_ipv4(peer_id)
+                        .is_some_and(crate::lan_discovery::local_lan_contains_ipv4),
+                    _ => false,
+                }
         })
+    }
+
+    #[inline]
+    pub(crate) fn peer_is_same_lan_overlay(&self, peer_id: u32) -> bool {
+        peer_id != 0
+            && self.tunnel_endpoint().is_some_and(|pipe| {
+                pipe.allows_physical_breakout()
+                    && matches!(
+                        pipe.classify_peer_link(peer_id),
+                        Some((TransportLinkClass::PunchedP2p, _))
+                    )
+                    && pipe
+                        .peer_underlay_lan_ipv4(peer_id)
+                        .is_some_and(crate::lan_discovery::local_lan_contains_ipv4)
+            })
     }
 
     #[inline]
@@ -869,6 +901,16 @@ impl VibeHybridUdpSocket {
         *g = next;
         self.has_peer_override.store(next.is_some(), Ordering::Release);
         drop(g);
+        if let Some(eff_v6) = next_eff_v6
+            && let Some(tun) = self.tunnel_endpoint()
+        {
+            let peer_opt = decode_stateless_tunnel_ula(eff_v6)
+                .map(|(p, _)| p)
+                .or_else(|| tun.resolve_virtual_ip(unmap_v4_socket_addr(eff_v6).ip()));
+            if let Some(pid) = peer_opt {
+                self.bind_client_tunnel_peer(pid);
+            }
+        }
         self.io_wakers.wake_all();
     }
 

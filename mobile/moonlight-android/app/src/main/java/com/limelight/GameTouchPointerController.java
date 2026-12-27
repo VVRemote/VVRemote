@@ -36,6 +36,7 @@ final class GameTouchPointerController {
     private final Game game;
     private final GameStylusAndTouchPacketSender packetSender;
     private final GameTrackpadInput trackpad;
+    private final GameDirectTouchDrag directDrag;
     final TouchContext[] touchContextMap = new TouchContext[2];
     final TouchContext[] trackpadContextMap = new TouchContext[2];
 
@@ -85,6 +86,7 @@ final class GameTouchPointerController {
         this.game = game;
         this.packetSender = new GameStylusAndTouchPacketSender(game);
         this.trackpad = new GameTrackpadInput(game);
+        this.directDrag = new GameDirectTouchDrag(game, packetSender);
     }
 
     GameStylusAndTouchPacketSender getPacketSenderForTest() { return packetSender; }
@@ -108,6 +110,7 @@ final class GameTouchPointerController {
             game.timerHandler.removeCallbacks(synthHoldPressRunnable);
         }
         trackpad.cancel();
+        directDrag.reset();
         isDragging = false;
         pendingDrag = false;
         synthClickPending = false;
@@ -117,6 +120,7 @@ final class GameTouchPointerController {
 
     void onInputDeviceRemoved(int id) {
         trackpad.onDeviceRemoved(id);
+        directDrag.onDeviceRemoved(id);
     }
 
     private static TouchContext getTouchContext(int actionIndex, TouchContext[] inputContextMap) {
@@ -458,7 +462,10 @@ final class GameTouchPointerController {
             }
         }
         if (!prefConfig.isDirectTouchEffective()) return true;
-        if (packetSender.trySendTouchEvent(view != null ? view : game.streamContainer, event)) {
+        View target = view != null ? view : game.streamContainer;
+        if (directDrag.handle(target, event, virtualMouse)) return true;
+        if (packetSender.trySendTouchEvent(target, event)) {
+            if (event.getActionMasked() == MotionEvent.ACTION_DOWN) directDrag.onDown(event);
             return true;
         }
         if (touchContextMap[0] == null) return true;

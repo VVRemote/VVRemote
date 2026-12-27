@@ -1,3 +1,4 @@
 "CFBundleDisplayName" = "VV远程";
 "NSCameraUsageDescription" = "扫描电脑上显示的配对二维码。";
 "NSLocalNetworkUsageDescription" = "配对局域网内的电脑并串流桌面。";
+"NSMicrophoneUsageDescription" = "开启麦克风上行时，将语音发送到远端电脑。";

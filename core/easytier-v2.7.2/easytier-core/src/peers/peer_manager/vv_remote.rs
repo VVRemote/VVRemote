@@ -182,4 +182,9 @@ impl PeerManagerCore {
     pub fn set_vv_relay_permissions(&self, entries: &[(String, bool)]) {
         self.peer_connection_admission.relay_permissions.get_or_init(super::super::relay_permissions::Permissions::default).set(entries);
     }
+
+    /// Invalidates cached STUN NAT / public IPv6 observations and triggers fresh probing.
+    pub fn invalidate_stun_info(&self) {
+        self.context.update_stun_info();
+    }
 }

@@ -357,11 +357,12 @@ public final class VibeSessionCoordinator {
     public boolean dispatchAbsoluteMouseNormalized(int normX65535, int normY65535) {
         return inputBridge.dispatchAbsoluteMouseNormalized(activeVspClientHandle, activeTrackId, normX65535, normY65535);
     }
-
+    public boolean dispatchAbsoluteDrag(int x, int y, boolean leftDown) {
+        return inputBridge.dispatchAbsoluteMouseNormalized(activeVspClientHandle, activeTrackId, x, y, leftDown);
+    }
     @Nullable public VibeVideoReceiveLoop.FrameSink currentSink() {
         synchronized (lifecycleLock) { return standaloneVideoSink; }
     }
-
     public void attachStandaloneVideoSink(@Nullable VibeVideoReceiveLoop.FrameSink sink) {
         long handleToStart = 0L;
         synchronized (lifecycleLock) {
@@ -405,6 +406,7 @@ public final class VibeSessionCoordinator {
         synchronized (lifecycleLock) {
             if ((sessionClosed || destroyed) && normalizedHandle != 0L) return;
             if (audioRenderer != null) this.attachedAudioRenderer = audioRenderer;
+            if (activeVspClientHandle != normalizedHandle) inputBridge.clearButtonFlagsQuietly();
             this.activeVspClientHandle = normalizedHandle;
             this.duplexMicController.setSessionBindingQuietly(normalizedHandle, this.attachedAudioRenderer);
             this.observabilityController.attachSession(normalizedHandle);
@@ -619,7 +621,6 @@ public final class VibeSessionCoordinator {
             boolean edgeIsDown, int vkCode, boolean extendedE0) {
         return inputBridge.dispatchPointerKeyAndWheel(activeVspClientHandle, activeTrackId, dx, dy, wheelV, wheelH, buttonFlags, edgeIsDown, vkCode, extendedE0);
     }
-
     public int getCumulativeMouseX() { return inputBridge.getCumulativeMouseX(); }
     public int getCumulativeMouseY() { return inputBridge.getCumulativeMouseY(); }
     public boolean sendTouchCancelAllSync() { return inputBridge.sendTouchCancelAllSync(activeVspClientHandle, activeTrackId); }
@@ -700,8 +701,7 @@ public final class VibeSessionCoordinator {
         return observabilityController.pollDiagnosticReport(qUs, dUs, Math.max(1_000, Math.round(100_000_000f / Math.max(100, profile.fpsX100))));
     }
     public boolean trySendImeUtf8Quietly(@NonNull String utf8Text) {
-        long h = activeVspClientHandle;
-        return !utf8Text.isEmpty() && h > 0L && VibeQuicNativeBridge.isNativeLoaded() && VibeQuicNativeBridge.nativeSendImeUtf8Commit(h, utf8Text) == 0;
+        return inputBridge.enqueueImeUtf8Commit(activeVspClientHandle, utf8Text);
     }
     public void showUtf8ImeCommitDialog(@Nullable Consumer<String> fb) {
         VibeImeDialogHelper.showCommitDialog(activity, text -> commitUtf8Text(text, fb));

@@ -90,13 +90,18 @@ namespace vibe::host_daemon {
         int opaque = 0;
         bool inverted = false;
         for (int i = 0; i < size; i += 4) {
-          const int alpha = std::clamp(255 + bgra[i] - bgra[i + size], 0, 255);
+          const int a_b = 255 + bgra[i] - bgra[i + size];
+          const int a_g = 255 + bgra[i + 1] - bgra[i + 1 + size];
+          const int a_r = 255 + bgra[i + 2] - bgra[i + 2 + size];
+          const int alpha = std::clamp(std::max({a_b, a_g, a_r}), 0, 255);
           for (int c = 0; c < 3; ++c) {
             rgba[i + c] = static_cast<uint8_t>(alpha ? std::min(255, (bgra[i + 2 - c] * 255 + alpha/2) / alpha) : 0);
           }
           rgba[i+3] = static_cast<uint8_t>(alpha);
           opaque += alpha > 20;
-          inverted |= bgra[i] > bgra[i + size] + 96;
+          inverted |= (bgra[i] > bgra[i + size] + 96) ||
+                      (bgra[i + 1] > bgra[i + 1 + size] + 96) ||
+                      (bgra[i + 2] > bgra[i + 2 + size] + 96);
         }
         if (!opaque) ok = false;
         // A monochrome XOR cursor (often a text caret) would otherwise be
@@ -153,8 +158,11 @@ namespace vibe::host_daemon {
                reference.rgba == live.rgba;
       }
 
-      const CursorRaster &source(const CursorRaster &live, const wchar_t *name, int target) {
-        if (target <= live.w || live.w >= 128 || !name) return live;
+      const CursorRaster &source(const CursorRaster &live, const wchar_t *name) {
+        // Stock Windows `.cur` assets (such as `aero_arrow.cur`) contain 32, 48, and 128 px
+        // frames without a native 64 px frame, causing `LoadCursorW` / `LoadImageW(64)` to
+        // nearest-neighbor stretch 48 -> 64 with staircase aliasing. Always downsample from 128 px.
+        if (live.w >= 128 || !name) return live;
         if (large.w == 0 && !load_system_cursor_at(name,128,large)) large.w = -1;
         return large.w == 128 ? large : live;
       }
@@ -182,11 +190,11 @@ namespace vibe::host_daemon {
     };
 
     inline StockCursor *stock_cursor(HCURSOR handle, const CursorRaster &live) {
-      // The regular arrow retains its native appearance. For the I-beam and
-      // crosshair, check both the system handle and the USER32 resource.
+      // Retain genuine 128 px multi-resolution Windows `.cur`/`.ani` artwork for arrow, hand,
+      // and busy cursors, and rasterize pixel-snapped bars for 1-bit USER32 I-beam / crosshair.
       thread_local StockCursor stock[] = {
-        {32512,0,L"aero_arrow.cur"}, {32513,2,nullptr}, {32649,3,L"aero_link.cur"},
-        {32515,4,nullptr}, {32514,9,L"aero_busy.ani"}, {32646,0,L"aero_move.cur"},
+        {32512,0,L"aero_arrow.cur"}, {32513,0,nullptr}, {32649,0,L"aero_link.cur"},
+        {32515,0,nullptr}, {32514,0,L"aero_busy.ani"}, {32646,0,L"aero_move.cur"},
         {32648,0,L"aero_unavail.cur"}, {32650,0,L"aero_working.ani"}, {32651,0,L"aero_helpsel.cur"},
         {32516,0,L"aero_up.cur"}, {32671,0,L"aero_pin.cur"}, {32672,0,L"aero_person.cur"}
       };
@@ -208,7 +216,8 @@ namespace vibe::host_daemon {
       auto *stock = axis ? nullptr : stock_cursor(handle,live);
       const int kind = stock ? stock->vector_kind : axis;
       const bool move = stock && stock->win_id == 32646;
-      const int w = (axis || move) && dpi ? MulDiv(32,dpi,96) : cursor_extent(live.w,dpi);
+      const bool bar = stock && (stock->win_id == 32513 || stock->win_id == 32515);
+      const int w = (axis || move || bar) && dpi ? MulDiv(32,dpi,96) : cursor_extent(live.w,dpi);
       const int h = std::max(1,MulDiv(live.h,w,live.w));
       if (w < 1 || w > cursor::max_side || h > cursor::max_side) return false;
       out[1] = 11;
@@ -222,19 +231,26 @@ namespace vibe::host_daemon {
         out[8] = 0;
         return true;
       }
+      int hot_src_x = live.hot_x, hot_src_y = live.hot_y, hot_src_w = live.w, hot_src_h = live.h;
       if (axis || move) {
         cursor::draw_resize_rgba(move ? cursor::move_all : axis, w, rgba);
-      } else if (live.w == w) {
-        rgba.swap(live.rgba);
+      } else if (bar) {
+        cursor::draw_bar_cursor_rgba(stock->win_id == 32513, w, rgba);
       } else {
-        const auto &source = stock ? stock->pixels.source(live,stock->file,w) : live;
-        if (!cursor::resize(source.rgba,source.w,source.h,w,h,rgba)) return false;
+        const auto &source = stock ? stock->pixels.source(live,stock->file) : live;
+        hot_src_x = source.hot_x; hot_src_y = source.hot_y;
+        hot_src_w = source.w; hot_src_h = source.h;
+        if (&source == &live && live.w == w && live.h == h) {
+          rgba.swap(live.rgba);
+        } else if (!cursor::resize(source.rgba,source.w,source.h,w,h,rgba)) {
+          return false;
+        }
       }
       uint64_t hash = 14695981039346656037ULL;
       for (const auto b : rgba) hash = (hash ^ b) * 1099511628211ULL;
       hash ^= uint64_t(w) << 48 | uint64_t(h) << 32;
-      out[3] = (axis || move) ? w/2 : std::clamp(MulDiv(live.hot_x,w,live.w),0,w-1);
-      out[4] = (axis || move) ? h/2 : std::clamp(MulDiv(live.hot_y,h,live.h),0,h-1);
+      out[3] = (axis || move || bar) ? w/2 : std::clamp(MulDiv(hot_src_x,w,hot_src_w),0,w-1);
+      out[4] = (axis || move || bar) ? h/2 : std::clamp(MulDiv(hot_src_y,h,hot_src_h),0,h-1);
       out[5] = w;
       out[6] = h;
       out[7] = static_cast<int32_t>(hash);

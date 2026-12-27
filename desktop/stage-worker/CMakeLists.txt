@@ -198,6 +198,17 @@ if(WIN32)
     target_link_libraries(vibe_video PUBLIC d3d11 dxgi dxguid d3dcompiler)
 endif()
 
+if(WIN32)
+    add_library(vibe_winlogon_broker_client STATIC
+        "${VIBEPOLLO_ROOT}/src/platform/windows/winlogon_broker_client.cpp"
+    )
+    target_include_directories(vibe_winlogon_broker_client PUBLIC "${VIBEPOLLO_ROOT}")
+    target_link_libraries(vibe_winlogon_broker_client PUBLIC advapi32 user32 dxgi d3d11 wtsapi32)
+    if(MSVC)
+        target_compile_options(vibe_winlogon_broker_client PRIVATE /W4 /utf-8)
+    endif()
+endif()
+
 add_library(vibe_host_video STATIC
     src/host_audio_streamer.cpp
     src/host_session_display.cpp
@@ -213,15 +224,20 @@ add_library(vibe_host_video STATIC
     src/desktop_patch.cpp
     src/video_engine_meter.cpp
     src/host_screen_capture.cpp
+    src/host_winlogon_capture.cpp
     src/wgc_capture.cpp
 )
+target_include_directories(vibe_host_video PRIVATE "${VIBEPOLLO_ROOT}")
 target_link_libraries(vibe_host_video PUBLIC vibe_video)
+if(WIN32)
+    target_link_libraries(vibe_host_video PUBLIC vibe_winlogon_broker_client)
+endif()
 if(TARGET PkgConfig::PULSE_AUDIO)
     target_compile_definitions(vibe_host_video PRIVATE VIBE_HAS_PULSE=1)
     target_link_libraries(vibe_host_video PRIVATE PkgConfig::PULSE_AUDIO)
 endif()
 if(WIN32)
-    target_link_libraries(vibe_host_video PRIVATE cfgmgr32 ole32 user32 gdi32 d3dcompiler)
+    target_link_libraries(vibe_host_video PRIVATE cfgmgr32 ole32 user32 gdi32 d3dcompiler wtsapi32)
     # Keep shader compilation out of the first scroll's frame budget.
     set(scroll_hlsl "${CMAKE_CURRENT_SOURCE_DIR}/src/d3d11_scroll.hlsl")
     set(scroll_dir "${CMAKE_CURRENT_BINARY_DIR}/shaders")
@@ -406,6 +422,10 @@ if(VIBE_STAGE_BUILD_TESTS)
         target_link_libraries(test_host_privacy_curtain PRIVATE user32 gdi32 wtsapi32 advapi32)
         add_test(NAME test_host_privacy_curtain COMMAND test_host_privacy_curtain)
         set_tests_properties(test_host_privacy_curtain PROPERTIES SKIP_RETURN_CODE 77 TIMEOUT 20)
+        add_executable(test_winlogon_uac tests/test_winlogon_uac.cpp)
+        target_include_directories(test_winlogon_uac PRIVATE src "${VIBEPOLLO_ROOT}")
+        target_link_libraries(test_winlogon_uac PRIVATE vibe_host_video)
+        add_test(NAME test_winlogon_uac COMMAND test_winlogon_uac)
         target_link_libraries(test_cursor_display PRIVATE user32 gdi32)
         target_compile_definitions(test_cursor_display PRIVATE NOMINMAX WIN32_LEAN_AND_MEAN)
     endif()
@@ -498,15 +518,11 @@ set(VIBEPOLLO_VSP_PRODUCT_SOURCES
     "${VIBEPOLLO_ROOT}/src/vsp_host_coordinator.cpp"
     "${VIBEPOLLO_ROOT}/src/vsp_local_ipc_server.cpp"
 )
-if(WIN32)
-    list(APPEND VIBEPOLLO_VSP_PRODUCT_SOURCES
-        "${VIBEPOLLO_ROOT}/src/platform/windows/winlogon_broker_client.cpp"
-    )
-endif()
 
 if(VIBE_BUILD_HOST_DAEMON AND DEFINED EASYTIER_FFI_STATIC_LIB AND EXISTS "${EASYTIER_FFI_STATIC_LIB}")
     add_executable(vv-host-daemon
         src/host_daemon_main.cpp
+        src/host_win_service.cpp
         src/clipboard_platform.cpp
         src/host_cursor.cpp
         src/host_gamepad.cpp
@@ -596,6 +612,7 @@ if(VIBE_BUILD_VIBEPOLLO_IPC_AND_E2E_TESTS AND DEFINED EASYTIER_FFI_STATIC_LIB AN
         nlohmann_json::nlohmann_json
         "${EASYTIER_FFI_STATIC_LIB}"
         ${VIBE_FFI_PLATFORM_LIBS}
+        $<$<BOOL:${WIN32}>:vibe_winlogon_broker_client>
     )
     add_test(NAME test_vsp_local_ipc_server COMMAND test_vsp_local_ipc_server)
 
@@ -617,6 +634,7 @@ if(VIBE_BUILD_VIBEPOLLO_IPC_AND_E2E_TESTS AND DEFINED EASYTIER_FFI_STATIC_LIB AN
         nlohmann_json::nlohmann_json
         "${EASYTIER_FFI_STATIC_LIB}"
         ${VIBE_FFI_PLATFORM_LIBS}
+        $<$<BOOL:${WIN32}>:vibe_winlogon_broker_client>
     )
     add_test(NAME test_vibe_vsp1_e2e COMMAND test_vibe_vsp1_e2e)
 endif()

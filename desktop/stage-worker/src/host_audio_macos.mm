@@ -9,6 +9,7 @@
 #include <cmath>
 #include <condition_variable>
 #include <cstdio>
+#include <fstream>
 #include <mutex>
 #include <utility>
 
@@ -61,13 +62,52 @@ namespace vibe::host_daemon::mac_audio {
         bool owned = false;
       };
       std::array<Entry, 2> entries_{};
+      std::filesystem::path journal_path_;
 
       static bool write(AudioDeviceID dev, UInt32 value) {
         return AudioObjectSetPropertyData(dev, &mute_property, 0, nullptr, sizeof(value), &value) == noErr;
       }
 
+      void recover_previous_crash_mute() noexcept {
+        if (journal_path_.empty()) return;
+        std::error_code ec;
+        if (!std::filesystem::is_regular_file(journal_path_, ec)) return;
+        std::ifstream in(journal_path_);
+        unsigned long raw_id = 0;
+        while (in >> raw_id) {
+          if (raw_id != 0) (void) write(static_cast<AudioDeviceID>(raw_id), 0);
+        }
+        in.close();
+        std::filesystem::remove(journal_path_, ec);
+      }
+
+      void sync_journal() noexcept {
+        if (journal_path_.empty()) return;
+        std::error_code ec;
+        const bool any_owned = entries_[0].owned || entries_[1].owned;
+        if (!any_owned) {
+          std::filesystem::remove(journal_path_, ec);
+          return;
+        }
+        std::filesystem::create_directories(journal_path_.parent_path(), ec);
+        const auto tmp = journal_path_.string() + ".tmp";
+        {
+          std::ofstream out(tmp, std::ios::trunc);
+          for (const auto &e : entries_) {
+            if (e.owned && e.device != kAudioObjectUnknown) {
+              out << static_cast<unsigned long>(e.device) << "\n";
+            }
+          }
+        }
+        std::filesystem::rename(tmp, journal_path_, ec);
+      }
+
     public:
-      OutputMute() {
+      explicit OutputMute(const std::filesystem::path &config_dir) {
+        if (!config_dir.empty()) {
+          journal_path_ = config_dir / "host_audio_recovery.txt";
+        }
+        recover_previous_crash_mute();
         for (const auto &p : outputs)
           AudioObjectAddPropertyListener(kAudioObjectSystemObject, &p, on_output_change, nullptr);
       }
@@ -96,6 +136,7 @@ namespace vibe::host_daemon::mac_audio {
           }
           if (!entry.owned) std::fputs("CoreAudio: output does not support software mute\n", stderr);
         }
+        sync_journal();
       }
     };
 
@@ -177,9 +218,9 @@ namespace vibe::host_daemon::mac_audio {
     s.wake.notify_one();
   }
 
-  void run(const std::atomic<bool> &stop, const EncodedAudioPacketCallback &send) {
+  void run(const std::atomic<bool> &stop, const std::filesystem::path &config_dir, const EncodedAudioPacketCallback &send) {
     auto &s = state();
-    OutputMute outputs;
+    OutputMute outputs(config_dir);
     uint64_t active = 0;
     unsigned tail = 0;
     std::unique_ptr<HostOpusAudioEncoder> encoder;

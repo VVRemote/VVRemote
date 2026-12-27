@@ -126,6 +126,25 @@ namespace config {
     cfg.peers = split_config_list(easytier_vsp.easytier_peers);
     cfg.need_p2p = easytier_vsp.easytier_need_p2p;
     cfg.p2p_only = easytier_vsp.easytier_p2p_only;
+    if (!cfg.p2p_only) {
+      constexpr std::string_view seed = vibe::policy::kDefaultEasyTierBootstrapPeer;
+      const auto seed_pos = seed.find("://");
+      const std::string_view seed_hp = seed_pos == std::string_view::npos ? seed : seed.substr(seed_pos + 3);
+      const auto colon = seed_hp.rfind(':');
+      const std::string_view seed_domain = colon == std::string_view::npos ? seed_hp : seed_hp.substr(0, colon);
+      for (const auto &raw_peer : cfg.peers) {
+        std::string low = raw_peer;
+        for (char &c : low) if (c >= 'A' && c <= 'Z') c += 'a' - 'A';
+        std::string_view sv = vibe::policy::trim_ascii_sv(low);
+        while (!sv.empty() && sv.back() == '/') sv.remove_suffix(1);
+        if (const auto p = sv.find("://"); p != std::string_view::npos) sv.remove_prefix(p + 3);
+        if (const auto q = sv.find_first_of("/?#"); q != std::string_view::npos) sv = sv.substr(0, q);
+        if (const auto at = sv.rfind('@'); at != std::string_view::npos) sv.remove_prefix(at + 1);
+        if (const auto c = sv.rfind(':'); c != std::string_view::npos && sv.find(':') == c) sv = sv.substr(0, c);
+        while (!sv.empty() && sv.back() == '.') sv.remove_suffix(1);
+        if (sv != seed_domain) cfg.relay_peers.push_back(raw_peer);
+      }
+    }
     cfg.sym_hole_punching = easytier_vsp.easytier_sym_hole_punching;
     cfg.enable_upnp = easytier_vsp.easytier_enable_upnp;
     cfg.enable_ipv6 = easytier_vsp.easytier_enable_ipv6;

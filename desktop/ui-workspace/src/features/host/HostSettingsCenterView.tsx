@@ -1,11 +1,15 @@
 import { version as appVersion } from '../../../package.json';
-import { tr, changeLanguage, language, normalizeLanguage } from '@/i18n';
+import { changeLanguage, normalizeLanguage, renderUiText, tr, useI18n, type UiText } from '@/i18n';
 import { useRef, useState } from 'react';
 import { ExitButton } from '@/components/layout/ExitConfirmation';
 import { ControllerSettingsCard } from '@/features/controller/ControllerSettingsCard';
 import { Badge, Button, Card, Input, SelectField, Switch } from '@/components/ui/Primitives';
 import { HostAdvancedCatalogPanel } from '@/features/host/HostAdvancedCatalogPanel';
-import { releaseLabel, useAppUpdaterStore } from '@/features/update/useAppUpdater';
+import {
+  formatInstallProgressLabel,
+  releaseLabel,
+  useAppUpdaterStore,
+} from '@/features/update/useAppUpdater';
 import { hasTauriInternals } from '@/lib/tauriBridge';
 import {
   useWorkbenchStore,
@@ -13,6 +17,7 @@ import {
 } from '@/store/useWorkbenchStore';
 
 export function HostSettingsCenterView() {
+  const { language } = useI18n();
   const {
     streamPreset,
     updateStreamPreset,
@@ -27,17 +32,20 @@ export function HostSettingsCenterView() {
   const mac = hostStatus?.os_family === 'macos';
   const linux = hostStatus?.os_family === 'linux';
   const startup = linux || mac ? tr('host.loginStartup') : tr('settings.startup');
-  const [dirFeedback, setDirFeedback] = useState<string | null>(null);
+  const [dirFeedback, setDirFeedback] = useState<UiText | null>(null);
   const dirInputRef = useRef<HTMLInputElement | null>(null);
   const {
     autoCheck,
     setAutoCheck, previews, setPreviews,
     checking: checkingUpdate,
     installing: installingUpdate,
+    downloadPhase,
+    downloadPercent,
     report: updateReport,
     feedback: updateFeedback,
     checkForUpdates,
     installUpdate,
+    cancelInstall,
     openReleasePage,
   } = useAppUpdaterStore();
 
@@ -48,7 +56,7 @@ export function HostSettingsCenterView() {
           {tr('settings.language')}
           <SelectField ariaLabel={tr('settings.language')} className="w-52 max-w-full" value={language}
             onChange={value => void changeLanguage(normalizeLanguage(value))
-              .catch(() => setDirFeedback(tr('settings.languageFailed')))}
+              .catch(() => setDirFeedback({ id: 'settings.languageFailed' }))}
             options={[
               { value: 'system', label: tr('settings.followSystem') },
               { value: 'en', label: 'English' },
@@ -76,7 +84,7 @@ export function HostSettingsCenterView() {
                 : `/Users/Studio/Downloads/${folder}`;
               updateStreamPreset({ downloadDir: base });
               void commitScopedConfigPatch({ vsp_file_transfer_dir: base });
-              setDirFeedback(tr('settings.savedFolder', base));
+              setDirFeedback({ id: 'settings.savedFolder', args: [base] });
             }
             e.currentTarget.value = '';
           }}
@@ -102,12 +110,12 @@ export function HostSettingsCenterView() {
                 const target = picked.path.trim();
                 updateStreamPreset({ downloadDir: target });
                 await commitScopedConfigPatch({ vsp_file_transfer_dir: target });
-                setDirFeedback(tr('settings.savedDefault', target));
+                setDirFeedback({ id: 'settings.savedDefault', args: [target] });
               }
             }}
           >{tr('settings.changeFolder')}</Button>
         </div>
-        {dirFeedback && <p className="text-xs text-vd-secondary">{dirFeedback}</p>}
+        {dirFeedback && <p className="text-xs text-vd-secondary">{renderUiText(dirFeedback)}</p>}
       </Card>
 
       <Card className="p-4 flex flex-col gap-3">
@@ -188,14 +196,21 @@ export function HostSettingsCenterView() {
             </div>
             <div className="flex flex-wrap items-center gap-1.5">
               {updateReport?.has_update && updateReport.can_in_app_install ? (
-                <Button
-                  variant="primary"
-                  size="sm"
-                  disabled={installingUpdate}
-                  onClick={() => void installUpdate()}
-                >
-                  {installingUpdate ? tr('update.downloading') : tr('update.downloadInstall')}
-                </Button>
+                <>
+                  <Button
+                    variant="primary"
+                    size="sm"
+                    disabled={installingUpdate}
+                    onClick={() => void installUpdate()}
+                  >
+                    {formatInstallProgressLabel(installingUpdate, downloadPhase, downloadPercent)}
+                  </Button>
+                  {installingUpdate && (
+                    <Button variant="secondary" size="sm" onClick={() => void cancelInstall()}>
+                      {tr('update.cancelDownload')}
+                    </Button>
+                  )}
+                </>
               ) : updateReport?.has_update ? (
                 <Button
                   variant="secondary"

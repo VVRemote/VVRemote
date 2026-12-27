@@ -8,12 +8,18 @@ import {
 import { Button } from '@/components/ui/Primitives';
 import { useWorkbenchStore, type WorkbenchSection } from '@/store/useWorkbenchStore';
 
-const SECTION_TITLES: Record<WorkbenchSection, string> = {
-  controller: tr('nav.remote'),
-  host: tr('nav.host'),
-  network: tr('nav.network'),
-  settings: tr('nav.settings'),
-};
+function sectionTitle(section: WorkbenchSection): string {
+  switch (section) {
+    case 'controller':
+      return tr('nav.remote');
+    case 'host':
+      return tr('nav.host');
+    case 'network':
+      return tr('nav.network');
+    case 'settings':
+      return tr('nav.settings');
+  }
+}
 
 export function WorkspaceTopbar() {
   const {
@@ -48,7 +54,7 @@ export function WorkspaceTopbar() {
         </div>
       ) : (
         <h1 className="truncate font-display text-base font-semibold text-vd-fg">
-          {SECTION_TITLES[activeSection]}
+          {sectionTitle(activeSection)}
         </h1>
       )}
 

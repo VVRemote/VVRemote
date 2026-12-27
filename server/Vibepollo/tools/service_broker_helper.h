@@ -10,7 +10,9 @@
  */
 #pragma once
 
-#define WIN32_LEAN_AND_MEAN
+#ifndef WIN32_LEAN_AND_MEAN
+  #define WIN32_LEAN_AND_MEAN
+#endif
 #include <Windows.h>
 #include <WtsApi32.h>
 #include <sddl.h>
@@ -363,25 +365,38 @@ namespace service_broker {
   public:
     ScopedWinlogonAgentProcess() = default;
 
-    [[nodiscard]] bool is_alive_in_session(DWORD session_id) const noexcept {
+    void set_custom_agent_binary(std::wstring exe_path, std::wstring extra_args = L"--winlogon-agent") {
+      custom_exe_path_ = std::move(exe_path);
+      custom_extra_args_ = std::move(extra_args);
+    }
+
+    [[nodiscard]] bool is_alive_in_session(DWORD session_id, DWORD client_session_id = 0xFFFFFFFFU) const noexcept {
+      const DWORD eff_client = (client_session_id == 0xFFFFFFFFU) ? session_id : client_session_id;
       return proc_ != nullptr &&
              session_id_ == session_id &&
+             client_session_id_ == eff_client &&
              WaitForSingleObject(proc_, 0) != WAIT_OBJECT_0;
     }
 
-    bool ensure_running(DWORD session_id, HANDLE system_session_token, bool service_owns_child_host = false) noexcept {
-      if (is_alive_in_session(session_id)) {
+    bool ensure_running(
+      DWORD session_id,
+      HANDLE system_session_token,
+      bool service_owns_child_host = false,
+      DWORD client_session_id = 0xFFFFFFFFU
+    ) noexcept {
+      const DWORD eff_client = (client_session_id == 0xFFFFFFFFU) ? session_id : client_session_id;
+      if (is_alive_in_session(session_id, eff_client)) {
         return true;
       }
-      if (proc_ != nullptr && WaitForSingleObject(proc_, 0) == WAIT_OBJECT_0) {
-        CloseHandle(proc_);
-        proc_ = nullptr;
-        if (job_) { CloseHandle(job_); job_ = nullptr; }
-        if (stop_event_) { CloseHandle(stop_event_); stop_event_ = nullptr; }
-      } else if (proc_ != nullptr) {
-        stop();
+      const bool preserve_secret = service_owns_child_host &&
+                                   session_auth_secret_ != 0ULL &&
+                                   client_session_id_ == eff_client;
+      stop_process_only();
+      if (!preserve_secret) {
+        platf::winlogon_broker::scrub_sensitive_memory(&session_auth_secret_, sizeof(session_auth_secret_));
+        client_session_id_ = 0xFFFFFFFFU;
       }
-      return spawn_fresh(session_id, system_session_token, service_owns_child_host);
+      return spawn_fresh(session_id, eff_client, system_session_token, service_owns_child_host);
     }
 
     bool start(HANDLE system_session_token) noexcept {
@@ -389,15 +404,32 @@ namespace service_broker {
     }
 
     void stop() noexcept {
+      stop_process_only();
+      platf::winlogon_broker::scrub_sensitive_memory(&session_auth_secret_, sizeof(session_auth_secret_));
+      client_session_id_ = 0xFFFFFFFFU;
+    }
+
+    [[nodiscard]] HANDLE process_handle() const noexcept { return proc_; }
+    [[nodiscard]] DWORD active_session_id() const noexcept { return session_id_; }
+    [[nodiscard]] DWORD active_client_session_id() const noexcept { return client_session_id_; }
+    [[nodiscard]] uint64_t active_session_auth_secret() const noexcept { return session_auth_secret_; }
+
+    ~ScopedWinlogonAgentProcess() {
+      stop();
+    }
+
+  private:
+    void stop_process_only() noexcept {
       if (proc_) {
         if (WaitForSingleObject(proc_, 0) != WAIT_OBJECT_0) {
           if (stop_event_) {
             SetEvent(stop_event_);
           }
-          if (session_id_ != 0xFFFFFFFFU) {
+          const DWORD pipe_sid = (client_session_id_ != 0xFFFFFFFFU) ? client_session_id_ : session_id_;
+          if (pipe_sid != 0xFFFFFFFFU) {
             wchar_t in_pipe[96] {}, vr_pipe[96] {};
-            platf::winlogon_broker::format_broker_input_pipe_path(session_id_, in_pipe);
-            platf::winlogon_broker::format_broker_vram_pipe_path(session_id_, vr_pipe);
+            platf::winlogon_broker::format_broker_input_pipe_path(pipe_sid, in_pipe);
+            platf::winlogon_broker::format_broker_vram_pipe_path(pipe_sid, vr_pipe);
             poke_pipe_nonblocking(in_pipe);
             poke_pipe_nonblocking(vr_pipe);
           }
@@ -418,19 +450,9 @@ namespace service_broker {
         CloseHandle(job_);
         job_ = nullptr;
       }
-      platf::winlogon_broker::scrub_sensitive_memory(&session_auth_secret_, sizeof(session_auth_secret_));
       session_id_ = 0xFFFFFFFFU;
     }
 
-    [[nodiscard]] HANDLE process_handle() const noexcept { return proc_; }
-    [[nodiscard]] DWORD active_session_id() const noexcept { return session_id_; }
-    [[nodiscard]] uint64_t active_session_auth_secret() const noexcept { return session_auth_secret_; }
-
-    ~ScopedWinlogonAgentProcess() {
-      stop();
-    }
-
-  private:
     static void poke_pipe_nonblocking(const wchar_t *pipe_path) noexcept {
       HANDLE h = CreateFileW(
         pipe_path,
@@ -446,7 +468,12 @@ namespace service_broker {
       }
     }
 
-    bool spawn_fresh(DWORD session_id, HANDLE system_session_token, bool service_owns_child_host) noexcept {
+    bool spawn_fresh(
+      DWORD session_id,
+      DWORD client_session_id,
+      HANDLE system_session_token,
+      bool service_owns_child_host
+    ) noexcept {
       stop_event_ = platf::winlogon_broker::create_system_only_graceful_stop_event(session_id);
       if (stop_event_) {
         ResetEvent(stop_event_);
@@ -467,7 +494,7 @@ namespace service_broker {
       }
 
       if (service_owns_child_host) {
-        if (session_auth_secret_ == 0ULL || session_id_ != session_id) {
+        if (session_auth_secret_ == 0ULL || client_session_id_ != client_session_id) {
           session_auth_secret_ = GenerateEphemeralSessionAuthSecret();
         }
       } else {
@@ -479,12 +506,25 @@ namespace service_broker {
         STARTUPINFOW si {};
         si.cb = sizeof(si);
         si.lpDesktop = const_cast<LPWSTR>(L"winsta0\\winlogon");
-        std::wstring cmd = L"\"tools\\vibepollo_winlogon_agent.exe\"";
+        const wchar_t *app_path = custom_exe_path_.empty()
+                                    ? L"tools\\vibepollo_winlogon_agent.exe"
+                                    : custom_exe_path_.c_str();
+        std::wstring cmd = L"\"";
+        cmd += app_path;
+        cmd += L"\"";
+        if (!custom_exe_path_.empty() && !custom_extra_args_.empty()) {
+          cmd += L" ";
+          cmd += custom_extra_args_;
+        }
+        if (client_session_id != session_id) {
+          cmd += L" --client-session ";
+          cmd += std::to_wstring(client_session_id);
+        }
         const BOOL inherit_flag = (inherited_secret_pipe != nullptr) ? TRUE : FALSE;
 
         if (!CreateProcessAsUserW(
               system_session_token,
-              L"tools\\vibepollo_winlogon_agent.exe",
+              app_path,
               cmd.data(),
               nullptr,
               nullptr,
@@ -497,7 +537,7 @@ namespace service_broker {
           si.lpDesktop = const_cast<LPWSTR>(L"winsta0\\default");
           if (!CreateProcessAsUserW(
                 system_session_token,
-                L"tools\\vibepollo_winlogon_agent.exe",
+                app_path,
                 cmd.data(),
                 nullptr,
                 nullptr,
@@ -529,6 +569,7 @@ namespace service_broker {
       CloseHandle(pi.hThread);
       proc_ = pi.hProcess;
       session_id_ = session_id;
+      client_session_id_ = client_session_id;
       return true;
     }
 
@@ -536,7 +577,10 @@ namespace service_broker {
     HANDLE proc_ = nullptr;
     HANDLE stop_event_ = nullptr;
     DWORD session_id_ = 0xFFFFFFFFU;
+    DWORD client_session_id_ = 0xFFFFFFFFU;
     uint64_t session_auth_secret_ = 0ULL;
+    std::wstring custom_exe_path_;
+    std::wstring custom_extra_args_;
   };
 
 }  // namespace service_broker

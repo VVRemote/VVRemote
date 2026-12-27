@@ -49,6 +49,7 @@ impl Updates {
     }
     pub(crate) fn network_changed(&self) {
         self.scope.fetch_add(2, Ordering::AcqRel);
+        vibe_quic_core::nat_rendezvous::invalidate_observations();
     }
     fn installed(&self, rules: &Rules) {
         let official = u64::from(
@@ -61,6 +62,7 @@ impl Updates {
             .try_update(Ordering::AcqRel, Ordering::Acquire, |n| {
                 Some((n & !1).wrapping_add(2) | official)
             });
+        vibe_quic_core::nat_rendezvous::invalidate_observations();
     }
     pub(crate) fn try_apply(
         &self,

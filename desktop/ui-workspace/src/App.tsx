@@ -1,6 +1,5 @@
-import { tr } from '@/i18n';
+import { tr, useI18n } from '@/i18n';
 import { useEffect, useRef } from 'react';
-import { hasTauriInternals } from '@/lib/tauriBridge';
 import { WorkspaceSidebar } from '@/components/layout/WorkspaceSidebar';
 import { WorkspaceTopbar } from '@/components/layout/WorkspaceTopbar';
 import { ExitConfirmation } from '@/components/layout/ExitConfirmation';
@@ -12,10 +11,13 @@ import { HostSettingsCenterView } from '@/features/host/HostSettingsCenterView';
 import { useDesktopFileDropRouter } from '@/features/host/useDesktopFileDropRouter';
 import { NetworkDiagnosticsView } from '@/features/network/NetworkDiagnosticsView';
 import { AppUpdateBanner } from '@/features/update/AppUpdateBanner';
+import { useRuntimeSync } from '@/store/useRuntimeSync';
 import { useWorkbenchStore } from '@/store/useWorkbenchStore';
 import { paintTheme } from '@/store/workbenchTypes';
 
 export function App() {
+  useI18n();
+  useRuntimeSync();
   const {
     ready,
     controllerReady,
@@ -25,9 +27,6 @@ export function App() {
     theme,
     setSidebarCollapsed,
     bootstrap,
-    pollHostRuntimeState,
-    prewarmEnabled,
-    refreshControllerNetwork,
   } = useWorkbenchStore();
   const autoCollapsedRef = useRef(false);
   const { dragging, dragHint, banner } = useDesktopFileDropRouter();
@@ -48,39 +47,6 @@ export function App() {
     media.addEventListener?.('change', repaint);
     return () => media.removeEventListener?.('change', repaint);
   }, [theme]);
-
-  useEffect(() => {
-    if (!ready || !hasTauriInternals()) return;
-    const tick = () => {
-      if (document.visibilityState === 'visible') {
-        void pollHostRuntimeState();
-      }
-    };
-    const timer = window.setInterval(tick, 1800);
-    window.addEventListener('focus', tick);
-    document.addEventListener('visibilitychange', tick);
-    return () => {
-      window.clearInterval(timer);
-      window.removeEventListener('focus', tick);
-      document.removeEventListener('visibilitychange', tick);
-    };
-  }, [ready, pollHostRuntimeState]);
-
-  useEffect(() => {
-    if (!ready || !prewarmEnabled) return;
-    let lastRefresh = Date.now();
-    const refresh = () => {
-      if (document.visibilityState !== 'visible' || Date.now() - lastRefresh < 16_000) return;
-      lastRefresh = Date.now();
-      void refreshControllerNetwork();
-    };
-    window.addEventListener('focus', refresh);
-    window.addEventListener('pointerover', refresh);
-    return () => {
-      window.removeEventListener('focus', refresh);
-      window.removeEventListener('pointerover', refresh);
-    };
-  }, [ready, prewarmEnabled, refreshControllerNetwork]);
 
   useEffect(() => {
     if (typeof window === 'undefined') return;

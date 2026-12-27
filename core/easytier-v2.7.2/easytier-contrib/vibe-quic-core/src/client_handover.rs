@@ -322,6 +322,7 @@ impl VibeQuicClient {
             analyzer.on_path_changed(rtt_us);
         }
         if network_generation_hint != 0 || new_server_addr.is_some() {
+            crate::nat_rendezvous::invalidate_observations();
             self.dual_path_race.reset_anti_flap_for_network_change();
         }
         self.spawn_overlay_physical_breakout_if_needed();

@@ -48,9 +48,10 @@ public final class EasyTierPeerInspector {
         public final int cost;
         public final String tunnelProto;
         public final double lossRatePct;
+        public final String underlayLanIpv4;
 
         public PeerSnapshot(String hostname, String virtualIpv4, boolean directP2p, double latencyMs, int cost) {
-            this(hostname, virtualIpv4, directP2p, latencyMs, cost, "", 0.0);
+            this(hostname, virtualIpv4, directP2p, latencyMs, cost, "", 0.0, "");
         }
 
         public PeerSnapshot(
@@ -62,6 +63,19 @@ public final class EasyTierPeerInspector {
                 @Nullable String tunnelProto,
                 double lossRatePct
         ) {
+            this(hostname, virtualIpv4, directP2p, latencyMs, cost, tunnelProto, lossRatePct, "");
+        }
+
+        public PeerSnapshot(
+                String hostname,
+                String virtualIpv4,
+                boolean directP2p,
+                double latencyMs,
+                int cost,
+                @Nullable String tunnelProto,
+                double lossRatePct,
+                @Nullable String underlayLanIpv4
+        ) {
             this.hostname = hostname == null ? "" : hostname;
             this.virtualIpv4 = virtualIpv4 == null ? "" : virtualIpv4;
             this.directP2p = directP2p;
@@ -69,6 +83,7 @@ public final class EasyTierPeerInspector {
             this.cost = cost;
             this.tunnelProto = tunnelProto == null ? "" : tunnelProto;
             this.lossRatePct = Math.max(0.0, lossRatePct);
+            this.underlayLanIpv4 = underlayLanIpv4 == null ? "" : underlayLanIpv4.trim();
         }
     }
 
@@ -361,6 +376,7 @@ public final class EasyTierPeerInspector {
             double latencyMs = rttUs > 0.0 ? (rttUs / 1000.0) : -1.0;
             String rawProto = JsonNullSafe.optCleanString(peer, "tunnel_proto", "");
             String proto = !rawProto.isEmpty() ? rawProto : (isDirect ? "p2p" : relayed ? "relay" : "");
+            String underlayLan = JsonNullSafe.optCleanString(peer, "underlay_lan_ipv4", "");
             list.add(new PeerSnapshot(
                     hostname,
                     ipv4,
@@ -368,7 +384,8 @@ public final class EasyTierPeerInspector {
                     latencyMs,
                     cost,
                     proto,
-                    0.0));
+                    0.0,
+                    underlayLan));
         }
         return list;
     }

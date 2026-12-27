@@ -203,9 +203,10 @@ namespace vibe::stage {
     const float sx = fb.x > 0 ? fb.x : 1.f, sy = fb.y > 0 ? fb.y : 1.f;
     const float width = std::max(1.f, std::round(cursor_w_*scale*sx));
     const float height = std::max(1.f, std::round(cursor_h_*scale*sy));
-    const int w = int(std::min(float(cursor_w_),width)), h = int(std::min(float(cursor_h_),height));
-    // Shrink the original directly to physical output pixels. Position-only
-    // changes reuse the texture and never trigger filtering or an upload.
+    const int w = std::clamp(int(width), 1, cursor::max_side);
+    const int h = std::clamp(int(height), 1, cursor::max_side);
+    // Resample in premultiplied alpha directly to physical output pixels so
+    // GPU magnification never interpolates straight-alpha transparent borders.
     if (cursor_dirty_ || cursor_.geometry[0] != w || cursor_.geometry[1] != h) {
       cursor_dirty_ = true;
       auto *pixels = cursor_source_.data();

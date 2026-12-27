@@ -90,6 +90,28 @@ final class GameClipboardSyncHelper {
         if (next) enable(); else stop();
     }
 
+    void rebindIfNeeded() {
+        if (!listening || !live()) return;
+        final long client = handle();
+        if (client <= 0 || subscribed == client) return;
+        final int epoch = ++generation;
+        subscribed = client;
+        outgoing.execute(() -> {
+            if (closed || generation != epoch) return;
+            if (command(client, SUBSCRIBE, null) == null) {
+                game.runOnUiThread(() -> subscriptionEnded(epoch, client));
+                return;
+            }
+            if (generation != epoch || closed) {
+                command(client, STOP, null);
+                return;
+            }
+            Thread worker = new Thread(() -> receive(epoch, client), "VSP-ClipboardReceive");
+            worker.setDaemon(true);
+            worker.start();
+        });
+    }
+
     private void enable() {
         if (listening || !live()) return;
         final int epoch = ++generation;

@@ -169,6 +169,8 @@ namespace platf::winlogon_broker {
   static_assert(std::is_standard_layout_v<BrokerRequestPacket>);
   static_assert(offsetof(BrokerRequestPacket, payload) == kBrokerRequestHeaderBytes, "Fixed wire header must be 56B");
 
+  inline constexpr int16_t kInvalidWinlogonCursorCoord = -32768;
+
   struct BrokerResponsePacket {
     uint32_t magic = kBrokerWireMagic;
     uint16_t version = kBrokerWireVersion;
@@ -185,7 +187,8 @@ namespace platf::winlogon_broker {
     uint8_t handle_generation_changed = 0;
     uint16_t injected_count = 0;
     uint32_t texture_generation = 0;
-    uint32_t reserved_pad = 0;
+    int16_t cursor_x = kInvalidWinlogonCursorCoord;
+    int16_t cursor_y = kInvalidWinlogonCursorCoord;
   };
   static_assert(sizeof(BrokerResponsePacket) == 64, "BrokerResponsePacket must be 64 bytes");
 
@@ -252,7 +255,10 @@ namespace platf::winlogon_broker {
   }
 
   constexpr bool is_trusted_client_exe_filename(std::wstring_view exe_name) noexcept {
-    return wpath_iequals(exe_name, L"vibepollo.exe") || wpath_iequals(exe_name, L"sunshine.exe");
+    return wpath_iequals(exe_name, L"vv-host-daemon.exe") ||
+           wpath_iequals(exe_name, L"vibe-host-daemon.exe") ||
+           wpath_iequals(exe_name, L"vibepollo.exe") ||
+           wpath_iequals(exe_name, L"sunshine.exe");
   }
 
   constexpr bool is_trusted_client_image_path(

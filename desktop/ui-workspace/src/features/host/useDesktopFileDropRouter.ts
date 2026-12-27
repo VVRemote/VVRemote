@@ -1,4 +1,4 @@
-import { tr } from '@/i18n';
+import { renderUiText, tr, type UiText } from '@/i18n';
 import { useEffect, useState } from 'react';
 import { dispatchHostFilesToController } from '@/features/host/HostFilePushCard';
 import { hasTauriInternals } from '@/lib/tauriBridge';
@@ -7,13 +7,13 @@ import { useWorkbenchStore } from '@/store/useWorkbenchStore';
 export const CONTROLLER_NATIVE_DROP_EVENT = 'vvremote:controller-native-drop';
 
 export interface DropOverlayBanner {
-  text: string;
+  readonly text: string;
   isError?: boolean;
 }
 
 export function useDesktopFileDropRouter() {
   const [dragging, setDragging] = useState(false);
-  const [banner, setBanner] = useState<DropOverlayBanner | null>(null);
+  const [bannerState, setBannerState] = useState<{ msg: UiText; isError?: boolean } | null>(null);
 
   useEffect(() => {
     if (!hasTauriInternals()) return;
@@ -44,8 +44,8 @@ export function useDesktopFileDropRouter() {
 
         if (st.hostStatus?.client_connected) {
           const res = await dispatchHostFilesToController(paths);
-          setBanner({ text: res.text, isError: res.isError });
-          window.setTimeout(() => setBanner(null), 4200);
+          setBannerState({ msg: { raw: res.text }, isError: res.isError });
+          window.setTimeout(() => setBannerState(null), 4200);
           return;
         }
 
@@ -61,11 +61,11 @@ export function useDesktopFileDropRouter() {
           return;
         }
 
-        setBanner({
-          text: tr('drop.noConnection'),
+        setBannerState({
+          msg: { id: 'drop.noConnection' },
           isError: true,
         });
-        window.setTimeout(() => setBanner(null), 4200);
+        window.setTimeout(() => setBannerState(null), 4200);
       });
       unlisteners.push(unDrag, unDrop);
     });
@@ -84,5 +84,8 @@ export function useDesktopFileDropRouter() {
         ? tr('drop.toController', st.hostStatus.active_client_name ?? tr('push.current'))
         : tr('drop.files');
 
+  const banner: DropOverlayBanner | null = bannerState
+    ? { text: renderUiText(bannerState.msg), isError: bannerState.isError }
+    : null;
   return { dragging, dragHint, banner };
 }

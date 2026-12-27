@@ -381,7 +381,7 @@ namespace vibe::host_daemon {
       }
       if (com_init) CoUninitialize();
 #elif defined(__APPLE__)
-      mac_audio::run(stop, send_cb);
+      mac_audio::run(stop, config_dir, send_cb);
 #elif defined(VIBE_HAS_PULSE)
       PulseMonitor monitor(send_cb);
       monitor.run(stop, target_raw);

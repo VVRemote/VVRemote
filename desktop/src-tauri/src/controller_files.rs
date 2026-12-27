@@ -11,15 +11,21 @@ use vibe_quic_core::{
 };
 
 async fn connect(state:&AppDaemonState, device:&str) -> Result<(StandaloneFileSession,[u8;32]),String> {
-    let card = state.store.saved_hosts().into_iter()
+    let saved = state.store.saved_hosts();
+    let card = saved.iter()
         .find(|h| h.device_id == device && h.paired && !h.is_self_host)
         .ok_or(crate::ui_language::choose_paired())?;
     let pk = hex_decode_32(&card.ed25519_pubkey_hex).map_err(|_|crate::ui_language::invalid_identity())?;
-    let endpoint = card.endpoint;
+    let identity = state.store.controller_identity();
+    let endpoint = state.stage_sup.peers.fleet(&saved, identity).into_iter()
+        .find(|h| h.paired && !h.is_self_host
+            && (h.device_id == device || h.ed25519_pubkey_hex.eq_ignore_ascii_case(&card.ed25519_pubkey_hex)))
+        .map(|h| h.endpoint)
+        .unwrap_or_else(|| card.endpoint.clone());
     let address = tokio::task::spawn_blocking(move || resolve_first_endpoint_addr(&endpoint))
         .await.map_err(|e|e.to_string())??;
     let session = tokio::time::timeout(Duration::from_secs(5),
-        StandaloneFileSession::connect(address,state.store.controller_identity(),pk,ControllerRoute::current()?))
+        StandaloneFileSession::connect(address,identity,pk,ControllerRoute::current()?))
         .await.map_err(|_|crate::ui_language::file_timeout())??;
     Ok((session,pk))
 }

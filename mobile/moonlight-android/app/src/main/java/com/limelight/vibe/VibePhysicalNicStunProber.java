@@ -15,6 +15,7 @@ import com.limelight.utils.NetHelper;
 import java.io.IOException;
 import java.net.DatagramPacket;
 import java.net.DatagramSocket;
+import java.net.Inet4Address;
 import java.net.InetAddress;
 import java.net.InetSocketAddress;
 import java.net.NetworkInterface;
@@ -448,6 +449,37 @@ final class VibePhysicalNicStunProber {
         return probeViaNativeOrPhysicalStunUdp(endpoint, nic, timeoutMs, null);
     }
 
+    @Nullable
+    static Inet4Address findOnLinkLocalIpv4(@Nullable String endpointOrHost) {
+        if (endpointOrHost == null) return null;
+        String bare = VibeNetworkPolicy.extractBareHostFromEndpoint(endpointOrHost);
+        String ipv4 = NetHelper.extractCanonicalIpv4FromHost(bare);
+        if (ipv4 == null || !VibeHostDiscoveryBridge.isStrictPhysicalLanHost(ipv4)) return null;
+        long parsed = NetHelper.parseIpv4ToLong(ipv4);
+        if (!NetHelper.isUnicastIpv4Long(parsed)) return null;
+        int targetInt = (int) parsed;
+        try {
+            java.util.Enumeration<NetworkInterface> ifaces = NetworkInterface.getNetworkInterfaces();
+            while (ifaces != null && ifaces.hasMoreElements()) {
+                NetworkInterface iface = ifaces.nextElement();
+                if (!iface.isUp() || iface.isLoopback() || iface.isPointToPoint()
+                        || VibeNetworkPolicy.isTunnelOrVpnInterfaceName(iface.getName())) continue;
+                for (java.net.InterfaceAddress ifAddr : iface.getInterfaceAddresses()) {
+                    InetAddress addr = ifAddr.getAddress();
+                    if (!(addr instanceof Inet4Address)) continue;
+                    short pfx = ifAddr.getNetworkPrefixLength();
+                    if (pfx <= 0 || pfx > 30) continue;
+                    int mask = NetHelper.ipv4PrefixMask(pfx);
+                    if ((targetInt & mask) == (NetHelper.ipv4BytesToInt(addr.getAddress()) & mask)) {
+                        return (Inet4Address) addr;
+                    }
+                }
+            }
+        } catch (Throwable ignored) {
+        }
+        return null;
+    }
+
     static long probeViaNativeOrPhysicalStunUdp(
             @NonNull String endpoint,
             @Nullable VibeDirectRaceCoordinator.PhysicalNicSnapshot nic,
@@ -469,11 +501,10 @@ final class VibePhysicalNicStunProber {
         int clampedTimeoutMs = clampProbeTimeoutMs(timeoutMs);
         int ifIdx = nic != null ? nic.physicalIfIndex : 0;
         boolean hasTestInterceptor = VibeQuicNativeBridge.hasDirectStunProbeInterceptorForTest();
-        // On a tethering tablet the default NIC is often cellular. Let the
-        // kernel choose the downstream route for on-link private destinations.
-        if (nic != null && !nic.vpnActiveOnSystem && !hasTestInterceptor
-                && VibeHostDiscoveryBridge.isStrictPhysicalLanHost(canonicalEndpoint)
-                && NetHelper.isIpv4OnActiveLocalSubnet(VibeNetworkPolicy.extractBareHostFromEndpoint(canonicalEndpoint))) {
+        Inet4Address onLinkLocal = !hasTestInterceptor ? findOnLinkLocalIpv4(canonicalEndpoint) : null;
+        // On a tethering device the default NIC is often cellular or VPN. Bind or
+        // route on-link private destinations directly over the local LAN/hotspot subnet.
+        if (onLinkLocal != null && (nic == null || !nic.vpnActiveOnSystem)) {
             ifIdx = 0;
             nic = null;
         }
@@ -491,7 +522,8 @@ final class VibePhysicalNicStunProber {
                 return -1L;
             }
         }
-        return probeViaAndroidPhysicalSocket(canonicalEndpoint, nic, clampedTimeoutMs, hasValidHex ? normHex : null);
+        return probeViaAndroidPhysicalSocket(
+                canonicalEndpoint, nic, clampedTimeoutMs, hasValidHex ? normHex : null, onLinkLocal);
     }
 
     static long probeViaAndroidPhysicalSocket(
@@ -499,7 +531,7 @@ final class VibePhysicalNicStunProber {
             @Nullable VibeDirectRaceCoordinator.PhysicalNicSnapshot nic,
             int timeoutMs
     ) {
-        return probeViaAndroidPhysicalSocket(endpoint, nic, timeoutMs, null);
+        return probeViaAndroidPhysicalSocket(endpoint, nic, timeoutMs, null, null);
     }
 
     static long probeViaAndroidPhysicalSocket(
@@ -508,11 +540,22 @@ final class VibePhysicalNicStunProber {
             int timeoutMs,
             @Nullable String normServerEd25519Hex
     ) {
+        return probeViaAndroidPhysicalSocket(
+                endpoint, nic, timeoutMs, normServerEd25519Hex, findOnLinkLocalIpv4(endpoint));
+    }
+
+    private static long probeViaAndroidPhysicalSocket(
+            @NonNull String endpoint,
+            @Nullable VibeDirectRaceCoordinator.PhysicalNicSnapshot nic,
+            int timeoutMs,
+            @Nullable String normServerEd25519Hex,
+            @Nullable Inet4Address onLinkLocal
+    ) {
         if (VibeNetworkPolicy.isForbiddenPhysicalStunTarget(endpoint)) {
             return -1L;
         }
         String host = VibeNetworkPolicy.extractBareHostPreservingCase(endpoint);
-        if (host.isEmpty() || (nic != null && nic.vpnActiveOnSystem && nic.network == null)) {
+        if (host.isEmpty() || (onLinkLocal == null && nic != null && nic.vpnActiveOnSystem && nic.network == null)) {
             return -1L;
         }
         int port = parseExplicitPortOrDefault(endpoint, VibeProtocolConstants.DEFAULT_VSP_QUIC_UDP_PORT);
@@ -524,11 +567,15 @@ final class VibePhysicalNicStunProber {
 
         try (DatagramSocket sock = new DatagramSocket((java.net.SocketAddress) null)) {
             sock.setReuseAddress(true);
-            sock.bind(new InetSocketAddress(0));
-            if (nic != null && nic.network != null) {
-                boolean bound = bindPhysicalNonVpnSocket(nic.network, sock);
-                if (!bound && nic.vpnActiveOnSystem) {
-                    return -1L;
+            if (onLinkLocal != null) {
+                sock.bind(new InetSocketAddress(onLinkLocal, 0));
+            } else {
+                sock.bind(new InetSocketAddress(0));
+                if (nic != null && nic.network != null) {
+                    boolean bound = bindPhysicalNonVpnSocket(nic.network, sock);
+                    if (!bound && nic.vpnActiveOnSystem) {
+                        return -1L;
+                    }
                 }
             }
             InetAddress targetAddr = resolvePhysicalTargetAddress(host, nic);

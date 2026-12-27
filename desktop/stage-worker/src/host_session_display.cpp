@@ -12,6 +12,8 @@
 #include <cfgmgr32.h>
 #include <winioctl.h>
 #include <objbase.h>
+#include "host_win_session.h"
+#include "src/platform/windows/win32_display_recovery.h"
 #elif defined(__APPLE__)
 #include <CoreGraphics/CoreGraphics.h>
 #elif defined(VIBE_HAS_X11)
@@ -219,17 +221,38 @@ namespace vibe::host_daemon {
                              in, in_size, out, out_size, &received, nullptr) && received >= out_size;
     }
     ~Driver() {
-      const bool restored = !isolated || original.apply(SDC_APPLY);
       if (added) control(0x801, &guid, sizeof(guid));
-      if (handle != INVALID_HANDLE_VALUE) CloseHandle(handle);
-      if (!restored && !original.apply(SDC_APPLY)) {
-        SetDisplayConfig(0, nullptr, 0, nullptr, SDC_APPLY | SDC_USE_DATABASE_CURRENT);
+      if (handle != INVALID_HANDLE_VALUE) {
+        CloseHandle(handle);
+        handle = INVALID_HANDLE_VALUE;
+      }
+      if (isolated) {
+        if (win_session::is_current_session_wts_active() &&
+            platf::display_recovery::restore_physical_displays(&original.paths, &original.modes)) {
+          platf::display_recovery::write_cross_session_display_state(
+            platf::display_recovery::CrossSessionDisplayMode::Clean
+          );
+        } else {
+          platf::display_recovery::write_cross_session_display_state(
+            platf::display_recovery::CrossSessionDisplayMode::RestorePhysicalNeeded,
+            target.adapter, target.id, guid
+          );
+        }
       }
     }
     bool create(uint32_t w, uint32_t h, uint32_t fps, bool exclusive, bool require_private,
                 std::wstring &name, StreamViewport &area, const std::function<bool()> &still_active,
                 const std::array<uint8_t, 16> *preferred_guid) {
-      if (exclusive && !original.snapshot()) return false;
+      if (exclusive) {
+        if (original.snapshot() &&
+            platf::display_recovery::has_non_virtual_target(original.paths.data(), original.paths.size())) {
+          platf::display_recovery::save_physical_topology(original.paths, original.modes);
+        } else {
+          original.paths.clear();
+          original.modes.clear();
+          (void) platf::display_recovery::load_physical_topology(original.paths, original.modes);
+        }
+      }
       ULONG n = 0;
       GUID iface = interface_id;
       if (CM_Get_Device_Interface_List_SizeW(&n, &iface, nullptr, CM_GET_DEVICE_INTERFACE_LIST_PRESENT) != CR_SUCCESS ||
@@ -310,6 +333,12 @@ namespace vibe::host_daemon {
             continue;
           }
           if (!isolated && !area.x && !area.y) return false; // A clone is not a secondary display.
+          if (isolated && require_private) {
+            platf::display_recovery::write_cross_session_display_state(
+              platf::display_recovery::CrossSessionDisplayMode::IsolateVirtual,
+              target.adapter, target.id, guid
+            );
+          }
           guard.created(std::chrono::steady_clock::now());
           next_check = std::chrono::steady_clock::now() + std::chrono::milliseconds(500);
           return true;
@@ -424,12 +453,23 @@ namespace vibe::host_daemon {
 #endif
   }
 
-  void HostSessionDisplay::keep_alive() noexcept {
+  bool HostSessionDisplay::keep_alive() noexcept {
 #if defined(_WIN32)
+    const auto sync_st = platf::display_recovery::read_cross_session_display_state();
+    if (static_cast<platf::display_recovery::CrossSessionDisplayMode>(sync_st.mode) ==
+        platf::display_recovery::CrossSessionDisplayMode::EmergencyUnlockRequested) {
+      platf::display_recovery::write_cross_session_display_state(
+        platf::display_recovery::CrossSessionDisplayMode::Clean
+      );
+      return false;
+    }
     const auto now = std::chrono::steady_clock::now();
     if (driver_ && now >= driver_->next_check) {
       driver_->next_check = now + std::chrono::milliseconds(500);
       (void) driver_->control(0x888);
+      if (!win_session::is_current_session_wts_active()) {
+        return true;
+      }
       if (force_virtual_ && driver_->isolated) {
         // A lone physical monitor can replace a sleeping virtual target. Make
         // the held-display loop run configure() again until it proves recovery.
@@ -443,6 +483,7 @@ namespace vibe::host_daemon {
       }
     }
 #endif
+    return true;
   }
 
   void HostSessionDisplay::release() noexcept {
@@ -475,6 +516,14 @@ namespace vibe::host_daemon {
     // Equal-size non-private virtual sessions still return to the physical display.
     if (is_exclusive() && requested == DisplayMode::Exclusive &&
         (force_virtual || driver_->exclusive_without_privacy)) {
+      if (force_virtual_ != force_virtual) {
+        platf::display_recovery::write_cross_session_display_state(
+          force_virtual
+            ? platf::display_recovery::CrossSessionDisplayMode::IsolateVirtual
+            : platf::display_recovery::CrossSessionDisplayMode::Clean,
+          driver_->target.adapter, driver_->target.id, driver_->guid
+        );
+      }
       force_virtual_ = force_virtual;
     }
 #endif
@@ -548,6 +597,9 @@ namespace vibe::host_daemon {
       if (driver_ && now >= driver_->next_check) {
         driver_->next_check = now + std::chrono::milliseconds(500);
         driver_->control(0x888);
+        if (!win_session::is_current_session_wts_active()) {
+          return refit;
+        }
         bool absent = false, sole = false;
         auto name = display_name(driver_->target, &absent, &sole);
         using Observation = VirtualDisplayGuard::Observation;

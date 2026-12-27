@@ -1,0 +1,207 @@
+import type { StateCreator } from 'zustand';
+import { tr } from '@/i18n';
+import { VSP_PERM_ALL_DEFAULT } from '@/generated/vspConstants';
+import {
+  type ArmedPairingTicket,
+  type AutostartStatus,
+  type HostAudioDriverInstallResult,
+  invokeDesktopCommand,
+  validateEasyTierUrisLocal,
+} from '@/lib/tauriBridge';
+import type { WorkbenchStore } from '@/store/workbenchTypes';
+
+export type HostActionsSlice = Pick<
+  WorkbenchStore,
+  | 'ensureLocalHostDaemon'
+  | 'toggleAutostart'
+  | 'installHostVirtualAudioDriver'
+  | 'captureLocalHostPreview'
+  | 'toggleHostMasterSwitch'
+  | 'stageConfigField'
+  | 'resetDirtyConfig'
+  | 'commitConfigPatch'
+  | 'commitScopedConfigPatch'
+  | 'armCpacePairing'
+  | 'submitControllerPin'
+  | 'updateClientPermissions'
+  | 'revokePairedClient'
+  | 'kickActiveRemoteClient'
+  | 'togglePauseRemoteInput'
+  | 'togglePrivacyCurtain'
+  | 'saveHostApp'
+  | 'deleteHostApp'
+  | 'recoverVirtualDisplay'
+>;
+
+export const createHostActionsSlice: StateCreator<
+  WorkbenchStore,
+  [],
+  [],
+  HostActionsSlice
+> = (set, get) => ({
+  ensureLocalHostDaemon: async () => {
+    const res = await invokeDesktopCommand<{ online: boolean }>('ensure_local_host_daemon');
+    await get().bootstrap();
+    return Boolean(res.online);
+  },
+
+  toggleAutostart: async (enabled) => {
+    const st = await invokeDesktopCommand<AutostartStatus>('set_autostart_enabled', { enabled });
+    set({ autostartStatus: st });
+  },
+
+  installHostVirtualAudioDriver: async (confirmed) => {
+    const res = await invokeDesktopCommand<HostAudioDriverInstallResult>(
+      'install_host_virtual_audio_driver',
+      { confirmed },
+    );
+    if (res.status) set({ hostAudioDriver: res.status });
+    return res;
+  },
+
+  captureLocalHostPreview: async () => {
+    const res = await invokeDesktopCommand<{ ok: boolean; data_uri?: string }>(
+      'host_capture_preview',
+      { maxWidth: 360, max_width: 360, maxHeight: 202, max_height: 202 },
+    );
+    const uri = res.ok && res.data_uri ? res.data_uri : null;
+    if (uri) set({ localPreviewDataUri: uri });
+    return uri;
+  },
+
+  toggleHostMasterSwitch: async (enabled) => {
+    await invokeDesktopCommand('host_set_enabled', { enabled });
+    await get().bootstrap();
+  },
+
+  stageConfigField: (key, value) =>
+    set((s) => ({
+      dirtyConfigPatch: { ...s.dirtyConfigPatch, [key]: value },
+      uriReport:
+        key === 'easytier_peers' ? validateEasyTierUrisLocal(String(value ?? '')) : s.uriReport,
+    })),
+
+  resetDirtyConfig: () =>
+    set((s) => ({
+      dirtyConfigPatch: {},
+      uriReport: validateEasyTierUrisLocal(String(s.hostConfig.easytier_peers ?? '')),
+    })),
+
+  commitConfigPatch: async () => {
+    const patch = get().dirtyConfigPatch;
+    if (Object.keys(patch).length === 0) return;
+    const updated = await invokeDesktopCommand<Record<string, unknown>>('host_save_config', { patch });
+    set({
+      hostConfig: updated,
+      dirtyConfigPatch: {},
+      uriReport: validateEasyTierUrisLocal(String(updated.easytier_peers ?? '')),
+    });
+    void get().pollHostRuntimeState();
+    void get().refreshControllerNetwork();
+  },
+
+  commitScopedConfigPatch: async (patch) => {
+    if (Object.keys(patch).length === 0) return;
+    const updated = await invokeDesktopCommand<Record<string, unknown>>('host_save_config', { patch });
+    set((s) => {
+      const remainingDirty = { ...s.dirtyConfigPatch };
+      for (const k of Object.keys(patch)) delete remainingDirty[k];
+      const peersSource =
+        'easytier_peers' in remainingDirty ? remainingDirty.easytier_peers : updated.easytier_peers;
+      return {
+        hostConfig: updated,
+        dirtyConfigPatch: remainingDirty,
+        uriReport: validateEasyTierUrisLocal(String(peersSource ?? '')),
+      };
+    });
+    void get().pollHostRuntimeState();
+    void get().refreshControllerNetwork();
+  },
+
+  armCpacePairing: async (highEntropyQr = true) => {
+    const st = get();
+    const port = st.hostStatus?.quic_bound_port || 47999;
+    const lanIp = st.hostDiagnostics?.lan_ip ?? '';
+    const hostHint =
+      lanIp && lanIp !== '127.0.0.1'
+        ? `${lanIp}:${port}`
+        : st.hostStatus?.mapped_wan_endpoint || '';
+    const ticket = await invokeDesktopCommand<ArmedPairingTicket>('host_arm_pairing', {
+      highEntropyQr,
+      high_entropy_qr: highEntropyQr,
+      hostHint,
+      host_hint: hostHint,
+    });
+    set({ pairingTicket: { ...ticket, expiresAt: Date.now() + ticket.ttl_seconds * 1000 } });
+  },
+
+  submitControllerPin: async (pin) => {
+    const cleaned = pin.replace(/\D+/g, '').slice(0, 6);
+    if (cleaned.length !== 6) {
+      return { ok: false, error: tr('errors.pin') };
+    }
+    const res = await invokeDesktopCommand<{ ok: boolean; error?: string }>(
+      'host_submit_controller_pin',
+      { pin: cleaned },
+    );
+    if (res.ok) void get().pollHostRuntimeState();
+    return res;
+  },
+
+  updateClientPermissions: async (ed25519Hex, rawMask) => {
+    const mask = rawMask & VSP_PERM_ALL_DEFAULT;
+    await invokeDesktopCommand('host_update_client_permissions', {
+      ed25519PubkeyHex: ed25519Hex,
+      ed25519_pubkey_hex: ed25519Hex,
+      permissionsMask: mask,
+      permissions_mask: mask,
+    });
+    set((s) => ({
+      pairedClients: s.pairedClients.map((c) =>
+        c.ed25519_pubkey_hex === ed25519Hex ? { ...c, permissions_mask: mask } : c,
+      ),
+    }));
+  },
+
+  revokePairedClient: async (ed25519Hex) => {
+    await invokeDesktopCommand('host_revoke_client', {
+      ed25519PubkeyHex: ed25519Hex,
+      ed25519_pubkey_hex: ed25519Hex,
+    });
+    set((s) => ({
+      pairedClients: s.pairedClients.filter((c) => c.ed25519_pubkey_hex !== ed25519Hex),
+    }));
+  },
+
+  kickActiveRemoteClient: async () => {
+    await invokeDesktopCommand('host_kick_active_session');
+    await get().bootstrap();
+  },
+
+  togglePauseRemoteInput: async (paused) => {
+    await invokeDesktopCommand('host_set_pause_input', { paused });
+    set((s) => (s.hostStatus ? { hostStatus: { ...s.hostStatus, input_paused: paused } } : {}));
+  },
+
+  togglePrivacyCurtain: async (enabled) => {
+    await invokeDesktopCommand('host_set_privacy_curtain', { enabled });
+    set((s) =>
+      s.hostStatus ? { hostStatus: { ...s.hostStatus, privacy_curtain_active: enabled } } : {},
+    );
+  },
+
+  saveHostApp: async (entry) => {
+    await invokeDesktopCommand('host_save_app', { appEntry: entry, app_entry: entry });
+    await get().bootstrap();
+  },
+
+  deleteHostApp: async (id) => {
+    await invokeDesktopCommand('host_delete_app', { id });
+    await get().bootstrap();
+  },
+
+  recoverVirtualDisplay: async (mode = 'golden_snapshot') => {
+    await invokeDesktopCommand('host_recover_virtual_display', { mode });
+    void get().pollHostRuntimeState();
+  },
+});

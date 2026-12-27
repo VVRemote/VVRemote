@@ -11,11 +11,11 @@ import {
 import { cn, formatEd25519Fingerprint } from '@/lib/utils';
 import { useWorkbenchStore } from '@/store/useWorkbenchStore';
 
-const PERM_PILLS: Array<{ bit: number; label: string }> = [
-  { bit: VSP_PERM_INPUT, label: tr('access.input') },
-  { bit: VSP_PERM_CLIPBOARD, label: tr('access.clipboard') },
-  { bit: VSP_PERM_FILE, label: tr('transfer.heading') },
-  { bit: VSP_PERM_MIC_UPLINK, label: tr('access.voice') },
+const PERM_PILLS: Array<{ bit: number; readonly label: string }> = [
+  { bit: VSP_PERM_INPUT, get label() { return tr('access.input'); } },
+  { bit: VSP_PERM_CLIPBOARD, get label() { return tr('access.clipboard'); } },
+  { bit: VSP_PERM_FILE, get label() { return tr('transfer.heading'); } },
+  { bit: VSP_PERM_MIC_UPLINK, get label() { return tr('access.voice'); } },
 ];
 
 export function HostClientsAndAppsPanel() {

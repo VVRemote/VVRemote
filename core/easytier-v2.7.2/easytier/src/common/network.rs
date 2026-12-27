@@ -12,12 +12,51 @@ use network_interface::NetworkInterfaceConfig;
 
 #[cfg(target_os = "android")]
 pub(crate) mod android;
-#[cfg(all(target_os = "macos", not(feature = "macos-ne")))]
-use tokio::sync::Mutex;
 
 use crate::proto::peer_rpc::GetIpListResponse;
 
 use super::netns::NetNS;
+
+fn is_virtual_or_tunnel_iface_name(name: &str) -> bool {
+    let lower = name.trim().to_ascii_lowercase();
+    if lower.is_empty() || lower == "lo" || lower == "lo0" || lower == "bridge0" {
+        return true;
+    }
+    const REJECT_PREFIXES: &[&str] = &[
+        "tun", "tap", "utun", "ppp", "ipsec", "gif", "stf", "wg", "tailscale", "zt",
+        "easytier", "mihomo", "clash", "sing", "awdl", "llw", "anpi", "docker", "br-",
+        "veth", "virbr", "vboxnet", "vmnet", "vmenet", "dummy", "epdg", "rmnet_ims",
+    ];
+    REJECT_PREFIXES.iter().any(|p| lower.starts_with(p))
+}
+
+pub(crate) fn is_advertisable_underlay_ipv4(ip: std::net::Ipv4Addr) -> bool {
+    if ip.is_loopback() || ip.is_unspecified() || ip.is_multicast() || ip.is_broadcast() || ip.is_link_local() {
+        return false;
+    }
+    let o = ip.octets();
+    // Reject RFC 2544 / Mihomo / Clash / Surge Fake-IP (198.18.0.0/15),
+    // EasyTier overlay subnets (10.144.0.0/16, 10.126.0.0/16), and CGNAT/Tailscale (100.64.0.0/10).
+    if o[0] == 198 && (o[1] & 0xfe) == 18 {
+        return false;
+    }
+    if o[0] == 10 && (o[1] == 144 || o[1] == 126) {
+        return false;
+    }
+    if o[0] == 100 && (o[1] & 0xc0) == 64 {
+        return false;
+    }
+    true
+}
+
+pub(crate) fn is_advertisable_underlay_ipv6(v6: std::net::Ipv6Addr) -> bool {
+    if v6.is_loopback() || v6.is_unspecified() || v6.is_multicast() || v6.is_unicast_link_local() {
+        return false;
+    }
+    let seg = v6.segments();
+    // Reject VSP/1 ULA overlay fd56:5350::/32.
+    !(seg[0] == 0xfd56 && seg[1] == 0x5350)
+}
 
 #[cfg(not(mobile))]
 #[derive(Clone, Copy, Debug, Default)]
@@ -140,11 +179,10 @@ impl InterfaceFilter {
     }
 
     async fn has_valid_ip(&self) -> bool {
-        self.iface
-            .addr
-            .iter()
-            .map(|ip| ip.ip())
-            .any(|ip| !ip.is_loopback() && !ip.is_unspecified() && !ip.is_multicast())
+        self.iface.addr.iter().map(|ip| ip.ip()).any(|ip| match ip {
+            IpAddr::V4(v4) => is_advertisable_underlay_ipv4(v4),
+            IpAddr::V6(v6) => is_advertisable_underlay_ipv6(v6),
+        })
     }
 
     async fn filter_iface(&self) -> bool {
@@ -163,15 +201,11 @@ impl InterfaceFilter {
             && !self.state.is_loopback
             && self.state.is_up
             && self.state.is_lower_up
+            && !is_virtual_or_tunnel_iface_name(&self.iface.name)
             && !self.is_tun_tap_device().await
             && self.has_valid_ip().await
     }
 }
-
-// Cache for networksetup command output
-#[cfg(all(target_os = "macos", not(feature = "macos-ne")))]
-static NETWORKSETUP_CACHE: std::sync::OnceLock<Mutex<(String, std::time::Instant)>> =
-    std::sync::OnceLock::new();
 
 #[cfg(any(
     all(target_os = "macos", not(feature = "macos-ne")),
@@ -179,63 +213,28 @@ static NETWORKSETUP_CACHE: std::sync::OnceLock<Mutex<(String, std::time::Instant
 ))]
 impl InterfaceFilter {
     #[cfg(all(target_os = "macos", not(feature = "macos-ne")))]
-    async fn get_networksetup_output() -> String {
-        use anyhow::Context;
-        use std::time::{Duration, Instant};
-        let cache = NETWORKSETUP_CACHE.get_or_init(|| Mutex::new((String::new(), Instant::now())));
-        let mut cache_guard = cache.lock().await;
-
-        // Check if cache is still valid (less than 1 minute old)
-        if cache_guard.1.elapsed() < Duration::from_secs(60) && !cache_guard.0.is_empty() {
-            return cache_guard.0.clone();
-        }
-
-        // Cache is expired or empty, fetch new data
-        let stdout = tokio::process::Command::new("networksetup")
-            .args(["-listallhardwareports"])
-            .output()
-            .await
-            .with_context(|| "Failed to execute networksetup command")
-            .and_then(|output| {
-                std::str::from_utf8(&output.stdout)
-                    .map(|s| s.to_string())
-                    .with_context(|| "Failed to convert networksetup output to string")
-            })
-            .unwrap_or_else(|e| {
-                tracing::error!("Failed to execute networksetup command: {:?}", e);
-                String::new()
-            });
-
-        // Update cache
-        cache_guard.0 = stdout.clone();
-        cache_guard.1 = Instant::now();
-
-        stdout
-    }
-
-    #[cfg(all(target_os = "macos", not(feature = "macos-ne")))]
     async fn is_interface_physical(&self) -> bool {
-        let interface_name = &self.iface.name;
-        let stdout = Self::get_networksetup_output().await;
-
-        let lines: Vec<&str> = stdout.lines().collect();
-
-        for i in 0..lines.len() {
-            let line = lines[i];
-
-            if line.contains("Device:") && line.contains(interface_name) {
-                let next_line = lines[i + 1];
-                return !next_line.contains("Virtual Interface");
-            }
+        let name = self.iface.name.trim();
+        if is_virtual_or_tunnel_iface_name(name) {
+            return false;
         }
-
-        false
+        let has_usable_ip = self.iface.addr.iter().map(|a| a.ip()).any(|ip| match ip {
+            IpAddr::V4(v4) => is_advertisable_underlay_ipv4(v4),
+            IpAddr::V6(v6) => is_advertisable_underlay_ipv6(v6),
+        });
+        if !has_usable_ip {
+            return false;
+        }
+        // Physical Wi-Fi/Ethernet/USB (`en*`) plus macOS Personal Hotspot (`bridge100`, `ap*`).
+        name.starts_with("en")
+            || name == "bridge100"
+            || name.starts_with("ap")
+            || (name.starts_with("bridge") && name != "bridge0")
     }
 
     #[cfg(target_os = "freebsd")]
     async fn is_interface_physical(&self) -> bool {
-        // if mac addr is not zero, then it's physical interface
-        has_nonzero_mac(&self.iface)
+        !is_virtual_or_tunnel_iface_name(&self.iface.name) && has_nonzero_mac(&self.iface)
     }
 
     async fn filter_iface(&self) -> bool {
@@ -258,12 +257,11 @@ impl InterfaceFilter {
         );
         !self.state.is_point_to_point
             && !self.state.is_loopback
-            && self
-                .iface
-                .addr
-                .iter()
-                .map(|ip| ip.ip())
-                .any(|ip| !ip.is_loopback() && !ip.is_unspecified() && !ip.is_multicast())
+            && !is_virtual_or_tunnel_iface_name(&self.iface.name)
+            && self.iface.addr.iter().map(|ip| ip.ip()).any(|ip| match ip {
+                IpAddr::V4(v4) => is_advertisable_underlay_ipv4(v4),
+                IpAddr::V6(v6) => is_advertisable_underlay_ipv6(v6),
+            })
             && has_nonzero_mac(&self.iface)
     }
 }
@@ -413,8 +411,20 @@ async fn collect_interfaces_in_current_namespace(filter: bool) -> Vec<NetworkInt
     };
     #[cfg(mobile)]
     {
-        let _ = filter;
+        if !filter {
+            return ifaces;
+        }
         ifaces
+            .into_iter()
+            .filter(|iface| {
+                !iface.internal
+                    && !is_virtual_or_tunnel_iface_name(&iface.name)
+                    && iface.addr.iter().map(|a| a.ip()).any(|ip| match ip {
+                        IpAddr::V4(v4) => is_advertisable_underlay_ipv4(v4),
+                        IpAddr::V6(v6) => is_advertisable_underlay_ipv6(v6),
+                    })
+            })
+            .collect()
     }
 
     #[cfg(not(mobile))]
@@ -478,40 +488,52 @@ async fn collect_local_ip_addrs_in_current_namespace() -> GetIpListResponse {
 
     let ifaces = collect_interfaces_in_current_namespace(true).await;
     for iface in ifaces {
+        if is_virtual_or_tunnel_iface_name(&iface.name) {
+            continue;
+        }
         for ip in iface.addr {
             let ip: std::net::IpAddr = ip.ip();
             if let std::net::IpAddr::V4(v4) = ip {
-                if ip.is_loopback() || ip.is_multicast() {
+                if !is_advertisable_underlay_ipv4(v4) {
                     continue;
                 }
-                ret.interface_ipv4s.push(v4.into());
+                let encoded = v4.into();
+                if !ret.interface_ipv4s.contains(&encoded) {
+                    ret.interface_ipv4s.push(encoded);
+                }
             }
         }
     }
 
     let ifaces = collect_interfaces_in_current_namespace(false).await;
     for iface in ifaces {
+        if is_virtual_or_tunnel_iface_name(&iface.name) {
+            continue;
+        }
         for ip in iface.addr {
             let ip: std::net::IpAddr = ip.ip();
             if let std::net::IpAddr::V6(v6) = ip {
-                if v6.is_multicast() || v6.is_loopback() || v6.is_unicast_link_local() {
+                if !is_advertisable_underlay_ipv6(v6) {
                     continue;
                 }
-                ret.interface_ipv6s.push(v6.into());
+                let encoded = v6.into();
+                if !ret.interface_ipv6s.contains(&encoded) {
+                    ret.interface_ipv6s.push(encoded);
+                }
             }
         }
     }
 
     if let Ok(v4_addr) = local_ipv4().await {
         tracing::trace!("got local ipv4: {}", v4_addr);
-        if !ret.interface_ipv4s.contains(&v4_addr.into()) {
+        if is_advertisable_underlay_ipv4(v4_addr) && !ret.interface_ipv4s.contains(&v4_addr.into()) {
             ret.interface_ipv4s.push(v4_addr.into());
         }
     }
 
     if let Ok(v6_addr) = local_ipv6().await {
         tracing::trace!("got local ipv6: {}", v6_addr);
-        if !ret.interface_ipv6s.contains(&v6_addr.into()) {
+        if is_advertisable_underlay_ipv6(v6_addr) && !ret.interface_ipv6s.contains(&v6_addr.into()) {
             ret.interface_ipv6s.push(v6_addr.into());
         }
     }

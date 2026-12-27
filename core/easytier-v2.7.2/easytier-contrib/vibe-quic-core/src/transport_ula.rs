@@ -8,7 +8,7 @@
 
 use std::collections::VecDeque;
 use std::io;
-use std::net::{IpAddr, SocketAddr, SocketAddrV4, SocketAddrV6};
+use std::net::{IpAddr, Ipv4Addr, SocketAddr, SocketAddrV4, SocketAddrV6};
 use std::num::{NonZeroU32, NonZeroU64};
 use std::sync::{Arc, Mutex, RwLock};
 use std::task::{Context, Poll, Waker};
@@ -76,6 +76,8 @@ pub trait InProcessTunnelEndpoint: Send + Sync + 'static {
         Box::pin(async { Err("peer rendezvous unavailable".into()) })
     }
     fn overlay_cost(&self, _peer: u32) -> Option<u32> { None }
+    /// Direct RFC 1918 LAN IPv4 observed on EasyTier's single-hop UDP tunnel (e.g. same Wi-Fi hotspot).
+    fn peer_underlay_lan_ipv4(&self, _peer: u32) -> Option<Ipv4Addr> { None }
     fn local_peer_id(&self) -> u32;
     fn try_send_datagram(
         &self,

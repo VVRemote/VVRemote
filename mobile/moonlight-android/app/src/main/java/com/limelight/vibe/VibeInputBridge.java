@@ -4,6 +4,10 @@ import android.os.SystemClock;
 
 import androidx.annotation.NonNull;
 
+import java.util.concurrent.LinkedBlockingQueue;
+import java.util.concurrent.RejectedExecutionException;
+import java.util.concurrent.ThreadPoolExecutor;
+import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicInteger;
 
 /**
@@ -19,6 +23,26 @@ public final class VibeInputBridge {
     private final AtomicInteger touchFrameSeqGen = new AtomicInteger(1);
     private final AtomicInteger keyEdgeGen = new AtomicInteger(1);
     private final AtomicInteger keySyncSeqGen = new AtomicInteger(1);
+    private final ThreadPoolExecutor imeExecutor = new ThreadPoolExecutor(
+            1, 1, 0L, TimeUnit.MILLISECONDS,
+            new LinkedBlockingQueue<>(128),
+            r -> {
+                Thread t = new Thread(r, "Vsp-ImeSend");
+                t.setDaemon(true);
+                return t;
+            });
+
+    public boolean enqueueImeUtf8Commit(long clientHandle, @NonNull String utf8Text) {
+        if (utf8Text.isEmpty() || clientHandle <= 0L || !VibeQuicNativeBridge.isNativeLoaded()) {
+            return false;
+        }
+        try {
+            imeExecutor.execute(() -> VibeQuicNativeBridge.nativeSendImeUtf8Commit(clientHandle, utf8Text));
+            return true;
+        } catch (RejectedExecutionException ignored) {
+            return false;
+        }
+    }
 
     private int cumulativeMouseX = 0;
     private int cumulativeMouseY = 0;
@@ -129,6 +153,13 @@ public final class VibeInputBridge {
             int normX65535,
             int normY65535
     ) {
+        return dispatchAbsoluteMouseNormalized(clientHandle, trackId, normX65535, normY65535, null);
+    }
+
+    // A drag edge and its position must travel in the same snapshot. Ordinary
+    // absolute motion leaves the held buttons (including other buttons) intact.
+    boolean dispatchAbsoluteMouseNormalized(long clientHandle, int trackId, int normX65535,
+                                            int normY65535, Boolean leftDown) {
         if (clientHandle <= 0L) {
             return false;
         }
@@ -139,6 +170,10 @@ public final class VibeInputBridge {
         final int snapWheelH;
         final int snapButtons;
         synchronized (inputStateLock) {
+            if (leftDown != null) {
+                lastButtonFlags = leftDown ? lastButtonFlags | VibeMouseButtons.LEFT
+                        : lastButtonFlags & ~VibeMouseButtons.LEFT;
+            }
             snapWheelV = this.cumulativeWheelV;
             snapWheelH = this.cumulativeWheelH;
             snapButtons = this.lastButtonFlags;

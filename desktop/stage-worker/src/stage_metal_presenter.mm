@@ -1,5 +1,7 @@
 // Uses the existing Moonlight Qt vt_renderer.metal shader. Its entry points,
-// buffer layouts and texture lifetimes match the VideoToolbox Metal renderer.
+// buffer layouts and texture lifetimes match the VideoToolbox Metal renderer,
+// supporting zero-copy 8-bit NV12 ('420v'/'420f') and 10-bit P010 ('x420'/'xf20')
+// across SDR sRGB and macOS EDR (BT.2020 PQ / BGR10A2Unorm) swapchains.
 #include "stage_metal_presenter.h"
 #include "stage_metal_math.h"
 #include "stage_video_projection.h"
@@ -32,10 +34,8 @@ namespace vibe::stage {
       #include "stage_metal_library.inc"
     ;
 
-    // ScreenCaptureKit/Windows desktop streams contain SDR sRGB values.
-    // Apply the YUV matrix once and let ColorSync map sRGB to the display.
-    Params parameters(bool bt709, bool full) {
-      const auto m = metal::colors(bt709, full);
+    Params parameters(metal::ColorSpace space, bool full, bool ten_bit_msb) {
+      const auto m = metal::colors(space, full, ten_bit_msb);
       return {
         simd_matrix(simd_make_half3(m.y,0,m.red_v),
                     simd_make_half3(m.y,m.green_u,m.green_v),
@@ -50,11 +50,30 @@ namespace vibe::stage {
       // finishes. The decoder is free to accept new frames immediately.
       id image = nil, y = nil, uv = nil;
       bool full_range = false;
+      bool ten_bit_msb = false;
       bool bind(CVMetalTextureCacheRef cache, CVPixelBufferRef pixel) {
         if (!pixel || CVPixelBufferGetPlaneCount(pixel) != 2) return false;
         const auto format = CVPixelBufferGetPixelFormatType(pixel);
-        full_range = format == kCVPixelFormatType_420YpCbCr8BiPlanarFullRange;
-        if (!full_range && format != kCVPixelFormatType_420YpCbCr8BiPlanarVideoRange) return false;
+        switch (format) {
+          case kCVPixelFormatType_420YpCbCr8BiPlanarVideoRange:
+            full_range = false;
+            ten_bit_msb = false;
+            break;
+          case kCVPixelFormatType_420YpCbCr8BiPlanarFullRange:
+            full_range = true;
+            ten_bit_msb = false;
+            break;
+          case kCVPixelFormatType_420YpCbCr10BiPlanarVideoRange:
+            full_range = false;
+            ten_bit_msb = true;
+            break;
+          case kCVPixelFormatType_420YpCbCr10BiPlanarFullRange:
+            full_range = true;
+            ten_bit_msb = true;
+            break;
+          default:
+            return false;
+        }
         image = (__bridge id)pixel;
         const auto plane = [&](size_t i, MTLPixelFormat fmt) -> id {
           CVMetalTextureRef texture = nullptr;
@@ -64,8 +83,8 @@ namespace vibe::stage {
           if (rc != kCVReturnSuccess || !texture) return nil;
           return CFBridgingRelease(texture);
         };
-        y = plane(0, MTLPixelFormatR8Unorm);
-        uv = plane(1, MTLPixelFormatRG8Unorm);
+        y = plane(0, ten_bit_msb ? MTLPixelFormatR16Unorm : MTLPixelFormatR8Unorm);
+        uv = plane(1, ten_bit_msb ? MTLPixelFormatRG16Unorm : MTLPixelFormatRG8Unorm);
         return y && uv;
       }
     };
@@ -84,6 +103,27 @@ namespace vibe::stage {
     CGDisplayModeRelease(mode);
     if ((pw > ph) != (bounds.w > bounds.h)) std::swap(pw, ph);
     metal::stream_size(pw,ph,w,h);
+  }
+
+  bool mac_edr_capable(uint32_t display_index) {
+    // Called on the launch thread while SDL has initialized Cocoa. Match
+    // the actual target display, not the first EDR screen on the system.
+    @autoreleasepool {
+      SDL_Rect bounds {};
+      if (![NSThread isMainThread] || !NSApp ||
+          SDL_GetDisplayBounds(static_cast<int>(display_index), &bounds) != 0) return false;
+      const CGPoint center = CGPointMake(bounds.x + bounds.w * .5, bounds.y + bounds.h * .5);
+      CGDirectDisplayID display = 0;
+      uint32_t count = 0;
+      if (CGGetDisplaysWithPoint(center, 1, &display, &count) != kCGErrorSuccess || !count) return false;
+      for (NSScreen *screen in NSScreen.screens) {
+        NSNumber *number = screen.deviceDescription[@"NSScreenNumber"];
+        if (number.unsignedIntValue == display)
+          return screen.maximumPotentialExtendedDynamicRangeColorComponentValue > 1.0 &&
+                 MTLCreateSystemDefaultDevice() != nil;
+      }
+      return false;
+    }
   }
 
   bool mac_dark_appearance() {
@@ -114,7 +154,8 @@ namespace vibe::stage {
     CAMetalLayer *layer = nil;
     id<MTLDevice> device = nil;
     id<MTLCommandQueue> queue = nil;
-    id<MTLRenderPipelineState> pipeline = nil;
+    id<MTLRenderPipelineState> pipeline = nil, pq_pipeline = nil;
+    bool pq_active = false, wide_gamut = false;
     CVMetalTextureCacheRef cache = nullptr;
     bool hud_ready = false, platform_ready = false, acquired = false;
     std::shared_ptr<std::atomic<bool>> failed = std::make_shared<std::atomic<bool>>(false);
@@ -147,6 +188,25 @@ namespace vibe::stage {
       if (view) SDL_Metal_DestroyView(view);
     }
 
+    // Keep YUV conversion in the existing shader. The layer's color
+    // space applies PQ exactly once, and 10-bit SDR stays on the SDR path.
+    bool select_output(const DecodedVideoSurface *surface) {
+      const bool wide = surface && surface->bt2020;
+      const bool pq = wide && surface->hdr_pq;
+      if (pq == pq_active && wide == wide_gamut) return true;
+      if (pq && !pq_pipeline) return false;
+      auto space = CGColorSpaceCreateWithName(pq ? kCGColorSpaceITUR_2100_PQ :
+                                              wide ? kCGColorSpaceITUR_2020 : kCGColorSpaceSRGB);
+      if (!space) return false;
+      layer.pixelFormat = pq ? MTLPixelFormatBGR10A2Unorm : MTLPixelFormatBGRA8Unorm;
+      layer.wantsExtendedDynamicRangeContent = pq ? YES : NO;
+      layer.colorspace = space;
+      CGColorSpaceRelease(space);
+      pq_active = pq;
+      wide_gamut = wide;
+      return true;
+    }
+
     bool open(SDL_Window *target) {
       const auto *driver = SDL_GetCurrentVideoDriver();
       if (!driver || std::string_view(driver) != "cocoa") return false;
@@ -166,6 +226,8 @@ namespace vibe::stage {
       descriptor.colorAttachments[0].pixelFormat = MTLPixelFormatBGRA8Unorm;
       pipeline = [device newRenderPipelineStateWithDescriptor:descriptor error:&error];
       if (!pipeline) return false;
+      descriptor.colorAttachments[0].pixelFormat = MTLPixelFormatBGR10A2Unorm;
+      pq_pipeline = [device newRenderPipelineStateWithDescriptor:descriptor error:&error];
       window = target;
       view = SDL_Metal_CreateView(window);
       if (!view) return false;
@@ -226,8 +288,10 @@ namespace vibe::stage {
       auto uv = CVMetalTextureGetTexture((__bridge CVMetalTextureRef)planes.uv);
       if (!y || !uv || !surface.width || !surface.height || y.width < surface.width || y.height < surface.height)
         return false;
-      const auto params = parameters(surface.bt709, planes.full_range);
-      [encoder setRenderPipelineState:pipeline];
+      const auto cs = surface.bt2020 ? metal::ColorSpace::Bt2020
+                                     : (surface.bt709 ? metal::ColorSpace::Bt709 : metal::ColorSpace::Bt601);
+      const auto params = parameters(cs, planes.full_range, planes.ten_bit_msb);
+      [encoder setRenderPipelineState:(pq_active ? pq_pipeline : pipeline)];
       [encoder setFragmentTexture:y atIndex:0];
       [encoder setFragmentTexture:uv atIndex:1];
       [encoder setFragmentBytes:&params length:sizeof(params) atIndex:0];
@@ -252,6 +316,7 @@ namespace vibe::stage {
           (SDL_GetWindowFlags(window) & SDL_WINDOW_MINIMIZED)) return Result::Busy;
       if (dispatch_semaphore_wait(slots, DISPATCH_TIME_NOW) != 0) return Result::Busy;
       acquired = true;
+      if (!select_output(surface)) return Result::Failed;
       if (layer.drawableSize.width != pw || layer.drawableSize.height != ph)
         layer.drawableSize = CGSizeMake(pw,ph);
       drawable = [layer nextDrawable];

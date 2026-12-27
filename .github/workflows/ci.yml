@@ -3,21 +3,7 @@ name: Desktop CI
 on:
   push:
     branches: ["main"]
-    paths:
-      - "desktop/**"
-      - "server/Vibepollo/**"
-      - "core/easytier-v2.7.2/**"
-      - ".github/workflows/ci.yml"
-      - ".github/workflows/desktop-platform.yml"
-      - ".github/ci/desktop*"
-      - ".github/ci/build_version.py"
-      - ".github/ci/verify_contracts.py"
-      - ".github/ci/prune.cjs"
-      - ".github/ci/verify_localization.py"
-      - "LICENSE"
-      - "NOTICE"
-      - "TRADEMARKS.md"
-      - "THIRD_PARTY.md"
+    tags: ["v*"]
   pull_request:
     branches: ["main"]
     paths:
@@ -60,6 +46,7 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 8
     outputs:
+      should_build: ${{ steps.detect.outputs.should_build }}
       os_matrix: ${{ steps.detect.outputs.os_matrix }}
       core_tree: ${{ steps.detect.outputs.core_tree }}
       cpp_tree: ${{ steps.detect.outputs.cpp_tree }}
@@ -67,6 +54,7 @@ jobs:
       - name: Checkout
         uses: actions/checkout@v6
         with:
+          fetch-depth: 2
           persist-credentials: false
       - name: Validate layout and cross-platform contracts
         run: |
@@ -77,6 +65,7 @@ jobs:
         id: detect
         env:
           TARGET_OS: ${{ inputs.target_os || 'all' }}
+          BEFORE_SHA: ${{ github.event.before || '' }}
         run: |
           case "$TARGET_OS" in
             windows) list='["windows-latest"]' ;;
@@ -84,7 +73,14 @@ jobs:
             all) list='["ubuntu-latest","windows-latest"]' ;;
             *) exit 2 ;;
           esac
+          should_build=true
+          if [[ "${GITHUB_EVENT_NAME}" == "push" && "${GITHUB_REF_TYPE}" != "tag" && -n "${BEFORE_SHA}" && "${BEFORE_SHA}" != "0000000000000000000000000000000000000000" ]] && git cat-file -e "${BEFORE_SHA}^{commit}" 2>/dev/null; then
+            if ! git diff --name-only "${BEFORE_SHA}" "${GITHUB_SHA}" | grep -Eq '^(desktop/|server/Vibepollo/|core/easytier-v2\.7\.2/|\.github/workflows/(ci|desktop-platform)\.yml$|\.github/ci/(desktop|build_version\.py$|verify_contracts\.py$|prune\.cjs$|verify_localization\.py$)|LICENSE$|NOTICE$|TRADEMARKS\.md$|THIRD_PARTY\.md$)'; then
+              should_build=false
+            fi
+          fi
           {
+            echo "should_build=$should_build"
             echo "os_matrix=$list"
             echo "core_tree=$(git rev-parse HEAD:core/easytier-v2.7.2)"
             echo "cpp_tree=$(git rev-parse HEAD:desktop/stage-worker)-$(git rev-parse HEAD:server/Vibepollo)"
@@ -92,6 +88,8 @@ jobs:
 
   web:
     name: Web UI
+    needs: changes
+    if: needs.changes.outputs.should_build == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 12
     steps:
@@ -126,6 +124,7 @@ jobs:
   desktop:
     name: Desktop (${{ matrix.os }})
     needs: [changes, web]
+    if: needs.changes.outputs.should_build == 'true'
     strategy:
       fail-fast: false
       matrix:
@@ -140,7 +139,7 @@ jobs:
   cleanup:
     name: Retain three builds per artifact family
     needs: [changes, web, desktop]
-    if: github.ref == 'refs/heads/main'
+    if: needs.changes.outputs.should_build == 'true' && github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
     permissions:
       contents: read

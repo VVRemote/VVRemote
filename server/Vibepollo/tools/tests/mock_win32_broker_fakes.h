@@ -7,6 +7,8 @@
 #include <unordered_map>
 
 bool g_mock_secure_desktop = false;
+bool g_mock_pointer_only_frame = false;
+uint32_t g_mock_duplicate_output_calls = 0;
 uint32_t g_mock_dxgi_output_count = 1;
 
 namespace {
@@ -46,6 +48,7 @@ namespace {
     std::atomic<bool> graceful_stop_signaled {false};
     uint32_t agent_spawn_calls = 0, agent_terminate_calls = 0, clipboard_fail_budget = 0;
     std::wstring last_spawned_agent_auth_env;
+    std::wstring last_spawned_agent_cmdline;
     std::wstring mock_agent_module_path = L"C:\\PROGRA~1\\Vibepollo\\tools\\vibepollo_winlogon_agent.exe";
     std::wstring mock_client_image_path = L"C:\\PROGRA~1\\Vibepollo\\vibepollo.exe";
     POINT cursor_pt {500, 500};
@@ -348,8 +351,9 @@ BOOL ConvertStringSidToSidW(LPCWSTR, PSID *out) { *out = &g_sid_self; return TRU
 
 HANDLE CreateJobObjectW(SECURITY_ATTRIBUTES *, LPCWSTR) { return reinterpret_cast<HANDLE>(900); }
 BOOL SetInformationJobObject(HANDLE, JOBOBJECTINFOCLASS, void *, DWORD) { return TRUE; }
-BOOL CreateProcessAsUserW(HANDLE, LPCWSTR, LPWSTR, SECURITY_ATTRIBUTES *, SECURITY_ATTRIBUTES *, BOOL inherit, DWORD, void *, LPCWSTR, STARTUPINFOW *, PROCESS_INFORMATION *pi) {
+BOOL CreateProcessAsUserW(HANDLE, LPCWSTR, LPWSTR cmdline, SECURITY_ATTRIBUTES *, SECURITY_ATTRIBUTES *, BOOL inherit, DWORD, void *, LPCWSTR, STARTUPINFOW *, PROCESS_INFORMATION *pi) {
   ++g_mock.agent_spawn_calls; g_mock.agent_exit_code = STILL_ACTIVE;
+  g_mock.last_spawned_agent_cmdline = cmdline ? cmdline : L"";
   auto it = g_mock.env_vars.find(platf::winlogon_broker::kAuthSecretOneTimePipeEnvW);
   if (it != g_mock.env_vars.end()) {
     assert(inherit == TRUE && "One-time anonymous auth pipe spawn MUST enable bInheritHandles!");
@@ -499,6 +503,8 @@ BOOL ReadFile(HANDLE h, void *buf, DWORD len, DWORD *got, OVERLAPPED *ov) {
   platf::winlogon_broker::BrokerResponsePacket resp {};
   resp.status = static_cast<uint16_t>(g_mock.force_broker_dup_error ? platf::winlogon_broker::BrokerStatus::DeviceOrDuplicationError : platf::winlogon_broker::BrokerStatus::Ok);
   resp.on_winlogon_desktop = g_mock_secure_desktop ? 1 : g_mock.broker_resp_on_winlogon;
+  resp.cursor_x = resp.on_winlogon_desktop ? static_cast<int16_t>(g_mock.cursor_pt.x) : platf::winlogon_broker::kInvalidWinlogonCursorCoord;
+  resp.cursor_y = resp.on_winlogon_desktop ? static_cast<int16_t>(g_mock.cursor_pt.y) : platf::winlogon_broker::kInvalidWinlogonCursorCoord;
   resp.injected_count = g_mock.force_broker_dup_error ? 0U : static_cast<uint16_t>(tl_last_req.input_count);
   resp.width = 2560; resp.height = 1440; resp.dxgi_format = DXGI_FORMAT_B8G8R8A8_UNORM;
   resp.texture_generation = static_cast<uint32_t>(g_mock.server_tex_generation);

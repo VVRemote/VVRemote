@@ -12,6 +12,7 @@ import {
   type StageSupervisorStatus,
   type WakeOnLanDispatchResult,
 } from '@/lib/tauriBridge';
+import { markProbeTimestampRecorded } from '@/store/useWorkbenchStore';
 import {
   buildStageRequest,
   type CustomRemoteAppEntry,
@@ -114,6 +115,7 @@ export const createControllerActionsSlice: StateCreator<
     }));
     if (res.note) return res;
     const nowLabel = new Date().toTimeString().slice(0, 8);
+    markProbeTimestampRecorded();
     set((s) => {
       const nextMetrics = { ...s.nodeProbeMetrics };
       const rttById = new Map<string, number>();

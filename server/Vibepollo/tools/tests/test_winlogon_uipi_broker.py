@@ -83,6 +83,12 @@ int main() {
   g_mock.mock_agent_module_path = L"C:\\Users\\Dev\\scoop\\apps\\vibepollo\\current\\tools\\vibepollo_winlogon_agent.exe";
   g_mock.mock_client_image_path = L"C:\\Users\\Dev\\scoop\\apps\\vibepollo\\0.3.0\\vibepollo.exe";
   assert(platf::winlogon_agent::verify_pipe_client_same_session_and_install_dir(kInputPipeHandle, 1, verified_pid) && verified_pid == 777);
+  g_mock.mock_agent_module_path = L"C:\\Program Files\\VVRemote\\vv-host-daemon.exe";
+  g_mock.mock_client_image_path = L"C:\\Program Files\\VVRemote\\vv-host-daemon.exe";
+  assert(platf::winlogon_agent::verify_pipe_client_same_session_and_install_dir(kInputPipeHandle, 1, verified_pid) && verified_pid == 777);
+  g_mock.mock_client_image_path = L"C:\\Program Files\\VVRemote\\vv-stage-worker.exe";
+  assert(!platf::winlogon_agent::verify_pipe_client_same_session_and_install_dir(kInputPipeHandle, 1, verified_pid));
+  g_mock.mock_agent_module_path = L"C:\\Users\\Dev\\scoop\\apps\\vibepollo\\current\\tools\\vibepollo_winlogon_agent.exe";
   g_mock.mock_client_image_path = L"C:\\Users\\Dev\\scoop\\apps\\vibepollo\\0.3.0\\dxgi-info.exe";
   assert(!platf::winlogon_agent::verify_pipe_client_same_session_and_install_dir(kInputPipeHandle, 1, verified_pid));
   g_mock.mock_agent_module_path = L"C:\\PROGRA~1\\Vibepollo\\tools\\vibepollo_winlogon_agent.exe";
@@ -165,11 +171,18 @@ int main() {
   assert(compute_request_auth_tag(pr1, 1) != compute_request_auth_tag(pr2, 1));
   g_advance_tick_on_read = true;
 
-  // 7. Strict DXGI `output_idx` + NT Handle Reclamation:
+  // 7. Strict DXGI `output_idx`, Pointer-Only Frame Reuse (Zero Duplication Reset) + NT Handle Reclamation:
   platf::winlogon_agent::WinlogonDxgiSharedProducer producer;
   BrokerResponsePacket dxgi_resp {};
   assert(producer.capture_and_share(777, 0, LUID{1, 0}, 2, 16, true, dxgi_resp) == BrokerStatus::DeviceOrDuplicationError);
+  const uint32_t dup_before = g_mock_duplicate_output_calls;
   assert(producer.capture_and_share(777, 0, LUID{1, 0}, 0, 16, true, dxgi_resp) == BrokerStatus::Ok);
+  assert(g_mock_duplicate_output_calls == dup_before + 1 && dxgi_resp.frame_id == 1);
+  g_mock_pointer_only_frame = true;
+  BrokerResponsePacket ptr_resp {};
+  assert(producer.capture_and_share(777, dxgi_resp.texture_generation, LUID{1, 0}, 0, 4, true, ptr_resp) == BrokerStatus::TimeoutNoFrame);
+  assert(g_mock_duplicate_output_calls == dup_before + 1 && ptr_resp.frame_id == 1 && ptr_resp.width == 2560);
+  g_mock_pointer_only_frame = false;
   platf::winlogon_agent::WinlogonDxgiSharedProducer::reclaim_leaked_client_nt_handle(777, 0x6601);
   assert(g_mock.duplicate_close_source_calls == 1);
 
@@ -441,6 +454,33 @@ int main() {
     g_mock.caller_is_system_agent = false;
     g_mock_secure_desktop = false;
     g_agent_auth_secret.store(0ULL);
+
+    // 9D. Embedded `vv-host-daemon.exe --winlogon-agent` launch command + fast Winlogon detection & cursor sync:
+    {
+      service_broker::ScopedWinlogonAgentProcess embedded_agent;
+      embedded_agent.set_custom_agent_binary(L"C:\\Program Files\\VVRemote\\vv-host-daemon.exe", L"--winlogon-agent");
+      assert(embedded_agent.ensure_running(1, reinterpret_cast<HANDLE>(999), true));
+      assert(g_mock.last_spawned_agent_cmdline == L"\"C:\\Program Files\\VVRemote\\vv-host-daemon.exe\" --winlogon-agent");
+      const uint64_t s1_secret = embedded_agent.active_session_auth_secret();
+      assert(s1_secret != 0ULL && embedded_agent.active_client_session_id() == 1);
+      // Switching console session to pre-login Session 2 while bridging Session 1 preserves `auth_secret`:
+      assert(embedded_agent.ensure_running(2, reinterpret_cast<HANDLE>(999), true, 1));
+      assert(g_mock.last_spawned_agent_cmdline == L"\"C:\\Program Files\\VVRemote\\vv-host-daemon.exe\" --winlogon-agent --client-session 1");
+      assert(embedded_agent.active_session_auth_secret() == s1_secret &&
+             embedded_agent.active_session_id() == 2 &&
+             embedded_agent.active_client_session_id() == 1);
+      embedded_agent.stop();
+
+      g_mock.cursor_pt = {1234, 789};
+      g_mock_secure_desktop = true;
+      WinlogonBrokerClient::instance().disconnect();
+      assert(WinlogonBrokerClient::instance().query_secure_desktop_active_fast());
+      POINT wl_pt {};
+      assert(WinlogonBrokerClient::instance().latest_winlogon_cursor_pos(wl_pt) && wl_pt.x == 1234 && wl_pt.y == 789);
+      g_mock_secure_desktop = false;
+      assert(WinlogonBrokerClient::instance().is_broker_reachable());
+      assert(!WinlogonBrokerClient::instance().latest_winlogon_cursor_pos(wl_pt));
+    }
   }
 
   std::cout << "[PASS] Phase-2 [P0-1] Anti-Same-UID Process DACL, One-Time Anonymous Auth Pipe, FILE_FLAG_FIRST_PIPE_INSTANCE & Session Input Grant Verified!\n";
@@ -456,14 +496,20 @@ def main() -> None:
 
     with tempfile.TemporaryDirectory(prefix="vp_test_uipi_v3_") as tmp:
         tmp_dir = Path(tmp)
+        seen_ci = set()
         for rel_name, content in MOCK_WIN_HEADERS.items():
+            if os.name == "nt":
+                key = rel_name.lower()
+                if key in seen_ci:
+                    continue
+                seen_ci.add(key)
             hp = tmp_dir / rel_name
             hp.parent.mkdir(parents=True, exist_ok=True)
-            hp.write_text(content)
+            hp.write_text(content, encoding="utf-8")
 
         harness_path = tmp_dir / "harness.cpp"
-        harness_path.write_text(HARNESS_CPP)
-        exe_path = tmp_dir / "test_win32_uipi_v3"
+        harness_path.write_text(HARNESS_CPP, encoding="utf-8")
+        exe_path = tmp_dir / ("test_win32_uipi_v3.exe" if os.name == "nt" else "test_win32_uipi_v3")
 
         subprocess.run(
             [

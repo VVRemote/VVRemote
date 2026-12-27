@@ -12,6 +12,7 @@ pub mod p2p_prewarm;
 mod socks5_udp;
 mod client_handover;
 mod dual_path_race;
+mod lan_handover;
 mod client_pair;
 mod client_rpc;
 mod client_rx;
@@ -471,7 +472,7 @@ pub unsafe extern "C" fn vibe_client_pair(
                 }
                 0
             }
-            Err(_) => -1,
+            Err(error) => crate::ffi_vsp_ext::enrollment_failure(&error),
         }
     })
 }

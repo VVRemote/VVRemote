@@ -219,9 +219,7 @@ public final class VibeHostDiscoveryBridge {
 
     public static void forgetComputer(@NonNull Context context, @Nullable ComputerDetails d) {
         LAST_SCAN_UPTIME_MS.set(0L);
-        if (d == null) {
-            return;
-        }
+        if (d == null) return;
         List<String> addrs = new ArrayList<>();
         ComputerDetails.AddressTuple[] tuples = new ComputerDetails.AddressTuple[]{
                 d.activeAddress, d.localAddress, d.manualAddress, d.easyTierAddress, d.remoteAddress, d.ipv6Address
@@ -252,9 +250,7 @@ public final class VibeHostDiscoveryBridge {
 
     @Nullable
     public static String probeLiveHostPubKey(@Nullable String vspEndpointOrHost, int timeoutMs) {
-        if (vspEndpointOrHost == null || vspEndpointOrHost.trim().isEmpty()) {
-            return null;
-        }
+        if (vspEndpointOrHost == null || vspEndpointOrHost.trim().isEmpty()) return null;
         int explicit = VibeNetworkPolicy.parseExplicitPort(vspEndpointOrHost.trim());
         int quicPort = explicit > 0 ? explicit : StreamPortProfile.DEFAULT_VSP_QUIC_UDP_PORT;
         return probeLiveHostPubKey(vspEndpointOrHost, quicPort, timeoutMs);
@@ -262,13 +258,9 @@ public final class VibeHostDiscoveryBridge {
 
     @Nullable
     public static String probeLiveHostPubKey(@Nullable String rawHost, int quicPort, int timeoutMs) {
-        if (rawHost == null || rawHost.trim().isEmpty()) {
-            return null;
-        }
+        if (rawHost == null || rawHost.trim().isEmpty()) return null;
         String bare = VibeNetworkPolicy.extractBareHostFromEndpoint(rawHost.trim());
-        if (bare.isEmpty()) {
-            return null;
-        }
+        if (bare.isEmpty()) return null;
         int beaconPort = (quicPort <= 0 || quicPort == StreamPortProfile.DEFAULT_VSP_QUIC_UDP_PORT)
                 ? VSP_LAN_BEACON_PORT
                 : Math.max(1024, quicPort - 1);
@@ -584,71 +576,54 @@ public final class VibeHostDiscoveryBridge {
 
     @NonNull
     public static List<ComputerDetails> discoverLanVspComputers(@NonNull Context context, int timeoutMs) {
+        return discoverLanVspComputers(context, null, timeoutMs);
+    }
+
+    @NonNull
+    public static List<ComputerDetails> discoverLanVspComputers(
+            @NonNull Context context, @Nullable android.net.Network network, int timeoutMs) {
         VibeEd25519IdentityManager idMgr = new VibeEd25519IdentityManager(context);
         String selfFp = idMgr.publicKeyForDiscovery();
         Map<String, ComputerDetails> byUuid = new LinkedHashMap<>();
 
-        try (DatagramSocket sock = new DatagramSocket()) {
-            sock.setBroadcast(true);
-            sock.setSoTimeout(Math.max(30, Math.min(80, timeoutMs / 2)));
-            List<InetAddress> targets = new ArrayList<>();
-            targets.add(InetAddress.getByName(VSP_LAN_MULTICAST_IPV4));
-            targets.add(InetAddress.getByName("255.255.255.255"));
-            collectLocalSubnetBroadcasts(targets);
+        LanBeaconScanner.scan(
+                context,
+                network,
+                DISCOVER_MAGIC_BYTES,
+                VSP_LAN_BEACON_PORT,
+                VSP_LAN_MULTICAST_IPV4,
+                timeoutMs,
+                (srcHost, buf, len) -> {
+                    LanHostAnnouncement ann = parseAnnouncement(buf, len);
+                    if (ann == null || ann.ed25519PubkeyHex.equalsIgnoreCase(selfFp)) {
+                        return;
+                    }
+                    String fpLower = ann.ed25519PubkeyHex.toLowerCase(Locale.ROOT);
+                    String uuid = deriveUuidFromEd25519Hex(fpLower);
+                    int baseHttpPort = resolveBaseHttpPortFromInputPort(ann.quicPort);
+                    idMgr.removeStaleHostIpPin(srcHost, fpLower);
+                    KNOWN_HOST_PUBKEYS.put(srcHost.toLowerCase(Locale.ROOT), fpLower);
+                    KNOWN_HOST_PUBKEYS.put(uuid.toLowerCase(Locale.ROOT), fpLower);
 
-            for (InetAddress target : targets) {
-                try {
-                    DatagramPacket pkt = new DatagramPacket(
-                            DISCOVER_MAGIC_BYTES, DISCOVER_MAGIC_BYTES.length, target, VSP_LAN_BEACON_PORT);
-                    sock.send(pkt);
-                } catch (Exception ignored) {
+                    ComputerDetails details = new ComputerDetails();
+                    details.state = ComputerDetails.State.ONLINE;
+                    details.uuid = uuid;
+                    details.name = !TextUtils.isEmpty(ann.hostName)
+                            ? ann.hostName.trim()
+                            : fallbackName(context, srcHost);
+                    details.httpsPort = 0;
+                    applyVspVirtualDisplayCapabilities(details, ann);
+                    ComputerDetails.AddressTuple tuple = new ComputerDetails.AddressTuple(srcHost, baseHttpPort);
+                    details.localAddress = tuple;
+                    details.activeAddress = tuple;
+                    VibeEd25519IdentityManager.PinnedHostRecord pinned =
+                            idMgr.findPinnedHostForSession(srcHost, baseHttpPort, uuid);
+                    details.pairState = (pinned != null && fpLower.equalsIgnoreCase(pinned.serverPubKeyHex))
+                            ? PairingManager.PairState.PAIRED
+                            : PairingManager.PairState.NOT_PAIRED;
+                    byUuid.put(uuid, details);
                 }
-            }
-
-            long deadline = System.nanoTime() + Math.max(60, timeoutMs) * 1_000_000L;
-            int idleReads = (Math.max(60, timeoutMs) + sock.getSoTimeout() - 1) / sock.getSoTimeout();
-            byte[] buf = new byte[2048];
-            while (System.nanoTime() < deadline && !Thread.currentThread().isInterrupted()) {
-                DatagramPacket resp = new DatagramPacket(buf, buf.length);
-                try {
-                    sock.receive(resp);
-                } catch (java.net.SocketTimeoutException timeout) {
-                    if (--idleReads <= 0) break;
-                    continue;
-                }
-                String srcHost = resp.getAddress() != null ? resp.getAddress().getHostAddress() : null;
-                if (TextUtils.isEmpty(srcHost) || NetHelper.isLoopbackOrUnspecifiedOrMulticastHost(srcHost)) {
-                    continue;
-                }
-                LanHostAnnouncement ann = parseAnnouncement(buf, resp.getLength());
-                if (ann == null || ann.ed25519PubkeyHex.equalsIgnoreCase(selfFp)) {
-                    continue;
-                }
-                String fpLower = ann.ed25519PubkeyHex.toLowerCase(Locale.ROOT);
-                String uuid = deriveUuidFromEd25519Hex(fpLower);
-                int baseHttpPort = resolveBaseHttpPortFromInputPort(ann.quicPort);
-                idMgr.removeStaleHostIpPin(srcHost, fpLower);
-                KNOWN_HOST_PUBKEYS.put(srcHost.toLowerCase(Locale.ROOT), fpLower);
-                KNOWN_HOST_PUBKEYS.put(uuid.toLowerCase(Locale.ROOT), fpLower);
-
-                ComputerDetails details = new ComputerDetails();
-                details.state = ComputerDetails.State.ONLINE;
-                details.uuid = uuid;
-                details.name = !TextUtils.isEmpty(ann.hostName) ? ann.hostName.trim() : fallbackName(context, srcHost);
-                details.httpsPort = 0;
-                applyVspVirtualDisplayCapabilities(details, ann);
-                ComputerDetails.AddressTuple tuple = new ComputerDetails.AddressTuple(srcHost, baseHttpPort);
-                details.localAddress = tuple;
-                details.activeAddress = tuple;
-                VibeEd25519IdentityManager.PinnedHostRecord pinned =
-                        idMgr.findPinnedHostForSession(srcHost, baseHttpPort, uuid);
-                details.pairState = (pinned != null && fpLower.equalsIgnoreCase(pinned.serverPubKeyHex))
-                        ? PairingManager.PairState.PAIRED
-                        : PairingManager.PairState.NOT_PAIRED;
-                byUuid.put(uuid, details);
-            }
-        } catch (Exception ignored) {
-        }
+        );
         return new ArrayList<>(byUuid.values());
     }
 
@@ -673,6 +648,7 @@ public final class VibeHostDiscoveryBridge {
 
         EasyTierController etCtrl = EasyTierController.getInstance(context);
         boolean isEasyTierTarget = bareHost.startsWith("10.144.")
+                || bareHost.startsWith("10.126.")
                 || etCtrl.isActiveManagedTunnelHost(bareHost);
         LanHostAnnouncement ann = isEasyTierTarget ? null : probeUnicastBeacon(bareHost, VSP_LAN_BEACON_PORT, 120);
         String etHostName = isEasyTierTarget ? etCtrl.lookupPeerHostname(bareHost) : null;
@@ -732,27 +708,6 @@ public final class VibeHostDiscoveryBridge {
             return ann;
         } catch (Exception e) {
             return null;
-        }
-    }
-
-    private static void collectLocalSubnetBroadcasts(@NonNull List<InetAddress> out) {
-        try {
-            Enumeration<NetworkInterface> ifaces = NetworkInterface.getNetworkInterfaces();
-            if (ifaces == null) {
-                return;
-            }
-            for (NetworkInterface nif : Collections.list(ifaces)) {
-                if (!nif.isUp() || nif.isLoopback() || nif.isVirtual()) {
-                    continue;
-                }
-                for (java.net.InterfaceAddress link : nif.getInterfaceAddresses()) {
-                    InetAddress addr = link.getAddress(), broadcast = link.getBroadcast();
-                    if (addr instanceof Inet4Address && broadcast instanceof Inet4Address
-                            && isStrictPhysicalLanHost(addr.getHostAddress()) && !out.contains(broadcast))
-                        out.add(broadcast);
-                }
-            }
-        } catch (Exception ignored) {
         }
     }
 }

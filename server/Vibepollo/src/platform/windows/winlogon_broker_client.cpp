@@ -76,7 +76,7 @@ namespace platf::winlogon_broker {
     if (!scm) return false;
 
     static constexpr const wchar_t *kCandidateServiceNames[] = {
-      L"ApolloService", L"VibepolloService", L"SunshineService", L"VibeshineService"
+      L"VVRemoteHostService", L"ApolloService", L"VibepolloService", L"SunshineService", L"VibeshineService"
     };
     bool running_or_started = false;
     bool any_installed = false;
@@ -142,6 +142,9 @@ namespace platf::winlogon_broker {
     tracker_.clear_local_state();
     win32_uipi::invalidate_all_uipi_caches();
     portable_no_service_until_tick_.store(0, std::memory_order_release);
+    last_secure_desktop_probe_tick_.store(0, std::memory_order_release);
+    observed_on_winlogon_.store(-1, std::memory_order_release);
+    latest_cursor_packed_.store(static_cast<int32_t>(0x80008000U), std::memory_order_release);
   }
 
   bool WinlogonBrokerClient::ensure_pipe_locked(
@@ -216,8 +219,14 @@ namespace platf::winlogon_broker {
           read_exact_sync(pipe_slot, &out_resp, sizeof(out_resp)) &&
           out_resp.magic == kBrokerWireMagic &&
           out_resp.version == kBrokerWireVersion) {
+        const int8_t cur_wl = static_cast<int8_t>(out_resp.on_winlogon_desktop ? 1 : 0);
+        observed_on_winlogon_.store(cur_wl, std::memory_order_release);
+        last_secure_desktop_probe_tick_.store(GetTickCount64(), std::memory_order_release);
+        const uint32_t packed_cursor =
+          (static_cast<uint32_t>(static_cast<uint16_t>(out_resp.cursor_x)) << 16U) |
+          static_cast<uint32_t>(static_cast<uint16_t>(out_resp.cursor_y));
+        latest_cursor_packed_.store(static_cast<int32_t>(packed_cursor), std::memory_order_release);
         if (is_input_channel) {
-          const int8_t cur_wl = static_cast<int8_t>(out_resp.on_winlogon_desktop ? 1 : 0);
           if (last_broker_on_winlogon_ >= 0 && last_broker_on_winlogon_ != cur_wl) {
             tracker_.clear_broker_held_locked();
             if (last_broker_on_winlogon_ == 1 && cur_wl == 0 && out_switched_back_to_default) {
@@ -249,6 +258,45 @@ namespace platf::winlogon_broker {
       flush_pending_local_releases_locked(pipe_path);
     }
     return ok;
+  }
+
+  bool WinlogonBrokerClient::query_secure_desktop_active_fast() noexcept {
+    const ULONGLONG now = GetTickCount64();
+    const int8_t cached = observed_on_winlogon_.load(std::memory_order_acquire);
+    const ULONGLONG last_tick = last_secure_desktop_probe_tick_.load(std::memory_order_acquire);
+    if (cached >= 0 && now >= last_tick && (now - last_tick) < 12ULL) {
+      return cached == 1;
+    }
+    if (!is_broker_reachable()) {
+      observed_on_winlogon_.store(-1, std::memory_order_release);
+      return false;
+    }
+    return observed_on_winlogon_.load(std::memory_order_acquire) == 1;
+  }
+
+  bool WinlogonBrokerClient::query_broker_desktop_available_fast() noexcept {
+    const ULONGLONG now = GetTickCount64();
+    const int8_t cached = observed_on_winlogon_.load(std::memory_order_acquire);
+    const ULONGLONG last_tick = last_secure_desktop_probe_tick_.load(std::memory_order_acquire);
+    if (cached >= 0 && now >= last_tick && (now - last_tick) < 12ULL) {
+      return true;
+    }
+    if (!is_broker_reachable()) {
+      observed_on_winlogon_.store(-1, std::memory_order_release);
+      return false;
+    }
+    return observed_on_winlogon_.load(std::memory_order_acquire) >= 0;
+  }
+
+  bool WinlogonBrokerClient::latest_winlogon_cursor_pos(POINT &out_pt) const noexcept {
+    const auto packed = static_cast<uint32_t>(latest_cursor_packed_.load(std::memory_order_acquire));
+    const auto cx = static_cast<int16_t>((packed >> 16U) & 0xFFFFU);
+    const auto cy = static_cast<int16_t>(packed & 0xFFFFU);
+    if (cx == kInvalidWinlogonCursorCoord || cy == kInvalidWinlogonCursorCoord) {
+      return false;
+    }
+    out_pt = POINT {static_cast<LONG>(cx), static_cast<LONG>(cy)};
+    return true;
   }
 
   SharedWinlogonFrameResult WinlogonBrokerClient::acquire_shared_frame(
@@ -314,6 +362,13 @@ namespace platf::winlogon_broker {
     res.width = resp.width;
     res.height = resp.height;
     res.format = static_cast<DXGI_FORMAT>(resp.dxgi_format);
+    res.adapter_luid.HighPart = resp.adapter_luid_high;
+    res.adapter_luid.LowPart = resp.adapter_luid_low;
+    if (res.status == BrokerStatus::TimeoutNoFrame && cached_shared_tex_ && cached_keyed_mutex_) {
+      res.shared_texture = cached_shared_tex_;
+      res.keyed_mutex = cached_keyed_mutex_;
+      return res;
+    }
     if (res.status != BrokerStatus::Ok) return res;
 
     if (resp.duplicated_nt_texture_handle != 0) {
@@ -349,7 +404,8 @@ namespace platf::winlogon_broker {
       );
       if (n == 0) break;
       bool all_on_default = false;
-      if (!send_input_records_locked(pipe_path, fallback.data(), n, &all_on_default, false) || !all_on_default) {
+      if (!send_input_records_locked(pipe_path, fallback.data(), n, &all_on_default, false) ||
+          !all_on_default || !win32_uipi::is_current_process_session_wts_active()) {
         break;
       }
       tracker_.commit_broker_flushed_pending_releases(txn);
@@ -360,6 +416,7 @@ namespace platf::winlogon_broker {
     bool on_default_desktop_allow_broker
   ) noexcept {
     if (!tracker_.has_pending_local_releases()) return;
+    if (!win32_uipi::is_current_process_session_wts_active()) return;
     if (!on_default_desktop_allow_broker) {
       (void) tracker_.try_local_or_peek_pending_releases(nullptr, 0, nullptr);
       return;
@@ -375,7 +432,8 @@ namespace platf::winlogon_broker {
     format_broker_input_pipe_path(cached_process_session_id(), pipe_path);
     std::lock_guard<std::mutex> lk(input_mutex_);
     bool all_on_default = false;
-    if (send_input_records_locked(pipe_path, fallback.data(), n, &all_on_default, false) && all_on_default) {
+    if (send_input_records_locked(pipe_path, fallback.data(), n, &all_on_default, false) &&
+        all_on_default && win32_uipi::is_current_process_session_wts_active()) {
       tracker_.commit_broker_flushed_pending_releases(txn);
       flush_pending_local_releases_locked(pipe_path);
     }
@@ -444,7 +502,7 @@ namespace platf::winlogon_broker {
       std::lock_guard<std::mutex> lk(input_mutex_);
       ok = send_input_records_locked(pipe_path, inputs, count, &all_on_default, true);
     }
-    if (ok && all_on_default) {
+    if (ok && all_on_default && win32_uipi::is_current_process_session_wts_active()) {
       tracker_.clear_pending_local_releases_matching(inputs, count);
     }
     return ok;

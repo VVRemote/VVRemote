@@ -27,13 +27,41 @@ namespace vibe::host_daemon {
     return out;
   }
 
-  inline bool official_mesh_server(std::string uri) {
-    if (!uri.empty() && uri.back() == '/') uri.pop_back();
+  inline std::string canonical_mesh_rule_uri(std::string uri) {
+    while (!uri.empty() && (uri.back() == '/' || uri.back() == ' ' || uri.back() == '\t')) uri.pop_back();
+    std::size_t start = 0;
+    while (start < uri.size() && (uri[start] == ' ' || uri[start] == '\t')) ++start;
+    if (start > 0) uri.erase(0, start);
     for (char &ch : uri) if (ch >= 'A' && ch <= 'Z') ch += 'a' - 'A';
-    if (uri.starts_with("tcp://")) uri.replace(0, 3, "udp");
     const auto port = uri.rfind(':');
     if (port != std::string::npos && port > 0 && uri[port - 1] == '.') uri.erase(port - 1, 1);
-    return uri == vibe::policy::kDefaultEasyTierBootstrapPeer;
+    return uri;
+  }
+
+  inline bool official_mesh_server(std::string uri) {
+    uri = canonical_mesh_rule_uri(std::move(uri));
+    if (uri.empty()) return false;
+    std::string_view sv(uri);
+    std::string_view scheme = "udp";
+    if (const auto pos = sv.find("://"); pos != std::string_view::npos) {
+      scheme = sv.substr(0, pos);
+      sv.remove_prefix(pos + 3);
+    }
+    if (!vibe::policy::is_supported_easytier_pipe_scheme(scheme)) return false;
+    if (const auto q = sv.find_first_of("/?#"); q != std::string_view::npos) sv = sv.substr(0, q);
+    if (const auto at = sv.rfind('@'); at != std::string_view::npos) sv.remove_prefix(at + 1);
+    if (sv.empty() || sv.front() == '[') return false;
+    std::string_view host = sv;
+    if (const auto colon = sv.rfind(':'); colon != std::string_view::npos) {
+      host = sv.substr(0, colon);
+    }
+    while (!host.empty() && host.back() == '.') host.remove_suffix(1);
+    constexpr std::string_view seed = vibe::policy::kDefaultEasyTierBootstrapPeer;
+    const auto seed_scheme = seed.find("://");
+    const std::string_view seed_hp = seed_scheme == std::string_view::npos ? seed : seed.substr(seed_scheme + 3);
+    const auto seed_colon = seed_hp.rfind(':');
+    const std::string_view seed_domain = seed_colon == std::string_view::npos ? seed_hp : seed_hp.substr(0, seed_colon);
+    return host == seed_domain;
   }
 
   inline std::vector<std::string> active_relay_peers(
@@ -45,7 +73,17 @@ namespace vibe::host_daemon {
         rules == config.end() || !rules->is_object()) return eligible;
     for (const auto &uri : active) {
       if (official_mesh_server(uri)) continue;
-      if (auto rule = rules->find(uri); rule != rules->end() && *rule == true) eligible.push_back(uri);
+      if (auto rule = rules->find(uri); rule != rules->end() && *rule == true) {
+        eligible.push_back(uri);
+        continue;
+      }
+      const std::string canon = canonical_mesh_rule_uri(uri);
+      for (auto it = rules->begin(); it != rules->end(); ++it) {
+        if (it.value().is_boolean() && it.value().get<bool>() && canonical_mesh_rule_uri(it.key()) == canon) {
+          eligible.push_back(uri);
+          break;
+        }
+      }
     }
     return eligible;
   }

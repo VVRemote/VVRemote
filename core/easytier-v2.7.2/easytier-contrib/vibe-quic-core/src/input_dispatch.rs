@@ -89,7 +89,7 @@ impl VibeQuicClient {
         true
     }
 
-    pub(crate) fn enqueue_touch(self: &Arc<Self>, frame: TouchPenContactFrame) -> bool {
+    pub fn enqueue_touch(self: &Arc<Self>, frame: TouchPenContactFrame) -> bool {
         if frame.validate().is_err() || self.connection.close_reason().is_some() {
             return false;
         }

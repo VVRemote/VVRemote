@@ -159,4 +159,50 @@ for folder in ["desktop", "server", "mobile"]:
                 "steamstreamingmicrophone.sys",
                 "steamstreamingmicrophone.cat",
             }, f"Proprietary Valve binary must never be bundled in repository: {p}"
+
+# Keep generated Xcode sources, packages and simulator outputs out of source checks.
+apple_dir = root / "mobile/apple"
+for folder in ("Sources", "Tests", "Bridge", "Resources"):
+    for path in (apple_dir / folder).rglob("*"):
+        if not path.is_file() or path.suffix not in {".swift", ".cpp", ".cc", ".h", ".strings"}:
+            continue
+        text = path.read_text(encoding="utf-8")
+        limit = 500 if path.suffix == ".swift" else 600
+        assert len(text.splitlines()) < limit, f"Too many lines in {path}"
+        assert not pat_re.search(text), f"token in {path}"
+for path in (apple_dir / "project.yml", apple_dir / "Info.plist"):
+    assert not pat_re.search(path.read_text(encoding="utf-8")), f"token in {path}"
+assert "vv_mesh_seed.inc" in (apple_dir / "Bridge/VVBridge.cpp").read_text(encoding="utf-8")
+
+
+# Check the bridging headers even on hosts without Xcode. The simulator host
+# adds a second set of C entry points that the application itself must not use.
+def apple_symbols(path):
+    return set(re.findall(r"\b(vv_\w+)\s*\(", path.read_text(encoding="utf-8")))
+
+
+available = set()
+for folder, header, source in [
+    ("Sources", "Bridge/VVBridge.h", "Bridge/VVBridge.cpp"),
+    ("Tests", "Tests/Session/TestHost.h", "Tests/Session/TestHost.cpp"),
+]:
+    declared = apple_symbols(apple_dir / header)
+    missing = declared - apple_symbols(apple_dir / source)
+    assert declared and not missing, f"Missing Apple C implementations in {source}: {missing}"
+    available.update(declared)
+    for path in (apple_dir / folder).rglob("*.swift"):
+        unknown = apple_symbols(path) - available
+        assert not unknown, f"Undeclared Apple bridge symbols in {path}: {unknown}"
+
+
+def swift_array(folder, name):
+    for path in (apple_dir / "Sources" / folder).glob("*.swift"):
+        match = re.search(r"\bstatic\s+let\s+" + name + r"(?:\s*:\s*\[\w+\])?\s*=\s*\[([\d,\s]+)\]", path.read_text(encoding="utf-8"))
+        if match:
+            return [int(v) for v in re.findall(r"\d+", match[1])]
+    raise AssertionError(f"Missing iPad {name} array")
+
+
+assert swift_array("Session", "steps") == integer_array(windows_scale, "steps"), "iPad Windows scale options differ"
+assert swift_array("App", "experimentBits") == bits, "iPad experiment bits differ"
 print("Layout, shared protocol, HID, display scale, SudoVDA bundle and compliance gates verified")

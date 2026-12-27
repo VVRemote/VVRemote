@@ -244,23 +244,24 @@ pub async fn probe_live_nat_diagnostics(mapped_wan_endpoint: &str) -> NatDiagnos
                 .local_addr()
                 .unwrap_or_else(|_| "0.0.0.0:0".parse().unwrap());
             for (idx, host) in stun_hosts.iter().enumerate() {
-                let Some(server_sa) = host
-                    .to_socket_addrs()
-                    .ok()
-                    .and_then(|mut it| {
-                        it.find(|a| match a.ip() {
-                            IpAddr::V4(v4) => {
-                                let o = v4.octets();
-                                // Never send binary STUN UDP frames into Clash/Mihomo Fake-IP (`198.18.0.0/15`) or loopback!
-                                !v4.is_loopback()
-                                    && !v4.is_private()
-                                    && !(o[0] == 198 && (o[1] == 18 || o[1] == 19))
-                                    && !(o[0] == 100 && (64..=127).contains(&o[1]))
-                            }
-                            IpAddr::V6(_) => false,
-                        })
-                    })
-                else {
+                let resolved_addrs: Vec<SocketAddr> =
+                    vibe_quic_core::phys_net::resolve_host_bypassing_fake_ip(host, None)
+                        .unwrap_or_else(|_| {
+                            host.to_socket_addrs()
+                                .map(|it| it.collect())
+                                .unwrap_or_default()
+                        });
+                let Some(server_sa) = resolved_addrs.into_iter().find(|a| match a.ip() {
+                    IpAddr::V4(v4) => {
+                        let o = v4.octets();
+                        // Never send binary STUN UDP frames into Clash/Mihomo Fake-IP (`198.18.0.0/15`) or loopback!
+                        !v4.is_loopback()
+                            && !v4.is_private()
+                            && !(o[0] == 198 && (o[1] == 18 || o[1] == 19))
+                            && !(o[0] == 100 && (64..=127).contains(&o[1]))
+                    }
+                    IpAddr::V6(_) => false,
+                }) else {
                     continue;
                 };
                 let mut tx_id = [0u8; 12];

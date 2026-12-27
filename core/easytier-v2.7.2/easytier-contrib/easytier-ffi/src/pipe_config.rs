@@ -38,12 +38,32 @@ pub(crate) fn status_key(uri: &str) -> String {
     if official_seed(uri) { VV_SEED.to_owned() } else { uri.trim_end_matches('/').to_owned() }
 }
 
+fn parse_peer_scheme_host_port<'a>(uri: &'a str) -> Option<(&'a str, &'a str, Option<&'a str>)> {
+    let (scheme, after) = uri.trim().trim_end_matches('/').split_once("://")?;
+    let authority = after.split(['/', '?', '#']).next().unwrap_or(after);
+    let host_port = authority.rsplit_once('@').map_or(authority, |(_, hp)| hp);
+    if host_port.is_empty() || host_port.starts_with('[') {
+        return None;
+    }
+    let (host, port) = match host_port.rsplit_once(':') {
+        Some((h, p)) => (h, Some(p)),
+        None => (host_port, None),
+    };
+    Some((scheme, host.strip_suffix('.').unwrap_or(host), port))
+}
+
+pub(crate) fn official_domain_peer(uri: &str) -> bool {
+    let (domain, _) = VV_SEED.trim_start_matches("udp://").rsplit_once(':').unwrap();
+    parse_peer_scheme_host_port(uri)
+        .is_some_and(|(scheme, host, _)| is_supported_pipe_scheme(&scheme.to_ascii_lowercase()) && host.eq_ignore_ascii_case(domain))
+}
+
 pub(crate) fn official_seed(uri: &str) -> bool {
-    uri.trim_end_matches('/').split_once("://").is_some_and(|(scheme, target)| {
-        let Some((name, port)) = target.rsplit_once(':') else { return false };
-        let (domain, service) = VV_SEED.trim_start_matches("udp://").rsplit_once(':').unwrap();
-        matches!(scheme, "udp" | "tcp") && port == service
-            && name.strip_suffix('.').unwrap_or(name).eq_ignore_ascii_case(domain)
+    let (domain, service) = VV_SEED.trim_start_matches("udp://").rsplit_once(':').unwrap();
+    parse_peer_scheme_host_port(uri).is_some_and(|(scheme, host, port_opt)| {
+        (scheme.eq_ignore_ascii_case("udp") || scheme.eq_ignore_ascii_case("tcp"))
+            && port_opt.unwrap_or(service) == service
+            && host.eq_ignore_ascii_case(domain)
     })
 }
 
@@ -399,7 +419,7 @@ impl PeerPipeConfig {
                 }
                 Some(u.to_string())
             }).collect();
-            *grants = sanitized.iter().filter(|s| !official_seed(s) && requested.contains(*s)).cloned().collect();
+            *grants = sanitized.iter().filter(|s| !official_seed(s) && !official_domain_peer(s) && requested.contains(*s)).cloned().collect();
         }
         if (!sanitized.is_empty() && self.relay_peers.is_none())
             || self.relay_peers.as_ref().is_some_and(Vec::is_empty) {
@@ -412,7 +432,7 @@ impl PeerPipeConfig {
 
     pub(crate) fn relay_rules(&self) -> Vec<(String, bool)> {
         self.bootstrap_peers.iter().map(|s| {
-            let allowed = !self.strict_p2p_only && !official_seed(s)
+            let allowed = !self.strict_p2p_only && !official_seed(s) && !official_domain_peer(s)
                 && self.relay_peers.as_ref().is_some_and(|peers| peers.contains(s));
             (s.clone(), allowed)
         }).collect()
@@ -549,5 +569,26 @@ mod official_bootstrap_tests {
             assert!(!cfg.relay_rules().iter().any(|(_,allowed)| *allowed));
             assert!(!cfg.strict_p2p_only);
         }
+    }
+
+    #[test]
+    fn official_domain_variants_with_userinfo_or_websocket_never_receive_relay_grants() {
+        let domain = VV_SEED.trim_start_matches("udp://").split_once(':').unwrap().0;
+        let userinfo_udp = format!("udp://user@{domain}:11010");
+        let ws_official = format!("wss://{domain}:11010");
+        assert!(official_seed(&userinfo_udp));
+        assert!(official_domain_peer(&ws_official));
+        let mut cfg = PeerPipeConfig {
+            instance_name: "official-variants".into(),
+            network_name: "official-variants".into(),
+            bootstrap_peers: vec![userinfo_udp.clone(), ws_official.clone()],
+            relay_peers: Some(vec![userinfo_udp, ws_official]),
+            strict_p2p_only: false,
+            ..Default::default()
+        };
+        cfg.validate_and_sanitize().unwrap();
+        assert!(cfg.relay_peers.as_ref().unwrap().is_empty());
+        assert!(cfg.strict_p2p_only);
+        assert!(!cfg.relay_rules().iter().any(|(_, allowed)| *allowed));
     }
 }

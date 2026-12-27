@@ -2,18 +2,24 @@ name: Apple platforms
 on:
   workflow_dispatch:
   push:
-    branches: [codex/apple-platforms]
+    branches: [main]
     tags: ['v*']
   pull_request:
+    branches: [main]
     paths:
       - 'mobile/apple/**'
-      - 'desktop/stage-worker/cmake/Apple*.cmake'
-      - 'desktop/stage-worker/src/*apple*'
-      - 'desktop/stage-worker/src/*macos*'
-      - 'desktop/stage-worker/src/*metal*'
-      - 'desktop/src-tauri/macos/**'
+      - 'core/easytier-v2.7.2/**'
+      - 'server/Vibepollo/**'
+      - 'desktop/stage-worker/**'
+      - 'desktop/src-tauri/**'
+      - 'desktop/ui-workspace/**'
       - '.github/ci/apple_*.sh'
+      - '.github/ci/build_version.py'
       - '.github/workflows/apple.yml'
+      - 'LICENSE'
+      - 'NOTICE'
+      - 'TRADEMARKS.md'
+      - 'THIRD_PARTY.md'
 permissions:
   contents: read
 jobs:
@@ -50,13 +56,15 @@ jobs:
         uses: actions/cache/restore@v4
         id: core
         with:
-          key: apple-v1-${{ matrix.platform }}-${{ steps.rust.outputs.cachekey }}-${{ hashFiles('core/easytier-v2.7.2/**', '.github/ci/apple_core.sh') }}
+          key: apple-v2-${{ matrix.platform }}-${{ steps.rust.outputs.cachekey }}-${{ hashFiles('core/easytier-v2.7.2/**', '.github/ci/apple_core.sh') }}
           path: |
             core/easytier-v2.7.2/target/aarch64-apple-darwin/release/libeasytier_ffi.a
             mobile/apple/Build/VVCore.xcframework
-      - if: steps.core.outputs.cache-hit != 'true' && matrix.platform == 'macos'
+      - name: Ensure protoc
+        if: steps.core.outputs.cache-hit != 'true'
         run: command -v protoc || brew install protobuf
-      - if: steps.core.outputs.cache-hit != 'true'
+      - name: Build VSP and EasyTier
+        if: steps.core.outputs.cache-hit != 'true'
         run: bash .github/ci/apple_core.sh ${{ matrix.platform }}
       - name: Save VSP
         if: steps.core.outputs.cache-hit != 'true'
@@ -96,6 +104,7 @@ jobs:
           path: |
             build/apple/VVRemote-macOS-arm64.zip
             build/apple/VVRemote-macOS-arm64.dmg
+            build/apple/SHA256SUMS-macos.txt
             mobile/apple/Build/VVRemote-iPadOS-unsigned.zip
             mobile/apple/Build/VVRemote-iPadOS-resign-required.ipa
           if-no-files-found: error

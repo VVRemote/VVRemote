@@ -33,17 +33,21 @@ pub const HIGH_ENTROPY_FAILED_COOLDOWN: Duration = Duration::from_millis(200);
 
 impl VibeQuicServer {
     pub fn authorize_ed25519_pubkey(&self, pubkey: [u8; 32], permissions_mask: u32) {
+        let effective_mask = if permissions_mask == 0 {
+            PERM_ALL_DEFAULT
+        } else {
+            permissions_mask
+        };
         self.state.authorized_ed25519.insert(
             pubkey,
             DeviceGrant {
-                permissions_mask: if permissions_mask == 0 {
-                    PERM_ALL_DEFAULT
-                } else {
-                    permissions_mask
-                },
+                permissions_mask: effective_mask,
             },
         );
-        if permissions_mask != 0 && permissions_mask & crate::protocol::PERM_LAUNCH == 0 {
+        if (effective_mask & crate::protocol::PERM_INPUT) == 0 {
+            self.release_revoked_client_inputs(&pubkey);
+        }
+        if (effective_mask & crate::protocol::PERM_LAUNCH) == 0 {
             self.end_revoked_stream(&pubkey);
         }
         if let Some(secret) = self.state.identity.derive_static_pair_punch_secret(&pubkey) {
@@ -55,8 +59,93 @@ impl VibeQuicServer {
 
     pub fn revoke_ed25519_pubkey(&self, pubkey: &[u8; 32]) {
         self.state.authorized_ed25519.remove(pubkey);
+        self.release_revoked_client_inputs(pubkey);
         self.end_revoked_stream(pubkey);
         self.state.hybrid_socket.remove_prflx_paired_secrets(pubkey);
+    }
+
+    fn release_revoked_client_inputs(&self, pubkey: &[u8; 32]) {
+        let is_active = self
+            .state
+            .active_connection
+            .read()
+            .unwrap()
+            .as_ref()
+            .is_some_and(|client| &client.pubkey == pubkey);
+        if !is_active {
+            return;
+        }
+        let mut released_tracks = Vec::new();
+        for entry in self.state.track_inputs.iter() {
+            let track_id = *entry.key();
+            entry.value().lock().unwrap().reset();
+            released_tracks.push(track_id);
+        }
+        if released_tracks.is_empty() {
+            released_tracks.push(0);
+        }
+        {
+            let mut ev_q = self.state.recent_input_events.lock().unwrap();
+            for track_id in &released_tracks {
+                ev_q.push(crate::server_input::VibeCServerInputEvent {
+                    track_id: *track_id,
+                    button_flags: 0,
+                    ..Default::default()
+                });
+            }
+        }
+        {
+            let mut ks = self.state.recent_key_syncs.lock().unwrap();
+            if ks.len() >= 32 {
+                ks.pop_front();
+            }
+            ks.push_back(crate::protocol::KeyStateSyncMessage {
+                track_id: 0,
+                sync_seq: u32::MAX,
+                all_keys_up: true,
+                modifiers_mask: 0,
+                pressed_vk_codes: Vec::new(),
+            });
+        }
+        {
+            let mut tq = self.state.recent_touch.lock().unwrap();
+            if tq.len() >= 64 {
+                tq.pop_front();
+            }
+            tq.push_back(crate::channels::TouchPenContactFrame {
+                track_id: 0,
+                frame_seq: u32::MAX,
+                client_ts_us: 0,
+                contacts: vec![crate::channels::TouchPenContact {
+                    pointer_id: 0,
+                    phase: crate::channels::VSP_TOUCH_PHASE_CANCEL_ALL,
+                    tool_type: crate::channels::VSP_TOUCH_TOOL_FINGER,
+                    ..Default::default()
+                }],
+            });
+        }
+        let active_controllers: Vec<u8> = {
+            let mut gp_seq = self.state.last_gamepad_seq.lock().unwrap();
+            let mut ids = Vec::new();
+            for (idx, slot) in gp_seq.iter_mut().enumerate() {
+                if slot.take().is_some() {
+                    ids.push(idx as u8);
+                }
+            }
+            ids
+        };
+        if !active_controllers.is_empty() {
+            let mut gq = self.state.recent_gamepads.lock().unwrap();
+            for cid in active_controllers {
+                if gq.len() >= 64 {
+                    gq.pop_front();
+                }
+                gq.push_back(crate::ffi_types::VibeCServerGamepadEvent {
+                    controller_id: cid,
+                    ..Default::default()
+                });
+            }
+        }
     }
 
     fn end_revoked_stream(&self, pubkey: &[u8; 32]) {

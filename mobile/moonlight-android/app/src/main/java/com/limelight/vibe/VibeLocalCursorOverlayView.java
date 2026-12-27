@@ -48,6 +48,9 @@ public final class VibeLocalCursorOverlayView extends View {
         public final int width;
         public final int height;
         public final int rawRgbaByteCount;
+        @Nullable Bitmap scaledBitmap;
+        int scaledW;
+        int scaledH;
 
         public CachedCursor(@NonNull Bitmap bitmap) {
             this(bitmap, bitmap.getWidth(), bitmap.getHeight());
@@ -109,6 +112,11 @@ public final class VibeLocalCursorOverlayView extends View {
     private final android.graphics.Rect clip = new android.graphics.Rect();
     private final android.graphics.RectF lastVideoBounds = new android.graphics.RectF();
     private Bitmap activeCustomBitmap;
+    private long activeCustomShapeHash;
+    private Bitmap scaledCustomBitmap;
+    private Bitmap scaledSourceBitmap;
+    private int scaledTargetW, scaledTargetH;
+    private float rawHotspotX = 0f, rawHotspotY = 0f;
 
     public VibeLocalCursorOverlayView(@NonNull Context context) {
         super(context);
@@ -187,6 +195,7 @@ public final class VibeLocalCursorOverlayView extends View {
         Bitmap bitmap = Bitmap.createBitmap(argbPixels, width, height, Bitmap.Config.ARGB_8888);
         // The host already accounted for its DPI. Only the video transform scales these pixels.
         bitmap.setDensity(Bitmap.DENSITY_NONE);
+        bitmap.setHasMipMap(true);
         return bitmap;
     }
 
@@ -249,6 +258,10 @@ public final class VibeLocalCursorOverlayView extends View {
         shapeLruCache.evictAll();
         perTrackStates.clear();
         activeCustomBitmap = null;
+        activeCustomShapeHash = 0L;
+        scaledCustomBitmap = null;
+        scaledSourceBitmap = null;
+        scaledTargetW = scaledTargetH = 0;
         glyphExtent = 0;
         currentCursorKind = CURSOR_KIND_ARROW;
         setDefaultHotspotForKind(currentCursorKind);
@@ -279,9 +292,46 @@ public final class VibeLocalCursorOverlayView extends View {
     }
 
     private void applyScale() {
-        float scale = currentCursorKind == CURSOR_KIND_CUSTOM_RGBA && activeCustomBitmap != null
-                ? videoScale * Math.max(1f, (float)Math.max(activeCustomBitmap.getWidth(),
-                        activeCustomBitmap.getHeight()) / boxPx) : 1f;
+        float scale = 1f;
+        if (currentCursorKind == CURSOR_KIND_CUSTOM_RGBA && activeCustomBitmap != null && !activeCustomBitmap.isRecycled()) {
+            int bw = activeCustomBitmap.getWidth(), bh = activeCustomBitmap.getHeight();
+            int physW = Math.max(1, Math.round(bw * videoScale));
+            int physH = Math.max(1, Math.round(bh * videoScale));
+            int fitW = Math.min(boxPx, physW);
+            int fitH = Math.min(boxPx, Math.max(1, Math.round((float) physH * fitW / physW)));
+            if (fitH > boxPx) {
+                fitW = Math.max(1, Math.round((float) fitW * boxPx / fitH));
+                fitH = boxPx;
+            }
+            if (scaledSourceBitmap != activeCustomBitmap || scaledTargetW != fitW || scaledTargetH != fitH) {
+                scaledSourceBitmap = activeCustomBitmap;
+                scaledTargetW = fitW;
+                scaledTargetH = fitH;
+                CachedCursor cachedEntry = activeCustomShapeHash != 0L
+                        ? shapeLruCache.get(activeCustomShapeHash) : null;
+                if (fitW == bw && fitH == bh) {
+                    scaledCustomBitmap = activeCustomBitmap;
+                } else if (cachedEntry != null && cachedEntry.scaledBitmap != null
+                        && !cachedEntry.scaledBitmap.isRecycled()
+                        && cachedEntry.scaledW == fitW && cachedEntry.scaledH == fitH) {
+                    scaledCustomBitmap = cachedEntry.scaledBitmap;
+                } else {
+                    scaledCustomBitmap = PointerGlyph.resampleCursorBitmap(activeCustomBitmap, fitW, fitH);
+                    if (cachedEntry != null) {
+                        cachedEntry.scaledBitmap = scaledCustomBitmap;
+                        cachedEntry.scaledW = fitW;
+                        cachedEntry.scaledH = fitH;
+                    }
+                }
+                invalidate();
+            }
+            bitmapBounds.set(0f, 0f, fitW, fitH);
+            this.hotspotX = rawHotspotX * ((float) fitW / bw);
+            this.hotspotY = rawHotspotY * ((float) fitH / bh);
+            if (physW > fitW) {
+                scale = (float) physW / fitW;
+            }
+        }
         if (ResizeCursor.supports(currentCursorKind) || PointerGlyph.supports(currentCursorKind)) {
             int physical = Math.max(20, Math.round(glyphExtent > 0 ? glyphExtent * videoScale : 32f * density));
             int fit = Math.min(physical, boxPx);
@@ -395,14 +445,14 @@ public final class VibeLocalCursorOverlayView extends View {
             return;
         }
         if ((ResizeCursor.supports(kind) || PointerGlyph.supports(kind)) &&
-                width > 0 && width <= CURSOR_BOX_PX && width == height) {
+                width > 0 && height > 0 && Math.max(width, height) <= CURSOR_BOX_PX) {
             // Keep the click point fixed when a DPI/zoom change rebuilds the path.
             float center = boxPx / 2;
             float anchorY = kind == CURSOR_KIND_HAND ? boxPx / 8 : center;
-            applyServerCursorShape(trackId, kind, center, anchorY, shapeHash, null, width);
+            applyServerCursorShape(trackId, kind, center, anchorY, shapeHash, null, Math.max(width, height));
             return;
         }
-        boolean hasExplicitHotspot = (width > 0 && height > 0 && hotspotX >= 0 && hotspotY >= 0)
+        boolean hasExplicitHotspot = (kind != CURSOR_KIND_ARROW && width > 0 && height > 0 && hotspotX >= 0 && hotspotY >= 0)
                 || hotspotX > 0 || hotspotY > 0;
         applyServerCursorShape(
                 trackId,
@@ -498,18 +548,19 @@ public final class VibeLocalCursorOverlayView extends View {
             Bitmap bmp = cached != null ? cached.bitmap : trackState.activeCustomBitmap;
             if (bmp != null && !bmp.isRecycled()) {
                 this.activeCustomBitmap = bmp;
+                this.activeCustomShapeHash = trackState.customShapeHash;
                 this.currentCursorKind = CURSOR_KIND_CUSTOM_RGBA;
-                float scale = Math.min(1f, (float) boxPx / Math.max(bmp.getWidth(), bmp.getHeight()));
-                bitmapBounds.set(0f, 0f, bmp.getWidth() * scale, bmp.getHeight() * scale);
-                this.hotspotX = trackState.hotspotX * scale;
-                this.hotspotY = trackState.hotspotY * scale;
+                this.rawHotspotX = trackState.hotspotX;
+                this.rawHotspotY = trackState.hotspotY;
             } else {
                 this.activeCustomBitmap = null;
+                this.activeCustomShapeHash = 0L;
                 this.currentCursorKind = CURSOR_KIND_ARROW;
                 setDefaultHotspotForKind(CURSOR_KIND_ARROW);
             }
         } else {
             this.activeCustomBitmap = null;
+            this.activeCustomShapeHash = 0L;
             this.currentCursorKind = trackState.cursorKind;
             if (trackState.hotspotX >= 0f && trackState.hotspotY >= 0f) {
                 this.hotspotX = trackState.hotspotX;
@@ -577,7 +628,9 @@ public final class VibeLocalCursorOverlayView extends View {
             return;
         }
         if (currentCursorKind == CURSOR_KIND_CUSTOM_RGBA && activeCustomBitmap != null && !activeCustomBitmap.isRecycled()) {
-            canvas.drawBitmap(activeCustomBitmap, null, bitmapBounds, bitmapPaint);
+            Bitmap toDraw = (scaledCustomBitmap != null && !scaledCustomBitmap.isRecycled())
+                    ? scaledCustomBitmap : activeCustomBitmap;
+            canvas.drawBitmap(toDraw, null, bitmapBounds, bitmapPaint);
             return;
         }
         if (ResizeCursor.supports(currentCursorKind)) {

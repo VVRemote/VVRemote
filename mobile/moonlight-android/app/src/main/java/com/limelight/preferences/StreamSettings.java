@@ -75,6 +75,13 @@ public class StreamSettings extends AppCompatActivity {
         );
         updatePreviousDisplayPixelCount();
 
+        Fragment existing = getSupportFragmentManager().findFragmentById(R.id.stream_settings);
+        if (savedInstanceState != null && existing instanceof StreamSettingsFragment) {
+            prefsFragment = (StreamSettingsFragment) existing;
+        } else {
+            reloadSettings();
+        }
+
         cardsHelper = new VibeStreamSettingsCardsHelper(
                 this,
                 () -> prefsFragment,
@@ -88,13 +95,6 @@ public class StreamSettings extends AppCompatActivity {
         if (pc == null) {
             VibeMotionHelper.animateTabArrival(this, R.id.vibeNavTabSettings,
                     findViewById(R.id.vibeStreamSettingsContainer));
-        }
-
-        Fragment existing = getSupportFragmentManager().findFragmentById(R.id.stream_settings);
-        if (savedInstanceState != null && existing instanceof StreamSettingsFragment) {
-            prefsFragment = (StreamSettingsFragment) existing;
-        } else {
-            reloadSettings();
         }
     }
 

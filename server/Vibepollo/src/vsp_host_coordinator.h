@@ -113,6 +113,7 @@ namespace vibe::coordinator {
     void set_privacy_curtain_from_host_ui(bool enabled) noexcept {
       if (!enabled) {
         unlock_privacy_screen_from_host();
+        restore_default_display_from_host();
       }
       privacy_curtain_.apply_host_ui_toggle(enabled);
     }

@@ -271,6 +271,7 @@ public final class StreamRouteProfile {
         if (!hasAnyIndependentOverride(TIER_P2P) && !hasAnyIndependentOverride(TIER_RELAY)) {
             return;
         }
+        json.add("lanProfile", buildEffectiveTierJson(TIER_LAN, portraitInvert));
         json.add("p2pProfile", buildEffectiveTierJson(TIER_P2P, portraitInvert));
         json.add("relayProfile", buildEffectiveTierJson(TIER_RELAY, portraitInvert));
     }

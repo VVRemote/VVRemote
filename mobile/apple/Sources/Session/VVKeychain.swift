@@ -4,10 +4,12 @@ import Security
 // Serializes read/modify/write across the library and any pairing or streaming sheets.
 // Never hold this queue during a network call.
 enum VVKeychain {
+    static let devicesDidChangeNotification = Notification.Name("VVKeychainDevicesDidChange")
     private static let queue = DispatchQueue(label: "vv.ipad.credentials")
     private static let service = (Bundle.main.bundleIdentifier ?? "com.github.vvremote.app") + ".vsp"
     private static let identityAccount = "controller"
     private static let devicesAccount = "devices"
+    private static let meshSecretAccount = "mesh.secret"
 
     private struct Identity: Codable {
         let uuid: String
@@ -83,10 +85,26 @@ enum VVKeychain {
     }
 
     static func update(_ change: (inout [VVDevice]) -> Void) throws {
-        try queue.sync {
+        let changed = try queue.sync { () -> Bool in
             var devices = try read(devicesAccount, as: [VVDevice].self) ?? []
+            let previous = devices
             change(&devices)
+            guard previous != devices else { return false }
             try save(devices, account: devicesAccount)
+            return true
         }
+        if changed {
+            DispatchQueue.main.async {
+                NotificationCenter.default.post(name: devicesDidChangeNotification, object: nil)
+            }
+        }
+    }
+
+    static func meshSecret() throws -> String {
+        (try queue.sync { try read(meshSecretAccount, as: String.self) }) ?? ""
+    }
+
+    static func setMeshSecret(_ secret: String) throws {
+        try queue.sync { try save(secret, account: meshSecretAccount) }
     }
 }

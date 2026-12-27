@@ -3,7 +3,7 @@
 //! A single winning socket goes to QUIC; RPC never carries QUIC/application data.
 mod auth;
 mod mapping;
-mod presence;
+pub(crate) mod presence;
 mod race;
 mod warm;
 
@@ -15,6 +15,13 @@ pub fn prewarm_paired_mesh(target: &str, pinned_key: &str) -> bool {
 
 pub fn network_changed() {
     crate::phys_net::set_android_active_network_handle(0);
+    warm::discard();
+    mapping::clear();
+    crate::nat_rendezvous::invalidate_observations();
+}
+
+pub fn network_changed_preserving_fresh_handle(observed_before: u64) {
+    crate::phys_net::clear_android_active_network_handle_if_eq(observed_before);
     warm::discard();
     mapping::clear();
     crate::nat_rendezvous::invalidate_observations();

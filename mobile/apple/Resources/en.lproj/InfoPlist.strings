@@ -1,3 +1,4 @@
 "CFBundleDisplayName" = "VV Remote";
 "NSCameraUsageDescription" = "Scan a pairing QR code shown on your computer.";
 "NSLocalNetworkUsageDescription" = "Pair with computers on your network and stream their desktops.";
+"NSMicrophoneUsageDescription" = "Send voice input to the remote computer when microphone uplink is turned on.";

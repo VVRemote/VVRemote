@@ -3,7 +3,7 @@ import {
   DEFAULT_VDD_DISCONNECT_GRACE_SEC,
   VDD_GRACE_MAX_SEC,
 } from '@/generated/vspConstants';
-import { VIBEPOLLO_SYSTEM_AND_IO_CATEGORIES } from '@/features/host/vibepolloSystemCategories';
+import { getVibepolloSystemAndIoCategories } from '@/features/host/vibepolloSystemCategories';
 
 export type SettingControlKind = 'boolean' | 'number' | 'text' | 'select';
 
@@ -34,7 +34,8 @@ export interface DesktopSettingCategory {
   groups: DesktopSettingGroup[];
 }
 
-export const VIBEPOLLO_DESKTOP_SETTINGS_CATALOG: DesktopSettingCategory[] = [
+export function getVibepolloDesktopSettingsCatalog(): DesktopSettingCategory[] {
+  return [
   {
     id: 'display',
     label: tr('display.section'),
@@ -280,5 +281,8 @@ export const VIBEPOLLO_DESKTOP_SETTINGS_CATALOG: DesktopSettingCategory[] = [
       },
     ],
   },
-  ...VIBEPOLLO_SYSTEM_AND_IO_CATEGORIES,
-];
+  ...getVibepolloSystemAndIoCategories(),
+  ];
+}
+
+export const VIBEPOLLO_DESKTOP_SETTINGS_CATALOG = getVibepolloDesktopSettingsCatalog();

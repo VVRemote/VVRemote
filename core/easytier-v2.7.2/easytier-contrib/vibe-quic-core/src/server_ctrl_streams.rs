@@ -38,20 +38,22 @@ impl VibeQuicServer {
     pub(crate) async fn handle_extension_uni_stream(
         recv: &mut quinn::RecvStream,
         state: Arc<VibeServerState>,
+        peer: [u8; 32],
         grant: DeviceGrant,
         timing: Arc<crate::input_timing::InputHistory>,
         owner: usize,
     ) -> Result<(), String> {
         let (channel_name, _flags) = read_channel_open_header(recv).await?;
         if channel_name == crate::keyboard_stream::CHANNEL {
-            if grant.permissions_mask & PERM_INPUT == 0 {
+            if state.live_permissions(&peer, grant) & PERM_INPUT == 0 {
                 return Err("keyboard input not granted".into());
             }
             return crate::keyboard_stream::receive(recv, &state, owner).await;
         }
         while let Ok((ft, raw)) = recv_extension_message_raw(recv).await {
+            let live_mask = state.live_permissions(&peer, grant);
             match (channel_name.as_str(), ft) {
-                (CHANNEL_IME, EXT_FRAME_IME) if (grant.permissions_mask & PERM_IME) != 0 => {
+                (CHANNEL_IME, EXT_FRAME_IME) if (live_mask & PERM_IME) != 0 => {
                     let msg = ImeTextMessage::decode(raw).map_err(|e| e.to_string())?;
                     if msg.text_utf8.len() > MAX_IME_FRAME_UTF8_BYTES {
                         return Err(format!(
@@ -65,7 +67,7 @@ impl VibeQuicServer {
                     }
                     q.push_back(msg);
                 }
-                (CHANNEL_TOUCH, EXT_FRAME_TOUCH) if (grant.permissions_mask & PERM_INPUT) != 0 => {
+                (CHANNEL_TOUCH, EXT_FRAME_TOUCH) if (live_mask & PERM_INPUT) != 0 => {
                     let frame = TouchPenContactFrame::decode_bytes(raw)?;
                     if state.wire_observability_enabled.load(Ordering::Relaxed) {
                         timing.insert(crate::input_timing::key(true, frame.track_id as u8, frame.frame_seq),
@@ -78,7 +80,7 @@ impl VibeQuicServer {
                     q.push_back(frame);
                 }
                 (CHANNEL_CLIPBOARD, EXT_FRAME_CLIPBOARD)
-                    if (grant.permissions_mask & PERM_CLIPBOARD) != 0 =>
+                    if (live_mask & PERM_CLIPBOARD) != 0 =>
                 {
                     let msg = ClipboardMessage::decode(raw).map_err(|e| e.to_string())?;
                     let mut q = state.recent_clipboard.lock().unwrap();
@@ -87,7 +89,7 @@ impl VibeQuicServer {
                     }
                     q.push_back(msg);
                 }
-                (CHANNEL_FILE, EXT_FRAME_FILE) if (grant.permissions_mask & PERM_FILE) != 0 => {
+                (CHANNEL_FILE, EXT_FRAME_FILE) if (live_mask & PERM_FILE) != 0 => {
                     state.pacing_handle.notify_bulk_stream_activity(raw.len());
                     let msg = FileTransferMessage::decode(raw).map_err(|e| e.to_string())?;
                     let mut q = state.recent_files.lock().unwrap();
@@ -150,6 +152,7 @@ impl VibeQuicServer {
         recv: &mut quinn::RecvStream,
         conn: &Connection,
         state: Arc<VibeServerState>,
+        peer: [u8; 32],
         grant: DeviceGrant,
         teardown_tracker: Arc<SessionTeardownTracker>,
     ) -> Result<(), String> {
@@ -180,7 +183,9 @@ impl VibeQuicServer {
                 }
                 return Ok(());
             }
-            if channel_name == CHANNEL_PRESENCE && (grant.permissions_mask & PERM_PRESENCE) != 0 {
+            if channel_name == CHANNEL_PRESENCE
+                && (state.live_permissions(&peer, grant) & PERM_PRESENCE) != 0
+            {
                 let mut sub = state.presence_tx.subscribe();
                 let initial = {
                     let b = state.bootstrap.read().unwrap();
@@ -219,10 +224,11 @@ impl VibeQuicServer {
                 pair
             };
 
+            let live_mask = state.live_permissions(&peer, grant);
             match ft {
                 FRAME_BOOTSTRAP_REQUEST => {
                     let req = GetHostBootstrapRequest::decode(raw).map_err(|e| e.to_string())?;
-                    let resp = Self::bootstrap_reply(&state, req, grant.permissions_mask);
+                    let resp = Self::bootstrap_reply(&state, req, live_mask);
                     write_control_frame(send, FRAME_BOOTSTRAP_RESPONSE, &resp).await?;
                 }
                 crate::protocol::FRAME_DISPLAY_SCALE_REQUEST => {
@@ -504,7 +510,7 @@ impl VibeQuicServer {
                     };
                     write_control_frame(send, FRAME_SET_OBSERVABILITY_RESPONSE, &resp).await?;
                 }
-                FRAME_INPUT_KEY_SYNC if (grant.permissions_mask & PERM_INPUT) != 0 => {
+                FRAME_INPUT_KEY_SYNC if (live_mask & PERM_INPUT) != 0 => {
                     let mut sync_msg = KeyStateSyncMessage::decode(raw).map_err(|e| e.to_string())?;
                     sync_msg.pressed_vk_codes = sync_msg
                         .pressed_vk_codes
@@ -557,7 +563,7 @@ impl VibeQuicServer {
                     };
                     write_control_frame(send, FRAME_SET_RELAY_POLICY_RESPONSE, &resp).await?;
                 }
-                FRAME_P2P_RENDEZVOUS_REQUEST if (grant.permissions_mask & PERM_LAUNCH) != 0 => {
+                FRAME_P2P_RENDEZVOUS_REQUEST if (live_mask & PERM_LAUNCH) != 0 => {
                     let req = P2pRendezvousRequest::decode(raw).map_err(|e| e.to_string())?;
                     let resp =
                         crate::nat_rendezvous::handle_server_p2p_rendezvous(&state, conn, req)

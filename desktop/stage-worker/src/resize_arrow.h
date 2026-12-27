@@ -8,6 +8,41 @@
 namespace vibe::cursor {
   inline constexpr int move_all = 0; // Local four-way shape, never a wire ID.
 
+  // Crisp pixel-snapped I-beam / Crosshair RGBA rasterizer (dark core + white halo)
+  // replacing Windows' 1-bit monochrome XOR resources across all viewer versions.
+  inline void draw_bar_cursor_rgba(bool ibeam, int pixels, std::vector<uint8_t> &rgba) {
+    if (pixels < 1 || pixels > 256) { rgba.clear(); return; }
+    rgba.assign(size_t(pixels) * pixels * 4, 0);
+    const int center = pixels / 2;
+    const int stem = std::max(1, int(std::round(pixels / 32.f)));
+    const int halo = std::max(1, int(std::round(pixels / 48.f)));
+    const int span = std::max(4, int(std::round(pixels * (ibeam ? 0.31f : 0.34f))));
+    const int cap = std::max(2, int(std::round(pixels * 0.125f)));
+    const int lo = center - stem / 2, hi = lo + stem;
+    auto fill_rect = [&](int l, int t, int r, int b, uint8_t rgb, uint8_t a) {
+      l = std::clamp(l, 0, pixels); r = std::clamp(r, 0, pixels);
+      t = std::clamp(t, 0, pixels); b = std::clamp(b, 0, pixels);
+      for (int y = t; y < b; ++y) {
+        auto *row = rgba.data() + size_t(y * pixels + l) * 4;
+        for (int x = l; x < r; ++x, row += 4) {
+          row[0] = row[1] = row[2] = rgb;
+          row[3] = a;
+        }
+      }
+    };
+    auto paint = [&](int pad, uint8_t rgb, uint8_t a) {
+      fill_rect(lo - pad, center - span - pad, hi + pad, center + span + pad, rgb, a);
+      if (ibeam) {
+        fill_rect(center - cap - pad, center - span - pad, center + cap + pad, center - span + stem + pad, rgb, a);
+        fill_rect(center - cap - pad, center + span - stem - pad, center + cap + pad, center + span + pad, rgb, a);
+      } else {
+        fill_rect(center - span - pad, lo - pad, center + span + pad, hi + pad, rgb, a);
+      }
+    };
+    paint(halo, 255, 245);
+    paint(0, 16, 255);
+  }
+
   // The host and both viewers use a common 32-pixel nominal cursor box.
   // Straight boundaries fall on pixel edges. Only the 45° tips need AA.
   struct ResizeArrow {

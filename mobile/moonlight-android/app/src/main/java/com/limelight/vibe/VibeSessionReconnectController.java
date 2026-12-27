@@ -138,7 +138,7 @@ final class VibeSessionReconnectController {
             if (stallProbe.get() != ticket || !coord.handovers.current(stalledHandle, ticket)) return;
             String ep = coord.resolveEndpointForHandover();
             if (stallProbe.compareAndSet(ticket, 0)) {
-                coord.handovers.apply(stalledHandle, ticket, 0L, ep);
+                coord.handovers.apply(stalledHandle, ticket, coord.handovers.resolveHintedNetwork(), ep);
             }
         }, "Vsp-StallHandover");
         probe.setDaemon(true);

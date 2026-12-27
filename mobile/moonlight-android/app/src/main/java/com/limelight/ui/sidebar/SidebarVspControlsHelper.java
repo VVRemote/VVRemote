@@ -28,6 +28,7 @@ import com.limelight.vibe.VibeHostDiscoveryBridge;
 import com.limelight.vibe.VspStreamRoute;
 import com.limelight.vibe.VibeQuicNativeBridge;
 
+import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.function.BooleanSupplier;
 
 /**
@@ -63,6 +64,7 @@ final class SidebarVspControlsHelper {
     @Nullable private final PillSwitchView swDuplexMic;
     private final int colorTextActive;
     private final int colorTextSecondary;
+    private final AtomicBoolean rpcInFlight = new AtomicBoolean(false);
 
     SidebarVspControlsHelper(@NonNull View controlsRoot) {
         Context rootCtx = controlsRoot.getContext();
@@ -153,31 +155,44 @@ final class SidebarVspControlsHelper {
     ) {
         if (rowPrivacyScreen != null) {
             rowPrivacyScreen.setOnClickListener(v -> {
+                if (!rpcInFlight.compareAndSet(false, true)) return;
                 QuickSidebarDrawer.tickHaptic(v);
-                boolean before = game.isVspHostPrivacyScreenEnabled();
-                boolean after = game.toggleVspHostPrivacyScreen();
-                onStateChanged.run();
-                int msgRes = (after == before)
-                        ? R.string.vsp_privacy_screen_failed_toast
-                        : (after ? R.string.vsp_privacy_screen_on_toast : R.string.vsp_privacy_screen_off_toast);
-                Toast.makeText(ctx, msgRes, Toast.LENGTH_SHORT).show();
+                final boolean before = game.isVspHostPrivacyScreenEnabled();
+                runControlRpcAsync(game, () -> {
+                    final boolean after = game.toggleVspHostPrivacyScreen();
+                    game.runOnUiThread(() -> {
+                        rpcInFlight.set(false);
+                        if (game.isFinishing() || game.isDestroyed()) return;
+                        onStateChanged.run();
+                        int msgRes = (after == before)
+                                ? R.string.vsp_privacy_screen_failed_toast
+                                : (after ? R.string.vsp_privacy_screen_on_toast : R.string.vsp_privacy_screen_off_toast);
+                        Toast.makeText(ctx, msgRes, Toast.LENGTH_SHORT).show();
+                    });
+                });
             });
         }
         if (rowPrivacyCurtain != null) {
             rowPrivacyCurtain.setOnClickListener(v -> {
-                if (game.isVspHostPrivacyScreenEnabled()) {
+                if (game.isVspHostPrivacyScreenEnabled() || !rpcInFlight.compareAndSet(false, true)) {
                     return;
                 }
                 QuickSidebarDrawer.tickHaptic(v);
-                boolean before = game.isVspHostPrivacyCurtainEnabled();
-                boolean enabled = game.toggleVspHostPrivacyCurtain();
-                onStateChanged.run();
-                Toast.makeText(
-                        ctx,
-                        before == enabled ? R.string.vsp_privacy_curtain_failed_toast :
-                                (enabled ? R.string.vsp_privacy_curtain_on_toast : R.string.vsp_privacy_curtain_off_toast),
-                        Toast.LENGTH_SHORT
-                ).show();
+                final boolean before = game.isVspHostPrivacyCurtainEnabled();
+                runControlRpcAsync(game, () -> {
+                    final boolean enabled = game.toggleVspHostPrivacyCurtain();
+                    game.runOnUiThread(() -> {
+                        rpcInFlight.set(false);
+                        if (game.isFinishing() || game.isDestroyed()) return;
+                        onStateChanged.run();
+                        Toast.makeText(
+                                ctx,
+                                before == enabled ? R.string.vsp_privacy_curtain_failed_toast :
+                                        (enabled ? R.string.vsp_privacy_curtain_on_toast : R.string.vsp_privacy_curtain_off_toast),
+                                Toast.LENGTH_SHORT
+                        ).show();
+                    });
+                });
             });
         }
         bindAudioSegment(ctx, game, onStateChanged, segAudioController, segAudioControllerInd,
@@ -267,19 +282,37 @@ final class SidebarVspControlsHelper {
             if (game.isVspHostPrivacyScreenEnabled()) {
                 return;
             }
-            QuickSidebarDrawer.tickHaptic(v);
             int before = game.getVspEffectiveAudioOutputMode();
-            if (before == targetMode) {
+            if (before == targetMode || !rpcInFlight.compareAndSet(false, true)) {
                 return;
             }
-            int after = game.setVspAudioOutputMode(targetMode);
-            onStateChanged.run();
-            if (after != targetMode) {
-                Toast.makeText(ctx, R.string.vsp_audio_output_failed_toast, Toast.LENGTH_SHORT).show();
-            } else if (indicator != null && segTrackAudioOutput != null) {
-                VibeMotionHelper.animateSegmentSwitch(indicator, segTrackAudioOutput);
-            }
+            QuickSidebarDrawer.tickHaptic(v);
+            runControlRpcAsync(game, () -> {
+                final int after = game.setVspAudioOutputMode(targetMode);
+                game.runOnUiThread(() -> {
+                    rpcInFlight.set(false);
+                    if (game.isFinishing() || game.isDestroyed()) return;
+                    onStateChanged.run();
+                    if (after != targetMode) {
+                        Toast.makeText(ctx, R.string.vsp_audio_output_failed_toast, Toast.LENGTH_SHORT).show();
+                    } else if (indicator != null && segTrackAudioOutput != null) {
+                        VibeMotionHelper.animateSegmentSwitch(indicator, segTrackAudioOutput);
+                    }
+                });
+            });
         });
+    }
+
+    private void runControlRpcAsync(@NonNull Game game, @NonNull Runnable task) {
+        Thread worker = new Thread(() -> {
+            try {
+                task.run();
+            } catch (Throwable ignored) {
+                rpcInFlight.set(false);
+            }
+        }, "Vsp-SidebarRpc");
+        worker.setDaemon(true);
+        worker.start();
     }
 
     private void syncAudioSegmentTab(

@@ -30,7 +30,9 @@
 #include "qt_free_compat.h"
 #include "stage_ffmpeg_decoder.h"
 #include "stage_live_window.h"
-#include "stage_metal_presenter.h"
+#if defined(__APPLE__)
+#include "stage_media_catalog.h"
+#endif
 #include "vsp_stream_transport.h"
 
 #if defined(_WIN32)
@@ -81,8 +83,9 @@ namespace {
       out_cfg.display_index = j.value("display_index", 0U);
       out_cfg.enable_hdr10 = j.value("enable_hdr10", false);
 #if defined(__APPLE__)
-      // This presenter handles 8-bit SDR only. Keep the catalog, reconnect
-      // request, sideband processing and HDR telemetry in agreement.
+      // Check the selected display before connecting. The media catalog
+      // may subsequently be generated on a reconnect worker.
+      const bool request_hdr = out_cfg.enable_hdr10;
       out_cfg.enable_hdr10 = false;
 #endif
       out_cfg.enable_duplex_mic = j.value("enable_duplex_mic", false);
@@ -105,15 +108,22 @@ namespace {
       }
 #elif defined(VIBE_HAS_SDL2)
       SDL_SetMainReady();
-      if (out_cfg.preferences.resolution == "native" && SDL_InitSubSystem(SDL_INIT_VIDEO) == 0) {
+      const bool native = out_cfg.preferences.resolution == "native";
+      bool probe_display = native;
+#if defined(__APPLE__) && defined(VIBE_HAS_FFMPEG)
+      probe_display |= request_hdr;
+#endif
+      if (probe_display && SDL_InitSubSystem(SDL_INIT_VIDEO) == 0) {
         SDL_DisplayMode mode {};
-        if (SDL_GetCurrentDisplayMode(static_cast<int>(out_cfg.display_index), &mode) == 0 &&
+        if (native && SDL_GetCurrentDisplayMode(static_cast<int>(out_cfg.display_index), &mode) == 0 &&
             mode.w >= 320 && mode.h >= 240 && mode.w <= 4096 && mode.h <= 4096) {
           out_cfg.width = static_cast<uint32_t>(mode.w) & ~1U;
           out_cfg.height = static_cast<uint32_t>(mode.h) & ~1U;
         }
 #if defined(__APPLE__) && defined(VIBE_HAS_FFMPEG)
-        vibe::stage::mac_display_pixels(out_cfg.display_index, out_cfg.width, out_cfg.height);
+        if (native) vibe::stage::mac_display_pixels(out_cfg.display_index, out_cfg.width, out_cfg.height);
+        out_cfg.enable_hdr10 = request_hdr &&
+          vibe::stage::mac_hdr10_supported(out_cfg.display_index, out_cfg.preferences.codec);
 #endif
         SDL_QuitSubSystem(SDL_INIT_VIDEO);
       }
@@ -189,10 +199,13 @@ int main(int argc, char **argv) {
   const int connect_rc = transport.connect_preflight_and_start(launch_cfg, live_network);
   vibe::stage::secure_zero_memory(launch_cfg.client_pkcs8_hex.data(), launch_cfg.client_pkcs8_hex.size());
   launch_cfg.client_pkcs8_hex.clear();
-  vibe::stage::secure_zero_memory(launch_cfg.easytier_pipe_json.data(), launch_cfg.easytier_pipe_json.size());
-  launch_cfg.easytier_pipe_json.clear();
+  const auto clear_mesh_secret = [&]() noexcept {
+    vibe::stage::secure_zero_memory(launch_cfg.easytier_pipe_json.data(), launch_cfg.easytier_pipe_json.size());
+    launch_cfg.easytier_pipe_json.clear();
+  };
 
   if (connect_rc != 0) {
+    clear_mesh_secret();
     const nlohmann::json abort_msg = {
       {"event", "STAGE_ABORT"},
       {"code", connect_rc},
@@ -208,6 +221,7 @@ int main(int argc, char **argv) {
   launch_cfg.width = transport.active_width();
   launch_cfg.height = transport.active_height();
   launch_cfg.fps_x100 = transport.active_fps_x100();
+  launch_cfg.target_max_bitrate_kbps = transport.active_target_bitrate_kbps();
   vibe::stage::ImGuiStageHud hud;
   hud.set_theme_mode(launch_cfg.preferences.theme);
   hud.set_swapchain_color_space(
@@ -237,6 +251,7 @@ int main(int argc, char **argv) {
   const auto ready = [&] { std::cout << ready_msg.dump() << "\n" << std::flush; };
   vibe::video::BudgetMetrics metrics {};
   if (!live_network) {
+    clear_mesh_secret();
     ready();
     for (uint32_t f = 0; f < simulated_frames; ++f) {
       const auto pass = hud.begin_and_record_same_swapchain_pass();
@@ -247,6 +262,7 @@ int main(int argc, char **argv) {
     const int rc = vibe::stage::run_live_stage_session_window(
       launch_cfg, transport, hud, video_decoder, g_terminate_requested, ready, metrics, max_live_ticks
     );
+    clear_mesh_secret();
     if (rc != 0) {
       if (rc == VSP_ERR_CONNECTION_TIMED_OUT || rc == VSP_ERR_HOST_DISCONNECTED) {
         transport.teardown_abrupt();

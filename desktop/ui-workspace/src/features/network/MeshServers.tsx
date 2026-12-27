@@ -16,8 +16,20 @@ export function normalized(raw: string) {
 }
 
 export function isOfficial(raw: string) {
+  const seedHost = seed.replace(/^\w+:\/\//, '').replace(/:\d+$/, '').toLowerCase();
+  const trimmed = raw.trim().replace(/\/+$/, '');
+  const m = /^([a-zA-Z0-9+.-]+):\/\/(?:[^/@?#]*@)?([^/:?#]+)(?::\d+)?(?:[/?#].*)?$/.exec(
+    trimmed.includes('://') ? trimmed : `udp://${trimmed}`,
+  );
+  if (m && m[2].toLowerCase().replace(/\.$/, '') === seedHost) return true;
   const uri = normalized(raw);
   return uri === seed || uri === seed.replace('udp://', 'tcp://');
+}
+
+function hasRelayRule(rules: Record<string, boolean>, key: string, uri?: string) {
+  if (uri && rules[uri] === true) return true;
+  if (rules[key] === true) return true;
+  return Object.entries(rules).some(([k, v]) => v === true && (normalized(k) || k.toLowerCase()) === key);
 }
 
 export function loadServers(config: Record<string, unknown>, raw: string): MeshServer[] {
@@ -35,13 +47,13 @@ export function loadServers(config: Record<string, unknown>, raw: string): MeshS
     result.set(key, {
       id: typeof s.id === 'string' && s.id !== 'official' ? s.id : 'saved-' + result.size, name: typeof s.name === 'string' ? s.name : '',
       uri: uri ?? s.uri, enabled: !!uri,
-      allowRelay: uri ? rules[uri] === true : s.allowRelay === true,
+      allowRelay: uri ? hasRelayRule(rules, key, uri) : s.allowRelay === true,
     });
   }
   for (const [key, uri] of active) {
     if (!result.has(key)) result.set(key, {
       id: 'server-' + result.size, name: '', uri, enabled: true,
-      allowRelay: rules[uri] === true,
+      allowRelay: hasRelayRule(rules, key, uri),
     });
   }
   return [...result.values()];
@@ -56,10 +68,16 @@ function key(uri: string) {
   return isOfficial(uri) ? seed : normalized(uri);
 }
 
+function stripDefaultWebPort(k: string) {
+  return k.replace(/^(ws|http):\/\/([^/]+):80$/, '$1://$2')
+    .replace(/^(wss|https):\/\/([^/]+):443$/, '$1://$2');
+}
+
 function serverRtt(diag: HostDiagnosticsSnapshot | null, uri: string, single: boolean) {
   if (!diag?.easytier_running || diag.easytier_connected === false) return undefined;
   const samples = diag.easytier_server_rtt_us ?? {};
-  const us = samples[key(uri)] ?? (single && diag.easytier_connected && Object.keys(samples).length === 0
+  const k = key(uri);
+  const us = samples[k] ?? samples[stripDefaultWebPort(k)] ?? (single && diag.easytier_connected && Object.keys(samples).length === 0
     ? diag.easytier_bootstrap_rtt_us : undefined);
   if (us == null || !Number.isFinite(us) || us <= 0) return undefined;
   return us < 50 ? '<0.1' : (us / 1000).toFixed(1);

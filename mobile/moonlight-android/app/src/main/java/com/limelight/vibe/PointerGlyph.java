@@ -1,5 +1,6 @@
 package com.limelight.vibe;
 
+import android.graphics.Bitmap;
 import android.graphics.Canvas;
 import android.graphics.Paint;
 import android.graphics.Path;
@@ -7,6 +8,75 @@ import android.graphics.RectF;
 
 /** Stock pointers anchored at the actual click point in the local display. */
 final class PointerGlyph {
+    /**
+     * Exact premultiplied-alpha box (downscale) / pixel-centered bilinear (upscale) cursor resampler,
+     * eliminating non-mipmapped View RenderNode staircase aliasing when {@code videoScale != 1f}.
+     */
+    static Bitmap resampleCursorBitmap(Bitmap src, int tw, int th) {
+        if (src == null || src.isRecycled()) return null;
+        int w = src.getWidth(), h = src.getHeight();
+        if (w < 1 || h < 1 || tw < 1 || th < 1 || (w == tw && h == th)) return src;
+        int[] in = new int[w * h];
+        src.getPixels(in, 0, w, 0, 0, w, h);
+        int[] out = new int[tw * th];
+        int divX = w >= tw ? w : 256;
+        int divY = h >= th ? h : 256;
+        long divisor = (long) divX * divY;
+        int[] colFirst = new int[tw], colLast = new int[tw], colL = new int[tw], colM = new int[tw], colR = new int[tw];
+        for (int x = 0; x < tw; ++x) {
+            if (w >= tw) {
+                int lo = x * w, hi = lo + w, a = lo / tw, b = (hi - 1) / tw;
+                colFirst[x] = a; colLast[x] = b;
+                colL[x] = Math.min(hi, (a + 1) * tw) - lo; colM[x] = tw; colR[x] = hi - b * tw;
+            } else {
+                int c = Math.max(0, (2 * x + 1) * w - tw), a = c / (2 * tw);
+                if (a >= w - 1) { colFirst[x] = colLast[x] = w - 1; colL[x] = 256; }
+                else { int f = ((c % (2 * tw)) * 256 + tw) / (2 * tw); colFirst[x] = a; colLast[x] = a + 1; colL[x] = 256 - f; colR[x] = f; }
+            }
+        }
+        for (int y = 0; y < th; ++y) {
+            int rFirst, rLast, rL, rM = 0, rR = 0;
+            if (h >= th) {
+                int lo = y * h, hi = lo + h, a = lo / th, b = (hi - 1) / th;
+                rFirst = a; rLast = b; rL = Math.min(hi, (a + 1) * th) - lo; rM = th; rR = hi - b * th;
+            } else {
+                int c = Math.max(0, (2 * y + 1) * h - th), a = c / (2 * th);
+                if (a >= h - 1) { rFirst = rLast = h - 1; rL = 256; }
+                else { int f = ((c % (2 * th)) * 256 + th) / (2 * th); rFirst = a; rLast = a + 1; rL = 256 - f; rR = f; }
+            }
+            int rowOff = y * tw;
+            for (int x = 0; x < tw; ++x) {
+                long red = 0, green = 0, blue = 0, alpha = 0;
+                int cf = colFirst[x], cl = colLast[x];
+                for (int j = rFirst; j <= rLast; ++j) {
+                    long wy = (j == rFirst) ? rL : (j == rLast ? rR : rM);
+                    int base = j * w;
+                    for (int i = cf; i <= cl; ++i) {
+                        int px = in[base + i];
+                        int pa = (px >>> 24) & 0xFF;
+                        if (pa == 0) continue;
+                        long wx = (i == cf) ? colL[x] : (i == cl ? colR[x] : colM[x]);
+                        long wa = wy * wx * pa;
+                        alpha += wa;
+                        red += wa * ((px >>> 16) & 0xFF);
+                        green += wa * ((px >>> 8) & 0xFF);
+                        blue += wa * (px & 0xFF);
+                    }
+                }
+                int da = (int) ((alpha + divisor / 2) / divisor);
+                if (da > 0) {
+                    int dr = Math.min(255, (int) ((red + alpha / 2) / alpha));
+                    int dg = Math.min(255, (int) ((green + alpha / 2) / alpha));
+                    int db = Math.min(255, (int) ((blue + alpha / 2) / alpha));
+                    out[rowOff + x] = (da << 24) | (dr << 16) | (dg << 8) | db;
+                }
+            }
+        }
+        Bitmap res = Bitmap.createBitmap(out, tw, th, Bitmap.Config.ARGB_8888);
+        res.setDensity(Bitmap.DENSITY_NONE);
+        res.setHasMipMap(true);
+        return res;
+    }
     private static final int INK = 0xff101722;
     private static final int WHITE = 0xffffffff;
     private final Paint paint = new Paint(Paint.ANTI_ALIAS_FLAG);

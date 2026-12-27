@@ -1,40 +1,46 @@
-import { useEffect } from 'react';
 import { tr } from '@/i18n';
 import { Button } from '@/components/ui/Primitives';
-import { hasTauriInternals } from '@/lib/tauriBridge';
 import { useWorkbenchStore } from '@/store/useWorkbenchStore';
-import { releaseLabel, useAppUpdaterStore } from '@/features/update/useAppUpdater';
+import {
+  formatInstallProgressLabel,
+  releaseLabel,
+  useAppUpdaterStore,
+} from '@/features/update/useAppUpdater';
 
 export function AppUpdateBanner() {
   const ready = useWorkbenchStore((s) => s.ready);
+  const stagePhase = useWorkbenchStore((s) => s.stageStatus?.phase ?? 'idle');
   const activeWorkerPid = useWorkbenchStore((s) => s.stageStatus?.active_worker_pid ?? null);
+  const pairingTarget = useWorkbenchStore((s) => s.stageStatus?.pairing_target ?? null);
+  const pairingTicket = useWorkbenchStore((s) => s.pairingTicket);
   const {
-    autoCheck, previews,
     ignoredVersion,
     dismissedSessionVersion,
     installing,
+    downloadPhase,
+    downloadPercent,
     report,
     feedback,
-    checkForUpdates,
     installUpdate,
+    cancelInstall,
     openReleasePage,
     ignoreVersion,
   } = useAppUpdaterStore();
 
-  useEffect(() => {
-    if (!ready || !autoCheck || !hasTauriInternals() || activeWorkerPid != null) return;
-    const timer = window.setTimeout(() => {
-      if (useWorkbenchStore.getState().stageStatus?.active_worker_pid == null) {
-        void checkForUpdates(false);
-      }
-    }, 1800);
-    return () => window.clearTimeout(timer);
-  }, [ready, autoCheck, previews, activeWorkerPid, checkForUpdates]);
+  const opportuneToPrompt =
+    ready &&
+    activeWorkerPid == null &&
+    stagePhase !== 'handshaking' &&
+    stagePhase !== 'streaming_zero_webview' &&
+    pairingTarget == null &&
+    pairingTicket == null;
 
   const showReleasePrompt =
-    Boolean(report?.has_update) &&
-    String(report!.latest_build) !== ignoredVersion &&
-    String(report!.latest_build) !== dismissedSessionVersion;
+    opportuneToPrompt &&
+    (installing ||
+      (Boolean(report?.has_update) &&
+        String(report!.latest_build) !== ignoredVersion &&
+        String(report!.latest_build) !== dismissedSessionVersion));
 
   if (!showReleasePrompt || !report) return null;
 
@@ -63,7 +69,12 @@ export function AppUpdateBanner() {
               disabled={installing}
               onClick={() => void installUpdate()}
             >
-              {installing ? tr('update.downloading') : tr('update.downloadInstall')}
+              {formatInstallProgressLabel(installing, downloadPhase, downloadPercent)}
+            </Button>
+          )}
+          {installing && (
+            <Button variant="secondary" size="sm" onClick={() => void cancelInstall()}>
+              {tr('update.cancelDownload')}
             </Button>
           )}
           <Button
@@ -73,14 +84,15 @@ export function AppUpdateBanner() {
           >
             {tr('update.openGithub')}
           </Button>
-          <Button
-            variant="ghost"
-            size="sm"
-            disabled={installing}
-            onClick={() => ignoreVersion(String(report.latest_build))}
-          >
-            {tr('update.ignore')}
-          </Button>
+          {!installing && (
+            <Button
+              variant="ghost"
+              size="sm"
+              onClick={() => ignoreVersion(String(report.latest_build))}
+            >
+              {tr('update.ignore')}
+            </Button>
+          )}
         </div>
       </div>
     </div>

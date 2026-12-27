@@ -147,12 +147,12 @@ final class GameConnectionLifecycleHelper {
     }
 
     // Native P2P can change after startup without an Android network callback.
-    // Reading the local route sends no traffic. Only streams with overrides need it.
+    // Reading the local route sends no traffic. Pauses completely while backgrounded.
     private final Runnable routeSync = new Runnable() {
         @Override public void run() {
             if (networkHandoverCoordinator == null || game.timerHandler == null || game.sessionTornDown
-                    || game.isFinishing() || game.conn != null) return;
-            if (game.connected && !game.streamBackgrounded && game.vibeSessionCoordinator != null) {
+                    || game.isFinishing() || game.conn != null || game.streamBackgrounded) return;
+            if (game.connected && game.vibeSessionCoordinator != null) {
                 game.overlaySidebarHelper.networkDebug.poll(game.vibeSessionCoordinator);
                 if (!game.relayConsent.poll(game.vibeSessionCoordinator.getActiveVspClientHandle()))
                     game.bootstrapHelper.syncActiveRouteProfileIfNeeded();
@@ -160,6 +160,14 @@ final class GameConnectionLifecycleHelper {
             game.timerHandler.postDelayed(this, 1000L);
         }
     };
+
+    void resumeRouteSyncIfNeeded() {
+        if (networkHandoverCoordinator != null && game.conn == null && game.timerHandler != null
+                && !game.sessionTornDown && !game.isFinishing() && !game.streamBackgrounded) {
+            game.timerHandler.removeCallbacks(routeSync);
+            game.timerHandler.postDelayed(routeSync, 150L);
+        }
+    }
 
     void stopNetworkHandoverCoordinator() {
         if (game.timerHandler != null) game.timerHandler.removeCallbacks(routeSync);

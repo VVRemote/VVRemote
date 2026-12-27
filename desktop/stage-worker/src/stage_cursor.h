@@ -8,17 +8,63 @@
 
 namespace vibe::stage {
   class StageCursor {
+    struct CachedShape {
+      uint64_t hash = 0;
+      int32_t w = 0, h = 0;
+      std::vector<uint8_t> rgba;
+    };
+    static constexpr std::size_t kMaxCachedShapes = 32U;
     std::array<int32_t, 11> m_ {};
     std::vector<uint8_t> pixels_ = std::vector<uint8_t>(256 * 256 * 4);
+    std::vector<CachedShape> shape_cache_;
     int resize_kind_ = 0, resize_pixels_ = 0;
     std::vector<uint8_t> resize_image_;
     bool custom_ = false;
     bool in_view_ = true;
     bool hide_system_ = false;
+
+    static uint64_t meta_shape_hash(const std::array<int32_t, 11> &meta) noexcept {
+      return (static_cast<uint64_t>(static_cast<uint32_t>(meta[8])) << 32U) |
+             static_cast<uint64_t>(static_cast<uint32_t>(meta[7]));
+    }
+
+    void cache_custom_shape(uint64_t hash, int32_t w, int32_t h, const uint8_t *rgba, std::size_t len) {
+      if (hash == 0U || w <= 0 || h <= 0 || rgba == nullptr || len != static_cast<std::size_t>(w * h * 4)) return;
+      for (auto it = shape_cache_.begin(); it != shape_cache_.end(); ++it) {
+        if (it->hash == hash) {
+          CachedShape entry = std::move(*it);
+          shape_cache_.erase(it);
+          entry.w = w;
+          entry.h = h;
+          entry.rgba.assign(rgba, rgba + len);
+          shape_cache_.push_back(std::move(entry));
+          return;
+        }
+      }
+      if (shape_cache_.size() >= kMaxCachedShapes) {
+        shape_cache_.erase(shape_cache_.begin());
+      }
+      shape_cache_.push_back(CachedShape {hash, w, h, std::vector<uint8_t>(rgba, rgba + len)});
+    }
+
+    const CachedShape *lookup_custom_shape(uint64_t hash, int32_t w, int32_t h) {
+      if (hash == 0U || w <= 0 || h <= 0) return nullptr;
+      for (auto it = shape_cache_.begin(); it != shape_cache_.end(); ++it) {
+        if (it->hash == hash && it->w == w && it->h == h &&
+            it->rgba.size() == static_cast<std::size_t>(w * h * 4)) {
+          CachedShape entry = std::move(*it);
+          shape_cache_.erase(it);
+          shape_cache_.push_back(std::move(entry));
+          return &shape_cache_.back();
+        }
+      }
+      return nullptr;
+    }
+
   public:
     bool display = true;
     bool visible() const { return display && in_view_ && m_[2] && m_[1] != 10; }
-    void reset() { custom_ = false; resize_kind_ = 0; m_ = {}; }
+    void reset() { custom_ = false; resize_kind_ = 0; m_ = {}; shape_cache_.clear(); }
     void release() {
       if (hide_system_) SDL_ShowCursor(SDL_ENABLE);
       hide_system_ = false;
@@ -32,11 +78,19 @@ namespace vibe::stage {
         auto bytes = vibe_client_take_cursor(client, meta.data(), pixels_.data(), pixels_.size());
         if (bytes < 0) break;
         if (meta[0] != 0) continue;
-        const bool same = custom_ && meta[1] == 11 && (meta[7] || meta[8]) &&
+        const uint64_t shape_hash = meta_shape_hash(meta);
+        const bool same = custom_ && meta[1] == 11 && shape_hash != 0U &&
             m_[5] == meta[5] && m_[6] == meta[6] && m_[7] == meta[7] && m_[8] == meta[8];
         if (!same) {
-          custom_ = bytes > 0 && meta[1] == 11 && bytes == meta[5] * meta[6] * 4 &&
-              output.upload_cursor(meta[5],meta[6],pixels_.data());
+          if (meta[1] == 11 && bytes > 0 && bytes == meta[5] * meta[6] * 4) {
+            cache_custom_shape(shape_hash, meta[5], meta[6], pixels_.data(), static_cast<std::size_t>(bytes));
+            custom_ = output.upload_cursor(meta[5], meta[6], pixels_.data());
+          } else if (meta[1] == 11 && bytes == 0 && shape_hash != 0U) {
+            const CachedShape *cached = lookup_custom_shape(shape_hash, meta[5], meta[6]);
+            custom_ = cached != nullptr && output.upload_cursor(cached->w, cached->h, cached->rgba.data());
+          } else {
+            custom_ = false;
+          }
           if (custom_) resize_kind_ = 0;
         }
         if (meta[9] < 0 || meta[10] < 0) { meta[9] = m_[9]; meta[10] = m_[10]; }

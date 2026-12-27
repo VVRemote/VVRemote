@@ -13,6 +13,7 @@ pub mod tauri_tray {
     use crate::AppDaemonState;
 
     pub const MENU_OPEN_LOBBY: &str = "open_lobby";
+    pub const MENU_CHECK_UPDATE: &str = "check_or_open_update";
     pub const MENU_TOGGLE_CURTAIN: &str = "toggle_privacy_curtain";
     pub const MENU_PAUSE_INPUT: &str = "toggle_pause_input";
     pub const MENU_KICK_CLIENT: &str = "kick_active_client";
@@ -33,23 +34,57 @@ pub mod tauri_tray {
     }
 
     type Label = fn() -> &'static str;
-    struct TrayLabels(Vec<(tauri::menu::MenuItem<tauri::Wry>, Label)>);
+    struct TrayLabels {
+        items: Vec<(tauri::menu::MenuItem<tauri::Wry>, Label)>,
+        update_item: tauri::menu::MenuItem<tauri::Wry>,
+    }
+
+    fn tray_update_texts(app: &AppHandle) -> (String, String) {
+        let st = app.state::<AppDaemonState>();
+        if let Some(rep) = st
+            .update_cache
+            .latest_unignored_update(st.store.updater_preferences())
+        {
+            let item = crate::ui_language::tray_update_ready(&rep.latest_version);
+            let tip = format!("{} · {}", crate::ui_language::app_name(), item);
+            (item, tip)
+        } else {
+            (
+                crate::ui_language::tray_check_update().to_string(),
+                crate::ui_language::app_name().to_string(),
+            )
+        }
+    }
 
     pub fn refresh_labels(app: &AppHandle) -> Result<(), String> {
         // Updating existing items also works with Linux indicator backends
         // that cannot replace a menu after installation.
-        for (item, label) in &app.state::<TrayLabels>().0 {
+        let Some(labels) = app.try_state::<TrayLabels>() else {
+            return Ok(());
+        };
+        for (item, label) in &labels.items {
             item.set_text(label()).map_err(|e| e.to_string())?;
         }
-        #[cfg(windows)]
+        let (update_label, tooltip) = tray_update_texts(app);
+        labels
+            .update_item
+            .set_text(&update_label)
+            .map_err(|e| e.to_string())?;
+        #[cfg(not(any(windows, target_os = "macos")))]
+        let _ = tooltip;
+        #[cfg(any(windows, target_os = "macos"))]
         if let Some(tray) = app.tray_by_id("vvremote-main-tray") {
-            tray.set_tooltip(Some(crate::ui_language::app_name())).map_err(|e| e.to_string())?;
+            tray.set_tooltip(Some(&tooltip)).map_err(|e| e.to_string())?;
         }
         Ok(())
     }
 
     pub fn install_system_tray(app: &AppHandle) -> Result<(), String> {
         let open_item = MenuItemBuilder::with_id(MENU_OPEN_LOBBY, crate::ui_language::open_window())
+            .build(app)
+            .map_err(|e| e.to_string())?;
+        let (init_update_label, init_tooltip) = tray_update_texts(app);
+        let update_item = MenuItemBuilder::with_id(MENU_CHECK_UPDATE, &init_update_label)
             .build(app)
             .map_err(|e| e.to_string())?;
         #[cfg(windows)]
@@ -70,7 +105,7 @@ pub mod tauri_tray {
             .build(app)
             .map_err(|e| e.to_string())?;
 
-        let menu = MenuBuilder::new(app).item(&open_item);
+        let menu = MenuBuilder::new(app).items(&[&open_item, &update_item]);
         #[cfg(windows)]
         let menu = menu.item(&curtain_item);
         let menu = menu
@@ -80,7 +115,7 @@ pub mod tauri_tray {
 
         let builder = TrayIconBuilder::with_id("vvremote-main-tray")
             .icon(crate::interface_icon().map_err(|e| e.to_string())?)
-            .tooltip(crate::ui_language::app_name())
+            .tooltip(&init_tooltip)
             .menu(&menu)
             .show_menu_on_left_click(false)
             .on_tray_icon_event(|tray, event| {
@@ -96,15 +131,18 @@ pub mod tauri_tray {
 
         builder.build(app).map_err(|e| e.to_string())?;
         use crate::ui_language as ui;
-        app.manage(TrayLabels(vec![
-            (open_item, ui::open_window),
-            #[cfg(windows)]
-            (curtain_item, ui::toggle_curtain),
-            (pause_item, ui::toggle_input),
-            (kick_item, ui::disconnect),
-            (restart_item, ui::restart),
-            (quit_item, ui::quit),
-        ]));
+        app.manage(TrayLabels {
+            items: vec![
+                (open_item, ui::open_window),
+                #[cfg(windows)]
+                (curtain_item, ui::toggle_curtain),
+                (pause_item, ui::toggle_input),
+                (kick_item, ui::disconnect),
+                (restart_item, ui::restart),
+                (quit_item, ui::quit),
+            ],
+            update_item,
+        });
         Ok(())
     }
 
@@ -112,6 +150,16 @@ pub mod tauri_tray {
         match action_id {
             MENU_OPEN_LOBBY => {
                 let _ = open_or_focus_lobby_webview(app);
+            }
+            MENU_CHECK_UPDATE => {
+                let _ = open_or_focus_lobby_webview(app);
+                let app_clone = app.clone();
+                tauri::async_runtime::spawn(async move {
+                    let st = app_clone.state::<AppDaemonState>();
+                    if st.stage_sup.status().active_worker_pid.is_none() {
+                        let _ = crate::update_precheck::refresh_once(&app_clone, true, None).await;
+                    }
+                });
             }
             MENU_TOGGLE_CURTAIN => {
                 let app_clone = app.clone();
@@ -126,6 +174,7 @@ pub mod tauri_tray {
                         .host_ipc
                         .call_or_shadow("host.set_privacy_curtain", json!({ "enabled": !active }))
                         .await;
+                    crate::ui_events::emit_sync(&app_clone, "host");
                 });
             }
             MENU_PAUSE_INPUT => {
@@ -141,6 +190,7 @@ pub mod tauri_tray {
                         .host_ipc
                         .call_or_shadow("host.set_pause_input", json!({ "paused": !paused }))
                         .await;
+                    crate::ui_events::emit_sync(&app_clone, "host");
                 });
             }
             MENU_KICK_CLIENT => {
@@ -151,13 +201,44 @@ pub mod tauri_tray {
                         .host_ipc
                         .call_or_shadow("host.kick_session", json!({ "reason": "tray_kick" }))
                         .await;
+                    crate::ui_events::emit_sync(&app_clone, "host");
                 });
             }
             MENU_RESTART => {
                 let st = app.state::<AppDaemonState>();
                 if st.win_gate.is_explicit_quit_requested() { return; }
+                #[cfg(target_os = "macos")]
+                {
+                    let app_clone = app.clone();
+                    tauri::async_runtime::spawn(async move {
+                        let st = app_clone.state::<AppDaemonState>();
+                        if st.win_gate.is_explicit_quit_requested() { return; }
+                        let busy = st.host_ipc.call_raw_ipc("host.get_status", json!({})).await
+                            .ok()
+                            .and_then(|v| v.get("client_connected").and_then(|b| b.as_bool()))
+                            .unwrap_or(false);
+                        if !busy {
+                            st.host_daemon_sup.stop_macos_host(&st.host_ipc).await;
+                            st.host_daemon_sup.shutdown_all_daemons();
+                        }
+                        match std::env::current_exe().and_then(|path| {
+                            std::process::Command::new(path).arg("--relaunch-workbench").spawn()
+                        }) {
+                            Ok(_) => {
+                                st.win_gate.request_explicit_quit();
+                                if busy { st.host_daemon_sup.detach_for_relaunch(); }
+                                app_clone.exit(0);
+                            }
+                            Err(error) => {
+                                eprintln!("Unable to restart VV Remote: {error}");
+                                let _ = open_or_focus_lobby_webview(&app_clone);
+                            }
+                        }
+                    });
+                }
                 // Never replay --connect, credentials, silent startup or installer arguments.
                 // The replacement waits for the single-instance guard before starting Tauri.
+                #[cfg(not(target_os = "macos"))]
                 match std::env::current_exe().and_then(|path| {
                     std::process::Command::new(path).arg("--relaunch-workbench").spawn()
                 }) {

@@ -48,6 +48,11 @@ public class EasyTierIntegrationTest {
         assertTrue(defaults.autoDiscoverPeers);
         assertEquals(0, defaults.listenPort);
         assertEquals(1312, defaults.optimalStreamPacketSize());
+        assertTrue(EasyTierConfig.isOfficialServer(EasyTierConfig.DEFAULT_PUBLIC_SERVER));
+        String seedHost = EasyTierConfig.DEFAULT_PUBLIC_SERVER.replaceFirst("^\\w+://", "");
+        assertTrue(EasyTierConfig.isOfficialServer("wss://" + seedHost));
+        assertTrue(EasyTierConfig.isOfficialServer("udp://user@" + seedHost + "/"));
+        assertFalse(defaults.isRelayAllowedForServer("wss://" + seedHost));
     }
 
     @Test

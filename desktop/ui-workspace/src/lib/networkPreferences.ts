@@ -55,9 +55,9 @@ export function streamLabel(snapshot: NetworkSnapshot) {
   return tr('network.systemRoute');
 }
 
-export const webLabels = {
-  system: tr('routing.system'),
-  direct: tr('routing.none'),
-  http: tr('routing.http'),
-  socks5: tr('devices.proxy'),
+export const webLabels: Record<WebRoute['mode'], string> = {
+  get system() { return tr('routing.system'); },
+  get direct() { return tr('routing.none'); },
+  get http() { return tr('routing.http'); },
+  get socks5() { return tr('devices.proxy'); },
 };

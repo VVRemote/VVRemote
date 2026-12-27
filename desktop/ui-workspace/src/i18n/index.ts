@@ -1,3 +1,4 @@
+import { useSyncExternalStore } from 'react';
 import english from './en.json';
 import chinese from './zh-CN.json';
 
@@ -12,6 +13,10 @@ declare global {
     __VV_SYSTEM_LANGUAGE__?: Locale;
   }
 }
+
+export type UiText =
+  | { id: Message; args?: unknown[] }
+  | { raw: string };
 
 const preferenceKey = 'vvremote-language';
 const settingsKey = 'vvremote-open-language';
@@ -32,8 +37,45 @@ function readChoice(): Language {
   }
 }
 
-export const language = readChoice();
-export const locale = resolveLocale(language, window.__VV_SYSTEM_LANGUAGE__ ?? navigator.language);
+export let language: Language = readChoice();
+export let locale: Locale = resolveLocale(
+  language,
+  window.__VV_SYSTEM_LANGUAGE__ ?? navigator.language,
+);
+
+const listeners = new Set<() => void>();
+const refreshCallbacks = new Set<() => void>();
+let languageListenerInstalled = false;
+
+function notifyLanguageChanged() {
+  document.documentElement.lang = locale;
+  document.title = tr('nav.brand');
+  for (const listener of listeners) listener();
+  for (const cb of refreshCallbacks) cb();
+}
+
+export function subscribeLanguage(listener: () => void): () => void {
+  listeners.add(listener);
+  return () => {
+    listeners.delete(listener);
+  };
+}
+
+export function onLanguageRefresh(cb: () => void): () => void {
+  refreshCallbacks.add(cb);
+  return () => {
+    refreshCallbacks.delete(cb);
+  };
+}
+
+export function useI18n(): { language: Language; locale: Locale } {
+  useSyncExternalStore(
+    subscribeLanguage,
+    () => `${language}:${locale}`,
+    () => `${language}:${locale}`,
+  );
+  return { language, locale };
+}
 
 export function message(lang: Locale, id: Message, ...values: unknown[]) {
   const template = catalogs[lang][id];
@@ -46,6 +88,11 @@ export function tr(id: Message, ...values: unknown[]) {
   return message(locale, id, ...values);
 }
 
+export function renderUiText(value: UiText | null | undefined): string {
+  if (!value) return '';
+  return 'id' in value ? tr(value.id, ...(value.args ?? [])) : value.raw;
+}
+
 export function openLanguageSettings(): boolean {
   try {
     const reopen = sessionStorage.getItem(settingsKey) === '1';
@@ -56,24 +103,45 @@ export function openLanguageSettings(): boolean {
   }
 }
 
+export function syncLanguageFromBackend(choice: Language, systemHint?: string) {
+  const normalized = normalizeLanguage(choice);
+  const nextLocale = resolveLocale(
+    normalized,
+    systemHint ?? navigator.language ?? window.__VV_SYSTEM_LANGUAGE__ ?? 'en',
+  );
+  if (normalized === language && nextLocale === locale) return;
+  language = normalized;
+  locale = nextLocale;
+  try {
+    localStorage.setItem(preferenceKey, normalized);
+  } catch {
+    // Ignore restricted WebView storage errors.
+  }
+  notifyLanguageChanged();
+}
+
 export async function changeLanguage(choice: Language) {
-  if (choice === language) return;
+  const normalized = normalizeLanguage(choice);
+  if (normalized === language) return;
   if ('__TAURI_INTERNALS__' in window) {
     const { invoke } = await import('@tauri-apps/api/core');
-    await invoke('set_desktop_language', { language: choice });
+    await invoke('set_desktop_language', { language: normalized });
   }
-  localStorage.setItem(preferenceKey, choice);
-  sessionStorage.setItem(settingsKey, '1');
-  // Recreate the workbench's static settings catalogs, leaving native sessions alone.
-  location.reload();
+  syncLanguageFromBackend(normalized);
 }
 
 export function initializeLanguage() {
   document.documentElement.lang = locale;
   document.title = tr('nav.brand');
-  if (language === 'system') {
+  if (!languageListenerInstalled) {
+    languageListenerInstalled = true;
     window.addEventListener('languagechange', () => {
-      if (resolveLocale('system', navigator.language) !== locale) location.reload();
+      if (language !== 'system') return;
+      const next = resolveLocale('system', navigator.language);
+      if (next !== locale) {
+        locale = next;
+        notifyLanguageChanged();
+      }
     });
   }
 }

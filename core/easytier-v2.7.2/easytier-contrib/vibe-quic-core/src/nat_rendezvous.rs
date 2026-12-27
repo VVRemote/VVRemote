@@ -18,7 +18,7 @@ use ring::rand::{SecureRandom, SystemRandom};
 
 use crate::client::VibeQuicClient;
 use crate::controller_route::ControllerRoute;
-use crate::lan_discovery::enumerate_local_lan_ipv4s;
+use crate::lan_discovery::{enumerate_local_lan_ipv4_subnets, enumerate_local_lan_ipv4s};
 use crate::nat_candidates::{CandidateKind, DirectCandidate, sanitize_peer_lan_candidates};
 use crate::nat_classify::{
     NatMappingBehavior, NatStunSample, classify_nat_samples, predict_stride_target_ports,
@@ -58,7 +58,7 @@ static NETWORK_GENERATION:std::sync::atomic::AtomicU64=std::sync::atomic::Atomic
 static CACHED_STUN_TARGETS: Lazy<Mutex<Option<(u64,Option<u32>,Instant, Vec<SocketAddr>)>>> =
     Lazy::new(|| Mutex::new(None));
 static CACHED_HOST_STUN_OBS: Lazy<
-    Mutex<Option<(u64,SocketAddr, Instant, SocketAddr, NatMappingBehavior, i32)>>,
+    Mutex<Option<(u64, u64, SocketAddr, Instant, SocketAddr, NatMappingBehavior, i32)>>,
 > = Lazy::new(|| Mutex::new(None));
 
 #[cfg(test)]
@@ -111,7 +111,7 @@ fn generate_nonzero_punch_token() -> Option<u64> {
     None
 }
 
-pub(crate) fn invalidate_observations(){
+pub fn invalidate_observations(){
     NETWORK_GENERATION.fetch_add(1,Ordering::AcqRel);
     if let Ok(mut g)=CACHED_STUN_TARGETS.lock(){*g=None}
     if let Ok(mut g)=CACHED_HOST_STUN_OBS.lock(){*g=None}
@@ -172,11 +172,11 @@ fn detect_local_global_ipv6(port: u16, physical_if_index: Option<u32>) -> Option
 }
 
 pub(crate) fn gather_local_direct_endpoints(port: u16, physical_if_index: Option<u32>) -> Vec<SocketAddr> {
-    let mut out = Vec::with_capacity(4);
+    let mut out = Vec::with_capacity(9);
     if port == 0 {
         return out;
     }
-    for v4 in enumerate_local_lan_ipv4s().into_iter().take(3) {
+    for v4 in enumerate_local_lan_ipv4s().into_iter().take(8) {
         out.push(SocketAddr::new(IpAddr::V4(v4), port));
     }
     if let Some(v6_sa) = detect_local_global_ipv6(port, physical_if_index) {
@@ -246,10 +246,14 @@ async fn observe_host_47999_stun(
     hybrid_socket: &Arc<VibeHybridUdpSocket>,
 ) -> (Option<SocketAddr>, NatMappingBehavior, i32) {
     let os_local = hybrid_socket.os_local_addr();
-    let epoch=NETWORK_GENERATION.load(Ordering::Acquire);
+    let epoch = NETWORK_GENERATION.load(Ordering::Acquire);
+    let route_sig = tokio::task::spawn_blocking(crate::lan_discovery::outbound_route_signature)
+        .await
+        .unwrap_or(0);
     if let Ok(g) = CACHED_HOST_STUN_OBS.lock()
-        && let Some((scope,cached_local, at, mapped, beh, stride)) = *g
-        && scope==epoch
+        && let Some((scope, cached_sig, cached_local, at, mapped, beh, stride)) = *g
+        && scope == epoch
+        && cached_sig == route_sig
         && cached_local == os_local
         && beh.is_cone_or_open()
         && at.elapsed() < HOST_CONE_STUN_CACHE_TTL
@@ -262,7 +266,15 @@ async fn observe_host_47999_stun(
         && behavior.is_cone_or_open()
         && let Ok(mut g) = CACHED_HOST_STUN_OBS.lock()
     {
-        *g = Some((epoch,os_local, Instant::now(), mapped, behavior, signed_stride));
+        *g = Some((
+            epoch,
+            route_sig,
+            os_local,
+            Instant::now(),
+            mapped,
+            behavior,
+            signed_stride,
+        ));
     }
     (latest_mapped, behavior, signed_stride)
 }
@@ -464,10 +476,7 @@ pub(crate) async fn handle_server_p2p_rendezvous(
 
     let client_wan = req.client_wan_endpoint.trim().parse::<SocketAddr>().ok();
     let client_beh = decode_nat_behavior(req.client_nat_behavior, req.client_port_stride);
-    let local_subnets: Vec<(Ipv4Addr, u8)> = enumerate_local_lan_ipv4s()
-        .into_iter()
-        .map(|ip| (ip, 24))
-        .collect();
+    let local_subnets: Vec<(Ipv4Addr, u8)> = enumerate_local_lan_ipv4_subnets();
     let raw_client_direct: Vec<SocketAddr> = req
         .client_direct_endpoints
         .iter()
@@ -672,7 +681,7 @@ impl ClientBreakoutHandle {
             ControllerRoute::Direct { interface_index } => Some(interface_index),
             _ => None,
         };
-        let is_mobile = cfg!(target_os = "android")
+        let is_mobile = cfg!(any(target_os = "android", target_os = "ios"))
             || (self.last_network_hint
                 & crate::net_policy::VspMigrationPolicy::NETWORK_HINT_CELLULAR_OR_METERED)
                 != 0;
@@ -705,8 +714,32 @@ impl ClientBreakoutHandle {
         }
         if !self.path_is_current() { return Ok(None); }
         let Some(punch_token) = generate_nonzero_punch_token() else { return Ok(None) };
+        let lan_only_upgrade = !force_wave_punch
+            && self.hybrid_socket.peer_is_same_lan_overlay(self.tunnel_server_peer_id);
 
-        let obs = observe_client_physical_nat(physical_if_index, is_mobile).await?;
+        let obs = if lan_only_upgrade {
+            let (socket, direct_endpoints) = tokio::task::spawn_blocking(move || {
+                let socket = bind_physical_udp_socket(false, physical_if_index).ok();
+                let port = socket.as_ref().and_then(|s| s.local_addr().ok()).map_or(0, |a| a.port());
+                let local = gather_local_direct_endpoints(port, physical_if_index)
+                    .into_iter()
+                    .map(|sa| sa.to_string())
+                    .collect();
+                (socket, local)
+            })
+            .await
+            .map_err(|e| e.to_string())?;
+            ClientPhysicalObservation {
+                primary_socket: socket,
+                aux_sockets: Vec::new(),
+                wan_addr: None,
+                extra_ports: Vec::new(),
+                behavior: NatMappingBehavior::UdpBlocked,
+                direct_endpoints,
+            }
+        } else {
+            observe_client_physical_nat(physical_if_index, is_mobile).await?
+        };
 
         let (cli_beh_code, cli_stride) = encode_nat_behavior(obs.behavior);
         let req = P2pRendezvousRequest {
@@ -741,22 +774,34 @@ impl ClientBreakoutHandle {
             .take(6)
             .filter_map(|s| s.trim().parse::<SocketAddr>().ok())
             .collect();
-        if let Some(mapped) = host_mapped_wan
-            && !raw_direct.contains(&mapped)
+        if let Some(underlay_ip) = self
+            .hybrid_socket
+            .tunnel_endpoint()
+            .and_then(|t| t.peer_underlay_lan_ipv4(self.tunnel_server_peer_id))
         {
-            raw_direct.push(mapped);
+            let host_quic_port = raw_direct
+                .first()
+                .map_or(47999, |sa| sa.port());
+            let underlay_sa = SocketAddr::new(IpAddr::V4(underlay_ip), host_quic_port);
+            if !raw_direct.contains(&underlay_sa) {
+                raw_direct.insert(0, underlay_sa);
+            }
         }
-        if let Some(wan_sa) = host_wan
-            && host_beh.is_cone_or_open()
-            && !raw_direct.contains(&wan_sa)
-        {
-            raw_direct.push(wan_sa);
+        if !lan_only_upgrade {
+            if let Some(mapped) = host_mapped_wan
+                && !raw_direct.contains(&mapped)
+            {
+                raw_direct.push(mapped);
+            }
+            if let Some(wan_sa) = host_wan
+                && host_beh.is_cone_or_open()
+                && !raw_direct.contains(&wan_sa)
+            {
+                raw_direct.push(wan_sa);
+            }
         }
 
-        let local_subnets: Vec<(Ipv4Addr, u8)> = enumerate_local_lan_ipv4s()
-            .into_iter()
-            .map(|ip| (ip, 24))
-            .collect();
+        let local_subnets: Vec<(Ipv4Addr, u8)> = enumerate_local_lan_ipv4_subnets();
         let mut sanitized = sanitize_peer_lan_candidates(
             &local_subnets,
             obs.wan_addr.map(|a| a.ip()),
@@ -780,7 +825,7 @@ impl ClientBreakoutHandle {
             }
         }
         let race_plan = GLOBAL_BREAKOUT_COORDINATOR
-            .build_zero_relay_race_plan(&self.pinned_server_ed25519, &sanitized);
+            .build_zero_relay_race_plan_on_network(&self.pinned_server_ed25519, network, &sanitized);
 
         let mut primary_sock = obs.primary_socket;
         let mut aux_socks = obs.aux_sockets;
@@ -797,6 +842,7 @@ impl ClientBreakoutHandle {
 
         // Phase 2: Simultaneous Bidirectional `76 B` `VP01` Wave Hole-Punching
         if winner_opt.is_none()
+            && !lan_only_upgrade
             && let Some(wan_sa) = host_wan
             && (!wan_sa.ip().is_loopback() || allow_loopback_direct)
         {

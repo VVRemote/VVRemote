@@ -154,7 +154,7 @@ final class VibeDirectPathBootstrapper {
                         serverEd25519Hex, netSig, lanHints, wanHints, vspQuicPort);
         boolean initialIsTunnelOrLoopback = isTunnelOrLoopbackEndpoint(context, initialEndpoint);
         if (initialIsTunnelOrLoopback && candidates.isEmpty() && context != null) {
-            String lan = findLanEndpoint(context, serverEd25519Hex);
+            String lan = findLanEndpoint(context, nic != null ? nic.network : null, serverEd25519Hex);
             if (!lan.isEmpty()) return lan;
         }
         if (candidates.isEmpty()) return initialEndpoint;
@@ -218,6 +218,15 @@ final class VibeDirectPathBootstrapper {
                 portRef, VibeProtocolConstants.DEFAULT_VSP_QUIC_UDP_PORT);
         VibeDirectRaceCoordinator.PhysicalNicSnapshot nic =
                 racer.discoverActivePhysicalNonVpnNetwork();
+        android.net.Network lanScanNetwork =
+                (nic != null && !nic.cellularOrMetered) ? nic.network : null;
+        if (lanHints.isEmpty()) {
+            String freshLan = findLanEndpoint(context, lanScanNetwork, serverHex);
+            if (!freshLan.isEmpty()) {
+                this.lanOrPublicIpv6Hints = Collections.singletonList(freshLan);
+                return freshLan;
+            }
+        }
         VibeDirectRaceCoordinator.DirectRaceResult res = racer.raceDirectCandidates(
                 serverHex,
                 nic,
@@ -228,22 +237,67 @@ final class VibeDirectPathBootstrapper {
         if (res.directWon) {
             return res.winningEndpoint;
         }
-        String lan = findLanEndpoint(context, serverHex);
+        String lan = findLanEndpoint(context, lanScanNetwork, serverHex);
         if (!lan.isEmpty()) {
             this.lanOrPublicIpv6Hints = Collections.singletonList(lan);
             return lan;
         }
+        String dynMesh = resolveDynamicMeshEndpoint(context, serverHex, vspPort);
+        if (!dynMesh.isEmpty()) {
+            return dynMesh;
+        }
         return !fallback.isEmpty() ? fallback : currentEndpoint;
     }
 
+    @NonNull
+    private String resolveDynamicMeshEndpoint(
+            @Nullable Context context,
+            @NonNull String serverHex,
+            int vspPort
+    ) {
+        if (!this.meshEndpoint.isEmpty()) {
+            return this.meshEndpoint;
+        }
+        if (context == null || serverHex.isEmpty()
+                || android.os.Looper.myLooper() == android.os.Looper.getMainLooper()
+                || !VibeQuicNativeBridge.isNativeLoaded()) {
+            return "";
+        }
+        try {
+            EasyTierController et = EasyTierController.getInstance(context);
+            if (!et.getConfig().enabled) return "";
+            List<String> peerIps = et.queryNetworkSnapshotForDiagnostics().discoverablePeerVirtualIps();
+            for (String peerIp : peerIps) {
+                if (peerIp == null || peerIp.isEmpty() || et.isLocalEasyTierVirtualIp(peerIp)) {
+                    continue;
+                }
+                String candEp = VibeNetworkPolicy.formatSocketEndpoint(peerIp, vspPort);
+                String probeRes = VibeQuicNativeBridge.probeHostEndpointIdentity(candEp, 0, 500);
+                if (probeRes == null) continue;
+                int barIdx = probeRes.indexOf('|');
+                if (barIdx >= 0 && barIdx + 1 < probeRes.length()) {
+                    String fp = probeRes.substring(barIdx + 1).trim();
+                    if (serverHex.equalsIgnoreCase(fp)) {
+                        this.meshEndpoint = candEp;
+                        this.baselineFallbackEndpoint = candEp;
+                        return candEp;
+                    }
+                }
+            }
+        } catch (Throwable ignored) {
+        }
+        return "";
+    }
+
     // Only re-discover on a network transition/stall, never on a UI timer.
-    private static String findLanEndpoint(Context context, String serverHex) {
+    private static String findLanEndpoint(
+            Context context, @Nullable android.net.Network network, String serverHex) {
         if (android.os.Looper.myLooper() == android.os.Looper.getMainLooper()) return "";
         try {
-            // A tethering tablet can have cellular as its default network while
-            // its downstream AP still provides a local route to the paired PC.
+            // Bind directly to the newly validated physical Wi-Fi/Ethernet Network so a pending
+            // cellular teardown or Fake-IP VPN TUN never misroutes the LAN discovery broadcast.
             for (com.limelight.nvstream.http.ComputerDetails found :
-                    VibeHostDiscoveryBridge.discoverLanVspComputers(context, 240)) {
+                    VibeHostDiscoveryBridge.discoverLanVspComputers(context, network, 240)) {
                 if (found.localAddress != null && VibeHostDiscoveryBridge.isStrictPhysicalLanComputer(found)
                         && serverHex.equalsIgnoreCase(VibeHostDiscoveryBridge.lookupKnownHostPubKey(found.uuid))) {
                     return VibeNetworkPolicy.resolveVspQuicEndpoint(found.localAddress.address, found.localAddress.port, null);

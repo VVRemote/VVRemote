@@ -41,6 +41,7 @@
 
 #if defined(_WIN32)
   #include <windows.h>
+  #include "src/platform/windows/win32_display_recovery.h"
 #endif
 
 #include "host_platform.h"
@@ -126,14 +127,16 @@ namespace vibe::host_daemon {
       return false;
     }
     void reconcile_active_session_ownership() {
-      const bool want_owner = force_active_session_ || win_session::is_this_daemon_active_session_owner();
+      auto &coord = vibe::coordinator::VspHostCoordinator::instance();
+      const bool preserve = session_network_owner_ && (coord.is_client_connected() || coord.should_retain_session_display());
+      const bool want_owner = force_active_session_ || win_session::is_this_daemon_active_session_owner(preserve);
       std::lock_guard<std::mutex> lock(mtx_);
       if (want_owner != session_network_owner_) {
         session_network_owner_ = want_owner;
         session_owner_atomic_.store(want_owner, std::memory_order_release);
         if (want_owner) { load_persisted_state(); apply_runtime_configuration_locked(true); }
         else { apply_runtime_configuration_locked(false); }
-      } else if (want_owner && host_enabled_ && !vibe::coordinator::VspHostCoordinator::instance().is_active()) {
+      } else if (want_owner && host_enabled_ && !coord.is_active()) {
         apply_runtime_configuration_locked(true);
       }
     }
@@ -471,6 +474,12 @@ namespace vibe::host_daemon {
 
     nlohmann::json recover_virtual_display(const std::string &mode) override {
       vibe::coordinator::VspHostCoordinator::instance().restore_default_display_from_host();
+#if defined(_WIN32)
+      if (win_session::is_current_session_wts_active()) {
+        (void) platf::display_recovery::restore_physical_displays();
+        platf::display_recovery::write_cross_session_display_state(platf::display_recovery::CrossSessionDisplayMode::Clean);
+      }
+#endif
       return {{"recovered", true}, {"mode", mode}, {"timestamp_sec", unix_now_sec()}};
     }
 
@@ -630,7 +639,6 @@ namespace vibe::host_daemon {
         {"vsp_observability_interval", 1},
         {"upnp", true},
         {"enable_discovery", true},
-        {"download_dir", os_bridge_.download_directory()},
       };
     }
 
@@ -650,12 +658,14 @@ namespace vibe::host_daemon {
         if (root.contains("config") && root["config"].is_object()) {
           migrate_mesh_defaults(root["config"]);
           for (auto it = root["config"].begin(); it != root["config"].end(); ++it) {
-            if (it.key() != "vsp_allow_winlogon_secure_desktop" && !HostExperiments::retired(it.key())) config_store_[it.key()] = it.value();
+            if (it.key() != "vsp_allow_winlogon_secure_desktop" && it.key() != "download_dir" &&
+                !HostExperiments::retired(it.key())) config_store_[it.key()] = it.value();
           }
         }
-        const char *dl_key = (config_store_.contains("vsp_file_transfer_dir") && config_store_["vsp_file_transfer_dir"].is_string()) ? "vsp_file_transfer_dir" : "download_dir";
-        if (config_store_.contains(dl_key) && config_store_[dl_key].is_string() && !config_store_[dl_key].get<std::string>().empty()) {
-          os_bridge_.set_download_directory(config_store_[dl_key].get<std::string>());
+        if (config_store_.contains("vsp_file_transfer_dir") && config_store_["vsp_file_transfer_dir"].is_string()) {
+          const std::string custom_dl = config_store_["vsp_file_transfer_dir"].get<std::string>();
+          if (!custom_dl.empty() && to_lower_ascii(custom_dl).find("systemprofile") == std::string::npos)
+            os_bridge_.set_download_directory(custom_dl);
         }
         if (root.contains("clients") && root["clients"].is_array()) {
           clients_.clear();

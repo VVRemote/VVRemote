@@ -1,7 +1,7 @@
 //! Clean-Room Physical Non-TUN Socket Primitives, Windows `SIO_UDP_CONNRESET` Suppression,
 //! `0-Byte` Kernel Route-Table Preflight, Opportunistic `SO_BINDTODEVICE` + Unprivileged Physical
 //! Interface Binding (`IP_UNICAST_IF` / `IPV6_UNICAST_IF` / `IP_BOUND_IF`) for both UDP and DoT TCP,
-//! and Re-Exported Anti-Fake-IP Physical DNS Resolver (`< 430` lines).
+//! and Re-Exported Anti-Fake-IP Physical DNS Resolver.
 
 use std::io;
 use std::net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr, TcpStream, UdpSocket};
@@ -18,6 +18,21 @@ pub fn set_android_active_network_handle(raw_net_handle: u64) {
     // A route refresh clears a detached Android network until the session
     // handover publishes the new handle. Existing sockets remain untouched.
     ANDROID_ACTIVE_NET_HANDLE.store(raw_net_handle, Ordering::Release);
+}
+
+#[inline]
+pub fn current_android_active_network_handle() -> u64 {
+    ANDROID_ACTIVE_NET_HANDLE.load(Ordering::Acquire)
+}
+
+#[inline]
+pub fn clear_android_active_network_handle_if_eq(expected: u64) {
+    let _ = ANDROID_ACTIVE_NET_HANDLE.compare_exchange(
+        expected,
+        0,
+        Ordering::AcqRel,
+        Ordering::Acquire,
+    );
 }
 
 #[cfg(target_os = "android")]
@@ -71,17 +86,20 @@ use crate::net_policy::VspSyntheticFirewallPolicy;
 pub(crate) use crate::phys_dns::query_dns_dual_stack_on_socket;
 pub use crate::phys_dns::{
     encode_rfc1035_dns_query, parse_rfc1035_dns_response, parse_rfc1035_dns_response_for_query,
-     resolve_first_endpoint_addr, resolve_host_bypassing_fake_ip,
+    resolve_first_endpoint_addr, resolve_host_bypassing_fake_ip,
 };
 
 /// Returns `true` iff `if_name` identifies a virtual TUN/TAP/VPN/overlay interface (`tun*`, `utun*`,
 /// `tap*`, `ppp*`, `pptp*`, `l2tp*`, `ipsec*`, `wg*`, `tailscale*`, `zerotier*`, `easytier*`, `vti*`),
-/// maintaining 1:1 parity with Android `VibeNetworkPolicy.isTunnelOrVpnInterfaceName`.
+/// including Apple peer-only interfaces and container networks.
 #[inline]
 pub fn is_tunnel_or_vpn_interface_name(if_name: &str) -> bool {
     let lower = if_name.trim().trim_matches('\0').to_ascii_lowercase();
     if lower.is_empty() {
         return false;
+    }
+    if lower == "bridge0" {
+        return true;
     }
     [
         "tun",
@@ -91,6 +109,8 @@ pub fn is_tunnel_or_vpn_interface_name(if_name: &str) -> bool {
         "pptp",
         "l2tp",
         "ipsec",
+        "gif",
+        "stf",
         "wg",
         "wireguard",
         "tailscale",
@@ -101,6 +121,19 @@ pub fn is_tunnel_or_vpn_interface_name(if_name: &str) -> bool {
         "meta tunnel",
         "sing",
         "vti",
+        "docker",
+        "br-",
+        "veth",
+        "virbr",
+        "vboxnet",
+        "vmnet",
+        "vmenet",
+        "awdl",
+        "llw",
+        "anpi",
+        "dummy",
+        "epdg",
+        "rmnet_ims",
     ]
     .iter()
     .any(|prefix| lower.starts_with(prefix))
@@ -181,69 +214,57 @@ pub fn suppress_windows_udp_connreset(sock: &UdpSocket) {
     }
 }
 
-#[cfg(any(target_os = "linux", target_os = "android"))]
-fn bind_raw_fd_to_physical_if_linux(fd: i32, if_index: u32, is_ipv6: bool) -> io::Result<()> {
-    unsafe {
-        unsafe extern "C" {
-            fn if_indextoname(ifindex: u32, ifname: *mut std::ffi::c_char) -> *mut std::ffi::c_char;
-            fn setsockopt(
-                sockfd: i32,
-                level: i32,
-                optname: i32,
-                optval: *const std::ffi::c_void,
-                optlen: u32,
-            ) -> i32;
-        }
-        const POSIX_SOL_SOCKET: i32 = 1;
-        const LINUX_SO_BINDTODEVICE: i32 = 25;
-        const POSIX_IPPROTO_IP: i32 = 0;
-        const POSIX_IPPROTO_IPV6: i32 = 41;
-        const LINUX_IP_UNICAST_IF: i32 = 50;
-        const LINUX_IPV6_UNICAST_IF: i32 = 76;
-
-        let mut name_buf = [0 as std::ffi::c_char; 32];
-        let mut bindtodevice_ok = false;
-        if !if_indextoname(if_index, name_buf.as_mut_ptr()).is_null() {
-            let c_str = std::ffi::CStr::from_ptr(name_buf.as_ptr());
-            if let Ok(if_name) = c_str.to_str() {
-                if is_tunnel_or_vpn_interface_name(if_name) {
-                    return Err(io::Error::new(
-                        io::ErrorKind::InvalidInput,
-                        format!("refusing to bind physical socket to TUN/VPN interface '{}'", if_name),
-                    ));
-                }
-                let name_bytes = c_str.to_bytes_with_nul();
-                if setsockopt(
-                    fd,
-                    POSIX_SOL_SOCKET,
-                    LINUX_SO_BINDTODEVICE,
-                    name_bytes.as_ptr().cast(),
-                    name_bytes.len() as u32,
-                ) == 0
-                {
-                    bindtodevice_ok = true;
-                }
-            }
-        }
-
-        let net_order_idx: i32 = encode_linux_unicast_if_optval(if_index);
-        let (level, opt) = if is_ipv6 {
-            (POSIX_IPPROTO_IPV6, LINUX_IPV6_UNICAST_IF)
-        } else {
-            (POSIX_IPPROTO_IP, LINUX_IP_UNICAST_IF)
-        };
-        let rc = setsockopt(
-            fd,
-            level,
-            opt,
-            (&net_order_idx as *const i32).cast(),
-            std::mem::size_of::<i32>() as u32,
-        );
-        if rc != 0 && !bindtodevice_ok {
-            return Err(io::Error::last_os_error());
-        }
-        Ok(())
+#[cfg(any(target_os = "linux", target_os = "android", target_os = "macos", target_os = "ios"))]
+fn bind_physical_fd(fd: i32, if_index: u32, is_ipv6: bool) -> io::Result<()> {
+    let mut buf = [0 as libc::c_char; libc::IF_NAMESIZE];
+    // SAFETY: if_indextoname writes a NUL-terminated name in IF_NAMESIZE bytes
+    // on success. The name never outlives the buffer.
+    let name = unsafe {
+        (!libc::if_indextoname(if_index, buf.as_mut_ptr()).is_null())
+            .then(|| std::ffi::CStr::from_ptr(buf.as_ptr()))
+    };
+    if let Some(name) = name.and_then(|n| n.to_str().ok())
+        && is_tunnel_or_vpn_interface_name(name)
+    {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidInput,
+            format!("refusing to bind physical socket to TUN/VPN interface '{name}'"),
+        ));
     }
+
+    #[cfg(any(target_os = "linux", target_os = "android"))]
+    let (v4, v6, idx, bound) = {
+        let bound = name.is_some_and(|name| {
+            // SAFETY: the name includes its NUL terminator and remains valid for the call.
+            unsafe {
+                libc::setsockopt(
+                    fd, libc::SOL_SOCKET, libc::SO_BINDTODEVICE, name.as_ptr().cast(),
+                    name.to_bytes_with_nul().len() as libc::socklen_t,
+                ) == 0
+            }
+        });
+        (50, 76, encode_linux_unicast_if_optval(if_index), bound)
+    };
+    #[cfg(any(target_os = "macos", target_os = "ios"))]
+    let (v4, v6, idx, bound) = (
+        libc::IP_BOUND_IF, libc::IPV6_BOUND_IF, encode_apple_bound_if_optval(if_index), false,
+    );
+    let (level, opt) = if is_ipv6 {
+        (libc::IPPROTO_IPV6, v6)
+    } else {
+        (libc::IPPROTO_IP, v4)
+    };
+    // SAFETY: both socket options take a 32-bit integer by pointer.
+    let rc = unsafe {
+        libc::setsockopt(
+            fd, level, opt, std::ptr::from_ref(&idx).cast(),
+            std::mem::size_of_val(&idx) as libc::socklen_t,
+        )
+    };
+    if rc != 0 && !bound {
+        return Err(io::Error::last_os_error());
+    }
+    Ok(())
 }
 
 /// Binds `sock` to a physical OS interface index (`if_index > 0`) without requiring root/`CAP_NET_RAW`.
@@ -252,45 +273,10 @@ pub fn bind_socket_to_physical_if(sock: &UdpSocket, if_index: u32, is_ipv6: bool
         return Ok(());
     }
 
-    #[cfg(any(target_os = "linux", target_os = "android"))]
+    #[cfg(any(target_os = "linux", target_os = "android", target_os = "macos", target_os = "ios"))]
     {
         use std::os::fd::AsRawFd;
-        return bind_raw_fd_to_physical_if_linux(sock.as_raw_fd(), if_index, is_ipv6);
-    }
-
-    #[cfg(any(target_os = "macos", target_os = "ios"))]
-    unsafe {
-        use std::os::fd::AsRawFd;
-        unsafe extern "C" {
-            fn setsockopt(
-                sockfd: i32,
-                level: i32,
-                optname: i32,
-                optval: *const std::ffi::c_void,
-                optlen: u32,
-            ) -> i32;
-        }
-        const POSIX_IPPROTO_IP: i32 = 0;
-        const POSIX_IPPROTO_IPV6: i32 = 41;
-        const APPLE_IP_BOUND_IF: i32 = 25;
-        const APPLE_IPV6_BOUND_IF: i32 = 125;
-        let idx: u32 = encode_apple_bound_if_optval(if_index);
-        let (level, opt) = if is_ipv6 {
-            (POSIX_IPPROTO_IPV6, APPLE_IPV6_BOUND_IF)
-        } else {
-            (POSIX_IPPROTO_IP, APPLE_IP_BOUND_IF)
-        };
-        let rc = setsockopt(
-            sock.as_raw_fd(),
-            level,
-            opt,
-            (&idx as *const u32).cast(),
-            std::mem::size_of::<u32>() as u32,
-        );
-        if rc != 0 {
-            return Err(io::Error::last_os_error());
-        }
-        return Ok(());
+        return bind_physical_fd(sock.as_raw_fd(), if_index, is_ipv6);
     }
 
     #[cfg(windows)]
@@ -351,7 +337,7 @@ pub fn bind_physical_udp_socket(
 }
 
 /// Connects a `TcpStream` to `target` (e.g. `TCP/853` DoT) bound to `physical_if_index` BEFORE
-/// `connect` when available so SYN packets bypass virtual Fake-IP TUN routes on Linux/Android.
+/// `connect` when available. Do not retry a rejected interface using a different route.
 pub fn connect_physical_tcp_stream(
     target: SocketAddr,
     physical_if_index: Option<u32>,
@@ -363,40 +349,30 @@ pub fn connect_physical_tcp_stream(
             "synthetic/forbidden IP rejected for physical TCP stream",
         ));
     }
-    #[cfg(any(target_os = "linux", target_os = "android"))]
-    if let Some(if_idx) = physical_if_index.filter(|&i| i > 0)
-        && let Ok(rt) = tokio::runtime::Builder::new_current_thread().enable_io().enable_time().build()
-    {
+    #[cfg(any(target_os = "linux", target_os = "android", target_os = "macos", target_os = "ios"))]
+    let stream = if let Some(if_idx) = physical_if_index.filter(|&i| i > 0) {
         use std::os::fd::AsRawFd;
-        let res: io::Result<TcpStream> = rt.block_on(async {
-            let tsock = if target.is_ipv6() {
-                tokio::net::TcpSocket::new_v6()?
-            } else {
-                tokio::net::TcpSocket::new_v4()?
-            };
-            #[cfg(target_os = "android")]
-            bind_raw_fd_to_android_net_handle(tsock.as_raw_fd());
-            if let Err(e) = bind_raw_fd_to_physical_if_linux(tsock.as_raw_fd(), if_idx, target.is_ipv6())
-                && e.kind() == io::ErrorKind::InvalidInput
-                && e.raw_os_error().is_none()
-            {
-                return Err(e);
-            }
-            let stream = tokio::time::timeout(timeout, tsock.connect(target))
-                .await
-                .map_err(|_| io::Error::new(io::ErrorKind::TimedOut, "physical DoT connect timeout"))??;
-            stream.into_std()
-        });
-        if let Ok(std_tcp) = res {
-            let _ = std_tcp.set_nonblocking(false);
-            let _ = std_tcp.set_read_timeout(Some(timeout));
-            let _ = std_tcp.set_write_timeout(Some(timeout));
-            let _ = std_tcp.set_nodelay(true);
-            return Ok(std_tcp);
+        use socket2::{Domain, Protocol, Socket, Type};
+        // This synchronous DNS fallback can run in a Tokio context. Do not create a nested runtime.
+        let socket = Socket::new(Domain::for_address(target), Type::STREAM, Some(Protocol::TCP))?;
+        #[cfg(target_os = "android")]
+        bind_raw_fd_to_android_net_handle(socket.as_raw_fd());
+        if let Err(e) = bind_physical_fd(socket.as_raw_fd(), if_idx, target.is_ipv6())
+            && e.kind() == io::ErrorKind::InvalidInput
+            && e.raw_os_error().is_none()
+        {
+            return Err(e);
         }
-    }
-    let _ = physical_if_index;
-    let stream = TcpStream::connect_timeout(&target, timeout)?;
+        socket.connect_timeout(&target.into(), timeout)?;
+        TcpStream::from(socket)
+    } else {
+        TcpStream::connect_timeout(&target, timeout)?
+    };
+    #[cfg(not(any(target_os = "linux", target_os = "android", target_os = "macos", target_os = "ios")))]
+    let stream = {
+        let _ = physical_if_index;
+        TcpStream::connect_timeout(&target, timeout)?
+    };
     let _ = stream.set_read_timeout(Some(timeout));
     let _ = stream.set_write_timeout(Some(timeout));
     let _ = stream.set_nodelay(true);
@@ -437,4 +413,22 @@ pub fn preflight_physical_route(
         ));
     }
     Ok(local)
+}
+
+#[test]
+fn physical_interface_filter_handles_apple_and_cellular_names() {
+    for name in ["utun7", "AWDL0", "llw0", "anpi1", "bridge0", "vmenet1", "rmnet_ims0"] {
+        assert!(is_tunnel_or_vpn_interface_name(name), "{name}");
+    }
+    for name in ["en0", "en12", "pdp_ip0", "bridge100", "rmnet_data0", "eth0"] {
+        assert!(!is_tunnel_or_vpn_interface_name(name), "{name}");
+    }
+}
+
+#[test]
+fn vanished_interface_allows_loopback_tcp_within_a_single_timeout() {
+    let server = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let peer = server.local_addr().unwrap();
+    let stream = connect_physical_tcp_stream(peer, Some(999_999), Duration::from_secs(1)).unwrap();
+    assert_eq!(stream.peer_addr().unwrap(), peer);
 }

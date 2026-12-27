@@ -15,13 +15,13 @@ import { useWorkbenchStore, type WorkbenchSection } from '@/store/useWorkbenchSt
 
 export const NAV_ITEMS: Array<{
   id: WorkbenchSection;
-  label: string;
+  readonly label: string;
   Icon: typeof Monitor;
 }> = [
-  { id: 'controller', label: tr('nav.remote'), Icon: Monitor },
-  { id: 'host', label: tr('nav.host'), Icon: ShieldCheck },
-  { id: 'network', label: tr('nav.network'), Icon: Network },
-  { id: 'settings', label: tr('nav.settings'), Icon: SlidersHorizontal },
+  { id: 'controller', get label() { return tr('nav.remote'); }, Icon: Monitor },
+  { id: 'host', get label() { return tr('nav.host'); }, Icon: ShieldCheck },
+  { id: 'network', get label() { return tr('nav.network'); }, Icon: Network },
+  { id: 'settings', get label() { return tr('nav.settings'); }, Icon: SlidersHorizontal },
 ];
 
 export function WorkspaceSidebar() {

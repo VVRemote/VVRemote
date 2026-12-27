@@ -8,10 +8,26 @@ final class SessionHandover {
     private final VibeSessionCoordinator session;
     private final Object lifecycleLock;
     private volatile int newest;
+    private volatile long committedHintedNetwork;
 
     SessionHandover(VibeSessionCoordinator session, Object lifecycleLock) {
         this.session = session;
         this.lifecycleLock = lifecycleLock;
+    }
+
+    void noteNetwork(long hinted) { committedHintedNetwork = hinted; }
+
+    void clearNetworkIfCanonical(long canonical) {
+        if (canonical != 0L && VibeNetworkPolicy.canonicalizeRawNetworkHandle(committedHintedNetwork) == canonical) {
+            committedHintedNetwork = 0L;
+        }
+    }
+
+    long resolveHintedNetwork() {
+        VibeDirectRaceCoordinator.PhysicalNicSnapshot nic =
+                session.getDirectRaceCoordinator().discoverActivePhysicalNonVpnNetwork();
+        if (nic != null && nic.hintedNetworkHandle != 0L) return nic.hintedNetworkHandle;
+        return committedHintedNetwork;
     }
 
     int begin() {

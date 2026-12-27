@@ -386,7 +386,8 @@ export function invokeMockDesktopCommand<T>(
     default:
       if (cmd === 'check_app_update') return { current_build: 0, latest_build: 0, preview: false, current_version: appVersion, latest_version: appVersion, has_update: false, release_notes: '', published_at: '', release_url: 'https://github.com/VVRemote/VVRemote/releases/latest', asset_name: '', asset_url: '', asset_size_bytes: 0, sha256_url: '', expected_sha256: '', can_in_app_install: false } as T;
       if (cmd === 'download_and_install_app_update') return { ok: true, verified_sha256: '0'.repeat(64), installer_path: '', message: '' } as T;
-      if (cmd === 'open_release_download_page') return true as T;
+      if (cmd === 'start_app_update_download' || cmd === 'get_app_update_download_status' || cmd === 'cancel_app_update_download') return { active: false, phase: 'idle', version: appVersion, build: 0, asset_name: '', downloaded_bytes: 0, total_bytes: 0, percent: 0, message: '', is_error: false } as T;
+      if (cmd === 'open_release_download_page' || cmd === 'sync_updater_preferences') return true as T;
       throw new Error(`Unregistered desktop command in mock bridge: ${cmd}`);
   }
 }

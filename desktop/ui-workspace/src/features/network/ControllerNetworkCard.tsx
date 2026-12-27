@@ -13,7 +13,9 @@ const describeError = (e: unknown) => e instanceof Error ? e.message : String(e)
 type Operation = 'test' | 'save';
 
 export function ControllerNetworkCard() {
-  const [snapshot, setSnapshot] = useState<NetworkSnapshot>();
+  const storeSnapshot = useWorkbenchStore((s) => s.controllerNetwork);
+  const [localSnapshot, setLocalSnapshot] = useState<NetworkSnapshot>();
+  const snapshot = storeSnapshot ?? localSnapshot;
   const [open, setOpen] = useState(false);
   const [error, setError] = useState('');
   const [saved, setSaved] = useState(false);
@@ -21,11 +23,18 @@ export function ControllerNetworkCard() {
   async function refresh() {
     setError('');
     try {
-      setSnapshot(await invokeDesktopCommand<NetworkSnapshot>('get_controller_network'));
+      const next = await invokeDesktopCommand<NetworkSnapshot>('get_controller_network');
+      setLocalSnapshot(next);
+      useWorkbenchStore.setState({
+        controllerNetwork: next,
+        prewarmEnabled: Boolean(next.preferences.background_checks),
+      });
     } catch (e) { setError(describeError(e)); }
   }
 
-  useEffect(() => { void refresh(); }, []);
+  useEffect(() => {
+    if (!storeSnapshot) void refresh();
+  }, [storeSnapshot]);
 
   return (
     <Card className="flex flex-wrap items-center justify-between gap-3 p-4">
@@ -50,7 +59,11 @@ export function ControllerNetworkCard() {
       </Button>
       {open && snapshot && <NetworkEditor snapshot={snapshot} onClose={() => setOpen(false)}
         onSaved={(next) => {
-          setSnapshot(next);
+          setLocalSnapshot(next);
+          useWorkbenchStore.setState({
+            controllerNetwork: next,
+            prewarmEnabled: Boolean(next.preferences.background_checks),
+          });
           setOpen(false);
           setSaved(true);
           void useWorkbenchStore.getState().refreshControllerNetwork(next.preferences.background_checks);
@@ -128,7 +141,7 @@ function NetworkEditor({ snapshot, onClose, onSaved }: {
                 { value: 'socks5', label: tr('network.socks') },
               ]} />
           </label>
-          {mode === 'system' && <p className="text-xs leading-5 text-vd-muted">{tr('network.autoHint')}{virtual.length > 0 && tr('network.virtualDetected', virtual.map((a) => a.name).join('、'))}
+          {mode === 'system' && <p className="text-xs leading-5 text-vd-muted">{tr('network.autoHint')}{virtual.length > 0 && tr('network.virtualDetected', virtual.map((a) => a.name).join(', '))}
           </p>}
           {mode === 'direct' && <>
             <SelectField ariaLabel={tr('network.directAdapter')} value={nic} className="w-full" onChange={setNic}

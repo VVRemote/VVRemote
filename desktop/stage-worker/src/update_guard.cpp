@@ -112,7 +112,7 @@ namespace {
     if (WaitForSingleObject(setup, 0) != WAIT_TIMEOUT || !SetEvent(ready)) return failed;
 
     HANDLE events[] {commit, setup};
-    bool installed = WaitForMultipleObjects(2, events, FALSE, INFINITE) == WAIT_OBJECT_0;
+    bool installed = WaitForMultipleObjects(2, events, FALSE, 180000) == WAIT_OBJECT_0;
     if (!installed && restart && svc.state() == SERVICE_RUNNING && mode != Mode::none
         && visible_host(host, false) == mode) return 0;
     if (!installed && (!restart || svc.state() != SERVICE_RUNNING)) {
@@ -137,10 +137,14 @@ namespace {
         // A rolled-back host may not implement the handoff. Never silently
         // uncover the desktop. A local user can always use Ctrl+Alt+Shift+P.
         if (handoff.h) ResetEvent(handoff);
-        LockWorkStation();
-        // Do not drop the last cover until Windows confirms an actual lock.
+        (void) LockWorkStation();
+        // Do not drop the last cover until Windows confirms an actual lock, up
+        // to a bounded safety ceiling when workstation locking is policy-blocked.
         // The emergency hotkey and logout remain available even on a managed PC.
-        while (shield.is_curtain_requested() && !shield.is_local_hotkey_latched_off()) {
+        for (int attempt = 0;
+             attempt < 40 && shield.is_curtain_requested() && !shield.is_local_hotkey_latched_off();
+             ++attempt) {
+          if (attempt == 8) (void) LockWorkStation();
           LPWSTR bytes = nullptr;
           DWORD size = 0;
           bool locked = false;

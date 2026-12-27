@@ -20,7 +20,7 @@ pub mod local_store;
 mod linux_instance;
 #[cfg(target_os = "macos")]
 mod macos;
-#[cfg(all(target_os = "macos", feature = "desktop-shell"))]
+#[cfg(target_os = "macos")]
 mod macos_instance;
 pub mod network_settings;
 pub mod peer_cache;
@@ -28,7 +28,10 @@ pub mod quit;
 pub mod ssot_constants;
 pub mod stage_supervisor;
 pub mod tray;
+pub mod ui_events;
 pub mod ui_language;
+pub mod update_download;
+pub mod update_precheck;
 pub mod win_gate;
 
 use std::sync::{Arc, Mutex};
@@ -52,11 +55,14 @@ pub struct AppDaemonState {
     pub store: Arc<LocalDesktopStore>,
     pub network: network_settings::NetworkSettings,
     pub cached_nat: SharedNatCache,
+    pub update_cache: update_precheck::UpdaterRuntimeCache,
+    pub update_download: update_download::UpdaterDownloadTracker,
 }
 
 impl Default for AppDaemonState {
     fn default() -> Self {
         let store = Arc::new(LocalDesktopStore::default());
+        ui_language::set_language(store.language());
         Self {
             win_gate: WinGateTracker::new(),
             exit_requests: quit::ExitRequests::default(),
@@ -66,6 +72,8 @@ impl Default for AppDaemonState {
             store,
             network: network_settings::NetworkSettings::open(local_store::default_os_app_config_dir()),
             cached_nat: Arc::new(Mutex::new(None)),
+            update_cache: update_precheck::UpdaterRuntimeCache::default(),
+            update_download: update_download::UpdaterDownloadTracker::default(),
         }
     }
 }
@@ -121,6 +129,7 @@ async fn set_desktop_language(
     #[cfg(target_os = "macos")]
     macos::install_app_menu(window.app_handle()).map_err(|e| e.to_string())?;
     sync_host_language(&state).await;
+    ui_events::emit_sync(window.app_handle(), "language");
     Ok(())
 }
 
@@ -165,6 +174,9 @@ pub fn run_desktop_daemon() {
             install_system_tray(&handle)?;
             #[cfg(target_os = "macos")]
             macos::install_app_menu(&handle)?;
+            if cli_direct.is_none() {
+                update_precheck::spawn_background_precheck(handle.clone());
+            }
 
             // Auto-start bundled `vv-host-daemon` (`L4`) in background so local Named Pipe / UDS is live.
             let handle_for_host = handle.clone();
@@ -181,12 +193,33 @@ pub fn run_desktop_daemon() {
                 tauri::async_runtime::spawn(async move {
                     use tauri::Manager;
                     let st = handle_for_direct.state::<AppDaemonState>();
+                    let _ = st.host_daemon_sup.ensure_running(&st.host_ipc).await;
+                    let mut local_fp = st.stage_sup.peers.local_public_key();
+                    if local_fp.is_empty() {
+                        let host_st = st.host_ipc.call_or_shadow("host.get_status", serde_json::json!({})).await;
+                        local_fp = host_st
+                            .get("host_ed25519_pubkey_hex")
+                            .and_then(serde_json::Value::as_str)
+                            .unwrap_or("")
+                            .to_string();
+                    }
+                    let host_cfg = st.host_ipc.call_or_shadow("host.get_config", serde_json::json!({})).await;
                     let rec = st.store.controller_record().clone();
-                    let req = StageLaunchRequest {
+                    let mut pinned_hex = direct.pinned_server_ed25519_hex.trim().to_string();
+                    if pinned_hex.is_empty() {
+                        let ep_trim = direct.target_endpoint.trim();
+                        if let Some(saved) = st.store.saved_hosts().into_iter().find(|c| {
+                            c.paired && c.endpoint.trim().eq_ignore_ascii_case(ep_trim)
+                        }) {
+                            pinned_hex = saved.ed25519_pubkey_hex;
+                        }
+                    }
+                    let easytier_pipe_json = crate::mesh_launch::stage_mesh(&host_cfg, &rec.display_name);
+                    let mut req = StageLaunchRequest {
                         target_endpoint: direct.target_endpoint,
                         client_ed25519_pubkey_hex: rec.ed25519_pubkey_hex,
                         client_pkcs8_hex: rec.pkcs8_hex,
-                        pinned_server_ed25519_hex: direct.pinned_server_ed25519_hex,
+                        pinned_server_ed25519_hex: pinned_hex.clone(),
                         app_id: direct.app_id,
                         width: 1920,
                         height: 1080,
@@ -196,13 +229,19 @@ pub fn run_desktop_daemon() {
                         enable_hdr10: false,
                         enable_duplex_mic: false,
                         target_supports_vsp1: true,
-                        easytier_pipe_json: String::new(),
+                        easytier_pipe_json,
                     };
+                    let profiles = st.store.profiles();
+                    profiles
+                        .get(&pinned_hex)
+                        .unwrap_or(&profiles.defaults)
+                        .apply(&mut req);
                     let _ = st
                         .stage_sup
-                        .launch_stage_session(req, "", false, || {})
+                        .launch_stage_session(req, &local_fp, false, || {})
                         .await;
                     let _ = open_or_focus_lobby_webview(&handle_for_direct);
+                    ui_events::emit_sync(&handle_for_direct, "bootstrap");
                 });
             } else if !silent_autostart {
                 open_or_focus_lobby_webview(&handle)?;
@@ -269,8 +308,12 @@ pub fn run_desktop_daemon() {
             install_host_virtual_audio_driver,
             network_report::stream_network_report,
             app_updater::commands::check_app_update,
+            app_updater::commands::sync_updater_preferences,
             app_updater::commands::download_and_install_app_update,
             app_updater::commands::open_release_download_page,
+            update_download::commands::start_app_update_download,
+            update_download::commands::get_app_update_download_status,
+            update_download::commands::cancel_app_update_download,
         ])
         .build(tauri::generate_context!())
         .expect("Failed to initialize VV Remote");
@@ -286,11 +329,20 @@ pub fn run_desktop_daemon() {
             use tauri::Manager;
             app_handle.state::<AppDaemonState>().host_daemon_sup.shutdown_owned_daemon();
         }
-        if let RunEvent::ExitRequested { api, .. } = event {
+        if let RunEvent::ExitRequested { api, code, .. } = event {
             use tauri::Manager;
             let state = app_handle.state::<AppDaemonState>();
             // §4.2 Keep `< 8 MB` tray daemon alive when `lobby_window.close()` destroys the last WebView!
             if state.win_gate.should_prevent_process_exit() {
+                #[cfg(target_os = "macos")]
+                if code.is_none() && !state.win_gate.is_window_closing_to_tray() {
+                    if crate::quit::commands::ask(app_handle).is_ok() {
+                        api.prevent_exit();
+                    }
+                    return;
+                }
+                #[cfg(not(target_os = "macos"))]
+                let _ = code;
                 api.prevent_exit();
             }
         }

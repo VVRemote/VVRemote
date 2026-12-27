@@ -60,6 +60,10 @@ pub fn default_local_ipc_endpoint_path() -> String {
             let trimmed = xdg.trim_end_matches('/');
             return format!("{trimmed}/vibepollo/ctrl.sock");
         }
+        #[cfg(target_os = "macos")]
+        if let Some(base) = crate::macos_instance::darwin_user_temp_dir() {
+            return format!("{base}/vibepollo/ctrl.sock");
+        }
         let uid = unsafe { libc::geteuid() };
         format!("/tmp/vibepollo-uid-{uid}/ctrl.sock")
     }

@@ -2,7 +2,8 @@ import { useEffect, useRef, useState } from 'react';
 import { Activity, Copy } from 'lucide-react';
 import { Button, Card } from '@/components/ui/Primitives';
 import { hasTauriInternals, invokeDesktopCommand } from '@/lib/tauriBridge';
-import { tr } from '@/i18n';
+import { renderUiText, tr, type UiText } from '@/i18n';
+import { useActiveVisibility } from '@/store/useRuntimeSync';
 
 type Point = Record<string, number | undefined>;
 type Pair = {
@@ -75,12 +76,13 @@ export function NetworkReportCard() {
   const [report, setReport] = useState<Report>({});
   const [saved, setSaved] = useState(false);
   const [pending, setPending] = useState(false);
-  const [feedback, setFeedback] = useState('');
+  const [feedback, setFeedback] = useState<UiText | null>(null);
   const [manual, setManual] = useState('');
   const generation = useRef(0);
   const live = hasTauriInternals();
+  const uiActive = useActiveVisibility();
   useEffect(() => {
-    if (!live) return;
+    if (!live || !uiActive) return;
     let disposed = false;
     let timer: ReturnType<typeof setTimeout>;
     const refresh = async () => {
@@ -96,11 +98,11 @@ export function NetworkReportCard() {
     void refresh();
     void query(true).then(r => { if (!disposed) setSaved(Boolean(r.count)); }).catch(() => {});
     return () => { disposed = true; clearTimeout(timer); };
-  }, [live]);
+  }, [live, uiActive]);
 
   async function toggle() {
     if (pending || !report.session) return;
-    setFeedback('');
+    setFeedback(null);
     setPending(true);
     generation.current++;
     try {
@@ -108,7 +110,7 @@ export function NetworkReportCard() {
       if (!r.changed) throw new Error();
       setReport(r);
     } catch {
-      setFeedback(tr('trace.error'));
+      setFeedback({ id: 'trace.error' });
     } finally {
       generation.current++;
       setPending(false);
@@ -116,18 +118,18 @@ export function NetworkReportCard() {
   }
 
   async function copy(controller: boolean) {
-    setFeedback('');
+    setFeedback(null);
     setManual('');
     try {
       const text = (await query(controller, true)).jsonl;
       if (!text) throw new Error();
       try {
         await navigator.clipboard.writeText(text);
-        setFeedback(tr('trace.copied'));
+        setFeedback({ id: 'trace.copied' });
       } catch {
         setManual(text);
       }
-    } catch { setFeedback(tr('trace.error')); }
+    } catch { setFeedback({ id: 'trace.error' }); }
   }
 
   const canArm = report.session === '0000000000000000';
@@ -158,7 +160,7 @@ export function NetworkReportCard() {
         </div>
       </div>
       {report.latest && <TraceMetrics pair={report.latest} />}
-      {feedback && <p className="text-xs text-vd-secondary" role="status">{feedback}</p>}
+      {feedback && <p className="text-xs text-vd-secondary" role="status">{renderUiText(feedback)}</p>}
       {manual && <textarea readOnly value={manual} onFocus={e => e.currentTarget.select()}
         className="h-32 w-full rounded bg-vd-container p-2 font-mono text-xs text-vd-fg"
         aria-label={tr('trace.title')} />}

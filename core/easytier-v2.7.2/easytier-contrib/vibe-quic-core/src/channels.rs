@@ -201,7 +201,7 @@ pub struct PersistentUniChannel {
     channel_name: &'static str,
     frame_type: u8,
     priority: i32,
-    stream: tokio::sync::Mutex<Option<quinn::SendStream>>,
+    pub(crate) stream: tokio::sync::Mutex<Option<quinn::SendStream>>,
 }
 
 impl PersistentUniChannel {

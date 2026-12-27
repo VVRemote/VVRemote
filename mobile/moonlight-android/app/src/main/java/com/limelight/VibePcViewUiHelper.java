@@ -120,13 +120,6 @@ public final class VibePcViewUiHelper {
                     activity.startActivity(new Intent(activity, VibeQrScannerActivity.class)));
         }
         AppUpdatePromptHelper.maybeAutoCheckOnHome(activity);
-        if (activity.getWindow() != null) {
-            activity.getWindow().getDecorView().getViewTreeObserver().addOnWindowFocusChangeListener(hasFocus -> {
-                if (hasFocus) {
-                    AppUpdatePromptHelper.maybeAutoCheckOnHome(activity);
-                }
-            });
-        }
         if (addComputerButton != null) {
             addComputerButton.setOnClickListener(v -> showAddHostModal(activity, binderSupplier));
             addComputerButton.setOnLongClickListener(v -> {
@@ -178,7 +171,7 @@ public final class VibePcViewUiHelper {
             Toast.makeText(activity, R.string.error_manager_not_running, Toast.LENGTH_LONG).show();
             return;
         }
-        boolean withVDisplay = PreferenceConfiguration.readPreferences(activity).useVirtualDisplay
+        boolean withVDisplay = com.limelight.profiles.DeviceStreamSettings.read(activity, computer.uuid).useVirtualDisplay
                 && VibeHostDiscoveryBridge.isVirtualDisplayReady(computer);
         if (computer.runningGameId != 0) {
             ServerHelper.doStart(

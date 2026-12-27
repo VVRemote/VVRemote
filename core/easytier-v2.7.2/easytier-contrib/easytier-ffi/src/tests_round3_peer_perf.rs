@@ -198,6 +198,7 @@ fn test_r5_d8_atomic_peer_link_cache_concurrent_refresh_never_false_misses() {
                 overlay_cost: Some(1),
                 rtt_us: Some(2_500),
                 tunnel_proto: "udp".into(),
+                underlay_lan_ipv4: String::new(),
             };
             by_peer.insert(pid, snap.clone());
             ordered.push(snap);

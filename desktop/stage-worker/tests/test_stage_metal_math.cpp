@@ -11,18 +11,36 @@ int main() {
   using namespace vibe::stage;
   const auto near = [](float a, float b) { return std::abs(a-b) < 0.0001f; };
   for (const bool full : {false,true}) {
-    for (const bool bt709 : {false,true}) {
-      const auto m = metal::colors(bt709, full);
-      CHECK(near((float(full ? 0 : 16)/255-m.y_offset)*m.y,0));
-      CHECK(near((float(full ? 255 : 235)/255-m.y_offset)*m.y,1));
-      CHECK(near(m.c_offset*255,128));
-      const float kr = bt709 ? .2126f : .299f;
-      const float kb = bt709 ? .0722f : .114f;
-      const float u = -kr/(2*(1-kb)) * (full ? 1.f : 224.f/255);
-      const float v = .5f * (full ? 1.f : 224.f/255);
-      CHECK(near(kr + v*m.red_v,1));
-      CHECK(near(kr + v*m.green_v + u*m.green_u,0));
-      CHECK(near(kr + u*m.blue_u,0));
+    for (const auto space : {metal::ColorSpace::Bt601, metal::ColorSpace::Bt709, metal::ColorSpace::Bt2020}) {
+      // 8-bit biplanar ('420v' / '420f')
+      const auto m8 = metal::colors(space, full, false);
+      CHECK(near((float(full ? 0 : 16)/255-m8.y_offset)*m8.y,0));
+      CHECK(near((float(full ? 255 : 235)/255-m8.y_offset)*m8.y,1));
+      CHECK(near(m8.c_offset*255,128));
+      const float kr = space == metal::ColorSpace::Bt2020 ? .2627f
+                                                          : (space == metal::ColorSpace::Bt709 ? .2126f : .299f);
+      const float kb = space == metal::ColorSpace::Bt2020 ? .0593f
+                                                          : (space == metal::ColorSpace::Bt709 ? .0722f : .114f);
+      const float u8 = -kr/(2*(1-kb)) * (full ? 1.f : 224.f/255);
+      const float v8 = .5f * (full ? 1.f : 224.f/255);
+      CHECK(near(kr + v8*m8.red_v,1));
+      CHECK(near(kr + v8*m8.green_v + u8*m8.green_u,0));
+      CHECK(near(kr + u8*m8.blue_u,0));
+
+      // 10-bit MSB-aligned P010 ('x420' / 'xf20': S << 6 in R16Unorm / RG16Unorm)
+      const auto m10 = metal::colors(space, full, true);
+      const float y_black = float((full ? 0 : 64) << 6) / 65535.f;
+      const float y_white = float((full ? 1023 : 940) << 6) / 65535.f;
+      const float c_neutral = float(512 << 6) / 65535.f;
+      CHECK(near((y_black - m10.y_offset) * m10.y, 0.f));
+      CHECK(near((y_white - m10.y_offset) * m10.y, 1.f));
+      CHECK(near(c_neutral - m10.c_offset, 0.f));
+      const float c_span = full ? (65472.f / 65535.f) : (57344.f / 65535.f);
+      const float u10 = -kr / (2.f * (1.f - kb)) * c_span;
+      const float v10 = .5f * c_span;
+      CHECK(near(kr + v10 * m10.red_v, 1.f));
+      CHECK(near(kr + v10 * m10.green_v + u10 * m10.green_u, 0.f));
+      CHECK(near(kr + u10 * m10.blue_u, 0.f));
     }
   }
 

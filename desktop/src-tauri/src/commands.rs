@@ -40,8 +40,11 @@ pub mod tauri_commands {
         if let Some(hex) = explicit_hex {
             let trimmed = hex.trim();
             if trimmed.len() == 64 && trimmed.chars().all(|c| c.is_ascii_hexdigit()) {
-                if state.store.requires_pairing(trimmed) { return String::new(); }
-                return trimmed.to_ascii_lowercase();
+                return if state.store.is_paired_pubkey(trimmed) {
+                    trimmed.to_ascii_lowercase()
+                } else {
+                    String::new()
+                };
             }
         }
         state
@@ -51,7 +54,7 @@ pub mod tauri_commands {
             .find(|c| c.paired && c.endpoint == endpoint && c.ed25519_pubkey_hex.len() == 64)
             .map(|c| c.ed25519_pubkey_hex)
             .or_else(|| state.stage_sup.peers.resolve_known_pubkey_by_endpoint(endpoint))
-            .filter(|key| !state.store.requires_pairing(key))
+            .filter(|key| state.store.is_paired_pubkey(key))
             .unwrap_or_default()
     }
 
@@ -289,10 +292,13 @@ pub mod tauri_commands {
         state: State<'_, AppDaemonState>,
     ) -> Result<Value, String> {
         let _ = state.host_daemon_sup.ensure_running(&state.host_ipc).await;
-        Ok(state
+        let res = state
             .host_ipc
             .call_or_shadow("host.save_config", json!({ "config": patch }))
-            .await)
+            .await;
+        state.stage_sup.peers.invalidate();
+        if let Ok(mut nat) = state.cached_nat.lock() { *nat = None; }
+        Ok(res)
     }
 
     #[tauri::command]
@@ -515,6 +521,7 @@ pub mod tauri_commands {
             .await;
 
         let _ = open_or_focus_lobby_webview(&app);
+        crate::ui_events::emit_sync(&app, "bootstrap");
         Ok(outcome)
     }
 

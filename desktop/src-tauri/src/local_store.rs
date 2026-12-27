@@ -33,6 +33,8 @@ pub struct PersistedFleetData {
     pub download_dir: String,
     #[serde(default)]
     pub controller_profiles: ControllerProfiles,
+    #[serde(default)]
+    pub updater: crate::update_precheck::UpdaterPreferences,
     // A saved profile stays available for a verified re-pair with the same identity.
     #[serde(default)]
     suspended_keys: std::collections::HashSet<String>,
@@ -284,6 +286,18 @@ impl LocalDesktopStore {
         self.change_profiles(|p| { p.theme = choice; Ok(()) })
     }
 
+    pub fn updater_preferences(&self) -> crate::update_precheck::UpdaterPreferences {
+        self.fleet_data.lock().expect("fleet store mutex").updater
+    }
+
+    pub fn save_updater_preferences(&self, next: crate::update_precheck::UpdaterPreferences) {
+        let mut data = self.fleet_data.lock().expect("fleet store mutex");
+        if data.updater != next {
+            data.updater = next;
+            atomic_write_json(&self.config_dir.join("saved_fleet.json"), &*data);
+        }
+    }
+
     pub fn remember_capabilities(&self, key: &str, value: u8) {
         let key = key.trim().to_ascii_lowercase();
         let mut data = self.fleet_data.lock().expect("fleet store mutex");
@@ -329,6 +343,19 @@ impl LocalDesktopStore {
     pub fn requires_pairing(&self, key: &str) -> bool {
         self.fleet_data.lock().expect("fleet store mutex")
             .suspended_keys.contains(&key.to_ascii_lowercase())
+    }
+
+    pub fn is_paired_pubkey(&self, key: &str) -> bool {
+        let trimmed = key.trim();
+        if trimmed.len() != 64 || !trimmed.chars().all(|c| c.is_ascii_hexdigit()) {
+            return false;
+        }
+        let data = self.fleet_data.lock().expect("fleet store mutex");
+        let lower = trimmed.to_ascii_lowercase();
+        !data.suspended_keys.contains(&lower)
+            && data.hosts.iter().any(|card| {
+                card.paired && card.ed25519_pubkey_hex.eq_ignore_ascii_case(&lower)
+            })
     }
 
     pub fn suspend_pairing(&self, key: &str, revision: u64) -> Option<FleetDeviceCard> {

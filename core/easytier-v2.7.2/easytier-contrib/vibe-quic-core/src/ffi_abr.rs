@@ -342,11 +342,23 @@ impl RouteTierOverride {
             return Self::default();
         };
         let follow_size = obj.get("followHostResolution").and_then(|x| x.as_bool()).unwrap_or(false);
-        let width = obj.get("width").and_then(|x| x.as_u64()).unwrap_or(0) as u32;
-        let height = obj.get("height").and_then(|x| x.as_u64()).unwrap_or(0) as u32;
+        let width = obj
+            .get("width")
+            .or_else(|| obj.get("maxWidth"))
+            .and_then(|x| x.as_u64())
+            .unwrap_or(0) as u32;
+        let height = obj
+            .get("height")
+            .or_else(|| obj.get("maxHeight"))
+            .and_then(|x| x.as_u64())
+            .unwrap_or(0) as u32;
         let has_size = follow_size || (width >= 320 && height >= 240);
         let follow_rate = obj.get("followHostFrameRate").and_then(|x| x.as_bool()).unwrap_or(false);
-        let fps_x100 = obj.get("fpsX100").and_then(|x| x.as_u64()).unwrap_or(0) as u32;
+        let fps_x100 = obj
+            .get("fpsX100")
+            .and_then(|x| x.as_u64())
+            .or_else(|| obj.get("maxFps").and_then(|x| x.as_u64()).map(|f| if f <= 300 { f * 100 } else { f }))
+            .unwrap_or(0) as u32;
         let has_rate = follow_rate || (1500..=24_000).contains(&fps_x100);
         let bitrate_kbps = obj.get("bitrateKbps").and_then(|x| x.as_u64()).unwrap_or(0) as u32;
         let has_bitrate = (1_500..=250_000).contains(&bitrate_kbps);
@@ -409,6 +421,7 @@ pub unsafe extern "C" fn vibe_client_connect_and_launch_with_catalog(
         let mut local_cursor = true;
         let mut want_hdr = true;
         let mut allow_single_session_relay = false;
+        let mut lan_tier = RouteTierOverride::default();
         let mut p2p_tier = RouteTierOverride::default();
         let mut relay_tier = RouteTierOverride::default();
         let mut preferred = 0;
@@ -419,6 +432,7 @@ pub unsafe extern "C" fn vibe_client_connect_and_launch_with_catalog(
                     want_mic = options["requestMicUplink"].as_bool().unwrap_or(true);
                     want_hdr = options["requestHdr10"].as_bool().unwrap_or(true);
                     allow_single_session_relay = options["allowSingleSessionRelay"].as_bool().unwrap_or(false);
+                    lan_tier = RouteTierOverride::parse(&options["lanProfile"]);
                     p2p_tier = RouteTierOverride::parse(&options["p2pProfile"]);
                     relay_tier = RouteTierOverride::parse(&options["relayProfile"]);
                     preferred = crate::media_caps_json::preferred_codec(&options);
@@ -531,7 +545,7 @@ pub unsafe extern "C" fn vibe_client_connect_and_launch_with_catalog(
             } else if active_tier == 1 || active_tier < 0 {
                 Some(p2p_tier)
             } else {
-                None
+                Some(lan_tier)
             };
             if let Some(ov) = tier_override.filter(|o| o.has_override) {
                 if ov.has_size {

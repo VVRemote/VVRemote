@@ -78,6 +78,7 @@ namespace vibe::host_daemon {
     static bool self_test_frame(CapturedDesktopFrame &out);
 #endif
     void set_stream_output(const HostSessionDisplay &display);
+    [[nodiscard]] StreamViewport active_capture_viewport() const noexcept;
     // Borrowed frame-arrival event for FramePacer, null for polling backends.
     [[nodiscard]] void *frame_ready_event() const noexcept;
 

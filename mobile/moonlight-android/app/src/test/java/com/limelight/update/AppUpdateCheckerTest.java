@@ -320,4 +320,132 @@ public class AppUpdateCheckerTest {
         receiver.onReceive(ctx, new Intent(AppUpdateCancelReceiver.ACTION_CANCEL_UPDATE));
         assertEquals(0, Shadows.shadowOf(nm).size());
     }
+
+    private static class StubHttpsConnection extends javax.net.ssl.HttpsURLConnection {
+        private final int statusCode;
+        private final String etag;
+        private final byte[] body;
+        String receivedIfNoneMatch;
+
+        StubHttpsConnection(java.net.URL u, int statusCode, String etag, String body) {
+            super(u);
+            this.statusCode = statusCode;
+            this.etag = etag;
+            this.body = body != null ? body.getBytes(StandardCharsets.UTF_8) : new byte[0];
+        }
+
+        @Override
+        public void setRequestProperty(String key, String value) {
+            if ("If-None-Match".equalsIgnoreCase(key)) {
+                receivedIfNoneMatch = value;
+            }
+        }
+
+        @Override
+        public int getResponseCode() {
+            return statusCode;
+        }
+
+        @Override
+        public String getHeaderField(String name) {
+            return "ETag".equalsIgnoreCase(name) ? etag : null;
+        }
+
+        @Override
+        public java.io.InputStream getInputStream() {
+            return new ByteArrayInputStream(body);
+        }
+
+        @Override public void disconnect() {}
+        @Override public boolean usingProxy() { return false; }
+        @Override public void connect() {}
+        @Override public String getCipherSuite() { return "TLS_AES_128_GCM_SHA256"; }
+        @Override public java.security.cert.Certificate[] getLocalCertificates() { return new java.security.cert.Certificate[0]; }
+        @Override public java.security.cert.Certificate[] getServerCertificates() { return new java.security.cert.Certificate[0]; }
+    }
+
+    @Test
+    public void etagConditionalGetReusesBodyOn304AndRefreshesImmediatelyOnNewRelease() throws Exception {
+        AppUpdateHttpCache.clearForTest();
+        try {
+            final String v1Json = "[" + release("v1.2.0", 10020, false, false) + "]";
+            final String v2Json = "[" + release("v1.2.1", 10025, false, false) + "]";
+            final java.util.concurrent.atomic.AtomicInteger callIdx =
+                    new java.util.concurrent.atomic.AtomicInteger(0);
+            final java.util.concurrent.atomic.AtomicReference<String> seenIfNoneMatch =
+                    new java.util.concurrent.atomic.AtomicReference<>();
+
+            AppUpdateHttpCache.setConnectionFactoryForTest(url -> {
+                int step = callIdx.getAndIncrement();
+                StubHttpsConnection conn;
+                if (step == 0) {
+                    conn = new StubHttpsConnection(url, 200, "\"etag-v1\"", v1Json);
+                } else if (step == 1) {
+                    conn = new StubHttpsConnection(url, 304, "\"etag-v1\"", "") {
+                        @Override
+                        public void setRequestProperty(String key, String value) {
+                            super.setRequestProperty(key, value);
+                            if ("If-None-Match".equalsIgnoreCase(key)) {
+                                seenIfNoneMatch.set(value);
+                            }
+                        }
+                    };
+                } else {
+                    conn = new StubHttpsConnection(url, 200, "\"etag-v2\"", v2Json);
+                }
+                return conn;
+            });
+
+            String first = AppUpdateHttpCache.fetchHttpsTextBlocking(
+                    AppUpdateChecker.OFFICIAL_RELEASE_LIST_API, true);
+            assertEquals(v1Json, first);
+
+            String second = AppUpdateHttpCache.fetchHttpsTextBlocking(
+                    AppUpdateChecker.OFFICIAL_RELEASE_LIST_API, true);
+            assertEquals("\"etag-v1\"", seenIfNoneMatch.get());
+            assertEquals(v1Json, second);
+
+            String third = AppUpdateHttpCache.fetchHttpsTextBlocking(
+                    AppUpdateChecker.OFFICIAL_RELEASE_LIST_API, true);
+            assertEquals(v2Json, third);
+        } finally {
+            AppUpdateHttpCache.clearForTest();
+        }
+    }
+
+    @Test
+    public void completedDownloadProactivelyLaunchesInstallerOnAnyResumedUiActivityOrOnNextResume() {
+        AppUpdatePromptHelper.resetStateForTest();
+        try {
+            android.content.Context ctx = ApplicationProvider.getApplicationContext();
+            Uri apkUri = Uri.parse("content://" + ctx.getPackageName()
+                    + ".fileprovider/files/updates/VVRemote-v1.3.0-android-arm64-v8a.apk");
+
+            // Case 1: App is backgrounded when download finishes -> queues pending install + notification.
+            assertFalse(AppUpdatePromptHelper.deliverVerifiedApkOnMainThread(ctx, null, apkUri, "1.3.0"));
+            assertEquals(apkUri, AppUpdatePromptHelper.peekPendingInstallUriForTest());
+
+            // User resumes any non-streaming UI Activity -> immediately launches OpenApkActivity.
+            ActivityController<android.app.Activity> resumedCtrl =
+                    Robolectric.buildActivity(android.app.Activity.class).create().start().resume();
+            assertTrue(AppUpdatePromptHelper.consumePendingInstallIfReady(resumedCtrl.get()));
+            assertNull(AppUpdatePromptHelper.peekPendingInstallUriForTest());
+            Intent autoLaunched = Shadows.shadowOf(resumedCtrl.get()).getNextStartedActivity();
+            assertNotNull(autoLaunched);
+            assertEquals(OpenApkActivity.class.getName(), autoLaunched.getComponent().getClassName());
+            assertEquals(apkUri, autoLaunched.getData());
+
+            // Case 2: User navigated to another resumed UI Activity (even without window focus on origin)
+            // when download completes -> proactively launches OpenApkActivity immediately.
+            ActivityController<android.app.Activity> settingsCtrl =
+                    Robolectric.buildActivity(android.app.Activity.class).create().start().resume();
+            AppUpdatePromptHelper.noteResumedActivityForTest(settingsCtrl.get());
+            assertTrue(AppUpdatePromptHelper.deliverVerifiedApkOnMainThread(ctx, null, apkUri, "1.3.0"));
+            Intent immediate = Shadows.shadowOf(settingsCtrl.get()).getNextStartedActivity();
+            assertNotNull(immediate);
+            assertEquals(OpenApkActivity.class.getName(), immediate.getComponent().getClassName());
+        } finally {
+            AppUpdatePromptHelper.resetStateForTest();
+        }
+    }
 }

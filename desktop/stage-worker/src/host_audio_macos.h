@@ -12,7 +12,7 @@ namespace vibe::host_daemon::mac_audio {
   // owner watches enabled() while updating its ScreenCaptureKit configuration.
   [[nodiscard]] bool enabled() noexcept;
   void set_target(HostAudioRoutingTarget mode, uint64_t session) noexcept;
-  void run(const std::atomic<bool> &stop, const EncodedAudioPacketCallback &send);
+  void run(const std::atomic<bool> &stop, const std::filesystem::path &config_dir, const EncodedAudioPacketCallback &send);
   void stop() noexcept;
 
 #if defined(__OBJC__)

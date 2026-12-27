@@ -237,6 +237,7 @@ final class GameSessionControlFacade {
         game.lifecycleHelper.acquireForegroundWifiLocks();
         if (game.streamBackgrounded) {
             game.streamBackgrounded = false;
+            game.lifecycleHelper.resumeRouteSyncIfNeeded();
             if (game.connected && !game.explicitExitRequested && !game.isFinishing()) {
                 game.overlaySidebarHelper.showStreamRecoveryBanner(R.string.vsp_stream_resuming_toast, false);
             }

@@ -37,6 +37,8 @@ namespace vibe::stage {
     // Borrowed CVPixelBufferRef, backed by a retained AVFrame. The Metal
     // presenter takes a separate reference for each submitted GPU command.
     void *pixel_buffer = nullptr;
+    bool bt2020 = false;
+    bool hdr_pq = false;
 #endif
     bool bt709 = true;
     bool full_range = false;

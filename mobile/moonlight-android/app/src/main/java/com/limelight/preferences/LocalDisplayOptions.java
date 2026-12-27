@@ -1,6 +1,7 @@
 package com.limelight.preferences;
 
 import android.app.Activity;
+import android.content.Context;
 import android.os.Build;
 import android.util.DisplayMetrics;
 import android.util.Size;
@@ -44,7 +45,7 @@ public final class LocalDisplayOptions {
                 && landscape.getHeight() == Math.min(width, height);
     }
 
-    public String label(Activity activity, String value, boolean local) {
-        return local ? activity.getString(R.string.live_local_value, value) : value;
+    public String label(Context context, String value, boolean local) {
+        return local ? context.getString(R.string.live_local_value, value) : value;
     }
 }

@@ -108,7 +108,7 @@ namespace vibe::host_daemon {
     bool configure(DisplayMode requested, uint32_t width, uint32_t height, uint32_t fps, bool stretch = false,
                    const std::function<bool()> &still_active = {}, bool force_virtual = false,
                    const std::array<uint8_t, 16> *preferred_guid = nullptr);
-    void keep_alive() noexcept;
+    bool keep_alive() noexcept;
     void revalidate_after_resume() noexcept;
     void release() noexcept;
     const StreamViewport &viewport() const { return area_; }

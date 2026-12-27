@@ -63,6 +63,26 @@ namespace {
     return nil;
   }
 
+  bool is_display_actively_capturable(CGDirectDisplayID display) noexcept {
+    if (CGDisplayIsAsleep(display)) return false;
+    CFDictionaryRef dict = CGSessionCopyCurrentDictionary();
+    if (!dict) return true;
+    bool active = true;
+    if (const void *on_console = CFDictionaryGetValue(dict, kCGSessionOnConsoleKey);
+        on_console && CFGetTypeID(on_console) == CFBooleanGetTypeID()) {
+      active = CFBooleanGetValue(static_cast<CFBooleanRef>(on_console));
+    }
+    if (active) {
+      if (const void *locked = CFDictionaryGetValue(dict, CFSTR("CGSSessionScreenIsLocked"));
+          locked && CFGetTypeID(locked) == CFBooleanGetTypeID() &&
+          CFBooleanGetValue(static_cast<CFBooleanRef>(locked))) {
+        active = false;
+      }
+    }
+    CFRelease(dict);
+    return active;
+  }
+
   SCStreamConfiguration *configuration(const vibe::host_daemon::StreamViewport &v,
                                        vibe::host_daemon::StreamCaptureOptions options) {
     SCStreamConfiguration *config = [SCStreamConfiguration new];
@@ -135,6 +155,7 @@ namespace vibe::host_daemon {
   struct AppleScreenCapture::Impl {
     __strong VVHostScreenOutput *sink = nil;
     __strong SCStream *stream = nil;
+    StreamViewport active_viewport {};
     StreamCaptureOptions options {};
     bool audio = false, permission_denied = false, use_bgra = false;
     uint64_t acquired = 0, accepted = 0, acquired_epoch = 0;
@@ -147,6 +168,7 @@ namespace vibe::host_daemon {
       }
       stream = nil;
       sink = nil;
+      active_viewport = {};
       acquired = accepted = acquired_epoch = 0;
     }
 
@@ -164,11 +186,13 @@ namespace vibe::host_daemon {
 
     bool start_or_update(const StreamViewport &viewport, StreamCaptureOptions requested) {
       VVHostScreenOutput *receiver = sink;
-      if (stream && options.composite_cursor == requested.composite_cursor && options.fps == requested.fps &&
+      if (stream && active_viewport == viewport &&
+          options.composite_cursor == requested.composite_cursor && options.fps == requested.fps &&
           audio == mac_audio::enabled()) return true;
       SCDisplay *display = receiver.display;
       if (!display) return false;
       auto *config = configuration(viewport, requested);
+      active_viewport = viewport;
       options = requested;
       audio = config.capturesAudio;
       auto completion = ^(NSError *error) { if (error) [receiver fail:error]; };
@@ -211,14 +235,16 @@ namespace vibe::host_daemon {
       if (!display || viewport.out_w <= 0 || viewport.out_h <= 0 ||
           c.permission_denied || Clock::now() < c.retry_after) return false;
       if (c.use_bgra) requested.allow_gpu = false;
+      const bool display_active = is_display_actively_capturable(display);
+      if (!display_active) c.started = Clock::now();
       if (c.sink) {
         auto &box = c.sink->mailbox;
         bool failed;
         {
           std::lock_guard guard(box.lock);
           if (box.stopped) return false;
-          failed = box.failed || (!box.serial && Clock::now() - c.started > std::chrono::seconds(3));
-          if (failed && !box.serial && c.stream && c.options.allow_gpu) c.use_bgra = true;
+          failed = box.failed || (display_active && !box.serial && Clock::now() - c.started > std::chrono::seconds(3));
+          if (failed && display_active && !box.serial && c.stream && c.options.allow_gpu) c.use_bgra = true;
         }
         if (failed || (c.stream && requested.allow_gpu != c.options.allow_gpu)) {
           c.close();
@@ -232,20 +258,15 @@ namespace vibe::host_daemon {
       if (!c.sink) {
         if (!CGPreflightScreenCaptureAccess()) {
           static dispatch_once_t prompt;
-          static std::atomic<bool> prompt_completed {false};
-          if (prompt_completed.load()) {
-            c.permission_denied = true;
-            return false;
-          }
           dispatch_once(&prompt, ^{
             dispatch_async(dispatch_get_main_queue(), ^{
               (void)CGRequestScreenCaptureAccess();
-              prompt_completed.store(true);
             });
           });
           c.retry_after = Clock::now() + std::chrono::seconds(1);
           return false;
         }
+        c.permission_denied = false;
         c.lookup(display);
         return false;
       }
@@ -298,7 +319,6 @@ namespace vibe::host_daemon {
   }
 
   bool AppleScreenCapture::user_stopped() const noexcept {
-    if (impl_->permission_denied) return true;
     if (!impl_->sink) return false;
     auto &box = impl_->sink->mailbox;
     std::lock_guard guard(box.lock);

@@ -376,6 +376,8 @@ public final class NetworkHandoverCoordinator {
                 pendingDnsServers = null;
             }
         }
+        SessionHandover updates = sessionUpdates;
+        if (updates != null) updates.clearNetworkIfCanonical(canonical);
     }
 
     public void onNetworkHandleAvailable(long networkHandle) {
@@ -468,12 +470,16 @@ public final class NetworkHandoverCoordinator {
         backend.refreshEasyTierRoutes(expectedCanonicalHandle, dnsSnapshot);
         synchronized (stateLock) {
             if (!active || committedNetworkHandle != expectedCanonicalHandle || pendingCandidateHandle != 0L) {
+                rollbackUncommittedHandle(expectedCanonicalHandle);
                 return;
             }
         }
         // Changing the tablet's cellular/Wi-Fi uplink does not invalidate
         // a functioning hotspot downlink. Preserve the socket, epoch and IDR.
-        if (vspClientHandleSupplier.getAsLong() != observedHandle) return;
+        if (vspClientHandleSupplier.getAsLong() != observedHandle) {
+            rollbackUncommittedHandle(expectedCanonicalHandle);
+            return;
+        }
         if (prior != null) {
             VspStreamRoute current = backend.snapshot(observedHandle);
             if (VspStreamRoute.stillReceivingOnLan(prior, current)) return;
@@ -490,11 +496,15 @@ public final class NetworkHandoverCoordinator {
         String endpoint = serverEndpointSupplier.get();
         synchronized (stateLock) {
             if (!active || committedNetworkHandle != expectedCanonicalHandle || pendingCandidateHandle != 0L) {
+                rollbackUncommittedHandle(expectedCanonicalHandle);
                 return;
             }
         }
         long vspHandle = vspClientHandleSupplier.getAsLong();
-        if (vspHandle != observedHandle || (updates != null && !updates.current(vspHandle, ticket))) return;
+        if (vspHandle != observedHandle || (updates != null && !updates.current(vspHandle, ticket))) {
+            rollbackUncommittedHandle(expectedCanonicalHandle);
+            return;
+        }
         epoch = updates == null ? handoverEpoch.incrementAndGet() : ticket;
         long hintedHandle = VibeNetworkPolicy.encodeHintedNetworkHandle(
                 expectedCanonicalHandle, isCellularSnapshot);
@@ -507,20 +517,39 @@ public final class NetworkHandoverCoordinator {
         // Step 3: Post-handover foreground recovery hook
         synchronized (stateLock) {
             if (!active || committedNetworkHandle != expectedCanonicalHandle || pendingCandidateHandle != 0L) {
+                rollbackUncommittedHandle(expectedCanonicalHandle);
                 return;
             }
             if (result < 0) {
                 // A failed native rebind must not suppress the next network callback.
-                committedNetworkHandle = 0L;
+                rollbackUncommittedHandle(expectedCanonicalHandle);
                 return;
             }
         }
-        if (vspClientHandleSupplier.getAsLong() != vspHandle) return;
+        if (vspClientHandleSupplier.getAsLong() != vspHandle) {
+            rollbackUncommittedHandle(expectedCanonicalHandle);
+            return;
+        }
         if (updates != null) {
-            if (!updates.accepted(vspHandle, ticket, endpoint)) return;
+            if (!updates.accepted(vspHandle, ticket, endpoint)) {
+                rollbackUncommittedHandle(expectedCanonicalHandle);
+                return;
+            }
+            updates.noteNetwork(hintedHandle);
             handoverEpoch.set(ticket);
         }
         backend.onHandoverCompleted(expectedCanonicalHandle, epoch);
+    }
+
+    private void rollbackUncommittedHandle(long expectedCanonicalHandle) {
+        synchronized (stateLock) {
+            if (committedNetworkHandle == expectedCanonicalHandle) {
+                committedNetworkHandle = 0L;
+                committedCellularOrMetered = false;
+            }
+        }
+        SessionHandover updates = sessionUpdates;
+        if (updates != null) updates.clearNetworkIfCanonical(expectedCanonicalHandle);
     }
 
     public int getHandoverEpoch() {

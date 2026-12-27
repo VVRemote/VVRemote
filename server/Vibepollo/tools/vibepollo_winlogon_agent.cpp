@@ -26,6 +26,10 @@
 #include "src/platform/windows/winlogon_broker_protocol.h"
 #include "tools/winlogon_agent_dxgi_producer.h"
 #include "tools/winlogon_agent_input_state.h"
+#ifdef _MSC_VER
+  #include <shellapi.h>
+  #include "src/platform/windows/win32_display_recovery.h"
+#endif
 
 #ifndef TOUCH_MASK_CONTACTAREA
   #define TOUCH_MASK_CONTACTAREA 0x00000001
@@ -58,11 +62,55 @@ namespace {
     }
   }
 
+  bool is_agent_session_still_active(DWORD self_session_id) noexcept {
+    const DWORD active_console = WTSGetActiveConsoleSessionId();
+    if (active_console == self_session_id) {
+      return true;
+    }
+#ifdef _MSC_VER
+    LPWSTR state_buf = nullptr;
+    DWORD state_bytes = 0;
+    if (WTSQuerySessionInformationW(
+          WTS_CURRENT_SERVER_HANDLE, self_session_id, WTSConnectState, &state_buf, &state_bytes) &&
+        state_buf != nullptr) {
+      const auto st = *reinterpret_cast<const WTS_CONNECTSTATE_CLASS *>(state_buf);
+      WTSFreeMemory(state_buf);
+      if (st == WTSActive) {
+        return true;
+      }
+    }
+#endif
+    return active_console == 0xFFFFFFFFU;
+  }
+
+  void sample_active_desktop_cursor(BrokerResponsePacket &resp) noexcept {
+    resp.cursor_x = kInvalidWinlogonCursorCoord;
+    resp.cursor_y = kInvalidWinlogonCursorCoord;
+#ifdef _MSC_VER
+    CURSORINFO ci {};
+    ci.cbSize = sizeof(ci);
+    if (GetCursorInfo(&ci)) {
+      if ((ci.flags & CURSOR_SHOWING) == 0) {
+        return;
+      }
+      POINT pt = ci.ptScreenPos;
+      (void) GetPhysicalCursorPos(&pt);
+      resp.cursor_x = static_cast<int16_t>(std::clamp<LONG>(pt.x, -32767L, 32767L));
+      resp.cursor_y = static_cast<int16_t>(std::clamp<LONG>(pt.y, -32767L, 32767L));
+      return;
+    }
+#endif
+    POINT pt {};
+    if (GetCursorPos(&pt)) {
+      resp.cursor_x = static_cast<int16_t>(std::clamp<LONG>(pt.x, -32767L, 32767L));
+      resp.cursor_y = static_cast<int16_t>(std::clamp<LONG>(pt.y, -32767L, 32767L));
+    }
+  }
+
   /// Acquires `pipe_path` strictly with `FILE_FLAG_FIRST_PIPE_INSTANCE (0x00080000)`.
   /// Fails closed immediately if pre-squatted (`ERROR_ACCESS_DENIED`) so a squatter can never intercept IPC!
   HANDLE acquire_persistent_first_instance_pipe(const wchar_t *pipe_path, DWORD self_session_id) noexcept {
-    const DWORD active_console = WTSGetActiveConsoleSessionId();
-    if (active_console != 0xFFFFFFFFU && active_console != self_session_id) {
+    if (!is_agent_session_still_active(self_session_id)) {
       trigger_fail_closed_agent_stop();
       return INVALID_HANDLE_VALUE;
     }
@@ -224,20 +272,20 @@ namespace {
     return 0;
   }
 
-  /// Dedicated Pure-Win32 Input Worker (`\\.\pipe\vibepollo_winlogon_input_v3_s<sid>`).
-  void run_dedicated_input_pipe_worker(DWORD self_session_id) noexcept {
+  /// Dedicated Pure-Win32 Input Worker (`\\.\pipe\vibepollo_winlogon_input_v3_s<client_sid>`).
+  void run_dedicated_input_pipe_worker(DWORD self_session_id, DWORD client_session_id = 0xFFFFFFFFU) noexcept {
+    if (client_session_id == 0xFFFFFFFFU) client_session_id = self_session_id;
     CachedThreadDesktopState desk_cache;
     SyntheticPointerApi pointer_api;
     HeldInputSafetyTracker safety_tracker;
     wchar_t pipe_path[96] {};
-    format_broker_input_pipe_path(self_session_id, pipe_path);
+    format_broker_input_pipe_path(client_session_id, pipe_path);
 
     HANDLE pipe = acquire_persistent_first_instance_pipe(pipe_path, self_session_id);
     if (pipe == INVALID_HANDLE_VALUE) return;
 
     while (!should_agent_stop()) {
-      const DWORD active_console = WTSGetActiveConsoleSessionId();
-      if (active_console != 0xFFFFFFFFU && active_console != self_session_id) {
+      if (!is_agent_session_still_active(self_session_id)) {
         trigger_fail_closed_agent_stop();
         break;
       }
@@ -250,7 +298,7 @@ namespace {
 
       ULONG pipe_client_pid = 0;
       const bool valid_peer =
-        verify_pipe_client_same_session_and_install_dir(pipe, self_session_id, pipe_client_pid);
+        verify_pipe_client_same_session_and_install_dir(pipe, client_session_id, pipe_client_pid);
 
       BrokerRequestPacket req {};
       const uint64_t expected_secret = g_agent_auth_secret.load(std::memory_order_acquire);
@@ -260,7 +308,7 @@ namespace {
         resp.magic = kBrokerWireMagic;
         resp.version = kBrokerWireVersion;
 
-        const uint64_t expected_auth = compute_request_auth_tag(req, self_session_id, expected_secret);
+        const uint64_t expected_auth = compute_request_auth_tag(req, client_session_id, expected_secret);
         if (req.client_pid != pipe_client_pid || req.auth_tag != expected_auth) {
           resp.status = static_cast<uint16_t>(BrokerStatus::InvalidRequest);
           (void) write_exact_interruptible(pipe, &resp, sizeof(resp), g_graceful_stop_event);
@@ -326,6 +374,7 @@ namespace {
             break;
         }
 
+        sample_active_desktop_cursor(resp);
         if (!write_exact_interruptible(pipe, &resp, sizeof(resp), g_graceful_stop_event)) break;
       }
 
@@ -346,22 +395,28 @@ namespace {
     CloseHandle(pipe);
   }
 
-  /// Dedicated DXGI Shared-VRAM Worker (`\\.\pipe\vibepollo_winlogon_vram_v3_s<sid>`).
-  void run_dedicated_vram_pipe_worker(DWORD self_session_id) noexcept {
+  /// Dedicated DXGI Shared-VRAM Worker (`\\.\pipe\vibepollo_winlogon_vram_v3_s<client_sid>`).
+  void run_dedicated_vram_pipe_worker(DWORD self_session_id, DWORD client_session_id = 0xFFFFFFFFU) noexcept {
+    if (client_session_id == 0xFFFFFFFFU) client_session_id = self_session_id;
     CachedThreadDesktopState desk_cache;
     WinlogonDxgiSharedProducer dxgi_producer;
     wchar_t pipe_path[96] {};
-    format_broker_vram_pipe_path(self_session_id, pipe_path);
+    format_broker_vram_pipe_path(client_session_id, pipe_path);
 
     HANDLE pipe = acquire_persistent_first_instance_pipe(pipe_path, self_session_id);
     if (pipe == INVALID_HANDLE_VALUE) return;
+#ifdef _MSC_VER
+    ULONGLONG next_display_reconcile_tick = 0;
+#endif
 
     while (!should_agent_stop()) {
-      const DWORD active_console = WTSGetActiveConsoleSessionId();
-      if (active_console != 0xFFFFFFFFU && active_console != self_session_id) {
+      if (!is_agent_session_still_active(self_session_id)) {
         trigger_fail_closed_agent_stop();
         break;
       }
+#ifdef _MSC_VER
+      (void) platf::display_recovery::reconcile_console_session_display();
+#endif
 
       const bool connected = connect_pipe_overlapped_interruptible(pipe, g_graceful_stop_event);
       if (!connected || should_agent_stop()) {
@@ -371,7 +426,7 @@ namespace {
 
       ULONG pipe_client_pid = 0;
       const bool valid_peer =
-        verify_pipe_client_same_session_and_install_dir(pipe, self_session_id, pipe_client_pid);
+        verify_pipe_client_same_session_and_install_dir(pipe, client_session_id, pipe_client_pid);
 
       BrokerRequestPacket req {};
       const uint64_t expected_secret = g_agent_auth_secret.load(std::memory_order_acquire);
@@ -381,7 +436,7 @@ namespace {
         resp.magic = kBrokerWireMagic;
         resp.version = kBrokerWireVersion;
 
-        const uint64_t expected_auth = compute_request_auth_tag(req, self_session_id, expected_secret);
+        const uint64_t expected_auth = compute_request_auth_tag(req, client_session_id, expected_secret);
         if (req.client_pid != pipe_client_pid || req.auth_tag != expected_auth) {
           resp.status = static_cast<uint16_t>(BrokerStatus::InvalidRequest);
           (void) write_exact_interruptible(pipe, &resp, sizeof(resp), g_graceful_stop_event);
@@ -392,6 +447,14 @@ namespace {
         sync_input_thread_desktop_cached(desk_cache, true, is_winlogon, [&]() noexcept {
           dxgi_producer.reset_duplication();
         });
+#ifdef _MSC_VER
+        if (const ULONGLONG now_tick = GetTickCount64(); now_tick >= next_display_reconcile_tick) {
+          next_display_reconcile_tick = now_tick + 200ULL;
+          if (platf::display_recovery::reconcile_console_session_display()) {
+            dxgi_producer.reset_duplication();
+          }
+        }
+#endif
         resp.on_winlogon_desktop = is_winlogon ? 1 : 0;
 
         switch (static_cast<BrokerOp>(req.op)) {
@@ -407,7 +470,7 @@ namespace {
               req.client_known_generation,
               luid,
               req.output_index,
-              (std::clamp<uint32_t>)(req.wait_timeout_ms, 1U, 100U),
+              (std::min<uint32_t>)(req.wait_timeout_ms, 100U),
               is_winlogon,
               resp
             );
@@ -419,6 +482,7 @@ namespace {
             break;
         }
 
+        sample_active_desktop_cursor(resp);
         if (!write_exact_interruptible(pipe, &resp, sizeof(resp), g_graceful_stop_event)) {
           if (resp.duplicated_nt_texture_handle != 0) {
             WinlogonDxgiSharedProducer::reclaim_leaked_client_nt_handle(
@@ -435,9 +499,31 @@ namespace {
     CloseHandle(pipe);
   }
 
+  DWORD parse_optional_client_session_arg(DWORD fallback_sid) noexcept {
+#ifdef _MSC_VER
+    int argc = 0;
+    LPWSTR *argv = CommandLineToArgvW(GetCommandLineW(), &argc);
+    if (!argv) return fallback_sid;
+    DWORD resolved = fallback_sid;
+    for (int i = 1; i + 1 < argc; ++i) {
+      if (_wcsicmp(argv[i], L"--client-session") == 0) {
+        wchar_t *endp = nullptr;
+        const unsigned long v = std::wcstoul(argv[i + 1], &endp, 10);
+        if (endp != argv[i + 1] && *endp == L'\0' && v > 0UL && v < 0xFFFFFFFFUL) {
+          resolved = static_cast<DWORD>(v);
+        }
+      }
+    }
+    LocalFree(argv);
+    return resolved;
+#else
+    return fallback_sid;
+#endif
+  }
+
 }  // namespace
 
-int wmain() {
+int run_embedded_winlogon_agent() noexcept {
   (void) harden_current_process_dacl_against_same_uid_injection();
 
   uint64_t inherited_secret = 0ULL;
@@ -448,6 +534,7 @@ int wmain() {
 
   DWORD self_session_id = 0;
   ProcessIdToSessionId(GetCurrentProcessId(), &self_session_id);
+  const DWORD client_session_id = parse_optional_client_session_arg(self_session_id);
 
   g_graceful_stop_event = create_system_only_graceful_stop_event(self_session_id);
   if (!g_graceful_stop_event) {
@@ -455,11 +542,11 @@ int wmain() {
   }
   g_agent_stop_flag.store(false, std::memory_order_release);
 
-  std::thread input_worker([self_session_id]() {
-    run_dedicated_input_pipe_worker(self_session_id);
+  std::thread input_worker([self_session_id, client_session_id]() {
+    run_dedicated_input_pipe_worker(self_session_id, client_session_id);
   });
 
-  run_dedicated_vram_pipe_worker(self_session_id);
+  run_dedicated_vram_pipe_worker(self_session_id, client_session_id);
 
   trigger_fail_closed_agent_stop();
   if (input_worker.joinable()) {
@@ -469,3 +556,9 @@ int wmain() {
   g_graceful_stop_event = nullptr;
   return 0;
 }
+
+#ifndef VIBE_HOST_EMBEDDED_WINLOGON_AGENT
+int wmain() {
+  return run_embedded_winlogon_agent();
+}
+#endif

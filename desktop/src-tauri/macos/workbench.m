@@ -18,7 +18,8 @@ bool vv_mac_prefers_chinese(void) {
     @autoreleasepool {
         NSString *tag = NSBundle.mainBundle.preferredLocalizations.firstObject;
         if (!tag || [tag isEqual:@"Base"]) tag = NSLocale.preferredLanguages.firstObject;
-        return [[tag componentsSeparatedByString:@"-"].firstObject isEqual:@"zh"];
+        NSCharacterSet *seps = [NSCharacterSet characterSetWithCharactersInString:@"-_"];
+        return [[tag componentsSeparatedByCharactersInSet:seps].firstObject.lowercaseString isEqual:@"zh"];
     }
 }
 

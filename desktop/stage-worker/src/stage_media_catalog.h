@@ -3,6 +3,10 @@
 #include <string>
 #include "performance_features.h"
 #include "stage_videotoolbox.h"
+#if defined(__APPLE__) && defined(VIBE_HAS_SDL2) && defined(VIBE_HAS_FFMPEG)
+#include "stage_metal_presenter.h"
+#include <string_view>
+#endif
 
 #if defined(_WIN32) && defined(VIBE_HAS_FFMPEG)
 #include <d3d11.h>
@@ -13,6 +17,15 @@ extern "C" {
 #endif
 
 namespace vibe::stage {
+#if defined(__APPLE__) && defined(VIBE_HAS_SDL2) && defined(VIBE_HAS_FFMPEG)
+  inline bool mac_hdr10_supported(uint32_t display_index, std::string_view codec) {
+    if (codec == "h264" || !mac_edr_capable(display_index)) return false;
+    if ((codec == "auto" || codec == "hevc") &&
+        videotoolbox_supported(avcodec_find_decoder(AV_CODEC_ID_HEVC))) return true;
+    return (codec == "auto" || codec == "av1") &&
+           videotoolbox_supported(avcodec_find_decoder_by_name("av1"));
+  }
+#endif
   // Session setup only. Codec profiles must be available on the same
   // hardware adapter and pixel format used by the live presenter.
   inline std::string desktop_media_catalog(uint32_t width, uint32_t height, bool hdr = false) {
@@ -44,15 +57,23 @@ namespace vibe::stage {
       if (device->GetFeatureLevel() >= D3D_FEATURE_LEVEL_11_0) offer |= video::experiment::fixed_center;
     }
 #elif defined(__APPLE__) && defined(VIBE_HAS_FFMPEG)
-    // This swapchain is SDR. Do not advertise Main10 solely because
-    // VideoToolbox can decode it.
-    (void)width; (void)height; (void)hdr;
+    (void)width; (void)height;
+    const bool hevc = videotoolbox_supported(avcodec_find_decoder(AV_CODEC_ID_HEVC));
+    const bool av1 = videotoolbox_supported(avcodec_find_decoder_by_name("av1"));
     if (videotoolbox_supported(avcodec_find_decoder(AV_CODEC_ID_H264)))
       offer |= video::experiment::codec_auto;
-    if (videotoolbox_supported(avcodec_find_decoder(AV_CODEC_ID_HEVC)))
-      profiles += R"(,{"codec":2,"bitDepth":8})";
-    if (videotoolbox_supported(avcodec_find_decoder_by_name("av1")))
-      profiles += R"(,{"codec":3,"bitDepth":8})";
+    if (hevc) profiles += R"(,{"codec":2,"bitDepth":8})";
+    if (av1) profiles += R"(,{"codec":3,"bitDepth":8})";
+#if defined(VIBE_HAS_SDL2)
+    // The launch thread already checked the selected display. The
+    // reconnect worker must not call NSScreen or block on the UI thread.
+    if (hdr) {
+      if (hevc) profiles += R"(,{"codec":2,"bitDepth":10})";
+      if (av1) profiles += R"(,{"codec":3,"bitDepth":10})";
+    }
+#else
+    (void)hdr;
+#endif
     offer |= video::experiment::fixed_center;
 #else
     (void)width;

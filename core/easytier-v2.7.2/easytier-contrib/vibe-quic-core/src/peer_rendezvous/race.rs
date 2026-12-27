@@ -84,14 +84,9 @@ impl Attempt<'_> {
             raw.retain(|a| valid_public(*a));
             Vec::new()
         } else {
-            tokio::task::spawn_blocking(|| {
-                crate::lan_discovery::enumerate_local_lan_ipv4s()
-                    .into_iter()
-                    .map(|ip| (ip, 24))
-                    .collect::<Vec<_>>()
-            })
-            .await
-            .ok()?
+            tokio::task::spawn_blocking(crate::lan_discovery::enumerate_local_lan_ipv4_subnets)
+                .await
+                .ok()?
         };
         Some(sanitize_peer_lan_candidates(&nets, None, None, &raw))
     }
@@ -182,7 +177,10 @@ pub(crate) async fn before_connect(
     let Some(peer) = peer_for(&*pipe, address) else {
         return Ok(address);
     };
-    if direct(&*pipe, peer) {
+    let same_lan_underlay = pipe
+        .peer_underlay_lan_ipv4(peer)
+        .is_some_and(crate::lan_discovery::local_lan_contains_ipv4);
+    if direct(&*pipe, peer) && (!same_lan_underlay || !pipe.supports_peer_rendezvous() || !pipe.allows_physical_breakout()) {
         socket
             .startup
             .finish(&*pipe, telemetry::Times::default(), telemetry::EXISTING);
@@ -240,22 +238,33 @@ pub(crate) async fn before_connect(
         };
         // Peer RPC marks the destination active for EasyTier's existing connector.
         // Only race paths, never two live VSP sessions (the second would evict the first).
-        let winner = tokio::time::timeout_at(deadline, async {
-            let native = attempt.native();
-            tokio::pin!(native);
+        let lan_only_upgrade = same_lan_underlay && direct(&*pipe, peer);
+        let step_deadline = if lan_only_upgrade {
+            (tokio::time::Instant::now() + Duration::from_millis(220)).min(deadline)
+        } else {
+            deadline
+        };
+        let winner = tokio::time::timeout_at(step_deadline, async {
+            let fut: std::pin::Pin<Box<dyn std::future::Future<Output = Option<PunchedSocketWinner>> + Send>> =
+                if lan_only_upgrade {
+                    Box::pin(attempt.prepare())
+                } else {
+                    Box::pin(attempt.native())
+                };
+            let mut native = fut;
             let mut done = false;
             loop {
                 if !current(socket, &pipe)
                     || pipe.traversal_scope() != scope
                     || peer_for(&*pipe, address) != Some(peer)
-                    || direct(&*pipe, peer)
+                    || (!same_lan_underlay && direct(&*pipe, peer))
                 {
                     return None;
                 }
                 tokio::select! {
                     biased;
                     result=&mut native,if !done=>{
-                        if result.is_some() || !pipe.direct_only(){return result}
+                        if result.is_some() || !pipe.direct_only() || lan_only_upgrade {return result}
                         done=true;
                     },
                     _=tokio::time::sleep(Duration::from_millis(25))=>{}
@@ -281,7 +290,7 @@ pub(crate) async fn before_connect(
         retried = true;
         trace.restarted();
     };
-    if direct(&*pipe, peer) {
+    if winner.is_none() && direct(&*pipe, peer) {
         socket.startup.finish(&*pipe, trace, telemetry::EASYTIER);
         return Ok(address);
     }

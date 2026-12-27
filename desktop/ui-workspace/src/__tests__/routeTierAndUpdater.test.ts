@@ -1,7 +1,11 @@
 import { version as appVersion } from '../../package.json';
 import { describe, expect, it } from 'vitest';
 import { buildStageRequest, DEFAULT_STREAM_PRESET } from '@/store/workbenchTypes';
-import { useAppUpdaterStore } from '@/features/update/useAppUpdater';
+import {
+  AUTO_RECHECK_DEBOUNCE_MS,
+  resetUpdaterDebounceForTest,
+  useAppUpdaterStore,
+} from '@/features/update/useAppUpdater';
 
 const SAMPLE_PUBKEY = '7f4e9c12a8b03561d4e72890ab12cd34ef560123456789abcdef0123456789ab';
 
@@ -115,5 +119,38 @@ describe('Three-tier route stream profiles and desktop updater store', () => {
     expect(useAppUpdaterStore.getState().checking).toBe(false);
     expect(useAppUpdaterStore.getState().report?.current_version).toBe(appVersion);
     expect(useAppUpdaterStore.getState().feedback?.isError).toBe(false);
+
+    // Cold-start auto-check is no longer blocked by a 6-hour persistent localStorage timestamp;
+    // only a short 2-minute in-memory session debounce throttles repeated focus triggers.
+    expect(AUTO_RECHECK_DEBOUNCE_MS).toBe(2 * 60 * 1000);
+    localStorage.setItem('vv.updater.lastAutoCheckMs', String(Date.now()));
+    resetUpdaterDebounceForTest();
+    (window as unknown as { __TAURI_INTERNALS__?: unknown }).__TAURI_INTERNALS__ = {
+      invoke: async () => ({
+        current_build: 10020,
+        latest_build: 10028,
+        preview: false,
+        current_version: appVersion,
+        latest_version: '1.0.4',
+        has_update: true,
+        release_notes: 'Urgent security & P2P handover fix',
+        published_at: '2026-12-26T00:00:00Z',
+        release_url: 'https://github.com/VVRemote/VVRemote/releases/tag/v1.0.4',
+        asset_name: 'VVRemote-v1.0.4-windows-x64-setup.exe',
+        asset_url: 'https://github.com/VVRemote/VVRemote/releases/download/v1.0.4/VVRemote-v1.0.4-windows-x64-setup.exe',
+        asset_size_bytes: 24000000,
+        sha256_url: 'https://github.com/VVRemote/VVRemote/releases/download/v1.0.4/SHA256SUMS.txt',
+        expected_sha256: 'a'.repeat(64),
+        can_in_app_install: true,
+      }),
+    };
+    try {
+      await useAppUpdaterStore.getState().checkForUpdates(false);
+      expect(useAppUpdaterStore.getState().report?.has_update).toBe(true);
+      expect(useAppUpdaterStore.getState().report?.latest_version).toBe('1.0.4');
+    } finally {
+      delete (window as unknown as { __TAURI_INTERNALS__?: unknown }).__TAURI_INTERNALS__;
+      resetUpdaterDebounceForTest();
+    }
   });
 });

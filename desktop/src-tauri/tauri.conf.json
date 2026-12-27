@@ -60,7 +60,7 @@
         "silent": true
       },
       "nsis": {
-        "installMode": "both",
+        "installMode": "perMachine",
         "languages": ["SimpChinese", "English"],
         "displayLanguageSelector": false,
         "installerIcon": "icons/icon.ico",

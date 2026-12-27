@@ -15,13 +15,37 @@ pub const DEFAULT_BASE_STREAM_PORT: u16 = 47989;
 pub const DEFAULT_EASYTIER_BOOTSTRAP_PEER: &str =
     include!("../../../core/easytier-v2.7.2/easytier-contrib/vv_mesh_seed.inc");
 
+pub fn is_official_mesh_domain(peer: &str) -> bool {
+    let authority = DEFAULT_EASYTIER_BOOTSTRAP_PEER.trim_start_matches("udp://");
+    let (domain, _) = authority.rsplit_once(':').unwrap();
+    let Some((scheme, rest)) = peer.trim().trim_end_matches('/').split_once("://") else {
+        return false;
+    };
+    if !SUPPORTED_EASYTIER_PIPE_SCHEMES
+        .iter()
+        .any(|s| scheme.eq_ignore_ascii_case(s))
+    {
+        return false;
+    }
+    let auth = rest.split(['/', '?', '#']).next().unwrap_or(rest);
+    let host_port = auth.rsplit_once('@').map_or(auth, |(_, hp)| hp);
+    if host_port.is_empty() || host_port.starts_with('[') {
+        return false;
+    }
+    let host = host_port.rsplit_once(':').map_or(host_port, |(h, _)| h);
+    host.strip_suffix('.').unwrap_or(host).eq_ignore_ascii_case(domain)
+}
+
 pub fn official_mesh_only(peers: &[String]) -> bool {
     let authority = DEFAULT_EASYTIER_BOOTSTRAP_PEER.trim_start_matches("udp://");
+    let (domain, service) = authority.rsplit_once(':').unwrap();
     !peers.is_empty() && peers.iter().all(|peer| {
-        peer.trim_end_matches('/').split_once("://").is_some_and(|(scheme, target)| {
-            let Some((name, port)) = target.rsplit_once(':') else { return false };
-            let (domain, service) = authority.rsplit_once(':').unwrap();
-            matches!(scheme, "tcp" | "udp") && port == service
+        peer.trim().trim_end_matches('/').split_once("://").is_some_and(|(scheme, rest)| {
+            let auth = rest.split(['/', '?', '#']).next().unwrap_or(rest);
+            let target = auth.rsplit_once('@').map_or(auth, |(_, hp)| hp);
+            let (name, port) = target.rsplit_once(':').unwrap_or((target, service));
+            (scheme.eq_ignore_ascii_case("tcp") || scheme.eq_ignore_ascii_case("udp"))
+                && port == service
                 && name.strip_suffix('.').unwrap_or(name).eq_ignore_ascii_case(domain)
         })
     })

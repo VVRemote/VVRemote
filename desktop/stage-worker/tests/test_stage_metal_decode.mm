@@ -2,8 +2,10 @@
 #include "stage_media_catalog.h"
 #include "stage_video_output.h"
 #include <imgui.h>
+#include <algorithm>
 #include <cstdio>
 #include <string_view>
+#import <CoreVideo/CoreVideo.h>
 #import <Metal/Metal.h>
 
 #define CHECK(cond) do { if (!(cond)) { std::fprintf(stderr, "FAIL: %s\n", #cond); return 1; } } while(false)
@@ -42,13 +44,20 @@ int main() {
     static_assert(wheel_unit(SDL_MOUSEWHEEL_FLIPPED) == 120.f);
     CHECK(compiled_with_vt(AV_CODEC_ID_H264) && compiled_with_vt(AV_CODEC_ID_HEVC));
     CHECK(avcodec_find_decoder(AV_CODEC_ID_OPUS));
+    auto sdr_profiles = nlohmann::json::parse(desktop_media_catalog(320,240,false)).at("videoProfiles");
+    for (const auto &item : sdr_profiles) CHECK(item.at("bitDepth")==8);
     auto profiles = nlohmann::json::parse(desktop_media_catalog(320,240,true)).at("videoProfiles");
-    bool hevc = false, av1 = false;
+    bool hevc = false, av1 = false, ten_bit = false;
     for (const auto &item : profiles) {
-      CHECK(item.at("bitDepth")==8);
+      const int depth = item.at("bitDepth");
+      CHECK(depth==8 || depth==10);
+      ten_bit |= depth==10;
       hevc |= item.at("codec")==2;
       av1 |= item.at("codec")==3;
     }
+    CHECK(ten_bit == (hevc || av1));
+    CHECK(!mac_hdr10_supported(0,"h264"));
+    CHECK(!mac_hdr10_supported(0,"auto")); // Cocoa is not initialized yet.
     CHECK(hevc == videotoolbox_supported(avcodec_find_decoder(AV_CODEC_ID_HEVC)));
     CHECK(av1 == videotoolbox_supported(avcodec_find_decoder_by_name("av1")));
 
@@ -80,6 +89,11 @@ int main() {
       SDL_Quit();
       return 0;
     }
+    CHECK(!mac_edr_capable(UINT32_MAX));
+    const bool edr = mac_edr_capable(0);
+    CHECK(mac_hdr10_supported(0,"auto") == (edr && (hevc || av1)));
+    CHECK(mac_hdr10_supported(0,"hevc") == (edr && hevc));
+    CHECK(mac_hdr10_supported(0,"av1") == (edr && av1));
     auto *window = SDL_CreateWindow("VV test",0,0,320,240,SDL_WINDOW_SHOWN | SDL_WINDOW_ALLOW_HIGHDPI);
     CHECK(window);
     ImGui::CreateContext();
@@ -88,12 +102,12 @@ int main() {
     decoder.restart_stream();
     CHECK(decoder.decode_annex_b_slice(unit)==0);
     const auto &frame = decoder.consume_latest_surface();
+    using Deadline = vibe::video::FrameDeadline;
+    using Result = StageVideoOutput::Result;
+    const SDL_Rect rect {0,0,320,240};
+    Deadline::Time admission {};
     if (frame.format==DecodedSurfaceFormat::VideoToolbox) {
-      using Deadline = vibe::video::FrameDeadline;
-      using Result = StageVideoOutput::Result;
-      const SDL_Rect rect {0,0,320,240};
       const Deadline expired {Deadline::Clock::now()-std::chrono::seconds(1),60};
-      Deadline::Time admission {};
       // A rejected submission must release both its drawable and its GPU slot.
       for (int i=0; i<3; ++i) {
         CHECK(output.draw(decoder,&frame,true,rect)==Result::Ready && output.native());
@@ -108,10 +122,42 @@ int main() {
       ImGui::Render();
       output.draw_hud();
       CHECK(output.present(nullptr,admission)==Result::Ready);
-      std::puts("Submitted VideoToolbox frame and cursor to Metal.");
+
+      std::puts("Submitted VideoToolbox SDR frame and cursor to Metal.");
     } else {
-      std::puts("No VideoToolbox output. Metal pipeline initialized, GPU draw not exercised.");
+      std::puts("No VideoToolbox hardware decoder. Testing Metal with synthetic P010 only.");
     }
+
+    // Test the Metal path independently of the availability of a hardware decoder.
+    CVPixelBufferRef p010 = nullptr;
+    auto props = @{(__bridge NSString *)kCVPixelBufferIOSurfacePropertiesKey: @{},
+                   (__bridge NSString *)kCVPixelBufferMetalCompatibilityKey: @YES};
+    CHECK(CVPixelBufferCreate(nullptr, 320, 240, kCVPixelFormatType_420YpCbCr10BiPlanarVideoRange,
+                              (__bridge CFDictionaryRef)props, &p010) == kCVReturnSuccess && p010);
+    CHECK(CVPixelBufferLockBaseAddress(p010, 0) == kCVReturnSuccess);
+    for (size_t i=0; i<2; ++i) {
+      auto *plane = static_cast<uint16_t *>(CVPixelBufferGetBaseAddressOfPlane(p010, i));
+      CHECK(plane);
+      const size_t words = CVPixelBufferGetBytesPerRowOfPlane(p010, i) / 2 * CVPixelBufferGetHeightOfPlane(p010, i);
+      std::fill_n(plane, words, uint16_t((i ? 512U : 64U) << 6));
+    }
+    CHECK(CVPixelBufferUnlockBaseAddress(p010, 0) == kCVReturnSuccess);
+    DecodedVideoSurface hdr_surface {};
+    hdr_surface.format = DecodedSurfaceFormat::VideoToolbox;
+    hdr_surface.pixel_buffer = p010;
+    hdr_surface.bt709 = false;
+    hdr_surface.bt2020 = true;
+    hdr_surface.hdr_pq = true;
+    hdr_surface.width = 320;
+    hdr_surface.height = 240;
+    CHECK(output.draw(decoder,&hdr_surface,true,rect)==Result::Ready && output.native());
+    output.new_hud_frame();
+    ImGui::NewFrame();
+    ImGui::Render();
+    output.draw_hud();
+    CHECK(output.present(nullptr,admission)==Result::Ready);
+    CVPixelBufferRelease(p010);
+    std::puts("Submitted synthetic BT.2020 PQ P010 frame to Metal.");
     output.close();
     ImGui::DestroyContext();
     SDL_DestroyWindow(window);

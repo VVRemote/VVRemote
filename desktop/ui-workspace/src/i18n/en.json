@@ -802,6 +802,10 @@
   "update.checking": "Checking…",
   "update.downloadInstall": "Download and install",
   "update.downloading": "Downloading and verifying…",
+  "update.downloadingPct": "Downloading… {0}%",
+  "update.verifying": "Verifying SHA-256…",
+  "update.cancelDownload": "Cancel",
+  "update.cancelled": "Update download cancelled.",
   "update.ignore": "Skip this version",
   "update.openGithub": "Open GitHub",
   "update.upToDate": "You're up to date (v{0})",
@@ -819,5 +823,6 @@
   "virtualAudio.title": "Virtual audio device",
   "virtualAudio.valveDownload": ") to download the WHQL-signed ",
   "virtualAudio.valvePrefix": "The computer will contact Valve directly (",
-  "virtualAudio.valveSuffix": " driver, verify its signature and install it."
+  "virtualAudio.valveSuffix": " driver, verify its signature and install it.",
+  "devices.mesh": "Mesh"
 }

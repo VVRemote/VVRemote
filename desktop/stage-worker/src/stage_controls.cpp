@@ -30,6 +30,14 @@ namespace vibe::stage {
     microphone_allowed_ = microphone_requested_ && vibe_client_mic_uplink_active(client_) == 1;
     host_mode_ = vibe_client_host_display_mode(client_);
     route_ = vibe_client_active_route_cost(client_);
+    if (route_ >= 0) {
+      const int tier_kbps = prefs_.effective_bitrate_for_tier(route_cost_to_tier(route_));
+      if (tier_kbps != bitrate_) {
+        bitrate_ = tier_kbps;
+        route_retries_ = 2;
+        pending_route_profile_sync_ = true;
+      }
+    }
     prefs_.privacy_screen = transport_.remote_privacy_screen_enabled();
     display_transition.start(host_mode_, prefs_, transport_.active_width(), transport_.active_height());
     proposed_experiments_ = prefs_.experiments;
@@ -169,6 +177,14 @@ namespace vibe::stage {
     host_mode_ = vibe_client_host_display_mode(client_);
     prefs_.privacy_screen = transport_.remote_privacy_screen_enabled();
     bitrate_ = static_cast<int>(transport_.active_target_bitrate_kbps());
+    if (route_ >= 0) {
+      const int tier_kbps = prefs_.effective_bitrate_for_tier(route_cost_to_tier(route_));
+      if (tier_kbps != bitrate_) {
+        bitrate_ = tier_kbps;
+        route_retries_ = 2;
+        pending_route_profile_sync_ = true;
+      }
+    }
     if (!cursor.display) {
       (void) vibe_client_set_cursor_mode(client_, false);
     }
@@ -398,12 +414,13 @@ namespace vibe::stage {
   void StageControls::advanced() {
     if (ImGui::Button(::vv::ui::advanced())) {
       proposed_experiments_ = prefs_.experiments;
-      ImGui::OpenPopup(::vv::ui::experiments());
+      ImGui::OpenPopup("###experiments");
     }
     const auto screen = ImGui::GetIO().DisplaySize;
     ImGui::SetNextWindowSizeConstraints(ImVec2(0,0),
         ImVec2(std::max(240.f,screen.x-32.f),std::max(180.f,screen.y*.8f)));
-    if (!ImGui::BeginPopup(::vv::ui::experiments())) return;
+    const std::string exp_popup = std::string(::vv::ui::experiments()) + "###experiments";
+    if (!ImGui::BeginPopup(exp_popup.c_str())) return;
     ImGui::BeginDisabled(experiments_busy());
     const int active = int(transport_.plan() & 255);
     namespace xp = video::experiment;
@@ -518,7 +535,8 @@ namespace vibe::stage {
       ImGui::SameLine();
       ImGui::TextDisabled(::vv::ui::drop_hint());
     }
-    if (ImGui::CollapsingHeader(::vv::ui::input_display())) {
+    const std::string input_hdr = std::string(::vv::ui::input_display()) + "###input_display";
+    if (ImGui::CollapsingHeader(input_hdr.c_str())) {
       if (ImGui::Checkbox(::vv::ui::direct_touch(), &prefs_.direct_touch)) {
         if (!prefs_.direct_touch) input.cancel(transport_);
         publish({{"directTouch", prefs_.direct_touch}});
@@ -731,7 +749,8 @@ namespace vibe::stage {
     }
     ImGui::SetNextItemWidth(162);
     float mbps = bitrate_ / 1000.f;
-    ImGui::InputFloat(br_label, &mbps, 1, 10, "%.3f");
+    const std::string br_input_id = std::string(br_label) + "###tier_bitrate";
+    ImGui::InputFloat(br_input_id.c_str(), &mbps, 1, 10, "%.3f");
     if (has_tier_br) ImGui::PopStyleColor();
     bool enter = ImGui::IsItemFocused() && ImGui::IsKeyPressed(ImGuiKey_Enter);
     if (std::isfinite(mbps)) bitrate_ = int(std::lround(std::clamp(mbps, 1.5f, 250.f) * 1000.f));

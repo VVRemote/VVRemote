@@ -119,9 +119,10 @@ public final class MeshConnectionService extends Service {
     }
 
     private Notification makeNotification() {
+        Context localized = com.limelight.utils.UiHelper.localizedContext(this);
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
             NotificationChannel channel = new NotificationChannel(CHANNEL,
-                    getString(R.string.mesh_connection_channel), NotificationManager.IMPORTANCE_LOW);
+                    localized.getString(R.string.mesh_connection_channel), NotificationManager.IMPORTANCE_LOW);
             channel.setShowBadge(false);
             getSystemService(NotificationManager.class).createNotificationChannel(channel);
         }
@@ -133,18 +134,26 @@ public final class MeshConnectionService extends Service {
         Notification.Builder b = Build.VERSION.SDK_INT >= Build.VERSION_CODES.O
                 ? new Notification.Builder(this, CHANNEL) : new Notification.Builder(this);
         b.setSmallIcon(R.drawable.ic_vibe_mesh)
-                .setContentTitle(getString(R.string.mesh_connection_title))
-                .setContentText(getString(R.string.mesh_connection_body))
+                .setContentTitle(localized.getString(R.string.mesh_connection_title))
+                .setContentText(localized.getString(R.string.mesh_connection_body))
                 .setContentIntent(PendingIntent.getActivity(this, NOTICE, settings, flags))
                 .setCategory(Notification.CATEGORY_SERVICE).setVisibility(Notification.VISIBILITY_PRIVATE)
                 .setPriority(Notification.PRIORITY_LOW).setLocalOnly(true)
                 .setOnlyAlertOnce(true).setOngoing(true).setShowWhen(false)
                 .addAction(android.R.drawable.ic_menu_close_clear_cancel,
-                        getString(R.string.mesh_connection_stop), PendingIntent.getService(this, NOTICE, stop, flags));
+                        localized.getString(R.string.mesh_connection_stop), PendingIntent.getService(this, NOTICE, stop, flags));
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
             b.setForegroundServiceBehavior(Notification.FOREGROUND_SERVICE_IMMEDIATE);
         }
         return b.build();
+    }
+
+    public static void refreshNotificationIfRunning(Context context) {
+        if (!foreground || context == null || !EasyTierConfig.read(context).isReadyToStart()) return;
+        try {
+            context.startService(new Intent(context, MeshConnectionService.class));
+        } catch (RuntimeException ignored) {
+        }
     }
 
     private static void reportBlocked(Context context, RuntimeException error) {

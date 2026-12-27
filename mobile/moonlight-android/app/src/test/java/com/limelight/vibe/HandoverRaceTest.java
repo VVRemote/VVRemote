@@ -82,6 +82,9 @@ public class HandoverRaceTest {
             release.countDown();
             worker.submit(() -> {}).get(2,TimeUnit.SECONDS);
             assertEquals(0,migrations.get());
+            assertEquals(0L, handover.getCommittedNetworkHandle());
+            handover.onNetworkHandleAvailable(2L);
+            worker.submit(() -> {}).get(2,TimeUnit.SECONDS);
         } finally { release.countDown(); handover.stop(); worker.shutdownNow(); }
     }
 

@@ -66,6 +66,9 @@ pub(crate) fn interfaces() -> Vec<NetworkInterface> {
     // The list and all pointers stay live until _owner is dropped.
     while let Some(row) = unsafe { head.as_ref() } {
         head = row.ifa_next;
+        if (row.ifa_flags as i32 & libc::IFF_UP) == 0 {
+            continue;
+        }
         let Some(ip) = (unsafe { address(row.ifa_addr) }) else {
             continue;
         };
@@ -78,6 +81,16 @@ pub(crate) fn interfaces() -> Vec<NetworkInterface> {
                 libc::if_nametoindex(row.ifa_name)
             })
         };
+        if super::is_virtual_or_tunnel_iface_name(&name) {
+            continue;
+        }
+        let usable_ip = match ip {
+            IpAddr::V4(v4) => super::is_advertisable_underlay_ipv4(v4),
+            IpAddr::V6(v6) => super::is_advertisable_underlay_ipv6(v6),
+        };
+        if !usable_ip {
+            continue;
+        }
         let interface = result
             .entry(name.clone())
             .or_insert_with(|| NetworkInterface {

@@ -185,7 +185,10 @@ final class UnifiedControllerSettings {
             if (!sw.isEnabled()) return;
             boolean next = !sw.isChecked();
             ProfilesManager.getInstance().writeScopedBoolean(activity, key, next);
-            if (key.equals(KEY_UPDATE_PREVIEWS)) prefs.edit().remove(KEY_LAST_UPDATE_CHECK_MS).apply();
+            if (key.equals(KEY_UPDATE_PREVIEWS)) {
+                prefs.edit().remove(KEY_LAST_UPDATE_CHECK_MS).apply();
+                AppUpdatePromptHelper.invalidateCachedCheck(activity);
+            }
             if (key.equals(KEY_ENABLE_PERF_LOGGING) && !next) new PerformanceDataTracker().clearLogs(activity);
             sw.setChecked(next, true);
             refreshAll.run();
@@ -328,6 +331,8 @@ final class UnifiedControllerSettings {
         activity.findViewById(R.id.vibeRowPerfLogs).setVisibility(shared ? View.VISIBLE : View.GONE);
         View rowAutoUpdate = activity.findViewById(R.id.vibeAutoUpdate);
         if (rowAutoUpdate != null) rowAutoUpdate.setVisibility(shared ? View.VISIBLE : View.GONE);
+        View rowPreviewUpdate = activity.findViewById(R.id.vibePreviewUpdate);
+        if (rowPreviewUpdate != null) rowPreviewUpdate.setVisibility(shared ? View.VISIBLE : View.GONE);
         View rowCheckUpdate = activity.findViewById(R.id.vibeCheckUpdateNow);
         if (rowCheckUpdate != null) rowCheckUpdate.setVisibility(shared ? View.VISIBLE : View.GONE);
         boolean auto = prefs.getBoolean(KEY_SMART_CLIPBOARD_SYNC, true);

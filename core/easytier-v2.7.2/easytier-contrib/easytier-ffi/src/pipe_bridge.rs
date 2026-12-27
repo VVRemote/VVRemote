@@ -66,6 +66,10 @@ impl InProcessTunnelEndpoint for EasyTierRawPipeBridge {
 
     fn overlay_cost(&self, peer: u32) -> Option<u32> { self.pipe.overlay_cost(peer) }
 
+    fn peer_underlay_lan_ipv4(&self, peer: u32) -> Option<std::net::Ipv4Addr> {
+        self.pipe.peer_underlay_lan_ipv4(peer)
+    }
+
     fn local_peer_id(&self) -> u32 {
         self.pipe.my_peer_id()
     }
