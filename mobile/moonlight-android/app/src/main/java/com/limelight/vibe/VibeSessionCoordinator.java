@@ -384,7 +384,7 @@ public final class VibeSessionCoordinator {
             if (sessionClosed || destroyed) return;
             this.attachedAudioRenderer = audioRenderer;
             this.duplexMicController.setDownlinkRenderer(audioRenderer);
-            if (activeVspClientHandle > 0L && prefConfig.enableVspDuplexMic
+            if (activeVspClientHandle > 0L && prefConfig.enableVspDuplexMic && VibeQuicNativeBridge.isMicUplinkActive(activeVspClientHandle)
                     && duplexMicController.hasRecordAudioPermission() && !duplexMicController.isRunning()) {
                 shouldStartMic = true;
             }
@@ -412,7 +412,7 @@ public final class VibeSessionCoordinator {
             this.observabilityController.attachSession(normalizedHandle);
             if (normalizedHandle > 0L) {
                 syncPrivacyCurtainOnConnect = !this.hostPrivacyScreenEnabled && this.hostPrivacyCurtainEnabled;
-                if (prefConfig.enableVspDuplexMic && duplexMicController.hasRecordAudioPermission()) shouldStartMic = true;
+                if (prefConfig.enableVspDuplexMic && VibeQuicNativeBridge.isMicUplinkActive(normalizedHandle) && duplexMicController.hasRecordAudioPermission()) shouldStartMic = true;
                 if (lastSessionAttachMode == SessionAttachMode.VSP_PRIMARY_STANDALONE) {
                     videoSinkToStart = standaloneVideoSink;
                     audioRendererToStart = this.attachedAudioRenderer;
@@ -636,7 +636,7 @@ public final class VibeSessionCoordinator {
         long handleToRepair;
         synchronized (lifecycleLock) {
             handleToRepair = (!sessionClosed && !destroyed) ? activeVspClientHandle : 0L;
-            shouldResumeMic = handleToRepair > 0L && prefConfig.enableVspDuplexMic
+            shouldResumeMic = handleToRepair > 0L && prefConfig.enableVspDuplexMic && VibeQuicNativeBridge.isMicUplinkActive(handleToRepair)
                     && duplexMicController.hasRecordAudioPermission() && !duplexMicController.isRunning();
         }
         if (handleToRepair > 0L && VibeQuicNativeBridge.isNativeLoaded()) {
@@ -652,7 +652,7 @@ public final class VibeSessionCoordinator {
             if (persistScoped) ProfilesManager.getInstance().writeScopedBoolean(activity, StreamPrefContract.KEY_VSP_DUPLEX_MIC, false);
             return false;
         }
-        if (isClosed() || activeVspClientHandle <= 0L || !duplexMicController.start()) return false;
+        if (isClosed() || !VibeQuicNativeBridge.isMicUplinkActive(activeVspClientHandle) || !duplexMicController.start()) return false;
         prefConfig.enableVspDuplexMic = true;
         if (persistScoped) ProfilesManager.getInstance().writeScopedBoolean(activity, StreamPrefContract.KEY_VSP_DUPLEX_MIC, true);
         return true;
@@ -680,7 +680,7 @@ public final class VibeSessionCoordinator {
 
     public boolean toggleDuplexMic(boolean persistScoped) {
         if (!prefConfig.enableVspDuplexMic || !duplexMicController.isRunning()) {
-            if (activeVspClientHandle <= 0L) return false;
+            if (!VibeQuicNativeBridge.isMicUplinkActive(activeVspClientHandle)) return false;
             if (!duplexMicController.hasRecordAudioPermission()) {
                 ActivityCompat.requestPermissions(activity, new String[]{Manifest.permission.RECORD_AUDIO}, REQ_RECORD_AUDIO_PERMISSION);
                 Toast.makeText(activity, R.string.vsp_mic_permission_required, Toast.LENGTH_LONG).show();

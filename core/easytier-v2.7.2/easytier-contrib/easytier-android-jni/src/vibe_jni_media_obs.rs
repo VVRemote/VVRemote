@@ -311,6 +311,21 @@ fn send_uplink_mic_jni_inner(
     }
 }
 
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_com_limelight_vibe_VibeQuicNativeBridge_nativeIsMicUplinkActive(
+    _env: JNIEnv,
+    _class: JClass,
+    client_handle: jlong,
+) -> jint {
+    catch_unwind(AssertUnwindSafe(|| {
+        if client_handle <= 0 {
+            return 0;
+        }
+        vibe_quic_core::ffi::vibe_client_mic_uplink_active(client_handle as u64)
+    }))
+    .unwrap_or(0)
+}
+
 /// `[P1-2]` Explicit-flags uplink microphone JNI sender (`"(JIIII[B)I"`), passing `MIC_FLAG_*`
 /// (`0x01 = CLIENT_HW_AEC_ACTIVE`, `0x02 = VAD_SPEECH`, `0x10 = CODEC_G711_VM`) over the zero-alloc
 /// `[jbyte; 256]` stack buffer (`164 B <= 256 B`).

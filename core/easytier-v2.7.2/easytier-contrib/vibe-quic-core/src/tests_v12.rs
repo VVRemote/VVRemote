@@ -893,4 +893,99 @@ fn test_ffi_audio_output_mode_and_privacy_screen_interlock() {
     }
 }
 
+#[test]
+fn mic_uplink_capability_gating_modern_and_legacy_clients() {
+    use crate::media_caps::{CODEC_H264, MediaCapabilityCatalog, negotiate_media_capabilities};
+
+    // 1. Direct unit check of legacy `client_opt == None` negotiation gating.
+    let mut host_no_mic = MediaCapabilityCatalog::default_desktop_host_catalog();
+    if let Some(audio) = host_no_mic.audio.as_mut() {
+        audio.uplink_mic = None;
+    }
+    let (_, legacy_denied) = negotiate_media_capabilities(
+        &host_no_mic, None, 1920, 1080, 6000, CODEC_H264, false, true,
+    );
+    assert!(!legacy_denied.uplink_mic_active);
+    assert_eq!(legacy_denied.uplink_sample_rate_hz, 0);
+    assert!(!legacy_denied.host_software_aec_active);
+
+    let host_with_mic = MediaCapabilityCatalog::default_desktop_host_catalog();
+    let (_, legacy_allowed) = negotiate_media_capabilities(
+        &host_with_mic, None, 1920, 1080, 6000, CODEC_H264, false, true,
+    );
+    assert!(legacy_allowed.uplink_mic_active);
+    assert_eq!(legacy_allowed.uplink_sample_rate_hz, 48_000);
+    assert!(legacy_allowed.host_software_aec_active);
+
+    // 2. Live QUIC E2E check of `vibe_server_set_mic_uplink_capable` for modern + legacy launches.
+    let mut server_pin = std::ptr::null_mut();
+    let mut client_pin = std::ptr::null_mut();
+    unsafe {
+        let host = vibe_identity_generate(c"mic-gate-host".as_ptr(), &mut server_pin);
+        let viewer = vibe_identity_generate(c"mic-gate-cli".as_ptr(), &mut client_pin);
+        let mut port = 0;
+        let server = vibe_server_start(c"127.0.0.1:0".as_ptr(), host, c"mic-gate-host".as_ptr(), &mut port);
+        assert_ne!(server, 0);
+        assert_eq!(vibe_server_authorize_ed25519(server, client_pin, PERM_ALL_DEFAULT), 0);
+
+        // Invalid argument (> 1) rejected.
+        assert_ne!(crate::ffi::vibe_server_set_mic_uplink_capable(server, 2), 0);
+        // Disable uplink mic capability on the host.
+        assert_eq!(crate::ffi::vibe_server_set_mic_uplink_capable(server, 0), 0);
+
+        let ep = CString::new(format!("127.0.0.1:{port}")).unwrap();
+        let modern_mic_cat = cr#"{"requestMicUplink":true,"supportsDuplexMicVm":true,"hasHardwareAec":false,"videoProfiles":[{"codec":1}]}"#;
+        let s_modern = vibe_client_connect_and_launch_with_catalog(
+            ep.as_ptr(), viewer, server_pin, 1, 1920, 1080, 6000, 15000, modern_mic_cat.as_ptr(), std::ptr::null_mut(),
+        );
+        assert!((s_modern as i64) > 0);
+        assert_eq!(crate::vibe_client_mic_uplink_active(s_modern), 0);
+        // Reject capability mutation while a client is connected.
+        assert_ne!(crate::ffi::vibe_server_set_mic_uplink_capable(server, 1), 0);
+        vibe_client_close(s_modern);
+
+        // Legacy client (no client_media_catalog) must also get uplink_mic_active == 0 when host has no mic backend.
+        let mut init_br = 0u32;
+        let s_legacy_off = crate::vibe_client_connect_and_launch(
+            ep.as_ptr(), viewer, server_pin, 1, 1920, 1080, 6000, 15000, &mut init_br,
+        );
+        assert!((s_legacy_off as i64) > 0);
+        assert_eq!(crate::vibe_client_mic_uplink_active(s_legacy_off), 0);
+        vibe_client_close(s_legacy_off);
+
+        // Wait briefly for server connection teardown before re-enabling.
+        let mut reenabled = false;
+        for _ in 0..40 {
+            if crate::ffi::vibe_server_set_mic_uplink_capable(server, 1) == 0 {
+                reenabled = true;
+                break;
+            }
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        assert!(reenabled);
+
+        // Modern and legacy clients both negotiate uplink_mic_active == 1 once host backend is ready.
+        let s_modern_on = vibe_client_connect_and_launch_with_catalog(
+            ep.as_ptr(), viewer, server_pin, 1, 1920, 1080, 6000, 15000, modern_mic_cat.as_ptr(), std::ptr::null_mut(),
+        );
+        assert!((s_modern_on as i64) > 0);
+        assert_eq!(crate::vibe_client_mic_uplink_active(s_modern_on), 1);
+        vibe_client_close(s_modern_on);
+
+        let s_legacy_on = crate::vibe_client_connect_and_launch(
+            ep.as_ptr(), viewer, server_pin, 1, 1920, 1080, 6000, 15000, &mut init_br,
+        );
+        assert!((s_legacy_on as i64) > 0);
+        assert_eq!(crate::vibe_client_mic_uplink_active(s_legacy_on), 1);
+        vibe_client_close(s_legacy_on);
+
+        vibe_server_stop(server);
+        vibe_identity_destroy(host);
+        vibe_identity_destroy(viewer);
+        crate::vibe_free_string(server_pin);
+        crate::vibe_free_string(client_pin);
+    }
+}
+
+
 

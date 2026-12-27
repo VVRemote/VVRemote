@@ -575,6 +575,7 @@ extern "C" {
   int vibe_server_revoke_ed25519(uint64_t server_handle, const char *ed25519_line_or_hex);
   int vibe_server_set_avc_sdr_only(uint64_t server_handle);
   int vibe_server_set_virtual_display_capable(uint64_t server_handle, uint8_t capable);
+  int vibe_server_set_mic_uplink_capable(uint64_t server_handle, uint8_t capable);
   int vibe_server_set_desktop_mode(uint64_t server_handle, uint32_t width, uint32_t height, uint32_t fps_x100);
   uint64_t vibe_server_active_media_session_id(uint64_t server_handle);
   // Single idle host worker. -1 invalid, 0 timeout (max 250 ms), 1 wake.

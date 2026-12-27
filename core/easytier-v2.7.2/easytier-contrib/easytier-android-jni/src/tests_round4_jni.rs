@@ -828,3 +828,73 @@ fn exercise_live_display_capability(capable: bool) {
     vibe_identity_destroy(cli_id);
     vibe_identity_destroy(srv_id);
 }
+
+#[test]
+fn jni_mic_uplink_active_reflects_host_capability() {
+    use crate::vibe_jni_media_obs::Java_com_limelight_vibe_VibeQuicNativeBridge_nativeIsMicUplinkActive;
+
+    let mut jni_harness = MockJniHarness::new();
+    let srv_cn = CString::new("jni-mic-cap-srv").unwrap();
+    let cli_cn = CString::new("jni-mic-cap-cli").unwrap();
+    let (mut srv_pub, mut cli_pub) = (ptr::null_mut(), ptr::null_mut());
+    let srv_id = unsafe { vibe_identity_generate(srv_cn.as_ptr(), &mut srv_pub) };
+    let cli_id = unsafe { vibe_identity_generate(cli_cn.as_ptr(), &mut cli_pub) };
+    let srv_hex = unsafe { CStr::from_ptr(srv_pub).to_str().unwrap().to_owned() };
+    let cli_hex = unsafe { CStr::from_ptr(cli_pub).to_str().unwrap().to_owned() };
+    vibe_free_string(srv_pub);
+    vibe_free_string(cli_pub);
+
+    let bind_c = CString::new("127.0.0.1:0").unwrap();
+    let mut port: u16 = 0;
+    let srv_h = unsafe { vibe_server_start(bind_c.as_ptr(), srv_id, srv_cn.as_ptr(), &mut port) };
+    assert_ne!(srv_h, 0);
+    let addr_c = CString::new(format!("127.0.0.1:{}", port)).unwrap();
+    let srv_c = CString::new(srv_hex).unwrap();
+    let cli_c = CString::new(cli_hex).unwrap();
+    unsafe {
+        vibe_server_authorize_ed25519(srv_h, cli_c.as_ptr(), PERM_ALL_DEFAULT);
+    }
+
+    assert_eq!(
+        Java_com_limelight_vibe_VibeQuicNativeBridge_nativeIsMicUplinkActive(
+            jni_harness.env(),
+            JClass::default(),
+            0,
+        ),
+        0
+    );
+
+    for capable in [0u8, 1u8] {
+        assert_eq!(
+            vibe_quic_core::ffi::vibe_server_set_mic_uplink_capable(srv_h, capable),
+            0
+        );
+        let mut init_kbps = 0u32;
+        let cli_h = unsafe {
+            vibe_client_connect_and_launch(
+                addr_c.as_ptr(),
+                cli_id,
+                srv_c.as_ptr(),
+                1,
+                1920,
+                1080,
+                6_000,
+                20_000,
+                &mut init_kbps,
+            )
+        };
+        assert!((cli_h as i64) > 0);
+        let active = Java_com_limelight_vibe_VibeQuicNativeBridge_nativeIsMicUplinkActive(
+            jni_harness.env(),
+            JClass::default(),
+            cli_h as jlong,
+        );
+        assert_eq!(active, i32::from(capable));
+        vibe_client_close(cli_h);
+        std::thread::sleep(Duration::from_millis(50));
+    }
+
+    vibe_server_stop(srv_h);
+    vibe_identity_destroy(cli_id);
+    vibe_identity_destroy(srv_id);
+}

@@ -155,6 +155,10 @@ namespace vibe::local_ipc {
           {"vdd_disconnect_grace_sec", snap.vdd_disconnect_grace_sec},
           {"vdd_phase", snap.vdd_phase},
           {"uplink_mic_frames_decoded", snap.uplink_mic_frames_decoded},
+          {"uplink_mic_backend_ready", snap.uplink_mic_backend_ready},
+          {"uplink_mic_backend_name", snap.uplink_mic_backend_name},
+          {"uplink_mic_device_name", snap.uplink_mic_device_name},
+          {"uplink_mic_ring_overflow_samples", snap.uplink_mic_ring_overflow_samples},
           {"easytier_enabled", config_store_.value("easytier_enabled", false)},
         };
       }
@@ -341,6 +345,9 @@ namespace vibe::local_ipc {
           {"target_max_bitrate_kbps", config_store_.value("max_bitrate", 80000)},
           {"active_fec_pct", config_store_.value("fec_percentage", 10)},
           {"uplink_mic_frames_decoded", snap.uplink_mic_frames_decoded},
+          {"uplink_mic_backend_ready", snap.uplink_mic_backend_ready},
+          {"uplink_mic_device_name", snap.uplink_mic_device_name},
+          {"uplink_mic_ring_overflow_samples", snap.uplink_mic_ring_overflow_samples},
           {"vdd_phase", snap.vdd_phase},
         };
       }

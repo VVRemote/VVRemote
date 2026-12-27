@@ -31,6 +31,7 @@
 #include "platform/windows/win32_privacy_curtain.h"
 #include "vibe_abr/vibe_target_abr.h"
 #include "vibe_quic/vsp_uplink_mic_decoder.h"
+#include "vibe_quic/vsp_virtual_mic_backend.h"
 #include "vsp_host_input_mapping.h"
 #include "vsp_network_policy.h"
 #include "vsp_session_bridge.h"
@@ -52,6 +53,10 @@ namespace vibe::coordinator {
     uint32_t vdd_disconnect_grace_sec = static_cast<uint32_t>(policy::kDefaultVddDisconnectGraceSec);
     uint32_t vdd_phase = 0;
     uint64_t uplink_mic_frames_decoded = 0;
+    bool uplink_mic_backend_ready = false;
+    std::string uplink_mic_backend_name;
+    std::string uplink_mic_device_name;
+    uint64_t uplink_mic_ring_overflow_samples = 0;
   };
 
   class VspHostCoordinator {
@@ -203,6 +208,17 @@ namespace vibe::coordinator {
 
     bool on_uplink_mic_packet(const vibe::quic::UplinkMicPacket &pkt) noexcept;
 
+    void set_virtual_mic_backend_override(std::shared_ptr<vibe::audio::IVirtualMicBackend> backend) noexcept;
+    void configure_virtual_mic_device(std::string preferred_device) noexcept;
+
+    [[nodiscard]] bool is_virtual_mic_ready() const noexcept {
+      return virtual_mic_pump_.is_ready();
+    }
+
+    [[nodiscard]] vibe::audio::VirtualMicStatus virtual_mic_status() const noexcept {
+      return virtual_mic_pump_.status();
+    }
+
     [[nodiscard]] vibe::audio::HostUplinkMicSink &uplink_mic_sink() noexcept {
       return uplink_mic_sink_;
     }
@@ -219,6 +235,7 @@ namespace vibe::coordinator {
     void clear_privacy_lock_locked() noexcept;
     void sync_win32_secure_desktop_broker_gate() noexcept;
     void sync_gateway_port_mapper_for_port(uint16_t udp_port) noexcept;
+    void sync_virtual_mic_backend_locked(const std::shared_ptr<vibe::quic::VspServerRuntime> &rt) noexcept;
     void reconcile_client_identity_and_curtain_locked(uint32_t &inout_live_perms, uint64_t now_us) noexcept;
 
     mutable std::mutex lifecycle_mutex_;
@@ -267,6 +284,11 @@ namespace vibe::coordinator {
     std::optional<VibeCReconfigureEvent> pending_session_reconfigure_;
 
     vibe::audio::HostUplinkMicSink uplink_mic_sink_ {};
+    mutable std::mutex virtual_mic_cfg_mutex_;
+    std::shared_ptr<vibe::audio::IVirtualMicBackend> virtual_mic_override_;
+    std::string virtual_mic_preferred_device_;
+    bool virtual_mic_override_dirty_ = false;
+    vibe::audio::VirtualMicPlaybackPump virtual_mic_pump_ {};
     platf::privacy_curtain::HostPrivacyCurtainController privacy_curtain_ {};
     vibe::vdd::VspVirtualDisplayLifecycleManager vdd_lifecycle_ {};
   };

@@ -243,6 +243,9 @@ namespace vibe::host_daemon {
         {"privacy_screen_locked", snap.privacy_screen_locked},
         {"vdd_disconnect_grace_sec", snap.vdd_disconnect_grace_sec},
         {"vdd_phase", snap.vdd_phase},
+        {"uplink_mic_backend_ready", snap.uplink_mic_backend_ready},
+        {"uplink_mic_backend_name", snap.uplink_mic_backend_name},
+        {"uplink_mic_device_name", snap.uplink_mic_device_name},
         {"easytier_enabled", et_snap.running},
       };
       if (!active_name.empty()) {
@@ -472,6 +475,9 @@ namespace vibe::host_daemon {
       data["target_max_bitrate_kbps"] = stream_bitrate_kbps_.load(std::memory_order_relaxed);
       data["active_fec_pct"] = config_store_.value("fec_percentage", 10);
       data["uplink_mic_frames_decoded"] = snap.uplink_mic_frames_decoded;
+      data["uplink_mic_backend_ready"] = snap.uplink_mic_backend_ready;
+      data["uplink_mic_device_name"] = snap.uplink_mic_device_name;
+      data["uplink_mic_ring_overflow_samples"] = snap.uplink_mic_ring_overflow_samples;
       data["frames_encoded"] = frames_encoded_.load(std::memory_order_relaxed);
       data["vdd_phase"] = snap.vdd_phase;
       return data;
@@ -514,6 +520,7 @@ namespace vibe::host_daemon {
           {"download_dir", os_bridge_.download_directory()}, {"received_files", std::move(files_arr)},
           {"audio_supported_os", audio_env.supported_os}, {"audio_physical_render_count", audio_env.physical_render_count},
           {"audio_virtual_sink_installed", audio_env.virtual_sink_installed}, {"audio_virtual_sink_name", audio_env.virtual_sink_name},
+          {"uplink_mic_backend_ready", snap.uplink_mic_backend_ready}, {"uplink_mic_backend_name", snap.uplink_mic_backend_name}, {"uplink_mic_device_name", snap.uplink_mic_device_name},
         };
         append_easytier_diagnostics(diag, et_snap);
         return diag;

@@ -277,6 +277,9 @@ int main() {
     VIBE_IPC_CHECK(st["result"]["host_enabled"] == true);
     VIBE_IPC_CHECK(st["result"]["quic_bound_port"] == 47999);
     VIBE_IPC_CHECK(st["result"]["host_ed25519_pubkey_hex"].get<std::string>().size() == 64U);
+    VIBE_IPC_CHECK(st["result"].contains("uplink_mic_backend_ready"));
+    VIBE_IPC_CHECK(st["result"].contains("uplink_mic_backend_name"));
+    VIBE_IPC_CHECK(st["result"].contains("uplink_mic_device_name"));
   }
 
   // 2. Full Config Read + Port Clamping on Save

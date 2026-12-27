@@ -105,6 +105,7 @@ namespace vibe::coordinator {
 
   VspCoordinatorStatusSnapshot VspHostCoordinator::status() const noexcept {
     const auto mic_stats = uplink_mic_sink_.stats();
+    const auto mic_status = virtual_mic_pump_.status();
     const auto vdd_snap = vdd_lifecycle_.snapshot();
     VspCoordinatorStatusSnapshot snap {};
     snap.quic_running = is_active();
@@ -123,7 +124,54 @@ namespace vibe::coordinator {
     snap.vdd_disconnect_grace_sec = vdd_snap.configured_grace_sec;
     snap.vdd_phase = static_cast<uint32_t>(vdd_snap.phase);
     snap.uplink_mic_frames_decoded = mic_stats.vm_mulaw_frames_decoded + mic_stats.opus_frames_decoded;
+    snap.uplink_mic_backend_ready =
+      duplex_mic_aec_enabled_.load(std::memory_order_acquire) && mic_status.ready;
+    snap.uplink_mic_backend_name = mic_status.backend_name;
+    snap.uplink_mic_device_name = mic_status.device_name;
+    snap.uplink_mic_ring_overflow_samples = mic_stats.ring_overflow_samples_dropped;
     return snap;
+  }
+
+  void VspHostCoordinator::set_virtual_mic_backend_override(
+    std::shared_ptr<vibe::audio::IVirtualMicBackend> backend
+  ) noexcept {
+    std::lock_guard<std::mutex> lk(virtual_mic_cfg_mutex_);
+    virtual_mic_override_ = std::move(backend);
+    virtual_mic_override_dirty_ = true;
+  }
+
+  void VspHostCoordinator::configure_virtual_mic_device(std::string preferred_device) noexcept {
+    std::lock_guard<std::mutex> lk(virtual_mic_cfg_mutex_);
+    if (virtual_mic_preferred_device_ != preferred_device) {
+      virtual_mic_preferred_device_ = std::move(preferred_device);
+      virtual_mic_override_dirty_ = true;
+    }
+  }
+
+  void VspHostCoordinator::sync_virtual_mic_backend_locked(
+    const std::shared_ptr<vibe::quic::VspServerRuntime> &rt
+  ) noexcept {
+    const bool enabled = duplex_mic_aec_enabled_.load(std::memory_order_acquire);
+    std::shared_ptr<vibe::audio::IVirtualMicBackend> override_backend;
+    vibe::audio::VirtualMicConfig cfg {};
+    bool dirty = false;
+    {
+      std::lock_guard<std::mutex> lk(virtual_mic_cfg_mutex_);
+      override_backend = virtual_mic_override_;
+      cfg.preferred_device_name = virtual_mic_preferred_device_;
+      dirty = virtual_mic_override_dirty_;
+      virtual_mic_override_dirty_ = false;
+    }
+
+    if (!enabled) {
+      virtual_mic_pump_.stop();
+    } else if (dirty || !virtual_mic_pump_.is_ready()) {
+      (void) virtual_mic_pump_.start(&uplink_mic_sink_, std::move(override_backend), cfg);
+    }
+
+    if (rt && rt->is_running()) {
+      (void) rt->set_mic_uplink_capable(enabled && virtual_mic_pump_.is_ready());
+    }
   }
 
   void VspHostCoordinator::configure_feature_flags(
@@ -224,6 +272,7 @@ namespace vibe::coordinator {
     }
     desktop_idle_sleeping_.store(false, std::memory_order_release);
     pending_idle_wake_flag_.store(false, std::memory_order_release);
+    virtual_mic_pump_.stop();
     uplink_mic_sink_.reset();
   }
 
@@ -277,6 +326,7 @@ namespace vibe::coordinator {
           }
         }
         sync_gateway_port_mapper_for_port(runtime_->bound_port());
+        sync_virtual_mic_backend_locked(runtime_);
         return true;
       }
     }
@@ -285,6 +335,7 @@ namespace vibe::coordinator {
 
     auto rt = std::make_shared<vibe::quic::VspServerRuntime>(cfg);
     if (!rt->start()) return false;
+    sync_virtual_mic_backend_locked(rt);
     auto br = std::make_unique<vibe::bridge::VspSessionBridge>(*rt, std::move(host_sinks));
 
     {
@@ -514,6 +565,8 @@ namespace vibe::coordinator {
           had_connected_client_ = false;
           tracked_client_ed25519_hex_.clear();
           if (bridge_) (void) bridge_->release_all_held_inputs();
+          uplink_mic_sink_.reset();
+          virtual_mic_pump_.on_client_disconnected();
           vdd_lifecycle_.on_client_disconnected(ed.last_disconnect_was_graceful, now_us);
         }
         while (runtime_->pop_privacy_curtain_event().has_value()) {
@@ -528,6 +581,8 @@ namespace vibe::coordinator {
       } else if (!now_conn && had_connected_client_) {
         had_connected_client_ = false;
         if (bridge_) (void) bridge_->release_all_held_inputs();
+        uplink_mic_sink_.reset();
+        virtual_mic_pump_.on_client_disconnected();
         privacy_curtain_.fail_safe_dismiss_all();
       }
     }
@@ -666,9 +721,15 @@ namespace vibe::coordinator {
   }
 
   bool VspHostCoordinator::on_uplink_mic_packet(const vibe::quic::UplinkMicPacket &pkt) noexcept {
-    if (!duplex_mic_aec_enabled_.load(std::memory_order_relaxed)) return false;
+    if (!duplex_mic_aec_enabled_.load(std::memory_order_relaxed) || !virtual_mic_pump_.is_ready()) {
+      return false;
+    }
     try {
-      return uplink_mic_sink_.ingest_packet(pkt, true);
+      const bool decoded = uplink_mic_sink_.ingest_packet(pkt, true);
+      if (decoded) {
+        virtual_mic_pump_.notify_samples_ready();
+      }
+      return decoded;
     } catch (...) {
       return false;
     }

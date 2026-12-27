@@ -60,6 +60,7 @@ namespace vibe::host_daemon {
         if (info && info->default_sink_name) *static_cast<std::string *>(user)=info->default_sink_name;
       };
       if (!complete(pa_context_get_server_info(context_,find_sink,&name)) || name.empty()) return false;
+      if (name == "vvremote_virtual_mic_sink" || name.rfind("vvremote_virtual_mic", 0) == 0) return false;
       auto find_monitor = [](pa_context *,const pa_sink_info *info,int end,void *user) {
         auto &self = *static_cast<PulseMonitor *>(user);
         if (end || !info || !info->monitor_source_name) return;

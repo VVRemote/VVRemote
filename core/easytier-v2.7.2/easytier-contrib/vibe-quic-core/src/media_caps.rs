@@ -323,6 +323,12 @@ pub fn negotiate_media_capabilities(
 ) -> (NegotiatedVideoFormat, NegotiatedAudioFormat) {
     let host_ltr = host.max_ltr_slots.min(MAX_PROTOCOL_LTR_SLOTS);
     let Some(client) = client_opt else {
+        let host_mic_ready = host
+            .audio
+            .as_ref()
+            .and_then(|a| a.uplink_mic.as_ref())
+            .is_some();
+        let legacy_mic_active = request_mic_uplink && host_mic_ready;
         return (
             NegotiatedVideoFormat {
                 codec: fallback_codec.max(CODEC_H264),
@@ -343,10 +349,10 @@ pub fn negotiate_media_capabilities(
                 downlink_channel_layout: AUDIO_LAYOUT_STEREO_2_0,
                 spatial_objects_active: false,
                 max_spatial_objects: 0,
-                uplink_mic_active: request_mic_uplink,
-                uplink_sample_rate_hz: if request_mic_uplink { 48_000 } else { 0 },
+                uplink_mic_active: legacy_mic_active,
+                uplink_sample_rate_hz: if legacy_mic_active { 48_000 } else { 0 },
                 client_hw_aec_active: false,
-                host_software_aec_active: request_mic_uplink,
+                host_software_aec_active: legacy_mic_active,
             },
         );
     };

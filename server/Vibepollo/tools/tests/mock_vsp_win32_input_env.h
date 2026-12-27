@@ -214,6 +214,7 @@ extern "C" {
   inline int vibe_server_active_route_cost(uint64_t) { return 0; }  // Direct loopback fixture.
   inline int vibe_server_update_route_cost(uint64_t, uint8_t) { ++g_route_cost_updates; return 0; }
   inline int vibe_server_set_desktop_idle(uint64_t, uint8_t) { return 0; }
+  inline int vibe_server_set_mic_uplink_capable(uint64_t, uint8_t) { return 0; }
   inline uint32_t vibe_server_get_relay_dropped_shards(uint64_t) { return 0; }
   inline int vibe_server_active_client_permissions(uint64_t, uint32_t *out_perms_mask) {
     if (!out_perms_mask) return -1;

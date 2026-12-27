@@ -93,6 +93,8 @@ public final class VibeQuicNativeBridge {
                 int renderRefAudioSeq, int acousticEchoDelayUs, @NonNull byte[] payloadBytes);
     }
 
+    public interface MicUplinkActiveInterceptor { boolean isMicUplinkActive(long clientHandle); }
+
     public interface KeyAllUpSyncInterceptor { int onSendKeyAllUpSync(long clientHandle, int trackId, int syncSeq); }
     public interface E2eDiagnosticPollInterceptor {
         @Nullable String onPollE2eDiagnostic(long clientHandle, int clampedDecodeQueueUs, int clampedDecodeDurUs, int targetFrameBudgetUs);
@@ -136,6 +138,7 @@ public final class VibeQuicNativeBridge {
     @Nullable private static volatile PointerKeyWheelInterceptor sPointerKeyWheelInterceptorForTest = null;
     @Nullable private static volatile PopVideoFrameInterceptor sPopVideoFrameInterceptorForTest = null;
     @Nullable private static volatile UplinkMicInterceptor sUplinkMicInterceptorForTest = null;
+    @Nullable private static volatile MicUplinkActiveInterceptor sMicUplinkActiveInterceptorForTest = null;
     @Nullable private static volatile KeyAllUpSyncInterceptor sKeyAllUpSyncInterceptorForTest = null;
     @Nullable private static volatile E2eDiagnosticPollInterceptor sE2eDiagnosticPollInterceptorForTest = null;
     @Nullable private static volatile HostPrivacyCurtainInterceptor sHostPrivacyCurtainInterceptorForTest = null;
@@ -181,6 +184,7 @@ public final class VibeQuicNativeBridge {
     public static void setPointerKeyWheelInterceptorForTest(@Nullable PointerKeyWheelInterceptor i) { sPointerKeyWheelInterceptorForTest = i; }
     public static void setPopVideoFrameInterceptorForTest(@Nullable PopVideoFrameInterceptor i) { sPopVideoFrameInterceptorForTest = i; }
     public static void setUplinkMicInterceptorForTest(@Nullable UplinkMicInterceptor i) { sUplinkMicInterceptorForTest = i; }
+    public static void setMicUplinkActiveInterceptorForTest(@Nullable MicUplinkActiveInterceptor i) { sMicUplinkActiveInterceptorForTest = i; }
     public static void setKeyAllUpSyncInterceptorForTest(@Nullable KeyAllUpSyncInterceptor i) { sKeyAllUpSyncInterceptorForTest = i; }
     public static void setE2eDiagnosticPollInterceptorForTest(@Nullable E2eDiagnosticPollInterceptor i) { sE2eDiagnosticPollInterceptorForTest = i; }
     public static void setHostPrivacyCurtainInterceptorForTest(@Nullable HostPrivacyCurtainInterceptor i) { sHostPrivacyCurtainInterceptorForTest = i; }
@@ -411,6 +415,14 @@ public final class VibeQuicNativeBridge {
                 clientHandle, trackId, frameSeq, clientTsUs, contactCount, packedBatch16Plus48N);
     }
 
+    public static boolean isMicUplinkActive(long clientHandle) {
+        if (clientHandle <= 0L) return false;
+        MicUplinkActiveInterceptor interceptor = sMicUplinkActiveInterceptorForTest;
+        if (interceptor != null) return interceptor.isMicUplinkActive(clientHandle);
+        if (!isNativeLoaded()) return false;
+        return nativeIsMicUplinkActive(clientHandle) == 1;
+    }
+
     public static int sendUplinkMicWithFlags(
             long clientHandle, int micSeq, int micFlags, int renderRefAudioSeq,
             int acousticEchoDelayUs, @NonNull byte[] payloadBytes
@@ -592,6 +604,8 @@ public final class VibeQuicNativeBridge {
             long clientHandle, int clientDecodeQueueUs, int clientDecodeDurUs, int targetFrameBudgetUs);
 
     // ---- Full-Duplex Bidirectional Audio Mic Uplink (Opus / G.711 VM + Explicit Flags & AEC) ----
+
+    public static native int nativeIsMicUplinkActive(long clientHandle);
 
     public static native int nativeSendUplinkMicWithFlags(
             long clientHandle, int micSeq, int micFlags,

@@ -51,6 +51,7 @@ HARNESS_CPP = r'''
 #include "src/easytier/pipe_spec_compiler.cpp"
 #include "src/easytier/easytier_runtime.cpp"
 #include "src/vibe_quic/vibe_quic_runtime.cpp"
+#include "src/vibe_quic/vsp_virtual_mic_backend.cpp"
 #include "src/vsp_session_bridge.cpp"
 #include "src/vsp_host_coordinator.cpp"
 #include "src/cbs_sps_policy.h"
@@ -465,6 +466,40 @@ int main() {
     coord.configure_feature_flags(false, true, true);
     vibe::quic::VspServerConfig scfg {};
     scfg.bind_address = "127.0.0.1:47999";
+    struct StandaloneMockVirtualMic final : vibe::audio::IVirtualMicBackend {
+      mutable std::mutex mu;
+      bool opened = false;
+      std::vector<int16_t> written;
+      bool open(const vibe::audio::VirtualMicConfig &) noexcept override {
+        std::lock_guard<std::mutex> lk(mu);
+        opened = true;
+        return true;
+      }
+      void close() noexcept override {
+        std::lock_guard<std::mutex> lk(mu);
+        opened = false;
+      }
+      [[nodiscard]] bool is_ready() const noexcept override {
+        std::lock_guard<std::mutex> lk(mu);
+        return opened;
+      }
+      [[nodiscard]] vibe::audio::VirtualMicStatus status() const noexcept override {
+        std::lock_guard<std::mutex> lk(mu);
+        return {opened, "standalone-mock-mic", "Standalone Mock Mic", "standalone-mock-mic", ""};
+      }
+      bool write_pcm_48khz_mono(std::span<const int16_t> pcm) noexcept override {
+        std::lock_guard<std::mutex> lk(mu);
+        if (!opened) return false;
+        written.insert(written.end(), pcm.begin(), pcm.end());
+        return true;
+      }
+      std::size_t sample_count() const {
+        std::lock_guard<std::mutex> lk(mu);
+        return written.size();
+      }
+    };
+    auto standalone_mic = std::make_shared<StandaloneMockVirtualMic>();
+    coord.set_virtual_mic_backend_override(standalone_mic);
     assert(coord.start_or_reload(true, scfg, {}, false));
 
     std::vector<uint8_t> vm_pkt(164, 0xFFU);
@@ -481,10 +516,11 @@ int main() {
     coord.step_once(250000ULL);
     assert(!coord.is_desktop_idle_sleeping() && "Pumped uplink event MUST wake desktop idle state!");
     assert(coord.uplink_mic_sink().stats().vm_mulaw_frames_decoded == 1);
-    assert(coord.uplink_mic_sink().buffered_samples_48khz() == 480U);
-
-    std::array<int16_t, 480> out_pcm {};
-    assert(coord.uplink_mic_sink().pop_pcm_48khz(out_pcm) == 480U);
+    for (int i = 0; i < 50 && standalone_mic->sample_count() < 480U; ++i) {
+      std::this_thread::sleep_for(std::chrono::milliseconds(2));
+    }
+    assert(standalone_mic->sample_count() == 480U);
+    assert(coord.uplink_mic_sink().stats().ring_overflow_samples_dropped == 0U);
 
     const uint8_t dummy_nal[8] = {0, 0, 0, 1, 0x26, 1, 2, 3};
     assert(coord.on_encoded_video_access_unit(0, 30, true, false, dummy_nal, sizeof(dummy_nal)) > 0);
@@ -493,6 +529,7 @@ int main() {
     assert((g_last_sent_frame_flags & VSP_VIDEO_FLAG_DESKTOP_IDLE_WAKE) != 0U);
     coord.configure_feature_flags(true, true, true);
     coord.stop();
+    coord.set_virtual_mic_backend_override(nullptr);
   }
   // === 6. Phase-2 Synchronized C-ABI: Gamepad, 3-Tier Reconfigure, `input rights` Gate & Cursor Shape ===
   {
