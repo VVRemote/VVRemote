@@ -78,10 +78,10 @@ function routeLabel(route: FleetRouteBadge, paired = false) {
   }
 }
 
-function renderRouteBadge(route: FleetRouteBadge, paired = false) {
+function renderRouteBadge(route: FleetRouteBadge, paired = false, className?: string) {
   const tone = route === 'lan_direct' || route === 'self_local_host' ? 'emerald'
     : route === 'relay_pending_auth' ? 'amber' : 'sky';
-  return <Badge tone={tone}>{routeLabel(route, paired)}</Badge>;
+  return <Badge tone={tone} className={className}>{routeLabel(route, paired)}</Badge>;
 }
 
 function DeviceOsIcon({ device }: { device: FleetDeviceCard }) {
@@ -306,21 +306,22 @@ export function FleetScreenWallGrid({
       {hosts.map((host) => {
         const isLan = host.route_badge === 'lan_direct';
         const isRelay = host.route_badge === 'relay_pending_auth';
-        const dotColor = isLan ? 'bg-vd-secondary' : isRelay ? 'bg-vd-tertiary' : 'bg-vd-primary';
         const textColor = isLan ? 'text-vd-secondary' : isRelay ? 'text-vd-tertiary' : 'text-vd-primary';
+        const rttPrefix = host.route_badge === 'socks5'
+          ? (host.rtt_ms > 0 ? `${host.rtt_ms} ms · ` : '')
+          : `${host.rtt_ms} ms · `;
         return (
           <Card key={host.device_id} role="article" aria-label={host.display_name}
             className="p-3.5 flex flex-col justify-between gap-3">
-            <div className="flex items-center justify-between gap-2">
-              <div className="flex items-center gap-2 min-w-0">
-                <span role="img" aria-label={routeLabel(host.route_badge, host.paired)}
-                  className={cn('h-2 w-2 shrink-0 rounded-full', dotColor)} />
-                <h3 className="truncate font-display text-sm font-semibold text-vd-fg">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div className="flex items-center gap-2 min-w-0 max-w-full">
+                <h3 className="min-w-0 truncate font-display text-sm font-semibold text-vd-fg">
                   {host.display_name}
                 </h3>
+                {renderRouteBadge(host.route_badge, host.paired, 'shrink-0 px-2 py-0.5')}
               </div>
               <span className={cn('font-mono text-xs tabular-nums', textColor)}>
-                {host.route_badge === 'socks5' ? 'SOCKS5' : `${host.rtt_ms} ms`} · {formatResolutionShort(host.max_resolution)} {host.max_fps}Hz
+                {rttPrefix}{formatResolutionShort(host.max_resolution)} {host.max_fps}Hz
               </span>
             </div>
             <div className="aspect-video w-full rounded-[6px] border border-vd-border bg-vd-lowest p-3.5 flex flex-col justify-between">

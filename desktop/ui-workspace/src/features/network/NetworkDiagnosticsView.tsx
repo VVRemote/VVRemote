@@ -53,9 +53,10 @@ export function NetworkDiagnosticsView() {
     remoteNodes.length > 0 ? Math.round((directCount / remoteNodes.length) * 100) : 0;
 
   const stages = [
-    { label: tr('diagnostics.capture'), us: telemetry.capture_dur_us ?? 0, tone: 'bg-vd-primary' },
-    { label: tr('encoder.section'), us: telemetry.encode_dur_us ?? 0, tone: 'bg-vd-secondary' },
+    { label: tr('diagnostics.capture'), us: telemetry.capture_dur_us ?? 0, tone: 'bg-vd-primary', pattern: '' },
+    { label: tr('encoder.section'), us: telemetry.encode_dur_us ?? 0, tone: 'bg-vd-secondary', pattern: 'vd-latency-stripe' },
   ];
+  const activeStages = stages.filter((s) => s.us > 0);
   const totalUs = telemetry.host_processing_us ?? stages.reduce((acc, s) => acc + s.us, 0);
   const hasHistory = Boolean(telemetry.experiment_duration_ms);
   const hasActiveTelemetry = !hasHistory && (totalUs > 0 || Boolean(telemetry.requested_fps)) &&
@@ -326,18 +327,26 @@ export function NetworkDiagnosticsView() {
 
         {(hasActiveTelemetry || hasHistory) && <StreamPerformanceMetrics data={telemetry} />}
         {hasActiveTelemetry && totalUs > 0 && (
-          <div className="flex h-2.5 w-full overflow-hidden rounded-full bg-vd-highest">
-            {stages
-              .filter((s) => s.us > 0)
-              .map((s) => (
-                <div
-                  key={s.label}
-                  role="img" aria-label={`${s.label} ${formatMicrosToMs(s.us)}`}
-                  className={s.tone}
+          <div className="flex flex-col gap-2">
+            <div className="flex h-2.5 w-full gap-0.5 overflow-hidden rounded-full bg-vd-highest">
+              {activeStages.map((s) => (
+                <div key={s.label} role="img" aria-label={`${s.label} ${formatMicrosToMs(s.us)}`}
+                  className={cn(s.tone, s.pattern)}
                   style={{ width: `${Math.max(4, (s.us / Math.max(1, totalUs)) * 100)}%` }}
-                  title={`${s.label}: ${formatMicrosToMs(s.us)}`}
-                />
+                  title={`${s.label}: ${formatMicrosToMs(s.us)}`} />
               ))}
+            </div>
+            {activeStages.length > 0 && (
+              <ul className="flex flex-wrap items-center gap-x-4 gap-y-1 text-xs text-vd-muted tabular-nums">
+                {activeStages.map((s) => (
+                  <li key={s.label} className="inline-flex items-center gap-1.5">
+                    <span aria-hidden="true" className={cn('h-2.5 w-3.5 shrink-0 rounded-[2px]', s.tone, s.pattern)} />
+                    <span className="font-medium text-vd-fg">{s.label}</span>
+                    <span className="font-mono">{formatMicrosToMs(s.us)} ({Math.round((s.us / Math.max(1, totalUs)) * 100)}%)</span>
+                  </li>
+                ))}
+              </ul>
+            )}
           </div>
         )}
 
