@@ -3,8 +3,8 @@ import AVKit
 import UIKit
 
 /// The system receives the existing presentation layer. No second decoder or screen copy.
-@MainActor final class VVPictureInPicture: NSObject, AVPictureInPictureControllerDelegate,
-        AVPictureInPictureSampleBufferPlaybackDelegate {
+@MainActor final class VVPictureInPicture: NSObject, @preconcurrency AVPictureInPictureControllerDelegate,
+        @preconcurrency AVPictureInPictureSampleBufferPlaybackDelegate {
     static var supported: Bool { AVPictureInPictureController.isPictureInPictureSupported() }
     private var controller: AVPictureInPictureController?
     private var transition = false

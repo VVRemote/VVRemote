@@ -276,7 +276,7 @@ final class VVOpusAudio {
         do {
             if micWanted {
                 try audio.setCategory(.playAndRecord, mode: .voiceChat,
-                                      options: [.defaultToSpeaker, .allowBluetooth, .allowBluetoothA2DP])
+                                      options: [.defaultToSpeaker, .allowBluetoothHFP, .allowBluetoothA2DP])
             } else {
                 try audio.setCategory(.playback, mode: .default)
             }

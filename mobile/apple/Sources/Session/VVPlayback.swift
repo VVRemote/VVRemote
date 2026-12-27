@@ -67,6 +67,13 @@ final class VVPlayback {
         }
         guard started else { return }
         defer { readers.leave() }
+        // The authenticated connection already knows its route. Publish it before
+        // starting blocking readers rather than waiting for the first stats poll.
+        if let tier = VVRouteTier(rawValue: vv_route_cost(client)), tier != .unknown, tier != .relayBlocked {
+            let cap = currentSettings.effectiveBitrateKbps(forAddress: address, routeCost: tier.rawValue)
+            state.withLock { lastTier = tier }
+            onRouteTier?(tier == .lan, cap)
+        }
         DispatchQueue(label: "vv.ipad.video", qos: .userInteractive).async(group: readers) { [self] in
             if let reason = readVideo(), active { onDisconnect(reason) }
         }
@@ -331,7 +338,8 @@ final class VVPlayback {
     /// Serialize manual edits with path changes, keeping the same authenticated client.
     func applyVideo(_ edit: VVLiveVideo) async -> Bool {
         await withCheckedContinuation { continuation in
-            profile.async { [self] in
+            // Own the request on the serial profile queue, like a path change.
+            let request = DispatchWorkItem { [self] in
                 var raw = VVLiveStats()
                 guard active, vv_live_stats(client, &raw) == 0, let tier = VVRouteTier(rawValue: raw.route_cost),
                       tier != .relayBlocked, tier != .unknown, tier == edit.tier else {
@@ -368,11 +376,11 @@ final class VVPlayback {
                 }
                 continuation.resume(returning: updated)
             }
+            profile.async(execute: request)
         }
     }
 
-    private func updateRoute(_ tier: VVRouteTier, currentCodec: VVCodec, host: UInt64,
-                             hdr: Bool) {
+    private func updateRoute(_ tier: VVRouteTier, currentCodec: VVCodec, host: UInt64, hdr: Bool) {
         guard tier != .unknown, tier != .relayBlocked, tier != state.withLock({ lastTier }) else { return }
         profile.async { [self] in
             guard active, vv_route_cost(client) == tier.rawValue else { return }
