@@ -6,11 +6,11 @@ struct VVVideoFields: View {
     @Binding var rate: Int
 
     var body: some View {
-        let screen = UIScreen.main
-        let px = screen.nativeBounds.size
+        let screen = VVMediaPlayer.activeScreen
+        let px = screen?.nativeBounds.size ?? .zero
         let w = StreamProfile.evenDimension(max(px.width, px.height), fallback: 2732)
         let h = StreamProfile.evenDimension(min(px.width, px.height), fallback: 2048)
-        let maximum = min(144, max(30, screen.maximumFramesPerSecond))
+        let maximum = min(144, max(30, screen?.maximumFramesPerSecond ?? 60))
         Picker("settings.resolution", selection: $size) {
             (Text("settings.nativeRetina") + Text(verbatim: " (\(w)×\(h))")).tag("native")
             Text("settings.followHost").tag("host")

@@ -45,12 +45,13 @@ import UIKit
         guard !ended, idleDisabled == nil else { return }
         idleDisabled = UIApplication.shared.isIdleTimerDisabled
         UIApplication.shared.isIdleTimerDisabled = true
+        let screen = VVMediaPlayer.screen(for: player.view)
         let settings = StreamProfile.read(
-            maxFPS: UIScreen.main.maximumFramesPerSecond,
+            maxFPS: screen?.maximumFramesPerSecond ?? 60,
             hevc: VVMediaPlayer.supportsHEVC,
             av1: VVMediaPlayer.supportsAV1,
-            edr: VVMediaPlayer.displaySupportsEDR,
-            nativePixels: UIScreen.main.nativeBounds.size, deviceID: device.id
+            edr: VVMediaPlayer.displaySupportsEDR(on: screen),
+            nativePixels: screen?.nativeBounds.size ?? .zero, deviceID: device.id
         )
         stretch = settings.stretchToFit
         routeIsLan = VVStreamSettings.isLikelyLocalAddress(device.address)

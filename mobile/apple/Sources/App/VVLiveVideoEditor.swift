@@ -40,9 +40,10 @@ struct VVLiveVideoEditor: View {
                 }
                 ToolbarItem(placement: .confirmationAction) {
                     Button("stream.apply") {
-                        let screen = UIScreen.main
+                        let screen = VVMediaPlayer.activeScreen
                         let proposed = VVLiveVideo(tier: tier, size: size, rate: rate, mbps: mbps,
-                                native: screen.nativeBounds.size, maximumFPS: screen.maximumFramesPerSecond)
+                                native: screen?.nativeBounds.size ?? .zero,
+                                maximumFPS: screen?.maximumFramesPerSecond ?? 60)
                         saving = true
                         Task {
                             let accepted = await apply(proposed)
