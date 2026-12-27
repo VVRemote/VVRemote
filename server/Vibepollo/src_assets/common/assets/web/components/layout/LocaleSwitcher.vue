@@ -79,15 +79,15 @@ async function onChangeLocale(event: Event): Promise<void> {
   font-size: 13px;
 }
 
-:global(.app-shell--collapsed) .locale-switcher {
+:global(.app-shell--collapsed .locale-switcher) {
   justify-content: center;
 }
 
-:global(.app-shell--collapsed) .locale-switcher__label {
+:global(.app-shell--collapsed .locale-switcher__label) {
   display: none;
 }
 
-:global(.app-shell--collapsed) .locale-switcher__select {
+:global(.app-shell--collapsed .locale-switcher__select) {
   min-width: 0;
   width: 54px;
   padding-inline: 4px;

@@ -64,7 +64,7 @@
 
       <div
         ref="bodyRef"
-        class="relative flex-1 min-h-0 overflow-auto pr-1"
+        class="app-edit-modal__body relative flex-1 min-h-0 overflow-auto pr-1"
         style="padding-bottom: calc(env(safe-area-inset-bottom) + 0.5rem)"
       >
         <!-- Scroll affordance shadows: appear when more content is available -->
@@ -3425,6 +3425,11 @@ async function del() {
   image-rendering: auto;
 }
 
+.app-edit-modal__body {
+  scroll-padding-block-start: 1.5rem;
+  scroll-padding-block-end: calc(1.5rem + env(safe-area-inset-bottom));
+}
+
 /* Mobile-friendly modal sizing and sticky header/footer */
 @media (max-width: 640px) {
   :deep(.n-modal .n-card) {
@@ -3433,6 +3438,13 @@ async function del() {
     width: 100vw !important;
     height: 100dvh !important;
     max-height: 100dvh !important;
+    scroll-padding-block-start: 4.5rem;
+    scroll-padding-block-end: calc(4.5rem + env(safe-area-inset-bottom));
+  }
+
+  .app-edit-modal__body {
+    scroll-padding-block-start: 4.5rem;
+    scroll-padding-block-end: calc(4.5rem + env(safe-area-inset-bottom));
   }
 
   :deep(.n-modal .n-card .n-card__header),

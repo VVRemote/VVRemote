@@ -6,6 +6,7 @@
           <n-message-provider>
             <div class="min-h-screen flex flex-col bg-light dark:bg-dark text-dark dark:text-light">
               <header
+                ref="appHeader"
                 class="sticky top-0 z-30 h-14 flex items-center gap-4 px-4 border-b border-dark/10 dark:border-light/10 bg-light/70 dark:bg-dark/60 backdrop-blur supports-[backdrop-filter]:bg-light/40 supports-[backdrop-filter]:dark:bg-dark/40"
               >
                 <div class="flex items-center gap-3 min-w-0">
@@ -151,10 +152,13 @@ import { useAuthStore } from './stores/auth';
 import { useConfigStore } from '@/stores/config';
 import { storeToRefs } from 'pinia';
 import { useConnectivityStore } from '@/stores/connectivity';
+import { useLegacyScrollPaddingOverlay } from '@/composables/useLegacyScrollPaddingOverlay';
 
 // Sync Naive theme to existing dark mode class and pick colors from CSS vars
 const isDark = useDarkModeClassRef();
 const naiveOverrides = useNaiveThemeOverrides();
+const appHeader = ref<HTMLElement | null>(null);
+useLegacyScrollPaddingOverlay(appHeader, { edge: 'top', stack: true });
 
 const route = useRoute();
 const router = useRouter();

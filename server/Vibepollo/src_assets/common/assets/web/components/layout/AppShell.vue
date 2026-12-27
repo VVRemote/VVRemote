@@ -4,6 +4,7 @@ import { useI18n } from 'vue-i18n';
 import { useRoute } from 'vue-router';
 
 import { UiIcon } from '@/components/ui';
+import { useScrollPaddingOverlay } from '@/composables/useScrollPaddingOverlay';
 import { useSystemStore } from '@/stores/system';
 import LocaleSwitcher from './LocaleSwitcher.vue';
 import UpdateNotice from './UpdateNotice.vue';
@@ -100,7 +101,9 @@ function onKeydown(event: KeyboardEvent): void {
 
 watch(() => route.fullPath, closeMobileNavigation);
 let hostTimer: number | undefined;
+const mobileBar = ref<HTMLElement | null>(null);
 const navigation = ref<HTMLElement | null>(null);
+useScrollPaddingOverlay(mobileBar, { edge: 'top', active: isMobile });
 let navInvoker: HTMLElement | null = null;
 let previousOverflow: string | null = null;
 function restoreScroll(): void {
@@ -153,7 +156,7 @@ onBeforeUnmount(() => {
     <a class="vs-skip-link" href="#main-content" :inert="system.mobileNavOpen || undefined">{{
       t('ui.app.skip_to_content')
     }}</a>
-    <header class="mobile-bar" :inert="system.mobileNavOpen || undefined">
+    <header ref="mobileBar" class="mobile-bar" :inert="system.mobileNavOpen || undefined">
       <button
         class="icon-button"
         type="button"

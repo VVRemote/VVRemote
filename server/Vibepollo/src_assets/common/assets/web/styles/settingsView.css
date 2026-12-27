@@ -275,7 +275,7 @@
   box-shadow: var(--vs-shadow-overlay);
 }
 
-:global(.app-shell--collapsed) .save-bar {
+:global(.app-shell--collapsed .save-bar) {
   left: calc(var(--vs-navigation-width-collapsed) + var(--vs-space-32));
   width: auto;
 }
