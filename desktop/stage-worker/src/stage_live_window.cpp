@@ -189,6 +189,9 @@ namespace vibe::stage {
     bool ready = false;
     auto last_display_phase = StageDisplayTransition::Off;
     bool link_stalled = false, host_updating = false;
+    uint64_t handover_generation = 0;
+    uint32_t handover_epoch = 0;
+    Clock::time_point last_handover_at {};
     bool reconnecting = false;
     int retry_seconds = 0;
     Clock::time_point reconnect_deadline {};
@@ -744,6 +747,11 @@ namespace vibe::stage {
           const bool now_stalled = (wrc == VSP_WAIT_LINK_STALLED);
           if (now_stalled != link_stalled) {
             link_stalled = now_stalled;
+            if (now_stalled && (last_handover_at == Clock::time_point {} ||
+                Clock::now() - last_handover_at >= std::chrono::seconds(2))) {
+              last_handover_at = Clock::now();
+              (void)transport.notify_path_handover(++handover_generation, ++handover_epoch);
+            }
             redraw = true;
           }
           return true;

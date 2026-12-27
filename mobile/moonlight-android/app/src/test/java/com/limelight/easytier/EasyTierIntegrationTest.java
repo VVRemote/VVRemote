@@ -456,7 +456,6 @@ public class EasyTierIntegrationTest {
                 "init_native_diagnostics",
                 "get_last_error_json",
                 "collect_diagnostic_events",
-                "clear_diagnostic_events",
                 "Java_com_easytier_jni_EasyTierJNI_startPeerPipeJson",
                 "Java_com_easytier_jni_EasyTierJNI_collectNetworkInfos",
                 "Java_com_easytier_jni_EasyTierJNI_retainNetworkInstance",
@@ -465,7 +464,6 @@ public class EasyTierIntegrationTest {
                 "Java_com_easytier_jni_EasyTierJNI_initNativeDiagnostics",
                 "Java_com_easytier_jni_EasyTierJNI_getLastErrorJson",
                 "Java_com_easytier_jni_EasyTierJNI_collectDiagnosticEvents",
-                "Java_com_easytier_jni_EasyTierJNI_clearDiagnosticEvents",
                 "Java_com_limelight_vibe_VibeQuicNativeBridge_nativeConnectAndLaunchWithCatalog",
                 "Java_com_limelight_vibe_VibeQuicNativeBridge_nativeConnectAndLaunchWithCatalog"
         );

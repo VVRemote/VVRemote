@@ -231,7 +231,6 @@ use crate::crypto_pair::{VibeIdentity, hex_encode, parse_authorized_ed25519_pubk
 use crate::endpoint::{HostBootstrapSnapshot, VibeQuicClient, VibeQuicServer};
 use crate::gcc::VibeGccController;
 use crate::media_caps::MediaCapabilityCatalog;
-use crate::observability::E2eBottleneckAnalyzer;
 use crate::protocol::{AppSummary, HostCapabilities};
 
 pub(crate) static VIBE_RUNTIME: Lazy<tokio::runtime::Runtime> = Lazy::new(|| {
@@ -248,8 +247,6 @@ pub(crate) static IDENTITIES: Lazy<DashMap<u64, VibeIdentity>> = Lazy::new(DashM
 pub(crate) static SERVERS: Lazy<DashMap<u64, Arc<VibeQuicServer>>> = Lazy::new(DashMap::new);
 pub(crate) static CLIENTS: Lazy<DashMap<u64, Arc<VibeQuicClient>>> = Lazy::new(DashMap::new);
 pub(crate) static GCC_ENGINES: Lazy<DashMap<u64, Arc<Mutex<VibeGccController>>>> =
-    Lazy::new(DashMap::new);
-pub(crate) static E2E_ANALYZERS: Lazy<DashMap<u64, Arc<Mutex<E2eBottleneckAnalyzer>>>> =
     Lazy::new(DashMap::new);
 
 #[inline]

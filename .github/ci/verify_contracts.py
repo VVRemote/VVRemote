@@ -230,4 +230,131 @@ def swift_array(folder, name):
 
 assert swift_array("Session", "steps") == integer_array(windows_scale, "steps"), "iPad Windows scale options differ"
 assert swift_array("App", "experimentBits") == bits, "iPad experiment bits differ"
-print("Layout, shared protocol, HID, display scale, SudoVDA bundle and compliance gates verified")
+
+# Cross-layer export-usage gate: fail when exported FFI, JNI, host IPC, or Tauri handlers lack production callers.
+def _collect_prod_texts(dirs, suffixes, exclude_names=()):
+    out = {}
+    for d in dirs:
+        if not d.exists():
+            continue
+        for p in d.rglob("*"):
+            if not p.is_file() or p.suffix not in suffixes:
+                continue
+            rel = p.relative_to(root).as_posix()
+            if any(seg in rel for seg in ("target/", "node_modules/", "dist/", "build/", "/tests/", "/test/")):
+                continue
+            if p.name.startswith("test") or p.name.endswith("_test.rs") or p.name == "tests.rs":
+                continue
+            if p.name in exclude_names or "mock" in p.name.lower():
+                continue
+            out[rel] = p.read_text(encoding="utf-8", errors="ignore")
+    return out
+
+
+# 1. vibe-quic-core extern "C" exports
+_TEST_HARNESS_FFI_ALLOWLIST = {
+    "vibe_gcc_create",
+    "vibe_gcc_mark_server_ltr",
+    "vibe_gcc_step_burst",
+    "vibe_gcc_destroy",
+    "vibe_identity_generate",
+    "vibe_client_connect_and_launch",
+    "vibe_server_set_virtual_display_capable",
+    "vibe_client_send_uplink_mic",
+}
+_ffi_caller_texts = _collect_prod_texts(
+    [
+        root / "desktop/stage-worker/src",
+        root / "desktop/src-tauri/src",
+        root / "server/Vibepollo/src",
+        root / "mobile/apple/Bridge",
+        root / "mobile/apple/Sources",
+        root / "core/easytier-v2.7.2/easytier-contrib/easytier-android-jni/src",
+    ],
+    {".rs", ".c", ".cpp", ".cc", ".h", ".hpp", ".swift", ".mm", ".m"},
+    exclude_names=("vibe_quic_ffi.h",),
+)
+_ffi_caller_blob = "\n".join(_ffi_caller_texts.values())
+_uncalled_ffi = []
+for p in sorted(rust_dir.glob("*.rs")):
+    if p.name.startswith("test") or p.name == "tests.rs":
+        continue
+    src = p.read_text(encoding="utf-8")
+    for sym in re.findall(r'pub\s+(?:unsafe\s+)?extern\s+"C"\s+fn\s+(\w+)', src):
+        if sym in _TEST_HARNESS_FFI_ALLOWLIST:
+            continue
+        if not re.search(r"\b" + re.escape(sym) + r"\b", _ffi_caller_blob):
+            _uncalled_ffi.append(sym)
+assert not _uncalled_ffi, f"Uncalled vibe-quic-core extern C exports: {_uncalled_ffi}"
+
+# 2. easytier-android-jni Java_* exports and EasyTierJNI.java native declarations
+_jni_dir = root / "core/easytier-v2.7.2/easytier-contrib/easytier-android-jni/src"
+_java_prod = _collect_prod_texts(
+    [root / "mobile/moonlight-android/app/src/main/java"],
+    {".java", ".kt"},
+)
+_java_decl_lines = []
+_java_call_lines = []
+for txt in _java_prod.values():
+    for line in txt.splitlines():
+        if re.search(r"\bnative\b", line):
+            _java_decl_lines.append(line)
+        else:
+            _java_call_lines.append(line)
+_java_decl_blob = "\n".join(_java_decl_lines)
+_java_call_blob = "\n".join(_java_call_lines)
+_jni_exports = set()
+_uncalled_jni = []
+for p in sorted(_jni_dir.glob("*.rs")):
+    if p.name.startswith("test") or p.name == "tests.rs":
+        continue
+    src = p.read_text(encoding="utf-8")
+    for sym in re.findall(r'pub\s+(?:unsafe\s+)?extern\s+"(?:system|C)"\s+fn\s+(Java_\w+)', src):
+        _jni_exports.add(sym)
+        method = sym.split("_")[-1]
+        has_decl = bool(re.search(r"\b" + re.escape(method) + r"\s*\(", _java_decl_blob))
+        has_call = bool(re.search(r"(?:::|\b)" + re.escape(method) + r"(?:\s*\(|\b)", _java_call_blob))
+        if not (has_decl and has_call):
+            _uncalled_jni.append(sym)
+assert not _uncalled_jni, f"Orphaned or uncalled Android JNI exports: {_uncalled_jni}"
+
+_easytier_jni_java = (root / "mobile/moonlight-android/app/src/main/java/com/easytier/jni/EasyTierJNI.java").read_text(encoding="utf-8")
+_bad_et_natives = []
+for method in re.findall(r"\bnative\s+[\w<>\[\]]+\s+(\w+)\s*\(", _easytier_jni_java):
+    expected_sym = f"Java_com_easytier_jni_EasyTierJNI_{method}"
+    has_call = bool(re.search(r"\b" + re.escape(method) + r"\s*\(", _java_call_blob))
+    if expected_sym not in _jni_exports or not has_call:
+        _bad_et_natives.append(method)
+assert not _bad_et_natives, f"EasyTierJNI.java native methods missing Rust export or Java caller: {_bad_et_natives}"
+
+# 3. host_daemon_backend.h IPC methods
+_hdb = (native / "host_daemon_backend.h").read_text(encoding="utf-8")
+_ipc_callers = _collect_prod_texts(
+    [root / "desktop/src-tauri/src", native],
+    {".rs", ".cpp", ".h"},
+    exclude_names=("host_daemon_backend.h",),
+)
+_ipc_caller_blob = "\n".join(_ipc_callers.values())
+_uncalled_ipc = [m for m in re.findall(r'method\s*==\s*"([^"]+)"', _hdb) if f'"{m}"' not in _ipc_caller_blob]
+assert not _uncalled_ipc, f"Uncalled host_daemon_backend.h IPC methods: {_uncalled_ipc}"
+
+# 4. tauri::generate_handler! commands
+_tauri_lib = (tauri / "src/lib.rs").read_text(encoding="utf-8")
+_gh_match = re.search(r"tauri::generate_handler!\[(.*?)\n\s*\]", _tauri_lib, re.S)
+assert _gh_match, "tauri::generate_handler! not found in desktop/src-tauri/src/lib.rs"
+_tauri_cmds = []
+for raw_line in _gh_match.group(1).splitlines():
+    line = raw_line.split("//", 1)[0].strip().rstrip(",")
+    if not line or line.startswith("#["):
+        continue
+    _tauri_cmds.append(line.split("::")[-1])
+_ui_prod = _collect_prod_texts(
+    [root / "desktop/ui-workspace/src"],
+    {".ts", ".tsx"},
+    exclude_names=("tauriMockHandlers.ts",),
+)
+_ui_prod_blob = "\n".join(_ui_prod.values())
+_uncalled_tauri = [c for c in _tauri_cmds if (f"'{c}'" not in _ui_prod_blob and f'"{c}"' not in _ui_prod_blob)]
+assert not _uncalled_tauri, f"Uncalled Tauri commands in generate_handler!: {_uncalled_tauri}"
+
+print("Layout, shared protocol, HID, display scale, SudoVDA bundle, export usage and compliance gates verified")

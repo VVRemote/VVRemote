@@ -557,14 +557,6 @@ namespace vibe::host_daemon {
         if (result > 0) records_.pin = {uint64_t(result), client_label(params.value("device_name", std::string{}))};
         return controller_pin_result(result);
       }
-      if (method == "host.get_clipboard") {
-        return nlohmann::json {{"ok", true}, {"text", os_bridge_.read_clipboard_utf8()}};
-      }
-      if (method == "host.set_clipboard") {
-        const std::string text = params.value("text", std::string {});
-        const bool ok = os_bridge_.write_clipboard_utf8(text);
-        return nlohmann::json {{"ok", ok}};
-      }
       return std::nullopt;
     }
 

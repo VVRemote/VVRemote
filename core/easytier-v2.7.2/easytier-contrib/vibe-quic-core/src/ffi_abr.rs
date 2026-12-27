@@ -11,7 +11,7 @@ use once_cell::sync::Lazy;
 
 use crate::crypto_pair::hex_decode_32;
 use crate::desktop_abr::{
-    CursorLruByteTracker, DesktopCaptureHealth, DesktopIdleGate, IdleGateTickInput, RoiDirtyRect,
+    DesktopCaptureHealth, DesktopIdleGate, IdleGateTickInput, RoiDirtyRect,
     RoiQpMapBuilder, SpsVuiLowLatencyParams,
 };
 use crate::media_caps::{CODEC_H264, CODEC_HEVC, MediaCapabilityCatalog};
@@ -23,18 +23,12 @@ use crate::{
 };
 
 static IDLE_GATES: Lazy<DashMap<u64, Arc<Mutex<DesktopIdleGate>>>> = Lazy::new(DashMap::new);
-static CURSOR_LRUS: Lazy<DashMap<u64, Arc<Mutex<CursorLruByteTracker>>>> = Lazy::new(DashMap::new);
 const MAX_SAFE_DIRTY_RECT_SLICE: usize =
     (isize::MAX as usize) / std::mem::size_of::<RoiDirtyRect>();
 
 #[inline]
 fn get_idle_gate(handle: u64) -> Option<Arc<Mutex<DesktopIdleGate>>> {
     IDLE_GATES.get(&handle).map(|r| Arc::clone(r.value()))
-}
-
-#[inline]
-fn get_cursor_lru(handle: u64) -> Option<Arc<Mutex<CursorLruByteTracker>>> {
-    CURSOR_LRUS.get(&handle).map(|r| Arc::clone(r.value()))
 }
 
 /// Cross-language 16-byte C-ABI ROI dirty rectangle (`vibe_quic_ffi.h:260-266`).
@@ -141,60 +135,6 @@ pub unsafe extern "C" fn vibe_idle_gate_step(
 
 #[unsafe(no_mangle)]
 #[allow(clippy::too_many_arguments)]
-pub unsafe extern "C" fn vibe_idle_gate_step_with_capture_health(
-    handle: u64,
-    now_us: u64,
-    dirty_rect_count: u32,
-    srtt_us: u64,
-    client_has_decoded: u8,
-    client_last_decoded_frame_id: u32,
-    loss_repair_requested: u8,
-    has_acked_ltr_slot: u8,
-    acked_ltr_slot: u8,
-    capture_health: u8,
-    out_privilege_blocked_kind: *mut u8,
-    out_decision: *mut VibeCIdleGateDecision,
-) -> c_int {
-    ffi_catch!(-1, || {
-        if out_decision.is_null() {
-            return -1;
-        }
-        let Some(gate) = get_idle_gate(handle) else {
-            return -1;
-        };
-        let out = gate.lock().unwrap().step(IdleGateTickInput {
-            now_us,
-            dirty_rect_count,
-            srtt_us,
-            client_has_decoded: client_has_decoded != 0,
-            client_last_decoded_frame_id,
-            loss_repair_requested: loss_repair_requested != 0,
-            acked_ltr_slot: (has_acked_ltr_slot != 0).then_some(acked_ltr_slot & 0x03),
-            capture_health: DesktopCaptureHealth::from_u8(capture_health),
-        });
-        unsafe {
-            if !out_privilege_blocked_kind.is_null() {
-                *out_privilege_blocked_kind = out.privilege_blocked_kind;
-            }
-            *out_decision = VibeCIdleGateDecision {
-                phase: out.phase as u8,
-                should_encode_frame: u8::from(out.should_encode_frame),
-                wakeup_from_deep_sleep: u8::from(out.wakeup_from_deep_sleep),
-                force_ltr_repair_pto: u8::from(out.force_ltr_repair_pto),
-                has_pto_ref_ltr_slot: u8::from(out.pto_ref_ltr_slot.is_some()),
-                pto_ref_ltr_slot: out.pto_ref_ltr_slot.unwrap_or(0),
-                force_intra_fallback: u8::from(out.force_intra_fallback),
-                min_parity_shards: out.min_parity_shards,
-                anchor_still_frame_id: out.anchor_still_frame_id.unwrap_or(0),
-                latest_emitted_frame_id: out.latest_emitted_frame_id.unwrap_or(0),
-            };
-        }
-        0
-    })
-}
-
-#[unsafe(no_mangle)]
-#[allow(clippy::too_many_arguments)]
 pub unsafe extern "C" fn vibe_build_roi_qp_map(
     frame_width: u32,
     frame_height: u32,
@@ -250,33 +190,6 @@ pub unsafe extern "C" fn vibe_compute_sps_vui_low_latency(
             *out_params = SpsVuiLowLatencyParams::compute(active_ltr_slots);
         }
         0
-    })
-}
-
-#[unsafe(no_mangle)]
-pub extern "C" fn vibe_cursor_lru_create() -> u64 {
-    ffi_catch!(0, || {
-        let h = NEXT_HANDLE_ID.fetch_add(1, Ordering::Relaxed);
-        CURSOR_LRUS.insert(h, Arc::new(Mutex::new(CursorLruByteTracker::new())));
-        h
-    })
-}
-
-#[unsafe(no_mangle)]
-pub extern "C" fn vibe_cursor_lru_destroy(handle: u64) {
-    ffi_catch!((), || {
-        CURSOR_LRUS.remove(&handle);
-    });
-}
-
-#[unsafe(no_mangle)]
-pub extern "C" fn vibe_cursor_lru_record(handle: u64, shape_hash: u64, w: u32, h: u32) -> c_int {
-    ffi_catch!(-1, || {
-        let Some(lru) = get_cursor_lru(handle) else {
-            return -1;
-        };
-        let hit = lru.lock().unwrap().record_cursor(shape_hash, w, h).0;
-        c_int::from(hit)
     })
 }
 

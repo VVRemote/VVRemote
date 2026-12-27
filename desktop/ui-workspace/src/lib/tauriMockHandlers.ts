@@ -348,12 +348,6 @@ export function invokeMockDesktopCommand<T>(
     case 'hide_workbench_to_zero_ram_tray':
       mockMemory.stage_status.webview_destroyed_for_zero_ram = true;
       return { ok: true } as T;
-    case 'get_autostart_status':
-      return {
-        enabled: Boolean(mockMemory.host_config.vsp_autostart_enabled ?? true),
-        service_registered: Boolean(mockMemory.host_config.vsp_autostart_enabled ?? true),
-        user_logon_registered: Boolean(mockMemory.host_config.vsp_autostart_enabled ?? true),
-      } as T;
     case 'set_autostart_enabled': {
       const en = Boolean(args.enabled);
       mockMemory.host_config.vsp_autostart_enabled = en;
@@ -363,15 +357,6 @@ export function invokeMockDesktopCommand<T>(
         user_logon_registered: en,
       } as T;
     }
-    case 'get_host_audio_driver_status':
-      return structuredClone(
-        mockMemory.host_audio_driver ?? {
-          supported_os: true,
-          physical_render_count: 1,
-          virtual_sink_installed: false,
-          virtual_sink_name: '',
-        },
-      ) as T;
     case 'install_host_virtual_audio_driver': {
       if (!args.confirmed) {
         throw new Error(tr('errors.consent'));

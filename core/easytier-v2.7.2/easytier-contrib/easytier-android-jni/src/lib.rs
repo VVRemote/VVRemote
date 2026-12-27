@@ -16,12 +16,11 @@ mod tests;
 mod tests_round4_jni;
 
 pub use easytier_ffi::{
-    DIAG_LEVEL_INFO, KeyValuePair, clear_diagnostic_events, collect_diagnostic_events,
-    collect_network_infos, easytier_pipe_bind_vsp_server, easytier_pipe_start_json,
-    easytier_pipe_status_json, easytier_pipe_stop, easytier_pipe_validate_json, free_string,
-    get_error_msg, get_last_error_json, init_native_diagnostics, parse_config,
-    patch_port_forwards, refresh_network_routes, retain_network_instance, run_network_instance,
-    set_error_msg, set_system_dns_servers, set_tun_fd,
+    DIAG_LEVEL_INFO, KeyValuePair, collect_diagnostic_events, collect_network_infos,
+    easytier_pipe_bind_vsp_server, easytier_pipe_start_json, easytier_pipe_status_json,
+    easytier_pipe_stop, easytier_pipe_validate_json, free_string, get_error_msg,
+    get_last_error_json, init_native_diagnostics, refresh_network_routes, retain_network_instance,
+    set_error_msg, set_system_dns_servers,
 };
 pub use vibe_quic_core::ffi::*;
 use jni::JNIEnv;
@@ -209,85 +208,6 @@ pub extern "system" fn Java_com_easytier_jni_EasyTierJNI_startPeerPipeJson(
 }
 
 #[unsafe(no_mangle)]
-pub extern "system" fn Java_com_easytier_jni_EasyTierJNI_setTunFd(
-    mut env: JNIEnv,
-    _class: JClass,
-    inst_name: JString,
-    fd: jint,
-) -> jint {
-    Lazy::force(&LOGGER_INIT);
-    match catch_unwind(AssertUnwindSafe(|| {
-        let inst_name_cstr = match jstring_to_cstring(&mut env, &inst_name) {
-            Ok(cstr) => cstr,
-            Err(e) => {
-                record_jni_error(&format!("Invalid instance name: {}", e));
-                return -1;
-            }
-        };
-        unsafe { set_tun_fd(inst_name_cstr.as_ptr(), fd) }
-    })) {
-        Ok(code) => code,
-        Err(p) => {
-            record_jni_error(&format!("setTunFd panicked: {}", panic_to_string(p)));
-            -1
-        }
-    }
-}
-
-#[unsafe(no_mangle)]
-pub extern "system" fn Java_com_easytier_jni_EasyTierJNI_parseConfig(
-    mut env: JNIEnv,
-    _class: JClass,
-    config: JString,
-) -> jint {
-    Lazy::force(&LOGGER_INIT);
-    match catch_unwind(AssertUnwindSafe(|| {
-        let config_cstr = match jstring_to_cstring(&mut env, &config) {
-            Ok(cstr) => cstr,
-            Err(e) => {
-                record_jni_error(&format!("Invalid config string: {}", e));
-                return -1;
-            }
-        };
-        unsafe { parse_config(config_cstr.as_ptr()) }
-    })) {
-        Ok(code) => code,
-        Err(p) => {
-            record_jni_error(&format!("parseConfig panicked: {}", panic_to_string(p)));
-            -1
-        }
-    }
-}
-
-#[unsafe(no_mangle)]
-pub extern "system" fn Java_com_easytier_jni_EasyTierJNI_runNetworkInstance(
-    mut env: JNIEnv,
-    _class: JClass,
-    config: JString,
-) -> jint {
-    Lazy::force(&LOGGER_INIT);
-    match catch_unwind(AssertUnwindSafe(|| {
-        let config_cstr = match jstring_to_cstring(&mut env, &config) {
-            Ok(cstr) => cstr,
-            Err(e) => {
-                record_jni_error(&format!("Invalid config string: {}", e));
-                return -1;
-            }
-        };
-        unsafe { run_network_instance(config_cstr.as_ptr()) }
-    })) {
-        Ok(code) => code,
-        Err(p) => {
-            record_jni_error(&format!(
-                "runNetworkInstance panicked: {}",
-                panic_to_string(p)
-            ));
-            -1
-        }
-    }
-}
-
-#[unsafe(no_mangle)]
 pub extern "system" fn Java_com_easytier_jni_EasyTierJNI_retainNetworkInstance(
     mut env: JNIEnv,
     _class: JClass,
@@ -312,42 +232,6 @@ pub extern "system" fn Java_com_easytier_jni_EasyTierJNI_retainNetworkInstance(
         Err(p) => {
             record_jni_error(&format!(
                 "retainNetworkInstance panicked: {}",
-                panic_to_string(p)
-            ));
-            -1
-        }
-    }
-}
-
-#[unsafe(no_mangle)]
-pub extern "system" fn Java_com_easytier_jni_EasyTierJNI_patchPortForwards(
-    mut env: JNIEnv,
-    _class: JClass,
-    inst_name: JString,
-    rules_json: JString,
-) -> jint {
-    Lazy::force(&LOGGER_INIT);
-    match catch_unwind(AssertUnwindSafe(|| {
-        let inst_c = match jstring_to_cstring(&mut env, &inst_name) {
-            Ok(c) => c,
-            Err(e) => {
-                record_jni_error(&format!("Invalid instance name: {}", e));
-                return -1;
-            }
-        };
-        let rules_c = match jstring_to_cstring(&mut env, &rules_json) {
-            Ok(c) => c,
-            Err(e) => {
-                record_jni_error(&format!("Invalid rules JSON: {}", e));
-                return -1;
-            }
-        };
-        unsafe { patch_port_forwards(inst_c.as_ptr(), rules_c.as_ptr()) }
-    })) {
-        Ok(code) => code,
-        Err(p) => {
-            record_jni_error(&format!(
-                "patchPortForwards panicked: {}",
                 panic_to_string(p)
             ));
             -1
@@ -531,13 +415,4 @@ pub extern "system" fn Java_com_easytier_jni_EasyTierJNI_collectDiagnosticEvents
             ptr::null_mut()
         }
     }
-}
-
-#[unsafe(no_mangle)]
-pub extern "system" fn Java_com_easytier_jni_EasyTierJNI_clearDiagnosticEvents(
-    _env: JNIEnv,
-    _class: JClass,
-) {
-    Lazy::force(&LOGGER_INIT);
-    let _ = catch_unwind(AssertUnwindSafe(|| clear_diagnostic_events()));
 }

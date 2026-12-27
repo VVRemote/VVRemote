@@ -8,8 +8,8 @@ pub mod tauri_commands {
     use crate::AppDaemonState;
     use crate::autostart::{AutostartStatus, autostart_status};
     use crate::host_audio_driver::{
-        HostAudioDriverInstallResult, HostAudioDriverStatus, install_valve_virtual_audio_driver,
-        audio_status_from_diagnostics, query_host_audio_driver_status,
+        HostAudioDriverInstallResult, audio_status_from_diagnostics,
+        install_valve_virtual_audio_driver,
     };
     use crate::controller_net::{
         PickedFileEntry, is_endpoint_owned_by_local_machine,
@@ -881,20 +881,8 @@ pub mod tauri_commands {
     }
 
     #[tauri::command]
-    pub async fn get_autostart_status() -> Result<AutostartStatus, String> {
-        autostart_status(None).await
-    }
-
-    #[tauri::command]
     pub async fn set_autostart_enabled(enabled: bool) -> Result<AutostartStatus, String> {
         autostart_status(Some(enabled)).await
-    }
-
-    #[tauri::command]
-    pub async fn get_host_audio_driver_status(
-        state: State<'_, AppDaemonState>,
-    ) -> Result<HostAudioDriverStatus, String> {
-        Ok(query_host_audio_driver_status(&state.host_ipc).await)
     }
 
     #[tauri::command]

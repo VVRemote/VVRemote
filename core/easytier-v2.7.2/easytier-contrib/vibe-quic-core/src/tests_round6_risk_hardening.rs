@@ -33,7 +33,7 @@ use crate::transport_os_bundle::DualOsUdpBundle;
 use crate::transport_overlay::AtomicPeerEpochFilter;
 use crate::{
     vibe_client_close, vibe_client_confirm_ltr_decoded, vibe_client_connect_and_launch_with_catalog,
-    vibe_client_notify_path_handover, vibe_client_pop_video_frame, vibe_free_string,
+    vibe_client_notify_path_handover_ex, vibe_client_pop_video_frame, vibe_free_string,
     vibe_identity_destroy, vibe_identity_generate, vibe_server_authorize_ed25519,
     vibe_server_send_video_frame_packetized_ex, vibe_server_start, vibe_server_stop,
 };
@@ -489,7 +489,14 @@ fn test_cross_ffi_concurrent_session_close_and_media_io_stress() {
             workers.push(thread::spawn(move || {
                 let mut ep = 1u64;
                 while !stop_c.load(Ordering::Relaxed) {
-                    let _ = vibe_client_notify_path_handover(cli_h, 100 + (round as u64) * 16 + ep);
+                    let _ = unsafe {
+                        vibe_client_notify_path_handover_ex(
+                            cli_h,
+                            100 + (round as u64) * 16 + ep,
+                            ep as u32,
+                            std::ptr::null(),
+                        )
+                    };
                     ep += 1;
                     thread::sleep(Duration::from_millis(2));
                 }

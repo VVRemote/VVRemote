@@ -499,30 +499,6 @@ pub unsafe extern "C" fn vibe_server_pop_ime_event(
 }
 
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn vibe_server_pop_ime_utf8(
-    server_handle: u64,
-    out_utf8: *mut *mut c_char,
-) -> c_int {
-    ffi_catch!(-1, || {
-        if out_utf8.is_null() {
-            return -1;
-        }
-        let Some(srv) = get_server(server_handle) else {
-            return -1;
-        };
-        match srv.pop_latest_ime() {
-            Some(msg) => {
-                unsafe {
-                    *out_utf8 = string_to_c_ptr(&msg.text_utf8);
-                }
-                msg.action as c_int
-            }
-            None => 0,
-        }
-    })
-}
-
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn vibe_server_poll_abr_decision(
     server_handle: u64,
     out_decision: *mut VibeCAbrDecision,

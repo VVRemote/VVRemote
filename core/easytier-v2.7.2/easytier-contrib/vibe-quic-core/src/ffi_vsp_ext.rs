@@ -1,5 +1,5 @@
 //! Extended C FFI Surface for VSP/1 v1.2 Modernized Capabilities with 100% `ffi_catch!`
-//! unwind protection, non-blocking `vibe_client_notify_path_handover`, strict `CStr::to_str()`
+//! unwind protection, non-blocking `vibe_client_notify_path_handover_ex`, strict `CStr::to_str()`
 //! IME UTF-8 validation, unconditional `POINTER_HAS_WHEEL_RX_RY` on cumulative wheel snapshots
 //! (`INP-R3-02`), and `CONTROLLER_ID_KEYBOARD_MOUSE (0xFF)` isolated input delivery.
 
@@ -13,8 +13,7 @@ use crate::protocol::{
     POINTER_HAS_WHEEL_RX_RY, ReconfigureSessionRequest,
 };
 use crate::{
-    IDENTITIES, ffi_block_on, VibeCE2eDiagnostic, cstr_to_string,
-    ffi_catch, get_client, get_server, string_to_c_ptr,
+    IDENTITIES, cstr_to_string, ffi_block_on, ffi_catch, get_client, get_server, string_to_c_ptr,
 };
 
 #[unsafe(no_mangle)]
@@ -356,24 +355,6 @@ pub unsafe extern "C" fn vibe_client_set_relay_policy(
     })
 }
 
-/// Non-blocking path handover notification (`0` on success, `-1` on invalid handle/error).
-#[unsafe(no_mangle)]
-pub extern "C" fn vibe_client_notify_path_handover(
-    client_handle: u64,
-    network_generation_hint: u64,
-) -> c_int {
-    ffi_catch!(-1, || {
-        let Some(c) = get_client(client_handle) else {
-            return -1;
-        };
-        if c.notify_path_handover(network_generation_hint).is_ok() {
-            0
-        } else {
-            -1
-        }
-    })
-}
-
 #[allow(clippy::too_many_arguments)]
 fn send_kbm_snapshot_inner(
     client_handle: u64,
@@ -422,36 +403,6 @@ fn send_kbm_snapshot_inner(
             -1
         }
     })
-}
-
-#[unsafe(no_mangle)]
-#[allow(clippy::too_many_arguments)]
-pub extern "C" fn vibe_client_send_pointer_and_key(
-    client_handle: u64,
-    track_id: u8,
-    seq: u32,
-    accum_mouse_x: i32,
-    accum_mouse_y: i32,
-    button_flags: u32,
-    edge_is_down: u8,
-    edge_gen: u8,
-    edge_vk_code: u16,
-) -> c_int {
-    send_kbm_snapshot_inner(
-        client_handle,
-        track_id,
-        seq,
-        accum_mouse_x,
-        accum_mouse_y,
-        0,
-        0,
-        0,
-        button_flags,
-        u8::from(edge_vk_code != 0),
-        edge_is_down,
-        edge_gen,
-        edge_vk_code,
-    )
 }
 
 /// Sends cumulative pointer, keyboard edge, and cumulative wheel (`INP-R3-02`):
@@ -578,37 +529,6 @@ pub unsafe extern "C" fn vibe_parse_easytier_min_route_cost(
     })
 }
 
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn vibe_client_analyze_e2e_frame(
-    client_handle: u64,
-    track_id: u8,
-    frame_id: u32,
-    client_decode_queue_us: u32,
-    client_decode_dur_us: u32,
-    target_frame_budget_us: u32,
-    out_diag: *mut VibeCE2eDiagnostic,
-) -> c_int {
-    ffi_catch!(-1, || {
-        if out_diag.is_null() {
-            return -1;
-        }
-        let Some(c) = get_client(client_handle) else {
-            return -1;
-        };
-        let Some(d) = c.analyze_timed_video_shard(track_id, frame_id,
-            client_decode_queue_us,
-            client_decode_dur_us,
-            target_frame_budget_us,
-        ) else {
-            return 0;
-        };
-        unsafe {
-            *out_diag = d.into();
-        }
-        1
-    })
-}
-
 /// 0 indicates ordered queue admission. Return -28 for backpressure and
 /// -1 for an invalid client, invalid text or a failed stream.
 /// # Safety
@@ -638,43 +558,5 @@ pub unsafe extern "C" fn vibe_client_send_ime_commit(
             track_id: 0,
         };
         c.enqueue_ime(msg)
-    })
-}
-
-#[unsafe(no_mangle)]
-pub extern "C" fn vibe_client_send_quick_input(
-    client_handle: u64,
-    seq: u32,
-    buttons: u32,
-    lx: i16,
-    ly: i16,
-) -> c_int {
-    ffi_catch!(-1, || {
-        let Some(c) = get_client(client_handle) else {
-            return -1;
-        };
-        let pkt = InputSnapshotPacket {
-            track_id: 0,
-            controller_id: 0,
-            edge_count: 0,
-            input_seq: seq,
-            client_ts_us: c.now_mono_us(),
-            button_flags: buttons,
-            lt: 0,
-            rt: 0,
-            lx,
-            ly,
-            rx: 0,
-            ry: 0,
-            accum_mouse_x: 0,
-            accum_mouse_y: 0,
-            edges: [InputEdgeEvent::empty(); 3],
-            pointer_mode_and_mods: 0,
-        };
-        if c.send_pointer_snapshot(&pkt).is_ok() {
-            0
-        } else {
-            -1
-        }
     })
 }

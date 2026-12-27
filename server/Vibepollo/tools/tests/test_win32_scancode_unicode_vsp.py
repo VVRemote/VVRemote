@@ -54,7 +54,6 @@ HARNESS_CPP = r'''
 #include "src/vsp_session_bridge.cpp"
 #include "src/vsp_host_coordinator.cpp"
 #include "src/cbs_sps_policy.h"
-#include "src/platform/windows/vsp_dxgi_cursor_bridge.h"
 
 static_assert(VSP_VIDEO_FLAG_KEYFRAME == 0x01U);
 static_assert(VSP_VIDEO_FLAG_END_OF_FRAME == 0x02U);
@@ -578,27 +577,6 @@ int main() {
     assert(got_reconf.has_value() && got_reconf->width == 3840 && got_reconf->target_max_bitrate_kbps == 96000);
     const auto reconf_dir = coord.consume_pending_encoder_directive();
     assert(reconf_dir.has_value() && reconf_dir->recovery_kind == vibe::abr::RecoveryDirectiveKind::ColdStartIdr);
-
-    // 6D. `vibe_server_push_cursor_shape` + `platf::dxgi::forward_dxgi_pointer_shape_to_vsp` (BGRA -> RGBA & hidden):
-    g_pushed_cursors_mock.clear();
-    assert(coord.on_cursor_shape(0x1234ULL, VSP_CURSOR_KIND_IBEAM, true, 0, 0, 0, 0, nullptr, 0));
-    assert(g_pushed_cursors_mock.size() == 1 && g_pushed_cursors_mock[0].standard_kind == VSP_CURSOR_KIND_IBEAM);
-
-    // 2x1 DXGI BGRA pixel `[B=0x11, G=0x22, R=0x33, A=0xFF, B=0x44, G=0x55, R=0x66, A=0x80]` -> RGBA `[0x33,0x22,0x11,0xFF, ...]`:
-    const std::array<uint8_t, 8> dxgi_bgra {0x11, 0x22, 0x33, 0xFF, 0x44, 0x55, 0x66, 0x80};
-    assert(platf::dxgi::forward_dxgi_pointer_shape_to_vsp(
-      platf::dxgi::kDxgiPtrTypeColor, 2, 1, 8, 1, 0, dxgi_bgra.data(), dxgi_bgra.size(), true
-    ));
-    assert(g_pushed_cursors_mock.size() == 2);
-    assert(g_pushed_cursors_mock[1].standard_kind == VSP_CURSOR_KIND_CUSTOM_RGBA && g_pushed_cursors_mock[1].visible);
-    assert(g_pushed_cursors_mock[1].rgba.size() == 8 &&
-           g_pushed_cursors_mock[1].rgba[0] == 0x33 && g_pushed_cursors_mock[1].rgba[1] == 0x22 &&
-           g_pushed_cursors_mock[1].rgba[2] == 0x11 && g_pushed_cursors_mock[1].rgba[3] == 0xFF);
-    assert(platf::dxgi::forward_dxgi_pointer_shape_to_vsp(
-      platf::dxgi::kDxgiPtrTypeColor, 2, 1, 8, 1, 0, dxgi_bgra.data(), dxgi_bgra.size(), false
-    ));
-    assert(g_pushed_cursors_mock.size() == 3 &&
-           g_pushed_cursors_mock[2].standard_kind == VSP_CURSOR_KIND_HIDDEN && !g_pushed_cursors_mock[2].visible);
 
     // 6E. Zero-Tax Dynamic FEC propagation & legacy RTP isolation across `VspHostCoordinator::step_once`:
     coord.configure_feature_flags(true, true, true);

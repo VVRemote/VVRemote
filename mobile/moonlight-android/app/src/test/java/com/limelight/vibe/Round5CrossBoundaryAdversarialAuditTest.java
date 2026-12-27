@@ -176,7 +176,7 @@ public class Round5CrossBoundaryAdversarialAuditTest {
         assertEquals(expectedVsp, vspNatives);
 
         Map<String, String> etNatives = collectNativeSignatures(EasyTierJNI.class);
-        assertEquals("EasyTierJNI must declare exactly 10 Route A+ zero-TUN native exports", 10, etNatives.size());
+        assertEquals("EasyTierJNI must declare exactly 9 Route A+ zero-TUN native exports", 9, etNatives.size());
         Map<String, String> expectedEt = new HashMap<>();
         expectedEt.put("initNativeDiagnostics", "(int)->int");
         expectedEt.put("startPeerPipeJson", "(String)->int");
@@ -187,7 +187,6 @@ public class Round5CrossBoundaryAdversarialAuditTest {
         expectedEt.put("getLastError", "()->String");
         expectedEt.put("getLastErrorJson", "()->String");
         expectedEt.put("collectDiagnosticEvents", "(long,int)->String");
-        expectedEt.put("clearDiagnosticEvents", "()->void");
         assertEquals(expectedEt, etNatives);
         assertFalse("Route-A TUN method setTunFd must remain absent under zero-TUN Route A+",
                 etNatives.containsKey("setTunFd"));

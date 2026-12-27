@@ -203,6 +203,24 @@ namespace vibe::stage {
       std::span<const uint8_t> encoded_payload
     ) noexcept;
 
+    /// Non-blocking path handover notification (matches Android/Apple VSP/1 migration path).
+    [[nodiscard]] int notify_path_handover(
+      uint64_t generation,
+      uint32_t epoch,
+      const char *new_addr = nullptr
+    ) noexcept {
+#if defined(VIBE_WITH_VSP_QUIC_FFI)
+      if (client_handle_ != 0U) {
+        return vibe_client_notify_path_handover_ex(client_handle_, generation, epoch, new_addr);
+      }
+#else
+      (void)generation;
+      (void)epoch;
+      (void)new_addr;
+#endif
+      return -1;
+    }
+
     /// Sends graceful `VSP_NOTICE_CLIENT_TEARDOWN (5)` and releases client handles.
     void teardown() noexcept;
 
