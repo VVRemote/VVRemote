@@ -25,7 +25,7 @@ function readApps(deviceId: string, pin: string, endpoint: string) {
   const key = JSON.stringify([deviceId, pin, endpoint]);
   const pending = loading.get(key);
   if (pending) return pending;
-  const result = invokeDesktopCommand<AppCatalog>('refresh_device_apps', { deviceId, device_id: deviceId })
+  const result = invokeDesktopCommand<AppCatalog>('refresh_device_apps', { deviceId })
     .finally(() => loading.delete(key));
   loading.set(key, result);
   return result;

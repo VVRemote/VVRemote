@@ -73,10 +73,10 @@ export function invokeMockDesktopCommand<T>(
       return structuredClone(mockMemory) as T;
     case 'register_remote_host': {
       const ep = String(args.endpoint ?? '').trim();
-      const fp = String(args.ed25519PubkeyHex ?? args.ed25519_pubkey_hex ?? '')
+      const fp = String(args.ed25519PubkeyHex ?? '')
         .trim()
         .toLowerCase();
-      const rawName = String(args.displayName ?? args.display_name ?? '').trim();
+      const rawName = String(args.displayName ?? '').trim();
       if (!ep) throw new Error(tr('errors.address'));
       const hasPin = /^[0-9a-f]{64}$/.test(fp);
       if (fp && !hasPin) {
@@ -115,18 +115,18 @@ export function invokeMockDesktopCommand<T>(
       return structuredClone(card) as T;
     }
     case 'remove_remote_host': {
-      const id = String(args.deviceId ?? args.device_id ?? '');
+      const id = String(args.deviceId ?? '');
       mockMemory.fleet = mockMemory.fleet.filter((c) => c.device_id !== id);
       return { removed: true } as T;
     }
     case 'save_device_wol_mac': {
-      const id = String(args.deviceId ?? args.device_id ?? '');
-      const mac = String(args.macAddress ?? args.mac_address ?? '').trim();
+      const id = String(args.deviceId ?? '');
+      const mac = String(args.macAddress ?? '').trim();
       mockMemory.wol_macs = { ...(mockMemory.wol_macs ?? {}), [id]: mac };
       return { ok: true, device_id: id, mac_address: mac } as T;
     }
     case 'send_wake_on_lan': {
-      const raw = String(args.macAddress ?? args.mac_address ?? '').trim();
+      const raw = String(args.macAddress ?? '').trim();
       const ok = /^([0-9A-Fa-f]{2}[:-]){5}[0-9A-Fa-f]{2}$/.test(raw);
       const norm = ok ? raw.replace(/-/g, ':').toUpperCase() : '';
       return {
@@ -188,14 +188,14 @@ export function invokeMockDesktopCommand<T>(
       return { ok: true } as T;
     }
     case 'host_update_client_permissions': {
-      const fp = String(args.ed25519PubkeyHex ?? args.ed25519_pubkey_hex ?? '');
-      const mask = Number(args.permissionsMask ?? args.permissions_mask ?? VSP_PERM_ALL_DEFAULT) & VSP_PERM_ALL_DEFAULT;
+      const fp = String(args.ed25519PubkeyHex ?? '');
+      const mask = Number(args.permissionsMask ?? VSP_PERM_ALL_DEFAULT) & VSP_PERM_ALL_DEFAULT;
       const target = mockMemory.paired_clients.find((c) => c.ed25519_pubkey_hex === fp);
       if (target) target.permissions_mask = mask;
       return { updated: true, permissions_mask: mask } as T;
     }
     case 'host_revoke_client': {
-      const fp = String(args.ed25519PubkeyHex ?? args.ed25519_pubkey_hex ?? '');
+      const fp = String(args.ed25519PubkeyHex ?? '');
       mockMemory.paired_clients = mockMemory.paired_clients.filter(
         (c) => c.ed25519_pubkey_hex !== fp,
       );
@@ -213,7 +213,7 @@ export function invokeMockDesktopCommand<T>(
       mockMemory.host_config.vsp_privacy_curtain_enabled = Boolean(args.enabled);
       return { enabled: mockMemory.host_status.privacy_curtain_active } as T;
     case 'host_save_app': {
-      const entry = (args.appEntry ?? args.app_entry) as HostAppEntry;
+      const entry = args.appEntry as HostAppEntry;
       const idx = mockMemory.host_apps.findIndex((a) => a.id === entry.id);
       if (idx >= 0) mockMemory.host_apps[idx] = entry;
       else mockMemory.host_apps.push({ ...entry, id: entry.id || `app-${Date.now()}` });
@@ -234,9 +234,9 @@ export function invokeMockDesktopCommand<T>(
         data_uri: '',
       } as T;
     case 'validate_easytier_uris':
-      return validateEasyTierUrisLocal(String(args.rawUris ?? args.raw_uris ?? '')) as T;
+      return validateEasyTierUrisLocal(String(args.rawUris ?? '')) as T;
     case 'generate_direct_shortcut':
-      return `"vv-remote" --connect ${String(args.targetEndpoint ?? args.target_endpoint)} --pin ${String(args.pinnedServerEd25519Hex ?? args.pinned_server_ed25519_hex)} --app ${Number(args.appId ?? args.app_id ?? 1)}` as T;
+      return `"vv-remote" --connect ${String(args.targetEndpoint)} --pin ${String(args.pinnedServerEd25519Hex)} --app ${Number(args.appId ?? 1)}` as T;
     case 'launch_controller_stage': {
       const req = args.request as StageLaunchRequest;
       if (req.pinned_server_ed25519_hex.toLowerCase() === LOCAL_MOCK_HOST_FP.toLowerCase()) {
@@ -268,11 +268,11 @@ export function invokeMockDesktopCommand<T>(
     }
     case 'pair_remote_host': {
       const ep = String(args.endpoint ?? '').trim();
-      const pin = String(args.pinCode ?? args.pin_code ?? '').trim();
+      const pin = String(args.pinCode ?? '').trim();
       const isUri = pin.startsWith('vsp://pair') || ep.startsWith('vsp://pair');
       const validPin = isUri || /^\d{6}$/.test(pin);
       const target = mockMemory.fleet.find(
-        (f) => f.endpoint === ep || f.device_id === (args.deviceId ?? args.device_id),
+        (f) => f.endpoint === ep || f.device_id === args.deviceId,
       );
       if (validPin && target) {
         target.paired = true;
@@ -300,7 +300,7 @@ export function invokeMockDesktopCommand<T>(
       return { ok: true, text } as T;
     }
     case 'register_remote_custom_app':
-      return { ok: true, app_id: Number(args.appId ?? args.app_id ?? 101) } as T;
+      return { ok: true, app_id: Number(args.appId ?? 101) } as T;
     case 'send_remote_utf8_text': {
       const text = String(args.text ?? '');
       return {
@@ -309,8 +309,8 @@ export function invokeMockDesktopCommand<T>(
       } as T;
     }
     case 'queue_remote_file_transfer': {
-      const fileName = String(args.fileName ?? args.file_name ?? 'transfer.bin');
-      const targetDir = String(args.targetDir ?? args.target_dir ?? '');
+      const fileName = String(args.fileName ?? 'transfer.bin');
+      const targetDir = String(args.targetDir ?? '');
       return {
         ok: true,
         transfer_id: `tx-${Date.now()}`,
@@ -326,7 +326,7 @@ export function invokeMockDesktopCommand<T>(
     case 'host_push_files_to_controller':
       return { ok: true, offer_id: 1 } as T;
     case 'probe_mesh_nodes': {
-      const targetId = String(args.deviceId ?? args.device_id ?? '').trim();
+      const targetId = String(args.deviceId ?? '').trim();
       const nodes = mockMemory.fleet
         .filter((c) => !c.is_self_host && (!targetId || c.device_id === targetId))
         .map(deriveNodeProbeMetric);
@@ -337,7 +337,7 @@ export function invokeMockDesktopCommand<T>(
       } as T;
     }
     case 'pick_transfer_directory': {
-      const current = String(args.currentDir ?? args.current_dir ?? '').trim();
+      const current = String(args.currentDir ?? '').trim();
       const path = current || 'C:\\Users\\Studio\\Downloads\\VVRemote';
       return { ok: true, cancelled: false, path } as T;
     }

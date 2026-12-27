@@ -327,7 +327,6 @@ export const useWorkbenchStore = create<WorkbenchStore>((set, get, api) => ({
     try {
       const snap = await invokeDesktopCommand<HostRuntimePollPayload>('get_host_runtime_poll', {
         includeDiagnostics,
-        include_diagnostics: includeDiagnostics,
       });
       if (superseded() || generation !== bootstrapGeneration || get().hostConfig !== before.hostConfig) return;
       set((s) => {

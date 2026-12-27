@@ -66,7 +66,7 @@ export const createHostActionsSlice: StateCreator<
   captureLocalHostPreview: sharedRefresh(async () => {
     const res = await invokeDesktopCommand<{ ok: boolean; data_uri?: string }>(
       'host_capture_preview',
-      { maxWidth: 360, max_width: 360, maxHeight: 202, max_height: 202 },
+      { maxWidth: 360, maxHeight: 202 },
     );
     const uri = res.ok && res.data_uri ? res.data_uri : null;
     if (uri) set({ localPreviewDataUri: uri });
@@ -137,7 +137,7 @@ export const createHostActionsSlice: StateCreator<
         : st.hostStatus?.mapped_wan_endpoint || '';
     try {
       const ticket = await invokeDesktopCommand<ArmedPairingTicket>('host_arm_pairing', {
-        highEntropyQr, high_entropy_qr: highEntropyQr, hostHint, host_hint: hostHint, deviceName,
+        highEntropyQr, hostHint, deviceName,
       });
       if (!ticket.enrollment_uri || !ticket.ttl_seconds) {
         set({ invitationResult: 'error' });
@@ -169,7 +169,7 @@ export const createHostActionsSlice: StateCreator<
     if (!deviceName || deviceName.length > 64) return false;
     try {
       const response = await invokeDesktopCommand<{ ok: boolean }>('host_rename_client', {
-        ed25519PubkeyHex: ed25519Hex, ed25519_pubkey_hex: ed25519Hex, deviceName,
+        ed25519PubkeyHex: ed25519Hex, deviceName,
       });
       if (!response.ok) return false;
       set((s) => ({
@@ -185,9 +185,7 @@ export const createHostActionsSlice: StateCreator<
     const mask = rawMask & VSP_PERM_ALL_DEFAULT;
     await invokeDesktopCommand('host_update_client_permissions', {
       ed25519PubkeyHex: ed25519Hex,
-      ed25519_pubkey_hex: ed25519Hex,
       permissionsMask: mask,
-      permissions_mask: mask,
     });
     set((s) => ({
       pairedClients: s.pairedClients.map((c) =>
@@ -199,7 +197,6 @@ export const createHostActionsSlice: StateCreator<
   revokePairedClient: async (ed25519Hex) => {
     await invokeDesktopCommand('host_revoke_client', {
       ed25519PubkeyHex: ed25519Hex,
-      ed25519_pubkey_hex: ed25519Hex,
     });
     set((s) => ({
       pairedClients: s.pairedClients.filter((c) => c.ed25519_pubkey_hex !== ed25519Hex),
@@ -224,7 +221,7 @@ export const createHostActionsSlice: StateCreator<
   },
 
   saveHostApp: async (entry) => {
-    await invokeDesktopCommand('host_save_app', { appEntry: entry, app_entry: entry });
+    await invokeDesktopCommand('host_save_app', { appEntry: entry });
     await get().bootstrap('changed');
   },
 

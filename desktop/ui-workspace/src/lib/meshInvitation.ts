@@ -104,7 +104,7 @@ export async function pairMeshInvitation(get: () => WorkbenchStore, raw: string,
     const end = performance.now() + 20000;
     while (performance.now() < end) {
       const state = await invokeDesktopCommand<HostRuntimePollPayload>('get_host_runtime_poll', {
-        includeDiagnostics: true, include_diagnostics: true,
+        includeDiagnostics: true,
       });
       if (state.host_diagnostics?.easytier_peers?.some(p => p.virtual_ipv4 === mesh)) {
         const res = await pair(request);

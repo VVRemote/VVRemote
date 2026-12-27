@@ -67,7 +67,6 @@ export const createControllerActionsSlice: StateCreator<
   validateBootstrapUris: async (rawUris) => {
     const report = await invokeDesktopCommand<EasyTierUriValidationReport>('validate_easytier_uris', {
       rawUris,
-      raw_uris: rawUris,
     });
     set({ uriReport: report });
     return report;
@@ -77,10 +76,8 @@ export const createControllerActionsSlice: StateCreator<
     await pendingPreferences();
     const card = await invokeDesktopCommand<FleetDeviceCard>('register_remote_host', {
       displayName,
-      display_name: displayName,
       endpoint,
       ed25519PubkeyHex,
-      ed25519_pubkey_hex: ed25519PubkeyHex,
     });
     await get().bootstrap('changed');
     return card;
@@ -88,7 +85,7 @@ export const createControllerActionsSlice: StateCreator<
 
   removeRemoteHost: async (deviceId) => {
     await pendingPreferences();
-    await invokeDesktopCommand('remove_remote_host', { deviceId, device_id: deviceId });
+    await invokeDesktopCommand('remove_remote_host', { deviceId });
     await get().bootstrap('changed');
   },
 
@@ -96,7 +93,7 @@ export const createControllerActionsSlice: StateCreator<
     await pendingPreferences();
     const pair = (address: string, key: string, meshOnly = false) =>
       invokeDesktopCommand<{ ok: boolean; message: string }>('pair_remote_host', {
-        deviceId, device_id: deviceId, endpoint: address, pinCode: key, pin_code: key, meshOnly,
+        deviceId, endpoint: address, pinCode: key, meshOnly,
       });
     const invite = hasMeshInvite(pinCode) ? pinCode : endpoint;
     const res = hasMeshInvite(invite)
@@ -109,7 +106,6 @@ export const createControllerActionsSlice: StateCreator<
   probeMeshNodes: async (deviceId) => {
     const res = await invokeDesktopCommand<MeshProbeResponse>('probe_mesh_nodes', {
       deviceId: deviceId ?? null,
-      device_id: deviceId ?? null,
     }).catch((error): MeshProbeResponse => ({
       ok: false, note: String(error), nodes: [], probed_count: 0,
     }));
@@ -134,7 +130,7 @@ export const createControllerActionsSlice: StateCreator<
   pickTransferDirectory: async (currentDir) =>
     invokeDesktopCommand<{ ok: boolean; cancelled: boolean; path: string }>(
       'pick_transfer_directory',
-      { currentDir, current_dir: currentDir },
+      { currentDir },
     ),
 
   pickTransferFiles: async () =>
@@ -143,9 +139,7 @@ export const createControllerActionsSlice: StateCreator<
   saveDeviceWolMac: async (deviceId, macAddress) => {
     await invokeDesktopCommand('save_device_wol_mac', {
       deviceId,
-      device_id: deviceId,
       macAddress,
-      mac_address: macAddress,
     });
     set((s) => ({ wolMacs: { ...s.wolMacs, [deviceId]: macAddress.trim() } }));
   },
@@ -155,7 +149,6 @@ export const createControllerActionsSlice: StateCreator<
       endpoint,
       text,
       pinnedEd25519Hex: pinnedHex ?? null,
-      pinned_ed25519_hex: pinnedHex ?? null,
     });
     return Boolean(res.ok);
   },
@@ -165,15 +158,10 @@ export const createControllerActionsSlice: StateCreator<
     return invokeDesktopCommand<FileTransferDispatchResult>('queue_remote_file_transfer', {
       endpoint,
       fileName,
-      file_name: fileName,
       sizeLabel,
-      size_label: sizeLabel,
       targetDir,
-      target_dir: targetDir,
       sourcePath: sourcePath ?? null,
-      source_path: sourcePath ?? null,
       pinnedEd25519Hex: pinnedHex ?? null,
-      pinned_ed25519_hex: pinnedHex ?? null,
     });
   },
 
@@ -184,7 +172,6 @@ export const createControllerActionsSlice: StateCreator<
         endpoint,
         text,
         pinnedEd25519Hex: pinnedHex ?? null,
-        pinned_ed25519_hex: pinnedHex ?? null,
       },
     );
     return { ok: Boolean(res.ok), text: res.text ?? text, message: res.message };
@@ -196,7 +183,6 @@ export const createControllerActionsSlice: StateCreator<
       {
         endpoint,
         pinnedEd25519Hex: pinnedHex ?? null,
-        pinned_ed25519_hex: pinnedHex ?? null,
       },
     );
     return { ok: Boolean(res.ok), text: String(res.text ?? ''), message: res.message };
@@ -214,10 +200,8 @@ export const createControllerActionsSlice: StateCreator<
     set({ customAppsByHost: nextMap });
     await invokeDesktopCommand('register_remote_custom_app', {
       deviceId,
-      device_id: deviceId,
       endpoint,
       appId: entry.appId,
-      app_id: entry.appId,
       title,
       cmd,
     });
@@ -252,11 +236,8 @@ export const createControllerActionsSlice: StateCreator<
   buildShortcutCommand: async (device, appId = 1) => {
     const cmd = await invokeDesktopCommand<string>('generate_direct_shortcut', {
       targetEndpoint: device.endpoint,
-      target_endpoint: device.endpoint,
       pinnedServerEd25519Hex: device.ed25519_pubkey_hex,
-      pinned_server_ed25519_hex: device.ed25519_pubkey_hex,
       appId,
-      app_id: appId,
     });
     set({ shortcutPreview: cmd });
   },
@@ -264,7 +245,6 @@ export const createControllerActionsSlice: StateCreator<
   sendWakeOnLan: async (macAddress) =>
     invokeDesktopCommand<WakeOnLanDispatchResult>('send_wake_on_lan', {
       macAddress,
-      mac_address: macAddress,
     }),
 
   dismissSecurityBanner: async () => {

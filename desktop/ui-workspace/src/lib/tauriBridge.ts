@@ -2,6 +2,9 @@ import {
   DEFAULT_EASYTIER_LISTENER_PORT,
   SUPPORTED_EASYTIER_PIPE_SCHEMES,
 } from '@/generated/vspConstants';
+import type { DesktopCommandArgs, DesktopCommandCall, DesktopCommandName } from '@/lib/tauriCommandArgs';
+
+export type { DesktopCommandArgs, DesktopCommandCall, DesktopCommandName };
 
 export type FleetRouteBadge =
   | 'lan_direct'
@@ -377,8 +380,10 @@ export function validateEasyTierUrisLocal(rawInput: string): EasyTierUriValidati
   return { valid_uris, stripped_loopback_or_synthetic, rejected_entries };
 }
 
-export async function invokeDesktopCommand<T>(
-  cmd: string,
+export function invokeDesktopCommand<T = unknown>(...call: DesktopCommandCall): Promise<T>;
+export function invokeDesktopCommand<T = unknown>(cmd: DesktopCommandName, args: never): Promise<T>;
+export async function invokeDesktopCommand<T = unknown>(
+  cmd: DesktopCommandName,
   args: Record<string, unknown> = {},
 ): Promise<T> {
   if (hasTauriInternals()) {
