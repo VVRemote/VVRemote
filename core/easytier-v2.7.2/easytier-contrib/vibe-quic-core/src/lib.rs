@@ -23,9 +23,12 @@ mod client_rx_vvf1;
 pub mod congestion;
 pub mod crypto_pair;
 pub mod desktop_abr;
+mod desktop_media;
 pub mod desktop_patch;
 pub mod performance_options;
 pub mod display_scale;
+mod host_actions;
+mod privacy_state;
 pub mod clipboard_sync;
 pub mod ffi_clipboard;
 pub mod file_transfer;
@@ -90,6 +93,7 @@ mod server_conn;
 mod server_ctrl_streams;
 pub mod server_input;
 mod server_media;
+mod server_mic;
 mod server_pair;
 mod server_patch;
 mod server_queues;
@@ -138,6 +142,8 @@ mod tests_controller_route;
 #[cfg(test)]
 mod tests_display_scale;
 #[cfg(test)]
+mod tests_host_actions;
+#[cfg(test)]
 mod tests_clipboard_sync;
 #[cfg(test)]
 mod tests_overlay_gcc;
@@ -185,6 +191,10 @@ mod tests_v12_audit;
 mod tests_p2p_breakout;
 #[cfg(test)]
 mod tests_desktop_ltr;
+#[cfg(test)]
+mod tests_desktop_media;
+#[cfg(test)]
+mod tests_mic_grant;
 
 #[macro_export]
 macro_rules! ffi_catch {
@@ -231,7 +241,6 @@ use crate::crypto_pair::{VibeIdentity, hex_encode, parse_authorized_ed25519_pubk
 use crate::endpoint::{HostBootstrapSnapshot, VibeQuicClient, VibeQuicServer};
 use crate::gcc::VibeGccController;
 use crate::media_caps::MediaCapabilityCatalog;
-use crate::observability::E2eBottleneckAnalyzer;
 use crate::protocol::{AppSummary, HostCapabilities};
 
 pub(crate) static VIBE_RUNTIME: Lazy<tokio::runtime::Runtime> = Lazy::new(|| {
@@ -248,8 +257,6 @@ pub(crate) static IDENTITIES: Lazy<DashMap<u64, VibeIdentity>> = Lazy::new(DashM
 pub(crate) static SERVERS: Lazy<DashMap<u64, Arc<VibeQuicServer>>> = Lazy::new(DashMap::new);
 pub(crate) static CLIENTS: Lazy<DashMap<u64, Arc<VibeQuicClient>>> = Lazy::new(DashMap::new);
 pub(crate) static GCC_ENGINES: Lazy<DashMap<u64, Arc<Mutex<VibeGccController>>>> =
-    Lazy::new(DashMap::new);
-pub(crate) static E2E_ANALYZERS: Lazy<DashMap<u64, Arc<Mutex<E2eBottleneckAnalyzer>>>> =
     Lazy::new(DashMap::new);
 
 #[inline]
@@ -324,11 +331,12 @@ unsafe fn start_server(
         };
         let host_name =
             cstr_to_string(host_name_str).unwrap_or_else(|| "VVRemote-Host".to_string());
-        let mut catalog = MediaCapabilityCatalog::default_desktop_host_catalog();
-        if !encoder_manages_ltr {
-            catalog.max_ltr_slots = 0;
-            catalog.slice_caps.clear();
-        }
+        let (catalog, video_codecs_mask, hdr10_capable) = if encoder_manages_ltr {
+            (MediaCapabilityCatalog::default_desktop_host_catalog(), 0x0f, true)
+        } else {
+            // No device-specific features until the native probe has finished.
+            (desktop_media::catalog(0, 1, 0, false), 1, false)
+        };
         let bootstrap = HostBootstrapSnapshot {
             server_uuid: hex_encode(&identity.ed25519_pubkey[..16]),
             host_name,
@@ -339,8 +347,8 @@ unsafe fn start_server(
             active_fps_x100: 12_000,
             applist_etag: "etag-v1-desktop".to_string(),
             capabilities: HostCapabilities {
-                video_codecs_mask: 0x0F,
-                hdr10_capable: true,
+                video_codecs_mask,
+                hdr10_capable,
                 virtual_display_capable: cfg!(windows),
                 ltr_frame_repair_capable: encoder_manages_ltr,
                 dynamic_session_reconfigure: true,
@@ -353,7 +361,7 @@ unsafe fn start_server(
                 app_id: 1,
                 app_uuid: "desktop-0001".to_string(),
                 title: "Desktop".to_string(),
-                hdr_supported: true,
+                hdr_supported: hdr10_capable,
             }],
         };
         let Ok(srv) =
@@ -361,6 +369,9 @@ unsafe fn start_server(
         else {
             return 0;
         };
+        if !encoder_manages_ltr {
+            srv.state.performance_options.store(desktop_media::DESKTOP, Ordering::Release);
+        }
         if !out_bound_port.is_null() {
             unsafe {
                 *out_bound_port = srv.local_addr().port();

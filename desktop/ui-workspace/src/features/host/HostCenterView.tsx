@@ -49,6 +49,21 @@ export function HostCenterView() {
   const mac = hostStatus?.os_family === 'macos';
   const linux = hostStatus?.os_family === 'linux';
   const loginOnly = linux || mac;
+  const [displayPending, setDisplayPending] = useState(false);
+  const [displayFailure, setDisplayFailure] = useState<'host.curtainFailed' | 'host.restoreFailed'>();
+  async function changeDisplay(curtain?: boolean) {
+    setDisplayPending(true);
+    setDisplayFailure(undefined);
+    try {
+      if (curtain === undefined) await recoverVirtualDisplay('golden_snapshot');
+      else await togglePrivacyCurtain(curtain);
+    } catch {
+      setDisplayFailure(curtain === undefined ? 'host.restoreFailed' : 'host.curtainFailed');
+    } finally {
+      setDisplayPending(false);
+    }
+  }
+  const liveCurtain = hostStatus?.client_connected || hostStatus?.privacy_screen_locked || hostStatus?.vdd_phase === 2;
 
   useEffect(() => {
     if (!uiActive || !hasTauriInternals() || hostStatus?.ipc_connected !== false || !hostStatus?.host_enabled) {
@@ -270,14 +285,16 @@ export function HostCenterView() {
             {mac ? <MacHostPermissions /> : <div className="flex items-center justify-between gap-3 rounded-[6px] border border-vd-border bg-vd-container p-3">
               <div className="min-w-0">
                 <span className="block text-[0.8125rem] font-medium text-vd-fg">{tr('host.blank')}</span>
-                <span id="blank-hint" className="text-xs text-vd-muted">{linux ? tr('host.linuxBlankUnavailable') : tr('host.blankHint')}</span>
+                <span id="blank-hint" className="text-xs text-vd-muted">{linux ? tr('host.linuxBlankUnavailable')
+                  : hostStatus?.privacy_screen_locked ? tr('host.curtainLocked')
+                  : liveCurtain ? tr('host.blankHint') : tr('host.curtainIdle')}</span>
               </div>
               <Switch
                 ariaLabel={tr('host.blank')}
                 aria-describedby="blank-hint"
-                disabled={linux}
-                checked={Boolean(hostStatus?.privacy_curtain_active)}
-                onCheckedChange={(en) => void togglePrivacyCurtain(en)}
+                disabled={linux || displayPending || hostStatus?.privacy_screen_locked}
+                checked={Boolean(liveCurtain ? hostStatus?.privacy_curtain_active : hostStatus?.privacy_curtain_configured)}
+                onCheckedChange={(en) => void changeDisplay(en)}
               />
             </div>}
 
@@ -308,9 +325,11 @@ export function HostCenterView() {
               <Button
                 variant="secondary"
                 size="xs"
-                onClick={() => void recoverVirtualDisplay('golden_snapshot')}
+                disabled={displayPending}
+                onClick={() => void changeDisplay()}
               >{tr('host.restore')}</Button>
             </div>
+            {displayFailure && <p role="alert" className="text-xs text-vd-error">{tr(displayFailure)}</p>}
             <HostVirtualAudioDriverCard />
             </>}
           </div>

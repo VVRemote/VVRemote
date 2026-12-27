@@ -2,61 +2,6 @@ import CoreGraphics
 import Darwin
 import Foundation
 
-struct VVDevice: Identifiable, Equatable, Codable {
-    // Only the public key returned by a successful VSP pairing identifies a computer.
-    let id: String
-    var address: String
-    var name: String
-    var requiresPairing = false
-    var lanAddress: String?
-    var meshAddress: String?
-    var macAddress: String?
-    var virtualDisplayCapable = false
-    var hdrCapable = false
-
-    init(id: String, address: String, name: String, requiresPairing: Bool = false,
-         lanAddress: String? = nil, meshAddress: String? = nil, macAddress: String? = nil,
-         virtualDisplayCapable: Bool = false, hdrCapable: Bool = false) {
-        self.id = id
-        self.address = address
-        self.name = name
-        self.requiresPairing = requiresPairing
-        self.lanAddress = lanAddress
-        self.meshAddress = meshAddress
-        self.macAddress = macAddress
-        self.virtualDisplayCapable = virtualDisplayCapable
-        self.hdrCapable = hdrCapable
-    }
-
-    init(from decoder: Decoder) throws {
-        let c = try decoder.container(keyedBy: CodingKeys.self)
-        id = try c.decode(String.self, forKey: .id)
-        address = try c.decode(String.self, forKey: .address)
-        name = try c.decode(String.self, forKey: .name)
-        requiresPairing = try c.decodeIfPresent(Bool.self, forKey: .requiresPairing) ?? false
-        lanAddress = try c.decodeIfPresent(String.self, forKey: .lanAddress)
-        meshAddress = try c.decodeIfPresent(String.self, forKey: .meshAddress)
-        macAddress = try c.decodeIfPresent(String.self, forKey: .macAddress)
-        virtualDisplayCapable = try c.decodeIfPresent(Bool.self, forKey: .virtualDisplayCapable) ?? false
-        hdrCapable = try c.decodeIfPresent(Bool.self, forKey: .hdrCapable) ?? false
-    }
-
-    func candidateAddresses(reachableMeshIPs: Set<String> = []) -> [String] {
-        var out: [String] = []
-        func push(_ raw: String?) {
-            guard let raw, let clean = try? VVEnrollment.endpoint(raw), !out.contains(clean) else { return }
-            out.append(clean)
-        }
-        push(lanAddress)
-        // A known reachable mesh is preferable to retrying a stale public endpoint.
-        if let mesh = meshAddress, let host = mesh.split(separator: ":").first,
-           reachableMeshIPs.contains(String(host)) { push(mesh) }
-        push(address)
-        push(meshAddress)
-        return out
-    }
-}
-
 enum VVCodec: String, CaseIterable {
     case h264, hevc, av1
 
@@ -190,12 +135,14 @@ struct VVStreamMetrics: Equatable {
     var presentationDrops: UInt32 = 0
     var qualityWarning: Int32 = 0
     var performancePlan: UInt64 = 0
+    var clientOptions = VVStreamSettings.clientExperiments
+    var networkSample: VVNetworkSample?
 
     var budgetMs: Double { VVFrameBudget.workBudgetMs(fps: targetFPS) }
     var withinFrameBudget: Bool { VVFrameBudget.withinBudget(workUs: frameWorkUs, fps: targetFPS) }
     var supportedExperimentsMask: UInt32? {
         guard performancePlan & (1 << 56) != 0 else { return nil }
-        return UInt32((performancePlan >> 48) & 0xFF) & VVStreamSettings.clientExperiments
+        return UInt32((performancePlan >> 48) & 0xFF) & clientOptions
     }
     var activeExperimentsMask: UInt32 { UInt32(performancePlan & 0xFF) }
 }
@@ -230,54 +177,21 @@ struct VVStreamSettings {
     var audioMode: VVAudioOutputMode?
     var stretchToFit = false
     var privacyScreen = false
+    var privacyCurtain = false
     var followHostResolution = false
     var followHostFrameRate = false
+    var routeVideo: [VVRouteTier: VVRouteVideo] = [:]
+    var editorLimits: VVVideoDimensions?
     var experimentsMask = 0
 
-    // Host-local optimizations only. VDP1 and fixed-center reconstruction
-    // need a compositor that can consume their side channel.
-    static let clientExperiments: UInt32 = 0x07
+    // Bit 4 belongs to codec negotiation. Host-only optimizations need no Metal output.
+    static let clientExperiments: UInt32 = 0xEF
 
-    static func isLikelyLocalAddress(_ rawAddress: String) -> Bool {
-        let trimmed = rawAddress.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
-        let host: String
-        if trimmed.hasPrefix("["), let end = trimmed.firstIndex(of: "]") {
-            host = String(trimmed[..<end].dropFirst())
-        } else if trimmed.filter({ $0 == ":" }).count == 1,
-                  let idx = trimmed.firstIndex(of: ":") {
-            host = String(trimmed[..<idx])
-        } else {
-            host = trimmed
-        }
-        if host == "localhost" || host == "127.0.0.1" || host == "::1" || host.hasSuffix(".local") {
-            return true
-        }
-        if host.hasPrefix("fe80:") {
-            return true
-        }
-        if host.hasPrefix("fd56:5350:") {
-            return false
-        }
-        let octets = host.split(separator: ".").compactMap { UInt8($0) }
-        guard octets.count == 4 else { return false }
-        if octets[0] == 192 && octets[1] == 168 { return true }
-        if octets[0] == 172 && (16...31).contains(octets[1]) { return true }
-        if octets[0] == 10 && octets[1] != 144 && octets[1] != 126 { return true }
-        return false
-    }
-
-    func effectiveBitrateKbps(forAddress address: String, routeCost: Int32 = -1) -> Int {
-        if routeCost == 0 { return bitrateKbps }
-        if routeCost >= 2 { return min(remoteBitrateKbps, relayLimitKbps, 12_000) }
-        if routeCost == 1 { return remoteBitrateKbps }
-        return Self.isLikelyLocalAddress(address) ? bitrateKbps : remoteBitrateKbps
-    }
-
-    func catalog(supportsHEVC: Bool, supportsAV1: Bool = false) throws -> String {
-        guard (320...8192).contains(width), (240...8192).contains(height),
-              width.isMultiple(of: 2), height.isMultiple(of: 2),
-              (15...144).contains(fps), (1_500...250_000).contains(bitrateKbps),
-              (1_500...250_000).contains(remoteBitrateKbps)
+    func catalog(supportsHEVC: Bool, supportsAV1: Bool = false, desktopRenderer: Bool = false) throws -> String {
+        let lan = video(for: .lan), p2p = video(for: .meshP2P), relay = video(for: .meshRelay)
+        let routes = [lan, p2p, relay]
+        guard routes.allSatisfy({ $0.valid }), (1_500...250_000).contains(bitrateKbps),
+              (1_500...250_000).contains(remoteBitrateKbps), relayLimitKbps >= 1_500
         else { throw VVSessionError.invalidSettings }
         if codec == .hevc && !supportsHEVC { throw VVSessionError.unsupportedCodec }
         if codec == .av1 && !supportsAV1 { throw VVSessionError.unsupportedCodec }
@@ -314,18 +228,21 @@ struct VVStreamSettings {
         // Rust reserves desktopOptions for 8-bit capabilities. Explicit HDR10
         // must omit the SDR offer; user choices are a distinct request mask.
         let requestHDR = hdr10 && codecCodes.contains(where: { $0 == 2 || $0 == 3 })
-        let desktopOpts = requestHDR ? 0 : 16
+        let canComposite = !hdr10 && desktopRenderer
+        let desktopOpts = requestHDR ? 0 : (canComposite ? 0xF8 : 0x10)
+        let userOptions: UInt32 = canComposite ? Self.clientExperiments : 7
 
+        let limits = VVVideoDimensions.offerLimits(routes, editor: editorLimits)
         var caps: [String: Any] = [
             "videoProfiles": profiles,
-            "maxWidth": width,
-            "maxHeight": height,
-            "maxFps": fps,
+            "maxWidth": limits.width,
+            "maxHeight": limits.height,
+            "maxFps": limits.fps,
             "desktopOptions": desktopOpts,
-            "experimentRequests": UInt32(truncatingIfNeeded: experimentsMask) & Self.clientExperiments,
-            "lanProfile": ["bitrateKbps": bitrateKbps],
-            "p2pProfile": ["bitrateKbps": remoteBitrateKbps],
-            "relayProfile": ["bitrateKbps": min(remoteBitrateKbps, relayLimitKbps, 12_000)],
+            "experimentRequests": UInt32(truncatingIfNeeded: experimentsMask) & userOptions,
+            "lanProfile": lan.offer(kbps: bitrateKbps),
+            "p2pProfile": p2p.offer(kbps: remoteBitrateKbps),
+            "relayProfile": relay.offer(kbps: min(remoteBitrateKbps, relayLimitKbps, 12_000)),
             "preferredCodec": codec?.rawValue ?? "auto",
             "preferLocalCursorChannel": localCursor,
             "requestVirtualDisplay": requestVirtual,
@@ -334,11 +251,13 @@ struct VVStreamSettings {
             "hasHardwareAec": false, // Report actual voice processing per microphone packet.
             "requestHdr10": requestHDR
         ]
+        if canComposite { caps["supportsDesktopPatches"] = true }
         if micUplink { caps["supportsDuplexMicVm"] = true }
         if asSecondary { caps["virtualDisplayAsSecondary"] = true }
         if adjustPhysical { caps["adjustPhysicalDisplay"] = true }
         if stretchToFit { caps["stretchToFit"] = true }
         if privacyScreen { caps["privacyScreen"] = true }
+        if privacyScreen || privacyCurtain { caps["privacyCurtain"] = true }
         if followHostResolution { caps["followHostResolution"] = true }
         if followHostFrameRate { caps["followHostFrameRate"] = true }
 
@@ -371,6 +290,7 @@ enum VVSessionError: String, LocalizedError, Equatable {
     case busy, expired, pairDenied, pairFailed, identityMismatch, authorizationDenied
     case unreachable, selfConnection, unavailable, unsupportedCodec, disconnected
     case hostDisconnected, hostUpdating, firstFrame, meshJoinFailed
+    case appUnavailable, displayUnavailable
 
     var semanticKey: String { "session." + rawValue }
 
@@ -396,6 +316,8 @@ enum VVSessionError: String, LocalizedError, Equatable {
         case -410: return .hostDisconnected
         case -411: return .hostUpdating
         case -412: return .unavailable
+        case -413: return .appUnavailable
+        case -414: return .displayUnavailable
         case 0, -408: return .unreachable
         default: return .disconnected
         }

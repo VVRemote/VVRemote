@@ -444,10 +444,14 @@ final class GameSessionBootstrapHelper {
             Toast.makeText(game, R.string.vsp_self_loopback_rejected_abort, Toast.LENGTH_LONG).show();
             game.teardownStreamSession(true);
         }));
-        game.vibeSessionCoordinator.setOnPrivacyUnavailable(() -> game.runOnUiThread(() -> {
+        game.vibeSessionCoordinator.setOnHostActionUnavailable(code -> game.runOnUiThread(() -> {
             if (game.sessionTornDown) return;
             game.explicitExitRequested = true;
-            Toast.makeText(game, R.string.vibe_privacy_unavailable, Toast.LENGTH_LONG).show();
+            int message = code == com.limelight.vibe.VibeProtocolConstants.ERR_APP_UNAVAILABLE
+                    ? R.string.vibe_app_unavailable
+                    : code == com.limelight.vibe.VibeProtocolConstants.ERR_DISPLAY_UNAVAILABLE
+                    ? R.string.vibe_display_unavailable : R.string.vibe_privacy_unavailable;
+            Toast.makeText(game, message, Toast.LENGTH_LONG).show();
             game.teardownStreamSession(true);
         }));
         game.vibeSessionCoordinator.setOnTransportDisconnectedListener(

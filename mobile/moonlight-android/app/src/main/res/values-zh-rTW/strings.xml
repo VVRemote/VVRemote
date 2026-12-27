@@ -741,6 +741,7 @@
 	<string name="summary_vsp_duplex_mic">自動協商硬體/自動回音消除(AEC)</string>
 	<string name="sidebar_vsp_duplex_mic">使用本機麥克風</string>
 	<string name="sidebar_vsp_duplex_mic_desc">自動協商硬體/自動回音消除(AEC)</string>
+    <string name="vsp_mic_unavailable">無法回傳麥克風音訊。請在串流設定中啟用麥克風，確認被控端已授權並設定虛擬麥克風後再重新連線。</string>
 	<string name="vsp_mic_permission_required">請先於系統應用程式權限中授予麥克風權限後再啟用語音回傳</string>
 	<string name="title_vsp_wire_e2e_timestamps">通訊層端對端分段階時間戳探針</string>
 	<string name="summary_vsp_wire_e2e_timestamps">按需啟用擷取/編碼/傳輸/解碼四段精密時間戳；關閉時通訊層 0 位元組額外開銷</string>

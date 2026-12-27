@@ -40,6 +40,8 @@ pub(crate) struct FrameRecvSpan {
 }
 
 pub(crate) struct ClientRxContext {
+    pub microphone: Arc<crate::server_mic::ClientMic>,
+    pub privacy: Arc<crate::privacy_state::ClientPrivacy>,
     pub network_debug: Arc<crate::network_debug::ClientDebug>,
     pub desktop_patches: Arc<crate::desktop_patch::PatchInbox>,
     pub video_ready: Arc<crate::video_signal::VideoSignal>,
@@ -483,6 +485,8 @@ pub(crate) fn spawn_client_rx_tasks(ctx: ClientRxContext) {
     let confirmed_ep_ref = ctx.confirmed_tunnel_epoch;
     tokio::spawn(async move {
         while let Ok((send, mut recv)) = bi_conn.accept_bi().await {
+            let microphone = ctx.microphone.clone();
+            let privacy = ctx.privacy.clone();
             let debug = ctx.network_debug.clone();
             let (
                 nq_inner,
@@ -518,6 +522,14 @@ pub(crate) fn spawn_client_rx_tasks(ctx: ClientRxContext) {
                 if ft == FRAME_SESSION_CONTROL
                     && let Ok(notice) = SessionControlNotice::decode(raw)
                 {
+                    if notice.kind == crate::protocol::NOTICE_HOST_MIC_STOPPED {
+                        microphone.receive_stop(&notice.extra_payload);
+                        return;
+                    }
+                    if notice.kind == crate::protocol::NOTICE_HOST_PRIVACY_STATE {
+                        privacy.receive(&notice.extra_payload);
+                        return;
+                    }
                     if notice.kind == NOTICE_HOST_FILE_OFFER {
                         if let Ok(js) = String::from_utf8(notice.extra_payload) {
                             let mut q = hfq_inner.lock().unwrap();

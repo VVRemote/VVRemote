@@ -17,6 +17,10 @@
 #include <thread>
 
 #include <nlohmann/json.hpp>
+#if defined(__linux__) || defined(__APPLE__)
+  #include "file_dialogs.h"
+  #include "file_picker_rules.h"
+#endif
 
 #if defined(_WIN32)
   #ifndef NOMINMAX
@@ -517,6 +521,29 @@ namespace vibe::host_daemon {
     int dpi_ = 96;
     int hover_part_ = 0;
     std::thread ui_thread_;
+  };
+
+#elif defined(__linux__) || defined(__APPLE__)
+
+  class Win32FileTransferToast {
+    bool enabled_;
+  public:
+    explicit Win32FileTransferToast(bool enabled = true) noexcept : enabled_(enabled) {}
+    void notify_from_json(const std::string &payload) noexcept {
+      if (!enabled_) return;
+      try {
+        if (auto msg = file_ui::completed_notice(payload))
+          file_ui::show_completion(std::move(msg->heading), std::move(msg->filename));
+      } catch (...) {}
+    }
+    void publish(FileToastSnapshot snap) noexcept {
+      if (!enabled_ || snap.kind != 2) return;
+      try {
+        auto msg = file_ui::completion(snap.is_folder, snap.saved_path.empty() ? snap.title : snap.saved_path);
+        file_ui::show_completion(std::move(msg.heading), std::move(msg.filename));
+      } catch (...) {}
+    }
+    void shutdown() noexcept { enabled_ = false; }
   };
 
 #else

@@ -56,6 +56,7 @@ namespace vibe::quic {
   struct UplinkMicPacket {
     VibeCUplinkMicInfo info {};
     std::vector<uint8_t> opus_payload;
+    uint64_t session_id = 0;
   };
 
   struct ImeEventPacket {

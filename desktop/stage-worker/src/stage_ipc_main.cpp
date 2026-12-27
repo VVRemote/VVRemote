@@ -197,6 +197,8 @@ int main(int argc, char **argv) {
       {"reason", connect_rc == VSP_CONNECT_ERR_SECURITY_PIN_REJECTED
                    ? "security_pin_rejected"
                    : connect_rc == VSP_ERR_PRIVACY_UNAVAILABLE ? "privacy_unavailable"
+                   : connect_rc == VSP_ERR_APP_UNAVAILABLE ? "app_unavailable"
+                   : connect_rc == VSP_ERR_DISPLAY_UNAVAILABLE ? "display_unavailable"
                    : (connect_rc == VSP_CONNECT_ERR_SELF_LOOPBACK ? "self_loopback_blocked" : "connect_failed")},
     };
     std::cout << abort_msg.dump() << "\n" << std::flush;
@@ -257,6 +259,8 @@ int main(int argc, char **argv) {
       const char *reason = rc == VSP_ERR_HOST_DISCONNECTED
         ? "host_disconnected"
         : rc == VSP_ERR_PRIVACY_UNAVAILABLE ? "privacy_unavailable"
+        : rc == VSP_ERR_APP_UNAVAILABLE ? "app_unavailable"
+        : rc == VSP_ERR_DISPLAY_UNAVAILABLE ? "display_unavailable"
         : (rc == VSP_ERR_CONNECTION_TIMED_OUT
              ? "connection_timed_out"
              : (rc == VSP_CONNECT_ERR_SECURITY_PIN_REJECTED ? "security_pin_rejected" : "presentation_failed"));
