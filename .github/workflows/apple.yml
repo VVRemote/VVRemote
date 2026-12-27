@@ -1,6 +1,12 @@
 name: Apple platforms
 on:
   workflow_dispatch:
+    inputs:
+      platform:
+        type: choice
+        description: Apple build target
+        options: [all, ipad, macos]
+        default: all
   push:
     branches: [main]
     tags: ['v*']
@@ -32,6 +38,7 @@ jobs:
           python3 -B .github/ci/test_apple_plan.py
       - id: select
         env:
+          REQUESTED_PLATFORM: ${{ inputs.platform }}
           BEFORE_SHA: ${{ github.event.pull_request.base.sha || github.event.before }}
         run: python3 -B .github/ci/apple_plan.py
   apple:
@@ -70,6 +77,12 @@ jobs:
           echo "core=$core" >> "$GITHUB_OUTPUT"
           python3 .github/ci/build_version.py
           echo "RUSTUP_TOOLCHAIN=stable" >> "$GITHUB_ENV"
+      - name: Compile iPad Metal shaders before building the transport
+        if: matrix.platform == 'ipad'
+        run: |
+          xcrun swiftc mobile/apple/Sources/Media/VVDesktop{Pipelines,Shaders}.swift \
+            .github/ci/check_apple_metal.swift -o "$RUNNER_TEMP/verify-metal"
+          "$RUNNER_TEMP/verify-metal"
       - name: Restore VSP
         uses: actions/cache/restore@caa296126883cff596d87d8935842f9db880ef25 # v5.1.0
         id: core

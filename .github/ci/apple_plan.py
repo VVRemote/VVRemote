@@ -62,6 +62,9 @@ def plan(env, run=subprocess.check_output):
 
 if __name__ == "__main__":
     targets = plan(os.environ)
+    requested = os.environ.get("REQUESTED_PLATFORM")
+    if os.environ.get("GITHUB_EVENT_NAME") == "workflow_dispatch" and requested in BOTH:
+        targets = (requested,)
     print("Apple builds:", targets)
     with Path(os.environ["GITHUB_OUTPUT"]).open("a", encoding="utf8") as out:
         print("targets=" + json.dumps(targets, separators=(",", ":")), file=out)
