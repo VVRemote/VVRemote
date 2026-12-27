@@ -74,11 +74,17 @@ final class PcViewRenderSync {
             }
         }
         if (removedAny) {
-            if (noPcFoundLayout != null && adapter.getCount() == 0) {
-                noPcFoundLayout.setVisibility(View.VISIBLE);
+            if (adapter.getCount() == 0) {
+                activity.onHostListBecameEmpty();
+            } else if (noPcFoundLayout != null) {
+                activity.onHostListNonEmpty();
             }
             adapter.notifyDataSetChanged();
             VibePcViewUiHelper.updateOnlineCounter(activity, adapter);
+        } else if (adapter.getCount() == 0) {
+            activity.syncEmptyLobbyState();
+        } else {
+            activity.onHostListNonEmpty();
         }
     }
 
@@ -137,9 +143,7 @@ final class PcViewRenderSync {
                     computeAddressHash(details)
             );
             adapter.addComputer(added);
-            if (noPcFoundLayout != null) {
-                noPcFoundLayout.setVisibility(View.INVISIBLE);
-            }
+            activity.onHostListNonEmpty();
             adapter.notifyDataSetChanged();
             VibePcViewUiHelper.updateOnlineCounter(activity, adapter);
         }

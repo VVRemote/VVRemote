@@ -57,9 +57,7 @@
     <string name="conn_terminated_title">Koneksi dihentikan</string>
     <string name="conn_terminated_msg">Koneksi telah terputus.</string>
     <string name="ip_hint">Alamat IP komputer host</string>
-    <string name="searching_pc">Mencari komputer yang menjalankan GameStream...
-\n
-\nPastikan GameStream diaktifkan pada pengaturan SHIELD GeForce Experience.</string>
+    <string name="searching_pc">Mencari PC host di jaringan lokal Anda…\n\nPastikan VVRemote Host sedang berjalan di PC host Anda.</string>
     <string name="yes">Ya</string>
     <string name="no">Tidak</string>
     <string name="lost_connection">Koneksi dengan komputer hilang</string>

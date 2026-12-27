@@ -6,6 +6,7 @@ import android.content.pm.PackageManager;
 import android.net.Uri;
 
 import com.limelight.HelpActivity;
+import com.limelight.R;
 
 public class HelpLauncher {
     public static void launchUrl(Context context, String url) {
@@ -46,14 +47,14 @@ public class HelpLauncher {
     }
 
     public static void launchSetupGuide(Context context) {
-        launchUrl(context, "https://github.com/moonlight-stream/moonlight-docs/wiki/Setup-Guide");
+        launchUrl(context, context.getString(R.string.vv_help_url_setup_guide));
     }
 
     public static void launchTroubleshooting(Context context) {
-        launchUrl(context, "https://github.com/moonlight-stream/moonlight-docs/wiki/Troubleshooting");
+        launchUrl(context, context.getString(R.string.vv_help_url_troubleshooting));
     }
 
     public static void launchGameStreamEolFaq(Context context) {
-        launchUrl(context, "https://github.com/moonlight-stream/moonlight-docs/wiki/NVIDIA-GameStream-End-Of-Service-Announcement-FAQ");
+        launchUrl(context, context.getString(R.string.vv_help_url_faq));
     }
 }

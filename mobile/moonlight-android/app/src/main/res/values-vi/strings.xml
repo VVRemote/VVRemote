@@ -110,8 +110,7 @@
 
     <!-- General strings -->
     <string name="ip_hint">Địa chỉ IP của PC máy chủ</string>
-    <string name="searching_pc">Đang tìm kiếm PC máy chủ trên mạng cục bộ của bạn…\n\n
-        Đảm bảo Sunshine đang chạy trên PC máy chủ của bạn hoặc GameStream được bật trong cài đặt SHIELD của GeForce Experience.</string>
+    <string name="searching_pc">Đang tìm kiếm PC máy chủ trên mạng cục bộ của bạn…\n\nĐảm bảo VVRemote Host đang chạy trên PC máy chủ của bạn.</string>
     <string name="yes">Có</string>
     <string name="no">Không</string>
     <string name="lost_connection">Mất kết nối với PC</string>

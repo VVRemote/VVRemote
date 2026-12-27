@@ -156,8 +156,10 @@ final class GameSessionBootstrapHelper {
                 game.connectionProgress.dismiss();
                 game.connectionProgress = null;
             }
-            Dialog.displayDialog(game, game.getResources().getString(R.string.conn_error_title),
-                    game.getString(R.string.vv_no_h264), true);
+            StreamErrorFormatter.FormattedError failure = StreamErrorFormatter.formatNonRecoverableError(
+                    game, R.string.conn_error_title, R.string.vv_no_h264, "decoder=avc_unsupported");
+            Dialog.displayRecoveryDialog(game, failure.title, failure.summary, failure.diagnostics,
+                    null, () -> { if (!game.isFinishing()) game.finish(); });
             return false;
         }
 

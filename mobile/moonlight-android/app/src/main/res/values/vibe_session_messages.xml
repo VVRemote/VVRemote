@@ -17,4 +17,22 @@
     <string name="vibe_decoder_start_timeout">The video decoder did not start in time. Try connecting again.</string>
     <string name="vibe_first_video_timeout">Connected, but no complete video frame arrived. Check the host display and capture status, then reconnect.</string>
     <string name="vibe_display_timeout">Video arrived but no picture was displayed. Try reconnecting or choosing another codec.</string>
+    <string name="stream_recovery_reconnect">Reconnect</string>
+    <string name="stream_recovery_close">Close</string>
+    <string name="stream_recovery_technical_details">Technical Details</string>
+    <string name="stream_recovery_copy_details">Copy Details</string>
+    <string name="stream_recovery_details_copied">Diagnostic details copied</string>
+    <string name="stream_recovery_stage_generic_summary">Couldn’t start the stream. Check that your host PC is awake and reachable, then try reconnecting.</string>
+    <string name="stream_recovery_stage_timeout_summary">The connection timed out while starting the stream. Check that your host PC is online and reachable, then try reconnecting.</string>
+    <string name="stream_recovery_stage_permission_summary">This device isn’t allowed to start this session on the host PC. Check host permissions or pair again.</string>
+    <string name="stream_recovery_stage_ports_summary">Couldn’t reach the host PC over the required network ports. Check your firewall or mesh network settings, then try reconnecting.</string>
+    <string name="stream_recovery_stage_video_summary">Couldn’t initialize video playback on this device. Try reconnecting or choosing another video codec in Settings.</string>
+    <string name="stream_recovery_diag_stage_format" formatted="true">Stage: %1$s</string>
+    <string name="stream_recovery_diag_error_code_format" formatted="true">Error code: %1$s</string>
+    <string name="stream_recovery_diag_ports_format" formatted="true">Ports:\n%1$s</string>
+    <string name="empty_lobby_timeout_title">No computers found yet</string>
+    <string name="empty_lobby_timeout_body">Make sure VVRemote Host is running on the same network, or connect by address, QR code, or Mesh Network.</string>
+    <string name="empty_lobby_action_add_computer">Add Computer</string>
+    <string name="empty_lobby_action_mesh_setup">Mesh Setup</string>
+    <string name="empty_lobby_action_search_again">Search Again</string>
 </resources>

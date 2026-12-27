@@ -115,8 +115,7 @@
 
 	<!-- General strings -->
 	<string name="ip_hint">主機電腦的 IP 位址</string>
-	<string name="searching_pc">正在搜尋您區域網路中的主機電腦…\n\n
-		請確認 Apollo 已在主機電腦上執行。</string>
+	<string name="searching_pc">正在區域網路中搜尋電腦…\n\n請確認主機已執行 VV遠程被控端。</string>
 	<string name="yes">是</string>
 	<string name="no">否</string>
 	<string name="lost_connection">與電腦的連線中斷</string>

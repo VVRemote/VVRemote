@@ -35,6 +35,8 @@ final class GameConnectionLifecycleHelper {
     private WifiManager.WifiLock lowLatencyWifiLock;
     private NetworkHandoverCoordinator networkHandoverCoordinator;
     private boolean keepAliveServiceStarted = false;
+    private StreamErrorFormatter.FormattedError pendingBackgroundFailure;
+    private boolean pendingBackgroundScheduleSecondScreenFinish = false;
 
     final Runnable finishSecondScreenRunnable;
 
@@ -271,40 +273,21 @@ final class GameConnectionLifecycleHelper {
                 game.displayedFailureDialog = true;
                 LimeLog.severe(stage + " failed: " + errorCode);
 
-                Surface currentSurface = game.streamContainer.getSurface();
-                if (stage.contains("video") && currentSurface != null && currentSurface.isValid()) {
+                Surface currentSurface = game.streamContainer != null ? game.streamContainer.getSurface() : null;
+                if (stage != null && stage.contains("video") && currentSurface != null && currentSurface.isValid()) {
                     Toast.makeText(game, game.getResources().getText(R.string.video_decoder_init_failed),
                             Toast.LENGTH_LONG).show();
                 }
 
-                String dialogText = game.getResources().getString(R.string.conn_error_msg)
-                        + " " + stage + " (error " + errorCode + ")";
-                if (errorCode == 403) {
-                    dialogText += "\n\n" + game.getResources().getString(R.string.error_msg_permission_denied)
-                            + " (" + game.getResources().getString(R.string.permission_launch_app) + ")";
-                } else if (errorCode == -408) {
-                    dialogText += "\n\n" + game.getResources().getString(R.string.error_msg_timeout);
-                }
-
-                if (portFlags != 0) {
-                    dialogText += "\n\n" + game.getResources().getString(R.string.check_ports_msg) + "\n"
-                            + MoonBridge.stringifyPortFlags(portFlags, "\n");
-                }
-                if (portTestResult != MoonBridge.ML_TEST_RESULT_INCONCLUSIVE && portTestResult != 0) {
-                    dialogText += "\n\n" + game.getResources().getString(R.string.nettest_text_blocked);
-                }
+                StreamErrorFormatter.FormattedError formatted = StreamErrorFormatter.formatStageFailure(
+                        game, stage, portFlags, errorCode, portTestResult);
 
                 stopKeepAliveServiceIfNeeded();
                 if (game.streamBackgrounded) {
-                    Toast.makeText(game, dialogText, Toast.LENGTH_LONG).show();
-                    game.finish();
+                    pendingBackgroundFailure = formatted;
+                    pendingBackgroundScheduleSecondScreenFinish = true;
                 } else {
-                    Dialog.displayDialog(
-                            game, game.getResources().getString(R.string.conn_error_title), dialogText, true);
-                    if (game.prefConfig != null && game.prefConfig.enableFullExDisplay) {
-                        game.timerHandler.removeCallbacks(finishSecondScreenRunnable);
-                        game.timerHandler.postDelayed(finishSecondScreenRunnable, 2000);
-                    }
+                    showRecoveryDialog(formatted, true);
                 }
             }
         });
@@ -360,52 +343,79 @@ final class GameConnectionLifecycleHelper {
                 stopConnectionAsync();
 
                 if (errorCode != MoonBridge.ML_ERROR_GRACEFUL_TERMINATION) {
-                    String message;
-                    if (startupMessage != 0) {
-                        message = game.getString(startupMessage);
-                    } else if (portTestResult != MoonBridge.ML_TEST_RESULT_INCONCLUSIVE && portTestResult != 0) {
-                        message = game.getResources().getString(R.string.nettest_text_blocked);
-                    } else {
-                        switch (errorCode) {
-                            case MoonBridge.ML_ERROR_NO_VIDEO_TRAFFIC:
-                                message = game.getResources().getString(R.string.no_video_received_error);
-                                break;
-                            case MoonBridge.ML_ERROR_NO_VIDEO_FRAME:
-                                message = game.getResources().getString(R.string.no_frame_received_error);
-                                break;
-                            case MoonBridge.ML_ERROR_UNEXPECTED_EARLY_TERMINATION:
-                            case MoonBridge.ML_ERROR_PROTECTED_CONTENT:
-                                message = game.getResources().getString(R.string.early_termination_error);
-                                break;
-                            case MoonBridge.ML_ERROR_FRAME_CONVERSION:
-                                message = game.getResources().getString(R.string.frame_conversion_error);
-                                break;
-                            default:
-                                String errorCodeString = (Math.abs(errorCode) > 1000)
-                                        ? Integer.toHexString(errorCode)
-                                        : Integer.toString(errorCode);
-                                message = game.getResources().getString(R.string.conn_terminated_msg) + "\n\n"
-                                        + game.getResources().getString(R.string.error_code_prefix) + " " + errorCodeString;
-                                break;
-                        }
-                    }
-                    if (portFlags != 0) {
-                        message += "\n\n" + game.getResources().getString(R.string.check_ports_msg) + "\n"
-                                + MoonBridge.stringifyPortFlags(portFlags, "\n");
-                    }
+                    StreamErrorFormatter.FormattedError formatted =
+                            StreamErrorFormatter.formatConnectionTermination(
+                                    game, errorCode, startupMessage, portFlags, portTestResult);
                     if (game.streamBackgrounded) {
-                        Toast.makeText(game, message, Toast.LENGTH_LONG).show();
-                        game.finish();
+                        pendingBackgroundFailure = formatted;
+                        pendingBackgroundScheduleSecondScreenFinish = false;
                     } else {
-                        int title = startupMessage == R.string.vibe_launch_failed
-                                ? R.string.conn_error_title : R.string.conn_terminated_title;
-                        Dialog.displayDialog(game, game.getString(title), message, true);
+                        showRecoveryDialog(formatted, false);
                     }
                 } else {
                     game.finish();
                 }
             }
         });
+    }
+
+    boolean hasPendingBackgroundFailure() {
+        return pendingBackgroundFailure != null;
+    }
+
+    void clearPendingBackgroundFailure() {
+        pendingBackgroundFailure = null;
+        pendingBackgroundScheduleSecondScreenFinish = false;
+    }
+
+    boolean presentPendingBackgroundFailureIfNeeded() {
+        StreamErrorFormatter.FormattedError pending = pendingBackgroundFailure;
+        if (pending == null || game.isFinishing() || game.explicitExitRequested) {
+            return false;
+        }
+        boolean scheduleSecondScreen = pendingBackgroundScheduleSecondScreenFinish;
+        clearPendingBackgroundFailure();
+        showRecoveryDialog(pending, scheduleSecondScreen);
+        return true;
+    }
+
+    void restartSessionForReconnect() {
+        if (game.timerHandler != null) {
+            game.timerHandler.removeCallbacks(finishSecondScreenRunnable);
+        }
+        clearPendingBackgroundFailure();
+        game.restartingSession = true;
+        game.explicitExitRequested = true;
+        game.teardownStreamSession(false);
+        game.recreate();
+    }
+
+    private void showRecoveryDialog(
+            StreamErrorFormatter.FormattedError failure,
+            boolean scheduleSecondScreenFinish
+    ) {
+        Runnable onReconnect = failure.recoverable ? this::restartSessionForReconnect : null;
+        Runnable onClose = () -> {
+            if (game.timerHandler != null) {
+                game.timerHandler.removeCallbacks(finishSecondScreenRunnable);
+            }
+            if (!game.isFinishing()) {
+                game.finish();
+            }
+        };
+        Dialog.displayRecoveryDialog(
+                game,
+                failure.title,
+                failure.summary,
+                failure.diagnostics,
+                onReconnect,
+                onClose
+        );
+        if (scheduleSecondScreenFinish && game.prefConfig != null
+                && game.prefConfig.enableFullExDisplay && game.timerHandler != null) {
+            game.timerHandler.removeCallbacks(finishSecondScreenRunnable);
+            game.timerHandler.postDelayed(finishSecondScreenRunnable, 2000);
+        }
     }
 
     void handleConnectionStarted() {

@@ -105,7 +105,7 @@
 
     <!-- General strings -->
     <string name="ip_hint">Adresse IP du PC hôte</string>
-    <string name="searching_pc">Recherche de PC hôtes sur votre réseau local…\n\nAssurez-vous que Sunshine est en cours d\'exécution ou que GameStream est activé dans les paramètres GeForce Experience SHIELD.</string>
+    <string name="searching_pc">Recherche de PC hôtes sur votre réseau local…\n\nAssurez-vous que VVRemote Host est en cours d\'exécution sur votre PC hôte.</string>
     <string name="yes">Oui</string>
     <string name="no">Non</string>
     <string name="lost_connection">Connexion perdue avec le PC</string>

@@ -7,6 +7,7 @@ import com.limelight.binding.crypto.AndroidCryptoProvider;
 import com.limelight.computers.ComputerManagerListener;
 import com.limelight.computers.ComputerManagerService;
 import com.limelight.easytier.EasyTierController;
+import com.limelight.easytier.EasyTierSettingsActivity;
 import com.limelight.easytier.EasyTierUiHelper;
 import com.limelight.grid.PcGridAdapter;
 import com.limelight.grid.assets.DiskAssetLoader;
@@ -27,6 +28,7 @@ import com.limelight.utils.SafeServiceBinder;
 import com.limelight.utils.UiHelper;
 import com.limelight.utils.VibeMotionHelper;
 import com.limelight.vibe.VibeHostDiscoveryBridge;
+import com.limelight.vibe.VibeQrScannerActivity;
 import com.limelight.vibe.files.VibeFileTransferActivity;
 
 import android.app.ActivityManager;
@@ -38,6 +40,8 @@ import androidx.core.content.ContextCompat;
 import android.opengl.GLSurfaceView;
 import android.os.Build;
 import android.os.Bundle;
+import android.os.Handler;
+import android.os.Looper;
 import android.view.ContextMenu;
 import android.view.Menu;
 import android.view.MenuItem;
@@ -57,12 +61,25 @@ import javax.microedition.khronos.egl.EGLConfig;
 import javax.microedition.khronos.opengles.GL10;
 
 public class PcView extends AppCompatActivity implements AdapterFragmentCallbacks {
-    private RelativeLayout noPcFoundLayout;
+    static final long EMPTY_LOBBY_DISCOVERY_TIMEOUT_MS = PcViewEmptyLobbyHelper.DISCOVERY_TIMEOUT_MS;
+
     private PcGridAdapter pcGridAdapter;
     private ShortcutHelper shortcutHelper;
     private ComputerManagerService.ComputerManagerBinder managerBinder;
     private ComputerManagerListener activeComputerListener;
     private boolean freezeUpdates, runningPolling, inForeground, completeOnCreateCalled;
+    private final PcViewEmptyLobbyHelper emptyLobbyHelper = new PcViewEmptyLobbyHelper(
+            this,
+            () -> pcGridAdapter != null ? pcGridAdapter.getCount() : 0,
+            () -> inForeground,
+            () -> managerBinder,
+            () -> {
+                if (managerBinder != null && inForeground) {
+                    stopComputerUpdates(false);
+                    startComputerUpdates();
+                }
+            }
+    );
     private ComputerDetails.AddressTuple pendingPairingAddress;
     private String pendingPairingPin, pendingPairingPassphrase;
     private final ConcurrentHashMap<String, String> syncedShortcutNamesByUuid = new ConcurrentHashMap<>();
@@ -95,7 +112,10 @@ public class PcView extends AppCompatActivity implements AdapterFragmentCallback
     public void onConfigurationChanged(Configuration newConfig) {
         super.onConfigurationChanged(newConfig);
         if (UiHelper.handleConfigurationChanged(this, newConfig, null, 0)) return;
-        if (completeOnCreateCalled) initializeViews();
+        if (completeOnCreateCalled) {
+            emptyLobbyHelper.cancelTimer();
+            initializeViews();
+        }
     }
     private final static int PAIR_ID = 2, UNPAIR_ID = 3, WOL_ID = 4, DELETE_ID = 5, RESUME_ID = 6;
     private final static int QUIT_ID = 7, VIEW_DETAILS_ID = 8, FULL_APP_LIST_ID = 9, TEST_NETWORK_ID = 10;
@@ -167,16 +187,15 @@ public class PcView extends AppCompatActivity implements AdapterFragmentCallback
             .replace(R.id.pcFragmentContainer, new AdapterFragment())
             .commitAllowingStateLoss();
 
-        noPcFoundLayout = findViewById(R.id.no_pc_found_layout);
-        if (pcGridAdapter.getCount() == 0) {
-            noPcFoundLayout.setVisibility(View.VISIBLE);
-        } else {
-            noPcFoundLayout.setVisibility(View.INVISIBLE);
-        }
+        emptyLobbyHelper.bindViews();
         pcGridAdapter.notifyDataSetChanged();
         VibePcViewUiHelper.updateOnlineCounter(this, pcGridAdapter);
         VibeMotionHelper.animateTabArrival(this, R.id.vibeNavTabDevices, findViewById(R.id.pcFragmentContainer));
     }
+
+    void syncEmptyLobbyState() { emptyLobbyHelper.syncState(); }
+    void onHostListNonEmpty() { emptyLobbyHelper.onHostListNonEmpty(); }
+    void onHostListBecameEmpty() { emptyLobbyHelper.onHostListBecameEmpty(); }
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
@@ -245,7 +264,7 @@ public class PcView extends AppCompatActivity implements AdapterFragmentCallback
             freezeUpdates = false;
             if (pcGridAdapter != null) {
                 PcViewRenderSync.reconcileSnapshot(
-                        this, pcGridAdapter, noPcFoundLayout, managerBinder.snapshotComputers());
+                        this, pcGridAdapter, emptyLobbyHelper.getNoPcFoundLayout(), managerBinder.snapshotComputers());
             }
             activeComputerListener = new ComputerManagerListener() {
                 @Override
@@ -308,6 +327,7 @@ public class PcView extends AppCompatActivity implements AdapterFragmentCallback
 
     @Override
     public void onDestroy() {
+        emptyLobbyHelper.cancelTimer();
         PcViewPairingAndActionsHelper.onOwnerDestroyed(this);
         serviceBinder.unbind(this);
         managerBinder = null;
@@ -325,6 +345,9 @@ public class PcView extends AppCompatActivity implements AdapterFragmentCallback
         UiHelper.showDecoderCrashDialog(this);
 
         inForeground = true;
+        if (completeOnCreateCalled) {
+            emptyLobbyHelper.syncState();
+        }
         startComputerUpdates();
     }
 
@@ -333,6 +356,7 @@ public class PcView extends AppCompatActivity implements AdapterFragmentCallback
         super.onPause();
 
         inForeground = false;
+        emptyLobbyHelper.cancelTimer();
         stopComputerUpdates(false);
     }
 
@@ -606,7 +630,7 @@ public class PcView extends AppCompatActivity implements AdapterFragmentCallback
                 pcGridAdapter.notifyDataSetChanged();
                 VibePcViewUiHelper.updateOnlineCounter(this, pcGridAdapter);
                 if (pcGridAdapter.getCount() == 0) {
-                    noPcFoundLayout.setVisibility(View.VISIBLE);
+                    onHostListBecameEmpty();
                 }
                 break;
             }
@@ -614,7 +638,7 @@ public class PcView extends AppCompatActivity implements AdapterFragmentCallback
     }
 
     private void updateComputer(ComputerDetails details) {
-        PcViewRenderSync.updateComputer(this, pcGridAdapter, noPcFoundLayout, details);
+        PcViewRenderSync.updateComputer(this, pcGridAdapter, emptyLobbyHelper.getNoPcFoundLayout(), details);
     }
 
     @Override

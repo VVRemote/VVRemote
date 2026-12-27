@@ -2,4 +2,7 @@
 <resources>
     <string name="app_label">VV Remote</string>
     <string name="vv_diagnostic_subject">VV Remote diagnostics</string>
+    <string name="vv_help_url_setup_guide" translatable="false">https://github.com/VVRemote/VVRemote/blob/main/README.md</string>
+    <string name="vv_help_url_troubleshooting" translatable="false">https://github.com/VVRemote/VVRemote/blob/main/docs/INPUT_DISPLAY_NETWORK.md</string>
+    <string name="vv_help_url_faq" translatable="false">https://github.com/VVRemote/VVRemote/blob/main/README.md</string>
 </resources>

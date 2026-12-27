@@ -48,9 +48,7 @@
     <string name="conn_terminated_msg">De verbinding is beëindigd</string>
     <!-- General strings -->
     <string name="ip_hint">IP adres van GeForce PC</string>
-    <string name="searching_pc">Zoeken naar PCs met GeForce Experience actief…
-\n
-\n Controleer dat GameStream is ingeschakeld in de GeForce Experience SHIELD instellingen.</string>
+    <string name="searching_pc">Zoeken naar host-pc\'s in je lokale netwerk…\n\nZorg ervoor dat VVRemote Host actief is op je host-pc.</string>
     <string name="yes">Ja</string>
     <string name="no">Nee</string>
     <string name="lost_connection">Verbinding met PC verloren</string>
