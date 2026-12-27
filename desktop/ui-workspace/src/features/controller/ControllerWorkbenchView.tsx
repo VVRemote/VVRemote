@@ -11,6 +11,8 @@ import {
   Zap,
 } from 'lucide-react';
 import { Badge, Button, Card, Input, LiveNotice, ModalDialog } from '@/components/ui/Primitives';
+import { ErrorBanner } from '@/components/ui/ErrorBanner';
+import { fromCommandError, toDisplayError, type DisplayError } from '@/lib/uiErrors';
 import {
   FleetCardsGrid,
   isPhysicalLanDevice,
@@ -38,7 +40,7 @@ function normalizeQuickTarget(raw: string): string {
   return trimmed.includes(':') ? trimmed : `${trimmed}:47999`;
 }
 
-type PairNotice = { text: string; isError: boolean };
+type PairNotice = { text: string; isError: boolean; error?: DisplayError };
 
 export function ControllerWorkbenchView() {
   const fleet = useWorkbenchStore(s => s.fleet);
@@ -83,14 +85,20 @@ export function ControllerWorkbenchView() {
 
   // Native failures can include the submitted URL. Keep invitations out of live regions.
   const pair = (deviceId: string, endpoint: string, input: string) =>
-    pairRemoteDevice(deviceId, endpoint, input).catch(() => ({ ok: false, message: tr('connection.failed') }));
+    pairRemoteDevice(deviceId, endpoint, input).catch((err) => {
+      const display = toDisplayError(err, 'pair.connectFailed');
+      return { ok: false, message: display.message, error: display.code ? { code: display.code, technical_detail: display.technicalDetail } : undefined };
+    });
   const requestPin = (device: FleetDeviceCard) => {
     const pin = generateRandomPin6();
     setPairStatusMsg(null);
     setPinPairSession({ device, pin, waiting: true });
     void pair(device.device_id, device.endpoint, pin).then(res => {
       if (res.ok) setManualSaveNotice({ text: res.message, isError: false });
-      else setPairStatusMsg({ text: res.message, isError: true });
+      else {
+        const display = fromCommandError(res, 'pair.connectFailed');
+        setPairStatusMsg({ text: display.message, isError: true, error: display });
+      }
       setPinPairSession(cur => cur?.pin === pin ? (res.ok ? null : { ...cur, waiting: false }) : cur);
     });
   };
@@ -135,8 +143,13 @@ export function ControllerWorkbenchView() {
             if (target.startsWith('vsp://')) {
               if (hasMeshInvite(target)) setManualSaveNotice({ text: tr('connection.meshJoining'), isError: false });
               const res = await pair('', target, target);
-              setManualSaveNotice({ text: res.message, isError: !res.ok });
-              if (res.ok) setQuickInput('');
+              if (res.ok) {
+                setManualSaveNotice({ text: res.message, isError: false });
+                setQuickInput('');
+              } else {
+                const display = fromCommandError(res, 'pair.connectFailed');
+                setManualSaveNotice({ text: display.message, isError: true, error: display });
+              }
               return;
             }
             const existing = remoteHosts.find((d) => d.endpoint === target);
@@ -152,7 +165,8 @@ export function ControllerWorkbenchView() {
               setPairingKeyInput('');
               setPairStatusMsg(null);
             } catch (err) {
-              setManualSaveNotice({ text: err instanceof Error ? err.message : String(err), isError: true });
+              const display = toDisplayError(err, 'pair.invalidAddress');
+              setManualSaveNotice({ text: display.message, isError: true, error: display });
             }
           }}
         >
@@ -171,7 +185,12 @@ export function ControllerWorkbenchView() {
             <Play className="h-4 w-4" />{tr('connection.connect')}</Button>
         </form>
         {hasMeshInvite(quickInput) && <p id="address-room" className="text-xs text-vd-muted">{tr('connection.meshNotice')}</p>}
-        <LiveNotice id="address-result" isError={manualSaveNotice?.isError}>{manualSaveNotice?.text}</LiveNotice>
+        <LiveNotice id="address-result" isError={Boolean(manualSaveNotice?.isError && !manualSaveNotice.error)}>
+          {manualSaveNotice?.isError && manualSaveNotice.error ? undefined : manualSaveNotice?.text}
+        </LiveNotice>
+        {manualSaveNotice?.isError && manualSaveNotice.error && (
+          <ErrorBanner error={manualSaveNotice.error} />
+        )}
       </Card>
 
       {shortcutPreview && (
@@ -279,9 +298,13 @@ export function ControllerWorkbenchView() {
         <div className="rounded-[6px] border border-vd-border bg-vd-lowest py-4 text-center font-display text-3xl font-bold tracking-widest text-vd-primary tabular-nums">
           {pinPairSession ? `${pinPairSession.pin.slice(0, 3)} ${pinPairSession.pin.slice(3)}` : ''}
         </div>
-        <LiveNotice isError={pairStatusMsg?.isError}>
-          {pinPairSession?.waiting ? tr('connection.waiting') : pairStatusMsg?.text}
-        </LiveNotice>
+        {!pinPairSession?.waiting && pairStatusMsg?.isError && pairStatusMsg.error ? (
+          <ErrorBanner error={pairStatusMsg.error} />
+        ) : (
+          <LiveNotice isError={pairStatusMsg?.isError}>
+            {pinPairSession?.waiting ? tr('connection.waiting') : pairStatusMsg?.text}
+          </LiveNotice>
+        )}
       </ModalDialog>
 
       <ModalDialog
@@ -306,7 +329,10 @@ export function ControllerWorkbenchView() {
                   if (res.ok) {
                     setManualSaveNotice({ text: res.message, isError: false });
                     setKeyPairTarget(null);
-                  } else setPairStatusMsg({ text: res.message, isError: true });
+                  } else {
+                    const display = fromCommandError(res, 'pair.connectFailed');
+                    setPairStatusMsg({ text: display.message, isError: true, error: display });
+                  }
                 });
               }}
             >{tr('connection.confirm')}</Button>
@@ -326,7 +352,11 @@ export function ControllerWorkbenchView() {
           className="font-mono text-xs"
         />
         {hasMeshInvite(pairingKeyInput) && <p id="pair-room" className="text-xs text-vd-muted">{tr('connection.meshNotice')}</p>}
-        <LiveNotice id="pair-result" isError={pairStatusMsg?.isError}>{pairStatusMsg?.text}</LiveNotice>
+        {pairStatusMsg?.isError && pairStatusMsg.error ? (
+          <ErrorBanner id="pair-result" error={pairStatusMsg.error} />
+        ) : (
+          <LiveNotice id="pair-result" isError={pairStatusMsg?.isError}>{pairStatusMsg?.text}</LiveNotice>
+        )}
       </ModalDialog>
     </div>
   );

@@ -472,7 +472,7 @@ namespace vibe::stage {
       const bool supported = !known || ((transport_.plan() >> 48) & bit);
       bool selected = supported && (desired & bit) != 0;
       ImGui::BeginDisabled(!supported);
-      std::string label = std::to_string(i+1) + ". " + labels[i] + " · bate";
+      std::string label = std::to_string(i+1) + ". " + labels[i] + " · Beta";
       if (ImGui::Checkbox(label.c_str(), &selected)) {
         const int exclude = bit == 128 ? 104 : (bit & 104) ? 128 : 0;
         proposed_experiments_ = selected ? (desired & ~exclude) | bit : desired & ~bit;

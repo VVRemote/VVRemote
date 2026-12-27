@@ -1,5 +1,6 @@
 import type { StateCreator } from 'zustand';
 import { invokeDesktopCommand, type WorkbenchBootstrapPayload } from '@/lib/tauriBridge';
+import { toDisplayError } from '@/lib/uiErrors';
 import { DEFAULT_STREAM_PRESET, type DeviceSetting, type WorkbenchStore, type StreamPresetState } from './workbenchTypes';
 
 let writes = Promise.resolve();
@@ -99,7 +100,7 @@ export const createProfileActions: StateCreator<WorkbenchStore, [], [], ProfileA
         // change must roll back every device that was following that field.
         const next = pending.slice(1).reduce(applyEdit, confirmed);
         set({ ...next, streamPreset: { ...next.streamPreset, downloadDir: get().streamPreset.downloadDir },
-          settingsError: String(error) });
+          settingsError: toDisplayError(error, 'settings.saveFailed') });
       } finally {
         pending.shift();
       }

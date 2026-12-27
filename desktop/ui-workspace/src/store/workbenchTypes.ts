@@ -1,8 +1,10 @@
 import { DEFAULT_TARGET_MAX_BITRATE_KBPS } from '@/generated/vspConstants';
 import type { NetworkSnapshot } from '@/lib/networkPreferences';
+import type { DisplayError } from '@/lib/uiErrors';
 import {
   type ArmedPairingTicket,
   type AutostartStatus,
+  type ClipboardSyncResult,
   type EasyTierUriValidationReport,
   type FileTransferDispatchResult,
   type FleetDeviceCard,
@@ -16,6 +18,7 @@ import {
   type MeshNodeProbeMetric,
   type MeshProbeResponse,
   type NatDiagnosticsReport,
+  type PairRemoteHostResult,
   type PairedClientRecord,
   type PickedFileEntry,
   type RemoteAppTile,
@@ -135,7 +138,7 @@ export interface WorkbenchStore {
   deviceOverrides: Record<string, DeviceSetting[]>;
   deviceCapabilities: Record<string, number>;
   settingsTarget: string | null;
-  settingsError: string | null;
+  settingsError: DisplayError | null;
   editControllerSettings: (hostKey: string | null) => void;
   shortcutPreview: string | null;
   customAppsByHost: Record<string, CustomRemoteAppEntry[]>;
@@ -183,7 +186,7 @@ export interface WorkbenchStore {
     deviceId: string,
     endpoint: string,
     pinCode: string,
-  ) => Promise<{ ok: boolean; message: string }>;
+  ) => Promise<PairRemoteHostResult>;
   probeMeshNodes: (deviceId?: string) => Promise<MeshProbeResponse>;
   pickTransferDirectory: (
     currentDir: string,
@@ -202,11 +205,11 @@ export interface WorkbenchStore {
     endpoint: string,
     text: string,
     pinnedHex?: string,
-  ) => Promise<{ ok: boolean; text: string; message?: string }>;
+  ) => Promise<ClipboardSyncResult>;
   pullRemoteClipboard: (
     endpoint: string,
     pinnedHex?: string,
-  ) => Promise<{ ok: boolean; text: string; message?: string }>;
+  ) => Promise<ClipboardSyncResult>;
   addCustomRemoteApp: (deviceId: string, endpoint: string, title: string, cmd: string) => Promise<void>;
   connectToRemoteDevice: (device: FleetDeviceCard, appId?: number) => Promise<void>;
   connectManualEndpoint: (endpoint: string, pinnedEd25519Hex: string) => Promise<void>;

@@ -42,7 +42,9 @@ export function HostClientsAndAppsPanel() {
             <h2 className="font-display text-sm font-semibold text-vd-fg">{tr('access.devices')}</h2>
             <p className="text-xs text-vd-muted">{tr('access.hint')}</p>
           </div>
-          <span className="font-mono text-xs text-vd-muted tabular-nums">{tr('access.total')} {pairedClients.length} {tr('access.deviceCount')}</span>
+          <span className="font-mono text-xs text-vd-muted tabular-nums">
+            {pairedClients.length === 1 ? tr('access.deviceTotalOne') : tr('access.deviceTotal', pairedClients.length)}
+          </span>
         </div>
 
         <div className="flex flex-col gap-2.5">
@@ -117,8 +119,7 @@ export function HostClientsAndAppsPanel() {
       <Card className="p-4 flex flex-col gap-3">
         <div className="flex items-center justify-between gap-2">
           <div>
-            <h2 className="font-display text-sm font-semibold text-vd-fg">{tr('access.apps')}{hostApps.length})
-            </h2>
+            <h2 className="font-display text-sm font-semibold text-vd-fg">{tr('access.apps', hostApps.length)}</h2>
             <p className="text-xs text-vd-muted">{tr('access.launchAllowed')}</p>
           </div>
           <Button

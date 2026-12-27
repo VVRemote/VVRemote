@@ -122,7 +122,8 @@ describe('independent controller settings', () => {
       state().updateStreamPreset({ relayFps: 90 });
       expect(state().devicePresets[key].fps).toBe(60);
       await pendingPreferences();
-      expect(state().settingsError).toContain('disk full');
+      expect(state().settingsError?.technicalDetail).toContain('disk full');
+      expect(state().settingsError?.message).not.toContain('disk full');
       expect(state().streamPreset.fps).toBe(DEFAULT_STREAM_PRESET.fps);
       expect(state().devicePresets[key]).toMatchObject({ fps: DEFAULT_STREAM_PRESET.fps, relayFps: 90 });
       expect(state().deviceOverrides[key]).toEqual(['relayFps']);

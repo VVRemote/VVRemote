@@ -145,7 +145,7 @@ pub fn broadcast_wake_on_lan_magic_packet(raw_mac: &str, udp_port: u16) -> WakeO
     match sock.send_to(&packet, &target) {
         Ok(sent) => WakeOnLanDispatchResult {
             ok: true,
-            message: crate::ui_language::wol_sent(&target, &sent, &normalized_mac),
+            message: crate::ui_language::wol_sent(&normalized_mac),
             normalized_mac,
             bytes_sent: sent,
             broadcast_target: target,

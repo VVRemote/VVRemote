@@ -287,6 +287,7 @@ export function invokeMockDesktopCommand<T>(
         message: validPin
           ? tr('errors.paired', ep)
           : tr('errors.invalidPin'),
+        ...(validPin ? {} : { error: { code: 'pair.invalidPinOrKey' } }),
       } as T;
     }
     case 'push_remote_clipboard': {
@@ -303,9 +304,11 @@ export function invokeMockDesktopCommand<T>(
       return { ok: true, app_id: Number(args.appId ?? args.app_id ?? 101) } as T;
     case 'send_remote_utf8_text': {
       const text = String(args.text ?? '');
+      const ok = text.trim().length > 0;
       return {
-        ok: text.trim().length > 0,
+        ok,
         bytes_committed: new TextEncoder().encode(text).length,
+        ...(ok ? {} : { message: tr('errors.imeEmptyText'), error: { code: 'ime.emptyText' } }),
       } as T;
     }
     case 'queue_remote_file_transfer': {
@@ -357,25 +360,14 @@ export function invokeMockDesktopCommand<T>(
     case 'set_autostart_enabled': {
       const en = Boolean(args.enabled);
       mockMemory.host_config.vsp_autostart_enabled = en;
-      return {
-        enabled: en,
-        service_registered: en,
-        user_logon_registered: en,
-      } as T;
+      return { enabled: en, service_registered: en, user_logon_registered: en } as T;
     }
     case 'get_host_audio_driver_status':
-      return structuredClone(
-        mockMemory.host_audio_driver ?? {
-          supported_os: true,
-          physical_render_count: 1,
-          virtual_sink_installed: false,
-          virtual_sink_name: '',
-        },
-      ) as T;
+      return structuredClone(mockMemory.host_audio_driver ?? {
+        supported_os: true, physical_render_count: 1, virtual_sink_installed: false, virtual_sink_name: '',
+      }) as T;
     case 'install_host_virtual_audio_driver': {
-      if (!args.confirmed) {
-        throw new Error(tr('errors.consent'));
-      }
+      if (!args.confirmed) throw new Error(tr('errors.consent'));
       const next = {
         supported_os: true,
         physical_render_count: mockMemory.host_audio_driver?.physical_render_count ?? 1,
@@ -383,11 +375,7 @@ export function invokeMockDesktopCommand<T>(
         virtual_sink_name: 'Steam Streaming Speakers',
       };
       mockMemory.host_audio_driver = next;
-      return {
-        ok: true,
-        status: structuredClone(next),
-        message: tr('errors.audioInstalled'),
-      } as T;
+      return { ok: true, status: structuredClone(next), message: tr('errors.audioInstalled') } as T;
     }
     default:
       if (cmd === 'check_app_update') return { current_build: 0, latest_build: 0, preview: false, current_version: appVersion, latest_version: appVersion, has_update: false, release_notes: '', published_at: '', release_url: 'https://github.com/VVRemote/VVRemote/releases/latest', asset_name: '', asset_url: '', asset_size_bytes: 0, sha256_url: '', expected_sha256: '', can_in_app_install: false } as T;

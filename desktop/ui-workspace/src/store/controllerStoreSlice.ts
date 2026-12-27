@@ -2,12 +2,14 @@ import type { StateCreator } from 'zustand';
 import { hasMeshInvite, pairMeshInvitation } from '@/lib/meshInvitation';
 import { pendingPreferences } from './controllerPreferences';
 import {
+  type ClipboardSyncResult,
   type EasyTierUriValidationReport,
   type FileTransferDispatchResult,
   type FleetDeviceCard,
   hasTauriInternals,
   invokeDesktopCommand,
   type MeshProbeResponse,
+  type PairRemoteHostResult,
   type PickedFileEntry,
   type StageSupervisorStatus,
   type WakeOnLanDispatchResult,
@@ -95,7 +97,7 @@ export const createControllerActionsSlice: StateCreator<
   pairRemoteDevice: async (deviceId, endpoint, pinCode) => {
     await pendingPreferences();
     const pair = (address: string, key: string, meshOnly = false) =>
-      invokeDesktopCommand<{ ok: boolean; message: string }>('pair_remote_host', {
+      invokeDesktopCommand<PairRemoteHostResult>('pair_remote_host', {
         deviceId, device_id: deviceId, endpoint: address, pinCode: key, pin_code: key, meshOnly,
       });
     const invite = hasMeshInvite(pinCode) ? pinCode : endpoint;
@@ -178,7 +180,7 @@ export const createControllerActionsSlice: StateCreator<
   },
 
   pushRemoteClipboard: async (endpoint, text, pinnedHex) => {
-    const res = await invokeDesktopCommand<{ ok: boolean; text?: string; message?: string }>(
+    const res = await invokeDesktopCommand<ClipboardSyncResult>(
       'push_remote_clipboard',
       {
         endpoint,
@@ -187,11 +189,11 @@ export const createControllerActionsSlice: StateCreator<
         pinned_ed25519_hex: pinnedHex ?? null,
       },
     );
-    return { ok: Boolean(res.ok), text: res.text ?? text, message: res.message };
+    return { ok: Boolean(res.ok), text: res.text ?? text, message: res.message, error: res.error };
   },
 
   pullRemoteClipboard: async (endpoint, pinnedHex) => {
-    const res = await invokeDesktopCommand<{ ok: boolean; text?: string; message?: string }>(
+    const res = await invokeDesktopCommand<ClipboardSyncResult>(
       'pull_remote_clipboard',
       {
         endpoint,
@@ -199,7 +201,7 @@ export const createControllerActionsSlice: StateCreator<
         pinned_ed25519_hex: pinnedHex ?? null,
       },
     );
-    return { ok: Boolean(res.ok), text: String(res.text ?? ''), message: res.message };
+    return { ok: Boolean(res.ok), text: String(res.text ?? ''), message: res.message, error: res.error };
   },
 
   addCustomRemoteApp: async (deviceId, endpoint, title, cmd) => {

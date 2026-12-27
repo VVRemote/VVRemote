@@ -44,6 +44,7 @@ export function HostAdvancedCatalogPanel() {
   const activeCatId = catalog.some(c => c.id === selectedCategory) ? selectedCategory : catalog[0].id;
   const [meshOpen, setMeshOpen] = useState(false);
   const [searchQuery, setSearchQuery] = useState('');
+  const [showConfigKeys, setShowConfigKeys] = useState(false);
   const [numberDrafts, setNumberDrafts] = useState<Record<string, string>>({});
   const [rangeErrors, setRangeErrors] = useState<Record<string, UiText>>({});
 
@@ -200,15 +201,25 @@ export function HostAdvancedCatalogPanel() {
         </div>
       </div>
 
-      <div className="relative">
-        <Search className="pointer-events-none absolute top-1/2 left-3 h-4 w-4 -translate-y-1/2 text-vd-muted" />
-        <Input
-          placeholder={tr('advanced.search')}
-          aria-label={tr('advanced.search')}
-          className="pl-9"
-          value={searchQuery}
-          onChange={(e) => setSearchQuery(e.target.value)}
-        />
+      <div className="flex flex-wrap items-center gap-3">
+        <div className="relative min-w-[200px] flex-1">
+          <Search className="pointer-events-none absolute top-1/2 left-3 h-4 w-4 -translate-y-1/2 text-vd-muted" />
+          <Input
+            placeholder={tr('advanced.search')}
+            aria-label={tr('advanced.search')}
+            className="pl-9"
+            value={searchQuery}
+            onChange={(e) => setSearchQuery(e.target.value)}
+          />
+        </div>
+        <label className="inline-flex shrink-0 cursor-pointer items-center gap-2 text-xs text-vd-muted">
+          <span>{tr('advanced.showConfigKeys')}</span>
+          <Switch
+            ariaLabel={tr('advanced.showConfigKeys')}
+            checked={showConfigKeys}
+            onCheckedChange={setShowConfigKeys}
+          />
+        </label>
       </div>
 
       {!searchQuery.trim() && (
@@ -254,7 +265,9 @@ export function HostAdvancedCatalogPanel() {
                     <div className="min-w-0 flex-1">
                       <div className="flex flex-wrap items-center gap-1.5">
                         <span className="text-xs font-medium text-vd-fg">{field.label}</span>
-                        <code className="break-all font-mono text-xs text-vd-muted">{field.key}</code>
+                        {showConfigKeys && (
+                          <code className="break-all font-mono text-xs text-vd-muted">{field.key}</code>
+                        )}
                         {field.highRisk && (
                           <Badge tone="error">
                             <ShieldAlert className="h-3 w-3" />{tr('advanced.elevated')}</Badge>

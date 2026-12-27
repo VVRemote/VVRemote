@@ -392,7 +392,9 @@ pub async fn pair_with_remote_vsp_host(
     controller_identity: &VibeIdentity,
     device_uuid: &str,
     device_name: &str,
-) -> Result<FleetDeviceCard, String> {
+) -> Result<FleetDeviceCard, crate::ui_error::UiErrorPayload> {
+    use crate::ui_error::{UiErrorPayload, map_pair_error};
+
     let ep_trim = endpoint_or_uri.trim();
     let pin_trim = pin_or_uri.trim();
 
@@ -402,28 +404,41 @@ pub async fn pair_with_remote_vsp_host(
         } else {
             ep_trim
         };
-        let parsed = vibe_quic_core::pake_pair::EnrollmentUri::parse(uri)?;
+        let parsed = vibe_quic_core::pake_pair::EnrollmentUri::parse(uri)
+            .map_err(map_pair_error)?;
         // Resolve once outside the async worker. Keep the original host name
         // on the card and carry the authenticated path into bootstrap.
-        let addr = resolve_endpoint(&parsed.host_addr).await?;
-        let mut numeric = url::Url::parse("vsp://pair").map_err(|e| e.to_string())?;
+        let addr = resolve_endpoint(&parsed.host_addr).await.map_err(|e| {
+            UiErrorPayload::with_params_and_detail(
+                "pair.invalidAddress",
+                vec![parsed.host_addr.clone()],
+                e,
+            )
+        })?;
+        let mut numeric = url::Url::parse("vsp://pair")
+            .map_err(|e| map_pair_error(e.to_string()))?;
         numeric.query_pairs_mut()
             .append_pair("host", &addr.to_string())
             .append_pair("fp", &hex_encode(&parsed.pinned_server_ed25519))
             .append_pair("token", &parsed.secret_token);
         let (pk, connected) = VibeQuicClient::pair_with_enrollment_uri_resolved(
             numeric.as_str(), controller_identity, device_uuid, device_name,
-        ).await?;
+        ).await.map_err(map_pair_error)?;
         (pk, parsed.host_addr, connected)
     } else {
         let digits: String = pin_trim.chars().filter(|c| c.is_ascii_digit()).collect();
         if digits.len() != 6 {
-            return Err(crate::ui_language::pin_or_key().into());
+            return Err(UiErrorPayload::new("pair.invalidPinOrKey"));
         }
-        let addr = resolve_endpoint(ep_trim).await
-            .map_err(|e| crate::ui_language::bad_address(&e))?;
+        let addr = resolve_endpoint(ep_trim).await.map_err(|e| {
+            UiErrorPayload::with_params_and_detail(
+                "pair.invalidAddress",
+                vec![ep_trim.to_string()],
+                e,
+            )
+        })?;
         if !vibe_quic_core::pake_pair::is_strict_physical_lan_source(addr) {
-            return Err(crate::ui_language::remote_requires_key().into());
+            return Err(UiErrorPayload::new("pair.remoteRequiresKey"));
         }
         let wait_pin = format!("wait:{digits}");
         let pk = VibeQuicClient::pair_with_server(
@@ -433,15 +448,18 @@ pub async fn pair_with_remote_vsp_host(
             device_name,
             &wait_pin,
         )
-        .await?;
+        .await
+        .map_err(map_pair_error)?;
         (pk, ep_trim.to_string(), addr)
     };
 
     let server_fp = hex_encode(&server_pk);
     let started = Instant::now();
-    let client = VibeQuicClient::connect_pinned(addr, controller_identity, server_pk).await?;
+    let client = VibeQuicClient::connect_pinned(addr, controller_identity, server_pk)
+        .await
+        .map_err(map_pair_error)?;
     let rtt_ms = (started.elapsed().as_millis() as u32).max(1);
-    let boot = client.fetch_bootstrap("").await?;
+    let boot = client.fetch_bootstrap("").await.map_err(map_pair_error)?;
     let _ = client.send_graceful_teardown().await;
 
     let apps: Vec<RemoteAppTile> = if boot.apps.is_empty() {
@@ -496,17 +514,25 @@ async fn connect_authenticated_helper(
     endpoint: &str,
     pinned_ed25519_hex: &str,
     controller_identity: &VibeIdentity,
-) -> Result<VibeQuicClient, String> {
+) -> Result<VibeQuicClient, crate::ui_error::UiErrorPayload> {
+    use crate::ui_error::{UiErrorPayload, map_ime_error};
+
     let pk = hex_decode_32(pinned_ed25519_hex)
-        .map_err(|_| crate::ui_language::untrusted().to_string())?;
-    let addr = resolve_endpoint(endpoint).await
-        .map_err(|e| crate::ui_language::resolve_failure(&endpoint, &e))?;
+        .map_err(|_| UiErrorPayload::new("ime.untrusted"))?;
+    let addr = resolve_endpoint(endpoint).await.map_err(|e| {
+        UiErrorPayload::with_params_and_detail(
+            "ime.resolveFailed",
+            vec![endpoint.to_string()],
+            e,
+        )
+    })?;
     tokio::time::timeout(
         Duration::from_millis(2500),
         VibeQuicClient::connect_pinned(addr, controller_identity, pk),
     )
     .await
-    .map_err(|_| crate::ui_language::host_timeout(&endpoint))?
+    .map_err(|_| UiErrorPayload::with_params("ime.timeout", vec![endpoint.to_string()]))?
+    .map_err(map_ime_error)
 }
 
 pub async fn send_ime_to_remote_host(
@@ -514,9 +540,11 @@ pub async fn send_ime_to_remote_host(
     pinned_ed25519_hex: &str,
     text: &str,
     controller_identity: &VibeIdentity,
-) -> Result<usize, String> {
+) -> Result<usize, crate::ui_error::UiErrorPayload> {
+    use crate::ui_error::{UiErrorPayload, map_ime_error};
+
     if text.is_empty() {
-        return Err(crate::ui_language::empty_text().into());
+        return Err(UiErrorPayload::new("ime.emptyText"));
     }
     let client = connect_authenticated_helper(endpoint, pinned_ed25519_hex, controller_identity).await?;
     let msg = ImeTextMessage {
@@ -526,7 +554,7 @@ pub async fn send_ime_to_remote_host(
         delete_before_chars: 0,
         track_id: 0,
     };
-    client.send_ime_utf8(&msg).await?;
+    client.send_ime_utf8(&msg).await.map_err(map_ime_error)?;
     tokio::time::sleep(Duration::from_millis(40)).await;
     let _ = client.send_graceful_teardown().await;
     Ok(text.len())
@@ -534,27 +562,32 @@ pub async fn send_ime_to_remote_host(
 
 async fn transfer_clipboard(
     endpoint: &str, pinned: &str, identity: &VibeIdentity, text: Option<&str>,
-) -> Result<Option<String>, String> {
-    let peer = hex_decode_32(pinned).map_err(|_| crate::ui_language::pair_host())?;
-    let route = vibe_quic_core::controller_route::ControllerRoute::current()?;
-    let addr = resolve_endpoint(endpoint).await?;
+) -> Result<Option<String>, crate::ui_error::UiErrorPayload> {
+    use crate::ui_error::{UiErrorPayload, map_clipboard_error};
+
+    let peer = hex_decode_32(pinned)
+        .map_err(|_| UiErrorPayload::new("clipboard.pairFirst"))?;
+    let route = vibe_quic_core::controller_route::ControllerRoute::current()
+        .map_err(map_clipboard_error)?;
+    let addr = resolve_endpoint(endpoint).await
+        .map_err(map_clipboard_error)?;
     tokio::time::timeout(Duration::from_secs(7),
         VibeQuicClient::transfer_clipboard_once(addr, identity, peer, route, text))
-        .await.map_err(|_| crate::ui_language::clipboard_timeout())?
-        .map_err(|_| crate::ui_language::clipboard_invalid().to_string())
+        .await.map_err(|_| UiErrorPayload::new("clipboard.timeout"))?
+        .map_err(|e| UiErrorPayload::with_detail("clipboard.invalid", e))
 }
 
 pub async fn push_clipboard_to_remote_host(
     endpoint: &str, pinned_ed25519_hex: &str, text: &str, controller_identity: &VibeIdentity,
-) -> Result<(), String> {
+) -> Result<(), crate::ui_error::UiErrorPayload> {
     transfer_clipboard(endpoint, pinned_ed25519_hex, controller_identity, Some(text)).await.map(drop)
 }
 
 pub async fn pull_clipboard_from_remote_host(
     endpoint: &str, pinned_ed25519_hex: &str, controller_identity: &VibeIdentity,
-) -> Result<String, String> {
+) -> Result<String, crate::ui_error::UiErrorPayload> {
     transfer_clipboard(endpoint, pinned_ed25519_hex, controller_identity, None).await?
-        .ok_or_else(|| crate::ui_language::clipboard_empty().into())
+        .ok_or_else(|| crate::ui_error::UiErrorPayload::new("clipboard.empty"))
 }
 
 pub async fn upload_file_to_remote_host(
@@ -562,17 +595,28 @@ pub async fn upload_file_to_remote_host(
     pinned_ed25519_hex: &str,
     source_path: &str,
     controller_identity: &VibeIdentity,
-) -> Result<Value, String> {
+) -> Result<Value, crate::ui_error::UiErrorPayload> {
+    use crate::ui_error::{UiErrorPayload, map_transfer_error};
+
     let _ = sha2::Sha256::digest([]);
     let path = Path::new(source_path);
     let meta = tokio::fs::symlink_metadata(path)
         .await
-        .map_err(|e| crate::ui_language::source_error(&source_path, &e))?;
+        .map_err(|e| {
+            UiErrorPayload::with_params_and_detail(
+                "transfer.sourceUnreadable",
+                vec![source_path.to_string()],
+                e.to_string(),
+            )
+        })?;
     if meta.file_type().is_symlink() {
-        return Err(crate::ui_language::symlink().into());
+        return Err(UiErrorPayload::new("transfer.symlinkUnsupported"));
     }
     if !meta.is_file() && !meta.is_dir() {
-        return Err(crate::ui_language::not_file(&source_path));
+        return Err(UiErrorPayload::with_params(
+            "transfer.notRegularFile",
+            vec![source_path.to_string()],
+        ));
     }
     let file_name = path
         .file_name()
@@ -581,16 +625,22 @@ pub async fn upload_file_to_remote_host(
         .to_string();
 
     let pk = hex_decode_32(pinned_ed25519_hex)
-        .map_err(|_| crate::ui_language::pair_first().to_string())?;
-    let addr = resolve_endpoint(endpoint).await
-        .map_err(|e| crate::ui_language::resolve_failure(&endpoint, &e))?;
-    let route = ControllerRoute::current()?;
+        .map_err(|_| UiErrorPayload::new("transfer.pairFirst"))?;
+    let addr = resolve_endpoint(endpoint).await.map_err(|e| {
+        UiErrorPayload::with_params_and_detail(
+            "transfer.resolveFailed",
+            vec![endpoint.to_string()],
+            e,
+        )
+    })?;
+    let route = ControllerRoute::current().map_err(map_transfer_error)?;
     let session = tokio::time::timeout(
         Duration::from_millis(3500),
         StandaloneFileSession::connect(addr, controller_identity, pk, route),
     )
     .await
-    .map_err(|_| crate::ui_language::host_timeout(&endpoint))??;
+    .map_err(|_| UiErrorPayload::with_params("transfer.timeout", vec![endpoint.to_string()]))?
+    .map_err(map_transfer_error)?;
 
     let started = Instant::now();
     let res = upload_local_path_resumable(
@@ -601,7 +651,7 @@ pub async fn upload_file_to_remote_host(
     )
     .await;
     session.close();
-    let (total_bytes, file_count, _) = res?;
+    let (total_bytes, file_count, _) = res.map_err(map_transfer_error)?;
 
     let elapsed_sec = started.elapsed().as_secs_f64().max(0.001);
     let mbps = ((total_bytes as f64) / (1024.0 * 1024.0)) / elapsed_sec;

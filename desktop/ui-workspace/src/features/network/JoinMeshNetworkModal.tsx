@@ -254,7 +254,7 @@ function MeshForm({ onClose, initialMeshName, initialPeers }: MeshFormProps) {
           {advancedOpen && (
             <div id={`${id}-advanced`} className="border-t border-vd-border px-3 py-2.5 flex flex-col gap-2.5">
               <div className="flex items-center justify-between gap-3">
-                <label htmlFor={`${id}-port`} className="text-xs text-vd-muted">{tr('join.port')}{VSP_PORT_MIN}..{EASYTIER_LISTENER_PORT_MAX})</label>
+                <label htmlFor={`${id}-port`} className="text-xs text-vd-muted">{tr('join.port', VSP_PORT_MIN, EASYTIER_LISTENER_PORT_MAX)}</label>
                 <Input
                   id={`${id}-port`} required aria-invalid={!portValid}
                   aria-describedby={!portValid ? `${id}-port-error` : undefined}

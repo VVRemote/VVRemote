@@ -2,6 +2,9 @@ import {
   DEFAULT_EASYTIER_LISTENER_PORT,
   SUPPORTED_EASYTIER_PIPE_SCHEMES,
 } from '@/generated/vspConstants';
+import type { UiErrorPayload } from '@/lib/uiErrors';
+
+export type { UiErrorPayload };
 
 export type FleetRouteBadge =
   | 'lan_direct'
@@ -102,6 +105,21 @@ export interface FileTransferDispatchResult {
   size_label?: string;
   throughput_mb_s?: number;
   message?: string;
+  error?: UiErrorPayload;
+}
+
+export interface PairRemoteHostResult {
+  ok: boolean;
+  endpoint?: string;
+  message: string;
+  error?: UiErrorPayload;
+}
+
+export interface ClipboardSyncResult {
+  ok: boolean;
+  text: string;
+  message?: string;
+  error?: UiErrorPayload;
 }
 
 export interface MeshProbeResponse {
@@ -334,44 +352,20 @@ export function validateEasyTierUrisLocal(rawInput: string): EasyTierUriValidati
   for (const tok of rawInput.split(/[,\n;]+/).map((s) => s.trim()).filter(Boolean)) {
     const candidate = tok.includes('://') ? tok : `udp://${tok}`;
     const m = /^([a-zA-Z0-9+.-]+):\/\/(\[[^\]]+\]|[^/:?#]+)(?::(\d+))?$/.exec(candidate);
-    if (!m) {
-      rejected_entries.push(tok);
-      continue;
-    }
+    if (!m) { rejected_entries.push(tok); continue; }
     const scheme = m[1].toLowerCase();
-    if (!allowed.has(scheme)) {
-      rejected_entries.push(tok);
-      continue;
-    }
+    if (!allowed.has(scheme)) { rejected_entries.push(tok); continue; }
     const host = m[2].toLowerCase();
     const clean = host.replace(/^\[|\]$/g, '');
-    if (
-      clean === 'localhost' ||
-      clean.startsWith('127.') ||
-      clean === '::1' ||
-      clean === '0.0.0.0' ||
-      clean.startsWith('198.19.254.') ||
-      clean.startsWith('fd56:5350:0100:') ||
-      clean.startsWith('fd56:5350:100:')
-    ) {
+    if (clean === 'localhost' || clean.startsWith('127.') || clean === '::1' || clean === '0.0.0.0'
+      || clean.startsWith('198.19.254.') || clean.startsWith('fd56:5350:0100:') || clean.startsWith('fd56:5350:100:')) {
       stripped_loopback_or_synthetic.push(tok);
       continue;
     }
-    if (scheme === 'txt' || scheme === 'srv') {
-      valid_uris.push(`${scheme}://${host}`);
-      continue;
-    }
-    const defPort =
-      scheme === 'ws' || scheme === 'http'
-        ? 80
-        : scheme === 'wss' || scheme === 'https'
-          ? 443
-          : DEFAULT_EASYTIER_LISTENER_PORT;
+    if (scheme === 'txt' || scheme === 'srv') { valid_uris.push(`${scheme}://${host}`); continue; }
+    const defPort = scheme === 'ws' || scheme === 'http' ? 80 : scheme === 'wss' || scheme === 'https' ? 443 : DEFAULT_EASYTIER_LISTENER_PORT;
     const port = m[3] ? Number(m[3]) : defPort;
-    if ((port < 1024 || port > 65534) && port !== 80 && port !== 443) {
-      rejected_entries.push(tok);
-      continue;
-    }
+    if ((port < 1024 || port > 65534) && port !== 80 && port !== 443) { rejected_entries.push(tok); continue; }
     valid_uris.push(`${scheme}://${host}:${port}`);
   }
   return { valid_uris, stripped_loopback_or_synthetic, rejected_entries };

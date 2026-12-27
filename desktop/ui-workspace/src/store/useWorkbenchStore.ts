@@ -1,6 +1,7 @@
 import { tr, openLanguageSettings } from '@/i18n';
 import { create } from 'zustand';
 import type { NetworkSnapshot } from '@/lib/networkPreferences';
+import { toDisplayError } from '@/lib/uiErrors';
 import { createProfileActions, pendingPreferences, restoreProfiles } from './controllerPreferences';
 import { retainSnapshot, sharedRefresh } from './refresh';
 import {
@@ -139,7 +140,7 @@ export const useWorkbenchStore = create<WorkbenchStore>((set, get, api) => ({
       .catch((error) => {
         if (get().theme !== choice) return;
         applyThemeToDom(previous);
-        set({ theme: previous, settingsError: String(error) });
+        set({ theme: previous, settingsError: toDisplayError(error, 'settings.saveFailed') });
       });
   },
 

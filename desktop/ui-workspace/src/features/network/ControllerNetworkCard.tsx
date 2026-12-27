@@ -162,7 +162,7 @@ function NetworkEditor({ snapshot, onClose, onSaved }: {
                 { value: 'socks5', label: tr('network.socks') },
               ]} />
           </label>
-          {mode === 'system' && <p className="text-xs leading-5 text-vd-muted">{tr('network.autoHint')}{virtual.length > 0 && tr('network.virtualDetected', virtual.map((a) => a.name).join(', '))}
+          {mode === 'system' && <p className="text-xs leading-5 text-vd-muted">{tr('network.autoHint')}{virtual.length > 0 && ` ${tr('network.virtualDetected', virtual.map((a) => a.name).join(', '))}`}
           </p>}
           {mode === 'direct' && <>
             <label htmlFor={`${id}-adapter`} className="block text-xs">{tr('network.directAdapter')}</label>

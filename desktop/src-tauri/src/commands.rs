@@ -174,8 +174,13 @@ pub mod tauri_commands {
         host_key: Option<String>,
         settings: Value,
         state: State<'_, AppDaemonState>,
-    ) -> Result<(), String> {
-        state.store.write(move |s| s.update_profile(host_key.as_deref(), settings)).await?
+    ) -> Result<(), crate::ui_error::UiErrorPayload> {
+        state
+            .store
+            .write(move |s| s.update_profile(host_key.as_deref(), settings))
+            .await
+            .and_then(|r| r)
+            .map_err(crate::ui_error::UiErrorPayload::settings_save_failed)
     }
 
     #[tauri::command]
@@ -662,12 +667,14 @@ pub mod tauri_commands {
                         }));
                     }
                 }
+                let err = match failed {
+                    Some(Err(err)) => err,
+                    _ => crate::ui_error::UiErrorPayload::new("pair.meshUnavailable"),
+                };
                 Ok(json!({
                     "ok": false,
-                    "message": match failed {
-                        Some(Err(err)) => crate::ui_language::pair_error(&err),
-                        _ => crate::ui_language::mesh_pair_unavailable().to_string(),
-                    },
+                    "message": err.localized_message(),
+                    "error": err,
                 }))
             }
         }
@@ -692,7 +699,8 @@ pub mod tauri_commands {
             Err(err) => Ok(json!({
                 "ok": false,
                 "bytes_committed": 0,
-                "message": err,
+                "message": err.localized_message(),
+                "error": err,
             })),
         }
     }
@@ -710,10 +718,12 @@ pub mod tauri_commands {
         let _ = (size_label, target_dir);
         let raw_path = source_path.unwrap_or_default();
         if raw_path.trim().is_empty() {
+            let err = crate::ui_error::UiErrorPayload::new("transfer.selectLocalFile");
             return Ok(json!({
                 "ok": false,
                 "file_name": file_name,
-                "message": crate::ui_language::select_local_file(),
+                "message": err.localized_message(),
+                "error": err,
             }));
         }
         let pinned = resolve_pinned_pubkey(&state, &endpoint, pinned_ed25519_hex);
@@ -729,7 +739,8 @@ pub mod tauri_commands {
             Err(err) => Ok(json!({
                 "ok": false,
                 "file_name": file_name,
-                "message": crate::ui_language::transfer_error(&err),
+                "message": err.localized_message(),
+                "error": err,
             })),
         }
     }
@@ -751,7 +762,12 @@ pub mod tauri_commands {
         .await
         {
             Ok(()) => Ok(json!({ "ok": true, "text": text })),
-            Err(err) => Ok(json!({ "ok": false, "text": text, "message": err })),
+            Err(err) => Ok(json!({
+                "ok": false,
+                "text": text,
+                "message": err.localized_message(),
+                "error": err,
+            })),
         }
     }
 
@@ -766,7 +782,12 @@ pub mod tauri_commands {
             .await
         {
             Ok(text) => Ok(json!({ "ok": true, "text": text })),
-            Err(err) => Ok(json!({ "ok": false, "text": "", "message": err })),
+            Err(err) => Ok(json!({
+                "ok": false,
+                "text": "",
+                "message": err.localized_message(),
+                "error": err,
+            })),
         }
     }
 

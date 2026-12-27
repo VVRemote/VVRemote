@@ -90,7 +90,17 @@ function Status({uri,enabled}: {uri: string; enabled: boolean}) {
   const rtt = enabled && serverRtt(diag,uri,active.length === 1 && key(active[0]) === key(uri));
   const text = !enabled ? tr('join.off') : !diag?.easytier_running ? tr('join.inactive') :
     rtt ? tr('join.latency', rtt) : '—';
-  return <span className={rtt ? 'tabular-nums text-vd-secondary' : 'text-vd-muted'}>{text}</span>;
+  return (
+    <span
+      className={
+        rtt
+          ? 'inline-flex items-center rounded-full border border-vd-secondary/30 bg-vd-secondary/10 px-2 py-0.5 text-[11px] font-medium tabular-nums text-vd-secondary'
+          : 'inline-flex items-center rounded-full border border-vd-border bg-vd-high px-2 py-0.5 text-[11px] font-medium text-vd-muted'
+      }
+    >
+      {text}
+    </span>
+  );
 }
 
 // EasyTier peers include controllers and infrastructure. A peer name is

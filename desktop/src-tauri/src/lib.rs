@@ -30,6 +30,7 @@ pub mod quit;
 pub mod ssot_constants;
 pub mod stage_supervisor;
 pub mod tray;
+pub mod ui_error;
 pub mod ui_events;
 pub mod ui_language;
 pub mod update_download;
@@ -91,12 +92,14 @@ async fn set_desktop_theme(
     window: tauri::WebviewWindow,
     state: tauri::State<'_, AppDaemonState>,
     theme: controller_settings::ThemeChoice,
-) -> Result<(), String> {
+) -> Result<(), ui_error::UiErrorPayload> {
     let previous = state.store.theme();
-    window.set_theme(theme.native()).map_err(|e| e.to_string())?;
+    window
+        .set_theme(theme.native())
+        .map_err(|e| ui_error::UiErrorPayload::settings_save_failed(e.to_string()))?;
     if let Err(error) = state.store.write(move |s| s.save_theme(theme)).await.and_then(|r| r) {
         let _ = window.set_theme(previous.native());
-        return Err(error);
+        return Err(ui_error::UiErrorPayload::settings_save_failed(error));
     }
     Ok(())
 }

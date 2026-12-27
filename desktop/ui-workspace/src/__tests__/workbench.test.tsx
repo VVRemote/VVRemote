@@ -85,10 +85,10 @@ describe('VV Remote theme and multi-DPI workbench', () => {
       expect(screen.getByText(/已发送文本至远程光标/)).toBeInTheDocument();
     });
 
-    // Merged cloud 102B WOL broadcaster inside DeviceTransferView
+    // Wake-on-LAN trigger inside DeviceTransferView
     fireEvent.click(screen.getByRole('button', { name: '发送唤醒包' }));
     await waitFor(() => {
-      expect(screen.getByText(/102 B WOL 魔术包/)).toBeInTheDocument();
+      expect(screen.getByText(/远程唤醒信号/)).toBeInTheDocument();
     });
 
     fireEvent.click(screen.getByRole('button', { name: /返回设备/ }));

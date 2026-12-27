@@ -4,6 +4,7 @@ import { useShallow } from 'zustand/react/shallow';
 import { ControllerExperiments } from './ControllerExperiments';
 import { DeviceDefaultsDialog } from './DeviceDefaultsDialog';
 import { Badge, Button, Card, Input, ModalDialog, SelectField, Switch } from '@/components/ui/Primitives';
+import { ErrorBanner } from '@/components/ui/ErrorBanner';
 import { useWorkbenchStore, type StreamPresetState } from '@/store/useWorkbenchStore';
 import type { TierFpsChoice, TierResolutionChoice } from '@/store/workbenchTypes';
 
@@ -168,7 +169,7 @@ export function ControllerSettingsCard() {
           ) : <Button variant="outline" size="sm" onClick={() => setConfirm(true)}>{resetText}</Button>}
         </div>
       </div>
-      {settingsError && <p role="alert" className="text-xs text-vd-error">{tr('stream.saveFailure', settingsError)}</p>}
+      <ErrorBanner error={settingsError} />
 
       <div role="tablist" aria-label={tr('stream.routeSettings')} onKeyDown={moveSelection}
         className="inline-flex flex-wrap items-center gap-1.5 rounded-lg border border-vd-border bg-vd-surface p-1 self-start">
