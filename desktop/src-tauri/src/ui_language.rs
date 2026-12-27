@@ -103,6 +103,9 @@ text!(choose_paired, "请选择已配对的远程设备", "Select a paired compu
 text!(invalid_identity, "设备身份无效", "Invalid device identity.");
 text!(file_timeout, "连接文件通道超时", "File connection timed out.");
 text!(directory_timeout, "读取目录超时", "Reading the folder timed out.");
+text!(invalid_remote_folder, "请在远端目录中输入单个文件夹名称。", "Enter one folder name in a remote directory.");
+text!(create_folder_timeout, "创建文件夹超时，请刷新目录确认结果。", "Creating the folder timed out. Refresh to check the result.");
+text!(create_folder_failed, "创建失败，请检查目录、名称和文件传输权限。", "Could not create the folder. Check the location, name and file transfer permission.");
 text!(open_nat, "Tier-1 Open Internet (公网直通无 NAT)", "Tier 1 · Open Internet (no NAT)");
 text!(open_direct, "公网 UDP 47999 原生直连 (0 打洞开销)", "Direct UDP 47999 with no traversal");
 text!(cone_nat, "Tier-2 Endpoint-Independent Cone (锥形 NAT · 可 P2P 直连)", "Tier 2 · Endpoint-independent cone NAT");
@@ -217,6 +220,8 @@ text!(start_player, "无法启动原生媒体舞台进程 vv-stage-worker", "Cou
 text!(key_mismatch, "远端主机 Ed25519 公钥指纹失配 (-403)：已阻断疑似中间人连接，请核对被控端指纹或重新配对。", "The host Ed25519 fingerprint changed (-403). Connection blocked. Verify the fingerprint or pair again.");
 text!(self_connection, "无法连接此电脑自身的被控服务（-409）。", "Cannot connect to this computer's host service (-409).");
 text!(privacy_unsupported, "被控端不支持隐私模式，已停止连接。如允许本地显示画面，请关闭隐私屏和隐私幕布后重试。", "This host does not support privacy mode. To allow local display, turn off the privacy screen and curtain and try again.");
+text!(app_unavailable, "被控端无法启动该应用。请检查应用配置，或选择进入桌面。", "The host could not launch this app. Check its settings or open the desktop.");
+text!(display_unavailable, "被控端无法切换到所选分辨率。请选择其他分辨率，或保持实体屏不变。", "The host could not switch to this resolution. Choose another resolution or keep the physical display unchanged.");
 text!(closed_by_host, "被控端已断开连接。", "The host disconnected.");
 text!(reconnect_timeout, "远端设备长时间无响应，自动重连超时，已断开连接。", "The host stopped responding. Reconnection timed out.");
 text!(player_exit(final_code), "串流舞台异常退出 (代码 {final_code})", "The player exited unexpectedly (code {final_code}).");

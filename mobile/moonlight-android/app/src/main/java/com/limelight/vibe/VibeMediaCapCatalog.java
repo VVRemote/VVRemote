@@ -235,6 +235,8 @@ public final class VibeMediaCapCatalog {
                     ? prefs.experimentRequests : 0);
             json.addProperty("preferLocalCursorChannel", prefs.enableVspLocalHwCursor);
             json.addProperty("requestHdr10", prefs.enableHdr);
+            json.addProperty("requestMicUplink", prefs.enableVspDuplexMic);
+            json.addProperty("supportsDuplexMicVm", true);
             json.addProperty("privacyScreen", prefs.enableHostPrivacyScreen);
             json.addProperty("privacyCurtain", prefs.enableHostPrivacyCurtain);
             json.addProperty("audioOutputMode",

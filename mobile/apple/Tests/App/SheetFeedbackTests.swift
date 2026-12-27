@@ -3,22 +3,22 @@ import XCTest
 
 final class SheetFeedbackTests: XCTestCase {
     func testDownloadStatusFormatsFilenameWithoutSandboxPath() {
-        let sandboxPath = "/var/mobile/Containers/Data/Application/12345678-ABCD/Documents/Downloads/report.pdf"
-        let english = RemoteFilesSheet.savedDownloadMessage(for: sandboxPath, preference: "en")
+        let sandboxURL = URL(fileURLWithPath: "/var/mobile/Containers/Data/Application/12345678-ABCD/Documents/Downloads/report.pdf")
+        let english = RemoteFilesSheet.savedDownloadMessage(for: sandboxURL, preference: "en")
         XCTAssertTrue(english.contains("report.pdf"), "Expected filename in status: \(english)")
         XCTAssertFalse(english.contains("/var/mobile/"))
         XCTAssertFalse(english.contains("/Documents/Downloads/"))
-        XCTAssertEqual(english, "Saved “report.pdf” to Downloads.")
+        XCTAssertEqual(english, "Saved “report.pdf”.")
 
-        let chinese = RemoteFilesSheet.savedDownloadMessage(for: sandboxPath, preference: "zh-Hans")
+        let chinese = RemoteFilesSheet.savedDownloadMessage(for: sandboxURL, preference: "zh-Hans")
         XCTAssertTrue(chinese.contains("report.pdf"), "Expected filename in status: \(chinese)")
         XCTAssertFalse(chinese.contains("/var/mobile/"))
         XCTAssertFalse(chinese.contains("/Documents/Downloads/"))
-        XCTAssertEqual(chinese, "已将“report.pdf”保存到下载。")
+        XCTAssertEqual(chinese, "已保存“report.pdf”。")
 
-        let folderPath = "/var/mobile/Containers/Data/Application/12345678-ABCD/Documents/Downloads/Project Assets/"
-        let folderMessage = RemoteFilesSheet.savedDownloadMessage(for: folderPath, preference: "en")
-        XCTAssertEqual(folderMessage, "Saved “Project Assets” to Downloads.")
+        let folderURL = URL(fileURLWithPath: "/var/mobile/Containers/Data/Application/12345678-ABCD/Documents/Downloads/Project Assets/")
+        let folderMessage = RemoteFilesSheet.savedDownloadMessage(for: folderURL, preference: "en")
+        XCTAssertEqual(folderMessage, "Saved “Project Assets”.")
         XCTAssertFalse(folderMessage.contains("/var/mobile/"))
     }
 

@@ -52,7 +52,7 @@ private struct DeviceLobby: View {
 
     private var isLobbyActive: Bool {
         scenePhase == .active && streaming == nil && !adding && !settings
-            && !showMesh && editing == nil && configuring == nil && browsingFiles == nil
+            && !showMesh && editing == nil && configuring == nil && browsingFiles == nil && sharingText == nil
     }
 
     private var opportunisticUpdate: VVUpdateReport? {
@@ -66,6 +66,7 @@ private struct DeviceLobby: View {
     @State private var editing: VVDevice?
     @State private var configuring: VVDevice?
     @State private var browsingFiles: VVDevice?
+    @State private var sharingText: VVDevice?
     @State private var prefillAddress = ""
     @State private var prefillName = ""
     @State private var showMesh = false
@@ -219,8 +220,11 @@ private struct DeviceLobby: View {
             }
             .vvAppEnvironment(store)
         }
+        .sheet(item: $sharingText) { target in
+            VVClipboardSheet(session: store.session, device: target).vvAppEnvironment(store)
+        }
         .sheet(item: $browsingFiles) { target in
-            RemoteFilesSheet(session: store.session, fallbackDevice: target, inStream: false)
+            RemoteFilesSheet(session: store.session, device: target, inStream: false)
                 .vvAppEnvironment(store)
         }
         .fullScreenCover(item: $streaming, onDismiss: { adding = repair != nil }) { device in
@@ -277,26 +281,27 @@ private struct DeviceLobby: View {
         .background(Color(uiColor: .secondarySystemGroupedBackground), in: RoundedRectangle(cornerRadius: 16))
     }
 
-    private func routeBadge(for device: VVDevice) -> (LocalizedStringKey, Color)? {
-        switch VVAppStore.availableRoute(for: device, discovered: store.discovered, mesh: mesh.status) {
-        case .lan: return ("route.lan", .green)
-        case .meshRelay: return ("route.relay", .orange)
-        case .meshP2P: return ("route.p2p", .cyan)
+    private func routeColor(_ tier: VVRouteTier) -> Color? {
+        switch tier {
+        case .lan: return .green
+        case .meshRelay: return .orange
+        case .meshP2P: return .cyan
         default: return nil
         }
     }
 
     private func card(_ device: VVDevice) -> some View {
-        VStack(alignment: .leading, spacing: 16) {
+        let route = VVPairedRoute(device: device, discovered: store.discovered, mesh: mesh.status)
+        return VStack(alignment: .leading, spacing: 16) {
             HStack {
                 Image(systemName: "desktopcomputer")
                     .font(.largeTitle).foregroundStyle(.tint)
-                if let badge = routeBadge(for: device) {
-                    Text(badge.0)
+                if let color = routeColor(route.tier) {
+                    Text(route.tier.label)
                         .font(.caption.bold())
                         .padding(.horizontal, 8).padding(.vertical, 3)
-                        .background(badge.1.opacity(0.18), in: Capsule())
-                        .foregroundStyle(badge.1)
+                        .background(color.opacity(0.18), in: Capsule())
+                        .foregroundStyle(color)
                 }
                 Spacer()
                 Menu {
@@ -310,6 +315,8 @@ private struct DeviceLobby: View {
                             wakeFeedback = VVWakeFeedback.resolve(macAddress: mac, sent: sent)
                         }
                     }
+                    Button("transfer.clipboard", systemImage: "doc.on.clipboard") { sharingText = device }
+                        .disabled(device.requiresPairing)
                     Button("files.title", systemImage: "folder") { browsingFiles = device }
                         .disabled(device.requiresPairing)
                     Button("devices.repair", systemImage: "link") {
@@ -327,6 +334,11 @@ private struct DeviceLobby: View {
             VStack(alignment: .leading, spacing: 5) {
                 Text(verbatim: device.name).font(.title3.bold()).lineLimit(1)
                 Text(verbatim: device.address).foregroundStyle(.secondary).lineLimit(1)
+                if !device.requiresPairing {
+                    let label: LocalizedStringKey = route.tier == .lan ? "net.lanResponse" : "net.directRtt"
+                    LabeledContent(label, value: VVNetworkText.ms(route.directMs))
+                        .font(.caption.monospacedDigit()).foregroundStyle(.secondary)
+                }
             }
             Button {
                 if device.requiresPairing {

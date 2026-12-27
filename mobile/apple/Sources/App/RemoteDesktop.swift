@@ -23,15 +23,16 @@ struct RemoteDesktop: View {
     @State private var editingViewport = false
     @State private var panel = 0
     @State private var confirmDisconnect = false
-    @State private var adjust = false
+    @State private var adjust: VVVideoEditTarget?
+    private var editTarget: VVVideoEditTarget? {
+        VVVideoEditTarget(client: connection.session.activeClient(for: device.id), tier: connection.metrics.routeTier)
+    }
     private var trackpad: Bool { options.value(.trackpad, false) }
     private var sensitivity: Double { options.value(.gain, 1.35) }
     private var accelerate: Bool { options.value(.accelerate, true) }
     private var capsEsc: Bool { options.value(.caps, false) }
     private var relativeMouse: Bool { options.value(.relative, false) }
-    private var clipboardSync: Bool { options.value(.clipboard, true) }
     private var showHUD: Bool { options.value(.hud, false) }
-    private var audioMode: Int { options.value(.audio, 0) }
 
     init(device: VVDevice, denied: @escaping () -> Void, retry: @escaping () -> Void) {
         self.device = device
@@ -44,13 +45,13 @@ struct RemoteDesktop: View {
     @State private var controls = false
     @State private var keyboard = false
     @State private var keyDeck = false
-    @State private var privacyCurtain = false
     @State private var showFiles = false
     @State private var showExperiments = false
+    private var busy: Bool { connection.applying || connection.linkHealth != .healthy }
 
     private var surfaceActive: Bool {
         connection.ready && connection.linkHealth == .healthy && scenePhase == .active &&
-        !controls && !showFiles && !showExperiments && !editingViewport && !adjust && !confirmDisconnect &&
+        !controls && !showFiles && !showExperiments && !editingViewport && adjust == nil && !confirmDisconnect &&
         !connection.observing && connection.metrics.routeTier != .relayBlocked && !connection.changeFailed
     }
 
@@ -86,6 +87,9 @@ struct RemoteDesktop: View {
                 VStack(spacing: 18) {
                     Label("stream.failed", systemImage: "exclamationmark.triangle").font(.title2.bold())
                     Text(verbatim: message).multilineTextAlignment(.center)
+                    if let help = connection.failureHelp {
+                        Text(help).font(.footnote).multilineTextAlignment(.center)
+                    }
                     HStack(spacing: 18) {
                         Button("action.close") { close() }.buttonStyle(.bordered)
                         Button("action.retry", action: retry).buttonStyle(.borderedProminent)
@@ -98,12 +102,23 @@ struct RemoteDesktop: View {
                 Color.black.ignoresSafeArea()
             }
             if connection.activeStream {
-                if connection.relayConsentPrompt {
-                    relayBanner.frame(maxHeight: .infinity, alignment: .top).padding(.top, 16)
+                if connection.relayConsentPrompt, let client = connection.live?.client, scenePhase == .active {
+                    relayBanner(client: client).frame(maxHeight: .infinity, alignment: .top).padding(.top, 16)
                 } else {
                     VVRecoveryOverlay(health: connection.linkHealth,
                                       waitingForP2P: connection.metrics.routeTier == .relayBlocked)
                 }
+            }
+            if connection.ready, scenePhase == .active, !controls, !connection.observing,
+               let live = connection.live, live.wantsCurtain, live.privacy.curtainVisible != true,
+               connection.linkHealth == .healthy,
+               connection.metrics.routeTier != .relayBlocked {
+                let warning: LocalizedStringKey = live.curtainMissing ? "live.curtainMissing" : "live.curtainUnknown"
+                Label(warning, systemImage: "exclamationmark.triangle.fill")
+                    .font(.callout).foregroundStyle(.white)
+                    .padding(12).background(.black.opacity(0.84), in: RoundedRectangle(cornerRadius: 12))
+                    .frame(maxWidth: 420, maxHeight: .infinity, alignment: .top)
+                    .padding(.top, showHUD ? 88 : 12).allowsHitTesting(false)
             }
             if let notice = connection.fileBanner {
                 VVTransferBanner(notice: notice).task(id: notice.transfer_id) {
@@ -114,28 +129,29 @@ struct RemoteDesktop: View {
         }
         .background(Color.black)
         .statusBarHidden()
+        .modifier(VVClipboardLifecycle(connection: connection, options: options, peer: device.id))
         .persistentSystemOverlays(.hidden)
         .interactiveDismissDisabled()
         .task {
-            connection.session.setObservability(showHUD)
+            connection.session.setObservation(scenePhase != .active || connection.observing)
             let exit = dismiss
             connection.picture.onClose = { [weak connection] in
                 guard let connection else { return }
                 connection.end()
                 exit()
             }
-            await connection.open(device, options: options, clipboardSync: clipboardSync) {
+            await connection.open(device, options: options) {
                 denied()
                 dismiss()
             }
         }
-        .onDisappear { if !showFiles && !showExperiments && !adjust && !connection.observing { connection.end() } }
+        .onDisappear { if !showFiles && !showExperiments && adjust == nil && !connection.observing { connection.end() } }
         .onReceive(connection.controllers.$hasHardwareMouse) { hardwareMouse = $0 }
         .onChange(of: surfaceActive) {
             connection.controllers.updateState(active: surfaceActive, relativeMouse: relativeMouse)
             if !surfaceActive { keyboard = false; keyDeck = false }
         }
-        .onChange(of: showHUD) { connection.session.setObservability(showHUD) }
+        .onChange(of: showHUD) { if !showHUD { connection.setNetworkDebug(false) } }
         .onChange(of: relativeMouse) {
             connection.controllers.updateState(active: surfaceActive, relativeMouse: relativeMouse)
         }
@@ -152,12 +168,12 @@ struct RemoteDesktop: View {
             Button("action.close", role: .cancel) {}
         }
         .sheet(isPresented: $showFiles) {
-            RemoteFilesSheet(session: connection.session, fallbackDevice: device, inStream: true)
+            RemoteFilesSheet(session: connection.session, device: device, inStream: true)
                 .vvAppEnvironment(store)
         }
-        .sheet(isPresented: $adjust) {
-            VVLiveVideoEditor(options: options, tier: connection.metrics.routeTier) { edit in
-                await connection.changeVideo(edit, options: options)
+        .sheet(item: $adjust) { target in
+            VVLiveVideoEditor(options: options, tier: target.tier, stale: target != editTarget) { edit in
+                await connection.changeVideo(edit, target: target, options: options)
             }.vvAppEnvironment(store)
         }
         .sheet(isPresented: $showExperiments) {
@@ -167,15 +183,12 @@ struct RemoteDesktop: View {
         }
     }
 
-    private var relayBanner: some View {
+    private func relayBanner(client: UInt64) -> some View {
         HStack(spacing: 14) {
             Image(systemName: "network.badge.shield.half.filled").foregroundStyle(.orange)
             Text("stream.relayPrompt").font(.footnote)
             Button("stream.allowRelay") {
-                connection.apply {
-                    guard connection.relayConsentPrompt else { return false }
-                    return await connection.session.setRelayConsent(allowed: true) != nil
-                }
+                if connection.relayConsentPrompt { connection.changeRelay(true, client: client) }
             }
                 .disabled(connection.applying)
                 .buttonStyle(.borderedProminent).controlSize(.small)
@@ -191,6 +204,13 @@ struct RemoteDesktop: View {
             ProgressView().tint(.white)
             Text(title).font(.headline)
             Text(verbatim: device.name).foregroundStyle(.secondary)
+            if let client = connection.recoveryClient, scenePhase == .active {
+                VVStartupPrivacyRecovery(connection: connection, options: options, client: client)
+                    .id(client)
+            } else if connection.metrics.routeTier == .relayBlocked && !connection.mayGrantRelay {
+                Text("live.relayUnavailable").font(.footnote).multilineTextAlignment(.center)
+                    .frame(maxWidth: 360)
+            }
             Button("action.cancel") { close() }.buttonStyle(.bordered)
         }.foregroundStyle(.white).tint(.white)
     }
@@ -226,7 +246,7 @@ struct RemoteDesktop: View {
                 VStack(alignment: .leading, spacing: 3) {
                     Text(verbatim: device.name).font(.headline).lineLimit(1)
                     HStack(spacing: 5) {
-                        Text(routeName)
+                        Text(connection.metrics.routeTier.label)
                         Text(verbatim: "· \(max(1, connection.routeBitrateKbps / 1000)) Mbps")
                     }.font(.caption).foregroundStyle(.secondary)
                 }
@@ -248,7 +268,7 @@ struct RemoteDesktop: View {
                 }
                 .padding(.vertical, 4)
                 .frame(maxWidth: .infinity, alignment: .leading)
-                .disabled(connection.applying || connection.linkHealth != .healthy)
+                .disabled(panel != 0 && busy)
             }
             .overlay {
                 if connection.applying {
@@ -271,14 +291,10 @@ struct RemoteDesktop: View {
         }
     }
 
-    private var routeName: LocalizedStringKey {
-        switch connection.metrics.routeTier {
-        case .lan: "route.lan"
-        case .meshP2P: "route.p2p"
-        case .meshRelay: "route.relay"
-        case .relayBlocked: "route.blocked"
-        case .unknown: "route.unknown"
-        }
+    private func openVideoEditor() {
+        guard let editTarget else { return }
+        controls = false
+        adjust = editTarget
     }
 
     @ViewBuilder private var primaryActions: some View {
@@ -286,14 +302,20 @@ struct RemoteDesktop: View {
             tile("stream.keyboard", "keyboard") { controls = false; keyboard = true }
             tile("keyboard.full", "rectangle.split.3x3") { controls = false; keyDeck = true }
             tile("files.title", "folder") { controls = false; showFiles = true }
-            tile("stream.adjust", "slider.horizontal.3") { controls = false; adjust = true }
+            tile("stream.adjust", "slider.horizontal.3", openVideoEditor).disabled(editTarget == nil)
             tile("stream.panZoom", "plus.magnifyingglass") { controls = false; editingViewport = true }
-        }
+        }.disabled(busy)
         Divider()
-        liveControls
-        Toggle("stream.hud", isOn: options.binding(.hud, false))
-        Button("stream.pushClipboard", systemImage: "doc.on.clipboard") { connection.pushLocalClipboard(); controls = false }
-            .frame(minHeight: 44)
+        if let live = connection.live {
+            VVLiveControls(connection: connection, options: options, live: live).id(live.client)
+        }
+        Group {
+            Toggle("stream.hud", isOn: options.binding(.hud, false))
+            if showHUD || connection.diagnostics.isOn || connection.diagnostics.hasHistory {
+                VVNetworkControls(connection: connection, showHUD: showHUD)
+            }
+            VVClipboardPanel(clipboard: connection.clipboard, options: options)
+        }.disabled(busy)
     }
 
     private func tile(_ title: LocalizedStringKey, _ symbol: String, _ action: @escaping () -> Void) -> some View {
@@ -311,8 +333,8 @@ struct RemoteDesktop: View {
             Spacer()
             Text(verbatim: "\(connection.metrics.targetFPS) FPS · \(connection.metrics.codec.label)")
         }.font(.subheadline).monospacedDigit()
-        Button("stream.adjust", systemImage: "slider.horizontal.3") { controls = false; adjust = true }
-            .frame(minHeight: 44)
+        Button("stream.adjust", systemImage: "slider.horizontal.3", action: openVideoEditor)
+            .frame(minHeight: 44).disabled(editTarget == nil)
         if let scale = connection.scaleState {
             Divider()
             Text("stream.scale").font(.headline)
@@ -361,38 +383,6 @@ struct RemoteDesktop: View {
         Button("stream.panZoom", systemImage: "plus.magnifyingglass") { controls = false; editingViewport = true }
             .frame(minHeight: 44)
         Text("stream.zoomHelp").font(.footnote).foregroundStyle(.secondary)
-    }
-
-    @ViewBuilder private var liveControls: some View {
-        let locked = connection.metrics.privacyScreenActive
-        Group {
-            if connection.metrics.virtualDisplayCapable || locked {
-                Toggle("stream.privacyScreen", isOn: Binding(get: { locked }, set: { enabled in
-                    connection.apply {
-                        await connection.session.setPrivacyScreen(enabled, restoreCurtain: privacyCurtain)
-                    }
-                }))
-            }
-            Toggle("stream.privacyCurtain", isOn: Binding(get: { locked || privacyCurtain }, set: { enabled in
-                connection.apply {
-                    guard await connection.session.setPrivacyCurtain(enabled) else { return false }
-                    privacyCurtain = enabled
-                    return true
-                }
-            })).disabled(locked)
-            Picker("settings.audioRoute", selection: Binding(get: { locked ? 0 : audioMode }, set: { value in
-                connection.apply {
-                    guard let mode = VVAudioOutputMode(rawValue: value),
-                          await connection.session.setAudioOutputMode(mode) else { return false }
-                    options.set(.audio, value)
-                    return true
-                }
-            })) {
-                Text("audio.ipad").tag(0)
-                Text("audio.host").tag(1)
-                Text("audio.both").tag(2)
-            }.pickerStyle(.segmented).disabled(locked)
-        }.disabled(connection.applying || connection.linkHealth != .healthy)
     }
 
     private func close() {

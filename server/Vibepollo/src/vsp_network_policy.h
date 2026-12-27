@@ -167,6 +167,10 @@ namespace vibe::policy {
 
   inline constexpr uint8_t kInitialStartupFecPct = 10U;
   inline constexpr int kMaxDynamicFecPct = 35;
+
+  [[nodiscard]] constexpr uint8_t target_fec_pct(bool enabled, uint8_t recommendation, int limit) noexcept {
+    return enabled ? static_cast<uint8_t>(std::min<int>(recommendation, std::clamp(limit, 1, kMaxDynamicFecPct))) : 0;
+  }
   inline constexpr std::size_t kDefaultMaxFecBlocks = 4U;
   inline constexpr std::size_t kMaxRsShardsPerBlock = 255U;
 
