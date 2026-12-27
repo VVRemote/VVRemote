@@ -12,6 +12,10 @@ on:
       - "core/easytier-v2.7.2/**"
       - ".github/workflows/ci.yml"
       - ".github/workflows/desktop-platform.yml"
+      - ".github/workflows/android-apk.yml"
+      - ".github/workflows/apple.yml"
+      - ".github/workflows/preview-retention.yml"
+      - ".github/dependabot.yml"
       - ".github/ci/desktop*"
       - ".github/ci/build_version.py"
       - ".github/ci/release.py"
@@ -56,7 +60,7 @@ jobs:
       cpp_tree: ${{ steps.detect.outputs.cpp_tree }}
     steps:
       - name: Checkout
-        uses: actions/checkout@v6
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
         with:
           fetch-depth: 2
           persist-credentials: false
@@ -100,10 +104,10 @@ jobs:
     timeout-minutes: 12
     steps:
       - name: Checkout
-        uses: actions/checkout@v6
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
         with:
           persist-credentials: false
-      - uses: actions/setup-node@v6
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
         with:
           node-version: '24'
           cache: npm
@@ -119,7 +123,7 @@ jobs:
         working-directory: desktop/ui-workspace
         run: npm test
       - name: Publish the exact UI for both installers
-        uses: actions/upload-artifact@v7.0.2
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: vvremote-web-r${{ github.run_number }}
           path: desktop/ui-workspace/dist
@@ -152,10 +156,10 @@ jobs:
       actions: write
     steps:
       - name: Checkout
-        uses: actions/checkout@v6
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
         with:
           persist-credentials: false
-      - uses: actions/github-script@v9
+      - uses: actions/github-script@3a2844b7e9c422d3c10d287c895573f7108da1b3 # v9
         env:
           KEEP_COUNT: '3'
           PLATFORMS: ${{ needs.changes.outputs.os_matrix }}

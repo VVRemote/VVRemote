@@ -44,6 +44,42 @@ for folder in ["desktop", ".github"]:
         if p.is_file() and p.suffix in {".rs", ".ts", ".tsx", ".cpp", ".h", ".yml", ".json", ".toml"}:
             assert not pat_re.search(p.read_text(encoding="utf-8", errors="ignore")), f"token in {p}"
 
+# Pin every external GitHub Action in .github/workflows to a 40-char commit SHA.
+workflow_files = sorted(
+    p for p in (root / ".github/workflows").iterdir()
+    if p.is_file() and p.suffix in {".yml", ".yaml"}
+)
+assert workflow_files, "No workflow files found under .github/workflows"
+uses_re = re.compile(r"^\s*(?:-\s*)?uses:\s*(.+)$")
+block_scalar_re = re.compile(r"^(\s*(?:-\s*)?[^#\s][^:]*:\s*)[|>][+-]?\d*\s*(?:#.*)?$")
+pinned_sha_re = re.compile(r"^[^@\s]+@[0-9a-f]{40}$")
+for wf in workflow_files:
+    block_indent = None
+    for lineno, raw_line in enumerate(wf.read_text(encoding="utf-8").splitlines(), 1):
+        stripped = raw_line.strip()
+        if not stripped:
+            continue
+        indent = len(raw_line) - len(raw_line.lstrip(" "))
+        if block_indent is not None:
+            if indent > block_indent:
+                continue
+            block_indent = None
+        if stripped.startswith("#"):
+            continue
+        if block_scalar_re.match(raw_line):
+            block_indent = indent
+            continue
+        match = uses_re.match(raw_line)
+        if not match:
+            continue
+        value = match.group(1).split("#", 1)[0].strip().strip("'\"")
+        if value.startswith("./"):
+            continue
+        assert pinned_sha_re.fullmatch(value), (
+            f"Unpinned GitHub Action in {wf.relative_to(root)}:{lineno}: "
+            f"'{value}' must pin a 40-character lowercase commit SHA (@[0-9a-f]{{40}})"
+        )
+
 ts = (root / "desktop/ui-workspace/src/generated/vspConstants.ts").read_text(encoding="utf-8")
 cpp_ffi = (root / "server/Vibepollo/src/vibe_quic/vibe_quic_ffi.h").read_text(encoding="utf-8")
 cpp_pol = (root / "server/Vibepollo/src/vsp_network_policy.h").read_text(encoding="utf-8")

@@ -48,11 +48,11 @@ jobs:
     timeout-minutes: 45
     steps:
       - name: Checkout
-        uses: actions/checkout@v6
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
         with:
           persist-credentials: false
-      - uses: dtolnay/rust-toolchain@stable
-      - uses: Swatinem/rust-cache@v2
+      - uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1 # stable
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
         with:
           shared-key: desktop-core-tests-v3-${{ runner.os }}
           workspaces: core/easytier-v2.7.2 -> target
@@ -72,10 +72,10 @@ jobs:
       SCCACHE_CACHE_SIZE: 512M
     steps:
       - name: Checkout
-        uses: actions/checkout@v6
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
         with:
           persist-credentials: false
-      - uses: dtolnay/rust-toolchain@stable
+      - uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1 # stable
         id: rust
       - name: Assign desktop build number
         run: python .github/ci/build_version.py
@@ -92,7 +92,7 @@ jobs:
           echo "SCCACHE_DIR=$RUNNER_TEMP/sccache-cpp" >> "$GITHUB_ENV"
       - name: Restore exact FFI archive
         id: ffi
-        uses: actions/cache/restore@v5
+        uses: actions/cache/restore@caa296126883cff596d87d8935842f9db880ef25 # v5
         with:
           path: ${{ steps.native.outputs.lib }}
           key: desktop-ffi-v3-${{ runner.os }}-${{ runner.arch }}-${{ steps.rust.outputs.cachekey }}-o1-${{ inputs.core_tree }}
@@ -108,7 +108,7 @@ jobs:
           }
       - name: Cache FFI dependencies
         if: steps.ffi.outputs.cache-hit != 'true'
-        uses: Swatinem/rust-cache@v2
+        uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
         with:
           shared-key: desktop-ffi-deps-v3-${{ runner.os }}
           workspaces: core/easytier-v2.7.2 -> target
@@ -147,16 +147,16 @@ jobs:
         run: test -s "$FFI_LIB"
       - name: Cache exact FFI archive
         if: steps.ffi.outputs.cache-hit != 'true' && github.ref == 'refs/heads/main'
-        uses: actions/cache/save@v5
+        uses: actions/cache/save@caa296126883cff596d87d8935842f9db880ef25 # v5
         with:
           path: ${{ steps.native.outputs.lib }}
           key: ${{ steps.ffi.outputs.cache-primary-key }}
       - name: Install C++ compiler cache
-        uses: taiki-e/install-action@v2
+        uses: taiki-e/install-action@b36b4e6350e00acc48a8ae693c5e5a637a0b4786 # v2
         with:
           tool: sccache
       - name: Restore compiler objects
-        uses: actions/cache@v5
+        uses: actions/cache@caa296126883cff596d87d8935842f9db880ef25 # v5
         with:
           path: ${{ runner.temp }}/sccache-cpp
           key: sccache-cpp-v3-${{ runner.os }}-${{ inputs.cpp_tree }}
@@ -164,20 +164,20 @@ jobs:
             sccache-cpp-v3-${{ runner.os }}-
             sccache-cpp-v2-${{ runner.os }}-
       - name: Cache CMake sources only
-        uses: actions/cache@v5
+        uses: actions/cache@caa296126883cff596d87d8935842f9db880ef25 # v5
         with:
           path: |
             .cmake-fetchcontent-cache/*-src
           key: cmake-sources-v4-${{ runner.os }}-${{ hashFiles('desktop/stage-worker/CMakeLists.txt') }}
       - name: Cache Windows SDL2 and FFmpeg SDKs
         if: runner.os == 'Windows'
-        uses: actions/cache@v5
+        uses: actions/cache@caa296126883cff596d87d8935842f9db880ef25 # v5
         with:
           path: .win-native-sdk
           key: win-sdl2-2.30.11-ffmpeg-8.1-v1
       - name: Cache the checksummed Linux codec SDK archive
         if: runner.os == 'Linux'
-        uses: actions/cache@v5
+        uses: actions/cache@caa296126883cff596d87d8935842f9db880ef25 # v5
         with:
           path: ${{ runner.temp }}/vv-sdk-cache
           key: linux-ffmpeg-x64-${{ hashFiles('.github/ci/desktop_linux_ffmpeg.sh') }}
@@ -193,7 +193,7 @@ jobs:
         working-directory: _native
         run: sha256sum -- * > SHA256SUMS.txt
       - name: Hand off tested native programs
-        uses: actions/upload-artifact@v7.0.2
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: internal-native-${{ github.run_id }}-${{ runner.os }}
           path: _native/
@@ -210,13 +210,13 @@ jobs:
       key: ${{ steps.check.outputs.cache-primary-key }}
     steps:
       - name: Checkout
-        uses: actions/checkout@v6
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
         with:
           persist-credentials: false
-      - uses: dtolnay/rust-toolchain@stable
+      - uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1 # stable
         id: rust
       - name: Check the dependency cache without downloading it
-        uses: actions/cache/restore@v5
+        uses: actions/cache/restore@caa296126883cff596d87d8935842f9db880ef25 # v5
         id: check
         with:
           lookup-only: true
@@ -231,7 +231,7 @@ jobs:
         run: cargo build --locked --release --lib -p tauri -p vibe-quic-core
       - name: Cache the compiled dependencies
         if: steps.check.outputs.cache-hit != 'true'
-        uses: actions/cache/save@v5
+        uses: actions/cache/save@caa296126883cff596d87d8935842f9db880ef25 # v5
         with:
           path: ${{ env.TAURI_DEPS }}
           key: ${{ steps.check.outputs.cache-primary-key }}
@@ -245,14 +245,14 @@ jobs:
     timeout-minutes: 60
     steps:
       - name: Checkout
-        uses: actions/checkout@v6
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
         with:
           persist-credentials: false
-      - uses: dtolnay/rust-toolchain@stable
+      - uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1 # stable
       - name: Assign desktop build number
         run: python .github/ci/build_version.py
       - name: Restore Tauri dependencies
-        uses: actions/cache/restore@v5
+        uses: actions/cache/restore@caa296126883cff596d87d8935842f9db880ef25 # v5
         with:
           path: ${{ env.TAURI_DEPS }}
           key: ${{ needs.shell-deps.outputs.key }}
@@ -260,13 +260,13 @@ jobs:
         if: runner.os == 'Linux'
         run: bash .github/ci/desktop_packages.sh bundle
       - name: Download tested native files for this OS
-        uses: actions/download-artifact@v8.0.2
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: internal-native-${{ github.run_id }}-${{ runner.os }}
           path: _zip/native
           skip-decompress: true
       - name: Download this run's tested frontend
-        uses: actions/download-artifact@v8.0.2
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: ${{ inputs.web_artifact }}
           path: _zip/web
@@ -277,7 +277,7 @@ jobs:
           python -I -m zipfile -e _zip/native/* _native
           python -I -m zipfile -e _zip/web/* desktop/ui-workspace/dist
           bash .github/ci/desktop_stage.sh
-      - uses: actions/setup-node@v6
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
         with:
           node-version: '24'
           package-manager-cache: false
@@ -325,7 +325,7 @@ jobs:
         shell: bash
         run: bash .github/ci/desktop_package.sh
       - name: Stage verified installers pending protocol tests
-        uses: actions/upload-artifact@v7.0.2
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: internal-bundles-${{ github.run_id }}-${{ inputs.platform }}
           path: ${{ steps.pkg.outputs.dir }}/*
@@ -341,7 +341,7 @@ jobs:
     timeout-minutes: 8
     steps:
       - name: Download only installers built by this run
-        uses: actions/download-artifact@v8.0.2
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: internal-bundles-${{ github.run_id }}-${{ inputs.platform }}
           path: _zip/installer
@@ -352,7 +352,7 @@ jobs:
           cd verified
           sha256sum --check --strict SHA256SUMS.txt
       - name: Publish installers
-        uses: actions/upload-artifact@v7.0.2
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: vv-remote-${{ inputs.platform }}-r${{ github.run_number }}
           path: verified/*
