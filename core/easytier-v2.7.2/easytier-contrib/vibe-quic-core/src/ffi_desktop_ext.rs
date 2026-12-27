@@ -157,18 +157,6 @@ pub extern "C" fn vibe_lan_beacon_stop(beacon_handle: u64) {
 }
 
 #[unsafe(no_mangle)]
-pub extern "C" fn vibe_discover_lan_hosts_json(timeout_ms: u32) -> *mut c_char {
-    ffi_catch!(std::ptr::null_mut(), || {
-        let wait = std::time::Duration::from_millis(u64::from(timeout_ms.clamp(80, 3000)));
-        let found = crate::lan_discovery::discover_lan_hosts(wait);
-        let Ok(json) = serde_json::to_string(&found) else {
-            return std::ptr::null_mut();
-        };
-        string_to_c_ptr(&json)
-    })
-}
-
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn vibe_server_revoke_ed25519(
     server_handle: u64,
     ed25519_line_or_hex: *const c_char,
@@ -390,50 +378,6 @@ pub unsafe extern "C" fn vibe_server_set_bootstrap_apps_json(
     })
 }
 
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn vibe_server_pop_clipboard_utf8(
-    server_handle: u64,
-    out_utf8: *mut *mut c_char,
-) -> c_int {
-    ffi_catch!(-1, || {
-        if out_utf8.is_null() {
-            return -1;
-        }
-        let Some(srv) = get_server(server_handle) else {
-            return -1;
-        };
-        let Some(msg) = srv.pop_latest_clipboard() else {
-            return 0;
-        };
-        let Ok(text) = String::from_utf8(msg.data) else {
-            return 0;
-        };
-        unsafe {
-            *out_utf8 = string_to_c_ptr(&text);
-        }
-        1
-    })
-}
-
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn vibe_server_push_clipboard_utf8(
-    server_handle: u64,
-    utf8_text: *const c_char,
-) -> c_int {
-    ffi_catch!(-1, || {
-        let Some(srv) = get_server(server_handle) else {
-            return -1;
-        };
-        let Some(text) = cstr_to_string_strict_utf8(utf8_text) else {
-            return -1;
-        };
-        match ffi_block_on(srv.push_clipboard_utf8(&text)) {
-            Ok(()) => 0,
-            Err(_) => -1,
-        }
-    })
-}
-
 /// Pops one `FileTransferMessage` from `VibeQuicServer::recent_files`:
 /// - Returns `-2` when the queue is currently empty;
 /// - Returns `-1` on invalid arguments / buffer capacity too small;
@@ -525,32 +469,6 @@ pub unsafe extern "C" fn vibe_client_pop_audio_frame(
             std::ptr::copy_nonoverlapping(opus.as_ptr(), out_buf, opus.len());
         }
         opus.len() as isize
-    })
-}
-
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn vibe_client_pop_clipboard_utf8(
-    client_handle: u64,
-    out_utf8: *mut *mut c_char,
-) -> c_int {
-    ffi_catch!(-1, || {
-        if out_utf8.is_null() {
-            return -1;
-        }
-        let Some(client) = get_client(client_handle) else {
-            return -1;
-        };
-        let msg_opt = client.received_clipboards.lock().unwrap().pop_front();
-        let Some(msg) = msg_opt else {
-            return 0;
-        };
-        let Ok(text) = String::from_utf8(msg.data) else {
-            return 0;
-        };
-        unsafe {
-            *out_utf8 = string_to_c_ptr(&text);
-        }
-        1
     })
 }
 

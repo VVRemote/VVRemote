@@ -1,5 +1,5 @@
 //! VSP/1 v1.2 Unified ABR, `DesktopIdleGate`, Zero-Copy ROI QP Matrix, Low-Latency SPS VUI,
-//! Unified `CursorLruByteTracker`, and Flexible Client `MediaCapabilityCatalog` C-ABI Surface
+//! and Flexible Client `MediaCapabilityCatalog` C-ABI Surface
 //! (`ARCH-R2-01`: `DashMap<u64, Arc<Mutex<T>>>` + `-403` Pin Reject + `-409` Self-Loopback Sentinel).
 
 use std::ffi::{c_char, c_int};
@@ -11,7 +11,7 @@ use once_cell::sync::Lazy;
 
 use crate::crypto_pair::hex_decode_32;
 use crate::desktop_abr::{
-    CursorLruByteTracker, DesktopCaptureHealth, DesktopIdleGate, IdleGateTickInput, RoiDirtyRect,
+    DesktopCaptureHealth, DesktopIdleGate, IdleGateTickInput, RoiDirtyRect,
     RoiQpMapBuilder, SpsVuiLowLatencyParams,
 };
 use crate::media_caps::{CODEC_H264, CODEC_HEVC, MediaCapabilityCatalog};
@@ -23,18 +23,12 @@ use crate::{
 };
 
 static IDLE_GATES: Lazy<DashMap<u64, Arc<Mutex<DesktopIdleGate>>>> = Lazy::new(DashMap::new);
-static CURSOR_LRUS: Lazy<DashMap<u64, Arc<Mutex<CursorLruByteTracker>>>> = Lazy::new(DashMap::new);
 const MAX_SAFE_DIRTY_RECT_SLICE: usize =
     (isize::MAX as usize) / std::mem::size_of::<RoiDirtyRect>();
 
 #[inline]
 fn get_idle_gate(handle: u64) -> Option<Arc<Mutex<DesktopIdleGate>>> {
     IDLE_GATES.get(&handle).map(|r| Arc::clone(r.value()))
-}
-
-#[inline]
-fn get_cursor_lru(handle: u64) -> Option<Arc<Mutex<CursorLruByteTracker>>> {
-    CURSOR_LRUS.get(&handle).map(|r| Arc::clone(r.value()))
 }
 
 /// Cross-language 16-byte C-ABI ROI dirty rectangle (`vibe_quic_ffi.h:260-266`).
@@ -250,33 +244,6 @@ pub unsafe extern "C" fn vibe_compute_sps_vui_low_latency(
             *out_params = SpsVuiLowLatencyParams::compute(active_ltr_slots);
         }
         0
-    })
-}
-
-#[unsafe(no_mangle)]
-pub extern "C" fn vibe_cursor_lru_create() -> u64 {
-    ffi_catch!(0, || {
-        let h = NEXT_HANDLE_ID.fetch_add(1, Ordering::Relaxed);
-        CURSOR_LRUS.insert(h, Arc::new(Mutex::new(CursorLruByteTracker::new())));
-        h
-    })
-}
-
-#[unsafe(no_mangle)]
-pub extern "C" fn vibe_cursor_lru_destroy(handle: u64) {
-    ffi_catch!((), || {
-        CURSOR_LRUS.remove(&handle);
-    });
-}
-
-#[unsafe(no_mangle)]
-pub extern "C" fn vibe_cursor_lru_record(handle: u64, shape_hash: u64, w: u32, h: u32) -> c_int {
-    ffi_catch!(-1, || {
-        let Some(lru) = get_cursor_lru(handle) else {
-            return -1;
-        };
-        let hit = lru.lock().unwrap().record_cursor(shape_hash, w, h).0;
-        c_int::from(hit)
     })
 }
 
