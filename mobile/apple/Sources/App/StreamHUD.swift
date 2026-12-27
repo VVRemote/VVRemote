@@ -1,5 +1,14 @@
 import SwiftUI
 
+@MainActor struct StreamStatsHUD: View {
+    @ObservedObject var metricsStore: StreamMetricsStore
+    let size: CGSize
+
+    var body: some View {
+        VVStatsOverlay(metrics: metricsStore.metrics, size: size)
+    }
+}
+
 struct VVStatsOverlay: View {
     let metrics: VVStreamMetrics
     let size: CGSize

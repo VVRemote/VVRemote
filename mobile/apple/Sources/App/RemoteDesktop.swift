@@ -51,7 +51,7 @@ struct RemoteDesktop: View {
     private var surfaceActive: Bool {
         connection.ready && connection.linkHealth == .healthy && scenePhase == .active &&
         !controls && !showFiles && !showExperiments && !editingViewport && !adjust && !confirmDisconnect &&
-        !connection.observing && connection.metrics.routeTier != .relayBlocked && !connection.changeFailed
+        !connection.observing && connection.capabilities.routeTier != .relayBlocked && !connection.changeFailed
     }
 
     var body: some View {
@@ -69,7 +69,7 @@ struct RemoteDesktop: View {
             .ignoresSafeArea()
 
             if showHUD && connection.ready && !connection.observing {
-                VVStatsOverlay(metrics: connection.metrics, size: connection.size)
+                StreamStatsHUD(metricsStore: connection.metricsStore, size: connection.size)
                     .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
                     .padding(14)
                     .allowsHitTesting(false)
@@ -102,7 +102,7 @@ struct RemoteDesktop: View {
                     relayBanner.frame(maxHeight: .infinity, alignment: .top).padding(.top, 16)
                 } else {
                     VVRecoveryOverlay(health: connection.linkHealth,
-                                      waitingForP2P: connection.metrics.routeTier == .relayBlocked)
+                                      waitingForP2P: connection.capabilities.routeTier == .relayBlocked)
                 }
             }
             if let notice = connection.fileBanner {
@@ -155,13 +155,13 @@ struct RemoteDesktop: View {
             RemoteFilesSheet(session: connection.session, fallbackDevice: device, inStream: true)
         }
         .sheet(isPresented: $adjust) {
-            VVLiveVideoEditor(options: options, tier: connection.metrics.routeTier) { edit in
+            VVLiveVideoEditor(options: options, tier: connection.capabilities.routeTier) { edit in
                 await connection.changeVideo(edit, options: options)
             }.vvAppEnvironment(store)
         }
         .sheet(isPresented: $showExperiments) {
             ExperimentsSheet(session: connection.session,
-                             supportedMask: connection.metrics.supportedExperimentsMask, options: options)
+                             supportedMask: connection.capabilities.supportedExperimentsMask, options: options)
                 .vvAppEnvironment(store)
         }
     }
@@ -259,7 +259,7 @@ struct RemoteDesktop: View {
     }
 
     private var routeName: LocalizedStringKey {
-        switch connection.metrics.routeTier {
+        switch connection.capabilities.routeTier {
         case .lan: "route.lan"
         case .meshP2P: "route.p2p"
         case .meshRelay: "route.relay"
@@ -296,7 +296,7 @@ struct RemoteDesktop: View {
         HStack {
             Text(verbatim: "\(Int(connection.size.width))×\(Int(connection.size.height))")
             Spacer()
-            Text(verbatim: "\(connection.metrics.targetFPS) FPS · \(connection.metrics.codec.label)")
+            Text(verbatim: "\(connection.capabilities.targetFPS) FPS · \(connection.capabilities.codec.label)")
         }.font(.subheadline).monospacedDigit()
         Button("stream.adjust", systemImage: "slider.horizontal.3") { controls = false; adjust = true }
             .frame(minHeight: 44)
@@ -351,9 +351,9 @@ struct RemoteDesktop: View {
     }
 
     @ViewBuilder private var liveControls: some View {
-        let locked = connection.metrics.privacyScreenActive
+        let locked = connection.capabilities.privacyScreenActive
         Group {
-            if connection.metrics.virtualDisplayCapable || locked {
+            if connection.capabilities.virtualDisplayCapable || locked {
                 Toggle("stream.privacyScreen", isOn: Binding(get: { locked }, set: { enabled in
                     connection.apply {
                         await connection.session.setPrivacyScreen(enabled, restoreCurtain: privacyCurtain)

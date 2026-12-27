@@ -107,4 +107,43 @@ final class DeviceOptionsTests: XCTestCase {
         XCTAssertEqual(VVViewport(zoom: 11).zoom, 8)
         XCTAssertTrue(VVViewport(zoom: 3, center: .zero).rect(frame: frame, bounds: bounds, stretch: true).contains(bounds))
     }
+
+    func testLocalDictionaryCacheAvoidsRepeatedLookupsAndInvalidatesOnForget() throws {
+        let name = "device-options-cache-" + UUID().uuidString
+        let root = try XCTUnwrap(CountingUserDefaults(suiteName: name))
+        defer { root.removePersistentDomain(forName: name) }
+
+        let options = VVDeviceOptions("AA", defaults: root)
+        XCTAssertEqual(root.dictionaryLookupCount, 0)
+
+        for _ in 0..<10 {
+            XCTAssertFalse(options.value(.hud, false))
+            XCTAssertFalse(options.value(.trackpad, false))
+            XCTAssertEqual(options.viewport, VVViewport())
+        }
+        XCTAssertEqual(root.dictionaryLookupCount, 1)
+
+        let zoomed = VVViewport(zoom: 2, center: CGPoint(x: 0.6, y: 0.4))
+        options.set(.hud, true)
+        options.saveViewport(zoomed)
+        for _ in 0..<10 {
+            XCTAssertTrue(options.value(.hud, false))
+            XCTAssertEqual(options.viewport, zoomed)
+        }
+        XCTAssertEqual(root.dictionaryLookupCount, 1)
+
+        VVDeviceOptions.forget("aa", defaults: root)
+        XCTAssertFalse(options.value(.hud, false))
+        XCTAssertEqual(options.viewport, VVViewport())
+        XCTAssertEqual(root.dictionaryLookupCount, 2)
+    }
+}
+
+private final class CountingUserDefaults: UserDefaults {
+    private(set) var dictionaryLookupCount = 0
+
+    override func dictionary(forKey defaultName: String) -> [String: Any]? {
+        dictionaryLookupCount += 1
+        return super.dictionary(forKey: defaultName)
+    }
 }

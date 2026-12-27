@@ -1,13 +1,41 @@
 import SwiftUI
 import UIKit
 
+struct StreamCapabilities: Equatable {
+    var routeTier: VVRouteTier = .unknown
+    var codec: VVCodec = .h264
+    var targetFPS: Int = 60
+    var privacyScreenActive = false
+    var virtualDisplayCapable = false
+    var supportedExperimentsMask: UInt32?
+
+    init() {}
+
+    init(_ metrics: VVStreamMetrics) {
+        routeTier = metrics.routeTier
+        codec = metrics.codec
+        targetFPS = metrics.targetFPS
+        privacyScreenActive = metrics.privacyScreenActive
+        virtualDisplayCapable = metrics.virtualDisplayCapable
+        supportedExperimentsMask = metrics.supportedExperimentsMask
+    }
+}
+
+@MainActor final class StreamMetricsStore: ObservableObject {
+    @Published private(set) var metrics = VVStreamMetrics()
+
+    func update(_ next: VVStreamMetrics) {
+        metrics = next
+    }
+}
+
 @MainActor final class StreamConnection: ObservableObject {
     enum Status {
         case connecting, waiting, displaying, failed(String), closed
     }
     @Published private(set) var status: Status = .connecting
     @Published private(set) var size = CGSize.zero
-    @Published private(set) var metrics = VVStreamMetrics()
+    @Published private(set) var capabilities = StreamCapabilities()
     @Published private(set) var linkHealth: VVLinkHealth = .healthy
     @Published private(set) var routeIsLan = true
     @Published private(set) var routeBitrateKbps = 30_000
@@ -16,8 +44,14 @@ import UIKit
     private(set) var stretch = false
     @Published var scaleState: VVHostScaleState?
     @Published var fileBanner: TransferResult?
+    let metricsStore = StreamMetricsStore()
+    private let isRelayAllowed: @MainActor () -> Bool
     var relayConsentPrompt: Bool {
-        metrics.routeTier == .relayBlocked && VVMeshService.shared.config.relayAllowed
+        capabilities.routeTier == .relayBlocked && isRelayAllowed()
+    }
+
+    init(relayAllowed: @escaping @MainActor () -> Bool = { VVMeshService.shared.config.relayAllowed }) {
+        self.isRelayAllowed = relayAllowed
     }
 
     let session = VVSession()
@@ -77,8 +111,7 @@ import UIKit
             self?.session.setPresentationPaused(paused)
         }
         session.onMetrics = { [weak self] m in
-            guard let self, !self.ended else { return }
-            self.metrics = m
+            self?.handleMetrics(m)
         }
         session.onClipboard = { [weak self] text in
             guard let self, !self.ended, clipboardSync, UIApplication.shared.applicationState == .active else { return }
@@ -103,7 +136,7 @@ import UIKit
                 onHealth: { [weak self] next in
                     guard let self, !self.ended else { return }
                     self.linkHealth = next
-                    if case .reconnecting = next { self.metrics = VVStreamMetrics() }
+                    if case .reconnecting = next { self.handleMetrics(VVStreamMetrics()) }
                 },
                 onRouteTier: { [weak self] lan, kbps in
                     self?.routeIsLan = lan
@@ -126,6 +159,15 @@ import UIKit
             denied()
         } catch {
             end(.failed(error.localizedDescription))
+        }
+    }
+
+    func handleMetrics(_ next: VVStreamMetrics) {
+        guard !ended else { return }
+        metricsStore.update(next)
+        let nextCapabilities = StreamCapabilities(next)
+        if capabilities != nextCapabilities {
+            capabilities = nextCapabilities
         }
     }
 

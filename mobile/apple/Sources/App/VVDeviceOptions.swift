@@ -43,6 +43,10 @@ final class VVDeviceOptions: ObservableObject {
 
     private let defaults: UserDefaults
     private let key: String?
+    private let cacheLock = NSLock()
+    private var cachedLocal: [String: Any]?
+    private var localWriteDepth = 0
+    private var defaultsObserver: NSObjectProtocol?
     let deviceID: String?
     @Published private var revision = 0
 
@@ -50,6 +54,26 @@ final class VVDeviceOptions: ObservableObject {
         self.deviceID = deviceID?.lowercased()
         self.key = deviceID.map { Self.storageKey($0) }
         self.defaults = defaults
+        if self.key != nil {
+            self.defaultsObserver = NotificationCenter.default.addObserver(
+                forName: UserDefaults.didChangeNotification,
+                object: defaults,
+                queue: nil
+            ) { [weak self] _ in
+                guard let self else { return }
+                self.cacheLock.withLock {
+                    if self.localWriteDepth == 0 {
+                        self.cachedLocal = nil
+                    }
+                }
+            }
+        }
+    }
+
+    deinit {
+        if let defaultsObserver {
+            NotificationCenter.default.removeObserver(defaultsObserver)
+        }
     }
 
     private static func storageKey(_ id: String) -> String { "stream.host." + id.lowercased() }
@@ -58,7 +82,15 @@ final class VVDeviceOptions: ObservableObject {
         defaults.removeObject(forKey: storageKey(id))
     }
 
-    private var local: [String: Any] { key.flatMap { defaults.dictionary(forKey: $0) } ?? [:] }
+    private var local: [String: Any] {
+        guard let key else { return [:] }
+        if let cached = cacheLock.withLock({ cachedLocal }) { return cached }
+        let loaded = defaults.dictionary(forKey: key) ?? [:]
+        cacheLock.withLock {
+            if cachedLocal == nil { cachedLocal = loaded }
+        }
+        return loaded
+    }
     var overrides: [Option] {
         let values = local
         return Option.allCases.filter { values[$0.rawValue] != nil }
@@ -94,8 +126,13 @@ final class VVDeviceOptions: ObservableObject {
         guard let key else { return }
         var values = local
         edit(&values)
+        cacheLock.withLock { localWriteDepth += 1 }
         if values.isEmpty { defaults.removeObject(forKey: key) }
         else { defaults.set(values, forKey: key) }
+        cacheLock.withLock {
+            localWriteDepth -= 1
+            cachedLocal = values
+        }
         revision &+= 1
     }
 
