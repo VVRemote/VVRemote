@@ -1,185 +1,6 @@
 import SwiftUI
 import UIKit
 
-@MainActor private final class StreamConnection: ObservableObject {
-    enum Status {
-        case connecting, waiting, displaying, failed(String), closed
-    }
-    @Published private(set) var status: Status = .connecting
-    @Published private(set) var size = CGSize.zero
-    @Published private(set) var metrics = VVStreamMetrics()
-    @Published private(set) var linkHealth: VVLinkHealth = .healthy
-    @Published private(set) var routeIsLan = true
-    @Published private(set) var routeBitrateKbps = 30_000
-    @Published var applying = false
-    @Published var changeFailed = false
-    private(set) var stretch = false
-    @Published var scaleState: VVHostScaleState?
-    @Published var fileBanner: TransferResult?
-    var relayConsentPrompt: Bool {
-        metrics.routeTier == .relayBlocked && VVMeshService.shared.config.relayAllowed
-    }
-
-    let session = VVSession()
-    let player = VVMediaPlayer()
-    let controllers = VVGameControllerManager()
-    private var ended = false
-    private var idleDisabled: Bool?
-    private var handoverToken: UUID?
-
-    var ready: Bool {
-        if case .displaying = status { return true }
-        return false
-    }
-
-    var activeStream: Bool {
-        switch status {
-        case .waiting, .displaying: return !ended
-        default: return false
-        }
-    }
-
-    func open(_ device: VVDevice, clipboardSync: Bool, denied: @escaping () -> Void) async {
-        guard !ended, idleDisabled == nil else { return }
-        idleDisabled = UIApplication.shared.isIdleTimerDisabled
-        UIApplication.shared.isIdleTimerDisabled = true
-        let settings = StreamProfile.read(
-            maxFPS: UIScreen.main.maximumFramesPerSecond,
-            hevc: VVMediaPlayer.supportsHEVC,
-            av1: VVMediaPlayer.supportsAV1,
-            edr: VVMediaPlayer.displaySupportsEDR,
-            nativePixels: UIScreen.main.nativeBounds.size
-        )
-        stretch = settings.stretchToFit
-        routeIsLan = VVStreamSettings.isLikelyLocalAddress(device.address)
-        routeBitrateKbps = settings.effectiveBitrateKbps(forAddress: device.address)
-        player.configureDisplay(targetFPS: settings.fps, preferEDR: settings.hdr10, stretch: settings.stretchToFit)
-        controllers.bind(session: session)
-
-        player.onRepair = { [weak session] in session?.requestRepair() }
-        player.onFirstFrame = { [weak self] size in
-            guard let self, !self.ended else { return }
-            self.size = size
-            self.status = .displaying
-            Task { self.scaleState = await self.session.queryDisplayScale() }
-        }
-        session.onMetrics = { [weak self] m in
-            guard let self, !self.ended else { return }
-            self.metrics = m
-        }
-        session.onClipboard = { [weak self] text in
-            guard let self, !self.ended, clipboardSync, UIApplication.shared.applicationState == .active else { return }
-            UIPasteboard.general.string = text
-        }
-        session.onFileNotice = { [weak self] raw in
-            if let notice = try? JSONDecoder().decode(TransferResult.self, from: Data(raw.utf8)),
-               notice.kind == 2 || notice.kind == 3 { self?.fileBanner = notice }
-        }
-
-        handoverToken = VVNetworkLifecycle.shared.observeHandover { [weak self] gen, epoch in
-            self?.session.notifyNetworkHandover(generation: gen, epoch: epoch)
-        }
-
-        do {
-            try await session.connect(
-                device, settings: settings,
-                supportsAV1: VVMediaPlayer.supportsAV1,
-                clipboardSync: clipboardSync,
-                reachableMeshIPs: VVMeshService.shared.status.reachableIPv4Set,
-                sink: player,
-                onHealth: { [weak self] next in
-                    guard let self, !self.ended else { return }
-                    self.linkHealth = next
-                    if case .reconnecting = next { self.metrics = VVStreamMetrics() }
-                },
-                onRouteTier: { [weak self] lan, kbps in
-                    self?.routeIsLan = lan
-                    self?.routeBitrateKbps = kbps
-                }
-            ) { [weak self] error in
-                guard let self, !self.ended else { return }
-                if (error as? VVSessionError) == .authorizationDenied {
-                    self.end()
-                    denied()
-                } else { self.end(.failed(error.localizedDescription)) }
-            }
-            guard !ended, !ready else { return }
-            status = .waiting
-        } catch is CancellationError {
-            end()
-        } catch VVSessionError.authorizationDenied {
-            guard !ended else { return }
-            end()
-            denied()
-        } catch {
-            end(.failed(error.localizedDescription))
-        }
-    }
-
-    func apply(_ operation: @escaping () async -> Bool) {
-        guard !applying, !ended else { return }
-        applying = true
-        Task {
-            let ok = await operation()
-            applying = false
-            if !ended { changeFailed = !ok }
-        }
-    }
-
-    func pushLocalClipboard() {
-        guard ready, let text = UIPasteboard.general.string, !text.isEmpty else { return }
-        session.sendClipboard(text)
-    }
-
-    func stepScale(_ delta: Int) {
-        guard let current = scaleState else { return }
-        let wanted = current.adjacent(delta)
-        guard wanted != current.current else { return }
-        apply { [self] in
-            guard let next = await session.setDisplayScale(percent: Int32(wanted), output: current.output)
-            else { return false }
-            scaleState = next
-            return next.current == wanted
-        }
-    }
-
-    func end(_ next: Status = .closed) {
-        guard !ended else { return }
-        ended = true
-        status = next
-        fileBanner = nil
-        if let handoverToken { VVNetworkLifecycle.shared.removeObserver(handoverToken) }
-        handoverToken = nil
-        controllers.unbind()
-        player.onRepair = nil
-        player.onFirstFrame = nil
-        session.onMetrics = nil
-        session.onCursor = nil
-        session.onClipboard = nil
-        session.onFileNotice = nil
-        let app = UIApplication.shared
-        var bgTask = UIBackgroundTaskIdentifier.invalid
-        bgTask = app.beginBackgroundTask(withName: "VVRemoteClose") {
-            if bgTask != .invalid {
-                let expired = bgTask
-                bgTask = .invalid
-                app.endBackgroundTask(expired)
-            }
-        }
-        session.close {
-            DispatchQueue.main.async {
-                if bgTask != .invalid {
-                    let finished = bgTask
-                    bgTask = .invalid
-                    app.endBackgroundTask(finished)
-                }
-            }
-        }
-        player.stop()
-        if let idleDisabled { app.isIdleTimerDisabled = idleDisabled }
-    }
-}
-
 struct RemoteDesktop: View {
     let device: VVDevice
     let denied: () -> Void
@@ -198,14 +19,26 @@ struct RemoteDesktop: View {
     @Environment(\.scenePhase) private var scenePhase
     @EnvironmentObject private var store: VVAppStore
     @StateObject private var connection = StreamConnection()
-    @AppStorage("input.trackpad") private var trackpad = false
-    @AppStorage("input.sensitivity") private var sensitivity = 1.35
-    @AppStorage("input.accelerate") private var accelerate = true
-    @AppStorage("input.capsEsc") private var capsEsc = false
-    @AppStorage("input.relativeMouse") private var relativeMouse = false
-    @AppStorage("clipboard.sync") private var clipboardSync = true
-    @AppStorage("stream.hud") private var showHUD = false
-    @AppStorage("audio.mode") private var audioMode = UserDefaults.standard.object(forKey: "audio.enabled") as? Bool == false ? 1 : 0
+    @StateObject private var options: VVDeviceOptions
+    @State private var editingViewport = false
+    @State private var panel = 0
+    @State private var confirmDisconnect = false
+    @State private var adjust = false
+    private var trackpad: Bool { options.value(.trackpad, false) }
+    private var sensitivity: Double { options.value(.gain, 1.35) }
+    private var accelerate: Bool { options.value(.accelerate, true) }
+    private var capsEsc: Bool { options.value(.caps, false) }
+    private var relativeMouse: Bool { options.value(.relative, false) }
+    private var clipboardSync: Bool { options.value(.clipboard, true) }
+    private var showHUD: Bool { options.value(.hud, false) }
+    private var audioMode: Int { options.value(.audio, 0) }
+
+    init(device: VVDevice, denied: @escaping () -> Void, retry: @escaping () -> Void) {
+        self.device = device
+        self.denied = denied
+        self.retry = retry
+        _options = StateObject(wrappedValue: VVDeviceOptions(device.id))
+    }
     @State private var hardwareMouse = false
 
     @State private var controls = false
@@ -216,7 +49,8 @@ struct RemoteDesktop: View {
 
     private var surfaceActive: Bool {
         connection.ready && connection.linkHealth == .healthy && scenePhase == .active &&
-        !controls && !showFiles && !showExperiments && connection.metrics.routeTier != .relayBlocked && !connection.changeFailed
+        !controls && !showFiles && !showExperiments && !editingViewport && !adjust && !confirmDisconnect &&
+        !connection.observing && connection.metrics.routeTier != .relayBlocked && !connection.changeFailed
     }
 
     var body: some View {
@@ -226,11 +60,13 @@ struct RemoteDesktop: View {
                 trackpad: trackpad, sensitivity: sensitivity, accelerate: accelerate,
                 capsLockAsEsc: capsEsc, relativeMouse: hardwareMouse && relativeMouse,
                 softwareKeyboard: keyboard, stretch: connection.stretch,
-                active: surfaceActive
+                active: surfaceActive, viewportState: options.viewport,
+                editingViewport: editingViewport && !connection.observing && scenePhase == .active,
+                commitViewport: { options.saveViewport($0) }, localCursor: options.value(.cursor, true)
             )
             .ignoresSafeArea()
 
-            if showHUD && connection.ready {
+            if showHUD && connection.ready && !connection.observing {
                 VVStatsOverlay(metrics: connection.metrics, size: connection.size)
                     .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
                     .padding(14)
@@ -243,7 +79,7 @@ struct RemoteDesktop: View {
             case .waiting:
                 waiting("stream.waiting")
             case .displaying:
-                actions
+                if !connection.observing { actions }
             case .failed(let message):
                 VStack(spacing: 18) {
                     Label("stream.failed", systemImage: "exclamationmark.triangle").font(.title2.bold())
@@ -280,12 +116,18 @@ struct RemoteDesktop: View {
         .interactiveDismissDisabled()
         .task {
             connection.session.setObservability(showHUD)
-            await connection.open(device, clipboardSync: clipboardSync) {
+            let exit = dismiss
+            connection.picture.onClose = { [weak connection] in
+                guard let connection else { return }
+                connection.end()
+                exit()
+            }
+            await connection.open(device, options: options, clipboardSync: clipboardSync) {
                 denied()
                 dismiss()
             }
         }
-        .onDisappear { if !showFiles && !showExperiments { connection.end() } }
+        .onDisappear { if !showFiles && !showExperiments && !adjust && !connection.observing { connection.end() } }
         .onReceive(connection.controllers.$hasHardwareMouse) { hardwareMouse = $0 }
         .onChange(of: surfaceActive) {
             connection.controllers.updateState(active: surfaceActive, relativeMouse: relativeMouse)
@@ -296,9 +138,13 @@ struct RemoteDesktop: View {
             connection.controllers.updateState(active: surfaceActive, relativeMouse: relativeMouse)
         }
         .onChange(of: scenePhase) {
-            if scenePhase != .active { controls = false; keyboard = false }
-            if scenePhase == .background { close() }
-            else if scenePhase == .active && connection.activeStream { connection.session.requestRepair() }
+            connection.session.setObservation(scenePhase != .active || connection.observing)
+            if scenePhase != .active { controls = false; keyboard = false; editingViewport = false }
+            if scenePhase == .background { connection.picture.sceneChanged(background: true) }
+            if scenePhase == .active {
+                connection.picture.sceneChanged(background: false)
+                if connection.activeStream { connection.session.requestRepair() }
+            }
         }
         .alert("stream.changeFailed", isPresented: $connection.changeFailed) {
             Button("action.close", role: .cancel) {}
@@ -306,9 +152,15 @@ struct RemoteDesktop: View {
         .sheet(isPresented: $showFiles) {
             RemoteFilesSheet(session: connection.session, fallbackDevice: device, inStream: true)
         }
+        .sheet(isPresented: $adjust) {
+            VVLiveVideoEditor(options: options, tier: connection.metrics.routeTier) { edit in
+                await connection.changeVideo(edit, options: options)
+            }.vvAppEnvironment(store)
+        }
         .sheet(isPresented: $showExperiments) {
             ExperimentsSheet(session: connection.session,
-                             supportedMask: connection.metrics.supportedExperimentsMask)
+                             supportedMask: connection.metrics.supportedExperimentsMask, options: options)
+                .vvAppEnvironment(store)
         }
     }
 
@@ -341,76 +193,153 @@ struct RemoteDesktop: View {
     }
 
     @ViewBuilder private var actions: some View {
-        if controls {
-            Color.clear.ignoresSafeArea().contentShape(Rectangle())
-                .onTapGesture { controls = false }
+        if editingViewport {
+            HStack(spacing: 14) {
+                Button("stream.resetZoom") { options.saveViewport(.init()) }
+                Button("action.done") { editingViewport = false }.buttonStyle(.borderedProminent)
+            }
+            .padding(12)
+            .background(.regularMaterial, in: Capsule())
+            .frame(maxHeight: .infinity, alignment: .top).padding(.top, 12)
+        } else {
+            if controls {
+                Color.clear.ignoresSafeArea().contentShape(Rectangle())
+                    .onTapGesture { controls = false }
+            }
+            if keyboard && surfaceActive {
+                ShortcutAccessoryBar(session: connection.session) { keyboard = false }
+                    .frame(maxHeight: .infinity, alignment: .top).padding(.top, 12)
+            }
+            VVControlsButton(controls: $controls) { sidebar }
         }
-        if keyboard && surfaceActive {
-            ShortcutAccessoryBar(session: connection.session) { keyboard = false }
-                .frame(maxHeight: .infinity, alignment: .top)
-                .padding(.top, 12)
-        }
-        VVControlsButton(controls: $controls) { sidebar }
     }
 
     private var sidebar: some View {
-        ScrollView {
-            VStack(alignment: .leading, spacing: 14) {
-                Text(verbatim: device.name).font(.headline).lineLimit(1)
-                Group {
-                    switch connection.metrics.routeTier {
-                    case .meshRelay:
-                        HStack {
-                            Text("route.relay")
-                            Text(verbatim: "· \(max(1, connection.routeBitrateKbps / 1000)) Mbps")
-                        }
-                    case .relayBlocked: Text("route.blocked")
-                    default:
-                        Text(verbatim: store.format(connection.routeIsLan ? "stream.routeLan" : "stream.routeRemote",
-                                                    max(1, connection.routeBitrateKbps / 1000)))
-                    }
-                }.font(.caption).foregroundStyle(.secondary)
-                Divider()
-                Toggle("stream.trackpad", isOn: $trackpad)
-                if trackpad { Text("stream.trackpadHelp").font(.footnote).foregroundStyle(.secondary) }
-                if hardwareMouse {
-                    Toggle("stream.relativeMouse", isOn: $relativeMouse)
+        VStack(spacing: 12) {
+            HStack {
+                VStack(alignment: .leading, spacing: 3) {
+                    Text(verbatim: device.name).font(.headline).lineLimit(1)
+                    HStack(spacing: 5) {
+                        Text(routeName)
+                        Text(verbatim: "· \(max(1, connection.routeBitrateKbps / 1000)) Mbps")
+                    }.font(.caption).foregroundStyle(.secondary)
                 }
-                Toggle("stream.hud", isOn: $showHUD)
-                liveControls
-                if let scale = connection.scaleState {
-                    HStack {
-                        Text("stream.scale").font(.subheadline)
-                        Spacer()
-                        Button("-") { connection.stepScale(-1) }.buttonStyle(.bordered)
-                        Text(verbatim: "\(scale.current)%").font(.subheadline.monospacedDigit())
-                        Button("+") { connection.stepScale(1) }.buttonStyle(.bordered)
-                    }
-                }
-
-                Button("stream.keyboard", systemImage: "keyboard") {
-                    controls = false
-                    keyboard.toggle()
-                }
-                Button("files.title", systemImage: "folder") {
-                    controls = false
-                    showFiles = true
-                }
-                Button("exp.title", systemImage: "slider.horizontal.3") {
-                    controls = false
-                    showExperiments = true
-                }
-                Button("stream.pushClipboard", systemImage: "doc.on.clipboard") {
-                    connection.pushLocalClipboard()
-                    controls = false
-                }
-                Button("stream.disconnect", systemImage: "power", role: .destructive) { close() }
+                Spacer()
+                Button(role: .destructive) { confirmDisconnect = true } label: {
+                    Image(systemName: "power").frame(width: 44, height: 44)
+                }.accessibilityLabel("stream.disconnect")
             }
-            .padding(18)
+            Picker("stream.controls", selection: $panel) {
+                Text("stream.actions").tag(0)
+                Text("settings.video").tag(1)
+                Text("stream.input").tag(2)
+            }.pickerStyle(.segmented)
+            ScrollView {
+                VStack(alignment: .leading, spacing: 15) {
+                    if panel == 0 { primaryActions }
+                    if panel == 1 { videoControls }
+                    if panel == 2 { inputControls }
+                }
+                .padding(.vertical, 4)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .disabled(connection.applying || connection.linkHealth != .healthy)
+            }
         }
-        .frame(width: 268)
-        .frame(maxHeight: 470)
+        .padding(16)
         .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 20))
+        .confirmationDialog("stream.confirmDisconnect", isPresented: $confirmDisconnect, titleVisibility: .visible) {
+            Button("stream.disconnect", role: .destructive) { close() }
+            Button("action.cancel", role: .cancel) {}
+        }
+    }
+
+    private var routeName: LocalizedStringKey {
+        switch connection.metrics.routeTier {
+        case .lan: "route.lan"
+        case .meshP2P: "route.p2p"
+        case .meshRelay: "route.relay"
+        case .relayBlocked: "route.blocked"
+        case .unknown: "route.unknown"
+        }
+    }
+
+    @ViewBuilder private var primaryActions: some View {
+        LazyVGrid(columns: [GridItem(.adaptive(minimum: 112), spacing: 8)], spacing: 8) {
+            tile("stream.keyboard", "keyboard") { controls = false; keyboard = true }
+            tile("files.title", "folder") { controls = false; showFiles = true }
+            tile("stream.adjust", "slider.horizontal.3") { controls = false; adjust = true }
+            tile("stream.panZoom", "plus.magnifyingglass") { controls = false; editingViewport = true }
+        }
+        Divider()
+        liveControls
+        Toggle("stream.hud", isOn: options.binding(.hud, false))
+        Button("stream.pushClipboard", systemImage: "doc.on.clipboard") { connection.pushLocalClipboard(); controls = false }
+            .frame(minHeight: 44)
+    }
+
+    private func tile(_ title: LocalizedStringKey, _ symbol: String, _ action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            VStack(spacing: 6) {
+                Image(systemName: symbol).font(.title3)
+                Text(title).font(.subheadline).multilineTextAlignment(.center)
+            }.frame(maxWidth: .infinity, minHeight: 62)
+        }.buttonStyle(.bordered)
+    }
+
+    @ViewBuilder private var videoControls: some View {
+        HStack {
+            Text(verbatim: "\(Int(connection.size.width))×\(Int(connection.size.height))")
+            Spacer()
+            Text(verbatim: "\(connection.metrics.targetFPS) FPS · \(connection.metrics.codec.label)")
+        }.font(.subheadline).monospacedDigit()
+        Button("stream.adjust", systemImage: "slider.horizontal.3") { controls = false; adjust = true }
+            .frame(minHeight: 44)
+        if let scale = connection.scaleState {
+            Divider()
+            Text("stream.scale").font(.headline)
+            HStack {
+                Button { connection.stepScale(-1, options: options) } label: {
+                    Image(systemName: "minus").frame(minWidth: 38, minHeight: 36)
+                }.disabled(scale.adjacent(-1) == scale.current).accessibilityLabel("scale.smaller")
+                Menu {
+                    ForEach(scale.availableOptions, id: \.self) { percent in
+                        Button("\(percent)%") { connection.setScale(percent, options: options) }
+                    }
+                } label: {
+                    Text(verbatim: "\(scale.current)%").monospacedDigit().frame(maxWidth: .infinity, minHeight: 36)
+                }
+                Button { connection.stepScale(1, options: options) } label: {
+                    Image(systemName: "plus").frame(minWidth: 38, minHeight: 36)
+                }.disabled(scale.adjacent(1) == scale.current).accessibilityLabel("scale.larger")
+            }.buttonStyle(.bordered)
+            Button("settings.followHost") { connection.setScale(nil, options: options) }.frame(minHeight: 44)
+            Text("scale.help").foregroundStyle(.secondary).font(.footnote)
+        }
+        Divider()
+        Button("exp.title", systemImage: "slider.horizontal.3") {
+            controls = false
+            showExperiments = true
+        }.frame(minHeight: 44)
+    }
+
+    @ViewBuilder private var inputControls: some View {
+        Toggle("stream.trackpad", isOn: options.binding(.trackpad, false))
+        if trackpad { Text("stream.trackpadHelp").font(.footnote).foregroundStyle(.secondary) }
+        if hardwareMouse { Toggle("stream.relativeMouse", isOn: options.binding(.relative, false)) }
+        Toggle("settings.localCursor", isOn: Binding(get: { options.value(.cursor, true) }, set: { enabled in
+            connection.apply {
+                guard await connection.session.setCursorEnabled(enabled) else { return false }
+                options.set(.cursor, enabled)
+                return true
+            }
+        }))
+        Toggle("settings.trackpadAccel", isOn: options.binding(.accelerate, true))
+        Toggle("settings.capsEsc", isOn: options.binding(.caps, false))
+        Button("stream.keyboard", systemImage: "keyboard") { controls = false; keyboard = true }
+            .frame(minHeight: 44)
+        Button("stream.panZoom", systemImage: "plus.magnifyingglass") { controls = false; editingViewport = true }
+            .frame(minHeight: 44)
+        Text("stream.zoomHelp").font(.footnote).foregroundStyle(.secondary)
     }
 
     @ViewBuilder private var liveControls: some View {
@@ -434,7 +363,7 @@ struct RemoteDesktop: View {
                 connection.apply {
                     guard let mode = VVAudioOutputMode(rawValue: value),
                           await connection.session.setAudioOutputMode(mode) else { return false }
-                    audioMode = value
+                    options.set(.audio, value)
                     return true
                 }
             })) {

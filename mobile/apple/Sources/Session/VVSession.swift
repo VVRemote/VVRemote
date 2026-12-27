@@ -9,6 +9,7 @@ final class VVSession: @unchecked Sendable {
     private var identity: UInt64?
     private var playback: VVPlayback?
     private var diagnostics = false
+    private var observing = false
     private var diagnosticClient: UInt64?  // worker queue only
 
     var onMetrics: ((VVStreamMetrics) -> Void)?
@@ -61,6 +62,7 @@ final class VVSession: @unchecked Sendable {
     func forget(_ device: VVDevice) async throws {
         try await perform {
             try VVKeychain.update { $0.removeAll { $0.id == device.id } }
+            VVDeviceOptions.forget(device.id)
         }
     }
 
@@ -117,14 +119,16 @@ final class VVSession: @unchecked Sendable {
                 list.removeAll { $0.id == fingerprint || $0.id == replacingId?.lowercased() }
                 list.append(device)
             }
+            if let replaced = replacingId?.lowercased(), replaced != fingerprint { VVDeviceOptions.forget(replaced) }
             return device
         }
     }
 
     private struct Launch {
         let deviceID: String
-        let settings: VVStreamSettings
-        let catalog: String
+        var settings: VVStreamSettings
+        var catalog: String
+        let supportsAV1: Bool
         let clipboardSync: Bool
         let meshIPs: Set<String>
         let sink: VVMediaSink
@@ -142,7 +146,7 @@ final class VVSession: @unchecked Sendable {
         try await withIdentity(allowCreation: false) { [self] token, identity, _ in
             let catalog = try settings.catalog(supportsHEVC: VVMediaPlayer.supportsHEVC,
                                                supportsAV1: supportsAV1)
-            let launch = Launch(deviceID: device.id, settings: settings, catalog: catalog,
+            let launch = Launch(deviceID: device.id, settings: settings, catalog: catalog, supportsAV1: supportsAV1,
                                 clipboardSync: clipboardSync, meshIPs: reachableMeshIPs, sink: sink,
                                 health: onHealth, route: onRouteTier, disconnected: onDisconnect)
             try startStream(launch, token: token, identity: identity)
@@ -209,6 +213,7 @@ final class VVSession: @unchecked Sendable {
             stream.onRouteTier = { lan, kbps in post { _ in launch.route(lan, kbps) } }
             try state.withLock {
                 guard current == token else { throw CancellationError() }
+                stream.setObservation(observing)
                 playback = stream
             }
             stream.start { [weak self] error in
@@ -244,6 +249,12 @@ final class VVSession: @unchecked Sendable {
             return playback
         }
         guard let previous else { return }
+        var updated = launch
+        updated.settings = previous.currentSettings
+        if let offer = try? updated.settings.catalog(supportsHEVC: VVMediaPlayer.supportsHEVC, supportsAV1: updated.supportsAV1) {
+            updated.catalog = offer
+        }
+        let launch = updated
         let updating = error == .hostUpdating
         DispatchQueue.main.async { [weak self] in
             guard let self, (try? self.check(token)) != nil else { return }
@@ -289,6 +300,7 @@ final class VVSession: @unchecked Sendable {
             let old = (identity, playback)
             self.current = nil
             diagnostics = false
+            observing = false
             identity = nil
             playback = nil
             return old
@@ -362,6 +374,15 @@ final class VVSession: @unchecked Sendable {
         }
     }
 
+    func setObservation(_ value: Bool) {
+        let current = state.withLock { () -> VVPlayback? in
+            observing = value
+            return playback
+        }
+        current?.setObservation(value)
+    }
+
+    func setPresentationPaused(_ value: Bool) { stream?.setPresentationPaused(value) }
     func requestRepair() { stream?.requestRepair() }
     func resetInput() { stream?.input.reset() }
     func pointer(x: Double, y: Double, buttons: UInt32, wheel: Int = 0, horizontal: Int = 0) {
@@ -406,7 +427,27 @@ final class VVSession: @unchecked Sendable {
     func applyExperiments(mask: UInt32, restartVideo: Bool = false) async -> Int64 {
         guard let client = activeClient else { return -1 }
         let req = (mask & VVStreamSettings.clientExperiments) | (restartVideo ? 0x100 : 0)
-        return (try? await perform { vv_apply_experiments(client, req) }) ?? -1
+        return (try? await perform { [self] in
+            guard let stream, stream.client == client else { return Int64(-1) }
+            let result = vv_apply_experiments(client, req)
+            if result >= 0 { stream.setAcceptedExperiments(mask) }
+            return result
+        }) ?? -1
+    }
+
+    func applyVideo(_ edit: VVLiveVideo) async -> Bool {
+        guard let stream, await stream.applyVideo(edit) else { return false }
+        return activeClient == stream.client
+    }
+
+    func setCursorEnabled(_ enabled: Bool) async -> Bool {
+        guard let stream else { return false }
+        return (try? await perform { [self] in
+            guard activeClient == stream.client, vv_set_cursor_mode(stream.client, enabled ? 1 : 0) == 0,
+                  activeClient == stream.client else { return false }
+            stream.setCursorEnabled(enabled)
+            return true
+        }) ?? false
     }
 
     func queryDisplayScale() async -> VVHostScaleState? {
@@ -427,7 +468,7 @@ final class VVSession: @unchecked Sendable {
         guard let stream else { return false }
         return (try? await perform {
             guard vv_set_audio_output_mode(stream.client, UInt32(mode.rawValue)) == 0 else { return false }
-            stream.setAudioEnabled(mode != .host)
+            stream.setAudioMode(mode)
             return true
         }) ?? false
     }

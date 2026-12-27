@@ -18,6 +18,7 @@ final class VVVideoPresenter {
     private var newest: UInt64 = 0
     private var waiting = false
     private var stopped = false
+    private var paused = false
     private var previousSize: CGSize = .zero
     private var format: CMVideoFormatDescription?
     private let statsLock = NSLock()
@@ -53,8 +54,16 @@ final class VVVideoPresenter {
         }
     }
 
+    func setPaused(_ value: Bool) {
+        queue.async { [weak self] in
+            guard let self, !stopped else { return }
+            paused = value
+            if !paused { drain() }
+        }
+    }
+
     private func drain() {
-        guard let frame = pending, !stopped else { return }
+        guard !paused, let frame = pending, !stopped else { return }
         if renderer.status == .failed || renderer.requiresFlushToResumeDecoding {
             renderer.flush()
         }

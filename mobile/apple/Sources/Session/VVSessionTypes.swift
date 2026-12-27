@@ -219,6 +219,7 @@ struct VVStreamSettings {
     var fps = 60
     var bitrateKbps = 30_000
     var remoteBitrateKbps = 15_000
+    var relayLimitKbps = 12_000
     var codec: VVCodec?
     var virtualDisplay = false
     var audio = true
@@ -267,7 +268,8 @@ struct VVStreamSettings {
 
     func effectiveBitrateKbps(forAddress address: String, routeCost: Int32 = -1) -> Int {
         if routeCost == 0 { return bitrateKbps }
-        if routeCost >= 1 { return remoteBitrateKbps }
+        if routeCost >= 2 { return min(remoteBitrateKbps, relayLimitKbps, 12_000) }
+        if routeCost == 1 { return remoteBitrateKbps }
         return Self.isLikelyLocalAddress(address) ? bitrateKbps : remoteBitrateKbps
     }
 
@@ -323,7 +325,7 @@ struct VVStreamSettings {
             "experimentRequests": UInt32(truncatingIfNeeded: experimentsMask) & Self.clientExperiments,
             "lanProfile": ["bitrateKbps": bitrateKbps],
             "p2pProfile": ["bitrateKbps": remoteBitrateKbps],
-            "relayProfile": ["bitrateKbps": min(remoteBitrateKbps, 12_000)],
+            "relayProfile": ["bitrateKbps": min(remoteBitrateKbps, relayLimitKbps, 12_000)],
             "preferredCodec": codec?.rawValue ?? "auto",
             "preferLocalCursorChannel": localCursor,
             "requestVirtualDisplay": requestVirtual,

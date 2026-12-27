@@ -4,7 +4,7 @@ struct ExperimentsSheet: View {
     @Environment(\.dismiss) private var dismiss
     let session: VVSession
     let supportedMask: UInt32?
-    @AppStorage("video.experiments") private var savedMask = 0
+    @ObservedObject var options: VVDeviceOptions
     @State private var workingMask: UInt32 = 0
     @State private var saving = false
     @State private var failed = false
@@ -38,19 +38,19 @@ struct ExperimentsSheet: View {
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .confirmationAction) {
-                    Button("action.done") {
+                    Button("stream.applyReconnect") {
                         saving = true
                         Task {
-                            let result = await session.applyExperiments(mask: workingMask)
+                            let result = await session.applyExperiments(mask: workingMask, restartVideo: true)
                             saving = false
-                            if result >= 0 { savedMask = Int(workingMask); dismiss() }
+                            if result >= 0 { options.set(.experiments, Int(workingMask)); dismiss() }
                             else { failed = true }
                         }
                     }.disabled(saving)
                 }
             }
             .interactiveDismissDisabled(saving)
-            .onAppear { workingMask = UInt32(truncatingIfNeeded: savedMask) & VVStreamSettings.clientExperiments }
+            .onAppear { workingMask = UInt32(truncatingIfNeeded: options.value(.experiments, 0)) & VVStreamSettings.clientExperiments }
         }
     }
 }

@@ -13,57 +13,55 @@ enum StreamProfile {
     }
 
     static func read(from defaults: UserDefaults = .standard, maxFPS: Int, hevc: Bool,
-                     av1: Bool = false, edr: Bool = false, nativePixels: CGSize = .zero) -> VVStreamSettings {
+                     av1: Bool = false, edr: Bool = false, nativePixels: CGSize = .zero,
+                     deviceID: String? = nil) -> VVStreamSettings {
+        let config = VVDeviceOptions(deviceID, defaults: defaults)
         var stream = VVStreamSettings()
-        let rawSize = defaults.string(forKey: "video.size")
-        if rawSize == "native", nativePixels.width >= 320, nativePixels.height >= 240 {
-            let longSide = max(nativePixels.width, nativePixels.height)
-            let shortSide = min(nativePixels.width, nativePixels.height)
-            stream.width = evenDimension(longSide, fallback: 2732)
-            stream.height = evenDimension(shortSide, fallback: 2048)
-        } else if let size = rawSize, sizes.contains(size) {
-            let dimensions = size.split(separator: "×").compactMap { Int($0) }
-            stream.width = dimensions[0]
-            stream.height = dimensions[1]
-        }
-
-        let rate = defaults.integer(forKey: "video.rate")
-        let desiredFPS = supportedRates.contains(rate) ? rate : 60
-        stream.fps = min(desiredFPS, max(30, maxFPS))
-
-        let mbps = defaults.integer(forKey: "video.mbps")
-        stream.bitrateKbps = ((5...200).contains(mbps) ? mbps : 30) * 1_000
-
-        let remoteMbps = defaults.integer(forKey: "video.remoteMbps")
-        stream.remoteBitrateKbps = ((5...150).contains(remoteMbps) ? remoteMbps : 15) * 1_000
-        switch defaults.string(forKey: "video.codec") {
+        let size = config.value(.size, "native")
+        let rate = config.value(.rate, 0)
+        let native = nativePixels.width >= 320 && nativePixels.height >= 240
+        let matching = native ? min(144, max(30, maxFPS)) : 60
+        resolveVideo(&stream, size: size, rate: rate, pixels: nativePixels, maxFPS: maxFPS,
+                     automaticFPS: matching)
+        stream.bitrateKbps = bitrate(config.value(.localMbps, 30), fallback: 30)
+        stream.remoteBitrateKbps = bitrate(config.value(.remoteMbps, 15), fallback: 15)
+        stream.relayLimitKbps = min(12, max(2, config.value(.relayMbps, 12))) * 1_000
+        switch config.value(.codec, "auto") {
         case "h264": stream.codec = .h264
         case "hevc" where hevc: stream.codec = .hevc
         case "av1" where av1: stream.codec = .av1
         default: stream.codec = nil
         }
-
-        stream.virtualDisplay = defaults.bool(forKey: "video.virtual")
-        if let rawMode = defaults.object(forKey: "video.displayMode") as? Int,
-           let mode = VVVirtualDisplayMode(rawValue: rawMode) {
-            stream.displayMode = mode
-            stream.virtualDisplay = mode == .exclusive || mode == .extended
-        } else if stream.virtualDisplay {
-            stream.displayMode = .exclusive
-        }
-
-        stream.stretchToFit = defaults.bool(forKey: "video.stretch")
-        stream.hdr10 = edr && defaults.bool(forKey: "video.hdr10")
-        stream.localCursor = defaults.object(forKey: "video.localCursor") as? Bool ?? true
-        stream.audio = defaults.object(forKey: "audio.enabled") as? Bool ?? true
-        if let rawAudio = defaults.object(forKey: "audio.mode") as? Int,
-           let mode = VVAudioOutputMode(rawValue: rawAudio) {
-            stream.audioMode = mode
-            stream.audio = mode != .host
-        }
-        stream.micUplink = defaults.bool(forKey: "audio.mic")
-        stream.experimentsMask = defaults.integer(forKey: "video.experiments") & Int(VVStreamSettings.clientExperiments)
+        stream.displayMode = VVVirtualDisplayMode(rawValue: config.value(.display, 0)) ?? .mirror
+        stream.virtualDisplay = stream.displayMode == .exclusive || stream.displayMode == .extended
+        stream.stretchToFit = config.value(.stretch, false)
+        stream.hdr10 = edr && config.value(.hdr, false)
+        stream.localCursor = config.value(.cursor, true)
+        stream.audioMode = VVAudioOutputMode(rawValue: config.value(.audio, 0)) ?? .controller
+        stream.audio = stream.audioMode != .host
+        stream.micUplink = config.value(.mic, false)
+        stream.experimentsMask = config.value(.experiments, 0) & Int(VVStreamSettings.clientExperiments)
         return stream
+    }
+
+    static func bitrate(_ value: Int, fallback: Int) -> Int {
+        ((2...250).contains(value) ? value : fallback) * 1_000
+    }
+
+    static func resolveVideo(_ stream: inout VVStreamSettings, size: String, rate: Int, pixels: CGSize,
+                             maxFPS: Int, automaticFPS: Int) {
+        stream.followHostResolution = size == "host"
+        stream.followHostFrameRate = rate == -1
+        if sizes.contains(size) {
+            let pair = size.split(separator: "×").compactMap { Int($0) }
+            stream.width = pair[0]
+            stream.height = pair[1]
+        } else if pixels.width >= 320 && pixels.height >= 240 {
+            stream.width = evenDimension(max(pixels.width, pixels.height), fallback: 2732)
+            stream.height = evenDimension(min(pixels.width, pixels.height), fallback: 2048)
+        }
+        let requested = supportedRates.contains(rate) ? rate : automaticFPS
+        stream.fps = min(144, max(30, min(requested, maxFPS)))
     }
 }
 
@@ -72,146 +70,124 @@ struct StreamSettingsView: View {
     @Environment(\.openURL) private var openURL
     @EnvironmentObject private var store: VVAppStore
     @ObservedObject private var updater = VVAppUpdater.shared
-    @AppStorage("video.size") private var resolution = "1920×1080"
-    @AppStorage("video.rate") private var rate = 60
-    @AppStorage("video.mbps") private var bitrate = 30
-    @AppStorage("video.remoteMbps") private var remoteBitrate = 15
-    @AppStorage("video.codec") private var codec = "auto"
-    @AppStorage("video.hdr10") private var hdr10 = false
-    @AppStorage("video.localCursor") private var localCursor = true
-    @AppStorage("video.displayMode") private var displayMode = UserDefaults.standard.bool(forKey: "video.virtual") ? 2 : 0
-    @AppStorage("video.stretch") private var stretch = false
-    @AppStorage("audio.mode") private var audioMode = (UserDefaults.standard.object(forKey: "audio.enabled") as? Bool) == false ? 1 : 0
-    @AppStorage("audio.mic") private var micUplink = false
-    @AppStorage("input.sensitivity") private var sensitivity = 1.35
-    @AppStorage("input.accelerate") private var accelerate = true
-    @AppStorage("input.capsEsc") private var capsEsc = false
-    @AppStorage("clipboard.sync") private var clipboardSync = true
+    @StateObject private var options: VVDeviceOptions
+    private let device: VVDevice?
+    @State private var restoreAll = false
+
+    init(device: VVDevice? = nil) {
+        self.device = device
+        _options = StateObject(wrappedValue: VVDeviceOptions(device?.id))
+    }
 
     @AppStorage(VVAppUpdater.autoCheckKey) private var autoCheckUpdates = true
     @AppStorage(VVAppUpdater.previewsKey) private var previewUpdates = false
     @State private var checkedManually = false
 
-    private var nativeLabel: String {
-        let px = UIScreen.main.nativeBounds.size
-        let w = StreamProfile.evenDimension(max(px.width, px.height), fallback: 2732)
-        let h = StreamProfile.evenDimension(min(px.width, px.height), fallback: 2048)
-        return "\(w)×\(h)"
-    }
-
     var body: some View {
         NavigationStack {
             Form {
-                videoSection
+                if let device {
+                    Section {
+                        LabeledContent("devices.streamSettings", value: device.name)
+                        if options.overrides.isEmpty {
+                            Label("profiles.following", systemImage: "link")
+                        } else {
+                            DisclosureGroup("profiles.custom") {
+                                ForEach(options.overrides) { item in
+                                    LabeledContent {
+                                        Button("profiles.follow") { options.follow([item]) }.buttonStyle(.borderless)
+                                    } label: { Text(item.label) }
+                                }
+                                Button("profiles.all", role: .destructive) { restoreAll = true }
+                            }
+                        }
+                    } footer: { Text("profiles.help") }
+                }
+                Section("settings.video") {
+                    VVVideoFields(size: options.binding(.size, "native"), rate: options.binding(.rate, 0))
+                    Picker("settings.codec", selection: options.binding(.codec, "auto")) {
+                        Text("settings.negotiate").tag("auto")
+                        Text(verbatim: "H.264").tag("h264")
+                        if VVMediaPlayer.supportsHEVC { Text(verbatim: "HEVC").tag("hevc") }
+                        if VVMediaPlayer.supportsAV1 { Text(verbatim: "AV1").tag("av1") }
+                    }
+                    if VVMediaPlayer.displaySupportsEDR {
+                        Toggle("settings.hdr10", isOn: options.binding(.hdr, false))
+                    }
+                }
+                Section("settings.routes") {
+                    VVBitrateField(title: "settings.bitrate", value: options.binding(.localMbps, 30))
+                    VVBitrateField(title: "settings.remoteBitrate", value: options.binding(.remoteMbps, 15))
+                    VVBitrateField(title: "settings.relayLimit", value: options.binding(.relayMbps, 12), maximum: 12)
+                }
                 Section {
-                    Picker("settings.displayMode", selection: $displayMode) {
+                    Picker("settings.displayMode", selection: options.binding(.display, 0)) {
                         Text("display.mirror").tag(0)
                         Text("display.extended").tag(1)
                         Text("display.exclusive").tag(2)
                         Text("display.physicalResize").tag(3)
                     }
-                    Toggle("settings.stretch", isOn: $stretch)
-                } header: {
-                    Text("settings.displaySection")
-                } footer: {
-                    Text("settings.virtualHelp")
-                }
-
+                    Toggle("settings.stretch", isOn: options.binding(.stretch, false))
+                } header: { Text("settings.displaySection") }
+                footer: { Text("settings.virtualHelp") }
                 Section("settings.audioSection") {
-                    Picker("settings.audioRoute", selection: $audioMode) {
+                    Picker("settings.audioRoute", selection: options.binding(.audio, 0)) {
                         Text("audio.ipad").tag(0)
                         Text("audio.host").tag(1)
                         Text("audio.both").tag(2)
                     }
-                    Toggle("settings.micUplink", isOn: $micUplink)
+                    Toggle("settings.micUplink", isOn: options.binding(.mic, false))
                 }
-
                 Section("settings.inputSection") {
+                    Toggle("settings.localCursor", isOn: options.binding(.cursor, true))
+                    Toggle("stream.trackpad", isOn: options.binding(.trackpad, false))
+                    Toggle("stream.relativeMouse", isOn: options.binding(.relative, false))
                     VStack(spacing: 8) {
                         LabeledContent("settings.trackpadSensitivity") {
-                            Text(verbatim: String(format: "%.2f×", sensitivity))
+                            Text(verbatim: String(format: "%.2f×", options.value(.gain, 1.35)))
                                 .monospacedDigit().foregroundStyle(.secondary)
                         }
-                        Slider(value: $sensitivity, in: 0.5...3.0, step: 0.05)
+                        Slider(value: options.binding(.gain, 1.35), in: 0.5...3.0, step: 0.05)
+                            .accessibilityLabel("settings.trackpadSensitivity")
                     }
-                    Toggle("settings.trackpadAccel", isOn: $accelerate)
-                    Toggle("settings.capsEsc", isOn: $capsEsc)
-                    Toggle("settings.clipboardSync", isOn: $clipboardSync)
+                    Toggle("settings.trackpadAccel", isOn: options.binding(.accelerate, true))
+                    Toggle("settings.capsEsc", isOn: options.binding(.caps, false))
+                    Toggle("settings.clipboardSync", isOn: options.binding(.clipboard, true))
                 }
-
-                Section("settings.appearance") {
-                    Picker("settings.appearance", selection: $store.appearance) {
-                        Text("appearance.system").tag("system")
-                        Text("appearance.light").tag("light")
-                        Text("appearance.dark").tag("dark")
+                Section {
+                    Toggle("stream.hud", isOn: options.binding(.hud, false))
+                    if VVPictureInPicture.supported {
+                        Toggle("settings.pictureInPicture", isOn: options.binding(.pip, false))
                     }
-                    .pickerStyle(.segmented)
-                    Picker("settings.language", selection: $store.language) {
-                        Text("language.system").tag("system")
-                        Text(verbatim: "简体中文").tag("zh-Hans")
-                        Text(verbatim: "English").tag("en")
+                } header: { Text("settings.playback") }
+                footer: { if VVPictureInPicture.supported { Text("settings.pictureHelp") } }
+                if device == nil {
+                    Section("settings.appearance") {
+                        Picker("settings.language", selection: $store.language) {
+                            Text("language.system").tag("system")
+                            Text(verbatim: "简体中文").tag("zh-Hans")
+                            Text(verbatim: "English").tag("en")
+                        }
+                        Picker("settings.appearance", selection: $store.appearance) {
+                            Text("appearance.system").tag("system")
+                            Text("appearance.light").tag("light")
+                            Text("appearance.dark").tag("dark")
+                        }
+                        .pickerStyle(.segmented)
                     }
+                    updatesSection
                 }
-                updatesSection
             }
-            .navigationTitle("settings.title")
+            .navigationTitle(device == nil ? Text("settings.title") : Text("devices.streamSettings"))
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .confirmationAction) {
                     Button("action.done") { dismiss() }
                 }
             }
-        }
-    }
-
-    private var videoSection: some View {
-        Section("settings.video") {
-            Picker("settings.resolution", selection: $resolution) {
-                HStack {
-                    Text("settings.nativeRetina")
-                    Text(verbatim: "(\(nativeLabel))")
-                }.tag("native")
-                ForEach(StreamProfile.sizes, id: \.self) { size in
-                    Text(verbatim: size).tag(size)
-                }
-            }
-            Picker("settings.rate", selection: $rate) {
-                let maxHz = max(60, UIScreen.main.maximumFramesPerSecond)
-                ForEach(StreamProfile.supportedRates.filter { $0 <= maxHz }, id: \.self) { hz in
-                    Text(verbatim: "\(hz) FPS").tag(hz)
-                }
-            }
-            Picker("settings.codec", selection: $codec) {
-                Text("settings.negotiate").tag("auto")
-                Text(verbatim: "H.264").tag("h264")
-                if VVMediaPlayer.supportsHEVC {
-                    Text(verbatim: "HEVC").tag("hevc")
-                }
-                if VVMediaPlayer.supportsAV1 {
-                    Text(verbatim: "AV1").tag("av1")
-                }
-            }
-            if VVMediaPlayer.displaySupportsEDR {
-                Toggle("settings.hdr10", isOn: $hdr10)
-            }
-            Toggle("settings.localCursor", isOn: $localCursor)
-            VStack(spacing: 10) {
-                LabeledContent("settings.bitrate") {
-                    Text(verbatim: "\(bitrate) Mbps").monospacedDigit().foregroundStyle(.secondary)
-                }
-                Slider(value: .init(get: { Double(bitrate) }, set: { bitrate = Int($0) }),
-                       in: 5...200, step: 5)
-                    .accessibilityLabel("settings.bitrate")
-                    .accessibilityValue(Text(verbatim: "\(bitrate) Mbps"))
-            }
-            VStack(spacing: 10) {
-                LabeledContent("settings.remoteBitrate") {
-                    Text(verbatim: "\(remoteBitrate) Mbps").monospacedDigit().foregroundStyle(.secondary)
-                }
-                Slider(value: .init(get: { Double(remoteBitrate) }, set: { remoteBitrate = Int($0) }),
-                       in: 5...150, step: 5)
-                    .accessibilityLabel("settings.remoteBitrate")
-                    .accessibilityValue(Text(verbatim: "\(remoteBitrate) Mbps"))
+            .confirmationDialog("profiles.confirm", isPresented: $restoreAll, titleVisibility: .visible) {
+                Button("profiles.all", role: .destructive) { options.follow(options.overrides) }
+                Button("action.cancel", role: .cancel) {}
             }
         }
     }
@@ -257,6 +233,7 @@ struct StreamSettingsView: View {
                 }
             }
             .disabled(updater.checking)
+            Link("update.releases", destination: VVAppUpdater.officialReleasesPage)
         }
     }
 }

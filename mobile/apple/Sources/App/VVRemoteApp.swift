@@ -25,7 +25,7 @@ private struct DeviceLobby: View {
 
     private var isLobbyActive: Bool {
         scenePhase == .active && streaming == nil && !adding && !settings
-            && !showMesh && editing == nil && browsingFiles == nil
+            && !showMesh && editing == nil && configuring == nil && browsingFiles == nil
     }
 
     private var opportunisticUpdate: VVUpdateReport? {
@@ -37,6 +37,7 @@ private struct DeviceLobby: View {
 
     @ObservedObject private var mesh = VVMeshService.shared
     @State private var editing: VVDevice?
+    @State private var configuring: VVDevice?
     @State private var browsingFiles: VVDevice?
     @State private var prefillAddress = ""
     @State private var prefillName = ""
@@ -158,6 +159,9 @@ private struct DeviceLobby: View {
             }
             .vvAppEnvironment(store)
         }
+        .sheet(item: $configuring) { device in
+            StreamSettingsView(device: device).vvAppEnvironment(store)
+        }
         .sheet(item: $editing) { target in
             EditDeviceSheet(device: target) { updated in
                 Task { await store.edit(updated) }
@@ -245,6 +249,9 @@ private struct DeviceLobby: View {
                 }
                 Spacer()
                 Menu {
+                    Button("devices.streamSettings", systemImage: "slider.horizontal.3") {
+                        configuring = device
+                    }.disabled(device.requiresPairing)
                     Button("devices.edit", systemImage: "pencil") { editing = device }
                     if let mac = device.macAddress, !mac.isEmpty {
                         Button("devices.wake", systemImage: "bolt.horizontal") {

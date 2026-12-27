@@ -14,6 +14,10 @@ struct StreamSurface: UIViewRepresentable {
     let softwareKeyboard: Bool
     let stretch: Bool
     let active: Bool
+    var viewportState: VVViewport = .init()
+    var editingViewport: Bool = false
+    var commitViewport: (VVViewport) -> Void = { _ in }
+    var localCursor: Bool = true
 
     func makeUIView(context: Context) -> InputView {
         InputView(session: session, video: player.view)
@@ -23,7 +27,9 @@ struct StreamSurface: UIViewRepresentable {
         view.configure(frame: frameSize, active: active, trackpad: trackpad,
                        sensitivity: CGFloat(sensitivity), accelerate: accelerate,
                        capsLockAsEsc: capsLockAsEsc, relativeMouse: relativeMouse,
-                       softwareKeyboard: softwareKeyboard, stretch: stretch)
+                       softwareKeyboard: softwareKeyboard, stretch: stretch,
+                       viewportState: viewportState, editingViewport: editingViewport,
+                       commitViewport: commitViewport, localCursor: localCursor)
     }
 
     static func dismantleUIView(_ view: InputView, coordinator: ()) {
@@ -35,11 +41,16 @@ final class InputView: UIView, UIPointerInteractionDelegate, UIKeyInput {
     private let session: VVSession
     private let video: UIView
     private let cursorOverlay = VVCursorOverlayView(frame: .zero)
+    private var localCursor = true
     private var stretch = false
     private let suppressedKeyboardView = UIView(frame: .zero)
 
     private var videoSize = CGSize.zero
     private var viewport = CGRect.zero
+    private var editor = VVViewportEditor()
+    private var editingViewport = false
+    private var commitViewport: (VVViewport) -> Void = { _ in }
+    private lazy var contacts = VVSurfaceContacts(session: session, cursorOverlay: cursorOverlay)
     private var active = false
     private var trackpad = false
     private var sensitivity: CGFloat = 1.35
@@ -52,14 +63,8 @@ final class InputView: UIView, UIPointerInteractionDelegate, UIKeyInput {
     private var dragPoint: CGPoint?
     private var lastSingleTapTime: TimeInterval = 0
     private var doubleTapDragging = false
-    private var fingers: [ObjectIdentifier: UInt32] = [:]
     private var keys: Set<UInt16> = []
-    private var buttons: UInt32 = 0
-    private var pointer = CGPoint(x: 0.5, y: 0.5) {
-        didSet { cursorOverlay.setPointer(pointer) }
-    }
     private var wheel = CGPoint.zero
-    private var pencilHovering = false
     private lazy var pointerInteraction = UIPointerInteraction(delegate: self)
 
     var autocorrectionType: UITextAutocorrectionType = .no
@@ -81,6 +86,7 @@ final class InputView: UIView, UIPointerInteractionDelegate, UIKeyInput {
         self.video = video
         super.init(frame: .zero)
         isMultipleTouchEnabled = true
+        clipsToBounds = true
         backgroundColor = .black
         video.isUserInteractionEnabled = false
         addSubview(video)
@@ -88,7 +94,8 @@ final class InputView: UIView, UIPointerInteractionDelegate, UIKeyInput {
         addSubview(cursorOverlay)
         // Cursor updates already arrive on main. Keep them out of SwiftUI's high-frequency body updates.
         session.onCursor = { [weak self] cursor in
-            self?.cursorOverlay.apply(cursor)
+            guard let self, self.localCursor else { return }
+            self.cursorOverlay.apply(cursor)
         }
 
         addInteraction(pointerInteraction)
@@ -105,6 +112,7 @@ final class InputView: UIView, UIPointerInteractionDelegate, UIKeyInput {
         let scrolling = UIPanGestureRecognizer(target: self, action: #selector(scroll(_:)))
         scrolling.allowedScrollTypesMask = .all
         scrolling.allowedTouchTypes = []
+        scrolling.cancelsTouchesInView = false
         addGestureRecognizer(scrolling)
         prepareTrackpad()
     }
@@ -134,7 +142,15 @@ final class InputView: UIView, UIPointerInteractionDelegate, UIKeyInput {
     func configure(frame: CGSize, active: Bool, trackpad: Bool = false,
                    sensitivity: CGFloat = 1.35, accelerate: Bool = true,
                    capsLockAsEsc: Bool = false, relativeMouse: Bool = false,
-                   softwareKeyboard: Bool = false, stretch: Bool = false) {
+                   softwareKeyboard: Bool = false, stretch: Bool = false,
+                   viewportState: VVViewport = .init(), editingViewport: Bool = false,
+                   commitViewport: @escaping (VVViewport) -> Void = { _ in }, localCursor: Bool = true) {
+        let active = active && !editingViewport
+        self.commitViewport = commitViewport
+        if self.localCursor != localCursor {
+            self.localCursor = localCursor
+            cursorOverlay.apply(nil)
+        }
         self.sensitivity = sensitivity
         self.accelerate = accelerate
         let modeChanged = self.capsLockAsEsc != capsLockAsEsc || self.relativeMouse != relativeMouse
@@ -163,31 +179,47 @@ final class InputView: UIView, UIPointerInteractionDelegate, UIKeyInput {
             reloadInputViews()
         }
 
-        if videoSize != frame || stretch != self.stretch {
+        if videoSize != frame || stretch != self.stretch || editingViewport != self.editingViewport ||
+            editor.saved != viewportState {
+            self.editingViewport = editingViewport
             self.stretch = stretch
             videoSize = frame
+            editor.load(viewportState)
             setNeedsLayout()
         }
-        cursorOverlay.updateLayout(viewport: viewport, frameSize: videoSize, active: active)
+        cursorOverlay.updateLayout(viewport: viewport, frameSize: videoSize, active: active && localCursor)
     }
 
     override func layoutSubviews() {
         super.layoutSubviews()
-        video.frame = bounds
-        cursorOverlay.frame = bounds
-        let next = InputMapping.viewport(frame: videoSize, in: bounds, stretch: stretch)
-        if next != viewport {
-            if !fingers.isEmpty || buttons != 0 || pencilHovering { releaseInputs() }
-            viewport = next
-            pointerInteraction.invalidate()
+        if cursorOverlay.frame != bounds {
+            editor.cancel()
+            cursorOverlay.frame = bounds
         }
-        cursorOverlay.updateLayout(viewport: viewport, frameSize: videoSize, active: active)
+        let next = editor.state.rect(frame: videoSize, bounds: bounds, stretch: stretch)
+        // Keep the AV renderer at the original view size. The compositor can
+        // position its existing layer without allocating a larger video buffer.
+        video.bounds = CGRect(origin: .zero, size: bounds.size)
+        let target = next.isEmpty ? bounds : next
+        video.center = CGPoint(x: target.midX, y: target.midY)
+        let zoom = next.isEmpty ? 1 : editor.state.zoom
+        video.transform = CGAffineTransform(scaleX: zoom, y: zoom)
+        if next != viewport {
+            if contacts.busy { releaseInputs() }
+            viewport = next
+            if active { pointerInteraction.invalidate() }
+        }
+        cursorOverlay.updateLayout(viewport: viewport, frameSize: videoSize, active: active && localCursor)
     }
 
     override var canBecomeFirstResponder: Bool { active }
 
     override func didMoveToWindow() {
         super.didMoveToWindow()
+        if window == nil && editingViewport {
+            editor.cancel()
+            setNeedsLayout()
+        }
         if active {
             if window != nil { _ = becomeFirstResponder() }
             else { releaseInputs() }
@@ -195,112 +227,42 @@ final class InputView: UIView, UIPointerInteractionDelegate, UIKeyInput {
     }
 
     private func releaseInputs() {
-        fingers.removeAll(keepingCapacity: true)
+        contacts.reset()
         keys.removeAll(keepingCapacity: true)
-        buttons = 0
         dragPoint = nil
         lastSingleTapTime = 0
         doubleTapDragging = false
-        pencilHovering = false
         wheel = .zero
         session.resetInput()
     }
 
-    override func touchesBegan(_ touches: Set<UITouch>, with event: UIEvent?) { route(touches, event, 1) }
-    override func touchesMoved(_ touches: Set<UITouch>, with event: UIEvent?) { route(touches, event, 2) }
-    override func touchesEnded(_ touches: Set<UITouch>, with event: UIEvent?) { route(touches, event, 3) }
-    override func touchesCancelled(_ touches: Set<UITouch>, with event: UIEvent?) { route(touches, event, 5) }
+    override func touchesBegan(_ touches: Set<UITouch>, with event: UIEvent?) { route(touches, event, .down) }
+    override func touchesMoved(_ touches: Set<UITouch>, with event: UIEvent?) { route(touches, event, .move) }
+    override func touchesEnded(_ touches: Set<UITouch>, with event: UIEvent?) { route(touches, event, .up) }
+    override func touchesCancelled(_ touches: Set<UITouch>, with event: UIEvent?) { route(touches, event, .cancel) }
 
-    private func route(_ touches: Set<UITouch>, _ event: UIEvent?, _ phase: UInt32) {
-        guard active else { return }
-        var batch: [VVTouchPoint] = []
-        let tsUs = UInt64(DispatchTime.now().uptimeNanoseconds / 1000)
-
-        for touch in touches {
-            if touch.type == .indirectPointer {
-                guard !relativeMouse else { continue }
-                guard let point = InputMapping.project(touch.location(in: self), in: viewport, held: buttons != 0)
-                else {
-                    if buttons != 0 { releaseInputs() }
-                    continue
-                }
-                pointer = point
-                switch phase {
-                case 1, 2:
-                    let mask = UInt32((event?.buttonMask.rawValue ?? 0) & 31)
-                    if phase == 1 { buttons = mask == 0 ? 1 : mask }
-                    else if mask != 0 { buttons = mask }
-                default: buttons = 0
-                }
-                session.pointer(x: point.x, y: point.y, buttons: buttons)
-                continue
+    private func route(_ touches: Set<UITouch>, _ event: UIEvent?, _ phase: VVSurfacePhase) {
+        if editingViewport {
+            var changes: [ObjectIdentifier: CGPoint] = [:]
+            for touch in touches where touch.type == .direct || touch.type == .indirectPointer {
+                changes[ObjectIdentifier(touch)] = touch.location(in: self)
             }
-
-            if trackpad && touch.type == .direct { continue }
-
-            let key = ObjectIdentifier(touch)
-            if phase == 1 {
-                // Reserve contact 31 for the Pencil in hover and contact phases.
-                let slot: UInt32? = touch.type == .pencil ? 31 : (UInt32(0)..<31).first { !fingers.values.contains($0) }
-                guard let slot, InputMapping.project(touch.location(in: self), in: viewport, held: false) != nil
-                else { continue }
-                fingers[key] = slot
-            }
-            guard let id = fingers[key] else { continue }
-            if phase == 3 || phase == 5 { fingers.removeValue(forKey: key) }
-
-            guard let point = InputMapping.project(touch.location(in: self), in: viewport, held: true) else {
-                releaseInputs()
-                return
-            }
-
-            if touch.type == .pencil {
-                pencilHovering = false
-                let maxForce = max(touch.maximumPossibleForce, 1.0)
-                let rawPressure = (phase == 1 || phase == 2)
-                    ? (touch.force > 0 ? Float(min(1.0, touch.force / maxForce)) : 0.5)
-                    : 0.0
-                let tilt = InputMapping.pencilTiltDegrees(
-                    altitude: touch.altitudeAngle,
-                    azimuth: touch.azimuthAngle(in: self)
-                )
-                batch.append(VVTouchPoint(
-                    id: id,
-                    tool: 2, // VSP_TOUCH_TOOL_PEN_STYLUS
-                    phase: phase,
-                    x: Float(point.x),
-                    y: Float(point.y),
-                    pressure: rawPressure,
-                    tilt_x_deg: tilt.tiltX,
-                    tilt_y_deg: tilt.tiltY,
-                    twist_deg: 0,
-                    buttons: 0
-                ))
-            } else {
-                batch.append(VVTouchPoint(
-                    id: id,
-                    tool: 1, // VSP_TOUCH_TOOL_FINGER
-                    phase: phase,
-                    x: Float(point.x),
-                    y: Float(point.y),
-                    pressure: (phase == 1 || phase == 2) ? 1.0 : 0.0,
-                    tilt_x_deg: 0,
-                    tilt_y_deg: 0,
-                    twist_deg: 0,
-                    buttons: 0
-                ))
-            }
-        }
-
-        if !batch.isEmpty {
-            session.touchContacts(batch, timestampUs: tsUs)
+            guard !changes.isEmpty else { return }
+            let old = editor.state
+            let commit = editor.handle(phase, changes: changes, frame: videoSize, bounds: bounds, stretch: stretch)
+            if editor.state != old { setNeedsLayout() }
+            if let commit { commitViewport(commit) }
+        } else if active {
+            contacts.route(touches, event, phase, in: self, viewport: viewport,
+                           trackpad: trackpad, relativeMouse: relativeMouse)
         }
     }
 
     func pointerInteraction(_ interaction: UIPointerInteraction, regionFor request: UIPointerRegionRequest,
                             defaultRegion: UIPointerRegion) -> UIPointerRegion? {
-        guard active, viewport.contains(request.location) else { return nil }
-        return UIPointerRegion(rect: viewport, identifier: nil)
+        let visible = viewport.intersection(bounds)
+        guard active, visible.contains(request.location) else { return nil }
+        return UIPointerRegion(rect: visible, identifier: nil)
     }
 
     func pointerInteraction(_ interaction: UIPointerInteraction, styleFor region: UIPointerRegion) -> UIPointerStyle? {
@@ -308,49 +270,15 @@ final class InputView: UIView, UIPointerInteractionDelegate, UIKeyInput {
     }
 
     @objc private func hoverPointer(_ gesture: UIHoverGestureRecognizer) {
-        guard active, !relativeMouse, buttons == 0,
+        guard active, !relativeMouse, contacts.buttons == 0 || contacts.hardwareHeld,
               gesture.state == .began || gesture.state == .changed,
-              let point = InputMapping.project(gesture.location(in: self), in: viewport, held: false) else { return }
-        pointer = point
-        session.pointer(x: point.x, y: point.y, buttons: 0)
+              let point = InputMapping.project(gesture.location(in: self), in: viewport, held: contacts.hardwareHeld),
+              point != contacts.pointer else { return }
+        contacts.sendPointer(at: point)
     }
 
     @objc private func hoverPencil(_ gesture: UIHoverGestureRecognizer) {
-        guard active, !fingers.values.contains(31) else { return }
-        let tsUs = UInt64(DispatchTime.now().uptimeNanoseconds / 1000)
-        switch gesture.state {
-        case .began, .changed:
-            guard let point = InputMapping.project(gesture.location(in: self), in: viewport, held: false) else {
-                if pencilHovering {
-                    pencilHovering = false
-                    let leave = VVTouchPoint(id: 31, tool: 2, phase: 7,
-                                             x: Float(pointer.x), y: Float(pointer.y),
-                                             pressure: 0, tilt_x_deg: 0, tilt_y_deg: 0, twist_deg: 0, buttons: 0)
-                    session.touchContacts([leave], timestampUs: tsUs)
-                }
-                return
-            }
-            pointer = point
-            pencilHovering = true
-            let tilt = InputMapping.pencilTiltDegrees(
-                altitude: gesture.altitudeAngle,
-                azimuth: gesture.azimuthAngle(in: self)
-            )
-            let hoverPt = VVTouchPoint(
-                id: 31, tool: 2, phase: 4, // VSP_TOUCH_PHASE_HOVER
-                x: Float(point.x), y: Float(point.y),
-                pressure: 0, tilt_x_deg: tilt.tiltX, tilt_y_deg: tilt.tiltY, twist_deg: 0, buttons: 0
-            )
-            session.touchContacts([hoverPt], timestampUs: tsUs)
-        default:
-            if pencilHovering {
-                pencilHovering = false
-                let leave = VVTouchPoint(id: 31, tool: 2, phase: 7, // VSP_TOUCH_PHASE_HOVER_LEAVE
-                                         x: Float(pointer.x), y: Float(pointer.y),
-                                         pressure: 0, tilt_x_deg: 0, tilt_y_deg: 0, twist_deg: 0, buttons: 0)
-                session.touchContacts([leave], timestampUs: tsUs)
-            }
-        }
+        if active { contacts.hoverPencil(gesture, in: self, viewport: viewport) }
     }
 
     @objc private func scroll(_ gesture: UIPanGestureRecognizer) {
@@ -364,7 +292,8 @@ final class InputView: UIView, UIPointerInteractionDelegate, UIKeyInput {
         wheel.x -= x
         wheel.y -= y
         if x != 0 || y != 0 {
-            session.pointer(x: pointer.x, y: pointer.y, buttons: buttons, wheel: Int(y), horizontal: Int(x))
+            session.pointer(x: contacts.pointer.x, y: contacts.pointer.y, buttons: contacts.buttons,
+                            wheel: Int(y), horizontal: Int(x))
         }
     }
 
@@ -389,36 +318,36 @@ final class InputView: UIView, UIPointerInteractionDelegate, UIKeyInput {
     }
 
     @objc private func click(_ gesture: UITapGestureRecognizer) {
-        guard active, trackpad, buttons == 0 else { return }
+        guard active, trackpad, contacts.buttons == 0 else { return }
         lastSingleTapTime = gesture.numberOfTouchesRequired == 1 ? ProcessInfo.processInfo.systemUptime : 0
-        session.pointer(x: pointer.x, y: pointer.y, buttons: gesture.numberOfTouchesRequired == 2 ? 2 : 1)
-        session.pointer(x: pointer.x, y: pointer.y, buttons: 0)
+        let point = contacts.pointer
+        session.pointer(x: point.x, y: point.y, buttons: gesture.numberOfTouchesRequired == 2 ? 2 : 1)
+        session.pointer(x: point.x, y: point.y, buttons: 0)
     }
 
     @objc private func pan(_ gesture: UIPanGestureRecognizer) {
-        guard active, trackpad else { return }
+        guard active, trackpad, !contacts.hardwareHeld else { return }
         switch gesture.state {
         case .began:
-            if buttons == 0 && lastSingleTapTime > 0 && ProcessInfo.processInfo.systemUptime - lastSingleTapTime < 0.28 {
+            if contacts.buttons == 0 && lastSingleTapTime > 0 && ProcessInfo.processInfo.systemUptime - lastSingleTapTime < 0.28 {
                 doubleTapDragging = true
-                buttons = 1
-                session.pointer(x: pointer.x, y: pointer.y, buttons: buttons)
+                contacts.padHeld = true
+                contacts.sendPointer(at: contacts.pointer)
             }
             lastSingleTapTime = 0
             fallthrough
         case .changed:
             let velocityVec = gesture.velocity(in: self)
-            let speed = hypot(velocityVec.x, velocityVec.y)
-            pointer = InputMapping.moved(pointer, by: gesture.translation(in: self), in: viewport,
-                                         sensitivity: sensitivity, accelerate: accelerate,
-                                         speedPtsPerSec: speed)
+            let point = InputMapping.moved(contacts.pointer, by: gesture.translation(in: self), in: viewport,
+                                           sensitivity: sensitivity, accelerate: accelerate,
+                                           speedPtsPerSec: hypot(velocityVec.x, velocityVec.y))
             gesture.setTranslation(.zero, in: self)
-            session.pointer(x: pointer.x, y: pointer.y, buttons: buttons)
+            contacts.sendPointer(at: point)
         default:
             if doubleTapDragging {
                 doubleTapDragging = false
-                buttons = 0
-                session.pointer(x: pointer.x, y: pointer.y, buttons: 0)
+                contacts.padHeld = false
+                contacts.sendPointer(at: contacts.pointer)
             }
         }
     }
@@ -426,24 +355,24 @@ final class InputView: UIView, UIPointerInteractionDelegate, UIKeyInput {
     @objc private func drag(_ gesture: UILongPressGestureRecognizer) {
         guard active, trackpad else { return }
         let point = gesture.location(in: self)
+        var next = contacts.pointer
         switch gesture.state {
         case .began:
-            guard buttons == 0 else { return }
-            buttons = 1
+            guard contacts.buttons == 0 else { return }
+            contacts.padHeld = true
             dragPoint = point
         case .changed:
             guard let previous = dragPoint else { return }
             let delta = CGPoint(x: point.x - previous.x, y: point.y - previous.y)
-            pointer = InputMapping.moved(pointer, by: delta, in: viewport,
-                                         sensitivity: sensitivity, accelerate: accelerate,
-                                         speedPtsPerSec: 0)
+            next = InputMapping.moved(next, by: delta, in: viewport, sensitivity: sensitivity,
+                                      accelerate: accelerate, speedPtsPerSec: 0)
             dragPoint = point
         default:
             guard dragPoint != nil else { return }
             dragPoint = nil
-            buttons = 0
+            contacts.padHeld = false
         }
-        session.pointer(x: pointer.x, y: pointer.y, buttons: buttons)
+        contacts.sendPointer(at: next)
     }
 
     override func pressesBegan(_ presses: Set<UIPress>, with event: UIPressesEvent?) {

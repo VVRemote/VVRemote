@@ -29,7 +29,7 @@ final class VVMediaPlayer: VVMediaSink {
     static var supportsAV1: Bool { VTIsHardwareDecodeSupported(kCMVideoCodecType_AV1) }
     @MainActor static var displaySupportsEDR: Bool { UIScreen.main.potentialEDRHeadroom > 1.0 }
 
-    private let displayLayer: AVSampleBufferDisplayLayer
+    let displayLayer: AVSampleBufferDisplayLayer
     private let presenter: VVVideoPresenter
     private let decoder: VVVideoDecoder
     private let sound = VVOpusAudio()
@@ -126,6 +126,8 @@ final class VVMediaPlayer: VVMediaSink {
         guard active else { return }
         sound.setMicUplink(enabled: enabled, onFrame: onFrame)
     }
+
+    func pausePresentation(_ paused: Bool) { presenter.setPaused(paused) }
 
     func video(_ bytes: UnsafeRawBufferPointer, codec: VVCodec, frameID: UInt32, keyframe: Bool) -> Bool {
         guard active else { return true }

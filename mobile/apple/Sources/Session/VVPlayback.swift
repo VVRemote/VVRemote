@@ -7,13 +7,14 @@ final class VVPlayback {
     let input: VVInput
     let client: UInt64
     private let codec: VVCodec
-    private let targetFPS: Int
+    private var targetFPS: Int
     private var audio: Bool
-    private let settings: VVStreamSettings
+    private var presentationPaused = false
+    private var observing = false
+    private var settings: VVStreamSettings
     private let address: String
     private var lastTier: VVRouteTier?
     private let profile = DispatchQueue(label: "vv.ipad.profile", qos: .userInitiated)
-    private let localCursor: Bool
     private let clipboardSync: Bool
     private let micRequested: Bool
     private let sink: VVMediaSink
@@ -52,7 +53,6 @@ final class VVPlayback {
         self.targetFPS = settings.followHostFrameRate && (1500...24000).contains(fps100)
             ? (fps100 + 50) / 100 : settings.fps
         self.audio = settings.audioMode != .host && settings.audio
-        self.localCursor = settings.localCursor
         self.clipboardSync = clipboardSync
         self.micRequested = settings.micUplink
         self.sink = sink
@@ -86,7 +86,8 @@ final class VVPlayback {
             }
         }
         if micRequested, let player = sink as? VVMediaPlayer, vv_mic_active(client) == 1 {
-            player.setMicUplink(enabled: true) { [weak input] seq, speech, aec, pkt in
+            player.setMicUplink(enabled: true) { [weak self, weak input] seq, speech, aec, pkt in
+                guard let self, self.state.withLock({ self.running && !self.observing }) else { return }
                 input?.sendMicVm(seq: seq, speech: speech, hwAec: aec, packet: pkt)
             }
         }
@@ -109,7 +110,22 @@ final class VVPlayback {
 
     private var active: Bool { state.withLock { running } }
 
-    func setAudioEnabled(_ enabled: Bool) { state.withLock { audio = enabled } }
+    func setObservation(_ value: Bool) {
+        state.withLock { observing = value }
+        if value { input.reset() }
+    }
+
+    func setPresentationPaused(_ value: Bool) {
+        state.withLock { presentationPaused = value }
+    }
+
+    func setAudioMode(_ mode: VVAudioOutputMode) {
+        state.withLock {
+            audio = mode != .host
+            settings.audio = audio
+            settings.audioMode = mode
+        }
+    }
 
     private func updateHealth(_ next: VVLinkHealth) {
         let changed = state.withLock { () -> Bool in
@@ -226,7 +242,7 @@ final class VVPlayback {
             if count < 0 { return }
             if count == 0 {
                 if vv_wait_audio(client) < 0 { return }
-            } else if channels == 2, state.withLock({ running && audio }) {
+            } else if channels == 2, state.withLock({ running && audio && !presentationPaused }) {
                 autoreleasepool {
                     sink.audio(UnsafeRawBufferPointer(start: buffer, count: count), channels: channels)
                 }
@@ -239,11 +255,12 @@ final class VVPlayback {
         let rgba = UnsafeMutablePointer<UInt8>.allocate(capacity: rgbaCap)
         defer { rgba.deallocate() }
         let downloadsDir = Self.downloadsDirectoryPath()
-        let intervalMs = localCursor ? 16 : 200
         var tick = 0
         var nextMetrics: UInt64 = 0
 
         while active {
+            let localCursor = state.withLock { settings.localCursor }
+            let intervalMs = localCursor ? 16 : 200
             if localCursor {
                 drainCursor(rgba: rgba, capacity: rgbaCap)
             }
@@ -264,7 +281,7 @@ final class VVPlayback {
                     _ = vv_client_poll_host_offers(client, downloadsDir)
                 }
             }
-            if sidebandWake.wait(timeout: .now() + .milliseconds(intervalMs)) == .success {
+            if sidebandWake.wait(timeout: .now() + .milliseconds(intervalMs)) == .success && !active {
                 break
             }
         }
@@ -300,28 +317,74 @@ final class VVPlayback {
         if active, let latestUpdate { onCursor?(latestUpdate) }
     }
 
+    var currentSettings: VVStreamSettings { state.withLock { settings } }
+
+    func setCursorEnabled(_ enabled: Bool) {
+        state.withLock { settings.localCursor = enabled }
+        sidebandWake.signal()
+    }
+
+    func setAcceptedExperiments(_ mask: UInt32) {
+        state.withLock { settings.experimentsMask = Int(mask & VVStreamSettings.clientExperiments) }
+    }
+
+    /// Serialize manual edits with path changes, keeping the same authenticated client.
+    func applyVideo(_ edit: VVLiveVideo) async -> Bool {
+        await withCheckedContinuation { continuation in
+            profile.async { [self] in
+                var raw = VVLiveStats()
+                guard active, vv_live_stats(client, &raw) == 0, let tier = VVRouteTier(rawValue: raw.route_cost),
+                      tier != .relayBlocked, tier != .unknown, tier == edit.tier else {
+                    continuation.resume(returning: false)
+                    return
+                }
+                var next = currentSettings
+                let dim = edit.apply(to: &next, host: vv_host_display_mode(client))
+                let liveCodec = (try? VVCodec(negotiated: vv_codec(client))) ?? codec
+                let cap = next.effectiveBitrateKbps(forAddress: address, routeCost: tier.rawValue)
+                let hdr = (sink as? VVMediaPlayer)?.renderMetrics().hdrActive ?? false
+                guard active, vv_route_cost(client) == tier.rawValue,
+                      vv_reconfigure(client, UInt32(dim.width), UInt32(dim.height), UInt32(dim.fps),
+                                     UInt32(liveCodec.wireCode), hdr ? 1 : 0, 0, UInt32(cap)) >= 0 else {
+                    continuation.resume(returning: false)
+                    return
+                }
+                let updated = state.withLock {
+                    guard running else { return false }
+                    settings.width = next.width
+                    settings.height = next.height
+                    settings.fps = next.fps
+                    settings.followHostResolution = next.followHostResolution
+                    settings.followHostFrameRate = next.followHostFrameRate
+                    settings.bitrateKbps = next.bitrateKbps
+                    settings.remoteBitrateKbps = next.remoteBitrateKbps
+                    settings.relayLimitKbps = next.relayLimitKbps
+                    targetFPS = dim.fps
+                    return true
+                }
+                if updated {
+                    onRouteTier?(tier == .lan, cap)
+                    requestRepair()
+                }
+                continuation.resume(returning: updated)
+            }
+        }
+    }
+
     private func updateRoute(_ tier: VVRouteTier, currentCodec: VVCodec, host: UInt64,
-                             plan: UInt64, hdr: Bool) {
-        guard tier != .unknown, tier != .relayBlocked, tier != lastTier else { return }
-        let previous = lastTier
-        lastTier = tier
-        let requested = settings.effectiveBitrateKbps(forAddress: address, routeCost: tier.rawValue)
-        let limit = tier == .meshRelay ? min(12_000, requested) : requested
-        // Initial profiles are already resolved by Rust. Reconfigure only on a real path change.
+                             hdr: Bool) {
+        guard tier != .unknown, tier != .relayBlocked, tier != state.withLock({ lastTier }) else { return }
         profile.async { [self] in
             guard active, vv_route_cost(client) == tier.rawValue else { return }
-            if previous != nil, tier != .meshRelay {
-                let width = UInt32((plan >> 16) & 65535)
-                let height = UInt32((plan >> 32) & 65535)
-                let fps100 = Int(host & 65535)
-                let fps = settings.followHostFrameRate && (1500...24000).contains(fps100)
-                    ? (fps100 + 50) / 100 : targetFPS
-                guard vv_reconfigure(client, width == 0 ? UInt32(settings.width) : width,
-                                     height == 0 ? UInt32(settings.height) : height,
-                                     UInt32(fps), UInt32(currentCodec.wireCode),
-                                     hdr ? 1 : 0, 0, UInt32(limit)) >= 0 else { return }
+            let current = currentSettings
+            let cap = current.effectiveBitrateKbps(forAddress: address, routeCost: tier.rawValue)
+            if state.withLock({ lastTier != nil }), tier != .meshRelay {
+                let dim = current.dimensions(host: host)
+                guard vv_reconfigure(client, UInt32(dim.width), UInt32(dim.height), UInt32(dim.fps),
+                                     UInt32(currentCodec.wireCode), hdr ? 1 : 0, 0, UInt32(cap)) >= 0 else { return }
             }
-            if active { onRouteTier?(tier == .lan, limit) }
+            state.withLock { lastTier = tier }
+            if active { onRouteTier?(tier == .lan, cap) }
         }
     }
 
@@ -338,7 +401,7 @@ final class VVPlayback {
         let metrics = VVStreamMetrics(
             codec: activeCodec,
             routeTier: VVRouteTier(rawValue: raw.route_cost) ?? .unknown,
-            targetFPS: targetFPS,
+            targetFPS: state.withLock { targetFPS },
             presentedFPS: render.fps,
             hdrActive: render.hdrActive,
             hasDelivery: raw.has_delivery != 0,
@@ -356,7 +419,7 @@ final class VVPlayback {
             qualityWarning: raw.quality,
             performancePlan: raw.performance_plan
         )
-        updateRoute(metrics.routeTier, currentCodec: activeCodec, host: host, plan: metrics.performancePlan,
+        updateRoute(metrics.routeTier, currentCodec: activeCodec, host: host,
                     hdr: render.hdrActive)
         if active { onMetrics?(metrics) }
     }

@@ -129,7 +129,11 @@ struct VVControlsButton<Sidebar: View>: View {
                 }.onEnded { value in
                     if !controls { offset = min(limit, max(0, offset + value.translation.height)) }
                 })
-                if controls { sidebar() }
+                if controls {
+                    sidebar()
+                        .frame(width: min(proxy.size.width, max(300, min(410, proxy.size.width * 0.38))),
+                               height: min(640, max(0, proxy.size.height - 56)))
+                }
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topTrailing)
             .onChange(of: limit) { offset = min(limit, offset) }
