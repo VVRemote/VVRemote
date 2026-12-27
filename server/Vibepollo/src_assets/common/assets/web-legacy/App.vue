@@ -67,6 +67,25 @@
                 </div>
               </header>
 
+              <div
+                role="region"
+                :aria-label="$t('navbar.classic_deprecation_label')"
+                class="border-b border-amber-500/30 bg-amber-500/10 px-4 py-2 text-xs text-dark dark:text-light"
+              >
+                <div class="mx-auto flex flex-wrap items-center justify-between gap-2 max-w-7xl">
+                  <p class="m-0 leading-snug">
+                    {{ $t('navbar.classic_deprecation_notice') }}
+                  </p>
+                  <a
+                    href="/"
+                    class="inline-flex items-center gap-1.5 rounded px-2.5 py-1 font-semibold text-primary underline underline-offset-2 hover:bg-primary/10 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary"
+                  >
+                    <i class="fas fa-arrow-left" aria-hidden="true" />
+                    <span>{{ $t('navbar.switch_to_default_ui') }}</span>
+                  </a>
+                </div>
+              </div>
+
               <!-- Content: single shared container around RouterView; width via route meta -->
               <main class="flex-1 overflow-auto">
                 <RouterView v-slot="{ Component, route: r }">

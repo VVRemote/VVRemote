@@ -190,7 +190,11 @@ onBeforeUnmount(() => {
       :aria-label="t('ui.shell.primary_navigation')"
     >
       <div class="sidebar__header">
-        <RouterLink class="brand" to="/" :aria-label="t('ui.shell.brand_overview')">
+        <RouterLink
+          class="brand"
+          to="/"
+          :aria-label="compactNavigation ? t('ui.shell.brand_overview') : undefined"
+        >
           <img :src="`${baseUrl}images/logo-apollo-45.png`" alt="" width="32" height="32" />
           <span class="sidebar__label">
             <span class="brand__name">Vibepollo</span>
@@ -262,7 +266,7 @@ onBeforeUnmount(() => {
             </button>
           </div>
         </div>
-        <a class="sidebar__legacy" href="/" :title="t('ui.shell.classic_interface')">
+        <a class="sidebar__legacy" href="/classic" :title="t('ui.shell.classic_interface')">
           <UiIcon name="external-link" :size="16" />
           <span class="sidebar__label">{{ t('ui.shell.classic_interface') }}</span>
         </a>

@@ -5,9 +5,71 @@
 #include <boost/asio/ip/address.hpp>
 #include <boost/asio/ip/address_v4.hpp>
 #include <boost/system/error_code.hpp>
+#include <filesystem>
 #include <stdexcept>
 
 namespace confighttp::policy {
+  namespace {
+    bool has_path_prefix_segment(std::string_view path, std::string_view prefix) {
+      if (path == prefix) {
+        return true;
+      }
+      return path.size() > prefix.size() && path.starts_with(prefix) && path[prefix.size()] == '/';
+    }
+
+    bool has_extension(std::string_view path) {
+      return std::filesystem::path {path}.has_extension();
+    }
+  }  // namespace
+
+  WebUiRouteDecision resolve_web_ui_route(std::string_view path, std::string_view query_string) {
+    using namespace std::literals;
+
+    // Reserved API and static asset namespaces must never fall through to HTML.
+    // Match on segment boundaries so root routes like /api-tokens remain reachable.
+    static constexpr std::array reserved_prefixes {"/api"sv, "/assets"sv, "/covers"sv, "/images"sv};
+    if (std::ranges::any_of(reserved_prefixes, [path](std::string_view prefix) {
+          return has_path_prefix_segment(path, prefix);
+        })) {
+      return {WebUiRouteAction::NotFound, {}};
+    }
+
+    // Legacy /v2 and /v2/* bookmarks redirect cleanly to root paths.
+    if (has_path_prefix_segment(path, "/v2"sv)) {
+      if (has_path_prefix_segment(path, "/v2/assets"sv) || has_path_prefix_segment(path, "/v2/images"sv) ||
+          has_extension(path)) {
+        return {WebUiRouteAction::NotFound, {}};
+      }
+      std::string location;
+      if (path == "/v2"sv || path == "/v2/"sv) {
+        location = "/";
+      } else {
+        location.assign(path.substr(3));
+      }
+      if (!query_string.empty()) {
+        location.push_back('?');
+        location.append(query_string);
+      }
+      return {WebUiRouteAction::RedirectFound, std::move(location)};
+    }
+
+    // Classic legacy fallback UI lives under /classic and /classic/*.
+    if (has_path_prefix_segment(path, "/classic"sv)) {
+      if (has_path_prefix_segment(path, "/classic/assets"sv) || has_path_prefix_segment(path, "/classic/images"sv) ||
+          has_extension(path)) {
+        return {WebUiRouteAction::NotFound, {}};
+      }
+      return {WebUiRouteAction::ServeFile, "classic/index.html"};
+    }
+
+    // Missing files should remain 404s. Extension-free paths are client-side
+    // navigation routes and receive the Vue v2 root application shell.
+    if (has_extension(path)) {
+      return {WebUiRouteAction::NotFound, {}};
+    }
+    return {WebUiRouteAction::ServeFile, "index.html"};
+  }
+
   bool is_token_route_eligible(std::string_view path) {
     return path.rfind("/api/", 0) == 0 && path.rfind("/api/auth/", 0) != 0;
   }

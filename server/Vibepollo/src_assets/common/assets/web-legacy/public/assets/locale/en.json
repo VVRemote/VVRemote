@@ -1202,6 +1202,9 @@
     "toggle_theme": "Theme",
     "troubleshoot": "Troubleshooting",
     "use_v2_web_ui": "Use v2 Web UI",
+    "classic_deprecation_label": "Classic interface notice",
+    "classic_deprecation_notice": "You are using the deprecated classic interface. Switch to the default interface for full accessibility and ongoing updates.",
+    "switch_to_default_ui": "Switch to default interface",
     "logout": "Logout",
     "api_tokens": "API Tokens",
     "stats": "Stats",
@@ -1286,7 +1289,12 @@
     "stats_fps_bitrate": "FPS: {fps} | Bitrate: {bitrate}",
     "stats_latency_dropped": "Latency: {latency} | Dropped: {dropped}",
     "stats_codec_size": "Codec: {codec} | Size: {size}",
-    "touch_input_hint": "Touch: tap to left-click; slide one finger to drag. Extra fingers are ignored."
+    "touch_input_hint": "Touch: tap to left-click; slide one finger to drag. Extra fingers are ignored.",
+    "clear_selection": "Clear selected game",
+    "clear_search": "Clear search",
+    "minimize_preview": "Minimize stream preview",
+    "restore_preview": "Restore stream preview",
+    "exit_fullscreen": "Exit fullscreen"
   },
   "clients": {
     "nav": "Clients",

@@ -759,9 +759,8 @@ function libraryRequest(
         ref="collection"
         class="library-collection"
         :class="`library-collection--${viewMode}`"
-        role="listbox"
+        role="region"
         :aria-label="t('ui.library.collection.label')"
-        aria-multiselectable="true"
         @keydown.escape="onCollectionEscape"
       >
         <article
@@ -777,14 +776,11 @@ function libraryRequest(
           <button
             class="library-item__open"
             type="button"
-            role="option"
             data-library-item
             :data-uuid="appUuid(app)"
             :tabindex="
               focusedUuid === appUuid(app) || (!focusedUuid && app === visibleApps[0]) ? 0 : -1
             "
-            :aria-label="displayName(app)"
-            :aria-selected="selectedUuids.has(appUuid(app))"
             @focus="focusedUuid = appUuid(app)"
             @click="openApp(app)"
             @keydown="onItemKeydown($event, app)"

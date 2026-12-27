@@ -162,7 +162,7 @@
             <h3 class="font-semibold">{{ t('config.remote_monitor_display_title') }}</h3>
             <p>{{ t('config.remote_monitor_display_description') }}</p>
             <p>{{ t('config.remote_monitor_display_limits') }}</p>
-            <a href="/v2/devices" class="text-primary underline">
+            <a href="/devices" class="text-primary underline">
               {{ t('config.remote_monitor_display_layout_action') }}
             </a>
           </div>

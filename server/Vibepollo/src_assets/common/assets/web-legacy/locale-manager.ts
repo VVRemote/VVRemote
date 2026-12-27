@@ -30,7 +30,9 @@ export async function ensureLocaleLoaded(locale: string): Promise<void> {
     const has = i18n.global.availableLocales?.includes(locale);
     if (!has) {
       const r = await http
-        .get<LocaleMessages>(`/assets/locale/${locale}.json`, { validateStatus: () => true })
+        .get<LocaleMessages>(`${import.meta.env.BASE_URL}assets/locale/${locale}.json`, {
+          validateStatus: () => true,
+        })
         .then((r) => (r.status === 200 ? r.data : null));
       if (r) {
         i18n.global.setLocaleMessage(locale, r);
