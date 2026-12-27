@@ -5,6 +5,18 @@
   #include <atomic>
   #include <utility>
   #include <vector>
+#else
+  #include <algorithm>
+  #include <atomic>
+  #include <cmath>
+  #include <cstdlib>
+  #include <cstring>
+  #include <string_view>
+  #if defined(__APPLE__)
+    #include <CoreGraphics/CoreGraphics.h>
+  #elif defined(VIBE_HAS_X11)
+    #include <X11/Xlib.h>
+  #endif
 #endif
 
 namespace vibe::host_daemon {
@@ -228,12 +240,137 @@ namespace vibe::host_daemon {
     }
   }
 #else
-  struct HostDisplayScale::Impl {};
-  HostDisplayScale::HostDisplayScale(const std::wstring &, bool, bool) {}
+  namespace {
+    std::atomic_uint32_t next_posix_output {1};
+
+    uint32_t clamp_scale_percent(double raw_percent) noexcept {
+      if (!std::isfinite(raw_percent) || raw_percent < 100.0) return 100U;
+      const long rounded = std::lround(raw_percent);
+      return static_cast<uint32_t>(std::clamp<long>(rounded, 100L, 500L));
+    }
+
+#if !defined(__APPLE__) && defined(VIBE_HAS_X11)
+    bool parse_xft_dpi(const char *xrm, double &out_dpi) noexcept {
+      if (xrm == nullptr) return false;
+      std::string_view sv(xrm);
+      std::size_t pos = 0;
+      while (pos < sv.size()) {
+        std::size_t eol = sv.find('\n', pos);
+        if (eol == std::string_view::npos) eol = sv.size();
+        std::string_view line = sv.substr(pos, eol - pos);
+        pos = eol + 1U;
+        const std::size_t key_pos = line.find("Xft.dpi:");
+        if (key_pos == std::string_view::npos) continue;
+        std::string_view val = line.substr(key_pos + 8U);
+        while (!val.empty() && (val.front() == ' ' || val.front() == '\t')) val.remove_prefix(1);
+        if (val.empty()) continue;
+        char buf[64] {};
+        const std::size_t copy_len = std::min(val.size(), sizeof(buf) - 1U);
+        std::memcpy(buf, val.data(), copy_len);
+        char *end = nullptr;
+        const double parsed = std::strtod(buf, &end);
+        if (end != buf && std::isfinite(parsed) && parsed >= 48.0 && parsed <= 960.0) {
+          out_dpi = parsed;
+          return true;
+        }
+      }
+      return false;
+    }
+#endif
+
+    uint32_t query_posix_scale_percent() noexcept {
+#if defined(__APPLE__)
+      const CGDirectDisplayID id = CGMainDisplayID();
+      if (id && CGDisplayIsActive(id)) {
+        if (auto *mode = CGDisplayCopyDisplayMode(id)) {
+          const std::size_t px_w = CGDisplayModeGetPixelWidth(mode);
+          const std::size_t pt_w = CGDisplayModeGetWidth(mode);
+          CGDisplayModeRelease(mode);
+          if (px_w > 0 && pt_w > 0) {
+            return clamp_scale_percent((double(px_w) / double(pt_w)) * 100.0);
+          }
+        }
+      }
+      return 100U;
+#else
+#if defined(VIBE_HAS_X11)
+      if (Display *d = XOpenDisplay(nullptr)) {
+        double dpi = 0.0;
+        const bool have_xft = parse_xft_dpi(XResourceManagerString(d), dpi);
+        if (!have_xft) {
+          const int screen = DefaultScreen(d);
+          const int px_w = DisplayWidth(d, screen);
+          const int mm_w = DisplayWidthMM(d, screen);
+          if (px_w > 0 && mm_w > 0) {
+            const double phys_dpi = (double(px_w) * 25.4) / double(mm_w);
+            if (phys_dpi >= 96.0 && phys_dpi <= 480.0) {
+              dpi = phys_dpi;
+            }
+          }
+        }
+        XCloseDisplay(d);
+        if (dpi >= 96.0) {
+          return clamp_scale_percent((dpi / 96.0) * 100.0);
+        }
+      }
+#endif
+      for (const char *env_name : {"GDK_SCALE", "QT_SCALE_FACTOR"}) {
+        if (const char *v = std::getenv(env_name); v != nullptr && v[0] != '\0') {
+          char *end = nullptr;
+          const double factor = std::strtod(v, &end);
+          if (end != v && std::isfinite(factor) && factor >= 1.0 && factor <= 5.0) {
+            return clamp_scale_percent(factor * 100.0);
+          }
+        }
+      }
+      return 100U;
+#endif
+    }
+  }  // namespace
+
+  struct HostDisplayScale::Impl {
+    bool available = false;
+    uint32_t generation = 0;
+    uint32_t original = 100;
+  };
+
+  HostDisplayScale::HostDisplayScale(const std::wstring & /*device*/, bool is_virtual, bool /*recover*/)
+      : impl_(std::make_unique<Impl>()) {
+    // Virtual displays are Windows-only; reject unavailable virtual targets so
+    // callers and tests receive an empty snapshot with output == 0.
+    if (is_virtual) {
+      impl_->available = false;
+      return;
+    }
+    impl_->available = true;
+    impl_->generation = next_posix_output.fetch_add(1, std::memory_order_relaxed);
+    if (impl_->generation == 0U) {
+      impl_->generation = next_posix_output.fetch_add(1, std::memory_order_relaxed);
+    }
+    impl_->original = query_posix_scale_percent();
+  }
+
   HostDisplayScale::~HostDisplayScale() = default;
-  bool HostDisplayScale::request(int, uint32_t, DisplayScaleSnapshot &state) noexcept {
+
+  bool HostDisplayScale::request(int percent, uint32_t output, DisplayScaleSnapshot &state) noexcept {
     state = {};
-    return false;
+    if (!impl_ || !impl_->available || impl_->generation == 0U) {
+      return false;
+    }
+    const uint32_t current = query_posix_scale_percent();
+    const uint32_t original = std::clamp(impl_->original, 100U, 500U);
+    const uint32_t maximum = std::clamp(std::max(current, original), 100U, 500U);
+    state = {current, original, maximum, 0U, impl_->generation};
+    if (percent == 0) {
+      return true;
+    }
+    if (output != impl_->generation) {
+      return false;
+    }
+    if (percent == -1) {
+      return current == original;
+    }
+    return percent > 0 && static_cast<uint32_t>(percent) == current;
   }
 #endif
 }

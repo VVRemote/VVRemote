@@ -306,18 +306,173 @@ fn list_windows_drives_json() -> Vec<serde_json::Value> {
 }
 
 #[cfg(not(windows))]
-fn list_unix_roots_json() -> Vec<serde_json::Value> {
-    let mut out = Vec::new();
-    for (label, path) in [("/", PathBuf::from("/")), ("Home", os_user_home_dir())] {
-        if path.is_dir() {
-            out.push(json!({
-                "label": label,
-                "path": path.to_string_lossy(),
-                "total_bytes": 0u64,
-                "free_bytes": 0u64,
-            }));
+fn query_unix_fs_space(path: &Path) -> (u64, u64) {
+    #[cfg(any(target_os = "linux", target_os = "android", target_vendor = "apple"))]
+    {
+        use std::ffi::CString;
+        use std::os::unix::ffi::OsStrExt;
+        let Ok(c_path) = CString::new(path.as_os_str().as_bytes()) else {
+            return (0, 0);
+        };
+        let mut stat: libc::statvfs = unsafe { std::mem::zeroed() };
+        if unsafe { libc::statvfs(c_path.as_ptr(), &mut stat) } == 0 {
+            let block_size = if stat.f_frsize > 0 {
+                stat.f_frsize as u64
+            } else {
+                stat.f_bsize as u64
+            };
+            let total = (stat.f_blocks as u64).saturating_mul(block_size);
+            let free = (stat.f_bavail as u64).saturating_mul(block_size);
+            return (total, free);
+        }
+        (0, 0)
+    }
+    #[cfg(not(any(target_os = "linux", target_os = "android", target_vendor = "apple")))]
+    {
+        let _ = path;
+        (0, 0)
+    }
+}
+
+#[cfg(not(windows))]
+fn unescape_proc_mount_field(raw: &str) -> String {
+    let bytes = raw.as_bytes();
+    let mut out = Vec::with_capacity(bytes.len());
+    let mut i = 0;
+    while i < bytes.len() {
+        if bytes[i] == b'\\'
+            && i + 3 < bytes.len()
+            && bytes[i + 1..i + 4].iter().all(|b| (b'0'..=b'7').contains(b))
+        {
+            let oct = (bytes[i + 1] - b'0') * 64
+                + (bytes[i + 2] - b'0') * 8
+                + (bytes[i + 3] - b'0');
+            out.push(oct);
+            i += 4;
+        } else {
+            out.push(bytes[i]);
+            i += 1;
         }
     }
+    String::from_utf8_lossy(&out).into_owned()
+}
+
+#[cfg(not(windows))]
+fn is_pseudo_linux_fstype(fstype: &str) -> bool {
+    matches!(
+        fstype,
+        "autofs"
+            | "binfmt_misc"
+            | "bpf"
+            | "cgroup"
+            | "cgroup2"
+            | "configfs"
+            | "debugfs"
+            | "devpts"
+            | "devtmpfs"
+            | "efivarfs"
+            | "fuse.gvfsd-fuse"
+            | "fuse.portal"
+            | "hugetlbfs"
+            | "mqueue"
+            | "nsfs"
+            | "overlay"
+            | "proc"
+            | "pstore"
+            | "ramfs"
+            | "rpc_pipefs"
+            | "securityfs"
+            | "squashfs"
+            | "sysfs"
+            | "tmpfs"
+            | "tracefs"
+    )
+}
+
+#[cfg(not(windows))]
+fn parse_linux_external_mounts(proc_mounts: &str) -> Vec<(String, PathBuf)> {
+    let mut out = Vec::new();
+    for line in proc_mounts.lines() {
+        let mut parts = line.split_whitespace();
+        let Some(_source) = parts.next() else { continue };
+        let Some(raw_mount) = parts.next() else { continue };
+        let Some(fstype) = parts.next() else { continue };
+        if is_pseudo_linux_fstype(fstype) {
+            continue;
+        }
+        let mount_str = unescape_proc_mount_field(raw_mount);
+        let is_external = mount_str.starts_with("/media/")
+            || mount_str.starts_with("/run/media/")
+            || mount_str.starts_with("/mnt/");
+        if !is_external {
+            continue;
+        }
+        let mount_path = PathBuf::from(&mount_str);
+        let label = mount_path
+            .file_name()
+            .map(|n| n.to_string_lossy().into_owned())
+            .filter(|s| !s.is_empty())
+            .unwrap_or_else(|| mount_str.clone());
+        out.push((label, mount_path));
+    }
+    out
+}
+
+#[cfg(not(windows))]
+fn list_unix_roots_json() -> Vec<serde_json::Value> {
+    use std::collections::HashSet;
+
+    let mut out = Vec::new();
+    let mut seen_paths: HashSet<PathBuf> = HashSet::new();
+
+    let mut push_root = |label: String, path: PathBuf| {
+        if !path.is_dir() {
+            return;
+        }
+        let dedup_key = fs::canonicalize(&path).unwrap_or_else(|_| path.clone());
+        if !seen_paths.insert(dedup_key) {
+            return;
+        }
+        let (total_bytes, free_bytes) = query_unix_fs_space(&path);
+        out.push(json!({
+            "label": label,
+            "path": path.to_string_lossy(),
+            "total_bytes": total_bytes,
+            "free_bytes": free_bytes,
+        }));
+    };
+
+    push_root("/".to_string(), PathBuf::from("/"));
+    push_root("Home".to_string(), os_user_home_dir());
+
+    #[cfg(target_os = "macos")]
+    if let Ok(entries) = fs::read_dir("/Volumes") {
+        let mut volumes: Vec<(String, PathBuf)> = Vec::new();
+        for entry in entries.flatten() {
+            let name = entry.file_name().to_string_lossy().into_owned();
+            if name.is_empty() || name.starts_with('.') {
+                continue;
+            }
+            let path = entry.path();
+            if path.is_dir() {
+                volumes.push((name, path));
+            }
+        }
+        volumes.sort_by(|a, b| a.0.to_lowercase().cmp(&b.0.to_lowercase()));
+        for (label, path) in volumes {
+            push_root(label, path);
+        }
+    }
+
+    #[cfg(target_os = "linux")]
+    if let Ok(mounts_raw) = fs::read_to_string("/proc/mounts") {
+        let mut mounts = parse_linux_external_mounts(&mounts_raw);
+        mounts.sort_by(|a, b| a.0.to_lowercase().cmp(&b.0.to_lowercase()));
+        for (label, path) in mounts {
+            push_root(label, path);
+        }
+    }
+
     out
 }
 
@@ -370,6 +525,51 @@ fn quick_dirs_use_the_current_users_shell_paths_and_real_labels() {
             assert!(item["label"].as_str().is_some_and(|v| !v.is_empty()));
         }
     }
+}
+
+#[cfg(all(test, not(windows)))]
+#[test]
+fn unix_roots_report_real_statvfs_capacity_and_parse_external_mounts() {
+    let drives = list_unix_roots_json();
+    let root = drives
+        .iter()
+        .find(|d| d["label"] == "/" && d["path"] == "/")
+        .expect("root '/' drive must be listed on Unix");
+    let total = root["total_bytes"].as_u64().unwrap();
+    let free = root["free_bytes"].as_u64().unwrap();
+    assert!(total > 0, "expected non-zero statvfs total_bytes for /");
+    assert!(free <= total, "free_bytes ({free}) must not exceed total_bytes ({total})");
+
+    let home = os_user_home_dir();
+    if home.is_dir() && fs::canonicalize(&home).ok() != fs::canonicalize("/").ok() {
+        let home_row = drives
+            .iter()
+            .find(|d| d["label"] == "Home")
+            .expect("Home drive must be listed when distinct from /");
+        assert!(
+            home_row["total_bytes"].as_u64().unwrap() > 0,
+            "expected non-zero statvfs total_bytes for Home"
+        );
+    }
+
+    let sample_mounts = "\
+/dev/nvme0n1p2 / ext4 rw,relatime 0 0
+tmpfs /run/media/user/ignored_tmp tmpfs rw,nosuid 0 0
+/dev/sdb1 /media/user/My\\040USB exfat rw,nosuid,nodev 0 0
+/dev/sdc1 /run/media/user/BackupDrive ext4 rw,relatime 0 0
+/dev/sdd1 /mnt/data xfs rw,relatime 0 0
+overlay /mnt/ignored_overlay overlay rw 0 0
+/dev/sda1 /boot/efi vfat rw 0 0
+";
+    let parsed = parse_linux_external_mounts(sample_mounts);
+    assert_eq!(
+        parsed,
+        vec![
+            ("My USB".to_string(), PathBuf::from("/media/user/My USB")),
+            ("BackupDrive".to_string(), PathBuf::from("/run/media/user/BackupDrive")),
+            ("data".to_string(), PathBuf::from("/mnt/data")),
+        ]
+    );
 }
 
 fn compute_parent_dir_string(dir: &Path) -> String {

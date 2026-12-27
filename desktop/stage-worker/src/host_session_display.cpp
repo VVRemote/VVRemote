@@ -16,9 +16,11 @@
 #include "src/platform/windows/win32_display_recovery.h"
 #elif defined(__APPLE__)
 #include <CoreGraphics/CoreGraphics.h>
+#include "posix_display_override.h"
 #elif defined(VIBE_HAS_X11)
 #include <X11/Xlib.h>
 #include <X11/extensions/Xrandr.h>
+#include "posix_display_override.h"
 #endif
 
 namespace vibe::host_daemon {
@@ -358,6 +360,12 @@ namespace vibe::host_daemon {
       return false;
     }
   };
+#elif defined(__APPLE__)
+  struct HostSessionDisplay::PhysicalOverride : posix_display::MacPhysicalOverride {};
+  struct HostSessionDisplay::Driver {};
+#elif defined(VIBE_HAS_X11)
+  struct HostSessionDisplay::PhysicalOverride : posix_display::X11PhysicalOverride {};
+  struct HostSessionDisplay::Driver {};
 #else
   struct HostSessionDisplay::PhysicalOverride {};
   struct HostSessionDisplay::Driver {};
@@ -365,6 +373,12 @@ namespace vibe::host_daemon {
 
   HostSessionDisplay::HostSessionDisplay() = default;
   HostSessionDisplay::~HostSessionDisplay() = default;
+
+  void HostSessionDisplay::recover_interrupted_physical_mode() noexcept {
+#if !defined(_WIN32)
+    posix_display::recover_interrupted_mode();
+#endif
+  }
 #if defined(__APPLE__)
   // The stream viewport uses backing pixels. CGDisplayBounds, used by Quartz
   // events, is in global points, which may differ on a Retina desktop.
@@ -715,7 +729,17 @@ namespace vibe::host_daemon {
     if (force_virtual || !mode[0] || !mode[1] || w < 2 || h < 2) return false;
     area_.width = int(mode[0]);
     area_.height = int(mode[1]);
+    const auto effective_mode = choose_display_mode(requested, area_.width, area_.height, int(w), int(h), false);
+    if (effective_mode == DisplayMode::ResizePhysical) {
+      auto physical = std::make_unique<PhysicalOverride>();
+      StreamViewport resized {};
+      if (physical->resize(mac_display_id_, w, h, fps, resized)) {
+        area_ = resized;
+        physical_ = std::move(physical);
+      }
+    }
     area_.fit(int(w), int(h), stretch);
+    scale_ = std::make_unique<HostDisplayScale>(L"", false, false);
 #else
     (void) still_active;
     (void) preferred_guid;
@@ -725,9 +749,21 @@ namespace vibe::host_daemon {
       area_.width = DisplayWidth(display, screen);
       area_.height = DisplayHeight(display, screen);
       XCloseDisplay(display);
-      if (area_.width > 0 && area_.height > 0) area_.fit(int(w), int(h), stretch);
+      if (area_.width > 0 && area_.height > 0) {
+        const auto effective_mode = choose_display_mode(requested, area_.width, area_.height, int(w), int(h), false);
+        if (effective_mode == DisplayMode::ResizePhysical) {
+          auto physical = std::make_unique<PhysicalOverride>();
+          StreamViewport resized {};
+          if (physical->resize(w, h, fps, resized)) {
+            area_ = resized;
+            physical_ = std::move(physical);
+          }
+        }
+        area_.fit(int(w), int(h), stretch);
+      }
     }
 #endif
+    scale_ = std::make_unique<HostDisplayScale>(L"", false, false);
 #endif
     return true;
   }

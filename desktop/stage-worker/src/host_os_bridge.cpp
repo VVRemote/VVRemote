@@ -4,6 +4,7 @@
  */
 #include "host_os_bridge.h"
 #include "clipboard_platform.h"
+#include "posix_app_launcher.h"
 
 #include <algorithm>
 #include <cstdlib>
@@ -881,9 +882,7 @@ namespace vibe::host_daemon {
     );
     return reinterpret_cast<intptr_t>(res) > 32;
 #else
-    (void) working_dir;
-    const std::string bg = cmd + " >/dev/null 2>&1 &";
-    return std::system(bg.c_str()) == 0;
+    return launch_posix_app_command(cmd, working_dir);
 #endif
   }
 

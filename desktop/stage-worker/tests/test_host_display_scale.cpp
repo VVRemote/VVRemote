@@ -71,6 +71,24 @@ int main() {
     if (primary.request(101, state.output, state) || state.current != original) return 5;
     if (!primary.request(-1, state.output, state) || state.current != original) return 6;
   }
+#else
+  HostDisplayScale primary({}, false);
+  if (!primary.request(0, 0, state)) return 3;
+  const auto original = state.current;
+  std::printf("POSIX scale: current %u%%, original %u%%, maximum %u%%, output %u\n",
+              original, state.original, state.maximum, state.output);
+  if (state.virtual_display != 0 || state.output == 0) return 4;
+  if (state.maximum < 100 || state.maximum > 500) return 5;
+  if (original < 100 || original > state.maximum || state.original != original) return 6;
+  if (primary.request(100, state.output + 1, state) || state.current != original) return 7;
+  if (!primary.request(-1, state.output, state) || state.current != original) return 8;
+  HostSessionDisplay display;
+  if (display.configure(DisplayMode::Mirror, 640, 480, 60)) {
+    DisplayScaleSnapshot session_scale {};
+    if (!display.display_scale(0, 0, session_scale) || session_scale.output == 0 ||
+        session_scale.current < 100 || session_scale.current > session_scale.maximum) return 9;
+    display.release();
+  }
 #endif
   return 0;
 }

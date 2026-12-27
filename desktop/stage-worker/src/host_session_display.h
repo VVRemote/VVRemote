@@ -109,6 +109,7 @@ namespace vibe::host_daemon {
     HostSessionDisplay();
     ~HostSessionDisplay();
     static std::array<uint32_t, 3> physical_mode();
+    static void recover_interrupted_physical_mode() noexcept;
     bool configure(DisplayMode requested, uint32_t width, uint32_t height, uint32_t fps, bool stretch = false,
                    const std::function<bool()> &still_active = {}, bool force_virtual = false,
                    const std::array<uint8_t, 16> *preferred_guid = nullptr);

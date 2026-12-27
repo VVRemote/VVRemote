@@ -12,9 +12,11 @@
 #include <chrono>
 #include <cstdint>
 #include <cstdio>
+#include <functional>
 #include <mutex>
 #include <string>
 #include <thread>
+#include <vector>
 
 #include <nlohmann/json.hpp>
 
@@ -26,6 +28,8 @@
   #include <windowsx.h>
   #include <shellapi.h>
   #include <shlobj.h>
+#else
+  #include "posix_app_launcher.h"
 #endif
 
 namespace vibe::host_daemon {
@@ -523,10 +527,149 @@ namespace vibe::host_daemon {
 
   class Win32FileTransferToast {
   public:
-    explicit Win32FileTransferToast(bool /*enabled*/ = true) noexcept {}
-    void notify_from_json(const std::string & /*json_utf8*/) noexcept {}
-    void publish(FileToastSnapshot /*snap*/) noexcept {}
-    void shutdown() noexcept {}
+    using DispatcherFn = std::function<bool(const std::string &summary, const std::string &body, bool is_error)>;
+
+    explicit Win32FileTransferToast(bool enabled = true, DispatcherFn dispatcher = {}) noexcept
+        : enabled_(enabled), dispatcher_(std::move(dispatcher)) {}
+
+    ~Win32FileTransferToast() = default;
+
+    Win32FileTransferToast(const Win32FileTransferToast &) = delete;
+    Win32FileTransferToast &operator=(const Win32FileTransferToast &) = delete;
+
+    void notify_from_json(const std::string &json_utf8) noexcept {
+      if (!enabled_ || json_utf8.empty()) return;
+      try {
+        const auto j = nlohmann::json::parse(json_utf8, nullptr, false);
+        if (j.is_discarded() || !j.is_object()) return;
+        FileToastSnapshot snap;
+        snap.transfer_id = j.value("transfer_id", uint64_t {0});
+        snap.kind = j.value("kind", uint32_t {0});
+        snap.is_folder = j.value("is_folder", false);
+        snap.title = j.value("title", std::string(::vv::ui::file()));
+        snap.saved_path = j.value("saved_path", std::string {});
+        snap.folder_path = j.value("folder_path", std::string {});
+        snap.done_bytes = j.value("done_bytes", uint64_t {0});
+        snap.total_bytes = j.value("total_bytes", uint64_t {0});
+        snap.done_files = j.value("done_files", uint32_t {0});
+        snap.total_files = std::max<uint32_t>(1U, j.value("total_files", uint32_t {1}));
+        if (snap.kind == 0U) return;
+        publish(std::move(snap));
+      } catch (...) {}
+    }
+
+    void publish(FileToastSnapshot snap) noexcept {
+      if (!enabled_ || stopping_.load(std::memory_order_acquire)) return;
+      // Suppress per-chunk progress updates (kind == 1) to avoid flooding notification trays.
+      if (snap.kind != 2U && snap.kind != 3U) return;
+      try {
+        std::string summary;
+        if (snap.kind == 2U) {
+          if (snap.is_folder && snap.total_files > 1U) {
+            char buf[128] {};
+            std::snprintf(buf, sizeof(buf), ::vv::ui::folder_done_count(), snap.total_files);
+            summary = buf;
+          } else {
+            summary = snap.is_folder ? ::vv::ui::folder_done() : ::vv::ui::file_done();
+          }
+        } else {
+          summary = ::vv::ui::file_interrupted();
+        }
+
+        std::string body = snap.title.empty() ? std::string(::vv::ui::file()) : snap.title;
+        if (snap.total_bytes > 0U) {
+          body += " (" + format_bytes_utf8(snap.total_bytes) + ")";
+        }
+        const std::string &location = !snap.saved_path.empty() ? snap.saved_path : snap.folder_path;
+        if (!location.empty()) {
+          body += "\n";
+          body += ::vv::ui::saved_to();
+          body += location;
+        }
+
+        const bool is_error = (snap.kind == 3U);
+        if (dispatcher_) {
+          (void) dispatcher_(summary, body, is_error);
+        } else {
+          (void) dispatch_platform_notification(summary, body, is_error);
+        }
+      } catch (...) {}
+    }
+
+    void shutdown() noexcept {
+      stopping_.store(true, std::memory_order_release);
+    }
+
+    static bool dispatch_platform_notification(
+      const std::string &summary,
+      const std::string &body,
+      bool is_error
+    ) noexcept {
+      try {
+#if defined(__APPLE__)
+        const std::vector<std::string> argv {
+          "osascript",
+          "-e", "on run argv",
+          "-e", "display notification (item 2 of argv) with title (item 1 of argv)",
+          "-e", "end run",
+          "--",
+          summary,
+          body,
+        };
+        return spawn_posix_detached(argv, "");
+#else
+        const std::vector<std::string> notify_argv {
+          "notify-send",
+          "--app-name=VV Remote",
+          std::string("--urgency=") + (is_error ? "critical" : "normal"),
+          "--",
+          summary,
+          body,
+        };
+        if (spawn_posix_detached(notify_argv, "")) {
+          return true;
+        }
+        const std::vector<std::string> dbus_argv {
+          "dbus-send",
+          "--session",
+          "--type=method_call",
+          "--dest=org.freedesktop.Notifications",
+          "/org/freedesktop/Notifications",
+          "org.freedesktop.Notifications.Notify",
+          "string:VV Remote",
+          "uint32:0",
+          std::string("string:") + (is_error ? "dialog-error" : "dialog-information"),
+          "string:" + summary,
+          "string:" + body,
+          "array:string:",
+          "dict:string:variant:",
+          "int32:5000",
+        };
+        return spawn_posix_detached(dbus_argv, "");
+#endif
+      } catch (...) {
+        return false;
+      }
+    }
+
+  private:
+    static std::string format_bytes_utf8(uint64_t b) {
+      char buf[64] {};
+      if (b >= 1024ULL * 1024ULL * 1024ULL) {
+        std::snprintf(buf, sizeof(buf), "%.2f GB", static_cast<double>(b) / (1024.0 * 1024.0 * 1024.0));
+      } else if (b >= 1024ULL * 1024ULL) {
+        std::snprintf(buf, sizeof(buf), "%.1f MB", static_cast<double>(b) / (1024.0 * 1024.0));
+      } else if (b >= 1024ULL) {
+        std::snprintf(buf, sizeof(buf), "%.0f KB", static_cast<double>(b) / 1024.0);
+      } else {
+        std::snprintf(buf, sizeof(buf), "%llu B", static_cast<unsigned long long>(b));
+      }
+      return std::string(buf);
+    }
+
+    bool enabled_ = true;
+    std::atomic<bool> stopping_ {false};
+    DispatcherFn dispatcher_;
   };
 
 #endif

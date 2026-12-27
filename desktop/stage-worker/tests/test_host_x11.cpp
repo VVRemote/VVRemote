@@ -32,6 +32,19 @@ int main() {
   const auto root = DefaultRootWindow(display);
   auto mode = HostSessionDisplay::physical_mode();
   CHECK(mode[0] == 640 && mode[1] == 480);
+  {
+    HostSessionDisplay session_display;
+    CHECK(session_display.configure(DisplayMode::ResizePhysical, 640, 480, 60));
+    CHECK(session_display.viewport().width == 640 && session_display.viewport().height == 480);
+    DisplayScaleSnapshot scale {};
+    CHECK(session_display.display_scale(0, 0, scale));
+    CHECK(scale.output != 0 && scale.current >= 100 && scale.current <= scale.maximum && scale.maximum <= 500);
+    // Requesting an unsupported exact mode must keep the current 640x480 physical mode.
+    CHECK(session_display.configure(DisplayMode::ResizePhysical, 1234, 777, 60));
+    auto after = HostSessionDisplay::physical_mode();
+    CHECK(after[0] == 640 && after[1] == 480);
+    session_display.release();
+  }
   HostScreenCapturer capture;
   CapturedDesktopFrame frame;
   auto paint = [&](unsigned long color) {

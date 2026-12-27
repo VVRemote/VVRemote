@@ -898,6 +898,8 @@ int main(int argc, char **argv) {
       (void) platf::display_recovery::reconcile_console_session_display(true);
     }
   }
+#else
+  vibe::host_daemon::HostSessionDisplay::recover_interrupted_physical_mode();
 #endif
   std::thread media_worker([&backend]() {
     run_media_loop(*backend);
