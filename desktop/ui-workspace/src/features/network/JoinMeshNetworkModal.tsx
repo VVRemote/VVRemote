@@ -1,7 +1,12 @@
 import { tr } from '@/i18n';
 import { useId, useMemo, useState } from 'react';
 import { ChevronDown, ChevronUp, Eye, EyeOff, ShieldAlert } from 'lucide-react';
-import { Badge, Button, Input, ModalDialog, Switch } from '@/components/ui/Primitives';
+import { Badge, Button, Input, ModalDialog, SelectField, Switch } from '@/components/ui/Primitives';
+import {
+  isTcpOrWsPeerUri,
+  type EasyTierRelayTransportMode,
+  type EasyTierTransportPolicy,
+} from '@/lib/networkPreferences';
 import { validateEasyTierUrisLocal } from '@/lib/tauriBridge';
 import {
   DEFAULT_EASYTIER_BOOTSTRAP_PEER,
@@ -60,6 +65,16 @@ function MeshForm({ onClose, initialMeshName, initialPeers }: MeshFormProps) {
   const [latencyFirstDraft, setLatencyFirstDraft] = useState(
     hostConfig.easytier_latency_first !== false,
   );
+  const [transportPolicyDraft, setTransportPolicyDraft] = useState<EasyTierTransportPolicy>(() => {
+    const raw = String(hostConfig.easytier_transport_policy ?? 'auto');
+    return raw === 'strict_p2p' || raw === 'force_relay' ? raw : 'auto';
+  });
+  const [relayTransportModeDraft, setRelayTransportModeDraft] = useState<EasyTierRelayTransportMode>(() =>
+    hostConfig.easytier_relay_transport_mode === 'tcp_ws_only' ? 'tcp_ws_only' : 'auto',
+  );
+  const [disableDscpDraft, setDisableDscpDraft] = useState(
+    Boolean(hostConfig.easytier_disable_dscp),
+  );
   const [submitError, setSubmitError] = useState<string | null>(null);
 
   const joinedDraftUris = useMemo(() => [
@@ -76,6 +91,11 @@ function MeshForm({ onClose, initialMeshName, initialPeers }: MeshFormProps) {
   const directRequired = !servers.some(srv =>
     srv.enabled && srv.allowRelay && !isOfficial(srv.uri),
   );
+  const hasAuthorizedTcpWsRelay = servers.some(srv =>
+    srv.enabled && srv.allowRelay && !isOfficial(srv.uri) && isTcpOrWsPeerUri(srv.uri),
+  );
+  const tcpWsRelayMissing = !disabling && relayTransportModeDraft === 'tcp_ws_only' && !hasAuthorizedTcpWsRelay;
+  const forceRelayMissing = !disabling && transportPolicyDraft === 'force_relay' && directRequired;
   const parsedPort = Number(listenPortDraft);
   const portValid =
     Number.isInteger(parsedPort) &&
@@ -86,7 +106,9 @@ function MeshForm({ onClose, initialMeshName, initialPeers }: MeshFormProps) {
     meshNameDraft.trim().length > 0 &&
     (disabling || localUriReport.valid_uris.length > 0) &&
     localUriReport.rejected_entries.length === 0 &&
-    portValid;
+    portValid &&
+    !tcpWsRelayMissing &&
+    !forceRelayMissing;
 
   const handleConfirmJoin = async () => {
     setSubmitError(null);
@@ -100,7 +122,10 @@ function MeshForm({ onClose, initialMeshName, initialPeers }: MeshFormProps) {
       needP2pDraft === (hostConfig.easytier_need_p2p !== false) &&
       symHolePunchDraft === (hostConfig.easytier_sym_hole_punching !== false) &&
       enableIpv6Draft === (hostConfig.easytier_enable_ipv6 !== false) &&
-      latencyFirstDraft === (hostConfig.easytier_latency_first !== false);
+      latencyFirstDraft === (hostConfig.easytier_latency_first !== false) &&
+      transportPolicyDraft === String(hostConfig.easytier_transport_policy ?? 'auto') &&
+      relayTransportModeDraft === (hostConfig.easytier_relay_transport_mode === 'tcp_ws_only' ? 'tcp_ws_only' : 'auto') &&
+      disableDscpDraft === Boolean(hostConfig.easytier_disable_dscp);
     if (metadataOnly) {
       await commitScopedConfigPatch({easytier_saved_servers: saved});
       onClose();
@@ -133,6 +158,9 @@ function MeshForm({ onClose, initialMeshName, initialPeers }: MeshFormProps) {
       }
     }
     const anyRelayEnabled = Object.values(relayRules).some(Boolean);
+    const strictP2pSelected = transportPolicyDraft === 'strict_p2p';
+    const effectiveForceRelay = !strictP2pSelected && anyRelayEnabled &&
+      (transportPolicyDraft === 'force_relay' || relayTransportModeDraft === 'tcp_ws_only');
 
     const meshPatch: Record<string, unknown> = {
       easytier_saved_servers: saved,
@@ -140,13 +168,16 @@ function MeshForm({ onClose, initialMeshName, initialPeers }: MeshFormProps) {
       easytier_network_name: meshNameDraft.trim(),
       easytier_peers: verified.valid_uris.join(', '),
       easytier_server_relay_rules: relayRules,
-      easytier_enable_relay: anyRelayEnabled,
-      easytier_p2p_only: !anyRelayEnabled,
+      easytier_enable_relay: anyRelayEnabled && !strictP2pSelected,
+      easytier_p2p_only: strictP2pSelected || !anyRelayEnabled,
       easytier_listener_port: parsedPort,
-      easytier_need_p2p: !anyRelayEnabled || needP2pDraft,
-      easytier_sym_hole_punching: symHolePunchDraft,
+      easytier_need_p2p: effectiveForceRelay ? false : (strictP2pSelected || !anyRelayEnabled || needP2pDraft),
+      easytier_sym_hole_punching: effectiveForceRelay ? false : symHolePunchDraft,
       easytier_enable_ipv6: enableIpv6Draft,
       easytier_latency_first: latencyFirstDraft,
+      easytier_transport_policy: transportPolicyDraft,
+      easytier_relay_transport_mode: relayTransportModeDraft,
+      easytier_disable_dscp: disableDscpDraft,
     };
     if (secretTouched) {
       meshPatch.easytier_network_secret = meshSecretDraft.trim();
@@ -233,6 +264,44 @@ function MeshForm({ onClose, initialMeshName, initialPeers }: MeshFormProps) {
               <ShieldAlert className="h-3 w-3" />{tr('join.invalidAddress')} {localUriReport.rejected_entries.length}
             </Badge>
           )}
+        </div>
+
+        <div className="rounded-[6px] border border-vd-outline bg-vd-container px-3 py-2.5 flex flex-col gap-2.5">
+          <div className="flex items-center justify-between gap-3">
+            <label htmlFor={`${id}-policy`} className="text-xs text-vd-muted">{tr('join.transportPolicy')}</label>
+            <SelectField
+              id={`${id}-policy`}
+              ariaLabel={tr('join.transportPolicy')}
+              value={transportPolicyDraft}
+              onChange={(v) => setTransportPolicyDraft(v as EasyTierTransportPolicy)}
+              options={[
+                { value: 'auto', label: tr('join.policyAuto') },
+                { value: 'strict_p2p', label: tr('join.policyStrictP2p') },
+                { value: 'force_relay', label: tr('join.policyForceRelay') },
+              ]}
+            />
+          </div>
+          <div className="flex items-center justify-between gap-3">
+            <div className="min-w-0">
+              <span className="text-xs text-vd-muted">{tr('join.tcpWsOnly')}</span>
+              <p className="text-[11px] text-vd-muted/80">{tr('join.tcpWsOnlyHint')}</p>
+            </div>
+            <Switch
+              ariaLabel={tr('join.tcpWsOnly')}
+              checked={relayTransportModeDraft === 'tcp_ws_only'}
+              onCheckedChange={(on) => setRelayTransportModeDraft(on ? 'tcp_ws_only' : 'auto')}
+            />
+          </div>
+          <div className="flex items-center justify-between gap-3">
+            <span className="text-xs text-vd-muted">{tr('join.disableDscp')}</span>
+            <Switch
+              ariaLabel={tr('join.disableDscp')}
+              checked={disableDscpDraft}
+              onCheckedChange={setDisableDscpDraft}
+            />
+          </div>
+          {tcpWsRelayMissing && <p role="alert" className="text-xs text-vd-error">{tr('join.tcpWsRelayRequired')}</p>}
+          {!tcpWsRelayMissing && forceRelayMissing && <p role="alert" className="text-xs text-vd-error">{tr('join.forceRelayRequired')}</p>}
         </div>
 
         <div className="rounded-[6px] border border-vd-outline bg-vd-container">

@@ -66,6 +66,10 @@ pub struct NatDiagnosticsReport {
     pub punch_strategy: String,
     pub upnp_pcp_status: String,
     pub ipv6_global_available: bool,
+    #[serde(default)]
+    pub fallback_recommended: bool,
+    #[serde(default)]
+    pub recommended_transport_mode: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -319,5 +323,7 @@ pub fn build_nat_diagnostics_report(mapped_wan_endpoint: &str) -> NatDiagnostics
         punch_strategy: crate::ui_language::authenticated_probes().into(),
         upnp_pcp_status: upnp_status,
         ipv6_global_available: true,
+        fallback_recommended: false,
+        recommended_transport_mode: None,
     }
 }

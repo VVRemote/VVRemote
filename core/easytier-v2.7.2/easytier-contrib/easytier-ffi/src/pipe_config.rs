@@ -78,6 +78,19 @@ fn default_true() -> bool {
     true
 }
 
+pub const RELAY_TRANSPORT_MODE_AUTO: &str = "auto";
+pub const RELAY_TRANSPORT_MODE_TCP_WS_ONLY: &str = "tcp_ws_only";
+
+fn default_relay_transport_mode() -> String {
+    RELAY_TRANSPORT_MODE_AUTO.to_string()
+}
+
+fn is_tcp_ws_scheme(uri: &str) -> bool {
+    uri.split_once("://").is_some_and(|(scheme, _)| {
+        matches!(scheme.to_ascii_lowercase().as_str(), "tcp" | "ws" | "wss")
+    })
+}
+
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)]
 pub struct PeerPipeConfig {
     pub instance_name: String,
@@ -105,6 +118,10 @@ pub struct PeerPipeConfig {
     pub latency_first: bool,
     #[serde(default)]
     pub strict_p2p_only: bool,
+    #[serde(default = "default_relay_transport_mode")]
+    pub relay_transport_mode: String,
+    #[serde(default)]
+    pub disable_dscp: bool,
 }
 
 impl Default for PeerPipeConfig {
@@ -123,6 +140,8 @@ impl Default for PeerPipeConfig {
             sym_hole_punching: true,
             latency_first: true,
             strict_p2p_only: false,
+            relay_transport_mode: default_relay_transport_mode(),
+            disable_dscp: false,
         }
     }
 }
@@ -373,6 +392,23 @@ impl PeerPipeConfig {
         if !self.network_secret.is_empty() {
             SecretRedactor::register_literal_secret(&self.network_secret);
         }
+        let normalized_mode = self.relay_transport_mode.trim().to_ascii_lowercase();
+        self.relay_transport_mode = if normalized_mode.is_empty() {
+            RELAY_TRANSPORT_MODE_AUTO.to_string()
+        } else if matches!(
+            normalized_mode.as_str(),
+            RELAY_TRANSPORT_MODE_AUTO | RELAY_TRANSPORT_MODE_TCP_WS_ONLY
+        ) {
+            normalized_mode
+        } else {
+            return Err(format!(
+                "unsupported relay_transport_mode '{}': expected '{}' or '{}'",
+                self.relay_transport_mode,
+                RELAY_TRANSPORT_MODE_AUTO,
+                RELAY_TRANSPORT_MODE_TCP_WS_ONLY
+            ));
+        };
+        let tcp_ws_only = self.relay_transport_mode == RELAY_TRANSPORT_MODE_TCP_WS_ONLY;
 
         let mut sanitized = Vec::with_capacity(self.bootstrap_peers.len());
         let mut stripped = 0usize;
@@ -410,6 +446,11 @@ impl PeerPipeConfig {
             sanitized.insert(pos,VV_SEED.to_owned());
             sanitized.push(VV_SEED.replacen("udp://", "tcp://", 1));
         }
+        if tcp_ws_only {
+            let before = sanitized.len();
+            sanitized.retain(|s| is_tcp_ws_scheme(s));
+            stripped += before - sanitized.len();
+        }
         if let Some(grants)=&mut self.relay_peers {
             let requested: std::collections::HashSet<_> = grants.iter().filter_map(|s| {
                 let raw = prepare_bootstrap_peer_uri(s.trim())?;
@@ -419,9 +460,33 @@ impl PeerPipeConfig {
                 }
                 Some(u.to_string())
             }).collect();
-            *grants = sanitized.iter().filter(|s| !official_seed(s) && !official_domain_peer(s) && requested.contains(*s)).cloned().collect();
+            *grants = sanitized
+                .iter()
+                .filter(|s| {
+                    !official_seed(s)
+                        && !official_domain_peer(s)
+                        && (!tcp_ws_only || is_tcp_ws_scheme(s))
+                        && requested.contains(*s)
+                })
+                .cloned()
+                .collect();
         }
-        if (!sanitized.is_empty() && self.relay_peers.is_none())
+        if tcp_ws_only {
+            let has_authorized_tcp_ws_relay = !self.strict_p2p_only
+                && self
+                    .relay_peers
+                    .as_ref()
+                    .is_some_and(|peers| !peers.is_empty());
+            if !has_authorized_tcp_ws_relay {
+                return Err(
+                    "relay_transport_mode 'tcp_ws_only' requires at least one authorized tcp://, ws://, or wss:// relay peer"
+                        .to_string(),
+                );
+            }
+            self.need_p2p = false;
+            self.sym_hole_punching = false;
+            self.strict_p2p_only = false;
+        } else if (!sanitized.is_empty() && self.relay_peers.is_none())
             || self.relay_peers.as_ref().is_some_and(Vec::is_empty) {
             self.strict_p2p_only = true;
             self.need_p2p = true;
@@ -460,15 +525,27 @@ impl PeerPipeConfig {
             self.network_secret.clone(),
         ));
 
+        let tcp_ws_only = self
+            .relay_transport_mode
+            .trim()
+            .eq_ignore_ascii_case(RELAY_TRANSPORT_MODE_TCP_WS_ONLY);
         // Note: EasyTier `ListenerManager::prepare_listeners()` automatically adds an optional
         // (`must_succ = false`) `udp://[::]:<port>` listener whenever `flags.enable_ipv6 == true`.
         // Do not push a second mandatory `udp://[::]:<port>` listener here.
-        let mut v4_listen = Url::parse("udp://0.0.0.0:0").map_err(|e| e.to_string())?;
+        let mut v4_listen = Url::parse(if tcp_ws_only {
+            "tcp://0.0.0.0:0"
+        } else {
+            "udp://0.0.0.0:0"
+        })
+        .map_err(|e| e.to_string())?;
         let _ = v4_listen.set_port(Some(self.listen_port));
         loader.set_listeners(vec![v4_listen]);
 
         let mut peers = Vec::with_capacity(self.bootstrap_peers.len() + extra_peers.len());
         for peer_str in &self.bootstrap_peers {
+            if tcp_ws_only && !is_tcp_ws_scheme(peer_str) {
+                continue;
+            }
             let uri = Url::parse(peer_str).map_err(|e| {
                 format!(
                     "invalid bootstrap_peer '{}': {}",
@@ -482,6 +559,9 @@ impl PeerPipeConfig {
             });
         }
         for uri in extra_peers {
+            if tcp_ws_only && !is_tcp_ws_scheme(uri.as_str()) {
+                continue;
+            }
             if !peers.iter().any(|p| &p.uri == uri) {
                 peers.push(PeerConfig {
                     uri: uri.clone(),
@@ -506,7 +586,7 @@ impl PeerPipeConfig {
         if self.bootstrap_peers.is_empty() && !extra_peers.is_empty() {
             flags.bind_device = false;
         }
-        flags.default_protocol = "udp".to_string();
+        flags.default_protocol = if tcp_ws_only { "tcp" } else { "udp" }.to_string();
         (flags.no_tun, flags.use_smoltcp, flags.enable_encryption) = (true, false, true);
         flags.encryption_algorithm = "aes-gcm".to_string();
         flags.data_compress_algo = CompressionAlgoPb::None as i32;
@@ -515,13 +595,18 @@ impl PeerPipeConfig {
         (flags.enable_exit_node, flags.accept_dns, flags.multi_thread) = (false, false, true);
         (flags.enable_ipv6, flags.disable_upnp, flags.latency_first) =
             (self.enable_ipv6, !self.enable_upnp, self.latency_first);
-        (flags.need_p2p, flags.disable_p2p) = (self.need_p2p, !self.need_p2p);
+        let effective_need_p2p = !tcp_ws_only && self.need_p2p;
+        (flags.need_p2p, flags.disable_p2p) = (effective_need_p2p, !effective_need_p2p);
         (flags.p2p_only, flags.disable_relay_data) = (self.strict_p2p_only, self.strict_p2p_only);
         (
             flags.disable_sym_hole_punching,
             flags.disable_udp_hole_punching,
             flags.disable_tcp_hole_punching,
-        ) = (!self.need_p2p || !self.sym_hole_punching, !self.need_p2p, true);
+        ) = (
+            tcp_ws_only || !effective_need_p2p || !self.sym_hole_punching,
+            tcp_ws_only || !effective_need_p2p,
+            true,
+        );
         (flags.relay_all_peer_rpc, flags.enable_udp_broadcast_relay) = (false, false);
         flags.relay_network_whitelist = String::new();
         loader.set_flags(flags);
@@ -590,5 +675,84 @@ mod official_bootstrap_tests {
         assert!(cfg.relay_peers.as_ref().unwrap().is_empty());
         assert!(cfg.strict_p2p_only);
         assert!(!cfg.relay_rules().iter().any(|(_, allowed)| *allowed));
+    }
+
+    #[test]
+    fn tcp_ws_only_switches_protocol_filters_udp_and_disables_p2p() {
+        let mut cfg = PeerPipeConfig {
+            instance_name: "tcp-only".into(),
+            network_name: "tcp-only".into(),
+            bootstrap_peers: vec![
+                VV_SEED.into(),
+                "udp://udp-only.example:11010".into(),
+                "tcp://relay.example:11010".into(),
+                "wss://edge.example:443/et".into(),
+            ],
+            relay_peers: Some(vec![
+                VV_SEED.into(),
+                "udp://udp-only.example:11010".into(),
+                "tcp://relay.example:11010".into(),
+                "wss://edge.example:443/et".into(),
+            ]),
+            relay_transport_mode: RELAY_TRANSPORT_MODE_TCP_WS_ONLY.into(),
+            disable_dscp: true,
+            ..Default::default()
+        };
+        cfg.validate_and_sanitize().unwrap();
+        assert!(!cfg.bootstrap_peers.iter().any(|p| p.starts_with("udp://")));
+        assert!(cfg.bootstrap_peers.iter().any(|p| p == "tcp://relay.example:11010"));
+        assert!(cfg.bootstrap_peers.iter().any(|p| p == "wss://edge.example/et"));
+        assert_eq!(
+            cfg.relay_peers.as_ref().unwrap(),
+            &vec![
+                "tcp://relay.example:11010".to_string(),
+                "wss://edge.example/et".to_string(),
+            ]
+        );
+        assert!(!cfg.need_p2p && !cfg.sym_hole_punching && !cfg.strict_p2p_only);
+
+        let toml = cfg.build_toml_config().unwrap();
+        let flags = toml.get_flags();
+        assert_eq!(flags.default_protocol, "tcp");
+        assert!(flags.disable_p2p);
+        assert!(!flags.need_p2p);
+        assert!(flags.disable_udp_hole_punching);
+        assert!(flags.disable_sym_hole_punching);
+        assert!(flags.disable_tcp_hole_punching);
+        let listeners = toml.get_listeners().unwrap();
+        assert_eq!(listeners.len(), 1);
+        assert_eq!(listeners[0].scheme(), "tcp");
+        assert!(toml.get_peers().iter().all(|p| p.uri.scheme() != "udp"));
+    }
+
+    #[test]
+    fn tcp_ws_only_rejects_configs_without_authorized_tcp_ws_relay_peer() {
+        let mut udp_only = PeerPipeConfig {
+            instance_name: "udp-only".into(),
+            network_name: "udp-only".into(),
+            bootstrap_peers: vec!["udp://relay.example:11010".into()],
+            relay_peers: Some(vec!["udp://relay.example:11010".into()]),
+            relay_transport_mode: RELAY_TRANSPORT_MODE_TCP_WS_ONLY.into(),
+            ..Default::default()
+        };
+        let err = udp_only.validate_and_sanitize().unwrap_err();
+        assert!(err.contains("tcp_ws_only"));
+
+        let mut official_only = PeerPipeConfig {
+            instance_name: "official-only".into(),
+            network_name: "official-only".into(),
+            bootstrap_peers: vec![VV_SEED.into()],
+            relay_peers: Some(vec![VV_SEED.into()]),
+            relay_transport_mode: RELAY_TRANSPORT_MODE_TCP_WS_ONLY.into(),
+            ..Default::default()
+        };
+        assert!(official_only.validate_and_sanitize().is_err());
+
+        let legacy: PeerPipeConfig = serde_json::from_str(
+            r#"{"instance_name":"legacy","hostname":"h","network_name":"n"}"#,
+        )
+        .unwrap();
+        assert_eq!(legacy.relay_transport_mode, RELAY_TRANSPORT_MODE_AUTO);
+        assert!(!legacy.disable_dscp);
     }
 }

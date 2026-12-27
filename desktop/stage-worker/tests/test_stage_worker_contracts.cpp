@@ -201,9 +201,16 @@ int main() {
     ok_cfg.client_ed25519_pubkey_hex = client_fp;
     ok_cfg.pinned_server_ed25519_hex = host_fp;
     VIBE_STAGE_CHECK(t.connect_preflight_and_start(ok_cfg, false) == 0);
+    VIBE_STAGE_CHECK(!t.relay_granted());
     VIBE_STAGE_CHECK(
       t.send_pointer_key_wheel(0U, 1U, 12, -3, VSP_POINTER_MODE_CUMULATIVE_REL, 120, 0, 1U, true, true, 1U, 0x41U) == 0
     );
+
+    StageLaunchConfig tcp_ws_cfg = ok_cfg;
+    tcp_ws_cfg.easytier_pipe_json =
+      R"({"need_p2p":false,"strict_p2p_only":false,"relay_transport_mode":"tcp_ws_only","relay_peers":["tcp://relay.example:11010"]})";
+    VIBE_STAGE_CHECK(t.connect_preflight_and_start(tcp_ws_cfg, false) == 0);
+    VIBE_STAGE_CHECK(t.relay_granted());
   }
 
   // 4. `ImGuiStageHud` Dual-Theme (`imgui.md`), Multi-DPI Scaling & HDR 203-nit Calibration (§5.2)

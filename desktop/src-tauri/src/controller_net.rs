@@ -302,45 +302,6 @@ pub async fn probe_live_nat_diagnostics(mapped_wan_endpoint: &str) -> NatDiagnos
         }
 
         let behavior = classify_nat_samples(&samples);
-        let (tier_code, tier_label, stride, strategy) = match behavior {
-            NatMappingBehavior::OpenInternet => (
-                1,
-                crate::ui_language::open_nat().to_string(),
-                0i16,
-                crate::ui_language::open_direct().to_string(),
-            ),
-            NatMappingBehavior::EndpointIndependentCone => (
-                2,
-                crate::ui_language::cone_nat().to_string(),
-                0i16,
-                crate::ui_language::cone_direct().to_string(),
-            ),
-            NatMappingBehavior::SymmetricLinearInc { stride } => (
-                3,
-                crate::ui_language::increment_nat(&stride),
-                stride as i16,
-                crate::ui_language::increment_hint(&stride),
-            ),
-            NatMappingBehavior::SymmetricLinearDec { stride } => (
-                4,
-                crate::ui_language::decrement_nat(&stride),
-                -(stride as i16),
-                crate::ui_language::decrement_hint(&stride),
-            ),
-            NatMappingBehavior::SymmetricRandom => (
-                5,
-                crate::ui_language::random_nat().to_string(),
-                0i16,
-                crate::ui_language::random_hint().to_string(),
-            ),
-            NatMappingBehavior::UdpBlocked => (
-                6,
-                crate::ui_language::stun_timeout().to_string(),
-                0i16,
-                crate::ui_language::lan_available().to_string(),
-            ),
-        };
-
         let upnp_pcp_status = if !wan_copy.is_empty() {
             crate::ui_language::gateway_endpoint(&wan_copy)
         } else if !observed_wan.is_empty() {
@@ -349,14 +310,7 @@ pub async fn probe_live_nat_diagnostics(mapped_wan_endpoint: &str) -> NatDiagnos
             crate::ui_language::no_mapping().to_string()
         };
 
-        NatDiagnosticsReport {
-            nat_tier_code: tier_code,
-            nat_tier_label: tier_label,
-            detected_port_stride: stride,
-            punch_strategy: strategy,
-            upnp_pcp_status,
-            ipv6_global_available: ipv6_ok,
-        }
+        nat_diagnostics_from_behavior(behavior, upnp_pcp_status, ipv6_ok)
     })
     .await
     .unwrap_or_else(|_| NatDiagnosticsReport {
@@ -366,7 +320,78 @@ pub async fn probe_live_nat_diagnostics(mapped_wan_endpoint: &str) -> NatDiagnos
         punch_strategy: crate::ui_language::lan().into(),
         upnp_pcp_status: crate::ui_language::unknown().into(),
         ipv6_global_available: false,
+        fallback_recommended: false,
+        recommended_transport_mode: None,
     })
+}
+
+pub fn nat_diagnostics_from_behavior(
+    behavior: NatMappingBehavior,
+    upnp_pcp_status: String,
+    ipv6_global_available: bool,
+) -> NatDiagnosticsReport {
+    let (tier_code, tier_label, stride, strategy, fallback_recommended, recommended_transport_mode) =
+        match behavior {
+            NatMappingBehavior::OpenInternet => (
+                1,
+                crate::ui_language::open_nat().to_string(),
+                0i16,
+                crate::ui_language::open_direct().to_string(),
+                false,
+                None,
+            ),
+            NatMappingBehavior::EndpointIndependentCone => (
+                2,
+                crate::ui_language::cone_nat().to_string(),
+                0i16,
+                crate::ui_language::cone_direct().to_string(),
+                false,
+                None,
+            ),
+            NatMappingBehavior::SymmetricLinearInc { stride } => (
+                3,
+                crate::ui_language::increment_nat(&stride),
+                stride as i16,
+                crate::ui_language::increment_hint(&stride),
+                false,
+                None,
+            ),
+            NatMappingBehavior::SymmetricLinearDec { stride } => (
+                4,
+                crate::ui_language::decrement_nat(&stride),
+                -(stride as i16),
+                crate::ui_language::decrement_hint(&stride),
+                false,
+                None,
+            ),
+            NatMappingBehavior::SymmetricRandom => (
+                5,
+                crate::ui_language::random_nat().to_string(),
+                0i16,
+                crate::ui_language::random_hint().to_string(),
+                false,
+                None,
+            ),
+            NatMappingBehavior::UdpBlocked => (
+                6,
+                crate::ui_language::stun_timeout().to_string(),
+                0i16,
+                crate::ui_language::lan_available().to_string(),
+                true,
+                Some("tcp_ws_only".to_string()),
+            ),
+        };
+
+    NatDiagnosticsReport {
+        nat_tier_code: tier_code,
+        nat_tier_label: tier_label,
+        detected_port_stride: stride,
+        punch_strategy: strategy,
+        upnp_pcp_status,
+        ipv6_global_available,
+        fallback_recommended,
+        recommended_transport_mode,
+    }
 }
 
 pub use crate::controller_probe::probe_fleet_nodes_live;
@@ -799,4 +824,33 @@ pub async fn pick_native_files_dialog() -> Vec<PickedFileEntry> {
     })
     .await
     .unwrap_or_default()
+}
+
+#[cfg(test)]
+mod nat_fallback_tests {
+    use super::*;
+
+    #[test]
+    fn udp_blocked_populates_tcp_ws_only_fallback_recommendation() {
+        let report = nat_diagnostics_from_behavior(
+            NatMappingBehavior::UdpBlocked,
+            "none".to_string(),
+            false,
+        );
+        assert_eq!(report.nat_tier_code, 6);
+        assert!(report.fallback_recommended);
+        assert_eq!(
+            report.recommended_transport_mode.as_deref(),
+            Some("tcp_ws_only")
+        );
+
+        let cone = nat_diagnostics_from_behavior(
+            NatMappingBehavior::EndpointIndependentCone,
+            "mapped".to_string(),
+            true,
+        );
+        assert_eq!(cone.nat_tier_code, 2);
+        assert!(!cone.fallback_recommended);
+        assert_eq!(cone.recommended_transport_mode, None);
+    }
 }

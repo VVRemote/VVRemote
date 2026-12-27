@@ -238,3 +238,46 @@ it('matches default-port wss latency, mixed-case 1.0.2 relay rules, and wss/user
     easytier_server_relay_rules: { [seed]: false, [normWss]: true },
   });
 });
+
+it('validates TCP/WSS relay availability before saving tcp_ws_only and saves Force-Relay with DSCP option', async () => {
+  const udpRelay = 'udp://udp-only.example:11010';
+  const wssRelay = 'wss://relay.example:443';
+  const commit = vi.fn(async (_patch: Record<string, unknown>) => {});
+  useWorkbenchStore.setState({
+    hostConfig: {
+      easytier_peers: udpRelay,
+      easytier_server_relay_rules: { [udpRelay]: true },
+    },
+    validateBootstrapUris: async raw => validateEasyTierUrisLocal(raw),
+    commitScopedConfigPatch: commit,
+  });
+  const form = render(<JoinMeshNetworkModal open {...props} initialPeers={udpRelay} />);
+  fireEvent.click(screen.getByRole('switch', { name: '仅使用 TCP / WSS' }));
+  expect(screen.getByRole('alert')).toHaveTextContent('tcp://、ws:// 或 wss://');
+  expect(screen.getByRole('button', { name: '加入组网' })).toBeDisabled();
+  form.unmount();
+
+  useWorkbenchStore.setState({
+    hostConfig: {
+      easytier_peers: wssRelay,
+      easytier_server_relay_rules: { [wssRelay]: true },
+    },
+    validateBootstrapUris: async raw => validateEasyTierUrisLocal(raw),
+    commitScopedConfigPatch: commit,
+  });
+  render(<JoinMeshNetworkModal open {...props} initialPeers={wssRelay} />);
+  fireEvent.change(screen.getByLabelText('传输策略'), { target: { value: 'force_relay' } });
+  fireEvent.click(screen.getByRole('switch', { name: '仅使用 TCP / WSS' }));
+  fireEvent.click(screen.getByRole('switch', { name: '关闭 DSCP 流量标记' }));
+  expect(screen.getByRole('button', { name: '加入组网' })).toBeEnabled();
+  fireEvent.click(screen.getByRole('button', { name: '加入组网' }));
+  await waitFor(() => expect(commit).toHaveBeenCalledTimes(1));
+  expect(commit.mock.calls[0][0]).toMatchObject({
+    easytier_transport_policy: 'force_relay',
+    easytier_relay_transport_mode: 'tcp_ws_only',
+    easytier_disable_dscp: true,
+    easytier_need_p2p: false,
+    easytier_sym_hole_punching: false,
+    easytier_p2p_only: false,
+  });
+});

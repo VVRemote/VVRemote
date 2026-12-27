@@ -194,6 +194,8 @@ export interface NatDiagnosticsReport {
   punch_strategy: string;
   upnp_pcp_status: string;
   ipv6_global_available: boolean;
+  fallback_recommended?: boolean;
+  recommended_transport_mode?: string | null;
 }
 
 export interface WakeOnLanDispatchResult {

@@ -141,6 +141,8 @@ pub mod tauri_commands {
                 crate::ui_language::gateway_mapped(&mapped_wan)
             },
             ipv6_global_available: false,
+            fallback_recommended: false,
+            recommended_transport_mode: None,
         });
         let (fleet, host_audio_driver) = tokio::join!(
             peers.fleet_for_store(&state.store),
@@ -525,7 +527,16 @@ pub mod tauri_commands {
                 resolve_pinned_pubkey(&state, &request.target_endpoint, None);
         }
         if let Some(host_cfg) = host_cfg {
-            request.easytier_pipe_json = crate::mesh_launch::stage_mesh(&host_cfg, &rec.display_name);
+            let cached_nat = state
+                .cached_nat
+                .lock()
+                .ok()
+                .and_then(|cache| cache.as_ref().map(|(_, report)| report.clone()));
+            request.easytier_pipe_json = crate::mesh_launch::stage_mesh_with_nat(
+                &host_cfg,
+                &rec.display_name,
+                cached_nat.as_ref(),
+            );
         }
 
         let app_for_close = app.clone();

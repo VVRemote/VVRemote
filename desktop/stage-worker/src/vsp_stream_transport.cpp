@@ -5,6 +5,7 @@
  */
 #include "vsp_stream_transport.h"
 #include "stage_media_catalog.h"
+#include "stage_mesh_transport_policy.h"
 #if defined(VIBE_WITH_EASYTIER_FFI)
   #include "../../../server/Vibepollo/src/easytier/easytier_ffi.h"
 #endif
@@ -134,6 +135,8 @@ namespace vibe::stage {
     if (!cfg.target_supports_vsp1 || cfg.pinned_server_ed25519_hex.empty()) {
       return VSP_CONNECT_ERR_SECURITY_PIN_REJECTED;
     }
+    const auto mesh_flags = parse_mesh_transport_flags(cfg.easytier_pipe_json);
+    relay_granted_ = mesh_flags.allow_initial_relay();
 
 #if defined(VIBE_WITH_VSP_QUIC_FFI)
     if (live_network_connect) {
@@ -169,8 +172,10 @@ namespace vibe::stage {
           stage_easytier_pipe_handle_ = static_cast<uint64_t>(ph);
           if (cfg.target_endpoint.starts_with("10.144.") || cfg.target_endpoint.starts_with("10.126.") ||
               cfg.target_endpoint.starts_with("[fd56:5350:0100:")) {
-            // Run STUN concurrently with mesh discovery. This call never waits for a reply.
-            (void)vibe_client_prewarm_mesh(cfg.target_endpoint.c_str(), cfg.pinned_server_ed25519_hex.c_str());
+            // Run STUN concurrently with mesh discovery unless TCP/WSS or forced relay skips UDP probing.
+            if (!mesh_flags.skip_udp_prewarm()) {
+              (void)vibe_client_prewarm_mesh(cfg.target_endpoint.c_str(), cfg.pinned_server_ed25519_hex.c_str());
+            }
             const auto target_ip = std::string_view(cfg.target_endpoint).substr(0, cfg.target_endpoint.find(':'));
             for (int w = 0; w < 60; ++w) {
               const char *st_json = nullptr;
@@ -191,8 +196,9 @@ namespace vibe::stage {
       auto catalog = nlohmann::json::parse(desktop_media_catalog(cfg.width, cfg.height, cfg.enable_hdr10));
       const auto local = cfg.monitor.valid() ? cfg.monitor : DisplayPixels{cfg.width, cfg.height};
       cfg.preferences.apply(catalog, cfg.enable_hdr10, cfg.enable_duplex_mic, local.width, local.height);
-      // Relay eligibility is not a session grant. Ask on the live path only.
-      relay_granted_ = false;
+      // Relay eligibility is only pre-granted on initial connect when force-relay or tcp_ws_only is active.
+      relay_granted_ = mesh_flags.allow_initial_relay();
+      apply_initial_relay_catalog_flag(catalog, mesh_flags);
       const auto caps = catalog.dump();
       client_handle_ = vibe_client_connect_and_launch_with_catalog(
         cfg.target_endpoint.c_str(), identity_handle_, cfg.pinned_server_ed25519_hex.c_str(),
@@ -442,8 +448,9 @@ namespace vibe::stage {
     const uint32_t app_id = base_cfg.app_id;
     const std::string target_ep = base_cfg.target_endpoint;
     const std::string pinned_hex = base_cfg.pinned_server_ed25519_hex;
-    const bool allow_relay = relay_granted_ && !base_cfg.easytier_pipe_json.empty() &&
-      base_cfg.easytier_pipe_json.find("\"strict_p2p_only\":true") == std::string::npos;
+    const auto mesh_flags = parse_mesh_transport_flags(base_cfg.easytier_pipe_json);
+    const bool allow_relay = (relay_granted_ || mesh_flags.allow_initial_relay()) &&
+      !base_cfg.easytier_pipe_json.empty() && !mesh_flags.strict_p2p_only;
 
     return std::async(std::launch::async, [=]() -> ReconnectAttemptOutcome {
       ReconnectAttemptOutcome out {0U, 0U, req_kbps, req_w, req_h, req_fps, VIBE_ERR_EINVAL};
@@ -474,7 +481,7 @@ namespace vibe::stage {
       live_prefs.resolve_launch_profile(vibe_client_active_route_cost(h), vibe_client_host_display_mode(h),
         monitor.width, monitor.height, out.plan, out.width, out.height, out.fps_x100, out.target_bitrate_kbps);
 #else
-      (void) id_handle; (void) live_prefs; (void) req_hdr; (void) req_mic; (void) app_id;
+      (void) id_handle; (void) live_prefs; (void) req_hdr; (void) req_mic; (void) app_id; (void) allow_relay;
 #endif
       return out;
     });

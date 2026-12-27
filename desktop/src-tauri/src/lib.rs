@@ -234,7 +234,16 @@ pub fn run_desktop_daemon() {
                             pinned_hex = saved.ed25519_pubkey_hex;
                         }
                     }
-                    let easytier_pipe_json = crate::mesh_launch::stage_mesh(&host_cfg, &rec.display_name);
+                    let cached_nat = st
+                        .cached_nat
+                        .lock()
+                        .ok()
+                        .and_then(|cache| cache.as_ref().map(|(_, report)| report.clone()));
+                    let easytier_pipe_json = crate::mesh_launch::stage_mesh_with_nat(
+                        &host_cfg,
+                        &rec.display_name,
+                        cached_nat.as_ref(),
+                    );
                     let mut req = StageLaunchRequest {
                         target_endpoint: direct.target_endpoint,
                         client_ed25519_pubkey_hex: rec.ed25519_pubkey_hex,
