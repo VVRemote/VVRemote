@@ -24,7 +24,6 @@
     <string name="pair_pc_ingame">Компьютер в данный момент находится в игре. Вы должны закрыть игру перед сопряжением.</string>
     <string name="pair_pairing_title">Сопряжение</string>
     <string name="pair_pairing_msg">Пожалуйста введите этот PIN на целевом ПК:</string>
-    <string name="pair_otp_pairing_help">Сопряжение по OTP доступно только с Apollo. При использовании другого ПО введите PIN вручную в веб-интерфейсе.</string>
     <string name="pair_incorrect_pin">Неправильный PIN</string>
     <string name="pair_fail">Сопряжение не удалось</string>
     <!-- WOL messages -->
@@ -58,9 +57,6 @@
     <string name="conn_terminated_msg">Подключение было прервано.</string>
     <!-- General strings -->
     <string name="ip_hint">IP-адрес хост-ПК</string>
-    <string name="searching_pc">Поиск хост-ПК в вашей локальной сети…
-\n
-\n Убедитесь, что Sunshine работает на вашем хост-компьютере или GameStream включен в настройках GeForce Experience SHIELD.</string>
     <string name="yes">Да</string>
     <string name="no">Нет</string>
     <string name="lost_connection">Потеряно соединение с ПК</string>
@@ -213,15 +209,7 @@
     <string name="no_frame_received_error">Ваше сетевое подключение не справляется с заданными настройками. Попробуйте изменить битрейт или использовать более быстрое подключение.</string>
     <string name="no_video_received_error">Видео от хоста не получено.</string>
     <string name="nettest_text_blocked">Текущее сетевое соединение вашего устройства блокирует VV Remote. Потоковая передача через Интернет может не работать при подключении к этой сети.</string>
-    <string name="summary_resolution_scale_factor" formatted="false">Запрашиваемое на сервере виртуальное разрешение экрана будет умножено на этот коэффициент. Разрешение стрима не изменяется.\nПример: 120% превратит 2000×1000 в 2400×1200.\nПовышение коэффициента может улучшить качество изображения в некоторых играх.\nТребуется Apollo для применения.</string>
     <string name="resolution_prefix_native">Нативное</string>
-    <string name="text_native_res_dialog">Режимы родного разрешения официально не поддерживаются GeForce Experience, поэтому он не будет устанавливать разрешение экрана вашего хоста самостоятельно. Вам нужно будет установить его вручную.
-\n
-\nЕсли вы решите создать пользовательское разрешение в Панели управления NVIDIA в соответствии с разрешением вашего устройства, убедитесь, что вы прочитали и поняли предупреждение NVIDIA относительно возможного повреждения монитора, нестабильности ПК и других потенциальных проблем.
-\n
-\nМы не несем ответственности за какие-либо проблемы, возникающие в результате создания пользовательского разрешения на вашем ПК.
-\n
-\nНаконец, ваше устройство или хост-ПК может не поддерживать потоковую передачу в родном разрешении. Если это не работает на вашем устройстве, к сожалению, вам просто не повезло.</string>
     <string name="title_native_res_dialog">Предупреждение о родном разрешении</string>
     <string name="video_decoder_init_failed">Видеодекодер не инициализирован. Ваше устройство может не поддерживать выбранное разрешение или частоту кадров.</string>
     <string name="perf_overlay_streamdetails">Видеострим: %1$s %2$.2f FPS</string>
@@ -281,7 +269,6 @@
     <string name="pan_zoom_mode_disabled">Режим прокрутки/масш. выключен</string>
     <string name="title_analog_scrolling">Использовать аналоговый джойстик для прокрутки</string>
     <string name="analogscroll_right">Правый аналоговый джойстик</string>
-    <string name="pair_pairing_help">Если на вашем хост-ПК установлен Sunshine, перейдите в веб-интерфейс Sunshine и введите PIN-код.</string>
     <string name="error_code_prefix">Код ошибки:</string>
     <string name="perf_overlay_hostprocessinglatency">Задержка обработки хоста мин/макс/среднее: %1$.1f/%2$.1f/%3$.1f мс</string>
     <string name="summary_seekbar_vibrate_fallback_strength">Увеличьте или уменьшите интенсивность вибрации на вашем устройстве</string>
@@ -296,8 +283,6 @@
     <string name="summary_analog_scrolling">Выбрать аналоговый джойстик для прокрутки в режиме эмуляции мыши</string>
     <string name="analogscroll_none">Нет (оба джойстика перемещают мышь)</string>
     <string name="analogscroll_left">Левый аналоговый джойстик</string>
-    <string name="pcview_menu_eol">NVIDIA GameStream обслуживание окончено</string>
-    <string name="message_export_sunshine_launcher_file">Экспорт лаунчера для Sunshine нестабилен и может ломаться. При изменении имени или картинки экспорт придётся делать заново.\nДля стабильности используйте Apollo.</string>
     <string name="title_enable_commit_text">Включить передачу готового текста (свайп/голос)</string>
     <string name="summary_enable_commit_text">Передаёт на ПК многосимвольный текст из экранных клавиатур (жестовый ввод, подсказки, голосовой ввод). Может нарушить работу игр, ожидающих посимвольного ввода.</string>
     <string name="menu_button">Меню</string>
@@ -367,7 +352,6 @@
     <string name="summary_manual_enter_bitrate">Ввести битрейт вручную.\nМожет превышать пределы ползунка.</string>
     <string name="dialog_manual_enter_bitrate">Введите битрейт в Мбит/с. Округлять до 0.5.</string>
     <string name="title_custom_refresh_rate">Пользовательская частота обновления</string>
-    <string name="summary_custom_refresh_rate">Введите частоту вручную. Поддерживается только Apollo.</string>
     <string name="dialog_custom_refresh_rate">Введите частоту в Гц. Может быть дробной.</string>
     <string name="title_render_mode_strength_description">Справка: 50 - Выше значение: эффект выраженнее, но возможна нагрузка на глаза и неестественное изображение. Ниже значение: комфорт для глаз и более плавное восприятие.</string>
     <string name="title_touchscreen_mode">Режим сенсора</string>
@@ -462,7 +446,6 @@
     <string name="title_checkbox_ignore_synth_events">Игнорировать синтетические события</string>
     <string name="summary_ignore_synth_events">Игнорировать синтетические события, отправляемые системой Android. Это может решить проблему, когда щелчки мыши вызывают другие неожиданные клавиши на некоторых устройствах.\nВключение этой опции приведёт к тому, что экранная клавиатура системы перестанет работать.</string>
     <string name="title_smart_clipboard_sync">Умная синхронизация буфера (экспериментально)</string>
-    <string name="summary_smart_clipboard_sync">Автоматически загружать буфер на сервер при старте/возобновлении и скачивать при потере фокуса (требуется Apollo)</string>
     <string name="title_smart_clipboard_sync_toast">Уведомление о синхронизации буфера</string>
     <string name="summary_smart_clipboard_sync_toast">Показать уведомление о результате синхронизации буфера</string>
     <string name="title_hide_clipboard_content">Скрывать содержимое буфера</string>
@@ -480,7 +463,6 @@
     <string name="summary_checkbox_ultra_low_latency">Запрашивать декодирование в реальном времени, если оно поддерживается. При автовыборе кодека и эксперименте 5 предпочтителен H.264. Расход энергии может возрасти.</string>
     <string name="summary_checkbox_forceTightThresholds">Планировать вывод максимум на один период вперёд. При компоновке спустя полпериода отдавать предпочтение готовому новому кадру. Возможны пропуски.</string>
     <string name="title_checkbox_use_virtual_display">Использовать виртуальный дисплей</string>
-    <string name="summary_checkbox_use_virtual_display">Использовать виртуальный дисплей по умолчанию.\nВиртуальный дисплей автоматически подбирает клиентское разрешение и частоту, обеспечивая плавный стрим.\nТребует Apollo на хосте.</string>
     <string name="title_checkbox_enable_sticky_modifier_key_virtual_keyboard">Фиксированные модификаторы</string>
     <string name="summary_checkbox_enable_sticky_modifier_key_virtual_keyboard">Использовать фиксированные модификаторы на полноэкранной и пользовательской клавиатурах.</string>
     <string name="virtual_keyboard_hide">Скрыть\nКЛАВ</string>
@@ -536,9 +518,7 @@
     <string name="game_menu_quit_session">Завершить сессию</string>
     <string name="game_menu_server_cmd">Команды сервера</string>
     <string name="game_dialog_title_server_cmd_empty">Нет команд сервера</string>
-    <string name="game_dialog_message_server_cmd_empty">Убедитесь, что на сервере установлен Apollo и этому клиенту предоставлено разрешение Server Command.</string>
     <string name="vdisplay_not_ready">Виртуальный драйвер дисплея на сервере не готов. Пожалуйста, убедитесь, что драйвер SudoVDA установлен и включён.</string>
-    <string name="clipboard_sync_unsupported">Этот сервер не поддерживает синхронизацию буфера. Установите или обновите сервер до последней версии Apollo.</string>
     <string name="external_display_info">Внешний дисплей подключён с: %1$dx%2$d при %3$.1fГц</string>
     <string name="notification_channel_name">Управление внешним дисплеем</string>
     <string name="notification_title">Внешний дисплей активен</string>
@@ -582,7 +562,6 @@
     <string name="unexpected_error_during_file_export">При экспорте произошла непредвиденная ошибка.</string>
     <string name="file_export_cancelled">Экспорт отменён.</string>
     <string name="app_removed_from_pc">Приложение удалено с ПК</string>
-    <string name="title_export_sunshine_launcher_file">Экспорт файла запуска для Sunshine</string>
     <string name="title_checkbox_enable_perf_overlay_bottom">Переместить панель вниз</string>
     <string name="summary_checkbox_enable_perf_overlay_bottom">Полезно когда дисплей вверху в центре и упрощенном режиме при ненативном разрешении.</string>
     <string name="rename">Переименовать</string>

@@ -31,6 +31,7 @@ import javax.crypto.SecretKey;
 import org.xmlpull.v1.XmlPullParserException;
 
 import com.limelight.LimeLog;
+import com.limelight.R;
 import com.limelight.diagnostics.LogSubsystem;
 import com.limelight.easytier.EasyTierController;
 import com.limelight.easytier.EasyTierLoopbackRegistry;
@@ -324,7 +325,7 @@ public class NvConnection {
             context.connListener.displayMessage("Your streaming device must support HEVC or AV1 to stream at resolutions above 4K.");
             return false;
         } else if (context.streamConfig.getHeight() >= 2160 && !snap.supports4K()) {
-            context.connListener.displayTransientMessage("You must update GeForce Experience to stream in 4K. The stream will be 1080p.");
+            context.connListener.displayTransientMessage(appContext.getString(R.string.vv_host_update_for_4k));
             context.negotiatedWidth = 1920;
             context.negotiatedHeight = 1080;
         } else {

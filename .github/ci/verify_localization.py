@@ -36,6 +36,51 @@ for key, resource in base.items():
     assert arguments(resource) == arguments(simplified[key]), f"Android placeholder drift in {key}"
 assert not simplified.keys() - base.keys(), "Orphan translated Android resource"
 
+FORBIDDEN_ANDROID_TERMS = (
+    ("moonlight-docs", re.compile(r"moonlight-docs", re.I)),
+    ("ClassicOldSong", re.compile(r"ClassicOldSong", re.I)),
+    ("Apollo", re.compile(r"\bApollo\b", re.I)),
+    ("Sunshine", re.compile(r"\bSunshine\b", re.I)),
+    ("GameStream", re.compile(r"GameStream", re.I)),
+    ("GeForce Experience", re.compile(r"GeForce\s+Experience", re.I)),
+    ("NVIDIA Control Panel", re.compile(r"NVIDIA\s+Control\s+Panel", re.I)),
+    ("NVIDIA SHIELD", re.compile(r"NVIDIA\s+SHIELD", re.I)),
+    ("Route A+", re.compile(r"Route\s*A\+", re.I)),
+    ("VSP/1", re.compile(r"VSP/1", re.I)),
+    ("RFC 8899", re.compile(r"RFC\s*8899", re.I)),
+    ("birthday-paradox", re.compile(r"birthday[-\s]*paradox|生日悖论", re.I)),
+)
+
+
+def check_android_terminology():
+    violations = []
+    for folder in ("values", "values-zh", "values-zh-rCN"):
+        folder_path = resources / folder
+        if not folder_path.exists():
+            continue
+        for path in sorted(folder_path.glob("*.xml")):
+            for item in ElementTree.parse(path).getroot().findall("string"):
+                key = item.attrib["name"]
+                text = "".join(item.itertext())
+                for label, pattern in FORBIDDEN_ANDROID_TERMS:
+                    if pattern.search(text):
+                        violations.append(f"{path.relative_to(root)}:{key} contains forbidden term '{label}'")
+
+    scan_files = [
+        resources / "xml/preferences.xml",
+        root / "mobile/moonlight-android/app/src/main/java/com/limelight/utils/HelpLauncher.java",
+    ]
+    for path in scan_files:
+        for lineno, line in enumerate(path.read_text(encoding="utf-8").splitlines(), 1):
+            for label, pattern in FORBIDDEN_ANDROID_TERMS:
+                if pattern.search(line):
+                    violations.append(f"{path.relative_to(root)}:{lineno} contains forbidden term '{label}'")
+
+    assert not violations, "Android terminology/help-URL lint failed:\n  " + "\n  ".join(violations)
+
+
+check_android_terminology()
+
 web = root / "desktop/ui-workspace/src/i18n"
 en, zh = (json.loads((web / name).read_text(encoding="utf-8")) for name in ("en.json", "zh-CN.json"))
 assert en.keys() == zh.keys(), "Desktop locale IDs differ"

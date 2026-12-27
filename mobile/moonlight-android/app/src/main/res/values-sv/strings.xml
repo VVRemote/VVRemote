@@ -17,7 +17,6 @@
     <string name="pcview_menu_delete_pc">Radera PC</string>
     <string name="pcview_menu_test_network">Testa nätverksanslutning</string>
     <string name="pcview_menu_details">Visa detaljer</string>
-    <string name="pcview_menu_eol">NVIDIA GameStream upphör att fungera</string>
     <string name="nettest_title_waiting">Testning av nätverksanslutning</string>
     <string name="nettest_text_waiting">VV Remote testar din nätverksanslutning för att avgöra om några nödvändiga portar är blockerade.
 \n
@@ -26,7 +25,6 @@
     <string name="pairing">Fogar…</string>
     <string name="pair_pairing_title">Fogning</string>
     <string name="pair_pairing_msg">Ange följande PIN-kod på måldatorn:</string>
-    <string name="pair_pairing_help">Om värddatorn kör Sunshine går du till Sunshine-webbgränssnittet för att ange PIN-koden.</string>
     <string name="pair_incorrect_pin">Felaktig PIN-kod</string>
     <string name="pair_fail">Fogning misslyckad</string>
     <string name="pair_already_in_progress">Fogning redan i utveckling</string>
@@ -205,9 +203,6 @@
 \n
 \nFörsök att inaktivera HDR-läget, ändra streamingupplösningen eller ändra värddatorns skärmupplösning.</string>
     <string name="ip_hint">IP-adress för värddatorn</string>
-    <string name="searching_pc">Söker efter värddatorer i det lokala nätverket...
-\n
-\n Kontrollera att Sunshine körs på värddatorn eller att GameStream är aktiverat i inställningarna för GeForce Experience SHIELD.</string>
     <string name="perf_overlay_netlatency">Genomsnittlig nätverksfördröjning: %1$d ms (varians: %2$d ms)</string>
     <string name="applist_quit_fail">Misslyckades att avsluta</string>
     <string name="title_native_res_dialog">Varning för ursprunglig upplösning</string>

@@ -99,7 +99,7 @@ public class PcView extends AppCompatActivity implements AdapterFragmentCallback
     }
     private final static int PAIR_ID = 2, UNPAIR_ID = 3, WOL_ID = 4, DELETE_ID = 5, RESUME_ID = 6;
     private final static int QUIT_ID = 7, VIEW_DETAILS_ID = 8, FULL_APP_LIST_ID = 9, TEST_NETWORK_ID = 10;
-    private final static int GAMESTREAM_EOL_ID = 11, OPEN_MANAGEMENT_PAGE_ID = 20, PAIR_ID_OTP = 21;
+    private final static int OPEN_MANAGEMENT_PAGE_ID = 20, PAIR_ID_OTP = 21;
     private static final int DEVICE_SETTINGS_ID = 22;
 
     private void initializeViews() {
@@ -378,11 +378,8 @@ public class PcView extends AppCompatActivity implements AdapterFragmentCallback
         if (computer.details.state == ComputerDetails.State.OFFLINE ||
             computer.details.state == ComputerDetails.State.UNKNOWN) {
             menu.add(Menu.NONE, WOL_ID, 1, getResources().getString(R.string.pcview_menu_send_wol));
-            menu.add(Menu.NONE, GAMESTREAM_EOL_ID, 2, getResources().getString(R.string.pcview_menu_eol));
         } else if (computer.details.pairState != PairState.PAIRED) {
-            if (computer.details.nvidiaServer) {
-                menu.add(Menu.NONE, GAMESTREAM_EOL_ID, 1, getResources().getString(R.string.pcview_menu_eol));
-            } else {
+            if (!computer.details.nvidiaServer) {
                 menu.add(Menu.NONE, OPEN_MANAGEMENT_PAGE_ID, 1, getResources().getString(R.string.pcview_menu_open_management_page));
             }
         } else {
@@ -390,9 +387,7 @@ public class PcView extends AppCompatActivity implements AdapterFragmentCallback
                 menu.add(Menu.NONE, RESUME_ID, 1, getResources().getString(R.string.applist_menu_resume));
                 menu.add(Menu.NONE, QUIT_ID, 2, getResources().getString(R.string.applist_menu_quit));
             }
-            if (computer.details.nvidiaServer) {
-                menu.add(Menu.NONE, GAMESTREAM_EOL_ID, 3, getResources().getString(R.string.pcview_menu_eol));
-            } else {
+            if (!computer.details.nvidiaServer) {
                 menu.add(Menu.NONE, OPEN_MANAGEMENT_PAGE_ID, 3, getResources().getString(R.string.pcview_menu_open_management_page));
             }
             menu.add(Menu.NONE, FULL_APP_LIST_ID, 4, getResources().getString(R.string.pcview_menu_app_list));
@@ -421,7 +416,6 @@ public class PcView extends AppCompatActivity implements AdapterFragmentCallback
                 case TEST_NETWORK_ID: item.setIcon(R.drawable.ic_vibe_speed); break;
                 case DELETE_ID: item.setIcon(R.drawable.ic_delete); break;
                 case VIEW_DETAILS_ID: item.setIcon(R.drawable.ic_vibe_devices); break;
-                case GAMESTREAM_EOL_ID: item.setIcon(R.drawable.ic_help); break;
                 default: item.setIcon(R.drawable.ic_vibe_mesh);
             }
         }
@@ -563,9 +557,6 @@ public class PcView extends AppCompatActivity implements AdapterFragmentCallback
                 return true;
             case TEST_NETWORK_ID:
                 ServerHelper.doNetworkTest(PcView.this);
-                return true;
-            case GAMESTREAM_EOL_ID:
-                HelpLauncher.launchGameStreamEolFaq(PcView.this);
                 return true;
             case OPEN_MANAGEMENT_PAGE_ID:
                 String managementUrl = computer.guessManagementUrl();

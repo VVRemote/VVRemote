@@ -91,7 +91,7 @@ public final class EasyTierMeshModalHelper {
                 selfHostTv.setText(config.hostname);
                 String localVip = !snap.localVirtualIpv4.isEmpty()
                         ? snap.localVirtualIpv4
-                        : "Route A+ Pipe";
+                        : ctx.getString(R.string.vibe_route_easytier);
                 selfIpTv.setText(localVip + " · <1 ms");
                 selfRouteTv.setText(R.string.vibe_route_self_node);
                 selfRouteTv.setTextColor(ContextCompat.getColor(ctx, R.color.vibe_secondary));
