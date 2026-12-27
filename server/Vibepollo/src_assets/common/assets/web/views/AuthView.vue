@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, ref } from 'vue';
+import { computed, onBeforeUnmount, ref, watch } from 'vue';
 import { useI18n } from 'vue-i18n';
 
 import LocaleSwitcher from '@/components/layout/LocaleSwitcher.vue';
@@ -8,7 +8,8 @@ import { useSystemStore } from '@/stores/system';
 
 const system = useSystemStore();
 const baseUrl = import.meta.env.BASE_URL;
-const { t } = useI18n();
+const { locale, t } = useI18n();
+const errorId = 'auth-form-error';
 const username = ref('');
 const password = ref('');
 const confirmPassword = ref('');
@@ -17,6 +18,20 @@ const submitting = ref(false);
 const error = ref('');
 
 const isSetup = computed(() => system.needsSetup);
+const previousTitle = document.title;
+
+watch(
+  [isSetup, locale],
+  () => {
+    const title = t(isSetup.value ? 'auth.create_first_user' : 'auth.login_title');
+    document.title = `${title} · Vibepollo`;
+  },
+  { immediate: true },
+);
+
+onBeforeUnmount(() => {
+  document.title = previousTitle || 'Vibepollo';
+});
 
 async function submit(): Promise<void> {
   error.value = '';
@@ -65,7 +80,7 @@ async function submit(): Promise<void> {
       </div>
 
       <form class="auth-form" novalidate @submit.prevent="submit">
-        <div v-if="error" class="form-error" role="alert">
+        <div v-if="error" :id="errorId" class="form-error" role="alert">
           <UiIcon name="alert-triangle" />
           <span>{{ error }}</span>
         </div>
@@ -78,6 +93,8 @@ async function submit(): Promise<void> {
             name="username"
             autocomplete="username"
             inputmode="text"
+            :aria-invalid="error ? 'true' : undefined"
+            :aria-describedby="error ? errorId : undefined"
             required
             autofocus
           />
@@ -91,6 +108,8 @@ async function submit(): Promise<void> {
             name="password"
             :autocomplete="isSetup ? 'new-password' : 'current-password'"
             type="password"
+            :aria-invalid="error ? 'true' : undefined"
+            :aria-describedby="error ? errorId : undefined"
             required
           />
         </label>
@@ -103,6 +122,8 @@ async function submit(): Promise<void> {
             name="confirm-password"
             autocomplete="new-password"
             type="password"
+            :aria-invalid="error ? 'true' : undefined"
+            :aria-describedby="error ? errorId : undefined"
             required
           />
         </label>

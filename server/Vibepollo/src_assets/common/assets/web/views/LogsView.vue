@@ -732,8 +732,11 @@ onBeforeUnmount(() => {
               :ref="setResultRef(result.id)"
               class="log-search-result"
               :class="{ 'log-search-result--active': result.id === activeMatchIndex }"
+              role="button"
               tabindex="0"
               @click="openSearchResult(result.id)"
+              @keydown.enter.prevent="openSearchResult(result.id)"
+              @keydown.space.prevent="openSearchResult(result.id)"
               @focus="setActiveMatch(result.id)"
             >
               <header>{{ t('ui.logs.viewer.match_line', { line: result.line.number }) }}</header>

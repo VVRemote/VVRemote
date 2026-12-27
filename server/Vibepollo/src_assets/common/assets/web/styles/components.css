@@ -561,8 +561,13 @@
   animation: vs-dialog-in var(--vs-motion-duration-overlay) var(--vs-motion-easing-standard);
 }
 
-.vs-dialog__panel:focus {
+.vs-dialog__panel:focus:not(:focus-visible) {
   outline: none;
+}
+
+.vs-dialog__panel:focus-visible {
+  outline: var(--vs-focus-width, 2px) solid var(--vs-color-focus);
+  outline-offset: var(--vs-focus-offset, 2px);
 }
 
 .vs-dialog__heading {
