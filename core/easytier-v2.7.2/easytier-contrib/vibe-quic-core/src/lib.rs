@@ -227,10 +227,9 @@ pub use server_input::VibeCServerInputEvent;
 use std::ffi::{c_char, c_int};
 use std::net::SocketAddr;
 use std::sync::atomic::{AtomicU64, Ordering};
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, LazyLock, Mutex};
 
 use dashmap::DashMap;
-use once_cell::sync::Lazy;
 
 use crate::audio_duplex::{
     MIC_FLAG_CLIENT_HW_AEC_ACTIVE, MIC_FLAG_CODEC_G711_VM, MIC_FLAG_OPUS_INBAND_FEC,
@@ -243,7 +242,7 @@ use crate::gcc::VibeGccController;
 use crate::media_caps::MediaCapabilityCatalog;
 use crate::protocol::{AppSummary, HostCapabilities};
 
-pub(crate) static VIBE_RUNTIME: Lazy<tokio::runtime::Runtime> = Lazy::new(|| {
+pub(crate) static VIBE_RUNTIME: LazyLock<tokio::runtime::Runtime> = LazyLock::new(|| {
     tokio::runtime::Builder::new_multi_thread()
         .worker_threads(2)
         .thread_name("vibe-quic-rt")
@@ -253,11 +252,13 @@ pub(crate) static VIBE_RUNTIME: Lazy<tokio::runtime::Runtime> = Lazy::new(|| {
 });
 
 pub(crate) static NEXT_HANDLE_ID: AtomicU64 = AtomicU64::new(1);
-pub(crate) static IDENTITIES: Lazy<DashMap<u64, VibeIdentity>> = Lazy::new(DashMap::new);
-pub(crate) static SERVERS: Lazy<DashMap<u64, Arc<VibeQuicServer>>> = Lazy::new(DashMap::new);
-pub(crate) static CLIENTS: Lazy<DashMap<u64, Arc<VibeQuicClient>>> = Lazy::new(DashMap::new);
-pub(crate) static GCC_ENGINES: Lazy<DashMap<u64, Arc<Mutex<VibeGccController>>>> =
-    Lazy::new(DashMap::new);
+pub(crate) static IDENTITIES: LazyLock<DashMap<u64, VibeIdentity>> = LazyLock::new(DashMap::new);
+pub(crate) static SERVERS: LazyLock<DashMap<u64, Arc<VibeQuicServer>>> =
+    LazyLock::new(DashMap::new);
+pub(crate) static CLIENTS: LazyLock<DashMap<u64, Arc<VibeQuicClient>>> =
+    LazyLock::new(DashMap::new);
+pub(crate) static GCC_ENGINES: LazyLock<DashMap<u64, Arc<Mutex<VibeGccController>>>> =
+    LazyLock::new(DashMap::new);
 
 #[inline]
 pub(crate) fn get_server(handle: u64) -> Option<Arc<VibeQuicServer>> {

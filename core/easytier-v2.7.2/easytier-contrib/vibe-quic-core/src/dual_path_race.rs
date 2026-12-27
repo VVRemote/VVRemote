@@ -262,6 +262,7 @@ impl DualPathRaceController {
     /// Clears anti-flap backoff on explicit OS/user network change so a fresh Wi-Fi/cellular link
     /// can break out to native UDP immediately without waiting for a prior link's backoff timer.
     pub fn reset_anti_flap_for_network_change(&self) {
+        crate::lan_discovery::invalidate_local_lan_subnet_cache();
         let mut g = self.inner.lock().unwrap();
         self.cancel_pending_probes(&mut g);
         g.probed_phys_addr = None;
@@ -379,6 +380,7 @@ impl DualPathRaceController {
             .lock()
             .unwrap()
             .arm_cross_path_reorder_window(Instant::now());
+        self.rx_wakeup_notify.notify_one();
         let _ = self.handover_gen.fetch_add(1, Ordering::AcqRel);
         let probe = build_migration_probe_datagram(
             VspMigrationPolicy::WEAK_NET_MIGRATION_PROBE_BYTES,
@@ -548,19 +550,37 @@ impl DualPathRaceController {
         {
             return;
         }
+        self.poll_overlay_rebreakout(now_ns);
+    }
+
+    fn poll_overlay_rebreakout(self: &Arc<Self>, now_ns: u64) {
         let peer = self.tunnel_server_peer_id.load(Ordering::Acquire);
-        let same_lan_overlay = self.hybrid_socket.peer_is_same_lan_overlay(peer);
-        let link = self.hybrid_socket.tunnel_endpoint()
-            .filter(|pipe| pipe.allows_physical_breakout())
-            .and_then(|pipe| pipe.classify_peer_link(peer));
+        let pipe = self
+            .hybrid_socket
+            .tunnel_endpoint()
+            .filter(|pipe| pipe.allows_physical_breakout());
+        let link_class = pipe
+            .as_ref()
+            .and_then(|pipe| pipe.classify_peer_link(peer))
+            .map(|(class, _)| class);
+        let busy = self.breakout_in_flight.load(Ordering::Acquire);
+        let same_lan_overlay = !busy
+            && peer != 0
+            && matches!(link_class, Some(TransportLinkClass::PunchedP2p))
+            && pipe
+                .as_ref()
+                .and_then(|pipe| pipe.peer_underlay_lan_ipv4(peer))
+                .is_some_and(crate::lan_discovery::local_lan_contains_ipv4);
         {
             let mut g = self.inner.lock().unwrap();
             self.cancel_pending_probes(&mut g);
             g.probed_phys_addr = None;
             g.waves_sent = 0;
             g.race_started_ns = 0;
-            if !g.observe_overlay(link.map(|(class, _)| class), same_lan_overlay, now_ns,
-                    self.breakout_in_flight.load(Ordering::Acquire)) {
+            if busy && matches!(link_class, Some(TransportLinkClass::PunchedP2p)) {
+                return;
+            }
+            if !g.observe_overlay(link_class, same_lan_overlay, now_ns, busy) {
                 return;
             }
             if self.breakout_in_flight.compare_exchange(false, true, Ordering::AcqRel, Ordering::Acquire).is_err() {
@@ -880,3 +900,6 @@ fn delayed_relay_discovery_arms_once_and_never_replaces_a_punched_path() {
     assert!(!hotspot.observe_overlay(udp, true, 500_000_010, false));
     assert!(hotspot.observe_overlay(udp, true, 1_120_000_010, false));
 }
+
+#[cfg(test)]
+mod tests_lan;

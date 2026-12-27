@@ -76,17 +76,19 @@ struct VVDevice: Identifiable, Equatable, Codable {
         hdrCapable = try c.decodeIfPresent(Bool.self, forKey: .hdrCapable) ?? false
     }
 
-    func candidateAddresses(reachableMeshIPs: Set<String> = []) -> [String] {
+    func candidateAddresses(reachableMeshIPs: Set<String> = [], lanConfirmed: Bool = false) -> [String] {
         var out: [String] = []
         func push(_ raw: String?) {
             guard let raw, let clean = try? VVEnrollment.endpoint(raw), !out.contains(clean) else { return }
             out.append(clean)
         }
-        push(lanAddress)
-        // A known reachable mesh is preferable to retrying a stale public endpoint.
-        if let mesh = meshAddress, let host = mesh.split(separator: ":").first,
-           reachableMeshIPs.contains(String(host)) { push(mesh) }
+        let meshLive = meshAddress?.split(separator: ":").first.map { reachableMeshIPs.contains(String($0)) } == true
+        // A cached LAN address can now belong to another machine. Only favour
+        // it above a live mesh route while the same key was seen on this LAN.
+        if lanConfirmed || !meshLive { push(lanAddress) }
+        if meshLive { push(meshAddress) }
         push(address)
+        push(lanAddress)
         push(meshAddress)
         return out
     }

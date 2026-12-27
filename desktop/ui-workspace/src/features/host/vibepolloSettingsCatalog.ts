@@ -16,6 +16,7 @@ export interface DesktopSettingField {
   min?: number;
   max?: number;
   step?: number;
+  allowZero?: boolean;
   monospace?: boolean;
   highRisk?: boolean;
   options?: Array<{ value: string; label: string }>;
@@ -137,11 +138,14 @@ function desktopFields(): DesktopSettingCategory[] {
             label: tr('encoder.nvencPreset'),
             description: tr('encoder.nvencHint'),
             kind: 'select',
-            keywords: 'nvenc nvidia preset p1 p3 p5 p7',
+            keywords: 'nvenc nvidia preset p1 p2 p3 p4 p5 p6 p7',
             options: [
               { value: '1', label: tr('encoder.p1') },
+              { value: '2', label: 'P2' },
               { value: '3', label: tr('encoder.p3') },
+              { value: '4', label: 'P4' },
               { value: '5', label: tr('encoder.p5') },
+              { value: '6', label: 'P6' },
               { value: '7', label: tr('encoder.p7') },
             ],
           },
@@ -153,8 +157,12 @@ function desktopFields(): DesktopSettingCategory[] {
             keywords: 'intel qsv arc quicksync',
             options: [
               { value: 'veryfast', label: tr('encoder.fastest') },
-              { value: 'faster', label: tr('encoder.fast') },
+              { value: 'faster', label: tr('encoder.faster') },
+              { value: 'fast', label: tr('encoder.fast') },
               { value: 'medium', label: tr('encoder.standard') },
+              { value: 'slow', label: tr('encoder.slow') },
+              { value: 'slower', label: tr('encoder.slower') },
+              { value: 'veryslow', label: tr('encoder.slowest') },
             ],
           },
           {

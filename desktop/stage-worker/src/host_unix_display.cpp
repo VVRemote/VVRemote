@@ -1,4 +1,7 @@
 #include "host_unix_display.h"
+#if !defined(_WIN32)
+#include "host_unix_recovery.h"
+#endif
 
 namespace vibe::host_daemon::unix_display {
 #if !defined(__APPLE__) && !defined(VIBE_HAS_X11)
@@ -14,7 +17,7 @@ namespace vibe::host_daemon::unix_display {
 
   std::optional<Mode> Output::resolution(uint32_t w, uint32_t h, uint32_t fps) const {
     if (!valid() || w < 320 || h < 240 || w > 8192 || h > 8192) return {};
-    if (mode.width == w && mode.height == h) return mode;
+    if (mode.width == w && mode.height == h && (!fps || fps > 1000 || mode.hz_x100 == fps * 100U)) return mode;
     std::optional<Mode> best;
     const auto target = fps >= 1 && fps <= 1000 ? fps * 100 : mode.hz_x100;
     auto score = [&](const Mode &m) {
@@ -25,9 +28,13 @@ namespace vibe::host_daemon::unix_display {
     for (const auto &candidate : choices) {
       // A new X11 scale on an unchanged scanout is not a physical mode.
       if (root_w && candidate.scale != 100) continue;
-      if (candidate.width == w && candidate.height == h && (!best || score(candidate) < score(*best)))
+      if (candidate.width != w || candidate.height != h) continue;
+      if (!best || score(candidate) < score(*best) ||
+          (score(candidate) == score(*best) && candidate.hz_x100 > best->hz_x100))
         best = candidate;
     }
+    if (mode.width == w && mode.height == h &&
+        (!best || best->id == mode.id || score(mode) <= score(*best))) return mode;
     return best;
   }
 
@@ -66,8 +73,15 @@ namespace vibe::host_daemon::unix_display {
       desired.root_w = choice.width;
       desired.root_h = choice.height;
     }
+#if !defined(_WIN32)
+    auto *recovery = Recovery::current();
+    if (recovery && !recovery->prepare(active, desired)) return false;
+#endif
     const bool written = writer_(active, desired);
     auto observed = reader_(active.name, true);
+#if !defined(_WIN32)
+    if (recovery) recovery->observe(observed);
+#endif
     if (observed.matches(desired)) {
       applied_ = observed;
       changed_ = !original_.matches(observed);
@@ -89,6 +103,9 @@ namespace vibe::host_daemon::unix_display {
     try {
       auto current = reader_(original_.name, true);
       if (owns(current)) (void)set(current, original_.mode);
+#if !defined(_WIN32)
+      else if (auto *recovery = Recovery::current()) recovery->observe(current);
+#endif
     } catch (...) {
       // The session is being released and the display may have disappeared.
     }

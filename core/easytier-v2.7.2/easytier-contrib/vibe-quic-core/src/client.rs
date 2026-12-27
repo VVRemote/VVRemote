@@ -16,7 +16,7 @@ use crate::channels::{
 pub use crate::client_handover::{
     MAX_UNCONFIRMED_EPOCH_ADVANCE, WEAK_NET_MIGRATION_PROBE_BYTES, epoch253_forward_distance,
 };
-use crate::client_rx::{ClientRxContext, FrameRecvSpan, spawn_client_rx_tasks};
+use crate::client_rx::{ClientRxContext, RecentFrameSpans, spawn_client_rx_tasks};
 use crate::congestion::{
     KeepAliveTier, SharedGccPacingHandle, build_vsp_endpoint_config, build_vsp_transport_config,
 };
@@ -75,7 +75,7 @@ pub struct VibeQuicClient {
     pub(crate) tw_arrival_tracker: Arc<Mutex<TwSeqArrivalTracker>>,
     pub(crate) video_limits: Arc<crate::video_queue::QueueLimits>,
     pub(crate) rx_wakeup_notify: Arc<tokio::sync::Notify>,
-    pub(crate) recent_frame_spans: Arc<Mutex<VecDeque<FrameRecvSpan>>>,
+    pub(crate) recent_frame_spans: Arc<Mutex<RecentFrameSpans>>,
     pub received_video_shards: Arc<Mutex<VecDeque<(VideoShardHeader, Bytes)>>>,
     pub received_decoded_video_shards: Arc<Mutex<VecDeque<(DecodedVideoShard, u64)>>>,
     pub received_reassembled_frames: Arc<Mutex<VecDeque<ReassembledVideoFrame>>>,
@@ -439,7 +439,7 @@ impl VibeQuicClient {
         let video_limits = Arc::new(crate::video_queue::QueueLimits::default());
         reassembler.lock().unwrap().limits = Some(video_limits.clone());
         let rx_wakeup_notify = Arc::new(tokio::sync::Notify::new());
-        let recent_frame_spans = Arc::new(Mutex::new(VecDeque::with_capacity(16)));
+        let recent_frame_spans = Arc::new(Mutex::new(RecentFrameSpans::new()));
         let video_q = Arc::new(Mutex::new(VecDeque::new()));
         let decoded_video_q = Arc::new(Mutex::new(VecDeque::new()));
         let reassembled_q = Arc::new(Mutex::new(VecDeque::with_capacity(DEFAULT_CLIENT_REASSEMBLED_QUEUE_CAP)));

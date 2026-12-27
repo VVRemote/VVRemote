@@ -282,6 +282,10 @@
 "transfer.reload" = "Refresh";
 "transfer.uploadFolder" = "Upload Folder";
 "transfer.uploadHere" = "Upload Here";
+"transfer.confirmMany" = "Upload %1$@ items to %2$@? Files with the same name will be replaced.";
+"transfer.uploadedMany" = "Uploaded %1$@ items to %2$@.";
+"transfer.uploadItem" = "%1$@ of %2$@ · %3$@";
+"transfer.invalidSelection" = "Choose files or folders with valid, distinct names.";
 "transfer.confirmUpload" = "Upload “%1$@” to %2$@? Files with the same name will be replaced.";
 "transfer.download" = "Download";
 "transfer.progress" = "%1$@ of %2$@";
@@ -307,3 +311,16 @@
 "transfer.received" = "Copied to iPad.";
 "transfer.clipboardFailed" = "Transfer failed. Check the connection, clipboard permission and available text.";
 "transfer.newerCopy" = "Kept the newer text copied on iPad.";
+"files.emptyFolder" = "This folder is empty.";
+"stream.applying" = "Applying…";
+"net.shareCopied" = "Share copied log";
+"net.details" = "Video and connection details";
+"net.captureToSubmit" = "Capture to submission (estimate)";
+"net.receiveDrops" = "Receive drops";
+"net.compositor" = "Negotiated compositor";
+"net.stunWait" = "STUN mapping wait at startup";
+"net.mappingSource" = "Mapping source";
+"net.official" = "Official STUN";
+"net.public" = "Public STUN";
+"net.unmapped" = "No mapping";
+"net.warmed" = "Reused a prewarmed socket.";

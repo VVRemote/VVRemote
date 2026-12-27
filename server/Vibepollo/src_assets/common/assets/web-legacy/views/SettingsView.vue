@@ -1,6 +1,7 @@
 <template>
   <main ref="mainEl" class="flex-1 space-y-6 overflow-x-hidden">
     <header
+      ref="settingsHeader"
       class="sticky top-0 z-20 py-3 bg-light/70 dark:bg-dark/60 backdrop-blur supports-[backdrop-filter]:bg-light/50 supports-[backdrop-filter]:dark:bg-dark/40 border-b border-dark/10 dark:border-light/10"
     >
       <div class="flex items-center justify-between gap-4 flex-wrap">
@@ -167,6 +168,7 @@
     <transition name="slide-fade">
       <div
         v-if="(dirty && !autoSave) || manualUnsaved"
+        ref="saveBar"
         class="fixed inset-x-4 bottom-4 z-30 sm:left-auto sm:right-6 sm:max-w-[calc(100vw-3rem)]"
       >
         <div
@@ -231,6 +233,7 @@ import { useAuthStore } from '@/stores/auth';
 import { http } from '@/http';
 import { storeToRefs } from 'pinia';
 import { useI18n } from 'vue-i18n';
+import { useLegacyScrollPaddingOverlay } from '@/composables/useLegacyScrollPaddingOverlay';
 
 const store = useConfigStore();
 const { config, metadata } = storeToRefs(store);
@@ -261,6 +264,11 @@ const unsavedLabel = computed(() =>
 );
 
 const mainEl = ref(null);
+const settingsHeader = ref<HTMLElement | null>(null);
+const saveBar = ref<HTMLElement | null>(null);
+const saveBarVisible = computed(() => (dirty.value && !autoSave.value) || manualUnsaved.value);
+useLegacyScrollPaddingOverlay(settingsHeader, { edge: 'top', stack: true });
+useLegacyScrollPaddingOverlay(saveBar, { edge: 'bottom', active: saveBarVisible });
 const searchQuery = ref('');
 const searchOpen = ref(false);
 const searchResults = ref([]);

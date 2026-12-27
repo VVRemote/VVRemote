@@ -104,6 +104,14 @@ namespace vibe::quic {
       uint32_t lease_secs = policy::kDefaultGatewayPortMapLeaseSec
     ) noexcept;
 
+    static bool stop_gateway_port_mapper() noexcept;
+
+    static bool set_manual_wan_endpoint(
+      const std::string &host,
+      uint16_t external_port,
+      uint16_t fallback_internal_port
+    ) noexcept;
+
     [[nodiscard]] static std::string query_mapped_wan_endpoint() noexcept;
 
     explicit VspServerRuntime(VspServerConfig cfg);

@@ -360,3 +360,105 @@ fn test_r19_vp01_paired_secret_blocks_public_host_pubkey_harvester() {
         Some(None),
     );
 }
+
+#[test]
+fn test_r18_tw_arrival_tracker_exact_8pkt_reorder_and_large_jump_accounting() {
+    // 1. Exact 8-packet reorder (back == REORDER_HORIZON_PACKETS == 8) heals without false loss.
+    let mut t = TwSeqArrivalTracker::new();
+    t.record_arrival(100, 100_000, 100_000, 1144);
+    for seq in 102u32..=109u32 {
+        t.record_arrival(seq, seq as u64 * 1_000, seq as u64 * 1_000, 1144);
+    }
+    t.record_arrival(101, 101_000, 110_000, 1144); // back = 109 - 101 == 8
+    let (recv, lost, _) = t.drain_window_snapshot(48);
+    assert_eq!((recv, lost), (10, 0), "exact 8-packet reorder must heal to 0 loss");
+
+    // 2. Large jump (delta >= 128) immediately after startup must not charge pre-startup slots.
+    let mut t_start = TwSeqArrivalTracker::new();
+    t_start.record_arrival(50, 50_000, 50_000, 1144);
+    t_start.record_arrival(50 + 128, 178_000, 178_000, 1144);
+    // 127 missing slots (51..=177): 120 matured + 7 still inside reorder horizon.
+    let (r_start, l_start, _) = t_start.drain_window_snapshot(48);
+    assert_eq!((r_start, l_start), (2, 120));
+
+    // 3. Large jump (delta >= 128) in steady state after matured losses were already drained
+    //    must not double-count previously drained holes.
+    let mut t_steady = TwSeqArrivalTracker::new();
+    for seq in (100u32..=130u32).filter(|&s| s != 105 && s != 110) {
+        t_steady.record_arrival(seq, seq as u64 * 1_000, seq as u64 * 1_000, 1144);
+    }
+    let (_, first_lost, _) = t_steady.drain_window_snapshot(48);
+    assert_eq!(first_lost, 2);
+    // Jump by 128 from 130 -> 258: only the 120 newly matured gaps (131..=250) should be counted.
+    t_steady.record_arrival(258, 258_000, 258_000, 1144);
+    let (r_jump, l_jump, _) = t_steady.drain_window_snapshot(48);
+    assert_eq!((r_jump, l_jump), (1, 120));
+}
+
+#[test]
+fn test_r18_post_migration_confirmation_resets_tracker_and_preserves_gcc_ramp() {
+    use crate::client_rx::take_post_migration_confirmation_feedback;
+    use crate::gcc::{LossRecoveryAction, VibeGccController};
+    use crate::protocol::TransportFeedbackPacket;
+    use crate::reassembler::VideoFrameReassembler;
+    use std::sync::atomic::{AtomicU32, Ordering};
+
+    let fb_seq = AtomicU32::new(10);
+    let mut reasm = VideoFrameReassembler::new();
+    let mut tw = TwSeqArrivalTracker::new();
+
+    // No media observed yet -> no confirmation packet emitted.
+    assert!(
+        take_post_migration_confirmation_feedback(&reasm, &mut tw, || {
+            fb_seq.fetch_add(1, Ordering::AcqRel)
+        })
+        .is_none()
+    );
+
+    // Record authoritative LTR state on track 0 and pre-migration media with heavy packet loss.
+    reasm.mark_ltr_slot_decoded(0, 1);
+    for seq in [100u32, 101, 115, 116, 117, 118, 119, 120, 121, 122, 123, 124] {
+        tw.record_arrival(seq, seq as u64 * 1_000, seq as u64 * 1_000, 1144);
+    }
+    // Simulate client_handover::notify_path_handover having already called reset_media_stats().
+    tw.reset_media_stats();
+
+    let confirm_fb = take_post_migration_confirmation_feedback(&reasm, &mut tw, || {
+        fb_seq.fetch_add(1, Ordering::AcqRel)
+    })
+    .expect("must emit immediate 0x04 confirmation when media arrived before migration");
+
+    assert_eq!(confirm_fb.received_packets_window, 0);
+    assert_eq!(confirm_fb.lost_packets_window, 0);
+    assert!(confirm_fb.samples.is_empty());
+    assert!(confirm_fb.is_authoritative_ltr_state());
+    assert_eq!(confirm_fb.valid_ltr_slots_low2(), 0b10);
+
+    // Tracker must be completely clean after reset (no lingering pre-migration gaps or samples).
+    assert!(!tw.has_observed_media());
+    assert_eq!(tw.drain_window_snapshot(48), (0, 0, vec![]));
+
+    // Feed confirmation into GCC after migration clamp: must clear awaiting_post_migration_fb
+    // without inflating loss or killing handover bitrate recovery!
+    let mut gcc = VibeGccController::new(100_000, 1_500, 60_000, 0);
+    gcc.on_path_changed(None);
+    gcc.enter_transient_handover_clamp(18_000);
+    gcc.set_migration_path_validated(true);
+    let after_confirm = gcc.apply_feedback_at(&confirm_fb, None, 100_000);
+    assert_eq!(after_confirm.recommended_encoder_bitrate_kbps, 18_000);
+
+    // Subsequent clean post-migration feedback must immediately ramp above the 18 Mbps clamp.
+    let clean_fb = TransportFeedbackPacket {
+        feedback_seq: fb_seq.fetch_add(1, Ordering::AcqRel),
+        received_packets_window: 200,
+        lost_packets_window: 0,
+        ..Default::default()
+    };
+    let after_ramp = gcc.apply_feedback_at(&clean_fb, None, 150_000);
+    assert!(
+        after_ramp.recommended_encoder_bitrate_kbps > 30_000,
+        "zero-loss confirmation must not block post-migration ramp, got {} kbps",
+        after_ramp.recommended_encoder_bitrate_kbps
+    );
+    assert_eq!(after_ramp.recovery_action, LossRecoveryAction::None);
+}

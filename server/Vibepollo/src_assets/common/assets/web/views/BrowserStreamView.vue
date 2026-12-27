@@ -183,6 +183,7 @@ const sessionActionPending = ref(false);
 const sessionStatus = ref<SessionStatus | null>(null);
 const startAfterTerminate = ref(false);
 const streamError = ref('');
+const streamActionsEl = ref<HTMLElement | null>(null);
 const streamSurface = ref<HTMLElement | null>(null);
 const standaloneWebApp = ref(false);
 const terminateOpen = ref(false);
@@ -199,6 +200,7 @@ const videoRenderDelayResetThresholdMs = 100;
 const videoRenderDelaySustainMs = 900;
 let audioPlaybackStream: MediaStream | null = null;
 let fullscreenExitEscapePressed = false;
+let focusReleaseEscapeSuppressed = false;
 let fullscreenExitHoldTimer: number | undefined;
 let fullscreenExitSwipe: { pointerId: number; startX: number; startY: number } | null = null;
 let fullscreenKeyboardLockRequest = 0;
@@ -1303,7 +1305,50 @@ function handleFullscreenExitHold(event: KeyboardEvent, type: 'key_down' | 'key_
   return true;
 }
 
+function releaseStreamFocus(): void {
+  releaseForwardedInput();
+  streamSurface.value?.blur();
+  const target = streamActionsEl.value?.querySelector<HTMLButtonElement>('button:not(:disabled)');
+  if (target) {
+    try {
+      target.focus({ preventScroll: true });
+    } catch {
+      target.focus();
+    }
+  }
+}
+
+function handleFocusReleaseShortcut(event: KeyboardEvent, type: 'key_down' | 'key_up'): boolean {
+  if (type === 'key_up') {
+    if (focusReleaseEscapeSuppressed && event.code === 'Escape') {
+      focusReleaseEscapeSuppressed = false;
+      event.preventDefault();
+      event.stopPropagation();
+      return true;
+    }
+    return false;
+  }
+
+  if (event.code === 'Escape' && event.ctrlKey && event.altKey && event.shiftKey) {
+    event.preventDefault();
+    event.stopPropagation();
+    focusReleaseEscapeSuppressed = true;
+    cancelFullscreenExitHold();
+    if (fullscreenActive.value) {
+      releaseForwardedInput();
+      void exitFullscreen();
+    } else {
+      releaseStreamFocus();
+    }
+    return true;
+  }
+
+  focusReleaseEscapeSuppressed = false;
+  return false;
+}
+
 function sendKey(event: KeyboardEvent, type: 'key_down' | 'key_up'): void {
+  if (handleFocusReleaseShortcut(event, type)) return;
   if (handleFullscreenExitHold(event, type)) return;
   if (!inputReady.value) return;
   event.preventDefault();
@@ -1635,35 +1680,39 @@ function exitPseudoFullscreen(): void {
 async function exitFullscreen(): Promise<void> {
   releaseFullscreenKeyboardLock();
 
-  if (currentFullscreenElement()) {
-    const webkitDocument = document as WebKitFullscreenDocument;
-    const exits = [
-      document.exitFullscreen,
-      webkitDocument.webkitExitFullscreen,
-      webkitDocument.webkitCancelFullScreen,
-    ];
-    for (const exit of exits) {
-      if (typeof exit !== 'function') continue;
-      try {
-        await exit.call(document);
-        return;
-      } catch {
-        // Try the next browser-specific exit API.
+  try {
+    if (currentFullscreenElement()) {
+      const webkitDocument = document as WebKitFullscreenDocument;
+      const exits = [
+        document.exitFullscreen,
+        webkitDocument.webkitExitFullscreen,
+        webkitDocument.webkitCancelFullScreen,
+      ];
+      for (const exit of exits) {
+        if (typeof exit !== 'function') continue;
+        try {
+          await exit.call(document);
+          return;
+        } catch {
+          // Try the next browser-specific exit API.
+        }
       }
     }
-  }
 
-  const webkitVideo = videoEl.value as WebKitFullscreenVideoElement | null;
-  if (webkitVideo?.webkitDisplayingFullscreen && webkitVideo.webkitExitFullscreen) {
-    try {
-      webkitVideo.webkitExitFullscreen();
-      return;
-    } catch {
-      // The compatibility fallback may still be active.
+    const webkitVideo = videoEl.value as WebKitFullscreenVideoElement | null;
+    if (webkitVideo?.webkitDisplayingFullscreen && webkitVideo.webkitExitFullscreen) {
+      try {
+        webkitVideo.webkitExitFullscreen();
+        return;
+      } catch {
+        // The compatibility fallback may still be active.
+      }
     }
-  }
 
-  exitPseudoFullscreen();
+    exitPseudoFullscreen();
+  } finally {
+    releaseStreamFocus();
+  }
 }
 
 watch(inputForwarding, (enabled, wasEnabled) => {
@@ -1918,6 +1967,7 @@ onBeforeUnmount(() => {
         :tabindex="streamCollapsed ? -1 : 0"
         :aria-hidden="streamCollapsed ? 'true' : undefined"
         :aria-label="t('ui.browser_stream.stream_surface')"
+        aria-describedby="browser-stream-keyboard-hint"
         @keydown="sendKey($event, 'key_down')"
         @keyup="sendKey($event, 'key_up')"
         @pointerdown="sendPointerButton($event, 'mouse_down')"
@@ -1992,7 +2042,7 @@ onBeforeUnmount(() => {
         </div>
       </div>
 
-      <div class="stream-stage__actions">
+      <div ref="streamActionsEl" class="stream-stage__actions">
         <AppButton
           v-if="connectionPending"
           icon="stop"
@@ -2042,6 +2092,7 @@ onBeforeUnmount(() => {
           {{ inputStatusLabel }}
         </span>
       </div>
+      <p id="browser-stream-keyboard-hint">{{ t('ui.browser_stream.keyboard_release_hint') }}</p>
       <p>{{ t('webrtc.touch_input_hint') }}</p>
     </section>
 

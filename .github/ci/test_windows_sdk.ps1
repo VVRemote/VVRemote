@@ -21,13 +21,18 @@ try {
     Copy-Item -LiteralPath $mock.file -Destination $OutFile
   }
 
-  & $expand @params -Destination "$root/cold"
-  & $expand @params -Destination "$root/warm"
+  $cold = & $expand @params -Destination "$root/cold"
+  $warm = & $expand @params -Destination "$root/warm"
   if ($mock.downloads -ne 1) { throw "Verified cache entry was not reused" }
 
   Copy-Item -LiteralPath "$root/bad.zip" -Destination "$root/cache/sdk.zip" -Force
-  & $expand @params -Destination "$root/repaired"
+  $repaired = & $expand @params -Destination "$root/repaired"
   if ($mock.downloads -ne 2) { throw "Corrupt cache entry was not replaced" }
+  foreach ($source in $cold, $warm, $repaired) {
+    if ($source.Uri -cne $params.Uri -or $source.Sha256 -cne $params.Sha256) {
+      throw "Incorrect SDK provenance"
+    }
+  }
   foreach ($case in "cold", "warm", "repaired") {
     if ((Get-Content -LiteralPath "$root/$case/sdk.h") -ne "verified") { throw "Invalid data in $case" }
   }

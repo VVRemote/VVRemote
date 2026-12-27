@@ -32,7 +32,8 @@ class ApplePlanTests(unittest.TestCase):
             with self.subTest(path=path):
                 self.assertEqual(platforms([path]), ("ipad",))
         self.assertEqual(platforms([desktop, swift]), BOTH)
-        self.assertEqual(platforms(["docs/BUILD_VALIDATION.md", "mobile/moonlight-android/app/src/Test.java",
+        self.assertEqual(platforms(["docs/BUILD_VALIDATION.md", ".github/dependabot.yml",
+                                    "mobile/moonlight-android/app/src/Test.java",
                                     ".github/workflows/android-apk.yml", ".github/workflows/ci.yml",
                                     ".github/ci/expand_verified_sdk.ps1", ".github/ci/test_windows_sdk.ps1",
                                     ".github/ci/desktop_windows.ps1", ".github/ci/android_plan.py"]), ())

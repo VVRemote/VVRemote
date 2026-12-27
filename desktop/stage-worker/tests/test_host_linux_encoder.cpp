@@ -105,17 +105,24 @@ int main(int argc, char **argv) {
     if (avcodec_find_encoder_by_name("libx264")) CHECK(support.software_codecs & 1);
     if (avcodec_find_encoder_by_name("libx265")) CHECK(support.software_codecs & 2);
     const auto vendors = HostVideoEncoder::available_vendors();
+    const auto &working = HostVideoEncoder::working_vendors();
+    CHECK(&working == &HostVideoEncoder::working_vendors());
+    CHECK((std::find(working.begin(), working.end(), "sw") != working.end()) == bool(support.software_codecs));
+    for (const auto &name : working)
+      CHECK(std::find(vendors.begin(), vendors.end(), name) != vendors.end());
     const bool has_qsv = avcodec_find_encoder_by_name("h264_qsv") || avcodec_find_encoder_by_name("hevc_qsv") ||
                          avcodec_find_encoder_by_name("av1_qsv");
     CHECK((std::find(vendors.begin(), vendors.end(), "qsv") != vendors.end()) == has_qsv);
     if (!has_qsv && (support.software_codecs & 1)) {
       HostEncoderSettings absent;
       absent.vendor = "qsv";
+      CHECK(std::find(working.begin(), working.end(), "qsv") == working.end());
       CHECK(round_trip(1, absent, false));
     }
     if (linux_encoder_devices("h264_vaapi").empty()) {
       HostEncoderSettings missing_display;
       missing_display.vendor = "vaapi";
+      CHECK(std::find(working.begin(), working.end(), "vaapi") == working.end());
       const auto fallback = HostVideoEncoder::probe_support(missing_display);
       CHECK(!fallback.codecs && fallback.software_codecs == support.software_codecs);
       if (fallback.software_codecs & 2) CHECK(round_trip(2, missing_display, false));

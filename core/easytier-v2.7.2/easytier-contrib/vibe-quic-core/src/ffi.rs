@@ -11,7 +11,8 @@ use std::time::Duration;
 
 use crate::net_traversal_policy::VspTraversalPolicy;
 use crate::portmap_gateway::{
-    query_global_mapped_wan_endpoint, start_global_gateway_port_mapper,
+    query_global_effective_wan_endpoint, set_global_manual_wan_override,
+    start_global_gateway_port_mapper, stop_global_gateway_port_mapper,
 };
 use crate::stun_mux::probe_stun_binding_sync;
 use crate::{cstr_to_string, ffi_block_on, ffi_catch, get_client, get_server};
@@ -277,6 +278,41 @@ pub extern "C" fn vibe_server_start_gateway_port_mapper(udp_port: u16, lease_sec
     })
 }
 
+/// Stops automatic router UPnP/NAT-PMP/PCP gateway port-mapping and clears any cached automatic lease.
+#[unsafe(no_mangle)]
+pub extern "C" fn vibe_server_stop_gateway_port_mapper() -> c_int {
+    ffi_catch!(-1, || {
+        stop_global_gateway_port_mapper();
+        0
+    })
+}
+
+/// Configures or clears a manual WAN IP or DDNS hostname override (`vsp_external_wan_host` +
+/// `vsp_external_wan_port`). Passing null or empty `host_str` clears the manual override and
+/// restores automatic gateway mapping (`0` = ok, `-1` = invalid port `1..1023` or malformed host).
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn vibe_server_set_manual_wan_endpoint(
+    host_str: *const c_char,
+    external_port: u16,
+    fallback_internal_port: u16,
+) -> c_int {
+    ffi_catch!(-1, || {
+        let host = if host_str.is_null() {
+            String::new()
+        } else {
+            match cstr_to_string(host_str) {
+                Some(s) => s,
+                None => return -1,
+            }
+        };
+        if set_global_manual_wan_override(&host, external_port, fallback_internal_port).is_ok() {
+            0
+        } else {
+            -1
+        }
+    })
+}
+
 /// Writes the active globally routable mapped WAN `"ip:port\0"` into `out_buf`:
 /// - Returns `1` when a verified public WAN mapping exists and fits in `buf_cap`;
 /// - Returns `0` when unmapped or rejected due to `100.64.0.0/10` CGNAT / RFC 1918 double-NAT;
@@ -290,7 +326,7 @@ pub unsafe extern "C" fn vibe_server_query_mapped_wan_endpoint(
         if out_buf.is_null() || buf_cap < 8 {
             return -1;
         }
-        let Some(addr) = query_global_mapped_wan_endpoint() else {
+        let Some(addr) = query_global_effective_wan_endpoint(0) else {
             unsafe {
                 *out_buf = 0;
             }

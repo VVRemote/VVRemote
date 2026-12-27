@@ -3,7 +3,17 @@ import Foundation
 /// Both halves come from one sample of vsp.network-metrics.v1. Missing rates
 /// are normal on the first sample of each path and never mean zero traffic.
 struct VVNetworkSample: Decodable, Equatable {
+    /// This is the existing controller path-setup measurement, not a live RTT.
+    /// Reading it never sends an extra probe or discloses a mapped endpoint.
+    struct Startup: Decodable, Equatable {
+        let stun_us: UInt32?
+        let mapping_source: UInt32?
+        let warmed: Bool?
+        var mappingWaitMs: Double? { stun_us.map { Double($0) / 1000 } }
+    }
+
     struct Side: Decodable, Equatable {
+        let p2p_startup: Startup?
         let route: Int32
         let rtt_us: UInt64
         let jitter_us: UInt32?
@@ -45,9 +55,14 @@ struct VVNetworkSample: Decodable, Equatable {
 
 /// The diagnostics opt-in belongs to a single live handle. It is never a
 /// stream preference and never follows the HUD across a reconnect.
-struct VVNetworkDiagnostics {
+struct VVNetworkDiagnostics: Equatable {
+    private struct Pending: Equatable {
+        let ticket: UUID
+        let enabled: Bool
+    }
+
     private var client: UInt64?
-    private var pending: (ticket: UUID, enabled: Bool)?
+    private var pending: Pending?
     private var acknowledged = false
     private(set) var latest: VVNetworkSample?
     private(set) var hasHistory = false
@@ -68,7 +83,7 @@ struct VVNetworkDiagnostics {
         if self.client != client { observe(client: client, sample: nil) }
         guard isOn != enabled else { return nil }
         let id = UUID()
-        pending = (id, enabled)
+        pending = Pending(ticket: id, enabled: enabled)
         failed = false
         return id
     }

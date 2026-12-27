@@ -27,7 +27,7 @@
 #endif
 
 #include "imgui_stage_hud.h"
-#include "qt_free_compat.h"
+#include "secure_memory.h"
 #include "stage_ffmpeg_decoder.h"
 #include "stage_live_window.h"
 #if defined(__APPLE__)
@@ -181,6 +181,14 @@ int main(int argc, char **argv) {
     },
     [](const vibe::stage::VideoSidebandMetadata & /*hdr_meta*/) {}
   );
+  transport.set_connect_progress_callback([](std::string_view phase, uint64_t elapsed_ms) {
+    const nlohmann::json progress_msg = {
+      {"event", "STAGE_PROGRESS"},
+      {"phase", phase},
+      {"elapsed_ms", elapsed_ms},
+    };
+    std::cout << progress_msg.dump() << "\n" << std::flush;
+  });
   const int connect_rc = transport.connect_preflight_and_start(launch_cfg, live_network);
   vibe::stage::secure_zero_memory(launch_cfg.client_pkcs8_hex.data(), launch_cfg.client_pkcs8_hex.size());
   launch_cfg.client_pkcs8_hex.clear();
@@ -191,16 +199,9 @@ int main(int argc, char **argv) {
 
   if (connect_rc != 0) {
     clear_mesh_secret();
-    const nlohmann::json abort_msg = {
-      {"event", "STAGE_ABORT"},
-      {"code", connect_rc},
-      {"reason", connect_rc == VSP_CONNECT_ERR_SECURITY_PIN_REJECTED
-                   ? "security_pin_rejected"
-                   : connect_rc == VSP_ERR_PRIVACY_UNAVAILABLE ? "privacy_unavailable"
-                   : connect_rc == VSP_ERR_APP_UNAVAILABLE ? "app_unavailable"
-                   : connect_rc == VSP_ERR_DISPLAY_UNAVAILABLE ? "display_unavailable"
-                   : (connect_rc == VSP_CONNECT_ERR_SELF_LOOPBACK ? "self_loopback_blocked" : "connect_failed")},
-    };
+    const nlohmann::json abort_msg = vibe::stage::build_stage_abort_json(
+      connect_rc, transport.last_p2p_diagnostic(), "connect_failed"
+    );
     std::cout << abort_msg.dump() << "\n" << std::flush;
     return map_connect_error_to_process_exit(connect_rc);
   }
@@ -251,20 +252,16 @@ int main(int argc, char **argv) {
     );
     clear_mesh_secret();
     if (rc != 0) {
+      const auto diag = transport.last_p2p_diagnostic();
       if (rc == VSP_ERR_CONNECTION_TIMED_OUT || rc == VSP_ERR_HOST_DISCONNECTED) {
         transport.teardown_abrupt();
       } else {
         transport.teardown();
       }
-      const char *reason = rc == VSP_ERR_HOST_DISCONNECTED
-        ? "host_disconnected"
-        : rc == VSP_ERR_PRIVACY_UNAVAILABLE ? "privacy_unavailable"
-        : rc == VSP_ERR_APP_UNAVAILABLE ? "app_unavailable"
-        : rc == VSP_ERR_DISPLAY_UNAVAILABLE ? "display_unavailable"
-        : (rc == VSP_ERR_CONNECTION_TIMED_OUT
-             ? "connection_timed_out"
-             : (rc == VSP_CONNECT_ERR_SECURITY_PIN_REJECTED ? "security_pin_rejected" : "presentation_failed"));
-      const nlohmann::json error {{"event", "STAGE_ABORT"}, {"code", rc}, {"reason", reason}};
+      const char *default_reason = rc == VSP_ERR_CONNECTION_TIMED_OUT
+        ? "connection_timed_out"
+        : "presentation_failed";
+      const nlohmann::json error = vibe::stage::build_stage_abort_json(rc, diag, default_reason);
       std::cout << error.dump() << "\n" << std::flush;
       return rc;
     }

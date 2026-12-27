@@ -2,10 +2,14 @@
 from pathlib import Path
 import re
 
+from android_exports import app_symbols, java_code
+from pin_actions import run as check_action_pins
 from quality_tokens import check_tokens
 
 root = Path(__file__).resolve().parents[2]
 check_tokens(root, staged=False)
+if check_action_pins(root / ".github"):
+    raise SystemExit("Review the GitHub Actions references in .github/ci/pin_actions.py")
 
 for p in sorted((root / "desktop/ui-workspace/src").rglob("*")):
     if p.is_file() and p.suffix in {".ts", ".tsx"}:
@@ -18,7 +22,7 @@ for rel in [
     "desktop/stage-worker/src/stage_ipc_main.cpp",
     "desktop/stage-worker/src/vsp_stream_transport.h",
     "desktop/stage-worker/src/imgui_stage_hud.h",
-    "desktop/stage-worker/src/qt_free_compat.h",
+    "desktop/stage-worker/src/secure_memory.h",
     "desktop/stage-worker/tests/test_stage_worker_contracts.cpp",
 ]:
     n = len((root / rel).read_text(encoding="utf-8").splitlines())
@@ -243,12 +247,18 @@ rpc = set(re.findall(r'method\s*==\s*"(host\.\w+)"', code(native / "host_daemon_
 host_calls = set(re.findall(r'"(host\.\w+)"', "\n".join(code(p) for p in (tauri / "src").rglob("*.rs"))))
 assert rpc <= host_calls, f"Host extension without a workbench caller: {rpc - host_calls}"
 
-native_method = re.compile(r"\bnative\s+\w+(?:\[\])?\s+(native\w+)\s*\(")
-android_methods = set(native_method.findall(code(java_dir / "VibeQuicNativeBridge.java")))
-java_calls = native_method.sub("", "\n".join(code(p) for p in java_dir.parent.rglob("*.java")))
-android_uses = set(re.findall(r"\b(native\w+)\s*\(", java_calls))
-android_uses.update(re.findall(r"\bVibeQuicNativeBridge::(native\w+)", java_calls))
-assert android_methods and android_methods <= android_uses, f"Unused VSP JNI methods: {android_methods - android_uses}"
+# The upstream SDK runs a VPN. VVRemote builds the default zero-TUN variant.
+jni = rust_dir.parent.parent / "easytier-android-jni/src"
+bindings = "\n".join(code(p) for p in jni.glob("*.rs") if not p.name.startswith("test"))
+entry = r'pub\s+(?:unsafe\s+)?extern\s+"(?:system|C)"\s+fn\s+(Java_\w+)\s*\('
+jni_exports = set(re.findall(entry, bindings))
+sdk_only = set(re.findall(r'#\[cfg\(feature = "kotlin-vpn"\)\]\s*#\[unsafe\(no_mangle\)\]\s*' + entry, bindings))
+app = app_symbols(check_calls=True)
+sdk = java_code(jni.parent / "kotlin/com/easytier/jni/EasyTierJNI.kt")
+sdk_methods = {"Java_com_easytier_jni_EasyTierJNI_" + name
+               for name in re.findall(r"\bexternal\s+fun\s+(\w+)\s*\(", sdk)}
+assert sdk_only and sdk_only == sdk_methods - app, f"Kotlin SDK JNI mismatch: {sdk_only ^ (sdk_methods - app)}"
+assert jni_exports - sdk_only == app, f"Android app JNI mismatch: {(jni_exports - sdk_only) ^ app}"
 
 
 def vsp_symbols(text):
@@ -258,7 +268,6 @@ def vsp_symbols(text):
 server = root / "server/Vibepollo/src"
 header = server / "vibe_quic/vibe_quic_ffi.h"
 loader = header.with_name("vibe_quic_ffi_loader.h")
-jni = rust_dir.parent.parent / "easytier-android-jni/src"
 abi = vsp_symbols(code(header))
 exports = set(re.findall(r'\bextern "C" fn (vibe_\w+)\s*\(', "\n".join(code(p) for p in rust_dir.rglob("*.rs"))))
 assert abi and abi == exports, f"Rust/C VSP exports differ: {abi ^ exports}"

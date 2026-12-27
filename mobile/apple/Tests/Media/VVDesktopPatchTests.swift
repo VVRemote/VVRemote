@@ -149,7 +149,7 @@ final class VVDesktopPatchTests: XCTestCase {
 
     func testMetalMovesReadOriginalThenPixelsReplaceAndCenterExpands() throws {
         try XCTSkipUnless(MTLCreateSystemDefaultDevice() != nil, "No Metal device on this simulator")
-        let metal = try XCTUnwrap(VVMetalDesktop())
+        let metal = try VVMetalDesktop()
         let base = try stripes(width: 64, height: 64)
         let update = try XCTUnwrap(parse(swapBytes()))
         func render(_ source: CVPixelBuffer, _ canvas: VVDesktopLayout, _ patch: VVDesktopPatch?) throws -> CVPixelBuffer {

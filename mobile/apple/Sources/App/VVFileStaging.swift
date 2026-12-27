@@ -12,6 +12,35 @@ extension VVRemoteFileLocation {
     }
 }
 
+/// Freeze the selected destination before confirmation. Two selected paths
+/// with the same leaf would silently replace each other on the host.
+struct VVUploadSelection {
+    let sources: [URL]
+    let destination: String
+
+    init?(_ urls: [URL], destination: String) {
+        guard !urls.isEmpty, !destination.isEmpty, !destination.utf8.contains(0) else { return nil }
+        var names = Set<String>()
+        for url in urls {
+            let leaf = url.lastPathComponent
+            guard url.isFileURL, VVSession.isFolderName(leaf), names.insert(leaf.lowercased()).inserted else {
+                return nil
+            }
+        }
+        self.sources = urls
+        self.destination = destination
+    }
+
+    func message(confirming: Bool) -> String {
+        if sources.count == 1 {
+            return VVAppLocale.format(confirming ? "transfer.confirmUpload" : "transfer.uploaded",
+                                      [sources[0].lastPathComponent, destination])
+        }
+        return VVAppLocale.format(confirming ? "transfer.confirmMany" : "transfer.uploadedMany",
+                                  [String(sources.count), destination])
+    }
+}
+
 enum VVFileStaging {
     // The transfer worker discards its private copy after closing the stream.
     // A new launch also removes copies left behind by a terminated process.

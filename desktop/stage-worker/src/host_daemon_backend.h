@@ -287,7 +287,7 @@ namespace vibe::host_daemon {
     }
 
     HostSettingSupport setting_support() const {
-      return {host_platform, HostVideoEncoder::available_vendors(), HostSessionDisplay::output_names(),
+      return {host_platform, HostVideoEncoder::working_vendors(), HostSessionDisplay::output_names(),
               HostOpusAudioEncoder::probe_frame_duration_us() != 0, !is_self_test() && host_uplink_mic_supported(),
 #if defined(VIBE_HAS_FFMPEG)
               true, encoder_codecs_.load()};
@@ -643,6 +643,9 @@ namespace vibe::host_daemon {
         }
         if (root.contains("config") && root["config"].is_object()) {
           migrate_mesh_defaults(root["config"]);
+          // Older releases wrote UPnP=true by default, before an opt-in was available.
+          if (!root["config"].contains("easytier_transport_policy"))
+            root["config"]["easytier_enable_upnp"] = false;
           for (auto it = root["config"].begin(); it != root["config"].end(); ++it) {
             if (it.key() != "vsp_allow_winlogon_secure_desktop" && it.key() != "download_dir" &&
                 !HostExperiments::retired(it.key())) config_store_[it.key()] = it.value();
@@ -877,7 +880,9 @@ namespace vibe::host_daemon {
         config_store_.value("vsp_vdd_disconnect_grace_sec", 300U),
         false
       );
-      coord.configure_gateway_port_mapper(config_store_.value("upnp", true), 3600U);
+      coord.configure_gateway_port_mapper(!is_self_test() && config_store_.value("easytier_enable_upnp", false), 3600U);
+      coord.configure_manual_wan_endpoint(is_self_test() ? std::string{} : host_setting_text(config_store_, "vsp_external_wan_host"),
+        vibe::policy::clamp_vsp_external_wan_port(config_store_.value("vsp_external_wan_port", 0)));
 
       const bool start = rebind_quic || !coord.is_active();
       if (start) {
@@ -969,7 +974,7 @@ namespace vibe::host_daemon {
     std::atomic<uint32_t> stream_bitrate_kbps_ {40000U};
     HostExperiments experiments_;
     bool capture_available_ = false;
-    std::atomic<uint32_t> encoder_codecs_ {7}, video_codecs_ {0}, hardware_codecs_ {0};
+    std::atomic<uint32_t> encoder_codecs_ {0}, video_codecs_ {0}, hardware_codecs_ {0};
     std::atomic<bool> prefer_hevc_ {false};
     std::atomic<bool> stream_audio_ {true};
     std::atomic<CapturePreference> capture_ {CapturePreference::Auto};

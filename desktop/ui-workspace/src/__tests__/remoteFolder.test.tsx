@@ -52,6 +52,26 @@ describe('create a folder on a paired host', () => {
     expect(invoke).toHaveBeenCalledTimes(4);
   });
 
+  it('cancels only the pending download and waits for its result', async () => {
+    const invoke = await open();
+    invoke.mockResolvedValueOnce(undefined)
+      .mockResolvedValueOnce({ ...listing, entries: [{ name, is_dir: true, size: 0 }] });
+    fireEvent.click(button(tr('files.create')));
+    const receive = await screen.findByRole('button', { name: tr('files.receiveItem', name) });
+    let finish!: () => void;
+    invoke.mockReturnValueOnce(new Promise(resolve => { finish = () => resolve({ cancelled: true }); }))
+      .mockResolvedValueOnce(true);
+    fireEvent.click(receive);
+    const { transferId } = invoke.mock.calls[4][1] as { transferId: string };
+    expect(transferId).toBeTruthy();
+    fireEvent.click(button(tr('files.cancelDownload')));
+    expect(invoke).toHaveBeenLastCalledWith('cancel_remote_file_transfer', { deviceId: device.device_id, transferId });
+    expect(receive).toBeDisabled();
+    finish();
+    expect(await screen.findByText(tr('files.cancelled'))).toBeVisible();
+    expect(receive).toBeEnabled();
+  });
+
   it('never submits paths and keeps the draft after a denied write', async () => {
     const invoke = await open();
     for (const unsafe of ['', ' ', '.', '..', '.vsp_part_tmp', 'a/b', 'a\\b', 'D:', 'x\0y', 'a\n']) {

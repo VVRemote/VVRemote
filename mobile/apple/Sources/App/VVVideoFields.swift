@@ -43,11 +43,11 @@ struct VVVideoFields: View {
     var tier: VVRouteTier = .lan
 
     var body: some View {
-        let screen = UIScreen.main
-        let px = screen.nativeBounds.size
+        let screen = VVMediaPlayer.activeScreen
+        let px = screen?.nativeBounds.size ?? .zero
         let w = StreamProfile.evenDimension(max(px.width, px.height), fallback: 2732)
         let h = StreamProfile.evenDimension(min(px.width, px.height), fallback: 2048)
-        let maximum = min(144, max(30, screen.maximumFramesPerSecond))
+        let maximum = min(144, max(30, screen?.maximumFramesPerSecond ?? 60))
         Picker("settings.resolution", selection: $size) {
             if tier != .lan { Text("net.followLan").tag(VVLiveVideo.lanSize) }
             (Text("settings.nativeRetina") + Text(verbatim: " (\(w)×\(h))")).tag("native")

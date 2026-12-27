@@ -15,19 +15,43 @@ import java.nio.charset.StandardCharsets;
 
 public class CacheHelper {
     public static File openPath(boolean createPath, File root, String... path) {
-        File f = root;
-        for (int i = 0; i < path.length; i++) {
-            String component = path[i];
-
-            if (i == path.length - 1) {
-                if (createPath) {
-                    f.mkdirs();
+        if (root == null || path == null || path.length == 0) {
+            throw new SecurityException("Missing cache path");
+        }
+        try {
+            // Android may alias the root. Each child must keep its exact name
+            // and parent, including entries under different hosts in one cache.
+            File file = root.getCanonicalFile();
+            for (String name : path) {
+                if (name == null || name.isEmpty() || ".".equals(name) || "..".equals(name)
+                        || name.indexOf('/') >= 0 || name.indexOf('\\') >= 0 || name.indexOf('\0') >= 0) {
+                    throw new SecurityException("Invalid cache entry");
+                }
+                file = new File(file, name);
+                if (!file.equals(file.getCanonicalFile())) {
+                    throw new SecurityException("Invalid cache entry");
                 }
             }
-
-            f = new File(f, component);
+            if (createPath) {
+                File parent = file.getParentFile();
+                if (parent == null || (!parent.isDirectory() && !parent.mkdirs() && !parent.isDirectory())) {
+                    throw new IOException("Cannot create cache directory");
+                }
+            }
+            return file;
+        } catch (IOException failure) {
+            throw new SecurityException("Cannot resolve cache path", failure);
         }
-        return f;
+    }
+
+    // The application list is optional. Let readers and pollers handle invalid
+    // host identifiers as a cache miss without interrupting a live connection.
+    private static File cacheFile(boolean createPath, File root, String... path) throws FileNotFoundException {
+        try {
+            return openPath(createPath, root, path);
+        } catch (SecurityException rejected) {
+            throw new FileNotFoundException("Cache entry unavailable");
+        }
     }
 
     public static long getFileSize(File root, String... path) {
@@ -43,11 +67,11 @@ public class CacheHelper {
     }
 
     public static InputStream openCacheFileForInput(File root, String... path) throws FileNotFoundException {
-        return new BufferedInputStream(new FileInputStream(openPath(false, root, path)));
+        return new BufferedInputStream(new FileInputStream(cacheFile(false, root, path)));
     }
 
     public static OutputStream openCacheFileForOutput(File root, String... path) throws FileNotFoundException {
-        return new BufferedOutputStream(new FileOutputStream(openPath(true, root, path)));
+        return new BufferedOutputStream(new FileOutputStream(cacheFile(true, root, path)));
     }
 
     public static void writeInputStreamToOutputStream(InputStream in, OutputStream out, long maxLength) throws IOException {

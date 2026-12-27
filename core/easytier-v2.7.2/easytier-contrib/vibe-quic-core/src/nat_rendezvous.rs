@@ -8,10 +8,9 @@ pub(crate) mod warm;
 use std::collections::HashSet;
 use std::net::{IpAddr, Ipv4Addr, SocketAddr, UdpSocket};
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, LazyLock, Mutex};
 use std::time::{Duration, Instant};
 
-use once_cell::sync::Lazy;
 use prost::Message;
 use quinn::Connection;
 use ring::rand::{SecureRandom, SystemRandom};
@@ -29,7 +28,7 @@ use crate::nat_punch::{
 use crate::net_policy::{VspSyntheticFirewallPolicy, VspTraversalPolicy};
 use crate::phys_dns::resolve_host_bypassing_fake_ip;
 use crate::phys_net::{bind_physical_udp_socket, preflight_physical_route};
-use crate::portmap_gateway::query_global_mapped_wan_endpoint;
+use crate::portmap_gateway::query_global_effective_wan_endpoint;
 use crate::protocol::{
     FRAME_P2P_RENDEZVOUS_REQUEST, FRAME_P2P_RENDEZVOUS_RESPONSE, P2pRendezvousRequest,
     P2pRendezvousResponse, read_control_frame_raw, write_control_frame,
@@ -52,17 +51,18 @@ const RENDEZVOUS_RPC_TIMEOUT: Duration = Duration::from_millis(1_500);
 const SERVER_PUNCH_WAVES: usize = 4;
 const SERVER_PROBES_PER_WAVE: usize = 48;
 
-pub(crate) static GLOBAL_BREAKOUT_COORDINATOR: Lazy<DirectRaceCoordinator> =
-    Lazy::new(DirectRaceCoordinator::new);
+pub(crate) static GLOBAL_BREAKOUT_COORDINATOR: LazyLock<DirectRaceCoordinator> =
+    LazyLock::new(DirectRaceCoordinator::new);
 static NETWORK_GENERATION:std::sync::atomic::AtomicU64=std::sync::atomic::AtomicU64::new(0);
-static CACHED_STUN_TARGETS: Lazy<Mutex<Option<(u64,Option<u32>,Instant, Vec<SocketAddr>)>>> =
-    Lazy::new(|| Mutex::new(None));
-static CACHED_HOST_STUN_OBS: Lazy<
+static CACHED_STUN_TARGETS: LazyLock<Mutex<Option<(u64,Option<u32>,Instant, Vec<SocketAddr>)>>> =
+    LazyLock::new(|| Mutex::new(None));
+static CACHED_HOST_STUN_OBS: LazyLock<
     Mutex<Option<(u64, u64, SocketAddr, Instant, SocketAddr, NatMappingBehavior, i32)>>,
-> = Lazy::new(|| Mutex::new(None));
+> = LazyLock::new(|| Mutex::new(None));
 
 #[cfg(test)]
-static TEST_STUN_SERVERS: Lazy<Mutex<Option<Vec<SocketAddr>>>> = Lazy::new(|| Mutex::new(None));
+static TEST_STUN_SERVERS: LazyLock<Mutex<Option<Vec<SocketAddr>>>> =
+    LazyLock::new(|| Mutex::new(None));
 
 #[cfg(test)]
 #[allow(dead_code)]
@@ -115,6 +115,7 @@ pub fn invalidate_observations(){
     NETWORK_GENERATION.fetch_add(1,Ordering::AcqRel);
     if let Ok(mut g)=CACHED_STUN_TARGETS.lock(){*g=None}
     if let Ok(mut g)=CACHED_HOST_STUN_OBS.lock(){*g=None}
+    crate::lan_discovery::invalidate_local_lan_subnet_cache();
 }
 
 pub(crate) fn resolve_public_stun_targets(physical_if_index: Option<u32>) -> Vec<SocketAddr> {
@@ -171,18 +172,30 @@ fn detect_local_global_ipv6(port: u16, physical_if_index: Option<u32>) -> Option
     Some(SocketAddr::new(IpAddr::V6(v6), port))
 }
 
-pub(crate) fn gather_local_direct_endpoints(port: u16, physical_if_index: Option<u32>) -> Vec<SocketAddr> {
+fn gather_local_direct_endpoints_with_subnets(
+    port: u16,
+    physical_if_index: Option<u32>,
+    subnets: &[(Ipv4Addr, u8)],
+) -> Vec<SocketAddr> {
     let mut out = Vec::with_capacity(9);
     if port == 0 {
         return out;
     }
-    for v4 in enumerate_local_lan_ipv4s().into_iter().take(8) {
+    for &(v4, _) in subnets.iter().take(8) {
         out.push(SocketAddr::new(IpAddr::V4(v4), port));
     }
     if let Some(v6_sa) = detect_local_global_ipv6(port, physical_if_index) {
         out.push(v6_sa);
     }
     out
+}
+
+pub(crate) fn gather_local_direct_endpoints(port: u16, physical_if_index: Option<u32>) -> Vec<SocketAddr> {
+    if port == 0 {
+        return Vec::new();
+    }
+    let subnets = enumerate_local_lan_ipv4_subnets();
+    gather_local_direct_endpoints_with_subnets(port, physical_if_index, &subnets)
 }
 
 struct ClientPhysicalObservation {
@@ -452,12 +465,14 @@ pub(crate) async fn handle_server_p2p_rendezvous(
 
     let os_local = state.hybrid_socket.os_local_addr();
     let host_port = os_local.port();
-    let mut direct_addrs = gather_local_direct_endpoints(host_port, None);
+    let local_subnets: Vec<(Ipv4Addr, u8)> = enumerate_local_lan_ipv4_subnets();
+    let mut direct_addrs =
+        gather_local_direct_endpoints_with_subnets(host_port, None, &local_subnets);
     if os_local.ip().is_loopback() && os_local.port() != 0 && !direct_addrs.contains(&os_local) {
         direct_addrs.insert(0, os_local);
     }
 
-    let mapped_wan = query_global_mapped_wan_endpoint();
+    let mapped_wan = query_global_effective_wan_endpoint(host_port);
     let (host_wan_opt, host_beh, host_stride) = *observation
         .get_or_init(|| observe_host_47999_stun(&state.hybrid_socket)).await;
     if !state.streaming_client().is_some_and(|c| Arc::ptr_eq(&c, &active)
@@ -476,7 +491,6 @@ pub(crate) async fn handle_server_p2p_rendezvous(
 
     let client_wan = req.client_wan_endpoint.trim().parse::<SocketAddr>().ok();
     let client_beh = decode_nat_behavior(req.client_nat_behavior, req.client_port_stride);
-    let local_subnets: Vec<(Ipv4Addr, u8)> = enumerate_local_lan_ipv4_subnets();
     let raw_client_direct: Vec<SocketAddr> = req
         .client_direct_endpoints
         .iter()

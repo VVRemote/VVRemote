@@ -37,6 +37,8 @@ bash .github/ci/apple_tablet.sh
 
 ## Windows 更新验证
 
+在仓库根目录运行 `pwsh -File .github/ci/desktop_windows.ps1 -PrepareSdkOnly` 可单独准备 SDL2 和 FFmpeg，无需编译器或 Rust 静态库。脚本对缓存和下载的压缩包核对 SHA-256，解压到新目录后检查头文件、导入库和运行库。输出的 `PROVENANCE` 指向 `windows-sdk-provenance.txt`，其中记录两个归档的下载地址与摘要。Windows CI 会将这份清单和原生程序一起交给打包任务。
+
 打包 NSIS 时，将 Windows 原生构建生成的 `vv-update-guard.exe` 放入 `desktop/src-tauri/binaries/`。安装器从自身解包并启动它。先运行 `test_host_privacy_curtain` 和 [更新中断测试](../desktop/stage-worker/tests/test_update_guard.ps1)，再分别验证全新安装、原位更新和隐私保护接管失败时取消安装。静默安装遇到交接失败必须退出。中断测试使用临时目录，检查程序、运行库和无关文件。它没有覆盖系统断电、驱动或注册表回滚。
 
 ## 关闭组网数据中转的直连验证
@@ -69,7 +71,9 @@ cargo test --locked -p easytier-ffi --lib pipe_peer_rpc_tests::deployed::deploye
 
 ## 构建输入与检查
 
-所有外部 GitHub Actions 使用审核过的完整提交 SHA。维护时在 [pin_actions.py](../.github/ci/pin_actions.py) 更新版本及对应的提交，运行 `python3 -B .github/ci/pin_actions.py --write` 后检查差异，再用 `--check` 验证。Windows 的 SDL2、FFmpeg 和 CMake 外部归档均按固定版本和 SHA-256 验证，缓存仅保留下载归档。其他本地检查及可选提交钩子见[源码检查](QUALITY.md)。
+所有外部 GitHub Actions 使用审核过的完整提交 SHA。[Dependabot](../.github/dependabot.yml) 每周分组提出更新。先独立核对上游版本与实际提交，再同步 [pin_actions.py](../.github/ci/pin_actions.py) 中的 `PINS` 及引用该版本的工作流和组合动作，保留版本注释。运行 `python3 -B .github/ci/pin_actions.py --check` 验证。若引用仍写成标签，`--write` 可将已审核的标签换成提交 SHA。共享检查会拒绝清单外的提交，Dependabot 提交的更新也须经过核对。
+
+桌面打包从 `desktop/ui-workspace` 执行 `npm ci`，按锁文件安装 Tauri CLI 和平台二进制。在 `desktop/src-tauri` 下以 `node ../ui-workspace/node_modules/@tauri-apps/cli/tauri.js` 调用。Windows 的 SDL2、FFmpeg 和 CMake 外部归档均按固定版本和 SHA-256 验证，缓存仅保留下载归档。其他本地检查及可选提交钩子见[源码检查](QUALITY.md)。
 
 三个平台只自动取消同一拉取请求中过时的构建。主线连续推送分别执行，多提交推送会补取变更前的提交。无法取得基线时保留完整构建。
 
@@ -79,14 +83,14 @@ cargo test --locked -p easytier-ffi --lib pipe_peer_rpc_tests::deployed::deploye
 - 最终库未命中时，Windows、Linux、各 Android ABI、macOS 和 iPadOS 分开复用 EasyTier 编译依赖。缓存键覆盖 EasyTier 源文件、依赖清单、目标平台、构建配置与工具链。只恢复匹配过的上游文件时间，排除 VV 自身的协议、FFI 和 JNI 产物。查看 Cargo 日志，确认上游是否真正跳过编译，不能只按归档下载成功判断。
 - Linux 还单独保存两份通过验证的上游测试程序，匹配前述完整依赖指纹和测试脚本。命中后核对摘要并重新运行原有测试，至少应通过 39 项核心、7 项 UDP 和 1 项三节点回归。VV 侧的 FFI 测试仍从本次检出源码编译。
 - 构建号只写入 Windows 的版本资源。CI 汇总 C++ 编译请求数、对象复用数和直接命中数。Android 按 NDK 版本和 ABI 查找本地代码缓存。只修改 Rust 时，Gradle 仍执行测试与打包，避免重复保存没变化的项目缓存。
-- 苹果端普通主线按改动范围运行。桥接、公共依赖、版本、许可证、标签、手动触发或无法确认差异时运行两个平台。macOS 复用 npm、CMake 源码与校验过的 FFmpeg 压缩包，解压前重新核对 SHA-256。
+- 苹果端普通主线按改动范围运行。桥接、公共依赖、版本、许可证、标签、手动触发或无法确认差异时运行两个平台。macOS 复用 npm 下载、Clang 编译对象、CMake 和 FFmpeg 归档，解压前重新核对归档的 SHA-256。仅主线写入缓存。
 - 两个平台共用一次前端输出。Tauri 的依赖缓存排除本项目的协议库，当前工作台和协议代码从检出源码编译。原生构建缓存依赖下载、工具包和可复用对象。缓存失效时由正常构建重新生成文件。
-- 相同分支有更新时取消已过时的运行。不同平台出错互不取消，便于同时收集诊断。正常发布保留完整的测试门槛。
+- 不同平台出错互不取消，便于同时收集诊断。正常发布保留完整的测试门槛。
 - 如出现 `google/protobuf/duration.proto` 或 `timestamp.proto` 缺失，检查编译器和标准定义包是否同时安装。Android 资源检查报告旧翻译时，先核对对应默认资源是否已删除，避免屏蔽其他翻译错误。
 
 ## 正式签名
 
-Android 签名作业使用受保护的 `android-signing` 环境，允许 `main` 分支和版本标签。正式发布的人工审批单独使用 `stable-release`。只有 VVRemote/VVRemote 的主线推送、主线手动构建和发布标签推送能触发 Android 正式签名。拉取请求、其他分支和其他仓库只做构建与临时验签，不分发临时证书签名的 APK。签名作业在新的运行器上获取未签名、已对齐的 APK，核对包名、版本号、目标架构和签名证书，并再次检查 16 KiB 对齐。正式包的签名证书 SHA-256 指纹为 `A52B9E32D2A28239D39302E179B945E27E417CC513777F3539CA84A09965F5F3`。该指纹标识证书，安装包本身的文件校验值随版本变化。
+Android 的 `sign-release` 作业通过受保护的 `android-signing` 环境读取签名机密。该环境只允许 `main` 分支和 `v*` 版本标签。正式发布的人工审批单独使用 `stable-release`。只有 VVRemote/VVRemote 的主线推送、主线手动构建和发布标签推送能触发 Android 正式签名。拉取请求、其他分支和其他仓库只做构建与临时验签，不分发临时证书签名的 APK。签名作业在新的运行器上获取未签名、已对齐的 APK，核对包名、版本号、目标架构和签名证书，并再次检查 16 KiB 对齐。正式包的签名证书 SHA-256 指纹为 `A52B9E32D2A28239D39302E179B945E27E417CC513777F3539CA84A09965F5F3`。该指纹标识证书，安装包本身的文件校验值随版本变化。
 
 具体构建目标、缓存键、工具链版本及平台测试记录见 [GitHub Actions](https://github.com/VVRemote/VVRemote/actions)。查看单次构建时，需区分通过、跳过和仅复用编译依赖的任务。
 

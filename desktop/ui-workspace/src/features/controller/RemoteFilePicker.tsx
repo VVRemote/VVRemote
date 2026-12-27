@@ -46,6 +46,8 @@ export function RemoteFilePicker({ device }: { device: FleetDeviceCard }) {
   const [open, setOpen] = useState(false);
   const [busy, setBusy] = useState(false);
   const [pending, setPending] = useState('');
+  const transfer = useRef<{ deviceId: string; transferId: string } | null>(null);
+  const [cancelling, setCancelling] = useState(false);
   const [listing, setListing] = useState<Listing>();
   const [message, setMessage] = useState('');
   const [error, setError] = useState('');
@@ -97,18 +99,32 @@ export function RemoteFilePicker({ device }: { device: FleetDeviceCard }) {
 
   async function receive(entry: Entry) {
     const path = remoteChild(listing?.path ?? '', entry.name);
-    if (!path || pending) return;
+    if (!path || transfer.current) return;
+    const job = { deviceId: device.device_id, transferId: crypto.getRandomValues(new Uint32Array(4)).join('-') };
+    transfer.current = job;
     setError('');
     setMessage('');
     setPending(entry.name);
     try {
       if (!hasTauriInternals()) throw new Error(tr('files.desktopRequired'));
-      const res = await invokeDesktopCommand<{ saved: string }>('download_remote_file', {
-        deviceId: device.device_id, path, directory: entry.is_dir,
+      const res = await invokeDesktopCommand<{ cancelled: true } | { saved: string }>('download_remote_file', {
+        ...job, path, directory: entry.is_dir,
       });
-      setMessage(tr('files.savedTo', res.saved));
+      setMessage('cancelled' in res ? tr('files.cancelled') : tr('files.savedTo', res.saved));
     } catch (e) { setError(String(e)); }
-    finally { setPending(''); }
+    finally { transfer.current = null; setPending(''); setCancelling(false); }
+  }
+
+  async function cancelDownload() {
+    const job = transfer.current;
+    if (!job || cancelling) return;
+    setCancelling(true);
+    try {
+      const accepted = await invokeDesktopCommand<boolean>('cancel_remote_file_transfer', job);
+      if (!accepted && transfer.current === job) setCancelling(false);
+    } catch (e) {
+      if (transfer.current === job) { setCancelling(false); setError(String(e)); }
+    }
   }
 
   function close() { ++serial.current; setOpen(false); }
@@ -169,7 +185,12 @@ export function RemoteFilePicker({ device }: { device: FleetDeviceCard }) {
             {!atRoot && !listing?.entries?.length && <p className="p-4 text-sm text-vd-muted">{tr('files.empty')}</p>}
           </>}
         </div>
-        <p className="break-all text-xs text-vd-muted" role="status">{done || tr('files.downloadHint')}</p>
+        <div className="flex items-center gap-2">
+          <p className="min-w-0 flex-1 break-all text-xs text-vd-muted" role="status">{done || tr('files.downloadHint')}</p>
+          {pending && <Button size="sm" disabled={cancelling} onClick={() => void cancelDownload()}>
+            {tr('files.cancelDownload')}
+          </Button>}
+        </div>
       </div>
     </ModalDialog>
   </>;

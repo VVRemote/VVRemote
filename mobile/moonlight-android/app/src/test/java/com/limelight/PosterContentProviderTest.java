@@ -68,6 +68,12 @@ public class PosterContentProviderTest {
         assertThrows(FileNotFoundException.class, () -> provider.openFile(poster, "r"));
     }
 
+    @Test public void posterMustBeARegularFile() throws Exception {
+        File directory = BoxArtCache.file(context.getCacheDir(), host, 100);
+        assertTrue(directory.mkdirs());
+        assertThrows(FileNotFoundException.class, () -> provider.openFile(poster, "r"));
+    }
+
     @Test public void onlyCanonicalHostAndAppIdentifiersAreAccepted() {
         for (String invalid : new String[] {null, "", " ", "abc", host + "_", "a/b", "x%20y", "a.b"}) {
             assertNull(PosterContentProvider.createBoxArtUri(invalid, "100"));

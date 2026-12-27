@@ -3,6 +3,7 @@
 
 use std::net::SocketAddr;
 use std::sync::Arc;
+use std::sync::atomic::{AtomicU64, Ordering};
 
 use quinn::{Connection, Endpoint, RecvStream, SendStream, VarInt};
 use serde_json::json;
@@ -17,8 +18,13 @@ use crate::file_transfer::{
     ACTION_MKDIR_REQ, ACTION_OK, ACTION_UPLOAD_ABORT, ACTION_UPLOAD_OPEN, ACTION_UPLOAD_RESUME_ACK,
     ACTION_WALK_DIR_REQ, ACTION_WALK_DIR_RESP, recv_file_msg, send_file_msg,
 };
-use crate::file_transfer_fs::now_unix_ms;
 use crate::protocol::ALPN_VIBE_FILE;
+
+static NEXT_CLIENT_TRANSFER_ID: AtomicU64 = AtomicU64::new(1);
+
+pub(crate) fn next_client_transfer_id() -> u64 {
+    NEXT_CLIENT_TRANSFER_ID.fetch_add(1, Ordering::Relaxed)
+}
 
 pub struct StandaloneFileSession {
     pub endpoint: Endpoint,
@@ -56,6 +62,17 @@ impl StandaloneFileSession {
             connection,
             pacing,
         })
+    }
+
+    /// Only transport loss or a normal remote shutdown may be retried.
+    /// Local eviction, rejected credentials and self-connections are terminal.
+    pub fn retryable_close(&self) -> bool {
+        use quinn::ConnectionError;
+        match self.connection.close_reason() {
+            Some(ConnectionError::TimedOut | ConnectionError::Reset) => true,
+            Some(ConnectionError::ApplicationClosed(close)) => close.error_code.into_inner() == 0,
+            _ => false,
+        }
     }
 
     pub fn close(&self) {
@@ -162,7 +179,7 @@ pub async fn client_open_upload_stream(
 ) -> Result<ActiveClientFileStream, String> {
     let (mut tx, mut rx) = conn.open_bi().await.map_err(|e| e.to_string())?;
     write_channel_open_header(&mut tx, CHANNEL_FILE, 0).await?;
-    let tid = now_unix_ms();
+    let tid = next_client_transfer_id();
     send_file_msg(
         &mut tx,
         &FileTransferMessage {
@@ -241,7 +258,7 @@ pub async fn client_open_download_stream(
     send_file_msg(
         &mut tx,
         &FileTransferMessage {
-            transfer_id: now_unix_ms(),
+            transfer_id: next_client_transfer_id(),
             action: ACTION_DOWNLOAD_REQ,
             file_name: req_json.to_string(),
             total_bytes: expected_size,
@@ -283,6 +300,7 @@ mod tests {
         NOTICE_KIND_PROGRESS, compute_file_fingerprint,
         pull_host_offer_to_local_dir, upload_local_path_resumable,
     };
+    use crate::file_transfer_fs::now_unix_ms;
     use crate::protocol::PERM_ALL_DEFAULT;
     use crate::server::VibeQuicServer;
     use crate::tests::build_test_bootstrap;
@@ -330,6 +348,29 @@ mod tests {
         let roots_v: serde_json::Value = serde_json::from_str(&roots_js).unwrap();
         assert_eq!(roots_v["mode"], "roots");
         assert!(!roots_v["drives"].as_array().unwrap().is_empty());
+        // Exercise the same cooperative cancellation callbacks as the
+        // desktop file browser. A cancelled file must never be committed.
+        let explicit = tmp.join("explicit");
+        fs::create_dir_all(&explicit).unwrap();
+        let stop = |done: u64, _total: u64| i32::from(done > 0);
+        let aborted = crate::file_transfer_batch::upload_with_progress(
+            &session.connection, session.pacing.clone(), &src_file, &explicit.to_string_lossy(), &stop,
+        ).await;
+        assert_eq!(aborted.unwrap_err(), crate::file_transfer::TRANSFER_CANCELLED);
+        assert_eq!(fs::read_dir(&explicit).unwrap().count(), 0);
+        let stopped = crate::file_transfer::download_with_progress(
+            &session.connection, server_pub, &src_file.to_string_lossy(), false, &explicit,
+            Default::default(), &stop,
+        ).await;
+        assert_eq!(stopped.unwrap_err(), crate::file_transfer::TRANSFER_CANCELLED);
+        assert_eq!(fs::read_dir(&explicit).unwrap().count(), 0);
+        crate::file_transfer_batch::upload_with_progress(
+            &session.connection, session.pacing.clone(), &src_file, &explicit.to_string_lossy(), &|_, _| 0,
+        ).await.unwrap();
+        assert_eq!(fs::read(explicit.join("payload.bin")).unwrap(), sample_data);
+        assert!(!host_recv.join("payload.bin").exists());
+        while server.pop_file_notice().is_some() {}
+
         let downloads = tmp.join("picked");
         let folder = crate::file_transfer::download_remote_item(
             &session.connection, server_pub, &host_src.join("FolderA").to_string_lossy(),
@@ -658,4 +699,6 @@ mod tests {
         session.close();
         let _ = fs::remove_dir_all(&tmp);
     }
+
+    mod batch;
 }

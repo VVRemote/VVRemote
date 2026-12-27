@@ -54,7 +54,7 @@ final class VVPrivacyRecovery {
     }
 }
 
-struct VVLiveState {
+struct VVLiveState: Equatable {
     let client: UInt64
     let privacy: VVHostPrivacy
     let curtainPreference: Bool

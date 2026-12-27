@@ -60,6 +60,27 @@ namespace vibe::quic {
     return fn(udp_port, policy::clamp_gateway_port_map_lease_sec(lease_secs)) == 0;
   }
 
+  bool VspServerRuntime::stop_gateway_port_mapper() noexcept {
+    const auto fn = detail::Phase2ExtFfiTable::instance().stop_gateway_port_mapper;
+    if (fn == nullptr) {
+      return false;
+    }
+    return fn() == 0;
+  }
+
+  bool VspServerRuntime::set_manual_wan_endpoint(
+    const std::string &host,
+    uint16_t external_port,
+    uint16_t fallback_internal_port
+  ) noexcept {
+    const auto fn = detail::Phase2ExtFfiTable::instance().set_manual_wan_endpoint;
+    if (fn == nullptr) {
+      return false;
+    }
+    const char *raw_host = host.empty() ? nullptr : host.c_str();
+    return fn(raw_host, policy::clamp_vsp_external_wan_port(external_port), fallback_internal_port) == 0;
+  }
+
   std::string VspServerRuntime::query_mapped_wan_endpoint() noexcept {
     const auto fn = detail::Phase2ExtFfiTable::instance().query_mapped_wan_endpoint;
     if (fn == nullptr) {
@@ -611,6 +632,8 @@ namespace vibe::quic {
 #else  // !VIBE_QUIC_FFI_AVAILABLE
 
   bool VspServerRuntime::start_gateway_port_mapper(uint16_t, uint32_t) noexcept { return false; }
+  bool VspServerRuntime::stop_gateway_port_mapper() noexcept { return false; }
+  bool VspServerRuntime::set_manual_wan_endpoint(const std::string &, uint16_t, uint16_t) noexcept { return false; }
   std::string VspServerRuntime::query_mapped_wan_endpoint() noexcept { return {}; }
   bool VspServerRuntime::start(bool) { return false; }
   void VspServerRuntime::stop() noexcept {

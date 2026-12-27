@@ -290,7 +290,7 @@ def format_notes(tag, changes, previous):
     a, b, c, n = parse_tag(tag)
     name = f"{a}.{b}.{c}"
     title = f"VV Remote {name}" + (f" Preview {n} · VV远程 {name} 预览版 {n}" if n else f" · VV远程 {name}")
-    old = (previous.get("body") or "").strip() if previous else ""
+    old = (previous.get("body") or "").replace("\r\n", "\n").strip() if previous else ""
     fresh = [(zh, en) for zh, en in changes if zh not in old or en not in old]
     lines = ["## 简体中文", ""]
     if not fresh:
@@ -307,8 +307,19 @@ def format_notes(tag, changes, previous):
         lines.extend(["", "### " + previous["tag_name"], "", history])
     if not fresh and not old:
         lines.extend(["", f"[查看版本内容 · View changes](https://github.com/{REPO}/commits/{tag}/)"])
-    lines.extend([marker, "Windows 和安卓可覆盖安装。macOS 包采用临时签名，未经公证。iPad 安装包需自行重新签名。",
-                  "", "Windows and Android support in-place updates. The Mac app is ad hoc signed and has not been notarized. The iPad package requires your own signing identity."])
+    verify = (f"gh attestation verify ./{CHECKSUMS} --repo {REPO} "
+              f"--signer-workflow {REPO}/.github/workflows/publish.yml "
+              "--source-ref refs/heads/main --deny-self-hosted-runners")
+    lines.extend([
+        marker, "Windows 和安卓可覆盖安装。macOS 包采用临时签名，未经公证。iPad 安装包需自行重新签名。",
+        "", "Windows and Android support in-place updates. The Mac app is ad hoc signed and has not been "
+        "notarized. The iPad package requires your own signing identity.",
+        "", "## 验证下载来源 · Verify downloads", "",
+        f"在下载目录运行以下 GitHub CLI 命令，验证 `{CHECKSUMS}` 的来源。将文件名换成安装包名称，即可直接验证安装包。",
+        "", f"Run this GitHub CLI command in your download folder to verify the origin of `{CHECKSUMS}`. "
+        f"To verify an installer directly, replace `{CHECKSUMS}` with the installer’s file name.",
+        "", "```sh", verify, "```",
+    ])
     result = "\n".join(lines).strip()
     require(len(result.encode()) < 120_000 and len(result) <= 100_000, "Release notes too long")
     return title, result

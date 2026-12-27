@@ -91,6 +91,7 @@ typedef struct {
 } VVCursorPacket;
 
 int32_t vv_set_cursor_mode(uint64_t client, int32_t local);
+int32_t vv_wait_cursor(uint64_t client, uint32_t timeout_ms);
 ptrdiff_t vv_take_cursor(uint64_t client, VVCursorPacket *meta, uint8_t *rgba, size_t capacity);
 
 // Live E2E telemetry, route tier, stream quality, display scale, privacy, and experiments.
@@ -146,6 +147,9 @@ int32_t vv_clipboard_once(uint64_t identity, const char *address, const char *ho
                           const char *text_or_null, char **out_text);
 
 uint64_t vv_file_connect(uint64_t identity, const char *address, const char *host_key);
+int32_t vv_prefer_stream_candidate(uint64_t identity, const char *addresses_json, const char *host_key);
+int64_t vv_file_connect_any(uint64_t identity, const char *addresses_json, const char *host_key);
+int32_t vv_file_state(uint64_t file_session);
 void vv_file_close(uint64_t file_session);
 char *vv_file_list_json(uint64_t handle, int32_t is_stream_client, const char *utf8_path);
 int32_t vv_file_mkdir(uint64_t handle, int32_t is_stream_client, const char *base_dir, const char *rel_dir);

@@ -25,7 +25,7 @@ enum VVPrivacyChange: Equatable {
             Text("live.locked").font(.callout)
             Button("live.releaseBoth", role: .destructive) {
                 guard scenePhase == .active, connection.recoveryClient == client,
-                      connection.session.beginRecovery(client: client, route: connection.metrics.routeTier)
+                      connection.session.beginRecovery(client: client, route: connection.capabilities.routeTier)
                 else { return }
                 asking = true
             }.buttonStyle(.bordered).disabled(connection.applying)
@@ -83,7 +83,7 @@ enum VVPrivacyChange: Equatable {
                     connection.changeRelay($0, client: live.client)
                 })).disabled(connection.applying || (busy && !connection.relayGranted))
                 Text("live.relayHelp").font(.footnote).foregroundStyle(.secondary)
-            } else if connection.metrics.routeTier == .relayBlocked {
+            } else if connection.capabilities.routeTier == .relayBlocked {
                 Text("live.relayUnavailable").font(.footnote).foregroundStyle(.secondary)
             }
         }

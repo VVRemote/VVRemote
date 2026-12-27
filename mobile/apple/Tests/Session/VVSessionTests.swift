@@ -150,6 +150,8 @@ final class VVSessionTests: XCTestCase {
                               lanAddress: "new.local", meshAddress: "10.144.8.2:47999")
         XCTAssertEqual(device.candidateAddresses(), ["new.local:47999", "old.local:47999", "10.144.8.2:47999"])
         XCTAssertEqual(device.candidateAddresses(reachableMeshIPs: ["10.144.8.2"]),
+                       ["10.144.8.2:47999", "old.local:47999", "new.local:47999"])
+        XCTAssertEqual(device.candidateAddresses(reachableMeshIPs: ["10.144.8.2"], lanConfirmed: true),
                        ["new.local:47999", "10.144.8.2:47999", "old.local:47999"])
         var same = device
         same.address = "new.local:47999"

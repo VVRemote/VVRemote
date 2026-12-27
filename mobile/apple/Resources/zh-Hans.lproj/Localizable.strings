@@ -282,6 +282,10 @@
 "transfer.reload" = "刷新";
 "transfer.uploadFolder" = "上传文件夹";
 "transfer.uploadHere" = "上传到这里";
+"transfer.confirmMany" = "将 %1$@ 个项目上传到 %2$@？同名文件会被替换。";
+"transfer.uploadedMany" = "已将 %1$@ 个项目上传到 %2$@。";
+"transfer.uploadItem" = "第 %1$@ 项，共 %2$@ 项 · %3$@";
+"transfer.invalidSelection" = "请选择名称有效且互不重复的文件或文件夹。";
 "transfer.confirmUpload" = "将“%1$@”上传到 %2$@？同名文件会被替换。";
 "transfer.download" = "下载";
 "transfer.progress" = "%1$@ / %2$@";
@@ -307,3 +311,16 @@
 "transfer.received" = "已复制到 iPad。";
 "transfer.clipboardFailed" = "传输失败。请检查连接和剪贴板权限，并确认剪贴板中有可用的文本。";
 "transfer.newerCopy" = "已保留 iPad 上刚复制的内容。";
+"files.emptyFolder" = "此文件夹为空。";
+"stream.applying" = "正在应用…";
+"net.shareCopied" = "分享已复制的日志";
+"net.details" = "视频与连接详情";
+"net.captureToSubmit" = "采集到提交（估算）";
+"net.receiveDrops" = "接收丢弃";
+"net.compositor" = "协商的合成方式";
+"net.stunWait" = "启动时等待 STUN 映射";
+"net.mappingSource" = "映射来源";
+"net.official" = "官方 STUN";
+"net.public" = "公共 STUN";
+"net.unmapped" = "未获取映射";
+"net.warmed" = "已复用预热的套接字。";

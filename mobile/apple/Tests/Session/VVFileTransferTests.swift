@@ -87,6 +87,25 @@ final class VVFileTransferTests: XCTestCase {
         XCTAssertEqual(reported, [0, 4])
     }
 
+    func testMultiSelectionKeepsDestinationAndRejectsCollisionsBeforeCopying() throws {
+        let first = URL(fileURLWithPath: "/one/photo.jpg")
+        let second = URL(fileURLWithPath: "/two/notes.txt")
+        let other = URL(fileURLWithPath: "/three/PHOTO.JPG")
+        let selection = try XCTUnwrap(VVUploadSelection([first, second], destination: "/work"))
+        XCTAssertEqual(selection.destination, "/work")
+        XCTAssertEqual(selection.sources, [first, second])
+        XCTAssertNil(VVUploadSelection([first, other], destination: "/work"))
+        XCTAssertNil(VVUploadSelection([first], destination: ""))
+        XCTAssertNil(VVUploadSelection([], destination: "/work"))
+        var values = [UInt64]()
+        let job = VVTransferJob { values.append($0.done) }
+        for _ in selection.sources {
+            job.beginItem()
+            job.report(done: 0, total: 0)
+        }
+        XCTAssertEqual(values, [0, 0])
+    }
+
     func testPauseAndCancelRemainDistinctOnDismissal() throws {
         for discard in [true, false] {
             let job = VVTransferJob()
@@ -106,7 +125,8 @@ final class VVFileTransferTests: XCTestCase {
         let session = VVSession()
         let device = try await session.pair(address: "127.0.0.1:\(host.port)", pin: "003141", name: "Test files")
         defer { try? VVKeychain.update { $0.removeAll { $0.id == device.id } } }
-        let target = VVTransferTarget.standalone(peer: device.id)
+        let route = VVFileRoute(sheet: UUID(), network: 1, mesh: 1, meshIPs: [], lanConfirmed: false)
+        let target = VVTransferTarget.standalone(peer: device.id, route: route)
         let tmp = try scratch()
         defer { try? fm.removeItem(at: tmp) }
         let source = tmp.appendingPathComponent("Team", isDirectory: true)

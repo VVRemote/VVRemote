@@ -3,7 +3,7 @@ import Foundation
 
 enum VVTransferTarget: Equatable {
     case stream(peer: String, client: UInt64?)
-    case standalone(peer: String)
+    case standalone(peer: String, route: VVFileRoute? = nil)
 }
 
 struct VVTransferProgress {
@@ -32,6 +32,11 @@ final class VVTransferJob: @unchecked Sendable {
 
     func check() throws {
         if lock.withLock({ stopRequested != nil }) { throw CancellationError() }
+    }
+
+    func beginItem() {
+        lastUpdate = -.infinity
+        lastDone = nil
     }
 
     func report(done: UInt64, total: UInt64) {

@@ -31,7 +31,13 @@ namespace vibe::host_daemon {
     Offer offer(const nlohmann::json &config, const HostEncoderSettings &settings,
                 bool direct, bool capture, Probe probe, [[maybe_unused]] bool x11_damage = false) {
       namespace xp = video::experiment;
-      if (!capture) return {};
+      if (!capture) {
+        // Returning from a lost output or revoked capture permission may
+        // select a different adapter. Never reuse the disconnected probe.
+        settings_.reset();
+        support_ = {};
+        return {};
+      }
       if (!settings_ || *settings_ != settings) {
         support_ = probe(settings);
         settings_ = settings;

@@ -124,6 +124,21 @@ int main() {
 
   using Target = HostAudioRoutingTarget;
   const auto route = resolve_host_audio_routing_target;
+  // The async desktop driver never pretends to mute a physical endpoint.
+  // Audio policy still owns controller-only playback, including during grace.
+  lifecycle.configure_policy(60, false);
+  CHECK(join(first, 1'000'000'100) == Result::AcquiredFreshVirtualDisplay);
+  CHECK(worker.configure(true));
+  worker.submitted();
+  CHECK(!lifecycle.snapshot().host_speakers_muted);
+  CHECK(route(true, true, 44, false, false, 0, 2) == Target::ActiveControllerOnly);
+  lifecycle.on_client_disconnected(false, 1'000'000'200);
+  const auto grace = lifecycle.snapshot();
+  CHECK(route(true, true, 0, false, grace.virtual_display_allocated, 2, 0) == Target::HoldHostMuteOnly);
+  CHECK(lifecycle.tick(grace.grace_deadline_us));
+  worker.sync();
+  CHECK(route(true, true, 0, false, lifecycle.snapshot().virtual_display_allocated, 2, 0) == Target::StandbyRestore);
+  CHECK(display.released == 9);
   CHECK(route(true, true, 44, false, true, -1, 0) == Target::StandbyRestore);
   CHECK(route(true, false, 0, false, true, 0, 0) == Target::StandbyRestore);
   CHECK(route(true, true, 0, false, true, 0, 1) == Target::StandbyRestore);

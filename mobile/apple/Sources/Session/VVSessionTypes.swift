@@ -145,6 +145,14 @@ struct VVStreamMetrics: Equatable {
         return UInt32((performancePlan >> 48) & 0xFF) & clientOptions
     }
     var activeExperimentsMask: UInt32 { UInt32(performancePlan & 0xFF) }
+
+    // Report the negotiated mode. The presence of a Metal device alone is insufficient.
+    var compositorLabel: String {
+        let active = activeExperimentsMask & clientOptions
+        if !hdrActive && active & 0x80 != 0 { return "Metal" }
+        if !hdrActive && active & 0x68 != 0 { return "Metal VDP1" }
+        return "AVSampleBuffer"
+    }
 }
 
 struct VVCursorUpdate {

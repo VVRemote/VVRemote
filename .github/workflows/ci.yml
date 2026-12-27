@@ -13,6 +13,8 @@ on:
       - ".github/workflows/ci.yml"
       - ".github/workflows/desktop-platform.yml"
       - ".github/ci/desktop*"
+      - ".github/ci/expand_verified_sdk.ps1"
+      - ".github/ci/test_windows_sdk.ps1"
       - ".github/ci/easytier_cache.py"
       - ".github/actions/*easytier/**"
       - ".github/ci/build_version.py"
@@ -73,7 +75,6 @@ jobs:
         run: |
           python3 .github/ci/verify_contracts.py
           python3 .github/ci/verify_localization.py
-          python3 -B .github/ci/pin_actions.py --check
           python3 -B .github/ci/test_pin_actions.py
           python3 -B .github/ci/test_release.py
           python3 -B .github/ci/test_easytier_cache.py
@@ -97,6 +98,7 @@ jobs:
             if git diff --quiet "$BEFORE_SHA" "$GITHUB_SHA" -- \
                 desktop/ server/Vibepollo/ core/easytier-v2.7.2/ .github/workflows/{ci,desktop-platform}.yml \
                 '.github/ci/desktop*' .github/ci/verify_contracts.py .github/actions/diff-base/ \
+                .github/ci/{expand_verified_sdk,test_windows_sdk}.ps1 \
                 '.github/actions/*easytier/**' .github/ci/{easytier_cache.py,prune.cjs,verify_localization.py,build_version.py} \
                 LICENSE NOTICE TRADEMARKS.md THIRD_PARTY.md; then
               should_build=false

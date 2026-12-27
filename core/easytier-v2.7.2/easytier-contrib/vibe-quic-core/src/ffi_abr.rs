@@ -4,10 +4,9 @@
 
 use std::ffi::{c_char, c_int};
 use std::sync::atomic::Ordering;
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, LazyLock, Mutex};
 
 use dashmap::DashMap;
-use once_cell::sync::Lazy;
 
 use crate::crypto_pair::hex_decode_32;
 use crate::desktop_abr::{
@@ -22,7 +21,8 @@ use crate::{
     CLIENTS, IDENTITIES, NEXT_HANDLE_ID, cstr_to_string, ffi_block_on, ffi_catch, get_server,
 };
 
-static IDLE_GATES: Lazy<DashMap<u64, Arc<Mutex<DesktopIdleGate>>>> = Lazy::new(DashMap::new);
+static IDLE_GATES: LazyLock<DashMap<u64, Arc<Mutex<DesktopIdleGate>>>> =
+    LazyLock::new(DashMap::new);
 const MAX_SAFE_DIRTY_RECT_SLICE: usize =
     (isize::MAX as usize) / std::mem::size_of::<RoiDirtyRect>();
 
@@ -247,9 +247,19 @@ pub unsafe extern "C" fn vibe_compute_sps_vui_low_latency(
     })
 }
 
+pub const CONNECT_ERR_KIND_NONE: i32 = 0;
+pub const CONNECT_ERR_KIND_SECURITY_REJECTED: i32 = 1;
+pub const CONNECT_ERR_KIND_SELF_LOOPBACK: i32 = 2;
+pub const CONNECT_ERR_KIND_DIRECT_ONLY_FAILED: i32 = 3;
+pub const CONNECT_ERR_KIND_TIMEOUT: i32 = 4;
+pub const CONNECT_ERR_KIND_REFUSED_OR_UNREACHABLE: i32 = 5;
+pub const CONNECT_ERR_KIND_PRIVACY_UNAVAILABLE: i32 = 6;
+pub const CONNECT_ERR_KIND_OTHER: i32 = 7;
+
 std::thread_local! {
     static LAST_CONNECT_SECURITY_REJECTED: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
     static LAST_CONNECT_SELF_LOOPBACK_REJECTED: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+    static LAST_CONNECT_ERROR_KIND: std::cell::Cell<i32> = const { std::cell::Cell::new(CONNECT_ERR_KIND_NONE) };
 }
 
 #[inline]
@@ -262,9 +272,60 @@ pub fn take_last_connect_self_loopback_rejected() -> bool {
     LAST_CONNECT_SELF_LOOPBACK_REJECTED.with(|c| c.replace(false))
 }
 
+#[inline]
+pub fn take_last_connect_error_kind() -> i32 {
+    LAST_CONNECT_ERROR_KIND.with(|c| c.replace(CONNECT_ERR_KIND_NONE))
+}
+
+#[inline]
+pub fn set_last_connect_error_kind(kind: i32) {
+    LAST_CONNECT_ERROR_KIND.with(|c| c.set(kind));
+}
+
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn vibe_take_last_connect_security_rejected() -> i32 {
     i32::from(take_last_connect_security_rejected())
+}
+
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn vibe_take_last_connect_error_kind() -> i32 {
+    take_last_connect_error_kind()
+}
+
+#[inline]
+pub fn classify_connect_error_kind(err: &str) -> i32 {
+    if err.trim().is_empty() {
+        return CONNECT_ERR_KIND_NONE;
+    }
+    if err == crate::protocol::PRIVACY_UNAVAILABLE {
+        return CONNECT_ERR_KIND_PRIVACY_UNAVAILABLE;
+    }
+    if is_connect_error_self_loopback(err) {
+        return CONNECT_ERR_KIND_SELF_LOOPBACK;
+    }
+    if is_connect_error_security_rejection(err) {
+        return CONNECT_ERR_KIND_SECURITY_REJECTED;
+    }
+    let lower = err.to_ascii_lowercase();
+    if lower.contains("p2p direct connection unavailable") || lower.contains("direct_only") {
+        return CONNECT_ERR_KIND_DIRECT_ONLY_FAILED;
+    }
+    if lower.contains("timed out")
+        || lower.contains("timeout")
+        || lower.contains("deadline")
+        || lower.contains("elapsed")
+    {
+        return CONNECT_ERR_KIND_TIMEOUT;
+    }
+    if lower.contains("refused")
+        || lower.contains("unreachable")
+        || lower.contains("connection reset")
+        || lower.contains("no route")
+        || lower.contains("host is down")
+    {
+        return CONNECT_ERR_KIND_REFUSED_OR_UNREACHABLE;
+    }
+    CONNECT_ERR_KIND_OTHER
 }
 
 #[inline]
@@ -360,6 +421,7 @@ pub unsafe extern "C" fn vibe_client_connect_and_launch_with_catalog(
     ffi_catch!(0, || {
         LAST_CONNECT_SECURITY_REJECTED.with(|c| c.set(false));
         LAST_CONNECT_SELF_LOOPBACK_REJECTED.with(|c| c.set(false));
+        LAST_CONNECT_ERROR_KIND.with(|c| c.set(CONNECT_ERR_KIND_NONE));
         let Some(target) = cstr_to_string(server_addr_str) else {
             return 0;
         };
@@ -373,6 +435,7 @@ pub unsafe extern "C" fn vibe_client_connect_and_launch_with_catalog(
         };
         if cid.ed25519_pubkey == ed_pub {
             LAST_CONNECT_SELF_LOOPBACK_REJECTED.with(|c| c.set(true));
+            LAST_CONNECT_ERROR_KIND.with(|c| c.set(CONNECT_ERR_KIND_SELF_LOOPBACK));
             return CONNECT_ERR_SELF_LOOPBACK as u64;
         }
         let mut request_virtual_display = false;
@@ -561,6 +624,7 @@ pub unsafe extern "C" fn vibe_client_connect_and_launch_with_catalog(
         }) {
             Ok(pair) => pair,
             Err(err) => {
+                LAST_CONNECT_ERROR_KIND.with(|c| c.set(classify_connect_error_kind(&err)));
                 if err == crate::protocol::PRIVACY_UNAVAILABLE {
                     return crate::protocol::VSP_ERR_PRIVACY_UNAVAILABLE as u64;
                 }

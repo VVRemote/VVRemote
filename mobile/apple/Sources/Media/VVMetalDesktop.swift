@@ -5,31 +5,8 @@ import Metal
 /// Only the optional desktop paths use a second surface. The unmodified base is
 /// sampled for every move, then all BGRA regions are drawn in descriptor order.
 final class VVMetalDesktop {
-    private struct Pipelines {
-        let device: MTLDevice
-        let video: MTLRenderPipelineState
-        let pixels: MTLRenderPipelineState
-
-        init?() {
-            guard let device = MTLCreateSystemDefaultDevice(),
-                  let library = try? device.makeLibrary(source: VVDesktopShaders.source, options: nil),
-                  let vertex = library.makeFunction(name: "quad") else { return nil }
-            func pipeline(_ name: String) -> MTLRenderPipelineState? {
-                let descriptor = MTLRenderPipelineDescriptor()
-                descriptor.vertexFunction = vertex
-                descriptor.fragmentFunction = library.makeFunction(name: name)
-                descriptor.colorAttachments[0].pixelFormat = .bgra8Unorm
-                return try? device.makeRenderPipelineState(descriptor: descriptor)
-            }
-            guard let video = pipeline("desktop"), let pixels = pipeline("patch") else { return nil }
-            self.device = device
-            self.video = video
-            self.pixels = pixels
-        }
-    }
-
-    private static let compiled = Pipelines()
-    private let pipelines: Pipelines
+    private static let compiled = Result { try VVDesktopPipelines() }
+    private let pipelines: VVDesktopPipelines
     private let commands: MTLCommandQueue
     private let cache: CVMetalTextureCache
     private var pool: CVPixelBufferPool?
@@ -37,11 +14,16 @@ final class VVMetalDesktop {
     private var axes: MTLBuffer?
     private var axisSize = SIMD2<Int>.zero
 
-    init?() {
+    init() throws {
+        let pipelines = try Self.compiled.get()
+        guard let commands = pipelines.device.makeCommandQueue() else {
+            throw VVDesktopPipelines.Unavailable.commandQueue
+        }
         var cache: CVMetalTextureCache?
-        guard let pipelines = Self.compiled, let commands = pipelines.device.makeCommandQueue(),
-              CVMetalTextureCacheCreate(nil, nil, pipelines.device, nil, &cache) == kCVReturnSuccess,
-              let cache else { return nil }
+        let result = CVMetalTextureCacheCreate(nil, nil, pipelines.device, nil, &cache)
+        guard result == kCVReturnSuccess, let cache else {
+            throw VVDesktopPipelines.Unavailable.textureCache(result)
+        }
         self.cache = cache
         self.commands = commands
         self.pipelines = pipelines

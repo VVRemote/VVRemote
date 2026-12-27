@@ -12,7 +12,7 @@
 namespace vibe::stage {
   namespace panel {
     enum class Page { Controls, Network, Shortcuts };
-    struct Changes { bool fullscreen = false, capture = false, theme = false, mute = false, fit = false; };
+    struct Changes { bool fullscreen = false, capture = false, theme = false, mute = false, viewport = false; };
 
     inline Bounds sheet_bounds(float w, float h, float scale) {
       const float budget=std::min(w,std::max(264.f*scale,std::round(w*.86f)));
@@ -314,7 +314,7 @@ namespace vibe::stage {
 
     template<class Send, class Content>
     panel::Changes draw(ImGuiStageHud &hud, panel::RouteBadge route, bool fullscreen, bool locked,
-                        bool available, Send send, Content content, bool muted=false, bool stretch=false) {
+                        bool available, Send send, Content content, bool muted=false, ViewportState *view=nullptr) {
       namespace ui = ::vv::ui;
       const auto theme=hud.calibrated_active_theme();
       panel::Changes change;
@@ -387,14 +387,22 @@ namespace vibe::stage {
               fullscreen?ui::session_restore():ui::session_full(),w,theme,fullscreen);
             if (!rows) ImGui::SameLine();
 #if defined(VIBE_WITH_VSP_QUIC_FFI)
-            change.fit=panel::tile(stretch?Icon::Stretch:Icon::Fit,stretch?ui::session_stretch():ui::session_fit(),w,theme,stretch);
-            if (ImGui::IsItemHovered()) ImGui::SetTooltip("%s",stretch?ui::session_stretch_hint():ui::session_fit_hint());
+            const bool stretch = view && view->mode == ViewportMode::Stretch;
+            const auto mode_name = view && view->mode == ViewportMode::Actual1to1 ? ui::session_actual() :
+                view && view->mode == ViewportMode::Custom ? ui::session_custom_zoom() :
+                stretch ? ui::session_stretch() : ui::session_fit();
+            if (panel::tile(stretch?Icon::Stretch:Icon::Fit,mode_name,w,theme,stretch) && view) {
+              view->mode = stretch ? ViewportMode::Fit : ViewportMode::Stretch;
+              view->reset_pan();
+              change.viewport = true;
+            }
+            if (ImGui::IsItemHovered()) ImGui::SetTooltip("%s",stretch?ui::session_fit_hint():ui::session_stretch_hint());
             ImGui::SameLine();
             change.mute=panel::tile(muted?Icon::Mute:Icon::Sound,
                 muted?ui::session_silenced():ui::session_sound_on(),w,theme,!muted);
             (void)locked;
 #else
-            (void)muted; (void)stretch;
+            (void)muted;
             change.capture=panel::tile(Icon::Controls,locked?ui::session_unlock():ui::session_lock(),w,theme,locked);
 #endif
             if (confirm_exit_) {
@@ -403,6 +411,24 @@ namespace vibe::stage {
               ImGui::SameLine();
               if (ImGui::Button(ui::disconnect())) (void)hud.handle_hotkey(true,true,true,'Q');
             }
+            if (view) panel::card("##viewport_zoom", [&] {
+              const char *modes[] = {ui::session_fit(), ui::session_actual(), ui::session_stretch(), ui::session_custom_zoom()};
+              ImGui::TextUnformatted(ui::session_viewport());
+              ImGui::SetNextItemWidth(-1);
+              int mode = int(view->mode);
+              if (ImGui::Combo("##mode", &mode, modes, 4)) {
+                view->mode = ViewportMode(mode);
+                view->reset_pan();
+                change.viewport = true;
+              }
+              if (view->mode == ViewportMode::Custom) {
+                ImGui::SetNextItemWidth(-1);
+                ImGui::SliderInt("##zoom", &view->zoom_percent, 50, 200, "%d%%", ImGuiSliderFlags_AlwaysClamp);
+                change.viewport |= ImGui::IsItemDeactivatedAfterEdit();
+              }
+              if ((view->mode == ViewportMode::Actual1to1 || view->mode == ViewportMode::Custom) &&
+                  ImGui::Button(ui::session_reset_pan(), {-1,0})) view->reset_pan();
+            });
           } else confirm_exit_=false;
           ImGui::BeginDisabled(!available);
           if (page_==Page::Shortcuts) shortcuts(hud,send);

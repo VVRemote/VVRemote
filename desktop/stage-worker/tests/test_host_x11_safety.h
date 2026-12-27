@@ -108,6 +108,16 @@ static int test_x11_input(Display *display, Window root, HostOsBridge &bridge, c
       bridge.set_stream_viewport(view);
     }
   }
+  // Destruction must release injected keys and buttons without requiring
+  // an explicit disconnect from the transport.
+  {
+    HostOsBridge temporary;
+    temporary.set_stream_viewport(view);
+    temporary.inject_keyboard_key(0x41, false, 0);
+    temporary.inject_mouse_button(1, false);
+    CHECK(until([&]{ return held(XK_a) && buttons() == Button1Mask; }));
+  }
+  CHECK(until(released));
   // A press from a second synthetic X client must survive our cleanup.
   const auto key = XKeysymToKeycode(display, XK_b);
   CHECK(XTestFakeKeyEvent(display, key, True, CurrentTime));

@@ -5,11 +5,10 @@
 //! - Client downlink Opus audio frame pop & full 16-slot Gamepad state transmission.
 
 use std::ffi::{c_char, c_int};
-use std::sync::Mutex;
 use std::sync::atomic::Ordering;
+use std::sync::{LazyLock, Mutex};
 
 use dashmap::DashMap;
-use once_cell::sync::Lazy;
 use serde::{Deserialize, Serialize};
 
 use crate::crypto_pair::{hex_encode, parse_authorized_ed25519_pubkey};
@@ -21,7 +20,8 @@ use crate::{
     get_client, get_server, string_to_c_ptr,
 };
 
-static LAN_BEACONS: Lazy<DashMap<u64, Mutex<LanBeaconResponder>>> = Lazy::new(DashMap::new);
+static LAN_BEACONS: LazyLock<DashMap<u64, Mutex<LanBeaconResponder>>> =
+    LazyLock::new(DashMap::new);
 
 #[derive(Serialize)]
 struct AuthorizedClientJsonEntry {

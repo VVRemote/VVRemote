@@ -56,8 +56,8 @@ import static org.junit.Assert.assertTrue;
 /**
  * Round 5 cross-boundary adversarial audit test suite verifying:
  * <ul>
- *     <li>100% character-exact JNI method descriptors across {@link VibeQuicNativeBridge} (32/32)
- *         and {@link EasyTierJNI} (10/10) plus cross-repo Rust/C++ wire constants;</li>
+ *     <li>Exact JNI method descriptors across {@link VibeQuicNativeBridge}
+ *         and {@link EasyTierJNI} plus cross-repo Rust/C++ wire constants;</li>
  *     <li>{@code stun_mux.rs} byte-exact RFC 5389 {@code XOR-MAPPED-ADDRESS (0x0020)} IPv4/IPv6
  *         decoding, IEEE CRC-32 {@code FINGERPRINT (0x8028 ^ 0x5354554E)} validation, and
  *         unbracketed IPv6 explicit-port handling;</li>
@@ -177,7 +177,7 @@ public class Round5CrossBoundaryAdversarialAuditTest {
         assertEquals(expectedVsp, vspNatives);
 
         Map<String, String> etNatives = collectNativeSignatures(EasyTierJNI.class);
-        assertEquals("EasyTierJNI must declare exactly 10 Route A+ zero-TUN native exports", 10, etNatives.size());
+        assertEquals("EasyTierJNI must declare exactly 9 Route A+ zero-TUN native exports", 9, etNatives.size());
         Map<String, String> expectedEt = new HashMap<>();
         expectedEt.put("initNativeDiagnostics", "(int)->int");
         expectedEt.put("startPeerPipeJson", "(String)->int");
@@ -188,7 +188,6 @@ public class Round5CrossBoundaryAdversarialAuditTest {
         expectedEt.put("getLastError", "()->String");
         expectedEt.put("getLastErrorJson", "()->String");
         expectedEt.put("collectDiagnosticEvents", "(long,int)->String");
-        expectedEt.put("clearDiagnosticEvents", "()->void");
         assertEquals(expectedEt, etNatives);
         assertFalse("Route-A TUN method setTunFd must remain absent under zero-TUN Route A+",
                 etNatives.containsKey("setTunFd"));
@@ -237,8 +236,8 @@ public class Round5CrossBoundaryAdversarialAuditTest {
         v4Pkt.putShort((short) 4);
         v4Pkt.putInt(fp4);
 
-        assertTrue(VibeDirectRaceCoordinator.isValidStunBindingSuccessResponse(v4Bytes, 40, txId));
-        InetSocketAddress mappedV4 = VibeDirectRaceCoordinator.decodeStunMappedEndpoint(v4Bytes, 40, txId);
+        assertTrue(VibePhysicalNicStunProber.isValidStunBindingSuccessResponse(v4Bytes, 40, txId));
+        InetSocketAddress mappedV4 = VibePhysicalNicStunProber.decodeStunMappedEndpoint(v4Bytes, 40, txId);
         assertNotNull(mappedV4);
         assertEquals("192.168.31.88", mappedV4.getAddress().getHostAddress());
         assertEquals(47999, mappedV4.getPort());
@@ -246,8 +245,8 @@ public class Round5CrossBoundaryAdversarialAuditTest {
         // Flip 1 bit in FINGERPRINT -> must reject!
         byte[] corruptedFp = Arrays.copyOf(v4Bytes, 40);
         corruptedFp[39] ^= 0x01;
-        assertFalse(VibeDirectRaceCoordinator.isValidStunBindingSuccessResponse(corruptedFp, 40, txId));
-        assertNull(VibeDirectRaceCoordinator.decodeStunMappedEndpoint(corruptedFp, 40, txId));
+        assertFalse(VibePhysicalNicStunProber.isValidStunBindingSuccessResponse(corruptedFp, 40, txId));
+        assertNull(VibePhysicalNicStunProber.decodeStunMappedEndpoint(corruptedFp, 40, txId));
 
         // 2. Build stun_mux.rs-exact IPv6 XOR-MAPPED-ADDRESS (24 B TLV) + FINGERPRINT (8 B TLV) -> msg_len = 32
         byte[] rawV6 = InetAddress.getByName("240e:3b0:1234::88").getAddress();
@@ -275,7 +274,7 @@ public class Round5CrossBoundaryAdversarialAuditTest {
         v6Pkt.putShort((short) 4);
         v6Pkt.putInt(((int) crc6.getValue()) ^ VibeProtocolConstants.STUN_FINGERPRINT_XOR);
 
-        InetSocketAddress mappedV6 = VibeDirectRaceCoordinator.decodeStunMappedEndpoint(v6Bytes, 52, txId);
+        InetSocketAddress mappedV6 = VibePhysicalNicStunProber.decodeStunMappedEndpoint(v6Bytes, 52, txId);
         assertNotNull(mappedV6);
         assertEquals(InetAddress.getByName("240e:3b0:1234::88"), mappedV6.getAddress());
         assertEquals(47999, mappedV6.getPort());

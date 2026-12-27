@@ -144,6 +144,46 @@ function validateThemeContrast() {
 
 validateThemeContrast();
 
+const remFontSizePattern = /^(?:\d+(?:\.\d+)?|\.\d+)rem$/;
+const unitlessNumberPattern = /^(?:\d+(?:\.\d+)?|\.\d+)$/;
+
+function validateTypographyUnits() {
+  // WCAG 2.2 SC 1.4.4 Resize Text and SC 1.4.12 Text Spacing: font-size tokens
+  // must use relative rem units and line-height tokens must be unitless ratios.
+  for (const [tokenPath, token] of tokenIndex.entries()) {
+    const isFontSize =
+      tokenPath.startsWith("primitive.fontSize.") ||
+      tokenPath.startsWith("semantic.shared.type.size.");
+    const isLineHeight =
+      tokenPath.startsWith("primitive.lineHeight.") ||
+      tokenPath.startsWith("semantic.shared.type.lineHeight.");
+
+    if (isFontSize) {
+      const resolved = resolveToken(tokenPath);
+      if (!remFontSizePattern.test(resolved) || Number.parseFloat(resolved) <= 0) {
+        throw new Error(
+          `${tokenPath} must use a positive rem value (found "${resolved}"); fixed px font-size tokens block browser text resize`,
+        );
+      }
+    }
+
+    if (isLineHeight) {
+      const resolved = resolveToken(tokenPath);
+      if (
+        token.type !== "number" ||
+        !unitlessNumberPattern.test(resolved) ||
+        Number.parseFloat(resolved) <= 0
+      ) {
+        throw new Error(
+          `${tokenPath} must be a positive unitless number (found type "${token.type}", value "${resolved}"); unit-bearing line-height tokens break text scaling`,
+        );
+      }
+    }
+  }
+}
+
+validateTypographyUnits();
+
 function collect(node, sourcePath, outputPath = [], inheritedType, output = []) {
   if (!node || typeof node !== "object" || Array.isArray(node)) {
     return output;

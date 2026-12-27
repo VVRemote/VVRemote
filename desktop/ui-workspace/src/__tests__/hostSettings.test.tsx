@@ -26,6 +26,7 @@ describe('Host settings from the local service', () => {
   it('filters both category and search, even when the old file still has unsupported values', () => {
     useWorkbenchStore.setState({hostStatus: windows, hostConfig: config});
     render(<HostAdvancedCatalogPanel/>);
+    fireEvent.click(screen.getByRole('switch', { name: tr('advanced.showConfigKeys') }));
     expect(screen.getByText('vsp_vdd_disconnect_grace_sec')).toBeVisible();
     expect(screen.queryByText('virtual_display_mode')).toBeNull();
     for (const retired of ['dd_hdr_option', 'amd_quality', 'vt_realtime', 'vsp_spatial_audio_objects',

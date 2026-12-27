@@ -12,6 +12,8 @@ export function AuthorizedDeviceName({ device }: { device: PairedClientRecord })
   const [failed, setFailed] = useState(false);
   const errorId = useId();
   const trigger = useRef<HTMLButtonElement>(null);
+  const formRef = useRef<HTMLFormElement>(null);
+  const inputRef = useRef<HTMLInputElement>(null);
   const restoreFocus = useRef(false);
   const close = () => { restoreFocus.current = true; edit(null); setFailed(false); };
   useLayoutEffect(() => {
@@ -20,6 +22,13 @@ export function AuthorizedDeviceName({ device }: { device: PairedClientRecord })
       trigger.current?.focus();
     }
   }, [draft]);
+  useLayoutEffect(() => {
+    if (draft === null || busy || !failed || document.querySelector('dialog[open]')) return;
+    const active = document.activeElement;
+    if (!active || active === document.body || formRef.current?.contains(active)) {
+      inputRef.current?.focus();
+    }
+  }, [busy, failed, draft]);
   if (draft === null) return (
     <>
       <span className="text-sm font-semibold text-vd-fg break-all">{device.display_name}</span>
@@ -33,7 +42,7 @@ export function AuthorizedDeviceName({ device }: { device: PairedClientRecord })
   );
   const value = draft.trim();
   return (
-    <form className="flex flex-wrap items-center gap-1.5" onSubmit={async e => {
+    <form ref={formRef} className="flex flex-wrap items-center gap-1.5" onSubmit={async e => {
       e.preventDefault();
       if (!value || busy) return;
       if (value === device.display_name) return close();
@@ -43,8 +52,8 @@ export function AuthorizedDeviceName({ device }: { device: PairedClientRecord })
       if (ok) close();
       else setFailed(true);
     }}>
-      <Input autoFocus aria-label={tr('access.editName')} className="w-44 max-w-full text-sm" maxLength={64}
-        aria-describedby={failed ? errorId : undefined} required
+      <Input ref={inputRef} autoFocus aria-label={tr('access.editName')} textSize="sm" widthClass="w-44 max-w-full" maxLength={64}
+        aria-invalid={failed || undefined} aria-describedby={failed ? errorId : undefined} required
         disabled={busy} value={draft} onChange={e => { edit(e.target.value); setFailed(false); }}
         onKeyDown={e => { if (!busy && e.key === 'Escape' && !e.nativeEvent.isComposing) close(); }} />
       <Button type="submit" size="xs" disabled={!value || busy}>{tr(busy ? 'network.saving' : 'network.save')}</Button>

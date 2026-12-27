@@ -1,14 +1,64 @@
 import SwiftUI
 import UIKit
 
+struct StreamCapabilities: Equatable {
+    var routeTier: VVRouteTier = .unknown
+    var codec: VVCodec = .h264
+    var targetFPS: Int = 60
+    var privacyScreenActive = false
+    var virtualDisplayCapable = false
+    var supportedExperimentsMask: UInt32?
+
+    init() {}
+
+    func needsRelayConsent(granted: Bool, permitted: @autoclosure () -> Bool) -> Bool {
+        routeTier == .relayBlocked && !granted && permitted()
+    }
+
+    init(_ metrics: VVStreamMetrics) {
+        routeTier = metrics.routeTier
+        codec = metrics.codec
+        targetFPS = metrics.targetFPS
+        privacyScreenActive = metrics.privacyScreenActive
+        virtualDisplayCapable = metrics.virtualDisplayCapable
+        supportedExperimentsMask = metrics.supportedExperimentsMask
+    }
+}
+
+@MainActor final class StreamMetricsStore: ObservableObject {
+    @Published private(set) var metrics = VVStreamMetrics()
+    @Published private(set) var diagnostics = VVNetworkDiagnostics()
+
+    func observe(client: UInt64?, sample: VVNetworkSample?) {
+        var next = diagnostics
+        next.observe(client: client, sample: sample)
+        if next != diagnostics { diagnostics = next }
+    }
+
+    func request(client: UInt64, enabled: Bool) -> UUID? {
+        diagnostics.request(client: client, enabled: enabled)
+    }
+
+    func complete(_ ticket: UUID, accepted: Bool) {
+        diagnostics.complete(ticket, accepted: accepted)
+    }
+
+    func resetDiagnostics() {
+        diagnostics = VVNetworkDiagnostics()
+    }
+
+    func update(_ next: VVStreamMetrics) {
+        if metrics != next { metrics = next }
+    }
+}
+
 @MainActor final class StreamConnection: ObservableObject {
     enum Status {
         case connecting, waiting, displaying, failed(String), closed
     }
     @Published private(set) var status: Status = .connecting
     @Published private(set) var size = CGSize.zero
-    @Published private(set) var metrics = VVStreamMetrics()
-    @Published private(set) var diagnostics = VVNetworkDiagnostics()
+    @Published private(set) var capabilities = StreamCapabilities()
     @Published private(set) var linkHealth: VVLinkHealth = .healthy
     @Published private(set) var routeIsLan = true
     @Published private(set) var routeBitrateKbps = 30_000
@@ -17,6 +67,7 @@ import UIKit
     private(set) var stretch = false
     @Published var scaleState: VVHostScaleState?
     @Published var fileBanner: TransferResult?
+    let metricsStore = StreamMetricsStore()
     @Published private(set) var live: VVLiveState?
     @Published private(set) var failureHelp: LocalizedStringKey?
     @Published private var relayClient: UInt64?
@@ -28,17 +79,17 @@ import UIKit
     var mayGrantRelay: Bool {
         let mesh = VVMeshService.shared
         return live != nil && live?.client == session.activeClient &&
-            mesh.config.permitsSessionRelay(on: metrics.routeTier, status: mesh.status, busy: mesh.busy)
+            mesh.config.permitsSessionRelay(on: capabilities.routeTier, status: mesh.status, busy: mesh.busy)
     }
 
     var relayConsentPrompt: Bool {
-        metrics.routeTier == .relayBlocked && !relayGranted && mayGrantRelay
+        capabilities.needsRelayConsent(granted: relayGranted, permitted: mayGrantRelay)
     }
 
     var recoveryClient: UInt64? {
         guard case .waiting = status, !ended, !observing, let live,
               let stream = session.stream, stream.client == live.client,
-              live.privacy.canRecover(awaiting: stream.awaitingFirstFrame, route: metrics.routeTier)
+              live.privacy.canRecover(awaiting: stream.awaitingFirstFrame, route: capabilities.routeTier)
         else { return nil }
         return live.client
     }
@@ -65,16 +116,17 @@ import UIKit
         }
     }
 
-    func open(_ device: VVDevice, options: VVDeviceOptions, denied: @escaping () -> Void) async {
+    func open(_ device: VVDevice, options: VVDeviceOptions, lanConfirmed: Bool = false, denied: @escaping () -> Void) async {
         guard !ended, idleDisabled == nil else { return }
         idleDisabled = UIApplication.shared.isIdleTimerDisabled
         UIApplication.shared.isIdleTimerDisabled = true
+        let screen = VVMediaPlayer.screen(for: player.view)
         let settings = StreamProfile.read(
-            maxFPS: UIScreen.main.maximumFramesPerSecond,
+            maxFPS: screen?.maximumFramesPerSecond ?? 60,
             hevc: VVMediaPlayer.supportsHEVC,
             av1: VVMediaPlayer.supportsAV1,
-            edr: VVMediaPlayer.displaySupportsEDR,
-            nativePixels: UIScreen.main.nativeBounds.size, deviceID: device.id
+            edr: VVMediaPlayer.displaySupportsEDR(on: screen),
+            nativePixels: screen?.nativeBounds.size ?? .zero, deviceID: device.id
         )
         stretch = settings.stretchToFit
         routeIsLan = VVStreamSettings.isLikelyLocalAddress(device.address)
@@ -102,9 +154,12 @@ import UIKit
         }
         session.onMetrics = { [weak self] m in
             guard let self, !self.ended else { return }
-            self.metrics = m
-            self.live = self.session.liveState
-            self.diagnostics.observe(client: self.session.activeClient, sample: m.networkSample)
+            self.handleMetrics(m)
+            let nextLive = self.session.liveState
+            if self.live != nextLive {
+                self.live = nextLive
+            }
+            self.metricsStore.observe(client: self.session.activeClient, sample: m.networkSample)
         }
         session.onFileNotice = { [weak self] raw in
             if let notice = try? JSONDecoder().decode(TransferResult.self, from: Data(raw.utf8)),
@@ -119,7 +174,7 @@ import UIKit
             try await session.connect(
                 device, settings: settings,
                 supportsAV1: VVMediaPlayer.supportsAV1,
-                reachableMeshIPs: VVMeshService.shared.status.reachableIPv4Set,
+                reachableMeshIPs: VVMeshService.shared.status.reachableIPv4Set, lanConfirmed: lanConfirmed,
                 sink: player,
                 onHealth: { [weak self] next in
                     guard let self, !self.ended else { return }
@@ -128,8 +183,8 @@ import UIKit
                         self.live = nil
                         self.relayClient = nil
                         self.status = .waiting
-                        self.metrics = VVStreamMetrics()
-                        self.diagnostics = VVNetworkDiagnostics()
+                        self.handleMetrics(VVStreamMetrics())
+                        self.metricsStore.resetDiagnostics()
                     }
                 },
                 onRouteTier: { [weak self] lan, kbps in
@@ -156,6 +211,15 @@ import UIKit
             denied()
         } catch {
             fail(error)
+        }
+    }
+
+    func handleMetrics(_ next: VVStreamMetrics) {
+        guard !ended else { return }
+        metricsStore.update(next)
+        let nextCapabilities = StreamCapabilities(next)
+        if capabilities != nextCapabilities {
+            capabilities = nextCapabilities
         }
     }
 
@@ -207,7 +271,7 @@ import UIKit
     func changeRelay(_ allowed: Bool, client: UInt64) {
         guard client == live?.client, session.activeClient == client, allowed != relayGranted,
               !allowed || mayGrantRelay else { return }
-        let tier = metrics.routeTier
+        let tier = capabilities.routeTier
         apply { [self] in
             guard !ended, await session.setRelayConsent(allowed, client: client, tier: tier),
                   !ended, client == session.activeClient else { return false }
@@ -218,22 +282,23 @@ import UIKit
 
     func setNetworkDebug(_ enabled: Bool) {
         guard !ended, let client = session.activeClient,
-              let ticket = diagnostics.request(client: client, enabled: enabled) else { return }
+              let ticket = metricsStore.request(client: client, enabled: enabled) else { return }
         session.setObservability(enabled, client: client) { [weak self] accepted in
-            self?.diagnostics.complete(ticket, accepted: accepted)
+            self?.metricsStore.complete(ticket, accepted: accepted)
         }
     }
 
-    func copyNetworkHistory() async -> Bool {
-        guard diagnostics.hasHistory, let client = session.activeClient,
+    func copyNetworkHistory() async -> String? {
+        guard metricsStore.diagnostics.hasHistory, let client = session.activeClient, live?.client == client,
               let text = try? await session.perform({ VVNetworkSample.read(client, full: true) }),
-              !ended, session.activeClient == client, UIApplication.shared.applicationState == .active,
-              UIApplication.shared.isProtectedDataAvailable else { return false }
+              !ended, !Task.isCancelled, session.activeClient == client, live?.client == client,
+              UIApplication.shared.applicationState == .active,
+              UIApplication.shared.isProtectedDataAvailable else { return nil }
         // Keep the user's local copy out of the automatic clipboard channel.
         UIPasteboard.general.setItems([["public.utf8-plain-text": text,
                                         VVClipboardPolicy.localOnly: Data([1])]],
                                       options: [.localOnly: true])
-        return true
+        return text
     }
 
     func apply(_ operation: @escaping () async -> Bool) {
@@ -285,7 +350,7 @@ import UIKit
     func end(_ next: Status = .closed) {
         guard !ended else { return }
         ended = true
-        diagnostics = VVNetworkDiagnostics()
+        metricsStore.resetDiagnostics()
         status = next
         live = nil
         relayClient = nil

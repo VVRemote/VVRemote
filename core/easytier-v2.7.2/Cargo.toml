@@ -22,7 +22,6 @@ arc-swap = "1.9"
 async-trait = "0.1.92"
 atomic-shim = "0.2.0"
 auto_impl = "1.3.0"
-axum = "0.8"
 # Match pbjson 0.9's base64 dependency; upgrade together to avoid two codecs.
 base64 = "0.22.1"
 bon = "3.10.1"
@@ -39,7 +38,6 @@ derive_more = { version = "2.1.1", features = ["full"] }
 educe = "0.8.1"
 easytier = { version = "2.7.2", path = "easytier", default-features = false }
 easytier-core = { version = "2.7.2", path = "easytier-core", default-features = false }
-easytier-ffi = { version = "0.1.0", path = "easytier-contrib/easytier-ffi", default-features = false }
 easytier-proto = { version = "2.7.2", path = "easytier-proto", default-features = false }
 futures = { version = "0.3", default-features = false }
 gethostname = "1.1"
@@ -65,18 +63,14 @@ rand = "0.8.8"
 reqwest = { version = "0.13.5", default-features = false }
 rust-i18n = "4"
 rustls = { version = "0.23.45", default-features = false }
-sea-orm = "2.0"
-sea-orm-migration = "2.0"
 serde = "1.0.229"
 serde_json = "1.0"
 # See the HMAC constraint above; SHA2 must use the same digest generation.
 sha2 = "0.10.9"
 smoltcp = { version = "0.14.0", default-features = false }
-sqlx = "0.9"
 strum = "0.28.0"
 stun_codec = "0.4.0"
 sys-locale = "0.3"
-tauri = "2.11.5"
 tempfile = "3.27.0"
 thiserror = "2.0"
 thunk-rs = { git = "https://github.com/EasyTier/thunk.git", default-features = false }
@@ -84,7 +78,6 @@ tokio = { version = "1.53", default-features = false }
 tokio-rustls = { version = "0.26", default-features = false }
 tokio-util = "0.7.19"
 toml = "1.1.6"
-tower-http = "0.7"
 tracing = "0.1"
 tracing-subscriber = { version = "0.3", default-features = false }
 url = "2.5"

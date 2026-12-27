@@ -6,7 +6,7 @@ enum VVDesktopShaders {
     using namespace metal;
     struct Vertex { float4 position [[position]]; float2 uv; };
 
-    vertex Vertex quad(uint v [[vertex_id]],
+    vertex Vertex vvDesktopQuad(uint v [[vertex_id]],
                        constant float4 &dst [[buffer(0)]],
                        constant float4 &src [[buffer(1)]]) {
         float2 corner = float2(v & 1u, v >> 1u);

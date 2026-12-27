@@ -36,7 +36,17 @@ fn disk_space(_: &Path) -> Option<(u64, u64)> {
 fn linux_mount(line: &str) -> Option<PathBuf> {
     // Field 5 is the mount point in this process's mount namespace. Decode
     // escaped backslashes last, so a literal "\040" stays literal.
-    let raw = line.split_ascii_whitespace().nth(4)?;
+    let (fields, mount) = line.split_once(" - ")?;
+    // Do not follow automount triggers during a directory listing. Hide
+    // kernel control mounts even if they are nested below /mnt or /media.
+    match mount.split_ascii_whitespace().next()? {
+        "autofs" | "binfmt_misc" | "bpf" | "cgroup" | "cgroup2" | "configfs" | "debugfs"
+        | "devpts" | "devtmpfs" | "efivarfs" | "fuse.gvfsd-fuse" | "fuse.portal" | "hugetlbfs"
+        | "mqueue" | "nsfs" | "overlay" | "proc" | "pstore" | "rpc_pipefs" | "securityfs"
+        | "sysfs" | "tracefs" => return None,
+        _ => {}
+    }
+    let raw = fields.split_ascii_whitespace().nth(4)?;
     let path = PathBuf::from(
         raw.replace("\\040", " ")
             .replace("\\011", "\t")
@@ -74,6 +84,9 @@ fn mounted_volumes() -> Vec<PathBuf> {
     entries
         .flatten()
         .filter_map(|entry| {
+            if entry.file_name().to_str()?.starts_with('.') {
+                return None;
+            }
             let meta = entry.metadata().ok()?;
             // A mount crosses devices. Finder aliases and stale directories do not.
             (meta.is_dir() && meta.dev() != parent.dev()).then(|| entry.path())
@@ -139,6 +152,10 @@ mod tests {
     #[test]
     fn mount_points_are_component_filtered_and_decoded_once() {
         let mount = |p: &str| linux_mount(&format!("31 22 8:1 / {p} rw - ext4 /dev/test rw"));
+        for kind in ["proc", "sysfs", "autofs", "overlay", "fuse.portal"] {
+            let line = format!("31 22 8:1 / /mnt/hidden rw shared:2 - {kind} none rw");
+            assert!(linux_mount(&line).is_none());
+        }
         assert_eq!(
             mount(r"/media/u/My\040drive"),
             Some("/media/u/My drive".into())

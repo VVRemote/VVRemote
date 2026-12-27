@@ -4,6 +4,7 @@ import Foundation
 final class VVSession: @unchecked Sendable {
     private let worker = DispatchQueue(label: "vv.ipad.connection", qos: .userInitiated)
     let fileWorker = DispatchQueue(label: "vv.ipad.files", qos: .utility)
+    let fileBrowser = VVFileBrowser()
     private let state = NSLock()
     private var current: UUID?
     private var identity: UInt64?
@@ -128,6 +129,7 @@ final class VVSession: @unchecked Sendable {
         var catalog: String
         let supportsAV1: Bool
         let meshIPs: Set<String>
+        let lanConfirmed: Bool
         let sink: VVMediaSink
         let health: (VVLinkHealth) -> Void
         let route: (Bool, Int) -> Void
@@ -136,7 +138,7 @@ final class VVSession: @unchecked Sendable {
 
     func connect(_ device: VVDevice, settings: VVStreamSettings,
                  supportsAV1: Bool = false,
-                 reachableMeshIPs: Set<String> = [], sink: VVMediaSink,
+                 reachableMeshIPs: Set<String> = [], lanConfirmed: Bool = false, sink: VVMediaSink,
                  onHealth: @escaping (VVLinkHealth) -> Void = { _ in },
                  onRouteTier: @escaping (Bool, Int) -> Void = { _, _ in },
                  onDisconnect: @escaping (Error) -> Void) async throws {
@@ -144,7 +146,7 @@ final class VVSession: @unchecked Sendable {
             let catalog = try settings.catalog(supportsHEVC: VVMediaPlayer.supportsHEVC,
                                                supportsAV1: supportsAV1, desktopRenderer: VVMediaPlayer.canComposite(sink))
             let launch = Launch(deviceID: device.id, settings: settings, catalog: catalog, supportsAV1: supportsAV1,
-                                meshIPs: reachableMeshIPs, sink: sink,
+                                meshIPs: reachableMeshIPs, lanConfirmed: lanConfirmed, sink: sink,
                                 health: onHealth, route: onRouteTier, disconnected: onDisconnect)
             try startStream(launch, token: token, identity: identity)
         }
@@ -155,10 +157,24 @@ final class VVSession: @unchecked Sendable {
               !stored.requiresPairing, VVEnrollment.validKey(stored.id)
         else { throw VVSessionError.authorizationDenied }
         let s = launch.settings
-        var candidates = stored.candidateAddresses(reachableMeshIPs: launch.meshIPs)
+        var candidates = stored.candidateAddresses(reachableMeshIPs: launch.meshIPs, lanConfirmed: launch.lanConfirmed)
         var rescanned = false
         var handle: Int64 = 0
         var selected = ""
+        if candidates.count > 1 {
+            try check(token)
+            // Only the status transport races. A second concurrent stream
+            // handshake would evict the first, even before launch.
+            let batch = try JSONEncoder().encode(candidates)
+            let index = Int(vv_prefer_stream_candidate(identity, String(decoding: batch, as: UTF8.self), stored.id))
+            if candidates.indices.contains(index) {
+                let best = candidates.remove(at: index)
+                candidates.insert(best, at: 0)
+            } else if index == -403 || index == -409 {
+                handle = Int64(index)
+                candidates.removeAll()
+            }
+        }
         while !candidates.isEmpty {
             try check(token)
             selected = candidates.removeFirst()
@@ -292,7 +308,10 @@ final class VVSession: @unchecked Sendable {
 
     // Consume the handle exactly once. Destroying a pending identity unblocks
     // wait: PIN in the core, while a late connect result is explicitly torn down.
-    func close(completion: (() -> Void)? = nil) { _ = close(ifCurrent: nil, completion: completion) }
+    func close(completion: (() -> Void)? = nil) {
+        closeFileBrowser()
+        _ = close(ifCurrent: nil, completion: completion)
+    }
 
     private func close(ifCurrent token: UUID?, completion: (() -> Void)? = nil) -> Bool {
         let resources: (UInt64?, VVPlayback?)? = state.withLock {

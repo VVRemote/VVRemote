@@ -12,6 +12,29 @@ struct VVRemoteApp: App {
     }
 }
 
+struct VVWakeFeedback: Equatable, Identifiable {
+    let id: UUID
+    let messageKey: String
+    let isError: Bool
+
+    init(id: UUID = UUID(), messageKey: String, isError: Bool) {
+        self.id = id
+        self.messageKey = messageKey
+        self.isError = isError
+    }
+
+    static func resolve(macAddress: String, sent: Bool) -> VVWakeFeedback {
+        if sent {
+            return VVWakeFeedback(messageKey: "devices.wakeSent", isError: false)
+        }
+        let validPacket = VVLanDiscovery.magicPacket(macAddress: macAddress) != nil
+        return VVWakeFeedback(
+            messageKey: validPacket ? "devices.wakeFailed" : "devices.invalidMAC",
+            isError: true
+        )
+    }
+}
+
 private struct DeviceLobby: View {
     @Environment(\.scenePhase) private var scenePhase
     @Environment(\.openURL) private var openURL
@@ -26,6 +49,10 @@ private struct DeviceLobby: View {
     private var isLobbyActive: Bool {
         scenePhase == .active && streaming == nil && !adding && !settings
             && !showMesh && editing == nil && configuring == nil && browsingFiles == nil && sharingText == nil
+    }
+
+    private var shouldPollMesh: Bool {
+        scenePhase == .active && (isLobbyActive || showMesh)
     }
 
     private var opportunisticUpdate: VVUpdateReport? {
@@ -44,6 +71,7 @@ private struct DeviceLobby: View {
     @State private var prefillName = ""
     @State private var showMesh = false
     @State private var wasInBackground = false
+    @State private var wakeFeedback: VVWakeFeedback?
 
     private var unpairedLanHosts: [VVLanHost] {
         let pairedIDs = Set(store.devices.map { $0.id.lowercased() })
@@ -97,6 +125,29 @@ private struct DeviceLobby: View {
                 }
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
+            .overlay(alignment: .bottom) {
+                if let feedback = wakeFeedback {
+                    HStack(spacing: 10) {
+                        Image(systemName: feedback.isError ? "exclamationmark.triangle.fill" : "checkmark.circle.fill")
+                            .foregroundStyle(feedback.isError ? Color.orange : Color.green)
+                        Text(LocalizedStringKey(feedback.messageKey))
+                            .font(.subheadline.weight(.medium))
+                    }
+                    .padding(.horizontal, 16)
+                    .padding(.vertical, 10)
+                    .background(.regularMaterial, in: Capsule())
+                    .shadow(radius: 4, y: 2)
+                    .padding(.horizontal, 24)
+                    .padding(.bottom, 20)
+                    .allowsHitTesting(false)
+                    .task(id: feedback.id) {
+                        try? await Task.sleep(for: .seconds(3.5))
+                        if !Task.isCancelled, wakeFeedback?.id == feedback.id {
+                            wakeFeedback = nil
+                        }
+                    }
+                }
+            }
             .safeAreaInset(edge: .top, spacing: 0) {
                 if let candidate = opportunisticUpdate {
                     updateBanner(candidate).padding(.horizontal, 24).padding(.top, 12)
@@ -131,14 +182,16 @@ private struct DeviceLobby: View {
             _ = VVNetworkLifecycle.shared
             store.applyWindowInterfaceStyle()
             store.setLobbyActive(isLobbyActive)
+            mesh.setPollingActive(shouldPollMesh)
         }
         .onChange(of: isLobbyActive) { store.setLobbyActive(isLobbyActive) }
+        .onChange(of: shouldPollMesh) { mesh.setPollingActive(shouldPollMesh) }
         .onChange(of: scenePhase) {
             if scenePhase == .background {
                 wasInBackground = true
             } else if scenePhase == .active && wasInBackground {
                 wasInBackground = false
-                VVNetworkLifecycle.shared.notifyForegroundResume()
+                if !shouldPollMesh { VVNetworkLifecycle.shared.notifyForegroundResume() }
             }
         }
         .sheet(isPresented: $showMesh, onDismiss: {
@@ -260,7 +313,8 @@ private struct DeviceLobby: View {
                     Button("devices.edit", systemImage: "pencil") { editing = device }
                     if let mac = device.macAddress, !mac.isEmpty {
                         Button("devices.wake", systemImage: "bolt.horizontal") {
-                            _ = VVLanDiscovery.sendWakeOnLan(macAddress: mac)
+                            let sent = VVLanDiscovery.sendWakeOnLan(macAddress: mac)
+                            wakeFeedback = VVWakeFeedback.resolve(macAddress: mac, sent: sent)
                         }
                     }
                     Button("transfer.clipboard", systemImage: "doc.on.clipboard") { sharingText = device }

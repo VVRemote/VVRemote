@@ -67,7 +67,6 @@ namespace vibe::stage {
     bool debug() const { return debug_; }
     bool stats() const { return prefs_.stats; }
     bool has_quality_hint() const { return quality_ != 0 || debug_log_.active(); }
-    bool stretch() const { return prefs_.stretch; }
     bool privacy_screen() const { return prefs_.privacy_screen; }
     bool display_controls_available() const { return (host_mode_ & (1ULL << 49)) == 0; }
     bool route_known() const { return route_ >= 0 && route_ <= 3; }
@@ -108,7 +107,7 @@ namespace vibe::stage {
     void draw_notice() const;
     bool muted() const { return local_muted_; }
     void toggle_mute() { local_muted_ = !local_muted_; }
-    void toggle_fit();
+    void save_viewport(const ViewportState &view);
     double presented_fps() const { return presented_fps_; }
     int64_t network_sample() const { return network_sample_; }
     void draw_summary(int w, int h, bool allow_hint);

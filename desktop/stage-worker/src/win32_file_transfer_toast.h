@@ -532,15 +532,16 @@ namespace vibe::host_daemon {
     void notify_from_json(const std::string &payload) noexcept {
       if (!enabled_) return;
       try {
-        if (auto msg = file_ui::completed_notice(payload))
+        if (auto msg = file_ui::transfer_notice(payload))
           file_ui::show_completion(std::move(msg->heading), std::move(msg->filename));
       } catch (...) {}
     }
     void publish(FileToastSnapshot snap) noexcept {
-      if (!enabled_ || snap.kind != 2) return;
+      if (!enabled_) return;
       try {
-        auto msg = file_ui::completion(snap.is_folder, snap.saved_path.empty() ? snap.title : snap.saved_path);
-        file_ui::show_completion(std::move(msg.heading), std::move(msg.filename));
+        if (auto msg = file_ui::transfer_notice(snap.kind, snap.is_folder, std::move(snap.title),
+                                                std::move(snap.saved_path), snap.total_files))
+          file_ui::show_completion(std::move(msg->heading), std::move(msg->filename));
       } catch (...) {}
     }
     void shutdown() noexcept { enabled_ = false; }

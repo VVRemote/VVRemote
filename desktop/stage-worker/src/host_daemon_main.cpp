@@ -20,6 +20,9 @@
 #include "host_uplink_mic.h"
 #include "host_daemon_backend.h"
 #include "host_unix_actions.h"
+#if !defined(_WIN32)
+  #include "host_unix_recovery.h"
+#endif
 #include "host_desktop_events.h"
 #include "host_win_service.h"
 #include "host_linux_update.h"
@@ -65,6 +68,12 @@ namespace {
 
   void run_media_loop(vibe::host_daemon::LiveHostDaemonBackend &backend) {
     using Clock = std::chrono::steady_clock;
+#if !defined(_WIN32)
+    // Acquire only after the IPC endpoint and session ownership are confirmed.
+    std::optional<vibe::host_daemon::unix_display::Recovery> recovery;
+    if (backend.is_session_network_owner() && !backend.is_self_test())
+      (void)recovery.emplace(backend.config_dir()).start();
+#endif
     // Outlives transient reconnects so network drops and persistent Privacy Screen
     // retain the active virtual display without unplug/replug monitor storms.
     auto &coord = vibe::coordinator::VspHostCoordinator::instance();

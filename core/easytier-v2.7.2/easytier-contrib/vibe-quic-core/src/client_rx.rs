@@ -1,4 +1,4 @@
-use std::collections::VecDeque;
+use std::collections::{HashMap, VecDeque};
 use std::sync::atomic::{AtomicBool, AtomicU8, AtomicU32, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
@@ -24,11 +24,12 @@ use crate::protocol::{
     NOTICE_PATH_MIGRATED, PathMigratedNoticePayload, SessionControlNotice, TransportFeedbackPacket,
     VIDEO_FLAG_KEYFRAME, VIDEO_FLAG_LTR_REPAIR, read_control_frame_raw,
 };
-use crate::net_policy::VspMtuPolicy;
 use crate::transport::VibeHybridUdpSocket;
 use crate::tw_arrival_tracker::TwSeqArrivalTracker;
 
 pub(crate) const UNI_HEADER_READ_TIMEOUT: Duration = Duration::from_millis(500);
+
+pub(crate) const RECENT_FRAME_SPANS_CAP: usize = 64;
 
 #[derive(Debug, Clone, Copy)]
 pub(crate) struct FrameRecvSpan {
@@ -37,6 +38,106 @@ pub(crate) struct FrameRecvSpan {
     pub frame_id: u32,
     pub first_recv_us: u64,
     pub last_recv_us: u64,
+}
+
+pub(crate) struct RecentFrameSpans {
+    ring: [Option<FrameRecvSpan>; RECENT_FRAME_SPANS_CAP],
+    index: HashMap<(u8, u8, u32), usize>,
+    next_slot: usize,
+    last_slot: Option<usize>,
+}
+
+impl RecentFrameSpans {
+    pub(crate) fn new() -> Self {
+        Self {
+            ring: [None; RECENT_FRAME_SPANS_CAP],
+            index: HashMap::with_capacity(RECENT_FRAME_SPANS_CAP * 2),
+            next_slot: 0,
+            last_slot: None,
+        }
+    }
+
+    #[inline]
+    pub(crate) fn record(
+        &mut self,
+        track_id: u8,
+        frame_id: u32,
+        epoch: u8,
+        first_us: u64,
+        last_us: u64,
+    ) {
+        if let Some(slot_idx) = self.last_slot
+            && let Some(ref mut existing) = self.ring[slot_idx]
+            && existing.frame_id == frame_id
+            && existing.track_id == track_id
+            && existing.epoch == epoch
+        {
+            existing.first_recv_us = existing.first_recv_us.min(first_us);
+            existing.last_recv_us = existing.last_recv_us.max(last_us);
+            return;
+        }
+        let key = (epoch, track_id, frame_id);
+        if let Some(&slot_idx) = self.index.get(&key)
+            && let Some(ref mut existing) = self.ring[slot_idx]
+        {
+            existing.first_recv_us = existing.first_recv_us.min(first_us);
+            existing.last_recv_us = existing.last_recv_us.max(last_us);
+            self.last_slot = Some(slot_idx);
+            return;
+        }
+        let slot_idx = self.next_slot;
+        if let Some(evicted) = self.ring[slot_idx].take() {
+            let evicted_key = (evicted.epoch, evicted.track_id, evicted.frame_id);
+            if self.index.get(&evicted_key).copied() == Some(slot_idx) {
+                self.index.remove(&evicted_key);
+            }
+        }
+        self.ring[slot_idx] = Some(FrameRecvSpan {
+            epoch,
+            track_id,
+            frame_id,
+            first_recv_us: first_us,
+            last_recv_us: last_us,
+        });
+        self.index.insert(key, slot_idx);
+        self.last_slot = Some(slot_idx);
+        self.next_slot = (slot_idx + 1) % RECENT_FRAME_SPANS_CAP;
+    }
+
+    #[inline]
+    pub(crate) fn get(&self, epoch: u8, track_id: u8, frame_id: u32) -> Option<FrameRecvSpan> {
+        let &slot_idx = self.index.get(&(epoch, track_id, frame_id))?;
+        self.ring[slot_idx]
+    }
+
+    pub(crate) fn find_latest_by_track_and_frame(
+        &self,
+        track_id: u8,
+        frame_id: u32,
+    ) -> Option<FrameRecvSpan> {
+        for offset in 1..=RECENT_FRAME_SPANS_CAP {
+            let idx = (self.next_slot + RECENT_FRAME_SPANS_CAP - offset) % RECENT_FRAME_SPANS_CAP;
+            let Some(span) = self.ring[idx] else {
+                break;
+            };
+            if span.frame_id == frame_id && span.track_id == track_id {
+                return Some(span);
+            }
+        }
+        None
+    }
+
+    pub(crate) fn clear(&mut self) {
+        self.ring = [None; RECENT_FRAME_SPANS_CAP];
+        self.index.clear();
+        self.next_slot = 0;
+        self.last_slot = None;
+    }
+
+    #[cfg(test)]
+    pub(crate) fn len(&self) -> usize {
+        self.index.len()
+    }
 }
 
 pub(crate) struct ClientRxContext {
@@ -54,7 +155,7 @@ pub(crate) struct ClientRxContext {
     pub tw_arrival_tracker: Arc<Mutex<TwSeqArrivalTracker>>,
     pub video_limits: Arc<crate::video_queue::QueueLimits>,
     pub rx_wakeup_notify: Arc<tokio::sync::Notify>,
-    pub recent_frame_spans: Arc<Mutex<VecDeque<FrameRecvSpan>>>,
+    pub recent_frame_spans: Arc<Mutex<RecentFrameSpans>>,
     pub video_q: Arc<Mutex<VecDeque<(VideoShardHeader, Bytes)>>>,
     pub decoded_video_q: Arc<Mutex<VecDeque<(DecodedVideoShard, u64)>>>,
     pub reassembled_q: Arc<Mutex<VecDeque<ReassembledVideoFrame>>>,
@@ -77,33 +178,17 @@ pub(crate) struct ClientRxContext {
 
 #[inline]
 pub(crate) fn record_frame_span(
-    spans_q: &Mutex<VecDeque<FrameRecvSpan>>,
+    spans_q: &Mutex<RecentFrameSpans>,
     track_id: u8,
     frame_id: u32,
     epoch: u8,
     first_us: u64,
     last_us: u64,
 ) {
-    let mut sg = spans_q.lock().unwrap();
-    if let Some(existing) = sg
-        .iter_mut()
-        .rev()
-        .find(|s| s.frame_id == frame_id && s.track_id == track_id && s.epoch == epoch)
-    {
-        existing.first_recv_us = existing.first_recv_us.min(first_us);
-        existing.last_recv_us = existing.last_recv_us.max(last_us);
-    } else {
-        if sg.len() >= 64 {
-            sg.pop_front();
-        }
-        sg.push_back(FrameRecvSpan {
-            epoch,
-            track_id,
-            frame_id,
-            first_recv_us: first_us,
-            last_recv_us: last_us,
-        });
-    }
+    spans_q
+        .lock()
+        .unwrap()
+        .record(track_id, frame_id, epoch, first_us, last_us);
 }
 
 fn enqueue_ready_and_broadcast_anchor(
@@ -120,7 +205,10 @@ fn enqueue_ready_and_broadcast_anchor(
     let mut rg = rq.lock().unwrap();
     let now = Instant::now();
     limits.received.fetch_add(ready_frames.len() as u64, Ordering::Relaxed);
-    limits.note_release(rg.len(), ready_frames.len());
+    // The dependency gate releases a single track's contiguous run.
+    let track = ready_frames[0].track_id;
+    debug_assert!(ready_frames.iter().all(|frame| frame.track_id == track));
+    limits.note_release(track, &rg, ready_frames.len());
     for mut frame in ready_frames {
         frame.queued_at = Some(now);
         if (frame.flags & (VIDEO_FLAG_KEYFRAME | VIDEO_FLAG_LTR_REPAIR)) != 0 {
@@ -157,7 +245,8 @@ pub(crate) fn spawn_client_rx_tasks(ctx: ClientRxContext) {
     let reasm_bi = ctx.reassembler.clone();
     let fb_seq_bi = ctx.feedback_seq_counter.clone();
     let limits = ctx.video_limits;
-    let wakeup_notify = ctx.rx_wakeup_notify;
+    let wakeup_notify = ctx.rx_wakeup_notify.clone();
+    let uni_wakeup_notify = ctx.rx_wakeup_notify;
     let spans_q = ctx.recent_frame_spans.clone();
     let vq = ctx.video_q;
     let dvq = ctx.decoded_video_q;
@@ -185,8 +274,8 @@ pub(crate) fn spawn_client_rx_tasks(ctx: ClientRxContext) {
                 let _ = rx_conn.send_datagram(fb.encode_bounded(mtu));
             }
         };
+        let mut maybe_expiry = reasm_shared.lock().unwrap().next_hold_expiry();
         loop {
-            let maybe_expiry = reasm_shared.lock().unwrap().next_hold_expiry();
             let max_fb_dgram = rx_conn
                 .max_datagram_size()
                 .unwrap_or(TransportFeedbackPacket::MAX_SAFE_FEEDBACK_BYTES);
@@ -230,6 +319,7 @@ pub(crate) fn spawn_client_rx_tasks(ctx: ClientRxContext) {
                                     &anchor_tx_dgram,
                                 );
                                 send_repair(&mut reasm, now, max_fb_dgram);
+                                maybe_expiry = reasm.next_hold_expiry();
                             }
                             if let Some(raw_tap) = tap_copy
                                 && let Some(decoded) =
@@ -321,9 +411,11 @@ pub(crate) fn spawn_client_rx_tasks(ctx: ClientRxContext) {
                     // blocked on the bounded handoff. Do not soft reset to an
                     // older IDR from the same epoch.
                     if crate::client_rx_vvf1::superseded(&assembled.hdr, *anchor_tx_dgram.borrow()) {
-                        reasm_shared.lock().unwrap().notify_stream_frame_aborted(
+                        let mut reasm = reasm_shared.lock().unwrap();
+                        reasm.notify_stream_frame_aborted(
                             assembled.hdr.track_id, assembled.hdr.frame_id,
                         );
+                        maybe_expiry = reasm.next_hold_expiry();
                         continue;
                     }
                     let mut reasm = reasm_shared.lock().unwrap();
@@ -343,8 +435,11 @@ pub(crate) fn spawn_client_rx_tasks(ctx: ClientRxContext) {
                         &anchor_tx_dgram,
                     );
                     send_repair(&mut reasm, now, max_fb_dgram);
+                    maybe_expiry = reasm.next_hold_expiry();
                 }
-                _ = wakeup_notify.notified() => {}
+                _ = wakeup_notify.notified() => {
+                    maybe_expiry = reasm_shared.lock().unwrap().next_hold_expiry();
+                }
                 _ = async {
                     match maybe_expiry {
                         Some(deadline) => {
@@ -357,6 +452,7 @@ pub(crate) fn spawn_client_rx_tasks(ctx: ClientRxContext) {
                     let mut reasm = reasm_shared.lock().unwrap();
                     reasm.flush_expired_holds_at(now);
                     send_repair(&mut reasm, now, max_fb_dgram);
+                    maybe_expiry = reasm.next_hold_expiry();
                 }
             }
         }
@@ -408,6 +504,7 @@ pub(crate) fn spawn_client_rx_tasks(ctx: ClientRxContext) {
             let key = priority.clone();
             let reasm = uni_reasm.clone();
             let spans = uni_spans.clone();
+            let uni_wakeup = uni_wakeup_notify.clone();
             let anchor = anchor_tx.clone();
             let assembled = assembled_vvf1_tx.clone();
             let patch_slots = patch_slots.clone();
@@ -431,7 +528,7 @@ pub(crate) fn spawn_client_rx_tasks(ctx: ClientRxContext) {
                     }
                 } else if magic == VSP_UNI_VIDEO_MAGIC {
                     handle_incoming_vvf1_stream(
-                        recv, uni_boot, reasm, spans, anchor, assembled, &key, &budget,
+                        recv, uni_boot, reasm, spans, uni_wakeup, anchor, assembled, &key, &budget,
                     ).await;
                 } else {
                     tokio::spawn(async move {
@@ -580,23 +677,11 @@ pub(crate) fn spawn_client_rx_tasks(ctx: ClientRxContext) {
                             let maybe_fb = {
                                 let reasm = reasm_bi_in.lock().unwrap();
                                 let mut tw = tw_bi_in.lock().unwrap();
-                                tw.reset_media_stats();
-                                if tw.pending_received_count() > 0 {
-                                    let cap = VspMtuPolicy::compute_feedback_sample_cap(1, max_fb);
-                                    let (rcnt, lcnt, smps) = tw.drain_window_snapshot(cap);
-                                    let (pending, decode_us) = reasm.pressure(Instant::now());
-                                    let mut fb = reasm.build_periodic_feedback_with_seq(
-                                        || fb_seq_in.fetch_add(1, Ordering::AcqRel),
-                                        rcnt, lcnt, pending, smps,
-                                    );
-                                    fb.avg_decode_time_us = decode_us;
-                                    if reasm.needs_ltr_repair(0) {
-                                        fb.ltr_control_byte |= TransportFeedbackPacket::LTR_CTRL_REQUEST_REPAIR;
-                                    }
-                                    Some(fb)
-                                } else {
-                                    None
-                                }
+                                take_post_migration_confirmation_feedback(
+                                    &reasm,
+                                    &mut tw,
+                                    || fb_seq_in.fetch_add(1, Ordering::AcqRel),
+                                )
                             };
                             if let Some(fb) = maybe_fb {
                                 let _ = c_for_rtt.send_datagram(fb.encode_bounded(max_fb));
@@ -614,4 +699,25 @@ pub(crate) fn spawn_client_rx_tasks(ctx: ClientRxContext) {
         vr_close.notify();
         ar_close.notify();
     });
+}
+
+/// Resets arrival tracker state on path migration and builds a zero-window `0x04`
+/// confirmation feedback packet when media had been observed on the previous path.
+pub(crate) fn take_post_migration_confirmation_feedback(
+    reasm: &VideoFrameReassembler,
+    tw: &mut TwSeqArrivalTracker,
+    alloc_seq: impl FnOnce() -> u32,
+) -> Option<TransportFeedbackPacket> {
+    let had_media = tw.has_observed_media();
+    tw.reset();
+    if !had_media {
+        return None;
+    }
+    let (pending, decode_us) = reasm.pressure(Instant::now());
+    let mut fb = reasm.build_periodic_feedback_with_seq(alloc_seq, 0, 0, pending, Vec::new());
+    fb.avg_decode_time_us = decode_us;
+    if reasm.needs_ltr_repair(0) {
+        fb.ltr_control_byte |= TransportFeedbackPacket::LTR_CTRL_REQUEST_REPAIR;
+    }
+    Some(fb)
 }

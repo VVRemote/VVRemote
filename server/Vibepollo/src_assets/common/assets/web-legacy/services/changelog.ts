@@ -17,7 +17,7 @@ export interface LoadChangelogResult {
   installedVersion: string;
 }
 
-const CHANGELOG_ASSET_URL = './assets/changelog.json';
+const CHANGELOG_ASSET_URL = `${import.meta.env.BASE_URL}assets/changelog.json`;
 const GITHUB_RELEASES_URL = 'https://api.github.com/repos/Nonary/Vibepollo/releases';
 
 function isChangelogEntry(value: unknown): value is ChangelogEntry {

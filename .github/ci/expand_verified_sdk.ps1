@@ -22,3 +22,4 @@ if (-not (Test-Path -LiteralPath $archive -PathType Leaf) -or
   [IO.File]::Move($download, $archive, $true)
 }
 Expand-Archive -LiteralPath $archive -DestinationPath $Destination
+[pscustomobject]@{ Uri = $Uri.AbsoluteUri; Sha256 = $Sha256.ToLowerInvariant() }

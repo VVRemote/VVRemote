@@ -19,7 +19,15 @@ int main() {
     return std::find(keys.begin(), keys.end(), key) != keys.end();
   };
   const auto defaults = host_default_config("Example");
-  CHECK(windows.keys().size() == 23);
+  CHECK(windows.keys().size() == 25);
+  CHECK(available(windows, "vsp_external_wan_host") && available(linux_host, "vsp_external_wan_port"));
+  CHECK(!defaults.at("easytier_enable_upnp").get<bool>());
+  CHECK(valid_host_setting("vsp_external_wan_port", 0, windows));
+  CHECK(valid_host_setting("vsp_external_wan_port", 49000, windows));
+  CHECK(!valid_host_setting("vsp_external_wan_port", 80, windows));
+  CHECK(!valid_host_setting("vsp_external_wan_host", "host.invalid/path", windows));
+  CHECK(valid_auxiliary_setting("easytier_transport_policy", "force_relay"));
+  CHECK(!valid_auxiliary_setting("easytier_transport_policy", "invalid"));
   CHECK(available(windows, "controller") && available(windows, "native_pen_touch"));
   CHECK(available(windows, "vsp_duplex_mic_aec") && available(windows, "vsp_vdd_disconnect_grace_sec"));
   CHECK(available(linux_host, "output_name") && available(linux_host, "controller"));
@@ -41,6 +49,12 @@ int main() {
     CHECK(rejected(windows, {{key, true}}) && rejected(linux_host, {{key, true}}) && rejected(mac, {{key, true}}));
   }
   CHECK(rejected(windows, {{"encoder", "vk"}}) && rejected(mac, {{"encoder", "nvenc"}}));
+  CHECK(rejected(windows, {{"nvenc_preset", "0"}}) && rejected(windows, {{"qsv_preset", "rapid"}}));
+  CHECK(!rejected(windows, {{"nvenc_preset", "4"}, {"qsv_preset", "veryslow"}}));
+  const auto legacy = host_encoder_settings({{"encoder", "amf"}, {"nvenc_preset", "p6"},
+                                            {"qsv_preset", "slow"}}, windows.vendors);
+  CHECK(legacy.vendor == "amd" && legacy.nvenc_preset == "p6" && legacy.qsv_preset == "slow");
+  CHECK(host_encoder_settings({{"encoder", "software"}}, windows.vendors).vendor == "sw");
   CHECK(rejected(windows, {{"hevc_mode", "3"}}) && rejected(windows, {{"av1_mode", "2"}}));
   CHECK(rejected(windows, {{"sunshine_name", "   "}}));
   CHECK(rejected(windows, {{"max_bitrate", 250001}}) && rejected(windows, {{"max_bitrate", 1599.5}}));
@@ -80,6 +94,35 @@ int main() {
   CHECK(encoder.accepts("hevc_amf") && !encoder.accepts("h264_nvenc"));
   encoder.vendor = "sw";
   CHECK(encoder.accepts("libx264") && encoder.accepts("libsvtav1") && !encoder.accepts("h264_vaapi"));
+
+  // Exercise explicit tuning and malformed legacy settings even when the
+  // test host lacks a usable GPU or FFmpeg encoder.
+  CHECK(!host_encoder_settings(defaults, windows.vendors).qp);
+  CHECK(!host_encoder_settings({{"qp", "24"}}, windows.vendors).qp);
+  CHECK(!host_encoder_settings({{"qp", 22.5}}, windows.vendors).qp);
+  CHECK(host_encoder_settings({{"qp", INT64_MIN}}, windows.vendors).qp == 10);
+  CHECK(host_encoder_settings({{"qp", UINT64_MAX}}, windows.vendors).qp == 51);
+  CHECK(host_encoder_settings({{"qp", 24}}, windows.vendors).qp == 24);
+  CHECK(clamp_encoder_qp(-5) == 10 && clamp_encoder_qp(0) == 10 && clamp_encoder_qp(10) == 10);
+  CHECK(clamp_encoder_qp(20) == 20 && clamp_encoder_qp(51) == 51 && clamp_encoder_qp(99) == 51);
+  for (char level = '1'; level <= '7'; ++level) {
+    const std::string digit(1, level);
+    CHECK(normalize_nvenc_preset(digit) == "p" + digit);
+    CHECK(normalize_nvenc_preset("p" + digit) == "p" + digit);
+    CHECK(normalize_nvenc_preset("P" + digit) == "p" + digit);
+  }
+  for (const auto *invalid : {"0", "p8", "pp1", "", "unknown"})
+    CHECK(std::string_view(normalize_nvenc_preset(invalid)) == "p1");
+  for (std::string_view preset : {"veryfast", "faster", "fast", "medium", "slow", "slower", "veryslow"})
+    CHECK(normalize_qsv_preset(preset) == preset);
+  for (std::string_view quality : {"speed", "balanced", "quality"})
+    CHECK(normalize_amd_quality(quality) == quality);
+  const auto normalized = sanitize_encoder_settings({"qsv", "P5", "invalid", "invalid", 99});
+  CHECK(normalized.vendor == "qsv" && normalized.qp == 51 && normalized.nvenc_preset == "p5");
+  CHECK(normalized.qsv_preset == "veryfast" && normalized.amd_quality == "speed");
+  CHECK(!normalized.accepts("h264_amf") && !normalized.accepts("hevc_nvenc"));
+  CHECK(normalized.accepts("hevc_qsv") && normalized.accepts("libx265"));
+  CHECK(normalized == sanitize_encoder_settings(normalized));
 
   CHECK(vibe::policy::target_fec_pct(true, 21, 6) == 6);
   CHECK(vibe::policy::target_fec_pct(true, 0, 10) == 0);

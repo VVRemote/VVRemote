@@ -191,6 +191,16 @@ namespace config {
       vibe::policy::kMinUnprivilegedPort,
       vibe::policy::kMaxVspQuicUdpPort
     );
+    consume_string(vars, "vsp_external_wan_host", easytier_vsp.vsp_external_wan_host);
+    if (const auto it = vars.find("vsp_external_wan_port"); it != vars.end()) {
+      const std::string_view v = vibe::policy::trim_ascii_sv(it->second);
+      int parsed = easytier_vsp.vsp_external_wan_port;
+      auto [ptr, ec] = std::from_chars(v.data(), v.data() + v.size(), parsed);
+      if (ec == std::errc {} && ptr == v.data() + v.size()) {
+        easytier_vsp.vsp_external_wan_port = static_cast<int>(vibe::policy::clamp_vsp_external_wan_port(parsed));
+      }
+      vars.erase(it);
+    }
     consume_string(vars, "vsp_authorized_keys", easytier_vsp.vsp_authorized_keys);
     consume_bool(vars, "vsp_zero_tax_dynamic_fec", easytier_vsp.vsp_zero_tax_dynamic_fec);
     consume_bool(vars, "vsp_dynamic_hdr_sideband", easytier_vsp.vsp_dynamic_hdr_sideband);
@@ -227,6 +237,10 @@ namespace config {
     coord.configure_privacy_and_vdd_policy(
       easytier_vsp.vsp_privacy_curtain_enabled,
       vibe::policy::clamp_vdd_disconnect_grace_sec(easytier_vsp.vsp_vdd_disconnect_grace_sec)
+    );
+    coord.configure_manual_wan_endpoint(
+      easytier_vsp.vsp_external_wan_host,
+      vibe::policy::clamp_vsp_external_wan_port(easytier_vsp.vsp_external_wan_port)
     );
 
     const auto host_cfg = build_easytier_host_config(host_display_name, base_stream_port);

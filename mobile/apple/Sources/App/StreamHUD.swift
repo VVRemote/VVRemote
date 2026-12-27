@@ -1,13 +1,30 @@
 import SwiftUI
 
+@MainActor struct StreamStatsHUD: View {
+    @ObservedObject var metricsStore: StreamMetricsStore
+    let size: CGSize
+    let capturingMic: Bool
+
+    var body: some View {
+        VVStatsOverlay(metrics: metricsStore.metrics, size: size, capturingMic: capturingMic)
+    }
+}
+
 struct VVStatsOverlay: View {
     let metrics: VVStreamMetrics
     let size: CGSize
+    let capturingMic: Bool
 
     var body: some View {
         VStack(alignment: .leading, spacing: 4) {
             HStack(spacing: 6) {
                 Text(verbatim: metrics.codec.label).bold()
+                if capturingMic {
+                    Image(systemName: "mic.fill")
+                        .padding(3)
+                        .background(.red, in: Circle())
+                        .accessibilityLabel("live.micCapture")
+                }
                 if metrics.hdrActive {
                     Text(verbatim: "HDR10").font(.caption2.bold())
                         .padding(.horizontal, 5).padding(.vertical, 1)
@@ -58,18 +75,20 @@ enum VVNetworkText {
     static func count(_ value: UInt32?) -> String { value.map { String($0) } ?? "—" }
 }
 
-struct VVNetworkControls: View {
-    @ObservedObject var connection: StreamConnection
+@MainActor struct VVNetworkControls: View {
+    let connection: StreamConnection
+    @ObservedObject var metricsStore: StreamMetricsStore
     let showHUD: Bool
+    @State private var copiedLog: String?
     @State private var copied: Bool?
     @State private var copying = false
 
     var body: some View {
-        let state = connection.diagnostics
+        let state = metricsStore.diagnostics
         VStack(alignment: .leading, spacing: 8) {
             if showHUD || state.isOn {
                 Toggle("net.diagnostics", isOn: Binding(
-                    get: { connection.diagnostics.isOn },
+                    get: { metricsStore.diagnostics.isOn },
                     set: { connection.setNetworkDebug($0) }
                 )).disabled(state.busy)
                 Text("net.thisSession").font(.footnote).foregroundStyle(.secondary)
@@ -77,24 +96,65 @@ struct VVNetworkControls: View {
             if state.failed { Text("net.failed").foregroundStyle(.red) }
             if let sample = state.latest {
                 VVNetworkGrid(sample: sample)
+                VVVideoDiagnostics(metrics: metricsStore.metrics, startup: sample.controller?.p2p_startup)
             } else if state.isOn {
                 Text("net.waiting").font(.footnote).foregroundStyle(.secondary)
             }
             if state.hasHistory {
                 Button("net.copy", systemImage: "doc.on.doc") {
                     copying = true
+                    copiedLog = nil
                     Task {
-                        copied = await connection.copyNetworkHistory()
+                        copiedLog = await connection.copyNetworkHistory()
+                        copied = copiedLog != nil
                         copying = false
                         try? await Task.sleep(for: .seconds(2))
                         copied = nil
                     }
                 }.frame(minHeight: 44).disabled(copying)
+                if let copiedLog {
+                    ShareLink(item: copiedLog) {
+                        Label("net.shareCopied", systemImage: "square.and.arrow.up")
+                    }.frame(minHeight: 44)
+                }
                 if let copied {
                     let message: LocalizedStringKey = copied ? "net.copied" : "net.copyFailed"
                     Text(message).font(.footnote)
                 }
             }
+        }
+    }
+}
+
+private struct VVVideoDiagnostics: View {
+    let metrics: VVStreamMetrics
+    let startup: VVNetworkSample.Startup?
+
+    var body: some View {
+        DisclosureGroup("net.details") {
+            VStack(spacing: 5) {
+                LabeledContent("settings.codec", value: metrics.codec.label)
+                if metrics.hasDelivery {
+                    LabeledContent("net.captureToSubmit", value: VVNetworkText.ms(metrics.totalG2GMs))
+                    LabeledContent("net.receiveDrops", value: String(metrics.receiveDrops))
+                }
+                LabeledContent("net.compositor", value: metrics.compositorLabel)
+                if let startup {
+                    Divider()
+                    LabeledContent("net.stunWait", value: VVNetworkText.ms(startup.mappingWaitMs))
+                    if let source = startup.mapping_source {
+                        LabeledContent("net.mappingSource") {
+                            switch source {
+                            case 1: Text("net.official")
+                            case 2: Text("net.public")
+                            case 0: Text("net.unmapped")
+                            default: Text(verbatim: "—")
+                            }
+                        }
+                    }
+                    if startup.warmed == true { Text("net.warmed").foregroundStyle(.secondary) }
+                }
+            }.font(.caption).monospacedDigit()
         }
     }
 }

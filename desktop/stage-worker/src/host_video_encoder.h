@@ -55,6 +55,8 @@ namespace vibe::host_daemon {
     // Compiled choices for local preferences only. An installed codec does
     // not establish a working device or entitle a peer to use that codec.
     [[nodiscard]] static std::vector<std::string> available_vendors();
+    // Check each registered backend once, outside the capture/encode loop.
+    [[nodiscard]] static const std::vector<std::string> &working_vendors();
     [[nodiscard]] static uint32_t probe_hardware_codecs() { return probe_support().codecs; }
     void update_bitrate_kbps(uint32_t bitrate_kbps) noexcept;
     [[nodiscard]] uint32_t bitrate_recommendation() const noexcept;
@@ -69,6 +71,8 @@ namespace vibe::host_daemon {
     [[nodiscard]] bool is_hardware_encoder() const noexcept;
     [[nodiscard]] bool is_open() const noexcept;
     [[nodiscard]] std::string active_encoder_name() const;
+    // Normalized preferences used at open, independent of driver support.
+    [[nodiscard]] HostEncoderSettings active_settings() const;
     [[nodiscard]] uint32_t configured_width() const noexcept;
     [[nodiscard]] uint32_t configured_height() const noexcept;
 

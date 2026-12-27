@@ -211,7 +211,7 @@ jobs:
           path: |
             .cmake-fetchcontent-cache/archives
           key: cmake-archives-v1-${{ runner.os }}-${{ hashFiles('desktop/stage-worker/CMakeLists.txt') }}
-      - name: Cache Windows SDL2 and FFmpeg SDKs
+      - name: Cache Windows SDL2 and FFmpeg archives
         if: runner.os == 'Windows'
         uses: actions/cache@caa296126883cff596d87d8935842f9db880ef25 # v5.1.0
         with:
@@ -372,12 +372,11 @@ jobs:
       - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6.5.0
         with:
           node-version: '24'
-          package-manager-cache: false
-      - name: Install only the locked Tauri CLI
-        shell: bash
-        run: |
-          version="$(node -p 'require("./desktop/ui-workspace/package-lock.json").packages["node_modules/@tauri-apps/cli"].version')"
-          npm install --prefix "$RUNNER_TEMP/tauri-cli" --no-save --no-audit --no-fund "@tauri-apps/cli@$version"
+          cache: npm
+          cache-dependency-path: desktop/ui-workspace/package-lock.json
+      - name: Install the CLI and its native binary from the tested workspace lockfile
+        working-directory: desktop/ui-workspace
+        run: npm ci --ignore-scripts --prefer-offline --no-audit --no-fund
       - name: Test and bundle with real native programs
         working-directory: desktop/src-tauri
         shell: bash
@@ -393,7 +392,7 @@ jobs:
             config="$RUNNER_TEMP/desktop-linux.json"
             LC_ALL=C python3 ../../.github/ci/desktop_linux_deps.py "$config"
           fi
-          node "$RUNNER_TEMP/tauri-cli/node_modules/@tauri-apps/cli/tauri.js" build \
+          node ../ui-workspace/node_modules/@tauri-apps/cli/tauri.js build \
             --ci --bundles "$bundles" --config "$config" -- --locked
           if [[ "$RUNNER_OS" == Linux ]]; then
             LC_ALL=C python3 ../../.github/ci/desktop_linux_deps.py "$config" --verify target/release/bundle

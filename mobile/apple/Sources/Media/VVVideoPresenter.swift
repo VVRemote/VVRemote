@@ -53,7 +53,7 @@ final class VVVideoPresenter {
     func prepareDesktop() -> Bool {
         queue.sync {
             guard !stopped else { return false }
-            if compositor == nil { compositor = VVMetalDesktop() }
+            if compositor == nil { compositor = try? VVMetalDesktop() }
             return compositor != nil
         }
     }

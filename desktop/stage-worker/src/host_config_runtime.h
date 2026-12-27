@@ -44,7 +44,7 @@ namespace vibe::host_daemon {
       et_cfg.p2p_only = et_cfg.relay_peers.empty();
       et_cfg.need_p2p = et_cfg.p2p_only || config.value("easytier_need_p2p", true);
       et_cfg.sym_hole_punching = config.value("easytier_sym_hole_punching", true);
-      et_cfg.enable_upnp = config.value("easytier_enable_upnp", true);
+      et_cfg.enable_upnp = config.value("easytier_enable_upnp", false);
       et_cfg.enable_ipv6 = config.value("easytier_enable_ipv6", true);
       et_cfg.latency_first = config.value("easytier_latency_first", true);
       et_cfg.vsp_quic_udp_port = vsp_port;

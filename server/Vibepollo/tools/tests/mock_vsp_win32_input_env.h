@@ -151,6 +151,10 @@ inline bool g_mock_privacy_screen_locked = false;
 inline uint16_t g_mock_gateway_mapped_port = 0;
 inline uint32_t g_mock_gateway_lease_secs = 0;
 inline uint32_t g_mock_gateway_start_calls = 0;
+inline uint32_t g_mock_gateway_stop_calls = 0;
+inline std::string g_mock_manual_wan_host;
+inline uint16_t g_mock_manual_wan_port = 0;
+inline uint16_t g_mock_manual_wan_fallback_port = 0;
 inline std::string g_mock_mapped_wan_endpoint;
 inline uint32_t g_clear_authorized_calls = 0;
 inline int32_t g_track_dx[8] {}, g_track_dy[8] {};
@@ -269,6 +273,20 @@ extern "C" {
     g_mock_gateway_mapped_port = udp_port;
     g_mock_gateway_lease_secs = lease_secs;
     ++g_mock_gateway_start_calls;
+    return 0;
+  }
+  inline int vibe_server_stop_gateway_port_mapper() {
+    ++g_mock_gateway_stop_calls;
+    return 0;
+  }
+  inline int vibe_server_set_manual_wan_endpoint(
+    const char *host_str,
+    uint16_t external_port,
+    uint16_t fallback_internal_port
+  ) {
+    g_mock_manual_wan_host = host_str ? std::string(host_str) : std::string {};
+    g_mock_manual_wan_port = external_port;
+    g_mock_manual_wan_fallback_port = fallback_internal_port;
     return 0;
   }
   inline int vibe_probe_direct_stun_endpoint(const char *ep, int, uint32_t, char *out_buf, std::size_t cap) {

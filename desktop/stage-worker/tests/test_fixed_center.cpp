@@ -76,6 +76,16 @@ int main() {
     auto q = compressed->pixels().data() + 4 * ((j - y.margin() / 2) * x.coded() + x.margin() / 2);
     CHECK(!std::memcmp(p, q, 4 * (w - 2 * x.margin())));
   }
+  const video::SpatialAxis cropped {1920, 1280, 0, 1920, true, 320, true};
+  CHECK(cropped.valid());
+  CHECK(std::abs(cropped.tap(0).first - 320.5 / 1920) < 1.e-6);
+  CHECK(std::abs(cropped.tap(1279).first - 1599.5 / 1920) < 1.e-6);
+  auto spatial = cropped;
+  spatial.linear = false;
+  const video::SpatialAxis whole {1920,1920,0,1920,true};
+  CHECK(spatial.tap(5).first == whole.tap(325).first);
+  spatial.crop = 641;
+  CHECK(!spatial.valid());
   const video::SpatialAxis bars {2136, 2160, 168, 1800};
   CHECK(bars.tap(0).coverage == 0 && bars.tap(bars.size() - 1).coverage == 0);
   CHECK(bars.tap(bars.size() / 2).coverage == 1);

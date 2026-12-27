@@ -1,6 +1,9 @@
 // No process creation or actual monitor writes. Drivers are substituted here.
 #include "host_unix_display.h"
 #include "host_unix_launch.h"
+#if !defined(_WIN32)
+#include "host_unix_recovery.h"
+#endif
 #include <cstdio>
 
 using namespace vibe::host_daemon;
@@ -62,6 +65,10 @@ int main() {
   CHECK(!base.resolution(1300, 700, 60));
   CHECK(base.resolution(1280, 720, 60) == hd);
   CHECK(base.resolution(1280, 720, 120) == fast);
+  auto same_size = base;
+  same_size.mode = hd;
+  CHECK(same_size.resolution(1280, 720, 120) == fast);
+  CHECK(same_size.resolution(1280, 720, 0) == hd);
   auto transformed_only = base;
   transformed_only.choices = {native, scaled};
   CHECK(!transformed_only.resolution(1280, 720, 60));
@@ -100,5 +107,56 @@ int main() {
     CHECK(!session.set(observed, fast) && observed.mode == native);
   }
   CHECK(writes == 6 && monitor.matches(base));
+#if !defined(_WIN32)
+  // A restart is simulated by dropping the directory lock before the
+  // in-memory override has run its normal cleanup. No native display access.
+  using unix_display::Recovery;
+  char root[] = "/tmp/vv-mode-XXXXXX";
+  CHECK(mkdtemp(root));
+  const auto folder = std::filesystem::path(root) / "display-recovery";
+  const auto file = folder / "monitor";
+  report_only = false;
+  auto changed = base;
+  changed.mode = hd;
+  changed.root_w = hd.width;
+  changed.root_h = hd.height;
+  auto further = changed;
+  further.mode = fast;
+  {
+    Recovery journal(root);
+    CHECK(journal.start(observe, change));
+    CHECK(journal.prepare(base, changed));
+    monitor = changed;
+    CHECK(journal.prepare(changed, further));
+    CHECK(std::filesystem::exists(file));
+  }
+  {
+    Recovery restart(root);
+    CHECK(restart.start(observe, change));
+    CHECK(writes == 7 && monitor.matches(base) && !std::filesystem::exists(file));
+    {
+      Override session(monitor, observe, change);
+      auto observed = monitor;
+      CHECK(session.set(observed, fast) && std::filesystem::exists(file));
+    }
+    CHECK(writes == 9 && monitor.matches(base) && !std::filesystem::exists(file));
+    CHECK(restart.prepare(base, changed));
+  }
+  // Manual adjustments and a monitor that reused the port win over recovery.
+  for (bool replaced : {false, true}) {
+    monitor = replaced ? changed : further;
+    if (replaced) ++monitor.id;
+    Recovery restart(root);
+    CHECK(restart.start(observe, change));
+    CHECK(writes == 9 && !std::filesystem::exists(file));
+    if (!replaced) CHECK(restart.prepare(base, changed));
+  }
+  CHECK(symlink("missing", file.c_str()) == 0);
+  {
+    Recovery bad(root);
+    CHECK(!bad.start(observe, change) && !bad.prepare(base, changed));
+  }
+  CHECK(unlink(file.c_str()) == 0 && rmdir(folder.c_str()) == 0 && rmdir(root) == 0);
+#endif
   return 0;
 }

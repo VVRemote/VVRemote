@@ -1039,12 +1039,17 @@ onBeforeUnmount(() => {
         </div>
         <div v-if="browserSessions.length" class="vs-table-wrap">
           <table class="vs-table vs-table--responsive">
+            <caption class="visually-hidden">
+              {{
+                t('ui.maintenance.sessions.title')
+              }}
+            </caption>
             <thead>
               <tr>
-                <th>{{ t('ui.maintenance.sessions.browser') }}</th>
-                <th>{{ t('ui.maintenance.sessions.lastSeen') }}</th>
-                <th>{{ t('ui.maintenance.sessions.expires') }}</th>
-                <th>
+                <th scope="col">{{ t('ui.maintenance.sessions.browser') }}</th>
+                <th scope="col">{{ t('ui.maintenance.sessions.lastSeen') }}</th>
+                <th scope="col">{{ t('ui.maintenance.sessions.expires') }}</th>
+                <th scope="col">
                   <span class="visually-hidden">{{ t('auth.sessions_actions') }}</span>
                 </th>
               </tr>

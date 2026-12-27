@@ -90,7 +90,8 @@ int main() {
     const std::string &pipe_json = *json_opt;
 
     assert(pipe_json.find("\"need_p2p\":true") != std::string::npos);
-    assert(pipe_json.find("\"enable_upnp\":true") != std::string::npos);
+    static_assert(!vibe::policy::kDefaultEasyTierEnableUpnp);
+    assert(pipe_json.find("\"enable_upnp\":false") != std::string::npos);
     assert(pipe_json.find("\"sym_hole_punching\":true") != std::string::npos);
     assert(pipe_json.find("127.0.0.1") == std::string::npos);
     assert(pipe_json.find("use_smoltcp") == std::string::npos);

@@ -105,6 +105,18 @@ class PublisherTests(unittest.TestCase):
             self.assertEqual(now.count(label), 1)
         self.assertLess(now.index("Second change"), now.index("First change"))
 
+    def test_notes_include_one_verification_command_across_previews(self):
+        _, preview = app.format_notes(TAG, [["改进", "Improvement"]], None)
+        for newline in ("\n", "\r\n"):
+            with self.subTest(newline=newline):
+                _, stable = app.format_notes("v1.1.1", [], dict(tag_name=TAG, body=preview.replace("\n", newline)))
+                self.assertEqual(stable.count("gh attestation verify "), 1)
+                self.assertIn(f"gh attestation verify ./{app.CHECKSUMS} --repo {app.REPO} "
+                              f"--signer-workflow {app.REPO}/.github/workflows/publish.yml "
+                              "--source-ref refs/heads/main --deny-self-hosted-runners", stable)
+                self.assertIn("直接验证安装包", stable)
+                self.assertIn("verify an installer directly", stable)
+
     def test_missing_manual_approval_fails_closed(self):
         env = {"name": "stable-release"}
         for reviews in [[], [dict(state="rejected", environments=[env])],

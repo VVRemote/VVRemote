@@ -28,6 +28,34 @@ final class NetworkDiagnosticsTests: XCTestCase {
         XCTAssertEqual(partial.host.tier, .unknown)
     }
 
+    func testStartupMappingWaitUsesTheControllerSampleAndNeverReplacesRTT() throws {
+        let startup = #""p2p_startup":{"stun_us":23001,"mapping_source":1,"warmed":true},"route":1"#
+        let source = row.replacingOccurrences(of: #""route":1"#, with: startup)
+        let sample = try XCTUnwrap(VVNetworkSample.decode(source))
+        let timing = try XCTUnwrap(sample.controller?.p2p_startup)
+        XCTAssertEqual(timing.mappingWaitMs, 23.001)
+        XCTAssertEqual(timing.mapping_source, 1)
+        XCTAssertEqual(timing.warmed, true)
+        XCTAssertEqual(sample.controller?.rttMs, 6.001)
+        XCTAssertNil(VVNetworkSample.decode(row)?.controller?.p2p_startup)
+        let absent = source.replacingOccurrences(of: "23001", with: "null")
+        XCTAssertNil(VVNetworkSample.decode(absent)?.controller?.p2p_startup?.mappingWaitMs)
+    }
+
+    func testPresentationModeRequiresTheNegotiatedPlanAndASupportedRenderer() {
+        var sample = VVStreamMetrics()
+        XCTAssertEqual(sample.compositorLabel, "AVSampleBuffer")
+        sample.performancePlan = 0x40
+        XCTAssertEqual(sample.compositorLabel, "Metal VDP1")
+        sample.performancePlan = 0x80
+        XCTAssertEqual(sample.compositorLabel, "Metal")
+        sample.hdrActive = true
+        XCTAssertEqual(sample.compositorLabel, "AVSampleBuffer")
+        sample.hdrActive = false
+        sample.clientOptions = 7
+        XCTAssertEqual(sample.compositorLabel, "AVSampleBuffer")
+    }
+
     func testDiagnosticsFollowTheHostAndExpireOnClientReplacement() throws {
         var state = VVNetworkDiagnostics()
         state.observe(client: 8, sample: nil)

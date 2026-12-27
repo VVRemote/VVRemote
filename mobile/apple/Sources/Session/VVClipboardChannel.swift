@@ -56,8 +56,8 @@ final class VVClipboardChannel: @unchecked Sendable {
             guard let ptr = vv_read_clipboard(client) else { throw VVSessionError.unavailable }
             defer { vv_free_string(ptr) }
             return String(cString: ptr)
-        case .standalone(let peer):
-            return try VVSession.withPairedIdentity(peer) { identity, device in
+        case .standalone(let peer, _):
+            return try VVSession.withPairedIdentity(peer) { identity, device, _ in
                 for address in device.candidateAddresses() {
                     guard active else { throw CancellationError() }
                     var reply: UnsafeMutablePointer<CChar>?

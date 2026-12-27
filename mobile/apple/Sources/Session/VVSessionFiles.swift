@@ -49,7 +49,7 @@ private struct DirectoryReply: Decodable {
 extension VVSession {
     // File operations never occupy the input, clipboard, playback or connection queues.
     // A missing stream is a disconnect, never permission to launch a separate transfer.
-    private func performFile<T>(_ target: VVTransferTarget, job: VVTransferJob,
+    private func performFile<T>(_ target: VVTransferTarget, job: VVTransferJob, listing: Bool = false,
                                 _ run: @escaping (VVFileChannel) throws -> T) async throws -> T {
         try Task.checkCancellation()
         return try await withTaskCancellationHandler {
@@ -66,19 +66,8 @@ extension VVSession {
                                 self.activeClient(for: peer) == client
                             }
                             return try run(channel)
-                        case .standalone(let peer):
-                            return try Self.withPairedIdentity(peer) { identity, device in
-                                for endpoint in device.candidateAddresses() {
-                                    try job.check()
-                                    let handle = vv_file_connect(identity, endpoint, device.id)
-                                    guard handle != 0 else { continue }
-                                    defer { vv_file_close(handle) }
-                                    try job.check()
-                                    return try run(VVFileChannel(handle: handle, streaming: 0, peer: peer,
-                                                                 job: job, current: { true }))
-                                }
-                                throw VVSessionError.unreachable
-                            }
+                        case .standalone(let peer, let route):
+                            return try withFileBrowser(peer: peer, route: route, job: job, listing: listing, run)
                         }
                     })
                 }
@@ -88,18 +77,18 @@ extension VVSession {
         }
     }
 
-    static func withPairedIdentity<T>(_ peer: String, _ run: (UInt64, VVDevice) throws -> T) throws -> T {
+    static func withPairedIdentity<T>(_ peer: String, _ run: (UInt64, VVDevice, String) throws -> T) throws -> T {
         // Reload trust for each action. A stale sheet or a discovery result cannot authorize an endpoint.
         guard VVEnrollment.validKey(peer), let device = try VVKeychain.devices().first(where: { $0.id == peer }),
               !device.requiresPairing else { throw VVSessionError.authorizationDenied }
         let identity = try VVKeychain.openIdentity(allowCreation: false)
         defer { vv_destroy_identity(identity.handle) }
-        return try run(identity.handle, device)
+        return try run(identity.handle, device, identity.uuid)
     }
 
     func listRemoteDirectory(path: String, target: VVTransferTarget) async throws -> VVRemoteDirectoryListing {
         guard !path.utf8.contains(0) else { throw VVSessionError.unavailable }
-        return try await performFile(target, job: VVTransferJob()) { channel in
+        return try await performFile(target, job: VVTransferJob(), listing: true) { channel in
             guard let ptr = vv_file_list_json(channel.handle, channel.streaming, path) else {
                 throw VVSessionError.disconnected
             }
@@ -126,6 +115,7 @@ extension VVSession {
     func uploadLocalFile(_ source: URL, to base: String, target: VVTransferTarget,
                          job: VVTransferJob) async throws {
         try await performFile(target, job: job) { channel in
+            job.beginItem()
             let staged = try VVFileStaging.copy(source)
             defer { VVFileStaging.discard(staged) }
             try channel.upload(staged, to: base)

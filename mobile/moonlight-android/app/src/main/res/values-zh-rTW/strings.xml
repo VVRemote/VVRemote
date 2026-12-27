@@ -33,7 +33,6 @@
 	<string name="pcview_menu_delete_pc">刪除電腦</string>
 	<string name="pcview_menu_test_network">測試網路連線</string>
 	<string name="pcview_menu_details">檢視詳細資訊</string>
-	<string name="pcview_menu_eol">NVIDIA GameStream 停止服務</string>
 	<string name="pcview_menu_open_management_page">前往伺服器設定</string>
 	<string name="pcview_error_no_management_url">無法開啟伺服器設定頁面，找不到伺服器位址。</string>
 
@@ -54,9 +53,7 @@
 	<string name="pair_pc_ingame">電腦目前正在執行遊戲，必須先關閉遊戲才能配對。</string>
 	<string name="pair_pairing_title">正在配對</string>
 	<string name="pair_pairing_msg">請在目標電腦上輸入以下 PIN：</string>
-	<string name="pair_pairing_help">如果您的主機電腦正在執行 Sunshine，請進入 Sunshine 的網頁介面輸入 PIN。</string>
 	<string name="pair_otp_pairing_msg">正在進行配對，請稍候…</string>
-	<string name="pair_otp_pairing_help">OTP 配對僅適用於 Apollo，如果您使用其他主機軟體，請在網頁介面手動輸入剛剛提供的 PIN。</string>
 	<string name="pair_incorrect_pin">PIN 或密碼短語錯誤</string>
 	<string name="pair_fail">配對失敗</string>
 	<string name="pair_already_in_progress">配對已在進行中</string>
@@ -83,9 +80,7 @@
 	<string name="error_pc_offline">電腦已離線</string>
 	<string name="error_manager_not_running">ComputerManager 服務未執行。請稍等幾秒鐘或重新啟動應用程式。</string>
 	<string name="error_unknown_host">無法解析主機</string>
-	<string name="error_404">GFE 回傳 HTTP 404 錯誤。請確認您的電腦正在執行支援的 GPU。
-		使用遠端桌面軟體也可能導致此錯誤。請嘗試重新啟動電腦或重新安裝 GFE。
-	</string>
+	<string name="error_404">被控端找不到要求的資源（HTTP 404）。請確認被控端正在執行，然後再試一次。</string>
 	<string name="title_decoding_error">影片解碼器當機</string>
 	<string name="message_decoding_error">VV遠程 因與此裝置的影片解碼器不相容而當機。如果當機持續發生，請嘗試調整串流設定。</string>
 	<string name="title_decoding_reset">影片設定已重設</string>
@@ -115,8 +110,6 @@
 
 	<!-- General strings -->
 	<string name="ip_hint">主機電腦的 IP 位址</string>
-	<string name="searching_pc">正在搜尋您區域網路中的主機電腦…\n\n
-		請確認 Apollo 已在主機電腦上執行。</string>
 	<string name="yes">是</string>
 	<string name="no">否</string>
 	<string name="lost_connection">與電腦的連線中斷</string>
@@ -188,7 +181,6 @@
 	<string name="summary_seekbar_bitrate">提高以獲得更佳的影像品質。降低則可在較慢的連線上改善效能。</string>
 	<string name="suffix_seekbar_bitrate_mbps">Mbps</string>
 	<string name="title_resolution_scale_factor">解析度縮放係數</string>
-	<string name="summary_resolution_scale_factor" formatted="false">伺服器端請求的虛擬螢幕解析度將乘以此係數。串流解析度不受影響。\n例如：120% 會將 2000x1000 變為 2400x1200。\n設定較高的縮放係數可改善部分遊戲的影像品質。\n需要 Apollo 才能生效。</string>
 	<string name="resolution_prefix_native">原生</string>
 	<string name="resolution_prefix_native_fullscreen">原生全螢幕</string>
 	<string name="resolution_prefix_native_landscape">（橫向）</string>
@@ -276,7 +268,7 @@
 
 	<string name="category_host_settings">主機設定</string>
 	<string name="title_checkbox_enable_sops">最佳化遊戲設定</string>
-	<string name="summary_checkbox_enable_sops">允許 GFE 調整遊戲設定以達到最佳串流效果</string>
+	<string name="summary_checkbox_enable_sops">允許被控端為串流調整遊戲設定。</string>
 	<string name="title_checkbox_host_audio">在電腦播放音訊</string>
 	<string name="summary_checkbox_host_audio">在電腦與此裝置同時播放音訊</string>
 
@@ -307,8 +299,8 @@
 	<string name="summary_troubleshooting">檢視診斷與修復常見串流問題的提示</string>
 	<string name="title_privacy_policy">隱私權政策</string>
 	<string name="summary_privacy_policy">檢視 VV遠程 的隱私權政策</string>
-	<string name="title_special_key_help">自訂按鍵說明</string>
-	<string name="summary_special_key_help">有關如何設定自訂特殊按鍵的指引</string>
+	<string name="title_special_key_help">鍵盤與觸控說明</string>
+	<string name="summary_special_key_help">瞭解如何使用虛擬鍵盤、組合鍵和觸控手勢。</string>
 
 	<!-- Toasts -->
 	<string name="toast_controller_type_changed">因陀螺儀模擬，手把類型可能已變更</string>
@@ -414,7 +406,6 @@
 	<string name="dialog_manual_enter_bitrate">請以 Mbps 輸入位元率。四捨五入到 0.5。</string>
 
 	<string name="title_custom_refresh_rate">自訂更新率</string>
-	<string name="summary_custom_refresh_rate">手動輸入更新率。僅支援 Apollo。</string>
 	<string name="dialog_custom_refresh_rate">請以 Hz 輸入更新率。可為小數。</string>
 
 	<string name="title_render_mode">渲染模式</string>
@@ -543,7 +534,7 @@
 	<string name="summary_trackpad_swap_axis">在部分裝置上，觸控板輸入可能發生軸向旋轉。啟用此選項或有幫助。</string>
 
 	<string name="title_checkbox_force_qwerty">強制使用 QWERTY 佈局</string>
-	<string name="summary_checkbox_force_qwerty">強制使用 QWERTY 鍵盤佈局。\nGFE 需要。\n若要使用其他佈局，請關閉此選項。</string>
+	<string name="summary_checkbox_force_qwerty">如需使用其他鍵盤配置，請關閉此選項。</string>
 
 	<string name="title_checkbox_back_as_meta">返回鍵作為 Meta</string>
 	<string name="summary_back_as_meta">在按下實體返回鍵時送出 Meta（Win）鍵。</string>
@@ -554,7 +545,6 @@
 	<string name="summary_ignore_synth_events">滑鼠點擊時若意外觸發其他按鍵，可嘗試開啟。可能影響系統軟體鍵盤或輔助輸入。</string>
 
 	<string name="title_smart_clipboard_sync">智慧剪貼簿同步（實驗性）</string>
-	<string name="summary_smart_clipboard_sync">串流開始/恢復時自動上傳剪貼簿內容至伺服器；失去焦點時自伺服器下載（需搭配 Apollo）。</string>
 	<string name="title_smart_clipboard_sync_toast">剪貼簿同步提示</string>
 	<string name="summary_smart_clipboard_sync_toast">顯示剪貼簿同步結果的提示訊息</string>
 	<string name="title_hide_clipboard_content">隱藏剪貼簿內容</string>
@@ -579,7 +569,6 @@
 	<string name="summary_checkbox_forceTightThresholds">最多提前一個更新週期安排顯示。合成模式下，解碼超過半個週期時優先選擇已就緒的新畫面，可能跳幀。</string>
 
 	<string name="title_checkbox_use_virtual_display">使用虛擬顯示器</string>
-	<string name="summary_checkbox_use_virtual_display">預設使用虛擬顯示器。\n虛擬顯示器可自動匹配用戶端解析度與幀率設定，帶來無縫的串流體驗。\n需要 Apollo 作為主機串流軟體。</string>
 
 
 	<string name="title_checkbox_enable_sticky_modifier_key_virtual_keyboard">黏滯式組合鍵</string>
@@ -647,11 +636,8 @@
 	<string name="game_menu_quit_session">結束工作階段</string>
 	<string name="game_menu_server_cmd">伺服器指令</string>
 	<string name="game_dialog_title_server_cmd_empty">無伺服器指令</string>
-	<string name="game_dialog_message_server_cmd_empty">請確認您使用的是 Apollo 作為伺服器軟體，且已授予此客戶端「伺服器指令」權限。</string>
 
 	<string name="vdisplay_not_ready">伺服器上的虛擬顯示器驅動尚未就緒。請確認已安裝並啟用 SudoVDA 驅動程式。</string>
-	<string name="vdisplay_not_supported"><![CDATA[此伺服器不支援虛擬顯示器。請使用 <a href="https://github.com/ClassicOldSong/Apollo">Apollo</a> 作為主機串流軟體。]]></string>
-	<string name="clipboard_sync_unsupported">此伺服器不支援剪貼簿同步。請安裝或將伺服器升級至最新版本的 Apollo。</string>
 
 	<string name="external_display_info">外接顯示器連接：%1$dx%2$d，%3$.1fHz</string>
 	<string name="notification_channel_name">外接顯示控制</string>
@@ -710,8 +696,6 @@
 	<!-- AppView Toast Messages -->
 	<string name="file_export_cancelled">已取消匯出。</string>
 	<string name="app_removed_from_pc">已自電腦移除應用程式</string>
-	<string name="title_export_sunshine_launcher_file">為 Sunshine 匯出啟動檔</string>
-	<string name="message_export_sunshine_launcher_file">為 Sunshine 匯出啟動檔不夠穩定，可能隨時失效。每次變更應用程式名稱或圖片後都需要重新匯出。\n欲獲得更穩定體驗，請使用 Apollo。</string>
 
 	<string name="title_enable_commit_text">啟用 commit-text 輸入（滑動/語音）</string>
 	<string name="summary_enable_commit_text">將軟體鍵盤的多字元輸入（手勢輸入、建議字詞、語音聽寫）轉送到主機。可能會影響依賴逐鍵輸入的遊戲。</string>
@@ -727,8 +711,8 @@
 
 	<string name="title_checkbox_full_screen">啟用全螢幕</string>
 	<string name="summary_checkbox_full_screen">以沉浸模式隱藏系統列</string>
-	<string name="title_vsp_quic_transport">VSP/1 單連接埠 QUIC 多工傳輸</string>
-	<string name="summary_vsp_quic_transport">透過單一 UDP 連接埠 TLS 1.3 QUIC 串流與資料報承載 VV遠程 新一代串流及 Ed25519 免 PIN 驗證</string>
+	<string name="title_vsp_quic_transport">QUIC 傳輸</string>
+	<string name="summary_vsp_quic_transport">連線到 VV遠程 時，透過單一連接埠傳輸加密的串流資料。</string>
 	<string name="title_vsp_local_hw_cursor">120Hz 本機硬體游標同步</string>
 	<string name="summary_vsp_local_hw_cursor">透過 vsp.cursor.v1 子通道即時同步宿主機游標形狀雜湊與熱點並在本機零延遲繪製</string>
 	<string name="vsp_sidebar_utf8_ime_action">中文/UTF-8 直輸</string>
@@ -831,4 +815,21 @@
     <string name="vsp_ft_toast_queued_download">已加入取得清單：%1$s</string>
     <string name="vsp_ft_toast_host_incoming">正在接收電腦傳來的檔案：%1$s</string>
     <string name="vsp_ft_open_failed">找不到可開啟此檔案的應用程式，請至系統「下載/VVRemote」查看</string>
+    <string name="pair_pairing_help">請在電腦上開啟 VV遠程，在被控設定中輸入此 PIN 碼。</string>
+    <string name="pair_otp_pairing_help">請掃描電腦上顯示的 QR 碼或輸入配對金鑰。同一區域網路內，也可以在電腦上輸入 PIN 碼配對。</string>
+    <string name="searching_pc">正在區域網路中尋找電腦…\n\n請確認要連線的電腦已執行 VV遠程。</string>
+    <string name="summary_resolution_scale_factor" formatted="false">在支援此功能的電腦上調整虛擬螢幕解析度，串流解析度不變。設為 120% 時，2000×1000 的虛擬螢幕將變為 2400×1200。</string>
+    <string name="summary_custom_refresh_rate">請輸入被控端支援的更新率。</string>
+    <string name="summary_smart_clipboard_sync">@string/clip_auto_detail</string>
+    <string name="game_dialog_message_server_cmd_empty">沒有可用的被控端指令。請檢查此裝置是否有權在被控端執行指令。</string>
+    <string name="clipboard_sync_unsupported">被控端不支援剪貼簿同步。請在電腦上檢查更新。</string>
+    <string name="title_export_sunshine_launcher_file">匯出啟動檔</string>
+    <string name="message_export_sunshine_launcher_file">如果被控端的應用程式名稱或圖示變更，可能需要重新匯出啟動檔。</string>
+    <string name="vv_host_update_for_4k">被控端不支援 4K 串流，本次連線將使用 1080p。</string>
+    <string name="summary_hdr_firmware_update">請更新裝置韌體以啟用 HDR。</string>
+    <string name="vv_host_audio_capture_unavailable">找不到可用的音訊擷取裝置。請檢查被控端的音訊設定。</string>
+    <string name="vv_host_app_missing">在被控端的應用程式清單中找不到「%1$s」。</string>
+    <string name="vv_host_hdr_unavailable">被控端不支援 HDR 串流，本次連線將使用 SDR。</string>
+    <string name="summary_checkbox_use_virtual_display">連線時自動配合目前裝置的解析度與更新率。</string>
+    <string name="vdisplay_not_supported">被控端未回報支援虛擬螢幕。要繼續使用實體螢幕嗎？</string>
 </resources>

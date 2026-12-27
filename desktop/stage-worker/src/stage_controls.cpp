@@ -308,6 +308,7 @@ namespace vibe::stage {
       scale(0,0);
     }
     if (client_ != 0U) files_.poll(client_, prefs_.download_dir);
+    remote_files_.poll_picker(client_);
     if (picker_.busy() && client_) {
       for (const auto &path:picker_.take())
         notice_=files_.enqueue_upload(client_,path.c_str()) ? ::vv::ui::drop_sent() : ::vv::ui::send_failed();
@@ -500,7 +501,7 @@ namespace vibe::stage {
       const bool supported = !known || ((transport_.plan() >> 48) & bit);
       bool selected = supported && (desired & bit) != 0;
       ImGui::BeginDisabled(!supported);
-      std::string label = std::to_string(i+1) + ". " + labels[i] + " Â· bate";
+      std::string label = std::to_string(i+1) + ". " + labels[i] + " · Beta";
       if (ImGui::Checkbox(label.c_str(), &selected)) {
         const int exclude = bit == 128 ? 104 : (bit & 104) ? 128 : 0;
         proposed_experiments_ = selected ? (desired & ~exclude) | bit : desired & ~bit;
@@ -573,9 +574,12 @@ namespace vibe::stage {
     return restart_ && (recovering_ || ((previous ^ uint64_t(result)) & 0xffb0ULL) != 0);
   }
 
-  void StageControls::toggle_fit() {
-    prefs_.stretch=!prefs_.stretch;
-    publish({{"stretchToFit", prefs_.stretch}});
+  void StageControls::save_viewport(const ViewportState &view) {
+    nlohmann::json patch = nlohmann::json::object();
+    if (view.mode != prefs_.viewport.mode) patch["viewportMode"] = viewport_mode_name(view.mode);
+    if (view.zoom_percent != prefs_.viewport.zoom_percent) patch["viewportZoomPercent"] = view.zoom_percent;
+    prefs_.viewport = view;
+    if (!patch.empty()) publish(patch);
   }
 
   bool StageControls::input_options(bool locked) {
@@ -667,7 +671,7 @@ namespace vibe::stage {
     // Linux requires the XCB metadata checks even for an explicit transfer.
     if (ImGui::Button(::vv::ui::send_clipboard())) {
       if (auto *text = SDL_GetClipboardText()) {
-        if (*text) (void)vibe_client_send_clipboard_utf8(client_, text);
+        if (*text) (void)clipboard_.send_text_async(text);
         SDL_free(text);
       }
     }

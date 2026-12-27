@@ -37,7 +37,7 @@ namespace vibe::host_daemon {
         {"easytier_peers", std::string(vibe::policy::kDefaultEasyTierBootstrapPeer)},
         {"easytier_listener_port", 11010},
         {"easytier_need_p2p", true},
-        {"easytier_enable_upnp", true},
+        {"easytier_enable_upnp", false},
         {"easytier_sym_hole_punching", true},
         {"easytier_p2p_only", false},
         {"easytier_enable_ipv6", true},
@@ -48,7 +48,11 @@ namespace vibe::host_daemon {
         {"vsp_duplex_mic_aec", true},
         {"vsp_privacy_curtain_enabled", false},
         {"vsp_vdd_disconnect_grace_sec", 300},
-        {"upnp", true},
+        {"upnp", false},
+        {"vsp_external_wan_host", ""},
+        {"vsp_external_wan_port", 0},
+        {"easytier_transport_policy", "auto"},
+        {"easytier_relay_transport_mode", "auto"},
         {"enable_discovery", true},
       };
   }
@@ -68,6 +72,7 @@ namespace vibe::host_daemon {
     std::vector<std::string> keys() const {
       std::vector<std::string> result {
         "sunshine_name", "vsp_quic_port", "vsp_zero_tax_dynamic_fec", "fec_percentage",
+        "vsp_external_wan_host", "vsp_external_wan_port",
         "easytier_enabled", "easytier_network_name", "easytier_listener_port", "easytier_peers",
       };
       if (platform == "windows") {
@@ -102,14 +107,21 @@ namespace vibe::host_daemon {
   inline HostEncoderSettings host_encoder_settings(const nlohmann::json &config,
                                                     const std::vector<std::string> &vendors) {
     HostEncoderSettings out;
-    const auto vendor = host_setting_text(config, "encoder");
+    auto vendor = host_setting_text(config, "encoder");
+    if (vendor == "amf") vendor = "amd";
+    if (vendor == "videotoolbox") vendor = "vt";
+    if (vendor == "software") vendor = "sw";
     if (std::find(vendors.begin(), vendors.end(), vendor) != vendors.end()) out.vendor = vendor;
-    const auto preset = host_setting_text(config, "nvenc_preset");
-    if (preset == "1" || preset == "3" || preset == "5" || preset == "7") out.nvenc_preset = "p" + preset;
-    const auto qsv = host_setting_text(config, "qsv_preset");
-    if (qsv == "veryfast" || qsv == "faster" || qsv == "medium") out.qsv_preset = qsv;
-    const auto quality = host_setting_text(config, "amd_quality");
-    if (quality == "speed" || quality == "balanced" || quality == "quality") out.amd_quality = quality;
+    out.nvenc_preset = normalize_nvenc_preset(host_setting_text(config, "nvenc_preset"));
+    out.qsv_preset = normalize_qsv_preset(host_setting_text(config, "qsv_preset"));
+    out.amd_quality = normalize_amd_quality(host_setting_text(config, "amd_quality"));
+    const auto qp_it = config.find("qp");
+    if (qp_it != config.end() && qp_it->is_number_integer()) {
+      // Clamp before narrowing, including unsigned values above INT64_MAX.
+      out.qp = qp_it->is_number_unsigned()
+          ? static_cast<int>(std::clamp<uint64_t>(qp_it->get<uint64_t>(), 10, 51))
+          : static_cast<int>(std::clamp<int64_t>(qp_it->get<int64_t>(), 10, 51));
+    }
     return out;
   }
 
@@ -145,6 +157,13 @@ namespace vibe::host_daemon {
     const auto integer = [&](int low, int high) {
       return value.is_number_integer() && value >= low && value <= high;
     };
+    if (key == "vsp_external_wan_port") return integer(0, 0) || integer(policy::kMinUnprivilegedPort, policy::kMaxVspQuicUdpPort);
+    if (key == "vsp_external_wan_host") {
+      if (!value.is_string()) return false;
+      const auto &name = value.get_ref<const std::string &>();
+      return name.size() <= 253 && name.find_first_not_of(
+        "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789.:-[]") == std::string::npos;
+    }
     if (key == "vsp_quic_port") return integer(policy::kMinUnprivilegedPort, policy::kMaxVspQuicUdpPort);
     if (key == "easytier_listener_port") return integer(policy::kMinUnprivilegedPort, policy::kMaxEasyTierListenerPort);
     if (key == "vsp_vdd_disconnect_grace_sec") return integer(0, vibe::policy::kMaxVddDisconnectGraceSec);
@@ -152,8 +171,12 @@ namespace vibe::host_daemon {
     if (key == "fec_percentage") return integer(1, vibe::policy::kMaxDynamicFecPct);
     if (key == "hevc_mode" || key == "av1_mode") return value == "0" || value == "1";
     if (key == "encoder") return value == "auto" || (value.is_string() && support.vendor(value.get<std::string>()));
-    if (key == "nvenc_preset") return value == "1" || value == "3" || value == "5" || value == "7";
-    if (key == "qsv_preset") return value == "veryfast" || value == "faster" || value == "medium";
+    if (key == "nvenc_preset" || key == "qsv_preset") {
+      if (!value.is_string()) return false;
+      const auto &preset = value.get_ref<const std::string &>();
+      if (key == "nvenc_preset") return preset.size() == 1 && preset[0] >= '1' && preset[0] <= '7';
+      return preset == normalize_qsv_preset(preset);
+    }
     if (key == "amd_quality") return value == "speed" || value == "balanced" || value == "quality";
     if (key == "capture") return value == "auto" || value == "ddx" || value == "wgc";
     if (key == "output_name") return value == "" || (value.is_string() &&
@@ -169,6 +192,8 @@ namespace vibe::host_daemon {
   inline bool valid_auxiliary_setting(std::string_view key, const nlohmann::json &value) {
     if (key == "locale" || key == "download_dir" || key == "vsp_file_transfer_dir" ||
         key == "easytier_network_secret") return value.is_string();
+    if (key == "easytier_transport_policy") return value == "auto" || value == "strict_p2p" || value == "force_relay";
+    if (key == "easytier_relay_transport_mode") return value == "auto" || value == "tcp_ws_only";
     if (key == "easytier_saved_servers") return value.is_array();
     if (key == "easytier_server_relay_rules") return value.is_object();
     if (key == "easytier_need_p2p" || key == "easytier_sym_hole_punching" || key == "easytier_enable_upnp" ||

@@ -60,14 +60,32 @@ namespace vibe::file_ui {
     return {folder ? vv::ui::folder_done() : vv::ui::file_done(), std::move(name)};
   }
 
-  inline std::optional<Completion> completed_notice(const std::string &payload) {
+  inline std::optional<Completion> transfer_notice(uint32_t kind, bool folder, std::string title,
+                                                   std::string path, uint32_t files) {
+    if (kind != 2 && kind != 3) return std::nullopt;
+    auto message = completion(folder, kind == 2 && !path.empty() ? std::move(path) : std::move(title));
+    if (kind == 3) {
+      message.heading = vv::ui::file_interrupted();
+    } else if (folder && files > 1) {
+      char heading[128] {};
+      std::snprintf(heading, sizeof heading, vv::ui::folder_done_count(), unsigned(files));
+      message.heading = heading;
+    }
+    return message;
+  }
+
+  inline std::optional<Completion> transfer_notice(const std::string &payload) {
     const auto j = nlohmann::json::parse(payload, nullptr, false);
-    if (!j.is_object() || !j.contains("kind") || j["kind"] != 2) return std::nullopt;
+    if (!j.is_object() || !j.contains("kind") || !j["kind"].is_number_unsigned() ||
+        (j["kind"] != 2 && j["kind"] != 3)) return std::nullopt;
+    const auto count = j.find("total_files");
+    if (count != j.end() && (!count->is_number_unsigned() || *count > UINT32_MAX)) return std::nullopt;
     const auto folder = j.find("is_folder");
     const auto name = j.find("title");
     const auto path = j.find("saved_path");
     if ((folder != j.end() && !folder->is_boolean()) ||
         (name != j.end() && !name->is_string()) || (path != j.end() && !path->is_string())) return std::nullopt;
-    return completion(j.value("is_folder", false), j.value("saved_path", j.value("title", "")));
+    return transfer_notice(j["kind"].get<uint32_t>(), j.value("is_folder", false), j.value("title", ""),
+                           j.value("saved_path", ""), j.value("total_files", 1U));
   }
 }

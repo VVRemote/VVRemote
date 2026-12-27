@@ -306,17 +306,22 @@ int main() {
     CHECK(eventually([&] { return vibe_server_pop_uplink_mic(server, &mic_info, mic_out, sizeof(mic_out)) == 1; }));
     CHECK(mic_info.mic_seq == 7 && mic_info.opus_len == 164 && (mic_info.flags & VSP_MIC_FLAG_CODEC_G711_VM) != 0);
 
-    // Local cursor shape + position transport.
+    // Local cursor shape + position transport with blocking wait.
     CHECK(vv_set_cursor_mode(client, 1) == 0);
     CHECK(eventually([&] { return vibe_server_cursor_mode(server, session) == 1; }));
+    CHECK(vv_wait_cursor(client, 30) == 0);
     const int32_t cursor_meta[11] = {0, static_cast<int32_t>(VSP_CURSOR_KIND_CUSTOM_RGBA), 1, 1, 1, 2, 2, 0x1234, 0, 16384, 32768};
     const uint8_t cursor_rgba[16] = {255, 0, 0, 255, 0, 255, 0, 255, 0, 0, 255, 255, 255, 255, 255, 255};
+    auto cursor_wait = std::async(std::launch::async, [=] { return vv_wait_cursor(client, 1000); });
+    std::this_thread::sleep_for(10ms);
     CHECK(vibe_server_cursor_event(server, session, cursor_meta, cursor_rgba, sizeof(cursor_rgba)) == 0);
+    CHECK(cursor_wait.wait_for(3s) == std::future_status::ready && cursor_wait.get() == 1);
     VVCursorPacket rx_cursor{};
     uint8_t rx_rgba[64]{};
-    CHECK(eventually([&] { return vv_take_cursor(client, &rx_cursor, rx_rgba, sizeof(rx_rgba)) == 16; }));
+    CHECK(vv_take_cursor(client, &rx_cursor, rx_rgba, sizeof(rx_rgba)) == 16);
     CHECK(rx_cursor.width == 2 && rx_cursor.height == 2 && rx_cursor.x16 == 16384 && rx_cursor.y16 == 32768);
     CHECK(std::memcmp(rx_rgba, cursor_rgba, 16) == 0);
+    CHECK(vv_wait_cursor(client, 20) == 0);
 
     CHECK(vibe_server_bind_clipboard_io(server, read_clipboard, write_clipboard) == 0);
     CHECK(vv_clipboard_subscribe(client, 1) == 0);
@@ -353,6 +358,7 @@ int main() {
     CHECK(eventually([&] { return vv_wait_video(client) == VSP_ERR_HOST_DISCONNECTED; }));
     vv_close(client);
     CHECK(vv_wait_video(client) < 0);
+    CHECK(vv_wait_cursor(client, 250) == -1);
 
     const auto another = vv_identity(nullptr, nullptr);
     CHECK(another && vibe_server_set_pin(server, "003141") == 0);
@@ -367,6 +373,18 @@ int main() {
     const auto owner = vibe_server_active_media_session_id(server);
     CHECK(owner != 0);
     check_paired_files(avc, 1);
+    const auto paths = "[\"" + address + "\"]";
+    CHECK(vv_prefer_stream_candidate(another, paths.c_str(), paired) == 0);
+    const auto browser = vv_file_connect_any(another, paths.c_str(), paired);
+    CHECK(browser > 0 && vv_file_state(browser) == 1);
+    for (int i = 0; i < 5; ++i) {
+        CHECK(take_string(vv_file_list_json(browser, 0, "")).find("\"roots\"") != std::string::npos);
+    }
+    vv_file_close(browser);
+    CHECK(vv_file_state(browser) == 0);
+    CHECK(vibe_server_active_media_session_id(server) == owner);
+    // Invalid clients cannot fetch a file through either version of the API.
+    CHECK(!vibe_client_download_item_json(0, "x", 0, ""));
     char *one_shot = nullptr;
     CHECK(vv_clipboard_once(another, address.c_str(), paired, "local", &one_shot) == 0 && !one_shot);
     CHECK(vv_clipboard_once(another, address.c_str(), paired, nullptr, &one_shot) == 0);
@@ -377,6 +395,7 @@ int main() {
     CHECK(vibe_server_audio_output_mode(server, vibe_server_active_media_session_id(server)) == 1);
     vv_drop_abrupt(avc);
     CHECK(vv_wait_video(avc) < 0);
+    CHECK(vv_wait_cursor(avc, 250) == -1);
     const auto recovered = vv_connect(another, address.c_str(), paired, 1280, 720, 30, 10000,
         R"({"videoProfiles":[{"codec":1}],"desktopOptions":16,"preferredCodec":"h264","audioOutputMode":1})");
     CHECK(recovered > 0 && vv_codec(recovered) == 1);

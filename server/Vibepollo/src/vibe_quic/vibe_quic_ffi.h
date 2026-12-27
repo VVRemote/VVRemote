@@ -31,6 +31,14 @@ inline constexpr int VSP_ERR_HOST_UPDATING = -411;
 inline constexpr int VSP_ERR_PRIVACY_UNAVAILABLE = -412;
 inline constexpr int VSP_ERR_APP_UNAVAILABLE = -413;
 inline constexpr int VSP_ERR_DISPLAY_UNAVAILABLE = -414;
+inline constexpr int VIBE_CONNECT_ERR_KIND_NONE = 0;
+inline constexpr int VIBE_CONNECT_ERR_KIND_SECURITY_REJECTED = 1;
+inline constexpr int VIBE_CONNECT_ERR_KIND_SELF_LOOPBACK = 2;
+inline constexpr int VIBE_CONNECT_ERR_KIND_DIRECT_ONLY_FAILED = 3;
+inline constexpr int VIBE_CONNECT_ERR_KIND_TIMEOUT = 4;
+inline constexpr int VIBE_CONNECT_ERR_KIND_REFUSED_OR_UNREACHABLE = 5;
+inline constexpr int VIBE_CONNECT_ERR_KIND_PRIVACY_UNAVAILABLE = 6;
+inline constexpr int VIBE_CONNECT_ERR_KIND_OTHER = 7;
 inline constexpr int32_t VSP_WAIT_LINK_STALLED = 2;
 inline constexpr int VSP_DISPLAY_MODE_STRETCH_BIT = 0x100;
 inline constexpr int VSP_DISPLAY_MODE_PRIVACY_SCREEN_BIT = 0x200;
@@ -346,6 +354,10 @@ extern "C" {
     uint64_t server_handle, char *out_hex65, uint8_t *out_last_disconnect_was_graceful
   );
   int vibe_server_start_gateway_port_mapper(uint16_t udp_port, uint32_t lease_secs);
+  int vibe_server_stop_gateway_port_mapper();
+  int vibe_server_set_manual_wan_endpoint(
+    const char *host_str, uint16_t external_port, uint16_t fallback_internal_port
+  );
   int vibe_server_query_mapped_wan_endpoint(char *out_buf, std::size_t buf_cap);
   int vibe_probe_direct_stun_endpoint(
     const char *target_endpoint,
@@ -369,6 +381,7 @@ extern "C" {
   int vibe_server_cursor_event(uint64_t server, uint64_t session, const int32_t *metadata,
                                const uint8_t *rgba, size_t length);
   ptrdiff_t vibe_client_take_cursor(uint64_t client, int32_t *metadata, uint8_t *rgba, size_t capacity);
+  int32_t vibe_client_wait_cursor(uint64_t client_handle, uint32_t timeout_ms);
   int64_t vibe_client_network_timing(uint64_t client);
   // Release returned strings with vibe_free_string. Full exports are bounded JSONL.
   char *vibe_client_network_debug_json(uint64_t client, uint8_t full);
@@ -463,6 +476,7 @@ extern "C" {
   int vibe_client_set_privacy_screen(uint64_t client_handle, bool enabled, bool restore_curtain);
   void vibe_client_drop_abrupt(uint64_t client_handle);
   int vibe_take_last_connect_security_rejected();
+  int vibe_take_last_connect_error_kind();
   int vibe_server_is_privacy_screen_locked(uint64_t server_handle);
   int vibe_server_clear_privacy_screen_lock(uint64_t server_handle);
   int vibe_server_restore_update_privacy(uint64_t server_handle);
@@ -660,9 +674,17 @@ extern "C" {
   uint64_t vibe_file_session_connect(
     const char *server_addr_str, uint64_t client_identity_handle, const char *pinned_server_ed25519_hex
   );
+  // Ordered JSON endpoints for one pinned peer. Route selection never starts a stream.
+  int32_t vibe_prefer_stream_candidate(const char *addresses_json, uint64_t identity, const char *host_key);
+  int64_t vibe_file_session_connect_any(const char *addresses_json, uint64_t identity, const char *host_key);
+  int32_t vibe_file_session_state(uint64_t file_session_handle);
   void vibe_file_session_close(uint64_t file_session_handle);
   char *vibe_file_list_dir_json(uint64_t handle, int is_stream_client, const char *utf8_path);
   char *vibe_client_download_item_json(uint64_t client, const char *path, int folder, const char *save_dir);
+  // Borrowed callback until return. 0 continue, 1 cancel, 2 pause.
+  char *vibe_client_transfer_item_json(
+    uint64_t client, const char *local, const char *remote, int upload, int folder,
+    int32_t (*progress)(uintptr_t, uint64_t, uint64_t), uintptr_t context);
   char *vibe_file_walk_dir_json(uint64_t handle, int is_stream_client, const char *utf8_spec);
   int vibe_file_mkdir(
     uint64_t handle, int is_stream_client, const char *utf8_base_dir, const char *utf8_rel_dir

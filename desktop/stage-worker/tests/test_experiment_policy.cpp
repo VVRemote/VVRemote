@@ -72,6 +72,11 @@ int main() {
   CHECK(probes == 3 && software.video_codecs() == 3 && software.hardware_codecs() == 0);
   const auto unavailable = policy.offer(config, automatic, true, true, [](const auto &) { return Support {}; });
   CHECK(unavailable.video_codecs() == 0 && unavailable.options == 0);
+  const auto lost = policy.offer(config, automatic, true, false, hardware);
+  CHECK(!lost.video_codecs() && !lost.options && !lost.available_codecs && probes == 3);
+  const auto returned = policy.offer(config, automatic, true, true, hardware);
+  CHECK(returned.video_codecs() == 3 && returned.hardware_codecs() == 3 && probes == 4);
+  CHECK(policy.offer(config, automatic, true, true, hardware).options == returned.options && probes == 4);
 #if defined(_WIN32)
   CHECK((explicit_vendor.options & 255) == (7u | xp::fixed_center));
   HostExperiments partial;

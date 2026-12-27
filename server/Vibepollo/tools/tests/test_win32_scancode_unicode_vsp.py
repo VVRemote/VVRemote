@@ -616,6 +616,43 @@ int main() {
     assert(g_pushed_cursors_mock.size() == 3 &&
            g_pushed_cursors_mock[2].standard_kind == VSP_CURSOR_KIND_HIDDEN && !g_pushed_cursors_mock[2].visible);
 
+    // 6D-2. DXGI pointer gate: mouse moves with PointerShapeBufferSize == 0 and unchanged visibility must NOT forward:
+    {
+      g_pushed_cursors_mock.clear();
+      std::optional<bool> last_vsp_visible;
+      auto maybe_forward = [&](uint32_t shape_buf_size, bool mouse_updated, bool visible) {
+        if (platf::dxgi::should_forward_dxgi_pointer_update(shape_buf_size, mouse_updated, visible, last_vsp_visible)) {
+          if (platf::dxgi::forward_dxgi_pointer_shape_to_vsp(
+                platf::dxgi::kDxgiPtrTypeColor, 2, 1, 8, 1, 0, dxgi_bgra.data(), dxgi_bgra.size(), visible
+              )) {
+            last_vsp_visible = visible;
+          }
+        }
+      };
+      // Initial shape arrival forwards and records visible=true.
+      maybe_forward(8U, true, true);
+      assert(g_pushed_cursors_mock.size() == 1);
+      // Repeated plain mouse moves with PointerShapeBufferSize == 0 and visible=true must not forward.
+      for (int i = 0; i < 64; ++i) {
+        maybe_forward(0U, true, true);
+      }
+      assert(g_pushed_cursors_mock.size() == 1);
+      // Visibility transition true -> false must forward hidden cursor.
+      maybe_forward(0U, true, false);
+      assert(g_pushed_cursors_mock.size() == 2 && !g_pushed_cursors_mock[1].visible);
+      // Repeated moves while hidden must not forward.
+      for (int i = 0; i < 16; ++i) {
+        maybe_forward(0U, true, false);
+      }
+      assert(g_pushed_cursors_mock.size() == 2);
+      // Visibility transition false -> true must forward shape again.
+      maybe_forward(0U, true, true);
+      assert(g_pushed_cursors_mock.size() == 3 && g_pushed_cursors_mock[2].visible);
+      // New shape buffer while already visible must forward.
+      maybe_forward(8U, false, true);
+      assert(g_pushed_cursors_mock.size() == 4);
+    }
+
     // 6E. Zero-Tax Dynamic FEC propagation & legacy RTP isolation across `VspHostCoordinator::step_once`:
     coord.configure_feature_flags(true, true, true);
     g_mock_active_client_ed25519_hex.clear();

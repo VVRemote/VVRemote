@@ -168,6 +168,10 @@ int32_t vv_set_cursor_mode(uint64_t client, int32_t local) {
     return vibe_client_set_cursor_mode(client, local);
 }
 
+int32_t vv_wait_cursor(uint64_t client, uint32_t timeout_ms) {
+    return vibe_client_wait_cursor(client, timeout_ms);
+}
+
 ptrdiff_t vv_take_cursor(uint64_t client, VVCursorPacket *meta, uint8_t *rgba, size_t capacity) {
     if (!meta) return VIBE_ERR_EINVAL;
     int32_t raw[11]{};
@@ -307,6 +311,15 @@ uint64_t vv_file_connect(uint64_t identity, const char *address, const char *hos
     return vibe_file_session_connect(address, identity, host_key);
 }
 
+int32_t vv_prefer_stream_candidate(uint64_t identity, const char *addresses_json, const char *host_key) {
+    return vibe_prefer_stream_candidate(addresses_json, identity, host_key);
+}
+
+int64_t vv_file_connect_any(uint64_t identity, const char *addresses_json, const char *host_key) {
+    return vibe_file_session_connect_any(addresses_json, identity, host_key);
+}
+
+int32_t vv_file_state(uint64_t file_session) { return vibe_file_session_state(file_session); }
 void vv_file_close(uint64_t file_session) { vibe_file_session_close(file_session); }
 
 char *vv_file_list_json(uint64_t handle, int32_t is_stream_client, const char *utf8_path) {

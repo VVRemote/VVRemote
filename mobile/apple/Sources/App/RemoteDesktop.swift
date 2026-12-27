@@ -25,7 +25,7 @@ struct RemoteDesktop: View {
     @State private var confirmDisconnect = false
     @State private var adjust: VVVideoEditTarget?
     private var editTarget: VVVideoEditTarget? {
-        VVVideoEditTarget(client: connection.session.activeClient(for: device.id), tier: connection.metrics.routeTier)
+        VVVideoEditTarget(client: connection.session.activeClient(for: device.id), tier: connection.capabilities.routeTier)
     }
     private var trackpad: Bool { options.value(.trackpad, false) }
     private var sensitivity: Double { options.value(.gain, 1.35) }
@@ -52,7 +52,7 @@ struct RemoteDesktop: View {
     private var surfaceActive: Bool {
         connection.ready && connection.linkHealth == .healthy && scenePhase == .active &&
         !controls && !showFiles && !showExperiments && !editingViewport && adjust == nil && !confirmDisconnect &&
-        !connection.observing && connection.metrics.routeTier != .relayBlocked && !connection.changeFailed
+        !connection.observing && connection.capabilities.routeTier != .relayBlocked && !connection.changeFailed
     }
 
     var body: some View {
@@ -70,7 +70,8 @@ struct RemoteDesktop: View {
             .ignoresSafeArea()
 
             if showHUD && connection.ready && !connection.observing {
-                VVStatsOverlay(metrics: connection.metrics, size: connection.size)
+                StreamStatsHUD(metricsStore: connection.metricsStore, size: connection.size,
+                               capturingMic: connection.live?.microphone == .capturing)
                     .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
                     .padding(14)
                     .allowsHitTesting(false)
@@ -106,13 +107,13 @@ struct RemoteDesktop: View {
                     relayBanner(client: client).frame(maxHeight: .infinity, alignment: .top).padding(.top, 16)
                 } else {
                     VVRecoveryOverlay(health: connection.linkHealth,
-                                      waitingForP2P: connection.metrics.routeTier == .relayBlocked)
+                                      waitingForP2P: connection.capabilities.routeTier == .relayBlocked)
                 }
             }
             if connection.ready, scenePhase == .active, !controls, !connection.observing,
                let live = connection.live, live.wantsCurtain, live.privacy.curtainVisible != true,
                connection.linkHealth == .healthy,
-               connection.metrics.routeTier != .relayBlocked {
+               connection.capabilities.routeTier != .relayBlocked {
                 let warning: LocalizedStringKey = live.curtainMissing ? "live.curtainMissing" : "live.curtainUnknown"
                 Label(warning, systemImage: "exclamationmark.triangle.fill")
                     .font(.callout).foregroundStyle(.white)
@@ -140,7 +141,8 @@ struct RemoteDesktop: View {
                 connection.end()
                 exit()
             }
-            await connection.open(device, options: options) {
+            let onLAN = store.discovered.contains { $0.id == device.id.lowercased() }
+            await connection.open(device, options: options, lanConfirmed: onLAN) {
                 denied()
                 dismiss()
             }
@@ -169,6 +171,7 @@ struct RemoteDesktop: View {
         }
         .sheet(isPresented: $showFiles) {
             RemoteFilesSheet(session: connection.session, device: device, inStream: true)
+                .vvAppEnvironment(store)
         }
         .sheet(item: $adjust) { target in
             VVLiveVideoEditor(options: options, tier: target.tier, stale: target != editTarget) { edit in
@@ -177,7 +180,7 @@ struct RemoteDesktop: View {
         }
         .sheet(isPresented: $showExperiments) {
             ExperimentsSheet(session: connection.session,
-                             supportedMask: connection.metrics.supportedExperimentsMask, options: options)
+                             supportedMask: connection.capabilities.supportedExperimentsMask, options: options)
                 .vvAppEnvironment(store)
         }
     }
@@ -206,7 +209,7 @@ struct RemoteDesktop: View {
             if let client = connection.recoveryClient, scenePhase == .active {
                 VVStartupPrivacyRecovery(connection: connection, options: options, client: client)
                     .id(client)
-            } else if connection.metrics.routeTier == .relayBlocked && !connection.mayGrantRelay {
+            } else if connection.capabilities.routeTier == .relayBlocked && !connection.mayGrantRelay {
                 Text("live.relayUnavailable").font(.footnote).multilineTextAlignment(.center)
                     .frame(maxWidth: 360)
             }
@@ -245,7 +248,7 @@ struct RemoteDesktop: View {
                 VStack(alignment: .leading, spacing: 3) {
                     Text(verbatim: device.name).font(.headline).lineLimit(1)
                     HStack(spacing: 5) {
-                        Text(connection.metrics.routeTier.label)
+                        Text(connection.capabilities.routeTier.label)
                         Text(verbatim: "· \(max(1, connection.routeBitrateKbps / 1000)) Mbps")
                     }.font(.caption).foregroundStyle(.secondary)
                 }
@@ -268,6 +271,18 @@ struct RemoteDesktop: View {
                 .padding(.vertical, 4)
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .disabled(panel != 0 && busy)
+            }
+            .overlay {
+                if connection.applying {
+                    VStack(spacing: 10) {
+                        ProgressView()
+                        Text("stream.applying")
+                            .font(.subheadline.weight(.medium))
+                    }
+                    .padding(.horizontal, 18)
+                    .padding(.vertical, 14)
+                    .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 14))
+                }
             }
         }
         .padding(16)
@@ -298,8 +313,9 @@ struct RemoteDesktop: View {
         }
         Group {
             Toggle("stream.hud", isOn: options.binding(.hud, false))
-            if showHUD || connection.diagnostics.isOn || connection.diagnostics.hasHistory {
-                VVNetworkControls(connection: connection, showHUD: showHUD)
+            if let client = connection.live?.client {
+                VVNetworkControls(connection: connection, metricsStore: connection.metricsStore, showHUD: showHUD)
+                    .id(client)
             }
             VVClipboardPanel(clipboard: connection.clipboard, options: options)
         }.disabled(busy)
@@ -318,7 +334,7 @@ struct RemoteDesktop: View {
         HStack {
             Text(verbatim: "\(Int(connection.size.width))×\(Int(connection.size.height))")
             Spacer()
-            Text(verbatim: "\(connection.metrics.targetFPS) FPS · \(connection.metrics.codec.label)")
+            Text(verbatim: "\(connection.capabilities.targetFPS) FPS · \(connection.capabilities.codec.label)")
         }.font(.subheadline).monospacedDigit()
         Button("stream.adjust", systemImage: "slider.horizontal.3", action: openVideoEditor)
             .frame(minHeight: 44).disabled(editTarget == nil)

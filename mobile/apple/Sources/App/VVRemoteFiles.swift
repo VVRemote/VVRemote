@@ -4,6 +4,8 @@ import UniformTypeIdentifiers
 @MainActor struct RemoteFilesSheet: View {
     @Environment(\.dismiss) private var dismiss
     @Environment(\.scenePhase) private var scene
+    @EnvironmentObject private var store: VVAppStore
+    @State private var browserID = UUID()
     let session: VVSession
     let device: VVDevice
     let inStream: Bool
@@ -11,10 +13,12 @@ import UniformTypeIdentifiers
     private enum PickerPurpose { case file, folder, destination }
     @State private var purpose = PickerPurpose.file
     @State private var importing = false
-    @State private var pendingUpload: URL?
+    @State private var pendingUpload: VVUploadSelection?
+    @State private var uploadItem: String?
     @State private var newFolderPrompt = false
     @State private var newFolderName = ""
     @State private var listing: VVRemoteDirectoryListing?
+    @State private var failedPath: String?
     @State private var status: String?
     @State private var downloadedURL: URL?
     @State private var destination: URL?
@@ -28,7 +32,27 @@ import UniformTypeIdentifiers
     private var busy: Bool { operation != nil }
     private var writable: Bool { listing?.mode == "dir" && !path.isEmpty && !busy }
     private var target: VVTransferTarget {
-        inStream ? .stream(peer: device.id, client: session.activeClient(for: device.id)) : .standalone(peer: device.id)
+        if inStream { return .stream(peer: device.id, client: session.activeClient(for: device.id)) }
+        let mesh = VVMeshService.shared
+        let route = VVFileRoute(sheet: browserID, network: VVNetworkLifecycle.shared.generation,
+                                mesh: mesh.generation, meshIPs: mesh.status.reachableIPv4Set,
+                                lanConfirmed: store.discovered.contains { $0.id == device.id.lowercased() })
+        return .standalone(peer: device.id, route: route)
+    }
+
+    private func stopBrowsing() {
+        task?.cancel()
+        if !inStream { session.closeFileBrowser(sheet: browserID) }
+    }
+
+    nonisolated static func savedDownloadMessage(
+        for savedURL: URL,
+        preference: String? = nil,
+        defaults: UserDefaults = .standard
+    ) -> String {
+        let filename = savedURL.lastPathComponent
+        let display = (filename.isEmpty || filename == "/") ? savedURL.path : filename
+        return VVAppLocale.format("transfer.saved", preference: preference, defaults: defaults, [display])
     }
 
     var body: some View {
@@ -37,7 +61,18 @@ import UniformTypeIdentifiers
                 if busy && transfer == nil { ProgressView() }
                 if let status {
                     Section {
-                        Text(verbatim: status).font(.footnote)
+                        HStack {
+                            Text(verbatim: status)
+                                .font(.footnote)
+                                .foregroundStyle(failedPath != nil ? Color.red : Color.primary)
+                            Spacer()
+                            if let failedPath {
+                                Button("action.retry") { load(failedPath) }
+                                    .buttonStyle(.bordered)
+                                    .controlSize(.small)
+                                    .disabled(busy)
+                            }
+                        }
                         if let downloadedURL {
                             ShareLink(item: downloadedURL) { Label("transfer.share", systemImage: "square.and.arrow.up") }
                         }
@@ -88,23 +123,32 @@ import UniformTypeIdentifiers
                 }
             }
             .onAppear { if listing == nil { load("") } }
-            .onDisappear { task?.cancel() }
-            .onChange(of: scene) { if scene == .background { task?.cancel() } }
-            .fileImporter(isPresented: $importing, allowedContentTypes: purpose == .file ? [.item] : [.folder]) { result in
+            .onDisappear { stopBrowsing() }
+            .onChange(of: scene) { if scene == .background { stopBrowsing() } }
+            .onReceive(NotificationCenter.default.publisher(for: VVKeychain.devicesDidChangeNotification)) { _ in
+                if !inStream { session.closeFileBrowser(sheet: browserID) }
+            }
+            .fileImporter(isPresented: $importing, allowedContentTypes: purpose == .file ? [.item] : [.folder],
+                          allowsMultipleSelection: purpose != .destination) { result in
                 switch result {
-                case .success(let url):
-                    if purpose == .destination { destination = url }
-                    else { pendingUpload = url }
-                case .failure(let error): status = error.localizedDescription
+                case .success(let urls):
+                    guard let first = urls.first else { return }
+                    failedPath = nil
+                    if purpose == .destination { destination = first }
+                    else if let choice = VVUploadSelection(urls, destination: path) { pendingUpload = choice }
+                    else { status = VVAppLocale.string("transfer.invalidSelection") }
+                case .failure(let error):
+                    failedPath = nil
+                    status = error.localizedDescription
                 }
             }
             .confirmationDialog("transfer.uploadHere", isPresented: Binding(
                 get: { pendingUpload != nil }, set: { if !$0 { pendingUpload = nil } }
-            ), titleVisibility: .visible, presenting: pendingUpload) { url in
-                Button("transfer.uploadHere") { upload(url) }
+            ), titleVisibility: .visible, presenting: pendingUpload) { choice in
+                Button("transfer.uploadHere") { upload(choice) }
                 Button("action.cancel", role: .cancel) {}
-            } message: { url in
-                Text(verbatim: VVAppLocale.format("transfer.confirmUpload", [url.lastPathComponent, path]))
+            } message: { choice in
+                Text(verbatim: choice.message(confirming: true))
             }
             .alert("files.newFolder", isPresented: $newFolderPrompt) {
                 TextField("files.folderName", text: $newFolderName)
@@ -125,45 +169,60 @@ import UniformTypeIdentifiers
             } header: { Text(verbatim: path).textCase(nil) }
         }
         if listing.mode == "roots" {
-            if !listing.quickDirs.isEmpty {
-                Section("files.quickDirs") {
-                    ForEach(listing.quickDirs) { location($0, icon: "folder.fill") }
+            if listing.quickDirs.isEmpty && listing.drives.isEmpty {
+                Section {
+                    emptyFolderRow
                 }
-            }
-            if !listing.drives.isEmpty {
-                Section("files.drives") {
-                    ForEach(listing.drives) { location($0, icon: "externaldrive.fill") }
+            } else {
+                if !listing.quickDirs.isEmpty {
+                    Section("files.quickDirs") {
+                        ForEach(listing.quickDirs) { location($0, icon: "folder.fill") }
+                    }
+                }
+                if !listing.drives.isEmpty {
+                    Section("files.drives") {
+                        ForEach(listing.drives) { location($0, icon: "externaldrive.fill") }
+                    }
                 }
             }
         } else {
             Section("files.items") {
-                ForEach(listing.entries) { item in
-                    HStack {
-                        Button {
-                            if item.isDirectory { load(item.fullPath) }
-                            else { download(item) }
-                        } label: {
-                            HStack {
-                                Image(systemName: item.isDirectory ? "folder.fill" : "doc")
-                                    .foregroundStyle(item.isDirectory ? Color.accentColor : Color.secondary)
-                                VStack(alignment: .leading, spacing: 2) {
-                                    Text(verbatim: item.name).foregroundStyle(.primary)
-                                    if !item.isDirectory {
-                                        Text(verbatim: bytes(item.sizeBytes)).font(.caption).foregroundStyle(.secondary)
+                if listing.entries.isEmpty {
+                    emptyFolderRow
+                } else {
+                    ForEach(listing.entries) { item in
+                        HStack {
+                            Button {
+                                if item.isDirectory { load(item.fullPath) }
+                                else { download(item) }
+                            } label: {
+                                HStack {
+                                    Image(systemName: item.isDirectory ? "folder.fill" : "doc")
+                                        .foregroundStyle(item.isDirectory ? Color.accentColor : Color.secondary)
+                                    VStack(alignment: .leading, spacing: 2) {
+                                        Text(verbatim: item.name).foregroundStyle(.primary)
+                                        if !item.isDirectory {
+                                            Text(verbatim: bytes(item.sizeBytes)).font(.caption).foregroundStyle(.secondary)
+                                        }
                                     }
-                                }
-                            }.frame(maxWidth: .infinity, alignment: .leading).contentShape(Rectangle())
-                        }.buttonStyle(.plain)
-                        Button { download(item) } label: {
-                            Image(systemName: "arrow.down.circle").frame(width: 44, height: 44)
+                                }.frame(maxWidth: .infinity, alignment: .leading).contentShape(Rectangle())
+                            }.buttonStyle(.plain)
+                            Button { download(item) } label: {
+                                Image(systemName: "arrow.down.circle").frame(width: 44, height: 44)
+                            }
+                            .accessibilityLabel("transfer.download")
+                            .accessibilityValue(Text(verbatim: item.name))
+                            .buttonStyle(.borderless)
                         }
-                        .accessibilityLabel("transfer.download")
-                        .accessibilityValue(Text(verbatim: item.name))
-                        .buttonStyle(.borderless)
                     }
                 }
             }
         }
+    }
+
+    private var emptyFolderRow: some View {
+        Label("files.emptyFolder", systemImage: "folder")
+            .foregroundStyle(.secondary)
     }
 
     private func location(_ dir: VVRemoteFileLocation, icon: String) -> some View {
@@ -174,6 +233,7 @@ import UniformTypeIdentifiers
 
     private func progressRow(_ job: VVTransferJob) -> some View {
         VStack(alignment: .leading, spacing: 8) {
+            if let uploadItem { Text(verbatim: uploadItem).lineLimit(2) }
             if let progress, progress.total > 0 {
                 ProgressView(value: Double(progress.done), total: Double(max(1, progress.total))) {
                     Text(verbatim: VVAppLocale.format("transfer.progress", [bytes(progress.done), bytes(progress.total)]))
@@ -204,12 +264,14 @@ import UniformTypeIdentifiers
     }
 
     private func run(transferring: Bool = false,
+                     loadingPath: String? = nil,
                      action: @escaping @MainActor (VVTransferJob, VVTransferTarget) async throws -> Void) {
         guard !busy else { return }
         let token = UUID()
         let selected = target
         operation = token
         downloadedURL = nil
+        failedPath = nil
         status = nil
         progress = nil
         stopping = false
@@ -220,6 +282,7 @@ import UniformTypeIdentifiers
         task = Task {
             defer {
                 if operation == token {
+                    uploadItem = nil
                     transfer = nil
                     operation = nil
                     task = nil
@@ -228,12 +291,15 @@ import UniformTypeIdentifiers
             do { try await action(job, selected) }
             catch is CancellationError {
                 if transferring { status = VVAppLocale.string(job.discarding ? "transfer.cancelled" : "transfer.paused") }
-            } catch { status = error.localizedDescription }
+            } catch {
+                failedPath = loadingPath
+                status = error.localizedDescription
+            }
         }
     }
 
     private func load(_ requested: String) {
-        run { _, selected in
+        run(loadingPath: requested) { _, selected in
             let result = try await session.listRemoteDirectory(path: requested, target: selected)
             try Task.checkCancellation()
             listing = result
@@ -253,16 +319,27 @@ import UniformTypeIdentifiers
         run(transferring: true) { job, selected in
             let saved = try await session.downloadRemoteItem(item, to: dir, target: selected, job: job)
             downloadedURL = dir == nil ? saved : nil
-            status = VVAppLocale.format("transfer.saved", [saved.lastPathComponent])
+            status = Self.savedDownloadMessage(for: saved)
         }
     }
 
-    private func upload(_ url: URL) {
-        let base = path
+    private func upload(_ choice: VVUploadSelection) {
+        guard writable, choice.destination == path else { return }
         run(transferring: true) { job, selected in
-            try await session.uploadLocalFile(url, to: base, target: selected, job: job)
-            status = VVAppLocale.format("transfer.uploaded", [url.lastPathComponent, base])
-            if let updated = try? await session.listRemoteDirectory(path: base, target: selected) { listing = updated }
+            for (index, url) in choice.sources.enumerated() {
+                try job.check()
+                try Task.checkCancellation()
+                progress = nil
+                uploadItem = VVAppLocale.format("transfer.uploadItem",
+                    [String(index + 1), String(choice.sources.count), url.lastPathComponent])
+                // Stage and discard one private copy at a time. The stream
+                // handle and destination stay fixed for the whole selection.
+                try await session.uploadLocalFile(url, to: choice.destination, target: selected, job: job)
+            }
+            status = choice.message(confirming: false)
+            if let updated = try? await session.listRemoteDirectory(path: choice.destination, target: selected) {
+                listing = updated
+            }
         }
     }
 }

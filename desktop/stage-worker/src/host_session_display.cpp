@@ -410,8 +410,9 @@ namespace vibe::host_daemon {
     auto output = unix_display::read(selected_output_);
     if (!output.valid() || !output.id) return false;
     if (physical_ && !physical_->original().same_target(output)) return false;
-    if (output.mode.width == w && output.mode.height == h) return true;
-    if (!output.resolution(w, h, fps)) return false;
+    const auto requested = output.resolution(w, h, fps);
+    if (!requested) return false;
+    if (*requested == output.mode) return true;
     // Restore any session scale first and resolve the requested native mode
     // against the untransformed monitor. Never use a cached mode index.
     if (scale_) {

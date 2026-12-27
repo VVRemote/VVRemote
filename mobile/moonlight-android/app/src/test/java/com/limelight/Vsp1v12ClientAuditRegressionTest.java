@@ -267,10 +267,10 @@ public class Vsp1v12ClientAuditRegressionTest {
             Thread.sleep(70L);
             assertEquals(1, handoverCount.get());
             assertTrue(observedHandoverNetHandle.get() < 0L);
-            assertEquals(500L | VibeQuicNativeBridge.NETWORK_HINT_CELLULAR_OR_METERED,
+            assertEquals(500L | VibeProtocolConstants.NETWORK_HINT_CELLULAR_OR_METERED,
                     observedHandoverNetHandle.get());
 
-            long negativeCellularHandle = 888L | VibeQuicNativeBridge.NETWORK_HINT_CELLULAR_OR_METERED;
+            long negativeCellularHandle = 888L | VibeProtocolConstants.NETWORK_HINT_CELLULAR_OR_METERED;
             assertTrue(negativeCellularHandle < 0L);
             handover.onNetworkHandleAvailable(negativeCellularHandle);
             Thread.sleep(70L);
@@ -292,21 +292,21 @@ public class Vsp1v12ClientAuditRegressionTest {
         }
 
         assertEquals(-1, VibeQuicNativeBridge.notifyPathHandover(
-                0L, 42L | VibeQuicNativeBridge.NETWORK_HINT_CELLULAR_OR_METERED, 1, "127.0.0.1:47999"));
+                0L, 42L | VibeProtocolConstants.NETWORK_HINT_CELLULAR_OR_METERED, 1, "127.0.0.1:47999"));
         assertEquals(-1, VibeQuicNativeBridge.notifyPathHandover(
-                VibeQuicNativeBridge.CONNECT_ERR_SECURITY_PIN_REJECTED, 42L, 1, "127.0.0.1:47999"));
+                VibeProtocolConstants.CONNECT_ERR_SECURITY_PIN_REJECTED, 42L, 1, "127.0.0.1:47999"));
         assertEquals(-1, VibeQuicNativeBridge.sendPointerKeyAndWheel(
-                VibeQuicNativeBridge.CONNECT_ERR_SECURITY_PIN_REJECTED,
+                VibeProtocolConstants.CONNECT_ERR_SECURITY_PIN_REJECTED,
                 0, 1, 0, 0, 0, 0, 0, 0, false, false, 0, 0));
         assertEquals(-1, VibeQuicNativeBridge.sendTouchFrame(
-                VibeQuicNativeBridge.CONNECT_ERR_SECURITY_PIN_REJECTED, 0, 1, 1000L, 1, new byte[64]));
+                VibeProtocolConstants.CONNECT_ERR_SECURITY_PIN_REJECTED, 0, 1, 1000L, 1, new byte[64]));
         assertEquals(-1, VibeQuicNativeBridge.popVideoFrame(
-                VibeQuicNativeBridge.CONNECT_ERR_SECURITY_PIN_REJECTED, new byte[64], new int[4]));
+                VibeProtocolConstants.CONNECT_ERR_SECURITY_PIN_REJECTED, new byte[64], new int[4]));
 
         VibeQuicNativeBridge.setForceNativeUnavailableForTest(true);
-        assertEquals(VibeQuicNativeBridge.ERR_SYMBOL_UNAVAILABLE,
+        assertEquals(VibeProtocolConstants.ERR_SYMBOL_UNAVAILABLE,
                 VibeQuicNativeBridge.notifyPathHandover(
-                        99L, 42L | VibeQuicNativeBridge.NETWORK_HINT_CELLULAR_OR_METERED, 2, "127.0.0.1:47999"));
+                        99L, 42L | VibeProtocolConstants.NETWORK_HINT_CELLULAR_OR_METERED, 2, "127.0.0.1:47999"));
     }
 
     @Test
@@ -325,7 +325,7 @@ public class Vsp1v12ClientAuditRegressionTest {
         VibeSessionCoordinator vsp = new VibeSessionCoordinator(activity, game.prefConfig, 1920, 1080);
         game.vibeSessionCoordinator = vsp;
 
-        vsp.bindActiveTransportHandle(VibeQuicNativeBridge.CONNECT_ERR_SECURITY_PIN_REJECTED, null);
+        vsp.bindActiveTransportHandle(VibeProtocolConstants.CONNECT_ERR_SECURITY_PIN_REJECTED, null);
         assertEquals(0L, vsp.getActiveClientHandle());
         assertFalse(vsp.getDuplexMicController().isRunning());
 
@@ -336,7 +336,7 @@ public class Vsp1v12ClientAuditRegressionTest {
             tornDownLatch.countDown();
         }));
         vsp.setConnectHooksForTest(
-                (sa, idh, ed, app, w, h, fps, br, cat) -> VibeQuicNativeBridge.CONNECT_ERR_SECURITY_PIN_REJECTED,
+                (sa, idh, ed, app, w, h, fps, br, cat) -> VibeProtocolConstants.CONNECT_ERR_SECURITY_PIN_REJECTED,
                 null);
         assertTrue(vsp.tryAutoConnectPairedHostAsync("192.168.50.25", 47989, pcUuid, 88, true));
         for (int i = 0; i < 40 && tornDownLatch.getCount() > 0; i++) {
@@ -368,18 +368,18 @@ public class Vsp1v12ClientAuditRegressionTest {
             if (step == 0 || step == 1) {
                 if (outBuf.length < bigIdrPayload.length) {
                     outMeta4[0] = bigIdrPayload.length;
-                    return VibeQuicNativeBridge.VIBE_ERR_ENOSPC;
+                    return VibeProtocolConstants.VIBE_ERR_ENOSPC;
                 }
                 System.arraycopy(bigIdrPayload, 0, outBuf, 0, bigIdrPayload.length);
                 outMeta4[0] = 0;
                 outMeta4[1] = 101;
-                outMeta4[2] = VibeQuicNativeBridge.VIDEO_FLAG_KEYFRAME | VibeQuicNativeBridge.VIDEO_FLAG_LTR_MARK;
+                outMeta4[2] = VibeProtocolConstants.VIDEO_FLAG_KEYFRAME | VibeProtocolConstants.VIDEO_FLAG_LTR_MARK;
                 outMeta4[3] = 2;
                 return bigIdrPayload.length;
             } else if (step == 2) {
                 outMeta4[0] = 0;
                 outMeta4[1] = 102;
-                outMeta4[2] = VibeQuicNativeBridge.VIDEO_FLAG_LTR_MARK;
+                outMeta4[2] = VibeProtocolConstants.VIDEO_FLAG_LTR_MARK;
                 outMeta4[3] = 1;
                 return 64;
             }
@@ -653,9 +653,9 @@ public class Vsp1v12ClientAuditRegressionTest {
 
     @Test
     public void testP21AndP22Aligned16Plus48NTouchBatchHeaderAndNormalizedContactAxes() {
-        assertEquals(16, VibeTouchPacketEncoder.HEADER_BYTES);
-        assertEquals(48, VibeTouchPacketEncoder.CONTACT_BYTES);
-        assertEquals(32, VibeTouchPacketEncoder.MAX_CONTACTS_PER_FRAME);
+        assertEquals(16, VibeProtocolConstants.TOUCH_BATCH_HEADER_BYTES);
+        assertEquals(48, VibeProtocolConstants.TOUCH_CONTACT_BYTES);
+        assertEquals(32, VibeProtocolConstants.MAX_TOUCH_CONTACTS_PER_FRAME);
 
         Activity activity = Robolectric.buildActivity(Activity.class).setup().get();
         Context ctx = ApplicationProvider.getApplicationContext();
@@ -707,10 +707,10 @@ public class Vsp1v12ClientAuditRegressionTest {
         assertEquals(1, b[13] & 0xFF);
         assertEquals(0, (b[14] & 0xFF) | ((b[15] & 0xFF) << 8));
 
-        int c0 = VibeTouchPacketEncoder.HEADER_BYTES; // 16
+        int c0 = VibeProtocolConstants.TOUCH_BATCH_HEADER_BYTES; // 16
         assertEquals(5, VibeTouchPacketEncoder.readIntLe(b, c0));
-        assertEquals(VibeTouchPacketEncoder.TOOL_FINGER, VibeTouchPacketEncoder.readIntLe(b, c0 + 4));
-        assertEquals(VibeTouchPacketEncoder.PHASE_DOWN, VibeTouchPacketEncoder.readIntLe(b, c0 + 8));
+        assertEquals(VibeProtocolConstants.TOUCH_TOOL_FINGER, VibeTouchPacketEncoder.readIntLe(b, c0 + 4));
+        assertEquals(VibeProtocolConstants.TOUCH_PHASE_DOWN, VibeTouchPacketEncoder.readIntLe(b, c0 + 8));
         assertEquals(0.50f, VibeTouchPacketEncoder.readFloatLe(b, c0 + 12), 1e-4f);
         assertEquals(0.25f, VibeTouchPacketEncoder.readFloatLe(b, c0 + 16), 1e-4f);
         assertEquals(0.80f, VibeTouchPacketEncoder.readFloatLe(b, c0 + 20), 1e-4f);

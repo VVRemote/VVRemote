@@ -50,6 +50,7 @@ describe('VV Remote theme and multi-DPI workbench', () => {
 
   it('excludes self-host from Remote Control, has no duplicate webview close button, and opens App & Transfer subviews', async () => {
     render(<App />);
+    await act(() => vi.dynamicImportSettled());
     await waitFor(() => {
       expect(screen.getByText('RTX-4090 渲染工作站')).toBeInTheDocument();
     });
@@ -58,8 +59,18 @@ describe('VV Remote theme and multi-DPI workbench', () => {
     expect(screen.queryByText(/Studio-PC \(本机\)/)).not.toBeInTheDocument();
     expect(screen.queryByRole('button', { name: '关闭窗口' })).not.toBeInTheDocument();
 
-    fireEvent.click(screen.getByRole('button', { name: '屏幕墙' }));
-    expect(screen.getAllByText(/15 fps 巡检/).length).toBeGreaterThan(0);
+    fireEvent.click(screen.getByRole('button', { name: '紧凑视图' }));
+    expect(screen.getByText('3 台在线')).toBeInTheDocument();
+    expect(screen.getAllByRole('article')).toHaveLength(3);
+    expect(screen.getByRole('article', { name: 'Arch Linux 计算节点' })).toBeInTheDocument();
+    expect(screen.queryByText(/15 fps 巡检|15 FPS preview/i)).not.toBeInTheDocument();
+    expect(document.querySelector('.aspect-video')).toBeNull();
+    expect(screen.getByRole('button', { name: '设备串流设置 RTX-4090 渲染工作站' })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: '文件与剪贴板 RTX-4090 渲染工作站' })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: '应用列表 RTX-4090 渲染工作站' })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: '生成快捷方式 RTX-4090 渲染工作站' })).toBeInTheDocument();
+    expect(screen.getAllByRole('button', { name: '桌面直连' })).toHaveLength(2);
+    expect(screen.getByRole('button', { name: '密钥配对' })).toBeInTheDocument();
     fireEvent.click(screen.getByRole('button', { name: '卡片视图' }));
 
     await openView('应用列表 RTX-4090 渲染工作站');
@@ -86,15 +97,15 @@ describe('VV Remote theme and multi-DPI workbench', () => {
       expect(screen.getByText(/已发送文本至远程光标/)).toBeInTheDocument();
     });
 
-    // Merged cloud 102B WOL broadcaster inside DeviceTransferView
+    // Wake-on-LAN trigger inside DeviceTransferView
     fireEvent.click(screen.getByRole('button', { name: '发送唤醒包' }));
     await waitFor(() => {
-      expect(screen.getByText(/102 B WOL 魔术包/)).toBeInTheDocument();
+      expect(screen.getByText(/远程唤醒信号/)).toBeInTheDocument();
     });
 
     fireEvent.click(screen.getByRole('button', { name: /返回设备/ }));
 
-    await openView(/^被控设置/);
+    await openView(/^本机（被控）/);
     await waitFor(() => {
       expect(screen.getByText('允许远程连接本机')).toBeInTheDocument();
     });
@@ -128,7 +139,7 @@ describe('VV Remote theme and multi-DPI workbench', () => {
     expect(screen.queryByRole('button', { name: 'PIN 配对' })).not.toBeInTheDocument();
     expect(screen.getByRole('button', { name: '密钥配对' })).toBeInTheDocument();
 
-    await openView(/^被控设置/);
+    await openView(/^本机（被控）/);
     await waitFor(() => expect(screen.getByText('设备配对')).toBeInTheDocument());
     fireEvent.click(screen.getByRole('button', { name: '生成二维码' }));
     await waitFor(() => {
@@ -139,7 +150,7 @@ describe('VV Remote theme and multi-DPI workbench', () => {
     });
 
     // Host accepts 6-digit controller PIN input
-    const pinInput = screen.getByLabelText('控制端 6 位 PIN 码');
+    const pinInput = screen.getByLabelText('输入 PIN 码');
     fireEvent.change(pinInput, { target: { value: '482915' } });
     fireEvent.click(screen.getByRole('button', { name: '确认' }));
     await waitFor(() => {
@@ -153,6 +164,7 @@ describe('VV Remote theme and multi-DPI workbench', () => {
     fireEvent.change(screen.getByLabelText('界面缩放'), { target: { value: '1.25' } });
     expect(document.documentElement.style.getPropertyValue('--vd-ui-scale')).toBe('1.25');
 
+    fireEvent.click(screen.getByRole('tab', { name: tr('settings.tabAdvanced') }));
     const searchBox = screen.getByRole('textbox', { name: tr('advanced.search') });
     fireEvent.change(searchBox, { target: { value: 'NVENC' } });
     expect(screen.getByRole('combobox', { name: tr('encoder.nvencPreset') })).toBeInTheDocument();
@@ -206,7 +218,7 @@ describe('VV Remote theme and multi-DPI workbench', () => {
     render(<App />);
     await waitFor(() => expect(screen.getByText('RTX-4090 渲染工作站')).toBeInTheDocument());
 
-    await openView(/^被控设置/);
+    await openView(/^本机（被控）/);
     await waitFor(() => expect(screen.getByText('虚拟声卡')).toBeInTheDocument());
     expect(screen.getByText('未安装')).toBeInTheDocument();
 
