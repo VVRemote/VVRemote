@@ -7,8 +7,8 @@
 use std::collections::HashMap;
 use std::fs;
 use std::path::{Path, PathBuf};
-use std::sync::Mutex;
-use crate::controller_settings::{ControllerProfiles, ControllerSettings, ThemeChoice};
+use std::sync::{Arc, Mutex, MutexGuard};
+use crate::controller_settings::{ControllerProfiles, ThemeChoice};
 
 use serde::{Deserialize, Serialize};
 use vibe_quic_core::crypto_pair::VibeIdentity;
@@ -80,6 +80,7 @@ pub struct LocalDesktopStore {
     identity: VibeIdentity,
     identity_rec: ControllerIdentityRecord,
     fleet_data: Mutex<PersistedFleetData>,
+    write_gate: Arc<tokio::sync::Mutex<()>>,
 }
 
 pub fn default_os_app_config_dir() -> PathBuf {
@@ -201,6 +202,7 @@ impl LocalDesktopStore {
             identity,
             identity_rec,
             fleet_data: Mutex::new(fleet_data),
+            write_gate: Arc::default(),
         }
     }
 
@@ -240,6 +242,26 @@ impl LocalDesktopStore {
 
     pub fn recent_network_log(&self) -> String {
         crate::network_report::recent_controller_log(&self.config_dir)
+    }
+
+    /// All runtime updates enter through this FIFO gate. Keep the permit with
+    /// the blocking job even if its UI caller is dropped during a save.
+    pub(crate) async fn write<T: Send + 'static>(
+        self: &Arc<Self>,
+        edit: impl FnOnce(&Self) -> T + Send + 'static,
+    ) -> Result<T, String> {
+        let permit = self.write_gate.clone().lock_owned().await;
+        let store = self.clone();
+        tokio::task::spawn_blocking(move || {
+            let _guard = permit;
+            edit(&store)
+        }).await.map_err(|e| e.to_string())
+    }
+
+    fn persist_snapshot(&self, data: MutexGuard<'_, PersistedFleetData>) {
+        let snapshot = data.clone();
+        drop(data);
+        atomic_write_json(&self.config_dir.join("saved_fleet.json"), &snapshot);
     }
 
     pub fn append_network_sample(&self, sample: &serde_json::Value) {
@@ -294,7 +316,7 @@ impl LocalDesktopStore {
         let mut data = self.fleet_data.lock().expect("fleet store mutex");
         if data.updater != next {
             data.updater = next;
-            atomic_write_json(&self.config_dir.join("saved_fleet.json"), &*data);
+            self.persist_snapshot(data);
         }
     }
 
@@ -305,12 +327,12 @@ impl LocalDesktopStore {
             && data.controller_profiles.capabilities.get(&key) != Some(&value)
         {
             data.controller_profiles.capabilities.insert(key,value);
-            atomic_write_json(&self.config_dir.join("saved_fleet.json"), &*data);
+            self.persist_snapshot(data);
         }
     }
 
-    pub fn update_profile(&self, key: Option<&str>, settings: ControllerSettings) -> Result<(), String> {
-        self.change_profiles(|p| p.set(key, settings))
+    pub fn update_profile(&self, key: Option<&str>, settings: serde_json::Value) -> Result<(), String> {
+        self.change_profiles(|p| p.set(key, &settings))
     }
 
     pub fn update_live(&self, key: &str, patch: &serde_json::Value) -> Result<(), String> {
@@ -318,15 +340,16 @@ impl LocalDesktopStore {
     }
 
     fn change_profiles(&self, apply: impl FnOnce(&mut ControllerProfiles) -> Result<(), String>) -> Result<(), String> {
-        let mut data = self.fleet_data.lock().expect("fleet store mutex");
-        let mut next = data.clone();
+        let mut next = self.fleet_data.lock().expect("fleet store mutex").clone();
         apply(&mut next.controller_profiles)?;
         let path = self.config_dir.join("saved_fleet.json");
         let tmp = path.with_extension("json.tmp");
         fs::write(&tmp, serde_json::to_vec_pretty(&next).map_err(|e| e.to_string())?)
             .and_then(|_| fs::rename(&tmp, &path))
             .map_err(|e| crate::ui_language::save_failure(&e))?;
-        *data = next;
+        // Readers continue to see the last successfully saved preferences
+        // until the replacement file is in place.
+        *self.fleet_data.lock().expect("fleet store mutex") = next;
         Ok(())
     }
 
@@ -361,7 +384,7 @@ impl LocalDesktopStore {
     pub fn suspend_pairing(&self, key: &str, revision: u64) -> Option<FleetDeviceCard> {
         let mut data = self.fleet_data.lock().expect("fleet store mutex");
         let card = data.suspend(key, revision)?;
-        atomic_write_json(&self.config_dir.join("saved_fleet.json"), &*data);
+        self.persist_snapshot(data);
         Some(card)
     }
 
@@ -369,8 +392,9 @@ impl LocalDesktopStore {
         self.save_card(card, false);
     }
 
-    pub fn save_verified_host(&self, card: FleetDeviceCard) {
-        self.save_card(card, true);
+    pub fn save_verified_host(&self, card: FleetDeviceCard) -> FleetDeviceCard {
+        self.save_card(card.clone(), true);
+        card
     }
 
     fn save_card(&self, card: FleetDeviceCard, verified: bool) {
@@ -410,20 +434,20 @@ impl LocalDesktopStore {
         } else {
             data.hosts.insert(0, card);
         }
-        let data = &mut *data;
         data.prune_pairing_state();
-        data.controller_profiles.reconcile(&data.hosts);
-        atomic_write_json(&self.config_dir.join("saved_fleet.json"), &*data);
+        let PersistedFleetData { hosts, controller_profiles, .. } = &mut *data;
+        controller_profiles.reconcile(hosts);
+        self.persist_snapshot(data);
     }
 
     pub fn remove_saved_host(&self, device_id: &str) {
         let mut data = self.fleet_data.lock().expect("fleet store mutex");
         data.hosts.retain(|c| c.device_id != device_id);
         data.wol_macs.remove(device_id);
-        let data = &mut *data;
         data.prune_pairing_state();
-        data.controller_profiles.reconcile(&data.hosts);
-        atomic_write_json(&self.config_dir.join("saved_fleet.json"), &*data);
+        let PersistedFleetData { hosts, controller_profiles, .. } = &mut *data;
+        controller_profiles.reconcile(hosts);
+        self.persist_snapshot(data);
     }
 
     pub fn wol_macs(&self) -> HashMap<String, String> {
@@ -442,7 +466,7 @@ impl LocalDesktopStore {
             data.wol_macs
                 .insert(device_id.to_string(), mac.trim().to_string());
         }
-        atomic_write_json(&self.config_dir.join("saved_fleet.json"), &*data);
+        self.persist_snapshot(data);
     }
 
     pub fn download_dir(&self) -> String {
@@ -457,10 +481,10 @@ impl LocalDesktopStore {
         if dir.trim().is_empty() {
             return;
         }
+        let _ = fs::create_dir_all(dir.trim());
         let mut data = self.fleet_data.lock().expect("fleet store mutex");
         data.download_dir = dir.trim().to_string();
-        let _ = fs::create_dir_all(&data.download_dir);
-        atomic_write_json(&self.config_dir.join("saved_fleet.json"), &*data);
+        self.persist_snapshot(data);
     }
 }
 
@@ -468,6 +492,42 @@ impl LocalDesktopStore {
 mod pairing_tests {
     use super::*;
     use serde_json::json;
+
+    #[tokio::test]
+    async fn writes_are_serialized_off_thread_without_blocking_reads() {
+        let identity = VibeIdentity::generate("test").unwrap();
+        let store = Arc::new(LocalDesktopStore {
+            config_dir: PathBuf::new(),
+            identity,
+            identity_rec: ControllerIdentityRecord {
+                device_uuid: String::new(),
+                display_name: String::new(),
+                ed25519_pubkey_hex: String::new(),
+                pkcs8_hex: String::new(),
+            },
+            fleet_data: Mutex::default(),
+            write_gate: Arc::default(),
+        });
+        let caller = std::thread::current().id();
+        let (begun, started) = tokio::sync::oneshot::channel();
+        let (release, paused) = std::sync::mpsc::channel();
+        let first = store.clone();
+        let writing = tokio::spawn(async move {
+            first.write(move |s| {
+                assert_ne!(std::thread::current().id(), caller);
+                begun.send(()).unwrap();
+                paused.recv_timeout(std::time::Duration::from_secs(5)).unwrap();
+                s.fleet_data.lock().unwrap().download_dir = "saved".into();
+            }).await
+        });
+        started.await.unwrap();
+        assert!(store.download_dir().is_empty());
+        assert!(store.write_gate.try_lock().is_err());
+        release.send(()).unwrap();
+        let next = store.write(|s| s.download_dir()).await.unwrap();
+        assert_eq!(next, "saved");
+        writing.await.unwrap().unwrap();
+    }
 
     #[test]
     fn rejection_is_scoped_persistent_and_reversible_only_for_the_matching_key() {
@@ -480,7 +540,7 @@ mod pairing_tests {
         })).unwrap();
         let mut data = PersistedFleetData { hosts: vec![host], ..Default::default() };
         data.controller_profiles.reconcile(&data.hosts);
-        data.controller_profiles.devices.get_mut(&key).unwrap().fps = 120;
+        data.controller_profiles.apply_live(&key, &json!({"fps":120})).unwrap();
         assert!(data.suspend(&"cd".repeat(32), 0).is_none());
         assert!(data.public_card(&data.hosts[0]).connectable);
         let suspended = data.suspend(&key.to_uppercase(), 0).unwrap();

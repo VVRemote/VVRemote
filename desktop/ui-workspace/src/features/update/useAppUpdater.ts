@@ -1,4 +1,5 @@
 import { create } from 'zustand';
+import { sharedRefresh } from '@/store/refresh';
 import { tr } from '@/i18n';
 import {
   hasTauriInternals,
@@ -16,18 +17,9 @@ export const AUTO_RECHECK_DEBOUNCE_MS = 2 * 60 * 1000;
 const OFFICIAL_RELEASES_URL = 'https://github.com/VVRemote/VVRemote/releases/latest';
 
 let lastSessionAutoCheckMs = 0;
-let activePollTimer: number | null = null;
-
-function stopProgressPolling(): void {
-  if (activePollTimer !== null && typeof window !== 'undefined') {
-    window.clearInterval(activePollTimer);
-    activePollTimer = null;
-  }
-}
 
 export function resetUpdaterDebounceForTest(): void {
   lastSessionAutoCheckMs = 0;
-  stopProgressPolling();
 }
 
 function readBoolStorage(key: string, fallback: boolean): boolean {
@@ -123,9 +115,10 @@ interface AppUpdaterState {
 
 export const useAppUpdaterStore = create<AppUpdaterState>((set, get) => {
   let downloadRevision = -1;
+  let startingDownload = false;
   const applyStatusSnapshot = (snap: AppUpdateDownloadStatus) => {
     // Native events can reach the window before a previous poll or command resolves.
-    if (snap.revision <= downloadRevision) return get().installing;
+    if (snap.revision <= downloadRevision) return;
     downloadRevision = snap.revision;
     if (snap.active) {
       set({
@@ -133,9 +126,8 @@ export const useAppUpdaterStore = create<AppUpdaterState>((set, get) => {
         downloadPhase: snap.phase,
         downloadPercent: snap.percent,
       });
-      return true;
+      return;
     }
-    stopProgressPolling();
     if (snap.phase === 'launched') {
       set({
         installing: false,
@@ -161,21 +153,6 @@ export const useAppUpdaterStore = create<AppUpdaterState>((set, get) => {
     } else {
       set({ installing: false, downloadPhase: 'idle', downloadPercent: null });
     }
-    return false;
-  };
-
-  const ensureProgressPolling = () => {
-    if (activePollTimer !== null || typeof window === 'undefined' || !hasTauriInternals()) return;
-    activePollTimer = window.setInterval(() => {
-      if (typeof document !== 'undefined' && document.visibilityState !== 'visible') return;
-      void invokeDesktopCommand<AppUpdateDownloadStatus>('get_app_update_download_status')
-        .then((snap) => {
-          applyStatusSnapshot(snap);
-        })
-        .catch(() => {
-          stopProgressPolling();
-        });
-    }, 600);
   };
 
   return {
@@ -195,31 +172,24 @@ export const useAppUpdaterStore = create<AppUpdaterState>((set, get) => {
       syncNativeUpdaterPreferences(autoCheck, previews, ignoredVersion);
     },
 
-    recoverActiveDownload: async () => {
-      if (!hasTauriInternals()) return;
+    recoverActiveDownload: sharedRefresh(async () => {
+      if (!hasTauriInternals() || startingDownload) return;
       try {
         const snap = await invokeDesktopCommand<AppUpdateDownloadStatus>(
           'get_app_update_download_status',
         );
-        if (snap.active) {
-          applyStatusSnapshot(snap);
-          ensureProgressPolling();
-        }
+        if (!startingDownload && (snap.active || get().installing)) applyStatusSnapshot(snap);
       } catch {
         // Ignore when running outside desktop shell.
       }
-    },
+    }),
 
     receiveDaemonReport: (report) => {
       lastSessionAutoCheckMs = Date.now();
       set({ checking: false, report });
     },
 
-    applyDownloadSnapshot: (snap) => {
-      if (applyStatusSnapshot(snap)) {
-        ensureProgressPolling();
-      }
-    },
+    applyDownloadSnapshot: applyStatusSnapshot,
 
     setPreviews: (enabled) => {
       if (get().installing || get().checking || get().previews === enabled) return;
@@ -299,6 +269,7 @@ export const useAppUpdaterStore = create<AppUpdaterState>((set, get) => {
       set({ installing: true, downloadPhase: 'downloading', downloadPercent: 0, feedback: null });
       try {
         if (hasTauriInternals()) {
+          startingDownload = true;
           const snap = await invokeDesktopCommand<AppUpdateDownloadStatus>(
             'start_app_update_download',
             {
@@ -307,10 +278,8 @@ export const useAppUpdaterStore = create<AppUpdaterState>((set, get) => {
               build: report.latest_build,
               previews: get().previews,
             },
-          );
-          if (applyStatusSnapshot(snap)) {
-            ensureProgressPolling();
-          }
+          ).finally(() => { startingDownload = false; });
+          applyStatusSnapshot(snap);
           return;
         }
         const res = await invokeDesktopCommand<AppUpdateInstallResult>(
@@ -333,7 +302,6 @@ export const useAppUpdaterStore = create<AppUpdaterState>((set, get) => {
           },
         });
       } catch (err) {
-        stopProgressPolling();
         const msg = err instanceof Error ? err.message : String(err);
         set({
           installing: false,
@@ -354,9 +322,9 @@ export const useAppUpdaterStore = create<AppUpdaterState>((set, get) => {
         const snap = await invokeDesktopCommand<AppUpdateDownloadStatus>(
           'cancel_app_update_download',
         );
-        if (applyStatusSnapshot(snap)) ensureProgressPolling();
+        applyStatusSnapshot(snap);
       } catch {
-        ensureProgressPolling();
+        // The runtime coordinator keeps checking until native cancellation is confirmed.
       }
     },
 

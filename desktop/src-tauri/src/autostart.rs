@@ -73,13 +73,24 @@ pub fn is_user_autostart_opted_out() -> bool {
     }
 }
 
+/// Serialize service changes with reads, without waiting for reg/sc/systemctl
+/// on the UI thread or a Tokio worker.
+#[cfg(feature = "desktop-shell")]
+pub(crate) async fn autostart_status(enabled: Option<bool>) -> Result<AutostartStatus, String> {
+    static GATE: tokio::sync::Semaphore = tokio::sync::Semaphore::const_new(1);
+    let permit = GATE.acquire().await.map_err(|e| e.to_string())?;
+    tokio::task::spawn_blocking(move || {
+        let _guard = permit;
+        enabled.map_or_else(query_autostart_status, apply_autostart_enabled)
+    }).await.map_err(|e| e.to_string())
+}
+
 pub fn query_autostart_status() -> AutostartStatus {
     #[cfg(windows)]
     {
         let opted_out = is_user_autostart_opted_out();
-        let hkcu_run = run_hidden_cmd("reg", &["query", WIN_RUN_KEY, "/v", WIN_RUN_VALUE_NAME]).is_some();
-        let hklm_run = run_hidden_cmd("reg", &["query", WIN_MACHINE_RUN_KEY, "/v", WIN_RUN_VALUE_NAME]).is_some();
-        let user_logon_registered = !opted_out && (hkcu_run || hklm_run);
+        let user_logon_registered = !opted_out && [WIN_RUN_KEY, WIN_MACHINE_RUN_KEY]
+            .iter().any(|key| run_hidden_cmd("reg", &["query", key, "/v", WIN_RUN_VALUE_NAME]).is_some());
 
         let service_registered = run_hidden_cmd("sc.exe", &["qc", WIN_SERVICE_NAME])
             .is_some_and(|stdout| stdout.contains("AUTO_START"));

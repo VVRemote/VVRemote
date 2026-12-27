@@ -37,7 +37,6 @@
   --vd-error-box: #ffdad6;
   --vd-on-error-box: #93000a;
 
-  --vd-base-rem: 15.5px;
   --vd-ui-scale: 1;
 }
 
@@ -67,35 +66,13 @@
 
   --vd-tertiary: #ffc176;
   --vd-on-tertiary: #472a00;
-  --vd-tertiary-box: #f1a02b;
-  --vd-on-tertiary-box: #613b00;
+  --vd-tertiary-box: #613b00;
+  --vd-on-tertiary-box: #ffdfb0;
 
   --vd-error: #ffb4ab;
   --vd-on-error: #690005;
   --vd-error-box: #93000a;
   --vd-on-error-box: #ffdad6;
-}
-
-/* Automatic multi-resolution & high-DPI logical viewport density compensation:
-   - 1080p @ 150%/175% scaling yields 1097..1280 x 560..672 logical CSS px -> tighten base rem
-   - 2K/4K @ 100%/125%/200% high-DPR displays -> slightly enlarge base rem */
-@media (max-width: 1180px), (max-height: 680px) {
-  :root {
-    --vd-base-rem: 14.5px;
-  }
-}
-
-@media (max-width: 960px), (max-height: 580px) {
-  :root {
-    --vd-base-rem: 13.75px;
-  }
-}
-
-@media (min-width: 2100px) and (min-height: 1100px),
-       (min-width: 1700px) and (min-height: 960px) and (min-resolution: 1.75dppx) {
-  :root {
-    --vd-base-rem: 16.5px;
-  }
 }
 
 @theme {
@@ -141,8 +118,18 @@
 }
 
 html {
-  font-size: calc(var(--vd-base-rem) * var(--vd-ui-scale));
+  /* Preserve the browser font preference even when zoom narrows the viewport. */
+  font-size: calc(100% * var(--vd-ui-scale));
   accent-color: var(--vd-primary);
+}
+
+/* Keep compact controls operable even at the smallest workspace scale. */
+:where(button, summary, input, select) {
+  min-height: max(24px, 1.5rem);
+}
+
+:where(button, summary, input[type="checkbox"], input[type="radio"]) {
+  min-width: max(24px, 1.5rem);
 }
 
 option { color: var(--vd-fg); background-color: var(--vd-low); }
@@ -201,7 +188,11 @@ body,
 
 .vd-scroll {
   scrollbar-width: thin;
-  scrollbar-color: rgba(135, 146, 154, 0.35) transparent;
+  scrollbar-color: var(--vd-outline) transparent;
+}
+
+.vd-scroll:focus-visible {
+  outline-offset: -3px;
 }
 
 .vd-scroll::-webkit-scrollbar {
@@ -210,6 +201,6 @@ body,
 }
 
 .vd-scroll::-webkit-scrollbar-thumb {
-  background: rgba(135, 146, 154, 0.35);
+  background: var(--vd-outline);
   border-radius: 9999px;
 }

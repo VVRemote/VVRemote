@@ -148,8 +148,8 @@ impl NetworkSettings {
 
     fn save(&self, next: NetworkPreferences) -> Result<(), String> {
         next.validate()?;
-        let mut saved = self.saved.lock().map_err(|_| crate::ui_language::network_unavailable())?;
         persist(&self.file, next)?;
+        let mut saved = self.saved.lock().map_err(|_| crate::ui_language::network_unavailable())?;
         next.stream.install()?;
         *saved = next;
         Ok(())
@@ -193,30 +193,39 @@ pub struct NetworkSnapshot {
 
 #[cfg(feature = "desktop-shell")]
 #[tauri::command]
-pub fn get_controller_network(
+pub async fn get_controller_network(
     state: tauri::State<'_, crate::AppDaemonState>,
 ) -> Result<NetworkSnapshot, String> {
-    state.network.snapshot()
+    let network = state.network.clone();
+    tokio::task::spawn_blocking(move || network.snapshot()).await.map_err(|e| e.to_string())?
 }
 
 #[cfg(feature = "desktop-shell")]
 #[tauri::command]
-pub fn save_controller_network(
+pub async fn save_controller_network(
     preferences: NetworkPreferences,
     state: tauri::State<'_, crate::AppDaemonState>,
 ) -> Result<NetworkSnapshot, String> {
-    state.network.save(preferences)?;
-    state.stage_sup.peers.invalidate();
-    if let Ok(mut cached) = state.cached_nat.lock() {
-        *cached = None;
-    }
-    state.network.snapshot()
+    static WRITER: tokio::sync::Semaphore = tokio::sync::Semaphore::const_new(1);
+    let permit = WRITER.acquire().await.map_err(|e| e.to_string())?;
+    let network = state.network.clone();
+    let peers = state.stage_sup.peers.clone();
+    let nat = state.cached_nat.clone();
+    let snapshot = tokio::task::spawn_blocking(move || {
+        let _guard = permit;
+        network.save(preferences)?;
+        peers.invalidate();
+        if let Ok(mut cached) = nat.lock() { *cached = None; }
+        network.snapshot()
+    }).await.map_err(|e| e.to_string())??;
+    state.host_ipc.invalidate_reads();
+    Ok(snapshot)
 }
 
 #[cfg(feature = "desktop-shell")]
 #[tauri::command]
 pub async fn test_controller_network(preferences: NetworkPreferences) -> Result<String, String> {
-    preferences.validate()?;
+    tokio::task::spawn_blocking(move || preferences.validate()).await.map_err(|e| e.to_string())??;
     let mut report = Vec::new();
     preferences.stream.check().await?;
     report.push(match preferences.stream {

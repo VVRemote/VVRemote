@@ -1,17 +1,17 @@
 import { tr } from '@/i18n';
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useState } from 'react';
 import { useHostPinStatus } from './useHostPinStatus';
 import {
-  Camera, Check, Copy, EyeOff, KeyRound, PauseCircle, Power, QrCode, ShieldCheck, UserX,
+  Camera, Check, EyeOff, KeyRound, PauseCircle, Power, QrCode, ShieldCheck, UserX,
 } from 'lucide-react';
-import { Badge, Button, Card, Input, Switch } from '@/components/ui/Primitives';
+import { Badge, Button, Card, Input, LiveNotice, Switch } from '@/components/ui/Primitives';
 import { HostClientsAndAppsPanel } from '@/features/host/HostClientsAndAppsPanel';
 import { HostFilePushCard } from '@/features/host/HostFilePushCard';
 import { HostVirtualAudioDriverCard } from '@/features/host/HostVirtualAudioDriverCard';
 import { MacHostPermissions } from './MacHostPermissions';
 import { VSP_PERM_CLIPBOARD, VSP_PERM_FILE, VSP_PERM_INPUT } from '@/generated/vspConstants';
-import { currentMesh, withMesh } from '@/lib/meshInvitation';
-import { buildPairingQrCells } from '@/lib/qrMatrixSvg';
+import { currentMesh } from '@/lib/meshInvitation';
+import { HostPairingInvitation } from './HostPairingInvitation';
 import { hasTauriInternals } from '@/lib/tauriBridge';
 import { formatBitrateMbps, formatEd25519Fingerprint } from '@/lib/utils';
 import { useActiveVisibility } from '@/store/useRuntimeSync';
@@ -26,18 +26,23 @@ function summarizeActivePermissions(mask: number): string {
 }
 
 export function HostCenterView() {
+  const hostStatus = useWorkbenchStore(s => s.hostStatus);
+  const hostDiagnostics = useWorkbenchStore(s => s.hostDiagnostics);
+  const hostConfig = useWorkbenchStore(s => s.hostConfig);
+  const autostartStatus = useWorkbenchStore(s => s.autostartStatus);
+  const pairingTicket = useWorkbenchStore(s => s.pairingTicket);
+  const localPreviewDataUri = useWorkbenchStore(s => s.localPreviewDataUri);
+  const pairingDeviceName = useWorkbenchStore(s => s.pairingDeviceName);
+  const invitationResult = useWorkbenchStore(s => s.invitationResult);
+  const issuingInvitation = useWorkbenchStore(s => s.issuingInvitation);
   const {
-    hostStatus, hostDiagnostics, hostConfig, autostartStatus,
-    pairingTicket, localPreviewDataUri, ensureLocalHostDaemon,
-    pairingDeviceName, invitationResult, issuingInvitation,
+    ensureLocalHostDaemon,
     toggleAutostart, captureLocalHostPreview, toggleHostMasterSwitch, armCpacePairing,
     kickActiveRemoteClient, togglePauseRemoteInput, togglePrivacyCurtain,
     recoverVirtualDisplay,
-  } = useWorkbenchStore();
+  } = useWorkbenchStore.getState();
 
   const uiActive = useActiveVisibility();
-  const [remainingTtl, setRemainingTtl] = useState<number>(() => pairingTicket?.ttl_seconds ?? 0);
-  const [copiedKey, setCopiedKey] = useState(false);
   const [shareMesh, setShareMesh] = useState(false);
   const { controllerPin, setControllerPin, pinNotice, submit, submitting } = useHostPinStatus();
   const [autoStartingDaemon, setAutoStartingDaemon] = useState(false);
@@ -46,7 +51,7 @@ export function HostCenterView() {
   const loginOnly = linux || mac;
 
   useEffect(() => {
-    if (!hasTauriInternals() || hostStatus?.ipc_connected !== false || !hostStatus?.host_enabled) {
+    if (!uiActive || !hasTauriInternals() || hostStatus?.ipc_connected !== false || !hostStatus?.host_enabled) {
       return;
     }
     let cancelled = false;
@@ -57,45 +62,18 @@ export function HostCenterView() {
     return () => {
       cancelled = true;
     };
-  }, [hostStatus?.ipc_connected, hostStatus?.host_enabled, ensureLocalHostDaemon]);
+  }, [uiActive, hostStatus?.ipc_connected, hostStatus?.host_enabled, ensureLocalHostDaemon]);
 
   useEffect(() => {
     if (uiActive && hasTauriInternals() && hostStatus?.ipc_connected && !mac) {
-      void captureLocalHostPreview();
+      const timer = window.setTimeout(() => { void captureLocalHostPreview(); }, 150);
+      return () => window.clearTimeout(timer);
     }
   }, [uiActive, hostStatus?.ipc_connected, hostStatus?.privacy_curtain_active, hostStatus?.client_connected, mac, captureLocalHostPreview]);
 
-  useEffect(() => {
-    if (!pairingTicket) {
-      setRemainingTtl(0);
-      return;
-    }
-    const deadlineMs = pairingTicket.expiresAt ?? Date.now() + pairingTicket.ttl_seconds * 1000;
-    const syncTtl = () => setRemainingTtl(Math.max(0, Math.ceil((deadlineMs - Date.now()) / 1000)));
-    syncTtl();
-    if (!uiActive) return;
-    const timer = window.setInterval(() => {
-      const next = Math.max(0, Math.ceil((deadlineMs - Date.now()) / 1000));
-      setRemainingTtl(next);
-      if (next <= 0) {
-        window.clearInterval(timer);
-      }
-    }, 1000);
-    return () => window.clearInterval(timer);
-  }, [pairingTicket, uiActive]);
-
   const mesh = currentMesh(hostConfig, hostDiagnostics);
-  const invitation = pairingTicket && remainingTtl > 0
-    ? withMesh(pairingTicket.enrollment_uri, shareMesh ? mesh : null) : '';
-  const qrMatrix = useMemo(() => {
-    const matrix = buildPairingQrCells(invitation);
-    if (!matrix) return null;
-    const path = matrix.cells.map((row, y) =>
-      row.map((filled, x) => filled ? 'M' + x + ' ' + y + 'h1v1h-1z' : '').join('')).join('');
-    return { size: matrix.size, path };
-  }, [invitation]);
+  const refreshForName = pairingTicket && (pairingTicket.armedName ?? '') !== pairingDeviceName.trim();
   useEffect(() => { if (!mesh) setShareMesh(false); }, [!!mesh]);
-  useEffect(() => { setCopiedKey(false); }, [invitation]);
   useEffect(() => { if (invitationResult === 'paired') setShareMesh(false); }, [invitationResult]);
 
   const port = hostStatus?.quic_bound_port ?? 47999;
@@ -110,7 +88,7 @@ export function HostCenterView() {
     <div className="flex flex-col gap-6">
       {hostStatus?.ipc_connected === false && !autoStartingDaemon && (
         <Card className="border-vd-tertiary/45 bg-vd-tertiary/10 p-3.5 flex flex-wrap items-center justify-between gap-3">
-          <p className="text-xs text-vd-fg">{tr('host.serviceStopped')}</p>
+          <p role="alert" className="text-xs text-vd-fg">{tr('host.serviceStopped')}</p>
           <Button variant="amber" size="xs" onClick={() => void ensureLocalHostDaemon()}>
             <Power className="h-3.5 w-3.5" />{tr('host.startService')}</Button>
         </Card>
@@ -125,11 +103,11 @@ export function HostCenterView() {
                 {hostStatus?.host_name || 'Studio-PC'}
               </h2>
               <Badge tone={hostStatus?.host_enabled && hostStatus?.quic_running ? 'emerald' : 'neutral'}>
-                {hostStatus?.host_enabled
+                <span role="status">{hostStatus?.host_enabled
                   ? hostStatus?.quic_running
                     ? tr('host.waiting')
                     : tr('host.portOffline')
-                  : tr('host.disabled')}
+                  : tr('host.disabled')}</span>
               </Badge>
             </div>
             <p className="text-xs text-vd-muted">
@@ -193,7 +171,7 @@ export function HostCenterView() {
             <div className="flex flex-wrap items-center justify-between gap-2">
               <div className="flex items-center gap-2">
                 <QrCode className="h-4 w-4 text-vd-primary" />
-                <h3 className="font-display text-sm font-semibold text-vd-fg">{tr('host.pair')}</h3>
+                <h2 className="font-display text-sm font-semibold text-vd-fg">{tr('host.pair')}</h2>
               </div>
               <Button variant="primary" size="sm" disabled={issuingInvitation} onClick={() => void armCpacePairing(true)}>
                 <QrCode className="h-3.5 w-3.5" />{tr(pairingTicket ? 'host.refreshQR' : 'host.generateQR')}</Button>
@@ -202,63 +180,24 @@ export function HostCenterView() {
             <label className="flex flex-wrap items-center gap-2 text-xs text-vd-fg">
               <span>{tr('access.deviceName')}</span>
               <Input value={pairingDeviceName} maxLength={64} autoComplete="off" disabled={submitting || issuingInvitation}
+                aria-describedby={refreshForName ? 'refresh-name-hint' : undefined}
                 onChange={e => useWorkbenchStore.setState({ pairingDeviceName: e.target.value, invitationResult: null })}
                 className="flex-1 min-w-[150px] text-sm" placeholder={tr('access.nameOptional')} />
             </label>
-            {pairingTicket && (pairingTicket.armedName ?? '') !== pairingDeviceName.trim() &&
-              <p className="text-xs text-vd-muted">{tr('access.refreshForName')}</p>}
+            {refreshForName &&
+              <p role="status" id="refresh-name-hint" className="text-xs text-vd-muted">{tr('access.refreshForName')}</p>}
             {mesh && (
               <div className="space-y-1">
                 <div className="flex items-center justify-between gap-2">
                   <span className="text-xs text-vd-fg">{tr('host.includeRoom')}</span>
-                  <Switch checked={shareMesh} ariaLabel={tr('host.includeRoom')} onCheckedChange={setShareMesh} />
+                  <Switch checked={shareMesh} ariaLabel={tr('host.includeRoom')} onCheckedChange={setShareMesh}
+                    aria-describedby={shareMesh ? 'share-room-warning' : undefined} />
                 </div>
-                {shareMesh && <p className="text-xs text-vd-muted">{tr('host.shareRoomWarning')}</p>}
+                {shareMesh && <p role="alert" id="share-room-warning" className="text-xs text-vd-muted">{tr('host.shareRoomWarning')}</p>}
               </div>
             )}
             {pairingTicket && pairingTicket.enrollment_uri ? (
-              <div className="rounded-[6px] border border-vd-border bg-vd-lowest p-3.5 flex flex-wrap items-center gap-4">
-                {qrMatrix && (
-                  <div
-                    className={`${shareMesh ? "h-60 w-60" : "h-40 w-40"} shrink-0 rounded-[6px] border border-vd-border bg-white p-1 flex items-center justify-center transition-opacity duration-150 ${remainingTtl <= 0 ? 'opacity-35' : ''}`}
-                  >
-                    <svg
-                      shapeRendering="crispEdges"
-                      viewBox={`-4 -4 ${qrMatrix.size + 8} ${qrMatrix.size + 8}`}
-                      className="h-full w-full"
-                      aria-label={tr('host.qrCode')}
-                    >
-                      <path d={qrMatrix.path} fill="#111319" />
-                    </svg>
-                  </div>
-                )}
-                <div className="flex flex-col gap-2.5 min-w-0 flex-1">
-                  <div className="flex flex-wrap items-center gap-2">
-                    <span className="text-xs font-medium text-vd-fg">{tr('host.scanOrCopy')}</span>
-                    <Badge tone={remainingTtl > 0 ? 'emerald' : 'amber'} className="font-mono">
-                      {remainingTtl > 0 ? tr('host.remaining', remainingTtl) : tr('host.expired')}
-                    </Badge>
-                  </div>
-                  <div>
-                    {remainingTtl > 0 && !qrMatrix && <p className="mb-2 text-xs text-vd-muted">{tr('host.copyInstead')}</p>}
-                    <Button
-                      variant="secondary"
-                      size="sm"
-                      disabled={!invitation}
-                      onClick={async () => {
-                        if (!navigator.clipboard) return;
-                        try { await navigator.clipboard.writeText(invitation); }
-                        catch { return; }
-                        setCopiedKey(true);
-                        window.setTimeout(() => setCopiedKey(false), 1800);
-                      }}
-                    >
-                      {copiedKey ? <Check className="h-3.5 w-3.5" /> : <Copy className="h-3.5 w-3.5" />}
-                      {copiedKey ? tr('host.copied') : tr('host.copyKey')}
-                    </Button>
-                  </div>
-                </div>
-              </div>
+              <HostPairingInvitation ticket={pairingTicket} mesh={shareMesh ? mesh : null} active={uiActive} />
             ) : (
               <div className="rounded-[6px] border border-dashed border-vd-border bg-vd-lowest p-4 flex flex-wrap items-center justify-between gap-3">
                 {invitationResult === 'paired' ? (
@@ -266,7 +205,7 @@ export function HostCenterView() {
                     <Check className="h-4 w-4" />{tr('pair.paired')}
                   </span>
                 ) : (
-                  <span role="status" className="text-xs text-vd-muted">
+                  <span role={invitationResult === 'error' ? 'alert' : 'status'} className="text-xs text-vd-muted">
                     {issuingInvitation ? tr('host.generatingQR') : invitationResult === 'expired'
                       ? tr('host.expired') : invitationResult === 'error' ? tr('host.qrFailed') : tr('host.generatePair')}
                   </span>
@@ -277,7 +216,7 @@ export function HostCenterView() {
             <div className="border-t border-vd-border/70 pt-3 flex flex-col gap-2">
               <div className="flex items-center gap-1.5">
                 <KeyRound className="h-3.5 w-3.5 text-vd-secondary" />
-                <span className="text-xs font-medium text-vd-fg">{tr('host.enterPin')}</span>
+                <label htmlFor="controller-pin" className="text-xs font-medium text-vd-fg">{tr('host.enterPin')}</label>
               </div>
               <form
                 className="flex flex-wrap items-center gap-2"
@@ -288,6 +227,7 @@ export function HostCenterView() {
               >
                 <Input
                   aria-label={tr('host.controllerPin')}
+                  id="controller-pin" required aria-describedby="controller-pin-status" aria-invalid={pinNotice?.invalid}
                   disabled={submitting}
                   autoComplete="off"
                   inputMode="numeric"
@@ -299,11 +239,7 @@ export function HostCenterView() {
                 />
                 <Button type="submit" variant="secondary" size="sm" disabled={submitting || controllerPin.length !== 6}>{tr('host.confirm')}</Button>
               </form>
-              {pinNotice && (
-                <p role="status" className={`text-xs ${pinNotice.isError ? 'text-vd-error' : 'text-vd-secondary'}`}>
-                  {pinNotice.text}
-                </p>
-              )}
+              <LiveNotice id="controller-pin-status" isError={pinNotice?.isError}>{pinNotice?.text}</LiveNotice>
             </div>
           </div>
         </Card>
@@ -312,7 +248,7 @@ export function HostCenterView() {
           <div className="flex items-center justify-between gap-2">
             <div className="flex items-center gap-2">
               <EyeOff className="h-4 w-4 text-vd-muted" />
-              <h3 className="font-display text-sm font-semibold text-vd-fg">{tr('host.security')}</h3>
+              <h2 className="font-display text-sm font-semibold text-vd-fg">{tr('host.security')}</h2>
             </div>
             {hasTauriInternals() && !mac && (
               <Button variant="outline" size="xs" onClick={() => void captureLocalHostPreview()}>
@@ -334,10 +270,11 @@ export function HostCenterView() {
             {mac ? <MacHostPermissions /> : <div className="flex items-center justify-between gap-3 rounded-[6px] border border-vd-border bg-vd-container p-3">
               <div className="min-w-0">
                 <span className="block text-[0.8125rem] font-medium text-vd-fg">{tr('host.blank')}</span>
-                <span className="text-xs text-vd-muted">{linux ? tr('host.linuxBlankUnavailable') : tr('host.blankHint')}</span>
+                <span id="blank-hint" className="text-xs text-vd-muted">{linux ? tr('host.linuxBlankUnavailable') : tr('host.blankHint')}</span>
               </div>
               <Switch
                 ariaLabel={tr('host.blank')}
+                aria-describedby="blank-hint"
                 disabled={linux}
                 checked={Boolean(hostStatus?.privacy_curtain_active)}
                 onCheckedChange={(en) => void togglePrivacyCurtain(en)}
@@ -349,12 +286,13 @@ export function HostCenterView() {
                 <span className="block text-[0.8125rem] font-medium text-vd-fg">
                   {loginOnly ? tr('host.loginStartup') : tr('settings.startup')}
                 </span>
-                <span className="text-xs text-vd-muted">
+                <span id="host-startup-hint" className="text-xs text-vd-muted">
                   {mac ? tr('host.macLoginHint') : linux ? tr('host.loginStartupHint') : tr('settings.startupHint')}
                 </span>
               </div>
               <Switch
                 ariaLabel={loginOnly ? tr('host.loginStartup') : tr('settings.startup')}
+                aria-describedby="host-startup-hint"
                 checked={Boolean(autostartStatus?.enabled)}
                 onCheckedChange={(next) => void toggleAutostart(next)}
               />

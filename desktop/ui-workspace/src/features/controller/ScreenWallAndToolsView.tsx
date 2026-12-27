@@ -1,8 +1,8 @@
 import { renderUiText, tr, type UiText } from '@/i18n';
 import { useEffect, useRef, useState } from 'react';
 import { CloudUpload, Download, FolderPlus, Power, Send, Upload } from 'lucide-react';
-import { Badge, Button, Card, Input, ModalDialog, Textarea } from '@/components/ui/Primitives';
-import { CONTROLLER_NATIVE_DROP_EVENT } from '@/features/host/useDesktopFileDropRouter';
+import { Badge, Button, Card, Input, LiveNotice, ModalDialog, Textarea } from '@/components/ui/Primitives';
+import { CONTROLLER_NATIVE_DROP_EVENT, takeNativeDrop } from '@/features/host/useDesktopFileDropRouter';
 import { hasTauriInternals, invokeDesktopCommand, type PickedFileEntry } from '@/lib/tauriBridge';
 import { useWorkbenchStore } from '@/store/useWorkbenchStore';
 import { formatBytesLabel, RemoteFilePicker } from './RemoteFilePicker';
@@ -10,17 +10,19 @@ interface TransferQueueItem {
   id: string;
   name: string | UiText;
   detail: UiText;
-  progressPct: number;
   done: boolean;
   failed?: boolean;
 }
 
 export function DeviceTransferView() {
+  const device = useWorkbenchStore(s => s.fleet.find(d => d.device_id === s.deviceSubView.deviceId)
+    ?? s.fleet.find(d => !d.is_self_host) ?? null);
+  const streamPreset = useWorkbenchStore(s => s.streamPreset);
+  const wolMacs = useWorkbenchStore(s => s.wolMacs);
   const {
-    fleet, deviceSubView, streamPreset, wolMacs, saveDeviceWolMac, sendWakeOnLan,
+    saveDeviceWolMac, sendWakeOnLan,
     sendRemoteUtf8Text, pickTransferFiles, queueRemoteFileTransfer, pushRemoteClipboard, pullRemoteClipboard,
-  } = useWorkbenchStore();
-  const device = fleet.find((d) => d.device_id === deviceSubView.deviceId) ?? fleet.find((d) => !d.is_self_host) ?? null;
+  } = useWorkbenchStore.getState();
 
   const isLiveTauri = hasTauriInternals();
   const fileInputRef = useRef<HTMLInputElement | null>(null);
@@ -28,9 +30,10 @@ export function DeviceTransferView() {
   const [clipboardSnippet, setClipboardSnippet] = useState(
     isLiveTauri ? '' : 'https://vvremote.local/join?room=studio-mesh-prod',
   );
-  const [syncDirectionNote, setSyncDirectionNote] = useState<UiText>(() =>
-    isLiveTauri ? { id: 'transfer.clipboardHint' } : { id: 'transfer.exampleLastSync' },
-  );
+  const [syncNotice, setSyncNotice] = useState<{ message: UiText; isError: boolean }>(() => ({
+    message: { id: isLiveTauri ? 'transfer.clipboardHint' : 'transfer.exampleLastSync' }, isError: false,
+  }));
+  const setSyncDirectionNote = (message: UiText, isError = false) => setSyncNotice({ message, isError });
   const [cursorTextModal, setCursorTextModal] = useState(false);
   const [cursorText, setCursorText] = useState('');
   const [wolMac, setWolMac] = useState(() =>
@@ -42,7 +45,7 @@ export function DeviceTransferView() {
     isLiveTauri
       ? []
       : [
-          { id: 'q-2', name: { id: 'transfer.exampleFile' }, detail: { id: 'transfer.exampleStatus' }, progressPct: 100, done: true },
+          { id: 'q-2', name: { id: 'transfer.exampleFile' }, detail: { id: 'transfer.exampleStatus' }, done: true },
         ],
   );
 
@@ -53,23 +56,24 @@ export function DeviceTransferView() {
 
   const enqueueRef = useRef<(label: string, sizeLabel: string, sourcePath?: string) => Promise<void>>(async () => {});
   useEffect(() => {
-    const onNativeDrop = (ev: Event) => {
-      const paths = (ev as CustomEvent<string[]>).detail ?? [];
+    const onNativeDrop = () => {
+      const paths = takeNativeDrop(device?.device_id, device?.ed25519_pubkey_hex);
       for (const p of paths) {
         const leaf = p.split(/[\\/]/).filter(Boolean).pop() ?? p;
         void enqueueRef.current(leaf, tr('transfer.localItem'), p);
       }
     };
+    onNativeDrop();
     window.addEventListener(CONTROLLER_NATIVE_DROP_EVENT, onNativeDrop);
     return () => window.removeEventListener(CONTROLLER_NATIVE_DROP_EVENT, onNativeDrop);
-  }, []);
+  }, [device?.device_id, device?.ed25519_pubkey_hex]);
 
   if (!device) return null;
 
   const enqueueTransfer = async (label: string, sizeLabel: string, sourcePath?: string) => {
     const txId = `q-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
     setQueue((prev) => [
-      { id: txId, name: label, detail: { id: 'transfer.sending', args: [sizeLabel] }, progressPct: 35, done: false },
+      { id: txId, name: label, detail: { id: 'transfer.sending', args: [sizeLabel] }, done: false },
       ...prev,
     ]);
     const res = await queueRemoteFileTransfer(
@@ -78,8 +82,8 @@ export function DeviceTransferView() {
       sizeLabel,
       sourcePath,
       device.ed25519_pubkey_hex,
-    );
-    if (res.ok && typeof res.throughput_mb_s === 'number') {
+    ).catch(() => null);
+    if (res?.ok && typeof res.throughput_mb_s === 'number') {
       setThroughputBadge(`${res.throughput_mb_s.toFixed(1)} MB/s`);
     }
     setQueue((prev) =>
@@ -87,12 +91,11 @@ export function DeviceTransferView() {
         item.id === txId
           ? {
               ...item,
-              progressPct: res.ok ? 100 : 0,
-              done: res.ok,
-              failed: !res.ok,
-              detail: res.ok
+              done: Boolean(res?.ok),
+              failed: !res?.ok,
+              detail: res?.ok
                 ? { id: 'transfer.sent', args: [res.size_label ?? sizeLabel, res.throughput_mb_s ? ` (${res.throughput_mb_s.toFixed(1)} MB/s)` : ''] }
-                : (res.message ? { raw: res.message } : { id: 'transfer.failed', args: [sizeLabel] }),
+                : (res?.message ? { raw: res.message } : { id: 'transfer.failed', args: [sizeLabel] }),
             }
           : item,
       ),
@@ -126,7 +129,7 @@ export function DeviceTransferView() {
         if (sysText.length > 0) localText = sysText;
       }
     } catch {
-      setSyncDirectionNote({ id: 'transfer.cannotRead' });
+      setSyncDirectionNote({ id: 'transfer.cannotRead' }, true);
       return;
     }
     if (!localText) {
@@ -139,7 +142,7 @@ export function DeviceTransferView() {
       setClipboardSnippet(res.text);
       setSyncDirectionNote({ id: 'transfer.clipboardSent', args: [device.display_name] });
     } else {
-      setSyncDirectionNote(res.message ? { raw: res.message } : { id: 'transfer.pushFailure' });
+      setSyncDirectionNote(res.message ? { raw: res.message } : { id: 'transfer.pushFailure' }, true);
     }
   };
 
@@ -152,23 +155,21 @@ export function DeviceTransferView() {
         if (!navigator.clipboard?.writeText) throw new Error('Clipboard unavailable');
         await navigator.clipboard.writeText(res.text);
       } catch {
-        setSyncDirectionNote({ id: 'transfer.writeFailure' });
+        setSyncDirectionNote({ id: 'transfer.writeFailure' }, true);
         return;
       }
       setSyncDirectionNote({ id: 'transfer.justReceived' });
     } else {
-      setSyncDirectionNote(res.message ? { raw: res.message } : { id: 'transfer.pullFailure' });
+      setSyncDirectionNote(res.message ? { raw: res.message } : { id: 'transfer.pullFailure' }, true);
     }
   };
 
   const submitCursorText = async () => {
     const payload = cursorText.trim();
     if (!payload) return;
-    const ok = await sendRemoteUtf8Text(device.endpoint, payload, device.ed25519_pubkey_hex);
+    const ok = await sendRemoteUtf8Text(device.endpoint, payload, device.ed25519_pubkey_hex).catch(() => false);
     setClipboardSnippet(payload);
-    setSyncDirectionNote(
-      ok ? { id: 'transfer.textSent' } : { id: 'transfer.offline' },
-    );
+    setSyncDirectionNote({ id: ok ? 'transfer.textSent' : 'transfer.offline' }, !ok);
     setCursorText('');
     setCursorTextModal(false);
   };
@@ -184,7 +185,9 @@ export function DeviceTransferView() {
         <Card className="p-4 flex flex-col gap-4">
           <h2 className="font-display text-sm font-semibold text-vd-fg">{tr('transfer.clipboard')}</h2>
           <div className="rounded-[6px] border border-vd-border bg-vd-lowest p-3 flex flex-col gap-2">
-            <span className="text-xs text-vd-muted">{renderUiText(syncDirectionNote)}</span>
+            <LiveNotice isError={syncNotice.isError} className="text-vd-muted">
+              {renderUiText(syncNotice.message)}
+            </LiveNotice>
             <pre className="font-mono text-xs text-vd-fg whitespace-pre-wrap break-all m-0">
               {clipboardSnippet || tr('transfer.empty')}
             </pre>
@@ -201,13 +204,14 @@ export function DeviceTransferView() {
         <Card className="p-4 flex flex-col gap-3">
           <div className="flex items-center gap-2">
             <Power className="h-4 w-4 text-vd-primary" />
-            <h3 className="font-display text-sm font-semibold text-vd-fg">{tr('transfer.wakeOnLan')}</h3>
+            <h2 className="font-display text-sm font-semibold text-vd-fg">{tr('transfer.wakeOnLan')}</h2>
           </div>
           <div className="flex items-center gap-2">
             <Input
               aria-label={tr('transfer.targetMac')}
+              aria-describedby="wake-notice" aria-invalid={wolNotice?.isError}
               value={wolMac}
-              onChange={(e) => setWolMac(e.target.value)}
+              onChange={(e) => { setWolMac(e.target.value); setWolNotice(null); }}
               placeholder="AA:BB:CC:11:22:33"
               className="font-mono text-xs tabular-nums"
             />
@@ -223,17 +227,14 @@ export function DeviceTransferView() {
               }}
             >{tr('transfer.wake')}</Button>
           </div>
-          {wolNotice && (
-            <p className={`text-xs ${wolNotice.isError ? 'text-vd-error' : 'text-vd-secondary'}`}>
-              {wolNotice.text}
-            </p>
-          )}
+          <LiveNotice id="wake-notice" isError={wolNotice?.isError}>{wolNotice?.text}</LiveNotice>
         </Card>
       </div>
 
       <Card className="lg:col-span-7 p-4 flex flex-col gap-4">
         <input
           ref={fileInputRef}
+          aria-label={tr('transfer.chooseFiles')}
           type="file"
           multiple
           className="hidden"
@@ -246,6 +247,7 @@ export function DeviceTransferView() {
         />
         <input
           ref={folderInputRef}
+          aria-label={tr('transfer.sendFolder')}
           type="file"
           multiple
           {...({ webkitdirectory: '' } as Record<string, string>)}
@@ -278,7 +280,7 @@ export function DeviceTransferView() {
           </div>
         </div>
 
-        <div
+        <button type="button"
           onDragOver={(e) => e.preventDefault()}
           onDrop={(e) => {
             e.preventDefault();
@@ -293,11 +295,11 @@ export function DeviceTransferView() {
             }
           }}
           onClick={() => void handlePickAndSendFiles()}
-          className="cursor-pointer rounded-[6px] border border-dashed border-vd-outline bg-vd-container p-5 flex flex-col items-center justify-center gap-1 text-center hover:border-vd-primary/50"
+          className="cursor-pointer rounded-[6px] border border-dashed border-vd-outline bg-vd-container p-5 flex flex-col items-center justify-center gap-1 text-center hover:border-vd-primary"
         >
-          <CloudUpload className="h-6 w-6 text-vd-primary" />
-          <p className="text-[0.8125rem] font-medium text-vd-fg">{tr('transfer.dropHere')}</p>
-        </div>
+          <CloudUpload aria-hidden className="h-6 w-6 text-vd-primary" />
+          <span className="text-[0.8125rem] font-medium text-vd-fg">{tr('transfer.dropHere')}</span>
+        </button>
 
         <div className="flex flex-col gap-2">
           <div className="flex items-center justify-between">
@@ -318,7 +320,7 @@ export function DeviceTransferView() {
               key={item.id}
               className="rounded-[6px] border border-vd-border/80 bg-vd-container p-3 flex flex-col gap-1.5"
             >
-              <div className="flex items-center justify-between gap-2">
+              <div role={item.failed ? 'alert' : 'status'} className="flex items-center justify-between gap-2">
                 <div className="min-w-0">
                   <span className="block truncate text-sm font-semibold text-vd-fg">{typeof item.name === 'string' ? item.name : renderUiText(item.name)}</span>
                   <span className="font-mono text-xs text-vd-muted tabular-nums">{renderUiText(item.detail)}</span>
@@ -330,11 +332,11 @@ export function DeviceTransferView() {
                 ) : null}
               </div>
               {!item.done && !item.failed && (
-                <div className="h-1.5 w-full overflow-hidden rounded-full bg-vd-highest">
-                  <div
-                    className="h-full rounded-full bg-vd-primary transition-[width] duration-200 ease-out"
-                    style={{ width: `${item.progressPct}%` }}
-                  />
+                <div role="progressbar"
+                  aria-label={tr('transfer.progressFor', typeof item.name === 'string' ? item.name : renderUiText(item.name))}
+                  className="h-1.5 w-full overflow-hidden rounded-full bg-vd-highest">
+                  {/* The host only reports completion, not a byte count. */}
+                  <div className="h-full w-full animate-pulse rounded-full bg-vd-primary" />
                 </div>
               )}
             </div>
@@ -360,11 +362,13 @@ export function DeviceTransferView() {
         }
       >
         <Textarea
+          aria-label={tr('transfer.typeRemote')} aria-description={tr('transfer.typeHint')}
+          aria-keyshortcuts="Control+Enter Meta+Enter" required
           rows={3}
           value={cursorText}
           onChange={(e) => setCursorText(e.target.value)}
           onKeyDown={(e) => {
-            if ((e.ctrlKey || e.metaKey) && e.key === 'Enter' && cursorText.trim()) {
+            if (!e.nativeEvent.isComposing && (e.ctrlKey || e.metaKey) && e.key === 'Enter' && cursorText.trim()) {
               e.preventDefault();
               void submitCursorText();
             }

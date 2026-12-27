@@ -1,11 +1,12 @@
 import { tr } from '@/i18n';
 import { useState } from 'react';
-import { Volume2, X } from 'lucide-react';
-import { Badge, Button } from '@/components/ui/Primitives';
+import { Volume2 } from 'lucide-react';
+import { Badge, Button, ModalDialog } from '@/components/ui/Primitives';
 import { useWorkbenchStore } from '@/store/useWorkbenchStore';
 
 export function HostVirtualAudioDriverCard() {
-  const { hostAudioDriver, installHostVirtualAudioDriver } = useWorkbenchStore();
+  const hostAudioDriver = useWorkbenchStore(s => s.hostAudioDriver);
+  const { installHostVirtualAudioDriver } = useWorkbenchStore.getState();
   const [dialogOpen, setDialogOpen] = useState(false);
   const [installing, setInstalling] = useState(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
@@ -39,7 +40,7 @@ export function HostVirtualAudioDriverCard() {
               ? tr('virtualAudio.detected', hostAudioDriver.virtual_sink_name || tr('virtualAudio.title'))
               : tr('virtualAudio.description')}
           </span>
-          {doneMsg && <span className="block text-xs text-vd-secondary mt-1">{doneMsg}</span>}
+          {doneMsg && <span role="status" className="block text-xs text-vd-secondary mt-1">{doneMsg}</span>}
         </div>
         {!installed && (
           <Button
@@ -54,70 +55,40 @@ export function HostVirtualAudioDriverCard() {
         )}
       </div>
 
-      {dialogOpen && (
-        <div
-          className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 p-4"
-          role="dialog"
-          aria-modal="true"
-          aria-labelledby="vd-valve-audio-title"
-        >
-          <div className="w-full max-w-md rounded-[8px] border border-vd-border bg-vd-surface p-5 shadow-xl flex flex-col gap-3.5">
-            <div className="flex items-center justify-between gap-2">
-              <h3 id="vd-valve-audio-title" className="font-display text-sm font-semibold text-vd-fg">{tr('virtualAudio.download')}</h3>
-              <button
-                type="button"
-                aria-label={tr('nav.closeDialog')}
-                disabled={installing}
-                onClick={() => setDialogOpen(false)}
-                className="rounded p-1 text-vd-muted hover:text-vd-fg disabled:opacity-40"
-              >
-                <X className="h-4 w-4" />
-              </button>
-            </div>
-
-            <div className="text-xs text-vd-muted leading-relaxed flex flex-col gap-2">
-              <p>{tr('virtualAudio.valvePrefix')}<code className="font-mono text-vd-fg">cdn.akamai.steamstatic.com</code>{tr('virtualAudio.valveDownload')} <span className="text-vd-fg font-medium">Steam Streaming Speakers</span>{' '}{tr('virtualAudio.valveSuffix')}</p>
-              <p>{tr('virtualAudio.copyright')}</p>
-              <p>{tr('virtualAudio.approval')}</p>
-            </div>
-
-            {errorMsg && (
-              <p className="rounded-[6px] border border-vd-error/40 bg-vd-error/10 px-3 py-2 text-xs text-vd-error">
-                {errorMsg}
-              </p>
-            )}
-
-            <div className="flex items-center justify-end gap-2 pt-1">
-              <Button
-                variant="secondary"
-                size="sm"
-                disabled={installing}
-                onClick={() => setDialogOpen(false)}
-              >{tr('stream.cancel')}</Button>
-              <Button
-                variant="primary"
-                size="sm"
-                disabled={installing}
-                onClick={async () => {
-                  setInstalling(true);
-                  setErrorMsg(null);
-                  try {
-                    const res = await installHostVirtualAudioDriver(true);
-                    setDoneMsg(res.message);
-                    setDialogOpen(false);
-                  } catch (err) {
-                    setErrorMsg(err instanceof Error ? err.message : String(err));
-                  } finally {
-                    setInstalling(false);
-                  }
-                }}
-              >
-                {installing ? tr('virtualAudio.progress') : tr('virtualAudio.confirm')}
-              </Button>
-            </div>
-          </div>
+      <ModalDialog open={dialogOpen} title={tr('virtualAudio.download')}
+        onClose={() => setDialogOpen(false)} closeDisabled={installing}
+        footer={<>
+          <Button variant="secondary" size="sm" disabled={installing} onClick={() => setDialogOpen(false)}>
+            {tr('stream.cancel')}
+          </Button>
+          <Button variant="primary" size="sm" disabled={installing}
+            onClick={async () => {
+              setInstalling(true);
+              setErrorMsg(null);
+              try {
+                const res = await installHostVirtualAudioDriver(true);
+                setDoneMsg(res.message);
+                setDialogOpen(false);
+              } catch (err) {
+                setErrorMsg(err instanceof Error ? err.message : String(err));
+              } finally {
+                setInstalling(false);
+              }
+            }}>
+            {installing ? tr('virtualAudio.progress') : tr('virtualAudio.confirm')}
+          </Button>
+        </>}>
+        <div className="text-xs text-vd-muted leading-relaxed flex flex-col gap-2">
+          <p>{tr('virtualAudio.valvePrefix')}<code className="font-mono text-vd-fg">cdn.akamai.steamstatic.com</code>{tr('virtualAudio.valveDownload')} <span className="text-vd-fg font-medium">Steam Streaming Speakers</span>{' '}{tr('virtualAudio.valveSuffix')}</p>
+          <p>{tr('virtualAudio.copyright')}</p>
+          <p>{tr('virtualAudio.approval')}</p>
         </div>
-      )}
+        {errorMsg && (
+          <p role="alert" className="rounded-[6px] border border-vd-error/40 bg-vd-error/10 px-3 py-2 text-xs text-vd-error">
+            {errorMsg}
+          </p>
+        )}
+      </ModalDialog>
     </>
   );
 }

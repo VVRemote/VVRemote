@@ -80,9 +80,18 @@ pub fn encode_ipc_frame(payload_json: &[u8]) -> Result<Vec<u8>, String> {
     Ok(frame)
 }
 
+#[cfg(any(feature = "desktop-shell", test))]
+pub(crate) struct RuntimeSnapshot {
+    pub(crate) status: Value,
+    pub(crate) clients: Value,
+    pub(crate) diagnostics: Option<Value>,
+    pub(crate) telemetry: Option<Value>,
+}
+
 pub struct HostIpcClient {
     endpoint_path: String,
     next_rpc_id: AtomicU64,
+    reads: crate::host_reads::HostReads,
     fallback_state: Mutex<OfflineHostShadowState>,
 }
 
@@ -205,7 +214,32 @@ impl HostIpcClient {
         Self {
             endpoint_path: endpoint_path.into(),
             next_rpc_id: AtomicU64::new(1),
+            reads: crate::host_reads::HostReads::default(),
             fallback_state: Mutex::new(OfflineHostShadowState::default()),
+        }
+    }
+
+    #[cfg(any(feature = "desktop-shell", test))]
+    pub(crate) async fn runtime_snapshot(&self, include_diagnostics: bool) -> RuntimeSnapshot {
+        let (status, mut clients, (diagnostics, telemetry)) = tokio::join!(
+            self.call_or_shadow("host.get_status", json!({})),
+            self.call_or_shadow("host.list_clients", json!({})),
+            async {
+                if !include_diagnostics {
+                    return (None, None);
+                }
+                let (diag, telemetry) = tokio::join!(
+                    self.call_raw_ipc("host.get_diagnostics", json!({})),
+                    self.call_or_shadow("host.get_telemetry", json!({})),
+                );
+                (diag.ok(), Some(telemetry))
+            }
+        );
+        RuntimeSnapshot {
+            status,
+            clients: clients.get_mut("clients").map(Value::take).unwrap_or_else(|| json!([])),
+            diagnostics,
+            telemetry,
         }
     }
 
@@ -213,8 +247,24 @@ impl HostIpcClient {
         &self.endpoint_path
     }
 
+    pub(crate) fn invalidate_reads(&self) {
+        self.reads.invalidate();
+    }
+
     /// Sends a raw JSON-RPC 2.0 call strictly over the OS local Named Pipe / Unix Domain Socket.
     pub async fn call_raw_ipc(&self, method: &str, params: Value) -> Result<Value, String> {
+        if let Some(key) = crate::host_reads::read_key(method, &params) {
+            return self.reads.run(key, self.exchange(method, params)).await;
+        }
+        let result = self.exchange(method, params).await;
+        // A post-mutation read must never join a pre-mutation snapshot.
+        if method != "host.ping" {
+            self.invalidate_reads();
+        }
+        result
+    }
+
+    async fn exchange(&self, method: &str, params: Value) -> Result<Value, String> {
         let id = self.next_rpc_id.fetch_add(1, Ordering::Relaxed);
         let req_bytes = serde_json::to_vec(&json!({
             "jsonrpc": "2.0",
@@ -228,7 +278,7 @@ impl HostIpcClient {
         #[cfg(unix)]
         {
             use std::os::unix::fs::MetadataExt;
-            let meta = std::fs::symlink_metadata(&self.endpoint_path)
+            let meta = tokio::fs::symlink_metadata(&self.endpoint_path).await
                 .map_err(|e| format!("IPC socket unavailable: {e}"))?;
             if meta.file_type().is_symlink() {
                 return Err("IPC socket path is a symlink — refusing connection".to_string());
@@ -256,11 +306,11 @@ impl HostIpcClient {
             }
             let mut buf = vec![0u8; resp_len];
             stream.read_exact(&mut buf).await.map_err(|e| e.to_string())?;
-            let parsed: Value = serde_json::from_slice(&buf).map_err(|e| e.to_string())?;
+            let mut parsed: Value = serde_json::from_slice(&buf).map_err(|e| e.to_string())?;
             if let Some(err) = parsed.get("error") {
                 return Err(err.to_string());
             }
-            Ok(parsed.get("result").cloned().unwrap_or(Value::Null))
+            Ok(parsed.get_mut("result").map(Value::take).unwrap_or(Value::Null))
         }
 
         #[cfg(windows)]
@@ -292,11 +342,11 @@ impl HostIpcClient {
             }
             let mut buf = vec![0u8; resp_len];
             pipe.read_exact(&mut buf).await.map_err(|e| e.to_string())?;
-            let parsed: Value = serde_json::from_slice(&buf).map_err(|e| e.to_string())?;
+            let mut parsed: Value = serde_json::from_slice(&buf).map_err(|e| e.to_string())?;
             if let Some(err) = parsed.get("error") {
                 return Err(err.to_string());
             }
-            Ok(parsed.get("result").cloned().unwrap_or(Value::Null))
+            Ok(parsed.get_mut("result").map(Value::take).unwrap_or(Value::Null))
         }
     }
 
@@ -457,4 +507,19 @@ impl HostIpcClient {
             _ => json!({ "ok": true }),
         }
     }
+}
+
+#[tokio::test]
+async fn runtime_queries_skip_optional_work_and_preserve_offline_fallback() {
+    let ipc = HostIpcClient::new("/nonexistent/vvremote-test/ctrl.sock");
+    let basic = ipc.runtime_snapshot(false).await;
+    assert_eq!(ipc.next_rpc_id.load(Ordering::Relaxed), 3);
+    assert_eq!(basic.status["ipc_connected"], false);
+    assert_eq!(basic.clients, json!([]));
+    assert!(basic.diagnostics.is_none() && basic.telemetry.is_none());
+    let full = ipc.runtime_snapshot(true).await;
+    assert_eq!(ipc.next_rpc_id.load(Ordering::Relaxed), 7);
+    assert_eq!(full.status, basic.status);
+    assert!(full.diagnostics.is_none());
+    assert_eq!(full.telemetry.unwrap()["capture_dur_us"], 0);
 }

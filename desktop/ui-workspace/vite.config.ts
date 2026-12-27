@@ -21,8 +21,9 @@ export default defineConfig({
     rollupOptions: {
       output: {
         manualChunks(id) {
-          if (id.includes('/src/i18n/') && id.endsWith('.json')) return 'locales';
           if (id.includes('/node_modules/react-dom/') || id.includes('/node_modules/react/')) return 'react-runtime';
+          // Keep the static shell together even when lazy views reuse its icons and hooks.
+          if (id.endsWith('/src/App.tsx')) return 'workbench';
         },
       },
     },

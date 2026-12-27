@@ -37,15 +37,16 @@ export function ControllerExperiments({ current, global, capabilities, save }: {
         {performanceExperiments.map(({ bit, name, description }, i) => {
           const unsupported = global !== undefined && capabilities !== undefined && (capabilities & bit) === 0;
           return (
-          <div key={bit} className={'flex items-center justify-between gap-4 border-b border-vd-border/60 py-3' + (unsupported ? ' opacity-60' : '')}>
+          <div key={bit} className="flex items-center justify-between gap-4 border-b border-vd-border/60 py-3">
             <div>
               <span className="text-[0.8125rem] font-medium text-vd-fg">{i + 1}. {name} · bate</span>
               {unsupported ? <span className="ml-2 text-xs text-vd-muted">{tr('experiments.unsupported')}</span>
                 : global !== undefined && capabilities === undefined && <span className="ml-2 text-xs text-vd-muted">{tr('experiments.pending')}</span>}
-              <p className="mt-1 text-xs text-vd-muted">{description}</p>
+              <p id={`experiment-hint-${bit}`} className="mt-1 text-xs text-vd-muted">{description}</p>
             </div>
             <Switch checked={!unsupported && (effective & bit) !== 0} disabled={unsupported}
               ariaLabel={tr('experiments.requestFeature', name)}
+              aria-describedby={`experiment-hint-${bit}`}
               onCheckedChange={(on) => save(switchExperiment(effective, bit, on))} />
           </div>
         ); })}

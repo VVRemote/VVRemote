@@ -2,6 +2,7 @@ import { tr, openLanguageSettings } from '@/i18n';
 import { create } from 'zustand';
 import type { NetworkSnapshot } from '@/lib/networkPreferences';
 import { createProfileActions, pendingPreferences, restoreProfiles } from './controllerPreferences';
+import { retainSnapshot, sharedRefresh } from './refresh';
 import {
   type FleetDeviceCard,
   type RemoteAppTile,
@@ -39,10 +40,19 @@ export type {
 };
 
 let networkGeneration = 0;
+let discovery: Promise<void> | undefined;
 let bootstrapGeneration = 0;
-let hostPollGeneration = 0;
-let latestHostPoll = 0;
 let lastProbeKind: 'unchecked' | 'error' | 'time' = 'unchecked';
+
+function mayPoll(s: WorkbenchStore) {
+  return document.visibilityState === 'visible' && s.stageStatus?.active_worker_pid == null;
+}
+
+function reconcileFleet(previous: FleetDeviceCard[], next: FleetDeviceCard[]) {
+  const cards = next.map((card, i) => previous[i] ? retainSnapshot(previous[i], card) : card);
+  return cards.length === previous.length && cards.every((card, i) => card === previous[i])
+    ? previous : cards;
+}
 
 function invitationResult(s: WorkbenchStore, host: WorkbenchStore['hostStatus']): Partial<WorkbenchStore> {
   const ticket = s.pairingTicket;
@@ -104,6 +114,7 @@ export const useWorkbenchStore = create<WorkbenchStore>((set, get, api) => ({
   uriReport: { valid_uris: [], stripped_loopback_or_synthetic: [], rejected_entries: [] },
   streamPreset: { ...DEFAULT_STREAM_PRESET },
   devicePresets: {},
+  deviceOverrides: {},
   deviceCapabilities: {},
   settingsTarget: null,
   settingsError: null,
@@ -156,15 +167,18 @@ export const useWorkbenchStore = create<WorkbenchStore>((set, get, api) => ({
     set({ theme: savedTheme, uiScale: savedScale, customAppsByHost: savedCustomApps });
   },
 
-  refreshControllerAdapterSnapshot: async () => {
-    try {
-      const snap = await invokeDesktopCommand<NetworkSnapshot>('get_controller_network');
-      set({ controllerNetwork: snap, prewarmEnabled: Boolean(snap.preferences.background_checks) });
-      return snap;
-    } catch {
-      return null;
+  refreshControllerAdapterSnapshot: sharedRefresh(async () => {
+    const before = get().controllerNetwork;
+    const snap = await invokeDesktopCommand<NetworkSnapshot>('get_controller_network');
+    // Saving network preferences while this read is pending wins over the read.
+    if (get().controllerNetwork !== before) return get().controllerNetwork;
+    const controllerNetwork = retainSnapshot(before, snap);
+    const prewarmEnabled = Boolean(snap.preferences.background_checks);
+    if (controllerNetwork !== before || get().prewarmEnabled !== prewarmEnabled) {
+      set({ controllerNetwork, prewarmEnabled });
     }
-  },
+    return controllerNetwork;
+  }),
 
   syncDeviceCatalog: (deviceId, pin, apps, runningAppId) => {
     const lowerPin = pin.toLowerCase();
@@ -173,12 +187,12 @@ export const useWorkbenchStore = create<WorkbenchStore>((set, get, api) => ({
       if (runningAppId > 0) nextRunning[deviceId] = runningAppId;
       else delete nextRunning[deviceId];
       return {
-        fleet: s.fleet.map((card) =>
+        fleet: reconcileFleet(s.fleet, s.fleet.map((card) =>
           card.device_id === deviceId || (lowerPin && card.ed25519_pubkey_hex.toLowerCase() === lowerPin)
             ? { ...card, apps }
             : card,
-        ),
-        runningAppIds: nextRunning,
+        )),
+        runningAppIds: retainSnapshot(s.runningAppIds, nextRunning),
       };
     });
   },
@@ -197,23 +211,27 @@ export const useWorkbenchStore = create<WorkbenchStore>((set, get, api) => ({
     }
   },
 
-  refreshControllerNetwork: async (enabled = get().prewarmEnabled) => {
+  refreshControllerNetwork: async (enabled) => {
+    // Timers and focus share discovery. A new configuration explicitly
+    // supplies its prewarm choice and supersedes an old route immediately.
+    if (enabled === undefined && discovery) return discovery;
     const generation = ++networkGeneration;
-    set({ prewarmEnabled: enabled });
-    if (!hasTauriInternals()) return;
-    try {
+    if (enabled !== undefined && enabled !== get().prewarmEnabled) set({ prewarmEnabled: enabled });
+    if (!hasTauriInternals() || !mayPoll(get())) return;
+    const discover = async () => {
       const devices = await invokeDesktopCommand<FleetDeviceCard[]>('refresh_controller_fleet');
       if (generation !== networkGeneration) return;
-      set({ fleet: devices.filter((card) => !card.is_self_host) });
-      if (!enabled) return;
+      const fleet = reconcileFleet(get().fleet, devices.filter((card) => !card.is_self_host));
+      if (fleet !== get().fleet) set({ fleet });
+      if (!get().prewarmEnabled || !mayPoll(get())) return;
       const report = await invokeDesktopCommand<{
         rtt_ms: Record<string, number>;
         catalogs: Record<string, { name: string; apps: RemoteAppTile[]; running_app_id: number }>;
         nat: NatDiagnosticsReport | null;
       }>('prewarm_controller_peers');
-      if (generation !== networkGeneration) return;
+      if (generation !== networkGeneration || !get().prewarmEnabled) return;
       set((s) => ({
-        fleet: s.fleet.map((card) => {
+        fleet: reconcileFleet(s.fleet, s.fleet.map((card) => {
           const catalog = report.catalogs[card.device_id];
           return {
             ...card,
@@ -221,20 +239,23 @@ export const useWorkbenchStore = create<WorkbenchStore>((set, get, api) => ({
             display_name: catalog?.name || card.display_name,
             apps: catalog?.apps ?? card.apps,
           };
-        }),
-        runningAppIds: Object.fromEntries(Object.entries(report.catalogs)
-          .filter(([, c]) => c.running_app_id > 0).map(([key, c]) => [key, c.running_app_id])),
-        natDiagnostics: report.nat ?? s.natDiagnostics,
+        })),
+        runningAppIds: retainSnapshot(s.runningAppIds, Object.fromEntries(Object.entries(report.catalogs)
+          .filter(([, c]) => c.running_app_id > 0).map(([key, c]) => [key, c.running_app_id]))),
+        natDiagnostics: retainSnapshot(s.natDiagnostics, report.nat ?? s.natDiagnostics),
       }));
-    } catch {
+    };
+    const task = discover().catch(() => {
       if (generation === networkGeneration) {
         lastProbeKind = 'error';
         set({ lastProbeLabel: tr('errors.network') });
       }
-    }
+    }).finally(() => { if (discovery === task) discovery = undefined; });
+    discovery = task;
+    return task;
   },
 
-  bootstrap: async () => {
+  bootstrap: sharedRefresh(async (superseded) => {
     const generation = ++bootstrapGeneration;
     const wasReady = get().ready;
     ++networkGeneration;
@@ -242,16 +263,22 @@ export const useWorkbenchStore = create<WorkbenchStore>((set, get, api) => ({
     if (!wasReady && hasTauriInternals()) {
       void invokeDesktopCommand<Pick<WorkbenchBootstrapPayload, 'fleet' | 'p2p_prewarm'>>('cached_controller_fleet')
         .then((cache) => {
-          if (generation !== bootstrapGeneration || get().ready) return;
+          if (superseded() || generation !== bootstrapGeneration || get().ready) return;
           paintedCache = true;
           set({ controllerReady: true, fleet: cache.fleet.filter((c) => !c.is_self_host) });
           void get().refreshControllerNetwork(Boolean(cache.p2p_prewarm));
         })
         .catch(() => { /* The complete bootstrap can still populate the workbench. */ });
     }
-    await pendingPreferences();
+    const preferences = pendingPreferences();
+    await preferences;
     const data = await invokeDesktopCommand<WorkbenchBootstrapPayload>('get_workbench_bootstrap');
-    if (generation !== bootstrapGeneration) return;
+    if (superseded()) return;
+    if (preferences !== pendingPreferences()) {
+      // Keep optimistic edits made while the snapshot was being read.
+      void get().bootstrap('changed');
+      return;
+    }
     const savedDir =
       String(data.host_config.vsp_file_transfer_dir ?? data.host_config.download_dir ?? '').trim() ||
       String(data.default_download_dir ?? '').trim() ||
@@ -287,13 +314,14 @@ export const useWorkbenchStore = create<WorkbenchStore>((set, get, api) => ({
         ...stageResult(data.stage_status, baseFleet),
       };
     });
-    void get().refreshControllerAdapterSnapshot();
+    if (mayPoll(get())) void get().refreshControllerAdapterSnapshot().catch(() => null);
     if (!paintedCache) void get().refreshControllerNetwork(Boolean(data.p2p_prewarm));
-  },
+  }),
 
-  pollHostRuntimeState: async () => {
-    if (!hasTauriInternals() || !get().ready) return;
-    const poll = ++hostPollGeneration;
+  pollHostRuntimeState: sharedRefresh(async (superseded) => {
+    if (!hasTauriInternals() || !get().ready || !mayPoll(get())) return;
+    const generation = bootstrapGeneration;
+    const before = get();
     const sec = get().activeSection;
     const includeDiagnostics = sec === 'host' || sec === 'network' || sec === 'settings';
     try {
@@ -301,25 +329,27 @@ export const useWorkbenchStore = create<WorkbenchStore>((set, get, api) => ({
         includeDiagnostics,
         include_diagnostics: includeDiagnostics,
       });
-      if (poll < latestHostPoll) return;
-      latestHostPoll = poll;
+      if (superseded() || generation !== bootstrapGeneration || get().hostConfig !== before.hostConfig) return;
       set((s) => {
-        const nextClients = snap.paired_clients ?? s.pairedClients;
-        const nextHost = snap.host_status ?? s.hostStatus;
-        const stagePatch = snap.stage_status ? stageResult(snap.stage_status, s.fleet) : {};
-        return {
+        const nextHost = s.hostStatus === before.hostStatus
+          ? retainSnapshot(s.hostStatus, snap.host_status ?? s.hostStatus) : s.hostStatus;
+        const stage = s.stageStatus === before.stageStatus
+          ? retainSnapshot(s.stageStatus, snap.stage_status ?? s.stageStatus) : s.stageStatus;
+        const patch: Partial<WorkbenchStore> = {
           hostStatus: nextHost,
-          pairedClients: nextClients,
-          hostDiagnostics: snap.host_diagnostics ?? s.hostDiagnostics,
-          telemetry: snap.telemetry ?? s.telemetry,
+          pairedClients: s.pairedClients === before.pairedClients
+            ? retainSnapshot(s.pairedClients, snap.paired_clients ?? s.pairedClients) : s.pairedClients,
+          hostDiagnostics: retainSnapshot(s.hostDiagnostics, snap.host_diagnostics ?? s.hostDiagnostics),
+          telemetry: retainSnapshot(s.telemetry, snap.telemetry ?? s.telemetry),
           ...invitationResult(s, nextHost),
-          ...stagePatch,
+          ...(stage && stage !== s.stageStatus ? stageResult(stage, s.fleet) : {}),
         };
+        return (Object.keys(patch) as (keyof WorkbenchStore)[]).some(k => patch[k] !== s[k]) ? patch : s;
       });
     } catch {
       // Ignore transient background poll errors
     }
-  },
+  }),
 
   ...createHostActionsSlice(set, get, api),
   ...createControllerActionsSlice(set, get, api),

@@ -1,11 +1,16 @@
 import { useSyncExternalStore } from 'react';
-import english from './en.json';
-import chinese from './zh-CN.json';
 
 export type Language = 'system' | 'en' | 'zh-CN';
 export type Locale = Exclude<Language, 'system'>;
-export type Message = keyof typeof english;
-const catalogs: Record<Locale, Record<Message, string>> = { en: english, 'zh-CN': chinese };
+export type Message = keyof typeof import('./en.json');
+const catalogs: Partial<Record<Locale, Record<Message, string>>> = {};
+
+export async function loadCatalog(lang: Locale) {
+  if (catalogs[lang]) return;
+  catalogs[lang] = lang === 'en'
+    ? (await import('./en.json')).default
+    : (await import('./zh-CN.json')).default;
+}
 
 declare global {
   interface Window {
@@ -42,6 +47,9 @@ export let locale: Locale = resolveLocale(
   language,
   window.__VV_SYSTEM_LANGUAGE__ ?? navigator.language,
 );
+// Several stores translate their initial snapshot when their modules evaluate.
+// Load only the selected language before any of those modules can run.
+await loadCatalog(locale);
 
 const listeners = new Set<() => void>();
 const refreshCallbacks = new Set<() => void>();
@@ -49,7 +57,6 @@ let languageListenerInstalled = false;
 
 function notifyLanguageChanged() {
   document.documentElement.lang = locale;
-  document.title = tr('nav.brand');
   for (const listener of listeners) listener();
   for (const cb of refreshCallbacks) cb();
 }
@@ -78,7 +85,7 @@ export function useI18n(): { language: Language; locale: Locale } {
 }
 
 export function message(lang: Locale, id: Message, ...values: unknown[]) {
-  const template = catalogs[lang][id];
+  const template = catalogs[lang]![id];
   // User-provided names and addresses are always opaque interpolation arguments.
   return values.length ? template.replace(/\{(\d+)\}/g, (key, n) =>
     Number(n) < values.length ? String(values[Number(n)]) : key) : template;
@@ -103,13 +110,18 @@ export function openLanguageSettings(): boolean {
   }
 }
 
-export function syncLanguageFromBackend(choice: Language, systemHint?: string) {
+let pendingLanguage = 0;
+
+export async function syncLanguageFromBackend(choice: Language, systemHint?: string) {
+  const generation = ++pendingLanguage;
   const normalized = normalizeLanguage(choice);
   const nextLocale = resolveLocale(
     normalized,
     systemHint ?? navigator.language ?? window.__VV_SYSTEM_LANGUAGE__ ?? 'en',
   );
   if (normalized === language && nextLocale === locale) return;
+  await loadCatalog(nextLocale);
+  if (generation !== pendingLanguage) return;
   language = normalized;
   locale = nextLocale;
   try {
@@ -127,7 +139,7 @@ export async function changeLanguage(choice: Language) {
     const { invoke } = await import('@tauri-apps/api/core');
     await invoke('set_desktop_language', { language: normalized });
   }
-  syncLanguageFromBackend(normalized);
+  await syncLanguageFromBackend(normalized);
 }
 
 export function initializeLanguage() {
@@ -137,11 +149,7 @@ export function initializeLanguage() {
     languageListenerInstalled = true;
     window.addEventListener('languagechange', () => {
       if (language !== 'system') return;
-      const next = resolveLocale('system', navigator.language);
-      if (next !== locale) {
-        locale = next;
-        notifyLanguageChanged();
-      }
+      void syncLanguageFromBackend('system', navigator.language);
     });
   }
 }

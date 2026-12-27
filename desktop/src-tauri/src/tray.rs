@@ -205,53 +205,44 @@ pub mod tauri_tray {
                 });
             }
             MENU_RESTART => {
-                let st = app.state::<AppDaemonState>();
-                if st.win_gate.is_explicit_quit_requested() { return; }
-                #[cfg(target_os = "macos")]
-                {
-                    let app_clone = app.clone();
-                    tauri::async_runtime::spawn(async move {
-                        let st = app_clone.state::<AppDaemonState>();
-                        if st.win_gate.is_explicit_quit_requested() { return; }
+                let app = app.clone();
+                tauri::async_runtime::spawn(async move {
+                    static RESTART: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
+                    let Ok(_guard) = RESTART.try_lock() else { return };
+                    let st = app.state::<AppDaemonState>();
+                    if st.win_gate.is_explicit_quit_requested() { return; }
+                    #[cfg(target_os = "macos")]
+                    let keep_host = {
                         let busy = st.host_ipc.call_raw_ipc("host.get_status", json!({})).await
                             .ok()
                             .and_then(|v| v.get("client_connected").and_then(|b| b.as_bool()))
-                            .unwrap_or(false);
+                            // A slow status reply must not tear down a live session.
+                            .unwrap_or(true);
                         if !busy {
                             st.host_daemon_sup.stop_macos_host(&st.host_ipc).await;
-                            st.host_daemon_sup.shutdown_all_daemons();
+                            st.host_daemon_sup.shutdown_all_daemons().await;
                         }
-                        match std::env::current_exe().and_then(|path| {
-                            std::process::Command::new(path).arg("--relaunch-workbench").spawn()
-                        }) {
-                            Ok(_) => {
-                                st.win_gate.request_explicit_quit();
-                                if busy { st.host_daemon_sup.detach_for_relaunch(); }
-                                app_clone.exit(0);
-                            }
-                            Err(error) => {
-                                eprintln!("Unable to restart VV Remote: {error}");
-                                let _ = open_or_focus_lobby_webview(&app_clone);
-                            }
+                        busy
+                    };
+                    #[cfg(not(target_os = "macos"))]
+                    let keep_host = true;
+                    // Never replay --connect, credentials, silent startup or installer arguments.
+                    let launched = tokio::task::spawn_blocking(|| {
+                        let path = std::env::current_exe()?;
+                        std::process::Command::new(path).arg("--relaunch-workbench").spawn()
+                    }).await;
+                    match launched {
+                        Ok(Ok(_)) => {
+                            st.win_gate.request_explicit_quit();
+                            if keep_host { st.host_daemon_sup.detach_for_relaunch(); }
+                            app.exit(0);
                         }
-                    });
-                }
-                // Never replay --connect, credentials, silent startup or installer arguments.
-                // The replacement waits for the single-instance guard before starting Tauri.
-                #[cfg(not(target_os = "macos"))]
-                match std::env::current_exe().and_then(|path| {
-                    std::process::Command::new(path).arg("--relaunch-workbench").spawn()
-                }) {
-                    Ok(_) => {
-                        st.win_gate.request_explicit_quit();
-                        st.host_daemon_sup.detach_for_relaunch();
-                        app.exit(0);
+                        error => {
+                            eprintln!("Unable to restart VV Remote: {error:?}");
+                            let _ = open_or_focus_lobby_webview(&app);
+                        }
                     }
-                    Err(error) => {
-                        eprintln!("Unable to restart VV Remote: {error}");
-                        let _ = open_or_focus_lobby_webview(app);
-                    }
-                }
+                });
             }
             MENU_QUIT_ALL => {
                 if let Err(error) = crate::quit::commands::ask(app) {

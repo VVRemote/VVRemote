@@ -704,23 +704,21 @@ pub mod commands {
     }
 
     #[tauri::command]
-    pub fn sync_updater_preferences(
+    pub async fn sync_updater_preferences(
         app: tauri::AppHandle,
         auto_check: bool,
         previews: bool,
         ignored_build: Option<u32>,
         state: State<'_, AppDaemonState>,
     ) -> Result<bool, String> {
-        let prev = state.store.updater_preferences();
-        let next = crate::update_precheck::UpdaterPreferences {
-            auto_check,
-            previews,
-            ignored_build: ignored_build.unwrap_or(prev.ignored_build),
-        };
-        if prev.previews != next.previews {
-            state.update_cache.clear();
-        }
-        state.store.save_updater_preferences(next);
+        let changed = state.store.write(move |store| {
+            let prev = store.updater_preferences();
+            store.save_updater_preferences(crate::update_precheck::UpdaterPreferences {
+                auto_check, previews, ignored_build: ignored_build.unwrap_or(prev.ignored_build),
+            });
+            prev.previews != previews
+        }).await?;
+        if changed { state.update_cache.clear(); }
         let _ = crate::tray::tauri_tray::refresh_labels(&app);
         Ok(true)
     }
@@ -766,12 +764,11 @@ pub mod commands {
     }
 
     #[tauri::command]
-    pub fn open_release_download_page(url: Option<String>) -> Result<bool, String> {
-        let target = url
-            .as_deref()
-            .filter(|s| !s.trim().is_empty())
-            .unwrap_or(OFFICIAL_RELEASES_HTML_URL);
-        open_https_url_in_browser(target)?;
+    pub async fn open_release_download_page(url: Option<String>) -> Result<bool, String> {
+        tokio::task::spawn_blocking(move || {
+            let target = url.as_deref().filter(|s| !s.trim().is_empty()).unwrap_or(OFFICIAL_RELEASES_HTML_URL);
+            open_https_url_in_browser(target)
+        }).await.map_err(|e| e.to_string())??;
         Ok(true)
     }
 }

@@ -1,6 +1,8 @@
 import { tr } from '@/i18n';
-import { useState } from 'react';
+import { useId, useState, type KeyboardEvent } from 'react';
+import { useShallow } from 'zustand/react/shallow';
 import { ControllerExperiments } from './ControllerExperiments';
+import { DeviceDefaultsDialog } from './DeviceDefaultsDialog';
 import { Badge, Button, Card, Input, ModalDialog, SelectField, Switch } from '@/components/ui/Primitives';
 import { useWorkbenchStore, type StreamPresetState } from '@/store/useWorkbenchStore';
 import type { TierFpsChoice, TierResolutionChoice } from '@/store/workbenchTypes';
@@ -8,21 +10,51 @@ import type { TierFpsChoice, TierResolutionChoice } from '@/store/workbenchTypes
 type Flag = { [K in keyof StreamPresetState]: StreamPresetState[K] extends boolean ? K : never }[keyof StreamPresetState];
 type RouteTierTab = 'lan' | 'p2p' | 'relay';
 
+function moveSelection(event: KeyboardEvent<HTMLDivElement>) {
+  if (event.altKey || event.ctrlKey || event.metaKey || event.nativeEvent.isComposing) return;
+  const radio = event.currentTarget.getAttribute('role') === 'radiogroup';
+  const choices = Array.from(event.currentTarget.querySelectorAll<HTMLButtonElement>(
+    radio ? 'button[role=radio]:enabled' : 'button[role=tab]:enabled',
+  ));
+  const index = choices.indexOf(event.target as HTMLButtonElement);
+  if (index < 0) return;
+  const { key } = event;
+  let next = index;
+  if (key === 'Home') next = 0;
+  else if (key === 'End') next = choices.length - 1;
+  else if (key === 'ArrowLeft' || (radio && key === 'ArrowUp')) next--;
+  else if (key === 'ArrowRight' || (radio && key === 'ArrowDown')) next++;
+  else return;
+  event.preventDefault();
+  const item = choices[(next + choices.length) % choices.length];
+  if (item === choices[index]) return;
+  item.focus();
+  item.click();
+}
+
 export function ControllerSettingsCard() {
   const {
-    fleet, hostStatus, streamPreset, devicePresets, deviceCapabilities, settingsTarget, settingsError,
+    fleet, localOs, streamPreset, devicePresets, deviceOverrides, deviceCapabilities, settingsTarget, settingsError,
     editControllerSettings, updateStreamPreset, resetStreamPresetDefaults,
-  } = useWorkbenchStore();
+  } = useWorkbenchStore(useShallow(s => ({
+    fleet: s.fleet, localOs: s.hostStatus?.os_family, streamPreset: s.streamPreset, devicePresets: s.devicePresets,
+    deviceOverrides: s.deviceOverrides, deviceCapabilities: s.deviceCapabilities,
+    settingsTarget: s.settingsTarget, settingsError: s.settingsError,
+    editControllerSettings: s.editControllerSettings, updateStreamPreset: s.updateStreamPreset,
+    resetStreamPresetDefaults: s.resetStreamPresetDefaults,
+  })));
   const [confirm, setConfirm] = useState(false);
   const [routeTab, setRouteTab] = useState<RouteTierTab>('lan');
+  const [bitrateDraft, setBitrateDraft] = useState<string | null>(null);
+  const id = useId();
   const hosts = fleet.filter((pc) => !pc.is_self_host && pc.paired && devicePresets[pc.ed25519_pubkey_hex.toLowerCase()]);
   const current = settingsTarget ? devicePresets[settingsTarget] : streamPreset;
   if (!current) return null;
   const selected = hosts.find((pc) => pc.ed25519_pubkey_hex.toLowerCase() === settingsTarget);
   const mac = selected?.os_family?.toLowerCase() === 'macos';
-  const macSdr = mac || hostStatus?.os_family === 'macos';
+  const macSdr = mac || localOs === 'macos';
   const limited = mac || selected?.os_family?.toLowerCase() === 'linux';
-  const resetText = settingsTarget ? tr('stream.applyDefaults') : tr('stream.resetDefaults');
+  const resetText = tr('stream.resetDefaults');
 
   const deviceLiveTier: RouteTierTab | null = !selected
     ? null
@@ -88,24 +120,32 @@ export function ControllerSettingsCard() {
     else updateStreamPreset({ relayBitrateKbps: kbps });
   }
 
+  function commitBitrate(raw: string) {
+    const value = Number(raw);
+    const kbps = Number.isFinite(value) && value > 0
+      ? Math.min(250000, Math.max(1500, Math.round(value * 1000))) : displayBitrateKbps;
+    setBitrateDraft(null);
+    if (kbps !== displayBitrateKbps) saveTierBitrate(kbps);
+  }
+
   function toggle(field: Flag, label: string, detail: string, disabled = false, forcedChecked?: boolean) {
     const checked = forcedChecked ?? Boolean(current?.[field]);
     return (
-      <div className={`flex items-center justify-between gap-3 border-t border-vd-border/60 py-3 ${disabled ? 'opacity-60' : ''}`}>
+      <div className="flex items-center justify-between gap-3 border-t border-vd-border/60 py-3">
         <div>
           <span className="block text-[0.8125rem] font-medium text-vd-fg">{label}</span>
-          <span className="text-xs text-vd-muted">{detail}</span>
+          <span id={`${id}-${field}`} className="text-xs text-vd-muted">{detail}</span>
         </div>
-        <Switch ariaLabel={label} tone="primary" checked={checked} disabled={disabled}
+        <Switch ariaLabel={label} aria-describedby={`${id}-${field}`} tone="primary" checked={checked} disabled={disabled}
           onCheckedChange={(value) => updateStreamPreset({ [field]: value })} />
       </div>
     );
   }
 
   const tierTabs: Array<{ id: RouteTierTab; label: string; custom: boolean; activeCls: string }> = [
-    { id: 'lan', label: tr('stream.routeLan'), custom: false, activeCls: 'border-vd-secondary/50 bg-vd-secondary/15 text-vd-secondary font-semibold' },
-    { id: 'p2p', label: tr('stream.routeP2p'), custom: Boolean(p2pCustom), activeCls: 'border-vd-primary/50 bg-vd-primary/15 text-vd-primary font-semibold' },
-    { id: 'relay', label: tr('stream.routeRelay'), custom: Boolean(relayCustom), activeCls: 'border-vd-tertiary/50 bg-vd-tertiary/15 text-vd-tertiary font-semibold' },
+    { id: 'lan', label: tr('stream.routeLan'), custom: false, activeCls: 'border-vd-secondary bg-vd-secondary-box text-vd-on-secondary-box font-semibold' },
+    { id: 'p2p', label: tr('stream.routeP2p'), custom: Boolean(p2pCustom), activeCls: 'border-vd-primary bg-vd-primary-box text-vd-on-primary-box font-semibold' },
+    { id: 'relay', label: tr('stream.routeRelay'), custom: Boolean(relayCustom), activeCls: 'border-vd-tertiary bg-vd-tertiary-box text-vd-on-tertiary-box font-semibold' },
   ];
 
   return (
@@ -122,24 +162,30 @@ export function ControllerSettingsCard() {
             options={[{ value: '', label: tr('stream.globalDefaults') }, ...hosts.map((pc) => ({
               value: pc.ed25519_pubkey_hex.toLowerCase(), label: pc.display_name,
             }))]} />
-          <Button variant="outline" size="sm" onClick={() => setConfirm(true)}>{resetText}</Button>
+          {settingsTarget ? (
+            <DeviceDefaultsDialog key={settingsTarget} name={selected?.display_name ?? tr('stream.thisComputer')}
+              fields={deviceOverrides[settingsTarget] ?? []} follow={resetStreamPresetDefaults} />
+          ) : <Button variant="outline" size="sm" onClick={() => setConfirm(true)}>{resetText}</Button>}
         </div>
       </div>
       {settingsError && <p role="alert" className="text-xs text-vd-error">{tr('stream.saveFailure', settingsError)}</p>}
 
-      <div role="tablist" className="inline-flex flex-wrap items-center gap-1.5 rounded-lg border border-vd-border bg-vd-surface p-1 self-start">
+      <div role="tablist" aria-label={tr('stream.routeSettings')} onKeyDown={moveSelection}
+        className="inline-flex flex-wrap items-center gap-1.5 rounded-lg border border-vd-border bg-vd-surface p-1 self-start">
         {tierTabs.map((t) => {
           const isSelected = routeTab === t.id;
           const isDeviceRoute = deviceLiveTier === t.id;
           return (
             <button key={t.id} type="button" role="tab" aria-selected={isSelected}
+              aria-description={t.custom ? tr('stream.customRoute') : undefined}
+              tabIndex={isSelected ? 0 : -1} id={`${id}-tab-${t.id}`} aria-controls={`${id}-panel-${t.id}`}
               onClick={() => setRouteTab(t.id)}
               className={`inline-flex items-center gap-1.5 rounded-md border px-3 py-1 text-xs transition ${
-                isSelected ? t.activeCls : 'border-transparent text-vd-muted opacity-75 hover:bg-vd-high hover:text-vd-fg'
+                isSelected ? t.activeCls : 'border-transparent text-vd-muted hover:bg-vd-high hover:text-vd-fg'
               }`}>
-              <span>{t.label}{t.custom ? ' •' : ''}</span>
+              <span>{t.label}{t.custom && <span aria-hidden> •</span>}</span>
               {isDeviceRoute && (
-                <span className="rounded bg-vd-high px-1.5 py-0.5 text-[10px] font-medium text-vd-fg">
+                <span className="rounded bg-vd-high px-1.5 py-0.5 text-xs font-medium text-vd-fg">
                   {tr('stream.activeRoute')}
                 </span>
               )}
@@ -148,7 +194,11 @@ export function ControllerSettingsCard() {
         })}
       </div>
 
-      <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-4">
+      {tierTabs.map(t => t.id !== routeTab && (
+        <div key={t.id} role="tabpanel" hidden id={`${id}-panel-${t.id}`} aria-labelledby={`${id}-tab-${t.id}`} />
+      ))}
+      <div role="tabpanel" id={`${id}-panel-${routeTab}`} aria-labelledby={`${id}-tab-${routeTab}`}
+        className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-4">
         <label className="flex flex-col gap-1 text-xs text-vd-muted">{tr('stream.resolution')}
           <SelectField ariaLabel={tr('stream.resolution')} value={activeRes}
             onChange={(v) => {
@@ -170,38 +220,31 @@ export function ControllerSettingsCard() {
         </label>
         <div className="flex flex-col gap-1 text-xs text-vd-muted">
           <div className="flex items-center justify-between gap-1">
-            <span>{tr('stream.bitrateRange')}</span>
+            <label htmlFor={`${id}-bitrate`}>{tr('stream.bitrateRange')}</label>
             {routeTab !== 'lan' && (
-              <button type="button"
+              <button type="button" aria-pressed={followsLanBitrate}
                 onClick={() => saveTierBitrate(followsLanBitrate ? current.bitrateKbps : 0)}
-                className={`rounded px-1.5 py-0.5 text-[11px] font-medium transition ${
+                className={`rounded border px-1.5 py-0.5 text-xs font-medium transition ${
                   followsLanBitrate
-                    ? 'bg-vd-high text-vd-muted'
+                    ? 'border-vd-outline bg-vd-high text-vd-muted'
                     : routeTab === 'p2p'
-                      ? 'bg-vd-primary/15 text-vd-primary'
-                      : 'bg-vd-tertiary/15 text-vd-tertiary'
+                      ? 'border-vd-primary bg-vd-primary-box text-vd-on-primary-box'
+                      : 'border-vd-tertiary bg-vd-tertiary-box text-vd-on-tertiary-box'
                 }`}>
                 {followsLanBitrate ? `${tr('stream.followLanBitrate')} (${lanMbps}M)` : tr('stream.independentBitrate')}
               </button>
             )}
           </div>
           <Input
-            key={`${String(settingsTarget)}-${routeTab}-${rawTierBitrate}-${current.bitrateKbps}`}
+            id={`${id}-bitrate`}
             type="number" min={1.5} max={250} step={0.5} aria-label={tr('stream.bitrate')}
-            className={followsLanBitrate ? 'opacity-70' : ''}
-            defaultValue={displayBitrateKbps / 1000}
-            onKeyDown={(e) => { if (e.key === 'Enter') e.currentTarget.blur(); }}
-            onBlur={(e) => {
-              const value = Number(e.currentTarget.value);
-              const kbps = Number.isFinite(value) && value > 0
-                ? Math.min(250000, Math.max(1500, Math.round(value * 1000))) : displayBitrateKbps;
-              e.currentTarget.value = String(kbps / 1000);
-              if (routeTab === 'lan') {
-                if (kbps !== current.bitrateKbps) saveTierBitrate(kbps);
-              } else if (!followsLanBitrate ? kbps !== rawTierBitrate : kbps !== current.bitrateKbps) {
-                saveTierBitrate(kbps);
-              }
-            }} />
+            className={followsLanBitrate ? 'bg-vd-high text-vd-muted' : ''}
+            value={bitrateDraft ?? displayBitrateKbps / 1000}
+            onChange={e => setBitrateDraft(e.currentTarget.value)}
+            onKeyDown={e => {
+              if (e.key === 'Enter' && !e.nativeEvent.isComposing) commitBitrate(e.currentTarget.value);
+            }}
+            onBlur={e => commitBitrate(e.currentTarget.value)} />
         </div>
         <label className="flex flex-col gap-1 text-xs text-vd-muted">{tr('stream.codec')}
           <SelectField ariaLabel={tr('stream.codec')} value={current.codec}
@@ -227,11 +270,12 @@ export function ControllerSettingsCard() {
       <div className="flex flex-wrap items-center justify-between gap-2 border-t border-vd-border/60 pt-3">
         <div>
           <span className="block text-[0.8125rem] font-medium text-vd-fg">{tr('stream.audio')}</span>
-          <span className="text-xs text-vd-muted">
+          <span id={`${id}-audio`} className="text-xs text-vd-muted">
             {current.privacyScreen ? tr('stream.privacyAudioNote') : tr('stream.audioHint')}
           </span>
         </div>
-        <div role="radiogroup" aria-label={tr('stream.audio')} className="inline-flex rounded-lg border border-vd-border bg-vd-surface p-0.5">
+        <div role="radiogroup" aria-label={tr('stream.audio')} aria-describedby={`${id}-audio`}
+          onKeyDown={moveSelection} className="inline-flex rounded-lg border border-vd-border bg-vd-surface p-0.5">
           {([
             ['controller', tr('stream.playHere')],
             ['host', tr('stream.playThere')],
@@ -242,7 +286,8 @@ export function ControllerSettingsCard() {
             const locked = current.privacyScreen && val !== 'controller';
             return (
               <button key={val} type="button" role="radio" aria-checked={active} disabled={locked}
-                onClick={() => updateStreamPreset({ audioOutputMode: val })}
+                tabIndex={active ? 0 : -1}
+                onClick={() => { if (!active) updateStreamPreset({ audioOutputMode: val }); }}
                 className={`rounded-md px-2.5 py-1 text-xs font-medium transition ${
                   active ? 'bg-vd-primary text-vd-on-primary' : 'text-vd-muted hover:bg-vd-high hover:text-vd-fg'
                 } ${locked ? 'cursor-not-allowed opacity-45' : ''}`}>
@@ -281,14 +326,12 @@ export function ControllerSettingsCard() {
       <ControllerExperiments current={current} global={settingsTarget ? streamPreset.experimentRequests : undefined}
         capabilities={settingsTarget ? deviceCapabilities[settingsTarget] : undefined}
         save={(experimentRequests) => updateStreamPreset({ experimentRequests })} />
-      <ModalDialog open={confirm} title={resetText} onClose={() => setConfirm(false)} footer={
+      <ModalDialog open={confirm && !settingsTarget} title={resetText} onClose={() => setConfirm(false)} footer={
         <><Button variant="outline" size="sm" onClick={() => setConfirm(false)}>{tr('stream.cancel')}</Button>
           <Button variant="primary" size="sm" onClick={() => { resetStreamPresetDefaults(); setConfirm(false); }}>
             {resetText}
           </Button></>}>
-        <p className="text-sm text-vd-muted">{settingsTarget
-          ? tr('stream.confirmOverwrite', selected?.display_name ?? tr('stream.thisComputer'))
-          : tr('stream.resetConfirmation')}</p>
+        <p className="text-sm text-vd-muted">{tr('stream.resetConfirmation')}</p>
       </ModalDialog>
     </Card>
   );

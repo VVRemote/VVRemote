@@ -1,7 +1,7 @@
 import { JoinMeshNetworkModal } from '@/features/network/JoinMeshNetworkModal';
 import { DEFAULT_EASYTIER_BOOTSTRAP_PEER } from '@/generated/vspConstants';
 import { renderUiText, tr, useI18n, type UiText } from '@/i18n';
-import { useMemo, useState } from 'react';
+import { useId, useMemo, useState } from 'react';
 import { RotateCcw, Save, Search, ShieldAlert } from 'lucide-react';
 import { Badge, Button, Card, Input, SelectField, Switch } from '@/components/ui/Primitives';
 import {
@@ -34,10 +34,11 @@ function buildSettingsCatalog(mac: boolean): DesktopSettingCategory[] {
 
 export function HostAdvancedCatalogPanel() {
   const { locale } = useI18n();
-  const { hostStatus, hostConfig, dirtyConfigPatch, stageConfigField, resetDirtyConfig, commitConfigPatch } =
-    useWorkbenchStore();
-
-  const mac = hostStatus?.os_family === 'macos';
+  const id = useId();
+  const hostConfig = useWorkbenchStore(s => s.hostConfig);
+  const dirtyConfigPatch = useWorkbenchStore(s => s.dirtyConfigPatch);
+  const mac = useWorkbenchStore(s => s.hostStatus?.os_family === 'macos');
+  const { stageConfigField, resetDirtyConfig, commitConfigPatch } = useWorkbenchStore.getState();
   const catalog = useMemo(() => buildSettingsCatalog(mac), [mac, locale]);
   const [selectedCategory, setActiveCatId] = useState<DesktopSettingCategory['id']>('display');
   const activeCatId = catalog.some(c => c.id === selectedCategory) ? selectedCategory : catalog[0].id;
@@ -100,14 +101,16 @@ export function HostAdvancedCatalogPanel() {
 
   const renderControl = (field: DesktopSettingField) => {
     const val = effectiveValue(field.key);
+    const hint = `${id}-hint-${field.key}`;
     if (field.key === 'easytier_peers') {
-      return <Button variant="outline" size="sm" onClick={() => setMeshOpen(true)}>{tr('join.manageServers')}</Button>;
+      return <Button variant="outline" size="sm" aria-describedby={hint} onClick={() => setMeshOpen(true)}>{tr('join.manageServers')}</Button>;
     }
     switch (field.kind) {
       case 'boolean':
         return (
           <Switch
             ariaLabel={field.label}
+            aria-describedby={hint}
             checked={Boolean(val)}
             onCheckedChange={(next) => stageConfigField(field.key, next)}
           />
@@ -116,6 +119,7 @@ export function HostAdvancedCatalogPanel() {
         return (
           <SelectField
             ariaLabel={field.label}
+            aria-describedby={hint}
             className="w-full sm:w-56"
             value={String(val ?? field.options?.[0]?.value ?? '')}
             options={field.options ?? []}
@@ -126,10 +130,13 @@ export function HostAdvancedCatalogPanel() {
         const displayVal =
           field.key in numberDrafts ? numberDrafts[field.key] : String(val ?? field.min ?? 0);
         const err = rangeErrors[field.key];
+        const errorId = `${id}-error-${field.key}`;
         return (
           <div className="flex flex-col items-end gap-1">
             <Input
               aria-label={field.label}
+              aria-invalid={!!err}
+              aria-describedby={err ? `${errorId} ${hint}` : hint}
               type="number"
               min={field.min}
               max={field.max}
@@ -141,7 +148,7 @@ export function HostAdvancedCatalogPanel() {
               value={displayVal}
               onChange={(e) => handleNumberChange(field, e.target.value)}
             />
-            {err && <span className="text-[11px] text-vd-error">{renderUiText(err)}</span>}
+            {err && <span id={errorId} role="alert" className="text-xs text-vd-error">{renderUiText(err)}</span>}
           </div>
         );
       }
@@ -149,6 +156,7 @@ export function HostAdvancedCatalogPanel() {
         return (
           <Input
             aria-label={field.label}
+            aria-describedby={hint}
             className={cn('w-full sm:w-64', field.monospace && 'font-mono text-xs')}
             value={String(val ?? '')}
             onChange={(e) => stageConfigField(field.key, e.target.value)}
@@ -165,7 +173,9 @@ export function HostAdvancedCatalogPanel() {
           <p className="text-xs text-vd-muted">{tr('advanced.summary')}</p>
         </div>
         <div className="flex flex-wrap items-center gap-2">
-          {dirtyCount > 0 && <Badge tone="tertiary">{tr('advanced.unsaved', dirtyCount)}</Badge>}
+          <span role="status" className="empty:sr-only">
+            {dirtyCount > 0 && <Badge tone="tertiary">{tr('advanced.unsaved', dirtyCount)}</Badge>}
+          </span>
           <Button
             variant="outline"
             size="sm"
@@ -194,6 +204,7 @@ export function HostAdvancedCatalogPanel() {
         <Search className="pointer-events-none absolute top-1/2 left-3 h-4 w-4 -translate-y-1/2 text-vd-muted" />
         <Input
           placeholder={tr('advanced.search')}
+          aria-label={tr('advanced.search')}
           className="pl-9"
           value={searchQuery}
           onChange={(e) => setSearchQuery(e.target.value)}
@@ -206,11 +217,12 @@ export function HostAdvancedCatalogPanel() {
             <button
               key={cat.id}
               type="button"
+              aria-pressed={activeCatId === cat.id}
               onClick={() => setActiveCatId(cat.id)}
               className={cn(
                 'rounded-[6px] border px-3 py-1.5 text-xs font-medium transition-colors cursor-pointer',
                 activeCatId === cat.id
-                  ? 'border-vd-primary/40 bg-vd-primary/15 text-vd-primary'
+                  ? 'border-vd-primary bg-vd-primary-box text-vd-on-primary-box'
                   : 'border-transparent bg-vd-container text-vd-muted hover:bg-vd-high hover:text-vd-fg',
               )}
             >
@@ -242,14 +254,14 @@ export function HostAdvancedCatalogPanel() {
                     <div className="min-w-0 flex-1">
                       <div className="flex flex-wrap items-center gap-1.5">
                         <span className="text-xs font-medium text-vd-fg">{field.label}</span>
-                        <code className="font-mono text-[10px] text-vd-muted">{field.key}</code>
+                        <code className="break-all font-mono text-xs text-vd-muted">{field.key}</code>
                         {field.highRisk && (
                           <Badge tone="error">
                             <ShieldAlert className="h-3 w-3" />{tr('advanced.elevated')}</Badge>
                         )}
                         {isDirty && <Badge tone="tertiary">{tr('advanced.modified')}</Badge>}
                       </div>
-                      <p className="mt-0.5 text-xs text-vd-muted">{field.description}</p>
+                      <p id={`${id}-hint-${field.key}`} className="mt-0.5 text-xs text-vd-muted">{field.description}</p>
                     </div>
                     <div className="shrink-0 w-full sm:w-auto">{renderControl(field)}</div>
                   </div>
@@ -258,9 +270,9 @@ export function HostAdvancedCatalogPanel() {
             </div>
           </div>
         ))}
-        {visibleGroups.length === 0 && (
-          <p className="p-4 text-center text-xs text-vd-muted">{tr('advanced.noResults')}</p>
-        )}
+        <p role="status" className="p-4 text-center text-xs text-vd-muted empty:sr-only">
+          {visibleGroups.length === 0 && tr('advanced.noResults')}
+        </p>
       </div>
       <JoinMeshNetworkModal
         open={meshOpen}

@@ -66,7 +66,7 @@ export function ExitConfirmation() {
   };
 
   return (
-    <ModalDialog open={token !== null} title={tr('quit.title')} onClose={() => void answer(false)}
+    <ModalDialog open={token !== null} title={tr('quit.title')} closeDisabled={busy} onClose={() => void answer(false)}
       footer={<>
         <Button variant="outline" size="sm" disabled={busy} onClick={() => void answer(false)}>{tr('stream.cancel')}</Button>
         <Button variant="danger" size="sm" disabled={busy} onClick={() => void answer(true)}>{tr('quit.action')}</Button>

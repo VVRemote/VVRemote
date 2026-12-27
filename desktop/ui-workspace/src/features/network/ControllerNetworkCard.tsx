@@ -1,9 +1,10 @@
 import { tr } from '@/i18n';
-import { useEffect, useState } from 'react';
+import { useEffect, useId, useState } from 'react';
 import { Cable, CheckCircle2, SlidersHorizontal } from 'lucide-react';
 import { Button, Card, Input, ModalDialog, SelectField, Switch } from '@/components/ui/Primitives';
 import { invokeDesktopCommand } from '@/lib/tauriBridge';
 import { useWorkbenchStore } from '@/store/useWorkbenchStore';
+import { useActiveVisibility } from '@/store/useRuntimeSync';
 import {
   normalizeProxyAddress, proxyExample, streamLabel, webLabels,
   type NetworkPreferences, type NetworkSnapshot, type StreamRoute, type WebRoute,
@@ -11,11 +12,11 @@ import {
 
 const describeError = (e: unknown) => e instanceof Error ? e.message : String(e);
 type Operation = 'test' | 'save';
+type NetworkField = 'adapter' | 'stream' | 'web';
 
 export function ControllerNetworkCard() {
-  const storeSnapshot = useWorkbenchStore((s) => s.controllerNetwork);
-  const [localSnapshot, setLocalSnapshot] = useState<NetworkSnapshot>();
-  const snapshot = storeSnapshot ?? localSnapshot;
+  const uiActive = useActiveVisibility();
+  const snapshot = useWorkbenchStore(s => s.controllerNetwork);
   const [open, setOpen] = useState(false);
   const [error, setError] = useState('');
   const [saved, setSaved] = useState(false);
@@ -23,18 +24,14 @@ export function ControllerNetworkCard() {
   async function refresh() {
     setError('');
     try {
-      const next = await invokeDesktopCommand<NetworkSnapshot>('get_controller_network');
-      setLocalSnapshot(next);
-      useWorkbenchStore.setState({
-        controllerNetwork: next,
-        prewarmEnabled: Boolean(next.preferences.background_checks),
-      });
+      await useWorkbenchStore.getState().refreshControllerAdapterSnapshot();
     } catch (e) { setError(describeError(e)); }
   }
 
   useEffect(() => {
-    if (!storeSnapshot) void refresh();
-  }, [storeSnapshot]);
+    if (snapshot) setError('');
+    else if (uiActive) void refresh();
+  }, [snapshot, uiActive]);
 
   return (
     <Card className="flex flex-wrap items-center justify-between gap-3 p-4">
@@ -61,7 +58,6 @@ export function ControllerNetworkCard() {
       </Button>
       {open && snapshot && <NetworkEditor snapshot={snapshot} onClose={() => setOpen(false)}
         onSaved={(next) => {
-          setLocalSnapshot(next);
           useWorkbenchStore.setState({
             controllerNetwork: next,
             prewarmEnabled: Boolean(next.preferences.background_checks),
@@ -92,21 +88,44 @@ function NetworkEditor({ snapshot, onClose, onSaved }: {
   const [busy, setBusy] = useState<Operation | null>(null);
   const [result, setResult] = useState('');
   const [error, setError] = useState('');
+  const [invalid, setInvalid] = useState<NetworkField>();
+  const id = useId();
   const proxyWeb = webMode === 'http' || webMode === 'socks5';
   const allowP2p = mode !== 'socks5';
 
-  function resetResult() { setResult(''); setError(''); }
+  useEffect(() => {
+    if (invalid) document.getElementById(`${id}-${invalid}`)?.focus();
+  }, [id, invalid]);
+
+  function fieldProps(field: NetworkField) {
+    const inputId = `${id}-${field}`;
+    return {
+      id: inputId,
+      'aria-invalid': invalid === field,
+      'aria-describedby': invalid === field ? `${id}-error ${inputId}-hint` : `${inputId}-hint`,
+    };
+  }
+
+  function resetResult() { setResult(''); setError(''); setInvalid(undefined); }
+
+  function proxyAddress(field: 'stream' | 'web', raw: string) {
+    try { return normalizeProxyAddress(raw); }
+    catch (e) { setInvalid(field); throw e; }
+  }
 
   function config(): NetworkPreferences {
     let route: StreamRoute = { mode: 'system' };
     if (mode === 'direct') {
-      if (!adapters.some((a) => String(a.index) === nic)) throw new Error(tr('network.chooseAdapter'));
+      if (!adapters.some((a) => String(a.index) === nic)) {
+        setInvalid('adapter');
+        throw new Error(tr('network.chooseAdapter'));
+      }
       route = { mode, interface_index: Number(nic) };
     } else if (mode === 'socks5') {
-      route = { mode, server: normalizeProxyAddress(server), bypass_private: bypass };
+      route = { mode, server: proxyAddress('stream', server), bypass_private: bypass };
     }
     const web: WebRoute = webMode === 'http' || webMode === 'socks5'
-      ? { mode: webMode, server: normalizeProxyAddress(webServer) } : { mode: webMode };
+      ? { mode: webMode, server: proxyAddress('web', webServer) } : { mode: webMode };
     return { stream: route, web, background_checks: allowP2p && prewarm };
   }
 
@@ -125,7 +144,7 @@ function NetworkEditor({ snapshot, onClose, onSaved }: {
   }
 
   return (
-    <ModalDialog open title={tr('network.settings')} maxWidthClass="max-w-lg" onClose={() => { if (!busy) onClose(); }}
+    <ModalDialog open title={tr('network.settings')} maxWidthClass="max-w-lg" closeDisabled={!!busy} onClose={onClose}
       footer={<>
         <Button className="mr-auto" size="sm" variant="secondary" disabled={!!busy || (mode === 'system' && !proxyWeb)}
           onClick={() => void run('test')}>{busy === 'test' ? tr('network.testing') : tr('network.test')}</Button>
@@ -146,30 +165,33 @@ function NetworkEditor({ snapshot, onClose, onSaved }: {
           {mode === 'system' && <p className="text-xs leading-5 text-vd-muted">{tr('network.autoHint')}{virtual.length > 0 && tr('network.virtualDetected', virtual.map((a) => a.name).join(', '))}
           </p>}
           {mode === 'direct' && <>
-            <SelectField ariaLabel={tr('network.directAdapter')} value={nic} className="w-full" onChange={setNic}
+            <label htmlFor={`${id}-adapter`} className="block text-xs">{tr('network.directAdapter')}</label>
+            <SelectField {...fieldProps('adapter')} ariaLabel={tr('network.directAdapter')} value={nic} className="w-full" onChange={setNic}
               options={[
                 ...(!adapters.some((a) => String(a.index) === nic) ? [{ value: nic, label: tr('network.unavailable') }] : []),
                 ...adapters.map((a) => ({ value: String(a.index), label: a.name })),
               ]} />
-            <p className="text-xs leading-5 text-vd-muted">{tr('network.adapterHint')}</p>
+            <p id={`${id}-adapter-hint`} className="text-xs leading-5 text-vd-muted">{tr('network.adapterHint')}</p>
           </>}
           {mode === 'socks5' && <>
-            <Input aria-label={tr('network.streamProxy')} autoComplete="off" placeholder={proxyExample} value={server}
+            <label htmlFor={`${id}-stream`} className="block text-xs">{tr('network.streamProxy')}</label>
+            <Input {...fieldProps('stream')} required autoComplete="off" placeholder={proxyExample} value={server}
               onChange={(event) => setServer(event.target.value)} />
-            <p className="text-xs leading-5 text-vd-muted">{tr('network.socksHint')}</p>
+            <p id={`${id}-stream-hint`} className="text-xs leading-5 text-vd-muted">{tr('network.socksHint')}</p>
             <div className="flex items-center justify-between gap-3">
-              <div>{tr('network.bypassLan')}<p className="mt-1 text-xs text-vd-muted">{tr('network.bypassHint')}</p></div>
-              <Switch checked={bypass} ariaLabel={tr('network.bypassLan')} onCheckedChange={(v) => { setBypass(v); resetResult(); }} />
+              <div>{tr('network.bypassLan')}<p id={`${id}-bypass`} className="mt-1 text-xs text-vd-muted">{tr('network.bypassHint')}</p></div>
+              <Switch checked={bypass} ariaLabel={tr('network.bypassLan')} aria-describedby={`${id}-bypass`}
+                onCheckedChange={(v) => { setBypass(v); resetResult(); }} />
             </div>
           </>}
         </div>
         <div className="flex items-center justify-between gap-4 border-y border-vd-border py-3">
           <div><span className="font-medium">{tr('network.prewarm')}</span>
-            <p className="mt-1 text-xs leading-5 text-vd-muted">{allowP2p
+            <p id={`${id}-prewarm`} className="mt-1 text-xs leading-5 text-vd-muted">{allowP2p
               ? tr('network.prewarmHint')
               : tr('network.prewarmPaused')}</p>
           </div>
-          <Switch ariaLabel={tr('network.prewarm')} disabled={!allowP2p} checked={allowP2p && prewarm}
+          <Switch ariaLabel={tr('network.prewarm')} aria-describedby={`${id}-prewarm`} disabled={!allowP2p} checked={allowP2p && prewarm}
             onCheckedChange={(v) => { setPrewarm(v); resetResult(); }} />
         </div>
         <div className="space-y-2">
@@ -178,13 +200,16 @@ function NetworkEditor({ snapshot, onClose, onSaved }: {
                 .filter(([value]) => value !== 'direct' || snapshot.can_disable_web_proxy)
                 .map(([value, label]) => ({ value, label }))} />
           </label>
-          {proxyWeb && <Input aria-label={tr('network.webProxy')} autoComplete="off" value={webServer}
-            placeholder={proxyExample} onChange={(event) => setWebServer(event.target.value)} />}
-          <p className="text-xs leading-5 text-vd-muted">{tr('network.nextSession')}</p>
+          {proxyWeb && <>
+            <label htmlFor={`${id}-web`} className="block text-xs">{tr('network.webProxy')}</label>
+            <Input {...fieldProps('web')} required autoComplete="off" value={webServer}
+              placeholder={proxyExample} onChange={(event) => setWebServer(event.target.value)} />
+          </>}
+          <p id={`${id}-web-hint`} className="text-xs leading-5 text-vd-muted">{tr('network.nextSession')}</p>
         </div>
       </fieldset>
       {result && <p role="status" className="text-xs text-vd-secondary">{result}</p>}
-      {error && <p role="alert" className="text-xs text-vd-error">{error}</p>}
+      {error && <p role="alert" id={`${id}-error`} className="text-xs text-vd-error">{error}</p>}
     </ModalDialog>
   );
 }

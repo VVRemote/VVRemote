@@ -20,15 +20,15 @@ const PERM_PILLS: Array<{ bit: number; readonly label: string }> = [
 ];
 
 export function HostClientsAndAppsPanel() {
+  const pairedClients = useWorkbenchStore(s => s.pairedClients);
+  const hostApps = useWorkbenchStore(s => s.hostApps);
+  const linux = useWorkbenchStore(s => s.hostStatus?.os_family === 'linux');
   const {
-    pairedClients,
-    hostStatus,
-    hostApps,
     updateClientPermissions,
     revokePairedClient,
     saveHostApp,
     deleteHostApp,
-  } = useWorkbenchStore();
+  } = useWorkbenchStore.getState();
 
   const [newAppName, setNewAppName] = useState('');
   const [newAppCmd, setNewAppCmd] = useState('');
@@ -39,7 +39,7 @@ export function HostClientsAndAppsPanel() {
       <Card className="p-4 flex flex-col gap-3.5">
         <div className="flex flex-wrap items-center justify-between gap-2">
           <div>
-            <h3 className="font-display text-sm font-semibold text-vd-fg">{tr('access.devices')}</h3>
+            <h2 className="font-display text-sm font-semibold text-vd-fg">{tr('access.devices')}</h2>
             <p className="text-xs text-vd-muted">{tr('access.hint')}</p>
           </div>
           <span className="font-mono text-xs text-vd-muted tabular-nums">{tr('access.total')} {pairedClients.length} {tr('access.deviceCount')}</span>
@@ -53,6 +53,7 @@ export function HostClientsAndAppsPanel() {
             >
               <div className="flex items-center gap-3 min-w-0">
                 <span
+                  aria-hidden
                   className={cn(
                     'h-2.5 w-2.5 shrink-0 rounded-full',
                     client.currently_connected ? 'bg-vd-secondary' : 'bg-vd-muted',
@@ -61,9 +62,9 @@ export function HostClientsAndAppsPanel() {
                 <div className="min-w-0">
                   <div className="flex flex-wrap items-center gap-2">
                     <AuthorizedDeviceName device={client} />
-                    {client.currently_connected && (
+                    {client.currently_connected ? (
                       <span className="font-mono text-xs text-vd-secondary">{tr('access.online')}</span>
-                    )}
+                    ) : <span className="sr-only">{tr('access.offline')}</span>}
                   </div>
                   <p className="truncate font-mono text-xs text-vd-muted tabular-nums">{tr('access.id')} {formatEd25519Fingerprint(client.ed25519_pubkey_hex)}
                   </p>
@@ -78,6 +79,8 @@ export function HostClientsAndAppsPanel() {
                     <button
                       key={bit}
                       type="button"
+                      aria-label={tr('access.permissionFor', label, client.display_name)}
+                      aria-pressed={enabled}
                       onClick={() => {
                         const nextMask = enabled
                           ? client.permissions_mask & ~bit
@@ -87,8 +90,8 @@ export function HostClientsAndAppsPanel() {
                       className={cn(
                         'inline-flex items-center rounded-full border px-2.5 py-0.5 text-xs font-medium cursor-pointer transition-colors',
                         enabled
-                          ? 'border-vd-primary/40 bg-vd-primary/15 text-vd-primary'
-                          : 'border-vd-border bg-vd-high text-vd-muted',
+                          ? 'border-vd-primary bg-vd-primary-box text-vd-on-primary-box'
+                          : 'border-vd-outline bg-vd-high text-vd-muted',
                       )}
                     >
                       {label}
@@ -114,13 +117,14 @@ export function HostClientsAndAppsPanel() {
       <Card className="p-4 flex flex-col gap-3">
         <div className="flex items-center justify-between gap-2">
           <div>
-            <h3 className="font-display text-sm font-semibold text-vd-fg">{tr('access.apps')}{hostApps.length})
-            </h3>
+            <h2 className="font-display text-sm font-semibold text-vd-fg">{tr('access.apps')}{hostApps.length})
+            </h2>
             <p className="text-xs text-vd-muted">{tr('access.launchAllowed')}</p>
           </div>
           <Button
             variant="secondary"
             size="xs"
+            aria-expanded={showAppsLibrary}
             onClick={() => setShowAppsLibrary(!showAppsLibrary)}
           >
             {showAppsLibrary ? tr('access.collapse') : tr('access.manage')}
@@ -137,13 +141,14 @@ export function HostClientsAndAppsPanel() {
                 >
                   <div className="min-w-0">
                     <p className="truncate text-xs font-semibold text-vd-fg">{app.name}</p>
-                    <p className="truncate font-mono text-[11px] text-vd-muted">
+                    <p className="truncate font-mono text-xs text-vd-muted">
                       {app.cmd || tr('access.desktop')}
                     </p>
                   </div>
                   {app.id !== 'desktop-main' && (
-                    <Button variant="ghost" size="xs" onClick={() => void deleteHostApp(app.id)}>
-                      <Trash2 className="h-3.5 w-3.5 text-vd-error" />
+                    <Button variant="ghost" size="xs" aria-label={tr('access.removeApp', app.name)}
+                      title={tr('access.removeApp', app.name)} onClick={() => void deleteHostApp(app.id)}>
+                      <Trash2 aria-hidden className="h-3.5 w-3.5 text-vd-error" />
                     </Button>
                   )}
                 </div>
@@ -161,7 +166,7 @@ export function HostClientsAndAppsPanel() {
                   cmd: newAppCmd.trim(),
                   working_dir: '',
                   image_path: 'app',
-                  allow_virtual_display: hostStatus?.os_family !== 'linux',
+                  allow_virtual_display: !linux,
                   force_hdr10: false,
                 });
                 setNewAppName('');
@@ -170,12 +175,14 @@ export function HostClientsAndAppsPanel() {
             >
               <Input
                 placeholder={tr('access.appHint')}
+                aria-label={tr('applications.name')} required
                 className="sm:w-52"
                 value={newAppName}
                 onChange={(e) => setNewAppName(e.target.value)}
               />
               <Input
                 placeholder={tr('access.command')}
+                aria-label={tr('access.command')}
                 className="flex-1 min-w-[180px] font-mono text-xs"
                 value={newAppCmd}
                 onChange={(e) => setNewAppCmd(e.target.value)}

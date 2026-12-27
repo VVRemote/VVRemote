@@ -8,6 +8,7 @@ pub mod commands;
 #[cfg(any(test, feature = "desktop-shell"))]
 mod mesh_launch;
 pub mod controller_net;
+mod controller_probe;
 #[cfg(feature = "desktop-shell")]
 pub mod controller_files;
 pub mod controller_settings;
@@ -15,6 +16,7 @@ pub mod fleet_discovery;
 pub mod host_audio_driver;
 pub mod host_daemon_supervisor;
 pub mod host_ipc_client;
+mod host_reads;
 pub mod local_store;
 #[cfg(target_os = "linux")]
 mod linux_instance;
@@ -53,7 +55,7 @@ pub struct AppDaemonState {
     pub host_daemon_sup: HostDaemonSupervisor,
     pub stage_sup: StageSupervisor,
     pub store: Arc<LocalDesktopStore>,
-    pub network: network_settings::NetworkSettings,
+    pub network: Arc<network_settings::NetworkSettings>,
     pub cached_nat: SharedNatCache,
     pub update_cache: update_precheck::UpdaterRuntimeCache,
     pub update_download: update_download::UpdaterDownloadTracker,
@@ -70,7 +72,7 @@ impl Default for AppDaemonState {
             host_daemon_sup: HostDaemonSupervisor::new(),
             stage_sup: StageSupervisor::with_store(store.clone()),
             store,
-            network: network_settings::NetworkSettings::open(local_store::default_os_app_config_dir()),
+            network: Arc::new(network_settings::NetworkSettings::open(local_store::default_os_app_config_dir())),
             cached_nat: Arc::new(Mutex::new(None)),
             update_cache: update_precheck::UpdaterRuntimeCache::default(),
             update_download: update_download::UpdaterDownloadTracker::default(),
@@ -85,18 +87,30 @@ pub(crate) fn interface_icon() -> tauri::Result<tauri::image::Image<'static>> {
 
 #[cfg(feature = "desktop-shell")]
 #[tauri::command]
-fn set_desktop_theme(
+async fn set_desktop_theme(
     window: tauri::WebviewWindow,
     state: tauri::State<'_, AppDaemonState>,
     theme: controller_settings::ThemeChoice,
 ) -> Result<(), String> {
     let previous = state.store.theme();
     window.set_theme(theme.native()).map_err(|e| e.to_string())?;
-    if let Err(error) = state.store.save_theme(theme) {
+    if let Err(error) = state.store.write(move |s| s.save_theme(theme)).await.and_then(|r| r) {
         let _ = window.set_theme(previous.native());
         return Err(error);
     }
     Ok(())
+}
+
+#[cfg(feature = "desktop-shell")]
+impl AppDaemonState {
+    async fn local_host_key(&self) -> String {
+        let cached = self.stage_sup.peers.local_public_key();
+        if !cached.is_empty() {
+            return cached;
+        }
+        let status = self.host_ipc.call_or_shadow("host.get_status", serde_json::json!({})).await;
+        status["host_ed25519_pubkey_hex"].as_str().unwrap_or("").to_owned()
+    }
 }
 
 #[cfg(feature = "desktop-shell")]
@@ -106,11 +120,16 @@ async fn sync_host_language(state: &AppDaemonState) {
     let Ok(config) = state.host_ipc.call_raw_ipc("host.get_config", serde_json::json!({})).await else {
         return;
     };
-    let tag = state.store.language().tag();
-    if config.get("locale").and_then(|s| s.as_str()) != Some(tag) {
-        let _ = state.host_ipc.call_raw_ipc("host.save_config",
-            serde_json::json!({ "config": { "locale": tag } })).await;
+    if config.get("locale").and_then(|s| s.as_str()) != Some(state.store.language().tag()) {
+        save_host_language(state).await;
     }
+}
+
+#[cfg(feature = "desktop-shell")]
+async fn save_host_language(state: &AppDaemonState) {
+    let tag = state.store.language().tag();
+    let _ = state.host_ipc.call_raw_ipc("host.save_config",
+        serde_json::json!({ "config": { "locale": tag } })).await;
 }
 
 #[cfg(feature = "desktop-shell")]
@@ -121,7 +140,7 @@ async fn set_desktop_language(
     language: ui_language::Language,
 ) -> Result<(), String> {
     use tauri::Manager;
-    state.store.save_language(language)?;
+    state.store.write(move |s| s.save_language(language)).await??;
     ui_language::set_language(language);
     *state.cached_nat.lock().map_err(|e| e.to_string())? = None;
     window.set_title(ui_language::app_name()).map_err(|e| e.to_string())?;
@@ -176,16 +195,13 @@ pub fn run_desktop_daemon() {
             macos::install_app_menu(&handle)?;
             if cli_direct.is_none() {
                 update_precheck::spawn_background_precheck(handle.clone());
+                let handle_for_host = handle.clone();
+                tauri::async_runtime::spawn(async move {
+                    let st = handle_for_host.state::<AppDaemonState>();
+                    let _ = st.host_daemon_sup.ensure_running(&st.host_ipc).await;
+                    sync_host_language(&st).await;
+                });
             }
-
-            // Auto-start bundled `vv-host-daemon` (`L4`) in background so local Named Pipe / UDS is live.
-            let handle_for_host = handle.clone();
-            tauri::async_runtime::spawn(async move {
-                use tauri::Manager;
-                let st = handle_for_host.state::<AppDaemonState>();
-                let _ = st.host_daemon_sup.ensure_running(&st.host_ipc).await;
-                sync_host_language(&st).await;
-            });
 
             // §4.1 `--connect` direct-launch shortcut bypasses WebView instantiation completely (`0 MB` browser RAM)!
             if let Some(direct) = cli_direct.clone() {
@@ -194,16 +210,20 @@ pub fn run_desktop_daemon() {
                     use tauri::Manager;
                     let st = handle_for_direct.state::<AppDaemonState>();
                     let _ = st.host_daemon_sup.ensure_running(&st.host_ipc).await;
-                    let mut local_fp = st.stage_sup.peers.local_public_key();
-                    if local_fp.is_empty() {
-                        let host_st = st.host_ipc.call_or_shadow("host.get_status", serde_json::json!({})).await;
-                        local_fp = host_st
-                            .get("host_ed25519_pubkey_hex")
-                            .and_then(serde_json::Value::as_str)
-                            .unwrap_or("")
-                            .to_string();
+                    let (local_fp, host_cfg) = tokio::join!(
+                        st.local_host_key(),
+                        st.host_ipc.call_or_shadow("host.get_config", serde_json::json!({})),
+                    );
+                    // Direct launch has already ensured service readiness and
+                    // fetched the configuration. Only a changed locale needs work.
+                    if host_cfg["ipc_connected"] == true
+                        && host_cfg["locale"].as_str() != Some(st.store.language().tag())
+                    {
+                        let app = handle_for_direct.clone();
+                        tauri::async_runtime::spawn(async move {
+                            save_host_language(&app.state::<AppDaemonState>()).await;
+                        });
                     }
-                    let host_cfg = st.host_ipc.call_or_shadow("host.get_config", serde_json::json!({})).await;
                     let rec = st.store.controller_record().clone();
                     let mut pinned_hex = direct.pinned_server_ed25519_hex.trim().to_string();
                     if pinned_hex.is_empty() {

@@ -4,7 +4,7 @@ import { DEFAULT_EASYTIER_BOOTSTRAP_PEER } from '@/generated/vspConstants';
 import { useState } from 'react';
 import { StreamPerformanceMetrics } from './StreamPerformanceMetrics';
 import { AlertTriangle, CheckCircle2, Copy, Gauge, Network, Plus } from 'lucide-react';
-import { Badge, Button, Card } from '@/components/ui/Primitives';
+import { Badge, Button, Card, LiveNotice } from '@/components/ui/Primitives';
 import { MeshPeerSummary, MeshServerSummary } from './MeshServers';
 import { JoinMeshNetworkModal } from '@/features/network/JoinMeshNetworkModal';
 import { ControllerNetworkCard } from '@/features/network/ControllerNetworkCard';
@@ -12,19 +12,23 @@ import { hasTauriInternals, validateEasyTierUrisLocal } from '@/lib/tauriBridge'
 import { cn, formatMicrosToMs } from '@/lib/utils';
 import { useWorkbenchStore } from '@/store/useWorkbenchStore';
 
+function CheckIndicator({ ok, label }: { ok: boolean; label: string }) {
+  const Icon = ok ? CheckCircle2 : AlertTriangle;
+  return <Icon role="img" aria-label={tr(ok ? 'diagnostics.checkOk' : 'diagnostics.checkWarning', label)}
+    className={cn('h-5 w-5 shrink-0', ok ? 'text-vd-secondary' : 'text-vd-tertiary')} />;
+}
+
 export function NetworkDiagnosticsView() {
-  const {
-    hostStatus,
-    hostDiagnostics,
-    hostConfig,
-    dirtyConfigPatch,
-    natDiagnostics,
-    telemetry,
-    fleet,
-    nodeProbeMetrics,
-    lastProbeLabel,
-    probeMeshNodes,
-  } = useWorkbenchStore();
+  const hostStatus = useWorkbenchStore(s => s.hostStatus);
+  const hostDiagnostics = useWorkbenchStore(s => s.hostDiagnostics);
+  const hostConfig = useWorkbenchStore(s => s.hostConfig);
+  const dirtyConfigPatch = useWorkbenchStore(s => s.dirtyConfigPatch);
+  const natDiagnostics = useWorkbenchStore(s => s.natDiagnostics);
+  const telemetry = useWorkbenchStore(s => s.telemetry);
+  const fleet = useWorkbenchStore(s => s.fleet);
+  const nodeProbeMetrics = useWorkbenchStore(s => s.nodeProbeMetrics);
+  const lastProbeLabel = useWorkbenchStore(s => s.lastProbeLabel);
+  const { probeMeshNodes } = useWorkbenchStore.getState();
 
   const isLiveTauri = hasTauriInternals();
   const currentPeers = String(
@@ -39,7 +43,7 @@ export function NetworkDiagnosticsView() {
   );
 
   const [meshModalOpen, setMeshModalOpen] = useState(false);
-  const [probeBanner, setProbeBanner] = useState<string | null>(null);
+  const [probeBanner, setProbeBanner] = useState<{ text: string; summary?: string; isError?: boolean } | null>(null);
 
   const remoteNodes = fleet.filter((d) => !d.is_self_host);
   const directCount = remoteNodes.filter(
@@ -88,7 +92,7 @@ export function NetworkDiagnosticsView() {
           <span className="font-mono text-base font-semibold text-vd-primary tabular-nums">
             {lanIpDisplay}
           </span>
-          <span className={cn('text-xs', meshActive ? 'text-vd-secondary' : meshError ? 'text-vd-error' : 'text-vd-muted')}>
+          <span role={meshError ? undefined : 'status'} className={cn('text-xs', meshActive ? 'text-vd-secondary' : meshError ? 'text-vd-error' : 'text-vd-muted')}>
             {meshActive
               ? tr('diagnostics.connected', meshLocalVip || currentMeshName)
               : meshConnected ? meshWaiting : meshError
@@ -150,7 +154,7 @@ export function NetworkDiagnosticsView() {
             {meshLocalVip ? tr('diagnostics.virtualIp', meshLocalVip) : ''} {tr('diagnostics.servers')} {validateEasyTierUrisLocal(currentPeers).valid_uris.length}
           </p>
           <MeshServerSummary peers={currentPeers} />
-          {meshError && <p className="truncate text-xs text-vd-error">{meshError}</p>}
+          {meshError && <p role="alert" className="break-words text-xs text-vd-error">{meshError}</p>}
         </div>
 
         <div className="flex flex-wrap items-center gap-2">
@@ -171,7 +175,7 @@ export function NetworkDiagnosticsView() {
               } catch {
                 copied = false;
               }
-              setProbeBanner(`${copied ? tr('diagnostics.copied') : tr('diagnostics.title')}：${summary}`);
+              setProbeBanner({ text: tr(copied ? 'diagnostics.copied' : 'diagnostics.copyFailed'), summary, isError: !copied });
             }}
           >
             <Copy className="h-3.5 w-3.5" />{tr('diagnostics.copy')}</Button>
@@ -180,35 +184,35 @@ export function NetworkDiagnosticsView() {
             size="md"
             onClick={async () => {
               const res = await probeMeshNodes();
-              if (res.note) { setProbeBanner(res.note); return; }
-              setProbeBanner(
-                res.probed_count > 0
+              if (res.note) { setProbeBanner({ text: res.note, isError: !res.ok }); return; }
+              setProbeBanner({
+                text: res.probed_count > 0
                   ? tr('diagnostics.finished', res.probed_count)
                   : tr('diagnostics.noTests'),
-              );
+                isError: !res.ok,
+              });
             }}
           >
             <Gauge className="h-4 w-4" />{tr('diagnostics.testAll')}</Button>
         </div>
       </Card>
 
-      {probeBanner && (
-        <Card className="border-vd-primary/40 bg-vd-primary/10 px-4 py-2.5 text-xs text-vd-fg">
-          {probeBanner}
-        </Card>
-      )}
+      <div className={probeBanner ? 'rounded-lg border border-vd-border bg-vd-container px-4 py-2.5 text-xs' : 'sr-only'}>
+        <LiveNotice isError={probeBanner?.isError} className="text-vd-primary">{probeBanner?.text}</LiveNotice>
+        {probeBanner?.summary && <code className="block break-words select-all">{probeBanner.summary}</code>}
+      </div>
 
       <Card className="overflow-hidden">
         <div className="border-b border-vd-border px-4 py-3 flex flex-wrap items-center justify-between gap-2">
           <div>
-            <h2 className="font-display text-sm font-semibold text-vd-fg">{tr('diagnostics.latency')}</h2>
+            <h2 id="latency-heading" className="font-display text-sm font-semibold text-vd-fg">{tr('diagnostics.latency')}</h2>
             <p className="text-xs text-vd-muted">{tr('diagnostics.description')}</p>
           </div>
           <span className="font-mono text-xs text-vd-muted tabular-nums">{tr('diagnostics.lastTest')} {lastProbeLabel}</span>
         </div>
 
-        <div className="vd-scroll overflow-x-auto">
-          <table className="w-full text-left border-collapse min-w-[560px]">
+        <div className="vd-scroll overflow-x-auto" tabIndex={0} role="region" aria-labelledby="latency-heading">
+          <table aria-labelledby="latency-heading" className="w-full text-left border-collapse min-w-[560px]">
             <thead>
               <tr className="border-b border-vd-border bg-vd-container">
                 <th className="px-4 py-2.5 text-xs font-medium text-vd-muted">{tr('diagnostics.device')}</th>
@@ -285,17 +289,19 @@ export function NetworkDiagnosticsView() {
                         <Button
                           variant="secondary"
                           size="xs"
+                          aria-label={tr('diagnostics.testDevice', node.display_name)}
                           onClick={async () => {
                             const res = await probeMeshNodes(node.device_id);
-                            if (res.note) { setProbeBanner(res.note); return; }
+                            if (res.note) { setProbeBanner({ text: res.note, isError: !res.ok }); return; }
                             const hit = res.nodes[0];
-                            setProbeBanner(
-                              hit
+                            setProbeBanner({
+                              text: hit
                                 ? hit.reachable === false
                                   ? tr('diagnostics.timeout', hit.display_name, hit.endpoint)
                                   : tr('diagnostics.result', hit.display_name, hit.endpoint, hit.rtt_ms, hit.jitter_ms.toFixed(1), hit.loss_pct.toFixed(0))
                                 : tr('diagnostics.sent', node.display_name, node.endpoint),
-                            );
+                              isError: !res.ok || hit?.reachable === false,
+                            });
                           }}
                         >{tr('diagnostics.test')}</Button>
                       </td>
@@ -326,6 +332,7 @@ export function NetworkDiagnosticsView() {
               .map((s) => (
                 <div
                   key={s.label}
+                  role="img" aria-label={`${s.label} ${formatMicrosToMs(s.us)}`}
                   className={s.tone}
                   style={{ width: `${Math.max(4, (s.us / Math.max(1, totalUs)) * 100)}%` }}
                   title={`${s.label}: ${formatMicrosToMs(s.us)}`}
@@ -343,11 +350,7 @@ export function NetworkDiagnosticsView() {
                 {udpOk ? tr('diagnostics.bound') : tr('diagnostics.stopped')}
               </span>
             </div>
-            {udpOk ? (
-              <CheckCircle2 className="h-5 w-5 shrink-0 text-vd-secondary" />
-            ) : (
-              <AlertTriangle className="h-5 w-5 shrink-0 text-vd-tertiary" />
-            )}
+            <CheckIndicator ok={udpOk} label="UDP" />
           </div>
 
           <div className="rounded-[6px] border border-vd-border/80 bg-vd-container p-3 flex items-center justify-between gap-2">
@@ -357,23 +360,16 @@ export function NetworkDiagnosticsView() {
                 {encoderLabel} ({captureLabel})
               </span>
             </div>
-            {encoderOk ? (
-              <CheckCircle2 className="h-5 w-5 shrink-0 text-vd-secondary" />
-            ) : (
-              <AlertTriangle className="h-5 w-5 shrink-0 text-vd-tertiary" />
-            )}
+            <CheckIndicator ok={encoderOk} label={tr('diagnostics.video')} />
           </div>
 
           <div title={natDetails} className="rounded-[6px] border border-vd-border/80 bg-vd-container p-3 flex items-center justify-between gap-2">
             <div className="min-w-0">
               <span className="block text-[0.8125rem] font-medium text-vd-fg">{tr('diagnostics.nat')}</span>
+              <span className="sr-only">{natDiagnostics?.nat_tier_label}</span>
               <span className="block truncate text-xs text-vd-muted">{natStatus}</span>
             </div>
-            {stunOk ? (
-              <CheckCircle2 className="h-5 w-5 shrink-0 text-vd-secondary" />
-            ) : (
-              <AlertTriangle className="h-5 w-5 shrink-0 text-vd-tertiary" />
-            )}
+            <CheckIndicator ok={stunOk} label={tr('diagnostics.nat')} />
           </div>
         </div>
       </Card>

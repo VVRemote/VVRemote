@@ -3,7 +3,7 @@ import { changeLanguage, normalizeLanguage, renderUiText, tr, useI18n, type UiTe
 import { useRef, useState } from 'react';
 import { ExitButton } from '@/components/layout/ExitConfirmation';
 import { ControllerSettingsCard } from '@/features/controller/ControllerSettingsCard';
-import { Badge, Button, Card, Input, SelectField, Switch } from '@/components/ui/Primitives';
+import { Badge, Button, Card, Input, LiveNotice, SelectField, Switch } from '@/components/ui/Primitives';
 import { HostAdvancedCatalogPanel } from '@/features/host/HostAdvancedCatalogPanel';
 import {
   formatInstallProgressLabel,
@@ -18,36 +18,38 @@ import {
 
 export function HostSettingsCenterView() {
   const { language } = useI18n();
+  const streamPreset = useWorkbenchStore(s => s.streamPreset);
+  const uiScale = useWorkbenchStore(s => s.uiScale);
+  const autostartStatus = useWorkbenchStore(s => s.autostartStatus);
+  const platform = useWorkbenchStore(s => s.hostStatus?.os_family);
   const {
-    streamPreset,
     updateStreamPreset,
-    uiScale,
     setUiScale,
-    autostartStatus,
-    hostStatus,
     toggleAutostart,
     commitScopedConfigPatch,
     pickTransferDirectory,
-  } = useWorkbenchStore();
-  const mac = hostStatus?.os_family === 'macos';
-  const linux = hostStatus?.os_family === 'linux';
+  } = useWorkbenchStore.getState();
+  const mac = platform === 'macos';
+  const linux = platform === 'linux';
   const startup = linux || mac ? tr('host.loginStartup') : tr('settings.startup');
   const [dirFeedback, setDirFeedback] = useState<UiText | null>(null);
+  const [languageFailed, setLanguageFailed] = useState(false);
   const dirInputRef = useRef<HTMLInputElement | null>(null);
+  const autoCheck = useAppUpdaterStore(s => s.autoCheck);
+  const previews = useAppUpdaterStore(s => s.previews);
+  const checkingUpdate = useAppUpdaterStore(s => s.checking);
+  const installingUpdate = useAppUpdaterStore(s => s.installing);
+  const downloadPhase = useAppUpdaterStore(s => s.downloadPhase);
+  const downloadPercent = useAppUpdaterStore(s => s.downloadPercent);
+  const updateReport = useAppUpdaterStore(s => s.report);
+  const updateFeedback = useAppUpdaterStore(s => s.feedback);
   const {
-    autoCheck,
-    setAutoCheck, previews, setPreviews,
-    checking: checkingUpdate,
-    installing: installingUpdate,
-    downloadPhase,
-    downloadPercent,
-    report: updateReport,
-    feedback: updateFeedback,
+    setAutoCheck, setPreviews,
     checkForUpdates,
     installUpdate,
     cancelInstall,
     openReleasePage,
-  } = useAppUpdaterStore();
+  } = useAppUpdaterStore.getState();
 
   return (
     <div className="flex flex-col gap-6">
@@ -55,23 +57,28 @@ export function HostSettingsCenterView() {
         <label className="flex w-full items-center justify-between gap-4 text-sm font-medium text-vd-fg">
           {tr('settings.language')}
           <SelectField ariaLabel={tr('settings.language')} className="w-52 max-w-full" value={language}
-            onChange={value => void changeLanguage(normalizeLanguage(value))
-              .catch(() => setDirFeedback({ id: 'settings.languageFailed' }))}
+            aria-describedby={languageFailed ? 'language-error' : undefined}
+            onChange={value => {
+              setLanguageFailed(false);
+              void changeLanguage(normalizeLanguage(value)).catch(() => setLanguageFailed(true));
+            }}
             options={[
               { value: 'system', label: tr('settings.followSystem') },
               { value: 'en', label: 'English' },
               { value: 'zh-CN', label: '简体中文' },
             ]} />
         </label>
+        {languageFailed && <p role="alert" id="language-error" className="text-xs text-vd-error">{tr('settings.languageFailed')}</p>}
       </Card>
       <ControllerSettingsCard />
       <Card className="p-4 flex flex-col gap-4">
         <div>
           <h2 className="font-display text-sm font-semibold text-vd-fg">{tr('settings.incomingFiles')}</h2>
-          <p className="text-xs text-vd-muted">{tr('settings.sharedFolder')}</p>
+          <p id="download-hint" className="text-xs text-vd-muted">{tr('settings.sharedFolder')}</p>
         </div>
         <input
           ref={dirInputRef}
+          aria-label={tr('settings.changeFolder')}
           type="file"
           {...({ webkitdirectory: '' } as Record<string, string>)}
           className="hidden"
@@ -94,6 +101,7 @@ export function HostSettingsCenterView() {
             <span className="text-xs font-medium text-vd-muted">{tr('settings.downloadFolder')}</span>
             <Input
               value={streamPreset.downloadDir}
+              aria-describedby="download-hint"
               onChange={(e) => updateStreamPreset({ downloadDir: e.target.value })}
               className="font-mono text-xs"
             />
@@ -115,7 +123,7 @@ export function HostSettingsCenterView() {
             }}
           >{tr('settings.changeFolder')}</Button>
         </div>
-        {dirFeedback && <p className="text-xs text-vd-secondary">{renderUiText(dirFeedback)}</p>}
+        <LiveNotice>{renderUiText(dirFeedback)}</LiveNotice>
       </Card>
 
       <Card className="p-4 flex flex-col gap-3">
@@ -128,13 +136,14 @@ export function HostSettingsCenterView() {
                 <Badge tone="emerald">{tr('settings.serviceRegistered')}</Badge>
               )}
             </div>
-            <span className="text-xs text-vd-muted">
+            <span id="startup-hint" className="text-xs text-vd-muted">
               {mac ? tr('host.macLoginHint') : linux ? tr('host.loginStartupHint') : tr('settings.startupHint')}
             </span>
           </div>
           <Switch
             tone="primary"
             ariaLabel={startup}
+            aria-describedby="startup-hint"
             checked={Boolean(autostartStatus?.enabled)}
             onCheckedChange={(next) => void toggleAutostart(next)}
           />
@@ -142,11 +151,12 @@ export function HostSettingsCenterView() {
         <div className="flex items-center justify-between gap-3 rounded-[6px] border border-vd-border/80 bg-vd-container p-3">
           <div className="min-w-0">
             <span className="block text-[0.8125rem] font-medium text-vd-fg">{tr('update.autoCheck')}</span>
-            <span className="text-xs text-vd-muted">{tr('update.autoCheckHint')}</span>
+            <span id="update-check-hint" className="text-xs text-vd-muted">{tr('update.autoCheckHint')}</span>
           </div>
           <Switch
             tone="primary"
             ariaLabel={tr('update.autoCheck')}
+            aria-describedby="update-check-hint"
             checked={autoCheck}
             onCheckedChange={setAutoCheck}
           />
@@ -154,12 +164,13 @@ export function HostSettingsCenterView() {
         <div className="flex items-center justify-between gap-3 rounded-[6px] border border-vd-border/80 bg-vd-container p-3">
           <div className="min-w-0">
             <span className="block text-[0.8125rem] font-medium text-vd-fg">{tr('update.previews')}</span>
-            <span className="text-xs text-vd-muted">{tr('update.previewsHint')}</span>
+            <span id="preview-updates-hint" className="text-xs text-vd-muted">{tr('update.previewsHint')}</span>
           </div>
           <Switch ariaLabel={tr('update.previews')} checked={previews}
+            aria-describedby="preview-updates-hint"
             disabled={checkingUpdate || installingUpdate} onCheckedChange={setPreviews} />
         </div>
-        <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-4">
+        <div className="grid grid-cols-[repeat(auto-fit,minmax(min(100%,12rem),1fr))] gap-3">
           <label className="rounded-[6px] border border-vd-border/80 bg-vd-container p-3 flex flex-col gap-1.5">
             <span className="text-xs text-vd-muted">{tr('settings.interfaceScale')}</span>
             <SelectField
@@ -188,7 +199,7 @@ export function HostSettingsCenterView() {
           </div>
 
           <div className="rounded-[6px] border border-vd-border/80 bg-vd-container p-3 flex flex-col justify-between gap-1.5">
-            <div className="flex items-center justify-between gap-2">
+            <div className="flex flex-wrap items-center justify-between gap-2">
               <span className="text-xs text-vd-muted">{tr('settings.version')}</span>
               <span className="font-mono text-xs font-medium text-vd-primary tabular-nums">
                 v{updateReport ? releaseLabel(updateReport, true) : appVersion}
@@ -231,11 +242,7 @@ export function HostSettingsCenterView() {
             </div>
           </div>
         </div>
-        {updateFeedback && (
-          <p className={`text-xs ${updateFeedback.isError ? 'text-vd-error' : 'text-vd-secondary'}`}>
-            {updateFeedback.text}
-          </p>
-        )}
+        <LiveNotice isError={updateFeedback?.isError}>{updateFeedback?.text}</LiveNotice>
       </Card>
 
       <HostAdvancedCatalogPanel />

@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useId, useLayoutEffect, useRef, useState } from 'react';
 import { Pencil } from 'lucide-react';
 import { tr, useI18n } from '@/i18n';
 import { Button, Input } from '@/components/ui/Primitives';
@@ -10,11 +10,21 @@ export function AuthorizedDeviceName({ device }: { device: PairedClientRecord })
   const [draft, edit] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const [failed, setFailed] = useState(false);
-  const close = () => { edit(null); setFailed(false); };
+  const errorId = useId();
+  const trigger = useRef<HTMLButtonElement>(null);
+  const restoreFocus = useRef(false);
+  const close = () => { restoreFocus.current = true; edit(null); setFailed(false); };
+  useLayoutEffect(() => {
+    if (draft === null && restoreFocus.current) {
+      restoreFocus.current = false;
+      trigger.current?.focus();
+    }
+  }, [draft]);
   if (draft === null) return (
     <>
       <span className="text-sm font-semibold text-vd-fg break-all">{device.display_name}</span>
       <button type="button" className="rounded p-1 text-vd-muted hover:text-vd-primary hover:bg-vd-high"
+        ref={trigger}
         aria-label={tr('access.rename', device.display_name)} title={tr('access.editName')}
         onClick={() => edit(device.display_name)}>
         <Pencil className="h-3.5 w-3.5" />
@@ -34,11 +44,12 @@ export function AuthorizedDeviceName({ device }: { device: PairedClientRecord })
       else setFailed(true);
     }}>
       <Input autoFocus aria-label={tr('access.editName')} className="w-44 max-w-full text-sm" maxLength={64}
+        aria-describedby={failed ? errorId : undefined} required
         disabled={busy} value={draft} onChange={e => { edit(e.target.value); setFailed(false); }}
         onKeyDown={e => { if (!busy && e.key === 'Escape' && !e.nativeEvent.isComposing) close(); }} />
       <Button type="submit" size="xs" disabled={!value || busy}>{tr(busy ? 'network.saving' : 'network.save')}</Button>
       <Button type="button" variant="secondary" size="xs" disabled={busy} onClick={close}>{tr('stream.cancel')}</Button>
-      {failed && <p role="alert" className="basis-full text-xs text-vd-error">{tr('access.nameFailed')}</p>}
+      {failed && <p id={errorId} role="alert" className="basis-full text-xs text-vd-error">{tr('access.nameFailed')}</p>}
     </form>
   );
 }

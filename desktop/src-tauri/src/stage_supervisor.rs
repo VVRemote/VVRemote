@@ -185,12 +185,16 @@ impl StageSupervisor {
     }
 
     pub fn resolve_worker_binary(&self) -> Option<PathBuf> {
+        Self::find_worker(self.worker_bin_override.as_ref())
+    }
+
+    fn find_worker(worker_override: Option<&PathBuf>) -> Option<PathBuf> {
         let is_real_bin = |p: &Path| -> bool {
             std::fs::metadata(p)
                 .map(|m| m.is_file() && m.len() > 1024)
                 .unwrap_or(false)
         };
-        if let Some(ref p) = self.worker_bin_override
+        if let Some(p) = worker_override
             && is_real_bin(p)
         {
             return Some(p.clone());
@@ -288,7 +292,10 @@ impl StageSupervisor {
             st.security_alert_banner = None;
         }
 
-        let Some(worker_path) = self.resolve_worker_binary() else {
+        let worker_override = self.worker_bin_override.clone();
+        let Ok(Some(worker_path)) = tokio::task::spawn_blocking(move ||
+            Self::find_worker(worker_override.as_ref())
+        ).await else {
             let mut serialized = serde_json::to_string(&req).unwrap_or_default();
             serialized.zeroize();
             req.client_pkcs8_hex.zeroize();
@@ -378,7 +385,7 @@ impl StageSupervisor {
         req.client_pkcs8_hex.zeroize();
         req.easytier_pipe_json.zeroize();
 
-        let Ok(mut child) = cmd.spawn() else {
+        let Ok(Ok(mut child)) = tokio::task::spawn_blocking(move || cmd.spawn()).await else {
             payload_bytes.zeroize();
             let mut st = self.state.lock().expect("stage mutex");
             st.phase = StageLifecyclePhase::Failed;
@@ -415,14 +422,15 @@ impl StageSupervisor {
                         && let Some(store) = &self.store
                         && let Some(bits) = ev["experimentCapabilities"].as_u64().and_then(|v| u8::try_from(v).ok())
                     {
-                        store.remember_capabilities(&req.pinned_server_ed25519_hex, bits);
+                        let key = req.pinned_server_ed25519_hex.clone();
+                        let _ = store.write(move |s| s.remember_capabilities(&key, bits)).await;
                     }
                     match event {
                         Some("APPEARANCE") if saw_stage_ready => {
                             if let Some(store) = &self.store
                                 && let Ok(theme) = serde_json::from_value(ev["theme"].clone())
                             {
-                                let _ = store.save_theme(theme);
+                                let _ = store.write(move |s| s.save_theme(theme)).await;
                             }
                         }
                         Some("STAGE_READY") => {
@@ -433,14 +441,18 @@ impl StageSupervisor {
                             st.webview_destroyed_for_zero_ram = true;
                         }
                         Some("CONTROLLER_SETTINGS") if saw_stage_ready => {
-                            if let Some(store) = &self.store
-                                && let Err(error) = store.update_live(&req.pinned_server_ed25519_hex, &ev["changes"])
-                            {
-                                eprintln!("controller settings: {error}");
+                            if let Some(store) = &self.store {
+                                let key = req.pinned_server_ed25519_hex.clone();
+                                let saved = store.write(move |s| s.update_live(&key, &ev["changes"])).await;
+                                if let Err(error) = saved.and_then(|r| r) {
+                                    eprintln!("controller settings: {error}");
+                                }
                             }
                         }
                         Some("NETWORK_DEBUG") if saw_stage_ready => {
-                            if let Some(store) = &self.store { store.append_network_sample(&ev); }
+                            if let Some(store) = &self.store {
+                                let _ = store.write(move |s| s.append_network_sample(&ev)).await;
+                            }
                         }
                         Some("STAGE_ABORT") => {
                             structured_abort_code =
@@ -459,8 +471,11 @@ impl StageSupervisor {
             .and_then(|s| s.code())
             .unwrap_or(VIBE_ERR_EINVAL);
         let final_code = structured_abort_code.unwrap_or(os_code);
-        let pairing_target = if structured_abort_code == Some(VSP_CONNECT_ERR_SECURITY_PIN_REJECTED) {
-            self.store.as_ref().and_then(|store| store.suspend_pairing(&req.pinned_server_ed25519_hex, approval))
+        let pairing_target = if structured_abort_code == Some(VSP_CONNECT_ERR_SECURITY_PIN_REJECTED)
+            && let Some(store) = &self.store
+        {
+            let key = req.pinned_server_ed25519_hex;
+            store.write(move |s| s.suspend_pairing(&key, approval)).await.unwrap_or_default()
         } else {
             None
         };

@@ -18,8 +18,11 @@ const errors = {
 } as const;
 
 export function useHostPinStatus() {
-  const { hostStatus, pairedClients, pollHostRuntimeState, submitControllerPin, captureLocalHostPreview } =
-    useWorkbenchStore();
+  const hostStatus = useWorkbenchStore(s => s.hostStatus);
+  const pairedClients = useWorkbenchStore(s => s.pairedClients);
+  const pollHostRuntimeState = useWorkbenchStore(s => s.pollHostRuntimeState);
+  const submitControllerPin = useWorkbenchStore(s => s.submitControllerPin);
+  const captureLocalHostPreview = useWorkbenchStore(s => s.captureLocalHostPreview);
   const [controllerPin, setInput] = useState('');
   const [notice, setNotice] = useState<Notice | null>(null);
   const [pending, setPending] = useState<Submission | null>(null);
@@ -134,6 +137,9 @@ export function useHostPinStatus() {
 
   const message = pending ? (pending.attempt ? 'pair.pinSubmitted' : 'pair.pinSending')
     : notice?.id ?? (waiting ? 'pair.pinWaiting' : null);
-  const pinNotice = message ? { text: tr(message), isError: !!notice?.isError, pending: !!pending } : null;
+  const pinNotice = message ? {
+    text: tr(message), isError: !!notice?.isError, pending: !!pending,
+    invalid: message === 'errors.invalidPin' || message === 'pair.pinFailed',
+  } : null;
   return { controllerPin, setControllerPin, submitting: !!pending, pinNotice, submit };
 }

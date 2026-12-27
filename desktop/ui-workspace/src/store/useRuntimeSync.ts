@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { onLanguageRefresh } from '@/i18n';
 import { useAppUpdaterStore } from '@/features/update/useAppUpdater';
 import {
@@ -29,21 +29,55 @@ export function useActiveVisibility(): boolean {
   return visible && activeWorkerPid == null;
 }
 
-/**
- * Single declarative runtime coordinator mounted once in `<App />`:
- * - Pauses ALL periodic timers (`0 Hz`) when minimized/hidden or while native Stage streaming runs;
- * - Immediately reconciles host, fleet, adapter, and updater state on window resume/focus;
- * - Subscribes to Tauri push events (`vvremote://sync`, `vvremote://updater-report`, `vvremote://updater-download`);
- * - Refreshes localized Rust snapshots automatically when UI language switches.
- */
+function visible() {
+  return document.visibilityState === 'visible' && useWorkbenchStore.getState().stageStatus?.active_worker_pid == null;
+}
+
+// Do not queue ticks while a slow command is in flight. A focus refresh
+// also moves the next deadline, without restarting the other schedules.
+function repeat(delay: number, last: { current: number }, task: () => Promise<unknown>) {
+  let disposed = false;
+  let timer: number;
+  const schedule = () => {
+    const remaining = delay - (Date.now() - last.current);
+    timer = window.setTimeout(tick, Math.max(0, Math.min(remaining, delay)));
+  };
+  const tick = async () => {
+    if (disposed || !visible()) return;
+    const elapsed = Date.now() - last.current;
+    if (elapsed >= delay || elapsed < 0) {
+      last.current = Date.now();
+      await task();
+      last.current = Date.now();
+    }
+    if (!disposed) schedule();
+  };
+  schedule();
+  return () => { disposed = true; window.clearTimeout(timer); };
+}
+
+async function refreshFleet() {
+  const st = useWorkbenchStore.getState();
+  await Promise.all([
+    st.refreshControllerNetwork(),
+    st.activeSection === 'network' ? st.refreshControllerAdapterSnapshot().catch(() => null) : null,
+  ]);
+}
+
+// Each schedule is independent. A tab changes fleet cadence, never focus.
 export function useRuntimeSync() {
   const ready = useWorkbenchStore((s) => s.ready);
-  const activeSection = useWorkbenchStore((s) => s.activeSection);
-  const prewarmEnabled = useWorkbenchStore((s) => s.prewarmEnabled);
+  const fastFleet = useWorkbenchStore(s => s.activeSection === 'controller' || s.activeSection === 'network');
   const autoCheck = useAppUpdaterStore((s) => s.autoCheck);
   const previews = useAppUpdaterStore((s) => s.previews);
-  const uiActive = useActiveVisibility();
+  const installing = useAppUpdaterStore(s => s.installing);
+  const active = useActiveVisibility() && ready && hasTauriInternals();
   const pairing = useWorkbenchStore(s => !!s.pairingTicket);
+  const lastHost = useRef(0);
+  const lastFleet = useRef(0);
+  const lastDownload = useRef(0);
+  const resumed = useRef(false);
+  const initialized = useRef(false);
 
   useEffect(() => {
     return onLanguageRefresh(() => {
@@ -64,22 +98,27 @@ export function useRuntimeSync() {
         if (!st.ready) return;
         if (ev.payload === 'bootstrap' || ev.payload === 'language') {
           void st.bootstrap();
-        } else {
-          void st.pollHostRuntimeState();
-          void st.refreshControllerNetwork();
+        } else if (visible()) {
+          // Tray actions affect the host only, not LAN discovery or P2P.
+          void st.pollHostRuntimeState('changed');
         }
       });
+      if (disposed) return unSync();
+      unlisteners.push(unSync);
       const unUpdater = await listen<AppUpdateCheckReport>('vvremote://updater-report', (ev) => {
         if (!disposed && ev.payload) {
           useAppUpdaterStore.getState().receiveDaemonReport(ev.payload);
         }
       });
+      if (disposed) return unUpdater();
+      unlisteners.push(unUpdater);
       const unDownload = await listen<AppUpdateDownloadStatus>('vvremote://updater-download', (ev) => {
         if (!disposed && ev.payload) {
           useAppUpdaterStore.getState().applyDownloadSnapshot(ev.payload);
         }
       });
-      unlisteners.push(unSync, unUpdater, unDownload);
+      if (disposed) return unDownload();
+      unlisteners.push(unDownload);
     });
 
     return () => {
@@ -91,56 +130,61 @@ export function useRuntimeSync() {
   useEffect(() => {
     if (!ready || !hasTauriInternals()) return;
     useAppUpdaterStore.getState().syncPreferencesToDaemon();
-    void useAppUpdaterStore.getState().recoverActiveDownload();
   }, [ready]);
 
   useEffect(() => {
-    if (!ready || !uiActive || !hasTauriInternals()) return;
-    const timer = window.setInterval(() => {
-      void useWorkbenchStore.getState().pollHostRuntimeState();
-    }, pairing ? 700 : 1_800);
-    return () => window.clearInterval(timer);
-  }, [ready, uiActive, pairing]);
+    if (active && autoCheck) void useAppUpdaterStore.getState().checkForUpdates(false);
+  }, [active, autoCheck, previews]);
 
   useEffect(() => {
-    if (!ready || !uiActive || !hasTauriInternals()) return;
-    let lastFleetRefreshMs = 0;
-    const fleetCadenceMs =
-      activeSection === 'controller' || activeSection === 'network' ? 6_000 : 15_000;
-
-    const refreshFleetThrottled = (minGapMs: number) => {
+    if (!active) {
+      resumed.current = ready;
+      return;
+    }
+    const refresh = (resume: boolean) => {
+      if (!visible()) return;
       const now = Date.now();
-      if (now - lastFleetRefreshMs < minGapMs) return;
-      lastFleetRefreshMs = now;
-      const st = useWorkbenchStore.getState();
-      void st.refreshControllerNetwork(st.prewarmEnabled);
-      if (st.activeSection === 'network') {
-        void st.refreshControllerAdapterSnapshot();
+      if (resume || now - lastHost.current >= 700) {
+        lastHost.current = now;
+        void useWorkbenchStore.getState().pollHostRuntimeState();
+      }
+      if (resume || now - lastFleet.current >= 3_500) {
+        lastFleet.current = now;
+        void refreshFleet();
+      }
+      if (resume || now - lastDownload.current >= 3_500) {
+        lastDownload.current = now;
+        const updater = useAppUpdaterStore.getState();
+        void updater.recoverActiveDownload();
+        if (!resume && updater.autoCheck) void updater.checkForUpdates(false);
       }
     };
 
-    const resumeSync = () => {
-      if (document.visibilityState !== 'visible') return;
-      const st = useWorkbenchStore.getState();
-      if (st.stageStatus?.active_worker_pid != null) return;
-      void st.pollHostRuntimeState();
-      refreshFleetThrottled(3_500);
-      const up = useAppUpdaterStore.getState();
-      void up.recoverActiveDownload();
-      if (up.autoCheck) {
-        void up.checkForUpdates(false);
-      }
-    };
+    // Bootstrap has already supplied the first host, adapter and fleet snapshots.
+    if (resumed.current) refresh(true);
+    else if (!initialized.current) {
+      lastHost.current = lastFleet.current = lastDownload.current = Date.now();
+      void useAppUpdaterStore.getState().recoverActiveDownload();
+    }
+    resumed.current = false;
+    initialized.current = true;
+    const onFocus = () => refresh(false);
+    window.addEventListener('focus', onFocus);
+    return () => window.removeEventListener('focus', onFocus);
+  }, [ready, active]);
 
-    resumeSync();
-    const fleetTimer = window.setInterval(() => {
-      refreshFleetThrottled(fleetCadenceMs - 250);
-    }, fleetCadenceMs);
+  useEffect(() => {
+    if (active) return repeat(pairing ? 700 : 1_800, lastHost, useWorkbenchStore.getState().pollHostRuntimeState);
+  }, [active, pairing]);
 
-    window.addEventListener('focus', resumeSync);
-    return () => {
-      window.clearInterval(fleetTimer);
-      window.removeEventListener('focus', resumeSync);
-    };
-  }, [ready, uiActive, activeSection, prewarmEnabled, autoCheck, previews]);
+  useEffect(() => {
+    if (active) return repeat(fastFleet ? 6_000 : 15_000, lastFleet, refreshFleet);
+  }, [active, fastFleet]);
+
+  useEffect(() => {
+    if (active && installing) {
+      lastDownload.current = Date.now();
+      return repeat(600, lastDownload, useAppUpdaterStore.getState().recoverActiveDownload);
+    }
+  }, [active, installing]);
 }

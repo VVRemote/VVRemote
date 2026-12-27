@@ -10,7 +10,7 @@ import {
   SlidersHorizontal,
   Zap,
 } from 'lucide-react';
-import { Badge, Button, Card, Input, ModalDialog } from '@/components/ui/Primitives';
+import { Badge, Button, Card, Input, LiveNotice, ModalDialog } from '@/components/ui/Primitives';
 import {
   FleetCardsGrid,
   isPhysicalLanDevice,
@@ -38,25 +38,30 @@ function normalizeQuickTarget(raw: string): string {
   return trimmed.includes(':') ? trimmed : `${trimmed}:47999`;
 }
 
+type PairNotice = { text: string; isError: boolean };
+
 export function ControllerWorkbenchView() {
+  const fleet = useWorkbenchStore(s => s.fleet);
+  const fleetViewMode = useWorkbenchStore(s => s.fleetViewMode);
+  const streamPreset = useWorkbenchStore(s => s.streamPreset);
+  const shortcutPreview = useWorkbenchStore(s => s.shortcutPreview);
+  const securityAlert = useWorkbenchStore(s => s.stageStatus?.security_alert_banner);
+  const lastExitCode = useWorkbenchStore(s => s.stageStatus?.last_exit_code);
+  const rejected = useWorkbenchStore(s => s.stageStatus?.phase === 'security_pin_rejected'
+    ? s.stageStatus.pairing_target : null);
   const {
-    fleet,
-    fleetViewMode,
     setFleetViewMode,
     openDeviceSubView,
     editControllerSettings,
-    streamPreset,
     connectToRemoteDevice,
     buildShortcutCommand,
-    shortcutPreview,
-    stageStatus,
     dismissSecurityBanner,
     setActiveSection,
     pairRemoteDevice,
     registerRemoteHost,
     removeRemoteHost,
     bootstrap,
-  } = useWorkbenchStore();
+  } = useWorkbenchStore.getState();
 
   const [quickInput, setQuickInput] = useState('');
   const [keyPairTarget, setKeyPairTarget] = useState<FleetDeviceCard | null>(null);
@@ -66,10 +71,9 @@ export function ControllerWorkbenchView() {
     pin: string;
     waiting: boolean;
   } | null>(null);
-  const [pairStatusMsg, setPairStatusMsg] = useState<string | null>(null);
-  const [manualSaveNotice, setManualSaveNotice] = useState<{ text: string; isError: boolean } | null>(null);
+  const [pairStatusMsg, setPairStatusMsg] = useState<PairNotice | null>(null);
+  const [manualSaveNotice, setManualSaveNotice] = useState<PairNotice | null>(null);
 
-  const rejected = stageStatus?.phase === 'security_pin_rejected' ? stageStatus.pairing_target : null;
   const sameKey = (d: FleetDeviceCard) => Boolean(rejected?.ed25519_pubkey_hex)
     && d.ed25519_pubkey_hex.toLowerCase() === rejected?.ed25519_pubkey_hex.toLowerCase();
   const target = rejected && (fleet.find(sameKey) ?? rejected);
@@ -77,12 +81,16 @@ export function ControllerWorkbenchView() {
     .map(d => sameKey(d) ? { ...d, paired: false, connectable: false, apps: [] } : d);
   const pairedWallHosts = remoteHosts.filter((d) => d.paired && d.online !== false);
 
+  // Native failures can include the submitted URL. Keep invitations out of live regions.
+  const pair = (deviceId: string, endpoint: string, input: string) =>
+    pairRemoteDevice(deviceId, endpoint, input).catch(() => ({ ok: false, message: tr('connection.failed') }));
   const requestPin = (device: FleetDeviceCard) => {
     const pin = generateRandomPin6();
     setPairStatusMsg(null);
     setPinPairSession({ device, pin, waiting: true });
-    void pairRemoteDevice(device.device_id, device.endpoint, pin).then(res => {
-      setPairStatusMsg(res.message);
+    void pair(device.device_id, device.endpoint, pin).then(res => {
+      if (res.ok) setManualSaveNotice({ text: res.message, isError: false });
+      else setPairStatusMsg({ text: res.message, isError: true });
       setPinPairSession(cur => cur?.pin === pin ? (res.ok ? null : { ...cur, waiting: false }) : cur);
     });
   };
@@ -95,16 +103,16 @@ export function ControllerWorkbenchView() {
 
   return (
     <div className="flex flex-col gap-6">
-      {stageStatus?.security_alert_banner && !target && (
+      {securityAlert && !target && (
         <Card className="border-vd-error/45 bg-vd-error-box/40 p-4">
           <div className="flex flex-wrap items-start justify-between gap-3">
             <div className="flex items-start gap-2.5 min-w-0 flex-1">
               <ShieldAlert className="mt-0.5 h-5 w-5 shrink-0 text-vd-error" />
-              <div className="min-w-0">
+              <div role="alert" className="min-w-0">
                 <p className="text-sm font-semibold text-vd-fg">
-                  {stageStatus.last_exit_code === VSP_ERR_CONNECTION_TIMED_OUT ? tr('connection.disconnected') : tr('connection.failed')}
+                  {lastExitCode === VSP_ERR_CONNECTION_TIMED_OUT ? tr('connection.disconnected') : tr('connection.failed')}
                 </p>
-                <p className="mt-0.5 text-xs text-vd-muted">{stageStatus.security_alert_banner}</p>
+                <p className="mt-0.5 text-xs text-vd-muted">{securityAlert}</p>
               </div>
             </div>
             <Button variant="danger" size="xs" onClick={() => void dismissSecurityBanner()}>{tr('connection.close')}</Button>
@@ -126,7 +134,7 @@ export function ControllerWorkbenchView() {
             if (!target) return;
             if (target.startsWith('vsp://')) {
               if (hasMeshInvite(target)) setManualSaveNotice({ text: tr('connection.meshJoining'), isError: false });
-              const res = await pairRemoteDevice('', target, target);
+              const res = await pair('', target, target);
               setManualSaveNotice({ text: res.message, isError: !res.ok });
               if (res.ok) setQuickInput('');
               return;
@@ -150,39 +158,37 @@ export function ControllerWorkbenchView() {
         >
           <Input
             aria-label={tr('connection.addressOrKey')}
+            required aria-invalid={manualSaveNotice?.isError}
+            aria-describedby={hasMeshInvite(quickInput) ? 'address-room address-result' : 'address-result'}
             value={quickInput}
             type={hasMeshInvite(quickInput) ? 'password' : 'text'}
             autoComplete="off"
-            onChange={(e) => setQuickInput(e.target.value)}
+            onChange={(e) => { setQuickInput(e.target.value); setManualSaveNotice(null); }}
             placeholder={tr('connection.addressHint')}
             className="font-mono text-xs flex-1 min-w-[240px]"
           />
           <Button type="submit" variant="primary" disabled={!quickInput.trim()}>
             <Play className="h-4 w-4" />{tr('connection.connect')}</Button>
         </form>
-        {hasMeshInvite(quickInput) && <p className="text-xs text-vd-muted">{tr('connection.meshNotice')}</p>}
-        {manualSaveNotice && (
-          <p className={`text-xs ${manualSaveNotice.isError ? 'text-vd-error' : 'text-vd-secondary'}`}>
-            {manualSaveNotice.text}
-          </p>
-        )}
+        {hasMeshInvite(quickInput) && <p id="address-room" className="text-xs text-vd-muted">{tr('connection.meshNotice')}</p>}
+        <LiveNotice id="address-result" isError={manualSaveNotice?.isError}>{manualSaveNotice?.text}</LiveNotice>
       </Card>
 
       {shortcutPreview && (
         <Card className="border-vd-primary/40 bg-vd-primary/8 p-3.5">
-          <p className="text-xs font-medium text-vd-primary">{tr('connection.command')}</p>
+          <p role="status" className="text-xs font-medium text-vd-primary">{tr('connection.command')}</p>
           <code className="mt-1 block truncate font-mono text-xs text-vd-fg">{shortcutPreview}</code>
         </Card>
       )}
 
-      <section className="flex flex-col gap-3">
+      <section className="flex flex-col gap-3" aria-labelledby="devices-heading">
         <div className="flex flex-wrap items-center justify-between gap-3">
           <div className="flex flex-wrap items-center gap-3">
-            <h2 className="font-display text-base font-semibold text-vd-fg">{tr('connection.devices')}</h2>
+            <h2 id="devices-heading" className="font-display text-base font-semibold text-vd-fg">{tr('connection.devices')}</h2>
             <button
               type="button"
               onClick={() => setActiveSection('settings')}
-              className="inline-flex items-center gap-1 rounded-full border border-vd-border bg-vd-container px-2.5 py-0.5 font-mono text-xs text-vd-muted hover:border-vd-primary/50 hover:text-vd-fg cursor-pointer tabular-nums"
+              className="inline-flex items-center gap-1 rounded-full border border-vd-outline bg-vd-container px-2.5 py-0.5 font-mono text-xs text-vd-muted hover:border-vd-primary hover:text-vd-fg cursor-pointer tabular-nums"
             >
               <SlidersHorizontal className="h-3 w-3" />{tr('connection.defaults')} {formatResolutionShort(streamPreset.resolution)} · {streamPreset.fps ? streamPreset.fps + 'Hz' : tr('stream.followHost')}
             </button>
@@ -192,25 +198,27 @@ export function ControllerWorkbenchView() {
             <Badge tone="emerald">
               <span className="h-1.5 w-1.5 rounded-full bg-vd-secondary" />
               {remoteHosts.filter((d) => d.online !== false).length} {tr('connection.onlineCount')}</Badge>
-            <div className="inline-flex items-center rounded-[6px] border border-vd-border bg-vd-lowest p-0.5 gap-0.5">
+            <div className="inline-flex items-center rounded-[6px] border border-vd-outline bg-vd-lowest p-0.5 gap-0.5">
               <button
                 type="button"
+                aria-pressed={fleetViewMode === 'cards'}
                 onClick={() => setFleetViewMode('cards')}
                 className={cn(
                   'inline-flex items-center gap-1 rounded-[4px] px-2.5 py-1 text-xs font-medium cursor-pointer transition-colors',
                   fleetViewMode === 'cards'
-                    ? 'bg-vd-primary/15 text-vd-primary'
+                    ? 'bg-vd-primary text-vd-on-primary'
                     : 'text-vd-muted hover:text-vd-fg',
                 )}
               >
                 <LayoutList className="h-3.5 w-3.5" />{tr('connection.cards')}</button>
               <button
                 type="button"
+                aria-pressed={fleetViewMode === 'wall'}
                 onClick={() => setFleetViewMode('wall')}
                 className={cn(
                   'inline-flex items-center gap-1 rounded-[4px] px-2.5 py-1 text-xs font-medium cursor-pointer transition-colors',
                   fleetViewMode === 'wall'
-                    ? 'bg-vd-primary/15 text-vd-primary'
+                    ? 'bg-vd-primary text-vd-on-primary'
                     : 'text-vd-muted hover:text-vd-fg',
                 )}
               >
@@ -271,9 +279,9 @@ export function ControllerWorkbenchView() {
         <div className="rounded-[6px] border border-vd-border bg-vd-lowest py-4 text-center font-display text-3xl font-bold tracking-widest text-vd-primary tabular-nums">
           {pinPairSession ? `${pinPairSession.pin.slice(0, 3)} ${pinPairSession.pin.slice(3)}` : ''}
         </div>
-        <p className="text-xs text-vd-secondary">
-          {pinPairSession?.waiting ? tr('connection.waiting') : pairStatusMsg}
-        </p>
+        <LiveNotice isError={pairStatusMsg?.isError}>
+          {pinPairSession?.waiting ? tr('connection.waiting') : pairStatusMsg?.text}
+        </LiveNotice>
       </ModalDialog>
 
       <ModalDialog
@@ -289,14 +297,16 @@ export function ControllerWorkbenchView() {
               disabled={!pairingKeyInput.trim().startsWith('vsp://')}
               onClick={() => {
                 if (!keyPairTarget) return;
-                if (hasMeshInvite(pairingKeyInput)) setPairStatusMsg(tr('connection.meshJoining'));
-                void pairRemoteDevice(
+                if (hasMeshInvite(pairingKeyInput)) setPairStatusMsg({ text: tr('connection.meshJoining'), isError: false });
+                void pair(
                   keyPairTarget.device_id,
                   keyPairTarget.endpoint,
                   pairingKeyInput.trim(),
                 ).then((res) => {
-                  setPairStatusMsg(res.message);
-                  if (res.ok) setKeyPairTarget(null);
+                  if (res.ok) {
+                    setManualSaveNotice({ text: res.message, isError: false });
+                    setKeyPairTarget(null);
+                  } else setPairStatusMsg({ text: res.message, isError: true });
                 });
               }}
             >{tr('connection.confirm')}</Button>
@@ -305,16 +315,18 @@ export function ControllerWorkbenchView() {
       >
         <Input
           aria-label={tr('connection.key')}
+          required aria-invalid={pairStatusMsg?.isError}
+          aria-describedby={hasMeshInvite(pairingKeyInput) ? 'pair-room pair-result' : 'pair-result'}
           maxLength={8192}
           type="password"
           autoComplete="off"
           value={pairingKeyInput}
-          onChange={(e) => setPairingKeyInput(e.target.value.trim())}
+          onChange={(e) => { setPairingKeyInput(e.target.value.trim()); setPairStatusMsg(null); }}
           placeholder={tr('connection.pasteKey')}
           className="font-mono text-xs"
         />
-        {hasMeshInvite(pairingKeyInput) && <p className="text-xs text-vd-muted">{tr('connection.meshNotice')}</p>}
-        {pairStatusMsg && <p className="text-xs text-vd-secondary">{pairStatusMsg}</p>}
+        {hasMeshInvite(pairingKeyInput) && <p id="pair-room" className="text-xs text-vd-muted">{tr('connection.meshNotice')}</p>}
+        <LiveNotice id="pair-result" isError={pairStatusMsg?.isError}>{pairStatusMsg?.text}</LiveNotice>
       </ModalDialog>
     </div>
   );

@@ -61,21 +61,27 @@ function formatPrimaryAppTitle(host: FleetDeviceCard): string {
   return first.title;
 }
 
-function renderRouteBadge(route: FleetRouteBadge, paired = false) {
+function routeLabel(route: FleetRouteBadge, paired = false) {
   switch (route) {
     case 'lan_direct':
-      return <Badge tone="emerald">{tr('devices.lan')}</Badge>;
+      return tr('devices.lan');
     case 'p2p_hole_punched':
-      return <Badge tone="sky">{tr('devices.p2p')}</Badge>;
+      return tr('devices.p2p');
     case 'mesh_pending':
-      return <Badge tone="sky">{tr('devices.checking')}</Badge>;
+      return tr('devices.checking');
     case 'socks5':
-      return <Badge tone="sky">{tr('devices.proxy')}</Badge>;
+      return tr('devices.proxy');
     case 'relay_pending_auth':
-      return <Badge tone="amber">{paired ? tr('devices.relay') : tr('devices.unpairedRelay')}</Badge>;
+      return paired ? tr('devices.relay') : tr('devices.unpairedRelay');
     case 'self_local_host':
-      return <Badge tone="emerald">{tr('devices.local')}</Badge>;
+      return tr('devices.local');
   }
+}
+
+function renderRouteBadge(route: FleetRouteBadge, paired = false) {
+  const tone = route === 'lan_direct' || route === 'self_local_host' ? 'emerald'
+    : route === 'relay_pending_auth' ? 'amber' : 'sky';
+  return <Badge tone={tone}>{routeLabel(route, paired)}</Badge>;
 }
 
 function DeviceOsIcon({ device }: { device: FleetDeviceCard }) {
@@ -140,13 +146,14 @@ export function FleetCardsGrid({
       {remoteOnly.map((device) => (
         <Card
           key={device.device_id}
+          role="article" aria-label={device.display_name}
           className={cn(
             'h-full p-4 flex flex-col justify-between gap-3.5',
             device.paired ? 'hover:border-vd-primary/50' : 'hover:border-vd-tertiary/50',
           )}
         >
           <div className="flex flex-col gap-3">
-            <header className="flex items-start justify-between gap-2">
+            <div className="flex items-start justify-between gap-2">
               <div className="flex items-center gap-3 min-w-0">
                 <DeviceOsIcon device={device} />
                 <div className="min-w-0">
@@ -159,7 +166,7 @@ export function FleetCardsGrid({
                 </div>
               </div>
               {renderRouteBadge(device.route_badge, device.paired)}
-            </header>
+            </div>
 
             <div className="grid grid-cols-3 gap-2 rounded-[6px] border border-vd-border/70 bg-vd-container p-3">
               <div>
@@ -193,7 +200,7 @@ export function FleetCardsGrid({
           </div>
 
           {device.paired ? (
-            <footer className="flex flex-wrap items-center justify-between gap-2 pt-1">
+            <div className="flex flex-wrap items-center justify-between gap-2 pt-1">
               <span className="text-xs text-vd-muted">
                 {device.hdr10_capable ? tr('devices.hdrPaired') : tr('devices.paired')}
               </span>
@@ -207,7 +214,7 @@ export function FleetCardsGrid({
                   aria-label={tr('devices.filesFor', device.display_name)}
                   title={tr('nav.files')}
                   onClick={() => onOpenSubView(device.device_id, 'transfer')}
-                  className="group inline-flex h-8 items-center justify-center rounded-[6px] border border-vd-border bg-vd-high px-2 text-xs font-medium text-vd-fg transition-colors duration-120 hover:bg-vd-highest cursor-pointer"
+                  className="group inline-flex h-8 items-center justify-center rounded-[6px] border border-vd-outline bg-vd-high px-2 text-xs font-medium text-vd-fg transition-colors duration-120 hover:bg-vd-highest cursor-pointer"
                 >
                   <FolderSync className="h-3.5 w-3.5 shrink-0" />
                   <span className="max-w-0 overflow-hidden whitespace-nowrap opacity-0 transition-[max-width,opacity,margin] duration-120 ease-out group-hover:ml-1.5 group-hover:max-w-24 group-hover:opacity-100 group-focus-visible:ml-1.5 group-focus-visible:max-w-24 group-focus-visible:opacity-100">{tr('nav.files')}</span>
@@ -217,7 +224,7 @@ export function FleetCardsGrid({
                   aria-label={tr('devices.appsFor', device.display_name)}
                   title={tr('nav.applications')}
                   onClick={() => onOpenSubView(device.device_id, 'apps')}
-                  className="group inline-flex h-8 items-center justify-center rounded-[6px] border border-vd-border bg-vd-high px-2 text-xs font-medium text-vd-fg transition-colors duration-120 hover:bg-vd-highest cursor-pointer"
+                  className="group inline-flex h-8 items-center justify-center rounded-[6px] border border-vd-outline bg-vd-high px-2 text-xs font-medium text-vd-fg transition-colors duration-120 hover:bg-vd-highest cursor-pointer"
                 >
                   <LayoutGrid className="h-3.5 w-3.5 shrink-0" />
                   <span className="max-w-0 overflow-hidden whitespace-nowrap opacity-0 transition-[max-width,opacity,margin] duration-120 ease-out group-hover:ml-1.5 group-hover:max-w-20 group-hover:opacity-100 group-focus-visible:ml-1.5 group-focus-visible:max-w-20 group-focus-visible:opacity-100">{tr('nav.applications')}</span>
@@ -231,7 +238,7 @@ export function FleetCardsGrid({
                       aria-label={tr('devices.removeCustom', device.display_name)}
                       title={tr('devices.removeSaved')}
                       onClick={() => onRemoveCustomHost(device.device_id)}
-                      className="inline-flex h-8 w-8 items-center justify-center rounded-[6px] border border-vd-border bg-vd-high text-vd-muted hover:bg-vd-highest hover:text-vd-error cursor-pointer"
+                      className="inline-flex h-8 w-8 items-center justify-center rounded-[6px] border border-vd-outline bg-vd-high text-vd-muted hover:bg-vd-highest hover:text-vd-error cursor-pointer"
                     >
                       <Trash2 className="h-3.5 w-3.5" />
                     </button>
@@ -241,16 +248,16 @@ export function FleetCardsGrid({
                   aria-label={tr('devices.shortcutFor', device.display_name)}
                   title={tr('devices.createShortcut')}
                   onClick={() => onBuildShortcut(device)}
-                  className="inline-flex h-8 w-8 items-center justify-center rounded-[6px] border border-vd-border bg-vd-high text-vd-muted hover:bg-vd-highest hover:text-vd-fg cursor-pointer"
+                  className="inline-flex h-8 w-8 items-center justify-center rounded-[6px] border border-vd-outline bg-vd-high text-vd-muted hover:bg-vd-highest hover:text-vd-fg cursor-pointer"
                 >
                   <Link2 className="h-3.5 w-3.5" />
                 </button>
                 <Button variant="primary" size="sm" disabled={!device.connectable || device.online === false} onClick={() => onConnect(device)}>
                   <Monitor className="h-3.5 w-3.5" />{tr('nav.openDesktop')}</Button>
               </div>
-            </footer>
+            </div>
           ) : (
-            <footer className="flex flex-wrap items-center justify-between gap-2 pt-1">
+            <div className="flex flex-wrap items-center justify-between gap-2 pt-1">
               <span className="font-mono text-xs text-vd-tertiary">{tr('devices.unpaired')}</span>
               <div className="flex items-center gap-1.5">
                 {device.device_id.startsWith('unpaired-') && onRemoveCustomHost && (
@@ -259,7 +266,7 @@ export function FleetCardsGrid({
                     aria-label={tr('devices.removeUnpaired', device.display_name)}
                     title={tr('devices.remove')}
                     onClick={() => onRemoveCustomHost(device.device_id)}
-                    className="inline-flex h-8 w-8 items-center justify-center rounded-[6px] border border-vd-border bg-vd-high text-vd-muted hover:bg-vd-highest hover:text-vd-error cursor-pointer"
+                    className="inline-flex h-8 w-8 items-center justify-center rounded-[6px] border border-vd-outline bg-vd-high text-vd-muted hover:bg-vd-highest hover:text-vd-error cursor-pointer"
                   >
                     <Trash2 className="h-3.5 w-3.5" />
                   </button>
@@ -271,7 +278,7 @@ export function FleetCardsGrid({
                 <Button variant="amber" size="sm" onClick={() => onRequestKeyPair(device)}>
                   <QrCode className="h-3.5 w-3.5" />{tr('devices.keyPairing')}</Button>
               </div>
-            </footer>
+            </div>
           )}
         </Card>
       ))}
@@ -302,10 +309,12 @@ export function FleetScreenWallGrid({
         const dotColor = isLan ? 'bg-vd-secondary' : isRelay ? 'bg-vd-tertiary' : 'bg-vd-primary';
         const textColor = isLan ? 'text-vd-secondary' : isRelay ? 'text-vd-tertiary' : 'text-vd-primary';
         return (
-          <Card key={host.device_id} className="p-3.5 flex flex-col justify-between gap-3">
-            <header className="flex items-center justify-between gap-2">
+          <Card key={host.device_id} role="article" aria-label={host.display_name}
+            className="p-3.5 flex flex-col justify-between gap-3">
+            <div className="flex items-center justify-between gap-2">
               <div className="flex items-center gap-2 min-w-0">
-                <span className={cn('h-2 w-2 shrink-0 rounded-full', dotColor)} />
+                <span role="img" aria-label={routeLabel(host.route_badge, host.paired)}
+                  className={cn('h-2 w-2 shrink-0 rounded-full', dotColor)} />
                 <h3 className="truncate font-display text-sm font-semibold text-vd-fg">
                   {host.display_name}
                 </h3>
@@ -313,7 +322,7 @@ export function FleetScreenWallGrid({
               <span className={cn('font-mono text-xs tabular-nums', textColor)}>
                 {host.route_badge === 'socks5' ? 'SOCKS5' : `${host.rtt_ms} ms`} · {formatResolutionShort(host.max_resolution)} {host.max_fps}Hz
               </span>
-            </header>
+            </div>
             <div className="aspect-video w-full rounded-[6px] border border-vd-border bg-vd-lowest p-3.5 flex flex-col justify-between">
               <span className="font-mono text-xs text-vd-muted">
                 {formatPrimaryAppTitle(host)}
@@ -328,11 +337,12 @@ export function FleetScreenWallGrid({
                 <span>{wallTag}</span>
               </div>
             </div>
-            <footer className="flex items-center justify-end gap-2">
-              <Button variant="outline" size="xs" onClick={() => onOpenApps(host.device_id)}>{tr('nav.applications')}</Button>
-              <Button variant="primary" size="sm" onClick={() => onConnect(host)}>
+            <div className="flex items-center justify-end gap-2">
+              <Button variant="outline" size="xs" aria-description={host.display_name}
+                onClick={() => onOpenApps(host.device_id)}>{tr('nav.applications')}</Button>
+              <Button variant="primary" size="sm" aria-description={host.display_name} onClick={() => onConnect(host)}>
                 <Monitor className="h-3.5 w-3.5" />{tr('devices.takeControl')}</Button>
-            </footer>
+            </div>
           </Card>
         );
       })}

@@ -7,7 +7,6 @@ use vibe_quic_core::{
     controller_route::ControllerRoute,
     crypto_pair::hex_decode_32,
     file_transfer::{StandaloneFileSession,client_list_dir_json,download_remote_item},
-    phys_dns::resolve_first_endpoint_addr,
 };
 
 async fn connect(state:&AppDaemonState, device:&str) -> Result<(StandaloneFileSession,[u8;32]),String> {
@@ -17,13 +16,12 @@ async fn connect(state:&AppDaemonState, device:&str) -> Result<(StandaloneFileSe
         .ok_or(crate::ui_language::choose_paired())?;
     let pk = hex_decode_32(&card.ed25519_pubkey_hex).map_err(|_|crate::ui_language::invalid_identity())?;
     let identity = state.store.controller_identity();
-    let endpoint = state.stage_sup.peers.fleet(&saved, identity).into_iter()
+    let endpoint = state.stage_sup.peers.fleet_for_store(&state.store).await?.into_iter()
         .find(|h| h.paired && !h.is_self_host
             && (h.device_id == device || h.ed25519_pubkey_hex.eq_ignore_ascii_case(&card.ed25519_pubkey_hex)))
         .map(|h| h.endpoint)
         .unwrap_or_else(|| card.endpoint.clone());
-    let address = tokio::task::spawn_blocking(move || resolve_first_endpoint_addr(&endpoint))
-        .await.map_err(|e|e.to_string())??;
+    let address = crate::controller_net::resolve_endpoint(&endpoint).await?;
     let session = tokio::time::timeout(Duration::from_secs(5),
         StandaloneFileSession::connect(address,identity,pk,ControllerRoute::current()?))
         .await.map_err(|_|crate::ui_language::file_timeout())??;

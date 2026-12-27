@@ -113,28 +113,34 @@ pub fn find_embedded_pkzip_offset(pe_bytes: &[u8]) -> Option<usize> {
 }
 
 pub async fn query_host_audio_driver_status(host_ipc: &HostIpcClient) -> HostAudioDriverStatus {
-    if let Ok(diag) = host_ipc.call_raw_ipc("host.get_diagnostics", json!({})).await {
-        if let Some(supported) = diag.get("audio_supported_os").and_then(|v| v.as_bool()) {
-            let phys = diag
-                .get("audio_physical_render_count")
-                .and_then(|v| v.as_u64())
-                .unwrap_or(0) as u32;
-            let installed = diag
-                .get("audio_virtual_sink_installed")
-                .and_then(|v| v.as_bool())
-                .unwrap_or(false);
-            let name = diag
-                .get("audio_virtual_sink_name")
-                .and_then(|v| v.as_str())
-                .unwrap_or("")
-                .to_string();
-            return HostAudioDriverStatus {
-                supported_os: supported,
-                physical_render_count: phys,
-                virtual_sink_installed: installed,
-                virtual_sink_name: name,
-            };
-        }
+    let diagnostics = host_ipc.call_raw_ipc("host.get_diagnostics", json!({})).await
+        .unwrap_or_default();
+    audio_status_from_diagnostics(&diagnostics).await
+}
+
+/// Bootstrap already has the complete diagnostics snapshot. Do not make a
+/// second host request or enumerate audio endpoints twice.
+pub(crate) async fn audio_status_from_diagnostics(diag: &serde_json::Value) -> HostAudioDriverStatus {
+    if let Some(supported) = diag.get("audio_supported_os").and_then(|v| v.as_bool()) {
+        let phys = diag
+            .get("audio_physical_render_count")
+            .and_then(|v| v.as_u64())
+            .unwrap_or(0) as u32;
+        let installed = diag
+            .get("audio_virtual_sink_installed")
+            .and_then(|v| v.as_bool())
+            .unwrap_or(false);
+        let name = diag
+            .get("audio_virtual_sink_name")
+            .and_then(|v| v.as_str())
+            .unwrap_or("")
+            .to_string();
+        return HostAudioDriverStatus {
+            supported_os: supported,
+            physical_render_count: phys,
+            virtual_sink_installed: installed,
+            virtual_sink_name: name,
+        };
     }
     fallback_os_audio_probe().await
 }
@@ -228,14 +234,15 @@ async fn install_valve_driver_platform(
         });
     }
 
-    let nefcon_hint = std::env::current_exe()
-        .ok()
-        .and_then(|p| p.parent().map(|d| d.join("drivers\\sudovda\\nefconc.exe")))
-        .filter(|p| p.is_file())
-        .map(|p| p.to_string_lossy().into_owned())
-        .unwrap_or_default();
-
-    let step_msg = tokio::task::spawn_blocking(move || run_windows_valve_cdn_install(&nefcon_hint))
+    let step_msg = tokio::task::spawn_blocking(|| {
+        let nefcon_hint = std::env::current_exe()
+            .ok()
+            .and_then(|p| p.parent().map(|d| d.join("drivers\\sudovda\\nefconc.exe")))
+            .filter(|p| p.is_file())
+            .map(|p| p.to_string_lossy().into_owned())
+            .unwrap_or_default();
+        run_windows_valve_cdn_install(&nefcon_hint)
+    })
         .await
         .map_err(|e| crate::ui_language::driver_stopped(&e))??;
 
@@ -665,4 +672,17 @@ mod tests {
         let unconfirmed = rt.block_on(install_valve_virtual_audio_driver(false, &ipc));
         assert!(unconfirmed.is_err());
     }
+}
+
+#[tokio::test]
+async fn audio_status_uses_the_host_snapshot_without_an_os_probe() {
+    let audio = audio_status_from_diagnostics(&json!({
+        "audio_supported_os": true,
+        "audio_physical_render_count": 3,
+        "audio_virtual_sink_installed": true,
+        "audio_virtual_sink_name": "sample"
+    })).await;
+    assert_eq!(audio.physical_render_count, 3);
+    assert!(audio.supported_os && audio.virtual_sink_installed);
+    assert_eq!(audio.virtual_sink_name, "sample");
 }

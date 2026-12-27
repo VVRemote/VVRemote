@@ -4,43 +4,7 @@ import { CloudUpload, FolderPlus, Upload } from 'lucide-react';
 import { Button } from '@/components/ui/Primitives';
 import { invokeDesktopCommand, type PickedFileEntry } from '@/lib/tauriBridge';
 import { useWorkbenchStore } from '@/store/useWorkbenchStore';
-
-export const HOST_DROP_STATUS_EVENT = 'vvremote:host-push-status';
-
-export interface HostPushStatusDetail {
-  text: string;
-  isError: boolean;
-}
-
-export async function dispatchHostFilesToController(paths: string[]): Promise<HostPushStatusDetail> {
-  const cleaned = paths.map((p) => p.trim()).filter(Boolean);
-  if (cleaned.length === 0) {
-    return { text: tr('push.nothing'), isError: true };
-  }
-  const res = await invokeDesktopCommand<{
-    ok: boolean;
-    offer_id?: number;
-    error?: string;
-    message?: string;
-  }>('host_push_files_to_controller', { paths: cleaned }).catch((err): {
-    ok: boolean;
-    offer_id?: number;
-    error?: string;
-    message?: string;
-  } => ({
-    ok: false,
-    message: String(err),
-  }));
-  const firstLeaf = cleaned[0].split(/[\\/]/).filter(Boolean).pop() ?? cleaned[0];
-  const summary = cleaned.length > 1 ? tr('transfer.items', firstLeaf, cleaned.length) : firstLeaf;
-  const detail: HostPushStatusDetail = res.ok
-    ? { text: tr('push.sent', summary), isError: false }
-    : { text: res.error ?? res.message ?? tr('push.failure'), isError: true };
-  if (typeof window !== 'undefined') {
-    window.dispatchEvent(new CustomEvent<HostPushStatusDetail>(HOST_DROP_STATUS_EVENT, { detail }));
-  }
-  return detail;
-}
+import { dispatchHostFilesToController, HOST_DROP_STATUS_EVENT, type HostPushStatusDetail } from './dispatchHostFiles';
 
 export function HostFilePushCard() {
   const hostStatus = useWorkbenchStore((s) => s.hostStatus);
@@ -103,7 +67,8 @@ export function HostFilePushCard() {
         <div className="min-w-0">
           <span className="block text-xs font-medium text-vd-fg">{tr('push.sendTo')} {clientName}
           </span>
-          <span className={`block truncate text-xs ${notice ? (notice.isError ? 'text-vd-error' : 'text-vd-secondary') : 'text-vd-muted'}`}>
+          <span role={notice?.isError ? 'alert' : 'status'}
+            className={`block break-words text-xs ${notice ? (notice.isError ? 'text-vd-error' : 'text-vd-secondary') : 'text-vd-muted'}`}>
             {notice ? notice.text : tr('push.hint')}
           </span>
         </div>

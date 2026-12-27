@@ -3,9 +3,12 @@ import { Camera, Check, Keyboard, Monitor } from 'lucide-react';
 import { Badge, Button } from '@/components/ui/Primitives';
 import { tr } from '@/i18n';
 import { invokeDesktopCommand } from '@/lib/tauriBridge';
+import { sharedRefresh } from '@/store/refresh';
+import { useActiveVisibility } from '@/store/useRuntimeSync';
 import { useWorkbenchStore } from '@/store/useWorkbenchStore';
 
 type Grants = { screen: boolean; input: boolean };
+const readPermissions = sharedRefresh(() => invokeDesktopCommand<Grants>('macos_host_permissions', { request: null }));
 
 export function MacHostPermissions() {
   const preview = useWorkbenchStore((state) => state.captureLocalHostPreview);
@@ -13,12 +16,15 @@ export function MacHostPermissions() {
   const [pending, setPending] = useState(false);
   const [failed, setFailed] = useState(false);
   const sequence = useRef(0);
+  const uiActive = useActiveVisibility();
 
   const refresh = useCallback(async (request?: keyof Grants) => {
     const id = ++sequence.current;
     setPending(true);
     try {
-      const result = await invokeDesktopCommand<Grants>('macos_host_permissions', { request: request ?? null });
+      const result = request
+        ? await invokeDesktopCommand<Grants>('macos_host_permissions', { request })
+        : await readPermissions();
       if (sequence.current !== id) return;
       setFailed(false);
       setGrants(result);
@@ -30,6 +36,7 @@ export function MacHostPermissions() {
   }, []);
 
   useEffect(() => {
+    if (!uiActive) return;
     const check = () => void refresh();
     check();
     window.addEventListener('focus', check);
@@ -37,7 +44,7 @@ export function MacHostPermissions() {
       sequence.current++;
       window.removeEventListener('focus', check);
     };
-  }, [refresh]);
+  }, [refresh, uiActive]);
 
   return (
     <div className="flex flex-col gap-3 rounded-md border border-vd-border bg-vd-container p-3">

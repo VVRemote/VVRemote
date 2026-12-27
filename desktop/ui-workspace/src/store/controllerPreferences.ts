@@ -1,9 +1,45 @@
 import type { StateCreator } from 'zustand';
 import { invokeDesktopCommand, type WorkbenchBootstrapPayload } from '@/lib/tauriBridge';
-import { DEFAULT_STREAM_PRESET, type WorkbenchStore, type StreamPresetState } from './workbenchTypes';
+import { DEFAULT_STREAM_PRESET, type DeviceSetting, type WorkbenchStore, type StreamPresetState } from './workbenchTypes';
 
 let writes = Promise.resolve();
 export function pendingPreferences() { return writes; }
+
+type Profiles = Pick<WorkbenchStore, 'streamPreset' | 'devicePresets' | 'deviceOverrides'>;
+type Changes = Partial<Pick<StreamPresetState, DeviceSetting>>;
+type Edit = { hostKey: string | null; changes: Changes; follow: DeviceSetting[] };
+const profileFields = Object.keys(DEFAULT_STREAM_PRESET).filter((field): field is DeviceSetting =>
+  field !== 'downloadDir' && field !== 'virtualScale' && field !== 'physicalScale');
+
+function effective(defaults: StreamPresetState, saved: Partial<StreamPresetState>, pinned: DeviceSetting[]) {
+  const result = {
+    ...defaults, experimentRequests: -1,
+    virtualScale: saved.virtualScale ?? 0, physicalScale: saved.physicalScale ?? 0,
+  };
+  for (const field of pinned) {
+    if (saved[field] !== undefined) Object.assign(result, { [field]: saved[field] });
+  }
+  return result;
+}
+
+function applyEdit(state: Profiles, { hostKey, changes, follow }: Edit): Profiles {
+  const { streamPreset, devicePresets, deviceOverrides } = state;
+  if (!hostKey) {
+    const defaults = { ...streamPreset, ...changes };
+    const devices = Object.fromEntries(Object.entries(devicePresets).map(([key, device]) =>
+      [key, effective(defaults, device, deviceOverrides[key] ?? [])]));
+    return { streamPreset: defaults, devicePresets: devices, deviceOverrides };
+  }
+  const pinned = new Set(deviceOverrides[hostKey]);
+  for (const field of profileFields) if (changes[field] !== undefined) pinned.add(field);
+  for (const field of follow) pinned.delete(field);
+  const fields = [...pinned];
+  const device = effective(streamPreset, { ...devicePresets[hostKey], ...changes }, fields);
+  return {
+    streamPreset, devicePresets: { ...devicePresets, [hostKey]: device },
+    deviceOverrides: { ...deviceOverrides, [hostKey]: fields },
+  };
+}
 
 export function restoreProfiles(
   data: WorkbenchBootstrapPayload,
@@ -13,11 +49,18 @@ export function restoreProfiles(
   const streamPreset = { ...current.streamPreset, ...data.controller_profiles?.defaults, downloadDir };
   if (streamPreset.experimentRequests < 0) streamPreset.experimentRequests = 0;
   const devicePresets: Record<string, StreamPresetState> = {};
+  const deviceOverrides: Record<string, DeviceSetting[]> = {};
   const saved = data.controller_profiles?.devices ?? current.devicePresets;
+  const overrides = data.controller_profiles ? data.controller_profiles.overrides : current.deviceOverrides;
   for (const pc of data.fleet) {
     if (!pc.paired || pc.is_self_host || !pc.ed25519_pubkey_hex) continue;
     const key = pc.ed25519_pubkey_hex.toLowerCase();
-    devicePresets[key] = { ...streamPreset, ...(saved[key] ?? { experimentRequests: -1 }), downloadDir };
+    const device = saved[key] ?? {};
+    const fields = saved[key] && overrides?.[key];
+    deviceOverrides[key] = profileFields.filter((field) => fields
+      ? fields.includes(field)
+      : device[field] !== undefined && device[field] !== (field === 'experimentRequests' ? -1 : streamPreset[field]));
+    devicePresets[key] = effective(streamPreset, device, deviceOverrides[key]);
   }
   const selected = current.deviceSubView.mode === 'settings' ? current.settingsTarget : null;
   const target = selected && devicePresets[selected]
@@ -25,7 +68,7 @@ export function restoreProfiles(
     : undefined;
   const deviceCapabilities = data.controller_profiles?.capabilities ?? {};
   return {
-    streamPreset, devicePresets, deviceCapabilities,
+    streamPreset, devicePresets, deviceOverrides, deviceCapabilities,
     settingsTarget: target ? selected : null,
     deviceSubView: current.deviceSubView.mode !== 'settings' ? current.deviceSubView
       : target ? { mode: 'settings' as const, deviceId: target.device_id }
@@ -34,46 +77,64 @@ export function restoreProfiles(
 }
 
 type ProfileActions = Pick<WorkbenchStore, 'editControllerSettings' | 'updateStreamPreset' | 'resetStreamPresetDefaults'>;
-export const createProfileActions: StateCreator<WorkbenchStore, [], [], ProfileActions> = (set, get) => ({
-  editControllerSettings: (key) => {
-    const host = key?.toLowerCase() ?? null;
-    if (!host) {
-      get().setActiveSection('settings');
-      return;
-    }
-    const pc = get().fleet.find((entry) =>
-      entry.paired && !entry.is_self_host && entry.ed25519_pubkey_hex.toLowerCase() === host);
-    if (!pc || !get().devicePresets[host]) return;
-    set({ activeSection: 'controller', settingsTarget: host, deviceSubView: { mode: 'settings', deviceId: pc.device_id } });
-  },
-  updateStreamPreset: (patch) => {
-    const { settingsTarget: hostKey, devicePresets, streamPreset } = get();
-    if ('downloadDir' in patch) {
-      set({ streamPreset: { ...streamPreset, downloadDir: patch.downloadDir || '' } });
-      return;
-    }
-    const current = hostKey ? devicePresets[hostKey] : streamPreset;
-    if (!current) return;
-    const next = { ...current, ...patch };
-    if (hostKey) set({ devicePresets: { ...devicePresets, [hostKey]: next } });
-    else set({ streamPreset: next });
-    const { downloadDir: _localDirectory, ...settings } = next;
+export const createProfileActions: StateCreator<WorkbenchStore, [], [], ProfileActions> = (set, get) => {
+  const pending: Edit[] = [];
+  let confirmed: Profiles;
+
+  function save(edit: Edit) {
+    const { hostKey, changes, follow } = edit;
+    const { streamPreset, devicePresets, deviceOverrides } = get();
+    if (hostKey && !devicePresets[hostKey]) return;
+    const before = { streamPreset, devicePresets, deviceOverrides };
+    if (!pending.length) confirmed = before;
+    pending.push(edit);
+    set({ ...applyEdit(before, edit), ...(pending.length === 1 && { settingsError: null }) });
+    const settings = { ...changes, ...Object.fromEntries(follow.map(field => [field, null])) };
     writes = writes.then(async () => {
       try {
         await invokeDesktopCommand('save_controller_settings', { hostKey, settings });
-        set({ settingsError: null });
+        confirmed = applyEdit(confirmed, edit);
       } catch (error) {
-        set({ settingsError: String(error) });
-        const state = get();
-        if (hostKey && state.devicePresets[hostKey] === next) {
-          set({ devicePresets: { ...state.devicePresets, [hostKey]: current } });
-        } else if (!hostKey && state.streamPreset === next) set({ streamPreset: current });
+        // Reapply later edits over the last successful save. A failed default
+        // change must roll back every device that was following that field.
+        const next = pending.slice(1).reduce(applyEdit, confirmed);
+        set({ ...next, streamPreset: { ...next.streamPreset, downloadDir: get().streamPreset.downloadDir },
+          settingsError: String(error) });
+      } finally {
+        pending.shift();
       }
     });
-  },
-  resetStreamPresetDefaults: () => {
-    const { settingsTarget, streamPreset, updateStreamPreset } = get();
-    const { downloadDir: _localDirectory, ...template } = settingsTarget ? streamPreset : DEFAULT_STREAM_PRESET;
-    updateStreamPreset({ ...template, experimentRequests: settingsTarget ? -1 : 0 });
-  },
-});
+  }
+
+  return {
+    editControllerSettings: (key) => {
+      const host = key?.toLowerCase() ?? null;
+      if (!host) {
+        get().setActiveSection('settings');
+        return;
+      }
+      const pc = get().fleet.find((entry) =>
+        entry.paired && !entry.is_self_host && entry.ed25519_pubkey_hex.toLowerCase() === host);
+      if (!pc || !get().devicePresets[host]) return;
+      set({ activeSection: 'controller', settingsTarget: host, deviceSubView: { mode: 'settings', deviceId: pc.device_id } });
+    },
+    updateStreamPreset: (patch) => {
+      const { settingsTarget: hostKey, streamPreset } = get();
+      if ('downloadDir' in patch) {
+        set({ streamPreset: { ...streamPreset, downloadDir: patch.downloadDir || '' } });
+        return;
+      }
+      save({ hostKey, changes: patch, follow: hostKey && patch.experimentRequests === -1 ? ['experimentRequests'] : [] });
+    },
+    resetStreamPresetDefaults: (fields) => {
+      const { settingsTarget: hostKey, deviceOverrides } = get();
+      if (hostKey) {
+        const follow = fields ?? deviceOverrides[hostKey] ?? [];
+        if (follow.length) save({ hostKey, changes: {}, follow });
+      } else if (!fields) {
+        const { downloadDir: _dir, physicalScale: _physical, virtualScale: _virtual, ...changes } = DEFAULT_STREAM_PRESET;
+        save({ hostKey, changes, follow: [] });
+      }
+    },
+  };
+};

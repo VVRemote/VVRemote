@@ -1,5 +1,5 @@
 import { tr } from '@/i18n';
-import { useMemo, useState } from 'react';
+import { useId, useMemo, useState } from 'react';
 import { ChevronDown, ChevronUp, Eye, EyeOff, ShieldAlert } from 'lucide-react';
 import { Badge, Button, Input, ModalDialog, Switch } from '@/components/ui/Primitives';
 import { validateEasyTierUrisLocal } from '@/lib/tauriBridge';
@@ -24,10 +24,13 @@ export function JoinMeshNetworkModal({ open, ...form }: MeshFormProps & { open: 
 }
 
 function MeshForm({ onClose, initialMeshName, initialPeers }: MeshFormProps) {
-  const { hostConfig, commitScopedConfigPatch, validateBootstrapUris } =
-    useWorkbenchStore();
+  const hostConfig = useWorkbenchStore(s => s.hostConfig);
+  const { commitScopedConfigPatch, validateBootstrapUris } = useWorkbenchStore.getState();
 
+  const id = useId();
   const [meshNameDraft, setMeshNameDraft] = useState(initialMeshName);
+  const [nameTouched, setNameTouched] = useState(false);
+  const nameInvalid = nameTouched && !meshNameDraft.trim();
   const [meshSecretDraft, setMeshSecretDraft] = useState(
     () => String(hostConfig.easytier_network_secret ?? ''),
   );
@@ -152,11 +155,6 @@ function MeshForm({ onClose, initialMeshName, initialPeers }: MeshFormProps) {
     onClose();
   };
 
-  if (editing) return <MeshServerEditor initial={editing} servers={servers} done={next => {
-    if (next) setServers(next);
-    setEditing(null);
-  }} />;
-
   return (
     <ModalDialog
       open
@@ -177,12 +175,15 @@ function MeshForm({ onClose, initialMeshName, initialPeers }: MeshFormProps) {
       <label className="flex flex-col gap-1">
         <span className="text-xs text-vd-muted">{tr('mesh.name')}</span>
         <Input
-          value={meshNameDraft}
-          onChange={(e) => setMeshNameDraft(e.target.value)}
+          required value={meshNameDraft} aria-invalid={nameInvalid}
+          aria-describedby={nameInvalid ? `${id}-name-error` : undefined}
+          onBlur={() => setNameTouched(true)}
+          onChange={(e) => { setNameTouched(true); setMeshNameDraft(e.target.value); }}
           placeholder={tr('join.example')}
           className="bg-vd-container font-mono text-xs"
         />
       </label>
+      {nameInvalid && <p id={`${id}-name-error`} role="alert" className="text-xs text-vd-error">{tr('join.nameRequired')}</p>}
       <div className="flex flex-col gap-1">
         <label htmlFor="mesh-secret" className="text-xs text-vd-muted">{tr('join.secret')}</label>
         <div className="relative">
@@ -214,11 +215,14 @@ function MeshForm({ onClose, initialMeshName, initialPeers }: MeshFormProps) {
       </div>
 
       <div className="flex flex-col gap-2 pt-1">
-        <MeshServers servers={servers} official={officialEnabled}
-          toggleOfficial={setOfficialEnabled} edit={setEditing} change={setServers} />
+        <div role="group" aria-label={tr('join.servers')} aria-describedby={submitError ? `${id}-server-error` : undefined}>
+          <MeshServers servers={servers} official={officialEnabled}
+            toggleOfficial={on => { setSubmitError(null); setOfficialEnabled(on); }} edit={setEditing}
+            change={rows => { setSubmitError(null); setServers(rows); }} />
+        </div>
         <div className="flex flex-wrap gap-1.5 pt-1">
           {activeSession && removingRelay && <p role="alert" className="w-full text-xs text-vd-tertiary">{tr('join.relayWarning')}</p>}
-          {disabling && <p className="w-full text-xs text-vd-muted">{tr('join.disabledHint')}</p>}
+          {disabling && <p role="status" className="w-full text-xs text-vd-muted">{tr('join.disabledHint')}</p>}
           <Badge tone="secondary">{tr('join.valid')} {localUriReport.valid_uris.length}</Badge>
           {localUriReport.stripped_loopback_or_synthetic.length > 0 && (
             <Badge tone="tertiary">{tr('join.ignored')} {localUriReport.stripped_loopback_or_synthetic.length}
@@ -231,9 +235,12 @@ function MeshForm({ onClose, initialMeshName, initialPeers }: MeshFormProps) {
           )}
         </div>
 
-        <div className="rounded-[6px] border border-vd-border bg-vd-container">
+        <div className="rounded-[6px] border border-vd-outline bg-vd-container">
           <button
             type="button"
+            aria-expanded={advancedOpen}
+            aria-controls={advancedOpen ? `${id}-advanced` : undefined}
+            aria-describedby={!portValid ? `${id}-port-error` : undefined}
             onClick={() => setAdvancedOpen((v) => !v)}
             className="flex w-full items-center justify-between px-3 py-2 text-xs font-medium text-vd-fg cursor-pointer"
           >
@@ -245,10 +252,12 @@ function MeshForm({ onClose, initialMeshName, initialPeers }: MeshFormProps) {
             )}
           </button>
           {advancedOpen && (
-            <div className="border-t border-vd-border px-3 py-2.5 flex flex-col gap-2.5">
+            <div id={`${id}-advanced`} className="border-t border-vd-border px-3 py-2.5 flex flex-col gap-2.5">
               <div className="flex items-center justify-between gap-3">
-                <span className="text-xs text-vd-muted">{tr('join.port')}{VSP_PORT_MIN}..{EASYTIER_LISTENER_PORT_MAX})</span>
+                <label htmlFor={`${id}-port`} className="text-xs text-vd-muted">{tr('join.port')}{VSP_PORT_MIN}..{EASYTIER_LISTENER_PORT_MAX})</label>
                 <Input
+                  id={`${id}-port`} required aria-invalid={!portValid}
+                  aria-describedby={!portValid ? `${id}-port-error` : undefined}
                   aria-label={tr('mesh.port')}
                   type="number"
                   min={VSP_PORT_MIN}
@@ -278,8 +287,15 @@ function MeshForm({ onClose, initialMeshName, initialPeers }: MeshFormProps) {
           )}
         </div>
 
-        {submitError && <p className="text-xs text-vd-error">{submitError}</p>}
+        {!portValid && <p id={`${id}-port-error`} role="alert" className="text-xs text-vd-error">
+          {tr('join.portError', VSP_PORT_MIN, EASYTIER_LISTENER_PORT_MAX)}
+        </p>}
+        {submitError && <p id={`${id}-server-error`} role="alert" className="text-xs text-vd-error">{submitError}</p>}
       </div>
+      {editing && <MeshServerEditor initial={editing} servers={servers} done={next => {
+        if (next) { setSubmitError(null); setServers(next); }
+        setEditing(null);
+      }} />}
     </ModalDialog>
   );
 }

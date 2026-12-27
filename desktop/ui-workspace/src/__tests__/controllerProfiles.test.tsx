@@ -1,16 +1,17 @@
-import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
-import { beforeEach, describe, expect, it } from 'vitest';
+import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { App } from '@/App';
 import { useWorkbenchStore } from '@/store/useWorkbenchStore';
 import { DEFAULT_STREAM_PRESET, buildStageRequest } from '@/store/workbenchTypes';
-import { pendingPreferences } from '@/store/controllerPreferences';
+import { pendingPreferences, restoreProfiles } from '@/store/controllerPreferences';
+import * as bridge from '@/lib/tauriBridge';
 import { switchExperiment } from '@/features/controller/ControllerExperiments';
 
 describe('independent controller settings', () => {
   beforeEach(() => {
     useWorkbenchStore.setState({
       activeSection: 'controller', fleetViewMode: 'cards',
-      deviceSubView: { mode: 'none', deviceId: null }, devicePresets: {},
+      deviceSubView: { mode: 'none', deviceId: null }, devicePresets: {}, deviceOverrides: {},
       streamPreset: { ...DEFAULT_STREAM_PRESET }, settingsTarget: null, settingsError: null,
     });
   });
@@ -47,6 +48,95 @@ describe('independent controller settings', () => {
     expect(store().devicePresets[key].fps).toBe(0);
     await act(async () => { await pendingPreferences(); });
     await waitFor(() => expect(store().settingsError).toBeNull());
+  });
+
+  it('restores only selected fields across inactive routes and keeps device scaling', async () => {
+    render(<App />);
+    fireEvent.click(await screen.findByRole('button', { name: '设备串流设置 RTX-4090 渲染工作站' }));
+    const state = useWorkbenchStore.getState;
+    const key = state().settingsTarget!;
+    fireEvent.click(screen.getByRole('button', { name: '全部跟随默认设置' }));
+    expect(screen.getByRole('dialog')).toHaveTextContent('只单独保存');
+    fireEvent.click(within(screen.getByRole('dialog')).getByRole('button', { name: '关闭' }));
+
+    act(() => {
+      const devicePresets = state().devicePresets;
+      useWorkbenchStore.setState({
+        devicePresets: { ...devicePresets, [key]: { ...devicePresets[key], physicalScale: 150, virtualScale: 175 } },
+      });
+      state().updateStreamPreset({ p2pBitrateKbps: 23000, relayFps: 60, experimentRequests: 0 });
+      state().editControllerSettings(null);
+      state().updateStreamPreset({ fps: 120, p2pBitrateKbps: 23000, experimentRequests: 8 });
+      state().updateStreamPreset({ p2pBitrateKbps: 36000, relayFps: 30 });
+      state().editControllerSettings(key);
+    });
+    expect(state().devicePresets[key]).toMatchObject({ fps: 120, p2pBitrateKbps: 23000, relayFps: 60, experimentRequests: 0 });
+    fireEvent.click(screen.getByRole('button', { name: '管理自定义项（3）' }));
+    const dialog = within(screen.getByRole('dialog'));
+    const submit = dialog.getByRole('button', { name: '跟随默认设置' });
+    expect(submit).toBeDisabled();
+    fireEvent.click(dialog.getByRole('checkbox', { name: /P2P 直连 · 峰值码率/ }));
+    fireEvent.click(dialog.getByRole('checkbox', { name: /性能实验/ }));
+    fireEvent.click(submit);
+    expect(state().devicePresets[key]).toMatchObject({ p2pBitrateKbps: 36000, relayFps: 60, experimentRequests: -1 });
+    expect(state().deviceOverrides[key]).toEqual(['relayFps']);
+    fireEvent.click(screen.getByRole('button', { name: '管理自定义项（1）' }));
+    fireEvent.click(screen.getByRole('button', { name: '全选' }));
+    fireEvent.click(screen.getByRole('button', { name: '跟随默认设置' }));
+    expect(screen.getByRole('button', { name: '全部跟随默认设置' })).toBeVisible();
+    expect(state().devicePresets[key]).toMatchObject({ relayFps: 30, virtualScale: 175, physicalScale: 150 });
+    await act(async () => { await pendingPreferences(); });
+  });
+
+  it('uses saved override intent after reload and falls back to differences for older profiles', async () => {
+    const bootstrap = await bridge.invokeDesktopCommand<bridge.WorkbenchBootstrapPayload>('get_workbench_bootstrap');
+    const key = bootstrap.fleet.find(pc => pc.paired && !pc.is_self_host)!.ed25519_pubkey_hex.toLowerCase();
+    const defaults = { ...DEFAULT_STREAM_PRESET, fps: 120 as const };
+    const device = { ...defaults, bitrateKbps: 24000, experimentRequests: 0, virtualScale: 175 };
+    const data = { ...bootstrap, controller_profiles: { devices: { [key]: device }, defaults } };
+    const restored = restoreProfiles(data, useWorkbenchStore.getState(), 'downloads');
+    expect(restored.deviceOverrides[key]).toEqual(['bitrateKbps', 'experimentRequests']);
+    const newer = restoreProfiles({ ...data, controller_profiles: {
+      ...data.controller_profiles, overrides: { [key]: ['fps', 'experimentRequests'] },
+    } }, useWorkbenchStore.getState(), 'downloads');
+    expect(newer.devicePresets[key]).toMatchObject({
+      fps: 120, bitrateKbps: defaults.bitrateKbps, experimentRequests: 0, virtualScale: 175,
+    });
+    expect(newer.deviceOverrides[key]).toEqual(['fps', 'experimentRequests']);
+    const removed = restoreProfiles({ ...data, fleet: [] }, useWorkbenchStore.getState(), 'downloads');
+    expect(removed.deviceOverrides).toEqual({});
+    expect(removed.devicePresets).toEqual({});
+  });
+
+  it('saves only edited fields and replays later edits when an earlier write fails', async () => {
+    const state = useWorkbenchStore.getState;
+    const key = 'ef'.repeat(32);
+    useWorkbenchStore.setState({
+      devicePresets: { [key]: { ...DEFAULT_STREAM_PRESET, experimentRequests: -1 } }, deviceOverrides: { [key]: [] },
+    });
+    const invoke = vi.spyOn(bridge, 'invokeDesktopCommand').mockRejectedValueOnce(new Error('disk full'))
+      .mockResolvedValue(undefined);
+    try {
+      state().updateStreamPreset({ fps: 60 });
+      useWorkbenchStore.setState({ settingsTarget: key });
+      state().updateStreamPreset({ relayFps: 90 });
+      expect(state().devicePresets[key].fps).toBe(60);
+      await pendingPreferences();
+      expect(state().settingsError).toContain('disk full');
+      expect(state().streamPreset.fps).toBe(DEFAULT_STREAM_PRESET.fps);
+      expect(state().devicePresets[key]).toMatchObject({ fps: DEFAULT_STREAM_PRESET.fps, relayFps: 90 });
+      expect(state().deviceOverrides[key]).toEqual(['relayFps']);
+      state().resetStreamPresetDefaults(['relayFps']);
+      await pendingPreferences();
+      expect(invoke.mock.calls.map(([, args]) => args)).toEqual([
+        { hostKey: null, settings: { fps: 60 } },
+        { hostKey: key, settings: { relayFps: 90 } },
+        { hostKey: key, settings: { relayFps: null } },
+      ]);
+      expect(state().settingsError).toBeNull();
+    } finally {
+      invoke.mockRestore();
+    }
   });
 
   it('keeps codec negotiation separate from the seven experiments', async () => {

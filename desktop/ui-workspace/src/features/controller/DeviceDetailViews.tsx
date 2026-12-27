@@ -1,4 +1,4 @@
-import { tr } from '@/i18n';
+import { tr, useI18n } from '@/i18n';
 import { useEffect, useMemo, useState } from 'react';
 import {
   Box,
@@ -15,8 +15,21 @@ import { Button, Card, Input, ModalDialog } from '@/components/ui/Primitives';
 import { hasTauriInternals, invokeDesktopCommand, type RemoteAppTile } from '@/lib/tauriBridge';
 import { useActiveVisibility } from '@/store/useRuntimeSync';
 import { useWorkbenchStore } from '@/store/useWorkbenchStore';
+import { retainSnapshot } from '@/store/refresh';
 
-export { DeviceTransferView } from '@/features/controller/ScreenWallAndToolsView';
+type AppCatalog = { apps: RemoteAppTile[]; running_app_id: number };
+const loading = new Map<string, Promise<AppCatalog>>();
+
+function readApps(deviceId: string, pin: string, endpoint: string) {
+  // A quick return to the same device can reuse an outstanding query.
+  const key = JSON.stringify([deviceId, pin, endpoint]);
+  const pending = loading.get(key);
+  if (pending) return pending;
+  const result = invokeDesktopCommand<AppCatalog>('refresh_device_apps', { deviceId, device_id: deviceId })
+    .finally(() => loading.delete(key));
+  loading.set(key, result);
+  return result;
+}
 
 interface RichRemoteAppCard {
   appId: number;
@@ -170,43 +183,35 @@ function AppKindIcon({ kind }: { kind: RichRemoteAppCard['kind'] }) {
 }
 
 export function DeviceAppListView() {
-  const {
-    fleet,
-    deviceSubView,
-    connectToRemoteDevice,
-    customAppsByHost,
-    addCustomRemoteApp,
-    runningAppIds,
-    syncDeviceCatalog,
-  } = useWorkbenchStore();
+  const { locale } = useI18n();
+  const device = useWorkbenchStore(s => s.fleet.find(d => d.device_id === s.deviceSubView.deviceId));
+  const customAppsByHost = useWorkbenchStore(s => s.customAppsByHost);
+  const runningAppIds = useWorkbenchStore(s => s.runningAppIds);
+  const { connectToRemoteDevice, addCustomRemoteApp, syncDeviceCatalog } = useWorkbenchStore.getState();
   const uiActive = useActiveVisibility();
-  const device = fleet.find(d => d.device_id === deviceSubView.deviceId);
   const deviceId = device?.device_id;
   const pin = device?.ed25519_pubkey_hex;
-  const [catalog, setCatalog] = useState<{ pin: string; apps: RemoteAppTile[]; running_app_id: number }>();
+  const [catalog, setCatalog] = useState<AppCatalog & { pin: string }>();
   const [syncFailed, setSyncFailed] = useState(false);
   useEffect(() => {
     if (!uiActive || !deviceId || !pin || !device?.paired || !hasTauriInternals()) return;
-    let disposed = false, busy = false;
+    let disposed = false;
+    let timer: number;
     const refresh = async () => {
-      if (busy || disposed) return;
-      busy = true;
       try {
-        const result = await invokeDesktopCommand<{ apps: RemoteAppTile[]; running_app_id: number }>(
-          'refresh_device_apps', { deviceId, device_id: deviceId });
+        const result = await readApps(deviceId, pin, device.endpoint);
         if (!disposed) {
-          setCatalog({ ...result, pin });
+          setCatalog(previous => retainSnapshot(previous, { ...result, pin }));
           syncDeviceCatalog(deviceId, pin, result.apps, result.running_app_id);
           setSyncFailed(false);
         }
       } catch { if (!disposed) setSyncFailed(true); }
-      finally { busy = false; }
+      if (!disposed) timer = window.setTimeout(refresh, 5000);
     };
-    void refresh();
-    const timer = window.setInterval(refresh, 5000);
+    timer = window.setTimeout(refresh, 150);
     return () => {
       disposed = true;
-      window.clearInterval(timer);
+      window.clearTimeout(timer);
     };
   }, [uiActive, deviceId, pin, device?.paired, device?.endpoint, syncDeviceCatalog]);
 
@@ -243,7 +248,7 @@ export function DeviceAppListView() {
     return merged.filter(
       (a) => a.title.toLowerCase().includes(q) || a.subtitle.toLowerCase().includes(q),
     );
-  }, [device, query, customAppsByHost, runningAppIds, catalog]);
+  }, [device, query, customAppsByHost, runningAppIds, catalog, locale]);
 
   if (!device) return null;
 
@@ -264,6 +269,7 @@ export function DeviceAppListView() {
             value={query}
             onChange={(e) => setQuery(e.target.value)}
             placeholder={tr('applications.search')}
+            aria-label={tr('applications.search')}
             className="pl-9"
           />
         </label>
@@ -311,6 +317,7 @@ export function DeviceAppListView() {
               </span>
               <Button
                 variant={app.kind === 'desktop' ? 'primary' : 'secondary'}
+                aria-label={app.kind === 'desktop' ? undefined : tr('applications.launchNamed', app.title)}
                 size="sm"
                 onClick={() => void connectToRemoteDevice(device, app.appId)}
               >
@@ -352,6 +359,7 @@ export function DeviceAppListView() {
           <span className="text-xs text-vd-muted">{tr('applications.name')}</span>
           <Input
             value={customName}
+            required
             onChange={(e) => setCustomName(e.target.value)}
             placeholder={tr('applications.example')}
           />

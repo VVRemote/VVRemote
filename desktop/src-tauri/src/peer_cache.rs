@@ -101,8 +101,27 @@ impl PeerCache {
         cache.et_endpoint_keys.clear();
     }
 
-    pub fn note_easytier_probe(&self, probe: serde_json::Value) {
+    pub(crate) fn generation(&self) -> u64 {
+        self.cache.lock().unwrap().generation
+    }
+
+    pub(crate) fn remember_nat(
+        &self,
+        generation: u64,
+        nat: &crate::SharedNatCache,
+        report: &NatDiagnosticsReport,
+    ) {
+        let cache = self.cache.lock().unwrap();
+        if generation == cache.generation {
+            *nat.lock().unwrap() = Some((Instant::now(), report.clone()));
+        }
+    }
+
+    fn note_easytier_probe(&self, generation: u64, probe: serde_json::Value) {
         let mut cache = self.cache.lock().unwrap();
+        if generation != cache.generation {
+            return;
+        }
         cache.et_endpoint_keys.clear();
         cache.et_probe = Some((Instant::now(), probe));
     }
@@ -136,6 +155,20 @@ impl PeerCache {
             cache.scanned_at = Some(Instant::now());
         }
         cache.lan.clone()
+    }
+
+    // A cold cache may need the persisted local host key and local interface
+    // checks. Run those on a blocking worker, including on the first paint.
+    #[cfg(feature = "desktop-shell")]
+    pub(crate) async fn fleet_for_store(
+        self: &Arc<Self>,
+        store: &Arc<crate::local_store::LocalDesktopStore>,
+    ) -> Result<Vec<FleetDeviceCard>, String> {
+        let peers = self.clone();
+        let store = store.clone();
+        tokio::task::spawn_blocking(move || {
+            peers.fleet(&store.saved_hosts(), store.controller_identity())
+        }).await.map_err(|e| e.to_string())
     }
 
     pub fn fleet(&self, saved: &[FleetDeviceCard], identity: &VibeIdentity) -> Vec<FleetDeviceCard> {
@@ -333,10 +366,7 @@ pub async fn cached_controller_fleet(
 ) -> Result<serde_json::Value, String> {
     // The host service can still be starting. This path never opens its IPC
     // pipe and does not perform device discovery or hostname resolution.
-    let cards = state.stage_sup.peers.fleet(
-        &state.store.saved_hosts(),
-        state.store.controller_identity(),
-    );
+    let cards = state.stage_sup.peers.fleet_for_store(&state.store).await?;
     Ok(serde_json::json!({ "fleet": cards, "p2p_prewarm": state.network.background_checks() }))
 }
 
@@ -491,14 +521,12 @@ pub async fn refresh_device_apps(
 ) -> Result<Catalog, String> {
     let peers = &state.stage_sup.peers;
     let id = state.store.controller_identity();
-    let card = peers.fleet(&state.store.saved_hosts(), id).into_iter()
+    let card = peers.fleet_for_store(&state.store).await?.into_iter()
         .find(|c| c.device_id == device_id && c.paired && !c.is_self_host)
         .ok_or(crate::ui_language::missing_device())?;
     let pin = hex_decode_32(&card.ed25519_pubkey_hex).map_err(|_| crate::ui_language::invalid_identity())?;
     let route = ControllerRoute::current()?;
-    let address = tokio::task::spawn_blocking(move ||
-        vibe_quic_core::phys_net::resolve_first_endpoint_addr(&card.endpoint))
-        .await.map_err(|e| e.to_string())??;
+    let address = crate::controller_net::resolve_endpoint(&card.endpoint).await?;
     let reply = tokio::time::timeout(Duration::from_millis(2200),
         VibeQuicClient::query_status(address, id, pin, route))
         .await.map_err(|_| crate::ui_language::apps_timeout())??;
@@ -514,35 +542,28 @@ pub async fn refresh_controller_fleet(
     state: tauri::State<'_, crate::AppDaemonState>,
 ) -> Result<Vec<FleetDeviceCard>, String> {
     let peers = &state.stage_sup.peers;
-    if peers.local_public_key().is_empty() {
-        let host_st = state
-            .host_ipc
-            .call_or_shadow("host.get_status", serde_json::json!({}))
-            .await;
-        let local_fp = host_st
-            .get("host_ed25519_pubkey_hex")
-            .and_then(serde_json::Value::as_str)
-            .unwrap_or("");
-        let local_port = host_st
-            .get("quic_bound_port")
-            .and_then(serde_json::Value::as_u64)
-            .unwrap_or(0) as u16;
-        if !local_fp.is_empty() {
-            peers.note_host(local_fp, local_port);
-        }
-    }
-    peers.refresh_lan().await;
-    if let Ok(et_probe) = state
-        .host_ipc
-        .call_raw_ipc("host.easytier_probe_peers", serde_json::json!({}))
-        .await
+    let generation = peers.generation();
+    let (_, status, et_probe) = tokio::join!(
+        peers.refresh_lan(),
+        async {
+            if peers.local_public_key().is_empty() {
+                Some(state.host_ipc.call_or_shadow("host.get_status", serde_json::json!({})).await)
+            } else {
+                None
+            }
+        },
+        state.host_ipc.call_raw_ipc("host.easytier_probe_peers", serde_json::json!({})),
+    );
+    if let Some(host_st) = status
+        && let Some(key) = host_st["host_ed25519_pubkey_hex"].as_str().filter(|s| !s.is_empty())
+        && peers.local_public_key().is_empty()
     {
-        peers.note_easytier_probe(et_probe);
+        peers.note_host(key, host_st["quic_bound_port"].as_u64().unwrap_or(0) as u16);
     }
-    Ok(peers.fleet(
-        &state.store.saved_hosts(),
-        state.store.controller_identity(),
-    ))
+    if let Ok(probe) = et_probe {
+        peers.note_easytier_probe(generation, probe);
+    }
+    peers.fleet_for_store(&state.store).await
 }
 
 #[cfg(feature = "desktop-shell")]
@@ -559,10 +580,10 @@ pub async fn prewarm_controller_peers(
             nat: None,
         });
     }
-    let generation = peers.cache.lock().unwrap().generation;
+    let generation = peers.generation();
     let route = ControllerRoute::current()?;
     let identity = state.store.controller_identity();
-    let fleet = peers.fleet(&state.store.saved_hosts(), identity);
+    let fleet = peers.fleet_for_store(&state.store).await?;
     let cached = state
         .cached_nat
         .lock()
@@ -585,9 +606,7 @@ pub async fn prewarm_controller_peers(
                 return cached;
             }
             let report = crate::controller_net::probe_live_nat_diagnostics("").await;
-            if peers.cache.lock().unwrap().generation == generation {
-                *state.cached_nat.lock().unwrap() = Some((Instant::now(), report.clone()));
-            }
+            peers.remember_nat(generation, &state.cached_nat, &report);
             Some(report)
         }
     );
@@ -604,6 +623,21 @@ mod tests {
     use crate::fleet_discovery::FleetRouteBadge;
     use vibe_quic_core::endpoint::{HostBootstrapSnapshot, VibeQuicServer};
     use vibe_quic_core::protocol::PERM_ALL_DEFAULT;
+
+    #[test]
+    fn stale_network_results_cannot_repopulate_cleared_caches() {
+        let peers = PeerCache::default();
+        let nat = crate::SharedNatCache::default();
+        let report = crate::fleet_discovery::build_nat_diagnostics_report("");
+        let generation = peers.generation();
+        peers.invalidate();
+        peers.note_easytier_probe(generation, serde_json::json!({"peers": []}));
+        peers.remember_nat(generation, &nat, &report);
+        assert!(peers.cache.lock().unwrap().et_probe.is_none());
+        assert!(nat.lock().unwrap().is_none());
+        peers.remember_nat(peers.generation(), &nat, &report);
+        assert!(nat.lock().unwrap().is_some());
+    }
 
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
     async fn only_paired_peers_can_be_warmed_and_hints_are_one_use() {
@@ -807,10 +841,10 @@ mod tests {
         assert_eq!(off_lan_cards.len(), 2);
         assert!(off_lan_cards[0].paired && !off_lan_cards[1].paired);
         let peers = PeerCache::default();
-        peers.note_easytier_probe(et_probe);
+        peers.note_easytier_probe(0, et_probe);
         peers.cache.lock().unwrap().et_endpoint_keys = ep_map;
         assert!(peers.resolve_known_pubkey_by_endpoint("10.144.0.2:47999").is_some());
-        peers.note_easytier_probe(changed);
+        peers.note_easytier_probe(0, changed);
         assert!(peers.resolve_known_pubkey_by_endpoint("10.144.0.2:47999").is_none());
         peers.invalidate();
         assert!(peers.resolve_known_pubkey_by_endpoint("10.144.0.2:47999").is_none());

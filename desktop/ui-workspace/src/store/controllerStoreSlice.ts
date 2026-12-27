@@ -82,14 +82,14 @@ export const createControllerActionsSlice: StateCreator<
       ed25519PubkeyHex,
       ed25519_pubkey_hex: ed25519PubkeyHex,
     });
-    await get().bootstrap();
+    await get().bootstrap('changed');
     return card;
   },
 
   removeRemoteHost: async (deviceId) => {
     await pendingPreferences();
     await invokeDesktopCommand('remove_remote_host', { deviceId, device_id: deviceId });
-    await get().bootstrap();
+    await get().bootstrap('changed');
   },
 
   pairRemoteDevice: async (deviceId, endpoint, pinCode) => {
@@ -102,7 +102,7 @@ export const createControllerActionsSlice: StateCreator<
     const res = hasMeshInvite(invite)
       ? await pairMeshInvitation(get, invite, clean => pair(clean, clean, true))
       : await pair(endpoint, pinCode);
-    if (res.ok) await get().bootstrap();
+    if (res.ok) await get().bootstrap('changed');
     return res;
   },
 

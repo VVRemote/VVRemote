@@ -2,7 +2,6 @@ import {
   DEFAULT_EASYTIER_LISTENER_PORT,
   SUPPORTED_EASYTIER_PIPE_SCHEMES,
 } from '@/generated/vspConstants';
-import { invokeMockDesktopCommand } from '@/lib/tauriMockHandlers';
 
 export type FleetRouteBadge =
   | 'lan_direct'
@@ -285,6 +284,7 @@ export interface WorkbenchBootstrapPayload {
   controller_profiles?: {
     defaults: SavedControllerProfile;
     devices: Record<string, SavedControllerProfile>;
+    overrides?: Record<string, import('@/store/workbenchTypes').DeviceSetting[]>;
     capabilities?: Record<string, number>;
   };
   p2p_prewarm?: boolean;
@@ -385,5 +385,6 @@ export async function invokeDesktopCommand<T>(
     const { invoke } = await import('@tauri-apps/api/core');
     return invoke<T>(cmd, args);
   }
+  const { invokeMockDesktopCommand } = await import('@/lib/tauriMockHandlers');
   return invokeMockDesktopCommand<T>(cmd, args);
 }

@@ -1,4 +1,4 @@
-//! Real VSP/1 Controller Network Operations (`controller_net.rs`, `< 500` lines):
+//! VSP/1 controller network operations.
 //! - Live UDP LAN Beacon Discovery (`vibe_quic_core::lan_discovery::discover_lan_hosts`) + Bootstrap Sync;
 //! - Clean-room Multi-STUN NAT Tier & Stride Prober (`nat_classify::classify_nat_samples`);
 //! - Real Multi-Sample Node RTT / Jitter / Loss Prober (`probe_stun_binding_sync_with_token`);
@@ -27,9 +27,7 @@ use vibe_quic_core::nat_classify::{NatMappingBehavior, NatStunSample, classify_n
 use vibe_quic_core::net_policy::VspTraversalPolicy;
 use vibe_quic_core::phys_dns::resolve_first_endpoint_addr;
 use vibe_quic_core::stun_mux::{
-    PrflxProbePayload, current_vp01_time_slot, derive_prflx_punch_token,
-    encode_vsp_zero_amp_stun_request_stack, parse_stun_binding_response,
-    probe_stun_binding_sync_with_token,
+    PrflxProbePayload, encode_vsp_zero_amp_stun_request_stack, parse_stun_binding_response,
 };
 
 use crate::fleet_discovery::{
@@ -371,73 +369,21 @@ pub async fn probe_live_nat_diagnostics(mapped_wan_endpoint: &str) -> NatDiagnos
     })
 }
 
-pub async fn probe_fleet_nodes_live(
-    targets: Vec<FleetDeviceCard>,
-    controller_identity: VibeIdentity,
-    interface_index: Option<u32>,
-) -> Vec<Value> {
+pub use crate::controller_probe::probe_fleet_nodes_live;
+
+/// Preserve the core's physical-network DNS policy. Numeric endpoints never
+/// reach the blocking pool. A slow resolver cannot starve the async workers.
+pub(crate) async fn resolve_endpoint(endpoint: &str) -> Result<SocketAddr, String> {
+    if let Ok(addr) = endpoint.trim().parse() {
+        return Ok(addr);
+    }
+    static DNS: tokio::sync::Semaphore = tokio::sync::Semaphore::const_new(4);
+    let permit = DNS.acquire().await.map_err(|e| e.to_string())?;
+    let endpoint = endpoint.to_string();
     tokio::task::spawn_blocking(move || {
-        let mut results = Vec::with_capacity(targets.len());
-        let slot = current_vp01_time_slot();
-
-        for card in targets {
-            let mut token = 0u64;
-            if let Ok(host_pk) = hex_decode_32(&card.ed25519_pubkey_hex)
-                && let Some(sec) = controller_identity.derive_static_pair_punch_secret(&host_pk)
-            {
-                token = derive_prflx_punch_token(&sec, slot);
-            }
-
-            let samples_total = 3usize;
-            let mut rtts_ms: Vec<f64> = Vec::with_capacity(samples_total);
-            for _ in 0..samples_total {
-                if let Ok(outcome) = probe_stun_binding_sync_with_token(
-                    &card.endpoint,
-                    interface_index,
-                    token,
-                    Duration::from_millis(240),
-                ) {
-                    rtts_ms.push((outcome.rtt_us as f64) / 1000.0);
-                }
-            }
-
-            let received = rtts_ms.len();
-            let loss_pct =
-                (((samples_total - received) as f64) / (samples_total as f64) * 100.0).round();
-            let (avg_rtt_ms, jitter_ms) = if received == 0 {
-                (0u32, 0.0f64)
-            } else {
-                let sum: f64 = rtts_ms.iter().sum();
-                let mean = sum / (received as f64);
-                let mut diff_sum = 0.0f64;
-                for w in rtts_ms.windows(2) {
-                    diff_sum += (w[1] - w[0]).abs();
-                }
-                let jit = if received > 1 {
-                    diff_sum / ((received - 1) as f64)
-                } else {
-                    0.0
-                };
-                (
-                    (mean.round() as u32).max(1),
-                    (jit * 10.0).round() / 10.0,
-                )
-            };
-
-            results.push(json!({
-                "device_id": card.device_id,
-                "display_name": card.display_name,
-                "endpoint": card.endpoint,
-                "reachable": received > 0,
-                "rtt_ms": avg_rtt_ms,
-                "jitter_ms": jitter_ms,
-                "loss_pct": loss_pct,
-            }));
-        }
-        results
-    })
-    .await
-    .unwrap_or_default()
+        let _guard = permit;
+        resolve_first_endpoint_addr(&endpoint)
+    }).await.map_err(|e| e.to_string())?
 }
 
 pub async fn pair_with_remote_vsp_host(
@@ -450,27 +396,31 @@ pub async fn pair_with_remote_vsp_host(
     let ep_trim = endpoint_or_uri.trim();
     let pin_trim = pin_or_uri.trim();
 
-    let (server_pk, resolved_endpoint) = if pin_trim.starts_with("vsp://") || ep_trim.starts_with("vsp://") {
+    let (server_pk, resolved_endpoint, addr) = if pin_trim.starts_with("vsp://") || ep_trim.starts_with("vsp://") {
         let uri = if pin_trim.starts_with("vsp://") {
             pin_trim
         } else {
             ep_trim
         };
         let parsed = vibe_quic_core::pake_pair::EnrollmentUri::parse(uri)?;
-        let pk = VibeQuicClient::pair_with_enrollment_uri(
-            uri,
-            controller_identity,
-            device_uuid,
-            device_name,
-        )
-        .await?;
-        (pk, parsed.host_addr)
+        // Resolve once outside the async worker. Keep the original host name
+        // on the card and carry the authenticated path into bootstrap.
+        let addr = resolve_endpoint(&parsed.host_addr).await?;
+        let mut numeric = url::Url::parse("vsp://pair").map_err(|e| e.to_string())?;
+        numeric.query_pairs_mut()
+            .append_pair("host", &addr.to_string())
+            .append_pair("fp", &hex_encode(&parsed.pinned_server_ed25519))
+            .append_pair("token", &parsed.secret_token);
+        let (pk, connected) = VibeQuicClient::pair_with_enrollment_uri_resolved(
+            numeric.as_str(), controller_identity, device_uuid, device_name,
+        ).await?;
+        (pk, parsed.host_addr, connected)
     } else {
         let digits: String = pin_trim.chars().filter(|c| c.is_ascii_digit()).collect();
         if digits.len() != 6 {
             return Err(crate::ui_language::pin_or_key().into());
         }
-        let addr = resolve_first_endpoint_addr(ep_trim)
+        let addr = resolve_endpoint(ep_trim).await
             .map_err(|e| crate::ui_language::bad_address(&e))?;
         if !vibe_quic_core::pake_pair::is_strict_physical_lan_source(addr) {
             return Err(crate::ui_language::remote_requires_key().into());
@@ -484,11 +434,10 @@ pub async fn pair_with_remote_vsp_host(
             &wait_pin,
         )
         .await?;
-        (pk, ep_trim.to_string())
+        (pk, ep_trim.to_string(), addr)
     };
 
     let server_fp = hex_encode(&server_pk);
-    let addr = resolve_first_endpoint_addr(&resolved_endpoint)?;
     let started = Instant::now();
     let client = VibeQuicClient::connect_pinned(addr, controller_identity, server_pk).await?;
     let rtt_ms = (started.elapsed().as_millis() as u32).max(1);
@@ -550,7 +499,7 @@ async fn connect_authenticated_helper(
 ) -> Result<VibeQuicClient, String> {
     let pk = hex_decode_32(pinned_ed25519_hex)
         .map_err(|_| crate::ui_language::untrusted().to_string())?;
-    let addr: SocketAddr = resolve_first_endpoint_addr(endpoint)
+    let addr = resolve_endpoint(endpoint).await
         .map_err(|e| crate::ui_language::resolve_failure(&endpoint, &e))?;
     tokio::time::timeout(
         Duration::from_millis(2500),
@@ -588,9 +537,7 @@ async fn transfer_clipboard(
 ) -> Result<Option<String>, String> {
     let peer = hex_decode_32(pinned).map_err(|_| crate::ui_language::pair_host())?;
     let route = vibe_quic_core::controller_route::ControllerRoute::current()?;
-    let target = endpoint.to_string();
-    let addr = tokio::task::spawn_blocking(move || resolve_first_endpoint_addr(&target))
-        .await.map_err(|e| e.to_string())??;
+    let addr = resolve_endpoint(endpoint).await?;
     tokio::time::timeout(Duration::from_secs(7),
         VibeQuicClient::transfer_clipboard_once(addr, identity, peer, route, text))
         .await.map_err(|_| crate::ui_language::clipboard_timeout())?
@@ -635,7 +582,7 @@ pub async fn upload_file_to_remote_host(
 
     let pk = hex_decode_32(pinned_ed25519_hex)
         .map_err(|_| crate::ui_language::pair_first().to_string())?;
-    let addr: SocketAddr = resolve_first_endpoint_addr(endpoint)
+    let addr = resolve_endpoint(endpoint).await
         .map_err(|e| crate::ui_language::resolve_failure(&endpoint, &e))?;
     let route = ControllerRoute::current()?;
     let session = tokio::time::timeout(

@@ -81,6 +81,10 @@ export interface StreamPresetState {
   downloadDir: string;
 }
 
+// The download directory is local to the controller. The player remembers
+// Windows display scales separately for each paired host and display kind.
+export type DeviceSetting = Exclude<keyof StreamPresetState, 'downloadDir' | 'virtualScale' | 'physicalScale'>;
+
 export type ThemeChoice = 'system' | 'dark' | 'light';
 
 export interface WorkbenchStore {
@@ -128,6 +132,7 @@ export interface WorkbenchStore {
   uriReport: EasyTierUriValidationReport;
   streamPreset: StreamPresetState;
   devicePresets: Record<string, StreamPresetState>;
+  deviceOverrides: Record<string, DeviceSetting[]>;
   deviceCapabilities: Record<string, number>;
   settingsTarget: string | null;
   settingsError: string | null;
@@ -143,10 +148,10 @@ export interface WorkbenchStore {
   setTheme: (theme: ThemeChoice) => void;
   setUiScale: (scale: UiScalePreset) => void;
   hydratePreferences: () => void;
-  updateStreamPreset: (patch: Partial<StreamPresetState>) => void;
-  resetStreamPresetDefaults: () => void;
-  bootstrap: () => Promise<void>;
-  pollHostRuntimeState: () => Promise<void>;
+  updateStreamPreset: (patch: Partial<Pick<StreamPresetState, DeviceSetting | 'downloadDir'>>) => void;
+  resetStreamPresetDefaults: (fields?: DeviceSetting[]) => void;
+  bootstrap: (reason?: 'changed') => Promise<void>;
+  pollHostRuntimeState: (reason?: 'changed') => Promise<void>;
   ensureLocalHostDaemon: () => Promise<boolean>;
   toggleAutostart: (enabled: boolean) => Promise<void>;
   installHostVirtualAudioDriver: (confirmed: boolean) => Promise<HostAudioDriverInstallResult>;

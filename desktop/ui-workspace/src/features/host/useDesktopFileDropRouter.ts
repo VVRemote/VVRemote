@@ -1,10 +1,38 @@
 import { renderUiText, tr, type UiText } from '@/i18n';
 import { useEffect, useState } from 'react';
-import { dispatchHostFilesToController } from '@/features/host/HostFilePushCard';
 import { hasTauriInternals } from '@/lib/tauriBridge';
 import { useWorkbenchStore } from '@/store/useWorkbenchStore';
+import { dispatchHostFilesToController } from './dispatchHostFiles';
 
 export const CONTROLLER_NATIVE_DROP_EVENT = 'vvremote:controller-native-drop';
+
+// The transfer view may still be loading when the OS delivers the drop.
+// Retain it only for the original route and paired device identity.
+let pendingDrop: { id: string; pin: string; paths: string[] } | undefined;
+
+function discardUnrelatedDrop() {
+  if (!pendingDrop) return;
+  const { activeSection, deviceSubView, fleet } = useWorkbenchStore.getState();
+  const { id, pin } = pendingDrop;
+  if (activeSection !== 'controller' || deviceSubView.mode !== 'transfer' ||
+      deviceSubView.deviceId !== id || !fleet.some(d => d.device_id === id && d.paired && d.ed25519_pubkey_hex === pin)) {
+    pendingDrop = undefined;
+  }
+}
+
+export function takeNativeDrop(id?: string, pin?: string) {
+  discardUnrelatedDrop();
+  if (!pendingDrop || id !== pendingDrop.id || pin !== pendingDrop.pin) return [];
+  const { paths } = pendingDrop;
+  pendingDrop = undefined;
+  return paths;
+}
+
+function queueNativeDrop(id: string, pin: string, paths: string[]) {
+  pendingDrop ??= { id, pin, paths: [] };
+  pendingDrop.paths.push(...paths);
+  window.dispatchEvent(new Event(CONTROLLER_NATIVE_DROP_EVENT));
+}
 
 export interface DropOverlayBanner {
   readonly text: string;
@@ -18,13 +46,15 @@ export function useDesktopFileDropRouter() {
   useEffect(() => {
     if (!hasTauriInternals()) return;
     let disposed = false;
-    const unlisteners: Array<() => void> = [];
+    const unlisteners = [useWorkbenchStore.subscribe(discardUnrelatedDrop)];
 
     void import('@tauri-apps/api/event').then(async ({ listen }) => {
       if (disposed) return;
       const unDrag = await listen<boolean>('vibe://file-drag', (ev) => {
         if (!disposed) setDragging(Boolean(ev.payload));
       });
+      if (disposed) return unDrag();
+      unlisteners.push(unDrag);
       const unDrop = await listen<string[]>('vibe://file-drop', async (ev) => {
         if (disposed) return;
         setDragging(false);
@@ -36,14 +66,14 @@ export function useDesktopFileDropRouter() {
           st.activeSection === 'controller' && st.deviceSubView.mode === 'transfer';
 
         if (inControllerTransfer) {
-          window.dispatchEvent(
-            new CustomEvent<string[]>(CONTROLLER_NATIVE_DROP_EVENT, { detail: paths }),
-          );
+          const target = st.fleet.find(d => d.paired && d.device_id === st.deviceSubView.deviceId);
+          if (target) queueNativeDrop(target.device_id, target.ed25519_pubkey_hex, paths);
           return;
         }
 
         if (st.hostStatus?.client_connected) {
           const res = await dispatchHostFilesToController(paths);
+          if (disposed) return;
           setBannerState({ msg: { raw: res.text }, isError: res.isError });
           window.setTimeout(() => setBannerState(null), 4200);
           return;
@@ -53,11 +83,7 @@ export function useDesktopFileDropRouter() {
         if (st.activeSection === 'controller' && pairedTargets.length === 1) {
           const target = pairedTargets[0];
           st.openDeviceSubView(target.device_id, 'transfer');
-          window.setTimeout(() => {
-            window.dispatchEvent(
-              new CustomEvent<string[]>(CONTROLLER_NATIVE_DROP_EVENT, { detail: paths }),
-            );
-          }, 60);
+          queueNativeDrop(target.device_id, target.ed25519_pubkey_hex, paths);
           return;
         }
 
@@ -67,22 +93,23 @@ export function useDesktopFileDropRouter() {
         });
         window.setTimeout(() => setBannerState(null), 4200);
       });
-      unlisteners.push(unDrag, unDrop);
+      if (disposed) return unDrop();
+      unlisteners.push(unDrop);
     });
 
     return () => {
       disposed = true;
+      pendingDrop = undefined;
       for (const fn of unlisteners) fn();
     };
   }, []);
 
-  const st = useWorkbenchStore();
-  const dragHint =
-    st.activeSection === 'controller' && st.deviceSubView.mode === 'transfer'
+  const dragHint = useWorkbenchStore(s => !dragging ? ''
+    : s.activeSection === 'controller' && s.deviceSubView.mode === 'transfer'
       ? tr('drop.toHost')
-      : st.hostStatus?.client_connected
-        ? tr('drop.toController', st.hostStatus.active_client_name ?? tr('push.current'))
-        : tr('drop.files');
+      : s.hostStatus?.client_connected
+        ? tr('drop.toController', s.hostStatus.active_client_name ?? tr('push.current'))
+        : tr('drop.files'));
 
   const banner: DropOverlayBanner | null = bannerState
     ? { text: renderUiText(bannerState.msg), isError: bannerState.isError }

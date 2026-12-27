@@ -2,21 +2,19 @@
 
 #[cfg(feature = "desktop-shell")]
 pub mod tauri_commands {
-    use std::time::Instant;
-
     use serde_json::{Value, json};
     use tauri::{AppHandle, State};
 
     use crate::AppDaemonState;
-    use crate::autostart::{AutostartStatus, apply_autostart_enabled, query_autostart_status};
+    use crate::autostart::{AutostartStatus, autostart_status};
     use crate::host_audio_driver::{
         HostAudioDriverInstallResult, HostAudioDriverStatus, install_valve_virtual_audio_driver,
-        query_host_audio_driver_status,
+        audio_status_from_diagnostics, query_host_audio_driver_status,
     };
     use crate::controller_net::{
-        PickedFileEntry, assemble_fleet, is_endpoint_owned_by_local_machine,
+        PickedFileEntry, is_endpoint_owned_by_local_machine,
         pair_with_remote_vsp_host, pick_native_directory_dialog, pick_native_files_dialog,
-        pick_native_folder_for_transfer, probe_fleet_nodes_live, probe_live_nat_diagnostics,
+        pick_native_folder_for_transfer,
         pull_clipboard_from_remote_host, push_clipboard_to_remote_host, send_ime_to_remote_host,
         upload_file_to_remote_host,
     };
@@ -73,33 +71,31 @@ pub mod tauri_commands {
         include_diagnostics: Option<bool>,
         state: State<'_, AppDaemonState>,
     ) -> Result<Value, String> {
-        let host_status = state.host_ipc.call_or_shadow("host.get_status", json!({})).await;
-        let clients = state.host_ipc.call_or_shadow("host.list_clients", json!({})).await;
-        let want_diag = include_diagnostics.unwrap_or(false);
-        let host_diagnostics = if want_diag {
-            state.host_ipc.call_raw_ipc("host.get_diagnostics", json!({})).await.ok()
-        } else {
-            None
-        };
-        let telemetry = if want_diag {
-            Some(state.host_ipc.call_or_shadow("host.get_telemetry", json!({})).await)
-        } else {
-            None
-        };
+        let runtime = state.host_ipc.runtime_snapshot(include_diagnostics.unwrap_or(false)).await;
         Ok(json!({
-            "host_status": host_status,
-            "paired_clients": clients.get("clients").cloned().unwrap_or_else(|| json!([])),
-            "host_diagnostics": host_diagnostics,
-            "telemetry": telemetry,
+            "host_status": runtime.status,
+            "paired_clients": runtime.clients,
+            "host_diagnostics": runtime.diagnostics,
+            "telemetry": runtime.telemetry,
             "stage_status": state.stage_sup.status(),
         }))
     }
 
     #[tauri::command]
     pub async fn get_workbench_bootstrap(state: State<'_, AppDaemonState>) -> Result<Value, String> {
-        let _ = state.host_daemon_sup.ensure_running(&state.host_ipc).await;
-
-        let host_status = state.host_ipc.call_or_shadow("host.get_status", json!({})).await;
+        let ipc = &state.host_ipc;
+        let ((runtime, host_config, apps), autostart) = tokio::join!(
+            async {
+                let _ = state.host_daemon_sup.ensure_running(ipc).await;
+                tokio::join!(
+                    ipc.runtime_snapshot(true),
+                    ipc.call_or_shadow("host.get_config", json!({})),
+                    ipc.call_or_shadow("host.list_apps", json!({})),
+                )
+            },
+            autostart_status(None),
+        );
+        let host_status = runtime.status;
         let local_fp = host_status
             .get("host_ed25519_pubkey_hex")
             .and_then(Value::as_str)
@@ -115,8 +111,6 @@ pub mod tauri_commands {
             .unwrap_or("")
             .to_string();
 
-        let saved_hosts = state.store.saved_hosts();
-        let ctrl_id = state.store.controller_identity();
         let background_checks = state.network.background_checks();
         let auto_nat = background_checks && matches!(
             vibe_quic_core::controller_route::ControllerRoute::current(),
@@ -127,17 +121,11 @@ pub mod tauri_commands {
         // are separate, cancellable-by-generation workbench calls.
         let peers = &state.stage_sup.peers;
         peers.note_host(&local_fp, local_quic_port);
-        let fleet = peers.fleet(&saved_hosts, ctrl_id);
-        let host_config = state.host_ipc.call_or_shadow("host.get_config", json!({})).await;
-        let clients = state.host_ipc.call_or_shadow("host.list_clients", json!({})).await;
-        let apps = state.host_ipc.call_or_shadow("host.list_apps", json!({})).await;
-        let telemetry = state.host_ipc.call_or_shadow("host.get_telemetry", json!({})).await;
-        let host_diagnostics = state.host_ipc.call_raw_ipc("host.get_diagnostics", json!({})).await
-            .unwrap_or_else(|_| json!({
-                "udp_quic_listening": false, "quic_bound_port": 0, "lan_ip": "127.0.0.1",
-                "mapped_wan_endpoint": "", "hw_encoder": crate::ui_language::service_stopped(), "capture_backend": "offline",
-                "easytier_running": false, "download_dir": default_dl_dir, "received_files": [],
-            }));
+        let host_diagnostics = runtime.diagnostics.unwrap_or_else(|| json!({
+            "udp_quic_listening": false, "quic_bound_port": 0, "lan_ip": "127.0.0.1",
+            "mapped_wan_endpoint": "", "hw_encoder": crate::ui_language::service_stopped(), "capture_backend": "offline",
+            "easytier_running": false, "download_dir": default_dl_dir, "received_files": [],
+        }));
 
         let cached_report = state.cached_nat.lock().ok()
             .and_then(|cache| cache.as_ref().map(|(_, report)| report.clone()));
@@ -154,8 +142,10 @@ pub mod tauri_commands {
             },
             ipv6_global_available: false,
         });
-        let stage: StageSupervisorStatus = state.stage_sup.status();
-        let host_audio_driver = query_host_audio_driver_status(&state.host_ipc).await;
+        let (fleet, host_audio_driver) = tokio::join!(
+            peers.fleet_for_store(&state.store),
+            audio_status_from_diagnostics(&host_diagnostics),
+        );
 
         Ok(json!({
             "ipc_endpoint": state.host_ipc.endpoint_path(),
@@ -163,33 +153,33 @@ pub mod tauri_commands {
             "host_config": host_config,
             "host_diagnostics": host_diagnostics,
             "host_audio_driver": host_audio_driver,
-            "paired_clients": clients.get("clients").cloned().unwrap_or_else(|| json!([])),
+            "paired_clients": runtime.clients,
             "host_apps": apps.get("apps").cloned().unwrap_or_else(|| json!([])),
-            "telemetry": telemetry,
-            "fleet": fleet,
+            "telemetry": runtime.telemetry,
+            "fleet": fleet?,
             "controller_profiles": state.store.profiles(),
             "running_app_ids": {},
             "p2p_prewarm": background_checks,
             "wol_macs": state.store.wol_macs(),
-            "default_download_dir": state.store.download_dir(),
+            "default_download_dir": default_dl_dir,
             "controller_ed25519_pubkey_hex": state.store.controller_record().ed25519_pubkey_hex,
             "nat_diagnostics": nat,
-            "stage_status": stage,
-            "autostart_status": query_autostart_status(),
+            "stage_status": state.stage_sup.status(),
+            "autostart_status": autostart?,
         }))
     }
 
     #[tauri::command]
-    pub fn save_controller_settings(
+    pub async fn save_controller_settings(
         host_key: Option<String>,
-        settings: crate::controller_settings::ControllerSettings,
+        settings: Value,
         state: State<'_, AppDaemonState>,
     ) -> Result<(), String> {
-        state.store.update_profile(host_key.as_deref(), settings)
+        state.store.write(move |s| s.update_profile(host_key.as_deref(), settings)).await?
     }
 
     #[tauri::command]
-    pub fn register_remote_host(
+    pub async fn register_remote_host(
         display_name: String,
         endpoint: String,
         ed25519_pubkey_hex: String,
@@ -200,9 +190,12 @@ pub mod tauri_commands {
         if ep.is_empty() {
             return Err(crate::ui_language::empty_endpoint().into());
         }
-        if is_endpoint_owned_by_local_machine(&ep, 0) {
-            return Err(crate::ui_language::self_host().into());
-        }
+        let ep = tokio::task::spawn_blocking(move || {
+            if is_endpoint_owned_by_local_machine(&ep, 0) {
+                return Err(crate::ui_language::self_host().to_string());
+            }
+            Ok(ep)
+        }).await.map_err(|e| e.to_string())??;
         let has_valid_pin = fp.len() == 64 && fp.chars().all(|c| c.is_ascii_hexdigit());
         if !fp.is_empty() && !has_valid_pin {
             return Err(crate::ui_language::public_key().into());
@@ -242,32 +235,41 @@ pub mod tauri_commands {
                 supports_hdr10: false,
             }],
         };
-        state.store.upsert_saved_host(card.clone());
-        Ok(card)
+        state.store.write(move |store| {
+            store.upsert_saved_host(card.clone());
+            card
+        }).await
     }
 
     #[tauri::command]
-    pub fn remove_remote_host(
+    pub async fn remove_remote_host(
         device_id: String,
         state: State<'_, AppDaemonState>,
     ) -> Result<Value, String> {
-        state.store.remove_saved_host(&device_id);
+        state.store.write(move |store| store.remove_saved_host(&device_id)).await?;
+        state.stage_sup.peers.invalidate();
         Ok(json!({ "removed": true }))
     }
 
     #[tauri::command]
-    pub fn save_device_wol_mac(
+    pub async fn save_device_wol_mac(
         device_id: String,
         mac_address: String,
         state: State<'_, AppDaemonState>,
     ) -> Result<Value, String> {
-        state.store.set_device_wol_mac(&device_id, &mac_address);
-        Ok(json!({ "ok": true, "device_id": device_id, "mac_address": mac_address.trim() }))
+        state.store.write(move |store| {
+            store.set_device_wol_mac(&device_id, &mac_address);
+            json!({ "ok": true, "device_id": device_id, "mac_address": mac_address.trim() })
+        }).await
     }
 
     #[tauri::command]
-    pub fn send_wake_on_lan(mac_address: String, udp_port: Option<u16>) -> WakeOnLanDispatchResult {
-        broadcast_wake_on_lan_magic_packet(&mac_address, udp_port.unwrap_or(9))
+    pub async fn send_wake_on_lan(
+        mac_address: String, udp_port: Option<u16>,
+    ) -> Result<WakeOnLanDispatchResult, String> {
+        tokio::task::spawn_blocking(move ||
+            broadcast_wake_on_lan_magic_packet(&mac_address, udp_port.unwrap_or(9))
+        ).await.map_err(|e| e.to_string())
     }
 
     #[tauri::command]
@@ -501,13 +503,16 @@ pub mod tauri_commands {
         app: AppHandle,
         state: State<'_, AppDaemonState>,
     ) -> Result<StageSupervisorStatus, String> {
-        let mut local_fp = state.stage_sup.peers.local_public_key();
-        if local_fp.is_empty() {
-            let host_st = state.host_ipc.call_or_shadow("host.get_status", json!({})).await;
-            local_fp = host_st.get("host_ed25519_pubkey_hex").and_then(Value::as_str)
-                .unwrap_or("").to_string();
-        }
-
+        let (local_fp, host_cfg) = tokio::join!(
+            state.local_host_key(),
+            async {
+                if request.easytier_pipe_json.is_empty() {
+                    Some(state.host_ipc.call_or_shadow("host.get_config", json!({})).await)
+                } else {
+                    None
+                }
+            },
+        );
         let rec = state.store.controller_record();
         if request.client_ed25519_pubkey_hex.is_empty() {
             request.client_ed25519_pubkey_hex = rec.ed25519_pubkey_hex.clone();
@@ -519,8 +524,7 @@ pub mod tauri_commands {
             request.pinned_server_ed25519_hex =
                 resolve_pinned_pubkey(&state, &request.target_endpoint, None);
         }
-        if request.easytier_pipe_json.is_empty() {
-            let host_cfg = state.host_ipc.call_or_shadow("host.get_config", json!({})).await;
+        if let Some(host_cfg) = host_cfg {
             request.easytier_pipe_json = crate::mesh_launch::stage_mesh(&host_cfg, &rec.display_name);
         }
 
@@ -568,7 +572,7 @@ pub mod tauri_commands {
             Some(Ok(mut card)) => {
                 state.stage_sup.peers.apply_discovered_platform(&mut card);
                 let msg = crate::ui_language::paired(&card.ed25519_pubkey_hex[..12]);
-                state.store.save_verified_host(card.clone());
+                let card = state.store.write(move |s| s.save_verified_host(card)).await?;
                 state.stage_sup.clear_security_banner();
                 state.stage_sup.peers.invalidate();
                 Ok(json!({
@@ -646,7 +650,7 @@ pub mod tauri_commands {
                             }],
                         };
                         state.stage_sup.peers.apply_discovered_platform(&mut card);
-                        state.store.save_verified_host(card.clone());
+                        let card = state.store.write(move |s| s.save_verified_host(card)).await?;
                         state.stage_sup.clear_security_banner();
                         state.stage_sup.peers.invalidate();
                         return Ok(json!({
@@ -776,22 +780,20 @@ pub mod tauri_commands {
         state: State<'_, AppDaemonState>,
     ) -> Result<Value, String> {
         let _ = cmd;
-        let mut hosts = state.store.saved_hosts();
-        if let Some(mut card) = hosts
-            .iter_mut()
-            .find(|c| c.device_id == device_id || c.endpoint == endpoint)
-            .cloned()
-        {
-            if !card.apps.iter().any(|a| a.app_id == app_id) {
+        state.store.write(move |store| {
+            if let Some(mut card) = store.saved_hosts().into_iter()
+                .find(|c| c.device_id == device_id || c.endpoint == endpoint)
+                && !card.apps.iter().any(|a| a.app_id == app_id)
+            {
                 card.apps.push(RemoteAppTile {
                     app_id,
                     title,
                     category: "custom".into(),
                     supports_hdr10: false,
                 });
-                state.store.upsert_saved_host(card);
+                store.upsert_saved_host(card);
             }
-        }
+        }).await?;
         Ok(json!({ "ok": true, "app_id": app_id }))
     }
 
@@ -800,101 +802,7 @@ pub mod tauri_commands {
         device_id: Option<String>,
         state: State<'_, AppDaemonState>,
     ) -> Result<Value, String> {
-        use vibe_quic_core::controller_route::ControllerRoute;
-        let route = ControllerRoute::current()?;
-        let iface = match route {
-            ControllerRoute::Socks5 { .. } => {
-                let note = match route.check().await {
-                    Ok(()) => crate::ui_language::proxy_accepted().to_owned(),
-                    Err(err) => err,
-                };
-                return Ok(json!({"ok": false, "note": note, "probed_count": 0, "nodes": []}));
-            }
-            ControllerRoute::Direct { interface_index } => {
-                route.check().await?;
-                Some(interface_index)
-            }
-            ControllerRoute::System => None,
-        };
-        let host_status = state.host_ipc.call_or_shadow("host.get_status", json!({})).await;
-        let local_fp = host_status
-            .get("host_ed25519_pubkey_hex")
-            .and_then(Value::as_str)
-            .unwrap_or("");
-        let local_quic_port = host_status
-            .get("quic_bound_port")
-            .and_then(Value::as_u64)
-            .unwrap_or(0) as u16;
-        let mapped_wan = host_status
-            .get("mapped_wan_endpoint")
-            .and_then(Value::as_str)
-            .unwrap_or("");
-
-        // Refresh NAT cache explicitly when user triggers network probe.
-        let fresh_nat = if iface.is_none() {
-            Some(probe_live_nat_diagnostics(mapped_wan).await)
-        } else { None };
-        if let Some(report) = &fresh_nat && let Ok(mut guard) = state.cached_nat.lock() {
-            *guard = Some((Instant::now(), report.clone()));
-        }
-
-        let saved_hosts = state.store.saved_hosts();
-        let peers = &state.stage_sup.peers;
-        let fleet = assemble_fleet(local_fp, local_quic_port, &saved_hosts, state.store.controller_identity(),
-            peers.refresh_lan().await);
-
-        let targets: Vec<FleetDeviceCard> = fleet
-            .into_iter()
-            .filter(|c| !c.is_self_host)
-            .filter(|c| device_id.as_ref().is_none_or(|id| &c.device_id == id))
-            .collect();
-
-        let target_fps: std::collections::HashMap<String, String> = targets
-            .iter()
-            .filter(|c| !c.ed25519_pubkey_hex.is_empty())
-            .map(|c| (c.device_id.clone(), c.ed25519_pubkey_hex.to_ascii_lowercase()))
-            .collect();
-        let mut probed_nodes =
-            probe_fleet_nodes_live(targets, state.store.controller_identity().clone(), iface).await;
-        if let Ok(et_probe) = state
-            .host_ipc
-            .call_raw_ipc("host.easytier_probe_peers", json!({}))
-            .await
-            && let Some(et_peers) = et_probe.get("peers").and_then(Value::as_array)
-        {
-            for node in &mut probed_nodes {
-                if node.get("reachable").and_then(Value::as_bool) == Some(true) {
-                    continue;
-                }
-                let ep = node.get("endpoint").and_then(Value::as_str).unwrap_or("");
-                let dev_id = node.get("device_id").and_then(Value::as_str).unwrap_or("");
-                let node_fp = target_fps.get(dev_id).map(String::as_str).unwrap_or("");
-                if let Some(hit) = et_peers.iter().find(|p| {
-                    p.get("vsp_reachable").and_then(Value::as_bool) == Some(true)
-                        && (p.get("endpoint").and_then(Value::as_str) == Some(ep)
-                            || p.get("ula_endpoint").and_then(Value::as_str) == Some(ep)
-                            || (!node_fp.is_empty()
-                                && p.get("ed25519_pubkey_hex")
-                                    .and_then(Value::as_str)
-                                    .is_some_and(|fp| fp.eq_ignore_ascii_case(node_fp))))
-                }) {
-                    let rtt = hit.get("rtt_ms").and_then(Value::as_u64).unwrap_or(1).max(1);
-                    if let Some(et_ep) = hit.get("endpoint").and_then(Value::as_str) {
-                        node["endpoint"] = json!(et_ep);
-                    }
-                    node["reachable"] = json!(true);
-                    node["rtt_ms"] = json!(rtt);
-                    node["loss_pct"] = json!(0.0);
-                }
-            }
-        }
-
-        Ok(json!({
-            "ok": true,
-            "probed_count": probed_nodes.len(),
-            "nat": fresh_nat,
-            "nodes": probed_nodes,
-        }))
+        crate::controller_probe::probe_mesh(&state, device_id).await
     }
 
     #[tauri::command]
@@ -908,7 +816,10 @@ pub mod tauri_commands {
             current_dir
         };
         if let Some(chosen) = pick_native_directory_dialog(init).await {
-            state.store.set_download_dir(&chosen);
+            let chosen = state.store.write(move |store| {
+                store.set_download_dir(&chosen);
+                chosen
+            }).await?;
             let _ = state
                 .host_ipc
                 .call_raw_ipc(
@@ -970,13 +881,13 @@ pub mod tauri_commands {
     }
 
     #[tauri::command]
-    pub fn get_autostart_status() -> AutostartStatus {
-        query_autostart_status()
+    pub async fn get_autostart_status() -> Result<AutostartStatus, String> {
+        autostart_status(None).await
     }
 
     #[tauri::command]
-    pub fn set_autostart_enabled(enabled: bool) -> AutostartStatus {
-        apply_autostart_enabled(enabled)
+    pub async fn set_autostart_enabled(enabled: bool) -> Result<AutostartStatus, String> {
+        autostart_status(Some(enabled)).await
     }
 
     #[tauri::command]

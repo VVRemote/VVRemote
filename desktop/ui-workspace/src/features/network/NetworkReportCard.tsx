@@ -1,9 +1,10 @@
 import { useEffect, useRef, useState } from 'react';
 import { Activity, Copy } from 'lucide-react';
-import { Button, Card } from '@/components/ui/Primitives';
+import { Button, Card, LiveNotice } from '@/components/ui/Primitives';
 import { hasTauriInternals, invokeDesktopCommand } from '@/lib/tauriBridge';
 import { renderUiText, tr, type UiText } from '@/i18n';
 import { useActiveVisibility } from '@/store/useRuntimeSync';
+import { retainSnapshot, sharedRefresh } from '@/store/refresh';
 
 type Point = Record<string, number | undefined>;
 type Pair = {
@@ -31,6 +32,8 @@ function query(controller = false, full = false, session?: string, enabled?: boo
     controller, full, session: session ?? null, enabled: enabled ?? null,
   });
 }
+const readHost = sharedRefresh(() => query());
+const readController = sharedRefresh(() => query(true));
 
 const fmt = (v?: number | null, divisor = 1) => v == null ? '—' :
   divisor === 1 ? String(v) : (v / divisor).toFixed(2);
@@ -88,15 +91,17 @@ export function NetworkReportCard() {
     const refresh = async () => {
       const ticket = generation.current;
       try {
-        const r = await query();
-        if (!disposed && ticket === generation.current) setReport(r);
+        const r = await readHost();
+        if (!disposed && ticket === generation.current) setReport(previous => retainSnapshot(previous, r));
       } catch {
         if (!disposed && ticket === generation.current) setReport({});
       }
       if (!disposed) timer = setTimeout(refresh, 1500);
     };
-    void refresh();
-    void query(true).then(r => { if (!disposed) setSaved(Boolean(r.count)); }).catch(() => {});
+    timer = setTimeout(() => {
+      void refresh();
+      void readController().then(r => { if (!disposed) setSaved(Boolean(r.count)); }).catch(() => {});
+    }, 150);
     return () => { disposed = true; clearTimeout(timer); };
   }, [live, uiActive]);
 
@@ -140,11 +145,11 @@ export function NetworkReportCard() {
     <Card className="space-y-4 p-4">
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div className="min-w-0">
-          <h3 className="flex items-center gap-2 text-sm font-semibold text-vd-fg">
+          <h2 className="flex items-center gap-2 text-sm font-semibold text-vd-fg">
             <Activity aria-hidden className="size-4 text-vd-primary" />
             {tr('trace.title')}
-          </h3>
-          <p className="mt-1 text-xs text-vd-muted">{tr(state)}</p>
+          </h2>
+          <p role="status" className="mt-1 text-xs text-vd-muted">{tr(state)}</p>
         </div>
         <div className="flex flex-wrap gap-2">
           {saved && <Button size="sm" variant="outline" onClick={() => void copy(true)}>
@@ -160,9 +165,11 @@ export function NetworkReportCard() {
         </div>
       </div>
       {report.latest && <TraceMetrics pair={report.latest} />}
-      {feedback && <p className="text-xs text-vd-secondary" role="status">{renderUiText(feedback)}</p>}
+      <LiveNotice isError={!!feedback && 'id' in feedback && feedback.id === 'trace.error'}>
+        {renderUiText(feedback)}
+      </LiveNotice>
       {manual && <textarea readOnly value={manual} onFocus={e => e.currentTarget.select()}
-        className="h-32 w-full rounded bg-vd-container p-2 font-mono text-xs text-vd-fg"
+        className="h-32 w-full rounded border border-vd-outline bg-vd-container p-2 font-mono text-xs text-vd-fg"
         aria-label={tr('trace.title')} />}
     </Card>
   );

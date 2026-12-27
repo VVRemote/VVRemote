@@ -17,7 +17,7 @@ use crate::host_ipc_client::HostIpcClient;
 const AUTO_SPAWN_COOLDOWN: Duration = Duration::from_secs(4);
 
 pub struct HostDaemonSupervisor {
-    start_gate: tokio::sync::Mutex<()>,
+    start_gate: tokio::sync::Mutex<Option<Instant>>,
     owned_child: Mutex<Option<Child>>,
     last_failed_spawn: Mutex<Option<Instant>>,
 }
@@ -31,7 +31,7 @@ impl Default for HostDaemonSupervisor {
 impl HostDaemonSupervisor {
     pub fn new() -> Self {
         Self {
-            start_gate: tokio::sync::Mutex::new(()),
+            start_gate: tokio::sync::Mutex::new(None),
             owned_child: Mutex::new(None),
             last_failed_spawn: Mutex::new(None),
         }
@@ -120,7 +120,7 @@ impl HostDaemonSupervisor {
     }
 
     #[cfg(windows)]
-    async fn try_start_via_windows_service(ipc: &HostIpcClient) -> bool {
+    fn request_windows_service() -> bool {
         use std::os::windows::process::CommandExt;
         const CREATE_NO_WINDOW: u32 = 0x0800_0000;
         let query = Command::new("sc.exe")
@@ -146,6 +146,14 @@ impl HostDaemonSupervisor {
                 .creation_flags(CREATE_NO_WINDOW)
                 .status();
         }
+        true
+    }
+
+    #[cfg(windows)]
+    async fn try_start_via_windows_service(ipc: &HostIpcClient) -> bool {
+        if !tokio::task::spawn_blocking(Self::request_windows_service).await.unwrap_or(false) {
+            return false;
+        }
         for _ in 0..24 {
             tokio::time::sleep(Duration::from_millis(45)).await;
             if let Ok(resp) = ipc.call_raw_ipc("host.ping", json!({})).await
@@ -158,15 +166,26 @@ impl HostDaemonSupervisor {
     }
 
     async fn start_internal(&self, ipc: &HostIpcClient, bypass_cooldown: bool) -> bool {
-        let _serial = self.start_gate.lock().await;
+        let requested = Instant::now();
+        let mut last_ready = self.start_gate.lock().await;
+        // A successful startup that finished while this caller was waiting
+        // already checked the daemon. Later requests still perform a live ping.
+        if !bypass_cooldown && last_ready.is_some_and(|finished| finished > requested) {
+            return true;
+        }
+        let ready = self.start_serialized(ipc, bypass_cooldown).await;
+        *last_ready = ready.then(Instant::now);
+        ready
+    }
 
+    async fn start_serialized(&self, ipc: &HostIpcClient, bypass_cooldown: bool) -> bool {
         if let Ok(ping_resp) = ipc.call_raw_ipc("host.ping", json!({})).await {
             if Self::is_up_to_date_ping(&ping_resp) {
                 return true;
             }
             let _ = ipc.call_raw_ipc("host.shutdown", json!({})).await;
             tokio::time::sleep(Duration::from_millis(240)).await;
-            self.shutdown_owned_daemon();
+            self.shutdown_all_daemons().await;
         }
 
         #[cfg(windows)]
@@ -189,24 +208,26 @@ impl HostDaemonSupervisor {
                     return false;
                 }
             }
-            let Some(bin_path) = Self::resolve_daemon_binary() else {
-                return false;
-            };
-            let mut cmd = Command::new(&bin_path);
-            cmd.stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null());
-            #[cfg(windows)]
-            {
-                use std::os::windows::process::CommandExt;
-                const CREATE_NO_WINDOW: u32 = 0x0800_0000;
-                cmd.creation_flags(CREATE_NO_WINDOW);
-            }
-            match cmd.spawn() {
-                Ok(child) => {
+            let launch = tokio::task::spawn_blocking(|| {
+                let bin_path = Self::resolve_daemon_binary()?;
+                let mut cmd = Command::new(bin_path);
+                cmd.stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null());
+                #[cfg(windows)]
+                {
+                    use std::os::windows::process::CommandExt;
+                    const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+                    cmd.creation_flags(CREATE_NO_WINDOW);
+                }
+                Some(cmd.spawn())
+            }).await;
+            match launch {
+                Ok(None) => return false,
+                Ok(Some(Ok(child))) => {
                     if let Ok(mut guard) = self.owned_child.lock() {
                         *guard = Some(child);
                     }
                 }
-                Err(_) => {
+                _ => {
                     if let Ok(mut ts) = self.last_failed_spawn.lock() {
                         *ts = Some(Instant::now());
                     }
@@ -235,17 +256,26 @@ impl HostDaemonSupervisor {
         false
     }
 
+    fn take_owned_child(&self) -> Option<Child> {
+        self.owned_child.lock().ok()?.take()
+    }
+
+    fn stop_child(mut child: Child) {
+        let _ = child.kill();
+        let _ = child.wait();
+    }
+
+    // Synchronous finalizer for process teardown after the runtime exits.
     pub fn shutdown_owned_daemon(&self) {
-        if let Ok(mut guard) = self.owned_child.lock()
-            && let Some(mut child) = guard.take()
-        {
-            let _ = child.kill();
-            let _ = child.wait();
+        if let Some(child) = self.take_owned_child() {
+            Self::stop_child(child);
         }
     }
 
-    pub fn shutdown_all_daemons(&self) {
-        self.shutdown_owned_daemon();
+    pub async fn shutdown_all_daemons(&self) {
+        if let Some(child) = self.take_owned_child() {
+            let _ = tokio::task::spawn_blocking(move || Self::stop_child(child)).await;
+        }
     }
 
     #[cfg(all(target_os = "macos", feature = "desktop-shell"))]

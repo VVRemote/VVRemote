@@ -1,5 +1,5 @@
-import { fireEvent, render, screen, waitFor } from '@testing-library/react';
-import { beforeEach, describe, expect, it } from 'vitest';
+import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { App } from '@/App';
 import {
   DEFAULT_EASYTIER_LISTENER_PORT,
@@ -13,6 +13,12 @@ import {
 } from '@/generated/vspConstants';
 import { validateEasyTierUrisLocal } from '@/lib/tauriBridge';
 import { useWorkbenchStore } from '@/store/useWorkbenchStore';
+
+async function openView(name: string | RegExp) {
+  fireEvent.click(screen.getByRole('button', { name }));
+  // Await the lazy view's module before asserting its controls and effects.
+  await act(() => vi.dynamicImportSettled());
+}
 
 describe('VV Remote theme and multi-DPI workbench', () => {
   beforeEach(() => {
@@ -55,14 +61,14 @@ describe('VV Remote theme and multi-DPI workbench', () => {
     expect(screen.getAllByText(/15 fps 巡检/).length).toBeGreaterThan(0);
     fireEvent.click(screen.getByRole('button', { name: '卡片视图' }));
 
-    fireEvent.click(screen.getByRole('button', { name: '应用列表 RTX-4090 渲染工作站' }));
+    await openView('应用列表 RTX-4090 渲染工作站');
     await waitFor(() => {
       expect(screen.getByText(/应用列表 · RTX-4090 渲染工作站/)).toBeInTheDocument();
       expect(screen.getByText('Unreal Engine 5.5')).toBeInTheDocument();
     });
     fireEvent.click(screen.getByRole('button', { name: /返回设备/ }));
 
-    fireEvent.click(screen.getByRole('button', { name: '文件与剪贴板 RTX-4090 渲染工作站' }));
+    await openView('文件与剪贴板 RTX-4090 渲染工作站');
     await waitFor(() => {
       expect(screen.getByText(/文件与剪贴板 · RTX-4090 渲染工作站/)).toBeInTheDocument();
       expect(screen.getByText('文件传输')).toBeInTheDocument();
@@ -87,7 +93,7 @@ describe('VV Remote theme and multi-DPI workbench', () => {
 
     fireEvent.click(screen.getByRole('button', { name: /返回设备/ }));
 
-    fireEvent.click(screen.getByRole('button', { name: /^被控设置/ }));
+    await openView(/^被控设置/);
     await waitFor(() => {
       expect(screen.getByText('允许远程连接本机')).toBeInTheDocument();
     });
@@ -121,7 +127,7 @@ describe('VV Remote theme and multi-DPI workbench', () => {
     expect(screen.queryByRole('button', { name: 'PIN 配对' })).not.toBeInTheDocument();
     expect(screen.getByRole('button', { name: '密钥配对' })).toBeInTheDocument();
 
-    fireEvent.click(screen.getByRole('button', { name: /^被控设置/ }));
+    await openView(/^被控设置/);
     await waitFor(() => expect(screen.getByText('设备配对')).toBeInTheDocument());
     fireEvent.click(screen.getByRole('button', { name: '生成二维码' }));
     await waitFor(() => {
@@ -140,7 +146,7 @@ describe('VV Remote theme and multi-DPI workbench', () => {
       expect(screen.queryByText(/482 915/)).not.toBeInTheDocument();
     });
 
-    fireEvent.click(screen.getByRole('button', { name: /^系统设置/ }));
+    await openView(/^系统设置/);
     await waitFor(() => expect(screen.getByLabelText('界面缩放')).toBeInTheDocument());
 
     fireEvent.change(screen.getByLabelText('界面缩放'), { target: { value: '1.25' } });
@@ -155,7 +161,7 @@ describe('VV Remote theme and multi-DPI workbench', () => {
     render(<App />);
     await waitFor(() => expect(screen.getByText('RTX-4090 渲染工作站')).toBeInTheDocument());
 
-    fireEvent.click(screen.getByRole('button', { name: /^网络与诊断/ }));
+    await openView(/^网络与诊断/);
     await waitFor(() => expect(screen.getByText('设备连接延迟')).toBeInTheDocument());
     expect(screen.getByRole('region', { name: '串流性能' })).toHaveTextContent('7.6%');
     expect(screen.getByText('20.3 fps')).toBeInTheDocument();
@@ -199,7 +205,7 @@ describe('VV Remote theme and multi-DPI workbench', () => {
     render(<App />);
     await waitFor(() => expect(screen.getByText('RTX-4090 渲染工作站')).toBeInTheDocument());
 
-    fireEvent.click(screen.getByRole('button', { name: /^被控设置/ }));
+    await openView(/^被控设置/);
     await waitFor(() => expect(screen.getByText('虚拟声卡')).toBeInTheDocument());
     expect(screen.getByText('未安装')).toBeInTheDocument();
 

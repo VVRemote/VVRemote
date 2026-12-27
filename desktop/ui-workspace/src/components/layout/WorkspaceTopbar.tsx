@@ -1,4 +1,5 @@
 import { tr } from '@/i18n';
+import { useEffect } from 'react';
 import { ThemeMenu } from './ThemeMenu';
 import {
   ArrowLeft,
@@ -22,39 +23,35 @@ function sectionTitle(section: WorkbenchSection): string {
 }
 
 export function WorkspaceTopbar() {
-  const {
-    activeSection,
-    deviceSubView,
-    closeDeviceSubView,
-    fleet,
-    connectToRemoteDevice,
-    bootstrap,
-  } = useWorkbenchStore();
-
-  const activeDevice =
-    deviceSubView.mode !== 'none'
-      ? fleet.find((d) => d.device_id === deviceSubView.deviceId) ?? null
-      : null;
+  const activeSection = useWorkbenchStore(s => s.activeSection);
+  const deviceSubView = useWorkbenchStore(s => s.deviceSubView);
+  const activeDevice = useWorkbenchStore(s => s.deviceSubView.mode === 'none'
+    ? null : s.fleet.find(d => d.device_id === s.deviceSubView.deviceId));
+  const { closeDeviceSubView, connectToRemoteDevice, bootstrap } = useWorkbenchStore.getState();
+  const page = deviceSubView.mode === 'none' ? sectionTitle(activeSection)
+    : { apps: tr('nav.applications'), transfer: tr('nav.files'), settings: tr('nav.streamSettings') }[deviceSubView.mode];
+  const heading = activeDevice ? tr('nav.devicePage', page, activeDevice.display_name) : page;
+  const title = tr('nav.pageTitle', page, tr('nav.brand'));
+  useEffect(() => { document.title = title; }, [title]);
 
   return (
     <header className="flex h-14 shrink-0 items-center justify-between gap-3 border-b border-vd-border bg-vd-lowest/85 px-4 sm:px-6 backdrop-blur-sm">
-      {activeDevice && deviceSubView.mode !== 'none' ? (
+      {deviceSubView.mode !== 'none' ? (
         <div className="flex min-w-0 items-center gap-3">
           <Button variant="outline" size="sm" onClick={closeDeviceSubView}>
             <ArrowLeft className="h-3.5 w-3.5" />{tr('nav.back')}</Button>
           <div className="min-w-0">
-            <h1 className="truncate font-display text-base font-semibold text-vd-fg">
-              {{ apps: tr('nav.applications'), transfer: tr('nav.files'), settings: tr('nav.streamSettings') }[deviceSubView.mode]} ·{' '}
-              {activeDevice.display_name}
+            <h1 id="workspace-heading" className="truncate font-display text-base font-semibold text-vd-fg">
+              {heading}
             </h1>
-            <p className="truncate font-mono text-xs text-vd-muted tabular-nums">
+            {activeDevice && <p className="truncate font-mono text-xs text-vd-muted tabular-nums">
               {activeDevice.endpoint}
-            </p>
+            </p>}
           </div>
         </div>
       ) : (
-        <h1 className="truncate font-display text-base font-semibold text-vd-fg">
-          {sectionTitle(activeSection)}
+        <h1 id="workspace-heading" className="truncate font-display text-base font-semibold text-vd-fg">
+          {heading}
         </h1>
       )}
 

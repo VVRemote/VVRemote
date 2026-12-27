@@ -1,4 +1,5 @@
 import type { StateCreator } from 'zustand';
+import { sharedRefresh } from './refresh';
 import { tr } from '@/i18n';
 import { VSP_PERM_ALL_DEFAULT } from '@/generated/vspConstants';
 import {
@@ -42,11 +43,11 @@ export const createHostActionsSlice: StateCreator<
   [],
   HostActionsSlice
 > = (set, get) => ({
-  ensureLocalHostDaemon: async () => {
+  ensureLocalHostDaemon: sharedRefresh(async () => {
     const res = await invokeDesktopCommand<{ online: boolean }>('ensure_local_host_daemon');
-    await get().bootstrap();
+    await get().bootstrap('changed');
     return Boolean(res.online);
-  },
+  }),
 
   toggleAutostart: async (enabled) => {
     const st = await invokeDesktopCommand<AutostartStatus>('set_autostart_enabled', { enabled });
@@ -62,7 +63,7 @@ export const createHostActionsSlice: StateCreator<
     return res;
   },
 
-  captureLocalHostPreview: async () => {
+  captureLocalHostPreview: sharedRefresh(async () => {
     const res = await invokeDesktopCommand<{ ok: boolean; data_uri?: string }>(
       'host_capture_preview',
       { maxWidth: 360, max_width: 360, maxHeight: 202, max_height: 202 },
@@ -70,11 +71,11 @@ export const createHostActionsSlice: StateCreator<
     const uri = res.ok && res.data_uri ? res.data_uri : null;
     if (uri) set({ localPreviewDataUri: uri });
     return uri;
-  },
+  }),
 
   toggleHostMasterSwitch: async (enabled) => {
     await invokeDesktopCommand('host_set_enabled', { enabled });
-    await get().bootstrap();
+    await get().bootstrap('changed');
   },
 
   stageConfigField: (key, value) =>
@@ -99,8 +100,8 @@ export const createHostActionsSlice: StateCreator<
       dirtyConfigPatch: {},
       uriReport: validateEasyTierUrisLocal(String(updated.easytier_peers ?? '')),
     });
-    void get().pollHostRuntimeState();
-    void get().refreshControllerNetwork();
+    void get().pollHostRuntimeState('changed');
+    void get().refreshControllerNetwork(get().prewarmEnabled);
   },
 
   commitScopedConfigPatch: async (patch) => {
@@ -117,8 +118,8 @@ export const createHostActionsSlice: StateCreator<
         uriReport: validateEasyTierUrisLocal(String(peersSource ?? '')),
       };
     });
-    void get().pollHostRuntimeState();
-    void get().refreshControllerNetwork();
+    void get().pollHostRuntimeState('changed');
+    void get().refreshControllerNetwork(get().prewarmEnabled);
   },
 
   armCpacePairing: async (highEntropyQr = true) => {
@@ -159,7 +160,7 @@ export const createHostActionsSlice: StateCreator<
       'host_submit_controller_pin',
       { pin: cleaned, deviceName: get().pairingDeviceName.trim() },
     );
-    if (res.ok) void get().pollHostRuntimeState();
+    if (res.ok) void get().pollHostRuntimeState('changed');
     return res;
   },
 
@@ -175,7 +176,7 @@ export const createHostActionsSlice: StateCreator<
         pairedClients: s.pairedClients.map(c =>
           c.ed25519_pubkey_hex === ed25519Hex ? { ...c, display_name: deviceName } : c),
       }));
-      void get().pollHostRuntimeState();
+      void get().pollHostRuntimeState('changed');
       return true;
     } catch { return false; }
   },
@@ -207,7 +208,7 @@ export const createHostActionsSlice: StateCreator<
 
   kickActiveRemoteClient: async () => {
     await invokeDesktopCommand('host_kick_active_session');
-    await get().bootstrap();
+    await get().bootstrap('changed');
   },
 
   togglePauseRemoteInput: async (paused) => {
@@ -224,16 +225,16 @@ export const createHostActionsSlice: StateCreator<
 
   saveHostApp: async (entry) => {
     await invokeDesktopCommand('host_save_app', { appEntry: entry, app_entry: entry });
-    await get().bootstrap();
+    await get().bootstrap('changed');
   },
 
   deleteHostApp: async (id) => {
     await invokeDesktopCommand('host_delete_app', { id });
-    await get().bootstrap();
+    await get().bootstrap('changed');
   },
 
   recoverVirtualDisplay: async (mode = 'golden_snapshot') => {
     await invokeDesktopCommand('host_recover_virtual_display', { mode });
-    void get().pollHostRuntimeState();
+    void get().pollHostRuntimeState('changed');
   },
 });

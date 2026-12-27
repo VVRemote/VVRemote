@@ -89,7 +89,8 @@ export function RemoteFilePicker({ device }: { device: FleetDeviceCard }) {
           <span className="min-w-0 truncate text-sm" title={listing?.path}>{listing?.path || tr('files.quickAccess')}</span>
         </div>
         {error && <p role="alert" className="break-all text-xs text-vd-error">{error}</p>}
-        <div className="max-h-[50vh] min-h-32 overflow-y-auto rounded-lg border border-vd-border bg-vd-surface">
+        <div role="region" aria-label={listing?.path || tr('files.quickAccess')} tabIndex={0}
+          className="vd-scroll max-h-[50vh] min-h-32 overflow-y-auto rounded-lg border border-vd-border bg-vd-surface">
           {busy ? <p role="status" className="p-4 text-sm text-vd-muted">{tr('files.loading')}</p> : <>
             {atRoot && [...(listing?.quick_dirs || []), ...(listing?.drives || [])].map((place, i) => (
               <button type="button" key={place.path + i} className="flex w-full items-center gap-3 px-3 py-2 text-left text-sm hover:bg-vd-high"

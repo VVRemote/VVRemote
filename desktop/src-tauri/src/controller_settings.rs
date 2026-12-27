@@ -3,7 +3,7 @@ use crate::fleet_discovery::FleetDeviceCard;
 use crate::stage_supervisor::StageLaunchRequest;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
-use std::collections::HashMap;
+use std::collections::{BTreeSet, HashMap};
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(default, rename_all = "camelCase")]
@@ -173,15 +173,87 @@ impl ThemeChoice {
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, Default, PartialEq, Eq)]
-#[serde(default)]
+#[serde(from = "StoredProfiles")]
 pub struct ControllerProfiles {
     // Workbench and native player share a single appearance, across hosts.
     pub theme: ThemeChoice,
     pub language: crate::ui_language::Language,
     pub defaults: ControllerSettings,
+    // Keep resolved values for both the player and webview. An empty set means
+    // follow all defaults. Only legacy snapshots have no entry for a device.
     pub devices: HashMap<String, ControllerSettings>,
+    pub overrides: HashMap<String, BTreeSet<String>>,
     // An absent entry is unknown. A known zero means none of the eight are supported.
     pub capabilities: HashMap<String, u8>,
+}
+
+// Read old snapshots before serde fills omitted settings with factory values.
+// A field unknown to an older client must follow the user's current default.
+#[derive(Default, Deserialize)]
+#[serde(default)]
+struct StoredProfiles {
+    theme: ThemeChoice,
+    language: crate::ui_language::Language,
+    defaults: ControllerSettings,
+    devices: HashMap<String, Value>,
+    overrides: HashMap<String, BTreeSet<String>>,
+    capabilities: HashMap<String, u8>,
+}
+
+impl From<StoredProfiles> for ControllerProfiles {
+    fn from(stored: StoredProfiles) -> Self {
+        let mut defaults = stored.defaults;
+        if defaults.validate().is_err() { defaults = ControllerSettings::default(); }
+        let inherited = defaults.inherited().fields();
+        let mut devices = HashMap::new();
+        for (key, raw) in stored.devices {
+            let Some(fields) = raw.as_object() else { continue };
+            let pinned = stored.overrides.get(&key);
+            let mut merged = inherited.clone();
+            for (field, value) in fields {
+                if merged.get(field).is_some()
+                    && (player_scale(field) || pinned.is_none_or(|keys| keys.contains(field)))
+                {
+                    merged[field] = value.clone();
+                }
+            }
+            if let Ok(settings) = ControllerSettings::checked(merged) {
+                devices.insert(key, settings);
+            }
+        }
+        Self {
+            theme: stored.theme, language: stored.language, defaults, devices,
+            overrides: stored.overrides, capabilities: stored.capabilities,
+        }
+    }
+}
+
+fn player_scale(field: &str) -> bool {
+    matches!(field, "virtualScale" | "physicalScale")
+}
+
+impl ControllerSettings {
+    // Display scaling belongs to the paired display. Experiments have their
+    // own inheritance sentinel, interpreted by the player at launch.
+    fn inherited(&self) -> Self {
+        Self {
+            experiment_requests: -1,
+            virtual_scale: 0,
+            physical_scale: 0,
+            ..self.clone()
+        }
+    }
+
+    fn fields(&self) -> Value {
+        serde_json::to_value(self).expect("controller settings contain only primitive fields")
+    }
+
+    fn checked(fields: Value) -> Result<Self, String> {
+        let settings: Self = serde_json::from_value(fields)
+            .map_err(|_| crate::ui_language::invalid_settings().to_string())?;
+        settings.validate()?;
+        Ok(settings)
+    }
 }
 
 impl ControllerProfiles {
@@ -194,11 +266,19 @@ impl ControllerProfiles {
         if self.defaults.validate().is_err() { self.defaults = ControllerSettings::default(); }
         self.defaults.experiment_requests = self.defaults.experiment_requests.max(0);
         self.devices.retain(|k,s| keys.contains(k) && s.validate().is_ok());
+        self.overrides.retain(|k, _| self.devices.contains_key(k));
         self.capabilities.retain(|k,_| keys.contains(k));
+        let inherited = self.defaults.inherited();
         for key in keys {
-            self.devices.entry(key).or_insert_with(|| ControllerSettings {
-                experiment_requests: -1,
-                ..self.defaults.clone()
+            let profile = self.devices.entry(key.clone()).or_insert_with(|| inherited.clone());
+            self.overrides.entry(key).or_insert_with(|| {
+                // Older snapshots did not record which fields were edited.
+                // Preserve differences, including explicit experiment masks.
+                let baseline = inherited.fields();
+                profile.fields().as_object().unwrap().iter()
+                    .filter(|(field, value)| !player_scale(field) && baseline[*field] != **value)
+                    .map(|(field, _)| field.clone())
+                    .collect()
             });
         }
     }
@@ -207,24 +287,67 @@ impl ControllerProfiles {
         self.devices.get(&key.trim().to_ascii_lowercase())
     }
 
-    pub fn set(&mut self, key: Option<&str>, settings: ControllerSettings) -> Result<(), String> {
-        settings.validate()?;
-        if let Some(k) = key {
-            *self.devices.get_mut(&k.trim().to_ascii_lowercase()).ok_or(crate::ui_language::no_profile())? = settings;
-        } else {
-            self.defaults = settings;
-            self.defaults.experiment_requests = self.defaults.experiment_requests.max(0);
+    // The workbench submits just the fields it changed. A null value resumes
+    // following the current default, even when the displayed values match.
+    pub fn set(&mut self, key: Option<&str>, patch: &Value) -> Result<(), String> {
+        let changes = patch.as_object().ok_or(crate::ui_language::invalid_settings())?;
+        if changes.keys().any(|field| player_scale(field)) {
+            return Err(crate::ui_language::unsupported_settings().into());
         }
+        if let Some(key) = key {
+            return self.patch_device(key, changes);
+        }
+        let mut merged = self.defaults.fields();
+        for (field, value) in changes {
+            if merged.get(field).is_none() || value.is_null() {
+                return Err(crate::ui_language::unsupported_settings().into());
+            }
+            merged[field] = value.clone();
+        }
+        let mut defaults = ControllerSettings::checked(merged)?;
+        defaults.experiment_requests = defaults.experiment_requests.max(0);
+        let inherited = defaults.inherited().fields();
+        for (key, device) in &mut self.devices {
+            let pinned = self.overrides.get(key).ok_or(crate::ui_language::no_profile())?;
+            let mut effective = device.fields();
+            for field in changes.keys().filter(|field| !pinned.contains(*field)) {
+                effective[field] = inherited[field].clone();
+            }
+            *device = ControllerSettings::checked(effective)?;
+        }
+        self.defaults = defaults;
+        Ok(())
+    }
+
+    fn patch_device(&mut self, key: &str, changes: &serde_json::Map<String, Value>) -> Result<(), String> {
+        let key = key.trim().to_ascii_lowercase();
+        let device = self.devices.get_mut(&key).ok_or(crate::ui_language::no_profile())?;
+        let mut merged = device.fields();
+        let mut pinned = self.overrides.get(&key).ok_or(crate::ui_language::no_profile())?.clone();
+        let inherited = self.defaults.inherited().fields();
+        for (field, value) in changes {
+            if merged.get(field).is_none() {
+                return Err(crate::ui_language::unsupported_settings().into());
+            }
+            if value.is_null() || (field == "experimentRequests" && value == -1) {
+                pinned.remove(field);
+                merged[field] = inherited[field].clone();
+            } else {
+                if !player_scale(field) { pinned.insert(field.clone()); }
+                merged[field] = value.clone();
+            }
+        }
+        *device = ControllerSettings::checked(merged)?;
+        self.overrides.insert(key, pinned);
         Ok(())
     }
 
     // The pipe never chooses a device or modifies the default template. A launch can
     // only update its own confirmed settings. Diagnostic sessions are deliberately absent.
     pub(crate) fn apply_live(&mut self, key: &str, patch: &Value) -> Result<(), String> {
-        let cur = self.get(key).ok_or(crate::ui_language::no_profile())?;
-        let mut merged = serde_json::to_value(cur).map_err(|e| e.to_string())?;
-        for (field, value) in patch.as_object().ok_or(crate::ui_language::invalid_settings())? {
-            if !matches!(field.as_str(), "resolution"|"fps"|"bitrateKbps"
+        let changes = patch.as_object().ok_or(crate::ui_language::invalid_settings())?;
+        for (field, value) in changes {
+            if value.is_null() || !matches!(field.as_str(), "resolution"|"fps"|"bitrateKbps"
                 |"p2pResolution"|"p2pFps"|"p2pBitrateKbps"
                 |"relayResolution"|"relayFps"|"relayBitrateKbps"
                 |"autoSyncClipboard"
@@ -233,9 +356,8 @@ impl ControllerProfiles {
                 |"directTouch"|"gamepadInput"|"streamWarnings"|"dragDropTransfer"|"stretchToFit") {
                 return Err(crate::ui_language::unsupported_settings().into());
             }
-            merged[field] = value.clone();
         }
-        self.set(Some(key), serde_json::from_value(merged).map_err(|e| e.to_string())?)
+        self.patch_device(key, changes)
     }
 }
 
@@ -267,15 +389,15 @@ mod tests {
     }
 
     #[test]
-    fn copy_once_preserve_rediscovery_and_forget_on_removal() {
+    fn follow_defaults_preserve_rediscovery_and_forget_on_removal() {
         let a = "AB".repeat(32);
         let b = "12".repeat(32);
         let mut profiles = ControllerProfiles::default();
         profiles.reconcile(&[device(&a,true), device(&b,false)]);
         assert_eq!(profiles.devices.len(), 1);
-        profiles.defaults.fps = 60;
+        profiles.set(None, &json!({"fps":60})).unwrap();
         profiles.reconcile(&[device(&a,true), device(&b,true)]);
-        assert_eq!(profiles.get(&a).unwrap().fps, 240);
+        assert_eq!(profiles.get(&a).unwrap().fps, 60);
         assert_eq!(profiles.get(&b).unwrap().fps, 60);
         profiles.apply_live(&a, &json!({"showStats":true,"bitrateKbps":47000,"fps":0,"privacyScreen":true})).unwrap();
         assert!(!profiles.defaults.show_stats);
@@ -292,6 +414,7 @@ mod tests {
         profiles.capabilities.insert(a.to_ascii_lowercase(), 0);
         profiles.capabilities.insert(b.to_ascii_lowercase(), 7);
         profiles.reconcile(&[device(&b,true)]);
+        assert!(!profiles.overrides.contains_key(&a.to_ascii_lowercase()));
         assert_eq!(profiles.capabilities.get(&b),Some(&7));
         assert!(!profiles.capabilities.contains_key(&a.to_ascii_lowercase()));
         assert!(profiles.apply_live(&a, &json!({"fps":90})).is_err());
@@ -300,6 +423,86 @@ mod tests {
         inherited.experiment_requests = -1;
         assert_eq!(profiles.get(&a).unwrap(), &inherited);
         assert!(profiles.get(&b).is_none());
+    }
+
+    #[test]
+    fn edits_survive_matching_defaults_and_restore_individually_across_routes() {
+        let a = "ab".repeat(32);
+        let b = "ef".repeat(32);
+        let hosts = [device(&a, true), device(&b, true)];
+        let mut profiles = ControllerProfiles::default();
+        profiles.reconcile(&hosts);
+        profiles.set(Some(&a), &json!({"codec":"hevc", "p2pBitrateKbps":24000})).unwrap();
+        profiles.apply_live(&a, &json!({"relayFps":60, "virtualScale":175, "physicalScale":150})).unwrap();
+        profiles.set(None, &json!({"codec":"hevc", "fps":144, "relayFps":60})).unwrap();
+        let mut profiles: ControllerProfiles = serde_json::from_value(serde_json::to_value(profiles).unwrap()).unwrap();
+        profiles.reconcile(&hosts);
+        profiles.set(None, &json!({"codec":"av1", "fps":120, "relayFps":30, "p2pBitrateKbps":32000})).unwrap();
+        let saved = profiles.get(&a).unwrap();
+        assert_eq!((saved.codec.as_str(), saved.fps, saved.relay_fps, saved.p2p_bitrate_kbps),
+                   ("hevc", 120, 60, 24000));
+        assert_eq!(profiles.get(&b).unwrap(), &profiles.defaults.inherited());
+        assert_eq!(profiles.overrides[&a].len(), 3);
+        profiles.set(Some(&a), &json!({"relayFps":null, "codec":null})).unwrap();
+        profiles.set(None, &json!({"relayFps":-1, "p2pBitrateKbps":0})).unwrap();
+        let saved = profiles.get(&a).unwrap();
+        assert_eq!((saved.codec.as_str(), saved.relay_fps, saved.p2p_bitrate_kbps), ("av1", -1, 24000));
+        assert_eq!((saved.virtual_scale, saved.physical_scale), (175, 150));
+        assert_eq!(profiles.overrides[&a], BTreeSet::from(["p2pBitrateKbps".into()]));
+    }
+
+    #[test]
+    fn migrate_snapshots_preserves_differences_and_explicit_experiment_zero() {
+        let id = "12".repeat(32);
+        let old = ControllerSettings {
+            bitrate_kbps: 65000, experiment_requests: 0, physical_scale: 150, ..Default::default()
+        };
+        let mut profiles: ControllerProfiles = serde_json::from_value(json!({
+            "defaults": ControllerSettings::default(), "devices": { (id.clone()): old }
+        })).unwrap();
+        profiles.reconcile(&[device(&id, true)]);
+        assert_eq!(profiles.overrides[&id], BTreeSet::from(["bitrateKbps".into(), "experimentRequests".into()]));
+        profiles.set(None, &json!({"fps":60, "bitrateKbps":50000, "experimentRequests":127})).unwrap();
+        let saved = profiles.get(&id).unwrap();
+        assert_eq!((saved.fps, saved.bitrate_kbps, saved.experiment_requests), (60, 65000, 0));
+        profiles.set(Some(&id), &json!({"experimentRequests":null})).unwrap();
+        profiles.apply_live(&id, &json!({"experimentRequests":127})).unwrap();
+        profiles.set(None, &json!({"experimentRequests":8})).unwrap();
+        assert_eq!(profiles.get(&id).unwrap().experiment_requests, 127);
+        profiles.apply_live(&id, &json!({"experimentRequests":-1})).unwrap();
+        assert_eq!(profiles.get(&id).unwrap().experiment_requests, -1);
+        assert!(!profiles.overrides[&id].contains("experimentRequests"));
+        assert_eq!(profiles.get(&id).unwrap().physical_scale, 150);
+    }
+
+    #[test]
+    fn older_snapshots_follow_fields_that_did_not_exist_when_saved() {
+        let id = "12".repeat(32);
+        let mut profiles: ControllerProfiles = serde_json::from_value(json!({
+            "defaults":{"fps":120,"autoSyncClipboard":false,"experimentRequests":127},
+            "devices":{ (id.clone()): {"fps":60} }
+        })).unwrap();
+        profiles.reconcile(&[device(&id, true)]);
+        let saved = profiles.get(&id).unwrap();
+        assert_eq!(saved.experiment_requests, -1);
+        assert!(!saved.auto_sync_clipboard);
+        assert_eq!(profiles.overrides[&id], BTreeSet::from(["fps".into()]));
+    }
+
+    #[test]
+    fn invalid_changes_cannot_reset_overrides_or_write_to_another_scope() {
+        let id = "56".repeat(32);
+        let mut profiles = ControllerProfiles::default();
+        profiles.reconcile(&[device(&id, true)]);
+        profiles.set(Some(&id), &json!({"resolution":"host"})).unwrap();
+        let before = profiles.clone();
+        assert!(profiles.set(Some(&id), &json!({"resolution":null, "fps":999})).is_err());
+        assert!(profiles.set(None, &json!({"fps":null})).is_err());
+        assert!(profiles.set(Some(&id), &json!({"physicalScale":150})).is_err());
+        assert!(profiles.set(Some(&id), &json!({"networkDebug":true})).is_err());
+        assert!(profiles.set(Some("removed"), &json!({"showStats":true})).is_err());
+        assert!(profiles.apply_live(&id, &json!({"resolution":null})).is_err());
+        assert_eq!(profiles, before);
     }
 
     #[test]

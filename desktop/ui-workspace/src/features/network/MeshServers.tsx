@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useId, useState } from 'react';
 import { BadgeCheck, ChevronDown, Pencil, Plus, Trash2 } from 'lucide-react';
 import { Button, Input, ModalDialog, Switch } from '@/components/ui/Primitives';
 import { tr } from '@/i18n';
@@ -103,7 +103,8 @@ export function MeshPeerSummary({peers}: {peers: EasyTierMeshPeerInfo[]}) {
       {tr('diagnostics.remoteNodes', peers.length)}
       <ChevronDown aria-hidden className={open ? 'h-3.5 w-3.5 rotate-180' : 'h-3.5 w-3.5'} />
     </button>
-    {open && <ul className="mt-1 max-h-44 space-y-1 overflow-auto">
+    {open && <ul tabIndex={0} aria-label={tr('diagnostics.remoteNodes', peers.length)}
+      className="vd-scroll mt-1 max-h-44 space-y-1 overflow-auto">
       {peers.map(peer => <li key={peer.peer_id} className="flex flex-wrap items-center gap-x-2">
         {peer.hostname && <bdi className="max-w-56 truncate text-vd-fg">{peer.hostname}</bdi>}
         <span className="font-mono text-vd-muted">{peer.virtual_ipv4}</span>
@@ -169,10 +170,13 @@ export function MeshServerEditor({initial, servers, done}: {
   initial: MeshServer; servers: MeshServer[]; done: (next?: MeshServer[]) => void;
 }) {
   const [row, set] = useState(initial);
+  const errorId = useId();
+  const [touched, setTouched] = useState(false);
   const editing = servers.some(s => s.id === initial.id);
   const uri = normalized(row.uri);
   const error = isOfficial(row.uri) ? tr('join.officialDuplicate') :
     !uri ? tr('join.invalid') : servers.some(s => s.id !== row.id && normalized(s.uri) === uri) ? tr('join.duplicate') : '';
+  const showError = !!error && (touched || !!row.uri.trim());
   const accept = () => {
     if (error) return;
     const updated = {...row, uri, name: row.name.trim()};
@@ -188,9 +192,11 @@ export function MeshServerEditor({initial, servers, done}: {
     <label className="flex flex-col gap-1 text-xs text-vd-muted">{tr('join.nickname')}
       <Input value={row.name} maxLength={64} onChange={e => set({...row,name:e.target.value})}/></label>
     <label className="flex flex-col gap-1 text-xs text-vd-muted">{tr('mesh.servers')}
-      <Input autoComplete="off" spellCheck={false} value={row.uri} placeholder="udp://node.example.com:11010"
+      <Input required aria-invalid={showError} aria-describedby={showError ? errorId : undefined}
+        onBlur={() => setTouched(true)}
+        autoComplete="off" spellCheck={false} value={row.uri} placeholder="udp://node.example.com:11010"
         onChange={e => set({...row,uri:e.target.value,allowRelay:normalized(e.target.value)===normalized(initial.uri) && row.allowRelay})}/></label>
-    {error && row.uri.trim() && <span role="alert" className="text-xs text-vd-error">{error}</span>}
+    {showError && <span id={errorId} role="alert" className="text-xs text-vd-error">{error}</span>}
     {!error && <div className="flex items-center justify-between gap-3 text-xs">
       <span>{tr('join.relay')}</span><Switch ariaLabel={tr('join.allowRelay')} checked={row.allowRelay}
         onCheckedChange={allowRelay=>set({...row,allowRelay})}/>
