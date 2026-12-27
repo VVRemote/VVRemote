@@ -211,10 +211,12 @@ pub async fn save_controller_network(
     let network = state.network.clone();
     let peers = state.stage_sup.peers.clone();
     let nat = state.cached_nat.clone();
+    let file_sessions = state.file_sessions.clone();
     let snapshot = tokio::task::spawn_blocking(move || {
         let _guard = permit;
         network.save(preferences)?;
         peers.invalidate();
+        file_sessions.close_all();
         if let Ok(mut cached) = nat.lock() { *cached = None; }
         network.snapshot()
     }).await.map_err(|e| e.to_string())??;

@@ -235,10 +235,15 @@ pub mod tauri_commands {
                 supports_hdr10: false,
             }],
         };
-        state.store.write(move |store| {
+        let saved = state.store.write(move |store| {
             store.upsert_saved_host(card.clone());
             card
-        }).await
+        }).await?;
+        state.file_sessions.evict_endpoint(&saved.endpoint);
+        if !saved.ed25519_pubkey_hex.is_empty() {
+            state.file_sessions.evict_peer(&saved.ed25519_pubkey_hex);
+        }
+        Ok(saved)
     }
 
     #[tauri::command]
@@ -246,8 +251,17 @@ pub mod tauri_commands {
         device_id: String,
         state: State<'_, AppDaemonState>,
     ) -> Result<Value, String> {
+        let removed_card = state
+            .store
+            .saved_hosts()
+            .into_iter()
+            .find(|c| c.device_id == device_id);
         state.store.write(move |store| store.remove_saved_host(&device_id)).await?;
         state.stage_sup.peers.invalidate();
+        if let Some(card) = removed_card {
+            state.file_sessions.evict_peer(&card.ed25519_pubkey_hex);
+            state.file_sessions.evict_endpoint(&card.endpoint);
+        }
         Ok(json!({ "removed": true }))
     }
 
@@ -528,6 +542,8 @@ pub mod tauri_commands {
             request.easytier_pipe_json = crate::mesh_launch::stage_mesh(&host_cfg, &rec.display_name);
         }
 
+        let target_endpoint = request.target_endpoint.clone();
+        let pinned_key = request.pinned_server_ed25519_hex.clone();
         let app_for_close = app.clone();
         let outcome = state
             .stage_sup
@@ -535,6 +551,10 @@ pub mod tauri_commands {
                 destroy_lobby_webview_to_zero_ram(&app_for_close);
             })
             .await;
+        if outcome.last_exit_code == crate::ssot_constants::VSP_CONNECT_ERR_SECURITY_PIN_REJECTED {
+            state.file_sessions.evict_peer(&pinned_key);
+            state.file_sessions.evict_endpoint(&target_endpoint);
+        }
 
         let _ = open_or_focus_lobby_webview(&app);
         crate::ui_events::emit_sync(&app, "bootstrap");
@@ -575,6 +595,8 @@ pub mod tauri_commands {
                 let card = state.store.write(move |s| s.save_verified_host(card)).await?;
                 state.stage_sup.clear_security_banner();
                 state.stage_sup.peers.invalidate();
+                state.file_sessions.evict_peer(&card.ed25519_pubkey_hex);
+                state.file_sessions.evict_endpoint(&card.endpoint);
                 Ok(json!({
                     "ok": true,
                     "endpoint": card.endpoint,
@@ -653,6 +675,8 @@ pub mod tauri_commands {
                         let card = state.store.write(move |s| s.save_verified_host(card)).await?;
                         state.stage_sup.clear_security_banner();
                         state.stage_sup.peers.invalidate();
+                        state.file_sessions.evict_peer(&card.ed25519_pubkey_hex);
+                        state.file_sessions.evict_endpoint(&card.endpoint);
                         return Ok(json!({
                             "ok": true,
                             "endpoint": ep,
@@ -722,6 +746,7 @@ pub mod tauri_commands {
             &pinned,
             raw_path.trim(),
             state.store.controller_identity(),
+            &state.file_sessions,
         )
         .await
         {

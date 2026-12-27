@@ -6,6 +6,7 @@ import { CONTROLLER_NATIVE_DROP_EVENT, takeNativeDrop } from '@/features/host/us
 import { hasTauriInternals, invokeDesktopCommand, type PickedFileEntry } from '@/lib/tauriBridge';
 import { useWorkbenchStore } from '@/store/useWorkbenchStore';
 import { formatBytesLabel, RemoteFilePicker } from './RemoteFilePicker';
+import { BoundedTaskQueue, MAX_CONCURRENT_FILE_UPLOADS } from './transferQueue';
 interface TransferQueueItem {
   id: string;
   name: string | UiText;
@@ -27,6 +28,7 @@ export function DeviceTransferView() {
   const isLiveTauri = hasTauriInternals();
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   const folderInputRef = useRef<HTMLInputElement | null>(null);
+  const uploadQueueRef = useRef(new BoundedTaskQueue(MAX_CONCURRENT_FILE_UPLOADS));
   const [clipboardSnippet, setClipboardSnippet] = useState(
     isLiveTauri ? '' : 'https://vvremote.local/join?room=studio-mesh-prod',
   );
@@ -76,13 +78,15 @@ export function DeviceTransferView() {
       { id: txId, name: label, detail: { id: 'transfer.sending', args: [sizeLabel] }, done: false },
       ...prev,
     ]);
-    const res = await queueRemoteFileTransfer(
-      device.endpoint,
-      label,
-      sizeLabel,
-      sourcePath,
-      device.ed25519_pubkey_hex,
-    ).catch(() => null);
+    const res = await uploadQueueRef.current.enqueue(() =>
+      queueRemoteFileTransfer(
+        device.endpoint,
+        label,
+        sizeLabel,
+        sourcePath,
+        device.ed25519_pubkey_hex,
+      ).catch(() => null),
+    );
     if (res?.ok && typeof res.throughput_mb_s === 'number') {
       setThroughputBadge(`${res.throughput_mb_s.toFixed(1)} MB/s`);
     }
@@ -106,7 +110,8 @@ export function DeviceTransferView() {
 
   const handlePickAndSendFiles = async () => {
     if (isLiveTauri) {
-      for (const entry of await pickTransferFiles()) await enqueueTransfer(entry.file_name, entry.size_label, entry.path);
+      const picked = await pickTransferFiles();
+      await Promise.all(picked.map((entry) => enqueueTransfer(entry.file_name, entry.size_label, entry.path)));
       return;
     }
     fileInputRef.current?.click();

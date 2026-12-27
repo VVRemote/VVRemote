@@ -12,6 +12,7 @@ mod controller_probe;
 #[cfg(feature = "desktop-shell")]
 pub mod controller_files;
 pub mod controller_settings;
+pub mod file_session_pool;
 pub mod fleet_discovery;
 pub mod host_audio_driver;
 pub mod host_daemon_supervisor;
@@ -59,6 +60,7 @@ pub struct AppDaemonState {
     pub cached_nat: SharedNatCache,
     pub update_cache: update_precheck::UpdaterRuntimeCache,
     pub update_download: update_download::UpdaterDownloadTracker,
+    pub file_sessions: file_session_pool::FileSessionPool,
 }
 
 impl Default for AppDaemonState {
@@ -76,6 +78,7 @@ impl Default for AppDaemonState {
             cached_nat: Arc::new(Mutex::new(None)),
             update_cache: update_precheck::UpdaterRuntimeCache::default(),
             update_download: update_download::UpdaterDownloadTracker::default(),
+            file_sessions: file_session_pool::FileSessionPool::default(),
         }
     }
 }
@@ -187,6 +190,7 @@ pub fn run_desktop_daemon() {
             use tauri::Manager;
             let handle = app.handle().clone();
             ui_language::set_language(handle.state::<AppDaemonState>().store.language());
+            handle.state::<AppDaemonState>().file_sessions.spawn_periodic_sweep();
             if let Some(wake) = wake_evt {
                 spawn_session_wake_listener_handle(wake, handle.clone());
             }
@@ -345,10 +349,12 @@ pub fn run_desktop_daemon() {
             // The Dock can reopen the workbench even after the last webview was destroyed.
             let _ = open_or_focus_lobby_webview(app_handle);
         }
-        #[cfg(target_os = "macos")]
         if matches!(&event, RunEvent::Exit) {
             use tauri::Manager;
-            app_handle.state::<AppDaemonState>().host_daemon_sup.shutdown_owned_daemon();
+            let state = app_handle.state::<AppDaemonState>();
+            state.file_sessions.close_all();
+            #[cfg(target_os = "macos")]
+            state.host_daemon_sup.shutdown_owned_daemon();
         }
         if let RunEvent::ExitRequested { api, code, .. } = event {
             use tauri::Manager;

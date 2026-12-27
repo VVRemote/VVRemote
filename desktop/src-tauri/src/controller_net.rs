@@ -18,10 +18,9 @@ use sha2::Digest;
 use vibe_quic_core::channels::{
     ImeTextMessage, VSP_IME_ACTION_COMMIT_UTF8,
 };
-use vibe_quic_core::controller_route::ControllerRoute;
 use vibe_quic_core::crypto_pair::{VibeIdentity, hex_decode_32, hex_encode};
 use vibe_quic_core::endpoint::VibeQuicClient;
-use vibe_quic_core::file_transfer::{StandaloneFileSession, upload_local_path_resumable};
+use vibe_quic_core::file_transfer::upload_local_path_resumable;
 use vibe_quic_core::lan_discovery::DiscoveredLanHost;
 use vibe_quic_core::nat_classify::{NatMappingBehavior, NatStunSample, classify_nat_samples};
 use vibe_quic_core::net_policy::VspTraversalPolicy;
@@ -562,6 +561,7 @@ pub async fn upload_file_to_remote_host(
     pinned_ed25519_hex: &str,
     source_path: &str,
     controller_identity: &VibeIdentity,
+    pool: &crate::file_session_pool::FileSessionPool,
 ) -> Result<Value, String> {
     let _ = sha2::Sha256::digest([]);
     let path = Path::new(source_path);
@@ -582,26 +582,55 @@ pub async fn upload_file_to_remote_host(
 
     let pk = hex_decode_32(pinned_ed25519_hex)
         .map_err(|_| crate::ui_language::pair_first().to_string())?;
-    let addr = resolve_endpoint(endpoint).await
-        .map_err(|e| crate::ui_language::resolve_failure(&endpoint, &e))?;
-    let route = ControllerRoute::current()?;
-    let session = tokio::time::timeout(
-        Duration::from_millis(3500),
-        StandaloneFileSession::connect(addr, controller_identity, pk, route),
-    )
-    .await
-    .map_err(|_| crate::ui_language::host_timeout(&endpoint))??;
+    let pooled = pool
+        .acquire(
+            endpoint,
+            pinned_ed25519_hex,
+            pk,
+            controller_identity,
+            Duration::from_millis(3500),
+            || crate::ui_language::host_timeout(&endpoint),
+            |e| crate::ui_language::resolve_failure(&endpoint, &e),
+        )
+        .await?;
 
     let started = Instant::now();
     let res = upload_local_path_resumable(
-        &session.connection,
-        session.pacing.clone(),
+        &pooled.session.connection,
+        pooled.session.pacing.clone(),
         path,
         "",
     )
     .await;
-    session.close();
-    let (total_bytes, file_count, _) = res?;
+    let (total_bytes, file_count, _) = match res {
+        Ok(ok) => ok,
+        Err(err)
+            if pooled.reused
+                && crate::file_session_pool::is_retryable_closed_session(&pooled.session, &err) =>
+        {
+            pool.evict_if_same(&pooled.key, &pooled.session);
+            drop(pooled);
+            let fresh = pool
+                .acquire(
+                    endpoint,
+                    pinned_ed25519_hex,
+                    pk,
+                    controller_identity,
+                    Duration::from_millis(3500),
+                    || crate::ui_language::host_timeout(&endpoint),
+                    |e| crate::ui_language::resolve_failure(&endpoint, &e),
+                )
+                .await?;
+            upload_local_path_resumable(
+                &fresh.session.connection,
+                fresh.session.pacing.clone(),
+                path,
+                "",
+            )
+            .await?
+        }
+        Err(err) => return Err(err),
+    };
 
     let elapsed_sec = started.elapsed().as_secs_f64().max(0.001);
     let mbps = ((total_bytes as f64) / (1024.0 * 1024.0)) / elapsed_sec;
