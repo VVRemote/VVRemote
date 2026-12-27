@@ -1,0 +1,28 @@
+name: Save EasyTier libraries
+description: Snapshot upstream dependencies before test-only features can replace production libraries
+inputs:
+  lane:
+    required: true
+    description: Build target and purpose
+  recipe:
+    required: true
+    description: Compiler settings and native build variant
+  key:
+    required: true
+    description: Key computed before the build
+runs:
+  using: composite
+  steps:
+    - name: Stage the upstream dependency graph
+      shell: bash
+      env:
+        ET_LANE: ${{ inputs.lane }}
+        ET_BUILD_RECIPE: ${{ inputs.recipe }}
+        ET_CACHE_KEY: ${{ inputs.key }}
+      run: |
+        if [[ "$RUNNER_OS" == Windows ]]; then PY=python; else PY=python3; fi
+        "$PY" .github/ci/easytier_cache.py save "$ET_LANE"
+    - uses: actions/cache/save@caa296126883cff596d87d8935842f9db880ef25 # v5.1.0
+      with:
+        path: .vv-et-cache
+        key: ${{ inputs.key }}

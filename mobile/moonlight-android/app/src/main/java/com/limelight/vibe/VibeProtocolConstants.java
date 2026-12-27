@@ -117,6 +117,12 @@ public final class VibeProtocolConstants {
     public static final int ERR_HOST_DISCONNECTED = -410;
     public static final int ERR_HOST_UPDATING = -411;
     public static final int ERR_PRIVACY_UNAVAILABLE = -412;
+    public static final int ERR_APP_UNAVAILABLE = -413;
+    public static final int ERR_DISPLAY_UNAVAILABLE = -414;
+    public static boolean hostActionUnavailable(long status) {
+        return status == ERR_PRIVACY_UNAVAILABLE || status == ERR_APP_UNAVAILABLE
+                || status == ERR_DISPLAY_UNAVAILABLE;
+    }
 
     /**
      * Fail-closed mTLS Ed25519 pin/certificate rejection sentinel ({@code -403L}).
@@ -177,6 +183,13 @@ public final class VibeProtocolConstants {
     public static final int NOTICE_PRIVILEGE_DESKTOP_BLOCKED = 6;
     /** Live control notice ID toggling Windows {@code WDA_EXCLUDEFROMCAPTURE} host privacy curtain. */
     public static final int NOTICE_SET_PRIVACY_CURTAIN = 7;
+    public static final int NOTICE_HOST_MIC_STOPPED = 10;
+    public static final int NOTICE_HOST_PRIVACY_STATE = 9;
+    public static final long HOST_PRIVACY_LOCKED = 1L << 48;
+    public static final long HOST_PRIVACY_UNSUPPORTED = 1L << 49;
+    public static final long HOST_CURTAIN_REPORTED = 1L << 50;
+    public static final long HOST_CURTAIN_VISIBLE = 1L << 51;
+    public static final long HOST_CURTAIN_REQUESTED = 1L << 52;
 
     public static final int DGRAM_TIMING_PROBE = 0x08;
     public static final int DGRAM_PATH_MIGRATION_PROBE = 0x09;

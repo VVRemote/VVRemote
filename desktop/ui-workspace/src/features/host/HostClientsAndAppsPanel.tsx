@@ -1,7 +1,8 @@
 import { tr } from '@/i18n';
+import { RemovalDialog } from '@/components/ui/RemovalDialog';
 import { useState } from 'react';
 import { Plus, Trash2 } from 'lucide-react';
-import { Button, Card, Input } from '@/components/ui/Primitives';
+import { Button, Card, Input, LiveNotice } from '@/components/ui/Primitives';
 import {
   VSP_PERM_CLIPBOARD,
   VSP_PERM_FILE,
@@ -9,6 +10,7 @@ import {
   VSP_PERM_MIC_UPLINK,
   VSP_PERM_TERMINAL,
 } from '@/generated/vspConstants';
+import { type HostAppEntry, type PairedClientRecord } from '@/lib/tauriBridge';
 import { cn, formatEd25519Fingerprint } from '@/lib/utils';
 import { useWorkbenchStore } from '@/store/useWorkbenchStore';
 import { AuthorizedDeviceName, DeviceLastAccess } from './AuthorizedDeviceName';
@@ -21,10 +23,15 @@ const PERM_PILLS: Array<{ bit: number; readonly label: string }> = [
   { bit: VSP_PERM_TERMINAL, get label() { return tr('access.terminal'); } },
 ];
 
+type PendingHostAction =
+  | { kind: 'revokeClient'; client: PairedClientRecord }
+  | { kind: 'deleteApp'; app: HostAppEntry };
+
 export function HostClientsAndAppsPanel() {
   const pairedClients = useWorkbenchStore(s => s.pairedClients);
   const hostApps = useWorkbenchStore(s => s.hostApps);
   const linux = useWorkbenchStore(s => s.hostStatus?.os_family === 'linux');
+  const hostMutationPending = useWorkbenchStore(s => s.hostMutationPending);
   const {
     updateClientPermissions,
     revokePairedClient,
@@ -35,6 +42,16 @@ export function HostClientsAndAppsPanel() {
   const [newAppName, setNewAppName] = useState('');
   const [newAppCmd, setNewAppCmd] = useState('');
   const [showAppsLibrary, setShowAppsLibrary] = useState(false);
+  const [clientError, setClientError] = useState<string | null>(null);
+  const [appError, setAppError] = useState<string | null>(null);
+  const [pendingAction, openPendingAction] = useState<PendingHostAction | null>(null);
+
+  const activeClient = pendingAction?.kind === 'revokeClient'
+    ? pairedClients.find((c) => c.ed25519_pubkey_hex === pendingAction.client.ed25519_pubkey_hex) ?? pendingAction.client
+    : null;
+  const activeApp = pendingAction?.kind === 'deleteApp'
+    ? hostApps.find((a) => a.id === pendingAction.app.id) ?? pendingAction.app
+    : null;
 
   return (
     <>
@@ -44,7 +61,9 @@ export function HostClientsAndAppsPanel() {
             <h2 className="font-display text-sm font-semibold text-vd-fg">{tr('access.devices')}</h2>
             <p className="text-xs text-vd-muted">{tr('access.hint')}</p>
           </div>
-          <span className="font-mono text-xs text-vd-muted tabular-nums">{tr('access.total')} {pairedClients.length} {tr('access.deviceCount')}</span>
+          <span className="font-mono text-xs text-vd-muted tabular-nums">
+            {pairedClients.length === 1 ? tr('access.deviceTotalOne') : tr('access.deviceTotal', pairedClients.length)}
+          </span>
         </div>
 
         <div className="flex flex-col gap-2.5">
@@ -81,16 +100,24 @@ export function HostClientsAndAppsPanel() {
                     <button
                       key={bit}
                       type="button"
+                      disabled={Boolean(hostMutationPending[`perm:${client.ed25519_pubkey_hex}`])}
                       aria-label={tr('access.permissionFor', label, client.display_name)}
                       aria-pressed={enabled}
-                      onClick={() => {
+                      onClick={async () => {
+                        setClientError(null);
                         const nextMask = enabled
                           ? client.permissions_mask & ~bit
                           : client.permissions_mask | bit;
-                        void updateClientPermissions(client.ed25519_pubkey_hex, nextMask);
+                        try {
+                          await updateClientPermissions(client.ed25519_pubkey_hex, nextMask);
+                        } catch {
+                          setClientError(
+                            useWorkbenchStore.getState().hostMutationError ?? tr('host.serviceStopped'),
+                          );
+                        }
                       }}
                       className={cn(
-                        'inline-flex items-center rounded-full border px-2.5 py-0.5 text-xs font-medium cursor-pointer transition-colors',
+                        'inline-flex items-center rounded-full border px-2.5 py-0.5 text-xs font-medium cursor-pointer transition-colors disabled:opacity-50 disabled:cursor-not-allowed',
                         enabled
                           ? 'border-vd-primary bg-vd-primary-box text-vd-on-primary-box'
                           : 'border-vd-outline bg-vd-high text-vd-muted',
@@ -103,10 +130,16 @@ export function HostClientsAndAppsPanel() {
                 })}
                 <button
                   type="button"
+                  aria-haspopup="dialog"
+                  disabled={Boolean(hostMutationPending['revoke:' + client.ed25519_pubkey_hex] ||
+                    hostMutationPending['perm:' + client.ed25519_pubkey_hex])}
                   aria-label={tr('access.revoke', client.display_name)}
                   title={tr('access.remove')}
-                  onClick={() => void revokePairedClient(client.ed25519_pubkey_hex)}
-                  className="inline-flex h-7 w-7 items-center justify-center rounded-[6px] text-vd-muted hover:bg-vd-error/15 hover:text-vd-error cursor-pointer"
+                  onClick={() => {
+                    setClientError(null);
+                    openPendingAction({ kind: 'revokeClient', client });
+                  }}
+                  className="inline-flex h-7 w-7 items-center justify-center rounded-[6px] text-vd-muted hover:bg-vd-error/15 hover:text-vd-error cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed"
                 >
                   <Trash2 className="h-3.5 w-3.5" />
                 </button>
@@ -114,13 +147,13 @@ export function HostClientsAndAppsPanel() {
             </div>
           ))}
         </div>
+        <LiveNotice isError>{clientError ?? undefined}</LiveNotice>
       </Card>
 
       <Card className="p-4 flex flex-col gap-3">
         <div className="flex items-center justify-between gap-2">
           <div>
-            <h2 className="font-display text-sm font-semibold text-vd-fg">{tr('access.apps')}{hostApps.length})
-            </h2>
+            <h2 className="font-display text-sm font-semibold text-vd-fg">{tr('access.apps', hostApps.length)}</h2>
             <p className="text-xs text-vd-muted">{tr('access.launchAllowed')}</p>
           </div>
           <Button
@@ -148,8 +181,13 @@ export function HostClientsAndAppsPanel() {
                     </p>
                   </div>
                   {app.id !== 'desktop-main' && (
-                    <Button variant="ghost" size="xs" aria-label={tr('access.removeApp', app.name)}
-                      title={tr('access.removeApp', app.name)} onClick={() => void deleteHostApp(app.id)}>
+                    <Button variant="ghost" size="xs" aria-haspopup="dialog" aria-label={tr('access.removeApp', app.name)}
+                      title={tr('access.removeApp', app.name)}
+                      disabled={Boolean(hostMutationPending['deleteApp:' + app.id])}
+                      onClick={() => {
+                        setAppError(null);
+                        openPendingAction({ kind: 'deleteApp', app });
+                      }}>
                       <Trash2 aria-hidden className="h-3.5 w-3.5 text-vd-error" />
                     </Button>
                   )}
@@ -159,42 +197,85 @@ export function HostClientsAndAppsPanel() {
 
             <form
               className="flex flex-wrap gap-2 pt-1"
-              onSubmit={(e) => {
+              onSubmit={async (e) => {
                 e.preventDefault();
-                if (!newAppName.trim()) return;
-                void saveHostApp({
-                  id: `app-${Date.now()}`,
-                  name: newAppName.trim(),
-                  cmd: newAppCmd.trim(),
-                  working_dir: '',
-                  image_path: 'app',
-                  allow_virtual_display: !linux,
-                  force_hdr10: false,
-                });
-                setNewAppName('');
-                setNewAppCmd('');
+                if (!newAppName.trim() || hostMutationPending.saveApp) return;
+                setAppError(null);
+                try {
+                  await saveHostApp({
+                    id: `app-${Date.now()}`,
+                    name: newAppName.trim(),
+                    cmd: newAppCmd.trim(),
+                    working_dir: '',
+                    image_path: 'app',
+                    allow_virtual_display: !linux,
+                    force_hdr10: false,
+                  });
+                  setNewAppName('');
+                  setNewAppCmd('');
+                } catch {
+                  setAppError(
+                    useWorkbenchStore.getState().hostMutationError ?? tr('host.serviceStopped'),
+                  );
+                }
               }}
             >
               <Input
                 placeholder={tr('access.appHint')}
                 aria-label={tr('applications.name')} required
                 className="sm:w-52"
+                disabled={Boolean(hostMutationPending.saveApp)}
                 value={newAppName}
                 onChange={(e) => setNewAppName(e.target.value)}
               />
               <Input
                 placeholder={tr('access.command')}
                 aria-label={tr('access.command')}
-                className="flex-1 min-w-[180px] font-mono text-xs"
+                textSize="xs"
+                widthClass="flex-1 min-w-[180px]"
+                className="font-mono"
+                disabled={Boolean(hostMutationPending.saveApp)}
                 value={newAppCmd}
                 onChange={(e) => setNewAppCmd(e.target.value)}
               />
-              <Button type="submit" variant="primary" size="md" disabled={!newAppName.trim()}>
-                <Plus className="h-3.5 w-3.5" />{tr('access.add')}</Button>
+              <Button
+                type="submit"
+                variant="primary"
+                size="md"
+                disabled={!newAppName.trim() || Boolean(hostMutationPending.saveApp)}
+              >
+                <Plus className="h-3.5 w-3.5" />
+                {hostMutationPending.saveApp ? tr('network.saving') : tr('access.add')}
+              </Button>
             </form>
+            <LiveNotice isError>{appError ?? undefined}</LiveNotice>
           </>
         )}
       </Card>
+
+      {activeClient && (
+        <RemovalDialog
+          title={tr('access.revokeConfirmTitle')}
+          message={tr('access.revokeConfirmBody', activeClient.display_name)}
+          detail={formatEd25519Fingerprint(activeClient.ed25519_pubkey_hex)}
+          warning={activeClient.currently_connected ? tr('access.revokeConnectedWarning') : undefined}
+          action={tr('access.revokeConfirmAction')}
+          error={tr('access.revokeFailed')}
+          onClose={() => openPendingAction(null)}
+          onConfirm={() => revokePairedClient(activeClient.ed25519_pubkey_hex)}
+        />
+      )}
+      {activeApp && (
+        <RemovalDialog
+          title={tr('access.removeAppConfirmTitle')}
+          message={tr('access.removeAppConfirmBody', activeApp.name)}
+          detail={activeApp.cmd}
+          action={tr('access.removeAppConfirmAction')}
+          error={tr('access.removeAppFailed')}
+          onClose={() => openPendingAction(null)}
+          onConfirm={() => deleteHostApp(activeApp.id)}
+        />
+      )}
     </>
   );
 }

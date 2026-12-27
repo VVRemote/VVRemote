@@ -1,7 +1,7 @@
 #include "d3d11_spatial.h"
 
 #if defined(_WIN32) && defined(VIBE_HAS_FFMPEG)
-#include <d3dcompiler.h>
+#include "d3d11_shader.h"
 
 namespace vibe::video {
   bool SpatialTexture::ensure(ID3D11Device *device, unsigned w, unsigned h) {
@@ -61,14 +61,8 @@ namespace vibe::video {
         return float4(a*x.w*y.w,1);
       }
     )";
-    const auto compile = [&](const char *name, const char *profile, ID3DBlob **code) {
-      return SUCCEEDED(D3DCompile(program, sizeof(program) - 1, nullptr, nullptr, nullptr, name, profile,
-                                  D3DCOMPILE_OPTIMIZATION_LEVEL3, 0, code, nullptr));
-    };
-    ComPtr<ID3DBlob> v, p;
-    if (!compile("vs", "vs_5_0", &v) || !compile("ps", "ps_5_0", &p) ||
-        FAILED(device->CreateVertexShader(v->GetBufferPointer(), v->GetBufferSize(), nullptr, &vs_)) ||
-        FAILED(device->CreatePixelShader(p->GetBufferPointer(), p->GetBufferSize(), nullptr, &ps_)))
+    if (!d3d11::create_vertex_shader(device, program, "vs", vs_) ||
+        !d3d11::create_pixel_shader(device, program, "ps", ps_))
       return false;
     D3D11_SAMPLER_DESC sd {};
     sd.Filter = D3D11_FILTER_MIN_MAG_LINEAR_MIP_POINT;

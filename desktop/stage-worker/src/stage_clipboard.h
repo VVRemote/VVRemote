@@ -2,8 +2,10 @@
 #include "clipboard_platform.h"
 #include "src/vibe_quic/vibe_quic_ffi.h"
 #include <atomic>
+#include <chrono>
 #include <future>
 #include <thread>
+#include <utility>
 
 namespace vibe::stage {
   // One blocking stream reader plus the OS change listener. The render loop
@@ -17,10 +19,26 @@ namespace vibe::stage {
     std::thread reader_;
     std::future<void> manual_;
 
-    bool send(bool automatic) {
+    bool manual_pending() const {
+      return manual_.valid() && manual_.wait_for(std::chrono::seconds(0)) != std::future_status::ready;
+    }
+
+    template<typename Transfer>
+    bool start_manual(Transfer transfer) {
       const uint64_t cli = client_.load();
+      if (!cli || closing_ || manual_pending()) return false;
+      result_ = 0;
+      manual_ = std::async(std::launch::async, [this, cli, transfer = std::move(transfer)] {
+        if (closing_ || cli != client_.load()) return;
+        const int status = transfer(cli);
+        if (!closing_ && cli == client_.load()) result_ = status;
+      });
+      return true;
+    }
+
+    bool send(uint64_t cli, bool automatic) {
       const auto text = clipboard::read_text(automatic);
-      return cli != 0U && text && !closing_ && (!automatic || requested_) &&
+      return cli != 0U && cli == client_.load() && text && !closing_ && (!automatic || requested_) &&
              vibe_client_send_clipboard_utf8(cli, text->c_str()) == 0;
     }
 
@@ -28,8 +46,8 @@ namespace vibe::stage {
       const uint64_t cli = client_.load();
       bool accepted = cli != 0U && requested_ && vibe_client_clipboard_subscribe(cli, 1) == 0;
       if (accepted && requested_) {
-        clipboard::Listener changes([this] {
-          if (requested_ && receiving_) (void)send(true);
+        clipboard::Listener changes([this, cli] {
+          if (requested_ && receiving_) (void)send(cli, true);
         });
         if (changes.ready()) {
           receiving_ = true;
@@ -55,7 +73,7 @@ namespace vibe::stage {
     }
     bool enabled() const { return requested_; }
     bool ready() const { return receiving_; }
-    int result() const { return result_; }
+    int result() const { return manual_pending() ? 0 : result_.load(); }
     void enable(bool active) {
       if (active == requested_ && active) return;
       requested_ = false;
@@ -80,18 +98,21 @@ namespace vibe::stage {
     }
 
     void transfer(bool upload) {
-      const uint64_t cli = client_.load();
-      if (!cli || (manual_.valid() &&
-          manual_.wait_for(std::chrono::seconds(0)) != std::future_status::ready)) return;
-      result_ = 0;
-      manual_ = std::async(std::launch::async, [this, upload, cli] {
-        if (upload) {
-          result_ = send(false) ? 1 : -2;
-        } else {
-          char *text = vibe_client_receive_clipboard(cli, 0);
-          result_ = text && !closing_ && clipboard::write_text(text, true) ? 2 : -2;
-          if (text) vibe_free_string(text);
-        }
+      start_manual([this, upload](uint64_t cli) {
+        if (upload) return send(cli, false) ? 1 : -2;
+        char *text = vibe_client_receive_clipboard(cli, 0);
+        const bool copied = text && !closing_ && cli == client_.load() && clipboard::write_text(text, true);
+        if (text) vibe_free_string(text);
+        return copied ? 2 : -2;
+      });
+    }
+
+    // SDL owns the source string and frees it as soon as the button handler returns.
+    bool send_text_async(std::string_view text) {
+      if (text.empty() || text.size() > clipboard::max_text_bytes ||
+          text.find('\0') != std::string_view::npos) return false;
+      return start_manual([copy = std::string(text)](uint64_t cli) {
+        return vibe_client_send_clipboard_utf8(cli, copy.c_str()) == 0 ? 1 : -2;
       });
     }
   };

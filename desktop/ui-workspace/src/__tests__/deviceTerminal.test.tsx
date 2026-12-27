@@ -114,7 +114,7 @@ describe('DeviceTerminalView', () => {
     await waitFor(() => {
       expect(invokeMock).toHaveBeenCalledWith(
         'open_remote_terminal',
-        expect.objectContaining({ device_id: 'dev-linux-1', cols: 100, rows: 30 }),
+        expect.objectContaining({ deviceId: 'dev-linux-1', cols: 100, rows: 30 }),
       );
     });
 
@@ -127,7 +127,7 @@ describe('DeviceTerminalView', () => {
     });
     expect(invokeMock).toHaveBeenCalledWith(
       'write_remote_terminal',
-      expect.objectContaining({ session_id: 'term-42', data: '\u0003' }),
+      expect.objectContaining({ sessionId: 'term-42', data: '\u0003' }),
     );
 
     // Simulate incoming host PTY data event
@@ -176,7 +176,7 @@ describe('DeviceTerminalView', () => {
     await waitFor(() => {
       expect(invokeMock).toHaveBeenCalledWith(
         'close_remote_terminal',
-        expect.objectContaining({ session_id: 'term-99' }),
+        expect.objectContaining({ sessionId: 'term-99' }),
       );
     });
   });

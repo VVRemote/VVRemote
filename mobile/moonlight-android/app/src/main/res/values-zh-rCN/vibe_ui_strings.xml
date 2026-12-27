@@ -133,8 +133,8 @@
     <string name="vibe_settings_perf_sub">串流时在角落显示帧率与网络延迟</string>
     <string name="vibe_settings_bg_title">后台保活服务</string>
     <string name="vibe_settings_bg_sub">切换到其他应用时保持串流连接</string>
-    <string name="vibe_settings_quic_title">VSP/1 单端口 QUIC 传输</string>
-    <string name="vibe_settings_quic_sub">连接 VV远程 主机时启用单 UDP 端口多路复用</string>
+    <string name="vibe_settings_quic_title">QUIC 传输</string>
+    <string name="vibe_settings_quic_sub">连接 VV远程 主机时启用加密单端口 QUIC 传输</string>
     <string name="vibe_settings_enabled_count_format" formatted="true">已启用 %1$d 项</string>
     <string name="vibe_settings_audio_badge_format" formatted="true">%1$s · 麦%2$s</string>
     <string name="vibe_state_on">开</string>

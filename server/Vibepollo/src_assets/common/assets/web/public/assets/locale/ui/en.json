@@ -1165,7 +1165,7 @@
       "controls": {
         "description": "Focus the stream for mouse, keyboard, and wheel input. Connected gamepads forward while input is enabled and this window is focused and visible.",
         "input": "Forward browser input",
-        "input_help": "Click the stream, then use its mouse, keyboard, and wheel controls.",
+        "input_help": "Click the stream, then use its mouse, keyboard, and wheel controls. Press Ctrl+Alt+Shift+Esc to release keyboard focus.",
         "performance_overlay_help": "Show connection, decoder, and frame pacing details while streaming.",
         "title": "Browser controls"
       },
@@ -1192,6 +1192,7 @@
       "input_paused": "Input forwarding pauses while the stream is minimized",
       "input_ready": "Input forwarding is ready",
       "input_unavailable": "Input forwarding is unavailable",
+      "keyboard_release_hint": "Press Ctrl+Alt+Shift+Esc to release keyboard focus from the stream.",
       "install": {
         "action": "Improve iPad fullscreen",
         "description": "To remove Safari's address bar before opening fullscreen, tap Safari's Share button, choose Add to Home Screen, keep Open as Web App enabled, then launch Vibepollo from its Home Screen icon. Safari may still briefly show its own fullscreen exit control.",
@@ -1242,7 +1243,7 @@
         "video": "Video",
         "width": "Width"
       },
-      "stage_description": "The stream opens here. Focus this surface to forward browser input.",
+      "stage_description": "The stream opens here. Focus this surface to forward browser input; press Ctrl+Alt+Shift+Esc to release keyboard focus.",
       "start": "Start browser stream",
       "status": {
         "connected": "Connected",

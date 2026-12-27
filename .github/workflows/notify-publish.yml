@@ -1,0 +1,60 @@
+name: Notify release publisher
+on:
+  workflow_call:
+
+permissions: {}
+
+jobs:
+  dispatch:
+    if: >-
+      github.repository == 'VVRemote/VVRemote' && github.event_name == 'push' &&
+      github.ref_type == 'tag' && !github.event.deleted && startsWith(github.ref, 'refs/tags/v')
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      actions: write
+      contents: read
+    steps:
+      # Run only this inline check. Never check out or execute a tagged tree here.
+      - name: Notify main of the signed tag and this build attempt
+        shell: python3 -I {0}
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_PROMPT_DISABLED: "1"
+        run: |
+          import json, os, re, subprocess
+
+          repo = os.environ["GITHUB_REPOSITORY"]
+          tag = os.environ["GITHUB_REF_NAME"]
+          sha = os.environ["GITHUB_SHA"]
+          run = os.environ["GITHUB_RUN_ID"]
+          attempt = os.environ["GITHUB_RUN_ATTEMPT"]
+
+          def api(path):
+              return json.loads(subprocess.check_output(["gh", "api", f"repos/{repo}{path}"]))
+
+          version = r"(0|[1-9][0-9]*)"
+          if repo != "VVRemote/VVRemote" or os.environ["GITHUB_REF"] != "refs/tags/" + tag:
+              raise SystemExit("Unexpected release ref")
+          if not re.fullmatch(rf"v{version}\.{version}\.{version}(-preview\.[1-9][0-9]*)?", tag):
+              raise SystemExit("Invalid release tag")
+          source = api(f"/actions/runs/{run}")
+          if not (source["event"] == "push" and source["head_branch"] == tag and source["head_sha"] == sha
+                  and source["repository"]["full_name"] == source["head_repository"]["full_name"] == repo
+                  and source["id"] == int(run) and source["run_attempt"] == int(attempt)
+                  and source["path"] in {".github/workflows/ci.yml", ".github/workflows/android-apk.yml",
+                                         ".github/workflows/apple.yml"}):
+              raise SystemExit("Unexpected release build")
+          ref = api("/git/ref/tags/" + tag)
+          if ref["ref"] != "refs/tags/" + tag or ref["object"]["type"] != "tag":
+              raise SystemExit("Signed version tag required")
+          obj = api("/git/tags/" + ref["object"]["sha"])
+          if not (obj["verification"]["verified"] and obj["tag"] == tag and
+                  obj["object"]["type"] == "commit" and obj["object"]["sha"] == sha):
+              raise SystemExit("Invalid signed tag or changed target")
+          comparison = api(f"/compare/{sha}...main?per_page=1")
+          if comparison["status"] not in ("ahead", "identical") or comparison["merge_base_commit"]["sha"] != sha:
+              raise SystemExit("Tag is outside main history")
+          subprocess.run(["gh", "workflow", "run", "publish.yml", "--repo", repo, "--ref", "main",
+                          "-f", f"tag={tag}", "-f", "dry_run=false", "-f", f"source_run={run}.{attempt}"],
+                         check=True)

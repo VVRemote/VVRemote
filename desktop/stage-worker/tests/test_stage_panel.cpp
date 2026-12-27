@@ -1,6 +1,7 @@
 #include "stage_display_pixels.h"
 #include "stage_preferences.h"
 #include "stage_session_panel.h"
+#include "stage_minimap.h"
 #include "vsp_stream_transport.h"
 #include <cstdio>
 #include <cstdlib>
@@ -116,6 +117,7 @@ static void check_menu(bool compact, const char *language) {
   hud.set_expanded(true,false);
   hud.set_theme_mode(compact ? HudThemeMode::Light : HudThemeMode::Dark);
   StageSessionPanel pane;
+  ViewportState view {ViewportMode::Custom, 150};
   auto page = panel::Page::Controls;
   auto draw = [&](int x=-1, int y=-1, bool down=false) {
     io.AddMousePosEvent(float(x),float(y));
@@ -127,7 +129,7 @@ static void check_menu(bool compact, const char *language) {
                 page=value;
                 if (page==panel::Page::Controls)
                   panel::scale_card({125,100,225,5,true,true},125,false);
-              });
+              },false,&view);
     ImGui::Render();
     CHECK(ImGui::GetDrawData()->TotalVtxCount > 0);
   };
@@ -140,6 +142,33 @@ static void check_menu(bool compact, const char *language) {
     hud.set_dpi_scale(px/16.f);
     draw();
   }
+  // A press inside the minimap owns its release outside the map. Moving
+  // over the map during a remote drag must not take ownership.
+  StageMinimap map;
+  const int width=int(io.DisplaySize.x), height=int(io.DisplaySize.y);
+  const auto rect = compute_viewport_rect(width, height, 1920, 1080, view);
+  const auto box = compute_minimap_layout(width, height, rect);
+  ImGui::NewFrame();
+  map.draw(width, height, rect, view, hud.calibrated_active_theme(), 1.f, true);
+  ImGui::Render();
+  SDL_Event e {};
+  e.type = SDL_MOUSEBUTTONDOWN;
+  e.button.button = SDL_BUTTON_LEFT;
+  e.button.x = int(box.box_x + 2);
+  e.button.y = int(box.box_y + 2);
+  CHECK(!map.handle(e, width, height, view, false));
+  CHECK(map.handle(e, width, height, view, true));
+  CHECK(view.pan_x == 0.f && view.pan_y == 0.f);
+  e.type = SDL_MOUSEMOTION;
+  e.motion.x = width;
+  e.motion.y = height;
+  CHECK(map.handle(e, width, height, view, true));
+  CHECK(view.pan_x == 1.f && view.pan_y == 1.f);
+  e.type = SDL_MOUSEBUTTONUP;
+  e.button.button = SDL_BUTTON_LEFT;
+  e.button.x = e.button.y = 0;
+  CHECK(map.handle(e, width, height, view, true));
+  CHECK(!map.handle(e, width, height, view, true));
   const int right=int(io.DisplaySize.x);
   CHECK(!pane.contains(0,0) && pane.contains(right-120,150));
   auto click = [&](int x,int y) {

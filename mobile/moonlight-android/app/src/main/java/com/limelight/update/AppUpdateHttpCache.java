@@ -37,29 +37,19 @@ final class AppUpdateHttpCache {
         @NonNull HttpURLConnection open(@NonNull URL url) throws IOException;
     }
 
-    private static final ConcurrentHashMap<String, CachedText> ETAG_CACHE =
-            new ConcurrentHashMap<>();
-    private static volatile ConnectionFactory connectionFactory =
-            url -> (HttpURLConnection) url.openConnection();
+    static final AppUpdateHttpCache SHARED =
+            new AppUpdateHttpCache(url -> (HttpURLConnection) url.openConnection());
+    private final ConcurrentHashMap<String, CachedText> responses = new ConcurrentHashMap<>();
+    private final ConnectionFactory connectionFactory;
 
-    private AppUpdateHttpCache() {
-    }
-
-    static void clearForTest() {
-        ETAG_CACHE.clear();
-        connectionFactory = url -> (HttpURLConnection) url.openConnection();
-    }
-
-    static void setConnectionFactoryForTest(@Nullable ConnectionFactory factory) {
-        connectionFactory = factory != null
-                ? factory
-                : (url -> (HttpURLConnection) url.openConnection());
+    AppUpdateHttpCache(@NonNull ConnectionFactory factory) {
+        connectionFactory = factory;
     }
 
     @NonNull
-    static String fetchHttpsTextBlocking(@NonNull String url, boolean githubJsonAccept)
+    String fetchHttpsTextBlocking(@NonNull String url, boolean githubJsonAccept)
             throws IOException {
-        CachedText cached = githubJsonAccept ? ETAG_CACHE.get(url) : null;
+        CachedText cached = githubJsonAccept ? responses.get(url) : null;
         String ifNoneMatch = (cached != null && !cached.etag.isEmpty()) ? cached.etag : null;
         HttpsURLConnection conn = openTrustedHttpsConnection(
                 url, githubJsonAccept, 10_000, 15_000, ifNoneMatch);
@@ -84,10 +74,10 @@ final class AppUpdateHttpCache {
             if (githubJsonAccept) {
                 String etag = conn.getHeaderField("ETag");
                 if (etag != null && !etag.trim().isEmpty()) {
-                    if (ETAG_CACHE.size() >= MAX_CACHE_ENTRIES && !ETAG_CACHE.containsKey(url)) {
-                        ETAG_CACHE.clear();
+                    if (responses.size() >= MAX_CACHE_ENTRIES && !responses.containsKey(url)) {
+                        responses.clear();
                     }
-                    ETAG_CACHE.put(url, new CachedText(etag.trim(), body));
+                    responses.put(url, new CachedText(etag.trim(), body));
                 }
             }
             return body;
@@ -97,7 +87,7 @@ final class AppUpdateHttpCache {
     }
 
     @NonNull
-    static HttpsURLConnection openTrustedHttpsConnection(
+    HttpsURLConnection openTrustedHttpsConnection(
             @NonNull String initialUrl,
             boolean githubJsonAccept,
             int connectTimeoutMs,

@@ -75,7 +75,6 @@ export function DeviceTerminalView() {
     if (sid && hasTauriInternals()) {
       await invokeDesktopCommand('close_remote_terminal', {
         sessionId: sid,
-        session_id: sid,
       }).catch(() => {});
     }
   }, []);
@@ -122,7 +121,6 @@ export function DeviceTerminalView() {
       if (sid && hasTauriInternals()) {
         void invokeDesktopCommand('write_remote_terminal', {
           sessionId: sid,
-          session_id: sid,
           data,
         }).catch(() => {});
       } else if (!hasTauriInternals()) {
@@ -151,7 +149,6 @@ export function DeviceTerminalView() {
       if (sid && hasTauriInternals()) {
         void invokeDesktopCommand('resize_remote_terminal', {
           sessionId: sid,
-          session_id: sid,
           cols: nextCols,
           rows: nextRows,
         }).catch(() => {});
@@ -211,7 +208,6 @@ export function DeviceTerminalView() {
           'open_remote_terminal',
           {
             deviceId,
-            device_id: deviceId,
             cols: initCols,
             rows: initRows,
           },
@@ -220,7 +216,6 @@ export function DeviceTerminalView() {
           if (res?.session_id) {
             void invokeDesktopCommand('close_remote_terminal', {
               sessionId: res.session_id,
-              session_id: res.session_id,
             }).catch(() => {});
           }
           return;

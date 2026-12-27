@@ -3,6 +3,7 @@ import { useEffect } from 'react';
 import { ThemeMenu } from './ThemeMenu';
 import {
   ArrowLeft,
+  Loader2,
   Monitor,
   RefreshCw,
 } from 'lucide-react';
@@ -27,6 +28,7 @@ export function WorkspaceTopbar() {
   const deviceSubView = useWorkbenchStore(s => s.deviceSubView);
   const activeDevice = useWorkbenchStore(s => s.deviceSubView.mode === 'none'
     ? null : s.fleet.find(d => d.device_id === s.deviceSubView.deviceId));
+  const launchingSession = useWorkbenchStore(s => s.launchingSession);
   const { closeDeviceSubView, connectToRemoteDevice, bootstrap } = useWorkbenchStore.getState();
   const page = deviceSubView.mode === 'none' ? sectionTitle(activeSection)
     : { apps: tr('nav.applications'), transfer: tr('nav.files'), terminal: tr('nav.terminal'), settings: tr('nav.streamSettings') }[deviceSubView.mode];
@@ -62,10 +64,15 @@ export function WorkspaceTopbar() {
           <Button
             variant="primary"
             size="sm"
-            disabled={!activeDevice.connectable}
+            disabled={!activeDevice.connectable || Boolean(launchingSession)}
             onClick={() => void connectToRemoteDevice(activeDevice, 1)}
           >
-            <Monitor className="h-3.5 w-3.5" />{tr('nav.openDesktop')}</Button>
+            {launchingSession?.deviceId === activeDevice.device_id ? (
+              <><Loader2 className="h-3.5 w-3.5 animate-spin" />{tr('connection.connecting')}</>
+            ) : (
+              <><Monitor className="h-3.5 w-3.5" />{tr('nav.openDesktop')}</>
+            )}
+          </Button>
         ) : (
           <Button
             variant="outline"

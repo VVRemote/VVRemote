@@ -5,10 +5,9 @@
 //! `(u8, [u64; 4])` `thread_local!` 4-slot LRU inverse-matrix cache (`FEC-R2-01`).
 
 use std::cell::RefCell;
-use std::sync::Arc;
+use std::sync::{Arc, LazyLock};
 
 use bytes::Bytes;
-use once_cell::sync::Lazy;
 
 const GF_POLY: u16 = 0x11d;
 const INV_CACHE_SLOTS: usize = 4;
@@ -30,7 +29,7 @@ struct Gf256Tables {
     mul_flat: Box<[[u8; 256]; 256]>,
 }
 
-static GF_TABLES: Lazy<Gf256Tables> = Lazy::new(|| {
+static GF_TABLES: LazyLock<Gf256Tables> = LazyLock::new(|| {
     let (mut exp, mut log, mut x) = ([0u8; 512], [0u8; 256], 1u16);
     for i in 0..255 {
         exp[i] = x as u8;

@@ -2,6 +2,8 @@
 //! `vv-remote` (`L2` Unified Controller + Host Desktop Daemon, `< 8 MB` steady-state Rust 2024).
 
 pub mod app_updater;
+#[cfg(any(test, feature = "desktop-shell"))]
+pub(crate) mod bootstrap_payload;
 mod network_report;
 pub mod autostart;
 pub mod commands;
@@ -13,6 +15,7 @@ mod controller_probe;
 pub mod controller_files;
 pub mod controller_terminal;
 pub mod controller_settings;
+pub mod file_session_pool;
 pub mod fleet_discovery;
 pub mod host_audio_driver;
 pub mod host_daemon_supervisor;
@@ -31,6 +34,7 @@ pub mod quit;
 pub mod ssot_constants;
 pub mod stage_supervisor;
 pub mod tray;
+pub mod ui_error;
 pub mod ui_events;
 pub mod ui_language;
 pub mod update_download;
@@ -61,6 +65,7 @@ pub struct AppDaemonState {
     pub update_cache: update_precheck::UpdaterRuntimeCache,
     pub update_download: update_download::UpdaterDownloadTracker,
     pub terminals: controller_terminal::TerminalSessionManager,
+    pub file_sessions: file_session_pool::FileSessionPool,
 }
 
 impl Default for AppDaemonState {
@@ -73,6 +78,7 @@ impl Default for AppDaemonState {
             host_ipc: HostIpcClient::new(default_local_ipc_endpoint_path()),
             host_daemon_sup: HostDaemonSupervisor::new(),
             stage_sup: StageSupervisor::with_store(store.clone()),
+            file_sessions: file_session_pool::FileSessionPool::for_store(&store),
             store,
             network: Arc::new(network_settings::NetworkSettings::open(local_store::default_os_app_config_dir())),
             cached_nat: Arc::new(Mutex::new(None)),
@@ -94,12 +100,14 @@ async fn set_desktop_theme(
     window: tauri::WebviewWindow,
     state: tauri::State<'_, AppDaemonState>,
     theme: controller_settings::ThemeChoice,
-) -> Result<(), String> {
+) -> Result<(), ui_error::UiErrorPayload> {
     let previous = state.store.theme();
-    window.set_theme(theme.native()).map_err(|e| e.to_string())?;
+    window
+        .set_theme(theme.native())
+        .map_err(|e| ui_error::UiErrorPayload::settings_save_failed(e.to_string()))?;
     if let Err(error) = state.store.write(move |s| s.save_theme(theme)).await.and_then(|r| r) {
         let _ = window.set_theme(previous.native());
-        return Err(error);
+        return Err(ui_error::UiErrorPayload::settings_save_failed(error));
     }
     Ok(())
 }
@@ -190,6 +198,7 @@ pub fn run_desktop_daemon() {
             use tauri::Manager;
             let handle = app.handle().clone();
             ui_language::set_language(handle.state::<AppDaemonState>().store.language());
+            handle.state::<AppDaemonState>().file_sessions.spawn_periodic_sweep();
             if let Some(wake) = wake_evt {
                 spawn_session_wake_listener_handle(wake, handle.clone());
             }
@@ -259,12 +268,14 @@ pub fn run_desktop_daemon() {
                         .get(&pinned_hex)
                         .unwrap_or(&profiles.defaults)
                         .apply(&mut req);
-                    let _ = st
+                    let outcome = st
                         .stage_sup
                         .launch_stage_session(req, &local_fp, false, || {})
                         .await;
-                    let _ = open_or_focus_lobby_webview(&handle_for_direct);
-                    ui_events::emit_sync(&handle_for_direct, "bootstrap");
+                    if outcome.should_reopen_lobby_webview() {
+                        let _ = open_or_focus_lobby_webview(&handle_for_direct);
+                        ui_events::emit_sync(&handle_for_direct, "bootstrap");
+                    }
                 });
             } else if !silent_autostart {
                 open_or_focus_lobby_webview(&handle)?;
@@ -304,15 +315,18 @@ pub fn run_desktop_daemon() {
             validate_easytier_uris,
             generate_direct_shortcut,
             launch_controller_stage,
+            cancel_stage_launch,
             pair_remote_host,
             send_remote_utf8_text,
             queue_remote_file_transfer,
             controller_files::list_remote_files,
+            controller_files::create_remote_folder,
             controller_files::download_remote_file,
             controller_terminal::open_remote_terminal,
             controller_terminal::write_remote_terminal,
             controller_terminal::resize_remote_terminal,
             controller_terminal::close_remote_terminal,
+            controller_files::cancel_remote_file_transfer,
             push_remote_clipboard,
             pull_remote_clipboard,
             register_remote_custom_app,
@@ -322,7 +336,6 @@ pub fn run_desktop_daemon() {
             pick_transfer_folder,
             host_push_files_to_controller,
             dismiss_stage_security_banner,
-            hide_workbench_to_zero_ram_tray,
             set_desktop_theme,
             set_desktop_language,
             #[cfg(target_os = "macos")]
@@ -330,14 +343,11 @@ pub fn run_desktop_daemon() {
             quit::commands::request_desktop_exit,
             quit::commands::pending_desktop_exit,
             quit::commands::answer_desktop_exit,
-            get_autostart_status,
             set_autostart_enabled,
-            get_host_audio_driver_status,
             install_host_virtual_audio_driver,
             network_report::stream_network_report,
             app_updater::commands::check_app_update,
             app_updater::commands::sync_updater_preferences,
-            app_updater::commands::download_and_install_app_update,
             app_updater::commands::open_release_download_page,
             update_download::commands::start_app_update_download,
             update_download::commands::get_app_update_download_status,
@@ -352,10 +362,12 @@ pub fn run_desktop_daemon() {
             // The Dock can reopen the workbench even after the last webview was destroyed.
             let _ = open_or_focus_lobby_webview(app_handle);
         }
-        #[cfg(target_os = "macos")]
         if matches!(&event, RunEvent::Exit) {
             use tauri::Manager;
-            app_handle.state::<AppDaemonState>().host_daemon_sup.shutdown_owned_daemon();
+            let state = app_handle.state::<AppDaemonState>();
+            state.file_sessions.close_all();
+            #[cfg(target_os = "macos")]
+            state.host_daemon_sup.shutdown_owned_daemon();
         }
         if let RunEvent::ExitRequested { api, code, .. } = event {
             use tauri::Manager;
@@ -562,13 +574,20 @@ mod tests {
 
         assert!(encode_ipc_frame(b"{}").is_ok());
         let ipc = HostIpcClient::new("/nonexistent/test/ctrl.sock");
-        let saved = ipc
-            .call_or_shadow(
+        let before = ipc.call_or_shadow("host.get_config", json!({})).await;
+        let err = ipc
+            .call_live_mutation(
                 "host.save_config",
-                json!({ "vsp_quic_port": 90, "easytier_listener_port": 65535 }),
+                json!({ "config": { "vsp_quic_port": 90, "easytier_listener_port": 65535 } }),
             )
-            .await;
-        assert_eq!(saved["vsp_quic_port"], 1024);
-        assert_eq!(saved["easytier_listener_port"], 65534);
+            .await
+            .expect_err("offline host.save_config must fail instead of faking shadow success");
+        assert!(!err.is_empty());
+        let after = ipc.call_or_shadow("host.get_config", json!({})).await;
+        assert_eq!(after["vsp_quic_port"], before["vsp_quic_port"]);
+        assert_eq!(
+            after["easytier_listener_port"],
+            before["easytier_listener_port"]
+        );
     }
 }

@@ -690,8 +690,8 @@ onBeforeUnmount(() => {
   flex: 1 1 100%;
   margin: 0;
   color: var(--vs-color-text-secondary);
-  font-size: 13px;
-  line-height: 18px;
+  font-size: var(--vs-type-size-metadata);
+  line-height: var(--vs-type-line-height-metadata);
 }
 
 .integration-path__actions {
@@ -712,8 +712,8 @@ onBeforeUnmount(() => {
 .integration-path__hint {
   margin: 0;
   color: var(--vs-color-text-muted);
-  font-size: 12px;
-  line-height: 17px;
+  font-size: var(--vs-type-size-helper);
+  line-height: 1.4167;
 }
 
 .integration-path__browse {
@@ -728,14 +728,14 @@ onBeforeUnmount(() => {
   justify-content: space-between;
   gap: var(--vs-space-12);
   color: var(--vs-color-text-secondary);
-  font-size: 12px;
+  font-size: var(--vs-type-size-helper);
 }
 
 .integration-path__browse-hint {
   margin: var(--vs-space-4) 0 0;
   color: var(--vs-color-text-muted);
-  font-size: 12px;
-  line-height: 17px;
+  font-size: var(--vs-type-size-helper);
+  line-height: 1.4167;
 }
 
 .integration-path__browse-body {
