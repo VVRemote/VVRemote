@@ -111,7 +111,7 @@ namespace vibe::host_daemon {
     static std::array<uint32_t, 3> physical_mode();
     bool configure(DisplayMode requested, uint32_t width, uint32_t height, uint32_t fps, bool stretch = false,
                    const std::function<bool()> &still_active = {}, bool force_virtual = false,
-                   const std::array<uint8_t, 16> *preferred_guid = nullptr);
+                   const std::array<uint8_t, 16> *preferred_guid = nullptr, uint32_t display_index = 0);
     bool keep_alive() noexcept;
     void revalidate_after_resume() noexcept;
     void release() noexcept;
@@ -135,6 +135,7 @@ namespace vibe::host_daemon {
     StreamViewport area_;
     std::wstring device_;
     uint32_t requested_w_ = 0, requested_h_ = 0, requested_fps_ = 0;
+    uint32_t display_index_ = 0;
     DisplayMode requested_mode_ = DisplayMode::Mirror;
     bool stretch_ = false;
     bool force_virtual_ = false;

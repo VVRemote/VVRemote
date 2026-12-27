@@ -26,6 +26,10 @@ namespace vibe::host_daemon {
       // ScreenCaptureKit provides native 420v surfaces. None of the D3D11
       // damage, projection or incremental patch paths apply to this source.
       options = direct ? xp::codec_auto : 0;
+#elif defined(__linux__) && defined(VIBE_HAS_FFMPEG)
+      // Linux X11 XDamage supplies dirty rectangles for VDP1 desktop patches,
+      // and VAAPI supports negotiated hardware codecs; D3D11 transforms stay off.
+      options = xp::multi_rect | xp::detail_refine | (direct ? xp::codec_auto : 0);
 #elif !defined(_WIN32) || !defined(VIBE_HAS_FFMPEG)
       // CPU-only capturers cannot promise the GPU projection or damage map.
       options = 0;

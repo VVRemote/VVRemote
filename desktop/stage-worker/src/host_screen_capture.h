@@ -33,6 +33,7 @@ namespace vibe::host_daemon {
     bool stretch_to_fit = false;
     bool source_changed = false;
     bool system_desktop = false;
+    bool gpu_encode_allowed = true;
     uint32_t experiments_used = 0;
     uint32_t experiments = 0;
     float sdr_white = 1.0f;

@@ -17,6 +17,7 @@
 #elif defined(__APPLE__)
 #include <CoreGraphics/CoreGraphics.h>
 #elif defined(VIBE_HAS_X11)
+#include "host_x11_display.h"
 #include <X11/Xlib.h>
 #include <X11/extensions/Xrandr.h>
 #endif
@@ -508,6 +509,7 @@ namespace vibe::host_daemon {
     requested_w_ = 0;
     requested_h_ = 0;
     requested_fps_ = 0;
+    display_index_ = 0;
     requested_mode_ = DisplayMode::Mirror;
 #if defined(__APPLE__)
     mac_display_id_ = 0;
@@ -519,7 +521,7 @@ namespace vibe::host_daemon {
 
   bool HostSessionDisplay::configure(DisplayMode requested, uint32_t w, uint32_t h, uint32_t fps, bool stretch,
                                      const std::function<bool()> &still_active, bool force_virtual,
-                                     const std::array<uint8_t, 16> *preferred_guid) {
+                                     const std::array<uint8_t, 16> *preferred_guid, uint32_t display_index) {
     if (force_virtual) requested = DisplayMode::Exclusive;
 #if defined(_WIN32)
     // A lock change alone must not briefly reactivate the physical desktop.
@@ -538,7 +540,7 @@ namespace vibe::host_daemon {
     }
 #endif
     bool same_output = w == requested_w_ && h == requested_h_ && requested_mode_ == requested &&
-                       force_virtual_ == force_virtual;
+                       force_virtual_ == force_virtual && display_index_ == display_index;
 #if defined(__APPLE__)
     // Rebind ScreenCaptureKit on a main-display change even when both
     // displays have the same size. Don't query the WindowServer per frame.
@@ -661,6 +663,7 @@ namespace vibe::host_daemon {
     requested_w_ = w;
     requested_h_ = h;
     requested_fps_ = fps;
+    display_index_ = display_index;
     requested_mode_ = requested;
     stretch_ = stretch;
     force_virtual_ = force_virtual;
@@ -721,12 +724,24 @@ namespace vibe::host_daemon {
     (void) preferred_guid;
 #if defined(VIBE_HAS_X11)
     if (auto *display = XOpenDisplay(nullptr)) {
-      const int screen = DefaultScreen(display);
-      area_.width = DisplayWidth(display, screen);
-      area_.height = DisplayHeight(display, screen);
+      StreamViewport monitor {};
+      if (resolve_x11_monitor(display, display_index, monitor)) {
+        area_.x = monitor.x;
+        area_.y = monitor.y;
+        area_.width = monitor.width;
+        area_.height = monitor.height;
+      } else {
+        const int screen = DefaultScreen(display);
+        area_.x = 0;
+        area_.y = 0;
+        area_.width = DisplayWidth(display, screen);
+        area_.height = DisplayHeight(display, screen);
+      }
       XCloseDisplay(display);
       if (area_.width > 0 && area_.height > 0) area_.fit(int(w), int(h), stretch);
     }
+#else
+    (void) display_index;
 #endif
 #endif
     return true;

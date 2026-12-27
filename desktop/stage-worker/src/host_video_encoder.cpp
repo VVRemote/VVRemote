@@ -17,16 +17,28 @@
 #include <algorithm>
 #include <array>
 #include <chrono>
+#include <cstdlib>
 #include <cstring>
+#include <filesystem>
 #include <string_view>
 
 #if defined(VIBE_HAS_FFMPEG)
 extern "C" {
   #include <libavcodec/avcodec.h>
+  #include <libavutil/hwcontext.h>
+#if defined(__linux__)
+  #include <libavutil/hwcontext_vaapi.h>
+  #include <va/va.h>
+  #include <va/va_drm.h>
+#endif
   #include <libavutil/imgutils.h>
   #include <libavutil/opt.h>
   #include <libswscale/swscale.h>
 }
+#if defined(__linux__)
+  #include <fcntl.h>
+  #include <unistd.h>
+#endif
 #endif
 
 namespace vibe::host_daemon {
@@ -56,6 +68,89 @@ namespace vibe::host_daemon {
         if (vps && sps && pps) return true;
       }
       return false;
+    }
+#endif
+
+#if defined(__linux__) && defined(VIBE_HAS_FFMPEG)
+    struct VaapiDrmOwner {
+      int drm_fd = -1;
+      VADisplay display = nullptr;
+    };
+
+    void free_vaapi_drm_device(AVHWDeviceContext *ctx) noexcept {
+      if (!ctx || !ctx->user_opaque) return;
+      auto *owner = static_cast<VaapiDrmOwner *>(ctx->user_opaque);
+      if (owner->display) vaTerminate(owner->display);
+      if (owner->drm_fd >= 0) ::close(owner->drm_fd);
+      delete owner;
+      ctx->user_opaque = nullptr;
+    }
+
+    AVBufferRef *open_vaapi_drm_node(const char *node) noexcept {
+      if (!node || node[0] == '\0') return nullptr;
+      AVBufferRef *hw_dev = nullptr;
+      if (av_hwdevice_ctx_create(&hw_dev, AV_HWDEVICE_TYPE_VAAPI, node, nullptr, 0) >= 0) {
+        return hw_dev;
+      }
+      // Static FFmpeg builds without CONFIG_VAAPI_DRM still support externally
+      // initialized VADisplay handles via av_hwdevice_ctx_alloc + av_hwdevice_ctx_init.
+      const int fd = ::open(node, O_RDWR | O_CLOEXEC);
+      if (fd < 0) return nullptr;
+      VADisplay va_dpy = vaGetDisplayDRM(fd);
+      if (!va_dpy) {
+        ::close(fd);
+        return nullptr;
+      }
+      int major = 0, minor = 0;
+      if (vaInitialize(va_dpy, &major, &minor) != VA_STATUS_SUCCESS) {
+        vaTerminate(va_dpy);
+        ::close(fd);
+        return nullptr;
+      }
+      hw_dev = av_hwdevice_ctx_alloc(AV_HWDEVICE_TYPE_VAAPI);
+      if (!hw_dev) {
+        vaTerminate(va_dpy);
+        ::close(fd);
+        return nullptr;
+      }
+      auto *dev_ctx = reinterpret_cast<AVHWDeviceContext *>(hw_dev->data);
+      auto *va_ctx = static_cast<AVVAAPIDeviceContext *>(dev_ctx->hwctx);
+      va_ctx->display = va_dpy;
+      dev_ctx->user_opaque = new VaapiDrmOwner {fd, va_dpy};
+      dev_ctx->free = &free_vaapi_drm_device;
+      if (av_hwdevice_ctx_init(hw_dev) < 0) {
+        av_buffer_unref(&hw_dev);
+        return nullptr;
+      }
+      return hw_dev;
+    }
+
+    AVBufferRef *open_vaapi_device() noexcept {
+      const char *override_dev = std::getenv("VIBE_VAAPI_DEVICE");
+      if (override_dev && override_dev[0] != '\0') {
+        return open_vaapi_drm_node(override_dev);
+      }
+      AVBufferRef *hw_dev = nullptr;
+      if (av_hwdevice_ctx_create(&hw_dev, AV_HWDEVICE_TYPE_VAAPI, nullptr, nullptr, 0) >= 0) {
+        return hw_dev;
+      }
+      std::error_code ec;
+      const std::filesystem::path dri_dir("/dev/dri");
+      if (!std::filesystem::is_directory(dri_dir, ec)) return nullptr;
+      std::vector<std::string> nodes;
+      for (const auto &entry : std::filesystem::directory_iterator(dri_dir, ec)) {
+        const auto fname = entry.path().filename().string();
+        if (fname.rfind("renderD", 0) == 0) {
+          nodes.push_back(entry.path().string());
+        }
+      }
+      std::sort(nodes.begin(), nodes.end());
+      for (const auto &node : nodes) {
+        if (AVBufferRef *dev = open_vaapi_drm_node(node.c_str())) {
+          return dev;
+        }
+      }
+      return nullptr;
     }
 #endif
 
@@ -89,6 +184,8 @@ namespace vibe::host_daemon {
     std::unique_ptr<D3D11EncoderInput> gpu;
 #elif defined(__APPLE__)
     std::unique_ptr<AppleVideoEncoder> apple;
+#elif defined(__linux__)
+    AVFrame *hw_frame = nullptr;
 #endif
     AVCodecContext *codec_ctx = nullptr;
     AVFrame *yuv_frame = nullptr;
@@ -104,6 +201,11 @@ namespace vibe::host_daemon {
       if (pkt != nullptr) {
         av_packet_free(&pkt);
       }
+#if defined(__linux__)
+      if (hw_frame != nullptr) {
+        av_frame_free(&hw_frame);
+      }
+#endif
       if (yuv_frame != nullptr) {
         av_frame_free(&yuv_frame);
       }
@@ -134,6 +236,9 @@ namespace vibe::host_daemon {
       const auto *device_input = source && source->gpu_bgra ? source : nullptr;
       if (device_input && !std::string_view(name).ends_with("_amf") &&
           !std::string_view(name).ends_with("_nvenc")) return false;
+#elif defined(__linux__)
+      const bool is_vaapi = std::string_view(name).ends_with("_vaapi");
+      if (is_vaapi && source && !source->gpu_encode_allowed) return false;
 #else
       (void)source;
 #endif
@@ -170,11 +275,13 @@ namespace vibe::host_daemon {
       supported_fmts = codec->pix_fmts;
 #endif
       bool supports_d3d11 = false;
+      bool supports_vaapi = false;
       if (supported_fmts != nullptr) {
         bool supports_yuv420p = false;
         AVPixelFormat first_fmt = supported_fmts[0];
         for (int i = 0; supported_fmts[i] != AV_PIX_FMT_NONE; ++i) {
           if (supported_fmts[i] == AV_PIX_FMT_D3D11) supports_d3d11 = true;
+          if (supported_fmts[i] == AV_PIX_FMT_VAAPI) supports_vaapi = true;
           if (supported_fmts[i] == AV_PIX_FMT_YUV420P) supports_yuv420p = true;
           if (supported_fmts[i] == AV_PIX_FMT_NV12) {
             first_fmt = AV_PIX_FMT_NV12;
@@ -185,6 +292,7 @@ namespace vibe::host_daemon {
         }
       }
 #if defined(_WIN32)
+      (void)supports_vaapi;
       std::unique_ptr<D3D11EncoderInput> hw;
       if (device_input) {
         hw = std::make_unique<D3D11EncoderInput>();
@@ -195,8 +303,43 @@ namespace vibe::host_daemon {
           return false;
         }
       } else
+#elif defined(__linux__)
+      (void)supports_d3d11;
+      if (is_vaapi) {
+        if (!supports_vaapi) {
+          avcodec_free_context(&ctx);
+          return false;
+        }
+        AVBufferRef *hw_dev = open_vaapi_device();
+        if (!hw_dev) {
+          avcodec_free_context(&ctx);
+          return false;
+        }
+        AVBufferRef *hw_frames = av_hwframe_ctx_alloc(hw_dev);
+        if (!hw_frames) {
+          av_buffer_unref(&hw_dev);
+          avcodec_free_context(&ctx);
+          return false;
+        }
+        auto *fc = reinterpret_cast<AVHWFramesContext *>(hw_frames->data);
+        fc->format = AV_PIX_FMT_VAAPI;
+        fc->sw_format = AV_PIX_FMT_NV12;
+        fc->width = ctx->width;
+        fc->height = ctx->height;
+        fc->initial_pool_size = 20;
+        if (av_hwframe_ctx_init(hw_frames) < 0) {
+          av_buffer_unref(&hw_frames);
+          av_buffer_unref(&hw_dev);
+          avcodec_free_context(&ctx);
+          return false;
+        }
+        ctx->pix_fmt = AV_PIX_FMT_VAAPI;
+        ctx->hw_device_ctx = hw_dev;
+        ctx->hw_frames_ctx = hw_frames;
+      } else
 #else
       (void)supports_d3d11;
+      (void)supports_vaapi;
 #endif
       if (ctx->pix_fmt != AV_PIX_FMT_YUV420P && ctx->pix_fmt != AV_PIX_FMT_NV12) {
         avcodec_free_context(&ctx);
@@ -257,6 +400,16 @@ namespace vibe::host_daemon {
         } else if (sv.find("qsv") != std::string_view::npos) {
           (void) av_opt_set(ctx->priv_data, "preset", "veryfast", 0);
           (void) av_opt_set(ctx->priv_data, "async_depth", "1", 0);
+        } else if (sv.ends_with("_vaapi")) {
+          // Zero B-frames, low-latency async depth, and in-band IDR headers.
+          (void) av_opt_set(ctx->priv_data, "async_depth", "1", 0);
+          (void) av_opt_set(ctx->priv_data, "idr_interval", "0", 0);
+          if (av_opt_set(ctx->priv_data, "rc_mode", "CBR", 0) < 0) {
+            (void) av_opt_set(ctx->priv_data, "rc_mode", "VBR", 0);
+          }
+          if (codec->id == AV_CODEC_ID_H264 || codec->id == AV_CODEC_ID_HEVC) {
+            (void) av_opt_set(ctx->priv_data, "aud", "0", 0);
+          }
         }
       }
 
@@ -267,19 +420,32 @@ namespace vibe::host_daemon {
 
       AVFrame *frm = av_frame_alloc();
       AVPacket *packet = av_packet_alloc();
-      if (frm == nullptr || packet == nullptr) {
+#if defined(__linux__)
+      AVFrame *hw_frm = (ctx->pix_fmt == AV_PIX_FMT_VAAPI) ? av_frame_alloc() : nullptr;
+#endif
+      if (frm == nullptr || packet == nullptr
+#if defined(__linux__)
+          || (ctx->pix_fmt == AV_PIX_FMT_VAAPI && hw_frm == nullptr)
+#endif
+      ) {
         if (frm != nullptr) av_frame_free(&frm);
         if (packet != nullptr) av_packet_free(&packet);
+#if defined(__linux__)
+        if (hw_frm != nullptr) av_frame_free(&hw_frm);
+#endif
         avcodec_free_context(&ctx);
         return false;
       }
       set_desktop_sdr(*frm);
-      frm->format = ctx->pix_fmt;
+      frm->format = (ctx->pix_fmt == AV_PIX_FMT_VAAPI) ? AV_PIX_FMT_NV12 : ctx->pix_fmt;
       frm->width = ctx->width;
       frm->height = ctx->height;
       if (ctx->pix_fmt != AV_PIX_FMT_D3D11 && av_frame_get_buffer(frm, 32) < 0) {
         av_frame_free(&frm);
         av_packet_free(&packet);
+#if defined(__linux__)
+        if (hw_frm != nullptr) av_frame_free(&hw_frm);
+#endif
         avcodec_free_context(&ctx);
         return false;
       }
@@ -287,6 +453,8 @@ namespace vibe::host_daemon {
       close();
 #if defined(_WIN32)
       gpu = std::move(hw);
+#elif defined(__linux__)
+      hw_frame = hw_frm;
 #endif
       codec_ctx = ctx;
       yuv_frame = frm;
@@ -314,6 +482,8 @@ namespace vibe::host_daemon {
     return impl_->gpu != nullptr;
 #elif defined(VIBE_HAS_FFMPEG) && defined(__APPLE__)
     return impl_->apple != nullptr;
+#elif defined(VIBE_HAS_FFMPEG) && defined(__linux__)
+    return impl_->codec_ctx != nullptr && impl_->codec_ctx->pix_fmt == AV_PIX_FMT_VAAPI;
 #else
     return false;
 #endif
@@ -414,6 +584,11 @@ namespace vibe::host_daemon {
       impl_->next_pts = 0;
       return true;
     }
+#elif defined(__linux__)
+    if (impl_->codec_ctx && impl_->codec_ctx->pix_fmt == AV_PIX_FMT_VAAPI &&
+        source && !source->gpu_encode_allowed) {
+      matching_source = false;
+    }
 #endif
     // AMF and several other backends only read rate control and time_base
     // at open. Keep the user's requested cap separate from transient ABR.
@@ -452,12 +627,21 @@ namespace vibe::host_daemon {
       return true;
     }
 
+#if defined(__linux__)
+    static constexpr std::array<const char *, 6> kHevcCandidates {
+      "hevc_vaapi", "hevc_nvenc", "hevc_amf", "hevc_qsv", "hevc_mf", "libx265"
+    };
+    static constexpr std::array<const char *, 8> kH264Candidates {
+      "h264_vaapi", "h264_nvenc", "h264_amf", "h264_qsv", "h264_mf", "libx264", "libopenh264", "h264_v4l2m2m"
+    };
+#else
     static constexpr std::array<const char *, 5> kHevcCandidates {
       "hevc_nvenc", "hevc_amf", "hevc_qsv", "hevc_mf", "libx265"
     };
     static constexpr std::array<const char *, 7> kH264Candidates {
       "h264_nvenc", "h264_amf", "h264_qsv", "h264_mf", "libx264", "libopenh264", "h264_v4l2m2m"
     };
+#endif
 
     const auto open = [&](const char *name) {
       if (!impl_->try_open_named_encoder(name, even_w, even_h, fps, bitrate_kbps, source)) return false;
@@ -473,9 +657,15 @@ namespace vibe::host_daemon {
 #endif
       // Never put AVC bytes on an agreed HEVC or AV1 track. In particular,
       // OBU payloads must not go through an Annex-B packet scanner.
+#if defined(__linux__)
+      const auto names = negotiated_codec == 3 ?
+        std::array<const char *, 4>{"av1_vaapi", "av1_nvenc", "av1_amf", "av1_qsv"} :
+        std::array<const char *, 4>{"hevc_vaapi", "hevc_nvenc", "hevc_amf", "hevc_qsv"};
+#else
       const auto names = negotiated_codec == 3 ?
         std::array<const char *, 3>{"av1_nvenc", "av1_amf", "av1_qsv"} :
         std::array<const char *, 3>{"hevc_nvenc", "hevc_amf", "hevc_qsv"};
+#endif
       for (auto name : names) {
         if (open(name)) return true;
       }
@@ -556,12 +746,13 @@ namespace vibe::host_daemon {
 
       StreamViewport area {0, 0, int(src.width), int(src.height)};
       area.fit(impl_->codec_ctx->width, impl_->codec_ctx->height, src.stretch_to_fit);
+      const auto sw_fmt = static_cast<AVPixelFormat>(impl_->yuv_frame->format);
       const std::array<int,5> layout {int(src.width), int(src.height), area.content_w,
-                                      area.content_h, int(impl_->codec_ctx->pix_fmt)};
+                                      area.content_h, int(sw_fmt)};
       if (!impl_->sws_ctx || layout != impl_->sws_layout) {
         impl_->sws_ctx = sws_getCachedContext(
           impl_->sws_ctx, layout[0], layout[1], AV_PIX_FMT_BGRA, area.content_w, area.content_h,
-          impl_->codec_ctx->pix_fmt, SWS_FAST_BILINEAR, nullptr, nullptr, nullptr);
+          sw_fmt, SWS_FAST_BILINEAR, nullptr, nullptr, nullptr);
         if (!set_desktop_matrix(impl_->sws_ctx)) {
           sws_freeContext(impl_->sws_ctx);
           impl_->sws_ctx = nullptr;
@@ -575,11 +766,10 @@ namespace vibe::host_daemon {
       AVFrame *frame = impl_->yuv_frame;
       uint8_t *planes[4] = {frame->data[0], frame->data[1], frame->data[2], nullptr};
       if (area.needs_bars()) {
-        const auto fmt = impl_->codec_ctx->pix_fmt;
         const ptrdiff_t strides[4] = {frame->linesize[0], frame->linesize[1], frame->linesize[2], 0};
-        if (av_image_fill_black(planes, strides, fmt, AVCOL_RANGE_MPEG, frame->width, frame->height) < 0) return false;
+        if (av_image_fill_black(planes, strides, sw_fmt, AVCOL_RANGE_MPEG, frame->width, frame->height) < 0) return false;
         planes[0] += area.top * strides[0] + area.left;
-        planes[1] += (area.top / 2) * strides[1] + (fmt == AV_PIX_FMT_NV12 ? area.left : area.left / 2);
+        planes[1] += (area.top / 2) * strides[1] + (sw_fmt == AV_PIX_FMT_NV12 ? area.left : area.left / 2);
         if (planes[2]) planes[2] += (area.top / 2) * strides[2] + area.left / 2;
       }
       if (sws_scale(
@@ -591,6 +781,18 @@ namespace vibe::host_daemon {
         planes,
         impl_->yuv_frame->linesize
       ) != area.content_h) return false;
+#if defined(__linux__)
+      if (impl_->codec_ctx->pix_fmt == AV_PIX_FMT_VAAPI) {
+        if (!impl_->hw_frame || !impl_->codec_ctx->hw_frames_ctx) return false;
+        av_frame_unref(impl_->hw_frame);
+        if (av_hwframe_get_buffer(impl_->codec_ctx->hw_frames_ctx, impl_->hw_frame, 0) < 0 ||
+            av_hwframe_transfer_data(impl_->hw_frame, impl_->yuv_frame, 0) < 0) {
+          return false;
+        }
+        set_desktop_sdr(*impl_->hw_frame);
+        input = impl_->hw_frame;
+      }
+#endif
     }
     out_au.convert_dur_us = static_cast<uint32_t>(now_steady_us() - t0);
     input->pts = impl_->next_pts;
@@ -717,6 +919,22 @@ namespace vibe::host_daemon {
       probe.request_idr();
       if (probe.encode_bgra_frame(frame, au) && au.is_keyframe) support.codecs |= 1u << (codec - 1);
     }
+#elif defined(__linux__) && defined(VIBE_HAS_FFMPEG)
+    CapturedDesktopFrame frame {};
+    frame.width = 1280U;
+    frame.height = 720U;
+    frame.stride_bytes = frame.width * 4U;
+    frame.bgra_pixels.assign(static_cast<std::size_t>(frame.stride_bytes) * frame.height, 0U);
+    for (uint32_t codec : {1U, 2U, 3U}) {
+      HostVideoEncoder probe;
+      EncodedAccessUnit au;
+      if (probe.configure(frame.width, frame.height, 60U, 10000U, false, &frame, codec) &&
+          probe.uses_gpu_input() && probe.encode_bgra_frame(frame, au) && au.is_keyframe &&
+          probe.encode_bgra_frame(frame, au)) {
+        probe.request_idr();
+        if (probe.encode_bgra_frame(frame, au) && au.is_keyframe) support.codecs |= 1U << (codec - 1U);
+      }
+    }
 #endif
     return support;
   }
@@ -727,6 +945,24 @@ namespace vibe::host_daemon {
     const auto frame = AppleVideoEncoder::probe_frame();
     if (frame.apple_pixel && probe.configure(frame.width, frame.height, 60, 10000, prefer_hevc, &frame))
       return probe.active_encoder_name();
+#elif defined(__linux__) && defined(VIBE_HAS_FFMPEG)
+    CapturedDesktopFrame frame {};
+    frame.width = 640U;
+    frame.height = 360U;
+    frame.stride_bytes = frame.width * 4U;
+    frame.bgra_pixels.assign(static_cast<std::size_t>(frame.stride_bytes) * frame.height, 0U);
+    if (probe.configure(frame.width, frame.height, 60U, 10000U, prefer_hevc, &frame)) {
+      if (!probe.uses_gpu_input()) return probe.active_encoder_name();
+      EncodedAccessUnit au;
+      if (probe.encode_bgra_frame(frame, au) && au.is_keyframe) {
+        return probe.active_encoder_name();
+      }
+      frame.gpu_encode_allowed = false;
+      if (probe.configure(frame.width, frame.height, 60U, 10000U, prefer_hevc, &frame)) {
+        return probe.active_encoder_name();
+      }
+    }
+    return "unavailable";
 #endif
     if (probe.configure(640U, 360U, 60U, 10000U, prefer_hevc)) {
       return probe.active_encoder_name();

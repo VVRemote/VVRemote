@@ -384,10 +384,17 @@ namespace {
         active_vp.fit(int(width), int(height), s.stretch);
         backend.os_bridge().set_stream_viewport(active_vp);
 #elif defined(VIBE_HAS_X11)
-        // XRandR can change root geometry during a stream without changing
-        // the requested output. Align subsequent input and cursor updates.
-        vibe::host_daemon::StreamViewport current {0,0,int(s.captured.width),int(s.captured.height)};
-        current.fit(int(width),int(height),s.stretch);
+        // XRandR can change monitor geometry during a stream without changing
+        // the requested output. Preserve monitor origin (x, y) so subsequent
+        // input and cursor updates stay aligned to the selected monitor.
+        auto current = s.capturer.active_capture_viewport();
+        if (current.width <= 0 || current.height <= 0) {
+          current = {0, 0, int(s.captured.width), int(s.captured.height)};
+        } else {
+          current.width = int(s.captured.width);
+          current.height = int(s.captured.height);
+        }
+        current.fit(int(width), int(height), s.stretch);
         backend.os_bridge().set_stream_viewport(current);
 #endif
         s.need_anchor = true;

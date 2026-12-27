@@ -7,6 +7,8 @@
   #include <windows.h>
 #elif defined(__APPLE__)
   #include "host_apple_wake.h"
+#elif defined(__linux__)
+  #include "host_linux_wake.h"
 #endif
 
 namespace vibe::video {
@@ -72,6 +74,11 @@ namespace vibe::video {
 #elif defined(__APPLE__)
       (void)interaction;
       if (signal) return static_cast<AppleFrameWake *>(signal)->wait_until(target);
+#elif defined(__linux__)
+      const auto *sig = static_cast<const LinuxFrameWake *>(signal);
+      const auto *inter = static_cast<const LinuxFrameWake *>(interaction);
+      if (sig) return sig->wait_until(target, inter);
+      if (inter) return inter->wait_until(target, nullptr);
 #else
       (void)signal;
       (void)interaction;

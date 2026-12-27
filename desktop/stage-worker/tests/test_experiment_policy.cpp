@@ -39,6 +39,11 @@ int main() {
     CHECK((policy.offer(saved, false, true, hardware) & 255) == 0u);
     CHECK((policy.offer(saved, true, false, hardware) & 255) == 0u);
     CHECK(probes == 1);
+#elif defined(__linux__) && defined(VIBE_HAS_FFMPEG)
+    CHECK((value & 255) == (xp::multi_rect | xp::detail_refine | xp::codec_auto) && value >> 16 == 7u);
+    CHECK((policy.offer(saved, false, true, hardware) & 255) == 0u);
+    CHECK((policy.offer(saved, true, false, hardware) & 255) == (xp::multi_rect | xp::detail_refine));
+    CHECK(probes == 1);
 #else
     CHECK(!(value & 255));
 #endif
@@ -58,6 +63,18 @@ int main() {
   HostExperiments disabled;
   CHECK(!(disabled.offer(config, true, true, [] { return host_daemon::HostVideoEncoder::HardwareSupport {}; }) &
           (xp::parallel_damage | xp::frame_reuse | xp::fused_color | xp::codec_auto | xp::fixed_center)));
+#elif defined(__linux__) && defined(VIBE_HAS_FFMPEG)
+  CHECK(probes == 1);
+  config["hevc_mode"] = "1";
+  config["av1_mode"] = "1";
+  CHECK((policy.offer(config, true, true, hardware) >> 16) == 1);
+  HostExperiments cpu_only;
+  const auto cpu_offer = cpu_only.offer(config, true, true, [] {
+    return host_daemon::HostVideoEncoder::HardwareSupport {};
+  });
+  CHECK((cpu_offer & 255) == (xp::multi_rect | xp::detail_refine));
+  CHECK(!(cpu_offer & (xp::parallel_damage | xp::frame_reuse | xp::fused_color | xp::fixed_center | xp::codec_auto)));
+  CHECK((cpu_offer >> 16) == 1u);
 #endif
   video::BudgetMetrics metrics {};
   metrics.active_fps = 120;
