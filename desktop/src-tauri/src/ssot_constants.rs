@@ -80,7 +80,8 @@ pub const VSP_PERM_CLIPBOARD: u32 = 0x10;
 pub const VSP_PERM_FILE: u32 = 0x20;
 pub const VSP_PERM_RESERVED: u32 = 0x40;
 pub const VSP_PERM_MIC_UPLINK: u32 = 0x80;
-pub const VSP_PERM_ALL_DEFAULT: u32 = 0xBF;
+pub const VSP_PERM_TERMINAL: u32 = 0x100;
+pub const VSP_PERM_ALL_DEFAULT: u32 = 0x1BF;
 
 pub const VSP_VIDEO_FLAG_KEYFRAME: u8 = 0x01;
 pub const VSP_VIDEO_FLAG_END_OF_FRAME: u8 = 0x02;
@@ -156,6 +157,7 @@ pub fn render_typescript_ssot_module() -> String {
          export const VSP_PERM_FILE = 0x{VSP_PERM_FILE:02X} as const;\n\
          export const VSP_PERM_RESERVED = 0x{VSP_PERM_RESERVED:02X} as const;\n\
          export const VSP_PERM_MIC_UPLINK = 0x{VSP_PERM_MIC_UPLINK:02X} as const;\n\
+         export const VSP_PERM_TERMINAL = 0x{VSP_PERM_TERMINAL:02X} as const;\n\
          export const VSP_PERM_ALL_DEFAULT = 0x{VSP_PERM_ALL_DEFAULT:02X} as const;\n\n\
          export const VSP_VIDEO_FLAG_KEYFRAME = 0x{VSP_VIDEO_FLAG_KEYFRAME:02X} as const;\n\
          export const VSP_VIDEO_FLAG_END_OF_FRAME = 0x{VSP_VIDEO_FLAG_END_OF_FRAME:02X} as const;\n\

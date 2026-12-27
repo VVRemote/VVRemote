@@ -11,6 +11,7 @@ pub mod controller_net;
 mod controller_probe;
 #[cfg(feature = "desktop-shell")]
 pub mod controller_files;
+pub mod controller_terminal;
 pub mod controller_settings;
 pub mod fleet_discovery;
 pub mod host_audio_driver;
@@ -59,6 +60,7 @@ pub struct AppDaemonState {
     pub cached_nat: SharedNatCache,
     pub update_cache: update_precheck::UpdaterRuntimeCache,
     pub update_download: update_download::UpdaterDownloadTracker,
+    pub terminals: controller_terminal::TerminalSessionManager,
 }
 
 impl Default for AppDaemonState {
@@ -76,6 +78,7 @@ impl Default for AppDaemonState {
             cached_nat: Arc::new(Mutex::new(None)),
             update_cache: update_precheck::UpdaterRuntimeCache::default(),
             update_download: update_download::UpdaterDownloadTracker::default(),
+            terminals: controller_terminal::TerminalSessionManager::new(),
         }
     }
 }
@@ -306,6 +309,10 @@ pub fn run_desktop_daemon() {
             queue_remote_file_transfer,
             controller_files::list_remote_files,
             controller_files::download_remote_file,
+            controller_terminal::open_remote_terminal,
+            controller_terminal::write_remote_terminal,
+            controller_terminal::resize_remote_terminal,
+            controller_terminal::close_remote_terminal,
             push_remote_clipboard,
             pull_remote_clipboard,
             register_remote_custom_app,
@@ -391,14 +398,16 @@ mod tests {
         assert_eq!(DEFAULT_EASYTIER_LISTENER_PORT, 11010);
         assert_eq!(WEAK_NET_MIGRATION_PROBE_BYTES, 376);
         assert!(3 * (WEAK_NET_MIGRATION_PROBE_BYTES + MIN_QUIC_1RTT_PROBE_OVERHEAD_BYTES) >= 1200);
-        assert_eq!(VSP_PERM_ALL_DEFAULT, 0xBF);
+        assert_eq!(VSP_PERM_TERMINAL, 0x100);
+        assert_eq!(VSP_PERM_ALL_DEFAULT, 0x1BF);
         assert_eq!(VSP_PERM_ALL_DEFAULT & VSP_PERM_RESERVED, 0);
         assert_eq!(VSP_CONNECT_ERR_SECURITY_PIN_REJECTED, -403);
         assert_eq!(VSP_CONNECT_ERR_SELF_LOOPBACK, -409);
 
         let ts = render_typescript_ssot_module();
         assert!(ts.contains("export const DEFAULT_VSP_QUIC_PORT = 47999 as const;"));
-        assert!(ts.contains("export const VSP_PERM_ALL_DEFAULT = 0xBF as const;"));
+        assert!(ts.contains("export const VSP_PERM_TERMINAL = 0x100 as const;"));
+        assert!(ts.contains("export const VSP_PERM_ALL_DEFAULT = 0x1BF as const;"));
         assert!(ts.contains("export const VSP_CONNECT_ERR_SELF_LOOPBACK = -409 as const;"));
     }
 

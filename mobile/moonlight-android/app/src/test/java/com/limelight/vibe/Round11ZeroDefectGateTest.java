@@ -160,7 +160,8 @@ public class Round11ZeroDefectGateTest {
         assertEquals(0x10, VibeProtocolConstants.PERM_CLIPBOARD);
         assertEquals(0x20, VibeProtocolConstants.PERM_FILE);
         assertEquals(0x80, VibeProtocolConstants.PERM_MIC_UPLINK);
-        assertEquals(0xBF, VibeProtocolConstants.PERM_ALL_DEFAULT);
+        assertEquals(0x100, VibeProtocolConstants.PERM_TERMINAL);
+        assertEquals(0x1BF, VibeProtocolConstants.PERM_ALL_DEFAULT);
         assertEquals(0x40, VibeProtocolConstants.PERM_RESERVED);
         assertEquals(0, VibeProtocolConstants.PERM_ALL_DEFAULT & VibeProtocolConstants.PERM_RESERVED);
 

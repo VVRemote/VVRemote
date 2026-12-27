@@ -56,7 +56,8 @@ assert "DEFAULT_VSP_QUIC_PORT = 47999" in ts and "47999U" in cpp_pol
 assert "WEAK_NET_MIGRATION_PROBE_BYTES = 376" in ts and "376U" in cpp_pol
 assert "VSP_CONNECT_ERR_SECURITY_PIN_REJECTED = -403" in ts and "-403" in cpp_ffi
 assert "VSP_CONNECT_ERR_SELF_LOOPBACK = -409" in ts and "-409" in cpp_ffi
-assert "VSP_PERM_ALL_DEFAULT = 0xBF" in ts
+assert "VSP_PERM_TERMINAL = 0x100" in ts
+assert "VSP_PERM_ALL_DEFAULT = 0x1BF" in ts
 
 # Check the shared Android/PC media contract even on mobile-only changes.
 rust_dir = root / "core/easytier-v2.7.2/easytier-contrib/vibe-quic-core/src"

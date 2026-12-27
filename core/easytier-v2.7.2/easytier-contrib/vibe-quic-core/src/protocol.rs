@@ -36,6 +36,8 @@ pub const ALPN_VIBE_STATUS: &[u8] = b"vibe-status/1";
 pub const ALPN_VIBE_CLIPBOARD: &[u8] = b"vibe-clipboard/1";
 /// Non-evicting paired file & folder browser and resumable transfer channel.
 pub const ALPN_VIBE_FILE: &[u8] = b"vibe-file/1";
+/// Non-evicting paired interactive remote terminal (PTY / ConPTY) channel.
+pub const ALPN_VIBE_TERMINAL: &[u8] = b"vibe-terminal/1";
 
 pub const MAX_CONTROL_FRAME_BYTES: usize = 4 * 1024 * 1024;
 const CONTROL_READ_CHUNK_BYTES: usize = 16 * 1024;
@@ -92,13 +94,15 @@ pub const PERM_FILE: u32 = 1 << 5;
 /// Retired permission bit. Never grant capabilities through it or reuse its wire value.
 pub const PERM_RESERVED: u32 = 1 << 6;
 pub const PERM_MIC_UPLINK: u32 = 1 << 7;
+pub const PERM_TERMINAL: u32 = 1 << 8;
 pub const PERM_ALL_DEFAULT: u32 = PERM_PRESENCE
     | PERM_LAUNCH
     | PERM_INPUT
     | PERM_IME
     | PERM_CLIPBOARD
     | PERM_FILE
-    | PERM_MIC_UPLINK;
+    | PERM_MIC_UPLINK
+    | PERM_TERMINAL;
 
 // Control Stream Frame Types (4-byte header: [u8 frame_type][u24_be payload_len][prost_payload])
 pub const FRAME_PAIR_REQUEST: u8 = 0x01;

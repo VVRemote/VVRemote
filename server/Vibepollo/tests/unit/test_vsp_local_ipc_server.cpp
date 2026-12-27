@@ -316,7 +316,7 @@ int main() {
       {"method", "host.update_client_permissions"},
       {"params", {{"ed25519_pubkey_hex", client_fp}, {"permissions_mask", VSP_PERM_ALL_DEFAULT}}},
     });
-    VIBE_IPC_CHECK(perm_default["result"]["permissions_mask"] == 0xBFU);
+    VIBE_IPC_CHECK(perm_default["result"]["permissions_mask"] == 0x1BFU);
 
     const auto legacy_mask = send_ipc_rpc_roundtrip(endpoint, {
       {"jsonrpc", "2.0"},

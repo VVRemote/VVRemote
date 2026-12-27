@@ -103,6 +103,8 @@ text!(choose_paired, "请选择已配对的远程设备", "Select a paired compu
 text!(invalid_identity, "设备身份无效", "Invalid device identity.");
 text!(file_timeout, "连接文件通道超时", "File connection timed out.");
 text!(directory_timeout, "读取目录超时", "Reading the folder timed out.");
+text!(terminal_timeout, "连接远程终端超时", "Terminal connection timed out.");
+text!(terminal_not_found, "远程终端会话已关闭或不存在", "Terminal session is closed or not found.");
 text!(open_nat, "Tier-1 Open Internet (公网直通无 NAT)", "Tier 1 · Open Internet (no NAT)");
 text!(open_direct, "公网 UDP 47999 原生直连 (0 打洞开销)", "Direct UDP 47999 with no traversal");
 text!(cone_nat, "Tier-2 Endpoint-Independent Cone (锥形 NAT · 可 P2P 直连)", "Tier 2 · Endpoint-independent cone NAT");

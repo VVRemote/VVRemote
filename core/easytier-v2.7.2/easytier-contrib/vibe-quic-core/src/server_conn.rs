@@ -188,7 +188,13 @@ impl VibeQuicServer {
         let status_only = alpn.as_slice() == crate::protocol::ALPN_VIBE_STATUS;
         let clipboard_only = alpn.as_slice() == crate::protocol::ALPN_VIBE_CLIPBOARD;
         let file_only = alpn.as_slice() == crate::protocol::ALPN_VIBE_FILE;
-        if !status_only && !clipboard_only && !file_only && alpn.as_slice() != ALPN_VIBE_STREAM {
+        let terminal_only = alpn.as_slice() == crate::protocol::ALPN_VIBE_TERMINAL;
+        if !status_only
+            && !clipboard_only
+            && !file_only
+            && !terminal_only
+            && alpn.as_slice() != ALPN_VIBE_STREAM
+        {
             conn.close(VarInt::from_u32(403), b"stream-protocol-required");
             return;
         }
@@ -202,6 +208,16 @@ impl VibeQuicServer {
             return;
         };
 
+        if terminal_only {
+            if (grant.permissions_mask & crate::protocol::PERM_TERMINAL) == 0 {
+                conn.close(VarInt::from_u32(403), b"terminal-permission-denied");
+                return;
+            }
+            let _ = crate::terminal::serve_terminal_connection(&conn, state, client_ed25519, grant)
+                .await;
+            conn.close(VarInt::from_u32(0), b"terminal-session-finished");
+            return;
+        }
         if file_only {
             let _ = crate::file_transfer::serve_file_connection(&conn, state, client_ed25519, grant).await;
             conn.close(VarInt::from_u32(0), b"file-session-finished");

@@ -10,6 +10,7 @@ import {
   QrCode,
   RefreshCw,
   Server,
+  Terminal,
   Trash2,
 } from 'lucide-react';
 import { Badge, Button, Card } from '@/components/ui/Primitives';
@@ -119,7 +120,7 @@ export function FleetCardsGrid({
 }: {
   fleet: FleetDeviceCard[];
   onSettings: (device: FleetDeviceCard) => void;
-  onOpenSubView: (deviceId: string, mode: 'apps' | 'transfer') => void;
+  onOpenSubView: (deviceId: string, mode: 'apps' | 'transfer' | 'terminal') => void;
   onConnect: (device: FleetDeviceCard) => void;
   onBuildShortcut: (device: FleetDeviceCard) => void;
   onRefresh?: () => void;
@@ -218,6 +219,17 @@ export function FleetCardsGrid({
                 >
                   <FolderSync className="h-3.5 w-3.5 shrink-0" />
                   <span className="max-w-0 overflow-hidden whitespace-nowrap opacity-0 transition-[max-width,opacity,margin] duration-120 ease-out group-hover:ml-1.5 group-hover:max-w-24 group-hover:opacity-100 group-focus-visible:ml-1.5 group-focus-visible:max-w-24 group-focus-visible:opacity-100">{tr('nav.files')}</span>
+                </button>
+                <button
+                  type="button"
+                  aria-label={tr('devices.terminalFor', device.display_name)}
+                  title={tr('nav.terminal')}
+                  disabled={!device.connectable || device.online === false}
+                  onClick={() => onOpenSubView(device.device_id, 'terminal')}
+                  className="group inline-flex h-8 items-center justify-center rounded-[6px] border border-vd-outline bg-vd-high px-2 text-xs font-medium text-vd-fg transition-colors duration-120 hover:bg-vd-highest disabled:pointer-events-none disabled:opacity-45 cursor-pointer"
+                >
+                  <Terminal className="h-3.5 w-3.5 shrink-0" />
+                  <span className="max-w-0 overflow-hidden whitespace-nowrap opacity-0 transition-[max-width,opacity,margin] duration-120 ease-out group-hover:ml-1.5 group-hover:max-w-24 group-hover:opacity-100 group-focus-visible:ml-1.5 group-focus-visible:max-w-24 group-focus-visible:opacity-100">{tr('nav.terminal')}</span>
                 </button>
                 <button
                   type="button"

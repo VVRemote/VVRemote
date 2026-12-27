@@ -4,7 +4,10 @@ use crate::nat_candidates::{CandidateKind, DirectCandidate, sanitize_peer_lan_ca
 use crate::nat_punch::PunchedSocketWinner;
 use crate::nat_rendezvous::probes;
 
-use crate::protocol::{ALPN_VIBE_CLIPBOARD, ALPN_VIBE_FILE, ALPN_VIBE_STATUS, ALPN_VIBE_STREAM};
+use crate::protocol::{
+    ALPN_VIBE_CLIPBOARD, ALPN_VIBE_FILE, ALPN_VIBE_STATUS, ALPN_VIBE_STREAM, ALPN_VIBE_TERMINAL,
+    PERM_TERMINAL,
+};
 use crate::stun_mux::{current_vp01_time_slot, derive_prflx_punch_token};
 
 pub(super) fn valid_public(addr: SocketAddr) -> bool {
@@ -212,6 +215,7 @@ pub(crate) async fn before_connect(
         ALPN_VIBE_STATUS => PERM_PRESENCE,
         ALPN_VIBE_FILE => PERM_FILE,
         ALPN_VIBE_CLIPBOARD => PERM_CLIPBOARD,
+        ALPN_VIBE_TERMINAL => PERM_TERMINAL,
         _ => return Ok(address),
     };
     let secret = identity
