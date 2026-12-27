@@ -5,7 +5,6 @@ import {
   type EasyTierUriValidationReport,
   type FileTransferDispatchResult,
   type FleetDeviceCard,
-  hasTauriInternals,
   invokeDesktopCommand,
   type MeshProbeResponse,
   type PickedFileEntry,
@@ -35,12 +34,9 @@ export type ControllerActionsSlice = Pick<
   | 'pullRemoteClipboard'
   | 'addCustomRemoteApp'
   | 'connectToRemoteDevice'
-  | 'connectManualEndpoint'
   | 'buildShortcutCommand'
   | 'sendWakeOnLan'
   | 'dismissSecurityBanner'
-  | 'minimizeWorkbenchWindow'
-  | 'releaseWebviewToZeroRamTray'
 >;
 
 export function stageResult(stageStatus: StageSupervisorStatus, fleet: FleetDeviceCard[]): Partial<WorkbenchStore> {
@@ -69,7 +65,6 @@ export const createControllerActionsSlice: StateCreator<
       rawUris,
       raw_uris: rawUris,
     });
-    set({ uriReport: report });
     return report;
   },
 
@@ -241,14 +236,6 @@ export const createControllerActionsSlice: StateCreator<
     set(state => stageResult(stageStatus, state.fleet));
   },
 
-  connectManualEndpoint: async (endpoint, pinnedEd25519Hex) => {
-    await pendingPreferences();
-    const request = buildStageRequest(get().devicePresets[pinnedEd25519Hex.toLowerCase()] ?? get().streamPreset,
-      endpoint, pinnedEd25519Hex, 1);
-    const stageStatus = await invokeDesktopCommand<StageSupervisorStatus>('launch_controller_stage', { request });
-    set(state => stageResult(stageStatus, state.fleet));
-  },
-
   buildShortcutCommand: async (device, appId = 1) => {
     const cmd = await invokeDesktopCommand<string>('generate_direct_shortcut', {
       targetEndpoint: device.endpoint,
@@ -270,16 +257,5 @@ export const createControllerActionsSlice: StateCreator<
   dismissSecurityBanner: async () => {
     const stageStatus = await invokeDesktopCommand<StageSupervisorStatus>('dismiss_stage_security_banner');
     set({ stageStatus });
-  },
-
-  minimizeWorkbenchWindow: async () => {
-    if (hasTauriInternals()) {
-      const { getCurrentWindow } = await import('@tauri-apps/api/window');
-      await getCurrentWindow().minimize();
-    }
-  },
-
-  releaseWebviewToZeroRamTray: async () => {
-    await invokeDesktopCommand('hide_workbench_to_zero_ram_tray');
   },
 });

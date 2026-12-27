@@ -9,7 +9,6 @@ import {
   type HostPinSubmitResult,
   invokeDesktopCommand,
   normalizeControllerPin,
-  validateEasyTierUrisLocal,
 } from '@/lib/tauriBridge';
 import type { WorkbenchStore } from '@/store/workbenchTypes';
 
@@ -81,15 +80,12 @@ export const createHostActionsSlice: StateCreator<
   stageConfigField: (key, value) =>
     set((s) => ({
       dirtyConfigPatch: { ...s.dirtyConfigPatch, [key]: value },
-      uriReport:
-        key === 'easytier_peers' ? validateEasyTierUrisLocal(String(value ?? '')) : s.uriReport,
     })),
 
   resetDirtyConfig: () =>
-    set((s) => ({
+    set({
       dirtyConfigPatch: {},
-      uriReport: validateEasyTierUrisLocal(String(s.hostConfig.easytier_peers ?? '')),
-    })),
+    }),
 
   commitConfigPatch: async () => {
     const patch = get().dirtyConfigPatch;
@@ -98,7 +94,6 @@ export const createHostActionsSlice: StateCreator<
     set({
       hostConfig: updated,
       dirtyConfigPatch: {},
-      uriReport: validateEasyTierUrisLocal(String(updated.easytier_peers ?? '')),
     });
     void get().pollHostRuntimeState('changed');
     void get().refreshControllerNetwork(get().prewarmEnabled);
@@ -110,12 +105,9 @@ export const createHostActionsSlice: StateCreator<
     set((s) => {
       const remainingDirty = { ...s.dirtyConfigPatch };
       for (const k of Object.keys(patch)) delete remainingDirty[k];
-      const peersSource =
-        'easytier_peers' in remainingDirty ? remainingDirty.easytier_peers : updated.easytier_peers;
       return {
         hostConfig: updated,
         dirtyConfigPatch: remainingDirty,
-        uriReport: validateEasyTierUrisLocal(String(peersSource ?? '')),
       };
     });
     void get().pollHostRuntimeState('changed');

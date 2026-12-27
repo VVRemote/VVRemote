@@ -876,11 +876,6 @@ pub mod tauri_commands {
     }
 
     #[tauri::command]
-    pub fn hide_workbench_to_zero_ram_tray(app: AppHandle) {
-        destroy_lobby_webview_to_zero_ram(&app);
-    }
-
-    #[tauri::command]
     pub async fn get_autostart_status() -> Result<AutostartStatus, String> {
         autostart_status(None).await
     }

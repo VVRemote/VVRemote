@@ -107,7 +107,6 @@ export interface WorkbenchStore {
   sidebarCollapsed: boolean;
   theme: ThemeChoice;
   uiScale: UiScalePreset;
-  ipcEndpoint: string;
   hostStatus: HostStatusSnapshot | null;
   hostDiagnostics: HostDiagnosticsSnapshot | null;
   hostConfig: Record<string, unknown>;
@@ -129,7 +128,6 @@ export interface WorkbenchStore {
   pairingDeviceName: string;
   issuingInvitation: boolean;
   invitationResult: 'paired' | 'expired' | 'error' | null;
-  uriReport: EasyTierUriValidationReport;
   streamPreset: StreamPresetState;
   devicePresets: Record<string, StreamPresetState>;
   deviceOverrides: Record<string, DeviceSetting[]>;
@@ -209,12 +207,9 @@ export interface WorkbenchStore {
   ) => Promise<{ ok: boolean; text: string; message?: string }>;
   addCustomRemoteApp: (deviceId: string, endpoint: string, title: string, cmd: string) => Promise<void>;
   connectToRemoteDevice: (device: FleetDeviceCard, appId?: number) => Promise<void>;
-  connectManualEndpoint: (endpoint: string, pinnedEd25519Hex: string) => Promise<void>;
   buildShortcutCommand: (device: FleetDeviceCard, appId?: number) => Promise<void>;
   sendWakeOnLan: (macAddress: string) => Promise<WakeOnLanDispatchResult>;
   dismissSecurityBanner: () => Promise<void>;
-  minimizeWorkbenchWindow: () => Promise<void>;
-  releaseWebviewToZeroRamTray: () => Promise<void>;
 }
 
 export const DEFAULT_STREAM_PRESET: StreamPresetState = {

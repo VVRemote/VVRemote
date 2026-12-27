@@ -257,13 +257,6 @@ export interface AppUpdateCheckReport {
   can_in_app_install: boolean;
 }
 
-export interface AppUpdateInstallResult {
-  ok: boolean;
-  verified_sha256: string;
-  installer_path: string;
-  message: string;
-}
-
 export interface AppUpdateDownloadStatus {
   revision: number;
   active: boolean;

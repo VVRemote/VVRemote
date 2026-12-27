@@ -10,7 +10,6 @@ import {
   hasTauriInternals,
   type HostRuntimePollPayload,
   invokeDesktopCommand,
-  validateEasyTierUrisLocal,
   type WorkbenchBootstrapPayload,
 } from '@/lib/tauriBridge';
 import { createControllerActionsSlice, stageResult } from '@/store/controllerStoreSlice';
@@ -89,7 +88,6 @@ export const useWorkbenchStore = create<WorkbenchStore>((set, get, api) => ({
   sidebarCollapsed: false,
   theme: 'system',
   uiScale: 'auto',
-  ipcEndpoint: '',
   hostStatus: null,
   hostDiagnostics: null,
   hostConfig: {},
@@ -111,7 +109,6 @@ export const useWorkbenchStore = create<WorkbenchStore>((set, get, api) => ({
   pairingDeviceName: '',
   issuingInvitation: false,
   invitationResult: null,
-  uriReport: { valid_uris: [], stripped_loopback_or_synthetic: [], rejected_entries: [] },
   streamPreset: { ...DEFAULT_STREAM_PRESET },
   devicePresets: {},
   deviceOverrides: {},
@@ -287,13 +284,10 @@ export const useWorkbenchStore = create<WorkbenchStore>((set, get, api) => ({
       const nextDirty = wasReady
         ? pruneCommittedDirtyPatch(s.dirtyConfigPatch, data.host_config)
         : {};
-      const peersSource =
-        'easytier_peers' in nextDirty ? nextDirty.easytier_peers : data.host_config.easytier_peers;
       const baseFleet = paintedCache ? s.fleet : data.fleet.filter((c) => !c.is_self_host);
       return {
         ready: true,
         controllerReady: true,
-        ipcEndpoint: data.ipc_endpoint,
         hostStatus: data.host_status,
         ...invitationResult(s, data.host_status),
         hostDiagnostics: data.host_diagnostics ?? null,
@@ -309,7 +303,6 @@ export const useWorkbenchStore = create<WorkbenchStore>((set, get, api) => ({
         natDiagnostics: paintedCache && s.natDiagnostics ? s.natDiagnostics : data.nat_diagnostics,
         autostartStatus: data.autostart_status ?? s.autostartStatus,
         hostAudioDriver: data.host_audio_driver ?? s.hostAudioDriver,
-        uriReport: validateEasyTierUrisLocal(String(peersSource ?? '')),
         ...restoreProfiles(data, s, savedDir || s.streamPreset.downloadDir),
         ...stageResult(data.stage_status, baseFleet),
       };

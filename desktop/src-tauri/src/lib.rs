@@ -315,7 +315,6 @@ pub fn run_desktop_daemon() {
             pick_transfer_folder,
             host_push_files_to_controller,
             dismiss_stage_security_banner,
-            hide_workbench_to_zero_ram_tray,
             set_desktop_theme,
             set_desktop_language,
             #[cfg(target_os = "macos")]
@@ -330,7 +329,6 @@ pub fn run_desktop_daemon() {
             network_report::stream_network_report,
             app_updater::commands::check_app_update,
             app_updater::commands::sync_updater_preferences,
-            app_updater::commands::download_and_install_app_update,
             app_updater::commands::open_release_download_page,
             update_download::commands::start_app_update_download,
             update_download::commands::get_app_update_download_status,
