@@ -15,7 +15,7 @@ for rel in [
     "desktop/stage-worker/src/stage_ipc_main.cpp",
     "desktop/stage-worker/src/vsp_stream_transport.h",
     "desktop/stage-worker/src/imgui_stage_hud.h",
-    "desktop/stage-worker/src/qt_free_compat.h",
+    "desktop/stage-worker/src/secure_memory.h",
     "desktop/stage-worker/tests/test_stage_worker_contracts.cpp",
 ]:
     n = len((root / rel).read_text(encoding="utf-8").splitlines())

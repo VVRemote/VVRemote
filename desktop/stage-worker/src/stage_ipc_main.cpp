@@ -27,7 +27,7 @@
 #endif
 
 #include "imgui_stage_hud.h"
-#include "qt_free_compat.h"
+#include "secure_memory.h"
 #include "stage_ffmpeg_decoder.h"
 #include "stage_live_window.h"
 #if defined(__APPLE__)

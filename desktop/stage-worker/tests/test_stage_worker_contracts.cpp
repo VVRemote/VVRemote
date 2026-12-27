@@ -15,7 +15,7 @@
 #include <nlohmann/json.hpp>
 
 #include "imgui_stage_hud.h"
-#include "qt_free_compat.h"
+#include "secure_memory.h"
 #include "vsp_stream_transport.h"
 #include "stage_preferences.h"
 #include "stage_peripheral_input.h"
