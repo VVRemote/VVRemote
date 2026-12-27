@@ -317,9 +317,9 @@ impl DualPathRaceController {
 
     /// Rebinds local physical UDP sockets onto the new OS default interface when switching between
     /// two external networks (`Hotspot A -> Wi-Fi B`) and fires an anti-amplification QUIC probe.
-    pub(crate) fn rebind_for_external_route_change(&self) {
+    pub(crate) fn rebind_for_external_route_change(&self, attempt: crate::lan_handover::LanAttempt) {
         let _transition = self.hybrid_socket.route_change.lock().unwrap();
-        if self.connection.close_reason().is_some() {
+        if !attempt.still_current(self) {
             return;
         }
         {
@@ -393,11 +393,12 @@ impl DualPathRaceController {
             g.last_lan_check_ns = now_ns;
             force
         };
+        let attempt = crate::lan_handover::LanAttempt::new(self, active_phys);
         let ctrl = Arc::clone(self);
         let fut = async move {
             crate::lan_handover::run_lan_direct_upgrade_attempt(
                 Arc::clone(&ctrl),
-                active_phys,
+                attempt,
                 link_stalled,
                 force_probe,
             )

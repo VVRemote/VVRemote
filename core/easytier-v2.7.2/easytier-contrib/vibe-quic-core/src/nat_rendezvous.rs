@@ -935,7 +935,7 @@ impl ClientBreakoutHandle {
             self.last_network_hint,
             socket,
             addr,
-            Some(self.initial_generation),
+            crate::client_handover::SocketAdoption::Breakout(self.initial_generation),
         ).await
     }
 }

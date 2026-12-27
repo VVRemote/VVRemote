@@ -9,7 +9,7 @@ use std::sync::Arc;
 use std::sync::atomic::Ordering;
 use std::time::Duration;
 
-use crate::client_handover::migrate_handles_with_adopted_socket;
+use crate::client_handover::{SocketAdoption, migrate_handles_with_adopted_socket};
 use crate::controller_route::ControllerRoute;
 use crate::crypto_pair::{constant_time_eq_32, hex_decode_32};
 use crate::dual_path_race::DualPathRaceController;
@@ -26,6 +26,64 @@ use crate::transport::default_client_tunnel;
 pub(crate) const LAN_SIG_POLL_INTERVAL_NS: u64 = 2_000 * 1_000_000;
 pub(crate) const LAN_STALL_RETRY_INTERVAL_NS: u64 = 1_500 * 1_000_000;
 pub(crate) const LAN_INITIAL_CHECK_DELAY_NS: u64 = 400 * 1_000_000;
+
+// An idle desktop can be silent for much longer than the watchdog's first
+// threshold. Only replace the existing LAN socket if it fails a round trip.
+#[derive(Clone, Copy)]
+pub(crate) struct LanAttempt {
+    generation: u64,
+    physical: Option<SocketAddr>,
+    acks_before: Option<u64>,
+}
+
+impl LanAttempt {
+    pub(crate) fn new(ctrl: &DualPathRaceController, physical: Option<SocketAddr>) -> Self {
+        Self {
+            generation: ctrl.handover_gen.load(Ordering::Acquire),
+            physical,
+            acks_before: None,
+        }
+    }
+
+    pub(crate) fn current(
+        &self,
+        generation: u64,
+        physical: Option<SocketAddr>,
+        connection: &quinn::Connection,
+    ) -> bool {
+        generation == self.generation
+            && physical == self.physical
+            && self.acks_before.is_none_or(|acks| connection.stats().frame_rx.acks == acks)
+    }
+
+    pub(crate) fn still_current(&self, ctrl: &DualPathRaceController) -> bool {
+        ctrl.connection.close_reason().is_none()
+            && self.current(
+                ctrl.handover_gen.load(Ordering::Acquire),
+                ctrl.hybrid_socket.active_client_physical_peer(),
+                &ctrl.connection,
+            )
+    }
+
+    async fn needs_repair(&mut self, ctrl: &DualPathRaceController) -> bool {
+        let conn = &ctrl.connection;
+        self.acks_before = Some(conn.stats().frame_rx.acks);
+        let wait_ms = (conn.rtt().as_millis() + 30).clamp(45, 120) as u64;
+        // Empty QUIC datagrams elicit an ACK without changing the path, input
+        // sequence, or media loss counters. A downlink packet alone cannot
+        // rule out a broken uplink. Retry once for an isolated lost probe.
+        for _ in 0..2 {
+            if conn.send_datagram(bytes::Bytes::new()).is_err() {
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(wait_ms)).await;
+            if !self.still_current(ctrl) {
+                return false;
+            }
+        }
+        self.still_current(ctrl)
+    }
+}
 
 /// Scans the local physical LAN via `47998/udp` `VSPD1` beacon for the exact Ed25519-pinned host,
 /// strictly rejecting loopback, virtual tunnel, and Clash Fake-IP addresses.
@@ -145,71 +203,49 @@ async fn bind_backup_tunnel_peer_if_needed(ctrl: &Arc<DualPathRaceController>) {
 
 pub(crate) async fn run_lan_direct_upgrade_attempt(
     ctrl: Arc<DualPathRaceController>,
-    current_phys: Option<SocketAddr>,
+    mut attempt: LanAttempt,
     allow_same_addr_rebind: bool,
     force_lan_probe: bool,
 ) {
     bind_backup_tunnel_peer_if_needed(&ctrl).await;
 
-    let initial_gen = ctrl.handover_gen.load(Ordering::Acquire);
-    let pinned = ctrl.pinned_server_ed25519;
-    let token = ctrl.probe_punch_token();
+    let current_phys = attempt.physical;
     let prev_sig = ctrl.known_lan_signature();
-    let on_healthy_lan = current_phys.is_some_and(is_physical_lan_peer) && !allow_same_addr_rebind;
-
-    let blocking_res = tokio::task::spawn_blocking(move || {
-        let sig = outbound_route_signature();
-        if sig == 0 {
-            return (0, false, None);
-        }
-        let route_changed = prev_sig != 0 && sig != prev_sig;
-        if !route_changed && (!force_lan_probe || on_healthy_lan) {
-            return (sig, false, None);
-        }
-        let hit = probe_verified_lan_socket(
-            pinned,
-            token,
-            current_phys,
-            allow_same_addr_rebind || route_changed,
-        );
-        (sig, route_changed, hit)
-    })
-    .await
-    .ok();
-
-    let Some((observed_sig, route_changed, hit_opt)) = blocking_res else {
+    let Ok(observed_sig) = tokio::task::spawn_blocking(outbound_route_signature).await else {
         return;
     };
+    if !attempt.still_current(&ctrl) || observed_sig == 0 {
+        return;
+    }
     ctrl.record_lan_signature(observed_sig);
-
+    let route_changed = prev_sig != 0 && observed_sig != prev_sig;
     if route_changed {
         crate::nat_rendezvous::invalidate_observations();
+    } else if !force_lan_probe
+        || (current_phys.is_some_and(is_physical_lan_peer)
+            && (!allow_same_addr_rebind || !attempt.needs_repair(&ctrl).await))
+    {
+        return;
     }
 
+    let pinned = ctrl.pinned_server_ed25519;
+    let token = ctrl.probe_punch_token();
+    let Ok(hit_opt) = tokio::task::spawn_blocking(move || {
+        probe_verified_lan_socket(pinned, token, current_phys, allow_same_addr_rebind || route_changed)
+    }).await else {
+        return;
+    };
+    // A late ACK may arrive while discovery or endpoint verification runs.
+    // Recheck here and under route_change before committing the socket.
+    if !attempt.still_current(&ctrl) {
+        return;
+    }
     let Some((verified_sock, lan_addr, rtt_us, physical_if_index)) = hit_opt else {
-        if route_changed
-            && observed_sig != 0
-            && ctrl.connection.close_reason().is_none()
-            && ctrl.handover_gen.load(Ordering::Acquire) == initial_gen
-        {
-            ctrl.rebind_for_external_route_change();
+        if route_changed {
+            ctrl.rebind_for_external_route_change(attempt);
         }
         return;
     };
-    if ctrl.connection.close_reason().is_some()
-        || ctrl.handover_gen.load(Ordering::Acquire) != initial_gen
-    {
-        return;
-    }
-    if !allow_same_addr_rebind
-        && !route_changed
-        && ctrl
-            .hybrid_socket
-            .active_client_physical_peer()
-            .is_some_and(is_physical_lan_peer)
-    {
-        return;
-    }
 
     crate::nat_rendezvous::invalidate_observations();
     let hint = ctrl.last_network_hint.load(Ordering::Acquire);
@@ -229,7 +265,7 @@ pub(crate) async fn run_lan_direct_upgrade_attempt(
         hint,
         Some(verified_sock),
         lan_addr,
-        None,
+        SocketAdoption::Lan(attempt),
     )
     .await
     .is_ok()
@@ -263,6 +299,9 @@ pub(crate) async fn run_lan_direct_upgrade_attempt(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::crypto_pair::VibeIdentity;
+    use crate::endpoint::{VibeQuicClient, VibeQuicServer};
+    use crate::protocol::PERM_ALL_DEFAULT;
 
     #[test]
     fn outbound_route_signature_is_deterministic_and_rejects_zero_token() {
@@ -270,5 +309,39 @@ mod tests {
         let s2 = outbound_route_signature();
         assert_eq!(s1, s2);
         assert!(probe_verified_lan_socket([0x55; 32], 0, None, false).is_none());
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn idle_lan_ack_cancels_same_address_repair_without_rotating_the_port() {
+        let host = VibeIdentity::generate("lan-host").unwrap();
+        let viewer = VibeIdentity::generate("lan-client").unwrap();
+        let server = VibeQuicServer::bind(
+            "127.0.0.1:0".parse().unwrap(),
+            host.clone(),
+            crate::tests::build_test_bootstrap(),
+        ).unwrap();
+        server.authorize_ed25519_pubkey(viewer.ed25519_pubkey, PERM_ALL_DEFAULT);
+        let client = VibeQuicClient::connect_pinned(server.local_addr(), &viewer, host.ed25519_pubkey)
+            .await.unwrap();
+        let ctrl = &client.dual_path_race;
+        let peer = ctrl.hybrid_socket.active_client_physical_peer();
+        assert!(peer.is_some_and(is_physical_lan_peer));
+        let initial = LanAttempt::new(ctrl, peer);
+        let rebinds = ctrl.hybrid_socket.physical_rebind_count();
+        for _ in 0..3 {
+            // Longer than the 110 ms LAN watchdog threshold, shorter than
+            // QUIC's five-second keepalive. Do not require a video frame.
+            tokio::time::sleep(Duration::from_millis(140)).await;
+            let mut attempt = LanAttempt::new(ctrl, peer);
+            assert!(!attempt.needs_repair(ctrl).await);
+            assert!(ctrl.connection.stats().frame_rx.acks > attempt.acks_before.unwrap());
+            assert!(!attempt.still_current(ctrl));
+            assert!(initial.still_current(ctrl));
+            assert_eq!(ctrl.hybrid_socket.physical_rebind_count(), rebinds);
+        }
+        // Stale discovery results cannot override a more recent handover,
+        // even when the address happens to be the same after reconnection.
+        assert!(!initial.current(initial.generation + 1, peer, &ctrl.connection));
+        assert!(!initial.current(initial.generation, None, &ctrl.connection));
     }
 }

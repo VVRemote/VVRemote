@@ -201,8 +201,18 @@ impl VibeGccController {
     pub fn on_path_changed(&mut self, relay_cap_kbps: Option<u32>) {
         self.receiver = Default::default();
         self.recovery_window = Default::default();
-        self.recovering_direct = self.relay_cap_kbps.is_some() && relay_cap_kbps.is_none();
-        let saved_pre = self.current_bitrate_kbps;
+        // A socket change and its control notice may arrive separately. While
+        // validation is pending, the temporary cap is not a bandwidth sample.
+        // Keep the ramp target, never the old path's validation or feedback.
+        let pending = (!self.migration_path_validated || self.awaiting_post_migration_fb)
+            && self.handover_recover_steps > 0 && relay_cap_kbps == self.relay_cap_kbps;
+        self.recovering_direct = (self.relay_cap_kbps.is_some() && relay_cap_kbps.is_none())
+            || (pending && self.recovering_direct);
+        let saved_pre = if pending {
+            self.pre_handover_kbps.unwrap_or(self.current_bitrate_kbps)
+        } else {
+            self.current_bitrate_kbps
+        };
         self.smoothed_loss_ratio = 0.0;
         self.last_rate_update_us = None;
         self.detector.reset_for_path_change();
@@ -636,6 +646,28 @@ impl VibeGccController {
         };
         self.current_decision(recovery_action)
     }
+}
+
+#[test]
+fn duplicate_migration_notice_preserves_the_pre_clamp_target_only() {
+    let mut gcc = VibeGccController::new(100_000, 1_500, 14_400, 0);
+    let before = gcc.current_decision(LossRecoveryAction::None).recommended_encoder_bitrate_kbps;
+    let packet = |seq| TransportFeedbackPacket {
+        feedback_seq: seq, received_packets_window: 200, ..Default::default()
+    };
+    for seq in 1..=2 {
+        gcc.on_path_changed(None);
+        gcc.enter_transient_handover_clamp(18_000);
+        gcc.set_migration_path_validated(false);
+        let d = gcc.apply_feedback_at(&packet(seq), None, seq as u64 * 50_000);
+        assert_eq!(d.recommended_encoder_bitrate_kbps, 18_000);
+    }
+    gcc.set_migration_path_validated(true);
+    assert_eq!(gcc.apply_feedback_at(&packet(2), None, 125_000).recommended_encoder_bitrate_kbps, 18_000);
+    let next = gcc.apply_feedback_at(&packet(3), None, 150_000).recommended_encoder_bitrate_kbps;
+    assert!(next > 35_000 && next <= before);
+    gcc.on_path_changed(Some(8_000));
+    assert_eq!(gcc.current_decision(LossRecoveryAction::None).recommended_encoder_bitrate_kbps, 8_000);
 }
 
 #[test]

@@ -413,10 +413,16 @@ impl VibeQuicClient {
             self.last_network_hint.load(Ordering::Acquire),
             Some(punched_socket),
             new_server_addr,
-            None,
+            SocketAdoption::Explicit,
         )
         .await
     }
+}
+
+pub(crate) enum SocketAdoption {
+    Explicit,
+    Breakout(u64),
+    Lan(crate::lan_handover::LanAttempt),
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -436,13 +442,20 @@ pub(crate) async fn migrate_handles_with_adopted_socket(
     last_network_hint: u64,
     punched_socket: Option<std::net::UdpSocket>,
     new_server_addr: SocketAddr,
-    expected_generation: Option<u64>,
+    adoption: SocketAdoption,
 ) -> Result<(), String> {
     let transition = hybrid_socket.route_change.lock().unwrap();
-    if expected_generation.is_some_and(|g| handover_gen.load(Ordering::Acquire)!=g
-        || hybrid_socket.active_client_physical_peer().is_some()
-        || !hybrid_socket.needs_physical_upgrade(tunnel_server_peer_id))
-        || connection.close_reason().is_some() {
+    let generation = handover_gen.load(Ordering::Acquire);
+    let current = match adoption {
+        SocketAdoption::Explicit => true,
+        SocketAdoption::Breakout(g) => generation == g
+            && hybrid_socket.active_client_physical_peer().is_none()
+            && hybrid_socket.needs_physical_upgrade(tunnel_server_peer_id),
+        SocketAdoption::Lan(attempt) => {
+            attempt.current(generation, hybrid_socket.active_client_physical_peer(), connection)
+        }
+    };
+    if !current || connection.close_reason().is_some() {
         return Err("obsolete network transition".into());
     }
     let replace_socket = punched_socket.is_some();
