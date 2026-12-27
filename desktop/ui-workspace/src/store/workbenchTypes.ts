@@ -86,6 +86,7 @@ export interface StreamPresetState {
 export type DeviceSetting = Exclude<keyof StreamPresetState, 'downloadDir' | 'virtualScale' | 'physicalScale'>;
 
 export type ThemeChoice = 'system' | 'dark' | 'light';
+export type SettingsTab = 'general' | 'streaming' | 'advanced';
 
 export interface WorkbenchStore {
   ready: boolean;
@@ -102,6 +103,7 @@ export interface WorkbenchStore {
   ) => void;
   refreshDynamicLocaleState: () => Promise<void>;
   activeSection: WorkbenchSection;
+  settingsTab: SettingsTab;
   fleetViewMode: FleetViewMode;
   deviceSubView: DeviceSubViewState;
   sidebarCollapsed: boolean;
@@ -141,6 +143,7 @@ export interface WorkbenchStore {
   customAppsByHost: Record<string, CustomRemoteAppEntry[]>;
 
   setActiveSection: (section: WorkbenchSection) => void;
+  setSettingsTab: (tab: SettingsTab) => void;
   setFleetViewMode: (mode: FleetViewMode) => void;
   openDeviceSubView: (deviceId: string, mode: 'apps' | 'transfer') => void;
   closeDeviceSubView: () => void;

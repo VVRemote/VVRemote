@@ -11,6 +11,7 @@ import {
   Zap,
 } from 'lucide-react';
 import { Badge, Button, Card, Input, LiveNotice, ModalDialog } from '@/components/ui/Primitives';
+import { ControllerSettingsCard } from '@/features/controller/ControllerSettingsCard';
 import {
   FleetCardsGrid,
   isPhysicalLanDevice,
@@ -56,7 +57,6 @@ export function ControllerWorkbenchView() {
     connectToRemoteDevice,
     buildShortcutCommand,
     dismissSecurityBanner,
-    setActiveSection,
     pairRemoteDevice,
     registerRemoteHost,
     removeRemoteHost,
@@ -64,6 +64,7 @@ export function ControllerWorkbenchView() {
   } = useWorkbenchStore.getState();
 
   const [quickInput, setQuickInput] = useState('');
+  const [defaultsOpen, setDefaultsOpen] = useState(false);
   const [keyPairTarget, setKeyPairTarget] = useState<FleetDeviceCard | null>(null);
   const [pairingKeyInput, setPairingKeyInput] = useState('');
   const [pinPairSession, setPinPairSession] = useState<{
@@ -187,7 +188,10 @@ export function ControllerWorkbenchView() {
             <h2 id="devices-heading" className="font-display text-base font-semibold text-vd-fg">{tr('connection.devices')}</h2>
             <button
               type="button"
-              onClick={() => setActiveSection('settings')}
+              onClick={() => {
+                useWorkbenchStore.setState({ settingsTarget: null });
+                setDefaultsOpen(true);
+              }}
               className="inline-flex items-center gap-1 rounded-full border border-vd-outline bg-vd-container px-2.5 py-0.5 font-mono text-xs text-vd-muted hover:border-vd-primary hover:text-vd-fg cursor-pointer tabular-nums"
             >
               <SlidersHorizontal className="h-3 w-3" />{tr('connection.defaults')} {formatResolutionShort(streamPreset.resolution)} · {streamPreset.fps ? streamPreset.fps + 'Hz' : tr('stream.followHost')}
@@ -327,6 +331,20 @@ export function ControllerWorkbenchView() {
         />
         {hasMeshInvite(pairingKeyInput) && <p id="pair-room" className="text-xs text-vd-muted">{tr('connection.meshNotice')}</p>}
         <LiveNotice id="pair-result" isError={pairStatusMsg?.isError}>{pairStatusMsg?.text}</LiveNotice>
+      </ModalDialog>
+
+      <ModalDialog
+        open={defaultsOpen}
+        title={tr('settings.tabStreaming')}
+        maxWidthClass="max-w-3xl"
+        onClose={() => setDefaultsOpen(false)}
+        footer={
+          <Button variant="primary" size="sm" onClick={() => setDefaultsOpen(false)}>
+            {tr('connection.close')}
+          </Button>
+        }
+      >
+        <ControllerSettingsCard />
       </ModalDialog>
     </div>
   );

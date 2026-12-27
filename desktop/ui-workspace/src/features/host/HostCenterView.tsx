@@ -283,9 +283,14 @@ export function HostCenterView() {
 
             <div className="flex items-center justify-between gap-3 rounded-[6px] border border-vd-border bg-vd-container p-3">
               <div className="min-w-0">
-                <span className="block text-[0.8125rem] font-medium text-vd-fg">
-                  {loginOnly ? tr('host.loginStartup') : tr('settings.startup')}
-                </span>
+                <div className="flex flex-wrap items-center gap-2">
+                  <span className="text-[0.8125rem] font-medium text-vd-fg">
+                    {loginOnly ? tr('host.loginStartup') : tr('settings.startup')}
+                  </span>
+                  {autostartStatus?.service_registered && (
+                    <Badge tone="emerald">{tr('settings.serviceRegistered')}</Badge>
+                  )}
+                </div>
                 <span id="host-startup-hint" className="text-xs text-vd-muted">
                   {mac ? tr('host.macLoginHint') : linux ? tr('host.loginStartupHint') : tr('settings.startupHint')}
                 </span>

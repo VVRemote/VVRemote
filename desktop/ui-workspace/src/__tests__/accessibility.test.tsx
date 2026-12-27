@@ -196,7 +196,7 @@ it('directs proxy validation to the failing field when both routes have a proxy'
 it('labels the app library fields and uses the modal focus behavior for the audio installer', async () => {
   render(<App />);
   await screen.findByText('RTX-4090 渲染工作站');
-  fireEvent.click(screen.getByRole('button', { name: /^被控设置/ }));
+  fireEvent.click(screen.getByRole('button', { name: /^本机（被控）/ }));
   fireEvent.click(await screen.findByRole('button', { name: tr('access.manage') }));
   expect(screen.getByRole('textbox', { name: tr('applications.name') })).toBeRequired();
   expect(screen.getByRole('textbox', { name: tr('access.command') })).toBeEnabled();

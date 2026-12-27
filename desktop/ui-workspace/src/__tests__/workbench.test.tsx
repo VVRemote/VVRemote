@@ -93,7 +93,7 @@ describe('VV Remote theme and multi-DPI workbench', () => {
 
     fireEvent.click(screen.getByRole('button', { name: /返回设备/ }));
 
-    await openView(/^被控设置/);
+    await openView(/^本机（被控）/);
     await waitFor(() => {
       expect(screen.getByText('允许远程连接本机')).toBeInTheDocument();
     });
@@ -127,7 +127,7 @@ describe('VV Remote theme and multi-DPI workbench', () => {
     expect(screen.queryByRole('button', { name: 'PIN 配对' })).not.toBeInTheDocument();
     expect(screen.getByRole('button', { name: '密钥配对' })).toBeInTheDocument();
 
-    await openView(/^被控设置/);
+    await openView(/^本机（被控）/);
     await waitFor(() => expect(screen.getByText('设备配对')).toBeInTheDocument());
     fireEvent.click(screen.getByRole('button', { name: '生成二维码' }));
     await waitFor(() => {
@@ -152,6 +152,7 @@ describe('VV Remote theme and multi-DPI workbench', () => {
     fireEvent.change(screen.getByLabelText('界面缩放'), { target: { value: '1.25' } });
     expect(document.documentElement.style.getPropertyValue('--vd-ui-scale')).toBe('1.25');
 
+    fireEvent.click(screen.getByRole('tab', { name: /^高级被控/ }));
     const searchBox = screen.getByPlaceholderText(/搜索设置项/);
     fireEvent.change(searchBox, { target: { value: 'NVENC' } });
     expect(screen.getByText(/NVENC 质量速度预设/)).toBeInTheDocument();
@@ -205,7 +206,7 @@ describe('VV Remote theme and multi-DPI workbench', () => {
     render(<App />);
     await waitFor(() => expect(screen.getByText('RTX-4090 渲染工作站')).toBeInTheDocument());
 
-    await openView(/^被控设置/);
+    await openView(/^本机（被控）/);
     await waitFor(() => expect(screen.getByText('虚拟声卡')).toBeInTheDocument());
     expect(screen.getByText('未安装')).toBeInTheDocument();
 

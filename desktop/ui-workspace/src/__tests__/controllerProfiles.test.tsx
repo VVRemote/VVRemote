@@ -42,7 +42,7 @@ describe('independent controller settings', () => {
     expect(store().activeSection).toBe('settings');
     expect(store().settingsTarget).toBeNull();
     expect(store().deviceSubView.mode).toBe('none');
-    expect(screen.getByText('本机文件接收')).toBeVisible();
+    expect(screen.getByRole('tab', { name: '串流默认' })).toHaveAttribute('aria-selected', 'true');
     fireEvent.change(screen.getByLabelText('帧率上限'), { target: { value: '60' } });
     expect(store().streamPreset.fps).toBe(60);
     expect(store().devicePresets[key].fps).toBe(0);

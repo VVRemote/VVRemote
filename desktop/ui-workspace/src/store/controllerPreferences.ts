@@ -111,6 +111,7 @@ export const createProfileActions: StateCreator<WorkbenchStore, [], [], ProfileA
       const host = key?.toLowerCase() ?? null;
       if (!host) {
         get().setActiveSection('settings');
+        get().setSettingsTab('streaming');
         return;
       }
       const pc = get().fleet.find((entry) =>

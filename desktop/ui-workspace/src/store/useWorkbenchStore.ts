@@ -25,6 +25,7 @@ import {
   DEFAULT_STREAM_PRESET,
   type DeviceSubViewState,
   type FleetViewMode,
+  type SettingsTab,
   type StreamPresetState,
   type UiScalePreset,
   type WorkbenchSection,
@@ -34,6 +35,7 @@ import {
 export type {
   DeviceSubViewState,
   FleetViewMode,
+  SettingsTab,
   StreamPresetState,
   UiScalePreset,
   WorkbenchSection,
@@ -84,6 +86,7 @@ export const useWorkbenchStore = create<WorkbenchStore>((set, get, api) => ({
   prewarmEnabled: false,
   controllerNetwork: null,
   activeSection: openLanguageSettings() ? 'settings' : 'controller',
+  settingsTab: 'general',
   fleetViewMode: 'cards',
   deviceSubView: { mode: 'none', deviceId: null },
   sidebarCollapsed: false,
@@ -123,7 +126,8 @@ export const useWorkbenchStore = create<WorkbenchStore>((set, get, api) => ({
   customAppsByHost: {},
 
   setActiveSection: (activeSection) =>
-    set({ activeSection, settingsTarget: null, deviceSubView: { mode: 'none', deviceId: null } }),
+    set({ activeSection, settingsTab: 'general', settingsTarget: null, deviceSubView: { mode: 'none', deviceId: null } }),
+  setSettingsTab: (settingsTab) => set({ settingsTab }),
   setFleetViewMode: (fleetViewMode) => set({ fleetViewMode }),
   openDeviceSubView: (deviceId, mode) =>
     set({ activeSection: 'controller', settingsTarget: null, deviceSubView: { mode, deviceId } }),

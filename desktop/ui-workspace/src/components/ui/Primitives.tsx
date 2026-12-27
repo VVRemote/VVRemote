@@ -275,11 +275,11 @@ export function ModalDialog({
       <div
         tabIndex={-1}
         className={cn(
-          'vd-animate-modal vd-scroll max-h-[88vh] w-full overflow-y-auto rounded-[8px] border border-vd-border bg-vd-low p-4 shadow-xl flex flex-col gap-3',
+          'vd-animate-modal max-h-[88vh] w-full overflow-hidden rounded-[8px] border border-vd-border bg-vd-low p-4 shadow-xl flex flex-col gap-3',
           maxWidthClass,
         )}
       >
-        <div className="flex items-center justify-between gap-2">
+        <div className="flex shrink-0 items-center justify-between gap-2">
           <h2 id={titleId} className="font-display text-sm font-semibold text-vd-fg">{title}</h2>
           <button
             type="button"
@@ -291,8 +291,8 @@ export function ModalDialog({
             <X aria-hidden className="h-4 w-4" />
           </button>
         </div>
-        <div className="flex flex-col gap-3">{children}</div>
-        {footer && <div className="flex flex-wrap items-center justify-end gap-2 pt-1">{footer}</div>}
+        <div className="vd-scroll min-h-0 flex-1 overflow-y-auto flex flex-col gap-3">{children}</div>
+        {footer && <div className="flex shrink-0 flex-wrap items-center justify-end gap-2 pt-1">{footer}</div>}
       </div>
     </dialog>,
     document.body,
