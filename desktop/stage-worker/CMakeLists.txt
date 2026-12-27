@@ -343,6 +343,9 @@ if(VIBE_SDL2_FOUND)
     file(STRINGS "${vv_menu_messages}" vv_messages REGEX "^VV_TRANSLATE[(]" ENCODING UTF-8)
     string(JOIN "\n" vv_message_list ${vv_messages})
     file(GENERATE OUTPUT "${CMAKE_CURRENT_BINARY_DIR}/vv_menu_labels.inc" CONTENT "${vv_message_list}\n")
+    # Relink the embedded font even if localized MSVC include tracing is unavailable.
+    set_property(SOURCE src/stage_ui_font.cpp APPEND PROPERTY OBJECT_DEPENDS
+        "${CMAKE_CURRENT_BINARY_DIR}/vv_ui_font.inc" "${CMAKE_CURRENT_BINARY_DIR}/vv_menu_labels.inc")
     target_include_directories(vibe_stage_core PRIVATE "${CMAKE_CURRENT_BINARY_DIR}")
     target_compile_definitions(vibe_stage_core PUBLIC VIBE_HAS_SDL2=1 VIBE_HAS_DEAR_IMGUI=1 SDL_MAIN_HANDLED=1)
     target_link_libraries(vibe_stage_core PUBLIC vibe_dear_imgui ${VIBE_SDL2_LIBS})
