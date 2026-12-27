@@ -118,6 +118,9 @@
     <string name="settings_more_input">Mouse, keyboard and touch</string>
     <string name="settings_more_buttons">Special keys and gamepad layout</string>
     <string name="settings_more_controller">Physical gamepads</string>
+    <string name="settings_more_legacy">Legacy and diagnostic options</string>
+    <string name="settings_developer_legacy_title">Developer and legacy options</string>
+    <string name="settings_developer_legacy_summary">Show obsolete GameStream, stereoscopic 3D, low-level decoder tuning, and debug tools.</string>
     <string name="settings_more_system">Appearance and app settings</string>
     <string name="settings_more_open">Show</string>
     <string name="settings_more_close">Hide</string>

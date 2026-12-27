@@ -190,6 +190,7 @@ public final class StreamPrefContract {
     public static final String KEY_IMPORT_SPECIAL_BUTTON_FILE = "import_special_button_file";
     public static final String KEY_HELP_CUSTOM_KEYS = "option_help_custom_keys";
     public static final String KEY_DEBUG_INFO = "pref_debug_info";
+    public static final String KEY_SHOW_LEGACY_OPTIONS = "checkbox_show_legacy_options";
     public static final String KEY_AUTO_CHECK_UPDATES = "checkbox_auto_check_updates";
     public static final String KEY_UPDATE_PREVIEWS = "include_preview_updates";
     public static final String KEY_IGNORED_UPDATE_VERSION = "ignored_update_build";
@@ -376,6 +377,7 @@ public final class StreamPrefContract {
         reg(m, KEY_IMPORT_SPECIAL_BUTTON_FILE, ValType.ACTION_ONLY, PrefScope.GLOBAL_SETTING, null);
         reg(m, KEY_HELP_CUSTOM_KEYS, ValType.ACTION_ONLY, PrefScope.GLOBAL_SETTING, null);
         reg(m, KEY_DEBUG_INFO, ValType.ACTION_ONLY, PrefScope.GLOBAL_SETTING, null);
+        reg(m, KEY_SHOW_LEGACY_OPTIONS, ValType.BOOLEAN, PrefScope.GLOBAL_SETTING, false);
         reg(m, KEY_AUTO_CHECK_UPDATES, ValType.BOOLEAN, PrefScope.GLOBAL_SETTING, true);
         reg(m, KEY_UPDATE_PREVIEWS, ValType.BOOLEAN, PrefScope.GLOBAL_SETTING, false);
 

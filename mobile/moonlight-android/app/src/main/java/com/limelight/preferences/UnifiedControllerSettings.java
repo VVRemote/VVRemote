@@ -64,7 +64,11 @@ final class UnifiedControllerSettings {
             boolean visible = false;
             for (int n = 0; n < category.getPreferenceCount(); ++n) {
                 Preference pref = category.getPreference(n);
-                if (local && !DeviceStreamSettings.isLocalKey(pref.getKey())) pref.setVisible(false);
+                String key = pref.getKey();
+                if (!StreamSettingsSections.Index.isAllowedKey(key, local)
+                        || (local && !DeviceStreamSettings.isLocalKey(key))) {
+                    pref.setVisible(false);
+                }
                 visible |= pref.isVisible();
             }
             if (!visible) category.setVisible(false);
@@ -127,6 +131,13 @@ final class UnifiedControllerSettings {
         action(perf, R.id.vibeRowPerfShare, R.string.perf_share,
                 () -> DiagnosticDialogHelper.shareDiagnosticReportAsync(activity, activity));
         if (DeviceStreamSettings.deviceId(activity) == null) {
+            View allPrefsHeader = activity.findViewById(R.id.vibeSecAllPrefsHeader);
+            if (allPrefsHeader != null && allPrefsHeader.getParent() instanceof LinearLayout) {
+                toggle((LinearLayout) allPrefsHeader.getParent(),
+                        R.id.vibeRowDeveloperOptions, R.id.vibeSwitchDeveloperOptions,
+                        R.string.settings_developer_legacy_title, R.string.settings_developer_legacy_summary,
+                        KEY_SHOW_LEGACY_OPTIONS, false);
+            }
             activity.findViewById(R.id.vibeUpdatesCard).setVisibility(View.VISIBLE);
             TextView version = activity.findViewById(R.id.vibeSecUpdatesVersion);
             version.setText(activity.getString(R.string.settings_app_version,

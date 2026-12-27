@@ -118,6 +118,9 @@
     <string name="settings_more_input">鼠标、键盘与触屏</string>
     <string name="settings_more_buttons">特殊按键与手柄布局</string>
     <string name="settings_more_controller">外接手柄</string>
+    <string name="settings_more_legacy">旧版与诊断选项</string>
+    <string name="settings_developer_legacy_title">开发者与旧版选项</string>
+    <string name="settings_developer_legacy_summary">显示旧版 GameStream、3D 立体渲染、底层解码调优与调试工具。</string>
     <string name="settings_more_system">界面与应用设置</string>
     <string name="settings_more_open">展开</string>
     <string name="settings_more_close">收起</string>

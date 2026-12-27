@@ -50,6 +50,7 @@ public final class VibeStreamSettingsCardsHelper {
     private boolean syncingUi = false;
     private UnifiedControllerSettings extras;
     private RouteTierSettingsBar routeBar;
+    private StreamSettingsSections sectionDrawers;
 
     public VibeStreamSettingsCardsHelper(
             @NonNull Activity activity,
@@ -78,7 +79,8 @@ public final class VibeStreamSettingsCardsHelper {
         wireCollapsibleSection(R.id.vibeSecInputHeader, R.id.vibeSecInputBody, R.id.vibeSecInputChevron);
         wireCollapsibleSection(R.id.vibeSecNetHeader, R.id.vibeSecNetBody, R.id.vibeSecNetChevron);
         wireCollapsibleSection(R.id.vibeSecUpdatesHeader, R.id.vibeSecUpdatesBody, R.id.vibeSecUpdatesChevron);
-        new StreamSettingsSections(activity, fragmentProvider).attach();
+        sectionDrawers = new StreamSettingsSections(activity, fragmentProvider);
+        sectionDrawers.attach();
 
         bindStringArraySpinner(
                 R.id.vibeSpinResolution,
@@ -142,6 +144,12 @@ public final class VibeStreamSettingsCardsHelper {
 
     public void detach() {
         prefs.unregisterOnSharedPreferenceChangeListener(prefListener);
+    }
+
+    void syncDrawerLinks() {
+        if (sectionDrawers != null) {
+            sectionDrawers.refresh();
+        }
     }
 
     private SharedPreferences activePrefs() {
@@ -412,6 +420,7 @@ public final class VibeStreamSettingsCardsHelper {
             setSwitch(R.id.vibeSwitchTouchGestures, prefs.getBoolean(StreamPrefContract.KEY_MULTI_TOUCH_GESTURES, false));
             setSwitch(R.id.vibeSwitchGamepad, prefs.getBoolean(StreamPrefContract.KEY_MULTI_CONTROLLER, true));
             if (extras != null) extras.refresh(prefs);
+            if (sectionDrawers != null) sectionDrawers.refresh();
             setSwitch(R.id.vibeSwitchBgKeep, prefs.getBoolean(StreamPrefContract.KEY_KEEP_STREAM_IN_BACKGROUND, true));
             setSwitch(R.id.vibeSwitchQuic, prefs.getBoolean(StreamPrefContract.KEY_VSP_QUIC_TRANSPORT, true));
 

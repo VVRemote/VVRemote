@@ -44,6 +44,9 @@
     <item name="vibeMoreVideo" type="id" />
     <item name="vibeMoreGamepad" type="id" />
     <item name="vibeMoreKeys" type="id" />
+    <item name="vibeMoreLegacy" type="id" />
+    <item name="vibeRowDeveloperOptions" type="id" />
+    <item name="vibeSwitchDeveloperOptions" type="id" />
     <item name="vibeAutoUpdate" type="id" />
     <item name="vibePreviewUpdate" type="id" />
     <item name="vibeSwitchPreviewUpdate" type="id" />

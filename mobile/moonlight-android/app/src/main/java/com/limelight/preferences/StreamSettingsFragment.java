@@ -677,6 +677,7 @@ public class StreamSettingsFragment extends PreferenceFragmentCompat {
         if (getActivity() instanceof StreamSettings) {
             UnifiedControllerSettings.hideDuplicates(this);
             sections = new StreamSettingsSections.Index(this);
+            ((StreamSettings) getActivity()).onPreferencesInitialized();
         }
         if (deviceStore != null) deviceStore.ready = true;
     }
