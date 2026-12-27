@@ -391,6 +391,7 @@ jobs:
       ((github.ref == 'refs/heads/main' && (github.event_name == 'push' || github.event_name == 'workflow_dispatch')) ||
        (github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')))
     needs: [plan, apk]
+    environment: android-signing
     runs-on: ubuntu-latest
     timeout-minutes: 12
     permissions:

@@ -76,7 +76,7 @@ cargo test --locked -p easytier-ffi --lib pipe_peer_rpc_tests::deployed::deploye
 
 ## 正式签名
 
-只有 VVRemote/VVRemote 的主线推送、主线手动构建和发布标签推送能触发 Android 正式签名。拉取请求、其他分支和其他仓库只做构建与临时验签，不分发临时证书签名的 APK。签名作业在新的运行器上获取未签名、已对齐的 APK，核对包名、版本号、目标架构和签名证书，并再次检查 16 KiB 对齐。正式包的签名证书 SHA-256 指纹为 `A52B9E32D2A28239D39302E179B945E27E417CC513777F3539CA84A09965F5F3`。该指纹标识证书，安装包本身的文件校验值随版本变化。
+只有 VVRemote/VVRemote 的主线推送、主线手动构建和发布标签推送能触发 Android 正式签名。签名作业（`sign-release`）绑定到 GitHub 的 `android-signing` 环境，部署策略仅允许 `main` 分支与 `v*` 标签，并从该环境读取签名机密。拉取请求、其他分支和其他仓库只做构建与临时验签，不分发临时证书签名的 APK。签名作业在新的运行器上获取未签名、已对齐的 APK，核对包名、版本号、目标架构和签名证书，并再次检查 16 KiB 对齐。正式包的签名证书 SHA-256 指纹为 `A52B9E32D2A28239D39302E179B945E27E417CC513777F3539CA84A09965F5F3`。该指纹标识证书，安装包本身的文件校验值随版本变化。
 
 具体构建目标、缓存键、工具链版本及平台测试记录见 [GitHub Actions](https://github.com/VVRemote/VVRemote/actions)。查看单次构建时，需区分通过、跳过和仅复用编译依赖的任务。
 
