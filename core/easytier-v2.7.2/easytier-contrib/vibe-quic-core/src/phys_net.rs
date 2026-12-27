@@ -10,9 +10,8 @@ use std::time::Duration;
 
 static ANDROID_ACTIVE_NET_HANDLE: AtomicU64 = AtomicU64::new(0);
 
-/// Records Android's active physical `Network.getNetworkHandle()` (`net_handle_t`, bit 63 stripped)
-/// so Rust sockets bind directly to Android `netd`'s physical network `fwmark` (`android_setsocknetwork`),
-/// bypassing `tun0` VPN default-route hijacking without requiring root or `CAP_NET_RAW`.
+/// Records the Android Network handle used for new streaming sockets.
+/// Pairing uses its own per-request selection.
 #[inline]
 pub fn set_android_active_network_handle(raw_net_handle: u64) {
     // A route refresh clears a detached Android network until the session
@@ -36,39 +35,43 @@ pub fn clear_android_active_network_handle_if_eq(expected: u64) {
 }
 
 #[cfg(target_os = "android")]
+type SetSocketNetwork = unsafe extern "C" fn(u64, libc::c_int) -> libc::c_int;
+
+#[cfg(target_os = "android")]
+fn android_socket_binder() -> Option<SetSocketNetwork> {
+    static BIND: std::sync::OnceLock<Option<SetSocketNetwork>> = std::sync::OnceLock::new();
+    *BIND.get_or_init(|| {
+        // libandroid is not necessarily in a JNI library's global lookup scope.
+        // Resolve the API 23 function at runtime to keep API 21/22 loadable.
+        unsafe {
+            let lib = libc::dlopen(c"libandroid.so".as_ptr(), libc::RTLD_NOW | libc::RTLD_LOCAL);
+            if lib.is_null() {
+                return None;
+            }
+            let sym = libc::dlsym(lib, c"android_setsocknetwork".as_ptr());
+            if sym.is_null() {
+                libc::dlclose(lib);
+                return None;
+            }
+            // Keep this one library reference alive for the cached NDK function pointer.
+            Some(std::mem::transmute::<*mut libc::c_void, SetSocketNetwork>(sym))
+        }
+    })
+}
+
+#[cfg(target_os = "android")]
 fn bind_raw_fd_to_android_net_handle(fd: i32, net_handle: u64) -> io::Result<()> {
     if net_handle == 0 {
         return Ok(());
     }
-    unsafe {
-        unsafe extern "C" {
-            fn dlsym(
-                handle: *mut std::ffi::c_void,
-                symbol: *const std::ffi::c_char,
-            ) -> *mut std::ffi::c_void;
-        }
-        static FN_PTR: AtomicU64 = AtomicU64::new(1);
-        let mut raw_fn = FN_PTR.load(Ordering::Acquire);
-        if raw_fn == 1 {
-            // `RTLD_DEFAULT` is `0` on Bionic LP64 and `-1isize` (`usize::MAX`) on Bionic ILP32.
-            #[cfg(target_pointer_width = "64")]
-            let rtld_default = std::ptr::null_mut();
-            #[cfg(target_pointer_width = "32")]
-            let rtld_default = usize::MAX as *mut std::ffi::c_void;
-            let sym = dlsym(rtld_default, c"android_setsocknetwork".as_ptr());
-            raw_fn = sym as usize as u64;
-            FN_PTR.store(raw_fn, Ordering::Release);
-        }
-        if raw_fn != 0 {
-            type SetsocknetworkFn = unsafe extern "C" fn(u64, i32) -> i32;
-            let func: SetsocknetworkFn = std::mem::transmute(raw_fn as usize);
-            if func(net_handle, fd) == 0 {
-                return Ok(());
-            }
-            return Err(io::Error::last_os_error());
-        }
+    let bind = android_socket_binder().ok_or_else(|| {
+        io::Error::new(io::ErrorKind::Unsupported, "Android network binding unavailable")
+    })?;
+    if unsafe { bind(net_handle, fd) } == 0 {
+        Ok(())
+    } else {
+        Err(io::Error::last_os_error())
     }
-    Err(io::Error::new(io::ErrorKind::Unsupported, "Android network binding unavailable"))
 }
 
 /// Select a network for one socket. A zero handle uses Android's current
@@ -431,6 +434,25 @@ pub fn preflight_physical_route(
         ));
     }
     Ok(local)
+}
+
+#[cfg(target_os = "android")]
+#[test]
+fn android_pairing_resolves_network_api_without_preloading_libandroid() {
+    use std::os::fd::AsRawFd;
+
+    let socket = UdpSocket::bind("127.0.0.1:0").unwrap();
+    bind_pairing_socket(&socket, 0).unwrap();
+    let mut sdk = [0; libc::PROP_VALUE_MAX as usize];
+    let level = unsafe {
+        libc::__system_property_get(c"ro.build.version.sdk".as_ptr(), sdk.as_mut_ptr());
+        std::ffi::CStr::from_ptr(sdk.as_ptr())
+    };
+    if level.to_str().unwrap().parse::<u32>().unwrap() >= 23 {
+        let bind = android_socket_binder().expect("android_setsocknetwork missing on API 23+");
+        // NETWORK_UNSPECIFIED exercises the NDK call without needing a live Wi-Fi network.
+        assert_eq!(unsafe { bind(0, socket.as_raw_fd()) }, 0);
+    }
 }
 
 #[test]

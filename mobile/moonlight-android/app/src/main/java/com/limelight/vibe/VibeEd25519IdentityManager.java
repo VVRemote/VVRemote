@@ -50,6 +50,8 @@ public final class VibeEd25519IdentityManager {
     private static final String REJECTED = "pairing_required.";
     // Discovery, the player and the pairing UI use different manager instances.
     private static final Object PIN_LOCK = new Object();
+    // The device identity is shared, while handles and cancellation belong to one manager.
+    private static final Object IDENTITY_INIT_LOCK = new Object();
 
     private static final Gson GSON = new Gson();
     private static final Type HOST_MAP_TYPE = new TypeToken<LinkedHashMap<String, PinnedHostRecord>>() {}.getType();
@@ -212,7 +214,7 @@ public final class VibeEd25519IdentityManager {
 
     @NonNull
     public String getOrCreateDeviceUuid() {
-        synchronized (lock) {
+        synchronized (IDENTITY_INIT_LOCK) {
             String existing = prefs.getString(KEY_DEVICE_UUID, null);
             if (existing != null && !existing.trim().isEmpty()) {
                 return existing;
@@ -230,6 +232,12 @@ public final class VibeEd25519IdentityManager {
                     && (!VibeQuicNativeBridge.isNativeLoaded() || activeNativeHandle > 0L)) {
                 return cachedPubKeyHex;
             }
+            return loadOrCreateIdentity();
+        }
+    }
+
+    private String loadOrCreateIdentity() {
+        synchronized (IDENTITY_INIT_LOCK) {
             if (VibeQuicNativeBridge.isNativeLoaded()) {
                 String label = sanitizeToken(Build.MODEL);
                 String savedPkcs8 = prefs.getString(KEY_CLIENT_PKCS8_HEX, "");
@@ -241,10 +249,13 @@ public final class VibeEd25519IdentityManager {
                         try {
                             activeNativeHandle = Long.parseLong(parts[0]);
                             cachedPubKeyHex = normalizeHex64(parts[1]);
-                            prefs.edit()
-                                    .putString(KEY_CLIENT_PUBKEY_HEX, cachedPubKeyHex)
-                                    .putString(KEY_CLIENT_PKCS8_HEX, parts[2])
-                                    .apply();
+                            if (!parts[2].equals(savedPkcs8)
+                                    || !cachedPubKeyHex.equals(prefs.getString(KEY_CLIENT_PUBKEY_HEX, null))) {
+                                prefs.edit()
+                                        .putString(KEY_CLIENT_PUBKEY_HEX, cachedPubKeyHex)
+                                        .putString(KEY_CLIENT_PKCS8_HEX, parts[2])
+                                        .apply();
+                            }
                             return cachedPubKeyHex;
                         } catch (IllegalArgumentException ignored) {
                         }

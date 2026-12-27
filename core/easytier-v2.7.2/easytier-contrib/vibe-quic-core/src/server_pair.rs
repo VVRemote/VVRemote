@@ -415,7 +415,7 @@ impl VibeQuicServer {
                 error_message: if req.use_enrollment_token {
                     "enrollment-not-active".to_string()
                 } else {
-                    "被控端尚未输入 PIN 码或配对密钥已过期".to_string()
+                    "pin-not-active".to_string()
                 },
             };
             finish_rejection(&mut send, &fail_resp).await?;

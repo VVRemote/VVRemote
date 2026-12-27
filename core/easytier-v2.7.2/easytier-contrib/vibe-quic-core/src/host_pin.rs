@@ -171,6 +171,28 @@ mod tests {
     }
 
     #[test]
+    fn unavailable_pin_is_reported_as_expired_not_denied() {
+        unsafe {
+            let host = crate::vibe_identity_generate(c"host".as_ptr(), null_mut());
+            let pad = crate::vibe_identity_generate(c"pad".as_ptr(), null_mut());
+            let mut port = 0;
+            let server =
+                crate::vibe_server_start(c"127.0.0.1:0".as_ptr(), host, c"pc".as_ptr(), &mut port);
+            assert!(server > 0 && port > 0 && pad > 0);
+            let addr = CString::new(format!("127.0.0.1:{port}")).unwrap();
+            // A direct request with no active PIN exercises the same rejection
+            // as an expired controller wait, without sleeping for 90 seconds.
+            let result = crate::vibe_client_pair(
+                addr.as_ptr(), pad, c"pad".as_ptr(), c"123456".as_ptr(), null_mut(),
+            );
+            crate::vibe_server_stop(server);
+            crate::vibe_identity_destroy(pad);
+            crate::vibe_identity_destroy(host);
+            assert_eq!(result, crate::ffi::PAIR_EXPIRED);
+        }
+    }
+
+    #[test]
     fn workbench_tracks_two_verified_attempts_for_the_same_controller() {
         unsafe {
             let host = crate::vibe_identity_generate(c"host".as_ptr(), null_mut());
