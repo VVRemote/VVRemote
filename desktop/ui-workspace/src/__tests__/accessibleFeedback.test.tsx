@@ -109,7 +109,8 @@ describe('names, state changes and live feedback', () => {
     for (const item of within(screen.getByRole('navigation')).getAllByRole('button')) {
       expect(item).toHaveAttribute('aria-label');
     }
-    fireEvent.click(screen.getByRole('button', { name: tr('connection.wall'), pressed: false }));
+    fireEvent.click(screen.getByRole('button', { name: tr('connection.compact'), pressed: false }));
+    expect(screen.getByRole('button', { name: tr('connection.compact'), pressed: true })).toBeEnabled();
     expect(screen.getByRole('button', { name: tr('connection.cards'), pressed: false })).toBeEnabled();
     expect(screen.getByRole('img', { name: tr('devices.lan') })).toBeInTheDocument();
   });

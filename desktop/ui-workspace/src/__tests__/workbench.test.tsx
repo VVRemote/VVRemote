@@ -57,8 +57,18 @@ describe('VV Remote theme and multi-DPI workbench', () => {
     expect(screen.queryByText(/Studio-PC \(本机\)/)).not.toBeInTheDocument();
     expect(screen.queryByRole('button', { name: '关闭窗口' })).not.toBeInTheDocument();
 
-    fireEvent.click(screen.getByRole('button', { name: '屏幕墙' }));
-    expect(screen.getAllByText(/15 fps 巡检/).length).toBeGreaterThan(0);
+    fireEvent.click(screen.getByRole('button', { name: '紧凑视图' }));
+    expect(screen.getByText('3 台在线')).toBeInTheDocument();
+    expect(screen.getAllByRole('article')).toHaveLength(3);
+    expect(screen.getByRole('article', { name: 'Arch Linux 计算节点' })).toBeInTheDocument();
+    expect(screen.queryByText(/15 fps 巡检|15 FPS preview/i)).not.toBeInTheDocument();
+    expect(document.querySelector('.aspect-video')).toBeNull();
+    expect(screen.getByRole('button', { name: '设备串流设置 RTX-4090 渲染工作站' })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: '文件与剪贴板 RTX-4090 渲染工作站' })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: '应用列表 RTX-4090 渲染工作站' })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: '生成快捷方式 RTX-4090 渲染工作站' })).toBeInTheDocument();
+    expect(screen.getAllByRole('button', { name: '桌面直连' })).toHaveLength(2);
+    expect(screen.getByRole('button', { name: '密钥配对' })).toBeInTheDocument();
     fireEvent.click(screen.getByRole('button', { name: '卡片视图' }));
 
     await openView('应用列表 RTX-4090 渲染工作站');

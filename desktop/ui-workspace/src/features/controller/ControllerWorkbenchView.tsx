@@ -13,8 +13,8 @@ import {
 import { Badge, Button, Card, Input, LiveNotice, ModalDialog } from '@/components/ui/Primitives';
 import {
   FleetCardsGrid,
+  FleetCompactGrid,
   isPhysicalLanDevice,
-  FleetScreenWallGrid,
   formatResolutionShort,
 } from '@/features/controller/FleetCardsAndWall';
 import { type FleetDeviceCard } from '@/lib/tauriBridge';
@@ -79,7 +79,6 @@ export function ControllerWorkbenchView() {
   const target = rejected && (fleet.find(sameKey) ?? rejected);
   const remoteHosts = fleet.filter(d => !d.is_self_host && (d.paired || d.online !== false || sameKey(d)))
     .map(d => sameKey(d) ? { ...d, paired: false, connectable: false, apps: [] } : d);
-  const pairedWallHosts = remoteHosts.filter((d) => d.paired && d.online !== false);
 
   // Native failures can include the submitted URL. Keep invitations out of live regions.
   const pair = (deviceId: string, endpoint: string, input: string) =>
@@ -213,16 +212,16 @@ export function ControllerWorkbenchView() {
                 <LayoutList className="h-3.5 w-3.5" />{tr('connection.cards')}</button>
               <button
                 type="button"
-                aria-pressed={fleetViewMode === 'wall'}
-                onClick={() => setFleetViewMode('wall')}
+                aria-pressed={fleetViewMode === 'compact'}
+                onClick={() => setFleetViewMode('compact')}
                 className={cn(
                   'inline-flex items-center gap-1 rounded-[4px] px-2.5 py-1 text-xs font-medium cursor-pointer transition-colors',
-                  fleetViewMode === 'wall'
+                  fleetViewMode === 'compact'
                     ? 'bg-vd-primary text-vd-on-primary'
                     : 'text-vd-muted hover:text-vd-fg',
                 )}
               >
-                <LayoutGrid className="h-3.5 w-3.5" />{tr('connection.wall')}</button>
+                <LayoutGrid className="h-3.5 w-3.5" />{tr('connection.compact')}</button>
             </div>
           </div>
         </div>
@@ -240,10 +239,16 @@ export function ControllerWorkbenchView() {
             onRequestKeyPair={requestKey}
           />
         ) : (
-          <FleetScreenWallGrid
-            hosts={pairedWallHosts}
-            onOpenApps={(id) => openDeviceSubView(id, 'apps')}
-            onConnect={(h) => void connectToRemoteDevice(h, 1)}
+          <FleetCompactGrid
+            fleet={remoteHosts}
+            onOpenSubView={openDeviceSubView}
+            onSettings={(d) => editControllerSettings(d.ed25519_pubkey_hex)}
+            onConnect={(d) => void connectToRemoteDevice(d, 1)}
+            onBuildShortcut={(d) => void buildShortcutCommand(d, 1)}
+            onRefresh={() => void bootstrap()}
+            onRemoveCustomHost={(id) => void removeRemoteHost(id)}
+            onRequestPinPair={requestPin}
+            onRequestKeyPair={requestKey}
           />
         )}
       </section>

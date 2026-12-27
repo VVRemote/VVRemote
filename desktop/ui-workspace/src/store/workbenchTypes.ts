@@ -25,7 +25,7 @@ import {
 } from '@/lib/tauriBridge';
 
 export type WorkbenchSection = 'controller' | 'host' | 'network' | 'settings';
-export type FleetViewMode = 'cards' | 'wall';
+export type FleetViewMode = 'cards' | 'compact';
 export type UiScalePreset = 'auto' | '0.9' | '1.0' | '1.1' | '1.25';
 
 export interface CustomRemoteAppEntry {
