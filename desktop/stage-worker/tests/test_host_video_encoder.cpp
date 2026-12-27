@@ -55,9 +55,52 @@ int main() {
   std::cout << encoder.active_encoder_name() << " produced " << keys
             << " independently decodable keyframes in " << packets << " packets\n";
   if (keys < 2) return 1;
+  // Validate QP clamping and preset allowlists so malformed persisted JSON
+  // values can never reach av_opt_set / avcodec_open2.
+  if (clamp_encoder_qp(-5) != 10 || clamp_encoder_qp(0) != 10 || clamp_encoder_qp(10) != 10 ||
+      clamp_encoder_qp(20) != 20 || clamp_encoder_qp(51) != 51 || clamp_encoder_qp(99) != 51) {
+    std::cerr << "QP clamping check failed\n";
+    return 1;
+  }
+  if (std::string_view(normalize_nvenc_preset("1")) != "p1" ||
+      std::string_view(normalize_nvenc_preset("p1")) != "p1" ||
+      std::string_view(normalize_nvenc_preset("3")) != "p3" ||
+      std::string_view(normalize_nvenc_preset("P5")) != "p5" ||
+      std::string_view(normalize_nvenc_preset("7")) != "p7" ||
+      std::string_view(normalize_nvenc_preset("p7")) != "p7" ||
+      std::string_view(normalize_nvenc_preset("invalid")) != "p1" ||
+      std::string_view(normalize_nvenc_preset("")) != "p1") {
+    std::cerr << "NVENC preset allowlist check failed\n";
+    return 1;
+  }
+  if (std::string_view(normalize_qsv_preset("veryfast")) != "veryfast" ||
+      std::string_view(normalize_qsv_preset("faster")) != "faster" ||
+      std::string_view(normalize_qsv_preset("medium")) != "medium" ||
+      std::string_view(normalize_qsv_preset("veryslow")) != "veryfast" ||
+      std::string_view(normalize_qsv_preset("")) != "veryfast") {
+    std::cerr << "QSV preset allowlist check failed\n";
+    return 1;
+  }
+  if (std::string_view(normalize_amd_quality("speed")) != "speed" ||
+      std::string_view(normalize_amd_quality("balanced")) != "balanced" ||
+      std::string_view(normalize_amd_quality("quality")) != "quality" ||
+      std::string_view(normalize_amd_quality("bogus")) != "speed" ||
+      std::string_view(normalize_amd_quality("")) != "speed") {
+    std::cerr << "AMF quality allowlist check failed\n";
+    return 1;
+  }
+  const auto sanitized = sanitize_encoder_tuning({99, "5", "bogus", "quality"});
+  if (sanitized.qp != 51 || sanitized.nvenc_preset != "p5" ||
+      sanitized.qsv_preset != "veryfast" || sanitized.amd_quality != "quality") {
+    std::cerr << "sanitize_encoder_tuning check failed\n";
+    return 1;
+  }
+
   // Each independent sidebar change must take effect even if size is unchanged.
-  const auto check_change = [&](uint32_t w, uint32_t h, uint32_t fps, uint32_t kbps) {
-    if (!encoder.configure(w, h, fps, kbps, false)) return false;
+  const auto check_change = [&](uint32_t w, uint32_t h, uint32_t fps, uint32_t kbps,
+                                const EncoderTuning &tuning = {}) {
+    if (!encoder.configure(w, h, fps, kbps, false, nullptr, 0, tuning)) return false;
+    if (encoder.active_tuning() != sanitize_encoder_tuning(tuning)) return false;
     for (int i = 0; i < 32; ++i) {
       if (encoder.encode_bgra_frame(frame, au)) {
         return au.is_keyframe && is_decodable_avc_idr(au.annex_b_bytes) &&
@@ -66,6 +109,29 @@ int main() {
     }
     return false;
   };
-  return check_change(1280, 720, 30, 10000) && check_change(1280, 720, 30, 5000) &&
-         check_change(1920, 1080, 30, 5000) ? 0 : 1;
+  if (!check_change(1280, 720, 30, 10000) || !check_change(1280, 720, 30, 5000) ||
+      !check_change(1920, 1080, 30, 5000)) {
+    return 1;
+  }
+
+  // Tuning changes must reopen the encoder cleanly and emit an IDR keyframe.
+  const EncoderTuning base_tuning {24, "3", "faster", "balanced"};
+  if (!check_change(1920, 1080, 30, 5000, base_tuning)) return 1;
+  // Equivalent unnormalized preset ("3" vs "p3") must not force a spurious reopen.
+  if (!encoder.configure(1920, 1080, 30, 5000, false, nullptr, 0, {24, "p3", "faster", "balanced"})) {
+    return 1;
+  }
+  if (!encoder.encode_bgra_frame(frame, au) || au.is_keyframe) {
+    std::cerr << "Equivalent tuning triggered unexpected reopen\n";
+    return 1;
+  }
+  // Changing any tuning field must trigger a reopen and fresh decodable IDR.
+  if (!check_change(1920, 1080, 30, 5000, {18, "p3", "faster", "balanced"}) ||
+      !check_change(1920, 1080, 30, 5000, {18, "p7", "faster", "balanced"}) ||
+      !check_change(1920, 1080, 30, 5000, {18, "p7", "medium", "balanced"}) ||
+      !check_change(1920, 1080, 30, 5000, {18, "p7", "medium", "quality"})) {
+    std::cerr << "Tuning change did not reopen with fresh IDR\n";
+    return 1;
+  }
+  return 0;
 }

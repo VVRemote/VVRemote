@@ -202,6 +202,12 @@ namespace {
     if (fused) frame.experiments |= video::experiment::fused_color;
     if (!enc.configure(1280, 720, 60, 12000, false, &frame)) return 77;
     if (!enc.uses_gpu_input()) return 2;
+    const auto active_name = enc.active_encoder_name();
+    if (std::string_view(active_name).ends_with("_qsv")) {
+      if (!enc.uses_gpu_input()) return 24;
+      const auto probed = host_daemon::HostVideoEncoder::probe_support();
+      if ((probed.codecs & 1U) == 0U) return 25;
+    }
 
     int shown = 0;
     host_daemon::EncodedAccessUnit au;
@@ -247,6 +253,9 @@ namespace {
     std::cout << enc.active_encoder_name() << ", " << dec.active_decoder_label()
               << ", decoded " << dec.frames_decoded() << ", presented " << shown << "\n";
     if (dec.frames_decoded() < 28 || shown == 0) return 10;
+    const host_daemon::EncoderTuning tuned {24, "3", "faster", "balanced"};
+    if (!enc.configure(1280, 720, 60, 12000, false, &frame, 0, tuned) || !enc.uses_gpu_input() ||
+        !enc.encode_bgra_frame(frame, au) || !au.is_keyframe) return 26;
     if (!dec.fallback_to_cpu_surfaces() || dec.consume_latest_surface().y_plane.empty()) return 11;
     return 0;
   }

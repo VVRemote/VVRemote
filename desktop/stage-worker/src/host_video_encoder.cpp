@@ -61,6 +61,41 @@ namespace vibe::host_daemon {
 
   }  // namespace
 
+  int clamp_encoder_qp(int qp) noexcept {
+    return std::clamp(qp, 10, 51);
+  }
+
+  const char *normalize_nvenc_preset(std::string_view preset) noexcept {
+    if (preset == "1" || preset == "p1" || preset == "P1") return "p1";
+    if (preset == "3" || preset == "p3" || preset == "P3") return "p3";
+    if (preset == "5" || preset == "p5" || preset == "P5") return "p5";
+    if (preset == "7" || preset == "p7" || preset == "P7") return "p7";
+    return "p1";
+  }
+
+  const char *normalize_qsv_preset(std::string_view preset) noexcept {
+    if (preset == "veryfast") return "veryfast";
+    if (preset == "faster") return "faster";
+    if (preset == "medium") return "medium";
+    return "veryfast";
+  }
+
+  const char *normalize_amd_quality(std::string_view quality) noexcept {
+    if (quality == "speed") return "speed";
+    if (quality == "balanced") return "balanced";
+    if (quality == "quality") return "quality";
+    return "speed";
+  }
+
+  EncoderTuning sanitize_encoder_tuning(const EncoderTuning &raw) {
+    return EncoderTuning {
+      .qp = clamp_encoder_qp(raw.qp),
+      .nvenc_preset = normalize_nvenc_preset(raw.nvenc_preset),
+      .qsv_preset = normalize_qsv_preset(raw.qsv_preset),
+      .amd_quality = normalize_amd_quality(raw.amd_quality),
+    };
+  }
+
   struct HostVideoEncoder::Impl {
     uint32_t width = 0;
     uint32_t height = 0;
@@ -69,6 +104,7 @@ namespace vibe::host_daemon {
     EncoderRateControl rate_control;
     bool reopen_pending = false;
     bool prefer_hevc = false;
+    EncoderTuning tuning {};
     uint32_t conversion_flags = 0;
     static int64_t rate_bits(uint32_t kbps,uint32_t flags) noexcept {
       // AMF can sustain a small overshoot of VBR at reduced spatial
@@ -127,13 +163,15 @@ namespace vibe::host_daemon {
       uint32_t h,
       uint32_t target_fps,
       uint32_t kbps,
-      const CapturedDesktopFrame *source
+      const CapturedDesktopFrame *source,
+      const EncoderTuning &clean_tuning
     ) {
       const AVCodec *codec = avcodec_find_encoder_by_name(name);
 #if defined(_WIN32)
       const auto *device_input = source && source->gpu_bgra ? source : nullptr;
+      const bool is_qsv = std::string_view(name).ends_with("_qsv");
       if (device_input && !std::string_view(name).ends_with("_amf") &&
-          !std::string_view(name).ends_with("_nvenc")) return false;
+          !std::string_view(name).ends_with("_nvenc") && !is_qsv) return false;
 #else
       (void)source;
 #endif
@@ -170,11 +208,13 @@ namespace vibe::host_daemon {
       supported_fmts = codec->pix_fmts;
 #endif
       bool supports_d3d11 = false;
+      bool supports_qsv = false;
       if (supported_fmts != nullptr) {
         bool supports_yuv420p = false;
         AVPixelFormat first_fmt = supported_fmts[0];
         for (int i = 0; supported_fmts[i] != AV_PIX_FMT_NONE; ++i) {
           if (supported_fmts[i] == AV_PIX_FMT_D3D11) supports_d3d11 = true;
+          if (supported_fmts[i] == AV_PIX_FMT_QSV) supports_qsv = true;
           if (supported_fmts[i] == AV_PIX_FMT_YUV420P) supports_yuv420p = true;
           if (supported_fmts[i] == AV_PIX_FMT_NV12) {
             first_fmt = AV_PIX_FMT_NV12;
@@ -188,15 +228,18 @@ namespace vibe::host_daemon {
       std::unique_ptr<D3D11EncoderInput> hw;
       if (device_input) {
         hw = std::make_unique<D3D11EncoderInput>();
-        if (!supports_d3d11 || !hw->open(*ctx, device_input->gpu_bgra,
+        const bool supports_hw = is_qsv ? supports_qsv : supports_d3d11;
+        if (!supports_hw || !hw->open(*ctx, device_input->gpu_bgra,
             (device_input->experiments & video::experiment::fused_color) != 0,
-            (device_input->experiments & video::experiment::fixed_center) != 0)) {
+            (device_input->experiments & video::experiment::fixed_center) != 0,
+            is_qsv)) {
           avcodec_free_context(&ctx);
           return false;
         }
       } else
 #else
       (void)supports_d3d11;
+      (void)supports_qsv;
 #endif
       if (ctx->pix_fmt != AV_PIX_FMT_YUV420P && ctx->pix_fmt != AV_PIX_FMT_NV12) {
         avcodec_free_context(&ctx);
@@ -226,12 +269,14 @@ namespace vibe::host_daemon {
         if (sv.find("x264") != std::string_view::npos || sv.find("x265") != std::string_view::npos) {
           (void) av_opt_set(ctx->priv_data, "preset", "ultrafast", 0);
           (void) av_opt_set(ctx->priv_data, "tune", "zerolatency", 0);
+          ctx->qmin = clean_tuning.qp;
         } else if (sv.find("nvenc") != std::string_view::npos) {
-          (void) av_opt_set(ctx->priv_data, "preset", "p1", 0);
+          (void) av_opt_set(ctx->priv_data, "preset", clean_tuning.nvenc_preset.c_str(), 0);
           (void) av_opt_set(ctx->priv_data, "tune", "ull", 0);
           (void) av_opt_set(ctx->priv_data, "zerolatency", "1", 0);
           (void) av_opt_set(ctx->priv_data, "delay", "0", 0);
           (void) av_opt_set(ctx->priv_data, "rc", "cbr", 0);
+          ctx->qmin = clean_tuning.qp;
         } else if (sv.find("amf") != std::string_view::npos) {
           const bool av1 = codec->id == AV_CODEC_ID_AV1;
           const bool detail = amf_desktop_detail(av1, w, h, safe_fps, bps);
@@ -239,7 +284,11 @@ namespace vibe::host_daemon {
             (void) av_opt_set(ctx->priv_data, "usage", "ultralowlatency", 0);
           }
           (void) av_opt_set(ctx->priv_data, "latency", av1 ? "lowest_latency" : "1", 0);
-          (void) av_opt_set(ctx->priv_data, "quality", "speed", 0);
+          (void) av_opt_set(ctx->priv_data, "quality", clean_tuning.amd_quality.c_str(), 0);
+          (void) av_opt_set_int(ctx->priv_data, "qp_i", clean_tuning.qp, 0);
+          (void) av_opt_set_int(ctx->priv_data, "qp_p", clean_tuning.qp, 0);
+          (void) av_opt_set_int(ctx->priv_data, "min_qp_i", clean_tuning.qp, 0);
+          (void) av_opt_set_int(ctx->priv_data, "min_qp_p", clean_tuning.qp, 0);
           (void) av_opt_set(ctx->priv_data, "async_depth", "1", 0);
           (void) av_opt_set(ctx->priv_data, "preanalysis", "0", 0);
           (void) av_opt_set(ctx->priv_data, "bf", "0", 0);
@@ -255,8 +304,10 @@ namespace vibe::host_daemon {
             (void) av_opt_set(ctx->priv_data, "header_insertion_mode", "idr", 0);
           }
         } else if (sv.find("qsv") != std::string_view::npos) {
-          (void) av_opt_set(ctx->priv_data, "preset", "veryfast", 0);
+          (void) av_opt_set(ctx->priv_data, "preset", clean_tuning.qsv_preset.c_str(), 0);
           (void) av_opt_set(ctx->priv_data, "async_depth", "1", 0);
+          ctx->qmin = clean_tuning.qp;
+          ctx->qmax = 51;
         }
       }
 
@@ -277,7 +328,8 @@ namespace vibe::host_daemon {
       frm->format = ctx->pix_fmt;
       frm->width = ctx->width;
       frm->height = ctx->height;
-      if (ctx->pix_fmt != AV_PIX_FMT_D3D11 && av_frame_get_buffer(frm, 32) < 0) {
+      if (ctx->pix_fmt != AV_PIX_FMT_D3D11 && ctx->pix_fmt != AV_PIX_FMT_QSV &&
+          av_frame_get_buffer(frm, 32) < 0) {
         av_frame_free(&frm);
         av_packet_free(&packet);
         avcodec_free_context(&ctx);
@@ -295,6 +347,7 @@ namespace vibe::host_daemon {
       width = static_cast<uint32_t>(ctx->width);
       height = static_cast<uint32_t>(ctx->height);
       fps = static_cast<uint32_t>(safe_fps);
+      tuning = clean_tuning;
       rate.opened(kbps);
       rate_control.opened(rate.current(), now_steady_us(), reopen_pending && encoder_name == name);
       reopen_pending = false;
@@ -332,6 +385,10 @@ namespace vibe::host_daemon {
 
   std::string HostVideoEncoder::active_encoder_name() const {
     return impl_->encoder_name;
+  }
+
+  EncoderTuning HostVideoEncoder::active_tuning() const {
+    return impl_->tuning;
   }
 
   uint32_t HostVideoEncoder::configured_width() const noexcept {
@@ -377,9 +434,11 @@ namespace vibe::host_daemon {
     uint32_t bitrate_kbps,
     bool prefer_hevc,
     const CapturedDesktopFrame *source,
-    uint32_t negotiated_codec
+    uint32_t negotiated_codec,
+    const EncoderTuning &tuning
   ) {
     if (negotiated_codec > 3) return false;
+    const EncoderTuning clean_tuning = sanitize_encoder_tuning(tuning);
     const auto logical_w=std::max(160U,width & ~1U),logical_h=std::max(120U,height & ~1U);
     const bool center=source && (source->experiments & video::experiment::fixed_center);
     if (center && (logical_w<320 || logical_h<240 || logical_w>8192 || logical_h>8192)) return false;
@@ -422,7 +481,8 @@ namespace vibe::host_daemon {
       impl_->logical_width == logical_w && impl_->logical_height == logical_h;
     if (matching_source && impl_->codec_ctx != nullptr && impl_->width == even_w && impl_->height == even_h &&
         impl_->fps == std::clamp(fps, 15U, 240U) && impl_->rate.matches(bitrate_kbps) &&
-        impl_->prefer_hevc == prefer_hevc && impl_->negotiated_codec == negotiated_codec) {
+        impl_->prefer_hevc == prefer_hevc && impl_->negotiated_codec == negotiated_codec &&
+        impl_->tuning == clean_tuning) {
       const auto now = now_steady_us();
       const auto target = impl_->rate.current();
       const auto change = impl_->rate_control.decide(impl_->encoder_name, target, bitrate_kbps, now);
@@ -444,7 +504,7 @@ namespace vibe::host_daemon {
         // The original encoder and its references remain live until the
         // replacement, including its D3D11 input surfaces, has opened.
         const auto name = impl_->encoder_name;
-        if (!impl_->try_open_named_encoder(name.c_str(), even_w, even_h, fps, bitrate_kbps, source)) {
+        if (!impl_->try_open_named_encoder(name.c_str(), even_w, even_h, fps, bitrate_kbps, source, clean_tuning)) {
           impl_->reopen_pending = false;
           impl_->rate_control.failed(now);
         }
@@ -460,7 +520,7 @@ namespace vibe::host_daemon {
     };
 
     const auto open = [&](const char *name) {
-      if (!impl_->try_open_named_encoder(name, even_w, even_h, fps, bitrate_kbps, source)) return false;
+      if (!impl_->try_open_named_encoder(name, even_w, even_h, fps, bitrate_kbps, source, clean_tuning)) return false;
       impl_->logical_width=logical_w;
       impl_->logical_height=logical_h;
       impl_->negotiated_codec=negotiated_codec;
@@ -500,6 +560,7 @@ namespace vibe::host_daemon {
     (void) bitrate_kbps;
     (void) prefer_hevc;
     (void) source;
+    (void) clean_tuning;
     return false;
 #endif
   }
@@ -514,7 +575,8 @@ namespace vibe::host_daemon {
     }
 #if defined(VIBE_HAS_FFMPEG)
     if (!is_open()) {
-      if (!configure(raw.width, raw.height, impl_->fps, impl_->rate.current(), impl_->prefer_hevc, &raw)) {
+      if (!configure(raw.width, raw.height, impl_->fps, impl_->rate.current(), impl_->prefer_hevc, &raw,
+                     impl_->negotiated_codec, impl_->tuning)) {
         return false;
       }
     }

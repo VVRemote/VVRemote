@@ -144,6 +144,7 @@ namespace vibe::host_daemon {
     [[nodiscard]] uint32_t target_fps() const noexcept { return stream_fps_.load(std::memory_order_acquire); }
     [[nodiscard]] uint32_t target_bitrate_kbps() const noexcept { return stream_bitrate_kbps_.load(std::memory_order_acquire); }
     [[nodiscard]] bool prefer_hevc() const noexcept { return prefer_hevc_.load(std::memory_order_acquire); }
+    [[nodiscard]] EncoderTuning encoder_tuning() const { return {qp_.load(), nvenc_preset_.load(), qsv_preset_.load(), amd_quality_.load()}; }
     [[nodiscard]] bool stream_audio_enabled() const noexcept { return stream_audio_.load(std::memory_order_acquire); }
     [[nodiscard]] const std::filesystem::path &config_dir() const noexcept { return config_dir_; }
 
@@ -621,7 +622,7 @@ namespace vibe::host_daemon {
         {"av1_mode", "3"},
         {"max_bitrate", 80000},
         {"minimum_fps_target", 60},
-        {"qp", 20},
+        {"qp", 20}, {"nvenc_preset", "1"}, {"qsv_preset", "veryfast"}, {"amd_quality", "speed"},
         {"fec_percentage", 10},
         {"stream_audio", true},
         {"audio_format", "opus"},
@@ -833,6 +834,9 @@ namespace vibe::host_daemon {
       prefer_hevc_.store(config_store_.value("hevc_mode", std::string("0")) != "0" &&
                          probed_encoder_.find("hevc") != std::string::npos, std::memory_order_release);
       stream_audio_.store(config_store_.value("stream_audio", true), std::memory_order_release);
+      const auto opt_str = [&](const char *k) { return config_store_.contains(k) && config_store_[k].is_string() ? config_store_[k].get<std::string>() : (config_store_.contains(k) && config_store_[k].is_number_integer() ? std::to_string(config_store_[k].get<int>()) : std::string{}); };
+      qp_.store(clamp_encoder_qp(config_store_.contains("qp") && config_store_["qp"].is_number_integer() ? config_store_["qp"].get<int>() : 20), std::memory_order_release);
+      nvenc_preset_.store(normalize_nvenc_preset(opt_str("nvenc_preset")), std::memory_order_release); qsv_preset_.store(normalize_qsv_preset(opt_str("qsv_preset")), std::memory_order_release); amd_quality_.store(normalize_amd_quality(opt_str("amd_quality")), std::memory_order_release);
 
       if (!session_network_owner_) {
         if (lan_beacon_handle_ != 0U) { vibe_lan_beacon_stop(lan_beacon_handle_); lan_beacon_handle_ = 0U; }
@@ -977,6 +981,8 @@ namespace vibe::host_daemon {
     std::atomic<bool> stream_audio_ {true};
     std::atomic<CapturePreference> capture_ {CapturePreference::Auto};
     std::atomic<bool> direct_input_ {true};
+    std::atomic<int> qp_ {20};
+    std::atomic<const char *> nvenc_preset_ {"p1"}, qsv_preset_ {"veryfast"}, amd_quality_ {"speed"};
 
     std::atomic<uint32_t> last_capture_us_ {0U};
     std::atomic<uint32_t> last_encode_us_ {0U};

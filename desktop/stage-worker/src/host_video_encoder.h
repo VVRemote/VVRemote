@@ -8,11 +8,27 @@
 #include <cstdint>
 #include <memory>
 #include <string>
+#include <string_view>
 #include <vector>
 
 #include "host_screen_capture.h"
 
 namespace vibe::host_daemon {
+
+  struct EncoderTuning {
+    int qp = 20;
+    std::string nvenc_preset = "p1";
+    std::string qsv_preset = "veryfast";
+    std::string amd_quality = "speed";
+
+    [[nodiscard]] bool operator==(const EncoderTuning &) const noexcept = default;
+  };
+
+  [[nodiscard]] int clamp_encoder_qp(int qp) noexcept;
+  [[nodiscard]] const char *normalize_nvenc_preset(std::string_view preset) noexcept;
+  [[nodiscard]] const char *normalize_qsv_preset(std::string_view preset) noexcept;
+  [[nodiscard]] const char *normalize_amd_quality(std::string_view quality) noexcept;
+  [[nodiscard]] EncoderTuning sanitize_encoder_tuning(const EncoderTuning &raw);
 
   struct EncodedAccessUnit {
     std::vector<uint8_t> annex_b_bytes;
@@ -37,7 +53,8 @@ namespace vibe::host_daemon {
       uint32_t bitrate_kbps,
       bool prefer_hevc = false,
       const CapturedDesktopFrame *source = nullptr,
-      uint32_t negotiated_codec = 0
+      uint32_t negotiated_codec = 0,
+      const EncoderTuning &tuning = {}
     );
 
     // VSP codec ids 1, 2 and 3 map to mask bits 0, 1 and 2 respectively.
@@ -58,6 +75,7 @@ namespace vibe::host_daemon {
     [[nodiscard]] bool uses_gpu_input() const noexcept;
     [[nodiscard]] bool is_open() const noexcept;
     [[nodiscard]] std::string active_encoder_name() const;
+    [[nodiscard]] EncoderTuning active_tuning() const;
     [[nodiscard]] uint32_t configured_width() const noexcept;
     [[nodiscard]] uint32_t configured_height() const noexcept;
 
