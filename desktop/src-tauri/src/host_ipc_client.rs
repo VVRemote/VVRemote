@@ -127,20 +127,20 @@ impl Default for OfflineHostShadowState {
                 "dd_virtual_display_scale": "100",
                 "capture": "auto",
                 "encoder": "auto",
-                "hevc_mode": "3",
-                "av1_mode": "3",
+                "hevc_mode": "0",
+                "av1_mode": "0",
                 "max_bitrate": 80000,
                 "minimum_fps_target": 60,
                 "qp": 20,
-                "fec_percentage": 10,
+                "fec_percentage": 35,
                 "nvenc_preset": "1",
                 "nvenc_twopass": "quarter_res",
                 "nvenc_realtime_hags": "enabled",
                 "nvenc_latency_over_power": "enabled",
-                "qsv_preset": "medium",
+                "qsv_preset": "veryfast",
                 "amd_usage": "ultralowlatency",
                 "amd_rc": "vbr_latency",
-                "amd_quality": "balanced",
+                "amd_quality": "speed",
                 "vt_realtime": "enabled",
                 "vaapi_strict_rc_buffer": "disabled",
                 "vk_tune": 2,
@@ -178,7 +178,7 @@ impl Default for OfflineHostShadowState {
                 "vsp_dynamic_hdr_sideband": true,
                 "vsp_npu_mv_assist": false,
                 "vsp_duplex_mic_aec": true,
-                "vsp_spatial_audio_objects": true,
+                "vsp_spatial_audio_objects": false,
                 "vsp_privacy_curtain_enabled": false,
                 "vsp_vdd_disconnect_grace_sec": DEFAULT_VDD_DISCONNECT_GRACE_SEC,
                 "vsp_wire_e2e_timestamps": true,
@@ -390,7 +390,11 @@ impl HostIpcClient {
                 let pubkey = st.host_ed25519_pubkey_hex.clone();
                 json!({ "ipc_connected": false, "host_enabled": st.host_enabled, "quic_running": st.host_enabled, "host_ed25519_pubkey_hex": pubkey })
             }
-            "host.get_config" => st.config.clone(),
+            "host.get_config" => {
+                let mut config = st.config.clone();
+                config["ipc_connected"] = Value::Bool(false);
+                config
+            }
             "host.save_config" => {
                 let patch = params.get("config").unwrap_or(&params);
                 if let (Some(dst), Some(src)) = (st.config.as_object_mut(), patch.as_object()) {
@@ -500,7 +504,7 @@ impl HostIpcClient {
                 "vdd_phase": 0
             }),
             "host.recover_virtual_display" => json!({
-                "recovered": true,
+                "recovered": false,
                 "mode": params.get("mode").and_then(Value::as_str).unwrap_or("golden_snapshot")
             }),
             _ => json!({ "ok": true }),
@@ -521,4 +525,8 @@ async fn runtime_queries_skip_optional_work_and_preserve_offline_fallback() {
     assert_eq!(full.status, basic.status);
     assert!(full.diagnostics.is_none());
     assert_eq!(full.telemetry.unwrap()["capture_dur_us"], 0);
+    let config = ipc.call_or_shadow("host.get_config", json!({})).await;
+    assert_eq!(config["ipc_connected"], false);
+    assert!(ipc.call_raw_ipc("host.save_config", json!({ "config": {"encoder": "sw"} })).await.is_err());
+    assert_eq!(ipc.call_or_shadow("host.get_config", json!({})).await["encoder"], "auto");
 }

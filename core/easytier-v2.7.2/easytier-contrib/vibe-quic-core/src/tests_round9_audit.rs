@@ -506,7 +506,7 @@ async fn test_round10_audit_migrate_ula_64b_aborted_vvf1_parity_bounds_vm_mic_cu
     };
     use crate::protocol::VIDEO_FLAG_PARITY_SHARD;
     use crate::{
-        vibe_client_close, vibe_client_connect_and_launch, vibe_client_send_uplink_mic,
+        vibe_client_close, vibe_client_send_uplink_mic,
         vibe_free_string, vibe_server_authorize_ed25519, vibe_server_start, vibe_server_stop,
     };
 
@@ -718,7 +718,7 @@ async fn test_round10_audit_migrate_ula_64b_aborted_vvf1_parity_bounds_vm_mic_cu
     let addr_c = CString::new(format!("127.0.0.1:{}", port)).unwrap();
     let mut init_kbps = 0u32;
     let ch = unsafe {
-        vibe_client_connect_and_launch(
+        vibe_client_connect_and_launch_with_catalog(
             addr_c.as_ptr(),
             cid,
             sp_c.as_ptr(),
@@ -727,6 +727,7 @@ async fn test_round10_audit_migrate_ula_64b_aborted_vvf1_parity_bounds_vm_mic_cu
             720,
             6000,
             20_000,
+            cr#"{"requestMicUplink":true,"supportsDuplexMicVm":true,"videoProfiles":[{"codec":1}]}"#.as_ptr(),
             &mut init_kbps,
         )
     };

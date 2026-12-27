@@ -279,7 +279,7 @@ namespace vibe::local_ipc {
       bool kick_active_session(const std::string & /*reason*/) override {
         std::lock_guard<std::mutex> lock(mu_);
         input_paused_ = false;
-        coordinator::VspHostCoordinator::instance().set_privacy_curtain_from_host_ui(false);
+        // Releasing a persistent privacy lock is a separate explicit operation.
         for (auto &c : clients_) {
           c.currently_connected = false;
         }
@@ -348,7 +348,8 @@ namespace vibe::local_ipc {
       nlohmann::json recover_virtual_display(const std::string &mode) override {
         std::lock_guard<std::mutex> lock(mu_);
         return {
-          {"recovered", true},
+          {"recovered", false},
+          {"supported", false},
           {"mode", mode.empty() ? "golden_snapshot" : mode},
           {"timestamp_sec", unix_now_sec()},
         };
@@ -605,7 +606,8 @@ namespace vibe::local_ipc {
           return make_err(kRpcErrInvalidParams, "Missing boolean 'enabled'");
         }
         const bool en = params["enabled"].get<bool>();
-        return make_ok({{"enabled", backend_->set_privacy_curtain(en) && en}});
+        const bool accepted = backend_->set_privacy_curtain(en);
+        return make_ok({{"accepted", accepted}, {"enabled", accepted && en}});
       }
       if (method == kMethodListApps) {
         nlohmann::json arr = nlohmann::json::array();

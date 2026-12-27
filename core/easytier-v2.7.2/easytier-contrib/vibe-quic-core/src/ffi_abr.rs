@@ -1,5 +1,5 @@
 //! VSP/1 v1.2 Unified ABR, `DesktopIdleGate`, Zero-Copy ROI QP Matrix, Low-Latency SPS VUI,
-//! Unified `CursorLruByteTracker`, and Flexible Client `MediaCapabilityCatalog` C-ABI Surface
+//! and Flexible Client `MediaCapabilityCatalog` C-ABI Surface
 //! (`ARCH-R2-01`: `DashMap<u64, Arc<Mutex<T>>>` + `-403` Pin Reject + `-409` Self-Loopback Sentinel).
 
 use std::ffi::{c_char, c_int};
@@ -11,7 +11,7 @@ use once_cell::sync::Lazy;
 
 use crate::crypto_pair::hex_decode_32;
 use crate::desktop_abr::{
-    CursorLruByteTracker, DesktopCaptureHealth, DesktopIdleGate, IdleGateTickInput, RoiDirtyRect,
+    DesktopCaptureHealth, DesktopIdleGate, IdleGateTickInput, RoiDirtyRect,
     RoiQpMapBuilder, SpsVuiLowLatencyParams,
 };
 use crate::media_caps::{CODEC_H264, CODEC_HEVC, MediaCapabilityCatalog};
@@ -23,18 +23,12 @@ use crate::{
 };
 
 static IDLE_GATES: Lazy<DashMap<u64, Arc<Mutex<DesktopIdleGate>>>> = Lazy::new(DashMap::new);
-static CURSOR_LRUS: Lazy<DashMap<u64, Arc<Mutex<CursorLruByteTracker>>>> = Lazy::new(DashMap::new);
 const MAX_SAFE_DIRTY_RECT_SLICE: usize =
     (isize::MAX as usize) / std::mem::size_of::<RoiDirtyRect>();
 
 #[inline]
 fn get_idle_gate(handle: u64) -> Option<Arc<Mutex<DesktopIdleGate>>> {
     IDLE_GATES.get(&handle).map(|r| Arc::clone(r.value()))
-}
-
-#[inline]
-fn get_cursor_lru(handle: u64) -> Option<Arc<Mutex<CursorLruByteTracker>>> {
-    CURSOR_LRUS.get(&handle).map(|r| Arc::clone(r.value()))
 }
 
 /// Cross-language 16-byte C-ABI ROI dirty rectangle (`vibe_quic_ffi.h:260-266`).
@@ -253,33 +247,6 @@ pub unsafe extern "C" fn vibe_compute_sps_vui_low_latency(
     })
 }
 
-#[unsafe(no_mangle)]
-pub extern "C" fn vibe_cursor_lru_create() -> u64 {
-    ffi_catch!(0, || {
-        let h = NEXT_HANDLE_ID.fetch_add(1, Ordering::Relaxed);
-        CURSOR_LRUS.insert(h, Arc::new(Mutex::new(CursorLruByteTracker::new())));
-        h
-    })
-}
-
-#[unsafe(no_mangle)]
-pub extern "C" fn vibe_cursor_lru_destroy(handle: u64) {
-    ffi_catch!((), || {
-        CURSOR_LRUS.remove(&handle);
-    });
-}
-
-#[unsafe(no_mangle)]
-pub extern "C" fn vibe_cursor_lru_record(handle: u64, shape_hash: u64, w: u32, h: u32) -> c_int {
-    ffi_catch!(-1, || {
-        let Some(lru) = get_cursor_lru(handle) else {
-            return -1;
-        };
-        let hit = lru.lock().unwrap().record_cursor(shape_hash, w, h).0;
-        c_int::from(hit)
-    })
-}
-
 std::thread_local! {
     static LAST_CONNECT_SECURITY_REJECTED: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
     static LAST_CONNECT_SELF_LOOPBACK_REJECTED: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
@@ -417,7 +384,7 @@ pub unsafe extern "C" fn vibe_client_connect_and_launch_with_catalog(
         let mut audio_output_mode: u8 = crate::protocol::AUDIO_OUTPUT_CONTROLLER as u8;
         let mut follow_size = false;
         let mut follow_rate = false;
-        let mut want_mic = true;
+        let mut want_mic = false;
         let mut local_cursor = true;
         let mut want_hdr = true;
         let mut allow_single_session_relay = false;
@@ -429,7 +396,7 @@ pub unsafe extern "C" fn vibe_client_connect_and_launch_with_catalog(
             Some(raw) if !raw.trim().is_empty() => {
                 if let Ok(options) = serde_json::from_str::<serde_json::Value>(&raw) {
                     local_cursor = options["preferLocalCursorChannel"].as_bool().unwrap_or(true);
-                    want_mic = options["requestMicUplink"].as_bool().unwrap_or(true);
+                    want_mic = options["requestMicUplink"].as_bool().unwrap_or(false);
                     want_hdr = options["requestHdr10"].as_bool().unwrap_or(true);
                     allow_single_session_relay = options["allowSingleSessionRelay"].as_bool().unwrap_or(false);
                     lan_tier = RouteTierOverride::parse(&options["lanProfile"]);
@@ -596,6 +563,12 @@ pub unsafe extern "C" fn vibe_client_connect_and_launch_with_catalog(
             Err(err) => {
                 if err == crate::protocol::PRIVACY_UNAVAILABLE {
                     return crate::protocol::VSP_ERR_PRIVACY_UNAVAILABLE as u64;
+                }
+                if err == crate::host_actions::NOT_AVAILABLE {
+                    return crate::protocol::VSP_ERR_APP_UNAVAILABLE as u64;
+                }
+                if err == crate::host_actions::MODE_UNSUPPORTED {
+                    return crate::protocol::VSP_ERR_DISPLAY_UNAVAILABLE as u64;
                 }
                 if is_connect_error_self_loopback(&err) {
                     LAST_CONNECT_SELF_LOOPBACK_REJECTED.with(|c| c.set(true));

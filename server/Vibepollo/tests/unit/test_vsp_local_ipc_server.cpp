@@ -360,7 +360,10 @@ int main() {
     const auto vdd_rec = send_ipc_rpc_roundtrip(endpoint, {
       {"jsonrpc", "2.0"}, {"id", 12}, {"method", "host.recover_virtual_display"}, {"params", {{"mode", "golden_snapshot"}}}
     });
-    VIBE_IPC_CHECK(vdd_rec["result"]["recovered"] == true);
+    // This coordinator fixture has no OS display driver to verify a restoration.
+    VIBE_IPC_CHECK(vdd_rec["result"]["supported"] == false);
+    VIBE_IPC_CHECK(vdd_rec["result"]["recovered"] == false);
+    VIBE_IPC_CHECK(vdd_rec["result"]["mode"] == "golden_snapshot");
   }
 
 #if defined(_WIN32)

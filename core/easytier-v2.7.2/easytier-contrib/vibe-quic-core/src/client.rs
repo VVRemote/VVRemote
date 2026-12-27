@@ -60,9 +60,9 @@ pub struct VibeQuicClient {
     pub(crate) pacing_handle: Arc<SharedGccPacingHandle>,
     pub pinned_server_ed25519: [u8; 32],
     pub host_display_mode: [u32; 3],
-    pub host_privacy_screen_active: AtomicBool,
+    pub(crate) privacy: Arc<crate::privacy_state::ClientPrivacy>,
     pub host_virtual_display_capable: AtomicBool,
-    pub mic_uplink_active: AtomicBool,
+    pub(crate) microphone: Arc<crate::server_mic::ClientMic>,
     pub(crate) relay_consent_pending: AtomicBool,
     pub performance_plan: AtomicU64,
     pub(crate) experiments: tokio::sync::Mutex<crate::experiment_client::ClientExperiments>,
@@ -471,7 +471,11 @@ impl VibeQuicClient {
         let video_ready = Arc::new(crate::video_signal::VideoSignal::default());
         let audio_ready = Arc::new(crate::video_signal::VideoSignal::default());
         let network_debug = Arc::new(crate::network_debug::ClientDebug::default());
+        let privacy = Arc::new(crate::privacy_state::ClientPrivacy::default());
+        let microphone = Arc::new(crate::server_mic::ClientMic::default());
         spawn_client_rx_tasks(ClientRxContext {
+            microphone: microphone.clone(),
+            privacy: privacy.clone(),
             network_debug: network_debug.clone(),
             desktop_patches: desktop_patches.clone(),
             video_ready: video_ready.clone(),
@@ -564,11 +568,11 @@ impl VibeQuicClient {
             pacing_handle: pacing,
             pinned_server_ed25519,
             host_display_mode: [0; 3],
-            host_privacy_screen_active: AtomicBool::new(false),
+            privacy,
             // The desktop and mobile launch paths replace this with the signed
             // bootstrap capability before exposing any live controls.
             host_virtual_display_capable: AtomicBool::new(true),
-            mic_uplink_active: AtomicBool::new(false),
+            microphone,
             relay_consent_pending: AtomicBool::new(false),
             performance_plan: AtomicU64::new(0),
             experiments: Default::default(),

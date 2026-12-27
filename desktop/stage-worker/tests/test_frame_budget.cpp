@@ -123,7 +123,7 @@ int main() {
     CHECK(Control::reservoir(4'000'000, 60, true) == 320'000);
     CHECK(Control::reservoir(250'000'000, 120) == 16'000'000);
     for (auto backend : {"h264_amf", "hevc_amf", "av1_amf", "h264_nvenc", "hevc_nvenc",
-                         "av1_nvenc", "h264_qsv", "hevc_qsv", "av1_qsv"}) {
+                         "av1_nvenc", "h264_qsv", "hevc_qsv", "av1_qsv", "h264_vaapi", "hevc_vaapi", "av1_vaapi"}) {
       Control ctrl;
       ctrl.opened(50'000, 0);
       // Startup ramp, a tiny variation and a brief deep dip must not reset the codec.
@@ -133,16 +133,16 @@ int main() {
       CHECK(ctrl.decide(backend, 4'000, 50'000, 500'000) == Change::None);
       CHECK(ctrl.decide(backend, 49'000, 50'000, 540'000) == Change::None);
       CHECK(ctrl.decide(backend, 8'000, 50'000, 700'000) == Change::None);
-      const bool amf = std::string_view(backend).ends_with("_amf");
-      CHECK(ctrl.decide(backend, 4'000, 50'000, 800'000) == (amf ? Change::Reopen : Change::Update));
-      if (amf) ctrl.opened(4'000, 800'000);
+      const bool reopen = std::string_view(backend).ends_with("_amf") || std::string_view(backend).ends_with("_vaapi");
+      CHECK(ctrl.decide(backend, 4'000, 50'000, 800'000) == (reopen ? Change::Reopen : Change::Update));
+      if (reopen) ctrl.opened(4'000, 800'000);
       else ctrl.updated(4'000, 800'000);
       ctrl.observe(801'000, 800'000, true);
       for (int n = 1; n <= 36; ++n) ctrl.observe(800'000 + n * 16'667, 8'300, false);
       CHECK(ctrl.decide(backend, 4'000, 50'000, 1'410'000) == Change::None);
       CHECK(ctrl.decide(backend, 50'000, 50'000, 1'420'000) == Change::None);
-      CHECK(ctrl.decide(backend, 50'000, 50'000, 1'650'000) == (amf ? Change::Reopen : Change::Update));
-      if (amf) continue;
+      CHECK(ctrl.decide(backend, 50'000, 50'000, 1'650'000) == (reopen ? Change::Reopen : Change::Update));
+      if (reopen) continue;
       // An ignored dynamic bitrate update must recover on the same backend.
       ctrl.opened(50'000, 0);
       ctrl.updated(4'000, 200'000);

@@ -148,6 +148,8 @@ export interface HostStatusSnapshot {
   active_client_permissions: number;
   input_paused: boolean;
   privacy_curtain_active: boolean;
+  privacy_curtain_configured?: boolean;
+  privacy_screen_locked?: boolean;
   vdd_disconnect_grace_sec: number;
   vdd_phase: number;
   easytier_enabled: boolean;

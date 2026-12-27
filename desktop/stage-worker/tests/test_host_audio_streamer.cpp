@@ -137,6 +137,11 @@ namespace {
         require_true(channels_mask == 0x0003U, "stereo mask must be 0x0003");
         require_true(rms_q15 > 0U, "sine wave RMS energy must be > 0");
         require_true(dur_us >= 10000U && dur_us <= 60000U, "Opus frame duration must be 10..60 ms");
+        const auto advertised = vibe::host_daemon::HostOpusAudioEncoder::probe_frame_duration_us();
+        require_true(!advertised || advertised == dur_us, "Host must advertise the actual Opus packet duration");
+#if defined(_WIN32) || defined(__APPLE__)
+        require_true(advertised != 0, "Native stereo capture backend must publish its duration");
+#endif
         require_true(opus != nullptr && len > 0U, "Opus packet must be non-empty");
         ++packets;
         std::vector<float> out_pcm;

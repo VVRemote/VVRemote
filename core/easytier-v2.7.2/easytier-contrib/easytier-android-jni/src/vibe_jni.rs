@@ -414,6 +414,13 @@ pub extern "system" fn Java_com_limelight_vibe_VibeQuicNativeBridge_nativeReques
 }
 
 #[unsafe(no_mangle)]
+pub extern "system" fn Java_com_limelight_vibe_VibeQuicNativeBridge_nativeMicUplinkActive(
+    _env: JNIEnv, _class: JClass, handle: jlong,
+) -> jboolean {
+    u8::from(handle > 0 && vibe_quic_core::vibe_client_mic_uplink_active(handle as u64) == 1)
+}
+
+#[unsafe(no_mangle)]
 pub extern "system" fn Java_com_limelight_vibe_VibeQuicNativeBridge_nativePerformancePlan(
     _env: JNIEnv, _class: JClass, handle: jlong,
 ) -> jlong {
@@ -473,7 +480,7 @@ pub extern "system" fn Java_com_limelight_vibe_VibeQuicNativeBridge_nativeHostDi
     _class: JClass,
     handle: jlong,
 ) -> jlong {
-    // Keep the lock bit and display fields identical to the Windows controller.
+    // Pass through the physical mode and privacy flags at bits 48..52 unchanged.
     vibe_quic_core::ffi::vibe_client_host_display_mode(handle as u64) as jlong
 }
 

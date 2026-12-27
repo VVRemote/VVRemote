@@ -210,6 +210,7 @@ export function invokeMockDesktopCommand<T>(
       return { paused: mockMemory.host_status.input_paused } as T;
     case 'host_set_privacy_curtain':
       mockMemory.host_status.privacy_curtain_active = Boolean(args.enabled);
+      mockMemory.host_status.privacy_curtain_configured = Boolean(args.enabled);
       mockMemory.host_config.vsp_privacy_curtain_enabled = Boolean(args.enabled);
       return { enabled: mockMemory.host_status.privacy_curtain_active } as T;
     case 'host_save_app': {
@@ -223,8 +224,10 @@ export function invokeMockDesktopCommand<T>(
       mockMemory.host_apps = mockMemory.host_apps.filter((a) => a.id !== String(args.id ?? ''));
       return { deleted: true } as T;
     case 'host_recover_virtual_display':
-      mockMemory.host_status.vdd_phase = 1;
-      return { ok: true, mode: String(args.mode ?? 'golden_snapshot') } as T;
+      mockMemory.host_status.vdd_phase = 0;
+      mockMemory.host_status.privacy_curtain_active = false;
+      mockMemory.host_status.privacy_screen_locked = false;
+      return { recovered: true, mode: String(args.mode ?? 'golden_snapshot') } as T;
     case 'host_capture_preview':
       return {
         ok: true,
@@ -345,12 +348,6 @@ export function invokeMockDesktopCommand<T>(
       mockMemory.stage_status.security_alert_banner = null;
       mockMemory.stage_status.phase = 'idle';
       return structuredClone(mockMemory.stage_status) as T;
-    case 'get_autostart_status':
-      return {
-        enabled: Boolean(mockMemory.host_config.vsp_autostart_enabled ?? true),
-        service_registered: Boolean(mockMemory.host_config.vsp_autostart_enabled ?? true),
-        user_logon_registered: Boolean(mockMemory.host_config.vsp_autostart_enabled ?? true),
-      } as T;
     case 'set_autostart_enabled': {
       const en = Boolean(args.enabled);
       mockMemory.host_config.vsp_autostart_enabled = en;
@@ -360,15 +357,6 @@ export function invokeMockDesktopCommand<T>(
         user_logon_registered: en,
       } as T;
     }
-    case 'get_host_audio_driver_status':
-      return structuredClone(
-        mockMemory.host_audio_driver ?? {
-          supported_os: true,
-          physical_render_count: 1,
-          virtual_sink_installed: false,
-          virtual_sink_name: '',
-        },
-      ) as T;
     case 'install_host_virtual_audio_driver': {
       if (!args.confirmed) {
         throw new Error(tr('errors.consent'));

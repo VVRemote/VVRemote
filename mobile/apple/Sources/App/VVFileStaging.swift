@@ -3,6 +3,7 @@ import Foundation
 extension VVRemoteFileLocation {
     var displayName: String {
         switch kind {
+        case "receive": return VVAppLocale.string("transfer.hostFolder")
         case "desktop": return VVAppLocale.string("files.desktop")
         case "downloads": return VVAppLocale.string("files.downloads")
         case "documents": return VVAppLocale.string("files.documents")
@@ -12,8 +13,8 @@ extension VVRemoteFileLocation {
 }
 
 enum VVFileStaging {
-    // Rust opens an enqueued path asynchronously. Each process owns a unique
-    // namespace, and only a subsequent launch can discard accepted uploads.
+    // The transfer worker discards its private copy after closing the stream.
+    // A new launch also removes copies left behind by a terminated process.
     private static let workspace: URL = {
         let fm = FileManager.default
         let base = fm.temporaryDirectory.appendingPathComponent("vv-uploads", isDirectory: true)

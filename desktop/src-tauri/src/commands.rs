@@ -8,8 +8,8 @@ pub mod tauri_commands {
     use crate::AppDaemonState;
     use crate::autostart::{AutostartStatus, autostart_status};
     use crate::host_audio_driver::{
-        HostAudioDriverInstallResult, HostAudioDriverStatus, install_valve_virtual_audio_driver,
-        audio_status_from_diagnostics, query_host_audio_driver_status,
+        HostAudioDriverInstallResult, install_valve_virtual_audio_driver,
+        audio_status_from_diagnostics,
     };
     use crate::controller_net::{
         PickedFileEntry, is_endpoint_owned_by_local_machine,
@@ -296,8 +296,9 @@ pub mod tauri_commands {
         let _ = state.host_daemon_sup.ensure_running(&state.host_ipc).await;
         let res = state
             .host_ipc
-            .call_or_shadow("host.save_config", json!({ "config": patch }))
-            .await;
+            // An offline shadow is useful for reads but cannot apply or persist a setting.
+            .call_raw_ipc("host.save_config", json!({ "config": patch }))
+            .await?;
         state.stage_sup.peers.invalidate();
         if let Ok(mut nat) = state.cached_nat.lock() { *nat = None; }
         Ok(res)
@@ -407,10 +408,7 @@ pub mod tauri_commands {
         enabled: bool,
         state: State<'_, AppDaemonState>,
     ) -> Result<Value, String> {
-        Ok(state
-            .host_ipc
-            .call_or_shadow("host.set_privacy_curtain", json!({ "enabled": enabled }))
-            .await)
+        state.host_ipc.call_raw_ipc("host.set_privacy_curtain", json!({ "enabled": enabled })).await
     }
 
     #[tauri::command]
@@ -439,10 +437,7 @@ pub mod tauri_commands {
         mode: String,
         state: State<'_, AppDaemonState>,
     ) -> Result<Value, String> {
-        Ok(state
-            .host_ipc
-            .call_or_shadow("host.recover_virtual_display", json!({ "mode": mode }))
-            .await)
+        state.host_ipc.call_raw_ipc("host.recover_virtual_display", json!({ "mode": mode })).await
     }
 
     #[tauri::command]
@@ -876,20 +871,8 @@ pub mod tauri_commands {
     }
 
     #[tauri::command]
-    pub async fn get_autostart_status() -> Result<AutostartStatus, String> {
-        autostart_status(None).await
-    }
-
-    #[tauri::command]
     pub async fn set_autostart_enabled(enabled: bool) -> Result<AutostartStatus, String> {
         autostart_status(Some(enabled)).await
-    }
-
-    #[tauri::command]
-    pub async fn get_host_audio_driver_status(
-        state: State<'_, AppDaemonState>,
-    ) -> Result<HostAudioDriverStatus, String> {
-        Ok(query_host_audio_driver_status(&state.host_ipc).await)
     }
 
     #[tauri::command]
