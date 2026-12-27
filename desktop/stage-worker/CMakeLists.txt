@@ -418,6 +418,9 @@ if(VIBE_STAGE_BUILD_TESTS)
     add_executable(test_frame_budget tests/test_frame_budget.cpp)
     target_include_directories(test_frame_budget PRIVATE src)
     add_test(NAME test_frame_budget COMMAND test_frame_budget)
+    add_executable(test_stage_clipboard tests/test_stage_clipboard.cpp)
+    target_include_directories(test_stage_clipboard PRIVATE src "${VIBEPOLLO_ROOT}")
+    add_test(NAME test_stage_clipboard COMMAND test_stage_clipboard)
     add_executable(test_host_mesh_settings tests/test_host_mesh_settings.cpp
         "${VIBEPOLLO_ROOT}/src/easytier/pipe_spec_compiler.cpp"
         "${VIBEPOLLO_ROOT}/src/easytier/peer_pipe_config_ast.cpp")

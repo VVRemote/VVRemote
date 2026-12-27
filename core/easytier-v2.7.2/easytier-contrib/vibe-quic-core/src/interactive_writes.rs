@@ -159,6 +159,9 @@ impl ServerClient {
         overlay: bool,
         msg: CursorShapeMessage,
     ) -> i32 {
+        if !self.wants_cursor(session, overlay) {
+            return -1;
+        }
         let lane = &self.cursor_writes;
         let tx = lane.sender.get_or_init(|| {
             let (tx, rx) = mpsc::channel(1);
@@ -191,10 +194,13 @@ impl ServerClient {
 }
 
 async fn write_cursor(client: Weak<ServerClient>, mut rx: mpsc::Receiver<()>) {
-    while rx.recv().await.is_some() {
+    'outer: while rx.recv().await.is_some() {
         let Some(c) = client.upgrade() else { break };
         let mut failed = None;
         loop {
+            if c.conn.close_reason().is_some() {
+                break 'outer;
+            }
             let next = c.cursor_writes.pending.lock().unwrap().take();
             let mut update = match (next, failed.take()) {
                 (Some(mut latest), Some(old)) => {
@@ -224,6 +230,9 @@ async fn write_cursor(client: Weak<ServerClient>, mut rx: mpsc::Receiver<()>) {
                     *c.cursor_lru.lock().unwrap() = cache;
                 }
             } else {
+                if c.conn.close_reason().is_some() {
+                    break 'outer;
+                }
                 // Cursor updates are idempotent. Retry only the latest state,
                 // always on a clean stream after an interrupted frame.
                 if let Some(pixels) = pixels {
@@ -232,7 +241,10 @@ async fn write_cursor(client: Weak<ServerClient>, mut rx: mpsc::Receiver<()>) {
                 c.cursor.set_stream(None).await;
                 c.cursor_lru.lock().unwrap().clear();
                 failed = Some(update);
-                tokio::time::sleep(Duration::from_millis(16)).await;
+                tokio::select! {
+                    _ = c.conn.closed() => break 'outer,
+                    _ = tokio::time::sleep(Duration::from_millis(16)) => {}
+                }
             }
         }
     }
@@ -382,6 +394,183 @@ mod tests {
         crate::CLIENTS.remove(&cid);
         crate::SERVERS.remove(&sid);
         client.close();
+        server.shutdown();
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn stalled_push_cursor_shape_coalesces_deduplicates_and_stops_on_close() {
+        let host = VibeIdentity::generate("cursor-push-host").unwrap();
+        let viewer = VibeIdentity::generate("cursor-push-viewer").unwrap();
+        let server = Arc::new(
+            VibeQuicServer::bind(
+                "127.0.0.1:0".parse().unwrap(),
+                host.clone(),
+                crate::tests::build_test_bootstrap(),
+            )
+            .unwrap(),
+        );
+        server.authorize_ed25519_pubkey(viewer.ed25519_pubkey, PERM_ALL_DEFAULT);
+        let client = Arc::new(
+            VibeQuicClient::connect_pinned(server.local_addr(), &viewer, host.ed25519_pubkey)
+                .await
+                .unwrap(),
+        );
+        let req = StartSessionRequest {
+            app_id: 1,
+            width: 1280,
+            height: 720,
+            fps_x100: 6000,
+            codec: crate::media_caps::CODEC_H264,
+            target_max_bitrate_kbps: 20000,
+            min_floor_bitrate_kbps: 1500,
+            prefer_local_cursor_channel: true,
+            client_media_catalog: Some(
+                crate::media_caps::MediaCapabilityCatalog::default_desktop_host_catalog(),
+            ),
+            ..Default::default()
+        };
+        let started = client.start_session(&req).await.unwrap();
+        assert!(started.accepted);
+        let owner = server.state.streaming_client().unwrap();
+        let sid = crate::NEXT_HANDLE_ID.fetch_add(1, Ordering::Relaxed);
+        crate::SERVERS.insert(sid, server.clone());
+
+        // Hold the cursor stream mutex to simulate QUIC flow-control backpressure.
+        let cursor_lock = owner.cursor.stream.lock().await;
+        let mut writes = tokio::task::spawn_blocking(move || {
+            let stale_rgba = [0xAAu8; 16];
+            let latest_rgba = [0xBBu8; 16];
+            assert_eq!(
+                unsafe {
+                    crate::ffi_phase2_ext::vibe_server_push_cursor_shape(
+                        sid,
+                        0x1111,
+                        CURSOR_KIND_CUSTOM_RGBA,
+                        true,
+                        2,
+                        2,
+                        1,
+                        1,
+                        stale_rgba.as_ptr(),
+                        stale_rgba.len(),
+                    )
+                },
+                0
+            );
+            assert_eq!(
+                unsafe {
+                    crate::ffi_phase2_ext::vibe_server_push_cursor_shape(
+                        sid,
+                        0x2222,
+                        CURSOR_KIND_CUSTOM_RGBA,
+                        true,
+                        2,
+                        2,
+                        2,
+                        3,
+                        latest_rgba.as_ptr(),
+                        latest_rgba.len(),
+                    )
+                },
+                0
+            );
+            // Hash-only follow-up for 0x2222 must preserve the unsent RGBA bitmap.
+            assert_eq!(
+                unsafe {
+                    crate::ffi_phase2_ext::vibe_server_push_cursor_shape(
+                        sid,
+                        0x2222,
+                        CURSOR_KIND_CUSTOM_RGBA,
+                        true,
+                        2,
+                        2,
+                        2,
+                        3,
+                        std::ptr::null(),
+                        0,
+                    )
+                },
+                0
+            );
+        });
+        tokio::time::timeout(Duration::from_millis(200), &mut writes)
+            .await
+            .expect("vibe_server_push_cursor_shape blocked on stalled cursor channel")
+            .unwrap();
+
+        drop(cursor_lock);
+
+        let delivered = tokio::time::timeout(Duration::from_secs(2), async {
+            loop {
+                if let Some(m) = client.received_cursors.lock().unwrap().pop_front() {
+                    if m.shape_hash == 0x2222 {
+                        return m;
+                    }
+                }
+                tokio::time::sleep(Duration::from_millis(5)).await;
+            }
+        })
+        .await
+        .expect("latest coalesced cursor shape was not delivered");
+        assert_eq!(delivered.pixels_rgba, vec![0xBBu8; 16]);
+        assert_eq!((delivered.hotspot_x, delivered.hotspot_y), (2, 3));
+
+        // Pushing the same shape hash again should be deduplicated by cursor_lru.
+        let latest_rgba = [0xBBu8; 16];
+        assert_eq!(
+            unsafe {
+                crate::ffi_phase2_ext::vibe_server_push_cursor_shape(
+                    sid,
+                    0x2222,
+                    CURSOR_KIND_CUSTOM_RGBA,
+                    true,
+                    2,
+                    2,
+                    2,
+                    3,
+                    latest_rgba.as_ptr(),
+                    latest_rgba.len(),
+                )
+            },
+            0
+        );
+        let deduped = tokio::time::timeout(Duration::from_secs(2), async {
+            loop {
+                if let Some(m) = client.received_cursors.lock().unwrap().pop_front() {
+                    return m;
+                }
+                tokio::time::sleep(Duration::from_millis(5)).await;
+            }
+        })
+        .await
+        .expect("LRU-deduplicated cursor update was not delivered");
+        assert_eq!(deduped.shape_hash, 0x2222);
+        assert!(deduped.pixels_rgba.is_empty());
+
+        // Closing the QUIC connection stops the cursor writer cleanly and rejects further enqueues.
+        client.close();
+        tokio::time::timeout(Duration::from_secs(2), owner.conn.closed())
+            .await
+            .expect("server connection did not observe close");
+        assert_eq!(
+            unsafe {
+                crate::ffi_phase2_ext::vibe_server_push_cursor_shape(
+                    sid,
+                    0x3333,
+                    CURSOR_KIND_CUSTOM_RGBA,
+                    true,
+                    2,
+                    2,
+                    0,
+                    0,
+                    latest_rgba.as_ptr(),
+                    latest_rgba.len(),
+                )
+            },
+            -1
+        );
+
+        crate::SERVERS.remove(&sid);
         server.shutdown();
     }
 }

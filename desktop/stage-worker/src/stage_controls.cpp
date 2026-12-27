@@ -642,7 +642,7 @@ namespace vibe::stage {
 #else
     if (ImGui::Button(::vv::ui::send_clipboard())) {
       if (auto *text = SDL_GetClipboardText()) {
-        if (*text) (void)vibe_client_send_clipboard_utf8(client_, text);
+        if (*text) (void)clipboard_.send_text_async(text);
         SDL_free(text);
       }
     }

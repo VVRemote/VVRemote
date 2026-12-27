@@ -94,5 +94,16 @@ namespace vibe::stage {
         }
       });
     }
+
+    bool send_text_async(std::string text) {
+      const uint64_t cli = client_.load();
+      if (!cli || text.empty() || (manual_.valid() &&
+          manual_.wait_for(std::chrono::seconds(0)) != std::future_status::ready)) return false;
+      result_ = 0;
+      manual_ = std::async(std::launch::async, [this, cli, text = std::move(text)] {
+        result_ = !closing_ && vibe_client_send_clipboard_utf8(cli, text.c_str()) == 0 ? 1 : -2;
+      });
+      return true;
+    }
   };
 }

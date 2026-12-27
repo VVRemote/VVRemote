@@ -210,23 +210,28 @@ namespace platf::dxgi {
       }
     }
 
-    if (frame_info.LastMouseUpdateTime.QuadPart) {
+    const bool mouse_updated = frame_info.LastMouseUpdateTime.QuadPart != 0;
+    if (mouse_updated) {
       cursor.x = frame_info.PointerPosition.Position.x;
       cursor.y = frame_info.PointerPosition.Position.y;
-      cursor.visible = frame_info.PointerPosition.Visible;
+      cursor.visible = frame_info.PointerPosition.Visible != 0;
     }
-    if (frame_info.PointerShapeBufferSize > 0 || frame_info.LastMouseUpdateTime.QuadPart) {
-      (void) forward_dxgi_pointer_shape_to_vsp(
-        cursor.shape_info.Type,
-        cursor.shape_info.Width,
-        cursor.shape_info.Height,
-        cursor.shape_info.Pitch,
-        static_cast<int32_t>(cursor.shape_info.HotSpot.x),
-        static_cast<int32_t>(cursor.shape_info.HotSpot.y),
-        cursor.img_data.data(),
-        cursor.img_data.size(),
-        cursor.visible != 0
-      );
+    if (should_forward_dxgi_pointer_update(
+          frame_info.PointerShapeBufferSize, mouse_updated, cursor.visible, cursor.last_vsp_visible
+        )) {
+      if (forward_dxgi_pointer_shape_to_vsp(
+            cursor.shape_info.Type,
+            cursor.shape_info.Width,
+            cursor.shape_info.Height,
+            cursor.shape_info.Pitch,
+            static_cast<int32_t>(cursor.shape_info.HotSpot.x),
+            static_cast<int32_t>(cursor.shape_info.HotSpot.y),
+            cursor.img_data.data(),
+            cursor.img_data.size(),
+            cursor.visible
+          )) {
+        cursor.last_vsp_visible = cursor.visible;
+      }
     }
 
     if (frame_update_flag) {
@@ -394,6 +399,7 @@ namespace platf::dxgi {
     const std::string &display_name,
     const std::optional<LUID> &required_adapter_luid
   ) {
+    cursor.last_vsp_visible.reset();
     if (display_base_t::init(config, display_name, false, required_adapter_luid) || dup.init(this, config)) {
       return -1;
     }
