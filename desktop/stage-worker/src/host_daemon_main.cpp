@@ -798,7 +798,13 @@ int main(int argc, char **argv) {
 
   vibe::host_daemon::win_service::register_host_daemon_with_winlogon_broker(self_test);
 
-  auto backend = std::make_shared<vibe::host_daemon::LiveHostDaemonBackend>(self_test);
+  std::shared_ptr<vibe::host_daemon::LiveHostDaemonBackend> backend;
+  try {
+    backend = std::make_shared<vibe::host_daemon::LiveHostDaemonBackend>(self_test);
+  } catch (const std::exception &) {
+    std::cerr << "[FAIL] Could not initialize host or protect host state\n";
+    return 1;
+  }
   backend->set_shutdown_callback([]() noexcept {
     g_daemon_stop.store(true, std::memory_order_release);
   });

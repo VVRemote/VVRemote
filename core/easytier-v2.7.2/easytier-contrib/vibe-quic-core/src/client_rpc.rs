@@ -137,6 +137,7 @@ impl VibeQuicClient {
         req: &StartSessionRequest,
     ) -> Result<StartSessionResponse, String> {
         let mut experiments = self.experiments.lock().await;
+        self.pointer.clear();
         // The proxy exit can look like a direct LAN endpoint to the host.
         // Never negotiate direct desktop updates for this route.
         let prepare = !self.via_socks5 && req.app_id != 0 && self.is_currently_overlay_routed()
@@ -377,6 +378,7 @@ impl VibeQuicClient {
     /// Bypass a pending RPC. The peer closes this connection after releasing ownership
     /// and posting the privacy dismissal. Bound this for native and Rust callers alike.
     pub async fn send_graceful_teardown(&self) -> Result<(), String> {
+        self.pointer.clear();
         tokio::time::timeout(std::time::Duration::from_millis(100), self.request_teardown())
             .await
             .map_err(|_| "timed out waiting for the host to disconnect".to_string())?
@@ -432,6 +434,7 @@ impl VibeQuicClient {
     }
 
     pub async fn send_key_state_sync(&self, msg: &KeyStateSyncMessage) -> Result<(), String> {
+        self.flush_pointer();
         if msg.all_keys_up {
             self.keyboard.release_all();
         }
@@ -524,13 +527,6 @@ impl VibeQuicClient {
         self.send_pointer_snapshot(&stamped)
     }
 
-    pub(crate) fn send_pointer_snapshot(&self, stamped: &InputSnapshotPacket) -> Result<(), String> {
-        self.timing.on_input(false, stamped.track_id, stamped.input_seq, self.now_mono_us());
-        self.connection
-            .send_datagram(stamped.encode())
-            .map_err(|e| format!("send_input_snapshot failed: {}", e))
-    }
-
     #[inline]
     pub fn next_uplink_tw_seq(&self) -> u32 {
         self.uplink_tw_seq.fetch_add(1, Ordering::Relaxed)
@@ -605,6 +601,7 @@ impl VibeQuicClient {
     }
 
     pub fn close(&self) {
+        self.pointer.clear();
         self.connection.close(VarInt::from_u32(0), b"client-close");
         self.video_ready.notify();
         self.audio_ready.notify();

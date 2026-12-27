@@ -150,6 +150,7 @@ fn test_peer_pipe_config_self_loop_sanitization_and_headless_builder() {
 
 #[test]
 fn test_udp_socket_df_options_and_dual_raw_pipe_1350b_vsp_and_emsgsize() {
+    use vibe_quic_core::transport::{InProcessTunnelEndpoint, TunnelTrafficClass};
     let _serial = FFI_TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
     let rt = tokio::runtime::Builder::new_current_thread()
         .enable_all()
@@ -294,20 +295,24 @@ fn test_udp_socket_df_options_and_dual_raw_pipe_1350b_vsp_and_emsgsize() {
     let frame_a_to_b: Vec<u8> = (0..1350).map(|i| ((i * 7 + 3) & 0xFF) as u8).collect();
     let frame_b_to_a: Vec<u8> = (0..1350).map(|i| ((i * 13 + 9) & 0xFF) as u8).collect();
 
-    pipe_a
-        .try_send_vsp_frame(peer_id_b, Bytes::from(frame_a_to_b.clone()))
+    let mut tx_buf = frame_a_to_b.clone();
+    EasyTierRawPipeBridge::new(pipe_a.clone())
+        .try_send_datagram_slice(peer_id_b, 17, TunnelTrafficClass::RealtimeControlOrAudio, &tx_buf)
         .unwrap();
+    // Quinn can reuse this segment immediately, before the pipe drains it.
+    tx_buf.fill(0);
     pipe_b
         .try_send_vsp_frame(peer_id_a, Bytes::from(frame_b_to_a.clone()))
         .unwrap();
 
     rt.block_on(async {
-        let (src_on_b, payload_on_b) =
-            tokio::time::timeout(Duration::from_secs(3), pipe_b.recv_vsp_frame())
+        let (src_on_b, epoch_on_b, payload_on_b) =
+            tokio::time::timeout(Duration::from_secs(3), pipe_b.recv_vsp_frame_with_epoch())
                 .await
                 .unwrap()
                 .unwrap();
         assert_eq!(src_on_b, peer_id_a);
+        assert_eq!(epoch_on_b, 17);
         assert_eq!(&payload_on_b[..], &frame_a_to_b[..]);
 
         let (src_on_a, payload_on_a) =

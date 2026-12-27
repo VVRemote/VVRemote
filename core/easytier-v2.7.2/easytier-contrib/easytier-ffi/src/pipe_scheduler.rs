@@ -1,9 +1,9 @@
-//! Single-Envelope 4-Byte `[0x56, 0x53, 0x01, wire_path_epoch]` Wire Framing, Zero-Copy `BytesMut`
+//! Single-Envelope 4-Byte `[0x56, 0x53, 0x01, wire_path_epoch]` Wire Framing, Single-Copy `BytesMut`
 //! Direct `ZCPacket` Construction, `254/255` Link-Control Sentinel Demux Interception, Inbound
 //! Queue, and Dual-Priority CoDel Outbound Scheduler (`easytier-ffi`).
 //!
 //! ## Packet Encapsulation & Dual-Priority CoDel Architecture
-//! 1. **Zero-Copy `ZCPacket` Allocation (`build_vsp_zc_packet`)**:
+//! 1. **Single-Copy `ZCPacket` Construction (`build_vsp_zc_packet`)**:
 //!    Reserves exact `payload_offset` (`UDPTunnelHeader 12 B + PeerManagerHeader 20 B = 32 B`
 //!    outer tunnel headroom) + `4 B` VSP header + inner QUIC AEAD datagram + `32 B` tail capacity
 //!    in a single `BytesMut`, setting `not_send_to_tun = true` and `no_proxy = true` so packets

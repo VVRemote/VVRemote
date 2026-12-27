@@ -136,13 +136,23 @@ impl EasyTierRawPipe {
         traffic_class: TunnelTrafficClass,
         payload: Bytes,
     ) -> std::io::Result<()> {
+        self.try_send_vsp_frame_slice(dst_peer_id, wire_path_epoch, traffic_class, &payload)
+    }
+
+    pub(crate) fn try_send_vsp_frame_slice(
+        &self,
+        dst_peer_id: u32,
+        wire_path_epoch: u8,
+        traffic_class: TunnelTrafficClass,
+        payload: &[u8],
+    ) -> std::io::Result<()> {
         if self.closed.load(Ordering::Acquire) {
             return Err(std::io::Error::new(
                 std::io::ErrorKind::BrokenPipe,
                 "EasyTierRawPipe is closed",
             ));
         }
-        let pkt = build_vsp_zc_packet(self.my_peer_id, dst_peer_id, wire_path_epoch, &payload);
+        let pkt = build_vsp_zc_packet(self.my_peer_id, dst_peer_id, wire_path_epoch, payload);
         let is_metered_relay =
             self.classify_peer_path(dst_peer_id) != Some(RawPeerLinkKind::PunchedP2p);
         self.outbound_sched
@@ -219,11 +229,11 @@ impl EasyTierRawPipe {
         let retry_step = Duration::from_millis(320);
         loop {
             if self
-                .try_send_vsp_frame_ex(
+                .try_send_vsp_frame_slice(
                     dst_peer_id,
                     1,
                     TunnelTrafficClass::RealtimeControlOrAudio,
-                    req.clone(),
+                    &req,
                 )
                 .is_err()
             {

@@ -1,4 +1,8 @@
 #include "host_mesh_settings.h"
+#include "host_mesh_status.h"
+#include <chrono>
+#include <condition_variable>
+#include <thread>
 #include "host_lan_selection.h"
 #include "host_pairing_status.h"
 #include "host_client_records.h"
@@ -34,9 +38,90 @@ namespace {
     return fallback.address()==alias.address;
   }
   static_assert(chooses_lan_address());
+
+  // Synthetic snapshots and injected responses only. No FFI or sockets.
+  int check_mesh_status() {
+    using namespace std::chrono_literals;
+    using namespace vibe::host_daemon::mesh_status;
+    using nlohmann::json;
+    json report{{"strict_p2p_only", true}, {"reachable_peers", json::array()}};
+    auto &peers = report["reachable_peers"];
+    const auto caller = std::this_thread::get_id();
+    int calls = 0;
+    const auto one = [&](const char *, int, uint32_t, char *) {
+      calls += std::this_thread::get_id() == caller ? 1 : 10;
+      return -1;
+    };
+    if (!checked_peers(report, one).empty() || calls) return 111;
+    peers.push_back(nullptr);
+    peers.push_back({{"virtual_ipv4", ""}});
+    peers.push_back({{"peer_id", 1U}, {"virtual_ipv4", "192.0.2.1"}, {"rtt_us", 8500U},
+                     {"link_kind", "MeteredRelay"}, {"route_kind", "Relay"}});
+    const auto single = checked_peers(report, one);
+    if (calls != 1 || single.size() != 1 || single[0]["rtt_ms"] != 9 ||
+        single[0]["route_kind"] != "Unknown" || single[0]["vsp_reachable"] != false ||
+        single != checked_peers(report, nullptr)) return 112;
+    for (unsigned i = 2; i <= 8; ++i) {
+      peers.push_back({{"peer_id", i}, {"virtual_ipv4", "192.0.2." + std::to_string(i)},
+                       {"link_kind", "PunchedP2p"}, {"route_kind", "Direct"}, {"rtt_us", 4000U}});
+    }
+
+    std::mutex mutex;
+    std::condition_variable ready;
+    unsigned active = 0, peak = 0, queries = 0;
+    bool valid = true, release = false, later_done = false;
+    const auto query = [&](const char *target, int iface, uint32_t timeout, char *key) {
+      std::unique_lock lock(mutex);
+      ++queries;
+      peak = std::max(peak, ++active);
+      ready.notify_all();
+      const std::string ep(target);
+      const auto id = ep.at(8) - '0';
+      if (iface != 0 || timeout != 900U || id < 1 || id > 8 ||
+          ep != "192.0.2." + std::to_string(id) + ":47999") valid = false;
+      // Complete the first row after another one to exercise ordered assembly.
+      if (!ready.wait_for(lock, 5s, [&] { return release && (id != 1 || later_done); })) valid = false;
+      if (id != 1) later_done = true;
+      --active;
+      ready.notify_all();
+      std::fill_n(key, 64, static_cast<char>('a' + id));
+      return id == 2 ? -1 : id * 1000;
+    };
+    auto first = std::async(std::launch::async, [&] { return checked_peers(report, query); });
+    {
+      std::unique_lock lock(mutex);
+      if (!ready.wait_for(lock, 3s, [&] { return active >= 4; })) valid = false;
+    }
+    // A second RPC (different callback type) must use the same four slots.
+    std::promise<void> started;
+    auto waiting = started.get_future();
+    auto second = std::async(std::launch::async, [&] {
+      started.set_value();
+      return checked_peers(report, [&](const char *ep, int nic, uint32_t ms, char *key) {
+        return query(ep, nic, ms, key);
+      });
+    });
+    waiting.wait();
+    {
+      std::unique_lock lock(mutex);
+      if (ready.wait_for(lock, 30ms, [&] { return active > 4; })) valid = false;
+      release = true;
+      ready.notify_all();
+    }
+    const auto rows = first.get();
+    if (second.get() != rows || !valid || peak != 4 || active || queries != 16 || rows.size() != 8) return 113;
+    for (int id = 1; id <= 8; ++id) {
+      const auto &row = rows.at(id - 1);
+      const auto key = id == 2 ? std::string{} : std::string(64, static_cast<char>('a' + id));
+      if (row.at("peer_id") != id || row.at("vsp_reachable") != (id != 2) ||
+          row.at("rtt_ms") != (id == 2 ? 4 : id) || row.at("ed25519_pubkey_hex") != key) return 114;
+    }
+    return 0;
+  }
 }
 
 int main() {
+  if (const int code = check_mesh_status()) return code;
   using namespace vibe::host_daemon;
   using nlohmann::json;
   const uint64_t attempt = 100000000000001ULL;

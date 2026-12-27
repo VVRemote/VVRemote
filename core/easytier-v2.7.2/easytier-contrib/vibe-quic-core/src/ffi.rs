@@ -122,6 +122,7 @@ pub extern "C" fn vibe_server_restore_update_privacy(server_handle: u64) -> c_in
             return i32::from(srv.state.privacy_screen_locked.load(Ordering::Acquire));
         }
         srv.state.privacy_screen_locked.store(true, Ordering::Release);
+        srv.state.host_pump.notify();
         1
     })
 }

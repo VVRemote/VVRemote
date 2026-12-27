@@ -14,7 +14,7 @@ use crate::controller_route::ControllerRoute;
 use crate::crypto_pair::VibeIdentity;
 use crate::file_transfer::{
     ACTION_DOWNLOAD_META, ACTION_DOWNLOAD_REQ, ACTION_LIST_DIR_REQ, ACTION_LIST_DIR_RESP,
-    ACTION_MKDIR_REQ, ACTION_OK, ACTION_UPLOAD_OPEN, ACTION_UPLOAD_RESUME_ACK,
+    ACTION_MKDIR_REQ, ACTION_OK, ACTION_UPLOAD_ABORT, ACTION_UPLOAD_OPEN, ACTION_UPLOAD_RESUME_ACK,
     ACTION_WALK_DIR_REQ, ACTION_WALK_DIR_RESP, recv_file_msg, send_file_msg,
 };
 use crate::file_transfer_fs::now_unix_ms;
@@ -194,6 +194,42 @@ pub async fn client_open_upload_stream(
     })
 }
 
+/// The next attempt uses the same staging key. Wait for pending writes (FIN)
+/// or removal (ABORT acknowledgement) before reopening it. Bound the wait
+/// for a peer that went offline during a pause or cancellation.
+pub(crate) async fn close_uncommitted_upload(
+    tx: &mut SendStream,
+    rx: &mut RecvStream,
+    transfer_id: u64,
+    discard: bool,
+) -> Result<(), String> {
+    if discard {
+        send_file_msg(
+            tx,
+            &FileTransferMessage {
+                transfer_id,
+                action: ACTION_UPLOAD_ABORT,
+                ..Default::default()
+            },
+        )
+        .await?;
+    }
+    tx.finish().map_err(|e| e.to_string())?;
+    tokio::time::timeout(std::time::Duration::from_secs(2), async {
+        if discard {
+            let ack = recv_file_msg(rx).await?;
+            if ack.action != ACTION_OK {
+                return Err(format!("ERR:{}:{}", ack.chunk_offset, ack.file_name));
+            }
+        } else {
+            rx.read_to_end(0).await.map_err(|e| e.to_string())?;
+        }
+        Ok(())
+    })
+    .await
+    .map_err(|_| "upload close timed out".to_string())?
+}
+
 pub async fn client_open_download_stream(
     conn: &Connection,
     req_json: &str,
@@ -242,8 +278,9 @@ mod tests {
     use std::time::Duration;
 
     use crate::file_transfer::{
-        ACTION_DOWNLOAD_CHUNK, ACTION_DOWNLOAD_EOF, ACTION_UPLOAD_CHUNK, ACTION_UPLOAD_COMMIT,
-        FILE_CHUNK_BYTES, NOTICE_KIND_COMPLETED, compute_file_fingerprint,
+        ACTION_DOWNLOAD_CHUNK, ACTION_DOWNLOAD_EOF, ACTION_UPLOAD_CHUNK,
+        ACTION_UPLOAD_COMMIT, FILE_CHUNK_BYTES, NOTICE_KIND_COMPLETED, NOTICE_KIND_FAILED,
+        NOTICE_KIND_PROGRESS, compute_file_fingerprint,
         pull_host_offer_to_local_dir, upload_local_path_resumable,
     };
     use crate::protocol::PERM_ALL_DEFAULT;
@@ -259,10 +296,10 @@ mod tests {
         fs::create_dir_all(host_src.join("FolderA/SubB")).unwrap();
         fs::create_dir_all(host_src.join("FolderA/EmptyDir")).unwrap();
 
-        let mut sample_data = Vec::with_capacity(180_000);
-        for i in 0..180_000usize {
-            sample_data.push(((i * 31 + 17) & 0xFF) as u8);
-        }
+        // More than two disk batches, with an unaligned final chunk.
+        let sample_data: Vec<u8> = (0..10 * FILE_CHUNK_BYTES + 71)
+            .map(|i| (i % 251) as u8)
+            .collect();
         let src_file = host_src.join("FolderA/SubB/payload.bin");
         fs::write(&src_file, &sample_data).unwrap();
 
@@ -326,6 +363,12 @@ mod tests {
         );
 
         // 2. Breakpoint Resumable Upload (50 KB -> drop -> resume from 50 KB)
+        let invalid = json!({"rel_path": "../invalid.bin"}).to_string();
+        let rejected = client_open_upload_stream(
+            &session.connection, session.pacing.clone(), &invalid, 8,
+        ).await;
+        assert!(matches!(rejected, Err(e) if e.starts_with("ERR:1:")));
+        assert!(!tmp.join("invalid.bin").exists());
         let fp_hex = "11".repeat(32);
         let spec_1 = json!({
             "rel_path": "UploadedFolder/Nested/data.bin",
@@ -342,6 +385,7 @@ mod tests {
         .unwrap();
         if let ActiveClientFileStream::Upload {
             ref mut tx,
+            ref mut rx,
             accepted_offset,
             transfer_id,
             ..
@@ -361,10 +405,9 @@ mod tests {
             )
             .await
             .unwrap();
-            let _ = tx.finish();
+            close_uncommitted_upload(tx, rx, transfer_id, false).await.unwrap();
         }
         drop(up1);
-        tokio::time::sleep(Duration::from_millis(40)).await;
 
         let mut up2 = client_open_upload_stream(
             &session.connection,
@@ -428,6 +471,27 @@ mod tests {
         }
         assert!(saw_completed_notice);
 
+        let canceled = client_open_upload_stream(
+            &session.connection, session.pacing.clone(), &spec_1, sample_data.len() as i64,
+        ).await.unwrap();
+        let ActiveClientFileStream::Upload { mut tx, mut rx, transfer_id, .. } = canceled else {
+            panic!("expected upload");
+        };
+        send_file_msg(&mut tx, &FileTransferMessage {
+            transfer_id,
+            action: ACTION_UPLOAD_CHUNK,
+            chunk_bytes: vec![5; 42],
+            ..Default::default()
+        }).await.unwrap();
+        close_uncommitted_upload(&mut tx, &mut rx, transfer_id, true).await.unwrap();
+        let progress = server.pop_file_notice().unwrap();
+        assert_eq!((progress.kind, progress.done_bytes), (NOTICE_KIND_PROGRESS, 42));
+        assert_eq!(server.pop_file_notice().unwrap().kind, NOTICE_KIND_FAILED);
+        assert_eq!(fs::read(host_recv.join("UploadedFolder/Nested/data.bin")).unwrap(), sample_data);
+        assert!(fs::read_dir(&host_recv).unwrap().all(|entry| {
+            !entry.unwrap().file_name().to_string_lossy().starts_with(".vsp_part_")
+        }));
+
         // 3. Resumable Download + Source Modified Reset + Source Deleted Detection
         let (orig_sz, _, orig_fp) = compute_file_fingerprint(&src_file).unwrap();
         let dl_req_resume = json!({
@@ -479,6 +543,7 @@ mod tests {
         .await
         .unwrap();
         if let ActiveClientFileStream::Download {
+            mut rx,
             effective_offset,
             restarted,
             ..
@@ -486,6 +551,15 @@ mod tests {
         {
             assert_eq!(effective_offset, 0);
             assert!(restarted);
+            // Wait for the final source check before deleting the file.
+            // Windows keeps a deleted path pending while a reader is open.
+            loop {
+                let frame = recv_file_msg(&mut rx).await.unwrap();
+                if frame.action == ACTION_DOWNLOAD_EOF {
+                    break;
+                }
+                assert_eq!(frame.action, ACTION_DOWNLOAD_CHUNK);
+            }
         }
 
         // Delete source file -> MUST fail with ERR_CODE_SOURCE_DELETED (3)!
@@ -520,6 +594,11 @@ mod tests {
             .await
             .unwrap();
         assert!(offer_id > 0);
+        let other = json!({"offer_id": offer_id, "path": host_recv.join("UploadedFolder/Nested/data.bin")});
+        let denied = client_open_download_stream(
+            &stream_client.connection, &other.to_string(), 0, &[],
+        ).await;
+        assert!(matches!(denied, Err(e) if e.starts_with("ERR:2:")));
         let mut offer_js = None;
         for _ in 0..40 {
             if let Some(s) = stream_client.host_file_offers_q.lock().unwrap().pop_front() {
@@ -551,6 +630,14 @@ mod tests {
             .collect();
         assert!(notices.iter().any(|n| n.kind == NOTICE_KIND_COMPLETED));
 
+        // Standalone streams also honor grants changed after the connection opened.
+        server.authorize_ed25519_pubkey(
+            client_id.ed25519_pubkey, PERM_ALL_DEFAULT & !crate::protocol::PERM_FILE,
+        );
+        let denied = client_open_upload_stream(
+            &session.connection, session.pacing.clone(), &spec_1, sample_data.len() as i64,
+        ).await;
+        assert!(matches!(denied, Err(e) if e.starts_with("ERR:2:")));
         let _ = stream_client.send_graceful_teardown().await;
         session.close();
         let _ = fs::remove_dir_all(&tmp);

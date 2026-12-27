@@ -22,6 +22,7 @@
     #define WIN32_LEAN_AND_MEAN
   #endif
   #include <windows.h>
+  #include "../platform/windows/host_state_files.h"
 #elif defined(__unix__) || defined(__APPLE__)
   #include <dlfcn.h>
 #endif
@@ -52,37 +53,56 @@ namespace vibe::quic {
 
   namespace detail {
 
-    inline std::string load_trimmed_hex_file(const std::string &path_str) noexcept {
-      if (path_str.empty()) return {};
+    inline bool load_trimmed_hex_file(const std::filesystem::path &path, std::string &raw) noexcept {
+      if (path.empty()) return true;
       try {
-        std::ifstream ifs(std::filesystem::path(path_str), std::ios::in | std::ios::binary);
-        if (!ifs) return {};
-        std::string raw((std::istreambuf_iterator<char>(ifs)), std::istreambuf_iterator<char>());
+#if defined(_WIN32)
+        if (!host_storage::protect_existing_file(path, host_storage::Permissions(host_storage::user_sid())))
+          return false;
+        auto data = host_storage::read_file(path);
+        if (!data) return true;
+        raw = std::move(*data);
+        std::transform(raw.begin(), raw.end(), raw.begin(), [](unsigned char c) {
+          return static_cast<char>(std::tolower(c));
+        });
+#else
+        std::ifstream ifs(path, std::ios::in | std::ios::binary);
+        if (!ifs) return true;
+        raw.assign(std::istreambuf_iterator<char>(ifs), std::istreambuf_iterator<char>());
+#endif
         raw.erase(
           std::remove_if(raw.begin(), raw.end(), [](unsigned char c) { return std::isspace(c) != 0; }),
           raw.end()
         );
-        return raw;
+#if defined(_WIN32)
+        return !raw.empty();
+#else
+        return true;
+#endif
       } catch (...) {
-        return {};
+        return false;
       }
     }
 
-    inline void persist_pkcs8_hex_atomically(const std::string &path_str, const std::string &pkcs8_hex) noexcept {
-      if (path_str.empty() || pkcs8_hex.empty()) return;
+    inline bool persist_pkcs8_hex_atomically(const std::filesystem::path &target, const std::string &pkcs8_hex) noexcept {
+      if (target.empty() || pkcs8_hex.empty()) return false;
       try {
-        const std::filesystem::path target(path_str);
         if (target.has_parent_path()) {
           std::error_code ec;
           std::filesystem::create_directories(target.parent_path(), ec);
         }
+#if defined(_WIN32)
+        // CREATE_NEW semantics at publication too. A concurrent first launch
+        // or a failed load must never replace a persisted host identity.
+        return host_storage::write_atomic(target, pkcs8_hex + '\n', false);
+#else
         const std::filesystem::path tmp = target.string() + ".tmp";
         {
           std::ofstream ofs(tmp, std::ios::out | std::ios::trunc | std::ios::binary);
-          if (!ofs) return;
+          if (!ofs) return false;
           ofs << pkcs8_hex << '\n';
           ofs.flush();
-          if (!ofs) return;
+          if (!ofs) return false;
         }
         std::error_code ec;
         std::filesystem::permissions(
@@ -97,7 +117,10 @@ namespace vibe::quic {
           ec.clear();
           std::filesystem::rename(tmp, target, ec);
         }
+        return !ec;
+#endif
       } catch (...) {
+        return false;
       }
     }
 

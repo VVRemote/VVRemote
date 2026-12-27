@@ -77,9 +77,14 @@ async fn only_the_current_authorized_launch_can_receive_desktop_frames() {
     assert!(android.start_session(&request).await.unwrap().accepted);
     assert_media_blocked(&server);
     assert!(android.pop_reassembled_video_frame().is_none());
+    // Neither pairing, presence, a denied launch, nor a non-video launch
+    // should signal the synchronous desktop worker.
+    assert!(!server.state.host_pump.wait(Duration::ZERO));
 
     request.app_id = 1;
     assert!(android.start_session(&request).await.unwrap().accepted);
+    assert!(server.state.host_pump.wait(Duration::ZERO));
+    assert!(!server.state.host_pump.wait(Duration::ZERO));
     assert!(server.active_client_ed25519_status().0);
     let idr = [
         0, 0, 0, 1, 0x67, 0x64, 0, 0x1f, 0, 0, 1, 0x68, 0x88, 0, 0, 1, 0x65, 0x88,
@@ -115,11 +120,14 @@ async fn only_the_current_authorized_launch_can_receive_desktop_frames() {
     let replacement = connect().await.unwrap();
     replacement.fetch_bootstrap("").await.unwrap();
     assert_media_blocked(&server);
+    assert!(!server.state.host_pump.wait(Duration::ZERO));
     assert!(replacement.start_session(&request).await.unwrap().accepted);
+    assert!(server.state.host_pump.wait(Duration::ZERO));
     server.revoke_ed25519_pubkey(&device.ed25519_pubkey);
     assert_media_blocked(&server);
     server.authorize_ed25519_pubkey(device.ed25519_pubkey, PERM_ALL_DEFAULT);
     assert_media_blocked(&server);
     assert!(replacement.pop_reassembled_video_frame().is_none());
     server.shutdown();
+    assert!(server.state.host_pump.wait(Duration::ZERO));
 }

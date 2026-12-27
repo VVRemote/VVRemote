@@ -6,9 +6,11 @@
  *        socket/pipe I/O or assertion checks.
  */
 #include <array>
+#include <chrono>
 #include <cstdlib>
 #include <cstring>
 #include <filesystem>
+#include <future>
 #include <iostream>
 #include <string>
 
@@ -34,76 +36,200 @@
 
 namespace {
 
-  nlohmann::json send_ipc_rpc_roundtrip(const std::string &endpoint, const nlohmann::json &req) {
-    const std::string body = req.dump();
-    const auto hdr = vibe::local_ipc::encode_frame_length_le(static_cast<uint32_t>(body.size()));
+  class Peer {
+  public:
+    explicit Peer(const std::string &endpoint) {
+#if defined(_WIN32)
+      const std::wstring wpath(endpoint.begin(), endpoint.end());
+      for (int attempt = 0; attempt < 50; ++attempt) {
+        pipe_ = CreateFileW(wpath.c_str(), GENERIC_READ | GENERIC_WRITE, 0, nullptr, OPEN_EXISTING, 0, nullptr);
+        if (pipe_ != INVALID_HANDLE_VALUE) return;
+        Sleep(10);
+      }
+      VIBE_IPC_CHECK(pipe_ != INVALID_HANDLE_VALUE);
+#else
+      fd_ = ::socket(AF_UNIX, SOCK_STREAM, 0);
+      VIBE_IPC_CHECK(fd_ >= 0);
+      sockaddr_un addr {};
+      addr.sun_family = AF_UNIX;
+      VIBE_IPC_CHECK(endpoint.size() < sizeof(addr.sun_path));
+      std::memcpy(addr.sun_path, endpoint.c_str(), endpoint.size() + 1U);
+      VIBE_IPC_CHECK(::connect(fd_, reinterpret_cast<const sockaddr *>(&addr), sizeof(addr)) == 0);
+#endif
+    }
+
+    Peer(const Peer &) = delete;
+    Peer &operator=(const Peer &) = delete;
+
+    ~Peer() {
+#if defined(_WIN32)
+      CloseHandle(pipe_);
+#else
+      ::close(fd_);
+#endif
+    }
+
+    void send(const void *data, std::size_t left) {
+      auto p = static_cast<const char *>(data);
+      while (left) {
+#if defined(_WIN32)
+        DWORD n = 0;
+        VIBE_IPC_CHECK(WriteFile(pipe_, p, static_cast<DWORD>(left), &n, nullptr));
+#else
+        const auto n = ::write(fd_, p, left);
+#endif
+        VIBE_IPC_CHECK(n > 0);
+        p += n;
+        left -= static_cast<std::size_t>(n);
+      }
+    }
+
+    nlohmann::json read_response() {
+      std::array<uint8_t, 4> hdr {};
+      read(hdr.data(), hdr.size());
+      const auto len = vibe::local_ipc::decode_frame_length_le(hdr);
+      VIBE_IPC_CHECK(vibe::local_ipc::is_valid_frame_length(len));
+      std::string body(len, '\0');
+      read(body.data(), body.size());
+      return nlohmann::json::parse(body);
+    }
+
+    nlohmann::json exchange(const std::string &body) {
+      const auto hdr = vibe::local_ipc::encode_frame_length_le(static_cast<uint32_t>(body.size()));
+      send(hdr.data(), hdr.size());
+      send(body.data(), body.size());
+      return read_response();
+    }
+
+  private:
+    void read(void *data, std::size_t left) {
+      auto p = static_cast<char *>(data);
+      while (left) {
+#if defined(_WIN32)
+        DWORD n = 0;
+        VIBE_IPC_CHECK(ReadFile(pipe_, p, static_cast<DWORD>(left), &n, nullptr));
+#else
+        const auto n = ::read(fd_, p, left);
+#endif
+        VIBE_IPC_CHECK(n > 0);
+        p += n;
+        left -= static_cast<std::size_t>(n);
+      }
+    }
 
 #if defined(_WIN32)
-    const std::wstring wpath(endpoint.begin(), endpoint.end());
-    HANDLE pipe = INVALID_HANDLE_VALUE;
-    for (int attempt = 0; attempt < 50; ++attempt) {
-      pipe = CreateFileW(wpath.c_str(), GENERIC_READ | GENERIC_WRITE, 0, nullptr, OPEN_EXISTING, 0, nullptr);
-      if (pipe != INVALID_HANDLE_VALUE) {
-        break;
-      }
-      Sleep(10);
-    }
-    VIBE_IPC_CHECK(pipe != INVALID_HANDLE_VALUE);
-    DWORD written = 0;
-    const BOOL wr_hdr_ok = WriteFile(pipe, hdr.data(), 4, &written, nullptr);
-    VIBE_IPC_CHECK(wr_hdr_ok && written == 4);
-    const BOOL wr_body_ok =
-      WriteFile(pipe, body.data(), static_cast<DWORD>(body.size()), &written, nullptr);
-    VIBE_IPC_CHECK(wr_body_ok && written == body.size());
-
-    std::array<uint8_t, 4> resp_hdr {};
-    DWORD got = 0;
-    const BOOL rd_hdr_ok = ReadFile(pipe, resp_hdr.data(), 4, &got, nullptr);
-    VIBE_IPC_CHECK(rd_hdr_ok && got == 4);
-    const uint32_t resp_len = vibe::local_ipc::decode_frame_length_le(resp_hdr);
-    VIBE_IPC_CHECK(vibe::local_ipc::is_valid_frame_length(resp_len));
-
-    std::string resp_body(resp_len, '\0');
-    DWORD off = 0;
-    while (off < resp_len) {
-      DWORD chunk = 0;
-      const BOOL rd_ok = ReadFile(pipe, resp_body.data() + off, resp_len - off, &chunk, nullptr);
-      VIBE_IPC_CHECK(rd_ok && chunk > 0);
-      off += chunk;
-    }
-    CloseHandle(pipe);
-    return nlohmann::json::parse(resp_body);
+    HANDLE pipe_ = INVALID_HANDLE_VALUE;
 #else
-    const int fd = ::socket(AF_UNIX, SOCK_STREAM, 0);
-    VIBE_IPC_CHECK(fd >= 0);
-    sockaddr_un addr {};
-    addr.sun_family = AF_UNIX;
-    VIBE_IPC_CHECK(endpoint.size() < sizeof(addr.sun_path));
-    std::memcpy(addr.sun_path, endpoint.c_str(), endpoint.size() + 1U);
-
-    const int conn_rc = ::connect(fd, reinterpret_cast<const sockaddr *>(&addr), sizeof(addr));
-    VIBE_IPC_CHECK(conn_rc == 0);
-    const ssize_t wr_hdr = ::write(fd, hdr.data(), 4);
-    VIBE_IPC_CHECK(wr_hdr == 4);
-    const ssize_t wr_body = ::write(fd, body.data(), body.size());
-    VIBE_IPC_CHECK(wr_body == static_cast<ssize_t>(body.size()));
-
-    std::array<uint8_t, 4> resp_hdr {};
-    const ssize_t rd_hdr = ::read(fd, resp_hdr.data(), 4);
-    VIBE_IPC_CHECK(rd_hdr == 4);
-    const uint32_t resp_len = vibe::local_ipc::decode_frame_length_le(resp_hdr);
-    VIBE_IPC_CHECK(vibe::local_ipc::is_valid_frame_length(resp_len));
-
-    std::string resp_body(resp_len, '\0');
-    std::size_t off = 0;
-    while (off < resp_len) {
-      const ssize_t n = ::read(fd, resp_body.data() + off, resp_len - off);
-      VIBE_IPC_CHECK(n > 0);
-      off += static_cast<std::size_t>(n);
-    }
-    ::close(fd);
-    return nlohmann::json::parse(resp_body);
+    int fd_ = -1;
 #endif
+  };
+
+  nlohmann::json send_ipc_rpc_roundtrip(const std::string &endpoint, const nlohmann::json &req) {
+    return Peer(endpoint).exchange(req.dump());
+  }
+
+  using namespace vibe::local_ipc;
+
+  // Hold one real RPC inside the backend, independently of transport reads.
+  struct BusyBackend final : IVspLocalHostControlBackend {
+    std::promise<void> entered, resume;
+    std::promise<void> stopping, acknowledge;
+
+    bool request_graceful_shutdown() override {
+      stopping.set_value();
+      acknowledge.get_future().wait();
+      return true;
+    }
+
+    nlohmann::json get_telemetry() override {
+      entered.set_value();
+      resume.get_future().wait();
+      return {{"measured", true}};
+    }
+    nlohmann::json get_status() override { return {{"ready", true}}; }
+    nlohmann::json get_config() override { return {}; }
+    nlohmann::json set_host_enabled(bool) override { return {}; }
+    nlohmann::json save_config(const nlohmann::json &) override { return {}; }
+    ArmedPairingTicket arm_pairing(bool, const std::string &, const std::string &) override { return {}; }
+    std::vector<PairedClientRecord> list_clients() override { return {}; }
+    bool update_client_permissions(const std::string &, uint32_t) override { return false; }
+    bool revoke_client(const std::string &) override { return false; }
+    bool kick_active_session(const std::string &) override { return false; }
+    bool set_pause_remote_input(bool) override { return false; }
+    bool set_privacy_curtain(bool) override { return false; }
+    std::vector<HostAppEntry> list_apps() override { return {}; }
+    HostAppEntry save_app(const HostAppEntry &) override { return {}; }
+    bool delete_app(const std::string &) override { return false; }
+    nlohmann::json recover_virtual_display(const std::string &) override { return {}; }
+  };
+
+  void check_concurrent_rpc_and_stop(const LocalIpcServerOptions &opts) {
+    using namespace std::chrono_literals;
+    auto backend = std::make_shared<BusyBackend>();
+    VspLocalIpcServer server(backend, opts);
+    VIBE_IPC_CHECK(server.start() && server.start());
+    auto slow = std::async(std::launch::async, [&] {
+      return send_ipc_rpc_roundtrip(opts.endpoint_path, {
+        {"jsonrpc", "2.0"}, {"id", 100}, {"method", "host.get_telemetry"}
+      });
+    });
+    VIBE_IPC_CHECK(backend->entered.get_future().wait_for(2s) == std::future_status::ready);
+
+    const std::string ping = R"({"jsonrpc":"2.0","id":101,"method":"host.ping"})";
+    const auto hdr = encode_frame_length_le(static_cast<uint32_t>(ping.size()));
+    {
+      Peer half_header(opts.endpoint_path), half_body(opts.endpoint_path);
+      half_header.send(hdr.data(), 2);
+      half_body.send(hdr.data(), hdr.size());
+      half_body.send(ping.data(), 7);
+      // The fourth worker must still be able to serve status, then multiple
+      // frames in order on the same connection, including one larger than 64 KiB.
+      auto independent = std::async(std::launch::async, [&] {
+        Peer peer(opts.endpoint_path);
+        const auto status = peer.exchange(R"({"jsonrpc":"2.0","id":102,"method":"host.get_status"})");
+        VIBE_IPC_CHECK(status["id"] == 102 && status["result"]["ready"] == true);
+        VIBE_IPC_CHECK(peer.exchange("{{")["error"]["code"] == kRpcErrParseError);
+        const std::string id(96000, 'x');
+        const nlohmann::json req {{"jsonrpc", "2.0"}, {"id", id}, {"method", "host.ping"}};
+        VIBE_IPC_CHECK(peer.exchange(req.dump())["id"] == id);
+        VIBE_IPC_CHECK(peer.exchange(ping)["id"] == 101);
+      });
+      VIBE_IPC_CHECK(independent.wait_for(2s) == std::future_status::ready);
+      independent.get();
+
+      half_header.send(hdr.data() + 2, 2);
+      half_header.send(ping.data(), ping.size());
+      VIBE_IPC_CHECK(half_header.read_response()["id"] == 101);
+      backend->resume.set_value();
+      VIBE_IPC_CHECK(slow.wait_for(2s) == std::future_status::ready);
+      VIBE_IPC_CHECK(slow.get()["result"]["measured"] == true);
+
+      // One peer is now idle and another still owes its frame body. Stop
+      // must join all workers without requiring either peer to disconnect.
+      auto stopped = std::async(std::launch::async, [&] { server.stop(); });
+      VIBE_IPC_CHECK(stopped.wait_for(2s) == std::future_status::ready);
+      stopped.get();
+      VIBE_IPC_CHECK(!server.is_running());
+    }
+    server.stop();
+    VIBE_IPC_CHECK(server.start());
+    Peer control(opts.endpoint_path);
+    VIBE_IPC_CHECK(control.exchange(ping)["result"]["pong"] == true);
+    // A shutdown callback may wake the daemon main thread before its reply
+    // is written. Read that reply only after the daemon has joined the workers.
+    const std::string shutdown = R"({"jsonrpc":"2.0","id":103,"method":"host.shutdown"})";
+    const auto size = encode_frame_length_le(static_cast<uint32_t>(shutdown.size()));
+    control.send(size.data(), size.size());
+    control.send(shutdown.data(), shutdown.size());
+    VIBE_IPC_CHECK(backend->stopping.get_future().wait_for(2s) == std::future_status::ready);
+    auto stopped = std::async(std::launch::async, [&] { server.stop(); });
+    const auto limit = std::chrono::steady_clock::now() + 2s;
+    while (server.is_running() && std::chrono::steady_clock::now() < limit) std::this_thread::sleep_for(1ms);
+    VIBE_IPC_CHECK(!server.is_running());
+    backend->acknowledge.set_value();
+    VIBE_IPC_CHECK(stopped.wait_for(2s) == std::future_status::ready);
+    stopped.get();
+    VIBE_IPC_CHECK(control.read_response()["result"]["shutting_down"] == true);
   }
 
 }  // namespace
@@ -266,6 +392,7 @@ int main() {
 #endif
 
   server.stop();
+  check_concurrent_rpc_and_stop(opts);
 #if !defined(_WIN32)
   std::error_code ec;
   std::filesystem::remove_all(test_dir, ec);

@@ -24,6 +24,7 @@
 #include <atomic>
 #include <cstddef>
 #include <cstdint>
+#include <filesystem>
 #include <functional>
 #include <memory>
 #include <optional>
@@ -45,7 +46,7 @@ namespace vibe::quic {
     std::string bind_address {policy::kDefaultVspQuicBindAddress};
     std::string host_name {policy::kDefaultVspHostDisplayName};
     std::string identity_pkcs8_hex;
-    std::string identity_pkcs8_path;
+    std::filesystem::path identity_pkcs8_path;
     std::vector<std::string> authorized_ed25519_keys;
     uint32_t default_target_max_bitrate_kbps = policy::kDefaultTargetMaxBitrateKbps;
     uint32_t default_min_floor_bitrate_kbps = policy::kDefaultRuntimeFloorBitrateKbps;

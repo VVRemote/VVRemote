@@ -78,9 +78,9 @@ namespace vibe::quic {
     std::unique_lock<std::shared_mutex> ulock(ffi_rw_mutex_);
     if (server_handle_.load(std::memory_order_relaxed) != 0) return true;
 
-    const std::string saved_pkcs8 = cfg_.identity_pkcs8_hex.empty()
-      ? detail::load_trimmed_hex_file(cfg_.identity_pkcs8_path)
-      : cfg_.identity_pkcs8_hex;
+    std::string saved_pkcs8 = cfg_.identity_pkcs8_hex;
+    if (saved_pkcs8.empty() && !detail::load_trimmed_hex_file(cfg_.identity_pkcs8_path, saved_pkcs8))
+      return false;
     char *raw_pub_hex = nullptr;
     char *raw_pkcs8_hex = nullptr;
     identity_handle_ = vibe_identity_generate_or_load(
@@ -94,13 +94,28 @@ namespace vibe::quic {
       host_ed25519_hex_.assign(raw_pub_hex);
       vibe_free_string(raw_pub_hex);
     }
+#if defined(_WIN32)
+    bool persisted = cfg_.identity_pkcs8_path.empty();
+#endif
     if (raw_pkcs8_hex != nullptr) {
       const std::string active_pkcs8(raw_pkcs8_hex);
       vibe_free_string(raw_pkcs8_hex);
-      if (!cfg_.identity_pkcs8_path.empty() && active_pkcs8 != saved_pkcs8) {
-        detail::persist_pkcs8_hex_atomically(cfg_.identity_pkcs8_path, active_pkcs8);
-      }
+#if defined(_WIN32)
+      persisted = persisted || active_pkcs8 == saved_pkcs8 ||
+        (saved_pkcs8.empty() && detail::persist_pkcs8_hex_atomically(cfg_.identity_pkcs8_path, active_pkcs8));
+#else
+      if (!cfg_.identity_pkcs8_path.empty() && active_pkcs8 != saved_pkcs8)
+        (void) detail::persist_pkcs8_hex_atomically(cfg_.identity_pkcs8_path, active_pkcs8);
+#endif
     }
+#if defined(_WIN32)
+    if (!persisted) {
+      vibe_identity_destroy(identity_handle_);
+      identity_handle_ = 0;
+      host_ed25519_hex_.clear();
+      return false;
+    }
+#endif
 
     uint16_t actual_port = 0;
     const uint64_t srv = vibe_server_start(

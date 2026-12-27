@@ -2,8 +2,7 @@
 //! Host-to-Controller push offer puller (`pull_host_offer_to_local_dir`).
 
 use std::collections::VecDeque;
-use std::fs::{self, File, OpenOptions};
-use std::io::{Read, Seek, SeekFrom, Write};
+use std::fs;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
@@ -14,15 +13,17 @@ use serde_json::json;
 use crate::channels::FileTransferMessage;
 use crate::congestion::SharedGccPacingHandle;
 use crate::crypto_pair::{hex_decode_32, hex_encode};
+use crate::file_transfer::source::{SendFailure, Source};
+use crate::file_transfer::staging::StagedFile;
 use crate::file_transfer::{
-    ACTION_DOWNLOAD_CHUNK, ACTION_DOWNLOAD_EOF, ACTION_ERROR, ACTION_OK, ACTION_UPLOAD_ABORT,
+    ACTION_DOWNLOAD_CHUNK, ACTION_DOWNLOAD_EOF, ACTION_ERROR, ACTION_OK,
     ACTION_UPLOAD_CHUNK, ACTION_UPLOAD_COMMIT, ActiveClientFileStream, ERR_CODE_SOURCE_DELETED,
-    ERR_CODE_SOURCE_MODIFIED, FILE_CHUNK_BYTES, NOTICE_KIND_COMPLETED, NOTICE_KIND_FAILED,
+    ERR_CODE_SOURCE_MODIFIED, NOTICE_KIND_COMPLETED, NOTICE_KIND_FAILED,
     NOTICE_KIND_PROGRESS, client_mkdir_remote, client_open_download_stream,
-    client_open_upload_stream, client_walk_dir_json, recv_file_msg, send_file_msg,
+    client_open_upload_stream, client_walk_dir_json, close_uncommitted_upload, recv_file_msg, send_file_msg,
 };
 use crate::file_transfer_fs::{
-    HostFileNotice, commit_part_to_destination, compute_file_fingerprint, now_unix_ms,
+    HostFileNotice, now_unix_ms,
     os_default_downloads_dir, sanitize_relative_transfer_path, staging_paths, walk_tree_recursive,
 };
 
@@ -99,23 +100,19 @@ pub async fn upload_local_path_resumable(
         let mut attempt = 0u8;
         let committed_path = loop {
             attempt += 1;
-            let src_for_fp = src.clone();
-            let (cur_size, init_mtime_ms, cur_fp) =
-                tokio::task::spawn_blocking(move || compute_file_fingerprint(&src_for_fp))
-                    .await
-                    .map_err(|e| e.to_string())?
-                    .map_err(|code| {
-                        if code == ERR_CODE_SOURCE_DELETED {
-                            format!("本地源文件 '{}' 已被删除", src.display())
-                        } else {
-                            format!("读取本地源文件 '{}' 失败", src.display())
-                        }
-                    })?;
+            let source = Source::open(src.clone()).await.map_err(|code| {
+                if code == ERR_CODE_SOURCE_DELETED {
+                    format!("本地源文件 '{}' 已被删除", src.display())
+                } else {
+                    format!("读取本地源文件 '{}' 失败", src.display())
+                }
+            })?;
+            let cur_size = source.size;
 
             let spec = json!({
                 "base_dir": remote_base_dir,
                 "rel_path": rel,
-                "fp_hex": hex_encode(&cur_fp),
+                "fp_hex": hex_encode(&source.fingerprint),
                 "batch_title": if is_folder { title.as_str() } else { "" },
                 "batch_id": if is_folder { batch_id } else { 0 },
                 "batch_idx": (idx as u32) + 1,
@@ -138,102 +135,25 @@ pub async fn upload_local_path_resumable(
                 return Err("unexpected download stream state".into());
             };
 
-            let src_for_read = src.clone();
-            let mut offset = accepted_offset.min(cur_size);
-            let mut mutated_mid_stream = false;
-
-            while offset < cur_size {
-                let src_step = src_for_read.clone();
-                let read_off = offset;
-                let step_res =
-                    tokio::task::spawn_blocking(move || -> Result<Vec<u8>, u64> {
-                        let meta = fs::metadata(&src_step).map_err(|e| {
-                            if e.kind() == std::io::ErrorKind::NotFound {
-                                ERR_CODE_SOURCE_DELETED
-                            } else {
-                                ERR_CODE_SOURCE_MODIFIED
-                            }
-                        })?;
-                        let live_mtime = meta
-                            .modified()
-                            .ok()
-                            .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
-                            .map_or(0, |d| d.as_millis() as u64);
-                        if meta.len() != cur_size
-                            || (init_mtime_ms > 0 && live_mtime != init_mtime_ms)
-                        {
-                            return Err(ERR_CODE_SOURCE_MODIFIED);
-                        }
-                        let mut f = File::open(&src_step).map_err(|_| ERR_CODE_SOURCE_DELETED)?;
-                        if read_off > 0 {
-                            f.seek(SeekFrom::Start(read_off))
-                                .map_err(|_| ERR_CODE_SOURCE_MODIFIED)?;
-                        }
-                        let want = ((cur_size - read_off) as usize).min(FILE_CHUNK_BYTES);
-                        let mut buf = vec![0u8; want];
-                        let n = f.read(&mut buf).map_err(|_| ERR_CODE_SOURCE_DELETED)?;
-                        buf.truncate(n);
-                        Ok(buf)
-                    })
-                    .await
-                    .map_err(|e| e.to_string())?;
-
-                match step_res {
-                    Ok(chunk) => {
-                        if chunk.is_empty() {
-                            mutated_mid_stream = true;
-                            break;
-                        }
-                        pacing.notify_bulk_stream_activity(chunk.len());
-                        let n = chunk.len() as u64;
-                        send_file_msg(
-                            &mut tx,
-                            &FileTransferMessage {
-                                transfer_id,
-                                action: ACTION_UPLOAD_CHUNK,
-                                total_bytes: cur_size,
-                                chunk_offset: offset,
-                                chunk_bytes: chunk,
-                                ..Default::default()
-                            },
-                        )
-                        .await?;
-                        offset += n;
-                    }
-                    Err(ERR_CODE_SOURCE_DELETED) => {
-                        let _ = send_file_msg(
-                            &mut tx,
-                            &FileTransferMessage {
-                                transfer_id,
-                                action: ACTION_UPLOAD_ABORT,
-                                ..Default::default()
-                            },
-                        )
-                        .await;
-                        let _ = tx.finish();
-                        return Err(format!(
-                            "本地源文件 '{}' 在传输过程中被删除",
-                            src.display()
-                        ));
-                    }
-                    Err(_) => {
-                        mutated_mid_stream = true;
-                        break;
-                    }
+            if let Err(failure) = source.send(
+                &mut tx,
+                &pacing,
+                ACTION_UPLOAD_CHUNK,
+                transfer_id,
+                accepted_offset,
+            ).await {
+                let code = match failure {
+                    // A transport interruption keeps the partial file for resume.
+                    SendFailure::Stream(message) => return Err(message),
+                    SendFailure::Source(code) => code,
+                };
+                close_uncommitted_upload(&mut tx, &mut rx, transfer_id, true).await?;
+                if code == ERR_CODE_SOURCE_DELETED {
+                    return Err(format!("本地源文件 '{}' 在传输过程中被删除", src.display()));
                 }
-            }
-
-            if mutated_mid_stream {
-                let _ = send_file_msg(
-                    &mut tx,
-                    &FileTransferMessage {
-                        transfer_id,
-                        action: ACTION_UPLOAD_ABORT,
-                        ..Default::default()
-                    },
-                )
-                .await;
-                let _ = tx.finish();
+                if code != ERR_CODE_SOURCE_MODIFIED {
+                    return Err(format!("读取本地源文件 '{}' 失败", src.display()));
+                }
                 if attempt >= 2 {
                     return Err(format!(
                         "本地源文件 '{}' 在传输期间持续被修改，已中止传输",
@@ -290,6 +210,43 @@ pub async fn pull_host_offer_to_local_dir(
     save_manifest(conn, save_dir, notices, walk, offer_id, fallback_title, [0xA5u8; 32]).await
 }
 
+fn download_dir(dir: PathBuf) -> PathBuf {
+    if dir.as_os_str().is_empty() {
+        os_default_downloads_dir().join("VVRemote")
+    } else {
+        dir
+    }
+}
+
+// Never merge a folder with an existing directory or follow local links.
+// Folder lookup and the collision search can both touch remote volumes.
+async fn select_download_target(
+    dir: PathBuf,
+    name: String,
+    directory: bool,
+) -> Result<(PathBuf, String), String> {
+    tokio::task::spawn_blocking(move || {
+        let base = download_dir(dir);
+        let split = if directory {
+            name.len()
+        } else {
+            name.rfind('.').filter(|&i| i != 0).unwrap_or(name.len())
+        };
+        let (stem, ext) = name.split_at(split);
+        for n in 0..=10000 {
+            let leaf = if n == 0 { name.clone() } else { format!("{stem} ({n}){ext}") };
+            match fs::symlink_metadata(base.join(&leaf)) {
+                Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok((base, leaf)),
+                Err(e) => return Err(e.to_string()),
+                Ok(_) => {}
+            }
+        }
+        Err("目标目录没有可用的文件名".into())
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
 /// Fetch a selected item via the authenticated file channel. The local target
 /// is always rooted in the controller's receive directory.
 pub async fn download_remote_item(
@@ -309,16 +266,7 @@ pub async fn download_remote_item(
     if walk["ok"] != true || walk["root_name"] != name || !walk["files"].is_array() {
         return Err("远端目录已变更，请刷新后重试".into());
     }
-    let base = if save_dir.as_os_str().is_empty() { os_default_downloads_dir().join("VVRemote") } else { save_dir.to_owned() };
-    // Never merge an incoming folder with an existing directory or follow
-    // pre-existing local links. Keep a stable target across interrupted reads.
-    let root = (0..=10000).map(|n| {
-        if n == 0 { return name.to_owned(); }
-        let (stem, ext) = if directory { (name,"") } else {
-            name.rfind('.').filter(|&i| i != 0).map_or((name,""),|i|name.split_at(i))
-        };
-        format!("{stem} ({n}){ext}")
-    }).find(|leaf| fs::symlink_metadata(base.join(leaf)).is_err()).ok_or("目标目录没有可用的文件名")?;
+    let (base, root) = select_download_target(save_dir.to_owned(), name.to_owned(), directory).await?;
     let remap = |value: &mut serde_json::Value| -> Result<(),String> {
         let raw = value.as_str().ok_or("缺少相对路径")?;
         let checked = sanitize_relative_transfer_path(raw).ok_or("无效的目录项")?;
@@ -349,23 +297,18 @@ async fn save_manifest(
     let files = walk["files"].as_array().cloned().unwrap_or_default();
     let total_files = (files.len() as u32).max(1);
 
-    let base_dir = if save_dir.as_os_str().is_empty() {
-        os_default_downloads_dir().join("VVRemote")
-    } else {
-        save_dir.to_path_buf()
-    };
-    let base_for_mk = base_dir.clone();
-    let dirs_for_mk = dirs.clone();
-    tokio::task::spawn_blocking(move || -> Result<(), String> {
-        fs::create_dir_all(&base_for_mk).map_err(|e| e.to_string())?;
-        for d in dirs_for_mk {
+    let dir = save_dir.to_owned();
+    let base_dir = tokio::task::spawn_blocking(move || -> Result<PathBuf, String> {
+        let base = download_dir(dir);
+        fs::create_dir_all(&base).map_err(|e| e.to_string())?;
+        for d in dirs {
             if let Some(rel_s) = d.as_str()
                 && let Some(clean) = sanitize_relative_transfer_path(rel_s)
             {
-                fs::create_dir_all(base_for_mk.join(clean)).map_err(|e| e.to_string())?;
+                fs::create_dir_all(base.join(clean)).map_err(|e| e.to_string())?;
             }
         }
-        Ok(())
+        Ok(base)
     })
     .await
     .map_err(|e| e.to_string())??;
@@ -401,7 +344,7 @@ async fn save_manifest(
         let (part_path, meta_path) = staging_paths(&base_dir, &peer_tag, &target_path);
 
         let mut attempt = 0u8;
-        let final_file = loop {
+        let final_file = 'attempt: loop {
             attempt += 1;
             let (resume_off, exp_size, exp_fp) = {
                 let p_c = part_path.clone();
@@ -433,8 +376,13 @@ async fn save_manifest(
                 Ok(s) => s,
                 Err(e) => {
                     if e.starts_with("ERR:3:") {
-                        let _ = fs::remove_file(&part_path);
-                        let _ = fs::remove_file(&meta_path);
+                        let (part, meta) = (part_path.clone(), meta_path.clone());
+                        tokio::task::spawn_blocking(move || {
+                            let _ = fs::remove_file(part);
+                            let _ = fs::remove_file(meta);
+                        })
+                        .await
+                        .map_err(|e| e.to_string())?;
                     }
                     push_client_notice(
                         &notices,
@@ -467,34 +415,17 @@ async fn save_manifest(
                 return Err("unexpected upload stream state".into());
             };
 
-            let p_open = part_path.clone();
-            let m_open = meta_path.clone();
-            let fp_hex = hex_encode(&fingerprint);
-            let mut part_file = Some(
-                tokio::task::spawn_blocking(move || -> Result<File, String> {
-                    if let Some(parent) = p_open.parent() {
-                        fs::create_dir_all(parent).map_err(|e| e.to_string())?;
-                    }
-                    let mut f = OpenOptions::new()
-                        .create(true)
-                        .write(true)
-                        .truncate(effective_offset == 0 || restarted)
-                        .open(&p_open)
-                        .map_err(|e| e.to_string())?;
-                    if effective_offset > 0 && !restarted {
-                        f.set_len(effective_offset).map_err(|e| e.to_string())?;
-                        f.seek(SeekFrom::Start(effective_offset))
-                            .map_err(|e| e.to_string())?;
-                    }
-                    let _ = fs::write(&m_open, format!("{file_total}|{fp_hex}"));
-                    Ok(f)
-                })
-                .await
-                .map_err(|e| e.to_string())??,
-            );
+            let mut part_file = StagedFile::open_download(
+                part_path.clone(),
+                meta_path.clone(),
+                effective_offset,
+                restarted,
+                file_total,
+                hex_encode(&fingerprint),
+            )
+            .await?;
 
             let mut cur_written = effective_offset;
-            let mut need_retry_modified = false;
             loop {
                 let frame = recv_file_msg(&mut rx).await?;
                 match frame.action {
@@ -502,16 +433,8 @@ async fn save_manifest(
                         if frame.chunk_bytes.is_empty() {
                             continue;
                         }
-                        let chunk = frame.chunk_bytes;
-                        let n = chunk.len() as u64;
-                        let mut pf = part_file.take().ok_or("missing part file")?;
-                        pf = tokio::task::spawn_blocking(move || -> Result<File, String> {
-                            pf.write_all(&chunk).map_err(|e| e.to_string())?;
-                            Ok(pf)
-                        })
-                        .await
-                        .map_err(|e| e.to_string())??;
-                        part_file = Some(pf);
+                        let n = frame.chunk_bytes.len() as u64;
+                        part_file = part_file.write(frame.chunk_bytes).await?;
                         cur_written += n;
                         if last_tick.elapsed() >= Duration::from_millis(90) {
                             last_tick = Instant::now();
@@ -534,12 +457,9 @@ async fn save_manifest(
                     }
                     ACTION_DOWNLOAD_EOF => break,
                     ACTION_ERROR => {
-                        drop(part_file.take());
-                        let _ = fs::remove_file(&part_path);
-                        let _ = fs::remove_file(&meta_path);
+                        part_file.discard().await?;
                         if frame.chunk_offset == ERR_CODE_SOURCE_MODIFIED && attempt < 2 {
-                            need_retry_modified = true;
-                            break;
+                            continue 'attempt;
                         }
                         let reason = if frame.chunk_offset == ERR_CODE_SOURCE_DELETED {
                             "远端源文件已被删除"
@@ -567,26 +487,10 @@ async fn save_manifest(
                 }
             }
 
-            if need_retry_modified {
-                continue;
-            }
             if cur_written != file_total {
                 return Err("incomplete download before EOF".into());
             }
-
-            let p_commit = part_path.clone();
-            let m_commit = meta_path.clone();
-            let t_commit = target_path.clone();
-            let committed = tokio::task::spawn_blocking(move || -> Result<PathBuf, String> {
-                if let Some(mut pf) = part_file.take() {
-                    let _ = pf.flush();
-                }
-                let out = commit_part_to_destination(&p_commit, &t_commit)?;
-                let _ = fs::remove_file(&m_commit);
-                Ok(out)
-            })
-            .await
-            .map_err(|e| e.to_string())??;
+            let committed = part_file.commit(target_path.clone()).await?;
 
             done_bytes_agg = done_bytes_agg.saturating_add(file_total);
             break committed;
@@ -598,9 +502,11 @@ async fn save_manifest(
     }
 
     let final_target = if is_folder {
-        sanitize_relative_transfer_path(&title)
-            .and_then(|p| p.components().next().map(|c| base_dir.join(c.as_os_str())))
-            .filter(|p| p.exists())
+        let candidate = sanitize_relative_transfer_path(&title)
+            .and_then(|p| p.components().next().map(|c| base_dir.join(c.as_os_str())));
+        tokio::task::spawn_blocking(move || candidate.filter(|p| p.exists()))
+            .await
+            .map_err(|e| e.to_string())?
             .unwrap_or_else(|| base_dir.clone())
     } else {
         first_committed.unwrap_or_else(|| base_dir.clone())

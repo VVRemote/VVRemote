@@ -573,6 +573,10 @@ extern "C" {
   int vibe_server_set_virtual_display_capable(uint64_t server_handle, uint8_t capable);
   int vibe_server_set_desktop_mode(uint64_t server_handle, uint32_t width, uint32_t height, uint32_t fps_x100);
   uint64_t vibe_server_active_media_session_id(uint64_t server_handle);
+  // Single idle host worker. -1 invalid, 0 timeout (max 250 ms), 1 wake.
+  // A wake does not confer permissions or indicate a connected client.
+  int vibe_server_wait_host_pump(uint64_t server_handle, uint32_t timeout_ms);
+  void vibe_server_wake_host_pump(uint64_t server_handle);
   // LAN-only VDP1 rectangles. Geometry = w,h and normalized left,top,right,bottom.
   // Plan bits 0..7 negotiated features, 8..15 codec, 16..31 / 32..47 logical width / height,
   // 48..55 supported experiments, bit 56 set when the host probe is known.

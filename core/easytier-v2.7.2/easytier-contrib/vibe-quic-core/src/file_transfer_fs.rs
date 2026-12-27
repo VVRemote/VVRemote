@@ -210,6 +210,12 @@ pub fn sanitize_relative_transfer_path(raw: &str) -> Option<PathBuf> {
 
 /// Computes `(size_bytes, mtime_unix_ms, head_64k_tail_64k_sha256)` in `O(1)` (`<= 128 KiB` read).
 pub fn compute_file_fingerprint(path: &Path) -> Result<(u64, u64, [u8; 32]), u64> {
+    open_fingerprinted_file(path).map(|(_, size, mtime_ms, fp)| (size, mtime_ms, fp))
+}
+
+/// Retain the handle used to sample the file, so a transfer cannot accidentally
+/// concatenate data from different files when the source path is replaced.
+pub(crate) fn open_fingerprinted_file(path: &Path) -> Result<(File, u64, u64, [u8; 32]), u64> {
     let meta = match fs::symlink_metadata(path) {
         Ok(m) => m,
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Err(ERR_CODE_SOURCE_DELETED),
@@ -234,7 +240,7 @@ pub fn compute_file_fingerprint(path: &Path) -> Result<(u64, u64, [u8; 32]), u64
     hasher.update(size.to_le_bytes());
     hasher.update(mtime_ms.to_le_bytes());
 
-    let head_len = (size as usize).min(FINGERPRINT_SAMPLE_BYTES);
+    let head_len = size.min(FINGERPRINT_SAMPLE_BYTES as u64) as usize;
     if head_len > 0 {
         let mut head = vec![0u8; head_len];
         file.read_exact(&mut head)
@@ -257,7 +263,7 @@ pub fn compute_file_fingerprint(path: &Path) -> Result<(u64, u64, [u8; 32]), u64
     let digest = hasher.finalize();
     let mut fp = [0u8; 32];
     fp.copy_from_slice(&digest);
-    Ok((size, mtime_ms, fp))
+    Ok((file, size, mtime_ms, fp))
 }
 
 #[cfg(windows)]

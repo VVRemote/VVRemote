@@ -13,6 +13,7 @@
 #ifdef NDEBUG
   #undef NDEBUG
 #endif
+#include <atomic>
 #include <cassert>
 #include <chrono>
 #include <cstdio>
@@ -39,6 +40,17 @@
 #include "../../src/cbs_sps_policy.h"
 #include "../../src/platform/windows/service_startup_watchdog.h"
 #include "../../src/vsp_host_coordinator.h"
+
+// The coordinator's display counters span every start/stop in this process.
+// Check the disconnect edge itself, before stop() can force a teardown.
+static void assert_graceful_display_release(const vibe::vdd::VddLifecycleSnapshot &before,
+                                            const vibe::vdd::VddLifecycleSnapshot &after) {
+  assert(before.phase == vibe::vdd::VddSessionPhase::ActiveStreaming && before.virtual_display_allocated);
+  assert(after.phase == vibe::vdd::VddSessionPhase::Idle && !after.virtual_display_allocated);
+  assert(after.graceful_instant_releases == before.graceful_instant_releases + 1U);
+  assert(after.grace_hold_entries == before.grace_hold_entries && after.grace_deadline_us == 0U);
+  assert(after.grace_timeout_releases == before.grace_timeout_releases);
+}
 
 int main() {
   using namespace std::chrono_literals;
@@ -542,6 +554,13 @@ int main() {
     c_cfg.host_name = "Vibepollo-Coord-E2E";
     assert(host_coord.start_or_reload(true, c_cfg, {}, false));
     assert(host_coord.bound_port() > 0);
+    const auto manual_srv = host_coord.current_runtime()->raw_server_handle();
+    assert(vibe_server_wait_host_pump(manual_srv, 1) == 0);
+    vibe_server_wake_host_pump(manual_srv);
+    vibe_server_wake_host_pump(manual_srv);
+    assert(vibe_server_wait_host_pump(manual_srv, 0) == 1);
+    assert(vibe_server_wait_host_pump(manual_srv, 0) == 0);
+    assert(!host_coord.is_client_connected() && !host_coord.active_client_permissions());
 
     char *cli_pub2 = nullptr;
     char *cli_p8_2 = nullptr;
@@ -575,6 +594,7 @@ int main() {
       live_coord_addr.c_str(), cli_id2, host_fp.c_str(), 1, 1920, 1080, 6000, 30000, &init_br2
     );
     assert(sess2 != 0);
+    assert(vibe_server_wait_host_pump(manual_srv, 0) == 1);
 
     std::vector<float> host_pcm(480 * 2, 0.5f);
     const uint16_t dl_rms_q15 = compute_float_pcm_rms_q15(host_pcm);
@@ -628,10 +648,41 @@ int main() {
     assert((wake_flags & VSP_VIDEO_FLAG_DESKTOP_IDLE_WAKE) != 0U);
 
     vibe_client_close(sess2);
-    vibe_identity_destroy(cli_id2);
     host_coord.uplink_mic_sink().set_frame_consumer({});
     host_coord.uplink_mic_sink().set_custom_opus_decoder({});
     host_coord.stop();
+    assert(vibe_server_wait_host_pump(manual_srv, 0) == -1);
+
+    // 5E. No manual steps: a real launch interrupts the parked worker. A still
+    // desktop must still drain input and a disconnect must release held keys.
+    std::atomic<int> edges {0};
+    vibe::bridge::VspHostInputSinks sinks {};
+    sinks.on_keyboard_key = [&](uint8_t, uint16_t vk, bool released, uint8_t) {
+      if (vk == 0x57) edges.fetch_or(released ? 2 : 1);
+    };
+    const auto await = [](auto ready) {
+      const auto limit = std::chrono::steady_clock::now() + 2s;
+      while (!ready() && std::chrono::steady_clock::now() < limit) std::this_thread::sleep_for(1ms);
+      assert(ready());
+    };
+    assert(host_coord.start_or_reload(true, c_cfg, std::move(sinks), true));
+    std::this_thread::sleep_for(20ms);
+    const auto addr = "127.0.0.1:" + std::to_string(host_coord.bound_port());
+    const auto fp = host_coord.host_ed25519_pubkey_hex();
+    const auto session = vibe_client_connect_and_launch(
+      addr.c_str(), cli_id2, fp.c_str(), 1, 1920, 1080, 6000, 30000, &init_br2
+    );
+    assert(session != 0);
+    await([&] { return host_coord.is_client_connected() && host_coord.active_client_permissions(); });
+    host_coord.notify_desktop_idle_state(true);
+    assert(vibe_client_send_pointer_and_key(session, 0, 1, 0, 0, 0U, 1U, 1U, 0x57U) == 0);
+    await([&] { return edges.load() == 1 && !host_coord.is_desktop_idle_sleeping(); });
+    const auto before_close = host_coord.vdd_lifecycle().snapshot();
+    vibe_client_close(session);
+    await([&] { return edges.load() == 3 && !host_coord.is_client_connected() && !host_coord.active_client_permissions(); });
+    assert_graceful_display_release(before_close, host_coord.vdd_lifecycle().snapshot());
+    host_coord.stop();
+    vibe_identity_destroy(cli_id2);
   }
 
   // === Part 6: Round-4 Zero-Reorder SPS, Privacy Curtain 4 Off-Switches, SudoVDA 300s Grace & 8s Watchdog ===
@@ -800,7 +851,7 @@ int main() {
     assert(pause_mod == 0x0013U && pause_fl == 0U && pause_spec.wVk == 0x13U && pause_spec.wScan == 0x45U && pause_spec.dwFlags == 0U);
     r5_keys.clear();
 
-    // Hold key 0x57 ('W') + Left Mouse Button DOWN over live QUIC, then abruptly close client:
+    // Hold key 0x57 ('W') + Left Mouse Button DOWN over live QUIC, then close gracefully.
     assert(vibe_client_send_pointer_and_key(r5_sess, 0, 5, 0, 0, 0x01U, 1U, 5U, 0x57U) == 0);
     for (int i = 0; i < 40 && r5_keys.empty(); ++i) {
       std::this_thread::sleep_for(5ms);
@@ -808,6 +859,7 @@ int main() {
     }
     assert(r5_keys.size() == 1U && !r5_keys[0].second && r5_btns.size() == 1U && !r5_btns[0].second);
 
+    const auto before_close = host_coord.vdd_lifecycle().snapshot();
     vibe_client_close(r5_sess);
     for (int i = 0; i < 60 && host_coord.is_client_connected(); ++i) {
       std::this_thread::sleep_for(5ms);
@@ -819,8 +871,8 @@ int main() {
     assert(r5_keys.size() == 2U && r5_keys[1].second && "Live QUIC disconnect MUST auto-release held keys!");
     assert(r5_btns.size() == 2U && r5_btns[1].second && "Live QUIC disconnect MUST auto-release held mouse buttons!");
     // `vibe_client_close` sends `NOTICE_CLIENT_TEARDOWN` -> graceful `0 ms` instant SudoVDA release!
-    assert(host_coord.vdd_lifecycle().snapshot().phase == vibe::vdd::VddSessionPhase::Idle);
-    assert(host_coord.vdd_lifecycle().snapshot().graceful_instant_releases == 1U && live_vdd_releases == 1U);
+    assert_graceful_display_release(before_close, host_coord.vdd_lifecycle().snapshot());
+    assert(live_vdd_releases == 1U);
 
     // Same Ed25519 client reconnects after graceful close AND immediately requests Privacy Curtain ON
     // BEFORE `host_coord.step_once` runs (reproducing Android `bindActiveTransportHandle` connect-tick race `R7-2`):

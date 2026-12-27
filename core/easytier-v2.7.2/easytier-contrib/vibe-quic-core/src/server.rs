@@ -220,6 +220,7 @@ pub struct VibeServerState {
     pub desktop_mode: RwLock<[u32; 3]>,
     pub hybrid_socket: Arc<VibeHybridUdpSocket>,
     pub(crate) active_connection: RwLock<Option<Arc<ServerClient>>>,
+    pub(crate) host_pump: crate::video_signal::VideoSignal,
     pub(crate) updating_until_us: AtomicU64,
     pub last_client_ed25519_hex: RwLock<Option<String>>,
     pub last_disconnect_was_graceful: AtomicBool,
@@ -607,6 +608,7 @@ impl VibeQuicServer {
             desktop_mode: RwLock::new([0; 3]),
             hybrid_socket: hybrid_socket.clone(),
             active_connection: RwLock::new(None),
+            host_pump: Default::default(),
             updating_until_us: AtomicU64::new(0),
             last_client_ed25519_hex: RwLock::new(None),
             last_disconnect_was_graceful: AtomicBool::new(false),
@@ -681,6 +683,7 @@ impl VibeQuicServer {
     }
 
     pub fn shutdown(&self) {
+        self.state.host_pump.notify();
         self.hybrid_socket.attach_tunnel(None);
         self.endpoint.close(VarInt::from_u32(0), b"server-shutdown");
     }

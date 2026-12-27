@@ -5,6 +5,7 @@
 #pragma once
 
 #include "ui_messages.h"
+#include "host_mesh_status.h"
 #include <algorithm>
 #include <cctype>
 #include <cstdint>
@@ -78,44 +79,11 @@ namespace vibe::host_daemon {
       if (!et_snap.running || !report.contains("reachable_peers") || !report["reachable_peers"].is_array()) {
         return nlohmann::json {{"ok", true}, {"connected", false}, {"peers", std::move(out_peers)}};
       }
-      for (const auto &p : report["reachable_peers"]) {
-        if (!p.is_object()) continue;
-        const std::string vip = p.value("virtual_ipv4", std::string {});
-        const std::string hostname = p.value("hostname", std::string {});
-        const std::string link_kind = p.value("link_kind", std::string("MeteredRelay"));
-        const uint64_t pipe_rtt_us = p.contains("rtt_us") && p["rtt_us"].is_number_unsigned()
-          ? p["rtt_us"].get<uint64_t>() : 0ULL;
-        if (vip.empty()) continue;
-        const std::string vsp_ep = vip + ":47999";
-        int stun_rtt_us = -1;
-        std::string host_ed25519_hex;
 #if defined(VIBE_WITH_VSP_QUIC_FFI)
-        char ed_buf[65] = {};
-        stun_rtt_us = vibe_probe_stun_endpoint_identity(vsp_ep.c_str(), 0, 900U, ed_buf);
-        if (stun_rtt_us > 0 && ed_buf[0] != '\0') {
-          host_ed25519_hex.assign(ed_buf);
-        }
+      out_peers = mesh_status::checked_peers(report, vibe_probe_stun_endpoint_identity);
+#else
+      out_peers = mesh_status::checked_peers(report, nullptr);
 #endif
-        const uint32_t rtt_ms = stun_rtt_us > 0
-          ? std::max(1U, static_cast<uint32_t>((stun_rtt_us + 500) / 1000))
-          : (pipe_rtt_us > 0 ? std::max(1U, static_cast<uint32_t>((pipe_rtt_us + 500) / 1000)) : 0U);
-        out_peers.push_back({
-          {"peer_id", p.value("peer_id", 0U)},
-          {"hostname", hostname},
-          {"virtual_ipv4", vip},
-          {"endpoint", vsp_ep},
-          {"ed25519_pubkey_hex", host_ed25519_hex},
-          {"ula_endpoint", p.value("ula_endpoint", std::string {})},
-          {"link_kind", link_kind},
-          // A server may relay discovery RPCs only. Until a direct path
-          // exists, do not suggest a media relay or select its stream tier.
-          {"route_kind", report.value("strict_p2p_only", false) && link_kind == "MeteredRelay"
-                            ? std::string("Unknown") : p.value("route_kind", std::string("Unknown"))},
-          {"tunnel_proto", p.value("tunnel_proto", std::string {})},
-          {"rtt_ms", rtt_ms},
-          {"vsp_reachable", stun_rtt_us > 0 && host_ed25519_hex.size() == 64},
-        });
-      }
       return nlohmann::json {
         {"ok", true},
         {"connected", report.value("bootstrap_connected", false)},

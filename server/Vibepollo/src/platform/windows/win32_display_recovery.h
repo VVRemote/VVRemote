@@ -14,9 +14,7 @@
     #define NOMINMAX
   #endif
   #include <windows.h>
-  #include <aclapi.h>
   #include <cfgmgr32.h>
-  #include <sddl.h>
   #include <winioctl.h>
 
   #include <cstddef>
@@ -71,31 +69,12 @@ namespace platf::display_recovery {
     return alive;
   }
 
-  inline void apply_shared_file_acl(const std::filesystem::path &target) noexcept {
-    std::error_code ec;
-    if (!std::filesystem::exists(target, ec)) return;
-    PSECURITY_DESCRIPTOR sd = nullptr;
-    if (!ConvertStringSecurityDescriptorToSecurityDescriptorW(
-          L"D:P(A;OICI;GA;;;SY)(A;OICI;GA;;;BA)(A;OICI;GRGWGXSD;;;AU)",
-          SDDL_REVISION_1, &sd, nullptr)) {
-      return;
-    }
-    BOOL present = FALSE, defaulted = FALSE;
-    PACL dacl = nullptr;
-    if (GetSecurityDescriptorDacl(sd, &present, &dacl, &defaulted) && present && dacl != nullptr) {
-      std::wstring wide = target.wstring();
-      (void) SetNamedSecurityInfoW(
-        wide.data(), SE_FILE_OBJECT,
-        DACL_SECURITY_INFORMATION | PROTECTED_DACL_SECURITY_INFORMATION,
-        nullptr, nullptr, dacl, nullptr
-      );
-    }
-    LocalFree(sd);
-  }
+  // The host supervisor owns the machine directory and its inheritable
+  // permissions. Display recovery must never widen the host store's DACL.
 
   inline std::filesystem::path shared_display_state_dir() noexcept {
-    if (const char *override_dir = std::getenv("VIBE_HOST_CONFIG_DIR");
-        override_dir != nullptr && override_dir[0] != '\0') {
+    if (const wchar_t *override_dir = _wgetenv(L"VIBE_HOST_CONFIG_DIR");
+        override_dir != nullptr && override_dir[0] != L'\0') {
       std::error_code ec;
       std::filesystem::path p(override_dir);
       std::filesystem::create_directories(p, ec);
@@ -108,7 +87,6 @@ namespace platf::display_recovery {
       : std::filesystem::path(L"C:\\ProgramData\\VVRemote");
     std::error_code ec;
     std::filesystem::create_directories(dir, ec);
-    apply_shared_file_acl(dir);
     return dir;
   }
 
@@ -220,7 +198,6 @@ namespace platf::display_recovery {
       std::filesystem::copy_file(tmp, dst, std::filesystem::copy_options::overwrite_existing, ec);
       std::filesystem::remove(tmp, ec);
     }
-    apply_shared_file_acl(dst);
   }
 
   inline bool load_physical_topology(
@@ -374,7 +351,6 @@ namespace platf::display_recovery {
       std::filesystem::copy_file(tmp, dst, std::filesystem::copy_options::overwrite_existing, ec);
       std::filesystem::remove(tmp, ec);
     }
-    apply_shared_file_acl(dst);
   }
 
   inline CrossSessionDisplayState read_cross_session_display_state() noexcept {

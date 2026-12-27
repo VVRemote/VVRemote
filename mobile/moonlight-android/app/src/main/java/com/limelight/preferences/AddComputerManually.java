@@ -20,8 +20,10 @@ import com.limelight.utils.Dialog;
 import com.limelight.utils.NetHelper;
 import com.limelight.utils.SafeServiceBinder;
 import com.limelight.utils.ServerHelper;
+import com.limelight.utils.VibeDialogs;
 import com.limelight.utils.VibeProgressDialog;
 import com.limelight.utils.UiHelper;
+import com.limelight.vibe.ExternalPairingLink;
 import com.limelight.vibe.VibeHostDiscoveryBridge;
 
 import androidx.appcompat.app.AlertDialog;
@@ -33,6 +35,7 @@ import android.net.Uri;
 import android.os.Bundle;
 import android.view.KeyEvent;
 import android.view.View;
+import android.view.WindowManager;
 import android.view.inputmethod.EditorInfo;
 import android.view.inputmethod.InputMethodManager;
 import android.widget.TextView;
@@ -40,8 +43,13 @@ import android.widget.Toast;
 
 import androidx.annotation.NonNull;
 import androidx.appcompat.app.AppCompatActivity;
+import androidx.lifecycle.Lifecycle;
+import androidx.lifecycle.ViewModelProvider;
 
 public class AddComputerManually extends AppCompatActivity {
+    private static final String STATE_EXTERNAL_PAIRING = "externalPairing";
+    private ExternalPairingLink externalLink;
+    private AlertDialog confirmation;
     private TextView hostText;
     private volatile ComputerManagerService.ComputerManagerBinder managerBinder;
     private final LinkedBlockingQueue<String> computersToAdd = new LinkedBlockingQueue<>();
@@ -90,8 +98,13 @@ public class AddComputerManually extends AppCompatActivity {
                 });
             } catch (Exception e) {
                 dialog.dismiss();
+                int message = com.limelight.vibe.EnrollmentFailure.messageFor(e);
+                if (externalLink != null && message == android.R.string.cancel) {
+                    runOnUiThread(this::finish);
+                    return;
+                }
                 Dialog.displayDialog(this, getString(R.string.conn_error_title),
-                        getString(com.limelight.vibe.EnrollmentFailure.messageFor(e)), false);
+                        getString(message), externalLink != null);
             }
             return;
         }
@@ -233,6 +246,8 @@ public class AddComputerManually extends AppCompatActivity {
 
     @Override
     protected void onDestroy() {
+        dismissConfirmation();
+        if (externalLink != null) computersToAdd.clear();
         joinAddThread();
         serviceBinder.unbind(this);
         managerBinder = null;
@@ -248,9 +263,17 @@ public class AddComputerManually extends AppCompatActivity {
         String server;
         String query;
         Uri data = getIntent().getData();
+        boolean restoredLink = savedInstanceState != null && savedInstanceState.getBoolean(STATE_EXTERNAL_PAIRING);
+        if (restoredLink || (data != null && "vsp".equalsIgnoreCase(data.getScheme()))) {
+            UiHelper.setLocale(this);
+            getWindow().setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_STATE_ALWAYS_HIDDEN);
+            showExternalConfirmation(getIntent(), restoredLink);
+            return;
+        }
         if (Intent.ACTION_VIEW.equals(action) && data != null) {
-            if ("vsp".equalsIgnoreCase(data.getScheme())) {
-                computersToAdd.add(data.toString());
+            if (!"art".equalsIgnoreCase(data.getScheme()) || !data.isHierarchical()) {
+                finish();
+                return;
             }
             int port = data.getPort();
 
@@ -323,8 +346,7 @@ public class AddComputerManually extends AppCompatActivity {
             }
         });
 
-        serviceBinder.bind(this, new Intent(AddComputerManually.this,
-                ComputerManagerService.class), Service.BIND_AUTO_CREATE);
+        bindComputerManager();
 
         if (data == null || server == null || query == null) {
             return;
@@ -340,7 +362,7 @@ public class AddComputerManually extends AppCompatActivity {
                 hostName = server;
             }
 
-            AlertDialog.Builder builder = com.limelight.utils.VibeDialogs.builder(this);
+            AlertDialog.Builder builder = VibeDialogs.builder(this);
             builder.setTitle(R.string.pair_pc_confirm_title);
             builder.setMessage(getString(R.string.pair_pc_confirm_message, hostName));
 
@@ -355,6 +377,75 @@ public class AddComputerManually extends AppCompatActivity {
             AlertDialog dialog = builder.create();
             dialog.show();
         }
+    }
+
+    private boolean bindComputerManager() {
+        return serviceBinder.bind(this, new Intent(this, ComputerManagerService.class), Service.BIND_AUTO_CREATE);
+    }
+
+    @Override
+    protected void onSaveInstanceState(@NonNull Bundle state) {
+        if (externalLink != null) state.putBoolean(STATE_EXTERNAL_PAIRING, true);
+        super.onSaveInstanceState(state);
+    }
+
+    @Override
+    protected void onNewIntent(Intent intent) {
+        super.onNewIntent(intent);
+        // A new invitation cannot reuse the previous dialog or its approval.
+        if (confirmation != null) showExternalConfirmation(intent, false);
+    }
+
+    private void dismissConfirmation() {
+        AlertDialog dialog = confirmation;
+        confirmation = null;
+        if (dialog != null) dialog.dismiss();
+    }
+
+    private void showExternalConfirmation(Intent intent, boolean restoring) {
+        dismissConfirmation();
+        setIntent(new Intent(this, AddComputerManually.class));
+        externalLink = new ViewModelProvider(this).get(ExternalPairingLink.class);
+        if (!restoring && (!Intent.ACTION_VIEW.equals(intent.getAction()) || intent.getData() == null
+                || !externalLink.prepare(intent.getData()))) {
+            externalLink.take();
+            Toast.makeText(this, R.string.vv_pair_invalid, Toast.LENGTH_LONG).show();
+            finish();
+            return;
+        }
+        // After process death or a previous decision, the original launch Intent is stale.
+        if (!externalLink.isPending()) {
+            finish();
+            return;
+        }
+
+        AlertDialog dialog = VibeDialogs.builder(this)
+                .setTitle(R.string.vv_external_pair_title)
+                .setMessage(externalLink.message(this))
+                .setNegativeButton(R.string.cancel, null)
+                .setPositiveButton(R.string.vv_external_pair_accept, null)
+                .setOnDismissListener(closed -> {
+                    if (confirmation != closed) return;
+                    confirmation = null;
+                    externalLink.take();
+                    finish();
+                }).show();
+        confirmation = dialog;
+        dialog.getButton(AlertDialog.BUTTON_NEGATIVE).setOnClickListener(view -> dialog.cancel());
+        View accept = dialog.getButton(AlertDialog.BUTTON_POSITIVE);
+        accept.setFilterTouchesWhenObscured(true);
+        accept.setOnClickListener(view -> {
+            if (confirmation != dialog || !dialog.isShowing() || isFinishing() || isDestroyed()
+                    || !getLifecycle().getCurrentState().isAtLeast(Lifecycle.State.RESUMED)) return;
+            String approved = externalLink.take();
+            dismissConfirmation();
+            if (approved == null || !bindComputerManager()) {
+                Toast.makeText(this, R.string.vv_pair_local_error, Toast.LENGTH_LONG).show();
+                finish();
+                return;
+            }
+            computersToAdd.add(approved);
+        });
     }
 
     @Override

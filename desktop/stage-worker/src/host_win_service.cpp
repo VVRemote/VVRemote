@@ -121,6 +121,11 @@ namespace vibe::host_daemon::win_service {
       if (host_tok == nullptr) {
         return nullptr;
       }
+      // Use the same token for the storage grant and the child process.
+      if (!host_storage::prepare_service_directory(host_tok)) {
+        CloseHandle(host_tok);
+        return nullptr;
+      }
 
       PROCESS_INFORMATION pi {};
       const auto do_spawn = [&](HANDLE inherited_secret_pipe) noexcept -> bool {
@@ -138,7 +143,9 @@ namespace vibe::host_daemon::win_service {
             const auto *p = static_cast<const wchar_t *>(raw_env);
             while (*p != L'\0') {
               const std::size_t entry_len = std::wcslen(p) + 1U;
-              custom_env.insert(custom_env.end(), p, p + entry_len);
+              constexpr wchar_t config_override[] = L"VIBE_HOST_CONFIG_DIR=";
+              if (_wcsnicmp(p, config_override, std::size(config_override) - 1) != 0)
+                custom_env.insert(custom_env.end(), p, p + entry_len);
               p += entry_len;
             }
             DestroyEnvironmentBlock(raw_env);
@@ -224,6 +231,18 @@ namespace vibe::host_daemon::win_service {
       g_svc_status_handle = RegisterServiceCtrlHandlerExW(kVvHostServiceNameW, &win_service_ctrl_handler, nullptr);
       if (g_svc_status_handle == nullptr) return;
       report_win_service_status(SERVICE_START_PENDING, NO_ERROR, 3000);
+      // Secure legacy data before starting either agent, even if the interactive
+      // desktop is not available yet. The child launch verifies it again.
+      SetEnvironmentVariableW(L"VIBE_HOST_CONFIG_DIR", nullptr);
+      {
+        host_storage::Handle initial_user;
+        const DWORD sid = win_session::resolve_active_interactive_session_id();
+        if (sid != 0U && sid != 0xFFFFFFFFU) WTSQueryUserToken(sid, &initial_user.value);
+        if (!host_storage::prepare_service_directory(initial_user.value)) {
+          report_win_service_status(SERVICE_STOPPED, ERROR_ACCESS_DENIED, 0);
+          return;
+        }
+      }
       g_svc_stop_event = CreateEventW(nullptr, TRUE, FALSE, nullptr);
       g_svc_session_change_event = CreateEventW(nullptr, FALSE, FALSE, nullptr);
       (void) service_broker::ApplyLeastPrivilegeServiceDaclToInstalledService(kVvHostServiceNameAscii);
@@ -252,6 +271,13 @@ namespace vibe::host_daemon::win_service {
       bool child_is_prelogin = false;
       DWORD external_host_sid = 0xFFFFFFFFU;
       DWORD last_active_sid = 0xFFFFFFFFU;
+      bool system_only = false;
+      const auto adopt_external_host = [&](DWORD sid) {
+        // Never take a SID from an IPC peer or its environment.
+        host_storage::Handle token;
+        if (WTSQueryUserToken(sid, &token.value) && host_storage::prepare_service_directory(token.value))
+          external_host_sid = sid;
+      };
 
       auto stop_session_child = [&](HANDLE &proc, DWORD sid) noexcept {
         if (sid != 0xFFFFFFFFU && sid != 0U) {
@@ -291,12 +317,14 @@ namespace vibe::host_daemon::win_service {
           }
           if (external_host_sid == 0xFFFFFFFFU) {
             winlogon_agent.stop();
+            if (!system_only) system_only = host_storage::prepare_service_directory();
           }
           last_active_sid = 0xFFFFFFFFU;
         } else {
+          system_only = false;
           if (child_proc == nullptr && external_host_sid == 0xFFFFFFFFU &&
               is_external_host_alive_in_session(active_sid)) {
-            external_host_sid = active_sid;
+            adopt_external_host(active_sid);
           }
           DWORD host_sid = (child_proc != nullptr) ? child_session : external_host_sid;
           const bool same_sid_prelogin_upgrade =
@@ -311,6 +339,7 @@ namespace vibe::host_daemon::win_service {
           // with zero QUIC interruption, and migrate daemon ownership once idle.
           if ((same_sid_prelogin_upgrade || different_logged_in_user) && !preserve_live_stream) {
             stop_session_child(child_proc, host_sid);
+            (void) host_storage::prepare_service_directory();
             external_host_sid = 0xFFFFFFFFU;
             host_sid = 0xFFFFFFFFU;
             winlogon_agent.stop();
@@ -332,14 +361,16 @@ namespace vibe::host_daemon::win_service {
                 active_sid, sys_tok, false /*service_owns_child_host*/, external_host_sid
               );
             } else if (is_external_host_alive_in_session(active_sid)) {
-              external_host_sid = active_sid;
+              adopt_external_host(active_sid);
               if (winlogon_agent.is_alive_in_session(active_sid, active_sid) &&
                   winlogon_agent.active_session_auth_secret() != 0ULL) {
                 winlogon_agent.stop();
               }
-              (void) winlogon_agent.ensure_running(
-                active_sid, sys_tok, false /*service_owns_child_host*/, active_sid
-              );
+              if (external_host_sid == active_sid) {
+                (void) winlogon_agent.ensure_running(
+                  active_sid, sys_tok, false /*service_owns_child_host*/, active_sid
+                );
+              }
             } else {
               if (winlogon_agent.is_alive_in_session(active_sid, active_sid) &&
                   winlogon_agent.active_session_auth_secret() == 0ULL) {

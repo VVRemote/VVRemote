@@ -59,6 +59,8 @@ namespace vibe::local_ipc {
   /**
    * @brief Pluggable host control backend interface so both production `VspHostCoordinator` and
    *        deterministic unit/CI tests drive the exact same IPC framing, ACL, and JSON-RPC router.
+   *        Distinct client connections can enter the backend concurrently. Each backend
+   *        protects its mutable state, and each connection dispatches frames in order.
    */
   class IVspLocalHostControlBackend {
   public:
@@ -124,16 +126,14 @@ namespace vibe::local_ipc {
     [[nodiscard]] nlohmann::json dispatch_json_rpc(const nlohmann::json &request) noexcept;
 
   private:
-    void accept_loop_unix();
-    void handle_client_fd_unix(int client_fd) noexcept;
-    void accept_loop_windows();
+    struct Io;
+    void serve(std::size_t slot) noexcept;
+    void stop_locked() noexcept;
 
     std::shared_ptr<IVspLocalHostControlBackend> backend_;
     LocalIpcServerOptions options_;
     std::atomic<bool> running_ {false};
-    std::atomic<bool> stop_requested_ {false};
-    int listen_fd_ = -1;
-    std::thread accept_thread_;
+    std::unique_ptr<Io> io_;
     mutable std::mutex lifecycle_mutex_;
   };
 

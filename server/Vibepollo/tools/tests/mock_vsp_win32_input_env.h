@@ -191,6 +191,8 @@ extern "C" {
     return 22;
   }
   inline void vibe_server_stop(uint64_t) {}
+  inline int vibe_server_wait_host_pump(uint64_t, uint32_t) { return -1; }
+  inline void vibe_server_wake_host_pump(uint64_t) {}
   inline int vibe_server_authorize_ed25519(uint64_t, const char *k, uint32_t perms) {
     if (k) {
       g_authorized_keys_mock.emplace_back(k);

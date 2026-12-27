@@ -244,11 +244,11 @@ pub(crate) fn drain_tunnel_batch(
                                     host_ed25519,
                                     &mut resp_buf,
                                 );
-                            let _ = tun.try_send_datagram(
+                            let _ = tun.try_send_datagram_slice(
                                 src_peer_id,
                                 norm_epoch,
                                 crate::transport_ula::TunnelTrafficClass::RealtimeControlOrAudio,
-                                Bytes::copy_from_slice(&resp_buf[..resp_len]),
+                                &resp_buf[..resp_len],
                             );
                         }
                     } else if prflx_filter.try_complete_outbound_stun_response(&payload) {

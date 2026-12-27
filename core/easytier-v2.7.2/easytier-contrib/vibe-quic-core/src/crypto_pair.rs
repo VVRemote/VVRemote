@@ -168,17 +168,36 @@ impl VibeIdentity {
 
 /// Extracts the exact 32-byte raw Ed25519 public key from an RFC 8410 X.509 certificate DER.
 pub fn extract_ed25519_pubkey_from_cert_der(cert_der: &[u8]) -> Option<[u8; 32]> {
-    if cert_der.len() < 44 {
-        return None;
+    // Use the same certificate parser as rustls. Identity must come from the
+    // end-entity subjectPublicKeyInfo used for the handshake signature.
+    let der = CertificateDer::from(cert_der);
+    let cert = webpki::EndEntityCert::try_from(&der).ok()?;
+    let spki = cert.subject_public_key_info();
+    spki.as_ref().strip_prefix(&ED25519_SPKI_PREFIX)?.try_into().ok()
+}
+
+#[cfg(test)]
+mod certificate_tests {
+    use super::*;
+
+    #[test]
+    fn identity_key_matches_the_certificate_subject_key() {
+        let identity = VibeIdentity::generate("loopback").unwrap();
+        let pair = KeyPair::from_der(&identity.key_pkcs8_der).unwrap();
+        let expected: [u8; 32] = pair.public_key_raw().try_into().unwrap();
+        assert_eq!(extract_ed25519_pubkey_from_cert_der(&identity.cert_der), Some(expected));
+        assert_eq!(identity.ed25519_pubkey, expected);
     }
-    for idx in 0..=(cert_der.len() - 44) {
-        if cert_der[idx..idx + 12] == ED25519_SPKI_PREFIX {
-            let mut pubkey = [0u8; 32];
-            pubkey.copy_from_slice(&cert_der[idx + 12..idx + 44]);
-            return Some(pubkey);
-        }
+
+    #[test]
+    fn incomplete_and_non_ed25519_certificates_are_not_identities() {
+        let mut der = VibeIdentity::generate("test").unwrap().cert_der;
+        der.pop();
+        assert!(extract_ed25519_pubkey_from_cert_der(&der).is_none());
+        let other = Certificate::from_params(CertificateParams::default()).unwrap();
+        assert!(extract_ed25519_pubkey_from_cert_der(&other.serialize_der().unwrap()).is_none());
+        assert!(extract_ed25519_pubkey_from_cert_der(&[]).is_none());
     }
-    None
 }
 
 /// Parses an SSH/WireGuard-style `vibe-ed25519 <64-hex> [comment]` or bare `<64-hex>` public key.

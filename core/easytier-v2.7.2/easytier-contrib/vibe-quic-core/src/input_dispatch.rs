@@ -62,6 +62,7 @@ impl VibeQuicClient {
         if self.connection.close_reason().is_some() {
             return false;
         }
+        self.flush_pointer();
         self.keyboard.release_all();
         if let Some(ring) = self
             .key_edge_rings

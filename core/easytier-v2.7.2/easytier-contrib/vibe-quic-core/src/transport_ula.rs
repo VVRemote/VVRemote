@@ -86,6 +86,22 @@ pub trait InProcessTunnelEndpoint: Send + Sync + 'static {
         traffic_class: TunnelTrafficClass,
         payload: Bytes,
     ) -> io::Result<()>;
+    /// Quinn lends the transmit buffer only for the duration of this call.
+    /// Adapters with their own framing can copy directly into the queued packet.
+    fn try_send_datagram_slice(
+        &self,
+        dst_peer_id: u32,
+        wire_path_epoch: u8,
+        traffic_class: TunnelTrafficClass,
+        payload: &[u8],
+    ) -> io::Result<()> {
+        self.try_send_datagram(
+            dst_peer_id,
+            wire_path_epoch,
+            traffic_class,
+            Bytes::copy_from_slice(payload),
+        )
+    }
     fn poll_recv_datagram(&self, cx: &mut Context<'_>) -> Poll<Option<(u32, u8, Bytes)>>;
     fn classify_peer_link(
         &self,

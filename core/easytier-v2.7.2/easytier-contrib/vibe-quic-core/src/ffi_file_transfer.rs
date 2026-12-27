@@ -16,11 +16,11 @@ use crate::congestion::SharedGccPacingHandle;
 use crate::controller_route::ControllerRoute;
 use crate::crypto_pair::{hex_decode_32, hex_encode};
 use crate::file_transfer::{
-    ACTION_DOWNLOAD_CHUNK, ACTION_DOWNLOAD_EOF, ACTION_ERROR, ACTION_OK, ACTION_UPLOAD_ABORT,
+    ACTION_DOWNLOAD_CHUNK, ACTION_DOWNLOAD_EOF, ACTION_ERROR, ACTION_OK,
     ACTION_UPLOAD_CHUNK, ACTION_UPLOAD_COMMIT, ActiveClientFileStream, ERR_CODE_SOURCE_DELETED,
     ERR_CODE_SOURCE_MODIFIED, StandaloneFileSession, client_list_dir_json, client_mkdir_remote,
     client_open_download_stream, client_open_upload_stream, client_walk_dir_json,
-    os_default_downloads_dir, pull_host_offer_to_local_dir, upload_local_path_resumable,
+    close_uncommitted_upload, pull_host_offer_to_local_dir, upload_local_path_resumable,
 };
 use crate::phys_dns::resolve_host_bypassing_fake_ip;
 use crate::{
@@ -183,13 +183,10 @@ pub unsafe extern "C" fn vibe_client_poll_host_offers_into_dir(
         if offers.is_empty() {
             return 0;
         }
+        // Leave an empty path for the transfer's disk worker to resolve.
         let save_dir = cstr_to_string(utf8_save_dir)
-            .map(|s| s.trim().to_string())
-            .filter(|s| !s.is_empty())
-            .map_or_else(
-                || os_default_downloads_dir().join("VVRemote"),
-                std::path::PathBuf::from,
-            );
+            .map(|s| std::path::PathBuf::from(s.trim()))
+            .unwrap_or_default();
         let count = offers.len() as c_int;
         for offer_js in offers {
             let conn = client.connection.clone();
@@ -644,15 +641,9 @@ pub extern "C" fn vibe_file_transfer_end(
                         }
                         None
                     } else {
-                        if delete_remote_part != 0 {
-                            let msg = FileTransferMessage {
-                                transfer_id: *transfer_id,
-                                action: ACTION_UPLOAD_ABORT,
-                                ..Default::default()
-                            };
-                            let _ = send_extension_message(tx, EXT_FRAME_FILE, &msg).await;
-                        }
-                        let _ = tx.finish();
+                        let _ = close_uncommitted_upload(
+                            tx, rx, *transfer_id, delete_remote_part != 0,
+                        ).await;
                         None
                     }
                 }

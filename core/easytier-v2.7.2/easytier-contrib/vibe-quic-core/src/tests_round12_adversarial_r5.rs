@@ -604,6 +604,8 @@ async fn test_r6_d1_d2_d3_d4_pause_e1_extended_e0_reentrant_close_historical_stu
         }
     }
     assert_eq!(edges, vec![(0x41, 1), (0x41, 0)], "tap replayed or legitimate hold expired");
+    let last = srv_arc.state.recent_inputs.lock().unwrap().back().copied().unwrap();
+    assert_eq!((last.input_seq, last.accum_mouse_x), (260, 260), "motion stopped mid-burst");
     cli_arc.keyboard.release_all();
     tokio::time::sleep(Duration::from_millis(55)).await;
     let mut released = vec![];

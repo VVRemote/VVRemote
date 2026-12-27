@@ -29,6 +29,10 @@
     <string name="vv_pair_again">Pair again</string>
     <string name="vv_pair_again_explain">%1$s could not verify the previous pairing. The computer may have been reinstalled or access revoked. Confirm the computer’s identity before pairing again.</string>
     <string name="vv_pair_scan_or_key">Scan or enter key</string>
+    <string name="vv_external_pair_title">Pair with this computer?</string>
+    <string name="vv_external_pair">An external link asks VV Remote to pair with %1$s and remember it as a trusted computer.\n\nPublic key fingerprint\n%2$s\n\nCheck this fingerprint on the computer. If you did not request pairing, cancel.</string>
+    <string name="vv_external_mesh_pair">An external link asks VV Remote to pair with %1$s over a private network and remember it as a trusted computer. Any changes to your network settings require separate confirmation.\n\nPublic key fingerprint\n%2$s\n\nCheck this fingerprint on the computer. If you did not request pairing, cancel.</string>
+    <string name="vv_external_pair_accept">Pair and trust</string>
     <string name="vv_pair_local_error">Pairing is unavailable on this device. Reopen VV Remote and try again.</string>
     <string name="vv_pair_invalid">This is not a complete pairing invitation. Generate a new code on the computer.</string>
     <string name="vv_pair_identity">The computer’s identity could not be verified. Check that the code belongs to the intended computer.</string>

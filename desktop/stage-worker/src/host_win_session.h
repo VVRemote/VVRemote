@@ -1,7 +1,6 @@
 /**
  * @file desktop/stage-worker/src/host_win_session.h
- * @brief Windows multi-user host state directory (`%PROGRAMDATA%\VVRemote`) with shared
- *        multi-session DACL + automatic `%APPDATA%` migration, active interactive WTS session
+ * @brief Windows host state, token-scoped permissions, active interactive WTS session
  *        arbitration (physical console + RDP `WTSActive`), and cross-session graceful stop events.
  */
 #pragma once
@@ -17,171 +16,45 @@
     #define NOMINMAX
   #endif
   #include <windows.h>
-  #include <aclapi.h>
+  #include "host_win_storage.h"
   #include <sddl.h>
   #include <wtsapi32.h>
 #endif
 
 namespace vibe::host_daemon::win_session {
 
-  inline void apply_shared_host_acl(const std::filesystem::path &target) noexcept {
-#if defined(_WIN32)
-    std::error_code ec;
-    if (!std::filesystem::exists(target, ec)) {
-      return;
-    }
-    // Grant SYSTEM (SY) and Administrators (BA) Full Control, and all logged-in
-    // Authenticated Users (AU) Read/Write/Execute/Delete/Modify inheritance so switching
-    // between Windows user accounts (including Medium-IL LUA & Standard Users) preserves
-    // the exact same machine Ed25519 host identity and authorized client list.
-    PSECURITY_DESCRIPTOR sd = nullptr;
-    if (!ConvertStringSecurityDescriptorToSecurityDescriptorW(
-          L"D:P(A;OICI;GA;;;SY)(A;OICI;GA;;;BA)(A;OICI;GRGWGXSD;;;AU)",
-          SDDL_REVISION_1,
-          &sd,
-          nullptr
-        )) {
-      return;
-    }
-    BOOL dacl_present = FALSE;
-    BOOL dacl_defaulted = FALSE;
-    PACL dacl = nullptr;
-    if (GetSecurityDescriptorDacl(sd, &dacl_present, &dacl, &dacl_defaulted) && dacl_present && dacl != nullptr) {
-      std::wstring wide = target.wstring();
-      (void) SetNamedSecurityInfoW(
-        wide.data(),
-        SE_FILE_OBJECT,
-        DACL_SECURITY_INFORMATION | PROTECTED_DACL_SECURITY_INFORMATION,
-        nullptr,
-        nullptr,
-        dacl,
-        nullptr
-      );
-    }
-    LocalFree(sd);
-#else
-    (void) target;
-#endif
-  }
-
-  inline void migrate_legacy_per_user_host_files(
-    const std::filesystem::path &shared_dir,
-    const std::filesystem::path &per_user_dir
-  ) noexcept {
-#if defined(_WIN32)
-    std::error_code ec;
-    const auto shared_key = shared_dir / "host_identity.pkcs8";
-    const auto shared_state = shared_dir / "host_daemon_state.json";
-    const bool need_key = !std::filesystem::exists(shared_key, ec);
-    const bool need_state = !std::filesystem::exists(shared_state, ec);
-    if (!need_key && !need_state) {
-      return;
-    }
-
-    auto try_copy_from = [&](const std::filesystem::path &candidate_dir) -> bool {
-      if (candidate_dir.empty() || !std::filesystem::is_directory(candidate_dir, ec)) {
-        return false;
-      }
-      bool copied_any = false;
-      if (!std::filesystem::exists(shared_key, ec) &&
-          std::filesystem::is_regular_file(candidate_dir / "host_identity.pkcs8", ec)) {
-        if (std::filesystem::copy_file(
-              candidate_dir / "host_identity.pkcs8", shared_key,
-              std::filesystem::copy_options::skip_existing, ec
-            )) {
-          apply_shared_host_acl(shared_key);
-          copied_any = true;
-        }
-      }
-      if (!std::filesystem::exists(shared_state, ec) &&
-          std::filesystem::is_regular_file(candidate_dir / "host_daemon_state.json", ec)) {
-        if (std::filesystem::copy_file(
-              candidate_dir / "host_daemon_state.json", shared_state,
-              std::filesystem::copy_options::skip_existing, ec
-            )) {
-          apply_shared_host_acl(shared_state);
-          copied_any = true;
-        }
-      }
-      return copied_any;
-    };
-
-    (void) try_copy_from(per_user_dir);
-    if (std::filesystem::exists(shared_key, ec) && std::filesystem::exists(shared_state, ec)) {
-      return;
-    }
-
-    wchar_t sys_drive[MAX_PATH] = {};
-    const DWORD n = GetEnvironmentVariableW(L"SystemDrive", sys_drive, MAX_PATH);
-    const std::filesystem::path users_root = (n > 0 && n < MAX_PATH)
-      ? (std::filesystem::path(sys_drive) / "Users")
-      : std::filesystem::path(L"C:\\Users");
-    if (!std::filesystem::is_directory(users_root, ec)) {
-      return;
-    }
-    std::filesystem::path best_dir;
-    std::filesystem::file_time_type best_mtime {};
-    bool has_best = false;
-    for (const auto &entry : std::filesystem::directory_iterator(users_root, ec)) {
-      if (!entry.is_directory(ec)) continue;
-      const auto cand = entry.path() / "AppData" / "Roaming" / "VVRemote";
-      const auto cand_state = cand / "host_daemon_state.json";
-      const auto cand_key = cand / "host_identity.pkcs8";
-      const auto probe = std::filesystem::is_regular_file(cand_state, ec) ? cand_state
-                       : (std::filesystem::is_regular_file(cand_key, ec) ? cand_key : std::filesystem::path {});
-      if (probe.empty()) continue;
-      const auto mtime = std::filesystem::last_write_time(probe, ec);
-      if (!ec && (!has_best || mtime > best_mtime)) {
-        best_mtime = mtime;
-        best_dir = cand;
-        has_best = true;
-      }
-    }
-    if (has_best) {
-      (void) try_copy_from(best_dir);
-    }
-#else
-    (void) shared_dir;
-    (void) per_user_dir;
-#endif
-  }
-
   inline std::filesystem::path resolve_shared_host_config_dir(
-    const std::filesystem::path &per_user_fallback
+    const std::filesystem::path &per_user_fallback, bool self_test
   ) {
-    if (const char *override_dir = std::getenv("VIBE_HOST_CONFIG_DIR");
-        override_dir != nullptr && override_dir[0] != '\0') {
-      std::error_code ec;
-      std::filesystem::path custom(override_dir);
-      std::filesystem::create_directories(custom, ec);
-      return custom;
-    }
 #if defined(_WIN32)
-    wchar_t prog_data[MAX_PATH] = {};
-    const DWORD n = GetEnvironmentVariableW(L"PROGRAMDATA", prog_data, MAX_PATH);
-    const std::filesystem::path shared_dir = (n > 0 && n < MAX_PATH)
-      ? (std::filesystem::path(prog_data) / "VVRemote")
-      : std::filesystem::path(L"C:\\ProgramData\\VVRemote");
-    std::error_code ec;
-    std::filesystem::create_directories(shared_dir, ec);
-    apply_shared_host_acl(shared_dir);
-
-    const auto probe_path = shared_dir / (".acl_probe_" + std::to_string(GetCurrentProcessId()));
-    {
-      std::ofstream probe(probe_path, std::ios::binary | std::ios::trunc);
-      if (!probe.is_open()) {
-        return per_user_fallback;
-      }
-      probe << "ok";
-    }
-    std::filesystem::remove(probe_path, ec);
-
-    migrate_legacy_per_user_host_files(shared_dir, per_user_fallback);
-    apply_shared_host_acl(shared_dir / "host_identity.pkcs8");
-    apply_shared_host_acl(shared_dir / "host_daemon_state.json");
-    return shared_dir;
+    return host_storage::select_directory(per_user_fallback, self_test);
 #else
-    return per_user_fallback;
+    (void) self_test;
+    const char *custom = std::getenv("VIBE_HOST_CONFIG_DIR");
+    const auto dir = custom && *custom ? std::filesystem::path(custom) : per_user_fallback;
+    std::error_code ec;
+    std::filesystem::create_directories(dir, ec);
+    return dir;
+#endif
+  }
+
+  inline bool save_state(const std::filesystem::path &target, const std::string &json) {
+#if defined(_WIN32)
+    return host_storage::write_atomic(target, json);
+#else
+    const auto tmp = target.string() + ".tmp";
+    std::ofstream ofs(tmp, std::ios::binary | std::ios::trunc);
+    ofs << json;
+    ofs.close();
+    if (!ofs) return false;
+    std::error_code ec;
+    std::filesystem::rename(tmp, target, ec);
+    if (ec) {
+      std::filesystem::copy_file(tmp, target, std::filesystem::copy_options::overwrite_existing, ec);
+      if (ec) return false;
+      std::filesystem::remove(tmp, ec);
+    }
+    return true;
 #endif
   }
 

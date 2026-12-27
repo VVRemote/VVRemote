@@ -459,11 +459,11 @@ impl VibeHybridUdpSocket {
         let _rx = self.prflx_filter.register_outbound_stun_waiter(tx_id);
         let wire_epoch = normalize_tunnel_epoch(self.tunnel_epoch.load(Ordering::Relaxed));
         if tun
-            .try_send_datagram(
+            .try_send_datagram_slice(
                 dst_peer_id,
                 wire_epoch,
                 TunnelTrafficClass::RealtimeControlOrAudio,
-                Bytes::copy_from_slice(&req_buf[..req_len]),
+                &req_buf[..req_len],
             )
             .is_err()
         {
@@ -967,6 +967,31 @@ impl VibeHybridUdpSocket {
             TunnelTrafficClass::LossyVideoBulk
         }
     }
+    fn send_tunnel_segments(
+        &self,
+        tun: &dyn InProcessTunnelEndpoint,
+        dst_peer_id: u32,
+        dst_epoch: Option<u8>,
+        transmit: &Transmit,
+    ) -> io::Result<()> {
+        let sub_id = self.client_tunnel_sub_id.load(Ordering::Acquire);
+        if sub_id != 0 {
+            tun.bind_client_subscriber_peer(sub_id, dst_peer_id);
+        }
+        let is_client = self.is_client_uplink.load(Ordering::Acquire);
+        // Only a server replying to a ULA mirrors the peer's epoch.
+        let wire_epoch = normalize_tunnel_epoch(match dst_epoch {
+            Some(epoch) if !is_client => epoch,
+            _ => self.tunnel_epoch.load(Ordering::Relaxed),
+        });
+        let seg = transmit.segment_size.unwrap_or(transmit.contents.len()).max(1);
+        for chunk in transmit.contents.chunks(seg) {
+            let tc = self.classify_outbound_chunk(is_client, wire_epoch, chunk);
+            tun.try_send_datagram_slice(dst_peer_id, wire_epoch, tc, chunk)?;
+        }
+        Ok(())
+    }
+
     fn dispatch_transmit(&self, transmit: &Transmit) -> io::Result<()> {
         let dest_v6 = ensure_v6_socket_addr(transmit.destination);
         let actual_dst_v6 = match self.load_peer_override() {
@@ -980,50 +1005,13 @@ impl VibeHybridUdpSocket {
                     "stateless tunnel ULA prohibited without attached InProcessTunnelEndpoint",
                 ));
             };
-            let sub_id = self.client_tunnel_sub_id.load(Ordering::Acquire);
-            if sub_id != 0 {
-                tun.bind_client_subscriber_peer(sub_id, dst_peer_id);
-            }
-            let is_client = self.is_client_uplink.load(Ordering::Acquire);
-            let wire_epoch = if is_client {
-                normalize_tunnel_epoch(self.tunnel_epoch.load(Ordering::Relaxed))
-            } else {
-                normalize_tunnel_epoch(dst_epoch)
-            };
-            let seg = transmit
-                .segment_size
-                .unwrap_or(transmit.contents.len())
-                .max(1);
-            for chunk in transmit.contents.chunks(seg) {
-                let tc = self.classify_outbound_chunk(is_client, wire_epoch, chunk);
-                tun.try_send_datagram(dst_peer_id, wire_epoch, tc, Bytes::copy_from_slice(chunk))?;
-            }
-            return Ok(());
+            return self.send_tunnel_segments(tun.as_ref(), dst_peer_id, Some(dst_epoch), transmit);
         }
 
         let actual_unmapped = unmap_v4_socket_addr(actual_dst_v6);
         if let Some(tun) = self.tunnel_endpoint() {
             if let Some(dst_peer_id) = tun.resolve_virtual_ip(actual_unmapped.ip()) {
-                let sub_id = self.client_tunnel_sub_id.load(Ordering::Acquire);
-                if sub_id != 0 {
-                    tun.bind_client_subscriber_peer(sub_id, dst_peer_id);
-                }
-                let is_client = self.is_client_uplink.load(Ordering::Acquire);
-                let wire_epoch = normalize_tunnel_epoch(self.tunnel_epoch.load(Ordering::Relaxed));
-                let seg = transmit
-                    .segment_size
-                    .unwrap_or(transmit.contents.len())
-                    .max(1);
-                for chunk in transmit.contents.chunks(seg) {
-                    let tc = self.classify_outbound_chunk(is_client, wire_epoch, chunk);
-                    tun.try_send_datagram(
-                        dst_peer_id,
-                        wire_epoch,
-                        tc,
-                        Bytes::copy_from_slice(chunk),
-                    )?;
-                }
-                return Ok(());
+                return self.send_tunnel_segments(tun.as_ref(), dst_peer_id, None, transmit);
             }
             if crate::transport_ula::is_easytier_virtual_ipv4(actual_unmapped.ip()) {
                 return Err(io::Error::new(

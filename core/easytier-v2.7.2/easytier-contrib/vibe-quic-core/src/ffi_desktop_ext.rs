@@ -245,6 +245,27 @@ pub extern "C" fn vibe_server_active_media_session_id(server_handle: u64) -> u64
     })
 }
 
+/// One synchronous host pump per server. A signal survives the gap between
+/// checking for a launch and waiting. The caller must recheck authorization.
+#[unsafe(no_mangle)]
+pub extern "C" fn vibe_server_wait_host_pump(server_handle: u64, timeout_ms: u32) -> c_int {
+    ffi_catch!(-1, || {
+        let Some(srv) = get_server(server_handle) else { return -1 };
+        let timeout = std::time::Duration::from_millis(timeout_ms.min(250).into());
+        c_int::from(srv.state.host_pump.wait(timeout))
+    })
+}
+
+/// Interrupt the idle wait before joining the pump and releasing the runtime.
+#[unsafe(no_mangle)]
+pub extern "C" fn vibe_server_wake_host_pump(server_handle: u64) {
+    ffi_catch!((), || {
+        if let Some(srv) = get_server(server_handle) {
+            srv.state.host_pump.notify();
+        }
+    });
+}
+
 #[unsafe(no_mangle)]
 pub extern "C" fn vibe_client_network_timing(handle: u64) -> i64 {
     ffi_catch!(-1, || crate::get_client(handle).map_or(-1, |c| c.network_timing_us()))

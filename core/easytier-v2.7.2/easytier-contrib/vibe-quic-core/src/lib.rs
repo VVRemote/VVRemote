@@ -114,6 +114,7 @@ pub mod frame_diagnostics;
 pub mod input_timing;
 mod keyboard_stream;
 mod input_dispatch;
+mod pointer_dispatch;
 mod receiver_pressure;
 #[cfg(test)]
 mod tests_round18_external_audit;
@@ -159,6 +160,8 @@ mod tests_round3_audit;
 mod tests_round3_net_ltr;
 #[cfg(test)]
 mod tests_rx_gro;
+#[cfg(test)]
+mod tests_tx_tunnel;
 #[cfg(test)]
 mod tests_round4_audit;
 #[cfg(test)]

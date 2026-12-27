@@ -397,11 +397,7 @@ fn send_kbm_snapshot_inner(
         // Keyboard edges have their own ordered lane. A pointer sample never
         // republishes an earlier keystroke, even after a long sequence gap.
         let norm_vk = InputEdgeEvent::normalize_vk_code(edge_vk_code);
-        if has_edge != 0 && norm_vk & 0xFF != 0
-            && !c.keyboard.send(track_id, edge_is_down != 0, norm_vk)
-        {
-            return -1;
-        }
+        let key = (has_edge != 0 && norm_vk & 0xFF != 0).then_some((edge_is_down != 0, norm_vk));
         let pkt = InputSnapshotPacket {
             track_id,
             controller_id: CONTROLLER_ID_KEYBOARD_MOUSE,
@@ -420,7 +416,7 @@ fn send_kbm_snapshot_inner(
             edges: [InputEdgeEvent::empty(); 3],
             pointer_mode_and_mods: mode_and_mods,
         };
-        if c.send_pointer_snapshot(&pkt).is_ok() {
+        if c.send_pointer_with_key(&pkt, key).is_ok() {
             0
         } else {
             -1

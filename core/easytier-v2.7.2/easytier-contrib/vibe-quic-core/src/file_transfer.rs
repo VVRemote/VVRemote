@@ -1,8 +1,7 @@
 //! Server-side bidirectional QUIC stream handlers (`vsp.file.v1` & `vibe-file/1`) and
 //! Host-to-Controller file/folder push dispatcher.
 
-use std::fs::{self, File, OpenOptions};
-use std::io::{Read, Seek, SeekFrom, Write};
+use std::fs;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
@@ -22,6 +21,12 @@ use crate::protocol::{
     write_control_frame,
 };
 use crate::server::VibeServerState;
+
+pub(crate) mod source;
+pub(crate) mod staging;
+
+use source::{SendFailure, Source};
+use staging::StagedFile;
 
 pub use crate::file_transfer_batch::*;
 pub use crate::file_transfer_client::*;
@@ -86,13 +91,6 @@ struct DownloadReqSpec {
     offer_id: u64,
     #[serde(default)]
     resume_offset: u64,
-}
-
-#[derive(Debug, Serialize, Deserialize)]
-struct StagingMeta {
-    size: i64,
-    fp_hex: String,
-    updated_ms: u64,
 }
 
 pub(crate) async fn send_file_msg(tx: &mut SendStream, msg: &FileTransferMessage) -> Result<(), String> {
@@ -230,15 +228,17 @@ pub(crate) async fn serve_bi_stream_after_header(
             let Some(rel) = sanitize_relative_transfer_path(&spec.rel_path) else {
                 return send_file_msg(tx, &err_msg(ERR_CODE_GENERIC, "invalid relative folder path")).await;
             };
-            let base = if spec.base_dir.trim().is_empty() {
-                state.file_hub.effective_default_dir()
-            } else {
-                PathBuf::from(spec.base_dir.trim())
-            };
-            let full = base.join(rel);
-            let res = tokio::task::spawn_blocking(move || fs::create_dir_all(&full))
-                .await
-                .map_err(|e| e.to_string())?;
+            let hub = state.file_hub.clone();
+            let res = tokio::task::spawn_blocking(move || {
+                let base = if spec.base_dir.trim().is_empty() {
+                    hub.effective_default_dir()
+                } else {
+                    PathBuf::from(spec.base_dir.trim())
+                };
+                fs::create_dir_all(base.join(rel))
+            })
+            .await
+            .map_err(|e| e.to_string())?;
             match res {
                 Ok(()) => {
                     send_file_msg(
@@ -275,14 +275,11 @@ async fn handle_download_stream(
         return send_file_msg(tx, &err_msg(ERR_CODE_PERMISSION, "unauthorized offer path")).await;
     }
 
-    let target_for_fp = target.clone();
-    let fp_res = tokio::task::spawn_blocking(move || compute_file_fingerprint(&target_for_fp))
-        .await
-        .map_err(|e| e.to_string())?;
-    let (cur_size, cur_mtime_ms, cur_fp) = match fp_res {
-        Ok(v) => v,
+    let source = match Source::open(target).await {
+        Ok(source) => source,
         Err(code) => return send_file_msg(tx, &err_msg(code, "source file unavailable")).await,
     };
+    let (cur_size, cur_mtime_ms, cur_fp) = (source.size, source.mtime_ms, source.fingerprint);
 
     let can_resume = spec.resume_offset > 0
         && spec.resume_offset <= cur_size
@@ -305,74 +302,36 @@ async fn handle_download_stream(
     )
     .await?;
 
-    let mut file = match File::open(&target) {
-        Ok(f) => f,
-        Err(_) => return send_file_msg(tx, &err_msg(ERR_CODE_SOURCE_DELETED, "source file deleted")).await,
-    };
-    if start_offset > 0 && file.seek(SeekFrom::Start(start_offset)).is_err() {
-        return send_file_msg(tx, &err_msg(ERR_CODE_SOURCE_MODIFIED, "seek failed")).await;
-    }
-
-    let mut offset = start_offset;
-    let mut buf = vec![0u8; FILE_CHUNK_BYTES];
-    while offset < cur_size {
-        let want = ((cur_size - offset) as usize).min(FILE_CHUNK_BYTES);
-        let n = match file.read(&mut buf[..want]) {
-            Ok(0) => break,
-            Ok(n) => n,
-            Err(_) => {
-                return send_file_msg(tx, &err_msg(ERR_CODE_SOURCE_DELETED, "read interrupted")).await;
-            }
-        };
-        state.pacing_handle.notify_bulk_stream_activity(n);
-        send_file_msg(
-            tx,
-            &FileTransferMessage {
-                transfer_id: req.transfer_id,
-                action: ACTION_DOWNLOAD_CHUNK,
-                total_bytes: cur_size,
-                chunk_offset: offset,
-                chunk_bytes: buf[..n].to_vec(),
-                ..Default::default()
-            },
-        )
-        .await?;
-        offset += n as u64;
-    }
-
-    let target_check = target.clone();
-    let post_check = tokio::task::spawn_blocking(move || compute_file_fingerprint(&target_check))
-        .await
-        .map_err(|e| e.to_string())?;
-    match post_check {
-        Err(code) => send_file_msg(tx, &err_msg(code, "source deleted during transfer")).await,
-        Ok((after_sz, after_mt, after_fp))
-            if offset != cur_size
-                || after_sz != cur_size
-                || after_mt != cur_mtime_ms
-                || after_fp != cur_fp =>
-        {
-            send_file_msg(
-                tx,
-                &err_msg(ERR_CODE_SOURCE_MODIFIED, "source modified during transfer"),
-            )
-            .await
+    match source.send(
+        tx,
+        &state.pacing_handle,
+        ACTION_DOWNLOAD_CHUNK,
+        req.transfer_id,
+        start_offset,
+    ).await {
+        Err(SendFailure::Stream(message)) => return Err(message),
+        Err(SendFailure::Source(code)) => {
+            let detail = match code {
+                ERR_CODE_SOURCE_DELETED => "source deleted during transfer",
+                ERR_CODE_SOURCE_MODIFIED => "source modified during transfer",
+                _ => "source read failed",
+            };
+            return send_file_msg(tx, &err_msg(code, detail)).await;
         }
-        Ok(_) => {
-            send_file_msg(
-                tx,
-                &FileTransferMessage {
-                    transfer_id: req.transfer_id,
-                    action: ACTION_DOWNLOAD_EOF,
-                    total_bytes: cur_size,
-                    chunk_offset: offset,
-                    sha256: cur_fp.to_vec(),
-                    ..Default::default()
-                },
-            )
-            .await
-        }
+        Ok(()) => {}
     }
+    send_file_msg(
+        tx,
+        &FileTransferMessage {
+            transfer_id: req.transfer_id,
+            action: ACTION_DOWNLOAD_EOF,
+            total_bytes: cur_size,
+            chunk_offset: cur_size,
+            sha256: cur_fp.to_vec(),
+            ..Default::default()
+        },
+    )
+    .await
 }
 
 async fn handle_upload_stream(
@@ -389,62 +348,18 @@ async fn handle_upload_stream(
     let Some(rel_path) = sanitize_relative_transfer_path(&spec.rel_path) else {
         return send_file_msg(tx, &err_msg(ERR_CODE_GENERIC, "invalid upload path")).await;
     };
-    let base_dir = if spec.base_dir.trim().is_empty() {
-        state.file_hub.effective_default_dir()
-    } else {
-        PathBuf::from(spec.base_dir.trim())
-    };
-    if fs::create_dir_all(&base_dir).is_err() {
-        return send_file_msg(tx, &err_msg(ERR_CODE_DISK_IO, "cannot create target directory")).await;
-    }
-
-    let final_target = base_dir.join(&rel_path);
-    let (part_path, meta_path) = staging_paths(&base_dir, &peer, &final_target);
     let expected_i64 = if open_req.chunk_offset == u64::MAX {
         -1i64
     } else {
         open_req.total_bytes as i64
     };
-
-    let mut accepted_offset = 0u64;
-    if expected_i64 >= 0
-        && !spec.fp_hex.is_empty()
-        && let Ok(meta_raw) = fs::read_to_string(&meta_path)
-        && let Ok(saved_meta) = serde_json::from_str::<StagingMeta>(&meta_raw)
-        && saved_meta.size == expected_i64
-        && saved_meta.fp_hex == spec.fp_hex
-        && let Ok(pm) = fs::metadata(&part_path)
-        && pm.len() <= expected_i64 as u64
-    {
-        accepted_offset = pm.len();
-    }
-
-    let mut part_file = if accepted_offset > 0 {
-        let mut f = OpenOptions::new()
-            .read(true)
-            .write(true)
-            .open(&part_path)
-            .map_err(|e| e.to_string())?;
-        f.seek(SeekFrom::Start(accepted_offset))
-            .map_err(|e| e.to_string())?;
-        f
-    } else {
-        let f = OpenOptions::new()
-            .create(true)
-            .write(true)
-            .truncate(true)
-            .open(&part_path)
-            .map_err(|e| e.to_string())?;
-        let m = StagingMeta {
-            size: expected_i64,
-            fp_hex: spec.fp_hex.clone(),
-            updated_ms: now_unix_ms(),
-        };
-        if let Ok(js) = serde_json::to_string(&m) {
-            let _ = fs::write(&meta_path, js);
-        }
-        f
+    let (mut part, base_dir, accepted_offset) = match StagedFile::open_upload(
+        state.file_hub.clone(), peer, &spec, &rel_path, expected_i64,
+    ).await {
+        Ok(opened) => opened,
+        Err(e) => return send_file_msg(tx, &err_msg(ERR_CODE_DISK_IO, e)).await,
     };
+    let final_target = base_dir.join(&rel_path);
 
     send_file_msg(
         tx,
@@ -497,15 +412,15 @@ async fn handle_upload_stream(
                 if frame.chunk_offset != written {
                     return send_file_msg(tx, &err_msg(ERR_CODE_GENERIC, "non-contiguous chunk offset")).await;
                 }
-                state
-                    .pacing_handle
-                    .notify_bulk_stream_activity(frame.chunk_bytes.len());
-                if !frame.chunk_bytes.is_empty()
-                    && part_file.write_all(&frame.chunk_bytes).is_err()
-                {
-                    return send_file_msg(tx, &err_msg(ERR_CODE_DISK_IO, "disk write failed")).await;
+                let n = frame.chunk_bytes.len();
+                state.pacing_handle.notify_bulk_stream_activity(n);
+                if n > 0 {
+                    part = match part.write(frame.chunk_bytes).await {
+                        Ok(next) => next,
+                        Err(e) => return send_file_msg(tx, &err_msg(ERR_CODE_DISK_IO, e)).await,
+                    };
                 }
-                written += frame.chunk_bytes.len() as u64;
+                written += n as u64;
                 if last_notice_tp.elapsed() >= Duration::from_millis(120) {
                     last_notice_tp = Instant::now();
                     let agg_done = spec.batch_done_bytes.saturating_add(written);
@@ -529,9 +444,7 @@ async fn handle_upload_stream(
                 }
             }
             ACTION_UPLOAD_ABORT => {
-                drop(part_file);
-                let _ = fs::remove_file(&part_path);
-                let _ = fs::remove_file(&meta_path);
+                part.discard().await?;
                 state.file_hub.push_notice(HostFileNotice {
                     transfer_id: notice_id,
                     kind: NOTICE_KIND_FAILED,
@@ -554,13 +467,10 @@ async fn handle_upload_stream(
                 .await;
             }
             ACTION_UPLOAD_COMMIT => {
-                let _ = part_file.flush();
-                drop(part_file);
                 if expected_i64 >= 0 && written != expected_i64 as u64 {
                     return send_file_msg(tx, &err_msg(ERR_CODE_SOURCE_MODIFIED, "size mismatch on commit")).await;
                 }
-                let _ = fs::remove_file(&meta_path);
-                let committed = match commit_part_to_destination(&part_path, &final_target) {
+                let committed = match part.commit(final_target).await {
                     Ok(p) => p,
                     Err(e) => return send_file_msg(tx, &err_msg(ERR_CODE_DISK_IO, e)).await,
                 };

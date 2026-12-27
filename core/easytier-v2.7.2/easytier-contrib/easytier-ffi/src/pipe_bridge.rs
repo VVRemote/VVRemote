@@ -85,6 +85,17 @@ impl InProcessTunnelEndpoint for EasyTierRawPipeBridge {
             .try_send_vsp_frame_ex(dst_peer_id, wire_path_epoch, traffic_class, payload)
     }
 
+    fn try_send_datagram_slice(
+        &self,
+        dst_peer_id: u32,
+        wire_path_epoch: u8,
+        traffic_class: TunnelTrafficClass,
+        payload: &[u8],
+    ) -> io::Result<()> {
+        self.pipe
+            .try_send_vsp_frame_slice(dst_peer_id, wire_path_epoch, traffic_class, payload)
+    }
+
     fn poll_recv_datagram(&self, cx: &mut Context<'_>) -> Poll<Option<(u32, u8, Bytes)>> {
         self.pipe.poll_recv_vsp_frame_with_epoch(cx)
     }

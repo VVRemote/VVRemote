@@ -104,6 +104,7 @@ pub struct VibeQuicClient {
     pub(crate) feedback_seq_counter: Arc<AtomicU32>,
     pub(crate) key_edge_rings: CachePadded<Mutex<HashMap<u8, RollingKeyEdgeRing>>>,
     pub(crate) input_dispatch: crate::input_dispatch::InputDispatch,
+    pub(crate) pointer: crate::pointer_dispatch::PointerDispatch,
     pub(crate) keyboard: crate::keyboard_stream::KeyboardSender,
     pub(crate) persistent_ctrl_bi:
         Arc<tokio::sync::Mutex<Option<(quinn::SendStream, quinn::RecvStream)>>>,
@@ -111,7 +112,7 @@ pub struct VibeQuicClient {
     pub(crate) persistent_clipboard_uni: PersistentUniChannel,
     pub(crate) persistent_touch_uni: PersistentUniChannel,
     pub(crate) file_transfer_pool: [PersistentUniChannel; Self::FILE_TRANSFER_POOL_LANES],
-    pub(crate) timing: crate::frame_diagnostics::FrameDiagnostics,
+    pub(crate) timing: Arc<crate::frame_diagnostics::FrameDiagnostics>,
     pub(crate) network_debug: Arc<crate::network_debug::ClientDebug>,
     pub(crate) liveness: PeerLivenessTracker,
     pub(crate) last_source_rotation: Mutex<Option<(Instant, u64)>>,
@@ -555,6 +556,7 @@ impl VibeQuicClient {
             hybrid_socket,
             logical_server_addr: server_addr,
             input_dispatch: Default::default(),
+            pointer: Default::default(),
             keyboard: crate::keyboard_stream::KeyboardSender::new(connection.clone()),
             connection,
             pacing_handle: pacing,
@@ -816,6 +818,7 @@ impl VibeQuicClient {
     /// Drops the local QUIC transport for reconnect without sending `NOTICE_CLIENT_TEARDOWN`,
     /// so the host retains its virtual display and privacy curtain during seamless reconnect.
     pub fn close_abrupt(&self) {
+        self.pointer.clear();
         self.stop_clipboard_feed();
         if self.connection.close_reason().is_none() {
             self.connection

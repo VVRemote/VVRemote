@@ -1,6 +1,6 @@
 /**
  * @file src/vsp_host_coordinator.cpp
- * @brief Deadlock-free `VspHostCoordinator` implementation (< 640 lines).
+ * @brief Host lifecycle and input pump for VSP sessions.
  *
  * Step-Loop, Gateway Port-Mapper, Privacy Curtain, Self-Loopback Guard & `SudoVDA` Lifecycle:
  *  1. **Zero-Drop Key Rotation & Single-Implementation Rust Gateway Port-Mapper**:
@@ -187,6 +187,11 @@ namespace vibe::coordinator {
   void VspHostCoordinator::stop_under_lifecycle_lock() noexcept {
     active_.store(false, std::memory_order_release);
     worker_stop_.store(true, std::memory_order_release);
+#if defined(VIBE_WITH_VSP_QUIC_FFI) || defined(VIBE_WITH_EASYTIER_FFI)
+    if (const auto rt = current_runtime()) {
+      vibe_server_wake_host_pump(rt->raw_server_handle());
+    }
+#endif
     gateway_port_mapper_active_.store(false, std::memory_order_release);
     runtime_snapshot_.store(nullptr, std::memory_order_release);
     std::thread worker_to_join;
@@ -302,6 +307,24 @@ namespace vibe::coordinator {
           while (!worker_stop_.load(std::memory_order_acquire)) {
             try {
               step_once(steady_now_us());
+#if defined(VIBE_WITH_VSP_QUIC_FFI) || defined(VIBE_WITH_EASYTIER_FFI)
+              // A still desktop is a live session. Only park after the disconnect
+              // step has released held inputs and reconciled the display.
+              if (!is_client_connected()) {
+                const auto rt = current_runtime();
+                if (!rt || worker_stop_.load(std::memory_order_acquire)) break;
+                uint64_t wait_us = policy::kEasyTierSnapshotSyncIntervalUs;
+                const auto deadline = vdd_lifecycle_.snapshot().grace_deadline_us;
+                if (deadline && !vdd_lifecycle_.is_privacy_screen_locked()) {
+                  const auto now = steady_now_us();
+                  wait_us = std::min(wait_us, deadline > now ? deadline - now : uint64_t {0});
+                }
+                // No lifecycle, step or runtime locks held. Rust remembers a
+                // launch or stop that occurred after step_once and before wait.
+                const auto timeout_ms = static_cast<uint32_t>((wait_us + 999) / 1000);
+                if (vibe_server_wait_host_pump(rt->raw_server_handle(), timeout_ms) >= 0) continue;
+              }
+#endif
             } catch (...) {
             }
             wait_timer.sleep_pump_interval();

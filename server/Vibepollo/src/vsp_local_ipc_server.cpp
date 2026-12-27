@@ -1,9 +1,10 @@
 /**
  * @file src/vsp_local_ipc_server.cpp
  * @brief Cross-platform implementation of `VspLocalIpcServer` and `CoordinatorLocalIpcBackend`
- *        (`unified-desktop-ui-fusion-architecture.md` §5.1, < 560 lines).
+ *        (`unified-desktop-ui-fusion-architecture.md` §5.1).
  */
 #include "vsp_local_ipc_server.h"
+#include "vsp_local_ipc_server_io.h"
 
 #include <algorithm>
 #include <array>
@@ -17,20 +18,6 @@
 #include "vibe_quic/vibe_quic_ffi.h"
 #include "vsp_host_coordinator.h"
 #include "vsp_network_policy.h"
-
-#if defined(_WIN32)
-  #include <accctrl.h>
-  #include <aclapi.h>
-  #include <sddl.h>
-#else
-  #include <cerrno>
-  #include <fcntl.h>
-  #include <sys/socket.h>
-  #include <sys/stat.h>
-  #include <sys/types.h>
-  #include <sys/un.h>
-  #include <unistd.h>
-#endif
 
 namespace vibe::local_ipc {
 
@@ -380,39 +367,6 @@ namespace vibe::local_ipc {
     };
 
 #if !defined(_WIN32)
-    bool read_exact_unix(int fd, uint8_t *buf, std::size_t len) noexcept {
-      std::size_t off = 0;
-      while (off < len) {
-        const ssize_t n = ::read(fd, buf + off, len - off);
-        if (n == 0) {
-          return false;
-        }
-        if (n < 0) {
-          if (errno == EINTR) {
-            continue;
-          }
-          return false;
-        }
-        off += static_cast<std::size_t>(n);
-      }
-      return true;
-    }
-
-    bool write_exact_unix(int fd, const uint8_t *buf, std::size_t len) noexcept {
-      std::size_t off = 0;
-      while (off < len) {
-        const ssize_t n = ::write(fd, buf + off, len - off);
-        if (n <= 0) {
-          if (n < 0 && errno == EINTR) {
-            continue;
-          }
-          return false;
-        }
-        off += static_cast<std::size_t>(n);
-      }
-      return true;
-    }
-
     bool verify_unix_peer_uid(int client_fd) noexcept {
   #if defined(__linux__)
       struct ucred cred {};
@@ -434,7 +388,7 @@ namespace vibe::local_ipc {
   #endif
     }
 #else
-    bool verify_windows_named_pipe_peer(HANDLE pipe_handle, const LocalIpcServerOptions &opts) noexcept {
+    bool verify_windows_named_pipe_peer(HANDLE pipe_handle, const LocalIpcServerOptions &opts) {
       if (!opts.verify_windows_peer_image_name) {
         return true;
       }
@@ -701,272 +655,78 @@ namespace vibe::local_ipc {
   }
 
   bool VspLocalIpcServer::start() {
-    std::lock_guard<std::mutex> lock(lifecycle_mutex_);
-    if (running_.load(std::memory_order_acquire)) {
+    std::lock_guard lock(lifecycle_mutex_);
+    if (is_running()) return true;
+    try {
+      auto io = std::make_unique<Io>();
+      if (!io->open(options_.endpoint_path)) return false;
+      io_ = std::move(io);
+      running_.store(true, std::memory_order_release);
+      for (std::size_t i = 0; i < io_->slots.size(); ++i) {
+        io_->slots[i].worker = std::thread([this, i] { serve(i); });
+      }
       return true;
-    }
-    stop_requested_.store(false, std::memory_order_release);
-
-#if defined(_WIN32)
-    running_.store(true, std::memory_order_release);
-    accept_thread_ = std::thread([this]() { accept_loop_windows(); });
-    std::this_thread::sleep_for(std::chrono::milliseconds(15));
-    return running_.load(std::memory_order_acquire);
-#else
-    sockaddr_un addr {};
-    if (options_.endpoint_path.empty() || options_.endpoint_path.size() >= sizeof(addr.sun_path)) {
+    } catch (...) {
+      stop_locked();
       return false;
     }
-    const std::filesystem::path sock_path(options_.endpoint_path);
-    const std::filesystem::path parent_dir = sock_path.parent_path();
-    std::error_code ec;
-    std::filesystem::create_directories(parent_dir, ec);
-    if (ec) {
-      return false;
-    }
-    struct stat st {};
-    if (::lstat(parent_dir.c_str(), &st) != 0 || !S_ISDIR(st.st_mode) || st.st_uid != ::geteuid()) {
-      return false;
-    }
-    if (::chmod(parent_dir.c_str(), 0700) != 0) {
-      return false;
-    }
-    ::unlink(options_.endpoint_path.c_str());
-
-    const int fd = ::socket(AF_UNIX, SOCK_STREAM, 0);
-    if (fd < 0) {
-      return false;
-    }
-    (void) ::fcntl(fd, F_SETFD, FD_CLOEXEC);
-    (void) ::fchmod(fd, 0600);
-
-    addr.sun_family = AF_UNIX;
-    std::memcpy(addr.sun_path, options_.endpoint_path.c_str(), options_.endpoint_path.size() + 1U);
-    if (::bind(fd, reinterpret_cast<const sockaddr *>(&addr), sizeof(addr)) != 0) {
-      ::close(fd);
-      return false;
-    }
-    if (::chmod(options_.endpoint_path.c_str(), 0600) != 0 || ::listen(fd, 16) != 0) {
-      ::close(fd);
-      ::unlink(options_.endpoint_path.c_str());
-      return false;
-    }
-    listen_fd_ = fd;
-    running_.store(true, std::memory_order_release);
-    accept_thread_ = std::thread([this]() { accept_loop_unix(); });
-    return true;
-#endif
   }
 
   void VspLocalIpcServer::stop() noexcept {
-    std::lock_guard<std::mutex> lock(lifecycle_mutex_);
-    if (!running_.load(std::memory_order_acquire) && !accept_thread_.joinable()) {
-      return;
-    }
-    stop_requested_.store(true, std::memory_order_release);
-#if defined(_WIN32)
-    const std::wstring wpath(options_.endpoint_path.begin(), options_.endpoint_path.end());
-    HANDLE wake = CreateFileW(wpath.c_str(), GENERIC_READ | GENERIC_WRITE, 0, nullptr, OPEN_EXISTING, 0, nullptr);
-    if (wake != INVALID_HANDLE_VALUE) {
-      CloseHandle(wake);
-    }
-#else
-    if (listen_fd_ >= 0) {
-      ::shutdown(listen_fd_, SHUT_RDWR);
-      ::close(listen_fd_);
-      listen_fd_ = -1;
-    }
-    ::unlink(options_.endpoint_path.c_str());
-#endif
-    if (accept_thread_.joinable()) {
-      accept_thread_.join();
-    }
+    std::lock_guard lock(lifecycle_mutex_);
+    stop_locked();
+  }
+
+  void VspLocalIpcServer::stop_locked() noexcept {
+    if (!io_) return;
     running_.store(false, std::memory_order_release);
+    io_->interrupt();
+    for (auto &slot : io_->slots) {
+      if (slot.worker.joinable()) slot.worker.join();
+    }
+    io_.reset();
   }
 
-  void VspLocalIpcServer::accept_loop_unix() {
-#if !defined(_WIN32)
-    while (!stop_requested_.load(std::memory_order_acquire)) {
-      const int cfd = ::accept(listen_fd_, nullptr, nullptr);
-      if (cfd < 0) {
-        if (errno == EINTR) {
-          continue;
-        }
-        break;
+  void VspLocalIpcServer::serve(std::size_t index) noexcept {
+    auto &slot = io_->slots[index];
+    while (is_running()) {
+      if (!io_->connect(slot)) {
+        io_->disconnect(slot, is_running());
+        if (is_running()) std::this_thread::sleep_for(std::chrono::milliseconds(5));
+        continue;
       }
-      (void) ::fcntl(cfd, F_SETFD, FD_CLOEXEC);
-      handle_client_fd_unix(cfd);
-      ::close(cfd);
-    }
-#endif
-  }
-
-  void VspLocalIpcServer::handle_client_fd_unix(int client_fd) noexcept {
-#if !defined(_WIN32)
-    if (!verify_unix_peer_uid(client_fd)) {
-      return;
-    }
-    while (!stop_requested_.load(std::memory_order_acquire)) {
-      std::array<uint8_t, 4> hdr {};
-      if (!read_exact_unix(client_fd, hdr.data(), hdr.size())) {
-        break;
-      }
-      const uint32_t frame_len = decode_frame_length_le(hdr);
-      if (!is_valid_frame_length(frame_len)) {
-        break;
-      }
-      std::string payload(frame_len, '\0');
-      if (!read_exact_unix(client_fd, reinterpret_cast<uint8_t *>(payload.data()), frame_len)) {
-        break;
-      }
-      nlohmann::json resp;
       try {
-        resp = dispatch_json_rpc(nlohmann::json::parse(payload));
-      } catch (...) {
-        resp = {
-          {"jsonrpc", "2.0"},
-          {"id", nullptr},
-          {"error", {{"code", kRpcErrParseError}, {"message", "Malformed UTF-8 JSON frame"}}},
-        };
-      }
-      const std::string out_bytes = resp.dump();
-      const auto out_hdr = encode_frame_length_le(static_cast<uint32_t>(out_bytes.size()));
-      if (!write_exact_unix(client_fd, out_hdr.data(), out_hdr.size()) ||
-          !write_exact_unix(client_fd, reinterpret_cast<const uint8_t *>(out_bytes.data()), out_bytes.size())) {
-        break;
-      }
-    }
-#else
-    (void) client_fd;
-#endif
-  }
-
-  void VspLocalIpcServer::accept_loop_windows() {
 #if defined(_WIN32)
-    std::wstring sddl = L"D:P(A;;GA;;;SY)(A;;GA;;;BA)(A;;GRGW;;;IU)";
-    HANDLE tok = nullptr;
-    if (OpenProcessToken(GetCurrentProcess(), TOKEN_QUERY, &tok)) {
-      DWORD need = 0;
-      GetTokenInformation(tok, TokenUser, nullptr, 0, &need);
-      if (need > 0) {
-        std::vector<uint8_t> buf(need);
-        if (GetTokenInformation(tok, TokenUser, buf.data(), need, &need)) {
-          LPWSTR sid_str = nullptr;
-          const auto *tu = reinterpret_cast<const TOKEN_USER *>(buf.data());
-          if (ConvertSidToStringSidW(tu->User.Sid, &sid_str) && sid_str != nullptr) {
-            sddl += L"(A;;GA;;;" + std::wstring(sid_str) + L")";
-            LocalFree(sid_str);
-          }
-        }
-      }
-      CloseHandle(tok);
-    }
-
-    PSECURITY_DESCRIPTOR sd = nullptr;
-    if (!ConvertStringSecurityDescriptorToSecurityDescriptorW(sddl.c_str(), SDDL_REVISION_1, &sd, nullptr)) {
-      running_.store(false, std::memory_order_release);
-      return;
-    }
-    SECURITY_ATTRIBUTES sa {};
-    sa.nLength = sizeof(sa);
-    sa.lpSecurityDescriptor = sd;
-    sa.bInheritHandle = FALSE;
-
-    const std::wstring wpath(options_.endpoint_path.begin(), options_.endpoint_path.end());
-    auto create_pipe_instance = [&](bool first) -> HANDLE {
-      DWORD open_mode = PIPE_ACCESS_DUPLEX;
-      if (first) {
-        open_mode |= FILE_FLAG_FIRST_PIPE_INSTANCE;
-      }
-      return CreateNamedPipeW(
-        wpath.c_str(),
-        open_mode,
-        PIPE_TYPE_BYTE | PIPE_READMODE_BYTE | PIPE_WAIT | PIPE_REJECT_REMOTE_CLIENTS,
-        PIPE_UNLIMITED_INSTANCES,
-        kMaxIpcFrameBytes,
-        kMaxIpcFrameBytes,
-        0,
-        &sa
-      );
-    };
-
-    HANDLE next_pipe = create_pipe_instance(true);
-    if (next_pipe == INVALID_HANDLE_VALUE) {
-      running_.store(false, std::memory_order_release);
-      LocalFree(sd);
-      return;
-    }
-
-    while (!stop_requested_.load(std::memory_order_acquire)) {
-      HANDLE pipe = next_pipe;
-      next_pipe = INVALID_HANDLE_VALUE;
-      if (pipe == INVALID_HANDLE_VALUE) {
-        pipe = create_pipe_instance(false);
-        if (pipe == INVALID_HANDLE_VALUE) {
-          running_.store(false, std::memory_order_release);
-          break;
-        }
-      }
-      const BOOL connected = ConnectNamedPipe(pipe, nullptr) ? TRUE : (GetLastError() == ERROR_PIPE_CONNECTED);
-      if (!stop_requested_.load(std::memory_order_acquire)) {
-        // Pre-allocate the next listening Named Pipe instance immediately so concurrent RPCs never hit ERROR_PIPE_BUSY.
-        next_pipe = create_pipe_instance(false);
-      }
-      if (connected && !stop_requested_.load(std::memory_order_acquire) &&
-          verify_windows_named_pipe_peer(pipe, options_)) {
-        while (!stop_requested_.load(std::memory_order_acquire)) {
-          std::array<uint8_t, 4> hdr {};
-          DWORD got = 0;
-          if (!ReadFile(pipe, hdr.data(), 4, &got, nullptr) || got != 4) {
-            break;
-          }
-          const uint32_t frame_len = decode_frame_length_le(hdr);
-          if (!is_valid_frame_length(frame_len)) {
-            break;
-          }
-          std::string payload(frame_len, '\0');
-          DWORD off = 0;
-          while (off < frame_len) {
-            DWORD chunk = 0;
-            if (!ReadFile(pipe, payload.data() + off, frame_len - off, &chunk, nullptr) || chunk == 0) {
-              break;
-            }
-            off += chunk;
-          }
-          if (off != frame_len) {
-            break;
-          }
-          nlohmann::json resp;
-          try {
-            resp = dispatch_json_rpc(nlohmann::json::parse(payload));
-          } catch (...) {
-            resp = {
-              {"jsonrpc", "2.0"},
-              {"id", nullptr},
-              {"error", {{"code", kRpcErrParseError}, {"message", "Malformed UTF-8 JSON frame"}}},
-            };
-          }
-          const std::string out_bytes = resp.dump();
-          const auto out_hdr = encode_frame_length_le(static_cast<uint32_t>(out_bytes.size()));
-          DWORD written = 0;
-          if (!WriteFile(pipe, out_hdr.data(), 4, &written, nullptr) || written != 4) {
-            break;
-          }
-          if (!WriteFile(pipe, out_bytes.data(), static_cast<DWORD>(out_bytes.size()), &written, nullptr) ||
-              written != out_bytes.size()) {
-            break;
-          }
-          FlushFileBuffers(pipe);
-        }
-      }
-      DisconnectNamedPipe(pipe);
-      CloseHandle(pipe);
-    }
-    if (next_pipe != INVALID_HANDLE_VALUE) {
-      CloseHandle(next_pipe);
-    }
-    LocalFree(sd);
+        const bool verified = verify_windows_named_pipe_peer(slot.client, options_);
+#else
+        const bool verified = verify_unix_peer_uid(slot.client);
 #endif
+        while (verified && is_running()) {
+          const auto read_by = Io::Clock::now() + Io::frame_timeout;
+          std::array<uint8_t, 4> hdr {};
+          if (!io_->transfer(slot, hdr.data(), hdr.size(), false, read_by)) break;
+          const auto len = decode_frame_length_le(hdr);
+          if (!is_valid_frame_length(len)) break;
+          std::string body(len, '\0');
+          if (!io_->transfer(slot, body.data(), body.size(), false, read_by) || !is_running()) break;
+
+          const auto request = nlohmann::json::parse(body, nullptr, false);
+          const auto response = request.is_discarded() ? nlohmann::json {
+            {"jsonrpc", "2.0"},
+            {"id", nullptr},
+            {"error", {{"code", kRpcErrParseError}, {"message", "Malformed UTF-8 JSON frame"}}},
+          } : dispatch_json_rpc(request);
+          auto bytes = response.dump();
+          auto out_hdr = encode_frame_length_le(static_cast<uint32_t>(bytes.size()));
+          const auto write_by = Io::Clock::now() + Io::frame_timeout;
+          if (!io_->transfer(slot, out_hdr.data(), out_hdr.size(), true, write_by) ||
+              !io_->transfer(slot, bytes.data(), bytes.size(), true, write_by)) break;
+        }
+      } catch (...) {
+        // A bad peer path or unencodable response only closes its connection.
+      }
+      io_->disconnect(slot, is_running());
+    }
   }
 
 }  // namespace vibe::local_ipc
