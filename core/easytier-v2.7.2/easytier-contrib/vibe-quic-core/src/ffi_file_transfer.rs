@@ -3,11 +3,10 @@
 
 use std::ffi::{c_char, c_int};
 use std::ptr;
-use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::{Arc, LazyLock};
 
 use dashmap::DashMap;
-use once_cell::sync::Lazy;
 use quinn::Connection;
 use serde_json::json;
 
@@ -29,10 +28,11 @@ use crate::{
 };
 use prost::Message;
 
-static FILE_SESSIONS: Lazy<DashMap<u64, Arc<StandaloneFileSession>>> = Lazy::new(DashMap::new);
-static ACTIVE_FILE_STREAMS: Lazy<
+static FILE_SESSIONS: LazyLock<DashMap<u64, Arc<StandaloneFileSession>>> =
+    LazyLock::new(DashMap::new);
+static ACTIVE_FILE_STREAMS: LazyLock<
     DashMap<u64, (bool, tokio::sync::Mutex<ActiveClientFileStream>)>,
-> = Lazy::new(DashMap::new);
+> = LazyLock::new(DashMap::new);
 static NEXT_FILE_STREAM_ID: AtomicU64 = AtomicU64::new(1);
 
 pub const FFI_ERR_GENERIC: i64 = -1;

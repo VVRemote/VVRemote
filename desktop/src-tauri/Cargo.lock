@@ -3976,7 +3976,6 @@ dependencies = [
  "dashmap",
  "libc",
  "miniz_oxide 0.8.9",
- "once_cell",
  "prost",
  "quinn",
  "quinn-proto",

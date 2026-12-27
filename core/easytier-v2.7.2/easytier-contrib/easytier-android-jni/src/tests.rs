@@ -1,10 +1,10 @@
 use std::ffi::{CStr, CString, c_char};
+use std::sync::LazyLock;
 use std::time::{Duration, Instant};
 
 use jni::JNIEnv;
 use jni::objects::{JByteArray, JClass, JIntArray, JString};
 use jni::sys::{jboolean, jbyteArray, jint, jlong, jshort, jstring};
-use once_cell::sync::Lazy;
 use vibe_quic_core::protocol::{
     KEY_EDGE_EXTENDED_E0, PERM_ALL_DEFAULT, POINTER_HAS_WHEEL_RX_RY, VIDEO_FLAG_KEYFRAME,
     VIDEO_FLAG_LTR_MARK,
@@ -216,7 +216,7 @@ fn test_static_jni_method_descriptor_table_exact_alignment() {
 
 #[test]
 fn test_android_log_filter_warn_enabled_and_host_mock_media_sink() {
-    Lazy::force(&LOGGER_INIT);
+    LazyLock::force(&LOGGER_INIT);
     assert_eq!(DEFAULT_ANDROID_LOG_FILTER, log::LevelFilter::Warn);
     assert!(log::max_level() >= log::LevelFilter::Warn);
 

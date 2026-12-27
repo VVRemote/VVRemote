@@ -4,10 +4,9 @@
 
 use std::ffi::{c_char, c_int};
 use std::sync::atomic::Ordering;
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, LazyLock, Mutex};
 
 use dashmap::DashMap;
-use once_cell::sync::Lazy;
 
 use crate::crypto_pair::hex_decode_32;
 use crate::desktop_abr::{
@@ -22,8 +21,10 @@ use crate::{
     CLIENTS, IDENTITIES, NEXT_HANDLE_ID, cstr_to_string, ffi_block_on, ffi_catch, get_server,
 };
 
-static IDLE_GATES: Lazy<DashMap<u64, Arc<Mutex<DesktopIdleGate>>>> = Lazy::new(DashMap::new);
-static CURSOR_LRUS: Lazy<DashMap<u64, Arc<Mutex<CursorLruByteTracker>>>> = Lazy::new(DashMap::new);
+static IDLE_GATES: LazyLock<DashMap<u64, Arc<Mutex<DesktopIdleGate>>>> =
+    LazyLock::new(DashMap::new);
+static CURSOR_LRUS: LazyLock<DashMap<u64, Arc<Mutex<CursorLruByteTracker>>>> =
+    LazyLock::new(DashMap::new);
 const MAX_SAFE_DIRTY_RECT_SLICE: usize =
     (isize::MAX as usize) / std::mem::size_of::<RoiDirtyRect>();
 

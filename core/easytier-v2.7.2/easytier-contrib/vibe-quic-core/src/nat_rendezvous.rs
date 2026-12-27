@@ -8,10 +8,9 @@ pub(crate) mod warm;
 use std::collections::HashSet;
 use std::net::{IpAddr, Ipv4Addr, SocketAddr, UdpSocket};
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, LazyLock, Mutex};
 use std::time::{Duration, Instant};
 
-use once_cell::sync::Lazy;
 use prost::Message;
 use quinn::Connection;
 use ring::rand::{SecureRandom, SystemRandom};
@@ -52,17 +51,18 @@ const RENDEZVOUS_RPC_TIMEOUT: Duration = Duration::from_millis(1_500);
 const SERVER_PUNCH_WAVES: usize = 4;
 const SERVER_PROBES_PER_WAVE: usize = 48;
 
-pub(crate) static GLOBAL_BREAKOUT_COORDINATOR: Lazy<DirectRaceCoordinator> =
-    Lazy::new(DirectRaceCoordinator::new);
+pub(crate) static GLOBAL_BREAKOUT_COORDINATOR: LazyLock<DirectRaceCoordinator> =
+    LazyLock::new(DirectRaceCoordinator::new);
 static NETWORK_GENERATION:std::sync::atomic::AtomicU64=std::sync::atomic::AtomicU64::new(0);
-static CACHED_STUN_TARGETS: Lazy<Mutex<Option<(u64,Option<u32>,Instant, Vec<SocketAddr>)>>> =
-    Lazy::new(|| Mutex::new(None));
-static CACHED_HOST_STUN_OBS: Lazy<
+static CACHED_STUN_TARGETS: LazyLock<Mutex<Option<(u64,Option<u32>,Instant, Vec<SocketAddr>)>>> =
+    LazyLock::new(|| Mutex::new(None));
+static CACHED_HOST_STUN_OBS: LazyLock<
     Mutex<Option<(u64, u64, SocketAddr, Instant, SocketAddr, NatMappingBehavior, i32)>>,
-> = Lazy::new(|| Mutex::new(None));
+> = LazyLock::new(|| Mutex::new(None));
 
 #[cfg(test)]
-static TEST_STUN_SERVERS: Lazy<Mutex<Option<Vec<SocketAddr>>>> = Lazy::new(|| Mutex::new(None));
+static TEST_STUN_SERVERS: LazyLock<Mutex<Option<Vec<SocketAddr>>>> =
+    LazyLock::new(|| Mutex::new(None));
 
 #[cfg(test)]
 #[allow(dead_code)]

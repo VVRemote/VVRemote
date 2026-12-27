@@ -27,15 +27,15 @@ pub use vibe_quic_core::ffi::*;
 use jni::JNIEnv;
 use jni::objects::{JClass, JObjectArray, JString};
 use jni::sys::{JNI_VERSION_1_6, JavaVM, jint, jlong, jstring};
-use once_cell::sync::Lazy;
 use std::ffi::{CStr, CString, c_void};
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::ptr;
+use std::sync::LazyLock;
 
 /// Default Android Logcat forwarding threshold (`Warn` + `Error` enabled; never `LevelFilter::Off`).
 pub const DEFAULT_ANDROID_LOG_FILTER: log::LevelFilter = log::LevelFilter::Warn;
 
-pub(crate) static LOGGER_INIT: Lazy<()> = Lazy::new(|| {
+pub(crate) static LOGGER_INIT: LazyLock<()> = LazyLock::new(|| {
     #[cfg(target_os = "android")]
     android_logger::init_once(
         android_logger::Config::default()
@@ -53,7 +53,7 @@ pub(crate) static LOGGER_INIT: Lazy<()> = Lazy::new(|| {
 #[unsafe(no_mangle)]
 pub extern "system" fn JNI_OnLoad(_vm: *mut JavaVM, _reserved: *mut c_void) -> jint {
     let _ = catch_unwind(AssertUnwindSafe(|| {
-        Lazy::force(&LOGGER_INIT);
+        LazyLock::force(&LOGGER_INIT);
     }));
     JNI_VERSION_1_6
 }
@@ -163,7 +163,7 @@ pub extern "system" fn Java_com_easytier_jni_EasyTierJNI_initNativeDiagnostics(
     _class: JClass,
     min_level: jint,
 ) -> jint {
-    Lazy::force(&LOGGER_INIT);
+    LazyLock::force(&LOGGER_INIT);
     match catch_unwind(AssertUnwindSafe(|| unsafe {
         init_native_diagnostics(min_level)
     })) {
@@ -185,7 +185,7 @@ pub extern "system" fn Java_com_easytier_jni_EasyTierJNI_startPeerPipeJson(
     _class: JClass,
     pipe_config_json: JString,
 ) -> jint {
-    Lazy::force(&LOGGER_INIT);
+    LazyLock::force(&LOGGER_INIT);
     match catch_unwind(AssertUnwindSafe(|| {
         let cfg_cstr = match jstring_to_cstring(&mut env, &pipe_config_json) {
             Ok(cstr) => cstr,
@@ -215,7 +215,7 @@ pub extern "system" fn Java_com_easytier_jni_EasyTierJNI_setTunFd(
     inst_name: JString,
     fd: jint,
 ) -> jint {
-    Lazy::force(&LOGGER_INIT);
+    LazyLock::force(&LOGGER_INIT);
     match catch_unwind(AssertUnwindSafe(|| {
         let inst_name_cstr = match jstring_to_cstring(&mut env, &inst_name) {
             Ok(cstr) => cstr,
@@ -240,7 +240,7 @@ pub extern "system" fn Java_com_easytier_jni_EasyTierJNI_parseConfig(
     _class: JClass,
     config: JString,
 ) -> jint {
-    Lazy::force(&LOGGER_INIT);
+    LazyLock::force(&LOGGER_INIT);
     match catch_unwind(AssertUnwindSafe(|| {
         let config_cstr = match jstring_to_cstring(&mut env, &config) {
             Ok(cstr) => cstr,
@@ -265,7 +265,7 @@ pub extern "system" fn Java_com_easytier_jni_EasyTierJNI_runNetworkInstance(
     _class: JClass,
     config: JString,
 ) -> jint {
-    Lazy::force(&LOGGER_INIT);
+    LazyLock::force(&LOGGER_INIT);
     match catch_unwind(AssertUnwindSafe(|| {
         let config_cstr = match jstring_to_cstring(&mut env, &config) {
             Ok(cstr) => cstr,
@@ -293,7 +293,7 @@ pub extern "system" fn Java_com_easytier_jni_EasyTierJNI_retainNetworkInstance(
     _class: JClass,
     instance_names: JObjectArray,
 ) -> jint {
-    Lazy::force(&LOGGER_INIT);
+    LazyLock::force(&LOGGER_INIT);
     match catch_unwind(AssertUnwindSafe(|| {
         let c_strings = match jstring_array_to_cstrings(&mut env, &instance_names) {
             Ok(v) => v,
@@ -326,7 +326,7 @@ pub extern "system" fn Java_com_easytier_jni_EasyTierJNI_patchPortForwards(
     inst_name: JString,
     rules_json: JString,
 ) -> jint {
-    Lazy::force(&LOGGER_INIT);
+    LazyLock::force(&LOGGER_INIT);
     match catch_unwind(AssertUnwindSafe(|| {
         let inst_c = match jstring_to_cstring(&mut env, &inst_name) {
             Ok(c) => c,
@@ -361,7 +361,7 @@ pub extern "system" fn Java_com_easytier_jni_EasyTierJNI_setSystemDnsServers(
     _class: JClass,
     dns_server_ips: JObjectArray,
 ) -> jint {
-    Lazy::force(&LOGGER_INIT);
+    LazyLock::force(&LOGGER_INIT);
     match catch_unwind(AssertUnwindSafe(|| {
         let c_strings = match jstring_array_to_cstrings(&mut env, &dns_server_ips) {
             Ok(v) => v,
@@ -392,7 +392,7 @@ pub extern "system" fn Java_com_easytier_jni_EasyTierJNI_refreshNetworkRoutes(
     _env: JNIEnv,
     _class: JClass,
 ) -> jint {
-    Lazy::force(&LOGGER_INIT);
+    LazyLock::force(&LOGGER_INIT);
     match catch_unwind(AssertUnwindSafe(|| refresh_network_routes())) {
         Ok(code) => code,
         Err(p) => {
@@ -410,7 +410,7 @@ pub extern "system" fn Java_com_easytier_jni_EasyTierJNI_collectNetworkInfos(
     env: JNIEnv,
     _class: JClass,
 ) -> jstring {
-    Lazy::force(&LOGGER_INIT);
+    LazyLock::force(&LOGGER_INIT);
     match catch_unwind(AssertUnwindSafe(|| {
         const MAX_INFOS: usize = 32;
         let mut infos: Vec<KeyValuePair> = (0..MAX_INFOS)
@@ -470,7 +470,7 @@ pub extern "system" fn Java_com_easytier_jni_EasyTierJNI_getLastError(
     env: JNIEnv,
     _class: JClass,
 ) -> jstring {
-    Lazy::force(&LOGGER_INIT);
+    LazyLock::force(&LOGGER_INIT);
     match catch_unwind(AssertUnwindSafe(|| unsafe {
         let mut error_ptr: *const std::ffi::c_char = ptr::null();
         get_error_msg(&mut error_ptr);
@@ -486,7 +486,7 @@ pub extern "system" fn Java_com_easytier_jni_EasyTierJNI_getLastErrorJson(
     env: JNIEnv,
     _class: JClass,
 ) -> jstring {
-    Lazy::force(&LOGGER_INIT);
+    LazyLock::force(&LOGGER_INIT);
     match catch_unwind(AssertUnwindSafe(|| unsafe {
         let mut json_ptr: *const std::ffi::c_char = ptr::null();
         get_last_error_json(&mut json_ptr);
@@ -504,7 +504,7 @@ pub extern "system" fn Java_com_easytier_jni_EasyTierJNI_collectDiagnosticEvents
     since_seq: jlong,
     max_events: jint,
 ) -> jstring {
-    Lazy::force(&LOGGER_INIT);
+    LazyLock::force(&LOGGER_INIT);
     match catch_unwind(AssertUnwindSafe(|| unsafe {
         let seq = if since_seq < 0 { 0 } else { since_seq as u64 };
         let limit = if max_events <= 0 {
@@ -538,6 +538,6 @@ pub extern "system" fn Java_com_easytier_jni_EasyTierJNI_clearDiagnosticEvents(
     _env: JNIEnv,
     _class: JClass,
 ) {
-    Lazy::force(&LOGGER_INIT);
+    LazyLock::force(&LOGGER_INIT);
     let _ = catch_unwind(AssertUnwindSafe(|| clear_diagnostic_events()));
 }
