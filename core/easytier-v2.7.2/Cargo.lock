@@ -1834,7 +1834,6 @@ dependencies = [
 name = "easytier-ffi"
 version = "0.1.0"
 dependencies = [
- "anyhow",
  "arc-swap",
  "async-trait",
  "bytes",
@@ -6475,7 +6474,6 @@ dependencies = [
  "rcgen 0.12.1",
  "ring",
  "rustls",
- "rustls-pki-types",
  "rustls-webpki",
  "serde",
  "serde_json",
