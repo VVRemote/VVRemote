@@ -70,9 +70,36 @@ export function parseMeshInvite(raw: string) {
 export const hasMeshInvite = (s: string) => s.trim().startsWith('vsp://') && /[?&]mesh=/.test(s);
 let joining = false;
 
-export async function pairMeshInvitation(get: () => WorkbenchStore, raw: string,
-    pair: (clean: string) => Promise<{ok: boolean; message: string}>) {
-  const failed = () => ({ ok: false, message: tr('connection.meshJoinFailed') });
+export type MeshJoinPhase =
+  | 'applying_config'
+  | 'starting_mesh'
+  | 'syncing_routes'
+  | 'discovering_peer'
+  | 'pairing_rpc';
+
+export interface MeshJoinProgress {
+  phase: MeshJoinPhase;
+  elapsedMs: number;
+}
+
+export function formatMeshJoinProgress(progress: MeshJoinProgress): string {
+  const sec = String(Math.floor(progress.elapsedMs / 1000));
+  switch (progress.phase) {
+    case 'applying_config': return tr('connection.meshPhaseApplying', sec);
+    case 'starting_mesh': return tr('connection.meshPhaseStarting', sec);
+    case 'syncing_routes': return tr('connection.meshPhaseSyncing', sec);
+    case 'discovering_peer': return tr('connection.meshPhaseDiscovering', sec);
+    case 'pairing_rpc': return tr('connection.meshPhasePairing', sec);
+  }
+}
+
+export async function pairMeshInvitation(
+  get: () => WorkbenchStore,
+  raw: string,
+  pair: (clean: string) => Promise<{ ok: boolean; message: string }>,
+  onProgress?: (progress: MeshJoinProgress) => void,
+) {
+  const failed = (key: Parameters<typeof tr>[0] = 'connection.meshJoinFailed') => ({ ok: false, message: tr(key) });
   let invitation;
   try { invitation = parseMeshInvite(raw); }
   catch { return { ok: false, message: tr('connection.meshInvalid') }; }
@@ -99,21 +126,48 @@ export async function pairMeshInvitation(get: () => WorkbenchStore, raw: string,
   const change = !matches();
   joining = true;
   let paired = false;
+  const startedAt = performance.now();
+  const report = (phase: MeshJoinPhase) =>
+    onProgress?.({ phase, elapsedMs: Math.max(0, Math.round(performance.now() - startedAt)) });
+  let lastPhase: MeshJoinPhase = 'starting_mesh';
+  let routeSyncStalled = false;
   try {
-    if (change) await get().commitScopedConfigPatch(patch);
+    if (change) {
+      report('applying_config');
+      await get().commitScopedConfigPatch(patch);
+    }
     const end = performance.now() + 20000;
     while (performance.now() < end) {
       const state = await invokeDesktopCommand<HostRuntimePollPayload>('get_host_runtime_poll', {
         includeDiagnostics: true, include_diagnostics: true,
       });
-      if (state.host_diagnostics?.easytier_peers?.some(p => p.virtual_ipv4 === mesh)) {
+      const diag = state.host_diagnostics;
+      if (diag?.easytier_error?.trim()) {
+        return failed('connection.meshBootstrapError');
+      }
+      if (diag?.easytier_peers?.some(p => p.virtual_ipv4 === mesh)) {
+        report('pairing_rpc');
         const res = await pair(request);
         paired = res.ok;
         return res;
       }
+      if (!diag?.easytier_running) {
+        lastPhase = 'starting_mesh';
+      } else if (diag.easytier_route_sync_stalled) {
+        lastPhase = 'syncing_routes';
+        routeSyncStalled = true;
+      } else if (diag.easytier_route_sync_pending) {
+        lastPhase = 'syncing_routes';
+      } else {
+        lastPhase = 'discovering_peer';
+      }
+      report(lastPhase);
       await new Promise(resolve => setTimeout(resolve, 500));
     }
-    return failed();
+    if (routeSyncStalled) return failed('connection.meshRouteStalled');
+    if (lastPhase === 'starting_mesh') return failed('connection.meshStartFailed');
+    if (lastPhase === 'syncing_routes') return failed('connection.meshRouteSyncTimeout');
+    return failed('connection.meshPeerNotFound');
   } catch { return failed(); }
   finally {
     try {

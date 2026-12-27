@@ -619,12 +619,15 @@ namespace vibe::stage {
           } else if (outcome.err_code == VSP_CONNECT_ERR_SECURITY_PIN_REJECTED ||
                      outcome.err_code == VSP_CONNECT_ERR_SELF_LOOPBACK ||
                      outcome.err_code == VSP_ERR_PRIVACY_UNAVAILABLE) {
+            transport.set_last_p2p_diagnostic(outcome.p2p_diagnostic);
             result = outcome.err_code;
             break;
           } else if (Clock::now() >= reconnect_deadline) {
+            transport.set_last_p2p_diagnostic(outcome.p2p_diagnostic);
             result = VSP_ERR_CONNECTION_TIMED_OUT;
             break;
           } else {
+            transport.set_last_p2p_diagnostic(outcome.p2p_diagnostic);
             next_reconnect_attempt_at = Clock::now() + std::chrono::milliseconds(1200);
           }
         } else if (!reconnect_dial.valid()) {

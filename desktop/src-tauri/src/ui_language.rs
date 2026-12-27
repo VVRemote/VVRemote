@@ -219,6 +219,9 @@ text!(self_connection, "无法连接此电脑自身的被控服务（-409）。"
 text!(privacy_unsupported, "被控端不支持隐私模式，已停止连接。如允许本地显示画面，请关闭隐私屏和隐私幕布后重试。", "This host does not support privacy mode. To allow local display, turn off the privacy screen and curtain and try again.");
 text!(closed_by_host, "被控端已断开连接。", "The host disconnected.");
 text!(reconnect_timeout, "远端设备长时间无响应，自动重连超时，已断开连接。", "The host stopped responding. Reconnection timed out.");
+text!(p2p_direct_only_failed, "无法建立直连 P2P 通道：当前网络节点仅允许直连（已禁用中转）。请检查双端防火墙或 NAT 设置，或添加允许中转的自建节点。", "Direct P2P connection failed while relay is disabled on this network node. Check firewall or NAT settings, or add a self-hosted node with relay enabled.");
+text!(p2p_udp_blocked, "UDP/STUN 探测受阻，未能获取公网 UDP 映射。请检查网络是否拦截出站 UDP，或切换至支持 TCP/WSS 的自建节点。", "UDP/STUN discovery was blocked and no public UDP mapping was obtained. Check outbound UDP firewall rules or switch to a self-hosted TCP/WSS node.");
+text!(p2p_nat_traversal_failed, "P2P NAT 穿透失败（可能处于对称 NAT 环境）。请在网络诊断中查看 NAT 类型，或启用允许中转的自建节点。", "P2P NAT traversal failed (likely behind symmetric NAT). Check your NAT type in Network diagnostics or enable a self-hosted node with relay.");
 text!(player_exit(final_code), "串流舞台异常退出 (代码 {final_code})", "The player exited unexpectedly (code {final_code}).");
 text!(open_window, "打开主界面", "Open VV Remote");
 text!(tray_check_update, "检查更新", "Check for updates");

@@ -92,7 +92,7 @@ export const createControllerActionsSlice: StateCreator<
     await get().bootstrap('changed');
   },
 
-  pairRemoteDevice: async (deviceId, endpoint, pinCode) => {
+  pairRemoteDevice: async (deviceId, endpoint, pinCode, onProgress) => {
     await pendingPreferences();
     const pair = (address: string, key: string, meshOnly = false) =>
       invokeDesktopCommand<{ ok: boolean; message: string }>('pair_remote_host', {
@@ -100,7 +100,7 @@ export const createControllerActionsSlice: StateCreator<
       });
     const invite = hasMeshInvite(pinCode) ? pinCode : endpoint;
     const res = hasMeshInvite(invite)
-      ? await pairMeshInvitation(get, invite, clean => pair(clean, clean, true))
+      ? await pairMeshInvitation(get, invite, clean => pair(clean, clean, true), onProgress)
       : await pair(endpoint, pinCode);
     if (res.ok) await get().bootstrap('changed');
     return res;

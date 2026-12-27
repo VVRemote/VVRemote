@@ -9,6 +9,7 @@
  */
 #pragma once
 #include "stage_display_pixels.h"
+#include "stage_p2p_diagnostics.h"
 #include "stage_preferences.h"
 
 #include <cstddef>
@@ -89,6 +90,7 @@ namespace vibe::stage {
 
   using ZeroCopyPacketSink = std::function<int(const VibeCSliceView &packet_view)>;
   using HdrMetadataSink = std::function<void(const VideoSidebandMetadata &hdr_meta)>;
+  using ConnectProgressCallback = std::function<void(std::string_view phase, uint64_t elapsed_ms)>;
 
   class VspStreamTransport {
   public:
@@ -103,6 +105,18 @@ namespace vibe::stage {
     void set_video_sinks(ZeroCopyPacketSink packet_sink, HdrMetadataSink hdr_sink) {
       packet_sink_ = std::move(packet_sink);
       hdr_sink_ = std::move(hdr_sink);
+    }
+
+    void set_connect_progress_callback(ConnectProgressCallback cb) {
+      progress_cb_ = std::move(cb);
+    }
+
+    [[nodiscard]] const P2pStartupDiagnostic &last_p2p_diagnostic() const noexcept {
+      return last_p2p_diagnostic_;
+    }
+
+    void set_last_p2p_diagnostic(const P2pStartupDiagnostic &diag) noexcept {
+      last_p2p_diagnostic_ = diag;
     }
 
     /**
@@ -177,6 +191,7 @@ namespace vibe::stage {
       uint32_t height = 0;
       uint32_t fps_x100 = 0;
       int err_code = VIBE_ERR_EINVAL;
+      P2pStartupDiagnostic p2p_diagnostic {};
     };
 
     /// Drops the dead QUIC session handle without sending `NOTICE_CLIENT_TEARDOWN`, preserving identity.
@@ -275,6 +290,10 @@ namespace vibe::stage {
     std::vector<uint8_t> rx_frame_arena_;
     ZeroCopyPacketSink packet_sink_;
     HdrMetadataSink hdr_sink_;
+    ConnectProgressCallback progress_cb_;
+    P2pStartupDiagnostic last_p2p_diagnostic_ {};
+
+    void teardown_impl(bool abrupt) noexcept;
   };
 
   /**

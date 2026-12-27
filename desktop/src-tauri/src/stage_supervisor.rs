@@ -59,6 +59,32 @@ pub enum StageLifecyclePhase {
     Failed,
 }
 
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct P2pStartupDiagnostic {
+    pub outcome: u32,
+    pub race_us: u32,
+    #[serde(default)]
+    pub stun_us: Option<u32>,
+    #[serde(default)]
+    pub mapped_rpc_us: Option<u32>,
+    #[serde(default)]
+    pub mapping_source: Option<u32>,
+    #[serde(default)]
+    pub remote_candidates: Option<u32>,
+    #[serde(default)]
+    pub handshake_us: Option<u32>,
+    #[serde(default)]
+    pub strict_p2p_only: bool,
+    #[serde(default)]
+    pub connect_error_kind: i32,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct StageProgressInfo {
+    pub phase: String,
+    pub elapsed_ms: u64,
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct StageSupervisorStatus {
     pub phase: StageLifecyclePhase,
@@ -68,6 +94,12 @@ pub struct StageSupervisorStatus {
     #[serde(default)]
     pub pairing_target: Option<crate::fleet_discovery::FleetDeviceCard>,
     pub webview_destroyed_for_zero_ram: bool,
+    #[serde(default)]
+    pub progress: Option<StageProgressInfo>,
+    #[serde(default)]
+    pub abort_reason: Option<String>,
+    #[serde(default)]
+    pub p2p_startup: Option<P2pStartupDiagnostic>,
 }
 
 impl Default for StageSupervisorStatus {
@@ -79,8 +111,66 @@ impl Default for StageSupervisorStatus {
             security_alert_banner: None,
             pairing_target: None,
             webview_destroyed_for_zero_ram: false,
+            progress: None,
+            abort_reason: None,
+            p2p_startup: None,
         }
     }
+}
+
+fn parse_stage_progress_event(ev: &Value) -> Option<StageProgressInfo> {
+    let phase = ev.get("phase").and_then(Value::as_str)?.trim();
+    if phase.is_empty() {
+        return None;
+    }
+    let elapsed_ms = ev.get("elapsed_ms").and_then(Value::as_u64).unwrap_or(0);
+    Some(StageProgressInfo {
+        phase: phase.to_string(),
+        elapsed_ms,
+    })
+}
+
+fn parse_stage_abort_event(ev: &Value) -> (Option<i32>, Option<String>, Option<P2pStartupDiagnostic>) {
+    let code = ev.get("code").and_then(Value::as_i64).map(|c| c as i32);
+    let reason = ev
+        .get("reason")
+        .and_then(Value::as_str)
+        .filter(|s| !s.is_empty())
+        .map(String::from);
+    let p2p_startup = ev
+        .get("p2p_startup")
+        .and_then(|v| serde_json::from_value::<P2pStartupDiagnostic>(v.clone()).ok());
+    (code, reason, p2p_startup)
+}
+
+fn resolve_p2p_failure_banner(
+    abort_reason: Option<&str>,
+    p2p_startup: Option<&P2pStartupDiagnostic>,
+) -> Option<String> {
+    match abort_reason {
+        Some("p2p_udp_blocked") => return Some(crate::ui_language::p2p_udp_blocked().into()),
+        Some("p2p_direct_only_failed") => {
+            return Some(crate::ui_language::p2p_direct_only_failed().into());
+        }
+        Some("p2p_nat_traversal_failed") => {
+            return Some(crate::ui_language::p2p_nat_traversal_failed().into());
+        }
+        _ => {}
+    }
+    let diag = p2p_startup?;
+    if diag.outcome == 5 {
+        if diag.mapping_source == Some(0) {
+            return Some(crate::ui_language::p2p_udp_blocked().into());
+        }
+        if diag.strict_p2p_only {
+            return Some(crate::ui_language::p2p_direct_only_failed().into());
+        }
+        return Some(crate::ui_language::p2p_nat_traversal_failed().into());
+    }
+    if diag.mapping_source == Some(0) && diag.stun_us.is_some() {
+        return Some(crate::ui_language::p2p_udp_blocked().into());
+    }
+    None
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -174,6 +264,9 @@ impl StageSupervisor {
         let mut st = self.state.lock().expect("stage supervisor mutex");
         st.security_alert_banner = None;
         st.pairing_target = None;
+        st.progress = None;
+        st.abort_reason = None;
+        st.p2p_startup = None;
         if matches!(
             st.phase,
             StageLifecyclePhase::SecurityPinRejected
@@ -290,6 +383,9 @@ impl StageSupervisor {
             let mut st = self.state.lock().expect("stage mutex");
             st.phase = StageLifecyclePhase::Handshaking;
             st.security_alert_banner = None;
+            st.progress = None;
+            st.abort_reason = None;
+            st.p2p_startup = None;
         }
 
         let worker_override = self.worker_bin_override.clone();
@@ -411,6 +507,8 @@ impl StageSupervisor {
         payload_bytes.zeroize();
 
         let mut structured_abort_code: Option<i32> = None;
+        let mut structured_abort_reason: Option<String> = None;
+        let mut structured_p2p_startup: Option<P2pStartupDiagnostic> = None;
         let mut saw_stage_ready = false;
 
         if let Some(child_stdout) = child.stdout.take() {
@@ -433,11 +531,18 @@ impl StageSupervisor {
                                 let _ = store.write(move |s| s.save_theme(theme)).await;
                             }
                         }
+                        Some("STAGE_PROGRESS") if !saw_stage_ready => {
+                            if let Some(progress) = parse_stage_progress_event(&ev) {
+                                let mut st = self.state.lock().expect("stage mutex");
+                                st.progress = Some(progress);
+                            }
+                        }
                         Some("STAGE_READY") => {
                             saw_stage_ready = true;
                             on_stage_ready_close_webview();
                             let mut st = self.state.lock().expect("stage mutex");
                             st.phase = StageLifecyclePhase::StreamingZeroWebview;
+                            st.progress = None;
                             st.webview_destroyed_for_zero_ram = true;
                         }
                         Some("CONTROLLER_SETTINGS") if saw_stage_ready => {
@@ -455,8 +560,10 @@ impl StageSupervisor {
                             }
                         }
                         Some("STAGE_ABORT") => {
-                            structured_abort_code =
-                                ev.get("code").and_then(Value::as_i64).map(|c| c as i32);
+                            let (code, reason, diag) = parse_stage_abort_event(&ev);
+                            structured_abort_code = code;
+                            structured_abort_reason = reason;
+                            structured_p2p_startup = diag;
                         }
                         _ => {}
                     }
@@ -488,11 +595,16 @@ impl StageSupervisor {
         st.last_exit_code = final_code;
         st.pairing_target = pairing_target;
         st.webview_destroyed_for_zero_ram = saw_stage_ready;
+        st.progress = None;
+        st.abort_reason = structured_abort_reason.clone();
+        st.p2p_startup = structured_p2p_startup.clone();
 
         match final_code {
             0 => {
                 st.phase = StageLifecyclePhase::ExitedCleanly;
                 st.security_alert_banner = None;
+                st.abort_reason = None;
+                st.p2p_startup = None;
             }
             VSP_CONNECT_ERR_SECURITY_PIN_REJECTED => {
                 st.phase = StageLifecyclePhase::SecurityPinRejected;
@@ -519,15 +631,95 @@ impl StageSupervisor {
             VSP_ERR_CONNECTION_TIMED_OUT => {
                 st.phase = StageLifecyclePhase::Failed;
                 st.security_alert_banner = Some(
-                    crate::ui_language::reconnect_timeout().into(),
+                    resolve_p2p_failure_banner(
+                        structured_abort_reason.as_deref(),
+                        structured_p2p_startup.as_ref(),
+                    )
+                    .unwrap_or_else(|| crate::ui_language::reconnect_timeout().into()),
                 );
             }
             _ => {
                 st.phase = StageLifecyclePhase::Failed;
-                st.security_alert_banner =
-                    Some(crate::ui_language::player_exit(&final_code));
+                st.security_alert_banner = Some(
+                    resolve_p2p_failure_banner(
+                        structured_abort_reason.as_deref(),
+                        structured_p2p_startup.as_ref(),
+                    )
+                    .unwrap_or_else(|| crate::ui_language::player_exit(&final_code)),
+                );
             }
         }
         st.clone()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    #[test]
+    fn parses_stage_progress_and_p2p_abort_events() {
+        let progress = parse_stage_progress_event(&json!({
+            "event": "STAGE_PROGRESS",
+            "phase": "mesh_route_discovery",
+            "elapsed_ms": 240
+        }))
+        .expect("progress parsed");
+        assert_eq!(progress.phase, "mesh_route_discovery");
+        assert_eq!(progress.elapsed_ms, 240);
+
+        let (code, reason, diag) = parse_stage_abort_event(&json!({
+            "event": "STAGE_ABORT",
+            "code": -22,
+            "reason": "p2p_direct_only_failed",
+            "p2p_startup": {
+                "outcome": 5,
+                "race_us": 1450000,
+                "stun_us": 28000,
+                "mapping_source": 2,
+                "remote_candidates": 1,
+                "strict_p2p_only": true
+            }
+        }));
+        assert_eq!(code, Some(-22));
+        assert_eq!(reason.as_deref(), Some("p2p_direct_only_failed"));
+        let diag = diag.expect("p2p_startup parsed");
+        assert_eq!(diag.outcome, 5);
+        assert!(diag.strict_p2p_only);
+        assert_eq!(
+            resolve_p2p_failure_banner(reason.as_deref(), Some(&diag)).as_deref(),
+            Some(crate::ui_language::p2p_direct_only_failed())
+        );
+    }
+
+    #[test]
+    fn maps_udp_blocked_and_falls_back_when_p2p_startup_absent() {
+        let (_, udp_reason, udp_diag) = parse_stage_abort_event(&json!({
+            "event": "STAGE_ABORT",
+            "code": -408,
+            "reason": "p2p_udp_blocked",
+            "p2p_startup": {
+                "outcome": 5,
+                "race_us": 1450000,
+                "stun_us": 400000,
+                "mapping_source": 0,
+                "strict_p2p_only": true
+            }
+        }));
+        assert_eq!(
+            resolve_p2p_failure_banner(udp_reason.as_deref(), udp_diag.as_ref()).as_deref(),
+            Some(crate::ui_language::p2p_udp_blocked())
+        );
+
+        let (legacy_code, legacy_reason, legacy_diag) = parse_stage_abort_event(&json!({
+            "event": "STAGE_ABORT",
+            "code": -22,
+            "reason": "connect_failed"
+        }));
+        assert_eq!(legacy_code, Some(-22));
+        assert_eq!(legacy_reason.as_deref(), Some("connect_failed"));
+        assert!(legacy_diag.is_none());
+        assert!(resolve_p2p_failure_banner(legacy_reason.as_deref(), legacy_diag.as_ref()).is_none());
     }
 }

@@ -1,5 +1,5 @@
 import { tr } from '@/i18n';
-import { hasMeshInvite } from '@/lib/meshInvitation';
+import { formatMeshJoinProgress, hasMeshInvite, type MeshJoinProgress } from '@/lib/meshInvitation';
 import { useState } from 'react';
 import { VSP_ERR_CONNECTION_TIMED_OUT } from '@/generated/vspConstants';
 import {
@@ -82,8 +82,13 @@ export function ControllerWorkbenchView() {
   const pairedWallHosts = remoteHosts.filter((d) => d.paired && d.online !== false);
 
   // Native failures can include the submitted URL. Keep invitations out of live regions.
-  const pair = (deviceId: string, endpoint: string, input: string) =>
-    pairRemoteDevice(deviceId, endpoint, input).catch(() => ({ ok: false, message: tr('connection.failed') }));
+  const pair = (
+    deviceId: string,
+    endpoint: string,
+    input: string,
+    onProgress?: (progress: MeshJoinProgress) => void,
+  ) =>
+    pairRemoteDevice(deviceId, endpoint, input, onProgress).catch(() => ({ ok: false, message: tr('connection.failed') }));
   const requestPin = (device: FleetDeviceCard) => {
     const pin = generateRandomPin6();
     setPairStatusMsg(null);
@@ -134,7 +139,9 @@ export function ControllerWorkbenchView() {
             if (!target) return;
             if (target.startsWith('vsp://')) {
               if (hasMeshInvite(target)) setManualSaveNotice({ text: tr('connection.meshJoining'), isError: false });
-              const res = await pair('', target, target);
+              const res = await pair('', target, target, progress => {
+                setManualSaveNotice({ text: formatMeshJoinProgress(progress), isError: false });
+              });
               setManualSaveNotice({ text: res.message, isError: !res.ok });
               if (res.ok) setQuickInput('');
               return;
@@ -302,6 +309,7 @@ export function ControllerWorkbenchView() {
                   keyPairTarget.device_id,
                   keyPairTarget.endpoint,
                   pairingKeyInput.trim(),
+                  progress => setPairStatusMsg({ text: formatMeshJoinProgress(progress), isError: false }),
                 ).then((res) => {
                   if (res.ok) {
                     setManualSaveNotice({ text: res.message, isError: false });

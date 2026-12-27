@@ -1,4 +1,5 @@
 import { DEFAULT_TARGET_MAX_BITRATE_KBPS } from '@/generated/vspConstants';
+import type { MeshJoinProgress } from '@/lib/meshInvitation';
 import type { NetworkSnapshot } from '@/lib/networkPreferences';
 import {
   type ArmedPairingTicket,
@@ -183,6 +184,7 @@ export interface WorkbenchStore {
     deviceId: string,
     endpoint: string,
     pinCode: string,
+    onProgress?: (progress: MeshJoinProgress) => void,
   ) => Promise<{ ok: boolean; message: string }>;
   probeMeshNodes: (deviceId?: string) => Promise<MeshProbeResponse>;
   pickTransferDirectory: (

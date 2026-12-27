@@ -204,20 +204,21 @@ export interface WakeOnLanDispatchResult {
   message: string;
 }
 
+export interface P2pStartupDiagnostic {
+  outcome: number; race_us: number; stun_us?: number | null; mapped_rpc_us?: number | null;
+  mapping_source?: number | null; remote_candidates?: number | null; handshake_us?: number | null;
+  strict_p2p_only?: boolean; connect_error_kind?: number;
+}
 export interface StageSupervisorStatus {
-  phase:
-    | 'idle'
-    | 'handshaking'
-    | 'streaming_zero_webview'
-    | 'exited_cleanly'
-    | 'security_pin_rejected'
-    | 'self_loopback_blocked'
-    | 'failed';
+  phase: 'idle' | 'handshaking' | 'streaming_zero_webview' | 'exited_cleanly' | 'security_pin_rejected' | 'self_loopback_blocked' | 'failed';
   active_worker_pid: number | null;
   last_exit_code: number;
   security_alert_banner: string | null;
   pairing_target?: FleetDeviceCard | null;
   webview_destroyed_for_zero_ram: boolean;
+  progress?: { phase: string; elapsed_ms: number } | null;
+  abort_reason?: string | null;
+  p2p_startup?: P2pStartupDiagnostic | null;
 }
 
 export interface AutostartStatus {
