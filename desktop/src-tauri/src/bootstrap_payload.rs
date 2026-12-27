@@ -218,8 +218,15 @@ mod tests {
             .as_array()
             .expect("bootstrap_warnings must be an array");
         assert_eq!(warnings.len(), 2);
-        assert!(warnings.iter().any(|w| w.as_str().is_some_and(|s| s.contains("store read timeout"))));
-        assert!(warnings.iter().any(|w| w.as_str().is_some_and(|s| s.contains("service manager unavailable"))));
+        assert!(
+            warnings
+                .iter()
+                .any(|w| w.as_str().is_some_and(|s| s.contains("store read timeout")))
+        );
+        assert!(warnings.iter().any(|w| {
+            w.as_str()
+                .is_some_and(|s| s.contains("service manager unavailable"))
+        }));
         assert_eq!(payload["ipc_endpoint"], json!("/tmp/vvremote-test.sock"));
     }
 }
